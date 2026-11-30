@@ -8,7 +8,7 @@ namespace Sharplight.Shaders.Lowering;
 /// Launch batches (#476): the generated one-thread-per-element kernels (<see cref="EmitGen"/>, <see cref="EmitElementwiseKernel"/>) of the
 /// units of one dependency level are held back while that level is lowered and then run as one launch, each part on a range of the
 /// threads. A decode step's small kernels between two matvecs (MultiHeadAttention's rotary q / k and its present K / V copies) are
-/// latency, not bandwidth: on Vulkan every launch of a level shares a barrier, on CUDA side lanes start late (benchmarks §231, §250).
+/// latency, not bandwidth: on Vulkan every launch of a level shares a barrier, on CUDA side lanes start late (benchmarks §231, §252).
 /// A part joins the open batch only when it neither reads what the batch writes nor writes what the batch reads; any other launch
 /// that touches the batch's memory first emits the batch, so the recorded order keeps every dependency. Within a level no memory is
 /// recycled (<see cref="LowerUnits"/>), so the parts of a batch never alias each other's live values. <c>SHARPLIGHT_NO_LAUNCH_BATCH=1</c>

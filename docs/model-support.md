@@ -612,9 +612,20 @@ and every image row carries it, the newline columns too (transformers' `HYV4Flas
 reference: the canonical key `engram.media_token` (HF: `image_token_id`; GGUF: the vocabulary's `<｜hy_image▁pad:opensource｜>`, which the converter
 does not store as an id) makes the multimodal graph's image rows enter the n-gram window as that token's compressed id; packages without the key
 keep the pad id. With it the tiny VL model's ids equal the transformers port with `--hash-image-ids` on the CPU for both images at window 64
-(16 ids; libmtmd differs from the 3rd / 4th) and at window 8 (16 / 15 ids before a 0.016 tie). Other known differences: the pooled indexer keys are rotated at their first cache row,
-llama.cpp's at their first cell's (t, y, x) positions (likewise transformers, SGLang), which only matters in the sparse regime (context beyond `index_topk`, 2048 in the
-release) after an image (the tiny model's budget covers its prompts; #478). The Hugging Face import reads the `vit.*` tower
+(16 ids; libmtmd differs from the 3rd / 4th) and at window 8 (16 / 15 ids before a 0.016 tie). Pooled indexer keys after an image (#478):
+a pool rotates at the M-RoPE positions of its first token (llama.cpp's `pool_pos` from the cell's pos / `ext.y` / `ext.x`, transformers'
+`indexer_position_ids`, SGLang's `rope_store`), not at its first cache row; cache rows and time positions part after an image (the text
+continues at p + max(nx + 1, ny)) and image pools rotate their row / column pairs by their own axes. Each sparse layer of an M-RoPE model keeps
+a position cache next to its indexer key cache (`layers.N.indexer_position_cache`, f32 [ctx, 1, 4]: the positions the `Rope` op saw, written
+by a CacheWrite, so slots and paged blocks follow the keys), and `IndexerTopK` with `pool_rope_sections` / `pool_rope_interleaved` reads a
+group's first row from it (CPU, Vulkan, CUDA; `SparseAttentionTests.IndexerTopKMRopePooledKeys` single / multi-sequence / paged). This only
+matters in the sparse regime (context beyond `index_topk`, 2048 in the release). Checked on the tiny VL model with index_topk 8, window 256
+(over the whole sequence, so the #477 difference does not enter) and an 87-token text after the image
+(`Sparse_indexer_pools_rotate_at_their_M_RoPE_positions`, GGUF and HF, CPU and CUDA, one pass and 7-row passes): the ids equal the transformers
+port's (`hy_v4_flash_vl_hf_reference.py 256 --hash-image-ids --index-topk 8 --suffix ...`; 16 of the aligned image, 4 of the resized one before a
+0.015 tie); without `--hash-image-ids` the port gives libmtmd's 16 ids for both images (`mtmd_greedy`, GGUF patched to top_k 8 / window 256), and
+rotating the pools at their cache rows instead changes every id from the first. `BatchedMultimodalTests` runs the budget-8 GGUF through the
+batching engine (paged slots, prefix-cache hits) against single sessions. The Hugging Face import reads the `vit.*` tower
 too (`HyV4FlashVisionHfMapping`, #480: the same keys as the mmproj entry, pixel bounds and statistics from `processor_config.json`'s
 `image_processor`; a `projector_type` other than `rmsnorm_mlp_adapter` loads as text): the tiny checkpoint's safetensors give the GGUF's
 embeddings bit for bit on CPU and the same ids, with the text keys flat or below `text_config` as in the release
@@ -5084,6 +5095,9 @@ The first `3d-generation` model (task contract and Studio page: #188). `stabilit
   1.05e-5. The crop box is the same, so a single byte of the prepared image moved by one level is what moves the surface. The mean
   colour is 0.5 above trimesh's on both, as on the CPU. The times exclude loading the models (the first calls include graph compilation that is not
   cached); other jobs were using the CPU (load 18-23 on 32 threads), which the host's share (preprocessing, sampling, marching cubes) sees.
+  RTX PRO 6000 Blackwell (#449, 2026-11-30): the matte and the image prepared from it are identical to the stored ones on both providers; Vulkan
+  triplanes 1.0e-6, 45728 / 91452, chamfer 1.6e-7, matte 0.40 / 0.53 s, mesh 0.78 / 0.50 s; CUDA 9.9e-7, 45728 / 91452, 1.6e-7, 0.43 / 0.56 s, 2.70 / 0.58 s
+  (one run each with Vulkan pinned to this GPU, CPU of a Ryzen 9950X).
 - **Timing** (RTX PRO 4500, CUDA; image to 256³ mesh after warm-up): 1.1 s; CPU (EPYC 7663): 6.8 s. RTX 4090 (chair, #300, with
   other jobs on the CPU): Vulkan 0.50-0.53 s, CUDA 0.65-0.79 s; CPU (Ryzen 7950X, same load): 14.8-21.8 s.
 - **References**: `tools/triposr-reference.py SRC MODEL_DIR IMAGE` (a checkout of github.com/VAST-AI-Research/TripoSR; torch, transformers
@@ -5394,7 +5408,7 @@ layout, so the mapping takes it too, untested here) as downloaded: `config.json`
 
 | Model | Import | Kind | Status | Parity |
 |---|---|---|---|---|
-| VGGT-1B (DINOv2 ViT-L/14 with 4 registers per view, its position table resampled to the view grid (bicubic, antialiased, exact size); 24 pairs of frame / global attention blocks (2-D RoPE base 100 with the special tokens at (0, 0), q / k LayerNorm, LayerScale) over camera + 4 register + patch tokens per view, the first view's own special tokens; camera head: 4 trunk blocks over the views' camera tokens, adaLN modulation from the embedded encoding, 4 refinement iterations; two DPT heads (features 256, layers 4 / 11 / 17 / 23 of the concatenated frame / global tokens, UV position embeddings with the image's aspect ratio) for depth and the world point map) | `VggtHfMapping` (`Sharplight.Import.HuggingFace`; the config is recognized by its three keys, `HfConfig.ModelType` → `vggt`; the tracking head is not read), canonical `vggt` (`VggtAdapter`) | 3d-generation | supported: `ISceneReconstructor.ReconstructAsync` (also an `IMeshGenerator`) with 1-32 views (`MeshGenerationRequest.Images`) → per view depth, depth confidence, world points, point confidence and the camera (`CameraParameters`: OpenCV [R \| t], focal lengths, pose encoding), plus a coloured point cloud (`Mesh3D` without triangles); options `ConfidencePercentile` (default 50), `PointSource` (depth + cameras, default, or the point map), `ViewFit` (crop, default, or pad); no track head | 2 / 4 kitchen views (518 x 350, crop) and 3 fern views (518 x 518, pad) against the authors' code in float32 (`tools/vggt-reference.py`): pose encodings within 1.5e-6, depth 2.4e-6 and world points 1.6e-5 relative rms, confidences ≤ 8.4e-6; CUDA (RTX PRO 4500) = CPU, also from an `.slm` and from the PNGs through the public API |
+| VGGT-1B (DINOv2 ViT-L/14 with 4 registers per view, its position table resampled to the view grid (bicubic, antialiased, exact size); 24 pairs of frame / global attention blocks (2-D RoPE base 100 with the special tokens at (0, 0), q / k LayerNorm, LayerScale) over camera + 4 register + patch tokens per view, the first view's own special tokens; camera head: 4 trunk blocks over the views' camera tokens, adaLN modulation from the embedded encoding, 4 refinement iterations; two DPT heads (features 256, layers 4 / 11 / 17 / 23 of the concatenated frame / global tokens, UV position embeddings with the image's aspect ratio) for depth and the world point map) | `VggtHfMapping` (`Sharplight.Import.HuggingFace`; the config is recognized by its three keys, `HfConfig.ModelType` → `vggt`; the tracking head is not read), canonical `vggt` (`VggtAdapter`) | 3d-generation | supported: `ISceneReconstructor.ReconstructAsync` (also an `IMeshGenerator`) with 1-32 views (`MeshGenerationRequest.Images`) → per view depth, depth confidence, world points, point confidence and the camera (`CameraParameters`: OpenCV [R \| t], focal lengths, pose encoding), plus a coloured point cloud (`Mesh3D` without triangles); options `ConfidencePercentile` (default 50), `PointSource` (depth + cameras, default, or the point map), `ViewFit` (crop, default, or pad); no track head | 2 / 4 kitchen views (518 x 350, crop) and 3 fern views (518 x 518, pad) against the authors' code in float32 (`tools/vggt-reference.py`): pose encodings within 1.5e-6, depth 2.4e-6 and world points 1.6e-5 relative rms, confidences ≤ 8.4e-6; CUDA (RTX PRO 4500), Vulkan (RTX PRO 6000) and CPU alike, also from an `.slm` and from the PNGs through the public API |
 
 - **Graph** (`ReconstructionGraphs.Reconstruct`): one graph over all views, built for the view count and image size (adapter dimensions `views`, `height`,
   `width`; the stored graph is 2 x 518 x 518, others are rebuilt through `TaskModel.DefinitionFor`, the last one stays compiled). Frame attention is the
@@ -5409,14 +5423,24 @@ layout, so the mapping takes it too, untested here) as downloaded: `config.json`
   OpenCV axes to +Y up ((x, y, z) → (x, −y, −z)); the per-view maps keep OpenCV axes with the first camera as the world frame.
 - **Speed** (RTX PRO 4500, compiled, 4 views of 518 x 350): 0.5 s on CUDA, 12.8 s on the CPU (112 cores). Memory grows with the square of the views in the
   global attention; 32 views is the request limit.
+- **Vulkan** (#447; RTX PRO 6000 Blackwell Max-Q, driver 610.57.04, default settings, tolerances unchanged): `VggtTests` pass, also from an `.slm` and
+  from the PNGs. Errors against the reference, Vulkan then (CUDA on the same card); pose is max abs, the rest relative rms:
+
+  | Case | Pose encoding | Depth | Depth confidence | World points | Point confidence |
+  |---|---|---|---|---|---|
+  | kitchen2 (2 x 518x350) | 7.15e-7 (6.85e-7) | 1.90e-6 (2.03e-6) | 7.29e-6 (8.31e-6) | 7.75e-6 (8.39e-6) | 4.94e-6 (5.58e-6) |
+  | kitchen4 (4 x 518x350) | 1.43e-6 (1.46e-6) | 2.37e-6 (2.34e-6) | 7.91e-6 (8.19e-6) | 1.48e-5 (1.62e-5) | 4.86e-6 (5.00e-6) |
+  | fern3 (3 x 518x518) | 1.07e-6 (1.07e-6) | 1.58e-6 (1.61e-6) | 6.57e-6 (6.68e-6) | 2.97e-6 (3.07e-6) | 4.00e-6 (4.01e-6) |
+
+  One compiled reconstruction (a single timing per process): kitchen4 307-315 ms on Vulkan (6 runs), 319-330 ms on CUDA (3 runs); fern3 334 ms on
+  Vulkan (1 run), 6.3 s on the CPU (Ryzen 9 9950X, 1 run).
 - **References**: `tools/vggt-reference.py SRC MODEL_DIR OUT_DIR MODE IMAGE...` (a checkout of github.com/facebookresearch/vggt on `sys.path`; torch,
   torchvision, Pillow, safetensors; 68a2a82ba96a runs it in `~/venvs/triposr` with the checkout in `~/src/vggt`) writes the preprocessed views, patch
   tokens, pose encodings, cameras, depth / point maps and confidences. `Sharplight.Vision.Tests` `VggtTests` reads `~/models/3d/VGGT-1B/sharplight-reference/`
   (`kitchen2`, `kitchen4`, `fern3` and the input PNGs from the repository's examples in `images/`); the references are the artifact
   `models/vggt-reference-issue-229.tar.gz` (`multiclaude artifact get … ~/models/3d/VGGT-1B -x`). `SHARPLIGHT_TEST_VGGT_CASES` picks cases,
   `SHARPLIGHT_TEST_VGGT_CPU=0` skips the CPU.
-- **Open**: the tracking head (query-point tracks), bundle adjustment / COLMAP export, the catalog entry (#230), Vulkan numbers (this host's NVIDIA ICD does
-  not initialize).
+- **Open**: the tracking head (query-point tracks), bundle adjustment / COLMAP export, the catalog entry (#230), Vulkan on an RTX 4090.
 
 ## 43. 3D: Hunyuan3D 2.0 / 2mini shape generation (2026-11-30, issue #228)
 

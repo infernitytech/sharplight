@@ -5,7 +5,7 @@ namespace Sharplight.Vulkan.Tests;
 /// <summary>
 /// The IndexerTopK kernels (indexer.slang) of every selection form compile to SPIR-V, CUDA C++ and Metal without a device: Kolibri 1.1's
 /// NVFP4 pools of mean blocks and its selection with sink and latest positions next to candidate blocks, on one sequence and on paged slots,
-/// besides the older forms.
+/// besides the older forms, and Hunyuan v4 Flash's M-RoPE pooled keys (#478: rotated at their first row's stored positions, paged).
 /// </summary>
 public sealed class IndexerKernelCodeTests
 {
@@ -18,6 +18,17 @@ public sealed class IndexerKernelCodeTests
         yield return ("plain with sink", Macros(budget: 8, sink: 3, local: 2));
         yield return ("candidates without forced positions (DeepSeek-V4.1)", Macros(budget: 8, candidates: 4));
         yield return ("mean groups", Macros(budget: 16, group: 4, mean: true));
+        var mrope = Macros(budget: 8, group: 4, paged: true, f16: true);
+        foreach (var (key, value) in new Dictionary<string, string>
+        {
+            ["GROUP_POOLED"] = "1", ["POOL_NORM"] = "1", ["POOL_EPS"] = "1e-5", ["POOL_ROPE"] = "8", ["POOL_GPTJ"] = "1", ["POOL_LAST"] = "1", ["OWN_GROUP"] = "1",
+            ["TAIL"] = "1", ["WIDTH"] = "12", ["POOL_MROPE"] = "1", ["PSEC0"] = "1", ["PSEC1"] = "1", ["PSEC2"] = "2", ["PSEC3"] = "0", ["PIMROPE"] = "1",
+        })
+        {
+            mrope[key] = value;
+        }
+
+        yield return ("hy_v4_flash M-RoPE pooled keys, paged", mrope);
     }
 
     [Fact]

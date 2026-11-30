@@ -126,6 +126,214 @@ public sealed class SparseAttentionTests
     }
 
     /// <summary>
+    /// Hunyuan v4 Flash after an image (#478): pooled keys rotated at the M-RoPE positions [time, row, column, extra] of their first cache row,
+    /// read from a position cache written next to the key cache ("pooled-own" form: RMS-normed, the last channels in interleaved pairs, the own
+    /// pool attended), with interleaved (IMROPE) or plain sections; image-like rows whose time stays while row / column move, and text rows whose
+    /// time runs ahead of the cache row. Single sequence, multi-sequence (equal slot ranges) and paged (shuffled blocks, a slot that starts over);
+    /// exact positions against the CPU oracle.
+    /// </summary>
+    [Theory]
+    [InlineData("f32", true, "single")]
+    [InlineData("f16", false, "single")]
+    [InlineData("f16", true, "multi")]
+    [InlineData("f32", true, "paged")]
+    [InlineData("f16", false, "paged")]
+    public void IndexerTopKMRopePooledKeys(string cacheType, bool interleaved, string mode)
+    {
+        Gpu.Require();
+        var graph = MRopePooledGraph(cacheType, interleaved, true);
+        var steps = mode == "single" ? MRopeSingleSteps(graph, MRopePositions) : MRopeMultiSteps(ref graph, mode == "paged");
+        long ctx = mode switch { "single" => MRopeSlotContext, "multi" => MRopeSlots * MRopeSlotContext, _ => MRopePoolBlocks * MRopeBlockSize };
+        Diff.Check("IndexerTopK.mrope", graph, steps, maxTokens: 96, ctx: ctx, what: $"{cacheType} interleaved={interleaved} {mode}");
+    }
+
+    /// <summary>
+    /// With every axis of a row at its cache row the M-RoPE pooled keys rotate as the plain form's (at the pool's first position), on the CPU;
+    /// with an image's positions the selections differ (so the positions are read).
+    /// </summary>
+    [Fact]
+    public void IndexerTopKMRopeAtRowPositionsMatchesPlainRotation()
+    {
+        var mrope = MRopePooledGraph("f32", true, true);
+        var plain = MRopePooledGraph("f32", true, false);
+        var rowPositions = MRopeSingleSteps(mrope, (row, axis) => row);
+        var expected = Diff.RunCpu(plain, MRopeSingleSteps(plain, (row, axis) => row), maxTokens: 96, ctx: MRopeSlotContext);
+        Assert.Equal(expected, Diff.RunCpu(mrope, rowPositions, maxTokens: 96, ctx: MRopeSlotContext));
+        Assert.NotEqual(expected, Diff.RunCpu(mrope, MRopeSingleSteps(mrope, MRopePositions), maxTokens: 96, ctx: MRopeSlotContext));
+    }
+
+    private const int MRopeHeads = 4;
+    private const int MRopeDims = 32;
+    private const int MRopeGroup = 4;
+    private const int MRopeBudget = 12;
+    private const int MRopeSlots = 3;
+    private const int MRopeSlotContext = 128;
+    private const int MRopeBlockSize = 16;
+    private const int MRopePoolBlocks = 24;
+
+    // q, k (value | gate rows), w and the rows' M-RoPE positions "pos" [T, 4] into a pooled-own IndexerTopK (rope over the last 16 channels in
+    // gptj pairs: 8 pairs over sections [2, 3, 3, 0]); without mrope the pooled keys rotate at their first cache row (and "pos" goes unread).
+    private static ComputeGraph MRopePooledGraph(string cacheType, bool interleaved, bool mrope)
+    {
+        var tg = new TG();
+        var T = TG.T;
+        var qi = tg.InF("q", T, MRopeHeads, MRopeDims);
+        var ki = tg.InF("k", T, 1, 2 * MRopeDims);
+        var wi = tg.InF("w", T, MRopeHeads);
+        var pos = tg.In("pos", DataType.I32, T, 4);
+        var keys = tg.State("keys", DataType.Get(cacheType), StateKind.KeyCache, Dim.Sym("ctx"), 1, 2 * MRopeDims);
+        tg.B.CacheWrite(keys, ki);
+        tg.B.RuntimeScalar("n_past");
+        List<Value> inputs = [qi, keys, wi, tg.WF("gate", Rnd.F(MRopeGroup * MRopeDims, 11), MRopeGroup, MRopeDims), tg.WF("norm", Rnd.F(MRopeDims, 12), MRopeDims)];
+        var attributes = Attributes.From(("k", (long)MRopeBudget), ("offset", "n_past"), ("group", (long)MRopeGroup), ("group_score", "pooled"), ("tail", true),
+            ("own_group", true), ("pool_norm_eps", 1e-5f), ("pool_rope_dims", (long)MRopeDims / 2), ("pool_rope_base", 1e4f), ("pool_rope_style", "gptj"),
+            ("pool_rope_last", true));
+        if (mrope)
+        {
+            var positions = tg.State("positions", DataType.F32, StateKind.KeyCache, Dim.Sym("ctx"), 1, 4);
+            tg.B.CacheWrite(positions, tg.B.Reshape(tg.B.Emit1("Cast", [pos], Attributes.From(("type", "f32"))), 0, 1, 4));
+            inputs.Add(positions);
+            attributes = attributes.With("pool_rope_sections", new[] { 2, 3, 3, 0 }).With("pool_rope_interleaved", interleaved);
+        }
+
+        var selection = tg.B.Emit1("IndexerTopK", inputs, attributes);
+        tg.B.Output("selection", selection);
+        tg.B.Output("selection_f32", tg.B.Emit1("Cast", [selection], Attributes.From(("type", "f32"))));   // what Diff.RunCpu returns
+        return tg.B.Build();
+    }
+
+    // Positions of cache row `row` on an axis: rows 8-31 an 6 x 4 image at time 8 (row / column on axes 1 / 2), later text at time row - 18
+    // (the image's time span is max(rows, columns) = 6), the extra axis at time.
+    private static int MRopePositions(int row, int axis)
+    {
+        if (row < 8)
+        {
+            return row;
+        }
+
+        if (row < 32)
+        {
+            int i = row - 8;
+            return axis switch { 1 => 8 + i / 4, 2 => 8 + i % 4, _ => 8 };
+        }
+
+        return row - 18;
+    }
+
+    private static int[] MRopeRows(IEnumerable<int> rows, Func<int, int, int> positions)
+        => [.. rows.SelectMany(row => Enumerable.Range(0, 4).Select(axis => positions(row, axis)))];
+
+    private static List<(Value, Array)> MRopeFeeds(ComputeGraph g, int rows, int[] positions, ref int seed)
+    {
+        Value In(string name) => g.Inputs.Single(v => v.Name == name);
+        return
+        [
+            (In("q"), Rnd.F((long)rows * MRopeHeads * MRopeDims, seed++)),
+            (In("k"), Rnd.F((long)rows * 2 * MRopeDims, seed++)),
+            (In("w"), Rnd.F((long)rows * MRopeHeads, seed++)),
+            (In("pos"), positions),
+        ];
+    }
+
+    private static List<Step> MRopeSingleSteps(ComputeGraph g, Func<int, int, int> positions)
+    {
+        int[] chunks = [5, 3, 1, 1, 40, 1, 7, 9, 1, 2];
+        var steps = new List<Step>();
+        int past = 0, seed = 20;
+        foreach (int c in chunks)
+        {
+            steps.Add(new Step(c, past, [.. MRopeFeeds(g, c, MRopeRows(Enumerable.Range(past, c), positions), ref seed)]));
+            past += c;
+        }
+
+        return steps;
+    }
+
+    // Steps of several sequences in one batch; paged: blocks from a shuffled free list, slot 0 starts over at step 4.
+    private static List<Step> MRopeMultiSteps(ref ComputeGraph g, bool paged)
+    {
+        int blocksPerSlot = MRopeSlotContext / MRopeBlockSize;
+        g = paged ? MultiSequence.Transform(g, MRopeSlots, MRopeBlockSize, blocksPerSlot).Graph : MultiSequence.Transform(g, MRopeSlots).Graph;
+        var graph = g;
+        Value In(string name) => graph.Inputs.Single(v => v.Name == name);
+        (int Slot, int Tokens)[][] script =
+        [
+            [(0, 70), (1, 5)],
+            [(0, 1), (1, 1), (2, 40)],
+            [(0, 1), (1, 3), (2, 1)],
+            [(0, 2), (1, 50), (2, 1)],
+            [(0, 33), (2, 1)],
+            [(0, 1), (1, 1), (2, 7)],
+        ];
+        const int ResetStep = 4;
+        var free = new Stack<int>(Enumerable.Range(0, MRopePoolBlocks).OrderBy(b => (b * 7) % MRopePoolBlocks));
+        var owned = Enumerable.Range(0, MRopeSlots).Select(_ => new List<int>()).ToArray();
+        var length = new int[MRopeSlots];
+        var steps = new List<Step>();
+        int seed = 20;
+        foreach (var (step, si) in script.Select((x, i) => (x, i)))
+        {
+            if (si == ResetStep)
+            {
+                owned[0].ForEach(free.Push);
+                owned[0].Clear();
+                length[0] = 0;
+            }
+
+            int rows = step.Sum(x => x.Tokens);
+            var seqRows = new int[rows * 4];
+            var runs = new int[step.Length * 4];
+            var cacheRows = new List<int>();
+            int r = 0;
+            for (int u = 0; u < step.Length; u++)
+            {
+                var (slot, n) = step[u];
+                while (paged && owned[slot].Count * MRopeBlockSize < length[slot] + n)
+                {
+                    owned[slot].Add(free.Pop());
+                }
+
+                for (int i = 0; i < n; i++, r++)
+                {
+                    cacheRows.Add(length[slot] + i);
+                    seqRows[r * 4] = slot;
+                    seqRows[r * 4 + 1] = length[slot] + i;
+                    seqRows[r * 4 + 2] = n;
+                    seqRows[r * 4 + 3] = u;
+                }
+
+                runs[u * 4] = slot;
+                runs[u * 4 + 1] = r - n;
+                runs[u * 4 + 2] = n;
+                runs[u * 4 + 3] = length[slot];
+                length[slot] += n;
+            }
+
+            var inputs = MRopeFeeds(g, rows, MRopeRows(cacheRows, MRopePositions), ref seed);
+            inputs.Add((In(MultiSequence.RowsInput), seqRows));
+            inputs.Add((In("sequence_runs"), runs));
+            if (paged)
+            {
+                var table = new int[MRopeSlots * blocksPerSlot];
+                Array.Fill(table, -1);
+                for (int s = 0; s < MRopeSlots; s++)
+                {
+                    for (int j = 0; j < owned[s].Count; j++)
+                    {
+                        table[s * blocksPerSlot + j] = owned[s][j];
+                    }
+                }
+
+                inputs.Add((In(MultiSequence.BlockTableInput), table));
+            }
+
+            steps.Add(new Step(rows, 0, [.. inputs]) { Symbols = new Dictionary<string, long> { [WellKnown.RunSymbol] = step.Length } });
+        }
+
+        return steps;
+    }
+
+    /// <summary>
     /// Kolibri 1.1's key indexer: a pool of the best mean blocks of NVFP4 key rows ([rounded | raw], the mean of the raw half rounded), then the
     /// selection with sink and latest positions among the pool's positions (or, without a pool, all positions); exact positions against the CPU
     /// oracle, with rows below and above both budgets.

@@ -5,6 +5,7 @@
 // last one to arrive acquires the other slices, sums them in slice order (z = 0 .. SPLITK - 1 from zero, the order of
 // splitk_reduce, so the results are bit-identical to the separate reduction launch) and stores the result; it also resets the
 // counter, so every launch leaves the counters zero. The workgroups never wait for each other, so no residency is assumed.
+// The slices cross workgroups: they are accessed with XWG_LOAD / XWG_STORE (common.slang, SL_VULKAN_MEMORY_MODEL on SPIR-V).
 //
 // MULTI (2 or 3, with SPLITK_FUSED): the weight rows are the concatenation of MULTI matrices of the same format and K that share
 // x (e.g. the q / k / v projections), each its own buffer: rows [0, MULTI_O1) of p.w, [MULTI_O1, MULTI_O2) of p.mw1 and (MULTI
@@ -106,7 +107,7 @@ bool splitk_arrive(uint* arrivals, uint tile, uint tid)
                 {                                                                                                       \
                     uint64_t o = uint64_t(t) * N + n;                                                                   \
                     float4 s = 0;                                                                                       \
-                    [ForceUnroll] for (uint z = 0; z < SPLITK; z++) s += *(float4*)(p.y + z * sliceElems + o);          \
+                    [ForceUnroll] for (uint z = 0; z < SPLITK; z++) s += XWG_LOAD((float4*)(p.y + z * sliceElems + o));  \
                     float rs = SPLITK_ROW_SCALE(p, t);                                                                  \
                     SPLITK_STORE(p, s.x * rs, t, n) SPLITK_STORE(p, s.y * rs, t, n + 1)                                 \
                     SPLITK_STORE(p, s.z * rs, t, n + 2) SPLITK_STORE(p, s.w * rs, t, n + 3)                             \
@@ -122,7 +123,7 @@ bool splitk_arrive(uint* arrivals, uint tile, uint tid)
                 {                                                                                                       \
                     uint64_t o = uint64_t(t) * N + n;                                                                   \
                     float s = 0;                                                                                        \
-                    [ForceUnroll] for (uint z = 0; z < SPLITK; z++) s += p.y[z * sliceElems + o];                       \
+                    [ForceUnroll] for (uint z = 0; z < SPLITK; z++) s += XWG_LOAD(p.y + z * sliceElems + o);             \
                     SPLITK_STORE(p, s * SPLITK_ROW_SCALE(p, t), t, n)                                                   \
                 }                                                                                                       \
             }                                                                                                           \
@@ -142,7 +143,7 @@ bool splitk_arrive(uint* arrivals, uint tile, uint tid)
             {                                                                                                           \
                 uint64_t o = uint64_t(t) * 2 * N + n;                                                                   \
                 float g = 0, u = 0;                                                                                     \
-                [ForceUnroll] for (uint z = 0; z < SPLITK; z++) { g += p.y[z * sliceElems + o]; u += p.y[z * sliceElems + o + N]; } \
+                [ForceUnroll] for (uint z = 0; z < SPLITK; z++) { g += XWG_LOAD(p.y + z * sliceElems + o); u += XWG_LOAD(p.y + z * sliceElems + o + N); } \
                 SPLITK_STORE2(p, g, u, t, n)                                                                            \
             }                                                                                                           \
         }                                                                                                               \

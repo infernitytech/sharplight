@@ -98,14 +98,15 @@ internal sealed unsafe partial class CpuCompiledSegment
         TRef? poolGate = selection.Pooled ? RowContig(RefF32(ins[selection.PoolGateInput])) : null;
         TRef? poolNorm = selection.CompleteGroups && selection.PoolNormEps > 0f ? RowContig(RefF32(ins[selection.PoolNormInput])) : null;
         TRef? candidates = selection.CandidateGroup > 0 ? Ref(ins[selection.CandidateInput]) : null;
+        TRef? positions = selection.PoolRopePositions ? Ref(ins[selection.PositionInput]) : null;
         var y = NewDense(n.Output);
         int tables = selection.TableInput;
         TRef? rows = ins.Length > tables ? Dense(Ref(ins[tables])) : null;
         TRef? table = ins.Length > tables + 2 ? Dense(Ref(ins[tables + 2])) : null;
         long compression = a.Get("compression", 1L);
         var select = new IndexerTopKOp(q, keys, weights, poolGate, poolNorm, y, selection, a.Get("offset", WellKnown.PastScalar), rows, (int)a.Get("slots", 1L),
-            table is null ? null : new KvPages(table, a.Get("block_size", 0L), compression), compression, candidates);
-        AddStep(select, Touched(q, keys, weights, poolGate, poolNorm, candidates, rows, table, y));
+            table is null ? null : new KvPages(table, a.Get("block_size", 0L), compression), compression, candidates, positions);
+        AddStep(select, Touched(q, keys, weights, poolGate, poolNorm, candidates, positions, rows, table, y));
         _refs[n.Output] = y;
     }
 

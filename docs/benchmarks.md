@@ -23669,7 +23669,7 @@ The real `sdot` gains more from sharing the activation loads than the x86 emulat
 Q4_0): Q8_0 1.57x and Q4_0 1.41x on `neondot`. The widening `neon` form is bound by its `smull` / `saddlp` work, so pairs only help
 Q8_0 and Q4_1 there. Q5_1 is slower in pairs on both tiers (probably register pressure: its fifth bits and mins add live state the pair loop keeps for two rows; not profiled),
 and so is Q5_0 on `neon`. So `MatMulOp` and `MatMulIdOp` now take pairs only for `IntDot.PrefersFusedDot2` formats: every
-`HasFusedDot2` format except Q5_1 (all sdot forms) and Q5_0 on the `neon` form. The others at 1.00-1.05x stay paired: the results are
+`HasFusedDot2` format except Q5_1 (all sdot forms; on `neondot` with its register spread paired again since #350, §184.3) and Q5_0 on the `neon` form. The others at 1.00-1.05x stay paired: the results are
 bit-identical either way. `SHARPLIGHT_CPU_INT_DOT_ROW_PAIRS=1` still forces pairs for every `HasFusedDot2` format, and `=0` turns them off.
 
 Decode against llama.cpp CPU (tok/s, mean ± sd of 3 runs of 64 steps after the 128-token prompt; llama.cpp tg128, 3 runs; ratio in
@@ -23882,11 +23882,46 @@ the table: cmtst is 1.03-1.04x on the M1 (which runs `neondot` anyway) but 0.93-
 Row pairs: run 46317118261, the only one so far with cmtst as Q5_1's default, had Q5_1's `neondot` pairs at 7.3 GB/s on the M1
 (1.21x of the one-row 6.0; with the table 5.7, 0.99-1.00x) and 5.6 on the N2 (1.05x of 5.4; with the table 0.97x). §183.1's exclusion
 of Q5_1 from `IntDot.PrefersFusedDot2` was measured on the table; whether pairs should come back on `neondot` is left to the next
-macos.yml run (#350; decode gains little from pairs, §183.2). No other `ISdotBlock32` has a fifth bit, and Q5_K merges its by shifts.
+macos.yml run (#350; decode gains little from pairs, §183.2): they did, §184.3. No other `ISdotBlock32` has a fifth bit, and Q5_K merges its by shifts.
 
 Tests: `IntDotSdotTests` / `IntDotTests` at `SHARPLIGHT_CPU_ISA=v128 SHARPLIGHT_CPU_INT_DOT_EMULATE_SDOT=1` with
 `SHARPLIGHT_CPU_Q5_SPREAD` unset, `table` and `cmtst`; `Q5SpreadsMatch` also checks both rows of the two-row dot. The x86 emulation's
 own spread lines (Ryzen 9 7950X, shared host): Q5_1 6.5-6.7 / 6.9 GB/s, Q5_0 8.8-9.3 / 8.6-8.9.
+
+### 184.3 Q5_1 row pairs on `neondot` with the register spread (#350): paired again; N2 only, the M1 job timed out (macos.yml run of 2026-11-30)
+
+Run [46412148426](https://github.com/infernitytech/sharplight/actions/runs/46412148426) on main, commit 5f107a75 (the first with
+#348), read with `bench/arm64/read_ci_results.py --run 46412148426` (raw annotations and test counts in
+[`bench/results/arm64-350/`](../bench/results/arm64-350)). Its `macos-arm64` job (Cpu + Vulkan via MoltenVK, the one that runs the
+M1 micro bench) hit the job's 240-minute timeout in its last Vulkan suite, as did the previous run 46391135587's. A timed-out job keeps
+none of its steps' notices (the check run has only the timeout error), so this run has no M1 rows (#549). The N2 rows
+(`IntDotSdotTests.MatvecMicroBench`, one thread, K = 1024, GB/s):
+
+| Q5_1 on the N2 | spread table / cmtst | fused | row pairs | x of fused |
+| --- | --- | --- | --- | --- |
+| `neondot` (cmtst default) | 4.3 / 4.5 (1.05x) | 4.5 | 4.6 | 1.02x |
+| `neon` (table default) | 3.5 / 3.5 (0.98x) | 3.5 | 2.9 | **0.84x** |
+
+The fused rate follows the default spread on both tiers (`neondot` 4.5 = cmtst, before #348 4.4 = the table; `neon` 3.5 = the table).
+cmtst is ahead on the N2's `neondot` again (1.05x; 1.04x twice in §184.2), so Q5_1 keeps #348's per-form rule. Q5_1's `neondot` row
+pairs across all the runs since §183.1, by the spread the fused dot took:
+
+| host | table (before #348; #396 / #426 runs) | cmtst (46317118261; 46412148426) |
+| --- | --- | --- |
+| M1 VM | 0.99-1.01x (46304444988, 46307700909, 46328547718, 46355779625) | **1.21x** (7.3 vs 6.0 GB/s) |
+| N2 | 0.97-0.98x (46304444988, 46307700909, 46328547718, 46355779625, 46391135587) | 1.05x (fast runner), 1.02x |
+
+Q5_1 pairs were never slower than one row with the register spread, and never faster with the table (why the table's pair loop
+loses is not profiled). So since #350, `IntDot.PrefersFusedDot2` takes Q5_1 in pairs on the sdot
+forms whenever its dots take `Q5SpreadCompare` (`Q5_1PairsPay`: not on `neon`, not with `SHARPLIGHT_CPU_Q5_SPREAD=table`). On
+`neon` they stay single (0.84-0.87x on the N2, 0.96x on the fast runner of 46317118261; 1.10-1.14x on the M1, which runs `neondot` anyway), as does `neon`-tier Q5_0 (0.97x
+here). The paired and single results are bit-identical (`IntDotSdotTests.TwoRowsMatchOneRow`, `Q5SpreadsMatch`), and decode
+tok/s barely depends on pairs (§183.2), so the risk is a few percent on one matvec format. The M1 has only one cmtst run (1.21x).
+Confirming it on the M1 is #550, after the CI fix (#549).
+
+Tests: Sharplight.Cpu.Tests at `SHARPLIGHT_CPU_ISA=v128 SHARPLIGHT_CPU_INT_DOT_EMULATE_SDOT=1` (2503, 0 failed; the emulated form
+pairs Q5_1 now), `IntDotSdotTests` / `IntDotTests` with `SHARPLIGHT_CPU_Q5_SPREAD` unset, `table` and `cmtst`. The run's Arm64 suites
+are green (N2 `cpu-tests` 2425 passed / 0 failed, `cpu-neon-tests` 357 / 0).
 
 ## 185. ONNX CPU: yolov10n PSA's `/model.10/Concat` with no copy left (the Split source `cv1` writes into the concat too, the ffn residual over its dead Split half; Concat 5 → 4 ops, 0.291-0.311 → 0.261-0.287 ms; whole-model minima within the host's noise) (AMD EPYC 7663, 8 threads, loaded shared host) (2026-11-29)
 
@@ -25886,6 +25921,36 @@ the fused op and matches the elementary form at one and two sequences on CPU and
 `Sharplight.Vulkan.Tests` classes MatMulTests 168, RowInvarianceTests 141, DualGemmTests 22, MoeTests 131, FusionTests 107,
 SkinnyGemmTests 46, KQuantDecodeGemmTests 30 on CUDA, 0 failed; the new `MatvecStepKernelCodeTests` compiles `matvec_sk` (Q4_0 and Q8_0,
 several columns and rows per workgroup) and `matvec_sk_multi` to SPIR-V, CUDA C++ and Metal without a device.
+
+### 212.5 Vulkan (#436, RTX 4090): the fused attention helps, the half-block step does not
+
+Machine: fedora-ws, RTX 4090 (24 GB, GPU 1, otherwise idle), NVIDIA Vulkan. `bench/results/s212/ab_roots.sh` (ab.sh's line for any number
+of checkouts, alternated; 300 runs or 8 s each), raw output `ab-rtx4090-{vulkan,cuda}.log`, per-kernel profiles
+`profile-{base,halfstep,groupstep}-vulkan4090.txt`. base = e23f9d78 (before #71), #71 = adef330d, head = a1572f6a, group step = head with
+`MV_Q4_HALF` 0, new = head with this change. Parity passes everywhere (worst relative RMS 1.16e-4 to 1.22e-4).
+
+| GPU-timestamp minimum, ms (range over the rounds) | Vulkan | CUDA |
+|---|---:|---:|
+| base | 3.018-3.021 (8 rounds) | 2.915-2.917 (3) |
+| #71 | 3.825-3.834 (5; +27 %) | - |
+| head, half-block step | 3.825-3.835 (5; +27 %) | 2.683-2.692 (3; -7.9 %) |
+| head, group step | 2.869-2.871 (5; -4.9 %) | 2.678-2.682 (3; -8.1 %) |
+| new (`MV_Q4_HALF` by target) | 2.870-2.871 (3; -4.9 %) | (as the half-block step) |
+
+Wall minimum (Run + read-back) on Vulkan: base 3.94-4.01, half-block step 4.78-4.97, group step 3.82-4.00, new 3.84-3.86 ms.
+
+* The fused attention (1 launch per layer instead of 4) is worth -0.15 ms (-4.9 %) on Vulkan, like on CUDA.
+* The half-block step slows every Q4_0 matvec by 30-45 % on Vulkan (profile minima, group → half-block step: gate / up [3072→8192]x2
+  30.5 → 44.3 µs, q / k / v 18.4 → 26.6, down 17.1 → 22.3, o_proj 7.2 → 10.2, lm_head 59.4 → 83.9). The group step's minima equal
+  the base's. On CUDA the same card runs both within 0.5 %, so it is the Vulkan driver's code, not the memory. Tried on the half-block step,
+  one round each: the codes as one `uint16_t4` load 3.82 ms, as eight byte loads 4.01, `unroll(1)` / `unroll(2)` in the split-K matvec 3.83 /
+  3.83, the x pointers off one base 3.82, 32-bit block offsets 3.83. None gets near the group step.
+* So `MV_Q4_HALF` defaults to 1 on CUDA C++ only; SPIR-V and Metal return to 8-weight group steps (Metal and other Vulkan drivers were
+  not measured with the half-block step; this is the form they had before #71). Each target still has one step for all variants of a format.
+
+Tests (RTX 4090): `Sharplight.Vulkan.Tests` RowInvarianceTests + MatMulTests + MatvecStepKernelCodeTests (now both step forms on all three
+targets) 560 on Vulkan (1 CUDA-only skipped) and 560 on CUDA, 0 failed; `Sharplight.Import.Onnx.Tests` AttentionPatternTests 19 on both,
+0 failed.
 
 ## 213. Fast-precision convs against TensorRT on the RTX PRO 4500 (CUDA), re-measured: a double-buffered conv_cm and 128 × 64 tiles for its scaled form are both slower (kept as a patch); the measured headroom is channels-last activations (reduced precision's conv_cl: resnet50 b8 1.59 ms vs fast 2.13 ms, TensorRT 2.00) (2026-11-30)
 
@@ -28402,10 +28467,95 @@ ConvMatrixTests, ConvTests, SplitHalfGemmTests 176 / 176 (new scaled case with K
 `SHARPLIGHT_CONV_CL_SCALED_TBK=32`; Sharplight.Cuda.Tests ConvChannelsLastCudaTests 4 / 4. On Vulkan the scaled form already ran
 64-value steps; it now also takes the small-output split rule there (opt-in, unmeasured: #468).
 
-## 250. Launch batches (#476): the generated elementwise / copy kernels of a dependency level run as one launch — phi-3.5-mini q4f16 decode's rotary q / k and present K / V copies take one launch per layer instead of four, GPU time 3.022 → 2.964 ms (-1.9 %), wall 3.65 → 3.58 ms, outputs bit-identical (RTX PRO 4500 Blackwell, CUDA) (2026-11-30)
+## 250. Coherent K-split slices in gemm_kq and the fused split-K GEMMs on Vulkan (#445): Q4_K_M decode steps of 9-64 rows cost 0-2.5 % more GPU time, the split itself saves 10-16 % (Qwen3-0.6B, RTX PRO 6000 Blackwell Max-Q) (2026-11-30)
+
+Follow-up of #433. `gemm_kq` with `KQ_SPLIT` > 1 and the fused split-K reduction (`splitk.slang`) have the same hand-over as the fused decode
+combine: workgroups write partial slices, the last one to arrive sums them. No wrong output was observed here; the change is preventive.
+
+* Exposure: Vulkan splits by default (`NativeKQuantSplit`): on 188 SMs the projections of Qwen3-0.6B and the smaller grids of
+  Qwen3-8B. Tiles share cache lines where a slice row does not start on a line (N or T·N not a multiple of the line, the 2 N columns of a
+  dual launch, a scratch offset) and an SM that reduced a neighbouring tile may hold the line. No alignment argument covers all shapes.
+* Change: `XWG_LOAD` / `XWG_STORE` / `XWG_STORE_MATRIX` (common.slang): `loadCoherent` / `storeCoherent` / `CoopMat.StoreCoherent` at device
+  scope when the kernel is compiled for the Vulkan memory model, plain otherwise (CUDA, Metal). Attention's `decode` uses them too.
+  Without `LoweringOptions.CrossWorkgroupFences` the K-quant GEMM does not split and the fused reductions are off.
+
+### 250.1 Decode steps
+
+BatchBench, 64 slots, depth 256, greedy, 100 steps, GPU ms (minimum of a run), main vs branch, three pairs (the second in reverse order),
+NVIDIA Vulkan, driver 610.57, desktop on the same GPU (`bench/results/s250/ab.sh`):
+
+| model | rows | main | branch |
+|---|---|---|---|
+| Qwen3-0.6B Q4_K_M | 9 | 1.83 / 1.83 / 1.83 | 1.86 / 1.86 / 1.86 |
+| | 16 | 1.95 / 1.94 / 1.95 | 1.98 / 1.98 / 1.97 |
+| | 32 | 2.64 / 2.65 / 2.65 | 2.70 / 2.71 / 2.70 |
+| | 48 | 3.54 / 3.55 / 3.54 | 3.61 / 3.61 / 3.61 |
+| | 64 | 4.57 / 4.59 / 4.56 | 4.66 / 4.67 / 4.67 |
+| Qwen3-8B Q4_K_M | 9 | 6.59 / 6.68 / 6.71 | 6.66 / 6.68 / 6.71 |
+| | 16 | 7.20 / 7.36 / 7.35 | 6.94 / 7.34 / 7.33 |
+| | 32 | 10.39 / 10.59 / 10.61 | 10.40 / 10.63 / 10.77 |
+| | 48 | 13.42 / 13.68 / 13.74 | 13.69 / 13.79 / 13.97 |
+| | 64 | 16.80 / 17.05 / 17.13 | 17.11 / 17.24 / 17.33 |
+
+The 8B drifts upwards over the runs, so the pairs differ by about as much as the two builds do; the 0.6B is stable.
+
+### 250.2 Forms (`pair_loads.txt`, GPU ms min of three rounds, Qwen3-0.6B, other run and clocks than 250.1)
+
+| form | 16 | 32 | 48 | 64 |
+|---|---|---|---|---|
+| main (plain accesses) | 1.90 | 2.56 | 3.38 | 4.37 |
+| coherent (this change) | 1.93 | 2.61 | 3.44 | 4.46 |
+| coherent, slices read in column pairs | 1.93 | 2.61 | 3.44 | 4.46 |
+| no split (`SHARPLIGHT_NATIVE_KQ_SPLIT=1`) | 2.28 | 2.98 | 3.82 | 4.96 |
+
+Reading column pairs gains nothing and was dropped. Not splitting costs 11-18 % against the coherent form, so the split stays (Qwen3-8B, first
+round: 8.50 vs 6.91 at 16 rows, 18.97 vs 16.86 at 64; its later rounds are noisy).
+
+The note of §61 that the fused `gemm_fp8` returned a few wrong elements on NVIDIA Vulkan fits the same cause; it stays CUDA-only
+(not re-tested here). The RTX 4090, where #433 failed, was not measured.
+
+Tests: `CrossWorkgroupAccessCodeTests` (SPIR-V of both kernels has coherent loads and stores; no K split without
+`CrossWorkgroupFences`; no device), `KQuantDecodeGemmTests` / `FusionTests` / the MatMul suites on Vulkan, also with
+`SHARPLIGHT_NATIVE_KQ_SPLIT=2` and with `SHARPLIGHT_SPLITK_FUSED=1 SHARPLIGHT_MULTI_FUSED=1`.
+
+## 251. Verification steps of 8 rows stay on the decode attention kernel (#450): bit-identical to single rows; 4096 keys -54 % on Vulkan, -26 % on CUDA, CUDA at 256 keys +5 to 8 % (Qwen3-0.6B, RTX PRO 6000 Blackwell Max-Q) (2026-11-30)
+
+One sequence's step of 8 rows (7 drafts) met flash attention's condition (8 rows per run) while single rows ran split-K decoding, so its
+logits differed at every position. Causal attention now keeps rows up to `RowInvariantRows` on the single-row kernel (`SplitRows`,
+`FlashWhen`); compiles without row invariance are unchanged.
+
+`bench/VerifyStep` (wall ms of one decoder step of 1 + drafts rows including logits readback, 150 steps, median; random tokens; two rounds
+main / branch), drafts 6 as the control (decode kernel in both builds):
+
+| provider, model | drafts | keys | main | branch |
+|---|---|---|---|---|
+| Vulkan Q8_0 | 6 | 256 | 2.51 / 2.50 | 2.51 / 2.53 |
+| | 6 | 4096 | 3.47 / 3.53 | 3.48 / 3.58 |
+| | 7 | 256 | 2.98 / 3.00 | 2.57 / 2.58 |
+| | 7 | 4096 | 7.83 / 8.11 | 3.59 / 3.72 |
+| Vulkan Q4_K_M | 6 | 256 | 3.17 / 3.26 | 3.33 / 3.23 |
+| | 6 | 4096 | 4.02 / 4.08 | 4.09 / 4.11 |
+| | 7 | 256 | 3.55 / 3.60 | 3.30 / 3.31 |
+| | 7 | 4096 | 8.24 / 8.69 | 4.21 / 4.25 |
+| CUDA Q8_0 | 6 | 256 | 2.24 / 2.27 | 2.23 / 2.26 |
+| | 6 | 4096 | 3.33 / 3.35 | 3.32 / 3.39 |
+| | 7 | 256 | 2.17 / 2.21 | 2.35 / 2.34 |
+| | 7 | 4096 | 4.73 / 4.84 | 3.51 / 3.57 |
+| CUDA Q4_K_M | 6 | 256 | 2.34 / 2.38 | 2.36 / 2.35 |
+| | 6 | 4096 | 3.39 / 3.42 | 3.41 / 3.43 |
+| | 7 | 256 | 2.29 / 2.33 | 2.46 / 2.42 |
+| | 7 | 4096 | 4.81 / 4.91 | 3.54 / 3.54 |
+
+Plain compiles still take flash attention from 8 rows per run; whether they should is #546.
+
+Tests: `VerificationRowInvarianceTests` with drafts 7 (Qwen3-0.6B Q8_0 / Q4_K_M, 40- and 700-token prompts): 3 of 3 fail on main, all 13 cases
+(with Qwen3.8-27B Q8_0 and FP8 at 7 drafts) pass on both providers. `RowInvarianceTests.CachedAttention` (single-sequence cache, 5 shapes) fails
+from 5 rows on with the old lowering and passes on both.
+
+## 252. Launch batches (#476): the generated elementwise / copy kernels of a dependency level run as one launch — phi-3.5-mini q4f16 decode's rotary q / k and present K / V copies take one launch per layer instead of four, GPU time 3.022 → 2.964 ms (-1.9 %), wall 3.65 → 3.58 ms, outputs bit-identical (RTX PRO 4500 Blackwell, CUDA) (2026-11-30)
 
 Issue #476, follow-up of §231. Host 68a2a82ba96a, CUDA only (no Vulkan ICD on this host; Vulkan: #544). Raw data and scripts in
-`bench/results/s250/`: `ab.sh` + `ab-pro4500-cuda.log` (main, this build and this build with `SHARPLIGHT_NO_LAUNCH_BATCH=1`, alternated,
+`bench/results/s252/`: `ab.sh` + `ab-pro4500-cuda.log` (main, this build and this build with `SHARPLIGHT_NO_LAUNCH_BATCH=1`, alternated,
 `../s231/run.sh`), `bitwise.sh` (dumps every output of both builds' parity runs through OnnxBench's new `ONNXBENCH_DUMP_OUTPUTS=<dir>` and
 compares them byte for byte), `timeline-pro4500-cuda.txt` (nsys, one layer, `../s231/timeline.py`).
 
@@ -28425,7 +28575,7 @@ Per layer, between the q / k / v `matvec_sk_multi` and attention there now is on
 `batch[rotary q | rotary k | V concat | K past copy]` (g216), instead of rotary q, rotary k, the V concatenation on side lanes and the K
 concatenation after rotary k. The step start's small kernels (casts, gathers, the mask, fills) went into three or four batches.
 
-### 250.1 phi-3.5-mini q4f16 decode (`ab.sh 4`, ms)
+### 252.1 phi-3.5-mini q4f16 decode (`ab.sh 4`, ms)
 
 | round | main wall | main GPU | #476 wall | #476 GPU | no-batch wall | no-batch GPU |
 |---|---:|---:|---:|---:|---:|---:|
@@ -28437,7 +28587,7 @@ concatenation after rotary k. The step start's small kernels (casts, gathers, th
 -58 µs of GPU time per step, ~1.8 µs per layer: more than the ~1 µs per layer estimated in §231.4, because the batch also replaces the
 side lanes' late starts (§231.3) and the step start's kernels.
 
-### 250.2 Where it gains (nsys, `timeline-pro4500-cuda.txt`)
+### 252.2 Where it gains (nsys, `timeline-pro4500-cuda.txt`)
 
 | per layer | main | #476 |
 |---|---:|---:|
@@ -28450,7 +28600,7 @@ The 1.78 µs per layer times 31 layer intervals is the step's 55 µs. In the cap
 between its first small kernels and the first q / k / v matvec (the side lanes' kernels at the step start), against ~4 µs with the
 batches. The fastest step has no such wait in either build (3.4 / 3.3 µs), so the minima above do not include it.
 
-### 250.3 Correctness
+### 252.3 Correctness
 
 * Bit-identical outputs (`bitwise.sh`, CUDA, strict precision) against main d93414fb on all 14 ONNX references here: phi35-mini-q4f16
   (65 outputs: logits and the 64 present K / V), mobilenetv2-12, resnet50-v1-12, segformer-b0, vit-base-patch16-224, yolov10n, yolov8n,

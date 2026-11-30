@@ -40,6 +40,8 @@ public sealed partial class GraphLowerer
         var gate = selection.Pooled || normed ? EnsureDense(AsF32(Ref(n.Inputs[gateInput]), "indexer-gate"), "indexer-gate") : null;
         var poolNorm = selection.Pooled && normed ? EnsureDense(AsF32(Ref(n.Inputs[selection.PoolNormInput]), "indexer-pool-norm"), "indexer-pool-norm") : null;
         var candidates = selection.CandidateGroup > 0 ? DenseInput(n.Inputs[selection.CandidateInput], "indexer-candidates") : null;
+        var positions = selection.PoolRopePositions ? Ref(n.Inputs[selection.PositionInput]) : null;
+        int[] sections = selection.PoolRopeSections ?? [0, 0, 0, 0];
         var output = Produce(n.Output);
         int tableInput = selection.TableInput;
         var seq = n.Inputs.Length > tableInput ? DenseInput(n.Inputs[tableInput], "seq-rows") : null;
@@ -68,6 +70,8 @@ public sealed partial class GraphLowerer
             ("H", heads), ("D", dims), ("BUDGET", selection.Budget), ("GROUP", selection.Group), ("GROUP_POOLED", selection.Pooled),
             ("GROUP_MEAN", selection.Mean), ("POOL_NORM", selection.PoolNormEps > 0f), ("POOL_EPS", selection.PoolNormEps), ("POOL_ROPE", selection.PoolRopeDims),
             ("POOL_BASE", selection.PoolRopeBase), ("POOL_GPTJ", selection.PoolRopeGptj), ("POOL_LAST", selection.PoolRopeLast), ("OWN_GROUP", selection.OwnGroup),
+            ("POOL_MROPE", positions is not null), ("PSEC0", (long)sections[0]), ("PSEC1", (long)sections[1]), ("PSEC2", (long)sections[2]),
+            ("PSEC3", (long)sections[3]), ("PIMROPE", selection.PoolRopeInterleaved),
             ("LOCAL", selection.Local), ("SINK", selection.Sink), ("KEY_NVFP4", selection.Nvfp4), ("TAIL", selection.Tail), ("PER_HEAD", selection.PerHead), ("WIDTH", selection.Width), ("CTX", context),
             ("KEY_F16", keys.Type == DataType.F16), ("WG", IndexerWorkgroup), ("RT_N_PAST", seq is null ? Slot(n) : 0),
             ("KV_COMP", compression), ("COMP_SLOT_CTX", seq is null || compression == 1 ? 0 : SlotContext(n, keys)),
@@ -77,11 +81,11 @@ public sealed partial class GraphLowerer
         for (long firstRow = 0; firstRow < maxRows; firstRow += sliceRows)
         {
             long first = firstRow;
-            KernelArg[] args = [Pointer(q), Pointer(keys), Pointer(weights ?? q), Pointer(gate ?? q), Pointer(poolNorm ?? q), Pointer(candidates ?? q), Pointer(scores), Pointer(output),
+            KernelArg[] args = [Pointer(q), Pointer(keys), Pointer(weights ?? q), Pointer(gate ?? q), Pointer(poolNorm ?? q), Pointer(candidates ?? q), Pointer(positions ?? q), Pointer(scores), Pointer(output),
                 new PointerArg(_runtime, 0), .. SeqArgs(seq, pages), TokenArg(q), new UIntArg((uint)first)];
             TensorRef[] tables = PresentTables(seq, pages);
             TensorRef[] inputs = [q, keys, .. weights is null ? [] : (TensorRef[])[weights], .. gate is null ? [] : (TensorRef[])[gate], .. poolNorm is null ? [] : (TensorRef[])[poolNorm],
-                .. candidates is null ? [] : (TensorRef[])[candidates], .. tables];
+                .. candidates is null ? [] : (TensorRef[])[candidates], .. positions is null ? [] : (TensorRef[])[positions], .. tables];
             Func<Bindings, long> rows = b => Math.Min(sliceRows, Rows(b, q) - first);
             Emit($"indexer scores {n.Output.Name}", [n],
                 [new KernelVariant(b => Rows(b, q) > first, scoreKernel, b => new Grid(Grid.Div(groups, IndexerWorkgroup), (uint)rows(b)))],

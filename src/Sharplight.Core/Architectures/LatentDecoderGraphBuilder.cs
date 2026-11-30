@@ -28,6 +28,7 @@ internal sealed partial class LatentDecoderGraphBuilder
     private readonly SparseAttentionIndexer? _indexer;
     private readonly AttentionResiduals? _residuals;   // Kimi K3: block attention residuals instead of the running residual sum
     private readonly StateDefinition?[] _indexerCaches;
+    private readonly StateDefinition?[] _indexerPositionCaches;   // M-RoPE value-pooled indexers: each row's rotary positions
     private Value? _previousSelection;   // while a graph is built: the last indexer selection, which layers without their own indexer reuse
     private Func<Value, Value>? _indexerRotate;   // while a graph is built: the indexer's rotary embedding
     private Value? _logPositions;   // while a graph is built: ln(pos + 1) of every row for the SSMax factors
@@ -103,6 +104,10 @@ internal sealed partial class LatentDecoderGraphBuilder
             && SparseAttentionIndexer.IsPresent(_src.Weight, $"layers.{il}.")
                 ? _indexer.CreateKeyCache(_src.Weight, $"layers.{il}.", $"layers.{il}", options.KvCacheType)
                 : null)];
+        _indexerPositionCaches = [.. Enumerable.Range(0, _hp.LayerCount).Select(il => _indexerCaches[il] is not null
+            && _indexer!.NeedsPositionCache(_src.Weight, $"layers.{il}.", IndexerRopeDims(il), _hp.Sections)
+                ? SparseAttentionIndexer.CreatePositionCache($"layers.{il}")
+                : null)];
         // The NextN draft head (DeepSeek-V3: one MTP layer after the trunk's, see MtpDraftHead.FirstNextnModule) with its own cache;
         // not with hyper-connections (the hidden state is several residual streams).
         // Not with two attention geometries either (dots.3's NextN layer has the sliding one, which llama.cpp does not run).
@@ -148,6 +153,11 @@ internal sealed partial class LatentDecoderGraphBuilder
                 if (_indexerCaches[il] is { } keys)
                 {
                     states.Add(keys);
+                }
+
+                if (_indexerPositionCaches[il] is { } indexerPositions)
+                {
+                    states.Add(indexerPositions);
                 }
             }
 
@@ -403,13 +413,18 @@ internal sealed partial class LatentDecoderGraphBuilder
 
         if (_indexerCaches[il] is { } keys)
         {
-            // An indexer without rotary embedding (Kimi K3.1) scores the whole rows as they are.
-            int ropeDims = _indexer.Options.RopeStyle == "none" ? 0 : _attentions[il].Parameters.RopeDims;
-            return queryInput => _previousSelection = _indexer.Select(b, h, queryInput, p, keys, ropeDims, _indexerRotate!, _logPositions, _hp.RopeBase);
+            int ropeDims = IndexerRopeDims(il);
+            var mrope = _indexerPositionCaches[il] is { } positionCache
+                ? (positionCache, _ropePositions!, _hp.Sections, _hp.RopeSectionsInterleaved)
+                : ((StateDefinition, Value, int[], bool)?)null;
+            return queryInput => _previousSelection = _indexer.Select(b, h, queryInput, p, keys, ropeDims, _indexerRotate!, _logPositions, _hp.RopeBase, mrope);
         }
 
         return _ => _previousSelection ?? throw new InvalidDataException($"latent_decoder: layer {il} reuses an indexer selection, but no earlier layer has an indexer.");
     }
+
+    // An indexer without rotary embedding (Kimi K3.1) scores the whole rows as they are.
+    private int IndexerRopeDims(int il) => _indexer!.Options.RopeStyle == "none" ? 0 : _attentions[il].Parameters.RopeDims;
 
     // The layer on hyper-connected residual streams [T, N·H] (StreamHyperConnections modules attention_hc / mlp_hc around the sub-layers).
     private Value HyperConnectedLayer(GraphBuilder b, Value x, string p, int il, Value headIds, Func<Value, Value> rotate, Value? temperature,
