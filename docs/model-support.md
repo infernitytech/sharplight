@@ -919,8 +919,8 @@ preprocessing (`SiglipVlPreprocessTests` `hf:tiny-random-internvl`), and OpenGVL
 transformers in float32 on the same checkpoint (`InternVl3_1b_hf_safetensors_match_transformers`: `internvl_reference.py` without `--gguf` /
 `--mmproj`, references and the moon PNGs in `hf/InternVL3-1B-hf`): embeddings 1.5e-5 relative rms, top logits within 0.01, 64 greedy tokens
 identical on 448×448 and 896×448 (CPU). GPU (#254, 2026-11-30, `SHARPLIGHT_TEST_PROVIDER=cuda` on an RTX PRO 4500 Blackwell, main 75d8f6c9):
-the bf16 tower runs on the GPU without changes — InternVL3-1B-hf embeddings 1.5e-3 / 1.5e-3 relative rms (448×448 / 896×448; the GGUF f16 route is
-in the same range), top logits within 0.015, 64 greedy tokens identical on both images; tiny-random-internvl / -rms 4.4e-7 / 4.6e-7. Not run on
+the bf16 tower runs on the GPU without changes — InternVL3-1B-hf embeddings 1.5e-3 / 1.5e-3 relative rms (448×448 / 896×448, under the
+test's 5e-3 GPU bound), top logits within 0.015, 64 greedy tokens identical on both images; tiny-random-internvl / -rms 4.4e-7 / 4.6e-7. Not run on
 Vulkan (no Vulkan ICD on that machine; the f16 GGUF route of the tower passes there, #100).
 
 **llama4 (#130, 2026-11-27).** Llama 4 Scout / Maverick (`clip.projector_type` `llama4`, the `llama4` text model, canonical `decoder`):
