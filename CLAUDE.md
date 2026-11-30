@@ -410,7 +410,7 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   for both (one- and two-row dots alike)).
   `IntDot.FusedDot2` (two rows per activation pass, bit-identical to two `FusedDot`s; AVX2 Q4_K / Q6_K, every sdot format) drives
   `MatMulOp`'s decode rows in pairs on the sdot tiers only (#327 §183: off on AVX2, where the 8-thread decode is memory bound and the
-  lm_head was slower; on Arm64 only the `IntDot.PrefersFusedDot2` formats, i.e. not Q5_1 nor `neon`-tier Q5_0, slower in pairs on the N2, #344 §183.1; `SHARPLIGHT_CPU_INT_DOT_ROW_PAIRS=0/1` overrides) and `MatMulIdOp`'s single MoE items at K ≤ 512 (`PrefersFusedDot2` formats).
+  lm_head was slower; on Arm64 only the `IntDot.PrefersFusedDot2` formats, i.e. not Q5_1 nor `neon`-tier Q5_0, slower in pairs on the N2, #344 §183.1; decode tok/s gains nothing from pairs on the N2, unresolved on the noisy M1 VM, #349 §183.2; `SHARPLIGHT_CPU_INT_DOT_ROW_PAIRS=0/1` overrides) and `MatMulIdOp`'s single MoE items at K ≤ 512 (`PrefersFusedDot2` formats).
   `SHARPLIGHT_CPU_INT_DOT_EXCLUDE=<regex>` keeps f32 activations for matmuls whose weight name matches, for bisecting int-dot drift.
   Int-dot logits drift about 0.09 RMS from f32 on Raon-1-mini, which is less than llama.cpp CPU's own q8_K drift (0.115; #125). A CPU-only flip at a
   margin below ~0.3 is a near tie, not a bug. To compare runtimes on one history, the CLI `--trace` takes `SHARPLIGHT_TRACE_IDS=<id,...>`
@@ -444,7 +444,7 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   `bench/results/onnx-cpu-289/ab.sh` uses them). Winograd `auto` runs on AVX-512 from batch 16 (Mask R-CNN's mask head, ResNet-50 ≥ b16),
   on any topology since #318 (§177): on several L3s its tasks are split into one contiguous range per L3 (`CpuParallel.For(n, body, caches)`,
   `CpuThreadJob` starts each thread in the range of its CPU's cache, `CpuTopology.LastLevelCaches` / `CurrentLastLevelCache` from Linux sysfs;
-  `SHARPLIGHT_CPU_NO_WINOGRAD_CACHE_SPLIT=1` off). Task scratch bound: 192 KiB with AVX-512, 448 KiB on AVX2 / below at ≤ 16 threads (#333, §235;
+  `SHARPLIGHT_CPU_NO_WINOGRAD_CACHE_SPLIT=1` off). Task scratch bound: 192 KiB with AVX-512 (Zen 4 / Zen 5, §177 / §236), 448 KiB on AVX2 / below at ≤ 16 threads (#333, §235;
   `SHARPLIGHT_CPU_WINOGRAD_SCRATCH_KB=n` for sweeps). On 68a2a82ba96a (EPYC 7663) the runner's cgroup caps a process at ~48 CPUs (`/sys/fs/cgroup/cpu.max`):
   the default thread count there is 48, not 112, and more threads get throttled. Under the swarm's load, compare CPU kernels by per-op minima (`SHARPLIGHT_CPU_PROFILE=min`,
   `bench/results/onnx-cpu-318/perop.sh`) with the direct convs of the same run as a noise control; model minima move by ±30 %. The channels-last conv prefetches its next

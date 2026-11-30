@@ -43,7 +43,8 @@ internal sealed unsafe class WinogradConvOp : CpuOp
     /// Upper bound of a task's transformed input and product scratch with AVX-512 (bytes), a fifth of a 1 MB L2: the task's weight
     /// chunks and input patches pass through the same L2, and small tasks balance better. Inside ResNet-50 at batch 16 / 32 tasks of
     /// one 8-tile group ran the 3x3 convs 8-9 % faster than the 16-32-tile tasks of a 640 KiB bound on 16 threads over two
-    /// CCDs, and no slower on one CCD (docs/benchmarks.md §177).
+    /// CCDs, and no slower on one CCD (docs/benchmarks.md §177; the same on the Zen 5 Ryzen 9950X, where 320-640 KiB lose
+    /// 5-30 % outside the mask head on one CCD, §236).
     /// </summary>
     private const long ScratchBytes512 = 192 * 1024;
 

@@ -23683,7 +23683,70 @@ much slower than the one of §170.1 for llama.cpp too (tg128 86.3 → 56.4 for Q
 is slower (Q5_0 gate 0.191 → 0.347 ms per call, attention 0.124 → 0.190 ms), so its rows say nothing about #327. A direct A/B on
 one host is needed: `cpu_vs_llama.py --ab-env SHARPLIGHT_CPU_INT_DOT_ROW_PAIRS=0` (#344) adds a "tg128,
 SHARPLIGHT_CPU_INT_DOT_ROW_PAIRS=0" row per model to both bench steps of `macos.yml` from the next run on. The M1 micro bench rows
-and that A/B come from the next run (follow-up issue).
+and that A/B are in §183.2.
+
+### 183.2 M1 micro bench and the decode A/B (#349): no format slower in pairs on the M1, no decode gain from pairs on the N2, none resolvable on the M1
+
+Read from `macos.yml` runs of main with `bench/arm64/read_ci_results.py --run <id>`. Raw annotations: runs 46304444988, 46307700909,
+46355779625 and 46391135587 in [`bench/results/arm64-349/`](../bench/results/arm64-349) (the last was still running: no M1 micro bench
+in it), the others in `arm64-347`, `s188`, `s194.1`, `s193.2`, `arm64-396` and `arm64-426`. Nothing was run for this section.
+
+**M1 VM micro bench** (`IntDotSdotTests.MatvecMicroBench`, one thread, 16 MiB of K = 1024 rows, weight GB/s; the `macos` job of run
+46252973191, with #342's per-form Q5_0 spread. Range = pairs / fused over the seven runs that have the M1 rows):
+
+| format | `neondot` fused | row pairs | x of fused | range | | `neon` fused | row pairs | x of fused | range |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Q8_0 | 16.1 | 26.4 | 1.64x | 1.61-1.68 | | 13.8 | 20.5 | 1.49x | 1.45-1.56 |
+| Q4_0 | 8.2 | 12.6 | 1.54x | 1.52-1.56 | | 9.3 | 9.9 | 1.06x | 1.06-1.43 |
+| Q5_0 | 8.1 | 11.6 | 1.42x | 1.12-1.44 | | 7.7 | 8.6 | 1.12x | 1.06-1.30 |
+| Q4_K | 8.4 | 12.8 | 1.52x | 1.06-1.53 | | 9.0 | 9.5 | 1.05x | 1.03-1.36 |
+| Q6_K | 13.6 | 14.1 | 1.03x | 1.03-1.05 | | 10.6 | 11.0 | 1.03x | 1.03-1.04 |
+| Q4_1 | 8.3 | 10.1 | 1.22x | 1.20-1.22 | | 7.3 | 8.7 | 1.18x | 1.18-1.20 |
+| Q5_1 | 6.1 | 6.1 | 1.00x | 0.99-1.01 | | 5.6 | 6.4 | 1.13x | 1.10-1.14 |
+| Q5_K | 12.1 | 12.6 | 1.05x | 1.04-1.06 | | 8.6 | 8.9 | 1.04x | 1.03-1.05 |
+| IQ4_NL | 11.5 | 12.9 | 1.12x | 1.11-1.13 | | 9.7 | 9.5 | 0.97x | 0.97-1.06 |
+| IQ4_XS | 13.2 | 14.1 | 1.07x | 1.06-1.08 | | 8.6 | 9.0 | 1.05x | 1.03-1.05 |
+
+The wide ranges of Q4_K and Q5_0 on `neondot` (and Q4_0, Q4_K, Q5_0 on `neon`) come from the one-row loop, which runs at one of two
+rates per process (Q4_K 7.7-8.4 or 12.2-12.8 GB/s) while the paired rate stays at 11.6-13.6 GB/s (1.5x or 1.06-1.09x of it). Q5_0 with the cmtst spread on `neondot`
+still gains on the M1 (1.12-1.44x) and is level to slightly ahead on the N2 (1.01-1.06x in the ten runs with #342; 1.20x with
+the table in §183.1). On the N2 §183.1's other figures repeat, except that Q4_0's 1.41x is 1.10-1.16x in nine of the ten later runs and
+1.33x in the other (its one-row rate is 7.0-7.8 GB/s in all ten, 6.0 in §183.1).
+
+**Decode A/B**: tok/s, mean ± sd of 3 runs of 64 steps after the 128-token prompt, default (pairs) / `SHARPLIGHT_CPU_INT_DOT_ROW_PAIRS=0`,
+ratio in brackets. Until #385 the two variants ran one after the other; since then their runs are interleaved, so only the interleaved
+rows carry the conclusion:
+
+| Run | N2 Qwen2.5-0.5B Q4_K_M | N2 Qwen3-0.6B Q8_0 | M1 VM Qwen2.5-0.5B Q4_K_M | M1 VM Qwen3-0.6B Q8_0 |
+| --- | --- | --- | --- | --- |
+| 46247231901 (sequential) | 56.4 ± 0.4 / 58.1 ± 1.6 (0.97x) | 54.7 ± 1.4 / 54.6 ± 1.1 (1.00x) | 44.3 ± 4.3 / 42.1 ± 3.5 (1.05x) | 35.9 ± 6.9 / 36.6 ± 7.0 (0.98x) |
+| 46252973191 (sequential) | 53.6 ± 0.3 / 57.2 ± 1.7 (0.94x) | 52.2 ± 1.6 / 55.1 ± 0.6 (0.95x) | 76.5 ± 21.6 / 48.6 ± 8.3 (1.57x) | 46.1 ± 10.9 / 60.5 ± 2.9 (0.76x) |
+| 46279319224 (sequential) | 57.5 ± 3.0 / 59.0 ± 1.8 (0.97x) | 56.6 ± 0.2 / 55.9 ± 0.9 (1.01x) | 48.1 ± 4.8 / 40.6 ± 4.4 (1.18x) | 29.3 ± 7.1 / 37.1 ± 6.0 (0.79x) |
+| 46283596035 (sequential) | 52.2 ± 3.4 / 59.0 ± 1.4 (0.88x) | 51.2 ± 1.4 / 54.4 ± 0.5 (0.94x) | 62.2 ± 8.7 / 43.0 ± 16.2 (1.45x) | 36.0 ± 9.4 / 51.0 ± 9.3 (0.71x) |
+| *geometric mean, sequential* | 0.94x | 0.98x | 1.30x | 0.80x |
+| 46304444988 | 57.8 ± 0.2 / 57.2 ± 1.6 (1.01x) | 56.1 ± 1.4 / 57.2 ± 0.5 (0.98x) | 58.1 ± 5.0 / 45.8 ± 11.9 (1.27x) | 41.1 ± 7.2 / 40.1 ± 8.3 (1.02x) |
+| 46307700909 | 55.2 ± 0.6 / 58.1 ± 0.2 (0.95x) | 53.2 ± 0.3 / 54.3 ± 1.7 (0.98x) | 68.6 ± 10.7 / 61.0 ± 13.1 (1.12x) | 49.7 ± 5.2 / 48.5 ± 0.3 (1.02x) |
+| 46317118261 | 68.3 ± 0.5 / 63.8 ± 0.7 (1.07x) | 66.8 ± 1.1 / 67.8 ± 1.7 (0.99x) | 51.9 ± 4.7 / 57.3 ± 5.9 (0.91x) | 31.8 ± 18.8 / 46.9 ± 5.6 (0.68x) |
+| 46328547718 | 58.9 ± 0.3 / 60.0 ± 0.7 (0.98x) | 57.7 ± 0.9 / 58.8 ± 0.1 (0.98x) | 42.7 ± 3.4 / 36.1 ± 9.3 (1.18x) | 44.2 ± 3.4 / 37.1 ± 2.2 (1.19x) |
+| 46355779625 | 56.1 ± 1.0 / 58.7 ± 0.2 (0.96x) | 58.1 ± 0.9 / 57.5 ± 1.1 (1.01x) | 39.3 ± 7.6 / 44.7 ± 5.7 (0.88x) | 47.0 ± 4.8 / 39.5 ± 6.3 (1.19x) |
+| 46391135587 | 58.0 ± 0.4 / 58.2 ± 1.0 (1.00x) | 57.1 ± 0.3 / 56.4 ± 2.3 (1.01x) | 35.0 ± 4.5 / 41.0 ± 2.8 (0.85x) | 37.4 ± 2.4 / 30.1 ± 7.5 (1.24x) |
+| **geometric mean, interleaved** | **0.99x** | **0.99x** | **1.02x** | **1.04x** |
+
+Interleaved, the N2 gets 0.99x from pairs in both models (the per-run ratios' sd is 0.04 and 0.015), so pairs give no decode gain there, and no
+loss outside the noise. The sequential rows lean to `=0` (0.94x / 0.98x, §188's 5-6 % among them); the interleaved ones do
+so only for Qwen2.5 in two of six runs (0.95x / 0.96x), against 1.07x in another. The M1 VM's 1.02x and 1.04x have a per-run
+sd of 0.17-0.22: six runs cannot resolve a gain or a loss of several per cent, and the sequential rows (1.30x and 0.80x) contradict each
+other. So the micro bench's 1.5x for Q8_0 does not reach decode on either host as far as these runs can show.
+
+A likely reason (not profiled): in run 46252973191's T = 1 profile, Qwen3-0.6B's Q8_0 matmuls take 15.7 ms per step for about 630 MB
+of weights, i.e. ~10 GB/s per N2 thread. One thread alone does 12.6 GB/s with single rows and 19.9 with pairs, so the four vCPUs are
+already below the one-row rate, which points at the memory they share rather than at the dot, as on x86 (§183). The profile also counts 37 %
+attention, which pairs do not touch.
+
+`IntDot.PrefersFusedDot2` stays as it is. No format is slower in pairs on the M1 beyond noise: the lowest is IQ4_NL on `neon` at 0.97x in
+one of seven runs (median 1.05x), and Q5_1 is 0.99-1.01x on `neondot`. The exclusions of #344 (Q5_1; Q5_0 on `neon`) stay for the N2
+(Q5_1 0.97x / 0.87x, Q5_0 `neon` 0.96x, medians); the M1 alone would gain 1.13x / 1.25x on the `neon` form, which it
+never runs, because it has `sdot`. Pairs stay on by default on the sdot tiers: they cost nothing measurable in decode, and they are the faster form for one thread.
 
 ## 184. Arm64 CPU: fused NEON int-dot matvecs for Q4_1 / Q5_1 / Q5_K / IQ4_NL / IQ4_XS (#328; x86 emulation: single-thread matvec 1.2-2.3x of decode + dot; Arm64 numbers from the next macos.yml run) (AMD Ryzen 9 9950X, loaded shared host, emulated `sdot`) (2026-11-29)
 
@@ -23786,8 +23849,8 @@ Tests on the Arm64 runners in this run: Sharplight.Cpu.Tests 2382 passed / 0 fai
 354 / 0 (1 skipped), so `IntDotSdotTests` passed on both forms there. The later run
 [46307700909](https://github.com/infernitytech/sharplight/actions/runs/46307700909) (4c2d463a, with #342) repeats the five rows
 within 0.1 GB/s (Q5_1 still on the table there: 4.4 / 3.5 GB/s) and its Arm64 tests are green again (2398 / 0 on the N2, 354 / 0
-on `neon`). No Apple M1 rows: the micro bench step on macOS is in the `metal-bench` job, which runs only on `macos/metal-*`
-branches, so main runs skip it.
+on `neon`). The M1's rows of that run (`macos` job) are in
+[`bench/results/arm64-349/`](../bench/results/arm64-349) and §183.2.
 
 ## 185. ONNX CPU: yolov10n PSA's `/model.10/Concat` with no copy left (the Split source `cv1` writes into the concat too, the ffn residual over its dead Split half; Concat 5 → 4 ops, 0.291-0.311 → 0.261-0.287 ms; whole-model minima within the host's noise) (AMD EPYC 7663, 8 threads, loaded shared host) (2026-11-29)
 
@@ -24050,7 +24113,8 @@ pp128 352.1 ± 11.3 vs 353.7 ± 45.9 (1.00x), pp512 435.4 ± 55.1 vs 317.7 ± 29
 
 Decode in the same run, for #349 (tg, 3 runs of 64 steps after 128): N2 Qwen2.5 Q4_K_M 53.6 ± 0.3 with row pairs against 57.2 ± 1.7
 with `SHARPLIGHT_CPU_INT_DOT_ROW_PAIRS=0`, Qwen3 Q8_0 52.2 ± 1.6 against 55.1 ± 0.6. The quiet N2 is 5-6 % faster without pairs
-in both models, although its micro bench has pairs at 1.57x for Q8_0. The M1 VM splits (Qwen2.5 76.5 ± 21.6 vs 48.6 ± 8.3, Qwen3
+in both models, although its micro bench has pairs at 1.57x for Q8_0
+(two sequential runs; interleaved, the difference is gone, §183.2). The M1 VM splits (Qwen2.5 76.5 ± 21.6 vs 48.6 ± 8.3, Qwen3
 46.1 ± 10.9 vs 60.5 ± 2.9). Decode attention: `CachedAttention.tiled` is 37 % (N2) / 47 % (M1) of the T = 1 profile of Qwen3-0.6B at
 depth 512-576, 0.34 / 0.40 ms per call against 0.22 / 0.20 ms in the micro bench at past 512 (follow-up issue).
 
@@ -27326,3 +27390,86 @@ for the mask head (640 KiB, 30-tile tasks). A thread-count bound fitted to one h
 
 Tests: Sharplight.Cpu.Tests 2480 pass (avx2 here); the Winograd / concat-in-place classes also pass at `v128`, on 8 threads,
 and with `SHARPLIGHT_CPU_WINOGRAD_SCRATCH_KB=64`.
+
+## 236. ONNX CPU: #318's Winograd cache split and 8-tile tasks on the Ryzen 9950X (Zen 5, AVX-512) — confirmed, no change: against the direct conv the Winograd convs take -18 … -26 % on 16 threads over both CCDs and unpinned, -38 … -40 % on one CCD, Mask R-CNN's mask head -19 … -27 % and -35 %; 192 KiB stays the best task bound (AMD Ryzen 9 9950X) (2026-11-30)
+
+Issue #332 (follow-up of §177 / #318; §165 measured this machine before the split). Machine: fedora-blackwell, AMD Ryzen 9 9950X
+(Zen 5, two CCDs of 8 cores, 1 MB L2 per core, 32 MB L3 per CCD; CPUs 0-7 + 16-23 / 8-15 + 24-31 share one L3), AVX-512 tier. The host
+was nearly idle (a desktop session; the load averages of 4-18 in the labels are the benchmark's own threads), unlike the runs of §165
+and §177. Method as in §177: per-op minima (`SHARPLIGHT_CPU_PROFILE=min`, `perop.sh`), interleaved variants, best of 6 rounds, sums of
+the convs Winograd takes (ResNet-50: 64 ch 56², 128 ch 28², 256 ch 14²; Mask R-CNN photo: the mask head's four 32x256x14x14), with the
+direct 7x7x512 convs as control (equal within 1-2 % on 16 threads and unpinned, up to 7 % apart on one CCD at b16). Variants: this build (`sl`), this build with the direct conv
+(`SHARPLIGHT_CPU_WINOGRAD=0`), `nosplit` (`SHARPLIGHT_CPU_NO_WINOGRAD_CACHE_SPLIT=1`) and `base` = the pre-#318 build 80a7fd90 (direct on
+two CCDs, Winograd with 640 KiB tasks on one). Raw data: [`bench/results/onnx-cpu-332/`](../bench/results/onnx-cpu-332) (`ab.sh`,
+`summarize.py`; `ab.jsonl`, `sweep.jsonl`, `avx2.jsonl`, `mask.jsonl` the Mask R-CNN repeat with 40 runs per process). Parity against the ORT
+references passed on every row.
+
+### 236.1 Against the direct conv and the pre-#318 build (Winograd convs, ms, best of 6; model min in ms)
+
+| model | threads | direct | pre-#318 | #318 | #318 / direct | #318, no split | model min pre-#318 → #318 |
+|---|---|---:|---:|---:|---:|---:|---:|
+| ResNet-50 b16 | 16, both CCDs | 12.20 | 12.18 | **9.95** | -18 % | 10.01 | 49.6 → 47.5 |
+| ResNet-50 b16 | unpinned (32) | 12.43 | 12.39 | **9.74** | -22 % | 9.99 | 52.7 → 51.6 |
+| ResNet-50 b16 | 8, one CCD | 21.67 | 14.38 | **13.38** | -38 % | 13.37 | 71.4 → 69.4 |
+| ResNet-50 b32 | 16, both CCDs | 24.24 | 24.05 | 18.34 | -24 % | **17.69** | 113.2 → 109.5 |
+| ResNet-50 b32 | unpinned (32) | 24.11 | 24.20 | **17.85** | -26 % | 18.30 | 117.5 → 116.6 |
+| ResNet-50 b32 | 8, one CCD | 43.35 | 27.67 | 26.06 | -40 % | 25.66 | 148.9 → 146.4 |
+| Mask R-CNN mask head | 16, both CCDs | 7.45 | 7.48 | **6.04** | -19 % | 6.17 | 106.6 → 111.9 (noise, 236.3) |
+| Mask R-CNN mask head | unpinned (32) | 7.41 | 7.48 | **5.41** | -27 % | 5.74 | 114.6 → 115.3 |
+| Mask R-CNN mask head | 8, one CCD | 13.13 | **8.20** | 8.56 | -35 % | 8.52 | 133.8 → 138.3 (236.3) |
+
+No configuration loses to the direct conv, so the 9950X needs no topology condition. The gains match the 7950X's
+(§177.4: -21 / -18 % at b16, -27 / -19 % at b32, -35 / -37 % for the mask head, against a build that ran the direct conv there). §165.2's
+result on this machine (16 threads: Winograd about equal to direct at b16) does not repeat even with 640 KiB tasks and no split
+(10.27 ms); that run was on a loaded host and an older build, the cause was not isolated.
+
+Where the gain comes from (`sweep.jsonl`, best of 4, against `direct` above; ms, direct → 640 KiB without split → 192 KiB without split):
+on 16 threads mostly Winograd itself (b16 12.20 → 10.27 → 9.98, b32 24.24 → 19.90 → 17.87, mask head 7.45 → 6.32 → 5.83), unpinned in
+ResNet-50 mostly the smaller tasks (b16 12.43 → 12.24 → 10.16, b32 24.11 → 23.06 → 18.42; mask head 7.41 → 6.35 → 5.67). The split on its own is worth 2-6 % unpinned (256 ch 14x14: 5.38 → 4.95 ms at b16,
+9.47 → 8.74 at b32) and is neutral on 16 pinned threads: medians 10.13 against 10.33 at b16, 18.58 against 18.29 at b32, with the
+64-channel convs 9-11 % slower and the 256-channel ones faster (b16) or equal (b32). It stays. On one CCD there is one cache, so `sl` and
+`nosplit` run the same schedule; their differences there (0-2 %) are the noise floor.
+
+### 236.2 Task bound (`SHARPLIGHT_CPU_WINOGRAD_SCRATCH_KB`, split on, Winograd convs, ms, best of 4; `sweep.jsonl`)
+
+| model | threads | 128 KiB | 192 | 320 | 448 | 640 |
+|---|---|---:|---:|---:|---:|---:|
+| ResNet-50 b16 | 16 | 9.91 | 10.01 | 11.25 | 11.88 | 11.46 |
+| ResNet-50 b16 | unpinned | 9.89 | 9.79 | 11.18 | 11.91 | 12.00 |
+| ResNet-50 b16 | 8 | 13.40 | 13.48 | 14.37 | 16.47 | 14.68 |
+| ResNet-50 b32 | 16 | 18.24 | 18.08 | 20.16 | 22.98 | 21.25 |
+| ResNet-50 b32 | unpinned | 17.70 | 17.88 | 19.91 | 22.99 | 22.78 |
+| ResNet-50 b32 | 8 | 26.10 | 26.33 | 27.59 | 31.53 | 28.34 |
+| Mask R-CNN mask head | 16 | 6.04 | 5.98 | 6.53 | 7.43 | 6.65 |
+| Mask R-CNN mask head | unpinned | 5.47 | 5.41 | 6.05 | 6.63 | 5.86 |
+| Mask R-CNN mask head | 8 | 8.50 | 8.59 | 8.47 | 10.57 | 8.35 |
+
+192 KiB (one 8-tile group per task) is best or within 1 % of it in every row except the mask head on one CCD, where 640 KiB is 3 % faster,
+like the pre-#318 build there (4 %). 128 KiB equals 192 (within 1.3 %), larger bounds cost 5-30 % elsewhere. `ScratchBytes512` stays.
+
+### 236.3 Mask R-CNN model time
+
+The model minima of the first run had #318 5 % behind the pre-#318 build on 16 threads while the mask head was 1.4 ms faster. Repeated with
+40 runs per process (`mask.jsonl`, 6 rounds, best / median of the process minima): 16 threads pre-#318 100.7 / 104.5, direct 105.6 / 106.2,
+#318 103.1 / 105.2 ms (process minima range over 101-118 ms); one CCD 137.4 / 138.1, 146.0 / 147.0, 140.0 / 141.2 ms. Against the direct conv of the
+same build #318 wins in both; the pre-#318 build's remaining 2 % on one CCD appears in every round and is larger than the mask head's
+0.2 ms, so about 2.4 ms sit in other operators changed between the two builds (follow-up #505).
+
+### 236.4 AVX2 tier on the same CPU (`SHARPLIGHT_CPU_ISA=avx2`, Winograd convs, ms, best of 4; `avx2.jsonl`)
+
+§235's 448 KiB bound for ≤ 16 threads was fitted on the EPYC 7663 (512 KB L2). On the 9950X, which takes this tier only when forced:
+
+| model | threads | pre-#318 | `auto` (448 KiB; 192 unpinned) | 192 | 320 | 640 |
+|---|---|---:|---:|---:|---:|---:|
+| ResNet-50 b8 | 16 | 7.48 | 7.68 | 8.97 | **7.03** | 7.35 |
+| ResNet-50 b8 | 8 | 11.28 | 11.83 | 11.03 | **10.93** | 11.46 |
+| ResNet-50 b8 | unpinned | 8.11 | 7.69 | 7.62 | 7.75 | **7.38** |
+| ResNet-50 b16 | 16 | 14.22 | 15.14 | 14.53 | **13.75** | 16.00 |
+| ResNet-50 b16 | 8 | **20.92** | 22.36 | 21.74 | 21.98 | 20.95 |
+| ResNet-50 b16 | unpinned | 16.79 | **13.91** | 13.95 | 14.79 | 15.56 |
+| Mask R-CNN mask head | 16 | **8.03** | 8.65 | 8.18 | 8.16 | 8.20 |
+| Mask R-CNN mask head | 8 | **12.21** | 13.37 | 13.02 | 12.84 | 12.32 |
+| Mask R-CNN mask head | unpinned | 8.15 | 7.78 | 7.77 | **7.68** | 7.71 |
+
+320 KiB beats 448 KiB on ≤ 16 threads in every row here (by 2-9 %), while on the EPYC 448 is 1-7 % ahead in five of six
+(§235.2), and no bound wins everywhere. A CPU with AVX-512 does not run this tier by default, so the rule keeps the EPYC's value.
