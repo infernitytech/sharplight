@@ -47,13 +47,13 @@ public sealed class QuantizedFormatsImportTests(ITestOutputHelper output)
         { "tiny/tiny-llama-torchao-int8wo", "q8z_g128" },
         { "tiny/tiny-llama-torchao-int8wo-g128", "q8z_g128" },
         { "tiny/tiny-llama-torchao-float8wo", "f8e4m3_b128" },
-        { "tiny/tiny-llama-torchao-int4-g32", "bf16" },
-        { "tiny/tiny-llama-torchao-int4-g64", "bf16" },
-        { "tiny/tiny-llama-torchao-int4-g128", "bf16" },
+        { "tiny/tiny-llama-torchao-int4-g32", "q4_1" },
+        { "tiny/tiny-llama-torchao-int4-g64", "q4_1" },
+        { "tiny/tiny-llama-torchao-int4-g128", "q4_1" },
         { "tiny/tiny-llama-torchao-int4-tile-g32", "q4_1" },
         { "tiny/tiny-llama-torchao-int4-tile-g64", "q4_1" },
         { "tiny/tiny-llama-torchao-int4-tile-g128", "q4_1" },
-        { "tiny/tiny-llama-torchao-int4-tile-hqq-g64", "bf16" },
+        { "tiny/tiny-llama-torchao-int4-tile-hqq-g64", "q4_1" },
         { "tiny/tiny-llama-torchao-int4-tile-prescale", "bf16" },
         { "tiny/tiny-llama-torchao-int4-f8dyn", "q4z_g128" },
         { "tiny/tiny-llama-torchao-intx-4bit-g32", "q4z_g32" },
@@ -73,9 +73,21 @@ public sealed class QuantizedFormatsImportTests(ITestOutputHelper output)
 
     [Theory]
     [MemberData(nameof(Checkpoints))]
-    public void DequantizesLikeTheLibraryOnCpu(string checkpoint, string type) => QuantizedImportTests.Check(output, checkpoint, type, vulkan: false);
+    public void DequantizesLikeTheLibraryOnCpu(string checkpoint, string type) => QuantizedImportTests.Check(output, checkpoint, type, vulkan: false, Tolerance(checkpoint));
 
     [Theory]
     [MemberData(nameof(Checkpoints))]
-    public void DequantizesLikeTheLibraryOnVulkan(string checkpoint, string type) => QuantizedImportTests.Check(output, checkpoint, type, vulkan: true);
+    public void DequantizesLikeTheLibraryOnVulkan(string checkpoint, string type) => QuantizedImportTests.Check(output, checkpoint, type, vulkan: true, Tolerance(checkpoint));
+
+    /// <summary>
+    /// torchao int4 in the default <c>plain</c> format and with HQQ qparams: q4_1 with the bias zero - 8 * scale rounded to f16 (#522), within
+    /// half an f16 ulp of the bias of the formula in f32 (the biases stay below 0.25: 2^-14 measured, 2^-13 allowed); against the BF16 output
+    /// of torchao's kernel (HQQ) also one BF16 ulp of the value.
+    /// </summary>
+    private static double Tolerance(string checkpoint) => checkpoint switch
+    {
+        "tiny/tiny-llama-torchao-int4-g32" or "tiny/tiny-llama-torchao-int4-g64" or "tiny/tiny-llama-torchao-int4-g128"
+            or "tiny/tiny-llama-torchao-int4-tile-hqq-g64" => 1.0 / 8192,
+        _ => 0,
+    };
 }

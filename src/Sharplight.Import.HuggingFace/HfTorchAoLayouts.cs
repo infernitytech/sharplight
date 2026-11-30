@@ -17,7 +17,8 @@ namespace Sharplight.Import.HuggingFace;
 /// <c>target_dtype</c>'s 1 to 8 bits (up to 4 bits become <c>q4z_*</c>).</item>
 /// <item><c>Int4WeightOnlyConfig</c> / <c>Float8DynamicActivationInt4WeightConfig</c>, packing formats <c>plain</c> (<c>Int4Tensor</c>) and
 /// <c>tile_packed_to_4d</c> (<c>Int4TilePackedTo4dTensor</c>, <c>X._weight_scale_and_zero</c>): value = (code - 8) * scale + zero. Symmetric
-/// weights become <c>q4z_*</c>, the others <c>q4_1</c> (bias zero - 8 * scale) where the biases are exactly f16 values and BF16 where not.</item>
+/// weights become <c>q4z_*</c>, the others <c>q4_1</c> with the bias zero - 8 * scale rounded to f16 (exact for tinygemm qparams, not always for the
+/// default <c>plain</c> format and HQQ; #522), BF16 where a scale is no f16 value or a bias exceeds the f16 range.</item>
 /// <item><c>X._weight_act_pre_scale</c> (AWQ / SmoothQuant): folded into the weight, which decodes to BF16.</item>
 /// </list>
 /// The tensor subclass, its bits and its shape come from the safetensors metadata torchao writes (<c>X.weight</c> -&gt; <c>{"_type", "_data"}</c>).
@@ -376,7 +377,10 @@ internal static unsafe class HfTorchAoLayouts
 
     /// <summary>
     /// A 4-bit weight in tinygemm's form, value = (unsigned code - 8) * scale + zero: without zeros (symmetric) an integer layout with the zero
-    /// point 8, else an affine one, which keeps its codes where the scales and all zero - 8 * scale are exactly f16 values.
+    /// point 8, else an affine one, which keeps its codes where the scales are exactly f16 values and every bias zero - 8 * scale is finite in f16.
+    /// The bias is rounded to f16 (#522): where it is no f16 value (mslk's f32 qparams of the default <c>plain</c> format rounded to BF16, HQQ's
+    /// qparams) q4_1 differs from the exact formula by at most half an f16 ulp of the bias per group, while decoding to BF16 rounds every value
+    /// (relative 2^-9) at 3x the memory. Measured on a 772 x 256 HQQ g64 weight: mean error 7.9e-6 (q4_1) against 4.9e-5 (BF16).
     /// </summary>
     private static HfIntegerLayout Tinygemm(Parts parts, long rows, long columns, long groupSize, GroupValue scale, GroupValue zero, RowCodes decode)
     {
@@ -400,7 +404,7 @@ internal static unsafe class HfTorchAoLayouts
             CodeOffset = affine ? 8 : 0,
             ColumnScales = parts.ColumnScales(columns),
             ScalesFitHalf = AllFitHalf(count, i => scale(i / groups, i % groups))
-                && (!affine || AllFitHalf(count, i => zero(i / groups, i % groups) - 8d * scale(i / groups, i % groups))),
+                && (!affine || AllInHalfRange(count, i => zero(i / groups, i % groups) - 8d * scale(i / groups, i % groups))),
             DecodeRow = (n, rowCodes, rowScales, rowZeros) =>
             {
                 decode(n, rowCodes);
@@ -411,6 +415,19 @@ internal static unsafe class HfTorchAoLayouts
                 }
             },
         };
+    }
+
+    private static bool AllInHalfRange(long count, Func<long, double> value)
+    {
+        for (long i = 0; i < count; i++)
+        {
+            if (!Half.IsFinite((Half)value(i)))
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     private static bool AllFitHalf(long count, Func<long, double> value)
