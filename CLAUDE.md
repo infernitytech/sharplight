@@ -131,7 +131,7 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   `make_visual_retrieval_reference.py` (fedora-blackwell venv `~/venvs/colpali`, models `~/models/hf/{colpali-v1.3-hf,colqwen2-v1.0-hf}`; a full ColPali
   reference run takes about a minute). transformers' ColQwen2 numbers image rows consecutively without `position_ids`; we use M-RoPE as trained.
   Page images (#528): `{"image": ...}` items on both routes (`MultiVectorInputs`), Studio's Search page indexes image files
-  (`ISearchEncoder.EncodesImages`; a chunk is an image when its file name is one, so the `.slsx` format is unchanged).
+  (`ISearchEncoder.EncodesImages`; a chunk is an image when its file name is one, so the `.slsx` format is unchanged). fedora-ws has colqwen2-v1.0-hf too.
   HTTP (#222): both on `/v1/embeddings` (sparse `{indices, values}`, ColBERT per-token arrays; `RetrievalApi`), ColBERT also on Jina's
   `/v1/multi-vector` and as a `reranker`; hosted `embedding` models without `task` auto-detect the kind. `RetrievalKindsApiTests` (fakes),
   `RetrievalKindsRealTests` (the two real models on the CPU; fedora-blackwell has colbertv2.0 and splade-cocondenser-ensembledistil too).
