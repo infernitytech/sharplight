@@ -135,9 +135,10 @@ the engine gains a kind, its card opens a page of its own, built from the shared
   over the GPUs, else with CPU offload (*Fits*, *Fits after unloading*, *CPU offload ~40 %*, *Too large*; its tooltip has the figures). The
   details of a package that is one variant of a model (the feed's model groups, built from the verified catalog's variant ladders) list
   *Variants of this model*, smallest first, with size, quality tier, *Recommended*, ratings and each variant's fit; a click shows that variant. The list is filtered by text, task and *Fits this machine*.
-  The feed's informal ratings (docs/model-feed.md "Ratings"; #495) show where set, as hints only: a list badge *Quality 87.5 ●●●○○* and a *Ratings (informal)* section in
+  The feed's informal ratings (docs/model-feed.md "Ratings"; #495) show where set, as hints only: a list badge *Quality 87.5 Speed ●●●○○* and a *Ratings (informal)* section in
   the details (quality as a plain number, no stars since the scale is open ended; speed as a 1-5 meter with its label; the note, also as tooltip with what the numbers mean).
-  Nothing is shown for unrated packages, and nothing is filtered or gated on them; the optional *Sort by quality* lists the highest scores first (unrated last, feed order otherwise). A package whose requirements
+  Nothing is shown for unrated packages, and nothing is filtered or gated on them; the optional *Sort by quality* lists the highest scores first (unrated last, feed order otherwise). The same badge is on the cards of installed feed packages in the *Library* (the ratings of the feed listing,
+  which is read when the Models page opens) and the scores are on the recommended models of the welcome page (#502). A package whose requirements
   this Studio or engine does not meet, or that the publisher withdrew, is listed but cannot be installed and says why; a deprecated one
   carries the publisher's note.
   - *Download and install* resolves the package and its required dependencies (semantic versions, e.g. a voice-activity model), reads

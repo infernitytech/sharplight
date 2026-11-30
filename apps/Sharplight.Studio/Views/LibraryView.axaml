@@ -189,6 +189,7 @@
                         <Border Classes="badge ok" IsVisible="{Binding IsFromFeed}" ToolTip.Tip="Installed from the Sharplight model feed: a signed, preconverted package">
                           <TextBlock Text="{Binding FeedText}" />
                         </Border>
+                        <views:RatingsBadgeView DataContext="{Binding Ratings}" IsVisible="{Binding HasScores}" />
                         <Border Classes="badge" IsVisible="{Binding IsLocalFile}">
                           <TextBlock Text="Local file" />
                         </Border>

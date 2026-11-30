@@ -1,0 +1,12 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:mvm="using:Sharplight.Studio.ViewModels.Models"
+             x:Class="Sharplight.Studio.Views.RatingsBadgeView"
+             x:DataType="mvm:RatingsViewModel">
+  <Border Classes="badge" ToolTip.Tip="{Binding ToolTip}">
+    <StackPanel Orientation="Horizontal" Spacing="6">
+      <TextBlock Text="{Binding QualityScoreText, StringFormat='Quality {0}'}" IsVisible="{Binding HasQualityScore}" />
+      <TextBlock Text="{Binding SpeedMeter, StringFormat='Speed {0}'}" IsVisible="{Binding HasSpeed}" />
+    </StackPanel>
+  </Border>
+</UserControl>
