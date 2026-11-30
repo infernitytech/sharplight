@@ -822,7 +822,18 @@ at 512×384 (791 rows: embeddings 4.5e-6 relative RMS, all 64 greedy tokens equa
 exploration" where both say "in space exploration", quantization) and Ministral-3-3B-Instruct-2512-BF16 (`mistral3`, the first real Mistral 3
 safetensors tower) on llama.cpp's test-1.jpeg resized to 644×476 (23 × 17 merged tokens + 16 breaks: embeddings 1.3e-5 relative RMS, 48 greedy
 tokens equal). Assets (references, images, the tiny checkpoint): artifact `models/pixtral-hf-refs-issue-206.tar.gz` (into `~/models/hf`; the
-checkpoints themselves come from the Hub).
+checkpoints themselves come from the Hub; the Hub now redirects `mistral-community/pixtral-12b` to `mistral-experimental/pixtral-12b`).
+On an RTX 4090 (#286, `SHARPLIGHT_TEST_PROVIDER=vulkan|cuda`), relative RMS of the embeddings and greedy tokens equal to transformers:
+
+| Checkpoint | Vulkan | CUDA |
+|---|---|---|
+| tiny-random-llava-pixtral | 3.9e-7, 16 of 16 | 3.9e-7, 16 of 16 |
+| Ministral-3-3B-Instruct-2512-BF16 | 4.9e-3, 48 of 48 | 2.7e-3, 48 of 48 |
+| pixtral-12b BF16 | 4.0e-3, 64 of 64 | 2.5e-3, 64 of 64 |
+
+pixtral-12b's text model (23.1 GiB of weights and state) does not fit a 24 GB card next to the tower, so 38 of its 43 placement groups ran on
+the GPU and the last 5 on the CPU (the tower entirely on the GPU); the test does this only after the placement without a fallback has failed. The
+test's GPU limits are 1e-2 and a near tie below 0.1 at step 16 or later. Not measured: pixtral-12b entirely on one GPU.
 
 **kimivl / kimik25 / kimik31 (#131, 2026-11-27).** MoonViT, the tower of Kimi-VL-A3B (`kimivl`, text `deepseek2`), Kimi K2.5 (`kimik25`, text
 `deepseek2`) and Kimi K3.1 (`kimik31`, text `kimi-k31`), all on the canonical `latent_decoder`, which now takes a vision tower (primary or `mmproj`
