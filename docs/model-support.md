@@ -4853,6 +4853,35 @@ One early run took the Vulkan rows on an RTX 4090 (F16 matrices): MaxSim within 
 0.999998. CUDA was not run. Not done yet (follow-up issues): ColPali / ColQwen (vision late interaction), the Studio Search page with
 ColBERT / SPLADE indexes, HTTP endpoints for multi-vector and sparse embeddings, and DistilBERT / ModernBERT SPLADE models (opensearch inference-free sparse, linkup-sparseup).
 
+### 35.1 More sparse models and a CUDA run (2026-11-30, issue #223)
+
+- DistilBERT (`distilbert`, `DistilBertForMaskedLM` / `DistilBertModel`) imports as `encoder` (`transformer.layer.N.attention.q_lin` ...,
+  `vocab_transform` / `vocab_layer_norm` / `vocab_projector` as the MLM head). RoBERTa / XLM-R `lm_head.*` (always GELU) and ModernBERT's
+  `head.*` + `decoder.*` (decoder family, `sparse_embed` from `DecoderGraphBuilder.BuildPackedSparse`) are kept as `mlm_head.*` for sparse
+  models; `SparseHead` builds the output for both. `sparse.head_activation` names the head's activation.
+- sentence-transformers `Router` (`router_config.json`): the document route's modules are read like `modules.json`; a query route that is one
+  `SparseStaticEmbedding` becomes `sparse_query.weight` [V] (read on the host). `SparseEmbeddingOptions.Query` (HTTP `input_type` `query`,
+  Studio's search queries) then tokenizes without special tokens and weights each distinct token by that table, without a model pass.
+  Queries and documents also get the model's `query` / `document` prompt (`embedding.prompts`).
+- Linkup SparseUp (`SpladeModel` remote code; read without running it): `sparse.logit_shift` / `sparse.logit_sigma`, `sparse.position_top_k`
+  (the graph emits each token's top-k logits and indices, the embedder activates, folds by `sparse_fold.index` = `vocab_fold_index` and
+  max-pools them), `sparse.pool_prompt` false (the `[Q]` / `[D]` row is attended but not pooled), `sparse.text_prefix_space`.
+- naver/splade-v3 is gated and was not tested; no XLM-R SPLADE checkpoint was found (granite-embedding-30m-sparse covers the RoBERTa head).
+
+CPU and CUDA (RTX PRO 4500, `SHARPLIGHT_TEST_PROVIDER=cuda`) against sentence-transformers 6.3 (raw lines: bench/results/s223):
+
+| Model | Kind | CPU max weight err | CUDA max weight err (min cos) | `.slm` |
+|---|---|---|---|---|
+| opensearch-neural-sparse-encoding-doc-v3-distill | DistilBERT, Router, double log1p | 1e-5 (queries 1e-5) | 0.0011 (0.999999) | identical |
+| opensearch-neural-sparse-encoding-doc-v2-mini | BERT, Router | 1e-5 (queries 1e-5) | - | - |
+| opensearch-neural-sparse-encoding-multilingual-v1 | BERT (105K vocab), Router | 1e-5 | 0.0024 (0.999998) | - |
+| ibm-granite/granite-embedding-30m-sparse | RoBERTa lm_head | 1e-5 | 0.0022 (0.999999) | - |
+| capemox/splade-ettin-encoder-17m-gooaq | ModernBERT MLM | 2e-5 | 0.0089 (0.999997) | identical |
+| Linkup-Platform/linkup-sparseup-embed-v2 | ModernBERT, shift / top-12 / fold, prompts | 3e-5 (queries 3e-5) | 0.0090 (0.999999) | identical |
+
+#26's models on CUDA (same run): colbertv2.0 MaxSim within 0.0028, answerai-colbert-small 0.0003, GTE-ModernColBERT 0.0002, the two SPLADE
+models' weights within 0.0020, min cosine ≥ 0.999999. NVIDIA Vulkan was not run here (68a2a82ba96a's NVIDIA ICD does not initialize).
+
 ## 36. 3D: TripoSR (2026-11-28, issue #27)
 
 The first `3d-generation` model (task contract and Studio page: #188). `stabilityai/TripoSR` (MIT) as downloaded: `config.yaml` and `model.ckpt`

@@ -1,0 +1,48 @@
+[93mThe '-verbose' switch has been deprecated in favor of '-reporter verbose' and will be removed in the next major version
+[0m
+xUnit.net v3 In-Process Runner v4.0.3+384aa7f0b4 (64-bit .NET 11.0.0)
+[37m  Discovering: Sharplight.Families.Tests
+[0m[37m  Discovered:  Sharplight.Families.Tests
+[0m[37m  Starting:    Sharplight.Families.Tests
+[0m[90m    Sharplight.Families.Tests.VerificationRowInvarianceTests.VerificationRows_MatchSingleRowSteps(file: "gguf/Qwen3-0.6B/Qwen3-0.6B-Q8_0.gguf", large: False, promptLength: 40) [STARTING]
+[0m[90m    Sharplight.Families.Tests.VerificationRowInvarianceTests.VerificationRows_MatchSingleRowSteps(file: "gguf/Qwen3-0.6B/Qwen3-0.6B-Q8_0.gguf", large: False, promptLength: 40) [FINISHED] Time: 11.888s
+[0m[90m    Sharplight.Families.Tests.VerificationRowInvarianceTests.VerificationRows_MatchSingleRowSteps(file: "gguf/Qwen3-0.6B/Qwen3-0.6B-Q4_K_M.gguf", large: False, promptLength: 40) [STARTING]
+[0m[90m    Sharplight.Families.Tests.VerificationRowInvarianceTests.VerificationRows_MatchSingleRowSteps(file: "gguf/Qwen3-0.6B/Qwen3-0.6B-Q4_K_M.gguf", large: False, promptLength: 40) [FINISHED] Time: 14.595s
+[0m[90m    Sharplight.Families.Tests.VerificationRowInvarianceTests.VerificationRows_MatchSingleRowSteps(file: "gguf/Qwen3-0.6B/Qwen3-0.6B-Q4_K_M.gguf", large: False, promptLength: 700) [STARTING]
+[0m[90m    Sharplight.Families.Tests.VerificationRowInvarianceTests.VerificationRows_MatchSingleRowSteps(file: "gguf/Qwen3-0.6B/Qwen3-0.6B-Q4_K_M.gguf", large: False, promptLength: 700) [FINISHED] Time: 1.486s
+[0m[90m    Sharplight.Families.Tests.VerificationRowInvarianceTests.VerificationRows_MatchSingleRowSteps(file: "lmstudio-community/Qwen3.8-27B-GGUF/Qwen3.8-27B-Q8"···, large: True, promptLength: 700) [STARTING]
+[0m[91m    Sharplight.Families.Tests.VerificationRowInvarianceTests.VerificationRows_MatchSingleRowSteps(file: "lmstudio-community/Qwen3.8-27B-GGUF/Qwen3.8-27B-Q8"···, large: True, promptLength: 700) [FAIL]
+[0m[37m      Assert.Equal() Failure: Strings differ
+[0m[37m                 ↓ (pos 0)
+[0m[37m      Expected: "identical"
+[0m[37m      Actual:   "0:0.0946 1:0.107 2:0.0378 3:0.0768 4:0.0706 5:0.07"···
+[0m[37m                 ↑ (pos 0)
+[0m[90m      Stack Trace:
+[0m[37m        tests/Sharplight.Families.Tests/VerificationRowInvarianceTests.cs(147,0): at Sharplight.Families.Tests.VerificationRowInvarianceTests.VerificationRows_MatchSingleRowSteps(String file, Boolean large, Int32 promptLength)
+[0m[37m           at InvokeStub_VerificationRowInvarianceTests.VerificationRows_MatchSingleRowSteps(Object, Span`1)
+[0m[37m           at System.Reflection.MethodBaseInvoker.InvokeWithFewArgs(Object obj, BindingFlags invokeAttr, Binder binder, Object[] parameters, CultureInfo culture)
+[0m[90m      Output:
+[0m[37m        session vs single-row decoder: 0:0.0946 1:0.107 2:0.0378 3:0.0768 4:0.0706 5:0.071 6:0.0618 7:0.0582 8:0.0556 9:0.0554 10:0.0623 11:0.0633 12:0.0585 13:0.0619 14:0.0852 15:0.0531 16:0.0445 17:0.101 18:0.081 19:0.066 20:0.0678 21:0.0809 22:0.0895 23:0.0677 24:0.049 25:0.0752
+[0m[37m        single-row vs verification rows: identical
+[0m[37m        session vs verification rows: 0:0.0946 1:0.107 2:0.0378 3:0.0768 4:0.0706 5:0.071 6:0.0618 7:0.0582 8:0.0556 9:0.0554 10:0.0623 11:0.0633 12:0.0585 13:0.0619 14:0.0852 15:0.0531 16:0.0445 17:0.101 18:0.081 19:0.066 20:0.0678 21:0.0809 22:0.0895 23:0.0677 24:0.049 25:0.0752
+[0m[90m    Sharplight.Families.Tests.VerificationRowInvarianceTests.VerificationRows_MatchSingleRowSteps(file: "lmstudio-community/Qwen3.8-27B-GGUF/Qwen3.8-27B-Q8"···, large: True, promptLength: 700) [FINISHED] Time: 26.352s
+[0m[90m    Sharplight.Families.Tests.VerificationRowInvarianceTests.VerificationRows_MatchSingleRowSteps(file: "hf-vllm/Qwen3.8-27B-FP8", large: True, promptLength: 700) [STARTING]
+[0m[91m    Sharplight.Families.Tests.VerificationRowInvarianceTests.VerificationRows_MatchSingleRowSteps(file: "hf-vllm/Qwen3.8-27B-FP8", large: True, promptLength: 700) [FAIL]
+[0m[37m      Assert.Equal() Failure: Strings differ
+[0m[37m                 ↓ (pos 0)
+[0m[37m      Expected: "identical"
+[0m[37m      Actual:   "0:0.286 1:0.155 2:0.115 3:0.131 4:0.137 5:0.116 6:"···
+[0m[37m                 ↑ (pos 0)
+[0m[90m      Stack Trace:
+[0m[37m        tests/Sharplight.Families.Tests/VerificationRowInvarianceTests.cs(147,0): at Sharplight.Families.Tests.VerificationRowInvarianceTests.VerificationRows_MatchSingleRowSteps(String file, Boolean large, Int32 promptLength)
+[0m[37m           at InvokeStub_VerificationRowInvarianceTests.VerificationRows_MatchSingleRowSteps(Object, Span`1)
+[0m[37m           at System.Reflection.MethodBaseInvoker.InvokeWithFewArgs(Object obj, BindingFlags invokeAttr, Binder binder, Object[] parameters, CultureInfo culture)
+[0m[90m      Output:
+[0m[37m        session vs single-row decoder: 0:0.286 1:0.155 2:0.115 3:0.131 4:0.137 5:0.116 6:0.12 7:0.112 8:0.124 9:0.135 10:0.122 11:0.115 12:0.134 13:0.116 14:0.134 15:0.122 16:0.165 17:0.138 18:0.145 19:0.12 20:0.124 21:0.127 22:0.155 23:0.134 24:0.144 25:0.139
+[0m[37m        single-row vs verification rows: identical
+[0m[37m        session vs verification rows: 0:0.286 1:0.155 2:0.115 3:0.131 4:0.137 5:0.116 6:0.12 7:0.112 8:0.124 9:0.135 10:0.122 11:0.115 12:0.134 13:0.116 14:0.134 15:0.122 16:0.165 17:0.138 18:0.145 19:0.12 20:0.124 21:0.127 22:0.155 23:0.134 24:0.144 25:0.139
+[0m[90m    Sharplight.Families.Tests.VerificationRowInvarianceTests.VerificationRows_MatchSingleRowSteps(file: "hf-vllm/Qwen3.8-27B-FP8", large: True, promptLength: 700) [FINISHED] Time: 34.147s
+[0m[37m  Finished:    Sharplight.Families.Tests (ID = 'ed529b1d7f40445b27a32cc555824f5292cd04d8be0525989c8347f458b0a3bd')
+[0m[37m=== TEST EXECUTION SUMMARY ===
+[0m[37m   Sharplight.Families.Tests  Total: 5, Errors: 0, Failed: 2, Skipped: 0, Not Run: 0, Time: 88.589s
+[0m[0m

@@ -1,0 +1,16 @@
+Graph optimization (sharplight-ir/1): decode 2036 -> 2036 nodes, mtp_draft 36 -> 36 nodes, decode_embeddings 2035 -> 2035 nodes, decode_multimodal 2040 -> 2040 nodes, vision_encode 773 -> 773 nodes [58 ms]
+Loaded Qwen3.8-27B-FP8 (qwen3_5): 1199 tensors, 31.64 GB, vocab 248320 [471 ms]
+Rows per forward pass: 2048 (automatic, 91838 MiB available).
+Compiling 302 / 302, 302 cached (NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition)
+Uploading weights 30.23 / 30.23 GB (NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition)
+Compiled 'decode' for 1 sequences x 4096 tokens, contiguous KV cache in 12716 ms
+slot 0 NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition: 66 groups, 28.58 GiB weights+state
+1 segment(s): [0@0: 2037 nodes]
+Ready (decode)
+Compiling 221 / 221, 221 cached (NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition)
+Uploading weights 0.49 / 0.49 GB (NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition)
+Compiled 'mtp_draft' for 1 sequences, 3 drafts, in 272 ms
+slot 0 NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition: 3 groups, 0.47 GiB weights+state
+1 segment(s): [0@0: 37 nodes]
+Ready (mtp_draft)
+prompt: 60 tok in 113 ms (531.6 tok/s) | generated: 65 tok, 85.82 tok/s | mtp drafts: 42/69 accepted (61%)

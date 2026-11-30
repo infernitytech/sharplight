@@ -115,6 +115,10 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   HTTP (#222): both on `/v1/embeddings` (sparse `{indices, values}`, ColBERT per-token arrays; `RetrievalApi`), ColBERT also on Jina's
   `/v1/multi-vector` and as a `reranker`; hosted `embedding` models without `task` auto-detect the kind. `RetrievalKindsApiTests` (fakes),
   `RetrievalKindsRealTests` (the two real models on the CPU; fedora-blackwell has colbertv2.0 and splade-cocondenser-ensembledistil too).
+  More sparse models (#223, section 35.1): DistilBERT, RoBERTa `lm_head`, ModernBERT MLM heads (`SparseHead`), sentence-transformers Routers
+  with inference-free queries (`sparse_query.weight`, `SparseEmbeddingOptions.Query`) and Linkup SparseUp (per-token top-k pooled on the
+  host). `make_retrieval_reference.py MODELS OUT name...` runs only the named models (no pylate needed for SPLADE); 68a2a82ba96a has the
+  venv `~/venvs/retrieval` (sentence-transformers 6.3, no pylate) and all the test models in `~/models/hf`.
 - LLM architecture bring-up: tiny remote-code checkpoints come from `tests/Sharplight.Families.Tests/tools/mk_tiny_remote_code.py`
   (references: `hf_greedy_reference.py`); architectures llama.cpp added after the 8ca5a80 pin go in `LlamaCppAdditionsFamilyCases.cs`
   and docs/model-support.md section 26. A CPU-only build of llama.cpp HEAD (`cmake -B build -DGGML_CUDA=OFF`, target
@@ -419,6 +423,11 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   compilations on lane 0; abort numbers are global, per-lane reply / scratch buffers. A CUDA segment waits for another's pending execution
   only within its `StateScope` (`CudaDevice.PendingOf`): anything new that segments of *different* compiled models share on a device must
   bring its own ordering. `SHARPLIGHT_WORKER_CONCURRENT_SEGMENTS=0` = one thread per connection.
+- Engine lanes (#56, benchmarks §217): `InferenceEngine(IReadOnlyList<IBatchDecoder>, …)` runs one scheduler per decoder (decode
+  micro-batches over a pipeline; `ChatModelOptions.MicroBatches`, hosted `microBatches`, `serve --micro-batches`). The first lane is the
+  engine callers hold; its `_lanes` lists the others, which share its `EngineMetrics` and request ids. Scheduler code must use the lane's own
+  `OwnContextLength` / `_slots`, not the engine-wide `ContextLength` / `SlotCount`. `PipelineBench --engine N --gen G` measures serving;
+  `MinTokens` there would sample on the host (EOS mask) and return full logits rows.
 - Multi-node RDMA (#58, docs/multinode.md "Transport"): `RdmaSegmentTransport` binds rdma-core verbs by P/Invoke with hard-coded ABI
   offsets (`VerbsNative`; re-check with `tools/rdma-layout-check.c` against new headers). No machine has an RDMA NIC or root for
   Soft-RoCE, so the tests run on the in-process `FakeRdmaProvider`; `RealDeviceCarriesFrames` skips without a device. `IsSupported` also creates a probe queue pair: GitHub's hosted runners have
@@ -453,9 +462,13 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   hosting's `gpu` / provider names / `auto` (`AutoPlacement`) and Studio's `DeviceCatalog` use it. Explicit indices, `provider:index` ids and
   `SHARPLIGHT_VK_DEVICES` keep the provider's order. RADV reports an iGPU's shared memory as device-local (here 32 of 96 GB, all "available"):
   don't rank an iGPU against a discrete GPU by memory.
-- Int-dot matvec (`mmvq.slang`) at 2-8 rows: CUDA C++ (NVRTC) compiles take one weight row per workgroup (SPIR-V keeps several sharing
-  the activation loads; #4, benchmarks §137: on the RTX 4090 the shared layout is 1.5-1.6x slower on CUDA). Re-measure both providers after
-  touching `IntDotLayout`.
+- Int-dot matvec (`mmvq.slang`) at 2-8 rows: CUDA C++ (NVRTC) compiles take one weight row per workgroup, two for single (not
+  dual) matmuls at 8 rows and at 4 rows for Q6_K / vocabulary-wide heads (SPIR-V keeps up to four sharing the activation loads; #4,
+  benchmarks §137, #217 §218; `SHARPLIGHT_MMVQ_CUDA_ROWS_TABLE=4:1,8:2,d8:1` overrides per bucket). Re-measure both providers after
+  touching `IntDotLayout`. On CUDA `dot4` is `__dp4a` itself: Slang's `dot4add_i8packed` unpacks bytes in C++, and NVVM rebuilt
+  a dp4a for only ~6 % of them where quads come from nibbles / bit planes (#217: Gemma 4 31B Q4_K_M steps at 3-4 rows -27 %; Q8_0 had them already). Check new int8 kernels' SASS for `IDP`
+  (`SHARPLIGHT_DUMP_KERNELS`, then `ptxas -arch=sm_120` + `cuobjdump -sass` on the `.cu.txt` PTX). `SHARPLIGHT_MMVQ_MACROS=NAME=v,...`
+  adds experiment macros to the 2-8-row buckets.
 - CUDA int8 prompt GEMMs (`native_gemm_int8`, set for compute capability 8.9 and 12.x; `gemm_mmq_native.cu`, `GraphLowerer.NativeMmq.cs`;
   #182 / #215, benchmarks §147 / §155): on Ada (`native_gemm_int8_preferred` too) Q4_K / Q5_K / Q6_K / Q8_0 products from 65 rows run on
   int8 `mma.sync` with q8_1 activations; on Blackwell 12.x Q4_K / Q5_K from 65 rows too (256 before the raw ring, #388 §198), Q8_0
@@ -485,7 +498,7 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   (`SHARPLIGHT_NATIVE_MMQ_MULTI=0`; `=own`: the members' own splits, as before #353). It gains little end to end: sibling launches
   already overlap on the concurrent lanes (`SHARPLIGHT_CUDA_CONCURRENT=0` shows the gap).
 - CUDA K-quant decode at 5-8 rows runs the skinny GEMM (`gemm_sk`), not the int-dot matvec (`IntDotMaxRows` 4 via
-  `KQuantSkinnyFromFiveRows`, #209, benchmarks §148; `SHARPLIGHT_CUDA_KQ_SKINNY=0` off). `gemm_kq_native` only serves 9-64 rows:
+  `KQuantSkinnyFromFiveRows`, #209, benchmarks §148; `SHARPLIGHT_CUDA_KQ_SKINNY=0` off; since #217 the matvec ties it there on Blackwell, §218.3). `gemm_kq_native` only serves 9-64 rows:
   `SHARPLIGHT_NATIVE_KQ_MIN_ROWS` below 9 has no effect. Its dual gate / up form takes the K split of one member's own launch (not of
   its 2 n-row grid), so it stays bit-identical to the separate launches (#387, `DualGemmTests`).
 - Batch decoders fit themselves to the device (#210, benchmarks §154, docs/kv-cache.md "Defaults and sizing"): without a fallback,
@@ -649,8 +662,11 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   Verification speed: Q8_0 / FP8 verification rows run the f32 split-K matvec at 2-8 columns; on NVIDIA Vulkan that is slow
   unless a workgroup computes several output rows (`InvariantSplitKMatvecRows`, #153, benchmarks §131; check SpecBench k = 1 / 3
   after touching matvec lowering or after driver updates: a slowdown there once went unnoticed for two weeks).
-  Projections sharing x (q / k / v) run one `matvec_sk_multi` launch at one row and in the row-invariant buckets (#156); each
-  member keeps its own launch's K split, rows per workgroup and fma chain (`MultiMatvecVariant`), which is what keeps it bit-identical.
+  Projections sharing x (q / k / v) run one `matvec_sk_multi` launch at one row and in the row-invariant 2-row bucket (#156, benchmarks
+  §216; `SHARPLIGHT_MULTI_MATVEC_MAX_ROWS`, run `SharedInputMatMul` with it at 8 too); each member keeps its own launch's K split, rows per
+  workgroup and fma chain (`MultiMatvecVariant`), which keeps it bit-identical. Judge launch merging by unprofiled steps: timestamps keep
+  separate launches from overlapping, so `--profile` sums overstate the gain. `bench/*` projects are not in Sharplight.slnx: build them
+  explicitly before an A/B, or it measures stale binaries. On fedora-blackwell the NVIDIA GPU is Vulkan index 1 (`SHARPLIGHT_VK_DEVICES=1`; 0 is RADV).
   q / k / v with a bias row (Qwen2.5, gpt-oss-20b): their single rows' fused-bias launches (`LowerMatMulBias`) are recorded in
   `MultiGemmGroup.BiasMatvecParts` and replaced by the MULTI_BIAS form (`EmitBiasMultiMatvec`, #60, benchmarks §215); under
   `RowInvariantRows` that fused-bias launch uses `MV_FMA_CHAIN` like the buckets (`RowInvarianceTests.SharedInputBiasMatMul`).

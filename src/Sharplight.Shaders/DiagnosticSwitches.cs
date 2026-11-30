@@ -50,6 +50,9 @@ namespace Sharplight.Shaders;
 /// skinny GEMM takes 5-8 rows).</item>
 /// <item><c>SHARPLIGHT_CUDA_KQ_SKINNY=0</c>: CUDA K-quant matmuls keep the integer-dot matvec up to 8 rows (default: the skinny GEMM from 5).</item>
 /// <item><c>SHARPLIGHT_MMVQ_LAYOUT=rows,subgroups</c>: force the integer-dot matvec's weight rows and subgroups per workgroup.</item>
+/// <item><c>SHARPLIGHT_MMVQ_CUDA_ROWS_TABLE=4:1,8:2,d8:1</c>: weight rows per workgroup of the CUDA integer-dot matvec by bucket
+/// (<c>d</c> = dual gate / up), replacing the default rule for the listed buckets.</item>
+/// <item><c>SHARPLIGHT_MMVQ_MACROS=NAME=value,...</c>: extra macros for the integer-dot matvec's 2-8-row buckets (kernel experiments).</item>
 /// <item><c>SHARPLIGHT_MMQ=0|all|fmt,fmt</c>: weight formats whose prefill matmuls use the int8 tensor-core GEMM (q8_1
 /// activations, <c>mmq.slang</c>) instead of the f16 one: none, every supported format (q8_0, q4_k, q5_k, q6_k, iq4_nl, iq4_xs),
 /// or a list (default: iq4_nl, iq4_xs, and q8_0 for matmuls with N and K of at least 4096; an explicit list drops that size
@@ -576,6 +579,19 @@ internal static class DiagnosticSwitches
     public static IReadOnlyDictionary<string, string> NativeMmqExtraMacros { get; } = (Read("SHARPLIGHT_NATIVE_MMQ_MACROS") ?? "")
         .Split(',', StringSplitOptions.RemoveEmptyEntries).Select(kv => kv.Split('=')).ToDictionary(kv => kv[0], kv => kv.Length > 1 ? kv[1] : "1");
 
+    /// <summary>
+    /// <c>SHARPLIGHT_MMVQ_CUDA_ROWS_TABLE=4:1,8:2,d8:1</c>: weight rows per workgroup of CUDA C++ compiles of the integer-dot matvec
+    /// by activation-row bucket (<c>d</c>: the dual gate / up form), replacing the default rule for the listed buckets; buckets
+    /// with row-invariant rows always keep one row. For re-tuning on other GPUs.
+    /// </summary>
+    public static IReadOnlyDictionary<string, int>? IntDotCudaRows { get; } = Read("SHARPLIGHT_MMVQ_CUDA_ROWS_TABLE") is { } t
+        ? t.Split(',', StringSplitOptions.RemoveEmptyEntries).Select(kv => kv.Split(':')).ToDictionary(kv => kv[0], kv => int.Parse(kv[1], CultureInfo.InvariantCulture))
+        : null;
+
+    /// <summary>Extra macros for the integer-dot matvec at 2-8 rows (<c>SHARPLIGHT_MMVQ_MACROS=NAME=value,...</c>), for kernel experiments.</summary>
+    public static IReadOnlyDictionary<string, string> IntDotExtraMacros { get; } = (Read("SHARPLIGHT_MMVQ_MACROS") ?? "")
+        .Split(',', StringSplitOptions.RemoveEmptyEntries).Select(kv => kv.Split('=')).ToDictionary(kv => kv[0], kv => kv.Length > 1 ? kv[1] : "1");
+
     /// <summary>Extra macros for the cooperative-matrix K-quant decode GEMM (<c>SHARPLIGHT_COOP_KQ_MACROS=NAME=value,...</c>), for kernel experiments.</summary>
     public static IReadOnlyDictionary<string, string> CoopKQuantExtraMacros { get; } = (Read("SHARPLIGHT_COOP_KQ_MACROS") ?? "")
         .Split(',', StringSplitOptions.RemoveEmptyEntries).Select(kv => kv.Split('=')).ToDictionary(kv => kv[0], kv => kv.Length > 1 ? kv[1] : "1");
@@ -918,6 +934,12 @@ internal static class DiagnosticSwitches
     /// of one multi-output matvec (matmul.slang <c>matvec_sk_multi</c>) for decode steps of one row.
     /// </summary>
     public static bool MultiMatvec { get; } = Read("SHARPLIGHT_MULTI_MATVEC") != "0";
+
+    /// <summary>
+    /// <c>SHARPLIGHT_MULTI_MATVEC_MAX_ROWS=n</c>: the largest row-invariant bucket (rows of x) the multi-output split-K matvec serves
+    /// (1: single rows only), or null for the default (GraphLowerer.MultiMatvecMaxRows).
+    /// </summary>
+    public static long? MultiMatvecMaxRows { get; } = Read("SHARPLIGHT_MULTI_MATVEC_MAX_ROWS") is { } v ? long.Parse(v, CultureInfo.InvariantCulture) : null;
 
     /// <summary><c>SHARPLIGHT_MULTI_GEMM_MAX_ROWS=n</c>: the largest batch the split-K multi-output GEMM serves, or null for the default.</summary>
     public static long? MultiGemmMaxRows { get; } = Read("SHARPLIGHT_MULTI_GEMM_MAX_ROWS") is { } v ? long.Parse(v, CultureInfo.InvariantCulture) : null;

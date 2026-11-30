@@ -1,0 +1,379 @@
+device: cuda:0 NVIDIA RTX PRO 4500 Blackwell (DiscreteGpu, 32126 MiB)
+[cuda] kernel matmul.slang:gemm_cm2 dc95f0cbc8be block 256x1x1 (max 640), 93 registers, static shared 35840 B, dynamic shared 0 B, 2 blocks per SM in 19.6 ms
+[cuda] kernel mmvq.slang:mmvq a7114b7ddff6 block 64x1x1 (max 1024), 48 registers, static shared 16 B, dynamic shared 0 B, 20 blocks per SM in 19.5 ms
+[cuda] kernel data.slang:gather 50b933ffed6f block 128x1x1 (max 1024), 26 registers, static shared 0 B, dynamic shared 0 B, 12 blocks per SM in 20.3 ms
+[cuda] kernel mmvq.slang:mmvq e84a6b4a38db block 32x1x1 (max 1024), 52 registers, static shared 0 B, dynamic shared 0 B, 24 blocks per SM in 21.1 ms
+[cuda] kernel elementwise.slang:main 6ee1ea4eb54a block 1024x1x1 (max 1024), 43 registers, static shared 23200 B, dynamic shared 0 B, 1 blocks per SM in 21.9 ms
+[cuda] kernel mmq.slang:gemm_mmq d1cfdfa2f869 block 256x1x1 (max 256), 241 registers, static shared 45056 B, dynamic shared 0 B, 1 blocks per SM in 23.7 ms
+[cuda] kernel matmul.slang:splitk_reduce 9794cc2486fd block 256x1x1 (max 1024), 12 registers, static shared 0 B, dynamic shared 0 B, 6 blocks per SM in 1.2 ms
+[cuda] kernel gemm_kq_native.cu:gemm_kq_native ce8d019dda3d block 256x1x1 (max 256), 58 registers, static shared 0 B, dynamic shared 69632 B, 1 blocks per SM in 24.5 ms
+[cuda] kernel elementwise.slang:main 05e0f75b4f19 block 1024x1x1 (max 1024), 44 registers, static shared 23200 B, dynamic shared 0 B, 1 blocks per SM in 25.9 ms
+[cuda] kernel matmul.slang:gemm_cm2 32484cbc797c block 128x1x1 (max 256), 252 registers, static shared 40960 B, dynamic shared 0 B, 2 blocks per SM in 26.1 ms
+[cuda] kernel gemm_kq_native.cu:gemm_kq_native 4b0a3df18eaf block 256x1x1 (max 256), 85 registers, static shared 0 B, dynamic shared 67584 B, 1 blocks per SM in 24.8 ms
+[cuda] kernel matmul.slang:gemm_cm2 3b18e7d31a04 block 128x1x1 (max 256), 255 registers, static shared 40960 B, dynamic shared 0 B, 2 blocks per SM in 28.3 ms
+[cuda] kernel matmul.slang:gemm_cm2 f88ca298a478 block 128x1x1 (max 512), 122 registers, static shared 29440 B, dynamic shared 0 B, 3 blocks per SM in 28.9 ms
+[cuda] kernel matmul.slang:gemm_cm2 02ddc31b4980 block 256x1x1 (max 640), 94 registers, static shared 35840 B, dynamic shared 0 B, 2 blocks per SM in 29.7 ms
+[cuda] kernel elementwise.slang:main 167d5e4062fe block 256x1x1 (max 768), 80 registers, static shared 22432 B, dynamic shared 0 B, 3 blocks per SM in 30.4 ms
+[cuda] kernel mmq.slang:gemm_mmq ecaab696035d block 256x1x1 (max 256), 174 registers, static shared 33792 B, dynamic shared 0 B, 1 blocks per SM in 32.7 ms
+[cuda] kernel gemm_kq_native.cu:gemm_kq_native 85a0db8e45a7 block 256x1x1 (max 256), 58 registers, static shared 0 B, dynamic shared 69632 B, 1 blocks per SM in 32.8 ms
+[cuda] kernel matmul.slang:gemm_cm2 c0548bf3a400 block 256x1x1 (max 896), 70 registers, static shared 31232 B, dynamic shared 0 B, 3 blocks per SM in 34.4 ms
+[cuda] kernel matmul.slang:gemm_cm2 407a435ca366 block 256x1x1 (max 896), 70 registers, static shared 31232 B, dynamic shared 0 B, 3 blocks per SM in 34.4 ms
+[cuda] kernel gemm_kq_native.cu:gemm_kq_native 783a0421ec08 block 256x1x1 (max 256), 85 registers, static shared 0 B, dynamic shared 67584 B, 1 blocks per SM in 34.6 ms
+[cuda] kernel mmvq.slang:mmvq 77406f3d9325 block 64x1x1 (max 512), 112 registers, static shared 128 B, dynamic shared 0 B, 8 blocks per SM in 35.3 ms
+[cuda] kernel gemm_kq_native.cu:gemm_kq_native 0190a1f544f7 block 256x1x1 (max 256), 94 registers, static shared 0 B, dynamic shared 83968 B, 1 blocks per SM in 35.4 ms
+[cuda] kernel matmul.slang:matvec 86dbed532e9a block 128x1x1 (max 1024), 53 registers, static shared 0 B, dynamic shared 0 B, 9 blocks per SM in 36.8 ms
+[cuda] kernel matmul.slang:gemm_cm2 0ebc4d3a139c block 128x1x1 (max 256), 255 registers, static shared 40960 B, dynamic shared 0 B, 2 blocks per SM in 2.8 ms
+[cuda] kernel mmvq.slang:mmvq 46fc3662f14b block 128x1x1 (max 512), 112 registers, static shared 256 B, dynamic shared 0 B, 4 blocks per SM in 39.7 ms
+[cuda] kernel mmvq.slang:mmvq 6ca28c51053e block 128x1x1 (max 1024), 48 registers, static shared 64 B, dynamic shared 0 B, 10 blocks per SM in 41.9 ms
+[cuda] kernel gemm_kq_native.cu:gemm_kq_native 58dd7dee2318 block 256x1x1 (max 256), 72 registers, static shared 0 B, dynamic shared 76800 B, 1 blocks per SM in 39.6 ms
+[cuda] kernel mmvq.slang:quantize_q8_1 3d7afef73ca3 block 256x1x1 (max 1024), 31 registers, static shared 0 B, dynamic shared 0 B, 6 blocks per SM in 42.1 ms
+[cuda] kernel gemm_kq_native.cu:gemm_kq_native b096bba9ba86 block 256x1x1 (max 256), 72 registers, static shared 0 B, dynamic shared 76800 B, 1 blocks per SM in 42.1 ms
+[cuda] kernel matmul.slang:splitk_reduce 6167510d3dc7 block 256x1x1 (max 1024), 12 registers, static shared 0 B, dynamic shared 0 B, 6 blocks per SM in 44.5 ms
+[cuda] kernel matmul.slang:splitk_reduce 6502ccee675e block 256x1x1 (max 1024), 16 registers, static shared 0 B, dynamic shared 0 B, 6 blocks per SM in 21.1 ms
+[cuda] kernel matmul.slang:matvec_sk_multi 0cb4ffb924e5 block 256x1x1 (max 1024), 55 registers, static shared 64 B, dynamic shared 0 B, 4 blocks per SM in 21.5 ms
+[cuda] kernel gemm_mmq_native.cu:gemm_mmq_native 434e95f480bd block 256x1x1 (max 256), 254 registers, static shared 0 B, dynamic shared 79872 B, 1 blocks per SM in 20.8 ms
+[cuda] kernel gemm_mmq_native.cu:gemm_mmq_native c722328f8361 block 256x1x1 (max 256), 245 registers, static shared 128 B, dynamic shared 79872 B, 1 blocks per SM in 20.1 ms
+[cuda] kernel matmul.slang:gemm_cm2 4fdaecf196ac block 128x1x1 (max 512), 120 registers, static shared 29440 B, dynamic shared 0 B, 3 blocks per SM in 48.2 ms
+[cuda] kernel gemm_kq_native.cu:gemm_kq_native 889a5bcdf415 block 256x1x1 (max 256), 85 registers, static shared 0 B, dynamic shared 76800 B, 1 blocks per SM in 20.0 ms
+[cuda] kernel gemm_kq_native.cu:gemm_kq_native e53c948e6437 block 256x1x1 (max 256), 95 registers, static shared 0 B, dynamic shared 67584 B, 1 blocks per SM in 19.3 ms
+[cuda] kernel matmul.slang:matvec_sk 8f21e4893414 block 128x1x1 (max 1024), 40 registers, static shared 32 B, dynamic shared 0 B, 12 blocks per SM in 49.2 ms
+[cuda] kernel matmul.slang:gemm_cm2 a86161d87cf6 block 256x1x1 (max 1024), 61 registers, static shared 31232 B, dynamic shared 0 B, 3 blocks per SM in 19.1 ms
+[cuda] kernel matmul.slang:gemm_cm2 b16daea64d18 block 128x1x1 (max 512), 122 registers, static shared 29440 B, dynamic shared 0 B, 3 blocks per SM in 50.4 ms
+[cuda] kernel gemm_kq_native.cu:gemm_kq_native 2ffca5a7f4ac block 256x1x1 (max 256), 94 registers, static shared 0 B, dynamic shared 83968 B, 1 blocks per SM in 47.1 ms
+[cuda] kernel matmul.slang:gemm_cm2 183e3eec9233 block 128x1x1 (max 512), 122 registers, static shared 29440 B, dynamic shared 0 B, 3 blocks per SM in 18.0 ms
+[cuda] kernel mmq.slang:gemm_mmq 0a80f888cc1d block 256x1x1 (max 256), 241 registers, static shared 45056 B, dynamic shared 0 B, 1 blocks per SM in 52.1 ms
+[cuda] kernel gemm_mmq_native.cu:gemm_mmq_native 583c91ce45c7 block 256x1x1 (max 256), 254 registers, static shared 0 B, dynamic shared 79872 B, 1 blocks per SM in 52.1 ms
+[cuda] kernel mmvq.slang:mmvq 2abd9954b6ec block 64x1x1 (max 1024), 53 registers, static shared 16 B, dynamic shared 0 B, 18 blocks per SM in 17.4 ms
+[cuda] kernel data.slang:to_f16 35e7227f73f3 block 256x1x1 (max 1024), 22 registers, static shared 0 B, dynamic shared 0 B, 6 blocks per SM in 54.2 ms
+[cuda] kernel mmvq.slang:mmvq 36e4bc614b9f block 64x1x1 (max 384), 136 registers, static shared 128 B, dynamic shared 0 B, 6 blocks per SM in 18.0 ms
+[cuda] kernel matmul.slang:gemm_cm2 31dbd007be24 block 128x1x1 (max 256), 252 registers, static shared 40960 B, dynamic shared 0 B, 2 blocks per SM in 57.0 ms
+[cuda] kernel matmul.slang:matvec 78e0e8e34566 block 128x1x1 (max 1024), 53 registers, static shared 0 B, dynamic shared 0 B, 9 blocks per SM in 57.1 ms
+[cuda] kernel matmul.slang:gemm_cm2 9cfa67e560a2 block 256x1x1 (max 640), 94 registers, static shared 35840 B, dynamic shared 0 B, 2 blocks per SM in 37.0 ms
+[cuda] kernel matmul.slang:gemm_cm2 f8c59ba53dcc block 128x1x1 (max 512), 120 registers, static shared 29440 B, dynamic shared 0 B, 3 blocks per SM in 36.9 ms
+[cuda] kernel elementwise.slang:main 7ec4d48126da block 256x1x1 (max 768), 76 registers, static shared 22432 B, dynamic shared 0 B, 3 blocks per SM in 57.8 ms
+[cuda] kernel gemm_mmq_native.cu:gemm_mmq_native 0a60345d1314 block 256x1x1 (max 256), 254 registers, static shared 0 B, dynamic shared 79872 B, 1 blocks per SM in 57.9 ms
+[cuda] kernel matmul.slang:gemm_cm2 e46aa9c58a75 block 128x1x1 (max 256), 255 registers, static shared 40960 B, dynamic shared 0 B, 2 blocks per SM in 39.0 ms
+[cuda] kernel matmul.slang:gemm_cm2 1c3b29352ad6 block 256x1x1 (max 640), 93 registers, static shared 35840 B, dynamic shared 0 B, 2 blocks per SM in 17.4 ms
+[cuda] kernel matmul.slang:matvec_sk 1793c3352c0a block 128x1x1 (max 1024), 40 registers, static shared 32 B, dynamic shared 0 B, 12 blocks per SM in 62.3 ms
+[cuda] kernel matmul.slang:gemm_cm2 645bd5f9f6b7 block 128x1x1 (max 256), 255 registers, static shared 40960 B, dynamic shared 0 B, 2 blocks per SM in 18.6 ms
+[cuda] kernel mmvq.slang:mmvq f41a3dfe6cce block 32x1x1 (max 1024), 40 registers, static shared 0 B, dynamic shared 0 B, 24 blocks per SM in 63.9 ms
+[cuda] kernel gemm_kq_native.cu:gemm_kq_native d2a421ed7ad0 block 256x1x1 (max 256), 68 registers, static shared 0 B, dynamic shared 69632 B, 1 blocks per SM in 36.5 ms
+[cuda] kernel matmul.slang:gemm_cm2 5fda9dd33470 block 256x1x1 (max 896), 72 registers, static shared 31232 B, dynamic shared 0 B, 3 blocks per SM in 20.7 ms
+[cuda] kernel matmul.slang:gemm_cm2 11643fe4ab23 block 256x1x1 (max 1024), 64 registers, static shared 31232 B, dynamic shared 0 B, 3 blocks per SM in 18.4 ms
+[cuda] kernel mmvq.slang:mmvq 32eb8be2095d block 32x1x1 (max 1024), 40 registers, static shared 0 B, dynamic shared 0 B, 24 blocks per SM in 66.5 ms
+[cuda] kernel gemm_kq_native.cu:gemm_kq_native 65245a86a84e block 256x1x1 (max 256), 104 registers, static shared 0 B, dynamic shared 83968 B, 1 blocks per SM in 36.6 ms
+[cuda] kernel matmul.slang:gemm_cm2 45aefaec5a67 block 128x1x1 (max 384), 142 registers, static shared 29440 B, dynamic shared 0 B, 3 blocks per SM in 18.7 ms
+[cuda] kernel matmul.slang:gemm_cm2 1a9ef7c713ca block 128x1x1 (max 256), 254 registers, static shared 40960 B, dynamic shared 0 B, 2 blocks per SM in 19.2 ms
+[cuda] kernel matmul.slang:gemm_cm2 c09529a74deb block 128x1x1 (max 256), 254 registers, static shared 40960 B, dynamic shared 0 B, 2 blocks per SM in 19.3 ms
+[cuda] kernel norm.slang:main ca272b30f2c5 block 128x1x1 (max 1024), 16 registers, static shared 0 B, dynamic shared 0 B, 12 blocks per SM in 19.3 ms
+[cuda] kernel matmul.slang:splitk_reduce 41cc51a1c8d9 block 256x1x1 (max 1024), 16 registers, static shared 0 B, dynamic shared 0 B, 6 blocks per SM in 20.7 ms
+[cuda] kernel mmvq.slang:mmvq f8664e4487b6 block 64x1x1 (max 640), 88 registers, static shared 64 B, dynamic shared 0 B, 10 blocks per SM in 36.2 ms
+[cuda] kernel rope.slang:rope_qkv 618023973dd6 block 128x1x1 (max 1024), 42 registers, static shared 0 B, dynamic shared 0 B, 10 blocks per SM in 21.2 ms
+[cuda] kernel matmul.slang:matvec_sk 47ac5780798b block 128x1x1 (max 1024), 40 registers, static shared 32 B, dynamic shared 0 B, 12 blocks per SM in 35.6 ms
+[cuda] kernel attn_decode_native.cu:attn_decode_native a3a9118f210d block 128x1x1 (max 128), 167 registers, static shared 0 B, dynamic shared 99328 B, 1 blocks per SM in 19.3 ms
+[cuda] kernel attention.slang:fe ff48ccfa2a32 block 128x1x1 (max 256), 255 registers, static shared 33792 B, dynamic shared 0 B, 2 blocks per SM in 19.2 ms
+[cuda] kernel matmul.slang:gemm_cm2 b0d63f1cfa81 block 256x1x1 (max 1024), 64 registers, static shared 31232 B, dynamic shared 0 B, 3 blocks per SM in 54.7 ms
+[cuda] kernel attention.slang:main cea16c1e6e0d block 128x1x1 (max 1024), 44 registers, static shared 1552 B, dynamic shared 0 B, 10 blocks per SM in 19.4 ms
+[cuda] kernel mmvq.slang:quantize_q8_1 77562a47ac51 block 256x1x1 (max 1024), 32 registers, static shared 0 B, dynamic shared 0 B, 6 blocks per SM in 19.4 ms
+[cuda] kernel matmul.slang:matvec 9dc8ba118ef8 block 128x1x1 (max 1024), 51 registers, static shared 0 B, dynamic shared 0 B, 9 blocks per SM in 36.7 ms
+[cuda] kernel mmvq.slang:mmvq e3e9edf1c77d block 128x1x1 (max 1024), 48 registers, static shared 64 B, dynamic shared 0 B, 10 blocks per SM in 18.4 ms
+[cuda] kernel gemm_kq_native.cu:gemm_kq_native ff771e7f1991 block 256x1x1 (max 256), 56 registers, static shared 0 B, dynamic shared 90112 B, 1 blocks per SM in 34.9 ms
+[cuda] kernel gemm_kq_native.cu:gemm_kq_native 9e4797fde7f0 block 256x1x1 (max 256), 71 registers, static shared 0 B, dynamic shared 92160 B, 1 blocks per SM in 33.5 ms
+[cuda] kernel mmq.slang:gemm_mmq 88f60a9ef0bd block 256x1x1 (max 256), 174 registers, static shared 33792 B, dynamic shared 0 B, 1 blocks per SM in 18.1 ms
+[cuda] kernel elementwise.slang:main c6a800d13e8c block 256x1x1 (max 512), 124 registers, static shared 22432 B, dynamic shared 0 B, 2 blocks per SM in 1.9 ms
+[cuda] kernel mmq.slang:gemm_mmq 4ad2fd0dde57 block 256x1x1 (max 256), 241 registers, static shared 45056 B, dynamic shared 0 B, 1 blocks per SM in 18.3 ms
+[cuda] kernel mmvq.slang:mmvq a8a9ba92f3d2 block 64x1x1 (max 1024), 56 registers, static shared 32 B, dynamic shared 0 B, 18 blocks per SM in 83.4 ms
+[cuda] kernel matmul.slang:gemm_cm2 642485ad1fa2 block 256x1x1 (max 640), 93 registers, static shared 35840 B, dynamic shared 0 B, 2 blocks per SM in 35.7 ms
+[cuda] kernel matmul.slang:gemm_cm2 9da39d30655a block 256x1x1 (max 640), 93 registers, static shared 35840 B, dynamic shared 0 B, 2 blocks per SM in 18.5 ms
+[cuda] kernel matmul.slang:gemm_cm2 2fe1f5e83c35 block 128x1x1 (max 512), 122 registers, static shared 29440 B, dynamic shared 0 B, 3 blocks per SM in 19.5 ms
+[cuda] kernel matmul.slang:gemm_cm2 36b2b9fae0f9 block 128x1x1 (max 256), 252 registers, static shared 40960 B, dynamic shared 0 B, 2 blocks per SM in 19.1 ms
+[cuda] kernel gemm_mmq_native.cu:gemm_mmq_native 52441baea3bd block 256x1x1 (max 256), 254 registers, static shared 128 B, dynamic shared 79872 B, 1 blocks per SM in 87.0 ms
+[cuda] kernel matmul.slang:splitk_reduce e8be23bb39f3 block 256x1x1 (max 1024), 14 registers, static shared 0 B, dynamic shared 0 B, 6 blocks per SM in 53.2 ms
+[cuda] kernel mmvq.slang:mmvq cca698798384 block 32x1x1 (max 1024), 44 registers, static shared 0 B, dynamic shared 0 B, 24 blocks per SM in 53.7 ms
+[cuda] kernel attn_decode_native.cu:attn_decode_native b770302af8f3 block 128x1x1 (max 128), 170 registers, static shared 0 B, dynamic shared 99328 B, 1 blocks per SM in 36.4 ms
+[cuda] kernel gemm_kq_native.cu:gemm_kq_native 637316eddf21 block 256x1x1 (max 256), 96 registers, static shared 128 B, dynamic shared 83968 B, 1 blocks per SM in 16.7 ms
+[cuda] kernel attn_prefill_native.cu:attn_prefill_native 37d662ea9264 block 256x1x1 (max 256), 255 registers, static shared 0 B, dynamic shared 98304 B, 1 blocks per SM in 34.3 ms
+[cuda] kernel mmq.slang:gemm_mmq 1b1c918f36ab block 256x1x1 (max 256), 174 registers, static shared 33792 B, dynamic shared 0 B, 1 blocks per SM in 89.2 ms
+[cuda] kernel matmul.slang:gemm_cm2 bf5e88759e7d block 256x1x1 (max 640), 93 registers, static shared 35840 B, dynamic shared 0 B, 2 blocks per SM in 16.1 ms
+[cuda] kernel attention.slang:decode_combine 63f52089e85b block 128x1x1 (max 640), 96 registers, static shared 2320 B, dynamic shared 0 B, 5 blocks per SM in 34.0 ms
+[cuda] kernel data.slang:to_f16_ranged e600fa113131 block 256x1x1 (max 1024), 47 registers, static shared 32 B, dynamic shared 0 B, 5 blocks per SM in 34.1 ms
+[cuda] kernel matmul.slang:gemm_cm2 f6434ac4ec94 block 128x1x1 (max 256), 255 registers, static shared 40960 B, dynamic shared 0 B, 2 blocks per SM in 17.1 ms
+[cuda] kernel matmul.slang:splitk_reduce 6854fa4f2d05 block 256x1x1 (max 1024), 18 registers, static shared 0 B, dynamic shared 0 B, 6 blocks per SM in 16.6 ms
+[cuda] kernel matmul.slang:gemm_cm2 6fbd868eb22c block 128x1x1 (max 512), 127 registers, static shared 29440 B, dynamic shared 0 B, 3 blocks per SM in 50.9 ms
+[cuda] kernel elementwise.slang:main fb8e62c917df block 1024x1x1 (max 1024), 56 registers, static shared 23200 B, dynamic shared 0 B, 1 blocks per SM in 16.9 ms
+[cuda] kernel matmul.slang:gemm_cm2 3f4a0b62b1b7 block 256x1x1 (max 640), 93 registers, static shared 35840 B, dynamic shared 0 B, 2 blocks per SM in 96.3 ms
+[cuda] kernel elementwise.slang:main a748b7e6e566 block 1024x1x1 (max 1024), 56 registers, static shared 23200 B, dynamic shared 0 B, 1 blocks per SM in 17.6 ms
+[cuda] kernel gemm_kq_native.cu:gemm_kq_native efb3abbbbb7c block 256x1x1 (max 256), 91 registers, static shared 0 B, dynamic shared 94208 B, 1 blocks per SM in 50.2 ms
+[cuda] kernel gemm_kq_native.cu:gemm_kq_native dca13ccb9f0a block 256x1x1 (max 256), 79 registers, static shared 0 B, dynamic shared 77824 B, 1 blocks per SM in 50.5 ms
+[cuda] kernel mmvq_dual.slang:mmvq 376bc355294b block 32x1x1 (max 1024), 48 registers, static shared 0 B, dynamic shared 0 B, 24 blocks per SM in 17.2 ms
+[cuda] kernel matmul.slang:matvec 60c4cca0919a block 128x1x1 (max 1024), 53 registers, static shared 0 B, dynamic shared 0 B, 9 blocks per SM in 34.9 ms
+[cuda] kernel matmul.slang:gemm_cm2 fb38d29a3e45 block 256x1x1 (max 896), 70 registers, static shared 31232 B, dynamic shared 0 B, 3 blocks per SM in 35.0 ms
+[cuda] kernel matmul.slang:gemm_cm2 f129b3a3c933 block 256x1x1 (max 768), 80 registers, static shared 35840 B, dynamic shared 0 B, 2 blocks per SM in 68.6 ms
+[cuda] kernel matmul.slang:splitk_reduce 3efd6943e97f block 256x1x1 (max 1024), 12 registers, static shared 0 B, dynamic shared 0 B, 6 blocks per SM in 53.0 ms
+[cuda] kernel data.slang:f16_range_unscale 376723095361 block 64x1x1 (max 1024), 26 registers, static shared 256 B, dynamic shared 0 B, 24 blocks per SM in 35.6 ms
+[cuda] kernel matmul_dual.slang:matvec f629faf0cdd3 block 128x1x1 (max 768), 76 registers, static shared 0 B, dynamic shared 0 B, 6 blocks per SM in 19.5 ms
+[cuda] kernel gemm_kq_native.cu:gemm_kq_native f425536a53b8 block 256x1x1 (max 256), 75 registers, static shared 128 B, dynamic shared 76800 B, 1 blocks per SM in 35.0 ms
+[cuda] kernel gemm_kq_native.cu:gemm_kq_native 2438defbf477 block 256x1x1 (max 256), 100 registers, static shared 128 B, dynamic shared 83968 B, 1 blocks per SM in 17.3 ms
+[cuda] kernel gemm_kq_native.cu:gemm_kq_native 86d44c7b0df0 block 256x1x1 (max 256), 85 registers, static shared 128 B, dynamic shared 67584 B, 1 blocks per SM in 34.0 ms
+[cuda] kernel attn_prefill_native.cu:attn_prefill_native 41a2a2d5cd5a block 256x1x1 (max 256), 255 registers, static shared 0 B, dynamic shared 98304 B, 1 blocks per SM in 50.8 ms
+[cuda] kernel gemm_mmq_native.cu:gemm_mmq_native 445794a85c95 block 256x1x1 (max 256), 254 registers, static shared 0 B, dynamic shared 79872 B, 1 blocks per SM in 17.2 ms
+[cuda] kernel matmul.slang:gemm_cm2 c14d955a6b12 block 128x1x1 (max 512), 120 registers, static shared 29440 B, dynamic shared 0 B, 3 blocks per SM in 33.4 ms
+[cuda] kernel gemm_mmq_native.cu:gemm_mmq_native 1ebbe1f0e29f block 256x1x1 (max 256), 254 registers, static shared 0 B, dynamic shared 79872 B, 1 blocks per SM in 17.6 ms
+[cuda] kernel mmvq.slang:mmvq 7a4bec34fee2 block 64x1x1 (max 1024), 48 registers, static shared 16 B, dynamic shared 0 B, 20 blocks per SM in 51.1 ms
+[cuda] kernel mmq.slang:gemm_mmq 407b24268a85 block 256x1x1 (max 256), 174 registers, static shared 33792 B, dynamic shared 0 B, 1 blocks per SM in 19.0 ms
+[cuda] kernel mmvq.slang:mmvq 4902c42e3187 block 32x1x1 (max 512), 112 registers, static shared 0 B, dynamic shared 0 B, 16 blocks per SM in 22.6 ms
+[cuda] kernel mmvq.slang:mmvq 9d917cd56319 block 32x1x1 (max 1024), 40 registers, static shared 0 B, dynamic shared 0 B, 24 blocks per SM in 55.6 ms
+[cuda] kernel matmul.slang:matvec 7a09a6e44f3e block 128x1x1 (max 1024), 53 registers, static shared 0 B, dynamic shared 0 B, 9 blocks per SM in 21.3 ms
+[cuda] kernel matmul.slang:gemm_cm2 ababcfb11132 block 256x1x1 (max 896), 72 registers, static shared 31232 B, dynamic shared 0 B, 3 blocks per SM in 21.0 ms
+[cuda] kernel matmul.slang:gemm_cm2 3da00ca7024b block 128x1x1 (max 512), 128 registers, static shared 29440 B, dynamic shared 0 B, 3 blocks per SM in 22.4 ms
+[cuda] kernel matmul.slang:gemm_cm2 1e286bde0a07 block 256x1x1 (max 640), 96 registers, static shared 35840 B, dynamic shared 0 B, 2 blocks per SM in 23.0 ms
+[cuda] kernel gemm_kq_native.cu:gemm_kq_native 3da20d82313a block 256x1x1 (max 256), 62 registers, static shared 128 B, dynamic shared 69632 B, 1 blocks per SM in 23.7 ms
+[cuda] kernel mmvq_dual.slang:mmvq 43d8ae5db566 block 32x1x1 (max 896), 70 registers, static shared 0 B, dynamic shared 0 B, 24 blocks per SM in 41.0 ms
+[cuda] kernel gemm_kq_native.cu:gemm_kq_native 68dc1f26e8ef block 256x1x1 (max 256), 89 registers, static shared 128 B, dynamic shared 67584 B, 1 blocks per SM in 23.9 ms
+[cuda] kernel gemm_kq_native.cu:gemm_kq_native 14c7c99edb88 block 256x1x1 (max 256), 97 registers, static shared 128 B, dynamic shared 83968 B, 1 blocks per SM in 22.9 ms
+[cuda] kernel matmul_dual.slang:matvec_sk 9b6700a93f1d block 128x1x1 (max 1024), 40 registers, static shared 32 B, dynamic shared 0 B, 12 blocks per SM in 39.8 ms
+[cuda] kernel gemm_kq_native.cu:gemm_kq_native 82a166e5a6e4 block 256x1x1 (max 256), 63 registers, static shared 128 B, dynamic shared 69632 B, 1 blocks per SM in 39.1 ms
+[cuda] kernel matmul.slang:gemm_cm2 2a66ee4f800e block 256x1x1 (max 640), 94 registers, static shared 35840 B, dynamic shared 0 B, 2 blocks per SM in 23.7 ms
+[cuda] kernel gemm_kq_native.cu:gemm_kq_native 1444bd5d0c87 block 256x1x1 (max 256), 80 registers, static shared 128 B, dynamic shared 76800 B, 1 blocks per SM in 40.7 ms
+[cuda] kernel matmul.slang:gemm_cm2 eaf65415448e block 256x1x1 (max 1024), 63 registers, static shared 31232 B, dynamic shared 0 B, 3 blocks per SM in 57.7 ms
+[cuda] kernel mmvq.slang:mmvq 4a6fc9d2e348 block 32x1x1 (max 1024), 40 registers, static shared 0 B, dynamic shared 0 B, 24 blocks per SM in 43.7 ms
+[cuda] kernel mmvq.slang:mmvq 1b4dff938885 block 32x1x1 (max 1024), 52 registers, static shared 0 B, dynamic shared 0 B, 24 blocks per SM in 44.8 ms
+[cuda] kernel data.slang:to_f16_ranged 88b96c797870 block 256x1x1 (max 1024), 38 registers, static shared 32 B, dynamic shared 0 B, 6 blocks per SM in 30.3 ms
+[cuda] kernel mmvq.slang:mmvq c42f114438f0 block 64x1x1 (max 1024), 56 registers, static shared 16 B, dynamic shared 0 B, 18 blocks per SM in 32.9 ms
+[cuda] kernel elementwise.slang:main fa0581fb5b34 block 256x1x1 (max 512), 118 registers, static shared 22432 B, dynamic shared 0 B, 2 blocks per SM in 3.3 ms
+[cuda] kernel matmul.slang:splitk_reduce ecd6b9e81aac block 256x1x1 (max 1024), 14 registers, static shared 0 B, dynamic shared 0 B, 6 blocks per SM in 65.4 ms
+[cuda] kernel mmq.slang:gemm_mmq 16ea2f6515db block 256x1x1 (max 256), 242 registers, static shared 45056 B, dynamic shared 0 B, 1 blocks per SM in 50.0 ms
+[cuda] kernel matmul.slang:matvec_sk 90ef3b523123 block 256x1x1 (max 1024), 40 registers, static shared 64 B, dynamic shared 0 B, 6 blocks per SM in 34.3 ms
+[cuda] kernel matmul.slang:matvec e34c9c919937 block 128x1x1 (max 1024), 47 registers, static shared 0 B, dynamic shared 0 B, 10 blocks per SM in 34.4 ms
+[cuda] kernel matmul.slang:gemm_cm2 8f161cf5e406 block 256x1x1 (max 896), 71 registers, static shared 31232 B, dynamic shared 0 B, 3 blocks per SM in 34.0 ms
+[cuda] kernel matmul.slang:gemm_cm2 14d370773b7b block 128x1x1 (max 384), 129 registers, static shared 29440 B, dynamic shared 0 B, 3 blocks per SM in 34.2 ms
+[cuda] kernel matmul.slang:gemm_cm2 52e1b32310a2 block 256x1x1 (max 640), 96 registers, static shared 35840 B, dynamic shared 0 B, 2 blocks per SM in 34.1 ms
+[cuda] kernel matmul.slang:matvec_sk 60180a535d2e block 128x1x1 (max 1024), 40 registers, static shared 32 B, dynamic shared 0 B, 12 blocks per SM in 87.4 ms
+[cuda] kernel data.slang:f16_range_unscale 8d88fa456612 block 64x1x1 (max 1024), 26 registers, static shared 256 B, dynamic shared 0 B, 24 blocks per SM in 34.7 ms
+[cuda] kernel matmul.slang:gemm_cm2 b9c29b3ebb5f block 128x1x1 (max 256), 255 registers, static shared 40960 B, dynamic shared 0 B, 2 blocks per SM in 129.8 ms
+[cuda] kernel gemm_kq_native.cu:gemm_kq_native ca8fdc76f8e9 block 256x1x1 (max 256), 78 registers, static shared 128 B, dynamic shared 76800 B, 1 blocks per SM in 55.6 ms
+[cuda] kernel matmul.slang:gemm_cm2 9c97fbc5a16b block 128x1x1 (max 256), 252 registers, static shared 40960 B, dynamic shared 0 B, 2 blocks per SM in 57.7 ms
+[cuda] kernel mmvq_dual.slang:mmvq 5a7d7245b9d7 block 32x1x1 (max 512), 111 registers, static shared 0 B, dynamic shared 0 B, 16 blocks per SM in 73.3 ms
+[cuda] kernel gemm_kq_native.cu:gemm_kq_native 6b38006be276 block 256x1x1 (max 256), 85 registers, static shared 128 B, dynamic shared 77824 B, 1 blocks per SM in 34.4 ms
+[cuda] kernel matmul.slang:gemm_cm2 8e10940fba0c block 128x1x1 (max 512), 120 registers, static shared 29440 B, dynamic shared 0 B, 3 blocks per SM in 57.0 ms
+[cuda] kernel gemm_kq_native.cu:gemm_kq_native 163b7c5f9fee block 256x1x1 (max 256), 61 registers, static shared 128 B, dynamic shared 69632 B, 1 blocks per SM in 89.9 ms
+[cuda] kernel matmul.slang:gemm_cm2 d3d9969ce38f block 256x1x1 (max 768), 79 registers, static shared 35840 B, dynamic shared 0 B, 2 blocks per SM in 35.5 ms
+[cuda] kernel gemm_kq_native.cu:gemm_kq_native feddb9a9cb57 block 256x1x1 (max 256), 78 registers, static shared 128 B, dynamic shared 76800 B, 1 blocks per SM in 2.1 ms
+[cuda] kernel matmul.slang:gemm_cm2 b43a87b102f8 block 128x1x1 (max 256), 254 registers, static shared 40960 B, dynamic shared 0 B, 2 blocks per SM in 34.6 ms
+[cuda] kernel matmul.slang:splitk_reduce 28ff15f2e333 block 256x1x1 (max 1024), 14 registers, static shared 0 B, dynamic shared 0 B, 6 blocks per SM in 33.5 ms
+[cuda] kernel matmul.slang:gemm_cm2 080d28311acb block 128x1x1 (max 256), 252 registers, static shared 40960 B, dynamic shared 0 B, 2 blocks per SM in 61.6 ms
+[cuda] kernel mmvq.slang:mmvq 43cd12cfc75c block 32x1x1 (max 1024), 42 registers, static shared 0 B, dynamic shared 0 B, 24 blocks per SM in 61.6 ms
+[cuda] kernel mmvq.slang:mmvq 9bb5d60fd299 block 32x1x1 (max 1024), 56 registers, static shared 0 B, dynamic shared 0 B, 24 blocks per SM in 79.7 ms
+[cuda] kernel matmul.slang:gemm_cm2 3858dfef0bbc block 128x1x1 (max 256), 255 registers, static shared 40960 B, dynamic shared 0 B, 2 blocks per SM in 95.4 ms
+[cuda] kernel elementwise.slang:main 3bb18b572a94 block 1024x1x1 (max 1024), 56 registers, static shared 23200 B, dynamic shared 0 B, 1 blocks per SM in 32.7 ms
+[cuda] kernel mmvq.slang:mmvq 13edf4a8231f block 128x1x1 (max 384), 145 registers, static shared 256 B, dynamic shared 0 B, 3 blocks per SM in 65.3 ms
+[cuda] kernel mmvq.slang:mmvq 96141ae2fded block 32x1x1 (max 1024), 52 registers, static shared 0 B, dynamic shared 0 B, 24 blocks per SM in 32.9 ms
+[cuda] kernel mmvq.slang:mmvq 5c59d2f775a8 block 64x1x1 (max 768), 80 registers, static shared 64 B, dynamic shared 0 B, 12 blocks per SM in 2.9 ms
+[cuda] kernel gemm_mmq_native.cu:gemm_mmq_native 738d2f62da5f block 256x1x1 (max 256), 254 registers, static shared 0 B, dynamic shared 79872 B, 1 blocks per SM in 114.9 ms
+[cuda] kernel mmvq.slang:mmvq 617516cddeab block 32x1x1 (max 512), 112 registers, static shared 0 B, dynamic shared 0 B, 16 blocks per SM in 33.6 ms
+[cuda] kernel matmul.slang:gemm_cm2 0d1c6bd7394a block 128x1x1 (max 512), 122 registers, static shared 29440 B, dynamic shared 0 B, 3 blocks per SM in 36.9 ms
+[cuda] kernel matmul.slang:gemm_cm2 9c46dedf66f3 block 256x1x1 (max 1024), 61 registers, static shared 31232 B, dynamic shared 0 B, 3 blocks per SM in 91.0 ms
+[cuda] kernel matmul.slang:gemm_cm2 1047a8acda24 block 256x1x1 (max 640), 93 registers, static shared 35840 B, dynamic shared 0 B, 2 blocks per SM in 38.0 ms
+[cuda] kernel matmul.slang:gemm_cm2 f86b78864e1c block 256x1x1 (max 1024), 64 registers, static shared 31232 B, dynamic shared 0 B, 3 blocks per SM in 72.0 ms
+[cuda] kernel matmul.slang:gemm_cm2 66e44f96e214 block 128x1x1 (max 256), 252 registers, static shared 40960 B, dynamic shared 0 B, 2 blocks per SM in 39.6 ms
+[cuda] kernel matmul.slang:gemm_cm2 374a56be6200 block 256x1x1 (max 1024), 64 registers, static shared 31232 B, dynamic shared 0 B, 3 blocks per SM in 196.8 ms
+[cuda] kernel gemm_kq_native.cu:gemm_kq_native bb9931301e64 block 256x1x1 (max 256), 89 registers, static shared 128 B, dynamic shared 67584 B, 1 blocks per SM in 38.3 ms
+[cuda] kernel matmul.slang:splitk_reduce 6c0dbcd020ac block 256x1x1 (max 1024), 12 registers, static shared 0 B, dynamic shared 0 B, 6 blocks per SM in 94.0 ms
+[cuda] kernel gemm_kq_native.cu:gemm_kq_native 3e46541c16b7 block 256x1x1 (max 256), 97 registers, static shared 128 B, dynamic shared 83968 B, 1 blocks per SM in 38.1 ms
+[cuda] kernel matmul.slang:gemm_cm2 c5484a303f95 block 128x1x1 (max 512), 120 registers, static shared 29440 B, dynamic shared 0 B, 3 blocks per SM in 38.3 ms
+[cuda] kernel matmul.slang:gemm_cm2 2b0445d82c08 block 256x1x1 (max 640), 94 registers, static shared 35840 B, dynamic shared 0 B, 2 blocks per SM in 38.0 ms
+[cuda] kernel gemm_kq_native.cu:gemm_kq_native 3d406697c591 block 256x1x1 (max 256), 97 registers, static shared 128 B, dynamic shared 83968 B, 1 blocks per SM in 1.5 ms
+[cuda] kernel mmvq.slang:mmvq bfc8124ae56c block 128x1x1 (max 640), 88 registers, static shared 128 B, dynamic shared 0 B, 5 blocks per SM in 98.3 ms
+[cuda] kernel mmvq.slang:mmvq 9f1ef943ea0c block 64x1x1 (max 1024), 48 registers, static shared 16 B, dynamic shared 0 B, 20 blocks per SM in 36.6 ms
+[cuda] kernel matmul.slang:matvec_sk ab9912fbffbf block 128x1x1 (max 1024), 40 registers, static shared 32 B, dynamic shared 0 B, 12 blocks per SM in 115.9 ms
+[cuda] kernel mmvq.slang:mmvq 6f1ed49782b4 block 32x1x1 (max 1024), 40 registers, static shared 0 B, dynamic shared 0 B, 24 blocks per SM in 68.7 ms
+[cuda] kernel mmvq.slang:mmvq aa83c097e9b4 block 32x1x1 (max 1024), 56 registers, static shared 0 B, dynamic shared 0 B, 24 blocks per SM in 68.6 ms
+[cuda] kernel elementwise.slang:main 096a1b5dae25 block 256x1x1 (max 512), 124 registers, static shared 22432 B, dynamic shared 0 B, 2 blocks per SM in 136.5 ms
+[cuda] kernel gemm_mmq_native.cu:gemm_mmq_native 6cf359e6b33c block 256x1x1 (max 256), 254 registers, static shared 0 B, dynamic shared 79872 B, 1 blocks per SM in 69.4 ms
+[cuda] kernel gemm_kq_native.cu:gemm_kq_native 29726230f288 block 256x1x1 (max 256), 75 registers, static shared 128 B, dynamic shared 92160 B, 1 blocks per SM in 94.8 ms
+[cuda] kernel matmul.slang:matvec_sk 022ed38d0e8b block 128x1x1 (max 1024), 40 registers, static shared 32 B, dynamic shared 0 B, 12 blocks per SM in 64.5 ms
+[cuda] kernel matmul.slang:gemm_cm2 a184cf400f5d block 256x1x1 (max 896), 70 registers, static shared 31232 B, dynamic shared 0 B, 3 blocks per SM in 63.2 ms
+[cuda] kernel gemm_mmq_native.cu:gemm_mmq_native 2f00e94a07bc block 256x1x1 (max 256), 254 registers, static shared 128 B, dynamic shared 79872 B, 1 blocks per SM in 39.6 ms
+[cuda] kernel mmq.slang:gemm_mmq 43e1d5734717 block 256x1x1 (max 256), 174 registers, static shared 33792 B, dynamic shared 0 B, 1 blocks per SM in 69.0 ms
+[cuda] kernel mmq.slang:gemm_mmq 4cbc9facc99d block 256x1x1 (max 256), 241 registers, static shared 45056 B, dynamic shared 0 B, 1 blocks per SM in 67.3 ms
+[cuda] kernel gemm_kq_native.cu:gemm_kq_native f6a43a9591a2 block 256x1x1 (max 256), 61 registers, static shared 128 B, dynamic shared 90112 B, 1 blocks per SM in 97.6 ms
+[cuda] kernel mmq.slang:gemm_mmq a69f0144520a block 256x1x1 (max 256), 174 registers, static shared 33792 B, dynamic shared 0 B, 1 blocks per SM in 39.8 ms
+[cuda] kernel gemm_kq_native.cu:gemm_kq_native 28b6309124a4 block 256x1x1 (max 256), 96 registers, static shared 128 B, dynamic shared 94208 B, 1 blocks per SM in 96.0 ms
+[cuda] kernel gemm_kq_native.cu:gemm_kq_native 4a61afa0202d block 256x1x1 (max 256), 62 registers, static shared 128 B, dynamic shared 69632 B, 1 blocks per SM in 63.3 ms
+[cuda] kernel matmul.slang:matvec_sk e0a682fe0582 block 256x1x1 (max 1024), 44 registers, static shared 256 B, dynamic shared 0 B, 5 blocks per SM in 30.2 ms
+[cuda] kernel matmul.slang:gemm_cm2 0f2118798da6 block 128x1x1 (max 384), 148 registers, static shared 29440 B, dynamic shared 0 B, 3 blocks per SM in 101.2 ms
+[cuda] kernel matmul.slang:gemm_cm2 a103f2d7b32a block 128x1x1 (max 256), 255 registers, static shared 40960 B, dynamic shared 0 B, 2 blocks per SM in 100.2 ms
+[cuda] kernel matmul.slang:gemm_cm2 ee76d0c8c86b block 256x1x1 (max 1024), 64 registers, static shared 31232 B, dynamic shared 0 B, 3 blocks per SM in 67.8 ms
+[cuda] kernel elementwise.slang:main a7a6b80c31ac block 256x1x1 (max 1024), 15 registers, static shared 0 B, dynamic shared 0 B, 6 blocks per SM in 126.3 ms
+[cuda] kernel gemm_kq_native.cu:gemm_kq_native fc3e7e67f3c8 block 256x1x1 (max 256), 62 registers, static shared 128 B, dynamic shared 69632 B, 1 blocks per SM in 32.3 ms
+[cuda] kernel matmul.slang:splitk_reduce 6e5b472d6ed4 block 256x1x1 (max 1024), 18 registers, static shared 0 B, dynamic shared 0 B, 6 blocks per SM in 100.6 ms
+[cuda] kernel elementwise.slang:main b6d308708f88 block 1024x1x1 (max 1024), 56 registers, static shared 23200 B, dynamic shared 0 B, 1 blocks per SM in 100.7 ms
+[cuda] kernel matmul.slang:splitk_reduce f33df1662aab block 256x1x1 (max 1024), 12 registers, static shared 0 B, dynamic shared 0 B, 6 blocks per SM in 68.9 ms
+[cuda] kernel mmvq.slang:quantize_q8_1 49d1acd90f84 block 256x1x1 (max 1024), 31 registers, static shared 0 B, dynamic shared 0 B, 6 blocks per SM in 132.7 ms
+[cuda] kernel mmvq.slang:mmvq da6718dbb894 block 64x1x1 (max 1024), 40 registers, static shared 8 B, dynamic shared 0 B, 24 blocks per SM in 70.7 ms
+[cuda] kernel gemm_mmq_native.cu:gemm_mmq_native 938846fa347d block 256x1x1 (max 256), 254 registers, static shared 0 B, dynamic shared 79872 B, 1 blocks per SM in 1.6 ms
+[cuda] kernel matmul.slang:gemm_cm2 ff8cba6884cd block 256x1x1 (max 640), 94 registers, static shared 35840 B, dynamic shared 0 B, 2 blocks per SM in 33.9 ms
+[cuda] kernel matmul.slang:gemm_cm2 68a850b11c9a block 128x1x1 (max 256), 255 registers, static shared 40960 B, dynamic shared 0 B, 2 blocks per SM in 34.3 ms
+[cuda] kernel gemm_mmq_native.cu:gemm_mmq_native ccf3896737f5 block 256x1x1 (max 256), 254 registers, static shared 128 B, dynamic shared 79872 B, 1 blocks per SM in 66.9 ms
+[cuda] kernel mmvq_dual.slang:mmvq db0853d385b7 block 32x1x1 (max 768), 80 registers, static shared 0 B, dynamic shared 0 B, 24 blocks per SM in 161.4 ms
+[cuda] kernel matmul.slang:gemm_cm2 4f558877ace4 block 128x1x1 (max 256), 252 registers, static shared 40960 B, dynamic shared 0 B, 2 blocks per SM in 127.4 ms
+[cuda] kernel matmul.slang:splitk_reduce 18407bb337ad block 256x1x1 (max 1024), 26 registers, static shared 0 B, dynamic shared 0 B, 6 blocks per SM in 30.0 ms
+[cuda] kernel matmul.slang:matvec 36234b437b00 block 128x1x1 (max 1024), 53 registers, static shared 0 B, dynamic shared 0 B, 9 blocks per SM in 95.2 ms
+[cuda] kernel mmq.slang:gemm_mmq 1ec581041e8e block 256x1x1 (max 256), 241 registers, static shared 45056 B, dynamic shared 0 B, 1 blocks per SM in 59.5 ms
+[cuda] kernel matmul.slang:splitk_reduce d10b44370fab block 256x1x1 (max 1024), 16 registers, static shared 0 B, dynamic shared 0 B, 6 blocks per SM in 35.5 ms
+[cuda] kernel matmul.slang:matvec_sk 5dcd419f0c86 block 256x1x1 (max 1024), 40 registers, static shared 64 B, dynamic shared 0 B, 6 blocks per SM in 61.3 ms
+[cuda] kernel gemm_kq_native.cu:gemm_kq_native 674fa3d83466 block 256x1x1 (max 256), 75 registers, static shared 128 B, dynamic shared 76800 B, 1 blocks per SM in 1.6 ms
+[cuda] kernel gemm_mmq_native.cu:gemm_mmq_native 66429541675a block 256x1x1 (max 256), 245 registers, static shared 128 B, dynamic shared 79872 B, 1 blocks per SM in 36.7 ms
+[cuda] kernel rope.slang:rope_qkv b948c87a7810 block 128x1x1 (max 1024), 39 registers, static shared 0 B, dynamic shared 0 B, 12 blocks per SM in 38.6 ms
+[cuda] kernel attn_prefill_native.cu:attn_prefill_native 9530aa931204 block 256x1x1 (max 256), 255 registers, static shared 0 B, dynamic shared 73728 B, 1 blocks per SM in 32.6 ms
+[cuda] kernel matmul.slang:gemm_cm2 17111ea35a49 block 256x1x1 (max 640), 93 registers, static shared 35840 B, dynamic shared 0 B, 2 blocks per SM in 61.2 ms
+[cuda] kernel matmul.slang:gemm_cm2 2f50cd5d2a52 block 128x1x1 (max 512), 122 registers, static shared 29440 B, dynamic shared 0 B, 3 blocks per SM in 63.6 ms
+[cuda] kernel data.slang:to_f16_ranged 5bcf9febe5f0 block 256x1x1 (max 1024), 37 registers, static shared 32 B, dynamic shared 0 B, 6 blocks per SM in 33.0 ms
+[cuda] kernel gemm_kq_native.cu:gemm_kq_native a848fc5af6ad block 256x1x1 (max 256), 78 registers, static shared 128 B, dynamic shared 76800 B, 1 blocks per SM in 62.9 ms
+[cuda] kernel gemm_kq_native.cu:gemm_kq_native c1b742314c9f block 256x1x1 (max 256), 89 registers, static shared 128 B, dynamic shared 67584 B, 1 blocks per SM in 61.3 ms
+[cuda] kernel matmul.slang:gemm_cm2 63968dd1b35c block 128x1x1 (max 256), 255 registers, static shared 40960 B, dynamic shared 0 B, 2 blocks per SM in 96.6 ms
+[cuda] kernel mmvq.slang:mmvq abf118ae6828 block 64x1x1 (max 1024), 52 registers, static shared 16 B, dynamic shared 0 B, 18 blocks per SM in 32.4 ms
+[cuda] kernel gemm_mmq_native.cu:gemm_mmq_native ed90877ec030 block 256x1x1 (max 256), 254 registers, static shared 0 B, dynamic shared 79872 B, 1 blocks per SM in 2.9 ms
+[cuda] kernel elementwise.slang:main 1287e20665b5 block 256x1x1 (max 512), 118 registers, static shared 22432 B, dynamic shared 0 B, 2 blocks per SM in 128.1 ms
+[cuda] kernel mmvq.slang:mmvq 5edc3fa47c81 block 64x1x1 (max 1024), 56 registers, static shared 32 B, dynamic shared 0 B, 18 blocks per SM in 96.8 ms
+[cuda] kernel gemm_kq_native.cu:gemm_kq_native c3e418136d53 block 256x1x1 (max 256), 89 registers, static shared 128 B, dynamic shared 67584 B, 1 blocks per SM in 1.5 ms
+[cuda] kernel mmq.slang:gemm_mmq e84c29a15441 block 256x1x1 (max 256), 241 registers, static shared 45056 B, dynamic shared 0 B, 1 blocks per SM in 30.6 ms
+[cuda] kernel gemm_kq_native.cu:gemm_kq_native ede4a5319c58 block 256x1x1 (max 256), 97 registers, static shared 128 B, dynamic shared 83968 B, 1 blocks per SM in 1.7 ms
+[cuda] kernel matmul.slang:gemm_cm2 ff227f099b27 block 256x1x1 (max 896), 70 registers, static shared 31232 B, dynamic shared 0 B, 3 blocks per SM in 28.4 ms
+[cuda] kernel matmul.slang:splitk_reduce ef7aeed5d794 block 256x1x1 (max 1024), 12 registers, static shared 0 B, dynamic shared 0 B, 6 blocks per SM in 58.2 ms
+[cuda] kernel gemm_mmq_native.cu:gemm_mmq_native 15dba693766b block 256x1x1 (max 256), 254 registers, static shared 0 B, dynamic shared 79872 B, 1 blocks per SM in 57.5 ms
+[cuda] kernel matmul.slang:gemm_cm2 a3e42fc558e1 block 128x1x1 (max 256), 252 registers, static shared 40960 B, dynamic shared 0 B, 2 blocks per SM in 29.7 ms
+[cuda] kernel norm.slang:main 435cf9dd83bc block 128x1x1 (max 1024), 16 registers, static shared 0 B, dynamic shared 0 B, 12 blocks per SM in 60.6 ms
+[cuda] kernel matmul.slang:matvec_sk_multi 92db8782341a block 256x1x1 (max 1024), 56 registers, static shared 64 B, dynamic shared 0 B, 4 blocks per SM in 63.1 ms
+[cuda] kernel attn_decode_native.cu:attn_decode_native bfb61ac73169 block 128x1x1 (max 128), 219 registers, static shared 0 B, dynamic shared 99328 B, 1 blocks per SM in 60.8 ms
+[cuda] kernel attn_decode_native.cu:attn_decode_native 044f77d1751e block 128x1x1 (max 128), 211 registers, static shared 0 B, dynamic shared 99328 B, 1 blocks per SM in 59.3 ms
+[cuda] kernel matmul.slang:gemm_cm2 d00e0df1c373 block 256x1x1 (max 1024), 63 registers, static shared 31232 B, dynamic shared 0 B, 3 blocks per SM in 27.6 ms
+[cuda] kernel matmul.slang:gemm_cm2 4a4659648807 block 256x1x1 (max 896), 70 registers, static shared 31232 B, dynamic shared 0 B, 3 blocks per SM in 88.1 ms
+[cuda] kernel attention.slang:main 7d0df41fc1c5 block 128x1x1 (max 1024), 44 registers, static shared 2576 B, dynamic shared 0 B, 10 blocks per SM in 59.4 ms
+[cuda] kernel matmul.slang:gemm_cm2 85319803e39c block 128x1x1 (max 512), 120 registers, static shared 29440 B, dynamic shared 0 B, 3 blocks per SM in 32.2 ms
+[cuda] kernel attention.slang:decode_combine e14cab61d5e4 block 128x1x1 (max 640), 93 registers, static shared 2320 B, dynamic shared 0 B, 5 blocks per SM in 61.4 ms
+[cuda] kernel mmvq.slang:quantize_q8_1 796b7efc4e2c block 256x1x1 (max 1024), 32 registers, static shared 0 B, dynamic shared 0 B, 6 blocks per SM in 59.1 ms
+[cuda] kernel matmul.slang:gemm_cm2 9b2ea82e149e block 128x1x1 (max 256), 255 registers, static shared 40960 B, dynamic shared 0 B, 2 blocks per SM in 31.2 ms
+[cuda] kernel matmul.slang:matvec_sk_multi d709833aa980 block 256x1x1 (max 1024), 55 registers, static shared 64 B, dynamic shared 0 B, 4 blocks per SM in 31.4 ms
+[cuda] kernel matmul.slang:gemm_cm2 af5641175c83 block 256x1x1 (max 1024), 64 registers, static shared 31232 B, dynamic shared 0 B, 3 blocks per SM in 91.4 ms
+[cuda] kernel matmul.slang:splitk_reduce c205b8ce951d block 256x1x1 (max 1024), 14 registers, static shared 0 B, dynamic shared 0 B, 6 blocks per SM in 34.8 ms
+[cuda] kernel gemm_kq_native.cu:gemm_kq_native 4c27247654ff block 256x1x1 (max 256), 87 registers, static shared 128 B, dynamic shared 67584 B, 1 blocks per SM in 1.4 ms
+[cuda] kernel gemm_kq_native.cu:gemm_kq_native dc2b596a32c7 block 256x1x1 (max 256), 62 registers, static shared 128 B, dynamic shared 69632 B, 1 blocks per SM in 31.7 ms
+[cuda] kernel gemm_mmq_native.cu:gemm_mmq_native 057abff1528e block 256x1x1 (max 256), 254 registers, static shared 0 B, dynamic shared 79872 B, 1 blocks per SM in 122.2 ms
+[cuda] kernel mmq.slang:gemm_mmq d3f21227a4e5 block 256x1x1 (max 256), 174 registers, static shared 33792 B, dynamic shared 0 B, 1 blocks per SM in 59.6 ms
+[cuda] kernel matmul.slang:matvec_sk 98f78fede526 block 256x1x1 (max 1024), 40 registers, static shared 64 B, dynamic shared 0 B, 6 blocks per SM in 60.8 ms
+[cuda] kernel matmul.slang:gemm_cm2 7538bf72452b block 128x1x1 (max 256), 252 registers, static shared 40960 B, dynamic shared 0 B, 2 blocks per SM in 34.5 ms
+[cuda] kernel matmul.slang:gemm_cm2 5e12dc0e354c block 256x1x1 (max 640), 93 registers, static shared 35840 B, dynamic shared 0 B, 2 blocks per SM in 61.0 ms
+[cuda] kernel matmul.slang:gemm_cm2 551e86ea25c5 block 128x1x1 (max 256), 255 registers, static shared 40960 B, dynamic shared 0 B, 2 blocks per SM in 4.3 ms
+[cuda] kernel gemm_mmq_native.cu:gemm_mmq_native a78495b1e4bb block 256x1x1 (max 256), 254 registers, static shared 0 B, dynamic shared 79872 B, 1 blocks per SM in 34.5 ms
+[cuda] kernel data.slang:f16_range_unscale c8b335a4ae0e block 64x1x1 (max 1024), 26 registers, static shared 256 B, dynamic shared 0 B, 24 blocks per SM in 60.2 ms
+[cuda] kernel mmvq.slang:mmvq 0e9c4d7266c8 block 128x1x1 (max 896), 66 registers, static shared 64 B, dynamic shared 0 B, 7 blocks per SM in 33.7 ms
+[cuda] kernel gemm_mmq_native.cu:gemm_mmq_native 9bd768ee6b28 block 256x1x1 (max 256), 245 registers, static shared 128 B, dynamic shared 79872 B, 1 blocks per SM in 93.2 ms
+[cuda] kernel gemm_kq_native.cu:gemm_kq_native d7c4efe3e422 block 256x1x1 (max 256), 96 registers, static shared 128 B, dynamic shared 83968 B, 1 blocks per SM in 57.3 ms
+[cuda] kernel gemm_mmq_native.cu:gemm_mmq_native 69438e426ef8 block 256x1x1 (max 256), 254 registers, static shared 0 B, dynamic shared 79872 B, 1 blocks per SM in 31.4 ms
+[cuda] kernel mmq.slang:gemm_mmq 7ab418bf12be block 256x1x1 (max 256), 174 registers, static shared 33792 B, dynamic shared 0 B, 1 blocks per SM in 32.7 ms
+[cuda] kernel mmq.slang:gemm_mmq 64d36c9748ba block 256x1x1 (max 256), 242 registers, static shared 45056 B, dynamic shared 0 B, 1 blocks per SM in 33.9 ms
+[cuda] kernel matmul.slang:matvec_sk e1280f246583 block 256x1x1 (max 1024), 40 registers, static shared 64 B, dynamic shared 0 B, 6 blocks per SM in 34.3 ms
+[cuda] kernel matmul.slang:matvec af2f6c273ecc block 128x1x1 (max 1024), 43 registers, static shared 0 B, dynamic shared 0 B, 10 blocks per SM in 34.1 ms
+[cuda] kernel matmul.slang:gemm_cm2 4d36bf118a62 block 256x1x1 (max 896), 72 registers, static shared 31232 B, dynamic shared 0 B, 3 blocks per SM in 34.3 ms
+[cuda] kernel mmvq.slang:mmvq 5d61e8bbc991 block 32x1x1 (max 1024), 40 registers, static shared 0 B, dynamic shared 0 B, 24 blocks per SM in 90.0 ms
+[cuda] kernel matmul.slang:gemm_cm2 0dfe1f66362c block 128x1x1 (max 512), 128 registers, static shared 29440 B, dynamic shared 0 B, 3 blocks per SM in 35.3 ms
+[cuda] kernel gemm_kq_native.cu:gemm_kq_native 2caf0100ce31 block 256x1x1 (max 256), 62 registers, static shared 128 B, dynamic shared 69632 B, 1 blocks per SM in 32.3 ms
+[cuda] kernel mmvq.slang:mmvq 01870d7a1845 block 128x1x1 (max 1024), 55 registers, static shared 64 B, dynamic shared 0 B, 9 blocks per SM in 92.0 ms
+[cuda] kernel mmvq.slang:mmvq 310f6c21b87f block 128x1x1 (max 512), 112 registers, static shared 256 B, dynamic shared 0 B, 4 blocks per SM in 92.4 ms
+[cuda] kernel matmul.slang:gemm_cm2 2129f3058cd6 block 128x1x1 (max 512), 120 registers, static shared 29440 B, dynamic shared 0 B, 3 blocks per SM in 124.6 ms
+[cuda] kernel matmul.slang:gemm_cm2 25a02bd25640 block 128x1x1 (max 256), 255 registers, static shared 40960 B, dynamic shared 0 B, 2 blocks per SM in 120.9 ms
+[cuda] kernel matmul.slang:gemm_cm2 6b497ada1a5e block 256x1x1 (max 640), 94 registers, static shared 35840 B, dynamic shared 0 B, 2 blocks per SM in 36.5 ms
+[cuda] kernel matmul.slang:gemm_cm2 ced8916e06b8 block 128x1x1 (max 512), 120 registers, static shared 29440 B, dynamic shared 0 B, 3 blocks per SM in 38.2 ms
+[cuda] kernel matmul.slang:gemm_cm2 f52472ebb4ef block 128x1x1 (max 256), 255 registers, static shared 40960 B, dynamic shared 0 B, 2 blocks per SM in 37.7 ms
+[cuda] kernel gemm_mmq_native.cu:gemm_mmq_native 3e6e142ccccc block 256x1x1 (max 256), 254 registers, static shared 0 B, dynamic shared 79872 B, 1 blocks per SM in 66.9 ms
+[cuda] kernel matmul.slang:splitk_reduce a97427287a76 block 256x1x1 (max 1024), 14 registers, static shared 0 B, dynamic shared 0 B, 6 blocks per SM in 35.2 ms
+[cuda] kernel matmul.slang:matvec dc7e131a4905 block 128x1x1 (max 1024), 53 registers, static shared 0 B, dynamic shared 0 B, 9 blocks per SM in 96.7 ms
+[cuda] kernel elementwise.slang:main 0ca4b71ad089 block 1024x1x1 (max 1024), 52 registers, static shared 1024 B, dynamic shared 0 B, 1 blocks per SM in 35.4 ms
+[cuda] kernel mmvq.slang:mmvq 7498de45031d block 32x1x1 (max 1024), 40 registers, static shared 0 B, dynamic shared 0 B, 24 blocks per SM in 69.6 ms
+[cuda] kernel data.slang:gather a22536259a9f block 128x1x1 (max 1024), 22 registers, static shared 0 B, dynamic shared 0 B, 12 blocks per SM in 36.6 ms
+[cuda] kernel mmvq.slang:mmvq 54795668aea1 block 128x1x1 (max 512), 113 registers, static shared 256 B, dynamic shared 0 B, 4 blocks per SM in 68.6 ms
+[cuda] kernel mmvq_epi.slang:mmvq a1504be128eb block 32x1x1 (max 1024), 40 registers, static shared 0 B, dynamic shared 0 B, 24 blocks per SM in 38.1 ms
+[cuda] kernel gemm_kq_native.cu:gemm_kq_native 1380aa719223 block 256x1x1 (max 256), 90 registers, static shared 128 B, dynamic shared 67584 B, 1 blocks per SM in 261.4 ms
+[cuda] kernel mmvq_epi.slang:mmvq f0096baf96ca block 32x1x1 (max 768), 78 registers, static shared 0 B, dynamic shared 0 B, 24 blocks per SM in 38.9 ms
+[cuda] kernel matmul.slang:matvec_sk a5540081790d block 128x1x1 (max 1024), 40 registers, static shared 32 B, dynamic shared 0 B, 12 blocks per SM in 38.8 ms
+[cuda] kernel matmul.slang:gemm_cm2 e087d4333792 block 256x1x1 (max 640), 93 registers, static shared 35840 B, dynamic shared 0 B, 2 blocks per SM in 96.5 ms
+[cuda] kernel matmul.slang:gemm_cm2 0743a213b76d block 128x1x1 (max 256), 255 registers, static shared 40960 B, dynamic shared 0 B, 2 blocks per SM in 96.3 ms
+[cuda] kernel matmul.slang:gemm_cm2 dbdb5959f976 block 256x1x1 (max 896), 72 registers, static shared 31232 B, dynamic shared 0 B, 3 blocks per SM in 38.2 ms
+[cuda] kernel matmul.slang:splitk_reduce d02b82ec18af block 256x1x1 (max 1024), 18 registers, static shared 0 B, dynamic shared 0 B, 6 blocks per SM in 95.1 ms
+[cuda] kernel matmul.slang:gemm_cm2 ef2671bae09f block 256x1x1 (max 640), 96 registers, static shared 35840 B, dynamic shared 0 B, 2 blocks per SM in 69.9 ms
+[cuda] kernel matmul.slang:gemm_cm2 840d64d7d16c block 128x1x1 (max 256), 252 registers, static shared 40960 B, dynamic shared 0 B, 2 blocks per SM in 70.1 ms
+[cuda] kernel gemm_kq_native.cu:gemm_kq_native 9ae9b3253124 block 256x1x1 (max 256), 76 registers, static shared 128 B, dynamic shared 76800 B, 1 blocks per SM in 66.4 ms
+[cuda] kernel elementwise.slang:main 17e464458287 block 256x1x1 (max 1024), 14 registers, static shared 0 B, dynamic shared 0 B, 6 blocks per SM in 35.3 ms
+[cuda] kernel mmvq.slang:mmvq dff4b9cc3d22 block 128x1x1 (max 512), 112 registers, static shared 256 B, dynamic shared 0 B, 4 blocks per SM in 302.3 ms
+[cuda] kernel matmul.slang:gemm_cm2 327696f781a4 block 256x1x1 (max 1024), 64 registers, static shared 31232 B, dynamic shared 0 B, 3 blocks per SM in 67.7 ms
+[cuda] kernel gemm_kq_native.cu:gemm_kq_native aaa4c42470a5 block 256x1x1 (max 256), 97 registers, static shared 128 B, dynamic shared 83968 B, 1 blocks per SM in 68.1 ms
+[cuda] kernel matmul.slang:splitk_reduce 39bb947cc879 block 256x1x1 (max 1024), 14 registers, static shared 0 B, dynamic shared 0 B, 6 blocks per SM in 96.4 ms
+[cuda] kernel matmul.slang:splitk_reduce 6e434aced0d9 block 256x1x1 (max 1024), 18 registers, static shared 0 B, dynamic shared 0 B, 6 blocks per SM in 63.0 ms
+[cuda] kernel mmvq.slang:mmvq 460b5eceb70f block 64x1x1 (max 1024), 52 registers, static shared 16 B, dynamic shared 0 B, 18 blocks per SM in 95.8 ms
+[cuda] kernel gemm_kq_native.cu:gemm_kq_native a0504441da07 block 256x1x1 (max 256), 61 registers, static shared 128 B, dynamic shared 69632 B, 1 blocks per SM in 120.0 ms
+[cuda] kernel gemm_kq_native.cu:gemm_kq_native 5ad2fb9b5a4c block 256x1x1 (max 256), 85 registers, static shared 128 B, dynamic shared 67584 B, 1 blocks per SM in 117.0 ms
+[cuda] kernel mmvq_epi.slang:mmvq 802cdcd6d456 block 32x1x1 (max 512), 112 registers, static shared 0 B, dynamic shared 0 B, 16 blocks per SM in 60.6 ms
+[cuda] kernel data.slang:to_f16_ranged d0237628913e block 256x1x1 (max 1024), 40 registers, static shared 32 B, dynamic shared 0 B, 6 blocks per SM in 57.2 ms
+[cuda] kernel matmul.slang:gemm_cm2 99a747c25e06 block 128x1x1 (max 512), 128 registers, static shared 29440 B, dynamic shared 0 B, 3 blocks per SM in 54.9 ms
+[cuda] kernel data.slang:f16_range_unscale d54b64abf2e8 block 64x1x1 (max 1024), 24 registers, static shared 256 B, dynamic shared 0 B, 24 blocks per SM in 51.9 ms
+[cuda] kernel gemm_kq_native.cu:gemm_kq_native 6ababf5fdb25 block 256x1x1 (max 256), 78 registers, static shared 128 B, dynamic shared 76800 B, 1 blocks per SM in 110.9 ms
+[cuda] kernel sample.slang:sample 37eb736fb15e block 256x1x1 (max 1024), 64 registers, static shared 18448 B, dynamic shared 0 B, 4 blocks per SM in 48.7 ms
+[cuda] kernel matmul.slang:gemm_cm2 c5c845ea5952 block 128x1x1 (max 512), 122 registers, static shared 29440 B, dynamic shared 0 B, 3 blocks per SM in 135.4 ms
+[cuda] kernel attn_prefill_native.cu:attn_prefill_native a1602d996980 block 256x1x1 (max 256), 255 registers, static shared 0 B, dynamic shared 73728 B, 1 blocks per SM in 160.7 ms
+[cuda] kernel matmul.slang:matvec 879b63ff1380 block 128x1x1 (max 1024), 53 registers, static shared 0 B, dynamic shared 0 B, 9 blocks per SM in 67.1 ms
+[cuda] kernel matmul.slang:gemm_cm2 34eb0f98ee23 block 256x1x1 (max 640), 96 registers, static shared 35840 B, dynamic shared 0 B, 2 blocks per SM in 61.6 ms
+[cuda] kernel data.slang:fill c6c489186abd block 256x1x1 (max 1024), 10 registers, static shared 0 B, dynamic shared 0 B, 6 blocks per SM in 54.1 ms
+[cuda] kernel elementwise.slang:main 7cc20505ed37 block 256x1x1 (max 512), 122 registers, static shared 256 B, dynamic shared 0 B, 2 blocks per SM in 79.0 ms
+[cuda] kernel matmul.slang:gemm_cm2 c1c506ae08ac block 128x1x1 (max 256), 252 registers, static shared 40960 B, dynamic shared 0 B, 2 blocks per SM in 190.3 ms
+[cuda] kernel matmul.slang:gemm_cm2 437f5d0864ba block 128x1x1 (max 256), 255 registers, static shared 40960 B, dynamic shared 0 B, 2 blocks per SM in 176.9 ms
+[cuda] kernel matmul.slang:gemm_cm2 7a0076f964ff block 128x1x1 (max 256), 252 registers, static shared 40960 B, dynamic shared 0 B, 2 blocks per SM in 66.7 ms
+[cuda] kernel mmvq_epi.slang:mmvq d363ca1156f0 block 32x1x1 (max 1024), 52 registers, static shared 0 B, dynamic shared 0 B, 24 blocks per SM in 82.5 ms
+decoder: MultiSequenceDecoder, slots 8, vocab 262144, device sampling: True, KV paged 256 x 16
+[cuda] recorded T=256,U=1,R=1|2,3: 861 launches
+[cuda] segment 0: captured a graph of 861 launches
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 8 steps after 8 warm-up steps (slots refilled to the depth before the warm-up and the timed steps); first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | logits |
+|---|---|---|---|
+[cuda] recorded T=2,U=2,R=2|2,3: 836 launches
+[cuda] segment 0: captured a graph of 836 launches
+| 2 | 35.1 | 836 / 0 | 25.94 / 26.00, 25.51; mean 25.99 ± 0.03 |
+--- profile batch 2 (logits)
+GPU time 555.07 ms
+   197.699 ms  35.6%   1200x  min    162.6 us  matmul2 [5376→21504]x2 q4_k fused[GeluTanh,Mul] int-dot mmvq T=2,U=2,R=2|2,3
+    75.823 ms  13.7%    600x  min    123.8 us  matmul [21504→5376] q6_k int-dot mmvq T=2,U=2,R=2|2,3
+    50.705 ms   9.1%    600x  min     82.7 us  matmul [21504→5376] q4_k int-dot mmvq T=2,U=2,R=2|2,3
+    36.257 ms   6.5%   1000x  min     34.4 us  matmul [5376→8192] q4_k int-dot mmvq T=2,U=2,R=2|2,3
+    34.849 ms   6.3%   1000x  min     33.3 us  matmul [8192→5376] q4_k int-dot mmvq T=2,U=2,R=2|2,3
+    29.081 ms   5.2%   1500x  min     17.4 us  matmul [5376→4096] q4_k int-dot mmvq T=2,U=2,R=2|2,3
+    19.363 ms   3.5%     20x  min    967.0 us  matmul [5376→262144] q4_k fused[Scale,Tanh,Scale] int-dot mmvq T=2,U=2,R=2|2,3
+    18.373 ms   3.3%   1200x  min      9.7 us  attention attn_decode_native T=2,U=2,R=2|2,3
+
+[cuda] recorded T=4,U=4,R=4|2,3: 836 launches
+[cuda] segment 0: captured a graph of 836 launches
+| 4 | 33.1 | 836 / 0 | 29.62 / 29.76, 28.77; mean 29.75 ± 0.07 |
+--- profile batch 4 (logits)
+GPU time 616.74 ms
+   209.706 ms  34.0%   1200x  min    170.7 us  matmul2 [5376→21504]x2 q4_k fused[GeluTanh,Mul] int-dot mmvq T=4,U=4,R=4|2,3
+    82.116 ms  13.3%    600x  min    133.3 us  matmul [21504→5376] q6_k int-dot mmvq T=4,U=4,R=4|2,3
+    57.976 ms   9.4%    600x  min     93.4 us  matmul [21504→5376] q4_k int-dot mmvq T=4,U=4,R=4|2,3
+    37.657 ms   6.1%   1500x  min     23.4 us  matmul [5376→4096] q4_k int-dot mmvq T=4,U=4,R=4|2,3
+    37.311 ms   6.0%   1000x  min     35.6 us  matmul [5376→8192] q4_k int-dot mmvq T=4,U=4,R=4|2,3
+    36.247 ms   5.9%   1000x  min     33.7 us  matmul [8192→5376] q4_k int-dot mmvq T=4,U=4,R=4|2,3
+    31.316 ms   5.1%   1200x  min     15.3 us  attention attn_decode_native T=4,U=4,R=4|2,3
+    20.174 ms   3.3%     20x  min    997.3 us  matmul [5376→262144] q4_k fused[Scale,Tanh,Scale] int-dot mmvq T=4,U=4,R=4|2,3
+
+[cuda] recorded T=8,U=8,R=8|2,3: 786 launches
+[cuda] segment 0: captured a graph of 786 launches
+| 8 | 51.0 | 786 / 0 | 42.92 / 43.23, 41.31; mean 43.21 ± 0.15 |
+--- profile batch 8 (logits)
+GPU time 862.19 ms
+   286.507 ms  33.2%   1200x  min    235.1 us  matmul2 [5376→21504]x2 q4_k fused[GeluTanh,Mul] int-dot mmvq T=8,U=8,R=8|2,3
+   120.360 ms  14.0%    600x  min    190.9 us  matmul [21504→5376] q6_k int-dot mmvq T=8,U=8,R=8|2,3
+    77.235 ms   9.0%    600x  min    125.8 us  matmul [21504→5376] q4_k int-dot mmvq T=8,U=8,R=8|2,3
+    62.629 ms   7.3%   1500x  min     39.5 us  matmul [5376→4096] q4_k int-dot mmvq T=8,U=8,R=8|2,3
+    57.805 ms   6.7%   1000x  min     54.7 us  matmul [5376→8192] q4_k int-dot mmvq T=8,U=8,R=8|2,3
+    55.661 ms   6.5%   1200x  min     26.2 us  attention attn_decode_native T=8,U=8,R=8|2,3
+    53.821 ms   6.2%   1000x  min     51.3 us  matmul [8192→5376] q4_k int-dot mmvq T=8,U=8,R=8|2,3
+    30.523 ms   3.5%     20x  min   1523.1 us  matmul [5376→262144] q4_k fused[Scale,Tanh,Scale] int-dot mmvq T=8,U=8,R=8|2,3
+

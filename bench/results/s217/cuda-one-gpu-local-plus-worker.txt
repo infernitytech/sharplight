@@ -1,0 +1,22 @@
+device: cuda:0 NVIDIA RTX PRO 4500 Blackwell (DiscreteGpu, 32126 MiB)
+stages: NVIDIA RTX PRO 4500 Blackwell | 127.0.0.1:7193 (NVIDIA RTX PRO 4500 Blackwell)
+sampling: on the last stage (token ids return)
+greedy: 12095,13,576,6722,315,15344,374,21718 " Paris. The capital of Italy is Rome"
+decode G=1 B=16: median 2.25 ms/step, min 2.18 ms, 7109.8 tok/s
+  [decode G=1 B=16] 127.0.0.1:7193: 62 exec, round trip 3.966 ms, worker 1.354 ms, wait 2.463 ms, overhead 0.149 ms, 54.9 KiB out, 0.2 KiB in per exec
+decode G=2 B=16: median 2.50 ms/step, min 2.41 ms, 6405.6 tok/s
+  [decode G=2 B=16] 127.0.0.1:7193: 107 exec, round trip 1.617 ms, worker 1.361 ms, wait 0.123 ms, overhead 0.133 ms, 31.9 KiB out, 0.1 KiB in per exec
+decode G=1 B=16: median 2.23 ms/step, min 2.16 ms, 7161.1 tok/s
+  [decode G=1 B=16] 127.0.0.1:7193: 57 exec, round trip 2.386 ms, worker 1.511 ms, wait 0.765 ms, overhead 0.110 ms, 59.7 KiB out, 0.2 KiB in per exec
+decode G=2 B=16: median 2.48 ms/step, min 2.42 ms, 6444.1 tok/s
+  [decode G=2 B=16] 127.0.0.1:7193: 107 exec, round trip 1.565 ms, worker 1.329 ms, wait 0.141 ms, overhead 0.096 ms, 31.9 KiB out, 0.1 KiB in per exec
+engine G=1 slots=16 requests=16 gen=128: median 6205.7 tok/s (max 6380.5), ITL median 2.49 ms
+  [engine G=1] 127.0.0.1:7193: 130 exec, round trip 1.671 ms, worker 1.359 ms, wait 0.083 ms, overhead 0.229 ms, 97.1 KiB out, 0.2 KiB in per exec
+engine G=2 slots=16 requests=16 gen=128: median 6024.5 tok/s (max 6058.8), ITL median 2.56 ms
+  [engine G=2] 127.0.0.1:7193: 256 exec, round trip 1.524 ms, worker 1.357 ms, wait 0.042 ms, overhead 0.124 ms, 48.6 KiB out, 0.1 KiB in per exec
+engine G=1 slots=16 requests=16 gen=128: median 5465.4 tok/s (max 6322.9), ITL median 2.84 ms
+  [engine G=1] 127.0.0.1:7193: 130 exec, round trip 1.526 ms, worker 1.366 ms, wait 0.038 ms, overhead 0.122 ms, 97.1 KiB out, 0.2 KiB in per exec
+engine G=2 slots=16 requests=16 gen=128: median 5923.4 tok/s (max 6075.7), ITL median 2.59 ms
+  [engine G=2] 127.0.0.1:7193: 256 exec, round trip 1.519 ms, worker 1.314 ms, wait 0.054 ms, overhead 0.152 ms, 48.6 KiB out, 0.1 KiB in per exec
+prefill 128 tok in chunks of 128: median 4.4 ms, 29317.5 tok/s
+  [prefill chunk 128] 127.0.0.1:7193: 4 exec, round trip 4.567 ms, worker 3.527 ms, wait 0.245 ms, overhead 0.795 ms, 514.9 KiB out, 593.6 KiB in per exec
