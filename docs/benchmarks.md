@@ -26325,6 +26325,83 @@ Mistral-7B-Instruct-v0.3 Q4_K_M:
 between the two), Q5_K end to end (its micro bench tracks Q4_K's, and it shares the gate). Correctness: `MmqTests` + `DualGemmTests` on
 CUDA 115 / 115 pass.
 
+## 224. Chunked SSD scan on CUDA: long single runs split into segments that run in parallel (Mamba-2 chunk_state / state_passing) plus an output correction (granite-4.0-h-350m state pass T = 8192 1027 → 432 + 4 + 99 µs, prefill 86.6k → 100.6k tok/s; granite-4.0-h-tiny Q8_0 state pass 1229 → 851 + 8 + 175 µs, prefill +1 %) (RTX PRO 4500 Blackwell, CUDA) (2026-11-30)
+
+Issue #423, follow-up of §205. The sequential state pass (`delta_chunk_state`) is latency-bound at ~9-10 µs per 64-row chunk and runs one
+workgroup per (head, column block): 48 workgroups for granite-4.0-h-350m (48 heads of 32) and 96 for granite-4.0-h-tiny (48 heads of 64,
+32-column blocks) on 82 SMs, which with four subgroups hold two workgroups each (164 slots).
+
+Form (`SEGS`, chunked.slang; SSD only, f32 states, single runs of ≥ 1024 rows, no snapshot rows):
+
+* `delta_chunk_state` (grid z = segment) runs the run's chunks as S segments of whole chunks, each from a zero state except the first,
+  and stores each segment's end state E_s and total log decay D_s.
+* `delta_chunk_segpass` (state_passing, one thread per state element through a 32 × 32 transposing tile): S_1 = E_0,
+  S_{s+1} = exp(D_s) S_s + E_s as f16 hi / lo B planes for the segments after the first, and the run's final state.
+* `delta_chunk_segfix` adds SCALE exp(pre_t) Q_t S_s^T (pre_t = the log decay from the segment start) to the later segments' outputs. A
+  workgroup covers 128 output columns (several heads of one B / C group) and 4 chunks: the chunk's C planes are staged in shared memory
+  once for its eight subgroups, each keeps its 16 columns of S_s in B fragments, and on CUDA the outputs are read and written in the mma
+  accumulator layout straight from registers (`FIX_REG`).
+
+The decomposition is exact algebra because the SSD state transition is a scalar per head; the gated delta rule's is a DK × DK matrix per
+chunk, so it cannot be segmented this way. 16-bit states keep the sequential pass (rounded after every chunk, which segments would not
+reproduce), as do snapshot rows and steps with several runs.
+
+**Correction kernel, granite-4.0-h-350m T = 8192, S = 3** (µs): one workgroup per (head, chunk) with the fold of S_s in every
+workgroup 334 (S = 2) / 502 (S = 3) at first; 4-8 chunks per workgroup 164; stripped variants showed the per-head C reloads (48 heads
+read the same C planes) at ~85 of 141 µs and the outputs' read-modify-write at ~50. The 128-column form with staged C and the fold in
+its own launch: 99 + 4 (segpass). That is close to the read-modify-write's DRAM bound (2/3 of 8192 rows × 1536 columns, ~67 MB at
+896 GB/s ≈ 75 µs); 1 / 2 / 4 chunks per workgroup give 107 / 101 / 98.
+
+**Segments** (state pass + segpass + segfix minima, µs; `sweep.sh`, `350m-sweep.txt`, `tiny-sweep.txt`):
+
+| model | T | S = 1 | S = 2 | S = 3 | S = 4 / 5 |
+|---|---|---|---|---|---|
+| granite-4.0-h-350m | 1024 | 107 | 72 + 34 | 56 + 37 | 65 + 39 |
+| | 2048 | 210 | 136 + 33 | 100 + 38 | 126 + 41 |
+| | 4096 | 501 | 295 + 54 | 214 + 59 | 276 + 65 |
+| | 8192 | 1022 | 600 + 89 | 430 + 114 | 594 + 124 |
+| granite-4.0-h-tiny Q8_0 | 2048 | 280 | 260 + 57 | 205 + 64 | 200 + 85 (S = 5) |
+| | 4096 | 612 | 564 + 79 | 432 + 108 | 393 + 140 |
+| | 8192 | 1234 | 1151 + 141 | 852 + 199 | 796 + 252 |
+
+(The sweep predates the coalesced segpass: 10-38 µs of these sums, 4-8 µs now.) The state pass follows its waves: S segments run
+ceil(S w / slots) waves of 1 / S of the chunks (350m: S = 3 is 144 workgroups in one wave, S = 4 needs two; tiny: S = 2 is 192 > 164,
+no faster). `SsdSegmentsFor` picks S from that model plus the correction (about a fifth of the unsegmented pass over the later
+segments' rows): S = 3 for both models here. `SHARPLIGHT_SSD_SEGMENTS=0` turns it off, `=n` forces n (any target), and
+`SHARPLIGHT_SSD_SEGMENT_MIN_ROWS` / `_FIX_CHUNKS` / `_FIX_SG` are tuning switches.
+
+**Main against this branch** (`ab.sh`, two alternated rounds; minimum per launch and prefill tok/s best of 5; `ab.txt`, raw `ab/`):
+
+| model | T | state main → branch (+ segpass + segfix) | prefill best main → branch, r1 / r2 |
+|---|---|---|---|
+| granite-4.0-h-350m | 512 | 55.4 → 56.8 (not segmented) | 52880 → 53699 / 53378 → 53290 |
+| | 2048 | 210.7 → 100.4 + 3.8 + 23.9 | 90205 → 97885 / 90580 → 99462 |
+| | 4096 | 503.2 → 215.8 + 3.8 + 46.4 | 90664 → 107412 / 93442 → 108566 |
+| | 8192 | 1026.1 → 432.3 + 3.8 + 98.7 | 86431 → 100651 / 86770 → 100597 |
+| granite-4.0-h-tiny Q8_0 | 512 | 70.4 → 71.3 (not segmented) | 11619 → 11528 / 11353 → 11425 |
+| | 2048 | 280.7 → 206.4 + 5.1 + 38.6 | 20064 → 20058 / 19756 → 20060 |
+| | 4096 | 610.0 → 430.2 + 83.5 (+ ~7) | 19993 → 20151 / 20024 → 20217 |
+| | 8192 | 1231.1 → 852.1 + 7.6 + 174.4 | 20026 → 20373 / 20091 → 20310 |
+
+granite-4.0-h-350m prefills 8-16 % faster from 2048 rows; on granite-4.0-h-tiny the scan is ~11 % of the prefill (MoE), so its 15-19 %
+fewer scan µs give ~1 %. Wall times on this shared host move by up to ±10 % between runs (a repeated 350m T = 8192 S = 1 median went
+94 → 111 ms); the kernel minima are stable.
+
+Accuracy: the segmented outputs are not bit-identical to the sequential pass's (another summation order). Against the CPU oracle
+(`ChunkedSsdTests.SegmentedLongRunsMatchCpu`, granite-4.0-h-tiny magnitudes: 48 heads, dt ~1e-5, inputs up to 40, runs of 1100-2049
+rows, outputs of RMS ~1e3) the segmented error is slightly below the sequential one at every step (RMS 2.04e-3 vs 2.15e-3, max 2.8e-2
+vs 2.8e-2 at the last step). `--logits` of a ~1.2k / ~4.5k token prompt (`--batch 8192`, one pass) against main: granite-4.0-h-350m max
+0.027 / 0.026 (RMS 0.010 / 0.011, logit range 33-41), granite-4.0-h-tiny 0.27 / 0.83 (RMS 0.047 / 0.163, range 26-32), same argmax;
+main and the branch with `SHARPLIGHT_SSD_SEGMENTS=0` are byte-identical. The tiny MoE amplifies the summation-order change (routing).
+Tests (CUDA): Vulkan.Tests `ChunkedSsdTests` (with the new `SegmentedLongRunsMatchCpu` / `SegmentedMultiSequenceMatchesCpu`, also with
+`SHARPLIGHT_SSD_SEGMENTS=2` + `FIX_REG=0` (the generic correction), `=3` + `_FIX_CHUNKS=1`, `_FIX_CHUNKS=3` + `_FIX_SG=2`),
+`ChunkedDeltaRuleTests`, `ChunkedKernelCodeTests` (now also the two new kernels, SPIR-V and CUDA C++), `RecurrentState16Tests`,
+`SsmTests`, `StatefulTests`: 164 pass. Breaking the correction on purpose fails every f32 segmented case. `StepStateSnapshotTests` /
+`ChunkedScanModelTests` skip on this host (no tiny models). Vulkan is not run (no working Vulkan driver on 68a2a82ba96a), so the form is
+CUDA-only by default.
+
+Raw data: `bench/results/s224/`.
+
 ## 225. Packed encoders on the GPU encoder flash kernel `fe` (SPANS, then DeBERTa's DIS_BIAS there): BERT-like encoders 32 x 512 1.32-1.34x, deberta-v3-base 1.07x end to end (attention 1.29x) on CUDA (RTX PRO 4500 Blackwell, CUDA) (2026-11-30)
 
 **Change** (#397, follow-up of §221). Every packed encoder graph (BERT-like embedding models, ColBERT, DeBERTa) has i32 row spans. `fe`

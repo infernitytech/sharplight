@@ -107,11 +107,15 @@ public sealed partial class GraphLowerer
         long qkBytes = Align256(plan.Parts * 2L * scratchRows * hk * dk * 2);
         long tpBytes = Align256(plan.Parts * 2L * scratchRows * hv * DeltaChunkRows * 2);
         long gBytes = Align256((ssd is null ? 1 : 2) * scratchRows * hv * 4);
+        int segments = ssd is not null && st.Type == DataType.F32 && snapshots is null && valueHeads == 0 ? SsdSegmentsFor(plan, hv, dv, dk) : 1;
+        // Segmented state pass (chunked.slang SEG_PLANES): end states and log decays (f32), then the incoming states as f16 planes.
+        long segBytes = segments > 1 ? Align256((segments * hv * (dv * dk + 1) + 63) / 64 * 64 * 4 + (segments - 1) * plan.Parts * dk * hv * dv * 2) : 0;
         _deltaChunkScratch ??= NewBuffer(BufferKind.Activations, "delta-chunk", 0);
-        _deltaChunkScratch.Bytes = Math.Max(_deltaChunkScratch.Bytes, qkBytes + tpBytes + gBytes);
+        _deltaChunkScratch.Bytes = Math.Max(_deltaChunkScratch.Bytes, qkBytes + tpBytes + gBytes + segBytes);
         var qkPlanes = new TensorRef(_deltaChunkScratch, 0, DataType.F16, [qkBytes / 2], [1], null);
         var tpPlanes = new TensorRef(_deltaChunkScratch, qkBytes, DataType.F16, [tpBytes / 2], [1], null);
         var cumDecay = new TensorRef(_deltaChunkScratch, qkBytes + tpBytes, DataType.F32, [gBytes / 4], [1], null);
+        var segScratch = new TensorRef(_deltaChunkScratch, qkBytes + tpBytes + gBytes, DataType.F32, [Math.Max(segBytes / 4, 1)], [1], null);
 
         var macros = new Dictionary<string, string>(common, StringComparer.Ordinal);
         foreach (var (key, value) in Macros(("PARTS", plan.Parts), ("BV", plan.Columns), ("STATE_THREADS", plan.StateThreads), ("SROWS", scratchRows), ("CHUNK_MIN", runs is null ? 0 : chunkMin)))
@@ -128,7 +132,7 @@ public sealed partial class GraphLowerer
         Func<Bindings, bool> when = runs is null ? b => QRows(b) >= chunkMin : b => QRows(b) - Rows(b, runs) + 1 >= chunkMin;
         uint Runs(Bindings b) => runs is null ? 1u : (uint)Rows(b, runs);
         KernelArg[] args = [Pointer(q), Pointer(k), Pointer(v), Pointer(g), Pointer(beta), Pointer(st), Pointer(o),
-            Pointer(qkPlanes), Pointer(tpPlanes), Pointer(cumDecay), .. ssd is { } s ? [Pointer(s.A), Pointer(s.D)] : (KernelArg[])[],
+            Pointer(qkPlanes), Pointer(tpPlanes), Pointer(cumDecay), Pointer(segScratch), .. ssd is { } s ? [Pointer(s.A), Pointer(s.D)] : (KernelArg[])[],
             .. SeqArgs(runs, snapshots), TokenArg(q, perSymbol)];
         TensorRef[] ssdA = ssd is { } sa ? [sa.A] : [];
         TensorRef[] ssdD = ssd is { } sd ? [sd.D] : [];
@@ -183,8 +187,111 @@ public sealed partial class GraphLowerer
             stateVariants = [new KernelVariant(when, stateKernel, b => new Grid((uint)hv, (uint)(dv / plan.Columns), Runs(b)))];
         }
 
+        if (segments > 1)
+        {
+            // Long single runs: the segmented pass (SEGS) and its correction launch; other batches keep the plain variants.
+            int segColumns = plan.LongColumns > 0 ? plan.LongColumns : plan.Columns;
+            int segThreads = plan.LongColumns > 0 ? plan.LongThreads : plan.StateThreads;
+            var segMacros = new Dictionary<string, string>(macros, StringComparer.Ordinal);
+            foreach (var (key, value) in Macros(("BV", segColumns), ("STATE_THREADS", segThreads), ("SEGS", segments), ("FIX_CHUNKS", SsdFixChunks)))
+            {
+                segMacros[key] = value;
+            }
+
+            long segMinRows = DiagnosticSwitches.SsdSegmentMinRows > 0 ? DiagnosticSwitches.SsdSegmentMinRows : SsdSegmentMinRows;
+            bool Segmented(Bindings b) => when(b) && Runs(b) == 1 && QRows(b) >= segMinRows;
+            stateVariants = [.. stateVariants.Select(x => x with { When = b => x.When(b) && !Segmented(b) }),
+                new KernelVariant(Segmented, Lib("chunked.slang", "delta_chunk_state", segMacros), _ => new Grid((uint)hv, (uint)(dv / segColumns), (uint)segments))];
+            Emit($"delta_chunk {name}", nodes, stateVariants, args, [qkPlanes, tpPlanes, cumDecay, v, st, .. ssdD, .. runTable], [o, st, segScratch]);
+
+            // state_passing: the incoming states of the segments after the first and the run's final state.
+            Emit($"delta_chunk {name}", nodes, [new KernelVariant(Segmented, Lib("chunked.slang", "delta_chunk_segpass", segMacros),
+                _ => new Grid((uint)(dk / 32), (uint)(hv * dv / 32), 1))], args, [segScratch, .. runTable], [segScratch, st]);
+
+            // Workgroup z corrects SsdFixChunks chunks of a segment after the first.
+            uint FixChunks(Bindings b)
+            {
+                long chunks = (QRows(b) + DeltaChunkRows - 1) / DeltaChunkRows;
+                long segChunks = (chunks + segments - 1) / segments;
+                return (uint)((segments - 1) * ((segChunks + SsdFixChunks - 1) / SsdFixChunks));
+            }
+
+            // Columns of the [HV * DV] output row per correction workgroup: 16 per subgroup, within the heads of one key head.
+            int fixSubgroups = DiagnosticSwitches.SsdFixSubgroups is 1 or 2 or 4 or 8 ? DiagnosticSwitches.SsdFixSubgroups : 8;
+            while (fixSubgroups > 1 && dv * (hv / hk) % (fixSubgroups * 16) != 0)
+            {
+                fixSubgroups /= 2;
+            }
+
+            var fixMacros = new Dictionary<string, string>(segMacros, StringComparer.Ordinal);
+            foreach (var (key, value) in Macros(("FIX_SG", fixSubgroups)))
+            {
+                fixMacros[key] = value;
+            }
+
+            var fixKernel = Lib("chunked.slang", "delta_chunk_segfix", fixMacros);
+            Emit($"delta_chunk {name}", nodes, [new KernelVariant(Segmented, fixKernel, b => new Grid((uint)(hv * dv / (fixSubgroups * 16)), 1, FixChunks(b)))],
+                args, [qkPlanes, cumDecay, segScratch, o, .. runTable], [o]);
+            return;
+        }
+
         Emit($"delta_chunk {name}", nodes, stateVariants, args, [qkPlanes, tpPlanes, cumDecay, v, st, .. ssdD, .. runTable], [o, st]);
     }
+
+    /// <summary>Chunks one <c>delta_chunk_segfix</c> workgroup corrects (it loads the incoming state's fragments once for them).</summary>
+    private static int SsdFixChunks => DiagnosticSwitches.SsdFixChunks > 0 ? DiagnosticSwitches.SsdFixChunks : 4;
+
+    /// <summary>Rows of a single run from which the SSD state pass runs segmented (SsdSegmentsFor; benchmarks §224).</summary>
+    private const long SsdSegmentMinRows = 1024;
+
+    /// <summary>
+    /// Segments the SSD state pass cuts a long single run into (Mamba-2 chunk_state / state_passing; <c>SEGS</c> in
+    /// <c>chunked.slang</c>), 1 = not segmented: the sequential pass is latency-bound, one workgroup per (head, column block), so
+    /// when those leave multiprocessors idle the run's chunks are split into segments that run in parallel and a correction launch
+    /// adds the incoming state's part to the outputs of the later segments (f32 states only: a 16-bit state is rounded after every
+    /// chunk, which the decomposition would not reproduce).
+    /// </summary>
+    private int SsdSegmentsFor(DeltaChunkPlan plan, long hv, long dv, long dk)
+    {
+        // The planes of delta_chunk_segpass / delta_chunk_segfix: 32 x 32 tiles of the state, 16-column tiles of the output row.
+        if (dk % 32 != 0 || hv * dv % 32 != 0)
+        {
+            return 1;
+        }
+
+        if (DiagnosticSwitches.SsdSegments > 0)
+        {
+            return Math.Min(DiagnosticSwitches.SsdSegments, 8);
+        }
+
+        // CUDA only by default: Vulkan has not been measured (#423).
+        if (!DiagnosticSwitches.SsdSegmented || _opt.ComputeUnits <= 0 || _opt.Target != ShaderTarget.Ptx)
+        {
+            return 1;
+        }
+
+        // The pass takes the time of its waves of workgroups: S segments run ceil(S w / slots) waves of 1 / S of the chunks (w =
+        // workgroups of one segment; slots = resident workgroups, 2 per multiprocessor with four subgroups, else 1). The
+        // correction adds about a fifth of the unsegmented pass for the segments after the first (the outputs' read-modify-write).
+        // granite-4.0-h-350m (48 x 1 workgroups, RTX PRO 4500, 164 slots): 3 segments; granite-4.0-h-tiny (48 x 2): 3 (benchmarks §224).
+        int columns = plan.LongColumns > 0 ? plan.LongColumns : plan.Columns;
+        int threads = plan.LongColumns > 0 ? plan.LongThreads : plan.StateThreads;
+        long workgroups = hv * (dv / columns), slots = (long)_opt.ComputeUnits * (threads <= 128 ? 2 : 1);
+        double Cost(int segs) => (double)((segs * workgroups + slots - 1) / slots) / segs + SsdSegmentCorrectionCost * (segs - 1) / segs;
+        int best = 1;
+        for (int segs = 2; segs <= 4; segs++)
+        {
+            if (Cost(segs) < Cost(best) - 0.05)
+            {
+                best = segs;
+            }
+        }
+
+        return best;
+    }
+
+    /// <summary>Time of the segmented pass's correction over all rows, relative to the unsegmented state pass (benchmarks §224: 0.15-0.21).</summary>
+    private const double SsdSegmentCorrectionCost = 0.2;
 
     /// <summary>Workgroups of the SSD form's <c>delta_chunk_prep</c> below which it takes fewer heads per workgroup.</summary>
     private const long SsdPrepMinWorkgroups = 64;
