@@ -10,27 +10,30 @@ namespace Sharplight.Distributed.Worker;
 
 /// <summary>
 /// One coordinator's connection to a worker: the segments it compiled here and their executions. A reader thread answers heartbeats, memory
-/// and support questions and aborts at once; compilations, executions and state operations run in order on an executor thread. When the
-/// connection closes or the coordinator goes silent, everything compiled over it is released.
+/// and support questions and aborts at once. Requests that name a compiled segment (executions, state operations, forwards, its release)
+/// run in order on that segment's lane, a thread of its own, so the requests of different segments (two decoders' micro-batches) run
+/// concurrently; compilations run in order on a lane of their own. When the connection closes or the coordinator goes silent, everything
+/// compiled over it is released.
 /// </summary>
 internal sealed class WorkerSession : IDisposable
 {
     private readonly SegmentWorker _worker;
     private readonly ISegmentConnection _connection;
     private readonly Dictionary<uint, HostedSegment> _segments = [];
-    private readonly BlockingCollection<(Frame Frame, long Index, long Received)> _queue = new();
+    private readonly Dictionary<uint, Lane> _lanes = [];
+    private readonly List<Thread> _laneThreads = [];
+    private bool _lanesClosed;
     private readonly CancellationTokenSource _closed = new();
     private readonly Timer _watchdog;
     private CancellationTokenSource _abort = new();
     private long _enqueued;
     private long _abortedThrough;
     private long _lastReceived = Stopwatch.GetTimestamp();
-    private readonly PayloadWriter _reply = new(64 << 10);
-    private byte[] _scratch = [];
     private uint _nextHandle;
-    /// <summary>When the request the executor handles arrived (the time it queued behind earlier work counts as waiting).</summary>
-    private long _received;
     private int _disposed;
+
+    /// <summary>The lane of compilations (handles start at 1), and of every request without <see cref="SegmentWorkerOptions.ConcurrentSegments"/>.</summary>
+    private const uint CompileLane = 0;
 
     public WorkerSession(SegmentWorker worker, ISegmentConnection connection)
     {
@@ -40,11 +43,9 @@ internal sealed class WorkerSession : IDisposable
         _watchdog = new Timer(_ => Watch(), null, period, period);
     }
 
-    /// <summary>Serves the connection until it closes (reads on the calling thread, executes on a thread of its own).</summary>
+    /// <summary>Serves the connection until it closes (reads on the calling thread, executes on one thread per lane).</summary>
     public void Run()
     {
-        var executor = new Thread(Execute) { IsBackground = true, Name = $"sharplight-worker {_connection.RemoteName}" };
-        executor.Start();
         try
         {
             while (true)
@@ -66,7 +67,7 @@ internal sealed class WorkerSession : IDisposable
                         Answer(frame, Supports);
                         break;
                     default:
-                        _queue.Add((frame, Interlocked.Increment(ref _enqueued), Stopwatch.GetTimestamp()));
+                        Enqueue(frame);
                         break;
                 }
             }
@@ -81,7 +82,7 @@ internal sealed class WorkerSession : IDisposable
         finally
         {
             Dispose();
-            executor.Join();
+            JoinLanes();
             ReleaseAll();
         }
     }
@@ -103,18 +104,56 @@ internal sealed class WorkerSession : IDisposable
         }
     }
 
-    private void Execute()
+    /// <summary>
+    /// Queues a request on its lane: the segment it names, or the compilation lane. The request numbers stay global (in arrival order), so an
+    /// abort fails every request received before it on every lane.
+    /// </summary>
+    private void Enqueue(Frame frame)
     {
-        foreach (var (frame, index, received) in _queue.GetConsumingEnumerable())
+        uint key = !_worker.Options.ConcurrentSegments || frame.Kind == FrameKind.Compile || frame.Payload.Length < sizeof(uint)
+            ? CompileLane
+            : new PayloadReader(frame.Payload).UInt32();
+        var request = new Request(frame, Interlocked.Increment(ref _enqueued), Stopwatch.GetTimestamp());
+        lock (_lanes)
         {
-            _received = received;
+            if (_lanesClosed)
+            {
+                return;
+            }
+
+            if (!_lanes.TryGetValue(key, out var lane))
+            {
+                lane = new Lane();
+                _lanes[key] = lane;
+                var thread = new Thread(() => Serve(lane)) { IsBackground = true, Name = $"sharplight-worker {_connection.RemoteName} #{key}" };
+                _laneThreads.Add(thread);
+                thread.Start();
+            }
+
+            lane.Requests.Add(request);
+            if (frame.Kind == FrameKind.Release && key != CompileLane)
+            {
+                // The handle's last request: a later request naming it (a coordinator bug) gets a lane of its own and fails there.
+                lane.Requests.CompleteAdding();
+                _lanes.Remove(key);
+            }
+        }
+    }
+
+    /// <summary>Runs one lane's requests in order until the lane ends (its segment released or the connection closed).</summary>
+    private void Serve(Lane lane)
+    {
+        foreach (var request in lane.Requests.GetConsumingEnumerable())
+        {
+            var frame = request.Frame;
+            lane.Received = request.Received;
             if (frame.Kind == FrameKind.Release)
             {
                 Release(new PayloadReader(frame.Payload).UInt32());
                 continue;
             }
 
-            if (index <= Volatile.Read(ref _abortedThrough))
+            if (request.Index <= Volatile.Read(ref _abortedThrough))
             {
                 Fail(frame.RequestId, new OperationCanceledException("The coordinator aborted the execution."));
                 continue;
@@ -123,7 +162,7 @@ internal sealed class WorkerSession : IDisposable
             Answer(frame, frame.Kind switch
             {
                 FrameKind.Compile => Compile,
-                FrameKind.Execute => Run,
+                FrameKind.Execute => r => Run(lane, r),
                 FrameKind.Prepare => Prepare,
                 FrameKind.ResetState => ResetState,
                 FrameKind.CopyStateRows => CopyStateRows,
@@ -131,6 +170,33 @@ internal sealed class WorkerSession : IDisposable
                 FrameKind.AddForwardedInput => AddForwardedInput,
                 _ => static _ => throw new InvalidDataException("Unknown request."),
             });
+        }
+
+        lock (_lanes)
+        {
+            _laneThreads.Remove(Thread.CurrentThread);
+        }
+    }
+
+    /// <summary>Ends every lane (after their queued requests) and waits for their threads.</summary>
+    private void JoinLanes()
+    {
+        List<Thread> threads;
+        lock (_lanes)
+        {
+            _lanesClosed = true;
+            foreach (var lane in _lanes.Values)
+            {
+                lane.Requests.CompleteAdding();
+            }
+
+            _lanes.Clear();
+            threads = [.. _laneThreads];
+        }
+
+        foreach (var thread in threads)
+        {
+            thread.Join();
         }
     }
 
@@ -216,7 +282,7 @@ internal sealed class WorkerSession : IDisposable
             Compile = options,
         };
         var model = CompiledModel.Compile(graph, placement);
-        uint handle = ++_nextHandle;
+        uint handle = Interlocked.Increment(ref _nextHandle);
         lock (_segments)
         {
             _segments[handle] = new HostedSegment(model, graph, outputNames)
@@ -232,7 +298,7 @@ internal sealed class WorkerSession : IDisposable
         return (FrameKind.CompileReply, new PayloadWriter().UInt32(handle).Int64(model.ResidentMemoryBytes).Bool(model.CanCopyStateRows));
     }
 
-    private (FrameKind, PayloadWriter?) Run(PayloadReader r)
+    private (FrameKind, PayloadWriter?) Run(Lane lane, PayloadReader r)
     {
         var segment = Segment(r.UInt32());
         var timeout = TimeSpan.FromMilliseconds(r.Int64());
@@ -255,7 +321,7 @@ internal sealed class WorkerSession : IDisposable
         for (int i = 0; i < inputs; i++)
         {
             int index = r.Int32();
-            SetInput(segment, index, r.Bytes().Span);
+            SetInput(lane, segment, index, r.Bytes().Span);
         }
 
         try
@@ -263,11 +329,11 @@ internal sealed class WorkerSession : IDisposable
             foreach (var (input, tag) in segment.ForwardedInputs)
             {
                 var data = _worker.Mailbox.Take(tag, sequence, timeout, abort);
-                SetInput(segment, input, data);
+                SetInput(lane, segment, input, data);
             }
 
             var started = Stopwatch.GetTimestamp();
-            double waitMs = Stopwatch.GetElapsedTime(_received, started).TotalMilliseconds;
+            double waitMs = Stopwatch.GetElapsedTime(lane.Received, started).TotalMilliseconds;
             var needed = returned.Concat(segment.Forwards.Select(f => f.Output)).ToHashSet();
             for (int i = 0; i < segment.OutputNames.Count; i++)
             {
@@ -285,7 +351,7 @@ internal sealed class WorkerSession : IDisposable
                 if (output != forwardedOutput)
                 {
                     forwarded = new byte[WireBytes(segment, output)];
-                    ReadOutput(segment, output, forwarded);
+                    ReadOutput(lane, segment, output, forwarded);
                     forwardedOutput = output;
                 }
 
@@ -300,14 +366,14 @@ internal sealed class WorkerSession : IDisposable
             }
 
             // The reply is built in place: the outputs are read straight into it.
-            var w = _reply;
+            var w = lane.Reply;
             w.Clear();
             int workerMsAt = w.Length;
             w.Double(0).Double(waitMs).Map(ProducedSymbols(segment, p)).Int32(returned.Length);
             foreach (int output in returned)
             {
                 w.Int32(output);
-                ReadOutput(segment, output, w.Block(WireBytes(segment, output)));
+                ReadOutput(lane, segment, output, w.Block(WireBytes(segment, output)));
             }
 
             w.SetDouble(workerMsAt, Stopwatch.GetElapsedTime(started).TotalMilliseconds);
@@ -464,7 +530,7 @@ internal sealed class WorkerSession : IDisposable
     private static int WireBytes(HostedSegment segment, int output) => BoundaryCodec.EncodedLength(segment.OutputBytes(output), segment.OutputPrecision(output));
 
     /// <summary>Reads output <paramref name="output"/> into <paramref name="destination"/> as it goes on the wire (<see cref="WireBytes"/>).</summary>
-    private void ReadOutput(HostedSegment segment, int output, Span<byte> destination)
+    private static void ReadOutput(Lane lane, HostedSegment segment, int output, Span<byte> destination)
     {
         var precision = segment.OutputPrecision(output);
         if (precision == BoundaryPrecision.Float32)
@@ -473,13 +539,13 @@ internal sealed class WorkerSession : IDisposable
             return;
         }
 
-        var values = Scratch(segment.OutputBytes(output));
+        var values = lane.Scratch(segment.OutputBytes(output));
         segment.Model.GetOutput(segment.OutputNames[output], values);
         BoundaryCodec.Encode(values, destination, precision);
     }
 
     /// <summary>Sets input <paramref name="index"/> from its bytes on the wire.</summary>
-    private void SetInput(HostedSegment segment, int index, ReadOnlySpan<byte> data)
+    private static void SetInput(Lane lane, HostedSegment segment, int index, ReadOnlySpan<byte> data)
     {
         var precision = segment.InputPrecision(index);
         if (precision == BoundaryPrecision.Float32)
@@ -488,20 +554,9 @@ internal sealed class WorkerSession : IDisposable
             return;
         }
 
-        var values = Scratch(BoundaryCodec.DecodedLength(data.Length, precision));
+        var values = lane.Scratch(BoundaryCodec.DecodedLength(data.Length, precision));
         BoundaryCodec.Decode(data, values, precision);
         segment.Model.SetInput(segment.Graph.Inputs[index], values);
-    }
-
-    /// <summary>The executor's buffer for widened values (valid until the next call).</summary>
-    private Span<byte> Scratch(int length)
-    {
-        if (_scratch.Length < length)
-        {
-            _scratch = new byte[Math.Max(length, _scratch.Length * 2)];
-        }
-
-        return _scratch.AsSpan(0, length);
     }
 
     /// <summary>The data-dependent symbols the execution produced.</summary>
@@ -542,8 +597,35 @@ internal sealed class WorkerSession : IDisposable
         _watchdog.Dispose();
         _closed.Cancel();
         _abort.Cancel();
-        _queue.CompleteAdding();
         _connection.Dispose();
         _worker.Remove(this);
+    }
+
+    /// <summary>A request queued on a lane: the frame, its number in arrival order (for aborts) and when it arrived.</summary>
+    private readonly record struct Request(Frame Frame, long Index, long Received);
+
+    /// <summary>The ordered requests of one compiled segment (or of the compilations) and the buffers its thread reuses.</summary>
+    private sealed class Lane
+    {
+        private byte[] _scratch = [];
+
+        public BlockingCollection<Request> Requests { get; } = new();
+
+        /// <summary>The execution reply, built in place.</summary>
+        public PayloadWriter Reply { get; } = new(64 << 10);
+
+        /// <summary>When the request the lane handles arrived (the time it queued behind earlier work counts as waiting).</summary>
+        public long Received { get; set; }
+
+        /// <summary>The lane's buffer for widened values (valid until the next call).</summary>
+        public Span<byte> Scratch(int length)
+        {
+            if (_scratch.Length < length)
+            {
+                _scratch = new byte[Math.Max(length, _scratch.Length * 2)];
+            }
+
+            return _scratch.AsSpan(0, length);
+        }
     }
 }

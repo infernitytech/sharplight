@@ -4,6 +4,7 @@
 // workgroup's index within the member) defined. A workgroup of 8 subgroups runs 8 / MVM_SGN teams; each team computes MVM_RN rows
 // exactly as one workgroup of the member's own matvec_sk launch: thread t of the team adds the steps t, t + 32 * MVM_SGN, ... in
 // order, then the subgroup sums and the team's partials are added in the same order, so every output equals that launch's.
+// MULTI_BIAS: MVM_B (its bias row) is added to each sum, as in the member's fused-bias matvec_sk launch.
 // MV_COLS > 1 (row-invariant buckets): each loaded weight step is applied to every row of x in turn, as in matvec_sk.
 {
     const uint teams = 8 / MVM_SGN;
@@ -62,6 +63,9 @@
         {
             float s = 0;
             [ForceUnroll] for (int i = 0; i < MVM_SGN; i++) s += skPartM[((t2 * MVM_RN + r) * MV_COLS + c) * MVM_SGN + i];
+#if MULTI_BIAS
+            s = s + MVM_B[row];   // as the member's fused-bias launch (matvec_sk with BIAS) adds it
+#endif
             MVM_Y[uint64_t(c) * MVM_YS + row] = s;
         }
     }
@@ -71,6 +75,7 @@
 #undef MVM_CHAIN
 #undef MVM_NM
 #undef MVM_YS
+#undef MVM_B
 #undef MVM_W
 #undef MVM_Y
 #undef MVM_WGI

@@ -29,8 +29,8 @@ public sealed class MatvecStepKernelCodeTests
                     Assert.True(compiler.CompileLibrary("matmul.slang", "matvec_sk", target, m).Code.Length > 0, $"matvec_sk {format} {cols} {rows} {target}");
                 }
 
-                // One row and a row-invariant bucket of 4 columns (#156).
-                foreach (int cols in new[] { 1, 4 })
+                // One row, one row with the members' bias rows (MULTI_BIAS, #60) and a row-invariant bucket of 4 columns (#156).
+                foreach (var (cols, bias) in new[] { (1, false), (1, true), (4, false) })
                 {
                     var multi = Macros(format);
                     multi["MV_COLS"] = $"{cols}";
@@ -38,6 +38,11 @@ public sealed class MatvecStepKernelCodeTests
                     multi["MVM_WG1"] = "768";
                     multi["MVM_WG2"] = "1024";
                     multi["MVM_PART"] = $"{Math.Max(16, 8 * 2 * cols)}";
+                    if (bias)
+                    {
+                        multi["MULTI_BIAS"] = "1";
+                    }
+
                     for (int i = 0; i < 3; i++)
                     {
                         multi[$"MVM_SG{i}"] = "4";
@@ -48,7 +53,7 @@ public sealed class MatvecStepKernelCodeTests
                     }
 
                     Assert.True(compiler.CompileLibrary("matmul.slang", "matvec_sk_multi", target, multi).Code.Length > 0,
-                        $"matvec_sk_multi {format} {cols} columns {target}");
+                        $"matvec_sk_multi {format} {cols} columns{(bias ? " +bias" : "")} {target}");
                 }
             }
         }
