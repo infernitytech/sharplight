@@ -317,9 +317,8 @@ public sealed partial class GraphLowerer
         string fusedLabel = fused is null ? "" : $" fused[{string.Join(",", fused.Group.Select(g => g.Op.Name))}]";
         var resArgs = epilogue?.Residual is { } resRef ? new KernelArg[] { Pointer(resRef) } : [];
         var resReads = epilogue?.Residual is { } resRead ? new[] { resRead } : [];
-        if (ChooseConvChannelsLast(n) is { } channelsLast)
+        if (ChooseConvChannelsLast(n) is { } channelsLast && LowerConvChannelsLast(n, nodes, fused, epilogue, channelsLast, fusedLabel))
         {
-            LowerConvChannelsLast(n, nodes, fused, epilogue, channelsLast, fusedLabel);
             return;
         }
 
@@ -458,6 +457,12 @@ public sealed partial class GraphLowerer
     // ---- Reduce ------------------------------------------------------------------------------
     private void LowerReduce(Node n)
     {
+        if (_softmaxWeightedSums.TryGetValue(n, out var weighted))
+        {
+            LowerSoftmaxWeightedSum(n, weighted);
+            return;
+        }
+
         var x = AsF32(Ref(n.Inputs[0]), "reduce");
         var a = n.Attributes;
         var axes = a.Get<long[]>("axes").Select(ax => (int)(ax < 0 ? ax + x.Rank : ax)).ToHashSet();
@@ -513,6 +518,9 @@ public sealed partial class GraphLowerer
     /// <summary>Smallest K worth splitting across workgroups in bmm (each split keeps at least <see cref="BmmMinKPerSplit"/>).</summary>
     private const long BmmSplitMinK = 512;
 
+    /// <summary>Shared memory of a bmm tile (bmm.slang: As[BK][BM + 1], Bs[BK][BN + 1] floats).</summary>
+    private static long BmmSharedBytes(int bm, int bn, int bk) => 4L * bk * (bm + 1 + bn + 1);
+
     /// <summary>K values per bmm split at least.</summary>
     private const long BmmMinKPerSplit = 256;
 
@@ -564,7 +572,14 @@ public sealed partial class GraphLowerer
             long wgs32 = batches * ((mm + 31) / 32) * ((N + 31) / 32);
             // Small grids (attention P·V at batch 1: 12 heads x 7 x 2 tiles) are latency-bound with 64-thread groups;
             // 2x2 outputs per thread give each group 256 threads for the same tile.
-            var tile = wgs64 >= 120 ? new BmmTile(64, 64, 4, 4, 16) : wgs32 >= 512 ? new BmmTile(32, 32, 4, 4, 16) : new BmmTile(32, 32, 2, 2, 16);
+            long wgs128 = batches * ((mm + 127) / 128) * ((N + 127) / 128);
+            // Small grids (attention P·V at batch 1: 12 heads x 7 x 2 tiles) are latency-bound with 64-thread groups;
+            // 2x2 outputs per thread give each group 256 threads for the same tile. Grids of at least two waves of 128 x 128 tiles
+            // (RAFT's 7800 x 256 x 7800 correlation volume) take 8 x 8 outputs per thread: half the shared-memory traffic per
+            // product, 1.87 -> 1.33 ms there on the RTX PRO 4500 (BK 32 where the shared memory holds it: 1.28 ms; #425).
+            var tile = wgs128 >= 2 * TargetWorkgroups && !DiagnosticSwitches.NoBmmLargeTiles && _opt.MaxSharedMemory >= BmmSharedBytes(128, 128, 16)
+                ? new BmmTile(128, 128, 8, 8, _opt.MaxSharedMemory >= BmmSharedBytes(128, 128, 32) ? 32 : 16)
+                : wgs64 >= 120 ? new BmmTile(64, 64, 4, 4, 16) : wgs32 >= 512 ? new BmmTile(32, 32, 4, 4, 16) : new BmmTile(32, 32, 2, 2, 16);
             // Few tiles over a long K (P·V of long sequences: whisper's 1500 keys, 6 heads x 24 tiles) leave most of the
             // device idle: split K towards TargetWorkgroups, the partials summed by bmm_reduce.
             long tiles = batches * ((mm + tile.BM - 1) / tile.BM) * ((N + tile.BN - 1) / tile.BN);

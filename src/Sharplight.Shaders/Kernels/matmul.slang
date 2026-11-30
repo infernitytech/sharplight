@@ -151,7 +151,7 @@ struct Params
 
 #include "mm_epi.slang"
 
-// MV_FMA_CHAIN (row-invariant compiles): the products of one 8-weight group in a fixed order of fused multiply-adds, so
+// MV_FMA_CHAIN (row-invariant compiles, two-row workgroups, every single-row split-K matvec on SPIR-V): the products of one 8-weight group in a fixed order of fused multiply-adds, so
 // that every compiled variant (any MV_COLS) rounds a row's sum the same way. Otherwise the plain sum, which the driver
 // contracts per variant (on the NVIDIA driver mostly, but not always, into this same chain). The dual matvecs keep the
 // plain sum, which the driver contracts alike in all of their variants.

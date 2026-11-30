@@ -47,6 +47,15 @@ static const int Q_BSA[NB] = { BSA };
 static const int Q_BSB[NB] = { BSB };
 #endif
 
+// Column of a thread's j-th output: with TN a multiple of 4, runs of 4 contiguous columns, the threads' runs side by side and a
+// thread's next run (BN / TN) * 4 columns on, so a subgroup's shared-memory reads of B are 2-way (not TN/2-way) bank conflicts and
+// the stores stay 16-byte (#425: 128 x 128 tiles of 8 x 8, RAFT's 7800 x 256 x 7800 correlation 1.87 -> 1.28 ms on the RTX PRO 4500).
+#if TN % 4 == 0
+#define BMM_COL(tx, j) (((j) / 4) * ((BN / TN) * 4) + (tx) * 4 + (j) % 4)
+#else
+#define BMM_COL(tx, j) ((tx) * TN + (j))
+#endif
+
 groupshared float As[BK][BM + 1];
 groupshared float Bs[BK][BN + 1];
 
@@ -122,7 +131,7 @@ void bmm(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform BmmParam
         {
             float a[TM], b[TN];
             [ForceUnroll] for (int i = 0; i < TM; i++) a[i] = As[kk][ty * TM + i];
-            [ForceUnroll] for (int j = 0; j < TN; j++) b[j] = Bs[kk][tx * TN + j];
+            [ForceUnroll] for (int j = 0; j < TN; j++) b[j] = Bs[kk][BMM_COL(tx, j)];
             [ForceUnroll] for (int i = 0; i < TM; i++)
                 [ForceUnroll] for (int j = 0; j < TN; j++) acc[i][j] = fma(a[i], b[j], acc[i][j]);
         }
@@ -138,7 +147,7 @@ void bmm(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform BmmParam
         [ForceUnroll]
         for (int j = 0; j < TN; j += 4)
         {
-            uint n = nBase + tx * TN + j;
+            uint n = nBase + BMM_COL(tx, j);
             if (n < N)
             {
                 *(float4*)(p.y + yb + uint64_t(m) * N + n) = float4(acc[i][j], acc[i][j + 1], acc[i][j + 2], acc[i][j + 3]) * OUT_SCALE;
@@ -149,7 +158,7 @@ void bmm(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform BmmParam
         [ForceUnroll]
         for (int j = 0; j < TN; j++)
         {
-            uint n = nBase + tx * TN + j;
+            uint n = nBase + BMM_COL(tx, j);
             if (n < N) p.y[yb + uint64_t(m) * N + n] = acc[i][j] * OUT_SCALE;
         }
     }
