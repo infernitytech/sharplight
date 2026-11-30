@@ -468,6 +468,18 @@ internal static class DiagnosticSwitches
     /// <summary>Let row norms and dual GEMMs feeding tensor-core matmuls write the f16 activation copy too (no separate conversion launch).</summary>
     public static bool NormHalfCopy { get; } = IsNotZero("SHARPLIGHT_NORM_HALF_COPY");
 
+    /// <summary>
+    /// Let LayerNorms feeding split-f16 GEMMs write the split activation rows themselves (no <c>split_rows</c> launch; #69);
+    /// <c>SHARPLIGHT_NORM_SPLIT_COPY=0</c> disables it.
+    /// </summary>
+    public static bool NormSplitCopy { get; } = IsNotZero("SHARPLIGHT_NORM_SPLIT_COPY");
+
+    /// <summary>
+    /// Let the split pass of short rows (up to 1024 values) take a subgroup's lanes per row (<c>split_rows_narrow</c>) instead of a
+    /// workgroup per row (#69); <c>SHARPLIGHT_SPLIT_ROWS_NARROW=0</c> keeps <c>split_rows</c>.
+    /// </summary>
+    public static bool SplitRowsNarrow { get; } = IsNotZero("SHARPLIGHT_SPLIT_ROWS_NARROW");
+
     /// <summary>False (<c>SHARPLIGHT_F16_RANGE=0</c>) when f16 activation copies are plain f16 rows even for values no norm bounds.</summary>
     public static bool F16RangeGuard { get; } = IsNotZero("SHARPLIGHT_F16_RANGE");
 
@@ -916,6 +928,18 @@ internal static class DiagnosticSwitches
     /// its outputs round differently.
     /// </summary>
     public static long? MultiGemmVulkanMinRows { get; } = Read("SHARPLIGHT_MULTI_GEMM_VK_MIN_ROWS") is { } v ? long.Parse(v, CultureInfo.InvariantCulture) : null;
+
+    /// <summary>
+    /// <c>SHARPLIGHT_MULTI_GEMM_DENSE_MIN_ROWS=n</c>: the fewest rows the unsplit multi-output gemm_cm2 of q / k / v groups serves on
+    /// targets without CUDA C++ (Vulkan; also bounded by the grid that fills a wave of tiles); 0 turns it off.
+    /// </summary>
+    public static long MultiGemmDenseMinRows { get; } = long.Parse(Read("SHARPLIGHT_MULTI_GEMM_DENSE_MIN_ROWS") ?? "65", CultureInfo.InvariantCulture);
+
+    /// <summary>
+    /// True (<c>SHARPLIGHT_NO_SLOT_SUM_FOLD=1</c>) keeps the routed expert sum of a MoE block a launch of its own instead of summing the
+    /// slots in the residual Add + row norm that reads it.
+    /// </summary>
+    public static bool NoSlotSumFold { get; } = IsSet("SHARPLIGHT_NO_SLOT_SUM_FOLD");
 
     /// <summary><c>SHARPLIGHT_MULTI_DEBUG=1</c>: report on stderr why a multi-output group got no GEMM.</summary>
     public static bool MultiGemmDebug { get; } = Read("SHARPLIGHT_MULTI_DEBUG") == "1";

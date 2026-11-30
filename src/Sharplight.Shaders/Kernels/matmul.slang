@@ -275,6 +275,52 @@ void matvec(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Param
 }
 
 // ---------------------------------------------------------------------------------------------
+// The step of the split-K matvecs (matvec_sk, matvec_sk_multi): the weights one thread loads per iteration. MV_STEP_GROUPS 8-weight
+// groups per step: 1, or for Q4_0 2 (MV_Q4_HALF): half a block, the 8 code bytes of groups 2j and 2j + 1 holding their low and high
+// nibbles, so one load of 8 bytes and one scale load serve 16 weights (benchmarks section 212). The step's groups are added in order,
+// so a row's sum depends only on the step, which every variant of a format shares.
+#if defined(WFMT) && WFMT == FMT_Q4_0 && !defined(MV_Q4_HALF)
+#define MV_Q4_HALF 1
+#endif
+#if defined(WFMT) && WFMT == FMT_Q4_0 && MV_Q4_HALF
+#define MV_STEP_GROUPS 2
+#else
+#define MV_STEP_GROUPS 1
+#endif
+
+// The weights of step u of a row: groups [MV_STEP_GROUPS][8].
+void load_step(uint8_t* base, uint64_t rowBytes, uint row, uint u, out float w[MV_STEP_GROUPS][8])
+{
+#if MV_STEP_GROUPS == 2
+    uint8_t* blk = base + rowBytes * row + uint64_t(u >> 1) * 18;
+    float d = h2f(*(uint16_t*)blk);
+    uint16_t* q = (uint16_t*)(blk + 2 + (u & 1) * 8);
+    uint w0 = uint(q[0]) | (uint(q[1]) << 16);
+    uint w1 = uint(q[2]) | (uint(q[3]) << 16);
+    [ForceUnroll]
+    for (int i = 0; i < 4; i++)
+    {
+        w[0][i] = d * (float((w0 >> (8 * i)) & 0xF) - 8.0);
+        w[0][4 + i] = d * (float((w1 >> (8 * i)) & 0xF) - 8.0);
+        w[1][i] = d * (float((w0 >> (8 * i + 4)) & 0xF) - 8.0);
+        w[1][4 + i] = d * (float((w1 >> (8 * i + 4)) & 0xF) - 8.0);
+    }
+#else
+    load8(base, rowBytes, row, u, w[0]);
+#endif
+}
+
+// Index (in values) of group i of step u along K.
+uint step_x(uint u, int i)
+{
+#if MV_STEP_GROUPS == 2
+    return (u >> 1) * 32 + (u & 1) * 8 + uint(i) * 16;
+#else
+    return u * 8;
+#endif
+}
+
+// ---------------------------------------------------------------------------------------------
 // Split-K matrix-vector path for small N: one workgroup (8 subgroups) per output row, K spread over
 // all 256 threads, partial sums reduced through shared memory. Keeps the GPU busy when N/4 rows
 // would give too few workgroups.
@@ -308,20 +354,20 @@ void matvec_sk(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Pa
     [ForceUnroll] for (int r = 0; r < MV_SK_ROWS; r++) [ForceUnroll] for (int c = 0; c < MV_COLS; c++) acc2[r][c] = 0;
 #endif
     [unroll(MV_UNROLL)]
-    for (uint g = tid; g < K / 8; g += SG * MV_SK_SG)
+    for (uint u = tid; u < K / (8 * MV_STEP_GROUPS); u += SG * MV_SK_SG)
     {
-        float w[MV_SK_ROWS][8];
+        float w[MV_SK_ROWS][MV_STEP_GROUPS][8];
 #if DUAL
-        float w2[MV_SK_ROWS][8];
+        float w2[MV_SK_ROWS][MV_STEP_GROUPS][8];
 #endif
         [ForceUnroll]
         for (int r = 0; r < MV_SK_ROWS; r++)
         {
             // Rows past N (N % MV_SK_ROWS != 0) read the last row; their sums are not stored.
             uint row = MV_SK_ROWS == 1 || N % MV_SK_ROWS == 0 ? row0 + r : min(row0 + r, uint(N) - 1);
-            load8(p.w, ROW_BYTES, row, g, w[r]);
+            load_step(p.w, ROW_BYTES, row, u, w[r]);
 #if DUAL
-            load8(p.w2, ROW_BYTES, row, g, w2[r]);
+            load_step(p.w2, ROW_BYTES, row, u, w2[r]);
 #endif
         }
         [ForceUnroll]
@@ -329,15 +375,19 @@ void matvec_sk(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Pa
         {
             if (c < p.T)
             {
-                float4* xp = (float4*)(p.x + uint64_t(c) * X_STRIDE + g * 8);
-                float4 a = xp[0], b = xp[1];
                 [ForceUnroll]
-                for (int r = 0; r < MV_SK_ROWS; r++)
+                for (int i = 0; i < MV_STEP_GROUPS; i++)
                 {
-                    acc[r][c] += dot8(w[r], a, b);
+                    float4* xp = (float4*)(p.x + uint64_t(c) * X_STRIDE + step_x(u, i));
+                    float4 a = xp[0], b = xp[1];
+                    [ForceUnroll]
+                    for (int r = 0; r < MV_SK_ROWS; r++)
+                    {
+                        acc[r][c] += dot8(w[r][i], a, b);
 #if DUAL
-                    acc2[r][c] += dot8(w2[r], a, b);
+                        acc2[r][c] += dot8(w2[r][i], a, b);
 #endif
+                    }
                 }
             }
         }
@@ -379,13 +429,18 @@ void matvec_sk(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Pa
 #endif
 
 // ---------------------------------------------------------------------------------------------
-// Multi-output single-row split-K matvec (MULTI 2 or 3, MV_COLS 1): the q / k / v projections of a decode step that share x, one
+// Multi-output split-K matvec (MULTI 2 or 3; MV_COLS 1, or 2-8 in the row-invariant buckets): the q / k / v projections of a decode step that share x, one
 // launch instead of one per matrix (k and v alone are a few hundred workgroups each, latency bound). Workgroups [0, MVM_WG1) compute
 // rows of p.w into p.y, [MVM_WG1, MVM_WG2) rows of p.mw1 into p.yout1 and (MULTI 3) [MVM_WG2, ...) rows of p.mw2 into p.yout2; each
 // member keeps its own split (MVM_SG<i> subgroups per row team, MVM_R<i> rows per team, MVM_CH<i> the fma chain) and so stores
-// exactly the outputs of its own matvec_sk launch (matvec_sk_multi_member.slang). MVM_N<i>: the members' rows. p.yout is unused.
+// exactly the outputs of its own matvec_sk launch (matvec_sk_multi_member.slang); MULTI_BIAS (one row: q / k / v with a bias row) adds
+// each member's bias row p.mb<i> as its fused-bias launch does. MVM_N<i>: the members' rows. p.yout is unused.
 #ifdef KERNEL_MATVEC_SK_MULTI
-groupshared float skPartM[16];
+// MVM_PART: 8 subgroups x the members' most rows per team x MV_COLS partial sums.
+#ifndef MVM_PART
+#define MVM_PART 16
+#endif
+groupshared float skPartM[MVM_PART];
 
 [shader("compute")]
 [numthreads(SG * 8, 1, 1)]
@@ -399,8 +454,10 @@ void matvec_sk_multi(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, unif
 #define MVM_RN MVM_R0
 #define MVM_CHAIN MVM_CH0
 #define MVM_NM MVM_N0
+#define MVM_YS MVM_YS0
 #define MVM_W p.w
 #define MVM_Y p.y
+#define MVM_B p.mb0
 #define MVM_WGI gid.x
 #include "matvec_sk_multi_member.slang"
     }
@@ -414,8 +471,10 @@ void matvec_sk_multi(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, unif
 #define MVM_RN MVM_R1
 #define MVM_CHAIN MVM_CH1
 #define MVM_NM MVM_N1
+#define MVM_YS MVM_YS1
 #define MVM_W p.mw1
 #define MVM_Y p.yout1
+#define MVM_B p.mb1
 #define MVM_WGI (gid.x - MVM_WG1)
 #include "matvec_sk_multi_member.slang"
     }
@@ -426,8 +485,10 @@ void matvec_sk_multi(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, unif
 #define MVM_RN MVM_R2
 #define MVM_CHAIN MVM_CH2
 #define MVM_NM MVM_N2
+#define MVM_YS MVM_YS2
 #define MVM_W p.mw2
 #define MVM_Y p.yout2
+#define MVM_B p.mb2
 #define MVM_WGI (gid.x - MVM_WG2)
 #include "matvec_sk_multi_member.slang"
     }
@@ -996,10 +1057,19 @@ using namespace linalg;
 #endif
 #endif
 #ifndef GEMM_W_ALIGN
-#if WFMT == FMT_BF16
+#if WFMT == FMT_BF16 && !(MULTI > 1 && (!defined(SPLITK) || SPLITK == 1))
 #define GEMM_W_ALIGN 0
 #else
 #define GEMM_W_ALIGN 1
+#endif
+#endif
+// GEMM_W_BASE: 16-bit weights from one base address per thread instead of one per item (dense GEMMs; the multi-output bf16 tile,
+// #202: with the declared alignment 7.8 → 7.3 ms over gpt-oss-20b's 24 layers at 2048 rows, while [4096 → 2880] lost 7 %).
+#ifndef GEMM_W_BASE
+#if MULTI > 1 && (!defined(SPLITK) || SPLITK == 1) && WFMT == FMT_BF16
+#define GEMM_W_BASE 1
+#else
+#define GEMM_W_BASE 0
 #endif
 #endif
 #if GEMM_X_ALIGN
@@ -1519,6 +1589,14 @@ void gemm_cm2(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Par
           if (N % GBN_OUT == 0 || wrow < N)                                                             \
           { uint4* hp = (uint4*)(rowStart(((tr >> 4) & 1) != 0 ? wbase2 : wbase, ROW_BYTES, wrow) + uint64_t(g) * 32); \
             ws[set][it][0] = GW_LOAD16(hp); ws[set][it][1] = GW_LOAD16(hp + 1); } }
+#elif GEMM_W_BASE && GTHREADS % (GBK / 16) == 0
+    // Item it of a thread reads row n0 + tid / (GBK / 16) + it * (GTHREADS / (GBK / 16)): one base address serves all items.
+    uint64_t wb0 = uint64_t(rowStart(wbase, ROW_BYTES, n0 + tid / (GBK / 16)));
+    #define WLOAD(set, it, row, g)                                                                      \
+        { ws[set][it][0] = 0; ws[set][it][1] = 0;                                                       \
+          if (N % GBN == 0 || (row) < N)                                                                \
+          { uint4* hp = (uint4*)(wb0 + uint64_t(it * (GTHREADS / (GBK / 16))) * ROW_BYTES + uint64_t(g) * 32); \
+            ws[set][it][0] = GW_LOAD16(hp); ws[set][it][1] = GW_LOAD16(hp + 1); } }
 #else
     #define WLOAD(set, it, row, g)                                                                      \
         { ws[set][it][0] = 0; ws[set][it][1] = 0;                                                       \
@@ -1951,6 +2029,70 @@ void gemm_cm2(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Par
         }
     }
 #endif
+    return;
+#endif
+#if MULTI > 1 && SPLITK == 1
+    // Unsplit multi-output form (splitk.slang MULTI without SPLITK): the tile's columns are columns n0 - nBase of one member's dense
+    // rows of nMember. With MULTI_BIAS its bias row is replicated into a 16 x 16 tile per fragment column and added on the accumulators.
+    float* my = p.yout;
+    uint nBase = 0, nMember = MULTI_N0;
+#if MULTI_BIAS
+    float* mb = p.mb0;
+#endif
+    if (n0 >= MULTI_O1)
+    {
+        my = p.yout1; nBase = MULTI_O1; nMember = MULTI_N1;
+#if MULTI_BIAS
+        mb = p.mb1;
+#endif
+    }
+#if MULTI > 2
+    if (n0 >= MULTI_O2)
+    {
+        my = p.yout2; nBase = MULTI_O2; nMember = MULTI_N2;
+#if MULTI_BIAS
+        mb = p.mb2;
+#endif
+    }
+#endif
+    [ForceUnroll]
+    for (int j = 0; j < FRAG_N; j++)
+    {
+        uint nCol = n0 - nBase + wn + j * 16;
+#if MULTI_BIAS
+        [ForceUnroll]
+        for (uint e = 0; e < 8; e++)
+        {
+            uint c = nCol + (lane + e * 32) % 16;
+            gC[sg * 256 + lane + e * 32] = c < nMember ? mb[c] : 0.0;
+        }
+        GroupMemoryBarrierWithWaveSync();
+        Acc2 bm = Acc2.Load<CoopMatMatrixLayout.RowMajor>(gC, sg * 256, 16u);
+        GroupMemoryBarrierWithWaveSync();
+#endif
+        [ForceUnroll]
+        for (int i = 0; i < FRAG_M; i++)
+        {
+            uint tRow = t0 + wm + i * 16;
+#if MULTI_BIAS
+            acc[i][j] = bm + acc[i][j];
+#endif
+            if (tRow + 16 <= p.T && nCol + 16 <= nMember)
+            {
+                acc[i][j].Store<CoopMatMatrixLayout.RowMajor>(my + uint64_t(tRow) * nMember + nCol, 0u, nMember);
+                continue;
+            }
+            acc[i][j].Store<CoopMatMatrixLayout.RowMajor>(gC, sg * 256, 16u);
+            GroupMemoryBarrierWithWaveSync();
+            [ForceUnroll]
+            for (uint e = 0; e < 8; e++)
+            {
+                uint w = lane + e * 32, t = tRow + w / 16, n = nCol + w % 16;
+                if (t < p.T && n < nMember) my[uint64_t(t) * nMember + n] = gC[sg * 256 + w];
+            }
+            GroupMemoryBarrierWithWaveSync();
+        }
+    }
     return;
 #endif
 #if SPLITK_FUSED

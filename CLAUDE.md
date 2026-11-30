@@ -45,7 +45,7 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
 - 68a2a82ba96a (RTX PRO 4500 container): `dotnet` is `~/.dotnet/dotnet` (not on PATH), the NVIDIA Vulkan ICD does not
   initialize, so GPU work runs on CUDA (`SHARPLIGHT_TEST_PROVIDER=cuda`, `bench/ParitySweep ... --cuda`; Vulkan suites skip).
   `LLAMA_ROOT=~/llama` holds the b11177 CUDA 12.8 release build with its cudart in `runtime.llama-b11177-cuda12` (#178; use
-  `LLAMA_CUDA_BUILD=cuda12`; the CUDA 13.4 build needs a newer driver); Gemma 4 31B Q4_K_M is in `~/models/gguf/gemma-4-31B/`. For the #24 sweep an upstream llama.cpp HEAD CUDA build was made with `cmake -B build -DGGML_CUDA=ON
+  `LLAMA_CUDA_BUILD=cuda12`; the CUDA 13.4 build needs a newer driver); Gemma 4 31B Q4_K_M is in `~/models/gguf/gemma-4-31B/`. ONNX GPU baselines (#70): `~/venvs/ort` has onnxruntime-gpu 1.32 + TensorRT 10.16 (`tensorrt-cu13-libs<11`); `source bench/onnx/env.sh` with `TRT_LIB=~/venvs/ort/lib/python3.12/site-packages/tensorrt_libs` for `ort-trt` (`bench/results/s213/trt.sh`). For the #24 sweep an upstream llama.cpp HEAD CUDA build was made with `cmake -B build -DGGML_CUDA=ON
   -DCMAKE_CUDA_ARCHITECTURES=120 -DCMAKE_CUDA_COMPILER=/usr/local/cuda/bin/nvcc` (`tools/parity/llama_reference.py` takes a
   `LLAMA_ROOT` folder holding `runtime.llama-<commit>-cuda13` → `build/bin`).
 - Popularity sweeps (#24, docs/model-support.md sections 17, 19-21, 23, 33): rank with the Hub API, check with `bench/ModelSweep`
@@ -367,7 +367,7 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   `IntDot.FusedNeonExt.cs`: 32-value formats through `ISdotBlock32`, mins from the activation group sums, IQ4 codebook by `IntDot.Lookup16` = `tbl`; generic over `IIntDotSdotOps`; on x86 run them with
   `SHARPLIGHT_CPU_ISA=v128 SHARPLIGHT_CPU_INT_DOT_EMULATE_SDOT=1`, and `IntDotSdotTests` calls the SSSE3 emulation directly; Q5_0's fifth bit comes from the register form `Q5SpreadCompare` on the `sdot`
   forms and the 2 KiB offset table `Q5SpreadTable` on `neon` (#326 / #342 §181.1: each the faster one there on the N2 and the M1);
-  Q5_1's from the table on every form (#396 §184.1: cmtst 0.90x on N2 `neondot`); `SHARPLIGHT_CPU_Q5_SPREAD=table|cmtst` forces one
+  Q5_1's from the table on every form (#396 §184.1: cmtst 0.90x on N2 `neondot`; 1.04x in #426's re-check, within run-to-run noise); `SHARPLIGHT_CPU_Q5_SPREAD=table|cmtst` forces one
   for both (one- and two-row dots alike)).
   `IntDot.FusedDot2` (two rows per activation pass, bit-identical to two `FusedDot`s; AVX2 Q4_K / Q6_K, every sdot format) drives
   `MatMulOp`'s decode rows in pairs on the sdot tiers only (#327 §183: off on AVX2, where the 8-thread decode is memory bound and the
@@ -410,6 +410,10 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   weight chunk into L2 (`SHARPLIGHT_CPU_NO_CONV_PREFETCH=1` off).
   A cross-step weight prefetch (#306: thread-pool claims prefetching later steps' packed conv weights) was measured and removed
   (§175, #317): no gain on Zen 3, 5-10 % slower on the Zen 5 9950X with AVX-512 (also with plain loads); don't re-add it without a new idea.
+- Segment workers (#57, benchmarks §214): `WorkerSession` runs each compiled segment's requests in order on a lane (thread) of its own,
+  compilations on lane 0; abort numbers are global, per-lane reply / scratch buffers. A CUDA segment waits for another's pending execution
+  only within its `StateScope` (`CudaDevice.PendingOf`): anything new that segments of *different* compiled models share on a device must
+  bring its own ordering. `SHARPLIGHT_WORKER_CONCURRENT_SEGMENTS=0` = one thread per connection.
 - Multi-node RDMA (#58, docs/multinode.md "Transport"): `RdmaSegmentTransport` binds rdma-core verbs by P/Invoke with hard-coded ABI
   offsets (`VerbsNative`; re-check with `tools/rdma-layout-check.c` against new headers). No machine has an RDMA NIC or root for
   Soft-RoCE, so the tests run on the in-process `FakeRdmaProvider`; `RealDeviceCarriesFrames` skips without a device. `IsSupported` also creates a probe queue pair: GitHub's hosted runners have
@@ -490,6 +494,10 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   `BatchBench --engine N` runs N greedy chats through `InferenceEngine` on the bench's decoder (`--gen`, `--serial`, `--engine-out` ids);
   `bench/results/s375/engine.sh` + `compare.py` check token parity. Batched GPU output differs from serial at near ties (other GEMM shapes),
   so compare runs under the same batching (#375, §195).
+- `DeviceInfo.ConcurrentWorkgroups` (#73, benchmarks §210) is derived from compute units x resident threads / 256
+  (`DeviceInfo.ConcurrentWorkgroupsOf`; Vulkan NV / AMD core properties, CUDA SM attributes), 64 / 0 by device type only where the
+  driver reports neither; discrete GPUs now have a nonzero hint (RTX PRO 4500: 492). Lowering rules meant for small devices must test a
+  small bound (`SimtSmallDeviceWorkgroups` = 128), not "hint > 0"; A/B with `SHARPLIGHT_CONCURRENT_WORKGROUPS=0` (old discrete default).
 - Vulkan `a / b` is only 2.5-ULP accurate (RADV, RTX 4090; the Blackwell driver happens to be exact). Where an exact
   IEEE quotient matters (index/tie math that must match the CPU), prefer computing it on the host and passing it as
   constants (nearest Resize reads `ResizeNearestTable` index arrays, #67: the `div_rn` residual fma step in
@@ -512,6 +520,13 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   itself (`MOE_Y16`, as CUDA's `NM_Y16`; `MoeSortedStore.Producer` covers gemm_cm2 and the native GEMM, `SHARPLIGHT_MOE_SORTED_STORE_CM2=0`
   for the old f32 store + gather). Its 128-row tile is at 255 registers: check `SHARPLIGHT_VK_PIPELINE_STATS=1` (local memory = spill)
   after touching it; extra per-thread state (scale staging, more prefetch sets) measured slower (§142.4).
+- Vulkan prefill q / k / v groups with biases (bf16 / f16, #202, benchmarks §209) run one unsplit `MULTI` gemm_cm2 from a wave of tiles
+  (`EmitMultiGemmDense`, `SHARPLIGHT_MULTI_GEMM_DENSE_MIN_ROWS=0` off); without biases it gained nothing in wall time: profiled launches don't
+  overlap, real ones do, so A/B with `--bench`, not `SHARPLIGHT_VK_PROFILE`. A MoE block's slot sum is folded into the residual Add + RmsNorm
+  that reads it (`FindSlotSumReaders`, both providers, bit-identical, `SHARPLIGHT_NO_SLOT_SUM_FOLD=1` off). MXFP4 on `gemm_nv2` is 2x slower.
+- Sharplight.Vulkan.Tests in one process grows past 45-77 GB (#202, #430; `-maxThreads 4` hit a 45 GB cap, `-maxThreads 2` was at 65 GB after 10
+  minutes): run it in batches of classes (`-list classes`, then `-class A -class B ...`; ten batches stay under 45 GB), each under a cap that
+  protects the other agents: `systemd-run --user --scope -p MemoryMax=45G -p MemorySwapMax=0 dotnet <suite>.dll ...`.
 - Vulkan `fe` at head size 512 (Gemma 4's global layers; FE_REG + FE_DS = 2): q8_0 caches run it too (rows converted to the f16 tile,
   `SHARPLIGHT_ATTN_FE_Q8=0` for the old `fa` / per-(head, query) kernels; #198, benchmarks §146). Every 512-wide form sits at 255 registers
   on NVIDIA Vulkan (192 for the query fragments and output accumulators), so changes that add live state or branch around the
@@ -586,6 +601,9 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   or reading ahead at each chunk's release measured no gain. Split decode with disk experts (`--expert-decode split` /
   `TaskLoadOptions.ExpertDecodeSplit`, default cpu): the GPU share runs on `SplitShareWorker`, overlapping the CPU share's reads, and
   acquires with `keepPredicted: true` so it doesn't free the CPU share's predictions. It is still slower than the CPU alone on these hosts.
+  Vulkan (#405, §206): the same paths where the device imports host memory (`HostMemoryImports.TryImport(committed: true)` for the slot pools).
+  The fill loop is `StreamedDiskBanks.Fill`, shared with CUDA; it runs on the model's own thread, not a worker, because two layers' chunks at once
+  would exhaust a pool. fedora-ws has Qwen3.6-35B-A3B UD-Q4_K_M in `~/models/gguf/Qwen3.6-35B-A3B/`.
 - ONNX maps and ImageDecoder (#54): ai.onnx.ml map values are keys / values tensor pairs in the translator (`OnnxTranslator.Maps.cs`; graph
   I/O `name.keys` / `name.values`, ZipMap's sequence of maps `[C]` keys + `[N, C]` values). `tools/gen-onnx-ml-tests.py` writes the map
   cases (MapProto / SequenceProto data). ImageDecoder folds constant bytes and decodes runtime bytes in the IR `ImageDecode` op (CPU only,
@@ -603,8 +621,19 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   waits for every awaited continuation): blocking bodies go on `LoadThreads.ForEachAsync` / dedicated threads, short parallel loops of a
   load take `LoadThreads.Options` (bounded dedicated scheduler), timed reads use `TimedReceive`, never `Task.Run(blocking).WaitAsync`.
   Check with a thread-pool probe in the hosting process (docs/api-overview.md "Threading contract").
+- Split-f16 activations (#69, benchmarks §211): a LayerNorm whose output feeds a split-f16 GEMM writes the split rows itself
+  (`GraphLowerer.SplitCopies.cs`, rows.slang `LN_SPLIT` 1 = also f32, 2 = split only once `ReadersUseCopy` holds; `SHARPLIGHT_NORM_SPLIT_COPY=0`
+  off). `SplitReaderCode` mirrors `PlanMatMul`'s split-GEMM conditions: keep them in step when that plan changes. Rows of up to 512 values
+  split by `split_rows_narrow` (`SHARPLIGHT_SPLIT_ROWS_NARROW=0` off). Split values must stay bit-identical to `split_rows` of the f32 rows.
+- ONNX decode attention (#71, benchmarks §212): the fused Attention takes additive masks with a head extent of 1; GenAI exports
+  `Tile` the bias over heads, which `HeadInvariantSource` (OnnxTranslator.AttentionPattern.cs) looks through. Split-K matvecs
+  (`matvec_sk`, `matvec_sk_multi` members) iterate over `load_step` / `step_x` steps (Q4_0: half blocks of 16 weights); a new member
+  loop or variant must use the same step, or rows stop being bit-identical across MV_COLS / members.
 - Output buffers come from a reused arena: a GPU kernel that leaves part of its output unwritten gives a right first run and drifting later
   runs (#111, rank-3 `Gather` tables; now gathered as `[V, prod(rest)]` rows). Tests for such ops should run two steps with different inputs.
+- Slang is called through `SlangKernelSession` (raw COM vtables; releases on the worker that owns the global session), not SlangShaderSharp's
+  wrappers: those release native objects only in finalizers, and its span `CreateCompositeComponentType` never releases its components'
+  references, so each compiled kernel leaked its session (4.2 MB+; #432). `SlangCompilerMemoryTests` checks it. Eight global sessions (~1.5 GB) are constant.
 - Sharplight.Vulkan.Tests also runs on the CUDA provider with `SHARPLIGHT_TEST_PROVIDER=cuda` (same lowering, NVRTC).
   Speculative (MTP) output equals plain decoding only while row-invariant compiles reproduce the plain single-row
   arithmetic bit for bit. Driver contraction differs per kernel variant and per compiler (NVIDIA Vulkan, RADV and NVRTC
@@ -615,6 +644,11 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   Verification speed: Q8_0 / FP8 verification rows run the f32 split-K matvec at 2-8 columns; on NVIDIA Vulkan that is slow
   unless a workgroup computes several output rows (`InvariantSplitKMatvecRows`, #153, benchmarks §131; check SpecBench k = 1 / 3
   after touching matvec lowering or after driver updates: a slowdown there once went unnoticed for two weeks).
+  Projections sharing x (q / k / v) run one `matvec_sk_multi` launch at one row and in the row-invariant buckets (#156); each
+  member keeps its own launch's K split, rows per workgroup and fma chain (`MultiMatvecVariant`), which is what keeps it bit-identical.
+  q / k / v with a bias row (Qwen2.5, gpt-oss-20b): their single rows' fused-bias launches (`LowerMatMulBias`) are recorded in
+  `MultiGemmGroup.BiasMatvecParts` and replaced by the MULTI_BIAS form (`EmitBiasMultiMatvec`, #60, benchmarks §215); under
+  `RowInvariantRows` that fused-bias launch uses `MV_FMA_CHAIN` like the buckets (`RowInvarianceTests.SharedInputBiasMatMul`).
   Q8_0 single rows (#157, benchmarks §158): `CompileOptions` / `TaskLoadOptions.ExactSingleRowActivations` (`bool?`, no env var) — null =
   int-dot matvec on SPIR-V (Vulkan verification rows then run at int-dot speed; RTX PRO 6000, 27B: k = 0 +4 to 7 %, k = 3 +31 to 36 %, §158.6), f32 matvec on CUDA / Metal (faster there); true / false
   force it (CLI `--exact-q8`, BatchBench / SpecBench `--exact-q8 1|0`). Greedy output of Q8_0 models differs between the two forms.

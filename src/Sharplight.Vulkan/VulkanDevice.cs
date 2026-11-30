@@ -152,6 +152,14 @@ internal sealed unsafe class VulkanDevice : IComputeDevice
     /// <remarks>Where the device imports host memory: the selected experts are copied from the imported pages of the mapped file.</remarks>
     public bool StreamsSelectedExperts => HostImports is not null;
 
+    /// <inheritdoc />
+    /// <remarks>Where the device imports host memory: the experts are copied from the imported slots.</remarks>
+    public bool CopiesFromExpertCache => HostImports is not null;
+
+    /// <inheritdoc />
+    /// <remarks>Where the device imports host memory; slots an import is refused for (budget) are copied through staging.</remarks>
+    public bool StreamsFromExpertCache => HostImports is not null;
+
     /// <summary>VK_EXT_memory_budget is enabled: <see cref="MemoryAllocator.ReadHeapBudgets"/> reports live per-heap figures.</summary>
     internal bool MemoryBudgetEnabled => _budgetExt;
 

@@ -1,0 +1,16 @@
+1 vit-base-patch16-224 b1 strict cw=derived 2.223 2.257
+1 vit-base-patch16-224 b1 strict cw=0 2.226 2.255
+1 vit-base-patch16-224 b1 --no-split-f16 cw=derived 2.869 2.955
+1 vit-base-patch16-224 b1 --no-split-f16 cw=0 2.973 3.066
+1 vit-base-patch16-224 b8 --no-split-f16 cw=derived 12.852 13.953
+1 vit-base-patch16-224 b8 --no-split-f16 cw=0 13.589 14.749
+1 mobilenetv2-12 b8 --fast-precision cw=derived 0.638 0.654
+1 mobilenetv2-12 b8 --fast-precision cw=0 0.638 0.654
+2 vit-base-patch16-224 b1 strict cw=derived 2.235 2.267
+2 vit-base-patch16-224 b1 strict cw=0 2.237 2.275
+2 vit-base-patch16-224 b1 --no-split-f16 cw=derived 2.884 2.982
+2 vit-base-patch16-224 b1 --no-split-f16 cw=0 2.987 3.096
+2 vit-base-patch16-224 b8 --no-split-f16 cw=derived 12.881 13.982
+2 vit-base-patch16-224 b8 --no-split-f16 cw=0 13.605 14.78
+2 mobilenetv2-12 b8 --fast-precision cw=derived 0.603 0.619
+2 mobilenetv2-12 b8 --fast-precision cw=0 0.602 0.619

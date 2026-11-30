@@ -538,4 +538,39 @@ public sealed class MoeTests
             new Step(t, 0, (x, Rnd.F((long)t * K, 3)), (residual, Rnd.F((long)t * K, 4)), (ids, Ids("random", t, s, E)), (weights, Rnd.F((long)t * s, 5))),
             atol: 2.0, rtol: 5e-2, maxTokens: 640, what: $"S={s} T={t}");
     }
+
+    /// <summary>Two routed expert sums read by one residual Add group with an RmsNorm: one is summed there, the other keeps its launch.</summary>
+    [Theory]
+    [InlineData("mxfp4", 4, 64)]
+    [InlineData("mxfp4", 4, 300)]
+    [InlineData("bf16", 4, 90)]
+    public void TwoRoutedExpertSumsIntoOneResidualNorm(string fmt, int s, int t)
+    {
+        Gpu.Require();
+        const int E = 12;
+        const int N = 256;
+        const int K = 512;
+        var tg = new TG();
+        var type = DataType.Get(fmt);
+        var x = tg.InF("x", TG.T, K);
+        var residual = tg.InF("residual", TG.T, K);
+        var ids = tg.In("ids", DataType.I32, TG.T, s);
+        var weights = tg.InF("weights", TG.T, s, 1);
+        Value Block(string p)
+        {
+            var gate = tg.B.Emit1("MatMulId", [x, tg.RandW(p + "gate", type, 0.1f, E, N, K), ids]);
+            var up = tg.B.Emit1("MatMulId", [x, tg.RandW(p + "up", type, 0.1f, E, N, K), ids]);
+            var act = tg.B.Mul(tg.B.Silu(gate), up);
+            var down = tg.B.Emit1("MatMulId", [act, tg.RandW(p + "down", type, 0.1f, E, K, N), ids]);
+            return tg.B.Reshape(tg.B.Emit1("ReduceSum", [tg.B.Permute(tg.B.Mul(down, weights), 0, 2, 1)]), 0, K);
+        }
+
+        var h = tg.B.Add(tg.B.Add(residual, Block("a")), Block("b"));
+        var norm = tg.B.RmsNorm(h, tg.WF("nw", Rnd.F(K, 7, 1f), K), 1e-6f);
+        tg.B.Output("h", h);
+        tg.B.Output("y", norm);
+        Diff.Check("MatMulId.two-sums." + fmt, tg.B.Build(),
+            new Step(t, 0, (x, Rnd.F((long)t * K, 3)), (residual, Rnd.F((long)t * K, 4)), (ids, Ids("random", t, s, E)), (weights, Rnd.F((long)t * s, 5))),
+            atol: 2.0, rtol: 5e-2, maxTokens: 640, what: $"S={s} T={t}");
+    }
 }

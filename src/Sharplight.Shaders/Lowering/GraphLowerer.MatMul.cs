@@ -293,15 +293,37 @@ public sealed partial class GraphLowerer
             long skRows = SplitKMatvecRows(N, dual: false);
             var macros = Macros(("WFMT", format), ("K", K), ("N", N), ("X_STRIDE", xStride), ("Y_STRIDE", N), ("ROW_BYTES", w.Type.ByteSize(K) + "ull"),
                 ("MV_COLS", 1), ("MV_SK_SG", skSg), ("MV_SK_ROWS", skRows), ("BIAS", 1));
-            if (skRows > 1)
+            // Row-invariant compiles: the explicit fma chain of the buckets' launches (MatvecVariants), so a projection's single rows
+            // equal its rows of 2-8-row steps also where one row per workgroup would leave the sum to the compiler (N below 1024).
+            if (skRows > 1 || InvariantRows > 0)
             {
                 macros["MV_FMA_CHAIN"] = "1";
             }
 
             var tx = x;
             Func<Bindings, long> rows = b => Rows(b, tx) * rowsPerLead;
+            KernelVariant[] variants = [new KernelVariant(b => rows(b) == 1, Lib("matmul.slang", "matvec_sk", macros), _ => new Grid(Grid.Div(N, skRows)))];
+            if (DiagnosticSwitches.MultiMatvec && rowsPerLead == 1 && _multiGemmOf.TryGetValue(matmul, out var group))
+            {
+                // The q / k / v group's MULTI_BIAS multi-output matvec (EmitBiasMultiMatvec) serves these rows when every member records one.
+                var shared = Macros(("WFMT", format), ("K", K), ("N", N), ("X_STRIDE", xStride), ("Y_STRIDE", N), ("ROW_BYTES", w.Type.ByteSize(K) + "ull"));
+                if (InvariantRows > 0)
+                {
+                    shared["MV_FMA_CHAIN"] = "1";
+                }
+
+                if (group.BiasMatvecParts.TryAdd(matmul, new MultiMatvecPart(x, w, y, shared, outer, rows, TokenArg(x, rowsPerLead), bias, add)))
+                {
+                    variants = Unless(variants, b => !(group.BiasMatvecServes?.Invoke(b) ?? false));
+                }
+                else
+                {
+                    group.BiasMatvecUsable = false;
+                }
+            }
+
             Emit($"matmul {matmul.Output.Name} [{K}→{N}] {w.Type} +bias", [matmul, add],
-                [new KernelVariant(b => rows(b) == 1, Lib("matmul.slang", "matvec_sk", macros), _ => new Grid(Grid.Div(N, skRows)))],
+                variants,
                 [Pointer(x), Pointer(w), Pointer(y), Pointer(bias), TokenArg(x, rowsPerLead)],
                 [x, w, bias], [y]);
             _launchCondition = b => (outer?.Invoke(b) ?? true) && rows(b) != 1;
@@ -667,6 +689,7 @@ public sealed partial class GraphLowerer
             // since a launch's variants share one argument list; the ones not applicable to a binding are skipped.
             var (halfActivations, halfMacros) = EmitHalfActivationMatMul(plan, half);
             activations = halfActivations;
+            NoteMultiGemmDensePart(plan, halfActivations, halfMacros, epilogue, multiBias);
             plan = new MatMulPlan
             {
                 Node = plan.Node,
@@ -1086,7 +1109,8 @@ public sealed partial class GraphLowerer
         }
         else
         {
-            gemmVariants = Gemm2Variants(p, halfMacros, b => p.RowCount(b) > MatvecMaxRows);
+            var notDense = OutsideMultiGemmDense(p.Node);
+            gemmVariants = Gemm2Variants(p, halfMacros, b => p.RowCount(b) > MatvecMaxRows && notDense(b));
         }
 
         Emit(MatMulLabel(p), [p.Node], gemmVariants,
@@ -1152,14 +1176,17 @@ public sealed partial class GraphLowerer
         var partial = new TensorRef(scratch, 0, DataType.F32, [scratchBytes / 4], [1], null);
         var splitMacros = (int split) => new Dictionary<string, string>(WithoutSplit(p.Macros)) { ["SPLITK"] = split.ToString(CultureInfo.InvariantCulture) };
         // A member of a multi-output group (q / k / v) leaves the batches its group's GEMM serves to it.
-        Func<Bindings, bool> notMulti = _ => true;
+        var notDense = OutsideMultiGemmDense(p.Node);
+        Func<Bindings, bool> notMulti = notDense;
         if (MultiGemmCandidate(p))
         {
             var stored = epilogue ?? multiBias;
             var y0 = stored?.Output ?? p.Y;
             var condition0 = _launchCondition;
-            notMulti = NoteMultiGemmPart(p.Node, new MultiGemmPart(false, activations, p.W, y0, EpilogueBias(stored), p.Macros,
-                b => (condition0?.Invoke(b) ?? true) && p.RowCount(b) > MatvecMaxRows && p.Split(b) > 1, p.RowCount, rowsMax, TokenArg(p.X, rowsPerLead)));
+            var notSplitMulti = NoteMultiGemmPart(p.Node, new MultiGemmPart(false, activations, p.W, y0, EpilogueBias(stored), p.Macros,
+                b => (condition0?.Invoke(b) ?? true) && p.RowCount(b) > MatvecMaxRows && p.Split(b) > 1 && notDense(b), p.RowCount, rowsMax,
+                TokenArg(p.X, rowsPerLead)));
+            notMulti = b => notDense(b) && notSplitMulti(b);
             if (epilogue is not null && EpilogueBias(epilogue) is null && _multiGemmOf.TryGetValue(p.Node, out var group))
             {
                 group.Usable = false;
