@@ -121,7 +121,7 @@ namespace Sharplight.Shaders;
 /// <item><c>SHARPLIGHT_DELTA_CHUNK_KV_SHARED=0</c>: LinearAttention with grouped query heads on the chunked kernels computes the k planes,
 /// the decay sums and the solve per query head (as before #277) instead of once per key/value head.</item>
 /// <item><c>SHARPLIGHT_WKV_CHUNK=0</c>: run the RWKV-7 recurrence token by token for every batch (no chunked f32 form,
-/// <c>wkv7_chunked.slang</c>; runs from <c>SHARPLIGHT_DELTA_CHUNK_MIN</c> rows take it). <c>SHARPLIGHT_WKV_CHUNK_BV=8|16</c>: value
+/// <c>wkv7_chunked.slang</c>; runs from <c>SHARPLIGHT_DELTA_CHUNK_MIN</c> rows take it; on SPIR-V from 128 rows unless <c>=1</c>). <c>SHARPLIGHT_WKV_CHUNK_BV=8|16</c>: value
 /// channels per workgroup of its sequential pass (default 16 on CUDA, 8 on Vulkan).</item>
 /// <item><c>SHARPLIGHT_CONV1D_PARALLEL=0</c>: run the causal conv1d of prefill batches token by token per channel (no
 /// token-parallel <c>conv1d_tokens</c> + <c>conv1d_state</c>). <c>SHARPLIGHT_CONV1D_TOKENS=n</c>: tokens per thread of the
@@ -176,6 +176,19 @@ internal static class DiagnosticSwitches
 
     /// <summary>The router top-k keeps per-lane sorted lists instead of its row in registers (<c>SHARPLIGHT_NO_TOPK_REGISTER_ROW=1</c>).</summary>
     public static bool NoTopKRegisterRow { get; } = IsSet("SHARPLIGHT_NO_TOPK_REGISTER_ROW");
+
+    /// <summary>
+    /// Lowers top-k rows of more than 16 results to the portable <c>topk_rows</c> kernel (Hillis-Steele scans, bitonic sort) instead of
+    /// <c>topk_rows_sg</c> (one 11-bit radix pass, ranks through subgroup-sorted lists; #435), <c>SHARPLIGHT_NO_TOPK_SG_ROWS=1</c>.
+    /// Same results either way.
+    /// </summary>
+    public static bool NoTopKSubgroupRows { get; } = IsSet("SHARPLIGHT_NO_TOPK_SG_ROWS");
+
+    /// <summary>
+    /// Workgroup size of <c>topk_rows_sg</c> (256, 512 or 1024, <c>SHARPLIGHT_TOPK_SG_WG</c>) instead of the one chosen from the row length
+    /// and k (#435 A/B); k above it lowers to <c>topk_rows</c>.
+    /// </summary>
+    public static int? TopKRowsWorkgroup { get; } = Read("SHARPLIGHT_TOPK_SG_WG") is { } v ? int.Parse(v, CultureInfo.InvariantCulture) : null;
 
     /// <summary>
     /// Leaves the biases of int-dot q / k / v projections to their own launch after the multi-output GEMM instead of its store
@@ -799,6 +812,12 @@ internal static class DiagnosticSwitches
     /// (<c>SHARPLIGHT_WKV_CHUNK=0</c> keeps the token-by-token kernel; <c>SHARPLIGHT_DELTA_CHUNK=0</c> disables it too).
     /// </summary>
     public static bool WkvChunked { get; } = IsNotZero("SHARPLIGHT_WKV_CHUNK");
+
+    /// <summary>
+    /// <c>SHARPLIGHT_WKV_CHUNK=1</c>: the chunked Wkv7 form serves runs from <see cref="DeltaChunkMinRows"/> rows on (by default SPIR-V
+    /// takes it from 128 rows on).
+    /// </summary>
+    public static bool WkvChunkForced { get; } = Read("SHARPLIGHT_WKV_CHUNK") == "1";
 
     /// <summary>Value channels per workgroup of the chunked Wkv7 scan (8 or 16; 0 = the lowering's default: 16 on CUDA, 8 otherwise).</summary>
     public static int WkvChunkColumns { get; } = int.Parse(Read("SHARPLIGHT_WKV_CHUNK_BV") ?? "0", CultureInfo.InvariantCulture);

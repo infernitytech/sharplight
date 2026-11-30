@@ -25383,6 +25383,41 @@ vs 16-row steps, max |logit diff| 0.16 at logit scale 49, where both runs token 
 text of a 782-token prompt unchanged. All on CUDA; this host has no working Vulkan driver, so the Vulkan numbers and Vulkan test runs
 are a follow-up. Raw data: `bench/results/s207/`.
 
+**207.1 Vulkan (RTX 4090, 2026-11-30, #421).** `ChunkedWkv7Tests` (14, also with BV 16) pass on Vulkan; `ChunkedScanModelTests` on
+rwkv7-g1h-1.5b: max |logit diff| 0.020 at logit scale 49 (one step vs 16-row steps); `RecurrentStateAccuracyTests` rwkv7 bf16: 198/198
+within 2 % of the spread (193 same top-1). Minimum kernel time per layer (µs), rwkv7-g1h-1.5b Q4_K_M, `SHARPLIGHT_VK_PROFILE=1`:
+
+| T | token kernel | BV 8: prep + scan + out | BV 16 scan |
+|---|---|---|---|
+| 64 | 17.4 | 23.6 + 5.1 + 6.1 = 34.8 | 7.2 |
+| 128 | 34.8 | 25.6 + 9.2 + 7.2 = 42.0 | 11.3 |
+| 256 | 67.6 | 37 + 16.4 + 11.3 = 65 | 19.5 |
+| 512 | 133 | 69 + 28.1 + 20.5 = 118 | 34.8 |
+| 2048 | 570 | 271 + 104 + 76 = 452 | 114 |
+| 8192 | 2232 | 1028 + 440 + 374 = 1842 | 438 |
+
+BV 8 stays the Vulkan default: its scan is faster up to 2048 rows and equal at 8192 (the GPU's clocks step between two
+states on this desktop, so kernel times come in two clusters ~5 % apart; the table takes the faster one). BV 16 wins only on CUDA.
+
+The profiler (timestamps around every launch) overstates the chunked form's cost, and by a different amount per model: on
+rwkv7-g1h-7.2b (64 heads) its kernels add up to 1015 against 739 µs per layer at T = 2048 and 4234 against 3062 at 8192, yet
+unprofiled prefill in rotated order (6 rounds, 5 runs each) is 303.6 ms against 307.5 at 2048 (1.3 % faster in every round) and 1232
+against 1224 at 8192 (0.6 % slower). So decide from wall time. Unprofiled prefill, alternating order, median (best) of 7 rounds
+(6 for 7.2b at 256 and 384), chunked against token by token:
+
+| T | 1.5b | 7.2b |
+|---|---|---|
+| 64 | -4.2 % (-3.7 %) | -2.0 % (-1.9 %) |
+| 128 | -0.1 % (-2.1 %) | +0.2 % (+0.7 %) |
+| 192 | +1.3 % (-3.1 %) | +0.9 % (+1.3 %) |
+| 256 | +4.0 % (+6.1 %) | +2.0 % (+1.7 %) |
+| 384 | +5.0 % (+8.1 %) | +2.0 % (+1.9 %) |
+
+Longer runs of 1.5b (median of 5 rounds): 23045 → 24399 tok/s at 512 (+5.9 %), 24919 → 26187 at 2048 (+5.1 %), 21411 → 24010 at 8192
+(+12.1 %). Vulkan therefore takes the chunked form from 128 rows (`WkvChunkMinRowsVulkan`); `SHARPLIGHT_WKV_CHUNK=1` lifts the limit to
+`SHARPLIGHT_DELTA_CHUNK_MIN`. CUDA keeps 64 rows; on the RTX 4090 its 64-row kernels take 44-48 µs against 26 µs (wall time not
+measured). Raw data: `bench/results/s207/vulkan/`.
+
 ## 208. f32-accurate activations for f16 / bf16 weights: `MatrixPrecision.Full` (GEMMs 1.0-3.6x, model prefill 1.1-2.4x the default's time; logits 37-127x closer to the f32 CPU path) (RTX 4090) (2026-11-30)
 
 #76 (follow-up of §122): GPU matmuls on 16-bit weights read an f16 copy of the activations. `CompileOptions.MatrixPrecision =
@@ -26803,3 +26838,256 @@ register split) on Vulkan and CUDA, the first two also with `SHARPLIGHT_DELTA_CH
 32 × 8 / 16 × 8, prep with 12 heads at T = 1024) follow the rule and are not measured.
 
 Raw data: `bench/results/s229/` (`sweep.txt` plans, `sweep2.txt` segments / Qwen3.6 / prep, `onepart.txt`, `bench27b.txt`, `ab.txt`, `logits.txt`).
+
+## 230. MoE experts on disk, round 17: a bandwidth limit on the io_uring reader, host memory of the CPU's expert segments 23.4 → 6.6 GB (one shared transient arena), lookup tables out of the expert cache's budget (Qwen3.8-Flash-Next in 24 GB of host memory 9.3-9.7 → 16.4-16.8 tok/s), split decode loses here too (RTX PRO 6000, Ryzen 9 9950X) (2026-11-30)
+
+Issue #406, on top of round 16 (§203). Host: fedora-blackwell (RTX PRO 6000 Max-Q, 16 cores, 92 GB, NVMe 8-10 GB/s as the store measures
+it, Linux 7.1, io_uring). Logs are in [`bench/results/s230`](../bench/results/s230). The download of the Flash-Next files ran during 230.1
+(~0.1 GB/s written), nothing else heavy during the rest.
+
+### 230.1 The bandwidth limit on the ring
+
+`SHARPLIGHT_EXPERT_READ_LIMIT_MBPS` with `SHARPLIGHT_EXPERT_READER=io_uring` paces the ring. A read gets its due time on one channel of that
+bandwidth when it enters the ring. The reaper holds a read that completed earlier until it is due, with its place in flight taken, and
+waits with a timeout (`IORING_ENTER_EXT_ARG`, Linux 5.11+). Alone, the limit still implies the thread reader. It can be combined with the
+latency.
+
+`limit.sh`, Qwen3.6-35B-A3B UD-Q4_K_M, the prompt and placement of §203 (1705 tokens, 16.4 GB read; r1 / r2):
+
+| drive | reads alone | 0.6 GiB ring | 0.6 GiB threads | 4 GiB ring | 4 GiB threads |
+|---|---:|---:|---:|---:|---:|
+| NVMe | - | 2.93 / 2.51 s | 2.89 / 2.86 | 2.36 / 2.36 | 2.38 / 2.35 |
+| 6000 MB/s | 2.74 s | 3.52 / 3.52 | 3.52 / 3.51 | 3.14 / 3.13 | 3.13 / 3.13 |
+| 3000 MB/s | 5.48 s | 6.14 / 6.14 | 6.13 / 6.13 | 5.77 / 5.77 | 5.77 / 5.76 |
+| 1500 MB/s | 10.95 s | 11.46 / 11.46 | 11.46 / 11.47 | 11.11 / 11.11 | 11.12 / 11.11 |
+
+- The two emulations agree within 10 ms, so the thread emulation is **not** slower than a paced ring. §203.1's explanation of the 0.45 s
+  between the emulated 6 GB/s and the real 6.6 GB/s drive (paced reads on top of the drive's own latency) does not hold here.
+- The time beyond the reads alone is 0.5-0.8 s at 0.6 GiB and 0.15-0.4 s at 4 GiB, and shrinks with slower drives. My reading is that it is
+  time the channel stands idle: the drive cannot be busy before the first layer's reads, nor while a small cache holds back the read-ahead.
+  Why the real drive hides it at 0.6 GiB is open.
+- The probe measures 6.0 GB/s on the limited ring and 5.8 on the threads.
+- The last-token logits under the 6000 MB/s ring are bit-identical to resident experts at both caches.
+
+### 230.2 Split decode on this host
+
+`decode.sh`, 64 tokens, three rounds:
+
+| cache | CPU alone | split |
+|---|---:|---:|
+| 0.6 GiB | 17.2-17.6 tok/s | 15.5-16.0 |
+| 4 GiB | 25.5-25.8 tok/s | 23.1-24.0 |
+| 8 GiB | 29.7-30.2 tok/s | 26.4-27.1 |
+
+Flash-Next: 14.1-14.5 against 13.3-13.5 (16 GB of host memory), 16.4-16.8 against 15.7 (24 GB). It loses on every host and model measured so
+far, also with 16 cores and a 96 GB GPU; the removal is #473.
+
+### 230.3 Qwen3.8-Flash-Next against llama.cpp
+
+unsloth UD-IQ1_S (66.4 GB: 31.1 GiB of routed experts, a 26.8 GiB n-gram table), llama.cpp b11177 (CUDA, mmap), `flash.sh`: the same raw
+1695-token prompt, 2048 rows per pass, 64 greedy tokens, both in a cgroup with a host memory limit (page cache included, no swap), the files'
+page cache dropped before every run. VRAM is matched by measured peak, not by flag: Sharplight `--gpu-mem 8` 19.2 GiB, llama.cpp
+`-ngl 99 -ncmoe 30` 18.1 GiB (18 of its 48 expert layers on the GPU, none of ours).
+
+Two faults showed up and are fixed:
+
+- **Lookup tables in the cache's budget.** The n-gram table (gathered by the CPU from the mapped file, a few rows per token) counted as
+  CPU memory, so the automatic cache was 1.0 GiB, its minimum, at 24 GB of host memory. `PlacementPlanner.DiskExpertGroups` leaves mapped
+  table groups out of the budget and adds the values the expert groups exchange with the rest of the graph.
+- **One activation arena per CPU segment.** The experts of 48 layers are 48 CPU segments, each with 390 MiB of activations at 2048 rows,
+  of which 40 MiB are inputs and outputs. Anonymous memory peaked at 23.4 GB with a 2 GiB cache, so the larger cache of the first fix was
+  killed at 24 GB. The CPU segments of one compiled graph now share their transient activations (`CpuSharedArena`), as the GPU providers do:
+  **23.4 → 6.6 GB** (same command, 2 GiB cache). The memory is taken at the first execution, at the size of the largest segment, from
+  `calloc` (clearing it at the first decode step had cost 4 % of a 64-token decode).
+
+Decode, tok/s (r1 / r2):
+
+| host memory | main | this | llama.cpp |
+|---|---:|---:|---:|
+| 16 GB | killed (out of memory) | **14.5 / 14.1** | 2.7 / 2.9 |
+| 24 GB | 9.7 / 9.3 | 16.4 / 16.8 | **31.3 / 33.2** |
+| 48 GB | 19.7 / 19.0 | 20.6 / 20.3 | **33.8 / 35.5** |
+| no limit | 23.9 / 23.9 | 29.8 / 28.5 | **34.1 / 31.3** |
+
+Prompt, s (r1 / r2):
+
+| host memory | main | this | llama.cpp |
+|---|---:|---:|---:|
+| 16 GB | killed | 9.5 / 9.7 | **6.9 / 8.8** |
+| 24 GB | 9.4 / 9.4 | 9.7 / 9.5 | **5.4 / 5.4** |
+| 48 GB | 8.4 / 8.8 | 12.4 / 12.6 | **2.8 / 2.8** |
+| no limit | 12.3 / 11.5 | 11.0 / 10.7 | **3.2 / 2.9** |
+
+- Sharplight wins only where llama.cpp's experts no longer fit the memory (16 GB: 5x). From 24 GB on llama.cpp's 18 GPU layers leave it
+  18 layers fewer to read, and everything on the CPU fits; it decodes 1.1-2x as fast, and its prompts are faster at every limit.
+- **A regression to know about:** at 48 GB the experts now count as fitting and stay resident, where main kept them on disk. The first prompt
+  is 3.8-4.0 s slower (12.4 against 8.4-8.8 s), decode 5-7 % faster. This is the cold start: resident experts are faulted in from the mapping
+  during the prompt, as on main without a limit. It is #472.
+- The gain without a limit (23.9 → 29 tok/s) has no disk path in it; only the shared arena changed there.
+- All Sharplight texts (main, this, split, every limit that ran) are identical.
+- Why llama.cpp is ahead: our 19.2 GiB of VRAM are mostly the GPU segments' own input / output buffers (about 220 MiB for each of 48 layers,
+  the hyper-connection residual; #471), no expert layer fits. The model's layers get no expert prediction (0 predicted reads), and a
+  cold prompt is slower than a warm one (~4.2 s with experts on disk): #472.
+
+Not affected (Qwen3.6-35B-A3B): resident experts offloaded, 256 tokens, four rounds (`ab_35b_offload.txt`): decode 56.1-56.6 tok/s against
+55.8-56.6 on main, prompt 1.92 against 1.89-1.91 s.
+
+Last-token logits, this build against main: Flash-Next resident and on disk, 35B resident offload and 35B on the CPU (512-row passes) are all
+bit-identical.
+
+### 230.4 Tests
+
+| suite | result |
+|---|---|
+| Sharplight.Core.Tests (new `ExpertReaderTests.IoUringWithABandwidthLimitPacesTheReads`) | 1731 / 0 failed / 331 skipped |
+| Sharplight.Cpu.Tests (new `SharedArenaTests`, `DiskExpertTests.AMappedLookupTableDoesNotCountAgainstTheExperts`, which fails without the fix) | 2473 / 0 failed / 91 skipped |
+| Sharplight.Families.Tests | 1635 / 0 failed / 1526 skipped (most models are not on this host) |
+| Sharplight.Cuda.Tests `*DiskExpert*` | 1 / 0 failed |
+| Sharplight.Vulkan.Tests on CUDA `*StreamedExperts*`, `*DiskExpertStreaming*`, `*Offload*`, `*Split*` | 82 / 0 failed / 2 skipped |
+| Sharplight.Vulkan.Tests on Vulkan `*StreamedExperts*`, `*DiskExpertStreaming*` | 16 / 0 failed |
+
+### 230.5 Reproduce
+
+```bash
+bench/results/s230/limit.sh ~/models/gguf/Qwen3.6-35B-A3B/Qwen3.6-35B-A3B-UD-Q4_K_M.gguf bench/results/s144/prompt.txt
+CACHES="0.6G 4G 8G" ROUNDS=3 bench/results/s230/decode.sh ~/models/gguf/Qwen3.6-35B-A3B/Qwen3.6-35B-A3B-UD-Q4_K_M.gguf bench/results/s144/prompt.txt
+BASE=<main build's CLI> bench/results/s230/flash.sh <Qwen3.8-Flash-Next-UD-IQ1_S-00001-of-00003.gguf> bench/results/s144/prompt.txt ~/llama-ref/cuda12/llama-b11177
+```
+
+Not done: spare VRAM as a second tier, GPUDirect Storage (no nvidia-fs driver on this host), DeepSeek-V3.1 (405 GB, not on any machine): #474.
+
+## 231. phi-3.5-mini q4f16 decode on CUDA after §212: the Q4_0 matvecs run at the kernel's own back-to-back speed, and neither wave-sized grids, dependent launches with an L2 prefetch, a Q4_0 repack nor the rotary key written into the present slice is faster (GPU time 3.07 ms either way; no code change) (RTX PRO 4500 Blackwell, CUDA) (2026-11-30)
+
+Issue #437 (follow-up of §212.3). Machine: 68a2a82ba96a, RTX PRO 4500 Blackwell (82 SMs), CUDA only (no Vulkan ICD on this host). Harness:
+`bench/results/s231/run.sh` (OnnxBench, survey refs of `phi35-mini-q4f16`, `--runs 300`), base = main 7a3f595c at 3.070-3.080 ms
+GPU-timestamp minimum, 3.70 ms wall. Raw data in `bench/results/s231/`: `ab-pro4500-cuda.log` (every run below), `timeline-pro4500-cuda.txt`
+(`nsys profile --cuda-graph-trace=node`, one layer of a real step, `timeline.py`), `q4_matvec.cu` + `q4_matvec-pro4500.txt` (standalone
+nvcc kernels), and the two measured code changes as patches (`matvec-wave-pdl.patch`, `permuted-concat-slices.patch`; not merged).
+
+### 231.1 Where the step goes (nsys, unprofiled step of 3.09 ms under nsys, per layer ~94 µs)
+
+| launch | µs | GB/s |
+|---|---:|---:|
+| q / k / v `matvec_sk_multi` [3072 → 9216] | 21.5 | 740 |
+| rotary q, rotary k, V concat (parallel lanes), K concat, attention | 2.0 + 3.1 | |
+| o_proj [3072 → 3072] | 7.8-8.2 | 650-680 |
+| Add + RmsNorm | 1.4 | |
+| gate / up dual [3072 → 8192] x 2 | 36.0 | 786 |
+| down [8192 → 3072] | 19.3-20.3 | 700-735 |
+| Add + RmsNorm | 1.5 | |
+
+Gaps between launches are 0.15-0.25 µs; the matvecs are 2.75 ms of the step. The `--profile` minima of §212.3 (o_proj 9.6 µs = 553 GB/s)
+include the timestamps' serialization; in a real step o_proj runs at ~660 GB/s.
+
+### 231.2 The kernel alone (`q4_matvec.cu`: the engine's half-block step, 128 threads, 2 rows per block, 16 weight copies back to back)
+
+| matrix | engine step (A) | aligned 8-byte codes (B, repacked [scales][codes]) | 16-byte codes, 64 / 128 threads (C) | weights in L2 (`-DCOPIES=1`, A) |
+|---|---:|---:|---:|---:|
+| o_proj [3072 → 3072], 5.3 MB | 8.42 µs, 631 GB/s | 8.38 | 9.99 / 9.46 | 6.34 |
+| q / k / v [3072 → 9216] | 21.3, 748 | 21.3 | 23.1 / 21.9 | 14.7 |
+| gate + up [3072 → 16384] | 36.4, 779 | 36.4 | 38.4 / 37.1 | 24.4 |
+| down [8192 → 3072] | 19.3, 734 | 19.2 | 22.5 / 20.3 | 12.9 |
+| lm_head [3072 → 32064] | 69.0, 803 | 69.0 | 76.8 / 75.6 | 46.4 |
+
+The engine's kernels in a step take what this kernel takes standalone, so there is no inefficiency specific to the engine; the gap to the
+826 GB/s read kernel is each launch's ramp and tail (about 2 µs per matvec). A Q4_0 repack like Q8_0R buys nothing: aligned 8-byte loads
+equal the 2-byte loads of the stored blocks (B = A bit for bit), whole-block 16-byte loads are slower (fewer loads in flight). Even with its
+weights entirely in L2, o_proj only drops to 6.3 µs, so prefetching the next matvec's weights into L2 during the latency-bound attention
+chain (~5 µs of idle DRAM per layer) could save at most ~2 µs per layer.
+
+### 231.3 Measured changes (not merged)
+
+* **Wave-sized split-K grids** (`MV_WAVE`: as many workgroups as the GPU holds, each looping over row items; then a one-wave grid, so CUDA
+  launches it as a programmatic dependent, with an L2 prefetch of its first rows before `griddepcontrol.wait`): the derived 984 workgroups
+  of the 128-thread forms do not fit (48 registers → 10 blocks per SM = 820), 3.37 ms; at 820 / 656 / 410 workgroups 3.106 / 3.182 /
+  3.263 ms. The hardware's block scheduler balances the tail better than a static row stride (profiled gate / up 37.4 → 38.4 µs at 820).
+* **Dependent launches of multi-wave matvecs** (normal grid, prefetch + wait in the kernel, CudaSegment allowing multi-wave dependents):
+  3.13 ms; the prologue alone with main's launch rules 3.21 ms (both against 3.08 for the same build without).
+* **Rotary key computed in the present slice** (`PlanConcatSlices` through the `Permute` of MultiHeadAttention's SplitHeads: the rotary's
+  half-concatenation gets the present output's strides permuted back, the K concatenation copies the 8 past rows only; outputs and parity
+  identical): scheduled as before 3.074 ms; with the copy scheduled by its own input all 32 past copies queue at the step start (3.071);
+  at the rotary's level and in one write group with it, the copy runs on a lane of its own next to the two rotaries and the V concatenation
+  (`timeline-pro4500-cuda.txt`), but the side lanes start ~0.5 µs later and attention still starts 2.2 µs after the q / k / v matvec: 3.076.
+  With `SHARPLIGHT_CUDA_CONCURRENT=0` 3.078 / 3.082 against 3.078 / 3.079. Taking the K copy off the critical path leaves the V
+  concatenation as the longest of four parallel small launches; what remains is their launch latency.
+
+### 231.4 What would still pay
+
+The ~2 µs ramp per matvec and the ~2 µs of small kernels before attention are latency, not bandwidth: a single launch for rotary q / k plus
+the K / V concatenations (one launch instead of four per layer, ~1 µs per layer) and an L2 prefetch of o_proj's weights during the attention
+chain (≤ 2 µs per layer) are the remaining levers, together ≤ 3 % of the step (#476). Copying the past rows at all could only be avoided by a
+shared past / present buffer (onnxruntime GenAI's `past_present_share_buffer`), which the ONNX import does not offer.
+
+## 232. TopK of single long rows on one workgroup (`topk_rows_sg`): yolov10n's two TopK launches 30.4 / 52.9 → 6.3 / 9.0 µs, wall min fast 0.852 → 0.786 ms (-7.8 %; TensorRT gap 1.17x → 1.08x), strict 1.005 → 0.937 ms (-6.8 %), outputs identical (RTX PRO 4500 Blackwell, CUDA) (2026-11-30)
+
+Issue #435, found in §213. yolov10n's post-processing takes the top 300 of 8400 anchor maxima, then of 300 × 80 = 24000 scores: one row
+each (INNER = 1), so `topk_rows` ran on a single workgroup of 256 threads while the GPU idled. Raw data and scripts in
+`bench/results/s232/`: `ab.sh` / `ab.txt` (OnnxBench A/B, `SHARPLIGHT_NO_TOPK_SG_ROWS=1` = the old kernel), `extract_rows.py` (the two
+rows of the reference input), `ptx_bench.cpp` (times a dumped kernel's PTX on a row and checks it), `proto.cu` (the CUDA prototype
+with per-phase clock64 stamps that the design came from).
+
+### 232.1 Where the time went
+
+`topk_rows` (radix select 8 bits per pass, ordered collection, bitonic sort) took 30.4 µs at 8400 and 52.9 µs at 24000. Without the
+bitonic sort the 8400 row took 20.7 µs: its 45 stages (one barrier each) cost ~9 µs, the radix passes' Hillis-Steele scans (16
+barriers per pass) and six passes over the row the rest. A multi-workgroup select as the issue suggested would parallelize the reads,
+but those are a small part: an empty 1024-thread launch is 1.8 µs (event timing), and the row is 33-96 KB from L2. What a single SM
+pays is barriers, dependent shared-memory chains and per-key instructions. So the new kernel stays on one workgroup and cuts those.
+Thread 0's cycles per step in the CUDA prototype (8400 / 24000; `proto.cu` is the final form):
+
+| step | first port (contiguous chunks, 11-bit pass, candidates' low passes, ordered collections, counting order) | final |
+|---|---:|---:|
+| load the row into registers | 2.7k / 6.8k-9.5k (23.6k with 33 KB of shared memory) | 2.3k / 4.6k |
+| 11-bit histogram and its bin | 1.9k / 3.0k | 1.4k / 2.4k |
+| collection | 5.5k / 5.9k (scan, then the candidates' 21 low bits: 5.8k / 4.9k) | 1.7k / 4.0k |
+| ordered collection | 1.7k / 1.7k | (none) |
+| order the k | counting, O(k²): 6.3k / 6.2k | ranks from subgroup-sorted lists: 4.7k / 5.2k |
+
+The contiguous per-thread chunks (needed for topk_rows' index-ordered tie handling) made the row load uncoalesced: each warp load
+touches 32 lines, reused only while they stay in L1. With 33 KB of shared memory the 96 KB row thrashed L1 (load 9.5k → 23.6k cycles),
+which is why a first Slang version with a 16 KB candidate buffer was slower than the one without (14.4 / 20.9 µs against 10.5 / 18.0).
+
+### 232.2 The kernel (topk.slang `topk_rows_sg`, K ≤ 1024 with subgroup operations)
+
+1. Thread t holds the keys of elements t, t + WG, ... (coalesced; in registers when LEN is static and a thread's share is at most 32
+   keys). One radix pass counts the top 11 key bits (2048 bins; suffix sums by `WavePrefixSum` and per-subgroup totals) and finds the bin
+   B of the k-th key.
+2. B is a quarter octave of the values. When B and the bins above it hold at most WG elements (yolov10n: 316 / 333), they are collected
+   unordered with a shared atomic counter. The top k of that set by (key descending, index ascending) is the result. Otherwise (few
+   distinct values) the low 21 bits are selected over the whole row (8, 8, 5 bits, 3 barriers each) and the k elements are collected as
+   in topk_rows: contiguous chunks re-read from x in index order, so ties at the threshold go to the lowest indices.
+3. Ranks: each subgroup sorts its items (one per thread) by a bitonic network over lanes (shuffles, no barriers). Every (item, other
+   subgroup's list) pair is then a binary search, spread over all warps, and its count is added to the item's rank. An item's rank is its
+   output position. That makes three barriers after the 11-bit pass.
+
+The workgroup has 256 threads, doubled while it is below 2k or below an eighth of the row, up to 1024 (`SHARPLIGHT_TOPK_SG_WG`). k
+above 1024, devices without subgroups, or more than 20.5 KB of shared memory needed take topk_rows. The dynamic-k form (symbolic
+`min(K, T)`) and middle axes use the new kernel too.
+
+Tried and dropped (prototype, 8400 / 24000):
+
+| variant | µs |
+|---|---:|
+| rank by counting (k² compares over 3 parts) | 9.9 / 14.7 |
+| bitonic sort of the collected set (shuffles below 32, double-buffered shared stages) | 8.1 / 9.9 |
+| per-thread binary searches over all lists (no spreading) | 6.5 / 9.1 |
+| ballot-aggregated collection | 8.0 / 10.2 (no gain) |
+| 512 threads (40+ keys per thread) | 7.2 / 9.9 |
+| **final (spread searches)** | **6.3 / 8.7** |
+
+### 232.3 Results (`ab.sh 2`, wall min / median ms, 100 runs)
+
+| precision | topk_rows | topk_rows_sg | TopK launches (profile min) |
+|---|---:|---:|---|
+| fast | 0.851-0.853 / 0.860-0.862 | 0.785-0.786 / 0.787-0.791 | 30.4 + 52.9 → 6.3 + 9.0 µs |
+| strict | 1.004-1.007 / 1.009-1.010 | 0.937 / 0.946 | 29.4 + 52.8 → 6.7 + 10.8 µs |
+
+The outputs are identical (rms against the ORT reference 4.51e-3 fast, 8.32e-6 strict, either kernel). TensorRT's yolov10n b1 (§213:
+0.73 ms) now leads fast precision by 1.08x instead of 1.17x. After merging main with #434's channels-last scaled convs (§227; `ab-merged.txt`, one round): fast 0.814 →
+0.750 ms, strict 1.005 → 0.936 ms, so TensorRT leads by 1.03x.
+
+Tests: `TopKTests` gained long rows (smallest, k = 1024, odd k, a 100000-element row whose keys are re-read, the old kernel on a
+long row), `LongRowTies` (3 to 1000 value levels with NaNs and signed zeros, which exercise both collection paths; a planted index error
+in either path fails them) and a 5000 × 6 middle axis. `TopKKernelCodeTests` compiles the kernel to SPIR-V and CUDA without a device
+(subgroups of 16, 32 and 64). On CUDA: TopKTests, TopKKernelCodeTests, NonMaxSuppressionTests and DataOpTests 108 / 108. Vulkan was not
+run (no working Vulkan ICD on this host): #475.

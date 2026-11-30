@@ -48,7 +48,7 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   `hf/` + `gguf/` of minimax-m3, glm5-next, deepseek-v32, glm-moe-dsa (dense and `-sparse`), hy-v4(-sparse), kimi-k3(-f32), kimi-k31(-shared)-f32,
   cogvlm (+ mmproj). Regeneration commands and the recovered indexer seeds are in docs/model-support.md section 8.3.
 - 68a2a82ba96a (RTX PRO 4500 container): `dotnet` is `~/.dotnet/dotnet` (not on PATH), the NVIDIA Vulkan ICD does not
-  initialize, so GPU work runs on CUDA (`SHARPLIGHT_TEST_PROVIDER=cuda`, `bench/ParitySweep ... --cuda`; Vulkan suites skip).
+  initialize, so GPU work runs on CUDA (`SHARPLIGHT_TEST_PROVIDER=cuda`, `bench/ParitySweep ... --cuda`, `SpecBench --provider cuda`; Vulkan suites skip).
   `LLAMA_ROOT=~/llama` holds the b11177 CUDA 12.8 release build with its cudart in `runtime.llama-b11177-cuda12` (#178; use
   `LLAMA_CUDA_BUILD=cuda12`; the CUDA 13.4 build needs a newer driver); Gemma 4 31B Q4_K_M is in `~/models/gguf/gemma-4-31B/`. ONNX GPU baselines (#70): `~/venvs/ort` has onnxruntime-gpu 1.32 + TensorRT 10.16 (`tensorrt-cu13-libs<11`); `source bench/onnx/env.sh` with `TRT_LIB=~/venvs/ort/lib/python3.12/site-packages/tensorrt_libs` for `ort-trt` (`bench/results/s213/trt.sh`). For the #24 sweep an upstream llama.cpp HEAD CUDA build was made with `cmake -B build -DGGML_CUDA=ON
   -DCMAKE_CUDA_ARCHITECTURES=120 -DCMAKE_CUDA_COMPILER=/usr/local/cuda/bin/nvcc` (`tools/parity/llama_reference.py` takes a
@@ -73,6 +73,9 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   `encoder.subsampling.type` "conv1d" and `encoder.attention.position` "rotary" (`GigaAmHfMapping.Conformer.cs`); their stored window and
   filter bank are bf16-rounded, so the mapping rounds them too (`feature-extractor/window` attachment). Checkpoints `~/models/hf/GigaAM-v3-{e2e-rnnt,e2e-ctc,rnnt,ctc}`
   on 68a2a82ba96a, references `tools/make_gigaam_v3_fixtures.py` (venv `~/venvs/gigaam` there; the remote code's import check needs a `pyannote` stub package).
+  GPU checks (#278, CUDA): every GigaAM checkpoint is token-exact; the default-precision GPU encoder bound is 5e-3 relative (5e-2 for v4-ctc),
+  `GpuEncoderMatchesReferenceWithF32Products` (both classes) checks 1e-4 with `matrix_f16` disabled. `hf download --include config.json a b`
+  skipped config.json there — fetch it with a separate `hf download <repo> config.json`.
 - Time-series models (Sharplight.TimeSeries.Tests, #25): Hub downloads `amazon/chronos-bolt-*` / `amazon/chronos-t5-*` in
   `~/models/timeseries/<name>`, references from `tools/timeseries-reference/reference_chronos.py <name>...` (venv with torch CPU +
   chronos-forecasting; writes `~/models/timeseries/refs/<name>.json`). fedora-ws has the four chronos-bolt sizes, all five chronos-t5 sizes (tiny/mini/base #119), refs for all of them and the
@@ -221,6 +224,14 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   `Mistral3VisionHfMapping` / `HfConfig`). Real-checkpoint references: `pixtral_hf_reference.py` (f32 activations on bf16 weights), `PixtralHfVisionTests`. GGUFs without `tokenizer.ggml.add_bos_token` take
   their BOS default from the pre-tokenizer preset (`PreTokenizerPreset.DefaultAddBos`), which must match llama-vocab.cpp's per-pre `add_bos`
   (ggml-org's pixtral-12b lost its BOS before #132 and flipped a token).
+  Hy4-flash (`hy_v4_flash` mmproj, #127, or HF `vit.*`: `HyV4FlashVisionHfMapping`, #480; model-support section 7): the `latent_decoder` takes towers with hyper-connections / Engram and runs
+  M-RoPE (`rope.sections` + `rope.sections_interleaved` + `rope.sections_extra_time`: positions [T, 4], the 4th axis rotates by time as in
+  llama.cpp's graph); image rows skip Engram and enter the later rows' n-grams as the image placeholder id (`engram.media_token`, #483: as
+  transformers PR 50903, vLLM and SGLang; llama.cpp hashes the pad id). The sliding window counts cache rows, as in transformers, vLLM and SGLang;
+  llama.cpp counts M-RoPE time positions. So libmtmd is the reference for the image embeddings only (`TinyHyV4FlashVisionTests`;
+  tools/mtmd_image_embeddings.c), greedy ids come from tools/hy_v4_flash_vl_hf_reference.py `--hash-image-ids` (#477; 68a2a82ba96a has its venv
+  `~/venvs/hyv4flash`: torch CPU + transformers at eb1d5db4).
+  On 68a2a82ba96a a CPU build of llama.cpp HEAD bf062c6 is in `~/scratch/llama.cpp-head/build-cpu`.
   InternVL (`internvl`, #100): tiled towers with a class token run the trunk on S = patches + one class row per view (`trunk_order` /
   `patch_rows` inputs, symbol `S`); `resize.pass_order` `pillow` mirrors Pillow 11+'s pass order (torchvision is always horizontal first); set for the PIL-referenced towers (internvl, minicpmv, gemma3, idefics3, #139), not LFM2-VL. Gemma 3 vs llama-mtmd-cli (#253, `SiglipVlVisionTests`): llama.cpp letterboxes into the 896 square, transformers and the engine stretch, so compare on a pre-letterboxed image (identical text) — the stretched image diverges after 23 tokens by design. For
   real-model references use the GGUF files' own weights (`internvl_reference.py --gguf --mmproj`): ggml-org's files differ from the -hf release by
@@ -590,6 +601,8 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   prep, sequential S ← Ac S + Hc scan, chunk-parallel outputs); the intra-chunk matrices take exp(G_t − G_s) per element, so any decay
   is safe without FLA's 16-row sub-chunks. Avoid fully unrolled triangular loops in Slang: a 32-row register-array inverse took
   21 s per compile (now ~1.5 s with runtime outer loops); time `CompileLibrary(...).Code` with `SHARPLIGHT_COMPILATION_CACHE=off`.
+  On Vulkan it serves runs from 128 rows (`SHARPLIGHT_WKV_CHUNK=1`: from 64; #421, §207.1). Per-launch profiler sums can mispredict such A/Bs
+  (7.2b: +37 % kernel time, 1.3 % less prefill time): decide with unprofiled runs in rotated order.
   FLA's split form of the chunked delta rule (stored per-chunk states, chunk-parallel outputs) was measured slower than the
   fused sequential pass on both providers (#115, benchmarks §134; patch in `bench/results/s134/`) — don't redo it without a new idea.
   ONNX `LinearAttention` takes the chunked kernels for every rule (`NO_DELTA` for linear / gated) and grouped query heads (`KV_REP`: one virtual
@@ -660,6 +673,11 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   Vulkan (#405, §206): the same paths where the device imports host memory (`HostMemoryImports.TryImport(committed: true)` for the slot pools).
   The fill loop is `StreamedDiskBanks.Fill`, shared with CUDA; it runs on the model's own thread, not a worker, because two layers' chunks at once
   would exhaust a pool. fedora-ws has Qwen3.6-35B-A3B UD-Q4_K_M in `~/models/gguf/Qwen3.6-35B-A3B/`.
+  Round 17 (#406, §230): `SHARPLIGHT_EXPERT_READER=io_uring` + `_READ_LIMIT_MBPS` paces the ring (agrees with the threads' emulation). The CPU
+  segments of one compiled graph share their transient activations (`CpuSharedArena`, per `StateScope`): only pinned buffers (inputs, outputs)
+  persist between runs, transient `TRef.P` is null until the first `Execute`. Mapped lookup tables don't count in the expert cache's budget.
+  The disk split decode loses on every host (removal: #473). fedora-blackwell has Flash-Next UD-IQ1_S in
+  `~/models/gguf/Qwen3.8-Flash-Next-UD-IQ1_S/`. `--gpu-mem` does not bound activations and segment I/O (#471): compare VRAM by nvidia-smi.
 - ONNX maps and ImageDecoder (#54): ai.onnx.ml map values are keys / values tensor pairs in the translator (`OnnxTranslator.Maps.cs`; graph
   I/O `name.keys` / `name.values`, ZipMap's sequence of maps `[C]` keys + `[N, C]` values). `tools/gen-onnx-ml-tests.py` writes the map
   cases (MapProto / SequenceProto data). ImageDecoder folds constant bytes and decodes runtime bytes in the IR `ImageDecode` op (CPU only,
@@ -677,6 +695,10 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   waits for every awaited continuation): blocking bodies go on `LoadThreads.ForEachAsync` / dedicated threads, short parallel loops of a
   load take `LoadThreads.Options` (bounded dedicated scheduler), timed reads use `TimedReceive`, never `Task.Run(blocking).WaitAsync`.
   Check with a thread-pool probe in the hosting process (docs/api-overview.md "Threading contract").
+- Split-K variants (#479): a loop that probes row counts for (tile height, split) pairs must visit every tile count of every height, or a row
+  count below the compiled maximum has a reduction but no partial GEMM and sums stale scratch. The splits depend on the compute units, so
+  it shows on one GPU only; `SplitKVariantTests` lowers for several unit counts without a device. Symptom: `SHARPLIGHT_VK_LIST_LAUNCHES=1` lists
+  a `split-k reduce` without its `split-k`.
 - Split-f16 activations (#69, benchmarks §211): a LayerNorm whose output feeds a split-f16 GEMM writes the split rows itself
   (`GraphLowerer.SplitCopies.cs`, rows.slang `LN_SPLIT` 1 = also f32, 2 = split only once `ReadersUseCopy` holds; `SHARPLIGHT_NORM_SPLIT_COPY=0`
   off). `SplitReaderCode` mirrors `PlanMatMul`'s split-GEMM conditions: keep them in step when that plan changes. Rows of up to 512 values
@@ -685,6 +707,9 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   `Tile` the bias over heads, which `HeadInvariantSource` (OnnxTranslator.AttentionPattern.cs) looks through. Split-K matvecs
   (`matvec_sk`, `matvec_sk_multi` members) iterate over `load_step` / `step_x` steps (Q4_0: half blocks of 16 weights); a new member
   loop or variant must use the same step, or rows stop being bit-identical across MV_COLS / members.
+  #437 (§231, patches in `bench/results/s231/`): on the RTX PRO 4500 these Q4_0 matvecs already run as fast as the same kernel standalone
+  (`q4_matvec.cu`); wave-sized persistent grids, multi-wave dependent launches with an L2 prefetch, a Q4_0 repack (aligned 8 / 16-byte code
+  loads) and the rotary key written into the present slice were all measured no faster. Don't redo them without a new idea.
 - GPU concatenation slices (#424, benchmarks §226): 2-D conv outputs may be batch-strided slices of a channel concatenation, so every
   conv store kernel adds `n * Y_GAP` (conv_epilogue.slang) to its y index while residual / split-K workspace indices stay dense; a new
   conv kernel or path in `LowerConv2d` must do the same (`ConvOutputGap(y)`). Such slices may also be read by the ops in
@@ -694,6 +719,11 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   reads the logits through the softmax input's view (`SHARPLIGHT_NO_SOFTMAX_WSUM=1` off); RAFT's mask upsampling 6.4 → 0.24 ms per pass.
   Large bmm grids (≥ 2 x `TargetWorkgroups` 128 x 128 tiles) take 8 x 8 outputs per thread (`SHARPLIGHT_NO_BMM_LARGE_TILES=1` off).
   `ONNXBENCH_PROFILE_TOP=n` makes `OnnxBench --profile` print n kernel rows (default 40).
+- GPU TopK (#435, benchmarks §232): k > 16 on a subgroup device with k ≤ 1024 runs `topk_rows_sg` (one 11-bit radix pass; the k-th key's
+  bin and those above it, when they fit one item per thread, ranked by (key desc, index asc) through subgroup-sorted lists; else the
+  low radix passes and topk_rows' index-ordered collection). Rows are read strided (coalesced): contiguous per-thread chunks thrashed
+  L1 once shared memory grew. `SHARPLIGHT_NO_TOPK_SG_ROWS=1` = portable `topk_rows`, `SHARPLIGHT_TOPK_SG_WG` = workgroup A/B;
+  `bench/results/s232/ptx_bench.cpp` times a dumped kernel's PTX alone. TopK profile rows show `[k of len]`.
 - Fast-precision convs on CUDA (#434, benchmarks §227): `MatrixPrecision.Fast` convs with f32 constant weights and CG % 8 == 0 run conv_cl's
   `SCALED` form (channels-last f16 items scaled per item by a power of two, exponent bytes in item planes [N][C/8][H][W], per-block rescale
   in the kernel; block within one subgroup by the B item mapping, so tiles need FragN / WarpsM in 1-4). Default on CUDA only

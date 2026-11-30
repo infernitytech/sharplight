@@ -40,6 +40,8 @@ namespace Sharplight.Import.Gguf;
 /// <c>llama4</c> (Llama 4 Scout / Maverick: unfold patch
 /// embedding, a class row per tile appended after its patches, pre / post LayerNorms, pairwise 2-D rope, pixel shuffle and the two-layer GELU
 /// adapter before the projector, on Llama4ImageProcessor's tiles with the Llama4Processor prompt) belongs to <c>decoder</c> (the Llama 4 MoE text model).
+/// <c>hy_v4_flash</c> (Hy4-flash: HunyuanVL's trunk and convolution merger with a newline column, no output projection, M-RoPE image rows) belongs to
+/// <c>latent_decoder</c> (the <c>hy_v4_flash</c> text model).
 /// <c>resampler</c> (the older MiniCPM-V releases: the same SigLIP tower and slicing, then the perceiver resampler; the prompt by
 /// <c>clip.minicpmv_version</c>) belongs to <c>decoder</c> (Llama 3, Qwen2, MiniCPM 4 and Qwen3 text models).
 /// The source is imported with the canonical id of the text architecture so adapters can use it as an auxiliary
@@ -145,6 +147,25 @@ internal sealed partial class ClipGgufMapping : IGgufArchitectureMapping, IGgufW
             {
                 ["image_token"] = "<\uFF5Chy_place\u2581holder\u2581no\u2581102\uFF5C>", ["position_embedding.interpolation"] = "bilinear_half_pixel",
                 ["merger.norm.type"] = "rms", ["merger.row_separator"] = true, ["merger.boundary"] = true, ["image_positions"] = "sequential",
+            }),
+        // Hunyuan v4 Flash (Hy4-flash's vision tower, rmsnorm_mlp_adapter): HunyuanVL's SigLIP-shaped trunk (LayerNorm with the text model's
+        // rms_norm_eps, tanh GELU: llama.cpp's FFN_GELU, the reference's bias_activation_fusion) on the learned position grid of
+        // max_image_size / patch_size (class row dropped by the converter), resampled as llama.cpp does, half-pixel with the scale factor
+        // (n + 0.1) / grid; the projector mm.pre_norm (RMS) → 2×2 convolution mm.0 → exact GELU → 1×1 convolution mm.2 → newline column
+        // v.image_newline after every row, no output projection or boundary rows. The chat template frames the placeholder with
+        // <｜hy_image▁start:opensource｜> / <｜hy_image▁end:opensource｜>; the language model places the rows on M-RoPE positions (the newline is
+        // column nx of the grid).
+        ["hy_v4_flash"] = new("latent_decoder", TemporalPatchSize: 1, MinPixels: 4096, MaxPixels: 4194304, RopeBase: 0f,
+            Names: new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["mm.pre_norm.weight"] = "vision.merger.norm.weight",
+                ["v.image_newline"] = "vision.merger.row_separator",
+            },
+            Extra: new Dictionary<string, object>
+            {
+                ["image_token"] = "<\uFF5Chy_image\u2581pad:opensource\uFF5C>", ["position_embedding.interpolation"] = "bilinear_half_pixel",
+                ["position_embedding.scale_offset"] = 0.1f, ["merger.norm.type"] = "rms", ["merger.row_separator"] = true,
+                ["image_positions"] = "mrope",
             }),
         // CogVLM (EVA2-CLIP): class token, fixed position embedding (row 0 is the class token's), post-norm blocks with exact GELU, the GLU projector
         // mm.model.fc → mm.post_fc_norm (LayerNorm, eps 1e-5) → GELU → SiLU-gated mm.gate / mm.up / mm.down, begin / end rows v.boi / v.eoi. The

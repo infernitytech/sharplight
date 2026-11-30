@@ -26,6 +26,7 @@ public class BatchedMultimodalTests
         { "qwen3.5-0.8b", false }, { "qwen3.5-0.8b", true },
         { "glm-ocr", false }, { "glm-ocr", true },
         { "gemma3-vl-tiny", false }, { "gemma3-vl-tiny", true },
+        { "hy-v4-flash-vl-tiny", false }, { "hy-v4-flash-vl-tiny", true },
     };
 
     /// <summary>The checkpoint (and mmproj) of a case, and the most image tokens it is loaded with.</summary>
@@ -41,6 +42,9 @@ public class BatchedMultimodalTests
         "glm-ocr" => (Path.Combine(Home, "models/vision-r10/glm-ocr"), null, 256),
         // Bidirectional image rows (issue #98): the engine keeps an image's rows in one step.
         "gemma3-vl-tiny" => (Path.Combine(Home, "models/gguf/tiny-random-gemma3-vl-f32.gguf"), Path.Combine(Home, "models/gguf/mmproj-tiny-random-gemma3-vl-f32.gguf"), 128),
+        // M-RoPE image rows on the latent decoder with hyper-connections and Engram (issue #127; image rows in the n-gram window as the image id, #483).
+        "hy-v4-flash-vl-tiny" => (Path.Combine(Home, "models/gguf/tiny-random-hy-v4-flash-vl-f32.gguf"),
+            Path.Combine(Home, "models/gguf/mmproj-tiny-random-hy-v4-flash-vl-f32.gguf"), 128),
         _ => throw new ArgumentException(name),
     };
 

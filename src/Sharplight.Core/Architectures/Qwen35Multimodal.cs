@@ -9,7 +9,8 @@ namespace Sharplight.Architectures;
 /// <c>&lt;|vision_start|&gt;&lt;|image_pad|&gt;&lt;|vision_end|&gt;</c>; each <c>&lt;|image_pad|&gt;</c> placeholder expands to one
 /// row per merged image patch whose embeddings come from the vision encoder. M-RoPE positions (axes: time, row, column,
 /// unused): an image whose output grid is ny × nx starting at position p gives its row r, column c the positions
-/// (p, p + r, p + c, 0); the text after the image continues at p + max(nx, ny). Text tokens use the same position on the
+/// (p, p + r, p + c, 0); the text after the image continues at p + max(nx, ny) (a separator after every row, Hunyuan v4 Flash's newline column, is
+/// column nx, so the grid is nx + 1 wide). Text tokens use the same position on the
 /// first three axes. The same layout serves the generic <c>decoder</c> with a vision tower (Qwen2-VL, Qwen2.5-VL, Qwen3-VL and PaddleOCR-VL,
 /// whose M-RoPE image positions are those of Qwen3.5; the placeholder is the tower's <see cref="VisionParameters.ImageToken"/>, PaddleOCR-VL's
 /// <c>&lt;|IMAGE_PLACEHOLDER|&gt;</c>); DeepStack blocks travel in the image rows' embeddings. Towers with sequential image positions
@@ -21,7 +22,8 @@ namespace Sharplight.Architectures;
 /// which image rows use the language model's media weight set (<see cref="MultimodalPrompt.MediaWeights"/>).
 /// <c>&lt;|IMAGE_PLACEHOLDER|&gt;</c>); DeepStack blocks travel in the image rows' embeddings. A model with one position axis (DeepSeek-OCR, whose
 /// placeholder is <c>&lt;image&gt;</c>) gets consecutive positions for all rows instead, unless its tower has grouped image positions.
-/// The layer-stack <c>hybrid</c> language models with a tower (LFM2-VL) <c>block_residual_decoder</c> (Inkling 2) and <c>latent_decoder</c> (Kimi-VL, K2.5, K3.1) have one position axis as well. MiniCPM-V 4.6 (<see cref="VisionParameters.MiniCpmVTileLayout"/>,
+/// The layer-stack <c>hybrid</c> language models with a tower (LFM2-VL) <c>block_residual_decoder</c> (Inkling 2) and <c>latent_decoder</c> (Kimi-VL, K2.5, K3.1) have one position axis as well;
+/// the <c>latent_decoder</c> of Hunyuan v4 Flash has M-RoPE (its rows as Qwen3.5's, the newline column included). MiniCPM-V 4.6 (<see cref="VisionParameters.MiniCpmVTileLayout"/>,
 /// a Qwen3.5 language model) lays an image out as its processor does (image id, overview and slices framed by their tokens) and every row, text or
 /// image, takes the next position on the three text axes; MiniCPM-V 4.7 (<see cref="VisionParameters.CanvasImagePositions"/>) has the same layout with
 /// the image's rows on one canvas of M-RoPE positions (<see cref="MiniCpmVCanvasPositions"/>). PaliGemma (<see cref="VisionParameters.PrefixImageAttention"/>) puts the images first and
@@ -145,15 +147,17 @@ public sealed class Qwen35Multimodal : IMultimodalArchitecture
                 continue;
             }
 
+            // A separator after every grid row (Hunyuan v4 Flash's newline column) is one more column of the grid.
+            int width = im.MergedWidth + (vision is { RowSeparator: true, RowSeparatorAfterLast: true, ImageBoundary: false } ? 1 : 0);
             for (int i = 0; i < im.TokenCount; i++, r++)
             {
                 imageIndex[r] = img;
                 imageRow[r] = i;
                 pos[r * axes] = next;
-                pos[r * axes + 1] = next + i / im.MergedWidth;
-                pos[r * axes + 2] = next + i % im.MergedWidth;
+                pos[r * axes + 1] = next + i / width;
+                pos[r * axes + 2] = next + i % width;
             }
-            next += Math.Max(im.MergedWidth, im.MergedHeight);
+            next += Math.Max(width, im.MergedHeight);
             img++;
         }
         return new MultimodalPrompt

@@ -1,0 +1,76 @@
+Graph optimization (sharplight-ir/1): decode 2254 -> 2206 nodes, decode_embeddings 2253 -> 2205 nodes [72 ms]
+Loaded rwkv7-g1h-1.5b-20260710-ctx10240.pth (rwkv7): 678 tensors, 1.09 GB, vocab 65536 [183 ms]
+Uploading weights 1.13 / 1.13 GB (NVIDIA GeForce RTX 4090)
+Compiling 266 / 266, 263 cached (NVIDIA GeForce RTX 4090)
+Compiled 'decode' in 2512 ms
+slot 0 NVIDIA GeForce RTX 4090: 26 groups, 1.02 GiB weights+state
+1 segment(s): [0@0: 2207 nodes]
+Ready (decode)
+segment 0: 1012 dispatches, 510 barriers per step
+--- prefill T=8192 profile, segment 0
+GPU time 332.45 ms
+    40.336 ms  12.1%     24x  min   1673.2 us  matmul [2048→8192] q4_k gemm_cm2 T=8192,1
+    36.468 ms  11.0%     84x  min    430.1 us  matmul [2048→2048] q4_k gemm_cm2 T=8192,1
+    24.687 ms   7.4%     24x  min   1025.0 us  wkv7_chunk wkv7_chunk_prep T=8192,1
+    20.325 ms   6.1%     12x  min   1682.4 us  matmul [8192→2048] q6_k gemm_cm2 T=8192,1
+    19.579 ms   5.9%     12x  min   1628.2 us  matmul [8192→2048] q4_k gemm_cm2 T=8192,1
+    14.870 ms   4.5%     24x  min    607.2 us  fused[Sub,Mul,Add,Mul,Add,Mul,Add,Mul,Add,Mul,Add] main T=8192,1
+    13.660 ms   4.1%     24x  min    561.2 us  fused[Relu,Square] main T=8192,1
+    12.218 ms   3.7%     72x  min    137.2 us  fused[Mul] main T=8192,1
+    10.788 ms   3.2%     24x  min    438.3 us  wkv7_chunk wkv7_chunk_scan T=8192,1
+     9.925 ms   3.0%     48x  min    197.7 us  fused[Add] main T=8192,1
+     9.431 ms   2.8%     24x  min    374.2 us  wkv7_chunk wkv7_chunk_out T=8192,1
+     8.769 ms   2.6%     84x  min     96.3 us  matmul [2048→2048] q4_k x→ranged f16 to_f16_ranged T=8192,1
+     7.500 ms   2.3%     48x  min    152.6 us  conv1d conv1d_tokens T=8192,1
+     7.271 ms   2.2%     24x  min    297.0 us  fused[Mul,Add,Add,Mul] main T=8192,1
+     7.091 ms   2.1%     24x  min    285.7 us  fused[Add,Sigmoid,Scale,Mul,Scale,Mul] main T=8192,1
+     6.794 ms   2.0%     50x  min    121.9 us  layernorm layernorm_wg T=8192,1
+     6.622 ms   2.0%     23x  min    284.7 us  fused[Add,Sigmoid,Sub,Mul,Add] main T=8192,1
+     5.570 ms   1.7%     12x  min    457.7 us  matmul [2048→2048] q6_k gemm_cm2 T=8192,1
+     5.322 ms   1.6%     12x  min    441.3 us  matmul [8192→2048] q6_k x→ranged f16 to_f16_ranged T=8192,1
+     5.310 ms   1.6%     12x  min    435.5 us  matmul [8192→2048] q4_k x→ranged f16 to_f16_ranged T=8192,1
+     5.244 ms   1.6%     24x  min    214.0 us  fused[Mul,Mul] main T=8192,1
+     5.226 ms   1.6%     24x  min    215.7 us  fused[Sub,Mul,Add] main T=8192,1
+     5.000 ms   1.5%     24x  min    206.8 us  fused[Mul,Add] main T=8192,1
+     3.438 ms   1.0%     24x  min    135.2 us  fused[Scale] main T=8192,1
+     3.298 ms   1.0%     24x  min    133.1 us  matmul [2048→96] f32 x→split f16 split_rows T=8192,1
+     3.027 ms   0.9%     24x  min    114.5 us  matmul [2048→256] bf16 x→ranged f16 to_f16_ranged T=8192,1
+     3.027 ms   0.9%     24x  min    118.8 us  L2Norm main T=8192,1
+     2.999 ms   0.9%     24x  min    121.9 us  matmul [2048→96] f32 split-k gemm_cm2 T=8192,1
+     2.865 ms   0.9%     24x  min    117.8 us  matmul [96→2048] f32 fused[Add,Sigmoid,Scale,Exp] gemm_cm2 T=8192,1
+     2.522 ms   0.8%     23x  min    107.5 us  matmul [2048→64] bf16 x→ranged f16 to_f16_ranged T=8192,1
+
+--- decode x64 profile, segment 0
+GPU time 201.43 ms
+    18.787 ms   9.3%   1536x  min     11.3 us  matmul [2048→8192] q4_k fused[Relu,Square] int-dot mmvq T=1,1
+    18.304 ms   9.1%   3840x  min      3.8 us  matmul [2048→2048] q4_k int-dot mmvq T=1,1
+    13.943 ms   6.9%    768x  min     16.8 us  matmul [8192→2048] q6_k fused[Add] int-dot mmvq T=1,1
+    12.865 ms   6.4%   3200x  min      3.1 us  layernorm layernorm_wg T=1,1
+     9.644 ms   4.8%    768x  min     11.3 us  matmul [8192→2048] q4_k fused[Add] int-dot mmvq T=1,1
+     8.032 ms   4.0%   4608x  min      0.7 us  fused[Mul] main T=1,1
+     7.638 ms   3.8%     64x  min    117.8 us  matmul [2048→65536] q6_k int-dot mmvq T=1,1
+     7.595 ms   3.8%   1536x  min      3.9 us  matmul [2048→2048] q4_k fused[Add] int-dot mmvq T=1,1
+     7.027 ms   3.5%   3840x  min      1.0 us  matmul [2048→2048] q4_k x→q8 quantize_q8_1 T=1,1
+     5.917 ms   2.9%   3072x  min      0.9 us  conv1d conv1d T=1,1
+     5.043 ms   2.5%   1536x  min      2.5 us  matmul [2048→256] bf16 matvec_sk T=1,1
+     4.930 ms   2.4%   1536x  min      2.0 us  matmul [256→2048] bf16 matvec T=1,1
+     4.664 ms   2.3%    768x  min      5.1 us  matmul [2048→2048] q6_k int-dot mmvq T=1,1
+     4.538 ms   2.3%   1536x  min      2.0 us  matmul [2048→96] f32 matvec_sk T=1,1
+     4.437 ms   2.2%   1536x  min      1.8 us  matmul [96→2048] f32 matvec T=1,1
+     4.410 ms   2.2%   1536x  min      2.0 us  wkv7 wkv7 T=1,1
+     3.881 ms   1.9%   1536x  min      1.7 us  matmul [2048→96] bf16 matvec_sk T=1,1
+     3.834 ms   1.9%   1536x  min      1.9 us  matmul [96→2048] bf16 matvec T=1,1
+     3.496 ms   1.7%   1472x  min      1.7 us  matmul [2048→64] bf16 matvec_sk T=1,1
+     3.383 ms   1.7%   1472x  min      1.7 us  matmul [64→2048] bf16 matvec T=1,1
+     2.968 ms   1.5%   1536x  min      1.0 us  layernorm layernorm T=1,1
+     2.904 ms   1.4%   1536x  min      1.0 us  fused[Sub,Mul,Add,Mul,Add,Mul,Add,Mul,Add,Mul,Add] main T=1,1
+     2.865 ms   1.4%   1536x  min      0.7 us  fused[Tanh] main T=1,1
+     2.834 ms   1.4%   1536x  min      1.0 us  fused[Mul,Add] main T=1,1
+     2.792 ms   1.4%   1536x  min      0.9 us  L2Norm main T=1,1
+     2.785 ms   1.4%   1536x  min      0.7 us  fused[Add,Sigmoid,Scale,Mul,Scale,Mul] main T=1,1
+     2.783 ms   1.4%   1536x  min      0.8 us  ReduceSum rowreduce T=1,1
+     2.778 ms   1.4%   1536x  min      0.7 us  fused[Add,Sigmoid,Scale,Exp] main T=1,1
+     2.767 ms   1.4%   1536x  min      0.9 us  matmul [2048→8192] q4_k fused[Relu,Square] x→q8 quantize_q8_1 T=1,1
+     2.759 ms   1.4%   1472x  min      1.0 us  fused[Add,Sigmoid,Sub,Mul,Add] main T=1,1
+
+prefill 8192 tok: best 344 ms = 23784.0 tok/s | decode: best 158.45, median 154.73, mean 149.19 tok/s | GPU ms/step: best 0.00, median 0.00, wall best 6.31 | prefill median of 5: 345.3 ms = 23722.7 tok/s | per run: prefill 23724.2 ± 45.0 tok/s of 5, decode 149.19 ± 0.00 tok/s of 1 (149.19)

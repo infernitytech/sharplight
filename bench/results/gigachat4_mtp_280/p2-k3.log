@@ -1,0 +1,48 @@
+Graph optimization (sharplight-ir/1): decode 3270 -> 3269 nodes, mtp_draft 111 -> 110 nodes, decode_embeddings 3269 -> 3268 nodes [155 ms]
+Loaded GigaChat4-37B-A4B (latent_decoder): 1031 tensors, 22.87 GB, vocab 128256 [660 ms]
+--- rendered prompt ---
+<s>system<|role_sep|>
+<|message_sep|>
+
+user<|role_sep|>
+Write a Python function that checks whether a string is a palindrome, with tests.<|message_sep|>
+
+assistant<|role_sep|>
+<think>
+-----------------------
+Rows per forward pass: 2048 (automatic, 30839 MiB available).
+Compiled 'decode' for 1 sequences x 4096 tokens, contiguous KV cache in 4216 ms
+slot 0 NVIDIA RTX PRO 4500 Blackwell: 35 groups, 21.33 GiB weights+state
+1 segment(s): [0@0: 3270 nodes]
+Ready (decode)
+Compiled 'mtp_draft' for 1 sequences, 3 drafts, in 317 ms
+slot 0 NVIDIA RTX PRO 4500 Blackwell: 3 groups, 0.07 GiB weights+state
+1 segment(s): [0@0: 111 nodes]
+Ready (mtp_draft)
+We are going to write a function that checks if a string is a palindrome.
+ A palindrome is a string that reads the same forwards and backwards, ignoring non-alphanumeric characters and case.
+ Steps:
+ 1. We'll remove non-alphanumeric characters and convert the string to lower case.
+ 2. Then we'll check if the cleaned string is equal to its reverse.
+
+ However, note: the problem says "with tests", so we'll also write some test cases.
+
+ Let's write the function first.</think>
+
+To solve this problem, we need to create a Python function that checks whether a given string is a palindrome. A palindrome is a string that reads the same forwards and backwards, ignoring non-alphanumeric characters and case sensitivity. 
+
+### Approach
+1. **Clean the String**: Remove all non-alphanumeric characters and convert the string to lowercase to ensure case insensitivity.
+2. **Check Palindrome**: Compare the cleaned string with its reverse to determine if it is a palindrome.
+
+### Solution Code
+```python
+import re
+
+def is_palindrome(s):
+    cleaned = re.sub(r'[^a-zA-Z0-9]', '', s).lower()
+    return cleaned == cleaned[::-1]
+
+# Tests
+if __name
+prompt: 28 tok in 199 ms (140.7 tok/s) | generated: 256 tok, 276.30 tok/s | mtp drafts: 179/226 accepted (79 %)

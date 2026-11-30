@@ -63,6 +63,9 @@ public sealed class SpeechPackageTests : IDisposable
     [InlineData("GigaAM-v4", "cpu")]
     [InlineData("GigaAM-v4-ctc", "cpu")]
     [InlineData("GigaAM-Multilingual-v2", "cpu")]
+    [InlineData("GigaAM-v4", "vulkan")]
+    [InlineData("GigaAM-v4-ctc", "vulkan")]
+    [InlineData("GigaAM-Multilingual-v2", "vulkan")]
     public async Task OtherFamiliesPackageAndTranscribeLikeTheirSources(string name, string device)
     {
         string source = SpeechEnvironment.HuggingFace(name);

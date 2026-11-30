@@ -495,7 +495,7 @@ Trait abbreviations: GQA/MQA/MHA, MLA (latent attention), SWA (sliding window), 
 |---|---|---|---|---|---|---|
 | `domynedge` | Domyn Edge 4B (Base, SFT, Teacher-IF / Code / Math / STEM / Agentic) | sandwich norms, unweighted q norm + weighted k norm, rope and a 1025-token window only on the 64-wide-head layers, 256-wide NoPE full layers, 1/sqrt(head size) per layer | **supported** (HF and GGUF, `attention.layer_scales`) | - | domynedge (remote code) | hf/tiny-random-domynedge, gguf/tiny-random-domynedge-hf-f32.gguf, hf/Domyn-Edge-Teacher-IF |
 | `zaya1` | Zyphra ZAYA1-8B | CCA attention (grouped q/k conv with state, delayed value head), MLP router with EDA state and skip expert, residual scales | **missing** (#82) | CCA mixer, router | zaya1 | - |
-| `hy_v4_flash` | Tencent Hy4-flash | hy_v4 trunk + pooled DSA indexer, sliding MLA, Engram, latent experts | **supported** (HF and GGUF, tiny checkpoints vs llama.cpp; the real release as AtomicChat's 85 GB IQ2 GGUF vs llama.cpp HEAD on CPU, Vulkan and CUDA, section 26) | - | hy_v4_flash (no transformers class) | hf/tiny-random-hy-v4-flash, gguf/tiny-random-hy-v4-flash-f32.gguf |
+| `hy_v4_flash` | Tencent Hy4-flash | hy_v4 trunk + pooled DSA indexer, sliding MLA, Engram, latent experts | **supported** (HF and GGUF, tiny checkpoints vs llama.cpp; the real release as AtomicChat's 85 GB IQ2 GGUF vs llama.cpp HEAD on CPU, Vulkan and CUDA, section 26; images through the `hy_v4_flash` mmproj or the safetensors' `vit.*` tower with M-RoPE, tiny VL checkpoint vs libmtmd, #127, #480) | - | hy_v4_flash (no transformers class) | hf/tiny-random-hy-v4-flash, gguf/tiny-random-hy-v4-flash-f32.gguf, gguf/tiny-random-hy-v4-flash-vl-f32.gguf (+mmproj) |
 | `raon1` | KRAFTON Raon-1-mini, Raon-1-nano (KRAFTON's fork arch `raon1nano`) | RDA, gated NoPE MLA, manifold hyper-connections, PLE, MTP | **supported** for Raon-1-mini and Raon-1-nano (HF and GGUF; nano #123, with its MTP block) | — | raon1_mini, raon1_nano (remote code) | hf/tiny-random-raon1-mini(-steer), hf/tiny-random-raon1-nano, gguf/tiny-random-raon1-{mini,nano}-f32.gguf, gguf/Raon-1-mini(-preview), hf/Raon-1-nano, gguf/Raon-1-nano |
 | `inkling2` | Inkling-2-Small | Inkling 2 blocks without the loop | **supported** (#85, section 26; vision tower `inkling2v` #129) | - | inkling2 | hf/tiny-random-inkling2-small, hf/tiny-random-inkling2-small-vl |
 | `inkling2_loop` | Inkling-2-Mini | block attention residuals, looped layers | **supported** (section 25; GGUF #85; the same vision tower, #129, verified on the Small checkpoints) | - | inkling2_loop | hf/tiny-random-inkling2 |
@@ -561,7 +561,7 @@ Recommended order: Wave 1a first (it is also what Qwen3.6-35B-A3B needs), then `
 
 ## 7. Multimodal projectors (mmproj)
 
-llama.cpp `tools/mtmd/models/` implements these vision/audio front ends (file names = projector families). As of 2026-11-27 (llama.cpp HEAD b12798) llama.cpp knows 99 `clip.projector_type` values; Sharplight's mmproj importer (`ClipGgufMapping`) handles 23: `qwen2vl_merger`, `qwen2.5vl_merger`, `qwen3vl_merger` (incl. DeepStack), `gemma4v`, `glm4v`, `paddleocr`, `deepseekocr`, `deepseekocr2`, `hunyuanvl`, `cogvlm`, `gemma3`, `idefics3` (#86), `lfm2` (#99), `pixtral` (#87), `internvl` (#100), `minicpmv4_6` (#101, see below), `minicpmv4_7` (#140, see below), `inkling2v` (#129, section 26), `kimivl` / `kimik25` / `kimik31` (#131, see below) and `llama4` (#130, see below) and `resampler` (#141, the older MiniCPM-V releases' perceiver resampler, see below). The remaining SigLIP / LLaVA-like tower is #109 (lfm3vl); bidirectional image attention (Gemma 3) is done (#98), Gemma 4's sliding-layer form too (#104); pixtral (#87), llama4 (#130) and kimivl / kimik25 / kimik31 (#131) are done; the 16 types added after 8ca5a80 are almost all audio generation (#16, #21) plus `hy_v4_flash` (#127; its text model is #83) and `inkling2v` (#85). The status column below predates several of those rows.
+llama.cpp `tools/mtmd/models/` implements these vision/audio front ends (file names = projector families). As of 2026-11-27 (llama.cpp HEAD b12798) llama.cpp knows 99 `clip.projector_type` values; Sharplight's mmproj importer (`ClipGgufMapping`) handles 24: `qwen2vl_merger`, `qwen2.5vl_merger`, `qwen3vl_merger` (incl. DeepStack), `gemma4v`, `glm4v`, `paddleocr`, `deepseekocr`, `deepseekocr2`, `hunyuanvl`, `cogvlm`, `gemma3`, `idefics3` (#86), `lfm2` (#99), `pixtral` (#87), `internvl` (#100), `minicpmv4_6` (#101, see below), `minicpmv4_7` (#140, see below), `inkling2v` (#129, section 26), `kimivl` / `kimik25` / `kimik31` (#131, see below) and `llama4` (#130, see below) and `resampler` (#141, the older MiniCPM-V releases' perceiver resampler, see below) and `hy_v4_flash` (#127, see below). The remaining SigLIP / LLaVA-like tower is #109 (lfm3vl); bidirectional image attention (Gemma 3) is done (#98), Gemma 4's sliding-layer form too (#104); pixtral (#87), llama4 (#130) and kimivl / kimik25 / kimik31 (#131) are done; the 16 types added after 8ca5a80 are almost all audio generation (#16, #21) plus `hy_v4_flash` (#127, done; its text model is #83) and `inkling2v` (#85). The status column below predates several of those rows.
 
 | Family | llama.cpp projector files | Used by | Status |
 |---|---|---|---|
@@ -573,6 +573,51 @@ llama.cpp `tools/mtmd/models/` implements these vision/audio front ends (file na
 | Audio encoders | whisper-enc, conformer, voxtral-rt, qwen3a, granite-speech, parakeet, nemotron-transcribe, mimo-audio, lfm3a, gemma4a/ua, muse-spark-audio, nemotron-omni | Ultravox/Voxtral, Qwen3-Omni, Granite-Speech, Gemma 4 audio, ASR | missing (whisper/parakeet ONNX paths exist for ASR separately) |
 | TTS / generation | chatterbox, pockettts, qwen3tts, soprano, drama3, sensenova-u1, yasa2 | speech/image generation | out of scope |
 | Model-native | muse-glimmer, minimax-m3, deepseek4v | Meta Muse, MiniMax-M3, DeepSeek-V4 | missing |
+
+**hy_v4_flash (#127, 2026-11-30).** Hy4-flash's vision tower as llama.cpp HEAD's converter writes it (`HYV4FlashVisionModel`, `vit.*` of
+tencent/Hy4-flash): HunyuanVL's SigLIP-shaped trunk (LayerNorm with `rms_norm_eps`, tanh GELU as llama.cpp's `FFN_GELU`) on the learned
+position grid of `max_image_size / patch_size` (class row dropped by the converter), resampled as llama.cpp does: half-pixel bilinear with the
+scale factor (n + 0.1) / grid (`position_embedding.scale_offset` 0.1); the `rmsnorm_mlp_adapter` projector `mm.pre_norm` (RMS) → 2×2
+convolution `mm.0` → exact GELU → 1×1 convolution `mm.2` to the text width → the newline column `v.image_newline` after every row (no output
+projection, no boundary rows). The chat template writes `<｜hy_image▁start:opensource｜><｜hy_image▁pad:opensource｜><｜hy_image▁end:opensource｜>`;
+the pad expands to the rows. It belongs to the `latent_decoder` (the `hy_v4_flash` text GGUF), which now takes a tower with
+hyper-connections and Engram and has M-RoPE: the VL files' `rope.dimension_sections` ([12, 10, 10, 0] in the release) become
+`rope.sections` with `rope.sections_interleaved` and `rope.sections_extra_time` (llama.cpp reorders the stored interleaved pairs to NeoX
+halves for its IMROPE kernel and feeds the time position to the fourth axis, so stored pair i takes IMROPE's axis of i and the leftover pairs
+rotate by time); the decode graphs take positions [T, 4] (the attention and indexer-query rope read all four, everything else the time
+axis). Image rows sit on the Qwen M-RoPE grid with the newline as column nx (the text continues at p + max(nx + 1, ny), as libmtmd's
+`MTMD_POS_TYPE_MROPE`), skip the Engram modules (llama.cpp runs none for embedding batches) and enter the n-gram window as the image placeholder id
+(`engram.media_token`, #483; see below). Verified with a tiny VL checkpoint (`mk_tiny_hy_v4_flash.py --vl`:
+rope 16 with sections [4, 2, 2] so a leftover pair exists, 2-layer 32-wide tower on an 8×8 grid) against libmtmd at HEAD bf062c6 on CPU and
+CUDA (`TinyHyV4FlashVisionTests`): image embeddings within 4e-4 relative rms on an aligned 128×96 image (libmtmd's CPU GELU reads an f16 table)
+and 9e-4 on a 150×70 one resized to 160×64 (Pillow-style vs torch-style bicubic), and (before #483, with the pad id) the 16 greedy ids after
+`The picture <image> shows` identical for both; dropping either Engram mask or the time axis of the leftover pairs changes them. The batching engine gives the
+single-session ids (`BatchedMultimodalTests`). The sliding window counts rows (cache
+indices: the last 512 rows with the row itself), also over an image (#477). That is what the other implementations do: the transformers pull request
+50903 (`create_sliding_window_causal_mask` with the text row index, `kv_idx > q_idx - window`; Tencent's ms-swift finetune patch imports a transformers class of that name),
+vLLM (`hy_v4_flash/nvidia/swa.py`, 612b02ef: `position = seq_len - (end - start) + row - start`, not the M-RoPE position) and SGLang
+(`hunyuan_v4_flash.py`, 7f43eb06: `seq_len - 1`), and it fits the config's flash-attn `window_size` [511, 0]. llama.cpp deviates: its mask counts
+M-RoPE time positions (an image's rows share one, so text after an image sees every image row plus a window of positions). With the window at 8
+(`Sliding_window_counts_rows_of_the_image` patches the tiny GGUF) the CPU and llvmpipe Vulkan ids equal the transformers port's
+(`hy_v4_flash_vl_hf_reference.py`; 16 ids of the aligned image, 5 of the resized one before a 0.004 tie), prefilled in one pass and in 5-row passes;
+with window 64, which covers the whole test sequence, that script reproduces libmtmd's 16 ids of both images, so the window is the only
+difference. Engram n-grams after an image (#483): image rows own no n-gram anywhere, but the text rows after one hash n-grams that reach back
+into it. The transformers port (`build_ngram_tokens(input_ids)`, only the row itself masked), vLLM (`requires_raw_input_tokens`, 612b02ef
+`engram_ops.py` `_ngram_hash_kernel`: the history maps the raw ids, `skip_ids` = pad, image and video ids only for the row's own buckets) and SGLang
+(`_restore_visual_ids` puts `image_token_id` back into the history) hash the image placeholder id `image_token_id` (120120 in the release) there,
+and every image row carries it, the newline columns too (transformers' `HYV4FlashProcessor` repeats `image_token` rows × (columns + 1) times, vLLM's
+`get_replacement` likewise; `image_newline_token_id` 120121 is never used). The release's `lookup_table` (all four modules alike) maps 120120 to
+91922 and the pad 1 to 1, so it differs from llama.cpp, whose embedding batches are null-token cells hashed as the pad id. Sharplight follows the
+reference: the canonical key `engram.media_token` (HF: `image_token_id`; GGUF: the vocabulary's `<｜hy_image▁pad:opensource｜>`, which the converter
+does not store as an id) makes the multimodal graph's image rows enter the n-gram window as that token's compressed id; packages without the key
+keep the pad id. With it the tiny VL model's ids equal the transformers port with `--hash-image-ids` on the CPU for both images at window 64
+(16 ids; libmtmd differs from the 3rd / 4th) and at window 8 (16 / 15 ids before a 0.016 tie). Other known differences: the pooled indexer keys are rotated at their first cache row,
+llama.cpp's at their first cell's (t, y, x) positions (likewise transformers, SGLang), which only matters in the sparse regime (context beyond `index_topk`, 2048 in the
+release) after an image (the tiny model's budget covers its prompts; #478). The Hugging Face import reads the `vit.*` tower
+too (`HyV4FlashVisionHfMapping`, #480: the same keys as the mmproj entry, pixel bounds and statistics from `processor_config.json`'s
+`image_processor`; a `projector_type` other than `rmsnorm_mlp_adapter` loads as text): the tiny checkpoint's safetensors give the GGUF's
+embeddings bit for bit on CPU and the same ids, with the text keys flat or below `text_config` as in the release
+(`HyV4FlashVisionImportTests`). The real release's tower was not run (#481).
 
 **gemma3 and idefics3 (#86, 2026-11-27).** `gemma3` (Gemma 3 4B/12B/27B): the SigLIP tower on the fixed `clip.vision.image_size` square (Pillow
 bilinear resize), trunk post-norm `v.post_ln`, 4×4 average pooling (`merger.pool.scale` `mean`), the soft-embedding RMS norm `mm.soft_emb_norm`
@@ -1255,6 +1300,7 @@ Python venv (torch CPU, transformers 5.23, gguf, safetensors, sentencepiece, hug
 | tiny Kimi vision-language (`hf/tiny-random-kimi-vl`, `hf/tiny-random-kimi-k25-vl`, `hf/tiny-random-kimi-k31-vl` (tower only), their `gguf/` + `gguf/mmproj-*` files, #131; `hf/tiny-random-kimi-k25-vl-native` and `hf/tiny-random-kimi-k31-vl-k25text`, #168) | `mk_tiny_kimi_vl.py ~/models/hf` (then `… --native` for the two #168 directories) (transformers 5.24 with the native `kimi_k25`; tokenizer of `hf/tiny-random-GPTNeoXForCausalLM` plus the media tokens), `kimi_vl_reference.py <dir>` sandboxed with `TINY_SOURCE_DIR` = `stage_remote.py`'s stage holding `moonshotai/Kimi-VL-A3B-Instruct`'s code as `kimivl/` (Kimi-VL runs its remote MoonViT code, transformers 5 needs no more than the `is_torch_fx_available` shim the script sets), `kimi_vision_reference.py hf/tiny-random-kimi-k25-vl` and `… 64` (PNGs and `hf-kimi-*.bin`), `mtmd_image_embeddings` with the K2.5 text GGUF for the `reference-kimi-*.bin` of both towers; HEAD's `convert_tiny_gguf.py` for the text GGUFs and `convert_tiny_mmproj.py` for the mmproj files (all f32); artifact `models/tiny-kimi-vl-assets-issue-131.tar.gz` (extract into `~/models`) |
 | Kimi-VL-A3B-Thinking-2506 (`gguf/Kimi-VL-A3B-Thinking-2506/`, #131) | ggml-org/Kimi-VL-A3B-Thinking-2506-GGUF's `Kimi-VL-A3B-Thinking-2506-Q4_K_M.gguf` and `mmproj-Kimi-VL-A3B-Thinking-2506-f16.gguf`, `moon-{896x896,640x480}.png` (llama.cpp's `tools/mtmd/test-1.jpeg` resized with Pillow bicubic) and `hf-moon-{size}-f16.bin` from `kimi_vl_gguf_vision_reference.py <llama.cpp> <mmproj> <png> <out>` (sandboxed, `TINY_SOURCE_DIR` as for `kimi_vl_reference.py`) |
 | Kimi K2.5 / K2.6 / K3.1 real towers (`gguf/Kimi-K2.5/` with `kimi-k25-stub-text-f32.gguf`, `gguf/Kimi-K2.6/`, `gguf/Kimi-K3.1-Pro/`: mmproj, `moon-{896x896,640x480}.png`, `hf-moon-*.bin` (K3.1: `torch-moon-*.bin`), `reference-moon-*.bin`, #169) | mmproj files: bartowski/moonshotai_Kimi-K2.5-GGUF `mmproj-moonshotai_Kimi-K2.5-f16.gguf`, unsloth/Kimi-K2.6-GGUF `mmproj-F16.gguf` saved as `mmproj-Kimi-K2.6-F16.gguf`, K3.1: `fetch_hf_vision_tensors.py moonshotai/Kimi-K3.1-Pro <dir>/model.safetensors <index>` plus the repo's config.json / preprocessor_config.json, then llama.cpp HEAD `convert_hf_to_gguf.py <dir> --mmproj --outtype f16`; stub `mk_kimi_stub_text_gguf.py <llama.cpp> gguf/tiny-random-kimi-k25-vl-f32.gguf <out>`; PNGs: llama.cpp's `tools/mtmd/test-1.jpeg` resized with Pillow bicubic; references `kimi_k25_gguf_vision_reference.py <llama.cpp> <mmproj> hf- moon-*.png`, `kimi_k31_gguf_vision_reference.py <llama.cpp> <mmproj> torch- moon-*.png`, `mtmd_image_embeddings <stub> <mmproj> <png> reference-moon-<size>.bin`; everything but the K2.5 / K2.6 mmproj files is artifact `models/kimi-real-towers-issue-169.tar.gz` (extract into `~/models/gguf`) |
+| tiny Hunyuan v4 Flash vision-language (`hf/tiny-random-hy-v4-flash-vl` with `sine-128x96.png`, `cos-150x70.png` and `reference-*.bin`, `gguf/tiny-random-hy-v4-flash-vl-f32.gguf` + `gguf/mmproj-tiny-random-hy-v4-flash-vl-f32.gguf`, #127; artifact `models/tiny-random-hy-v4-flash-vl-issue-127.tar.gz`) | `mk_tiny_hy_v4_flash.py --vl hf/tiny-random-hy-v4-flash <out>` (the #83 tokenizer plus the four image tokens), llama.cpp HEAD bf062c6 `convert_tiny_gguf.py` (converts the text as `HYV4FlashForCausalLM`: HEAD's text table lacks the `ForConditionalGeneration` name) and `convert_tiny_mmproj.py`; references `mtmd_image_embeddings <text gguf> <mmproj> <png> reference-<image>.bin` and `mtmd_greedy <text gguf> <mmproj> <png> prompt.txt 16` with the prompt `The picture <__media__> shows` (ids in `TinyHyV4FlashVisionTests`) |
 | Inkling-2-Small vision (`gguf/Inkling-2-Small-GGUF/mmproj-{F16,BF16}.gguf`, `moon-{640x480,630x470}.png`, `hf-moon-*.bin`, `reference-moon-*.bin`, #129) | unsloth/Inkling-2-Small-GGUF's mmproj files next to the #85 cut; the PNGs are llama.cpp's `tools/mtmd/test-1.jpeg` resized bicubically with Pillow; `inkling2_vision_reference.py <llama.cpp> <mmproj> <png> hf-moon-<size>-<prec>.bin` (needs torchvision) and `mtmd_image_embeddings <cut gguf> <mmproj> <png> reference-moon-<size>-<prec>.bin` (build line in the file) |
 | Inkling-2-Small cuts (`hf/Inkling-2-Small-L12-E16`, `gguf/Inkling-2-Small-GGUF/Inkling-2-Small-Q8_0-L12-E16.gguf`, #85) | `tools/truncate-hf-remote.py` / `tools/truncate-gguf-remote.py` with the arguments in the `LogprobReferenceTests` comments (about 11 and 8 GB); references `tools/inkling2-reference.py` (safetensors) and `tools/inkling2-gguf-to-hf.py` + `tools/hf-logprob-reference.py` (GGUF) |
 | GGUF references | `tools/model-assets/llamacpp_ids.py <runtime dir> <gguf> <prompt> <n>` (llama-server, CPU, greedy, `return_tokens`) |
@@ -3860,7 +3906,7 @@ NariQ, harness-hub adapters.
 
 | # | Model | Released | dl30 / likes / trend | Format | Status |
 |---|---|---|---|---|---|
-| 1 | tencent/Hy4-flash, tencent/Hy4 | 2026-11-17 / 10-29 | 10.5k / 712 / 132, 2.9k / 335 / 70 | `hy_v4_flash`, `hy_v4_vl` | `hy_v4_flash` text model supported since #83 and verified on AtomicChat's IQ2 GGUF (#126, section 26); the vision wrappers (`vit.`, `hy_v4_vl`) are not mapped |
+| 1 | tencent/Hy4-flash, tencent/Hy4 | 2026-11-17 / 10-29 | 10.5k / 712 / 132, 2.9k / 335 / 70 | `hy_v4_flash`, `hy_v4_vl` | `hy_v4_flash` text model supported since #83 and verified on AtomicChat's IQ2 GGUF (#126, section 26); its vision tower runs from llama.cpp's `hy_v4_flash` mmproj since #127 and from the safetensors (`vit.*`) since #480 (`hy_v4_vl` not mapped) |
 | 2 | RadixArk/DaisyRose-27B | 2026-11-18 | 3.2k / 388 / 101 | `qwen3_5` BF16 | imports (text); tokenizer identical, template renders. Not run (27B BF16) |
 | 3 | sensenova/SenseNova-Loop-9B (+ GGUF 118k) | 2026-11-17 | 3.3k / 741 / 88 | `sensenova_loop` | rejected (compatible-models section 9: layer loops) |
 | 4 | llamaindex/OCRia-1, Cloudflare/clairic, clairic-flash | 2026-11-13 / 10-16 / 11-12 | 419-1.2k / 85-350 | `qwen3_5` | import (text); tokenizer identical, templates render. Not run |
@@ -4191,10 +4237,10 @@ RMS-normed and rotated at its first token's position (`IndexerTopK` with `group_
 `pool_rope_style` gptj and `pool_rope_last`); a query attends the best `top_k / 4 − 1` earlier pools plus its own pool, complete or not
 (attribute `own_group`). Rotary pairs are interleaved (llama.cpp reads the rope rows as stored; Hy4-preview's transformers port rotates
 halves). The released files carry M-RoPE sections (llama.cpp's IMROPE after a pair reorder); for text rows all position planes are equal and
-that is the plain interleaved rope, which Sharplight runs (image rows are #127). Mappings: the HyV4Flash parts of `LatentDecoderGgufMapping` and `LatentDecoderHfMapping`; the HF import keeps each Engram module's
+that is the plain interleaved rope; image rows run on M-RoPE since #127 (section 7). Mappings: the HyV4Flash parts of `LatentDecoderGgufMapping` and `LatentDecoderHfMapping`; the HF import keeps each Engram module's
 table (no 127 GB concatenation) and turns the `lookup_table` tensor and the hash multipliers into the weights `engram.token_ids` /
 `engram.hash_multipliers` (the multipliers come from numpy's PCG64 seeded with `engram_seed` + 10007 · layer id: `NumpyRandom`, checked
-against numpy). The MTP block, the dfly draft layers and the vision tower are not imported (llama.cpp skips them too).
+against numpy). The MTP block and the dfly draft layers are not imported (llama.cpp skips them too); the vision tower comes from an mmproj file (`hy_v4_flash` projector, #127, section 7) or the safetensors' `vit.*` tensors (#480).
 
 - Tiny checkpoint (`tools/mk_tiny_hy_v4_flash.py`: 5 layers, 2 sparse (index_topk 8, pools of 4, 8 indexer heads) and 3 sliding (window 8,
   twice the heads), 2 Engram modules, latent 24 < hidden 64, 3 streams), converted by llama.cpp HEAD a07831a's `convert_hf_to_gguf.py`
@@ -4823,8 +4869,26 @@ by ai-sage's own converter; llama.cpp 115deee has no such architecture), and the
   it as `blk.8.nextn.*`) and drafts with `GigaChat4DecoderLayer` and `GigaChat4GatedNorm` on the trunk's final-norm hidden states. The engine
   proposes those drafts (3 prompts × 3 chained drafts, smallest top-2 gap 0.096) and speculative greedy output equals plain greedy output,
   HF and GGUF, on CPU and Vulkan (llvmpipe) (`SpeculativeDecodingTests.GigaChat4MtpHead_*`). Dropping the head's gates fails every reference
-  case. The random head is accepted 0 of 444 times. Real-weight acceptance is not measured yet. Assets: artifact
-  `models/tiny-random-gigachat4-mtp-issue-201.tar.gz`.
+  case. The random head is accepted 0 of 444 times. Assets: artifact `models/tiny-random-gigachat4-mtp-issue-201.tar.gz`.
+  Real weights (#280; ai-sage/GigaChat4-37B-A4B-GGUF Q4_K_M, which carries `blk.32.nextn.*`; RTX PRO 4500 Blackwell, CUDA; raw data in
+  `bench/results/gigachat4_mtp_280`): the head as wired (final-norm hidden state into `hnorm`, eh_proj input embedding | hidden, dense
+  draft attention) is accepted well, so the wiring needed no change.
+  SpecBench (`--provider cuda`, essay prompt, 128 new tokens, median of 5; tok/s, acceptance):
+
+  | k | depth 49 | depth 4096 |
+  |---|---|---|
+  | 0 | 153.4 | 118.9 |
+  | 1 | 213.6 (+39 %), 77 % | 165.9 (+40 %), 77 % |
+  | 2 | 263.0 (+71 %), 83 % | 136.6 (+15 %), 67 % |
+  | 3 | 226.4 (+48 %), 64 % | 162.7 (+37 %), 52 % |
+
+  The speculative runs spread widely (k = 3 at depth 49: 197-303 tok/s); the plain ones do not (153-157). CLI `--chat -n 256`, three prompts
+  (binary search, Python palindrome function, a Russian history question): plain 150-151 tok/s; k = 1 227 / 227 / 207 tok/s with 93 / 93 / 75 %
+  accepted; k = 3 259 / 276 / 196 tok/s with 72 / 79 / 44 %. Greedy text: the first two prompts give identical text at k = 0 / 1 / 3. The
+  Russian prompt and SpecBench's essay change at a near-tie: plain decoding's step 43 picks " импер" over " империя" by a logit gap of 0.32
+  (`--trace`). The essay changes at "1440" vs "1440,". The speculative texts for k = 1, 2 and 3 equal one another, so on CUDA the
+  speculative compile's single rows of this model are not bit-identical to the plain compile's (see CLAUDE.md on row invariance). The
+  draft head itself cannot change verified tokens.
 - Catalog: `gigachat4-37b-a4b` (Q4_K_M, non-commercial licence notice).
 
 ## 35. Retrieval: late interaction (ColBERT) and sparse (SPLADE) (2026-11-28, issue #26)
@@ -5131,8 +5195,11 @@ The drift of the CTC revision (up to 3.1 % of the largest value, on the 29 s cli
 more than the RNN-T revision; the graph itself is as exact as the CPU's. The default keeps the f16 GEMMs: without them the 29 s window takes
 17.5 instead of 7.5 ms on Vulkan and 14.1 instead of 6.9 ms on CUDA, for the same text. (Marking the encoder's matmuls `f32_activations`
 makes Vulkan exact at 10.7 ms; CUDA's native f16 GEMM serves marked matmuls too, so it does not help there. See the follow-up #455.)
-`EncoderMatchesReference` therefore allows 5e-2 for the CTC revision on GPUs and `GpuEncoderMatchesReferenceWithF32Products` checks 1e-4 relative.
-Tests: `GigaAmParityTests`, `SpeechPackageTests.OtherFamiliesPackageAndTranscribeLikeTheirSources`. Catalog:
+`EncoderMatchesReference` therefore allows 5e-2 for the CTC revision on GPUs (5e-3 for the other GigaAM checkpoints, #278) and
+`GpuEncoderMatchesReferenceWithF32Products` checks 1e-4 relative. #278 repeated it on CUDA on an RTX PRO 4500 Blackwell: ids and text identical
+on all clips, encoder 1.1e-3 - 1.3e-3 (v4) and 9.3e-3 - 4.4e-2 (v4-ctc) at the default precision, 3.0e-6 - 5.2e-6 and 3.9e-5 - 1.4e-4 with f32
+products; the `.slm` packages of v4, v4-ctc and Multilingual-v2 transcribe jfk like their sources on CUDA too.
+Tests: `GigaAmParityTests`, `SpeechPackageTests.OtherFamiliesPackageAndTranscribeLikeTheirSources` (CPU and GPU rows). Catalog:
 `gigaam-v4`, `gigaam-v4-ctc` (pinned revisions).
 
 ### 40.1 GigaAM-Multilingual-v2 (2026-11-29, issue #270)
@@ -5166,7 +5233,12 @@ Parity against the remote code in float32 (`make_gigaam_fixtures.py ... <wav>@<l
 The German clip is 12 s from 0:25 of LibriVox's *Ausgewählte Märchen der Brüder Grimm*, *Rotkäppchen* (public domain,
 archive.org `maerchen_grimm_1406_librivox`, `grimm_10_rotkaeppchen_64kb.mp3`, `ffmpeg -ss 25 -t 12 -ac 1 -ar 16000`) in
 `~/models/audio/librivox-rotkaeppchen-de.wav` (artifact `audio/librivox-rotkaeppchen-de-issue-270.wav`). Vulkan ran on llvmpipe
-(`VK_DRIVER_FILES=/usr/share/vulkan/icd.d/lvp_icd.x86_64.json`, f32 GEMMs); NVIDIA GPUs are not checked yet (with v4's, #278). Tests: `GigaAmParityTests` (also `UnknownLanguageIsRejected`: "ja" throws,
+(`VK_DRIVER_FILES=/usr/share/vulkan/icd.d/lvp_icd.x86_64.json`, f32 GEMMs).
+
+CUDA (#278, RTX PRO 4500 Blackwell): greedy e2e ids and text identical on all five cases. Encoder max abs error at the default precision
+(f16 GEMM activations) 2.3e-3 - 2.5e-3, jfk @ ru-en 4.4e-3 (1.2e-3 of the largest value; an RTX 4090 on Vulkan gave up to 2.1e-3 relative in
+the #270 review), with `matrix_f16` disabled 6.5e-6 - 1.7e-5; the GPU bound of `EncoderMatchesReference` is 5e-3 relative. Vulkan on a real
+NVIDIA GPU: #489. Tests: `GigaAmParityTests` (also `UnknownLanguageIsRejected`: "ja" throws,
 "kz" decodes like "kk"), `SpeechPackageTests.OtherFamiliesPackageAndTranscribeLikeTheirSources`. Catalog: `gigaam-multilingual-v2`.
 
 ## 41. GigaAM-v3 (2026-11-29, issue #279)
@@ -5204,7 +5276,17 @@ example, jfk.wav and the 29 s LibriSpeech recording, one window each:
 | `.slm` package (window attachment kept), Russian example | identical | - | - | identical |
 
 The models are Russian: the English clips give phonetic guesses (Cyrillic for the raw revisions; the raw RNN-T emits nothing for the
-LibriSpeech recording), still token-exact. GPU providers: #278. Tests: `GigaAmV3ParityTests`. Catalog: `gigaam-v3`, `gigaam-v3-e2e-ctc`,
+LibriSpeech recording), still token-exact.
+
+CUDA (#278, RTX PRO 4500 Blackwell): greedy ids and text identical on all three clips for all four revisions. Encoder max abs error:
+
+| Encoder run on CUDA | e2e_rnnt | e2e_ctc | rnnt | ctc |
+|---|---|---|---|---|
+| default (f16 GEMM activations) | 7.6e-4 - 1.1e-3 | 9.2e-4 - 4.8e-3 | 5.8e-4 - 8.7e-4 | 1.2e-3 - 2.3e-3 |
+| `matrix_f16` disabled (f32 products) | 2.3e-6 - 4.0e-6 | 4.2e-6 - 1.6e-5 | 1.9e-6 - 3.6e-6 | 3.2e-6 - 2.0e-5 |
+
+As with v4-ctc, the CTC revisions amplify the f16 activations most (up to 2.0e-3 of the largest value): `EncoderMatchesReference` allows
+5e-3 relative on GPUs, `GpuEncoderMatchesReferenceWithF32Products` 1e-4. Vulkan on a real NVIDIA GPU: #489. Tests: `GigaAmV3ParityTests`. Catalog: `gigaam-v3`, `gigaam-v3-e2e-ctc`,
 `gigaam-v3-rnnt`, `gigaam-v3-ctc` (pinned revisions).
 
 ## 42. 3D: VGGT multi-view reconstruction (2026-11-30, issue #229)

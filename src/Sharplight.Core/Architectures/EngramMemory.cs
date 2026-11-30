@@ -34,8 +34,13 @@ internal static class EngramMemory
         Name = "engram.window", Type = DataType.F32, Shape = new Shape(options.Order - 1, options.Order), Kind = StateKind.Recurrent, Group = "engram",
     };
 
-    /// <summary>The window [T, N] of hashed ids + 1 (column j: the token j positions back; 0 = none) of every row.</summary>
-    public static Value Window(GraphBuilder b, Value tokens, EngramOptions options, Value state)
+    /// <summary>
+    /// The window [T, N] of hashed ids + 1 (column j: the token j positions back; 0 = none) of every row. Rows where <paramref name="mediaMask"/>
+    /// [T, 1] is 1 (image rows of the multimodal graph) carry no token: they enter the window as <see cref="EngramOptions.Media"/> (the image
+    /// placeholder id, as transformers / vLLM / SGLang hash the prompt's input ids) or, without one, as none, so the tokens after them hash them as
+    /// the pad id (llama.cpp's embedding batches). Their own n-grams are skipped by <see cref="Build"/> either way.
+    /// </summary>
+    public static Value Window(GraphBuilder b, Value tokens, EngramOptions options, Value state, Value? mediaMask = null)
     {
         int order = options.Order;
         var shift = new float[order * order];
@@ -53,14 +58,25 @@ internal static class EngramMemory
 
         var map = b.Constant("engram.token_map", DataType.F32, new Shape(options.TokenMap.Length, MapWidth), MemoryMarshal.AsBytes(ids.AsSpan()).ToArray());
         var current = b.Slice(b.Gather(map, tokens), 1, 0, 1, "engram_ids");                                         // [T, 1]
+        if (mediaMask is not null)
+        {
+            current = options.Media is { } media
+                ? b.Add(b.Mul(current, b.Scale(mediaMask, -1f, 1f)), b.Scale(mediaMask, media + 1f), "engram_text_ids")
+                : b.Mul(current, b.Scale(mediaMask, -1f, 1f), "engram_text_ids");
+        }
+
         var tiled = b.Emit1("Tile", [current], Attributes.From(("repeats", new long[] { 1, order })));
         return b.Emit("CausalConv1d",
             [tiled, b.Constant("engram.shift", DataType.F32, new Shape(order, order), MemoryMarshal.AsBytes(shift.AsSpan()).ToArray()), state],
             Attributes.From(("activation", "none")), writes: [state])[0];
     }
 
-    /// <summary>The streams x [T, N·H] after the module of layer prefix <paramref name="p"/> (module index <paramref name="module"/>) added its memory.</summary>
-    public static Value Build(GraphBuilder b, Value window, Value x, string p, int module, EngramOptions options, int streams, int hidden, float eps)
+    /// <summary>
+    /// The streams x [T, N·H] after the module of layer prefix <paramref name="p"/> (module index <paramref name="module"/>) added its memory; rows
+    /// where <paramref name="mediaMask"/> [T, 1] is 1 (image rows) pass unchanged, as llama.cpp skips the module for embedding rows.
+    /// </summary>
+    public static Value Build(GraphBuilder b, Value window, Value x, string p, int module, EngramOptions options, int streams, int hidden, float eps,
+        Value? mediaMask = null)
     {
         eps = options.NormEps ?? eps;
         int heads = options.Heads;
@@ -97,7 +113,13 @@ internal static class EngramMemory
         }
 
         var scale = b.TryWeight(p + "engram.hc_scale") is { } offsets ? b.Add(gate, offsets) : gate;                     // [T, N, 1] or [T, N, H]
-        var added = b.Add(b.Reshape(x, 0, streams, hidden), b.Mul(scale, value), $"{p}engram_out");
+        var memory = b.Mul(scale, value);                                                                                // [T, N, H]
+        if (mediaMask is not null)
+        {
+            memory = b.Mul(memory, b.Reshape(b.Scale(mediaMask, -1f, 1f), 0, 1, 1));
+        }
+
+        var added = b.Add(b.Reshape(x, 0, streams, hidden), memory, $"{p}engram_out");
         return b.Reshape(added, 0, (long)streams * hidden);
     }
 }

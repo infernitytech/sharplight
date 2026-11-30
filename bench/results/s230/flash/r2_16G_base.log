@@ -1,0 +1,5 @@
+Graph optimization (sharplight-ir/1): decode 4929 -> 4928 nodes [90 ms]
+Loaded Qwen3.8 Flash Next (qwen3_5): 1225 tensors, 66.37 GB, vocab 248320 [457 ms]
+Rows per forward pass: 2048 (automatic, experts on disk: the largest pass reads the experts least often).
+Experts on disk: 31.1 GiB of routed experts on the CPU do not fit the 15.8 GiB of host memory available; they stay in the model file and are read on demand (io_uring qd32) into a 1.0 GiB cache.
+Experts on disk: 144 weights in 48 layers (31.1 GiB) read with io_uring qd32; 10.1 GB/s measured; a decode step reads up to 0.65 GB: about 15.46 tok/s from a cold cache, ~15.98 tok/s once the 1.0 GiB cache holds its share (reads only; compute adds to it). A read alone takes 0.19 ms (0.47 MB): 4.1 reads in flight keep the drive busy; reading 32 at a time.

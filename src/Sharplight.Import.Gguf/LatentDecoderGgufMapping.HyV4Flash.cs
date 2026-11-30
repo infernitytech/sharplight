@@ -10,12 +10,17 @@ namespace Sharplight.Import.Gguf;
 /// per-stream offsets of the gate. The sparse layers' pooled indexer caches the value and gate projections of the RMS-normed token key; a pool
 /// of <c>attention.indexer.kpool</c> tokens is scored by its gated pooled key, normed (<c>indexer_compressor_norm</c>) and rotated at its first
 /// position, and a query attends the best <c>top_k / kpool − 1</c> earlier pools plus its own pool. Rotary pairs are interleaved (the
-/// rope rows are kept as the reference stores them). The MTP block and the vision tower are not read (llama.cpp skips them too).
+/// rope rows are kept as the reference stores them); VL files' <c>rope.dimension_sections</c> become interleaved M-RoPE sections whose extra axis is
+/// the time position (<c>rope.sections_extra_time</c>). The MTP block is not read (llama.cpp skips it too); the vision tower is the mmproj file's
+/// (<c>clip.projector_type</c> <c>hy_v4_flash</c>).
 /// </summary>
 internal sealed partial class LatentDecoderGgufMapping
 {
     // The reference leaves the Engram norms' epsilon unset: the fp32 machine epsilon.
     private const float HyV4FlashEngramEps = 1.1920929e-07f;
+
+    // The image placeholder token of Hy4-flash's tokenizer (tokenizer_config.json image_token).
+    private const string HyV4FlashImageTokenText = "<｜hy_image▁pad:opensource｜>";
 
     private static bool IsHyV4Flash(GgufMetadataView g) => g.GgufArchitecture == "hy_v4_flash";
 
@@ -38,6 +43,24 @@ internal sealed partial class LatentDecoderGgufMapping
         md[a + "attention.sliding.head_count"] = HeadCount(g, sliding: true);
         md[a + "rope.base_sliding"] = g.Float("rope.freq_base_swa", g.Float("rope.freq_base", GgufMappingHelpers.DefaultRopeBase));
 
+        // VL files carry M-RoPE sections (mrope_section + 0, interleaved): llama.cpp reorders the interleaved rope rows to NeoX halves for its
+        // IMROPE kernel and rotates the extra axis by the time position, i.e. pair i of the stored interleaved pairs takes IMROPE's axis of i.
+        if (g.Raw("rope.dimension_sections") is Array sections && sections.Length > 0)
+        {
+            var axes = new int[4];
+            for (int i = 0; i < Math.Min(axes.Length, sections.Length); i++)
+            {
+                axes[i] = Convert.ToInt32(sections.GetValue(i));
+            }
+
+            if (axes.Any(v => v != 0))
+            {
+                md[a + "rope.sections"] = axes;
+                md[a + "rope.sections_interleaved"] = true;
+                md[a + "rope.sections_extra_time"] = true;
+            }
+        }
+
         md[a + "attention.indexer.rope_style"] = "gptj";
         md[a + "attention.indexer.rope_last"] = true;
         md[a + "attention.indexer.norm_eps"] = g.Float("attention.layer_norm_rms_epsilon");
@@ -55,8 +78,33 @@ internal sealed partial class LatentDecoderGgufMapping
             md[a + "engram.head_offsets"] = MetadataLongs(g, "ple.head_offsets");
             md[a + "engram.token_map"] = MetadataInts(g, "engram.token_map");
             md[a + "engram.pad_token"] = (long)g.Int("engram.pad_token_id");
+            if (HyV4FlashImageToken(g) is int imageToken)
+            {
+                md[a + "engram.media_token"] = (long)imageToken;
+            }
+
             md[a + "engram.norm_eps"] = HyV4FlashEngramEps;
         }
+    }
+
+    // The image placeholder (config.json's image_token_id), which the reference hashes for image rows in the Engram n-grams (#483; llama.cpp
+    // hashes the pad id there). The converter does not store the id, so it is looked up in the vocabulary.
+    private static int? HyV4FlashImageToken(GgufMetadataView g)
+    {
+        if (!g.All.TryGetValue("tokenizer.ggml.tokens", out var tokens) || tokens is not Array list)
+        {
+            return null;
+        }
+
+        for (int i = 0; i < list.Length; i++)
+        {
+            if (list.GetValue(i) is string text && text == HyV4FlashImageTokenText)
+            {
+                return i;
+            }
+        }
+
+        return null;
     }
 
     private static int[] MetadataInts(GgufMetadataView g, string key) =>

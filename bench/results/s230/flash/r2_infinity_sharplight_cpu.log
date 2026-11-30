@@ -1,0 +1,59 @@
+Graph optimization (sharplight-ir/1): decode 4929 -> 4928 nodes [90 ms]
+Loaded Qwen3.8 Flash Next (qwen3_5): 1225 tensors, 66.37 GB, vocab 248320 [437 ms]
+Rows per forward pass: 2048 (automatic, experts on disk: the largest pass reads the experts least often).
+Experts on disk: not needed, the 31.1 GiB of routed experts on the CPU fit host memory (77.1 GiB available).
+Compiled 'decode' in 4537 ms
+slot 0 NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition: 51 groups, 4.10 GiB weights+state
+slot 1 AMD Ryzen 9 9950X 16-Core Processor: 49 groups, 57.93 GiB weights+state
+99 segment(s): [0@0: 79 nodes] → [1@1: 9 nodes] → [2@0: 18 nodes] → [3@1: 49 nodes] → [4@0: 107 nodes] → [5@1: 9 nodes] → [6@0: 90 nodes] → [7@1: 9 nodes] → [8@0: 96 nodes] → [9@1: 9 nodes] → [10@0: 90 nodes] → [11@1: 9 nodes] → [12@0: 90 nodes] → [13@1: 9 nodes] → [14@0: 90 nodes] → [15@1: 9 nodes] → [16@0: 96 nodes] → [17@1: 9 nodes] → [18@0: 90 nodes] → [19@1: 9 nodes] → [20@0: 90 nodes] → [21@1: 9 nodes] → [22@0: 90 nodes] → [23@1: 9 nodes] → [24@0: 96 nodes] → [25@1: 9 nodes] → [26@0: 90 nodes] → [27@1: 9 nodes] → [28@0: 90 nodes] → [29@1: 9 nodes] → [30@0: 90 nodes] → [31@1: 9 nodes] → [32@0: 96 nodes] → [33@1: 9 nodes] → [34@0: 90 nodes] → [35@1: 9 nodes] → [36@0: 90 nodes] → [37@1: 9 nodes] → [38@0: 90 nodes] → [39@1: 9 nodes] → [40@0: 96 nodes] → [41@1: 9 nodes] → [42@0: 90 nodes] → [43@1: 9 nodes] → [44@0: 90 nodes] → [45@1: 9 nodes] → [46@0: 90 nodes] → [47@1: 9 nodes] → [48@0: 96 nodes] → [49@1: 9 nodes] → [50@0: 90 nodes] → [51@1: 9 nodes] → [52@0: 90 nodes] → [53@1: 9 nodes] → [54@0: 90 nodes] → [55@1: 9 nodes] → [56@0: 96 nodes] → [57@1: 9 nodes] → [58@0: 90 nodes] → [59@1: 9 nodes] → [60@0: 90 nodes] → [61@1: 9 nodes] → [62@0: 90 nodes] → [63@1: 9 nodes] → [64@0: 96 nodes] → [65@1: 9 nodes] → [66@0: 90 nodes] → [67@1: 9 nodes] → [68@0: 90 nodes] → [69@1: 9 nodes] → [70@0: 90 nodes] → [71@1: 9 nodes] → [72@0: 96 nodes] → [73@1: 9 nodes] → [74@0: 90 nodes] → [75@1: 9 nodes] → [76@0: 90 nodes] → [77@1: 9 nodes] → [78@0: 90 nodes] → [79@1: 9 nodes] → [80@0: 96 nodes] → [81@1: 9 nodes] → [82@0: 90 nodes] → [83@1: 9 nodes] → [84@0: 90 nodes] → [85@1: 9 nodes] → [86@0: 90 nodes] → [87@1: 9 nodes] → [88@0: 96 nodes] → [89@1: 9 nodes] → [90@0: 90 nodes] → [91@1: 9 nodes] → [92@0: 90 nodes] → [93@1: 9 nodes] → [94@0: 90 nodes] → [95@1: 9 nodes] → [96@0: 96 nodes] → [97@1: 9 nodes] → [98@0: 32 nodes]
+Ready (decode)
+Summarize the following text in three sentences.
+
+# Roadmap
+
+> **Note (2026-11-26):** open work from this document has been moved to the project issue board as backlog issues
+> (performance rounds, feature waves, Studio/platform tracks and the "Other" items). The board is the authoritative
+> list of planned work; this document stays as technical context (goals, measurements and the history of the
+> benchmark rounds) and is updated as rounds complete.
+
+Goals: run every architecture llama.cpp supports, match or beat llama.cpp and vLLM on the same hardware, and cover the
+full ONNX operator set. Optimizations stay generic (op and kernel selection, not per model); hardware paths are device
+features with a fallback and a disable switch; anything consumers see goes through the provider abstraction.
+
+Numbers below refer to sections of [benchmarks.md](benchmarks.md).
+
+## In progress
+
+- **Prefill against vLLM on identical weights** (§38-§40, same HF bf16 / FP8 checkpoints on both sides): prompts prefill in
+  passes of up to 2048 rows and the server prefills a prompt in whole passes; round 4 (§39) added a grouped tile order for
+  large-weight GEMMs, a dual bf16 gate / up GEMM and a register softmax in the prefill attention; round 5 (§40) converts bf16
+  weights after the MMAs instead of at the fetch (bf16 GEMMs +10-14 %) and lets the dual GEMM store the down projection's f16
+  input. pp2048 is now at 1.02x (Qwen3-0.6B), 1.02x (Llama-1B), 0.90x (Qwen3-8B bf16) and 0.74x (FP8) of
+  vLLM; pp8192 at 0.91x / 0.93x / 0.89x / 0.74x (same statistic on both sides, median of 5: pp2048 1.05x / 0.98x / 0.87x /
+  0.72x; GGUF against llama.cpp 1.65x / 1.02x / 0.93x for Qwen3-0.6B Q8_0 / Llama-1B Q8_0 / Qwen3-8B Q4_K_M, §40.9). Decode is level.
+  Round 6 (§42): per-model gap table with the identical procedure (Qwen3-8B bf16 0.87-0.89x, Llama-3.1-8B bf16 0.86-0.89x,
+  Qwen3-8B-FP8 0.71-0.74x of vLLM; Llama-3.1-8B Q4_K_M 0.91x → 0.97x and Qwen3.8-27B Q8_0 0.94-1.00x of llama.cpp; decode
+  1.00-1.05x); the dual gate / up GEMM now serves quantized weights; stream-K in one launch was built and measured (no gain
+  end to end, not kept); the FP8 GEMM is bound by L2 fetch bandwidth against MMAs at ~335 TFLOPS (§42.3). Next: the FP8 and
+  bf16 GEMM fetch (bigger tiles with less L2 traffic per FLOP), norms writing the f16 / E4M3 activations at prefill sizes,
+  the K/V staging of the attention kernel, Gemma-3 from Hugging Face.
+  Round 7 (§44): row norms write the GEMMs' f16 / E4M3 activations from 128 rows and skip their f32 rows when every reader takes
+  the copy (Qwen3-8B-FP8 pp2048 +3 %, bf16 +1.6 %, Q4_K_M +0.8 %, greedy output byte-identical); against §42's vLLM figures
+  Qwen3-8B bf16 0.91-0.92x, Llama-3.1-8B 0.91-0.92x, Qwen3-8B-FP8 0.76-0.78x. Gemma 3 vision-language checkpoints import as their
+  text decoder (gemma-3-12b-it matches transformers). Separate K/V staging in `fe` was slower (it runs at 255 registers, one
+  workgroup per SM; staging is 23 % of its time); bigger FP8 / bf16 GEMM tiles do not fit 48 KB of shared memory and 255
+  registers (§44.3). Next: attention at 8192 tokens (20 % of the FP8 pass), the down projection's E4M3 input.
+  Round 8 (§46): fresh vLLM 0.33.0 baseline with the identical procedures (vLLM measures 1.5-6 % faster prefill than in §42):
+  Qwen3-8B bf16 0.86-0.88x, Llama-3.1-8B 0.88-0.89x, Qwen3-8B-FP8 0.70-0.75x, decode 1.02x.
+  Round 9 (§47): prefill unchanged. FP8 GEMM 64-row tiles where they pad fewer rows (129-192, 257-320 rows) gain 12-13 % per mixed
+  step but not in serving, so they are opt-in (`SHARPLIGHT_FP8_SHORT_TILES=1`); the int8 / fp8 split-K variants are now probed every
+  64 rows (a tile-height change had left row counts without a GEMM launch). Host overhead per step is ~0.1 ms (0.5 %).
+  Next: FP8 prefill GEMM (§44.3), why per-step FP8 gains do not reach serving, decode-row attention in mixed steps.
+  Round 10 (§49): serving steps carry up to 2048 rows (the automatic rows per pass were capped at one slot's context: 512 in the
+  serving benchmark, against vLLM's 8192); a 64-stream round is ~75 % decode-only steps and prompt waves at the budget, which is
+  also why the 64-row FP8 tiles of round 9 never met their step sizes. Qwen3-8B-FP8 serving at 64 streams 0.74x → 0.79x of vLLM,
+  0.83x at 16. Next: FP8 prefill GEMM, Qwen3-8B-FP8 decode steps at 16-64 sequences, TTFT at 16 streams (now 1.4x vLLM's).
+  Round 11 (§50): load-adaptive step budget (at least 768 rows, 32 per sequence holding a slot, the oldest prompt always whole,
+  `--min-step-tokens` / `--max-step-tokens`); Qwen3-8B-FP8 serving at 64 streams 0.79x → 0.83x of vLLM, 0.83x → 0.87x at 16;
+  TTFT
+prompt: 1695 tok in 10651 ms (159.1 tok/s) | generated: 64 tok, 28.47 tok/s
