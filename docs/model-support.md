@@ -914,11 +914,14 @@ normalization. `crop_to_patches` is ignored and images are always tiled: the -hf
 top-level config leaves `tie_word_embeddings` at its default (transformers loads them untied), so a stored `lm_head` is always used. InternVL3's
 Qwen2.5 text config has `rope_scaling` `dynamic` (factor 2): transformers only rescales past `max_position_embeddings`, so the importer runs the
 plain rope (as llama.cpp does; contexts beyond 32K differ). Verified: tiny-random-internvl and -rms read from their safetensors
-(`Tiny_qwen_vl_image_prompt_matches_transformers`, CPU: embeddings 8e-7, logits, greedy and the processor's prompt; the GPU cases were not run on
-this machine), preprocessing (`SiglipVlPreprocessTests` `hf:tiny-random-internvl`), and OpenGVLab/InternVL3-1B-hf (bf16 safetensors) against
+(`Tiny_qwen_vl_image_prompt_matches_transformers`: embeddings 8e-7 on the CPU and on CUDA, logits, greedy and the processor's prompt),
+preprocessing (`SiglipVlPreprocessTests` `hf:tiny-random-internvl`), and OpenGVLab/InternVL3-1B-hf (bf16 safetensors) against
 transformers in float32 on the same checkpoint (`InternVl3_1b_hf_safetensors_match_transformers`: `internvl_reference.py` without `--gguf` /
 `--mmproj`, references and the moon PNGs in `hf/InternVL3-1B-hf`): embeddings 1.5e-5 relative rms, top logits within 0.01, 64 greedy tokens
-identical on 448×448 and 896×448 (CPU; GPU cases: #254).
+identical on 448×448 and 896×448 (CPU). GPU (#254, 2026-11-30, `SHARPLIGHT_TEST_PROVIDER=cuda` on an RTX PRO 4500 Blackwell, main 75d8f6c9):
+the bf16 tower runs on the GPU without changes — InternVL3-1B-hf embeddings 1.5e-3 / 1.5e-3 relative rms (448×448 / 896×448; the GGUF f16 route is
+in the same range), top logits within 0.015, 64 greedy tokens identical on both images; tiny-random-internvl / -rms 4.4e-7 / 4.6e-7. Not run on
+Vulkan (no Vulkan ICD on that machine; the f16 GGUF route of the tower passes there, #100).
 
 **llama4 (#130, 2026-11-27).** Llama 4 Scout / Maverick (`clip.projector_type` `llama4`, the `llama4` text model, canonical `decoder`):
 the patch embedding without bias (`v.patch_embd`, transformers' unfold as a linear), the class row `v.class_embd` appended after the patches (its
