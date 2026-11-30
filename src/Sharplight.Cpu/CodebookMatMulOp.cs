@@ -16,8 +16,11 @@ internal sealed unsafe class CodebookMatMulOp : CpuOp
     /// <summary>Weight rows decoded and multiplied together.</summary>
     private const int RowBlock = 4;
 
-    /// <summary>Activation rows up to which every row decodes the weights again (the scratch decode costs about two register decodes).</summary>
-    private const int RegisterRows = 2;
+    /// <summary>
+    /// Activation rows up to which every row is computed alone, as a single row is (the register kernels, or the one-row dots), so a
+    /// speculative verification step (2-4 rows) gives the logits of plain one-row decoding bit for bit (<see cref="MatMulOp"/> does the same).
+    /// </summary>
+    private const int SingleRows = 4;
 
     /// <summary>Columns of four decoded weight rows that stay in the L1 cache.</summary>
     private const int ScratchColumns = 1024;
@@ -105,7 +108,7 @@ internal sealed unsafe class CodebookMatMulOp : CpuOp
         }
 
         // Without vector dots of f32 rows (Simd.Dot4 on the x86 v128 tier) the register kernels win at any row count.
-        _registers = _kernel is not null && (_m <= RegisterRows || !(CpuIsa.Use256 || CpuIsa.UseNeon));
+        _registers = _kernel is not null && (_m <= SingleRows || !(CpuIsa.Use256 || CpuIsa.UseNeon));
         if (_registers && _scaleActivations)
         {
             ScaleActivations();
@@ -311,9 +314,10 @@ internal sealed unsafe class CodebookMatMulOp : CpuOp
                         }
                     }
 
-                    for (long t = 0; t < _m; t += 2)
+                    int pair;
+                    for (long t = 0; t < _m; t += pair)
                     {
-                        int pair = t + 1 < _m ? 2 : 1;
+                        pair = _m > SingleRows && t + 1 < _m ? 2 : 1;
                         float* x0 = _x.F(t) + g0 * _inGroup;
                         if (pair == 2)
                         {

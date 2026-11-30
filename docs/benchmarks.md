@@ -28076,15 +28076,15 @@ index) stay unbuilt until a model with a GEMM-fed, single-reader, static-shape c
 
 ## 245. AQLM products on the CPU (#520): codebook vectors decoded in registers — one row 5.4x (1x16) to 30x (4x8) faster per core, TinyLlama AQLM 1x16 decodes 1.4x faster than before and 2.3x the dense path; no table-lookup form (Ryzen 9 7950X) (2026-11-30)
 
-`CodebookMatMulOp` decoded four weight rows into f32 scratch (90 KB for 5632 columns, beyond L1) and ran `Simd.Dot4`. Up to two
-activation rows now go through `CodebookKernels.Dot4x512 / x256 / x128`: the vectors of four rows are loaded by code, widened and
+`CodebookMatMulOp` decoded four weight rows into f32 scratch (90 KB for 5632 columns, beyond L1) and ran `Simd.Dot4`. Up to four
+activation rows (one by one, so 2-4-row verification steps equal single rows bit for bit) now go through `CodebookKernels.Dot4x512 / x256 / x128`: the vectors of four rows are loaded by code, widened and
 multiplied in registers, nothing is written. What made the difference:
 
 - f16 without the exponent rebias: sign extension, shift and mask give the value times 2^-112 exactly; the activations are scaled by 2^112
   once per product (less when they would overflow, undone exactly after the dot), so a vector costs 3 operations instead of 8.
 - Codebooks of at most 32768 values (2x8, 4x8, 1x12, ...) are widened to f32 once (128 KiB per module at most): the vector is the memory
   operand of the multiply-add.
-- More rows than two decode into scratch in chunks of 1024 columns (L1) with the same loads, then `Simd.Dot4x2`. On the x86 v128 tier, whose
+- More rows than four decode into scratch in chunks of 1024 columns (L1) with the same loads, then `Simd.Dot4x2`. On the x86 v128 tier, whose
   f32 dots are scalar, every row count uses the register form.
 
 `SHARPLIGHT_BENCH=1` `CodebookMatMulTests.OneRowTime`, [2048 x 5632], one thread, µs (minimum of 50, best of several runs; before → now; the machine was shared):

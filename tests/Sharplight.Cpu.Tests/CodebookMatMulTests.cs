@@ -39,6 +39,21 @@ public unsafe class CodebookMatMulTests
     [Fact]
     public void OtherInputGroups() => Check(codebooks: 2, size: 256, codeBytes: 1, outGroup: 1, n: 10, groups: 300, inGroup: 4, bf16: false, 1);
 
+    [Theory]
+    [MemberData(nameof(Shapes))]
+    public void VerificationRowsMatchSingleRows(int codebooks, int size, int codeBytes, int outGroup, int n, int groups, bool bf16)
+    {
+        foreach (int m in new[] { 2, 3, 4 })
+        {
+            using var product = new Product(codebooks, size, codeBytes, outGroup, n, groups, 8, bf16, m, 1);
+            product.Run();
+            for (int t = 0; t < m; t++)
+            {
+                Assert.Equal(product.SingleRow(t), product.Row(t));
+            }
+        }
+    }
+
     [Fact]
     public void OneRowTime()
     {
@@ -115,6 +130,18 @@ public unsafe class CodebookMatMulTests
         }
 
         public void Run() => _op.Run(new RunParameters());
+
+        public float[] Row(int t) => new ReadOnlySpan<float>((float*)_y.P + t * _y.Dims[1], (int)_y.Dims[1]).ToArray();
+
+        /// <summary>The product of activation row <paramref name="t"/> alone.</summary>
+        public float[] SingleRow(int t)
+        {
+            var x = Tensor(DataType.F32, 1, _x.Dims[1]);
+            var y = Tensor(DataType.F32, 1, _y.Dims[1]);
+            new ReadOnlySpan<float>(_x.F(t), (int)_x.Dims[1]).CopyTo(new Span<float>((float*)x.P, (int)_x.Dims[1]));
+            new CodebookMatMulOp(x, _codes, _books, _scales, y).Run(new RunParameters());
+            return new ReadOnlySpan<float>((float*)y.P, (int)y.Dims[1]).ToArray();
+        }
 
         public void AssertMatchesReference()
         {
