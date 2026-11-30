@@ -1,0 +1,7 @@
+device: cuda:0 NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition (DiscreteGpu, 97288 MiB)
+sequence 0: 1023 tokens, mean NLL 3.05787, PPL 21.2822
+sequence 1: 1023 tokens, mean NLL 2.79821, PPL 16.4152
+sequence 2: 1023 tokens, mean NLL 2.66257, PPL 14.3331
+sequence 3: 1023 tokens, mean NLL 2.43171, PPL 11.3783
+4 sequences of 1024 tokens (4096 tokens of text), steps of 1 rows: 4092 predictions, mean NLL 2.73759, PPL 15.4497
+argmax hash 4c577b1bc41c47dc

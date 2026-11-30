@@ -29,6 +29,7 @@ public sealed partial class GraphLowerer
     /// has and the more subgroups share them; once workgroups outnumber the units, the base plan (whose four-subgroup workgroups
     /// share units better) wins. RTX 4090, T = 2048, CUDA state pass µs at 16 x 8 / 32 x 8 / 32 x 4: 140 / 212 / 256 (granite-4.0-h-350m,
     /// 96 / 48 workgroups), 220 / 199 / 245 (granite-4.0-h-tiny, 192 / 96), 203 / 272 / 331 (Qwen3.5-0.8B; benchmarks §229; one part 16 x 8 over 32 x 8 -20 ... -38 %).
+    /// RTX PRO 4500 (82 SMs, benchmarks §256), T = 2048: 350m 261 / 180 / 212 (32 x 8 fits), Qwen3.5-0.8B 302 / 285 / 350.
     /// </summary>
     private static readonly int[] s_deltaChunkFitColumns = [16, 32];
 
@@ -349,7 +350,8 @@ public sealed partial class GraphLowerer
         // 1.5 for two resident 32 x 4 workgroups per unit. The correction adds about a fifth of the unsegmented pass for the segments
         // after the first (the outputs' read-modify-write). Unsegmented passes take the fitting plan (DeltaChunkFitColumns).
         // RTX PRO 4500 (82 units, benchmarks §224): granite-4.0-h-350m (48 x 1 workgroups) and -tiny (48 x 2) 3 segments of 32 x 4;
-        // RTX 4090 (128 units, §229): 350m two segments of 32 x 8, tiny unsegmented 32 x 8.
+        // RTX 4090 (128 units, §229): 350m two segments of 32 x 8, tiny unsegmented 32 x 8. RTX PRO 4500 measured in §256: the
+        // 3 x 32 x 4 choice is the best of S = 1..4 x (32 x 4, 32 x 8, 16 x 8) for both models at T = 2048 and 8192.
         long units = _opt.ComputeUnits;
         double Pass(int cols, int thr, int segs)
         {
@@ -385,7 +387,8 @@ public sealed partial class GraphLowerer
 
     /// <summary>
     /// Workgroups of the SSD form's <c>delta_chunk_prep</c> below which it takes fewer heads per workgroup: about the compute units
-    /// (three quarters: 64 workgroups beat 128 on the 82 units of the RTX PRO 4500 and lose on the RTX 4090's 128, benchmarks §229).
+    /// (three quarters: 64 workgroups beat 128 on the 82 units of the RTX PRO 4500 and lose on the RTX 4090's 128, benchmarks §229;
+    /// RTX PRO 4500: 12 heads at T = 1024 and 24 at 2048 are the best of 6-48, §256).
     /// </summary>
     private long SsdPrepMinWorkgroups => _opt.ComputeUnits > 0 ? _opt.ComputeUnits * 3L / 4 : 64;
 

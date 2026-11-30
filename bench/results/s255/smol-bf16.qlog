@@ -1,0 +1,3 @@
+  weights 0.0/0.3 GB
+Converted 211 q8_0 -> bf16; kept 61. Weights 136.4 MiB -> 256.6 MiB.
+Saved smol-bf16.slm: 267.6 MiB, 0 artifact set(s) [0.4 s]

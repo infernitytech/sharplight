@@ -26534,7 +26534,7 @@ PplBench `--seq 1024 --tokens 4096 --text docs.txt` (`cat docs/*.md` at 14e4cd2d
   package (≤ 0.01 % except q5_k / q4_k). The default CPU's 8-bit activation rounding (int-dot rows and the int GEMM) adds up to 0.5 %
   on the small SmolLM2 (q8_0 14.575 against 14.500), 0.2 % on Qwen3-0.6B. CUDA's decode matvecs (also 8-bit activations for the
   quantized formats) move SmolLM2 q5_0 / q4_k / q4_0 by 0.4 % / 0.3 % / 0.2 % from its prompt path; the same rounding.
-* Not measured: NVIDIA Vulkan (the ICD does not initialize in this container; follow-up #452). Llama-3.2-1B is not on this machine, so
+* Not measured: NVIDIA Vulkan (the ICD does not initialize in this container; measured in §255, #452). Llama-3.2-1B is not on this machine, so
   #44's CPU numbers were not repeated on it.
 
 Raw logs, quantize logs and the scripts: bench/results/s220.
@@ -28719,3 +28719,117 @@ cold run was repeated without the timing code on unchanged main: 89.9 s.
 
 A save of the 247 MB blob takes about 315 ms, 51 ms of it in `vkGetPipelineCacheData` and the rest hashing, copying and writing.
 A cold run killed (SIGKILL) after 33 s left a valid 32 MB blob written about a second before. Not measured: MoltenVK.
+
+## 255. Re-quantized packages (§220) on NVIDIA Vulkan: every type compiles, runs and agrees with the CPU and CUDA, prompt path within 0.03 % (RTX PRO 6000 Blackwell Max-Q) (2026-11-30)
+
+#452, the Vulkan half of §220. Same packages, text (`cat docs/*.md` at 14e4cd2d) and PplBench settings (`--seq 1024 --tokens 4096`) on fedora-blackwell
+(driver 610.57.04, Ryzen 9 9950X), engine code of main 7ccbf78a. All columns are from this machine. `c1024` / `c32` are prompt steps (GEMMs), `c1` /
+`c6` / `c8` the decode matvecs. CPU f32 = `SHARPLIGHT_CPU_INT_DOT_EXCLUDE=. SHARPLIGHT_CPU_INT_GEMM=0`. Perplexity:
+
+| model, type | CPU c1024 | CPU f32 c1024 | Vulkan c1024 | Vulkan c32 | Vulkan c1 | Vulkan c6 | Vulkan c8 | CUDA c1024 | CUDA c1 | CUDA c6 |
+|---|---|---|---|---|---|---|---|---|---|---|
+| Qwen3-0.6B q8_0 | 18.1779 | 18.2169 | 18.2166 | 18.2161 | 18.1696 | 18.2171 | 18.2172 | 18.2168 | 18.2166 | 18.2168 |
+| q6_k | 18.2931 | 18.3115 | 18.3084 | 18.3079 | 18.2955 | 18.2865 | 18.3277 | 18.3215 | 18.3019 | 18.3078 |
+| q5_k | 18.7187 | 18.7111 | 18.7108 | 18.7097 | 18.6902 | 18.6964 | 18.7315 | 18.7131 | 18.7169 | 18.7097 |
+| q5_1 | 19.2991 | 19.3039 | 19.3040 | 19.3042 | 19.3036 | 19.3055 | 19.3049 | 19.3045 | 19.3038 | 19.3053 |
+| q5_0 | 18.6111 | 18.5895 | 18.5896 | 18.5895 | 18.6034 | 18.6033 | 18.5960 | 18.5896 | 18.6085 | 18.6058 |
+| q4_k | 21.3544 | 21.3362 | 21.3355 | 21.3353 | 21.3724 | 21.3792 | 21.3506 | 21.3700 | 21.3946 | 21.3352 |
+| q4_1 | 21.0454 | 20.9926 | 20.9942 | 20.9934 | 20.9930 | 20.9939 | 20.9937 | 20.9944 | 20.9927 | 20.9930 |
+| q4_0 | 20.5234 | 20.5069 | 20.5064 | 20.5071 | 20.4758 | 20.4935 | 20.4701 | 20.5066 | 20.4980 | 20.4897 |
+| f16 | 18.2157 | 18.2157 | 18.2162 | 18.2164 | 18.2159 | 18.2154 | 18.2160 | 18.2157 | 18.2157 | 18.2155 |
+| bf16 | 18.2158 | 18.2158 | 18.2164 | 18.2156 | 18.2158 | 18.2162 | 18.2160 | 18.2159 | 18.2159 | 18.2157 |
+| SmolLM2-135M q8_0 | 14.5541 | 14.5000 | 14.4997 | 14.4997 | 14.5633 | 14.5237 | 14.5333 | 14.5000 | 14.5002 | 14.5220 |
+| q6_k | 14.6064 | 14.5808 | 14.5805 | 14.5805 | 14.6229 | 14.5838 | 14.5855 | 14.5809 | 14.5758 | 14.5904 |
+| q5_k | 15.4502 | 15.4357 | 15.4379 | 15.4372 | 15.4562 | 15.4525 | 15.4469 | 15.4481 | 15.4497 | 15.4563 |
+| q5_1 | 15.5044 | 15.4821 | 15.4836 | 15.4836 | 15.4823 | 15.4832 | 15.4832 | 15.4837 | 15.4819 | 15.4839 |
+| q5_0 | 16.1714 | 16.1121 | 16.1134 | 16.1134 | 16.1694 | 16.1603 | 16.1769 | 16.1126 | 16.1791 | 16.1791 |
+| q4_k | 16.7707 | 16.7247 | 16.7204 | 16.7217 | 16.7843 | 16.7789 | 16.7799 | 16.7310 | 16.7819 | 16.7819 |
+| q4_1 | 19.0436 | 18.9730 | 18.9741 | 18.9741 | 18.9734 | 18.9733 | 18.9749 | 18.9742 | 18.9733 | 18.9737 |
+| q4_0 | 20.0004 | 20.0065 | 20.0062 | 20.0062 | 20.0868 | 20.0694 | 20.0289 | 20.0071 | 20.0453 | 20.0453 |
+| f16 | 14.4998 | 14.4998 | 14.5004 | 14.5004 | 14.5000 | 14.5007 | 14.5003 | 14.5008 | 14.4997 | 14.5003 |
+| bf16 | 14.4928 | 14.4928 | 14.4934 | 14.4934 | 14.4930 | 14.4935 | 14.4931 | 14.4924 | 14.4926 | 14.4930 |
+
+* No format failed: Gather of every table type, the same tables as tied vocab head, and the mixed K-quant packages (181 × q5_0 + 30 × q4_k,
+  181 × q5_1 + 30 × q5_k, 30 × q6_k) ran at 1, 6, 8, 32 and 1024 rows.
+* Vulkan's prompt path (c1024 and c32) is within 0.03 % of the CPU with f32 activations on every quantized package (largest: SmolLM2
+  q4_k 0.026 %), and f16 / bf16 within 0.01 % at every row count.
+* Vulkan's decode steps differ from the f32 CPU by up to 0.44 % on SmolLM2 (q8_0 c1) and 0.26 % on Qwen3-0.6B (q8_0 c1), above #452's 1e-3
+  expectation; CUDA's decode steps (up to 0.42 %) and the default CPU (up to 0.37 %) differ by as much. The cause is the int-dot matvecs' 8-bit
+  activations: with them off (`SHARPLIGHT_MMVQ_MAX_ROWS=0`) SmolLM2 q8_0 / q6_k / q5_k / q5_0 / q4_k / q4_0 and Qwen3 q6_k / q4_k / q4_0 are within
+  0.03 % at c1 and c6. `PplBench --exact-q8 1` (new; q8_0 single rows on the f32 matvec, CUDA's default) gives 18.2165 / 14.5001 at c1.
+  q5_1 and q4_1 decode is within 0.01 % as it is.
+* SmolLM2-135M.Q8_0.gguf: §220's numbers belong to the mradermacher / QuantFactory uploads (identical tensor data, 14.5000 on CUDA). The file
+  of the same name from prithivMLmods holds other weights (210 of 272 tensors differ) and reads 17.99 on every provider.
+
+Raw logs and scripts: bench/results/s255.
+
+## 256. Chunked scan plans of §229 checked on 82 SMs (#490): the compute-unit state plan, SsdSegmentsFor's choice and the SSD prep heads are the best measured option for every model and length, no constant changed (RTX PRO 4500 Blackwell, CUDA) (2026-11-30)
+
+Issue #490, the Blackwell check of #422 (§229, measured only on the RTX 4090's 128 SMs). Host: 68a2a82ba96a, one RTX PRO 4500 Blackwell
+(82 SMs, 32 GB), CUDA. The other GPU of the host ran another agent's work. Vulkan and the RTX PRO 6000 (188 SMs) were not measured; see the end of this section.
+Each cell is the minimum of two alternated rounds of `Sharplight.Cli --bench T` with `SHARPLIGHT_CUDA_PROFILE=1` (`bench/results/s229/run.sh`).
+Raw data: [`bench/results/s256`](../bench/results/s256) (`sweep.txt` plans, `sweep64.txt` tiny's base plan, `sweep2.txt` segments and prep,
+`table.txt` the minima from `tab.py`).
+
+**State plan** (`sweep.sh`, `SHARPLIGHT_SSD_SEGMENTS=0`; `delta_chunk_state` µs; workgroups of 16 / 32 columns in parentheses; **bold** = the default):
+
+| model | T | 16 × 8 | 32 × 8 | 32 × 4 | 64 × 8 | default | default prefill tok/s |
+|---|---|---|---|---|---|---|---|
+| granite-4.0-h-350m (96 / 48) | 512 | 68.5 | **48.1** | 55.6 | - | 48.0 | 55.2k |
+| | 2048 | 261.3 | **180.2** | 211.7 | - | 179.9 | 94.5k |
+| | 8192 | 1314.1 | **921.6** | 1029.4 | - | 921.9 | 89.4k |
+| granite-4.0-h-tiny Q8_0 (192 / 96) | 512 | 104.6 | 95.7 | 73.2 | **70.3** | 70.4 | 11.6k |
+| | 2048 | 410.6 | 382.3 | 298.2 | **278.3** | 282.8 | 20.0k |
+| | 8192 | 2040.0 | 1797.2 | **1237.9** | 1327.3 | 1241.4 | 19.9k |
+| Qwen3.5-0.8B BF16 (128 / 64) | 512 | 73.9 | **58.8** | 77.8 | - | 58.7 | 46.3k |
+| | 2048 | 302.3 | **284.6** | 350.2 | - | 286.9 | 63.7k |
+| | 8192 | 1290.4 | **1224.5** | 1443.1 | - | 1226.9 | 59.6k |
+| Qwen3.6-35B-A3B UD-Q4_K_M (256 / 128) | 512 | 149.7 | 119.6 | **107.4** | - | 107.8 | 6.4k |
+| | 2048 | 676.8 | 585.4 | **432.0** | - | 432.3 | 9.6k |
+| | 8192 | 3259.4 | 2314.3 | **1749.2** | - | 1743.7 | 10.2k |
+
+The default equals the best plan everywhere (within 1.6 %). With 82 SMs the 350m's 48 workgroups of 32 columns fit and its 96 of 16 do not,
+so it takes 32 × 8, as #422 predicted (on 128 SMs it takes 16 × 8). Qwen3.5-0.8B moves the same way (64 of 32 columns fit). For tiny and
+Qwen3.6 neither plan fits, and the base plans stay: SSD 64 × 8 below 3072 rows, 32 × 4 above; the delta rule 32 × 4. 16 × 8 with more
+workgroups than SMs loses 39-86 % against the best plan. For Qwen3.5-0.8B it loses only 5-26 % (128 workgroups, 1.6 waves).
+
+**Segments** (`sweep2.sh`, CUDA default = segments on): state + segpass + segfix µs.
+
+| model | T | plan | S = 1 | 2 | 3 | 4 |
+|---|---|---|---|---|---|---|
+| granite-4.0-h-350m | 2048 | 32 × 4 | 211.9 | 163.4 | **129.0** | 157.6 |
+| | | 32 × 8 | 179.9 | 197.2 | 148.6 | 160.6 |
+| | | 16 × 8 | 261.8 | 226.2 | 207.4 | 201.2 |
+| | 8192 | 32 × 4 | 1031.5 | 683.8 | **536.3** | 708.9 |
+| | | 32 × 8 | 925.0 | 925.3 | 732.7 | 795.3 |
+| | | 16 × 8 | 1314.6 | 1059.8 | 999.3 | 938.2 |
+| granite-4.0-h-tiny Q8_0 | 2048 | 32 × 4 | 298.8 | 302.6 | **252.2** | 264.2 |
+| | | 32 × 8 | 382.7 | 323.2 | 291.0 | 288.6 |
+| | | 16 × 8 | 411.1 | 392.7 | 411.6 | 403.4 |
+| | 8192 | 32 × 4 | 1238.9 | 1283.1 | **1045.9** | 1148.4 |
+| | | 32 × 8 | 1797.5 | 1517.6 | 1454.7 | 1404.0 |
+| | | 16 × 8 | 2044.0 | 1838.6 | 1957.6 | 1789.3 |
+
+The default (3 segments of 32 × 4 for both models, as §224 / §229 expected for 82 SMs) measured 130.3 / 534.3 µs (350m) and 252.0 / 1042.2 µs
+(tiny). That is the best of the twelve combinations at both lengths. Against the unsegmented default it saves 28 % / 42 % (350m) and
+11 % (tiny T = 2048, against the default 64 × 8's 283) / 16 % (tiny T = 8192). Best prefill: 350m 94.5k → 99.0k at T = 2048 and 89.4k → 100.6k at 8192;
+tiny 20.0k → 20.1k. (In some S = 2 cells at T = 8192 `segpass` is missing from the table. Its 3-10 µs fell below the profile listing's
+cutoff.) `SsdSegmentsFor`'s wave model ranks the combinations correctly. On the 350m at T = 8192, relative to unsegmented 32 × 4, the model
+gives 32 × 8 0.85 (measured 0.90), 16 × 8 1.30 (1.27), 3 × 32 × 4 0.63 (0.52), 3 × 32 × 8 0.70 (0.71) and 2 × 32 × 4 0.85 (0.66). For tiny
+it underestimates the 256-thread plans with more than one wave (16 × 8 unsegmented: 1.95 modelled against 2.47 measured, in units of a
+lone 32 × 4 workgroup). That only widens their loss. So the wave costs 0.65 / 0.85 / 1.5 and the correction cost of 0.2 stay.
+
+**SSD prep** (`delta_chunk_prep` µs, segments off; 48 heads in one B / C group; `SsdPrepMinWorkgroups` = 61 here):
+
+| model | T | 6 | 12 | 24 | 48 | default |
+|---|---|---|---|---|---|---|
+| granite-4.0-h-350m | 1024 | 27.8 | **23.8** | 40.3 | 73.0 | 23.9 (12) |
+| | 2048 | 51.4 | 43.3 | **40.2** | 73.2 | 39.8 (24) |
+| granite-4.0-h-tiny Q8_0 | 1024 | 28.0 | **24.3** | 39.8 | 72.8 | 23.9 (12) |
+| | 2048 | 54.4 | 46.4 | **40.6** | 73.4 | 41.3 (24) |
+
+The 3/4 factor picks the best option at both lengths. At T = 1024 that is the quarter-of-the-group option #422 added (12 heads, 64 workgroups).
+48 heads (16 / 32 workgroups) cost 1.8-3x. So the factor stays.
+
+Not measured: Vulkan, and the RTX PRO 6000's 188 SMs. There §229's rule predicts 16 × 8 for the 350m and 32 × 8 for tiny, three segments of
+32 × 8 / 32 × 4, and a different prep threshold (141 workgroups). Follow-up #556.

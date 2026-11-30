@@ -1,0 +1,7 @@
+device: cpu:0 AMD Ryzen 9 9950X 16-Core Processor (Cpu, 94165 MiB)
+sequence 0: 1023 tokens, mean NLL 3.08393, PPL 21.8442
+sequence 1: 1023 tokens, mean NLL 3.05790, PPL 21.2828
+sequence 2: 1023 tokens, mean NLL 2.83331, PPL 17.0017
+sequence 3: 1023 tokens, mean NLL 2.86510, PPL 17.5508
+4 sequences of 1024 tokens (4096 tokens of text), steps of 1024 rows: 4092 predictions, mean NLL 2.96006, PPL 19.2991
+argmax hash 892b6b4854d539ff
