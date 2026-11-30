@@ -1,0 +1,10 @@
+Graph optimization (sharplight-ir/1): decode 2036 -> 2036 nodes, mtp_draft 36 -> 36 nodes, decode_embeddings 2035 -> 2035 nodes [32 ms]
+Loaded Qwen_Qwen3.8 27B (qwen3_5): 866 tensors, 29.04 GB, vocab 248320 [354 ms]
+Rows per forward pass: 2048 (automatic, 92357 MiB available).
+Uploading weights 28.58 / 28.58 GB (NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition)
+Compiling 236 / 236, 98 cached (NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition)
+Compiled 'decode' in 7486 ms
+slot 0 NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition: 66 groups, 27.02 GiB weights+state
+1 segment(s): [0@0: 2037 nodes]
+Ready (decode)
+prompt: 8 tok in 286 ms (28.0 tok/s) | generated: 200 tok, 49.11 tok/s

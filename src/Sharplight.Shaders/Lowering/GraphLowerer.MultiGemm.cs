@@ -16,10 +16,10 @@ public sealed partial class GraphLowerer
     private static long MultiGemmMaxRows => DiagnosticSwitches.MultiGemmMaxRows ?? 1024;
 
     /// <summary>
-    /// Largest row-invariant bucket the multi-output matvec serves (<c>SHARPLIGHT_MULTI_MATVEC_MAX_ROWS</c>). From 3 rows the members'
-    /// own launches, which overlap (no barrier between them), are no slower than the merged one although a profile shows them slower
-    /// (timestamps keep launches from overlapping). 27B FP8 / Q8_0 f32 on an RTX PRO 6000, Vulkan steps against separate launches:
-    /// 2 rows about -0.4 %, 3 rows +0.5 to +1 %, 4 rows +0.2 to +1 %, 8 rows +0.3 to +1 %; CUDA no consistent difference (benchmarks.md section 216).
+    /// Largest row-invariant bucket the multi-output matvec serves (<c>SHARPLIGHT_MULTI_MATVEC_MAX_ROWS</c>). On Vulkan the merged launch is
+    /// shorter in a profile but not in the step from 3 rows on, probably because the members' own launches overlap (no barrier between
+    /// them; timestamps prevent that). 27B FP8 / Q8_0 f32 on an RTX PRO 6000, unprofiled steps against separate launches: 2 rows -0.3 / -0.4 %,
+    /// 3 rows +0.7 / +0.8 %, 4 rows +0.7 / +0.5 %, 8 rows +0.7 / +0.3 %; CUDA FP8 -1 to +1 %, Q8_0 within noise (benchmarks.md section 216).
     /// </summary>
     private static long MultiMatvecMaxRows => DiagnosticSwitches.MultiMatvecMaxRows ?? 2;
 
