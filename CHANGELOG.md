@@ -5,6 +5,11 @@ have no curated notes; their changes are the commit log.
 
 ## 0.5
 
+Per-token detokenization of ▁ vocabularies with a dummy space prefix (#524):
+
+- `--trace` streams its text through `StreamingDecoder`, and `--logits` and serving logprobs render a token's own text
+  (`TokenBytes`, " Paris") instead of `Decode([id])`, which dropped every token's space ("Paris.ThecapitalofGermany…").
+
 torchao int4 and intx checkpoints (#185):
 
 - Hugging Face import of `Int4WeightOnlyConfig` (`plain`, `tile_packed_to_4d`), `Float8DynamicActivationInt4WeightConfig` (`plain`),
