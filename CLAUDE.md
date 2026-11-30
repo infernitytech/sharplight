@@ -593,10 +593,12 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   `SHARPLIGHT_VK_PIPELINE_STATS=1` shows each pipeline's "Local Memory Size" (the NVIDIA driver reports it plus 2^36).
 - Data one workgroup writes and another workgroup of the same launch reads (fused combines / reductions): on SPIR-V `DeviceMemoryBarrier`
   and an atomic counter are not enough, plain accesses may read stale L1 lines when the pieces share a cache line (#433: wrong rows in a
-  third of `CachedAttentionFewLongRows` runs on an RTX 4090). Use `storeCoherent` / `loadCoherent<4, MemoryScope.Device>` and compile the
+  third of `CachedAttentionFewLongRows` runs on an RTX 4090). Use coherent accesses (`storeCoherent` / `loadCoherent<4, MemoryScope.Device>`) and compile the
   kernel with the macro `SL_VULKAN_MEMORY_MODEL=1` (`SlangCompiler.VulkanMemoryModelMacro`, SPIR-V only; a `[require(vk_mem_model)]` does
   not switch Slang's memory model), gated on `LoweringOptions.CrossWorkgroupFences`. Cost in `decode`, Qwen3-0.6B f16 on an RTX 4090, GPU
   ms per step at depth 300 / 3000: 1 row 1.83 -> 1.84 / 2.04 -> 2.09, 4 rows 2.16 / 3.46 -> 3.52, 16 rows unchanged (separate combine: 1.94 / 2.10).
+  In kernels use common.slang's `XWG_LOAD` / `XWG_STORE` / `XWG_STORE_MATRIX` (plain without the macro) and `AddCrossWorkgroupMacros` in the
+  lowering (#445, benchmarks §249: gemm_kq's K split and the fused split-K GEMMs; +1-2 % per Q4_K step of 16-64 rows, the split itself saves 12-20 %).
 - Vector loads through pointers: Slang emits `*(uint4*)p` to SPIR-V with the element alignment (`Aligned 4`), and NVIDIA's Vulkan
   compiler then splits it into 4-byte loads (CUDA C++ assumes 16). In GEMM fetch paths use `LOAD16A(p)` (common.slang,
   `loadAligned<16>`) or `LOAD_U4_ALIGNED` for addresses that are 16-byte aligned (#160, benchmarks §139: Q4_K gemm_cm2 up to

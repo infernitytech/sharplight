@@ -316,9 +316,9 @@ public sealed partial class GraphLowerer
             if (slice == 0 && decode is not null)
             {
                 var decodeMacros = arrivals is null ? decode.Macros : new Dictionary<string, string>(decode.Macros) { ["DEC_FUSED_COMBINE"] = "1" };
-                if (arrivals is not null && _opt.Target == ShaderTarget.SpirV)
+                if (arrivals is not null)
                 {
-                    decodeMacros[SlangCompiler.VulkanMemoryModelMacro] = "1";   // the partials cross workgroups: coherent accesses
+                    AddCrossWorkgroupMacros(decodeMacros);
                 }
 
                 Func<Bindings, Grid> decodeGrid = b => new Grid((uint)decode.Groups, (uint)Rows(b, q), (uint)decode.MaxSplits(Rows(b, q)));

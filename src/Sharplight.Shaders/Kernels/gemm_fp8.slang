@@ -467,8 +467,8 @@ void fp8_tile<let PAIR : bool>(uint3 gid, uint tid, Params p, int index[8])
 #if SPLITK_FUSED
                 if (t < p.T && n < N)
                 {
-                    yb[uint64_t(t) * 2 * N + n] = acc[i][j][e];
-                    yb[uint64_t(t) * 2 * N + N + n] = acc[i][j + 1][e];
+                    XWG_STORE(yb + uint64_t(t) * 2 * N + n, acc[i][j][e]);
+                    XWG_STORE(yb + uint64_t(t) * 2 * N + N + n, acc[i][j + 1][e]);
                 }
 #else
                 if (t < p.T && n < N) yb[uint64_t(t) * Y_STRIDE + n] = epi2(acc[i][j][e], acc[i][j + 1][e]);
@@ -485,7 +485,7 @@ void fp8_tile<let PAIR : bool>(uint3 gid, uint tid, Params p, int index[8])
                 uint t = t0 + wm + i * 16 + (uint(index[e]) >> 4);
                 uint n = n0 + wn + j * 16 + (uint(index[e]) & 15);
 #if SPLITK_FUSED
-                if (t < p.T && n < N) yb[uint64_t(t) * N + n] = acc[i][j][e];
+                if (t < p.T && n < N) XWG_STORE(yb + uint64_t(t) * N + n, acc[i][j][e]);
 #else
                 if (t < p.T && n < N) yb[uint64_t(t) * Y_STRIDE + n] = acc[i][j][e];
 #endif

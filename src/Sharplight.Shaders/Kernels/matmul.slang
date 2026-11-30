@@ -2192,15 +2192,19 @@ void gemm_cm2(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Par
 #if SPLITK_FUSED
     // The partial slices are dense rows of N (the reduction reads them so); the last workgroup of the tile reduces it.
     #define GEMM_PART_STRIDE N
+    #define GEMM_PART_STORE(ptr, value) XWG_STORE(ptr, value)
+    #define GEMM_PART_STORE_MATRIX(m, ptr) XWG_STORE_MATRIX(m, ptr, GEMM_PART_STRIDE)
     #define GEMM_FINISH SPLITK_FINISH(p, tid, GTHREADS, GBM, GBN, gid.y * ((N + GBN - 1) / GBN) + gid.x, t0, n0)
 #else
     #define GEMM_PART_STRIDE Y_STRIDE
+    #define GEMM_PART_STORE(ptr, value) *(ptr) = (value)
+    #define GEMM_PART_STORE_MATRIX(m, ptr) (m).Store<CoopMatMatrixLayout.RowMajor>(ptr, 0u, GEMM_PART_STRIDE)
     #define GEMM_FINISH
 #endif
     if (!MOE && t0 + GBM <= p.T && (N % GBN == 0 || n0 + GBN <= N))
     {
         [ForceUnroll] for (int i = 0; i < FRAG_M; i++) [ForceUnroll] for (int j = 0; j < FRAG_N; j++)
-            acc[i][j].Store<CoopMatMatrixLayout.RowMajor>(yb + uint64_t(t0 + wm + i * 16) * GEMM_PART_STRIDE + n0 + wn + j * 16, 0u, GEMM_PART_STRIDE);
+            GEMM_PART_STORE_MATRIX(acc[i][j], yb + uint64_t(t0 + wm + i * 16) * GEMM_PART_STRIDE + n0 + wn + j * 16);
         GEMM_FINISH
         return;
     }
@@ -2226,7 +2230,7 @@ void gemm_cm2(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Par
                 if (t < tileRows && n < N) yb[uint64_t(gItem[t]) * N + n] = MOE_STORE1(gC[sg * 256 + w], expert, n, gItem[t]);
 #endif
 #else
-                if (t < p.T && n < N) yb[uint64_t(t) * GEMM_PART_STRIDE + n] = gC[sg * 256 + w];
+                if (t < p.T && n < N) GEMM_PART_STORE(yb + uint64_t(t) * GEMM_PART_STRIDE + n, gC[sg * 256 + w]);
 #endif
             }
             GroupMemoryBarrierWithGroupSync();
@@ -2235,6 +2239,8 @@ void gemm_cm2(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Par
     GEMM_FINISH
     #undef GEMM_FINISH
     #undef GEMM_PART_STRIDE
+    #undef GEMM_PART_STORE
+    #undef GEMM_PART_STORE_MATRIX
 }
 #endif   // KERNEL_GEMM_CM2 entry
 #include "matmul_skinny.slang"
