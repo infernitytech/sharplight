@@ -907,8 +907,9 @@ public sealed partial class GraphLowerer
 
     /// <summary>
     /// Whether bidirectional attention on a device without the tensor-core flash kernels runs the f32 encoder flash kernel
-    /// <c>fes</c> (64 queries per workgroup, one per thread, K/V tiles shared): the forms <c>fe</c> serves (see
-    /// <see cref="EncoderFlash"/>) with head sizes that are multiples of 8 up to 64, unless <c>SHARPLIGHT_ATTN_FES=0</c>.
+    /// <c>fes</c> (64 queries per workgroup, <see cref="SimtFlashLanes"/> lanes per query, K/V tiles shared): the forms <c>fe</c> serves
+    /// (see <see cref="EncoderFlash"/>) with head sizes that are multiples of 8 up to 64, multiples of 8 up to 128 (two lanes per query)
+    /// and of 16 up to 256 (four lanes) where the device has subgroup operations, unless <c>SHARPLIGHT_ATTN_FES=0</c>.
     /// The per-query kernel re-reads every key for each query (vit-base on an integrated GPU: 16.5 ms per layer).
     /// </summary>
     private bool SimtEncoderFlash(AttentionPlan plan)
@@ -918,16 +919,38 @@ public sealed partial class GraphLowerer
                      && a.Get("window", 0) == 0 && !a.Get("causal", false) && a.Get("softcap", 0f) <= 0
                      && a.Get<float[]?>("alibi_slopes", null) is null && a.Get<float[]?>("position_bias", null) is null;
         bool kv = (plan.K.Type == DataType.F32 || plan.K.Type == DataType.F16) && plan.V.Type == plan.K.Type;
-        long sharedBytes = 32 * (plan.D + plan.DV) * 4;
-        return DiagnosticSwitches.AttentionSimtFlash && plain && kv && plan.HQ % plan.HKV == 0 && plan.D % 8 == 0 && plan.DV % 8 == 0
-               && plan.D <= 64 && plan.DV <= 64 && sharedBytes <= _opt.MaxSharedMemory;
+        int lanes = SimtFlashLanes(plan);
+        // Several lanes per query sum their partial scores by subgroup shuffles: the subgroup must hold a query's lanes.
+        bool lanesFit = lanes == 1 || (_opt.Has(DeviceFeatures.SubgroupOps) && _opt.SubgroupSize >= lanes);
+        long sharedBytes = SimtFlashKeys(plan) * (plan.D + plan.DV) * 4;
+        return DiagnosticSwitches.AttentionSimtFlash && plain && kv && plan.HQ % plan.HKV == 0 && plan.D % (4 * lanes) == 0
+               && plan.D % 8 == 0 && plan.DV % (4 * lanes) == 0 && plan.DV % 8 == 0 && plan.D <= 256 && plan.DV <= 256 && lanesFit
+               && sharedBytes <= _opt.MaxSharedMemory;
     }
+
+    /// <summary>
+    /// Lanes per query of <c>fes</c> (<c>FS_DS</c>): 1 for head sizes up to 64, 2 up to 128, 4 up to 256, so every lane keeps at most
+    /// 16 float4s of the query and of the output accumulators in registers.
+    /// </summary>
+    private static int SimtFlashLanes(AttentionPlan plan)
+    {
+        long d = Math.Max(plan.D, plan.DV);
+        return d <= 64 ? 1 : d <= 128 ? 2 : 4;
+    }
+
+    /// <summary>Keys per K/V tile of <c>fes</c> (<c>FS_BC</c>): 32, 16 above D + DV = 256 (the tiles stay within 32 KiB).</summary>
+    private static long SimtFlashKeys(AttentionPlan plan) => plan.D + plan.DV > 256 ? 16 : 32;
 
     /// <summary>The <c>fes</c> variant (see <see cref="SimtEncoderFlash"/>): grid (heads, 64-query blocks, sequences x key ranges).</summary>
     private KernelVariant SimtFlashVariant(AttentionPlan plan, int keySplits)
     {
         var q = plan.Q;
-        var macros = new Dictionary<string, string>(plan.Macros) { ["FA_KSPLIT"] = keySplits.ToString(CultureInfo.InvariantCulture) };
+        var macros = new Dictionary<string, string>(plan.Macros)
+        {
+            ["FA_KSPLIT"] = keySplits.ToString(CultureInfo.InvariantCulture),
+            ["FS_DS"] = SimtFlashLanes(plan).ToString(CultureInfo.InvariantCulture),
+            ["FS_BC"] = SimtFlashKeys(plan).ToString(CultureInfo.InvariantCulture),
+        };
         var kernel = Lib("attention.slang", "fes", macros);
         if (plan.SequenceRows > 0)
         {

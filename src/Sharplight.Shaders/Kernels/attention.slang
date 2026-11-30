@@ -2603,21 +2603,38 @@ void fc2(uint3 gid : SV_GroupID, uniform Params p)
 #ifdef KERNEL_FES
 // ---------------------------------------------------------------------------------------------
 // Flash attention for bidirectional encoders without matrix units (the f32 counterpart of `fe`, same forms: FULL_ATTN with
-// optional HAS_MASK, SEQ_ROWS, CROSS_ATTN, FA_KSPLIT). A workgroup of FS_BR threads handles FS_BR queries of one head, one per
-// thread: the scaled query and the output accumulators stay in registers, and the K/V tiles of FS_BC keys pass through shared
-// memory, where every thread reads the same row (broadcast). f32 throughout (strict precision). D, DV <= 64, multiples of 8.
+// optional HAS_MASK, SEQ_ROWS, CROSS_ATTN, FA_KSPLIT). A workgroup of FS_BR x FS_DS threads handles FS_BR queries of one head,
+// FS_DS adjacent lanes per query, each holding D / FS_DS dimensions of the scaled query and DV / FS_DS of the output accumulators in
+// registers (partial scores summed across the FS_DS lanes by xor shuffles); the K/V tiles of FS_BC keys pass through shared
+// memory, where every query's lanes read the same row (broadcast). f32 throughout (strict precision). D, DV multiples of
+// 4 FS_DS (FS_DS = 1 up to 64, 2 up to 128, 4 up to 256), FS_BC 16 above D + DV = 256 so the tiles keep 32 KiB.
 #define FS_BR 64
+#ifndef FS_DS
+#define FS_DS 1
+#endif
+#ifndef FS_BC
 #define FS_BC 32
+#endif
+#define FS_T (FS_BR * FS_DS)
 #define FS_KC (D / 8)
 #define FS_VC (DV / 8)
+#define FS_DQ (D / 4 / FS_DS)                        // float4s of the query per lane
+#define FS_DO (DV / 4 / FS_DS)                       // float4s of the output per lane
+#if D % (4 * FS_DS) != 0 || DV % (4 * FS_DS) != 0
+#error "fes: head sizes must be multiples of 4 FS_DS"
+#endif
 groupshared float4 fsK[FS_BC * D / 4];
 groupshared float4 fsV[FS_BC * DV / 4];
 
 [shader("compute")]
-[numthreads(FS_BR, 1, 1)]
+[numthreads(FS_T, 1, 1)]
 void fes(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
 {
     uint h = gid.x, tid = ltid.x;
+    uint sub = tid % FS_DS;
+#if FS_DS > 1
+    uint lane = WaveGetLaneIndex();
+#endif
     uint hk = h / (HQ / HKV);
 #if SEQ_ROWS
     uint seq = gid.z / FA_KSPLIT;
@@ -2633,13 +2650,13 @@ void fes(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p
     uint ksplit = gid.z % FA_KSPLIT;
     uint kPer = ((L + FA_KSPLIT - 1) / FA_KSPLIT + FS_BC - 1) / FS_BC * FS_BC;
     uint jStart = min(L, ksplit * kPer), jStop = min(L, jStart + kPer);
-    uint tq = gid.y * FS_BR + tid;
+    uint tq = gid.y * FS_BR + tid / FS_DS;
     bool rowValid = tq < qT;
     uint tr = qRow0 + min(tq, qT - 1);
 
-    float4 q[D / 4];
-    float* qr = p.q + uint64_t(tr) * QS0 + uint64_t(h) * QS1;
-    [ForceUnroll] for (uint i = 0; i < D / 4; i++) q[i] = float4(qr[i * 4], qr[i * 4 + 1], qr[i * 4 + 2], qr[i * 4 + 3]) * SCALE;
+    float4 q[FS_DQ];
+    float* qr = p.q + uint64_t(tr) * QS0 + uint64_t(h) * QS1 + sub * (D / FS_DS);
+    [ForceUnroll] for (uint i = 0; i < FS_DQ; i++) q[i] = float4(qr[i * 4], qr[i * 4 + 1], qr[i * 4 + 2], qr[i * 4 + 3]) * SCALE;
 #if HAS_MASK
 #if CROSS_ATTN
     float* maskRow = p.mask + mask_row(p.T, p.S, tr) + keyBase;
@@ -2647,14 +2664,14 @@ void fes(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p
     float* maskRow = p.mask + mask_row(p.T, 0, tr) + keyBase;
 #endif
 #endif
-    float4 acc[DV / 4];
-    [ForceUnroll] for (uint i = 0; i < DV / 4; i++) acc[i] = float4(0.0);
+    float4 acc[FS_DO];
+    [ForceUnroll] for (uint i = 0; i < FS_DO; i++) acc[i] = float4(0.0);
     float m = -1e30, l = 0;
 
     for (uint j0 = jStart; j0 < jStop; j0 += FS_BC)
     {
         GroupMemoryBarrierWithGroupSync();   // the previous tile is no longer read
-        for (uint i = tid; i < FS_BC * FS_KC; i += FS_BR)
+        for (uint i = tid; i < FS_BC * FS_KC; i += FS_T)
         {
             uint r = i / FS_KC, c = (i % FS_KC) * 8;
             float v[8];
@@ -2662,7 +2679,7 @@ void fes(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p
             fsK[(r * D + c) / 4] = float4(v[0], v[1], v[2], v[3]);
             fsK[(r * D + c) / 4 + 1] = float4(v[4], v[5], v[6], v[7]);
         }
-        for (uint i = tid; i < FS_BC * FS_VC; i += FS_BR)
+        for (uint i = tid; i < FS_BC * FS_VC; i += FS_T)
         {
             uint r = i / FS_VC, c = (i % FS_VC) * 8;
             float v[8];
@@ -2678,8 +2695,12 @@ void fes(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p
         for (uint c = 0; c < FS_BC; c++)
         {
             float4 d4 = float4(0.0);
-            [ForceUnroll] for (uint i = 0; i < D / 4; i++) d4 = fma(q[i], fsK[c * (D / 4) + i], d4);
+            [ForceUnroll] for (uint i = 0; i < FS_DQ; i++) d4 = fma(q[i], fsK[c * (D / 4) + sub * FS_DQ + i], d4);
             float v = d4.x + d4.y + d4.z + d4.w;
+#if FS_DS > 1
+            // Lanes of one query are adjacent: sum their partial products (the same tree on every lane, so all hold one value).
+            [ForceUnroll] for (uint s = 1; s < FS_DS; s <<= 1) v += WaveReadLaneAt(v, lane ^ s);
+#endif
 #if HAS_MASK
             if (j0 + c < jStop) v += maskRow[j0 + c];
 #endif
@@ -2690,13 +2711,13 @@ void fes(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p
         float corr = exp(m - mNew);
         m = mNew;
         l *= corr;
-        [ForceUnroll] for (uint i = 0; i < DV / 4; i++) acc[i] *= corr;
+        [ForceUnroll] for (uint i = 0; i < FS_DO; i++) acc[i] *= corr;
         [ForceUnroll]
         for (uint c = 0; c < FS_BC; c++)
         {
             float pc = sc[c] > -1e29 ? exp(sc[c] - m) : 0.0;
             l += pc;
-            [ForceUnroll] for (uint i = 0; i < DV / 4; i++) acc[i] = fma(float4(pc), fsV[c * (DV / 4) + i], acc[i]);
+            [ForceUnroll] for (uint i = 0; i < FS_DO; i++) acc[i] = fma(float4(pc), fsV[c * (DV / 4) + sub * FS_DO + i], acc[i]);
         }
     }
 
@@ -2706,15 +2727,19 @@ void fes(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p
     }
 #if FA_KSPLIT > 1
     float* orow = p.part + ((uint64_t(ksplit) * p.T + qRow0 + tq) * HQ + h) * (DV + 2);
-    orow[DV] = m;
-    orow[DV + 1] = l;
+    if (sub == 0)
+    {
+        orow[DV] = m;
+        orow[DV + 1] = l;
+    }
     float f = 1.0;
 #else
     float* orow = p.o + (uint64_t(qRow0 + tq) * HQ + h) * DV;
     float f = l > 0 ? 1.0 / l : 0.0;
 #endif
+    orow = orow + sub * (DV / FS_DS);
     [ForceUnroll]
-    for (uint i = 0; i < DV / 4; i++)
+    for (uint i = 0; i < FS_DO; i++)
     {
         float4 v = acc[i] * f;
         orow[i * 4] = v.x;
