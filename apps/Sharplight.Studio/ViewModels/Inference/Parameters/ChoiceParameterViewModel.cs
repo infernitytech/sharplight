@@ -5,7 +5,7 @@ namespace Sharplight.Studio.ViewModels.Inference.Parameters;
 /// <summary>A parameter chosen from a list.</summary>
 internal sealed partial class ChoiceParameterViewModel : ParameterViewModel
 {
-    private readonly string _default;
+    private string _default;
 
     /// <param name="key">The stable name presets store the value under.</param>
     /// <param name="label">Shown next to the list.</param>
@@ -54,6 +54,21 @@ internal sealed partial class ChoiceParameterViewModel : ParameterViewModel
 
     /// <inheritdoc/>
     public override void Reset() => Selected = Find(_default);
+
+    /// <summary>The <see cref="ParameterChoice.Value"/> <see cref="Reset"/> chooses.</summary>
+    public string DefaultValue => _default;
+
+    /// <summary>Replaces the default (a page takes it from the chosen model); the choice follows when it still is the old default, so a choice the user made stays.</summary>
+    /// <param name="value">The new default; one of the <see cref="Choices"/> (the page adds it with <see cref="SetChoices"/> first when it is not).</param>
+    public void SetDefault(string value)
+    {
+        bool follows = Selected.Value == _default;
+        _default = value;
+        if (follows)
+        {
+            Selected = Find(value);
+        }
+    }
 
     private ParameterChoice Find(string value) => Choices.FirstOrDefault(choice => choice.Value == value) ?? Choices[0];
 }

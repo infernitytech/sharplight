@@ -66,6 +66,7 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   `tests/Sharplight.Speech.Tests/tools/make_gigaam_fixtures.py` (fedora-ws venv `~/venvs/gigaam`). The Vulkan device of the speech tests
   sees every GPU regardless of `CUDA_VISIBLE_DEVICES`: without an assigned GPU, run with `VK_DRIVER_FILES=/nonexistent.json` so its cases skip;
   under memory pressure run the suites with `-parallel none` (otherwise CPU placement fails with "group 'input' has no room").
+  On NVIDIA GPUs (#271) the f16 GEMMs' activations move the ctc revision's encoder by up to 3 % (ids / text exact, f32 products ≤ 1.1e-4).
   GigaAM-Multilingual-v2 (#270, section 40.1, `~/models/hf/GigaAM-Multilingual-v2`): the language is the encoder's `prompt` input (slot
   vector, `SpeechRecognitionOptions.Language`, mixes "ru-en"); fixture keys are `clip@language` (`make_gigaam_fixtures.py ... jfk.wav@en`).
   GigaAM-v3 (#279, section 41): the conformer checkpoints (`pytorch_model.bin`, `cfg.model.cfg`) map to `ConformerEncoder` with
@@ -285,7 +286,9 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   `~/venvs/minicpmv` on fedora-blackwell (torch 2.6 CPU, transformers 4.51), sandboxed (`env -i … HF_HUB_OFFLINE=1`); MiniCPM-V-2_6 is gated, the
   MiniCPM-o-2_6 code has the same processor and tower (but other token ids: compare placeholder text, not ids).
 - DeBERTa-v2 / v3 (#196, docs/model-support.md section 38): disentangled attention is an optional last `Attention` input (f32 [T, H, 2W] c2p | p2c
-  rows plus the `disentangled_index` attribute, `DisentangledAttention`; CPU AttentionOp and the GPUs' per-(head, query) kernel only; checked on RTX 4090 Vulkan + CUDA, #273). Token
+  rows plus the `disentangled_index` attribute, `DisentangledAttention`; checked on RTX 4090 Vulkan + CUDA, #273). It runs on the CPU's tiled attention, which
+  takes packed spans since #275 (`SHARPLIGHT_CPU_NO_TILED_SPANS=1` = the general path), and on GPU `fa` (`DIS_BIAS`, `SHARPLIGHT_ATTN_DIS_FLASH=0` = `main`); `fe` takes
+  no spans. Benchmarks §221, `DebertaTests.Throughput` (explicit). Token
   classifiers get the `classify_tokens` graph. References: `Fixtures/make_deberta_reference.py` (Embeddings.Tests; fedora-blackwell venv
   `~/venvs/llama4`, transformers 5.24), real models in `~/models/hf/{deberta-v3-base,deberta-v3-xsmall,DeBERTa-v3-base-mnli-fever-anli,EdgeCoder-31M}`,
   tiny ones in artifact `models/tiny-deberta-v2-issue-196.tar.gz` (into `~/models/hf`).
@@ -294,7 +297,7 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   are found by matching decoded tokens in the text (`TokenOffsets`; the tokenizers have no offset mapping). References:
   `Fixtures/make_classification_reference.py` (Embeddings.Tests, `~/venvs/llama4`), which also writes the tiny
   `tiny-random-{bert,roberta,modernbert}-ner` models (tokenizers from `~/models/hf/{wikineural-multilingual-ner,roberta-base-go_emotions}`
-  and `~/scratch/tok/modernbert`); assets in artifact `models/classification-issue-274.tar.gz`. HTTP `/v1/classify{,/zero-shot,/tokens}`.
+  and `~/scratch/tok/modernbert`); assets in artifact `models/classification-issue-274.tar.gz`. Checked on RTX PRO 6000 Vulkan + CUDA (#281). HTTP `/v1/classify{,/zero-shot,/tokens}`.
 - Quantized HF formats decoded at import (AQLM, HIGGS, VPTQ, EXL2, EXL3, FP-Quant, SpQR) are checked bit for bit against `tools/*-reference-dense.py`
   (written to `<model>/sharplight-reference/dense.safetensors`) and end to end by `DequantizedCheckpointParityTests` (perplexity within 3 % of
   `tools/dequantized-parity.py <mode>-dense`; runs on CUDA with `SHARPLIGHT_TEST_PROVIDER=cuda`). SpQR (#23): spqr_quant JIT-builds its CUDA
@@ -333,6 +336,9 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   (RTX PRO 4500, Qwen3-0.6B Q8_0 and granite-4.0-h-tiny Q8_0, 8 chunks): counts equal the CPU's and llama-imatrix's (MoE: routing near-ties
   move ~0.3 % of expert items, as CPU vs llama-imatrix), with f32 GEMMs on both engines values agree to a median 2e-5, by default ~2e-3
   (the providers' activation rounding); IQ2_M from the GPU file differs from the CPU file's in 0.34 % of bytes, as CPU int-dot vs f32 does.
+  Vulkan (#400, RTX PRO 6000, same two packages): the same result (Qwen3: counts equal, median 2e-3; granite: 0.34 % of expert items moved,
+  totals equal, plain tensors median 2e-3, per-expert means 3e-2 with the moved items;
+  f32 paths on both engines: Qwen3 1.7e-5, granite 1.4e-4 with 0.013 % moved; the tests also pass on RADV).
   Recurrent / hybrid names (#401): `GgufLayerNames` inverts the recurrent mappings' per-layer tables by
   `general.source_architecture` (`ssm_in` / `ssm_out`, LFM2 `shortconv.*`, RWKV `time_mix_*`, delta-net `ssm_*` / `attn_qkv`; `linear_attention.out`
   is `ssm_out` in Qwen3.5 / GigaChat4, `attn_output` in Kimi-Linear-style hybrids); `quantize --imatrix` maps entries through the package's own weight
@@ -478,7 +484,7 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   adds experiment macros to the 2-8-row buckets.
 - CUDA int8 prompt GEMMs (`native_gemm_int8`, set for compute capability 8.9 and 12.x; `gemm_mmq_native.cu`, `GraphLowerer.NativeMmq.cs`;
   #182 / #215, benchmarks §147 / §155): on Ada (`native_gemm_int8_preferred` too) Q4_K / Q5_K / Q6_K / Q8_0 products from 65 rows run on
-  int8 `mma.sync` with q8_1 activations; on Blackwell 12.x Q4_K / Q5_K from 65 rows too (256 before the raw ring, #388 §198), Q8_0
+  int8 `mma.sync` with q8_1 activations; on Blackwell 12.x Q4_K / Q5_K from 65 rows too (256 before the raw ring, #388 §198; from 96 above 128 SMs, #390 §223), Q8_0
   (matmuls of at least 4096 x 4096) from 128, Q6_K from 1024 (#391 §199; `NativeMmqServes` / `NativeMmqMinRowsFor`) for N ≥ 4096 only
   (#394 §200, `NativeMmqMinColumnsFor`, `SHARPLIGHT_NATIVE_MMQ_Q6K_MIN_N`: narrower Q6_K weights such as attn_v [4096 → 1024] lower as with Q6_K off). Below a format's
   int8 threshold (`MmqMinRowsFor`) its matmuls must lower exactly as with the format off: the dual gate / up writes the down
@@ -531,6 +537,8 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
 - `MatrixPrecision.Full` (`SHARPLIGHT_MATRIX_PRECISION=full`, #76, benchmarks §208): f16 / bf16 weights keep f32-accurate activations (split-f16
   GEMM with whole weights, `SPLIT_W16`, or the f32 kernels). A new kernel that reads a plain f16 copy of x for a matmul on 16-bit weights
   must gate on `CoopUsable` / `LibraryGemmUsable` / `MoeTensorCoreGemm` or `FullPrecisionWeights(type)` (`SplitHalfGemmTests.FullPrecision*`).
+  Matmuls marked `f32_activations` on 16-bit weights (#420, §222) take the same split form (`F32AccurateHalfWeights(n, type)`); CUDA's
+  library / native f16 GEMM still serves them from its row threshold by intent (row-ranged f16 copy), `SplitHalfGemmTests.MarkedHalfWeights`.
 - Don't bake large tables into kernels as `static const` arrays (macro initializer lists): NVIDIA's Vulkan compiler copies a
   dynamically indexed one into every thread's local memory, and at 16 KB per thread (T5-large's position-bias table) that
   corrupted other models' memory and lost the device (#88). Pass them as `const:` buffers (`NewBuffer(BufferKind.Weight, "const:…", init:)`).
@@ -663,6 +671,10 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   `Tile` the bias over heads, which `HeadInvariantSource` (OnnxTranslator.AttentionPattern.cs) looks through. Split-K matvecs
   (`matvec_sk`, `matvec_sk_multi` members) iterate over `load_step` / `step_x` steps (Q4_0: half blocks of 16 weights); a new member
   loop or variant must use the same step, or rows stop being bit-identical across MV_COLS / members.
+- GPU concatenation slices (#424, benchmarks §226): 2-D conv outputs may be batch-strided slices of a channel concatenation, so every
+  conv store kernel adds `n * Y_GAP` (conv_epilogue.slang) to its y index while residual / split-K workspace indices stay dense; a new
+  conv kernel or path in `LowerConv2d` must do the same (`ConvOutputGap(y)`). Such slices may also be read by the ops in
+  `s_stridedReaders` (Conv / Pool / Resize, input 0 through all four strides): adding an op there requires it to honour x's strides.
 - Output buffers come from a reused arena: a GPU kernel that leaves part of its output unwritten gives a right first run and drifting later
   runs (#111, rank-3 `Gather` tables; now gathered as `[V, prod(rest)]` rows). Tests for such ops should run two steps with different inputs.
 - Slang is called through `SlangKernelSession` (raw COM vtables; releases on the worker that owns the global session), not SlangShaderSharp's

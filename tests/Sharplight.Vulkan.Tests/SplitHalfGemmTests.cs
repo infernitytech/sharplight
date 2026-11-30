@@ -226,6 +226,66 @@ public sealed class SplitHalfGemmTests
         Assert.True(precision == MatrixPrecision.Full ? error < 1e-6 : error < 1e-3, $"{error:E2}");
     }
 
+    /// <summary>
+    /// Matmuls on f16 / bf16 weights marked <see cref="StandardOps.F32ActivationsAttribute"/> (#420) at the default precision run the
+    /// split-f16 GEMM on whole weights (SPLIT_W16) instead of the f32 SIMT GEMM, f32-accurate: a gated FFN (dual gate / up, down projection)
+    /// and a biased projection. By intent, CUDA's hand-written f16 GEMM still serves them from its rows on (K % 64 == 0, 65+ rows; a
+    /// row-ranged f16 copy of x, so range is kept, precision is the unmarked GEMMs'). With reduced precision allowed the mark is ignored.
+    /// </summary>
+    [Theory]
+    [InlineData("f16", 1, 1024, 4096, false)]
+    [InlineData("f16", 40, 1024, 4096, false)]
+    [InlineData("bf16", 40, 1024, 4096, false)]
+    [InlineData("f16", 700, 992, 4064, false)]
+    [InlineData("bf16", 700, 992, 4064, false)]
+    [InlineData("f16", 700, 1024, 4096, false)]
+    [InlineData("f16", 700, 1024, 4096, true)]
+    public void MarkedHalfWeights(string type, int rows, int k, int f, bool reduced)
+    {
+        Gpu.Require();
+        var weightType = DataType.Get(type);
+        var rng = new Random(7);
+        var x = Rnd.F((long)rows * k, 1, 1f);
+        float Round(float v)
+            => type == "f16" ? (float)(Half)v : BitConverter.UInt32BitsToSingle((BitConverter.SingleToUInt32Bits(v) + 0x8000u) & 0xFFFF0000u);
+        byte[] Bytes(float[] values)
+            => type == "f16" ? MemoryMarshal.AsBytes(values.Select(v => (Half)v).ToArray().AsSpan()).ToArray()
+                : MemoryMarshal.AsBytes(values.Select(v => (ushort)(BitConverter.SingleToUInt32Bits(v) >> 16)).ToArray().AsSpan()).ToArray();
+        float[] W(long n, long kk)
+            => [.. Enumerable.Range(0, (int)(n * kk)).Select(_ => Round((float)(rng.NextDouble() - 0.5) * 0.06f))];
+        (long N, long K)[] shapes = [(f, k), (f, k), (k, f), (k, k)];
+        float[][] weights = [.. shapes.Select(s => W(s.N, s.K))];
+        var bias = Rnd.F(k, 9, 0.1f);
+        float[] Graph(bool half, bool marked)
+        {
+            var tg = new TG();
+            tg.B.F32MatMulActivations = marked;
+            var xi = tg.InF("x", TG.T, k);
+            var h = tg.B.RmsNorm(xi, tg.Const("norm", [.. Enumerable.Repeat(1.1f, k)], k), 1e-5f);
+            Value Weight(int i)
+                => half ? tg.W("w" + i, weightType, new Shape(shapes[i].N, shapes[i].K), Bytes(weights[i]))
+                    : tg.WF("w" + i, weights[i], shapes[i].N, shapes[i].K);
+            var ffn = tg.B.MatMul(tg.B.Mul(tg.B.Silu(tg.B.MatMul(h, Weight(0))), tg.B.MatMul(h, Weight(1))), Weight(2));
+            var q = tg.B.Add(tg.B.MatMul(h, Weight(3)), tg.Const("bias", bias, k));
+            tg.B.Output("y", tg.B.Concat(1, ffn, q));
+            return Execute(tg, xi, x, rows, 2 * k, new CompileOptions { MaxTokens = rows, AllowReducedPrecision = half && reduced });
+        }
+
+        var expected = Graph(half: false, marked: false);
+        double marked = RelativeRms(Graph(half: true, marked: true), [.. expected.Select(v => (double)v)]);
+        double plain = RelativeRms(Graph(half: true, marked: false), [.. expected.Select(v => (double)v)]);
+        TestContext.Current.TestOutputHelper?.WriteLine($"{type} {rows} rows [{k}, {f}]{(reduced ? " reduced" : "")}: relative rms marked {marked:E2}, unmarked {plain:E2} from f32 weights");
+        bool nativeF16 = TestSwitches.Provider == "cuda" && k % 64 == 0 && f % 64 == 0 && rows > 64;
+        if (reduced || nativeF16)
+        {
+            Assert.True(marked < 1e-3, $"{marked:E2}");
+        }
+        else
+        {
+            Assert.True(marked < 1e-6, $"{marked:E2}");
+        }
+    }
+
     /// <summary>Expert products on f16 weights under full precision run the f32 kernels (<c>MatMulId</c>).</summary>
     [Theory]
     [InlineData(4)]

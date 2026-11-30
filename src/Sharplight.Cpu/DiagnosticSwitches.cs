@@ -80,6 +80,12 @@ internal static class DiagnosticSwitches
     public static readonly bool NoAttentionConvert = Environment.GetEnvironmentVariable("SHARPLIGHT_CPU_NO_ATTENTION_CONVERT") == "1";
 
     /// <summary>
+    /// True when attention over packed sequences (i32 spans) and with DeBERTa's disentangled bias keeps the general per-(query, head)
+    /// path (<c>SHARPLIGHT_CPU_NO_TILED_SPANS=1</c>), as before #275, instead of the tiled kernel.
+    /// </summary>
+    public static readonly bool NoTiledSpans = Environment.GetEnvironmentVariable("SHARPLIGHT_CPU_NO_TILED_SPANS") == "1";
+
+    /// <summary>
     /// True when decode-sized cached attention splits its tasks by KV head (<c>SHARPLIGHT_CPU_ATTENTION_BY_HEAD=1</c>), as before #369,
     /// instead of by key range over all KV heads (each task then reads its positions' K / V rows as one contiguous block).
     /// </summary>

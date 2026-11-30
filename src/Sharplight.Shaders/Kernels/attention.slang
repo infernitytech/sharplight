@@ -127,13 +127,21 @@ float alibi_bias(uint h, uint j, uint qp)
 #ifndef HAS_POS_BIAS
 #define HAS_POS_BIAS 0
 #endif
-// DIS_BIAS = W > 0 (FULL_ATTN self-attention, `main` only): DeBERTa's disentangled relative position bias. The score of query row t and
-// key row j of head h gains dreb[t][h][c] + dreb[j][h][W + c] with c = disi[clamp(t - j, -DIS_RANGE, DIS_RANGE) + DIS_RANGE].
+// DIS_BIAS = W > 0 (FULL_ATTN self-attention, `main`, `fa` and `fe`): DeBERTa's disentangled relative position bias. The score of query row t
+// and key row j of head h gains dreb[t][h][c] + dreb[j][h][W + c] with c = disi[clamp(t - j, -DIS_RANGE, DIS_RANGE) + DIS_RANGE].
 #ifndef DIS_BIAS
 #define DIS_BIAS 0
 #endif
 #ifndef DIS_RANGE
 #define DIS_RANGE 0
+#endif
+#if DIS_BIAS
+// The disentangled bias (see DIS_BIAS) of head h for query row t and key row j.
+float dis_bias(float* dreb, int* disi, uint h, uint t, uint j)
+{
+    uint c = uint(disi[clamp(int(t) - int(j), -DIS_RANGE, DIS_RANGE) + DIS_RANGE]);
+    return dreb[(uint64_t(t) * HQ + h) * (2 * DIS_BIAS) + c] + dreb[(uint64_t(j) * HQ + h) * (2 * DIS_BIAS) + DIS_BIAS + c];
+}
 #endif
 #define HAS_SCORE_BIAS (HAS_ALIBI || HAS_POS_BIAS)
 #if HAS_SCORE_BIAS
@@ -898,11 +906,7 @@ void main(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params 
         if (valid && j <= qPos && qPos - j < REL_BIAS) s += p.relb[(uint64_t(t) * HQ + h) * REL_BIAS + (qPos - j)];
 #endif
 #if DIS_BIAS
-        if (valid)
-        {
-            uint c = uint(p.disi[clamp(int(qPos) - int(j), -DIS_RANGE, DIS_RANGE) + DIS_RANGE]);
-            s += p.dreb[(uint64_t(t) * HQ + h) * (2 * DIS_BIAS) + c] + p.dreb[(uint64_t(j) * HQ + h) * (2 * DIS_BIAS) + DIS_BIAS + c];
-        }
+        if (valid) s += dis_bias(p.dreb, p.disi, h, qPos, j);
 #endif
 #if HAS_MASK
         if (valid) s += maskRow[j];
@@ -1028,7 +1032,7 @@ void fa_split(float x, out half hi, out half lo)
 // registers, so rescaling rows is plain arithmetic — then P·V with cooperative matrices, staged through shared memory
 // in FA_DC-wide chunks and accumulated into the registers. Causal: query t sees keys [0, n_past + t]; FULL_ATTN:
 // every key of the launch (bidirectional); WINDOW: only the last WINDOW keys (FULL_ATTN: the symmetric window); HAS_SOFTCAP: capped
-// scores; HAS_ALIBI / HAS_POS_BIAS: distance biases.
+// scores; HAS_ALIBI / HAS_POS_BIAS: distance biases; DIS_BIAS: the disentangled bias (one sequence or SPANS, as `main`).
 // Head sizes are zero-padded in shared memory (D to 16, DV to 64), so D % 8 == DV % 8 == 0 suffices.
 // K/V: any KV_FMT (converted to f16 in shared memory). Requires padded D, DV <= 256 and 32-wide subgroups with quad operations.
 using namespace linalg;
@@ -1375,6 +1379,9 @@ void fa(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
             sc += SCORE_BIAS(h, j, faQueryPos);
 #endif
             bool visible = rowValid && j < rowEnd && j >= rowBeg && j < jStop;
+#if DIS_BIAS
+            if (visible) sc += dis_bias(p.dreb, p.disi, h, qRow0 + tq, keyBase + j);
+#endif
 #if HAS_MASK
             if (visible) sc += maskRow[j];
 #endif
@@ -1497,9 +1504,10 @@ void fa(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
 
 #ifdef KERNEL_FE
 // ---------------------------------------------------------------------------------------------
-// Flash attention for bidirectional encoders: FULL_ATTN without SPANS, WINDOW, score biases or softcap (optional HAS_SINKS: one
+// Flash attention for bidirectional encoders: FULL_ATTN without WINDOW, CAUSAL, distance biases or softcap (optional HAS_SINKS: one
 // logit per head joining the softmax denominator of direct outputs, not SINK_ROWS;
-// HAS_MASK, SEQ_ROWS, CROSS_ATTN, FA_KSPLIT, FA_SPLIT). A workgroup handles FE_BR = 64 queries of one head with 4 subgroups;
+// HAS_MASK, SEQ_ROWS, CROSS_ATTN, FA_KSPLIT, FA_SPLIT; SPANS: packed sequences, the block's keys the union of its rows' spans, each
+// row seeing its own; DIS_BIAS with one sequence or SPANS, added where the mask is). A workgroup handles FE_BR = 64 queries of one head with 4 subgroups;
 // subgroup sg owns rows sg * 16 .. + 16 for the whole key loop, so its query fragments and output accumulators stay in
 // registers and its scores and probabilities only pass through its own shared slices (subgroup barriers). The workgroup shares
 // the K/V tiles of FE_BC keys, fetched into registers one tile ahead: two workgroup barriers per tile. FA_SPLIT: Q, K, V and P
@@ -1605,6 +1613,15 @@ using namespace linalg;
 #error "FE_DS needs head sizes split into whole fragments"
 #endif
 #define FE_P_SCALE 4096.0
+#if SPANS && (FE_CAUSAL || SEQ_ROWS || CROSS_ATTN || CAUSAL || WINDOW || FA_KSPLIT > 1)
+#error "fe takes SPANS in the bidirectional self-attention form without key splits"
+#endif
+#if DIS_BIAS && (FE_CAUSAL || SEQ_ROWS || CROSS_ATTN)
+#error "fe takes DIS_BIAS in the bidirectional self-attention form (one sequence or SPANS)"
+#endif
+#if SPANS
+groupshared uint feSpan[2 * (FE_T / 32)];   // per subgroup the first and the end key row of its rows' spans (block key range)
+#endif
 #if SL_TARGET_CUDA
 #include "cuda_mma.slang"
 typealias FeA = CuA16;
@@ -1848,6 +1865,12 @@ void fe_reg_softmax(FeA qa[FE_NDW], out FeA pa[FE_BC / 16], out float2 corr, ino
 #if HAS_MASK
     , float* maskRow0, float* maskRow1
 #endif
+#if SPANS
+    , uint4 rowSpan   // key rows [x, y) of the lane's row tq0, [z, w) of tq0 + 8
+#endif
+#if DIS_BIAS
+    , float* dreb, int* disi, uint h
+#endif
     , uint tq0, uint qT)
 {
     uint c2 = 2 * (lane % 4);
@@ -1901,8 +1924,13 @@ void fe_reg_softmax(FeA qa[FE_NDW], out FeA pa[FE_BC / 16], out float2 corr, ino
                 && (WINDOW == 0 || j + WINDOW > nPast + tq || j + (hr == 0 ? ahead.z : ahead.w) >= nPast + tq);
 #elif FE_CAUSAL
             bool visible = tq < qT && j <= nPast + tq && (WINDOW == 0 || j + WINDOW > nPast + tq);
+#elif SPANS
+            bool visible = tq < qT && j < jStop && j >= (hr == 0 ? rowSpan.x : rowSpan.z) && j < (hr == 0 ? rowSpan.y : rowSpan.w);
 #else
             bool visible = tq < qT && j < jStop;
+#endif
+#if DIS_BIAS
+            if (visible) v += dis_bias(dreb, disi, h, tq, j);
 #endif
 #if HAS_MASK
             if (visible) v += (hr == 0 ? maskRow0 : maskRow1)[j];
@@ -2004,6 +2032,27 @@ void fe(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
     windowStart = min(windowStart, (nPast + t0 - look_back(p.look, qRow0 + t0)) / FE_BC * FE_BC);
 #endif
     jStart = max(jStart, windowStart);
+#endif
+#if SPANS
+    // Packed sequences: the block's key range is the union of its rows' spans (empty spans aside), from a whole tile; each row
+    // masks to its own span (as fa).
+    {
+        uint b = 0xFFFFFFFFu, e = 0;
+        if (tid < FE_BR && t0 + tid < qT)
+        {
+            uint sb = uint(p.spans[(qRow0 + t0 + tid) * 2]), se = sb + uint(p.spans[(qRow0 + t0 + tid) * 2 + 1]);
+            if (se > sb) { b = sb; e = se; }
+        }
+        b = WaveActiveMin(b);
+        e = WaveActiveMax(e);
+        if (lane == 0) { feSpan[2 * sg] = b; feSpan[2 * sg + 1] = e; }
+        GroupMemoryBarrierWithGroupSync();
+        uint jMin = 0xFFFFFFFFu, jMax = 0;
+        [ForceUnroll] for (uint i = 0; i < FE_T / 32; i++) { jMin = min(jMin, feSpan[2 * i]); jMax = max(jMax, feSpan[2 * i + 1]); }
+        if (jMin >= jMax) { jMin = 0; jMax = 0; }
+        jStart = jMin / FE_BC * FE_BC;
+        jStop = jMax;
+    }
 #endif
 
 #if FE_REG
@@ -2112,6 +2161,11 @@ void fe(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
     float* maskRow1 = p.mask + mask_row(p.T, 0, qRow0 + min(tq0 + 8, qT - 1)) + keyBase;
 #endif
 #endif
+#if SPANS
+    uint4 rowSpan = uint4(0, 0, 0, 0);
+    if (tq0 < qT) { rowSpan.x = uint(p.spans[(qRow0 + tq0) * 2]); rowSpan.y = rowSpan.x + uint(p.spans[(qRow0 + tq0) * 2 + 1]); }
+    if (tq0 + 8 < qT) { rowSpan.z = uint(p.spans[(qRow0 + tq0 + 8) * 2]); rowSpan.w = rowSpan.z + uint(p.spans[(qRow0 + tq0 + 8) * 2 + 1]); }
+#endif
 #else
     // Softmax: two adjacent lanes per row, 16 key columns each.
     uint row = lane / 2, col0 = (lane % 2) * 16;
@@ -2131,6 +2185,10 @@ void fe(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
 #else
     float* maskRow = p.mask + mask_row(p.T, 0, qRow0 + min(tq, qT - 1)) + keyBase;
 #endif
+#endif
+#if SPANS
+    uint rowBeg = rowValid ? uint(p.spans[(qRow0 + tq) * 2]) : 0;
+    uint rowEnd = rowValid ? rowBeg + uint(p.spans[(qRow0 + tq) * 2 + 1]) : 0;
 #endif
     float m = -1e30, l = 0;
     uint sBase = sg * 16 * FE_SS, pBase = sg * 16 * FE_PS, cBase = sg * 256;
@@ -2176,6 +2234,12 @@ void fe(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
 #endif
 #if HAS_MASK
             , maskRow0, maskRow1
+#endif
+#if SPANS
+            , rowSpan
+#endif
+#if DIS_BIAS
+            , p.dreb, p.disi, h
 #endif
             , tq0, qT);
 #if FE_KVSHARE
@@ -2227,8 +2291,13 @@ void fe(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
             bool visible = rowValid && j <= nPast + tq + ahead && (WINDOW == 0 || j + WINDOW > nPast + tq || j + back >= nPast + tq);
 #elif FE_CAUSAL
             bool visible = rowValid && j <= nPast + tq && (WINDOW == 0 || j + WINDOW > nPast + tq);
+#elif SPANS
+            bool visible = rowValid && j < jStop && j >= rowBeg && j < rowEnd;
 #else
             bool visible = rowValid && j < jStop;
+#endif
+#if DIS_BIAS
+            if (visible) sc += dis_bias(p.dreb, p.disi, h, tq, j);
 #endif
 #if HAS_MASK
             if (visible) sc += maskRow[j];

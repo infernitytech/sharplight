@@ -5,8 +5,8 @@
 //  conv_dw          : depthwise / channel-multiplier convolution (groups == C, C/groups == 1).
 //  conv_narrow      : few output channels (O up to 8, one group): 32 output pixels per workgroup with the input channels
 //                     split over 8 subgroups, all O outputs per thread, partial sums reduced in shared memory.
-// x [N, C, H, W] with strides (XS_N, XS_C, XS_H, XS_W); w [O, CG, KH, KW] dense (format WFMT); y dense [N, O, HO, WO].
-// Common macros: C H W O HO WO CG OG G KH KW SH SW PH PW DH DW XS_* WFMT ROW_BYTES HAS_BIAS NOPAD
+// x [N, C, H, W] with strides (XS_N, XS_C, XS_H, XS_W); w [O, CG, KH, KW] dense (format WFMT); y [N, O, HO, WO] dense per batch item, Y_GAP
+// (conv_epilogue.slang) extra elements between items. Common macros: C H W O HO WO CG OG G KH KW SH SW PH PW DH DW XS_* WFMT ROW_BYTES HAS_BIAS NOPAD
 #include "common.slang"
 #include "conv_epilogue.slang"
 
@@ -168,7 +168,7 @@ void conv_gemm(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Co
 #endif
             CONV_EPI(v, idx);
 #endif
-            p.y[idx] = v;
+            p.y[idx + uint64_t(n) * Y_GAP] = v;
         }
     }
 }
@@ -199,7 +199,7 @@ void conv_splitk_reduce(uint3 dtid : SV_DispatchThreadID, uniform ReduceParams p
     s += p.bias[(i / HW) % O];
 #endif
     CONV_EPI(s, i);
-    p.y[i] = s;
+    p.y[uint64_t(i) + uint64_t(i / (O * HW)) * Y_GAP] = s;
 }
 #endif
 
@@ -300,7 +300,7 @@ void conv_dw(uint3 dtid : SV_DispatchThreadID, uniform DwParams p)
         r += p.bias[o];
 #endif
         CONV_EPI(r, base + v);
-        p.y[base + v] = r;
+        p.y[base + v + uint64_t(n) * Y_GAP] = r;
     }
 }
 #endif
@@ -388,7 +388,7 @@ void conv_narrow(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform 
 #endif
         uint idx = (opix / HW * O + o) * HW + opix % HW;
         CONV_EPI(s, idx);
-        p.y[idx] = s;
+        p.y[uint64_t(idx) + uint64_t(opix / HW) * Y_GAP] = s;
     }
 }
 #endif

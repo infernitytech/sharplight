@@ -238,6 +238,12 @@ public sealed partial class GraphLowerer
 
     private void LowerAttentionPlan(AttentionPlan plan)
     {
+        if (DisentangledFlash(plan))
+        {
+            EmitDisentangledFlashAttention(plan);
+            return;
+        }
+
         if (plan.Selection is not null || plan.Compressed is not null || plan.RelativeBias is not null || plan.Disentangled is not null || plan.Sinks is { Rank: 2 })
         {
             // The relative biases and per-row sinks are read by the per-(head, query) kernel only.
@@ -772,12 +778,13 @@ public sealed partial class GraphLowerer
     /// <summary>
     /// Whether flash attention runs the encoder kernel <c>fe</c> (64 queries per workgroup, each subgroup keeping its query
     /// fragments and output accumulators in registers): plain bidirectional attention over f32 or f16 K/V (an optional
-    /// additive mask, batched or cross form) with padded head sizes up to 128, unless <c>SHARPLIGHT_ATTN_FE=0</c>.
+    /// additive mask, batched or cross form, packed sequences in spans, DeBERTa's disentangled bias) with padded head sizes up to 128,
+    /// unless <c>SHARPLIGHT_ATTN_FE=0</c>.
     /// </summary>
     private bool EncoderFlash(AttentionPlan plan)
     {
         var a = plan.Node.Attributes;
-        bool plain = plan.Full && plan.Spans is null && plan.Sinks is null && plan.Runs is null && plan.Selection is null
+        bool plain = plan.Full && (plan.Spans is null || (!plan.Cross && plan.SequenceRows == 0)) && plan.Sinks is null && plan.Runs is null && plan.Selection is null
                      && a.Get("window", 0) == 0 && !a.Get("causal", false) && a.Get("softcap", 0f) <= 0
                      && a.Get<float[]?>("alibi_slopes", null) is null && a.Get<float[]?>("position_bias", null) is null;
         return DiagnosticSwitches.AttentionEncoderFlash && plain && FlashTileFits(plan) && !SmallFragments;
@@ -1185,6 +1192,41 @@ public sealed partial class GraphLowerer
 
         long bytes = partials * plan.HQ * (plan.DV + 4) * 4;   // DEC_PS floats per partial
         return AttentionScratch(bytes);
+    }
+
+    /// <summary>
+    /// Whether attention with a disentangled bias (DeBERTa, see <see cref="DisentangledAttention"/>) runs on <c>fe</c> where
+    /// <see cref="EncoderFlash"/> applies, else on <c>fa</c> (DIS_BIAS: the
+    /// bias added to each visible score of the softmax pass): bidirectional self-attention over one sequence or packed spans, where
+    /// flash attention applies, unless <c>SHARPLIGHT_ATTN_DIS_FLASH=0</c>.
+    /// </summary>
+    private bool DisentangledFlash(AttentionPlan plan)
+        => plan.Disentangled is not null && DiagnosticSwitches.AttentionDisentangledFlash && plan.Full && !plan.Cross && plan.SequenceRows == 0
+           && plan.Runs is null && plan.Selection is null && plan.Compressed is null && plan.RelativeBias is null && plan.Sinks is null
+           && plan.Node.Attributes.Get("softcap", 0f) <= 0 && CanUseFlashAttention(plan);
+
+    /// <summary>
+    /// Disentangled attention on <c>fe</c> or <c>fa</c> (see <see cref="DisentangledFlash"/>): one launch over all rows, without key splits;
+    /// passes of few rows take the per-(head, query) kernel.
+    /// </summary>
+    private void EmitDisentangledFlashAttention(AttentionPlan plan)
+    {
+        var q = plan.Q;
+        var scalar = Always(Lib("attention.slang", "main", plan.Macros), b => new Grid((uint)plan.HQ, (uint)Rows(b, q)));
+        if (EncoderFlash(plan))
+        {
+            EmitAttentionLaunch(plan, [FlashVariant(plan, keySplits: 1), scalar], plan.Output, 0, split: false);
+            return;
+        }
+
+        var macros = new Dictionary<string, string>(plan.Macros) { ["FA_SPLIT"] = SplitFlash(plan) ? "1" : "0", ["FA_KSPLIT"] = "1" };
+        if (SmallFragments)
+        {
+            macros["FA_FRAG8"] = "1";
+        }
+
+        var flash = new KernelVariant(FlashWhen(plan), Lib("attention.slang", "fa", macros), b => new Grid((uint)plan.HQ, Grid.Div(Rows(b, q), 32), 1));
+        EmitAttentionLaunch(plan, [flash, scalar], plan.Output, 0, split: false);
     }
 
     /// <summary>
