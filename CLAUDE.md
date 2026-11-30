@@ -757,7 +757,8 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   loads) and the rotary key written into the present slice were all measured no faster. Don't redo them without a new idea.
 - GPU concatenation slices (#424, benchmarks §226): 2-D conv outputs may be batch-strided slices of a channel concatenation, so every
   conv store kernel adds `n * Y_GAP` (conv_epilogue.slang) to its y index while residual / split-K workspace indices stay dense; a new
-  conv kernel or path in `LowerConv2d` must do the same (`ConvOutputGap(y)`). Such slices may also be read by the ops in
+  conv kernel or path in `LowerConv2d` must do the same (`ConvOutputGap(y)`). Conv epilogues also read up to two scalar / per-channel operands (#467, §248: params `e0` / `e1`
+  after `res`): a new conv store must apply them through `CONV_EPI_AT(v, r, o)` / `CONV_EPI(v, idx, o)` with its output channel o. Such slices may also be read by the ops in
   `s_stridedReaders` (Conv / Pool / Resize, input 0 through all four strides): adding an op there requires it to honour x's strides.
   Channel concatenations of two parts read only by convs on conv_cm get no launch and no memory (#465, §247,
   `GraphLowerer.ConvConcatInputs.cs`): conv_cm reads channels from `X2_C0` on from `p.x2`. `ConvMatrixReadsParts` must mirror the

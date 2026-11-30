@@ -201,8 +201,8 @@ public sealed partial class GraphLowerer
                 : new Grid(Grid.Div(batch * HW, tileColumns), Grid.Div(OG, tileRows), (uint)(G * cfg.Split)));
         });
         var dst = ws ?? y;
-        var resArgs = epilogue?.Residual is { } resRef ? new KernelArg[] { Pointer(resRef) } : [];
-        var resReads = epilogue?.Residual is { } resRead ? new[] { resRead } : [];
+        var resArgs = epilogue?.KernelArgs ?? [];
+        var resReads = epilogue?.Reads ?? [];
         Emit(useWorkspace ? label + " gemm" : label, nodes, variants,
             [Pointer(x), Pointer(w), Pointer(biasPointer), Pointer(dst), .. extraArgs, .. useWorkspace ? [] : resArgs, TokenArg(x)],
             [.. bias is null || useWorkspace ? [x, w] : new[] { x, w, bias }, .. extraReads, .. useWorkspace ? [] : resReads], [dst]);

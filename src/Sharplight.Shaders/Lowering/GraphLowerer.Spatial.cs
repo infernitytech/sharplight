@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text;
 using Sharplight.Graph;
 using Sharplight.Runtime;
@@ -293,27 +294,59 @@ public sealed partial class GraphLowerer
             ["KERNEL_" + entry.ToUpperInvariant()] = "1",
             ["EPI"] = "1",
             ["EPI_RES"] = epilogue.Residual is null ? "0" : "1",
+            ["EPI_ARGS"] = epilogue.Args.Length.ToString(CultureInfo.InvariantCulture),
         };
+        for (int i = 0; i < epilogue.Kinds.Length; i++)
+        {
+            m["EPI_K" + i] = epilogue.Kinds[i].ToString(CultureInfo.InvariantCulture);
+        }
+
         return _compiler.Compile(file.Replace(".slang", "_epi.slang", StringComparison.Ordinal), epilogue.Source + $"#include \"{file}\"\n", entry, _opt.Target, m, _opt.Cache);
     }
 
-    /// <summary>Generated <c>conv_epi</c> source of a fused group and its residual input (dense f32 of y's shape), if any.</summary>
-    private sealed record ConvEpilogueCode(string Source, TensorRef? Residual);
+    /// <summary>
+    /// Generated <c>conv_epi</c> source of a fused group, its residual input (dense f32 of y's shape), if any, and its extra
+    /// operands (<see cref="Args"/>, read per <see cref="ConvEpilogueArgKind"/> as <see cref="Kinds"/>).
+    /// </summary>
+    private sealed record ConvEpilogueCode(string Source, TensorRef? Residual, TensorRef[] Args, int[] Kinds)
+    {
+        /// <summary>The kernel arguments after y, in the order of the params: res, e0, e1.</summary>
+        public KernelArg[] KernelArgs => [.. Residual is { } r ? [Pointer(r)] : Array.Empty<KernelArg>(), .. Args.Select(a => (KernelArg)Pointer(a))];
 
-    /// <summary>The <c>conv_epi(m0, r0)</c> function computing <paramref name="epilogue"/>'s group from the conv value m0.</summary>
+        /// <summary>The tensors the epilogue reads.</summary>
+        public TensorRef[] Reads => [.. Residual is { } r ? [r] : Array.Empty<TensorRef>(), .. Args];
+    }
+
+    /// <summary>
+    /// The <c>conv_epi(m0, r0, a0, a1)</c> function computing <paramref name="epilogue"/>'s group from the conv value m0, the
+    /// residual element r0 and the extra operands a0 / a1 (scalars and per-channel vectors).
+    /// </summary>
     private ConvEpilogueCode EpilogueCode(Node conv, ConvEpilogue epilogue)
     {
         var name = new Dictionary<Value, string> { [conv.Output] = "m0" };
         var inGroup = epilogue.Group.Select(n => n.Output).ToHashSet();
-        var residual = epilogue.Group.SelectMany(n => n.Inputs).FirstOrDefault(v => v != conv.Output && !inGroup.Contains(v));
-        if (residual is not null)
+        Value? residual = null;
+        var args = new List<TensorRef>();
+        var kinds = new List<int>();
+        foreach (var v in epilogue.Group.SelectMany(n => n.Inputs).Where(v => v != conv.Output && !inGroup.Contains(v)).Distinct())
         {
-            name[residual] = "r0";
+            int kind = ConvEpilogueArgKind(v, conv.Output.Shape);
+            if (kind == 2)
+            {
+                residual = v;
+                name[v] = "r0";
+            }
+            else
+            {
+                name[v] = "a" + args.Count;
+                kinds.Add(kind);
+                args.Add(AsDenseF32(Ref(v), "conv-epilogue"));
+            }
         }
 
         var src = new StringBuilder();
         src.AppendLine("#include \"math_ext.slang\"");
-        src.AppendLine("float conv_epi(float m0, float r0) {");
+        src.AppendLine("float conv_epi(float m0, float r0, float a0, float a1) {");
         foreach (var node in epilogue.Group)
         {
             var local = "v" + name.Count;
@@ -323,7 +356,7 @@ public sealed partial class GraphLowerer
 
         src.AppendLine($"  return {name[epilogue.Output]};");
         src.AppendLine("}");
-        return new ConvEpilogueCode(src.ToString(), residual is null ? null : AsDenseF32(Ref(residual), "conv-res"));
+        return new ConvEpilogueCode(src.ToString(), residual is null ? null : AsDenseF32(Ref(residual), "conv-res"), [.. args], [.. kinds]);
     }
 
     /// <summary>
@@ -335,8 +368,8 @@ public sealed partial class GraphLowerer
         var epilogue = fused is null ? null : EpilogueCode(n, fused);
         Node[] nodes = fused is null ? [n] : [n, .. fused.Group];
         string fusedLabel = fused is null ? "" : $" fused[{string.Join(",", fused.Group.Select(g => g.Op.Name))}]";
-        var resArgs = epilogue?.Residual is { } resRef ? new KernelArg[] { Pointer(resRef) } : [];
-        var resReads = epilogue?.Residual is { } resRead ? new[] { resRead } : [];
+        var resArgs = epilogue?.KernelArgs ?? [];
+        var resReads = epilogue?.Reads ?? [];
         // A concatenation read from its parts (PlanConvConcatInputs): conv_cm reads them, any other path a copy made here.
         ConvConcatParts? parts = null;
         if (_convConcats.TryGetValue(n.Inputs[0], out var planned) && !_refs.ContainsKey(n.Inputs[0]))

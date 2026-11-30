@@ -124,6 +124,12 @@ struct ConvParams
 #if EPI_RES
     float* res;
 #endif
+#if EPI_ARGS > 0
+    float* e0;
+#endif
+#if EPI_ARGS > 1
+    float* e1;
+#endif
     uint N;
 };
 
@@ -868,9 +874,9 @@ void conv_cm(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Conv
                 v += p.bias[o];
 #endif
 #if EPI && EPI_RES
-                v = conv_epi(v, inside[e] ? p.res[at[e]] : 0.0);
+                v = CONV_EPI_AT(v, inside[e] ? p.res[at[e]] : 0.0, o);
 #elif EPI
-                v = conv_epi(v, 0.0);
+                v = CONV_EPI_AT(v, 0.0, o);
 #endif
 #endif
                 vs[e] = v;

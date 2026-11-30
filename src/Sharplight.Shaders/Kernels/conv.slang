@@ -24,6 +24,12 @@ struct ConvParams
 #if EPI_RES
     float* res;
 #endif
+#if EPI_ARGS > 0
+    float* e0;
+#endif
+#if EPI_ARGS > 1
+    float* e1;
+#endif
     uint N;
 };
 
@@ -166,7 +172,7 @@ void conv_gemm(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Co
 #if HAS_BIAS
             v += p.bias[o];
 #endif
-            CONV_EPI(v, idx);
+            CONV_EPI(v, idx, o);
 #endif
             p.y[idx + uint64_t(n) * Y_GAP] = v;
         }
@@ -184,6 +190,12 @@ struct ReduceParams
 #if EPI_RES
     float* res;
 #endif
+#if EPI_ARGS > 0
+    float* e0;
+#endif
+#if EPI_ARGS > 1
+    float* e1;
+#endif
     uint total;
 };
 
@@ -198,7 +210,7 @@ void conv_splitk_reduce(uint3 dtid : SV_DispatchThreadID, uniform ReduceParams p
 #if HAS_BIAS
     s += p.bias[(i / HW) % O];
 #endif
-    CONV_EPI(s, i);
+    CONV_EPI(s, i, (i / HW) % O);
     p.y[uint64_t(i) + uint64_t(i / (O * HW)) * Y_GAP] = s;
 }
 #endif
@@ -212,6 +224,12 @@ struct DwParams
     float* y;
 #if EPI_RES
     float* res;
+#endif
+#if EPI_ARGS > 0
+    float* e0;
+#endif
+#if EPI_ARGS > 1
+    float* e1;
 #endif
     uint total;
 };
@@ -299,7 +317,7 @@ void conv_dw(uint3 dtid : SV_DispatchThreadID, uniform DwParams p)
 #if HAS_BIAS
         r += p.bias[o];
 #endif
-        CONV_EPI(r, base + v);
+        CONV_EPI(r, base + v, o);
         p.y[base + v + uint64_t(n) * Y_GAP] = r;
     }
 }
@@ -316,6 +334,12 @@ struct NarrowParams
     float* y;
 #if EPI_RES
     float* res;
+#endif
+#if EPI_ARGS > 0
+    float* e0;
+#endif
+#if EPI_ARGS > 1
+    float* e1;
 #endif
     uint total;   // N * HO * WO output pixels
 };
@@ -387,7 +411,7 @@ void conv_narrow(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform 
         s += p.bias[o];
 #endif
         uint idx = (opix / HW * O + o) * HW + opix % HW;
-        CONV_EPI(s, idx);
+        CONV_EPI(s, idx, o);
         p.y[uint64_t(idx) + uint64_t(opix / HW) * Y_GAP] = s;
     }
 }

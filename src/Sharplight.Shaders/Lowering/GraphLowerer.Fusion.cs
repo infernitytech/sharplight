@@ -631,8 +631,9 @@ public sealed partial class GraphLowerer
     }
 
     /// <summary>
-    /// A plain elementwise group whose inputs are one Conv output (read nowhere else) and at most one other value of the
-    /// same shape (a residual) becomes the conv's store epilogue: e.g. Relu, or Add(conv, shortcut) + Relu in ResNets.
+    /// A plain elementwise group whose inputs are one Conv output (read nowhere else), at most one other value of the
+    /// same shape (a residual) and at most <see cref="MaxConvEpilogueArgs"/> scalars or per-channel vectors becomes the conv's store
+    /// epilogue: e.g. Relu, Add(conv, shortcut) + Relu in ResNets, or Mul by a constant (RAFT's mask head).
     /// The conv then runs at the group's place, so no unit in between may write state.
     /// </summary>
     private void FoldConvEpilogues(List<LoweringUnit> units, Dictionary<Value, List<Node>> consumers)
@@ -659,14 +660,15 @@ public sealed partial class GraphLowerer
             var inGroup = group.ToHashSet();
             var external = group.SelectMany(n => n.Inputs).Where(v => v.Producer is null || !inGroup.Contains(v.Producer)).Distinct().ToList();
             var conv = external.Select(v => v.Producer).OfType<Node>().FirstOrDefault(p => p.Op.Name == "Conv" && position.ContainsKey(p));
-            if (conv is null || external.Count > 2 || _segmentOutputs.Contains(conv.Output) || conv.Output.Type != DataType.F32
+            if (conv is null || external.Count > MaxConvEpilogueArgs + 2 || _segmentOutputs.Contains(conv.Output) || conv.Output.Type != DataType.F32
                 || conv.Output.Shape.Rank != 4 || consumers[conv.Output].Any(c => !inGroup.Contains(c)))
             {
                 continue;
             }
 
             var shape = conv.Output.Shape;
-            if (external.Any(v => v != conv.Output && (v.Type != DataType.F32 || !v.Shape.Equals(shape)))
+            var kinds = external.Where(v => v != conv.Output).Select(v => ConvEpilogueArgKind(v, shape)).ToList();
+            if (kinds.Any(k => k < 0) || kinds.Count(k => k == 2) > 1 || kinds.Count(k => k != 2) > MaxConvEpilogueArgs
                 || group.Any(n => !n.Output.Shape.Equals(shape)))
             {
                 continue;
@@ -686,6 +688,37 @@ public sealed partial class GraphLowerer
         }
 
         units.RemoveAll(removed.Contains);
+    }
+
+    /// <summary>Most extra operands (scalars, per-channel vectors; besides the conv value and a residual) a conv store epilogue reads.</summary>
+    private const int MaxConvEpilogueArgs = 2;
+
+    /// <summary>
+    /// How a conv epilogue reads <paramref name="v"/> for conv output shape <paramref name="shape"/> [N, O, HO, WO]: 0 one scalar,
+    /// 1 one value per output channel ([O, 1, 1] or [1, O, 1, 1]), 2 a residual of the output's shape indexed like the output; -1 when
+    /// it fits none of these or is not f32.
+    /// </summary>
+    private static int ConvEpilogueArgKind(Value v, Shape shape)
+    {
+        if (v.Type != DataType.F32)
+        {
+            return -1;
+        }
+
+        if (v.Shape.Equals(shape))
+        {
+            return 2;
+        }
+
+        int rank = v.Shape.Rank;
+        bool OneAt(int i) => !v.Shape[i].IsSymbolic && v.Shape[i].Fixed == 1;
+        if (rank <= 4 && Enumerable.Range(0, rank).All(OneAt))
+        {
+            return 0;
+        }
+
+        return rank is 3 or 4 && v.Shape[rank - 3] is { IsSymbolic: false } c && shape[1] is { IsSymbolic: false } o && c.Fixed == o.Fixed
+               && OneAt(rank - 2) && OneAt(rank - 1) && (rank == 3 || OneAt(0)) ? 1 : -1;
     }
 
     /// <summary>
