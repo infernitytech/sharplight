@@ -10,7 +10,6 @@ Visual late interaction (#221, ColPali / ColQwen2):
 - Hugging Face import of `colpali` and `colqwen2`; new `IVisualDocumentEmbedder : IMultiVectorEmbedder` (`EmbedImagesAsync(images)`), created for
   such models wherever an `IMultiVectorEmbedder` is.
 
-torchao int4 and intx checkpoints (#185):
 Per-token detokenization of ▁ vocabularies with a dummy space prefix (#524):
 
 - `--trace` streams its text through `StreamingDecoder`, and `--logits` and serving logprobs render a token's own text
