@@ -25681,7 +25681,7 @@ Checked on CUDA (the same Slang kernel through NVRTC, matrix features disabled b
 now covers D = 80, 96, 128, 160 and 256 (masks per key and per query, cross attention, batched, key ranges at 1500 rows) at
 5e-6 against the CPU oracle; the kernel dumps confirm `fes` with `FS_DS=2 / 4` serves them. `SimtEncoderFlashCodeTests` compiles the
 wide forms to SPIR-V, CUDA C++ and Metal without a device. This host has no working Vulkan driver, so the timing on an integrated
-GPU (the case `fes` exists for) is a follow-up (#427).
+GPU (the case `fes` exists for) is a follow-up (#514; NVIDIA Vulkan: §239).
 
 ### 210.2 `ConcurrentWorkgroups` from the compute units
 
@@ -25713,7 +25713,7 @@ A/B with `SHARPLIGHT_CONCURRENT_WORKGROUPS=0` (the old discrete default) against
 whose only change from the fix is vit's strict cell; mobilenetv2 b8 fast moved ±3 % between runs on both settings. yolov10n has a fixed
 batch of 1; the "fast" cells fail parity against the strict references by design.) The tensor-core paths do not read the hint; the
 SIMT GEMM gains from the smaller split-K target. Vulkan discrete GPUs (RTX 4090: 128 x 1536 → 768; RTX PRO 6000: 188 x 1536 → 1128) and
-integrated RADV GPUs (whose hint moves off 64) are not measured here: follow-up #427. Raw data: `bench/results/s210/`.
+integrated RADV GPUs (whose hint moves off 64) are not measured here: §239 (#427) measures the RTX 4090, #514 is for RADV. Raw data: `bench/results/s210/`.
 
 ## 211. Split-f16 activations written by the producing LayerNorm, a narrow split pass for short rows (strict: convnext-tiny b8 4.20 → 4.05 ms, vit-base b8 9.29 → 9.22 ms, b1 2.24 → 2.22 ms; fast precision: convnext b8 2.67 → 2.51 ms; outputs unchanged) (RTX PRO 4500 Blackwell, CUDA) (2026-11-30)
 
@@ -27629,3 +27629,69 @@ SIZES=1,2,3,4 bench/results/s238/sweep.sh <model> "inv4-old:SHARPLIGHT_ROW_INVAR
   "plain-old:SHARPLIGHT_ROW_INVARIANT=0 SHARPLIGHT_MV_XSUM=0" "plain-new:SHARPLIGHT_ROW_INVARIANT=0"
 SHARPLIGHT_MV_XSUM=0|1 SHARPLIGHT_TRACE_LOGITS=out.bin sharplight <model> --provider cuda -p "..." -n 48 --trace out.json   # then cmp
 ```
+
+## 239. `ConcurrentWorkgroups` and `fes` above head size 64 on Vulkan: the derived hint is neutral or better after a conv-tiling fix (SIMT convs of resnet50 b8 -20 %, depth-anything b1 -11 %, mobilenetv2 b1 +35 % regression removed); `fes` 4-12x the per-query kernel at D = 96 / 128 (RTX 4090, Vulkan) (2026-11-30)
+
+Issue #427, the Vulkan half of §210. This host has no RADV iGPU (both PCI GPUs are RTX 4090); the integrated-GPU half is #514.
+Derived hint (`sharplight --devices`): 768 on both RTX 4090, 64 on llvmpipe (unchanged; it reports no compute units).
+
+### 239.1 A/B of the hint (Vulkan, driver 610.57.04)
+
+`bench/results/s239/ab.sh` (OnnxBench, 300 runs / 4 s, GPU min ms over the repetitions, old = `SHARPLIGHT_CONCURRENT_WORKGROUPS=0`).
+Method note: with the arms always in the same order and only 40 runs, the first arm of a cell measured up to 4x too slow at b1 (cold
+compile, the GPU still in P5: `ab_4090_confounded_clocks.txt`). Every cell is now warmed up once with both arms and the order
+swaps per repetition. Tensor-core paths do not read the hint; "nomatrix" disables the tensor cores and shows the SIMT tilings.
+
+Before the fix (`ab_4090.txt`, 3 repetitions), strict / fast moved within the boost-clock noise (about 8 %, single samples) and `--no-split-f16`
+(SIMT GEMMs) gained: vit b1 / b8 -1.4 / -2.7 %, depth-anything b8 -1.1 %. nomatrix:
+
+| model | batch | old | derived (before) | derived (fixed) |
+|---|---|---|---|---|
+| resnet50 | 1 | 1.181 | 1.034 | 1.036 |
+| resnet50 | 8 | 6.084 | 4.857 | 4.865 |
+| mobilenetv2 | 1 | 0.322 | 0.434 (+35 %) | 0.322 |
+| mobilenetv2 | 8 | 0.914 | 0.914 | 0.904 |
+| densenet-9 | 1 | 1.584 | 1.792 (+13 %) | 1.551 |
+| yolov10n | 1 | 1.225 | 1.245 (+2 %) | 1.210 |
+| depth-anything-v2-base | 1 | 5.297 | 4.779 | 4.791 |
+| depth-anything-v2-base | 8 | 22.24 | 21.23 | 21.36 |
+| vit-base | 1 | 2.679 | 2.646 | 2.651 |
+| vit-base | 8 | 10.50 | 10.22 | 10.25 |
+| bert-base | 1 / 8 | 0.930 / 1.767 | 0.930 / 1.767 | 0.933 / 1.771 |
+
+(The fixed column is a second run, `ab_4090_fixed.txt`, 2 repetitions, whose own old values were 1.204 / 6.110 / 0.322 / 0.917 / 1.589 /
+1.234 / 5.355 / 22.36 / 2.681 / 10.53 / 0.932 / 1.771; its remaining modes, `ab_4090_fixed_rest.txt`, show no regression. mobilenetv2 b1's
+old value reads 0.293 in single samples at a higher boost clock, the 0.322 / 0.434 pair is from the same clock state.
+densenet-9 and yolov10n have a fixed batch of 1.) CUDA, the same nomatrix check on the fixed build (`ab_4090_fixed_cuda.txt`): resnet50
+b1 / b8 1.002 / 4.331 → 0.896 / 3.842, mobilenetv2 and densenet unchanged.
+
+**Cause.** `ChooseConv` counts workgroups in 256-thread units whenever the hint is known, a rule for integrated GPUs. Discrete GPUs now have
+a hint, so it applied to them: the units make the 64-thread tiles look small, and a convolution that cannot fill the GPU anyway took
+larger, half-empty tiles (160 → 960 1x1 8.2 → 13.3 µs; profiles per conv: `prof_*_old.txt` against `prof_*_derived.txt`). The K split's count of units, in contrast, is what
+gains on resnet50 (3x3 convs split 16 ways instead of 9).
+
+**Fix.** Above `SimtSmallDeviceWorkgroups` (128) a convolution takes the weighted tile choice only from `TargetWorkgroups` x 64 x 64 x 32
+multiply-adds; smaller ones pick their tile by the plain count. Both use units for the K split. Convs of up to 25 M multiply-adds lost
+on the weighted tiles, those of 100 M gained. The variants measured (`variants.txt`): v0 old, v1 weighted everywhere, v2 raw tile + weighted split, v5 / v6
+weighted tiles from 16 / 32 K steps (6 was kept). Small devices and an unknown hint keep their tilings.
+
+### 239.2 `fes` above head size 64
+
+`FullAttentionTests` pass on NVIDIA Vulkan (45 with `SimtEncoderFlashCodeTests`), `WithoutMatrixUnits` on llvmpipe (14), where the bench confirms that `fes` runs.
+`BenchTests.EncoderAttentionWithoutMatrixUnits` (new; matrix units disabled, 500 ms warm-up, min of 200) against
+`SHARPLIGHT_ATTN_FES=0` on the RTX 4090 (`fes_4090.txt`, 3 repetitions, ms):
+
+| heads x head size | rows | per-query kernel | `fes` |
+|---|---|---|---|
+| 12 x 64 | 197 | 0.113 | 0.033 |
+| 8 x 96 | 512 | 0.684 | 0.112 |
+| 8 x 128 | 197 | 0.154-0.162 | 0.040 |
+| 8 x 128 | 512 | 0.897 | 0.158 |
+| 8 x 128 | 1500 | 7.41 | 0.620 |
+| 4 x 256 | 197 | 0.151 | 0.145 |
+| 4 x 256 | 1500 | 7.28 | 2.00 |
+
+No form loses; D = 256 at 197 rows is level. llvmpipe timings (`fes_llvmpipe.txt`) are there for completeness only (software rasterizer, one arm).
+Tests: the `*Conv*` classes fail the same 14 (default) and 29 (nomatrix) cases on main and on this branch: the scaled
+channels-last conv assertions of #468 by default, the same kind of launch assertion (no tensor-core conv launch to find) without matrix units.
+Raw data: `bench/results/s239/`.

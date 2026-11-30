@@ -338,8 +338,8 @@ Numbers below refer to sections of [benchmarks.md](benchmarks.md).
   - convnext b8 1.5x strict (low-K GEMMs, split-K reductions; it has no data concatenations, §226); raft-large on CUDA
     (§228): strict 0.86x / fast 0.61x of TensorRT after the softmax-weighted-sum fold and 128 x 128 bmm tiles; left: the correlation
     bmm on SIMT in both precisions (1.28 ms, #464) and 73 of its 129 concatenations, 48 of them ConvGRU copies of a shared input (#465);
-  - `fes` serves head sizes up to 256 and `ConcurrentWorkgroups` comes from the compute-unit query (§210, #73); not yet timed
-    on an integrated GPU or Vulkan discrete GPUs (#427);
+  - `fes` serves head sizes up to 256 and `ConcurrentWorkgroups` comes from the compute-unit query (§210, #73; Vulkan RTX 4090 §239);
+    not yet timed on an integrated RADV GPU (#514);
   - CPU Winograd on the channels-last layout (§117) wins only with AVX2 at batch ≥ 4; CPU vit b8 1.03x of ORT CPU after the
     L2-blocked GEMM on prepacked weights (§152; Faster / Mask R-CNN on the CPU now 0.86 / 0.98x, vit b1 1.00x, resnet50 b8 0.95x).
 - **Sharplight Studio**: desktop app (Avalonia) for model search, download, conversion, chat and serving.

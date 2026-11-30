@@ -1,0 +1,111 @@
+== fes=1
+BENCH encoder attention H=12 D=64 T=197 NVIDIA GeForce RTX 4090:     0.033 ms
+     6.346 ms  91.8%    200x  min     30.7 us  attention fes T=197
+     0.563 ms   8.2%    200x  min      2.0 us  attention combine combine T=197
+BENCH encoder attention H=8 D=128 T=197 NVIDIA GeForce RTX 4090:     0.040 ms
+     7.784 ms  94.1%    200x  min     38.0 us  attention fes T=197
+     0.484 ms   5.9%    200x  min      1.7 us  attention combine combine T=197
+BENCH encoder attention H=8 D=128 T=512 NVIDIA GeForce RTX 4090:     0.158 ms
+    31.072 ms  96.6%    200x  min    153.2 us  attention fes T=512
+     1.080 ms   3.4%    200x  min      4.4 us  attention combine combine T=512
+BENCH encoder attention H=8 D=128 T=1500 NVIDIA GeForce RTX 4090:     0.619 ms
+   123.265 ms  98.8%    200x  min    611.6 us  attention fes T=1500
+     1.558 ms   1.2%    200x  min      7.0 us  attention combine combine T=1500
+BENCH encoder attention H=8 D=96 T=512 NVIDIA GeForce RTX 4090:     0.112 ms
+    21.888 ms  95.8%    200x  min    108.1 us  attention fes T=512
+     0.956 ms   4.2%    200x  min      3.8 us  attention combine combine T=512
+BENCH encoder attention H=4 D=256 T=197 NVIDIA GeForce RTX 4090:     0.145 ms
+    28.886 ms  98.4%    200x  min    143.5 us  attention fes T=197
+     0.460 ms   1.6%    200x  min      1.4 us  attention combine combine T=197
+BENCH encoder attention H=4 D=256 T=1500 NVIDIA GeForce RTX 4090:     1.995 ms
+   398.379 ms  99.4%    200x  min   1983.6 us  attention fes T=1500
+     2.521 ms   0.6%    200x  min     11.8 us  attention combine combine T=1500
+== fes=0
+BENCH encoder attention H=12 D=64 T=197 NVIDIA GeForce RTX 4090:     0.113 ms
+    22.824 ms 100.0%    200x  min    112.9 us  attention main T=197
+BENCH encoder attention H=8 D=128 T=197 NVIDIA GeForce RTX 4090:     0.162 ms
+    32.735 ms 100.0%    200x  min    162.2 us  attention main T=197
+BENCH encoder attention H=8 D=128 T=512 NVIDIA GeForce RTX 4090:     0.897 ms
+   183.879 ms 100.0%    200x  min    897.2 us  attention main T=512
+BENCH encoder attention H=8 D=128 T=1500 NVIDIA GeForce RTX 4090:     7.407 ms
+  1484.098 ms 100.0%    200x  min   7407.0 us  attention main T=1500
+BENCH encoder attention H=8 D=96 T=512 NVIDIA GeForce RTX 4090:     0.684 ms
+   139.161 ms 100.0%    200x  min    684.0 us  attention main T=512
+BENCH encoder attention H=4 D=256 T=197 NVIDIA GeForce RTX 4090:     0.151 ms
+    30.506 ms 100.0%    200x  min    150.9 us  attention main T=197
+BENCH encoder attention H=4 D=256 T=1500 NVIDIA GeForce RTX 4090:     7.282 ms
+  1457.686 ms 100.0%    200x  min   7281.6 us  attention main T=1500
+== fes=1
+BENCH encoder attention H=12 D=64 T=197 NVIDIA GeForce RTX 4090:     0.033 ms
+     6.349 ms  91.8%    200x  min     30.8 us  attention fes T=197
+     0.568 ms   8.2%    200x  min      2.0 us  attention combine combine T=197
+BENCH encoder attention H=8 D=128 T=197 NVIDIA GeForce RTX 4090:     0.040 ms
+     7.784 ms  94.0%    200x  min     38.0 us  attention fes T=197
+     0.498 ms   6.0%    200x  min      1.7 us  attention combine combine T=197
+BENCH encoder attention H=8 D=128 T=512 NVIDIA GeForce RTX 4090:     0.157 ms
+    31.080 ms  96.6%    200x  min    152.9 us  attention fes T=512
+     1.084 ms   3.4%    200x  min      4.5 us  attention combine combine T=512
+BENCH encoder attention H=8 D=128 T=1500 NVIDIA GeForce RTX 4090:     0.621 ms
+   123.498 ms  98.7%    200x  min    613.5 us  attention fes T=1500
+     1.564 ms   1.3%    200x  min      7.0 us  attention combine combine T=1500
+BENCH encoder attention H=8 D=96 T=512 NVIDIA GeForce RTX 4090:     0.112 ms
+    21.874 ms  95.8%    200x  min    108.1 us  attention fes T=512
+     0.963 ms   4.2%    200x  min      3.9 us  attention combine combine T=512
+BENCH encoder attention H=4 D=256 T=197 NVIDIA GeForce RTX 4090:     0.145 ms
+    28.947 ms  98.4%    200x  min    143.9 us  attention fes T=197
+     0.467 ms   1.6%    200x  min      1.5 us  attention combine combine T=197
+BENCH encoder attention H=4 D=256 T=1500 NVIDIA GeForce RTX 4090:     2.001 ms
+   399.312 ms  99.4%    200x  min   1989.7 us  attention fes T=1500
+     2.526 ms   0.6%    200x  min     11.5 us  attention combine combine T=1500
+== fes=0
+BENCH encoder attention H=12 D=64 T=197 NVIDIA GeForce RTX 4090:     0.113 ms
+    22.888 ms 100.0%    200x  min    113.2 us  attention main T=197
+BENCH encoder attention H=8 D=128 T=197 NVIDIA GeForce RTX 4090:     0.154 ms
+    32.881 ms 100.0%    200x  min    154.3 us  attention main T=197
+BENCH encoder attention H=8 D=128 T=512 NVIDIA GeForce RTX 4090:     0.898 ms
+   184.572 ms 100.0%    200x  min    898.0 us  attention main T=512
+BENCH encoder attention H=8 D=128 T=1500 NVIDIA GeForce RTX 4090:     7.418 ms
+  1484.705 ms 100.0%    200x  min   7417.5 us  attention main T=1500
+BENCH encoder attention H=8 D=96 T=512 NVIDIA GeForce RTX 4090:     0.684 ms
+   139.119 ms 100.0%    200x  min    683.8 us  attention main T=512
+BENCH encoder attention H=4 D=256 T=197 NVIDIA GeForce RTX 4090:     0.152 ms
+    30.586 ms 100.0%    200x  min    151.8 us  attention main T=197
+BENCH encoder attention H=4 D=256 T=1500 NVIDIA GeForce RTX 4090:     7.283 ms
+  1457.714 ms 100.0%    200x  min   7283.2 us  attention main T=1500
+== fes=1
+BENCH encoder attention H=12 D=64 T=197 NVIDIA GeForce RTX 4090:     0.033 ms
+     6.337 ms  91.8%    200x  min     30.8 us  attention fes T=197
+     0.566 ms   8.2%    200x  min      1.9 us  attention combine combine T=197
+BENCH encoder attention H=8 D=128 T=197 NVIDIA GeForce RTX 4090:     0.040 ms
+     7.782 ms  94.0%    200x  min     38.1 us  attention fes T=197
+     0.498 ms   6.0%    200x  min      1.7 us  attention combine combine T=197
+BENCH encoder attention H=8 D=128 T=512 NVIDIA GeForce RTX 4090:     0.157 ms
+    31.102 ms  96.7%    200x  min    152.6 us  attention fes T=512
+     1.078 ms   3.3%    200x  min      4.5 us  attention combine combine T=512
+BENCH encoder attention H=8 D=128 T=1500 NVIDIA GeForce RTX 4090:     0.621 ms
+   123.531 ms  98.8%    200x  min    613.5 us  attention fes T=1500
+     1.558 ms   1.2%    200x  min      7.1 us  attention combine combine T=1500
+BENCH encoder attention H=8 D=96 T=512 NVIDIA GeForce RTX 4090:     0.111 ms
+    21.870 ms  95.9%    200x  min    107.6 us  attention fes T=512
+     0.940 ms   4.1%    200x  min      3.8 us  attention combine combine T=512
+BENCH encoder attention H=4 D=256 T=197 NVIDIA GeForce RTX 4090:     0.145 ms
+    28.955 ms  98.4%    200x  min    143.9 us  attention fes T=197
+     0.462 ms   1.6%    200x  min      1.4 us  attention combine combine T=197
+BENCH encoder attention H=4 D=256 T=1500 NVIDIA GeForce RTX 4090:     2.001 ms
+   399.369 ms  99.4%    200x  min   1989.6 us  attention fes T=1500
+     2.522 ms   0.6%    200x  min     11.6 us  attention combine combine T=1500
+== fes=0
+BENCH encoder attention H=12 D=64 T=197 NVIDIA GeForce RTX 4090:     0.113 ms
+    22.877 ms 100.0%    200x  min    112.9 us  attention main T=197
+BENCH encoder attention H=8 D=128 T=197 NVIDIA GeForce RTX 4090:     0.154 ms
+    32.931 ms 100.0%    200x  min    154.4 us  attention main T=197
+BENCH encoder attention H=8 D=128 T=512 NVIDIA GeForce RTX 4090:     0.898 ms
+   184.473 ms 100.0%    200x  min    897.8 us  attention main T=512
+BENCH encoder attention H=8 D=128 T=1500 NVIDIA GeForce RTX 4090:     7.418 ms
+  1484.964 ms 100.0%    200x  min   7417.9 us  attention main T=1500
+BENCH encoder attention H=8 D=96 T=512 NVIDIA GeForce RTX 4090:     0.683 ms
+   139.281 ms 100.0%    200x  min    683.5 us  attention main T=512
+BENCH encoder attention H=4 D=256 T=197 NVIDIA GeForce RTX 4090:     0.151 ms
+    30.602 ms 100.0%    200x  min    151.4 us  attention main T=197
+BENCH encoder attention H=4 D=256 T=1500 NVIDIA GeForce RTX 4090:     7.283 ms
+  1457.803 ms 100.0%    200x  min   7283.3 us  attention main T=1500
