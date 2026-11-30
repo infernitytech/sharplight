@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Diagnostics;
 using Sharplight.Llm.Embeddings;
+using Sharplight.Studio.Services.Imaging;
 using Sharplight.Studio.Services.Search;
 
 namespace Sharplight.Studio.ViewModels.Search;
@@ -8,7 +9,8 @@ namespace Sharplight.Studio.ViewModels.Search;
 /// <summary>
 /// Builds and updates the index of a folder. Files whose size and modification time match the previous index are kept; a file with another
 /// time is hashed and encoded again only when its content changed; new files are added and files that are gone are dropped. Progress is
-/// checkpointed, so a cancelled or crashed run resumes where it stopped: the next run finds the finished files unchanged.
+/// checkpointed, so a cancelled or crashed run resumes where it stopped: the next run finds the finished files unchanged. A model that encodes
+/// page images (<see cref="ISearchEncoder.EncodesImages"/>) also indexes the image files, one vector set per file.
 /// </summary>
 /// <param name="parser">Reads the documents.</param>
 internal sealed class SearchIndexer(IDocumentParser parser)
@@ -19,9 +21,13 @@ internal sealed class SearchIndexer(IDocumentParser parser)
     /// <summary>The most passages one document contributes.</summary>
     public const int MaxChunksPerFile = 4000;
 
+    /// <summary>The largest image file indexed.</summary>
+    public const long MaxImageBytes = 64L << 20;
+
     private const int BatchSize = 16;
     private const int CheckpointFiles = 25;
     private static readonly TimeSpan s_checkpointInterval = TimeSpan.FromSeconds(30);
+    private static readonly TimeSpan s_cheapCheckpoint = TimeSpan.FromMilliseconds(250);
     private static readonly HashSet<string> s_skippedFolders = new(StringComparer.OrdinalIgnoreCase) { ".git", ".hg", ".svn", "node_modules" };
 
     /// <summary>Brings the index of <paramref name="folder"/> up to date.</summary>
@@ -73,7 +79,7 @@ internal sealed class SearchIndexer(IDocumentParser parser)
         }
 
         report(null, "Listing documents");
-        var disk = await Task.Run(() => List(folder), cancellationToken).ConfigureAwait(false);
+        var disk = await Task.Run(() => List(folder, encoder.EncodesImages), cancellationToken).ConfigureAwait(false);
         var present = disk.Select(entry => entry.Relative).ToHashSet(StringComparer.Ordinal);
         int removed = 0;
         foreach (string gone in state.Keys.Where(path => !present.Contains(path)).ToList())
@@ -84,7 +90,7 @@ internal sealed class SearchIndexer(IDocumentParser parser)
 
         int added = 0, changed = 0, unchanged = 0, failed = 0, sinceCheckpoint = 0;
         var clock = Stopwatch.StartNew();
-        var lastCheckpoint = TimeSpan.Zero;
+        TimeSpan lastCheckpoint = TimeSpan.Zero, checkpointCost = TimeSpan.Zero;
         try
         {
             for (int i = 0; i < disk.Count; i++)
@@ -120,11 +126,17 @@ internal sealed class SearchIndexer(IDocumentParser parser)
                 }
 
                 sinceCheckpoint++;
-                if (checkpoint is not null && (sinceCheckpoint >= CheckpointFiles || clock.Elapsed - lastCheckpoint > s_checkpointInterval))
+
+                // A checkpoint writes the whole index (page images: gigabytes for thousands), so an expensive one waits ten times its cost.
+                var since = clock.Elapsed - lastCheckpoint;
+                if (checkpoint is not null && (sinceCheckpoint >= CheckpointFiles || since > s_checkpointInterval)
+                    && (checkpointCost < s_cheapCheckpoint || since > 10 * checkpointCost))
                 {
+                    var started = clock.Elapsed;
                     checkpoint(Build(folder, modelId, encoder, chunkCharacters, overlapCharacters, state));
                     sinceCheckpoint = 0;
                     lastCheckpoint = clock.Elapsed;
+                    checkpointCost = lastCheckpoint - started;
                 }
             }
         }
@@ -140,11 +152,11 @@ internal sealed class SearchIndexer(IDocumentParser parser)
 
     private static string Relative(string folder, string path) => Path.GetRelativePath(folder, path).Replace('\\', '/');
 
-    private List<(string Path, string Relative, FileInfo Info)> List(string folder)
+    private List<(string Path, string Relative, FileInfo Info)> List(string folder, bool images)
     {
         var options = new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true, AttributesToSkip = FileAttributes.System | FileAttributes.ReparsePoint };
         return [.. Directory.EnumerateFiles(folder, "*", options)
-            .Where(parser.CanParse)
+            .Where(path => parser.CanParse(path) || (images && ImageFiles.IsImage(path)))
             .Select(path => (Path: path, Relative: Relative(folder, path)))
             .Where(entry => !entry.Relative.Split('/').SkipLast(1).Any(s_skippedFolders.Contains))
             .Order(Comparer<(string Path, string Relative)>.Create((a, b) => string.CompareOrdinal(a.Relative, b.Relative)))
@@ -156,9 +168,11 @@ internal sealed class SearchIndexer(IDocumentParser parser)
         ISearchEncoder encoder, int chunkCharacters, int overlapCharacters, CancellationToken cancellationToken)
     {
         long ticks = info.LastWriteTimeUtc.Ticks;
-        if (info.Length > parser.MaxBytes(path))
+        bool isImage = encoder.EncodesImages && ImageFiles.IsImage(path);
+        long maxBytes = isImage ? MaxImageBytes : parser.MaxBytes(path);
+        if (info.Length > maxBytes)
         {
-            return (new IndexedFile(relative, info.Length, ticks, "", $"Larger than {parser.MaxBytes(path) >> 20} MB"), [], false);
+            return (new IndexedFile(relative, info.Length, ticks, "", $"Larger than {maxBytes >> 20} MB"), [], false);
         }
 
         try
@@ -167,6 +181,14 @@ internal sealed class SearchIndexer(IDocumentParser parser)
             if (old is { } known && known.File.Hash == hash && known.File.Error.Length == 0)
             {
                 return (known.File with { Size = info.Length, ModifiedTicks = ticks }, known.Chunks, false);
+            }
+
+            if (isImage)
+            {
+                var image = await Task.Run(() => ImageFiles.Read(path), cancellationToken).ConfigureAwait(false);
+                var encoded = await encoder.EncodeImageAsync(image, cancellationToken).ConfigureAwait(false);
+                var page = new IndexedChunk(path, 0, Path.GetFileName(path), encoded.Dense) { Sparse = encoded.Sparse, Tokens = encoded.Tokens is { } rows ? SearchIndex.ToHalf(rows) : null };
+                return (new IndexedFile(relative, info.Length, ticks, hash), [page], true);
             }
 
             var sections = await Task.Run(() => parser.Parse(path, cancellationToken), cancellationToken).ConfigureAwait(false);

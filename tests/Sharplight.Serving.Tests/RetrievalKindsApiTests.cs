@@ -7,7 +7,9 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Sharplight.AspNetCore;
 using Sharplight.Hosting.Loaders;
+using Sharplight.Imaging;
 using Sharplight.Llm.Serving.Hosting;
+using Sharplight.Vision;
 
 namespace Sharplight.Serving.Tests;
 
@@ -20,6 +22,8 @@ public sealed class RetrievalKindsApiTests : IAsyncLifetime
     private readonly FakeEmbedder _dense = new();
     private readonly FakeSparseEmbedder _sparse = new();
     private readonly FakeMultiVectorEmbedder _colbert = new();
+    private readonly FakeVisualDocumentEmbedder _colpali = new();
+    private readonly FakeVisualDocumentEmbedder _hostColpali = new();
     private readonly FakeSparseEmbedder _hostSparse = new();
     private readonly FakeMultiVectorEmbedder _hostColbert = new();
     private ModelHost _host = null!;
@@ -34,7 +38,7 @@ public sealed class RetrievalKindsApiTests : IAsyncLifetime
         b.Logging.ClearProviders();
         b.Services.AddSharplightServer(_host, options => options.ServeHostModels = true);
         b.Services.AddSharplightEmbeddings(_dense).AddSharplightSparseEmbeddings(_sparse).AddSharplightMultiVectorEmbeddings(_colbert)
-            .AddSharplightReranker(_colbert, "colbert-rerank");
+            .AddSharplightMultiVectorEmbeddings(_colpali).AddSharplightReranker(_colbert, "colbert-rerank");
         _app = b.Build();
         _app.UseSharplightServer();
         _app.MapSharplightServer();
@@ -42,6 +46,7 @@ public sealed class RetrievalKindsApiTests : IAsyncLifetime
         _client = _app.GetTestClient();
         Register("host-splade", ModelKind.Embedding, _hostSparse);
         Register("host-colbert", ModelKind.Embedding, _hostColbert);
+        Register("host-colpali", ModelKind.Embedding, _hostColpali);
         Register("host-colbert-rerank", ModelKind.Reranker, _hostColbert);
     }
 
@@ -159,6 +164,100 @@ public sealed class RetrievalKindsApiTests : IAsyncLifetime
 
         (s, _) = await Post("/v1/multi-vector", """{"model":"fake-embed","input":"ab"}""");
         Assert.Equal(HttpStatusCode.NotFound, s);
+    }
+
+    /// <summary>A PNG (base64) whose pixels are (<paramref name="red"/>, 7, 0).</summary>
+    private static string Png(int width, int height, byte red)
+        => Convert.ToBase64String(PngCodec.Encode(new ImageInput(width, height, [.. Enumerable.Repeat<byte[]>([red, 7, 0], width * height).SelectMany(pixel => pixel)])));
+
+    [Theory]
+    [InlineData("/v1/embeddings", "fake-colpali", "embedding")]
+    [InlineData("/v1/embeddings", "host-colpali", "embedding")]
+    [InlineData("/v1/multi-vector", "fake-colpali", "embeddings")]
+    [InlineData("/v1/multi-vector", "host-colpali", "embeddings")]
+    public async Task VisualModelsEmbedPageImages(string path, string model, string field)
+    {
+        // Images (data URL and bare base64) and texts mixed, answered in request order.
+        var (s, body) = await Post(path, $$"""
+            {"model":"{{model}}","input":[{"image":"data:image/png;base64,{{Png(2, 3, 5)}}"},"ab",{"text":"c"},{"image":"{{Png(4, 1, 9)}}"}],"input_type":"document"}
+            """);
+        Assert.Equal(HttpStatusCode.OK, s);
+        var data = body.GetProperty("data");
+        Assert.Equal([3, 2, 1, 1], data.EnumerateArray().Select(item => item.GetProperty(field).GetArrayLength()));
+        Assert.Equal([0, 1, 2, 3], data.EnumerateArray().Select(item => item.GetProperty("index").GetInt32()));
+        Assert.Equal([2f, 3f, 5f, 7f], data[0].GetProperty(field)[2].EnumerateArray().Select(e => e.GetSingle()));
+        Assert.Equal([0f, 1f, 0f, 0f], data[1].GetProperty(field)[0].EnumerateArray().Select(e => e.GetSingle()));
+        Assert.Equal([4f, 1f, 9f, 7f], data[3].GetProperty(field)[0].EnumerateArray().Select(e => e.GetSingle()));
+        Assert.Equal(7, body.GetProperty("usage").GetProperty("total_tokens").GetInt32());
+
+        // A single image, base64 vectors.
+        (s, body) = await Post(path, $$"""{"model":"{{model}}","input":{"image":"{{Png(1, 1, 3)}}"},"encoding_format":"base64"}""");
+        Assert.Equal(HttpStatusCode.OK, s);
+        Assert.Equal(16, Convert.FromBase64String(body.GetProperty("data")[0].GetProperty(field)[0].GetString()!).Length);
+
+        // Queries are text.
+        (s, body) = await Post(path, $$"""{"model":"{{model}}","input":[{"text":"ab"}],"input_type":"query"}""");
+        Assert.Equal(HttpStatusCode.OK, s);
+        Assert.Equal(3, body.GetProperty("data")[0].GetProperty(field).GetArrayLength());
+    }
+
+    [Theory]
+    [InlineData("fake-embed")]
+    [InlineData("fake-splade")]
+    [InlineData("fake-colbert")]
+    [InlineData("host-splade")]
+    [InlineData("host-colbert")]
+    public async Task OtherModelsRefuseImages(string model)
+    {
+        foreach (string input in new[] { $$"""{"image":"{{Png(1, 1, 1)}}"}""", $$"""["a",{"image":"{{Png(1, 1, 1)}}"}]""" })
+        {
+            var (s, body) = await Post("/v1/embeddings", $$"""{"model":"{{model}}","input":{{input}}}""");
+            Assert.Equal(HttpStatusCode.BadRequest, s);
+            Assert.Equal("input", body.GetProperty("error").GetProperty("param").GetString());
+            Assert.Contains("image", body.GetProperty("error").GetProperty("message").GetString());
+        }
+    }
+
+    [Theory]
+    [InlineData("""[{"image":"https://example.com/page.png"}]""", "not fetched")]
+    [InlineData("""[{"image":"not base64!"}]""", "base64")]
+    [InlineData("""[{"image":"data:image/png;base64"}]""", "data URL")]
+    [InlineData("""[{"image":"AAECAwQFBgc="}]""", "input[0] could not be decoded")]
+    [InlineData("""[{"image":""}]""", "could not be decoded")]
+    [InlineData("""[{"image":"AAAA","text":"both"}]""", "must be")]
+    [InlineData("""[{"caption":"neither"}]""", "must be")]
+    [InlineData("""[]""", "empty")]
+    [InlineData("""[1,2]""", "Token-id")]
+    public async Task RefusesMalformedImageInputs(string input, string message)
+    {
+        var (s, body) = await Post("/v1/multi-vector", $$"""{"model":"fake-colpali","input":{{input}}}""");
+        Assert.Equal(HttpStatusCode.BadRequest, s);
+        Assert.Contains(message, body.GetProperty("error").GetProperty("message").GetString());
+    }
+
+    [Fact]
+    public async Task ImagesAreDocuments_AndLimitsApply()
+    {
+        var (s, body) = await Post("/v1/multi-vector", $$"""{"model":"fake-colpali","input":[{"image":"{{Png(1, 1, 1)}}"}],"input_type":"query"}""");
+        Assert.Equal(HttpStatusCode.BadRequest, s);
+        Assert.Equal("input_type", body.GetProperty("error").GetProperty("param").GetString());
+
+        var models = _app.Services.GetRequiredService<RetrievalModels>();
+        models.MaxImagePixels = 8;
+        models.MaxImageInputs = 4;
+
+        // Groups of at most 8 decoded pixels: 6 + 2, then 6.
+        string images = string.Join(',', new[] { Png(2, 3, 1), Png(2, 1, 2), Png(3, 2, 3) }.Select(png => $$"""{"image":"{{png}}"}"""));
+        (s, body) = await Post("/v1/multi-vector", $$"""{"model":"fake-colpali","input":[{{images}}]}""");
+        Assert.Equal(HttpStatusCode.OK, s);
+        Assert.Equal([2, 1], _colpali.ImageCalls);
+        Assert.Equal([1f, 2f, 3f], body.GetProperty("data").EnumerateArray().Select(item => item.GetProperty("embeddings")[0][2].GetSingle()));
+
+        (s, body) = await Post("/v1/multi-vector", $$"""{"model":"fake-colpali","input":[{"image":"{{Png(3, 3, 1)}}"}]}""");
+        Assert.Equal(HttpStatusCode.BadRequest, s);
+        Assert.Contains("limit", body.GetProperty("error").GetProperty("message").GetString());
+        (s, _) = await Post("/v1/multi-vector", $$"""{"model":"fake-colpali","input":[{{images}},{{images}}]}""");
+        Assert.Equal(HttpStatusCode.BadRequest, s);
     }
 
     [Theory]
