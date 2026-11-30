@@ -25993,7 +25993,7 @@ mode; all four modes in the raw files), main 5e5f56ff against this branch in the
 Checks on CUDA: `*RowInvariance*` (Sharplight.Vulkan.Tests with `SHARPLIGHT_TEST_PROVIDER=cuda`, 181 tests), MatMulTests / FusionTests /
 MoeTests / MatMulEpilogueTests (437), Families `VerificationRowInvarianceTests` and `IntDotAccuracyTests` (Qwen3-0.6B Q8_0 / Q4_K_M; the large models skip): all pass.
 
-## 219. ONNX LinearAttention, grouped query heads: the key/value-head work once per key/value head (`KV_SHARED`; 32 query heads over 8 of 128, T = 4096: GPU time 2.08 → 1.80 ms gated delta, 1.48 → 1.31 ms gated; wall 6.28 → 6.02 / 5.67 → 5.50 ms); one state per key/value head not built (RTX PRO 4500 Blackwell, CUDA) (2026-11-29)
+## 219. ONNX LinearAttention, grouped query heads: the key/value-head work once per key/value head (`KV_SHARED`; 32 query heads over 8 of 128, T = 4096: GPU time 2.08 → 1.80 ms gated delta, 1.48 → 1.31 ms gated; wall 6.28 → 6.02 / 5.67 → 5.50 ms; Vulkan GPU time −8 … −12 %); one state per key/value head not built (RTX PRO 4500 Blackwell, CUDA) (2026-11-29)
 
 Issue #277 (follow-up of §159). Since §159 grouped query heads (q_heads = r·kv_heads) run as r virtual heads per key/value head
 (`KV_REP`), and every virtual head computed its key/value head's k planes, cumulative decay G, K Kᵀ, the solve and Tb again.
@@ -26042,8 +26042,8 @@ rounds, the better one each; wall times are dominated by the 64 MB q upload and 
 
 Accuracy: `DeviceExtendedOpsTests.ChunkedDeltaRule_MatchesCpu` (12 cases, 2-8 query heads over 2) passes on CUDA in both forms. With
 `SHARPLIGHT_DELTA_CHUNK_PARTS=1` the same six cases as in §159 exceed 1e-4, so the grouped cases run chunked. `ChunkedDeltaKernelCodeTests`
-(Vulkan.Tests, no device) compiles the three kernels to SPIR-V and CUDA C++ with and without `KV_SHARED`. Vulkan was not measured: the
-NVIDIA Vulkan ICD does not initialize in this host's container (follow-up issue).
+(Vulkan.Tests, no device) compiles the three kernels to SPIR-V and CUDA C++ with and without `KV_SHARED`. Vulkan was not measured on this host:
+its NVIDIA Vulkan ICD does not initialize in the container (#399 below measures it).
 
 ```
 SHARPLIGHT_BENCH=1 SHARPLIGHT_TEST_PROVIDER=cuda [SHARPLIGHT_DELTA_CHUNK_KV_SHARED=0] \
@@ -26055,6 +26055,38 @@ Re-checked after merging main's chunk-kernel changes (§204 `WORD_FRAGS`, §205 
 32 / 8 gated delta 6.08 / 5.76 → 5.51 / 5.49 ms, 16 / 8 gated delta 3.25 / 3.21 → 3.06 / 3.05 ms, 16 / 4 delta 4 × 1024 3.00 / 3.01 → 2.77 /
 2.95 ms; 32 / 8 gated 5.89 / 5.41 → 5.46 / 5.45 ms. `ChunkedDeltaRule_MatchesCpu` 12 / 12 in both forms, Vulkan.Tests `*Chunk*` /
 `*DeltaRule*` / `*LinearAttention*` on CUDA 75 pass, 5 skipped.
+
+**Vulkan (#399, 2026-11-30; RTX PRO 6000 Blackwell Max-Q, driver 610.57, `SHARPLIGHT_VK_DEVICES=1`, build b8d620c9 plus the profile print
+below).** KV_SHARED is faster there too, so it stays on for both APIs. GPU time per run (mean of the 40 timed runs per case, timestamps with
+`SHARPLIGHT_VK_PROFILE=2`, round 1 / round 2, µs; `kernels-vulkan-rtxpro6000.txt` has all cases, `profile-vulkan-rtxpro6000.txt` the reports):
+
+| N × T, Hq / Hkv × D, rule | qk §159 → shared | prep §159 → shared | state §159 → shared | sum §159 → shared |
+|---|---|---|---|---|
+| 1 × 4096, 16 / 8 × 128, gated_delta | 76 / 71 → 51 / 55 | 118 / 118 → 88 / 88 | 757 / 755 → 725 / 728 | 950 / 944 → 864 / 870 (−8 %) |
+| 1 × 4096, 32 / 8 × 128, gated_delta | 127 / 127 → 82 / 82 | 221 / 222 → 145 / 145 | 774 / 780 → 760 / 759 | 1122 / 1128 → 987 / 986 (−12 %) |
+| 1 × 4096, 32 / 8 × 128, gated | 127 / 127 → 82 / 82 | 126 / 125 → 126 / 124 | 547 / 547 → 508 / 508 | 800 / 799 → 716 / 715 (−10.5 %) |
+| 4 × 1024, 16 / 4 × 128, delta | 39 / 39 → 19 / 18 | 121 / 121 → 97 / 97 | 253 / 254 → 252 / 252 | 414 / 414 → 367 / 367 (−11 %) |
+
+Without the solve (`gated`) the prep does not gain on Vulkan; qk and the state pass do. Rows with Hq = Hkv are equal in both forms.
+Wall time, best of 40, three alternated rounds (`wall-ab-vulkan-rtxpro6000.txt`), dominated by the uploads and readback; differences are
+at the round-to-round spread, and only 32 / 8 gated is faster in every round:
+
+| N × T, Hq / Hkv × D, rule | §159 form | shared |
+|---|---|---|
+| 1 × 4096, 16 / 8 × 128, gated_delta | 4.96 / 5.08 / 5.11 ms | 5.35 / 5.12 / 4.94 ms |
+| 1 × 4096, 32 / 8 × 128, gated_delta | 10.00 / 9.64 / 9.56 ms | 9.67 / 9.58 / 9.53 ms |
+| 1 × 4096, 32 / 8 × 128, gated | 9.31 / 9.33 / 9.31 ms | 9.24 / 9.25 / 9.15 ms |
+| 4 × 1024, 16 / 4 × 128, delta | 4.53 / 4.52 / 4.62 ms | 4.48 / 4.50 / 4.55 ms |
+
+Accuracy: `ChunkedDeltaRule_MatchesCpu` 12 / 12 in both forms. With `SHARPLIGHT_DELTA_CHUNK_PARTS=1` six of its cases exceed the tolerance
+in both forms, with the same first mismatching element and value, so the grouped cases run chunked. Vulkan.Tests on Vulkan (shared form): `*Chunk*` 54
+passed, 2 skipped; `*LinearAttention*` / `*DeltaRule*` 42 passed, 2 skipped. `OnnxExec.Run` prints the Vulkan profile of its timed runs when
+`SHARPLIGHT_VK_PROFILE` is set:
+
+```
+SHARPLIGHT_VK_DEVICES=1 SHARPLIGHT_VK_PROFILE=2 SHARPLIGHT_BENCH=1 [SHARPLIGHT_DELTA_CHUNK_KV_SHARED=0] \
+  dotnet run --project tests/Sharplight.Import.Onnx.Tests -c Release --no-build -- -method "*LinearAttentionBenchTests*" -showLiveOutput
+```
 
 ## 220. Re-quantized packages (`sharplight-convert quantize`, #44) on CUDA against the CPU: q8_0 … q4_0, f16 / bf16, q4_1 / q5_0 / q5_1 tied embedding tables and the q5_0 / q5_1 K-quant fallback rows all compile, run and agree (RTX PRO 4500 Blackwell, CUDA; EPYC 7663) (2026-11-30)
 
