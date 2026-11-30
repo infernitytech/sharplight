@@ -8,6 +8,11 @@
 // Y_GAP: extra elements between the batch items of y (default 0: y dense [N, O, HO, WO]; larger when y is a channel slice of a
 //        concatenation, GraphLowerer.ConcatSlices.cs). Only the stores of y add it: the residual (EPI_RES) and split-K
 //        workspaces stay dense, and SPLITK > 1 kernels are never given one (their reduce is).
+// YS = 1 (#542): the store also writes y's scaled channels-last f16 form, exactly as conv_cl_stage's SCALED form would stage it from
+//        the f32 values (params `uint4* ys` and `uint8_t* ye` after e1: items of 8 output channels scaled by 2^(s - 127) in
+//        [N][HO][WO][O] and the exponent bytes s in item planes [N][O / 8][HO][WO]), so scaled conv_cl readers of y skip their stage.
+//        Needs O and the channels per group multiples of 8; on conv_cl only with SPLITK == 1 (else conv_splitk_reduce writes it).
+// YS_ONLY = 1 (with YS): y itself is not stored (only scaled conv_cl convolutions read it).
 // Call sites: CONV_EPI_AT(v, r, o) is conv_epi of value v, residual element r and output channel o (in scope: the params p).
 #ifndef Y_GAP
 #define Y_GAP 0
@@ -44,4 +49,33 @@
 #define CONV_EPI(v, idx, o) v = CONV_EPI_AT(v, 0.0, o)
 #else
 #define CONV_EPI(v, idx, o)
+#endif
+
+#ifndef YS
+#define YS 0
+#endif
+#ifndef YS_ONLY
+#define YS_ONLY 0
+#endif
+#if YS
+// Scales the 8 channels of one item by split_scale of their largest magnitude and packs them as f16 (conv_cl_stage's SCALED
+// arithmetic, bit for bit); returns the exponent byte.
+uint conv_scaled_item(float v[8], out uint4 packed)
+{
+    float m = 0;
+    [ForceUnroll]
+    for (uint j = 0; j < 8; j++)
+    {
+        m = max(m, abs(v[j]));
+    }
+    float s = split_scale(m);
+    uint h[8];
+    [ForceUnroll]
+    for (uint j = 0; j < 8; j++)
+    {
+        h[j] = f32tof16(v[j] * s);
+    }
+    packed = uint4(h[0] | (h[1] << 16), h[2] | (h[3] << 16), h[4] | (h[5] << 16), h[6] | (h[7] << 16));
+    return (asuint(s) >> 23) & 0xFFu;
+}
 #endif

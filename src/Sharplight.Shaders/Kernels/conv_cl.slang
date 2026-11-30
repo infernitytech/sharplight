@@ -235,8 +235,15 @@ struct ConvParams
 #if EPI_ARGS > 1
     float* e1;
 #endif
+#if YS
+    uint4* ys;     // y's scaled channels-last form (conv_epilogue.slang)
+    uint8_t* ye;
+#endif
     uint N;
 };
+#if YS && SPLITK > 1
+#error "conv_cl: the scaled output form is written by conv_splitk_reduce when K is split"
+#endif
 
 // A: weights [o][k] (row-major), B: im2col [pix][k] (column-major B); 8 packed operands per uint4, NBUF buffers each. The epilogue
 // reuses the A tiles for one row of f32 results per subgroup (16 x FRAG_N * 16 values).
@@ -656,7 +663,7 @@ void conv_cl(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Conv
         [ForceUnroll]
         for (uint e = 0; e < FRAG_N * 8; e++)
         {
-            if (inside[e])
+            if (inside[e] && !YS_ONLY)
             {
 #if Y_GAP
                 p.y[at[e] + yGap[e]] = v[e];
@@ -665,6 +672,73 @@ void conv_cl(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Conv
 #endif
             }
         }
+#if YS && FRAG_N % 2 == 0
+        // The scaled channels-last form of the stored values (#542). With FRAG_N even, lane l holds all 16 rows of the pixels
+        // l + 32 b (b < FRAG_N / 2) of the subgroup's slice: v[row * (FRAG_N / 2) + b]. Each lane packs both 8-channel items of
+        // its pixels from registers; its two 16-byte stores per pixel fill one 32-byte sector (as conv_cl_stage's).
+        [ForceUnroll]
+        for (uint b = 0; b < FRAG_N / 2; b++)
+        {
+            uint col = colBase + wn + lane + b * 32;
+            uint n = col / HW;
+            uint r = col - n * HW;
+            [ForceUnroll]
+            for (uint half8 = 0; half8 < 2; half8++)
+            {
+                uint m = mBase + wm + i * 16 + half8 * 8;
+                if (m < OG && col < NC)
+                {
+                    float iv[8];
+                    [ForceUnroll]
+                    for (uint j = 0; j < 8; j++)
+                    {
+                        iv[j] = v[(half8 * 8 + j) * (FRAG_N / 2) + b];
+                    }
+                    uint o8 = (g * OG + m) / 8;
+                    uint4 packed;
+                    uint ex = conv_scaled_item(iv, packed);
+                    p.ys[(uint64_t(n) * HW + r) * (O / 8) + o8] = packed;
+                    p.ye[(uint64_t(n) * (O / 8) + o8) * HW + r] = uint8_t(ex);
+                }
+            }
+        }
+#elif YS
+        // FRAG_N odd: the values back into the subgroup's slice (16 rows x FRAG_N * 16 pixels), then each lane packs FRAG_N items
+        // of 8 output channels of one pixel (lanes along the pixels).
+        [ForceUnroll]
+        for (uint e = 0; e < FRAG_N * 8; e++)
+        {
+            uint staged = slice + lane + e * 32;
+            sA[staged / 4][staged % 4] = asuint(v[e]);
+        }
+        GroupMemoryBarrierWithGroupSync();
+        [ForceUnroll]
+        for (uint t = 0; t < FRAG_N; t++)
+        {
+            uint q = lane + t * 32;
+            uint px = q % (FRAG_N * 16);
+            uint half8 = q / (FRAG_N * 16);
+            uint m = mBase + wm + i * 16 + half8 * 8;
+            uint col = colBase + wn + px;
+            if (m < OG && col < NC)
+            {
+                float iv[8];
+                [ForceUnroll]
+                for (uint j = 0; j < 8; j++)
+                {
+                    uint st = slice + (half8 * 8 + j) * (FRAG_N * 16) + px;
+                    iv[j] = asfloat(sA[st / 4][st % 4]);
+                }
+                uint n = col / HW;
+                uint r = col - n * HW;
+                uint o8 = (g * OG + m) / 8;
+                uint4 packed;
+                uint ex = conv_scaled_item(iv, packed);
+                p.ys[(uint64_t(n) * HW + r) * (O / 8) + o8] = packed;
+                p.ye[(uint64_t(n) * (O / 8) + o8) * HW + r] = uint8_t(ex);
+            }
+        }
+#endif
         GroupMemoryBarrierWithGroupSync();
     }
 }

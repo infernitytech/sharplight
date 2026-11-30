@@ -79,6 +79,18 @@ public sealed partial class GraphLowerer
     /// </summary>
     private readonly Dictionary<(Value Concat, DataType Type, bool Scaled), (TensorRef X, TensorRef? Exponents)> _convConcatStaged = [];
 
+    /// <summary>Values that scaled conv_cl convolutions read as their whole input (not a concatenation read from its parts), with those convolutions.</summary>
+    private readonly Dictionary<Value, List<Node>> _scaledConvInputs = [];
+
+    /// <summary>Those of <see cref="_scaledConvInputs"/> that nothing else reads (nor the segment's outputs): their f32 form is not needed.</summary>
+    private readonly HashSet<Value> _scaledConvInputsOnly = [];
+
+    /// <summary>
+    /// The scaled channels-last forms (f16 items and exponent bytes) of <see cref="_scaledConvInputs"/>, written once per value while it
+    /// lives (#542): by the conv_cl convolution producing it (<see cref="ScaledOutputFor"/>), else by the first reader's stage.
+    /// </summary>
+    private readonly Dictionary<Value, (TensorRef X, TensorRef Exponents)> _scaledStaged = [];
+
     /// <summary>The channels-last 16-bit weights [O, KH·KW·CG] (tap-major) of each constant conv weight, by weight and type.</summary>
     private readonly Dictionary<(Value Weight, DataType Type), TensorRef> _channelsLastWeights = [];
 
@@ -317,6 +329,79 @@ public sealed partial class GraphLowerer
                 _lastUse[root] = last;
             }
         }
+    }
+
+    /// <summary>
+    /// Counts the scaled conv_cl readers of each value (<see cref="_scaledConvInputs"/>), so that the value's scaled channels-last form
+    /// is written once: by its producer where that is a conv_cl convolution, else staged by its first reader for the others.
+    /// </summary>
+    private void PlanScaledConvInputs(List<LoweringUnit> units)
+    {
+        if (!DiagnosticSwitches.ConvChannelsLastScaledShared)
+        {
+            return;
+        }
+
+        var reads = new Dictionary<Value, int>();
+        foreach (var node in units.SelectMany(u => u.Nodes))
+        {
+            foreach (var input in node.Inputs)
+            {
+                reads[input] = reads.GetValueOrDefault(input) + 1;
+            }
+
+            if (node.Op.Name == "Conv" && !_convConcats.ContainsKey(node.Inputs[0]) && !node.Inputs.Skip(1).Contains(node.Inputs[0])
+                && ChooseConvChannelsLast(node) is { Scaled: true })
+            {
+                if (!_scaledConvInputs.TryGetValue(node.Inputs[0], out var readers))
+                {
+                    _scaledConvInputs[node.Inputs[0]] = readers = [];
+                }
+
+                readers.Add(node);
+            }
+        }
+
+        foreach (var (value, readers) in _scaledConvInputs)
+        {
+            if (reads[value] == readers.Count && !_segmentOutputs.Contains(value))
+            {
+                _scaledConvInputsOnly.Add(value);
+            }
+        }
+    }
+
+    /// <summary>
+    /// The scaled channels-last form a conv_cl convolution writing <paramref name="output"/> (f32 <paramref name="y"/>, O output
+    /// channels in groups of OG) also stores for the value's scaled readers (<c>YS</c>), registered in <see cref="_scaledStaged"/>;
+    /// null when no scaled conv reads the value or the channels do not form whole 8-channel items per group. <c>Only</c>: the
+    /// value's readers are all scaled conv_cl convolutions that take this form (their weights split), so y itself is not stored.
+    /// </summary>
+    private (TensorRef X, TensorRef Exponents, bool Only)? ScaledOutputFor(Value output, TensorRef y, long O, long OG)
+    {
+        if (!DiagnosticSwitches.ConvChannelsLastScaledProducers || !_scaledConvInputs.TryGetValue(output, out var readers) || _scaledStaged.ContainsKey(output)
+            || y.Type != DataType.F32 || y.Rank != 4 || O % 8 != 0 || OG % 8 != 0 || output.Shape.Dims.Skip(1).Any(d => d.IsSymbolic))
+        {
+            return null;
+        }
+
+        // A reader whose weights cannot be split leaves conv_cl and reads y (LowerConvChannelsLast); SplitWeights is cached.
+        bool only = DiagnosticSwitches.ConvChannelsLastScaledSkipF32 && _scaledConvInputsOnly.Contains(output) && RootOf(output) == output
+                    && readers.All(r => SplitWeights(r.Inputs[1], Ref(r.Inputs[1]), r.Inputs[1].Shape[2].Fixed * r.Inputs[1].Shape[3].Fixed) is not null);
+        var (x, exponents) = StageScaledShared(output, y.Shape, y.Symbol);
+        return (x, exponents, only);
+    }
+
+    /// <summary>
+    /// The tensors of <paramref name="value"/>'s shared scaled channels-last form (<see cref="_scaledStaged"/>; items of
+    /// <paramref name="shape"/> and their exponent bytes), released with the value.
+    /// </summary>
+    private (TensorRef X, TensorRef Exponents) StageScaledShared(Value value, long[] shape, string? symbol)
+    {
+        var x = ChannelsLastScratch(value.Shape, DataType.F16, value) with { Shape = shape, Symbol = symbol };
+        var exponents = RootScratch(DataType.U8, [shape[0], shape[1] * shape[2] * shape[3] / 8], symbol, value);
+        _scaledStaged[value] = (x, exponents);
+        return (x, exponents);
     }
 
     /// <summary>
@@ -628,12 +713,25 @@ public sealed partial class GraphLowerer
             return staged.X;
         }
 
+        if (concat is null && scaled && _scaledStaged.TryGetValue(n.Inputs[0], out var shared))
+        {
+            // Written by the input's producer or by an earlier reader's stage (#542).
+            exponents = shared.Exponents;
+            return shared.X;
+        }
+
         TensorRef[] sources = concat is { } c ? [Ref(c.First), Ref(c.Second)] : [Ref(n.Inputs[0])];
         long[] shape = [sources[0].Shape[0], sources.Sum(p => p.Shape[1]), sources[0].Shape[2], sources[0].Shape[3]];
         var symbol = sources[0].Symbol;
         long[] exponentShape = [shape[0], shape[1] * shape[2] * shape[3] / 8];
         TensorRef x;
-        if (concat is null)
+        if (concat is null && scaled && _scaledConvInputs.GetValueOrDefault(n.Inputs[0])?.Count > 1)
+        {
+            // Staged once for every scaled reader of the value (resnet's downsample and first bottleneck convs).
+            (x, var e) = StageScaledShared(n.Inputs[0], shape, symbol);
+            exponents = e;
+        }
+        else if (concat is null)
         {
             x = Temp(type, shape, symbol) with { Strides = ChannelsLastStrides(shape) };
             exponents = scaled ? Temp(DataType.U8, exponentShape, symbol) : null;
@@ -705,6 +803,7 @@ public sealed partial class GraphLowerer
         long KW = n.Inputs[1].Shape[3].Fixed;
         long OG = O / G;
         var y = Produce(fused?.Output ?? n.Output);
+        var scaledOut = ScaledOutputFor(fused?.Output ?? n.Output, y, O, OG);
         long HW = y.Shape[2] * y.Shape[3];
         long K = CG * KH * KW;
         long bound = x.Symbol is null ? x.Shape[0] : Bound(Dim.Sym(x.Symbol));
@@ -719,11 +818,13 @@ public sealed partial class GraphLowerer
         };
         macros.AddRange(DiagnosticSwitches.ConvChannelsLastExtraMacros.Select(m => (m.Key, (object)m.Value)));
         string type = form.Scaled ? "scaled-f16" : form.Type.Name;
-        string name = $"conv {n.Output.Name} [{channelsTotal}→{O} {KH}x{KW} s{st[0]} g{G}]{fusedLabel} {type} channels-last{(parts.Count > 0 ? $" {parts.Count} parts" : "")}";
+        string name = $"conv {n.Output.Name} [{channelsTotal}→{O} {KH}x{KW} s{st[0]} g{G}]{fusedLabel} {type} channels-last{(parts.Count > 0 ? $" {parts.Count} parts" : "")}"
+                      + (scaledOut is null ? "" : scaledOut.Value.Only ? " scaled out only" : " +scaled out");
         TensorRef[] extra = split is { } scales && exponents is { } e ? [scales.Scales, e] : [.. parts.Skip(1)];
         EmitConvMatrix(name, nodes, "conv_cl.slang", "conv_cl", macros, epilogue, x, w, [.. extra.Select(p => (KernelArg)Pointer(p))], extra, bias, y, G, OG, HW, K, bound,
             form.TileRows, form.TileColumns, form.TileK, linearTiles: true,
-            smallSplitOutputs: form.Scaled && form.TileK == 64 ? ConvChannelsLastScaledSmallSplitOutputs : 0);
+            smallSplitOutputs: form.Scaled && form.TileK == 64 ? ConvChannelsLastScaledSmallSplitOutputs : 0,
+            scaledOut: scaledOut is { } so ? (so.X, so.Exponents) : null, scaledOnly: scaledOut is { Only: true });
         return true;
     }
 }

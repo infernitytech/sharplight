@@ -5,7 +5,9 @@ namespace Sharplight.Vulkan.Tests;
 /// <summary>
 /// conv_cl.slang compiles to SPIR-V and CUDA C++ without a device in the forms the lowering writes, among them the scaled form of
 /// fast matrix precision (<c>SCALED</c>: one to four 16-pixel blocks per subgroup, 32-value double-buffered and 64-value
-/// single-buffered K steps), so a host without a working Vulkan driver still checks the SPIR-V side.
+/// single-buffered K steps), so a host without a working Vulkan driver still checks the SPIR-V side. The scaled output form a
+/// producer writes for its scaled readers (<c>YS</c>, #542) is compiled in conv_cl's store (even and odd FRAG_N) and in
+/// conv_splitk_reduce (16 or 8 channels per workgroup row, with and without the f32 output).
 /// </summary>
 public sealed class ConvChannelsLastCodeTests
 {
@@ -36,6 +38,33 @@ public sealed class ConvChannelsLastCodeTests
         {
             Assert.True(compiler.CompileLibrary("conv_cl.slang", "conv_cl", target, conv).Code.Length > 0, $"conv_cl {target}");
             Assert.True(compiler.CompileLibrary("conv_cl.slang", "conv_cl_stage", target, stage).Code.Length > 0, $"conv_cl_stage {target}");
+        }
+    }
+
+    [Theory]
+    [InlineData(4, 96, false)]
+    [InlineData(2, 96, true)]
+    [InlineData(1, 24, false)]   // odd FRAG_N: the items go through the subgroup's slice of the A tiles
+    public void ScaledOutputCompiles(int fragN, int o, bool only)
+    {
+        var compiler = new SlangCompiler();
+        var conv = new Dictionary<string, string>
+        {
+            ["C"] = "64", ["H"] = "20", ["W"] = "20", ["O"] = $"{o}", ["HO"] = "20", ["WO"] = "20", ["CG"] = "64", ["OG"] = $"{o}", ["G"] = "1",
+            ["KH"] = "3", ["KW"] = "3", ["SH"] = "1", ["SW"] = "1", ["PH"] = "1", ["PW"] = "1", ["DH"] = "1", ["DW"] = "1",
+            ["XS_N"] = "25600", ["XS_H"] = "1280", ["XS_W"] = "64", ["NOPAD"] = "0", ["XBF16"] = "0",
+            ["WARPS_M"] = "1", ["WARPS_N"] = "2", ["FRAG_M"] = "4", ["FRAG_N"] = $"{fragN}", ["CL_SINGLE"] = "1",
+            ["X_PARTS"] = "1", ["PART_C"] = "64", ["TBK"] = "64", ["SCALED"] = "1", ["HAS_BIAS"] = "1", ["SPLITK"] = "1",
+            ["KPS"] = "576", ["YS"] = "1", ["YS_ONLY"] = only ? "1" : "0",
+        };
+        var reduce = new Dictionary<string, string>
+        {
+            ["SPLITK"] = "2", ["O"] = $"{o}", ["HW"] = "400", ["HAS_BIAS"] = "1", ["YS"] = "1", ["YS_ONLY"] = only ? "1" : "0",
+        };
+        foreach (var target in new[] { ShaderTarget.SpirV, ShaderTarget.CudaSource })
+        {
+            Assert.True(compiler.CompileLibrary("conv_cl.slang", "conv_cl", target, conv).Code.Length > 0, $"conv_cl {target}");
+            Assert.True(compiler.CompileLibrary("conv.slang", "conv_splitk_reduce", target, reduce).Code.Length > 0, $"conv_splitk_reduce {target}");
         }
     }
 }

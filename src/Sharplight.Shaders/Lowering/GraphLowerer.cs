@@ -95,6 +95,7 @@ public sealed partial class GraphLowerer
         var units = Schedule(FormUnits());
         PlanChannelsLastConcats(units);
         PlanConvConcatInputs(units);
+        PlanScaledConvInputs(units);
         PlanConcatSlices(units);
         if (_permutedSliceInputs.Count > 0)
         {

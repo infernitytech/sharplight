@@ -1,0 +1,8 @@
+r1 zoo/convnext-tiny.json b8 SHARPLIGHT_CONV_CL_SCALED_SHARED=0 min 2.475 gpu 2.454 rms 0.000796
+r1 zoo/convnext-tiny.json b8 - min 2.475 gpu 2.454 rms 0.000796
+r1 zoo/convnext-tiny.json b1 SHARPLIGHT_CONV_CL_SCALED_SHARED=0 min 0.848 gpu 0.833 rms 0.000749
+r1 zoo/convnext-tiny.json b1 - min 0.85 gpu 0.837 rms 0.000749
+r2 zoo/convnext-tiny.json b8 SHARPLIGHT_CONV_CL_SCALED_SHARED=0 min 2.475 gpu 2.457 rms 0.000796
+r2 zoo/convnext-tiny.json b8 - min 2.474 gpu 2.456 rms 0.000796
+r2 zoo/convnext-tiny.json b1 SHARPLIGHT_CONV_CL_SCALED_SHARED=0 min 0.849 gpu 0.835 rms 0.000749
+r2 zoo/convnext-tiny.json b1 - min 0.85 gpu 0.837 rms 0.000749

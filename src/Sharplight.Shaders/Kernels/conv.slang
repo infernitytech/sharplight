@@ -1,7 +1,7 @@
 // 2-D convolution kernels.
 //  conv_gemm        : implicit-GEMM (weights [OG x K] times im2col(x) [K x N*HO*WO]) per group, shared-memory
 //                     tiles, register micro-tiles, fp32 accumulate. Optional split-K (partials to a workspace).
-//  conv_splitk_reduce: sums split-K partials and adds bias.
+//  conv_splitk_reduce: sums split-K partials and adds bias (YS: also the scaled channels-last form, conv_epilogue.slang).
 //  conv_dw          : depthwise / channel-multiplier convolution (groups == C, C/groups == 1).
 //  conv_narrow      : few output channels (O up to 8, one group): 32 output pixels per workgroup with the input channels
 //                     split over 8 subgroups, all O outputs per thread, partial sums reduced in shared memory.
@@ -196,13 +196,76 @@ struct ReduceParams
 #if EPI_ARGS > 1
     float* e1;
 #endif
+#if YS
+    uint4* ys;
+    uint8_t* ye;
+#endif
     uint total;
 };
+
+#if YS
+#if O % 16 == 0
+#define YS_C 16
+#else
+#define YS_C 8
+#endif
+#define YS_PX (256 / YS_C)
+groupshared float sYs[YS_C][YS_PX + 1];
+#endif
 
 [shader("compute")]
 [numthreads(256, 1, 1)]
 void conv_splitk_reduce(uint3 dtid : SV_DispatchThreadID, uniform ReduceParams p)
 {
+#if YS
+    // Workgroups of YS_PX pixels x YS_C channels (16 x 16 where O allows, else 32 x 8), one output per thread (each subgroup
+    // along the pixels of its channels, so the loads and y's stores coalesce); the values meet in shared memory, and one thread
+    // per 8-channel item and pixel packs its scaled form into ys / ye (#542): the two items of a pixel fill a 32-byte sector of ys.
+    uint t = dtid.x % 256;
+    uint wg = dtid.x / 256;
+    uint tiles = (HW + YS_PX - 1) / YS_PX;
+    uint r = (wg % tiles) * YS_PX + t % YS_PX;
+    uint cg = (wg / tiles) % (O / YS_C);
+    uint n = wg / (tiles * (O / YS_C));
+    uint c = t / YS_PX;
+    bool inside = r < HW && n < p.total / (O * HW);
+    if (inside)
+    {
+        uint o = cg * YS_C + c;
+        uint idx = (n * O + o) * HW + r;
+        float s = 0.0;
+        for (uint k = 0; k < SPLITK; k++) s += p.ws[uint64_t(k) * p.total + idx];
+#if HAS_BIAS
+        s += p.bias[o];
+#endif
+        CONV_EPI(s, idx, o);
+#if !YS_ONLY
+        p.y[uint64_t(idx) + uint64_t(n) * Y_GAP] = s;
+#endif
+        sYs[c][t % YS_PX] = s;
+    }
+    GroupMemoryBarrierWithGroupSync();
+    if (t < YS_PX * YS_C / 8)
+    {
+        uint px = t % YS_PX;
+        uint h = t / YS_PX;
+        r = (wg % tiles) * YS_PX + px;
+        if (r < HW && n < p.total / (O * HW))
+        {
+            float v[8];
+            [ForceUnroll]
+            for (uint j = 0; j < 8; j++)
+            {
+                v[j] = sYs[h * 8 + j][px];
+            }
+            uint4 packed;
+            uint e = conv_scaled_item(v, packed);
+            uint o8 = cg * (YS_C / 8) + h;
+            p.ys[(uint64_t(n) * HW + r) * (O / 8) + o8] = packed;
+            p.ye[(uint64_t(n) * (O / 8) + o8) * HW + r] = uint8_t(e);
+        }
+    }
+#else
     uint i = dtid.x;
     if (i >= p.total) return;
     float s = 0.0;
@@ -212,6 +275,7 @@ void conv_splitk_reduce(uint3 dtid : SV_DispatchThreadID, uniform ReduceParams p
 #endif
     CONV_EPI(s, i, (i / HW) % O);
     p.y[uint64_t(i) + uint64_t(i / (O * HW)) * Y_GAP] = s;
+#endif
 }
 #endif
 
@@ -230,6 +294,10 @@ struct DwParams
 #endif
 #if EPI_ARGS > 1
     float* e1;
+#endif
+#if YS
+    uint4* ys;
+    uint8_t* ye;
 #endif
     uint total;
 };

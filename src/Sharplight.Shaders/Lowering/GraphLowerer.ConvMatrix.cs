@@ -182,11 +182,13 @@ public sealed partial class GraphLowerer
     /// bias and applies the epilogue). The kernel takes (x, w, bias, y, <paramref name="extraArgs"/>, [residual], N). With
     /// <paramref name="linearTiles"/> the grid's x runs over the pixel tiles times the channel tiles (the kernel splits it, channel tile
     /// fastest), else x over the pixel tiles and y over the channel tiles. Outputs of at most <paramref name="smallSplitOutputs"/> values
-    /// split down to 2 K steps per part.
+    /// split down to 2 K steps per part. With <paramref name="scaledOut"/> the store (or the reduce) also writes y's scaled
+    /// channels-last form there (<c>YS</c>, conv_epilogue.slang); with <paramref name="scaledOnly"/> only that form, not y (<c>YS_ONLY</c>).
     /// </summary>
     private void EmitConvMatrix(string label, Node[] nodes, string file, string entry, List<(string, object)> macros, ConvEpilogueCode? epilogue,
         TensorRef x, TensorRef w, KernelArg[] extraArgs, TensorRef[] extraReads, TensorRef? bias, TensorRef y, long G, long OG, long HW, long K, long bound,
-        long tileRows, long tileColumns, long tileK = ConvMatrixTileK, bool linearTiles = false, long smallSplitOutputs = 0)
+        long tileRows, long tileColumns, long tileK = ConvMatrixTileK, bool linearTiles = false, long smallSplitOutputs = 0,
+        (TensorRef X, TensorRef Exponents)? scaledOut = null, bool scaledOnly = false)
     {
         long O = G * OG;
         Func<long, (int Split, long Kps)> choose = batch => ChooseConvMatrixSplit(batch, OG, G, HW, K, tileRows, tileColumns, tileK, smallSplitOutputs);
@@ -197,6 +199,14 @@ public sealed partial class GraphLowerer
         // A batch-strided concatenation slice (PlanConcatSlices): only the kernel that stores y adds the gap (the workspace is dense).
         (string, object)[] gap = ConvOutputGap(y) is var yGap and > 0 ? [("Y_GAP", yGap)] : [];
         var kernelMacros = macros.Append(("HAS_BIAS", bias is not null && !useWorkspace)).Concat(useWorkspace ? [] : gap).ToList();
+        (string, object)[] scaledMacro = scaledOut is null ? [] : [("YS", true), ("YS_ONLY", scaledOnly)];
+        KernelArg[] scaledArgs = scaledOut is { } so ? [Pointer(so.X), Pointer(so.Exponents)] : [];
+        TensorRef[] scaledWrites = scaledOut is { } sw ? [sw.X, sw.Exponents] : [];
+        if (!useWorkspace)
+        {
+            kernelMacros.AddRange(scaledMacro);
+        }
+
         var variants = ChooseVariants(x.Symbol, bound, choose, cfg =>
         {
             var kernel = ConvKernel(file, entry, Macros([.. kernelMacros, ("SPLITK", cfg.Split), ("KPS", cfg.Kps)]), useWorkspace ? null : epilogue);
@@ -208,8 +218,9 @@ public sealed partial class GraphLowerer
         var resArgs = epilogue?.KernelArgs ?? [];
         var resReads = epilogue?.Reads ?? [];
         Emit(useWorkspace ? label + " gemm" : label, nodes, variants,
-            [Pointer(x), Pointer(w), Pointer(biasPointer), Pointer(dst), .. extraArgs, .. useWorkspace ? [] : resArgs, TokenArg(x)],
-            [.. bias is null || useWorkspace ? [x, w] : new[] { x, w, bias }, .. extraReads, .. useWorkspace ? [] : resReads], [dst]);
+            [Pointer(x), Pointer(w), Pointer(biasPointer), Pointer(dst), .. extraArgs, .. useWorkspace ? [] : resArgs, .. useWorkspace ? [] : scaledArgs, TokenArg(x)],
+            [.. bias is null || useWorkspace ? [x, w] : new[] { x, w, bias }, .. extraReads, .. useWorkspace ? [] : resReads],
+            [dst, .. useWorkspace ? [] : scaledWrites]);
         if (!useWorkspace)
         {
             return;
@@ -217,11 +228,15 @@ public sealed partial class GraphLowerer
 
         var reduceVariants = ChooseVariants(x.Symbol, bound, choose, cfg =>
         {
-            var kernel = ConvKernel("conv.slang", "conv_splitk_reduce", Macros([("SPLITK", cfg.Split), ("O", O), ("HW", HW), ("HAS_BIAS", bias is not null), .. gap]), epilogue);
-            return (kernel, batch => new Grid(Grid.Div(batch * O * HW, 256)));
+            var kernel = ConvKernel("conv.slang", "conv_splitk_reduce", Macros([("SPLITK", cfg.Split), ("O", O), ("HW", HW), ("HAS_BIAS", bias is not null), .. gap,
+                .. scaledMacro]), epilogue);
+            // The scaled form takes workgroups of 16 pixels x 16 channels (32 x 8 where O is no multiple of 16).
+            long pixelsPerGroup = O % 16 == 0 ? 16 : 32;
+            return (kernel, batch => new Grid(scaledOut is null ? Grid.Div(batch * O * HW, 256)
+                : (uint)(batch * (O * pixelsPerGroup / 256) * ((HW + pixelsPerGroup - 1) / pixelsPerGroup))));
         });
         Emit(label + " reduce", nodes, reduceVariants,
-            [Pointer(dst), Pointer(biasPointer), Pointer(y), .. resArgs, CountArg(x, O * HW)],
-            [.. bias is null ? [dst] : new[] { dst, bias }, .. resReads], [y]);
+            [Pointer(dst), Pointer(biasPointer), Pointer(y), .. resArgs, .. scaledArgs, CountArg(x, O * HW)],
+            [.. bias is null ? [dst] : new[] { dst, bias }, .. resReads], [y, .. scaledWrites]);
     }
 }

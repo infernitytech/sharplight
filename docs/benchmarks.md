@@ -29111,3 +29111,75 @@ dotnet Sharplight.Vulkan.Tests.dll -class Sharplight.Vulkan.Tests.GridSampleKern
 bench/results/s538/ab.sh <main OnnxBench.dll> <branch OnnxBench.dll> out.jsonl && python3 bench/results/s538/summary.py out.jsonl
 ONNXBENCH_PROFILE_TOP=200 dotnet bench/onnx/OnnxBench/bin/Release/net11.0/OnnxBench.dll ~/models/onnx/ref/zoo/raft-large.json cuda --profile
 ```
+
+## 260. Fast-precision conv_cl: the scaled input written once per value (#542) — by the producing conv's store or split-K reduce (`YS`), else one shared stage; resnet50 b8 1.49 → 1.39 ms, b1 -8 %, yolov10n -6 %, mobilenetv2 b1 -5 %, outputs identical (RTX PRO 4500 Blackwell, CUDA) (2026-11-30)
+
+Follow-up of §227 / §249. Under `MatrixPrecision.Fast` every conv on conv_cl's scaled form staged its own input with `conv_cl_stage`
+(f16 items scaled per item, exponent bytes in item planes): 52 launches per resnet50 pass, 20 % of its profiled GPU time at b8, 34
+per mobilenetv2 pass (28 % at b1). Now the form is written once per value:
+
+- **Producer stores it** (`YS`, conv_epilogue.slang): a conv_cl convolution whose output a scaled conv reads (`_scaledConvInputs`)
+  also writes the readers' input, bit for bit what `conv_cl_stage` would make of the f32 values (`conv_scaled_item`). In conv_cl's
+  store each lane holds all 16 rows of its pixels when FRAG_N is even (`v[row * FRAG_N / 2 + b]`), so it packs both 8-channel items of
+  a pixel from registers and fills a 32-byte sector of the items per pixel. Odd FRAG_N (only through `SHARPLIGHT_CONV_CL_TILE`) goes
+  through the subgroup's slice of the A tiles. With split K, `conv_splitk_reduce` writes it instead, in workgroups of 16 pixels x 16
+  channels (32 x 8 when O % 16 != 0): one output per thread, the items packed from shared memory.
+- **f32 output skipped** (`YS_ONLY`) when only scaled conv_cl convolutions read the value, their weights split, and it is no segment
+  output (resnet's mid-block outputs, mobilenetv2's project convs feeding the next expansion).
+- **Shared stage**: values no conv_cl writes (graph inputs, pool / Add / depthwise outputs) are staged by their first scaled reader
+  into tensors kept until the value dies, and its other scaled readers reuse them (resnet's downsample and first bottleneck 1x1).
+
+`SHARPLIGHT_CONV_CL_SCALED_SHARED=0` restores the old staging, `=stage` keeps only the shared stage, `=both` keeps the f32 store.
+
+Two first attempts lost. The f32 values went back through shared memory with an extra barrier and each lane packed one item:
+16-byte stores at the pixel stride half-filled sectors, and the epilogue-bound 1x1 convs (K = 64) got slower. The reduce took one
+thread per 16 channels of a pixel: 1.6k threads for 512 x 7 x 7, and resnet50 b1 got 10 % slower than without the change.
+
+### 260.1 Models (`bench/results/s469/multi.sh`, `--fast-precision`, CUDA, 60 runs; min ms of two rounds; `bench/results/s542/ab{2,3,4}.txt`)
+
+| model | before (`=0`) | `=stage` | `=both` | default |
+|---|---|---|---|---|
+| resnet50-v1-12 b8 | 1.491 / 1.506 | 1.458 / 1.459 | 1.465 / 1.477 | 1.383 / 1.395 (-7.2 %) |
+| resnet50-v1-12 b1 | 0.442 / 0.448 | 0.434 / 0.432 | 0.410 / 0.419 | 0.409 / 0.409 (-8 %) |
+| mobilenetv2-12 b1 | 0.245 / 0.245 | 0.244 / 0.244 | 0.232 / 0.233 | 0.233 / 0.234 (-5 %) |
+| mobilenetv2-12 b8 | 0.569 / 0.568 | 0.569 / 0.567 | 0.558 / 0.555 | 0.555 / 0.555 (-2.4 %) |
+| yolov10n b1 | 0.730 / 0.737 | 0.723 / 0.724 | 0.697 / 0.691 | 0.688 / 0.688 (-6 %) |
+| arcface-w600k-r50 b1 | 0.665 / 0.666 | 0.665 / 0.666 | 0.639 / 0.638 | 0.637 / 0.632 (-4.5 %) |
+| convnext-tiny b8 / b1 | 2.475 / 0.848 | | | 2.475 / 0.850 |
+
+`bench/results/s542/exact.sh` (`exact.txt`) prints every output's max abs / max rel / rms against the reference under `=0`, `=stage`,
+`=both` and the default: identical to the last digit on resnet50 b8 and b1, mobilenetv2, yolov10n, arcface-w600k-r50 and convnext-tiny.
+
+### 260.2 Profiles (`bench/results/s542/prof.sh`, `profile_cmp.py`; 3 passes)
+
+| | before | after |
+|---|---|---|
+| resnet50 b8 stage launches | 156, 1.101 ms | 3, 0.026 ms (the pool output) |
+| resnet50 b8 GPU time (sum) | 5.41 ms | 4.93 ms |
+| mobilenetv2 b1 stage launches | 102, 0.454 ms | 66, 0.281 ms |
+| mobilenetv2 b1 GPU time (sum) | 1.60 ms | 1.45 ms |
+
+The producers pay part of it back: resnet50 b8's 56 x 56 block outputs (`64→256 1x1 fused[Add,Relu]`, still f32 for the residual)
+go from 31 to 53 µs per launch, the 16 MB of items on top of 51 MB of f32 traffic. mobilenetv2's remaining stages read depthwise
+outputs (conv_dw) and the stem's input.
+
+### 260.3 Tests
+
+`ConvChannelsLastScaledTests.ScaledInputWrittenOnce` (Vulkan.Tests, on CUDA with `SHARPLIGHT_TEST_PROVIDER=cuda`): chains of scaled
+convs against the CPU at batch 1 and 2: the conv_cl store, split K (512 x 7 x 7), 24 outputs (partial tile rows, 8-channel reduce
+rows), groups, two readers, an Add reading the f32 output too, the output as a segment output, and two readers of the graph input.
+It asserts the producer label (` scaled out only` / ` +scaled out`) and at most one stage. It also passes with `SHARPLIGHT_CONV_CL_TILE=1,2,1,64`
+and `1,2,3,32` (odd FRAG_N). `ConvChannelsLastCodeTests.ScaledOutputCompiles` compiles the `YS` forms of conv_cl and
+conv_splitk_reduce to SPIR-V and CUDA C++. ConcatSliceConvTests, Conv1dTests, ConvChannelsLast{,Code,Scaled}Tests,
+ConvConcatInput{,Code}Tests, ConvEpilogueTests, ConvMatrixTests and ConvTests pass on CUDA (143) with and without
+`SHARPLIGHT_CONV_CL_SCALED_SHARED=0`. Vulkan was not run (no Vulkan driver on this host); scaled conv_cl is off there by default (#468).
+
+### 260.4 Reproduce
+
+```bash
+SHARPLIGHT_TEST_PROVIDER=cuda dotnet Sharplight.Vulkan.Tests.dll -class Sharplight.Vulkan.Tests.ConvChannelsLastScaledTests
+ROUNDS="1 2" bench/results/s469/multi.sh SHARPLIGHT_CONV_CL_SCALED_SHARED=0 SHARPLIGHT_CONV_CL_SCALED_SHARED=stage - -- resnet50-v1-12.json:8 yolov10n.json:1
+bench/results/s542/exact.sh resnet50-v1-12.json:8 mobilenetv2-12.json:1
+bench/results/s542/prof.sh resnet50-v1-12 8 0 && bench/results/s542/prof.sh resnet50-v1-12 8 1 && \
+  python3 bench/results/s542/profile_cmp.py bench/results/s542/profile-resnet50-v1-12-b8-{0,1}.txt
+```

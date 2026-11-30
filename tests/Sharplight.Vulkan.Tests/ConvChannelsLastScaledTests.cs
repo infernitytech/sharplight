@@ -15,12 +15,12 @@ namespace Sharplight.Vulkan.Tests;
 /// </summary>
 public sealed class ConvChannelsLastScaledTests
 {
-    private static Value Conv(TG tg, Value x, int c, int o, int k, int stride, int pad, int groups, int dilation = 1)
+    private static Value Conv(TG tg, Value x, int c, int o, int k, int stride, int pad, int groups, int dilation = 1, string? name = null)
     {
         var w = tg.RandW("w" + tg.Weights.Count, DataType.F32, 0.5f / MathF.Sqrt(c / groups * k * k), o, c / groups, k, k);
         var attrs = Attributes.From(("strides", new long[] { stride, stride }), ("pads", new long[] { pad, pad, pad, pad }),
             ("dilations", new long[] { dilation, dilation }), ("groups", (long)groups));
-        return tg.B.Emit1("Conv", [x, w, tg.RandW("b" + tg.Weights.Count, DataType.F32, 0.5f, o)], attrs);
+        return tg.B.Emit1("Conv", [x, w, tg.RandW("b" + tg.Weights.Count, DataType.F32, 0.5f, o)], attrs, name);
     }
 
     /// <summary>
@@ -47,7 +47,8 @@ public sealed class ConvChannelsLastScaledTests
         return data;
     }
 
-    private static void Check(string op, ComputeGraph g, IReadOnlyList<Step> steps, double atol, double rtol, string what)
+    private static void Check(string op, ComputeGraph g, IReadOnlyList<Step> steps, double atol, double rtol, string what, string? alsoLaunched = null,
+        int? maxStages = null)
     {
         ICompiledSegment? segment = null;
         Diff.Check(op, g, steps, atol: atol, rtol: rtol, maxTokens: 2, precision: MatrixPrecision.Fast, what: what, inspect: m =>
@@ -60,6 +61,21 @@ public sealed class ConvChannelsLastScaledTests
             && ConvChannelsLastTests.LaunchNames(segment) is { } names)
         {
             Assert.True(names.Any(n => n.Contains("scaled-f16 channels-last", StringComparison.Ordinal)), $"no scaled conv_cl among: {string.Join("; ", names)}");
+            if (FeatureToggles.Read("SHARPLIGHT_CONV_CL_SCALED_SHARED") is null)
+            {
+                if (alsoLaunched is not null)
+                {
+                    Assert.True(names.Any(n => n.Contains(alsoLaunched, StringComparison.Ordinal)), $"no {alsoLaunched} among: {string.Join("; ", names)}");
+                }
+
+                if (maxStages is { } most)
+                {
+                    // Labels "conv <output> stage channels-last scaled <kernel> T=<rows>": one per staging conv over the batch variants.
+                    var stages = names.Where(n => n.Contains("stage channels-last scaled", StringComparison.Ordinal))
+                        .Select(n => n[..n.IndexOf(" stage", StringComparison.Ordinal)]).Distinct().ToList();
+                    Assert.True(stages.Count <= most, $"{stages.Count} stagings: {string.Join("; ", stages)}");
+                }
+            }
         }
     }
 
@@ -103,5 +119,57 @@ public sealed class ConvChannelsLastScaledTests
         tg.B.Output("y", tg.B.Unary("Relu", tg.B.Add(Conv(tg, x, c, 128, 1, 1, 0, 1), r)));
         var step = new Step(1, 0, (x, Data(1, c, hw, 120, "ramp", 1f)), (r, Rnd.F(128L * hw * hw, 121)));
         Check("Conv.channels-last.scaled.residual", tg.B.Build(), [step], 1e-2 * 256, 5e-3, "residual");
+    }
+
+    /// <summary>
+    /// Convolutions reading another scaled convolution's output (#542): the producer's store, or its split-K reduce, writes the
+    /// readers' scaled channels-last input itself (" scaled out only" when nothing else reads the f32 output, " +scaled out" when
+    /// something does), and several scaled readers of one value share one staging. Chains: "one" conv1 → conv2; "two" conv1 → conv2
+    /// and conv3; "add" conv2(y1) + y1 (the f32 output is read too); "output" y1 is also a graph output; "input" the graph input read
+    /// by two convs (one shared stage, no producer). The split-K case is the 512-channel 7x7 map.
+    /// </summary>
+    [Theory]
+    [InlineData(64, 20, 64, 1, "one")]       // conv_cl store, both 8-channel items of a pixel per lane
+    [InlineData(64, 20, 24, 1, "one")]       // 24 outputs: partial tile rows; reduce with 8 channels per workgroup row
+    [InlineData(512, 7, 512, 1, "one")]      // small map: split-K, the reduce writes the form
+    [InlineData(512, 7, 64, 1, "two")]       // two readers of one producer
+    [InlineData(64, 20, 64, 2, "one")]       // producer in groups of 32 channels
+    [InlineData(64, 20, 64, 1, "add")]       // the f32 output is read by the Add too
+    [InlineData(64, 20, 64, 1, "output")]    // and is a segment output
+    [InlineData(64, 20, 64, 1, "input")]     // two readers of the graph input
+    public void ScaledInputWrittenOnce(int c, int hw, int o, int groups, string readers)
+    {
+        var tg = new TG();
+        var x = tg.InF("x", TG.T, c, hw, hw);
+        if (readers == "input")
+        {
+            tg.B.Output("y", Conv(tg, x, c, o, 3, 1, 1, 1, name: "c2"));
+            tg.B.Output("z", Conv(tg, x, c, 32, 1, 1, 0, 1, name: "c3"));
+        }
+        else
+        {
+            var y1 = tg.B.Unary("Relu", Conv(tg, x, c, o, 3, 1, 1, groups, name: "c1"));
+            var y2 = Conv(tg, y1, o, readers == "add" ? o : 128, 3, 1, 1, 1, name: "c2");
+            tg.B.Output("y", readers == "add" ? tg.B.Add(y2, y1) : y2);
+            if (readers == "two")
+            {
+                tg.B.Output("z", Conv(tg, y1, o, 32, 1, 1, 0, 1, name: "c3"));
+            }
+            else if (readers == "output")
+            {
+                tg.B.Output("y1", y1);
+            }
+        }
+
+        int[] batches = [1, 2];
+        var steps = batches.Select((n, i) => new Step(n, 0, (x, Data(n, c, hw, 130 + i, "none", 1f)))).ToArray();
+        string? launched = readers switch
+        {
+            "input" => null,
+            "add" or "output" => "+scaled out",
+            _ => "scaled out only",
+        };
+        // Two convolutions in a row: twice the single conv's TF32-class error.
+        Check("Conv.channels-last.scaled.chain", tg.B.Build(), steps, 4e-3, 2e-3, $"C={c} {hw}x{hw} O={o} g{groups} {readers}", launched, maxStages: 1);
     }
 }

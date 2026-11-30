@@ -1246,6 +1246,23 @@ internal static class DiagnosticSwitches
     public static bool? ConvChannelsLastScaled { get; } = FeatureToggles.Read("SHARPLIGHT_CONV_CL_SCALED") is { } scaled ? scaled != "0" : null;
 
     /// <summary>
+    /// Whether the scaled channels-last input of conv_cl's scaled form is written once per value (#542, benchmarks §260): by the
+    /// conv_cl convolution producing it (its store or split-K reduce, <c>YS</c>), else by the first scaled reader's stage, shared by
+    /// the value's other scaled readers. <c>SHARPLIGHT_CONV_CL_SCALED_SHARED=0</c>: every scaled conv stages its own input (as before);
+    /// <c>=stage</c>: shared stagings only, no producer writes the form.
+    /// </summary>
+    public static bool ConvChannelsLastScaledShared { get; } = IsNotZero("SHARPLIGHT_CONV_CL_SCALED_SHARED");
+
+    /// <summary>Whether conv_cl producers write their scaled readers' input (see <see cref="ConvChannelsLastScaledShared"/>).</summary>
+    public static bool ConvChannelsLastScaledProducers { get; } = Read("SHARPLIGHT_CONV_CL_SCALED_SHARED") is not ("0" or "stage");
+
+    /// <summary>
+    /// Whether a conv_cl producer whose output only scaled conv_cl convolutions read stores the scaled form alone (<c>YS_ONLY</c>,
+    /// #542); <c>SHARPLIGHT_CONV_CL_SCALED_SHARED=both</c> stores the f32 output too.
+    /// </summary>
+    public static bool ConvChannelsLastScaledSkipF32 { get; } = Read("SHARPLIGHT_CONV_CL_SCALED_SHARED") is not "both";
+
+    /// <summary>
     /// Tuning override of conv_cl's tile: <c>SHARPLIGHT_CONV_CL_TILE=warpsM,warpsN,fragN[,tileK]</c> (subgroup rows and columns,
     /// 16-pixel fragments per subgroup, K per step: 32 double-buffered or 64 single-buffered); unset, the lowering chooses.
     /// </summary>
