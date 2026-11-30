@@ -5,7 +5,10 @@ using Sharplight.Runtime;
 
 namespace Sharplight.Distributed.Tests;
 
-/// <summary>A worker with experts on disk builds its store like a load does: read depth and prediction layers from its options (#499).</summary>
+/// <summary>
+/// A worker with experts on disk builds its store like a load does: read depth, prediction layers (#499) and prefill on devices (#501) from
+/// its options.
+/// </summary>
 public class WorkerExpertStoreTests
 {
     [Fact]
@@ -29,6 +32,16 @@ public class WorkerExpertStoreTests
         using var worker = Worker(_ => { });
         var store = Assert.IsType<Runtime.Experts.ExpertStore>(worker.DiskExperts);
         Assert.Null(store.ReadDepth);
+        Assert.Equal(1, store.PredictionLayers);
+    }
+
+    [Fact]
+    public void PrefillOnDevicesCanBeTurnedOff()
+    {
+        using var worker = Worker(o => o.ExpertPrefillOnDevices = false);
+        var store = worker.DiskExperts!;
+        Assert.False(store.PrefillsOnDevices);
+        Assert.False(store.SplitsDecode);
         Assert.Equal(1, store.PredictionLayers);
     }
 

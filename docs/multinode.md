@@ -37,11 +37,12 @@ worker's own time and what the network and the protocol added.
 Worker options: `--listen host:port` (port 0 picks one and prints it), `--advertise host:port` (the address neighbours use, when it
 differs from the coordinator's), `--gpus N` (place this worker's segments over N local GPUs), `--memory 20G` (memory offered per device;
 coordinators weight their split by it), and the runtime options of the other commands (`--provider`, `--device`, `--cpu`,
-`--cpu-offload`, `--experts-on-disk`, `--expert-cache`, `--expert-read-depth`, `--expert-predict`, `--disable-features`).
+`--cpu-offload`, `--experts-on-disk`, `--expert-cache`, `--expert-read-depth`, `--expert-predict`, `--expert-prefill`, `--disable-features`).
 
 Routed experts on disk are a worker-side setting: each worker places the segments it receives itself (`CompiledModel.Compile`), so its
 own options decide whether experts stay on disk, the cache size, the reads in flight (`SegmentWorkerOptions.ExpertReadDepth`,
-`--expert-read-depth`) and the next-layer prediction (`ExpertPredictionLayers`, `--expert-predict`; #499). The prediction rewrites the
+`--expert-read-depth`), the next-layer prediction (`ExpertPredictionLayers`, `--expert-predict`; #499) and whether a CUDA GPU streaming
+from the cache runs the prefill passes of the disk layers (`ExpertPrefillOnDevices`, `--expert-prefill gpu|cpu`, default gpu; #501). The prediction rewrites the
 graph after placement, so on a worker it runs within each segment it compiles, between that segment's disk layers: the first disk layer of a
 segment is not predicted (its predecessor runs on another stage), and a segment with a single disk layer predicts nothing. The
 coordinator's own load options only apply to the layers it runs itself.
