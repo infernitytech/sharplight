@@ -1,0 +1,18 @@
+device: cpu:0 AMD EPYC 7663 56-Core Processor (Cpu, 119209 MiB)
+stages: AMD EPYC 7663 56-Core Processor | 127.0.0.1:7191 (AMD EPYC 7663 56-Core Processor)
+sampling: on the last stage (token ids return)
+greedy: 12095,13,576,6722,315,15344,374,21718 " Paris. The capital of Italy is Rome"
+decode G=1 B=8: median 45.94 ms/step, min 41.89 ms, 174.1 tok/s
+  [decode G=1 B=8] 127.0.0.1:7191: 18 exec, round trip 26.361 ms, worker 26.137 ms, wait 0.033 ms, overhead 0.191 ms, 31.0 KiB out, 0.1 KiB in per exec
+decode G=2 B=8: median 49.21 ms/step, min 44.44 ms, 162.6 tok/s
+  [decode G=2 B=8] 127.0.0.1:7191: 39 exec, round trip 53.226 ms, worker 32.508 ms, wait 19.991 ms, overhead 0.727 ms, 14.4 KiB out, 0.1 KiB in per exec
+decode G=4 B=8: median 60.33 ms/step, min 56.57 ms, 132.6 tok/s
+  [decode G=4 B=8] 127.0.0.1:7191: 73 exec, round trip 52.781 ms, worker 38.975 ms, wait 13.172 ms, overhead 0.635 ms, 7.7 KiB out, 0.1 KiB in per exec
+engine G=1 slots=8 requests=8 gen=128: median 124.7 tok/s (max 125.0), ITL median 61.20 ms
+  [engine G=1] 127.0.0.1:7191: 128 exec, round trip 36.337 ms, worker 32.256 ms, wait 0.052 ms, overhead 4.029 ms, 48.6 KiB out, 4748.1 KiB in per exec
+engine G=2 slots=8 requests=8 gen=128: median 140.3 tok/s (max 186.4), ITL median 39.22 ms
+  [engine G=2] 127.0.0.1:7191: 384 exec, round trip 20.481 ms, worker 18.859 ms, wait 0.345 ms, overhead 1.276 ms, 16.3 KiB out, 1588.9 KiB in per exec
+engine G=4 slots=8 requests=8 gen=128: median 115.4 tok/s (max 120.3), ITL median 50.85 ms
+  [engine G=4] 127.0.0.1:7191: 642 exec, round trip 34.941 ms, worker 33.109 ms, wait 0.387 ms, overhead 1.445 ms, 10.6 KiB out, 950.4 KiB in per exec
+prefill 128 tok in chunks of 128: median 139.6 ms, 917.1 tok/s
+  [prefill chunk 128] 127.0.0.1:7191: 4 exec, round trip 84.319 ms, worker 83.392 ms, wait 0.235 ms, overhead 0.693 ms, 514.9 KiB out, 593.6 KiB in per exec
