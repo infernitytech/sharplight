@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using Sharplight.Models;
+using Sharplight.Runtime;
 using Sharplight.Tensors;
 
 namespace Sharplight.Import.HuggingFace;
@@ -10,16 +11,21 @@ namespace Sharplight.Import.HuggingFace;
 /// <c>X.scales</c> [out groups, 1, 1, 1] are folded into a dense <c>X.weight</c> while the weight is read.
 /// </summary>
 /// <remarks>
-/// This is a dequantize-at-import fallback: the weight keeps the codebook dtype (F16 or BF16) instead of staying codebook-quantized,
-/// because the repository has no codebook-sum decode kernel yet. The values equal the reference <c>aqlm</c> implementation
+/// The dense weight keeps the codebook dtype (F16 or BF16). Its values equal the reference <c>aqlm</c> implementation
 /// (<c>_dequantize_weight</c>: sum of the selected codebook vectors over the codebooks, then multiplied by the scale) bit for bit; rows
-/// are decoded on demand from the memory-mapped tensors and nothing is cached.
+/// are decoded on demand from the memory-mapped tensors and nothing is cached. It is the fallback: the weight also carries the codes,
+/// codebooks and scales as its <see cref="WeightInfo.Codebook"/> (#186), so its products run as <c>CodebookMatMul</c> on them and the
+/// dense bytes are only read where a path does not know the form (fused row slices, stacks, requantization).
+/// <c>SHARPLIGHT_AQLM_DENSE=1</c> leaves the codebook form out (dense products, as before #186).
 /// </remarks>
 internal static class HfAqlmWeights
 {
     private const string CodesSuffix = ".codes";
     private const string CodebooksSuffix = ".codebooks";
     private const string ScalesSuffix = ".scales";
+
+    /// <summary><c>SHARPLIGHT_AQLM_DENSE=1</c>: dense (dequantized) weights only, no <see cref="WeightInfo.Codebook"/>.</summary>
+    private static readonly bool s_dense = FeatureToggles.Read("SHARPLIGHT_AQLM_DENSE") == "1";
 
     /// <summary>The checkpoint tensors with AQLM modules replaced by dense weights; <paramref name="tensors"/> itself when there are none.</summary>
     /// <exception cref="NotSupportedException">A module has an unreadable layout (codebook dtype, code dtype, shapes).</exception>
@@ -81,7 +87,11 @@ internal static class HfAqlmWeights
         var shape = new Shape([(Dim)(outGroups * outGroupSize), (Dim)(inGroups * inGroupSize)]);
         var source = new HfRowConvertedSource(outGroups * outGroupSize, codebookType.ByteSize(inGroups * inGroupSize),
             new Decoder(codes, codebooks, scales, codebookType, outGroupSize, inGroupSize).DecodeRow);
-        var converted = new WeightInfo { Name = name, Type = codebookType, Shape = shape, Source = source };
+        var converted = new WeightInfo
+        {
+            Name = name, Type = codebookType, Shape = shape, Source = source,
+            Codebook = s_dense ? null : new CodebookWeight { Codes = codes.ToWeightInfo(), Codebooks = codebooks.ToWeightInfo(), Scales = scales.ToWeightInfo() },
+        };
         return new SafetensorsTensor
         {
             Name = name,

@@ -27989,3 +27989,52 @@ failed (default, `=0`, `=1`); Sharplight.Vulkan.Tests `*Attention*` and `TailSpl
 NVCC=~/.local/cuda-13.2/bin/nvcc bench/results/s242/kernel.sh 188
 python3 bench/s141_tail_sim.py --slots 82,188 [--keys 32]
 ```
+
+## 243. AQLM kept codebook-quantized (#186): TinyLlama-1.1B-Chat AQLM 2-bit 1x16 in 0.71 instead of 2.14 GiB, decode 1.20x the dense path on CUDA, 0.48x on the CPU; prompts 0.20x / 0.56x (RTX PRO 4500 Blackwell CUDA, EPYC 7663 CPU) (2026-11-30)
+
+AQLM modules (`X.codes` / `X.codebooks` / `X.scales`) keep their codebook form: the importer gives the dequantized weight a
+`WeightInfo.Codebook`, `GraphBuilder.MatMul` emits `CodebookMatMul` on the three tensors, and the CPU (`CodebookMatMulOp`) and the
+shared GPU lowering (`codebook.slang`, Vulkan and CUDA) decode the weights from the codes as they multiply. `SHARPLIGHT_AQLM_DENSE=1`
+gives the dense products of before (the fallback). BlackSamorez/TinyLlama-1_1B-Chat-v1_0-AQLM-2Bit-1x16-hf, 154 modules of 1 codebook x
+65536 entries, groups of 1 x 8; `sharplight <dir> --provider cuda|cpu -n 128 --temp 0`, two runs each (they agree within 1 %):
+
+| | codebook form | dense fallback | ratio |
+|---|---|---|---|
+| device weights + state (CLI) | 0.71 GiB | 2.14 GiB | 0.33 |
+| decode graph weights | 667 MB (AQLM part 404.5 MB) | 2200 MB (AQLM part 1938 MB) | 0.30 |
+| CUDA decode, 128 tokens | 413 tok/s | 344 tok/s | 1.20 |
+| CUDA prompt, 596 tokens | 1950 tok/s | 9940 tok/s | 0.20 |
+| CPU decode, 128 tokens | 21.7 tok/s | 45.0 tok/s | 0.48 |
+| CPU prompt, 596 tokens | 306 tok/s | 545 tok/s | 0.56 |
+
+Perplexity of the parity text (`AqlmCodebookTests.TinyLlamaKeepsTheDensePerplexity`): 26.127 with the codebook kernels on CUDA and the
+CPU, 26.126 / 26.125 on the dense path; greedy "The capital of France is Paris. The capital of Germany is Berlin" on both. The kernels
+apply the scale after the dot product and do not round the codebook sums to the codebook type (the reference does both): per module the
+products differ from the dense products by 1.3-4.6e-4 of their largest value with f16 codebooks, 3e-3 with bf16 (half an ulp per weight;
+`CodebookProductsMatchDenseProducts`, synthetic 1x8, 2x8, 4x6 out group 2, 8x8, 1x10 bf16 and TinyLlama layers 0 / 21, T = 1 and 13).
+
+### 243.1 Kernels
+
+- GPU: one subgroup per output row, each lane decodes the input groups lane, lane + SG, ... once (code, then one 16-byte load per
+  codebook vector at group size 8) and multiplies them with 1 (decode variant) or 8 activation rows (16-byte activation loads); the
+  1 MiB codebook of a 1x16 module stays in L2, so a decode step reads ~2 bits per weight plus the codebooks. The single-row variant took
+  CUDA decode from 238 to 394 tok/s (the 8-row tile at one row) in `AqlmCodebookTests`.
+- CPU: tasks of four weight rows decoded into f32 scratch (one codebook: the vectors' f16 bits gathered, then widened at once),
+  `Simd.Dot4` per activation row. Per core the decode costs ~4x a dense f16 weight (12 threads: 864 vs 350 µs for [2048 x 5632]): every
+  vector is a random read from a 1 MiB table that misses L2 on Zen 3; a software prefetch 16 groups ahead measured no gain.
+- Prompts have no matrix-unit form yet: the GPU kernel re-decodes the weights per 8-row tile with SIMT FMAs.
+
+### 243.2 Not yet
+
+Vulkan is unmeasured (the container's ICD on 68a2a82ba96a does not initialize); prompt-sized products (decode once into an f16 panel, then
+the dense GEMM), the CPU decode, and packages that store the dense fallback next to the codebook form (`sharplight-convert convert` writes
+2.44 GiB for TinyLlama, the graphs read 636 MiB of it) are follow-ups.
+
+### 243.3 Reproduce
+
+```bash
+~/venvs/aqlm/bin/python -I tools/mk-tiny-aqlm.py ~/models/hf/quant/aqlm-synth   # torch CPU + aqlm 1.1.7 --no-deps
+# BlackSamorez/TinyLlama-1_1B-Chat-v1_0-AQLM-2Bit-1x16-hf in ~/models/hf/quant/aqlm/TinyLlama-1.1B-AQLM-2Bit-1x16
+SHARPLIGHT_TEST_PROVIDER=cuda dotnet Sharplight.Families.Tests.dll -class Sharplight.Families.Tests.AqlmCodebookTests -showLiveOutput
+SHARPLIGHT_AQLM_DENSE=0|1 sharplight ~/models/hf/quant/aqlm/TinyLlama-1.1B-AQLM-2Bit-1x16 --provider cuda -p "..." -n 128 --temp 0
+```

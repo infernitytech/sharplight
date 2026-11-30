@@ -59,6 +59,7 @@ internal static partial class CpuOpSupport
             "Reinterpret" => OpSupport.Yes,
             "MatMul" => CheckMatMul(node),
             "MatMulId" => CheckMatMulId(node),
+            "CodebookMatMul" => CheckCodebookMatMul(node),
             "ExpertPrefetch" => OpSupport.Yes,
             "Gather" => CheckGather(node),
             "Rope" => CheckRope(node),
