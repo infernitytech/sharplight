@@ -2,9 +2,9 @@
 // MVM_SGN (subgroups per team: the member's own MV_SK_SG), MVM_RN (rows per team: its MV_SK_ROWS), MVM_CHAIN (1: the explicit fma
 // chain of dot8, its MV_FMA_CHAIN), MVM_NM (its output rows), MVM_YS (its output row stride, Y_STRIDE), MVM_W (its weight rows), MVM_Y (its output) and MVM_WGI (the
 // workgroup's index within the member) defined. A workgroup of 8 subgroups runs 8 / MVM_SGN teams; each team computes MVM_RN rows
-// exactly as one workgroup of the member's own matvec_sk launch: thread t of the team adds the groups t, t + 32 * MVM_SGN, ... in
+// exactly as one workgroup of the member's own matvec_sk launch: thread t of the team adds the steps t, t + 32 * MVM_SGN, ... in
 // order, then the subgroup sums and the team's partials are added in the same order, so every output equals that launch's.
-// MV_COLS > 1 (row-invariant buckets): each loaded weight group is applied to every row of x in turn, as in matvec_sk.
+// MV_COLS > 1 (row-invariant buckets): each loaded weight step is applied to every row of x in turn, as in matvec_sk.
 {
     const uint teams = 8 / MVM_SGN;
     const uint team = sg / MVM_SGN, ts = sg % MVM_SGN, tt = tid % (SG * MVM_SGN);
@@ -12,30 +12,34 @@
     float acc[MVM_RN][MV_COLS];
     [ForceUnroll] for (int r = 0; r < MVM_RN; r++) [ForceUnroll] for (int c = 0; c < MV_COLS; c++) acc[r][c] = 0;
     [unroll(MV_UNROLL)]
-    for (uint g = tt; g < K / 8; g += SG * MVM_SGN)
+    for (uint u = tt; u < K / (8 * MV_STEP_GROUPS); u += SG * MVM_SGN)
     {
-        float w[MVM_RN][8];
+        float w[MVM_RN][MV_STEP_GROUPS][8];
         [ForceUnroll]
         for (int r = 0; r < MVM_RN; r++)
         {
             // Rows past the member's last (a partial team or workgroup) read its last row; their sums are not stored.
-            load8(MVM_W, ROW_BYTES, min(row0 + r, uint(MVM_NM) - 1), g, w[r]);
+            load_step(MVM_W, ROW_BYTES, min(row0 + r, uint(MVM_NM) - 1), u, w[r]);
         }
         [ForceUnroll]
         for (int c = 0; c < MV_COLS; c++)
         {
             if (MV_COLS == 1 || c < p.T)
             {
-                float4* xp = (float4*)(p.x + uint64_t(c) * X_STRIDE + g * 8);
-                float4 a = xp[0], b = xp[1];
                 [ForceUnroll]
-                for (int r = 0; r < MVM_RN; r++)
+                for (int i = 0; i < MV_STEP_GROUPS; i++)
                 {
+                    float4* xp = (float4*)(p.x + uint64_t(c) * X_STRIDE + step_x(u, i));
+                    float4 a = xp[0], b = xp[1];
+                    [ForceUnroll]
+                    for (int r = 0; r < MVM_RN; r++)
+                    {
 #if MVM_CHAIN
-                    acc[r][c] += dot8_chain(w[r], a, b);
+                        acc[r][c] += dot8_chain(w[r][i], a, b);
 #else
-                    acc[r][c] += dot8_plain(w[r], a, b);
+                        acc[r][c] += dot8_plain(w[r][i], a, b);
 #endif
+                    }
                 }
             }
         }

@@ -275,6 +275,52 @@ void matvec(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Param
 }
 
 // ---------------------------------------------------------------------------------------------
+// The step of the split-K matvecs (matvec_sk, matvec_sk_multi): the weights one thread loads per iteration. MV_STEP_GROUPS 8-weight
+// groups per step: 1, or for Q4_0 2 (MV_Q4_HALF): half a block, the 8 code bytes of groups 2j and 2j + 1 holding their low and high
+// nibbles, so one load of 8 bytes and one scale load serve 16 weights (benchmarks section 212). The step's groups are added in order,
+// so a row's sum depends only on the step, which every variant of a format shares.
+#if defined(WFMT) && WFMT == FMT_Q4_0 && !defined(MV_Q4_HALF)
+#define MV_Q4_HALF 1
+#endif
+#if defined(WFMT) && WFMT == FMT_Q4_0 && MV_Q4_HALF
+#define MV_STEP_GROUPS 2
+#else
+#define MV_STEP_GROUPS 1
+#endif
+
+// The weights of step u of a row: groups [MV_STEP_GROUPS][8].
+void load_step(uint8_t* base, uint64_t rowBytes, uint row, uint u, out float w[MV_STEP_GROUPS][8])
+{
+#if MV_STEP_GROUPS == 2
+    uint8_t* blk = base + rowBytes * row + uint64_t(u >> 1) * 18;
+    float d = h2f(*(uint16_t*)blk);
+    uint16_t* q = (uint16_t*)(blk + 2 + (u & 1) * 8);
+    uint w0 = uint(q[0]) | (uint(q[1]) << 16);
+    uint w1 = uint(q[2]) | (uint(q[3]) << 16);
+    [ForceUnroll]
+    for (int i = 0; i < 4; i++)
+    {
+        w[0][i] = d * (float((w0 >> (8 * i)) & 0xF) - 8.0);
+        w[0][4 + i] = d * (float((w1 >> (8 * i)) & 0xF) - 8.0);
+        w[1][i] = d * (float((w0 >> (8 * i + 4)) & 0xF) - 8.0);
+        w[1][4 + i] = d * (float((w1 >> (8 * i + 4)) & 0xF) - 8.0);
+    }
+#else
+    load8(base, rowBytes, row, u, w[0]);
+#endif
+}
+
+// Index (in values) of group i of step u along K.
+uint step_x(uint u, int i)
+{
+#if MV_STEP_GROUPS == 2
+    return (u >> 1) * 32 + (u & 1) * 8 + uint(i) * 16;
+#else
+    return u * 8;
+#endif
+}
+
+// ---------------------------------------------------------------------------------------------
 // Split-K matrix-vector path for small N: one workgroup (8 subgroups) per output row, K spread over
 // all 256 threads, partial sums reduced through shared memory. Keeps the GPU busy when N/4 rows
 // would give too few workgroups.
@@ -308,20 +354,20 @@ void matvec_sk(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Pa
     [ForceUnroll] for (int r = 0; r < MV_SK_ROWS; r++) [ForceUnroll] for (int c = 0; c < MV_COLS; c++) acc2[r][c] = 0;
 #endif
     [unroll(MV_UNROLL)]
-    for (uint g = tid; g < K / 8; g += SG * MV_SK_SG)
+    for (uint u = tid; u < K / (8 * MV_STEP_GROUPS); u += SG * MV_SK_SG)
     {
-        float w[MV_SK_ROWS][8];
+        float w[MV_SK_ROWS][MV_STEP_GROUPS][8];
 #if DUAL
-        float w2[MV_SK_ROWS][8];
+        float w2[MV_SK_ROWS][MV_STEP_GROUPS][8];
 #endif
         [ForceUnroll]
         for (int r = 0; r < MV_SK_ROWS; r++)
         {
             // Rows past N (N % MV_SK_ROWS != 0) read the last row; their sums are not stored.
             uint row = MV_SK_ROWS == 1 || N % MV_SK_ROWS == 0 ? row0 + r : min(row0 + r, uint(N) - 1);
-            load8(p.w, ROW_BYTES, row, g, w[r]);
+            load_step(p.w, ROW_BYTES, row, u, w[r]);
 #if DUAL
-            load8(p.w2, ROW_BYTES, row, g, w2[r]);
+            load_step(p.w2, ROW_BYTES, row, u, w2[r]);
 #endif
         }
         [ForceUnroll]
@@ -329,15 +375,19 @@ void matvec_sk(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Pa
         {
             if (c < p.T)
             {
-                float4* xp = (float4*)(p.x + uint64_t(c) * X_STRIDE + g * 8);
-                float4 a = xp[0], b = xp[1];
                 [ForceUnroll]
-                for (int r = 0; r < MV_SK_ROWS; r++)
+                for (int i = 0; i < MV_STEP_GROUPS; i++)
                 {
-                    acc[r][c] += dot8(w[r], a, b);
+                    float4* xp = (float4*)(p.x + uint64_t(c) * X_STRIDE + step_x(u, i));
+                    float4 a = xp[0], b = xp[1];
+                    [ForceUnroll]
+                    for (int r = 0; r < MV_SK_ROWS; r++)
+                    {
+                        acc[r][c] += dot8(w[r][i], a, b);
 #if DUAL
-                    acc2[r][c] += dot8(w2[r], a, b);
+                        acc2[r][c] += dot8(w2[r][i], a, b);
 #endif
+                    }
                 }
             }
         }

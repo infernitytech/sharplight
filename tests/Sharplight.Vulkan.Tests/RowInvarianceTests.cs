@@ -53,7 +53,7 @@ public sealed class RowInvarianceTests
     /// <summary>Shapes for <see cref="SharedInputMatMul"/>: K and the widths of two or three projections of one x.</summary>
     public static IEnumerable<object[]> SharedInputCases()
     {
-        foreach (var fmt in new[] { "f32", "f16", "bf16", "q8_0", "f8e4m3_b128" })
+        foreach (var fmt in new[] { "f32", "f16", "bf16", "q8_0", "q4_0", "f8e4m3_b128" })
         {
             foreach (var (k, widths) in new[] { (5120, "4096,1024,1024"), (2048, "2048,1101"), (1024, "1024,512,256"), (5120, "10240,6144") })
             {
@@ -64,7 +64,7 @@ public sealed class RowInvarianceTests
 
     /// <summary>
     /// Projections sharing x (q / k / v), which single rows and the row-invariant buckets run as one multi-output split-K matvec
-    /// (<c>matvec_sk_multi</c>, #156): each member's rows of 2-4-row steps equal its single-row steps, with members at 8 and at
+    /// (<c>matvec_sk_multi</c>, #156): each member's rows of 2-8-row steps equal its single-row steps, with members at 8 and at
     /// 1-2 rows per workgroup and a last member whose width is not a multiple of the rows per workgroup.
     /// </summary>
     [Theory]
@@ -79,7 +79,7 @@ public sealed class RowInvarianceTests
             tg.B.Output($"y{i}", tg.B.MatMul(x, tg.RandW($"w{i}", DataType.Get(fmt), 0.1f, n[i], k)));
         }
 
-        Check(tg, x, k, widths: n);
+        Check(tg, x, k, rows: 8, widths: n);
     }
 
     /// <summary>
