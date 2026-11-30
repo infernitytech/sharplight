@@ -19,6 +19,7 @@ namespace Sharplight.Cpu;
 /// <item><c>SHARPLIGHT_CPU_NO_CONCAT_IN_PLACE=1</c>: channel concats copy every input (producers never write into the concat's buffer).</item>
 /// <item><c>SHARPLIGHT_CPU_NO_CONV_PREFETCH=1</c>: the channels-last conv does not prefetch the next weight chunk into L2 (it does for tasks that stream weights larger than L2).</item>
 /// <item><c>SHARPLIGHT_CPU_WINOGRAD=auto|n|0</c>: from which batch (0: never) 3x3 stride-1 channels-last convs run by Winograd F(4x4, 3x3) (<see cref="WinogradConvOp.Policy"/>).</item>
+/// <item><c>SHARPLIGHT_CPU_NO_WINOGRAD_CACHE_SPLIT=1</c> / <c>SHARPLIGHT_CPU_WINOGRAD_SCRATCH_KB=n</c>: Winograd tasks in one range per participant instead of per last-level cache / a task scratch bound of n KiB instead of the tier's (#318, #333).</item>
 /// </list>
 /// </summary>
 internal static class DiagnosticSwitches
@@ -67,6 +68,13 @@ internal static class DiagnosticSwitches
     /// as before #318, instead of one range per last-level cache.
     /// </summary>
     public static readonly bool NoWinogradCacheSplit = FeatureToggles.Read("SHARPLIGHT_CPU_NO_WINOGRAD_CACHE_SPLIT") == "1";
+
+    /// <summary>
+    /// Bound of a Winograd task's scratch in KiB (<c>SHARPLIGHT_CPU_WINOGRAD_SCRATCH_KB=n</c>, n &gt; 0) instead of the built-in one,
+    /// for task-size sweeps (#333); 0 = built-in.
+    /// </summary>
+    public static readonly int WinogradScratchKb =
+        int.TryParse(Environment.GetEnvironmentVariable("SHARPLIGHT_CPU_WINOGRAD_SCRATCH_KB"), out var kb) && kb > 0 ? kb : 0;
 
     /// <summary>
     /// The by-lane multiply-add micro-kernels of the tiled attention on the 128-bit tier (#303): <c>SHARPLIGHT_CPU_ATTENTION_LANE_FMA=0</c>
