@@ -9,7 +9,8 @@ namespace Sharplight.Vision.Tests;
 /// <summary>
 /// Hunyuan3D shape generation (<c>tencent/Hunyuan3D-2mini</c> and <c>-2</c>, the <c>hunyuan3d-dit-*</c> folders under <c>~/models/3d</c>) against the authors'
 /// code: <c>tools/hunyuan3d-reference.py</c> writes the prepared image, DINOv2 tokens, noise, latents, a 65³ field and a mesh into the folder's
-/// <c>sharplight-reference/</c>. Models without checkpoint or reference are skipped; the CPU runs for the mini model only
+/// <c>sharplight-reference/</c>. The GPU runs twice: with f16 matrix products disabled ("gpu f32", tight tolerances) and with the default kernels,
+/// whose f16 rounding the sampler amplifies. Models without checkpoint or reference are skipped; the CPU runs for the mini model only
 /// (<c>SHARPLIGHT_TEST_HUNYUAN3D_CPU=0</c> skips it, <c>=1</c> runs every model).
 /// </summary>
 public class Hunyuan3DTests
@@ -17,6 +18,8 @@ public class Hunyuan3DTests
     private const string Mini = "Hunyuan3D-2mini/hunyuan3d-dit-v2-mini";
 
     private static readonly string Root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "models/3d");
+
+    private static readonly string[] s_halfMatrices = [DeviceFeatures.MatrixF16, DeviceFeatures.MatrixF16Small];
 
     private static string? CpuSetting => Environment.GetEnvironmentVariable("SHARPLIGHT_TEST_HUNYUAN3D_CPU");
 
@@ -26,16 +29,17 @@ public class Hunyuan3DTests
         => File.Exists(Path.Combine(Root, model, "config.yaml")) && Directory.EnumerateFiles(Path.Combine(Root, model), "model*").Any()
             && File.Exists(Path.Combine(ReferenceOf(model), "reference.json"));
 
-    private static IEnumerable<(string Name, DeviceSlot Slot)> Backends(string model)
+    private static IEnumerable<(string Name, DeviceSlot Slot, bool Exact)> Backends(string model)
     {
         if (Env.Vulkan() is { } gpu)
         {
-            yield return ("gpu", gpu);
+            yield return ("gpu f32", gpu, true);
+            yield return ("gpu", gpu, false);
         }
 
         if (CpuSetting == "1" || (model == Mini && CpuSetting != "0"))
         {
-            yield return ("cpu", Env.Cpu());
+            yield return ("cpu", Env.Cpu(), true);
         }
     }
 
@@ -66,9 +70,14 @@ public class Hunyuan3DTests
         var expectedLatents = Env.ReadFloats(Path.Combine(directory, "latents.f32"));
         var expectedField = Env.ReadFloats(Path.Combine(directory, "field64.f32"));
         var expectedMesh = MeshFiles.ReadPly(File.ReadAllBytes(Path.Combine(directory, "mesh.ply")));
-        foreach (var (backend, slot) in Backends(name))
+        foreach (var (backend, slot, exact) in Backends(name))
         {
-            using var model = TaskModel.Load(TestHost.Loader, new TaskLoadOptions { ModelPath = Path.Combine(Root, name), Devices = [slot] });
+            using var model = TaskModel.Load(TestHost.Loader, new TaskLoadOptions
+            {
+                ModelPath = Path.Combine(Root, name),
+                Devices = [slot],
+                DisabledFeatures = exact ? new HashSet<string>(s_halfMatrices, StringComparer.Ordinal) : [],
+            });
             Assert.Equal("3d-generation", model.Description.Kind);
             using var generator = new TaskClientProvider([.. Env.TaskFactories()]).Create<IMeshGenerator>(model);
             var client = Assert.IsType<ShapeDiffusionMeshGeneratorClient>(generator);
@@ -77,14 +86,14 @@ public class Hunyuan3DTests
 
             var (_, _, contextRms) = Env.Compare(client.Encode(prepared), context);
             Log($"{name} {backend}: context rel rms {contextRms:g4}");
-            Assert.True(contextRms < 5e-3, $"{backend}: context rel rms {contextRms}");
+            Assert.True(contextRms < (exact ? 5e-4 : 5e-3), $"{backend}: context rel rms {contextRms}");
 
             // One network evaluation, before the steps and the guidance amplify differences.
             var expectedVelocity = Env.ReadFloats(Path.Combine(directory, "velocity.f32"));
             var velocity = client.Velocity(context, noise, 0f, reference.GetProperty("guidance_embed").GetBoolean() ? guidance : 1f);
             var (_, _, velocityRms) = Env.Compare(velocity, expectedVelocity);
             Log($"{name} {backend}: velocity rel rms {velocityRms:g4}");
-            Assert.True(velocityRms < 1e-2, $"{backend}: velocity rel rms {velocityRms}");
+            Assert.True(velocityRms < (exact ? 1e-4 : 1e-3), $"{backend}: velocity rel rms {velocityRms}");
 
             // Every step from the reference's own latents: the sampler amplifies rounding by 10⁴ over ten guided steps (the authors' code too, see
             // perturbed_drift), so free-running latents only show agreement loosely.
@@ -113,14 +122,14 @@ public class Hunyuan3DTests
             }
 
             Log($"{name} {backend}: worst guided step rel rms {worst:g4}");
-            Assert.True(worst < 3e-2, $"{backend}: guided step rel rms {worst}");
+            Assert.True(worst < (exact ? 1e-3 : 6e-2), $"{backend}: guided step rel rms {worst}");
 
             var stopwatch = System.Diagnostics.Stopwatch.StartNew();
             var latents = client.Denoise(context, noise, steps, guidance);
             var (_, _, latentRms) = Env.Compare(latents, expectedLatents);
             Log($"{name} {backend}: latents after {steps} steps rel rms {latentRms:g4} (reference under 1e-5 noise: {reference.GetProperty("perturbed_drift").GetDouble():g4}; "
                 + $"{stopwatch.ElapsedMilliseconds} ms)");
-            Assert.True(latentRms < 0.2, $"{backend}: latents rel rms {latentRms}");
+            Assert.True(latentRms < (exact ? 0.1 : 0.4), $"{backend}: latents rel rms {latentRms}");
 
             // The field on the reference's own latents, so the decoder is checked by itself.
             var field = client.Field(expectedLatents, 64, dense: true);
@@ -134,10 +143,18 @@ public class Hunyuan3DTests
             }
 
             Log($"{name} {backend}: field 65³ rel rms {fieldRms:g4}, max abs {fieldMax:g4}, {disagree} of {inside} inside points differ");
-            Assert.True(fieldRms < 5e-3, $"{backend}: field rel rms {fieldRms}");
+            Assert.True(fieldRms < (exact ? 1e-5 : 1e-3), $"{backend}: field rel rms {fieldRms}");
             Assert.True(disagree <= Math.Max(2, inside / 500), $"{backend}: {disagree} grid points on the other side of the surface");
 
-            // The mesh from the engine's own latents, coarse to fine, against the authors' dense one; and dense as a check of the refinement.
+            // The mesh of the reference's latents, coarse to fine, is the authors' dense one.
+            float cell = 2.02f / resolution;
+            var decoded = client.Extract(expectedLatents, resolution, dense: false);
+            Log($"{name} {backend}: mesh of the reference's latents {decoded.VertexCount} / {decoded.TriangleCount} (reference {expectedMesh.VertexCount} / "
+                + $"{expectedMesh.TriangleCount}), chamfer {MeshMetrics.Chamfer(decoded, expectedMesh):g4}");
+            Assert.InRange((double)decoded.VertexCount / expectedMesh.VertexCount, 0.995, 1.005);
+            Assert.True(MeshMetrics.Chamfer(decoded, expectedMesh) < 0.01 * cell);
+
+            // End to end from the same noise, and dense as a check of the refinement.
             stopwatch.Restart();
             var mesh = client.Extract(latents, resolution, dense: false);
             long refined = stopwatch.ElapsedMilliseconds;
@@ -146,9 +163,10 @@ public class Hunyuan3DTests
             double expectedVolume = MeshMetrics.SignedVolume(expectedMesh);
             Log($"{name} {backend}: mesh {mesh.VertexCount} / {mesh.TriangleCount} (reference {expectedMesh.VertexCount} / {expectedMesh.TriangleCount}), "
                 + $"chamfer {chamfer:g4}, volume {volume:g4} (reference {expectedVolume:g4}), {refined} ms");
-            Assert.InRange((double)mesh.VertexCount / expectedMesh.VertexCount, 0.98, 1.02);
-            Assert.True(chamfer < 3e-3, $"{backend}: chamfer distance {chamfer}");
-            Assert.InRange(volume / expectedVolume, 0.98, 1.02);
+            double spread = exact ? 0.02 : 0.1;
+            Assert.InRange((double)mesh.VertexCount / expectedMesh.VertexCount, 1 - spread, 1 + spread);
+            Assert.True(chamfer < (exact ? 0.2 : 0.5) * cell, $"{backend}: chamfer distance {chamfer}");
+            Assert.InRange(volume / expectedVolume, 1 - spread, 1 + spread);
             if (backend == "gpu")
             {
                 stopwatch.Restart();
