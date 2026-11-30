@@ -255,6 +255,12 @@ public sealed partial class GraphLowerer
             return;
         }
 
+        if (_convConcats.ContainsKey(n.Output))
+        {
+            // Its conv readers read the parts (GraphLowerer.ConvConcatInputs.cs).
+            return;
+        }
+
         var y = Produce(n.Output);
         int axis = n.Attributes.Get<int>("axis");
         if (axis < 0)

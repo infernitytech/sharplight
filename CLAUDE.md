@@ -754,6 +754,10 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   conv store kernel adds `n * Y_GAP` (conv_epilogue.slang) to its y index while residual / split-K workspace indices stay dense; a new
   conv kernel or path in `LowerConv2d` must do the same (`ConvOutputGap(y)`). Such slices may also be read by the ops in
   `s_stridedReaders` (Conv / Pool / Resize, input 0 through all four strides): adding an op there requires it to honour x's strides.
+  Channel concatenations of two parts read only by convs on conv_cm get no launch and no memory (#465, §247,
+  `GraphLowerer.ConvConcatInputs.cs`): conv_cm reads channels from `X2_C0` on from `p.x2`. `ConvMatrixReadsParts` must mirror the
+  path choice of `LowerConv2d` / `TryLowerConvMatrix` (a conv that leaves conv_cm anyway copies the concatenation into its own scratch
+  tensor); `SHARPLIGHT_NO_CONV_CONCAT_INPUTS=1` off.
   GEMM-fed concatenation slices (row stride / batch gap in the GEMM stores) were judged not worth building (#462, §244: no surveyed model
   has one that a strided store would fill); `bench/results/s462/matmul_concats.py <model.onnx>...` lists MatMul-fed concats of new models.
 - Softmax-weighted sums (#425, benchmarks §228): `FoldSoftmaxWeightedSums` turns Softmax → Mul → Reduce sum over the softmax axis

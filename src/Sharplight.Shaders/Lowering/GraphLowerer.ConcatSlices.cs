@@ -90,7 +90,8 @@ public sealed partial class GraphLowerer
         {
             foreach (var node in unit.Nodes)
             {
-                if (node.Op.Name == "Concat" && !_channelsLastConcats.ContainsKey(node.Output) && !_channelsLastParts.ContainsKey(node.Output))
+                if (node.Op.Name == "Concat" && !_channelsLastConcats.ContainsKey(node.Output) && !_channelsLastParts.ContainsKey(node.Output)
+                    && !_convConcats.ContainsKey(node.Output))
                 {
                     PlanConcatSlices(node, producers, consumers, readers, stridedWriters, batchStridedWriters);
                 }

@@ -115,7 +115,7 @@ public sealed partial class GraphLowerer
 
     /// <summary>Lowers a (non-depthwise) conv through conv_cm when <see cref="ChooseConvMatrixForm"/> allows; false otherwise.</summary>
     private bool TryLowerConvMatrix(Node n, Node[] nodes, ConvEpilogueCode? epilogue, TensorRef x, TensorRef w, TensorRef? bias, TensorRef y,
-        (string, object)[] common, string name)
+        (string, object)[] common, string name, ConvConcatParts? parts = null)
     {
         long G = n.Attributes.Get("groups", 1L);
         long OG = w.Shape[0] / G;
@@ -140,6 +140,13 @@ public sealed partial class GraphLowerer
         var weightArgs = form.Parts == 4 ? splitWeights!.Value.Parts : w;
         KernelArg[] scaleArgs = form.Parts == 4 ? [Pointer(splitWeights!.Value.Scales)] : [];
         TensorRef[] scaleReads = form.Parts == 4 ? [splitWeights!.Value.Scales] : [];
+        // A concatenation input read from its parts (GraphLowerer.ConvConcatInputs.cs): x is the first, p.x2 the second.
+        var second = parts is null ? null : AsF32(Ref(parts.Second), "conv-x2");
+        if (second is not null)
+        {
+            scaleArgs = [.. scaleArgs, Pointer(second)];
+            scaleReads = [.. scaleReads, second];
+        }
 
         int warpsM = ConvMatrixWarpsM(OG, form);
         long tileRows = warpsM * ConvMatrixWarpRows;
@@ -154,7 +161,12 @@ public sealed partial class GraphLowerer
         macros.Add(("WARPS_M", warpsM));
         macros.Add(("A_VEC", K % 8 == 0));
         macros.Add(("TAP_MAJOR", form.Parts == 4 && tapMajor));
-        string label = $"{name} {form.Parts switch { 4 => hiOnly ? "scaled-f16" : "split-f16", 3 => "bf16x6", 2 => "bf16x3", _ => "f16" }} cm";
+        if (second is not null)
+        {
+            macros.AddRange([("X2_C0", parts!.FirstChannels), ("X2S_N", second.Strides[0]), ("X2S_C", second.Strides[1]), ("X2S_H", second.Strides[2]),
+                ("X2S_W", second.Strides[3])]);
+        }
+        string label = $"{name} {form.Parts switch { 4 => hiOnly ? "scaled-f16" : "split-f16", 3 => "bf16x6", 2 => "bf16x3", _ => "f16" }} cm{(second is null ? "" : " parts")}";
         EmitConvMatrix(label, nodes, "conv_cm.slang", "conv_cm", macros, epilogue, x, weightArgs, scaleArgs, scaleReads, bias, y, G, OG, HW, K, bound,
             tileRows, form.TileColumns, form.TileK);
         return true;

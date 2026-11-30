@@ -94,9 +94,11 @@ public sealed partial class GraphLowerer
     {
         var units = Schedule(FormUnits());
         PlanChannelsLastConcats(units);
+        PlanConvConcatInputs(units);
         PlanConcatSlices(units);
         ComputeLiveness(units);
         ExtendChannelsLastSources();
+        ExtendConvConcatParts();
         LowerUnits(units);
         CopyNonMaterializedOutputs();
         foreach (var check in _deferredCopyChecks)

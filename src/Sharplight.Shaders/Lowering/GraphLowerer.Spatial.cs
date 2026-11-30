@@ -337,12 +337,25 @@ public sealed partial class GraphLowerer
         string fusedLabel = fused is null ? "" : $" fused[{string.Join(",", fused.Group.Select(g => g.Op.Name))}]";
         var resArgs = epilogue?.Residual is { } resRef ? new KernelArg[] { Pointer(resRef) } : [];
         var resReads = epilogue?.Residual is { } resRead ? new[] { resRead } : [];
-        if (ChooseConvChannelsLast(n) is { } channelsLast && LowerConvChannelsLast(n, nodes, fused, epilogue, channelsLast, fusedLabel))
+        // A concatenation read from its parts (PlanConvConcatInputs): conv_cm reads them, any other path a copy made here.
+        ConvConcatParts? parts = null;
+        if (_convConcats.TryGetValue(n.Inputs[0], out var planned) && !_refs.ContainsKey(n.Inputs[0]))
+        {
+            if (!ConvMatrixReadsParts(n))
+            {
+                LowerConvOnMaterializedConcat(n, fused, planned);
+                return;
+            }
+
+            parts = planned;
+        }
+
+        if (parts is null && ChooseConvChannelsLast(n) is { } channelsLast && LowerConvChannelsLast(n, nodes, fused, epilogue, channelsLast, fusedLabel))
         {
             return;
         }
 
-        var x = AsF32(Ref(n.Inputs[0]), "conv-x");
+        var x = AsF32(Ref(parts?.First ?? n.Inputs[0]), "conv-x");
         var w = Ref(n.Inputs[1]);
         if (!w.IsDense)
         {
@@ -359,7 +372,7 @@ public sealed partial class GraphLowerer
         var pd = a.Get("pads", new long[] { 0, 0, 0, 0 });
         var dl = a.Get("dilations", new long[] { 1, 1 });
         long G = a.Get("groups", 1L);
-        long C = x.Shape[1];
+        long C = parts is null ? x.Shape[1] : n.Inputs[0].Shape[1].Fixed;
         long H = x.Shape[2];
         long W = x.Shape[3];
         long O = w.Shape[0];
@@ -410,8 +423,14 @@ public sealed partial class GraphLowerer
             return;
         }
 
-        if (TryLowerConvMatrix(n, nodes, epilogue, x, w, bias, y, common, name))
+        if (TryLowerConvMatrix(n, nodes, epilogue, x, w, bias, y, common, name, parts))
         {
+            return;
+        }
+
+        if (parts is not null)
+        {
+            LowerConvOnMaterializedConcat(n, fused, parts);
             return;
         }
 
