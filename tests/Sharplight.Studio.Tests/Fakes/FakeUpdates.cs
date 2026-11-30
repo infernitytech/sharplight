@@ -35,11 +35,19 @@ internal sealed class FakeUpdates : IUpdateService
     /// <summary>The channel of every check (null: the installed one).</summary>
     public List<string?> CheckedChannels { get; } = [];
 
-    public Task<UpdateCheckResult> CheckAsync(string? channel, CancellationToken cancellationToken)
+    /// <summary>When set, checks wait for it.</summary>
+    public TaskCompletionSource? CheckGate { get; set; }
+
+    public async Task<UpdateCheckResult> CheckAsync(string? channel, CancellationToken cancellationToken)
     {
         Checks++;
         CheckedChannels.Add(channel);
-        return Task.FromResult(channel is not null && ResultsByChannel.TryGetValue(channel, out var result) ? result : Result);
+        if (CheckGate is not null)
+        {
+            await CheckGate.Task;
+        }
+
+        return channel is not null && ResultsByChannel.TryGetValue(channel, out var result) ? result : Result;
     }
 
     public async Task DownloadAsync(UpdateOffer offer, IProgress<int> progress, CancellationToken cancellationToken)
