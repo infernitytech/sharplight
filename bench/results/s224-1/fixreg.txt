@@ -1,0 +1,8 @@
+FIX_REG=0 seg m350 T=8192 vulkan 32x8 S=2 r1 state=426.0 prep=100.4 qk=10.2 segpass=2.0 segfix=58.4 | best 87 ms = 94496.8 tok/s median of 5: 88.1 ms = 93031.2 tok/s 
+FIX_REG=0 seg tiny T=8192 vulkan 32x4 S=4 r1 state=612.4 prep=100.4 qk=14.3 segpass=8.2 segfix=210.9 | best 350 ms = 23408.2 tok/s median of 5: 353.3 ms = 23185.4 tok/s 
+FIX_REG=1 seg m350 T=8192 vulkan 32x8 S=2 r1 state=428.0 prep=101.4 qk=10.2 segpass=2.0 segfix=67.6 | best 92 ms = 89088.0 tok/s median of 5: 97.2 ms = 84314.6 tok/s 
+FIX_REG=1 seg tiny T=8192 vulkan 32x4 S=4 r1 state=612.4 prep=100.4 qk=14.3 segpass=8.2 segfix=195.6 | best 335 ms = 24461.1 tok/s median of 5: 338.0 ms = 24233.8 tok/s 
+FIX_REG=0 seg m350 T=8192 vulkan 32x8 S=2 r1 state=426.0 prep=100.4 qk=10.2 segpass=2.0 segfix=58.4 | best 91 ms = 90185.5 tok/s median of 5: 94.8 ms = 86431.9 tok/s 
+FIX_REG=0 seg tiny T=8192 vulkan 32x4 S=4 r1 state=611.3 prep=101.4 qk=14.3 segpass=8.2 segfix=210.9 | best 333 ms = 24600.0 tok/s median of 5: 342.2 ms = 23937.1 tok/s 
+FIX_REG=1 seg m350 T=8192 vulkan 32x8 S=2 r1 state=432.1 prep=102.4 qk=10.2 segpass=2.0 segfix=68.6 | best 94 ms = 87010.7 tok/s median of 5: 94.9 ms = 86302.1 tok/s 
+FIX_REG=1 seg tiny T=8192 vulkan 32x4 S=4 r1 state=606.2 prep=101.4 qk=14.3 segpass=8.2 segfix=196.6 | best 330 ms = 24829.8 tok/s median of 5: 337.8 ms = 24252.3 tok/s 

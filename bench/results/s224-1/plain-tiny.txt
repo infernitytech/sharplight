@@ -1,0 +1,5 @@
+tiny T=8192 off r1 prefill GPU ms: best 306.802 q25 307.650 median 307.812 best 312 ms median of 101: 315.5 ms = 25965.8 tok/s 
+tiny T=8192 on r1 prefill GPU ms: best 307.481 q25 307.823 median 307.935 best 314 ms median of 101: 315.7 ms = 25949.0 tok/s 
+tiny T=8192 on r2 prefill GPU ms: best 307.668 q25 307.971 median 308.076 best 314 ms median of 101: 315.8 ms = 25943.6 tok/s 
+tiny T=8192 off r2 prefill GPU ms: best 307.557 q25 307.971 median 308.080 best 314 ms median of 101: 315.7 ms = 25951.4 tok/s 
+32x4xS2 tiny T=8192 on r1 prefill GPU ms: best 308.131 q25 308.515 median 308.641 best 313 ms median of 101: 316.0 ms = 25925.1 tok/s 

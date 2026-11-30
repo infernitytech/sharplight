@@ -26837,9 +26837,57 @@ Tests (CUDA): Vulkan.Tests `ChunkedSsdTests` (with the new `SegmentedLongRunsMat
 `ChunkedDeltaRuleTests`, `ChunkedKernelCodeTests` (now also the two new kernels, SPIR-V and CUDA C++), `RecurrentState16Tests`,
 `SsmTests`, `StatefulTests`: 164 pass. Breaking the correction on purpose fails every f32 segmented case. `StepStateSnapshotTests` /
 `ChunkedScanModelTests` skip on this host (no tiny models). Vulkan is not run (no working Vulkan driver on 68a2a82ba96a), so the form is
-CUDA-only by default.
+CUDA-only by default (NVIDIA Vulkan: §224.1).
 
 Raw data: `bench/results/s224/`.
+
+### 224.1 Segments on NVIDIA Vulkan (#463): on by default from 2048 rows, granite-4.0-h-350m state pass T = 8192 642 → 485 µs, prefill GPU time -1.5 / -6 / -6 % at T = 2048 / 4096 / 8192 (RTX 4090, driver 610.57) (2026-11-30)
+
+**Correctness.** The generic correction (`FIX_REG=0`) and the register-split SEGS state pass had not run on a Vulkan device. `ChunkedSsdTests` pass with
+`SHARPLIGHT_SSD_SEGMENTS` = 2 / 3 / 4, `_FIX_CHUNKS=1` and 32 × 8 plans; the new default passes on Vulkan and CUDA with
+`ChunkedKernelCodeTests`, `RecurrentState16Tests`, `SsmTests`, `StatefulTests` and `ChunkedDeltaRuleTests` (167 each). `--logits` against segments off (two
+prompts of 1200 / 4000 words in one pass, `logits.txt`): granite-4.0-h-350m max 0.016 / 0.046, RMS 0.003 / 0.029 at a logit range of 36-38, same argmax (against
+the CPU: RMS 0.004 off and on / 0.021 off, 0.009 on); granite-4.0-h-tiny byte-identical (not segmented).
+
+**Kernels** (`sweep.sh`, `tab.py`, two rounds, profiled; state + segpass + segfix minima in µs, total; S = 1 is the unsegmented plan):
+
+| model | T | plan | S = 1 | S = 2 | S = 3 | S = 4 |
+|---|---|---|---|---|---|---|
+| granite-4.0-h-350m | 8192 | 32 × 4 | 1026 | 606 | 546 | **476** (364 + 3 + 108) |
+| | | 32 × 8 | 808 | **485** (425 + 2 + 58) | 618 | 534 |
+| | | 16 × 8 | 642 | 524 | 685 | 564 |
+| granite-4.0-h-tiny Q8_0 | 2048 | 32 × 4 | 236 | 201 | 244 | 220 |
+| | | 32 × 8 | **189** | 250 | 240 | 212 |
+| | | 16 × 8 | 218 | 271 | 257 | 249 |
+| | 8192 | 32 × 4 | 1071 | 809 | 943 | 827 |
+| | | 32 × 8 | **797** | 957 | 997 | 858 |
+| | | 16 × 8 | 881 | 1011 | 1024 | 896 |
+
+(Most 350m T = 2048 cells ran at idle clocks, see `sweep.txt`; the usable ones are 16 × 8 unsegmented 159, 32 × 8 in two 148 (first trial run), 32 × 4 in four 132.)
+This is the CUDA picture of §229, and the wave model fits. A 32 × 4 plan whose workgroups exceed the 128 SMs but not the 256 slots takes 1.26-1.43
+of a lone wave (350m S = 3 / 4: 1.36 / 1.42, tiny S = 2: 1.26) against the model's 1.5 and the 2.0 of two separate waves, so two 32 × 4 workgroups are resident per
+SM on Vulkan too. `SsdSegmentsFor` picks two segments of 32 × 8 for the 350m and leaves tiny unsegmented, as on CUDA.
+
+**Unprofiled** (`plain.sh`, 100 prefills per process with `prefill-gpu-ms.patch` on the CLI, three rounds in rotated order, median GPU ms of the pass / wall ms;
+on = the default choice, from 1024 rows as on CUDA):
+
+| T | GPU ms off → on | | wall ms off → on (median, three rounds) |
+|---|---|---|---|
+| 1024 | 9.24 → 9.59 | +3.9 % | 10.6 → 11.1 |
+| 1536 | 15.36 → 15.43 | +0.5 % (two rounds) | 17.0 → 17.4 |
+| 2048 | 18.48 → 18.19 | -1.5 % | 20.2 → 19.9 |
+| 4096 | 34.25 → 32.27 | -5.8 % | 36.8 → 35.0 |
+| 8192 | 72.93 → 68.77 | -5.7 % | 77.1 → 72.7 |
+
+The two extra launches and barriers per layer eat the gain of short runs, so on Vulkan the form starts at 2048 rows (`SsdSegmentMinRows`). CUDA keeps
+1024: §224 measured kernel minima there, not unprofiled passes, at that length on the RTX 4090 (follow-up #563). tiny T = 8192 is unchanged (307.8-308.1 ms; 32 × 4 in two forced: 308.6).
+Four segments of 32 × 4 are 0.6-2.3 % faster than the chosen 2 × 32 × 8 (350m, forced, one round: 17.77 / 31.76 / 68.35 ms at T = 2048 / 4096 / 8192).
+The model rates the two equal (0.525), so no constant was fitted to one GPU and one model.
+
+**`FIX_REG` on Vulkan** (the register-layout correction, forced by `SHARPLIGHT_DELTA_CHUNK_MACROS=FIX_REG=1`; `fixreg.txt`, T = 8192): 350m two segments 58 → 68 µs
+(slower), tiny four segments 211 → 196 (faster, a form that is not chosen). It stays CUDA-only, so `delta_chunk_segfix` needs no layout probe.
+
+Raw data: `bench/results/s224-1/`.
 
 ## 225. Packed encoders on the GPU encoder flash kernel `fe` (SPANS, then DeBERTa's DIS_BIAS there): BERT-like encoders 32 x 512 1.32-1.34x, deberta-v3-base 1.07x end to end (attention 1.29x) on CUDA (RTX PRO 4500 Blackwell, CUDA) (2026-11-30)
 
