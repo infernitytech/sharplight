@@ -23664,7 +23664,7 @@ The real `sdot` gains more from sharing the activation loads than the x86 emulat
 Q4_0): Q8_0 1.57x and Q4_0 1.41x on `neondot`. The widening `neon` form is bound by its `smull` / `saddlp` work, so pairs only help
 Q8_0 and Q4_1 there. Q5_1 is slower in pairs on both tiers (probably register pressure: its fifth bits and mins add live state the pair loop keeps for two rows; not profiled),
 and so is Q5_0 on `neon`. So `MatMulOp` and `MatMulIdOp` now take pairs only for `IntDot.PrefersFusedDot2` formats: every
-`HasFusedDot2` format except Q5_1 (all sdot forms) and Q5_0 on the `neon` form. The others at 1.00-1.05x stay paired: the results are
+`HasFusedDot2` format except Q5_1 (all sdot forms; on `neondot` with its register spread paired again since #350, §184.3) and Q5_0 on the `neon` form. The others at 1.00-1.05x stay paired: the results are
 bit-identical either way. `SHARPLIGHT_CPU_INT_DOT_ROW_PAIRS=1` still forces pairs for every `HasFusedDot2` format, and `=0` turns them off.
 
 Decode against llama.cpp CPU (tok/s, mean ± sd of 3 runs of 64 steps after the 128-token prompt; llama.cpp tg128, 3 runs; ratio in
@@ -23877,11 +23877,46 @@ the table: cmtst is 1.03-1.04x on the M1 (which runs `neondot` anyway) but 0.93-
 Row pairs: run 46317118261, the only one so far with cmtst as Q5_1's default, had Q5_1's `neondot` pairs at 7.3 GB/s on the M1
 (1.21x of the one-row 6.0; with the table 5.7, 0.99-1.00x) and 5.6 on the N2 (1.05x of 5.4; with the table 0.97x). §183.1's exclusion
 of Q5_1 from `IntDot.PrefersFusedDot2` was measured on the table; whether pairs should come back on `neondot` is left to the next
-macos.yml run (#350; decode gains little from pairs, §183.2). No other `ISdotBlock32` has a fifth bit, and Q5_K merges its by shifts.
+macos.yml run (#350; decode gains little from pairs, §183.2): they did, §184.3. No other `ISdotBlock32` has a fifth bit, and Q5_K merges its by shifts.
 
 Tests: `IntDotSdotTests` / `IntDotTests` at `SHARPLIGHT_CPU_ISA=v128 SHARPLIGHT_CPU_INT_DOT_EMULATE_SDOT=1` with
 `SHARPLIGHT_CPU_Q5_SPREAD` unset, `table` and `cmtst`; `Q5SpreadsMatch` also checks both rows of the two-row dot. The x86 emulation's
 own spread lines (Ryzen 9 7950X, shared host): Q5_1 6.5-6.7 / 6.9 GB/s, Q5_0 8.8-9.3 / 8.6-8.9.
+
+### 184.3 Q5_1 row pairs on `neondot` with the register spread (#350): paired again; N2 only, the M1 job timed out (macos.yml run of 2026-11-30)
+
+Run [46412148426](https://github.com/infernitytech/sharplight/actions/runs/46412148426) on main, commit 5f107a75 (the first with
+#348), read with `bench/arm64/read_ci_results.py --run 46412148426` (raw annotations and test counts in
+[`bench/results/arm64-350/`](../bench/results/arm64-350)). Its `macos-arm64` job (Cpu + Vulkan via MoltenVK, the one that runs the
+M1 micro bench) hit the job's 240-minute timeout in its last Vulkan suite, as did the previous run 46391135587's. A timed-out job keeps
+none of its steps' notices (the check run has only the timeout error), so this run has no M1 rows (#549). The N2 rows
+(`IntDotSdotTests.MatvecMicroBench`, one thread, K = 1024, GB/s):
+
+| Q5_1 on the N2 | spread table / cmtst | fused | row pairs | x of fused |
+| --- | --- | --- | --- | --- |
+| `neondot` (cmtst default) | 4.3 / 4.5 (1.05x) | 4.5 | 4.6 | 1.02x |
+| `neon` (table default) | 3.5 / 3.5 (0.98x) | 3.5 | 2.9 | **0.84x** |
+
+The fused rate follows the default spread on both tiers (`neondot` 4.5 = cmtst, before #348 4.4 = the table; `neon` 3.5 = the table).
+cmtst is ahead on the N2's `neondot` again (1.05x; 1.04x twice in §184.2), so Q5_1 keeps #348's per-form rule. Q5_1's `neondot` row
+pairs across all the runs since §183.1, by the spread the fused dot took:
+
+| host | table (before #348; #396 / #426 runs) | cmtst (46317118261; 46412148426) |
+| --- | --- | --- |
+| M1 VM | 0.99-1.01x (46304444988, 46307700909, 46328547718, 46355779625) | **1.21x** (7.3 vs 6.0 GB/s) |
+| N2 | 0.97-0.98x (46304444988, 46307700909, 46328547718, 46355779625, 46391135587) | 1.05x (fast runner), 1.02x |
+
+Q5_1 pairs were never slower than one row with the register spread, and never faster with the table (why the table's pair loop
+loses is not profiled). So since #350, `IntDot.PrefersFusedDot2` takes Q5_1 in pairs on the sdot
+forms whenever its dots take `Q5SpreadCompare` (`Q5_1PairsPay`: not on `neon`, not with `SHARPLIGHT_CPU_Q5_SPREAD=table`). On
+`neon` they stay single (0.84-0.87x on the N2; 1.10-1.14x on the M1, which runs `neondot` anyway), as does `neon`-tier Q5_0 (0.97x
+here). The paired and single results are bit-identical (`IntDotSdotTests.TwoRowsMatchOneRow`, `Q5SpreadsMatch`), and decode
+tok/s barely depends on pairs (§183.2), so the risk is a few percent on one matvec format. The M1 has only one cmtst run (1.21x).
+Confirming it on the M1 is #550, after the CI fix (#549).
+
+Tests: Sharplight.Cpu.Tests at `SHARPLIGHT_CPU_ISA=v128 SHARPLIGHT_CPU_INT_DOT_EMULATE_SDOT=1` (2503, 0 failed; the emulated form
+pairs Q5_1 now), `IntDotSdotTests` / `IntDotTests` with `SHARPLIGHT_CPU_Q5_SPREAD` unset, `table` and `cmtst`. The run's Arm64 suites
+are green (N2 `cpu-tests` 2425 passed / 0 failed, `cpu-neon-tests` 357 / 0).
 
 ## 185. ONNX CPU: yolov10n PSA's `/model.10/Concat` with no copy left (the Split source `cv1` writes into the concat too, the ffn residual over its dead Split half; Concat 5 → 4 ops, 0.291-0.311 → 0.261-0.287 ms; whole-model minima within the host's noise) (AMD EPYC 7663, 8 threads, loaded shared host) (2026-11-29)
 

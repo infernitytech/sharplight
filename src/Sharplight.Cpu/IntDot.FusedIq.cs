@@ -19,11 +19,19 @@ internal static unsafe partial class IntDot
     /// <summary>
     /// Whether the decode loops should take rows of <paramref name="f"/> in pairs (<see cref="FusedDot2"/>) on this tier: every
     /// <see cref="HasFusedDot2"/> format but those whose pair pass was slower than one row at a time in macos.yml's
-    /// <c>IntDotSdotTests.MatvecMicroBench</c> (#344, benchmarks §183.1, Neoverse N2): Q5_1 on every sdot form (0.86x on <c>neon</c>,
-    /// 0.97x on <c>neondot</c>) and Q5_0 on the <c>neon</c> widening form (0.96x; 1.20x on <c>neondot</c>). The M1 has no format slower in pairs (§183.2).
+    /// <c>IntDotSdotTests.MatvecMicroBench</c> (#344, benchmarks §183.1, Neoverse N2): Q5_1 on the <c>neon</c> widening form (0.84-0.87x on the
+    /// N2) and, where it takes the table spread, on the other sdot forms too (0.97-1.00x), and Q5_0 on the <c>neon</c> form (0.96x; 1.20x on
+    /// <c>neondot</c>). Q5_1 with the register spread <see cref="Q5SpreadCompare"/> (its <c>neondot</c> default since #348) gains from
+    /// pairs (#350, benchmarks §184.3). The M1 has no format slower in pairs (§183.2).
     /// </summary>
     public static bool PrefersFusedDot2(WeightFormat f) => HasFusedDot2(f)
-        && !(UsesSdotFusedDot && (f == WeightFormat.Q5_1 || (f == WeightFormat.Q5_0 && s_sdotKind == SdotNeonWiden)));
+        && !(UsesSdotFusedDot && ((f == WeightFormat.Q5_1 && !Q5_1PairsPay) || (f == WeightFormat.Q5_0 && s_sdotKind == SdotNeonWiden)));
+
+    /// <summary>
+    /// Whether Q5_1's row pairs pay on this process's sdot form: not on the <c>neon</c> widening form, and elsewhere only with the
+    /// register spread <see cref="Q5SpreadCompare"/> (the default there, <c>SHARPLIGHT_CPU_Q5_SPREAD=table</c> turns it off).
+    /// </summary>
+    private static bool Q5_1PairsPay => s_sdotKind != SdotNeonWiden && (s_q5Spread ?? true);
 
     /// <summary>
     /// <see cref="FusedDot"/> of two weight rows with one activation row in one pass, each result the same bit for bit as alone
