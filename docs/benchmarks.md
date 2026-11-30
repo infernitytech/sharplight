@@ -26196,6 +26196,103 @@ SHARPLIGHT_ZIMAGE_F16=cuda SHARPLIGHT_TEST_CUDA=1 SHARPLIGHT_TEST_LOG=1 \
 Tongyi-MAI/Z-Image-Turbo in `~/models/zimage/Z-Image-Turbo`; `SHARPLIGHT_ZIMAGE_F16=vulkan` for Vulkan, `_SIZE` for other sizes.) Raw
 logs: `bench/results/s222`.
 
+## 223. Blackwell's Q4_K / Q5_K int8 MMA GEMM threshold on the 188-SM RTX PRO 6000: 65 rows loses 3-18 % of prefill at 66-80 tokens, wins 9-11 % from 112; now 96 rows above 128 SMs (2026-11-30)
+
+Follow-up of §198 (#390), which set 65 rows on the 82-SM RTX PRO 4500 (the 256 before it came from the staged form, §155). RTX PRO 6000
+Blackwell Max-Q (188 SMs), CUDA, Ryzen 9 9950X; the GPU also drives the desktop. `new` = the defaults, `old` =
+`SHARPLIGHT_NATIVE_MMQ_MIN_ROWS=256` (end to end also `SHARPLIGHT_NATIVE_MMQ_FORMATS=q4_k,q5_k,q8_0`, i.e. Q6_K off, as in §198's
+`run_new.sh`). Raw data and scripts in `bench/results/s223`.
+
+**End to end before the change** (65 rows; `sharplight --bench N`, 3 rounds, order swapped in round 2; best tok/s of the rounds and
+median of the medians of 5). §198's lengths are 96 and up; 66-88 and 112 were added because 96 is near the crossover.
+
+Qwen3-8B Q4_K_M:
+
+| N | old best | new best | | old median | new median | | runs |
+|---|---|---|---|---|---|---|---|
+| 66 | 4878 | 4332 | -11.2% | 4857 | 4314 | -11.2% | 3/3 |
+| 72 | 5208 | 4842 | -7.0% | 5194 | 4832 | -7.0% | 3/3 |
+| 80 | 5692 | 5506 | -3.3% | 5677 | 5497 | -3.2% | 3/3 |
+| 88 | 6135 | 6197 | +1.0% | 6125 | 6190 | +1.1% | 3/3 |
+| 96 | 6628 | 6807 | +2.7% | 6572 | 6776 | +3.1% | 3/3 |
+| 112 | 7414 | 8049 | +8.6% | 7393 | 8030 | +8.6% | 3/3 |
+| 128 | 8306 | 9082 | +9.3% | 8257 | 9055 | +9.7% | 3/3 |
+| 192 | 7944 | 8792 | +10.7% | 7868 | 8750 | +11.2% | 3/3 |
+| 256 | 11882 | 11910 | +0.2% | 11807 | 11824 | +0.1% | 3/3 |
+| 512 | 13702 | 13741 | +0.3% | 12793 | 12830 | +0.3% | 3/3 |
+
+Mistral-7B-Instruct-v0.3 Q4_K_M:
+
+| N | old best | new best | | old median | new median | | runs |
+|---|---|---|---|---|---|---|---|
+| 66 | 5256 | 4302 | -18.1% | 5240 | 4283 | -18.3% | 3/3 |
+| 72 | 5660 | 4966 | -12.2% | 5640 | 4939 | -12.4% | 3/3 |
+| 80 | 6223 | 5711 | -8.2% | 6194 | 5684 | -8.2% | 3/3 |
+| 88 | 6723 | 6576 | -2.2% | 6693 | 6553 | -2.1% | 3/3 |
+| 96 | 7266 | 7208 | -0.8% | 7236 | 7199 | -0.5% | 3/3 |
+| 112 | 8207 | 8984 | +9.5% | 8194 | 8961 | +9.4% | 3/3 |
+| 128 | 9221 | 10223 | +10.9% | 9194 | 10201 | +11.0% | 3/3 |
+| 192 | 8673 | 9610 | +10.8% | 8511 | 9580 | +12.6% | 3/3 |
+| 256 | 13668 | 13698 | +0.2% | 13640 | 13661 | +0.2% | 3/3 |
+| 512 | 15680 | 15687 | +0.0% | 14922 | 14913 | -0.1% | 3/3 |
+
+At 112-192 tokens every round favours `new`; 256 / 512 tie (both on the int8 GEMM). At 96 Qwen3 gains 3 % and Mistral loses 0.5 %. Below, 65
+rows loses up to 11 / 18 %. So the crossover is 85-105 rows here, and neither 65 nor the old 256 fits. Whether the 82-SM card has such a
+range too is open: §198 measured 80 rows only in the micro bench (0.56-0.87x) and nothing below 96 tokens end to end.
+
+**`BenchTests.MatMulPrefill`** (4 weight copies, best of 2 interleaved runs, ms, old / new at 65 rows):
+
+| q4_k | 80 | 96 | 128 | 192 | 256 |
+|---|---|---|---|---|---|
+| 5120->17408 | 0.146 / 0.139 (0.95x) | 0.150 / 0.117 (0.78x) | 0.157 / 0.106 (0.68x) | 0.250 / 0.209 (0.84x) | 0.194 / 0.194 (1.00x) |
+| 17408->5120 | 0.142 / 0.107 (0.75x) | 0.145 / 0.107 (0.74x) | 0.151 / 0.109 (0.72x) | 0.255 / 0.201 (0.79x) | 0.197 / 0.199 (1.01x) |
+| 5120->6144 | 0.049 / 0.054 (1.10x) | 0.050 / 0.047 (0.94x) | 0.056 / 0.047 (0.84x) | 0.110 / 0.084 (0.76x) | 0.072 / 0.072 (1.00x) |
+| 4096->14336 | 0.107 / 0.092 (0.86x) | 0.107 / 0.077 (0.72x) | 0.109 / 0.066 (0.61x) | 0.181 / 0.147 (0.81x) | 0.130 / 0.131 (1.01x) |
+| 14336->4096 | 0.113 / 0.082 (0.73x) | 0.114 / 0.082 (0.72x) | 0.120 / 0.083 (0.69x) | 0.194 / 0.147 (0.76x) | 0.147 / 0.148 (1.01x) |
+| 4096->4096 | 0.032 / 0.032 (1.00x) | 0.033 / 0.032 (0.97x) | 0.034 / 0.033 (0.97x) | 0.058 / 0.053 (0.91x) | 0.047 / 0.047 (1.00x) |
+
+| q5_k | 80 | 96 | 128 | 192 | 256 |
+|---|---|---|---|---|---|
+| 5120->17408 | 0.162 / 0.153 (0.94x) | 0.167 / 0.129 (0.77x) | 0.177 / 0.121 (0.68x) | 0.282 / 0.229 (0.81x) | 0.217 / 0.218 (1.00x) |
+| 17408->5120 | 0.163 / 0.116 (0.71x) | 0.167 / 0.116 (0.69x) | 0.173 / 0.118 (0.68x) | 0.290 / 0.217 (0.75x) | 0.217 / 0.216 (1.00x) |
+| 5120->6144 | 0.056 / 0.057 (1.02x) | 0.058 / 0.051 (0.88x) | 0.067 / 0.051 (0.76x) | 0.123 / 0.091 (0.74x) | 0.081 / 0.081 (1.00x) |
+| 4096->14336 | 0.118 / 0.097 (0.82x) | 0.119 / 0.084 (0.71x) | 0.124 / 0.075 (0.60x) | 0.196 / 0.161 (0.82x) | 0.149 / 0.149 (1.00x) |
+| 14336->4096 | 0.126 / 0.088 (0.70x) | 0.128 / 0.088 (0.69x) | 0.131 / 0.089 (0.68x) | 0.214 / 0.159 (0.74x) | 0.160 / 0.161 (1.01x) |
+| 4096->4096 | 0.032 / 0.034 (1.06x) | 0.033 / 0.034 (1.03x) | 0.035 / 0.034 (0.97x) | 0.058 / 0.056 (0.97x) | 0.050 / 0.050 (1.00x) |
+
+Single products win from 80 rows except the narrow ones (5120 → 6144, 4096 → 4096: 0.94-1.10x at 80-96), so the micro bench understates
+the loss the model sees. Likely cause, not profiled: 128-row tiles make few blocks at these widths (4096 columns: 32, at most 128 with the
+K split), leaving SMs idle, and a tile half full of rows costs a full one, while the f16 GEMMs' smaller tiles fill them.
+
+**Change**: `NativeMmqMinRowsFor` gives Q4_K / Q5_K 96 rows on Blackwell above 128 SMs (`NativeMmqWideUnits`, `NativeMmqWideMinRows`), 65
+below. 96 follows the crossover: 112 would avoid Mistral's −0.5 % and give up Qwen3's +3 %. Final build against `old`:
+
+Qwen3-8B Q4_K_M:
+
+| N | old best | new best | | old median | new median | | runs |
+|---|---|---|---|---|---|---|---|
+| 66 | 4936 | 4933 | -0.1% | 4888 | 4897 | +0.2% | 3/3 |
+| 80 | 5772 | 5751 | -0.4% | 5717 | 5722 | +0.1% | 3/3 |
+| 88 | 6200 | 6208 | +0.1% | 6143 | 6159 | +0.3% | 3/3 |
+| 96 | 6638 | 6775 | +2.1% | 6592 | 6749 | +2.4% | 3/3 |
+| 112 | 7469 | 8023 | +7.4% | 7421 | 8010 | +7.9% | 3/3 |
+| 128 | 8330 | 9061 | +8.8% | 8268 | 9037 | +9.3% | 3/3 |
+
+Mistral-7B-Instruct-v0.3 Q4_K_M:
+
+| N | old best | new best | | old median | new median | | runs |
+|---|---|---|---|---|---|---|---|
+| 66 | 5256 | 5263 | +0.1% | 5236 | 5245 | +0.2% | 3/3 |
+| 80 | 6223 | 6228 | +0.1% | 6200 | 6189 | -0.2% | 3/3 |
+| 88 | 6728 | 6734 | +0.1% | 6706 | 6700 | -0.1% | 3/3 |
+| 96 | 7261 | 7223 | -0.5% | 7240 | 7203 | -0.5% | 3/3 |
+| 112 | 8214 | 8981 | +9.3% | 8181 | 8947 | +9.4% | 3/3 |
+| 128 | 9210 | 10238 | +11.2% | 9192 | 10218 | +11.2% | 3/3 |
+
+66-88 tokens tie with the f16 path (±0.4 %) and the gains from 112 are kept. Not measured: GPUs between 82 and 188 SMs (128 is a guess
+between the two), Q5_K end to end (its micro bench tracks Q4_K's, and it shares the gate). Correctness: `MmqTests` + `DualGemmTests` on
+CUDA 115 / 115 pass.
+
 ## 225. Packed encoders on the GPU encoder flash kernel `fe` (SPANS, then DeBERTa's DIS_BIAS there): BERT-like encoders 32 x 512 1.32-1.34x, deberta-v3-base 1.07x end to end (attention 1.29x) on CUDA (RTX PRO 4500 Blackwell, CUDA) (2026-11-30)
 
 **Change** (#397, follow-up of §221). Every packed encoder graph (BERT-like embedding models, ColBERT, DeBERTa) has i32 row spans. `fe`

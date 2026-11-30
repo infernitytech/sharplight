@@ -350,9 +350,9 @@ byte-identical to `develop` ([benchmarks.md §53.7](benchmarks.md)).
   stay on the K-quant decode GEMM); `SHARPLIGHT_NATIVE_MMQ=0` keeps gemm_cm2 (or the generated `mmq.slang` for its formats), `=1`
   enables it on other devices from 8.0 for measurements. Qwen3-8B Q4_K_M pp512 6919 → 12419 tok/s on the RTX 4090 (mean of the runs, 1.02x of
   llama.cpp CUDA; [benchmarks.md §147](benchmarks.md)). Prompt passes then carry 8-bit activations, as llama.cpp's do. On Blackwell
-  12.x (f16 at full rate, int8 at twice that; no `native_gemm_int8_preferred`) it serves Q4_K / Q5_K from 256 rows and Q8_0 from 128 rows
-  for the matmuls Q8_0 takes the int8 GEMMs for anyway (N and K of at least 4096); Q6_K (its 6-bit unpack makes the kernel 15-30 % slower
-  than gemm_cm2 there) and smaller batches keep the f16 GEMMs ([benchmarks.md §155](benchmarks.md)). `SHARPLIGHT_NATIVE_MMQ=1` applies the
+  12.x (f16 at full rate, int8 at twice that; no `native_gemm_int8_preferred`) it serves Q4_K / Q5_K from 65 rows (96 above
+  128 SMs; [benchmarks.md §198 / §223](benchmarks.md)), Q8_0 from 128 rows for the matmuls Q8_0 takes the int8 GEMMs for anyway (N and K of at
+  least 4096) and Q6_K from 1024 for N of at least 4096 (§199 / §200); smaller batches keep the f16 GEMMs. `SHARPLIGHT_NATIVE_MMQ=1` applies the
   Ada rules anywhere, `SHARPLIGHT_NATIVE_MMQ_FORMATS` / `SHARPLIGHT_NATIVE_MMQ_MIN_ROWS` override the formats / rows.
 
 - **`gemm_kq_native.cu`** (`native_gemm_kquant`, compute capability 8.0+): K-quant (Q4_K, Q5_K, Q6_K, the GGUF block layout) projections
