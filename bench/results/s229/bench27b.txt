@@ -1,0 +1,48 @@
+== vulkan plan 0 0
+[0mBENCH delta_chunk vulkan parts=2 T=512: state 365.6 us, prep 175.1 us, qk 26.2 us
+BENCH delta_chunk vulkan parts=2 T=2048: state 444.4 us, prep 188.4 us, qk 66.5 us
+BENCH delta_chunk vulkan parts=2 T=8192: state 1890.3 us, prep 747.4 us, qk 299.8 us
+BENCH delta_chunk vulkan parts=1 T=512: state 182.3 us, prep 89.1 us, qk 9.7 us
+BENCH delta_chunk vulkan parts=1 T=2048: state 206.8 us, prep 85.8 us, qk 50.9 us
+BENCH delta_chunk vulkan parts=1 T=8192: state 770.8 us, prep 360.4 us, qk 214.9 us
+[0m[37m   Sharplight.Vulkan.Tests  Total: 2, Errors: 0, Failed: 0, Skipped: 0, Not Run: 0, Time: 12.207s
+== vulkan plan 32 256
+[0mBENCH delta_chunk vulkan parts=2 T=512: state 468.0 us, prep 180.2 us, qk 25.5 us
+BENCH delta_chunk vulkan parts=2 T=2048: state 580.6 us, prep 203.8 us, qk 67.4 us
+BENCH delta_chunk vulkan parts=2 T=8192: state 2126.2 us, prep 745.5 us, qk 298.8 us
+BENCH delta_chunk vulkan parts=1 T=512: state 52.2 us, prep 25.6 us, qk 4.6 us
+BENCH delta_chunk vulkan parts=1 T=2048: state 201.7 us, prep 84.0 us, qk 51.0 us
+BENCH delta_chunk vulkan parts=1 T=8192: state 769.0 us, prep 358.4 us, qk 214.6 us
+[0m[37m   Sharplight.Vulkan.Tests  Total: 2, Errors: 0, Failed: 0, Skipped: 0, Not Run: 0, Time: 8.862s
+== vulkan plan 16 256
+[0mBENCH delta_chunk vulkan parts=2 T=512: state 328.7 us, prep 131.1 us, qk 20.4 us
+BENCH delta_chunk vulkan parts=2 T=2048: state 600.1 us, prep 188.4 us, qk 67.1 us
+BENCH delta_chunk vulkan parts=2 T=8192: state 2452.5 us, prep 745.5 us, qk 299.4 us
+BENCH delta_chunk vulkan parts=1 T=512: state 146.4 us, prep 58.4 us, qk 7.7 us
+BENCH delta_chunk vulkan parts=1 T=2048: state 269.2 us, prep 92.2 us, qk 51.2 us
+BENCH delta_chunk vulkan parts=1 T=8192: state 996.4 us, prep 359.4 us, qk 214.6 us
+[0m[37m   Sharplight.Vulkan.Tests  Total: 2, Errors: 0, Failed: 0, Skipped: 0, Not Run: 0, Time: 11.970s
+== cuda plan 0 0
+[0mBENCH delta_chunk cuda parts=2 T=512: state 129.8 us, prep 53.2 us, qk 8.1 us
+BENCH delta_chunk cuda parts=2 T=2048: state 516.1 us, prep 200.7 us, qk 56.1 us
+BENCH delta_chunk cuda parts=2 T=8192: state 2127.8 us, prep 789.5 us, qk 275.4 us
+BENCH delta_chunk cuda parts=1 T=512: state 62.5 us, prep 27.5 us, qk 5.5 us
+BENCH delta_chunk cuda parts=1 T=2048: state 252.9 us, prep 87.0 us, qk 52.2 us
+BENCH delta_chunk cuda parts=1 T=8192: state 987.1 us, prep 342.0 us, qk 209.9 us
+[0m[37m   Sharplight.Vulkan.Tests  Total: 2, Errors: 0, Failed: 0, Skipped: 0, Not Run: 0, Time: 11.536s
+== cuda plan 32 256
+[0mBENCH delta_chunk cuda parts=2 T=512: state 144.4 us, prep 53.2 us, qk 8.2 us
+BENCH delta_chunk cuda parts=2 T=2048: state 665.6 us, prep 201.7 us, qk 51.2 us
+BENCH delta_chunk cuda parts=2 T=8192: state 2427.0 us, prep 720.9 us, qk 274.3 us
+BENCH delta_chunk cuda parts=1 T=512: state 56.6 us, prep 24.6 us, qk 5.1 us
+BENCH delta_chunk cuda parts=1 T=2048: state 232.4 us, prep 78.8 us, qk 52.2 us
+BENCH delta_chunk cuda parts=1 T=8192: state 935.9 us, prep 313.2 us, qk 209.9 us
+[0m[37m   Sharplight.Vulkan.Tests  Total: 2, Errors: 0, Failed: 0, Skipped: 0, Not Run: 0, Time: 4.650s
+== cuda plan 16 256
+[0mBENCH delta_chunk cuda parts=2 T=512: state 160.7 us, prep 53.1 us, qk 7.9 us
+BENCH delta_chunk cuda parts=2 T=2048: state 627.7 us, prep 201.7 us, qk 50.2 us
+BENCH delta_chunk cuda parts=2 T=8192: state 2553.9 us, prep 791.6 us, qk 272.4 us
+BENCH delta_chunk cuda parts=1 T=512: state 89.1 us, prep 27.6 us, qk 5.1 us
+BENCH delta_chunk cuda parts=1 T=2048: state 354.0 us, prep 86.0 us, qk 50.2 us
+BENCH delta_chunk cuda parts=1 T=8192: state 1404.9 us, prep 341.1 us, qk 198.7 us
+[0m[37m   Sharplight.Vulkan.Tests  Total: 2, Errors: 0, Failed: 0, Skipped: 0, Not Run: 0, Time: 7.457s

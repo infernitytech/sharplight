@@ -601,9 +601,11 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   word + `movmatrix`; #164, §204). Keep such choices compile-time: a run-time alignment branch per fragment made the kernel slower. Time it
   with `BenchTests.ChunkedDeltaRule` (both providers).
   `delta_chunk_state` skips the Tb / P tiles above the diagonal, so prep kernels must keep both lower triangular in 16-row tiles; the SSD
-  prep shares C Bᵀ across `SSD_HPW` heads (per-batch variants) and CUDA's SSD state pass takes 64 columns × 8 subgroups below 3072 rows,
-  32 × 4 from there (`DeltaChunkLongRows`, per-batch variants; #162 §136, #177 §205; Vulkan not re-measured). On CUDA the state pass splits
-  the state into f16 planes from the accumulators' registers (`REG_SPLIT`, needs the mma element layout of `cuda_mma.slang`) and
+  prep shares C Bᵀ across `SSD_HPW` heads (per-batch variants; at least 3/4 of the compute units in workgroups). State plan (#422, §229): 16 columns
+  × 8 subgroups while heads × blocks × runs ≤ `ComputeUnits`, else 32 × 8 (`DeltaChunkFitColumns`, per-batch variants); beyond that 32 × 4, and on
+  CUDA SSD 64 × 8 below 3072 rows (`DeltaChunkLongRows`, §205; 64 columns exceed Vulkan's 48 KB of shared memory). CUDA splits the state
+  into f16 planes from the accumulators' registers (`REG_SPLIT`, mma element layout of `cuda_mma.slang`; Vulkan with `MatrixMmaLayout`, verified by
+  the kernel, for two parts from 32 columns: at 16 it is slower) and
   double-buffers G / dt, so it has no barrier after step 7: anything new that step 1 or the chunk start writes to shared memory must not
   be read by step 7. `ChunkedKernelCodeTests` compiles every chunked form to SPIR-V without a device; `SHARPLIGHT_DELTA_CHUNK_MACROS=NAME=v,...`
   passes experiment macros to the three kernels.

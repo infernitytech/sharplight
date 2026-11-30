@@ -26704,3 +26704,102 @@ softmax / reduce did not (or the reverse). `BatchMatMulTests.LargeTiles` / `Larg
 tile multiples, an odd N for the scalar stores). On CUDA: SoftmaxWeightedSumTests, BatchMatMulTests and ReduceTests 42 / 42; RowOpTests,
 FusionTests, ElementwiseTests, GeneralNumericTests, FullAttentionTests, ConcatSliceConvTests, RowsSplitTests, ConvTests and MatMulTests
 511 / 511. Vulkan was not run (no working Vulkan ICD on this host): #466.
+
+## 229. Chunked scan on Vulkan and on 128 SMs: state plan by compute units (16 or 32 columns × 8 subgroups while the workgroups fit), register state split on Vulkan, SSD prep head blocks by compute units (`delta_chunk_state` Vulkan T = 2048 / 8192: granite-4.0-h-350m 274 → 159 / 1191 → 646 µs, granite-4.0-h-tiny Q8_0 263 → 189 / 1152 → 798, Qwen3.5-0.8B 367 → 201 / 1378 → 857, Qwen3.6-35B-A3B 367 → 271 / 1451 → 1056; CUDA Qwen3.5-0.8B 333 → 203; Vulkan logits byte-identical) (RTX 4090) (2026-11-30)
+
+Issue #422, the Vulkan part of #162 (§136) and #177 (§205), and their CUDA plans on a GPU with 128 SMs instead of 82.
+
+**Correctness of what #177 sent to Vulkan unmeasured** (SSD steps 3-5 merged, dt maximum by `WaveActiveMax`, D skip from registers):
+`--logits` (one prompt pass of ~1k and ~4k words) of granite-4.0-h-350m, granite-4.0-h-tiny Q8_0 and Qwen3.5-0.8B on Vulkan is byte-identical between
+the commit before #177, main and this branch, each on its own default plans (`bench/results/s229/logits.txt`). On CUDA Qwen3.5-0.8B is identical too,
+and granite-4.0-h-tiny is now identical to the commit before #177 again, as it is no longer segmented here; granite-4.0-h-350m
+differs by summation order (max 0.025 at a logit range of 39-41; main's three or four segments against two, §224).
+
+**State plan.** State pass minima in µs, two runs, segments off; w16 / w32 = workgroups with 16 / 32 columns (heads × column blocks):
+
+| model (w16 / w32) | provider | T | 16 × 8 | 32 × 8 | 32 × 4 (was the Vulkan plan) | 64 × 8 |
+|---|---|---|---|---|---|---|
+| granite-4.0-h-350m (96 / 48) | CUDA | 2048 | **140** | 212 | 256 | - |
+| | | 8192 | **632** | 921 | 1011 | - |
+| | Vulkan, staged | 2048 | **159** | 230 | 274 | - |
+| | Vulkan, register split | 2048 | 167 | 198 | 250 | - |
+| granite-4.0-h-tiny (192 / 96) | CUDA | 512 | 61 | **55** | 65 | 85 |
+| | | 2048 | 220 | **199** | 244 | 330 |
+| | | 8192 | 892 | **874** | 1047 | 1434 |
+| | Vulkan, staged | 2048 | 217 | 216 | 264 | - |
+| | Vulkan, register split | 2048 | 295 | **195** | 256 | - |
+| Qwen3.5-0.8B (≤ 128) | CUDA | 2048 | **203** | 272 | 331 | 507 |
+| | Vulkan, staged | 2048 | **200** | 305 | 367 | - |
+| | Vulkan, register split | 2048 | 211 | 282 | 330 | - |
+| Qwen3.6-35B-A3B (256 / 128) | CUDA | 2048 | 315 | **317** | 376 | - |
+| | Vulkan, staged | 2048 | 358 | 298 | 368 | - |
+| | Vulkan, register split | 2048 | 358 | **272** | 335 | - |
+| 48 value heads of 128 (`BenchTests.ChunkedDeltaRule`, 27B shape; 384 / 192) | CUDA | 2048 | 628 | 666 | **516** | - |
+| | Vulkan | 2048 | 600 | 581 | **444** | - |
+
+The plans rank by whether their workgroups fit the 128 SMs: a workgroup with an SM to itself runs its serial chunks faster the fewer columns it has
+and the more subgroups share them; once the workgroups outnumber the SMs, 32 × 4 (two resident workgroups) wins, as on the RTX PRO 4500
+(82 SMs: tiny's 96 workgroups and Qwen3.6's 128 both exceed it, hence §205's results). The lowering now takes 16 × 8 while w16 × runs ≤
+`ComputeUnits`, else 32 × 8 while w32 × runs fits, else the earlier plans (`DeltaChunkFitColumns`, per-batch variants because of the run
+count; devices with `MatrixMmaLayout` only). One part (reduced precision) follows the same rule (T = 8192, 16 × 8 against 32 × 8: 350m 370 / 478
+on Vulkan, 422 / 521 on CUDA; Qwen3.5-0.8B 471 / 584 and 524 / 796).
+
+Issue questions: **64 columns do not exist on Vulkan** (two parts need ~89 KB of shared memory; NVIDIA's Vulkan limit is 48 KB), so the Ptx
+condition stays. **The 3072-row threshold** only matters where the workgroups exceed the SMs; on 128 SMs 64 × 8 loses to 32 × 8 and 32 × 4 at
+every length (85 / 55 / 65 at T = 512), and tiny takes 32 × 8 throughout. **The delta rule's 32 × 4** holds for the 27B's 48 heads and
+not for models whose 32-column workgroups fit. The triangular tile skip of #162 shows no Vulkan regression (bench above 444 µs against §204's 468).
+
+**Register split on Vulkan.** `REG_SPLIT` runs unchanged on SPIR-V (cooperative-matrix element access; integer `split2`). The kernel verifies the
+accumulator layout once per workgroup and stores NaN states on a mismatch, like `sk_direct_layout`. With two parts it gains 7-15 %
+from 32 columns, but at 16 columns the SSD pass loses 5-35 % (tiny 217 → 295; the delta rule is ±6 %), and one part is equal or up to 10 % slower
+(only one barrier to remove). So Vulkan takes it for two parts from 32 columns (`VulkanStateRegisterSplit`).
+
+**Segments (CUDA, §224).** The segment choice now compares plans too: state + segpass + segfix on this GPU, T = 2048 / 8192:
+tiny 32 × 8 unsegmented 199 / 874, 32 × 4 in two segments (main) 213 / 858, 32 × 8 in four 221 / 850; 350m 16 × 8 unsegmented 141 / 632-677,
+32 × 8 in two 131 / 509, 32 × 4 in four (main) 125 / 527. Chosen: tiny unsegmented, 350m two segments of 32 × 8; the model's choices for the RTX PRO
+4500 (three segments of 32 × 4 for both models) are unchanged.
+
+**SSD prep.** Heads per prep workgroup, prep µs (CUDA / Vulkan, granite-4.0-h-tiny):
+
+| T | 6 | 12 | 24 | 48 |
+|---|---|---|---|---|
+| 512 | **14** / 12 | 23 / 26 | 38 / 42 | 71 / 47 |
+| 2048 | 32 / 33 | **27 / 29** | 39 / 32 (main) | 72 / 44 |
+| 4096 | 63 / 63 | 56 / 54 | **55 / 52** | 75 / 57 (main) |
+| 8192 | 121 / 118 | 104 / 106 | **102 / 100** | 106 / 101 (main) |
+
+(Vulkan T = 512 with 12-48 heads ran at idle clocks, 6 heads from the state sweep.) The best choice needs about one workgroup per SM, not 64: `SsdPrepMinWorkgroups` is now three
+quarters of the compute units (61 on the RTX PRO 4500, so its 64-workgroup choices of §136 at T = 512 / 2048 / 8192 stay) and a quarter of
+a group's heads (12 of 48) is compiled as well.
+
+**Main against this branch** (`ab.sh`, two alternated rounds; state / prep minima in µs, segpass + segfix in parentheses, best prefill tok/s):
+
+| model | T | Vulkan state | Vulkan prefill | CUDA state (+ correction) | CUDA prep | CUDA prefill |
+|---|---|---|---|---|---|---|
+| granite-4.0-h-350m | 512 | 72 → 46 | 35.7k → 39.2k | 68 → 45 | 16 → 16 | 43.8k → 46.1k |
+| | 2048 | 274 → 159 | 75.8k → 83.4k | 100 (+38) → 108 (+36) | 43 → 28 | 96.9k → 102.1k |
+| | 4096 | 585 → 329 | 85.5k → 101.2k | 203 (+68) → 227 (+39) | 81 → 57 | 116.5k → 118.0k |
+| | 8192 | 1191 → 646 | 90.4k → 105.3k | 421 (+106) → 443 (+68) | 108 → 106 | 111.8k → 110.6k |
+| granite-4.0-h-tiny Q8_0 | 512 | 68 → 55 | 12.7k → 12.5k | 86 → 55 | 14 → 15 | 14.3k → 14.7k |
+| | 2048 | 263 → 189 | 22.7k → 23.2k | 178 (+35) → 200 | 39 → 26 | 26.8k → 27.1k |
+| | 4096 | 567 → 403 | 24.4k → 25.1k | 370 (+62) → 425 | 75 → 55 | 27.2k → 27.4k |
+| | 8192 | 1152 → 798 | 24.9k → 25.9k | 738 (+113) → 873 | 104 → 104 | 26.8k → 26.8k |
+| Qwen3.5-0.8B | 512 | 91 → 61 | 33.5k → 34.3k | 89 → 59 | 20 → 19 | 41.7k → 43.9k |
+| | 2048 | 367 → 201 | 50.7k → 52.7k | 333 → 203 | 64 → 64 | 64.9k → 70.6k |
+| | 4096 | 757 → 466 | 63.6k → 68.9k | 712 → 440 | 138 → 136 | 66.4k → 72.1k |
+| | 8192 | 1378 → 857 | 62.3k → 66.7k | 1402 → 869 | 267 → 268 | 63.2k → 68.3k |
+| Qwen3.6-35B-A3B UD-Q4_K_M | 512 | 87 → 69 | 7.6k → 7.9k | 87 → 73 | 34 → 33 | 8.4k → 8.5k |
+| | 2048 | 367 → 271 | 11.8k → 12.1k | 377 → 317 | 126 → 125 | 12.9k → 13.1k |
+| | 8192 | 1451 → 1056 | 13.2k → 13.5k | (out of memory with the 24 GB) | | |
+
+Prefill gains: 350m +10-18 % on Vulkan, Qwen3.5-0.8B +4-8 % on Vulkan and +5-9 % on CUDA, the MoE models 0-4 %. The tiny T = 512 Vulkan
+-1.6 % and the 350m T = 8192 CUDA -1.0 % are within the run-to-run spread (short benches sometimes run at idle clocks; CUDA has two clock
+states 7-10 % apart, §204). ONNX LinearAttention's bench (one round, wall ms) has no case slower by more than 4 %; the largest gains: N = 1, 16 heads of 128 on CUDA
+7.45 → 6.09, N = 1, 8 heads on CUDA 3.29 → 2.88, N = 4 with 16 query heads on Vulkan 8.89 → 7.98.
+
+Tests (RTX 4090): `ChunkedSsdTests`, `ChunkedDeltaRuleTests`, `RecurrentState16Tests`, `SsmTests`, `StatefulTests`, `ChunkedKernelCodeTests` (now with the
+register split) on Vulkan and CUDA, the first two also with `SHARPLIGHT_DELTA_CHUNK_BV=32 SHARPLIGHT_DELTA_CHUNK_THREADS=128 / 256`;
+`ChunkedScanModelTests` / `StepStateSnapshotTests` (`SHARPLIGHT_TEST_LARGE=1`) on both. The new plans for the RTX PRO 4500 / 6000 (350m unsegmented
+32 × 8 / 16 × 8, prep with 12 heads at T = 1024) follow the rule and are not measured.
+
+Raw data: `bench/results/s229/` (`sweep.txt` plans, `sweep2.txt` segments / Qwen3.6 / prep, `onepart.txt`, `bench27b.txt`, `ab.txt`, `logits.txt`).
