@@ -34,6 +34,8 @@ internal static class SectionViews
             InspectorTab.Weights, true),
         ["WACT"] = new("Weight activations", "Per quantized weight, whether its format quantizes activations or is weight-only; absent when the source does not say.",
             InspectorTab.Weights, true),
+        ["WCBK"] = new("Weight codebooks", "Per codebook-quantized weight, its code, codebook and scale tensors (the dense weight is decoded from them); absent when there are none.",
+            InspectorTab.Weights, true),
         [TableKind] = new("Section table", "Kind, name, offset and length of every section; written last.", InspectorTab.Sections, true),
         [UnusedKind] = new("Unused", "Bytes no section covers: alignment padding, or superseded sets and old tables that compacting removes.",
             InspectorTab.Sections, true),
