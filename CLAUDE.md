@@ -692,6 +692,11 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   reads the logits through the softmax input's view (`SHARPLIGHT_NO_SOFTMAX_WSUM=1` off); RAFT's mask upsampling 6.4 → 0.24 ms per pass.
   Large bmm grids (≥ 2 x `TargetWorkgroups` 128 x 128 tiles) take 8 x 8 outputs per thread (`SHARPLIGHT_NO_BMM_LARGE_TILES=1` off).
   `ONNXBENCH_PROFILE_TOP=n` makes `OnnxBench --profile` print n kernel rows (default 40).
+- GPU TopK (#435, benchmarks §232): k > 16 on a subgroup device with k ≤ 1024 runs `topk_rows_sg` (one 11-bit radix pass; the k-th key's
+  bin and those above it, when they fit one item per thread, ranked by (key desc, index asc) through subgroup-sorted lists; else the
+  low radix passes and topk_rows' index-ordered collection). Rows are read strided (coalesced): contiguous per-thread chunks thrashed
+  L1 once shared memory grew. `SHARPLIGHT_NO_TOPK_SG_ROWS=1` = portable `topk_rows`, `SHARPLIGHT_TOPK_SG_WG` = workgroup A/B;
+  `bench/results/s232/ptx_bench.cpp` times a dumped kernel's PTX alone. TopK profile rows show `[k of len]`.
 - Output buffers come from a reused arena: a GPU kernel that leaves part of its output unwritten gives a right first run and drifting later
   runs (#111, rank-3 `Gather` tables; now gathered as `[V, prod(rest)]` rows). Tests for such ops should run two steps with different inputs.
 - Slang is called through `SlangKernelSession` (raw COM vtables; releases on the worker that owns the global session), not SlangShaderSharp's

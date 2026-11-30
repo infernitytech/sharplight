@@ -178,6 +178,19 @@ internal static class DiagnosticSwitches
     public static bool NoTopKRegisterRow { get; } = IsSet("SHARPLIGHT_NO_TOPK_REGISTER_ROW");
 
     /// <summary>
+    /// Lowers top-k rows of more than 16 results to the portable <c>topk_rows</c> kernel (Hillis-Steele scans, bitonic sort) instead of
+    /// <c>topk_rows_sg</c> (one 11-bit radix pass, ranks through subgroup-sorted lists; #435), <c>SHARPLIGHT_NO_TOPK_SG_ROWS=1</c>.
+    /// Same results either way.
+    /// </summary>
+    public static bool NoTopKSubgroupRows { get; } = IsSet("SHARPLIGHT_NO_TOPK_SG_ROWS");
+
+    /// <summary>
+    /// Workgroup size of <c>topk_rows_sg</c> (256, 512 or 1024, <c>SHARPLIGHT_TOPK_SG_WG</c>) instead of the one chosen from the row length
+    /// and k (#435 A/B); k above it lowers to <c>topk_rows</c>.
+    /// </summary>
+    public static int? TopKRowsWorkgroup { get; } = Read("SHARPLIGHT_TOPK_SG_WG") is { } v ? int.Parse(v, CultureInfo.InvariantCulture) : null;
+
+    /// <summary>
     /// Leaves the biases of int-dot q / k / v projections to their own launch after the multi-output GEMM instead of its store
     /// (<c>SHARPLIGHT_NO_INT_DOT_MULTI_BIAS=1</c>).
     /// </summary>

@@ -26578,3 +26578,76 @@ softmax / reduce did not (or the reverse). `BatchMatMulTests.LargeTiles` / `Larg
 tile multiples, an odd N for the scalar stores). On CUDA: SoftmaxWeightedSumTests, BatchMatMulTests and ReduceTests 42 / 42; RowOpTests,
 FusionTests, ElementwiseTests, GeneralNumericTests, FullAttentionTests, ConcatSliceConvTests, RowsSplitTests, ConvTests and MatMulTests
 511 / 511. Vulkan was not run (no working Vulkan ICD on this host): #466.
+
+## 232. TopK of single long rows on one workgroup (`topk_rows_sg`): yolov10n's two TopK launches 30.4 / 52.9 → 6.3 / 9.0 µs, wall min fast 0.852 → 0.786 ms (-7.8 %; TensorRT gap 1.17x → 1.08x), strict 1.005 → 0.937 ms (-6.8 %), outputs identical (RTX PRO 4500 Blackwell, CUDA) (2026-11-30)
+
+Issue #435, found in §213. yolov10n's post-processing takes the top 300 of 8400 anchor maxima, then of 300 × 80 = 24000 scores: one row
+each (INNER = 1), so `topk_rows` ran on a single workgroup of 256 threads while the GPU idled. Raw data and scripts in
+`bench/results/s232/`: `ab.sh` / `ab.txt` (OnnxBench A/B, `SHARPLIGHT_NO_TOPK_SG_ROWS=1` = the old kernel), `extract_rows.py` (the two
+rows of the reference input), `ptx_bench.cpp` (times a dumped kernel's PTX on a row and checks it), `proto.cu` (the CUDA prototype
+with per-phase clock64 stamps that the design came from).
+
+### 232.1 Where the time went
+
+`topk_rows` (radix select 8 bits per pass, ordered collection, bitonic sort) took 30.4 µs at 8400 and 52.9 µs at 24000. Without the
+bitonic sort the 8400 row took 20.7 µs: its 45 stages (one barrier each) cost ~9 µs, the radix passes' Hillis-Steele scans (16
+barriers per pass) and six passes over the row the rest. A multi-workgroup select as the issue suggested would parallelize the reads,
+but those are a small part: an empty 1024-thread launch is 1.8 µs (event timing), and the row is 33-96 KB from L2. What a single SM
+pays is barriers, dependent shared-memory chains and per-key instructions. So the new kernel stays on one workgroup and cuts those.
+Thread 0's cycles per step in the CUDA prototype (8400 / 24000; `proto.cu` is the final form):
+
+| step | first port (contiguous chunks, 11-bit pass, candidates' low passes, ordered collections, counting order) | final |
+|---|---:|---:|
+| load the row into registers | 2.7k / 6.8k-9.5k (23.6k with 33 KB of shared memory) | 2.3k / 4.6k |
+| 11-bit histogram and its bin | 1.9k / 3.0k | 1.4k / 2.4k |
+| collection | 5.5k / 5.9k (scan, then the candidates' 21 low bits: 5.8k / 4.9k) | 1.7k / 4.0k |
+| ordered collection | 1.7k / 1.7k | (none) |
+| order the k | counting, O(k²): 6.3k / 6.2k | ranks from subgroup-sorted lists: 4.7k / 5.2k |
+
+The contiguous per-thread chunks (needed for topk_rows' index-ordered tie handling) made the row load uncoalesced: each warp load
+touches 32 lines, reused only while they stay in L1. With 33 KB of shared memory the 96 KB row thrashed L1 (load 9.5k → 23.6k cycles),
+which is why a first Slang version with a 16 KB candidate buffer was slower than the one without (14.4 / 20.9 µs against 10.5 / 18.0).
+
+### 232.2 The kernel (topk.slang `topk_rows_sg`, K ≤ 1024 with subgroup operations)
+
+1. Thread t holds the keys of elements t, t + WG, ... (coalesced; in registers when LEN is static and a thread's share is at most 32
+   keys). One radix pass counts the top 11 key bits (2048 bins; suffix sums by `WavePrefixSum` and per-subgroup totals) and finds the bin
+   B of the k-th key.
+2. B is a quarter octave of the values. When B and the bins above it hold at most WG elements (yolov10n: 316 / 333), they are collected
+   unordered with a shared atomic counter. The top k of that set by (key descending, index ascending) is the result. Otherwise (few
+   distinct values) the low 21 bits are selected over the whole row (8, 8, 5 bits, 3 barriers each) and the k elements are collected as
+   in topk_rows: contiguous chunks re-read from x in index order, so ties at the threshold go to the lowest indices.
+3. Ranks: each subgroup sorts its items (one per thread) by a bitonic network over lanes (shuffles, no barriers). Every (item, other
+   subgroup's list) pair is then a binary search, spread over all warps, and its count is added to the item's rank. An item's rank is its
+   output position. That makes three barriers after the 11-bit pass.
+
+The workgroup has 256 threads, doubled while it is below 2k or below an eighth of the row, up to 1024 (`SHARPLIGHT_TOPK_SG_WG`). k
+above 1024, devices without subgroups, or more than 20.5 KB of shared memory needed take topk_rows. The dynamic-k form (symbolic
+`min(K, T)`) and middle axes use the new kernel too.
+
+Tried and dropped (prototype, 8400 / 24000):
+
+| variant | µs |
+|---|---:|
+| rank by counting (k² compares over 3 parts) | 9.9 / 14.7 |
+| bitonic sort of the collected set (shuffles below 32, double-buffered shared stages) | 8.1 / 9.9 |
+| per-thread binary searches over all lists (no spreading) | 6.5 / 9.1 |
+| ballot-aggregated collection | 8.0 / 10.2 (no gain) |
+| 512 threads (40+ keys per thread) | 7.2 / 9.9 |
+| **final (spread searches)** | **6.3 / 8.7** |
+
+### 232.3 Results (`ab.sh 2`, wall min / median ms, 100 runs)
+
+| precision | topk_rows | topk_rows_sg | TopK launches (profile min) |
+|---|---:|---:|---|
+| fast | 0.851-0.853 / 0.860-0.862 | 0.785-0.786 / 0.787-0.791 | 30.4 + 52.9 → 6.3 + 9.0 µs |
+| strict | 1.004-1.007 / 1.009-1.010 | 0.937 / 0.946 | 29.4 + 52.8 → 6.7 + 10.8 µs |
+
+The outputs are identical (rms against the ORT reference 4.51e-3 fast, 8.32e-6 strict, either kernel). TensorRT's yolov10n b1 (§213:
+0.73 ms) now leads fast precision by 1.08x instead of 1.17x.
+
+Tests: `TopKTests` gained long rows (smallest, k = 1024, odd k, a 100000-element row whose keys are re-read, the old kernel on a
+long row), `LongRowTies` (3 to 1000 value levels with NaNs and signed zeros, which exercise both collection paths; a planted index error
+in either path fails them) and a 5000 × 6 middle axis. `TopKKernelCodeTests` compiles the kernel to SPIR-V and CUDA without a device
+(subgroups of 16, 32 and 64). On CUDA: TopKTests, TopKKernelCodeTests, NonMaxSuppressionTests and DataOpTests 108 / 108. Vulkan was not
+run (no working Vulkan ICD on this host): #475.
