@@ -1,0 +1,54 @@
+# nsys profile --cuda-graph-trace=node -t cuda, OnnxBench phi35-mini-q4f16 cuda --runs 60; main = d93414fb, new = #476
+== main
+steps 61 min span us 3028.2 median 3083.2 kernels/step 363
+    0.00   21.31 matvec_sk_multi      s20 g2304 b256
+   21.50    0.64 main_0               s20 g6 b256
+   21.54    0.70 main_0               s24 g6 b256
+   21.66    0.96 main_0               s22 g108 b256
+   22.82    1.22 main_0               s20 g108 b256
+   23.39    3.36 main_0               s20 g32 b128
+   26.94    7.97 matvec_sk            s20 g1536 b128
+   35.07    1.41 main_0               s20 g1 b256
+   36.67   35.68 matvec_sk            s20 g8192 b128
+   72.54   19.17 matvec_sk            s20 g1536 b128
+first kernels
+    0.00    0.74 main_0               s18 g1 b256
+    1.22    0.86 main_0               s19 g1 b256
+    3.07    1.12 main_0               s20 g12 b256
+   42.43    0.48 main_0               s21 g1 b256
+   44.54    0.86 main_0               s18 g1 b256
+   44.58    0.96 main_0               s19 g1 b256
+   44.67    1.50 main_0               s20 g1 b256
+   46.53   21.57 matvec_sk_multi      s20 g2304 b256
+   65.22    1.95 main_0               s22 g1 b256
+   65.34    1.09 main_0               s21 g1 b256
+   65.34    1.47 main_0               s23 g1 b256
+   68.38    0.67 main_0               s20 g6 b256
+== new
+steps 61 min span us 2972.6 median 2987.8 kernels/step 261
+    0.00   21.50 matvec_sk_multi      s18 g2304 b256
+   21.70    1.09 main_0               s18 g216 b256
+   22.59    2.30 main_0               s18 g32 b128
+   25.09    8.16 matvec_sk            s18 g1536 b128
+   33.44    1.38 main_0               s18 g1 b256
+   35.01   35.78 matvec_sk            s18 g8192 b128
+   70.94   18.85 matvec_sk            s18 g1536 b128
+   89.98    1.47 main_0               s18 g1 b256
+   91.65   21.31 matvec_sk_multi      s18 g2304 b256
+  113.12    1.06 main_0               s18 g216 b256
+first kernels
+    0.00    1.92 main_0               s18 g13 b256
+    2.21    1.60 main_0               s18 g1 b256
+    2.34    1.18 main_0               s19 g1 b256
+    4.00   20.99 matvec_sk_multi      s18 g2304 b256
+   22.11    2.34 main_0               s19 g1 b256
+   25.15    1.25 main_0               s18 g216 b256
+   26.18    2.11 main_0               s18 g32 b128
+   28.48    7.52 matvec_sk            s18 g1536 b128
+   36.16    1.34 main_0               s18 g1 b256
+   37.70   35.58 matvec_sk            s18 g8192 b128
+   73.44   19.20 matvec_sk            s18 g1536 b128
+   92.83    1.44 main_0               s18 g1 b256
+
+/tmp/n476-main.sqlite: steps 61, min span 3028.2 us: start->first qkv 3.4, layer period 92.41 (median over steps 92.77), last qkv->end 160.1; median start->first qkv 46.4
+/tmp/n476-new.sqlite: steps 61, min span 2972.6 us: start->first qkv 3.3, layer period 90.63 (median over steps 91.10), last qkv->end 159.6; median start->first qkv 4.1

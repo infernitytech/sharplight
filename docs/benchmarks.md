@@ -28401,3 +28401,65 @@ Tests (CUDA): ActivationPrecisionTests, ConcatSliceConvTests, Conv1dTests, ConvC
 ConvMatrixTests, ConvTests, SplitHalfGemmTests 176 / 176 (new scaled case with K 32, the 32-value form), also 175 / 175 with
 `SHARPLIGHT_CONV_CL_SCALED_TBK=32`; Sharplight.Cuda.Tests ConvChannelsLastCudaTests 4 / 4. On Vulkan the scaled form already ran
 64-value steps; it now also takes the small-output split rule there (opt-in, unmeasured: #468).
+
+## 250. Launch batches (#476): the generated elementwise / copy kernels of a dependency level run as one launch — phi-3.5-mini q4f16 decode's rotary q / k and present K / V copies take one launch per layer instead of four, GPU time 3.022 → 2.964 ms (-1.9 %), wall 3.65 → 3.58 ms, outputs bit-identical (RTX PRO 4500 Blackwell, CUDA) (2026-11-30)
+
+Issue #476, follow-up of §231. Host 68a2a82ba96a, CUDA only (no Vulkan ICD on this host; Vulkan: #544). Raw data and scripts in
+`bench/results/s250/`: `ab.sh` + `ab-pro4500-cuda.log` (main, this build and this build with `SHARPLIGHT_NO_LAUNCH_BATCH=1`, alternated,
+`../s231/run.sh`), `bitwise.sh` (dumps every output of both builds' parity runs through OnnxBench's new `ONNXBENCH_DUMP_OUTPUTS=<dir>` and
+compares them byte for byte), `timeline-pro4500-cuda.txt` (nsys, one layer, `../s231/timeline.py`).
+
+**Change.** (1) MultiHeadAttention's rotary key is computed in its present-key slice behind the past rows (§231.3's
+`permuted-concat-slices.patch`, unchanged: `TryPlanPermutedSlice`), so the K concatenation only copies the past rows and runs at the
+rotaries' dependency level. Alone that is neutral (`no-batch` below, as in §231). (2) **Launch batches**
+(`GraphLowerer.LaunchBatch.cs`): the generated one-thread-per-element kernels (`EmitGen`, `EmitElementwiseKernel`: fused elementwise groups,
+concatenation copies, casts, gathers, ...) of the units of one dependency level are held back and emitted as one launch, each part on its
+own range of threads with `idx` relative to the range, so every part computes what its own launch computed (bit-identical; the same body
+text). A part joins the open batch only if it reads nothing the batch writes and writes nothing the batch reads; a launch of any other
+kind that overlaps the batch's memory first emits the batch, and the batch is emitted when the level ends (memory is never recycled
+within a level). Pointers are shared per buffer and pointee type (an element offset in the index), so the 15 tensors of phi's stage take 6
+pointers and stay within the 128 bytes of push constants Vulkan guarantees. Parts above 2^20 threads, kernels using `dtid`, barriers or
+subgroup operations, launch conditions and write groups keep their own launch. `SHARPLIGHT_NO_LAUNCH_BATCH=1` turns it off.
+
+Per layer, between the q / k / v `matvec_sk_multi` and attention there now is one launch,
+`batch[rotary q | rotary k | V concat | K past copy]` (g216), instead of rotary q, rotary k, the V concatenation on side lanes and the K
+concatenation after rotary k. The step start's small kernels (casts, gathers, the mask, fills) went into three or four batches.
+
+### 250.1 phi-3.5-mini q4f16 decode (`ab.sh 4`, ms)
+
+| round | main wall | main GPU | #476 wall | #476 GPU | no-batch wall | no-batch GPU |
+|---|---:|---:|---:|---:|---:|---:|
+| 1 | 3.663 | 3.021 | 3.583 | 2.962 | 3.638 | 3.024 |
+| 2 | 3.652 | 3.022 | 3.582 | 2.963 | 3.642 | 3.024 |
+| 3 | 3.653 | 3.024 | 3.582 | 2.966 | 3.643 | 3.027 |
+| 4 | 3.649 | 3.022 | 3.603 | 2.964 | 3.661 | 3.030 |
+
+-58 µs of GPU time per step, ~1.8 µs per layer: more than the ~1 µs per layer estimated in §231.4, because the batch also replaces the
+side lanes' late starts (§231.3) and the step start's kernels.
+
+### 250.2 Where it gains (nsys, `timeline-pro4500-cuda.txt`)
+
+| per layer | main | #476 |
+|---|---:|---:|
+| launches between the q / k / v matvec and attention | 4 (2 rotaries, V concat on side lanes, then K concat) | 1 (g216) |
+| q / k / v matvec end → attention start | 2.08 µs | 1.09 µs |
+| layer period (q / k / v to q / k / v, fastest step) | 92.41 µs | 90.63 µs |
+| kernels per step | 363 | 261 |
+
+The 1.78 µs per layer times 31 layer intervals is the step's 55 µs. In the captured steps, main's median step also waits ~46 µs
+between its first small kernels and the first q / k / v matvec (the side lanes' kernels at the step start), against ~4 µs with the
+batches. The fastest step has no such wait in either build (3.4 / 3.3 µs), so the minima above do not include it.
+
+### 250.3 Correctness
+
+* Bit-identical outputs (`bitwise.sh`, CUDA, strict precision) against main d93414fb on all 14 ONNX references here: phi35-mini-q4f16
+  (65 outputs: logits and the 64 present K / V), mobilenetv2-12, resnet50-v1-12, segformer-b0, vit-base-patch16-224, yolov10n, yolov8n,
+  convnext-tiny, raft-large (12 outputs), fasterrcnn-12 and maskrcnn-12 (plain and photo inputs), openunmix-vocals.
+* `LaunchBatchTests` (Vulkan.Tests): the pre-attention stage (rotary q, rotary k in its permuted present slice, past copy), a symbolic
+  row concatenation (count and offset arguments) and a symbolic elementwise group against the CPU oracle at 3, 1, 2 rows, with a check
+  that a batch ran; and, without a device, that the stage lowers to one batch launch that compiles to SPIR-V.
+* Sharplight.Vulkan.Tests on CUDA (`SHARPLIGHT_TEST_PROVIDER=cuda`, all classes in 10 batches): 2660 tests, 2581 passed, 78 skipped,
+  1 failed: `Fp8BlockScaledTests.E4m3StoreMatchesSeparateQuantization`, which fails the same way on main (#547).
+
+Not measured here: Vulkan, where each dependency level is a barrier and the issue expected a larger gain (#544), and idea 2 of #476,
+an L2 prefetch of o_proj's weights during the attention chain (#545).
