@@ -79,7 +79,7 @@ public class MiniCpmVVisionTests
         string refPath = Path.Combine(Dir(version), fourX ? $"reference-moon-4x-{size}.json" : $"reference-moon-{size}.json");
         Assert.SkipUnless(File.Exists(png) && File.Exists(refPath), $"moon-{size}.png or its reference not available");
         using var model = Load(version, gpu, fourX ? "mmproj-model-f16-4x.gguf" : "mmproj-model-f16.gguf");
-        CheckAgainstReference(model, png, refPath, $"MiniCPM-V {variant} f16 {size}", gpu, GpuBound(size, fourX));
+        CheckAgainstReference(model, png, refPath, $"MiniCPM-V {variant} f16 {size}", gpu, GpuBound(size, fourX), GpuTie(version, size, fourX));
     }
 
     /// <summary>
@@ -128,7 +128,7 @@ public class MiniCpmVVisionTests
         try
         {
             using var model = LlmModel.Load(TestHost.Loader, copy ?? dir, new LlmLoadOptions { Devices = [slot!], ContextLength = 2048 });
-            CheckAgainstReference(model, png, refPath, $"MiniCPM-V {variant} safetensors {size}", gpu, GpuBound(size, fourX));
+            CheckAgainstReference(model, png, refPath, $"MiniCPM-V {variant} safetensors {size}", gpu, GpuBound(size, fourX), GpuTie(version, size, fourX));
         }
         finally
         {
@@ -163,7 +163,18 @@ public class MiniCpmVVisionTests
     /// </summary>
     private static double GpuBound(string size, bool fourX) => size == "896x448" && !fourX ? 3e-2 : 1.5e-2;
 
-    private static void CheckAgainstReference(LlmModel model, string png, string refPath, string label, bool gpu, double gpuBound)
+    /// <summary>
+    /// The one step of the greedy text at which a GPU may take the other token of a near tie, or null: MiniCPM-V 4.7 16x on 448×448 has 7731 over
+    /// 3644 by only 0.027 logits at step 36 in transformers (float32), and the f16 rounding of the GPU's tower (see <see cref="GpuBound"/>; almost
+    /// all of it in image token 59) moves that gap to -0.009 on an RTX 4090 (Vulkan). With an f32 tower (<c>matrix_f16</c> off) every language
+    /// model keeps the token, and transformers itself flips it for one of 12 seeds of random half-ulp f16 errors on the tower's Linear inputs
+    /// (gaps -0.001 to 0.035), so it is noise, not a kernel error (#296).
+    /// </summary>
+    private static (int Step, int Other, float Gap)? GpuTie(string version, string size, bool fourX)
+        => version == "4.7" && size == "448x448" && !fourX ? (36, 3644, 0.02f) : null;
+
+    private static void CheckAgainstReference(LlmModel model, string png, string refPath, string label, bool gpu, double gpuBound,
+        (int Step, int Other, float Gap)? gpuTie)
     {
         using var doc = System.Text.Json.JsonDocument.Parse(File.ReadAllBytes(refPath));
         var r = doc.RootElement;
@@ -211,10 +222,18 @@ public class MiniCpmVVisionTests
         var greedy = r.GetProperty("greedy").EnumerateArray().Select(e => e.GetInt32()).ToArray();
         var ours = new List<int>();
         int next = Enumerable.Range(0, logits.Length).MaxBy(i => logits[i]);
+        var current = logits;
         while (ours.Count < greedy.Length)
         {
+            if (gpu && gpuTie is { } tie && ours.Count == tie.Step && next == tie.Other && current[next] - current[greedy[tie.Step]] < tie.Gap)
+            {
+                Console.Error.WriteLine($"  near tie at step {tie.Step}: {next} over {greedy[tie.Step]} by {current[next] - current[greedy[tie.Step]]:F4}; continuing with the reference token");
+                next = greedy[tie.Step];
+            }
+
             ours.Add(next);
             var l = session.Process([next]);
+            current = l;
             next = Enumerable.Range(0, l.Length).MaxBy(i => l[i]);
         }
 

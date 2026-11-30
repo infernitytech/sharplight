@@ -259,7 +259,8 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   transformers' `get_rope_index`, torch's float32 linspace included). llama.cpp HEAD positions the separators and following text differently, so
   transformers is the reference (its 4x text diverges from llama.cpp's); the tiny GGUF needs the converter's `--no-mtp`.
   4.7 safetensors (#258) go through `MiniCpmV46HfMapping` too (model type → `image_positions`); real-model references and a tiny
-  Qwen3.5-MoE-text checkpoint (the 35B-A3B layout) are artifact `models/minicpmv47-hf-assets-issue-258.tar.gz`.
+  Qwen3.5-MoE-text checkpoint (the 35B-A3B layout) are artifact `models/minicpmv47-hf-assets-issue-258.tar.gz`. On an RTX 4090 the Vulkan tower's f16 GEMMs flip one near tie of
+  the 16x 448×448 text (step 36), allowed by `MiniCpmVVisionTests.GpuTie` (#296).
   LFM3-VL (`lfm3vl`, #109): convolution layers read their 3×3 neighbours through the `conv_neighbors` input (patches stay in merge-window order).
   Real-model references come from the release's own remote code (`lfm3vl_reference.py`): transformers 5.24's native `lfm3` drifts by ~0.1 logits
   past the 256-row sliding window (llama.cpp and Sharplight match the release code), and HF `generate` applies generation_config.json's
