@@ -14,6 +14,7 @@ public class CompileOptionsCodecTests
         {
             MaxTokens = 300,
             ExactSingleRowActivations = false,
+            MatrixPrecision = MatrixPrecision.Full,
             MatMulKernels = new MatMulKernelOptions
             {
                 Int8GemmFormats = new HashSet<DataType> { DataType.Q4_K, DataType.Q8_0 },
@@ -24,6 +25,7 @@ public class CompileOptionsCodecTests
         var back = RoundTrip(options);
         Assert.Equal(300, back.MaxTokens);
         Assert.False(back.ExactSingleRowActivations);
+        Assert.Equal(MatrixPrecision.Full, back.MatrixPrecision);
         var kernels = Assert.IsType<MatMulKernelOptions>(back.MatMulKernels);
         Assert.True(kernels.Int8GemmFormats!.SetEquals([DataType.Q4_K, DataType.Q8_0]));
         Assert.Empty(kernels.Int8GemmLargeOnlyFormats!);

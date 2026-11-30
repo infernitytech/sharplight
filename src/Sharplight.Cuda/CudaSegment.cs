@@ -53,7 +53,7 @@ public sealed unsafe class CudaSegment : IStreamedSegment, IPartialOutputSegment
     /// Per whole expert bank of a streamed compilation whose experts are on disk (<see cref="IComputeDevice.StreamsFromExpertCache"/>): the weight
     /// in the expert cache. <see cref="CopyDiskExperts"/> fills the bank's selected experts from the cache's slots, a chunk at a time.
     /// </summary>
-    private readonly Dictionary<BufferDecl, Runtime.Experts.DiskExpertTensor> _streamedDisk = [];
+    private readonly List<Runtime.Experts.StreamedDiskBank<BufferDecl>> _streamedDisk = [];
     /// <summary>Recorded on the upload stream after a chunk's copies from the expert cache's slots (<see cref="CopyDiskExperts"/>).</summary>
     private nint _diskCopyDone;
     /// <summary>The experts of disk banks this segment holds until the copies from their slots completed.</summary>
@@ -347,8 +347,7 @@ public sealed unsafe class CudaSegment : IStreamedSegment, IPartialOutputSegment
                 && b.Bytes == weight.ByteSize && b.Bytes % disk.Experts == 0)
             {
                 // Filled from the expert cache's slots, never from the file's mapping.
-                _streamedDisk[b] = disk;
-                _diskSlots[b] = new nint[disk.Experts];
+                _streamedDisk.Add(new Runtime.Experts.StreamedDiskBank<BufferDecl>(b, disk));
             }
 
             _streamedWeights.Add(b);
@@ -683,7 +682,7 @@ public sealed unsafe class CudaSegment : IStreamedSegment, IPartialOutputSegment
 
         foreach (var b in _streamedWeights)
         {
-            nint source = b.Repack == WeightRepack.None && b.InitialData is null && !_streamedDisk.ContainsKey(b) ? b.Weight?.Source.TryGetPointer() ?? 0 : 0;
+            nint source = b.Repack == WeightRepack.None && b.InitialData is null && _streamedDisk.All(d => d.Buffer != b) ? b.Weight?.Source.TryGetPointer() ?? 0 : 0;
             if (source == 0)
             {
                 continue;
@@ -768,7 +767,7 @@ public sealed unsafe class CudaSegment : IStreamedSegment, IPartialOutputSegment
         lock (_dev.StreamLock)
         {
             var registered = _registeredWeights.Select(r => r.Buffer).ToHashSet();
-            var staged = _streamedWeights.Where(b => !registered.Contains(b) && !_streamedDisk.ContainsKey(b)).ToList();
+            var staged = _streamedWeights.Where(b => !registered.Contains(b) && _streamedDisk.All(d => d.Buffer != b)).ToList();
             if (staged.Count > 0)
             {
                 long largestRow = staged.Where(b => b.Repack != WeightRepack.None).Select(b => WeightRepacker.RowBytes(b.Repack, b.RepackRowElements)).DefaultIfEmpty(1).Max();
@@ -809,121 +808,41 @@ public sealed unsafe class CudaSegment : IStreamedSegment, IPartialOutputSegment
         if (DiagnosticSwitches.LoadTiming)
         {
             long total = _streamedWeights.Sum(b => b.Bytes);
-            string experts = selected ? $", {usedExperts} experts of {_streamedBanks.Values.Concat(_streamedDisk.Values.Select(d => d.Experts)).Max()} selected" : "";
+            string experts = selected ? $", {usedExperts} experts of {_streamedBanks.Values.Concat(_streamedDisk.Select(d => d.Tensor.Experts)).Max()} selected" : "";
             experts += _streamedDisk.Count > 0 ? $", {_streamedDisk.Count} banks from the expert cache" : "";
             Console.Error.WriteLine($"[stream] segment {Segment.Index}: {total / 1e9:F2} GB queued in {timer.Elapsed.TotalMilliseconds:F1} ms ({selectedBytes / 1e9:F2} GB copied{experts})");
         }
     }
 
     /// <summary>
-    /// Copies the experts a pass selects (<paramref name="expertIds"/> with <paramref name="selected"/>, else all) of every bank on disk
-    /// (<see cref="_streamedDisk"/>) from the expert cache's slots to their places in the bank: bank by bank, a chunk of the cache at a time
-    /// (<see cref="Runtime.Experts.ExpertStore.ChunkExperts"/>), each chunk held (read where the cache lacks it) while the next one is read
-    /// ahead, copied on the upload stream and released once its copies completed. So a cache smaller than a layer still fills the whole bank,
-    /// and the pass then runs on the GPU in one go. The next layer's prediction (<see cref="Runtime.Experts.ExpertPrediction"/>) waits until
-    /// the layer's own reads are done (<c>chunked</c> acquires): then all its predicted experts are read ahead
-    /// (<see cref="Runtime.Experts.ExpertStore.ReadAheadPredictions"/>), overlapping this layer's compute and the next layer's attention, and
-    /// stay predicted through the next layer's chunks. Returns the bytes copied; <paramref name="usedExperts"/> the experts of the largest bank.
+    /// Fills the banks on disk (<see cref="_streamedDisk"/>) with the experts a pass selects from the expert cache's slots
+    /// (<see cref="Runtime.Experts.StreamedDiskBanks.Fill"/>): each chunk's copies go on the upload stream and are waited for.
+    /// Returns the bytes copied; <paramref name="usedExperts"/> the experts of the bank with the most.
     /// </summary>
     private long CopyDiskExperts(ReadOnlySpan<int> expertIds, bool selected, out int usedExperts)
     {
         var store = _options.DiskExperts!;
-        var work = new List<(BufferDecl Bank, Runtime.Experts.DiskExpertTensor Tensor, int[] Experts)>();
-        usedExperts = 0;
-        foreach (var (bank, tensor) in _streamedDisk)
-        {
-            int experts = tensor.Experts;
-            int[] chosen;
-            if (selected)
-            {
-                MarkUsedExperts(expertIds, experts);
-                chosen = [.. Enumerable.Range(0, experts).Where(e => _usedExperts[e])];
-            }
-            else
-            {
-                chosen = [.. Enumerable.Range(0, experts)];
-            }
-
-            usedExperts = Math.Max(usedExperts, chosen.Length);
-            int chunk = store.ChunkExperts(tensor);
-            for (int c = 0; c < chosen.Length; c += chunk)
-            {
-                work.Add((bank, tensor, chosen[c..Math.Min(chosen.Length, c + chunk)]));
-            }
-        }
-
         long bytes = 0;
-        for (int w = 0; w < work.Count; w++)
+        (_, usedExperts) = Runtime.Experts.StreamedDiskBanks.Fill(store, _streamedDisk, expertIds, selected, (bank, experts) =>
         {
-            var (bank, tensor, experts) = work[w];
-            var slots = _diskSlots[bank];
-            fixed (nint* pointers = slots)
+            long expertBytes = bank.Buffer.Bytes / bank.Tensor.Experts;
+            bool pinned = store.IsPinnedFor(_dev, bank.Tensor);
+            lock (_dev.StreamLock)
             {
-                store.Acquire(tensor, null, experts, (byte**)pointers, null, prefetchLayer: false, chunked: true);
-            }
-
-            try
-            {
-                if (w + 1 < work.Count)
+                _sparseCopies.Clear();
+                foreach (int e in experts)
                 {
-                    store.Prefetch(work[w + 1].Tensor, null, work[w + 1].Experts);
-                    if (RemainingRead(store, work, w + 1))
-                    {
-                        // Every read the layer still needs is submitted: the next layer's queue behind them.
-                        store.ReadAheadPredictions();
-                    }
-                }
-                else
-                {
-                    // The layer's reads are done: the next layer's predicted experts are read while this layer computes.
-                    foreach (var t in _streamedDisk.Values)
-                    {
-                        store.EndChunkedPass(t);
-                    }
-
-                    store.ReadAheadPredictions();
+                    _sparseCopies.Add((_alloc[bank.Buffer].Pointer + (ulong)(e * expertBytes), (ulong)bank.Slots[e], (nuint)expertBytes, pinned));
                 }
 
-                long expertBytes = bank.Bytes / tensor.Experts;
-                bool pinned = store.IsPinnedFor(_dev, tensor);
-                lock (_dev.StreamLock)
-                {
-                    _sparseCopies.Clear();
-                    foreach (int e in experts)
-                    {
-                        _sparseCopies.Add((_alloc[bank].Pointer + (ulong)(e * expertBytes), (ulong)slots[e], (nuint)expertBytes, pinned));
-                    }
-
-                    SubmitSparseCopies();
-                    CudaApi.Check(CudaApi.cuEventRecord(_diskCopyDone, _dev.Stream), "cuEventRecord");
-                }
-
-                bytes += experts.Length * expertBytes;
-                CudaApi.Check(CudaApi.cuEventSynchronize(_diskCopyDone), "cuEventSynchronize");
+                SubmitSparseCopies();
+                CudaApi.Check(CudaApi.cuEventRecord(_diskCopyDone, _dev.Stream), "cuEventRecord");
             }
-            finally
-            {
-                store.Release(tensor, null, experts);
-            }
-        }
 
-        // With the last chunk released, as far as its slots allow.
-        store.ReadAheadPredictions();
+            bytes += experts.Length * expertBytes;
+            CudaApi.Check(CudaApi.cuEventSynchronize(_diskCopyDone), "cuEventSynchronize");
+        });
         return bytes;
-    }
-
-    /// <summary>Whether the expert cache holds, or reads, every expert of the chunks <paramref name="work"/>[<paramref name="from"/>..].</summary>
-    private static bool RemainingRead(Runtime.Experts.ExpertStore store, List<(BufferDecl Bank, Runtime.Experts.DiskExpertTensor Tensor, int[] Experts)> work, int from)
-    {
-        for (int w = from; w < work.Count; w++)
-        {
-            if (!store.HoldsOrReads(work[w].Tensor, work[w].Experts))
-            {
-                return false;
-            }
-        }
-
-        return true;
     }
 
     /// <summary>Sets <see cref="_usedExperts"/> to the experts of a bank of <paramref name="experts"/> that <paramref name="expertIds"/> names; returns their count.</summary>

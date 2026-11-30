@@ -18,7 +18,7 @@ public sealed record CompileOptions
     /// <summary>
     /// Allow kernels to compute f32-weight ops at reduced precision (e.g. f16 tensor-core matmuls with
     /// f32 accumulation). Ops on f16/bf16/quantized weights may always use such paths, since their
-    /// error is below the weights' own precision.
+    /// error is below the weights' own precision (f16 / bf16 weights: unless <see cref="MatrixPrecision"/> is <see cref="Runtime.MatrixPrecision.Full"/>).
     /// </summary>
     public bool AllowReducedPrecision { get; init; }
 
@@ -41,19 +41,24 @@ public sealed record CompileOptions
 
     /// <summary>
     /// Precision of the products in f32-weight matmuls, convolutions and attention (default: <see cref="MatrixPrecision.Strict"/>,
-    /// or the value of the environment variable <c>SHARPLIGHT_MATRIX_PRECISION</c> = <c>strict</c> | <c>fast</c>, see
+    /// or the value of the environment variable <c>SHARPLIGHT_MATRIX_PRECISION</c> = <c>strict</c> | <c>fast</c> | <c>full</c>, see
     /// <see cref="MatrixPrecisionFromEnvironment"/>). <see cref="MatrixPrecision.Fast"/> is an opt-in that trades accuracy for
-    /// speed like TF32. <see cref="AllowReducedPrecision"/>, where set, takes precedence for the kernels it covers.
+    /// speed like TF32; <see cref="MatrixPrecision.Full"/> keeps f32-accurate activations for f16 / bf16 weights too.
+    /// <see cref="AllowReducedPrecision"/>, where set, takes precedence for the kernels it covers.
     /// </summary>
     public MatrixPrecision MatrixPrecision { get; init; } = MatrixPrecisionFromEnvironment();
 
     /// <summary>
-    /// The matrix precision selected by the environment variable <c>SHARPLIGHT_MATRIX_PRECISION</c> (<c>fast</c> or
+    /// The matrix precision selected by the environment variable <c>SHARPLIGHT_MATRIX_PRECISION</c> (<c>fast</c>, <c>full</c> or
     /// <c>strict</c>, case-insensitive); <see cref="MatrixPrecision.Strict"/> when it is unset or holds another value.
     /// </summary>
     public static MatrixPrecision MatrixPrecisionFromEnvironment()
-        => string.Equals(Environment.GetEnvironmentVariable("SHARPLIGHT_MATRIX_PRECISION"), "fast", StringComparison.OrdinalIgnoreCase)
-            ? MatrixPrecision.Fast : MatrixPrecision.Strict;
+        => Environment.GetEnvironmentVariable("SHARPLIGHT_MATRIX_PRECISION")?.ToLowerInvariant() switch
+        {
+            "fast" => MatrixPrecision.Fast,
+            "full" => MatrixPrecision.Full,
+            _ => MatrixPrecision.Strict,
+        };
 
     /// <summary>
     /// Steps of up to this many activation rows compute every row bit-identically to a step of that row alone (0: no such

@@ -203,6 +203,33 @@ public sealed class FusionTests
     }
 
     /// <summary>
+    /// Sibling projections with biases at prompt sizes: on Vulkan one unsplit gemm_cm2 over the concatenated weights (its grid fills a
+    /// wave of tiles) that adds the biases in its store, with a partial last row tile and a last member that is no multiple of the column tile.
+    /// </summary>
+    [Theory]
+    [InlineData("bf16", 2048, true)]
+    [InlineData("bf16", 2001, true)]
+    [InlineData("f16", 2001, true)]
+    [InlineData("q8_0", 2001, true)]
+    [InlineData("bf16", 2001, false)]
+    public void SiblingProjectionsPrompt(string fmt, int t, bool bias)
+    {
+        Gpu.Require();
+        const int K = 256;
+        var tg = new TG();
+        var x = tg.InF("x", TG.T, K);
+        var xn = tg.B.RmsNorm(tg.B.Add(x, x), null, 1e-6f);   // the fused norm writes an f16 copy without row scales
+        foreach (var (name, n) in new[] { ("q", 1536), ("k", 512), ("v", 300) })
+        {
+            var y = tg.B.MatMul(xn, tg.RandW("w" + name, DataType.Get(fmt), 0.1f, n, K));
+            tg.B.Output(name, bias ? tg.B.Add(y, tg.RandW("b" + name, DataType.F32, 0.5f, n)) : y);
+        }
+
+        Diff.Check("Fusion.siblings-prompt." + fmt, tg.B.Build(), new Step(t, 0, (x, Rnd.F((long)t * K, 5))), atol: fmt == "q8_0" ? 6e-1 : 1e-1, rtol: 1e-2,
+            maxTokens: t, what: $"T={t} bias={bias}");
+    }
+
+    /// <summary>
     /// Sibling projections reading the same rows (q / k / v, with or without biases): at the batches where each one splits K, one
     /// multi-output GEMM over the concatenated weight rows reduces into every output in its last workgroups (the last width, 136,
     /// is not a multiple of the column tile); other batches run each projection on its own (skinny GEMM, split-K or plain GEMM).

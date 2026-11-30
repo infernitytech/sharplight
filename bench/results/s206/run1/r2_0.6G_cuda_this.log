@@ -1,0 +1,264 @@
+Graph optimization (sharplight-ir/1): decode 2074 -> 2074 nodes, decode_embeddings 2073 -> 2073 nodes [37 ms]
+Loaded Qwen3.6-35B-A3B (qwen3_5): 733 tensors, 22.12 GB, vocab 248320 [458 ms]
+Rows per forward pass: 2048 (automatic, experts on disk: the largest pass reads the experts least often).
+Experts on disk: 17.7 GiB of routed experts on the CPU exceed the 0.6 GiB cache asked for; they stay in the model file and are read on demand (io_uring qd32) into a 0.6 GiB cache.
+Uploading weights 0.98 / 0.98 GB (NVIDIA GeForce RTX 4090)
+Compiling 223 / 223, 223 cached (NVIDIA GeForce RTX 4090)
+Compiling 265 / 265, 265 cached (NVIDIA GeForce RTX 4090)
+Experts on disk: 117 weights in 39 layers (17.7 GiB) read with io_uring qd32; 6.5 GB/s measured; a decode step reads up to 0.60 GB: about 10.95 tok/s from a cold cache, ~11.46 tok/s once the 0.8 GiB cache holds its share (reads only; compute adds to it). A read alone takes 0.29 ms (0.64 MB): 2.9 reads in flight keep the drive busy; reading 32 at a time.
+Compiling 265 / 265, 265 cached (NVIDIA GeForce RTX 4090)
+Compiling 265 / 265, 265 cached (NVIDIA GeForce RTX 4090)
+Compiling 265 / 265, 265 cached (NVIDIA GeForce RTX 4090)
+Compiling 265 / 265, 265 cached (NVIDIA GeForce RTX 4090)
+Compiling 265 / 265, 265 cached (NVIDIA GeForce RTX 4090)
+Compiling 265 / 265, 265 cached (NVIDIA GeForce RTX 4090)
+Compiling 265 / 265, 265 cached (NVIDIA GeForce RTX 4090)
+Compiling 265 / 265, 265 cached (NVIDIA GeForce RTX 4090)
+Compiling 265 / 265, 265 cached (NVIDIA GeForce RTX 4090)
+Compiling 265 / 265, 265 cached (NVIDIA GeForce RTX 4090)
+Compiling 265 / 265, 265 cached (NVIDIA GeForce RTX 4090)
+Compiling 265 / 265, 265 cached (NVIDIA GeForce RTX 4090)
+Compiling 265 / 265, 265 cached (NVIDIA GeForce RTX 4090)
+Compiling 265 / 265, 265 cached (NVIDIA GeForce RTX 4090)
+Compiling 265 / 265, 265 cached (NVIDIA GeForce RTX 4090)
+Compiling 265 / 265, 265 cached (NVIDIA GeForce RTX 4090)
+Compiling 265 / 265, 265 cached (NVIDIA GeForce RTX 4090)
+Compiling 265 / 265, 265 cached (NVIDIA GeForce RTX 4090)
+Compiling 265 / 265, 265 cached (NVIDIA GeForce RTX 4090)
+Compiling 265 / 265, 265 cached (NVIDIA GeForce RTX 4090)
+Compiling 265 / 265, 265 cached (NVIDIA GeForce RTX 4090)
+Compiling 265 / 265, 265 cached (NVIDIA GeForce RTX 4090)
+Compiling 265 / 265, 265 cached (NVIDIA GeForce RTX 4090)
+Compiling 265 / 265, 265 cached (NVIDIA GeForce RTX 4090)
+Compiling 265 / 265, 265 cached (NVIDIA GeForce RTX 4090)
+Compiling 265 / 265, 265 cached (NVIDIA GeForce RTX 4090)
+Compiling 265 / 265, 265 cached (NVIDIA GeForce RTX 4090)
+Compiling 265 / 265, 265 cached (NVIDIA GeForce RTX 4090)
+Compiling 265 / 265, 265 cached (NVIDIA GeForce RTX 4090)
+Compiling 265 / 265, 265 cached (NVIDIA GeForce RTX 4090)
+Compiling 265 / 265, 265 cached (NVIDIA GeForce RTX 4090)
+Compiling 265 / 265, 265 cached (NVIDIA GeForce RTX 4090)
+Compiling 265 / 265, 265 cached (NVIDIA GeForce RTX 4090)
+Compiling 265 / 265, 265 cached (NVIDIA GeForce RTX 4090)
+Compiling 265 / 265, 265 cached (NVIDIA GeForce RTX 4090)
+Compiling 265 / 265, 265 cached (NVIDIA GeForce RTX 4090)
+Compiling 265 / 265, 265 cached (NVIDIA GeForce RTX 4090)
+Compiling 265 / 265, 265 cached (NVIDIA GeForce RTX 4090)
+Compiling 355 / 355, 355 cached (NVIDIA GeForce RTX 4090)
+Uploading weights 1.56 / 1.56 GB (NVIDIA GeForce RTX 4090)
+Compiling 360 / 360, 355 cached (AMD Ryzen 9 7950X 16-Core Processor)
+Compiling 369 / 369, 355 cached (AMD Ryzen 9 7950X 16-Core Processor)
+Compiling 565 / 565, 551 cached (NVIDIA GeForce RTX 4090)
+Uploading weights 1.61 / 1.61 GB (NVIDIA GeForce RTX 4090)
+Compiling 570 / 570, 551 cached (AMD Ryzen 9 7950X 16-Core Processor)
+Compiling 579 / 579, 551 cached (AMD Ryzen 9 7950X 16-Core Processor)
+Compiling 775 / 775, 747 cached (NVIDIA GeForce RTX 4090)
+Uploading weights 1.65 / 1.65 GB (NVIDIA GeForce RTX 4090)
+Compiling 780 / 780, 747 cached (AMD Ryzen 9 7950X 16-Core Processor)
+Compiling 789 / 789, 747 cached (AMD Ryzen 9 7950X 16-Core Processor)
+Compiling 960 / 960, 918 cached (NVIDIA GeForce RTX 4090)
+Uploading weights 1.69 / 1.69 GB (NVIDIA GeForce RTX 4090)
+Compiling 965 / 965, 918 cached (AMD Ryzen 9 7950X 16-Core Processor)
+Compiling 974 / 974, 918 cached (AMD Ryzen 9 7950X 16-Core Processor)
+Compiling 1170 / 1170, 1114 cached (NVIDIA GeForce RTX 4090)
+Uploading weights 1.73 / 1.73 GB (NVIDIA GeForce RTX 4090)
+Compiling 1175 / 1175, 1114 cached (AMD Ryzen 9 7950X 16-Core Processor)
+Compiling 1184 / 1184, 1114 cached (AMD Ryzen 9 7950X 16-Core Processor)
+Compiling 1380 / 1380, 1310 cached (NVIDIA GeForce RTX 4090)
+Uploading weights 1.77 / 1.77 GB (NVIDIA GeForce RTX 4090)
+Compiling 1385 / 1385, 1310 cached (AMD Ryzen 9 7950X 16-Core Processor)
+Compiling 1394 / 1394, 1310 cached (AMD Ryzen 9 7950X 16-Core Processor)
+Compiling 1590 / 1590, 1506 cached (NVIDIA GeForce RTX 4090)
+Uploading weights 1.82 / 1.82 GB (NVIDIA GeForce RTX 4090)
+Compiling 1595 / 1595, 1506 cached (AMD Ryzen 9 7950X 16-Core Processor)
+Compiling 1604 / 1604, 1506 cached (AMD Ryzen 9 7950X 16-Core Processor)
+Compiling 1775 / 1775, 1677 cached (NVIDIA GeForce RTX 4090)
+Uploading weights 1.86 / 1.86 GB (NVIDIA GeForce RTX 4090)
+Compiling 1780 / 1780, 1677 cached (AMD Ryzen 9 7950X 16-Core Processor)
+Compiling 1789 / 1789, 1677 cached (AMD Ryzen 9 7950X 16-Core Processor)
+Compiling 1985 / 1985, 1873 cached (NVIDIA GeForce RTX 4090)
+Uploading weights 1.90 / 1.90 GB (NVIDIA GeForce RTX 4090)
+Compiling 1990 / 1990, 1873 cached (AMD Ryzen 9 7950X 16-Core Processor)
+Compiling 1999 / 1999, 1873 cached (AMD Ryzen 9 7950X 16-Core Processor)
+Compiling 2195 / 2195, 2069 cached (NVIDIA GeForce RTX 4090)
+Uploading weights 1.94 / 1.94 GB (NVIDIA GeForce RTX 4090)
+Compiling 2200 / 2200, 2069 cached (AMD Ryzen 9 7950X 16-Core Processor)
+Compiling 2209 / 2209, 2069 cached (AMD Ryzen 9 7950X 16-Core Processor)
+Compiling 2405 / 2405, 2265 cached (NVIDIA GeForce RTX 4090)
+Uploading weights 1.99 / 1.99 GB (NVIDIA GeForce RTX 4090)
+Compiling 2410 / 2410, 2265 cached (AMD Ryzen 9 7950X 16-Core Processor)
+Compiling 2419 / 2419, 2265 cached (AMD Ryzen 9 7950X 16-Core Processor)
+Compiling 2590 / 2590, 2436 cached (NVIDIA GeForce RTX 4090)
+Uploading weights 2.03 / 2.03 GB (NVIDIA GeForce RTX 4090)
+Compiling 2595 / 2595, 2436 cached (AMD Ryzen 9 7950X 16-Core Processor)
+Compiling 2604 / 2604, 2436 cached (AMD Ryzen 9 7950X 16-Core Processor)
+Compiling 2800 / 2800, 2632 cached (NVIDIA GeForce RTX 4090)
+Uploading weights 2.07 / 2.07 GB (NVIDIA GeForce RTX 4090)
+Compiling 2805 / 2805, 2632 cached (AMD Ryzen 9 7950X 16-Core Processor)
+Compiling 2814 / 2814, 2632 cached (AMD Ryzen 9 7950X 16-Core Processor)
+Compiling 3010 / 3010, 2828 cached (NVIDIA GeForce RTX 4090)
+Uploading weights 2.11 / 2.11 GB (NVIDIA GeForce RTX 4090)
+Compiling 3015 / 3015, 2828 cached (AMD Ryzen 9 7950X 16-Core Processor)
+Compiling 3024 / 3024, 2828 cached (AMD Ryzen 9 7950X 16-Core Processor)
+Compiling 3220 / 3220, 3024 cached (NVIDIA GeForce RTX 4090)
+Uploading weights 2.16 / 2.16 GB (NVIDIA GeForce RTX 4090)
+Compiling 3225 / 3225, 3024 cached (AMD Ryzen 9 7950X 16-Core Processor)
+Compiling 3234 / 3234, 3024 cached (AMD Ryzen 9 7950X 16-Core Processor)
+Compiling 3405 / 3405, 3195 cached (NVIDIA GeForce RTX 4090)
+Uploading weights 2.20 / 2.20 GB (NVIDIA GeForce RTX 4090)
+Compiling 3410 / 3410, 3195 cached (AMD Ryzen 9 7950X 16-Core Processor)
+Compiling 3419 / 3419, 3195 cached (AMD Ryzen 9 7950X 16-Core Processor)
+Compiling 3615 / 3615, 3391 cached (NVIDIA GeForce RTX 4090)
+Uploading weights 2.24 / 2.24 GB (NVIDIA GeForce RTX 4090)
+Compiling 3620 / 3620, 3391 cached (AMD Ryzen 9 7950X 16-Core Processor)
+Compiling 3629 / 3629, 3391 cached (AMD Ryzen 9 7950X 16-Core Processor)
+Compiling 3825 / 3825, 3587 cached (NVIDIA GeForce RTX 4090)
+Uploading weights 2.28 / 2.28 GB (NVIDIA GeForce RTX 4090)
+Compiling 3830 / 3830, 3587 cached (AMD Ryzen 9 7950X 16-Core Processor)
+Compiling 3839 / 3839, 3587 cached (AMD Ryzen 9 7950X 16-Core Processor)
+Compiling 4035 / 4035, 3783 cached (NVIDIA GeForce RTX 4090)
+Uploading weights 2.33 / 2.33 GB (NVIDIA GeForce RTX 4090)
+Compiling 4040 / 4040, 3783 cached (AMD Ryzen 9 7950X 16-Core Processor)
+Compiling 4049 / 4049, 3783 cached (AMD Ryzen 9 7950X 16-Core Processor)
+Compiling 4220 / 4220, 3954 cached (NVIDIA GeForce RTX 4090)
+Uploading weights 2.37 / 2.37 GB (NVIDIA GeForce RTX 4090)
+Compiling 4225 / 4225, 3954 cached (AMD Ryzen 9 7950X 16-Core Processor)
+Compiling 4234 / 4234, 3954 cached (AMD Ryzen 9 7950X 16-Core Processor)
+Compiling 4430 / 4430, 4150 cached (NVIDIA GeForce RTX 4090)
+Uploading weights 2.41 / 2.41 GB (NVIDIA GeForce RTX 4090)
+Compiling 4435 / 4435, 4150 cached (AMD Ryzen 9 7950X 16-Core Processor)
+Compiling 4444 / 4444, 4150 cached (AMD Ryzen 9 7950X 16-Core Processor)
+Compiling 4640 / 4640, 4346 cached (NVIDIA GeForce RTX 4090)
+Uploading weights 2.45 / 2.45 GB (NVIDIA GeForce RTX 4090)
+Compiling 4645 / 4645, 4346 cached (AMD Ryzen 9 7950X 16-Core Processor)
+Compiling 4654 / 4654, 4346 cached (AMD Ryzen 9 7950X 16-Core Processor)
+Compiling 4850 / 4850, 4542 cached (NVIDIA GeForce RTX 4090)
+Uploading weights 2.50 / 2.50 GB (NVIDIA GeForce RTX 4090)
+Compiling 4855 / 4855, 4542 cached (AMD Ryzen 9 7950X 16-Core Processor)
+Compiling 4864 / 4864, 4542 cached (AMD Ryzen 9 7950X 16-Core Processor)
+Compiling 5035 / 5035, 4713 cached (NVIDIA GeForce RTX 4090)
+Uploading weights 2.54 / 2.54 GB (NVIDIA GeForce RTX 4090)
+Compiling 5040 / 5040, 4713 cached (AMD Ryzen 9 7950X 16-Core Processor)
+Compiling 5049 / 5049, 4713 cached (AMD Ryzen 9 7950X 16-Core Processor)
+Compiling 5245 / 5245, 4909 cached (NVIDIA GeForce RTX 4090)
+Uploading weights 2.58 / 2.58 GB (NVIDIA GeForce RTX 4090)
+Compiling 5250 / 5250, 4909 cached (AMD Ryzen 9 7950X 16-Core Processor)
+Compiling 5259 / 5259, 4909 cached (AMD Ryzen 9 7950X 16-Core Processor)
+Compiling 5455 / 5455, 5105 cached (NVIDIA GeForce RTX 4090)
+Uploading weights 2.62 / 2.62 GB (NVIDIA GeForce RTX 4090)
+Compiling 5460 / 5460, 5105 cached (AMD Ryzen 9 7950X 16-Core Processor)
+Compiling 5469 / 5469, 5105 cached (AMD Ryzen 9 7950X 16-Core Processor)
+Compiling 5665 / 5665, 5301 cached (NVIDIA GeForce RTX 4090)
+Uploading weights 2.67 / 2.67 GB (NVIDIA GeForce RTX 4090)
+Compiling 5670 / 5670, 5301 cached (AMD Ryzen 9 7950X 16-Core Processor)
+Compiling 5679 / 5679, 5301 cached (AMD Ryzen 9 7950X 16-Core Processor)
+Compiling 5850 / 5850, 5472 cached (NVIDIA GeForce RTX 4090)
+Uploading weights 2.70 / 2.70 GB (NVIDIA GeForce RTX 4090)
+Compiling 5855 / 5855, 5472 cached (AMD Ryzen 9 7950X 16-Core Processor)
+Compiling 5864 / 5864, 5472 cached (AMD Ryzen 9 7950X 16-Core Processor)
+Compiling 6060 / 6060, 5668 cached (NVIDIA GeForce RTX 4090)
+Uploading weights 2.75 / 2.75 GB (NVIDIA GeForce RTX 4090)
+Compiling 6065 / 6065, 5668 cached (AMD Ryzen 9 7950X 16-Core Processor)
+Compiling 6074 / 6074, 5668 cached (AMD Ryzen 9 7950X 16-Core Processor)
+Compiling 6270 / 6270, 5864 cached (NVIDIA GeForce RTX 4090)
+Uploading weights 2.79 / 2.79 GB (NVIDIA GeForce RTX 4090)
+Compiling 6275 / 6275, 5864 cached (AMD Ryzen 9 7950X 16-Core Processor)
+Compiling 6284 / 6284, 5864 cached (AMD Ryzen 9 7950X 16-Core Processor)
+Compiling 6480 / 6480, 6060 cached (NVIDIA GeForce RTX 4090)
+Uploading weights 2.84 / 2.84 GB (NVIDIA GeForce RTX 4090)
+Compiling 6485 / 6485, 6060 cached (AMD Ryzen 9 7950X 16-Core Processor)
+Compiling 6494 / 6494, 6060 cached (AMD Ryzen 9 7950X 16-Core Processor)
+Compiling 6665 / 6665, 6231 cached (NVIDIA GeForce RTX 4090)
+Uploading weights 2.87 / 2.87 GB (NVIDIA GeForce RTX 4090)
+Compiling 6670 / 6670, 6231 cached (AMD Ryzen 9 7950X 16-Core Processor)
+Compiling 6679 / 6679, 6231 cached (AMD Ryzen 9 7950X 16-Core Processor)
+Compiling 6875 / 6875, 6427 cached (NVIDIA GeForce RTX 4090)
+Uploading weights 2.92 / 2.92 GB (NVIDIA GeForce RTX 4090)
+Compiling 6880 / 6880, 6427 cached (AMD Ryzen 9 7950X 16-Core Processor)
+Compiling 6889 / 6889, 6427 cached (AMD Ryzen 9 7950X 16-Core Processor)
+Compiling 7085 / 7085, 6623 cached (NVIDIA GeForce RTX 4090)
+Uploading weights 2.96 / 2.96 GB (NVIDIA GeForce RTX 4090)
+Compiling 7090 / 7090, 6623 cached (AMD Ryzen 9 7950X 16-Core Processor)
+Compiling 7099 / 7099, 6623 cached (AMD Ryzen 9 7950X 16-Core Processor)
+Compiling 7295 / 7295, 6819 cached (NVIDIA GeForce RTX 4090)
+Uploading weights 3.01 / 3.01 GB (NVIDIA GeForce RTX 4090)
+Compiling 7300 / 7300, 6819 cached (AMD Ryzen 9 7950X 16-Core Processor)
+Compiling 7309 / 7309, 6819 cached (AMD Ryzen 9 7950X 16-Core Processor)
+Compiling 7480 / 7480, 6990 cached (NVIDIA GeForce RTX 4090)
+Uploading weights 3.04 / 3.04 GB (NVIDIA GeForce RTX 4090)
+Compiling 7485 / 7485, 6990 cached (AMD Ryzen 9 7950X 16-Core Processor)
+Compiling 7494 / 7494, 6990 cached (AMD Ryzen 9 7950X 16-Core Processor)
+Compiling 7690 / 7690, 7186 cached (NVIDIA GeForce RTX 4090)
+Uploading weights 3.09 / 3.09 GB (NVIDIA GeForce RTX 4090)
+Compiling 7695 / 7695, 7186 cached (AMD Ryzen 9 7950X 16-Core Processor)
+Compiling 7704 / 7704, 7186 cached (AMD Ryzen 9 7950X 16-Core Processor)
+Compiling 7900 / 7900, 7382 cached (NVIDIA GeForce RTX 4090)
+Uploading weights 3.13 / 3.13 GB (NVIDIA GeForce RTX 4090)
+Compiling 7905 / 7905, 7382 cached (AMD Ryzen 9 7950X 16-Core Processor)
+Compiling 7914 / 7914, 7382 cached (AMD Ryzen 9 7950X 16-Core Processor)
+Compiling 8110 / 8110, 7578 cached (NVIDIA GeForce RTX 4090)
+Uploading weights 3.18 / 3.18 GB (NVIDIA GeForce RTX 4090)
+Compiling 8119 / 8119, 7578 cached (AMD Ryzen 9 7950X 16-Core Processor)
+Compiled 'decode' in 7978 ms
+slot 0 NVIDIA GeForce RTX 4090: 43 groups, 3.01 GiB weights+state
+slot 1 AMD Ryzen 9 7950X 16-Core Processor: 39 groups, 17.74 GiB weights+state
+39 routed-expert group(s) on disk
+117 segment(s): [0@0: 35 nodes] → [1@1: 5 nodes] → [2@1: 9 nodes] → [3@0: 44 nodes] → [4@1: 5 nodes] → [5@1: 9 nodes] → [6@0: 44 nodes] → [7@1: 5 nodes] → [8@1: 9 nodes] → [9@0: 39 nodes] → [10@1: 5 nodes] → [11@1: 9 nodes] → [12@0: 44 nodes] → [13@1: 5 nodes] → [14@1: 9 nodes] → [15@0: 44 nodes] → [16@1: 5 nodes] → [17@1: 9 nodes] → [18@0: 44 nodes] → [19@1: 5 nodes] → [20@1: 9 nodes] → [21@0: 39 nodes] → [22@1: 5 nodes] → [23@1: 9 nodes] → [24@0: 44 nodes] → [25@1: 5 nodes] → [26@1: 9 nodes] → [27@0: 44 nodes] → [28@1: 5 nodes] → [29@1: 9 nodes] → [30@0: 44 nodes] → [31@1: 5 nodes] → [32@1: 9 nodes] → [33@0: 39 nodes] → [34@1: 5 nodes] → [35@1: 9 nodes] → [36@0: 44 nodes] → [37@1: 5 nodes] → [38@1: 9 nodes] → [39@0: 44 nodes] → [40@1: 5 nodes] → [41@1: 9 nodes] → [42@0: 44 nodes] → [43@1: 5 nodes] → [44@1: 9 nodes] → [45@0: 39 nodes] → [46@1: 5 nodes] → [47@1: 9 nodes] → [48@0: 44 nodes] → [49@1: 5 nodes] → [50@1: 9 nodes] → [51@0: 44 nodes] → [52@1: 5 nodes] → [53@1: 9 nodes] → [54@0: 44 nodes] → [55@1: 5 nodes] → [56@1: 9 nodes] → [57@0: 39 nodes] → [58@1: 5 nodes] → [59@1: 9 nodes] → [60@0: 44 nodes] → [61@1: 5 nodes] → [62@1: 9 nodes] → [63@0: 44 nodes] → [64@1: 5 nodes] → [65@1: 9 nodes] → [66@0: 44 nodes] → [67@1: 5 nodes] → [68@1: 9 nodes] → [69@0: 39 nodes] → [70@1: 5 nodes] → [71@1: 9 nodes] → [72@0: 44 nodes] → [73@1: 5 nodes] → [74@1: 9 nodes] → [75@0: 44 nodes] → [76@1: 5 nodes] → [77@1: 9 nodes] → [78@0: 44 nodes] → [79@1: 5 nodes] → [80@1: 9 nodes] → [81@0: 39 nodes] → [82@1: 5 nodes] → [83@1: 9 nodes] → [84@0: 44 nodes] → [85@1: 5 nodes] → [86@1: 9 nodes] → [87@0: 44 nodes] → [88@1: 5 nodes] → [89@1: 9 nodes] → [90@0: 44 nodes] → [91@1: 5 nodes] → [92@1: 9 nodes] → [93@0: 39 nodes] → [94@1: 5 nodes] → [95@1: 9 nodes] → [96@0: 44 nodes] → [97@1: 5 nodes] → [98@1: 9 nodes] → [99@0: 44 nodes] → [100@1: 5 nodes] → [101@1: 9 nodes] → [102@0: 44 nodes] → [103@1: 5 nodes] → [104@1: 9 nodes] → [105@0: 39 nodes] → [106@1: 5 nodes] → [107@1: 9 nodes] → [108@0: 44 nodes] → [109@1: 5 nodes] → [110@1: 9 nodes] → [111@0: 44 nodes] → [112@1: 5 nodes] → [113@1: 9 nodes] → [114@0: 44 nodes] → [115@1: 9 nodes] → [116@0: 62 nodes]
+Ready (decode)
+--- rendered prompt ---
+<|im_start|>user
+Summarize the following text in three sentences.
+
+# Roadmap
+
+> **Note (2026-11-26):** open work from this document has been moved to the project issue board as backlog issues
+> (performance rounds, feature waves, Studio/platform tracks and the "Other" items). The board is the authoritative
+> list of planned work; this document stays as technical context (goals, measurements and the history of the
+> benchmark rounds) and is updated as rounds complete.
+
+Goals: run every architecture llama.cpp supports, match or beat llama.cpp and vLLM on the same hardware, and cover the
+full ONNX operator set. Optimizations stay generic (op and kernel selection, not per model); hardware paths are device
+features with a fallback and a disable switch; anything consumers see goes through the provider abstraction.
+
+Numbers below refer to sections of [benchmarks.md](benchmarks.md).
+
+## In progress
+
+- **Prefill against vLLM on identical weights** (§38-§40, same HF bf16 / FP8 checkpoints on both sides): prompts prefill in
+  passes of up to 2048 rows and the server prefills a prompt in whole passes; round 4 (§39) added a grouped tile order for
+  large-weight GEMMs, a dual bf16 gate / up GEMM and a register softmax in the prefill attention; round 5 (§40) converts bf16
+  weights after the MMAs instead of at the fetch (bf16 GEMMs +10-14 %) and lets the dual GEMM store the down projection's f16
+  input. pp2048 is now at 1.02x (Qwen3-0.6B), 1.02x (Llama-1B), 0.90x (Qwen3-8B bf16) and 0.74x (FP8) of
+  vLLM; pp8192 at 0.91x / 0.93x / 0.89x / 0.74x (same statistic on both sides, median of 5: pp2048 1.05x / 0.98x / 0.87x /
+  0.72x; GGUF against llama.cpp 1.65x / 1.02x / 0.93x for Qwen3-0.6B Q8_0 / Llama-1B Q8_0 / Qwen3-8B Q4_K_M, §40.9). Decode is level.
+  Round 6 (§42): per-model gap table with the identical procedure (Qwen3-8B bf16 0.87-0.89x, Llama-3.1-8B bf16 0.86-0.89x,
+  Qwen3-8B-FP8 0.71-0.74x of vLLM; Llama-3.1-8B Q4_K_M 0.91x → 0.97x and Qwen3.8-27B Q8_0 0.94-1.00x of llama.cpp; decode
+  1.00-1.05x); the dual gate / up GEMM now serves quantized weights; stream-K in one launch was built and measured (no gain
+  end to end, not kept); the FP8 GEMM is bound by L2 fetch bandwidth against MMAs at ~335 TFLOPS (§42.3). Next: the FP8 and
+  bf16 GEMM fetch (bigger tiles with less L2 traffic per FLOP), norms writing the f16 / E4M3 activations at prefill sizes,
+  the K/V staging of the attention kernel, Gemma-3 from Hugging Face.
+  Round 7 (§44): row norms write the GEMMs' f16 / E4M3 activations from 128 rows and skip their f32 rows when every reader takes
+  the copy (Qwen3-8B-FP8 pp2048 +3 %, bf16 +1.6 %, Q4_K_M +0.8 %, greedy output byte-identical); against §42's vLLM figures
+  Qwen3-8B bf16 0.91-0.92x, Llama-3.1-8B 0.91-0.92x, Qwen3-8B-FP8 0.76-0.78x. Gemma 3 vision-language checkpoints import as their
+  text decoder (gemma-3-12b-it matches transformers). Separate K/V staging in `fe` was slower (it runs at 255 registers, one
+  workgroup per SM; staging is 23 % of its time); bigger FP8 / bf16 GEMM tiles do not fit 48 KB of shared memory and 255
+  registers (§44.3). Next: attention at 8192 tokens (20 % of the FP8 pass), the down projection's E4M3 input.
+  Round 8 (§46): fresh vLLM 0.33.0 baseline with the identical procedures (vLLM measures 1.5-6 % faster prefill than in §42):
+  Qwen3-8B bf16 0.86-0.88x, Llama-3.1-8B 0.88-0.89x, Qwen3-8B-FP8 0.70-0.75x, decode 1.02x.
+  Round 9 (§47): prefill unchanged. FP8 GEMM 64-row tiles where they pad fewer rows (129-192, 257-320 rows) gain 12-13 % per mixed
+  step but not in serving, so they are opt-in (`SHARPLIGHT_FP8_SHORT_TILES=1`); the int8 / fp8 split-K variants are now probed every
+  64 rows (a tile-height change had left row counts without a GEMM launch). Host overhead per step is ~0.1 ms (0.5 %).
+  Next: FP8 prefill GEMM (§44.3), why per-step FP8 gains do not reach serving, decode-row attention in mixed steps.
+  Round 10 (§49): serving steps carry up to 2048 rows (the automatic rows per pass were capped at one slot's context: 512 in the
+  serving benchmark, against vLLM's 8192); a 64-stream round is ~75 % decode-only steps and prompt waves at the budget, which is
+  also why the 64-row FP8 tiles of round 9 never met their step sizes. Qwen3-8B-FP8 serving at 64 streams 0.74x → 0.79x of vLLM,
+  0.83x at 16. Next: FP8 prefill GEMM, Qwen3-8B-FP8 decode steps at 16-64 sequences, TTFT at 16 streams (now 1.4x vLLM's).
+  Round 11 (§50): load-adaptive step budget (at least 768 rows, 32 per sequence holding a slot, the oldest prompt always whole,
+  `--min-step-tokens`<|im_end|>
+<|im_start|>assistant
+<think>
+
+-----------------------
+Here
+prompt: 1705 tok in 3957 ms (430.9 tok/s) | generated: 1 tok, 0.00 tok/s
+experts on disk (io_uring qd32): hit rate 0.0% (0 hits, 24492 read ahead, 855 misses, 24789 prefetched, 24471 evictions), read 16.41 GB, waited 0.22 s, cache 0.8 GiB in 1245 slots; predicted 22170 reads, 21872 used (38 of 38 predictions for a first chunk)

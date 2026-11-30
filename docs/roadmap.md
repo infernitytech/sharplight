@@ -311,23 +311,27 @@ Numbers below refer to sections of [benchmarks.md](benchmarks.md).
     match, two near-tied boxes swap).
   - decode steps (§120): fused elementwise kernels store into strided concatenation slices and sibling elementwise
     groups that share an input run as one launch, so ONNX RotaryEmbedding is one launch per q / k, written in place
-    (phi-3.5 q4f16 GPU time -1.6 % Vulkan, -2.7 % CUDA).
+    (phi-3.5 q4f16 GPU time -1.6 % Vulkan, -2.7 % CUDA). §212: MultiHeadAttention's head-tiled attention bias (onnxruntime GenAI
+    exports) is read once per key, so the step takes the fused attention instead of bmm + softmax + bmm; Q4_0 split-K matvecs
+    step over half blocks (phi-3.5 q4f16 on CUDA, RTX PRO 4500: GPU time 3.27 → 3.07 ms, -5.9 %).
 
   Open gaps:
   - strict Vulkan against ORT's TF32 on the RTX PRO 4500 (§37): vit 1.7-1.8x, convnext b8 1.19x, whisper 1.03x,
     resnet50 b8 1.04x (fast precision closes all of them). The split GEMM's three products cost about 1.5x by
-    construction; the activation split is a pre-pass that the producing LayerNorm / GELU could write (needs a row max);
-  - TensorRT against fast precision (§37): convnext 1.38x (LayerNorm, the split pre-pass, a residual add through a
-    transpose), mobilesam 1.31x, ssd-10 1.20x, yolov10n 1.13x, mobilenetv2 b8 1.09x. The fast 3x3 conv reaches 45-55
-    TFLOPS against the GEMM's 96: next are a double-buffered conv pipeline and NHWC activations;
+    construction. LayerNorms write the split activations themselves and short rows take a narrow split pass (§211: convnext b8
+    -3.5 %, vit -1 % on CUDA); GELU outputs (GEMM epilogues) still split in a pre-pass, about 2 % of the time;
+  - TensorRT against fast precision (§37, re-measured on CUDA in §213): convnext 1.11-1.16x, yolov10n 1.17x, mobilenetv2 1.11-1.14x,
+    resnet50 b8 1.07x (mobilesam 1.31x, ssd-10 1.20x in §37). A double-buffered conv_cm and 128 x 64 tiles for its scaled form
+    measured slower (§213, patch kept). The headroom is channels-last activations with per-item exponents (reduced precision's
+    conv_cl: resnet50 b8 1.59 vs 2.13 ms; #434). yolov10n's single-row TopKs take ~7 % (#435);
   - phi-3.5 q4f16 decode at 1.04x of ORT CUDA on the RTX PRO 4500 (0.83-0.85x on an RTX 4090, §120): the f32-activation
     Q4_0 matvec reads about 520 GB/s; f16 MultiHeadAttention does not take the fused attention (f32 only);
   - strided concatenation slices from Resize (batch-strided) and plain fused elementwise kernels (any outer strides, §120)
-    only: convs / GEMMs would need an output batch stride;
+    only: convs / GEMMs would need an output batch stride (#424);
   - convnext b8 1.5x strict (low-K GEMMs, split-K reductions); raft 1.25x strict / 1.04x fast (SIMT bmm for the
-    correlation volume, about 290 small concats);
-  - `fes` for head sizes above 64; a compute-unit query (VK_NV_shader_sm_builtins / VK_AMD_shader_core_properties)
-    instead of the per-device-type `ConcurrentWorkgroups`;
+    correlation volume, about 290 small concats; #425);
+  - `fes` serves head sizes up to 256 and `ConcurrentWorkgroups` comes from the compute-unit query (§210, #73); not yet timed
+    on an integrated GPU or Vulkan discrete GPUs (#427);
   - CPU Winograd on the channels-last layout (§117) wins only with AVX2 at batch ≥ 4; CPU vit b8 1.03x of ORT CPU after the
     L2-blocked GEMM on prepacked weights (§152; Faster / Mask R-CNN on the CPU now 0.86 / 0.98x, vit b1 1.00x, resnet50 b8 0.95x).
 - **Sharplight Studio**: desktop app (Avalonia) for model search, download, conversion, chat and serving.
@@ -485,6 +489,10 @@ of row-scaled 11-bit inputs per multiply-add instead of the strict three-product
 reference is 5.6-6.8e-4 (ORT TF32: 5.5-7.9e-4). It is 1.1-2.2x faster than strict on encoders, and matches or beats ORT's
 TF32 default on vit, whisper, bert, convnext and resnet50. `AllowReducedPrecision` takes precedence when both are set.
 Devices without f16 matrix units keep strict. Open: the q4 decoders and the SIMT bmm (raft) do not use it yet.
+
+`MatrixPrecision.Full` (`SHARPLIGHT_MATRIX_PRECISION=full`, §208) is the opt-in in the other direction: strict, and matmuls on f16 / bf16
+weights keep f32-accurate activations on the GPU (split activations, two tensor-core products). It takes 1.1-2.4x the default's prefill
+time; decode of a single sequence is unchanged. Open: expert products run the f32 grouped GEMM there.
 
 ## Multi-node inference
 

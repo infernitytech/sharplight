@@ -4,8 +4,8 @@ namespace Sharplight.Vulkan;
 
 /// <summary>
 /// Host memory the device imports (VK_EXT_external_memory_host), so that copies read it directly, without staging on the host: the mapped
-/// pages of streamed weights, from which the streamed layers and the selected experts of split passes are copied at every execution. An
-/// import pins its pages like page-locked memory, so the imports stay within the pinned-memory limit (else half of the memory available
+/// pages of streamed weights, from which the streamed layers and the selected experts of split passes are copied at every execution, and
+/// the slots of the cache of experts on disk (<see cref="Runtime.Experts.ExpertStore.PinFor"/>). An import pins its pages like page-locked memory, so the imports stay within the pinned-memory limit (else half of the memory available
 /// to the process, as CUDA's page-locked weights). Ranges are imported once and shared by their holders. Thread-safe.
 /// </summary>
 internal sealed unsafe class HostMemoryImports : IDisposable
@@ -18,6 +18,8 @@ internal sealed unsafe class HostMemoryImports : IDisposable
     private long _importedBytes;
     /// <summary>Set by the first import the driver refuses: later ones are not tried (a refused import can cost the driver memory).</summary>
     private bool _refused;
+    /// <summary>As <see cref="_refused"/> for committed memory, which drivers that refuse file mappings may still import.</summary>
+    private bool _refusedCommitted;
 
     private HostMemoryImports(VulkanDevice dev)
     {
@@ -61,7 +63,13 @@ internal sealed unsafe class HostMemoryImports : IDisposable
     /// on the import made before for the same range. False when nothing was imported: the range holds no aligned unit, the budget is used up
     /// or the driver refuses (copies then go through staging).
     /// </summary>
-    internal bool TryImport(byte* start, long bytes)
+    /// <param name="start">The first byte.</param>
+    /// <param name="bytes">Bytes of the range.</param>
+    /// <param name="committed">
+    /// The range is memory the process already committed (the expert cache's slots): pinning it adds no memory use, so only an explicit
+    /// <see cref="DeviceMemoryLimits.PinnedHostMemory"/> caps it. It is also written between the copies, so it is imported coherent.
+    /// </param>
+    internal bool TryImport(byte* start, long bytes, bool committed = false)
     {
         lock (_entries)
         {
@@ -73,7 +81,8 @@ internal sealed unsafe class HostMemoryImports : IDisposable
 
             long first = ((long)start + Alignment - 1) & ~(Alignment - 1);
             long end = ((long)start + bytes) & ~(Alignment - 1);
-            if (_refused || end - first < Alignment || _importedBytes + (end - first) > Budget)
+            long budget = committed ? _dev.Limits.PinnedHostMemory ?? long.MaxValue : Budget;
+            if ((committed ? _refusedCommitted : _refused) || end - first < Alignment || _importedBytes + (end - first) > budget)
             {
                 return false;
             }
@@ -82,10 +91,18 @@ internal sealed unsafe class HostMemoryImports : IDisposable
             for (long chunk = first; chunk < end; chunk += MaxChunk)
             {
                 long size = Math.Min(MaxChunk, end - chunk);
-                if (!TryImportChunk((byte*)chunk, size, out var buffer, out var memory))
+                if (!TryImportChunk((byte*)chunk, size, committed, out var buffer, out var memory))
                 {
                     Destroy(entry);
-                    _refused = true;
+                    if (committed)
+                    {
+                        _refusedCommitted = true;
+                    }
+                    else
+                    {
+                        _refused = true;
+                    }
+
                     return false;
                 }
 
@@ -178,7 +195,7 @@ internal sealed unsafe class HostMemoryImports : IDisposable
         return next;
     }
 
-    private bool TryImportChunk(byte* start, long bytes, out VkBuffer buffer, out VkDeviceMemory memory)
+    private bool TryImportChunk(byte* start, long bytes, bool coherent, out VkBuffer buffer, out VkDeviceMemory memory)
     {
         buffer = VkBuffer.Null;
         memory = VkDeviceMemory.Null;
@@ -208,6 +225,7 @@ internal sealed unsafe class HostMemoryImports : IDisposable
 
         // Host memory types first: drivers offer the device-local host-visible window (BAR) for imports too, and refuse it.
         var candidates = Enumerable.Range(0, 32).Where(t => (types & (1u << t)) != 0)
+            .Where(t => !coherent || (_dev.Memory.TypeFlags((uint)t) & VkMemoryPropertyFlags.HostCoherent) != 0)
             .OrderBy(t => (_dev.Memory.TypeFlags((uint)t) & VkMemoryPropertyFlags.DeviceLocal) != 0).ToList();
         VkDeviceMemory allocated = VkDeviceMemory.Null;
         foreach (int type in candidates)
