@@ -311,7 +311,9 @@ Numbers below refer to sections of [benchmarks.md](benchmarks.md).
     match, two near-tied boxes swap).
   - decode steps (§120): fused elementwise kernels store into strided concatenation slices and sibling elementwise
     groups that share an input run as one launch, so ONNX RotaryEmbedding is one launch per q / k, written in place
-    (phi-3.5 q4f16 GPU time -1.6 % Vulkan, -2.7 % CUDA).
+    (phi-3.5 q4f16 GPU time -1.6 % Vulkan, -2.7 % CUDA). §212: MultiHeadAttention's head-tiled attention bias (onnxruntime GenAI
+    exports) is read once per key, so the step takes the fused attention instead of bmm + softmax + bmm; Q4_0 split-K matvecs
+    step over half blocks (phi-3.5 q4f16 on CUDA, RTX PRO 4500: GPU time 3.27 → 3.07 ms, -5.9 %).
 
   Open gaps:
   - strict Vulkan against ORT's TF32 on the RTX PRO 4500 (§37): vit 1.7-1.8x, convnext b8 1.19x, whisper 1.03x,
