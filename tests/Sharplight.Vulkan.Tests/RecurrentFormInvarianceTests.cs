@@ -1,0 +1,105 @@
+using Sharplight.Graph;
+using Sharplight.Models;
+using Sharplight.Tensors;
+
+namespace Sharplight.Vulkan.Tests;
+
+/// <summary>
+/// The recurrent ops compute the same bits in the single-sequence form (sessions), the multi-sequence form (batch decoders) and its
+/// rollback form (speculative decoders): greedy speculative output equals plain decoding only then. Each form is another compile of the
+/// kernels, and a compiler may contract a plain sum of products differently in each (#438: NVRTC in <c>conv1d_tokens</c>).
+/// </summary>
+public sealed class RecurrentFormInvarianceTests
+{
+    private const int RollbackRows = 4;
+
+    /// <summary>Rows per step: the walking kernels, the token-parallel and chunked ones, and passes that continue a state.</summary>
+    private static readonly int[] s_chunks = [16, 1, 5, 12, 2, 1, 40, 3, 70];
+
+    /// <summary>Channels, taps, SiLU, bias.</summary>
+    [Theory]
+    [InlineData(48, 4, false, false)]
+    [InlineData(128, 4, true, false)]
+    [InlineData(128, 4, true, true)]
+    [InlineData(96, 2, false, true)]
+    [InlineData(16, 6, false, false)]
+    public void CausalConv(int channels, int taps, bool silu, bool bias)
+    {
+        var tg = new TG();
+        var x = tg.InF("x", TG.T, channels);
+        var w = tg.RandW("w", DataType.F32, 1f, channels, taps);
+        var state = tg.State("cs", DataType.F32, StateKind.Recurrent, taps - 1, channels);
+        Value[] inputs = bias ? [x, w, state, tg.RandW("b", DataType.F32, 1f, channels)] : [x, w, state];
+        tg.B.Output("y", tg.B.Emit("CausalConv1d", inputs, Attributes.From(("activation", silu ? "silu" : "none"), ("bias", bias)), writes: [state])[0]);
+        Check(tg.B.Build(), (n, seed) => Random(n, seed, 1f, (x, channels)));
+    }
+
+    /// <summary>Key heads, value heads, key and value width, state type.</summary>
+    [Theory]
+    [InlineData(2, 4, 16, 8, "f32")]
+    [InlineData(1, 3, 128, 128, "f32")]
+    [InlineData(2, 4, 64, 64, "bf16")]
+    public void GatedDeltaRule(int hk, int hv, int dk, int dv, string stateType)
+    {
+        var tg = new TG();
+        var t = TG.T;
+        var q = tg.InF("q", t, hk, dk);
+        var k = tg.InF("k", t, hk, dk);
+        var v = tg.InF("v", t, hv, dv);
+        var g = tg.InF("g", t, hv);
+        var beta = tg.InF("beta", t, hv);
+        var st = tg.State("st", DataType.Get(stateType), StateKind.Recurrent, hv, dv, dk);
+        tg.B.Output("y", tg.B.Emit("GatedDeltaRule", [q, k, v, g, beta, st], Attributes.From(("scale", 1f)), writes: [st])[0]);
+        Check(tg.B.Build(), (n, seed) => Random(n, seed, 0.1f, (q, hk * dk), (k, hk * dk), (v, hv * dv), (g, hv), (beta, hv)));
+    }
+
+    /// <summary>The selective scans and RWKV recurrences of <see cref="RecurrentState16Tests"/>.</summary>
+    [Theory]
+    [InlineData("SelectiveScan", "f32")]
+    [InlineData("SelectiveScan1", "f32")]
+    [InlineData("Wkv7", "f32")]
+    [InlineData("Wkv6", "f32")]
+    public void ScansAndRwkv(string op, string stateType)
+    {
+        Gpu.Require();
+        var (graph, inputs) = RecurrentState16Tests.Build(op, DataType.Get(stateType));
+        Check(graph, (n, seed) => RecurrentState16Tests.Inputs(op, inputs, n, seed));
+    }
+
+    private static (Value V, Array Data)[] Random(int rows, int seed, float scale, params (Value V, int Width)[] inputs)
+        => [.. inputs.Select((x, i) => (x.V, (Array)Rnd.F((long)rows * x.Width, seed + i, scale)))];
+
+    private static void Check(ComputeGraph single, Func<int, int, (Value V, Array Data)[]> inputs)
+    {
+        Gpu.Require();
+        Assert.Equal(Run(single, null), Run(MultiSequence.Transform(single, 1).Graph, false));
+        Assert.Equal(Run(single, null), Run(MultiSequence.Transform(single, 1, 0, 0, RollbackRows).Graph, true));
+
+        // rollback: null = the single-sequence graph.
+        float[] Run(ComputeGraph g, bool? rollback)
+        {
+            Value In(string name) => g.Inputs.Single(v => v.Name == name);
+            var steps = new List<Step>();
+            int first = 0;
+            foreach (int n in s_chunks)
+            {
+                var data = inputs(n, 100 * steps.Count).Select(x => (In(x.V.Name), x.Data)).ToList();
+                if (rollback is not null)
+                {
+                    data.Add((In(MultiSequence.RowsInput), Enumerable.Range(0, n).SelectMany(i => new[] { 0, first + i, n, 0 }).ToArray()));
+                    data.Add((In("sequence_runs"), new[] { 0, 0, n, first }));
+                }
+
+                if (rollback == true)
+                {
+                    data.Add((In("sequence_commits"), new int[4]));
+                }
+
+                steps.Add(new Step(n, first, [.. data]) { Symbols = new Dictionary<string, long> { [WellKnown.RunSymbol] = 1 } });
+                first += n;
+            }
+
+            return [.. Diff.RunVulkan(g, steps, maxTokens: 128).SelectMany(x => x)];
+        }
+    }
+}
