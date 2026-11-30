@@ -26846,7 +26846,7 @@ Raw data: `bench/results/s224/`.
 **Correctness.** The generic correction (`FIX_REG=0`) and the register-split SEGS state pass had not run on a Vulkan device. `ChunkedSsdTests` pass with
 `SHARPLIGHT_SSD_SEGMENTS` = 2 / 3 / 4, `_FIX_CHUNKS=1` and 32 × 8 plans; the new default passes on Vulkan and CUDA with
 `ChunkedKernelCodeTests`, `RecurrentState16Tests`, `SsmTests`, `StatefulTests` and `ChunkedDeltaRuleTests` (167 each). `--logits` against segments off (two
-prompts of 1200 / 4000 words in one pass, `logits.txt`): granite-4.0-h-350m max 0.016 / 0.046, RMS 0.003 / 0.029 at a logit range of 36-38, same argmax (against
+prompts of 3266 tokens in one pass / 9424 in two, `logits.txt`): granite-4.0-h-350m max 0.016 / 0.046, RMS 0.003 / 0.029 at a logit range of 36-38, same argmax (against
 the CPU: RMS 0.004 off and on / 0.021 off, 0.009 on); granite-4.0-h-tiny byte-identical (not segmented).
 
 **Kernels** (`sweep.sh`, `tab.py`, two rounds, profiled; state + segpass + segfix minima in µs, total; S = 1 is the unsegmented plan):
@@ -26887,7 +26887,7 @@ The model rates the two equal (0.525), so no constant was fitted to one GPU and 
 **`FIX_REG` on Vulkan** (the register-layout correction, forced by `SHARPLIGHT_DELTA_CHUNK_MACROS=FIX_REG=1`; `fixreg.txt`, T = 8192): 350m two segments 58 → 68 µs
 (slower), tiny four segments 211 → 196 (faster, a form that is not chosen). It stays CUDA-only, so `delta_chunk_segfix` needs no layout probe.
 
-Raw data: `bench/results/s224-1/`.
+Raw data: `bench/results/s224-1/` (`ab.txt`: profiled A/B, its wall times are host noise and the short passes ran at idle clocks).
 
 ## 225. Packed encoders on the GPU encoder flash kernel `fe` (SPANS, then DeBERTa's DIS_BIAS there): BERT-like encoders 32 x 512 1.32-1.34x, deberta-v3-base 1.07x end to end (attention 1.29x) on CUDA (RTX PRO 4500 Blackwell, CUDA) (2026-11-30)
 
