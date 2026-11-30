@@ -21,6 +21,7 @@ namespace Sharplight.Vision.Tests;
 /// engine gives llama.cpp's text; on moon.png it shares the first 23 tokens and then takes " front page" where llama.cpp takes " clipping" (the
 /// continuation after that is not checked: it differs between CPU tiers and devices).</item>
 /// </list>
+/// The GPU cases hold the same expectations; they pass on an RTX 4090 with Vulkan and CUDA (<c>SHARPLIGHT_TEST_PROVIDER=cuda</c>), issue #295.
 /// Skipped without the files in models/gguf/SmolVLM-256M-Instruct and models/gguf/gemma-3-4b-it (artifact models/siglip-vl-issue-253.tar.gz, the gemma
 /// GGUFs from ggml-org/gemma-3-4b-it-GGUF; docs/model-support.md section 7).
 /// </summary>
