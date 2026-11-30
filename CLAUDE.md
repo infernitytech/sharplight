@@ -414,6 +414,11 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   compilations on lane 0; abort numbers are global, per-lane reply / scratch buffers. A CUDA segment waits for another's pending execution
   only within its `StateScope` (`CudaDevice.PendingOf`): anything new that segments of *different* compiled models share on a device must
   bring its own ordering. `SHARPLIGHT_WORKER_CONCURRENT_SEGMENTS=0` = one thread per connection.
+- Engine lanes (#56, benchmarks §217): `InferenceEngine(IReadOnlyList<IBatchDecoder>, …)` runs one scheduler per decoder (decode
+  micro-batches over a pipeline; `ChatModelOptions.MicroBatches`, hosted `microBatches`, `serve --micro-batches`). The first lane is the
+  engine callers hold; its `_lanes` lists the others, which share its `EngineMetrics` and request ids. Scheduler code must use the lane's own
+  `OwnContextLength` / `_slots`, not the engine-wide `ContextLength` / `SlotCount`. `PipelineBench --engine N --gen G` measures serving;
+  `MinTokens` there would sample on the host (EOS mask) and return full logits rows.
 - Multi-node RDMA (#58, docs/multinode.md "Transport"): `RdmaSegmentTransport` binds rdma-core verbs by P/Invoke with hard-coded ABI
   offsets (`VerbsNative`; re-check with `tools/rdma-layout-check.c` against new headers). No machine has an RDMA NIC or root for
   Soft-RoCE, so the tests run on the in-process `FakeRdmaProvider`; `RealDeviceCarriesFrames` skips without a device. `IsSupported` also creates a probe queue pair: GitHub's hosted runners have

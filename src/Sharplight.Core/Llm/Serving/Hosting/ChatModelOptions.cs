@@ -33,6 +33,13 @@ public sealed class ChatModelOptions
     /// footprint), so image requests are batched with text requests and share the prefix cache. Off: text only (image parts are rejected).
     /// </summary>
     public bool ImageInput { get; set; } = true;
+    /// <summary>
+    /// Decode micro-batches: scheduler lanes of the model's engine, each with its own decoder over <c>Slots / MicroBatches</c> slots (and its
+    /// share of the paged KV cache), stepping as soon as its previous step returned (<see cref="InferenceEngine(IReadOnlyList{IBatchDecoder}, ITokenizer, EngineOptions?)"/>).
+    /// Over a pipeline of stages (remote segment workers, docs/multinode.md) the lanes' steps overlap on the stages; in one process on one
+    /// device they only cost the other lanes' activation memory. Default 1. Ignored (one lane) for speculative decoding.
+    /// </summary>
+    public int MicroBatches { get; set; } = 1;
     /// <summary>Scheduler settings of the model's engine.</summary>
     public EngineOptions Engine { get; set; } = new();
     /// <summary>Name reported by the API is the registration name; the other settings (chat template override, tool formats, default max tokens) apply.</summary>

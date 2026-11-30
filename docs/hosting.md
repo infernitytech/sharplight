@@ -153,6 +153,8 @@ A model too large for this machine also takes **segment workers** on other machi
 run the later layers on their own copy of the model (`"workers": ["10.0.0.2:7070", "10.0.0.3:7070"]`; `sharplight serve --workers`). The
 workers' connections come from the `RemoteDevicePool` (`AddSharplightHosting()` registers it; `services.Configure<RemoteSegmentOptions>`
 sets TLS and timeouts); a worker failure fails the model's requests with `SegmentWorkerException` until the model is loaded again.
+Over workers, `"microBatches": 2` (or the defaults' `microBatches`, `sharplight serve --micro-batches 2`) splits a chat model's slots over two
+scheduler lanes whose steps overlap on the stages (decode micro-batches, multinode.md; benchmarks §217).
 
 The placement is decided each time a model loads, so `auto` follows the memory that is free at that moment. With `cpuOffload` a
 GPU placement gets the CPU as fallback for layers that do not fit. Chat models are sized exactly (`LlmModel.EstimateFootprint`);
