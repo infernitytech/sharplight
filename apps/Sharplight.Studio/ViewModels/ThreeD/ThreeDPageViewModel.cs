@@ -1,3 +1,4 @@
+using System.Collections.ObjectModel;
 using System.Diagnostics;
 using System.Globalization;
 using CommunityToolkit.Mvvm.ComponentModel;
@@ -9,6 +10,7 @@ using Sharplight.Studio.Models;
 using Sharplight.Studio.Services;
 using Sharplight.Studio.Services.Imaging;
 using Sharplight.Studio.Services.Pages;
+using Sharplight.Studio.Services.Platform;
 using Sharplight.Studio.Services.Runtime;
 using Sharplight.Studio.ViewModels.Inference;
 using Sharplight.Studio.ViewModels.Inference.Parameters;
@@ -26,6 +28,9 @@ namespace Sharplight.Studio.ViewModels.ThreeD;
 /// the run then also keeps the cut-out as <c>cutout.png</c>. An input file that is already cut out (an RGBA PNG / WebP whose alpha is not all-opaque,
 /// <see cref="ImageInputViewModel.Alpha"/>) is its own matte: with <c>Remove background</c> on its alpha goes to the generator and no background model runs,
 /// as TripoSR's <c>run.py</c> skips rembg for such files. Without either the generator's own (heuristic) background removal applies.
+/// Multi-view reconstruction models (VGGT, <see cref="MeshGeneratorCapabilities.MaxImages"/> &gt; 1) take further views of the scene (<see cref="ExtraViews"/>, added
+/// with <c>Add views…</c> or dropped one by one): the main image is the first view and sets the world frame, and their settings (confidence share, point
+/// source, fit) replace the mesh settings; the point cloud they return is shown like a mesh.
 /// </summary>
 internal sealed partial class ThreeDPageViewModel : InferencePageViewModel
 {
@@ -46,6 +51,8 @@ internal sealed partial class ThreeDPageViewModel : InferencePageViewModel
 
     private const int PreviewSize = 320;
     private static readonly string[] s_diffusionKeys = ["steps", "guidance", "seed"];
+    private static readonly string[] s_meshKeys = ["resolution", "background", "foreground"];
+    private static readonly string[] s_reconstructionKeys = ["confidence", "points", "fit"];
 
     private MeshGeneratorCapabilities? _capabilities;
 
@@ -56,10 +63,16 @@ internal sealed partial class ThreeDPageViewModel : InferencePageViewModel
     {
         Source = new ImageInputViewModel(services.Platform, text => Notice = text, "Image",
             "Drop a picture of one object here or choose a file (PNG, JPEG, WebP, BMP, GIF). A plain background works best.", OnInputChanged);
-        foreach (string key in s_diffusionKeys)
+        foreach (string key in s_diffusionKeys.Concat(s_reconstructionKeys))
         {
-            Panel.SetVisible(key, false);   // shown once a probed model says it denoises
+            Panel.SetVisible(key, false);   // shown once a probed model says it denoises / reconstructs from views
         }
+
+        ExtraViews.CollectionChanged += (_, _) =>
+        {
+            OnPropertyChanged(nameof(ViewsSummary));
+            OnInputChanged();
+        };
 
         BackgroundModels = new ModelPickerViewModel(services, ModelKinds.SemanticSegmentation);
         BackgroundModels.PropertyChanged += (_, args) =>
@@ -97,11 +110,32 @@ internal sealed partial class ThreeDPageViewModel : InferencePageViewModel
     [ObservableProperty]
     public partial bool UseBackgroundModel { get; set; } = true;
 
-    /// <summary>A background model is resident, the chosen 3D model takes an image and the input is not already cut out (<see cref="UsesFileAlpha"/>).</summary>
-    public bool CanUseBackgroundModel => BackgroundModels.HasModels && AcceptsImage && !Source.HasAlpha;
+    /// <summary>
+    /// A background model is resident, the chosen 3D model takes an image (and is not a multi-view reconstruction model, which keeps the whole scene) and the
+    /// input is not already cut out (<see cref="UsesFileAlpha"/>).
+    /// </summary>
+    public bool CanUseBackgroundModel => BackgroundModels.HasModels && AcceptsImage && !AcceptsViews && !Source.HasAlpha;
+
+    /// <summary>The further views of a multi-view request (after <see cref="Source"/>, the first view); a view whose image is removed leaves the list.</summary>
+    public ObservableCollection<ImageInputViewModel> ExtraViews { get; } = [];
+
+    /// <summary>The most views the chosen model takes (1 until a probe says more).</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(AcceptsViews))]
+    [NotifyPropertyChangedFor(nameof(CanUseBackgroundModel))]
+    [NotifyPropertyChangedFor(nameof(UsesFileAlpha))]
+    [NotifyPropertyChangedFor(nameof(ViewsSummary))]
+    public partial int MaxImages { get; set; } = 1;
+
+    /// <summary>The chosen model reconstructs a scene from several views.</summary>
+    public bool AcceptsViews => MaxImages > 1;
+
+    /// <summary>How many views the request has and may have.</summary>
+    public string ViewsSummary => string.Create(CultureInfo.InvariantCulture,
+        $"Views: {(Source.HasImage ? 1 : 0) + ExtraViews.Count(v => v.HasImage)} of up to {MaxImages}. The first image sets the world frame; photos of the same scene from different viewpoints work best.");
 
     /// <summary>The input file has its own transparency, which becomes the object's matte when <c>Remove background</c> is on.</summary>
-    public bool UsesFileAlpha => AcceptsImage && Source.HasAlpha;
+    public bool UsesFileAlpha => AcceptsImage && !AcceptsViews && Source.HasAlpha;
 
     /// <summary>The prompt, for models that take one.</summary>
     [ObservableProperty]
@@ -153,7 +187,11 @@ internal sealed partial class ThreeDPageViewModel : InferencePageViewModel
     public string RunHint => !HasModel ? "Load a 3D model first."
         : NeedsImage && !Source.HasImage ? "Choose an image first."
         : NeedsPrompt && Prompt.Trim().Length == 0 ? "Write a prompt first."
+        : AcceptsViews && ViewCount > MaxImages ? string.Create(CultureInfo.InvariantCulture, $"The model takes at most {MaxImages} views.")
         : "";
+
+    /// <summary>The views a run would send (the main image and the further views that have one).</summary>
+    private int ViewCount => (Source.HasImage ? 1 : 0) + ExtraViews.Count(v => v.HasImage);
 
     /// <summary>The task that reads the chosen model's capabilities (completed when there is none to read).</summary>
     internal Task ModelProbe { get; private set; } = Task.CompletedTask;
@@ -178,9 +216,15 @@ internal sealed partial class ThreeDPageViewModel : InferencePageViewModel
         ModelInfo = "";
         AcceptsImage = true;
         AcceptsPrompt = false;
-        foreach (string key in s_diffusionKeys)
+        MaxImages = 1;
+        foreach (string key in s_diffusionKeys.Concat(s_reconstructionKeys))
         {
-            Panel.SetVisible(key, false);   // until the probe says the model denoises
+            Panel.SetVisible(key, false);   // until the probe says the model denoises / reconstructs from views
+        }
+
+        foreach (string key in s_meshKeys)
+        {
+            Panel.SetVisible(key, true);
         }
 
         ModelProbe = model is { State: ResidentState.Ready } ? ProbeAsync(model) : Task.CompletedTask;
@@ -222,7 +266,7 @@ internal sealed partial class ThreeDPageViewModel : InferencePageViewModel
                 Prompt = prompt;
             }
 
-            Show(mesh, record.Input.TryGetValue("image", out var image) ? Path.GetFileNameWithoutExtension(image) : "object");
+            Show(mesh, record.Input.TryGetValue("image", out var image) ? Path.GetFileNameWithoutExtension(image.Split(", ")[0]) : "object");
         }
         catch (Exception error) when (error is IOException or InvalidDataException)
         {
@@ -234,6 +278,7 @@ internal sealed partial class ThreeDPageViewModel : InferencePageViewModel
 
     private void OnInputChanged()
     {
+        OnPropertyChanged(nameof(ViewsSummary));
         OnPropertyChanged(nameof(CanUseBackgroundModel));
         OnPropertyChanged(nameof(UsesFileAlpha));
         OnPropertyChanged(nameof(RunHint));
@@ -259,15 +304,27 @@ internal sealed partial class ThreeDPageViewModel : InferencePageViewModel
                 _capabilities = capabilities;
                 AcceptsImage = capabilities.AcceptsImage;
                 AcceptsPrompt = capabilities.AcceptsPrompt;
+                MaxImages = Math.Max(1, capabilities.MaxImages);
                 foreach (string key in s_diffusionKeys)
                 {
                     Panel.SetVisible(key, capabilities.Denoises);
+                }
+
+                foreach (string key in s_meshKeys)
+                {
+                    Panel.SetVisible(key, !AcceptsViews);
+                }
+
+                foreach (string key in s_reconstructionKeys)
+                {
+                    Panel.SetVisible(key, AcceptsViews);
                 }
 
                 string input = (capabilities.AcceptsImage, capabilities.AcceptsPrompt) switch
                 {
                     (true, true) => "image and prompt",
                     (false, true) => "prompt",
+                    _ when capabilities.MaxImages > 1 => string.Create(CultureInfo.InvariantCulture, $"1 to {capabilities.MaxImages} views"),
                     _ => "image",
                 };
                 ModelInfo = $"{input} to {(capabilities.Output == MeshOutputKind.PointCloud ? "point cloud" : "mesh")}";
@@ -314,6 +371,18 @@ internal sealed partial class ThreeDPageViewModel : InferencePageViewModel
         Panel.Persist();
         Notice = "";
         var request = new MeshGenerationRequest { Image = image, Prompt = prompt.Length > 0 ? prompt : null, ForegroundAlpha = fileAlpha };
+        if (image is not null && AcceptsViews)
+        {
+            var extra = ExtraViews.Where(v => v.Image is not null).ToList();
+            if (extra.Count > 0)
+            {
+                request = request with { Images = [image, .. extra.Select(v => v.Image!)], ForegroundAlpha = null };
+                input["views"] = (extra.Count + 1).ToString(CultureInfo.InvariantCulture);
+                input["image"] = string.Join(", ", new[] { Source.Name }.Concat(extra.Select(v => v.Name)));
+                title = string.Create(CultureInfo.InvariantCulture, $"{Source.Name} + {extra.Count} views");
+            }
+        }
+
         Queue.Enqueue(title, model.Id, context => GenerateAsync(model, remover, request, options, values, input, name, title, context));
         OnPropertyChanged(nameof(IsGenerating));
         RunCommand.NotifyCanExecuteChanged();
@@ -524,6 +593,46 @@ internal sealed partial class ThreeDPageViewModel : InferencePageViewModel
         await Exporter.SaveAsync(Services.Platform, "Export 3D object", $"{stem}.{extension}", bytes);
     }
 
+    /// <summary>Adds further views (several files at once) for a multi-view reconstruction model.</summary>
+    [RelayCommand]
+    private async Task AddViewsAsync()
+    {
+        var files = await Services.Platform.PickFilesAsync("Add views", [ImageFiles.Filter, new FileFilter("All files", ["*"])], allowMultiple: true);
+        foreach (string file in files)
+        {
+            await AddViewAsync(file);
+        }
+    }
+
+    /// <summary>Adds the image file <paramref name="path"/> as a further view.</summary>
+    /// <param name="path">An image file.</param>
+    /// <returns>Whether the file was usable (otherwise the notice says why).</returns>
+    internal async Task<bool> AddViewAsync(string path)
+    {
+        ImageInputViewModel? view = null;
+        view = new ImageInputViewModel(Services.Platform, text => Notice = text, string.Create(CultureInfo.InvariantCulture, $"View {ExtraViews.Count + 2}"),
+            "Drop another view of the scene here or choose a file.", () =>
+            {
+                if (view is { HasImage: false })
+                {
+                    ExtraViews.Remove(view);
+                }
+
+                OnInputChanged();
+            });
+        if (!await view.SetFileAsync(path))
+        {
+            return false;
+        }
+
+        ExtraViews.Add(view);
+        return true;
+    }
+
+    /// <summary>Removes every further view.</summary>
+    [RelayCommand]
+    private void ClearViews() => ExtraViews.Clear();
+
     /// <summary>Cancels the queued and running generations.</summary>
     [RelayCommand]
     private void Cancel() => Queue.CancelAll();
@@ -541,6 +650,12 @@ internal sealed partial class ThreeDPageViewModel : InferencePageViewModel
             new NumberParameterViewModel("steps", "Steps", "Denoising steps of diffusion models (Hunyuan3D, TRELLIS). More are slower and often finer.", 5, 100, 1, 30),
             new NumberParameterViewModel("guidance", "Guidance", "How closely diffusion models follow the image or the prompt.", 1, 15, 0.5, 5),
             new TextParameterViewModel("seed", "Seed", "Fixes the noise of diffusion models; empty is random.", "Random"),
+            new NumberParameterViewModel("confidence", "Drop least confident", "Multi-view models: the share of the least confident pixels left out of the point cloud (percent).",
+                0, 95, 5, 50),
+            new ChoiceParameterViewModel("points", "Points from", "Multi-view models: the depth maps unprojected with the predicted cameras (more accurate) or the point map the model predicts directly.",
+                [new("depth", "Depth + cameras"), new("pointmap", "Point map")], "depth"),
+            new ChoiceParameterViewModel("fit", "Fit views", "Multi-view models: crop each view to the model's width (and at most a square), or pad it to a square with white so no pixel is lost.",
+                [new("crop", "Crop"), new("pad", "Pad")], "crop"),
         ];
         ParameterPreset[] presets =
         [
@@ -559,6 +674,9 @@ internal sealed partial class ThreeDPageViewModel : InferencePageViewModel
                 Steps = panel.GetInt("steps"),
                 GuidanceScale = (float)panel.GetNumber("guidance"),
                 Seed = seed,
+                ConfidencePercentile = (float)panel.GetNumber("confidence"),
+                PointSource = panel.GetChoice("points") == "pointmap" ? ReconstructionPointSource.PointMap : ReconstructionPointSource.DepthAndCameras,
+                ViewFit = panel.GetChoice("fit") == "pad" ? ViewFit.Pad : ViewFit.Crop,
             };
         }, presets);
     }

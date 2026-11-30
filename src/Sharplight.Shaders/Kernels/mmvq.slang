@@ -13,6 +13,13 @@
 #ifndef DUAL
 #define DUAL 0
 #endif
+#ifndef MQ_SELECT_SCALES
+#if SL_TARGET_CUDA
+#define MQ_SELECT_SCALES 1
+#else
+#define MQ_SELECT_SCALES 0
+#endif
+#endif
 #define QROW (K + K / 4)
 
 // ---------------------------------------------------------------------------------------------
@@ -58,7 +65,17 @@ void quantize_q8_1(uint3 dtid : SV_DispatchThreadID, uniform QuantParams p)
 //   XChunk load_xchunk(xrow, ch)             the matching activation quads and block scales
 //   float dot_chunk(WChunk, XChunk, ch)      their contribution to the row's dot product
 #if defined(KERNEL_MMVQ) || defined(KERNEL_MOE_MMVQ)
+#if SL_TARGET_CUDA
+// CUDA C++: __dp4a itself. Slang's CUDA form of dot4add_i8packed unpacks the four bytes in C++, and NVVM turns that back into a
+// dp4a only where it can bound an operand's range: the 8-row dual Q4_K kernel had 48 IDP against ~1600 IMAD and ~1000 SHF
+// (#217, benchmarks section 218). The same integers either way.
+int dot4(uint a, uint b, int acc)
+{
+    __target_switch { case cuda: __intrinsic_asm "__dp4a(int($0), int($1), $2)"; }
+}
+#else
 int dot4(uint a, uint b, int acc) { return dot4add_i8packed(a, b, acc); }
+#endif
 int dot16(uint4 a, uint4 b) { return dot4(a.w, b.w, dot4(a.z, b.z, dot4(a.y, b.y, dot4(a.x, b.x, 0)))); }
 
 // 16 bytes from a 2-byte aligned address.
@@ -111,8 +128,19 @@ uint byte_of(uint3 s, uint i)
 }
 
 // ggml get_scale_min_k4 on the 12 scale bytes held in registers.
+// MQ_SELECT_SCALES (CUDA C++ by default): both forms computed and selected instead of a branch on j, which differs between the
+// lanes of a subgroup, so the chunk stays one basic block (Gemma's dual gate / up Q4_K 4-8 % faster on CUDA, #217). The same
+// integers either way.
 void scale_min_regs(uint3 s, uint j, out float sc, out float mn)
 {
+#if MQ_SELECT_SCALES
+    uint bj = byte_of(s, j);
+    uint bj4 = byte_of(s, j + 4);
+    uint bjm4 = byte_of(s, (j + 4) & 7);
+    bool low = j < 4;
+    sc = float(low ? bj & 63 : (bj4 & 0xF) | ((bjm4 >> 6) << 4));
+    mn = float(low ? bj4 & 63 : (bj4 >> 4) | ((bj >> 6) << 4));
+#else
     if (j < 4)
     {
         sc = float(byte_of(s, j) & 63);
@@ -123,6 +151,7 @@ void scale_min_regs(uint3 s, uint j, out float sc, out float mn)
         sc = float((byte_of(s, j + 4) & 0xF) | ((byte_of(s, j - 4) >> 6) << 4));
         mn = float((byte_of(s, j + 4) >> 4) | ((byte_of(s, j) >> 6) << 4));
     }
+#endif
 }
 
 WChunk load_chunk(uint8_t* w, uint row, uint ch)

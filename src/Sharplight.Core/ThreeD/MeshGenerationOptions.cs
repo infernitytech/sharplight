@@ -23,4 +23,16 @@ public sealed record MeshGenerationOptions
 
     /// <summary>Fixes the noise of diffusion models; <see langword="null"/> is random.</summary>
     public long? Seed { get; init; }
+
+    /// <summary>
+    /// Reconstruction models: the share (0 to 100, a percentile) of the least confident pixels left out of the point cloud, over all views together (VGGT's
+    /// demo default 50). 0 keeps every pixel.
+    /// </summary>
+    public float? ConfidencePercentile { get; init; }
+
+    /// <summary>Reconstruction models: which prediction the point cloud is built from (VGGT: the depth maps unprojected with the cameras, its demo default).</summary>
+    public ReconstructionPointSource? PointSource { get; init; }
+
+    /// <summary>Reconstruction models: how each view is fitted to the network's input size (VGGT: <see cref="ViewFit.Crop"/>).</summary>
+    public ViewFit? ViewFit { get; init; }
 }

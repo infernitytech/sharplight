@@ -22,6 +22,7 @@ internal static class HfArchitectureMappings
         Register(table, new DeepseekOcrHfMapping());
         Register(table, new Glm4vHfMapping());
         Register(table, new Da3HfMapping());
+        Register(table, new VggtHfMapping());
         Register(table, new RfDetrHfMapping());
         Register(table, new HunyuanVlHfMapping());
         Register(table, new CogVlmHfMapping());

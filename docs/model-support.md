@@ -2,7 +2,7 @@
 
 Status: survey written 2026-11-13 against llama.cpp `master` (src/llama-arch.cpp `LLM_ARCH_NAMES`, src/models/*.cpp graph builders, tools/mtmd/models) and the Sharplight tree as found in the working copy. Reference runtime for parity outputs: llama.cpp build b11177 (`llama-completion`).
 
-Contents: 1 summary, 2 what Sharplight supports today, 3 building blocks ranked by unlock value, 4 architecture matrix, 5 bring-up waves, 6 Qwen3.8-Next (qwen4exp) deep dive, 7 multimodal projectors, 8 test assets and llama.cpp reference outputs, 9 how the references were produced, 10 the real-checkpoint sweep (round 10), 11 bring-up round 11 (the sweep's open rows), 12 text to speech, 13 speech to text; later sections: the vision, audio, image and video task layers (14-18, 22), the popularity sweeps (17, 19-21, 23, 33), bring-up rounds 2-3 (24, 25), llama.cpp additions (26), time series (27-32), GigaChat4 (34), retrieval (35) and 3D (36).
+Contents: 1 summary, 2 what Sharplight supports today, 3 building blocks ranked by unlock value, 4 architecture matrix, 5 bring-up waves, 6 Qwen3.8-Next (qwen4exp) deep dive, 7 multimodal projectors, 8 test assets and llama.cpp reference outputs, 9 how the references were produced, 10 the real-checkpoint sweep (round 10), 11 bring-up round 11 (the sweep's open rows), 12 text to speech, 13 speech to text; later sections: the vision, audio, image and video task layers (14-18, 22), the popularity sweeps (17, 19-21, 23, 33), bring-up rounds 2-3 (24, 25), llama.cpp additions (26), time series (27-32), GigaChat4 (34), retrieval (35) and 3D (36, VGGT multi-view reconstruction 42).
 
 ## 1. Summary
 
@@ -4926,7 +4926,7 @@ The first `3d-generation` model (task contract and Studio page: #188). `stabilit
   4.x (5.x renamed the ViT modules), omegaconf, einops, trimesh, scikit-image; torchmcubes and rembg are stubbed) writes
   `sharplight-reference/` next to the weights; `Sharplight.Vision.Tests` `TripoSrTests` reads it (`~/models/3d/TripoSR`). The chair reference is the
   artifact `models/triposr-reference-issue-27.tar.gz` (`multiclaude artifact get … ~/models/3d/TripoSR -x`).
-- **Open**: Hunyuan3D 2.x (#228), VGGT (#229), the catalog entry (#230), texture baking.
+- **Open**: Hunyuan3D 2.x (#228), the catalog entry (#230), texture baking. VGGT (#229) is section 42.
 
 ## 37. Kolibri 1.1 (2026-11-28, issue #192; GPUs 2026-11-29, #259)
 
@@ -5183,3 +5183,35 @@ example, jfk.wav and the 29 s LibriSpeech recording, one window each:
 The models are Russian: the English clips give phonetic guesses (Cyrillic for the raw revisions; the raw RNN-T emits nothing for the
 LibriSpeech recording), still token-exact. GPU providers: #278. Tests: `GigaAmV3ParityTests`. Catalog: `gigaam-v3`, `gigaam-v3-e2e-ctc`,
 `gigaam-v3-rnnt`, `gigaam-v3-ctc` (pinned revisions).
+
+## 42. 3D: VGGT multi-view reconstruction (2026-11-30, issue #229)
+
+The first multi-view `3d-generation` model. `facebook/VGGT-1B` (CC BY-NC 4.0; `facebook/VGGT-1B-Commercial` is gated behind Meta's licence form and has the same
+layout, so the mapping takes it too, untested here) as downloaded: `config.json` (the hub mixin's `img_size` / `patch_size` / `embed_dim`, no model type) and
+`model.safetensors` (f32, 5.0 GB).
+
+| Model | Import | Kind | Status | Parity |
+|---|---|---|---|---|
+| VGGT-1B (DINOv2 ViT-L/14 with 4 registers per view, its position table resampled to the view grid (bicubic, antialiased, exact size); 24 pairs of frame / global attention blocks (2-D RoPE base 100 with the special tokens at (0, 0), q / k LayerNorm, LayerScale) over camera + 4 register + patch tokens per view, the first view's own special tokens; camera head: 4 trunk blocks over the views' camera tokens, adaLN modulation from the embedded encoding, 4 refinement iterations; two DPT heads (features 256, layers 4 / 11 / 17 / 23 of the concatenated frame / global tokens, UV position embeddings with the image's aspect ratio) for depth and the world point map) | `VggtHfMapping` (`Sharplight.Import.HuggingFace`; the config is recognized by its three keys, `HfConfig.ModelType` → `vggt`; the tracking head is not read), canonical `vggt` (`VggtAdapter`) | 3d-generation | supported: `ISceneReconstructor.ReconstructAsync` (also an `IMeshGenerator`) with 1-32 views (`MeshGenerationRequest.Images`) → per view depth, depth confidence, world points, point confidence and the camera (`CameraParameters`: OpenCV [R \| t], focal lengths, pose encoding), plus a coloured point cloud (`Mesh3D` without triangles); options `ConfidencePercentile` (default 50), `PointSource` (depth + cameras, default, or the point map), `ViewFit` (crop, default, or pad); no track head | 2 / 4 kitchen views (518 x 350, crop) and 3 fern views (518 x 518, pad) against the authors' code in float32 (`tools/vggt-reference.py`): pose encodings within 1.5e-6, depth 2.4e-6 and world points 1.6e-5 relative rms, confidences ≤ 8.4e-6; CUDA (RTX PRO 4500) = CPU, also from an `.slm` and from the PNGs through the public API |
+
+- **Graph** (`ReconstructionGraphs.Reconstruct`): one graph over all views, built for the view count and image size (adapter dimensions `views`, `height`,
+  `width`; the stored graph is 2 x 518 x 518, others are rebuilt through `TaskModel.DefinitionFor`, the last one stays compiled). Frame attention is the
+  batched form of `Attention` (`sequence_rows` = tokens per view), global attention one pass over all views. The heads' activations (exp, inverse log,
+  1 + exp, the fields of view's ReLU) and the camera decoding (quaternion x, y, z, w → R; f = (side / 2) / tan(fov / 2), principal point at the centre)
+  run on the host. The residual units of VGGT's DPT fusion use an in-place ReLU, so their skip adds the rectified input (DA3's does not).
+- **Input preparation** (`MultiViewPreparation`) follows `load_and_preprocess_images`: Pillow bicubic resize (width 518, height to a multiple of 14 by
+  Python's rounding; with pad the longer side 518), centre crop to 518 (crop) or white padding to the square (pad), views of different sizes padded
+  with white to the largest. Against the reference's tensors at most 1 / 255 in 0.01 % of the values (Pillow's rounding).
+- **Point cloud**: every pixel of every view whose confidence reaches the percentile over all views (numpy's linear percentile, plus > 1e-5 as the demo
+  filters), unprojected from depth with its camera (VGGT's more accurate branch) or taken from the point map, coloured from the prepared view, turned from
+  OpenCV axes to +Y up ((x, y, z) → (x, −y, −z)); the per-view maps keep OpenCV axes with the first camera as the world frame.
+- **Speed** (RTX PRO 4500, compiled, 4 views of 518 x 350): 0.5 s on CUDA, 12.8 s on the CPU (112 cores). Memory grows with the square of the views in the
+  global attention; 32 views is the request limit.
+- **References**: `tools/vggt-reference.py SRC MODEL_DIR OUT_DIR MODE IMAGE...` (a checkout of github.com/facebookresearch/vggt on `sys.path`; torch,
+  torchvision, Pillow, safetensors; 68a2a82ba96a runs it in `~/venvs/triposr` with the checkout in `~/src/vggt`) writes the preprocessed views, patch
+  tokens, pose encodings, cameras, depth / point maps and confidences. `Sharplight.Vision.Tests` `VggtTests` reads `~/models/3d/VGGT-1B/sharplight-reference/`
+  (`kitchen2`, `kitchen4`, `fern3` and the input PNGs from the repository's examples in `images/`); the references are the artifact
+  `models/vggt-reference-issue-229.tar.gz` (`multiclaude artifact get … ~/models/3d/VGGT-1B -x`). `SHARPLIGHT_TEST_VGGT_CASES` picks cases,
+  `SHARPLIGHT_TEST_VGGT_CPU=0` skips the CPU.
+- **Open**: the tracking head (query-point tracks), bundle adjustment / COLMAP export, the catalog entry (#230), Vulkan numbers (this host's NVIDIA ICD does
+  not initialize).

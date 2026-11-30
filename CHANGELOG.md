@@ -5,6 +5,13 @@ have no curated notes; their changes are the commit log.
 
 ## 0.5
 
+Multi-view 3D reconstruction (#229, VGGT):
+
+- `MeshGenerationRequest.Images` (several views; `Views` gives the views a request carries), `MeshGeneratorCapabilities.MaxImages` (new last
+  constructor parameter, default 1: source compatible, binary breaking), `MeshGenerationOptions.ConfidencePercentile` / `PointSource` / `ViewFit`.
+- New `ISceneReconstructor : IMeshGenerator` (`ReconstructAsync` → `SceneReconstruction` with per-view `ReconstructedView` maps and `CameraParameters`),
+  `ReconstructionPointSource`, `ViewFit`, `ReconstructionGraphs`; architecture `vggt` (`VggtAdapter`, HF import of `facebook/VGGT-1B`).
+
 Default devices (#407):
 
 - Without an explicit choice discrete GPUs come before integrated ones (new `DevicePreference`): the CLI and samples without `--device`,
