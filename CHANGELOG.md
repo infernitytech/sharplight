@@ -5,6 +5,12 @@ have no curated notes; their changes are the commit log.
 
 ## 0.5
 
+3D model defaults (#458):
+
+- `MeshGeneratorCapabilities.DefaultSteps` / `DefaultGuidanceScale` / `DefaultResolution` (new last constructor parameters, default null: source
+  compatible, binary breaking); TripoSR reports its built grid resolution. Studio's 3D page takes its Steps / Guidance / Detail defaults and presets
+  from them instead of always sending 30 / 5 / 256.
+
 Multi-view 3D reconstruction (#229, VGGT):
 
 - `MeshGenerationRequest.Images` (several views; `Views` gives the views a request carries), `MeshGeneratorCapabilities.MaxImages` (new last

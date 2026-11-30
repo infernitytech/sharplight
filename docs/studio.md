@@ -771,7 +771,10 @@ number of rows unless set, a longer horizon pads the future with unknown values 
 `config.json`) and VGGT (`facebook/VGGT-1B`: the downloaded folder with `config.json` and `model.safetensors`); Hunyuan3D and TRELLIS are planned. The page runs any model whose task client is an `IMeshGenerator`. The input is an image (choose, or drop it on the page), and for models that take one (`MeshGeneratorCapabilities.AcceptsPrompt`)
 a prompt; a text-only model hides the image. The options are *Detail* (the marching-cubes grid: 128, 256, 384 or 512 cells per side), *Remove background* (see below),
 *Object size* (the share of the image the object fills after cropping) and, for models that denoise (`Denoises`: Hunyuan3D, TRELLIS), *Steps*, *Guidance*
-and *Seed*; presets *Draft*, *Default* and *Fine*. The result is shown in an orbit viewer (`Controls/MeshViewer`, drawn by the software rasterizer
+and *Seed*; presets *Draft*, *Default* and *Fine*. *Steps*, *Guidance* and *Detail* default to the model's own (`MeshGeneratorCapabilities.DefaultSteps` /
+`DefaultGuidanceScale` / `DefaultResolution`, e.g. 5 steps for a distilled turbo model; else 30, 5 and 256), a grid that is not one of the four is offered as
+*Model (n)*, and the presets sit around them (half / 5/3 of the steps, the next coarser / finer grid). A value the user changed stays when another model is
+probed; values still at the old default follow (#458). The result is shown in an orbit viewer (`Controls/MeshViewer`, drawn by the software rasterizer
 `MeshRasterizer`: depth buffer, smooth two-sided shading of the vertex colours, points as small squares, so it needs no GPU and renders the same in the
 headless tests): drag to turn, the wheel or + / - to zoom, the arrow keys to turn in steps, a double click, Home or *Reset view* for the three-quarter view.
 A large mesh renders at half resolution while it is dragged. Below the viewer: vertices, triangles (or points), the size along each axis and whether there are
