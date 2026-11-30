@@ -1096,6 +1096,7 @@ public sealed partial class GraphLowerer
     /// </summary>
     private void FindSlotSumReaders(List<LoweringUnit> units, Dictionary<Value, List<Node>> consumers)
     {
+        var claimed = new HashSet<LoweringUnit>();
         foreach (var unit in units)
         {
             if (unit.ExpertSum is not { } sum || _segmentOutputs.Contains(sum.Reduce.Output) || sum.Permute.Inputs[0] is not { Type.IsQuantized: false } slots
@@ -1110,7 +1111,8 @@ public sealed partial class GraphLowerer
 
             var group = units.FirstOrDefault(u => u.Fused is { } fused && fused.Contains(readers[0]));
             if (group is not { NormTail: not null, NormHead: null, Dual: null, ConvHead: null, MatMulHead: null, ExpertSum: null }
-                || readers.Any(r => !group.Fused!.Contains(r)) || !group.Fused![0].Output.Shape.Equals(view.Output.Shape))
+                || readers.Any(r => !group.Fused!.Contains(r)) || !group.Fused![0].Output.Shape.Equals(view.Output.Shape)
+                || !claimed.Add(group))   // one sum per group; a second one keeps its launch
             {
                 continue;
             }
