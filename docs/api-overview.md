@@ -1019,7 +1019,7 @@ Late-interaction and sparse retrieval (#26) are two more kinds. `IMultiVectorEmb
 colbertv2.0 and answerai-colbert-small-v1, PyLate models such as GTE-ModernColBERT-v1) keeps one normalized vector per token; queries
 and documents get their marker token, expanded queries are padded with [MASK], punctuation vectors are dropped from documents, and
 `LateInteraction.MaxSim` scores a pair. The same client is an `ITextReranker` (MaxSim logits, scores divided by the query's vector count).
-ColPali and ColQwen2 (#221) embed page images: their client is also an `IVisualDocumentEmbedder` (`EmbedImagesAsync(images)`, RGB `ImageInput`s).
+ColPali, ColQwen2 (#221) and ColModernVBERT (#560) embed page images: their client is also an `IVisualDocumentEmbedder` (`EmbedImagesAsync(images)`, RGB `ImageInput`s).
 `ISparseEmbedder` (SPLADE: sentence-transformers SparseEncoder folders, BertForMaskedLM + SpladePooling) returns `SparseVector`s over the
 vocabulary (log(1 + relu(logits)) max-pooled in the graph, `sparse_embed`); `TokenText` names the terms, `MaxEntries` prunes.
 
@@ -1046,7 +1046,7 @@ client of what it is). The response keeps OpenAI's envelope (`object: list`, `da
 | dense (`ITextEmbedder`) | `[floats]` or a base64 string | `encoding_format` `float` / `base64`, `dimensions`, `prompt_name`, `input_type`, `truncate` |
 | sparse (SPLADE) | `{"indices": [ascending vocabulary ids], "values": [weights]}` | `encoding_format` `sparse` (the default; `float` / `base64` are 400), `max_entries` (keep the largest weights), `return_tokens` (adds `tokens`: the vocabulary text of each index), `truncate` |
 | multi-vector (ColBERT) | `[[floats] per token]`, or one base64 string per token | `input_type` `query` (also `search_query`, `retrieval.query`) or `document` (default; also `passage`, `search_document`), `encoding_format` / `embedding_type` `float` / `base64`, `truncate` (default **true**: ColBERT documents are short) |
-| visual multi-vector (ColPali, ColQwen2; `IVisualDocumentEmbedder`) | `[[floats] per row]` (about 1,000 per page) | as multi-vector, and page images as items: `{"image": "<data URL or base64>"}`, mixed with strings and `{"text": ...}` |
+| visual multi-vector (ColPali, ColQwen2, ColModernVBERT; `IVisualDocumentEmbedder`) | `[[floats] per row]` (about 1,000 per page) | as multi-vector, and page images as items: `{"image": "<data URL or base64>"}`, mixed with strings and `{"text": ...}` |
 
 `{indices, values}` is Qdrant's sparse vector as is; Milvus takes it as `dict(zip(indices, values))`, Vespa as the cells of a mapped
 tensor, Elasticsearch / OpenSearch `rank_features` with `return_tokens`. A dedicated route was not needed: the model decides the shape,

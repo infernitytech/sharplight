@@ -419,6 +419,12 @@ internal sealed partial class DecoderGraphBuilder
             media = b.Scale(media, _hp.EmbeddingScale);
         }
 
+        if (_src.Arch("embedding_norm.media", false) && b.HasWeight("embedding_norm.weight"))
+        {
+            // ModernVBERT: ModernBERT normalizes its input rows after the image rows replaced the placeholders.
+            media = _norm.Apply(b, media, "embedding_norm.weight", _hp.Eps);
+        }
+
         // audio.additive (Voxtral Realtime): the rows are added to the token embeddings instead of replacing them.
         x = _src.Arch("audio.additive", false) ? b.Add(x, b.Mul(media, mask), "inp_mixed") : b.Add(b.Mul(x, b.Scale(mask, -1f, 1f)), b.Mul(media, mask), "inp_mixed");
         return (x, deepstackLayers == 0 ? null : b.Slice(emb, 1, _hp.NEmbd, (long)_hp.NEmbd * deepstackLayers));

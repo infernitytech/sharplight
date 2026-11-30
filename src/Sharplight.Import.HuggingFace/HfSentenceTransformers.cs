@@ -26,6 +26,9 @@ internal static class HfSentenceTransformers
     /// <summary>Whether <paramref name="dir"/> is a sentence-transformers sparse encoder with a SPLADE pooling module (masked-LM logits, max-pooled).</summary>
     public static bool IsSplade(string dir) => SpladeConfig(dir) is not null;
 
+    /// <summary>Whether <paramref name="dir"/> is a sentence-transformers model with a Dense module (<see cref="DenseWeights"/>).</summary>
+    public static bool HasDense(string dir) => Modules(dir).Any(m => m.Type.EndsWith(".Dense", StringComparison.Ordinal));
+
     /// <summary>The config file of the SpladePooling module listed in <c>modules.json</c> (or on a Router's document route), or null.</summary>
     private static string? SpladeConfig(string dir)
         => Modules(dir).Where(m => m.Type.EndsWith(".SpladePooling", StringComparison.Ordinal)).Select(m => Path.Combine(dir, m.Path, "config.json")).FirstOrDefault();

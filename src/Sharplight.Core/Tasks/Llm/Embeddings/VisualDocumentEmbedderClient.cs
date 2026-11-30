@@ -17,7 +17,7 @@ internal sealed class VisualDocumentEmbedderClient : IVisualDocumentEmbedder, IT
     private readonly ITokenizer _tokenizer;
     private readonly IMultimodalArchitecture _multimodal;
     private readonly SemaphoreSlim _gate = new(1, 1);
-    private readonly int[] _start, _suffix, _imagePrompt;
+    private readonly int[] _start, _suffix, _documentSuffix, _imagePrompt;
     private readonly string _prefix;
     private readonly int _imageToken;
     private readonly int _maxLength;
@@ -44,6 +44,9 @@ internal sealed class VisualDocumentEmbedderClient : IVisualDocumentEmbedder, IT
         _start = _tokenizer.Encode(Text(CanonicalKeys.LateInteractionQueryStart), addSpecial: false);
         _prefix = Text(CanonicalKeys.LateInteractionQueryPrefix);
         _suffix = _tokenizer.Encode(Text(CanonicalKeys.LateInteractionQuerySuffix), addSpecial: false);
+        _documentSuffix = def.SourceMetadata.ContainsKey(CanonicalKeys.LateInteractionDocumentSuffix)
+            ? _tokenizer.Encode(Text(CanonicalKeys.LateInteractionDocumentSuffix), addSpecial: false)
+            : _suffix;
         _imagePrompt = _tokenizer.Encode(Text(CanonicalKeys.LateInteractionImagePrompt), addSpecial: false);
         string placeholder = VisionParameters.Of(def)!.ImageToken ?? VisionParameters.DefaultImageToken;
         _imageToken = _tokenizer.TokenId(placeholder) ?? throw new NotSupportedException($"The tokenizer has no token '{placeholder}'.");
@@ -88,14 +91,16 @@ internal sealed class VisualDocumentEmbedderClient : IVisualDocumentEmbedder, IT
     public object? GetService(Type serviceType, object? serviceKey = null)
         => serviceKey is null && serviceType.IsInstanceOfType(_model) ? _model : serviceKey is null && serviceType.IsInstanceOfType(_tokenizer) ? _tokenizer : null;
 
-    /// <summary>The tokens of a text: queries and text documents are encoded alike.</summary>
+    /// <summary>The tokens of a text: queries and text documents differ only in what follows them (the model's suffixes).</summary>
     public int[] Tokenize(string text, bool query, MultiVectorEmbeddingOptions? options = null)
     {
         ArgumentNullException.ThrowIfNull(text);
 
+        var suffix = query ? _suffix : _documentSuffix;
+
         // The text's own special-token spellings stay text.
         var body = _tokenizer.Encode(_prefix + text, addSpecial: false, parseSpecial: false);
-        int room = _maxLength - _start.Length - _suffix.Length;
+        int room = _maxLength - _start.Length - suffix.Length;
         if (body.Length > room)
         {
             if (!(options?.Truncate ?? true))
@@ -106,20 +111,20 @@ internal sealed class VisualDocumentEmbedderClient : IVisualDocumentEmbedder, IT
             body = body[..Math.Max(0, room)];
         }
 
-        return [.. _start, .. body, .. _suffix];
+        return [.. _start, .. body, .. suffix];
     }
 
     public Task<MultiVectorEmbeddingResult> EmbedQueriesAsync(IReadOnlyList<string> queries, MultiVectorEmbeddingOptions? options = null, CancellationToken cancellationToken = default)
-        => EmbedTextsAsync(queries, options, cancellationToken);
+        => EmbedTextsAsync(queries, query: true, options, cancellationToken);
 
     public Task<MultiVectorEmbeddingResult> EmbedDocumentsAsync(IReadOnlyList<string> documents, MultiVectorEmbeddingOptions? options = null, CancellationToken cancellationToken = default)
-        => EmbedTextsAsync(documents, options, cancellationToken);
+        => EmbedTextsAsync(documents, query: false, options, cancellationToken);
 
-    private Task<MultiVectorEmbeddingResult> EmbedTextsAsync(IReadOnlyList<string> texts, MultiVectorEmbeddingOptions? options, CancellationToken cancellationToken)
+    private Task<MultiVectorEmbeddingResult> EmbedTextsAsync(IReadOnlyList<string> texts, bool query, MultiVectorEmbeddingOptions? options, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(texts);
         cancellationToken.ThrowIfCancellationRequested();
-        var seqs = texts.Select(t => new PackedSequence(Tokenize(t, query: true, options))).ToList();
+        var seqs = texts.Select(t => new PackedSequence(Tokenize(t, query, options))).ToList();
         return BackgroundCompute.RunAsync(_gate, () => Result(seqs, _runner.Run(seqs)), cancellationToken);
     }
 
@@ -147,7 +152,7 @@ internal sealed class VisualDocumentEmbedderClient : IVisualDocumentEmbedder, IT
         {
             cancellationToken.ThrowIfCancellationRequested();
             var preprocessed = _vision.Preprocess(image);
-            var context = new MultimodalContext(_model.Definition, _tokenizer.TokenId) { EncodeText = text => _tokenizer.Encode(text, addSpecial: false, parseSpecial: false) };
+            var context = new MultimodalContext(_model.Definition, LookupToken) { EncodeText = text => _tokenizer.Encode(text, addSpecial: false, parseSpecial: false) };
             var prompt = _multimodal.Assemble(context, _imagePrompt, [preprocessed], 0);
             if (prompt.Length > _runner.MaxBatchTokens)
             {
@@ -182,6 +187,10 @@ internal sealed class VisualDocumentEmbedderClient : IVisualDocumentEmbedder, IT
             rows = 0;
         }
     }
+
+    // A layout's tokens may be plain vocabulary entries under another spelling (the byte-level newlines of the tile layout).
+    private int? LookupToken(string text)
+        => _tokenizer.TokenId(text) ?? (_tokenizer.Encode(text, addSpecial: false) is [var id] ? id : null);
 
     private MultiVectorEmbeddingResult Result(IReadOnlyList<PackedSequence> seqs, float[][] rows)
         => new([.. rows.Select((r, i) => new MultiVectorEmbedding(r, Dimensions, seqs[i].Tokens))], [.. seqs.Select(s => s.Tokens.Length)]);

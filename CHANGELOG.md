@@ -15,6 +15,9 @@ Page images for visual retrieval (#528, ColPali / ColQwen2):
 ColQwen2.5 (#529): `colqwen2` checkpoints with a Qwen2.5-VL `vlm_config` are verified (vidore/colqwen2.5-v0.2 merged into a transformers folder,
   e.g. Sahil-Kabir/colqwen2.5-v0.2-hf; `Fixtures/merge_colqwen_adapter.py` merges colpali-engine LoRA releases).
 
+ColModernVBERT (#560): Hugging Face import of `colmodernvbert` and of the sentence-transformers release (ModernVBERT/colmodernvbert-merged,
+  `modernvbert`); canonical keys `late_interaction.document_suffix` and `decoder.embedding_norm.media`.
+
 Visual late interaction (#221, ColPali / ColQwen2):
 
 - Hugging Face import of `colpali` and `colqwen2`; new `IVisualDocumentEmbedder : IMultiVectorEmbedder` (`EmbedImagesAsync(images)`), created for

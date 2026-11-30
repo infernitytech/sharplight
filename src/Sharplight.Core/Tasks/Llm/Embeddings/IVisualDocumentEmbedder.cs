@@ -3,10 +3,11 @@ using Sharplight.Vision;
 namespace Sharplight.Llm.Embeddings;
 
 /// <summary>
-/// Late interaction over page images (ColPali, ColQwen2): documents are images (a rendered page, a screenshot), embedded as one L2-normalized
+/// Late interaction over page images (ColPali, ColQwen2, ColModernVBERT): documents are images (a rendered page, a screenshot), embedded as one L2-normalized
 /// vector per row of the model's input (the image's rows and the few prompt tokens around them), and text queries are embedded and scored
 /// against them by MaxSim (<see cref="LateInteraction.MaxSim"/>) like ColBERT's. Queries get the model's query prompt (prefix and augmentation
-/// tokens); <see cref="IMultiVectorEmbedder.EmbedDocumentsAsync"/> encodes text documents the same way, as these models have no prompt for text documents.
+/// tokens); <see cref="IMultiVectorEmbedder.EmbedDocumentsAsync"/> encodes text documents the same way, as these models have no prompt for text
+/// documents (ColModernVBERT: without the augmentation tokens).
 /// </summary>
 /// <example>
 /// <code>
