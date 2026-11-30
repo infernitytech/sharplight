@@ -235,8 +235,7 @@ internal sealed class ShapeDiffusionMeshGeneratorClient : IMeshGenerator
         return new Mesh3D(positions, indices).WithNormals();
     }
 
-    /// <summary>One evaluation of the denoiser (the conditional velocity when <paramref name="context"/> is the image's).</summary>
-    internal void Predict(float[] latents, float sigma, float[] context, float[] velocity)
+    private void Predict(float[] latents, float sigma, float[] context, float[] velocity)
     {
         _denoise.SetInput<float>(Input(_denoise, ShapeDiffusionGraphs.Latent), latents);
         _denoise.SetInput<float>(Input(_denoise, ShapeDiffusionGraphs.Timestep), [sigma * ModelTimeScale]);

@@ -100,7 +100,7 @@ chat model to answer from the passages with citations. Reads PDF, Word, PowerPoi
 classification, object detection, segmentation, depth estimation, OCR, upscaling, audio, embeddings, time series, 3D, bio,
 robotics) with the number of library and resident models of that kind. The engine runs text generation (the chat page), speech to
 text (Transcribe), text to speech (Speak), image generation (Image), the image models (classification, embedding, object detection,
-depth estimation, segmentation, OCR, upscaling: Vision), time series forecasting (Time series), 3D (image to mesh with TripoSR, multi-view reconstruction with VGGT; *Images* →
+depth estimation, segmentation, OCR, upscaling: Vision), time series forecasting (Time series), 3D (image to mesh with TripoSR or Hunyuan3D, multi-view reconstruction with VGGT; *Images* →
 *3D*) and embeddings today. The cards of the runnable kinds open their page; the other kinds say
 *Not yet supported* and their buttons lead to the library filtered to that kind and to Discover filtered to that model type. When
 the engine gains a kind, its card opens a page of its own, built from the shared pieces described under *Inference pages* below.
@@ -768,7 +768,9 @@ number of rows unless set, a longer horizon pads the future with unknown values 
 
 **3D** (`3d-generation`, `IMeshGenerator`; under *Images*). The page for image-to-3D and reconstruction models. The engine runs TripoSR
 (`stabilityai/TripoSR`: add the downloaded folder, or its `model.ckpt`, to the library; the library recognizes it by its checkpoint, it has no
-`config.json`) and VGGT (`facebook/VGGT-1B`: the downloaded folder with `config.json` and `model.safetensors`); Hunyuan3D and TRELLIS are planned. The page runs any model whose task client is an `IMeshGenerator`. The input is an image (choose, or drop it on the page), and for models that take one (`MeshGeneratorCapabilities.AcceptsPrompt`)
+`config.json`) and VGGT (`facebook/VGGT-1B`: the downloaded folder with `config.json` and `model.safetensors`) and Hunyuan3D 2.0 / 2mini
+(`tencent/Hunyuan3D-2`, `-2mini`: add a downloaded `hunyuan3d-dit-*` folder with its `config.yaml` and checkpoint; uncoloured meshes; its license does not
+cover the EU, the UK and South Korea, so it is not in the catalog; the *turbo* models want *Steps* 5); TRELLIS is planned. The page runs any model whose task client is an `IMeshGenerator`. The input is an image (choose, or drop it on the page), and for models that take one (`MeshGeneratorCapabilities.AcceptsPrompt`)
 a prompt; a text-only model hides the image. The options are *Detail* (the marching-cubes grid: 128, 256, 384 or 512 cells per side), *Remove background* (see below),
 *Object size* (the share of the image the object fills after cropping) and, for models that denoise (`Denoises`: Hunyuan3D, TRELLIS), *Steps*, *Guidance*
 and *Seed*; presets *Draft*, *Default* and *Fine*. The result is shown in an orbit viewer (`Controls/MeshViewer`, drawn by the software rasterizer

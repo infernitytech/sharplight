@@ -59,7 +59,11 @@ public sealed class Hunyuan3DImportTests : IDisposable
         var source = file.Source;
         Assert.Equal("hunyuan3d", source.Architecture);
         Assert.Equal(new Shape(Image, 3 * 14 * 14), source.Weights["image.patch_embed.weight"].Shape);
-        Assert.Equal(new Shape(5, Image), source.Weights["image.position_embedding"].Shape);
+        // The turbo models run the encoder above its position table's size.
+        var positions = source.Weights["image.position_embedding"];
+        Assert.Equal(new Shape(turbo ? 10 : 5, Image), positions.Shape);
+        Assert.Equal(positions.ByteSize, positions.ReadAll().Length);
+        Assert.Equal(turbo ? 42 : 28, source.Arch<int>("image_size"));
         Assert.Equal(DataType.F16, source.Weights["dit.latent_in.weight"].Type);
         Assert.Equal(DataType.F32, source.Weights["dit.latent_in.bias"].Type);
         Assert.Equal(DataType.F32, source.Weights["image.cls_token"].Type);
@@ -255,7 +259,7 @@ public sealed class Hunyuan3DImportTests : IDisposable
                   image_size: 28
                   layer_norm_eps: 1.e-6
                   num_attention_heads: 2
-                image_size: 28
+                image_size: {(turbo ? 42 : 28)}
 
         scheduler:
           target: hy3dgen.shapegen.schedulers.{(turbo ? "ConsistencyFlowMatchEulerDiscreteScheduler" : "FlowMatchEulerDiscreteScheduler")}

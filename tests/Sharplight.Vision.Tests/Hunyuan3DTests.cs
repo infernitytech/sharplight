@@ -80,9 +80,8 @@ public class Hunyuan3DTests
             Assert.True(contextRms < 5e-3, $"{backend}: context rel rms {contextRms}");
 
             // One network evaluation, before the steps and the guidance amplify differences.
-            var velocity = new float[noise.Length];
             var expectedVelocity = Env.ReadFloats(Path.Combine(directory, "velocity.f32"));
-            client.Predict(noise, 0f, context, velocity);
+            var velocity = client.Velocity(context, noise, 0f, reference.GetProperty("guidance_embed").GetBoolean() ? guidance : 1f);
             var (_, _, velocityRms) = Env.Compare(velocity, expectedVelocity);
             Log($"{name} {backend}: velocity rel rms {velocityRms:g4}");
             Assert.True(velocityRms < 1e-2, $"{backend}: velocity rel rms {velocityRms}");

@@ -3,6 +3,7 @@ using System.Text.RegularExpressions;
 using Sharplight.Import.PyTorch;
 using Sharplight.Models;
 using Sharplight.Tensors;
+using Sharplight.Vision;
 
 namespace Sharplight.Import.HuggingFace;
 
@@ -228,11 +229,24 @@ public sealed partial class Hunyuan3DImporter : IModelImporter
             throw new NotSupportedException("Hunyuan3D: the checkpoint lacks the DiT, the ShapeVAE or the image encoder (the combined hunyuan3d-dit checkpoint holds all three).");
         }
 
-        int grid = (int)Math.Round(Math.Sqrt(positions - 1));
-        int imageSize = config.Int("conditioner", "image_size", grid * patch);
-        if (imageSize != grid * patch)
+        int trained = (int)Math.Round(Math.Sqrt(positions - 1));
+        int imageSize = config.Int("conditioner", "image_size", trained * patch);
+        if (((long)trained * trained) + 1 != positions || imageSize < patch)
         {
-            throw new NotSupportedException($"Hunyuan3D: the image encoder's position table is for {grid * patch} px, the configuration asks for {imageSize} px.");
+            throw new NotSupportedException($"Hunyuan3D: a position table of {positions} rows for {imageSize} px is not supported.");
+        }
+
+        // The turbo models run the encoder at 1022 px on the 518 px table, which transformers resizes (bicubic to the exact grid, no antialiasing).
+        int grid = imageSize / patch;
+        if (grid != trained)
+        {
+            var table = weights["image.position_embedding"];
+            weights[table.Name] = WeightInfo.Derived(table.Name, DataType.F32, new Shape(1 + ((long)grid * grid), imageHidden), () =>
+            {
+                var values = HfTransforms.DecodeF32(table);
+                var patches = PositionGridResampling.ResizeGrid(values.AsSpan(imageHidden), trained, grid, imageHidden, antialias: false, sourcePerTarget: (double)trained / grid);
+                return HfTransforms.EncodeF32([.. values.AsSpan(0, imageHidden), .. patches]);
+            });
         }
 
         string target = config.Text("scheduler", "target") ?? "FlowMatchEulerDiscreteScheduler";
