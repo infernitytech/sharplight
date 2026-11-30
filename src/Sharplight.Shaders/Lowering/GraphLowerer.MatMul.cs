@@ -478,7 +478,7 @@ public sealed partial class GraphLowerer
     /// <summary>
     /// True when gemm_cm2's default K loop issues its prefetch unconditionally (<c>GEMM_FETCH_ALWAYS</c>, matmul.slang): on CUDA for
     /// MXFP4 and Q4_K weights (no experts, no dual GEMM) without a K split or with K slices of at most
-    /// <see cref="FetchAlwaysMaxSliceSteps"/> steps of <paramref name="blockK"/> (benchmarks.md section 239). The conditional prefetch
+    /// <see cref="FetchAlwaysMaxSliceSteps"/> steps of <paramref name="blockK"/> (benchmarks.md section 240). The conditional prefetch
     /// shares its predicate with the staging, so ptxas puts the loads and the weight decode in one block before the MMAs, and every
     /// warp waits there for its loads; unconditional loads are interleaved with the MMAs and the decode follows them. At 512 rows the
     /// unsplit launches and slices of 16-40 steps gained on every shape measured (RTX PRO 4500: MXFP4 −0 to −8 %, Q4_K −0 to −13 %;

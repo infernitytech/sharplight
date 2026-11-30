@@ -39,7 +39,7 @@ internal static class VersionPlanner
 
     /// <summary>
     /// Whether two manifests describe the same package apart from what a rebuild changes by itself: version, file name, build time and
-    /// converter, and the minimum engine (taken from the building engine).
+    /// converter, and the minimum engine (taken from the building engine), and apart from the ratings (listings take the overlay's current ones).
     /// </summary>
     /// <param name="published">The published manifest.</param>
     /// <param name="draft">The manifest of the new build.</param>
@@ -57,6 +57,7 @@ internal static class VersionPlanner
         {
             Version = reference.Version,
             Files = reference.Files,
+            Ratings = reference.Ratings,
             Provenance = manifest.Provenance is null ? null : manifest.Provenance with { Built = reference.Provenance?.Built, Converter = reference.Provenance?.Converter },
             Requirements = manifest.Requirements is null ? null : manifest.Requirements with { Engine = reference.Requirements?.Engine },
         }, FeedJsonContext.Default.PackageManifest));

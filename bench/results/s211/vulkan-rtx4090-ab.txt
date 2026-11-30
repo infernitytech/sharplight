@@ -1,0 +1,25 @@
+# RTX 4090 (Vulkan index 1, driver 610.57.04), ab.sh vulkan 1 8, three rounds
+ref/vit-base-patch16-224.json b1 on min 2.331 med 2.447 gpuMin 2.281 rms 1.0864810232641982e-06 ok True
+ref/vit-base-patch16-224.json b1 off min 2.388 med 2.419 gpuMin 2.328 rms 1.0864810232641982e-06 ok True
+ref/vit-base-patch16-224.json b8 on min 9.662 med 9.689 gpuMin 9.588 rms 1.0877173669980207e-06 ok True
+ref/vit-base-patch16-224.json b8 off min 9.769 med 9.803 gpuMin 9.692 rms 1.0877173669980207e-06 ok True
+ref/zoo/convnext-tiny.json b1 on min 1.373 med 1.395 gpuMin 1.326 rms 3.258168859310088e-06 ok True
+ref/zoo/convnext-tiny.json b1 off min 1.363 med 1.371 gpuMin 1.326 rms 3.258168859310088e-06 ok True
+ref/zoo/convnext-tiny.json b8 on min 4.068 med 4.098 gpuMin 3.999 rms 3.2713683772390205e-06 ok True
+ref/zoo/convnext-tiny.json b8 off min 4.26 med 4.678 gpuMin 4.203 rms 3.2713683772390205e-06 ok True
+ref/vit-base-patch16-224.json b1 on min 2.342 med 2.373 gpuMin 2.279 rms 1.0864810232641982e-06 ok True
+ref/vit-base-patch16-224.json b1 off min 2.32 med 2.412 gpuMin 2.239 rms 1.0864810232641982e-06 ok True
+ref/vit-base-patch16-224.json b8 on min 9.675 med 9.701 gpuMin 9.594 rms 1.0877173669980207e-06 ok True
+ref/vit-base-patch16-224.json b8 off min 9.771 med 9.8 gpuMin 9.689 rms 1.0877173669980207e-06 ok True
+ref/zoo/convnext-tiny.json b1 on min 1.246 med 1.252 gpuMin 1.211 rms 3.258168859310088e-06 ok True
+ref/zoo/convnext-tiny.json b1 off min 1.363 med 1.367 gpuMin 1.327 rms 3.258168859310088e-06 ok True
+ref/zoo/convnext-tiny.json b8 on min 4.085 med 4.457 gpuMin 4.009 rms 3.2713683772390205e-06 ok True
+ref/zoo/convnext-tiny.json b8 off min 4.261 med 4.295 gpuMin 4.212 rms 3.2713683772390205e-06 ok True
+ref/vit-base-patch16-224.json b1 on min 2.332 med 2.368 gpuMin 2.278 rms 1.0864810232641982e-06 ok True
+ref/vit-base-patch16-224.json b1 off min 2.386 med 2.421 gpuMin 2.329 rms 1.0864810232641982e-06 ok True
+ref/vit-base-patch16-224.json b8 on min 9.687 med 9.714 gpuMin 9.598 rms 1.0877173669980207e-06 ok True
+ref/vit-base-patch16-224.json b8 off min 9.783 med 9.806 gpuMin 9.696 rms 1.0877173669980207e-06 ok True
+ref/zoo/convnext-tiny.json b1 on min 1.249 med 1.373 gpuMin 1.213 rms 3.258168859310088e-06 ok True
+ref/zoo/convnext-tiny.json b1 off min 1.364 med 1.385 gpuMin 1.326 rms 3.258168859310088e-06 ok True
+ref/zoo/convnext-tiny.json b8 on min 4.088 med 4.464 gpuMin 4.014 rms 3.2713683772390205e-06 ok True
+ref/zoo/convnext-tiny.json b8 off min 4.274 med 4.679 gpuMin 4.203 rms 3.2713683772390205e-06 ok True

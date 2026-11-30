@@ -195,6 +195,12 @@ public sealed partial class GraphLowerer
     /// </summary>
     private long TargetWorkgroups => _opt.ConcurrentWorkgroups > 0 ? Math.Min(ConvTargetWorkgroups, _opt.ConcurrentWorkgroups) : ConvTargetWorkgroups;
 
+    /// <summary>
+    /// Multiply-adds per target workgroup from which a convolution on a large device sizes its tile in 256-thread units: one K step
+    /// (<see cref="ConvBK"/>) of a 64 x 64 tile. Convolutions of up to about 25 M multiply-adds lose on the larger tiles, those of 100 M gain (RTX 4090, #427).
+    /// </summary>
+    private const double ConvWorkPerWorkgroup = 64.0 * 64 * ConvBK;
+
     private sealed record ConvCfg(ConvTile Tile, int Split, long Kps);
 
     /// <summary>Shared memory of a conv_gemm tile: <c>As[BK][BM + 1]</c> and <c>Bs[BK][BN + 1]</c> floats.</summary>
@@ -208,9 +214,13 @@ public sealed partial class GraphLowerer
         long NC = N * HW;
         ConvTile? best = null;
         long bestWgs = 0;
-        // Devices with a known capacity count workgroups in 256-thread units (the small tiles have 64 threads).
-        bool weighted = _opt.ConcurrentWorkgroups > 0;
-        long Units(long wgs, ConvTile t) => weighted ? Math.Max(1, wgs * t.NT / 256) : wgs;
+        // Devices with a known capacity count workgroups in 256-thread units (the small tiles have 64 threads). On a large device a
+        // small convolution picks its tile by the plain count: it cannot fill the device, and the units would trade its 64-thread
+        // tiles for larger, half-empty ones (RTX 4090, 160 -> 960 1x1 at 7x7: 8.2 -> 13.3 us). Its K split still counts units.
+        bool known = _opt.ConcurrentWorkgroups > 0;
+        bool weighted = known && (_opt.ConcurrentWorkgroups <= SimtSmallDeviceWorkgroups
+                                  || (double)NC * OG * G * K >= TargetWorkgroups * ConvWorkPerWorkgroup);
+        static long InUnits(long wgs, ConvTile t) => Math.Max(1, wgs * t.NT / 256);
         foreach (var t in s_convTiles)
         {
             // The 128x128 tile needs 33 KB of shared memory: more than the 32 KiB of Apple GPUs (MoltenVK fails to create the
@@ -231,10 +241,10 @@ public sealed partial class GraphLowerer
                 continue;
             }
 
-            long wgs = Units(((NC + t.BN - 1) / t.BN) * ((OG + t.BM - 1) / t.BM) * G, t);
-            if (wgs >= TargetWorkgroups)
+            long wgs = ((NC + t.BN - 1) / t.BN) * ((OG + t.BM - 1) / t.BM) * G;
+            if (weighted)
             {
-                return new ConvCfg(t, 1, K);
+                wgs = InUnits(wgs, t);
             }
 
             if (wgs > bestWgs)
@@ -242,9 +252,19 @@ public sealed partial class GraphLowerer
                 best = t;
                 bestWgs = wgs;
             }
+
+            if (wgs >= TargetWorkgroups)
+            {
+                break;
+            }
         }
         best ??= s_convTiles[^1];
-        bestWgs = Math.Max(1, bestWgs);
+        bestWgs = Math.Max(1, known && !weighted ? InUnits(bestWgs, best) : bestWgs);
+        if (bestWgs >= TargetWorkgroups)
+        {
+            return new ConvCfg(best, 1, K);
+        }
+
         long kTiles = (K + ConvBK - 1) / ConvBK;
         long split = Math.Min(Math.Min((TargetWorkgroups + bestWgs - 1) / bestWgs, kTiles / 4), 16);
         if (split < 2)

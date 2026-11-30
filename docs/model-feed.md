@@ -272,8 +272,11 @@ sort out or refuse anything on them. Every field is optional (additive to schema
 
 Quality is open ended on purpose: a closed star scale would make today's 5-star model the ceiling. Speed is relative to the
 hardware a user picks for the package, so a closed scale is enough. `feedtool publish` rejects a negative or non-finite quality and a
-speed outside 1-5. In the official feed the values come from the overlay (`ratings` per model, overridable per package field by field);
-changing them is a manifest-only `PATCH` version.
+speed outside 1-5. In the official feed the values come from the overlay (`ratings` per model, overridable per package field by field).
+Listings carry the **current** ratings: every feedtool command that writes a channel's listing (`publish`, `promote`, `reindex`, the
+state commands; library: `FeedPublishOptions.Ratings`) puts the overlay's ratings over the manifest's, field by field, so rating a published
+package or changing its ratings needs a re-sign only (a `publish-request.json` without entries, or the weekly run): no build, no new
+version and no update offered to installed copies. A manifest keeps the ratings of its build; hosts prefer the listing's.
 
 ## Signing and keys
 
@@ -334,7 +337,7 @@ feedtool build    --entry qwen3-0.6b [--variant q8-0-gguf] (--out staging/ | --w
 feedtool publish  staging/<id>-<version> ... --feed out/ --key keys/feed.key.json --channel unstable [--validity-days 30] [--move]
 feedtool promote  <id>[@<version>] ... --feed out/ --key keys/feed.key.json [--to stable] [--from unstable]   # no file copies
 feedtool yank|deprecate|unlist <id> <version> --feed out/ --key keys/feed.key.json --channel <channel> --reason ...
-feedtool reindex  --feed out/ --key keys/feed.key.json --channel <channel>   # new sequence and expiry, no content change
+feedtool reindex  --feed out/ --key keys/feed.key.json --channel <channel>   # new sequence and expiry, the overlay's current ratings
 feedtool verify   --feed <url|folder> --channel stable [--root keys/root.pub.json] [--files]   # default root: the official key
 feedtool mirror   --feed <url|folder> --channel stable [--root ...] --out bundle/ [--filter <id prefix>]   # once per channel
 ```
