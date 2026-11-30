@@ -26069,7 +26069,7 @@ below).** KV_SHARED is faster there too, so it stays on for both APIs. GPU time 
 
 Without the solve (`gated`) the prep does not gain on Vulkan; qk and the state pass do. Rows with Hq = Hkv are equal in both forms.
 Wall time, best of 40, three alternated rounds (`wall-ab-vulkan-rtxpro6000.txt`), dominated by the uploads and readback; differences are
-at the round-to-round spread, and only 32 / 8 gated is faster in every round:
+at the round-to-round spread. The three rows other than 16 / 8 are faster in every round, but only for 32 / 8 gated do the ranges not overlap:
 
 | N × T, Hq / Hkv × D, rule | §159 form | shared |
 |---|---|---|
