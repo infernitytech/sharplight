@@ -28833,3 +28833,39 @@ The 3/4 factor picks the best option at both lengths. At T = 1024 that is the qu
 
 Not measured: Vulkan, and the RTX PRO 6000's 188 SMs. There §229's rule predicts 16 × 8 for the 350m and 32 × 8 for tiny, three segments of
 32 × 8 / 32 × 4, and a different prep threshold (141 workgroups). Follow-up #556.
+
+## 257. Bidirectional RNN outputs computed in place (#527): the GPU concatenation planner takes reshaped step states and nested concatenations — openunmix-vocals GPU time 3.43 → 3.14 ms per pass (-8.2 %), all 1800 per-pass `Y` copies gone, outputs bit-identical across the survey (RTX PRO 4500 Blackwell, CUDA) (2026-11-30)
+
+`OnnxTranslator.EmitRnnOutputs` builds a bidirectional LSTM / GRU / RNN `Y` [seq, 2, B, H] as `ConcatMany(axis 0, [Concat(axis 1,
+[Reshape(h_fwd_t), Reshape(h_bwd_t)]) for t])`, with `ConcatMany` chunking more than 64 inputs into nested concatenations. Before, a
+contiguous slice only accepted a producer that is neither a view nor a Concat, so each step paid a direction concat copy plus its copy into
+the outer concatenation (§244: 604 launches per openunmix pass). The translator is unchanged; `PlanConcatSlices` (GraphLowerer.ConcatSlices.cs) now also accepts
+in contiguous slices:
+
+- a Reshape view: its source P (produced by a launch, the output's type, same element count, static or bound-1 dims, no slice of its own) is
+  computed densely in the slice's bytes (`TryPlanReshapedSlice`, `_denseConcatSlices`), so the view is the slice. Other readers are fine: the
+  slice is dense (h_t also feeds the next step's recurrent matvec);
+- a nested Concat whose only reader is the outer one (`IsNestableConcat`: plain lowering, not over a symbolic axis 0, no permuted inputs):
+  its output is the outer slice, its own inputs' slices lie in the outer output, and liveness follows the chain (`RootOf`).
+
+openunmix-vocals (3 bidirectional LSTM layers x 100 frames, H 512; `bench/results/s527/repeat-pro4500-cuda.txt`, 4 interleaved pairs,
+`OnnxBench ... cuda --profile`):
+
+| | main | #527 |
+|---|---|---|
+| gpuMin, ms | 3.422-3.429 | 3.139-3.148 |
+| minMs (wall), ms | 3.570-3.641 | 3.281-3.303 |
+| concat launches in the 3 profiled passes | 471 (most inside launch batches) | 3 (`cat(tanh(bn(fc1)), lstm)`, a strided slice) |
+| worst rms vs ORT | 5.93e-7 | 5.93e-7 |
+
+Since #476 (§253) the per-step copies were already folded into the gate kernels' launch batches (1812 separate launches → 12), which
+is why main's gpuMin here is 3.43 ms, not §244's 3.76 ms. The copies' work still ran inside those batches. With `SHARPLIGHT_NO_LAUNCH_BATCH=1`
+the same comparison is 3.759 → 3.345 ms (1812 concat launches → 0).
+
+The whole survey on CUDA (`bench/results/s527/ab.sh <main OnnxBench.dll>`, 65 manifests; `ab-pro4500-cuda.txt`): every model's worst rms is
+identical to main's, and no other model's time moved beyond run-to-run noise (rtmpose-m's +3 % in the sweep was 0.696-0.733 vs 0.696-0.725 on repeats).
+Not covered: kokoro-82m's LSTMs. Its graph fails to import in OnnxBench on main too (`Range` over a runtime limit without a declared bound).
+
+Tests: `RecurrentConcatSliceTests` (Import.Onnx.Tests): a bidirectional LSTM (70 steps: two `ConcatMany` chunks) and GRU (20 steps) on the
+GPU, two runs with different inputs against the CPU. Profile assertion: at most the Y_h / Y_c stacking launches remain; with
+`SHARPLIGHT_NO_CONCAT_IN_PLACE=1` the copies come back.

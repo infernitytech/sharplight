@@ -26,6 +26,12 @@ public sealed partial class GraphLowerer
     /// </summary>
     private readonly Dictionary<BufferDecl, object> _sliceWriteGroups = [];
 
+    /// <summary>
+    /// Values computed densely in their concatenation slice whatever the output's strides: sources of reshaped inputs
+    /// (<see cref="TryPlanReshapedSlice"/>), whose rank and shape differ from the slice's.
+    /// </summary>
+    private readonly HashSet<Value> _denseConcatSlices = [];
+
     /// <summary>Concatenation outputs with at least one input computed in place.</summary>
     private readonly HashSet<Value> _concatSliceRoots = [];
 
@@ -48,7 +54,8 @@ public sealed partial class GraphLowerer
     /// <see cref="HasSlices"/>: any producer) or batch-strided (only the outermost axis before it is longer: producers in
     /// <see cref="s_batchStridedWriters"/> and 2-D convolutions, alone or with their fused epilogue, whose value is read elsewhere only by
     /// <see cref="s_stridedReaders"/>). An input qualifies when it is produced by a
-    /// launch of this segment (not a view, another concatenation, a segment input or output), appears once, and its slice
+    /// launch of this segment (not a view, a segment input or output; another concatenation only into a contiguous slice when it
+    /// is nestable, <see cref="IsNestableConcat"/>; a reshaped value only into a contiguous slice, <see cref="TryPlanReshapedSlice"/>), appears once, and its slice
     /// starts 256-byte aligned and spans a multiple of 16 bytes per outer index, the alignment kernels may assume for vector
     /// loads and stores. Off with <c>SHARPLIGHT_NO_CONCAT_IN_PLACE=1</c>. The slice values get the concatenation output as
     /// their liveness root, so the output stays allocated from the first producer to the last reader of any slice.
@@ -155,8 +162,14 @@ public sealed partial class GraphLowerer
                 continue;
             }
 
+            if (contiguous && producers.TryGetValue(input, out var reshape) && reshape.Op.Name == "Reshape")
+            {
+                TryPlanReshapedSlice(concat, input, reshape, offset, bytes, producers);
+                continue;
+            }
+
             bool produced = producers.TryGetValue(input, out var producer) && producer.Op.Category != OpCategory.View
-                            && producer.Op.Name != "Concat";
+                            && (producer.Op.Name != "Concat" || (contiguous && IsNestableConcat(producer, consumers)));
             // A plain fused elementwise kernel stores each element through the output's strides with scalar stores, so it fills a slice
             // strided along every outer axis at any element offset (the concatenation is its value's only reader).
             bool stridedWrite = !contiguous && produced && stridedWriters.Contains(input) && consumers.GetValueOrDefault(input) == 1
@@ -178,6 +191,55 @@ public sealed partial class GraphLowerer
             _concatSlices[input] = (y, offset, null);
             _concatSliceRoots.Add(y);
         }
+    }
+
+    /// <summary>
+    /// A concatenation input that is a reshaped view of another value P (an RNN step state [B, H] as [1, 1, B, H] in the ONNX
+    /// translator's bidirectional output, #527): in a contiguous slice P is computed densely in the slice's bytes, so the view of it
+    /// is the slice and the concatenation copies nothing for it. P must be produced by a launch of this segment (not a view nor a
+    /// concatenation), have the input's element count, static dims (or bound-1 outer ones), the output's type, no slice of its own and
+    /// not be a segment output; any number of other readers may read it (the slice is dense).
+    /// </summary>
+    private void TryPlanReshapedSlice(Node concat, Value input, Node reshape, long offset, long bytes, Dictionary<Value, Node> producers)
+    {
+        var y = concat.Output;
+        var source = reshape.Inputs[0];
+        if (!producers.TryGetValue(source, out var producer) || producer.Op.Category == OpCategory.View || producer.Op.Name == "Concat"
+            || source.Type != y.Type || source.Type.BlockSize != 1 || source.Type.IsQuantized || input.Type != y.Type
+            || source.Shape.Dims.Any(d => d.IsSymbolic && Bound(d) != 1) || input.Shape.Dims.Any(d => d.IsSymbolic && Bound(d) != 1)
+            || BoundShape(source.Shape).Aggregate(1L, (a, b) => a * b) != BoundShape(input.Shape).Aggregate(1L, (a, b) => a * b)
+            || offset % 256 != 0 || bytes % 16 != 0 || bytes <= 0 || _segmentOutputs.Contains(input) || _segmentOutputs.Contains(source)
+            || _concatSlices.ContainsKey(source) || _concatSlices.ContainsKey(input) || _channelsLastParts.ContainsKey(source)
+            || _channelsLastParts.ContainsKey(input) || concat.Inputs.Count(i => i == input) != 1)
+        {
+            return;
+        }
+
+        _concatSlices[source] = (y, offset, null);
+        _denseConcatSlices.Add(source);
+        _concatSliceRoots.Add(y);
+    }
+
+    /// <summary>
+    /// True when the concatenation <paramref name="inner"/> may itself be computed in a contiguous slice of the concatenation reading
+    /// it (#527: the ONNX translator's per-step direction concatenations inside the time concatenation of a bidirectional RNN, and
+    /// <c>ConcatMany</c>'s chunks of more than 64 inputs): the outer concatenation is its only reader, it is lowered by the plain
+    /// concatenation path (not channels-last, not read by convs as parts, not over a symbolic axis 0) and has no permuted input
+    /// computed in place (those write a segment output's write group, <see cref="TryPlanPermutedSlice"/>). Its own inputs then go
+    /// into its slices, which lie in the outer output.
+    /// </summary>
+    private bool IsNestableConcat(Node inner, Dictionary<Value, int> consumers)
+    {
+        var v = inner.Output;
+        int axis = inner.Attributes.Get<int>("axis");
+        if (axis < 0)
+        {
+            axis += v.Rank;
+        }
+
+        return consumers.GetValueOrDefault(v) == 1 && !_channelsLastConcats.ContainsKey(v) && !_channelsLastParts.ContainsKey(v)
+               && !_convConcats.ContainsKey(v) && !(axis == 0 && v.Shape.Dims[0].IsSymbolic)
+               && !inner.Inputs.Any(_permutedSliceInputs.ContainsKey);
     }
 
     /// <summary>
@@ -314,7 +376,7 @@ public sealed partial class GraphLowerer
         return y with
         {
             ByteOffset = y.ByteOffset + slice.ByteOffset, Type = v.Type, Shape = BoundShape(v.Shape), Symbol = v.Shape.Symbol,
-            Strides = slice.Strides ?? y.Strides,
+            Strides = slice.Strides ?? (_denseConcatSlices.Contains(v) ? TensorRef.DenseStrides(BoundShape(v.Shape)) : y.Strides),
         };
     }
 
