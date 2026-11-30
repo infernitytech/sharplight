@@ -122,11 +122,23 @@ public static class WellKnown
     /// <summary>
     /// Packed-sequence graph of a sparse (SPLADE) model with the inputs of <see cref="EmbedGraph"/>: the masked-LM logits of every token,
     /// max-pooled over each sequence and activated as the model's <see cref="Models.CanonicalKeys.SparseActivation"/> says; output
-    /// <see cref="SparseEmbeddingsOutput"/> [B, V] (one weight per vocabulary entry, mostly zero).
+    /// <see cref="SparseEmbeddingsOutput"/> [B, V] (one weight per vocabulary entry, mostly zero). Models with
+    /// <see cref="Models.CanonicalKeys.SparsePositionTopK"/> = k emit [T, 2k] instead: per token its k largest logits, then their vocabulary
+    /// indices (as floats); the embedder activates, folds (<see cref="SparseFoldIndexWeight"/>) and pools them.
     /// </summary>
     public const string SparseEmbedGraph = "sparse_embed";
     /// <summary>Name of the output of <see cref="SparseEmbedGraph"/>.</summary>
     public const string SparseEmbeddingsOutput = "sparse_embeddings";
+    /// <summary>
+    /// Inference-free query weights of a sparse model (f32 [V], read on the host): a query is its tokens (no special tokens), each weighted
+    /// by its entry (sentence-transformers' SparseStaticEmbedding, the query side of OpenSearch's doc-only models).
+    /// </summary>
+    public const string SparseQueryWeight = "sparse_query.weight";
+    /// <summary>
+    /// Vocabulary folding of a sparse model (integer [V], read on the host): entry i's weight moves to entry index[i] (the largest weight wins;
+    /// Linkup SparseUp's vocab_fold_index merges case and leading-space variants of a word).
+    /// </summary>
+    public const string SparseFoldIndexWeight = "sparse_fold.index";
     /// <summary>Name of the embedding graph output (pooled vectors).</summary>
     public const string EmbeddingsOutput = "embeddings";
     /// <summary>Name of the logits output of the decoder and classifier graphs.</summary>

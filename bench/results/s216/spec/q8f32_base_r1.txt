@@ -1,0 +1,4 @@
+device: vulkan:1 NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition (DiscreteGpu, 97887 MiB)
+mtp k=0 depth=47: tg median 48.6 min 48.4 max 48.8 tok/s, prompt + 1 token 35 ms (min 34)
+mtp k=1 depth=47: tg median 72.2 min 71.7 max 74.6 tok/s, prompt + 1 token 34 ms (min 34) acceptance 0.81 (285/351)
+mtp k=3 depth=47: tg median 86.1 min 79.3 max 100.5 tok/s, prompt + 1 token 34 ms (min 34) acceptance 0.67 (425/633)

@@ -141,7 +141,8 @@ public sealed class EngineOptions
     public int SpeculationMaxDraftRows { get; set; } = 16;
     /// <summary>
     /// Called once per finished request (any reason) with its usage and timings, for statistics and request logs. Runs on the
-    /// scheduler thread after the final chunk was written: keep it short and non-blocking; exceptions are ignored.
+    /// scheduler thread after the final chunk was written (an engine with several lanes calls it from each lane's thread, possibly at the same
+    /// time): keep it short, non-blocking and thread-safe; exceptions are ignored.
     /// </summary>
     public Action<FinishedRequest>? RequestFinished { get; set; }
 

@@ -25804,6 +25804,126 @@ MatMulEpilogueTests, FusionTests, MatMulTests, SkinnyGemmTests, DualGemmTests an
 * Non-row-invariant 2-8-row steps: the members run the skinny GEMM, or the `matvec` / `matvec_sk` fallback of `MatvecVariants` with
   per-member kernels (`matvec` above 2048 rows), so the multi form does not serve them either.
 
+## 216. Merged projections (`matvec_sk_multi`) in the row-invariant buckets: no end-to-end gain from 3 rows, capped at 2 (27B FP8 / Q8_0 f32, RTX PRO 6000) (2026-11-30)
+
+#156, follow-up of §131. `matvec_sk_multi` now takes `MV_COLS` 2-8, so the projections that share x can run as one launch in the
+row-invariant buckets too, each member with its own K split, rows per workgroup (`InvariantSplitKMatvecRows`) and fma chain. §131
+expected a gain from its profile. The steps do not show it, so only the 2-row bucket uses it by default. Raw data:
+[`bench/results/s216/`](../bench/results/s216).
+
+Conditions: RTX PRO 6000 Blackwell Max-Q, NVIDIA Vulkan device 1, desktop on the same GPU, `SHARPLIGHT_ROW_INVARIANT=8`, 100 greedy steps per
+size, base `main` 160e2322 built side by side. Q8_0 is run with `--exact-q8 1`: since #157 its Vulkan default is the int-dot matvec, which
+does not reach this kernel, so FP8 is the model that runs it by default.
+
+### 216.1 Every bucket merged (`SHARPLIGHT_MULTI_MATVEC_MAX_ROWS=8`)
+
+Minimum µs per launch, profiled, FP8, Vulkan (separate launches → merged; one profile each, taken before the cap; the raw profiles were not kept):
+
+| launches | 2 rows | 4 rows |
+|---|---:|---:|
+| [5120→10240] + [5120→6144] | 46.4 + 27.6 → 69.3 | 54.6 + 48.1 → 83.7 |
+| [5120→12288] + 2 x [5120→1024] | 52.4 + 2 x 12.2 → 61.1 | 75.1 + 2 x 17.3 → 83.9 |
+
+Unprofiled wall median ms per step, mean of the rounds (Vulkan 3 rounds, CUDA 2), change of merged against separate, range over rounds:
+
+| rows | Vulkan FP8 | Vulkan Q8_0 f32 | CUDA FP8 | CUDA Q8_0 f32 |
+|---|---|---|---|---|
+| 1 | 21.37 → 21.38 (-0.1 to +0.3 %) | 21.07 → 21.06 (0 %) | 20.89 → 20.87 (-0.1 to 0 %) | 19.85 → 19.88 (+0.1 to +0.3 %) |
+| 2 | 24.73 → 24.65 (-0.6 to +0.1 %) | 24.06 → 23.95 (-0.4 to -0.5 %) | 22.22 → 22.01 (-0.9 to -1.0 %) | 21.09 → 21.12 (-0.1 to +0.4 %) |
+| 3 | 28.61 → 28.81 (+0.5 to +0.9 %) | 28.28 → 28.51 (+0.7 to +0.8 %) | 26.08 → 25.90 (-0.6 to -0.8 %) | 24.82 → 24.83 (-0.9 to +1.0 %) |
+| 4 | 31.84 → 32.06 (+0.3 to +1.2 %) | 31.31 → 31.47 (+0.5 %) | 28.28 → 28.03 (-0.5 to -1.2 %) | 27.27 → 27.48 (-0.2 to +1.8 %) |
+| 8 | 54.52 → 54.88 (+0.4 to +1.1 %) | 53.89 → 54.04 (+0.3 %) | 44.92 → 45.33 (+0.6 to +1.2 %) | 43.10 → 43.10 (-0.4 to +0.4 %) |
+
+On Vulkan the merged launch is about 20 % shorter in the 4-row profile and 0.5-0.7 % slower in the step. The likely reason is that the
+separate launches have no barrier between them and overlap, which a profile's timestamps prevent; the overlap itself was not measured. Base ran
+before merged in every Vulkan round; the CUDA rounds alternate and drift by 1-5 % between rounds, so only the FP8 rows are clear there.
+
+### 216.2 What is on by default
+
+`GraphLowerer.MultiMatvecMaxRows` = 2 (`SHARPLIGHT_MULTI_MATVEC_MAX_ROWS=n`; 1 restores single rows only). It is one cap for all targets:
+CUDA's FP8 gain at 3-4 rows (under 1 %) is not matched by Q8_0. With the cap, SpecBench `--drafts 0,1,3 --depths 47` on Vulkan is unchanged
+(tg median tok/s, rounds 1 / 2, build order alternating; k = 0 of the Q8_0 base moves by 2.5 % between rounds):
+
+| build | k = 0 | k = 1 | k = 3 |
+|---|---|---|---|
+| FP8 base | 46.8 / 46.8 | 68.5 / 68.2 | 81.8 / 81.5 |
+| FP8 new | 46.7 / 46.7 | 68.3 / 68.3 | 81.6 / 81.6 |
+| Q8_0 f32 base | 48.6 / 47.4 | 72.2 / 70.3 | 86.1 / 83.8 |
+| Q8_0 f32 new | 47.4 / 47.4 | 70.8 / 70.6 | 83.8 / 83.7 |
+
+So the 2-row bucket's 0.4 % does not show in k = 1 either; it stays on for its 80 fewer dispatches per step and because it is not slower.
+The remaining distance of the f32 verification rows to the int-dot step is the f32 matvec's own cost at several columns.
+
+### 216.3 Correctness (RTX PRO 6000)
+
+| suite | result |
+|---|---|
+| `RowInvarianceTests`, Vulkan and CUDA, cap 2 and 8 | 0 failed (181 cases; with `MatvecStepKernelCodeTests` 182 on Vulkan) |
+| `VerificationRowInvarianceTests`, Vulkan, `SHARPLIGHT_TEST_LARGE=1` | 5 / 0 failed: Qwen3-0.6B, 27B Q8_0 and the 27B FP8 |
+| the same, CUDA | the two 27B cases fail, and fail with the same numbers on the base (session against decoder; verification rows equal single rows): #438 |
+| greedy CLI, k = 0 against k = 3, Vulkan (`ident.sh`) | identical: Q8_0 f32 and FP8, short / 2087-token / chat prompts |
+| the same, CUDA FP8 | short prompt identical, chat and long differ; all six outputs equal those of `main` (`ident_base/`), see #438 |
+| `*MatMul*`, `FusionTests`, K-quant decode, dual GEMM, Vulkan, after merging #60 | 374 cases, 4 failed (`SharedInputSingleRowMatchesSeparate`: all four fail on `main`, #60's bias cases and one older), 1 skipped |
+
+`SharedInputMatMul` covers 2-8 rows, except q8_0 (2-4 rows) and no q4_0: those differ on `main` too on Vulkan (#440).
+
+### 216.4 Commands
+
+```bash
+bench/results/s216/run.sh <base checkout> <out dir> <27B Q8_0 gguf> <27B FP8 dir> 2   # SHARPLIGHT_VK_DEVICES=<NVIDIA index>
+SHARPLIGHT_MULTI_MATVEC_MAX_ROWS=8 SHARPLIGHT_ROW_INVARIANT=8 bench/BatchBench/bin/Release/net11.0/BatchBench <model> --slots 8 --ctx 2048 \
+  --modes greedy --sizes 1,2,3,4,8 --reps 100 [--provider cuda] [--exact-q8 1]
+MODEL=<27B FP8 dir> bench/results/s216/ident.sh <out dir> fp8 vulkan
+```
+
+## 217. Multi-node: decode micro-batches inside one serving engine (scheduler lanes; two CPU workers, Qwen3-0.6B Q8_0, 8 chats: 150 → 202 tok/s, ITL 50 → 36 ms; one process on one stage's cores 207) (EPYC 7663, CPU workers) (2026-11-30)
+
+Issue #56, follow-up of §88.4 / §115.1 / §214. `InferenceEngine` takes several decoders of one model
+(`new InferenceEngine(IReadOnlyList<IBatchDecoder>, …)`, `ChatModelOptions.MicroBatches`, hosted `microBatches`, `sharplight serve
+--micro-batches`): one scheduler lane (thread, slots, queue, prefix cache) per decoder, each stepping as soon as its previous step returned,
+so over a pipeline one lane's step runs on one stage while the other's runs on the next. Requests go to the lane their first 64 prompt
+tokens and cache namespace hash to while it has a free slot and at most a quarter of its slots more sequences than the least loaded lane,
+else to the least loaded lane; metrics (one shared `EngineMetrics`), slots, drain and dispose cover all lanes. Lanes do not speculate
+(the loader serves one lane when speculation is configured). Measured with `PipelineBench --engine N --gen G` (new: N concurrent greedy
+requests of `--depth` random prompt tokens through an engine with `--groups` lanes, slots split over the lanes; tok/s over the whole round
+including prefill, ITL = decode time / (tokens − 1) per request). Raw output and commands in [`bench/results/s217/`](../bench/results/s217).
+
+Setup: 68a2a82ba96a (shared, load ~20), two CPU segment workers on loopback pinned to 16 cores each (80-95, 96-111), coordinator
+`--remote-only` on 4 other cores, `--split 3,2` (the LM-head stage was twice as slow at equal shares), 8 slots, 8 requests, 64 prompt
+tokens, 128 generated, sampling on the last stage. Two alternated rounds each:
+
+| 8 chats, 128 tokens each | tok/s (median of 3 rounds) | ITL median | worker executions per round | stage 1 / stage 2 worker ms per execution |
+|---|---:|---:|---:|---:|
+| two workers, 1 lane | 149.2, 152.0 | 50.2, 49.6 ms | 128 | 25.4 / 27.0 |
+| two workers, 2 lanes of 4 slots | **201.5, 202.8** | **36.4, 35.5 ms** | 256 | 15.0-17.0 / 22.3-22.9 |
+| two workers, 4 lanes of 2 slots | 161.1, 162.0 | 45.7, 45.7 ms | 512 | 18.0-19.1 / 29.0-31.5 |
+| one process, 16 cores, 1 lane | 207.6, 205.8 | 35.6, 36.0 ms | | |
+| one process, 16 cores, 2 lanes | 150.9, 144.9 | 49.1, 51.6 ms | | |
+| one process, 32 cores, 1 lane | 259.5, 254.0 | 29.1, 29.7 ms | | |
+
+- With one lane each stage idles while the other works (stage 2's round trip includes the 25 ms wait for stage 1). Two lanes keep both
+  busy: 1.35x throughput and lower ITL, about what one process on one stage's 16 cores gives. A CPU stage's time grows with its rows (4 rows
+  15-17 ms vs 8 rows 25 ms), which is what lets halving the batch pay; a memory-bound GPU decode step does not shrink with the rows, so
+  there the gain needs lanes as large as the single batch (more slots in total), see §88.
+- Four lanes over two stages add a second lane per stage that competes for the same cores (each worker runs two segments' lanes at once).
+- In one process lanes only cost: the lanes' steps compete for the same device (as §88 found for several decoders).
+- Not reached: the two-stage pipeline (32 cores in total) stays below one process on 32 cores (259 tok/s); the stages are not equal
+  (stage 2 holds the LM head and runs the sampling), and the coordinator's round trips are serial per lane.
+
+One GPU, a local CUDA stage plus a CUDA worker on the same RTX PRO 4500 (two processes time-slicing one GPU, so no overlap is possible;
+functional check only): 16 chats of 128 tokens, 1 lane 6206 / 5465 tok/s, 2 lanes 6025 / 5923 (ITL 2.5-2.8 ms), greedy tokens as in
+process. Numbers with one GPU per stage are a follow-up (gpus:2).
+
+`EngineLanesTests` (Serving.Tests: spreading, prefix affinity, a full preferred lane, drain / dispose, no speculation) and
+`EngineMicroBatchTests` (Distributed.Tests: a hosted chat model with four lanes over a local CPU stage and a CPU worker gives the greedy texts
+of one process) cover the code.
+
+```
+sharplight segment-worker Qwen3-0.6B-Q8_0.gguf --listen 127.0.0.1:7191 --cpu &      # taskset -c 80-95; the second on 96-111, port 7192
+PipelineBench Qwen3-0.6B-Q8_0.gguf --workers 127.0.0.1:7191,127.0.0.1:7192 --remote-only --split 3,2 --provider cpu --slots 8 --sizes 0 \
+  --groups 1,2,4,1,2,4 --engine 8 --gen 128 --reps 15                                  # taskset -c 60-63
+```
+
 ## 218. CUDA int-dot matvec at 2-8 rows: `__dp4a` instead of NVVM's unpacked `dot4add_i8packed`, branch-free K-quant scales, two weight rows per workgroup at 8 rows (Gemma 4 31B Q4_K_M steps at 3 / 4 rows 39.7 / 41.1 → 28.9 / 29.9 ms, Qwen3-8B Q4_K_M 10.15 / 10.37 → 7.83 / 8.05 ms; sums bit-identical) (RTX PRO 4500 Blackwell, CUDA) (2026-11-30)
 
 Issue #217, follow-up of §148.3. RTX PRO 4500 Blackwell (32 GB, 82 SMs), driver 595.112.07, CUDA provider. Raw data and script:

@@ -160,6 +160,24 @@ public static class CanonicalKeys
     /// </summary>
     public const string SparseActivation = "sparse.activation";
     /// <summary>
+    /// Activation between the masked-LM head's dense layer and its norm (string: "gelu", "gelu_tanh", "relu", "silu"); default the trunk's
+    /// <c>mlp.activation</c> (BERT's transform uses hidden_act; RoBERTa's lm_head, ModernBERT's head and DistilBERT's vocab_transform name theirs).
+    /// </summary>
+    public const string SparseHeadActivation = "sparse.head_activation";
+    /// <summary>Subtracted from the masked-LM logits before the activation (float, default 0; Linkup SparseUp's logit_shift).</summary>
+    public const string SparseLogitShift = "sparse.logit_shift";
+    /// <summary>Divides the shifted logits before the activation (float, default 1; Linkup SparseUp's logit_sigma).</summary>
+    public const string SparseLogitScale = "sparse.logit_sigma";
+    /// <summary>
+    /// Keeps only each token's this many largest weights before pooling over the sequence (int, default 0 = all; Linkup SparseUp's
+    /// position_top_k). The sparse graph then emits each token's top entries and the embedder pools them.
+    /// </summary>
+    public const string SparsePositionTopK = "sparse.position_top_k";
+    /// <summary>Whether the tokens of the query / document prompt take part in the max pooling (bool, default true; false for Linkup SparseUp).</summary>
+    public const string SparsePoolPrompt = "sparse.pool_prompt";
+    /// <summary>Whether a space is put in front of the text (not of the prompt) before tokenizing (bool, default false; byte-level BPE models trained so).</summary>
+    public const string SparseTextPrefixSpace = "sparse.text_prefix_space";
+    /// <summary>
     /// The recognition tasks of a vision-language model that reads text from an image (string[] of "name=prompt" entries, the first is the default, e.g.
     /// "text=Text Recognition:", "table=Table Recognition:"): the user-turn text the model is prompted with next to the image (<c>ITextRecognizer</c>).
     /// </summary>

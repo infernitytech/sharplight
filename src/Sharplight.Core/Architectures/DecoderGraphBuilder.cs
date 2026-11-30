@@ -204,6 +204,11 @@ internal sealed partial class DecoderGraphBuilder
                 packed[WellKnown.TokenClassifyGraph] = BuildPackedTokenClassifier();
             }
 
+            if (SparseHead.IsPresent(_src))
+            {
+                packed[WellKnown.SparseEmbedGraph] = BuildPackedSparse();
+            }
+
             if (IsDiffusion)
             {
                 packed[WellKnown.DenoiseGraph] = BuildDenoise();
@@ -546,6 +551,20 @@ internal sealed partial class DecoderGraphBuilder
         using (b.Group("output"))
         {
             TokenClassifierHead.Output(b, _src, OutputNorm(b, x), (v, weight) => _norm.Apply(b, v, weight, _hp.Eps, "token_classifier_norm"));
+        }
+
+        return b.Build();
+    }
+
+    // The sparse_embed graph of a bidirectional encoder with a masked-LM head (SPLADE on ModernBERT): the packed layers, the output norm, the head.
+    private ComputeGraph BuildPackedSparse()
+    {
+        var b = new GraphBuilder(WellKnown.SparseEmbedGraph, _src.Weight);
+        var inp = PackedSequences.Declare(b, tokenTypes: false);
+        var x = PackedLayers(b, inp);
+        using (b.Group("output"))
+        {
+            SparseHead.Output(b, _src, OutputNorm(b, x), inp.SequenceSpans, "gelu", (v, norm) => _norm.Apply(b, v, norm + ".weight", _hp.Eps, "mlm_head_norm"));
         }
 
         return b.Build();

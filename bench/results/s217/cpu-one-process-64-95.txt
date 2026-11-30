@@ -1,0 +1,9 @@
+device: cpu:0 AMD EPYC 7663 56-Core Processor (Cpu, 119209 MiB)
+stages: AMD EPYC 7663 56-Core Processor
+sampling: on the host (logits return)
+greedy: 12095,13,576,6722,315,15344,374,21718 " Paris. The capital of Italy is Rome"
+engine G=1 slots=8 requests=8 gen=128: median 259.5 tok/s (max 261.8), ITL median 29.09 ms
+engine G=2 slots=8 requests=8 gen=128: median 207.4 tok/s (max 210.7), ITL median 36.56 ms
+engine G=1 slots=8 requests=8 gen=128: median 254.0 tok/s (max 261.5), ITL median 29.73 ms
+engine G=2 slots=8 requests=8 gen=128: median 195.5 tok/s (max 196.7), ITL median 38.63 ms
+prefill 128 tok in chunks of 128: median 76.6 ms, 1670.0 tok/s
