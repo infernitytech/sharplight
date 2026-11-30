@@ -495,7 +495,7 @@ Trait abbreviations: GQA/MQA/MHA, MLA (latent attention), SWA (sliding window), 
 |---|---|---|---|---|---|---|
 | `domynedge` | Domyn Edge 4B (Base, SFT, Teacher-IF / Code / Math / STEM / Agentic) | sandwich norms, unweighted q norm + weighted k norm, rope and a 1025-token window only on the 64-wide-head layers, 256-wide NoPE full layers, 1/sqrt(head size) per layer | **supported** (HF and GGUF, `attention.layer_scales`) | - | domynedge (remote code) | hf/tiny-random-domynedge, gguf/tiny-random-domynedge-hf-f32.gguf, hf/Domyn-Edge-Teacher-IF |
 | `zaya1` | Zyphra ZAYA1-8B | CCA attention (grouped q/k conv with state, delayed value head), MLP router with EDA state and skip expert, residual scales | **missing** (#82) | CCA mixer, router | zaya1 | - |
-| `hy_v4_flash` | Tencent Hy4-flash | hy_v4 trunk + pooled DSA indexer, sliding MLA, Engram, latent experts | **supported** (HF and GGUF, tiny checkpoints vs llama.cpp; the real release as AtomicChat's 85 GB IQ2 GGUF vs llama.cpp HEAD on CPU, Vulkan and CUDA, section 26; images through the `hy_v4_flash` mmproj with M-RoPE, tiny VL checkpoint vs libmtmd, #127) | - | hy_v4_flash (no transformers class) | hf/tiny-random-hy-v4-flash, gguf/tiny-random-hy-v4-flash-f32.gguf, gguf/tiny-random-hy-v4-flash-vl-f32.gguf (+mmproj) |
+| `hy_v4_flash` | Tencent Hy4-flash | hy_v4 trunk + pooled DSA indexer, sliding MLA, Engram, latent experts | **supported** (HF and GGUF, tiny checkpoints vs llama.cpp; the real release as AtomicChat's 85 GB IQ2 GGUF vs llama.cpp HEAD on CPU, Vulkan and CUDA, section 26; images through the `hy_v4_flash` mmproj or the safetensors' `vit.*` tower with M-RoPE, tiny VL checkpoint vs libmtmd, #127, #480) | - | hy_v4_flash (no transformers class) | hf/tiny-random-hy-v4-flash, gguf/tiny-random-hy-v4-flash-f32.gguf, gguf/tiny-random-hy-v4-flash-vl-f32.gguf (+mmproj) |
 | `raon1` | KRAFTON Raon-1-mini, Raon-1-nano (KRAFTON's fork arch `raon1nano`) | RDA, gated NoPE MLA, manifold hyper-connections, PLE, MTP | **supported** for Raon-1-mini and Raon-1-nano (HF and GGUF; nano #123, with its MTP block) | — | raon1_mini, raon1_nano (remote code) | hf/tiny-random-raon1-mini(-steer), hf/tiny-random-raon1-nano, gguf/tiny-random-raon1-{mini,nano}-f32.gguf, gguf/Raon-1-mini(-preview), hf/Raon-1-nano, gguf/Raon-1-nano |
 | `inkling2` | Inkling-2-Small | Inkling 2 blocks without the loop | **supported** (#85, section 26; vision tower `inkling2v` #129) | - | inkling2 | hf/tiny-random-inkling2-small, hf/tiny-random-inkling2-small-vl |
 | `inkling2_loop` | Inkling-2-Mini | block attention residuals, looped layers | **supported** (section 25; GGUF #85; the same vision tower, #129, verified on the Small checkpoints) | - | inkling2_loop | hf/tiny-random-inkling2 |
@@ -596,8 +596,11 @@ single-session ids (`BatchedMultimodalTests`). Known differences from llama.cpp,
 counts M-RoPE time positions (an image's rows share one, so text after an image sees every image row plus a window of positions), Sharplight's
 counts cache rows (the tiny VL model's window, 64, covers the whole test sequence; #477); the pooled indexer keys are rotated at their first cache row,
 llama.cpp's at their first cell's (t, y, x) positions, which only matters in the sparse regime (context beyond `index_topk`, 2048 in the
-release) after an image (the tiny model's budget covers its prompts; #478). The Hugging Face import of the `vit.*` tower is not done (the
-release's safetensors load as text only; #480); the real release's tower was not run (#481).
+release) after an image (the tiny model's budget covers its prompts; #478). The Hugging Face import reads the `vit.*` tower
+too (`HyV4FlashVisionHfMapping`, #480: the same keys as the mmproj entry, pixel bounds and statistics from `processor_config.json`'s
+`image_processor`; a `projector_type` other than `rmsnorm_mlp_adapter` loads as text): the tiny checkpoint's safetensors give the GGUF's
+embeddings bit for bit on CPU and the same ids, with the text keys flat or below `text_config` as in the release
+(`HyV4FlashVisionImportTests`). The real release's tower was not run (#481).
 
 **gemma3 and idefics3 (#86, 2026-11-27).** `gemma3` (Gemma 3 4B/12B/27B): the SigLIP tower on the fixed `clip.vision.image_size` square (Pillow
 bilinear resize), trunk post-norm `v.post_ln`, 4×4 average pooling (`merger.pool.scale` `mean`), the soft-embedding RMS norm `mm.soft_emb_norm`
@@ -3886,7 +3889,7 @@ NariQ, harness-hub adapters.
 
 | # | Model | Released | dl30 / likes / trend | Format | Status |
 |---|---|---|---|---|---|
-| 1 | tencent/Hy4-flash, tencent/Hy4 | 2026-11-17 / 10-29 | 10.5k / 712 / 132, 2.9k / 335 / 70 | `hy_v4_flash`, `hy_v4_vl` | `hy_v4_flash` text model supported since #83 and verified on AtomicChat's IQ2 GGUF (#126, section 26); its vision tower runs from llama.cpp's `hy_v4_flash` mmproj since #127 (HF `vit.*` import and `hy_v4_vl` not mapped) |
+| 1 | tencent/Hy4-flash, tencent/Hy4 | 2026-11-17 / 10-29 | 10.5k / 712 / 132, 2.9k / 335 / 70 | `hy_v4_flash`, `hy_v4_vl` | `hy_v4_flash` text model supported since #83 and verified on AtomicChat's IQ2 GGUF (#126, section 26); its vision tower runs from llama.cpp's `hy_v4_flash` mmproj since #127 and from the safetensors (`vit.*`) since #480 (`hy_v4_vl` not mapped) |
 | 2 | RadixArk/DaisyRose-27B | 2026-11-18 | 3.2k / 388 / 101 | `qwen3_5` BF16 | imports (text); tokenizer identical, template renders. Not run (27B BF16) |
 | 3 | sensenova/SenseNova-Loop-9B (+ GGUF 118k) | 2026-11-17 | 3.3k / 741 / 88 | `sensenova_loop` | rejected (compatible-models section 9: layer loops) |
 | 4 | llamaindex/OCRia-1, Cloudflare/clairic, clairic-flash | 2026-11-13 / 10-16 / 11-12 | 419-1.2k / 85-350 | `qwen3_5` | import (text); tokenizer identical, templates render. Not run |
@@ -4220,7 +4223,7 @@ halves). The released files carry M-RoPE sections (llama.cpp's IMROPE after a pa
 that is the plain interleaved rope; image rows run on M-RoPE since #127 (section 7). Mappings: the HyV4Flash parts of `LatentDecoderGgufMapping` and `LatentDecoderHfMapping`; the HF import keeps each Engram module's
 table (no 127 GB concatenation) and turns the `lookup_table` tensor and the hash multipliers into the weights `engram.token_ids` /
 `engram.hash_multipliers` (the multipliers come from numpy's PCG64 seeded with `engram_seed` + 10007 · layer id: `NumpyRandom`, checked
-against numpy). The MTP block and the dfly draft layers are not imported (llama.cpp skips them too); the vision tower comes from an mmproj file (`hy_v4_flash` projector, #127, section 7).
+against numpy). The MTP block and the dfly draft layers are not imported (llama.cpp skips them too); the vision tower comes from an mmproj file (`hy_v4_flash` projector, #127, section 7) or the safetensors' `vit.*` tensors (#480).
 
 - Tiny checkpoint (`tools/mk_tiny_hy_v4_flash.py`: 5 layers, 2 sparse (index_topk 8, pools of 4, 8 indexer heads) and 3 sliding (window 8,
   twice the heads), 2 Engram modules, latent 24 < hidden 64, 3 streams), converted by llama.cpp HEAD a07831a's `convert_hf_to_gguf.py`

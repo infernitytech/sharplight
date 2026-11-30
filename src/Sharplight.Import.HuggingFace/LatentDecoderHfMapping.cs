@@ -103,6 +103,7 @@ internal sealed partial class LatentDecoderHfMapping : IHfArchitectureMapping
         else if (IsHyV4Flash(c))
         {
             AddHyV4FlashHyperParameters(md, a, c);
+            HyV4FlashVisionHfMapping.AddVisionHyperParameters(c, md, Architecture, hidden);
         }
         else if (IsHyV4(c))
         {
@@ -346,6 +347,26 @@ internal sealed partial class LatentDecoderHfMapping : IHfArchitectureMapping
                 continue;
             }
 
+            if (IsHyV4Flash(c) && HyV4FlashVisionHfMapping.IsVisionTensor(fullName))
+            {
+                // Hy4-flash's tower and rmsnorm_mlp_adapter projector; a tower with another projector is not imported.
+                if (HyV4FlashVisionHfMapping.VisionConfig(c) is null)
+                {
+                    continue;
+                }
+
+                if (HunyuanVlVisionHfMapping.MapVisionTensor(fullName, tensor) is { } mapped)
+                {
+                    collector.Add(mapped);
+                }
+                else
+                {
+                    collector.AddUnmapped(fullName);
+                }
+
+                continue;
+            }
+
             // Kimi K3: the text model below language_model.
             if ((IsKimiK3(c) ? KimiK3TextName(fullName) : fullName) is not { } name)
             {
@@ -364,7 +385,7 @@ internal sealed partial class LatentDecoderHfMapping : IHfArchitectureMapping
 
             if (IsHyV4Flash(c) && IsHyV4FlashSkipped(name))
             {
-                continue;   // the vision tower and the draft layers are not imported
+                continue;   // the draft layers and the MTP block are not imported
             }
 
             if (IsGlm5Next(c) && name.StartsWith("model.visual.", StringComparison.Ordinal))

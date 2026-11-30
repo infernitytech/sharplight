@@ -221,7 +221,7 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   `Mistral3VisionHfMapping` / `HfConfig`). Real-checkpoint references: `pixtral_hf_reference.py` (f32 activations on bf16 weights), `PixtralHfVisionTests`. GGUFs without `tokenizer.ggml.add_bos_token` take
   their BOS default from the pre-tokenizer preset (`PreTokenizerPreset.DefaultAddBos`), which must match llama-vocab.cpp's per-pre `add_bos`
   (ggml-org's pixtral-12b lost its BOS before #132 and flipped a token).
-  Hy4-flash (`hy_v4_flash` mmproj, #127, model-support section 7): the `latent_decoder` takes towers with hyper-connections / Engram and runs
+  Hy4-flash (`hy_v4_flash` mmproj, #127, or HF `vit.*`: `HyV4FlashVisionHfMapping`, #480; model-support section 7): the `latent_decoder` takes towers with hyper-connections / Engram and runs
   M-RoPE (`rope.sections` + `rope.sections_interleaved` + `rope.sections_extra_time`: positions [T, 4], the 4th axis rotates by time as in
   llama.cpp's graph); image rows skip Engram and hash as "no token". libmtmd is the reference (`TinyHyV4FlashVisionTests`; tools/mtmd_greedy.c,
   mtmd_image_embeddings.c). llama.cpp's sliding-window mask counts M-RoPE time positions, Sharplight's cache rows, so tiny VL models keep the

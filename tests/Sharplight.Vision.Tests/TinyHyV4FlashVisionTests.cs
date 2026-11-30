@@ -1,6 +1,7 @@
 using Sharplight.Imaging;
 using Sharplight.Llm;
 using Sharplight.Models;
+using Sharplight.Runtime;
 
 namespace Sharplight.Vision.Tests;
 
@@ -12,7 +13,8 @@ namespace Sharplight.Vision.Tests;
 /// reference: the image embeddings of tools/mtmd_image_embeddings.c (<c>reference-{image}.bin</c> next to the checkpoint) and the greedy ids of
 /// tools/mtmd_greedy.c for the raw prompt <c>The picture &lt;__media__&gt; shows</c> (libmtmd frames the image with the start / end tokens the chat
 /// template writes around the placeholder). sine-128x96.png needs no resize (whole 32-pixel merge units); cos-150x70.png is resized to 160×64,
-/// where Sharplight's bicubic filter and libmtmd's torch-style one differ slightly. Skipped without the files (artifact
+/// where Sharplight's bicubic filter and libmtmd's torch-style one differ slightly. The safetensors checkpoint itself (#480, <c>vit.*</c> tensors, tower
+/// in the primary source) must give the same. Skipped without the files (artifact
 /// <c>models/tiny-random-hy-v4-flash-vl-issue-127.tar.gz</c>, extract into ~/models).
 /// </summary>
 public class TinyHyV4FlashVisionTests
@@ -32,21 +34,23 @@ public class TinyHyV4FlashVisionTests
     };
 
     [Theory]
-    [InlineData("sine-128x96", 3, 4, false)]
-    [InlineData("sine-128x96", 3, 4, true)]
-    [InlineData("cos-150x70", 2, 5, false)]
-    [InlineData("cos-150x70", 2, 5, true)]
-    public void Tiny_hy_v4_flash_image_matches_llama_cpp(string image, int rows, int columns, bool gpu)
+    [InlineData("sine-128x96", 3, 4, false, false)]
+    [InlineData("sine-128x96", 3, 4, true, false)]
+    [InlineData("cos-150x70", 2, 5, false, false)]
+    [InlineData("cos-150x70", 2, 5, true, false)]
+    [InlineData("sine-128x96", 3, 4, false, true)]
+    [InlineData("sine-128x96", 3, 4, true, true)]
+    [InlineData("cos-150x70", 2, 5, false, true)]
+    [InlineData("cos-150x70", 2, 5, true, true)]
+    public void Tiny_hy_v4_flash_image_matches_llama_cpp(string image, int rows, int columns, bool gpu, bool huggingFace)
     {
         string png = Path.Combine(Dir, image + ".png");
         string reference = Path.Combine(Dir, $"reference-{image}.bin");
-        Assert.SkipUnless(File.Exists(Gguf) && File.Exists(Mmproj) && File.Exists(png) && File.Exists(reference), "tiny hy_v4_flash VL files not available");
+        bool checkpoint = huggingFace ? File.Exists(Path.Combine(Dir, "model.safetensors")) : File.Exists(Gguf) && File.Exists(Mmproj);
+        Assert.SkipUnless(checkpoint && File.Exists(png) && File.Exists(reference), "tiny hy_v4_flash VL files not available");
         var slot = gpu ? Env.Vulkan() : Env.Cpu();
         Assert.SkipWhen(slot is null, "no GPU device");
-        using var model = LlmModel.Load(TestHost.Loader, Gguf, new LlmLoadOptions
-        {
-            Devices = [slot!], ContextLength = 256, Auxiliary = { [AuxiliaryRoles.Mmproj] = Mmproj }, KvCacheType = Sharplight.Tensors.DataType.F32,
-        });
+        using var model = Load(slot!, huggingFace);
         Assert.True(model.Definition.Graphs.ContainsKey(WellKnown.DecodeMultimodalGraph));
         Assert.Equal(4, model.Definition.Property(WellKnown.PositionAxes, 1));
         using var vision = model.CreateVisionEncoder();
@@ -58,10 +62,18 @@ public class TinyHyV4FlashVisionTests
         var embeddings = vision.Encode(pre);
         var expected = Read(reference, pre.TokenCount, vision.EmbeddingSize);
         var (maxAbs, _, rms) = Env.Compare(embeddings, expected);
-        Console.Error.WriteLine($"hy_v4_flash {image} ({(gpu ? "GPU" : "CPU")}) vs libmtmd: max |diff| {maxAbs:E2} of range {expected.Max(MathF.Abs):F2}, relative rms {rms:E2}");
+        Console.Error.WriteLine($"hy_v4_flash {image} ({(huggingFace ? "HF" : "GGUF")}, {(gpu ? "GPU" : "CPU")}) vs libmtmd: max |diff| {maxAbs:E2} of range {expected.Max(MathF.Abs):F2}, relative rms {rms:E2}");
         // libmtmd's CPU GELU reads an f16 table (4e-4 relative rms on the aligned image); the resized one differs by the resampling filters as
         // well (torch-style bicubic in libmtmd, Pillow-style here; 9e-4).
         Assert.True(rms < (gpu ? 5e-3 : 2e-3), $"relative rms {rms}");
+
+        if (huggingFace && !gpu && File.Exists(Gguf) && File.Exists(Mmproj))
+        {
+            // The same f32 weights and preprocessing: the embeddings of the GGUF and its mmproj, bit for bit.
+            using var gguf = Load(slot!, huggingFace: false);
+            using var ggufVision = gguf.CreateVisionEncoder();
+            Assert.Equal(ggufVision.Encode(ggufVision.Preprocess(input)), embeddings);
+        }
 
         // M-RoPE rows of the image: (p, p + row, p + column); the text after it continues at p + max(columns + 1, rows).
         var mm = vision.Multimodal!;
@@ -78,8 +90,19 @@ public class TinyHyV4FlashVisionTests
         var ids = new Generator(session, model.Tokenizer, vision)
             .Generate(Prompt, [input], new TextGenerationOptions { MaxNewTokens = 16, Sampling = SamplingOptions.Greedy, StopAtEog = false })
             .Select(t => t.Id).ToArray();
-        Console.Error.WriteLine($"hy_v4_flash {image} ({(gpu ? "GPU" : "CPU")}) greedy: {string.Join(' ', ids)}");
+        Console.Error.WriteLine($"hy_v4_flash {image} ({(huggingFace ? "HF" : "GGUF")}, {(gpu ? "GPU" : "CPU")}) greedy: {string.Join(' ', ids)}");
         Assert.Equal(s_ids[image], ids);
+    }
+
+    private static LlmModel Load(DeviceSlot slot, bool huggingFace)
+    {
+        var options = new LlmLoadOptions { Devices = [slot], ContextLength = 256, KvCacheType = Sharplight.Tensors.DataType.F32 };
+        if (!huggingFace)
+        {
+            options.Auxiliary[AuxiliaryRoles.Mmproj] = Mmproj;
+        }
+
+        return LlmModel.Load(TestHost.Loader, huggingFace ? Dir : Gguf, options);
     }
 
     // int32 rows, int32 width, rows × width float32 (mtmd_image_embeddings.c).

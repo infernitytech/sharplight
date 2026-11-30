@@ -14,7 +14,8 @@ namespace Sharplight.Import.HuggingFace;
 /// reads the rope rows. Engram: each module keeps its own table (<c>layers.{i}.engram.table.weight</c>, head offsets within it); the token map
 /// (the <c>lookup_table</c> tensor extended by identity to the vocabulary) and the hash multipliers (numpy's generator seeded with
 /// <c>engram_seed</c> + 10007 · layer id, bounded by the compressed vocabulary) become the weights <c>engram.token_ids</c> /
-/// <c>engram.hash_multipliers</c>. The vision tower (<c>vit.</c>), the dfly draft layers and the MTP block are not imported.
+/// <c>engram.hash_multipliers</c>. The vision tower (<c>vit.</c>) is
+/// <see cref="HyV4FlashVisionHfMapping"/>'s; the dfly draft layers and the MTP block are not imported.
 /// </summary>
 internal sealed partial class LatentDecoderHfMapping
 {
@@ -170,9 +171,9 @@ internal sealed partial class LatentDecoderHfMapping
         ["mlp.routed_expert_up_proj.weight"] = "mlp.latent_up.weight",
     };
 
-    /// <summary>Whether a tensor outside the text model's layers is one the mapping skips (vision tower, draft layers, MTP block).</summary>
+    /// <summary>Whether a tensor outside the text model's layers is one the mapping skips (draft layers, MTP block).</summary>
     private static bool IsHyV4FlashSkipped(string name)
-        => name.StartsWith("vit.", StringComparison.Ordinal) || name.StartsWith("model.dfly_layers.", StringComparison.Ordinal)
+        => name.StartsWith("model.dfly_layers.", StringComparison.Ordinal)
             || name.StartsWith("model.mtp_layers.", StringComparison.Ordinal);
 
     /// <summary>
