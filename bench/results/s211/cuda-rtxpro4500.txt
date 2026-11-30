@@ -1,0 +1,16 @@
+ref/vit-base-patch16-224.json b1 on min 2.218 med 2.231 gpuMin 2.195 rms 1.2020537316162322e-06 ok True
+ref/vit-base-patch16-224.json b1 off min 2.233 med 2.246 gpuMin 2.218 rms 1.2020537316162322e-06 ok True
+ref/vit-base-patch16-224.json b8 on min 9.216 med 9.892 gpuMin 9.195 rms 1.1681170693767017e-06 ok True
+ref/vit-base-patch16-224.json b8 off min 9.293 med 9.945 gpuMin 9.251 rms 1.1681170693767017e-06 ok True
+ref/zoo/convnext-tiny.json b1 on min 1.137 med 1.145 gpuMin 1.125 rms 3.1944887524925805e-06 ok True
+ref/zoo/convnext-tiny.json b1 off min 1.142 med 1.146 gpuMin 1.125 rms 3.1944887524925805e-06 ok True
+ref/zoo/convnext-tiny.json b8 on min 4.048 med 4.233 gpuMin 4.027 rms 3.266909687165247e-06 ok True
+ref/zoo/convnext-tiny.json b8 off min 4.196 med 4.43 gpuMin 4.178 rms 3.266909687165247e-06 ok True
+fast ref/vit-base-patch16-224.json b1 on min 1.024 med 1.029 gpuMin 1.01 rms 0.0005288557674612071 ok False
+fast ref/vit-base-patch16-224.json b1 off min 1.042 med 1.05 gpuMin 1.028 rms 0.0005288557674612071 ok False
+fast ref/vit-base-patch16-224.json b8 on min 4.224 med 4.524 gpuMin 4.203 rms 0.000575953705339061 ok False
+fast ref/vit-base-patch16-224.json b8 off min 4.285 med 4.58 gpuMin 4.262 rms 0.000575953705339061 ok False
+fast ref/zoo/convnext-tiny.json b1 on min 0.827 med 0.836 gpuMin 0.817 rms 0.0007210031844922037 ok False
+fast ref/zoo/convnext-tiny.json b1 off min 0.843 med 0.855 gpuMin 0.829 rms 0.0007210031844922037 ok False
+fast ref/zoo/convnext-tiny.json b8 on min 2.512 med 2.533 gpuMin 2.497 rms 0.000786152723464788 ok False
+fast ref/zoo/convnext-tiny.json b8 off min 2.674 med 2.691 gpuMin 2.658 rms 0.000786152723464788 ok False

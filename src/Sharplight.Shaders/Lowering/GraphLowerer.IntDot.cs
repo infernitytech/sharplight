@@ -303,6 +303,17 @@ public sealed partial class GraphLowerer
             return fp8Copy.Copy;
         }
 
+        if (code is ActivationCode.SplitF16 or ActivationCode.ScaledF16 && shareable && NormSplitCopy(root, x, xStride, k, code) is { } splitCopy)
+        {
+            // The LayerNorm writes the split rows for some steps only; the others split into the same rows.
+            if (_quantizedActivations.TryAdd(cacheKey, splitCopy.Copy))
+            {
+                EmitActivationConversion(label, nodes, x, xStride, rowsPerLead, k, minRows, maxRows, code, splitCopy.Copy, splitCopy.Written);
+            }
+
+            return splitCopy.Copy;
+        }
+
         long rowsMax = x.Shape[0] * rowsPerLead;
         long[] shape = [rowsMax, code switch { ActivationCode.Fp8 => k + k / 32, ActivationCode.Fp4 => Fp4ActivationRowBytes(k), ActivationCode.F16 => 2 * k, ActivationCode.SplitF16 => 4 * k + 16, ActivationCode.ScaledF16 => 2 * k + 16, _ => k + k / 4 }];
         if (code == ActivationCode.Fp8)
@@ -365,12 +376,14 @@ public sealed partial class GraphLowerer
             ActivationCode.Fp4 => QuantizeFp4Kernel(k, xStride),
             ActivationCode.F16 when ranged => Lib("data.slang", "to_f16_ranged", Macros(("K", k), ("X_STRIDE", xStride), ("Y_RS", _rangeScales[quantized] + "ull"))),
             ActivationCode.F16 => Lib("data.slang", "to_f16", Macros(("K", k), ("X_STRIDE", xStride))),
-            ActivationCode.SplitF16 => Lib("data.slang", "split_rows", Macros(("K", k), ("X_STRIDE", xStride))),
-            ActivationCode.ScaledF16 => Lib("data.slang", "split_rows", Macros(("K", k), ("X_STRIDE", xStride), ("SPLIT_PARTS", 1))),
+            ActivationCode.SplitF16 or ActivationCode.ScaledF16 => SplitRowsKernel(code, k, xStride),
             _ => Lib("mmvq.slang", "quantize_q8_1", Macros(("K", k), ("X_STRIDE", xStride), ("KERNEL_QUANTIZE_Q8_1", 1))),
         };
         long valuesPerThread = code == ActivationCode.F16 ? 8 : 4;
-        Func<Bindings, Grid> grid = code is ActivationCode.SplitF16 or ActivationCode.ScaledF16 or ActivationCode.Fp4 || ranged
+        int splitLanes = code is ActivationCode.SplitF16 or ActivationCode.ScaledF16 ? SplitRowsLanes(k) : 0;
+        Func<Bindings, Grid> grid = splitLanes > 0
+            ? b => new Grid(Grid.Div(rows(b), 256 / splitLanes))
+            : code is ActivationCode.SplitF16 or ActivationCode.ScaledF16 or ActivationCode.Fp4 || ranged
             ? b => new Grid((uint)rows(b))
             : b => new Grid(Grid.Div(rows(b) * (k / valuesPerThread), 256));
         string what = code switch { ActivationCode.Fp8 => "fp8", ActivationCode.Fp4 => "fp4", ActivationCode.F16 => ranged ? "ranged f16" : "f16", ActivationCode.SplitF16 => "split f16", ActivationCode.ScaledF16 => "scaled f16", _ => "q8" };
@@ -378,6 +391,52 @@ public sealed partial class GraphLowerer
             [new KernelVariant(b => rows(b) >= minRows && rows(b) <= maxRows && !(written?.Invoke(rows(b)) ?? false), kernel, grid)],
             [Pointer(x), Pointer(quantized), TokenArg(x, rowsPerLead)],
             [x], [quantized]);
+    }
+
+    /// <summary>
+    /// Lanes per row of <c>split_rows_narrow</c> for rows of <paramref name="k"/> values (8 per lane and step, a power of two up to
+    /// the 32-lane subgroup), or 0 for <c>split_rows</c> (a 256-thread workgroup per row): rows up to <see cref="SplitRowsNarrowMaxK"/> values, where split_rows
+    /// leaves most of its threads idle (ConvNeXt-tiny's 96-value rows: 12 of 256; #69).
+    /// </summary>
+    private int SplitRowsLanes(long k)
+    {
+        if (!DiagnosticSwitches.SplitRowsNarrow || k > SplitRowsNarrowMaxK || _opt.SubgroupSize != 32 || !_opt.Has(DeviceFeatures.SubgroupOps))
+        {
+            return 0;
+        }
+
+        int lanes = 1;
+        while (lanes < 32 && lanes * 8 < k)
+        {
+            lanes *= 2;
+        }
+
+        return lanes;
+    }
+
+    /// <summary>
+    /// Longest rows <c>split_rows_narrow</c> takes: RTX PRO 4500 (CUDA), ConvNeXt-tiny b8, 25088 rows of 384 values 46.6 → 32.4 us,
+    /// but 768-value rows 13.7 → 15.6 us (three dependent steps per lane), so those keep split_rows.
+    /// </summary>
+    private const long SplitRowsNarrowMaxK = 512;
+
+    /// <summary>The split pass (<c>split_rows</c> or <c>split_rows_narrow</c>, see <see cref="SplitRowsLanes"/>) for <paramref name="code"/>.</summary>
+    private CompiledKernel SplitRowsKernel(ActivationCode code, long k, long xStride)
+    {
+        int lanes = SplitRowsLanes(k);
+        var macros = Macros(("K", k), ("X_STRIDE", xStride));
+        if (code == ActivationCode.ScaledF16)
+        {
+            macros["SPLIT_PARTS"] = "1";
+        }
+
+        if (lanes == 0)
+        {
+            return Lib("data.slang", "split_rows", macros);
+        }
+
+        macros["SPLIT_LANES"] = lanes.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        return Lib("data.slang", "split_rows_narrow", macros);
     }
 
     /// <summary>Macros of <c>quantize_fp8</c> writing <paramref name="quantized"/> (with its dense scale copy when it has one).</summary>

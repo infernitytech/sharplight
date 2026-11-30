@@ -25367,3 +25367,70 @@ Not measured: Blackwell; `MatMulId` models (their experts take the f32 grouped G
 (`micro.txt`'s few 2-3 ms Vulkan outliers at small row counts are idle-clock launches; `micro-small.txt` repeats those).
 
 Reproduce: `bench/results/s208/micro.sh vulkan|cuda f16`, `bench/results/s208/model.sh <model> <name>` (`PY` = a python with numpy).
+
+## 211. Split-f16 activations written by the producing LayerNorm, a narrow split pass for short rows (strict: convnext-tiny b8 4.20 → 4.05 ms, vit-base b8 9.29 → 9.22 ms, b1 2.24 → 2.22 ms; fast precision: convnext b8 2.67 → 2.51 ms; outputs unchanged) (RTX PRO 4500 Blackwell, CUDA) (2026-11-30)
+
+Issue #69 (roadmap "ONNX latency parity", open gap "strict Vulkan against ORT's TF32", §37 / §98). The split-f16 GEMM (strict default for
+f32 weights) reads its activations as row-scaled hi / lo f16 halves (`split_rows`, data.slang: per row 4K + 16 bytes, 1 / split_scale of
+the row's largest magnitude at the end). Until now every split GEMM launched `split_rows` over its f32 input.
+
+What changed:
+
+- **LayerNorm writes the split rows** (`GraphLowerer.SplitCopies.cs`, rows.slang `LN_SPLIT`). `ProducerSplitCopy` predicts from the
+  segment that a MatMul with constant f32 weights reads the LayerNorm's output on the split GEMM (the `PlanMatMul` conditions: not
+  `CoopUsable`, `SplitHalfGemmUsable`, fast precision or no `SmallCoopGrid`). The LayerNorm then also stores the split rows (`ScaledF16`, the hi
+  halves only, under fast precision) for the steps the GEMM runs (more than `MatvecMaxRows` rows; `layernorm_wg` up to 65535 rows).
+  `QuantizedActivations` hands them to the GEMM and keeps `split_rows` only for the other steps. Once the whole segment is lowered,
+  `ReadersUseCopy` decides whether the norm can also skip its f32 rows (`LN_SPLIT` 2). That holds for every LayerNorm in both models;
+  graph outputs and elementwise readers keep them (`LN_SPLIT` 1). The split values come from the same normalized f32 values as before,
+  so outputs are bit-identical (same parity RMS on and off).
+  - `layernorm_wg` (wide rows, vit's 768) adds a workgroup max after the normalization. `layernorm_cs` (ConvNeXt's channel-strided
+    view) needs each row's max before any split value is stored: rows up to 384 values keep their normalized values in registers
+    (`LNC_KEEP`), longer ones walk the 32-value blocks twice.
+  - Both store the split parts by lane pairs, one 32-bit word per lane (the even lane both hi halves, the odd lane both lo halves).
+    The first version stored 16-bit halves: `layernorm_cs` then took 16.5 µs instead of the plain 11.1 µs at b8 (now 12.4 µs).
+- **`split_rows_narrow`**: rows up to 512 values (`SplitRowsNarrowMaxK`) take 8-32 subgroup lanes per row and 8-32 rows per workgroup.
+  `split_rows` gives a row a 256-thread workgroup at 8 values per thread, so ConvNeXt's 96-value rows used 12 of 256 threads. This
+  serves the splits that no LayerNorm writes: GELU outputs, which come from GEMM epilogues and split-K reductions, where no workgroup
+  sees a whole row. Measured at b8: 384-value rows 46.6 → 33.6 µs. At 768
+  values it was slower (13.7 → 15.6 µs, three dependent steps per lane), so wider rows keep `split_rows`.
+- Switches: `SHARPLIGHT_NORM_SPLIT_COPY=0` and `SHARPLIGHT_SPLIT_ROWS_NARROW=0` restore the old launches.
+
+### 211.1 Models
+
+`bench/results/s211/ab.sh cuda 1 8` (OnnxBench, 60 runs / 8 s, min ms; "off" = both switches 0; same build, alternated; driver 595.112.07):
+
+| model | batch | strict off | strict on | fast off | fast on |
+|---|---|---|---|---|---|
+| vit-base-patch16-224 | 1 | 2.233 | 2.218 | 1.042 | 1.024 |
+| vit-base-patch16-224 | 8 | 9.293 | 9.216 | 4.285 | 4.224 |
+| convnext-tiny | 1 | 1.142 | 1.137 | 0.843 | 0.827 |
+| convnext-tiny | 8 | 4.196 | 4.048 | 2.674 | 2.512 |
+
+Parity RMS against the ORT references is identical on and off (vit 1.20e-6 / 1.17e-6, convnext 3.19e-6 / 3.27e-6 strict). Fast
+precision exceeds OnnxBench's strict tolerance, the same way with and without the change (5.3e-4 to 7.9e-4, TF32's class).
+resnet50 / mobilenetv2 / yolov10n keep their parity (no LayerNorm-fed or short-row splits).
+
+GPU profile (`--profile`, b8, per call):
+
+| launch | before | after |
+|---|---|---|
+| vit `layernorm_wg` (1576 rows, writes split, no f32) | 8.2 µs | 9.8-10.6 µs |
+| vit `split_rows` [768→2304] / [768→3072] (LayerNorm-fed) | 5.7 / 6.0 µs | — |
+| convnext `layernorm_cs` (54 calls) | 11.1 µs | 12.4 µs |
+| convnext `split_rows` LayerNorm-fed [96→384] / [192→768] / [384→1536] / [768→3072] | 38.4 / 11.8 / 5.5 / 3.7 µs | — |
+| convnext GELU-fed [384→96] (`split_rows_narrow`) | 46.6 µs | 33.6 µs |
+
+What remains of the strict gap is the split GEMM's three products. The GELU-fed splits are about 2 % of the time on both models:
+vit [3072→768] 13.6 µs × 12, convnext [384→96] / [1536→384] / [768→192] / [3072→768]. Writing them in the producing GEMM's store
+would need a per-K-block activation scale in gemm_cm2's split read instead of the per-row one (follow-up issue).
+
+### 211.2 Tests
+
+`NormSplitCopyTests` (the wide and channel-strided LayerNorm → f32-weight matmuls against the CPU, strict and fast: matvec rows,
+the split GEMM, an extra elementwise reader, a graph-output norm, rows kept in registers and walked twice; with the lo halves zeroed
+on purpose six of its cases fail). `NormSplitCopyKernelCodeTests` (every `LN_SPLIT` / part-count form and `split_rows_narrow`
+compile to SPIR-V and CUDA C++ without a device). `SplitHalfGemmTests` (K = 96 / 384 run `split_rows_narrow`), `RowOpTests`,
+`NormTests`, `FusionTests`, `MatMulTests` and the other GEMM / conv / norm-copy classes pass on CUDA
+(`SHARPLIGHT_TEST_PROVIDER=cuda`). This host has no working Vulkan driver: the Vulkan numbers and test runs are a follow-up issue.
+Raw data: `bench/results/s211/`.
