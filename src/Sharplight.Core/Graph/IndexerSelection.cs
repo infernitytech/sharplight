@@ -22,10 +22,22 @@ namespace Sharplight.Graph;
 /// The key cache rows hold [NVFP4-rounded key | raw key] (attribute <c>nvfp4</c>): positions are scored with the rounded half, mean groups average
 /// the raw half and round the mean to NVFP4 (Kolibri 1.1).
 /// </param>
+/// <param name="PoolRopeSections">
+/// M-RoPE sections of the pooled or mean keys' rotation (attribute <c>pool_rope_sections</c>, 4 values; null = plain rope at the group's first
+/// position): a key rotates at the positions [time, row, column, extra] of its group's first cache row, read from the position cache input
+/// (f32 [ctx, 1, 4], written next to the key cache), each rotated pair taking its axis by the <c>Rope</c> op's section rules.
+/// </param>
+/// <param name="PoolRopeInterleaved">The sections cycle pair by pair (attribute <c>pool_rope_interleaved</c>, IMROPE).</param>
 internal sealed record IndexerSelection(int Budget, int Group, bool Pooled, int Local, bool Tail, bool PerHead, bool Mean = false, float PoolNormEps = 0f,
     int PoolRopeDims = 0, float PoolRopeBase = 10000f, int CandidateGroup = 0, bool PoolRopeGptj = false, bool PoolRopeLast = false, bool OwnGroup = false,
-    int Sink = 0, bool Nvfp4 = false)
+    int Sink = 0, bool Nvfp4 = false, int[]? PoolRopeSections = null, bool PoolRopeInterleaved = false)
 {
+    /// <summary>Position axes of the position cache rows (M-RoPE: time, row, column, extra).</summary>
+    public const int PositionAxes = 4;
+
+    /// <summary>Whether the pooled or mean keys rotate at their first cache row's stored M-RoPE positions (a position cache input).</summary>
+    public bool PoolRopePositions => PoolRopeSections is not null;
+
     /// <summary>Values per key cache row for keys of <paramref name="dims"/> channels: [key | gate] (pooled) or [rounded | raw] (NVFP4) hold two halves.</summary>
     public int RowValues(int dims) => Pooled || Nvfp4 ? 2 * dims : dims;
 
@@ -53,8 +65,54 @@ internal sealed record IndexerSelection(int Budget, int Group, bool Pooled, int 
     /// <summary>Index of the candidates input (after q, key cache, [head weights], [position gate], [pool norm]).</summary>
     public int CandidateInput => 2 + (PerHead ? 0 : 1) + PoolInputs;
 
-    /// <summary>Index of the first input after the fixed ones (q, key cache, [head weights], [position gate or pool norm], [candidates]): the multi-sequence tables.</summary>
-    public int TableInput => CandidateInput + (CandidateGroup > 0 ? 1 : 0);
+    /// <summary>Index of the position cache input (<see cref="PoolRopePositions"/>; after q, key cache, [head weights], [position gate], [pool norm]).</summary>
+    public int PositionInput => CandidateInput + (CandidateGroup > 0 ? 1 : 0);
+
+    /// <summary>
+    /// Index of the first input after the fixed ones (q, key cache, [head weights], [position gate or pool norm], [candidates], [position cache]):
+    /// the multi-sequence tables.
+    /// </summary>
+    public int TableInput => PositionInput + (PoolRopePositions ? 1 : 0);
+
+    /// <summary>
+    /// The position axis of rotated pair <paramref name="pair"/> with <see cref="PoolRopeSections"/> (llama.cpp's M-RoPE sector rules, as the
+    /// <c>Rope</c> op); 0 without sections.
+    /// </summary>
+    public int PoolRopeAxisOf(int pair)
+    {
+        if (PoolRopeSections is not { Length: PositionAxes } s || (s[0] <= 0 && s[1] <= 0 && s[2] <= 0))
+        {
+            return 0;
+        }
+
+        int sector = pair % (s[0] + s[1] + s[2] + s[3]);
+        if (PoolRopeInterleaved)
+        {
+            if (sector % 3 == 1 && sector < 3 * s[1])
+            {
+                return 1;
+            }
+
+            if (sector % 3 == 2 && sector < 3 * s[2])
+            {
+                return 2;
+            }
+
+            return sector % 3 == 0 && sector < 3 * s[0] ? 0 : 3;
+        }
+
+        if (sector < s[0])
+        {
+            return 0;
+        }
+
+        if (sector < s[0] + s[1])
+        {
+            return 1;
+        }
+
+        return sector < s[0] + s[1] + s[2] ? 2 : 3;
+    }
 
     /// <summary>Reads and validates the attributes of an IndexerTopK node.</summary>
     /// <exception cref="ArgumentException">The attributes are inconsistent.</exception>
@@ -66,7 +124,7 @@ internal sealed record IndexerSelection(int Budget, int Group, bool Pooled, int 
         var selection = new IndexerSelection((int)budget, (int)group, score == "pooled", (int)a.Get("local", 0L), a.Get("tail", false), a.Get("per_head", false),
             score == "mean", a.Get("pool_norm_eps", 0f), (int)a.Get("pool_rope_dims", 0L), a.Get("pool_rope_base", 10000f),
             (int)a.Get("candidate_group", 0L), a.Get("pool_rope_style", "neox") == "gptj", a.Get("pool_rope_last", false), a.Get("own_group", false),
-            (int)a.Get("sink", 0L), a.Get("nvfp4", false));
+            (int)a.Get("sink", 0L), a.Get("nvfp4", false), a.Get<int[]?>("pool_rope_sections", null), a.Get("pool_rope_interleaved", false));
         if (budget < 1 || group < 1 || budget % group != 0)
         {
             throw new ArgumentException($"IndexerTopK needs k >= 1 as a multiple of group (k {budget}, group {group}).");
@@ -100,6 +158,12 @@ internal sealed record IndexerSelection(int Budget, int Group, bool Pooled, int 
         if (selection.Nvfp4 && selection.Pooled)
         {
             throw new ArgumentException("IndexerTopK: nvfp4 key rows cannot be pooled groups.");
+        }
+
+        if (selection.PoolRopeSections is { } sections && (sections.Length != PositionAxes || sections.Any(x => x < 0) || sections.Sum() <= 0
+            || !selection.CompleteGroups || selection.PoolRopeDims == 0))
+        {
+            throw new ArgumentException("IndexerTopK: pool_rope_sections needs 4 sections (not negative, not all 0), pooled or mean groups and pool_rope_dims.");
         }
 
         return selection;

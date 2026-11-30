@@ -28,7 +28,11 @@ through that run), and on manual dispatch. Runs of one ref queue instead of canc
 runs in its own job (`macos-bench`, in parallel with the suites): the defaults and a set of switches at 128 and 512 prompt
 tokens, then the prefill's kernel list.
 
-The macOS job runs the Vulkan suite in four time-boxed parts (`-class` filters in the workflow's `env`):
+The CPU micro benchmarks (kernel tiers, int-gemm-sweep, int-tile, silu, int-pack, int-dot, attention notices) run first in
+`macos-bench` (#549, "Job layout" below).
+
+Two jobs run the Vulkan suite in four time-boxed parts (`-class` filters in the workflow's `env`): `macos-arm64` the Cpu suite,
+the smoke tests and core; `macos-vulkan` the other three:
 
 | Part | Classes | Tests (pass / skip) | Time on `macos-15` (earlier rounds; run 46233111362) |
 | --- | --- | --- | --- |
@@ -39,11 +43,35 @@ The macOS job runs the Vulkan suite in four time-boxed parts (`-class` filters i
 
 Counts of main run [46233111362](https://github.com/infernitytech/sharplight/actions/runs/46233111362) (commit 8ac1e3aa, the first with
 #323; no failed test in any part, #336). That run took 2.5-4x the earlier times, so the core part, which reported all 814 tests,
-still hit its 60-minute box and failed the job; the box is 90 minutes now.
+still hit its 60-minute box and failed the job; the box was 90 minutes after that and is 120 since #549.
 
 Compiled kernels persist between runs: the workflow points `SHARPLIGHT_COMPILATION_CACHE` (the per-user artifact store,
 `FileCompilationCache`) at `.kernel-cache` in the workspace and restores / saves it with `actions/cache`, keyed by the kernel
-sources. Stale entries never hit, so an older cache is only a partial speed-up.
+sources (`macos-kernels-core-` / `macos-kernels-rest-`, one per job). Stale entries never hit, so an older cache is only a
+partial speed-up.
+
+### Job layout and the 240-minute timeouts (#549)
+
+Main runs 46355779625, 46391135587 and 46412148426 were cancelled at the job timeout of the single job that then held everything.
+A job cancelled this way loses every `::notice` / `::error` of its steps, the M1 micro benchmarks of its first minutes included.
+
+| Run | core | MMQ | quantized | remaining | Kernel cache saved |
+| --- | --- | --- | --- | --- | --- |
+| 46317118261 (9f5d78a7) | 67 min | 3 min | 9 min | 46 min | yes |
+| 46328547718 (77165114) | 90 min (box) | 17 min | 17 min | 60 min (box) | yes |
+| 46355779625, 46391135587, 46412148426 | 90 min (box) | 45 min (box) | 60 min (box) | cancelled after 35-38 min | no (skipped) |
+
+- **Cold kernel caches.** 77165114 changed `cuda_mma.slang`, which `matmul`, `mmq`, `attention`, `moe`, `chunked` and other kernels
+  include, dddcba32 changed `common.slang`: a kernel's cache key hashes every file it includes, so almost every kernel compiled again.
+- **Nothing saved.** The save step had `if: success() || failure()` and GitHub skips that in a cancelled job, so all three timed-out
+  runs restored the cache of 46328547718 and compiled everything again (the caches API shows no newer entry). It is `always()` now.
+- **Not explained by that alone:** MMQ took 17 min in 46328547718, whose kernels were cold too, and more than 45 min afterwards,
+  while the Metal job's quantized part (which includes MMQ) stayed at 11 min through the same runs. That points at MoltenVK's
+  pipelines and not at Slang. Candidate, unmeasured: `VulkanDevice.SavePipelineCache` writes the whole driver blob (up to 256 MB,
+  stale MSL included) after every compile that created a pipeline. The `kernel-cache` notices show the cache's size and its largest entries.
+
+The step boxes of `macos-arm64`, `macos-vulkan` and `macos-bench` now add up to less than their job timeouts, so a suite that
+hangs ends at its own box (`tools/xunit-run.py` annotates it) and the rest of the job is kept.
 
 ## Vulkan through MoltenVK
 

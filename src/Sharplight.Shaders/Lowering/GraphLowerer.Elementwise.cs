@@ -286,26 +286,7 @@ public sealed partial class GraphLowerer
 
         var pitches = ElementwiseCodegen.Pitches(shape);
         long inner = shape.Length == 0 ? 1 : pitches[0];
-
-        var sb = new StringBuilder();
-        sb.AppendLine("#include \"math_ext.slang\"");
-        sb.AppendLine("struct Params {");
-        for (int i = 0; i < inputs.Count; i++)
-        {
-            sb.AppendLine($"  {ElementwiseCodegen.PointerType(inputs[i].Type)}* in{i};");
-        }
-
-        for (int i = 0; i < outputs.Count; i++)
-        {
-            sb.AppendLine($"  {ElementwiseCodegen.PointerType(outputs[i].Ref.Type)}* out{i};");
-        }
-
-        sb.AppendLine("  uint n;");
-        sb.AppendLine("};");
-        sb.AppendLine("[shader(\"compute\")] [numthreads(256, 1, 1)]");
-        sb.AppendLine("void main(uint3 dtid : SV_DispatchThreadID, uniform Params p) {");
-        sb.AppendLine("  uint idx = dtid.x; if (idx >= p.n) return;");
-        ElementwiseCodegen.AppendCoordinates(sb, "  ", shape, pitches);
+        var body = new StringBuilder();
         for (int i = 0; i < inputs.Count; i++)
         {
             bool customLoad = loads is not null && loads.ContainsKey(i);
@@ -314,27 +295,59 @@ public sealed partial class GraphLowerer
                 : ElementwiseCodegen.Load(inputs[i], i, shape);
             if (load is not null)
             {
-                sb.AppendLine($"  {(IsIntLocal(inputs[i].Type) && !customLoad ? "int" : "float")} a{i} = {load};");
+                body.AppendLine($"  {(IsIntLocal(inputs[i].Type) && !customLoad ? "int" : "float")} a{i} = {load};");
             }
         }
 
         foreach (var statement in stmts)
         {
-            sb.AppendLine("  " + statement);
+            body.AppendLine("  " + statement);
         }
 
         for (int i = 0; i < outputs.Count; i++)
         {
-            sb.AppendLine($"  p.out{i}[{ElementwiseCodegen.Offset(outputs[i].Ref, shape)}] = {ElementwiseCodegen.Store(outputs[i].Ref.Type, outputs[i].Expr)};");
+            body.AppendLine($"  p.out{i}[{ElementwiseCodegen.Offset(outputs[i].Ref, shape)}] = {ElementwiseCodegen.Store(outputs[i].Ref.Type, outputs[i].Expr)};");
         }
 
-        sb.AppendLine("}");
+        Node[] nodeList = [.. nodes];
+        TensorRef[] outRefs = [.. outputs.Select(o => o.Ref)];
+        var part = new LaunchPart(name, nodeList, shape, symbol, inputs, outRefs, [.. inputs.Select(r => ElementwiseCodegen.PointerType(r.Type))],
+            [.. outRefs.Select(r => ElementwiseCodegen.PointerType(r.Type))], body.ToString(), [], inputs, outRefs, EmitAlone);
+        if (!TryBatch(part))
+        {
+            EmitAlone();
+        }
 
-        var kernel = _compiler.Compile("elementwise.slang", sb.ToString(), "main", _opt.Target, Macros(), _opt.Cache);
-        KernelArg count = symbol is null ? new UIntArg((uint)ElementwiseCodegen.ElementCount(shape)) : new SymbolArg(symbol, inner);
-        Emit(name, nodes,
-            [Always(kernel, b => new Grid(Grid.Div((symbol is not null ? b[symbol] : shape.Length == 0 ? 1 : shape[0]) * inner, 256)))],
-            [.. inputs.Select(r => (KernelArg)Pointer(r)), .. outputs.Select(o => (KernelArg)Pointer(o.Ref)), count],
-            inputs, outputs.Select(o => o.Ref));
+        void EmitAlone()
+        {
+            var sb = new StringBuilder();
+            sb.AppendLine("#include \"math_ext.slang\"");
+            sb.AppendLine("struct Params {");
+            for (int i = 0; i < inputs.Count; i++)
+            {
+                sb.AppendLine($"  {ElementwiseCodegen.PointerType(inputs[i].Type)}* in{i};");
+            }
+
+            for (int i = 0; i < outputs.Count; i++)
+            {
+                sb.AppendLine($"  {ElementwiseCodegen.PointerType(outputs[i].Ref.Type)}* out{i};");
+            }
+
+            sb.AppendLine("  uint n;");
+            sb.AppendLine("};");
+            sb.AppendLine("[shader(\"compute\")] [numthreads(256, 1, 1)]");
+            sb.AppendLine("void main(uint3 dtid : SV_DispatchThreadID, uniform Params p) {");
+            sb.AppendLine("  uint idx = dtid.x; if (idx >= p.n) return;");
+            ElementwiseCodegen.AppendCoordinates(sb, "  ", shape, pitches);
+            sb.Append(body);
+            sb.AppendLine("}");
+
+            var kernel = _compiler.Compile("elementwise.slang", sb.ToString(), "main", _opt.Target, Macros(), _opt.Cache);
+            KernelArg count = symbol is null ? new UIntArg((uint)ElementwiseCodegen.ElementCount(shape)) : new SymbolArg(symbol, inner);
+            Emit(name, nodeList,
+                [Always(kernel, b => new Grid(Grid.Div((symbol is not null ? b[symbol] : shape.Length == 0 ? 1 : shape[0]) * inner, 256)))],
+                [.. inputs.Select(r => (KernelArg)Pointer(r)), .. outRefs.Select(o => (KernelArg)Pointer(o)), count],
+                inputs, outRefs);
+        }
     }
 }

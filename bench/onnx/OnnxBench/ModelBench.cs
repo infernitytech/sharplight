@@ -202,6 +202,16 @@ internal sealed class ModelBench(BenchArguments arguments, ReferenceManifest man
     private void CheckParity(CompiledModel compiled, ComputeGraph graph, RunParameters run, int batch)
     {
         var outputs = graph.Outputs.Select(o => (o.Key, Data: TensorCodec.ReadOutput(compiled, o.Key, o.Value, run))).ToList();
+        if (Environment.GetEnvironmentVariable("ONNXBENCH_DUMP_OUTPUTS") is { Length: > 0 } dumpDir)
+        {
+            // Raw f32 outputs of the parity run, one file per output in graph order, for bitwise A/B between builds (#476).
+            Directory.CreateDirectory(dumpDir);
+            for (int i = 0; i < outputs.Count; i++)
+            {
+                File.WriteAllBytes(Path.Combine(dumpDir, $"out{i}.f32"), System.Runtime.InteropServices.MemoryMarshal.AsBytes(outputs[i].Data.AsSpan()).ToArray());
+            }
+        }
+
         var comparisons = new List<object>();
         bool allOk = true;
         double worstRms = 0;

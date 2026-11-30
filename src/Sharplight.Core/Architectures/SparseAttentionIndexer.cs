@@ -26,7 +26,9 @@ namespace Sharplight.Architectures;
 /// (<c>attention.indexer.k_norm.weight</c>, no bias) and not rotated, the cache rows hold its projections [pool_value · k | pool_gate · k]
 /// (<c>pool_gate</c> [D, D]), and the pooled key is RMS-normed (<c>attention.indexer.pool_norm.weight</c> [D]) and its rope dimensions rotated at
 /// the position of the pool's first member (the layer's rope base and pairing). With <see cref="SparseAttentionIndexerOptions.PoolOwn"/> the
-/// query's own pool is always attended and the budget's other pools are the best earlier ones.
+/// query's own pool is always attended and the budget's other pools are the best earlier ones. With M-RoPE (image rows, #478) a position cache
+/// next to the key cache keeps every row's rotary positions [time, row, column, extra], and a pooled key rotates at its first row's positions
+/// with the layer's sections (llama.cpp's <c>pool_pos</c>, transformers' <c>indexer_position_ids</c>), not at its first cache row.
 /// </remarks>
 internal sealed class SparseAttentionIndexer(SparseAttentionIndexerOptions options)
 {
@@ -49,6 +51,27 @@ internal sealed class SparseAttentionIndexer(SparseAttentionIndexerOptions optio
         Group = group,
     };
 
+    /// <summary>
+    /// Whether the layer below <paramref name="prefix"/> needs a position cache (<see cref="CreatePositionCache"/>): value-pooled keys rotated
+    /// with M-RoPE sections.
+    /// </summary>
+    public bool NeedsPositionCache(Func<string, WeightInfo?> weights, string prefix, int ropeDims, int[] sections)
+        => options.Pooled && sections.Length == IndexerSelection.PositionAxes && ropeDims > 0 && options.RopeStyle != "none"
+            && weights(prefix + "attention.indexer.pool_value.weight") is not null;
+
+    /// <summary>
+    /// The position cache of the layer below <paramref name="group"/>: f32 [ctx, 1, 4], the M-RoPE positions [time, row, column, extra] every key
+    /// cache row was rotated at (exact integers in f32, written by a CacheWrite like the keys).
+    /// </summary>
+    public static StateDefinition CreatePositionCache(string group) => new()
+    {
+        Name = $"{group}.indexer_position_cache",
+        Type = DataType.F32,
+        Shape = new Shape(Dim.Sym(WellKnown.ContextSymbol), 1, IndexerSelection.PositionAxes),
+        Kind = StateKind.KeyCache,
+        Group = group,
+    };
+
     /// <summary>Emits the indexer of one layer: writes its key cache rows and returns the selected positions i32 [T, budget].</summary>
     /// <param name="b">Graph under construction.</param>
     /// <param name="h">Normalized layer input [T, hidden].</param>
@@ -59,8 +82,12 @@ internal sealed class SparseAttentionIndexer(SparseAttentionIndexerOptions optio
     /// <param name="rotate">Applies the indexer's rotary embedding to a [T, heads, <paramref name="ropeDims"/>] tensor.</param>
     /// <param name="logPositions">ln(pos + 1) of every row (<see cref="ScalableSoftmax.LogPositions"/>) when the model has SSMax factors.</param>
     /// <param name="ropeBase">Rotary base of the layer (value-pooled keys rotate at their first member's position with it).</param>
+    /// <param name="mrope">
+    /// M-RoPE pooled keys: the layer's position cache (<see cref="CreatePositionCache"/>), the rows' rotary positions i32 [T, 4] (as the
+    /// <c>Rope</c> op sees them), the sections and whether they are interleaved; null rotates pooled keys at their first cache row.
+    /// </param>
     public Value Select(GraphBuilder b, Value h, Value queryInput, string prefix, StateDefinition keyCache, int ropeDims, Func<Value, Value> rotate,
-        Value? logPositions = null, float ropeBase = 10000f)
+        Value? logPositions = null, float ropeBase = 10000f, (StateDefinition Cache, Value Positions, int[] Sections, bool Interleaved)? mrope = null)
     {
         bool valuePooled = options.Pooled && b.HasWeight(prefix + "attention.indexer.pool_value.weight");
         int heads = (int)b.Weight(prefix + "attention.indexer.head_weights.weight").Shape[0].Fixed;
@@ -122,6 +149,14 @@ internal sealed class SparseAttentionIndexer(SparseAttentionIndexerOptions optio
             {
                 attributes = attributes.With("pool_rope_dims", (long)ropeDims).With("pool_rope_base", ropeBase).With("pool_rope_style", options.RopeStyle)
                     .With("pool_rope_last", options.RopeLast);
+                if (mrope is { } m)
+                {
+                    // Every row's rotary positions next to its key; a pool rotates at its first row's (as the query at its own).
+                    var positions = b.State(m.Cache);
+                    b.CacheWrite(positions, b.Reshape(b.Emit1("Cast", [m.Positions], Attributes.From(("type", "f32"))), 0, 1, IndexerSelection.PositionAxes));
+                    attributes = attributes.With("pool_rope_sections", m.Sections).With("pool_rope_interleaved", m.Interleaved);
+                    inputs = [.. inputs, positions];
+                }
             }
         }
 

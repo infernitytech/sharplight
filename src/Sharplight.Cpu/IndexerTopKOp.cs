@@ -18,6 +18,8 @@ internal sealed unsafe class IndexerTopKOp : CpuOp
     private readonly TRef? _poolGate;    // pooled groups: [G, D] gate offset per member
     private readonly TRef? _poolNorm;    // pooled or mean groups with a norm: the norm weight [D]
     private readonly double[]? _poolInvFreq; // pooled or mean groups with rotated keys: base^(-2i/R) per rotated pair
+    private readonly TRef? _positions;   // M-RoPE pooled keys: the position cache f32 [ctx, 1, 4] (positions of each key cache row)
+    private readonly int[]? _poolAxes;    // M-RoPE pooled keys: the position axis of each rotated pair
     private readonly TRef _y;
     private readonly IndexerSelection _selection;
     private readonly int _heads;
@@ -43,8 +45,20 @@ internal sealed unsafe class IndexerTopKOp : CpuOp
     public override string Name => "IndexerTopK";
 
     public IndexerTopKOp(TRef q, TRef keys, TRef? weights, TRef? poolGate, TRef? poolNorm, TRef y, IndexerSelection selection, string offsetScalar, TRef? rows = null,
-        int slots = 1, KvPages? pages = null, long compression = 1, TRef? candidates = null)
+        int slots = 1, KvPages? pages = null, long compression = 1, TRef? candidates = null, TRef? positions = null)
     {
+        _positions = positions;
+        if (selection.PoolRopePositions)
+        {
+            if (positions is null || positions.Type != DataType.F32 || positions.Dims[0] != keys.Dims[0]
+                || positions.Dims[^1] != IndexerSelection.PositionAxes)
+            {
+                throw new ArgumentException("IndexerTopK: pool_rope_sections needs an f32 position cache [ctx, 1, 4] with the key cache's rows.");
+            }
+
+            _poolAxes = [.. Enumerable.Range(0, selection.PoolRopeDims / 2).Select(selection.PoolRopeAxisOf)];
+        }
+
         _compression = Math.Max(1, compression);
         _candidates = candidates;
         _q = q;
@@ -449,7 +463,7 @@ internal sealed unsafe class IndexerTopKOp : CpuOp
         }
 
         float* pooledKey = (float*)System.Runtime.CompilerServices.Unsafe.AsPointer(ref pooled[0]);
-        NormAndRotate(pooledKey, g);
+        NormAndRotate(pooledKey, g, slot >= 0 ? _pages!.Row(slot, g * group) : rowBase + g * group);
         return new KeyRef(-1, pooledKey);
     }
 
@@ -487,13 +501,13 @@ internal sealed unsafe class IndexerTopKOp : CpuOp
             Nvfp4.RoundGroups(mean, mean);
         }
 
-        NormAndRotate(key, g);
+        NormAndRotate(key, g, slot >= 0 ? _pages!.Row(slot, g * group) : rowBase + g * group);
         return new KeyRef(-1, key);
     }
 
     // RMS-normalizes a pooled or mean key (times the norm weight) and rotates its R rope channels (the first or the last R, neox or gptj pairs)
-    // at the group's first position, when the selection asks for it.
-    private void NormAndRotate(float* key, long g)
+    // at the group's first position (M-RoPE: at the positions stored for the group's first cache row), when the selection asks for it.
+    private void NormAndRotate(float* key, long g, long firstRow)
     {
         if (_selection.PoolNormEps > 0f)
         {
@@ -516,9 +530,10 @@ internal sealed unsafe class IndexerTopKOp : CpuOp
             int half = _poolInvFreq.Length;
             float* rotated = key + (_selection.PoolRopeLast ? _dims - 2 * half : 0);
             long position = g * _selection.Group;
+            float* axes = _positions is null ? null : (float*)_positions.P + firstRow * _positions.Strides[0];
             for (int i = 0; i < half; i++)
             {
-                double theta = position * _poolInvFreq[i];
+                double theta = (axes is null ? position : (long)axes[_poolAxes![i]]) * _poolInvFreq[i];
                 float cos = (float)Math.Cos(theta);
                 float sin = (float)Math.Sin(theta);
                 int first = _selection.PoolRopeGptj ? 2 * i : i;
