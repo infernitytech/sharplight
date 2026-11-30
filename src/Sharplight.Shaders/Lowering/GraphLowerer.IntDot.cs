@@ -181,7 +181,7 @@ public sealed partial class GraphLowerer
             }
 
             // Buckets with row-invariant rows keep the single-row layout (same K split per row).
-            var layout = IntDotLayout(InvariantBucket(columns) ? 1 : columns, n, chunks);
+            var layout = IntDotLayout(InvariantBucket(columns) ? 1 : columns, n, chunks, w.Type, weights.Length > 1);
             var macros = Macros(("WFMT", format), ("K", k), ("N", n), ("Y_STRIDE", n), ("ROW_BYTES", w.Type.ByteSize(k) + "ull"),
                 ("MQ_COLS", columns), ("MQ_ROWS", layout.Rows), ("MQ_SG", layout.Subgroups), ("MQ_LPR", layout.LanesPerRow),
                 ("DUAL", weights.Length - 1), ("KERNEL_MMVQ", 1));
@@ -193,6 +193,14 @@ public sealed partial class GraphLowerer
             if (IntDotMinRows(w.Type) == 1 && _opt.Target == ShaderTarget.SpirV)
             {
                 macros["MQ_FMA_CHAIN"] = "1";
+            }
+
+            if (columns > 1)
+            {
+                foreach (var (name, value) in DiagnosticSwitches.IntDotExtraMacros)
+                {
+                    macros[name] = value;
+                }
             }
 
             int bucket = columns;
@@ -532,7 +540,7 @@ public sealed partial class GraphLowerer
     /// Weight rows per workgroup and subgroups per workgroup of the int-dot matvec: enough threads along K to keep
     /// several chunks per thread in flight, and more rows per workgroup for more activation rows (amortizes x loads).
     /// </summary>
-    private (int Rows, int Subgroups, int LanesPerRow) IntDotLayout(int columns, long n, long chunks)
+    private (int Rows, int Subgroups, int LanesPerRow) IntDotLayout(int columns, long n, long chunks, DataType type, bool dual)
     {
         if (DiagnosticSwitches.IntDotLayout is { } forced)
         {
@@ -550,11 +558,17 @@ public sealed partial class GraphLowerer
 
         // CUDA C++ (NVRTC) compiles lose more than the shared activation loads gain: on the RTX 4090, one weight row per workgroup
         // takes Qwen3-8B / Qwen3.8 27B / Gemma 4 31B Q4_K_M decode steps at 4 rows from 11.1 / 36.5 / 44.8 to 7.3 / 23.9 / 27.2 ms, at
-        // 8 rows from 18.1 / 51.7 / 61.3 to 11.3 / 37.6 / 49.1 ms (benchmarks section 137). The subgroups stay those of the shared
-        // layout, so every output row keeps its K split and its sums, bit for bit.
+        // 8 rows from 18.1 / 51.7 / 61.3 to 11.3 / 37.6 / 49.1 ms (benchmarks section 137). Since the kernel's CUDA form uses __dp4a
+        // (#217, section 218), two rows sharing the activation loads win back where those dominate: single (not dual) matmuls at 8
+        // rows, and at 4 rows Q6_K (64-value chunks) and vocabulary-wide heads. The dual form keeps one row (its accumulators
+        // double). The subgroups stay those of the shared layout, so every output row keeps its K split and its sums, bit for bit.
         if (rowsPerGroup > 1 && DiagnosticSwitches.IntDotCudaSingleRow && _compiler.CompilesCuda(_opt.Target))
         {
-            rowsPerGroup = 1;
+            rowsPerGroup = !dual && n % 2 == 0 && (columns >= 8 || (columns >= 4 && (type == DataType.Q6_K || n >= 65536))) ? 2 : 1;
+            if (DiagnosticSwitches.IntDotCudaRows is { } table && table.TryGetValue((dual ? "d" : "") + columns, out int forcedRows) && n % forcedRows == 0)
+            {
+                rowsPerGroup = forcedRows;
+            }
         }
 
         return (rowsPerGroup, subgroups, _opt.SubgroupSize);
