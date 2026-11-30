@@ -77,6 +77,13 @@ internal sealed unsafe class PhysicalDeviceInfo
     /// <summary>Provider-neutral features (<see cref="DeviceFeatures"/>) this device supports.</summary>
     public IReadOnlySet<string> Features { get; }
     public bool VulkanMemoryModel { get; }
+    /// <summary>Device scope in the Vulkan memory model (a feature of its own).</summary>
+    public bool VulkanMemoryModelDeviceScope { get; }
+    /// <summary>
+    /// Whether workgroups of one dispatch can hand results to each other (<c>LoweringOptions.CrossWorkgroupFences</c>): the coherent
+    /// accesses need device scope in the Vulkan memory model, and MoltenVK has no Metal equivalent to translate them to.
+    /// </summary>
+    public bool CrossWorkgroupFences => VulkanMemoryModel && VulkanMemoryModelDeviceScope && !PortabilitySubset;
     /// <summary>8-bit access to uniform buffers and push constants (optional: enabled only where supported).</summary>
     public bool UniformAndStorageBuffer8BitAccess { get; }
     /// <summary>16-bit access to uniform buffers and push constants (optional: enabled only where supported).</summary>
@@ -211,6 +218,7 @@ internal sealed unsafe class PhysicalDeviceInfo
         ComputeFullSubgroups = vulkan13 && f13.computeFullSubgroups;
         ShaderFloat16 = f12.shaderFloat16;
         VulkanMemoryModel = f12.vulkanMemoryModel;
+        VulkanMemoryModelDeviceScope = f12.vulkanMemoryModelDeviceScope;
         UniformAndStorageBuffer8BitAccess = f12.uniformAndStorageBuffer8BitAccess;
         UniformAndStorageBuffer16BitAccess = f11.uniformAndStorageBuffer16BitAccess;
         CooperativeMatrix = coop.cooperativeMatrix;
@@ -500,6 +508,7 @@ internal sealed unsafe class PhysicalDeviceInfo
             ["integer_dot_product"] = IntegerDotProduct.ToString(),
             ["max_shared_memory"] = MaxSharedMemory.ToString(),
             ["compute_units"] = ComputeUnits.ToString(),
+            ["cross_workgroup_fences"] = CrossWorkgroupFences.ToString(),
             ["threads_per_compute_unit"] = ThreadsPerComputeUnit.ToString(),
             ["max_push_constants"] = MaxPushConstants.ToString(),
             ["memory_budget"] = MemoryBudgetExt.ToString(),

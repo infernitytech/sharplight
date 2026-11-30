@@ -263,11 +263,18 @@ public sealed class SlangCompiler : IDisposable
             });
     }
 
+    /// <summary>
+    /// Kernel macro that compiles a SPIR-V kernel for the Vulkan memory model: required by <c>loadCoherent</c> / <c>storeCoherent</c>, the
+    /// accesses to data one workgroup of a launch writes and another one reads.
+    /// </summary>
+    internal const string VulkanMemoryModelMacro = "SL_VULKAN_MEMORY_MODEL";
+
     private byte[] CompileUncached(IGlobalSession gs, string name, string source, string entryPoint, ShaderTarget target, IReadOnlyDictionary<string, string> macros)
     {
         try
         {
-            using var session = new SlangKernelSession(gs, Format(target), Profile(target), _libraryDir, [.. macros, .. TargetMacros(target)]);
+            using var session = new SlangKernelSession(gs, Format(target), Profile(target), _libraryDir, [.. macros, .. TargetMacros(target)],
+                target == ShaderTarget.SpirV && macros.ContainsKey(VulkanMemoryModelMacro) ? "vk_mem_model" : null);
             session.Link(Path.GetFileNameWithoutExtension(name) + "_" + entryPoint, Path.Combine(_libraryDir, name), source, entryPoint);
             var code = session.GenerateCode();
             if (target is not ShaderTarget.Metal and not ShaderTarget.CudaSource)

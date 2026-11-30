@@ -362,6 +362,9 @@ uint64_t kv_row(uint64_t base, uint j)
 // (rows per lane group and batch), DEC_BC (keys per batch = DEC_R * DEC_WG / KLANES), DEC_MAX_SPLITS, DEC_MIN_KEYS
 // (multiple of DEC_BC), DEC_TARGET_WG (workgroups the split count aims for), DEC_INVARIANT_ROWS (optional: launches of up to
 // this many rows split like single-row launches, so every row's result equals that of a launch of its own).
+#ifndef SL_VULKAN_MEMORY_MODEL
+#define SL_VULKAN_MEMORY_MODEL 0   // SlangCompiler.VulkanMemoryModelMacro
+#endif
 #ifndef DEC_FUSED_COMBINE
 #define DEC_FUSED_COMBINE 0   // decode: merge the split partials in the last workgroup of a row (see the end of decode)
 #endif
@@ -438,6 +441,18 @@ void decode_range(uint t, uint* rt, int* seq, out uint jLo, out uint L, out uint
 }
 #endif
 
+// Accesses to the partials. With the fused combine, one workgroup of the launch reads what others wrote. On SPIR-V, fences alone do not
+// make plain accesses visible across workgroups: an SM whose L1 holds a partial's cache line (its neighbour in the line was merged there
+// earlier) may read the old bytes (#433, RTX 4090). Those kernels compile for the Vulkan memory model and make every store available and
+// every load visible at device scope. The separate combine launch runs behind a barrier; on CUDA the fence makes plain accesses visible.
+#if DEC_FUSED_COMBINE && SL_VULKAN_MEMORY_MODEL
+#define DEC_PART_LOAD(ptr) loadCoherent<4, MemoryScope.Device>(ptr)
+#define DEC_PART_STORE(ptr, value) storeCoherent<4, MemoryScope.Device>(ptr, value)
+#else
+#define DEC_PART_LOAD(ptr) (*(ptr))
+#define DEC_PART_STORE(ptr, value) *(ptr) = (value)
+#endif
+
 #if defined(KERNEL_DECODE_COMBINE) || (defined(KERNEL_DECODE) && DEC_FUSED_COMBINE)
 #define DC_WG 128
 #define DC_D4 (DV / 4)                                  // float4 columns of a partial row
@@ -455,7 +470,7 @@ groupshared float4 dcAcc[DC_SL * DC_D4];
 
 float4 load4(float* ptr)
 {
-    return *(float4*)ptr;
+    return DEC_PART_LOAD((float4*)ptr);
 }
 
 // Merges the ns split partials of head h of query row t into o (DC_WG threads, tid the thread's index). The split
@@ -474,8 +489,8 @@ void decode_combine_row(float* part, float* o, float* sinks, uint h, uint t, uin
     for (uint k = 0; k < (DEC_MAX_SPLITS + DC_WG - 1) / DC_WG; k++)
     {
         uint s = tid + k * DC_WG;
-        ms[k] = s < ns ? base[s * rowStride + DV] : -1e30;
-        ls[k] = s < ns ? base[s * rowStride + DV + 1] : 0.0;
+        ms[k] = s < ns ? DEC_PART_LOAD(base + s * rowStride + DV) : -1e30;
+        ls[k] = s < ns ? DEC_PART_LOAD(base + s * rowStride + DV + 1) : 0.0;
         M = max(M, ms[k]);
     }
     // First round of partial rows, issued before the statistics are reduced.
@@ -3419,11 +3434,11 @@ void decode(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Param
         else
         {
             float* dst = p.part + ((uint64_t(split) * p.T + t) * HQ + h) * DEC_PS;
-            dst[d] = num;
+            DEC_PART_STORE(dst + d, num);
             if (d == 0)
             {
-                dst[DV] = M;
-                dst[DV + 1] = lsum;
+                DEC_PART_STORE(dst + DV, M);
+                DEC_PART_STORE(dst + DV + 1, lsum);
             }
         }
     }
