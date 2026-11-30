@@ -16,7 +16,7 @@ internal partial class ParameterPanelViewModel : ObservableObject
 {
     private readonly string _file;
     private readonly ParameterPresetFile _stored;
-    private readonly IReadOnlyList<ParameterPreset> _builtIn;
+    private IReadOnlyList<ParameterPreset> _builtIn;
     private bool _applying;
 
     /// <param name="storage">The page storage.</param>
@@ -33,9 +33,10 @@ internal partial class ParameterPanelViewModel : ObservableObject
         Apply(_stored.Last);
         foreach (var parameter in parameters)
         {
-            parameter.PropertyChanged += (_, _) =>
+            parameter.PropertyChanged += (_, args) =>
             {
-                if (!_applying)
+                // Showing or hiding a parameter or replacing its options (for the chosen model) does not change its value.
+                if (!_applying && args.PropertyName is not (nameof(ParameterViewModel.IsVisibleNow) or nameof(ChoiceParameterViewModel.Choices)))
                 {
                     IsModified = true;
                 }
@@ -116,6 +117,57 @@ internal partial class ParameterPanelViewModel : ObservableObject
     /// <param name="key">The parameter.</param>
     /// <param name="visible">Whether it is shown.</param>
     public void SetVisible(string key, bool visible) => Find<ParameterViewModel>(key).IsVisibleNow = visible;
+
+    /// <summary>
+    /// Replaces the default of the number or choice parameter <paramref name="key"/> (a page takes it from the chosen model). The value follows when it still is
+    /// the old default; a value the user changed stays. <see cref="IsModified"/> does not change.
+    /// </summary>
+    /// <param name="key">The parameter.</param>
+    /// <param name="value">The new default, as <see cref="ParameterViewModel.Serialize"/> writes it.</param>
+    public void SetDefault(string key, string value)
+    {
+        bool modified = IsModified;
+        _applying = true;
+        try
+        {
+            switch (Find<ParameterViewModel>(key))
+            {
+                case NumberParameterViewModel number:
+                    number.SetDefault(double.Parse(value, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture));
+                    break;
+                case ChoiceParameterViewModel choice:
+                    choice.SetDefault(value);
+                    break;
+                default:
+                    throw new NotSupportedException($"The parameter '{key}' has no replaceable default.");
+            }
+        }
+        finally
+        {
+            _applying = false;
+        }
+
+        IsModified = modified;
+    }
+
+    /// <summary>Replaces the presets that ship with the page (a page fits them to the chosen model); the user's presets stay.</summary>
+    /// <param name="builtIn">The new built-in presets.</param>
+    public void SetBuiltInPresets(IReadOnlyList<ParameterPreset> builtIn)
+    {
+        bool modified = IsModified;
+        _builtIn = builtIn;
+        _applying = true;
+        try
+        {
+            RebuildPresets();
+        }
+        finally
+        {
+            _applying = false;
+        }
+
+        IsModified = modified;
+    }
 
     partial void OnSelectedPresetChanged(ParameterPreset? value)
     {
