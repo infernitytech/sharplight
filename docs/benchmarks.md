@@ -25992,3 +25992,66 @@ mode; all four modes in the raw files), main 5e5f56ff against this branch in the
 
 Checks on CUDA: `*RowInvariance*` (Sharplight.Vulkan.Tests with `SHARPLIGHT_TEST_PROVIDER=cuda`, 181 tests), MatMulTests / FusionTests /
 MoeTests / MatMulEpilogueTests (437), Families `VerificationRowInvarianceTests` and `IntDotAccuracyTests` (Qwen3-0.6B Q8_0 / Q4_K_M; the large models skip): all pass.
+
+## 219. ONNX LinearAttention, grouped query heads: the key/value-head work once per key/value head (`KV_SHARED`; 32 query heads over 8 of 128, T = 4096: GPU time 2.08 → 1.80 ms gated delta, 1.48 → 1.31 ms gated; wall 6.28 → 6.02 / 5.67 → 5.50 ms); one state per key/value head not built (RTX PRO 4500 Blackwell, CUDA) (2026-11-29)
+
+Issue #277 (follow-up of §159). Since §159 grouped query heads (q_heads = r·kv_heads) run as r virtual heads per key/value head
+(`KV_REP`), and every virtual head computed its key/value head's k planes, cumulative decay G, K Kᵀ, the solve and Tb again.
+With `KV_SHARED` (`chunked.slang`, set by `EmitChunkedLinearAttention` whenever r > 1; `SHARPLIGHT_DELTA_CHUNK_KV_SHARED=0` restores
+§159) what depends only on the key/value head is computed once, by its first virtual head h0:
+
+* `delta_chunk_qk` writes the k planes of h0 only (the q planes of every query head as before);
+* `delta_chunk_prep` runs one workgroup per (key/value head, chunk) instead of per (query head, chunk): G, K Kᵀ, the forward
+  substitution and Tb once, then Q_g Kᵀ and the P plane of each of its r query heads in turn (through the same `pA` tile);
+* `delta_chunk_state` stays per virtual head and reads k, G and Tb of h0, q and P of its own head. The state is still carried
+  r times.
+
+**Why the state pass stays per query head.** The issue's plan was one state per key/value head with an output loop over the group
+(O_g = SCALE·diag(e^G) Q_g S0ᵀ + P_g U). The state pass is latency-bound, not throughput-bound. Its time hardly grows with the
+virtual heads: gated delta, T = 4096, 4 column blocks: 8 / 16 / 32 heads take 1.03 / 1.21 / 1.34 ms, so 4x the workgroups cost
++30 %. It follows the serial 16×16 products per chunk instead. With DK = 128 and in units of BV·8k MACs, K S0ᵀ, Q S0ᵀ and Kᵀ U' are
+8 each, Tb R and P U 4 each: 32 for the gated delta rule, 20 for the gated rule. The model predicts 20 / 32 = 0.63 of the time,
+and 0.59 was measured (0.61 / 1.03 ms at 8 / 8). One workgroup per key/value head carrying r = 4 query heads would run 8 + 4·8 + 4 +
+4·4 + 8 = 68 units per chunk: about 2.2 ms instead of 1.28 ms for 32 / 8 gated delta, and 56 / 20 units, about 1.7 ms instead of
+0.83, for gated. It would also need fX rows for the r Q_g S0ᵀ products, i.e. more shared memory and fewer resident workgroups.
+So it was not built; prep and qk are where the redundant work paid off.
+
+GPU kernel time per run (CUDA graph nodes under `nsys --cuda-graph-trace=node`, median of the 40 timed runs per case, µs; raw
+data and `percase.py` in [`bench/results/s219`](../bench/results/s219)):
+
+| N × T, Hq / Hkv × D, rule | qk §159 → shared | prep §159 → shared | state §159 → shared | sum §159 → shared |
+|---|---|---|---|---|
+| 1 × 4096, 16 / 8 × 128, gated_delta | 131 → 105 | 230 → 186 | 1213 → 1226 | 1575 → 1517 (−3.7 %) |
+| 1 × 4096, 32 / 8 × 128, gated_delta | 294 → 210 | 442 → 319 | 1340 → 1275 | 2075 → 1803 (−13 %) |
+| 1 × 4096, 32 / 8 × 128, gated | 295 → 212 | 323 → 265 | 860 → 829 | 1477 → 1307 (−11.5 %) |
+| 4 × 1024, 16 / 4 × 128, delta | 124 → 90 | 230 → 177 | 697 → 643 | 1050 → 909 (−13 %) |
+
+Rows with Hq = Hkv are unchanged (`KV_SHARED` is 0 there). The state pass gains up to 5 % from the shared k / Tb planes (fewer
+distinct lines through L2). The prep's per-query-head part (Q_g Kᵀ and the P writes) now runs serially in one workgroup per
+key/value head with r times fewer workgroups. This makes the 32 / 8 prep 0.72x its time, not 0.25x.
+
+Wall time (`LinearAttentionBenchTests`, best of 40, uploads of q / k / v and readback of y included, §159's method; two alternated
+rounds, the better one each; wall times are dominated by the 64 MB q upload and y readback at 32 query heads):
+
+| N × T, Hq / Hkv × D, rule | §159 form | shared |
+|---|---|---|
+| 1 × 4096, 16 / 8 × 128, gated_delta | 3.71 ms | 3.72 ms |
+| 1 × 4096, 32 / 8 × 128, gated_delta | 6.28 ms | 6.02 ms |
+| 1 × 4096, 32 / 8 × 128, gated | 5.67 ms | 5.50 ms |
+| 4 × 1024, 16 / 4 × 128, delta | 3.16 ms | 3.17 ms |
+
+Accuracy: `DeviceExtendedOpsTests.ChunkedDeltaRule_MatchesCpu` (12 cases, 2-8 query heads over 2) passes on CUDA in both forms. With
+`SHARPLIGHT_DELTA_CHUNK_PARTS=1` the same six cases as in §159 exceed 1e-4, so the grouped cases run chunked. `ChunkedDeltaKernelCodeTests`
+(Vulkan.Tests, no device) compiles the three kernels to SPIR-V and CUDA C++ with and without `KV_SHARED`. Vulkan was not measured: the
+NVIDIA Vulkan ICD does not initialize in this host's container (follow-up issue).
+
+```
+SHARPLIGHT_BENCH=1 SHARPLIGHT_TEST_PROVIDER=cuda [SHARPLIGHT_DELTA_CHUNK_KV_SHARED=0] \
+  dotnet run --project tests/Sharplight.Import.Onnx.Tests -c Release --no-build -- -method "*LinearAttentionBenchTests*"
+```
+
+Re-checked after merging main's chunk-kernel changes (§204 `WORD_FRAGS`, §205 `REG_SPLIT`), wall time, two alternated runs each
+(`bench/results/s219/wall-ab-after-merge.txt`; shared host, the non-grouped rows vary by up to ±0.9 ms between runs in both forms):
+32 / 8 gated delta 6.08 / 5.76 → 5.51 / 5.49 ms, 16 / 8 gated delta 3.25 / 3.21 → 3.06 / 3.05 ms, 16 / 4 delta 4 × 1024 3.00 / 3.01 → 2.77 /
+2.95 ms; 32 / 8 gated 5.89 / 5.41 → 5.46 / 5.45 ms. `ChunkedDeltaRule_MatchesCpu` 12 / 12 in both forms, Vulkan.Tests `*Chunk*` /
+`*DeltaRule*` / `*LinearAttention*` on CUDA 75 pass, 5 skipped.

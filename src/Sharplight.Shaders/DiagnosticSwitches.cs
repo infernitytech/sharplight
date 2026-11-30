@@ -118,6 +118,8 @@ namespace Sharplight.Shaders;
 /// 64). <c>SHARPLIGHT_DELTA_CHUNK_BV=16|32|64</c>: state columns per workgroup of its sequential pass,
 /// <c>SHARPLIGHT_DELTA_CHUNK_THREADS=128|256</c> its threads per workgroup.
 /// <c>SHARPLIGHT_DELTA_CHUNK_PARTS=1|2</c>: force one f16 product (reduced precision) or the two-part f16 split (near f32).</item>
+/// <item><c>SHARPLIGHT_DELTA_CHUNK_KV_SHARED=0</c>: LinearAttention with grouped query heads on the chunked kernels computes the k planes,
+/// the decay sums and the solve per query head (as before #277) instead of once per key/value head.</item>
 /// <item><c>SHARPLIGHT_WKV_CHUNK=0</c>: run the RWKV-7 recurrence token by token for every batch (no chunked f32 form,
 /// <c>wkv7_chunked.slang</c>; runs from <c>SHARPLIGHT_DELTA_CHUNK_MIN</c> rows take it). <c>SHARPLIGHT_WKV_CHUNK_BV=8|16</c>: value
 /// channels per workgroup of its sequential pass (default 16 on CUDA, 8 on Vulkan).</item>
@@ -790,6 +792,12 @@ internal static class DiagnosticSwitches
 
     /// <summary>Forced operand parts of the chunked delta rule (1 or 2; 0 = from the precision policy).</summary>
     public static int DeltaChunkParts { get; } = int.Parse(Read("SHARPLIGHT_DELTA_CHUNK_PARTS") ?? "0", CultureInfo.CurrentCulture);
+
+    /// <summary>
+    /// True when chunked LinearAttention with grouped query heads computes what depends only on the key/value head once per
+    /// key/value head (<c>SHARPLIGHT_DELTA_CHUNK_KV_SHARED=0</c>: once per query head).
+    /// </summary>
+    public static bool DeltaChunkKvShared { get; } = IsNotZero("SHARPLIGHT_DELTA_CHUNK_KV_SHARED");
 
     /// <summary>Threads per workgroup (128 or 256) of the sequential pass of the chunked delta rule (0 = by column block).</summary>
     public static int DeltaChunkThreads { get; } = int.Parse(Read("SHARPLIGHT_DELTA_CHUNK_THREADS") ?? "0", CultureInfo.CurrentCulture);
