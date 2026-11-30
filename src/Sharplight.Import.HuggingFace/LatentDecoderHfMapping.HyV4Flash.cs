@@ -90,6 +90,23 @@ internal sealed partial class LatentDecoderHfMapping
         md[a + "rope.style"] = "gptj";
         md[a + "rope.base"] = (float)(c.LayerTypeRopeDouble(sparseType, "rope_theta") ?? 10000.0);
         md[a + "rope.base_sliding"] = (float)(c.LayerTypeRopeDouble("sliding_attention", "rope_theta") ?? 10000.0);
+        if (c.Get("rope_parameters") is { ValueKind: JsonValueKind.Object } rope && rope.TryGetProperty(sparseType, out var sparseRope)
+            && sparseRope.ValueKind == JsonValueKind.Object && sparseRope.TryGetProperty("mrope_section", out var section)
+            && section.ValueKind == JsonValueKind.Array)
+        {
+            // VL checkpoints: interleaved M-RoPE over the stored interleaved pairs, the leftover pairs by the time axis (as llama.cpp's graph).
+            var axes = new int[4];
+            int i = 0;
+            foreach (var v in section.EnumerateArray().Take(3))
+            {
+                axes[i++] = v.GetInt32();
+            }
+
+            md[a + "rope.sections"] = axes;
+            md[a + "rope.sections_interleaved"] = true;
+            md[a + "rope.sections_extra_time"] = true;
+        }
+
         md[a + "attention.sliding_layers"] = types.Select(t => t == "sliding_attention" ? 1 : 0).ToArray();
         md[a + "attention.sliding_window"] = c.Int("sliding_window");
         md[a + "attention.sliding.head_count"] = c.GetInt("swa_num_attention_heads") ?? c.Int("num_attention_heads");

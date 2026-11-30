@@ -12,8 +12,15 @@ internal sealed record LatentDecoderHyperParameters(
     MoeOptions Moe, float TemperatureScale, float TemperatureLength, StreamHyperConnectionOptions? HyperConnections, float[] MoeSwigluClamp,
     bool MoeSwigluClampInput, SparseAttentionIndexerOptions? Indexer, float[] MlpSwigluClamp, bool MlpSwigluClampInput, int[] RopeLayers, int[] KvSource,
     float FinalSoftCap, LatentAttentionParameters SlidingAttention, int[] SlidingLayers, float SlidingRopeBase, CompressedKvAttentionOptions? CompressedKv,
-    int PerLayerSize = 0, float NormGateScale = 1f, float DraftMlpSwigluClamp = 0f)
+    int PerLayerSize = 0, float NormGateScale = 1f, float DraftMlpSwigluClamp = 0f, int[]? RopeSections = null, bool RopeSectionsInterleaved = false,
+    bool RopeSectionsExtraIsTime = false)
 {
+    /// <summary>M-RoPE sections (time, row, column, extra) of the rotary pairs, empty without M-RoPE.</summary>
+    public int[] Sections => RopeSections ?? [];
+
+    /// <summary>Position axes of the decode graphs: 4 with M-RoPE sections, else 1.</summary>
+    public int PositionAxes => Sections.Length > 0 ? DecoderHyperParameters.MRopeAxes : 1;
+
     /// <summary>Whether layer <paramref name="il"/> is a sliding-window layer with the <see cref="SlidingAttention"/> geometry.</summary>
     public bool IsSliding(int il) => SlidingLayers.Length != 0 && SlidingLayers[il] != 0;
 
@@ -89,7 +96,16 @@ internal sealed record LatentDecoderHyperParameters(
             CompressedKv: compressedKv,
             PerLayerSize: src.Arch("per_layer.size", 0),
             NormGateScale: src.Arch("norm.gate_scale", 1f),
-            DraftMlpSwigluClamp: src.Arch("mtp.mlp.swiglu_clamp", 0f));
+            DraftMlpSwigluClamp: src.Arch("mtp.mlp.swiglu_clamp", 0f),
+            RopeSections: src.Arch("rope.sections", Array.Empty<int>()),
+            RopeSectionsInterleaved: src.Arch("rope.sections_interleaved", false),
+            RopeSectionsExtraIsTime: src.Arch("rope.sections_extra_time", false));
+        if (hp.Sections.Length is not (0 or 4) || (hp.Sections.Length == 4 && 2 * hp.Sections.Sum() != hp.Attention.RopeDims))
+        {
+            throw new InvalidDataException(
+                $"latent_decoder: rope.sections must have 4 entries summing to attention.rope_dim / 2 ({hp.Attention.RopeDims / 2}).");
+        }
+
         if (hp.TemperatureScale != 0f && hp.TemperatureLength <= 0f)
         {
             throw new InvalidDataException("latent_decoder: attention.temperature_scale needs a positive attention.temperature_length.");

@@ -35,12 +35,14 @@ internal sealed partial class LatentDecoderGraphBuilder
     private Func<Value, Value>? _slidingRotate;   // while a graph is built: the rotary embedding of the sliding-window layers
     private readonly CompressedKvAttention? _compressedKv;   // DeepSeek-V4: windowed attention with compressed entries instead of the latent cache
     private readonly CompressedKvLayerStates?[] _compressedStates;
-    private Value? _positions;   // while a graph is built: the row positions
+    private Value? _positions;   // while a graph is built: the row positions [T, 1] (the time axis with M-RoPE)
+    private Value? _ropePositions;   // while a graph is built: the positions of the rotary embeddings ([T, 4] with M-RoPE sections)
     private Value? _tokens;   // while a graph is built: the token ids (null for the embeddings graph), for hash routing
     private Value? _groupIds;   // while a graph is built: the output group indices of compressed-KV attention
     private readonly EngramOptions? _engram;   // DeepSeek-V4.1: hashed n-gram memory read by some layers
     private readonly StateDefinition? _engramWindow;
     private Value? _engramIds;   // while a graph is built: the n-gram token window (null for the embeddings graph)
+    private Value? _mediaMask;   // while the multimodal graph is built: 1 for the media rows [T, 1], which have no token for the Engram memory
     private Value? _laggedPre;   // while a graph is built: the collapse weights of the last module (lagged hyper-connections)
     private CompressedKvShared? _compressedShared;   // while a graph is built: caches and selections shared across layers
     private readonly float _steeringScale;   // Raon-1: the default reasoning effort's factor of the layers' steering vectors (mlp.steering)
@@ -107,7 +109,8 @@ internal sealed partial class LatentDecoderGraphBuilder
         // Not with attention residuals either (the draft layer's residual would need the trunk's banked checkpoints).
         // Raon-1 nano's MTP block is the exception: one layer on fresh chart-mixed streams of its own input (see DraftLayer).
         bool draftStreams = _hp.HyperConnections is null || _hp.HyperConnections is { ChartMixing: true, LaggedCollapse: false };
-        _draft = draftStreams && _residuals is null && _hp.SlidingLayers.Length == 0 ? MtpDraftHead.FirstNextnModule(_src.Weight) : null;
+        // Not with M-RoPE either (the draft graph has one position axis).
+        _draft = draftStreams && _residuals is null && _hp.SlidingLayers.Length == 0 && _hp.Sections.Length == 0 ? MtpDraftHead.FirstNextnModule(_src.Weight) : null;
         if (_draft is not null)
         {
             _draftCache = _attention.CreateCache("mtp.layers.0", options.KvCacheType);
@@ -230,6 +233,7 @@ internal sealed partial class LatentDecoderGraphBuilder
         var T = Dim.Sym(WellKnown.TokenSymbol);
         Value x;
         _perLayer = null;
+        _mediaMask = null;
         using (b.Group("input"))
         {
             if (embeddingsInput)
@@ -252,6 +256,7 @@ internal sealed partial class LatentDecoderGraphBuilder
                     var emb = b.Input("embeddings", InputRole.Embeddings, DataType.F32, new Shape(T, _hp.HiddenSize));
                     var mask = b.Input("embedding_mask", InputRole.EmbeddingMask, DataType.F32, new Shape(T, 1));
                     x = b.Add(b.Mul(x, b.Scale(mask, -1f, 1f)), b.Mul(emb, mask), "inp_mixed");
+                    _mediaMask = mask;
                 }
 
                 if (_hp.PerLayerSize > 0)
@@ -261,7 +266,13 @@ internal sealed partial class LatentDecoderGraphBuilder
             }
         }
 
-        var positions = b.Input("positions", InputRole.Positions, DataType.I32, new Shape(T, 1));
+        // M-RoPE (Hunyuan v4 Flash's image rows): positions [T, 4] (time, row, column, extra) feed the rotary embeddings, every other
+        // position-dependent part reads the time axis.
+        var positionInput = b.Input("positions", InputRole.Positions, DataType.I32, new Shape(T, _hp.PositionAxes));
+        var positions = _hp.PositionAxes == 1 ? positionInput : b.Slice(positionInput, 1, 0, 1, "time_positions");
+        _ropePositions = _hp.PositionAxes == 1 ? positionInput
+            : _hp.RopeSectionsExtraIsTime ? b.Concat(1, b.Slice(positionInput, 1, 0, 3), positions)
+            : positionInput;
         var outRows = b.Input("output_rows", InputRole.OutputRows, DataType.I32, new Shape(Dim.Sym("R")));
         // Token graphs steer every row by its sequence's reasoning effort; the embeddings graph keeps the default effort's factor.
         _steeringRows = Efforts is not null && !embeddingsInput
@@ -270,17 +281,17 @@ internal sealed partial class LatentDecoderGraphBuilder
         _positions = positions;
         _groupIds = _compressedKv is null ? null : LatentAttention.HeadIndices(b, positions, _compressedKv.Options.OutputGroups, "_groups");
         var headIds = LatentAttention.HeadIndices(b, positions, _hp.Attention.Heads);
-        var rotate = Rotation(b, positions);
+        var rotate = Rotation(b, _ropePositions);
         var temperature = Temperature(b, positions);
         _previousSelection = null;
-        _indexerRotate = _indexer is null ? null : IndexerRotation(b, positions);
+        _indexerRotate = _indexer is null ? null : IndexerRotation(b, _ropePositions);
         _residuals?.Reset();
         _logPositions = _ssmax ? ScalableSoftmax.LogPositions(b, positions) : null;
         _slidingHeadIds = _hp.SlidingAttention.Heads == _hp.Attention.Heads ? headIds : LatentAttention.HeadIndices(b, positions, _hp.SlidingAttention.Heads, "_sliding");
-        _slidingRotate = _hp.SlidingLayers.Length == 0 ? null : RopeOf(b, positions, _hp.RopeStyle, 1f, _hp.SlidingRopeBase, "rope.freq_factors_sliding");
+        _slidingRotate = _hp.SlidingLayers.Length == 0 ? null : RopeOf(b, _ropePositions, _hp.RopeStyle, 1f, _hp.SlidingRopeBase, "rope.freq_factors_sliding");
         _laggedPre = null;
         _compressedShared = _compressedKv is null ? null : new CompressedKvShared();
-        _engramIds = _engram is not null && !embeddingsInput ? EngramMemory.Window(b, _tokens!, _engram, b.State(_engramWindow!)) : null;
+        _engramIds = _engram is not null && !embeddingsInput ? EngramMemory.Window(b, _tokens!, _engram, b.State(_engramWindow!), _mediaMask) : null;
         if (_hp.HyperConnections is { } hc)
         {
             x = StreamHyperConnections.Expand(b, x, hc.Streams);
@@ -406,7 +417,7 @@ internal sealed partial class LatentDecoderGraphBuilder
     {
         if (il >= 0 && _engramIds is not null && _engram!.ModuleOf(il) is int module and >= 0)
         {
-            x = EngramMemory.Build(b, _engramIds, x, p, module, _engram, hc.Streams, _hp.HiddenSize, _hp.Eps);
+            x = EngramMemory.Build(b, _engramIds, x, p, module, _engram, hc.Streams, _hp.HiddenSize, _hp.Eps, _mediaMask);
         }
 
         if (hc.LaggedCollapse)
@@ -514,6 +525,11 @@ internal sealed partial class LatentDecoderGraphBuilder
         }
 
         var attributes = Attributes.From(("dims", _hp.Attention.RopeDims), ("base", ropeBase ?? _hp.RopeBase), ("style", style));
+        if (_hp.Sections.Length > 0 && positions.Rank == 2 && positions.Shape[-1].Fixed == DecoderHyperParameters.MRopeAxes)
+        {
+            attributes = attributes.With("sections", _hp.Sections).With("interleaved", _hp.RopeSectionsInterleaved);
+        }
+
         if (magnitude != 1f)
         {
             attributes = attributes.With("attn_factor", magnitude);

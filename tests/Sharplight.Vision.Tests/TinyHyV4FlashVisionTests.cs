@@ -1,0 +1,99 @@
+using Sharplight.Imaging;
+using Sharplight.Llm;
+using Sharplight.Models;
+
+namespace Sharplight.Vision.Tests;
+
+/// <summary>
+/// Hunyuan v4 Flash with images (#127): the tiny VL checkpoint of tests/Sharplight.Families.Tests/tools/mk_tiny_hy_v4_flash.py --vl (the
+/// <c>hy_v4_flash</c> text model with interleaved M-RoPE sections [4, 2, 2], and the Hy4-flash vision tower: HunyuanVL's trunk on an 8×8 learned
+/// position grid, the rmsnorm_mlp_adapter projector with a newline column), converted by llama.cpp HEAD bf062c6 (convert_tiny_gguf.py,
+/// convert_tiny_mmproj.py) into <c>gguf/tiny-random-hy-v4-flash-vl-f32.gguf</c> and its mmproj. There is no transformers class, so libmtmd is the
+/// reference: the image embeddings of tools/mtmd_image_embeddings.c (<c>reference-{image}.bin</c> next to the checkpoint) and the greedy ids of
+/// tools/mtmd_greedy.c for the raw prompt <c>The picture &lt;__media__&gt; shows</c> (libmtmd frames the image with the start / end tokens the chat
+/// template writes around the placeholder). sine-128x96.png needs no resize (whole 32-pixel merge units); cos-150x70.png is resized to 160×64,
+/// where Sharplight's bicubic filter and libmtmd's torch-style one differ slightly. Skipped without the files (artifact
+/// <c>models/tiny-random-hy-v4-flash-vl-issue-127.tar.gz</c>, extract into ~/models).
+/// </summary>
+public class TinyHyV4FlashVisionTests
+{
+    private static readonly string Home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+    private static readonly string Gguf = Path.Combine(Home, "models/gguf/tiny-random-hy-v4-flash-vl-f32.gguf");
+    private static readonly string Mmproj = Path.Combine(Home, "models/gguf/mmproj-tiny-random-hy-v4-flash-vl-f32.gguf");
+    private static readonly string Dir = Path.Combine(Home, "models/hf/tiny-random-hy-v4-flash-vl");
+
+    private const string Prompt = "The picture <｜hy_image▁start:opensource｜><｜hy_image▁pad:opensource｜><｜hy_image▁end:opensource｜> shows";
+
+    // libmtmd (llama.cpp HEAD bf062c6, CPU): 16 greedy ids after the prompt.
+    private static readonly Dictionary<string, int[]> s_ids = new()
+    {
+        ["sine-128x96"] = [443, 131, 616, 75, 946, 988, 110, 827, 185, 777, 909, 615, 516, 530, 594, 39],
+        ["cos-150x70"] = [185, 612, 67, 950, 773, 140, 352, 516, 320, 67, 616, 5, 31, 944, 350, 261],
+    };
+
+    [Theory]
+    [InlineData("sine-128x96", 3, 4, false)]
+    [InlineData("sine-128x96", 3, 4, true)]
+    [InlineData("cos-150x70", 2, 5, false)]
+    [InlineData("cos-150x70", 2, 5, true)]
+    public void Tiny_hy_v4_flash_image_matches_llama_cpp(string image, int rows, int columns, bool gpu)
+    {
+        string png = Path.Combine(Dir, image + ".png");
+        string reference = Path.Combine(Dir, $"reference-{image}.bin");
+        Assert.SkipUnless(File.Exists(Gguf) && File.Exists(Mmproj) && File.Exists(png) && File.Exists(reference), "tiny hy_v4_flash VL files not available");
+        var slot = gpu ? Env.Vulkan() : Env.Cpu();
+        Assert.SkipWhen(slot is null, "no GPU device");
+        using var model = LlmModel.Load(TestHost.Loader, Gguf, new LlmLoadOptions
+        {
+            Devices = [slot!], ContextLength = 256, Auxiliary = { [AuxiliaryRoles.Mmproj] = Mmproj }, KvCacheType = Sharplight.Tensors.DataType.F32,
+        });
+        Assert.True(model.Definition.Graphs.ContainsKey(WellKnown.DecodeMultimodalGraph));
+        Assert.Equal(4, model.Definition.Property(WellKnown.PositionAxes, 1));
+        using var vision = model.CreateVisionEncoder();
+        var input = PngCodec.Read(png);
+        var pre = vision.Preprocess(input);
+        // Every grid row is followed by the newline column.
+        Assert.Equal((columns, rows, rows * (columns + 1)), (pre.MergedWidth, pre.MergedHeight, pre.TokenCount));
+
+        var embeddings = vision.Encode(pre);
+        var expected = Read(reference, pre.TokenCount, vision.EmbeddingSize);
+        var (maxAbs, _, rms) = Env.Compare(embeddings, expected);
+        Console.Error.WriteLine($"hy_v4_flash {image} ({(gpu ? "GPU" : "CPU")}) vs libmtmd: max |diff| {maxAbs:E2} of range {expected.Max(MathF.Abs):F2}, relative rms {rms:E2}");
+        // libmtmd's CPU GELU reads an f16 table (4e-4 relative rms on the aligned image); the resized one differs by the resampling filters as
+        // well (torch-style bicubic in libmtmd, Pillow-style here; 9e-4).
+        Assert.True(rms < (gpu ? 5e-3 : 2e-3), $"relative rms {rms}");
+
+        // M-RoPE rows of the image: (p, p + row, p + column); the text after it continues at p + max(columns + 1, rows).
+        var mm = vision.Multimodal!;
+        var tokens = model.Tokenizer.Encode(Prompt, addSpecial: false, parseSpecial: true);
+        var assembled = mm.Assemble(new MultimodalContext(model.Definition, t => model.Tokenizer.Encode(t, addSpecial: false, parseSpecial: true) is [var id] ? id : null),
+            tokens, [pre], 0);
+        int first = Array.FindIndex(assembled.ImageIndex, i => i >= 0);
+        int p = assembled.Positions[first * 4];
+        int last = first + pre.TokenCount - 1;
+        Assert.Equal((p, p + rows - 1, p + columns), (assembled.Positions[last * 4], assembled.Positions[last * 4 + 1], assembled.Positions[last * 4 + 2]));
+        Assert.Equal(p + Math.Max(columns + 1, rows), assembled.Positions[(last + 1) * 4]);
+
+        using var session = model.CreateSession(WellKnown.DecodeMultimodalGraph);
+        var ids = new Generator(session, model.Tokenizer, vision)
+            .Generate(Prompt, [input], new TextGenerationOptions { MaxNewTokens = 16, Sampling = SamplingOptions.Greedy, StopAtEog = false })
+            .Select(t => t.Id).ToArray();
+        Console.Error.WriteLine($"hy_v4_flash {image} ({(gpu ? "GPU" : "CPU")}) greedy: {string.Join(' ', ids)}");
+        Assert.Equal(s_ids[image], ids);
+    }
+
+    // int32 rows, int32 width, rows × width float32 (mtmd_image_embeddings.c).
+    private static float[] Read(string path, int rows, int width)
+    {
+        using var file = File.OpenRead(path);
+        using var reader = new BinaryReader(file);
+        Assert.Equal((rows, width), (reader.ReadInt32(), reader.ReadInt32()));
+        var values = new float[rows * width];
+        for (int i = 0; i < values.Length; i++)
+        {
+            values[i] = reader.ReadSingle();
+        }
+
+        return values;
+    }
+}

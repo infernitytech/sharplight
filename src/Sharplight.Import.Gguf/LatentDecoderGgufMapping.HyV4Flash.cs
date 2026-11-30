@@ -10,7 +10,9 @@ namespace Sharplight.Import.Gguf;
 /// per-stream offsets of the gate. The sparse layers' pooled indexer caches the value and gate projections of the RMS-normed token key; a pool
 /// of <c>attention.indexer.kpool</c> tokens is scored by its gated pooled key, normed (<c>indexer_compressor_norm</c>) and rotated at its first
 /// position, and a query attends the best <c>top_k / kpool − 1</c> earlier pools plus its own pool. Rotary pairs are interleaved (the
-/// rope rows are kept as the reference stores them). The MTP block and the vision tower are not read (llama.cpp skips them too).
+/// rope rows are kept as the reference stores them); VL files' <c>rope.dimension_sections</c> become interleaved M-RoPE sections whose extra axis is
+/// the time position (<c>rope.sections_extra_time</c>). The MTP block is not read (llama.cpp skips it too); the vision tower is the mmproj file's
+/// (<c>clip.projector_type</c> <c>hy_v4_flash</c>).
 /// </summary>
 internal sealed partial class LatentDecoderGgufMapping
 {
@@ -37,6 +39,24 @@ internal sealed partial class LatentDecoderGgufMapping
         md[a + "attention.sliding_window"] = g.Int("attention.sliding_window");
         md[a + "attention.sliding.head_count"] = HeadCount(g, sliding: true);
         md[a + "rope.base_sliding"] = g.Float("rope.freq_base_swa", g.Float("rope.freq_base", GgufMappingHelpers.DefaultRopeBase));
+
+        // VL files carry M-RoPE sections (mrope_section + 0, interleaved): llama.cpp reorders the interleaved rope rows to NeoX halves for its
+        // IMROPE kernel and rotates the extra axis by the time position, i.e. pair i of the stored interleaved pairs takes IMROPE's axis of i.
+        if (g.Raw("rope.dimension_sections") is Array sections && sections.Length > 0)
+        {
+            var axes = new int[4];
+            for (int i = 0; i < Math.Min(axes.Length, sections.Length); i++)
+            {
+                axes[i] = Convert.ToInt32(sections.GetValue(i));
+            }
+
+            if (axes.Any(v => v != 0))
+            {
+                md[a + "rope.sections"] = axes;
+                md[a + "rope.sections_interleaved"] = true;
+                md[a + "rope.sections_extra_time"] = true;
+            }
+        }
 
         md[a + "attention.indexer.rope_style"] = "gptj";
         md[a + "attention.indexer.rope_last"] = true;
