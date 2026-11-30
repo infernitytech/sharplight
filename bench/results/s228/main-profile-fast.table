@@ -1,0 +1,64 @@
+GPU time 101.28 ms
+     7.352 ms   7.3%     36x  min    141.6 us  reduce-sum reduce |
+     6.607 ms   6.5%     72x  min     89.3 us  conv [128→256 3x3 s1 g1] f32 fused[Relu] scaled-f16 cm conv_cm |
+     5.992 ms   5.9%     72x  min     76.4 us  conv [384→128 1x5 s1 g1] f32 scaled-f16 cm gemm conv_cm |
+     5.677 ms   5.6%     72x  min     22.0 us  fused[Mul] main |
+     5.676 ms   5.6%      3x  min   1875.5 us  bmm [7800x256x7800] bmm |
+     5.520 ms   5.5%     72x  min     72.3 us  conv [384→128 5x1 s1 g1] f32 scaled-f16 cm gemm conv_cm |
+     4.466 ms   4.4%     36x  min    121.3 us  softmax softmax |
+     4.008 ms   4.0%     36x  min    108.9 us  conv [256→192 3x3 s1 g1] f32 fused[Relu] scaled-f16 cm gemm conv_cm |
+     3.890 ms   3.8%     12x  min    317.5 us  conv [64→64 3x3 s1 g1] f32 scaled-f16 cm conv_cm |
+     3.148 ms   3.1%     36x  min     84.3 us  conv [256→126 3x3 s1 g1] f32 fused[Relu] scaled-f16 cm gemm conv_cm |
+     2.876 ms   2.8%     36x  min     77.2 us  conv [384→128 1x5 s1 g1] f32 fused[Sigmoid,Mul] scaled-f16 cm gemm conv_cm |
+     2.815 ms   2.8%    219x  min      4.8 us  concat main |
+     2.804 ms   2.8%     36x  min     75.7 us  conv [384→128 5x1 s1 g1] f32 fused[Sigmoid,Mul] scaled-f16 cm gemm conv_cm |
+     2.587 ms   2.6%     30x  min     18.8 us  groupnorm groupnorm_apply |
+     2.369 ms   2.3%     36x  min     63.7 us  densify:softmax main |
+     2.277 ms   2.2%     36x  min     61.4 us  conv [324→256 1x1 s1 g1] f32 fused[Relu] scaled-f16 cm conv_cm |
+     2.249 ms   2.2%    102x  min      1.9 us  fused[Div] main |
+     2.152 ms   2.1%     36x  min     56.9 us  conv [256→576 1x1 s1 g1] f32 scaled-f16 cm conv_cm |
+     1.859 ms   1.8%    144x  min      8.3 us  grid_sample grid_sample |
+     1.827 ms   1.8%      9x  min    196.2 us  conv [96→96 3x3 s1 g1] f32 scaled-f16 cm conv_cm |
+     1.777 ms   1.8%     18x  min     10.6 us  fused[Relu,Add,Relu] main |
+     1.692 ms   1.7%     24x  min      9.8 us  fused[Relu] main |
+     1.636 ms   1.6%     30x  min     15.8 us  groupnorm stats groupnorm_stats |
+     1.493 ms   1.5%      6x  min    241.3 us  conv [64→64 3x3 s1 g1] f32 fused[Relu,Add,Relu] scaled-f16 cm conv_cm |
+     1.442 ms   1.4%      9x  min      8.5 us  pool pool |
+     1.239 ms   1.2%    132x  min      7.4 us  fused[Add] main |
+     1.195 ms   1.2%     36x  min     30.8 us  conv [128→64 3x3 s1 g1] f32 fused[Relu] scaled-f16 cm gemm conv_cm |
+     1.147 ms   1.1%    132x  min      6.4 us  fused[Mul,Div,Sub,Mul,Div,Sub] main |
+     1.015 ms   1.0%      6x  min    166.0 us  conv [64→64 3x3 s1 g1] f32 fused[Relu] scaled-f16 cm conv_cm |
+     0.917 ms   0.9%     36x  min     24.4 us  conv [256→2 3x3 s1 g1] f32 narrow conv_narrow |
+     0.888 ms   0.9%      6x  min    144.9 us  conv [96→96 3x3 s1 g1] f32 fused[Relu,Add,Relu] scaled-f16 cm conv_cm |
+     0.813 ms   0.8%      9x  min     88.6 us  conv [128→128 3x3 s1 g1] f32 scaled-f16 cm conv_cm |
+     0.731 ms   0.7%      3x  min    242.4 us  conv [64→96 3x3 s2 g1] f32 scaled-f16 cm conv_cm |
+     0.670 ms   0.7%     72x  min      7.4 us  conv [384→128 5x1 s1 g1] f32 scaled-f16 cm reduce conv_splitk_reduce |
+     0.664 ms   0.7%     72x  min      7.0 us  conv [384→128 1x5 s1 g1] f32 scaled-f16 cm reduce conv_splitk_reduce |
+     0.659 ms   0.7%     36x  min     16.5 us  conv [2→128 7x7 s1 g1] f32 fused[Relu] scaled-f16 cm conv_cm |
+     0.641 ms   0.6%     72x  min      7.5 us  fused[Tanh,Sigmoid,Sub,Mul,Mul,Add] main |
+     0.510 ms   0.5%      3x  min    168.0 us  conv [3→64 7x7 s2 g1] f32 scaled-f16 cm conv_cm |
+     0.469 ms   0.5%     36x  min     11.7 us  conv [256→192 3x3 s1 g1] f32 fused[Relu] scaled-f16 cm reduce conv_splitk_reduce |
+     0.429 ms   0.4%     72x  min      2.9 us  reshape-copy main |
+     0.397 ms   0.4%     36x  min     10.3 us  conv [384→128 5x1 s1 g1] f32 fused[Sigmoid,Mul] scaled-f16 cm reduce conv_splitk_reduce |
+     0.391 ms   0.4%      3x  min    129.1 us  conv [64→96 3x3 s2 g1] f32 fused[Relu] scaled-f16 cm conv_cm |
+     0.386 ms   0.4%      3x  min    126.9 us  conv [96→96 3x3 s1 g1] f32 fused[Relu] scaled-f16 cm conv_cm |
+     0.372 ms   0.4%     36x  min      8.1 us  conv [384→128 1x5 s1 g1] f32 fused[Sigmoid,Mul] scaled-f16 cm reduce conv_splitk_reduce |
+     0.342 ms   0.3%      6x  min     46.3 us  conv [64→96 1x1 s2 g1] f32 scaled-f16 cm conv_cm |
+     0.327 ms   0.3%      6x  min     50.3 us  conv [128→128 3x3 s1 g1] f32 fused[Relu,Add,Relu] scaled-f16 cm gemm conv_cm |
+     0.322 ms   0.3%     72x  min      2.6 us  gather_axis main |
+     0.317 ms   0.3%     36x  min      7.4 us  conv [256→126 3x3 s1 g1] f32 fused[Relu] scaled-f16 cm reduce conv_splitk_reduce |
+     0.297 ms   0.3%      3x  min     97.9 us  conv [96→128 3x3 s2 g1] f32 scaled-f16 cm conv_cm |
+     0.272 ms   0.3%      3x  min     86.2 us  conv [3→64 7x7 s2 g1] f32 fused[Relu] scaled-f16 cm conv_cm |
+     0.260 ms   0.3%     36x  min      5.4 us  conv [128→64 3x3 s1 g1] f32 fused[Relu] scaled-f16 cm reduce conv_splitk_reduce |
+     0.212 ms   0.2%     15x  min     12.5 us  groupnorm groupnorm |
+     0.212 ms   0.2%      6x  min     31.5 us  conv [128→256 1x1 s1 g1] f32 scaled-f16 cm conv_cm |
+     0.193 ms   0.2%      3x  min     61.2 us  conv [96→128 3x3 s2 g1] f32 fused[Relu] scaled-f16 cm gemm conv_cm |
+     0.166 ms   0.2%      3x  min     53.8 us  conv [128→128 3x3 s1 g1] f32 fused[Relu] scaled-f16 cm gemm conv_cm |
+     0.161 ms   0.2%     36x  min      2.8 us  fused[Add,Sub,Mul] main |
+     0.153 ms   0.2%      6x  min     21.4 us  conv [96→128 1x1 s2 g1] f32 scaled-f16 cm conv_cm |
+     0.121 ms   0.1%     36x  min      2.1 us  pad pad |
+     0.083 ms   0.1%      6x  min     11.4 us  conv [128→128 3x3 s1 g1] f32 fused[Relu,Add,Relu] scaled-f16 cm reduce conv_splitk_reduce |
+     0.055 ms   0.1%      3x  min     15.3 us  conv [96→128 3x3 s2 g1] f32 fused[Relu] scaled-f16 cm reduce conv_splitk_reduce |
+     0.031 ms   0.0%      3x  min     10.1 us  conv [128→128 3x3 s1 g1] f32 fused[Relu] scaled-f16 cm reduce conv_splitk_reduce |
+     0.028 ms   0.0%      3x  min      8.2 us  fused[Tanh] main |
+

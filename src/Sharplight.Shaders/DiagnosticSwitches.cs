@@ -162,6 +162,15 @@ internal static class DiagnosticSwitches
     /// </summary>
     public static bool NoExpertSum { get; } = IsSet("SHARPLIGHT_NO_EXPERT_SUM");
 
+    /// <summary>
+    /// Keeps a Softmax, the Mul of its probabilities and the ReduceSum over the softmax axis (a convex combination, RAFT's mask
+    /// upsampling) in separate launches instead of one <c>softmax_wsum</c> (<c>SHARPLIGHT_NO_SOFTMAX_WSUM=1</c>, #425).
+    /// </summary>
+    public static bool NoSoftmaxWeightedSum { get; } = IsSet("SHARPLIGHT_NO_SOFTMAX_WSUM");
+
+    /// <summary>Keeps large bmm grids on 64 x 64 tiles instead of 128 x 128 ones (<c>SHARPLIGHT_NO_BMM_LARGE_TILES=1</c>, #425).</summary>
+    public static bool NoBmmLargeTiles { get; } = IsSet("SHARPLIGHT_NO_BMM_LARGE_TILES");
+
     /// <summary>Keeps the router's softmax, top-k and weight normalization in separate launches (<c>SHARPLIGHT_NO_ROUTER_FUSION=1</c>).</summary>
     public static bool NoRouterFusion { get; } = IsSet("SHARPLIGHT_NO_ROUTER_FUSION");
 

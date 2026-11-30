@@ -41,6 +41,11 @@ public sealed partial class GraphLowerer
             FuseRouterTopK(units, consumers);
         }
 
+        if (!DiagnosticSwitches.NoSoftmaxWeightedSum)
+        {
+            FoldSoftmaxWeightedSums(units, consumers);
+        }
+
         if (!DiagnosticSwitches.NoGatherFold)
         {
             FoldRowGathers(units, consumers);
