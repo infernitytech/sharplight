@@ -611,7 +611,7 @@ public sealed partial class GraphLowerer
                 {
                     ["N"] = n.ToString(CultureInfo.InvariantCulture),
                     ["Y_STRIDE"] = n.ToString(CultureInfo.InvariantCulture),
-                }, ts.TileRows)) { ["SPLITK"] = ts.Split.ToString(CultureInfo.InvariantCulture) };
+                }, ts.TileRows, ts.Split)) { ["SPLITK"] = ts.Split.ToString(CultureInfo.InvariantCulture) };
             if (fused)
             {
                 macros["SPLITK_FUSED"] = "1";
