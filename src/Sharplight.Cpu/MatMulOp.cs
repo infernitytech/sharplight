@@ -95,7 +95,7 @@ internal sealed unsafe class MatMulOp : CpuOp
     /// <summary>
     /// Whether the int-dot decode loop takes weight rows in pairs (<see cref="IntDot.FusedDot2"/>, #327): null (the default) = on the Arm64
     /// sdot tiers for the <see cref="IntDot.PrefersFusedDot2"/> formats (single-thread bound: N2 1.0-1.57x per row pair in
-    /// <c>IntDotSdotTests.MatvecMicroBench</c>, Q5_1 and neon-tier Q5_0 slower; benchmarks §183.1), off on AVX2, where 8-thread decode is
+    /// <c>IntDotSdotTests.MatvecMicroBench</c>, Q5_1 and neon-tier Q5_0 slower; benchmarks §183.1; no decode gain at 4 threads, §183.2), off on AVX2, where 8-thread decode is
     /// memory bound and the Q6_K lm_head of Qwen3-0.6B took ~7 % longer in pairs (§183). <c>SHARPLIGHT_CPU_INT_DOT_ROW_PAIRS=0</c> turns
     /// pairs off, <c>=1</c> on for every <see cref="IntDot.HasFusedDot2"/> format.
     /// </summary>

@@ -23683,7 +23683,70 @@ much slower than the one of §170.1 for llama.cpp too (tg128 86.3 → 56.4 for Q
 is slower (Q5_0 gate 0.191 → 0.347 ms per call, attention 0.124 → 0.190 ms), so its rows say nothing about #327. A direct A/B on
 one host is needed: `cpu_vs_llama.py --ab-env SHARPLIGHT_CPU_INT_DOT_ROW_PAIRS=0` (#344) adds a "tg128,
 SHARPLIGHT_CPU_INT_DOT_ROW_PAIRS=0" row per model to both bench steps of `macos.yml` from the next run on. The M1 micro bench rows
-and that A/B come from the next run (follow-up issue).
+and that A/B are in §183.2.
+
+### 183.2 M1 micro bench and the decode A/B (#349): no format slower in pairs on the M1, no decode gain from pairs on the N2, none resolvable on the M1
+
+Read from `macos.yml` runs of main with `bench/arm64/read_ci_results.py --run <id>`. Raw annotations: runs 46304444988, 46307700909,
+46355779625 and 46391135587 in [`bench/results/arm64-349/`](../bench/results/arm64-349) (the last was still running: no M1 micro bench
+in it), the others in `arm64-347`, `s188`, `s194.1`, `s193.2`, `arm64-396` and `arm64-426`. Nothing was run for this section.
+
+**M1 VM micro bench** (`IntDotSdotTests.MatvecMicroBench`, one thread, 16 MiB of K = 1024 rows, weight GB/s; the `macos` job of run
+46252973191, with #342's per-form Q5_0 spread. Range = pairs / fused over the seven runs that have the M1 rows):
+
+| format | `neondot` fused | row pairs | x of fused | range | | `neon` fused | row pairs | x of fused | range |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Q8_0 | 16.1 | 26.4 | 1.64x | 1.61-1.68 | | 13.8 | 20.5 | 1.49x | 1.45-1.56 |
+| Q4_0 | 8.2 | 12.6 | 1.54x | 1.52-1.56 | | 9.3 | 9.9 | 1.06x | 1.06-1.43 |
+| Q5_0 | 8.1 | 11.6 | 1.42x | 1.12-1.44 | | 7.7 | 8.6 | 1.12x | 1.06-1.30 |
+| Q4_K | 8.4 | 12.8 | 1.52x | 1.06-1.53 | | 9.0 | 9.5 | 1.05x | 1.03-1.36 |
+| Q6_K | 13.6 | 14.1 | 1.03x | 1.03-1.05 | | 10.6 | 11.0 | 1.03x | 1.03-1.04 |
+| Q4_1 | 8.3 | 10.1 | 1.22x | 1.20-1.22 | | 7.3 | 8.7 | 1.18x | 1.18-1.20 |
+| Q5_1 | 6.1 | 6.1 | 1.00x | 0.99-1.01 | | 5.6 | 6.4 | 1.13x | 1.10-1.14 |
+| Q5_K | 12.1 | 12.6 | 1.05x | 1.04-1.06 | | 8.6 | 8.9 | 1.04x | 1.03-1.05 |
+| IQ4_NL | 11.5 | 12.9 | 1.12x | 1.11-1.13 | | 9.7 | 9.5 | 0.97x | 0.97-1.06 |
+| IQ4_XS | 13.2 | 14.1 | 1.07x | 1.06-1.08 | | 8.6 | 9.0 | 1.05x | 1.03-1.05 |
+
+The wide ranges of Q4_K and Q5_0 on `neondot` (and Q4_0, Q4_K, Q5_0 on `neon`) come from the one-row loop, which runs at one of two
+rates per process (Q4_K 7.7-8.4 or 12.2-12.8 GB/s) while the paired rate stays at 11.6-13.6 GB/s (1.5x or 1.06-1.09x of it). Q5_0 with the cmtst spread on `neondot`
+still gains on the M1 (1.12-1.44x) and is level to slightly ahead on the N2 (1.01-1.06x in the ten runs with #342; 1.20x with
+the table in §183.1). On the N2 §183.1's other figures repeat, except that Q4_0's 1.41x is 1.10-1.16x in nine of the ten later runs and
+1.33x in the other (its one-row rate is 7.0-7.8 GB/s in all ten, 6.0 in §183.1).
+
+**Decode A/B**: tok/s, mean ± sd of 3 runs of 64 steps after the 128-token prompt, default (pairs) / `SHARPLIGHT_CPU_INT_DOT_ROW_PAIRS=0`,
+ratio in brackets. Until #385 the two variants ran one after the other; since then their runs are interleaved, so only the interleaved
+rows carry the conclusion:
+
+| Run | N2 Qwen2.5-0.5B Q4_K_M | N2 Qwen3-0.6B Q8_0 | M1 VM Qwen2.5-0.5B Q4_K_M | M1 VM Qwen3-0.6B Q8_0 |
+| --- | --- | --- | --- | --- |
+| 46247231901 (sequential) | 56.4 ± 0.4 / 58.1 ± 1.6 (0.97x) | 54.7 ± 1.4 / 54.6 ± 1.1 (1.00x) | 44.3 ± 4.3 / 42.1 ± 3.5 (1.05x) | 35.9 ± 6.9 / 36.6 ± 7.0 (0.98x) |
+| 46252973191 (sequential) | 53.6 ± 0.3 / 57.2 ± 1.7 (0.94x) | 52.2 ± 1.6 / 55.1 ± 0.6 (0.95x) | 76.5 ± 21.6 / 48.6 ± 8.3 (1.57x) | 46.1 ± 10.9 / 60.5 ± 2.9 (0.76x) |
+| 46279319224 (sequential) | 57.5 ± 3.0 / 59.0 ± 1.8 (0.97x) | 56.6 ± 0.2 / 55.9 ± 0.9 (1.01x) | 48.1 ± 4.8 / 40.6 ± 4.4 (1.18x) | 29.3 ± 7.1 / 37.1 ± 6.0 (0.79x) |
+| 46283596035 (sequential) | 52.2 ± 3.4 / 59.0 ± 1.4 (0.88x) | 51.2 ± 1.4 / 54.4 ± 0.5 (0.94x) | 62.2 ± 8.7 / 43.0 ± 16.2 (1.45x) | 36.0 ± 9.4 / 51.0 ± 9.3 (0.71x) |
+| *geometric mean, sequential* | 0.94x | 0.98x | 1.30x | 0.80x |
+| 46304444988 | 57.8 ± 0.2 / 57.2 ± 1.6 (1.01x) | 56.1 ± 1.4 / 57.2 ± 0.5 (0.98x) | 58.1 ± 5.0 / 45.8 ± 11.9 (1.27x) | 41.1 ± 7.2 / 40.1 ± 8.3 (1.02x) |
+| 46307700909 | 55.2 ± 0.6 / 58.1 ± 0.2 (0.95x) | 53.2 ± 0.3 / 54.3 ± 1.7 (0.98x) | 68.6 ± 10.7 / 61.0 ± 13.1 (1.12x) | 49.7 ± 5.2 / 48.5 ± 0.3 (1.02x) |
+| 46317118261 | 68.3 ± 0.5 / 63.8 ± 0.7 (1.07x) | 66.8 ± 1.1 / 67.8 ± 1.7 (0.99x) | 51.9 ± 4.7 / 57.3 ± 5.9 (0.91x) | 31.8 ± 18.8 / 46.9 ± 5.6 (0.68x) |
+| 46328547718 | 58.9 ± 0.3 / 60.0 ± 0.7 (0.98x) | 57.7 ± 0.9 / 58.8 ± 0.1 (0.98x) | 42.7 ± 3.4 / 36.1 ± 9.3 (1.18x) | 44.2 ± 3.4 / 37.1 ± 2.2 (1.19x) |
+| 46355779625 | 56.1 ± 1.0 / 58.7 ± 0.2 (0.96x) | 58.1 ± 0.9 / 57.5 ± 1.1 (1.01x) | 39.3 ± 7.6 / 44.7 ± 5.7 (0.88x) | 47.0 ± 4.8 / 39.5 ± 6.3 (1.19x) |
+| 46391135587 | 58.0 ± 0.4 / 58.2 ± 1.0 (1.00x) | 57.1 ± 0.3 / 56.4 ± 2.3 (1.01x) | 35.0 ± 4.5 / 41.0 ± 2.8 (0.85x) | 37.4 ± 2.4 / 30.1 ± 7.5 (1.24x) |
+| **geometric mean, interleaved** | **0.99x** | **0.99x** | **1.02x** | **1.04x** |
+
+Interleaved, the N2 gets 0.99x from pairs in both models (the per-run ratios' sd is 0.04 and 0.015), so pairs give no decode gain there, and no
+loss outside the noise. The sequential rows lean to `=0` (0.94x / 0.98x, §188's 5-6 % among them); the interleaved ones do
+so only for Qwen2.5 in two of six runs (0.95x / 0.96x), against 1.07x in another. The M1 VM's 1.02x and 1.04x have a per-run
+sd of 0.17-0.22: six runs cannot resolve a gain or a loss of several per cent, and the sequential rows (1.30x and 0.80x) contradict each
+other. So the micro bench's 1.5x for Q8_0 does not reach decode on either host as far as these runs can show.
+
+A likely reason (not profiled): in run 46252973191's T = 1 profile, Qwen3-0.6B's Q8_0 matmuls take 15.7 ms per step for about 630 MB
+of weights, i.e. ~10 GB/s per N2 thread. One thread alone does 12.6 GB/s with single rows and 19.9 with pairs, so the four vCPUs are
+already below the one-row rate, which points at the memory they share rather than at the dot, as on x86 (§183). The profile also counts 37 %
+attention, which pairs do not touch.
+
+`IntDot.PrefersFusedDot2` stays as it is. No format is slower in pairs on the M1 beyond noise: the lowest is IQ4_NL on `neon` at 0.97x in
+one of seven runs (median 1.05x), and Q5_1 is 0.99-1.01x on `neondot`. The exclusions of #344 (Q5_1; Q5_0 on `neon`) stay for the N2
+(Q5_1 0.97x / 0.87x, Q5_0 `neon` 0.96x, medians); the M1 alone would gain 1.13x / 1.25x on the `neon` form, which it
+never runs, because it has `sdot`. Pairs stay on by default on the sdot tiers: they cost nothing measurable in decode, and they are the faster form for one thread.
 
 ## 184. Arm64 CPU: fused NEON int-dot matvecs for Q4_1 / Q5_1 / Q5_K / IQ4_NL / IQ4_XS (#328; x86 emulation: single-thread matvec 1.2-2.3x of decode + dot; Arm64 numbers from the next macos.yml run) (AMD Ryzen 9 9950X, loaded shared host, emulated `sdot`) (2026-11-29)
 
@@ -23786,8 +23849,8 @@ Tests on the Arm64 runners in this run: Sharplight.Cpu.Tests 2382 passed / 0 fai
 354 / 0 (1 skipped), so `IntDotSdotTests` passed on both forms there. The later run
 [46307700909](https://github.com/infernitytech/sharplight/actions/runs/46307700909) (4c2d463a, with #342) repeats the five rows
 within 0.1 GB/s (Q5_1 still on the table there: 4.4 / 3.5 GB/s) and its Arm64 tests are green again (2398 / 0 on the N2, 354 / 0
-on `neon`). No Apple M1 rows: the micro bench step on macOS is in the `metal-bench` job, which runs only on `macos/metal-*`
-branches, so main runs skip it.
+on `neon`). The M1's rows of that run (`macos` job) are in
+[`bench/results/arm64-349/`](../bench/results/arm64-349) and §183.2.
 
 ## 185. ONNX CPU: yolov10n PSA's `/model.10/Concat` with no copy left (the Split source `cv1` writes into the concat too, the ffn residual over its dead Split half; Concat 5 → 4 ops, 0.291-0.311 → 0.261-0.287 ms; whole-model minima within the host's noise) (AMD EPYC 7663, 8 threads, loaded shared host) (2026-11-29)
 
@@ -24050,7 +24113,8 @@ pp128 352.1 ± 11.3 vs 353.7 ± 45.9 (1.00x), pp512 435.4 ± 55.1 vs 317.7 ± 29
 
 Decode in the same run, for #349 (tg, 3 runs of 64 steps after 128): N2 Qwen2.5 Q4_K_M 53.6 ± 0.3 with row pairs against 57.2 ± 1.7
 with `SHARPLIGHT_CPU_INT_DOT_ROW_PAIRS=0`, Qwen3 Q8_0 52.2 ± 1.6 against 55.1 ± 0.6. The quiet N2 is 5-6 % faster without pairs
-in both models, although its micro bench has pairs at 1.57x for Q8_0. The M1 VM splits (Qwen2.5 76.5 ± 21.6 vs 48.6 ± 8.3, Qwen3
+in both models, although its micro bench has pairs at 1.57x for Q8_0
+(two sequential runs; interleaved, the difference is gone, §183.2). The M1 VM splits (Qwen2.5 76.5 ± 21.6 vs 48.6 ± 8.3, Qwen3
 46.1 ± 10.9 vs 60.5 ± 2.9). Decode attention: `CachedAttention.tiled` is 37 % (N2) / 47 % (M1) of the T = 1 profile of Qwen3-0.6B at
 depth 512-576, 0.34 / 0.40 ms per call against 0.22 / 0.20 ms in the micro bench at past 512 (follow-up issue).
 
