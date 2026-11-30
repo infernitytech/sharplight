@@ -778,6 +778,9 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
 - Layering: the core stays format-agnostic (format names only in `Sharplight.Import.*`); importers and
   architecture/graph generation stay outside `Sharplight.Core`; every model kind is storable in `.slm`
   (docs/model-format.md); task clients follow the one DI pattern (`services.AddSharplight()`, `Add<Client>`).
+- `Sharplight.Core` folders (#504): task-specific code is in `Tasks/<Area>` (Audio, ImageGeneration, Llm, Speech, ThreeD, TimeSeries,
+  VideoEnhancement, VideoGeneration, Vision; a new task area goes there too); the root holds only shared parts (Graph, Runtime, Models,
+  Tokenizers, Imaging, Video, ...). Namespaces are public API and have no `Tasks` segment (`Tasks/Llm` is `Sharplight.Llm`).
 
 ## Rules
 
