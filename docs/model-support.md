@@ -5265,6 +5265,7 @@ Korea; there is no catalog entry, and neither weights nor the authors' code are 
   | 2mini-turbo, 5 | CPU | 1.2e-5 | 1.6e-5 | 2.1e-4 (3.3e-4) | 6.9e-7 | |
   | 2mini-turbo, 5 | CUDA f32 | 1.1e-5 | 3.3e-5 | 6.5e-4 (3.3e-4) | 4.3e-7 | 38910 / 77828 (reference 38913 / 77838) |
   | 2mini-turbo, 5 | CUDA | 4.7e-4 | 1.4e-3 | 0.0053 (3.3e-4) | 3.8e-5 | 38910 / 77828 |
+  | 2.0, 5 | CPU | 8.6e-5 | 1.4e-4 | 0.037 (0.075) | 2.1e-6 | |
   | 2.0, 5 | CUDA f32 | 4.4e-5 | 1.7e-4 | 0.045 (0.075) | 2.3e-6 | 11574 / 23196 (reference 11591 / 23282) |
   | 2.0, 5 | CUDA | 1.5e-3 | 3.7e-2 | 0.253 (0.075) | 2.9e-4 | 11574 / 23196 |
 
