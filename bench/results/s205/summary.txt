@@ -1,0 +1,11 @@
+granite-tiny T=512 main: qk 2.5 prep 14.9 state 99.9 | best 11298.1 median 11273.1 || new: qk 2.5 prep 14.8 state 71.1 | best 11535.5 median 11414.6
+granite-tiny T=2048 main: qk 3.9 prep 40.4 state 387.1 | best 19298.7 median 18901.1 || new: qk 3.8 prep 40.4 state 284.0 | best 19931.8 median 19392.5
+granite-tiny T=4096 main: qk 7.6 prep 75.3 state 850.1 | best 19264.5 median 19006.3 || new: qk 7.9 prep 74.5 state 610.1 | best 19896.4 median 19509.5
+granite-tiny T=8192 main: qk 17.6 prep 150.4 state 1721.2 | best 19256.6 median 19092.2 || new: qk 17.5 prep 151.0 state 1232.6 | best 19853.3 median 19616.0
+granite-350m T=512 main: qk 2.8 prep 14.8 state 80.0 | best 48979.3 median 48605.4 || new: qk 2.4 prep 14.7 state 55.8 | best 54088.3 median 53673.8
+granite-350m T=2048 main: qk 3.7 prep 38.7 state 306.0 | best 80772.4 median 80651.8 || new: qk 3.9 prep 39.1 state 211.1 | best 90782.6 median 90318.1
+granite-350m T=4096 main: qk 6.5 prep 73.2 state 653.2 | best 85142.8 median 84953.0 || new: qk 7.1 prep 73.2 state 500.0 | best 93608.1 median 93256.2
+granite-350m T=8192 main: qk 13.7 prep 149.1 state 1345.6 | best 79636.3 median 79584.0 || new: qk 13.3 prep 150.7 state 1026.0 | best 86927.6 median 86720.6
+qwen36 T=512 main: qk 7.8 prep 53.7 state 115.7 | best 6230.1 median 6157.4 || new: qk 7.6 prep 54.1 state 107.6 | best 6337.6 median 6221.0
+qwen36 T=2048 main: qk 75.6 prep 164.6 state 465.0 | best 9607.9 median 9416.8 || new: qk 73.7 prep 164.6 state 429.5 | best 9639.3 median 9451.3
+qwen36 T=8192 main: qk 368.5 prep 633.0 state 1854.0 | best 10146.5 median 10046.5 || new: qk 370.6 prep 632.9 state 1721.9 | best 10202.1 median 10113.2

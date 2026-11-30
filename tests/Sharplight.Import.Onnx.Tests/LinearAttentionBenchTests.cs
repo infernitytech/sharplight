@@ -20,6 +20,9 @@ public sealed class LinearAttentionBenchTests
     [InlineData(1, 4096, 32, 8, 128, "gated_delta")]
     [InlineData(1, 4096, 32, 8, 128, "gated")]
     [InlineData(4, 1024, 16, 4, 128, "delta")]
+    [InlineData(1, 4096, 16, 16, 128, "gated_delta")]
+    [InlineData(1, 4096, 48, 48, 128, "gated_delta")]
+    [InlineData(1, 4096, 64, 64, 128, "gated_delta")]
     public void LinearAttention(int batch, int tokens, int qHeads, int heads, int d, string rule)
     {
         if (Environment.GetEnvironmentVariable("SHARPLIGHT_BENCH") != "1")
