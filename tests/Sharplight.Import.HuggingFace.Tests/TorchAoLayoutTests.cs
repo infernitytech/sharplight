@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using Sharplight.Tensors;
 using Xunit;
 
@@ -43,11 +44,26 @@ public sealed class TorchAoLayoutTests : IDisposable
     [Theory]
     [InlineData(0f, "q4z_g128")]           // symmetric: the zero point 8
     [InlineData(0.5f, "q4_1")]             // 0.5 - 8 * 0.25 is an f16 value
-    [InlineData(0.000244140625f, "bf16")]  // 2^-12 - 2 is not
+    [InlineData(0.000244140625f, "q4_1")]  // 2^-12 - 2 is not: rounded to f16 (#522)
+    [InlineData(1e6f, "bf16")]             // 1e6 - 2 exceeds the f16 range
     public void BlockTypeFollowsTheZeros(float zero, string type)
     {
         var tensors = Open(TileWeight("layer", "layer", Tile, new byte[8 * 32 * 4 * 4], zero));
         Assert.Equal(DataType.Get(type), HfIntegerWeights.Resolve(Config(), tensors)["layer.weight"].Type);
+    }
+
+    [Fact]
+    public void InexactBiasesAreRoundedToHalf()
+    {
+        // Bias zero - 8 * scale = 2^-12 - 2, which f16 rounds to -2: every q4_1 block holds d = 0.25, m = -2.
+        var tensors = Open(TileWeight("layer", "layer", Tile, new byte[8 * 32 * 4 * 4], 0.000244140625f));
+        byte[] blocks = HfIntegerWeights.Resolve(Config(), tensors)["layer.weight"].ToWeightInfo().ReadAll();
+        Assert.Equal(5 * 256 / 32 * 20, blocks.Length);
+        for (int b = 0; b < blocks.Length; b += 20)
+        {
+            Assert.Equal((Half)0.25f, BinaryPrimitives.ReadHalfLittleEndian(blocks.AsSpan(b)));
+            Assert.Equal((Half)(-2f), BinaryPrimitives.ReadHalfLittleEndian(blocks.AsSpan(b + 2)));
+        }
     }
 
     [Fact]

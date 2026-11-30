@@ -51,8 +51,8 @@ internal sealed class HfIntegerLayout
 
     /// <summary>
     /// For <see cref="Affine"/> layouts: what is subtracted from the unsigned code, value = scale * (code - offset) + bias (torchao's tinygemm
-    /// format, 8). The weight keeps its codes only where every bias - offset * scale is exactly an f16 value, which
-    /// <see cref="ScalesFitHalf"/> then covers.
+    /// format, 8). The folded bias - offset * scale is rounded to f16 (<see cref="HfAffineWeights"/>); the layout's <see cref="ScalesFitHalf"/>
+    /// decides whether that is acceptable (torchao: every folded bias finite in f16).
     /// </summary>
     public int CodeOffset { get; init; }
 
