@@ -32,4 +32,27 @@ public sealed class ConvConcatInputCodeTests
             Assert.True(compiler.CompileLibrary("conv_cm.slang", "conv_cm", target, macros).Code.Length > 0, $"conv_cm {target}");
         }
     }
+
+    /// <summary>
+    /// conv_cl_stage of one part of a concatenation into its channel range (#537): plain f16 / bf16 and the scaled form, whose
+    /// exponent planes take the whole tensor's channel count (<c>CT</c>) and the part's offset.
+    /// </summary>
+    [Theory]
+    [InlineData(0, 0)]
+    [InlineData(1, 0)]
+    [InlineData(0, 1)]
+    public void StagesAPartToSpirVAndCuda(int scaled, int bf16)
+    {
+        var compiler = new SlangCompiler();
+        var macros = new Dictionary<string, string>
+        {
+            ["SG"] = "32", ["C"] = "128", ["H"] = "55", ["W"] = "128", ["XS_N"] = "901120", ["XS_C"] = "7040", ["XS_H"] = "128", ["XS_W"] = "1", ["XFMT"] = "0",
+            ["OS_N"] = "2703360", ["OS_H"] = "49152", ["OS_W"] = "384", ["C_OFF"] = "256", ["V"] = "16", ["XBF16"] = $"{bf16}", ["SCALED"] = $"{scaled}",
+            ["CT"] = "384",
+        };
+        foreach (var target in new[] { ShaderTarget.SpirV, ShaderTarget.CudaSource })
+        {
+            Assert.True(compiler.CompileLibrary("conv_cl.slang", "conv_cl_stage", target, macros).Code.Length > 0, $"conv_cl_stage {target}");
+        }
+    }
 }

@@ -28939,3 +28939,64 @@ Not covered: kokoro-82m's LSTMs. Its graph fails to import in OnnxBench on main 
 Tests: `RecurrentConcatSliceTests` (Import.Onnx.Tests): a bidirectional LSTM (70 steps: two `ConcatMany` chunks) and GRU (20 steps) on the
 GPU, two runs with different inputs against the CPU. Profile assertion: at most the Y_h / Y_c stacking launches remain; with
 `SHARPLIGHT_NO_CONCAT_IN_PLACE=1` the copies come back.
+
+## 258. conv_cl reads channel concatenations from their parts (#537): raft-large's ConvGRU copies are gone under fast and reduced precision too, GPU time -1.8 % (fast) / -2.1 % (reduced), outputs unchanged (RTX PRO 4500 Blackwell, CUDA) (2026-11-30)
+
+Follow-up of §247. Under `MatrixPrecision.Fast` on CUDA (and reduced precision everywhere) raft-large's ConvGRU convs run channels-last
+conv_cl, which §247's plan excluded, so `cat([h, x])` (read by convz and convr) and `cat([r*h, x])` (read by convq) were still copied:
+219 concat launches per 3 passes under fast precision, as before #465.
+
+Now `PlanConvConcatInputs` also accepts readers that lower on conv_cl (`ChooseConvChannelsLast`; single-reader concatenations of the
+unscaled form stay with `PlanChannelsLastConcats`, which plans them first). conv_cl stages its input anyway (`conv_cl_stage`), so the
+staging pass writes each part into its channel range (`C_OFF`) of the staged tensor instead of staging the materialized concatenation.
+The scaled form's exponent bytes go to the item planes of the whole tensor: `CT` is the total channel count (the planes' batch stride),
+the item index takes `C_OFF`. The staged tensor (and exponents) is kept per concatenation until its last reader
+(`_convConcatStaged`, released with the concatenation's root), so convz and convr share one staging, which had been one each before.
+Staged values are the same items as before, so outputs are bit-identical (same worst RMS on every model).
+
+### 258.1 raft-large profile (`ONNXBENCH_PROFILE_TOP=200 ... --profile`, 3 passes, `bench/results/s537/*-profile-{fast,reduced}.table`)
+
+| rows | fast main | fast branch | reduced main | reduced branch |
+|---|---|---|---|---|
+| concat launches | 219, 2.73 ms | 75, 1.18 ms | 147, 1.96 ms | 75, 1.15 ms |
+| conv input stagings (incl. parts) | 522, 8.83 ms | 270 + 360 parts, 8.85 ms | 414, 7.52 ms | 270 + 144 parts, 6.92 ms |
+| channels-last concat stagings | - | - | 216, 1.68 ms | 216, 1.57 ms |
+| GPU time (sum) | 81.81 ms | 80.68 ms | 68.16 ms | 66.14 ms |
+
+Without sharing (each conv staging the parts itself) the fast stagings grew to 10.0 ms and the net gain was 0.1 %. The 75 concat
+launches left are §247's (correlation lookups, unaligned flow slices, graph inputs). x (256 of the 384 channels) is still staged twice
+per ConvGRU step, once into each concatenation's staged tensor.
+
+### 258.2 Models (`bench/results/s537/ab.sh`, `ab.jsonl`: main vs branch interleaved, 2 rounds, 30 runs, b1, `--fast-precision`, GPU ms min)
+
+| model | main | branch | worst rms |
+|---|---|---|---|
+| raft-large | 25.057 / 25.069 | 24.574 / 24.646 (0.982x) | 0.2402 both |
+| yolov8n | 0.628 / 0.630 | 0.629 / 0.633 | 0.0003 both |
+| convnext-tiny | 0.824 / 0.839 | 0.829 / 0.837 | 0.0007 both |
+| yolov10n | 0.717 / 0.720 | 0.719 / 0.722 | 0.0045 both |
+| segformer-b0 | 1.623 / 1.622 | 1.623 / 1.625 | 0.0001 both |
+| mobilenetv2-12 | 0.234 / 0.235 | 0.234 / 0.235 | 0.0018 both |
+| resnet50-v1-12 | 0.430 / 0.436 | 0.429 / 0.428 | 0.0009 both |
+| openunmix-vocals | 3.285 / 3.286 | 3.290 / 3.284 | 0.0004 both |
+| maskrcnn-12 (photo) | 10.595 / 10.597 | 10.603 / 10.593 | 0.2614 both |
+
+raft-large wall time 28.24 / 28.57 -> 27.85 / 27.89 ms. Under `--reduced-precision` (2 interleaved rounds, 30 runs): GPU 20.32 / 20.32 ->
+19.90 / 19.91 ms (0.979x), wall 23.45 / 23.53 -> 23.11 / 23.08 ms, worst rms 0.2111 both. (Fast precision's parity flag is off on main
+too: its thresholds are strict precision's.)
+
+### 258.3 Tests
+
+`ConvConcatInputTests` (Vulkan.Tests, `SHARPLIGHT_TEST_PROVIDER=cuda`) runs §247's ConvGRU graph also under fast precision (asserting
+`stage channels-last scaled part` launches on CUDA) and reduced precision (`stage channels-last part`), with at most the shared x
+concatenation launching. `ConvConcatInputCodeTests.StagesAPartToSpirVAndCuda` compiles `conv_cl_stage` with `C_OFF` / `CT` (f16, scaled,
+bf16) to SPIR-V and CUDA C++ without a device. The conv / concat / activation-precision classes (133 tests) pass on CUDA. Vulkan was
+not run: this host has no NVIDIA Vulkan ICD; the scaled form is CUDA-only by default (#468).
+
+### 258.4 Reproduce
+
+```bash
+SHARPLIGHT_TEST_PROVIDER=cuda dotnet Sharplight.Vulkan.Tests.dll -class Sharplight.Vulkan.Tests.ConvConcatInputTests -class Sharplight.Vulkan.Tests.ConvConcatInputCodeTests
+bench/results/s537/ab.sh <main OnnxBench.dll> <branch OnnxBench.dll> out.jsonl   # extra arguments go to OnnxBench
+ONNXBENCH_PROFILE_TOP=200 dotnet bench/onnx/OnnxBench/bin/Release/net11.0/OnnxBench.dll ~/models/onnx/ref/zoo/raft-large.json cuda --fast-precision --profile
+```

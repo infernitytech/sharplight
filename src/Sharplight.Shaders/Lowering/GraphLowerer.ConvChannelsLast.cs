@@ -1,3 +1,4 @@
+using System.Globalization;
 using Sharplight.Graph;
 using Sharplight.Models;
 using Sharplight.Runtime;
@@ -71,6 +72,12 @@ public sealed partial class GraphLowerer
 
     /// <summary>The parts a convolution reads in place for a concatenated input, by the concatenation's output.</summary>
     private readonly Dictionary<Value, List<TensorRef>> _channelsLastInputs = [];
+
+    /// <summary>
+    /// Staged channels-last inputs (and exponent bytes of the scaled form) of concatenations read from their parts
+    /// (<see cref="PlanConvConcatInputs"/>), by concatenation output, type and form: the conv readers after the first reuse them.
+    /// </summary>
+    private readonly Dictionary<(Value Concat, DataType Type, bool Scaled), (TensorRef X, TensorRef? Exponents)> _convConcatStaged = [];
 
     /// <summary>The channels-last 16-bit weights [O, KH·KW·CG] (tap-major) of each constant conv weight, by weight and type.</summary>
     private readonly Dictionary<(Value Weight, DataType Type), TensorRef> _channelsLastWeights = [];
@@ -392,6 +399,21 @@ public sealed partial class GraphLowerer
         return target with { ByteOffset = target.ByteOffset + slot.Batch * target.Strides[0] * target.Type.ElementSize };
     }
 
+    /// <summary>A dense tensor in the arena, released with <paramref name="owner"/>'s root.</summary>
+    private TensorRef RootScratch(DataType type, long[] shape, string? symbol, Value owner)
+    {
+        var allocation = new object();
+        long offset = _alloc.Allocate(allocation, Math.Max(16, type.ByteSize(shape.Aggregate(1L, (a, b) => a * b))));
+        var root = RootOf(owner);
+        if (!_rootScratch.TryGetValue(root, out var list))
+        {
+            _rootScratch[root] = list = [];
+        }
+
+        list.Add(allocation);
+        return new TensorRef(_arena, offset, type, shape, TensorRef.DenseStrides(shape), symbol);
+    }
+
     /// <summary>A channels-last tensor of <paramref name="shape"/> in the arena, released with <paramref name="owner"/>'s root.</summary>
     private TensorRef ChannelsLastScratch(Shape shape, DataType type, Value owner)
     {
@@ -532,10 +554,17 @@ public sealed partial class GraphLowerer
         long pixels = x.Shape[2] * x.Shape[3];
         long perThread = c % 16 == 0 ? 16 : 8;
         int format = WeightFormat(x.Type) ?? throw new NotSupportedException($"channels-last staging of {x.Type}");
-        var kernel = Lib("conv_cl.slang", "conv_cl_stage", Macros(("C", c), ("H", x.Shape[2]), ("W", x.Shape[3]),
+        var macros = Macros(("C", c), ("H", x.Shape[2]), ("W", x.Shape[3]),
             ("XS_N", x.Strides[0]), ("XS_C", x.Strides[1]), ("XS_H", x.Strides[2]), ("XS_W", x.Strides[3]), ("XFMT", format),
             ("OS_N", y.Strides[0]), ("OS_H", y.Strides[2]), ("OS_W", y.Strides[3]), ("C_OFF", channelOffset), ("V", perThread),
-            ("XBF16", y.Type == DataType.BF16), ("SCALED", exponents is not null)));
+            ("XBF16", y.Type == DataType.BF16), ("SCALED", exponents is not null));
+        if (exponents is not null && y.Shape[1] != c)
+        {
+            // One part of a concatenation: the exponent planes' batch stride is the whole tensor's.
+            macros["CT"] = y.Shape[1].ToString(CultureInfo.InvariantCulture);
+        }
+
+        var kernel = Lib("conv_cl.slang", "conv_cl_stage", macros);
         long items = pixels * (c / perThread);
         var source = x;
         y = y with { Shape = [x.Shape[0], y.Shape[1], y.Shape[2], y.Shape[3]], Symbol = x.Symbol };
@@ -587,10 +616,53 @@ public sealed partial class GraphLowerer
     }
 
     /// <summary>
-    /// Lowers convolution <paramref name="n"/> (with <paramref name="epilogue"/>'s group in its store) through conv_cl; false (nothing
-    /// emitted) when the scaled form's weights cannot be split.
+    /// Stages convolution <paramref name="n"/>'s input into a new channels-last tensor of <paramref name="type"/> (with
+    /// <paramref name="exponents"/> of the scaled form): the input itself, or each part of a concatenation read from its parts
+    /// (<paramref name="concat"/>, #537) into its channel range, so the concatenation is never materialized.
     /// </summary>
-    private bool LowerConvChannelsLast(Node n, Node[] nodes, ConvEpilogue? fused, ConvEpilogueCode? epilogue, ConvChannelsLastForm form, string fusedLabel)
+    private TensorRef StageConvInputChannelsLast(Node n, DataType type, ConvConcatParts? concat, string name, bool scaled, out TensorRef? exponents)
+    {
+        if (concat is not null && _convConcatStaged.TryGetValue((concat.Concat.Output, type, scaled), out var staged))
+        {
+            exponents = staged.Exponents;
+            return staged.X;
+        }
+
+        TensorRef[] sources = concat is { } c ? [Ref(c.First), Ref(c.Second)] : [Ref(n.Inputs[0])];
+        long[] shape = [sources[0].Shape[0], sources.Sum(p => p.Shape[1]), sources[0].Shape[2], sources[0].Shape[3]];
+        var symbol = sources[0].Symbol;
+        long[] exponentShape = [shape[0], shape[1] * shape[2] * shape[3] / 8];
+        TensorRef x;
+        if (concat is null)
+        {
+            x = Temp(type, shape, symbol) with { Strides = ChannelsLastStrides(shape) };
+            exponents = scaled ? Temp(DataType.U8, exponentShape, symbol) : null;
+        }
+        else
+        {
+            // Kept until the concatenation's last conv reader, which reads the same staged tensor (RAFT's convz / convr).
+            x = ChannelsLastScratch(concat.Concat.Output.Shape, type, concat.Concat.Output) with { Shape = shape, Symbol = symbol };
+            exponents = scaled ? RootScratch(DataType.U8, exponentShape, symbol, concat.Concat.Output) : null;
+            _convConcatStaged[(concat.Concat.Output, type, scaled)] = (x, exponents);
+        }
+
+        long channel = 0;
+        foreach (var source in sources)
+        {
+            StageChannelsLast(source, x, channel, [n], concat is null ? name : $"{name} part", exponents);
+            channel += source.Shape[1];
+        }
+
+        return x;
+    }
+
+    /// <summary>
+    /// Lowers convolution <paramref name="n"/> (with <paramref name="epilogue"/>'s group in its store) through conv_cl; false (nothing
+    /// emitted) when the scaled form's weights cannot be split. With <paramref name="concat"/> its input is a concatenation read
+    /// from its parts (<see cref="PlanConvConcatInputs"/>), staged part by part.
+    /// </summary>
+    private bool LowerConvChannelsLast(Node n, Node[] nodes, ConvEpilogue? fused, ConvEpilogueCode? epilogue, ConvChannelsLastForm form, string fusedLabel,
+        ConvConcatParts? concat = null)
     {
         long taps = n.Inputs[1].Shape[2].Fixed * n.Inputs[1].Shape[3].Fixed;
         var split = form.Scaled ? SplitWeights(n.Inputs[1], Ref(n.Inputs[1]), taps) : null;
@@ -605,24 +677,19 @@ public sealed partial class GraphLowerer
         if (form.Scaled)
         {
             // The scaled items and their exponents, staged from the input (no other producer writes them).
-            var input = Ref(n.Inputs[0]);
-            x = Temp(form.Type, input.Shape, input.Symbol) with { Strides = ChannelsLastStrides(input.Shape) };
-            exponents = Temp(DataType.U8, [input.Shape[0], input.Shape[1] * input.Shape[2] * input.Shape[3] / 8], input.Symbol);
-            StageChannelsLast(input, x, 0, [n], $"conv {n.Output.Name} stage channels-last scaled", exponents);
+            x = StageConvInputChannelsLast(n, form.Type, concat, $"conv {n.Output.Name} stage channels-last scaled", scaled: true, out exponents);
         }
         else if (parts.Count > 0)
         {
             x = parts[0];
         }
+        else if (concat is not null || !IsChannelsLast(Ref(n.Inputs[0]), form.Type))
+        {
+            x = StageConvInputChannelsLast(n, form.Type, concat, $"conv {n.Output.Name} stage channels-last", scaled: false, out _);
+        }
         else
         {
             x = Ref(n.Inputs[0]);
-            if (!IsChannelsLast(x, form.Type))
-            {
-                var input = x;
-                x = Temp(form.Type, input.Shape, input.Symbol) with { Strides = ChannelsLastStrides(input.Shape) };
-                StageChannelsLast(input, x, 0, [n], $"conv {n.Output.Name} stage channels-last");
-            }
         }
 
         var w = split is { } s ? s.Parts : ChannelsLastWeights(n.Inputs[1], form.Type);

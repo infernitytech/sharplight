@@ -536,6 +536,11 @@ public sealed partial class GraphLowerer
             _channelsLastCopies.Remove(source);
         }
 
+        foreach (var key in _convConcatStaged.Keys.Where(key => RootOf(key.Concat) == root).ToList())
+        {
+            _convConcatStaged.Remove(key);
+        }
+
         foreach (var key in _quantizedActivations.Keys.Where(key => key.Root == root).ToList())
         {
             _quantizedActivations.Remove(key);

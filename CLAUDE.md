@@ -785,7 +785,8 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   Channel concatenations of two parts read only by convs on conv_cm get no launch and no memory (#465, §247,
   `GraphLowerer.ConvConcatInputs.cs`): conv_cm reads channels from `X2_C0` on from `p.x2`. `ConvMatrixReadsParts` must mirror the
   path choice of `LowerConv2d` / `TryLowerConvMatrix` (a conv that leaves conv_cm anyway copies the concatenation into its own scratch
-  tensor); `SHARPLIGHT_NO_CONV_CONCAT_INPUTS=1` off.
+  tensor); `SHARPLIGHT_NO_CONV_CONCAT_INPUTS=1` off. Readers on conv_cl (fast precision's scaled form, reduced precision; #537, §258) stage
+  each part into its channel range (`C_OFF`, scaled exponent planes by `CT`), once per concatenation (`_convConcatStaged`, kept until its last reader).
   Contiguous slices also take a Reshape view's source (computed densely in the slice, `_denseConcatSlices`) and a single-reader inner
   Concat (`IsNestableConcat`: its own slices then lie in the outer output; `RootOf` follows the chain), #527 §257: a bidirectional
   ONNX RNN's `Y` (per-step direction concats of reshaped states, `ConcatMany`'s 64-input chunks) needs no copy.
