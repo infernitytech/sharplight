@@ -92,8 +92,11 @@ public sealed partial class GraphLowerer
         return form is { } f && columns * Math.Max(1, batchBound) >= ConvMatrixMinColumns && ConvMatrixSharedBytes(1, f) <= _opt.MaxSharedMemory ? f : null;
     }
 
-    /// <summary>K split for conv_cm: aims for <see cref="ConvTargetWorkgroups"/>, at least 4 K steps per split.</summary>
-    private static (int Split, long Kps) ChooseConvMatrixSplit(long N, long OG, long G, long HW, long K, long tileRows, long tileColumns, long tileK)
+    /// <summary>
+    /// K split for conv_cm (and conv_cl): aims for <see cref="ConvTargetWorkgroups"/>, at least 4 K steps per split, or 2 for outputs of
+    /// at most <paramref name="smallOutputs"/> values (whose split-K reduction is cheap).
+    /// </summary>
+    private static (int Split, long Kps) ChooseConvMatrixSplit(long N, long OG, long G, long HW, long K, long tileRows, long tileColumns, long tileK, long smallOutputs = 0)
     {
         long tiles = (N * HW + tileColumns - 1) / tileColumns * ((OG + tileRows - 1) / tileRows) * G;
         if (tiles == 0)
@@ -103,7 +106,7 @@ public sealed partial class GraphLowerer
         }
 
         long kTiles = (K + tileK - 1) / tileK;
-        long split = Math.Min(Math.Min((ConvTargetWorkgroups + tiles - 1) / tiles, kTiles / 4), 16);
+        long split = Math.Min(Math.Min((ConvTargetWorkgroups + tiles - 1) / tiles, kTiles / (N * HW * OG * G <= smallOutputs ? 2 : 4)), 16);
         if (split < 2)
         {
             return (1, K);
@@ -178,14 +181,15 @@ public sealed partial class GraphLowerer
     /// fill the device (<see cref="ChooseConvMatrixSplit"/>; partials through a workspace and conv_splitk_reduce, which then adds the
     /// bias and applies the epilogue). The kernel takes (x, w, bias, y, <paramref name="extraArgs"/>, [residual], N). With
     /// <paramref name="linearTiles"/> the grid's x runs over the pixel tiles times the channel tiles (the kernel splits it, channel tile
-    /// fastest), else x over the pixel tiles and y over the channel tiles.
+    /// fastest), else x over the pixel tiles and y over the channel tiles. Outputs of at most <paramref name="smallSplitOutputs"/> values
+    /// split down to 2 K steps per part.
     /// </summary>
     private void EmitConvMatrix(string label, Node[] nodes, string file, string entry, List<(string, object)> macros, ConvEpilogueCode? epilogue,
         TensorRef x, TensorRef w, KernelArg[] extraArgs, TensorRef[] extraReads, TensorRef? bias, TensorRef y, long G, long OG, long HW, long K, long bound,
-        long tileRows, long tileColumns, long tileK = ConvMatrixTileK, bool linearTiles = false)
+        long tileRows, long tileColumns, long tileK = ConvMatrixTileK, bool linearTiles = false, long smallSplitOutputs = 0)
     {
         long O = G * OG;
-        Func<long, (int Split, long Kps)> choose = batch => ChooseConvMatrixSplit(batch, OG, G, HW, K, tileRows, tileColumns, tileK);
+        Func<long, (int Split, long Kps)> choose = batch => ChooseConvMatrixSplit(batch, OG, G, HW, K, tileRows, tileColumns, tileK, smallSplitOutputs);
         long workspace = SplitKWorkspaceElements(x.Symbol, bound, v => choose(v).Split, O * HW);
         bool useWorkspace = workspace > 0;
         TensorRef? ws = useWorkspace ? Temp(DataType.F32, [workspace], null) : null;

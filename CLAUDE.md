@@ -782,7 +782,8 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   `SCALED` form (channels-last f16 items scaled per item by a power of two, exponent bytes in item planes [N][C/8][H][W], per-block rescale
   in the kernel; block within one subgroup by the B item mapping, so tiles need FragN / WarpsM in 1-4). Default on CUDA only
   (`SHARPLIGHT_CONV_CL_SCALED=1` on Vulkan too, unmeasured there: #468; `=0` = conv_cm's scaled form). Scaled convs always stage their own
-  input: concatenation planning skips them. `SHARPLIGHT_CONV_CL_MACROS` passes experiment macros to conv_cl.
+  input: concatenation planning skips them. The scaled form steps 64 K (`CL_SINGLE`) from 64-value reductions and splits K down to
+  128 per part only for outputs of ≤ 3 · 2^16 values (#469, §249; `SHARPLIGHT_CONV_CL_SCALED_TBK=32|64` forces the step). `SHARPLIGHT_CONV_CL_MACROS` passes experiment macros to conv_cl.
 - Output buffers come from a reused arena: a GPU kernel that leaves part of its output unwritten gives a right first run and drifting later
   runs (#111, rank-3 `Gather` tables; now gathered as `[V, prod(rest)]` rows). Tests for such ops should run two steps with different inputs.
 - Slang is called through `SlangKernelSession` (raw COM vtables; releases on the worker that owns the global session), not SlangShaderSharp's

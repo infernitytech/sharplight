@@ -31,6 +31,8 @@
 //                  them (PPI = 32 / KG pixels per item), k group l % KG as before; a block is KG / 2 items of every lane (needs
 //                  B_ITEMS >= KG / 2), and each block's exponent is one subgroup minimum (WaveActiveMin: one REDUX on NVIDIA;
 //                  shuffle trees and blocks of 16 * KG / B_ITEMS adjacent lanes measured slower on CUDA, #434). No X_PARTS.
+//                  The lowering gives it TBK = 64 (CL_SINGLE) from 64-value reductions on every target: half the block
+//                  rescales per K (#469, benchmarks §249).
 #include "common.slang"
 #include "conv_epilogue.slang"
 using namespace linalg;
