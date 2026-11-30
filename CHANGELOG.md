@@ -18,6 +18,11 @@ Multi-view 3D reconstruction (#229, VGGT):
 - New `ISceneReconstructor : IMeshGenerator` (`ReconstructAsync` → `SceneReconstruction` with per-view `ReconstructedView` maps and `CameraParameters`),
   `ReconstructionPointSource`, `ViewFit`, `ReconstructionGraphs`; architecture `vggt` (`VggtAdapter`, HF import of `facebook/VGGT-1B`).
 
+Image-to-mesh diffusion (#228, Hunyuan3D 2.0 / 2mini):
+
+- New architecture `hunyuan3d` (`Hunyuan3DAdapter`), `Hunyuan3DImporter` (registered by `AddHuggingFaceImporter()`: `hunyuan3d-dit-*` folders,
+  safetensors or ckpt) and `ShapeDiffusionGraphs`; `IMeshGenerator` with `Denoises` (steps, guidance, seed).
+
 Default devices (#407):
 
 - Without an explicit choice discrete GPUs come before integrated ones (new `DevicePreference`): the CLI and samples without `--device`,

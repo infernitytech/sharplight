@@ -107,6 +107,10 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   RGBA input files (#287): `PngCodec.Decode(png, out alpha)` / `ImageFiles.Read(path, out alpha)` return the transparency (null when all-opaque;
   the platform decoders re-encode to PNG and keep it), `ImageInputViewModel.Alpha` holds it, and the 3D page passes it as `ForegroundAlpha`
   instead of running the background model.
+  Hunyuan3D 2.0 / 2mini (#228, section 43): `Hunyuan3DImporter` (Import.HuggingFace), `Hunyuan3DAdapter` (graphs `shape_condition` / `shape_denoise` /
+  `shape_decode` / `shape_query`), `ShapeDiffusionMeshGeneratorClient` (`ShapeVolume` refines the grid coarse to fine). Time-embedding period is 1000, not 10000.
+  Weights in `~/models/3d/Hunyuan3D-2{mini,}/hunyuan3d-dit-*` (fedora-ws; license excludes the EU / UK / KR: never in the catalog or the artifact store),
+  references `tools/hunyuan3d-reference.py` (fedora-ws venv `~/venvs/hunyuan3d`, checkout `~/src/Hunyuan3D-2`).
   VGGT (#229, model-support section 42): multi-view reconstruction through `ISceneReconstructor` (an `IMeshGenerator` too; `MeshGenerationRequest.Images`,
   `MeshGeneratorCapabilities.MaxImages`), `VggtHfMapping` (config.json without model type: `img_size` / `patch_size` / `embed_dim`) → `VggtAdapter`
   (graph `reconstruct` rebuilt per view count / height / width via adapter dimensions), `MultiViewReconstructionClient` (host activations, cameras,
