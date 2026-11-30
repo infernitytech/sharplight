@@ -428,6 +428,10 @@
               <ComboBox ItemsSource="{Binding Voices}" SelectedItem="{Binding SelectedVoice}" HorizontalAlignment="Stretch" />
             </StackPanel>
             <ToggleSwitch Content="Read answers aloud" IsChecked="{Binding ReadAloud}" IsEnabled="{Binding CanSpeak}" />
+            <StackPanel IsVisible="{Binding CanSpeak}">
+              <TextBlock Classes="label" Text="Volume (read aloud)" />
+              <views:AudioVolumeView DataContext="{Binding Hub}" HorizontalAlignment="Left" />
+            </StackPanel>
             <StackPanel>
               <TextBlock Classes="label" Text="Image generation (/image)" />
               <ComboBox ItemsSource="{Binding Painters.Models}" SelectedItem="{Binding Painters.SelectedModel}" HorizontalAlignment="Stretch"

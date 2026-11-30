@@ -46,6 +46,9 @@ internal sealed partial class VideoPlayerViewModel : ObservableObject
     /// <summary>The clip has a sound track that can be played.</summary>
     public bool HasAudio => _audio is not null && _audioPlayer is { IsAvailable: true };
 
+    /// <summary>The shared volume the sound track plays at; null for a silent player.</summary>
+    public AudioPlaybackHub? Hub => _audioPlayer?.Hub;
+
     /// <summary>Playback restarts at the first frame after the last one.</summary>
     [ObservableProperty]
     public partial bool Loop { get; set; } = true;
@@ -313,6 +316,7 @@ internal sealed partial class VideoPlayerViewModel : ObservableObject
         _timer.Tick += OnTick;
         _timer.Interval = TimeSpan.FromSeconds(Math.Clamp(0.5 / FramesPerSecond, 0.004, 0.033));
         IsPlaying = true;
+        _audioPlayer?.Hub.Claim(this, Pause);
         Rebase();
         _timer.Start();
     }
@@ -324,6 +328,7 @@ internal sealed partial class VideoPlayerViewModel : ObservableObject
         _clock.Stop();
         StopAudio();
         IsPlaying = false;
+        _audioPlayer?.Hub.Release(this);
     }
 
     [RelayCommand]

@@ -31,9 +31,7 @@ internal sealed partial class AudioPageViewModel : InferencePageViewModel
     private static readonly FileFilter s_allFiles = new("All files", ["*"]);
 
     private AudioBuffer? _audio;
-    private CancellationTokenSource? _playback;
     private string? _resultPath;
-    private string? _playingPath;
     private AudioGeneratorTraits? _generatorTraits;
     private ILoadedModel? _traitsReadFrom;
 
@@ -42,8 +40,16 @@ internal sealed partial class AudioPageViewModel : InferencePageViewModel
     public AudioPageViewModel(StudioServices services, INavigator navigator)
         : base(services, navigator, [ModelKinds.AudioCodec, ModelKinds.VoiceActivity, ModelKinds.AudioEmbedding, ModelKinds.MusicGeneration, ModelKinds.AudioGeneration, ModelKinds.AudioSeparation], "audio", CreateParameters(services))
     {
+        InputPlayer = new AudioPlayerViewModel(services);
+        ResultPlayer = new AudioPlayerViewModel(services);
         ApplyMode();
     }
+
+    /// <summary>The player of the chosen input audio.</summary>
+    public AudioPlayerViewModel InputPlayer { get; }
+
+    /// <summary>The player of the reconstruction or the generated audio.</summary>
+    public AudioPlayerViewModel ResultPlayer { get; }
 
     /// <inheritdoc/>
     public override string Title => "Audio";
@@ -158,16 +164,8 @@ internal sealed partial class AudioPageViewModel : InferencePageViewModel
 
     /// <summary>A result is ready.</summary>
     [ObservableProperty]
-    [NotifyCanExecuteChangedFor(nameof(PlayCommand), nameof(SaveCommand))]
+    [NotifyCanExecuteChangedFor(nameof(SaveCommand))]
     public partial bool HasResult { get; set; }
-
-    /// <summary>The reconstruction is playing.</summary>
-    [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(PlayText))]
-    public partial bool IsPlaying { get; set; }
-
-    /// <summary>The text of the play button.</summary>
-    public string PlayText => IsPlaying ? "Stop" : "Play";
 
     /// <summary>A reconstruction is ready to play and export.</summary>
     public bool HasReconstruction => HasResult && (IsCodec || IsMusic);
@@ -195,6 +193,7 @@ internal sealed partial class AudioPageViewModel : InferencePageViewModel
             var audio = await Task.Run(() => Services.Decoder.Decode(path));
             _audio = audio;
             AudioPath = path;
+            InputPlayer.Load(audio, path);
             AudioSummary = $"{AudioFormat.Length(audio.Duration)} · {audio.SampleRate / 1000.0:0.#} kHz · {(audio.Channels == 1 ? "mono" : audio.Channels + " channels")}";
             OnInputChanged();
             return true;
@@ -383,10 +382,10 @@ internal sealed partial class AudioPageViewModel : InferencePageViewModel
 
     private void ClearResult()
     {
-        StopPlayback();
+        ResultPlayer.Clear();
+        ClearStems();
         Segments.Clear();
         Tags.Clear();
-        StemResults.Clear();
         HasResult = false;
         ResultSummary = "";
         _resultPath = null;
@@ -682,10 +681,10 @@ internal sealed partial class AudioPageViewModel : InferencePageViewModel
 
     private void ShowStems(IReadOnlyList<(string Name, string Path)> stems, string summary)
     {
-        StemResults.Clear();
+        ClearStems();
         foreach (var (stemName, path) in stems)
         {
-            StemResults.Add(new StemViewModel(this, stemName, path));
+            StemResults.Add(new StemViewModel(this, Services, stemName, path));
         }
 
         ResultSummary = summary;
@@ -711,77 +710,31 @@ internal sealed partial class AudioPageViewModel : InferencePageViewModel
         _resultPath = path;
         ResultSummary = summary;
         HasResult = true;
-        IsPlaying = false;
+        _ = ResultPlayer.LoadAsync(path);
         OnPropertyChanged(nameof(HasReconstruction));
     }
 
     private bool CanUseResult() => HasResult && (IsCodec || IsMusic);
 
-    /// <summary>Plays the reconstruction in the system's audio output, or stops it.</summary>
-    [RelayCommand(CanExecute = nameof(CanUseResult))]
-    private async Task PlayAsync()
+    private void ClearStems()
     {
-        if (IsPlaying)
+        foreach (var stem in StemResults)
         {
-            StopPlayback();
-            return;
+            stem.Player.Dispose();
         }
 
-        if (_resultPath is { } path)
-        {
-            await PlayFileAsync(path);
-        }
+        StemResults.Clear();
     }
 
-    /// <summary>Plays a stored WAV file in the system's audio output, or stops it when that file is playing.</summary>
-    /// <param name="path">The file.</param>
-    internal async Task PlayFileAsync(string path)
-    {
-        if (IsPlaying)
-        {
-            bool same = _playingPath == path;
-            StopPlayback();
-            if (same)
-            {
-                return;
-            }
-        }
-
-        if (!Services.Player.IsAvailable)
-        {
-            Notice = Services.Player.Description;
-            Services.Platform.Open(path);
-            return;
-        }
-
-        _playback = new CancellationTokenSource();
-        var token = _playback.Token;
-        _playingPath = path;
-        IsPlaying = true;
-        try
-        {
-            await Services.Player.PlayAsync(path, token);
-        }
-        catch (OperationCanceledException)
-        {
-            // Stopped by the user.
-        }
-        catch (Exception error) when (error is IOException or InvalidOperationException or System.ComponentModel.Win32Exception)
-        {
-            Notice = $"The audio could not be played: {error.Message}";
-        }
-        finally
-        {
-            IsPlaying = false;
-        }
-    }
-
+    /// <summary>Stops every player of the page.</summary>
     private void StopPlayback()
     {
-        _playingPath = null;
-        _playback?.Cancel();
-        _playback = null;
-        IsPlaying = false;
+        InputPlayer.Stop();
+        ResultPlayer.Stop();
+        foreach (var stem in StemResults)
+        {
+            stem.Player.Stop();
+        }
     }
 
     /// <summary>Saves the reconstruction as a WAV file where the user chooses.</summary>

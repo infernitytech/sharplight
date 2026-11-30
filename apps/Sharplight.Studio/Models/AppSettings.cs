@@ -79,6 +79,12 @@ internal sealed record AppSettings
     /// <summary>Name of the microphone Studio records; null uses the system default (also when the device is gone).</summary>
     public string? AudioInputDevice { get; init; }
 
+    /// <summary>Playback volume of every audio player in Studio (0 to 1, a position on the volume slider, not a linear gain).</summary>
+    public double PlaybackVolume { get; init; } = 1;
+
+    /// <summary>Every audio player in Studio is muted.</summary>
+    public bool PlaybackMuted { get; init; }
+
     /// <summary>Discover lists only repositories and quantizations whose compatibility badge is <c>Supported</c>.</summary>
     public bool ShowOnlySupported { get; init; }
 

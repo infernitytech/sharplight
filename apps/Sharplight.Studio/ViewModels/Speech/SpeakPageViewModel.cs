@@ -12,6 +12,7 @@ using Sharplight.Studio.Services;
 using Sharplight.Studio.Services.Audio;
 using Sharplight.Studio.Services.Pages;
 using Sharplight.Studio.Services.Runtime;
+using Sharplight.Studio.ViewModels.Audio;
 using Sharplight.Studio.ViewModels.Inference;
 using Sharplight.Studio.ViewModels.Inference.Parameters;
 
@@ -36,6 +37,7 @@ internal sealed partial class SpeakPageViewModel : InferencePageViewModel
     public SpeakPageViewModel(StudioServices services, INavigator navigator)
         : base(services, navigator, ModelKinds.SpeechSynthesis, "speak", CreateParameters(services))
     {
+        Player = new AudioPlayerViewModel(services);
         ApplyTraits(SpeechModelTraits.None, []);
     }
 
@@ -175,10 +177,13 @@ internal sealed partial class SpeakPageViewModel : InferencePageViewModel
     /// <summary>The page is synthesizing (a run is queued or running).</summary>
     public bool IsSynthesizing => Queue.IsBusy;
 
-    /// <summary>The audio is playing.</summary>
+    /// <summary>Speech streamed while it is generated is playing.</summary>
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(PlayText))]
+    [NotifyCanExecuteChangedFor(nameof(StopLiveCommand))]
     public partial bool IsPlaying { get; set; }
+
+    /// <summary>The player of the result.</summary>
+    public AudioPlayerViewModel Player { get; }
 
     /// <summary>Length, rate and speed of the result, or empty while there is none.</summary>
     [ObservableProperty]
@@ -186,11 +191,8 @@ internal sealed partial class SpeakPageViewModel : InferencePageViewModel
 
     /// <summary>A result is ready to play and export.</summary>
     [ObservableProperty]
-    [NotifyCanExecuteChangedFor(nameof(PlayCommand), nameof(SaveCommand), nameof(OpenResultCommand))]
+    [NotifyCanExecuteChangedFor(nameof(SaveCommand), nameof(OpenResultCommand))]
     public partial bool HasResult { get; set; }
-
-    /// <summary>The text of the play button.</summary>
-    public string PlayText => IsPlaying ? "Stop" : "Play";
 
     /// <summary>Audio can be played inside the app (a player program was found).</summary>
     public bool CanPlay => Services.Player.IsAvailable;
@@ -462,6 +464,7 @@ internal sealed partial class SpeakPageViewModel : InferencePageViewModel
         Panel.Persist();
         Notice = "";
         StopPlayback();
+        Player.Clear();
         HasResult = false;
         ResultSummary = "";
         var script = Traits.MultiSpeaker && Speakers.Count > 0 ? new ScriptPlan(Traits.ScriptInOneRequest, [.. Speakers.Select(speaker => new SpeakerPlan(speaker.Speaker, speaker.Selected.Value,
@@ -587,7 +590,11 @@ internal sealed partial class SpeakPageViewModel : InferencePageViewModel
         }
 
         await playing.ConfigureAwait(false);
-        Services.Dispatcher.Post(() => IsPlaying = false);
+        Services.Dispatcher.Post(() =>
+        {
+            IsPlaying = false;
+            Services.Player.Hub.Release(this);
+        });
         if (outcome == RunOutcome.Cancelled)
         {
             throw new OperationCanceledException(context.CancellationToken);
@@ -668,7 +675,11 @@ internal sealed partial class SpeakPageViewModel : InferencePageViewModel
 
         _playback ??= new CancellationTokenSource();
         var token = _playback.Token;
-        Services.Dispatcher.Post(() => IsPlaying = true);
+        Services.Dispatcher.Post(() =>
+        {
+            IsPlaying = true;
+            Services.Player.Hub.Claim(this, StopPlayback);
+        });
         return Task.Run(async () =>
         {
             try
@@ -691,59 +702,21 @@ internal sealed partial class SpeakPageViewModel : InferencePageViewModel
         _resultPath = path;
         ResultSummary = summary;
         HasResult = true;
-        IsPlaying = false;
+        _ = Player.LoadAsync(path);
     }
 
     private bool CanUseResult() => HasResult;
 
-    /// <summary>Plays the result in the system's audio output, or stops it.</summary>
-    [RelayCommand(CanExecute = nameof(CanUseResult))]
-    private async Task PlayAsync()
-    {
-        if (IsPlaying)
-        {
-            StopPlayback();
-            return;
-        }
-
-        if (_resultPath is not { } path)
-        {
-            return;
-        }
-
-        if (!Services.Player.IsAvailable)
-        {
-            Notice = Services.Player.Description;
-            Services.Platform.Open(path);
-            return;
-        }
-
-        _playback = new CancellationTokenSource();
-        var token = _playback.Token;
-        IsPlaying = true;
-        try
-        {
-            await Services.Player.PlayAsync(path, token);
-        }
-        catch (OperationCanceledException)
-        {
-            // Stopped by the user.
-        }
-        catch (Exception error) when (error is IOException or InvalidOperationException or System.ComponentModel.Win32Exception)
-        {
-            Notice = $"The audio could not be played: {error.Message}";
-        }
-        finally
-        {
-            IsPlaying = false;
-        }
-    }
+    /// <summary>Stops the speech streamed while it is generated (the generation goes on).</summary>
+    [RelayCommand(CanExecute = nameof(IsPlaying))]
+    private void StopLive() => StopPlayback();
 
     private void StopPlayback()
     {
         _playback?.Cancel();
         _playback = null;
         IsPlaying = false;
+        Services.Player.Hub.Release(this);
     }
 
     /// <summary>Saves the result as a WAV file where the user chooses.</summary>
