@@ -27390,3 +27390,86 @@ for the mask head (640 KiB, 30-tile tasks). A thread-count bound fitted to one h
 
 Tests: Sharplight.Cpu.Tests 2480 pass (avx2 here); the Winograd / concat-in-place classes also pass at `v128`, on 8 threads,
 and with `SHARPLIGHT_CPU_WINOGRAD_SCRATCH_KB=64`.
+
+## 236. ONNX CPU: #318's Winograd cache split and 8-tile tasks on the Ryzen 9950X (Zen 5, AVX-512) — confirmed, no change: against the direct conv the Winograd convs take -18 … -26 % on 16 threads over both CCDs and unpinned, -38 … -40 % on one CCD, Mask R-CNN's mask head -19 … -27 % and -35 %; 192 KiB stays the best task bound (AMD Ryzen 9 9950X) (2026-11-30)
+
+Issue #332 (follow-up of §177 / #318; §165 measured this machine before the split). Machine: fedora-blackwell, AMD Ryzen 9 9950X
+(Zen 5, two CCDs of 8 cores, 1 MB L2 per core, 32 MB L3 per CCD; CPUs 0-7 + 16-23 / 8-15 + 24-31 share one L3), AVX-512 tier. The host
+was nearly idle (a desktop session; the load averages of 4-18 in the labels are the benchmark's own threads), unlike the runs of §165
+and §177. Method as in §177: per-op minima (`SHARPLIGHT_CPU_PROFILE=min`, `perop.sh`), interleaved variants, best of 6 rounds, sums of
+the convs Winograd takes (ResNet-50: 64 ch 56², 128 ch 28², 256 ch 14²; Mask R-CNN photo: the mask head's four 32x256x14x14), with the
+direct 7x7x512 convs as control (equal within 1-2 % on 16 threads and unpinned, up to 7 % apart on one CCD at b16). Variants: this build (`sl`), this build with the direct conv
+(`SHARPLIGHT_CPU_WINOGRAD=0`), `nosplit` (`SHARPLIGHT_CPU_NO_WINOGRAD_CACHE_SPLIT=1`) and `base` = the pre-#318 build 80a7fd90 (direct on
+two CCDs, Winograd with 640 KiB tasks on one). Raw data: [`bench/results/onnx-cpu-332/`](../bench/results/onnx-cpu-332) (`ab.sh`,
+`summarize.py`; `ab.jsonl`, `sweep.jsonl`, `avx2.jsonl`, `mask.jsonl` the Mask R-CNN repeat with 40 runs per process). Parity against the ORT
+references passed on every row.
+
+### 236.1 Against the direct conv and the pre-#318 build (Winograd convs, ms, best of 6; model min in ms)
+
+| model | threads | direct | pre-#318 | #318 | #318 / direct | #318, no split | model min pre-#318 → #318 |
+|---|---|---:|---:|---:|---:|---:|---:|
+| ResNet-50 b16 | 16, both CCDs | 12.20 | 12.18 | **9.95** | -18 % | 10.01 | 49.6 → 47.5 |
+| ResNet-50 b16 | unpinned (32) | 12.43 | 12.39 | **9.74** | -22 % | 9.99 | 52.7 → 51.6 |
+| ResNet-50 b16 | 8, one CCD | 21.67 | 14.38 | **13.38** | -38 % | 13.37 | 71.4 → 69.4 |
+| ResNet-50 b32 | 16, both CCDs | 24.24 | 24.05 | 18.34 | -24 % | **17.69** | 113.2 → 109.5 |
+| ResNet-50 b32 | unpinned (32) | 24.11 | 24.20 | **17.85** | -26 % | 18.30 | 117.5 → 116.6 |
+| ResNet-50 b32 | 8, one CCD | 43.35 | 27.67 | 26.06 | -40 % | 25.66 | 148.9 → 146.4 |
+| Mask R-CNN mask head | 16, both CCDs | 7.45 | 7.48 | **6.04** | -19 % | 6.17 | 106.6 → 111.9 (noise, 236.3) |
+| Mask R-CNN mask head | unpinned (32) | 7.41 | 7.48 | **5.41** | -27 % | 5.74 | 114.6 → 115.3 |
+| Mask R-CNN mask head | 8, one CCD | 13.13 | **8.20** | 8.56 | -35 % | 8.52 | 133.8 → 138.3 (236.3) |
+
+No configuration loses to the direct conv, so the 9950X needs no topology condition. The gains match the 7950X's
+(§177.4: -21 / -18 % at b16, -27 / -19 % at b32, -35 / -37 % for the mask head, against a build that ran the direct conv there). §165.2's
+result on this machine (16 threads: Winograd about equal to direct at b16) does not repeat even with 640 KiB tasks and no split
+(10.27 ms); that run was on a loaded host and an older build, the cause was not isolated.
+
+Where the gain comes from (`sweep.jsonl`, best of 4, against `direct` above; ms, direct → 640 KiB without split → 192 KiB without split):
+on 16 threads mostly Winograd itself (b16 12.20 → 10.27 → 9.98, b32 24.24 → 19.90 → 17.87, mask head 7.45 → 6.32 → 5.83), unpinned in
+ResNet-50 mostly the smaller tasks (b16 12.43 → 12.24 → 10.16, b32 24.11 → 23.06 → 18.42; mask head 7.41 → 6.35 → 5.67). The split on its own is worth 2-6 % unpinned (256 ch 14x14: 5.38 → 4.95 ms at b16,
+9.47 → 8.74 at b32) and is neutral on 16 pinned threads: medians 10.13 against 10.33 at b16, 18.58 against 18.29 at b32, with the
+64-channel convs 9-11 % slower and the 256-channel ones faster (b16) or equal (b32). It stays. On one CCD there is one cache, so `sl` and
+`nosplit` run the same schedule; their differences there (0-2 %) are the noise floor.
+
+### 236.2 Task bound (`SHARPLIGHT_CPU_WINOGRAD_SCRATCH_KB`, split on, Winograd convs, ms, best of 4; `sweep.jsonl`)
+
+| model | threads | 128 KiB | 192 | 320 | 448 | 640 |
+|---|---|---:|---:|---:|---:|---:|
+| ResNet-50 b16 | 16 | 9.91 | 10.01 | 11.25 | 11.88 | 11.46 |
+| ResNet-50 b16 | unpinned | 9.89 | 9.79 | 11.18 | 11.91 | 12.00 |
+| ResNet-50 b16 | 8 | 13.40 | 13.48 | 14.37 | 16.47 | 14.68 |
+| ResNet-50 b32 | 16 | 18.24 | 18.08 | 20.16 | 22.98 | 21.25 |
+| ResNet-50 b32 | unpinned | 17.70 | 17.88 | 19.91 | 22.99 | 22.78 |
+| ResNet-50 b32 | 8 | 26.10 | 26.33 | 27.59 | 31.53 | 28.34 |
+| Mask R-CNN mask head | 16 | 6.04 | 5.98 | 6.53 | 7.43 | 6.65 |
+| Mask R-CNN mask head | unpinned | 5.47 | 5.41 | 6.05 | 6.63 | 5.86 |
+| Mask R-CNN mask head | 8 | 8.50 | 8.59 | 8.47 | 10.57 | 8.35 |
+
+192 KiB (one 8-tile group per task) is best or within 1 % of it in every row except the mask head on one CCD, where 640 KiB is 3 % faster,
+like the pre-#318 build there (4 %). 128 KiB equals 192 (within 1.3 %), larger bounds cost 5-30 % elsewhere. `ScratchBytes512` stays.
+
+### 236.3 Mask R-CNN model time
+
+The model minima of the first run had #318 5 % behind the pre-#318 build on 16 threads while the mask head was 1.4 ms faster. Repeated with
+40 runs per process (`mask.jsonl`, 6 rounds, best / median of the process minima): 16 threads pre-#318 100.7 / 104.5, direct 105.6 / 106.2,
+#318 103.1 / 105.2 ms (process minima range over 101-118 ms); one CCD 137.4 / 138.1, 146.0 / 147.0, 140.0 / 141.2 ms. Against the direct conv of the
+same build #318 wins in both; the pre-#318 build's remaining 2 % on one CCD appears in every round and is larger than the mask head's
+0.2 ms, so about 2.4 ms sit in other operators changed between the two builds (follow-up #505).
+
+### 236.4 AVX2 tier on the same CPU (`SHARPLIGHT_CPU_ISA=avx2`, Winograd convs, ms, best of 4; `avx2.jsonl`)
+
+§235's 448 KiB bound for ≤ 16 threads was fitted on the EPYC 7663 (512 KB L2). On the 9950X, which takes this tier only when forced:
+
+| model | threads | pre-#318 | `auto` (448 KiB; 192 unpinned) | 192 | 320 | 640 |
+|---|---|---:|---:|---:|---:|---:|
+| ResNet-50 b8 | 16 | 7.48 | 7.68 | 8.97 | **7.03** | 7.35 |
+| ResNet-50 b8 | 8 | 11.28 | 11.83 | 11.03 | **10.93** | 11.46 |
+| ResNet-50 b8 | unpinned | 8.11 | 7.69 | 7.62 | 7.75 | **7.38** |
+| ResNet-50 b16 | 16 | 14.22 | 15.14 | 14.53 | **13.75** | 16.00 |
+| ResNet-50 b16 | 8 | **20.92** | 22.36 | 21.74 | 21.98 | 20.95 |
+| ResNet-50 b16 | unpinned | 16.79 | **13.91** | 13.95 | 14.79 | 15.56 |
+| Mask R-CNN mask head | 16 | **8.03** | 8.65 | 8.18 | 8.16 | 8.20 |
+| Mask R-CNN mask head | 8 | **12.21** | 13.37 | 13.02 | 12.84 | 12.32 |
+| Mask R-CNN mask head | unpinned | 8.15 | 7.78 | 7.77 | **7.68** | 7.71 |
+
+320 KiB beats 448 KiB on ≤ 16 threads in every row here (by 2-9 %), while on the EPYC 448 is 1-7 % ahead in five of six
+(§235.2), and no bound wins everywhere. A CPU with AVX-512 does not run this tier by default, so the rule keeps the EPYC's value.
