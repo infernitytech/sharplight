@@ -224,8 +224,10 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   Hy4-flash (`hy_v4_flash` mmproj, #127, or HF `vit.*`: `HyV4FlashVisionHfMapping`, #480; model-support section 7): the `latent_decoder` takes towers with hyper-connections / Engram and runs
   M-RoPE (`rope.sections` + `rope.sections_interleaved` + `rope.sections_extra_time`: positions [T, 4], the 4th axis rotates by time as in
   llama.cpp's graph); image rows skip Engram and hash as "no token". libmtmd is the reference (`TinyHyV4FlashVisionTests`; tools/mtmd_greedy.c,
-  mtmd_image_embeddings.c). llama.cpp's sliding-window mask counts M-RoPE time positions, Sharplight's cache rows, so tiny VL models keep the
-  window over the whole test sequence (#477). On 68a2a82ba96a a CPU build of llama.cpp HEAD bf062c6 is in `~/scratch/llama.cpp-head/build-cpu`.
+  mtmd_image_embeddings.c). The sliding window counts cache rows, as in transformers (PR 50903),
+  vLLM and SGLang; llama.cpp counts M-RoPE time positions, so libmtmd is only a reference while the window covers the test sequence (64 in the
+  tiny VL model); for smaller windows use tools/hy_v4_flash_vl_hf_reference.py (#477).
+  On 68a2a82ba96a a CPU build of llama.cpp HEAD bf062c6 is in `~/scratch/llama.cpp-head/build-cpu`.
   InternVL (`internvl`, #100): tiled towers with a class token run the trunk on S = patches + one class row per view (`trunk_order` /
   `patch_rows` inputs, symbol `S`); `resize.pass_order` `pillow` mirrors Pillow 11+'s pass order (torchvision is always horizontal first); set for the PIL-referenced towers (internvl, minicpmv, gemma3, idefics3, #139), not LFM2-VL. Gemma 3 vs llama-mtmd-cli (#253, `SiglipVlVisionTests`): llama.cpp letterboxes into the 896 square, transformers and the engine stretch, so compare on a pre-letterboxed image (identical text) — the stretched image diverges after 23 tokens by design. For
   real-model references use the GGUF files' own weights (`internvl_reference.py --gguf --mmproj`): ggml-org's files differ from the -hf release by
@@ -595,6 +597,8 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   prep, sequential S ← Ac S + Hc scan, chunk-parallel outputs); the intra-chunk matrices take exp(G_t − G_s) per element, so any decay
   is safe without FLA's 16-row sub-chunks. Avoid fully unrolled triangular loops in Slang: a 32-row register-array inverse took
   21 s per compile (now ~1.5 s with runtime outer loops); time `CompileLibrary(...).Code` with `SHARPLIGHT_COMPILATION_CACHE=off`.
+  On Vulkan it serves runs from 128 rows (`SHARPLIGHT_WKV_CHUNK=1`: from 64; #421, §207.1). Per-launch profiler sums can mispredict such A/Bs
+  (7.2b: +37 % kernel time, 1.3 % less prefill time): decide with unprofiled runs in rotated order.
   FLA's split form of the chunked delta rule (stored per-chunk states, chunk-parallel outputs) was measured slower than the
   fused sequential pass on both providers (#115, benchmarks §134; patch in `bench/results/s134/`) — don't redo it without a new idea.
   ONNX `LinearAttention` takes the chunked kernels for every rule (`NO_DELTA` for linear / gated) and grouped query heads (`KV_REP`: one virtual

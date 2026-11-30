@@ -1,3 +1,5 @@
+using System.Buffers.Binary;
+
 using Sharplight.Imaging;
 using Sharplight.Llm;
 using Sharplight.Models;
@@ -14,7 +16,8 @@ namespace Sharplight.Vision.Tests;
 /// tools/mtmd_greedy.c for the raw prompt <c>The picture &lt;__media__&gt; shows</c> (libmtmd frames the image with the start / end tokens the chat
 /// template writes around the placeholder). sine-128x96.png needs no resize (whole 32-pixel merge units); cos-150x70.png is resized to 160×64,
 /// where Sharplight's bicubic filter and libmtmd's torch-style one differ slightly. The safetensors checkpoint itself (#480, <c>vit.*</c> tensors, tower
-/// in the primary source) must give the same. Skipped without the files (artifact
+/// in the primary source) must give the same. The window-8 cases
+/// (#477) patch the GGUF's sliding window and compare with the transformers port instead (see <see cref="s_window8Ids"/>). Skipped without the files (artifact
 /// <c>models/tiny-random-hy-v4-flash-vl-issue-127.tar.gz</c>, extract into ~/models).
 /// </summary>
 public class TinyHyV4FlashVisionTests
@@ -32,6 +35,69 @@ public class TinyHyV4FlashVisionTests
         ["sine-128x96"] = [443, 131, 616, 75, 946, 988, 110, 827, 185, 777, 909, 615, 516, 530, 594, 39],
         ["cos-150x70"] = [185, 612, 67, 950, 773, 140, 352, 516, 320, 67, 616, 5, 31, 944, 350, 261],
     };
+
+    // transformers PR 50903 (eb1d5db4, CPU, f32; tests/Sharplight.Families.Tests/tools/hy_v4_flash_vl_hf_reference.py with window 8, on libmtmd's image
+    // embeddings): the sliding window counts rows (cache indices), as in vLLM and SGLang. With window 64 that script gives s_ids. libmtmd's window
+    // counts M-RoPE time positions, which one image's rows share, so it gives other ids here (#477). The first 5 ids of cos-150x70: its sixth is a
+    // near tie (67 over 958 by 0.004), which the 9e-4 of its resized image's embeddings flip.
+    private static readonly Dictionary<string, int[]> s_window8Ids = new()
+    {
+        ["sine-128x96"] = [37, 162, 764, 740, 615, 559, 555, 576, 1, 174, 451, 451, 293, 305, 352, 729],
+        ["cos-150x70"] = [926, 998, 62, 73, 524],
+    };
+
+    // Prefilled in one pass (256 rows), and in 5-row passes whose boundaries fall inside the image.
+    [Theory]
+    [InlineData("sine-128x96", 256, false)]
+    [InlineData("sine-128x96", 256, true)]
+    [InlineData("sine-128x96", 5, false)]
+    [InlineData("sine-128x96", 5, true)]
+    [InlineData("cos-150x70", 256, false)]
+    [InlineData("cos-150x70", 256, true)]
+    [InlineData("cos-150x70", 5, false)]
+    [InlineData("cos-150x70", 5, true)]
+    public void Sliding_window_counts_rows_of_the_image(string image, int maxBatchTokens, bool gpu)
+    {
+        string png = Path.Combine(Dir, image + ".png");
+        Assert.SkipUnless(File.Exists(Gguf) && File.Exists(Mmproj) && File.Exists(png), "tiny hy_v4_flash VL files not available");
+        var slot = gpu ? Env.Vulkan() : Env.Cpu();
+        Assert.SkipWhen(slot is null, "no GPU device");
+        string gguf = Path.Combine(Path.GetTempPath(), "sl-hyv4-window-" + Guid.NewGuid().ToString("N") + ".gguf");
+        try
+        {
+            File.WriteAllBytes(gguf, WithSlidingWindow(File.ReadAllBytes(Gguf), 64, 8));
+            using var model = LlmModel.Load(TestHost.Loader, gguf, new LlmLoadOptions
+            {
+                Devices = [slot!], ContextLength = 256, MaxBatchTokens = maxBatchTokens, Auxiliary = { [AuxiliaryRoles.Mmproj] = Mmproj },
+                KvCacheType = Sharplight.Tensors.DataType.F32,
+            });
+            using var vision = model.CreateVisionEncoder();
+            int[] expected = s_window8Ids[image];
+            using var session = model.CreateSession(WellKnown.DecodeMultimodalGraph);
+            var options = new TextGenerationOptions { MaxNewTokens = expected.Length, Sampling = SamplingOptions.Greedy, StopAtEog = false };
+            var ids = new Generator(session, model.Tokenizer, vision).Generate(Prompt, [PngCodec.Read(png)], options).Select(t => t.Id).ToArray();
+            Console.Error.WriteLine($"hy_v4_flash window 8 {image} ({(gpu ? "GPU" : "CPU")}, {maxBatchTokens} rows per pass) greedy: {string.Join(' ', ids)}");
+            Assert.Equal(expected, ids);
+        }
+        finally
+        {
+            File.Delete(gguf);
+        }
+    }
+
+    // Replaces the value of the u32 metadata key "hy_v4_flash.attention.sliding_window" (GGUF: key bytes, u32 type 4, value).
+    private static byte[] WithSlidingWindow(byte[] file, uint from, uint to)
+    {
+        var key = "hy_v4_flash.attention.sliding_window"u8;
+        Span<byte> entry = stackalloc byte[key.Length + 8];
+        key.CopyTo(entry);
+        BinaryPrimitives.WriteUInt32LittleEndian(entry[key.Length..], 4);
+        BinaryPrimitives.WriteUInt32LittleEndian(entry[(key.Length + 4)..], from);
+        int at = file.AsSpan().IndexOf(entry);
+        Assert.True(at >= 0, "no sliding_window entry");
+        BinaryPrimitives.WriteUInt32LittleEndian(file.AsSpan(at + key.Length + 4), to);
+        return file;
+    }
 
     [Theory]
     [InlineData("sine-128x96", 3, 4, false, false)]

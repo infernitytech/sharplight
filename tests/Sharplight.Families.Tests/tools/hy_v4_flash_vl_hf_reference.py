@@ -1,0 +1,75 @@
+"""Greedy reference of the tiny Hunyuan v4 Flash VL checkpoint from the transformers port (issue #477).
+
+Usage: python hy_v4_flash_vl_hf_reference.py <tiny-random-hy-v4-flash-vl dir> <scratch dir> <sliding window> [--hash-image-ids]
+
+Needs transformers with hy_v4_flash (huggingface/transformers pull request 50903, run at eb1d5db4; not in a release as of 2026-11-30). Runs its text
+model (CPU, f32, eager, the whole sequence per step) on the prompt of TinyHyV4FlashVisionTests with libmtmd's image embeddings
+(reference-<image>.bin) at the M-RoPE positions (p, p + row, p + column), overriding the sliding window of config.json. The port masks the
+window by row index (kv_idx > q_idx - window). Image rows enter the Engram n-grams as the pad id, as in llama.cpp and Sharplight;
+--hash-image-ids hashes the image placeholder id there, which is the port's own behaviour. With window 64 the ids equal libmtmd's.
+The tiny tower does not load into the port's (other projector width) and is not used.
+"""
+import json
+import os
+import shutil
+import struct
+import sys
+
+import numpy as np
+import torch
+from transformers import PreTrainedTokenizerFast
+from transformers.models.hy_v4_flash.modeling_hy_v4_flash import HYV4FlashForConditionalGeneration
+
+hash_image_ids = "--hash-image-ids" in sys.argv
+src, out, window = [a for a in sys.argv[1:] if a != "--hash-image-ids"]
+window = int(window)
+PROMPT = "The picture <｜hy_image▁start:opensource｜><｜hy_image▁pad:opensource｜><｜hy_image▁end:opensource｜> shows"
+PAD = 1   # engram_pad_id
+
+text = json.load(open(os.path.join(src, "config.json")))
+vision = text.pop("vision_config")
+tokens = {k: text.pop(k) for k in list(text) if k.endswith("_token_id") and k.startswith(("image", "vision"))}
+text.update(model_type="hy_v4_flash_text", sliding_window=window, window_size=[window - 1, 0], engram_fp8_embedding=False,
+            engram_lookup_table_size=text["vocab_size"], pad_token_id=PAD, bos_token_id=0, eos_token_id=0)
+os.makedirs(out, exist_ok=True)
+with open(os.path.join(out, "config.json"), "w") as f:
+    json.dump(dict(architectures=["HYV4FlashForConditionalGeneration"], model_type="hy_v4_flash", text_config=text, vision_config=vision,
+                   dtype="float32", **tokens), f)
+shutil.copy(os.path.join(src, "model.safetensors"), out)
+model, info = HYV4FlashForConditionalGeneration.from_pretrained(out, dtype=torch.float32, attn_implementation="eager", output_loading_info=True,
+                                                                ignore_mismatched_sizes=True)
+assert not info["missing_keys"] and not info["unexpected_keys"] and all("vision_tower" in k[0] for k in info["mismatched_keys"]), info
+model.eval()
+lm = model.model.language_model
+prompt = PreTrainedTokenizerFast(tokenizer_file=os.path.join(src, "tokenizer.json"))(PROMPT, add_special_tokens=False).input_ids
+image_id = tokens["image_token_id"]
+
+for image, rows, columns in (("sine-128x96", 3, 4), ("cos-150x70", 2, 5)):
+    with open(os.path.join(src, f"reference-{image}.bin"), "rb") as f:
+        n, width = struct.unpack("ii", f.read(8))
+        rows_of_image = torch.tensor(np.frombuffer(f.read(), np.float32).reshape(n, width).copy())
+    at = prompt.index(image_id)
+    ids = prompt[:at] + [image_id] * n + prompt[at + 1:]
+    positions = [(k,) * 3 for k in range(at)] + [(at, at + r, at + c) for r in range(rows) for c in range(columns + 1)]
+    following = at + max(columns + 1, rows)
+    while len(positions) < len(ids):
+        positions.append((following,) * 3)
+        following += 1
+    greedy, gaps = [], []
+    for _ in range(16):
+        t = torch.tensor(ids)[None]
+        embeddings = lm.embed_tokens(t).clone()
+        embeddings[0, at:at + n] = rows_of_image
+        is_image = torch.zeros_like(t, dtype=torch.bool)
+        is_image[0, at:at + n] = True
+        grams = lm.build_ngram_tokens(t if hash_image_ids else t.masked_fill(is_image, PAD), None)
+        with torch.no_grad():
+            h = lm(inputs_embeds=embeddings, position_ids=torch.tensor(positions).T[:, None], ngram_tokens=grams, engram_mask=~is_image,
+                   use_cache=False).last_hidden_state
+            value, index = model.lm_head(h[0, -1]).topk(2)
+        greedy.append(int(index[0]))
+        gaps.append(round(float(value[0] - value[1]), 3))
+        ids.append(greedy[-1])
+        positions.append((following,) * 3)
+        following += 1
+    print(f"{image} window {window}: {greedy}\n  top-2 gaps {gaps}")
