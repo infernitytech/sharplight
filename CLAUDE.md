@@ -47,6 +47,7 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
 - Tiny sparse-indexer / Kimi K3 / CogVLM test models (#268): artifact `models/tiny-sparse-indexer-cases.tar.gz` (extract into `~/models`):
   `hf/` + `gguf/` of minimax-m3, glm5-next, deepseek-v32, glm-moe-dsa (dense and `-sparse`), hy-v4(-sparse), kimi-k3(-f32), kimi-k31(-shared)-f32,
   cogvlm (+ mmproj). Regeneration commands and the recovered indexer seeds are in docs/model-support.md section 8.3.
+  Their GPU cases pass on an RTX 4090 (#299; which suite on Vulkan / CUDA: section 8.3), so a failure there is a regression.
 - 68a2a82ba96a (RTX PRO 4500 container): `dotnet` is `~/.dotnet/dotnet` (not on PATH), the NVIDIA Vulkan ICD does not
   initialize, so GPU work runs on CUDA (`SHARPLIGHT_TEST_PROVIDER=cuda`, `bench/ParitySweep ... --cuda`, `SpecBench --provider cuda`; Vulkan suites skip).
   `LLAMA_ROOT=~/llama` holds the b11177 CUDA 12.8 release build with its cudart in `runtime.llama-b11177-cuda12` (#178; use
