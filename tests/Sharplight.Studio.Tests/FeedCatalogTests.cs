@@ -426,4 +426,48 @@ public sealed class FeedCatalogTests
         Assert.True(search.IsHubMode);
         Assert.False(search.IsFeedMode);
     }
+
+    [Fact]
+    public async Task Ratings_ShowAsHints_AndSortByQualityIsOptional()
+    {
+        using var rig = new Rig();
+        static Func<PackageManifest, PackageManifest> Rated(PackageRatings? ratings) => manifest => manifest with { Ratings = ratings };
+        string[] staged =
+        [
+            await rig.Feed.StageAsync("a.small", "1.0.0", customize: Rated(new PackageRatings { Quality = 42, Speed = 5 })),
+            await rig.Feed.StageAsync("b.big", "1.0.0", customize: Rated(new PackageRatings { Quality = 112.5, Speed = 2, Note = "Strong but slow." })),
+            await rig.Feed.StageAsync("c.plain", "1.0.0"),
+            await rig.Feed.StageAsync("d.note", "1.0.0", customize: Rated(new PackageRatings { Note = "Only a note." })),
+        ];
+        await rig.Feed.Publisher.PublishAsync(rig.Feed.Folder, staged, rig.Feed.FeedKey, s_stable, TestContext.Current.CancellationToken);
+
+        await rig.Catalog.LoadAsync();
+
+        // The feed's order by default: ratings never sort or gate anything unless asked.
+        Assert.Equal(["a.small", "b.big", "c.plain", "d.note"], rig.Catalog.Entries.Select(package => package.Id));
+        var big = rig.Catalog.Entries.Single(package => package.Id == "b.big");
+        Assert.True(big.HasScores && big.HasRatings && big.HasQualityScore && big.HasSpeed);
+        Assert.Equal("112.5", big.QualityScoreText);
+        Assert.Equal("●●○○○", big.SpeedMeter);
+        Assert.Equal("slow", big.SpeedText);
+        Assert.Equal("Quality 112.5 · Speed 2/5 (slow)", big.RatingsText);
+        Assert.StartsWith("Strong but slow.", big.RatingsToolTip, StringComparison.Ordinal);
+        Assert.Equal("●●●●●", rig.Catalog.Entries[0].SpeedMeter);
+        Assert.Equal("42", rig.Catalog.Entries[0].QualityScoreText);
+
+        var plain = rig.Catalog.Entries.Single(package => package.Id == "c.plain");
+        Assert.False(plain.HasRatings || plain.HasScores || plain.HasQualityScore || plain.HasSpeed);
+        Assert.Equal("", plain.QualityScoreText + plain.SpeedMeter + plain.SpeedText + plain.RatingsText + plain.RatingsToolTip + plain.RatingsNote);
+
+        var note = rig.Catalog.Entries.Single(package => package.Id == "d.note");
+        Assert.True(note.HasRatings);
+        Assert.False(note.HasScores);
+        Assert.Equal("Only a note.", note.RatingsNote);
+        Assert.Equal("Only a note.", note.RatingsToolTip);
+
+        rig.Catalog.SortByQuality = true;
+        Assert.Equal(["b.big", "a.small", "c.plain", "d.note"], rig.Catalog.Entries.Select(package => package.Id));
+        rig.Catalog.SortByQuality = false;
+        Assert.Equal(["a.small", "b.big", "c.plain", "d.note"], rig.Catalog.Entries.Select(package => package.Id));
+    }
 }

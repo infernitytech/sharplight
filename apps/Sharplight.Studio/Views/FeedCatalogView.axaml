@@ -10,6 +10,8 @@
         <Button DockPanel.Dock="Right" x:Name="FeedRefresh" Classes="small" Content="Refresh" Command="{Binding RefreshCommand}" Margin="8,0,0,0" />
         <CheckBox DockPanel.Dock="Right" x:Name="FeedOnlyFitting" Content="Fits this machine" IsChecked="{Binding OnlyFitting}" Margin="12,0,0,0"
                   ToolTip.Tip="Hide packages that need more memory than the GPU or system memory has (estimated)" />
+        <CheckBox DockPanel.Dock="Right" x:Name="FeedSortByQuality" Content="Sort by quality" IsChecked="{Binding SortByQuality}" Margin="12,0,0,0"
+                  ToolTip.Tip="List packages by the feed's informal quality score, highest first (a rough hint; compare within one task)" />
         <ComboBox DockPanel.Dock="Right" x:Name="FeedKindFilter" ItemsSource="{Binding Kinds}" SelectedItem="{Binding SelectedKind}" MinWidth="220" Margin="8,0,0,0"
                   ToolTip.Tip="Task">
           <ComboBox.ItemTemplate>
@@ -105,6 +107,12 @@
                     <Border Classes="badge accent">
                       <TextBlock Text="{Binding Version}" />
                     </Border>
+                    <Border Classes="badge" x:Name="FeedPackageRatings" IsVisible="{Binding HasScores}" ToolTip.Tip="{Binding RatingsToolTip}">
+                      <StackPanel Orientation="Horizontal" Spacing="6">
+                        <TextBlock Text="{Binding QualityScoreText, StringFormat='Quality {0}'}" IsVisible="{Binding HasQualityScore}" />
+                        <TextBlock Text="{Binding SpeedMeter}" IsVisible="{Binding HasSpeed}" />
+                      </StackPanel>
+                    </Border>
                     <Border Classes="badge" Classes.ok="{Binding IsGood}" Classes.warn="{Binding IsWarning}" Classes.bad="{Binding IsBad}" IsVisible="{Binding HasFit}">
                       <TextBlock Text="{Binding FitText}" />
                     </Border>
@@ -164,6 +172,21 @@
                   <TextBlock Text="{Binding FitText}" />
                 </Border>
               </WrapPanel>
+              <StackPanel x:Name="FeedRatings" Spacing="3" IsVisible="{Binding HasRatings}" Margin="0,4,0,0" Background="Transparent"
+                          ToolTip.Tip="{Binding RatingsToolTip}">
+                <TextBlock Classes="section" Text="RATINGS (INFORMAL)" />
+                <StackPanel Orientation="Horizontal" Spacing="6" IsVisible="{Binding HasQualityScore}">
+                  <TextBlock Classes="caption" Text="Quality" Width="60" VerticalAlignment="Center" />
+                  <TextBlock x:Name="FeedQualityScore" Text="{Binding QualityScoreText}" FontWeight="SemiBold" VerticalAlignment="Center" />
+                </StackPanel>
+                <StackPanel Orientation="Horizontal" Spacing="6" IsVisible="{Binding HasSpeed}">
+                  <TextBlock Classes="caption" Text="Speed" Width="60" VerticalAlignment="Center" />
+                  <TextBlock x:Name="FeedSpeedMeter" Text="{Binding SpeedMeter}" VerticalAlignment="Center" />
+                  <TextBlock Classes="caption" Text="{Binding SpeedText}" VerticalAlignment="Center" />
+                </StackPanel>
+                <TextBlock Classes="caption" Text="{Binding RatingsNote}" TextWrapping="Wrap" FontSize="11"
+                           IsVisible="{Binding RatingsNote, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+              </StackPanel>
               <StackPanel x:Name="FeedVariants" Spacing="3" IsVisible="{Binding HasVariants}" Margin="0,4,0,0">
                 <TextBlock Classes="section" Text="VARIANTS OF THIS MODEL" />
                 <TextBlock Classes="caption" TextWrapping="Wrap" FontSize="11"
@@ -179,13 +202,16 @@
                             <TextBlock Text="{Binding FitText}" />
                           </Border>
                           <TextBlock DockPanel.Dock="Right" Classes="caption" Text="{Binding Size}" VerticalAlignment="Center" Margin="6,0,0,0" />
-                          <StackPanel Orientation="Horizontal" Spacing="6">
-                            <TextBlock Text="{Binding VariantLabel}" FontSize="12" FontWeight="Medium" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
-                            <TextBlock Classes="caption" Text="{Binding Quality}" VerticalAlignment="Center" FontSize="11"
-                                       IsVisible="{Binding Quality, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
-                            <Border Classes="badge ok" IsVisible="{Binding IsRecommended}">
-                              <TextBlock Text="Recommended" />
-                            </Border>
+                          <StackPanel Spacing="1">
+                            <StackPanel Orientation="Horizontal" Spacing="6">
+                              <TextBlock Text="{Binding VariantLabel}" FontSize="12" FontWeight="Medium" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                              <TextBlock Classes="caption" Text="{Binding Quality}" VerticalAlignment="Center" FontSize="11"
+                                         IsVisible="{Binding Quality, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+                              <Border Classes="badge ok" IsVisible="{Binding IsRecommended}">
+                                <TextBlock Text="Recommended" />
+                              </Border>
+                            </StackPanel>
+                            <TextBlock Classes="caption" Text="{Binding RatingsText}" FontSize="11" IsVisible="{Binding HasScores}" TextTrimming="CharacterEllipsis" />
                           </StackPanel>
                         </DockPanel>
                       </Button>
