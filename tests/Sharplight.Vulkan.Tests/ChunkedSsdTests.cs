@@ -148,6 +148,86 @@ public sealed class ChunkedSsdTests
         Assert.Equal(whole, Outputs([192, 64]));
     }
 
+    /// <summary>
+    /// Long single runs whose heads leave multiprocessors idle take the segmented state pass (#423: the run's chunks in segments
+    /// that run in parallel, then the incoming states' part added to the later segments' outputs and the final state folded): from
+    /// a fresh state and from a carried one, next to unsegmented chunked and token-by-token batches. A 16-bit state keeps the
+    /// sequential pass (it is rounded after every chunk), and so do runs next to other runs.
+    /// </summary>
+    [Theory]
+    [InlineData(8, 64, 128, 2, 0.02f, "f32")]
+    [InlineData(6, 32, 64, 3, 0.2f, "f32")]
+    [InlineData(2, 16, 32, 1, 1f, "f32")]
+    [InlineData(8, 64, 128, 2, 0.2f, "bf16")]
+    // granite-4.0-h-tiny-like magnitudes (see ChunkedMatchesCpu): a state that hardly decays over the run.
+    [InlineData(48, 64, 128, 1, 1f, "f32", -10f, 40f)]
+    public void SegmentedLongRunsMatchCpu(int h, int p, int n, int groups, float aScale, string stateType, float dtOffset = 0f, float amp = 0.5f)
+    {
+        Gpu.Require();
+        var (g, inputs) = Build(h, p, n, groups, sliced: true, aScale, DataType.Get(stateType), dtMin: dtOffset < 0 ? 0f : 0.001f);
+        int[] chunks = [1500, 1, 1100, 70, 1, 2049];
+        var steps = chunks.Select((c, i) => new Step(c, 0, Inputs(inputs, c, h, p, n, groups, true, 100 * i, dtOffset, amp))).ToList();
+        var (atol, rtol) = Tolerance(stateType);
+        // Outputs of RMS ~1e3 after 2000 rows of a state that hardly decays: both forms carry an absolute error up to ~3e-2
+        // (RMS ~2e-3; the segmented one slightly below the sequential pass, benchmarks §224).
+        atol = dtOffset < 0 ? 4e-2 : atol;
+        Diff.Check("SelectiveScan.segmented", g, steps, atol: atol, rtol: rtol, maxTokens: 2049,
+            what: $"H={h} P={p} N={n} G={groups} aScale={aScale} state={stateType}");
+    }
+
+    /// <summary>The segmented state pass in the multi-sequence form: a single long run segments, two runs in one step do not.</summary>
+    [Fact]
+    public void SegmentedMultiSequenceMatchesCpu()
+    {
+        Gpu.Require();
+        const int H = 8, P = 64, N = 128, Groups = 2;
+        var (single, inputs) = Build(H, P, N, Groups, sliced: true, aScale: 0.02f, DataType.F32);
+        var g = MultiSequence.Transform(single, Slots).Graph;
+        Value In(string name) => g.Inputs.Single(v => v.Name == name);
+        var script = new List<(int Slot, int Tokens)[]>
+        {
+            new[] { (0, 1300) },
+            new[] { (0, 1), (1, 1100) },
+            new[] { (1, 1200) },
+            new[] { (0, 1), (1, 1) },
+        };
+        var length = new int[Slots];
+        var steps = new List<Step>();
+        foreach (var (step, si) in script.Select((x, i) => (x, i)))
+        {
+            int rows = step.Sum(x => x.Tokens);
+            var seqRows = new int[rows * 4];
+            var runs = new int[step.Length * 4];
+            int r = 0;
+            for (int u = 0; u < step.Length; u++)
+            {
+                var (slot, count) = step[u];
+                for (int i = 0; i < count; i++, r++)
+                {
+                    seqRows[r * 4] = slot;
+                    seqRows[r * 4 + 1] = length[slot] + i;
+                    seqRows[r * 4 + 2] = count;
+                    seqRows[r * 4 + 3] = u;
+                }
+
+                runs[u * 4] = slot;
+                runs[u * 4 + 1] = r - count;
+                runs[u * 4 + 2] = count;
+                runs[u * 4 + 3] = length[slot];
+                length[slot] += count;
+            }
+
+            var data = Inputs(inputs, rows, H, P, N, Groups, sliced: true, seed: 100 * si)
+                .Select(x => (In(x.V.Name), x.Data))
+                .Append((In(MultiSequence.RowsInput), seqRows))
+                .Append((In("sequence_runs"), runs));
+            steps.Add(new Step(rows, 0, [.. data]) { Symbols = new Dictionary<string, long> { [WellKnown.RunSymbol] = step.Length } });
+        }
+
+        var (atol, rtol) = Tolerance("f32");
+        Diff.Check("SelectiveScan.segmented.multi", g, steps, atol: atol, rtol: rtol, maxTokens: 1300, what: $"H={H} P={P} N={N}");
+    }
+
     /// <summary>The token-by-token scan (chunked form switched off by the missing f16 matrices) on the same long batches.</summary>
     [Fact]
     public void SequentialFallbackMatchesCpu()

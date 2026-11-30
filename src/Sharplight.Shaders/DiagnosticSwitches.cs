@@ -814,6 +814,24 @@ internal static class DiagnosticSwitches
     /// </summary>
     public static int SsdPrepHeads { get; } = int.Parse(Read("SHARPLIGHT_SSD_PREP_HEADS") ?? "0", CultureInfo.CurrentCulture);
 
+    /// <summary>
+    /// True (default) when the chunked SSD state pass may cut long single runs into segments that run in parallel
+    /// (<c>SHARPLIGHT_SSD_SEGMENTS=0</c> off; see GraphLowerer.SsdSegmentsFor).
+    /// </summary>
+    public static bool SsdSegmented { get; } = Read("SHARPLIGHT_SSD_SEGMENTS") != "0";
+
+    /// <summary>Forced segment count of the chunked SSD state pass (<c>SHARPLIGHT_SSD_SEGMENTS=n</c>, 1 = off; 0 = chosen by the lowering).</summary>
+    public static int SsdSegments { get; } = int.Parse(Read("SHARPLIGHT_SSD_SEGMENTS") ?? "0", CultureInfo.InvariantCulture);
+
+    /// <summary>Chunks per workgroup of the segmented SSD pass's correction launch (<c>SHARPLIGHT_SSD_FIX_CHUNKS</c>, 0 = the lowering's default).</summary>
+    public static int SsdFixChunks { get; } = int.Parse(Read("SHARPLIGHT_SSD_FIX_CHUNKS") ?? "0", CultureInfo.InvariantCulture);
+
+    /// <summary>Subgroups (1, 2, 4 or 8; 16 output columns each) per workgroup of the segmented SSD pass's correction launch (<c>SHARPLIGHT_SSD_FIX_SG</c>, 0 = 8).</summary>
+    public static int SsdFixSubgroups { get; } = int.Parse(Read("SHARPLIGHT_SSD_FIX_SG") ?? "0", CultureInfo.InvariantCulture);
+
+    /// <summary>Rows of a single run from which the chunked SSD state pass runs segmented (0 = the lowering's default).</summary>
+    public static int SsdSegmentMinRows { get; } = int.Parse(Read("SHARPLIGHT_SSD_SEGMENT_MIN_ROWS") ?? "0", CultureInfo.InvariantCulture);
+
     /// <summary>Whether prefill batches run the causal conv1d token-parallel (<c>SHARPLIGHT_CONV1D_PARALLEL=0</c> disables).</summary>
     public static bool Conv1dParallel { get; } = IsNotZero("SHARPLIGHT_CONV1D_PARALLEL");
 

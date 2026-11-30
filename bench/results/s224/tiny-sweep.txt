@@ -1,0 +1,12 @@
+tiny T=2048 default S=1 state=279.8 fix=0+0 | best 103 ms = 19914.6 tok/s median of 5: 105.6 ms = 19399.2 tok/s 
+tiny T=2048 default S=2 state=259.6 fix=38.2+18.4 | best 105 ms = 19421.2 tok/s median of 5: 108.2 ms = 18926.5 tok/s 
+tiny T=2048 default S=3 state=204.5 fix=38.2+25.3 | best 103 ms = 19874.2 tok/s median of 5: 106.6 ms = 19214.5 tok/s 
+tiny T=2048 default S=5 state=199.5 fix=48.1+37.0 | best 105 ms = 19575.1 tok/s median of 5: 108.8 ms = 18825.9 tok/s 
+tiny T=4096 default S=1 state=612.4 fix=0+0 | best 205 ms = 20024.1 tok/s median of 5: 208.3 ms = 19668.1 tok/s 
+tiny T=4096 default S=2 state=564.2 fix=61.0+18.0 | best 206 ms = 19887.2 tok/s median of 5: 210.8 ms = 19427.5 tok/s 
+tiny T=4096 default S=3 state=432.4 fix=83.5+24.8 | best 203 ms = 20159.7 tok/s median of 5: 207.2 ms = 19767.9 tok/s 
+tiny T=4096 default S=5 state=393.2 fix=102.0+38.0 | best 205 ms = 19948.5 tok/s median of 5: 207.3 ms = 19755.1 tok/s 
+tiny T=8192 default S=1 state=1233.6 fix=0+0 | best 408 ms = 20068.2 tok/s median of 5: 413.2 ms = 19825.9 tok/s 
+tiny T=8192 default S=2 state=1150.6 fix=122.6+18.0 | best 411 ms = 19949.9 tok/s median of 5: 415.8 ms = 19699.9 tok/s 
+tiny T=8192 default S=3 state=852.1 fix=172.9+26.2 | best 404 ms = 20272.2 tok/s median of 5: 409.6 ms = 20001.9 tok/s 
+tiny T=8192 default S=5 state=796.4 fix=214.3+38.1 | best 404 ms = 20255.3 tok/s median of 5: 409.6 ms = 20000.2 tok/s 
