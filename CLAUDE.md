@@ -773,6 +773,8 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   #437 (§231, patches in `bench/results/s231/`): on the RTX PRO 4500 these Q4_0 matvecs already run as fast as the same kernel standalone
   (`q4_matvec.cu`); wave-sized persistent grids, multi-wave dependent launches with an L2 prefetch, a Q4_0 repack (aligned 8 / 16-byte code
   loads) and the rotary key written into the present slice were all measured no faster. Don't redo them without a new idea.
+  An L2 prefetch of o_proj's weights during the attention chain (#545, §261, `bench/results/s261/prefetch_chain.cu`) gains at most
+  0.6 % and only from a side launch nothing joins until later; joined at the next barrier, as today's lanes do, it costs 1-8 %. Not built.
   Launch batches (#476, §253, `GraphLowerer.LaunchBatch.cs`): the generated one-thread-per-element kernels (`EmitGen`, `EmitElementwiseKernel`)
   of one dependency level (≤ 2^20 threads each) run as one launch, held back until the level ends or a launch touching their memory is
   emitted (`Emit` flushes on overlap), pointers shared per buffer + element offset. A new generated kernel stays batchable only if its body

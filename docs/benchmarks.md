@@ -29212,3 +29212,73 @@ bench/results/s542/exact.sh resnet50-v1-12.json:8 mobilenetv2-12.json:1
 bench/results/s542/prof.sh resnet50-v1-12 8 0 && bench/results/s542/prof.sh resnet50-v1-12 8 1 && \
   python3 bench/results/s542/profile_cmp.py bench/results/s542/profile-resnet50-v1-12-b8-{0,1}.txt
 ```
+
+## 261. L2 prefetch of o_proj's weights during the attention chain (#545): at most -0.6 % per decode step, and only from a side launch nothing waits for — not built (phi-3.5-mini q4f16 decode modelled standalone, RTX PRO 4500 Blackwell, CUDA) (2026-11-30)
+
+Issue #545, idea 2 of #476 (§253). Host 68a2a82ba96a (82 SMs, 64 MB L2). Raw data and scripts in `bench/results/s261/`:
+`prefetch_chain.cu` (the model below, nvcc only), `run.sh` (builds the variants, runs every sweep, then nsys), `prefetch-pro4500.log`,
+`split.py` (per-kernel medians of the nsys capture, split into layers with and without a prefetch).
+
+**Question.** After §253, a phi-3.5 decode layer runs the q / k / v `matvec_sk_multi` (15.9 MB, 21.5 µs), one batch launch (~1 µs), the
+attention (~2.3 µs) and then o_proj [3072 → 3072] Q4_0 (5.3 MB, ~8.2 µs). During the ~3.4 µs of batch + attention DRAM is idle; with its
+weights in L2 o_proj takes 6.3 µs (§231.2). Can a prefetch of o_proj's weights into L2, launched after the q / k / v matvec, take those
+~2 µs per layer?
+
+**Model.** Before touching the lowering, the layer chain was rebuilt standalone (`prefetch_chain.cu`): 32 layers with distinct Q4_0 weights
+(~64 MB per layer, ~2 GB per step, so nothing survives in L2 from the previous step), the engine's split-K Q4_0 matvec (`mv_a` of §231's
+`q4_matvec.cu`) for q / k / v, o_proj, gate+up and down, elementwise launches of the engine's grids for the batch / residual / norm, and an
+attention stand-in (32 blocks reading 256 KB of K / V each with a dependent reduction), all captured into one CUDA graph like the
+engine's. The plain graph reproduces the engine's decode: step 2.91-2.93 ms (engine 2.96 GPU, §253.1), layer period 92.0 µs (90.6),
+attention 2.3 µs (2.3), o_proj 8.7 µs (8.2), q / k / v end → o_proj start 3.7 µs (3.4). The prefetch graph adds, after each q / k / v
+matvec, a launch on a second stream that issues `cp.async.bulk.prefetch.L2.global` over the first fraction of o_proj's weight bytes (16 KB
+per instruction, 32 threads per block; `-DLINE`: `prefetch.global.L2::evict_last` per 128-byte line). Plain and prefetch graphs alternate
+launch by launch, 380 launches each; the tables give the change in median step time.
+
+### 261.1 Detached side launch (joined at the next layer's q / k / v matvec: o_proj never waits for it)
+
+| prefetch blocks | 0 % (empty launch) | 10 % | 25 % | 50 % | 100 % |
+|---:|---:|---:|---:|---:|---:|
+| 1 | +0.13 % | -0.37 % | **-0.62 %** | **-0.67 %** | -0.47 % |
+| 2 | +0.15 % | -0.36 % | -0.51 % | -0.57 % | -0.38 % |
+| 4 | +0.14 % | -0.34 % | -0.44 % | -0.04 % | -0.16 % |
+| 8 | +0.14 % | -0.32 % | -0.42 % | +0.52 % | +2.38 % |
+
+Per-line prefetches (`LINE`) are no better: 4 blocks 100 % -0.62 %, 25 % +0.10 %, 16 or 82 blocks +0.7 to +2.0 %. Earlier rounds with the
+prefetch forked from the batch launch instead, or captured after it, gave the same -0.6 to -0.7 %.
+
+Where it goes (nsys, 1 block, 25 %, medians per layer):
+
+| | plain | prefetch |
+|---|---:|---:|
+| attention | 2.34 µs | 2.46 µs |
+| q / k / v end → o_proj start | 3.74 µs | 4.16 µs |
+| o_proj | 8.70 µs | 7.87 µs |
+| layer period | 92.00 µs | 91.65 µs |
+
+o_proj gains 0.83 µs (not the 2.3 µs of a fully L2-resident run), and half of that is lost before it: the extra graph node delays the batch
+launch and attention by ~0.4 µs (the empty launch alone costs 0.13 µs per layer). A single block issues bulk prefetches at only
+~270 GB/s (the launch lasts 5.5 µs for 1.3 MB), more blocks compete with o_proj's own reads, and the window is ~3.5 µs × ~800 GB/s ≈ 2.8 MB
+at best. Net: ~0.35-0.6 µs per layer, -0.4 to -0.7 % per step (~20 µs of 2.9 ms), against the ≤ 2 % the issue estimated.
+
+### 261.2 What the engine's lanes would do: the prefetch joined at the next barrier
+
+A launch that only reads weights conflicts with nothing in `HazardTracker`, so it needs no barrier and lands in a hazard batch's side
+lane — but `CudaSegment.LaunchBatches` joins every used lane (`CudaConcurrentLanes.Join`) before the next batch, and on Vulkan the next
+barrier waits for it too. The prefetch launch lasts as long as its prefetches take to drain, so whatever comes after the join waits:
+
+| prefetch blocks / fraction | joined before attention (in the batch's level) | joined before o_proj (in the attention's level) |
+|---|---:|---:|
+| 1 / 10 % | +1.02 % | 0.00 % |
+| 1 / 25 % | +3.32 % | +1.77 % |
+| 1 / 50 % | +7.80 % | +6.12 % |
+| 4 / 10 % | +1.02 % | -0.05 % |
+| 4 / 25 % | +2.45 % | +0.76 % |
+| 4 / 50 % | +4.16 % | +2.58 % |
+
+So with today's lanes the prefetch can only lose. Getting §261.1's -0.6 % would need a new kind of launch: a detached side-lane launch
+that the segment forks off and joins only at its end (or at the next q / k / v matvec), plus a native CUDA prefetch kernel and a lowering
+rule that knows which matvec follows a latency-bound chain. Not built for that ceiling; the step-start and launch-count work of §253
+paid three times as much. As with §231.3's prologue prefetch (also slower), don't redo this without a new idea, e.g. a driver / hardware
+path that prefetches without holding a launch open.
+
+Reproduce: `bench/results/s261/run.sh` (about 3 minutes).
