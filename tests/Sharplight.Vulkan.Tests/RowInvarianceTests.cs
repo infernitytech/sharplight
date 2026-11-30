@@ -215,7 +215,8 @@ public sealed class RowInvarianceTests
     /// <summary>
     /// Runs rows 1-<paramref name="rows"/> one per step, then the same rows in one step of 2 to <paramref name="rows"/> rows each, and compares
     /// bit for bit; <paramref name="againstPlain"/> also compares the single-row steps with those of a compile without row invariance
-    /// (every vendor: plain and row-invariant SPIR-V compiles share the explicit <c>MQ_FMA_CHAIN</c> sum, #102 / #79).
+    /// (every vendor and provider: plain and row-invariant compiles share the explicit sums, <c>MV_FMA_CHAIN</c> of the f32 matvecs on every
+    /// target, #284 / #451, and <c>MQ_FMA_CHAIN</c> of the integer-dot matvec on SPIR-V, #102 / #79).
     /// </summary>
     private static void Check(TG tg, Value x, int k, bool againstPlain = false, int rows = 4, int[]? widths = null)
     {

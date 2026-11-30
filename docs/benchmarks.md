@@ -28551,3 +28551,24 @@ Plain compiles still take flash attention from 8 rows per run; whether they shou
 Tests: `VerificationRowInvarianceTests` with drafts 7 (Qwen3-0.6B Q8_0 / Q4_K_M, 40- and 700-token prompts): 3 of 3 fail on main, all 13 cases
 (with Qwen3.8-27B Q8_0 and FP8 at 7 drafts) pass on both providers. `RowInvarianceTests.CachedAttention` (single-sequence cache, 5 shapes) fails
 from 5 rows on with the old lowering and passes on both.
+
+## 252. Single-row f32 matvecs of plain compiles on the fma chain (#284), checked on Blackwell (#451): narrow Q8_0 equals the row-invariant compile, decode time unchanged (RTX PRO 6000 Blackwell Max-Q, CUDA) (2026-11-30)
+
+#451 (found in #440): on CUDA, plain single rows of Q8_0 [256→64], [2048→48], [2048→256] and [12288→512] differed in the last bits
+from row-invariant ones. #284 fixed the lowering (every single-matrix single-row f32 matvec takes `MV_FMA_CHAIN` in plain compiles too) and
+made `RowInvarianceTests` compare every case with a plain compile, but was only run on an RTX 4090.
+
+`RowInvarianceTests`, 396 cases each: 0 failures on CUDA and on NVIDIA Vulkan. Control on CUDA (this tree with #284's `src/Sharplight.Shaders`
+changes reverted): fails, including exactly the four Q8_0 shapes above in `IntDotMatMul`, and f32 / f16 / bf16 / FP8 / IQ cases of `MatMul` and
+`SharedInput*`.
+
+Decode step, CUDA, `BatchBench --slots 1 --sizes 1 --modes greedy --reps 200 --warmup 30 --provider cuda`, that control (base) and the
+fixed tree alternating, 4 runs each; GPU ms minimum of each run:
+
+| model | base | fixed |
+|---|---|---|
+| Qwen3-0.6B Q8_0 | 1.14 / 1.13 / 1.13 / 1.14 | 1.12 / 1.13 / 1.14 / 1.13 |
+| Qwen3-0.6B bf16 | 1.45 / 1.46 / 1.45 / 1.45 | 1.45 / 1.46 / 1.45 / 1.45 |
+| InternVL3-1B f16 | 1.08 / 1.08 / 1.08 / 1.08 | 1.08 / 1.08 / 1.08 / 1.08 |
+| Domyn-Edge-Teacher bf16 | 5.75 / 5.74 / 5.74 / 5.75 | 5.75 / 5.75 / 5.74 / 5.75 |
+| Qwen3.8-27B FP8 | 20.56 / 20.71 / 20.72 / 20.75 | 20.58 / 20.74 / 20.72 / 20.72 |
