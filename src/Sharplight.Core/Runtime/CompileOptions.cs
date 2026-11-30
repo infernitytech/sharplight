@@ -119,6 +119,12 @@ public sealed record CompileOptions
     public object? StateScope { get; init; }
 
     /// <summary>
+    /// The memory the graph's segments on this device share for the values that cross them (set by <see cref="CompiledModel.Compile"/> for
+    /// devices with <see cref="IComputeDevice.SharedSegmentIoCopies"/> &gt; 0), or null: every segment has its own input and output buffers.
+    /// </summary>
+    public SegmentIoPlan? SegmentIo { get; init; }
+
+    /// <summary>
     /// Whether the segment streams its weights instead of keeping them on the device: providers that support it
     /// (<see cref="IComputeDevice.StreamsWeights"/>) give the weight buffers of the streamed segments of one graph (<see cref="StateScope"/>)
     /// on a device the same memory and copy the weights in at every execution. <see cref="CompiledModel"/> compiles routed experts that the
@@ -131,6 +137,13 @@ public sealed record CompileOptions
     /// <see cref="PlacementOptions.StreamBuffers"/>); segments with different buffers can copy at the same time.
     /// </summary>
     public int StreamBuffer { get; init; }
+
+    /// <summary>
+    /// With <see cref="StreamWeights"/>: the sizes of the weights, largest first, that the streamed segments of the graph need at most (the
+    /// n-th entry covers every segment's n-th largest weight). Providers allocate the streamed-weight memories with them, so that banks of
+    /// different sizes share one set of buffers whatever the order the segments compile in. Empty: the segment's own sizes.
+    /// </summary>
+    public IReadOnlyList<long> StreamedWeightSizes { get; init; } = [];
 
     /// <summary>
     /// With <see cref="StreamWeights"/>, greater than 0: the segment holds only this many experts of each expert-indexed weight bank (the routed

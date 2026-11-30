@@ -118,6 +118,10 @@ internal sealed unsafe class VulkanDevice : IComputeDevice
     /// <inheritdoc />
     public bool StreamsWeights => true;
 
+    /// <inheritdoc />
+    /// <remarks>Two: uploads go through host-visible device memory where there is any (<see cref="MemoryUsage.Upload"/>).</remarks>
+    public int SharedSegmentIoCopies => 2;
+
     /// <summary>
     /// Live memory figures of the largest device-local heap: VK_EXT_memory_budget when the driver has it (accounts for other
     /// processes), else our own tally against the configured budget. <see cref="DeviceMemoryLimits.DeviceMemory"/> caps the total.

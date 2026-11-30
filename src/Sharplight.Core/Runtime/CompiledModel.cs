@@ -449,6 +449,7 @@ public sealed class CompiledModel : IDisposable
         var streamBufferOf = StreamBuffersOf(plan, buffers);
         var sparse = new ICompiledSegment?[plan.Segments.Count];
         var order = CompileOrder(plan);
+        var segmentIo = plan.Slots.Select((s, i) => SegmentIoPlan.CopiesOn(s.Device) > 0 ? SegmentIoPlan.Create(graph, plan, i, placement.Compile) : null).ToArray();
         bool twinsCompiled = false;
         try
         {
@@ -468,7 +469,7 @@ public sealed class CompiledModel : IDisposable
                 {
                     [{ Op.Name: "Loop", Op.Category: OpCategory.ControlFlow }] => new LoopSegment(seg, placement),
                     [{ Op.Category: OpCategory.ControlFlow }] => new IfSegment(seg, placement),
-                    _ => plan.Slots[seg.DeviceSlot].Device.Compile(seg, segmentOptions),
+                    _ => plan.Slots[seg.DeviceSlot].Device.Compile(seg, segmentOptions with { SegmentIo = segmentIo[seg.DeviceSlot] }),
                 };
                 progress?.NextSegment();
             }
@@ -496,7 +497,7 @@ public sealed class CompiledModel : IDisposable
                 Console.Error.WriteLine($"[load] {slot.Device.Info.Name} after compiling '{graph.Name}': {memory.Available >> 20} MiB available, "
                     + $"{memory.UsedByUs >> 20} MiB held, {plan.Segments.Count(s => plan.Slots[s.DeviceSlot] == slot)} segments, {streamed.Count(s => s is not null)} streamed, "
                     + $"{sparse.Count(s => s is not null)} sparse, "
-                    + $"{placement.ReservePerDevice >> 20} MiB reserved");
+                    + $"{placement.ReservePerDevice >> 20} MiB reserved, {(segmentIo[plan.Slots.ToList().IndexOf(slot)]?.Bytes ?? 0) >> 20} MiB shared by values that cross segments");
             }
 
             if (placement.Fallback is { } fallback)
@@ -855,11 +856,16 @@ public sealed class CompiledModel : IDisposable
 
         var indices = plan.StreamedSegments.Keys.Order().ToList();
         var lastOfBuffer = indices.GroupBy(index => bufferOf[index]).Select(g => g.Max()).ToHashSet();
+        var sizesOf = indices.Select(index => (Slot: plan.StreamedSegments[index], Sizes: plan.Segments[index].Weights.Select(v => v.Weight!.ByteSize).OrderDescending().ToList())).ToList();
         foreach (int index in indices.OrderBy(index => lastOfBuffer.Contains(index) ? 0 : 1).ThenBy(index => index))
         {
             ct.ThrowIfCancellationRequested();
             int slot = plan.StreamedSegments[index];
-            var options = segmentOptions.WithStreamedWeights(bufferOf[index]);
+            var slotSizes = sizesOf.Where(s => s.Slot == slot).Select(s => s.Sizes).ToList();
+            var options = segmentOptions.WithStreamedWeights(bufferOf[index]) with
+            {
+                StreamedWeightSizes = [.. Enumerable.Range(0, slotSizes.Max(s => s.Count)).Select(n => slotSizes.Max(s => s.ElementAtOrDefault(n)))],
+            };
             var segment = plan.Segments[index];
             var twin = new GraphSegment { Graph = segment.Graph, Index = segment.Index, Nodes = segment.Nodes, Inputs = segment.Inputs, Outputs = segment.Outputs, DeviceSlot = slot };
             try

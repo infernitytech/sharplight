@@ -677,7 +677,12 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   segments of one compiled graph share their transient activations (`CpuSharedArena`, per `StateScope`): only pinned buffers (inputs, outputs)
   persist between runs, transient `TRef.P` is null until the first `Execute`. Mapped lookup tables don't count in the expert cache's budget.
   The disk split decode loses on every host (removal: #473). fedora-blackwell has Flash-Next UD-IQ1_S in
-  `~/models/gguf/Qwen3.8-Flash-Next-UD-IQ1_S/`. `--gpu-mem` does not bound activations and segment I/O (#471): compare VRAM by nvidia-smi.
+  `~/models/gguf/Qwen3.8-Flash-Next-UD-IQ1_S/`. Compare VRAM by nvidia-smi.
+- Segment I/O memory (#471, §233): values crossing a slot's segments live in one shared memory by live range (`SegmentIoPlan`, CUDA and Vulkan;
+  `SHARPLIGHT_SHARED_SEGMENT_IO=0` = own buffers). An input buffer may be the producer's output or share bytes with a later value: kernels must
+  never write a segment input. `IComputeDevice.SharedSegmentIoCopies` = copies of the plan a device keeps (0 = none, Vulkan 2 with staging).
+  `PlacementPlanner` counts I/O, activations (`SegmentMemoryEstimator`, live bytes x 2.5) and streamed banks against `--gpu-mem`; the driver's
+  context and kernel code (0.8-1.1 GiB on CUDA) come on top.
 - ONNX maps and ImageDecoder (#54): ai.onnx.ml map values are keys / values tensor pairs in the translator (`OnnxTranslator.Maps.cs`; graph
   I/O `name.keys` / `name.values`, ZipMap's sequence of maps `[C]` keys + `[N, C]` values). `tools/gen-onnx-ml-tests.py` writes the map
   cases (MapProto / SequenceProto data). ImageDecoder folds constant bytes and decodes runtime bytes in the IR `ImageDecode` op (CPU only,
