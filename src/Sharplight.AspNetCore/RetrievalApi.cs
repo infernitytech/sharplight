@@ -237,7 +237,8 @@ public static class RetrievalApi
     /// <summary>
     /// A sparse (SPLADE) model's embeddings: <c>{"indices": [...], "values": [...]}</c> per input (vocabulary ids ascending), the shape of
     /// Qdrant's sparse vectors (Milvus takes it as <c>dict(zip(indices, values))</c>, Vespa as the cells of a mapped tensor). Extensions:
-    /// <c>max_entries</c> keeps only the largest weights, <c>return_tokens</c> adds each index's vocabulary text as <c>tokens</c>.
+    /// <c>max_entries</c> keeps only the largest weights, <c>return_tokens</c> adds each index's vocabulary text as <c>tokens</c>, <c>input_type</c>
+    /// <c>query</c> encodes queries (<see cref="SparseEmbeddingOptions.Query"/>: query prompts, inference-free query weights).
     /// </summary>
     private static async Task<JsonObject> SparseEmbeddings(HttpContext http, JsonElement b, ISparseEmbedder model, RetrievalModels models)
     {
@@ -260,7 +261,7 @@ public static class RetrievalApi
 
         bool returnTokens = b.Bool("return_tokens") ?? false;
         var texts = TextInputs(b, models.MaxInputs, "sparse");
-        var options = new SparseEmbeddingOptions { Truncate = b.Bool("truncate") ?? models.TruncateByDefault, MaxEntries = maxEntries };
+        var options = new SparseEmbeddingOptions { Truncate = b.Bool("truncate") ?? models.TruncateByDefault, MaxEntries = maxEntries, Query = IsQueryInput(b) };
         var result = await model.EmbedAsync(texts, options, http.RequestAborted);
         SharplightRequestFeature.Of(http)?.AddInput(result.TotalTokens);
         var data = new JsonArray();
@@ -284,6 +285,14 @@ public static class RetrievalApi
         return List(data, result.TotalTokens);
     }
 
+    /// <summary>Whether <c>input_type</c> asks for queries (<c>query</c>, <c>search_query</c>, <c>retrieval.query</c>); documents otherwise.</summary>
+    private static bool IsQueryInput(JsonElement b) => b.Str("input_type") switch
+    {
+        null or "document" or "passage" or "search_document" or "retrieval.passage" => false,
+        "query" or "search_query" or "retrieval.query" => true,
+        var other => throw ApiException.BadRequest($"'input_type' must be \"query\" or \"document\" (got \"{other}\").", "input_type"),
+    };
+
     /// <summary>
     /// A multi-vector (ColBERT) model's embeddings: per input an array of its token vectors (<c>"float"</c>) or of their base64 little-endian
     /// float32 encodings (<c>"base64"</c>; Jina's <c>embedding_type</c> is read too). <c>input_type</c> <c>query</c> (also <c>search_query</c>,
@@ -303,13 +312,7 @@ public static class RetrievalApi
             throw ApiException.BadRequest($"'dimensions' must be {model.Dimensions} (the model's token vector length) when given.", "dimensions");
         }
 
-        bool query = b.Str("input_type") switch
-        {
-            null or "document" or "passage" or "search_document" or "retrieval.passage" => false,
-            "query" or "search_query" or "retrieval.query" => true,
-            var other => throw ApiException.BadRequest($"'input_type' must be \"query\" or \"document\" (got \"{other}\").", "input_type"),
-        };
-
+        bool query = IsQueryInput(b);
         var texts = TextInputs(b, models.MaxInputs, "multi-vector");
         var options = new MultiVectorEmbeddingOptions { Truncate = b.Bool("truncate") ?? true };
         var result = query

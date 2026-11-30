@@ -1,0 +1,27 @@
+colbert answerai-colbert-small-v1 hf cpu                     minCos=1.000000 maxScoreErr=0.00001
+colbert answerai-colbert-small-v1 hf vulkan                  minCos=1.000000 maxScoreErr=0.00028
+colbert colbertv2.0 hf cpu                                   minCos=1.000000 maxScoreErr=0.00001
+colbert colbertv2.0 hf vulkan                                minCos=0.999999 maxScoreErr=0.00284
+colbert colbertv2.0 slm cpu                                  minCos=1.000000 maxScoreErr=0.00001
+colbert GTE-ModernColBERT-v1 hf cpu                          minCos=1.000000 maxScoreErr=0.00000
+colbert GTE-ModernColBERT-v1 hf vulkan                       minCos=1.000000 maxScoreErr=0.00021
+colbert GTE-ModernColBERT-v1 slm cpu                         minCos=1.000000 maxScoreErr=0.00000
+splade granite-embedding-30m-sparse hf cpu                   minCos=1.000000 maxErr=0.00001 nnz0=17
+splade granite-embedding-30m-sparse hf vulkan                minCos=0.999999 maxErr=0.00217 nnz0=16
+splade linkup-sparseup-embed-v2 hf cpu                       minCos=1.000000 maxErr=0.00003 nnz0=31 query minCos=1.000000 maxErr=0.00003 nnz0=21
+splade linkup-sparseup-embed-v2 hf vulkan                    minCos=0.999999 maxErr=0.00898 nnz0=31 query minCos=0.999999 maxErr=0.00815 nnz0=21
+splade linkup-sparseup-embed-v2 slm cpu                      minCos=1.000000 maxErr=0.00003 nnz0=31 query minCos=1.000000 maxErr=0.00003 nnz0=21
+splade opensearch-neural-sparse-encoding-doc-v2-mini hf cpu  minCos=1.000000 maxErr=0.00001 nnz0=123 query minCos=1.000000 maxErr=0.00001 nnz0=7
+splade opensearch-neural-sparse-encoding-doc-v3-distill hf cpu minCos=1.000000 maxErr=0.00001 nnz0=146 query minCos=1.000000 maxErr=0.00001 nnz0=7
+splade opensearch-neural-sparse-encoding-doc-v3-distill hf vulkan minCos=0.999999 maxErr=0.00108 nnz0=148 query minCos=1.000000 maxErr=0.00001 nnz0=7
+splade opensearch-neural-sparse-encoding-doc-v3-distill slm cpu minCos=1.000000 maxErr=0.00001 nnz0=146 query minCos=1.000000 maxErr=0.00001 nnz0=7
+splade opensearch-neural-sparse-encoding-multilingual-v1 hf cpu minCos=0.999999 maxErr=0.00001 nnz0=410 query minCos=1.000000 maxErr=0.00001 nnz0=7
+splade opensearch-neural-sparse-encoding-multilingual-v1 hf vulkan minCos=0.999998 maxErr=0.00241 nnz0=411 query minCos=1.000000 maxErr=0.00001 nnz0=7
+splade Splade_PP_en_v1 hf cpu                                minCos=1.000000 maxErr=0.00001 nnz0=24
+splade Splade_PP_en_v1 hf vulkan                             minCos=0.999999 maxErr=0.00200 nnz0=24
+splade splade-cocondenser-ensembledistil hf cpu              minCos=1.000000 maxErr=0.00001 nnz0=38
+splade splade-cocondenser-ensembledistil hf vulkan           minCos=0.999999 maxErr=0.00164 nnz0=38
+splade splade-cocondenser-ensembledistil slm cpu             minCos=1.000000 maxErr=0.00001 nnz0=38
+splade splade-ettin-encoder-17m-gooaq hf cpu                 minCos=1.000000 maxErr=0.00002 nnz0=199
+splade splade-ettin-encoder-17m-gooaq hf vulkan              minCos=0.999997 maxErr=0.00885 nnz0=199
+splade splade-ettin-encoder-17m-gooaq slm cpu                minCos=1.000000 maxErr=0.00002 nnz0=199
