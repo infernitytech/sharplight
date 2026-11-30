@@ -26,6 +26,27 @@ internal static class GgufLayerNames
         => s_inverse.GetOrAdd(ggufArchitecture ?? "", Inverse).GetValueOrDefault(canonicalSuffix);
 
     /// <summary>
+    /// The llama.cpp tensor names of canonical layer weight <c>layers.{layer}.{canonicalSuffix}</c> for architectures whose GGUF blocks are
+    /// not the canonical layers (the pre-mainline fork's <c>zaya</c>: blocks 2i / 2i+1 are layer i's attention / MoE,
+    /// <see cref="ZayaGgufMapping"/>), empty when it has none there; null for architectures that keep the layer index (the suffix tables decide).
+    /// </summary>
+    public static IReadOnlyList<string>? BlockGgufNames(int layer, string canonicalSuffix, string? ggufArchitecture)
+        => RenumbersBlocks(ggufArchitecture) ? ZayaGgufMapping.ImatrixGgufNames(layer, canonicalSuffix) : null;
+
+    /// <summary>
+    /// The canonical name of <c>blk.{block}.{ggufSuffix}</c> for architectures whose blocks are not the canonical layers (see
+    /// <see cref="BlockGgufNames"/>); <paramref name="handled"/> is false for the others.
+    /// </summary>
+    public static string? BlockCanonicalName(int block, string ggufSuffix, string? ggufArchitecture, out bool handled)
+    {
+        handled = RenumbersBlocks(ggufArchitecture);
+        return handled ? ZayaGgufMapping.ImatrixCanonicalName(block, ggufSuffix) : null;
+    }
+
+    private static bool RenumbersBlocks(string? ggufArchitecture)
+        => ggufArchitecture is not null && GgufArchitectureMappings.Find(ggufArchitecture.ToLowerInvariant()) is ZayaGgufMapping;
+
+    /// <summary>
     /// The canonical per-layer suffix of the llama.cpp suffix <paramref name="ggufSuffix"/>, or null. The generic decoder's names come first (a
     /// delta-attention architecture's <c>attn_q</c> is the attention's in attention layers), then the architecture's own.
     /// </summary>
@@ -72,7 +93,9 @@ internal static class GgufLayerNames
 
     /// <summary>
     /// The per-layer tables (GGUF suffix → canonical suffix) of <paramref name="ggufArchitecture"/> beyond the generic decoder's, most specific
-    /// first; for an unknown architecture those of every recurrent mapping (Qwen3.5's delta-net names before the latent decoder's, RWKV-7
+    /// first (as the mapping's <c>MapWeightName</c> reads them: a decoder family's overrides such as Grok's dense MLP <c>ffn_*</c> = the shared
+    /// expert, the latent decoder's per-architecture tables, Zaya1's router, Inkling / Inkling 2, DeepSeek4); for an unknown architecture those
+    /// of every recurrent mapping (Qwen3.5's delta-net names before the latent decoder's, RWKV-7
     /// before RWKV-6).
     /// </summary>
     internal static IEnumerable<IEnumerable<KeyValuePair<string, string>>> SpecificTables(string? ggufArchitecture)
@@ -99,7 +122,16 @@ internal static class GgufLayerNames
             Rwkv6GgufMapping => [Rwkv6GgufMapping.LayerTensors],
             Rwkv7GgufMapping => [Rwkv7GgufMapping.LayerTensors],
             LatentDecoderGgufMapping when arch == "gigachat4" => [LatentDecoderGgufMapping.GigaChat4DeltaTensors, LatentDecoderGgufMapping.LayerTensors],
-            LatentDecoderGgufMapping => [LatentDecoderGgufMapping.DeltaLayerTensors(arch), LatentDecoderGgufMapping.LayerTensors],
+            LatentDecoderGgufMapping =>
+            [
+                LatentDecoderGgufMapping.DeltaLayerTensors(arch), .. LatentDecoderGgufMapping.ArchitectureLayerTensors(arch), LatentDecoderGgufMapping.LayerTensors,
+            ],
+            GgufDecoderFamilyMapping { LayerOverrides: { } overrides } => [overrides],
+            DecoderGgufMapping when DecoderGgufMapping.ExtendedLayerTensors(arch) is { } extended => [extended],
+            Zaya1GgufMapping => [Zaya1GgufMapping.LayerTensors],
+            InklingGgufMapping => [InklingGgufMapping.LayerTensors],
+            Inkling2GgufMapping => [Inkling2GgufMapping.LayerTensors],
+            DeepSeek4GgufMapping => [DeepSeek4GgufMapping.LayerTensors],
             _ => [],
         };
     }

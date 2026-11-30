@@ -19,7 +19,7 @@ internal sealed class EnhanceVideoCommand
     private readonly Option<double> _start = new("--start") { Description = "Start of the part of the video to enhance, in seconds." };
     private readonly Option<int?> _maxFrames = new("--frames", "-f") { Description = "Frames to enhance from --start (default: all)." };
     private readonly Option<bool> _cpu = new("--cpu") { Description = "Run on the CPU instead of the GPU." };
-    private readonly Option<int> _device = new("--device") { Description = "Device index of the provider." };
+    private readonly Option<int?> _device = new("--device") { Description = "Device index of the provider (default: a discrete GPU when there is one)." };
     private readonly Option<bool> _reducedPrecision = new("--reduced-precision") { Description = "Opt-in: f16 products where the default keeps near-f32 accuracy." };
 
     public Command Build()

@@ -204,6 +204,52 @@ internal sealed partial class LatentDecoderGgufMapping : IGgufArchitectureMappin
     /// <summary>The latent decoder's per-layer tensors (GGUF suffix to canonical suffix), for the importance matrix's name inversion (<see cref="GgufLayerNames"/>).</summary>
     internal static IReadOnlyDictionary<string, string> LayerTensors => s_layer;
 
+    /// <summary>
+    /// The per-layer tables <paramref name="ggufArchitecture"/> reads outside its delta layers before <see cref="LayerTensors"/>, in
+    /// <see cref="MapWeightName"/>'s order (GGUF suffix to canonical suffix; the importance matrix's llama.cpp names, <see cref="GgufLayerNames"/>).
+    /// </summary>
+    /// <param name="ggufArchitecture">The lower-case GGUF architecture.</param>
+    internal static IEnumerable<IReadOnlyDictionary<string, string>> ArchitectureLayerTensors(string ggufArchitecture)
+    {
+        if (ggufArchitecture == "raon1nano")
+        {
+            yield return s_raon1Nano;
+        }
+
+        if (ggufArchitecture is "glm5-next" or "xing4_0" or "hy_v4_flash" or "raon1" or "raon1nano")
+        {
+            yield return s_hyperConnections;
+        }
+
+        switch (ggufArchitecture)
+        {
+            case "glm5-next":
+                yield return s_poolIndexer;
+                break;
+            case "hy_v4_flash":
+                yield return s_hyV4Flash;
+                break;
+            case "kimi-k3" or "kimi-k31":
+                yield return s_kimiK3;
+                break;
+            case "raon1" or "raon1nano":
+                yield return s_raon1;
+                break;
+            case "mistral-large4":
+                yield return s_mistralLarge4;
+                break;
+            case "dots3note":
+                yield return s_dots3Note;
+                break;
+            case "bailingmoe3":
+                yield return s_bailing3Gate;
+                break;
+        }
+    }
+
+    /// <summary>Ling 3's one sigmoid gate per head (<see cref="MapWeightName"/> reads it before <see cref="LayerTensors"/>).</summary>
+    private static readonly Dictionary<string, string> s_bailing3Gate = new(StringComparer.Ordinal) { ["attn_gate.weight"] = "attention.gate.weight" };
+
     /// <summary>Per-layer tensors, GGUF suffix to canonical suffix.</summary>
     private static readonly Dictionary<string, string> s_layer = new(StringComparer.Ordinal)
     {
@@ -346,9 +392,9 @@ internal sealed partial class LatentDecoderGgufMapping : IGgufArchitectureMappin
             return $"layers.{layer}.{dots}";
         }
 
-        if (IsBailing3(g) && suffix == "attn_gate.weight")
+        if (IsBailing3(g) && s_bailing3Gate.TryGetValue(suffix, out var gate))
         {
-            return $"layers.{layer}.attention.gate.weight";   // one sigmoid gate per head
+            return $"layers.{layer}.{gate}";   // one sigmoid gate per head
         }
 
         return s_layer.TryGetValue(suffix, out var canonical) ? $"layers.{layer}.{canonical}" : null;

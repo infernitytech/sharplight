@@ -8,12 +8,17 @@ namespace Sharplight.Import.Gguf.Tests;
 /// </summary>
 public class GgufLayerNamesTests
 {
-    /// <summary>GGUF architectures with recurrent or hybrid layers, plus a plain decoder.</summary>
+    /// <summary>GGUF architectures with recurrent or hybrid layers, a plain decoder, and mappings with tables of their own.</summary>
     public static TheoryData<string> Architectures() =>
     [
         "granitehybrid", "falcon-h1", "mamba", "mamba2", "jamba", "lfm2", "lfm2moe", "lfm3", "plamo2", "nemotron_h", "nemotron_h_moe", "metis16",
         "qwen35", "qwen35moe", "qwen3next", "rwkv6", "rwkv6qwen2", "rwkv7", "arwkv7", "gigachat4", "kimi-linear", "bailingmoe3", "glm5-next",
         "raon1", "kimi-k3", "llama",
+        // Non-recurrent mappings whose own per-layer tables name canonical weights differently from the generic decoder (#409).
+        "grok", "zaya1", "inkling", "inkling2", "inkling2_loop", "deepseek4", "deepseek41", "hy_v4_flash", "raon1nano", "mistral-large4", "dots3note",
+        "xing4_0", "kimi-k31", "gemma4", "gemma3n", "arctic", "afmoe", "beam", "cogvlm", "dbrx", "chameleon", "glm4moe", "hrm_text", "gpt-oss",
+        "k2-horizon", "falcon", "laguna", "limite", "minimax-m3", "spark2_5", "ricursive", "step35", "graniteswitch", "muse-spark", "plamo3",
+        "bailingmoe2", "dots1", "minimax-m2", "hy_v3", "seed_oss", "talkie", "grovemoe",
     ];
 
     /// <summary>
@@ -56,7 +61,7 @@ public class GgufLayerNamesTests
                 failures.Add($"{canonical} -> {gguf} -> {back ?? "(none)"}");
             }
 
-            var roundTrip = ImportanceMatrixFile.ToCanonical(new Dictionary<string, float[]> { [gguf] = [1f] }, [canonical], arch, out var unmapped);
+            var roundTrip = ImportanceMatrixFile.ToCanonical(new Dictionary<string, float[]> { [gguf] = [1f] }, [canonical], arch, null, out var unmapped);
             Assert.Empty(unmapped);
             Assert.Equal(canonical, Assert.Single(roundTrip.Keys));
         }
@@ -79,7 +84,7 @@ public class GgufLayerNamesTests
         foreach (var (canonical, gguf) in first)
         {
             string name = $"blk.7.{gguf}";
-            var mapped = ImportanceMatrixFile.ToCanonical(new Dictionary<string, float[]> { [name] = [1f] }, [$"layers.7.{canonical}"], arch, out _);
+            var mapped = ImportanceMatrixFile.ToCanonical(new Dictionary<string, float[]> { [name] = [1f] }, [$"layers.7.{canonical}"], arch, null, out _);
             Assert.Equal(name, ImportanceMatrixFile.ToGgufName(Assert.Single(mapped.Keys), arch));
         }
     }
@@ -109,7 +114,20 @@ public class GgufLayerNamesTests
     [InlineData("rwkv7", "layers.0.channel_mix.value.weight", "blk.0.channel_mix_value.weight")]
     [InlineData("granitehybrid", "layers.3.mlp.experts.up.weight", "blk.3.ffn_up_exps.weight")]
     [InlineData("granitehybrid", "lm_head.weight", "output.weight")]
-    public void Recurrent_weights_take_llama_cpp_names(string? arch, string canonical, string gguf)
+    [InlineData("grok", "layers.0.mlp.shared.gate.weight", "blk.0.ffn_gate.weight")]
+    [InlineData("grok", "layers.0.mlp.shared.down.weight", "blk.0.ffn_down.weight")]
+    [InlineData("llama", "layers.0.mlp.shared.down.weight", "blk.0.ffn_down_shexp.weight")]
+    [InlineData("zaya1", "layers.1.mlp.router.fc1.weight", "blk.1.ffn_router_fc1.weight")]
+    [InlineData("zaya1", "layers.1.mlp.router.out.weight", "blk.1.ffn_router_out.weight")]
+    [InlineData("inkling", "layers.0.attention.relative.weight", "blk.0.attn_r.weight")]
+    [InlineData("inkling2", "layers.0.attention.relative.weight", "blk.0.attn_rel.weight")]
+    [InlineData("hy_v4_flash", "layers.0.mlp.latent_up.weight", "blk.0.ffn_routed_up.weight")]
+    [InlineData("kimi-k3", "layers.0.mlp.latent_down.weight", "blk.0.ffn_routed_down.weight")]
+    [InlineData("llama", "layers.0.mlp.latent_down.weight", "blk.0.ffn_latent_down.weight")]
+    [InlineData("deepseek4", "layers.0.attention.o.weight", "blk.0.attn_output_b.weight")]
+    [InlineData("qwen35", "layers.0.attention.indexer.k.weight", "blk.0.indexer.k_proj.weight")]
+    [InlineData("glm5-next", "layers.0.attention.indexer.k.weight", "blk.0.indexer.attn_k.weight")]
+    public void Weights_take_the_architectures_llama_cpp_names(string? arch, string canonical, string gguf)
     {
         Assert.Equal(gguf, ImportanceMatrixFile.ToGgufName(canonical, arch));
     }

@@ -249,7 +249,8 @@ internal sealed class QuantizeCommand(SampleRuntime runtime)
         }
 
         var info = ModelPackageReader.Open(package);
-        var mapped = ImportanceMatrixFile.ToCanonical(values, info.Weights.Select(w => w.Name), sourceArchitecture ?? PackageArgument.SourceArchitecture(info), out var unmapped);
+        var mapped = ImportanceMatrixFile.ToCanonical(values, info.Weights.Select(w => w.Name), sourceArchitecture ?? PackageArgument.SourceArchitecture(info),
+            PackageArgument.SourceFusedTensors(info), out var unmapped);
         output.WriteLine($"Importance matrix: {values.Count} entries.");
         if (unmapped.Count > 0)
         {

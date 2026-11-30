@@ -116,6 +116,53 @@ internal sealed class ZayaGgufMapping : IGgufArchitectureMapping, IGgufWeightTra
         ["ffn_down_exps.weight"] = "mlp.experts.down.weight",
     };
 
+    /// <summary>The attention-block table (even blocks; the value halves map to intermediate names), for tests.</summary>
+    internal static IReadOnlyDictionary<string, string> AttentionTensors => s_attention;
+
+    /// <summary>The MoE-block table (odd blocks), for tests.</summary>
+    internal static IReadOnlyDictionary<string, string> MoeTensors => s_moe;
+
+    /// <summary>
+    /// The fork's llama.cpp names of canonical layer weight <paramref name="canonicalSuffix"/> of layer <paramref name="layer"/> (llama-imatrix
+    /// files, <see cref="GgufLayerNames.BlockGgufNames"/>): attention weights are in block 2i, MoE weights in block 2i+1. <c>attention.v</c>
+    /// is the concatenation of <c>cca_val_proj1</c> and <c>cca_val_proj2</c>, which read the same input, so both names carry its entry. Empty
+    /// when the fork has no such tensor.
+    /// </summary>
+    internal static IReadOnlyList<string> ImatrixGgufNames(int layer, string canonicalSuffix)
+    {
+        if (canonicalSuffix == "attention.v.weight")
+        {
+            return [$"blk.{2 * layer}.cca_val_proj1.weight", $"blk.{2 * layer}.cca_val_proj2.weight"];
+        }
+
+        foreach (var (table, block) in new[] { (s_attention, 2 * layer), (s_moe, 2 * layer + 1) })
+        {
+            foreach (var (gguf, canonical) in table)
+            {
+                if (canonical == canonicalSuffix)
+                {
+                    return [$"blk.{block}.{gguf}"];
+                }
+            }
+        }
+
+        return [];
+    }
+
+    /// <summary>
+    /// The canonical name of the fork's tensor <c>blk.{block}.{ggufSuffix}</c> (the inverse of <see cref="ImatrixGgufNames"/>; both value
+    /// projections give <c>attention.v</c>), or null when the block kind has no such tensor.
+    /// </summary>
+    internal static string? ImatrixCanonicalName(int block, string ggufSuffix)
+    {
+        if (!(block % 2 == 0 ? s_attention : s_moe).TryGetValue(ggufSuffix, out var canonical))
+        {
+            return null;
+        }
+
+        return $"layers.{block / 2}.{(canonical.StartsWith(Pending, StringComparison.Ordinal) ? "attention.v.weight" : canonical)}";
+    }
+
     /// <summary>The four residual-scaling tensors of a block (and the global ones after the last block).</summary>
     private static readonly string[] s_residualParts = ["res_scale_hs.weight", "res_scale_hs.bias", "res_scale_res.weight", "res_scale_res.bias"];
 
