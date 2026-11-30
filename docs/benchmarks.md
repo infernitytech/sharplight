@@ -27771,9 +27771,9 @@ off nothing but the word loads. Main also carries #177's register split of the s
 | 8192 | 1 | 438 | 274 | 441 | 267 | 438 |
 
 * #164 takes 20-25 % off the two-part state pass and 37-40 % off the one-part pass; on main the word loads alone are worth 21-25 % and 39-45 %, and
-  24-27 % / 36-40 % in prep. Against §134's 696 µs the parent reproduces (709); its one-part 348 µs does not (465 here). That difference
+  23-26 % / 37-40 % in prep. Against §134's 696 µs the parent reproduces (709); its one-part 348 µs does not (465 here). That difference
   between §134's main (`2702e5f2`) and the parent is not explained.
-* What remains to Vulkan on main: state 1.11-1.13x (two parts), 1.07-1.16x (one part). Prep is faster on CUDA (0.82-0.85x, 0.60-0.64x).
+* What remains to Vulkan on main: state 1.11-1.13x (two parts), 1.07-1.16x (one part). Prep is faster on CUDA (0.81-0.85x, 0.60-0.64x).
 
 **Bench.** `BenchTests.ChunkedDeltaRule`, minimum of three rounds, state µs:
 
@@ -27786,7 +27786,7 @@ off nothing but the word loads. Main also carries #177's register split of the s
 | 2048 | 1 | 448 | 274 | 445 | 269 | 240 | 240 |
 | 8192 | 1 | 2027 | 1133 | 2010 | 1108 | 959 | 963 |
 
-Vulkan does not use `WORD_FRAGS`: parent and #164 agree within 2 %, and the two-part gain of 8-13 % on main is #422's register split.
+Vulkan does not use `WORD_FRAGS`: parent and #164 agree within 2 %, and the two-part gain of 8-12 % on main is #422's register split.
 
 **Plans** (`SHARPLIGHT_DELTA_CHUNK_BV` × `_THREADS`; CUDA word loads on / off, Vulkan main), state µs on the 27B, two rounds:
 
@@ -27799,7 +27799,7 @@ Vulkan does not use `WORD_FRAGS`: parent and #164 agree within 2 %, and the two-
 | 2048 | 1 | 353 / 418 | 290 / 459 | 402 / 502 | 314 / 332 | 280 | 241 | 305 |
 | 8192 | 1 | 1547 / 1804 | 1190 / 2071 | 1948 / 2450 | 1404 / 1560 | 1111 | 976 | 1328 |
 
-The word loads win in all 24 cells, by 6-9 % (64 columns, two parts) to 43 %, so `WORD_FRAGS` needs no gate. 256 threads lose 11-29 % with two parts on CUDA and
+The word loads win in all 24 cells, by 6-10 % (64 columns) to 43 % (32 × 8, one part), so `WORD_FRAGS` needs no gate. 256 threads lose 11-29 % with two parts on CUDA and
 18-23 % on Vulkan, although the 192 workgroups exceed the 188 SMs by only four; one part keeps its 256 threads. 64 × 8 is 1-6 % ahead of 32 × 4 for
 two parts, but not in the step's GPU time beyond T = 512 (T = 512 75.1 → 72.5 ms, 2048 equal, 8192 1298 → 1315), and it loses for one part: the
 plan stays.
