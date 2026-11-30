@@ -14,16 +14,24 @@ public sealed partial class GraphLowerer
 
     /// <summary>
     /// Operand parts (1 = f16, 2 = f16 hi + lo), state columns per workgroup and threads per workgroup of the sequential pass
-    /// of the chunked delta rule.
+    /// of the chunked delta rule; <paramref name="LongColumns"/> / <paramref name="LongThreads"/>, when positive, the pass's plan for
+    /// batches of at least <see cref="DeltaChunkLongRows"/> rows (CUDA SSD).
     /// </summary>
-    private readonly record struct DeltaChunkPlan(int Parts, int Columns, int StateThreads);
+    private readonly record struct DeltaChunkPlan(int Parts, int Columns, int StateThreads, int LongColumns = 0, int LongThreads = 0);
+
+    /// <summary>
+    /// Rows from which CUDA's SSD state pass takes 32 columns with four subgroups instead of 64 with eight (granite-4.0-h-tiny,
+    /// RTX PRO 4500, state pass µs 64 x 8 / 32 x 4: T = 2048 287 / 297, 4096 653 / 611, 8192 1331 / 1231; benchmarks §205). Two
+    /// resident workgroups per multiprocessor hide the longer fragment loads of long prompts better.
+    /// </summary>
+    private const long DeltaChunkLongRows = 3072;
 
     /// <summary>
     /// The chunked (WY-form, tensor-core) gated delta rule for long runs, or null when the device or the head sizes do not
     /// allow it. Needs f16 cooperative matrices on 32-wide subgroups, head sizes that are multiples of 16 and the tiles in
     /// shared memory. Precision: f32 activations get the two-part f16 split (about 22 mantissa bits) unless reduced
-    /// precision is allowed, which takes one f16 product per step. <paramref name="ssd"/>: the plan of the Mamba-2 SSD form. On CUDA
-    /// the SSD form and the two-part delta rule take 64 columns per workgroup where they fit.
+    /// precision is allowed, which takes one f16 product per step. <paramref name="ssd"/>: the plan of the Mamba-2 SSD form, which on
+    /// CUDA takes whole 64-column heads per workgroup where they fit.
     /// </summary>
     private DeltaChunkPlan? ChunkedDeltaPlan(long dk, long dv, bool ssd = false)
     {
@@ -34,11 +42,10 @@ public sealed partial class GraphLowerer
         }
 
         int parts = DiagnosticSwitches.DeltaChunkParts is 1 or 2 ? DiagnosticSwitches.DeltaChunkParts : HalfActivations ? 1 : 2;
-        // CUDA: 64 columns with eight subgroups for the SSD form and the two-part delta rule (benchmarks §136 / §205, RTX PRO 4500:
-        // granite-4.0-h-tiny SSD at T = 2048 / 8192 353 / 1404 us instead of 424 / 1719 with 32 x 4 (#177's state pass); Qwen3.6-35B-A3B
-        // delta rule 477 / 1917 instead of 553 / 2201). The one-part delta rule stays at 32 x 8 (no clear gain on the ONNX bench).
-        // Vulkan keeps 32 columns (not re-measured, #177).
-        bool wide = _opt.Target == ShaderTarget.Ptx && (ssd || parts == 2);
+        // SSD on CUDA: 64 columns with eight subgroups below DeltaChunkLongRows rows (the SSD pass has no step 4; benchmarks §136 /
+        // §205), 32 x 4 from there. The delta rule keeps 32 columns on CUDA too: with #164's word loads 32 x 4 beats 64 x 8 there
+        // (Qwen3.6-35B-A3B, T = 2048: 428 vs 455 us). Vulkan keeps 32 (not re-measured, #177).
+        bool wide = ssd && _opt.Target == ShaderTarget.Ptx;
         int[] candidates = DiagnosticSwitches.DeltaChunkColumns > 0 ? [DiagnosticSwitches.DeltaChunkColumns] : wide ? [64, 32, 16] : [32, 16];
         foreach (int columns in candidates)
         {
@@ -49,8 +56,10 @@ public sealed partial class GraphLowerer
                 // multiprocessor, which outweighs the halved parallelism inside one (27B at T = 2048: 520 vs 609 us); the
                 // one-part form and 16 columns are faster with eight (242 vs 290 us).
                 int threads = DiagnosticSwitches.DeltaChunkThreads is 128 or 256 ? DiagnosticSwitches.DeltaChunkThreads
-                    : parts == 2 && columns == 32 ? 128 : 256;
-                return new DeltaChunkPlan(parts, columns, threads);
+                    : parts == 2 && columns >= 32 && !(wide && columns == 64) ? 128 : 256;
+                bool longPlan = wide && columns == 64 && DiagnosticSwitches.DeltaChunkColumns == 0 && DiagnosticSwitches.DeltaChunkThreads == 0
+                                && dv % 32 == 0 && DeltaChunkSharedBytes(dk, 32, parts) <= _opt.MaxSharedMemory;
+                return longPlan ? new DeltaChunkPlan(parts, columns, threads, 32, parts == 2 ? 128 : 256) : new DeltaChunkPlan(parts, columns, threads);
             }
         }
 
@@ -151,8 +160,29 @@ public sealed partial class GraphLowerer
             args, [qkPlanes, g, beta, .. ssdA, .. runTable], [tpPlanes, cumDecay]);
 
         var stateKernel = Lib("chunked.slang", "delta_chunk_state", macros);
-        Emit($"delta_chunk {name}", nodes, [new KernelVariant(when, stateKernel, b => new Grid((uint)hv, (uint)(dv / plan.Columns), Runs(b)))],
-            args, [qkPlanes, tpPlanes, cumDecay, v, st, .. ssdD, .. runTable], [o, st]);
+        KernelVariant[] stateVariants;
+        if (plan.LongColumns > 0)
+        {
+            // Short batches on the plan's columns, long ones on LongColumns / LongThreads (DeltaChunkLongRows).
+            var longMacros = new Dictionary<string, string>(macros, StringComparer.Ordinal);
+            foreach (var (key, value) in Macros(("BV", plan.LongColumns), ("STATE_THREADS", plan.LongThreads)))
+            {
+                longMacros[key] = value;
+            }
+
+            var longKernel = Lib("chunked.slang", "delta_chunk_state", longMacros);
+            stateVariants =
+            [
+                new KernelVariant(b => when(b) && QRows(b) < DeltaChunkLongRows, stateKernel, b => new Grid((uint)hv, (uint)(dv / plan.Columns), Runs(b))),
+                new KernelVariant(b => when(b) && QRows(b) >= DeltaChunkLongRows, longKernel, b => new Grid((uint)hv, (uint)(dv / plan.LongColumns), Runs(b))),
+            ];
+        }
+        else
+        {
+            stateVariants = [new KernelVariant(when, stateKernel, b => new Grid((uint)hv, (uint)(dv / plan.Columns), Runs(b)))];
+        }
+
+        Emit($"delta_chunk {name}", nodes, stateVariants, args, [qkPlanes, tpPlanes, cumDecay, v, st, .. ssdD, .. runTable], [o, st]);
     }
 
     /// <summary>Workgroups of the SSD form's <c>delta_chunk_prep</c> below which it takes fewer heads per workgroup.</summary>
