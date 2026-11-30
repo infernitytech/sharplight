@@ -1,0 +1,37 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:c="using:Sharplight.Studio.Controls"
+             xmlns:conv="using:Sharplight.Studio.Converters"
+             xmlns:views="using:Sharplight.Studio.Views"
+             xmlns:au="using:Sharplight.Studio.ViewModels.Audio"
+             x:Class="Sharplight.Studio.Views.AudioPlayerView"
+             x:DataType="au:AudioPlayerViewModel">
+  <!-- Studio's audio player: play / pause, stop, skip, waveform timeline with elapsed and total time, repeat, shared volume. -->
+  <StackPanel Spacing="4">
+    <Grid ColumnDefinitions="Auto,Auto,Auto,Auto,Auto,*,Auto,Auto,Auto" MinHeight="40">
+      <Button Classes="accent small" Width="36" Command="{Binding TogglePlayCommand}" ToolTip.Tip="{Binding PlayTip}">
+        <Path Classes="icon" Data="{Binding PlayIcon, Converter={x:Static conv:IconConverter.Instance}}" />
+      </Button>
+      <Button Grid.Column="1" Classes="small" Width="34" Margin="4,0,0,0" Command="{Binding StopCommand}" ToolTip.Tip="Stop">
+        <Path Classes="icon" Data="{StaticResource IconStop}" />
+      </Button>
+      <Button Grid.Column="2" Classes="small" Width="34" Margin="4,0,0,0" Command="{Binding SkipBackwardCommand}" ToolTip.Tip="Back 10 seconds">
+        <Path Classes="icon" Data="{StaticResource IconSkipBack}" />
+      </Button>
+      <Button Grid.Column="3" Classes="small" Width="34" Margin="4,0,0,0" Command="{Binding SkipForwardCommand}" ToolTip.Tip="Ahead 10 seconds">
+        <Path Classes="icon" Data="{StaticResource IconSkipForward}" />
+      </Button>
+      <TextBlock Grid.Column="4" Classes="caption mono" Margin="10,0,8,0" VerticalAlignment="Center" Text="{Binding PositionText}" />
+      <c:WaveformTimeline Grid.Column="5" Height="34" MinWidth="120" VerticalAlignment="Center"
+                          Peaks="{Binding Peaks}" Position="{Binding Position}" Duration="{Binding Duration}"
+                          Fill="{DynamicResource TextMutedBrush}" PlayedFill="{DynamicResource AccentBrush}"
+                          IsEnabled="{Binding HasAudio}" ToolTip.Tip="Click or drag to seek" />
+      <TextBlock Grid.Column="6" Classes="caption mono" Margin="8,0,10,0" VerticalAlignment="Center" Text="{Binding DurationText}" />
+      <ToggleButton Grid.Column="7" Classes="small" Width="34" Margin="0,0,4,0" IsChecked="{Binding IsLooping}" ToolTip.Tip="Repeat">
+        <Path Classes="icon" Data="{StaticResource IconLoop}" />
+      </ToggleButton>
+      <views:AudioVolumeView Grid.Column="8" DataContext="{Binding Hub}" />
+    </Grid>
+    <TextBlock Classes="caption" Text="{Binding Message}" IsVisible="{Binding HasMessage}" TextWrapping="Wrap" />
+  </StackPanel>
+</UserControl>

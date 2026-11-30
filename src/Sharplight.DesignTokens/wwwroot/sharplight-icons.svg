@@ -50,6 +50,10 @@
   <symbol id="sl-icon-external" viewBox="0 0 24 24"><path d="M14 4 H20 V10 M20 4 L11 13 M18 14 V20 H4 V6 H10" /></symbol>
   <symbol id="sl-icon-mic" viewBox="0 0 24 24"><path d="M9 4 A3 3 0 0 1 15 4 V11 A3 3 0 0 1 9 11 Z M5.5 11 A6.5 6.5 0 0 0 18.5 11 M12 17.5 V21 M8.5 21 H15.5" /></symbol>
   <symbol id="sl-icon-speaker" viewBox="0 0 24 24"><path d="M4 9.5 H8 L13 5 V19 L8 14.5 H4 Z M16 9 A4 4 0 0 1 16 15 M18.5 6.5 A8 8 0 0 1 18.5 17.5" /></symbol>
+  <symbol id="sl-icon-speaker-muted" viewBox="0 0 24 24"><path d="M4 9.5 H8 L13 5 V19 L8 14.5 H4 Z M16.5 9.5 L21.5 14.5 M21.5 9.5 L16.5 14.5" /></symbol>
+  <symbol id="sl-icon-loop" viewBox="0 0 24 24"><path d="M4 11 V9 A3 3 0 0 1 7 6 H19 M16 3 L19 6 L16 9 M20 13 V15 A3 3 0 0 1 17 18 H5 M8 21 L5 18 L8 15" /></symbol>
+  <symbol id="sl-icon-skip-back" viewBox="0 0 24 24"><path d="M4 12 A8 8 0 1 0 6.3 6.3 M4 3.5 V8.5 H9 M10.5 9.5 V14.5 M13 9.5 H15.5 V14.5 H13 Z" /></symbol>
+  <symbol id="sl-icon-skip-forward" viewBox="0 0 24 24"><path d="M20 12 A8 8 0 1 1 17.7 6.3 M20 3.5 V8.5 H15 M8.5 9.5 V14.5 M11 9.5 H13.5 V14.5 H11 Z" /></symbol>
   <symbol id="sl-icon-video" viewBox="0 0 24 24"><path d="M3 6 H15 V18 H3 Z M15 10 L21 6.5 V17.5 L15 14" /></symbol>
   <symbol id="sl-icon-tag" viewBox="0 0 24 24"><path d="M3 12 V4 H11 L21 14 L14 21 Z M7.5 8 H7.51" /></symbol>
   <symbol id="sl-icon-scan" viewBox="0 0 24 24"><path d="M4 8 V4 H8 M16 4 H20 V8 M20 16 V20 H16 M8 20 H4 V16 M8 8 H16 V16 H8 Z" /></symbol>

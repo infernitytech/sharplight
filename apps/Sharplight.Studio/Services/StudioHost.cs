@@ -79,7 +79,7 @@ internal sealed class StudioHost : IDisposable
         var services = new StudioServices(settings, runtime, hub, library, new SqliteConversationStore(database), stats, server,
             new DocumentExtractor(), new SystemMonitor(runtime), platform, dispatcher, theme,
             container.GetRequiredService<IUpdateService>(), precompiler, new FilePageStorage(paths.PagesDirectory, paths.GenerationsDirectory),
-            new EngineAudioPlayer(audioDecoder, audioDevices, settings), new EngineAudioRecorder(audioDevices, audioEncoder, settings),
+            new EngineAudioPlayer(audioDevices, settings, new AudioPlaybackHub(settings)), new EngineAudioRecorder(audioDevices, audioEncoder, settings),
             audioDecoder, audioDevices, storage, container.GetRequiredService<IFeedService>(), usage,
             new ModelMaintenanceService(settings, storage, runtime, library, usage, precompiler), new LicenseGate(settings),
             new DeviceMemoryWatch(runtime, settings));

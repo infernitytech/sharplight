@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Runtime.InteropServices;
 using Sharplight.Runtime;
 
@@ -71,6 +72,60 @@ public sealed class DeviceLifetimeTests
         // allocator slack: nothing of the opened devices stayed alive.
         long growth = Gpu.Device!.GetMemoryInfo().Usage - usedBefore;
         Assert.True(growth < 64L << 20, $"device-local usage grew by {growth >> 20} MiB over {Iterations} open/dispose cycles");
+    }
+
+    /// <summary>
+    /// Opens, uses and disposes devices from several threads at once, the way parallel test collections do (#35): device creation
+    /// and teardown are serialized in <see cref="VulkanDevice"/>, so no <c>vkCreateDevice</c> call fails and every device computes
+    /// the same result.
+    /// </summary>
+    [Fact]
+    public void OpenAndDisposeDevicesInParallel()
+    {
+        Gpu.RequireVulkan();
+        var provider = new VulkanProvider();
+        var info = DeviceUnderTest(provider);
+        var (graph, x) = SmallGraph();
+        var input = Rnd.F(4 * 64, 3, 1f);
+        float[] expected;
+        using (var reference = provider.OpenDevice(info))
+        using (var model = Compile(graph, reference))
+        {
+            expected = Run(model, x, input);
+        }
+
+        const int Threads = 8, PerThread = 6;
+        var failures = new ConcurrentQueue<Exception>();
+        using var start = new Barrier(Threads);
+        var workers = Enumerable.Range(0, Threads).Select(_ => new Thread(() =>
+        {
+            start.SignalAndWait();
+            for (int i = 0; i < PerThread; i++)
+            {
+                try
+                {
+                    using var device = provider.OpenDevice(info);
+                    using var model = Compile(graph, device);
+                    Assert.Equal(expected, Run(model, x, input));
+                }
+                catch (Exception e)
+                {
+                    failures.Enqueue(e);
+                }
+            }
+        })).ToList();
+        workers.ForEach(t => t.Start());
+        workers.ForEach(t => t.Join());
+        Assert.True(failures.IsEmpty, $"{failures.Count} of {Threads * PerThread} parallel opens failed: {failures.FirstOrDefault()}");
+    }
+
+    [Fact]
+    public void OnlyTransientCreateDeviceResultsAreRetried()
+    {
+        Assert.True(VulkanDevice.IsTransientCreateDeviceFailure(Vortice.Vulkan.VkResult.ErrorInitializationFailed));
+        Assert.True(VulkanDevice.IsTransientCreateDeviceFailure(Vortice.Vulkan.VkResult.ErrorOutOfDeviceMemory));
+        Assert.False(VulkanDevice.IsTransientCreateDeviceFailure(Vortice.Vulkan.VkResult.ErrorExtensionNotPresent));
+        Assert.False(VulkanDevice.IsTransientCreateDeviceFailure(Vortice.Vulkan.VkResult.ErrorFeatureNotPresent));
     }
 
     /// <summary>

@@ -79,13 +79,16 @@
               </StackPanel>
               <Panel IsVisible="{Binding ShowPlayer}">
                 <Panel IsVisible="{Binding Player.CanPlay}">
-                  <Grid ColumnDefinitions="Auto,*,Auto" DataContext="{Binding Player}" x:DataType="vm:VideoPlayerViewModel">
+                  <Grid ColumnDefinitions="Auto,*,Auto,Auto" DataContext="{Binding Player}" x:DataType="vm:VideoPlayerViewModel">
                     <Button Classes="small" Command="{Binding TogglePlayCommand}" ToolTip.Tip="{Binding PlayTip}" Width="34">
                       <Path Classes="icon" Data="{Binding PlayIcon, Converter={x:Static conv:IconConverter.Instance}}" />
                     </Button>
                     <Slider Grid.Column="1" Margin="10,0" Minimum="0" Maximum="{Binding LastPosition}" Value="{Binding Position}" SmallChange="1" LargeChange="4"
                             TickFrequency="1" IsSnapToTickEnabled="True" VerticalAlignment="Center" />
                     <ToggleButton Grid.Column="2" Classes="small" Content="Loop" IsChecked="{Binding Loop}" ToolTip.Tip="Start again after the last frame" />
+                    <Panel Grid.Column="3" Margin="6,0,0,0" IsVisible="{Binding HasAudio}">
+                      <vw:AudioVolumeView DataContext="{Binding Hub}" />
+                    </Panel>
                   </Grid>
                 </Panel>
               </Panel>

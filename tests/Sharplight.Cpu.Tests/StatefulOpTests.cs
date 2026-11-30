@@ -784,4 +784,82 @@ public class StatefulOpTests
         var exp = Ref.Attention(q, t, hq, d, k, v, t, hkv, dv, scale, 0, causal, useMask ? mask : null);
         Kit.AssertClose(exp, Kit.Out(m, "o", p), 2e-5, 2e-4);
     }
+
+    /// <summary>
+    /// Tasks of two lane groups (32 query rows, AVX-512, #331) against one group: both match the reference, and bit for bit each other
+    /// unless the task count makes the keys split (other running sums). Last tasks with one used group, groups of 7 heads, masks, causal and
+    /// packed passes; head and value widths that are not multiples of 16. Other tiers run one group either way.
+    /// </summary>
+    [Theory]
+    [InlineData(400, 64, false, false, 64, 8, 8, false), InlineData(400, 40, true, false, 38, 8, 8, false), InlineData(409, 64, true, true, 64, 14, 2, false)]
+    [InlineData(400, 24, false, true, 48, 8, 8, false), InlineData(390, 64, false, false, 64, 8, 8, true), InlineData(390, 64, true, false, 64, 4, 4, true)]
+    [InlineData(37, 24, true, false, 64, 4, 2, false), InlineData(5, 64, false, false, 64, 40, 2, false), InlineData(3, 16, false, false, 32, 4, 1, false)]
+    public void TiledAttentionLaneGroups(int t, int dv, bool causal, bool useMask, int d, int hq, int hkv, bool packed)
+    {
+        float scale = 0.125f;
+        var q = Kit.Rand(t * hq * d, 11);
+        var k = Kit.Rand(t * hkv * d, 12);
+        var v = Kit.Rand(t * hkv * dv, 13);
+        var mask = Kit.Rand(t * t, 14);
+        int half = packed ? t / 2 : t;   // two packed sequences
+        var spans = new int[2 * t];
+        for (int i = 0; i < t; i++)
+        {
+            spans[2 * i] = i < half ? 0 : half;
+            spans[2 * i + 1] = half;
+        }
+
+        var tg = new TestGraph();
+        var tm = TestGraph.T;
+        var qi = tg.InF("q", tm, hq, d);
+        var ki = tg.InF("k", tm, hkv, d);
+        var vi = tg.InF("v", tm, hkv, dv);
+        var mi = packed ? tg.In("spans", DataType.I32, tm, 2) : tg.InF("mask", tm, t);
+        var ins = useMask || packed ? new[] { qi, ki, vi, mi } : [qi, ki, vi];
+        tg.B.Output("o", tg.B.Emit1("Attention", ins, Attributes.From(("scale", scale), ("causal", causal))));
+        using var m = Kit.Compile(tg.B.Build(), maxTokens: t);
+        Kit.Set(m, qi, q);
+        Kit.Set(m, ki, k);
+        Kit.Set(m, vi, v);
+        if (packed)
+        {
+            Kit.Set(m, mi, spans);
+        }
+        else
+        {
+            Kit.Set(m, mi, mask);
+        }
+
+        var p = Kit.P(t);
+        int before = AttentionOp.LaneGroups;
+        float[][] got = new float[2][];
+        try
+        {
+            for (int groups = 1; groups <= 2; groups++)
+            {
+                AttentionOp.LaneGroups = groups;
+                m.Run(p);
+                got[groups - 1] = Kit.Out(m, "o", p);
+            }
+        }
+        finally
+        {
+            AttentionOp.LaneGroups = before;
+        }
+
+        for (int s = 0; s < t; s += half)
+        {
+            var exp = Ref.Attention(q[(s * hq * d)..((s + half) * hq * d)], half, hq, d, k[(s * hkv * d)..((s + half) * hkv * d)],
+                v[(s * hkv * dv)..((s + half) * hkv * dv)], half, hkv, dv, scale, 0, causal, useMask ? mask : null);
+            Kit.AssertClose(exp, got[0][(s * hq * dv)..((s + half) * hq * dv)], 2e-5, 2e-4);
+            Kit.AssertClose(exp, got[1][(s * hq * dv)..((s + half) * hq * dv)], 2e-5, 2e-4);
+        }
+
+        int tokens = Math.Max(1, 2 * FloatLanes512.Count / (hq / hkv));
+        bool split = hkv * ((t + tokens - 1) / tokens) < 2 * CpuParallel.Threads;
+        if (!split && !packed)
+        {
+            Assert.Equal(got[0], got[1]);
+        }
+    }
 }

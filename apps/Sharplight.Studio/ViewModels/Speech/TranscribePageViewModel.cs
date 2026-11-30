@@ -12,6 +12,7 @@ using Sharplight.Studio.Services.Audio;
 using Sharplight.Studio.Services.Pages;
 using Sharplight.Studio.Services.Platform;
 using Sharplight.Studio.Services.Runtime;
+using Sharplight.Studio.ViewModels.Audio;
 using Sharplight.Studio.ViewModels.Inference;
 using Sharplight.Studio.ViewModels.Inference.Parameters;
 
@@ -47,7 +48,11 @@ internal sealed partial class TranscribePageViewModel : InferencePageViewModel
     public TranscribePageViewModel(StudioServices services, INavigator navigator)
         : base(services, navigator, ModelKinds.SpeechRecognition, "transcribe", CreateParameters(services))
     {
+        Player = new AudioPlayerViewModel(services);
     }
+
+    /// <summary>The player of the chosen or recorded audio.</summary>
+    public AudioPlayerViewModel Player { get; }
 
     /// <inheritdoc/>
     public override string Title => "Transcribe";
@@ -144,6 +149,7 @@ internal sealed partial class TranscribePageViewModel : InferencePageViewModel
             var audio = await Task.Run(() => Services.Decoder.Decode(path));
             _audio = audio;
             AudioPath = path;
+            Player.Load(audio, path);
             AudioSummary = $"{AudioFormat.Length(audio.Duration)} · {audio.SampleRate / 1000.0:0.#} kHz · {(audio.Channels == 1 ? "mono" : audio.Channels + " channels")}";
             OnInputChanged();
             return true;
@@ -230,6 +236,7 @@ internal sealed partial class TranscribePageViewModel : InferencePageViewModel
         try
         {
             Directory.CreateDirectory(Path.GetDirectoryName(RecordingPath)!);
+            Player.Stop();
             _recording = Services.Recorder.Start(RecordingPath);
             IsRecording = true;
             RunCommand.NotifyCanExecuteChanged();

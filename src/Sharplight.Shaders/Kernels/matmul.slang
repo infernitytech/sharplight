@@ -321,6 +321,47 @@ uint step_x(uint u, int i)
 }
 
 // ---------------------------------------------------------------------------------------------
+#if SL_TARGET_CUDA && SG == 32
+float mv_shfl_xor(float v, uint o)
+{
+    __target_switch { case cuda: __intrinsic_asm "__shfl_xor_sync(0xffffffffu, $0, $1)"; }
+}
+
+// The full-subgroup sums of a thread's XN values (a power of two, 2-32) as one transposed xor butterfly. Slang's CUDA WaveActiveSum
+// over a full subgroup is v + shfl_xor(v, o) for o = 16, 8, 4, 2, 1. Here, at each of the first log2(XN) offsets, a lane keeps half of its
+// values and sends the other half, so each value still gets exactly the same pairwise sums (both partners add the same pair, and IEEE
+// addition is commutative): bit-identical to one WaveActiveSum per value, with XN - 1 + 5 - log2(XN) shuffles instead of 5 XN (the
+// row-invariant buckets' matvecs at 4 columns spent their tails there; #77, benchmarks §238). Afterwards xs[0] of a lane holds the sum
+// of value idx (returned); the lanes whose low 5 - log2(XN) bits are zero hold each value once.
+uint mv_wave_sums<let XN : int>(inout float xs[XN], uint lane)
+{
+    uint idx = 0;
+    [ForceUnroll]
+    for (int st = 0; st < 5; st++)
+    {
+        const uint o = 16u >> st;
+        const int half = XN >> (st + 1);
+        if (half >= 1)
+        {
+            bool hi = (lane & o) != 0;
+            [ForceUnroll]
+            for (int j = 0; j < half; j++)
+            {
+                float keep = hi ? xs[j + half] : xs[j];
+                float send = hi ? xs[j] : xs[j + half];
+                xs[j] = keep + mv_shfl_xor(send, o);
+            }
+            if (hi) idx += uint(half);
+        }
+        else
+        {
+            xs[0] = xs[0] + mv_shfl_xor(xs[0], o);
+        }
+    }
+    return idx;
+}
+#endif
+
 // Split-K matrix-vector path for small N: one workgroup (8 subgroups) per output row, K spread over
 // all 256 threads, partial sums reduced through shared memory. Keeps the GPU busy when N/4 rows
 // would give too few workgroups.
@@ -338,6 +379,19 @@ uint step_x(uint u, int i)
 groupshared float skPart[MV_SK_ROWS][MV_COLS][MV_SK_SG];
 #if DUAL
 groupshared float skPart2[MV_SK_ROWS][MV_COLS][MV_SK_SG];
+#endif
+// MV_XSUM (CUDA C++, GraphLowerer: SHARPLIGHT_MV_XSUM=0 off): the subgroup sums of a thread's accumulators (MV_SK_ROWS x MV_COLS,
+// twice with DUAL) as one transposed xor butterfly (mv_wave_sums, #77) instead of a WaveActiveSum per value. SPIR-V keeps
+// WaveActiveSum, whose order the driver chooses.
+#if DUAL
+#define MV_XSUM_N (2 * MV_SK_ROWS * MV_COLS)
+#else
+#define MV_XSUM_N (MV_SK_ROWS * MV_COLS)
+#endif
+#if SL_TARGET_CUDA && SG == 32 && defined(MV_XSUM) && MV_XSUM && MV_XSUM_N >= 2 && MV_XSUM_N <= 32 && (MV_XSUM_N & (MV_XSUM_N - 1)) == 0
+#define MV_XSUM_ON 1
+#else
+#define MV_XSUM_ON 0
 #endif
 
 [shader("compute")]
@@ -392,6 +446,37 @@ void matvec_sk(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Pa
             }
         }
     }
+#if MV_XSUM_ON
+    // Value v = (d * MV_SK_ROWS + r) * MV_COLS + c (d = 1: acc2).
+    float xs[MV_XSUM_N];
+    [ForceUnroll]
+    for (int r = 0; r < MV_SK_ROWS; r++)
+    {
+        [ForceUnroll]
+        for (int c = 0; c < MV_COLS; c++)
+        {
+            xs[r * MV_COLS + c] = acc[r][c];
+#if DUAL
+            xs[(MV_SK_ROWS + r) * MV_COLS + c] = acc2[r][c];
+#endif
+        }
+    }
+    uint xi = mv_wave_sums<MV_XSUM_N>(xs, lane);
+    if ((lane & (32u / MV_XSUM_N - 1)) == 0)
+    {
+        uint xc = xi % MV_COLS, xr = (xi / MV_COLS) % MV_SK_ROWS;
+#if DUAL
+        if (xi >= MV_SK_ROWS * MV_COLS)
+        {
+            skPart2[xr][xc][sg] = xs[0];
+        }
+        else
+#endif
+        {
+            skPart[xr][xc][sg] = xs[0];
+        }
+    }
+#else
     [ForceUnroll]
     for (int r = 0; r < MV_SK_ROWS; r++)
     {
@@ -406,6 +491,7 @@ void matvec_sk(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Pa
 #endif
         }
     }
+#endif
     GroupMemoryBarrierWithGroupSync();
     if (tid < MV_SK_ROWS * MV_COLS)
     {

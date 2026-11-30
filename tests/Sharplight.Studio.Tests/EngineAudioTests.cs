@@ -8,35 +8,32 @@ namespace Sharplight.Studio.Tests;
 
 public sealed class EngineAudioTests
 {
-    private static readonly IAudioDecoder s_decoder = new WavAudioDecoder();
     private static readonly IAudioEncoder s_encoder = new WavAudioEncoder();
 
     [Fact]
     public async Task Player_DecodesTheFile_AndPlaysItOnTheChosenDevice()
     {
         using var services = new TestServices(new AppSettings { AudioOutputDevice = "Headphones" });
-        string path = services.Directory + "/tone.wav";
-        WavFile.Write(path, new AudioBuffer(new float[8000], 16000, 1));
-        var player = new EngineAudioPlayer(s_decoder, services.AudioDevices, services.Settings);
+        var player = new EngineAudioPlayer(services.AudioDevices, services.Settings, new AudioPlaybackHub());
+        var transport = new AudioTransport();
 
         Assert.True(player.IsAvailable);
-        await player.PlayAsync(path, TestContext.Current.CancellationToken);
+        await player.PlayAsync(new AudioBuffer(new float[8000], 16000, 1), transport, TestContext.Current.CancellationToken);
 
         Assert.Equal("Headphones", services.AudioDevices.LastOptions!.DeviceName);
         Assert.Equal(16000, services.AudioDevices.LastOptions.SampleRate);
         Assert.Equal(8000, services.AudioDevices.Output!.Written.Count);
         Assert.True(services.AudioDevices.Output.Disposed);
+        Assert.Equal(0.5, transport.Position.TotalSeconds, 6);
     }
 
     [Fact]
     public async Task Player_FallsBackToTheDefaultDevice_WhenTheChosenOneIsGone()
     {
         using var services = new TestServices(new AppSettings { AudioOutputDevice = "Unplugged USB DAC" });
-        string path = services.Directory + "/tone.wav";
-        WavFile.Write(path, new AudioBuffer(new float[800], 16000, 1));
-        var player = new EngineAudioPlayer(s_decoder, services.AudioDevices, services.Settings);
+        var player = new EngineAudioPlayer(services.AudioDevices, services.Settings, new AudioPlaybackHub());
 
-        await player.PlayAsync(path, TestContext.Current.CancellationToken);
+        await player.PlayAsync(new AudioBuffer(new float[800], 16000, 1), new AudioTransport(), TestContext.Current.CancellationToken);
 
         Assert.Null(services.AudioDevices.LastOptions!.DeviceName);
     }
@@ -46,14 +43,14 @@ public sealed class EngineAudioTests
     {
         using var services = new TestServices();
         services.AudioDevices.IsAvailable = false;
-        var player = new EngineAudioPlayer(s_decoder, services.AudioDevices, services.Settings);
+        var player = new EngineAudioPlayer(services.AudioDevices, services.Settings, new AudioPlaybackHub());
         var recorder = new EngineAudioRecorder(services.AudioDevices, s_encoder, services.Settings);
 
         Assert.False(player.IsAvailable);
         Assert.Contains("No audio support", player.Description, StringComparison.Ordinal);
         Assert.False(recorder.IsAvailable);
         Assert.Contains("choose an audio file", recorder.Description, StringComparison.Ordinal);
-        await Assert.ThrowsAsync<NotSupportedException>(() => player.PlayAsync("x.wav", TestContext.Current.CancellationToken));
+        await Assert.ThrowsAsync<NotSupportedException>(() => player.PlayAsync(new AudioBuffer(new float[16], 16000, 1), new AudioTransport(), TestContext.Current.CancellationToken));
         Assert.Throws<NotSupportedException>(() => recorder.Start("x.wav"));
     }
 

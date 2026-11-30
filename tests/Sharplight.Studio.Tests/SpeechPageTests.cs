@@ -227,9 +227,12 @@ public sealed class SpeechPageTests
         Assert.Equal(24000, stored.SampleRate);
         Assert.Equal(24000, stored.FrameCount);
 
-        await page.PlayCommand.ExecuteAsync(null);
-        Assert.Equal([output.Files[0].Path], services.Audio.Played);
-        Assert.False(page.IsPlaying);
+        await WaitFor(() => page.Player.HasAudio);
+        Assert.Equal(output.Files[0].Path, page.Player.Path);
+        Assert.Equal(1.0, page.Player.Duration, 6);
+        await page.Player.TogglePlayCommand.ExecuteAsync(null);
+        Assert.Equal(24000, Assert.Single(services.Audio.Played).FrameCount);
+        Assert.False(page.Player.IsPlaying);
 
         services.Platform.SaveTo = services.Directory + "/saved.wav";
         await page.SaveCommand.ExecuteAsync(null);
@@ -319,8 +322,9 @@ public sealed class SpeechPageTests
         await page.Queue.Items.Single().Completion.WaitAsync(TestContext.Current.CancellationToken);
         await WaitFor(() => page.HasResult);
 
-        await page.PlayCommand.ExecuteAsync(null);
-        Assert.Contains("No audio device", page.Notice, StringComparison.Ordinal);
+        await WaitFor(() => page.Player.HasAudio);
+        await page.Player.TogglePlayCommand.ExecuteAsync(null);
+        Assert.Contains("No audio device", page.Player.Message, StringComparison.Ordinal);
         Assert.Single(services.Platform.Opened);
         Assert.Empty(services.Audio.Played);
     }

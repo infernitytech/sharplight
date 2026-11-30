@@ -378,7 +378,7 @@ internal sealed unsafe class VulkanDevice : IComputeDevice
                     pNext = &f2, queueCreateInfoCount = queueInfoCount, pQueueCreateInfos = queueInfos,
                     enabledExtensionCount = (uint)extNames.Length, ppEnabledExtensionNames = (byte**)en,
                 };
-                instanceApi.vkCreateDevice(Phys.Handle, &dci, null, &device).CheckResult();
+                device = CreateDeviceSerialized(instanceApi, Phys.Handle, &dci);
             }
         }
         finally
@@ -391,6 +391,51 @@ internal sealed unsafe class VulkanDevice : IComputeDevice
 
         return device;
     }
+
+    /// <summary>
+    /// Serializes logical device creation across the process: test suites open devices from several threads at once, and
+    /// concurrent <c>vkCreateDevice</c> calls on one physical device occasionally fail in the driver (#35). Creation takes a few
+    /// milliseconds, so the lock costs nothing outside such bursts.
+    /// </summary>
+    private static readonly Lock s_createDeviceLock = new();
+
+    /// <summary>Delays before the retries of <see cref="CreateDeviceSerialized"/> (ms).</summary>
+    private static readonly int[] s_createDeviceRetryDelaysMs = [20, 100, 500];
+
+    /// <summary>
+    /// <c>vkCreateDevice</c> under <see cref="s_createDeviceLock"/>, retried after a short delay when the driver reports a
+    /// transient failure (initialization failed, out of memory, too many objects): a device being torn down on another thread
+    /// releases its driver context asynchronously. A failure that persists (the driver's limit of live devices per process,
+    /// devices leaked without Dispose) still throws after the last retry.
+    /// </summary>
+    /// <exception cref="VkException">The driver refused to create the device.</exception>
+    internal static VkDevice CreateDeviceSerialized(VkInstanceApi instanceApi, VkPhysicalDevice physicalDevice, VkDeviceCreateInfo* createInfo)
+    {
+        lock (s_createDeviceLock)
+        {
+            for (int attempt = 0; ; attempt++)
+            {
+                VkDevice device;
+                var result = instanceApi.vkCreateDevice(physicalDevice, createInfo, null, &device);
+                if (result == VkResult.Success)
+                {
+                    return device;
+                }
+
+                if (!IsTransientCreateDeviceFailure(result) || attempt >= s_createDeviceRetryDelaysMs.Length)
+                {
+                    throw new VkException(result, $"vkCreateDevice failed with {result}" + (attempt > 0 ? $" after {attempt} retries" : ""));
+                }
+
+                Thread.Sleep(s_createDeviceRetryDelaysMs[attempt]);
+            }
+        }
+    }
+
+    /// <summary>The <c>vkCreateDevice</c> results worth a retry (the others are deterministic: missing extensions or features).</summary>
+    internal static bool IsTransientCreateDeviceFailure(VkResult result)
+        => result is VkResult.ErrorInitializationFailed or VkResult.ErrorOutOfHostMemory or VkResult.ErrorOutOfDeviceMemory
+            or VkResult.ErrorTooManyObjects or VkResult.ErrorDeviceLost;
 
     /// <summary>A queue family with transfer but neither compute nor graphics (the copy engines), or -1.</summary>
     private static int SelectTransferQueueFamily(VkInstanceApi api, PhysicalDeviceInfo phys)
@@ -1131,6 +1176,10 @@ internal sealed unsafe class VulkanDevice : IComputeDevice
         Memory.Dispose();
         Api.vkDestroyPipelineLayout(PipelineLayout, null);
         Api.vkDestroyCommandPool(CommandPool, null);
-        Api.vkDestroyDevice(null);
+        // Under the creation lock: a context torn down while another thread creates one is the other half of the #35 race.
+        lock (s_createDeviceLock)
+        {
+            Api.vkDestroyDevice(null);
+        }
     }
 }

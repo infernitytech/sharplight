@@ -1,0 +1,228 @@
+run 46391135587 (2026-11-30T09:30:17Z, 2fbfffc0, https://github.com/infernitytech/sharplight/actions/runs/46391135587)
+
+## cpu-profile: Linux arm64 (job 'Linux arm64 (Cpu)')
+
+cpu profile T>1: 8923.3 ms total
+  MatMul.Q8_0 1024x3072+Add                    1471.5 ms  16.5%      196 calls
+  MatMul.Q8_0 3072x1024+Silu                   1452.9 ms  16.3%      196 calls
+  CachedAttention.tiled                        1348.3 ms  15.1%      196 calls
+  MatMul.Q8_0 3072x1024                        1343.6 ms  15.1%      196 calls
+  MatMul.Q8_0 1024x2048+Add                    1018.3 ms  11.4%      196 calls
+  MatMul.Q8_0 1024x1024                         933.4 ms  10.5%      392 calls
+  MatMul.Q8_0 2048x1024                         928.5 ms  10.4%      196 calls
+  Rope                                          185.8 ms   2.1%      392 calls
+  Row.RmsNorm                                    86.9 ms   1.0%      791 calls
+  Binary.Mul                                     57.1 ms   0.6%      196 calls
+  MatMul.Q8_0 151936x1024                        44.5 ms   0.5%        7 calls
+  CacheWrite                                     35.9 ms   0.4%      392 calls
+cpu profile T=1: 1526.0 ms total
+  CachedAttention.tiled                         524.1 ms  34.3%     1820 calls
+  MatMul.Q8_0 151936x1024                       208.7 ms  13.7%       65 calls
+  MatMul.Q8_0 3072x1024+Silu                    159.5 ms  10.5%     1820 calls
+  MatMul.Q8_0 1024x3072+Add                     157.8 ms  10.3%     1820 calls
+  MatMul.Q8_0 3072x1024                         137.5 ms   9.0%     1820 calls
+  MatMul.Q8_0 1024x2048+Add                     104.9 ms   6.9%     1820 calls
+  MatMul.Q8_0 1024x1024                         104.5 ms   6.8%     3640 calls
+  MatMul.Q8_0 2048x1024                          94.5 ms   6.2%     1820 calls
+  Rope                                           16.8 ms   1.1%     3640 calls
+  Row.RmsNorm                                     9.3 ms   0.6%     7345 calls
+  Binary.Mul                                      4.2 ms   0.3%     1820 calls
+  CacheWrite                                      3.9 ms   0.3%     3640 calls
+decode per step (profiled --bench 512 run): wall mean 22.9 ms, median 21.7 ms; ops 23.5 ms (1526.0 ms over 65 steps incl. warm-up); wall - ops -0.6 ms
+
+## cpu-profile: Linux arm64 (job 'Linux arm64 (Cpu)')
+
+cpu profile T=1: 1288.8 ms total
+  MatMul.Q5_0 4864x896+Silu                     286.8 ms  22.3%     1560 calls
+  MatMul.Q5_0 4864x896                          255.4 ms  19.8%     1560 calls
+  MatMul.Q8_0 151936x896                        184.6 ms  14.3%       65 calls
+  MatMul.Q6_K 896x4864+Add                      155.3 ms  12.1%      780 calls
+  CachedAttention.tiled                         147.9 ms  11.5%     1560 calls
+  MatMul.Q4_K 896x4864+Add                       96.6 ms   7.5%      780 calls
+  MatMul.Q5_0 896x896+Bias                       62.9 ms   4.9%     1560 calls
+  MatMul.Q5_0 896x896+Add                        56.8 ms   4.4%     1560 calls
+  MatMul.Q5_0 128x896+Bias                       19.3 ms   1.5%     2340 calls
+  Rope                                            7.0 ms   0.5%     3120 calls
+  MatMul.Q8_0 128x896+Bias                        6.2 ms   0.5%      780 calls
+  Binary.Mul                                      4.5 ms   0.4%     1560 calls
+cpu profile T>1: 7120.1 ms total
+  MatMul.Q5_0 4864x896+Silu                    1745.5 ms  24.5%      168 calls
+  MatMul.Q5_0 4864x896                         1585.4 ms  22.3%      168 calls
+  MatMul.Q6_K 896x4864+Add                     1102.3 ms  15.5%       84 calls
+  MatMul.Q4_K 896x4864+Add                      969.8 ms  13.6%       84 calls
+  CachedAttention.tiled                         647.7 ms   9.1%      168 calls
+  MatMul.Q5_0 896x896+Bias                      346.9 ms   4.9%      168 calls
+  MatMul.Q5_0 896x896+Add                       340.3 ms   4.8%      168 calls
+  MatMul.Q5_0 128x896+Bias                       93.7 ms   1.3%      252 calls
+  Rope                                           75.5 ms   1.1%      336 calls
+  Binary.Mul                                     71.6 ms   1.0%      168 calls
+  MatMul.Q8_0 151936x896                         43.3 ms   0.6%        7 calls
+  MatMul.Q8_0 128x896+Bias                       37.0 ms   0.5%       84 calls
+decode per step (profiled --bench 512 run): wall mean 19.0 ms, median 17.3 ms; ops 19.8 ms (1288.8 ms over 65 steps incl. warm-up); wall - ops -0.8 ms
+
+## cpu-vs-llama.cpp: Linux arm64 (job 'Linux arm64 (Cpu)')
+
+**Linux arm64, Neoverse N2, 4 vCPU**, 4 threads; tok/s, mean ± sd of the runs; llama.cpp CPU 1ab7e5a (`llama-bench -p 128,512 -n 128 -r 3 -ngl 0`, no BLAS / Metal), Sharplight `--cpu --bench 128` / `--bench 512` (5 prefills; decode: 3 runs of 64 steps after the prompt; tg128 rows: runs interleaved over the variants, one process per run). Ratio = Sharplight / llama.cpp.
+
+| Model | Test | llama.cpp | Sharplight | Ratio |
+| --- | --- | --- | --- | --- |
+| smoke | pp128 | 144.5 ± 0.1 | 491.6 ± 8.5 | 3.40x |
+| smoke | pp512 | 131.3 ± 0.2 | 516.1 ± 1.3 | 3.93x |
+| smoke | tg128 (Sharplight: 64 steps after 128) | 75.9 ± 2.4 | 58.0 ± 0.4 | 0.76x |
+| smoke | tg128, SHARPLIGHT_CPU_INT_DOT_ROW_PAIRS=0 | 75.9 ± 2.4 | 58.2 ± 1.0 | 0.77x |
+| smoke | tg128, SHARPLIGHT_CPU_ATTENTION_BY_HEAD=1 | 75.9 ± 2.4 | 56.0 ± 0.6 | 0.74x |
+| qwen3-0.6b-q8_0 | pp128 | 307.4 ± 3.4 | 441.1 ± 8.9 | 1.44x |
+| qwen3-0.6b-q8_0 | pp512 | 166.8 ± 0.4 | 409.4 ± 1.7 | 2.45x |
+| qwen3-0.6b-q8_0 | tg128 (Sharplight: 64 steps after 128) | 84.2 ± 1.1 | 57.1 ± 0.3 | 0.68x |
+| qwen3-0.6b-q8_0 | tg128, SHARPLIGHT_CPU_INT_DOT_ROW_PAIRS=0 | 84.2 ± 1.1 | 56.4 ± 2.3 | 0.67x |
+| qwen3-0.6b-q8_0 | tg128, SHARPLIGHT_CPU_ATTENTION_BY_HEAD=1 | 84.2 ± 1.1 | 53.7 ± 0.3 | 0.64x |
+
+## attention before Linux ARM64 (job 'Linux arm64 (Cpu)')
+
+Attention T=1 past=512 heads=16/8x128 209.1 us 20.1 GFLOP/s (threads 4, neondot) | Attention T=1 past=4096 heads=16/8x128 1584.4 us 21.2 GFLOP/s (threads 4, neondot) | Attention T=512 past=0 heads=16/8x128 20393.9 us 52.8 GFLOP/s (threads 4, neondot) | Attention T=512 past=0 heads=14/2x64 11041.9 us 42.6 GFLOP/s (threads 4, neondot) | EncoderAttention rows=1500 heads=6 39754.6 us 86.9 GFLOP/s (threads 4, neondot) | EncoderAttention rows=197 heads=12 1398.0 us 85.3 GFLOP/s (threads 4, neondot)
+
+## attention lane0 Linux ARM64 (job 'Linux arm64 (Cpu)')
+
+Attention T=1 past=512 heads=16/8x128 208.9 us 20.1 GFLOP/s (threads 4, neondot) | Attention T=1 past=4096 heads=16/8x128 1571.7 us 21.4 GFLOP/s (threads 4, neondot) | Attention T=512 past=0 heads=16/8x128 11719.5 us 91.8 GFLOP/s (threads 4, neondot) | Attention T=512 past=0 heads=14/2x64 6370.1 us 73.9 GFLOP/s (threads 4, neondot) | EncoderAttention rows=1500 heads=6 39771.7 us 86.9 GFLOP/s (threads 4, neondot) | EncoderAttention rows=197 heads=12 1401.4 us 85.1 GFLOP/s (threads 4, neondot)
+
+## attention byhead Linux ARM64 (job 'Linux arm64 (Cpu)')
+
+Attention T=1 past=512 layers=1 16/8x128 220.0 us per op 8.9 GiB/s K+V (threads 4, neondot) | Attention T=1 past=512 layers=28 16/8x128 226.0 us per op 8.7 GiB/s K+V (threads 4, neondot) | Attention T=1 past=576 layers=28 16/8x128 253.7 us per op 8.7 GiB/s K+V (threads 4, neondot) | Attention T=1 past=4096 layers=28 16/8x128 1774.2 us per op 8.8 GiB/s K+V (threads 4, neondot) | Attention T=1 past=512 heads=16/8x128 218.5 us 19.2 GFLOP/s (threads 4, neondot) | Attention T=1 past=4096 heads=16/8x128 1758.6 us 19.1 GFLOP/s (threads 4, neondot) | Attention T=512 past=0 heads=16/8x128 6593.5 us 163.2 GFLOP/s (threads 4, neondot) | Attention T=512 past=0 heads=14/2x64 3651.8 us 128.9 GFLOP/s (threads 4, neondot) | EncoderAttention rows=1500 heads=6 27029.8 us 127.9 GFLOP/s (threads 4, neondot) | EncoderAttention rows=197 heads=12 832.4 us 143.2 GFLOP/s (threads 4, neondot)
+
+## attention new Linux ARM64 (job 'Linux arm64 (Cpu)')
+
+Attention T=1 past=512 layers=1 16/8x128 209.2 us per op 9.4 GiB/s K+V (threads 4, neondot) | Attention T=1 past=512 layers=28 16/8x128 217.8 us per op 9.0 GiB/s K+V (threads 4, neondot) | Attention T=1 past=576 layers=28 16/8x128 245.5 us per op 9.0 GiB/s K+V (threads 4, neondot) | Attention T=1 past=4096 layers=28 16/8x128 1778.7 us per op 8.8 GiB/s K+V (threads 4, neondot) | Attention T=1 past=512 heads=16/8x128 208.4 us 20.2 GFLOP/s (threads 4, neondot) | Attention T=1 past=4096 heads=16/8x128 1568.1 us 21.4 GFLOP/s (threads 4, neondot) | Attention T=512 past=0 heads=16/8x128 6663.3 us 161.5 GFLOP/s (threads 4, neondot) | Attention T=512 past=0 heads=14/2x64 3667.2 us 128.3 GFLOP/s (threads 4, neondot) | EncoderAttention rows=1500 heads=6 27624.5 us 125.1 GFLOP/s (threads 4, neondot) | EncoderAttention rows=197 heads=12 823.9 us 144.7 GFLOP/s (threads 4, neondot)
+
+## int-dot neon Linux ARM64 (job 'Linux arm64 (Cpu)')
+
+int dot q8_0 neon k=1024 16384 KiB: decode+dot 3.3 GB/s, fused 9.2 GB/s (2.83x), row pairs 11.0 GB/s (1.19x of fused) single thread | int dot q4_0 neon k=1024 16384 KiB: decode+dot 1.8 GB/s, fused 4.7 GB/s (2.65x), row pairs 4.7 GB/s (1.01x of fused) single thread | int dot q5_0 neon spread (neon) k=1024: table 3.9 GB/s, cmtst 3.9 GB/s (1.00x) single thread | int dot q5_0 neon k=1024 16384 KiB: decode+dot 1.9 GB/s, fused 3.9 GB/s (2.09x), row pairs 3.8 GB/s (0.96x of fused) single thread | int dot q4_k neon k=1024 16384 KiB: decode+dot 1.7 GB/s, fused 4.2 GB/s (2.47x), row pairs 4.3 GB/s (1.03x of fused) single thread | int dot q6_k neon k=1024 16384 KiB: decode+dot 2.2 GB/s, fused 4.7 GB/s (2.11x), row pairs 4.7 GB/s (1.00x of fused) single thread | int dot q4_1 neon k=1024 16384 KiB: decode+dot 1.8 GB/s, fused 4.7 GB/s (2.61x), row pairs 5.1 GB/s (1.09x of fused) single thread | int dot q5_1 neon spread (neon) k=1024: table 3.5 GB/s, cmtst 3.5 GB/s (1.01x) single thread | int dot q5_1 neon k=1024 16384 KiB: decode+dot 2.0 GB/s, fused 3.5 GB/s (1.75x), row pairs 3.0 GB/s (0.87x of fused) single thread | int dot q5_k neon k=1024 16384 KiB: decode+dot 1.8 GB/s, fused 4.0 GB/s (2.20x), row pairs 4.1 GB/s (1.02x of fused) single thread | int dot iq4_nl neon k=1024 16384 KiB: decode+dot 1.7 GB/s, fused 4.8 GB/s (2.76x), row pairs 4.7 GB/s (0.98x of fused) single thread | int dot iq4_xs neon k=1024 16384 KiB: decode+dot 1.6 GB/s, fused 4.4 GB/s (2.79x), row pairs 4.4 GB/s (1.01x of fused) single thread
+
+## int-dot neondot Linux ARM64 (job 'Linux arm64 (Cpu)')
+
+int dot q8_0 neondot k=1024 16384 KiB: decode+dot 6.7 GB/s, fused 12.9 GB/s (1.92x), row pairs 19.9 GB/s (1.54x of fused) single thread | int dot q4_0 neondot k=1024 16384 KiB: decode+dot 3.6 GB/s, fused 7.7 GB/s (2.14x), row pairs 8.5 GB/s (1.11x of fused) single thread | int dot q5_0 neondot spread (neondot) k=1024: table 6.3 GB/s, cmtst 6.1 GB/s (1.03x) single thread | int dot q5_0 neondot k=1024 16384 KiB: decode+dot 3.5 GB/s, fused 5.9 GB/s (1.67x), row pairs 6.2 GB/s (1.05x of fused) single thread | int dot q4_k neondot k=1024 16384 KiB: decode+dot 3.5 GB/s, fused 6.3 GB/s (1.80x), row pairs 6.6 GB/s (1.05x of fused) single thread | int dot q6_k neondot k=1024 16384 KiB: decode+dot 4.1 GB/s, fused 6.3 GB/s (1.54x), row pairs 6.3 GB/s (1.00x of fused) single thread | int dot q4_1 neondot k=1024 16384 KiB: decode+dot 3.5 GB/s, fused 6.2 GB/s (1.76x), row pairs 7.3 GB/s (1.18x of fused) single thread | int dot q5_1 neondot spread (neondot) k=1024: table 4.4 GB/s, cmtst 4.6 GB/s (0.96x) single thread | int dot q5_1 neondot k=1024 16384 KiB: decode+dot 3.6 GB/s, fused 4.4 GB/s (1.20x), row pairs 4.2 GB/s (0.97x of fused) single thread | int dot q5_k neondot k=1024 16384 KiB: decode+dot 3.3 GB/s, fused 5.5 GB/s (1.66x), row pairs 5.7 GB/s (1.04x of fused) single thread | int dot iq4_nl neondot k=1024 16384 KiB: decode+dot 3.6 GB/s, fused 7.9 GB/s (2.17x), row pairs 8.6 GB/s (1.08x of fused) single thread | int dot iq4_xs neondot k=1024 16384 KiB: decode+dot 3.1 GB/s, fused 6.6 GB/s (2.13x), row pairs 7.0 GB/s (1.05x of fused) single thread
+
+## int-pack direct=0 Linux ARM64 (job 'Linux arm64 (Cpu)')
+
+Q4_K panel 8 x 1536, 12 tiles, signs=False: PackB 1.93 us (decode alone 0.93 us), tiles 10.31 us per panel
+
+## int-pack direct=1 Linux ARM64 (job 'Linux arm64 (Cpu)')
+
+Q4_K panel 8 x 1536, 12 tiles, signs=False: PackB 1.47 us (decode alone 0.93 us), tiles 10.35 us per panel
+
+## silu Linux ARM64 (job 'Linux arm64 (Cpu)')
+
+Unary Silu: 9.9 us per 8192 values | SiluRows 4x8 tiles: 1.294 ns per value | SiluRows 4x16 tiles: 1.253 ns per value | SiluRows 4x32 tiles: 1.229 ns per value
+
+## int-tile Linux ARM64 vectors=1 (job 'Linux arm64 (Cpu)')
+
+int tile 4x4 kc=512 group=32 signs=False Offsets: 110.9 GOP/s single thread
+int tile 4x4 kc=512 group=32 signs=True Offsets: 110.7 GOP/s single thread
+int tile 4x4 kc=512 group=16 signs=False Offsets: 73.8 GOP/s single thread
+int tile 4x4 kc=512 group=32 signs=True NoOffsets: 129.7 GOP/s single thread
+int tile 4x4 kc=512 group=16 signs=False NoOffsets: 93.5 GOP/s single thread
+int tile 4x4 kc=512 group=16 signs=False SubScales: 100.3 GOP/s single thread
+
+## int-tile Linux ARM64 vectors=2 (job 'Linux arm64 (Cpu)')
+
+int tile 4x8 kc=512 group=32 signs=False Offsets: 121.5 GOP/s single thread
+int tile 4x8 kc=512 group=32 signs=True Offsets: 121.4 GOP/s single thread
+int tile 4x8 kc=512 group=16 signs=False Offsets: 83.8 GOP/s single thread
+int tile 4x8 kc=512 group=32 signs=True NoOffsets: 136.1 GOP/s single thread
+int tile 4x8 kc=512 group=16 signs=False NoOffsets: 98.9 GOP/s single thread
+int tile 4x8 kc=512 group=16 signs=False SubScales: 106.1 GOP/s single thread
+
+## int-gemm-sweep Linux ARM64 (job 'Linux arm64 (Cpu)')
+
+rows=128 tile 4x8: prefill median of 5: 260.7 ms = 490.9 tok/s
+rows=128 tile 4x4: prefill median of 5: 295.1 ms = 433.8 tok/s
+rows=128 f32 GEMM: prefill median of 5: 597.6 ms = 214.2 tok/s
+rows=128 tile 4x8 (2nd): prefill median of 5: 266.5 ms = 480.4 tok/s
+rows=128 tile 4x4 (2nd): prefill median of 5: 294.3 ms = 434.9 tok/s
+rows=32 tile 4x8: prefill median of 5: 104.6 ms = 306.0 tok/s
+rows=32 int-dot: prefill median of 5: 335.4 ms = 95.4 tok/s
+rows=16 tile 4x8: prefill median of 5: 69.5 ms = 230.1 tok/s
+rows=16 int-dot: prefill median of 5: 177.2 ms = 90.3 tok/s
+rows=8 tile 4x8: prefill median of 5: 45.5 ms = 175.8 tok/s
+rows=8 int-dot: prefill median of 5: 91.5 ms = 87.5 tok/s
+rows=6 tile 4x8: prefill median of 5: 45.7 ms = 131.3 tok/s
+rows=6 int-dot: prefill median of 5: 69.9 ms = 85.9 tok/s
+rows=5 tile 4x8: prefill median of 5: 45.2 ms = 110.5 tok/s
+rows=5 int-dot: prefill median of 5: 59.4 ms = 84.1 tok/s
+
+## cpu-profile: macOS arm64 (job 'macOS arm64 LLM benchmark (MoltenVK, CPU against llama.cpp)')
+
+cpu profile T>1: 14695.7 ms total
+  MatMul.Q8_0 3072x1024+Silu                   2307.8 ms  15.7%      196 calls
+  MatMul.Q8_0 1024x3072+Add                    2203.5 ms  15.0%      196 calls
+  CachedAttention.tiled                        2189.4 ms  14.9%      196 calls
+  MatMul.Q8_0 3072x1024                        2116.4 ms  14.4%      196 calls
+  MatMul.Q8_0 1024x2048+Add                    1549.9 ms  10.5%      196 calls
+  MatMul.Q8_0 1024x1024                        1526.9 ms  10.4%      392 calls
+  MatMul.Q8_0 2048x1024                        1434.3 ms   9.8%      196 calls
+  Rope                                          361.9 ms   2.5%      392 calls
+  Row.RmsNorm                                   344.0 ms   2.3%      791 calls
+  Binary.Mul                                    232.4 ms   1.6%      196 calls
+  MatMul.Q8_0 151936x1024                       204.6 ms   1.4%        7 calls
+  CacheWrite                                    177.7 ms   1.2%      392 calls
+cpu profile T=1: 2801.0 ms total
+  CachedAttention.tiled                         972.6 ms  34.7%     1820 calls
+  MatMul.Q8_0 151936x1024                       333.4 ms  11.9%       65 calls
+  MatMul.Q8_0 3072x1024+Silu                    299.0 ms  10.7%     1820 calls
+  MatMul.Q8_0 3072x1024                         264.6 ms   9.4%     1820 calls
+  MatMul.Q8_0 1024x3072+Add                     262.0 ms   9.4%     1820 calls
+  MatMul.Q8_0 2048x1024                         210.8 ms   7.5%     1820 calls
+  MatMul.Q8_0 1024x1024                         210.1 ms   7.5%     3640 calls
+  MatMul.Q8_0 1024x2048+Add                     199.1 ms   7.1%     1820 calls
+  Rope                                           19.6 ms   0.7%     3640 calls
+  Row.RmsNorm                                    12.7 ms   0.5%     7345 calls
+  CacheWrite                                      9.3 ms   0.3%     3640 calls
+  Binary.Mul                                      7.3 ms   0.3%     1820 calls
+decode per step (profiled --bench 512 run): wall mean 38.8 ms, median 35.5 ms; ops 43.1 ms (2801.0 ms over 65 steps incl. warm-up); wall - ops -4.3 ms
+
+## cpu-profile: macOS arm64 (job 'macOS arm64 LLM benchmark (MoltenVK, CPU against llama.cpp)')
+
+cpu profile T=1: 2004.0 ms total
+  MatMul.Q5_0 4864x896+Silu                     384.0 ms  19.2%     1560 calls
+  MatMul.Q5_0 4864x896                          350.6 ms  17.5%     1560 calls
+  CachedAttention.tiled                         323.8 ms  16.2%     1560 calls
+  MatMul.Q8_0 151936x896                        322.9 ms  16.1%       65 calls
+  MatMul.Q6_K 896x4864+Add                      199.2 ms   9.9%      780 calls
+  MatMul.Q4_K 896x4864+Add                      155.9 ms   7.8%      780 calls
+  MatMul.Q5_0 896x896+Bias                      104.1 ms   5.2%     1560 calls
+  MatMul.Q5_0 896x896+Add                        90.7 ms   4.5%     1560 calls
+  MatMul.Q5_0 128x896+Bias                       32.9 ms   1.6%     2340 calls
+  Rope                                           11.0 ms   0.5%     3120 calls
+  Binary.Mul                                      9.6 ms   0.5%     1560 calls
+  MatMul.Q8_0 128x896+Bias                        9.1 ms   0.5%      780 calls
+cpu profile T>1: 11710.7 ms total
+  MatMul.Q5_0 4864x896+Silu                    2635.8 ms  22.5%      168 calls
+  MatMul.Q5_0 4864x896                         2450.6 ms  20.9%      168 calls
+  MatMul.Q6_K 896x4864+Add                     1604.3 ms  13.7%       84 calls
+  MatMul.Q4_K 896x4864+Add                     1440.2 ms  12.3%       84 calls
+  CachedAttention.tiled                         870.7 ms   7.4%      168 calls
+  MatMul.Q5_0 896x896+Add                       605.6 ms   5.2%      168 calls
+  MatMul.Q5_0 896x896+Bias                      594.9 ms   5.1%      168 calls
+  MatMul.Q8_0 151936x896                        514.4 ms   4.4%        7 calls
+  MatMul.Q5_0 128x896+Bias                      238.3 ms   2.0%      252 calls
+  Binary.Mul                                    235.2 ms   2.0%      168 calls
+  Rope                                          186.6 ms   1.6%      336 calls
+  Row.RmsNorm                                   133.4 ms   1.1%      343 calls
+decode per step (profiled --bench 512 run): wall mean 30.1 ms, median 29.3 ms; ops 30.8 ms (2004.0 ms over 65 steps incl. warm-up); wall - ops -0.8 ms
+
+## cpu-vs-llama.cpp: macOS arm64 (job 'macOS arm64 LLM benchmark (MoltenVK, CPU against llama.cpp)')
+
+**macOS arm64, Apple M1 (virtual), 3 vCPU**, 3 threads; tok/s, mean ± sd of the runs; llama.cpp CPU 1ab7e5a (`llama-bench -p 128,512 -n 128 -r 3 -ngl 0`, no BLAS / Metal), Sharplight `--cpu --bench 128` / `--bench 512` (5 prefills; decode: 3 runs of 64 steps after the prompt; tg128 rows: runs interleaved over the variants, one process per run). Ratio = Sharplight / llama.cpp.
+
+| Model | Test | llama.cpp | Sharplight | Ratio |
+| --- | --- | --- | --- | --- |
+| smoke | pp128 | 166.0 ± 14.7 | 303.6 ± 61.4 | 1.83x |
+| smoke | pp512 | 126.7 ± 8.2 | 357.0 ± 71.5 | 2.82x |
+| smoke | tg128 (Sharplight: 64 steps after 128) | 59.2 ± 11.7 | 35.0 ± 4.5 | 0.59x |
+| smoke | tg128, SHARPLIGHT_CPU_INT_DOT_ROW_PAIRS=0 | 59.2 ± 11.7 | 41.0 ± 2.8 | 0.69x |
+| smoke | tg128, SHARPLIGHT_CPU_ATTENTION_BY_HEAD=1 | 59.2 ± 11.7 | 43.4 ± 3.6 | 0.73x |
+| qwen3-0.6b-q8_0 | pp128 | 225.6 ± 37.9 | 259.2 ± 84.2 | 1.15x |
+| qwen3-0.6b-q8_0 | pp512 | 258.9 ± 10.8 | 309.4 ± 48.0 | 1.20x |
+| qwen3-0.6b-q8_0 | tg128 (Sharplight: 64 steps after 128) | 43.6 ± 5.7 | 37.4 ± 2.4 | 0.86x |
+| qwen3-0.6b-q8_0 | tg128, SHARPLIGHT_CPU_INT_DOT_ROW_PAIRS=0 | 43.6 ± 5.7 | 30.1 ± 7.5 | 0.69x |
+| qwen3-0.6b-q8_0 | tg128, SHARPLIGHT_CPU_ATTENTION_BY_HEAD=1 | 43.6 ± 5.7 | 31.9 ± 8.4 | 0.73x |
+
