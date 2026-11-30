@@ -38,12 +38,12 @@ if [ "${DECODE:-1}" != 0 ]; then
     run decode_${c}_cuda_this "$THIS" cuda "$c" 64
   done
 fi
-if [ "${LOGITS:-1}" != 0 ]; then
-  for p in vulkan cuda; do
-    nice -n 5 "$THIS" "$M" $(args "$p") -p "$P" -n 1 --batch 2048 --logits "$R/$p-resident.f32" > "$R/logits_$p-resident.log" 2>&1
-    for c in ${CACHES:-0.6G 4G}; do
-      nice -n 5 "$THIS" "$M" $(args "$p") -p "$P" -n 1 --experts-on-disk --expert-cache "$c" --logits "$R/$p-$c.f32" > "$R/logits_$p-$c.log" 2>&1
-    done
+[ "${LOGITS:-1}" = 0 ] && exit 0
+for p in vulkan cuda; do
+  nice -n 5 "$THIS" "$M" $(args "$p") -p "$P" --batch 2048 --logits "$R/logits_${p}_resident.bin" > "$R/logits_${p}_resident.log" 2>&1
+  for c in ${CACHES:-0.6G 4G}; do
+    nice -n 5 "$THIS" "$M" $(args "$p") -p "$P" --experts-on-disk --expert-cache "$c" --logits "$R/logits_${p}_$c.bin" > "$R/logits_${p}_$c.log" 2>&1
+    cmp -s "$R/logits_${p}_$c.bin" "$R/logits_${p}_resident.bin" && echo "$p $c: identical to resident experts" || echo "$p $c: DIFFER from resident experts"
   done
-  (cd "$R" && sha256sum ./*.f32 | tee logits.sha256)
-fi
+done
+(cd "$R" && sha256sum logits_*.bin > logits.sha256)
