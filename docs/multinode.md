@@ -37,7 +37,14 @@ worker's own time and what the network and the protocol added.
 Worker options: `--listen host:port` (port 0 picks one and prints it), `--advertise host:port` (the address neighbours use, when it
 differs from the coordinator's), `--gpus N` (place this worker's segments over N local GPUs), `--memory 20G` (memory offered per device;
 coordinators weight their split by it), and the runtime options of the other commands (`--provider`, `--device`, `--cpu`,
-`--cpu-offload`, `--experts-on-disk`, `--expert-cache`, `--disable-features`).
+`--cpu-offload`, `--experts-on-disk`, `--expert-cache`, `--expert-read-depth`, `--expert-predict`, `--disable-features`).
+
+Routed experts on disk are a worker-side setting: each worker places the segments it receives itself (`CompiledModel.Compile`), so its
+own options decide whether experts stay on disk, the cache size, the reads in flight (`SegmentWorkerOptions.ExpertReadDepth`,
+`--expert-read-depth`) and the next-layer prediction (`ExpertPredictionLayers`, `--expert-predict`; #499). The prediction rewrites the
+graph after placement, so on a worker it runs within each segment it compiles, between that segment's disk layers: the first disk layer of a
+segment is not predicted (its predecessor runs on another stage), and a segment with a single disk layer predicts nothing. The
+coordinator's own load options only apply to the layers it runs itself.
 
 ## Design
 
@@ -218,6 +225,7 @@ using var worker = new SegmentWorker(definition, new SegmentWorkerOptions
     Devices = [new DeviceSlot { Device = gpu }],
     Fallback = new DeviceSlot { Device = cpu },         // optional CPU offload
     ExpertsOnDisk = true,                               // optional, with a CPU fallback
+    ExpertReadDepth = null, ExpertPredictionLayers = 1, // optional: reads in flight, layers predicted ahead
 });
 worker.Start();
 await worker.Completion;
@@ -229,7 +237,7 @@ await worker.Completion;
 | `RemoteProvider` | the provider: `GetDevices()` connects and describes every worker, `OpenDevice`, `OpenAll()` |
 | `RemoteComputeDevice` | one worker as a device: `Endpoint`, `Worker` (`SegmentWorkerInfo`: devices, memory, model, version), `Fault`, `Statistics`, `ResetStatistics()` |
 | `RemoteDevicePool` | opens each worker once for every load that names it, reconnects after a failure (`services.AddRemoteSegments()`; hosting uses it) |
-| `SegmentWorker`, `SegmentWorkerOptions` | the worker: listen and advertised address, devices, fallback, experts on disk, transport, heartbeat timeout, log |
+| `SegmentWorker`, `SegmentWorkerOptions` | the worker: listen and advertised address, devices, fallback, experts on disk (cache, read depth, prediction layers), transport, heartbeat timeout, log |
 | `ISegmentTransport`, `ISegmentConnection`, `ISegmentListener`, `TcpSegmentTransport`, `TcpSegmentTransportOptions`, `RdmaSegmentTransport`, `RdmaSegmentTransportOptions`, `SegmentTransports`, `SegmentEndpoint`, `Frame`, `FrameKind` | the transport and its TLS hooks |
 | `SegmentWorkerException` | a worker failed, closed, went silent or timed out (`Worker`, `WorkerAlive`) |
 | `RemoteSegmentStatistics` | executions, round-trip, worker and wait times, bytes; `OverheadMsPerExecution` |
