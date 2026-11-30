@@ -7,7 +7,7 @@ namespace Sharplight.Vulkan.Tests;
 /// <summary>
 /// The chunked form of the RWKV-7 recurrence (<c>wkv7_chunked.slang</c>: 32-row chunks, intra-chunk matrices with per-channel decay,
 /// the a bᵀ term through a triangular solve, a sequential pass of S ← Ac S + Hc) against the CPU oracle. Batches long enough for the
-/// chunked form (partial last chunks, several chunks per step) alternate with short batches of the token-by-token <c>wkv7</c>, so the
+/// chunked form (at least 128 rows on SPIR-V; partial last chunks, several chunks per step) alternate with short batches of the token-by-token <c>wkv7</c>, so the
 /// state is handed back and forth; single and multi-sequence (long and short runs in one step, a slot that starts over), f32 and
 /// 16-bit states (rounded after every chunk by the chunked form, after every row by the oracle).
 /// </summary>
@@ -31,10 +31,10 @@ public sealed class ChunkedWkv7Tests
     {
         Gpu.Require();
         var (g, inputs) = Build(h, DataType.Get(stateType));
-        int[] chunks = [150, 1, 64, 3, 63, 200, 1, 97];
+        int[] chunks = [300, 1, 64, 3, 63, 420, 1, 256, 97];
         var steps = chunks.Select((c, i) => new Step(c, 0, Inputs(inputs, c, h, 100 * i, decay, amp))).ToList();
         var (atol, rtol) = Tolerance(stateType, decay, amp);
-        Diff.Check("Wkv7.chunked", g, steps, atol: atol, rtol: rtol, maxTokens: 256, what: $"H={h} decay={decay} amp={amp} state={stateType}");
+        Diff.Check("Wkv7.chunked", g, steps, atol: atol, rtol: rtol, maxTokens: 512, what: $"H={h} decay={decay} amp={amp} state={stateType}");
     }
 
     [Theory]
@@ -51,11 +51,11 @@ public sealed class ChunkedWkv7Tests
         // Long runs (chunked form) next to short ones (token by token) in one step; slot 0 starts over at step 3.
         var script = new List<(int Slot, int Tokens)[]>
         {
-            new[] { (0, 70), (1, 5) },
-            new[] { (0, 1), (1, 1), (2, 130) },
+            new[] { (0, 270), (1, 5) },
+            new[] { (0, 1), (1, 1), (2, 290) },
             new[] { (0, 64), (1, 100), (2, 1) },
-            new[] { (0, 65), (2, 2) },
-            new[] { (0, 1), (1, 96), (2, 77) },
+            new[] { (0, 257), (2, 2) },
+            new[] { (0, 1), (1, 256), (2, 333) },
             new[] { (0, 1), (1, 1), (2, 1) },
         };
         const int ResetStep = 3;
@@ -98,7 +98,7 @@ public sealed class ChunkedWkv7Tests
         }
 
         var (atol, rtol) = Tolerance(stateType, "rwkv7", 1f);
-        Diff.Check("Wkv7.chunked.multi", g, steps, atol: atol, rtol: rtol, maxTokens: 256, what: $"H={h} state={stateType}");
+        Diff.Check("Wkv7.chunked.multi", g, steps, atol: atol, rtol: rtol, maxTokens: 640, what: $"H={h} state={stateType}");
     }
 
     /// <summary>
@@ -111,7 +111,7 @@ public sealed class ChunkedWkv7Tests
     public void PassesCutAtChunkEndsMatchOnePass(string stateType)
     {
         Gpu.Require();
-        const int H = 4, Rows = 256;
+        const int H = 4, Rows = 1024;
         var (g, inputs) = Build(H, DataType.Get(stateType));
         var all = Inputs(inputs, Rows, H, seed: 7, "rwkv7", 1f);
         float[] Outputs(int[] passes)
@@ -135,8 +135,8 @@ public sealed class ChunkedWkv7Tests
         }
 
         var whole = Outputs([Rows]);
-        Assert.Equal(whole, Outputs([64, 128, 64]));
-        Assert.Equal(whole, Outputs([96, 160]));
+        Assert.Equal(whole, Outputs([256, 512, 256]));
+        Assert.Equal(whole, Outputs([352, 672]));
     }
 
     /// <summary>

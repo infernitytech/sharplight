@@ -590,6 +590,8 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   prep, sequential S ← Ac S + Hc scan, chunk-parallel outputs); the intra-chunk matrices take exp(G_t − G_s) per element, so any decay
   is safe without FLA's 16-row sub-chunks. Avoid fully unrolled triangular loops in Slang: a 32-row register-array inverse took
   21 s per compile (now ~1.5 s with runtime outer loops); time `CompileLibrary(...).Code` with `SHARPLIGHT_COMPILATION_CACHE=off`.
+  On Vulkan it serves runs from 128 rows (`SHARPLIGHT_WKV_CHUNK=1`: from 64; #421, §207.1). Per-launch profiler sums can mispredict such A/Bs
+  (7.2b: +37 % kernel time, 1.3 % less prefill time): decide with unprofiled runs in rotated order.
   FLA's split form of the chunked delta rule (stored per-chunk states, chunk-parallel outputs) was measured slower than the
   fused sequential pass on both providers (#115, benchmarks §134; patch in `bench/results/s134/`) — don't redo it without a new idea.
   ONNX `LinearAttention` takes the chunked kernels for every rule (`NO_DELTA` for linear / gated) and grouped query heads (`KV_REP`: one virtual

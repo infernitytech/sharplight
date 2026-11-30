@@ -25320,6 +25320,41 @@ vs 16-row steps, max |logit diff| 0.16 at logit scale 49, where both runs token 
 text of a 782-token prompt unchanged. All on CUDA; this host has no working Vulkan driver, so the Vulkan numbers and Vulkan test runs
 are a follow-up. Raw data: `bench/results/s207/`.
 
+**207.1 Vulkan (RTX 4090, 2026-11-30, #421).** `ChunkedWkv7Tests` (14, also with BV 16) pass on Vulkan; `ChunkedScanModelTests` on
+rwkv7-g1h-1.5b: max |logit diff| 0.020 at logit scale 49 (one step vs 16-row steps); `RecurrentStateAccuracyTests` rwkv7 bf16: 198/198
+within 2 % of the spread (193 same top-1). Minimum kernel time per layer (µs), rwkv7-g1h-1.5b Q4_K_M, `SHARPLIGHT_VK_PROFILE=1`:
+
+| T | token kernel | BV 8: prep + scan + out | BV 16 scan |
+|---|---|---|---|
+| 64 | 17.4 | 23.6 + 5.1 + 6.1 = 34.8 | 7.2 |
+| 128 | 34.8 | 25.6 + 9.2 + 7.2 = 42.0 | 11.3 |
+| 256 | 67.6 | 37 + 16.4 + 11.3 = 65 | 19.5 |
+| 512 | 133 | 69 + 28.1 + 20.5 = 118 | 34.8 |
+| 2048 | 570 | 271 + 104 + 76 = 452 | 114 |
+| 8192 | 2232 | 1028 + 440 + 374 = 1842 | 438 |
+
+BV 8 stays the Vulkan default: its scan is faster up to 2048 rows and equal at 8192 (both providers' clocks step between two
+states on this desktop, so kernel times come in two clusters ~5 % apart; the table takes the faster one). BV 16 wins only on CUDA.
+
+The profiler (timestamps around every launch) overstates the chunked form's cost, and by a different amount per model: on
+rwkv7-g1h-7.2b (64 heads) its kernels add up to 1015 against 739 µs per layer at T = 2048 and 4234 against 3062 at 8192, yet
+unprofiled prefill in rotated order (6 rounds, 5 runs each) is 303.6 ms against 307.5 at 2048 (1.3 % faster in every round) and 1232
+against 1224 at 8192 (0.6 % slower). So decide from wall time. Unprofiled prefill, alternating order, median (best) of 7 rounds
+(6 for 7.2b at 256 and 384), chunked against token by token:
+
+| T | 1.5b | 7.2b |
+|---|---|---|
+| 64 | -4.2 % (-3.7 %) | -2.0 % (-1.9 %) |
+| 128 | -0.1 % (-2.1 %) | +0.2 % (+0.7 %) |
+| 192 | +1.3 % (-3.1 %) | +0.9 % (+1.3 %) |
+| 256 | +4.0 % (+6.1 %) | +2.0 % (+1.7 %) |
+| 384 | +5.0 % (+8.1 %) | +2.0 % (+1.9 %) |
+
+Longer runs of 1.5b (median of 5 rounds): 23045 → 24399 tok/s at 512 (+5.9 %), 24919 → 26187 at 2048 (+5.1 %), 21411 → 24010 at 8192
+(+12.1 %). Vulkan therefore takes the chunked form from 128 rows (`WkvChunkMinRowsVulkan`); `SHARPLIGHT_WKV_CHUNK=1` lifts the limit to
+`SHARPLIGHT_DELTA_CHUNK_MIN`. CUDA keeps 64 rows; on the RTX 4090 its 64-row kernels take 44-48 µs against 26 µs (wall time not
+measured). Raw data: `bench/results/s207/vulkan/`.
+
 ## 208. f32-accurate activations for f16 / bf16 weights: `MatrixPrecision.Full` (GEMMs 1.0-3.6x, model prefill 1.1-2.4x the default's time; logits 37-127x closer to the f32 CPU path) (RTX 4090) (2026-11-30)
 
 #76 (follow-up of §122): GPU matmuls on 16-bit weights read an f16 copy of the activations. `CompileOptions.MatrixPrecision =
