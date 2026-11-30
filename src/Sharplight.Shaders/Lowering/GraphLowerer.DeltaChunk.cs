@@ -316,7 +316,7 @@ public sealed partial class GraphLowerer
 
     /// <summary>
     /// Rows of a single run from which the SSD state pass runs segmented (SsdSegmentsFor; benchmarks §224). Vulkan: the RTX 4090's
-    /// granite-4.0-h-350m prefills, GPU time against the sequential pass, +4 % at 1024 rows, +0.5 % at 1536, -1.6 % at 2048,
+    /// granite-4.0-h-350m prefills, GPU time against the sequential pass, +4 % at 1024 rows, +0.5 % at 1536, -1.5 % at 2048,
     /// -6 % at 4096 and 8192 (§224.1). A forced segment count applies from the lower bound.
     /// </summary>
     private long SsdSegmentMinRows => DiagnosticSwitches.SsdSegmentMinRows > 0 ? DiagnosticSwitches.SsdSegmentMinRows
