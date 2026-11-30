@@ -6,35 +6,88 @@ namespace Sharplight.Cpu;
 internal static unsafe partial class Quant
 {
     /// <summary>Whether <see cref="Quantize"/> supports the format.</summary>
-    public static bool CanQuantize(WeightFormat f) => f is WeightFormat.Q8_0 or WeightFormat.Q4_0 or WeightFormat.F8E4M3_B32;
+    public static bool CanQuantize(WeightFormat f) => f is WeightFormat.Q8_0 or WeightFormat.Q4_0 or WeightFormat.Q4_1 or WeightFormat.Q5_0 or
+        WeightFormat.Q5_1 or WeightFormat.Q2_K or WeightFormat.Q3_K or WeightFormat.Q4_K or WeightFormat.Q5_K or WeightFormat.Q6_K or
+        WeightFormat.IQ4_NL or WeightFormat.IQ4_XS or WeightFormat.F8E4M3_B32;
 
     /// <summary>
-    /// Quantizes <paramref name="count"/> values (a multiple of 32) into blocks at <paramref name="dst"/>: q8_0 scales by
-    /// amax / 127 and rounds to nearest; q4_0 scales by the value of largest magnitude / -8 and stores q + 8 as nibbles
-    /// (value j of a block in the low nibble of byte j, value j + 16 in its high nibble); f8e4m3_b32 scales by amax / 448 (an f32
-    /// scale) and stores E4M3 codes rounded to nearest even.
+    /// Quantizes <paramref name="count"/> values (a multiple of the format's block size) into blocks at <paramref name="dst"/>. The
+    /// GGUF formats are bit-exact ports of ggml: without <paramref name="importance"/> the bytes of quantize_row_*_ref (q8_0, q4_0,
+    /// q4_1, q5_0, q5_1, q2_k, q3_k, q4_k, q5_k, q6_k, iq4_nl; iq4_xs's reference is quantize_iq4_xs without weights). Note that ggml's
+    /// quantize_iq4_nl without weights (llama-quantize) searches 16 scales where quantize_row_iq4_nl_ref (the KV-cache path) takes
+    /// one guess, so their bytes differ. f8e4m3_b32 scales by amax / 448 (an f32 scale) and stores E4M3 codes rounded to nearest even.
     /// </summary>
+    /// <param name="f">The target format (<see cref="CanQuantize"/>).</param>
+    /// <param name="src">The f32 values.</param>
+    /// <param name="count">The number of values; exactly one row (ggml's n_per_row) when <paramref name="importance"/> is set.</param>
+    /// <param name="dst">The output blocks, <paramref name="count"/> / block size × block bytes.</param>
+    /// <param name="importance">
+    /// Optional importance-matrix weights, one positive float per value of the row: the output is then ggml's
+    /// quantize_&lt;type&gt;(src, dst, 1, count, importance) (quantize_row_*_impl; several of them weigh values by the whole row's mean
+    /// square). Ignored for the formats where <see cref="UsesImportance"/> is false.
+    /// </param>
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
-    public static void Quantize(WeightFormat f, float* src, long count, byte* dst)
+    public static void Quantize(WeightFormat f, float* src, long count, byte* dst, float* importance = null)
     {
-        long blocks = count / 32;
-        for (long b = 0; b < blocks; b++, src += 32)
+        if (!CanQuantize(f))
         {
-            if (f == WeightFormat.Q8_0)
+            throw new NotSupportedException($"Quantizing to {f}");
+        }
+
+        if (importance != null && UsesImportance(f))
+        {
+            QuantizeRowWithImportance(f, src, count, dst, importance);
+            return;
+        }
+
+        byte* iq4Codes = stackalloc byte[32];
+        new Span<byte>(iq4Codes, 32).Clear();
+        int bs = BlockSize(f);
+        int bb = BlockBytes(f);
+        long blocks = count / bs;
+        for (long b = 0; b < blocks; b++, src += bs, dst += bb)
+        {
+            switch (f)
             {
-                QuantizeQ8_0(src, dst + b * 34);
-            }
-            else if (f == WeightFormat.Q4_0)
-            {
-                QuantizeQ4_0(src, dst + b * 18);
-            }
-            else if (f == WeightFormat.F8E4M3_B32)
-            {
-                QuantizeF8E4M3_B32(src, dst + b * 36);
-            }
-            else
-            {
-                throw new NotSupportedException($"Quantizing to {f}");
+                case WeightFormat.Q8_0:
+                    QuantizeQ8_0(src, dst);
+                    break;
+                case WeightFormat.Q4_0:
+                    QuantizeQ4_0(src, dst);
+                    break;
+                case WeightFormat.Q4_1:
+                    QuantizeQ4_1(src, dst);
+                    break;
+                case WeightFormat.Q5_0:
+                    QuantizeQ5_0(src, dst);
+                    break;
+                case WeightFormat.Q5_1:
+                    QuantizeQ5_1(src, dst);
+                    break;
+                case WeightFormat.Q2_K:
+                    QuantizeQ2_K(src, dst);
+                    break;
+                case WeightFormat.Q3_K:
+                    QuantizeQ3_K(src, dst);
+                    break;
+                case WeightFormat.Q4_K:
+                    QuantizeQ4_K(src, dst);
+                    break;
+                case WeightFormat.Q5_K:
+                    QuantizeQ5_K(src, dst);
+                    break;
+                case WeightFormat.Q6_K:
+                    QuantizeQ6_K(src, dst, null);
+                    break;
+                case WeightFormat.IQ4_NL:
+                    QuantizeIq4Nl(src, dst, null, -1, iq4Codes);
+                    break;
+                case WeightFormat.IQ4_XS:
+                    QuantizeIq4Xs(src, dst, null);
+                    break;
+                default:
+                    QuantizeF8E4M3_B32(src, dst);
+                    break;
             }
         }
     }

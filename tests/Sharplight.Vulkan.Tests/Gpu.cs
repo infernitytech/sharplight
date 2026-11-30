@@ -11,7 +11,16 @@ namespace Sharplight.Vulkan.Tests;
 /// </summary>
 internal static class Gpu
 {
-    private static readonly Lazy<(IComputeDevice? Dev, string Reason)> s_gpu = new(() =>
+    private static readonly Lazy<(IComputeDevice? Dev, string Reason)> s_gpu = new(() => OpenDevice(null));
+
+    /// <summary>Opens another device of the provider under test (the same GPU) with <paramref name="options"/>; the caller disposes it.</summary>
+    public static IComputeDevice Open(DeviceOptions options)
+    {
+        Require();
+        return OpenDevice(options).Dev ?? throw new InvalidOperationException("The GPU under test could not be opened again.");
+    }
+
+    private static (IComputeDevice? Dev, string Reason) OpenDevice(DeviceOptions? options)
     {
         try
         {
@@ -34,17 +43,17 @@ internal static class Gpu
                 return (null, $"no {p.Name} device");
             }
 
-            return (p.OpenDevice(dev), "");
+            return (options is null ? p.OpenDevice(dev) : p.OpenDevice(dev, options), "");
         }
         catch (Exception e)
         {
             return (null, e.Message);
         }
-    });
+    }
 
     private static readonly Lazy<IComputeDevice> s_cpu = new(() =>
     {
-        var provider = new CpuExecutionProvider();
+        var provider = new CpuProvider();
         return provider.OpenDevice(provider.GetDevices()[0]);
     });
 

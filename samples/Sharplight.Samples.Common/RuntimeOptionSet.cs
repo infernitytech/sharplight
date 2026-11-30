@@ -31,7 +31,7 @@ public sealed class RuntimeOptionSet
     };
 
     /// <summary><c>--device</c>.</summary>
-    public Option<int> Device { get; } = OptionFactory.Integer("--device", "Index of the device to use (see the CLI's --devices).", 0, minimum: 0, helpName: "index");
+    public Option<int?> Device { get; } = OptionFactory.OptionalInteger("--device", "Index of the device to use (see the CLI's --devices); default: a discrete GPU when there is one.", minimum: 0, helpName: "index");
 
     /// <summary><c>--ctx</c>.</summary>
     public Option<int> Context { get; } = OptionFactory.Integer("--ctx", "Context length in tokens (per sequence).", DefaultContextLength, helpName: "tokens");
@@ -66,11 +66,24 @@ public sealed class RuntimeOptionSet
         "With --experts-on-disk: host memory for the cache of experts read from disk, e.g. 24G (default: sized from the free host memory). "
         + "A cache smaller than the experts on the CPU leaves them on disk even when they would fit.");
 
+    /// <summary><c>--expert-prefill</c>.</summary>
+    public Option<string> ExpertPrefill { get; } = CreateExpertPrefill();
+
+    /// <summary><c>--expert-decode</c>.</summary>
+    public Option<string> ExpertDecode { get; } = CreateExpertDecode();
+
     /// <summary><c>--reduced-precision</c>.</summary>
     public Option<bool> ReducedPrecision { get; } = new("--reduced-precision")
     {
         Description = "Opt-in: faster kernels at reduced (f16) precision where the default keeps near-f32 accuracy "
             + "(e.g. one f16 product in the chunked delta rule of Qwen3.5-style models, and their delta-rule state in bf16).",
+    };
+
+    /// <summary><c>--exact-q8</c>.</summary>
+    public Option<bool?> ExactQ8 { get; } = new("--exact-q8")
+    {
+        Description = "true: single-row (decode) products on Q8_0 weights keep f32 activations (the default on CUDA); false: they take "
+            + "the 8-bit integer-dot matvec (the default on Vulkan, faster speculative verification there). Changes greedy output.",
     };
 
     /// <summary><c>--fp8-block-scaled</c>.</summary>
@@ -89,7 +102,10 @@ public sealed class RuntimeOptionSet
         command.Options.Add(CpuOffload);
         command.Options.Add(ExpertsOnDisk);
         command.Options.Add(ExpertCache);
+        command.Options.Add(ExpertPrefill);
+        command.Options.Add(ExpertDecode);
         command.Options.Add(ReducedPrecision);
+        command.Options.Add(ExactQ8);
         command.Options.Add(BlockScaledFp8);
     }
 
@@ -107,7 +123,10 @@ public sealed class RuntimeOptionSet
             parseResult.GetValue(ReducedPrecision),
             parseResult.GetValue(Provider),
             parseResult.GetValue(ExpertsOnDisk),
-            parseResult.GetValue(ExpertCache));
+            parseResult.GetValue(ExpertCache),
+            parseResult.GetValue(ExactQ8),
+            parseResult.GetValue(ExpertPrefill) != "cpu",
+            parseResult.GetValue(ExpertDecode) == "split");
     }
 
     private IReadOnlyList<string> DisabledFeatures(ParseResult parseResult)
@@ -116,6 +135,30 @@ public sealed class RuntimeOptionSet
         return parseResult.GetValue(BlockScaledFp8) == "off" && !features.Contains(DeviceFeatures.BlockScaledFp8, StringComparer.OrdinalIgnoreCase)
             ? [.. features, DeviceFeatures.BlockScaledFp8]
             : features;
+    }
+
+    private static Option<string> CreateExpertDecode()
+    {
+        var option = new Option<string>("--expert-decode")
+        {
+            Description = "With --experts-on-disk: cpu (default) runs the decode passes of the layers whose experts are on disk on the CPU; split "
+                + "shares each pass's experts between the CPU and a GPU that copies its share from the expert cache (CUDA).",
+            DefaultValueFactory = _ => "cpu",
+        };
+        option.AcceptOnlyFromAmong("cpu", "split");
+        return option;
+    }
+
+    private static Option<string> CreateExpertPrefill()
+    {
+        var option = new Option<string>("--expert-prefill")
+        {
+            Description = "With --experts-on-disk: gpu (default) runs the prompt passes of the layers whose experts are on disk on a GPU that streams "
+                + "them from the expert cache (CUDA); cpu keeps those passes on the CPU.",
+            DefaultValueFactory = _ => "gpu",
+        };
+        option.AcceptOnlyFromAmong("gpu", "cpu");
+        return option;
     }
 
     private static Option<string> CreateBlockScaledFp8()

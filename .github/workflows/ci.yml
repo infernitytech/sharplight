@@ -76,6 +76,7 @@ jobs:
         shell: bash
         run: |
           failed=0
+          mkdir -p "$RUNNER_TEMP/test-results"
           for project in tests/*/; do
             name="$(basename "$project")"
             ls "$project"*.csproj >/dev/null 2>&1 || continue  # shared sources (tests/Shared) are linked into the test projects
@@ -83,13 +84,20 @@ jobs:
               Sharplight.Vulkan.Tests|Sharplight.Import.Onnx.Conformance|Sharplight.Cuda.Tests) continue ;;
             esac
             echo "::group::$name"
-            if ! dotnet run --project "$project" -c Release --no-build; then
-              echo "::error::$name failed"
+            if ! python3 tools/xunit-run.py "$name" dotnet run --project "$project" -c Release --no-build -- -result-xml "$RUNNER_TEMP/test-results/$name.xml"; then
+              # On a line of its own: a suite whose last output line has no line break would swallow the command (#384).
+              printf '\n::error::%s failed\n' "$name"
               failed=1
             fi
             echo "::endgroup::"
           done
           exit $failed
+
+      # Counts and failed tests of every suite as check-run annotations, which are readable without a GitHub token (job logs are
+      # not): bench/arm64/read_ci_results.py --tests reads them (#380: main's CI failed for days with only "exit code 1" visible).
+      - name: Failed tests
+        if: success() || failure()
+        run: python3 tools/xunit-annotations.py "$RUNNER_TEMP"/test-results/*.xml
 
       # The CUDA provider's code generation needs NVRTC but no GPU: the build fetches the pinned NVRTC redistributables of
       # Sharplight.Cuda.Runtime (docs/cuda.md), and the tests compile every kernel of a transformer block, attention, experts and a

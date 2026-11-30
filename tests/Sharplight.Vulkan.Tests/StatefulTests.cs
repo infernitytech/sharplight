@@ -33,6 +33,8 @@ public sealed class StatefulTests
     [InlineData("f16", 64, 128, 6, 3)]
     [InlineData("f32", 128, 128, 4, 2)]
     [InlineData("q8_0", 128, 128, 8, 2)]
+    [InlineData("q8_0", 256, 256, 4, 1)]
+    [InlineData("q8_0", 512, 512, 8, 2)]   // fe over q8_0 rows with split head dimensions
     [InlineData("q4_0", 256, 256, 4, 1)]
     [InlineData("f8e4m3_b32", 128, 128, 8, 2)]
     [InlineData("f8e4m3_b32", 64, 64, 8, 2)]

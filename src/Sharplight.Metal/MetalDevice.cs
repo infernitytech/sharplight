@@ -61,12 +61,24 @@ internal sealed unsafe class MetalDevice : IComputeDevice
         {
             throw new InvalidOperationException($"Metal device {info.Name}: no command queue.");
         }
+
+        Residency = MetalResidencySet.TryCreate(properties.Handle, Queue, out string? noResidencySet);
+        NoResidencySetReason = noResidencySet;
     }
 
     internal MetalDeviceProperties Properties { get; }
 
     /// <summary>The retained <c>MTLCommandQueue</c>; command queues are thread-safe, so segments of different models share it.</summary>
     internal nint Queue { get; }
+
+    /// <summary>
+    /// The device's residency set (macOS 15+, attached to <see cref="Queue"/>) holding every buffer it allocates or wraps; null where
+    /// residency sets are unavailable or off, and the segments then make their buffers resident with <c>useResources</c>.
+    /// </summary>
+    internal MetalResidencySet? Residency { get; }
+
+    /// <summary>Why <see cref="Residency"/> is null (null when the device has a residency set).</summary>
+    internal string? NoResidencySetReason { get; }
 
     /// <summary>Lowering and MSL generation for this device.</summary>
     internal MetalCodeGenerator Code { get; }
@@ -90,6 +102,13 @@ internal sealed unsafe class MetalDevice : IComputeDevice
 
     /// <inheritdoc />
     public bool SharesWeights => true;
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// On unified memory this only matters when a model exceeds the GPU's working-set budget: the routed experts the placement leaves on the
+    /// CPU get a streamed GPU compilation too, whose weights the CPU copies into memory the graph's streamed segments share (#313).
+    /// </remarks>
+    public bool StreamsWeights => true;
 
     /// <summary>The submission budget in ms (0 = unlimited).</summary>
     public double SubmissionBudgetMs => Code.SubmissionBudgetMs;
@@ -119,6 +138,12 @@ internal sealed unsafe class MetalDevice : IComputeDevice
     /// (and frees) its buffer, the later ones reuse it.
     /// </summary>
     internal System.Runtime.CompilerServices.ConditionalWeakTable<object, Dictionary<Models.StateDefinition, MetalBuffer>> SharedStates { get; } = new();
+
+    /// <summary>
+    /// Shared buffers per compiled graph (<see cref="CompileOptions.StateScope"/>) and key: the streamed weights
+    /// (<see cref="CompileOptions.StreamWeights"/>) of the graph's streamed segments, by streamed-weight memory and weight ordinal.
+    /// </summary>
+    internal System.Runtime.CompilerServices.ConditionalWeakTable<object, Dictionary<string, SharedArena<MetalBuffer>>> SharedArenas { get; } = new();
 
     internal long PipelineTicks;
     internal int PipelinesCreated;
@@ -169,7 +194,7 @@ internal sealed unsafe class MetalDevice : IComputeDevice
 
         // Slang keeps compiling in the background while the weights are copied; pipelines are created as the kernels complete.
         var compiling = new LoadProgressCounter(options.Progress, LoadStage.Compiling, kernels.Count, Info.Name, kernels.Count(k => k.FromCache));
-        var pipelines = Task.Run(() => CreatePipelines(kernels, compiling, options.CancellationToken));
+        var pipelines = CreatePipelines(kernels, compiling, options.CancellationToken);
         MetalSegment compiled;
         try
         {
@@ -200,23 +225,16 @@ internal sealed unsafe class MetalDevice : IComputeDevice
         return compiled;
     }
 
-    /// <summary>Creates the pipelines of <paramref name="kernels"/> in parallel, waiting for kernels that are still compiling.</summary>
+    /// <summary>Creates the pipelines of <paramref name="kernels"/> in parallel on dedicated threads, waiting for kernels that are still compiling.</summary>
     /// <exception cref="KernelCompilationException">Slang rejected one of the kernels.</exception>
-    private void CreatePipelines(IEnumerable<CompiledKernel> kernels, LoadProgressCounter progress, CancellationToken ct)
-    {
-        try
+    // Threads of their own, not the thread pool: the bodies block until Slang / NVRTC deliver the kernel, which made the pool of a
+    // hosting process grow to 150+ threads and starved its awaited work for seconds (#386).
+    private Task CreatePipelines(IReadOnlyList<CompiledKernel> kernels, LoadProgressCounter progress, CancellationToken ct)
+        => LoadThreads.ForEachAsync(kernels, Environment.ProcessorCount, kernel =>
         {
-            Parallel.ForEach(kernels, new ParallelOptions { CancellationToken = ct }, kernel =>
-            {
-                Pipeline(kernel);
-                progress.Add();
-            });
-        }
-        catch (AggregateException e)
-        {
-            System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(e.InnerExceptions[0]).Throw();
-        }
-    }
+            Pipeline(kernel);
+            progress.Add();
+        }, ct);
 
     private static void WaitQuietly(Task task)
     {
@@ -477,6 +495,7 @@ internal sealed unsafe class MetalDevice : IComputeDevice
         }
 
         Interlocked.Add(ref _used, size);
+        Residency?.Add(handle);
         return new MetalBuffer(handle, size);
     }
 
@@ -502,6 +521,7 @@ internal sealed unsafe class MetalDevice : IComputeDevice
                     return null;
                 }
 
+                Residency?.Add(handle);
                 entry = new MappingEntry(handle, (nint)start);
                 _mappings[mappingBase] = entry;
             }
@@ -517,7 +537,7 @@ internal sealed unsafe class MetalDevice : IComputeDevice
         const long PagesPerTask = 1024;
         nint start = (nint)data;
         long pages = (length + page - 1) / page;
-        Parallel.For(0, (pages + PagesPerTask - 1) / PagesPerTask, task =>
+        Parallel.For(0, (pages + PagesPerTask - 1) / PagesPerTask, LoadThreads.Options, task =>
         {
             long sum = 0;
             long last = Math.Min(pages, (task + 1) * PagesPerTask);
@@ -544,6 +564,7 @@ internal sealed unsafe class MetalDevice : IComputeDevice
                 var entry = _mappings[buffer.Mapping];
                 if (--entry.References == 0)
                 {
+                    Residency?.Remove(entry.Handle);
                     Foundation.Release(entry.Handle);
                     _mappings.Remove(buffer.Mapping);
                 }
@@ -557,6 +578,7 @@ internal sealed unsafe class MetalDevice : IComputeDevice
             Interlocked.Add(ref _used, -buffer.Bytes);
         }
 
+        Residency?.Remove(buffer.Handle);
         buffer.Release();
     }
 
@@ -578,6 +600,7 @@ internal sealed unsafe class MetalDevice : IComputeDevice
 
         _pipelines.Clear();
         _archive?.Dispose();
+        Residency?.Dispose();
         Foundation.Release(Queue);
     }
 }

@@ -52,6 +52,14 @@ public sealed class CompiledModel : IDisposable
     /// CPU at the same time (<see cref="RunSplit"/>).
     /// </summary>
     private readonly ICompiledSegment?[] _sparse;
+
+    /// <summary>Per segment: whether its split passes run the GPU share on <see cref="_splitWorker"/> (its experts are on disk).</summary>
+    private readonly bool[] _splitOverlaps;
+
+    /// <summary>Runs the GPU shares of split passes whose experts are on disk while the CPU share runs (<see cref="RunSplit"/>); created on first use.</summary>
+    private SplitShareWorker? _splitWorker;
+    /// <summary>Per segment: whether it has a streamed compilation whose expert banks are on disk (never kept resident for decode).</summary>
+    private readonly bool[] _diskStreamed;
     /// <summary>Per segment with a sparse compilation: the expert ids input of its expert products.</summary>
     private readonly Value?[] _sparseIds;
     /// <summary>
@@ -118,6 +126,7 @@ public sealed class CompiledModel : IDisposable
         int[] streamBufferOf, ICompiledSegment?[] sparse)
     {
         _sparse = sparse;
+        _splitOverlaps = new bool[segments.Length];
         _sparseIds = new Value?[segments.Length];
         _slotWeights = new Value?[segments.Length];
         for (int i = 0; i < sparse.Length; i++)
@@ -126,6 +135,7 @@ public sealed class CompiledModel : IDisposable
             {
                 _sparseIds[i] = ids;
                 _slotWeights[i] = SlotWeights(segments[i].Segment, ids).Weights;
+                _splitOverlaps[i] = HasDiskExperts(segments[i].Segment, options);
             }
         }
 
@@ -143,12 +153,15 @@ public sealed class CompiledModel : IDisposable
         _splitTimes = _segmentTimes is null ? null : new (long, double, double, double, int)[segments.Length];
         _residentIn = new int[streamBuffers];
         _residentIn.AsSpan().Fill(-1);
+        _diskStreamed = [.. Enumerable.Range(0, segments.Length).Select(i => streamed[i] is not null && HasDiskExperts(segments[i].Segment, options))];
         if (streamMinRows > 0)
         {
-            // The last streamed segment of each memory: its weights stay there between streaming passes.
+            // The last streamed segment of each memory: its weights stay there between streaming passes. Not one with experts on disk: it
+            // would read its whole layer at load, and decode would run it on the GPU while the CPU's next-layer predictions still read its
+            // experts into the cache (and hold those slots for an Acquire that never comes).
             for (int i = streamed.Length - 1; i >= 0; i--)
             {
-                if (streamed[i] is IStreamedSegment last && _residentIn[_streamBufferOf[i]] < 0)
+                if (streamed[i] is IStreamedSegment last && !_diskStreamed[i] && _residentIn[_streamBufferOf[i]] < 0)
                 {
                     Stream(i, last);
                 }
@@ -172,8 +185,13 @@ public sealed class CompiledModel : IDisposable
         int buffer = _streamBufferOf[i];
         segment.WeightsResident = _residentIn[buffer] == i;
         segment.BeginStreaming();
-        _residentIn[buffer] = i;
+        // A segment with experts on disk copies only for the pass (see the constructor): its memory counts as free after it.
+        _residentIn[buffer] = _diskStreamed[i] ? -1 : i;
     }
+
+    /// <summary>Whether an expert product of <paramref name="segment"/> reads a weight whose experts stay on disk (<see cref="CompileOptions.DiskExperts"/>).</summary>
+    private static bool HasDiskExperts(GraphSegment segment, CompileOptions options)
+        => options.DiskExperts is { } disk && segment.Nodes.Any(n => n.Op.Name == "MatMulId" && n.Inputs[1].Weight is { } w && disk.Find(w) is not null);
 
     /// <summary>
     /// Starts the copy of streamed segment <paramref name="i"/>'s weights for the pass about to run it: of its expert banks only the experts
@@ -414,6 +432,13 @@ public sealed class CompiledModel : IDisposable
         ct.ThrowIfCancellationRequested();
         var placing = new LoadProgressCounter(placement.Compile.Progress, LoadStage.Placing, 1, graph.Name);
         var plan = PlacementPlanner.Plan(graph, placement);
+        if (Experts.ExpertPrediction.Rewrite(graph, plan) is { } predicted)
+        {
+            // Next-layer expert prediction between the layers whose experts stay on disk: place the graph with the prediction nodes.
+            graph = predicted;
+            plan = PlacementPlanner.Plan(graph, placement);
+        }
+
         placing.Complete();
         // Segments report through one combined count per stage.
         var progress = placement.Compile.Progress is { } target ? new SegmentProgress(target) : null;
@@ -518,6 +543,12 @@ public sealed class CompiledModel : IDisposable
         foreach (var (index, slot) in plan.StreamedSegments.OrderBy(kv => kv.Key))
         {
             var segment = plan.Segments[index];
+            if (segmentOptions.DiskExperts is { SplitsDecode: false } && HasDiskExperts(segment, segmentOptions))
+            {
+                // Experts on disk: decode runs them on the CPU (Runtime.Experts.ExpertStore.SplitsDecode).
+                continue;
+            }
+
             if (!plan.Slots[slot].Device.StreamsSelectedExperts || SparseExpertIds(segment) is not { } ids || !SumsOverSlots(segment)
                 || !SlotWeights(segment, ids).Qualifies || segment.Nodes.Any(n => n.Op.Name == "MatMulId" && n.Inputs[1].Shape[0].Fixed / SparseMinExpertsPerSlot < SparseExpertRows * ids.Shape[1].Fixed))
             {
@@ -633,7 +664,10 @@ public sealed class CompiledModel : IDisposable
     /// Runs segment <paramref name="i"/> split between its CPU compilation and its sparse GPU compilation when the pass is small enough: the
     /// GPU takes the first slots of every row (it copies in the experts they select), the CPU the others (ids of -1 select no expert), both
     /// at the same time; the outputs, sums over the slots, are added. The GPU's share per segment and row count comes from a
-    /// <see cref="SplitBalance"/> fed with the pass times (0: the CPU alone).
+    /// <see cref="SplitBalance"/> fed with the pass times (0: the CPU alone). With experts on disk the GPU share holds its experts in the
+    /// expert cache before its copies start, waiting for their reads on the thread that executes it: it then runs on a thread of its own
+    /// (<see cref="SplitShareWorker"/>) with a copy of the parameters, so the CPU share's reads and products overlap that wait instead of
+    /// queueing behind it (docs/benchmarks.md section 203).
     /// </summary>
     /// <returns>False, running nothing, when the segment has no sparse compilation or the pass does not qualify.</returns>
     private bool RunSplit(int i, RunParameters parameters)
@@ -721,14 +755,32 @@ public sealed class CompiledModel : IDisposable
             }
         }
 
-        if (kg > 0)
+        bool overlap = kg > 0 && _splitOverlaps[i];
+        if (overlap)
+        {
+            var gpuParameters = CopyParameters(parameters);
+            (_splitWorker ??= new SplitShareWorker()).Start(() => gpu.Execute(gpuParameters));
+        }
+        else if (kg > 0)
         {
             gpu.Execute(parameters);
         }
 
         long cpuStart = Stopwatch.GetTimestamp();
         double beforeMs = Stopwatch.GetElapsedTime(passStart, cpuStart).TotalMilliseconds;
-        cpu.Execute(parameters);
+        try
+        {
+            cpu.Execute(parameters);
+        }
+        finally
+        {
+            if (overlap)
+            {
+                // Joined before the CPU share's exception propagates: the GPU share holds the slots of its experts until it ends.
+                _splitWorker!.Wait();
+            }
+        }
+
         double cpuMs = Stopwatch.GetElapsedTime(cpuStart).TotalMilliseconds;
         double waitMs = 0;
         foreach (var o in cpu.Segment.Outputs)
@@ -1248,11 +1300,33 @@ public sealed class CompiledModel : IDisposable
         return true;
     }
 
+    /// <summary>
+    /// A copy of the symbols, scalars and skipped outputs of <paramref name="parameters"/>, for a share that runs on another thread while
+    /// the CPU share may add data-dependent symbols to the original (the string heap is not copied: expert passes read no strings).
+    /// </summary>
+    private static RunParameters CopyParameters(RunParameters parameters)
+    {
+        var copy = new RunParameters();
+        foreach (var (k, v) in parameters.Symbols)
+        {
+            copy.Symbols[k] = v;
+        }
+
+        foreach (var (k, v) in parameters.Scalars)
+        {
+            copy.Scalars[k] = v;
+        }
+
+        copy.SkipOutputs.UnionWith(parameters.SkipOutputs);
+        return copy;
+    }
+
     internal static long ByteCount(Value v, RunParameters p) => v.Type.ByteSize(v.Shape.Elements(p.Symbols));
 
     /// <summary>Releases the compiled segments and their device memory.</summary>
     public void Dispose()
     {
+        _splitWorker?.Dispose();
         foreach (var s in _segments)
         {
             s.Dispose();

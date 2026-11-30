@@ -1,0 +1,10 @@
+ggml_cuda_init: found 1 CUDA devices (Total VRAM: 32126 MiB):
+  Device 0: NVIDIA RTX PRO 4500 Blackwell, compute capability 12.0, VMM: yes, VRAM: 32126 MiB
+load_backend: loaded CUDA backend from /home/bglueck/llama/runtime.llama-b11177-cuda12/libggml-cuda.so
+load_backend: loaded RPC backend from /home/bglueck/llama/runtime.llama-b11177-cuda12/libggml-rpc.so
+load_backend: loaded CPU backend from /home/bglueck/llama/runtime.llama-b11177-cuda12/libggml-cpu-haswell.so
+| model                          |       size |     params | backend    | ngl |  fa |            test |                  t/s |
+| ------------------------------ | ---------: | ---------: | ---------- | --: | --: | --------------: | -------------------: |
+| gemma4 31B Q4_K - Medium       |  17.05 GiB |    30.70 B | CUDA       |  99 |   1 |  tg64 @ d131072 |         24.41 ± 0.14 |
+
+build: 1ab7e5ad2 (11177)

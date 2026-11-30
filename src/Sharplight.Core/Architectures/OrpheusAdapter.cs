@@ -29,7 +29,7 @@ internal sealed class OrpheusAdapter : ICompositeModelAdapter
     public const int MaxCodecFrames = 1024;
 
     /// <summary>The voices of the Orpheus fine-tune (the prompt names one: <c>"tara: Hello"</c>).</summary>
-    public static readonly string[] DefaultVoices = ["tara", "leah", "jess", "leo", "dan", "mia", "zac", "zoe"];
+    public static readonly IReadOnlyList<string> DefaultVoices = ["tara", "leah", "jess", "leo", "dan", "mia", "zac", "zoe"];
 
     /// <inheritdoc/>
     public string Name => "Orpheus";

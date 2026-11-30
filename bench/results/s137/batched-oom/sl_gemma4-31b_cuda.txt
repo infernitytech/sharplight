@@ -1,0 +1,4 @@
+== 2026-11-28T16:35:27Z sharplight gemma4-31b cuda A
+exit 134
+== 2026-11-28T16:37:01Z sharplight gemma4-31b cuda B
+exit 134

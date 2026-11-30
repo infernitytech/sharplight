@@ -23,13 +23,14 @@ public sealed class FakeBatchDecoder : IBatchDecoder, ISimulatedStepTime
     private readonly int _blocksPerSlot;
 
     public FakeBatchDecoder(int slots, int contextLength = 4096, int maxBatchTokens = 64, bool batches = true, bool canTruncate = true, int maxLogitsRows = 0,
-        int kvBlockSize = 0, int kvBlocks = 0, int stateSnapshots = 0, int kvWindow = 0, int windowMargin = 8)
+        int kvBlockSize = 0, int kvBlocks = 0, int stateSnapshots = 0, int kvWindow = 0, int windowMargin = 8, int windowPoolBlocks = 0)
     {
         KvBlockSize = kvBlockSize;
         _blocksPerSlot = kvBlockSize > 0 ? (contextLength + kvBlockSize - 1) / kvBlockSize : 0;
         if (kvBlockSize > 0 && kvWindow > 0)
         {
-            int windowBlocks = KvWindowBlocks.PoolBlocks(slots, kvBlockSize, kvWindow, windowMargin, maxBatchTokens);
+            // windowPoolBlocks: a window pool below the worst case (every slot's window), which the engine's budgets must respect.
+            int windowBlocks = windowPoolBlocks > 0 ? windowPoolBlocks : KvWindowBlocks.PoolBlocks(slots, kvBlockSize, kvWindow, windowMargin, maxBatchTokens);
             _windowRows = new int[windowBlocks * kvBlockSize];
             Array.Fill(_windowRows, -1);
             _window = new KvWindowBlocks(slots, kvBlockSize, windowBlocks, _blocksPerSlot, kvWindow, windowMargin, (from, to, count) =>
@@ -93,6 +94,10 @@ public sealed class FakeBatchDecoder : IBatchDecoder, ISimulatedStepTime
     public RecordedList<int[]> LogitsRowsPerStep { get; } = new();
     public RecordedList<(int Slot, int Length)> Truncations { get; } = new();
     public RecordedList<int> Resets { get; } = new();
+    /// <summary>The reasoning efforts the decoder claims to steer by (null: none).</summary>
+    public Sharplight.Llm.ReasoningEffortSteering? ReasoningEfforts { get; set; }
+    /// <summary>Every step input's slot and <see cref="SequenceInput.SteeringScale"/>.</summary>
+    public RecordedList<(int Slot, float? Scale)> SteeringScales { get; } = new();
 
     /// <summary>Replies with <paramref name="reply"/> (then end-of-generation) after a prompt ending in <see cref="Marker"/>; repeats if <paramref name="loop"/>.</summary>
     public void Script(string reply, bool loop = false)
@@ -141,6 +146,42 @@ public sealed class FakeBatchDecoder : IBatchDecoder, ISimulatedStepTime
     public int SnapshotRestores { get; private set; }
     public int KvBlocksNeeded(int slot, int tokens) => _kv?.Needed(slot, _ctx[slot].Count, tokens) ?? 0;
     public int KvBlocksReleasable(int slot) => _kv?.Releasable(slot) ?? 0;
+    public int KvWindowBlocksTotal => _window?.Total ?? 0;
+    public int KvWindowSlotBlocks => _window?.SlotBlocks ?? 0;
+    public int KvWindowBlocksFree
+    {
+        get
+        {
+            TrimWindows();
+            return _kv?.WindowFree ?? int.MaxValue;
+        }
+    }
+
+    public int KvWindowBlocksNeeded(int slot, int tokens)
+    {
+        TrimWindows();
+        return _kv?.WindowNeeded(slot, _ctx[slot].Count, tokens) ?? 0;
+    }
+
+    public int KvWindowBlocksReleasable(int slot)
+    {
+        TrimWindows();
+        return _kv?.WindowReleasable(slot) ?? 0;
+    }
+
+    /// <summary>Window blocks the slots' next queries no longer reach go back (as at the start of every step).</summary>
+    private void TrimWindows()
+    {
+        if (_window is null)
+        {
+            return;
+        }
+
+        for (int s = 0; s < SlotCount; s++)
+        {
+            _kv!.Trim(s, _ctx[s].Count);
+        }
+    }
 
     public int FindKvBlocks(ReadOnlySpan<UInt128> hashes, out int inUse)
     {
@@ -363,6 +404,7 @@ public sealed class FakeBatchDecoder : IBatchDecoder, ISimulatedStepTime
             foreach (var input in inputs)
             {
                 RecordRows(input);
+                SteeringScales.Add((input.Slot, input.SteeringScale));
             }
 
             LogitsRowsPerStep.Add([.. inputs.Select(i => i.OutputRows)]);
@@ -399,11 +441,13 @@ public sealed class FakeBatchDecoder : IBatchDecoder, ISimulatedStepTime
                 throw new InvalidOperationException($"KV blocks exhausted: need {need}, {_kv.Free} free");
             }
 
+            TrimWindows();
             if (_window is not null)
             {
-                for (int s = 0; s < SlotCount; s++)
+                int windowNeed = inputs.Sum(i => _kv.WindowNeeded(i.Slot, _ctx[i.Slot].Count, i.Tokens.Length));
+                if (windowNeed > _kv.WindowFree)
                 {
-                    _kv.Trim(s, _ctx[s].Count);
+                    throw new InvalidOperationException($"Window KV blocks exhausted: need {windowNeed}, {_kv.WindowFree} free");
                 }
             }
 

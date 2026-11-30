@@ -28,7 +28,7 @@ internal sealed class BufferAudioReader : IAudioReader
             return 0;
         }
 
-        _buffer.Samples.AsSpan((int)(_position * _buffer.Channels), frames * _buffer.Channels).CopyTo(destination);
+        _buffer.Samples.Span.Slice((int)(_position * _buffer.Channels), frames * _buffer.Channels).CopyTo(destination);
         _position += frames;
         return frames;
     }

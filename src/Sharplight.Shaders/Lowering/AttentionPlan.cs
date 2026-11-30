@@ -40,6 +40,14 @@ internal sealed class AttentionPlan
     /// <summary>Learned relative position bias by distance, f32 [HQ · (2R + 1)] (attribute <c>position_bias</c>, a constant buffer), or null.</summary>
     public TensorRef? PositionBias { get; init; }
 
+    /// <summary>
+    /// "Attention" with a disentangled relative bias (DeBERTa, see <see cref="DisentangledAttention"/>): f32 [T, HQ, 2W] c2p | p2c rows, or null.
+    /// </summary>
+    public TensorRef? Disentangled { get; init; }
+
+    /// <summary>The column table of <see cref="Disentangled"/> per clamped distance, i32 [2R + 1] (a constant buffer), or null.</summary>
+    public TensorRef? DisentangledIndex { get; init; }
+
     /// <summary>Sparse attention: the key positions each query row attends, i32 [rows, K] (entries below 0 are skipped).</summary>
     public TensorRef? Selection { get; init; }
 

@@ -11,5 +11,5 @@ public sealed class TextGenerationRequest
     /// <summary>Decoded images, in placeholder order; empty for text-only prompts.</summary>
     public IReadOnlyList<ImageInput> Images { get; init; } = [];
     /// <summary>Token budget, sampling and stop strings for this generation.</summary>
-    public required GenerationOptions Options { get; init; }
+    public required TextGenerationOptions Options { get; init; }
 }

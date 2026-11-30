@@ -59,4 +59,16 @@ public static class PackageTasks
 
     /// <summary>Probabilistic time-series forecasting (<c>/v1/timeseries/forecast</c>).</summary>
     public const string TimeSeries = "time-series";
+
+    /// <summary>Sequence classification of texts and text pairs (<c>/v1/classify</c>).</summary>
+    public const string TextClassification = "text-classification";
+
+    /// <summary>Zero-shot text classification through natural language inference (<c>/v1/classify/zero-shot</c>).</summary>
+    public const string ZeroShotClassification = "zero-shot-classification";
+
+    /// <summary>Token classification and named entity recognition (<c>/v1/classify/tokens</c>).</summary>
+    public const string TokenClassification = "token-classification";
+
+    /// <summary>Image to 3D: a coloured mesh or point cloud from an image (<c>Sharplight.ThreeD.IMeshGenerator</c>).</summary>
+    public const string ThreeDGeneration = "3d-generation";
 }

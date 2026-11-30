@@ -13,6 +13,7 @@ namespace Sharplight.Studio.Services;
 [JsonSerializable(typeof(TranscriptFile))]
 [JsonSerializable(typeof(ForecastFile))]
 [JsonSerializable(typeof(VisionResultFile))]
+[JsonSerializable(typeof(ClassificationResultFile))]
 [JsonSerializable(typeof(SearchResultsFile))]
 [JsonSerializable(typeof(ImageParametersFile))]
 [JsonSerializable(typeof(VideoParametersFile))]

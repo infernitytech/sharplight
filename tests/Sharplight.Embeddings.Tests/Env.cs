@@ -38,7 +38,7 @@ internal static class Env
     public static JsonElement Reference(string name)
         => JsonDocument.Parse(File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "Fixtures", name + ".json"))).RootElement;
 
-    private static readonly Lazy<DeviceSlot> s_cpu = new(() => { var p = new CpuExecutionProvider(); return new DeviceSlot { Device = p.OpenDevice(p.GetDevices()[0]) }; });
+    private static readonly Lazy<DeviceSlot> s_cpu = new(() => { var p = new CpuProvider(); return new DeviceSlot { Device = p.OpenDevice(p.GetDevices()[0]) }; });
     // The GPU under test: Vulkan unless SHARPLIGHT_TEST_PROVIDER names another provider (tests/Shared/TestGpu.cs).
     private static readonly Lazy<DeviceSlot?> s_vk = new(() => TestGpu.Open().Device is { } device ? new DeviceSlot { Device = device } : null);
 

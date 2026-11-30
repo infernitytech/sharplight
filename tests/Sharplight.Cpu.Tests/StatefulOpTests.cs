@@ -306,6 +306,67 @@ public class StatefulOpTests
         }
     }
 
+    /// <summary>
+    /// Decode-sized passes (T = 1, 2) after a prompt, which run by key range over all KV heads (#369): GQA groups of 1 .. 7 (pairs and
+    /// single heads in the score blocks), key counts that leave partial four-position blocks and several splits, with sinks and a window.
+    /// </summary>
+    [Theory]
+    [InlineData("f16", 16, 8, 128, 509, 0, false), InlineData("f32", 16, 8, 64, 130, 0, false), InlineData("f16", 4, 4, 32, 1001, 0, false),
+     InlineData("f32", 14, 2, 64, 77, 0, false), InlineData("f16", 12, 4, 48, 263, 0, false), InlineData("f32", 8, 2, 32, 3, 0, false),
+     InlineData("f16", 8, 4, 32, 300, 37, true), InlineData("f32", 6, 2, 16, 150, 0, true)]
+    public void CachedAttentionDecodeByPosition(string cacheType, int hq, int hkv, int d, int prefix, int window, bool withSinks)
+    {
+        int ctx = prefix + 16;
+        float scale = 1f / MathF.Sqrt(d);
+        int[] chunks = [prefix, 1, 2, 1, 1, 2, 1];
+        int total = chunks.Sum();
+        var q = Kit.Rand(total * hq * d, 14, 2f);
+        var k = Kit.Rand(total * hkv * d, 15);
+        var v = Kit.Rand(total * hkv * d, 16);
+        float[]? sinks = withSinks ? Kit.Rand(hq, 17, 3f) : null;
+        var ct = DataType.Get(cacheType);
+        var tg = new TestGraph();
+        var T = TestGraph.T;
+        var qi = tg.InF("q", T, hq, d);
+        var ki = tg.InF("k", T, hkv, d);
+        var vi = tg.InF("v", T, hkv, d);
+        var kc = tg.State("kc", ct, StateKind.KeyCache, Dim.Sym("ctx"), hkv, d);
+        var vc = tg.State("vc", ct, StateKind.ValueCache, Dim.Sym("ctx"), hkv, d);
+        tg.B.CacheWrite(kc, ki);
+        tg.B.CacheWrite(vc, vi);
+        var attrs = new List<(string, object)> { ("scale", scale), ("offset", "n_past") };
+        if (window > 0)
+        {
+            attrs.Add(("window", window));
+        }
+
+        tg.B.RuntimeScalar("n_past");
+        var inputs = new List<Value> { qi, kc, vc };
+        if (sinks is not null)
+        {
+            attrs.Add(("sinks", true));
+            inputs.Add(tg.WF("sinks", sinks, hq));
+        }
+
+        tg.B.Output("o", tg.B.Emit1("CachedAttention", [.. inputs], Attributes.From([.. attrs])));
+        using var m = Kit.Compile(tg.B.Build(), maxTokens: prefix, ctx: ctx);
+        Func<float, float> rnd = cacheType == "f16" ? (x => (float)(Half)x) : (x => x);
+        var kr = k.Select(rnd).ToArray();
+        var vr = v.Select(rnd).ToArray();
+        int past = 0;
+        foreach (int c in chunks)
+        {
+            Kit.Set(m, qi, q[(past * hq * d)..((past + c) * hq * d)]);
+            Kit.Set(m, ki, k[(past * hkv * d)..((past + c) * hkv * d)]);
+            Kit.Set(m, vi, v[(past * hkv * d)..((past + c) * hkv * d)]);
+            var p = Kit.P(c, past);
+            m.Run(p);
+            var exp = Ref.Attention(q[(past * hq * d)..((past + c) * hq * d)], c, hq, d, kr, vr, past + c, hkv, d, scale, past, true, null, window, 0f, sinks);
+            Kit.AssertClose(exp, Kit.Out(m, "o", p), 2e-5, 2e-4, $"{hq}/{hkv}x{d} window {window} past {past} T {c}");
+            past += c;
+        }
+    }
+
     /// <summary>Rounds values through q8_0 / q4_0 blocks of 32 (f16 scale), like a quantized KV cache stores them.</summary>
     private static float[] QuantRoundTrip(float[] x, string format)
     {
@@ -685,6 +746,42 @@ public class StatefulOpTests
         var p = Kit.P(T);
         m.Run(p);
         var exp = Ref.Attention(q, T, Hq, D, k, v, S, Hkv, Dv, scale, 0, causal, useMask ? mask : null);
+        Kit.AssertClose(exp, Kit.Out(m, "o", p), 2e-5, 2e-4);
+    }
+
+    /// <summary>
+    /// The tiled kernel on key counts that end in a partial 32-key block (run only up to the next multiple of 8 keys, #289) and
+    /// value widths that take the 16-column and 8-column passes (ViT: 197 rows, head size 64). #303: head sizes that are not a
+    /// multiple of the by-lane kernels' four elements per load, and groups of 7 heads (Qwen2.5-0.5B) whose eighth lane is unused, in
+    /// causal passes where most key blocks skip the range masks.
+    /// </summary>
+    [Theory]
+    [InlineData(5, 64, false, false, 64, 4), InlineData(37, 24, false, true, 64, 4), InlineData(197, 64, false, false, 64, 4), InlineData(197, 64, true, false, 64, 4), InlineData(50, 40, true, true, 64, 4)]
+    [InlineData(45, 16, true, false, 38, 4), InlineData(33, 8, false, true, 13, 4), InlineData(100, 64, true, false, 64, 14), InlineData(70, 128, true, true, 128, 14)]
+    public void TiledAttentionOnPartialKeyBlocks(int t, int dv, bool causal, bool useMask, int d, int hq)
+    {
+        int hkv = 2;
+        float scale = 0.125f;
+        var q = Kit.Rand(t * hq * d, 11);
+        var k = Kit.Rand(t * hkv * d, 12);
+        var v = Kit.Rand(t * hkv * dv, 13);
+        var mask = Kit.Rand(t * t, 14);
+        var tg = new TestGraph();
+        var tm = TestGraph.T;
+        var qi = tg.InF("q", tm, hq, d);
+        var ki = tg.InF("k", tm, hkv, d);
+        var vi = tg.InF("v", tm, hkv, dv);
+        var mi = tg.InF("mask", tm, t);
+        var ins = useMask ? new[] { qi, ki, vi, mi } : [qi, ki, vi];
+        tg.B.Output("o", tg.B.Emit1("Attention", ins, Attributes.From(("scale", scale), ("causal", causal))));
+        using var m = Kit.Compile(tg.B.Build(), maxTokens: t);
+        Kit.Set(m, qi, q);
+        Kit.Set(m, ki, k);
+        Kit.Set(m, vi, v);
+        Kit.Set(m, mi, mask);
+        var p = Kit.P(t);
+        m.Run(p);
+        var exp = Ref.Attention(q, t, hq, d, k, v, t, hkv, dv, scale, 0, causal, useMask ? mask : null);
         Kit.AssertClose(exp, Kit.Out(m, "o", p), 2e-5, 2e-4);
     }
 }

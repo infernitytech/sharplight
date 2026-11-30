@@ -144,6 +144,12 @@ internal sealed partial class OnnxTranslator
             info = NamedType(info.Element, info.Name);
         }
 
+        if (info.Kind == OnnxValueKind.Map)
+        {
+            _env[info.Name] = DeclareMapInput(info);
+            return;
+        }
+
         if (info.Kind == OnnxValueKind.Sequence)
         {
             int length = _opts.SequenceInputLengths.TryGetValue(info.Name, out var l) ? l : throw new NotSupportedException(
@@ -235,6 +241,13 @@ internal sealed partial class OnnxTranslator
             throw new InvalidDataException($"Graph output '{output.Name}' is never produced.");
         }
 
+        if (tensor.HasMaps)
+        {
+            DeclareTensorOutput(OnnxGraphAdapter.MapKeysName(output.Name), tensor.MapKeys!);
+            DeclareTensorOutput(OnnxGraphAdapter.MapValuesName(output.Name), tensor.MapValues!);
+            return;
+        }
+
         if (tensor.Sequence is { } elements)
         {
             for (int k = 0; k < elements.Count; k++)
@@ -261,6 +274,10 @@ internal sealed partial class OnnxTranslator
         if (tensor.LeadingUnits > 0 || permutation.Length > 0)
         {
             _outputLayouts[name] = new OnnxOutputLayout(tensor.LeadingUnits, permutation);
+        }
+        else if (tensor.ImageSides is { } sides)
+        {
+            _outputLayouts[name] = new OnnxOutputLayout(0, []) { OuterSymbols = sides };
         }
     }
 
@@ -585,7 +602,7 @@ internal sealed partial class OnnxTranslator
             ins[i] = n.Inputs[i] == "" ? null : Get(n.Inputs[i]);
         }
 
-        if (TrySequenceOp(n, ins))
+        if (TryMapOp(n, ins) || TrySequenceOp(n, ins))
         {
             return;
         }
@@ -614,6 +631,12 @@ internal sealed partial class OnnxTranslator
         if (ins.Any(t => t is { TransposedNonZero: true }))
         {
             NonZeroConsumer(n, ins);
+            return;
+        }
+
+        if (ins.Any(t => t is { ImageSides: not null }))
+        {
+            FlatImageConsumer(n, ins);
             return;
         }
 

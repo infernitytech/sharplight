@@ -32,11 +32,18 @@
 // SSD (Mamba-2 selective scan with a scalar decay per head, SelectiveScan): the same chunk algebra without the delta correction,
 // S_t = exp(dt_t A) S_{t-1} + dt_t x_t B_t^T, y_t = S_t C_t + D x_t, i.e. q = C, k = B (HK = groups, GROUPED_HEADS), v = x, SCALE = 1,
 // beta_t = dt_t = max(softplus(raw_t + dt_bias), DT_MIN) and g_t = dt_t A. There is no L and no solve: Tb = diag(dt), R = V, so
-// U = diag(dt) V and the products K S^T (step 2) and Tb R (step 4) are dropped. The ChunkParams pointers g and beta carry the raw
+// U = diag(dt) V and the products K S^T (step 2) and Tb R (step 4) are dropped. P = exp(G_t - G_s) (C B^T)_ts: C B^T is the same
+// for all heads of a group, so the SSD delta_chunk_prep computes it once per workgroup of SSD_HPW heads (#162). The ChunkParams pointers g and beta carry the raw
 // dt (row stride G_TS) and the dt bias [HV]; ssmA [HV] and ssmD [HV] follow gc. delta_chunk_prep writes dt next to G in gc
 // (gc [2][SROWS][HV]), and delta_chunk_state adds the D skip to the outputs. U is stored scaled by a power of two per chunk,
 // 2^-e with 2^e <= max dt < 2^(e+1): dt can be ~1e-5 (dt bias -12 in granite-4.0-h-tiny), which would put U below the f16 normal
 // range, where the two-part split keeps only one f16 of precision; P U and K^T U' are scaled back in f32 (exact).
+// Tb and P are lower triangular: delta_chunk_state skips their tiles above the diagonal (the SSD prep does not write them).
+// NO_DELTA (LinearAttention's linear / gated rules, S_t = exp(g_t) S_{t-1} + v_t k_t^T): the chunk algebra with Tb = I and R = V, so
+// U = V; delta_chunk_prep writes only G and P (no K K^T, no solve, no Tb plane) and delta_chunk_state drops K S^T (step 2) and
+// Tb R (step 4). beta is not read.
+// KV_REP (LinearAttention with q_heads = KV_REP kv_heads): HK = HV = the query heads, each a virtual head that reads k, v, g and beta
+// of head h / KV_REP (q and the outputs of head h). The state of a key/value head is then carried KV_REP times (identically).
 // Requires 32-wide subgroups, DK % 16 == 0, DV % BV == 0, BV % 16 == 0.
 #include "common.slang"
 #include "state16.slang"
@@ -63,6 +70,14 @@ using namespace linalg;
 #ifndef SSD
 #define SSD 0
 #endif
+#ifndef NO_DELTA
+#define NO_DELTA 0
+#endif
+#ifndef KV_REP
+#define KV_REP 1
+#endif
+// No K S^T product and no U = Tb R in delta_chunk_state.
+#define U_IS_V (SSD || NO_DELTA)
 // Row and head strides of g and beta (dense [T, HV] by default). LinearAttention (ONNX) passes beta [T, 1] (B_HS = 0) and,
 // without a decay, a single zero for g (G_TS = G_HS = 0).
 #ifndef G_TS
@@ -183,7 +198,7 @@ void delta_chunk_qk(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, unifo
     {
         uint i = lane + e * 32;
         qv[e] = live && i < DK ? p.q[uint64_t(row) * QS0 + uint64_t(hk) * QS1 + i] : 0.0;
-        kv[e] = live && i < DK ? p.k[uint64_t(row) * KS0 + uint64_t(hk) * KS1 + i] : 0.0;
+        kv[e] = live && i < DK ? p.k[uint64_t(row) * KS0 + uint64_t(hk / KV_REP) * KS1 + i] : 0.0;
         qs += qv[e] * qv[e];
         ks += kv[e] * kv[e];
     }
@@ -232,22 +247,34 @@ void delta_chunk_qk(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, unifo
 
 // Fragment arrays: hi part and (two parts) lo part.
 #define DECL_FRAGS(T, name, n) T name##H[n]; T name##L[n];
-#if PARTS > 1
-#define LOAD_FRAG(T, name, i, layout, ptr, offHi, offLo, stride) { name##H[i] = T.Load<layout>(ptr, uint(offHi), uint(stride)); name##L[i] = T.Load<layout>(ptr, uint(offLo), uint(stride)); }
+// A device-memory fragment of the f16 planes. CUDA: read as 32-bit words (offsets and strides are even), one aligned load per word
+// instead of two 16-bit loads and a merge (#164, benchmarks §204).
+#ifndef WORD_FRAGS
+#define WORD_FRAGS SL_TARGET_CUDA
+#endif
+#if WORD_FRAGS
+#define FRAG(T, layout, ptr, off, stride) T.Load<layout>((uint*)(ptr), uint((off) / 2), uint((stride) / 2))
 #else
-#define LOAD_FRAG(T, name, i, layout, ptr, offHi, offLo, stride) { name##H[i] = T.Load<layout>(ptr, uint(offHi), uint(stride)); }
+#define FRAG(T, layout, ptr, off, stride) T.Load<layout>(ptr, uint(off), uint(stride))
+#endif
+#if PARTS > 1
+#define LOAD_FRAG(T, name, i, layout, ptr, offHi, offLo, stride) { name##H[i] = FRAG(T, layout, ptr, offHi, stride); name##L[i] = FRAG(T, layout, ptr, offLo, stride); }
+#else
+#define LOAD_FRAG(T, name, i, layout, ptr, offHi, offLo, stride) { name##H[i] = FRAG(T, layout, ptr, offHi, stride); }
 #endif
 
-#ifdef KERNEL_DELTA_CHUNK_PREP
+#if defined(KERNEL_DELTA_CHUNK_PREP) && !SSD
 // ---------------------------------------------------------------------------------------------
 // Workgroup (value head h, chunk c of run z): G, Tb = (I + L)^-1 diag(beta) and P of the chunk. Subgroup sg computes the
 // 16x16 tiles (sg / 2, 2 (sg % 2) + {0, 1}) of K K^T and Q K^T (tiles above the diagonal are skipped).
 #define PAS (CH + 4)
 #define KB (DK / 16)
 groupshared float pA[CH * PAS];     // K K^T -> L, later Q K^T
+#if !NO_DELTA
 groupshared float pX[CH * PAS];     // (I + L)^-1
-groupshared float pG[CH];
 groupshared float pB[CH];
+#endif
+groupshared float pG[CH];
 
 [shader("compute")]
 [numthreads(NTC, 1, 1)]
@@ -268,19 +295,9 @@ void delta_chunk_prep(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uni
     // Chunk-local inclusive cumulative log decay (two 32-row subgroup scans) and beta.
     if (tid < CH)
     {
-#if SSD
-        // dt as in ssm_scan (ssm.slang), g = dt A.
-        float dtv = 0.0;
-        if (tid < nv)
-        {
-            float x = p.g[uint64_t(row0 + tid) * G_TS + h * G_HS] + p.beta[h];
-            dtv = max(ssm_softplus(x), DT_MIN);
-        }
-        float gv = dtv * p.ssmA[h];
-        pB[tid] = dtv;
-#else
-        float gv = tid < nv ? p.g[uint64_t(row0 + tid) * G_TS + h * G_HS] : 0.0;
-        pB[tid] = tid < nv ? p.beta[uint64_t(row0 + tid) * B_TS + h * B_HS] : 0.0;
+        float gv = tid < nv ? p.g[uint64_t(row0 + tid) * G_TS + (h / KV_REP) * G_HS] : 0.0;
+#if !NO_DELTA
+        pB[tid] = tid < nv ? p.beta[uint64_t(row0 + tid) * B_TS + (h / KV_REP) * B_HS] : 0.0;
 #endif
         pG[tid] = WavePrefixSum(gv) + gv;
     }
@@ -294,7 +311,7 @@ void delta_chunk_prep(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uni
         [ForceUnroll]
         for (uint kk = 0; kk < KB; kk++)
         {
-#if !SSD
+#if !NO_DELTA
             LOAD_FRAG(MA, ak, kk, CoopMatMatrixLayout.RowMajor, p.qk, qk_off(0, 1, row0 + rb * 16, hk) + kk * 16, qk_off(1, 1, row0 + rb * 16, hk) + kk * 16, qkStride);
 #endif
             LOAD_FRAG(MA, aq, kk, CoopMatMatrixLayout.RowMajor, p.qk, qk_off(0, 0, row0 + rb * 16, hk) + kk * 16, qk_off(1, 0, row0 + rb * 16, hk) + kk * 16, qkStride);
@@ -315,13 +332,13 @@ void delta_chunk_prep(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uni
                 [ForceUnroll]
                 for (uint kk = 0; kk < KB; kk++)
                 {
-#if !SSD
+#if !NO_DELTA
                     MMA_PARTS(acc, cor, akH[kk], akL[kk], bH[kk], bL[kk]);
 #endif
                     MMA_PARTS(acq, coq, aqH[kk], aqL[kk], bH[kk], bL[kk]);
                 }
                 MMA_DONE(acq, coq);
-#if !SSD
+#if !NO_DELTA
                 MMA_DONE(acc, cor);
                 acc.Store<CoopMatMatrixLayout.RowMajor>(pA, rb * 16 * PAS + cb * 16, PAS);
 #endif
@@ -333,10 +350,8 @@ void delta_chunk_prep(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uni
     if (tid >= 32 && tid < CH) pG[tid] += pG[31];
     GroupMemoryBarrierWithGroupSync();
     if (tid < nv) p.gc[uint64_t(row0 + tid) * HV + h] = pG[tid];
-#if SSD
-    if (tid < nv) p.gc[(uint64_t(SROWS) + row0 + tid) * HV + h] = pB[tid];
-#else
 
+#if !NO_DELTA
     // L (in place).
     for (uint e = tid; e < CH * CH; e += NTC)
     {
@@ -400,6 +415,132 @@ void delta_chunk_prep(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uni
 }
 #endif
 
+#if defined(KERNEL_DELTA_CHUNK_PREP) && SSD
+// ---------------------------------------------------------------------------------------------
+// SSD: workgroup (SSD_HPW consecutive heads of one B / C group, chunk c of run z). Without the delta correction P only needs
+// Q K^T = C B^T, which all heads of a group share: it is computed once per workgroup (subgroup sg: the tiles
+// (sg / 2, 2 (sg % 2) + {0, 1}), as above) and every head's P = exp(G_t - G_s) (C B^T)_ts is written from it. Per head the
+// workgroup computes dt = max(softplus(raw + bias), DT_MIN) and the chunk-local G of g = dt A, and writes both into gc.
+#ifndef SSD_HPW
+#define SSD_HPW 1
+#endif
+#define PAS (CH + 4)
+#define KB (DK / 16)
+groupshared float pA[CH * PAS];         // C B^T
+groupshared float pG[SSD_HPW * CH];     // G per head
+groupshared float pB[SSD_HPW * CH];     // dt per head
+
+[shader("compute")]
+[numthreads(NTC, 1, 1)]
+void delta_chunk_prep(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform ChunkParams p)
+{
+    uint h0 = gid.x * SSD_HPW, hk = KEY_HEAD(h0), c = gid.y;
+    uint tid = ltid.x, sg = tid / 32;
+    int4 run = chunk_run(p, gid.z);
+    uint n = uint(run.z);
+    uint shift = chunk_shift(p, gid.z);
+    uint start = c == 0 ? 0u : c * CH - shift;
+    if (start >= n || n < CHUNK_MIN) return;
+    uint row0 = uint(run.y) + start;
+    uint nv = min((c + 1) * CH - shift, n) - start;
+    const uint64_t qkStride = uint64_t(HK) * DK;
+
+    // dt and the two 32-row subgroup scans of g per head (entry i: head h0 + i / 64, row i % 64; a subgroup's lanes share a head).
+    for (uint i = tid; i < SSD_HPW * CH; i += NTC)
+    {
+        uint h = h0 + i / CH, t = i % CH;
+        float dtv = 0.0;
+        if (t < nv)
+        {
+            // dt as in ssm_scan (ssm.slang), g = dt A.
+            float x = p.g[uint64_t(row0 + t) * G_TS + h * G_HS] + p.beta[h];
+            dtv = max(ssm_softplus(x), DT_MIN);
+        }
+        float gv = dtv * p.ssmA[h];
+        pB[i] = dtv;
+        pG[i] = WavePrefixSum(gv) + gv;
+    }
+
+    // C B^T tiles of this subgroup -> pA (tiles above the diagonal are skipped).
+    uint rb = sg / 2;
+    {
+        DECL_FRAGS(MA, aq, KB)
+        [ForceUnroll]
+        for (uint kk = 0; kk < KB; kk++)
+        {
+            LOAD_FRAG(MA, aq, kk, CoopMatMatrixLayout.RowMajor, p.qk, qk_off(0, 0, row0 + rb * 16, hk) + kk * 16, qk_off(1, 0, row0 + rb * 16, hk) + kk * 16, qkStride);
+        }
+        [ForceUnroll]
+        for (uint j = 0; j < 2; j++)
+        {
+            uint cb = 2 * (sg % 2) + j;
+            if (cb <= rb)
+            {
+                DECL_FRAGS(MB, b, KB)
+                [ForceUnroll]
+                for (uint kk = 0; kk < KB; kk++)
+                {
+                    LOAD_FRAG(MB, b, kk, CoopMatMatrixLayout.ColumnMajor, p.qk, qk_off(0, 1, row0 + cb * 16, hk) + kk * 16, qk_off(1, 1, row0 + cb * 16, hk) + kk * 16, qkStride);
+                }
+                MC acq = MC(0.0), coq = MC(0.0);
+                [ForceUnroll]
+                for (uint kk = 0; kk < KB; kk++)
+                {
+                    MMA_PARTS(acq, coq, aqH[kk], aqL[kk], bH[kk], bL[kk]);
+                }
+                MMA_DONE(acq, coq);
+                acq.Store<CoopMatMatrixLayout.RowMajor>(pA, rb * 16 * PAS + cb * 16, PAS);
+            }
+        }
+    }
+    GroupMemoryBarrierWithGroupSync();
+    for (uint i = tid; i < SSD_HPW * CH; i += NTC)
+    {
+        if (i % CH >= 32)
+        {
+            pG[i] += pG[i - i % CH + 31];
+        }
+    }
+    GroupMemoryBarrierWithGroupSync();
+    // G and dt of the live rows (gc [2][SROWS][HV]; the block's heads are adjacent in a row).
+    for (uint i = tid; i < nv * SSD_HPW; i += NTC)
+    {
+        uint t = i / SSD_HPW, hh = i % SSD_HPW;
+        p.gc[uint64_t(row0 + t) * HV + h0 + hh] = pG[hh * CH + t];
+        p.gc[(uint64_t(SROWS) + row0 + t) * HV + h0 + hh] = pB[hh * CH + t];
+    }
+
+    // P of every head for the live rows, four columns per thread (one 8-byte store per part): entry e = (row t, head hh, columns
+    // s0..s0+3), so that consecutive threads write adjacent halves. The tiles above the diagonal are not written: delta_chunk_state
+    // skips them (they are zero).
+    for (uint e = tid; e < nv * SSD_HPW * (CH / 4); e += NTC)
+    {
+        uint s0 = (e % (CH / 4)) * 4, hh = (e / (CH / 4)) % SSD_HPW, t = e / (CH / 4 * SSD_HPW);
+        if (s0 / 16 > t / 16)
+        {
+            continue;
+        }
+        float gt = pG[hh * CH + t];
+        uint hiBits[2], loBits[2];
+        [ForceUnroll]
+        for (uint i = 0; i < 4; i++)
+        {
+            uint s = s0 + i;
+            float pv = s <= t ? SCALE * exp(gt - pG[hh * CH + s]) * pA[t * PAS + s] : 0.0;
+            half hi, lo;
+            split2(pv, hi, lo);
+            uint sh = (i % 2) * 16;
+            hiBits[i / 2] = (i % 2 == 0 ? 0u : hiBits[i / 2]) | (uint(asuint16(hi)) << sh);
+            loBits[i / 2] = (i % 2 == 0 ? 0u : loBits[i / 2]) | (uint(asuint16(lo)) << sh);
+        }
+        *(uint2*)(p.tp + tp_off(0, 1, row0 + t, h0 + hh) + s0) = uint2(hiBits[0], hiBits[1]);
+#if PARTS > 1
+        *(uint2*)(p.tp + tp_off(1, 1, row0 + t, h0 + hh) + s0) = uint2(loBits[0], loBits[1]);
+#endif
+    }
+}
+#endif
+
 #ifdef KERNEL_DELTA_CHUNK_STATE
 // The sequential pass runs STATE_THREADS (4 or 8 subgroups); 4 subgroups keep the registers low enough for two resident
 // workgroups per multiprocessor (chosen by the lowering).
@@ -422,9 +563,25 @@ void delta_chunk_prep(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uni
 groupshared half fA[PARTS * ROWS_A * FS];   // S^T [DK][BV] planes, later U' = diag(exp(G_last - G)) U [64][BV]
 groupshared half fB[PARTS * CH * FS];       // R [64][BV], later U
 groupshared float fX[X_ROWS * XS];          // [K; Q] S^T, then U, then P U (two parts: first the f32 state)
-groupshared float fG[CH];
+// REG_SPLIT (CUDA): the accumulators' element layout is known (cuda_mma.slang), so step 1 splits the state into f16 planes in
+// registers (no f32 staging, no barrier) and fG / fDt are double-buffered by chunk parity, which drops the barrier after step 7
+// (#177). Other targets keep the staged form.
+#ifndef REG_SPLIT
+#if SL_TARGET_CUDA
+#define REG_SPLIT 1
+#else
+#define REG_SPLIT 0
+#endif
+#endif
+#if REG_SPLIT
+#define G_BUFS 2
+#else
+#define G_BUFS 1
+#endif
+groupshared float fG[G_BUFS * CH];
 #if SSD
-groupshared float fDt[CH];
+groupshared float fDt[G_BUFS * CH];
+groupshared float fDtMax[G_BUFS * 2];
 #define LOAD_DT(r0_, nv_) if (tid < CH) dtNext = p.gc[(uint64_t(SROWS) + (r0_) + min(tid, (nv_) - 1)) * HV + h];
 #else
 #define LOAD_DT(r0_, nv_)
@@ -443,7 +600,7 @@ groupshared float fDt[CH];
         for (uint i_ = 0; i_ < V_PER; i_++)                                                                          \
         {                                                                                                             \
             uint e_ = tid + i_ * NTC, t_ = e_ / BV, j_ = e_ % BV;                                                     \
-            vr[i_] = t_ < nv_ ? p.v[uint64_t(r0_ + t_) * VS0 + uint64_t(h) * VS1 + j0 + j_] : 0.0;                  \
+            vr[i_] = t_ < nv_ ? p.v[uint64_t(r0_ + t_) * VS0 + uint64_t(h / KV_REP) * VS1 + j0 + j_] : 0.0;         \
         }                                                                                                             \
     }
 // Stores the state accumulators S^T into the state rows at dst (S^T(i, j) at dst[j * DK + i]); a 16-bit state goes through the f32
@@ -536,21 +693,71 @@ void delta_chunk_state(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, un
     // Chunk [c0, c1) of the run; the first one is shorter when a snapshot row inside the run needs a chunk end (chunk_shift).
     uint c0 = 0, c1 = min(n, CH - chunk_shift(p, gid.z));
     LOAD_V_G(0, c1)
+#if SSD
+    const float ssmD = p.ssmD[h];
+#endif
+    uint parity = 0;
     while (c0 < n)
     {
         uint row0 = uint(run.y) + c0;
         uint nv = c1 - c0;
         bool more = c1 < n;
-        if (tid < CH) fG[tid] = gNext;
+        // fG / fDt of this chunk (REG_SPLIT: the buffer of this chunk's parity; step 7 of the previous chunk may still read the other).
+        uint gb = REG_SPLIT ? parity * CH : 0u;
+        if (tid < CH) fG[gb + tid] = gNext;
 #if SSD
-        if (tid < CH) fDt[tid] = dtNext;
+        if (tid < CH)
+        {
+            fDt[gb + tid] = dtNext;
+            float m = WaveActiveMax(dtNext);
+            if (tid % 32 == 0) fDtMax[(REG_SPLIT ? parity * 2 : 0u) + tid / 32] = m;
+        }
+#endif
+#if SSD
+        // The current chunk's V (step 3 loads the next one into vr) for the D skip of step 7.
+        float vc[V_PER];
+        [ForceUnroll]
+        for (uint i = 0; i < V_PER; i++) vc[i] = vr[i];
 #endif
 
         // 1. S^T -> f16 planes fA [DK][BV]. Two parts: staged in f32 and split in scalar code (a converted accumulator
         // can come back from the driver unrounded, which would leave the lo part zero). A 16-bit state is staged too: the
         // state after every chunk is rounded to the state format (like the token-by-token kernel's after every row) and the
         // accumulators continue from the rounded values.
-#define STAGE_STATE (PARTS > 1 || STATE_FMT)
+#define STAGE_STATE (!REG_SPLIT && (PARTS > 1 || STATE_FMT))
+#if REG_SPLIT
+        // In registers: lane 4 g + c holds element e at row g + 8 (e >> 2), column 2 c + (e & 1) + 8 ((e >> 1) & 1).
+        {
+            uint lane = tid % 32, lg = lane / 4, lc = lane % 4;
+            [ForceUnroll]
+            for (uint m = 0; m < S_ROWS; m++)
+            {
+                uint ri = sg + m * NSG;
+                if (ri >= RB) continue;
+                [ForceUnroll]
+                for (uint ci = 0; ci < CB; ci++)
+                {
+#if PARTS == 1 && !STATE_FMT
+                    MCH hi = MCH(S[m][ci]);
+                    hi.Store<CoopMatMatrixLayout.RowMajor>(fA, ri * 16 * FS + ci * 16, FS);
+#else
+                    [ForceUnroll]
+                    for (uint e = 0; e < 8; e++)
+                    {
+                        uint i = ri * 16 + lg + 8 * (e >> 2), j = ci * 16 + 2 * lc + (e & 1) + 8 * ((e >> 1) & 1);
+#if STATE_FMT
+                        float sv = state_round(S[m][ci][e]);
+                        S[m][ci][e] = sv;
+#else
+                        float sv = S[m][ci][e];
+#endif
+                        STORE_PARTS(fA, ROWS_A * FS, i * FS + j, sv);
+                    }
+#endif
+                }
+            }
+        }
+#else
         [ForceUnroll]
         for (uint m = 0; m < S_ROWS; m++)
         {
@@ -595,16 +802,18 @@ void delta_chunk_state(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, un
             }
         }
 #endif
+#endif
         GroupMemoryBarrierWithGroupSync();
-        float gLast = fG[CH - 1];
+        float gLast = fG[gb + CH - 1];
 
         // 2. [K; Q] S^T -> fX rows 0..63 (K), 64..127 (Q): subgroup sg owns the row tiles sg, sg + NSG, ...
+        // (Splitting U_IS_V's Q tiles' columns over the idle subgroups, or loading the next chunk's Q fragments here, measured slower, #177.)
         [ForceUnroll]
         for (uint tt = 0; tt < 8 / NSG; tt++)
         {
             uint tile = sg + tt * NSG;
             uint which = tile < 4 ? 1 : 0;
-            if (SSD && which == 1) continue;   // no K S^T without the delta correction
+            if (U_IS_V && which == 1) continue;   // no K S^T without the delta correction
             uint r = row0 + (tile % 4) * 16;
             MC acc[CB], cor[CB];
             [ForceUnroll]
@@ -638,7 +847,7 @@ void delta_chunk_state(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, un
         // Operands of the 64 x 64 products, row tile sg % 4: with 8 subgroups, subgroups 0-3 compute U = Tb R (step 4) and
         // 4-7 P U (step 6a); with 4, every subgroup computes both. The first operand is loaded now so that its latency
         // overlaps steps 2 and 3.
-        bool doU = !SSD && (NSG == 4 || sg < 4), doPU = NSG == 4 || sg >= 4;
+        bool doU = !U_IS_V && (NSG == 4 || sg < 4), doPU = NSG == 4 || sg >= 4;
         uint tileRow = row0 + (sg % 4) * 16;
         DECL_FRAGS(MA, aT, 4)
         {
@@ -646,15 +855,17 @@ void delta_chunk_state(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, un
             [ForceUnroll]
             for (uint kk = 0; kk < 4; kk++)
             {
+                if (kk > sg % 4) continue;   // Tb and P are lower triangular: their tiles above the diagonal are zero
                 LOAD_FRAG(MA, aT, kk, CoopMatMatrixLayout.RowMajor, p.tp, tp_off(0, which, tileRow, h) + kk * 16, tp_off(1, which, tileRow, h) + kk * 16, tpStride);
             }
         }
         GroupMemoryBarrierWithGroupSync();
 
-        // 3. R = V - diag(exp(G)) K S^T -> fB (SSD: U = diag(dt) V, scaled by uScale, -> fX rows 0..63, which step 2 left free).
+#if U_IS_V
+        // 3. U = V (SSD: diag(dt) V, scaled by uScale) -> fB, diag(exp(G_last - G)) U -> fA (rows past the chunk end are zero).
 #if SSD
-        float dtMax = 0.0;
-        for (uint t = 0; t < CH; t++) dtMax = max(dtMax, fDt[t]);
+        uint pb = REG_SPLIT ? parity * 2 : 0u;
+        float dtMax = max(fDtMax[pb], fDtMax[pb + 1]);
         uint dtExp = (asuint(dtMax) >> 23) & 0xFFu;
         float uScale = dtExp == 0u ? 0.0 : asfloat((254u - dtExp) << 23);   // 2^-e
         float uUnscale = asfloat(dtExp << 23);                               // 2^e (0 for a chunk without dt)
@@ -664,11 +875,23 @@ void delta_chunk_state(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, un
         {
             uint e = tid + i * NTC, t = e / BV, j = e % BV;
 #if SSD
-            fX[t * XS + j] = t < nv ? fDt[t] * uScale * vr[i] : 0.0;
+            float u = t < nv ? fDt[gb + t] * uScale * vr[i] : 0.0;
 #else
-            float r = t < nv ? vr[i] - exp(fG[t]) * fX[t * XS + j] : 0.0;
-            STORE_PARTS(fB, CH * FS, t * FS + j, r);
+            float u = t < nv ? vr[i] : 0.0;
 #endif
+            STORE_PARTS(fB, CH * FS, t * FS + j, u);
+            STORE_PARTS(fA, ROWS_A * FS, t * FS + j, u * exp(gLast - fG[gb + t]));
+        }
+        if (more) LOAD_V_G(c1, min(n, c1 + CH))
+        GroupMemoryBarrierWithGroupSync();
+#else
+        // 3. R = V - diag(exp(G)) K S^T -> fB.
+        [ForceUnroll]
+        for (uint i = 0; i < V_PER; i++)
+        {
+            uint e = tid + i * NTC, t = e / BV, j = e % BV;
+            float r = t < nv ? vr[i] - exp(fG[gb + t]) * fX[t * XS + j] : 0.0;
+            STORE_PARTS(fB, CH * FS, t * FS + j, r);
         }
         if (more) LOAD_V_G(c1, min(n, c1 + CH))
         GroupMemoryBarrierWithGroupSync();
@@ -683,6 +906,7 @@ void delta_chunk_state(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, un
                 [ForceUnroll]
                 for (uint kk = 0; kk < 4; kk++)
                 {
+                    if (kk > sg % 4) continue;
                     MB bH = MB.Load<CoopMatMatrixLayout.RowMajor>(fB, kk * 16 * FS + ci * 16, FS);
 #if PARTS > 1
                     MB bL = MB.Load<CoopMatMatrixLayout.RowMajor>(fB, CH * FS + kk * 16 * FS + ci * 16, FS);
@@ -693,12 +917,13 @@ void delta_chunk_state(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, un
                 acc.Store<CoopMatMatrixLayout.RowMajor>(fX, (sg % 4) * 16 * XS + ci * 16, XS);
             }
         }
-        if (NSG == 4 && !SSD)
+        if (NSG == 4)
         {
             // P for step 6a.
             [ForceUnroll]
             for (uint kk = 0; kk < 4; kk++)
             {
+                if (kk > sg % 4) continue;
                 LOAD_FRAG(MA, aT, kk, CoopMatMatrixLayout.RowMajor, p.tp, tp_off(0, 1, tileRow, h) + kk * 16, tp_off(1, 1, tileRow, h) + kk * 16, tpStride);
             }
         }
@@ -710,9 +935,10 @@ void delta_chunk_state(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, un
             uint t = e / BV, j = e % BV;
             float u = t < nv ? fX[t * XS + j] : 0.0;
             STORE_PARTS(fB, CH * FS, t * FS + j, u);
-            STORE_PARTS(fA, ROWS_A * FS, t * FS + j, u * exp(gLast - fG[t]));
+            STORE_PARTS(fA, ROWS_A * FS, t * FS + j, u * exp(gLast - fG[gb + t]));
         }
         GroupMemoryBarrierWithGroupSync();
+#endif
 
         // 6a. P U -> fX rows 0..63.
         if (doPU)
@@ -724,6 +950,7 @@ void delta_chunk_state(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, un
                 [ForceUnroll]
                 for (uint kk = 0; kk < 4; kk++)
                 {
+                    if (kk > sg % 4) continue;
                     MB bH = MB.Load<CoopMatMatrixLayout.RowMajor>(fB, kk * 16 * FS + ci * 16, FS);
 #if PARTS > 1
                     MB bL = MB.Load<CoopMatMatrixLayout.RowMajor>(fB, CH * FS + kk * 16 * FS + ci * 16, FS);
@@ -738,7 +965,7 @@ void delta_chunk_state(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, un
             }
         }
         // 6b. S^T = exp(G_last) S^T + K^T U'. Its K^T operand is loaded only now: preloading it next to the step 4 / 6a
-        // operands would cost the registers of a second resident workgroup.
+        // operands would cost the registers of a second resident workgroup (and was slower for SSD too, #177).
         DECL_FRAGS(MA, aK, 4 * S_ROWS)
         [ForceUnroll]
         for (uint m = 0; m < S_ROWS; m++)
@@ -782,31 +1009,45 @@ void delta_chunk_state(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, un
         }
         GroupMemoryBarrierWithGroupSync();
 
-        // 7. O = SCALE diag(exp(G)) Q S^T + P U.
+        // 7. O = SCALE diag(exp(G)) Q S^T + P U (SSD: + D x, from the chunk's V in registers).
+#if SSD
+        [ForceUnroll]
+        for (uint i = 0; i < V_PER; i++)
+        {
+            uint e = tid + i * NTC, t = e / BV, j = e % BV;
+            if (t < nv) p.o[(uint64_t(row0 + t) * HV + h) * DV + j0 + j] = SCALE * exp(fG[gb + t]) * fX[(CH + t) * XS + j] + fX[t * XS + j] + ssmD * vc[i];
+        }
+#else
         for (uint e = tid; e < nv * BV; e += NTC)
         {
             uint t = e / BV, j = e % BV;
-#if SSD
-            float skip = p.ssmD[h] * p.v[uint64_t(row0 + t) * VS0 + uint64_t(h) * VS1 + j0 + j];
-#else
-            const float skip = 0.0;
-#endif
-            p.o[(uint64_t(row0 + t) * HV + h) * DV + j0 + j] = SCALE * exp(fG[t]) * fX[(CH + t) * XS + j] + fX[t * XS + j] + skip;
+            p.o[(uint64_t(row0 + t) * HV + h) * DV + j0 + j] = SCALE * exp(fG[gb + t]) * fX[(CH + t) * XS + j] + fX[t * XS + j];
         }
+#endif
+#if !REG_SPLIT
         GroupMemoryBarrierWithGroupSync();   // fG and fX are rewritten by the next chunk
+#endif
+        // REG_SPLIT: the next chunk writes the other fG / fDt buffer and fX only after its step 1 barrier.
 #if SNAPSHOT
         if (c1 == snapK)
         {
+#if STATE_FMT && REG_SPLIT
+            GroupMemoryBarrierWithGroupSync();   // step 7 reads fX
+#endif
             STORE_STATE(snapSt)
 #if STATE_FMT
             GroupMemoryBarrierWithGroupSync();   // fX is rewritten by the next chunk
 #endif
         }
 #endif
+        parity ^= 1u;
         c0 = c1;
         c1 = min(n, c1 + CH);
     }
 
+#if STATE_FMT && REG_SPLIT
+    GroupMemoryBarrierWithGroupSync();   // step 7 reads fX
+#endif
     STORE_STATE(st)
 }
 #endif

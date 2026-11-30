@@ -6,7 +6,8 @@ namespace Sharplight.Import.HuggingFace;
 /// <summary>
 /// Hugging Face bidirectional encoders (<c>bert</c>, <c>roberta</c>, <c>xlm-roberta</c>, <c>nomic_bert</c>, <c>jina_embeddings_v3</c>) → canonical <c>encoder</c>
 /// (vocabulary documented on <c>EncoderAdapter</c>). Base models (<c>BertModel</c>, embedding checkpoints) and sequence
-/// classifiers (<c>*ForSequenceClassification</c>, cross-encoder rerankers) are both handled; model prefixes (<c>bert.</c>,
+/// classifiers (<c>*ForSequenceClassification</c>, cross-encoder rerankers) and token classifiers (<c>*ForTokenClassification</c>, NER: the
+/// <c>classifier</c> becomes <c>token_classifier</c>) are handled, their <c>id2label</c> kept as the label names; model prefixes (<c>bert.</c>,
 /// <c>roberta.</c>) are dropped, RoBERTa's position table is cut to start at position 0 (its first padding_idx + 1 rows are never
 /// used), nomic-bert's and jina-embeddings-v3's fused qkv is split zero-copy. jina-embeddings-v3 (transformers' native form, saved under the
 /// original names <c>encoder.layers.N.mixer.*</c>) is XLM-RoBERTa with rope instead of absolute positions and post-norm GELU layers.
@@ -32,6 +33,13 @@ internal sealed partial class EncoderHfMapping : IHfArchitectureMapping
 
     /// <inheritdoc/>
     public IReadOnlyDictionary<string, object> MapHyperParameters(HfConfig c, HuggingFaceImportOptions options)
+    {
+        var md = MapEncoderHyperParameters(c);
+        HfClassifierLabels.Add(md, c);
+        return md;
+    }
+
+    private Dictionary<string, object> MapEncoderHyperParameters(HfConfig c)
     {
         string a = Architecture + ".";
         var md = new Dictionary<string, object>(StringComparer.Ordinal);
@@ -152,6 +160,17 @@ internal sealed partial class EncoderHfMapping : IHfArchitectureMapping
         ["classifier.out_proj.bias"] = "classifier.out.bias",
     };
 
+    /// <summary>The masked-LM head of BertForMaskedLM, kept for SPLADE models (sparse output over the vocabulary).</summary>
+    private static readonly Dictionary<string, string> s_mlmHead = new(StringComparer.Ordinal)
+    {
+        ["cls.predictions.transform.dense.weight"] = "mlm_head.dense.weight",
+        ["cls.predictions.transform.dense.bias"] = "mlm_head.dense.bias",
+        ["cls.predictions.transform.LayerNorm.weight"] = "mlm_head.norm.weight",
+        ["cls.predictions.transform.LayerNorm.bias"] = "mlm_head.norm.bias",
+        ["cls.predictions.decoder.weight"] = "mlm_head.decoder.weight",
+        ["cls.predictions.decoder.bias"] = "mlm_head.decoder.bias",
+    };
+
     /// <inheritdoc/>
     public IReadOnlyDictionary<string, WeightInfo> MapWeights(HfConfig c, IReadOnlyDictionary<string, SafetensorsTensor> tensors, HuggingFaceImportOptions options)
     {
@@ -159,15 +178,48 @@ internal sealed partial class EncoderHfMapping : IHfArchitectureMapping
         int positionOffset = IsRoberta(c) ? (c.GetInt("pad_token_id") ?? DefaultPaddingIndex) + 1 : 0;
         int hidden = c.Int("n_embd", "hidden_size");
         bool isSequenceClassifier = c.Architectures.Any(x => x.Contains("SequenceClassification"));
+        bool isTokenClassifier = HfClassifierLabels.IsTokenClassifier(c);
+        bool splade = HfSentenceTransformers.IsSplade(c.Directory);
 
         foreach (var (rawName, tensor) in tensors)
         {
             string name = NormalizeName(rawName);
             var info = tensor.ToWeightInfo();
 
+            if (splade && name == "cls.predictions.bias")
+            {
+                // Tied to cls.predictions.decoder.bias when both are saved.
+                if (!tensors.ContainsKey(rawName.Replace("cls.predictions.bias", "cls.predictions.decoder.bias", StringComparison.Ordinal)))
+                {
+                    collector.Add(info.As("mlm_head.decoder.bias"));
+                }
+
+                continue;
+            }
+
+            if (splade && s_mlmHead.TryGetValue(name, out var mlmName))
+            {
+                collector.Add(info.As(mlmName));
+                continue;
+            }
+
+            if (name == "linear.weight" && c.Architectures.Contains("HF_ColBERT"))
+            {
+                // Stanford ColBERT's projection of every token row (no bias).
+                collector.Add(info.As("embedding_projection.0.weight"));
+                continue;
+            }
+
             if (IsIgnored(name, isSequenceClassifier))
             {
                 continue;   // buffers, masked-LM heads and the unused pooler of base models
+            }
+
+            if (isTokenClassifier && name is "classifier.weight" or "classifier.bias")
+            {
+                // BertForTokenClassification / RobertaForTokenClassification: one linear layer on every token row.
+                collector.Add(info.As("token_classifier." + name["classifier.".Length..]));
+                continue;
             }
 
             if (s_global.TryGetValue(name, out var globalName))

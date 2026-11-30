@@ -1,0 +1,10 @@
+== 2026-11-28T16:17:26Z llama qwen38-27b cuda A
+0.23.754.346 E ggml_backend_cuda_buffer_type_alloc_buffer: allocating 9576.00 MiB on device 0: cudaMalloc failed: out of memory
+0.23.754.351 E alloc_tensor_range: failed to allocate CUDA0 buffer of size 10041163776
+0.23.767.105 E llama_init_from_model: failed to initialize the context: failed to allocate buffer for rs cache
+llama_batched_bench: error: failed to create the llama_context
+== 2026-11-28T16:17:51Z llama qwen38-27b cuda B
+0.20.787.204 E ggml_backend_cuda_buffer_type_alloc_buffer: allocating 9576.00 MiB on device 0: cudaMalloc failed: out of memory
+0.20.787.208 E alloc_tensor_range: failed to allocate CUDA0 buffer of size 10041163776
+llama_batched_bench: error: failed to create the llama_context
+0.20.802.472 E llama_init_from_model: failed to initialize the context: failed to allocate buffer for rs cache

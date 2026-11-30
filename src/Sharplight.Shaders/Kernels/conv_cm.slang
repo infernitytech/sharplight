@@ -110,14 +110,18 @@ struct ConvParams
     uint N;
 };
 
-// CONV_FRAG8 (DeviceFeatures.MatrixF16Small, Metal simdgroup_matrix; single-product form only): each 16x16 accumulator is 2 x 2
-// fragments of 8x8 over K steps of 8, and the tiles are staged as half arrays (Slang's Metal target cannot load fragments from
-// packed uint4 arrays).
+// CONV_FRAG8 (DeviceFeatures.MatrixF16Small, Metal simdgroup_matrix; the f16 form PARTS 1 and the split f16 form PARTS 4): each
+// 16x16 tile is 2 x 2 fragments of 8x8 over K steps of 8, and the tiles are staged as half arrays (Slang's Metal target cannot load
+// fragments from packed uint4 arrays). PARTS 1 accumulates in the fragments. PARTS 4 cannot: its per-step rescaling (acc + t * r,
+// HI_ONLY acc * f + t) is element-wise fragment arithmetic, which Slang emits as simdgroup_matrix operator* (the matrix product) on
+// Metal. Its accumulators are therefore plain f32 registers of each lane (the 8 values w = lane + 32 e of every 16x16 tile, the
+// epilogue's layout); a step's products sum from zero in 2 x 2 fragments per tile, are stored to the subgroup's slice of sC and
+// rescaled / accumulated in SIMT code, as fa does for P·V.
 #ifndef CONV_FRAG8
 #define CONV_FRAG8 0
 #endif
-#if CONV_FRAG8 && PARTS != 1
-#error "CONV_FRAG8 takes the single-product form (PARTS 1)"
+#if CONV_FRAG8 && PARTS != 1 && PARTS != 4
+#error "CONV_FRAG8 takes the f16 (PARTS 1) and split f16 (PARTS 4) forms"
 #endif
 #if CONV_FRAG8
 typealias Mat8A = CoopMat<half, MemoryScope.Subgroup, 8, 8, CoopMatMatrixUse.MatrixA>;
@@ -134,7 +138,10 @@ groupshared half sBh[TBN * SAS];
 groupshared uint4 sAh[TBM * SAS / 8];
 groupshared uint4 sBh[TBN * SAS / 8];
 #endif
-#if HAS_LO
+#if HAS_LO && CONV_FRAG8
+groupshared half sAl[TBM * SAS];
+groupshared half sBl[TBN * SAS];
+#elif HAS_LO
 groupshared uint4 sAl[TBM * SAS / 8];
 groupshared uint4 sBl[TBN * SAS / 8];
 #endif
@@ -470,7 +477,11 @@ void conv_cm(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Conv
     const int iw0 = int(bow) * SW - PW;
     float* xb = p.x + uint64_t(bn) * XS_N + uint64_t(g * CG) * XS_C;
 
-#if CONV_FRAG8
+#if CONV_FRAG8 && PARTS == 4
+    // SIMT accumulators: value e of 16x16 tile (i, j) is row (lane + 32 e) / 16, column (lane + 32 e) % 16 of the tile.
+    float accs[FRAG_M][FRAG_N][8];
+    [ForceUnroll] for (int i = 0; i < FRAG_M; i++) [ForceUnroll] for (int j = 0; j < FRAG_N; j++) [ForceUnroll] for (int e = 0; e < 8; e++) accs[i][j][e] = 0.0;
+#elif CONV_FRAG8
     Acc8 acc8[2 * FRAG_M][2 * FRAG_N];
     [ForceUnroll] for (int i = 0; i < 2 * FRAG_M; i++) [ForceUnroll] for (int j = 0; j < 2 * FRAG_N; j++) acc8[i][j] = Acc8(0.0);
 #endif
@@ -526,7 +537,9 @@ void conv_cm(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Conv
 #else
             sAh[o] = ah[it];
 #endif
-#if HAS_LO
+#if HAS_LO && CONV_FRAG8
+            PUT8H(sAl, o * 8, al[it])
+#elif HAS_LO
             sAl[o] = al[it];
 #endif
 #if PARTS == 3
@@ -542,7 +555,9 @@ void conv_cm(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Conv
 #else
             sBh[o] = bh[it];
 #endif
-#if HAS_LO
+#if HAS_LO && CONV_FRAG8
+            PUT8H(sBl, o * 8, bl[it])
+#elif HAS_LO
             sBl[o] = bl[it];
 #endif
 #if PARTS == 3
@@ -561,7 +576,57 @@ void conv_cm(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Conv
             fetch(p, g, mBase, k0 + TBK, kEnd, tid, bq0, bvalid, ih0, iw0, xb, ah, am, al, bh, bm, bl, bv);
         }
 
-#if PARTS == 4 && HI_ONLY
+#if CONV_FRAG8 && PARTS == 4
+        // Per 16x16 tile: the step's products from zero in 2 x 2 fragments (lo*hi + hi*lo + hi*hi; HI_ONLY hi*hi), staged in the
+        // subgroup's slice of sC, then rescaled into the SIMT accumulators (strict: acc + t * r with the block's inverse scale;
+        // HI_ONLY: acc * f + t with the block's scale factor, the same conversion as the 16x16 form's).
+        const uint lane8 = tid % 32;
+        [ForceUnroll]
+        for (int i = 0; i < FRAG_M; i++)
+        {
+            [ForceUnroll]
+            for (int j = 0; j < FRAG_N; j++)
+            {
+                Acc8 t8[2][2];
+                [ForceUnroll] for (int ii = 0; ii < 2; ii++) [ForceUnroll] for (int jj = 0; jj < 2; jj++) t8[ii][jj] = Acc8(0.0);
+                [ForceUnroll]
+                for (uint kk = 0; kk < TBK; kk += 8)
+                {
+                    Mat8A a[2];
+                    Mat8B b[2];
+                    [ForceUnroll] for (int ii = 0; ii < 2; ii++) a[ii] = Mat8A.Load<CoopMatMatrixLayout.RowMajor>(sAh, (wm + i * 16 + ii * 8) * SAS + kk, SAS);
+                    [ForceUnroll] for (int jj = 0; jj < 2; jj++) b[jj] = Mat8B.Load<CoopMatMatrixLayout.ColumnMajor>(sBh, (wn + j * 16 + jj * 8) * SAS + kk, SAS);
+#if !HI_ONLY
+                    Mat8A aLo[2];
+                    Mat8B bLo[2];
+                    [ForceUnroll] for (int ii = 0; ii < 2; ii++) aLo[ii] = Mat8A.Load<CoopMatMatrixLayout.RowMajor>(sAl, (wm + i * 16 + ii * 8) * SAS + kk, SAS);
+                    [ForceUnroll] for (int jj = 0; jj < 2; jj++) bLo[jj] = Mat8B.Load<CoopMatMatrixLayout.ColumnMajor>(sBl, (wn + j * 16 + jj * 8) * SAS + kk, SAS);
+                    [ForceUnroll] for (int ii = 0; ii < 2; ii++) [ForceUnroll] for (int jj = 0; jj < 2; jj++)
+                    {
+                        t8[ii][jj] = coopMatMulAdd<float, false>(aLo[ii], b[jj], t8[ii][jj]);
+                        t8[ii][jj] = coopMatMulAdd<float, false>(a[ii], bLo[jj], t8[ii][jj]);
+                    }
+#endif
+                    [ForceUnroll] for (int ii = 0; ii < 2; ii++) [ForceUnroll] for (int jj = 0; jj < 2; jj++)
+                        t8[ii][jj] = coopMatMulAdd<float, false>(a[ii], b[jj], t8[ii][jj]);
+                }
+                [ForceUnroll] for (int ii = 0; ii < 2; ii++) [ForceUnroll] for (int jj = 0; jj < 2; jj++)
+                    t8[ii][jj].Store<CoopMatMatrixLayout.RowMajor>(sC, sg * 256 + ii * 8 * 16 + jj * 8, 16u);
+                GroupMemoryBarrierWithWaveSync();
+                float r = sScB[(wn + j * 16) / 16];
+                [ForceUnroll]
+                for (int e = 0; e < 8; e++)
+                {
+#if HI_ONLY
+                    accs[i][j][e] = accs[i][j][e] * r + sC[sg * 256 + lane8 + e * 32];
+#else
+                    accs[i][j][e] += sC[sg * 256 + lane8 + e * 32] * r;
+#endif
+                }
+                GroupMemoryBarrierWithWaveSync();
+            }
+        }
+#elif PARTS == 4 && HI_ONLY
         // One product per step, accumulated on the tensor cores across steps like TF32; a block whose scale moved converts its
         // accumulators first (sScB holds the factors).
         [ForceUnroll]
@@ -724,6 +789,8 @@ void conv_cm(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Conv
             Acc c = acc[i][j] + (cor[i][j] + cor2[i][j]);
 #elif PARTS == 2
             Acc c = acc[i][j] + cor[i][j];
+#elif CONV_FRAG8 && PARTS == 4
+            // The SIMT accumulators are read directly below.
 #elif CONV_FRAG8
             [ForceUnroll] for (int ii = 0; ii < 2; ii++) [ForceUnroll] for (int jj = 0; jj < 2; jj++)
                 acc8[2 * i + ii][2 * j + jj].Store<CoopMatMatrixLayout.RowMajor>(sC, sg * 256 + ii * 8 * 16 + jj * 8, 16u);
@@ -749,7 +816,11 @@ void conv_cm(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Conv
                 uint n = col / HW;
                 uint pix = col - n * HW;
                 uint o = inside[e] ? g * OG + m : 0;
+#if CONV_FRAG8 && PARTS == 4
+                float v = accs[i][j][e];
+#else
                 float v = sC[sg * 256 + w];
+#endif
 #if PARTS == 4 && HI_ONLY
                 v = v * sInvB[(wn + j * 16) / 16] / p.ws[o];
 #elif PARTS == 4

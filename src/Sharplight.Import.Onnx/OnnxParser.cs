@@ -307,7 +307,7 @@ internal static class OnnxParser
         return new OnnxValueInfo { Name = name, Kind = type.Kind, ElemType = type.ElemType, Shape = type.Shape, Element = type.Element };
     }
 
-    /// <summary>Parses a TypeProto: tensor_type = 1, sequence_type = 4, map_type = 5, optional_type = 9 (sequence and optional nest a TypeProto).</summary>
+    /// <summary>Parses a TypeProto: tensor_type = 1, sequence_type = 4, map_type = 5, optional_type = 9 (sequence, optional and map values nest a TypeProto).</summary>
     private static OnnxValueInfo ParseType(ProtoReader type)
     {
         var result = new OnnxValueInfo { Name = "", Kind = OnnxValueKind.Unknown };
@@ -338,8 +338,27 @@ internal static class OnnxParser
             }
             else if (tf == 5 && tw == WireType.LengthDelimited)
             {
-                type.Skip(tw);
-                result = new OnnxValueInfo { Name = "", Kind = OnnxValueKind.Map };
+                // TypeProto.Map: key_type = 1 (a TensorProto.DataType), value_type = 2 (a TypeProto).
+                int keyType = 0;
+                OnnxValueInfo? value = null;
+                var map = type.ReadMessage();
+                while (map.Next(out int mf, out var mw))
+                {
+                    if (mf == 1 && mw == WireType.Varint)
+                    {
+                        keyType = (int)map.ReadInt64();
+                    }
+                    else if (mf == 2 && mw == WireType.LengthDelimited)
+                    {
+                        value = ParseType(map.ReadMessage());
+                    }
+                    else
+                    {
+                        map.Skip(mw);
+                    }
+                }
+
+                result = new OnnxValueInfo { Name = "", Kind = OnnxValueKind.Map, ElemType = keyType, Element = value };
             }
             else
             {

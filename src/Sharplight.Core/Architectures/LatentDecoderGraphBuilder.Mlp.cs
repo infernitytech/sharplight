@@ -6,12 +6,23 @@ internal sealed partial class LatentDecoderGraphBuilder
 {
     /// <summary>
     /// The feed-forward block of the layer below <paramref name="p"/>: routed experts when the layer has a router, the dense MLP otherwise; plus the
-    /// layer's reasoning-effort steering vector <c>mlp.steering</c> [H] times <c>mlp.steering_scale</c> when it has one (Raon-1).
+    /// layer's reasoning-effort steering vector <c>mlp.steering</c> [H] when it has one (Raon-1), times each row's factor of the
+    /// <see cref="Sharplight.Models.InputRole.SteeringScale"/> input in the token graphs, else times <c>mlp.steering_scale</c> (the default effort's factor).
     /// </summary>
     private Value FeedForward(GraphBuilder b, Value h, string p)
     {
         var ffn = MoeBlock.IsPresent(b, p + "mlp.") ? Experts(b, h, p) : Mlp(b, h, p, "mlp.", $"{p}ffn_out");
-        if (_steeringScale != 0f && b.TryWeight(p + "mlp.steering") is { } steering)
+        if (b.TryWeight(p + "mlp.steering") is not { } steering)
+        {
+            return ffn;
+        }
+
+        if (_steeringRows is not null)
+        {
+            // fp32(ffn) + alpha · c per row, as the remote code and vLLM add it.
+            ffn = b.Add(ffn, b.Mul(_steeringRows, steering), $"{p}ffn_steered");
+        }
+        else if (_steeringScale != 0f)
         {
             ffn = b.Add(ffn, b.Scale(steering, _steeringScale), $"{p}ffn_steered");
         }
@@ -60,15 +71,14 @@ internal sealed partial class LatentDecoderGraphBuilder
 
     /// <summary>
     /// The activation of the dense MLP and shared experts of the layer below <paramref name="p"/>: SwiGLU with clamped operands when
-    /// <c>mlp.swiglu_clamp</c> gives the layer a limit (with <c>mlp.swiglu_clamp_input</c> on the gate before the SiLU, see
+    /// <c>mlp.swiglu_clamp</c> gives the layer a limit (<c>mtp.mlp.swiglu_clamp</c> the draft layers) (with <c>mlp.swiglu_clamp_input</c> on the gate before the SiLU, see
     /// <see cref="ClampedSwigluActivation"/>), the model's activation otherwise.
     /// </summary>
     private IMlpActivation MlpActivation(string p)
     {
         int layer = TrunkLayer(p);
-        return layer >= 0 && layer < _hp.MlpSwigluClamp.Length && _hp.MlpSwigluClamp[layer] > 0f
-            ? new ClampedSwigluActivation(_hp.MlpSwigluClamp[layer], _hp.MlpSwigluClampInput)
-            : _activation;
+        float limit = layer < 0 ? _hp.DraftMlpSwigluClamp : layer < _hp.MlpSwigluClamp.Length ? _hp.MlpSwigluClamp[layer] : 0f;
+        return limit > 0f ? new ClampedSwigluActivation(limit, _hp.MlpSwigluClampInput) : _activation;
     }
 
     // The trunk layer index of a weight prefix ("layers.{i}."), -1 for the draft layers ("mtp.layers.{j}.").

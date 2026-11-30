@@ -25,6 +25,13 @@ internal unsafe interface IFloatLanes<TSelf>
     /// <summary>a * b + c.</summary>
     public static abstract TSelf Fma(TSelf a, TSelf b, TSelf c);
 
+    /// <summary>
+    /// a * *b + c with *b broadcast to every lane. Use this rather than <c>Fma(a, Broadcast(*b), c)</c> in hot loops: the JIT folds the
+    /// broadcast into the multiply-add only when it sees the load directly (<c>vfmadd231ps zmm, zmm, [mem]{1to16}</c> on AVX-512), while
+    /// the struct from <see cref="Broadcast"/> costs a separate <c>vbroadcastss</c> per multiply-add (#305).
+    /// </summary>
+    public static abstract TSelf FmaBroadcast(TSelf a, float* b, TSelf c);
+
     /// <summary>a * b.</summary>
     public static abstract TSelf Multiply(TSelf a, TSelf b);
 
@@ -37,11 +44,20 @@ internal unsafe interface IFloatLanes<TSelf>
     /// <summary>Lane-wise maximum.</summary>
     public static abstract TSelf Max(TSelf a, TSelf b);
 
+    /// <summary>
+    /// Lane-wise maximum in the platform's native form (one <c>maxps</c> on x86: <paramref name="b"/> where either lane is NaN, either
+    /// zero for ±0), which is several instructions cheaper than the IEEE <see cref="Max"/>.
+    /// </summary>
+    public static abstract TSelf MaxNative(TSelf a, TSelf b);
+
     /// <summary>Lane-wise minimum.</summary>
     public static abstract TSelf Min(TSelf a, TSelf b);
 
     /// <summary>Lane-wise e^x.</summary>
     public static abstract TSelf Exp(TSelf x);
+
+    /// <summary>Lane-wise e^x for x &lt;= 0 or -∞ (cheaper and slightly less accurate than <see cref="Exp"/>; see <see cref="VectorExp"/>).</summary>
+    public static abstract TSelf ExpNonPositive(TSelf x);
 
     /// <summary>Lanes equal to negative infinity become zero.</summary>
     public static abstract TSelf ZeroIfNegativeInfinity(TSelf v);

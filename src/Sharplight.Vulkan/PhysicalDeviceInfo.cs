@@ -236,7 +236,8 @@ internal sealed unsafe class PhysicalDeviceInfo
         // VK_NV_cooperative_matrix2: workgroup-scope matrices with tensor-addressed / decoded loads. Our kernels use
         // 256-invocation workgroups with f16 inputs and f32 accumulation (the configuration llama.cpp also requires).
         if (CooperativeMatrix && Extensions.Contains("VK_NV_cooperative_matrix2") && coop2.cooperativeMatrixWorkgroupScope
-            && coop2.cooperativeMatrixFlexibleDimensions && coop2.cooperativeMatrixTensorAddressing && coop2.cooperativeMatrixBlockLoads)
+            && coop2.cooperativeMatrixFlexibleDimensions && coop2.cooperativeMatrixTensorAddressing && coop2.cooperativeMatrixBlockLoads
+            && coop2.cooperativeMatrixReductions && coop2.cooperativeMatrixConversions && coop2.cooperativeMatrixPerElementOperations)
         {
             uint fn = 0;
             api.vkGetPhysicalDeviceCooperativeMatrixFlexibleDimensionsPropertiesNV(pd, &fn, null);
@@ -437,8 +438,24 @@ internal sealed unsafe class PhysicalDeviceInfo
         return [.. missing];
     }
 
-    /// <summary><see cref="DeviceInfo.ConcurrentWorkgroups"/> of integrated GPUs and CPU implementations.</summary>
+    /// <summary><see cref="DeviceInfo.ConcurrentWorkgroups"/> of integrated GPUs and CPU implementations whose driver reports no compute units.</summary>
     private const int SmallDeviceWorkgroups = 64;
+
+    /// <summary>
+    /// <see cref="DeviceInfo.ConcurrentWorkgroups"/>: from <see cref="ComputeUnits"/> and <see cref="ThreadsPerComputeUnit"/> where the
+    /// driver reports them (VK_NV_shader_sm_builtins, VK_AMD_shader_core_properties), else 64 on integrated GPUs and CPU
+    /// implementations (a few dozen workgroups at once) and 0 (sized for a large GPU) on the others.
+    /// </summary>
+    private int ConcurrentWorkgroups()
+    {
+        int derived = DeviceInfo.ConcurrentWorkgroupsOf(ComputeUnits, ThreadsPerComputeUnit);
+        if (derived > 0)
+        {
+            return derived;
+        }
+
+        return Type is VkPhysicalDeviceType.IntegratedGpu or VkPhysicalDeviceType.Cpu ? SmallDeviceWorkgroups : 0;
+    }
 
     public DeviceInfo ToDeviceInfo(int index) => new()
     {
@@ -460,8 +477,7 @@ internal sealed unsafe class PhysicalDeviceInfo
         Features = Features,
         // Display-driving / host-memory-sharing GPUs get a watchdog-friendly submission size; discrete GPUs run flat out.
         SubmissionBudgetMs = Type == VkPhysicalDeviceType.IntegratedGpu ? 250 : 0,
-        // Integrated GPUs and CPU implementations run a few dozen workgroups at once; discrete GPUs are sized by default.
-        ConcurrentWorkgroups = Type is VkPhysicalDeviceType.IntegratedGpu or VkPhysicalDeviceType.Cpu ? SmallDeviceWorkgroups : 0,
+        ConcurrentWorkgroups = ConcurrentWorkgroups(),
         Capabilities = Describe(),
     };
 

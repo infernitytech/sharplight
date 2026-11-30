@@ -16,7 +16,7 @@ LENS=${LENS:-"512 2048 8192 32768"}; DEPTHS=${DEPTHS:-"32768"}; SEQS=${SEQS:-"16
 T=${RUN_TIMEOUT:-1800}
 CLI=$HERE/../samples/Sharplight.Cli/bin/Release/net11.0/sharplight
 BB=$HERE/BatchBench/bin/Release/net11.0/BatchBench
-case $PROV in cuda) LB=cuda13 ;; vulkan) LB=vulkan ;; *) echo "provider cuda or vulkan"; exit 2 ;; esac
+case $PROV in cuda) LB=${LLAMA_CUDA_BUILD:-cuda13} ;; vulkan) LB=vulkan ;; *) echo "provider cuda or vulkan"; exit 2 ;; esac
 LDIR=${LLAMA_ROOT:?LLAMA_ROOT}/runtime.llama-b11177-$LB
 llama() { local tool=$1; shift; LD_LIBRARY_PATH=$LDIR timeout "$T" "$LDIR/$tool" -m "$MODEL" -ngl 99 -fa 1 "$@"; }
 S=$OUT/sl_${NAME}_$PROV.txt; L=$OUT/llama_${NAME}_$PROV.txt
@@ -40,7 +40,7 @@ fi
 for D in $DEPTHS; do
   if [ "$WHICH" != llama ]; then
     # shellcheck disable=SC2086
-    r=$(timeout "$T" "$BB" "$MODEL" --provider "$PROV" --slots 2 --ctx $((D + 512)) --kv-tokens $((D + 1024)) --depth "$D" --batch 2048 --sizes 1 --modes greedy \
+    r=$(timeout "$T" "$BB" "$MODEL" --provider "$PROV" --slots ${SLOTS:-1} --ctx $((D + 512)) --kv-tokens $((D + 1024)) --depth "$D" --batch 2048 --sizes 1 --modes greedy \
       --reps 20 --feedback 2>&1 | grep -E '^\| [0-9]|rror|xception' | head -3)
     echo "[decode depth $D] ${r:-failed or timed out}" >> "$S"
   fi

@@ -114,7 +114,8 @@ public sealed class GgufImporter : IModelImporter
         string path, IReadOnlyDictionary<string, object> gguf, IReadOnlyList<GgufTensorInfo> tensors, IGgufArchitectureMapping mapping, GgufMetadataView view)
     {
         var attachments = new Dictionary<string, IWeightSource>(StringComparer.Ordinal);
-        var weights = MapWeights(path, tensors, mapping, view, attachments);
+        var fused = new SortedSet<string>(StringComparer.Ordinal);
+        var weights = MapWeights(path, tensors, mapping, view, attachments, fused);
         foreach (var (attachmentName, source) in mapping.SyntheticAttachments(view))
         {
             attachments.TryAdd(attachmentName, source);
@@ -142,13 +143,19 @@ public sealed class GgufImporter : IModelImporter
         string architecture = mapping.ResolveArchitecture(view);
         var metadata = MapMetadata(gguf, mapping, view);
         metadata[CanonicalKeys.Architecture] = architecture;
+        metadata[CanonicalKeys.SourceArchitecture] = view.GgufArchitecture;
+        if (fused.Count > 0)
+        {
+            metadata[CanonicalKeys.SourceFusedTensors] = fused.ToArray();
+        }
+
         mapping.RefineHyperParameters(metadata, view, weights);
         return (architecture, metadata, weights, attachments);
     }
 
-    /// <summary>Renames every tensor (splitting fused ones, adding synthetic ones) to its canonical weight, or adds it to <paramref name="attachments"/>.</summary>
+    /// <summary>Renames every tensor (splitting fused ones, adding synthetic ones) to its canonical weight, or adds it to <paramref name="attachments"/>; <paramref name="fused"/> receives the splits (<see cref="CanonicalKeys.SourceFusedTensors"/>).</summary>
     private static Dictionary<string, WeightInfo> MapWeights(string path, IReadOnlyList<GgufTensorInfo> tensors, IGgufArchitectureMapping mapping, GgufMetadataView view,
-        Dictionary<string, IWeightSource> attachments)
+        Dictionary<string, IWeightSource> attachments, SortedSet<string> fused)
     {
         var weights = new Dictionary<string, WeightInfo>(StringComparer.Ordinal);
         var unmapped = new List<string>();
@@ -174,6 +181,11 @@ public sealed class GgufImporter : IModelImporter
 
             if (mapping is IGgufSplitMapping splitter && splitter.Split(tensor.Name, info, view) is { } parts)
             {
+                if (GgufFusedTensor.Of(tensor.Name, info, parts) is { } split)
+                {
+                    fused.Add(split.Format());
+                }
+
                 foreach (var part in parts)
                 {
                     AddWeight(weights, path, part.Name, mapping.MapWeight(part, view));

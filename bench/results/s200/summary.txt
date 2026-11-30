@@ -1,0 +1,8 @@
+
+## ab: tok/s, best per round / median of 5 per round; best of rounds and median of medians vs old
+N=96: old best 5601/5541/5537 med 5598/5532/5525 (best +0.0%, med +0.0%)  new best 5600/5538/5527 med 5591/5533/5514 (best -0.0%, med +0.0%)
+N=512: old best 9102/9011/9001 med 8593/8489/8461 (best +0.0%, med +0.0%)  new best 9100/9018/8984 med 8561/8488/8461 (best -0.0%, med -0.0%)
+N=1024: old best 8829/8779/8742 med 8691/8622/8611 (best +0.0%, med +0.0%)  new best 8840/8760/8737 med 8680/8611/8592 (best +0.1%, med -0.1%)
+N=2048: old best 8750/8694/8674 med 8679/8626/8605 (best +0.0%, med +0.0%)  new best 8786/8728/8712 med 8713/8652/8636 (best +0.4%, med +0.3%)
+N=4096: old best 8358/8318/8313 med 8324/8283/8267 (best +0.0%, med +0.0%)  new best 8397/8354/8339 med 8364/8315/8302 (best +0.5%, med +0.4%)
+N=8192: old best 7773/7745/7732 med 7734/7703/7692 (best +0.0%, med +0.0%)  new best 7817/7788/7778 med 7783/7746/7741 (best +0.6%, med +0.6%)

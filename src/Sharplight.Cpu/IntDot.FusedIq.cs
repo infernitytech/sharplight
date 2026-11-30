@@ -10,8 +10,20 @@ namespace Sharplight.Cpu;
 // 2 * 62 * 127 < 32768), summed to int32 lanes and scaled once in float. No decoded row is written, unlike Decode + Dot.
 internal static unsafe partial class IntDot
 {
-    /// <summary>Whether <paramref name="f"/> has a two-row fused dot (<see cref="FusedDot2"/>): Q4_K and Q6_K with AVX2.</summary>
-    public static bool HasFusedDot2(WeightFormat f) => HasFusedDot(f) && f is WeightFormat.Q4_K or WeightFormat.Q6_K;
+    /// <summary>
+    /// Whether <paramref name="f"/> has a two-row fused dot (<see cref="FusedDot2"/>): Q4_K and Q6_K with AVX2, every
+    /// <see cref="HasSdotFusedDot"/> format (Q8_0, Q4_0, Q4_1, Q5_0, Q5_1, Q4_K, Q5_K, Q6_K, IQ4_NL, IQ4_XS) on the Arm64 tiers.
+    /// </summary>
+    public static bool HasFusedDot2(WeightFormat f) => HasFusedDot(f) && (UsesSdotFusedDot || f is WeightFormat.Q4_K or WeightFormat.Q6_K);
+
+    /// <summary>
+    /// Whether the decode loops should take rows of <paramref name="f"/> in pairs (<see cref="FusedDot2"/>) on this tier: every
+    /// <see cref="HasFusedDot2"/> format but those whose pair pass was slower than one row at a time in macos.yml's
+    /// <c>IntDotSdotTests.MatvecMicroBench</c> (#344, benchmarks §183.1, Neoverse N2): Q5_1 on every sdot form (0.86x on <c>neon</c>,
+    /// 0.97x on <c>neondot</c>) and Q5_0 on the <c>neon</c> widening form (0.96x; 1.20x on <c>neondot</c>).
+    /// </summary>
+    public static bool PrefersFusedDot2(WeightFormat f) => HasFusedDot2(f)
+        && !(UsesSdotFusedDot && (f == WeightFormat.Q5_1 || (f == WeightFormat.Q5_0 && s_sdotKind == SdotNeonWiden)));
 
     /// <summary>
     /// <see cref="FusedDot"/> of two weight rows with one activation row in one pass, each result the same bit for bit as alone
@@ -19,7 +31,11 @@ internal static unsafe partial class IntDot
     /// </summary>
     public static void FusedDot2(WeightFormat f, byte* row0, byte* row1, Q8Row x, int k, out float r0, out float r1)
     {
-        if (f == WeightFormat.Q4_K)
+        if (UsesSdotFusedDot)
+        {
+            FusedDot2SdotHost(f, row0, row1, x, k, out r0, out r1);
+        }
+        else if (f == WeightFormat.Q4_K)
         {
             DotQ4KAvx2x2(row0, row1, x, k, out r0, out r1);
         }
@@ -29,17 +45,22 @@ internal static unsafe partial class IntDot
         }
     }
 
-    /// <summary>Whether <paramref name="f"/> has a fused dot (<see cref="FusedDot"/>) on this host: the grid formats with AVX2.</summary>
-    public static bool HasFusedDot(WeightFormat f) => CpuIsa.Use256 && Avx2.IsSupported
-        && f is WeightFormat.IQ2_XXS or WeightFormat.IQ2_XS or WeightFormat.IQ2_S or WeightFormat.IQ3_XXS or WeightFormat.IQ3_S or WeightFormat.MXFP4
-            or WeightFormat.Q4_K or WeightFormat.Q6_K;
+    /// <summary>
+    /// Whether <paramref name="f"/> has a fused dot (<see cref="FusedDot"/>) on this host: the grid formats, MXFP4, Q4_K and Q6_K with AVX2;
+    /// Q8_0, Q4_0, Q4_1, Q5_0, Q5_1, Q4_K, Q5_K, Q6_K, IQ4_NL and IQ4_XS on the Arm64 tiers (<see cref="HasSdotFusedDot"/>).
+    /// </summary>
+    public static bool HasFusedDot(WeightFormat f) => UsesSdotFusedDot
+        ? HasSdotFusedDot(f)
+        : CpuIsa.Use256 && Avx2.IsSupported
+            && f is WeightFormat.IQ2_XXS or WeightFormat.IQ2_XS or WeightFormat.IQ2_S or WeightFormat.IQ3_XXS or WeightFormat.IQ3_S or WeightFormat.MXFP4
+                or WeightFormat.Q4_K or WeightFormat.Q6_K;
 
     /// <summary>Dot product of one weight row in format <paramref name="f"/> (<see cref="HasFusedDot"/>) with a quantized activation row.</summary>
     /// <param name="f">The weight format.</param>
     /// <param name="row">The weight row, <paramref name="k"/> values.</param>
     /// <param name="x">The activation row.</param>
-    /// <param name="k">Row length, a multiple of the format's block (256; 32 for MXFP4).</param>
-    public static float FusedDot(WeightFormat f, byte* row, Q8Row x, int k) => f switch
+    /// <param name="k">Row length, a multiple of the format's block (256; 32 for MXFP4, Q8_0, Q4_0, Q4_1, Q5_0, Q5_1 and IQ4_NL).</param>
+    public static float FusedDot(WeightFormat f, byte* row, Q8Row x, int k) => UsesSdotFusedDot ? FusedDotSdotHost(f, row, x, k) : f switch
     {
         WeightFormat.IQ2_XXS => DotIq2XxsAvx2(row, x, k),
         WeightFormat.IQ2_XS => DotIq2XsAvx2(row, x, k),

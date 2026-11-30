@@ -173,4 +173,34 @@ internal static class Selectors
 
     /// <summary><c>arrayWithObject:</c>.</summary>
     internal static readonly nint ArrayWithObject = ObjCRuntime.RegisterSelector("arrayWithObject:");
+
+    /// <summary><c>respondsToSelector:</c>.</summary>
+    internal static readonly nint RespondsToSelector = ObjCRuntime.RegisterSelector("respondsToSelector:");
+
+    /// <summary><c>newResidencySetWithDescriptor:error:</c> (MTLDevice, macOS 15).</summary>
+    internal static readonly nint NewResidencySetWithDescriptor = ObjCRuntime.RegisterSelector("newResidencySetWithDescriptor:error:");
+
+    /// <summary><c>setInitialCapacity:</c> (MTLResidencySetDescriptor).</summary>
+    internal static readonly nint SetInitialCapacity = ObjCRuntime.RegisterSelector("setInitialCapacity:");
+
+    /// <summary><c>setLabel:</c>.</summary>
+    internal static readonly nint SetLabel = ObjCRuntime.RegisterSelector("setLabel:");
+
+    /// <summary><c>addAllocation:</c> (MTLResidencySet).</summary>
+    internal static readonly nint AddAllocation = ObjCRuntime.RegisterSelector("addAllocation:");
+
+    /// <summary><c>removeAllocation:</c> (MTLResidencySet).</summary>
+    internal static readonly nint RemoveAllocation = ObjCRuntime.RegisterSelector("removeAllocation:");
+
+    /// <summary><c>commit</c> is shared with command buffers (<see cref="Commit"/>); <c>requestResidency</c> (MTLResidencySet).</summary>
+    internal static readonly nint RequestResidency = ObjCRuntime.RegisterSelector("requestResidency");
+
+    /// <summary><c>endResidency</c> (MTLResidencySet).</summary>
+    internal static readonly nint EndResidency = ObjCRuntime.RegisterSelector("endResidency");
+
+    /// <summary><c>addResidencySet:</c> (MTLCommandQueue).</summary>
+    internal static readonly nint AddResidencySet = ObjCRuntime.RegisterSelector("addResidencySet:");
+
+    /// <summary><c>removeResidencySet:</c> (MTLCommandQueue).</summary>
+    internal static readonly nint RemoveResidencySet = ObjCRuntime.RegisterSelector("removeResidencySet:");
 }

@@ -37,6 +37,8 @@ internal sealed class EngineSequence
     public long DeadlineTicks { get; set; } = long.MaxValue;
     public long QueueDeadlineTicks { get; set; } = long.MaxValue;
     public CancellationTokenRegistration Registration { get; set; }
+    /// <summary>The steering factor of the request's reasoning effort (<see cref="SequenceInput.SteeringScale"/>); null = the decoder's default.</summary>
+    public float? SteeringScale { get; set; }
 
     /// <summary>Set from any thread; the scheduler finishes the request at its next step boundary.</summary>
     public volatile bool CancelRequested;

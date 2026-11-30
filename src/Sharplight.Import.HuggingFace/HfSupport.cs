@@ -17,8 +17,7 @@ public static class HfSupport
     /// </summary>
     private static readonly HashSet<string> s_unsupportedMethods = new(StringComparer.OrdinalIgnoreCase)
     {
-        "exllama", "exl3",
-        "spqr",
+        "exllama",
     };
 
     /// <summary>ModelOpt algorithms whose weights are read (<see cref="HfFp8Weights"/>, <see cref="HfFp4Weights"/>).</summary>
@@ -72,7 +71,7 @@ public static class HfSupport
     /// with 8-bit float weights, ModelOpt <c>FP8</c>), NVFP4 (ModelOpt, compressed-tensors), MXFP4 (compressed-tensors; <c>mxfp4</c>
     /// for gpt-oss, AMD Quark), GPTQ (2, 3, 4 and 8 bits), AWQ (<c>gemm</c> / <c>gemv</c> / <c>gemv_fast</c> / <c>marlin</c>), GPTQ Marlin, compressed-tensors integer weights,
     /// bitsandbytes (NF4, FP4, LLM.int8), HQQ, EETQ, optimum-quanto, torchao int8 / float8, MLX quantization (affine and the <c>mxfp4</c> / <c>nvfp4</c> / <c>mxfp8</c> modes), AutoRound (GPTQ / AWQ packings)
-    /// and AQLM (dequantized while read). Not read: the methods with codebook or framework-specific layouts (EXL2, torchao int4, ...).
+    /// and AQLM, HIGGS, VPTQ, EXL2, EXL3, SpQR, FP-Quant (dequantized while read). Not read: torchao int4 / intx, act-order Marlin and other framework-specific layouts.
     /// </summary>
     /// <param name="configJson">The text of <c>config.json</c> (its <c>quantization_config</c>).</param>
     /// <param name="quantizationConfigJson">The text of <c>hf_quant_config.json</c> when the checkpoint has one (ModelOpt), else null.</param>
@@ -159,9 +158,17 @@ public static class HfSupport
             case "exl2":
                 // ExLlamaV2 checkpoints rarely declare a method; their q_weight / q_groups tensors are decoded to F16 (HfExl2Weights).
                 return new HfQuantizationSupport(method, SupportLevel.Supported);
+            case "exl3":
+                // ExLlamaV3 trellis codes with Hadamard rotations on both sides, decoded to F16 (HfExl3Weights).
+                return new HfQuantizationSupport(method, SupportLevel.Supported);
             case "vptq":
                 // Codebook vectors (with residual, outlier, permutation and column normalization) decoded to dense weights (HfVptqWeights).
                 return new HfQuantizationSupport(method, SupportLevel.Supported);
+            case "spqr":
+                // 3-bit 16 x 16 tiles with second-order statistics, sparse outliers and an input permutation, decoded to F16 (HfSpqrWeights).
+                return new HfQuantizationSupport($"{method} ({HfPackedBits.Int(settings, "bits", 3)}-bit)",
+                    HfPackedBits.Int(settings, "bits", 3) == 3 && HfPackedBits.Int(settings, "beta1", 16) == 16 && HfPackedBits.Int(settings, "beta2", 16) == 16
+                        ? SupportLevel.Supported : SupportLevel.Unsupported);
             case "aqlm":
                 // Dequantized to the codebook dtype while the weights are read (HfAqlmWeights).
                 return new HfQuantizationSupport(method, SupportLevel.Supported);

@@ -18,6 +18,9 @@ internal sealed partial class Qwen35HfMapping : IHfArchitectureMapping
     /// <inheritdoc/>
     public string Architecture => "qwen3_5";
 
+    /// <summary>Whether <c>vision_config</c> describes a Qwen tower (false when a wrapping mapping reads another tower, MiniCPM-V 4.6).</summary>
+    internal bool QwenVision { get; init; } = true;
+
     /// <inheritdoc/>
     public IReadOnlyList<string> ModelTypes { get; } = ["qwen3_5", "qwen3_5_text", "qwen3_5_moe", "qwen3_5_moe_text", Qwen3NextModelType, Qwen4ExpModelType, Qwen4ExpTextModelType, CloverModelType];
 
@@ -79,7 +82,11 @@ internal sealed partial class Qwen35HfMapping : IHfArchitectureMapping
         }
 
         // TODO: rope scaling (yarn / linear) parameters are not mapped yet; the adapter does not consume them.
-        QwenVisionHfMapping.AddVisionHyperParameters(c, md, Architecture);
+        if (QwenVision)
+        {
+            QwenVisionHfMapping.AddVisionHyperParameters(c, md, Architecture);
+        }
+
         return md;
     }
 

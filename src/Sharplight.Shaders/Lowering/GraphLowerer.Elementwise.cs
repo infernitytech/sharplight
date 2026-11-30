@@ -38,6 +38,8 @@ public sealed partial class GraphLowerer
         var shape = BoundShape(shapeValue);
         var loads = new Dictionary<int, string?>();
         var intLocals = new HashSet<string>(StringComparer.Ordinal);
+        SlotSumSource? slotSum = null;
+        string? slotSumStatement = null, plainStatement = null;
 
         int Input(Value v)
         {
@@ -66,6 +68,20 @@ public sealed partial class GraphLowerer
                 loads.TryAdd(indices, null);
                 var local = "g" + table + "_" + indices;
                 statements.Add($"float {local} = {RowGatherLoad(inputs[table], table, inputs[indices], indices)};");
+                return names[v] = local;
+            }
+
+            if (normTail is not null && normHead is null && slotSum is null && _slotSums.TryGetValue(v, out var slots) && slots is not null)
+            {
+                // A routed expert sum: read from its launch's output, or the slots' rows summed here, in its launch's order.
+                slotSum = slots;
+                int routed = Input(v);
+                int first = inputs.Count;
+                inputs.AddRange(slots.Slots);
+                var local = "rs" + routed;
+                plainStatement = $"float {local} = a{routed};";
+                slotSumStatement = $"float {local} = {string.Join(" + ", slots.Slots.Select((_, s) => "a" + (first + s)))};";
+                statements.Add(plainStatement);
                 return names[v] = local;
             }
 
@@ -117,7 +133,7 @@ public sealed partial class GraphLowerer
             EmitRowNormKernel($"{prefix}fused[{label}]+{normTail.Op.Name}", [.. normHead is null ? [] : new[] { normHead }, .. group, normTail], shape,
                 shapeValue.Symbol, inputs, preStmts: statements, normExpr: names[normTail.Inputs[0]], pass1Outputs: outs, postStmts: [],
                 pass2Outputs: [(Produce(normTail.Output), "nrm")], weight, normTail.Op.Name == "RmsNorm" ? 0 : 1, normTail.Attributes.Get<float>("eps"), [normTail.Output],
-                head);
+                head, slotSum is null ? null : ([.. statements.Select(s => s == plainStatement ? slotSumStatement! : s)], slotSum.Serves));
             return;
         }
 
@@ -167,7 +183,8 @@ public sealed partial class GraphLowerer
     /// </summary>
     private void EmitRowNormKernel(string name, IEnumerable<Node> nodes, long[] shape, string? symbol, List<TensorRef> inputs,
         List<string> preStmts, string normExpr, List<(TensorRef Ref, string Expr)> pass1Outputs, List<string> postStmts,
-        List<(TensorRef Ref, string Expr)> pass2Outputs, TensorRef? w, int mode, float eps, IReadOnlyList<Value>? pass2Values = null, RowNormHead? head = null)
+        List<(TensorRef Ref, string Expr)> pass2Outputs, TensorRef? w, int mode, float eps, IReadOnlyList<Value>? pass2Values = null, RowNormHead? head = null,
+        (List<string> PreStatements, Func<Bindings, bool> Serves)? alternative = null)
     {
         pass2Outputs = [.. pass2Outputs];
         int valueOutputs = pass2Outputs.Count;
@@ -179,12 +196,12 @@ public sealed partial class GraphLowerer
         long prefillRows = NormCopyPrefillMinRows;
         long rowLength = shape[^1];
         int wideThreads = RowNormWideThreads(rowLength);
-        RowNormKernelSource Source(IReadOnlyDictionary<int, string> pass2Guards, int threads) => new()
+        RowNormKernelSource Source(IReadOnlyDictionary<int, string> pass2Guards, int threads, List<string> statements) => new()
         {
             Threads = threads,
             Shape = shape,
             Inputs = inputs,
-            PreStatements = preStmts,
+            PreStatements = statements,
             NormExpression = normExpr,
             Pass1Outputs = pass1Outputs,
             PostStatements = postStmts,
@@ -212,34 +229,40 @@ public sealed partial class GraphLowerer
         long wideMaxRows = Math.Max(_opt.ComputeUnits, 1);
         Func<Bindings, bool> wide = b => wideThreads > 0 && rowCount(b) <= wideMaxRows;
         List<KernelVariant> Variants(IReadOnlyDictionary<int, string> pass2Guards, Func<Bindings, bool> when)
+            => alternative is not { } alt ? VariantsOf(pass2Guards, when, preStmts)
+                : [.. VariantsOf(pass2Guards, b => when(b) && alt.Serves(b), alt.PreStatements), .. VariantsOf(pass2Guards, b => when(b) && !alt.Serves(b), preStmts)];
+        List<KernelVariant> VariantsOf(IReadOnlyDictionary<int, string> pass2Guards, Func<Bindings, bool> when, List<string> statements)
         {
-            var normal = _compiler.Compile("elementwise.slang", Source(pass2Guards, RowNormThreads).Build(), "main", _opt.Target, Macros(), _opt.Cache);
+            var normal = _compiler.Compile("elementwise.slang", Source(pass2Guards, RowNormThreads, statements).Build(), "main", _opt.Target, Macros(), _opt.Cache);
             if (wideThreads == 0)
             {
                 return [new KernelVariant(when, normal, grid)];
             }
 
-            var wideKernel = _compiler.Compile("elementwise.slang", Source(pass2Guards, wideThreads).Build(), "main", _opt.Target, Macros(), _opt.Cache);
+            var wideKernel = _compiler.Compile("elementwise.slang", Source(pass2Guards, wideThreads, statements).Build(), "main", _opt.Target, Macros(), _opt.Cache);
             return [new KernelVariant(b => when(b) && wide(b), wideKernel, grid), new KernelVariant(b => when(b) && !wide(b), normal, grid)];
         }
 
         var variants = Variants(guards, _ => true);
         if (prefill.Count > 0)
         {
-            // From prefillRows rows the norm writes the GEMMs' copies; it also skips the f32 rows of those values when every reader
-            // takes the copy there, which is known once the whole segment is lowered (until then the kernel writing them is chosen).
+            // From prefillRows rows (up to the value's _prefillCopyMaxRows, where its readers switch to the int8 GEMMs) the norm writes
+            // the GEMMs' copies; it also skips the f32 rows of those values for those steps when every reader takes the copy there,
+            // which is known once the whole segment is lowered (until then the kernel writing them is chosen).
             var skipGuards = new Dictionary<int, string>(guards);
             for (int i = 0; i < valueOutputs && pass2Values is not null && i < pass2Values.Count; i++)
             {
                 if (prefill.Contains(pass2Values[i]))
                 {
-                    skipGuards[i] = $"p.rows < {prefillRows}u";
+                    skipGuards[i] = _prefillCopyMaxRows.TryGetValue(pass2Values[i], out long upTo)
+                        ? $"(p.rows < {prefillRows}u || p.rows > {upTo}u)"
+                        : $"p.rows < {prefillRows}u";
                 }
             }
 
             bool skip = false;
             var values = prefill.ToArray();
-            _deferredCopyChecks.Add(() => skip = values.All(v => ReadersUseCopy(v, prefillRows)));
+            _deferredCopyChecks.Add(() => skip = values.All(v => ReadersUseCopy(v, prefillRows, _prefillCopyMaxRows.GetValueOrDefault(v, long.MaxValue))));
             variants = [.. Variants(guards, _ => !skip), .. Variants(skipGuards, _ => skip)];
         }
 

@@ -167,6 +167,9 @@ internal sealed unsafe partial class CpuCompiledSegment
             case "MatMulId":
                 LowerMatMulId(n);
                 return;
+            case "ExpertPrefetch":
+                LowerExpertPrefetch(n);
+                return;
             case "BatchMatMul":
                 LowerBatchMatMul(n);
                 return;
@@ -189,6 +192,9 @@ internal sealed unsafe partial class CpuCompiledSegment
 
             case "CausalConv1d":
                 LowerCausalConv1d(n);
+                return;
+            case "RoundNvfp4":
+                LowerRoundNvfp4(n);
                 return;
             case "WindowPool":
                 LowerWindowPool(n);
@@ -216,6 +222,9 @@ internal sealed unsafe partial class CpuCompiledSegment
                 return;
             case "Unique":
                 LowerUnique(n);
+                return;
+            case "ImageDecode":
+                LowerImageDecode(n);
                 return;
             case "Dft":
                 LowerDft(n);

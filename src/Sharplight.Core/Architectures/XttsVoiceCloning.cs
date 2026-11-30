@@ -50,7 +50,7 @@ internal sealed class XttsVoiceCloning : IDisposable
     {
         ArgumentNullException.ThrowIfNull(recording);
         var mono = recording.ToMono().Samples;
-        var audio22 = AudioResampler.Resample(mono, 1, recording.SampleRate, Rate22);
+        var audio22 = AudioResampler.Resample(mono.Span, 1, recording.SampleRate, Rate22);
         audio22 = audio22.AsSpan(0, Math.Min(audio22.Length, _maxSeconds * Rate22)).ToArray();
         for (int i = 0; i < audio22.Length; i++)
         {

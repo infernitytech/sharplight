@@ -17,6 +17,9 @@ internal sealed unsafe partial class CpuCompiledSegment
     /// <summary>Consumers of every value inside this segment.</summary>
     private readonly Dictionary<Value, List<Node>> _consumers = [];
 
+    /// <summary>The value the last <see cref="AbsorbEpilogue"/> call's op finally writes (its last absorbed node's output, or its own output).</summary>
+    private Value? _epilogueEnd;
+
     /// <summary>Nodes computed by the epilogue of an earlier op; lowering skips them.</summary>
     private readonly HashSet<Node> _absorbed = [];
 
@@ -53,10 +56,13 @@ internal sealed unsafe partial class CpuCompiledSegment
     /// Absorbs the elementwise tail of an op producing <paramref name="y"/> (value <paramref name="output"/>): with
     /// <paramref name="columnBias"/>, an Add of a constant vector over the last axis; then an Add of a same-shaped, already
     /// computed dense tensor; then one unary activation, each the sole consumer of the previous value. The absorbed nodes'
-    /// outputs alias <paramref name="y"/>. Returns null when nothing can be fused.
+    /// outputs alias <paramref name="y"/>. With <paramref name="shortcut"/> (channels-last convs, #310), an Add after the
+    /// activation (or one whose addend has other strides than <paramref name="y"/>) of a channels-last view with uniform pixels
+    /// becomes <see cref="OutputEpilogue.Shortcut"/>. With <paramref name="stridedShortcut"/> (channels-last depthwise convs, #330)
+    /// that addend may have any rank-4 strides (e.g. an NCHW attention output). Returns null when nothing can be fused.
     /// </summary>
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
-    private OutputEpilogue? AbsorbEpilogue(Value output, TRef y, bool columnBias = false)
+    private OutputEpilogue? AbsorbEpilogue(Value output, TRef y, bool columnBias = false, bool shortcut = false, bool stridedShortcut = false)
     {
         TRef? biasVector = null;
         long columns = output.Shape.Rank > 0 && !output.Shape[-1].IsSymbolic ? output.Shape[-1].Fixed : 0;
@@ -104,6 +110,34 @@ internal sealed unsafe partial class CpuCompiledSegment
             absorbed.Add(silu.Mul);
         }
 
+        TRef? shortcutRef = null;
+        if (absorbed.Count > 0)
+        {
+            current = absorbed[^1].Output;
+        }
+
+        if ((shortcut || stridedShortcut) && SoleConsumer(current) is { Op.Name: "Add" } post)
+        {
+            var other = post.Inputs[0] == current ? post.Inputs[1] : post.Inputs[0];
+            if (_refs.TryGetValue(other, out var r) && r.Type == Tensors.DataType.F32 && r.Rank == 4
+                && (stridedShortcut || ChannelsLast.UniformPixels(r)) && r.Sym == y.Sym && r.Dims.AsSpan().SequenceEqual(y.Dims)
+                && post.Output.Shape.Equals(output.Shape))
+            {
+                shortcutRef = r;
+                absorbed.Add(post);
+            }
+        }
+
+        if (shortcutRef is null && activation is null && residual is { } res && (stridedShortcut || (shortcut && ChannelsLast.UniformPixels(res)))
+            && _concatSlots.ContainsKey(absorbed[^1].Output))
+        {
+            // Without an activation the residual Add is the same sum read as a shortcut, which leaves the output free to be
+            // written into its concat (PSA's ffn residual, #330); a residual pins the output to a buffer of its own.
+            shortcutRef = res;
+            residual = null;
+        }
+
+        _epilogueEnd = absorbed.Count == 0 ? output : absorbed[^1].Output;
         if (absorbed.Count == 0)
         {
             return null;
@@ -118,6 +152,7 @@ internal sealed unsafe partial class CpuCompiledSegment
         return new OutputEpilogue
         {
             ColumnBias = biasVector, Columns = Math.Max(1, columns), Residual = residual, Activation = activation, Scale = scale, Bias = bias,
+            Shortcut = shortcutRef, ShortcutPixelStride = shortcutRef is null || stridedShortcut ? 0 : ChannelsLast.PixelStride(shortcutRef),
         };
     }
 

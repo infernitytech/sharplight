@@ -60,6 +60,9 @@ public sealed class SpeechPackageTests : IDisposable
     [InlineData("parakeet-tdt-0.6b-v3", "vulkan")]
     [InlineData("nemotron-3.5-asr-streaming-0.6b", "cpu")]
     [InlineData("Voxtral-Mini-4B-Realtime-2602", "cpu")]
+    [InlineData("GigaAM-v4", "cpu")]
+    [InlineData("GigaAM-v4-ctc", "cpu")]
+    [InlineData("GigaAM-Multilingual-v2", "cpu")]
     public async Task OtherFamiliesPackageAndTranscribeLikeTheirSources(string name, string device)
     {
         string source = SpeechEnvironment.HuggingFace(name);
@@ -126,7 +129,9 @@ public sealed class SpeechPackageTests : IDisposable
         TestHost.Converter.Convert(source, package);
         var logs = new List<string>();
         var vulkan = new VulkanProvider();
-        await PackagePrecompiler.PrecompileAsync(package, vulkan, vulkan.GetDevices()[0], new PrecompileOptions { Log = logs.Add },
+        var devices = vulkan.GetDevices();
+        var device = devices.FirstOrDefault(d => d.Kind == DeviceKind.DiscreteGpu) ?? devices[0];
+        await PackagePrecompiler.PrecompileAsync(package, vulkan, device, new PrecompileOptions { Log = logs.Add },
             cancellationToken: TestContext.Current.CancellationToken);
         Assert.Contains(logs, l => l.Contains("Component 'encoder'", StringComparison.Ordinal));
         Assert.Contains(logs, l => l.Contains("Component 'decoder'", StringComparison.Ordinal));

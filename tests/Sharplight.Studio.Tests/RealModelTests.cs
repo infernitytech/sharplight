@@ -102,7 +102,9 @@ public sealed class RealModelTests
         var request = new ModelLoadRequest("qwen", s_qwen, settings, []);
 
         var footprint = await runtime.EstimateFootprintAsync(request, ct);
-        Assert.InRange(footprint.WeightBytes, new FileInfo(s_qwen).Length / 2, new FileInfo(s_qwen).Length * 2);
+        // The test model may be a symbolic link to a shared file (#207).
+        long length = ModelFiles.LengthOf(s_qwen);
+        Assert.InRange(footprint.WeightBytes, length / 2, length * 2);
         Assert.True(footprint.StateBytes > 0 && footprint.ActivationBytes > 0);
 
         // The KV cache grows with the context and slots and shrinks with a quantized cache type.

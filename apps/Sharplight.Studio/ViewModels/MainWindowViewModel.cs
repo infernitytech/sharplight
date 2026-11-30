@@ -17,6 +17,8 @@ using Sharplight.Studio.ViewModels.Stats;
 using Sharplight.Studio.ViewModels.Tasks;
 using Sharplight.Studio.ViewModels.Updates;
 using Sharplight.Studio.ViewModels.Video;
+using Sharplight.Studio.ViewModels.Classify;
+using Sharplight.Studio.ViewModels.ThreeD;
 using Sharplight.Studio.ViewModels.TimeSeries;
 using Sharplight.Studio.ViewModels.Vision;
 using Sharplight.Studio.ViewModels.Welcome;
@@ -35,12 +37,14 @@ internal sealed partial class MainWindowViewModel : ObservableObject, INavigator
         Transcribe = new TranscribePageViewModel(services, this);
         Speak = new SpeakPageViewModel(services, this);
         Search = new SearchPageViewModel(services, this);
+        Classify = new ClassifyPageViewModel(services, this);
         Audio = new AudioPageViewModel(services, this);
         Image = new ImagePageViewModel(services, this);
         Video = new VideoPageViewModel(services, this);
         Enhance = new VideoEnhancementPageViewModel(services, this);
         Vision = new VisionPageViewModel(services, this);
         TimeSeries = new TimeSeriesPageViewModel(services, this);
+        ThreeD = new ThreeDPageViewModel(services, this);
         Tasks = new TasksPageViewModel(services, this);
         Models = new ModelsPageViewModel(services, this);
         Welcome = new WelcomePageViewModel(services, this, Models);
@@ -69,6 +73,9 @@ internal sealed partial class MainWindowViewModel : ObservableObject, INavigator
     /// <summary>Search page: embeddings over a folder of documents.</summary>
     public SearchPageViewModel Search { get; }
 
+    /// <summary>Classify page: text, zero-shot and token classification.</summary>
+    public ClassifyPageViewModel Classify { get; }
+
     /// <summary>Audio page: audio codecs and voice activity detection.</summary>
     public AudioPageViewModel Audio { get; }
 
@@ -86,6 +93,9 @@ internal sealed partial class MainWindowViewModel : ObservableObject, INavigator
 
     /// <summary>Time series page: forecasts of a column of a CSV file.</summary>
     public TimeSeriesPageViewModel TimeSeries { get; }
+
+    /// <summary>3D page: an image turned into a mesh or point cloud, shown in an orbit viewer.</summary>
+    public ThreeDPageViewModel ThreeD { get; }
 
     /// <summary>Tasks page: the model kinds and where each stands.</summary>
     public TasksPageViewModel Tasks { get; }

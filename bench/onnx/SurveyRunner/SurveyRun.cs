@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using Sharplight.Bench;
 using Sharplight.Cpu;
 using Sharplight.Cuda;
 using Sharplight.Graph;
@@ -44,7 +45,7 @@ internal sealed class SurveyRun
 
         IExecutionProvider provider = _options.ProviderName switch
         {
-            "cpu" => new CpuExecutionProvider(),
+            "cpu" => new CpuProvider(),
             CudaProvider.ProviderName => new CudaProvider(),
             _ => new VulkanProvider(),
         };
@@ -56,7 +57,7 @@ internal sealed class SurveyRun
             return 2;
         }
 
-        var deviceInfo = provider.GetDevices()[_options.DeviceIndex];
+        var deviceInfo = BenchDevices.Select(provider, _options.DeviceIndex);
         using var device = provider.OpenDevice(deviceInfo);
         _result["device"] = deviceInfo.ToString();
 

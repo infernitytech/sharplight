@@ -42,6 +42,13 @@ public sealed record GenerationRequest
     /// </summary>
     public string? CacheSalt { get; init; }
     /// <summary>
+    /// The reasoning effort of a model that steers its layers by effort (<see cref="IBatchDecoder.ReasoningEfforts"/>, Raon-1: <c>low</c>,
+    /// <c>medium</c>, <c>high</c>, ...; <c>none</c> = thinking off, which the prompt should turn off too); null = the model's default. Every
+    /// row of the sequence carries the effort's factor, and cached KV is only shared between requests with the same factor. Ignored by models
+    /// that don't steer; an effort the model doesn't know is rejected (<c>invalid_request</c>).
+    /// </summary>
+    public string? ReasoningEffort { get; init; }
+    /// <summary>
     /// Non-text content in the prompt (image or audio placeholders): its hashes are part of the prefix-cache key of the blocks it
     /// overlaps, so prompts with the same placeholder tokens but different content never share them.
     /// </summary>

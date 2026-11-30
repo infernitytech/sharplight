@@ -1,0 +1,15 @@
+== -DK=12288 -DN=4096 -DTT=2048
+main     regs 183     801.8 us     491941 cycles/block
+ring     regs 187     800.8 us     486287 cycles/block
+== -DK=12288 -DN=4096 -DTT=512
+main     regs 183     207.9 us     503616 cycles/block
+ring     regs 187     206.8 us     497247 cycles/block
+== -DK=4096 -DN=12288 -DTT=2048
+main     regs 183     832.5 us     169683 cycles/block
+ring     regs 187     823.3 us     167395 cycles/block
+== -DK=4096 -DN=4096 -DTT=512
+main     regs 183      80.6 us     181778 cycles/block
+ring     regs 187      78.8 us     177866 cycles/block
+== -DK=4096 -DN=12288 -DTT=2048 -DMQN_DUAL=1 -DMQN_Y8=1
+main     regs 190    1664.0 us     172730 cycles/block
+ring     regs 192    1680.4 us     174362 cycles/block

@@ -10,7 +10,7 @@ namespace Sharplight.Import.Gguf;
 /// rotated), a dense SiTU-GLU first block (<c>leading_dense_block_count</c>) and sigmoid-routed SiTU MoE with shared experts, on Raon_mHC
 /// hyper-connections (<c>hyper_connection.{count,epsilon,magnitude}</c>, <c>hc_{attn,ffn}_{fn,base,scale}</c> with the Helmert-chart mixing) whose
 /// streams are averaged before the output norm. KRAFTON's files also carry reasoning-effort steering vectors (<c>ffn_effort_steer</c>,
-/// <c>reasoning_effort.{names,alpha,default}</c>), which llama.cpp does not read; Sharplight applies the default effort's factor.
+/// <c>reasoning_effort.{names,alpha,default}</c>), which llama.cpp does not read; Sharplight applies the factor of each request's effort.
 /// </summary>
 internal sealed partial class LatentDecoderGgufMapping
 {
@@ -46,14 +46,21 @@ internal sealed partial class LatentDecoderGgufMapping
         md[a + "hyper_connections.pre_eps"] = 0f;
         md[a + "hyper_connections.chart_mixing"] = true;
         md[a + "hyper_connections.mixing_transposed"] = true;
-        if (DefaultEffortScale(g) is { } scale and not 0f)
+        if (Efforts(g) is { } efforts)
         {
-            md[a + "mlp.steering_scale"] = scale;
+            md[a + "reasoning_effort.names"] = efforts.Names;
+            md[a + "reasoning_effort.scales"] = efforts.Scales;
+            md[a + "reasoning_effort.default"] = efforts.Default;
+            md[a + "mlp.steering_scale"] = efforts.Scales[Array.IndexOf(efforts.Names, efforts.Default)];
         }
     }
 
-    /// <summary>The factor of <c>reasoning_effort.default</c> among <c>reasoning_effort.names</c> / <c>alpha</c>; null without steering keys.</summary>
-    private static float? DefaultEffortScale(GgufMetadataView g)
+    /// <summary>
+    /// The efforts of <c>reasoning_effort.names</c> with their <c>alpha</c> factors, plus <c>none</c> (thinking off) at its listed factor when that is
+    /// above 0, else <see cref="NoThinkingScale"/> (KRAFTON's remote code, vLLM and llama.cpp's <c>NO_THINKING_ALPHA</c>); null without steering keys
+    /// or with a default that is not listed.
+    /// </summary>
+    private static (string[] Names, float[] Scales, string Default)? Efforts(GgufMetadataView g)
     {
         if (g.Raw("reasoning_effort.default") is not string effort || g.Raw("reasoning_effort.names") is not Array names
             || g.Raw("reasoning_effort.alpha") is not Array alpha)
@@ -61,16 +68,31 @@ internal sealed partial class LatentDecoderGgufMapping
             return null;
         }
 
+        var list = new List<string> { "none" };
+        var scales = new List<float> { NoThinkingScale };
         for (int i = 0; i < names.Length && i < alpha.Length; i++)
         {
-            if (names.GetValue(i) as string == effort)
+            if (names.GetValue(i) is not string name)
             {
-                return Convert.ToSingle(alpha.GetValue(i), System.Globalization.CultureInfo.InvariantCulture);
+                continue;
             }
+
+            float value = Convert.ToSingle(alpha.GetValue(i), System.Globalization.CultureInfo.InvariantCulture);
+            if (name == "none")
+            {
+                scales[0] = value > 0f ? value : NoThinkingScale;
+                continue;
+            }
+
+            list.Add(name);
+            scales.Add(value);
         }
 
-        return null;
+        return effort == "none" || !list.Contains(effort) ? null : ([.. list], [.. scales], effort);
     }
+
+    /// <summary>The steering factor with thinking off when the file lists none above 0.</summary>
+    private const float NoThinkingScale = 0.1f;
 
     /// <summary>The per-layer tensors Raon-1 adds, GGUF suffix to canonical suffix.</summary>
     private static readonly Dictionary<string, string> s_raon1 = new(StringComparer.Ordinal)

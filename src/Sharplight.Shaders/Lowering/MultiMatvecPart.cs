@@ -2,7 +2,7 @@ namespace Sharplight.Shaders.Lowering;
 
 /// <summary>
 /// One member's split-K matvec launch as the multi-output matvec needs it (see <see cref="MultiGemmGroup.MatvecParts"/>):
-/// the f32 activations it reads, its weight, its output, the macros of its matvec variants its launch condition and row count.
+/// the f32 activations it reads, its weight, its output, the macros of its matvec variants, its launch condition and row count.
 /// </summary>
 /// <param name="Activations">The f32 activation rows the launch reads.</param>
 /// <param name="Weight">The member's weight matrix.</param>

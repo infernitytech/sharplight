@@ -45,7 +45,7 @@ public enum WeightRepack
     /// <summary>
     /// bf16 values → f16 values (same size), for the 16-bit library GEMM (<see cref="Runtime.DeviceFeatures.LibraryGemm"/>), which takes
     /// both operands in one type: the f16 activation copies of the generated GEMMs and the weights rounded to f16 as those GEMMs round
-    /// them on load. Kernels see <see cref="DataType.F16"/>.
+    /// them on load. Kernels see <see cref="Sharplight.Tensors.DataType.F16"/>.
     /// </summary>
     Bf16ToF16,
 }

@@ -1,0 +1,18 @@
+== 2026-11-28T17:05:06Z sharplight qwen38-27b vulkan A
+decoder: MultiSequenceDecoder, slots 32, vocab 248320, device sampling: True, KV paged 1024 x 16
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 64 steps after 64 warm-up steps (slots refilled to the depth before the warm-up and the timed steps); first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy | download |
+|---|---|---|---|---|
+| 1 | 28.4 | 886 / 677 | 18.80 / 18.93, 18.72; mean 18.98 ± 0.16 | 18.94 / 19.09, 18.77; mean 19.13 ± 0.15 |
+| 16 | 36.2 | 1126 / 821 | 28.98 / 29.13, 28.82; mean 29.15 ± 0.14 | 31.45 / 31.64, 28.79; mean 31.72 ± 0.22 |
+| 32 | 44.5 | 1126 / 821 | 39.02 / 39.17, 38.86; mean 39.19 ± 0.13 | 44.58 / 44.86, 38.81; mean 44.87 ± 0.16 |
+exit 0
+== 2026-11-28T17:08:04Z sharplight qwen38-27b vulkan B
+decoder: MultiSequenceDecoder, slots 32, vocab 248320, device sampling: True, KV paged 1024 x 16
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 64 steps after 64 warm-up steps (slots refilled to the depth before the warm-up and the timed steps); first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy | download |
+|---|---|---|---|---|
+| 1 | 30.1 | 886 / 677 | 18.80 / 18.95, 18.72; mean 18.99 ± 0.13 | 18.95 / 19.15, 18.78; mean 19.16 ± 0.15 |
+| 16 | 43.6 | 1126 / 821 | 29.23 / 64.54, 28.82; mean 74.87 ± 40.22 | 329.46 / 1000.66, 28.78; mean 1294.78 ± 1457.44 |
+| 32 | 268607.9 | 1126 / 821 | 38.92 / 39.04, 38.78; mean 3705.55 ± 18233.10 | 44.85 / 45.43, 38.81; mean 45.63 ± 0.74 |
+exit 0

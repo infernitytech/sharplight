@@ -45,6 +45,17 @@ internal sealed partial class DecoderGraphBuilder
             {
                 packedKv[slot.Slot] = (k, v);
             }
+            else if (_keyIndexer is not null && _keyIndexer.Options.IsSparse(il))
+            {
+                // Key-indexer layers attend NVFP4 keys and values; the indexer keeps key head 0 (rounded and raw) in a cache of its own.
+                var (attendedK, attendedV) = _keyIndexer.AttendedKeyValues(b, k, v, p);
+                b.CacheWrite(b.State(_kCache[slot.Slot]!), attendedK);
+                b.CacheWrite(b.State(_vCache[slot.Slot]!), attendedV);
+                if (_keyIndexerCache[slot.Slot] is { } keyCache)
+                {
+                    _keyIndexer.WriteKeys(b, keyCache, k, attendedK);
+                }
+            }
             else
             {
                 b.CacheWrite(b.State(_kCache[slot.Slot]!), k);
@@ -61,7 +72,10 @@ internal sealed partial class DecoderGraphBuilder
             return AttentionOutput(b, ExclusiveAttention(b, packed, ownValues, p, heads), h, p, heads, _hp.ValueDimOf(il));
         }
 
-        var selection = _blockIndexerCache[slot.Slot] is { } indexerKeys ? _blockIndexer!.Select(b, h, p, indexerKeys, rotate) : null;
+        var selection = _blockIndexerCache[slot.Slot] is { } indexerKeys ? _blockIndexer!.Select(b, h, p, indexerKeys, rotate)
+            : _keyIndexerCache[slot.Slot] is { } selectionKeys
+                ? _keyIndexer!.Select(b, q, selectionKeys, ref _keyIndexerPool, _keyIndexer.Options.SelectsPool(il), _keyIndexerPooled, p)
+                : null;
         var attention = ExclusiveAttention(b, CachedAttention(b, q, p, il, sourceSlot, selection), ownValues, p, heads);
         return AttentionOutput(b, attention, h, p, heads, _hp.ValueDimOf(il));
     }

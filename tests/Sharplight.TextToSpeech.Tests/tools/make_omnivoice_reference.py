@@ -10,6 +10,8 @@ Cases: "clone" (voice cloning from jfk.wav with its transcript) and "design" (an
   tokens.i32           [8, target_len]: the final codes
   audio.f32            the decoded waveform (no silence removal, no fades) scaled as the package does
 Usage: python make_omnivoice_reference.py <omnivoice package dir> <model dir> <jfk.wav> <out dir>
+Environment: OMNIVOICE_TEXT and OMNIVOICE_LANGUAGE replace the English sentence and "en" (#194: tokenaii/Replica-Harf-EG with Egyptian Arabic text,
+"egyptian arabic"). A fine-tune without audio_tokenizer/ needs it in <model dir> (the package would download eustlb/higgs-audio-v2-tokenizer, the same files).
 """
 import json, os, sys
 import numpy as np
@@ -24,7 +26,8 @@ torch.set_num_threads(4)
 model_dir, jfk, out = sys.argv[2], sys.argv[3], sys.argv[4]
 os.makedirs(out, exist_ok=True)
 model = OmniVoice.from_pretrained(model_dir, dtype=torch.float32, device_map="cpu").eval()
-TEXT = "Hello, this is a test of the OmniVoice speech model."
+TEXT = os.environ.get("OMNIVOICE_TEXT", "Hello, this is a test of the OmniVoice speech model.")
+LANGUAGE = os.environ.get("OMNIVOICE_LANGUAGE", "en")
 REF_TEXT = "And so my fellow Americans, ask not what your country can do for you, ask what you can do for your country."
 
 
@@ -53,9 +56,9 @@ def run(case, **kwargs):
         kwargs["voice_clone_prompt"] = prompt
         ref_tokens = prompt.ref_audio_tokens
         ref_rms = prompt.ref_rms
-    task = model._preprocess_all(text=TEXT, language="en", preprocess_prompt=False, **kwargs)
+    task = model._preprocess_all(text=TEXT, language=LANGUAGE, preprocess_prompt=False, **kwargs)
     target_len = task.target_lens[0]
-    audio = model.generate(text=TEXT, language="en", generation_config=cfg, **kwargs)[0]
+    audio = model.generate(text=TEXT, language=LANGUAGE, generation_config=cfg, **kwargs)[0]
     model.forward = original
     steps = len(calls)
     ids0, mask0, _ = calls[0]
@@ -70,7 +73,7 @@ def run(case, **kwargs):
         schedule.append(int(num))
         rem -= int(num)
     json.dump({
-        "text": TEXT, "ref_text": REF_TEXT if ref_tokens is not None else None, "language": "en", "instruct": kwargs.get("instruct"), "steps": steps,
+        "text": TEXT, "ref_text": REF_TEXT if ref_tokens is not None else None, "language": LANGUAGE, "instruct": kwargs.get("instruct"), "steps": steps,
         "target_len": target_len, "ref_len": int(ref_tokens.shape[-1]) if ref_tokens is not None else 0, "c_len": c_len, "ref_rms": ref_rms,
         "audio_len": int(audio.shape[-1]), "schedule": schedule,
     }, open(f"{out}/{case}_info.json", "w"), indent=1)

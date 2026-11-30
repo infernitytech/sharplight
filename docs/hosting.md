@@ -52,9 +52,16 @@ using (var lease = await host.AcquireAsync("bge", ModelKind.Embedding, cancellat
 ```
 
 Embedding and reranking models load through the task loader like every other task model (`TaskModelLoaderFactory`, as kinds
-`text-embedding` and `text-reranking` with `TextEmbeddingLoadDefaults`); a lease on any of them is an `ITaskClientModel`
+`text-embedding` and `text-reranking` with `TextEmbeddingLoadDefaults`). An `embedding` model without a `task` gets the client of what it
+is (`TaskKindClients.DetectEmbeddingTask`: ColBERT → `IMultiVectorEmbedder`, SPLADE → `ISparseEmbedder`, else `ITextEmbedder`); `task`
+can name it (`text-embedding`, `multi-vector-embedding`, `sparse-embedding`). A `reranker` takes cross-encoders and ColBERT models
+(MaxSim; `task` `text-reranking` or `multi-vector-embedding`). `task` models of the two new kinds are hosted as `Embedding` too. To serve
+one ColBERT file both as embedder and reranker, register it twice (an `embedding` and a `reranker` entry). A lease on any of them is an `ITaskClientModel`
 (`FindClient<ITextReranker>()`, `FindClient<ISpeechRecognizer>()` and the like). `TaskClientInstance` registers clients an application
-created itself.
+created itself. `task` models of kind `text-classification`, `zero-shot-classification` and `token-classification` (`ITextClassifier`,
+`IZeroShotTextClassifier`, `ITokenClassifier`) stay `Task` models and load with the same `TextEmbeddingLoadDefaults`; the server serves them on
+`/v1/classify`, `/v1/classify/zero-shot` and `/v1/classify/tokens` (a model hosts one kind: register an NLI checkpoint twice to use it for
+both `text-classification` and `zero-shot-classification`).
 
 ## Options and the JSON form
 
@@ -104,7 +111,8 @@ trailing commas allowed, sizes as bytes or `"2G"`):
 | `disabledFeatures` | device features no model may use (fallback testing, broken drivers) |
 | `defaults` | per-model settings for models that do not set their own: device, context, batch rows, slots, paged KV cache (`kvCacheTokens`), KV type, CPU offload, reduced precision, block-scaled FP8 (`blockScaledFp8`, below), queue limit, prefill chunk, step tokens (`stepTokens`, `minStepTokens`, `stepFloor`, `stepRowsPerSequence`, below), KV admission when the paged cache runs short (`kvAdmission`: `queue` or `preempt`, below), n-gram and MTP speculation, projector, chat template |
 
-Per model: `name`, `path`, `kind` (`chat` default, `embedding`, `reranker`, `task` with `task` = the task kind), `device`,
+Per model: `name`, `path`, `kind` (`chat` default, `embedding`, `reranker`, `task` with `task` = the task kind; optional for `embedding` /
+`reranker`, see above), `device`,
 `contextLength`, `batchTokens`, `slots`, `kvCacheTokens`, `kvCacheType`, `projector`, `chatTemplate`, `auxiliary` (files by role),
 `lazy`, `pinned`, `cpuOffload`, `blockScaledFp8`, `idleTimeoutSeconds`, `workers` (segment workers for the later pipeline stages), `description`. `HostedModelSettings.Resolve` merges a model with the defaults.
 
@@ -132,9 +140,11 @@ model's options: request callbacks, speculators, service defaults).
 
 | `device` | Placement |
 |---|---|
-| `auto` (default) | the GPU with the most free memory beyond the reserve, preferring one where a file-size estimate fits; the CPU when there is no GPU |
+| `auto` (default) | the GPU with the most free memory beyond the reserve, preferring one where a file-size estimate fits; discrete GPUs first: an integrated GPU (whose memory is system memory) is taken only when no discrete one could hold the model even with the host's other models unloaded, and never with CPU offload while there is a discrete GPU; the CPU when there is no GPU |
+| `gpu` | the preferred GPU (discrete first, then integrated) of the first available GPU provider |
+| `vulkan`, `cuda`, ... | the preferred device of that provider |
 | `cpu` | the CPU |
-| `0`, `1`, ... | the n-th device of the first available GPU provider |
+| `0`, `1`, ... | the n-th device of the first available GPU provider, in the provider's order (a Vulkan loader may list an integrated GPU first) |
 | `vulkan:1` | a device id (`provider:index`, as `DeviceInventory.Devices` lists them) |
 | `0,1` | the model is split over these devices in pipeline order, each weighted by its free memory beyond the reserve |
 

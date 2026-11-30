@@ -111,6 +111,11 @@ internal sealed unsafe partial class CpuCompiledSegment
         bool channelsLast = ChannelsLastEnabled && ChannelsLast.IsView(input) && n.Output.Shape.Rank == 4;
         var x = channelsLast ? input : Dense(input);
         var y = channelsLast ? NewChannelsLast(n.Output) : NewDense(n.Output);
+        if (channelsLast)
+        {
+            PlaceInConcat(n.Output, y);
+        }
+
         AddStep(new ResizeOp(x, y, a.Get("mode", "nearest"), a.Get("coord", "half_pixel"), a.Get("nearest_mode", "round_prefer_floor")), x, y);
         _refs[n.Output] = y;
     }

@@ -104,7 +104,7 @@ public class StableAudioTests
         // The client limits the peak to 1; the reference is raw.
         float peak = reference.Max(MathF.Abs);
         var expected = peak > 1 ? [.. reference.Select(v => v / peak)] : reference;
-        Report(gpu, "audio", audio.Samples, expected, tolerance * 5);
+        Report(gpu, "audio", audio.Samples.Span, expected, tolerance * 5);
     }
 
     [Fact]

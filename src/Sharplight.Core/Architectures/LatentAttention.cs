@@ -25,7 +25,9 @@ namespace Sharplight.Architectures;
 /// output gate: every head's value is multiplied by sigmoid of this projection of the layer input, per channel or per head, before the output projection),
 /// <c>attention.ssmax.{weight,bias}</c> (<see cref="ScalableSoftmax"/> on the query). A layer without <c>attention.kv_down.weight</c> writes no cache rows
 /// and attends the cache it is given (an earlier layer's, Mistral Large 4's shared key-value layers). <c>attention.k_rope_norm.weight</c> [rope] (dots.3):
-/// an RMS norm on the shared rotary key before its rotation.
+/// an RMS norm on the shared rotary key before its rotation. Gated norms (GigaChat4): <c>attention.q_down_norm.gate_{up,down}.weight</c> and
+/// <c>attention.kv_down_norm.gate_{up,down}.weight</c> gate the two norms (<see cref="GatedRmsNorm"/>); the normalized compressed query and latent are then
+/// scaled by <see cref="LatentAttentionParameters.QueryLatentScale"/> / <see cref="LatentAttentionParameters.LatentScale"/>.
 /// </remarks>
 internal sealed class LatentAttention(LatentAttentionParameters parameters)
 {
@@ -89,7 +91,13 @@ internal sealed class LatentAttention(LatentAttentionParameters parameters)
         if (b.HasWeight(prefix + "attention.kv_down.weight"))
         {
             var compressed = b.Linear(h, prefix + "attention.kv_down.weight", name: $"{prefix}kv_down");                   // [T, latent + rope]
-            var latent = b.RmsNorm(rope ? b.Slice(compressed, 1, 0, p.LatentRank) : compressed, b.Weight(prefix + "attention.kv_down_norm.weight"), p.Eps);
+            var latent = GatedRmsNorm.Apply(b, rope ? b.Slice(compressed, 1, 0, p.LatentRank) : compressed, prefix + "attention.kv_down_norm.weight", p.Eps,
+                p.NormGateScale);
+            if (p.LatentScale != 1f)
+            {
+                latent = b.Scale(latent, p.LatentScale);
+            }
+
             var latentRow = b.Reshape(latent, 0, 1, p.LatentRank);
             if (rope)
             {
@@ -158,7 +166,12 @@ internal sealed class LatentAttention(LatentAttentionParameters parameters)
         Value q;
         if (p.QueryRank > 0)
         {
-            input = b.RmsNorm(b.Linear(h, prefix + "attention.q_down.weight"), b.Weight(prefix + "attention.q_down_norm.weight"), p.Eps);
+            input = GatedRmsNorm.Apply(b, b.Linear(h, prefix + "attention.q_down.weight"), prefix + "attention.q_down_norm.weight", p.Eps, p.NormGateScale);
+            if (p.QueryLatentScale != 1f)
+            {
+                input = b.Scale(input, p.QueryLatentScale);
+            }
+
             q = b.Linear(input, prefix + "attention.q_up.weight", name: $"{prefix}q");
         }
         else

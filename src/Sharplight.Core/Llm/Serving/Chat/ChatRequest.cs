@@ -44,6 +44,12 @@ public sealed class ChatRequest
     public TimeSpan? Timeout { get; init; }
     /// <summary>Passed to the chat template as <c>enable_thinking</c> when set.</summary>
     public bool? EnableThinking { get; init; }
+    /// <summary>
+    /// The reasoning effort (OpenAI <c>reasoning_effort</c>) of a model that steers by it (<see cref="GenerationRequest.ReasoningEffort"/>,
+    /// Raon-1); null = <c>none</c> when thinking is off (<see cref="EnableThinking"/> or the template context's <c>enable_thinking</c> false),
+    /// else the model's default. <c>none</c> also turns thinking off in the template unless <see cref="EnableThinking"/> says otherwise.
+    /// </summary>
+    public string? ReasoningEffort { get; init; }
     /// <summary>JSON mode: instructs the model to answer with a JSON object only and enforces it (as <see cref="OutputFormat.JsonObject"/>) unless <see cref="ResponseFormat"/> is set.</summary>
     public bool JsonMode { get; init; }
     /// <summary>

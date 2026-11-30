@@ -19,12 +19,12 @@ public sealed class LlmChatModelLoader(ModelLoader loader, string name, string p
     public string Path => path;
 
     /// <inheritdoc/>
-    public IPreparedModel Prepare(CancellationToken ct)
+    public IPreparedModel Prepare(CancellationToken cancellationToken = default)
     {
         var model = LlmModel.Load(loader, path, load);
         try
         {
-            ct.ThrowIfCancellationRequested();
+            cancellationToken.ThrowIfCancellationRequested();
             // Speculation with the model's MTP head: rollback records, verification logits rows and the head itself. (A custom
             // speculator's draft count is known only once it is created at load; its records are not reserved here.)
             bool mtp = _chat.MtpDraftTokens > 0 && model.HasDraftHead;
@@ -32,8 +32,10 @@ public sealed class LlmChatModelLoader(ModelLoader loader, string name, string p
             int? rows = drafts > 0 ? _chat.Slots + Math.Min(_chat.Slots, _chat.Engine.SpeculationMaxBatch) * drafts : null;
             // Image input: the multimodal decode graph and the vision encoder, loaded with the model and counted in its footprint.
             bool media = _chat.ImageInput && model.SupportsImages && model.SupportsMediaInput && model.Architectures.TryFindMultimodal(model.Definition.Architecture, out _);
-            var fp = model.EstimateFootprint(_chat.Slots, load.ContextLength, _chat.KvCacheTokens, drafts, mtp, rows, _chat.KvStateSnapshots, media);
-            long headBytes = mtp ? fp.Total - model.EstimateFootprint(_chat.Slots, load.ContextLength, _chat.KvCacheTokens, drafts, false, rows, _chat.KvStateSnapshots, media).Total : 0;
+            var fp = model.EstimateFootprint(_chat.Slots, load.ContextLength, _chat.KvCacheTokens, drafts, mtp, rows, _chat.KvStateSnapshots, media, _chat.KvWindowSlots);
+            long headBytes = mtp
+                ? fp.Total - model.EstimateFootprint(_chat.Slots, load.ContextLength, _chat.KvCacheTokens, drafts, false, rows, _chat.KvStateSnapshots, media, _chat.KvWindowSlots).Total
+                : 0;
             long visionBytes = media ? model.EstimateVisionFootprint().Total : 0;
             // The model is split over the pipeline devices in proportion to their weights (equal when unset).
             var devs = load.Devices;
@@ -100,7 +102,8 @@ public sealed class LlmChatModelLoader(ModelLoader loader, string name, string p
             var speculator = chat.MtpDraftTokens > 0 && model.HasDraftHead
                 ? model.CreateMtpSpeculator(chat.Slots, chat.MtpDraftTokens, owner.Load.ContextLength, kvTokens, media)
                 : chat.Speculator?.Invoke(model);
-            var options = owner._chat.Engine with { Speculator = speculator ?? owner._chat.Engine.Speculator };
+            var options = owner._chat.Engine.Copy();
+            options.Speculator = speculator ?? owner._chat.Engine.Speculator;
             int? logitsRows = options.Speculator is { } spec
                 ? owner._chat.Slots + Math.Min(owner._chat.Slots, options.SpeculationMaxBatch) * spec.MaxDraftTokens
                 : null;
@@ -109,7 +112,7 @@ public sealed class LlmChatModelLoader(ModelLoader loader, string name, string p
             try
             {
                 decoder = model.CreateBatchDecoder(owner._chat.Slots, owner.Load.ContextLength, limit, logitsRows, kvTokens,
-                    options.Speculator?.MaxDraftTokens ?? 0, chat.KvStateSnapshots, media);
+                    options.Speculator?.MaxDraftTokens ?? 0, chat.KvStateSnapshots, media, chat.KvWindowSlots);
             }
             catch
             {
@@ -123,7 +126,9 @@ public sealed class LlmChatModelLoader(ModelLoader loader, string name, string p
                 // The vision encoder before the engine starts its scheduler thread (which prepares the decode steps on the device).
                 images = media && decoder.EmbeddingWidth > 0 ? new ImagePrompts(model.CreateVisionEncoder(), model.Tokenizer, ownsEncoder: true) : null;
                 engine = new InferenceEngine(decoder, model.Tokenizer, options);
-                var service = new ModelService(engine, model.ChatTemplate, owner._chat.Service with { ModelName = owner.ModelName }, images);
+                var serviceOptions = owner._chat.Service.Copy();
+                serviceOptions.ModelName = owner.ModelName;
+                var service = new ModelService(engine, model.ChatTemplate, serviceOptions, images);
                 _consumed = true;   // the instance owns the model now
                 long head = speculator?.DeviceMemoryBytes ?? 0;
                 return new ChatModelInstance(model, engine, service, decoder.DeviceMemoryBytes + head + (images?.DeviceMemoryBytes ?? 0), images: images);

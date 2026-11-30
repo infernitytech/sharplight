@@ -27,6 +27,19 @@ public static class CanonicalKeys
     public const string Name = "general.name";
     /// <summary>Canonical architecture id (string).</summary>
     public const string Architecture = "general.architecture";
+    /// <summary>
+    /// The source format's own name of the architecture (string): a GGUF file's <c>general.architecture</c> (llama.cpp's name, e.g.
+    /// "glm5-next", "raon1"), a Hugging Face checkpoint's <c>model_type</c> (e.g. "glm5_next", "raon1_mini"). Informational: adapters read
+    /// <see cref="Architecture"/>; re-quantization uses it for llama.cpp's per-architecture mix rules. Packages converted before #320 lack it.
+    /// </summary>
+    public const string SourceArchitecture = "general.source_architecture";
+    /// <summary>
+    /// The per-layer tensors of the source GGUF file that were split into several weights of the same input (string[], each
+    /// <c>tensor=weight,weight</c> below <c>blk.N.</c> and <c>layers.N.</c>, for example
+    /// <c>ssm_ba.weight=linear_attention.beta.weight,linear_attention.alpha.weight</c>; absent when there are none). Importance matrix files
+    /// name the source file's tensors. Packages converted before #408 lack it.
+    /// </summary>
+    public const string SourceFusedTensors = "general.source_fused_tensors";
 
     /// <summary>Tokenizer family (string), for example "bpe", "spm" or "wordpiece".</summary>
     public const string TokenizerModel = "tokenizer.model";
@@ -89,6 +102,13 @@ public static class CanonicalKeys
 
     /// <summary>Characters (string) a unigram tokenizer removes before tokenizing, with the text lower-cased by <see cref="TokenizerLowercase"/>.</summary>
     public const string TokenizerStripChars = "tokenizer.strip_chars";
+    /// <summary>Unigram: whitespace a <c>Strip</c> normalizer removes from each text segment (string: "left", "right" or "both"; default none).</summary>
+    public const string TokenizerStripWhitespace = "tokenizer.strip_whitespace";
+    /// <summary>
+    /// Unigram: Unicode normalization of the text (string: "nfkc", the default approximation of SentencePiece's nmt_nfkc map, "nfc" or "none";
+    /// transformers 5 builds spm-only DeBERTa-v2 tokenizers with NFC).
+    /// </summary>
+    public const string TokenizerUnicodeNormalization = "tokenizer.unicode_normalization";
     /// <summary>Longest input in tokens the model was trained for (int; embedding / reranking models).</summary>
     public const string TokenizerMaxLength = "tokenizer.max_length";
 
@@ -117,6 +137,28 @@ public static class CanonicalKeys
     public const string EmbeddingPrompts = "embedding.prompts";
     /// <summary>Default prompt name (string) applied when the caller selects none.</summary>
     public const string EmbeddingDefaultPrompt = "embedding.default_prompt";
+    /// <summary>
+    /// Late-interaction (ColBERT) query marker (string): the token text inserted after the first (classifier) token of every query, e.g.
+    /// "[unused0]" (Stanford ColBERT) or "[Q] " (PyLate). Its presence marks a multi-vector model (<c>IMultiVectorEmbedder</c>).
+    /// </summary>
+    public const string LateInteractionQueryMarker = "late_interaction.query_marker";
+    /// <summary>Late-interaction document marker (string), e.g. "[unused1]" or "[D] ".</summary>
+    public const string LateInteractionDocumentMarker = "late_interaction.document_marker";
+    /// <summary>Longest query in tokens, markers and special tokens included (int; Stanford ColBERT's <c>query_maxlen</c>, default 32).</summary>
+    public const string LateInteractionQueryLength = "late_interaction.query_length";
+    /// <summary>Longest document in tokens (int; <c>doc_maxlen</c>, default 180).</summary>
+    public const string LateInteractionDocumentLength = "late_interaction.document_length";
+    /// <summary>Whether short queries are padded with mask tokens to the query length ("query augmentation"; bool, default true).</summary>
+    public const string LateInteractionQueryExpansion = "late_interaction.query_expansion";
+    /// <summary>Whether the other tokens attend to the expansion (mask) tokens (bool, default false).</summary>
+    public const string LateInteractionAttendExpansion = "late_interaction.attend_expansion";
+    /// <summary>Words whose tokens are dropped from document vectors (string[]; ColBERT's punctuation skiplist).</summary>
+    public const string LateInteractionSkiplist = "late_interaction.skiplist";
+    /// <summary>
+    /// Sparse (SPLADE) activation of the masked-LM logits before max pooling over the tokens (string): "log1p_relu" = log(1 + relu(x))
+    /// (sentence-transformers' "relu"), "log1p_log1p_relu" = log(1 + log(1 + relu(x))). Its presence marks a sparse model (<c>ISparseEmbedder</c>).
+    /// </summary>
+    public const string SparseActivation = "sparse.activation";
     /// <summary>
     /// The recognition tasks of a vision-language model that reads text from an image (string[] of "name=prompt" entries, the first is the default, e.g.
     /// "text=Text Recognition:", "table=Table Recognition:"): the user-turn text the model is prompted with next to the image (<c>ITextRecognizer</c>).

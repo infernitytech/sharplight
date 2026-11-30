@@ -7,7 +7,7 @@ namespace Sharplight.Hosting;
 public sealed class HostedModelDefaults
 {
     /// <summary>
-    /// Where models run when they name no device: <c>auto</c> (default: the GPU with the most free memory, else the CPU), <c>cpu</c>,
+    /// Where models run when they name no device: <c>auto</c> (default: the GPU with the most free memory, discrete before integrated, else the CPU), <c>gpu</c>, <c>cpu</c>,
     /// a GPU index (<c>0</c>), a device id (<c>vulkan:1</c>) or several of them separated by commas to split a model over them.
     /// </summary>
     public string Device { get; set; } = DeviceSpecifications.Auto;
@@ -56,6 +56,9 @@ public sealed class HostedModelDefaults
 
     /// <summary>Recurrent-state snapshots for prefix caching of models with recurrent state (null: the default; 0: none).</summary>
     public int? KvStateSnapshots { get; set; }
+
+    /// <summary>Slots whose full windows the window-sized KV pool of a sliding-window model holds at once (null: all slots; <see cref="Llm.Serving.Hosting.ChatModelOptions.KvWindowSlots"/>).</summary>
+    public int? KvWindowSlots { get; set; }
 
     /// <summary>Token budget of one engine step; null = the model's batch size.</summary>
     public int? StepTokens { get; set; }

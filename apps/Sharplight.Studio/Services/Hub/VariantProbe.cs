@@ -36,10 +36,18 @@ internal static class VariantProbe
         CancellationToken cancellationToken, IReadOnlyList<Func<long, int, CancellationToken, Task<byte[]>>>? otherShards = null)
     {
         var first = await ReadHeaderAsync(read, readWeightFormats, wantShape: true, cancellationToken).ConfigureAwait(false);
+        if (first.BigEndian)
+        {
+            var bigEndian = new ModelCompatibility(CompatibilityState.UnsupportedWeightFormat, "big-endian GGUF", GgufSupport.BigEndianReason);
+            return new ModelProbe(null, bigEndian, bigEndian);
+        }
+
         var metadata = first.Metadata;
         var shape = ModelShapeReader.FromGguf(GgufHeaderProbe.ShapeOf(metadata));
         var architecture = CompatibilityChecker.FromGguf(metadata, null) with { WeightsChecked = false };
-        if (!readWeightFormats || architecture.State is CompatibilityState.UnsupportedArchitecture or CompatibilityState.Projector or CompatibilityState.Unknown)
+        // A drafter architecture is final from the header alone (ReadHeaderAsync stops before the tensor table for it).
+        if (!readWeightFormats || architecture.State is CompatibilityState.UnsupportedArchitecture or CompatibilityState.Projector or CompatibilityState.Unknown
+                or CompatibilityState.DraftModel)
         {
             return new ModelProbe(shape, architecture, architecture);
         }
@@ -66,7 +74,7 @@ internal static class VariantProbe
     }
 
     /// <summary>The metadata and, when asked for, the tensor table of one GGUF file, read in growing steps.</summary>
-    private static async Task<(IReadOnlyDictionary<string, object> Metadata, IReadOnlyList<GgufTensorEntry>? Tensors)> ReadHeaderAsync(
+    private static async Task<(IReadOnlyDictionary<string, object> Metadata, IReadOnlyList<GgufTensorEntry>? Tensors, bool BigEndian)> ReadHeaderAsync(
         Func<long, int, CancellationToken, Task<byte[]>> read, bool readWeightFormats, bool wantShape, CancellationToken cancellationToken)
     {
         byte[] prefix = [];
@@ -76,6 +84,11 @@ internal static class VariantProbe
         {
             var more = await read(prefix.Length, target - prefix.Length, cancellationToken).ConfigureAwait(false);
             prefix = [.. prefix, .. more];
+            if (GgufHeaderProbe.IsBigEndian(prefix))
+            {
+                return (metadata, null, true);
+            }
+
             metadata = GgufHeaderProbe.ReadMetadata(prefix);
             tensors = readWeightFormats ? GgufHeaderProbe.ReadTensorTable(prefix) : null;
             bool settled = CompatibilityChecker.FromGguf(metadata, null).State is CompatibilityState.UnsupportedArchitecture or CompatibilityState.Projector
@@ -87,7 +100,7 @@ internal static class VariantProbe
             }
         }
 
-        return (metadata, tensors);
+        return (metadata, tensors, false);
     }
 
     /// <summary>The verdict when part of a tensor table lies beyond the bytes read: unknown, as nothing proves that it imports.</summary>

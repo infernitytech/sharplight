@@ -55,6 +55,24 @@ public sealed class VisionPreprocessor(VisionParameters p, ImageTokenLimits? lim
             return (fw, fh);
         }
 
+        if (p.ResizeMode == VisionParameters.LongestEdgeResize)
+        {
+            // transformers' PixtralImageProcessor: shrunk (never enlarged) to fit longest_edge, sides floored, then rounded up to whole merge units.
+            double ratio = Math.Max(h / p.LongestEdge, w / p.LongestEdge);
+            int fh = ratio > 1 ? (int)Math.Floor(h / ratio) : height;
+            int fw = ratio > 1 ? (int)Math.Floor(w / ratio) : width;
+            int eh = Math.Max(factor, (fh + factor - 1) / factor * factor);
+            int ew = Math.Max(factor, (fw + factor - 1) / factor * factor);
+            if (maxPixels <= 0 || (long)eh * ew <= maxPixels)
+            {
+                return (ew, eh);
+            }
+
+            // Above the encoder's token bound: the smart resize's scale-down.
+            double beta = Math.Sqrt(h * w / maxPixels);
+            return (Math.Max(factor, (int)Math.Floor(w / beta / factor) * factor), Math.Max(factor, (int)Math.Floor(h / beta / factor) * factor));
+        }
+
         // Python round() semantics (half to even), as the reference processors.
         int hBar = Math.Max(factor, (int)Math.Round(h / factor, MidpointRounding.ToEven) * factor);
         int wBar = Math.Max(factor, (int)Math.Round(w / factor, MidpointRounding.ToEven) * factor);
@@ -80,6 +98,14 @@ public sealed class VisionPreprocessor(VisionParameters p, ImageTokenLimits? lim
     /// <exception cref="ArgumentException">The image has no pixels or its byte count does not match its size.</exception>
     /// <exception cref="NotSupportedException">The tower does not take 3-channel input.</exception>
     public PreprocessedImage Process(ImageInput image)
+    {
+        var result = ProcessImage(image);
+        result.OriginalWidth = image.Width;
+        result.OriginalHeight = image.Height;
+        return result;
+    }
+
+    private PreprocessedImage ProcessImage(ImageInput image)
     {
         image.Validate();
         if (p.InChannels != 3)

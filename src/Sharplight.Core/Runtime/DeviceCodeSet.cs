@@ -15,9 +15,11 @@ public sealed class DeviceCodeSet : CodeSet
     /// <param name="descriptor">Binary-tier descriptor (provider, tier <see cref="ArtifactTiers.Binary"/>, kind, device identity, driver); may
     /// be empty when <paramref name="entries"/> is.</param>
     /// <param name="entries">The driver binaries by key.</param>
+    /// <param name="reusedEntries">How many entries came from sets stored with the model rather than being compiled (reports).</param>
     /// <exception cref="ArgumentException">The set has entries but the descriptor is not a binary-tier descriptor of the provider.</exception>
-    public DeviceCodeSet(string provider, string device, IReadOnlyDictionary<string, string> descriptor, IReadOnlyDictionary<string, ReadOnlyMemory<byte>> entries)
-        : base(provider, ArtifactTiers.Binary, descriptor, entries, 0)
+    public DeviceCodeSet(string provider, string device, IReadOnlyDictionary<string, string> descriptor, IReadOnlyDictionary<string, ReadOnlyMemory<byte>> entries,
+        int reusedEntries = 0)
+        : base(provider, ArtifactTiers.Binary, descriptor, entries, reusedEntries)
     {
         Device = device ?? "";
     }

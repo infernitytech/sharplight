@@ -1,0 +1,7 @@
+BENCH matmul q4_k T=512 5120->17408    0.444 ms     205.4 TFLOP/s
+BENCH matmul q4_k T=512 17408->5120    0.600 ms     152.1 TFLOP/s
+BENCH matmul q4_k T=512 5120->6144    0.166 ms     194.4 TFLOP/s
+BENCH matmul q4_k T=512 4096->14336    0.266 ms     225.6 TFLOP/s
+BENCH matmul q4_k T=512 14336->4096    0.261 ms     230.3 TFLOP/s
+BENCH matmul q4_k T=512 4096->4096    0.079 ms     216.8 TFLOP/s
+[0m[37m   Sharplight.Vulkan.Tests  Total: 11, Errors: 0, Failed: 0, Skipped: 0, Not Run: 0, Time: 7.234s

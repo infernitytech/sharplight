@@ -68,7 +68,7 @@ public sealed unsafe class ManySegmentPlacementTests
         var options = new DeviceOptions { UseCompilationCache = false };
         options.MemoryLimits.DeviceMemory = limit;
         using var device = (CudaDevice)provider.OpenDevice(provider.GetDevices()[0], options);
-        var cpuProvider = new CpuExecutionProvider();
+        var cpuProvider = new CpuProvider();
         using var cpu = cpuProvider.OpenDevice(cpuProvider.GetDevices()[0]);
         long before = DeviceUsage(device);
         var graph = BuildGraph(out var x);

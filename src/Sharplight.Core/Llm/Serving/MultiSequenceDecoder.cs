@@ -29,6 +29,8 @@ public sealed class MultiSequenceDecoder : IBatchDecoder, IDeviceSamplingDecoder
     private readonly Value? _lookahead;   // image rows that attend to their whole image (Gemma 3): rows of the step each row also sees
     private readonly int[] _lookBuf = [];
     private bool _anyLookahead;           // whether some row of the packed step looks ahead
+    private readonly Value? _steering;    // layers steered by reasoning effort (Raon-1): every row's factor
+    private readonly float[] _steeringBuf = [];
     private readonly string[] _windowStates = [];      // window-sized KV caches (rows of the window pool)
     // Multimodal graph: embedding rows [T, width] and their row mask [T, 1]; the media weight mask [T, 1] of models with visual experts.
     private readonly Value? _embeddings, _embeddingMask, _mediaWeightMask;
@@ -84,6 +86,8 @@ public sealed class MultiSequenceDecoder : IBatchDecoder, IDeviceSamplingDecoder
     public int EmbeddingWidth => _embeddingWidth;
     /// <inheritdoc/>
     public bool BidirectionalMediaRows => _lookahead is not null;
+    /// <inheritdoc/>
+    public ReasoningEffortSteering? ReasoningEfforts { get; }
     /// <inheritdoc/>
     public int PositionAxes => Math.Max(1, _posAxes);
     /// <inheritdoc/>
@@ -145,35 +149,98 @@ public sealed class MultiSequenceDecoder : IBatchDecoder, IDeviceSamplingDecoder
     public long KvBlocksEvicted => _pool?.Evictions ?? 0;
     /// <inheritdoc/>
     public int KvBlocksFree => _pool?.Free ?? int.MaxValue;
+    /// <inheritdoc/>
+    public int KvWindowBlocksTotal => _pool?.Window?.Total ?? 0;
+    /// <inheritdoc/>
+    public int KvWindowSlotBlocks => _pool?.Window?.SlotBlocks ?? 0;
+
+    /// <inheritdoc/>
+    public int KvWindowBlocksFree
+    {
+        get
+        {
+            TrimWindows();
+            return _pool?.WindowFree ?? int.MaxValue;
+        }
+    }
+
+    /// <inheritdoc/>
+    public int KvWindowBlocksNeeded(int slot, int tokens)
+    {
+        Check(slot);
+        TrimWindows();
+        return _pool?.WindowNeeded(slot, _length[slot], tokens) ?? 0;
+    }
+
+    /// <inheritdoc/>
+    public int KvWindowBlocksReleasable(int slot)
+    {
+        Check(slot);
+        TrimWindows();
+        return _pool?.WindowReleasable(slot) ?? 0;
+    }
+
+    /// <summary>
+    /// Gives back the window blocks the slots' next queries no longer reach (published ones stay cached), as every step does first; a slot
+    /// cut back later (rejected drafts of the step just run) keeps its margin, so trimming early changes nothing.
+    /// </summary>
+    private void TrimWindows()
+    {
+        if (_pool?.Window is null)
+        {
+            return;
+        }
+
+        for (int s = 0; s < SlotCount; s++)
+        {
+            _pool.Trim(s, _length[s]);
+        }
+    }
 
     /// <summary>Default rows per block of a paged cache (a multiple of the attention kernels' key tiles' granularity).</summary>
     public const int DefaultKvBlockSize = 16;
 
     /// <summary>
     /// Positions a window-sized cache keeps before a slot's window (<see cref="KvWindowBlocks.Margin"/>), so the slot can still be cut back
-    /// by this many rows (rejected drafts of speculative decoding).
+    /// by this many rows below its length at the start of its last step: a draft head that chains its draft steps rolls back over several
+    /// steps. Rejected drafts of the step just run need no margin (the step's window blocks are only trimmed at the next step).
     /// </summary>
     internal const int WindowKvMargin = 64;
+
+    /// <summary>
+    /// The window margin of a target decoder (<see cref="WindowKvMargin"/> when it verifies drafts, else 0): without drafts, a cut below the
+    /// window (a new prompt that diverges from the slot's context before its last step) starts the slot over, which attaches the cached
+    /// blocks again (#247).
+    /// </summary>
+    internal static int WindowKvMarginFor(int draftTokens) => draftTokens > 0 ? WindowKvMargin : 0;
 
     /// <summary>The window-sized caches' keys per query (0: every cache has a row per position of the pool).</summary>
     public int KvWindow => _pool?.Window?.Window ?? 0;
 
     /// <summary>
     /// Rows of each window-sized cache of a paged decoder compiled from <paramref name="graph"/> (<see cref="MultiSequence.WindowedCaches"/>):
-    /// enough window blocks for every slot (<see cref="KvWindowBlocks.PoolBlocks"/>), or 0 when the graph has no window-sized caches or they
-    /// would not be smaller than the pool of <paramref name="kvBlocks"/> blocks.
+    /// enough window blocks for every slot, or for <paramref name="windowSlots"/> of them (<see cref="KvWindowBlocks.PoolBlocks"/>), or 0 when
+    /// the graph has no window-sized caches or they would not be smaller than the pool of <paramref name="kvBlocks"/> blocks.
     /// </summary>
-    internal static int WindowCacheRows(ComputeGraph graph, int slots, int maxBatchTokens, long kvBlocks, int blockSize = DefaultKvBlockSize)
+    internal static int WindowCacheRows(ComputeGraph graph, int slots, int maxBatchTokens, long kvBlocks, int blockSize = DefaultKvBlockSize,
+        int margin = WindowKvMargin, int? windowSlots = null)
     {
+        slots = WindowPoolSlots(slots, windowSlots);
         var (window, caches) = MultiSequence.WindowedCaches(graph);
         if (caches.Count == 0 || blockSize <= 0)
         {
             return 0;
         }
 
-        long blocks = KvWindowBlocks.PoolBlocks(slots, blockSize, window, WindowKvMargin, maxBatchTokens);
+        long blocks = KvWindowBlocks.PoolBlocks(slots, blockSize, window, margin, maxBatchTokens);
         return blocks < kvBlocks ? checked((int)blocks * blockSize) : 0;
     }
+
+    /// <summary>
+    /// Slots a window pool is sized for: <paramref name="windowSlots"/> within 1 .. <paramref name="slots"/>, or every slot when null or
+    /// not positive.
+    /// </summary>
+    internal static int WindowPoolSlots(int slots, int? windowSlots) => windowSlots is > 0 ? Math.Min(slots, windowSlots.Value) : slots;
 
     /// <param name="compiled">A model compiled from <see cref="MultiSequence.Transform(ComputeGraph, int, int, int)"/>'s graph with context length
     /// <paramref name="slots"/> · <paramref name="contextLength"/> and symbol bounds U = slots, R ≥ slots.</param>
@@ -194,9 +261,12 @@ public sealed class MultiSequenceDecoder : IBatchDecoder, IDeviceSamplingDecoder
     /// </param>
     /// <param name="window">Keys per query of the window-sized caches (<see cref="MultiSequence.Result.Window"/>); 0 for none.</param>
     /// <param name="windowStates">Names of the window-sized caches (<see cref="MultiSequence.Result.WindowStates"/>).</param>
+    /// <param name="efforts">The model's reasoning efforts, used when the graph takes <see cref="InputRole.SteeringScale"/>.</param>
+    /// <param name="windowMargin">Positions the window-sized caches keep before a slot's window (<see cref="WindowKvMargin"/>).</param>
     internal MultiSequenceDecoder(CompiledModel compiled, int slots, int contextLength, bool hasRecurrentState, int maxLogitsRows, int kvBlockSize = 0, int kvBlocks = 0,
         int rollbackRows = 0, string? hiddenOutput = null, int textPositionAxes = WellKnown.DefaultTextPositionAxes, int snapshotRows = 0,
-        IReadOnlyList<string>? recurrentStates = null, IReadOnlyList<string>? kvStates = null, int window = 0, IReadOnlyList<string>? windowStates = null)
+        IReadOnlyList<string>? recurrentStates = null, IReadOnlyList<string>? kvStates = null, int window = 0, IReadOnlyList<string>? windowStates = null,
+        ReasoningEffortSteering? efforts = null, int windowMargin = WindowKvMargin)
     {
         _compiled = compiled;
         var g = compiled.Graph;
@@ -213,6 +283,12 @@ public sealed class MultiSequenceDecoder : IBatchDecoder, IDeviceSamplingDecoder
         _runEndRows = g.TryInput(InputRole.SequenceRunEndRows);
         _snapshots = g.TryInput(InputRole.SequenceSnapshots);
         _lookahead = g.TryInput(InputRole.AttentionLookahead);
+        _steering = g.TryInput(InputRole.SteeringScale);
+        if (_steering is not null)
+        {
+            ReasoningEfforts = efforts ?? throw new ArgumentException("The graph takes reasoning-effort steering factors, but the model lists no reasoning efforts.", nameof(efforts));
+        }
+
         _hiddenInputSize = _hiddenInput is null ? 0 : (int)_hiddenInput.Shape[-1].Fixed;
         _hiddenOutput = hiddenOutput ?? WellKnown.HiddenOutput;
         _hiddenSize = g.Outputs.TryGetValue(_hiddenOutput, out var hidden) ? (int)hidden.Shape[-1].Fixed : 0;
@@ -228,7 +304,7 @@ public sealed class MultiSequenceDecoder : IBatchDecoder, IDeviceSamplingDecoder
             {
                 _windowStates = [.. windowStates ?? []];
                 long rows = compiled.Graph.States.Select(v => v.State!).First(st => _windowStates.Contains(st.Name)).Shape[0].Fixed;
-                windowBlocks = new KvWindowBlocks(slots, kvBlockSize, (int)(rows / kvBlockSize), (int)_windowTable.Shape[1].Fixed, window, WindowKvMargin,
+                windowBlocks = new KvWindowBlocks(slots, kvBlockSize, (int)(rows / kvBlockSize), (int)_windowTable.Shape[1].Fixed, window, windowMargin,
                     compiled.CanCopyStateRows ? CopyWindowRows : null);
             }
 
@@ -285,6 +361,11 @@ public sealed class MultiSequenceDecoder : IBatchDecoder, IDeviceSamplingDecoder
             _lookBuf = new int[MaxBatchTokens];
         }
 
+        if (_steering is not null)
+        {
+            _steeringBuf = new float[MaxBatchTokens];
+        }
+
         MaxLogitsRows = Math.Max(slots, maxLogitsRows);
         _outBuf = new int[MaxLogitsRows];
         _paramBuf = new int[MaxLogitsRows * SamplingRow.Width];
@@ -326,15 +407,24 @@ public sealed class MultiSequenceDecoder : IBatchDecoder, IDeviceSamplingDecoder
     /// Paged only: caches that only sliding-window attention reads keep just the blocks a slot's window reaches, in a pool of their own
     /// (<see cref="WindowCacheRows"/>; <see cref="Runtime.DeviceFeatures.WindowKv"/>).
     /// </param>
+    /// <param name="efforts">The model's reasoning efforts, used when the graph takes <see cref="InputRole.SteeringScale"/>.</param>
+    /// <param name="windowMargin">
+    /// Positions the window-sized caches keep before a slot's window (<see cref="WindowKvMargin"/>; <see cref="WindowKvMarginFor"/> for a
+    /// target decoder); also sizes their pool.
+    /// </param>
+    /// <param name="windowSlots">
+    /// Slots the window pool is sized for (<see cref="WindowPoolSlots"/>; null: all). Below <paramref name="slots"/> the pool runs out when more
+    /// sequences hold full windows, and the caller keeps steps within <see cref="KvWindowBlocksFree"/> (the engine does).
+    /// </param>
     internal static MultiSequenceDecoder Create(ComputeGraph graph, int slots, int contextLength, int maxBatchTokens, PlacementOptions placement, bool deviceSampling,
         long kvCacheTokens = 0, int rollbackRows = 0, string? hiddenOutput = null, int textPositionAxes = WellKnown.DefaultTextPositionAxes, int invariantRows = 0,
-        int stateSnapshots = 0, bool windowKv = true)
+        int stateSnapshots = 0, bool windowKv = true, ReasoningEffortSteering? efforts = null, int windowMargin = WindowKvMargin, int? windowSlots = null)
     {
         int blockSize = kvCacheTokens > 0 ? DefaultKvBlockSize : 0;
         int blocksPerSlot = blockSize > 0 ? (contextLength + blockSize - 1) / blockSize : 0;
         int kvBlocks = blockSize > 0 ? (int)Math.Min(int.MaxValue / blockSize, (kvCacheTokens + blockSize - 1) / blockSize) : 0;
         int spare = blockSize > 0 ? Math.Max(0, stateSnapshots) : 0;
-        int windowRows = blockSize > 0 && windowKv ? WindowCacheRows(graph, slots, maxBatchTokens, kvBlocks, blockSize) : 0;
+        int windowRows = blockSize > 0 && windowKv ? WindowCacheRows(graph, slots, maxBatchTokens, kvBlocks, blockSize, windowMargin, windowSlots) : 0;
         var ms = MultiSequence.Transform(graph, slots, blockSize, blocksPerSlot, rollbackRows, spare, windowRows);
         var decoderGraph = deviceSampling && SamplingHead.CanAppend(ms.Graph) ? SamplingHead.Append(ms.Graph) : ms.Graph;
         var c = placement.Compile;
@@ -352,6 +442,8 @@ public sealed class MultiSequenceDecoder : IBatchDecoder, IDeviceSamplingDecoder
             DisabledFeatures = c.DisabledFeatures,
             AllowReducedPrecision = c.AllowReducedPrecision,
             RowInvariantRows = Math.Max(c.RowInvariantRows, invariantRows),
+            ExactSingleRowActivations = c.ExactSingleRowActivations,
+            MatMulKernels = c.MatMulKernels,
             CacheFor = c.CacheFor,
             Progress = c.Progress,
             CancellationToken = c.CancellationToken,
@@ -362,7 +454,7 @@ public sealed class MultiSequenceDecoder : IBatchDecoder, IDeviceSamplingDecoder
         var kv = ms.States.Where(p => MultiSequence.IsKvState(p.Key) && !ms.WindowStates.Contains(p.Value.Name)).ToList();
         var kvStates = kv.All(p => p.Key.Compression <= 1) ? kv.Select(p => p.Value.Name).ToList() : null;
         return new MultiSequenceDecoder(compiled, slots, contextLength, recurrentStates.Count > 0, maxLogitsRows, blockSize, kvBlocks, ms.RollbackRows, hiddenOutput,
-            textPositionAxes, spare, recurrentStates, kvStates, ms.Window, ms.WindowStates);
+            textPositionAxes, spare, recurrentStates, kvStates, ms.Window, ms.WindowStates, efforts, windowMargin);
     }
 
     /// <inheritdoc/>
@@ -415,7 +507,7 @@ public sealed class MultiSequenceDecoder : IBatchDecoder, IDeviceSamplingDecoder
 
         if (_pool is not null)
         {
-            if (KvBlocksNeeded(slot, length - _length[slot]) > _pool.Free)
+            if (KvBlocksNeeded(slot, length - _length[slot]) > _pool.Free || KvWindowBlocksNeeded(slot, length - _length[slot]) > _pool.WindowFree)
             {
                 throw new InvalidOperationException("Not enough free KV blocks.");
             }
@@ -714,6 +806,11 @@ public sealed class MultiSequenceDecoder : IBatchDecoder, IDeviceSamplingDecoder
 
         long t1 = Stopwatch.GetTimestamp();
         _compiled.SetInput(_tokens, _tokBuf.AsSpan(0, T));
+        if (_steering is not null)
+        {
+            _compiled.SetInput<float>(_steering, _steeringBuf.AsSpan(0, T));
+        }
+
         if (_positions is not null)
         {
             _compiled.SetInput<int>(_positions, _posBuf.AsSpan(0, T * _posAxes));
@@ -949,6 +1046,11 @@ public sealed class MultiSequenceDecoder : IBatchDecoder, IDeviceSamplingDecoder
             }
 
             inp.Tokens.Span.CopyTo(_tokBuf.AsSpan(T));
+            if (_steering is not null)
+            {
+                _steeringBuf.AsSpan(T, n).Fill(inp.SteeringScale ?? ReasoningEfforts!.DefaultScale);
+            }
+
             var explicitPositions = inp.Positions.Span;
             if (!explicitPositions.IsEmpty && explicitPositions.Length != n * Math.Max(1, _posAxes))
             {
@@ -1141,24 +1243,25 @@ public sealed class MultiSequenceDecoder : IBatchDecoder, IDeviceSamplingDecoder
     {
         var pool = _pool!;
         int count = inputs.Count;
-        if (pool.Window is not null)
-        {
-            // Window blocks the slots' next queries no longer reach go back first (published ones stay cached), then the step takes new ones.
-            for (int s = 0; s < SlotCount; s++)
-            {
-                pool.Trim(s, _length[s]);
-            }
-        }
+        // Window blocks the slots' next queries no longer reach go back first (published ones stay cached), then the step takes new ones.
+        TrimWindows();
 
-        int need = 0;
+        int need = 0, windowNeed = 0;
         for (int u = 0; u < count; u++)
         {
-            need += KvBlocksNeeded(inputs[u].Slot, inputs[u].Tokens.Length + (u == count - 1 ? padRows : 0));
+            int slot = inputs[u].Slot, tokens = inputs[u].Tokens.Length + (u == count - 1 ? padRows : 0);
+            need += KvBlocksNeeded(slot, tokens);
+            windowNeed += pool.WindowNeeded(slot, _length[slot], tokens);
         }
 
         if (need > pool.Free)
         {
             throw new InvalidOperationException($"The step needs {need} KV blocks, {pool.Free} are free.");
+        }
+
+        if (windowNeed > pool.WindowFree)
+        {
+            throw new InvalidOperationException($"The step needs {windowNeed} window KV blocks, {pool.WindowFree} are free.");
         }
 
         for (int u = 0; u < count; u++)
@@ -1212,13 +1315,15 @@ public sealed class MultiSequenceDecoder : IBatchDecoder, IDeviceSamplingDecoder
             return 0;
         }
 
-        int need = 0;
+        int need = 0, windowNeed = 0;
         for (int u = 0; u < inputs.Count; u++)
         {
-            need += KvBlocksNeeded(inputs[u].Slot, inputs[u].Tokens.Length + (u == inputs.Count - 1 ? pad : 0));
+            int tokens = inputs[u].Tokens.Length + (u == inputs.Count - 1 ? pad : 0);
+            need += KvBlocksNeeded(inputs[u].Slot, tokens);
+            windowNeed += KvWindowBlocksNeeded(inputs[u].Slot, tokens);
         }
 
-        return need <= pool.Free ? pad : 0;
+        return need <= pool.Free && windowNeed <= pool.WindowFree ? pad : 0;
     }
 
     /// <summary>
@@ -1242,6 +1347,11 @@ public sealed class MultiSequenceDecoder : IBatchDecoder, IDeviceSamplingDecoder
         {
             int row = rows + i;
             _tokBuf[row] = _tokBuf[rows - 1];
+            if (_steering is not null)
+            {
+                _steeringBuf[row] = _steeringBuf[rows - 1];
+            }
+
             if (_lookahead is not null)
             {
                 _lookBuf[row] = 0;

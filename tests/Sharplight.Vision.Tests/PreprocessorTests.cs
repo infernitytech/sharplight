@@ -28,6 +28,31 @@ public class PreprocessorTests
     public void Token_limits_override_the_model_bounds()
         => Assert.Equal((672, 384), new VisionPreprocessor(Qwen, new ImageTokenLimits(4, 256)).TargetSize(1920, 1080));
 
+    /// <summary>Hugging Face Mistral 3 (patch 14, merge 2, longest_edge 1540) and Pixtral-12B (patch 16, no merge, longest_edge 1024) geometry.</summary>
+    private static VisionParameters Pixtral(int patch, int merge, int longestEdge) => Qwen with
+    {
+        PatchSize = patch, TemporalPatchSize = 1, SpatialMergeSize = merge, PositionEmbeddingCount = 0, MinPixels = 0, MaxPixels = 0,
+        ResizeMode = VisionParameters.LongestEdgeResize, LongestEdge = longestEdge,
+    };
+
+    // Reference values from transformers' PixtralImageProcessor get_resize_output_image_size (patch_size = patch · merge).
+    [Theory]
+    [InlineData(14, 2, 1540, 1920, 1080, 1540, 868)]
+    [InlineData(14, 2, 1540, 1000, 700, 1008, 700)]
+    [InlineData(14, 2, 1540, 300, 200, 308, 224)]
+    [InlineData(14, 2, 1540, 5000, 37, 1540, 28)]
+    [InlineData(14, 2, 1540, 1540, 1541, 1540, 1540)]
+    [InlineData(16, 1, 1024, 1920, 1080, 1024, 576)]
+    [InlineData(16, 1, 1024, 1000, 700, 1008, 704)]
+    [InlineData(16, 1, 1024, 300, 200, 304, 208)]
+    public void Target_size_matches_the_reference_pixtral_resize(int patch, int merge, int longestEdge, int w, int h, int tw, int th)
+        => Assert.Equal((tw, th), new VisionPreprocessor(Pixtral(patch, merge, longestEdge)).TargetSize(w, h));
+
+    // Above the encoder's token bound the longest-edge resize scales down as the smart resize does: 1540 × 868 would be 55 × 31 tokens.
+    [Fact]
+    public void Pixtral_resize_keeps_the_token_bound()
+        => Assert.Equal((1176, 672), new VisionPreprocessor(Pixtral(14, 2, 1540), new ImageTokenLimits(null, 1024)).TargetSize(1920, 1080));
+
     /// <summary>Pixel (x, y) = (x, y, 0): checks normalization, merge-window patch order and the (channel, frame, row, col) patch layout.</summary>
     [Fact]
     public void Patches_are_in_merge_window_order_with_channel_frame_row_col_layout()

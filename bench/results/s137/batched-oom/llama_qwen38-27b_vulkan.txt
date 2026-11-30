@@ -1,0 +1,12 @@
+== 2026-11-28T16:26:39Z llama qwen38-27b vulkan A
+ggml_vulkan: Device memory allocation of size 1045954560 failed.
+ggml_vulkan: vk::Device::allocateMemory: ErrorOutOfDeviceMemory
+0.10.857.971 E alloc_tensor_range: failed to allocate Vulkan0 buffer of size 1045954560
+llama_batched_bench: error: failed to create the llama_context
+0.10.983.611 E llama_init_from_model: failed to initialize the context: failed to allocate buffer for rs cache
+== 2026-11-28T16:26:50Z llama qwen38-27b vulkan B
+ggml_vulkan: Device memory allocation of size 1045954560 failed.
+ggml_vulkan: vk::Device::allocateMemory: ErrorOutOfDeviceMemory
+0.11.068.566 E alloc_tensor_range: failed to allocate Vulkan0 buffer of size 1045954560
+0.11.171.551 E llama_init_from_model: failed to initialize the context: failed to allocate buffer for rs cache
+llama_batched_bench: error: failed to create the llama_context

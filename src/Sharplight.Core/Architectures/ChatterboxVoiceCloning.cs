@@ -56,7 +56,7 @@ internal sealed class ChatterboxVoiceCloning : IDisposable
     {
         ArgumentNullException.ThrowIfNull(recording);
         var mono = recording.ToMono().Samples;
-        var ref24 = AudioResampler.Resample(mono, 1, recording.SampleRate, Rate24);
+        var ref24 = AudioResampler.Resample(mono.Span, 1, recording.SampleRate, Rate24);
         var ref16 = AudioResampler.Resample(ref24, 1, Rate24, Rate16);
         cancellationToken.ThrowIfCancellationRequested();
         var speaker = SpeakerEmbedding(ref16);

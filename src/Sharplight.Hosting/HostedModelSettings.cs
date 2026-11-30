@@ -18,7 +18,7 @@ public sealed record HostedModelSettings
     /// <summary>What the model does.</summary>
     public required ModelKind Kind { get; init; }
 
-    /// <summary>The task kind of a <see cref="ModelKind.Task"/> model, else null.</summary>
+    /// <summary>The task kind of a <see cref="ModelKind.Task"/> model, the optional one of an embedding or reranker model (<see cref="HostedModelOptions.Task"/>), else null.</summary>
     public string? Task { get; init; }
 
     /// <summary>The device specification (<see cref="DeviceSpecifications"/>).</summary>
@@ -86,6 +86,9 @@ public sealed record HostedModelSettings
 
     /// <summary>Recurrent-state snapshots for prefix caching, or null for the default.</summary>
     public int? KvStateSnapshots { get; init; }
+
+    /// <summary>Slots the window-sized KV pool is sized for, or null for all.</summary>
+    public int? KvWindowSlots { get; init; }
 
     /// <summary>Token budget of one engine step, or null.</summary>
     public int? StepTokens { get; init; }
@@ -157,6 +160,7 @@ public sealed record HostedModelSettings
             PrefillChunk = defaults.PrefillChunk,
             PrefixCache = defaults.PrefixCache,
             KvStateSnapshots = defaults.KvStateSnapshots,
+            KvWindowSlots = defaults.KvWindowSlots,
             StepTokens = defaults.StepTokens,
             MinStepTokens = defaults.MinStepTokens,
             StepFloor = defaults.StepFloor,

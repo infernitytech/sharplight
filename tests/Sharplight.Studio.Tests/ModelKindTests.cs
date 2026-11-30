@@ -27,7 +27,14 @@ public sealed class ModelKindTests
     [InlineData("Qwen3-Reranker-0.6B", """{"model_type":"qwen3","architectures":["Qwen3ForCausalLM"]}""", ModelKindCatalog.Reranker)]
     [InlineData("Qwen3-0.6B", """{"model_type":"qwen3","architectures":["Qwen3ForCausalLM"]}""", ModelKinds.TextGeneration)]
     [InlineData("Qwen3-TTS-12Hz-0.6B-CustomVoice", """{"model_type":"qwen3_tts","architectures":["Qwen3TTSForConditionalGeneration"]}""", ModelKinds.SpeechSynthesis)]
-    [InlineData("sentiment", """{"model_type":"bert","architectures":["BertForSequenceClassification"],"id2label":{"0":"NEG","1":"NEU","2":"POS"}}""", ModelKinds.TextGeneration)]
+    [InlineData("sentiment", """{"model_type":"bert","architectures":["BertForSequenceClassification"],"id2label":{"0":"NEG","1":"NEU","2":"POS"}}""", ModelKinds.TextClassification)]
+    [InlineData("roberta-large-mnli", """{"model_type":"roberta","architectures":["RobertaForSequenceClassification"],"id2label":{"0":"CONTRADICTION","1":"NEUTRAL","2":"ENTAILMENT"}}""", ModelKinds.ZeroShotClassification)]
+    [InlineData("deberta-v3-nli", """{"model_type":"deberta-v2","architectures":["DebertaV2ForSequenceClassification"],"id2label":{"0":"entailment","1":"neutral","2":"contradiction"}}""", ModelKinds.ZeroShotClassification)]
+    [InlineData("modernbert-emotion", """{"model_type":"modernbert","architectures":["ModernBertForSequenceClassification"],"num_labels":6}""", ModelKinds.TextClassification)]
+    [InlineData("xlmr-ner", """{"model_type":"xlm-roberta","architectures":["XLMRobertaForTokenClassification"],"id2label":{"0":"O","1":"B-PER"}}""", ModelKinds.TokenClassification)]
+    [InlineData("bert-pos", """{"model_type":"bert","architectures":["BertForTokenClassification"]}""", ModelKinds.TokenClassification)]
+    [InlineData("deberta-ner", """{"model_type":"deberta-v2","architectures":["DebertaV2ForTokenClassification"]}""", ModelKinds.TokenClassification)]
+    [InlineData("bge-reranker-v2", """{"model_type":"xlm-roberta","architectures":["XLMRobertaForSequenceClassification"],"id2label":{"0":"A","1":"B"}}""", ModelKindCatalog.Reranker)]
     [InlineData("gpt2", """{"model_type":"gpt2","architectures":["GPT2LMHeadModel"]}""", ModelKinds.TextGeneration)]
     [InlineData("tiny-random-T5Model", """{"model_type":"t5","architectures":["T5Model"]}""", ModelKinds.TextGeneration)]
     public void Inspector_RecognizesEmbeddingAndRerankerFolders_ByTheirConfiguration(string folder, string config, string kind)
@@ -72,8 +79,22 @@ public sealed class ModelKindTests
     [InlineData(ModelKindCatalog.Embeddings, "embed classify", "ms-marco", null, ModelKindCatalog.Reranker)]
     [InlineData(ModelKindCatalog.Embeddings, "classify", "bge-reranker", null, ModelKindCatalog.Reranker)]
     [InlineData(ModelKinds.SpeechRecognition, "decode classify", "whisper", null, ModelKinds.SpeechRecognition)]
+    // An encoder with the token classification graph is a token classifier.
+    [InlineData(ModelKinds.TextGeneration, "classify_tokens", "bert-ner", null, ModelKinds.TokenClassification)]
+    [InlineData(ModelKinds.TextGeneration, "decode classify_tokens", "odd", null, ModelKinds.TextGeneration)]
     public void Inspector_KindOfAPackage_IsItsDeclaredKind_RefinedOnlyByWhatTheGraphsProve(string declared, string graphs, string name, string? generalName, string expected)
         => Assert.Equal(expected, ModelInspector.KindOf(declared, graphs.Split(' ').ToHashSet(), name, generalName));
+
+    [Theory]
+    // Several labels: a classifier; an entailment label: zero-shot; one label, no labels known or a name that says rerank: still a cross-encoder.
+    [InlineData(ModelKinds.TextGeneration, "embed classify", "sentiment", 3, false, ModelKinds.TextClassification)]
+    [InlineData(ModelKinds.TextGeneration, "classify", "nli", 3, true, ModelKinds.ZeroShotClassification)]
+    [InlineData(ModelKindCatalog.Embeddings, "embed classify", "sentiment", 2, false, ModelKinds.TextClassification)]
+    [InlineData(ModelKinds.TextGeneration, "embed classify", "ms-marco", 1, false, ModelKindCatalog.Reranker)]
+    [InlineData(ModelKinds.TextGeneration, "embed classify", "bge-reranker-v2", 2, false, ModelKindCatalog.Reranker)]
+    [InlineData(ModelKinds.TextGeneration, "decode embed classify", "qwen3", 151936, false, ModelKinds.TextGeneration)]
+    public void Inspector_KindOfAPackage_WithSeveralClassifierLabels_IsAClassifier(string declared, string graphs, string name, int labels, bool entailment, string expected)
+        => Assert.Equal(expected, ModelInspector.KindOf(declared, graphs.Split(' ').ToHashSet(), name, null, labels: new ClassifierLabelInfo(labels, entailment)));
 
     [Theory]
     [InlineData("qwen3_asr", ModelKinds.SpeechRecognition)]
@@ -178,12 +199,12 @@ public sealed class ModelKindTests
     public async Task Library_ShowsKinds_AndFiltersByThem()
     {
         using var services = new TestServices();
-        services.Library.Entries.AddRange([Entry("qwen", ModelKinds.TextGeneration), Entry("llama", ModelKinds.TextGeneration), Entry("sd", "3d-generation"),
+        services.Library.Entries.AddRange([Entry("qwen", ModelKinds.TextGeneration), Entry("llama", ModelKinds.TextGeneration), Entry("sd", "bio"),
             Entry("whisper", ModelKinds.SpeechRecognition, inferred: true)]);
         var library = CreateLibrary(services);
         await library.RefreshAsync();
 
-        Assert.Equal(["All kinds (4)", "Text generation (2)", "Speech to text (1)", "3D (1)"], library.KindFilters.Select(filter => filter.Title));
+        Assert.Equal(["All kinds (4)", "Text generation (2)", "Speech to text (1)", "Bio (1)"], library.KindFilters.Select(filter => filter.Title));
         Assert.True(library.HasKindFilter);
         Assert.Equal(4, library.VisibleEntries.Count);
         Assert.Equal("Text generation", library.Entries[0].KindTitle);
@@ -192,7 +213,7 @@ public sealed class ModelKindTests
         Assert.Contains("cannot run models of this kind yet", library.Entries[2].KindToolTip, StringComparison.Ordinal);
         Assert.Contains("guessed", library.Entries[3].KindToolTip, StringComparison.Ordinal);
 
-        library.SelectedKindFilter = library.KindFilters.Single(filter => filter.Kind == "3d-generation");
+        library.SelectedKindFilter = library.KindFilters.Single(filter => filter.Kind == "bio");
         Assert.Equal(["sd"], library.VisibleEntries.Select(entry => entry.Id));
         Assert.False(library.IsFilteredEmpty);
 
@@ -206,10 +227,10 @@ public sealed class ModelKindTests
     public async Task Library_FilterFollowsDeletes_AndFallsBackToAllKinds()
     {
         using var services = new TestServices();
-        services.Library.Entries.AddRange([Entry("qwen", ModelKinds.TextGeneration), Entry("sd", "3d-generation")]);
+        services.Library.Entries.AddRange([Entry("qwen", ModelKinds.TextGeneration), Entry("sd", "bio")]);
         var library = CreateLibrary(services);
         await library.RefreshAsync();
-        library.SelectKind("3d-generation");
+        library.SelectKind("bio");
 
         var sd = library.Entries.Single(entry => entry.Id == "sd");
         await library.DeleteCommand.ExecuteAsync(sd);
@@ -225,14 +246,14 @@ public sealed class ModelKindTests
     public async Task Library_DoesNotLoadAKindTheEngineCannotRun()
     {
         using var services = new TestServices();
-        services.Library.Entries.Add(Entry("sd", "3d-generation"));
+        services.Library.Entries.Add(Entry("sd", "bio"));
         var library = CreateLibrary(services);
         await library.RefreshAsync();
 
         library.LoadCommand.Execute(library.Entries[0]);
 
         Assert.Null(library.LoadPanel);
-        Assert.Contains("3d model", library.Status, StringComparison.Ordinal);
+        Assert.Contains("bio model", library.Status, StringComparison.Ordinal);
         Assert.Contains("cannot run", library.Status, StringComparison.Ordinal);
     }
 
@@ -267,14 +288,14 @@ public sealed class ModelKindTests
     public async Task TasksPage_CountsModelsPerKind_AndRoutesTheCards()
     {
         using var services = new TestServices();
-        services.Library.Entries.AddRange([Entry("qwen", ModelKinds.TextGeneration), Entry("sd", "3d-generation"), Entry("sd2", "3d-generation")]);
+        services.Library.Entries.AddRange([Entry("qwen", ModelKinds.TextGeneration), Entry("sd", "bio"), Entry("sd2", "bio")]);
         services.Runtime.Add(new FakeModel("qwen"));
         var navigator = new FakeNavigator();
         var page = new TasksPageViewModel(services.Services, navigator);
         await page.ActivateAsync();
 
         var text = page.Kinds.Single(card => card.Info.Id == ModelKinds.TextGeneration);
-        var image = page.Kinds.Single(card => card.Info.Id == "3d-generation");
+        var image = page.Kinds.Single(card => card.Info.Id == "bio");
         Assert.Equal(1, text.LibraryCount);
         Assert.Equal(1, text.ResidentCount);
         Assert.Equal("1 in library, 1 resident", text.Summary);
@@ -288,7 +309,7 @@ public sealed class ModelKindTests
         image.OpenCommand.Execute(null);
         image.BrowseCommand.Execute(null);
         image.ShowLibraryCommand.Execute(null);
-        Assert.Equal(["chat", "library:3d-generation", "discover:ThreeD", "library:3d-generation"], navigator.Visited);
+        Assert.Equal(["chat", "library:bio", "discover:Bio", "library:bio"], navigator.Visited);
 
         // A kind without a Hub task (video enhancement) browses the verified list of its kind.
         page.Kinds.Single(card => card.Info.Id == ModelKinds.VideoEnhancement).BrowseCommand.Execute(null);

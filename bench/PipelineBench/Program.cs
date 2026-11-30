@@ -11,6 +11,7 @@ using System.Diagnostics;
 using System.Globalization;
 using Microsoft.Extensions.DependencyInjection;
 using Sharplight;
+using Sharplight.Bench;
 using Sharplight.Distributed;
 using Sharplight.Distributed.Transport;
 using Sharplight.Graph;
@@ -87,9 +88,12 @@ var loader = services.GetRequiredService<ModelLoader>();
 string providerName = Opt("--provider", "cpu")!;
 var provider = services.GetRequiredService<ExecutionProviderCatalog>().Discover().First(x => x.Availability.IsAvailable && x.Provider.Name == providerName).Provider;
 int localStages = argv.Contains("--remote-only") ? 0 : int.Parse(Opt("--local-stages", "1")!);
-var local = Enumerable.Range(0, localStages).Select(_ => provider.OpenDevice(provider.GetDevices()[int.Parse(Opt("--device", "0")!)])).ToList();
+// --device i: the position in the provider's device list (default: the first discrete GPU, else the first device).
+int? deviceIndex = Opt("--device") is { } position ? int.Parse(position) : null;
+var localDevice = localStages > 0 ? BenchDevices.Select(provider, deviceIndex) : null;
+var local = Enumerable.Range(0, localStages).Select(_ => provider.OpenDevice(localDevice!)).ToList();
 var workers = (Opt("--workers") ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries);
-using var remoteProvider = new RemoteExecutionProvider(new RemoteSegmentOptions
+using var remoteProvider = new RemoteProvider(new RemoteSegmentOptions
 {
     Workers = workers,
     BoundaryPrecision = RemoteSegmentOptions.ParseBoundaryPrecision(Opt("--boundary") ?? Environment.GetEnvironmentVariable("SHARPLIGHT_REMOTE_BOUNDARY")),

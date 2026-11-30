@@ -1,6 +1,6 @@
 namespace Sharplight.Cpu.Tests;
 
-/// <summary>The spinning worker pool behind <see cref="CpuParallel.For"/>: coverage, exceptions, nesting and concurrent callers.</summary>
+/// <summary>The spinning worker pool behind <see cref="CpuParallel.For(int, Action{int})"/>: coverage, exceptions, nesting and concurrent callers.</summary>
 public class CpuParallelTests
 {
     [Theory]

@@ -160,7 +160,8 @@ every wave (and whenever a merge round leaves warnings or style debt).
 **Popularity sweeps (user, 2026-11-16):** download the most popular Hub models per type and fix whatever fails (import,
 parity vs reference, Studio loading, `.slm`): text generation top 20 under 30 GB (running), then speech (STT + TTS),
 vision (classification, detection, segmentation, depth, OCR, upscaling), image generation (text-to-image,
-image-to-image, GGUF variants), later every other kind. Results tables in docs/model-support.md.
+image-to-image, GGUF variants), later every other kind. Results tables in docs/model-support.md. Rounds so far: sections 17 (top 20),
+19-21 and 23 (hot models per kind), 33 (2026-11-28, #24; follow-ups #191-#196). Next round: re-rank from section 33's date.
 
 **Wave 2:**
 - Vision: classification / image embeddings (ViT, DINOv2/v3, CLIP, SigLIP), detection (DETR, RT-DETR, YOLO), segmentation
@@ -215,9 +216,10 @@ history, outputs gallery, export) so every type looks and behaves the same; chat
   /v1/embeddings).
 - S4: screenshot tests per page, docs, then a Linux Studio release when the user says.
 
-**macOS track** (branch `macos/round-1`, docs/macos.md; user decisions 2026-11-15): no Mac locally, so testing runs on
-GitHub's macOS / Linux-arm64 runners. Pushing only `macos/round-1` is allowed for CI runs (privacy scan first).
-- M1: merge main into it (again after each big merge), keep macOS + Linux CI green, then merge it into main.
+**macOS track** (docs/macos.md; user decisions 2026-11-15): no Mac locally, so testing runs on GitHub's macOS /
+Linux-arm64 runners. Since the board migration the mirror is the only way to GitHub: `macos.yml` runs on `main` for pushes
+touching the Metal / MoltenVK / CPU projects and weekly (#31).
+- M1: done — `macos/round-1` and the Metal rounds are merged into main and the branches deleted (#36).
 - M2: native Metal execution provider (plan in docs/macos.md), behind the same provider abstraction and device features.
 - M3: NEON CPU kernel performance against llama.cpp on the Arm64 runners.
 - Studio `.app` stays an unsigned CI artifact until the user asks for signing.

@@ -29,6 +29,9 @@ internal sealed partial class UnigramTokenizer : ITokenizer
     private readonly int[] _eog;
     private readonly bool _lowercase;
     private readonly string? _stripChars;
+    private readonly bool _stripLeft;
+    private readonly bool _stripRight;
+    private readonly NormalizationForm? _form;
 
     /// <inheritdoc/>
     public int VocabSize => _tokens.Length;
@@ -73,6 +76,15 @@ internal sealed partial class UnigramTokenizer : ITokenizer
         _addSpacePrefix = data.AddSpacePrefix ?? true;
         _lowercase = data.Lowercase ?? false;
         _stripChars = string.IsNullOrEmpty(data.StripChars) ? null : data.StripChars;
+        _stripLeft = data.StripWhitespace is "left" or "both";
+        _stripRight = data.StripWhitespace is "right" or "both";
+        _form = data.UnicodeNormalization switch
+        {
+            null or "nfkc" => NormalizationForm.FormKC,
+            "nfc" => NormalizationForm.FormC,
+            "none" => null,
+            var other => throw new InvalidDataException($"Unknown {Models.CanonicalKeys.TokenizerUnicodeNormalization} '{other}' (nfkc, nfc, none)."),
+        };
         _eog = EosId is int e ? [e] : [];
         _specials = new SpecialTokens(_tokens, i => _types[i]);
     }
@@ -148,7 +160,13 @@ internal sealed partial class UnigramTokenizer : ITokenizer
                 output.Add(id);
                 continue;
             }
-            string s = Normalize(Canonicalize(frag));
+            string s = Normalize(Canonicalize(frag), _form);
+            if (_stripLeft || _stripRight)
+            {
+                // The Strip normalizer after the whitespace collapse: at most one space is left at either end.
+                s = _stripLeft && _stripRight ? s.Trim(' ') : _stripLeft ? s.TrimStart(' ') : s.TrimEnd(' ');
+            }
+
             if (s.Length == 0)
             {
                 continue;
@@ -203,10 +221,10 @@ internal sealed partial class UnigramTokenizer : ITokenizer
         return text;
     }
 
-    private static string Normalize(string text)
+    private static string Normalize(string text, NormalizationForm? form)
     {
         var sb = new StringBuilder(text.Length);
-        foreach (var r in text.Normalize(NormalizationForm.FormKC).EnumerateRunes())
+        foreach (var r in (form is { } f ? text.Normalize(f) : text).EnumerateRunes())
         {
             if (r.Value is '\t' or '\n' or '\r' || Rune.IsWhiteSpace(r))
             {

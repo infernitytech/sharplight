@@ -38,7 +38,7 @@ public sealed class ConvChannelsLastCudaTests
 
         var half = Run(device, graph, x, input, r, residualInput, reduced: true, disabled: []);
         var brain = Run(device, graph, x, input, r, residualInput, reduced: true, disabled: [DeviceFeatures.MatrixF16]);
-        var cpuProvider = new CpuExecutionProvider();
+        var cpuProvider = new CpuProvider();
         using var cpu = cpuProvider.OpenDevice(cpuProvider.GetDevices()[0]);
         var oracle = Run(cpu, graph, x, input, r, residualInput, reduced: false, disabled: []);
         for (int i = 0; i < oracle.Length; i++)

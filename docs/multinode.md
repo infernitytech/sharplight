@@ -43,7 +43,7 @@ coordinators weight their split by it), and the runtime options of the other com
 
 ### A provider whose devices are remote workers
 
-`RemoteExecutionProvider` is an `IExecutionProvider` like the CUDA or CPU provider. Its devices (`RemoteComputeDevice`, provider name
+`RemoteProvider` is an `IExecutionProvider` like the CUDA or CPU provider. Its devices (`RemoteComputeDevice`, provider name
 `remote`, kind `DeviceKind.Other`) are segment workers:
 
 - `GetMemoryInfo()` asks the worker for its live figures (the sum over its devices), so `PlacementPlanner` weights it by free memory and
@@ -133,7 +133,30 @@ and detokenization, and the embedding lookup of the next step runs on the first 
 - TLS and mutual TLS: `TcpSegmentTransportOptions.ClientTls` returns the client options per worker (client certificate, validation
   callback, target host), `ServerTls` holds the worker's certificate and its client-certificate policy. Workers use `ClientTls` for their
   links to neighbours too.
-- An RDMA transport (InfiniBand, RoCE) implements the same two interfaces, e.g. with registered buffers for large payloads.
+
+`RdmaSegmentTransport` (#58) carries the same frames over RDMA (InfiniBand, RoCE, also Soft-RoCE / `rxe`) through rdma-core's verbs
+library (`libibverbs.so.1`, P/Invoke, no native code of our own; the data-path calls go through `ibv_context_ops` function pointers):
+
+- Bootstrap: each link starts as a TCP connection through `TcpSegmentTransport` (`RdmaSegmentTransportOptions.Bootstrap`: connect timeout,
+  TLS / mutual TLS, `MaxFrameBytes`), which authenticates the peer and exchanges a 44-byte hello (queue pair number, PSN, LID, MTU, GID,
+  slot layout) and a ready byte. Endpoints stay `host:port`. The TCP connection then stays open and silent as the liveness channel: a process
+  that exits closes it and the other end's receive fails at once (as over TCP); frames sent before a close are still delivered first.
+- Data: one reliable-connected queue pair per link with one registered buffer (`SendSlots` 16 + `ReceiveSlots` 32 slots of `SlotBytes`
+  256 KiB). A frame is one or more SEND messages (the first holds the 12-byte header), never mixed with another frame; messages up to 128
+  bytes go inline. Receiver-not-ready retries are infinite, so a slow receiver applies back pressure like a full TCP window. Receives spin
+  `SpinBeforeBlocking` (50 µs) on the completion queue, then block on its completion channel. Frames are copied in and out of the slots.
+- Device: `Device` (or `SHARPLIGHT_RDMA_DEVICE`, e.g. `mlx5_0`), else the first device whose `Port` (1) is active. On RoCE the GID is the RoCE
+  v2 entry of the bootstrap connection's local IPv4 address (`GidIndex` overrides it); on InfiniBand routing is by LID unless `GidIndex` is set.
+- Without a usable device (no rdma-core, no adapter, port down) a connection fails with the reason; `AllowTcpFallback` (on both ends)
+  continues over the bootstrap TCP connection instead. `RdmaSegmentTransport.IsSupported(device, out reason)` probes the machine.
+- Security: the RDMA frames are not encrypted (TLS covers the bootstrap only); keep the RDMA fabric inside the node group. Slots are
+  registered for local access only (no remote keys are exchanged).
+- Selection: `SHARPLIGHT_SEGMENT_TRANSPORT=tcp|rdma|rdma-or-tcp` sets the default transport of coordinators and workers without an
+  explicit one (`SegmentTransports.Create`); `sharplight segment-worker --transport rdma`.
+- Tests: `RdmaTransportTests` / `RdmaPipelineTests` run the transport on an in-process fabric (`FakeRdmaProvider`, no hardware);
+  `RdmaTransportTests.RealDeviceCarriesFrames` runs the verbs path where a device exists (one machine is enough: Soft-RoCE over any NIC,
+  `rdma link add rxe0 type rxe netdev <nic>` as root, with `SHARPLIGHT_RDMA_TEST_HOST=<that NIC's IP>`). `tools/rdma-layout-check.c` prints
+  the verbs struct offsets the bindings hard-code. Not yet measured on hardware (none of the current machines has an RDMA NIC).
 
 The protocol: `Hello`/`HelloAck` (magic, version, role, the worker's devices, memory, model and instance id), `Ping`/`Pong`,
 `MemoryRequest`, `SupportsRequest`, `Compile`, `Execute`/`ExecuteReply`, `Prepare`, `ResetState`, `CopyStateRows`, `Release`,
@@ -161,7 +184,7 @@ Measured on loopback (§88): a killed worker fails the coordinator's next step i
 
 ```csharp
 // Coordinator: the workers as devices after the local GPU.
-using var remote = new RemoteExecutionProvider(new RemoteSegmentOptions { Workers = ["10.0.0.2:7070", "10.0.0.3:7070"] });
+using var remote = new RemoteProvider(new RemoteSegmentOptions { Workers = ["10.0.0.2:7070", "10.0.0.3:7070"] });
 var workers = remote.OpenAll();                                         // RemoteComputeDevice per worker, in pipeline order
 using var model = LlmModel.Load(loader, "qwen3-8b-q4_k_m.gguf", new LlmLoadOptions
 {
@@ -185,11 +208,11 @@ await worker.Completion;
 | Type | What it is |
 |---|---|
 | `RemoteSegmentOptions` | workers (`host:port`, pipeline order), transport, heartbeat interval and timeout, execute and compile timeouts, weight verification, peer forwarding |
-| `RemoteExecutionProvider` | the provider: `GetDevices()` connects and describes every worker, `OpenDevice`, `OpenAll()` |
+| `RemoteProvider` | the provider: `GetDevices()` connects and describes every worker, `OpenDevice`, `OpenAll()` |
 | `RemoteComputeDevice` | one worker as a device: `Endpoint`, `Worker` (`SegmentWorkerInfo`: devices, memory, model, version), `Fault`, `Statistics`, `ResetStatistics()` |
 | `RemoteDevicePool` | opens each worker once for every load that names it, reconnects after a failure (`services.AddRemoteSegments()`; hosting uses it) |
 | `SegmentWorker`, `SegmentWorkerOptions` | the worker: listen and advertised address, devices, fallback, experts on disk, transport, heartbeat timeout, log |
-| `ISegmentTransport`, `ISegmentConnection`, `ISegmentListener`, `TcpSegmentTransport`, `TcpSegmentTransportOptions`, `SegmentEndpoint`, `Frame`, `FrameKind` | the transport and its TLS hooks |
+| `ISegmentTransport`, `ISegmentConnection`, `ISegmentListener`, `TcpSegmentTransport`, `TcpSegmentTransportOptions`, `RdmaSegmentTransport`, `RdmaSegmentTransportOptions`, `SegmentTransports`, `SegmentEndpoint`, `Frame`, `FrameKind` | the transport and its TLS hooks |
 | `SegmentWorkerException` | a worker failed, closed, went silent or timed out (`Worker`, `WorkerAlive`) |
 | `RemoteSegmentStatistics` | executions, round-trip, worker and wait times, bytes; `OverheadMsPerExecution` |
 
@@ -242,8 +265,10 @@ split in one process, and the transport's round trip (`--echo` / `--pingpong`).
 - **Concurrent executions on a worker.** A worker runs the executions of one coordinator connection on one thread, so two micro-batches
   over a single worker serialize (§115.1: 4.1 ms against 2.5 ms in process); executing independent segments concurrently would let
   micro-batches overlap within a stage as they do in one process.
-- **RDMA transport** (InfiniBand / RoCE) behind `ISegmentTransport`; **tensor and expert parallel across nodes** for RDMA networks and
-  large MoE models (over TCP the per-layer all-reduces cost several milliseconds per token, see [roadmap.md](roadmap.md)).
+- **RDMA transport on hardware**: `RdmaSegmentTransport` (#58) is tested on an in-process fabric only; verify and measure it on
+  InfiniBand / RoCE (or Soft-RoCE) and consider zero-copy receives (RDMA writes into the frame buffer) for large payloads.
+  **Tensor and expert parallel across nodes** for RDMA networks and large MoE models (over TCP the per-layer all-reduces cost several
+  milliseconds per token, see [roadmap.md](roadmap.md)).
 - **A coordinator without the model file**: the coordinator needs the graphs and its own stage's weights; a metadata-only package would
   spare it the other stages' bytes on disk.
 - Studio does not create remote stages yet.

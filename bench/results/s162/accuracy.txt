@@ -1,0 +1,12 @@
+GigaChat4-37B-A4B-Q4_K_M-L0-3,7-E16-avx2-moe16.bin rel rms 4.07e-02 argmax 11431 ref 11431
+GigaChat4-37B-A4B-Q4_K_M-L0-3,7-E16-avx2-moeoff.bin rel rms 4.92e-02 argmax 11431 ref 11431
+GigaChat4-37B-A4B-Q4_K_M-L0-3,7-E16-avx512vnni-moe16.bin rel rms 5.28e-02 argmax 11431 ref 11431
+GigaChat4-37B-A4B-Q4_K_M-L0-3,7-E16-avx512vnni-moeoff.bin rel rms 5.55e-02 argmax 11431 ref 11431
+GigaChat4-37B-A4B-Q4_K_M-L0-3,7-E16-v128-moe16.bin rel rms 4.51e-02 argmax 11431 ref 11431
+GigaChat4-37B-A4B-Q4_K_M-L0-3,7-E16-v128-moeoff.bin rel rms 4.56e-02 argmax 11431 ref 11431
+granite-4.0-h-tiny-Q8_0-avx2-moe16.bin rel rms 3.45e-02 argmax 578 ref 578
+granite-4.0-h-tiny-Q8_0-avx2-moeoff.bin rel rms 2.38e-02 argmax 578 ref 578
+granite-4.0-h-tiny-Q8_0-avx512vnni-moe16.bin rel rms 2.17e-02 argmax 578 ref 578
+granite-4.0-h-tiny-Q8_0-avx512vnni-moeoff.bin rel rms 1.97e-02 argmax 578 ref 578
+granite-4.0-h-tiny-Q8_0-v128-moe16.bin rel rms 1.94e-02 argmax 578 ref 578
+granite-4.0-h-tiny-Q8_0-v128-moeoff.bin rel rms 2.62e-02 argmax 578 ref 578

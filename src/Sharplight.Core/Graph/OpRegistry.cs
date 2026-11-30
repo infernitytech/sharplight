@@ -3,6 +3,11 @@ using System.Collections.Concurrent;
 namespace Sharplight.Graph;
 
 /// <summary>Global, thread-safe registry of operator schemas.</summary>
+/// <remarks>
+/// A type-system table, deliberately static (docs/code-style.md, #362): append-only, a name maps to one schema for the life of the
+/// process, and graphs and packages name ops as strings that code outside any DI container resolves. Register from
+/// <c>static readonly</c> field initializers only.
+/// </remarks>
 public static class OpRegistry
 {
     private static readonly ConcurrentDictionary<string, OpSchema> s_ops = new(StringComparer.Ordinal);

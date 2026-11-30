@@ -23,7 +23,7 @@ public sealed class FakeLoader : IHostedModelLoader
     }
     public ModelKind Kind { get; init; } = ModelKind.Chat;
 
-    public IPreparedModel Prepare(CancellationToken ct)
+    public IPreparedModel Prepare(CancellationToken cancellationToken)
     {
         Interlocked.Increment(ref Prepares);
         return new Prepared(this);

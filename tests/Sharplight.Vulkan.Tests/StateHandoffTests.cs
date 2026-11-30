@@ -1,6 +1,6 @@
+using Sharplight.Cpu;
 using Sharplight.Graph;
 using Sharplight.Models;
-using Sharplight.Runtime;
 using Sharplight.Tensors;
 
 namespace Sharplight.Vulkan.Tests;
@@ -58,8 +58,9 @@ public sealed class StateHandoffTests
 
         Diff.Check("StateHandoff", graph, steps, atol: 1e-4, rtol: 1e-4, ctx: 64, cpuFallback: true, inspect: m =>
         {
-            var kinds = m.Plan.Segments.Select(s => m.Plan.Slots[s.DeviceSlot].Device.Info.Kind).ToList();
-            Assert.True(kinds.Count(x => x == DeviceKind.Cpu) >= 2 && kinds.Count(x => x != DeviceKind.Cpu) >= 2,
+            // By provider, not DeviceKind: llvmpipe reports DeviceKind.Cpu too (#373).
+            var onCpu = m.Plan.Segments.Select(s => m.Plan.Slots[s.DeviceSlot].Device.Info.Provider == CpuProvider.ProviderName).ToList();
+            Assert.True(onCpu.Count(x => x) >= 2 && onCpu.Count(x => !x) >= 2,
                 "the placement should split both states: " + m.Plan.Describe());
         });
     }

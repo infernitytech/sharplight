@@ -1,5 +1,6 @@
 using System.CommandLine;
 using Sharplight.Cpu;
+using Sharplight.Distributed.Transport;
 using Sharplight.Distributed.Worker;
 using Sharplight.Runtime;
 using Sharplight.Samples;
@@ -34,6 +35,13 @@ internal sealed class SegmentWorkerCommand(StoreOptionSet store, SampleRuntime s
         Description = "Address the neighbouring workers use to reach this one, when it differs from the address the coordinator connects to.",
     };
 
+    private readonly Option<string?> _transport = new("--transport")
+    {
+        HelpName = "tcp|rdma|rdma-or-tcp",
+        Description = "How coordinators and neighbours reach this worker: tcp (default, or SHARPLIGHT_SEGMENT_TRANSPORT), rdma (InfiniBand / RoCE verbs; "
+            + "the device from SHARPLIGHT_RDMA_DEVICE or the first active one) or rdma-or-tcp (falls back to TCP where an end has no RDMA device).",
+    };
+
     private readonly Option<int> _gpus = OptionFactory.Integer("--gpus",
         "Place this worker's segments over this many GPUs, starting at --device.", 1, minimum: 1, helpName: "count");
 
@@ -49,6 +57,7 @@ internal sealed class SegmentWorkerCommand(StoreOptionSet store, SampleRuntime s
         _pull.AddTo(command);
         command.Options.Add(_listen);
         command.Options.Add(_advertise);
+        command.Options.Add(_transport);
         command.Options.Add(_gpus);
         command.Options.Add(_memory);
         command.SetAction(HubGuard.Guard(async (parseResult, cancellationToken) =>
@@ -73,6 +82,7 @@ internal sealed class SegmentWorkerCommand(StoreOptionSet store, SampleRuntime s
             {
                 Listen = parseResult.GetValue(_listen)!,
                 Advertise = parseResult.GetValue(_advertise),
+                Transport = parseResult.GetValue(_transport) is { } transport ? SegmentTransports.Create(transport) : null,
                 Devices = [.. devices],
                 Fallback = fallback,
                 ExpertsOnDisk = runtime.ExpertsOnDisk,
@@ -112,17 +122,17 @@ internal sealed class SegmentWorkerCommand(StoreOptionSet store, SampleRuntime s
             options.DisabledFeatures.Add(feature);
         }
 
-        int count = provider is CpuExecutionProvider ? 1 : gpus;
-        return [.. Enumerable.Range(runtime.DeviceIndex, count).Select(i => new DeviceSlot
+        int count = provider is CpuProvider ? 1 : gpus;
+        return [.. SampleRuntime.GetDevices(provider, runtime.DeviceIndex, count).Select(device => new DeviceSlot
         {
-            Device = provider.OpenDevice(SampleRuntime.GetDevice(provider, i), options),
+            Device = provider.OpenDevice(device, options),
             MemoryLimit = memory,
         })];
     }
 
     private static DeviceSlot OpenCpu()
     {
-        var cpu = new CpuExecutionProvider();
+        var cpu = new CpuProvider();
         return new DeviceSlot { Device = cpu.OpenDevice(cpu.GetDevices()[0]) };
     }
 }

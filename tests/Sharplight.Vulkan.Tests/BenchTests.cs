@@ -18,6 +18,14 @@ public sealed class BenchTests
         Assert.SkipUnless(TestSwitches.BenchmarksEnabled, "set SHARPLIGHT_BENCH=1 to run benchmarks");
     }
 
+    /// <summary>As <see cref="RequireBench"/>, also on the CUDA provider (<c>SHARPLIGHT_TEST_PROVIDER=cuda</c>), for benchmarks that compare the two compiles.</summary>
+    private static void RequireBenchVulkanOrCuda()
+    {
+        Assert.SkipUnless(TestSwitches.Provider is "vulkan" or "cuda", "Benchmarks the Vulkan or CUDA provider; the provider under test is " + TestSwitches.Provider);
+        Gpu.Require();
+        Assert.SkipUnless(TestSwitches.BenchmarksEnabled, "set SHARPLIGHT_BENCH=1 to run benchmarks");
+    }
+
     private static CompiledModel Compile(ComputeGraph g, long maxTokens = 8) => CompiledModel.Compile(g, new PlacementOptions
     {
         Devices = [new DeviceSlot { Device = Gpu.Device! }],
@@ -28,11 +36,24 @@ public sealed class BenchTests
     /// <summary>Runs the model repeatedly with profiling on; returns average GPU ms per execution and the report.</summary>
     private static (double Ms, string Report) Profile(CompiledModel m, int n, int iters = 20)
     {
-        var seg = (VulkanSegment)m.Segments[0];
         var p = new RunParameters();
         p.Symbols["T"] = n;
         p.Scalars["n_past"] = 0;
         m.Run(p);   // warmup (pipelines)
+        if (m.Segments[0] is Cuda.CudaSegment cuda)
+        {
+            cuda.Profile = true;
+            cuda.ResetProfile();
+            for (int i = 0; i < iters; i++)
+            {
+                m.Run(p);
+            }
+
+            cuda.Profile = false;
+            return (cuda.ProfileData.Values.Sum(v => v.MinMs * v.Count / iters), cuda.ProfileReport(12));
+        }
+
+        var seg = (VulkanSegment)m.Segments[0];
         seg.Profile = true;
         seg.ResetProfile();
         for (int i = 0; i < iters; i++)
@@ -79,7 +100,7 @@ public sealed class BenchTests
     [InlineData("mxfp4")]
     public void MatMulPrefill(string type)
     {
-        RequireBench();
+        RequireBenchVulkanOrCuda();
         if (TestSwitches.BenchmarkTypes is { } only && !only.Contains(type))
         {
             return;
@@ -491,6 +512,54 @@ public sealed class BenchTests
             Feed(m, input, (long)batch * 3 * 224 * 224);
             var (ms, rep) = Profile(m, batch, iters: 10);
             Console.WriteLine($"BENCH resnet50 batch {batch}: GPU {ms:F2} ms\n{rep}");
+        }
+    }
+
+    /// <summary>
+    /// The chunked gated delta rule's three launches at Qwen3.8-27B's shapes (16 key heads, 48 value heads, 128 / 128, f32 state;
+    /// #164): per-launch minima of <c>delta_chunk_qk</c> / <c>prep</c> / <c>state</c> at T = 512 / 2048 / 8192. Both providers
+    /// (<c>SHARPLIGHT_TEST_PROVIDER=cuda</c>); <c>reduced</c> takes the one-part f16 form, otherwise the two-part split.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ChunkedDeltaRule(bool reduced)
+    {
+        RequireBenchVulkanOrCuda();
+        const int hk = 16;
+        const int hv = 48;
+        const int dk = 128;
+        const int dv = 128;
+        const int maxRows = 8192;
+        var tg = new TG();
+        var q = tg.InF("q", TG.T, hk, dk);
+        var k = tg.InF("k", TG.T, hk, dk);
+        var v = tg.InF("v", TG.T, hv, dv);
+        var g = tg.InF("g", TG.T, hv);
+        var b = tg.InF("b", TG.T, hv);
+        var st = tg.State("ssm", DataType.F32, StateKind.Recurrent, hv, dv, dk);
+        tg.B.Output("o", tg.B.Emit("GatedDeltaRule", [tg.B.L2Norm(q, 1e-6f), tg.B.L2Norm(k, 1e-6f), v, g, b, st],
+            Attributes.From(("scale", 1f / MathF.Sqrt(dk))), writes: [st])[0]);
+        using var m = CompiledModel.Compile(tg.B.Build(), new PlacementOptions
+        {
+            Devices = [new DeviceSlot { Device = Gpu.Device! }],
+            Compile = new CompileOptions { MaxTokens = maxRows, AllowReducedPrecision = reduced },
+            ReservePerDevice = 0,
+        });
+        Feed(m, q, (long)maxRows * hk * dk);
+        Feed(m, k, (long)maxRows * hk * dk);
+        Feed(m, v, (long)maxRows * hv * dv);
+        m.SetInput(g, MemoryMarshal.AsBytes(Rnd.F((long)maxRows * hv, 2).Select(x => -Math.Abs(x) * 0.1f).ToArray().AsSpan()));
+        m.SetInput(b, MemoryMarshal.AsBytes(Rnd.F((long)maxRows * hv, 3).Select(Math.Abs).ToArray().AsSpan()));
+        foreach (int rows in new[] { 512, 2048, 8192 })
+        {
+            var p = new RunParameters();
+            p.Symbols["T"] = rows;
+            m.Run(p);
+            var (data, report) = ProfileRuns(m.Segments[0], () => m.Run(p), 20);
+            string Us(string kernel) => string.Join(" / ", data.Where(e => e.Key.Contains(kernel, StringComparison.Ordinal)).Select(e => $"{e.Value.MinMs * 1e3:F1}"));
+            Console.WriteLine($"BENCH delta_chunk {TestSwitches.Provider} parts={(reduced ? 1 : 2)} T={rows}: state {Us("delta_chunk_state")} us, "
+                + $"prep {Us("delta_chunk_prep")} us, qk {Us("delta_chunk_qk")} us\n{report}");
         }
     }
 }

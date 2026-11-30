@@ -121,6 +121,9 @@ internal sealed partial class DecoderHfMapping : IHfArchitectureMapping
                 (float)HfMappingHelpers.NumberOr(json, "beta_slow", 1),
                 YarnAttentionFactor(json, factor),
                 !json.TryGetProperty("truncate", out var truncate) || truncate.ValueKind != JsonValueKind.False),
+            // transformers' dynamic NTK scaling only raises the base for sequences longer than max_position_embeddings; within it the rope is the
+            // plain one (InternVL3's Qwen2.5 text config, #137). Longer contexts run unscaled, as llama.cpp runs these models.
+            "dynamic" => null,
             _ => throw new NotSupportedException($"rope scaling type '{scaling.Type}' is not supported."),
         };
     }

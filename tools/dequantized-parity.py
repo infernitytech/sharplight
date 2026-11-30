@@ -19,6 +19,12 @@ of three prompts. Modes:
   vptq-dense    <original-dir> with the VPTQ dense weights (tools/vptq-reference-dense.py math)
   exl2-dense    the EXL2 checkpoint's own config and unquantized tensors with the dense weights (tools/exl2-reference-dense.py math,
                 bit-identical to exllamav2's reconstruct)
+  exl3-dense    the EXL3 checkpoint's own config (without its quantization_config) and unquantized tensors with the dense weights
+                (tools/exl3-reference-dense.py's PyTorch decode, bit-identical to exllamav3's get_weight_tensor); a quantized
+                lm_head is skipped when the config ties the embeddings (transformers and the importer both use the embedding then);
+                modules padded to multiples of 128 are cut to the model's shapes
+  spqr-dense    the SpQR checkpoint's own config (without its quantization_config) and unquantized tensors, every projection replaced
+                by spqr_quant's own dequantize() with the input permutation applied (tools/spqr-reference-dense.py), in F16
 --layer0 saves the output of decoder layer 0 for the parity text (float32 [tokens, hidden]) to compare modes with each other.
 The tools/*-reference-dense.py scripts must be importable from this directory (they are run as modules here, without writing files).
 """
@@ -138,6 +144,49 @@ elif mode == "exl2-dense":
     assert not unexpected and all("rotary" in k or k == "lm_head.weight" for k in missing), (missing, unexpected)
     if "lm_head.weight" in missing:
         model.tie_weights()
+    model = model.cuda()
+elif mode == "exl3-dense":
+    tok = AutoTokenizer.from_pretrained(ck)
+    raw = json.load(open(Path(ck) / "config.json"))
+    raw.pop("quantization_config")
+    config = AutoConfig.for_model(**raw)
+    model = AutoModelForCausalLM.from_config(config, dtype=torch.float16)
+    decode = tool_functions("exl3-reference-dense.py")["decode"]
+    tied = raw.get("tie_word_embeddings", False)
+    state = {}
+    for fn in Path(ck).glob("*.safetensors"):
+        with safe_open(str(fn), "pt") as f:
+            for key in f.keys():
+                module, suffix = key.rsplit(".", 1)
+                if suffix == "trellis" and not (tied and module == "lm_head"):
+                    state[module + ".weight"] = decode(f, module)
+                elif suffix not in ("trellis", "suh", "svh", "su", "sv", "mcg", "mul1"):
+                    state[key] = f.get_tensor(key)
+    # exllamav3 pads modules (and their biases) to multiples of 128.
+    for key, parameter in model.state_dict().items():
+        if key in state:
+            state[key] = state[key][tuple(slice(0, size) for size in parameter.shape)]
+    missing, unexpected = model.load_state_dict(state, strict=False)
+    assert not unexpected and all("rotary" in k or k == "lm_head.weight" for k in missing), (missing, unexpected)
+    if tied:
+        model.tie_weights()
+    model = model.cuda()
+elif mode == "spqr-dense":
+    tok = AutoTokenizer.from_pretrained(ck)
+    raw = json.load(open(Path(ck) / "config.json"))
+    qcfg = raw.pop("quantization_config")
+    config = AutoConfig.for_model(**raw)
+    model = AutoModelForCausalLM.from_config(config, dtype=torch.float16)
+    dense = tool_functions("spqr-reference-dense.py")["dense"]
+    state = {}
+    with safe_open(str(Path(ck) / "model.safetensors"), "pt") as f:
+        for key in f.keys():
+            if key.endswith(".dense_weights"):
+                state[key[: -len(".dense_weights")] + ".weight"] = dense(f, key[: -len(".dense_weights")], qcfg)
+            elif not key.endswith((".row_offsets", ".col_vals", ".in_perm")):
+                state[key] = f.get_tensor(key)
+    missing, unexpected = model.load_state_dict(state, strict=False)
+    assert not unexpected and all("rotary" in k for k in missing), (missing, unexpected)
     model = model.cuda()
 else:
     tok = AutoTokenizer.from_pretrained(original)

@@ -30,7 +30,7 @@ public class SpeechSegmentationTests
     public void An_overlong_segment_is_split_at_its_longest_silence()
     {
         var probabilities = Probabilities((10, 0.9f), (4, 0.01f), (30, 0.9f), (8, 0.01f), (30, 0.9f), (10, 0.01f));
-        var options = new VoiceActivityOptions { MaxSpeechDuration = TimeSpan.FromSeconds(1.5), MinSilenceDuration = TimeSpan.FromMilliseconds(500) };
+        var options = new VoiceActivityDetectionOptions { MaxSpeechDuration = TimeSpan.FromSeconds(1.5), MinSilenceDuration = TimeSpan.FromMilliseconds(500) };
         var segments = SpeechSegmentation.FromProbabilities(probabilities, 512, 16000, probabilities.Length * 512L, options);
         Assert.True(segments.Count >= 2);
         Assert.All(segments, s => Assert.True(s.Duration < TimeSpan.FromSeconds(2.2)));

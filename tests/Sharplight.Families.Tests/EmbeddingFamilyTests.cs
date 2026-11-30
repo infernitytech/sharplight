@@ -104,7 +104,7 @@ public class EmbeddingFamilyTests
             var got = result.Vectors[i];
             Assert.Equal(expected[i].Length, got.Length);
             double scale = expected[i].Max(MathF.Abs);
-            double maxDiff = expected[i].Zip(got, (a, b) => (double)MathF.Abs(a - b)).Max();
+            double maxDiff = expected[i].Zip(got.ToArray(), (a, b) => (double)MathF.Abs(a - b)).Max();
             // fp32 CPU; the Vulkan flash-attention kernel runs Q, K and P in f16.
             double tolerance = (vulkan ? 2e-2 : 2e-3) * scale;
             Assert.True(maxDiff <= tolerance, $"{model} input {i}: max |diff| {maxDiff:G4} (largest |value| {scale:G4})");
@@ -115,7 +115,7 @@ public class EmbeddingFamilyTests
     {
         if (!vulkan)
         {
-            var cpu = new CpuExecutionProvider();
+            var cpu = new CpuProvider();
             return new DeviceSlot { Device = cpu.OpenDevice(cpu.GetDevices()[0]) };
         }
 

@@ -23,4 +23,13 @@ public interface ICompositeModelAdapter
     /// <returns>The built definition; it takes over the weights of <paramref name="sources"/>.</returns>
     /// <exception cref="NotSupportedException">The sources lack data the architecture needs.</exception>
     public ModelDefinition Build(ModelSourceSet sources, AdapterOptions options, ArchitectureCatalog architectures);
+
+    /// <summary>
+    /// Why the adapter cannot build the set although its primary source is of the adapter's architecture (a required auxiliary source is missing
+    /// or of the wrong kind), for the error the <see cref="ArchitectureCatalog"/> raises when no adapter takes the set; <see langword="null"/> when
+    /// the primary source is not this adapter's.
+    /// </summary>
+    /// <param name="sources">The primary source and its auxiliary sources, which <see cref="CanLoad"/> rejected.</param>
+    /// <returns>A message naming what is missing and where to get it, or <see langword="null"/>.</returns>
+    public string? DescribeMissingSources(ModelSourceSet sources) => null;
 }

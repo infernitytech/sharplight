@@ -65,6 +65,6 @@ public class CudaParityTests
         });
         using var session = model.CreateSession(WellKnown.DecodeGraph);
         var generator = new Generator(session, model.Tokenizer);
-        return [.. generator.Generate(Prompt, new GenerationOptions { MaxNewTokens = Tokens, Sampling = SamplingOptions.Greedy }).Where(t => t.Id >= 0).Select(t => t.Id)];
+        return [.. generator.Generate(Prompt, new TextGenerationOptions { MaxNewTokens = Tokens, Sampling = SamplingOptions.Greedy }).Where(t => t.Id >= 0).Select(t => t.Id)];
     }
 }

@@ -1,0 +1,565 @@
+using System.Diagnostics;
+using System.Globalization;
+using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
+using Sharplight.Imaging;
+using Sharplight.Models;
+using Sharplight.Studio.Controls;
+using Sharplight.Studio.Models;
+using Sharplight.Studio.Services;
+using Sharplight.Studio.Services.Imaging;
+using Sharplight.Studio.Services.Pages;
+using Sharplight.Studio.Services.Runtime;
+using Sharplight.Studio.ViewModels.Inference;
+using Sharplight.Studio.ViewModels.Inference.Parameters;
+using Sharplight.ThreeD;
+using Sharplight.Vision;
+
+namespace Sharplight.Studio.ViewModels.ThreeD;
+
+/// <summary>
+/// The 3D page (kind <c>3d-generation</c>): an image (and, for models that take one, a prompt) goes to the model's <see cref="IMeshGenerator"/>, and the mesh or
+/// point cloud it returns is shown in an orbit viewer (<see cref="MeshViewer"/>) and exported as glTF, OBJ or PLY. Built from the shared inference blocks (picker,
+/// parameters, queue, history, outputs); every run keeps <c>mesh.ply</c> (restored by the history), <c>mesh.glb</c> and a <c>preview.png</c> for the gallery.
+/// With <c>Remove background</c> on and a resident matting model (BiRefNet / RMBG-2.0, kind <c>image-segmentation-semantic</c>) chosen in
+/// <see cref="BackgroundModels"/>, the page runs that model first and hands its matte to the generator (<see cref="MeshGenerationRequest.ForegroundAlpha"/>);
+/// the run then also keeps the cut-out as <c>cutout.png</c>. An input file that is already cut out (an RGBA PNG / WebP whose alpha is not all-opaque,
+/// <see cref="ImageInputViewModel.Alpha"/>) is its own matte: with <c>Remove background</c> on its alpha goes to the generator and no background model runs,
+/// as TripoSR's <c>run.py</c> skips rembg for such files. Without either the generator's own (heuristic) background removal applies.
+/// </summary>
+internal sealed partial class ThreeDPageViewModel : InferencePageViewModel
+{
+    /// <summary>The stored mesh a run is restored from.</summary>
+    internal const string PlyName = "mesh.ply";
+
+    /// <summary>The stored mesh in binary glTF.</summary>
+    internal const string GlbName = "mesh.glb";
+
+    /// <summary>The gallery thumbnail.</summary>
+    internal const string PreviewName = "preview.png";
+
+    /// <summary>The cut-out the background model made (RGBA), when one ran.</summary>
+    internal const string CutoutName = "cutout.png";
+
+    /// <summary>The run's <c>background</c> metadata when the input file's own alpha was the matte.</summary>
+    internal const string FileAlphaNote = "file alpha";
+
+    private const int PreviewSize = 320;
+    private static readonly string[] s_diffusionKeys = ["steps", "guidance", "seed"];
+
+    private MeshGeneratorCapabilities? _capabilities;
+
+    /// <param name="services">The services.</param>
+    /// <param name="navigator">Moves to the library and Discover.</param>
+    public ThreeDPageViewModel(StudioServices services, INavigator navigator)
+        : base(services, navigator, ModelKinds.ThreeDGeneration, "3d", CreateParameters(services))
+    {
+        Source = new ImageInputViewModel(services.Platform, text => Notice = text, "Image",
+            "Drop a picture of one object here or choose a file (PNG, JPEG, WebP, BMP, GIF). A plain background works best.", OnInputChanged);
+        foreach (string key in s_diffusionKeys)
+        {
+            Panel.SetVisible(key, false);   // shown once a probed model says it denoises
+        }
+
+        BackgroundModels = new ModelPickerViewModel(services, ModelKinds.SemanticSegmentation);
+        BackgroundModels.PropertyChanged += (_, args) =>
+        {
+            if (args.PropertyName == nameof(ModelPickerViewModel.HasModels))
+            {
+                OnPropertyChanged(nameof(CanUseBackgroundModel));
+            }
+        };
+    }
+
+    /// <inheritdoc/>
+    public override string Title => "3D";
+
+    /// <inheritdoc/>
+    public override string Icon => "IconCube";
+
+    /// <inheritdoc/>
+    public override string KindNoun => "3D generation";
+
+    /// <summary>The typed parameter panel (maps to <see cref="MeshGenerationOptions"/>).</summary>
+    public ParameterPanelViewModel<MeshGenerationOptions> Panel => (ParameterPanelViewModel<MeshGenerationOptions>)Parameters;
+
+    /// <summary>The input image.</summary>
+    public ImageInputViewModel Source { get; }
+
+    /// <summary>
+    /// The resident per-pixel segmentation models and the chosen one, which cuts the object out before the generator runs (used when
+    /// <see cref="UseBackgroundModel"/> and <c>Remove background</c> are on). Only matting models (BiRefNet, RMBG-2.0) return a matte; for others the
+    /// generator's own background removal applies.
+    /// </summary>
+    public ModelPickerViewModel BackgroundModels { get; }
+
+    /// <summary>Cut the object out with the chosen background model instead of the generator's own background removal.</summary>
+    [ObservableProperty]
+    public partial bool UseBackgroundModel { get; set; } = true;
+
+    /// <summary>A background model is resident, the chosen 3D model takes an image and the input is not already cut out (<see cref="UsesFileAlpha"/>).</summary>
+    public bool CanUseBackgroundModel => BackgroundModels.HasModels && AcceptsImage && !Source.HasAlpha;
+
+    /// <summary>The input file has its own transparency, which becomes the object's matte when <c>Remove background</c> is on.</summary>
+    public bool UsesFileAlpha => AcceptsImage && Source.HasAlpha;
+
+    /// <summary>The prompt, for models that take one.</summary>
+    [ObservableProperty]
+    public partial string Prompt { get; set; } = "";
+
+    /// <summary>The chosen model takes a prompt (known once it has been probed).</summary>
+    [ObservableProperty]
+    public partial bool AcceptsPrompt { get; set; }
+
+    /// <summary>The chosen model needs an image (true until a probe says otherwise).</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanUseBackgroundModel))]
+    [NotifyPropertyChangedFor(nameof(UsesFileAlpha))]
+    public partial bool AcceptsImage { get; set; } = true;
+
+    /// <summary>What the chosen model produces, once known.</summary>
+    [ObservableProperty]
+    public partial string ModelInfo { get; set; } = "";
+
+    /// <summary>
+    /// The engine runs models of this kind (<see cref="ModelKindCatalog"/>). While it does not, the page says so: the library does not load 3D models and Discover marks
+    /// them unsupported.
+    /// </summary>
+    public bool IsKindSupported => ModelKindCatalog.For(ModelKinds.ThreeDGeneration).Runnable;
+
+    /// <summary>The engine cannot run 3D models yet.</summary>
+    public bool IsKindPlanned => !IsKindSupported;
+
+    /// <summary>The page is generating (a run is queued or running).</summary>
+    public bool IsGenerating => Queue.IsBusy;
+
+    /// <summary>The object shown in the viewer, or null.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasResult))]
+    public partial Mesh3D? Mesh { get; private set; }
+
+    /// <summary>There is an object to show.</summary>
+    public bool HasResult => Mesh is not null;
+
+    /// <summary>Vertices, triangles and size of the shown object.</summary>
+    [ObservableProperty]
+    public partial string ResultSummary { get; private set; } = "";
+
+    /// <summary>The name exports start from (the input file's name without extension).</summary>
+    [ObservableProperty]
+    public partial string ResultName { get; private set; } = "";
+
+    /// <summary>Why <see cref="RunCommand"/> cannot run, for the hint under the button; empty when it can.</summary>
+    public string RunHint => !HasModel ? "Load a 3D model first."
+        : NeedsImage && !Source.HasImage ? "Choose an image first."
+        : NeedsPrompt && Prompt.Trim().Length == 0 ? "Write a prompt first."
+        : "";
+
+    /// <summary>The task that reads the chosen model's capabilities (completed when there is none to read).</summary>
+    internal Task ModelProbe { get; private set; } = Task.CompletedTask;
+
+    /// <summary>The model takes an image and no prompt, so the image is required.</summary>
+    private bool NeedsImage => AcceptsImage && !AcceptsPrompt;
+
+    /// <summary>The model takes only a prompt.</summary>
+    private bool NeedsPrompt => AcceptsPrompt && !AcceptsImage;
+
+    /// <inheritdoc/>
+    public override Task ActivateAsync()
+    {
+        BackgroundModels.Refresh();
+        return base.ActivateAsync();
+    }
+
+    /// <inheritdoc/>
+    protected override void OnModelChanged(ILoadedModel? model)
+    {
+        _capabilities = null;
+        ModelInfo = "";
+        AcceptsImage = true;
+        AcceptsPrompt = false;
+        foreach (string key in s_diffusionKeys)
+        {
+            Panel.SetVisible(key, false);   // until the probe says the model denoises
+        }
+
+        ModelProbe = model is { State: ResidentState.Ready } ? ProbeAsync(model) : Task.CompletedTask;
+        OnInputChanged();
+    }
+
+    /// <inheritdoc/>
+    protected override void OnModelStateChanged(ILoadedModel model)
+    {
+        if (_capabilities is null && model.State == ResidentState.Ready && ModelProbe.IsCompleted)
+        {
+            ModelProbe = ProbeAsync(model);
+        }
+    }
+
+    /// <inheritdoc/>
+    protected override void OnBusyChanged()
+    {
+        OnPropertyChanged(nameof(IsGenerating));
+        RunCommand.NotifyCanExecuteChanged();
+    }
+
+    /// <inheritdoc/>
+    protected override void Restore(RunRecord record)
+    {
+        string path = Archive.PathOf(record, PlyName);
+        if (!File.Exists(path))
+        {
+            Notice = "The stored object is gone.";
+            return;
+        }
+
+        try
+        {
+            var mesh = MeshFiles.ReadPly(File.ReadAllBytes(path));
+            Panel.Apply(record.Options);
+            if (record.Input.TryGetValue("prompt", out var prompt))
+            {
+                Prompt = prompt;
+            }
+
+            Show(mesh, record.Input.TryGetValue("image", out var image) ? Path.GetFileNameWithoutExtension(image) : "object");
+        }
+        catch (Exception error) when (error is IOException or InvalidDataException)
+        {
+            Notice = $"The stored object cannot be read: {error.Message}";
+        }
+    }
+
+    partial void OnPromptChanged(string value) => OnInputChanged();
+
+    private void OnInputChanged()
+    {
+        OnPropertyChanged(nameof(CanUseBackgroundModel));
+        OnPropertyChanged(nameof(UsesFileAlpha));
+        OnPropertyChanged(nameof(RunHint));
+        RunCommand.NotifyCanExecuteChanged();
+    }
+
+    private bool CanRun() => RunHint.Length == 0;
+
+    /// <summary>Reads what the model takes and produces, shows the prompt box for models that take one and hides the diffusion settings of the others.</summary>
+    private async Task ProbeAsync(ILoadedModel model)
+    {
+        try
+        {
+            using var lease = await model.AcquireClientAsync<IMeshGenerator>(CancellationToken.None).ConfigureAwait(false);
+            var capabilities = lease.Client.Capabilities;
+            Services.Dispatcher.Post(() =>
+            {
+                if (!ReferenceEquals(model, SelectedModel))
+                {
+                    return;
+                }
+
+                _capabilities = capabilities;
+                AcceptsImage = capabilities.AcceptsImage;
+                AcceptsPrompt = capabilities.AcceptsPrompt;
+                foreach (string key in s_diffusionKeys)
+                {
+                    Panel.SetVisible(key, capabilities.Denoises);
+                }
+
+                string input = (capabilities.AcceptsImage, capabilities.AcceptsPrompt) switch
+                {
+                    (true, true) => "image and prompt",
+                    (false, true) => "prompt",
+                    _ => "image",
+                };
+                ModelInfo = $"{input} to {(capabilities.Output == MeshOutputKind.PointCloud ? "point cloud" : "mesh")}";
+                OnInputChanged();
+            });
+        }
+        catch (Exception error) when (error is not OutOfMemoryException)
+        {
+            Services.Dispatcher.Post(() => ModelInfo = "");
+        }
+    }
+
+    /// <summary>Generates the object of the current input with the chosen model and the current parameters.</summary>
+    [RelayCommand(CanExecute = nameof(CanRun))]
+    private void Run()
+    {
+        var model = SelectedModel!;
+        var image = AcceptsImage ? Source.Image : null;
+        string prompt = AcceptsPrompt ? Prompt.Trim() : "";
+        var options = Panel.Options;
+        var values = Panel.Snapshot();
+        string name = image is not null && Source.Name.Length > 0 ? Path.GetFileNameWithoutExtension(Source.Name) : prompt.Length > 0 ? Shorten(prompt) : "object";
+        string title = image is not null ? Source.Name : Shorten(prompt);
+        var input = new Dictionary<string, string>();
+        if (image is not null)
+        {
+            input["image"] = Source.Name;
+        }
+
+        if (prompt.Length > 0)
+        {
+            input["prompt"] = prompt;
+        }
+
+        // A file that is already cut out is its own matte (TripoSR's run.py skips rembg for RGBA input): it wins over the background model.
+        byte[]? fileAlpha = image is not null && options.RemoveBackground == true ? Source.Alpha : null;
+        var remover = image is not null && fileAlpha is null && options.RemoveBackground == true && UseBackgroundModel && CanUseBackgroundModel
+            ? BackgroundModels.SelectedModel?.Model : null;
+        if (remover is not null)
+        {
+            input["background model"] = remover.Id;
+        }
+
+        Panel.Persist();
+        Notice = "";
+        var request = new MeshGenerationRequest { Image = image, Prompt = prompt.Length > 0 ? prompt : null, ForegroundAlpha = fileAlpha };
+        Queue.Enqueue(title, model.Id, context => GenerateAsync(model, remover, request, options, values, input, name, title, context));
+        OnPropertyChanged(nameof(IsGenerating));
+        RunCommand.NotifyCanExecuteChanged();
+    }
+
+    private async Task GenerateAsync(ILoadedModel model, ILoadedModel? remover, MeshGenerationRequest request, MeshGenerationOptions options,
+        Dictionary<string, string> values, Dictionary<string, string> input, string name, string title, RunContext context)
+    {
+        var watch = Stopwatch.StartNew();
+        Mesh3D? mesh = null;
+        RunOutcome outcome = RunOutcome.Completed;
+        string? error = null;
+        string? backgroundNote = null;
+        byte[]? cutout = null;
+        try
+        {
+            if (request.ForegroundAlpha is { } fileAlpha && request.Image is { } cut)
+            {
+                backgroundNote = FileAlphaNote;
+                cutout = PngCodec.EncodeRgba(cut, fileAlpha, System.IO.Compression.CompressionLevel.Fastest);
+            }
+            else if (remover is not null && request.Image is { } image)
+            {
+                context.Report(null, "Removing the background");
+                (request, cutout, backgroundNote) = await RemoveBackgroundAsync(remover, request, image, context.CancellationToken).ConfigureAwait(false);
+            }
+
+            context.Report(null, "Loading the model");
+            using var lease = await model.AcquireClientAsync<IMeshGenerator>(context.CancellationToken).ConfigureAwait(false);
+            context.Report(0, "Generating");
+            var progress = new Progress<double>(share => context.Report(share, "Generating"));
+            mesh = (await lease.Client.GenerateAsync(request, options, progress, context.CancellationToken).ConfigureAwait(false)).WithNormals();
+        }
+        catch (OperationCanceledException)
+        {
+            outcome = RunOutcome.Cancelled;
+        }
+        catch (Exception failure) when (failure is not OutOfMemoryException)
+        {
+            outcome = RunOutcome.Failed;
+            error = failure.GetBaseException().Message;
+        }
+
+        double seconds = watch.Elapsed.TotalSeconds;
+        var metadata = new Dictionary<string, string> { ["time"] = $"{seconds:0.0} s" };
+        if (backgroundNote is not null)
+        {
+            metadata["background"] = backgroundNote;
+        }
+
+        Dictionary<string, byte[]>? files = null;
+        if (mesh is not null)
+        {
+            metadata["vertices"] = mesh.VertexCount.ToString("N0", CultureInfo.InvariantCulture);
+            if (mesh.TriangleCount > 0)
+            {
+                metadata["triangles"] = mesh.TriangleCount.ToString("N0", CultureInfo.InvariantCulture);
+            }
+
+            files = new Dictionary<string, byte[]>
+            {
+                [PreviewName] = RenderPreview(mesh),
+                [GlbName] = MeshFiles.ToGlb(mesh),
+                [PlyName] = MeshFiles.ToPly(mesh),
+            };
+            if (cutout is not null)
+            {
+                files[CutoutName] = cutout;
+            }
+
+            var shown = mesh;
+            Services.Dispatcher.Post(() => Show(shown, name));
+        }
+
+        var record = new RunRecord
+        {
+            Id = PageArchive.NewId(),
+            Title = title,
+            Model = model.Id,
+            Outcome = outcome,
+            Seconds = seconds,
+            Error = error,
+            Input = input,
+            Options = values,
+            Metadata = metadata,
+            Preview = mesh is null ? null : Describe(mesh),
+            Files = files is null ? [] : cutout is null ? [PreviewName, GlbName, PlyName] : [PreviewName, GlbName, PlyName, CutoutName],
+        };
+        if (outcome != RunOutcome.Cancelled)
+        {
+            Archived(record, files);
+        }
+
+        if (outcome == RunOutcome.Cancelled)
+        {
+            throw new OperationCanceledException(context.CancellationToken);
+        }
+
+        if (error is not null)
+        {
+            Services.Dispatcher.Post(() => Notice = error);
+            throw new InvalidOperationException(error);
+        }
+    }
+
+    /// <summary>
+    /// Runs the background model on the request's image and returns the request with its matte as <see cref="MeshGenerationRequest.ForegroundAlpha"/>, the
+    /// cut-out as an RGBA PNG and a note for the run's metadata. A model that gives no matte (a semantic segmenter such as SegFormer) or fails leaves the
+    /// request as it is, so the generator's own background removal applies; the note says why.
+    /// </summary>
+    private async Task<(MeshGenerationRequest Request, byte[]? Cutout, string Note)> RemoveBackgroundAsync(ILoadedModel remover, MeshGenerationRequest request,
+        ImageInput image, CancellationToken cancellationToken)
+    {
+        SemanticSegmentation result;
+        try
+        {
+            using var lease = await remover.AcquireClientAsync<ISemanticSegmenter>(cancellationToken).ConfigureAwait(false);
+            result = await lease.Client.SegmentAsync(image, cancellationToken: cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception failure) when (failure is not (OperationCanceledException or OutOfMemoryException))
+        {
+            string message = $"{remover.Id} failed ({failure.GetBaseException().Message}); the model's own background removal was used.";
+            Services.Dispatcher.Post(() => Notice = message);
+            return (request, null, $"built-in ({remover.Id} failed)");
+        }
+
+        if (result.Alpha.IsEmpty || result.Width != image.Width || result.Height != image.Height)
+        {
+            string message = $"{remover.Id} gives no matte (only matting models such as BiRefNet or RMBG-2.0 do); the model's own background removal was used.";
+            Services.Dispatcher.Post(() => Notice = message);
+            return (request, null, $"built-in ({remover.Id} gives no matte)");
+        }
+
+        var matte = result.Alpha.Span;
+        var alpha = new byte[matte.Length];
+        for (int i = 0; i < alpha.Length; i++)
+        {
+            alpha[i] = (byte)Math.Clamp((matte[i] * 255f) + 0.5f, 0, 255);
+        }
+
+        return (request with { ForegroundAlpha = alpha }, PngCodec.EncodeRgba(image, alpha, System.IO.Compression.CompressionLevel.Fastest), remover.Id);
+    }
+
+    /// <summary>Shows <paramref name="mesh"/> in the viewer.</summary>
+    /// <param name="mesh">The object.</param>
+    /// <param name="name">The name exports start from.</param>
+    internal void Show(Mesh3D mesh, string name)
+    {
+        Mesh = mesh;
+        ResultName = name;
+        ResultSummary = Describe(mesh);
+    }
+
+    /// <summary>One line about the object: <c>12,345 vertices · 24,000 triangles · 1.02 × 0.98 × 0.61</c>.</summary>
+    /// <param name="mesh">The object.</param>
+    internal static string Describe(Mesh3D mesh)
+    {
+        var culture = CultureInfo.InvariantCulture;
+        var (min, max) = mesh.GetBounds();
+        var size = max - min;
+        string shape = mesh.TriangleCount > 0
+            ? string.Create(culture, $"{mesh.VertexCount:N0} vertices · {mesh.TriangleCount:N0} triangles")
+            : string.Create(culture, $"{mesh.VertexCount:N0} points");
+        return shape + string.Create(culture, $" · {size.X:0.##} × {size.Y:0.##} × {size.Z:0.##}") + (mesh.Colors.IsEmpty ? "" : " · vertex colours");
+    }
+
+    /// <summary>The gallery thumbnail: the default view of the object as a PNG.</summary>
+    /// <param name="mesh">The object.</param>
+    internal static byte[] RenderPreview(Mesh3D mesh)
+    {
+        var pixels = new uint[PreviewSize * PreviewSize];
+        new MeshRasterizer(mesh).Render(pixels, PreviewSize, PreviewSize, (float)(MeshViewer.DefaultYaw * Math.PI / 180), (float)(MeshViewer.DefaultPitch * Math.PI / 180), 1,
+            0xFF20232Bu);
+        var rgb = new byte[PreviewSize * PreviewSize * 3];
+        for (int i = 0; i < pixels.Length; i++)
+        {
+            rgb[3 * i] = (byte)(pixels[i] >> 16);
+            rgb[(3 * i) + 1] = (byte)(pixels[i] >> 8);
+            rgb[(3 * i) + 2] = (byte)pixels[i];
+        }
+
+        return ImageFiles.ToPng(new ImageInput(PreviewSize, PreviewSize, rgb));
+    }
+
+    private static string Shorten(string text) => text.Length <= 40 ? text : text[..40].TrimEnd() + "…";
+
+    /// <summary>Saves the shown object as binary glTF where the user chooses.</summary>
+    [RelayCommand]
+    private Task ExportGlbAsync() => ExportAsync("glb", MeshFiles.ToGlb);
+
+    /// <summary>Saves the shown object as Wavefront OBJ where the user chooses.</summary>
+    [RelayCommand]
+    private Task ExportObjAsync() => ExportAsync("obj", mesh => new System.Text.UTF8Encoding(false).GetBytes(MeshFiles.ToObj(mesh)));
+
+    /// <summary>Saves the shown object as PLY where the user chooses.</summary>
+    [RelayCommand]
+    private Task ExportPlyAsync() => ExportAsync("ply", MeshFiles.ToPly);
+
+    private async Task ExportAsync(string extension, Func<Mesh3D, byte[]> write)
+    {
+        if (Mesh is not { } mesh)
+        {
+            return;
+        }
+
+        string stem = ResultName.Length == 0 ? "object" : ResultName;
+        byte[] bytes = await Task.Run(() => write(mesh));
+        await Exporter.SaveAsync(Services.Platform, "Export 3D object", $"{stem}.{extension}", bytes);
+    }
+
+    /// <summary>Cancels the queued and running generations.</summary>
+    [RelayCommand]
+    private void Cancel() => Queue.CancelAll();
+
+    private static ParameterPanelViewModel<MeshGenerationOptions> CreateParameters(StudioServices services)
+    {
+        ParameterViewModel[] parameters =
+        [
+            new ChoiceParameterViewModel("resolution", "Detail", "Cells per side of the grid the surface is extracted from. Finer grids give more triangles and take longer.",
+                [new("128", "Low (128)"), new("256", "Medium (256)"), new("384", "High (384)"), new("512", "Very high (512)")], "256"),
+            new BoolParameterViewModel("background", "Remove background",
+                "Cut the object out of the image first: with the background model chosen on the page (BiRefNet, RMBG-2.0) when one is loaded, else by removing the plain " +
+                "background around the object. Turn it off for an image that is already cut out on gray.", true),
+            new NumberParameterViewModel("foreground", "Object size", "How much of the image the object fills after cropping (percent).", 50, 100, 5, 85),
+            new NumberParameterViewModel("steps", "Steps", "Denoising steps of diffusion models (Hunyuan3D, TRELLIS). More are slower and often finer.", 5, 100, 1, 30),
+            new NumberParameterViewModel("guidance", "Guidance", "How closely diffusion models follow the image or the prompt.", 1, 15, 0.5, 5),
+            new TextParameterViewModel("seed", "Seed", "Fixes the noise of diffusion models; empty is random.", "Random"),
+        ];
+        ParameterPreset[] presets =
+        [
+            new("Draft", new() { ["resolution"] = "128", ["steps"] = "15" }, BuiltIn: true),
+            new("Default", new() { ["resolution"] = "256", ["steps"] = "30" }, BuiltIn: true),
+            new("Fine", new() { ["resolution"] = "384", ["steps"] = "50" }, BuiltIn: true),
+        ];
+        return new ParameterPanelViewModel<MeshGenerationOptions>(services.Pages, "3d", parameters, panel =>
+        {
+            _ = SeedParser.TryRead(panel.GetText("seed"), out long? seed);
+            return new MeshGenerationOptions
+            {
+                Resolution = int.Parse(panel.GetChoice("resolution"), CultureInfo.InvariantCulture),
+                RemoveBackground = panel.GetBool("background"),
+                ForegroundRatio = (float)(panel.GetNumber("foreground") / 100),
+                Steps = panel.GetInt("steps"),
+                GuidanceScale = (float)panel.GetNumber("guidance"),
+                Seed = seed,
+            };
+        }, presets);
+    }
+}

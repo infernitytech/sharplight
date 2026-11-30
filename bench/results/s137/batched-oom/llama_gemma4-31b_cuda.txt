@@ -1,0 +1,14 @@
+== 2026-11-28T16:35:29Z llama gemma4-31b cuda A
+|   256 |     64 |    1 |    320 |    0.380 |   673.40 |    1.475 |    43.38 |    1.855 |   172.47 |
+|   256 |     64 |    1 |    320 |    0.114 |  2252.81 |    1.450 |    44.13 |    1.564 |   204.63 |
+0.21.197.519 E ggml_backend_cuda_buffer_type_alloc_buffer: allocating 6400.00 MiB on device 0: cudaMalloc failed: out of memory
+0.21.197.523 E alloc_tensor_range: failed to allocate CUDA0 buffer of size 6710886400
+llama_batched_bench: error: failed to create the llama_context
+0.21.202.737 E llama_init_from_model: failed to initialize the context: failed to allocate buffer for kv cache
+== 2026-11-28T16:36:26Z llama gemma4-31b cuda B
+|   256 |     64 |    1 |    320 |    0.113 |  2262.98 |    1.451 |    44.10 |    1.564 |   204.55 |
+|   256 |     64 |    1 |    320 |    0.093 |  2759.19 |    1.437 |    44.55 |    1.529 |   209.22 |
+0.17.339.435 E ggml_backend_cuda_buffer_type_alloc_buffer: allocating 6400.00 MiB on device 0: cudaMalloc failed: out of memory
+0.17.339.439 E alloc_tensor_range: failed to allocate CUDA0 buffer of size 6710886400
+llama_batched_bench: error: failed to create the llama_context
+0.17.352.648 E llama_init_from_model: failed to initialize the context: failed to allocate buffer for kv cache

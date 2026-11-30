@@ -34,6 +34,13 @@ public sealed partial class GraphLowerer
     /// <summary>Smallest row count served by <c>gemm_wide</c> on devices that run few workgroups at once (its grid fills them).</summary>
     private const long SimtWideMinRowsSmallDevice = 128;
 
+    /// <summary>
+    /// Most concurrent workgroups of a device that takes <c>gemm_wide</c> from <see cref="SimtWideMinRowsSmallDevice"/> rows: integrated
+    /// GPUs (64) and small discrete ones. A larger GPU with a known count (RTX PRO 4500: 82 SMs x 6 = 492) keeps 512 rows: vit-base's
+    /// [768 -> 768] at 197 rows took 24.0 us on the wide tile against 18.6 us on the 64-row one (#73).
+    /// </summary>
+    private const long SimtSmallDeviceWorkgroups = 128;
+
     /// <summary>Workgroups the split-K SIMT gemm aims for: <see cref="LoweringOptions.ConcurrentWorkgroups"/> when known.</summary>
     private long SimtWorkgroupTarget => _opt.ConcurrentWorkgroups > 0 ? _opt.ConcurrentWorkgroups : SimtTargetWorkgroups;
 
@@ -50,11 +57,11 @@ public sealed partial class GraphLowerer
 
     /// <summary>
     /// True when <paramref name="rows"/> rows of an <paramref name="n"/>-wide output use <c>gemm_wide</c>: from 512 rows, or from 128
-    /// on devices that run few workgroups at once (vit-base's 197-row matmuls on an integrated GPU: 4.5 -> 2.8 ms), on devices where
+    /// on devices that run few workgroups at once (<see cref="SimtSmallDeviceWorkgroups"/>; vit-base's 197-row matmuls on an integrated GPU: 4.5 -> 2.8 ms), on devices where
     /// the tile fits (<see cref="SimtWideFits"/>).
     /// </summary>
     private bool SimtWide(long rows, long n)
-        => rows >= (SimtWorkgroupTarget < SimtTargetWorkgroups ? SimtWideMinRowsSmallDevice : SimtWideMinRows) && n >= SimtWideMinColumns
+        => rows >= (SimtWorkgroupTarget <= SimtSmallDeviceWorkgroups ? SimtWideMinRowsSmallDevice : SimtWideMinRows) && n >= SimtWideMinColumns
            && DiagnosticSwitches.WideSimtGemm && SimtWideFits;
 
     /// <summary>Token rows per SIMT gemm tile for <paramref name="rows"/> activation rows of an <paramref name="n"/>-wide output.</summary>
@@ -120,12 +127,15 @@ public sealed partial class GraphLowerer
         return split;
     }
 
-    /// <summary>Split-K SIMT gemm: partial sums into a split-K scratch buffer, then <c>splitk_reduce</c>.</summary>
-    private void EmitSimtSplitKMatMul(MatMulPlan p)
+    /// <summary>
+    /// Split-K SIMT gemm: partial sums into a split-K scratch buffer, then <c>splitk_reduce</c>. <paramref name="activations"/>: what the
+    /// GEMM reads (x, or the f16 copy <c>gemm_sg</c> reads).
+    /// </summary>
+    private void EmitSimtSplitKMatMul(MatMulPlan p, TensorRef activations)
     {
         if (p.SmallMatrix)
         {
-            EmitSmallMatrixSplitKMatMul(p);
+            EmitSmallMatrixSplitKMatMul(p, activations);
             return;
         }
 

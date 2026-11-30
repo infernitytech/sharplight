@@ -1,0 +1,8 @@
+== -DK=12288 -DN=4096 -DTT=2048
+u1       regs 228     895.0 us     536070 cycles/block
+u2       regs 248     865.3 us     527901 cycles/block
+u4       regs 255     842.8 us     525942 cycles/block
+== -DK=4096 -DN=4096 -DTT=512
+u1       regs 228      84.0 us     192649 cycles/block
+u2       regs 248      82.9 us     190537 cycles/block
+u4       regs 255      82.9 us     190739 cycles/block

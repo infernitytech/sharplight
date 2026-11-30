@@ -46,9 +46,12 @@ def ml(op, ins, outs, **attrs):
     return helper.make_node(op, ins, outs, domain=ML, **attrs)
 
 
-def write(root, name, m, feeds, reference=False):
-    """Stores the model and one data set; outputs from onnxruntime, or from the onnx reference evaluator (float64 numpy) when asked."""
-    if reference:
+def write(root, name, m, feeds, reference=False, expected=None):
+    """Stores the model and one data set; outputs from onnxruntime, from the onnx reference evaluator (float64 numpy) when asked, or the
+    given expected outputs (for inputs onnxruntime's Python binding cannot feed)."""
+    if expected is not None:
+        results = expected
+    elif reference:
         results = ReferenceEvaluator(m).run(None, feeds)
     else:
         sess = ort.InferenceSession(m.SerializeToString(), providers=["CPUExecutionProvider"])
@@ -62,10 +65,48 @@ def write(root, name, m, feeds, reference=False):
         f.write(m.SerializeToString())
     for k, inp in enumerate(m.graph.input):
         with open(os.path.join(data, f"input_{k}.pb"), "wb") as f:
-            f.write(numpy_helper.from_array(np.asarray(feeds[inp.name]), inp.name).SerializeToString())
+            f.write(proto(feeds[inp.name], inp.name).SerializeToString())
     for k, (out, value) in enumerate(zip(m.graph.output, results)):
         with open(os.path.join(data, f"output_{k}.pb"), "wb") as f:
-            f.write(numpy_helper.from_array(np.asarray(value), out.name).SerializeToString())
+            f.write(proto(value, out.name).SerializeToString())
+
+
+def proto(value, name):
+    """A TensorProto, a MapProto (dict) or a SequenceProto (list, e.g. ZipMap's list of dicts)."""
+    if isinstance(value, dict):
+        return map_proto(value, name)
+    if isinstance(value, list):
+        sequence = onnx.SequenceProto(name=name)
+        if value and isinstance(value[0], dict):
+            sequence.elem_type = onnx.SequenceProto.MAP
+            sequence.map_values.extend(map_proto(v, "") for v in value)
+        else:
+            sequence.elem_type = onnx.SequenceProto.TENSOR
+            sequence.tensor_values.extend(numpy_helper.from_array(np.asarray(v)) for v in value)
+        return sequence
+    return numpy_helper.from_array(np.asarray(value), name)
+
+
+def map_proto(value, name):
+    """MapProto with int64 or string keys; its values are a sequence of scalar tensors (numpy_helper.from_dict fails on string keys)."""
+    m = onnx.MapProto(name=name)
+    keys = list(value)
+    if isinstance(keys[0], str):
+        m.key_type = STRING
+        m.string_keys.extend(k.encode() for k in keys)
+    else:
+        m.key_type = INT64
+        m.keys.extend(int(k) for k in keys)
+    m.values.CopyFrom(proto([np.asarray(value[k], dtype=object if isinstance(value[k], str) else None) for k in keys], ""))
+    return m
+
+
+def map_vi(name, key, value):
+    return helper.make_value_info(name, helper.make_map_type_proto(key, helper.make_tensor_type_proto(value, None)))
+
+
+def seq_map_vi(name, key, value):
+    return helper.make_value_info(name, helper.make_sequence_type_proto(helper.make_map_type_proto(key, helper.make_tensor_type_proto(value, None))))
 
 
 def simple_ops(root, rng):
@@ -301,6 +342,43 @@ def string_ops(root, rng):
                                                                   vi("M", TensorProto.BOOL, [2, 3])], initializers=[suffix]), feeds, reference=True)
 
 
+def map_ops(root, rng):
+    """ZipMap (the end of skl2onnx classifier exports), DictVectorizer and CastMap on map inputs."""
+    x = rng.random((3, 4)).astype(np.float32)
+    xin = [vi("X", FLOAT, [3, 4])]
+    write(root, "ml_zipmap_int64", model("z", [ml("ZipMap", ["X"], ["Z"], classlabels_int64s=[10, 20, 30, 40])], xin,
+                                         [seq_map_vi("Z", INT64, FLOAT)]), {"X": x})
+    write(root, "ml_zipmap_strings", model("z", [ml("ZipMap", ["X"], ["Z"], classlabels_strings=["a", "b", "c", "d"])], xin,
+                                           [seq_map_vi("Z", STRING, FLOAT)]), {"X": x})
+    coef = rng.standard_normal(3 * 4).astype(np.float32).tolist()
+    nodes = [ml("LinearClassifier", ["X"], ["L", "P"], coefficients=coef, intercepts=[0.1, -0.2, 0.3], classlabels_ints=[0, 1, 2],
+                post_transform="SOFTMAX"),
+             ml("ZipMap", ["P"], ["Z"], classlabels_int64s=[0, 1, 2])]
+    write(root, "ml_zipmap_classifier", model("zc", nodes, xin, [vi("L", INT64, [3]), seq_map_vi("Z", INT64, FLOAT)]), {"X": x})
+
+    int_map = {3: 1.5, 1: -2.0, 8: 4.25}
+    write(root, "ml_dict_vectorizer_int64", model("d", [ml("DictVectorizer", ["M"], ["Y"], int64_vocabulary=[1, 2, 3, 4, 8])],
+                                                  [map_vi("M", INT64, FLOAT)], [vi("Y", FLOAT, [1, 5])]), {"M": int_map})
+    write(root, "ml_dict_vectorizer_string", model("d", [ml("DictVectorizer", ["M"], ["Y"], string_vocabulary=["x", "y", "z", "w"])],
+                                                   [map_vi("M", STRING, FLOAT)], [vi("Y", FLOAT, [1, 4])]), {"M": {"z": 0.5, "x": -1.25}})
+
+    float_map = {5: 0.5, 1: -1.5, 3: 2.75}
+    for form, extra in [("dense", {}), ("sparse", {"max_map": 7})]:
+        columns = 7 if form == "sparse" else 3
+        write(root, f"ml_cast_map_{form}_float", model("c", [ml("CastMap", ["M"], ["Y"], cast_to="TO_FLOAT", map_form=form.upper(), **extra)],
+                                                       [map_vi("M", INT64, FLOAT)], [vi("Y", FLOAT, [1, columns])]), {"M": float_map})
+    write(root, "ml_cast_map_dense_to_int64", model("c", [ml("CastMap", ["M"], ["Y"], cast_to="TO_INT64")], [map_vi("M", INT64, FLOAT)],
+                                                    [vi("Y", INT64, [1, 3])]), {"M": {5: 4.0, 1: -2.0, 3: 9.0}})
+    # onnxruntime's Python binding cannot feed map(int64, string): the expected outputs are onnxruntime's CastMap rules written out
+    # (ascending keys; strings parsed with std::stof).
+    write(root, "ml_cast_map_dense_string_to_float", model("c", [ml("CastMap", ["M"], ["Y"], cast_to="TO_FLOAT")], [map_vi("M", INT64, STRING)],
+                                                           [vi("Y", FLOAT, [1, 3])]), {"M": {5: "0.5", 1: "-1.5", 3: "2.75"}},
+          expected=[np.array([[-1.5, 2.75, 0.5]], dtype=np.float32)])
+    write(root, "ml_cast_map_dense_string", model("c", [ml("CastMap", ["M"], ["Y"], cast_to="TO_STRING")], [map_vi("M", INT64, STRING)],
+                                                  [vi("Y", STRING, [1, 3])]), {"M": {5: "e", 1: "a", 3: "c"}},
+          expected=[np.array([["a", "c", "e"]], dtype=object)])
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("-o", "--output", default=os.path.expanduser("~/models/onnx/sharplight-ml-tests"),
@@ -314,6 +392,7 @@ def main() -> None:
     tree_ops(args.output, rng)
     signal_ops(args.output, rng)
     string_ops(args.output, rng)
+    map_ops(args.output, rng)
     print(f"wrote {len(os.listdir(args.output))} tests to {args.output}")
 
 

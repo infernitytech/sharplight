@@ -19,7 +19,7 @@ public class MtpDraftFileTests
     {
         string path = Path.Combine(Models, model);
         Assert.SkipUnless(File.Exists(path), $"{path} not present");
-        var cpu = new CpuExecutionProvider();
+        var cpu = new CpuProvider();
         using var device = cpu.OpenDevice(cpu.GetDevices()[0]);
 
         var error = Assert.Throws<NotSupportedException>(() =>

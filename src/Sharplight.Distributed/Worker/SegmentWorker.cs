@@ -51,7 +51,7 @@ public sealed class SegmentWorker : IDisposable
 
         _model = model;
         _options = options;
-        _transport = options.Transport ?? new TcpSegmentTransport();
+        _transport = options.Transport ?? SegmentTransports.FromEnvironment();
         _weights = new Dictionary<string, WeightInfo>(model.Weights, StringComparer.Ordinal);
         foreach (var weight in model.Graphs.Values.SelectMany(DefinitionCodec.WithSubgraphs).SelectMany(g => g.Weights).Select(v => v.Weight!))
         {
@@ -173,8 +173,21 @@ public sealed class SegmentWorker : IDisposable
         {
             while (!_stopping.IsCancellationRequested)
             {
-                var connection = await listener.AcceptAsync(_stopping.Token).ConfigureAwait(false);
-                _ = Task.Run(() => Serve(connection));
+                ISegmentConnection connection;
+                try
+                {
+                    connection = await listener.AcceptAsync(_stopping.Token).ConfigureAwait(false);
+                }
+                catch (Exception e) when (e is IOException or System.Security.Authentication.AuthenticationException && !_stopping.IsCancellationRequested)
+                {
+                    // One peer's failed handshake (TLS refused, no RDMA on its side, a timeout) must not stop the worker accepting others.
+                    Log($"segment worker: a connection handshake failed: {e.Message}");
+                    continue;
+                }
+
+                // A connection is served for its whole life by blocking reads (a coordinator session or a neighbour's link), so it gets a
+                // thread of its own rather than one of the hosting process's pool threads (#386).
+                new Thread(() => Serve(connection)) { IsBackground = true, Name = $"sharplight-segment {connection.RemoteName}" }.Start();
             }
 
             _completion.TrySetResult();
@@ -196,7 +209,7 @@ public sealed class SegmentWorker : IDisposable
         byte role;
         try
         {
-            var hello = Task.Run(connection.Receive).WaitAsync(_options.ConnectTimeout).GetAwaiter().GetResult();
+            var hello = TimedReceive.Receive(connection, _options.ConnectTimeout);
             var r = new PayloadReader(hello.Payload);
             if (hello.Kind != FrameKind.Hello || r.UInt32() != SegmentProtocol.Magic)
             {

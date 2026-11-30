@@ -41,6 +41,18 @@ public sealed class ImagingServicesTests
     }
 
     [Fact]
+    public Task ImageFiles_KeepTheAlphaOfAWebP_ThroughThePlatformDecoder() => HeadlessApp.RunAsync(() =>
+    {
+        // A lossless 4x2 WebP (Pillow): the top row opaque (200, 100, 50), the bottom row fully transparent.
+        byte[] webp = Convert.FromBase64String("UklGRiAAAABXRUJQVlA4TBMAAAAvA0AAEA8wZIM8MvMf8JiHiP5HAA==");
+        var image = ImageFiles.Decode(webp, out byte[]? alpha);
+        Assert.Equal((4, 2), (image.Width, image.Height));
+        Assert.Equal(new byte[] { 255, 255, 255, 255, 0, 0, 0, 0 }, alpha);
+        Assert.Equal(new byte[] { 200, 100, 50 }, image.Rgb[..3]);
+        return Task.CompletedTask;
+    });
+
+    [Fact]
     public void Annotator_DrawsBoxesInTheClassColor_WithoutTouchingTheOriginal()
     {
         var image = new ImageInput(40, 30, new byte[40 * 30 * 3]);
@@ -59,7 +71,7 @@ public sealed class ImagingServicesTests
     [Fact]
     public void DepthColormap_ScalesFromNearestToFarthest()
     {
-        var map = new DepthMap(4, 1, [2f, 4f, 6f, 10f]);
+        var map = new DepthMap(4, 1, new float[] { 2f, 4f, 6f, 10f });
         var gray = DepthColormap.Render(map, DepthColormap.Gray);
         Assert.Equal(0, gray.Rgb[0]);
         Assert.Equal(255, gray.Rgb[9]);

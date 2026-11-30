@@ -7,15 +7,20 @@ public sealed class RetrievalModels
 {
     /// <summary>Embedding models by name.</summary>
     public Dictionary<string, ITextEmbedder> Embedders { get; } = new(StringComparer.Ordinal);
+    /// <summary>Sparse (SPLADE) embedding models by name, served on <c>/v1/embeddings</c> with <c>{indices, values}</c> embeddings.</summary>
+    public Dictionary<string, ISparseEmbedder> SparseEmbedders { get; } = new(StringComparer.Ordinal);
+    /// <summary>Multi-vector (ColBERT) embedding models by name, served on <c>/v1/embeddings</c> and <c>/v1/multi-vector</c> with one vector per token.</summary>
+    public Dictionary<string, IMultiVectorEmbedder> MultiVectorEmbedders { get; } = new(StringComparer.Ordinal);
     /// <summary>Reranking models by name.</summary>
     public Dictionary<string, ITextReranker> Rerankers { get; } = new(StringComparer.Ordinal);
-    /// <summary>Embedder used when a request names none (default: the first registered).</summary>
+    /// <summary>Embedder (dense, sparse or multi-vector) used when a request names none (default: the first registered).</summary>
     public string? DefaultEmbedder { get; set; }
     /// <summary>Reranker used when a request names none (default: the first registered).</summary>
     public string? DefaultReranker { get; set; }
     /// <summary>
     /// Cut over-long inputs to the model's limit when the request does not say (<c>truncate</c>). Default false: like OpenAI's API,
-    /// an over-long input is a 400 error. Rerankers always truncate (the document is shortened), as Cohere's API does.
+    /// an over-long input is a 400 error. Rerankers always truncate (the document is shortened), as Cohere's API does, and so do multi-vector
+    /// embedders by default (ColBERT documents are short, 180 tokens for colbertv2.0, and cutting them is what ColBERT indexers do).
     /// </summary>
     public bool TruncateByDefault { get; set; }
     /// <summary>Most inputs (texts or documents) in one request.</summary>

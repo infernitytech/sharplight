@@ -1,7 +1,86 @@
 # Changelog
 
-Release notes per version are in [docs/release-notes](docs/release-notes). Prereleases (`-alpha`) are built from `develop` and
+Release notes per version are in [docs/release-notes](docs/release-notes). Prereleases (`-alpha`) are built from `main` and
 have no curated notes; their changes are the commit log.
+
+## 0.5
+
+Default devices (#407):
+
+- Without an explicit choice discrete GPUs come before integrated ones (new `DevicePreference`): the CLI and samples without `--device`,
+  hosting's `auto` (an integrated GPU only when no discrete one could hold the model), Studio's default device. Explicit indices and ids
+  keep the provider's order. New device specifications `gpu` (`DeviceSpecifications.Gpu`) and a provider name (`vulkan`).
+- `DevicePool.Open(catalog, providerName, index)`: `index` is `int?`, null (the default) opens the provider's preferred device instead of the
+  first listed one (binary breaking).
+
+## 0.4
+
+Metal and Arm64 CPU performance, CUDA int8 prompt GEMMs on Ada and Blackwell, many new model architectures and vision towers, time
+series, 3D, retrieval and classification task kinds, `sharplight-convert quantize` / `imatrix` / `optimize`, and an API consistency pass.
+Details, numbers, breaking changes and known issues: [docs/release-notes/v0.4.md](docs/release-notes/v0.4.md). The entries below list every API change.
+
+Cancellation tokens (#361, breaking for callers that pass the token by name):
+
+- Public Serving / Hosting members (`InferenceEngine`, `ModelService`, `ChatRun`, `GenerationHandle`, `ModelHost`, `SharedWeightLease`,
+  `IHostedModelLoader`) name their token `cancellationToken` (was `ct`); `IHostedModelLoader.Prepare` and `SharedWeightLease.WaitFilled`
+  default it (`= default`).
+
+No process-wide settable state (#362, breaking where noted):
+
+- Breaking: `GraphLowerer.MmqFormats`, `MmqLargeOnlyFormats` and `PreferWorkgroupMatrixGemm` (public static setters) are gone; set them per
+  compilation with `CompileOptions.MatMulKernels` (new `MatMulKernelOptions`: `Int8GemmFormats`, `Int8GemmLargeOnlyFormats`,
+  `PreferWorkgroupMatrixGemm`; null keeps the tuned defaults and the `SHARPLIGHT_MMQ` / `SHARPLIGHT_GEMM_NV2` switches).
+- Public static arrays and sets are read-only (`IReadOnlyList<T>` / `FrozenSet<T>`) or internal: the `StandardOps` name lists,
+  `OnnxFold.Ops`, `OrpheusAdapter.DefaultVoices`, `ByteEncoding.ByteToChar`, `FfmpegContainers.All`, `FfmpegCodecs.Hardware`,
+  `FfmpegLoader.Libraries`, `CosyVoiceSpecialTokens.All`, `CocoLabels.Names`, `FrameDecodingSettings.Decodings`.
+- Multi-node: the segment protocol is version 3 (it carries `CompileOptions.MatMulKernels`); coordinator and segment workers must run
+  the same release.
+
+API consistency (#360, breaking for callers of the renamed types):
+
+- Execution providers are all `<Name>Provider`: `CpuExecutionProvider` → `CpuProvider`, `RemoteExecutionProvider` → `RemoteProvider`
+  (like `VulkanProvider`, `CudaProvider`, `MetalProvider` and `AddCpuProvider()`).
+- Task options and results follow `<Task>Options` / `<Task>Result`: `SegmentationOptions` → `ImageSegmentationOptions` (`IImageSegmenter`),
+  `VoiceActivityOptions` → `VoiceActivityDetectionOptions`, `RerankOptions` → `TextRerankingOptions`, `RerankResult` → `TextRerankingResult`.
+- `AddSharplightImageGenerator` / `AddSharplightTimeSeriesForecaster` (Sharplight.AspNetCore) moved to
+  `SharplightServerServiceCollectionExtensions` in the `Microsoft.Extensions.DependencyInjection` namespace like the other registrations,
+  and reject an empty `name`; requests to one image generator are serialized per `ImageModels` registration instead of a process-wide table.
+- `SeedVrImporterServiceCollectionExtensions` → `SeedVrServiceCollectionExtensions`; `FeedFormatException` and
+  `FeedVerificationException` are sealed.
+
+Options shapes and registrations (#363, breaking where noted):
+
+- Per-call options are immutable records: `CompileOptions`, `PrecompileOptions`, `LoweringOptions`, `PlacementOptions`,
+  `ChatOutputParserOptions` and `GrammarConstraintOptions` (were init-only classes; copy them with `with`), and `DocumentReaderOptions`,
+  `AudioStreamOptions` and `AudioEncodeOptions` (were settable classes; breaking: set them in the initializer or with `with`).
+  `DocumentReaderOptions.SkippedLabels` / `TaskByLabel` are `IReadOnlySet<string>` / `IReadOnlyDictionary<string, string>` with `init`.
+- Bindable options are classes with settable properties: `EngineOptions`, `ModelHostOptions`, `ModelServiceOptions` and `ChatModelOptions`
+  (were records; breaking: `with` no longer compiles, set the properties instead). `AdapterOptions.Dimensions` is settable.
+- Registrations are idempotent: `AddSharplightServer` registers one `SharplightServerContext` and one engine lifetime service (the first
+  call's model or host is served, later calls add their `configure`); the Extensions.AI adapters (`AddSharplightSpeechToTextClient`,
+  `AddSharplightTextToSpeechClient`, `AddSharplightImageGenerator`) use `TryAdd*`; `AddSharplightAudio` uses `TryAddSingleton`.
+- New `configure` overloads: `AddCpuProvider(Action<CpuProviderOptions>?)` with the new `CpuProviderOptions` (`Threads`: the kernels' degree of
+  parallelism set when the device opens), `AddOnnxImporter(Action<OnnxImportOptions>?)` (the importer opens every model with them; new
+  `OnnxImporter(OnnxImportOptions)` constructor), and `AddSharplightSpeechRecognizer` / `AddSharplightSpeechSynthesizer`
+  (Sharplight.AspNetCore) take `string? name = null` (default: the model's name) and `Action<AudioModels>? configure = null` like the
+  retrieval and classification registrations.
+- Breaking: the Sharplight.AspNetCore `AddSharplightImageGenerator` (serves `/v1/images/generations`) is now `AddSharplightImageGeneration`,
+  so it no longer clashes with the Extensions.AI `AddSharplightImageGenerator` (the M.E.AI `IImageGenerator` adapter) when both packages are
+  referenced.
+
+Read-only buffers and task names (#364, breaking):
+
+- Renamed: `GenerationOptions` → `TextGenerationOptions` (`ITextGenerator`), `EmbeddingResult` → `TextEmbeddingResult`,
+  `MultiVectorResult` → `MultiVectorEmbeddingResult`.
+- Large buffers on results and requests are `ReadOnlyMemory<T>` instead of arrays (arrays still convert implicitly and are not copied):
+  `AudioBuffer.Samples`, `CodecCodes.Values`, `MultiVectorEmbedding.Values`, `TextEmbeddingResult.Vectors` (a list of them), `DepthMap.Values`,
+  `SemanticSegmentation.Labels` / `Logits` / `Alpha`, `Mesh3D.Positions` / `Indices` / `Colors` / `Normals`, and the return values of
+  `IImageEmbedder.EmbedImageAsync` / `EmbedTextAsync`, `IAudioEmbedder.EmbedAudioAsync` / `EmbedTextAsync` and
+  `IVoiceActivityDetector.ComputeProbabilitiesAsync`. Read them through `.Span`.
+- Optional buffers are empty instead of `null` when absent: `SemanticSegmentation.Logits` / `Alpha`, `Mesh3D.Colors` / `Normals`, and the
+  explicit noise `ImageGenerationOptions.InitialNoise`, `VideoGenerationOptions.InitialNoise`, `VideoEnhancementOptions.InitialNoise` /
+  `EncoderNoise`, `AudioGenerationOptions.InitialNoise` (was `ReadOnlyMemory<float>?`); check `.IsEmpty`.
+- `TimeSeriesForecast.Mean`, `Quantiles` and `Quantile(level)` are `IReadOnlyList<float>` (use `Count`).
 
 ## 0.3
 

@@ -1,0 +1,1467 @@
+// Int8 tensor-core prompt GEMM written in CUDA C++ for the CUDA provider (DeviceFeatures.NativeGemmInt8, NVRTC):
+// y[t, n] = sum_k x[t, k] * W[n, k] for prefill-sized batches, with x quantized to q8_1 (quantize_q8_1 in mmvq.slang: per row
+// [K int8 q][K/32 float2 (d, d * sum q)]) and Q4_K / Q5_K / Q6_K / Q8_0R weights (MQN_FMT 4 / 5 / 6 / 8) unpacked to int8 codes in
+// shared memory. This is the MMQ scheme of llama.cpp: one mma.sync.m16n8k32 s8 per 16 tokens x 8 weight rows x 32 values, its
+// int32 sums scaled into f32 accumulators per 32-value block with the weight's sub-block scale and the activation block's scale:
+//     acc[t, n] += d_x[t] * (d_w[n] * C[t, n]) - s_x[t] * m_w[n]          (m_w: the K-quant minimum term, dmin * m; s_x = d_x * sum q)
+// Q6_K has a scale per 16 values: its 32-value block takes two m16n8k16 MMAs (the low and the high 16 values) with their own scales.
+//
+// The int32 -> f32 conversion costs nothing: every MMA starts from C = 0x4B400000 (the bits of 1.5 * 2^23), so the sum's bits read
+// as the float 1.5 * 2^23 + C exactly (|C| < 2^22: 32 * 127 * 128 at most). With M = 1.5 * 2^23, d_w * C = fma(F, d_w, -M * d_w), and
+// M * d_w is exact (d_w = f16 d times a 6- or 8-bit integer scale), so the product rounds once as from an exact integer. Per
+// accumulator and block that is three FFMAs (Q4_K / Q5_K), two (Q8_0R), or three FFMAs and an add (Q6_K: both halves exact).
+//
+// Block = 256 threads (8 warps) over a tile of MQN_BM tokens (64 or 128) x 128 weight rows; warp (wt, ww) takes MQN_TM tokens x 32 weight
+// rows (MQN_FM A fragments of 16 tokens, 4 B fragments of 8 rows). K steps of 128 values: the activation rows and their block scales
+// arrive by cp.async in a ring of two stages, the weights are loaded into registers during the previous step's MMAs and unpacked into
+// int8 rows (144-byte stride, conflict-free ldmatrix) plus per-block scale words.
+// MQN_RAW (Q4_K / Q5_K / Q6_K; the lowering sets it where the ring fits the shared memory): no register staging — the raw weight
+// blocks arrive by cp.async in a 3-stage ring next to the activations (2 stages, MQN_RXN; Q6_K: its own layout, see its main loop),
+// B fragments are built from the code nibbles (Q5_K: plus the high bits, Q6_K: plus the qh bit pairs) and the block scales decoded
+// into a small table one step ahead (main loop). Bit-identical to the staged form; 11-13 % fewer cycles on the RTX 4090 for Q4_K
+// (#352), see docs/benchmarks.md for Q5_K (#357) and Q6_K (#378). Q8_0R stays staged: its codes and scales come by cp.async.
+//
+// MQN_DUAL: the gate / up form over two matrices of one format (w, w_1): tile rows alternate between them (even rows w's, odd w_1's),
+// so each thread holds both products of an output and stores MQN_EPI2(gate, up) into y (N columns). Each product is summed exactly
+// as by the single form.
+// MQN_Y8 (dual form, N % 32 == 0): also stores the products as q8_1 rows into y8 ([T][N + N / 4], the next matmul's x), exactly as
+// quantize_q8_1 would quantize y (same amax, d = amax / 127, round half away from zero, d * sum q), so that matmul reads them instead
+// of a quantization launch over y. MQN_Y8 2: only the q8_1 rows (every reader of y takes them).
+// MQN_Y8_ARG 1 with MQN_Y8 0: the parameters keep y8 but nothing is stored there (the launch's row counts below the readers' first
+// int8 GEMM rows, sharing the argument list of its MQN_Y8 variants).
+//
+// MQN_MULTI (2 or 3): the q / k / v form over two or three matrices of one format and K sharing x, each with its own output (dense
+// rows of its width): rows [0, MULTI_O1) are w's into y, [MULTI_O1, MULTI_O2) w_1's into y_1, the rest w_2's into y_2 (MULTI_O1,
+// MULTI_O2 multiples of 128, so a block's weight tile lies in one matrix). Member m splits K MQN_S<m> ways, as its own launch would:
+// grid y runs over every member's (column tile, split) pairs (member 0's first, split 0 of a member's tiles first), grid z is 1, and
+// MQN_SPLIT is the largest split. Each product is summed exactly as by the single form with the member's N and split.
+//
+// MQN_SPLIT > 1: grid z sums its share of the K steps into slice z of part ([MQN_SPLIT][T][N or 2N interleaved]) and counts its
+// arrival in arrivals[tile]; the last block of a tile adds the slices in slice order (from zero, z = 0 first, so the result does not
+// depend on arrival order), stores and resets the counter.
+//
+// Specialization macros: K (a multiple of 256; Q8_0R: 128), N (MQN_MULTI: all rows), Y_STRIDE, ROW_BYTES, MQN_FMT, MQN_BM, MQN_DUAL,
+// MQN_SPLIT, MQN_RAW, MQN_MULTI, MULTI_O1, MULTI_O2, MQN_S0, MQN_S1, MQN_S2.
+// Dynamic shared memory: MQN_SMEM_BYTES (NativeMmqSharedBytes in GraphLowerer.NativeMmq.cs).
+// Requires 16-byte aligned x and q8_1 rows (K % 64 == 0), weights 16-byte aligned (Q6_K: 2-byte aligned blocks). Grid: x = token
+// tiles, y = weight tiles (128 rows; the dual form 64 outputs), z = K splits.
+#ifndef MQN_BM
+#define MQN_BM 128
+#endif
+#ifndef MQN_DUAL
+#define MQN_DUAL 0
+#endif
+#ifndef MQN_SPLIT
+#define MQN_SPLIT 1
+#endif
+#ifndef MQN_Y8
+#define MQN_Y8 0
+#endif
+#ifndef MQN_Y8_ARG
+#define MQN_Y8_ARG 0
+#endif
+#ifndef MQN_MULTI
+#define MQN_MULTI 0
+#endif
+#if MQN_MULTI && (MQN_DUAL || MQN_Y8 || MQN_MULTI > 3)
+#error "gemm_mmq_native: MQN_MULTI 2 or 3, without the dual form"
+#endif
+#if MQN_Y8 && (!MQN_DUAL || N % 32 != 0)
+#error "gemm_mmq_native: MQN_Y8 needs the dual form and N % 32 == 0"
+#endif
+#if MQN_FMT != 4 && MQN_FMT != 5 && MQN_FMT != 6 && MQN_FMT != 8
+#error "gemm_mmq_native: MQN_FMT 4, 5, 6 or 8"
+#endif
+#define MQN_BN 128
+#define MQN_BK 128
+#define MQN_THREADS 256
+#define MQN_WT 2
+#define MQN_WW (MQN_THREADS / 32 / MQN_WT)
+#define MQN_TM (MQN_BM / MQN_WT)
+#define MQN_TN (MQN_BN / MQN_WW)
+#define MQN_FM (MQN_TM / 16)
+#define MQN_FN (MQN_TN / 8)
+#if MQN_TM % 16 != 0
+#error "gemm_mmq_native: MQN_BM 64 or 128"
+#endif
+#define MQN_RS 144
+#define MQN_QROW ((unsigned long long)K + K / 4)
+#define MQN_XS (MQN_BM * MQN_RS)
+#define MQN_XD (MQN_BM * 32)
+#define MQN_WS (MQN_BN * MQN_RS)
+#define MQN_WD (MQN_BN * 4 * 16)
+#define MQN_STAGE (MQN_XS + MQN_XD + MQN_WS + MQN_WD)
+// MQN_RAW (Q4_K / Q5_K / Q6_K, the default there): raw weight rows by cp.async in a ring, see the main loop. MQN_DEBUG_NOX /
+// MQN_DEBUG_NOEPI (timing only, wrong results): no copies after the first two steps / int32 sums added without scales.
+#ifndef MQN_RAW
+#define MQN_RAW (MQN_FMT == 4 || MQN_FMT == 5 || MQN_FMT == 6)
+#endif
+#if MQN_RAW && MQN_FMT != 4 && MQN_FMT != 5 && MQN_FMT != 6
+#error "gemm_mmq_native: MQN_RAW is the Q4_K / Q5_K / Q6_K form"
+#endif
+// Activation stages of the raw ring (MQN_RXN 2 or 3; the weights always take 3). 2: Q4_K 1-5 % fewer cycles than 3 (#357), and
+// Q5_K's 3 x 34 KiB stages would not fit 99 KiB.
+#ifndef MQN_RXN
+#define MQN_RXN 2
+#endif
+#if MQN_RXN != 2 && MQN_RXN != 3
+#error "gemm_mmq_native: MQN_RXN 2 or 3"
+#endif
+#define MQN_RXS (MQN_BM * 128)
+#define MQN_RXST (MQN_RXS + MQN_XD)
+#define MQN_RWS (MQN_BN * 64)
+#define MQN_RWST (MQN_RWS + MQN_BN * 16)
+#define MQN_RW0 (MQN_RXN * MQN_RXST)
+#define MQN_RQ0 (MQN_RW0 + 3 * MQN_RWST)
+#if MQN_FMT == 5
+#define MQN_RQS (MQN_BN * 32)
+#else
+#define MQN_RQS 0
+#endif
+#define MQN_RT0 (MQN_RQ0 + 2 * MQN_RQS)
+#define MQN_RTBL (MQN_BN * 4 * 8)
+// Q6_K's raw ring (MQN_RAW, FMT 6): two stages of [activation rows | activation block scales | 80 bytes per weight row: the 16-byte
+// chunks around the step's 64 ql bytes], two superblock slots of 112 bytes per weight row (the 6 chunks around qh, scales and d;
+// 112-byte stride: conflict-free B words), two (d_lo, d_hi) tables.
+#define MQN_R6L (MQN_RXS + MQN_XD)
+#define MQN_R6ST (MQN_R6L + MQN_BN * 80)
+#define MQN_R6H0 (2 * MQN_R6ST)
+#define MQN_R6HS (MQN_BN * 112)
+#define MQN_R6T0 (MQN_R6H0 + 2 * MQN_R6HS)
+// Q8_0R (staged form): two slots of the raw f16 block scales of a step (8 bytes per row) after the two stages, copied two steps ahead.
+#define MQN_R8D0 (2 * MQN_STAGE)
+#if MQN_RAW && MQN_FMT == 6
+#define MQN_SMEM_BYTES (MQN_R6T0 + 2 * MQN_RTBL)
+#elif MQN_RAW
+#define MQN_SMEM_BYTES (MQN_RT0 + 2 * MQN_RTBL)
+#elif MQN_FMT == 8
+#define MQN_SMEM_BYTES (MQN_R8D0 + 2 * MQN_BN * 8)
+#else
+#define MQN_SMEM_BYTES (2 * MQN_STAGE)
+#endif
+#define MQN_STEPS (K / MQN_BK)
+#define MQN_MAGIC 0x4B400000
+#define MQN_MAGICF 12582912.0f
+#if MQN_DUAL
+#define MQN_PN (2 * N)
+#else
+#define MQN_PN N
+#endif
+#if MQN_MULTI
+#if MQN_MULTI > 2
+#define MQN_N1 (MULTI_O2 - MULTI_O1)
+#define MQN_N2 (N - MULTI_O2)
+#else
+#define MQN_N1 (N - MULTI_O1)
+#define MQN_N2 0
+#define MQN_S2 1
+#endif
+// Column tiles and (column tile, split) units of each member.
+#define MQN_C0 (MULTI_O1 / MQN_BN)
+#define MQN_C1 ((MQN_N1 + MQN_BN - 1) / MQN_BN)
+#define MQN_C2 ((MQN_N2 + MQN_BN - 1) / MQN_BN)
+#define MQN_U0 (MQN_C0 * MQN_S0)
+#define MQN_U1 (MQN_C1 * MQN_S1)
+#if MULTI_O1 % MQN_BN != 0 || (MQN_MULTI > 2 && MQN_N1 % MQN_BN != 0)
+#error "gemm_mmq_native: MULTI_O1 / MULTI_O2 multiples of 128"
+#endif
+#endif
+
+// #pragma unroll with a macro count (nvcc does not expand macros in the pragma itself; NVRTC does).
+#define MQN_PRAGMA(x) _Pragma(#x)
+#define MQN_UNROLL(n) MQN_PRAGMA(unroll n)
+
+typedef unsigned int mq_u32;
+typedef unsigned long long mq_u64;
+
+struct MqnParams
+{
+    const unsigned char* x;
+    const unsigned char* w;
+    float* y;
+#if MQN_DUAL
+    const unsigned char* w_1;
+#endif
+#if MQN_MULTI
+    const unsigned char* w_1;
+#if MQN_MULTI > 2
+    const unsigned char* w_2;
+#endif
+    float* y_1;
+#if MQN_MULTI > 2
+    float* y_2;
+#endif
+#endif
+#if MQN_Y8 || MQN_Y8_ARG
+    unsigned char* y8;  // the q8_1 rows of y
+#endif
+    float* part;        // MQN_SPLIT > 1: the partial slices
+    mq_u32* arrivals;   // MQN_SPLIT > 1: one counter per output tile
+    mq_u32 T;
+};
+
+static __device__ __forceinline__ void mq_cp16(mq_u32 dst, const void* src)
+{
+    asm volatile("cp.async.cg.shared.global [%0], [%1], 16;\n" :: "r"(dst), "l"(src));
+}
+
+static __device__ __forceinline__ void mq_cp8(mq_u32 dst, const void* src)
+{
+    asm volatile("cp.async.ca.shared.global [%0], [%1], 8;\n" :: "r"(dst), "l"(src));
+}
+
+static __device__ __forceinline__ void mq_commit()
+{
+    asm volatile("cp.async.commit_group;\n" ::);
+}
+
+static __device__ __forceinline__ void mq_wait_all()
+{
+    asm volatile("cp.async.wait_group 0;\n" ::: "memory");
+}
+
+static __device__ __forceinline__ void mq_ldsm4(mq_u32 addr, mq_u32& r0, mq_u32& r1, mq_u32& r2, mq_u32& r3)
+{
+    asm volatile("ldmatrix.sync.aligned.m8n8.x4.shared.b16 {%0,%1,%2,%3}, [%4];\n" : "=r"(r0), "=r"(r1), "=r"(r2), "=r"(r3) : "r"(addr));
+}
+
+// c = a * b + 0x4B400000 on int8 (16 tokens x 32 values) x (32 values x 8 weight rows).
+static __device__ __forceinline__ void mq_mma32(int* c, const mq_u32* a, mq_u32 b0, mq_u32 b1)
+{
+    asm volatile("mma.sync.aligned.m16n8k32.row.col.s32.s8.s8.s32 {%0,%1,%2,%3}, {%4,%5,%6,%7}, {%8,%9}, {%10,%10,%10,%10};\n"
+                 : "=r"(c[0]), "=r"(c[1]), "=r"(c[2]), "=r"(c[3])
+                 : "r"(a[0]), "r"(a[1]), "r"(a[2]), "r"(a[3]), "r"(b0), "r"(b1), "r"(MQN_MAGIC));
+}
+
+// The 16-value form (Q6_K's half blocks): a0 / a1 the A registers of 16 values, b the B register.
+static __device__ __forceinline__ void mq_mma16(int* c, mq_u32 a0, mq_u32 a1, mq_u32 b)
+{
+    asm volatile("mma.sync.aligned.m16n8k16.row.col.s32.s8.s8.s32 {%0,%1,%2,%3}, {%4,%5}, {%6}, {%7,%7,%7,%7};\n"
+                 : "=r"(c[0]), "=r"(c[1]), "=r"(c[2]), "=r"(c[3])
+                 : "r"(a0), "r"(a1), "r"(b), "r"(MQN_MAGIC));
+}
+
+static __device__ __forceinline__ void mq_sts16(mq_u32 addr, mq_u32 a, mq_u32 b, mq_u32 c, mq_u32 d)
+{
+    asm volatile("st.shared.v4.u32 [%0], {%1,%2,%3,%4};\n" :: "r"(addr), "r"(a), "r"(b), "r"(c), "r"(d) : "memory");
+}
+
+static __device__ __forceinline__ void mq_sts16f(mq_u32 addr, float a, float b, float c, float d)
+{
+    asm volatile("st.shared.v4.f32 [%0], {%1,%2,%3,%4};\n" :: "r"(addr), "f"(a), "f"(b), "f"(c), "f"(d) : "memory");
+}
+
+static __device__ __forceinline__ float mq_h2f(mq_u32 bits)
+{
+    // NVRTC compiles this file without the CUDA headers (no __half).
+    float f;
+    asm("cvt.f32.f16 %0, %1;\n" : "=f"(f) : "h"((unsigned short)bits));
+    return f;
+}
+
+// The weight rows of a block: its matrix (the dual form: both), the first row of its tile and the matrix's last row.
+struct MqnW
+{
+    const unsigned char* w;
+#if MQN_DUAL
+    const unsigned char* w_1;
+#endif
+    mq_u32 row0, last;
+};
+
+// Weight row of tile row r (rows past the matrix clamped to its last). The dual form interleaves w (even rows) and w_1 (odd).
+static __device__ __forceinline__ const unsigned char* mq_wrow(const MqnW& p, mq_u32 r)
+{
+#if MQN_DUAL
+    const unsigned char* w = (r & 1) ? p.w_1 : p.w;
+    return w + (mq_u64)min(p.row0 + (r >> 1), p.last) * ROW_BYTES;
+#else
+    return p.w + (mq_u64)min(p.row0 + r, p.last) * ROW_BYTES;
+#endif
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+// Weight staging per format (the staged form, MQN_RAW 0). WRegs holds a step's raw weight words (loaded during the previous step's
+// MMAs); wload issues the loads of step s, wstore unpacks them into the stage's int8 rows (ws) and block scale words (wd: [4 blocks]
+// [128 rows] float4). Q8_0R has no WRegs (wcopy, and the scale slots in the main loop).
+#if MQN_FMT == 4 || MQN_FMT == 5
+#if MQN_FMT == 4
+#define MQN_BB 144
+#define MQN_QS 16
+#else
+#define MQN_BB 176
+#define MQN_QS 48
+#endif
+#define MQN_UNITS 2
+struct WRegs
+{
+    uint4 q[MQN_UNITS];
+#if MQN_FMT == 5
+    uint4 h[MQN_UNITS];
+#endif
+    uint4 head;
+};
+
+static __device__ __forceinline__ void wload(const MqnW& p, WRegs& r, mq_u32 tid, mq_u32 s)
+{
+    const mq_u32 sb = s >> 1, half = s & 1;
+#pragma unroll
+    for (int i = 0; i < MQN_UNITS; i++)
+    {
+        // Unit u: row u / 4, 16-byte chunk c of the step's 64 code bytes.
+        const mq_u32 u = tid + i * MQN_THREADS, row = u >> 2, c = u & 3;
+        const unsigned char* b = mq_wrow(p, row) + (mq_u64)sb * MQN_BB;
+        r.q[i] = __ldg((const uint4*)(b + MQN_QS + half * 64 + c * 16));
+#if MQN_FMT == 5
+        r.h[i] = __ldg((const uint4*)(b + 16 + (c & 1) * 16));
+#endif
+    }
+    if (tid < MQN_BN)
+    {
+        r.head = __ldg((const uint4*)(mq_wrow(p, tid) + (mq_u64)sb * MQN_BB));
+    }
+}
+
+static __device__ __forceinline__ void wstore(const WRegs& r, mq_u32 tid, mq_u32 s, mq_u32 ws, mq_u32 wd)
+{
+    const mq_u32 half = s & 1;
+#pragma unroll
+    for (int i = 0; i < MQN_UNITS; i++)
+    {
+        const mq_u32 u = tid + i * MQN_THREADS, row = u >> 2, c = u & 3;
+        // Group gi = 2 * half + c / 2 of 64 values: low nibbles are its first 32 values (sub-block 2 gi), high nibbles the next 32.
+        const mq_u32 k = (c >> 1) * 64 + (c & 1) * 16;
+        mq_u32 lo[4], hi[4];
+        const mq_u32 q[4] = { r.q[i].x, r.q[i].y, r.q[i].z, r.q[i].w };
+#pragma unroll
+        for (int e = 0; e < 4; e++)
+        {
+            lo[e] = q[e] & 0x0F0F0F0Fu;
+            hi[e] = (q[e] >> 4) & 0x0F0F0F0Fu;
+        }
+#if MQN_FMT == 5
+        const mq_u32 gi = 2 * half + (c >> 1);
+        const mq_u32 h[4] = { r.h[i].x, r.h[i].y, r.h[i].z, r.h[i].w };
+#pragma unroll
+        for (int e = 0; e < 4; e++)
+        {
+            lo[e] |= ((h[e] >> (2 * gi)) & 0x01010101u) << 4;
+            hi[e] |= ((h[e] >> (2 * gi + 1)) & 0x01010101u) << 4;
+        }
+#endif
+        mq_sts16(ws + row * MQN_RS + k, lo[0], lo[1], lo[2], lo[3]);
+        mq_sts16(ws + row * MQN_RS + k + 32, hi[0], hi[1], hi[2], hi[3]);
+    }
+    if (tid < MQN_BN)
+    {
+        // d, dmin and the 6-bit scales / minimums of sub-blocks 4 half .. 4 half + 3.
+        const float d = mq_h2f(r.head.x), dmin = mq_h2f(r.head.x >> 16);
+        const mq_u32 u0 = r.head.y, u1 = r.head.z, u2 = r.head.w;
+        const mq_u32 sc = half ? ((u2 & 0x0F0F0F0Fu) | (((u0 >> 6) & 0x03030303u) << 4)) : (u0 & 0x3F3F3F3Fu);
+        const mq_u32 mn = half ? (((u2 >> 4) & 0x0F0F0F0Fu) | (((u1 >> 6) & 0x03030303u) << 4)) : (u1 & 0x3F3F3F3Fu);
+#pragma unroll
+        for (int b = 0; b < 4; b++)
+        {
+            const float dw = d * (float)((sc >> (8 * b)) & 0xFF);
+            mq_sts16f(wd + (b * MQN_BN + tid) * 16, dw, -MQN_MAGICF * dw, -dmin * (float)((mn >> (8 * b)) & 0xFF), 0.0f);
+        }
+    }
+}
+#elif MQN_FMT == 6
+#define MQN_BB 210
+struct WRegs
+{
+    mq_u32 a[5], b[5], h[5];   // the 4-byte words around ql[l], ql[l + 32] and qh[l] (blocks are only 2-byte aligned)
+    mq_u32 sc[3], dw;          // the 8 scale bytes of the step's half and d
+    mq_u32 shift, scshift;
+};
+
+static __device__ __forceinline__ void mq_words(const unsigned char* p, mq_u32* w)
+{
+    const mq_u32* a = (const mq_u32*)((mq_u64)p & ~3ull);
+#pragma unroll
+    for (int i = 0; i < 5; i++)
+    {
+        w[i] = __ldg(a + i);
+    }
+}
+
+static __device__ __forceinline__ void wload(const MqnW& p, WRegs& r, mq_u32 tid, mq_u32 s)
+{
+    const mq_u32 sb = s >> 1, half = s & 1;
+    // Unit tid: row tid / 2, values l = 16 j .. 16 j + 15 of each of the step's four 32-value groups.
+    const mq_u32 row = tid >> 1, j = tid & 1;
+    const unsigned char* b = mq_wrow(p, row) + (mq_u64)sb * MQN_BB;
+    r.shift = ((mq_u32)(mq_u64)b & 2u) * 8u;
+    mq_words(b + half * 64 + j * 16, r.a);
+    mq_words(b + half * 64 + 32 + j * 16, r.b);
+    mq_words(b + 128 + half * 32 + j * 16, r.h);
+    if (tid < MQN_BN)
+    {
+        const unsigned char* hb = mq_wrow(p, tid) + (mq_u64)sb * MQN_BB;
+        const unsigned char* q = hb + 192 + half * 8;
+        const mq_u32* a = (const mq_u32*)((mq_u64)q & ~3ull);
+        r.scshift = ((mq_u32)(mq_u64)q & 2u) * 8u;
+        r.sc[0] = __ldg(a);
+        r.sc[1] = __ldg(a + 1);
+        r.sc[2] = __ldg(a + 2);
+        r.dw = *(const unsigned short*)(hb + 208);
+    }
+}
+
+static __device__ __forceinline__ void wstore(const WRegs& r, mq_u32 tid, mq_u32 s, mq_u32 ws, mq_u32 wd)
+{
+    const mq_u32 row = tid >> 1, j = tid & 1;
+    mq_u32 v[4][4];
+#pragma unroll
+    for (int e = 0; e < 4; e++)
+    {
+        const mq_u32 qa = __funnelshift_r(r.a[e], r.a[e + 1], r.shift);
+        const mq_u32 qb = __funnelshift_r(r.b[e], r.b[e + 1], r.shift);
+        const mq_u32 qh = __funnelshift_r(r.h[e], r.h[e + 1], r.shift);
+        v[0][e] = __vsub4((qa & 0x0F0F0F0Fu) | ((qh & 0x03030303u) << 4), 0x20202020u);
+        v[1][e] = __vsub4((qb & 0x0F0F0F0Fu) | (((qh >> 2) & 0x03030303u) << 4), 0x20202020u);
+        v[2][e] = __vsub4(((qa >> 4) & 0x0F0F0F0Fu) | (((qh >> 4) & 0x03030303u) << 4), 0x20202020u);
+        v[3][e] = __vsub4(((qb >> 4) & 0x0F0F0F0Fu) | (((qh >> 6) & 0x03030303u) << 4), 0x20202020u);
+    }
+#pragma unroll
+    for (int gq = 0; gq < 4; gq++)
+    {
+        mq_sts16(ws + row * MQN_RS + gq * 32 + j * 16, v[gq][0], v[gq][1], v[gq][2], v[gq][3]);
+    }
+    if (tid < MQN_BN)
+    {
+        const float d = mq_h2f(r.dw);
+        const mq_u32 s0 = __funnelshift_r(r.sc[0], r.sc[1], r.scshift), s1 = __funnelshift_r(r.sc[1], r.sc[2], r.scshift);
+#pragma unroll
+        for (int b = 0; b < 4; b++)
+        {
+            const mq_u32 word = b < 2 ? s0 : s1;
+            const int lo = (int)(signed char)((word >> (16 * (b & 1))) & 0xFF), hi = (int)(signed char)((word >> (16 * (b & 1) + 8)) & 0xFF);
+            const float dlo = d * (float)lo, dhi = d * (float)hi;
+            mq_sts16f(wd + (b * MQN_BN + tid) * 16, dlo, -MQN_MAGICF * dlo, dhi, -MQN_MAGICF * dhi);
+        }
+    }
+}
+#else
+// Q8_0R: [K/32 f16 scales][K int8] per row; the codes and the scales go to shared memory by cp.async (codes into the stage, the
+// step's 8 scale bytes per row two steps ahead into a slot, decoded into the stage's scale words one step ahead, see the main loop).
+static __device__ __forceinline__ void wcopy(const MqnW& p, mq_u32 tid, mq_u32 s, mq_u32 ws)
+{
+#pragma unroll
+    for (int i = 0; i < 4; i++)
+    {
+        const mq_u32 u = tid + i * MQN_THREADS, row = u >> 3, c = u & 7;
+        mq_cp16(ws + row * MQN_RS + c * 16, mq_wrow(p, row) + K / 16 + s * MQN_BK + c * 16);
+    }
+}
+#endif
+
+extern "C" __global__ void __launch_bounds__(MQN_THREADS, 1) gemm_mmq_native(MqnParams p)
+{
+    extern __shared__ __align__(128) unsigned char smem[];
+#ifdef MQN_PROBE_BEGIN
+    MQN_PROBE_BEGIN
+#endif
+    const mq_u32 tid = threadIdx.x, lane = tid & 31, warp = tid >> 5;
+    const mq_u32 wt = warp / MQN_WW, ww = warp % MQN_WW;
+    const mq_u32 g = lane >> 2, t4 = lane & 3;
+    const mq_u32 t0 = blockIdx.x * MQN_BM;
+    const mq_u32 base = (mq_u32)__cvta_generic_to_shared(smem);
+    // The block's column tile (bc: of the concatenated rows, as in part's columns and the arrival counters), K split (bz of split),
+    // its member's weights, output and output width.
+#if MQN_MULTI
+    mq_u32 bc, bz, split, ny;
+    MqnW mw;
+    float* yp;
+    {
+        const mq_u32 u = blockIdx.y;
+        if (u < MQN_U0)
+        {
+            bc = u % MQN_C0;
+            bz = u / MQN_C0;
+            split = MQN_S0;
+            mw.w = p.w;
+            yp = p.y;
+            ny = MULTI_O1;
+            mw.row0 = bc * MQN_BN;
+        }
+#if MQN_MULTI > 2
+        else if (u < MQN_U0 + MQN_U1)
+#else
+        else
+#endif
+        {
+            const mq_u32 v = u - MQN_U0;
+            bz = v / MQN_C1;
+            split = MQN_S1;
+            mw.w = p.w_1;
+            yp = p.y_1;
+            ny = MQN_N1;
+            mw.row0 = (v % MQN_C1) * MQN_BN;
+            bc = MQN_C0 + v % MQN_C1;
+        }
+#if MQN_MULTI > 2
+        else
+        {
+            const mq_u32 v = u - MQN_U0 - MQN_U1;
+            bz = v / MQN_C2;
+            split = MQN_S2;
+            mw.w = p.w_2;
+            yp = p.y_2;
+            ny = MQN_N2;
+            mw.row0 = (v % MQN_C2) * MQN_BN;
+            bc = MQN_C0 + MQN_C1 + v % MQN_C2;
+        }
+#endif
+        mw.last = ny - 1;
+    }
+    // Output column of the member's own rows for the concatenated column col (part's columns).
+    const mq_u32 ycol = bc * MQN_BN - mw.row0;
+#else
+    const mq_u32 bc = blockIdx.y, bz = blockIdx.z, split = MQN_SPLIT, ny = N, ycol = 0;
+    float* const yp = p.y;
+    MqnW mw;
+    mw.w = p.w;
+#if MQN_DUAL
+    mw.w_1 = p.w_1;
+    mw.row0 = bc * (MQN_BN / 2);
+#else
+    mw.row0 = bc * MQN_BN;
+#endif
+    mw.last = N - 1;
+#endif
+    (void)ny;
+    (void)ycol;
+#if MQN_SPLIT > 1
+    const mq_u32 s0 = bz * MQN_STEPS / split, s1 = (bz + 1) * MQN_STEPS / split;
+#else
+    const mq_u32 s0 = 0, s1 = MQN_STEPS;
+#endif
+
+#if !MQN_RAW
+    // The activation rows (MQN_BM x 128 codes) and block scales (MQN_BM x 4 float2) of step s into stage st.
+    auto xcopy = [&](mq_u32 st, mq_u32 s) {
+        const mq_u32 xs = base + st * MQN_STAGE, xd = xs + MQN_XS;
+        constexpr mq_u32 items = MQN_BM * 10;
+#pragma unroll
+        for (mq_u32 i = 0; i < (items + MQN_THREADS - 1) / MQN_THREADS; i++)
+        {
+            const mq_u32 u = tid + i * MQN_THREADS;
+            if (items % MQN_THREADS == 0 || u < items)
+            {
+                if (u < MQN_BM * 8)
+                {
+                    const mq_u32 r = u >> 3, c = u & 7;
+                    mq_cp16(xs + r * MQN_RS + c * 16, p.x + (mq_u64)min(t0 + r, p.T - 1) * MQN_QROW + s * MQN_BK + c * 16);
+                }
+                else
+                {
+                    const mq_u32 v = u - MQN_BM * 8, r = v >> 1, c = v & 1;
+                    mq_cp16(xd + r * 32 + c * 16, p.x + (mq_u64)min(t0 + r, p.T - 1) * MQN_QROW + K + s * 32 + c * 16);
+                }
+            }
+        }
+    };
+#endif
+
+    float acc[MQN_FM][MQN_FN][4];
+#pragma unroll
+    for (int i = 0; i < MQN_FM; i++)
+    {
+#pragma unroll
+        for (int j = 0; j < MQN_FN; j++)
+        {
+#pragma unroll
+            for (int e = 0; e < 4; e++)
+            {
+                acc[i][j][e] = 0.0f;
+            }
+        }
+    }
+
+#if MQN_RAW && MQN_FMT == 6
+    // Q6_K raw ring (MQN_RAW, FMT 6). Q6_K blocks (210 bytes: ql[128], qh[64], scales[16], d) are only 2-byte aligned, so the copies
+    // take the 16-byte chunks around what a step needs, and readers add the block's offset m in its first chunk (even, 0..14: the row's
+    // address plus 210 sb, whose low 4 bits are the row's plus 2 sb). Two stages, both issued one step ahead: [activation rows (as in the
+    // Q4_K / Q5_K ring) | their block scales | per weight row the 5 chunks around the step's 64 ql bytes]. Two superblock slots
+    // (sb & 1): per weight row the 6 chunks around qh[64], scales[16] and d, issued two steps ahead with the superblock's first step (or
+    // the split's first step), so that step i + 1's (d_lo, d_hi) table ([2][4 blocks][128 rows] float2) is decoded during step i. At
+    // the top of a step its B words are read once (4-byte words at m + o read as two aligned words and a funnel shift: the shift is 0
+    // or 16), and each 32-value block takes two m16n8k16 MMAs on the bytes ql nibble | qh bit pair << 4, minus 32, with the same
+    // products and accumulation order as the staged form (MQN_RAW 0), so the output is bit-identical to it. The copies may read up to
+    // 14 bytes past a row's last block, inside the 16-byte chunk holding its last byte.
+    constexpr mq_u32 xitems = MQN_BM * 10, ritems = xitems + MQN_BN * 5, rper = (ritems + MQN_THREADS - 1) / MQN_THREADS;
+    constexpr mq_u32 hper = MQN_BN * 6 / MQN_THREADS;
+    static_assert(MQN_BN * 6 % MQN_THREADS == 0, "Q6_K raw ring: whole superblock-slot items per thread");
+    static_assert(MQN_THREADS == 2 * MQN_BN, "r6scales: two blocks per thread");
+    const unsigned char* rsrc[rper];
+    mq_u32 rdst[rper];
+#pragma unroll
+    for (mq_u32 i = 0; i < rper; i++)
+    {
+        const mq_u32 u = tid + i * MQN_THREADS;
+        if (u < MQN_BM * 8)
+        {
+            const mq_u32 r = u >> 3, c = u & 7;
+            rdst[i] = r * 128 + ((c ^ (r & 7)) << 4);
+            rsrc[i] = p.x + (mq_u64)min(t0 + r, p.T - 1) * MQN_QROW + c * 16;
+        }
+        else if (u < xitems)
+        {
+            const mq_u32 v = u - MQN_BM * 8, r = v >> 1, c = v & 1;
+            rdst[i] = MQN_RXS + r * 32 + c * 16;
+            rsrc[i] = p.x + (mq_u64)min(t0 + r, p.T - 1) * MQN_QROW + K + c * 16;
+        }
+        else
+        {
+            // Chunk c of the row's ql chunks: ((row + 210 sb) & ~15) + 64 half + 16 c = ((row + 16 c + 210 sb) & ~15) + 64 half.
+            const mq_u32 v = min(u - xitems, (mq_u32)MQN_BN * 5 - 1), r = v / 5, c = v - r * 5;
+            rdst[i] = MQN_R6L + r * 80 + c * 16;
+            rsrc[i] = mq_wrow(mw, r) + c * 16;
+        }
+    }
+    const unsigned char* hsrc[hper];
+    mq_u32 hdst[hper];
+#pragma unroll
+    for (mq_u32 i = 0; i < hper; i++)
+    {
+        const mq_u32 v = tid + i * MQN_THREADS, r = v / 6, c = v - r * 6;
+        hdst[i] = MQN_R6H0 + r * 112 + c * 16;
+        hsrc[i] = mq_wrow(mw, r) + 128 + c * 16;
+    }
+    // Activations and ql chunks of step s into stage st.
+    auto rcopy = [&](mq_u32 st, mq_u32 s) {
+        const mq_u32 so = st * MQN_R6ST;
+        const mq_u64 sbo = (mq_u64)(s >> 1) * 210u;
+#pragma unroll
+        for (mq_u32 i = 0; i < rper; i++)
+        {
+            const mq_u32 u = tid + i * MQN_THREADS;
+            if (!(ritems % MQN_THREADS == 0 || i + 1 < rper || u < ritems))
+            {
+                continue;
+            }
+            const bool isx = (i + 1) * MQN_THREADS <= xitems || (i * MQN_THREADS < xitems && u < xitems);
+            const bool isc = (i + 1) * MQN_THREADS <= MQN_BM * 8 || (i * MQN_THREADS < MQN_BM * 8 && u < MQN_BM * 8);
+            const unsigned char* src = isx ? rsrc[i] + (isc ? 128u : 32u) * s
+                                           : (const unsigned char*)(((mq_u64)rsrc[i] + sbo) & ~15ull) + (s & 1) * 64;
+            mq_cp16(base + so + rdst[i], src);
+        }
+    };
+    // qh, scales and d chunks of superblock sb into slot sb & 1.
+    auto hcopy = [&](mq_u32 sb) {
+        const mq_u64 sbo = (mq_u64)sb * 210u;
+#pragma unroll
+        for (mq_u32 i = 0; i < hper; i++)
+        {
+            mq_cp16(base + (sb & 1) * MQN_R6HS + hdst[i], (const unsigned char*)(((mq_u64)hsrc[i] + sbo) & ~15ull));
+        }
+    };
+    // Low 4 address bits of the rows this thread reads: r6scales' row tid & 127, and the B rows ww * MQN_TN + j * 8 + g (4 bits each).
+    const mq_u32 mrow = (mq_u32)(mq_u64)mq_wrow(mw, tid & (MQN_BN - 1)) & 15u;
+    mq_u32 mb = 0;
+#pragma unroll
+    for (int j = 0; j < MQN_FN; j++)
+    {
+        mb |= ((mq_u32)(mq_u64)mq_wrow(mw, ww * MQN_TN + j * 8 + g) & 15u) << (4 * j);
+    }
+    // (d_lo, d_hi) of step s's blocks 2 (tid >> 7) and 2 (tid >> 7) + 1 of row tid & 127, from its superblock slot into table tb.
+    const mq_u32 tbl = MQN_R6T0;
+    auto r6scales = [&](mq_u32 s, mq_u32 tb) {
+        const mq_u32 row = tid & (MQN_BN - 1), bp = tid / MQN_BN, sb = s >> 1, m = (mrow + 2 * sb) & 15u;
+        const unsigned char* h = smem + MQN_R6H0 + (sb & 1) * MQN_R6HS + row * 112 + m;
+        const float d = mq_h2f(*(const unsigned short*)(h + 80));
+        const unsigned short* sc = (const unsigned short*)(h + 64 + (s & 1) * 8 + bp * 4);
+        float2* t = (float2*)(smem + tb);
+#pragma unroll
+        for (mq_u32 e = 0; e < 2; e++)
+        {
+            const mq_u32 word = sc[e];
+            const int lo = (int)(signed char)(word & 0xFF), hi = (int)(signed char)(word >> 8);
+            t[(bp * 2 + e) * MQN_BN + row] = make_float2(d * (float)lo, d * (float)hi);
+        }
+    };
+
+    rcopy(0, s0);
+    hcopy(s0 >> 1);
+    if (s0 + 1 < s1 && ((s0 + 1) & 1) == 0)
+    {
+        hcopy((s0 + 1) >> 1);
+    }
+    mq_commit();
+    mq_wait_all();
+    __syncthreads();
+    r6scales(s0, tbl);
+
+    for (mq_u32 s = s0; s < s1; s++)
+    {
+        const mq_u32 ix = (s - s0) & 1;
+        mq_wait_all();
+        __syncthreads();
+        if (s + 1 < s1)
+        {
+#if !MQN_DEBUG_NOX
+            rcopy(ix ^ 1, s + 1);
+            if (s + 2 < s1 && ((s + 2) & 1) == 0)
+            {
+                hcopy((s + 2) >> 1);
+            }
+            mq_commit();
+#endif
+            r6scales(s + 1, tbl + (ix ^ 1) * MQN_RTBL);
+        }
+
+        const mq_u32 xs = base + ix * MQN_R6ST, sb = s >> 1;
+        const float* xdp = (const float*)(smem + ix * MQN_R6ST + MQN_RXS);
+        const float4* tp = (const float4*)(smem + tbl + ix * MQN_RTBL);
+        // The step's B words: ql words at m + 32 par + 16 hb + 4 t4 of the row's ql chunks (values 16 hb + 4 t4 .. + 3 of the blocks
+        // 2 nib + par: low nibbles nib 0, high 1), qh words at m + 32 half + 16 hb + 4 t4 of its superblock slot (bit pair kb).
+        mq_u32 wl[MQN_FN][2][2], wh[MQN_FN][2];
+#pragma unroll
+        for (int j = 0; j < MQN_FN; j++)
+        {
+            const mq_u32 r = ww * MQN_TN + j * 8 + g, m = ((mb >> (4 * j)) + 2 * sb) & 15u, sh = (m & 2u) * 8u;
+            const mq_u32 la = xs + MQN_R6L + r * 80 + (m & ~3u) + t4 * 4;
+            const mq_u32 ha = base + MQN_R6H0 + (sb & 1) * MQN_R6HS + r * 112 + (m & ~3u) + (s & 1) * 32 + t4 * 4;
+#pragma unroll
+            for (int q = 0; q < 6; q++)
+            {
+                const mq_u32 a = q < 4 ? la + (q >> 1) * 32 + (q & 1) * 16 : ha + (q & 1) * 16;
+                mq_u32 w0, w1;
+                asm volatile("ld.shared.u32 %0, [%1];\n" : "=r"(w0) : "r"(a));
+                asm volatile("ld.shared.u32 %0, [%1];\n" : "=r"(w1) : "r"(a + 4));
+                const mq_u32 w = __funnelshift_r(w0, w1, sh);
+                if (q < 4)
+                {
+                    wl[j][q >> 1][q & 1] = w;
+                }
+                else
+                {
+                    wh[j][q & 1] = w;
+                }
+            }
+        }
+#ifndef MQN_R6KB_UNROLL
+#define MQN_R6KB_UNROLL 4
+#endif
+MQN_UNROLL(MQN_R6KB_UNROLL)
+        for (mq_u32 kb = 0; kb < 4; kb++)
+        {
+            mq_u32 a[MQN_FM][4];
+#pragma unroll
+            for (int i = 0; i < MQN_FM; i++)
+            {
+                const mq_u32 r = wt * MQN_TM + i * 16 + (lane & 15), c = kb * 2 + (lane >> 4);
+                mq_ldsm4(xs + r * 128 + ((c ^ (lane & 7)) << 4), a[i][0], a[i][1], a[i][2], a[i][3]);
+            }
+            float2 xsc[MQN_FM][2];
+#pragma unroll
+            for (int i = 0; i < MQN_FM; i++)
+            {
+#pragma unroll
+                for (int h = 0; h < 2; h++)
+                {
+                    xsc[i][h] = *(const float2*)(xdp + (wt * MQN_TM + i * 16 + g + h * 8) * 8 + kb * 2);
+                }
+            }
+#pragma unroll
+            for (int j = 0; j < MQN_FN; j++)
+            {
+                mq_u32 b[2];
+#pragma unroll
+                for (int hb = 0; hb < 2; hb++)
+                {
+                    const mq_u32 q = (wl[j][kb & 1][hb] >> ((kb >> 1) * 4)) & 0x0F0F0F0Fu, h = (wh[j][hb] >> (2 * kb)) & 0x03030303u;
+                    b[hb] = __vsub4(q | (h << 4), 0x20202020u);
+                }
+                // (d_lo, d_hi) of rows n and n + 1; -M * d is exact, as in the staged form's scale words.
+                const float4 w = tp[(kb * MQN_BN + ww * MQN_TN + j * 8 + t4 * 2) / 2];
+                const float ml0 = -MQN_MAGICF * w.x, mh0 = -MQN_MAGICF * w.y, ml1 = -MQN_MAGICF * w.z, mh1 = -MQN_MAGICF * w.w;
+#pragma unroll
+                for (int i = 0; i < MQN_FM; i++)
+                {
+                    int cl[4], ch[4];
+                    mq_mma16(cl, a[i][0], a[i][1], b[0]);
+                    mq_mma16(ch, a[i][2], a[i][3], b[1]);
+#pragma unroll
+                    for (int e = 0; e < 4; e++)
+                    {
+                        const float2 xv = xsc[i][e >> 1];
+                        const float gsum = fmaf(__int_as_float(cl[e]), (e & 1) ? w.z : w.x, (e & 1) ? ml1 : ml0)
+                                           + fmaf(__int_as_float(ch[e]), (e & 1) ? w.w : w.y, (e & 1) ? mh1 : mh0);
+                        acc[i][j][e] = fmaf(gsum, xv.x, acc[i][j][e]);
+                    }
+                }
+            }
+        }
+    }
+#elif MQN_RAW
+    // Raw ring (MQN_RAW, Q4_K / Q5_K). The activation ring (MQN_RXN stages) holds the activation rows (MQN_BM x 128 codes; 16-byte
+    // chunk c of row r at chunk c ^ (r & 7), conflict-free ldmatrix without padding) and their block scales; the weight ring (3 stages)
+    // the step's 64 raw code bytes of every weight row (chunk c of row r at chunk c ^ ((r >> 1) & 3): the B words of rows g, word t4 hit
+    // 32 different banks) and the rows' 16-byte superblock heads. Q5_K's 32 high-bit bytes per row and superblock go to two superblock
+    // slots (sb & 1; chunk c of row r at chunk c ^ ((r >> 2) & 1), conflict-free for the g / t4 pattern), copied with a superblock's
+    // first step (or the split's first step). All by cp.async. At the top of step i every thread waits for the copies issued one step
+    // before (activations of step i, weights of step i + 1), the barrier makes them visible, then the activations of step
+    // i + MQN_RXN - 1 and the weights of step i + 2 are issued into the stages steps i - 1 used, and step i + 1's block scales are decoded
+    // from its heads into a (d_w, m_w) table ([2][4 blocks][128 rows] float2), so step i reads its own table without a second barrier.
+    // B fragments come from the codes: one 32-bit word of a 64-value group gives b of both its 32-value blocks (low / high nibbles; Q5_K
+    // ORs in bit 4 half + kb of the high-bit word at the same byte offset). Same products and accumulation order as the staged form, so
+    // the output is bit-identical to it (MQN_RAW 0).
+    //
+    // The copies of a step: item u < MQN_BM * 8 is a 16-byte chunk of an activation row, then MQN_BM * 2 activation scale chunks,
+    // MQN_BN * 4 weight code chunks, (Q5_K) MQN_BN * 2 high-bit chunks and MQN_BN heads. Each thread's sources, destinations and per-step
+    // strides are set up once: the source of step s is src + a * s - b * (s & 1) (with B = MQN_BB: codes B / 2 s - (B / 2 - 64) (s & 1)
+    // = B (s >> 1) + 64 (s & 1), heads and high bits B / 2 s - B / 2 (s & 1)).
+#if MQN_FMT == 5
+    constexpr mq_u32 qitems = MQN_BN * 2;
+#else
+    constexpr mq_u32 qitems = 0;
+#endif
+    constexpr mq_u32 xitems = MQN_BM * 10, citems = xitems + MQN_BN * 4, hitems = citems + qitems;
+    constexpr mq_u32 ritems = hitems + MQN_BN, rper = (ritems + MQN_THREADS - 1) / MQN_THREADS;
+    const unsigned char* rsrc[rper];
+    mq_u32 rdst[rper], rab[rper];
+#pragma unroll
+    for (mq_u32 i = 0; i < rper; i++)
+    {
+        const mq_u32 u = tid + i * MQN_THREADS;
+        if (u < MQN_BM * 8)
+        {
+            const mq_u32 r = u >> 3, c = u & 7;
+            rdst[i] = r * 128 + ((c ^ (r & 7)) << 4);
+            rsrc[i] = p.x + (mq_u64)min(t0 + r, p.T - 1) * MQN_QROW + c * 16;
+            rab[i] = 128;
+        }
+        else if (u < xitems)
+        {
+            const mq_u32 v = u - MQN_BM * 8, r = v >> 1, c = v & 1;
+            rdst[i] = MQN_RXS + r * 32 + c * 16;
+            rsrc[i] = p.x + (mq_u64)min(t0 + r, p.T - 1) * MQN_QROW + K + c * 16;
+            rab[i] = 32;
+        }
+        else if (u < citems)
+        {
+            const mq_u32 v = u - xitems, r = v >> 2, c = v & 3;
+            rdst[i] = MQN_RW0 + r * 64 + ((c ^ ((r >> 1) & 3)) << 4);
+            rsrc[i] = mq_wrow(mw, r) + MQN_QS + c * 16;
+            rab[i] = (MQN_BB / 2) | ((MQN_BB / 2 - 64) << 16);
+        }
+        else if (u < hitems)
+        {
+            const mq_u32 v = u - citems, r = v >> 1, c = v & 1;
+            rdst[i] = MQN_RQ0 + r * 32 + ((c ^ ((r >> 2) & 1)) << 4);
+            rsrc[i] = mq_wrow(mw, r) + 16 + c * 16;
+            rab[i] = (MQN_BB / 2) | ((MQN_BB / 2) << 16);
+        }
+        else
+        {
+            const mq_u32 r = min(u - hitems, (mq_u32)MQN_BN - 1);
+            rdst[i] = MQN_RW0 + MQN_RWS + r * 16;
+            rsrc[i] = mq_wrow(mw, r);
+            rab[i] = (MQN_BB / 2) | ((MQN_BB / 2) << 16);
+        }
+    }
+    // Activations of step sx into activation stage xst (if xs), weights of step sw into weight stage wst (if ws).
+    auto rcopy = [&](bool xs, mq_u32 xst, mq_u32 sx, bool ws, mq_u32 wst, mq_u32 sw) {
+        const mq_u32 xo = xst * MQN_RXST, wo = wst * MQN_RWST, qo = ((sw >> 1) & 1) * MQN_RQS;
+        const bool qcopy = (sw & 1) == 0 || sw == s0;
+#pragma unroll
+        for (mq_u32 i = 0; i < rper; i++)
+        {
+            const mq_u32 u = tid + i * MQN_THREADS;
+            if (!(ritems % MQN_THREADS == 0 || i + 1 < rper || u < ritems))
+            {
+                continue;
+            }
+            // The item's kind is known per unrolled slot except in the slots that straddle two kinds.
+            const bool isx = (i + 1) * MQN_THREADS <= xitems || (i * MQN_THREADS < xitems && u < xitems);
+            const bool isq = qitems != 0 && !isx && u >= citems && u < hitems;
+            if (isx ? !xs : (!ws || (isq && !qcopy)))
+            {
+                continue;
+            }
+            const mq_u32 s = isx ? sx : sw;
+            mq_cp16(base + rdst[i] + (isx ? xo : isq ? qo : wo), rsrc[i] + (rab[i] & 0xFFFF) * s - (rab[i] >> 16) * (s & 1));
+        }
+    };
+    // (d_w, m_w) of step s's blocks 2 (tid >> 7) and 2 (tid >> 7) + 1 of row tid & 127, from weight stage wst's heads into table tb.
+    static_assert(MQN_THREADS == 2 * MQN_BN, "rscales: two blocks per thread");
+    const mq_u32 tbl = base + MQN_RT0;
+    auto rscales = [&](mq_u32 wst, mq_u32 s, mq_u32 tb) {
+        const mq_u32 row = tid & (MQN_BN - 1), bp = tid / MQN_BN, half = s & 1;
+        const uint4 h = *(const uint4*)(smem + MQN_RW0 + wst * MQN_RWST + MQN_RWS + row * 16);
+        const float d = mq_h2f(h.x), dmin = mq_h2f(h.x >> 16);
+        const mq_u32 u0 = h.y, u1 = h.z, u2 = h.w;
+        const mq_u32 sc = half ? ((u2 & 0x0F0F0F0Fu) | (((u0 >> 6) & 0x03030303u) << 4)) : (u0 & 0x3F3F3F3Fu);
+        const mq_u32 mn = half ? (((u2 >> 4) & 0x0F0F0F0Fu) | (((u1 >> 6) & 0x03030303u) << 4)) : (u1 & 0x3F3F3F3Fu);
+        float2* t = (float2*)(smem + (tb - base));
+#pragma unroll
+        for (mq_u32 e = 0; e < 2; e++)
+        {
+            const mq_u32 b = bp * 2 + e;
+            const float dw = d * (float)((sc >> (8 * b)) & 0xFF);
+            t[b * MQN_BN + row] = make_float2(dw, -dmin * (float)((mn >> (8 * b)) & 0xFF));
+        }
+    };
+
+    rcopy(true, 0, s0, true, 0, s0);
+    mq_commit();
+    rcopy(MQN_RXN == 3 && s0 + 1 < s1, 1, s0 + 1, s0 + 1 < s1, 1, s0 + 1);
+    mq_commit();
+    asm volatile("cp.async.wait_group 1;\n" ::: "memory");
+    __syncthreads();
+    rscales(0, s0, tbl);
+
+    for (mq_u32 s = s0; s < s1; s++)
+    {
+        const mq_u32 i3 = (s - s0) % 3, ix = (s - s0) % MQN_RXN, tb = (s - s0) & 1;
+        mq_wait_all();
+        __syncthreads();
+#if !MQN_DEBUG_NOX
+        if (s + MQN_RXN - 1 < s1)
+        {
+            // (s + 2 < s1 implies s + MQN_RXN - 1 < s1.)
+            rcopy(true, (ix + MQN_RXN - 1) % MQN_RXN, s + MQN_RXN - 1, s + 2 < s1, (i3 + 2) % 3, s + 2);
+            mq_commit();
+        }
+#endif
+        if (s + 1 < s1)
+        {
+            rscales((i3 + 1) % 3, s + 1, tbl + (tb ^ 1) * MQN_RTBL);
+        }
+
+        const mq_u32 xs = base + ix * MQN_RXST, ws = base + MQN_RW0 + i3 * MQN_RWST;
+        const float* xdp = (const float*)(smem + ix * MQN_RXST + MQN_RXS);
+        const float4* tp = (const float4*)(smem + MQN_RT0 + tb * MQN_RTBL);
+#if MQN_FMT == 5
+        const mq_u32 qs = base + MQN_RQ0 + ((s >> 1) & 1) * MQN_RQS, qbit = (s & 1) * 4;
+#endif
+#ifndef MQN_RKB_UNROLL
+#define MQN_RKB_UNROLL 2
+#endif
+MQN_UNROLL(MQN_RKB_UNROLL)
+        for (mq_u32 kb = 0; kb < 4; kb++)
+        {
+            mq_u32 a[MQN_FM][4], wq[MQN_FN][2];
+#pragma unroll
+            for (int i = 0; i < MQN_FM; i++)
+            {
+                const mq_u32 r = wt * MQN_TM + i * 16 + (lane & 15), c = kb * 2 + (lane >> 4);
+                mq_ldsm4(xs + r * 128 + ((c ^ (lane & 7)) << 4), a[i][0], a[i][1], a[i][2], a[i][3]);
+            }
+#pragma unroll
+            for (int j = 0; j < MQN_FN; j++)
+            {
+                const mq_u32 r = ww * MQN_TN + j * 8 + g, sw = (r >> 1) & 3;
+#pragma unroll
+                for (int c = 0; c < 2; c++)
+                {
+                    asm volatile("ld.shared.u32 %0, [%1];\n" : "=r"(wq[j][c]) : "r"(ws + r * 64 + ((((kb >> 1) * 2 + c) ^ sw) << 4) + t4 * 4));
+                }
+#if MQN_FMT == 5
+                // The high bits of the same 4 bytes: bit 2 gi + (kb & 1) of byte l, gi = 2 half + kb / 2, i.e. bit 4 half + kb.
+#pragma unroll
+                for (int c = 0; c < 2; c++)
+                {
+                    mq_u32 hq;
+                    asm volatile("ld.shared.u32 %0, [%1];\n" : "=r"(hq) : "r"(qs + r * 32 + ((c ^ ((r >> 2) & 1)) << 4) + t4 * 4));
+                    wq[j][c] = (((wq[j][c] >> ((kb & 1) * 4)) & 0x0F0F0F0Fu) | (((hq >> (qbit + kb)) & 0x01010101u) << 4));
+                }
+#endif
+            }
+            float2 xsc[MQN_FM][2];
+#pragma unroll
+            for (int i = 0; i < MQN_FM; i++)
+            {
+#pragma unroll
+                for (int h = 0; h < 2; h++)
+                {
+                    xsc[i][h] = *(const float2*)(xdp + (wt * MQN_TM + i * 16 + g + h * 8) * 8 + kb * 2);
+                }
+            }
+#if MQN_FMT == 5
+            const mq_u32 sh = 0, bm = 0xFFFFFFFFu;
+#else
+            const mq_u32 sh = (kb & 1) * 4, bm = 0x0F0F0F0Fu;
+#endif
+#pragma unroll
+            for (int j = 0; j < MQN_FN; j++)
+            {
+                const mq_u32 b0 = (wq[j][0] >> sh) & bm, b1 = (wq[j][1] >> sh) & bm;
+                // (d_w, m_w) of rows n and n + 1; -M * d_w is exact, as in the staged form's scale words.
+                const float4 w = tp[(kb * MQN_BN + ww * MQN_TN + j * 8 + t4 * 2) / 2];
+                const float m0 = -MQN_MAGICF * w.x, m1 = -MQN_MAGICF * w.z;
+#pragma unroll
+                for (int i = 0; i < MQN_FM; i++)
+                {
+                    int c[4];
+                    mq_mma32(c, a[i], b0, b1);
+#pragma unroll
+                    for (int e = 0; e < 4; e++)
+                    {
+#if MQN_DEBUG_NOEPI
+                        acc[i][j][e] += __int_as_float(c[e]);
+                        continue;
+#endif
+                        const float2 xv = xsc[i][e >> 1];
+                        const float gsum = fmaf(__int_as_float(c[e]), (e & 1) ? w.z : w.x, (e & 1) ? m1 : m0);
+                        acc[i][j][e] = fmaf(gsum, xv.x, acc[i][j][e]);
+                        acc[i][j][e] = fmaf((e & 1) ? w.w : w.y, xv.y, acc[i][j][e]);
+                    }
+                }
+            }
+        }
+    }
+#else
+#if MQN_FMT == 8
+    // Q8_0R: the raw f16 scales of step s (8 bytes per row) into slot s & 1, issued two steps ahead; the scale words of step s from its
+    // slot into stage st (two blocks per thread), written during step s - 1, so no scale goes through registers across a step.
+    static_assert(MQN_THREADS == 2 * MQN_BN, "Q8_0R scales: two blocks per thread");
+    const unsigned char* const drow = mq_wrow(mw, tid & (MQN_BN - 1));
+    auto dcopy = [&](mq_u32 s) {
+        if (tid < MQN_BN)
+        {
+            mq_cp8(base + MQN_R8D0 + (s & 1) * (MQN_BN * 8) + tid * 8, drow + s * 8);
+        }
+    };
+    auto dstore = [&](mq_u32 s, mq_u32 st) {
+        const mq_u32 row = tid & (MQN_BN - 1), bp = tid / MQN_BN;
+        const mq_u32 h = *(const mq_u32*)(smem + MQN_R8D0 + (s & 1) * (MQN_BN * 8) + row * 8 + bp * 4);
+        const mq_u32 wd = base + st * MQN_STAGE + MQN_XS + MQN_XD + MQN_WS;
+#pragma unroll
+        for (mq_u32 e = 0; e < 2; e++)
+        {
+            const float d = mq_h2f(h >> (16 * e));
+            mq_sts16f(wd + ((bp * 2 + e) * MQN_BN + row) * 16, d, -MQN_MAGICF * d, 0.0f, 0.0f);
+        }
+    };
+    {
+        xcopy(0, s0);
+        wcopy(mw, tid, s0, base + MQN_XS + MQN_XD);
+        dcopy(s0);
+        if (s0 + 1 < s1)
+        {
+            dcopy(s0 + 1);
+        }
+        mq_commit();
+        mq_wait_all();
+        __syncthreads();
+        dstore(s0, 0);
+    }
+#else
+    WRegs wr;
+    {
+        const mq_u32 xs = base, ws = xs + MQN_XS + MQN_XD, wd = ws + MQN_WS;
+        xcopy(0, s0);
+        mq_commit();
+        wload(mw, wr, tid, s0);
+        wstore(wr, tid, s0, ws, wd);
+    }
+#endif
+
+    for (mq_u32 s = s0; s < s1; s++)
+    {
+        const mq_u32 st = (s - s0) & 1;
+        mq_wait_all();
+        __syncthreads();
+        const bool more = s + 1 < s1;
+        if (more)
+        {
+            const mq_u32 nx = base + (st ^ 1) * MQN_STAGE;
+#if !MQN_DEBUG_NOX
+            xcopy(st ^ 1, s + 1);
+#endif
+#if MQN_FMT == 8
+            wcopy(mw, tid, s + 1, nx + MQN_XS + MQN_XD);
+            if (s + 2 < s1)
+            {
+                dcopy(s + 2);
+            }
+            mq_commit();
+#else
+            mq_commit();
+#if !MQN_DEBUG_NOW
+            wload(mw, wr, tid, s + 1);
+#endif
+#endif
+            (void)nx;
+        }
+
+        const mq_u32 xs = base + st * MQN_STAGE, xd = xs + MQN_XS, ws = xd + MQN_XD, wd = ws + MQN_WS;
+        const float* xdp = (const float*)(smem + st * MQN_STAGE + MQN_XS);
+        const float4* wdp = (const float4*)(smem + st * MQN_STAGE + MQN_XS + MQN_XD + MQN_WS);
+#ifndef MQN_KB_UNROLL
+#if MQN_FMT == 6
+#define MQN_KB_UNROLL 4
+#else
+#define MQN_KB_UNROLL 1
+#endif
+#endif
+MQN_UNROLL(MQN_KB_UNROLL)
+        for (mq_u32 kb = 0; kb < 4; kb++)
+        {
+            mq_u32 a[MQN_FM][4];
+#pragma unroll
+            for (int i = 0; i < MQN_FM; i++)
+            {
+                mq_ldsm4(xs + (wt * MQN_TM + i * 16 + (lane & 15)) * MQN_RS + kb * 32 + (lane >> 4) * 16, a[i][0], a[i][1], a[i][2], a[i][3]);
+            }
+            mq_u32 b[MQN_FN][2];
+#pragma unroll
+            for (int j = 0; j < MQN_FN; j += 2)
+            {
+                mq_ldsm4(ws + (ww * MQN_TN + j * 8 + (lane & 7) + 8 * (lane >> 4)) * MQN_RS + kb * 32 + ((lane >> 3) & 1) * 16,
+                    b[j][0], b[j][1], b[j + 1][0], b[j + 1][1]);
+            }
+            float2 xsc[MQN_FM][2];
+#pragma unroll
+            for (int i = 0; i < MQN_FM; i++)
+            {
+#pragma unroll
+                for (int h = 0; h < 2; h++)
+                {
+                    xsc[i][h] = *(const float2*)(xdp + (wt * MQN_TM + i * 16 + g + h * 8) * 8 + kb * 2);
+                }
+            }
+#pragma unroll
+            for (int j = 0; j < MQN_FN; j++)
+            {
+                const mq_u32 n = ww * MQN_TN + j * 8 + t4 * 2;
+                const float4 w0 = wdp[kb * MQN_BN + n], w1 = wdp[kb * MQN_BN + n + 1];
+#pragma unroll
+                for (int i = 0; i < MQN_FM; i++)
+                {
+#if MQN_FMT == 6
+                    int cl[4], ch[4];
+                    mq_mma16(cl, a[i][0], a[i][1], b[j][0]);
+                    mq_mma16(ch, a[i][2], a[i][3], b[j][1]);
+#pragma unroll
+                    for (int e = 0; e < 4; e++)
+                    {
+                        const float4 wv = (e & 1) ? w1 : w0;
+                        const float2 xv = xsc[i][e >> 1];
+                        const float gsum = fmaf(__int_as_float(cl[e]), wv.x, wv.y) + fmaf(__int_as_float(ch[e]), wv.z, wv.w);
+                        acc[i][j][e] = fmaf(gsum, xv.x, acc[i][j][e]);
+                    }
+#else
+                    int c[4];
+#if MQN_DEBUG_NOMMA
+                    c[0] = (int)(a[i][0] ^ b[j][0]); c[1] = (int)(a[i][1] ^ b[j][1]); c[2] = (int)(a[i][2] ^ b[j][0]); c[3] = (int)(a[i][3] ^ b[j][1]);
+#else
+                    mq_mma32(c, a[i], b[j][0], b[j][1]);
+#endif
+#if MQN_DEBUG_NOEPI
+#pragma unroll
+                    for (int e = 0; e < 4; e++)
+                    {
+                        acc[i][j][e] += __int_as_float(c[e]);
+                    }
+                    if (0)
+#endif
+#pragma unroll
+                    for (int e = 0; e < 4; e++)
+                    {
+                        const float4 wv = (e & 1) ? w1 : w0;
+                        const float2 xv = xsc[i][e >> 1];
+                        const float gsum = fmaf(__int_as_float(c[e]), wv.x, wv.y);
+                        acc[i][j][e] = fmaf(gsum, xv.x, acc[i][j][e]);
+#if MQN_FMT != 8
+                        acc[i][j][e] = fmaf(wv.z, xv.y, acc[i][j][e]);
+#endif
+                    }
+#endif
+                }
+            }
+        }
+
+#if MQN_FMT == 8
+        if (more)
+        {
+            // Step s + 1's scale words (its raw scales arrived with the wait at the top of this step; stage st ^ 1's were last read in
+            // step s - 1). After the MMAs: at the top of the step the dual form ran 5-6 % more cycles (#378).
+            dstore(s + 1, st ^ 1);
+        }
+#endif
+#if MQN_FMT != 8
+        if (more)
+        {
+            const mq_u32 nws = base + (st ^ 1) * MQN_STAGE + MQN_XS + MQN_XD;
+#if !MQN_DEBUG_NOW
+            wstore(wr, tid, s + 1, nws, nws + MQN_WS);
+#endif
+        }
+#endif
+        (void)wd;
+    }
+
+#endif
+
+#if MQN_SPLIT > 1
+    if (split > 1)
+    {
+        // Partial sums of this K range into slice z; the last block of the tile sums the slices.
+        const mq_u32 tile = bc * gridDim.x + blockIdx.x;
+#pragma unroll
+        for (int i = 0; i < MQN_FM; i++)
+        {
+#pragma unroll
+            for (int h = 0; h < 2; h++)
+            {
+                const mq_u32 t = t0 + wt * MQN_TM + i * 16 + g + h * 8;
+                if (t >= p.T)
+                {
+                    continue;
+                }
+                float* pr = p.part + ((mq_u64)bz * p.T + t) * MQN_PN;
+#pragma unroll
+                for (int j = 0; j < MQN_FN; j++)
+                {
+                    const mq_u32 col = bc * MQN_BN + ww * MQN_TN + j * 8 + t4 * 2;
+#if (MQN_PN % 2) == 0
+                    if (col + 1 < (mq_u32)MQN_PN)
+                    {
+                        __stcg((float2*)(pr + col), make_float2(acc[i][j][h * 2], acc[i][j][h * 2 + 1]));
+                    }
+                    else if (col < (mq_u32)MQN_PN)
+                    {
+                        __stcg(pr + col, acc[i][j][h * 2]);
+                    }
+#else
+                    // Odd row stride: odd rows are not 8-byte aligned, store the pair as two floats.
+                    if (col < (mq_u32)MQN_PN)
+                    {
+                        __stcg(pr + col, acc[i][j][h * 2]);
+                    }
+                    if (col + 1 < (mq_u32)MQN_PN)
+                    {
+                        __stcg(pr + col + 1, acc[i][j][h * 2 + 1]);
+                    }
+#endif
+                }
+            }
+        }
+        __threadfence();
+        __syncthreads();
+        __shared__ mq_u32 mqLast;
+        if (tid == 0)
+        {
+            const mq_u32 arrived = atomicAdd(p.arrivals + tile, 1u);
+            const bool last = arrived == split - 1;
+            if (last)
+            {
+                p.arrivals[tile] = 0;
+            }
+            mqLast = last ? 1u : 0u;
+        }
+        __syncthreads();
+        if (mqLast == 0)
+        {
+            return;
+        }
+        __threadfence();
+#pragma unroll
+        for (int i = 0; i < MQN_FM; i++)
+        {
+#pragma unroll
+            for (int h = 0; h < 2; h++)
+            {
+                const mq_u32 t = t0 + wt * MQN_TM + i * 16 + g + h * 8;
+#pragma unroll
+                for (int j = 0; j < MQN_FN; j++)
+                {
+                    const mq_u32 col = bc * MQN_BN + ww * MQN_TN + j * 8 + t4 * 2;
+                    float v0 = 0.0f, v1 = 0.0f;
+                    if (t < p.T)
+                    {
+                        for (mq_u32 z = 0; z < split; z++)
+                        {
+                            const float* pz = p.part + ((mq_u64)z * p.T + t) * MQN_PN;
+#if (MQN_PN % 2) == 0
+                            if (col + 1 < (mq_u32)MQN_PN)
+                            {
+                                const float2 pv = __ldcg((const float2*)(pz + col));
+                                v0 += pv.x;
+                                v1 += pv.y;
+                            }
+                            else if (col < (mq_u32)MQN_PN)
+                            {
+                                v0 += __ldcg(pz + col);
+                            }
+#else
+                            if (col < (mq_u32)MQN_PN)
+                            {
+                                v0 += __ldcg(pz + col);
+                            }
+                            if (col + 1 < (mq_u32)MQN_PN)
+                            {
+                                v1 += __ldcg(pz + col + 1);
+                            }
+#endif
+                        }
+                    }
+                    acc[i][j][h * 2] = v0;
+                    acc[i][j][h * 2 + 1] = v1;
+                }
+            }
+        }
+    }
+#endif
+
+#if MQN_Y8
+    // q8_1 rows of the products. Warp (wt, ww) holds outputs ww * 16 .. ww * 16 + 15 of the tile's 64 (lane t4: j * 4 + t4), so a
+    // 32-value block spans the warps ww and ww ^ 1: the quad's amax and code sums go through shared memory to the partner warp.
+    {
+        __syncthreads();   // every warp is done with the stages
+        float* xmax = (float*)smem;                      // [8 warps][MQN_TM rows]
+        int* xsum = (int*)(smem + 8 * MQN_TM * 4);       // [8 warps][MQN_TM rows]
+        float v[MQN_FM][2][MQN_FN];
+        float amax[MQN_FM][2];
+#pragma unroll
+        for (int i = 0; i < MQN_FM; i++)
+        {
+#pragma unroll
+            for (int h = 0; h < 2; h++)
+            {
+                float a = 0.0f;
+#pragma unroll
+                for (int j = 0; j < MQN_FN; j++)
+                {
+                    v[i][h][j] = MQN_EPI2(acc[i][j][h * 2], acc[i][j][h * 2 + 1]);
+                    a = fmaxf(a, fabsf(v[i][h][j]));
+                }
+                a = fmaxf(a, __shfl_xor_sync(0xFFFFFFFFu, a, 1));
+                a = fmaxf(a, __shfl_xor_sync(0xFFFFFFFFu, a, 2));
+                amax[i][h] = a;
+                if (t4 == 0)
+                {
+                    xmax[warp * MQN_TM + i * 16 + h * 8 + g] = a;
+                }
+            }
+        }
+        __syncthreads();
+        const mq_u32 partner = wt * MQN_WW + (ww ^ 1);
+        float dq[MQN_FM][2];
+        mq_u32 packed[MQN_FM][2];
+        int qsum[MQN_FM][2];
+#pragma unroll
+        for (int i = 0; i < MQN_FM; i++)
+        {
+#pragma unroll
+            for (int h = 0; h < 2; h++)
+            {
+                const float a = fmaxf(amax[i][h], xmax[partner * MQN_TM + i * 16 + h * 8 + g]);
+                // quantize_q8_1's arithmetic: d = amax / 127, q = round(v * (1 / d)) (half away from zero), each step rounded once.
+                const float d = __fdiv_rn(a, 127.0f);
+                const float id = d > 0.0f ? __frcp_rn(d) : 0.0f;
+                mq_u32 word = 0;
+                int sum = 0;
+#pragma unroll
+                for (int j = 0; j < MQN_FN; j++)
+                {
+                    const float sv = __fmul_rn(v[i][h][j], id);
+                    const int q = (int)truncf(__fadd_rz(sv, copysignf(0.5f, sv)));
+                    sum += q;
+                    word |= ((mq_u32)q & 0xFFu) << (8 * j);
+                }
+                sum += __shfl_xor_sync(0xFFFFFFFFu, sum, 1);
+                sum += __shfl_xor_sync(0xFFFFFFFFu, sum, 2);
+                dq[i][h] = d;
+                packed[i][h] = word;
+                qsum[i][h] = sum;
+                if (t4 == 0)
+                {
+                    xsum[warp * MQN_TM + i * 16 + h * 8 + g] = sum;
+                }
+            }
+        }
+        __syncthreads();
+        // Lane t4 stores outputs t4 * 4 .. t4 * 4 + 3 of the warp's 16 (byte j of lane l's word is output j * 4 + l).
+        const mq_u32 o4 = bc * (MQN_BN / 2) + ww * (MQN_TN / 2) + t4 * 4;
+#pragma unroll
+        for (int i = 0; i < MQN_FM; i++)
+        {
+#pragma unroll
+            for (int h = 0; h < 2; h++)
+            {
+                mq_u32 word = 0;
+#pragma unroll
+                for (int l = 0; l < 4; l++)
+                {
+                    const mq_u32 from = __shfl_sync(0xFFFFFFFFu, packed[i][h], (lane & ~3u) | (mq_u32)l);
+                    word |= ((from >> (8 * t4)) & 0xFFu) << (8 * l);
+                }
+                const mq_u32 r = i * 16 + h * 8 + g, t = t0 + wt * MQN_TM + r;
+                if (t < p.T && o4 < (mq_u32)N)
+                {
+                    unsigned char* row = p.y8 + (mq_u64)t * (N + N / 4);
+                    *(mq_u32*)(row + o4) = word;
+                    if ((ww & 1) == 0 && t4 == 0)
+                    {
+                        const int s = qsum[i][h] + xsum[partner * MQN_TM + r];
+                        *(float2*)(row + N + (o4 / 32) * 8) = make_float2(dq[i][h], __fmul_rn(dq[i][h], (float)s));
+                    }
+                }
+            }
+        }
+    }
+#endif
+
+#if MQN_Y8 != 2
+    // (MQN_Y8 2: every reader of y takes the q8_1 rows, no f32 rows.)
+#pragma unroll
+    for (int i = 0; i < MQN_FM; i++)
+    {
+#pragma unroll
+        for (int h = 0; h < 2; h++)
+        {
+            const mq_u32 t = t0 + wt * MQN_TM + i * 16 + g + h * 8;
+            if (t >= p.T)
+            {
+                continue;
+            }
+
+#if MQN_MULTI
+            float* yr = yp + (mq_u64)t * ny;
+#else
+            float* yr = yp + (mq_u64)t * Y_STRIDE;
+#endif
+#pragma unroll
+            for (int j = 0; j < MQN_FN; j++)
+            {
+                const float v0 = acc[i][j][h * 2], v1 = acc[i][j][h * 2 + 1];
+#if MQN_DUAL
+                // v0 is w's row o, v1 w_1's: the pair's activation product.
+                const mq_u32 o = bc * (MQN_BN / 2) + ww * (MQN_TN / 2) + j * 4 + t4;
+                if (o < (mq_u32)N)
+                {
+                    yr[o] = MQN_EPI2(v0, v1);
+                }
+#else
+                const mq_u32 n = bc * MQN_BN - ycol + ww * MQN_TN + j * 8 + t4 * 2;
+                if (n + 1 < ny && ((mq_u64)(yr + n) & 7) == 0)
+                {
+                    *(float2*)(yr + n) = make_float2(v0, v1);
+                }
+                else
+                {
+                    // Last odd column, or a row that is not 8-byte aligned (odd Y_STRIDE / output offset).
+                    if (n < ny)
+                    {
+                        yr[n] = v0;
+                    }
+                    if (n + 1 < ny)
+                    {
+                        yr[n + 1] = v1;
+                    }
+                }
+#endif
+            }
+        }
+    }
+#endif
+#ifdef MQN_PROBE_END
+    MQN_PROBE_END
+#endif
+}

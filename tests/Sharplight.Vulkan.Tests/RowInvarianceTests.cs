@@ -136,33 +136,59 @@ public sealed class RowInvarianceTests
         Check(tg, x, k, againstPlain: true);
     }
 
+    /// <summary>Shapes for <see cref="KQuantMatMulEightRows"/>: K-quant widths where CUDA's skinny GEMM takes plain 5-8-row steps.</summary>
+    public static IEnumerable<object[]> KQuantEightRowCases()
+    {
+        foreach (var fmt in new[] { "q4_k", "q6_k" })
+        {
+            foreach (var (k, n) in new[] { (4096, 4096), (5120, 1024), (3072, 8192) })
+            {
+                yield return [fmt, k, n];
+            }
+        }
+    }
+
     /// <summary>
-    /// Runs rows 1-4 one per step, then the same rows in one step of 2, 3 and 4 rows each, and compares bit for bit;
-    /// <paramref name="againstPlain"/> also compares the single-row steps with those of a compile without row invariance (NVIDIA only).
+    /// K-quant weights with 8 row-invariant rows: plain CUDA compiles give 5-8-row steps to the skinny GEMM (#209), row-invariant ones must
+    /// keep those rows on the integer-dot matvec's single-row layout, so rows of 2-8-row steps still equal single-row steps.
     /// </summary>
-    private static void Check(TG tg, Value x, int k, bool againstPlain = false, int[]? widths = null)
+    [Theory]
+    [MemberData(nameof(KQuantEightRowCases))]
+    public void KQuantMatMulEightRows(string fmt, int k, int n)
+    {
+        var tg = new TG();
+        var x = tg.InF("x", TG.T, k);
+        tg.B.Output("y", tg.B.MatMul(x, tg.RandW("w", DataType.Get(fmt), 0.1f, n, k)));
+        Check(tg, x, k, againstPlain: true, rows: 8);
+    }
+
+    /// <summary>
+    /// Runs rows 1-<paramref name="rows"/> one per step, then the same rows in one step of 2 to <paramref name="rows"/> rows each, and compares
+    /// bit for bit; <paramref name="againstPlain"/> also compares the single-row steps with those of a compile without row invariance
+    /// (every vendor: plain and row-invariant SPIR-V compiles share the explicit <c>MQ_FMA_CHAIN</c> sum, #102 / #79).
+    /// </summary>
+    private static void Check(TG tg, Value x, int k, bool againstPlain = false, int rows = 4, int[]? widths = null)
     {
         Gpu.Require();
-        const int Rows = 4;
-        var data = Rnd.F((long)Rows * k, 7);
+        var data = Rnd.F((long)rows * k, 7);
         var graph = tg.B.Build();
         var steps = new List<Step>();
-        for (int r = 0; r < Rows; r++)
+        for (int r = 0; r < rows; r++)
         {
             steps.Add(new Step(1, 0, (x, data[(r * k)..((r + 1) * k)])));
         }
 
-        for (int t = 2; t <= Rows; t++)
+        for (int t = 2; t <= rows; t++)
         {
             steps.Add(new Step(t, 0, (x, data[..(t * k)])));
         }
 
-        var outputs = Diff.RunVulkan(graph, steps, maxTokens: 16, rowInvariantRows: Rows);
-        var single = outputs[..Rows];
-        if (againstPlain && Gpu.Device!.Info.Vendor == "NVIDIA")
+        var outputs = Diff.RunVulkan(graph, steps, maxTokens: 16, rowInvariantRows: rows);
+        var single = outputs[..rows];
+        if (againstPlain)
         {
-            var plain = Diff.RunVulkan(graph, steps[..Rows], maxTokens: 16);
-            for (int r = 0; r < Rows; r++)
+            var plain = Diff.RunVulkan(graph, steps[..rows], maxTokens: 16);
+            for (int r = 0; r < rows; r++)
             {
                 for (int i = 0; i < plain[r].Length; i++)
                 {
@@ -174,9 +200,9 @@ public sealed class RowInvarianceTests
             }
         }
 
-        for (int t = 2; t <= Rows; t++)
+        for (int t = 2; t <= rows; t++)
         {
-            var batched = outputs[Rows + t - 2];
+            var batched = outputs[rows + t - 2];
             int[] outputWidths = widths ?? [batched.Length / t];
             int batchedBase = 0, singleBase = 0;
             for (int o = 0; o < outputWidths.Length; o++)

@@ -31,6 +31,7 @@ internal sealed partial class OnnxTranslator
         "CausalConvWithState",
         "LinearAttention",
         "TensorScatter",
+        "ImageDecoder",
         "BitShift", "BitwiseAnd", "BitwiseOr", "BitwiseXor", "BitwiseNot", "BitCast",
     ];
 
@@ -42,6 +43,7 @@ internal sealed partial class OnnxTranslator
         "GroupNorm", "SkipGroupNorm", "NhwcMaxPool", "UnfoldTensor", "EmbedLayerNormalization", "CropAndResize", "MoE", "GatherBlockQuantized",
         "NGramRepeatBlock", "Inverse", "ExpandDims", "MatMulIntegerToFloat", "DynamicQuantizeMatMul", "QGemm", "MatMulInteger16", "QLinearWhere",
         "WordConvEmbedding", "MurmurHash3", "QAttention", "QLinearConv", "Unique", "DecoderMaskedMultiHeadAttention", "QMoE",
+        "SparseAttention",
     ];
 
     // ai.onnx.preview operators.
@@ -438,6 +440,9 @@ internal sealed partial class OnnxTranslator
                 break;
             case "EyeLike":
                 EyeLike(n, ins);
+                break;
+            case "ImageDecoder":
+                ImageDecoder(n, ins);
                 break;
             default:
                 throw new NotSupportedException($"{op} on a runtime-dependent tensor is not supported (only constant-foldable uses are).");

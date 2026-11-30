@@ -30,7 +30,7 @@ public sealed class EncoderOnlyRecognizer(TaskModel model) : ISpeechRecognizer
         using var encoder = model.CompileComponent("encoder");
         var run = new RunParameters();
         run.Symbols["F"] = Frames;
-        encoder.SetInput<float>(encoder.Graph.Inputs[0], audio.Samples.AsSpan(0, Frames * FeatureSize));
+        encoder.SetInput<float>(encoder.Graph.Inputs[0], audio.Samples.Span.Slice(0, Frames * FeatureSize));
         encoder.Run(run);
         var hidden = new float[Frames * 4];
         encoder.GetOutput("hidden", System.Runtime.InteropServices.MemoryMarshal.AsBytes(hidden.AsSpan()));

@@ -535,12 +535,13 @@ internal sealed partial class AudioPageViewModel : InferencePageViewModel
                 using var stored = new MemoryStream();
                 WavFile.Write(stored, decoded);
                 files = new Dictionary<string, byte[]> { [AudioName] = stored.ToArray() };
-                var input = audio!.ToModelInput(lease.Client.SampleRate).Samples;
+                var input = audio!.ToModelInput(lease.Client.SampleRate).Samples.Span;
+                var output = decoded.Samples.Span;
                 double error2 = 0;
                 double energy = 0;
-                for (int i = 0; i < Math.Min(input.Length, decoded.Samples.Length); i++)
+                for (int i = 0; i < Math.Min(input.Length, output.Length); i++)
                 {
-                    double d = decoded.Samples[i] - input[i];
+                    double d = output[i] - input[i];
                     error2 += d * d;
                     energy += (double)input[i] * input[i];
                 }
@@ -848,7 +849,7 @@ internal sealed partial class AudioPageViewModel : InferencePageViewModel
         ];
         return new ParameterPanelViewModel<AudioSettings>(services.Pages, "audio", parameters, panel => new AudioSettings(
             new AudioCodecOptions { Codebooks = panel.GetInt("codebooks") },
-            new VoiceActivityOptions
+            new VoiceActivityDetectionOptions
             {
                 Threshold = (float)panel.GetNumber("threshold"),
                 MinSpeechDuration = TimeSpan.FromMilliseconds(panel.GetNumber("minspeech")),

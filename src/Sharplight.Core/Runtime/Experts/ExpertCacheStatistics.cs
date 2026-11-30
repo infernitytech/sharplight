@@ -10,7 +10,15 @@ namespace Sharplight.Runtime.Experts;
 /// <param name="ReadWait">Time passes waited for reads.</param>
 /// <param name="CacheBytes">Bytes of the cache slots.</param>
 /// <param name="CacheSlots">Cache slots.</param>
-public readonly record struct ExpertCacheStatistics(long Hits, long ReadAhead, long Misses, long Prefetched, long Evictions, long BytesRead, TimeSpan ReadWait, long CacheBytes, int CacheSlots)
+/// <param name="Predictions">Next-layer expert predictions (<c>ExpertPrefetch</c> passes): one per layer and pass that predicted.</param>
+/// <param name="PredictedReads">Experts the predictions read ahead (part of <paramref name="Prefetched"/>).</param>
+/// <param name="PredictedUsed">Experts read by a prediction that the predicted pass then used (part of <paramref name="ReadAhead"/>).</param>
+/// <param name="ChunkPredictions">
+/// Predictions of a chunked pass's first chunk (part of <paramref name="Predictions"/>): the predicted pass selects more experts than a chunk of
+/// the cache.
+/// </param>
+public readonly record struct ExpertCacheStatistics(long Hits, long ReadAhead, long Misses, long Prefetched, long Evictions, long BytesRead, TimeSpan ReadWait, long CacheBytes, int CacheSlots,
+    long Predictions = 0, long PredictedReads = 0, long PredictedUsed = 0, long ChunkPredictions = 0)
 {
     /// <summary>Share of the requested experts that the cache served without a read, 0 to 1 (0 before the first request).</summary>
     public double HitRate => Hits + ReadAhead + Misses == 0 ? 0 : (double)Hits / (Hits + ReadAhead + Misses);
@@ -18,5 +26,7 @@ public readonly record struct ExpertCacheStatistics(long Hits, long ReadAhead, l
     /// <inheritdoc/>
     public override string ToString()
         => $"hit rate {HitRate:P1} ({Hits} hits, {ReadAhead} read ahead, {Misses} misses, {Prefetched} prefetched, {Evictions} evictions), read {BytesRead / 1e9:F2} GB, "
-           + $"waited {ReadWait.TotalSeconds:F2} s, cache {CacheBytes / (double)(1L << 30):F1} GiB in {CacheSlots} slots";
+           + $"waited {ReadWait.TotalSeconds:F2} s, cache {CacheBytes / (double)(1L << 30):F1} GiB in {CacheSlots} slots"
+           + (Predictions > 0 ? $"; predicted {PredictedReads} reads, {PredictedUsed} used" : "")
+           + (ChunkPredictions > 0 ? $" ({ChunkPredictions} of {Predictions} predictions for a first chunk)" : "");
 }

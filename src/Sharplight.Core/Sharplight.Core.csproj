@@ -8,6 +8,8 @@
     <InternalsVisibleTo Include="Sharplight.TimeSeries.Tests" />
     <InternalsVisibleTo Include="Sharplight.Cpu" />
     <InternalsVisibleTo Include="Sharplight.Cuda" />
+    <InternalsVisibleTo Include="Sharplight.Vulkan" />
+    <InternalsVisibleTo Include="Sharplight.Vulkan.Tests" />
     <InternalsVisibleTo Include="Sharplight.Shaders" />
     <InternalsVisibleTo Include="Sharplight.Import.Gguf" />
     <InternalsVisibleTo Include="Sharplight.Serving.Tests" />
@@ -15,6 +17,7 @@
     <InternalsVisibleTo Include="Sharplight.Families.Tests" />
     <InternalsVisibleTo Include="Sharplight.Extensions.AI.Tests" />
     <InternalsVisibleTo Include="Sharplight.Core.Tests" />
+    <InternalsVisibleTo Include="Sharplight.Cpu.Tests" />
     <InternalsVisibleTo Include="Sharplight.Package.Tests" />
     <InternalsVisibleTo Include="Sharplight.ImageGeneration.Tests" />
     <InternalsVisibleTo Include="Sharplight.TextToSpeech.Tests" />

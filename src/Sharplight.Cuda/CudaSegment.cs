@@ -49,6 +49,13 @@ public sealed unsafe class CudaSegment : IStreamedSegment, IPartialOutputSegment
     private readonly Dictionary<BufferDecl, Runtime.Experts.DiskExpertTensor> _diskBanks = [];
     /// <summary>Per expert of a disk bank, the address of its cache slot while this segment holds it (one table per bank, by bank).</summary>
     private readonly Dictionary<BufferDecl, nint[]> _diskSlots = [];
+    /// <summary>
+    /// Per whole expert bank of a streamed compilation whose experts are on disk (<see cref="IComputeDevice.StreamsFromExpertCache"/>): the weight
+    /// in the expert cache. <see cref="CopyDiskExperts"/> fills the bank's selected experts from the cache's slots, a chunk at a time.
+    /// </summary>
+    private readonly List<Runtime.Experts.StreamedDiskBank<BufferDecl>> _streamedDisk = [];
+    /// <summary>Recorded on the upload stream after a chunk's copies from the expert cache's slots (<see cref="CopyDiskExperts"/>).</summary>
+    private nint _diskCopyDone;
     /// <summary>The experts of disk banks this segment holds until the copies from their slots completed.</summary>
     private readonly List<(Runtime.Experts.DiskExpertTensor Tensor, int[] Experts)> _diskHeld = [];
     /// <summary>
@@ -211,12 +218,49 @@ public sealed unsafe class CudaSegment : IStreamedSegment, IPartialOutputSegment
             // Buffers are zeroed and weights copied on the device's upload stream; the segment's stream must see them.
             dev.Synchronize();
             RunLaunches(program.ResetLaunches);
+            _inputStatistics = InputStatisticsReadback.Register(program, FlushInputStatistics);
         }
         catch
         {
             Dispose();
             throw;
         }
+    }
+
+    /// <summary>The registration of the segment's input statistics with their collector (<see cref="KernelProgram.InputStatistics"/>), or null.</summary>
+    private IDisposable? _inputStatistics;
+
+    /// <summary>Adds the device sums of the input statistics to their entries and zeroes them (<see cref="Runtime.MatMulInputStatistics.Flush"/>).</summary>
+    private void FlushInputStatistics()
+    {
+        if (Volatile.Read(ref _disposed) != 0)
+        {
+            return;
+        }
+
+        FlushInputStatisticsNow();
+    }
+
+    private void FlushInputStatisticsNow()
+    {
+        WaitForCompletion();
+        _dev.Enter();
+        InputStatisticsReadback.AddTo(_program, (b, bytes) =>
+        {
+            fixed (byte* target = bytes)
+            {
+                CudaApi.Check(CudaApi.cuMemcpyDtoHAsync(target, _alloc[b].Pointer, (nuint)bytes.Length, _stream), "cuMemcpyDtoHAsync");
+                Synchronize("the download of input statistics " + b.Name);
+            }
+        }, buffers =>
+        {
+            foreach (var b in buffers)
+            {
+                CudaApi.Check(CudaApi.cuMemsetD8Async(_alloc[b].Pointer, 0, (nuint)b.Bytes, _stream), "cuMemsetD8Async");
+            }
+
+            Synchronize("the reset of the input statistics of segment " + Segment.Index);
+        });
     }
 
     /// <inheritdoc />
@@ -299,6 +343,13 @@ public sealed unsafe class CudaSegment : IStreamedSegment, IPartialOutputSegment
         if (b.Kind == BufferKind.Weight && _options.StreamWeights && _options.StateScope is { } streamScope)
         {
             string key = $"stream{_options.StreamBuffer}:" + _streamedWeights.Count;
+            if (b.Weight is { } weight && b.Repack == WeightRepack.None && b.InitialData is null && _options.DiskExperts?.Find(weight) is { } disk
+                && b.Bytes == weight.ByteSize && b.Bytes % disk.Experts == 0)
+            {
+                // Filled from the expert cache's slots, never from the file's mapping.
+                _streamedDisk.Add(new Runtime.Experts.StreamedDiskBank<BufferDecl>(b, disk));
+            }
+
             _streamedWeights.Add(b);
             return ShareArena(streamScope, key, b);
         }
@@ -465,11 +516,18 @@ public sealed unsafe class CudaSegment : IStreamedSegment, IPartialOutputSegment
         }
 
         var store = _options.DiskExperts!;
+        // Every bank's missing experts queued first: the banks' reads overlap instead of one bank's waiting for the one before.
+        foreach (var (_, tensor) in _diskBanks)
+        {
+            store.Prefetch(tensor, null, experts);
+        }
+
         foreach (var (b, tensor) in _diskBanks)
         {
             fixed (nint* slots = _diskSlots[b])
             {
-                store.Acquire(tensor, null, experts, (byte**)slots, null, prefetchLayer: false);
+                // The CPU share of the split pass acquires the weight's other experts: their predicted slots stay held for it.
+                store.Acquire(tensor, null, experts, (byte**)slots, null, prefetchLayer: false, keepPredicted: true);
             }
 
             _diskHeld.Add((tensor, experts));
@@ -613,9 +671,18 @@ public sealed unsafe class CudaSegment : IStreamedSegment, IPartialOutputSegment
         _streamDone = done;
         const long Page = 4096;
         var banks = StreamedExpertBanks.Of(Segment);
+        if (_streamedDisk.Count > 0)
+        {
+            nint copied;
+            CudaApi.Check(CudaApi.cuEventCreate(&copied, CudaApi.EventDisableTiming), "cuEventCreate");
+            _diskCopyDone = copied;
+            // The cache's slots page-locked for this device, so the copies of a chunk are asynchronous and need no staging.
+            _options.DiskExperts!.PinFor(_dev, (start, bytes) => _dev.TryRegisterHost((byte*)start, bytes, committed: true), start => _dev.UnregisterHost((byte*)start));
+        }
+
         foreach (var b in _streamedWeights)
         {
-            nint source = b.Repack == WeightRepack.None && b.InitialData is null ? b.Weight?.Source.TryGetPointer() ?? 0 : 0;
+            nint source = b.Repack == WeightRepack.None && b.InitialData is null && _streamedDisk.All(d => d.Buffer != b) ? b.Weight?.Source.TryGetPointer() ?? 0 : 0;
             if (source == 0)
             {
                 continue;
@@ -661,7 +728,7 @@ public sealed unsafe class CudaSegment : IStreamedSegment, IPartialOutputSegment
 
     /// <inheritdoc />
     /// <remarks>True when an expert bank of the streamed weights is mapped in its stored layout (its experts are copied apart).</remarks>
-    public bool StreamsSelectedExperts => _sparse is null && _streamedBanks.Count > 0;
+    public bool StreamsSelectedExperts => _sparse is null && (_streamedBanks.Count > 0 || _streamedDisk.Count > 0);
 
     /// <inheritdoc />
     /// <remarks>Repacked banks and every other weight are copied whole.</remarks>
@@ -691,10 +758,16 @@ public sealed unsafe class CudaSegment : IStreamedSegment, IPartialOutputSegment
         long selectedBytes = 0;
         int usedExperts = 0;
         _dev.Enter();
+        if (_streamedDisk.Count > 0)
+        {
+            // Before the stream lock: it waits for the disk. Its copies are on the upload stream ahead of the others.
+            selectedBytes += CopyDiskExperts(expertIds, selected, out usedExperts);
+        }
+
         lock (_dev.StreamLock)
         {
             var registered = _registeredWeights.Select(r => r.Buffer).ToHashSet();
-            var staged = _streamedWeights.Where(b => !registered.Contains(b)).ToList();
+            var staged = _streamedWeights.Where(b => !registered.Contains(b) && _streamedDisk.All(d => d.Buffer != b)).ToList();
             if (staged.Count > 0)
             {
                 long largestRow = staged.Where(b => b.Repack != WeightRepack.None).Select(b => WeightRepacker.RowBytes(b.Repack, b.RepackRowElements)).DefaultIfEmpty(1).Max();
@@ -735,9 +808,41 @@ public sealed unsafe class CudaSegment : IStreamedSegment, IPartialOutputSegment
         if (DiagnosticSwitches.LoadTiming)
         {
             long total = _streamedWeights.Sum(b => b.Bytes);
-            string experts = selected ? $", {usedExperts} experts of {_streamedBanks.Values.Max()} selected" : "";
+            string experts = selected ? $", {usedExperts} experts of {_streamedBanks.Values.Concat(_streamedDisk.Select(d => d.Tensor.Experts)).Max()} selected" : "";
+            experts += _streamedDisk.Count > 0 ? $", {_streamedDisk.Count} banks from the expert cache" : "";
             Console.Error.WriteLine($"[stream] segment {Segment.Index}: {total / 1e9:F2} GB queued in {timer.Elapsed.TotalMilliseconds:F1} ms ({selectedBytes / 1e9:F2} GB copied{experts})");
         }
+    }
+
+    /// <summary>
+    /// Fills the banks on disk (<see cref="_streamedDisk"/>) with the experts a pass selects from the expert cache's slots
+    /// (<see cref="Runtime.Experts.StreamedDiskBanks.Fill"/>): each chunk's copies go on the upload stream and are waited for.
+    /// Returns the bytes copied; <paramref name="usedExperts"/> the experts of the bank with the most.
+    /// </summary>
+    private long CopyDiskExperts(ReadOnlySpan<int> expertIds, bool selected, out int usedExperts)
+    {
+        var store = _options.DiskExperts!;
+        long bytes = 0;
+        (_, usedExperts) = Runtime.Experts.StreamedDiskBanks.Fill(store, _streamedDisk, expertIds, selected, (bank, experts) =>
+        {
+            long expertBytes = bank.Buffer.Bytes / bank.Tensor.Experts;
+            bool pinned = store.IsPinnedFor(_dev, bank.Tensor);
+            lock (_dev.StreamLock)
+            {
+                _sparseCopies.Clear();
+                foreach (int e in experts)
+                {
+                    _sparseCopies.Add((_alloc[bank.Buffer].Pointer + (ulong)(e * expertBytes), (ulong)bank.Slots[e], (nuint)expertBytes, pinned));
+                }
+
+                SubmitSparseCopies();
+                CudaApi.Check(CudaApi.cuEventRecord(_diskCopyDone, _dev.Stream), "cuEventRecord");
+            }
+
+            bytes += experts.Length * expertBytes;
+            CudaApi.Check(CudaApi.cuEventSynchronize(_diskCopyDone), "cuEventSynchronize");
+        });
+        return bytes;
     }
 
     /// <summary>Sets <see cref="_usedExperts"/> to the experts of a bank of <paramref name="experts"/> that <paramref name="expertIds"/> names; returns their count.</summary>
@@ -1888,12 +1993,36 @@ public sealed unsafe class CudaSegment : IStreamedSegment, IPartialOutputSegment
             }
         }
 
+        if (_inputStatistics is not null)
+        {
+            try
+            {
+                if (!_dev.IsDisposed)
+                {
+                    FlushInputStatisticsNow();
+                }
+            }
+            catch (CudaException)
+            {
+                // The sums since the last flush are lost with the failed execution.
+            }
+            finally
+            {
+                _inputStatistics.Dispose();
+            }
+        }
+
         if (_streamDone != 0)
         {
             // Copies queued by BeginStreaming without an execution may still be running.
             ReleaseDiskExperts();
             CudaApi.cuEventSynchronize(_streamDone);
             CudaApi.cuEventDestroy(_streamDone);
+        }
+
+        if (_diskCopyDone != 0)
+        {
+            CudaApi.cuEventDestroy(_diskCopyDone);
         }
 
         foreach (var (_, source, offset, _) in _registeredWeights)

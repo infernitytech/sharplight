@@ -1,0 +1,4 @@
+== 2026-11-28T16:26:36Z sharplight qwen38-27b vulkan A
+exit 134
+== 2026-11-28T16:27:02Z sharplight qwen38-27b vulkan B
+exit 134

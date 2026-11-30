@@ -1,0 +1,142 @@
+Graph optimization (sharplight-ir/1): decode 2074 -> 2074 nodes, decode_embeddings 2073 -> 2073 nodes [89 ms]
+Loaded Qwen3.6-35B-A3B (qwen3_5): 733 tensors, 22.12 GB, vocab 248320 [766 ms]
+Experts on disk: io_uring is unavailable (io_uring_setup: EPERM (blocked by a seccomp profile or kernel.io_uring_disabled)); reading with 8 threads instead.
+Rows per forward pass: 2048 (automatic, experts on disk: the largest pass reads the experts least often).
+Experts on disk: 16.8 GiB of routed experts on the CPU exceed the 1.3 GiB cache asked for; they stay in the model file and are read on demand (threads x8) into a 1.3 GiB cache.
+Compiling 35 / 35 (AMD EPYC 7663 56-Core Processor)
+Compiling 45 / 45 (AMD EPYC 7663 56-Core Processor)
+Compiling 54 / 54 (AMD EPYC 7663 56-Core Processor)
+Compiling 98 / 98 (AMD EPYC 7663 56-Core Processor)
+Compiling 108 / 108 (AMD EPYC 7663 56-Core Processor)
+Compiling 117 / 117 (AMD EPYC 7663 56-Core Processor)
+Compiling 161 / 161 (AMD EPYC 7663 56-Core Processor)
+Compiling 171 / 171 (AMD EPYC 7663 56-Core Processor)
+Compiling 180 / 180 (AMD EPYC 7663 56-Core Processor)
+Compiling 219 / 219 (AMD EPYC 7663 56-Core Processor)
+Compiling 229 / 229 (AMD EPYC 7663 56-Core Processor)
+Compiling 238 / 238 (AMD EPYC 7663 56-Core Processor)
+Compiling 282 / 282 (AMD EPYC 7663 56-Core Processor)
+Compiling 292 / 292 (AMD EPYC 7663 56-Core Processor)
+Compiling 301 / 301 (AMD EPYC 7663 56-Core Processor)
+Compiling 345 / 345 (AMD EPYC 7663 56-Core Processor)
+Compiling 355 / 355 (AMD EPYC 7663 56-Core Processor)
+Compiling 364 / 364 (AMD EPYC 7663 56-Core Processor)
+Compiling 408 / 408 (AMD EPYC 7663 56-Core Processor)
+Compiling 418 / 418 (AMD EPYC 7663 56-Core Processor)
+Compiling 427 / 427 (AMD EPYC 7663 56-Core Processor)
+Compiling 466 / 466 (AMD EPYC 7663 56-Core Processor)
+Compiling 476 / 476 (AMD EPYC 7663 56-Core Processor)
+Compiling 485 / 485 (AMD EPYC 7663 56-Core Processor)
+Compiling 529 / 529 (AMD EPYC 7663 56-Core Processor)
+Compiling 539 / 539 (AMD EPYC 7663 56-Core Processor)
+Compiling 548 / 548 (AMD EPYC 7663 56-Core Processor)
+Compiling 592 / 592 (AMD EPYC 7663 56-Core Processor)
+Compiling 602 / 602 (AMD EPYC 7663 56-Core Processor)
+Compiling 611 / 611 (AMD EPYC 7663 56-Core Processor)
+Compiling 655 / 655 (AMD EPYC 7663 56-Core Processor)
+Compiling 665 / 665 (AMD EPYC 7663 56-Core Processor)
+Compiling 674 / 674 (AMD EPYC 7663 56-Core Processor)
+Compiling 713 / 713 (AMD EPYC 7663 56-Core Processor)
+Compiling 723 / 723 (AMD EPYC 7663 56-Core Processor)
+Compiling 732 / 732 (AMD EPYC 7663 56-Core Processor)
+Compiling 776 / 776 (AMD EPYC 7663 56-Core Processor)
+Compiling 786 / 786 (AMD EPYC 7663 56-Core Processor)
+Compiling 795 / 795 (AMD EPYC 7663 56-Core Processor)
+Compiling 839 / 839 (AMD EPYC 7663 56-Core Processor)
+Compiling 849 / 849 (AMD EPYC 7663 56-Core Processor)
+Compiling 858 / 858 (AMD EPYC 7663 56-Core Processor)
+Compiling 902 / 902 (AMD EPYC 7663 56-Core Processor)
+Compiling 912 / 912 (AMD EPYC 7663 56-Core Processor)
+Compiling 921 / 921 (AMD EPYC 7663 56-Core Processor)
+Compiling 960 / 960 (AMD EPYC 7663 56-Core Processor)
+Compiling 970 / 970 (AMD EPYC 7663 56-Core Processor)
+Compiling 979 / 979 (AMD EPYC 7663 56-Core Processor)
+Compiling 1023 / 1023 (AMD EPYC 7663 56-Core Processor)
+Compiling 1033 / 1033 (AMD EPYC 7663 56-Core Processor)
+Compiling 1042 / 1042 (AMD EPYC 7663 56-Core Processor)
+Compiling 1086 / 1086 (AMD EPYC 7663 56-Core Processor)
+Compiling 1096 / 1096 (AMD EPYC 7663 56-Core Processor)
+Compiling 1105 / 1105 (AMD EPYC 7663 56-Core Processor)
+Compiling 1149 / 1149 (AMD EPYC 7663 56-Core Processor)
+Compiling 1159 / 1159 (AMD EPYC 7663 56-Core Processor)
+Compiling 1168 / 1168 (AMD EPYC 7663 56-Core Processor)
+Compiling 1207 / 1207 (AMD EPYC 7663 56-Core Processor)
+Compiling 1217 / 1217 (AMD EPYC 7663 56-Core Processor)
+Compiling 1226 / 1226 (AMD EPYC 7663 56-Core Processor)
+Compiling 1270 / 1270 (AMD EPYC 7663 56-Core Processor)
+Compiling 1280 / 1280 (AMD EPYC 7663 56-Core Processor)
+Compiling 1289 / 1289 (AMD EPYC 7663 56-Core Processor)
+Compiling 1333 / 1333 (AMD EPYC 7663 56-Core Processor)
+Compiling 1343 / 1343 (AMD EPYC 7663 56-Core Processor)
+Compiling 1352 / 1352 (AMD EPYC 7663 56-Core Processor)
+Compiling 1396 / 1396 (AMD EPYC 7663 56-Core Processor)
+Compiling 1406 / 1406 (AMD EPYC 7663 56-Core Processor)
+Compiling 1415 / 1415 (AMD EPYC 7663 56-Core Processor)
+Compiling 1454 / 1454 (AMD EPYC 7663 56-Core Processor)
+Compiling 1464 / 1464 (AMD EPYC 7663 56-Core Processor)
+Compiling 1473 / 1473 (AMD EPYC 7663 56-Core Processor)
+Compiling 1517 / 1517 (AMD EPYC 7663 56-Core Processor)
+Compiling 1527 / 1527 (AMD EPYC 7663 56-Core Processor)
+Compiling 1536 / 1536 (AMD EPYC 7663 56-Core Processor)
+Compiling 1580 / 1580 (AMD EPYC 7663 56-Core Processor)
+Compiling 1590 / 1590 (AMD EPYC 7663 56-Core Processor)
+Compiling 1599 / 1599 (AMD EPYC 7663 56-Core Processor)
+Compiling 1643 / 1643 (AMD EPYC 7663 56-Core Processor)
+Compiling 1653 / 1653 (AMD EPYC 7663 56-Core Processor)
+Compiling 1662 / 1662 (AMD EPYC 7663 56-Core Processor)
+Compiling 1701 / 1701 (AMD EPYC 7663 56-Core Processor)
+Compiling 1711 / 1711 (AMD EPYC 7663 56-Core Processor)
+Compiling 1720 / 1720 (AMD EPYC 7663 56-Core Processor)
+Compiling 1764 / 1764 (AMD EPYC 7663 56-Core Processor)
+Compiling 1774 / 1774 (AMD EPYC 7663 56-Core Processor)
+Compiling 1783 / 1783 (AMD EPYC 7663 56-Core Processor)
+Compiling 1827 / 1827 (AMD EPYC 7663 56-Core Processor)
+Compiling 1837 / 1837 (AMD EPYC 7663 56-Core Processor)
+Compiling 1846 / 1846 (AMD EPYC 7663 56-Core Processor)
+Compiling 1890 / 1890 (AMD EPYC 7663 56-Core Processor)
+Compiling 1900 / 1900 (AMD EPYC 7663 56-Core Processor)
+Compiling 1909 / 1909 (AMD EPYC 7663 56-Core Processor)
+Compiling 1948 / 1948 (AMD EPYC 7663 56-Core Processor)
+Compiling 1958 / 1958 (AMD EPYC 7663 56-Core Processor)
+Compiling 1967 / 1967 (AMD EPYC 7663 56-Core Processor)
+Compiling 2011 / 2011 (AMD EPYC 7663 56-Core Processor)
+Compiling 2021 / 2021 (AMD EPYC 7663 56-Core Processor)
+Compiling 2030 / 2030 (AMD EPYC 7663 56-Core Processor)
+Compiling 2074 / 2074 (AMD EPYC 7663 56-Core Processor)
+Compiling 2084 / 2084 (AMD EPYC 7663 56-Core Processor)
+Compiling 2093 / 2093 (AMD EPYC 7663 56-Core Processor)
+Compiling 2137 / 2137 (AMD EPYC 7663 56-Core Processor)
+Compiling 2147 / 2147 (AMD EPYC 7663 56-Core Processor)
+Compiling 2156 / 2156 (AMD EPYC 7663 56-Core Processor)
+Compiling 2195 / 2195 (AMD EPYC 7663 56-Core Processor)
+Compiling 2200 / 2200 (AMD EPYC 7663 56-Core Processor)
+Compiling 2209 / 2209 (AMD EPYC 7663 56-Core Processor)
+Compiling 2253 / 2253 (AMD EPYC 7663 56-Core Processor)
+Compiling 2262 / 2262 (AMD EPYC 7663 56-Core Processor)
+Compiling 2429 / 2429 (AMD EPYC 7663 56-Core Processor)
+Compiled 'decode' in 12300 ms
+slot 0 AMD EPYC 7663 56-Core Processor: 45 groups, 3.94 GiB weights+state
+slot 1 AMD EPYC 7663 56-Core Processor: 37 groups, 16.80 GiB weights+state
+37 routed-expert group(s) on disk
+111 segment(s): [0@0: 35 nodes] → [1@1: 10 nodes] → [2@1: 9 nodes] → [3@0: 44 nodes] → [4@1: 10 nodes] → [5@1: 9 nodes] → [6@0: 44 nodes] → [7@1: 10 nodes] → [8@1: 9 nodes] → [9@0: 39 nodes] → [10@1: 10 nodes] → [11@1: 9 nodes] → [12@0: 44 nodes] → [13@1: 10 nodes] → [14@1: 9 nodes] → [15@0: 44 nodes] → [16@1: 10 nodes] → [17@1: 9 nodes] → [18@0: 44 nodes] → [19@1: 10 nodes] → [20@1: 9 nodes] → [21@0: 39 nodes] → [22@1: 10 nodes] → [23@1: 9 nodes] → [24@0: 44 nodes] → [25@1: 10 nodes] → [26@1: 9 nodes] → [27@0: 44 nodes] → [28@1: 10 nodes] → [29@1: 9 nodes] → [30@0: 44 nodes] → [31@1: 10 nodes] → [32@1: 9 nodes] → [33@0: 39 nodes] → [34@1: 10 nodes] → [35@1: 9 nodes] → [36@0: 44 nodes] → [37@1: 10 nodes] → [38@1: 9 nodes] → [39@0: 44 nodes] → [40@1: 10 nodes] → [41@1: 9 nodes] → [42@0: 44 nodes] → [43@1: 10 nodes] → [44@1: 9 nodes] → [45@0: 39 nodes] → [46@1: 10 nodes] → [47@1: 9 nodes] → [48@0: 44 nodes] → [49@1: 10 nodes] → [50@1: 9 nodes] → [51@0: 44 nodes] → [52@1: 10 nodes] → [53@1: 9 nodes] → [54@0: 44 nodes] → [55@1: 10 nodes] → [56@1: 9 nodes] → [57@0: 39 nodes] → [58@1: 10 nodes] → [59@1: 9 nodes] → [60@0: 44 nodes] → [61@1: 10 nodes] → [62@1: 9 nodes] → [63@0: 44 nodes] → [64@1: 10 nodes] → [65@1: 9 nodes] → [66@0: 44 nodes] → [67@1: 10 nodes] → [68@1: 9 nodes] → [69@0: 39 nodes] → [70@1: 10 nodes] → [71@1: 9 nodes] → [72@0: 44 nodes] → [73@1: 10 nodes] → [74@1: 9 nodes] → [75@0: 44 nodes] → [76@1: 10 nodes] → [77@1: 9 nodes] → [78@0: 44 nodes] → [79@1: 10 nodes] → [80@1: 9 nodes] → [81@0: 39 nodes] → [82@1: 10 nodes] → [83@1: 9 nodes] → [84@0: 44 nodes] → [85@1: 10 nodes] → [86@1: 9 nodes] → [87@0: 44 nodes] → [88@1: 10 nodes] → [89@1: 9 nodes] → [90@0: 44 nodes] → [91@1: 10 nodes] → [92@1: 9 nodes] → [93@0: 39 nodes] → [94@1: 10 nodes] → [95@1: 9 nodes] → [96@0: 44 nodes] → [97@1: 10 nodes] → [98@1: 9 nodes] → [99@0: 44 nodes] → [100@1: 10 nodes] → [101@1: 9 nodes] → [102@0: 44 nodes] → [103@1: 10 nodes] → [104@1: 9 nodes] → [105@0: 39 nodes] → [106@1: 5 nodes] → [107@1: 9 nodes] → [108@0: 44 nodes] → [109@1: 9 nodes] → [110@0: 167 nodes]
+Ready (decode)
+--- rendered prompt ---
+<|im_start|>user
+Write a detailed essay about the history of the Roman Empire, its rise, its emperors, and its fall.<|im_end|>
+<|im_start|>assistant
+<think>
+
+-----------------------
+Experts on disk: 111 weights in 37 layers (16.8 GiB) read with threads x8; 0.6 GB/s measured; a decode step reads up to 0.56 GB: about 0.98 tok/s from a cold cache, ~1.07 tok/s once the 1.5 GiB cache holds its share (reads only; compute adds to it).
+Here's a thinking thinking sequence
+
+1.  **Deconstruct the prompt:**
+    *   Topic: History of the Roman Empire.
+    *   Key aspects: Rise, Emperors, Fall.
+    *   Format: Detailed essay.
+
+2.  **Initial planning and structuring:**
+    *   *Introduction:* Needs a hook, definition of the Roman Empire (vs. Republic), thesis statement covering the scope (rise, golden age, decline, fall), and a roadmap.
+    *   *Body Paragraphs - The Rise:* How did it start? Transition from Republic to Empire. Key figures
+prompt: 34 tok in 1324 ms (25.7 tok/s) | generated: 128 tok, 12.51 tok/s
+experts on disk (threads x8): hit rate 49.1 % (59724 hits, 43312 read ahead, 18656 misses, 51153 prefetched, 67519 evictions), read 44.49 GB, waited 3.41 s, cache 1.5 GiB in 2420 slots; predicted 41976 reads, 34005 used

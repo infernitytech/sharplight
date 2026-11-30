@@ -247,6 +247,52 @@ public sealed class MoeTests
             atol: 1.0, rtol: 5e-2, maxTokens: 128, what: $"T={t}");
     }
 
+    /// <summary>
+    /// Two gpt-oss-style expert blocks (fused MXFP4 gate / up halves, down projection, weighted slot sum) on one routing, the second
+    /// reading the RmsNorm of the first's sum, with every seventh token's activations 300 times larger: the dual gate / up gemm_cm2
+    /// stores the down projection's expert-sorted f16 rows itself (MOE_Y16, #66), flags the rows whose products reach past 2^15 and
+    /// moe_range_fixup stores those scaled; the second block's products are all small, and the fix-up must clear the scale words the
+    /// first block left. 300 and 600 tokens (150 / 300 items per expert) take the grouped gemm_cm2 tiles. The Vulkan form of
+    /// <c>CudaCodeTests.NativeMoeSortedStoreScalesLargeRows</c>. A row the fix-up skips keeps f16 infinities, a row scaled twice or
+    /// left with a stale word is off by its power-of-two factor.
+    /// </summary>
+    [Theory]
+    [InlineData(300)]
+    [InlineData(600)]
+    public void SortedStoreScalesLargeRows(int t)
+    {
+        Gpu.Require();
+        const int E = 8, S = 4, K = 576, H = 192;
+        var tg = new TG();
+        var x = tg.InF("x", TG.T, K);
+        var ids = tg.In("ids", DataType.I32, TG.T, S);
+        var weights = tg.InF("weights", TG.T, S, 1);
+        Value Block(string name, Value input)
+        {
+            var gateUp = tg.B.Emit1("MatMulId", [input, tg.RandW(name + "gate_up", DataType.MXFP4, 0.1f, E, 2 * H, K), ids]);
+            var act = tg.B.Mul(tg.B.Silu(tg.B.Slice(gateUp, 2, 0, H)), tg.B.Slice(gateUp, 2, H, H));
+            var down = tg.B.Emit1("MatMulId", [act, tg.RandW(name + "down", DataType.MXFP4, 0.1f, E, K, H), ids]);
+            return tg.B.Reshape(tg.B.Emit1("ReduceSum", [tg.B.Permute(tg.B.Mul(down, weights), 0, 2, 1)]), 0, K);
+        }
+
+        var first = Block("b1.", x);
+        var norm = tg.B.Emit1("RmsNorm", [first, tg.RandW("norm", DataType.F32, 1f, K)], Attributes.From(("eps", 1e-6f)));
+        tg.B.Output("y1", first);
+        tg.B.Output("y2", Block("b2.", norm));
+        var xs = new float[t * K];
+        for (int i = 0; i < xs.Length; i++)
+        {
+            xs[i] = MathF.Sin(i * 0.37f) * (i / K % 7 == 0 ? 300f : 1f);
+        }
+
+        // The large rows' sums (~1e4) add products of f16-rounded activations (relative 2^-11; the gate / up input rows reach ~300)
+        // with heavy cancellation: errors up to ~1.2e3 on either store (the f32 store and gather give the same values); a row left
+        // scaled, scaled twice or with infinities is off by its power-of-two factor (~1e4) or not finite.
+        Diff.Check("MatMulId.sorted-store", tg.B.Build(),
+            new Step(t, 0, (x, xs), (ids, Ids("random", t, S, E)), (weights, Rnd.F((long)t * S, 5))),
+            atol: 2500.0, rtol: 5e-2, maxTokens: 640, what: $"T={t}");
+    }
+
     /// <summary>Two expert products on one ids tensor followed by a second block with other ids (routing is recomputed).</summary>
     [Fact]
     public void ChainedBlocks()
@@ -489,6 +535,41 @@ public sealed class MoeTests
         tg.B.Output("h", h);
         tg.B.Output("y", norm);
         Diff.Check("MatMulId.sum-residual." + fmt, tg.B.Build(),
+            new Step(t, 0, (x, Rnd.F((long)t * K, 3)), (residual, Rnd.F((long)t * K, 4)), (ids, Ids("random", t, s, E)), (weights, Rnd.F((long)t * s, 5))),
+            atol: 2.0, rtol: 5e-2, maxTokens: 640, what: $"S={s} T={t}");
+    }
+
+    /// <summary>Two routed expert sums read by one residual Add group with an RmsNorm: one is summed there, the other keeps its launch.</summary>
+    [Theory]
+    [InlineData("mxfp4", 4, 64)]
+    [InlineData("mxfp4", 4, 300)]
+    [InlineData("bf16", 4, 90)]
+    public void TwoRoutedExpertSumsIntoOneResidualNorm(string fmt, int s, int t)
+    {
+        Gpu.Require();
+        const int E = 12;
+        const int N = 256;
+        const int K = 512;
+        var tg = new TG();
+        var type = DataType.Get(fmt);
+        var x = tg.InF("x", TG.T, K);
+        var residual = tg.InF("residual", TG.T, K);
+        var ids = tg.In("ids", DataType.I32, TG.T, s);
+        var weights = tg.InF("weights", TG.T, s, 1);
+        Value Block(string p)
+        {
+            var gate = tg.B.Emit1("MatMulId", [x, tg.RandW(p + "gate", type, 0.1f, E, N, K), ids]);
+            var up = tg.B.Emit1("MatMulId", [x, tg.RandW(p + "up", type, 0.1f, E, N, K), ids]);
+            var act = tg.B.Mul(tg.B.Silu(gate), up);
+            var down = tg.B.Emit1("MatMulId", [act, tg.RandW(p + "down", type, 0.1f, E, K, N), ids]);
+            return tg.B.Reshape(tg.B.Emit1("ReduceSum", [tg.B.Permute(tg.B.Mul(down, weights), 0, 2, 1)]), 0, K);
+        }
+
+        var h = tg.B.Add(tg.B.Add(residual, Block("a")), Block("b"));
+        var norm = tg.B.RmsNorm(h, tg.WF("nw", Rnd.F(K, 7, 1f), K), 1e-6f);
+        tg.B.Output("h", h);
+        tg.B.Output("y", norm);
+        Diff.Check("MatMulId.two-sums." + fmt, tg.B.Build(),
             new Step(t, 0, (x, Rnd.F((long)t * K, 3)), (residual, Rnd.F((long)t * K, 4)), (ids, Ids("random", t, s, E)), (weights, Rnd.F((long)t * s, 5))),
             atol: 2.0, rtol: 5e-2, maxTokens: 640, what: $"S={s} T={t}");
     }

@@ -199,6 +199,21 @@ internal static unsafe partial class Simd
         }
     }
 
+    private static void Axpy4Neon(float* acc, float* v0, float* v1, float* v2, float* v3, float* p, long n, ref long i)
+    {
+        var p0 = Vector128.Create(p[0]);
+        var p1 = Vector128.Create(p[1]);
+        var p2 = Vector128.Create(p[2]);
+        var p3 = Vector128.Create(p[3]);
+        for (; i + 4 <= n; i += 4)
+        {
+            var a = AdvSimd.FusedMultiplyAdd(Vector128.Load(acc + i), Vector128.Load(v0 + i), p0);
+            a = AdvSimd.FusedMultiplyAdd(a, Vector128.Load(v1 + i), p1);
+            a = AdvSimd.FusedMultiplyAdd(a, Vector128.Load(v2 + i), p2);
+            AdvSimd.FusedMultiplyAdd(a, Vector128.Load(v3 + i), p3).Store(acc + i);
+        }
+    }
+
     /// <summary>Converts 4 half values (widened to uint lanes) to float; the same bit manipulation as the x86 tiers.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static Vector128<float> HalfBitsToSingle(Vector128<uint> h)

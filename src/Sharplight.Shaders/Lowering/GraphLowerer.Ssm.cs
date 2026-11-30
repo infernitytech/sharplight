@@ -67,7 +67,7 @@ public sealed partial class GraphLowerer
         // Chunked SSD form (chunked.slang, SSD) for long runs: a scalar decay per head and head sizes the chunk kernels take; in the
         // rollback form after the token-by-token kernel (which replays the committed rows), for runs longer than any tentative one.
         bool scalarDecay = a.Rank == 1;
-        var chunked = scalarDecay && DiagnosticSwitches.SsmChunked ? ChunkedDeltaPlan(N, P) : null;
+        var chunked = scalarDecay && DiagnosticSwitches.SsmChunked ? ChunkedDeltaPlan(N, P, ssd: true) : null;
         int chunkMin = Math.Max(1, DiagnosticSwitches.DeltaChunkMinRows);
         if (records is not null)
         {

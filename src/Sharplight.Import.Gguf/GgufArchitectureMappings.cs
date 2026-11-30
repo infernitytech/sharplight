@@ -1,43 +1,51 @@
-using System.Collections.Concurrent;
+using System.Collections.Frozen;
 
 namespace Sharplight.Import.Gguf;
 
-/// <summary>Registry of <see cref="IGgufArchitectureMapping"/>s keyed by GGUF architecture id (case-insensitive).</summary>
+/// <summary>
+/// The built-in <see cref="IGgufArchitectureMapping"/>s keyed by GGUF architecture id (case-insensitive): an immutable table built once, not a
+/// registry. Mappings are part of the importer (internal); new model formats plug in as <c>IModelImporter</c>s through DI
+/// (<c>services.AddModelImporter&lt;T&gt;()</c>).
+/// </summary>
 internal static class GgufArchitectureMappings
 {
-    private static readonly ConcurrentDictionary<string, IGgufArchitectureMapping> s_byArch = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly FrozenDictionary<string, IGgufArchitectureMapping> s_byArch = Build();
 
-    static GgufArchitectureMappings()
+    /// <summary>The built-in mappings keyed by each of their <see cref="IGgufArchitectureMapping.GgufArchitectures"/>; later entries win.</summary>
+    private static FrozenDictionary<string, IGgufArchitectureMapping> Build()
     {
-        Register(new Qwen35GgufMapping());
-        Register(new Qwen3VlGgufMapping());
-        Register(new NemotronHGgufMapping());
-        Register(new HybridGgufMapping());
-        Register(new Zaya1GgufMapping());
-        Register(new ZayaGgufMapping());
-        Register(new Metis16GgufMapping());
-        Register(new MiniMax01GgufMapping());
-        Register(new InklingGgufMapping());
-        Register(new Inkling2GgufMapping());
-        Register(new Rwkv7GgufMapping());
-        Register(new Rwkv6GgufMapping());
-        Register(new LatentDecoderGgufMapping());
-        Register(new DeepSeek4GgufMapping());
-        Register(new Eagle3GgufMapping());
-        Register(new WavTokenizerGgufMapping());
-        Register(new WhisperGgufMapping());
-        Register(new ParakeetGgufMapping());
-        Register(new Qwen3AsrGgufMapping());
-        Register(new DflashGgufMapping());
-        Register(new Gemma4AssistantGgufMapping());
-        Register(new ClipGgufMapping());
-        Register(new DecoderGgufMapping());
-        Register(new EncoderGgufMapping());
-        Register(new T5GgufMapping());
+        var table = new Dictionary<string, IGgufArchitectureMapping>(StringComparer.OrdinalIgnoreCase);
+        Register(table, new Qwen35GgufMapping());
+        Register(table, new Qwen3VlGgufMapping());
+        Register(table, new NemotronHGgufMapping());
+        Register(table, new HybridGgufMapping());
+        Register(table, new Zaya1GgufMapping());
+        Register(table, new ZayaGgufMapping());
+        Register(table, new Metis16GgufMapping());
+        Register(table, new MiniMax01GgufMapping());
+        Register(table, new InklingGgufMapping());
+        Register(table, new Inkling2GgufMapping());
+        Register(table, new Rwkv7GgufMapping());
+        Register(table, new Rwkv6GgufMapping());
+        Register(table, new LatentDecoderGgufMapping());
+        Register(table, new DeepSeek4GgufMapping());
+        Register(table, new Eagle3GgufMapping());
+        Register(table, new WavTokenizerGgufMapping());
+        Register(table, new WhisperGgufMapping());
+        Register(table, new ParakeetGgufMapping());
+        Register(table, new Qwen3AsrGgufMapping());
+        Register(table, new DflashGgufMapping());
+        Register(table, new Gemma4AssistantGgufMapping());
+        Register(table, new ClipGgufMapping());
+        Register(table, new DecoderGgufMapping());
+        Register(table, new EncoderGgufMapping());
+        Register(table, new T5GgufMapping());
         foreach (var family in DecoderFamilies())
         {
-            Register(family);
+            Register(table, family);
         }
+
+        return table.ToFrozenDictionary(StringComparer.OrdinalIgnoreCase);
     }
 
     /// <summary>The llama.cpp decoder-only families that map onto the canonical decoder through <see cref="GgufDecoderFamilyMapping"/>.</summary>
@@ -137,16 +145,15 @@ internal static class GgufArchitectureMappings
         yield return new GraniteSwitchGgufMapping();
     }
 
-    /// <summary>Registers <paramref name="mapping"/> for each of its GGUF architectures; later registrations win.</summary>
-    public static void Register(IGgufArchitectureMapping mapping)
+    private static void Register(Dictionary<string, IGgufArchitectureMapping> table, IGgufArchitectureMapping mapping)
     {
         foreach (var architecture in mapping.GgufArchitectures)
         {
-            s_byArch[architecture] = mapping;
+            table[architecture] = mapping;
         }
     }
 
-    /// <summary>Every registered mapping once.</summary>
+    /// <summary>Every built-in mapping once.</summary>
     public static IEnumerable<IGgufArchitectureMapping> All => s_byArch.Values.Distinct();
 
     /// <summary>The mapping for a <c>general.architecture</c> value, or null.</summary>

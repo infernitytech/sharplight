@@ -27,4 +27,8 @@ internal static partial class LinuxFileNative
 
     [LibraryImport(Libc, EntryPoint = "munmap", SetLastError = true)]
     public static partial int Munmap(nint address, nuint length);
+
+    /// <summary><c>nanosleep</c>; <paramref name="request"/> is a 64-bit <c>timespec</c> (seconds, nanoseconds).</summary>
+    [LibraryImport(Libc, EntryPoint = "nanosleep")]
+    public static unsafe partial int NanoSleep(long* request, nint remaining);
 }

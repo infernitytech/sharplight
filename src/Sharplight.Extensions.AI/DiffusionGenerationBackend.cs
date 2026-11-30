@@ -5,8 +5,8 @@ namespace Sharplight.Extensions.AI;
 
 /// <summary>
 /// <see cref="ITextGenerationBackend"/> over a masked-diffusion <see cref="LlmModel"/> (<see cref="LlmModel.IsDiffusion"/>: Dream, LLaDA): each
-/// request denoises a span of <see cref="GenerationOptions.MaxNewTokens"/> tokens (capped to the context) with a <see cref="DiffusionGenerator"/>
-/// on the schedule of <see cref="GenerationOptions.Diffusion"/>, and the text is streamed as one piece once the span is complete (the tokens
+/// request denoises a span of <see cref="TextGenerationOptions.MaxNewTokens"/> tokens (capped to the context) with a <see cref="DiffusionGenerator"/>
+/// on the schedule of <see cref="TextGenerationOptions.Diffusion"/>, and the text is streamed as one piece once the span is complete (the tokens
 /// are not final before the last step). Generations are serialized; the denoising graph is compiled on the first request.
 /// <see cref="SharplightChatClient"/> picks this backend for diffusion models.
 /// </summary>

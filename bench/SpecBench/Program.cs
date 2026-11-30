@@ -1,14 +1,17 @@
-// SpecBench <model> [--drafts 0,1,2,3] [--method mtp|ngram] [--depths 16,4096] [--reps 5] [--ctx 4608] [--draft file] [--gpus N] [--cpu-offload]
+// SpecBench <model> [--drafts 0,1,2,3] [--method mtp|ngram] [--depths 16,4096] [--reps 5] [--ctx 4608] [--draft file] [--gpus N] [--cpu-offload] [--exact-q8 0|1]
 // <model> is a GGUF, a .slm package or a Hugging Face safetensors directory. --draft loads a draft file (an mtp-*.gguf MTP sidecar, an
 // EAGLE-3 or DFlash drafter) as the draft source; --gpus N places the model over the first N GPUs; --cpu-offload adds the CPU for what
 // does not fit. --dump DIR writes the greedy text of 200 new tokens after the plain essay prompt per draft count (DIR/k{k}.txt), for
 // checking that speculative output equals plain decoding through the same engine.
+// --exact-q8 1|0: single-row Q8_0 products on the f32 matvec / the int-dot matvec (LlmLoadOptions.ExactSingleRowActivations; default:
+// the backend's choice, int-dot on Vulkan, f32 on CUDA, #157).
 // Single-stream speculative decoding through the InferenceEngine (one slot), mirroring bench/vllm_single.py --text-prompt:
 // greedy decoding after a natural-language prompt (padded with random tokens to the depth), end-of-generation ignored;
 // tg = 128 / (t(129 new tokens) - t(1 new token)), median / min / max over --reps pairs. Per draft count it also reports the
 // draft acceptance (accepted / verified drafts) and the mean accepted length per verification step (1 + accepted / steps).
 // Draft count 0 is the plain decoder (no speculator). "prompt + 1 token" is t(1 new token): prefill of the depth plus one step.
 using System.Diagnostics;
+using Sharplight.Bench;
 using Sharplight.Llm;
 using Sharplight.Models;
 using Sharplight.Llm.Serving;
@@ -36,7 +39,7 @@ string method = Opt("--method", "mtp")!;
 int gpus = int.Parse(Opt("--gpus", "1")!);
 string? draftFile = Opt("--draft");
 var provider = runtime.SelectProvider(cpu: false);
-var devices = Enumerable.Range(0, gpus).Select(i => provider.OpenDevice(provider.GetDevices()[i], new DeviceOptions())).ToList();
+var devices = BenchDevices.SelectMany(provider, gpus).Select(info => provider.OpenDevice(info, new DeviceOptions())).ToList();
 IComputeDevice? cpuDevice = null;
 if (argv.Contains("--cpu-offload"))
 {
@@ -57,6 +60,7 @@ using var model = LlmModel.Load(loader, argv[0], new LlmLoadOptions
     ContextLength = ctx,
     MaxBatchTokens = 512,
     Auxiliary = auxiliary,
+    ExactSingleRowActivations = Opt("--exact-q8") is { } eq ? eq == "1" : null,
 });
 var textIds = model.Tokenizer.Encode(Text, addSpecial: false);
 var rng = new Random(1);

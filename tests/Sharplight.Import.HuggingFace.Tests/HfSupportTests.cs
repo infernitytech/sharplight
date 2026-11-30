@@ -24,6 +24,7 @@ public sealed class HfSupportTests : IDisposable
     [InlineData("qwen4_exp_text", SupportLevel.Supported)]
     [InlineData("hrm_text", SupportLevel.Supported)]
     [InlineData("lfm3", SupportLevel.Supported)]
+    [InlineData("lfm3_vl", SupportLevel.Supported)]
     [InlineData("spark2_5", SupportLevel.Supported)]
     [InlineData("clover_moe", SupportLevel.Supported)]
     [InlineData("nemotron_h_omni", SupportLevel.Supported)]
@@ -186,10 +187,10 @@ public sealed class HfSupportTests : IDisposable
     [Fact]
     public void Import_UnreadQuantization_FailsWithTheMethod()
     {
-        File.WriteAllText(Path.Combine(_dir, "config.json"), """{"model_type": "qwen2", "quantization_config": {"bits": 2, "quant_method": "spqr"}}""");
+        File.WriteAllText(Path.Combine(_dir, "config.json"), """{"model_type": "qwen2", "quantization_config": {"bits": 4, "quant_method": "exllama"}}""");
         var error = Assert.Throws<UnsupportedWeightFormatException>(() => HuggingFaceImporter.Open(_dir));
-        Assert.Equal("spqr", error.WeightFormat);
-        Assert.Contains("spqr", error.Message, StringComparison.Ordinal);
+        Assert.Equal("exllama", error.WeightFormat);
+        Assert.Contains("exllama", error.Message, StringComparison.Ordinal);
     }
 
     [Fact]

@@ -118,7 +118,7 @@ internal sealed class EncoderDecoderSpeechRecognizer : ISpeechRecognizer
             var samples = audio.ToModelInput(SampleRate).Samples;
             if (_chunking is not null)
             {
-                await foreach (var segment in TranscribeChunksAsync(network, samples, _chunking, options, cancellationToken).ConfigureAwait(false))
+                await foreach (var segment in TranscribeChunksAsync(network, samples.AsArray(), _chunking, options, cancellationToken).ConfigureAwait(false))
                 {
                     yield return segment;
                 }
@@ -126,7 +126,7 @@ internal sealed class EncoderDecoderSpeechRecognizer : ISpeechRecognizer
                 yield break;
             }
 
-            var features = await Task.Run(() => _features.Extract(samples), cancellationToken).ConfigureAwait(false);
+            var features = await Task.Run(() => _features.Extract(samples.Span), cancellationToken).ConfigureAwait(false);
             var state = new RecognitionState(options, samples.Length / _features.HopLength, PromptHistory(options));
             while (state.Seek < state.ContentFrames)
             {

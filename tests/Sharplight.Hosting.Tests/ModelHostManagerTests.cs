@@ -28,7 +28,7 @@ public sealed class ModelHostManagerTests
 
         foreach (var name in new[] { "chat", "embed", "rerank" })
         {
-            using var lease = await manager.Host.AcquireAsync(name, ct: Ct);
+            using var lease = await manager.Host.AcquireAsync(name, cancellationToken: Ct);
         }
 
         // 5 + 2 + 3 = 10 GiB does not fit 10 GiB minus the 1 GiB reserve: the least recently used one (chat) made room.
@@ -37,12 +37,12 @@ public sealed class ModelHostManagerTests
         Assert.Equal(ModelState.Unloaded, status.Models.Single(model => model.Name == "chat").State);
         Assert.Equal(2, status.LoadedModels);
 
-        using (await manager.Host.AcquireAsync("embed", ct: Ct))
+        using (await manager.Host.AcquireAsync("embed", cancellationToken: Ct))
         {
             // embed is now the most recently used, so loading chat again evicts rerank.
         }
 
-        using (await manager.Host.AcquireAsync("chat", ct: Ct))
+        using (await manager.Host.AcquireAsync("chat", cancellationToken: Ct))
         {
             status = manager.GetStatus();
         }
@@ -132,13 +132,13 @@ public sealed class ModelHostManagerTests
 
         Assert.True(manager.Host.Contains("listed"));
         Assert.False(manager.Host.Contains("store/other"));
-        using (var lease = await manager.Host.AcquireAsync("store/other", ct: Ct))
+        using (var lease = await manager.Host.AcquireAsync("store/other", cancellationToken: Ct))
         {
             Assert.Equal("store/other", lease.Name);
         }
 
         Assert.True(manager.Find("store/other")!.Lazy);
-        await Assert.ThrowsAsync<ModelNotFoundException>(() => manager.Host.AcquireAsync("missing", ct: Ct));
+        await Assert.ThrowsAsync<ModelNotFoundException>(() => manager.Host.AcquireAsync("missing", cancellationToken: Ct));
     }
 
     [Fact]

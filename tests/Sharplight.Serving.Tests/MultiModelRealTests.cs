@@ -26,7 +26,7 @@ public class MultiModelRealTests
         var vk = TestHost.Providers.Discover().FirstOrDefault(x => x.Provider.Name == "vulkan" && x.Availability.IsAvailable)?.Provider;
         Assert.SkipUnless(vk is not null && vk.GetDevices().Count > 0, "no Vulkan device");
         var pool = new DevicePool();
-        device = pool.Open(vk!, vk!.GetDevices()[0], options);
+        device = pool.Open(vk!, TestHost.DefaultDevice(vk!)!, options);
         return pool;
     }
 
@@ -62,8 +62,8 @@ public class MultiModelRealTests
     {
         using var pool = Setup(out var device)!;
         var vk = TestHost.Providers.Discover().First(x => x.Provider.Name == "vulkan" && x.Availability.IsAvailable).Provider;
-        Assert.Same(device, pool.Open(vk, vk.GetDevices()[0]));
-        Assert.Same(device, pool.Open(TestHost.Providers, "vulkan", 0));
+        Assert.Same(device, pool.Open(vk, TestHost.DefaultDevice(vk)!));
+        Assert.Same(device, pool.Open(TestHost.Providers, "vulkan", vk.GetDevices().ToList().FindIndex(d => d.Index == device.Info.Index)));
         var mi = device.GetMemoryInfo();
         Console.Error.WriteLine($"[device] {device.Info.Name}: {mi}");
         Assert.True(mi.Total > 0 && mi.Budget > 0 && mi.Budget <= mi.Total);
@@ -337,7 +337,7 @@ public class MultiModelRealTests
     public async Task Host_OffloadsLayersToTheCpu_WhenTheGpuBudgetIsTooSmall()
     {
         using var pool = Setup(out var device, new DeviceOptions { MemoryBudget = 900 * MiB })!;
-        var cpuProv = new CpuExecutionProvider();
+        var cpuProv = new CpuProvider();
         using var cpu = cpuProv.OpenDevice(cpuProv.GetDevices()[0]);
         var opts = new LlmLoadOptions { Devices = [new DeviceSlot { Device = device }], Fallback = new DeviceSlot { Device = cpu }, ContextLength = 1024, MaxBatchTokens = 128, Log = Console.Error.WriteLine };
         using var host = new ModelHost(new ModelHostOptions { ReserveBytes = 0, Log = Console.Error.WriteLine });

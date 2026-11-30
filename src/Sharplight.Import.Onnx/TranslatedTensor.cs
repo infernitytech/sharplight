@@ -45,6 +45,13 @@ internal sealed class TranslatedTensor
     public int[]? OnnxPermutation { get; set; }
 
     /// <summary>
+    /// The IR value holds an ONNX <c>[height, width, channels]</c> image of data-dependent size flattened to <c>[height · width, channels]</c>
+    /// (ImageDecoder of runtime bytes); the two entries are the dynamic symbols of the height and the width. Only a graph output and ops that
+    /// do not depend on the layout (unary, Cast, binary with a scalar or 1-D constant) accept it.
+    /// </summary>
+    public string[]? ImageSides { get; set; }
+
+    /// <summary>
     /// A sequence whose structure is known at import time: its elements (tensors or constants). Null for every other kind of value.
     /// </summary>
     public IReadOnlyList<TranslatedTensor>? Sequence { get; init; }
@@ -58,8 +65,21 @@ internal sealed class TranslatedTensor
     /// <summary>An empty optional (an optional that holds a value is represented by the value itself).</summary>
     public bool IsNone { get; init; }
 
-    /// <summary>A plain tensor (dynamic or constant), not a sequence or an empty optional.</summary>
-    public bool IsTensor => Sequence is null && !Stacked && !IsNone;
+    /// <summary>
+    /// The keys of a map (a 1-D tensor of int64 or string keys, constant or dynamic), with its values in <see cref="MapValues"/>. In a
+    /// sequence of maps whose length is only known at run time (<see cref="Stacked"/>, ZipMap) every map has these keys and
+    /// <see cref="MapValues"/> holds the maps' values stacked along the outermost axis. Null for every other kind of value.
+    /// </summary>
+    public TranslatedTensor? MapKeys { get; init; }
+
+    /// <summary>The values of a map, in the order of <see cref="MapKeys"/> (stacked for a stacked sequence of maps); null for other values.</summary>
+    public TranslatedTensor? MapValues { get; init; }
+
+    /// <summary>A map, or a stacked sequence of maps (<see cref="Stacked"/>).</summary>
+    public bool HasMaps => MapKeys is not null;
+
+    /// <summary>A plain tensor (dynamic or constant), not a sequence, a map or an empty optional.</summary>
+    public bool IsTensor => Sequence is null && !Stacked && !IsNone && MapKeys is null;
 
     /// <summary>True when the value is known at import time.</summary>
     public bool IsConst => C is not null;
@@ -72,6 +92,12 @@ internal sealed class TranslatedTensor
 
     /// <summary>A sequence with the given elements.</summary>
     public static TranslatedTensor Seq(IReadOnlyList<TranslatedTensor> elements) => new() { Sequence = elements };
+
+    /// <summary>A map with the given keys and values (1-D tensors of one length).</summary>
+    public static TranslatedTensor Map(TranslatedTensor keys, TranslatedTensor values) => new() { MapKeys = keys, MapValues = values };
+
+    /// <summary>A sequence of maps that share <paramref name="keys"/> ([C]); <paramref name="values"/> ([N, C]) holds one map per row.</summary>
+    public static TranslatedTensor StackedMaps(TranslatedTensor keys, TranslatedTensor values) => new() { MapKeys = keys, MapValues = values, Stacked = true };
 
     /// <summary>An empty optional.</summary>
     public static TranslatedTensor None() => new() { IsNone = true };

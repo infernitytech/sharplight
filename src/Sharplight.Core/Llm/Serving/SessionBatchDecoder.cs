@@ -37,6 +37,8 @@ public sealed class SessionBatchDecoder(InferenceSession session, bool ownsSessi
     /// <inheritdoc/>
     public bool BidirectionalMediaRows => session.BidirectionalImageRows;
     /// <inheritdoc/>
+    public ReasoningEffortSteering? ReasoningEfforts => session.ReasoningEfforts;
+    /// <inheritdoc/>
     public int PositionAxes => Math.Max(1, session.PositionAxes);
     /// <inheritdoc/>
     public int TextPositionAxes => Math.Min(PositionAxes, session.TextPositionAxes);
@@ -90,6 +92,11 @@ public sealed class SessionBatchDecoder(InferenceSession session, bool ownsSessi
             if (inputs[i].OutputRows > 1)
             {
                 throw new NotSupportedException("This decoder returns the logits of the last row only.");
+            }
+
+            if (session.ReasoningEfforts is { } efforts)
+            {
+                session.SteeringScale = inputs[i].SteeringScale ?? efforts.DefaultScale;
             }
 
             if (!inputs[i].WantLogits && session.IsEncoderDecoder && session.Position == 0)

@@ -25,7 +25,8 @@ namespace Sharplight.Audio;
 /// mean over the frames, divided by its standard deviation (n − 1 denominator) plus <c>normalizeEpsilon</c>, default 1e-5), <c>magnitude</c>
 /// (default false: the power spectrum; true: its square root, torchaudio's <c>power=1</c>, as Vocos and F5-TTS use), <c>magnitudeGuard</c> (added to
 /// the power before the square root, default 0; Matcha's mel adds 1e-9). The filter bank is the
-/// attachment <see cref="ModelComponentAttachments.MelFilters"/>: little-endian f32 [melBins, fftSize / 2 + 1].
+/// attachment <see cref="ModelComponentAttachments.MelFilters"/>: little-endian f32 [melBins, fftSize / 2 + 1]; an optional
+/// <see cref="ModelComponentAttachments.Window"/> attachment (f32 [windowSize]) replaces the computed window.
 /// </remarks>
 internal sealed class LogMelSpectrogram : IAudioFeatureExtractor
 {
@@ -60,8 +61,9 @@ internal sealed class LogMelSpectrogram : IAudioFeatureExtractor
     /// <summary>Creates the extractor from a feature-extractor component's configuration and filter bank.</summary>
     /// <param name="component">The component (configuration keys in the remarks).</param>
     /// <param name="filters">The <c>mel-filters</c> attachment bytes.</param>
-    /// <exception cref="InvalidDataException">The configuration or filter bank is inconsistent.</exception>
-    public LogMelSpectrogram(ModelComponent component, ReadOnlySpan<byte> filters)
+    /// <param name="window">The <c>window</c> attachment bytes, or empty for the computed window.</param>
+    /// <exception cref="InvalidDataException">The configuration, filter bank or window is inconsistent.</exception>
+    public LogMelSpectrogram(ModelComponent component, ReadOnlySpan<byte> filters, ReadOnlySpan<byte> window = default)
     {
         SampleRate = component.ConfigValue("sampleRate", 0);
         _fftSize = component.ConfigValue("fftSize", 0);
@@ -135,9 +137,16 @@ internal sealed class LogMelSpectrogram : IAudioFeatureExtractor
             "hamming" => 0.54,
             var other => throw new InvalidDataException($"log-mel feature extractor: unknown window '{other}'."),
         };
+        if (!window.IsEmpty && window.Length != windowSize * sizeof(float))
+        {
+            throw new InvalidDataException($"log-mel feature extractor: the window has {window.Length} bytes, expected [{windowSize}] f32.");
+        }
+
         for (int i = 0; i < windowSize; i++)
         {
-            _window[start + i] = a0 - ((1 - a0) * Math.Cos(2 * Math.PI * i / period));
+            _window[start + i] = window.IsEmpty
+                ? a0 - ((1 - a0) * Math.Cos(2 * Math.PI * i / period))
+                : BinaryPrimitives.ReadSingleLittleEndian(window[(i * sizeof(float))..]);
         }
 
         _transform = new FourierTransform(_fftSize);

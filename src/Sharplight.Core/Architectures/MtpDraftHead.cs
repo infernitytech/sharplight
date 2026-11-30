@@ -15,7 +15,8 @@ namespace Sharplight.Architectures;
 /// Canonical weights: <c>mtp.fc.weight</c> [H, 2H] (input order embedding | hidden), <c>mtp.embedding_norm.weight</c>,
 /// <c>mtp.hidden_norm.weight</c>, <c>mtp.output_norm.weight</c>, optional <c>mtp.token_embedding.weight</c> /
 /// <c>mtp.lm_head.weight</c> (default: the trunk's <c>token_embedding.weight</c> and <c>lm_head.weight</c>, else the tied
-/// embedding) and the layers' weights below <c>mtp.layers.{j}.</c>.
+/// embedding) and the layers' weights below <c>mtp.layers.{j}.</c>. Each of the three norms may carry a low-rank gate
+/// (<c>{norm}.gate_up.weight</c> / <c>{norm}.gate_down.weight</c>, GigaChat4's GatedNorm, see <c>normGateScale</c> of <see cref="Build"/>).
 /// <para>
 /// The target's hidden state is its <see cref="WellKnown.HiddenOutput"/> (after the final norm), and the graph's own
 /// <see cref="WellKnown.HiddenOutput"/>, which the next chained draft step feeds back, is taken after the output norm too
@@ -27,6 +28,10 @@ public static class MtpDraftHead
 {
     private const string FirstModule = "mtp.layers.0.";
     private static readonly string[] s_moduleWeights = ["fc.weight", "embedding_norm.weight", "hidden_norm.weight", "output_norm.weight"];
+
+    /// <summary>The low-rank gates of the head's norms (<see cref="GatedRmsNorm"/>, GigaChat4), served like the norm weights.</summary>
+    private static readonly string[] s_moduleGates = [.. new[] { "embedding_norm", "hidden_norm", "output_norm" }
+        .SelectMany(n => new[] { n + ".gate_up.weight", n + ".gate_down.weight" })];
 
     /// <summary>
     /// True for a source with multi-token-prediction layers (<c>mtp.layers.*</c>) but no trunk layers (<c>layers.*</c>): the NextN
@@ -78,6 +83,13 @@ public static class MtpDraftHead
             }
 
             string suffix = name.StartsWith("mtp.", StringComparison.Ordinal) ? name["mtp.".Length..] : "";
+            if (s_moduleGates.Contains(suffix))
+            {
+                // A gate goes with its norm: the module's own, or the trunk's when the module has no output norm.
+                bool own = !suffix.StartsWith("output_norm.", StringComparison.Ordinal) || lookup(FirstModule + "output_norm.weight") is not null;
+                return own ? lookup(FirstModule + suffix) : lookup(suffix);
+            }
+
             if (!s_moduleWeights.Contains(suffix))
             {
                 return lookup(name);
@@ -184,8 +196,13 @@ public static class MtpDraftHead
     /// <paramref name="hiddenSize"/> columns of an embeddings input [T, <paramref name="mediaWidth"/>], selected by a row mask [T, 1], as in the
     /// <see cref="WellKnown.DecodeMultimodalGraph"/>) in place of their token's embedding.
     /// </param>
+    /// <param name="normGateScale">
+    /// The factor of gated norms: a head norm with gate weights (<c>{norm}.gate_up.weight</c> / <c>{norm}.gate_down.weight</c> next to
+    /// <c>{norm}.weight</c>, GigaChat4's GatedNorm) is RMS norm · scale · sigmoid of its low-rank gate; norms without them are plain.
+    /// </param>
+    /// <param name="logitSoftCap">Above 0: the logits are soft-capped, <c>cap · tanh(logits / cap)</c>, as the target's are.</param>
     public static ComputeGraph Build(Func<string, WeightInfo?> lookup, int hiddenSize, int positionAxes, float eps, int layers,
-        Func<GraphBuilder, Value, int, Value, Value> layer, bool chainNormalized, int mediaWidth = 0)
+        Func<GraphBuilder, Value, int, Value, Value> layer, bool chainNormalized, int mediaWidth = 0, float normGateScale = 1f, float logitSoftCap = 0f)
     {
         var b = new GraphBuilder(mediaWidth > 0 ? WellKnown.DraftMultimodalGraph : WellKnown.DraftGraph, lookup);
         var T = Dim.Sym(WellKnown.TokenSymbol);
@@ -205,8 +222,8 @@ public static class MtpDraftHead
                 embedded = b.Add(b.Mul(embedded, b.Scale(mask, -1f, 1f)), b.Mul(media, mask), "mtp_embd_mixed");
             }
 
-            var e = b.RmsNorm(embedded, b.Weight("mtp.embedding_norm.weight"), eps, "mtp_embd_norm");
-            var h = b.RmsNorm(hidden, b.Weight("mtp.hidden_norm.weight"), eps, "mtp_hidden_norm");
+            var e = GatedRmsNorm.Apply(b, embedded, "mtp.embedding_norm.weight", eps, normGateScale, "mtp_embd_norm");
+            var h = GatedRmsNorm.Apply(b, hidden, "mtp.hidden_norm.weight", eps, normGateScale, "mtp_hidden_norm");
             x = b.Linear(b.Concat(1, e, h), "mtp.fc.weight", name: "mtp_fc");
         }
 
@@ -220,10 +237,16 @@ public static class MtpDraftHead
 
         using (b.Group("output"))
         {
-            var normed = b.RmsNorm(x, b.Weight("mtp.output_norm.weight"), eps, "mtp_result_norm");
+            var normed = GatedRmsNorm.Apply(b, x, "mtp.output_norm.weight", eps, normGateScale, "mtp_result_norm");
             var rows = b.Gather(normed, outRows, "selected_rows");
             var head = b.TryWeight("mtp.lm_head.weight") ?? b.TryWeight("lm_head.weight") ?? b.Weight("token_embedding.weight");
-            b.Output("logits", b.MatMul(rows, head, "logits"));
+            var logits = b.MatMul(rows, head, "logits");
+            if (logitSoftCap > 0f)
+            {
+                logits = b.Scale(b.Unary("Tanh", b.Scale(logits, 1f / logitSoftCap)), logitSoftCap, 0f, "logits_capped");
+            }
+
+            b.Output("logits", logits);
             b.Output(WellKnown.HiddenOutput, chainNormalized ? normed : x);
         }
 

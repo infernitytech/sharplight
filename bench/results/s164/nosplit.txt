@@ -1,0 +1,4 @@
+r1_0.6G_rows0 prompt: 1705 tok in 4309 ms (395.6 tok/s) | generated: 64 tok, 15.11 tok/s | 14508 misses read 44.50 GB waited 4.22 s 
+r1_4G_rows0 prompt: 1705 tok in 4340 ms (392.9 tok/s) | generated: 64 tok, 25.59 tok/s | 6285 misses read 25.84 GB waited 3.04 s 
+r2_0.6G_rows0 prompt: 1705 tok in 4482 ms (380.4 tok/s) | generated: 64 tok, 15.29 tok/s | 14513 misses read 44.51 GB waited 4.17 s 
+r2_4G_rows0 prompt: 1705 tok in 4415 ms (386.2 tok/s) | generated: 64 tok, 26.26 tok/s | 6285 misses read 25.84 GB waited 3.03 s 

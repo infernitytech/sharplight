@@ -110,6 +110,19 @@ public static class TimeSeriesGraphs
     /// </summary>
     public const string PredictMaskInput = "predict_mask";
 
+    /// <summary>
+    /// The one-hot variate ids of a multivariate <see cref="MaskedEncoderGraph"/> or <see cref="QuantileDecoderGraph"/>, f32 <c>[patches, C]</c>: per row 1 in the
+    /// column of its variate (targets, then covariates), 0 elsewhere. Only graphs built with the adapter dimension <see cref="VariateColumnsDimension"/> = C
+    /// (a multiple of 8) have it; they add uni2ts' binary variate attention bias (same variate or not) to every score.
+    /// </summary>
+    public const string VariatesInput = "variates";
+
+    /// <summary>
+    /// The adapter dimension (<see cref="Models.AdapterOptions.Dimensions"/>) of Moirai's multivariate graphs: the columns of <see cref="VariatesInput"/>, the most
+    /// variates one pass packs. Absent or 0: the univariate graphs without that input.
+    /// </summary>
+    public const string VariateColumnsDimension = "variateColumns";
+
     /// <summary>The rows whose prediction <see cref="MaskedEncoderGraph"/>, <see cref="QuantileDecoderGraph"/> and <see cref="GroupEncoderGraph"/> return, i32 <c>[<see cref="ReadSymbol"/>]</c>.</summary>
     public const string ReadRowsInput = "read_rows";
 

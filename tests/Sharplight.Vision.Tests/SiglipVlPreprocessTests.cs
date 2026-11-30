@@ -25,6 +25,7 @@ public class SiglipVlPreprocessTests
     [InlineData("tiny-random-gemma3-vl")]
     [InlineData("tiny-random-idefics3")]
     [InlineData("tiny-random-internvl")]
+    [InlineData("hf:tiny-random-internvl")]
     [InlineData("tiny-random-minicpmv4_6")]
     [InlineData("tiny-random-llama4-vl")]
     [InlineData("LFM2-VL-450M")]
@@ -119,11 +120,11 @@ public class SiglipVlPreprocessTests
             var (maxAbs, _, rms) = Env.Compare(ours.Patches, expected.Patches);
             int viewCount = ours.WindowSpans.Where((_, i) => i % 2 == 0).Distinct().Count();
             Console.Error.WriteLine($"{name} {width}x{height}: {Math.Max(1, viewCount)} view(s), max |diff| {maxAbs:E2}, rms {rms:E2}");
-            // One 8-bit step is 2/255 after the (x/255 - 0.5)/0.5 normalization. Both passes round to 8 bits like Pillow, but Pillow 13 runs the
-            // vertical pass first for some sizes (older Pillow always horizontal first, as here), which moves many pixels by one step and a few
-            // by more next to the Lanczos kernel's overshoot.
-            Assert.True(maxAbs <= 12f * 2 / 255f, $"{name} {width}x{height}: pixels differ by {maxAbs}");
-            Assert.True(rms < 1.5e-2, $"{name} {width}x{height}: pixel rms {rms}");
+            // One 8-bit step is 2/255 after the (x/255 - 0.5)/0.5 normalization (1/255/0.229 with InternVL's ImageNet std). Both passes round to
+            // 8 bits like Pillow, and the PIL-referenced towers (gemma3, idefics3, internvl, minicpmv) run Pillow 11+'s pass order
+            // (resize.pass_order pillow; with the horizontal-first order idefics3 150x380 was 10 steps off). All towers stay within two steps.
+            Assert.True(maxAbs <= 3f * 2 / 255f, $"{name} {width}x{height}: pixels differ by {maxAbs}");
+            Assert.True(rms < 5e-3, $"{name} {width}x{height}: pixel rms {rms}");
         }
     }
 

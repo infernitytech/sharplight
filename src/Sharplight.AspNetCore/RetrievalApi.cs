@@ -8,6 +8,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Sharplight.Hosting.Loaders;
 using Sharplight.Llm.Embeddings;
 using Sharplight.Llm.Serving.Hosting;
+using Sharplight.Tasks;
 
 namespace Sharplight.AspNetCore;
 
@@ -16,6 +17,10 @@ namespace Sharplight.AspNetCore;
 /// <c>/v2/rerank</c>, <c>/rerank</c>). Models are registered with <c>services.AddSharplightEmbeddings(...)</c> /
 /// <c>services.AddSharplightReranker(...)</c>; <c>MapSharplightServer</c> maps these endpoints when any is registered, or call
 /// <see cref="MapSharplightRetrieval"/> directly (e.g. for a host that serves only embeddings).
+/// <para><c>/v1/embeddings</c> also serves sparse (SPLADE, <see cref="ISparseEmbedder"/>) models, whose embeddings are
+/// <c>{"indices": [...], "values": [...]}</c> objects (Qdrant's sparse vector shape; <c>encoding_format</c> <c>"sparse"</c>), and multi-vector
+/// (ColBERT, <see cref="IMultiVectorEmbedder"/>) models, whose embeddings are arrays of per-token vectors (<c>input_type</c> <c>query</c> /
+/// <c>document</c>). <c>POST /v1/multi-vector</c> is Jina's multi-vector API for the latter (<c>embeddings</c> per item).</para>
 /// </summary>
 /// <example>
 /// <code>
@@ -45,9 +50,10 @@ public static class RetrievalApi
             var host = context?.Host;
             bool dynamic = context?.Options.ServeHostModels ?? false;
             bool HostHas(ModelKind kind) => host?.List().Any(model => model.Kind == kind) ?? false;
-            if (dynamic || models.Embedders.Count > 0 || HostHas(ModelKind.Embedding))
+            if (dynamic || models.Embedders.Count + models.SparseEmbedders.Count + models.MultiVectorEmbedders.Count > 0 || HostHas(ModelKind.Embedding))
             {
-                routes.MapPost("/v1/embeddings", http => Handle(http, () => Embeddings(http, models)));
+                routes.MapPost("/v1/embeddings", http => Handle(http, () => Embeddings(http, models, multiVectorRoute: false)));
+                routes.MapPost("/v1/multi-vector", http => Handle(http, () => Embeddings(http, models, multiVectorRoute: true)));
             }
             if (dynamic || models.Rerankers.Count > 0 || HostHas(ModelKind.Reranker))
             {
@@ -153,19 +159,62 @@ public static class RetrievalApi
 
     // ---- /v1/embeddings -----------------------------------------------------------------------------------------------
 
-    private static async Task Embeddings(HttpContext http, RetrievalModels models)
+    private static async Task Embeddings(HttpContext http, RetrievalModels models, bool multiVectorRoute)
     {
         using var doc = await HttpJson.ReadBodyAsync(http, models.MaxRequestBodyBytes);
         var b = doc.RootElement;
         string? requested = b.Str("model");
-        var (model, lease, name) = await PickAsync(http, models.Embedders, requested, models.DefaultEmbedder, "embedding", ModelKind.Embedding,
-            loaded => (loaded as ITaskClientModel)?.FindClient<ITextEmbedder>());
-        using var held = lease;
+        var all = new Dictionary<string, ITaskClient>(StringComparer.Ordinal);
+        foreach (var (key, client) in models.MultiVectorEmbedders)
+        {
+            all[key] = client;
+        }
 
+        if (!multiVectorRoute)
+        {
+            foreach (var (key, client) in models.SparseEmbedders)
+            {
+                all[key] = client;
+            }
+
+            foreach (var (key, client) in models.Embedders)
+            {
+                all[key] = client;
+            }
+        }
+
+        if (multiVectorRoute && requested is not null && (models.Embedders.ContainsKey(requested) || models.SparseEmbedders.ContainsKey(requested)))
+        {
+            throw ApiException.ModelNotFound($"The model '{requested}' is not a multi-vector embedding model.", ApiErrors.IsAnthropic(http));
+        }
+
+        string? fallback = models.DefaultEmbedder is { } preferred && all.ContainsKey(preferred) ? preferred : null;
+        var (model, lease, name) = await PickAsync(http, all, requested, fallback, multiVectorRoute ? "multi-vector embedding" : "embedding",
+            ModelKind.Embedding, loaded => loaded is ITaskClientModel task
+                ? multiVectorRoute
+                    ? task.FindClient<IMultiVectorEmbedder>()
+                    : (ITaskClient?)task.FindClient<ITextEmbedder>() ?? (ITaskClient?)task.FindClient<ISparseEmbedder>() ?? task.FindClient<IMultiVectorEmbedder>()
+                : null);
+        using var held = lease;
+        var response = model switch
+        {
+            ITextEmbedder dense => await DenseEmbeddings(http, b, dense, models),
+            ISparseEmbedder sparse => await SparseEmbeddings(http, b, sparse, models),
+            IMultiVectorEmbedder multi => await MultiVectorEmbeddings(http, b, multi, models, multiVectorRoute),
+            _ => throw ApiException.ModelNotFound($"The model '{name}' is not an embedding model.", ApiErrors.IsAnthropic(http)),
+        };
+        response["model"] = name;
+        await HttpJson.WriteAsync(http, response);
+    }
+
+    private static async Task<JsonObject> DenseEmbeddings(HttpContext http, JsonElement b, ITextEmbedder model, RetrievalModels models)
+    {
         string format = b.Str("encoding_format") ?? "float";
         if (format is not ("float" or "base64"))
         {
-            throw ApiException.BadRequest("'encoding_format' must be \"float\" or \"base64\".", "encoding_format");
+            throw ApiException.BadRequest(format == "sparse"
+                ? "'encoding_format' \"sparse\" needs a sparse (SPLADE) model; this one gives dense vectors (\"float\" or \"base64\")."
+                : "'encoding_format' must be \"float\" or \"base64\".", "encoding_format");
         }
 
         int? dims = b.Int("dimensions");
@@ -182,15 +231,123 @@ public static class RetrievalApi
             ? await model.EmbedAsync(texts, options, http.RequestAborted)
             : await model.EmbedTokensAsync(tokens!, options, http.RequestAborted);
         SharplightRequestFeature.Of(http)?.AddInput(result.TotalTokens);
+        return List(EmbeddingData(result.Vectors, format == "base64"), result.TotalTokens);
+    }
 
-        var data = EmbeddingData(result.Vectors, format == "base64");
-        await HttpJson.WriteAsync(http, new JsonObject
+    /// <summary>
+    /// A sparse (SPLADE) model's embeddings: <c>{"indices": [...], "values": [...]}</c> per input (vocabulary ids ascending), the shape of
+    /// Qdrant's sparse vectors (Milvus takes it as <c>dict(zip(indices, values))</c>, Vespa as the cells of a mapped tensor). Extensions:
+    /// <c>max_entries</c> keeps only the largest weights, <c>return_tokens</c> adds each index's vocabulary text as <c>tokens</c>.
+    /// </summary>
+    private static async Task<JsonObject> SparseEmbeddings(HttpContext http, JsonElement b, ISparseEmbedder model, RetrievalModels models)
+    {
+        string format = b.Str("encoding_format") ?? "sparse";
+        if (format != "sparse")
         {
-            ["object"] = "list",
-            ["data"] = data,
-            ["model"] = name,
-            ["usage"] = new JsonObject { ["prompt_tokens"] = result.TotalTokens, ["total_tokens"] = result.TotalTokens },
-        });
+            throw ApiException.BadRequest($"The model gives sparse embeddings: 'encoding_format' must be \"sparse\" or left out (got \"{format}\").", "encoding_format");
+        }
+
+        if (b.Int("dimensions") is not null)
+        {
+            throw ApiException.BadRequest("'dimensions' is not supported by sparse embedding models (use 'max_entries' to prune).", "dimensions");
+        }
+
+        int? maxEntries = b.Int("max_entries");
+        if (maxEntries is < 1)
+        {
+            throw ApiException.BadRequest("'max_entries' must be at least 1.", "max_entries");
+        }
+
+        bool returnTokens = b.Bool("return_tokens") ?? false;
+        var texts = TextInputs(b, models.MaxInputs, "sparse");
+        var options = new SparseEmbeddingOptions { Truncate = b.Bool("truncate") ?? models.TruncateByDefault, MaxEntries = maxEntries };
+        var result = await model.EmbedAsync(texts, options, http.RequestAborted);
+        SharplightRequestFeature.Of(http)?.AddInput(result.TotalTokens);
+        var data = new JsonArray();
+        for (int i = 0; i < result.Vectors.Count; i++)
+        {
+            var vector = result.Vectors[i];
+            var embedding = new JsonObject
+            {
+                ["indices"] = new JsonArray([.. vector.Indices.Select(x => (JsonNode)JsonValue.Create(x))]),
+                ["values"] = new JsonArray([.. vector.Values.Select(x => (JsonNode)JsonValue.Create(x))]),
+            };
+            var item = new JsonObject { ["object"] = "embedding", ["index"] = i, ["embedding"] = embedding };
+            if (returnTokens)
+            {
+                item["tokens"] = new JsonArray([.. vector.Indices.Select(x => (JsonNode?)JsonValue.Create(model.TokenText(x)))]);
+            }
+
+            data.Add(item);
+        }
+
+        return List(data, result.TotalTokens);
+    }
+
+    /// <summary>
+    /// A multi-vector (ColBERT) model's embeddings: per input an array of its token vectors (<c>"float"</c>) or of their base64 little-endian
+    /// float32 encodings (<c>"base64"</c>; Jina's <c>embedding_type</c> is read too). <c>input_type</c> <c>query</c> (also <c>search_query</c>,
+    /// <c>retrieval.query</c>) encodes queries (marker, [MASK] expansion), anything document-like or nothing encodes documents. Inputs are cut
+    /// to the model's lengths unless <c>truncate</c> is false. On <c>/v1/multi-vector</c> (Jina) the field is <c>embeddings</c>.
+    /// </summary>
+    private static async Task<JsonObject> MultiVectorEmbeddings(HttpContext http, JsonElement b, IMultiVectorEmbedder model, RetrievalModels models, bool jina)
+    {
+        string format = b.Str("encoding_format") ?? b.Str("embedding_type") ?? "float";
+        if (format is not ("float" or "base64"))
+        {
+            throw ApiException.BadRequest("'encoding_format' must be \"float\" or \"base64\" for a multi-vector model.", b.Get("encoding_format") is null ? "embedding_type" : "encoding_format");
+        }
+
+        if (b.Int("dimensions") is int d && d != model.Dimensions)
+        {
+            throw ApiException.BadRequest($"'dimensions' must be {model.Dimensions} (the model's token vector length) when given.", "dimensions");
+        }
+
+        bool query = b.Str("input_type") switch
+        {
+            null or "document" or "passage" or "search_document" or "retrieval.passage" => false,
+            "query" or "search_query" or "retrieval.query" => true,
+            var other => throw ApiException.BadRequest($"'input_type' must be \"query\" or \"document\" (got \"{other}\").", "input_type"),
+        };
+
+        var texts = TextInputs(b, models.MaxInputs, "multi-vector");
+        var options = new MultiVectorEmbeddingOptions { Truncate = b.Bool("truncate") ?? true };
+        var result = query
+            ? await model.EmbedQueriesAsync(texts, options, http.RequestAborted)
+            : await model.EmbedDocumentsAsync(texts, options, http.RequestAborted);
+        SharplightRequestFeature.Of(http)?.AddInput(result.TotalTokens);
+        var data = new JsonArray();
+        for (int i = 0; i < result.Embeddings.Count; i++)
+        {
+            var embedding = result.Embeddings[i];
+            var vectors = new JsonArray();
+            for (int row = 0; row < embedding.Count; row++)
+            {
+                var vector = embedding.Vector(row);
+                vectors.Add(format == "base64"
+                    ? JsonValue.Create(Convert.ToBase64String(MemoryMarshal.AsBytes(vector)))
+                    : new JsonArray([.. vector.ToArray().Select(x => (JsonNode)JsonValue.Create(x))]));
+            }
+
+            data.Add(new JsonObject { ["object"] = jina ? "embeddings" : "embedding", ["index"] = i, [jina ? "embeddings" : "embedding"] = vectors });
+        }
+
+        return List(data, result.TotalTokens);
+    }
+
+    private static JsonObject List(JsonArray data, int tokens) => new()
+    {
+        ["object"] = "list",
+        ["data"] = data,
+        ["model"] = null,
+        ["usage"] = new JsonObject { ["prompt_tokens"] = tokens, ["total_tokens"] = tokens },
+    };
+
+    /// <summary><c>input</c> as texts (a string or an array of strings); sparse and multi-vector models tokenize themselves, so token ids are refused.</summary>
+    private static List<string> TextInputs(JsonElement b, int maxInputs, string kind)
+    {
+        var (texts, _) = ParseInput(b, maxInputs);
+        return texts ?? throw ApiException.BadRequest($"Token-id inputs are not supported by {kind} embedding models; send text.", "input");
     }
 
     /// <summary>
@@ -216,15 +373,15 @@ public static class RetrievalApi
         return model.Prompts.ContainsKey(name) ? name : null;
     }
 
-    private static JsonArray EmbeddingData(IReadOnlyList<float[]> vectors, bool base64)
+    private static JsonArray EmbeddingData(IReadOnlyList<ReadOnlyMemory<float>> vectors, bool base64)
     {
         var data = new JsonArray();
         for (int i = 0; i < vectors.Count; i++)
         {
             var vector = vectors[i];
             JsonNode embedding = base64
-                ? JsonValue.Create(Convert.ToBase64String(MemoryMarshal.AsBytes(vector.AsSpan())))
-                : new JsonArray([.. vector.Select(x => (JsonNode)JsonValue.Create(x))]);
+                ? JsonValue.Create(Convert.ToBase64String(MemoryMarshal.AsBytes(vector.Span)))
+                : new JsonArray([.. vector.ToArray().Select(x => (JsonNode)JsonValue.Create(x))]);
             data.Add(new JsonObject { ["object"] = "embedding", ["index"] = i, ["embedding"] = embedding });
         }
 
@@ -348,9 +505,9 @@ public static class RetrievalApi
         }
 
         bool returnDocuments = b.Bool("return_documents") ?? false;
-        var options = new RerankOptions { Instruction = b.Str("instruction"), Truncate = b.Bool("truncate") ?? true };
+        var options = new TextRerankingOptions { Instruction = b.Str("instruction"), Truncate = b.Bool("truncate") ?? true };
 
-        var result = docs.Count == 0 ? new RerankResult([], [], []) : await model.RerankAsync(query, docs, options, http.RequestAborted);
+        var result = docs.Count == 0 ? new TextRerankingResult([], [], []) : await model.RerankAsync(query, docs, options, http.RequestAborted);
         SharplightRequestFeature.Of(http)?.AddInput(result.TotalTokens);
         var results = RankedResults(result.Scores, docs, topN, returnDocuments);
         await HttpJson.WriteAsync(http, new JsonObject

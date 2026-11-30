@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <Description>Image decoders for Sharplight (JPEG, JPEG 2000, WebP, Netpbm and TIFF bit-exact with Pillow; PNG, BMP and GIF through StbImageSharp), used by the ONNX ImageDecoder op.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="StbImageSharp" />
+    <InternalsVisibleTo Include="Sharplight.ImageCodecs.Tests" />
+  </ItemGroup>
+</Project>

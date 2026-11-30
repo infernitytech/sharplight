@@ -63,7 +63,7 @@ internal sealed partial class HfConfig : IDisposable
 
     /// <summary>
     /// Class defaults of nested text configs (transformers' <c>Gemma3TextConfig</c>) for keys a checkpoint's <c>text_config</c> leaves out:
-    /// Gemma 3's vision-language checkpoints (e.g. gemma-3-12b-it) list only the sizes there.
+    /// Gemma 3's vision-language checkpoints (e.g. gemma-3-12b-it) list only the sizes there, LLaVA's (pixtral-12b) leave out the Mistral head count.
     /// </summary>
     private static readonly Dictionary<string, JsonDocument> s_textConfigDefaults = new(StringComparer.Ordinal)
     {
@@ -72,6 +72,14 @@ internal sealed partial class HfConfig : IDisposable
               "vocab_size": 262208, "head_dim": 256, "hidden_activation": "gelu_pytorch_tanh", "max_position_embeddings": 131072,
               "rms_norm_eps": 1e-6, "rope_theta": 1000000.0, "rope_local_base_freq": 10000.0, "query_pre_attn_scalar": 256,
               "sliding_window": 4096, "sliding_window_pattern": 6, "attention_bias": false
+            }
+            """),
+        // MistralConfig: pixtral-12b's LLaVA text_config omits the head count, activation and embedding tying.
+        ["mistral"] = JsonDocument.Parse("""
+            {
+              "vocab_size": 32000, "hidden_size": 4096, "intermediate_size": 14336, "num_hidden_layers": 32, "num_attention_heads": 32,
+              "num_key_value_heads": 8, "hidden_act": "silu", "max_position_embeddings": 131072, "rms_norm_eps": 1e-6, "rope_theta": 10000.0,
+              "sliding_window": 4096, "tie_word_embeddings": false, "attention_dropout": 0.0
             }
             """),
     };
@@ -210,6 +218,9 @@ internal sealed partial class HfConfig : IDisposable
     public IReadOnlyList<string> Architectures
         => Root.TryGetProperty("architectures", out var a) && a.ValueKind == JsonValueKind.Array
             ? a.EnumerateArray().Select(x => x.GetString() ?? "").ToArray() : [];
+
+    /// <summary>The keys of the flat config.</summary>
+    public IEnumerable<string> Keys => _flat.Keys;
 
     /// <summary>Whether the flat config has a non-null value for <paramref name="key"/>.</summary>
     public bool Has(string key) => _flat.TryGetValue(key, out var v) && v.ValueKind != JsonValueKind.Null;

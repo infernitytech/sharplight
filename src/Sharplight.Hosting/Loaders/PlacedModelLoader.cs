@@ -17,9 +17,9 @@ public sealed class PlacedModelLoader(ModelKind kind, HostedModelLoadContext con
     public ModelKind Kind => kind;
 
     /// <inheritdoc/>
-    public IPreparedModel Prepare(CancellationToken ct)
+    public IPreparedModel Prepare(CancellationToken cancellationToken = default)
     {
         var placement = context.Placement.Place(context.Settings, estimatedBytes());
-        return create(placement).Prepare(ct);
+        return create(placement).Prepare(cancellationToken);
     }
 }

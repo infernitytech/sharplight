@@ -1,0 +1,145 @@
+using Sharplight.Metal.Interop;
+
+namespace Sharplight.Metal;
+
+/// <summary>
+/// One <c>MTLResidencySet</c> per device (macOS 15+), attached to the device's command queue: every buffer the device allocates or
+/// wraps is added once, so command buffers need no per-encoder <c>useResources</c> over all of a segment's buffers (whose cost grows
+/// with the buffer count of large models), and Metal can make the set resident ahead of the first dispatch
+/// (<c>requestResidency</c>). Additions are committed before the next execution (<see cref="CommitPending"/>); a removal is committed
+/// at once, before the caller releases the buffer. <c>SHARPLIGHT_MTL_RESIDENCY_SET=0</c> keeps <c>useResources</c>.
+/// </summary>
+internal sealed unsafe class MetalResidencySet : IDisposable
+{
+    /// <summary>Initial capacity of the set (allocations; it grows as needed).</summary>
+    private const nuint InitialCapacity = 256;
+
+    private readonly Lock _lock = new();
+    private readonly nint _queue;
+    private bool _pending;
+    private bool _disposed;
+
+    private MetalResidencySet(nint handle, nint queue)
+    {
+        Handle = handle;
+        _queue = queue;
+    }
+
+    /// <summary>The retained <c>MTLResidencySet</c>.</summary>
+    internal nint Handle { get; }
+
+    /// <summary>
+    /// Creates the set on <paramref name="device"/> and attaches it to <paramref name="queue"/>; null before macOS 15, when the device
+    /// has no residency sets, when Metal refuses one, or with <c>SHARPLIGHT_MTL_RESIDENCY_SET=0</c> (<paramref name="reason"/> says
+    /// which).
+    /// </summary>
+    internal static MetalResidencySet? TryCreate(nint device, nint queue, out string? reason)
+    {
+        reason = !DiagnosticSwitches.ResidencySet ? "SHARPLIGHT_MTL_RESIDENCY_SET=0"
+            : !OperatingSystem.IsMacOSVersionAtLeast(15) ? "needs macOS 15"
+            : ObjCRuntime.SendBool(device, Selectors.RespondsToSelector, Selectors.NewResidencySetWithDescriptor) == 0
+                ? "the MTLDevice does not respond to newResidencySetWithDescriptor:error:"
+            : ObjCRuntime.SendBool(queue, Selectors.RespondsToSelector, Selectors.AddResidencySet) == 0
+                ? "the MTLCommandQueue does not respond to addResidencySet:"
+            : null;
+        if (reason is not null)
+        {
+            return null;
+        }
+
+        using var pool = AutoreleasePool.Push();
+        nint descriptor = Foundation.New("MTLResidencySetDescriptor");
+        if (descriptor == 0)
+        {
+            reason = "no MTLResidencySetDescriptor class";
+            return null;
+        }
+
+        try
+        {
+            ObjCRuntime.SendVoid(descriptor, Selectors.SetLabel, Foundation.String("sharplight"));
+            ObjCRuntime.SendVoidIndex(descriptor, Selectors.SetInitialCapacity, InitialCapacity);
+            nint error = 0;
+            nint set = ObjCRuntime.Send(device, Selectors.NewResidencySetWithDescriptor, descriptor, &error);
+            if (set == 0)
+            {
+                reason = "newResidencySetWithDescriptor failed: " + Foundation.ErrorText(error, "unknown error");
+                if (DiagnosticSwitches.Trace)
+                {
+                    Console.Error.WriteLine("[mtl] no residency set: " + reason);
+                }
+
+                return null;
+            }
+
+            ObjCRuntime.SendVoid(queue, Selectors.AddResidencySet, set);
+            return new MetalResidencySet(set, queue);
+        }
+        finally
+        {
+            Foundation.Release(descriptor);
+        }
+    }
+
+    /// <summary>Adds a buffer (committed by the next <see cref="CommitPending"/>).</summary>
+    internal void Add(nint buffer)
+    {
+        lock (_lock)
+        {
+            ObjCRuntime.SendVoid(Handle, Selectors.AddAllocation, buffer);
+            _pending = true;
+        }
+    }
+
+    /// <summary>Removes a buffer and commits, so the set no longer refers to it when the caller releases it.</summary>
+    internal void Remove(nint buffer)
+    {
+        lock (_lock)
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            ObjCRuntime.SendVoid(Handle, Selectors.RemoveAllocation, buffer);
+            ObjCRuntime.SendVoid(Handle, Selectors.Commit);
+            _pending = false;
+        }
+    }
+
+    /// <summary>
+    /// Commits the buffers added since the last commit and asks Metal to make them resident; called before every command buffer of an
+    /// execution is encoded (a command buffer sees the set as committed when it is committed itself).
+    /// </summary>
+    internal void CommitPending()
+    {
+        lock (_lock)
+        {
+            if (!_pending)
+            {
+                return;
+            }
+
+            ObjCRuntime.SendVoid(Handle, Selectors.Commit);
+            ObjCRuntime.SendVoid(Handle, Selectors.RequestResidency);
+            _pending = false;
+        }
+    }
+
+    /// <summary>Detaches the set from the queue, ends its residency and releases it.</summary>
+    public void Dispose()
+    {
+        lock (_lock)
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            _disposed = true;
+            ObjCRuntime.SendVoid(_queue, Selectors.RemoveResidencySet, Handle);
+            ObjCRuntime.SendVoid(Handle, Selectors.EndResidency);
+            Foundation.Release(Handle);
+        }
+    }
+}

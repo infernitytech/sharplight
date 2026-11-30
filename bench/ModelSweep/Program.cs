@@ -177,12 +177,17 @@ namespace ModelSweep
             var tensors = new List<GgufTensorEntry>();
             foreach (var shard in shards)
             {
-                int count = 1 << 21;
+                long count = 1 << 21;
                 byte[] prefix;
                 IReadOnlyDictionary<int, int>? shardTypes;
                 while (true)
                 {
                     prefix = await hub.GetFilePrefixAsync(repo, shard.Path, (int)Math.Min(count, shard.Size));
+                    if (GgufHeaderProbe.IsBigEndian(prefix))
+                    {
+                        throw new NotSupportedException(GgufSupport.BigEndianReason);
+                    }
+
                     shardTypes = GgufHeaderProbe.ReadTensorTypes(prefix);
                     if (shardTypes is not null || prefix.Length >= shard.Size || count >= 1 << 30)
                     {
@@ -216,12 +221,16 @@ namespace ModelSweep
         public static async Task FetchCheckpointAsync(HubClient hub, HubRepository repo, string dir)
         {
             Directory.CreateDirectory(dir);
-            // A diffusers pipeline keeps each component's config and tokenizer in its own folder.
+            // A diffusers pipeline keeps each component's config and tokenizer in its own folder; a composite model (a TTS model's codec in
+            // audio_tokenizer/ or speech_tokenizer/) keeps a companion checkpoint in a subfolder, found by its config next to its weights.
             bool pipeline = repo.Files.Any(f => f.Path == "model_index.json");
+            var checkpointFolders = repo.Files.Where(f => f.Path.EndsWith(".safetensors", StringComparison.Ordinal)).Select(f => Path.GetDirectoryName(f.Path) ?? "")
+                .ToHashSet(StringComparer.Ordinal);
             foreach (var file in repo.Files)
             {
                 bool nested = file.Path.Contains('/', StringComparison.Ordinal);
-                if (nested && !file.Path.EndsWith(".safetensors", StringComparison.Ordinal) && !(pipeline && IsSmallModelFile(file.Name)))
+                bool companion = checkpointFolders.Contains(Path.GetDirectoryName(file.Path) ?? "");
+                if (nested && !file.Path.EndsWith(".safetensors", StringComparison.Ordinal) && !((pipeline || companion) && IsSmallModelFile(file.Name)))
                 {
                     continue;
                 }
@@ -277,7 +286,7 @@ namespace ModelSweep
                     return $"unsupported type id {id}";
                 }
 
-                if (!CpuExecutionProvider.SupportsWeightType(type))
+                if (!CpuProvider.SupportsWeightType(type))
                 {
                     return $"unsupported type {type.Name}";
                 }
@@ -411,13 +420,20 @@ namespace ModelSweep
             try
             {
                 using var model = LlmModel.Load(Loader, path, new LlmLoadOptions { Devices = [], ContextLength = 4096 });
-                var kernels = model.Definition.Weights.Values.Select(w => w.Type).Distinct().Where(type => !CpuExecutionProvider.SupportsWeightType(type)).ToList();
-                import = kernels.Count == 0 ? $"ok {model.Definition.Architecture}" : $"NO KERNEL {string.Join(",", kernels.Select(k => k.Name))}";
+                var kernels = model.Definition.Weights.Values.Select(w => w.Type).Distinct().Where(type => !CpuProvider.SupportsWeightType(type)).ToList();
+                string kind = ModelDescription.Resolve(model.Definition).Kind;
+                import = kernels.Count == 0 ? $"ok {model.Definition.Architecture}{(kind == "text-generation" ? "" : $" ({kind})")}"
+                    : $"NO KERNEL {string.Join(",", kernels.Select(k => k.Name))}";
                 try
                 {
                     var ids = model.Tokenizer.Encode(TestText, addSpecial: false);
                     string back = model.Tokenizer.Decode(ids);
                     tokens = $"{ids.Length}{(back == TestText ? "" : " ROUNDTRIP-DIFF")}";
+                    if (Environment.GetEnvironmentVariable("SWEEP_IDS") == "1")
+                    {
+                        tokens += $" ids [{string.Join(", ", ids)}]";   // for a reference outside the sweep (no llama.cpp on the machine)
+                    }
+
                     if (header is not null && LlamaTokenize(path) is { } reference)
                     {
                         tokens += reference.SequenceEqual(ids) ? " =llama.cpp" : $" LLAMA-DIFF ours [{string.Join(' ', ids)}] llama.cpp [{string.Join(' ', reference)}]";
@@ -437,7 +453,7 @@ namespace ModelSweep
             }
             catch (Exception error)
             {
-                import = TryTaskImport(path) ?? $"FAIL {error.GetType().Name}: {OneLine(error.Message.Replace(path, "<file>", StringComparison.Ordinal))}";
+                import = TryTaskImport(path, error) ?? $"FAIL {error.GetType().Name}: {OneLine(error.Message.Replace(path, "<file>", StringComparison.Ordinal))}";
             }
 
             Console.WriteLine($"{repo}\t{variant}\t{arch}\t{types}\t{check}\t{import}\t{tokens}\t{template}\t{sw.ElapsedMilliseconds}ms");
@@ -445,9 +461,11 @@ namespace ModelSweep
 
         /// <summary>
         /// The import of a model that is not a text decoder (speech, text to speech, embeddings, image generation, ...): the importer mapping and the
-        /// adapter build through the loader, reported with the task kind of its description; null when that fails too (the LLM error is reported).
+        /// adapter build through the loader (composite adapters included: the importer's companions, e.g. a TTS model's codec folder, are opened with it),
+        /// reported with the task kind of its description; null when that fails too and the LLM error says more (it is reported). When the LLM load
+        /// found no adapter at all, the loader's own error is the better one (a composite adapter names the companion it misses).
         /// </summary>
-        private static string? TryTaskImport(string path)
+        private static string? TryTaskImport(string path, Exception llmError)
         {
             try
             {
@@ -458,8 +476,13 @@ namespace ModelSweep
                     return null;
                 }
 
-                var kernels = definition.Weights.Values.Select(w => w.Type).Distinct().Where(type => !CpuExecutionProvider.SupportsWeightType(type)).ToList();
+                var kernels = definition.Weights.Values.Select(w => w.Type).Distinct().Where(type => !CpuProvider.SupportsWeightType(type)).ToList();
                 return kernels.Count == 0 ? $"ok {definition.Architecture} ({description.Kind})" : $"NO KERNEL {string.Join(",", kernels.Select(k => k.Name))}";
+            }
+            catch (Exception error) when (llmError.Message.StartsWith("No adapter for architecture", StringComparison.Ordinal)
+                                          && !error.Message.StartsWith("No adapter for architecture", StringComparison.Ordinal))
+            {
+                return $"FAIL {error.GetType().Name}: {OneLine(error.Message.Replace(path, "<file>", StringComparison.Ordinal))}";
             }
             catch (Exception)
             {

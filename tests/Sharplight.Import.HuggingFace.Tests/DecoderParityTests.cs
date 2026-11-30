@@ -173,7 +173,14 @@ public class DecoderParityTests
         var th = TokenizerFactory.Create(TokenizerData.FromMetadata(h.Metadata));
         var tg = TokenizerFactory.Create(TokenizerData.FromMetadata(g.Metadata));
         Assert.Equal(tg.VocabSize, th.VocabSize);
-        Assert.Equal(tg.BosId, th.BosId);
+        // A BOS id neither tokenizer adds is informational: copies of unsloth's Qwen3-0.6B Q8_0 GGUF differ (the one on fedora-ws omits
+        // tokenizer.ggml.bos_token_id, the one on fedora-blackwell sets it to 151643, both with add_bos_token false), while the HF import
+        // (like gguf-py's SpecialVocab) falls back to config.json's bos_token_id 151643 (tokenizer_config names no bos_token; #128, #133).
+        if (tg.AddBos || th.AddBos)
+        {
+            Assert.Equal(tg.BosId, th.BosId);
+        }
+
         // The unsloth Nemotron GGUF enables add_bos_token while the official tokenizer_config.json disables it: a repackaging choice, compare plain encodings then.
         bool sameBos = tg.AddBos == th.AddBos;
         if (!name.StartsWith("NVIDIA-Nemotron", StringComparison.Ordinal))

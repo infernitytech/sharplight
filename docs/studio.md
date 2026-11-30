@@ -32,7 +32,7 @@ entries; where a page is ambiguous it goes with its output:
 
 | Group | Entries (page) | Model kinds that open there |
 |---|---|---|
-| **Text** | Chat; Search | text generation (also vision-language chat with images); embeddings, rerankers |
+| **Text** | Chat; Search; Classify | text generation (also vision-language chat with images); embeddings, SPLADE (sparse) and ColBERT (multi-vector) models, rerankers; text, zero-shot and token classification |
 | **Images** | Generate (Image: generation and editing); Vision | image generation; classification, image embedding, detection, segmentation, depth, OCR, upscaling |
 | **Video** | Generate (Video); Enhance | video generation; video enhancement (SeedVR2, also enlarges images) |
 | **Audio** | Transcribe; Speak; Music & tools (Audio) | speech recognition; speech synthesis; music and audio generation, source separation, audio tagging, codecs, voice activity |
@@ -100,7 +100,8 @@ chat model to answer from the passages with citations. Reads PDF, Word, PowerPoi
 classification, object detection, segmentation, depth estimation, OCR, upscaling, audio, embeddings, time series, 3D, bio,
 robotics) with the number of library and resident models of that kind. The engine runs text generation (the chat page), speech to
 text (Transcribe), text to speech (Speak), image generation (Image), the image models (classification, embedding, object detection,
-depth estimation, segmentation, OCR, upscaling: Vision), time series forecasting (Time series) and embeddings today. The cards of the runnable kinds open their page; the other kinds say
+depth estimation, segmentation, OCR, upscaling: Vision), time series forecasting (Time series), 3D (image to mesh with TripoSR; *Images* →
+*3D*) and embeddings today. The cards of the runnable kinds open their page; the other kinds say
 *Not yet supported* and their buttons lead to the library filtered to that kind and to Discover filtered to that model type. When
 the engine gains a kind, its card opens a page of its own, built from the shared pieces described under *Inference pages* below.
 
@@ -294,7 +295,7 @@ the engine gains a kind, its card opens a page of its own, built from the shared
   - GGUF: `general.architecture` against the registered mappings (`GgufSupport`). Partial support is what a mapping declares (none
     does at the moment). When the recommended quantization is opened, or another one is selected, its whole tensor table is read too (of every shard of a split GGUF): a prefix of up to
     64 MiB per file, fetched in steps. Every ggml type id must be known and have CPU kernels
-    (`CpuExecutionProvider.SupportsWeightType`). Every provider falls back to the CPU, so a type without CPU kernels, such as `Q8_K`,
+    (`CpuProvider.SupportsWeightType`). Every provider falls back to the CPU, so a type without CPU kernels, such as `Q8_K`,
     cannot load. The header then goes through the importer's own mapping steps (`GgufSupport.Validate`): the mapping's feature and
     hyper-parameter checks (`IGgufArchitectureMapping.Validate`, which the importer runs too) and the canonical name of every tensor.
     A tensor the mapping does not know gives *Unsupported variant of &lt;architecture&gt;*. When part of a tensor table lies beyond
@@ -322,7 +323,16 @@ the engine gains a kind, its card opens a page of its own, built from the shared
   with the reason in its tooltip, while the model is resident (the package is in use), and a model being precompiled cannot be
   loaded meanwhile (also not on demand by API clients). The card shows progress per provider and device (kernel counts for the
   portable stage) and then a summary with sizes, sharing and skipped providers; the entry's size and *Precompiled* badge, and an
-  open inspector of the package, are read again afterwards. *Load* opens the load options:
+  open inspector of the package, are read again afterwards; *Show artifacts* on the result opens the inspector's *Artifacts* tab.
+  *Precompile for other devices…* (context menu) opens a side panel for GPUs that are not in this machine (#251): known device
+  models the providers can describe (the CUDA models of `CudaKnownGpus`, e.g. `cuda:rtx-4090`) with the target machine's driver
+  version (empty = the oldest the provider supports) and its optional components (cuBLASLt, which puts `library_gemm` into the
+  profiles of the models that can have it), and device profile JSON files exported on other machines (`sharplight-convert profile`;
+  Vulkan GPUs need one, their code depends on the driver; files no provider of this Studio compiles for are refused when added).
+  Optionally the devices of this machine are compiled in the same run. For the absent devices the portable stage runs
+  (`PackagePrecompiler`'s overload with `DeviceProfileTarget`s), for CUDA also the per-architecture cubins (`cubin-arch`, #250); their
+  rows on the card are named `<device> (not present)` and, for the other providers, say that the device code needs the device, and the stored sets show in the inspector's *Artifacts* tab with what they were built
+  for (code target, subgroup size, shared memory, features). *Load* opens the load options:
 
   - device;
   - context length;
@@ -358,8 +368,10 @@ the engine gains a kind, its card opens a page of its own, built from the shared
 
   Models load with one parallel slot by default (a single-sequence session; raise *Parallel slots* for concurrent API clients, each slot
   holding its own cache). Example, Gemma 4 31B Q4_K_M with one slot: weights and state 20.7 GiB at 32K and 28.2 GiB at 128K (23.0 GiB
-  with a q8_0 cache); the estimate adds the activation bound of the 512-row prompt batch (about 3.1 GiB), so the panel shows 23.8 GiB at
-  32K and 31.6 GiB at 128K (26.2 GiB with q8_0): on a 32 GB card 128K fits with a q8_0 cache or with CPU offload.
+  with a q8_0 cache); the estimate adds the session's activation bound for the 512-row prompt batch, which counts one logits row (a session
+  reads only a pass's last row) — about 1.2 GiB from the graph's shapes, where the bound with 512 logits rows of the 262K vocabulary was
+  3.1 GiB — so the panel shows about 22 GiB at 32K and 29.4 GiB at 128K (24.2 GiB with q8_0): on a 32 GB card 128K fits with either cache
+  type, tightly with f16. (Derived from the shapes after #30; the earlier 23.8 / 31.6 / 26.2 GiB were measured with the 512-row bound.)
 
   **Memory figures.** Every fit estimate (load panel, Discover's verified list, Hub search and feed) reads the devices' live figures
   through one shared watch (`DeviceMemoryWatch`): free memory with other applications' use taken off, the memory Studio could hold once
@@ -656,10 +668,23 @@ of the side panel keep working as before (the last 200 runs).
 
 ![Image gallery](images/studio/studio-image-gallery.png)
 
-**Search** (text embeddings). The input is a folder; *Index* reads every supported document in it (up to 5,000; `.git`, `.hg`, `.svn`
-and `node_modules` folders are skipped), cuts the text into overlapping passages (*Passage length* and *Overlap* in characters, cut at
-paragraph, sentence or word ends where possible, and **never across a structural boundary**), embeds them in batches with the chosen
-model and stores the result.
+**Search** (text embeddings: kinds `embeddings`, `sparse-embedding` and `multi-vector-embedding`). The input is a folder; *Index* reads
+every supported document in it (up to 5,000; `.git`, `.hg`, `.svn` and `node_modules` folders are skipped), cuts the text into
+overlapping passages (*Passage length* and *Overlap* in characters, cut at paragraph, sentence or word ends where possible, and **never
+across a structural boundary**), encodes them in batches with the chosen model and stores the result. What a passage keeps follows the
+model's kind:
+
+- *Dense* (text embedding models, `ITextEmbedder`): one normalized embedding, searched by cosine similarity.
+- *Sparse* (SPLADE, `ISparseEmbedder`, e.g. naver/splade-cocondenser-ensembledistil, prithivida/Splade_PP_en_v1): the passage's
+  vocabulary weights (expansion terms included), searched through an inverted index by dot product; passages that share no term with
+  the question are not listed. A passage longer than the model's input (512 tokens) is encoded in pieces whose weights are merged by
+  maximum, as the model pools its own tokens. The index summary says *(sparse)*.
+- *Late interaction* (ColBERT, `IMultiVectorEmbedder`, e.g. colbert-ir/colbertv2.0, answerdotai/answerai-colbert-small-v1,
+  lightonai/GTE-ModernColBERT-v1): the passage's token vectors as 16-bit floats (2 bytes per dimension and token: a 1,000-character
+  passage at 128 dimensions is about 60 KB), scored against the question's vectors by MaxSim over every passage (brute force, in parallel;
+  fine for a local folder). The score shown is MaxSim divided by the number of query vectors (the mean best cosine). A passage longer
+  than the model's document length (180 tokens for colbertv2.0, 300 for answerai / GTE-ModernColBERT) is encoded in pieces whose vectors
+  are joined, at most 1,024 vectors per passage, so the whole passage is searchable. The index summary says *(token vectors)*.
 
 - *Formats.* Markdown (sections under `#` headings; fenced code is never a heading), HTML (text only: scripts, styles, comments and tags
   are dropped; sections under `<h1>`..`<h6>`), PDF (one section per page), DOCX (sections under Title and Heading paragraphs, tables as
@@ -675,8 +700,9 @@ model and stores the result.
   200 to 1 (zip bombs); a damaged file is reported, not fatal.
 - *Stored index.* Each folder's index is one compact binary file, `indexes/<hash of the folder>.slsx`, in the Search page's folder of
   the storage mode's data folder (`pages/search`; see *Storage modes*): the model's id, the passage settings, every file's
-  fingerprint (relative path, size, modification time, SHA-256), and every passage with its position and text and its embedding as
-  16-bit floats (about 2 bytes per dimension). It is written to a temporary file and moved into place, so an interrupted write never
+  fingerprint (relative path, size, modification time, SHA-256), and every passage with its position and text and its encoding in
+  16-bit floats: the embedding (about 2 bytes per dimension), the (vocabulary id, weight) pairs of a sparse model or the token vectors
+  of a ColBERT model (file version 2; version 1 files, dense only, still load). It is written to a temporary file and moved into place, so an interrupted write never
   damages the last index; a damaged or unknown file is ignored and the folder is indexed again. Choosing the folder (or restoring a
   search from the history) loads its index in the background; a search then needs no indexing, also after a restart.
 - *Incremental updates.* *Index* on an indexed folder only works on what changed: a file whose size and modification time match is
@@ -690,10 +716,11 @@ model and stores the result.
 - *Watch.* With *Keep the index up to date while this page is open* on, the folder is watched; two seconds after the last change an
   incremental update runs (when nothing else is running and an index of the chosen model exists; else it waits for the queue to be
   idle). Leaving the page stops the watcher; coming back checks the folder once.
-- *Search modes.* *Semantic* ranks by cosine similarity of the embeddings (the question is embedded with the model's `query` prompt when
-  it has one). *Keyword* ranks by BM25 (k1 1.2, b 0.75, lower-cased letter and digit words) and does not use the model. *Hybrid* takes
+- *Search modes.* *Semantic* ranks by the model: cosine similarity of the embeddings (the question is embedded with the model's `query`
+  prompt when it has one), the sparse dot product or MaxSim. *Keyword* ranks by BM25 (k1 1.2, b 0.75, lower-cased letter and digit words) and does not use the model. *Hybrid* takes
   the top 50 of each ranking and combines them by reciprocal rank fusion (`sum 1 / (60 + rank)`), which finds paraphrases and exact
-  names, numbers and error codes together. The score shown is the cosine similarity (semantic), the share of the best BM25 score
+  names, numbers and error codes together (with a sparse or ColBERT index as with a dense one). The score shown is the cosine similarity,
+  dot product or mean MaxSim (semantic), the share of the best BM25 score
   (keyword) or of the best possible fused score (hybrid); the reranker's own score when reranked.
 - *Results.* Each result shows its rank (`[1]`), score, file (relative to the folder), its place (`page 3`, `slide 2 · Results`,
   `line 41 · Install`, `sheet 1 · Prices`) and the passage with the words of the question highlighted. *Open* opens the document in
@@ -709,10 +736,20 @@ model and stores the result.
 
 Indexing and searching are runs of the queue (progress per document, cancel, history), the history restores a past search with its
 parameters, and every search keeps `results.json` in the outputs. Presets *Precise*, *Balanced* and *Context*.
-With a reranking model resident (kind *Reranker*, e.g. ms-marco-MiniLM-L6-v2, bge-reranker or Qwen3-Reranker), the *Rerank results*
-switch appears: a search then takes the nearest 4x *Results* passages (at least 20) from the index (from the chosen mode), scores each
-against the question with the reranker (a cross-encoder reads both together) and lists the best of them by the reranker's score; the
-run records the reranker in its metadata. The same model answers `/v1/rerank` (also `/v2/rerank`, `/rerank`) of the embedded server.
+With a reranking model resident (kind *Reranker*, e.g. ms-marco-MiniLM-L6-v2, bge-reranker or Qwen3-Reranker, or a ColBERT model, whose
+client is also an `ITextReranker`), the *Rerank results* switch appears and the *Rerank* picker lists them: a search then takes the
+nearest 4x *Results* passages (at least 20) from the index (from the chosen mode), scores each against the question with the reranker
+(a cross-encoder reads both together; ColBERT scores by MaxSim, truncating each passage to its document length) and lists the best of
+them by the reranker's score; the run records the reranker in its metadata. The same model answers `/v1/rerank` (also `/v2/rerank`, `/rerank`) of the embedded server.
+
+**Classify** (kinds `text-classification`, `zero-shot-classification` and `token-classification`; `ITextClassifier`, `IZeroShotTextClassifier`,
+`ITokenClassifier`; *Text* → *Classify*). One page, the mode follows the loaded model's kind. The input is a text box. *Text classification*
+(sentiment, topic, emotion models) lists the labels of the model's head, best first, as score bars (*Labels shown* and *Scoring*: Auto, Softmax,
+Sigmoid or None). An NLI model (*zero-shot*; a label starting with "entail") shows a box for candidate labels (comma or line separated) and the
+*Hypothesis template* (`{}` stands for the label) and *Multi-label* parameters; without candidates it classifies with the labels of its own head.
+*Token classification* (NER, part-of-speech) shows the text with its entities highlighted in the color of their label, a list of them (label,
+text, confidence, character range) and an *Aggregation* choice (None, Simple, First, Average, Max). Results are kept in the run history, copy to
+the clipboard and export as JSON.
 
 **Time series** (forecasting, `time-series`, `ITimeSeriesForecaster`; Chronos, Chronos-Bolt, TimesFM and Moirai). The input is a CSV, TSV or semicolon-separated file (choose, or drop it on the page). Its numeric
 columns are the series (empty or non-numeric cells are missing values); a leading column of dates is the time axis. *Column* picks the series to forecast (the first numeric column
@@ -726,6 +763,30 @@ the history restores the forecast and the parameters. A file that cannot be read
 Models with covariate support (Chronos-2) list the other numeric columns as *Covariates*: each ticked column is a related series the model draws on, and the forecast is still of the chosen
 column. A covariate marked *Known in future* takes its values in the rows after the target's last observed value (leave those target cells empty) as its future; the horizon is then that
 number of rows unless set, a longer horizon pads the future with unknown values and a shorter one truncates it. Other covariates are past-only. The run records the covariates in its metadata.
+
+**3D** (`3d-generation`, `IMeshGenerator`; under *Images*). The page for image-to-3D and reconstruction models. The engine runs TripoSR
+(`stabilityai/TripoSR`: add the downloaded folder, or its `model.ckpt`, to the library; the library recognizes it by its checkpoint, it has no
+`config.json`); Hunyuan3D, TRELLIS and VGGT are planned. The page runs any model whose task client is an `IMeshGenerator`. The input is an image (choose, or drop it on the page), and for models that take one (`MeshGeneratorCapabilities.AcceptsPrompt`)
+a prompt; a text-only model hides the image. The options are *Detail* (the marching-cubes grid: 128, 256, 384 or 512 cells per side), *Remove background* (see below),
+*Object size* (the share of the image the object fills after cropping) and, for models that denoise (`Denoises`: Hunyuan3D, TRELLIS), *Steps*, *Guidance*
+and *Seed*; presets *Draft*, *Default* and *Fine*. The result is shown in an orbit viewer (`Controls/MeshViewer`, drawn by the software rasterizer
+`MeshRasterizer`: depth buffer, smooth two-sided shading of the vertex colours, points as small squares, so it needs no GPU and renders the same in the
+headless tests): drag to turn, the wheel or + / - to zoom, the arrow keys to turn in steps, a double click, Home or *Reset view* for the three-quarter view.
+A large mesh renders at half resolution while it is dragged. Below the viewer: vertices, triangles (or points), the size along each axis and whether there are
+vertex colours. *Export GLB*, *Export OBJ* and *Export PLY* write the object (`Sharplight.ThreeD.MeshFiles`). Every run keeps `preview.png` (the gallery
+thumbnail), `mesh.glb` and `mesh.ply`; the history restores the object from `mesh.ply` with the parameters.
+*Remove background* cuts the object out before the model sees it. When a matting model is loaded (BiRefNet or RMBG-2.0, kind `image-segmentation-semantic`),
+the page shows *Remove the background with* and a picker of the resident segmentation models: the chosen one runs on the image first and its matte goes to the
+3D model as the object's alpha (`MeshGenerationRequest.ForegroundAlpha`), which works for photos. The run then also keeps the cut-out as `cutout.png` (RGBA) and
+records the background model in its metadata. Without a matting model, with the box unticked, or when the chosen model gives no matte (SegFormer returns labels
+only; the page says so) or fails, the 3D model removes the background itself, which only handles a plain background around the object.
+An input file that is already cut out — an RGBA PNG or a WebP with alpha whose transparency is not all-opaque (the input block then says *with
+transparency*) — is its own matte, as in TripoSR's `run.py`, which skips rembg for such files: with *Remove background* on, the file's alpha goes to the
+3D model as `ForegroundAlpha` and no background model runs (the picker hides; the file's alpha wins over a resident matting model because the
+user cut the object out on purpose). The run keeps `cutout.png` and records `background: file alpha`. With *Remove background* off the alpha is
+dropped, as `run.py --no-remove-bg` converts to RGB. Turn *Remove background* off for an image that is already cut out on gray.
+
+![3D](images/studio/studio-3d.png)
 
 **Vision** (one page for `image-classification`, `image-embedding`, `object-detection`, `depth-estimation`, `image-segmentation`, `ocr` and `image-upscaling`; the mode follows the
 kind of the chosen model, and the parameters that do not apply are hidden). Choose or drop an image (PNG through the engine's codec,
@@ -761,8 +822,16 @@ with a small built-in font (upper-case letters, digits and basic punctuation).
 *Embedding and reranking models* are recognized without a package: a Hugging Face folder by its `config.json` (an encoder `...Model`
 architecture of a BERT-like type, a sentence-transformers `modules.json` or "embed" in the name: embeddings; an encoder
 `...ForSequenceClassification` with one label, or "rerank" in the name: reranker; a Qwen3-TTS configuration: text to speech) and a
-GGUF file by its architecture (`bert`, `nomic-bert`, `jina-bert-*`; a ranking `pooling_type` or "rerank" in the name: reranker). A
-package whose graphs include `classify` is a reranker. They load through the load panel without context and cache settings.
+GGUF file by its architecture (`bert`, `nomic-bert`, `jina-bert-*`; a ranking `pooling_type` or "rerank" in the name: reranker). An encoder `...ForSequenceClassification` with several labels
+is a *Text classification* model (*Zero-shot classification* when `id2label` has a label starting with "entail"), a `...ForTokenClassification`
+a *Token classification* model (bert, roberta, xlm-roberta, deberta-v2, modernbert; a single label or "rerank" in the name stays a reranker). A
+package whose graphs include `classify` is a reranker unless its classifier labels (the `classifier.labels` metadata, else the `classifier_labels`
+property) number more than one; a package with the `classify_tokens` graph is a token classifier. These kinds load like the embedding kinds, with
+the embedding load defaults, and open the Classify page. ColBERT folders (`architectures` `HF_ColBERT`, or a PyLate
+`config_sentence_transformers.json` with `similarity_fn_name` `MaxSim`) are *Multi-vector embedding* models and SPLADE folders (a
+`modules.json` with `SpladePooling`) *Sparse embedding* models; their packages are told apart by the `late_interaction.query_marker`
+metadata and the `sparse_embed` graph (they import as encoder text-generation models). They load through the load panel without context
+and cache settings, with the embedding load defaults, and open the Search page.
 
 The library recognizes the image models without a package: a diffusers folder (`model_index.json`), a single-file checkpoint (its
 safetensors header or GGUF tensor table names the UNet, or a GGUF names a diffusion transformer such as FLUX; a `.ckpt` only by its
@@ -884,7 +953,8 @@ them as one physical GPU with two providers:
 - The device lists (load options, Settings > Engine > Load defaults) show both, told apart by the provider: *NVIDIA RTX ... (Vulkan)* and
   *NVIDIA RTX ... (CUDA)*. A GPU with a single provider is listed as before.
 - **Vulkan is the default.** Providers register in the order Vulkan, CPU, CUDA, and the device list puts the entry of the chosen provider first, so the first
-  entry, the default device and every load that names no provider run on Vulkan.
+  entry, the default device and every load that names no provider run on Vulkan. Discrete GPUs come before integrated ones, so an integrated GPU
+  that the Vulkan loader lists first is not the default device (it can still be picked).
 - **Settings > Engine > Compute devices** has a picker per GPU: *Automatic* (Vulkan until per-device data says CUDA is faster: `IProviderPerformanceHints`
   is the hook, `NoProviderHints` the current implementation), *Vulkan* or *CUDA*. The choice is saved by GPU identity (`DeviceProviders` in the settings), moves
   the default device to that GPU's entry of the chosen provider, and applies at once to loads that do not pick a device entry themselves. The load options
@@ -1076,9 +1146,11 @@ packages in both themes.
   per graph.
 - **Fit estimates.** The load panel's estimate is the engine's own, but free memory can change before the load (other
   applications; the figures are read again every 5 seconds while the panel is open). Its activation figure is the engine's upper bound
-  for the prompt batch (about 3 GiB for Gemma 4 31B at 512 rows). Download badges are approximate: they know the file sizes and, where
-  readable, the attention dimensions, not the exact graph. The feed's memory figures are those of the plain graph (a row per position in
-  every cache), so the feed overstates sliding-window models that the session path sizes with window rings (Gemma 4, gpt-oss).
+  for the prompt batch (one logits row for a single-sequence session, about 1.2 GiB for Gemma 4 31B at 512 rows; a row per slot and draft
+  token with several slots). Download badges are approximate: they know the file sizes and, where readable, the attention dimensions, not
+  the exact graph. The feed's memory figures are the single-sequence session's (window rings for sliding-window layers) in packages built
+  after #30; older packages carry the plain graph's (a row per position in every cache), which overstates sliding-window models (Gemma 4,
+  gpt-oss). With several slots the window layers share a pool sized per slot like the session's rings, so the per-slot figure is close but not exact.
 - **KV cache types.** F16, Q8_0, Q4_0 and F32 are offered on every device; quantized caches have kernels on the CPU, Vulkan and CUDA
   (docs/kv-cache.md), and a cache whose rows are not whole 32-value blocks stays F16 (the panel then shows no saving).
 - **Compatibility checks.** They are likely verdicts, not guarantees: a GGUF header that maps can still fail on something only its

@@ -131,7 +131,7 @@ internal static class FfmpegCodecs
     public static readonly FfmpegCodec HevcMediaFoundation = MediaFoundation(VideoCodecs.HevcMediaFoundation, "HEVC (Media Foundation)", "hevc_mf");
 
     /// <summary>The hardware encoders, in the order they are offered after the software codecs.</summary>
-    public static readonly FfmpegCodec[] Hardware = [H264Nvenc, HevcNvenc, Av1Nvenc, H264VideoToolbox, HevcVideoToolbox, H264MediaFoundation, HevcMediaFoundation];
+    public static readonly IReadOnlyList<FfmpegCodec> Hardware = [H264Nvenc, HevcNvenc, Av1Nvenc, H264VideoToolbox, HevcVideoToolbox, H264MediaFoundation, HevcMediaFoundation];
 
     private static FfmpegCodec Nvenc(string id, string name, string encoder, string[] pixelFormats) => new()
     {

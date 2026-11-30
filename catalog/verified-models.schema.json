@@ -86,7 +86,11 @@
               "audio-generation",
               "time-series",
               "embeddings",
-              "reranker"
+              "reranker",
+              "text-classification",
+              "zero-shot-classification",
+              "token-classification",
+              "3d-generation"
             ]
           },
           "family": {

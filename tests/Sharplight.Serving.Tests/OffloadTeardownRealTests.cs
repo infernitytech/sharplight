@@ -56,7 +56,7 @@ public sealed class OffloadTeardownRealTests
         bool offloaded = providerName != "cpu";
         string path = offloaded ? MoePath : CpuPath;
         Assert.SkipUnless(File.Exists(path), "model not found");
-        var cpuProvider = new CpuExecutionProvider();
+        var cpuProvider = new CpuProvider();
         using var cpu = cpuProvider.OpenDevice(cpuProvider.GetDevices()[0]);
         // Disposed last: the provider after the devices, the devices after the models (the order of a stopping process).
         using var cuda = providerName == CudaProvider.ProviderName ? new CudaProvider() : null;
@@ -114,11 +114,11 @@ public sealed class OffloadTeardownRealTests
         }
     }
 
-    /// <summary>Opens the first device of <paramref name="provider"/> (the default catalog has no CUDA provider: the test creates it).</summary>
+    /// <summary>Opens the default device of <paramref name="provider"/> (the default catalog has no CUDA provider: the test creates it).</summary>
     private static IComputeDevice OpenGpu(DevicePool pool, IExecutionProvider? provider, string providerName)
     {
         Assert.SkipUnless(provider is not null && provider.CheckAvailability().IsAvailable && provider.GetDevices().Count > 0, $"no {providerName} device");
-        return pool.Open(provider, provider.GetDevices()[0], new DeviceOptions { MemoryBudget = GpuBudget });
+        return pool.Open(provider, TestHost.DefaultDevice(provider)!, new DeviceOptions { MemoryBudget = GpuBudget });
     }
 
     private static async Task<string> GenerateAsync(ModelHost host, int tokens)

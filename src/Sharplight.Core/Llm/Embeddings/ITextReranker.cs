@@ -12,7 +12,7 @@ namespace Sharplight.Llm.Embeddings;
 /// <code>
 /// services.AddTextReranker(o => { o.ModelPath = "bge-reranker-v2-m3.slm"; o.Devices = [slot]; });
 /// var reranker = provider.GetRequiredService&lt;ITextReranker&gt;();
-/// RerankResult result = await reranker.RerankAsync("what is a vector?", ["a quantity with direction", "a kind of animal"]);
+/// TextRerankingResult result = await reranker.RerankAsync("what is a vector?", ["a quantity with direction", "a kind of animal"]);
 /// // result.Scores[i] in [0, 1] belongs to documents[i]; sort descending to rank.
 /// </code>
 /// </example>
@@ -27,5 +27,5 @@ public interface ITextReranker : ITaskClient
     /// <param name="options">Instruction and truncation, or <see langword="null"/> for the defaults.</param>
     /// <param name="cancellationToken">Cancels the request before it runs.</param>
     /// <returns>The scores, logits and token counts, in document order.</returns>
-    public Task<RerankResult> RerankAsync(string query, IReadOnlyList<string> documents, RerankOptions? options = null, CancellationToken cancellationToken = default);
+    public Task<TextRerankingResult> RerankAsync(string query, IReadOnlyList<string> documents, TextRerankingOptions? options = null, CancellationToken cancellationToken = default);
 }

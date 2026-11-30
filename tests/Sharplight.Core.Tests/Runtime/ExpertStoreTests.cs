@@ -7,7 +7,7 @@ namespace Sharplight.Core.Tests.Runtime;
 
 /// <summary>
 /// The cache of routed experts left on disk (<see cref="ExpertStore"/>): an acquired expert's bytes are the stored ones, repeated experts
-/// hit, the least recently used expert no pass holds is evicted, held experts never are, prefetches count as hits, and the decision to
+/// hit, the least used expert no pass holds is evicted (the least recently used among equals), held experts never are, prefetches count as hits, and the decision to
 /// leave experts on disk follows the host budget and the cache asked for.
 /// </summary>
 public sealed unsafe class ExpertStoreTests
@@ -168,6 +168,113 @@ public sealed unsafe class ExpertStoreTests
         }
     }
 
+    /// <summary>
+    /// Frequency-aware eviction: with every slot holding an expert used at least twice (the segmented LRU would evict its least recently
+    /// used, the most used expert here), the expert used least goes first, and a newcomer used once is the next to go.
+    /// </summary>
+    [Fact]
+    public void TheMostUsedExpertOutlivesMoreRecentLessUsedOnes()
+    {
+        var (file, gate, _, gateData, _) = Weights();
+        using var __ = file;
+        using var store = Store();
+        store.TryRegister(gate, "blk.0#experts", 2);
+        var tensor = store.Find(gate)!;
+        var pointers = new nint[Experts];
+        fixed (nint* p = pointers)
+        {
+            store.ChunkExperts(tensor);
+            Assert.Equal(64, store.Statistics.CacheSlots);
+            void Use(int expert, int times)
+            {
+                UseExpert(store, tensor, pointers, expert, times);
+            }
+
+            for (int e = 110; e < Experts; e++)
+            {
+                Use(e, 1);   // flushes the load-time probe's experts out of the cache
+            }
+
+            Use(0, 10);
+            for (int e = 1; e < 64; e++)
+            {
+                Use(e, 2);
+            }
+
+            Use(100, 1);   // evicts expert 1 (two uses, the oldest of those)
+            Use(101, 1);   // evicts expert 100 (one use)
+            store.ResetStatistics();
+            Use(0, 1);
+            Use(101, 1);
+            Use(2, 1);
+            Assert.Equal(3, store.Statistics.Hits);
+            Use(1, 1);
+            Use(100, 1);
+            Assert.Equal(2, store.Statistics.Misses);
+            AssertExpert((byte*)pointers[100], gateData, 100);
+        }
+    }
+
+    /// <summary>
+    /// A prefetch into a pool whose experts were all used twice: under the frequency policy each newcomer (used once) is the least frequent
+    /// slot, so the slots the prefetch takes must not be evictable before their reads are submitted. Earlier, every newcomer after the first
+    /// took the previous newcomer's slot, so several reads filled one slot and the experts read ahead were lost or held another's bytes.
+    /// </summary>
+    [Fact]
+    public void APrefetchKeepsEveryExpertItReads_AlsoWhenNewcomersAreTheLeastFrequent()
+    {
+        var (file, gate, _, gateData, _) = Weights();
+        using var __ = file;
+        using var store = Store();
+        store.TryRegister(gate, "blk.0#experts", 2);
+        var tensor = store.Find(gate)!;
+        var pointers = new nint[Experts];
+        fixed (nint* p = pointers)
+        {
+            store.ChunkExperts(tensor);
+            for (int e = 136; e < Experts; e++)
+            {
+                UseExpert(store, tensor, pointers, e, 1);   // flushes the load-time probe's experts out of the cache
+            }
+
+            for (int e = 0; e < 64; e++)
+            {
+                UseExpert(store, tensor, pointers, e, 2);
+            }
+
+            int[] ahead = Enumerable.Range(100, 16).ToArray();
+            store.Prefetch(tensor, null, ahead);
+            store.ResetStatistics();
+            store.Acquire(tensor, null, ahead, (byte**)p, null, false);
+            try
+            {
+                Assert.Equal(0, store.Statistics.Misses);
+                Assert.Equal(ahead.Length, store.Statistics.ReadAhead);
+                Assert.Equal(ahead.Length, ahead.Select(e => pointers[e]).Distinct().Count());
+                foreach (int e in ahead)
+                {
+                    AssertExpert((byte*)pointers[e], gateData, e);
+                }
+            }
+            finally
+            {
+                store.Release(tensor, null, ahead);
+            }
+        }
+    }
+
+    private static void UseExpert(ExpertStore store, DiskExpertTensor tensor, nint[] pointers, int expert, int times)
+    {
+        fixed (nint* p = pointers)
+        {
+            for (int i = 0; i < times; i++)
+            {
+                store.Acquire(tensor, null, [expert], (byte**)p, null, false);
+                store.Release(tensor, null, [expert]);
+            }
+        }
+    }
+
     [Fact]
     public void MoreExpertsThanFreeSlotsAtOnceFail_AndLeaveTheCacheUsable()
     {
@@ -269,5 +376,115 @@ public sealed unsafe class ExpertStoreTests
         {
             Assert.Equal(cache ?? host - other - ExpertStore.HostReserve, store.CacheBytes);
         }
+    }
+
+    [Fact]
+    public void AFirstChunkPredictionTakesOnlyTheRoomTheChunksLeave()
+    {
+        var (file, gate, down, gateData, _) = Weights();
+        using var _ = file;
+        var nextData = Enumerable.Range(0, Experts * ExpertFloats).Select(i => 0.5f * i).ToArray();
+        var next = file.AddF32("blk.1.ffn_gate_exps.weight", nextData, Experts, 30, 100);
+        using var store = Store();
+        store.TryRegister(gate, "blk.0#experts", 2);
+        store.TryRegister(down, "blk.0#experts", 2);
+        store.TryRegister(next, "blk.1#experts", 2);
+        var gate0 = store.Find(gate)!;
+        var down0 = store.Find(down)!;
+        var gate1 = store.Find(next)!;
+        var pointers = new nint[Experts];
+        int[] Range(int start, int count) => [.. Enumerable.Range(start, count)];
+        fixed (nint* p = pointers)
+        {
+            // One pool of 64 slots, chunks of 16: the predicted pass reads at most its first 16 experts, and only into slots beyond 32 (a pair's
+            // chunk, or a chunk and the next one read ahead).
+            Assert.Equal(16, store.ChunkExperts(gate0));
+            store.Predict([gate1], "blk.1#experts", Range(0, 24), [], readAhead: true, firstChunk: true);
+            store.Acquire(gate0, null, Range(0, 24), (byte**)p, null, false);
+            Assert.Equal(8, store.Statistics.PredictedReads);   // 40 takeable
+            store.Prefetch(gate0, null, Range(24, 16));
+            store.Release(gate0, null, Range(0, 24));
+
+            // The next chunk holds fewer slots: the waiting prediction reads its other 8 (40 takeable again), and the chunk was read ahead whole.
+            long readAhead = store.Statistics.ReadAhead;
+            store.Acquire(gate0, null, Range(24, 16), (byte**)p, null, false);
+            Assert.Equal(16, store.Statistics.ReadAhead - readAhead);
+            Assert.Equal(16, store.Statistics.PredictedReads);
+            store.Release(gate0, null, Range(24, 16));
+            store.Acquire(down0, null, Range(0, 16), (byte**)p, null, false);
+            store.Release(down0, null, Range(0, 16));
+            Assert.Equal(16, store.Statistics.PredictedReads);
+            long misses = store.Statistics.Misses;
+
+            // The predicted layer arrives: the 16 predicted experts were read ahead, the rest it reads itself.
+            store.Acquire(gate1, null, Range(0, 24), (byte**)p, null, false);
+            foreach (int e in Range(0, 24))
+            {
+                AssertExpert((byte*)pointers[e], nextData, e);
+            }
+
+            store.Release(gate1, null, Range(0, 24));
+            Assert.Equal(8, store.Statistics.Misses - misses);
+            store.Acquire(gate0, null, [100], (byte**)p, null, false);
+            AssertExpert((byte*)pointers[100], gateData, 100);
+            store.Release(gate0, null, [100]);
+        }
+
+        var stats = store.Statistics;
+        Assert.Equal(16, stats.PredictedReads);
+        Assert.Equal(16, stats.PredictedUsed);
+        Assert.Equal(1, stats.ChunkPredictions);
+    }
+
+    [Fact]
+    public void AChunkedPassHoldsThePredictionBack_ThenReadsItAheadWhole_AndItsChunksKeepTheRestPredicted()
+    {
+        var (file, gate, _, gateData, _) = Weights();
+        using var _ = file;
+        var nextData = Enumerable.Range(0, Experts * ExpertFloats).Select(i => 0.5f * i).ToArray();
+        var next = file.AddF32("blk.1.ffn_gate_exps.weight", nextData, Experts, 30, 100);
+        using var store = Store();
+        store.TryRegister(gate, "blk.0#experts", 2);
+        store.TryRegister(next, "blk.1#experts", 2);
+        var gate0 = store.Find(gate)!;
+        var gate1 = store.Find(next)!;
+        var pointers = new nint[Experts];
+        int[] Range(int start, int count) => [.. Enumerable.Range(start, count)];
+        fixed (nint* p = pointers)
+        {
+            // One pool of 64 slots, chunks of 16. The chunked pass of layer 0 does not submit layer 1's first-chunk prediction.
+            Assert.Equal(16, store.ChunkExperts(gate0));
+            store.Predict([gate1], "blk.1#experts", Range(0, 40), [], readAhead: true, firstChunk: true);
+            store.Acquire(gate0, null, Range(0, 16), (byte**)p, null, false, chunked: true);
+            Assert.Equal(0, store.Statistics.PredictedReads);
+            store.Release(gate0, null, Range(0, 16));
+            store.EndChunkedPass(gate0);
+
+            // Once its reads are done, every predicted expert is read ahead (not only the first chunk), keeping a chunk of the pool takeable.
+            // (The store's probe of the drive may have cached a few of them already.)
+            store.ReadAheadPredictions();
+            Assert.True(store.HoldsOrReads(gate1, Range(0, 40)));
+            Assert.InRange(store.Statistics.PredictedReads, 32, 40);
+
+            // Layer 1's first chunk: the other 24 predicted experts stay predicted, so reads that fill the takeable slots do not evict them.
+            long misses = store.Statistics.Misses;
+            store.Acquire(gate1, null, Range(0, 16), (byte**)p, null, false, chunked: true);
+            store.Prefetch(gate0, null, Range(100, 40));
+            store.Release(gate1, null, Range(0, 16));
+            store.Acquire(gate1, null, Range(16, 24), (byte**)p, null, false, chunked: true);
+            foreach (int e in Range(16, 24))
+            {
+                AssertExpert((byte*)pointers[e], nextData, e);
+            }
+
+            store.Release(gate1, null, Range(16, 24));
+            store.EndChunkedPass(gate1);
+            Assert.Equal(misses, store.Statistics.Misses);
+            store.Acquire(gate0, null, [100], (byte**)p, null, false);
+            AssertExpert((byte*)pointers[100], gateData, 100);
+            store.Release(gate0, null, [100]);
+        }
+
+        Assert.True(store.Statistics.PredictedUsed >= store.Statistics.PredictedReads);   // every predicted read was used
     }
 }

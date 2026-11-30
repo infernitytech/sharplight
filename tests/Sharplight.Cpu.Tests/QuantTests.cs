@@ -228,7 +228,8 @@ public unsafe class QuantTests
 
     /// <summary>
     /// With integer dots enabled the activations are quantized to 8 bits per 32 values: the result stays within the
-    /// quantization error (relative to the output norm) and the GEMM rows (40 tokens) remain exact.
+    /// quantization error (relative to the output norm). The GEMM rows (40 tokens) run the integer GEMM where the tier has one
+    /// (<see cref="IntGemm"/>, same error bound), else the f32 GEMM and remain exact.
     /// </summary>
     [Theory, MemberData(nameof(IntDotMatMulCases))]
     public void MatMulWithIntDotMatchesReference(string type, int tokens) => MatMulCheck(type, tokens, intDot: true);
@@ -273,7 +274,8 @@ public unsafe class QuantTests
             }
         }
 
-        if (!intDot || tokens >= MatMulOp.IntDotGemmMinRows)
+        // With integer dots the f32 GEMM (exact activations) serves prompt-sized rows only where there is no integer GEMM tile.
+        if (!intDot || (!IntGemm.Enabled && tokens >= MatMulOp.IntDotGemmMinRows))
         {
             Kit.AssertClose(exp, y, 2e-3, 1e-4, type);
             return;

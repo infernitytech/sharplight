@@ -51,8 +51,16 @@ internal static class ModelKindCatalog
         new(ModelKinds.TextEmbedding, "Text embedding", "IconEmbed", [], Runnable: true),
         new(Reranker, "Reranker", "IconEmbed", [], Runnable: true),
         new(ModelKinds.TextReranking, "Text reranking", "IconEmbed", [], Runnable: true),
+        // ColBERT (late interaction: token vectors scored by MaxSim; also a reranker) and SPLADE (sparse vocabulary weights): Search indexes them.
+        new(ModelKinds.MultiVectorEmbedding, "Multi-vector embedding", "IconEmbed", [], Runnable: true),
+        new(ModelKinds.SparseEmbedding, "Sparse embedding", "IconEmbed", [], Runnable: true),
+        // Encoder classifiers (*ForSequenceClassification, *ForTokenClassification): the Classify page runs them.
+        new(ModelKinds.TextClassification, "Text classification", "IconTag", [], Runnable: true),
+        new(ModelKinds.ZeroShotClassification, "Zero-shot classification", "IconTag", [], Runnable: true),
+        new(ModelKinds.TokenClassification, "Token classification", "IconTag", [], Runnable: true),
         new(ModelKinds.TimeSeriesForecasting, "Time series", "IconStats", [ModelTask.TimeSeries], Runnable: true),
-        new("3d-generation", "3D", "IconCube", [ModelTask.ThreeD], Runnable: false),
+        // 3D runs image-to-mesh models (TripoSR, #27).
+        new(ModelKinds.ThreeDGeneration, "3D", "IconCube", [ModelTask.ThreeD], Runnable: true),
         new("bio", "Bio", "IconBio", [ModelTask.Bio], Runnable: false),
         new("robotics", "Robotics", "IconChip", [ModelTask.Robotics], Runnable: false),
         new(Other, "Other", "IconModels", [ModelTask.Other], Runnable: false),

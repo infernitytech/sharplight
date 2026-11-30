@@ -16,7 +16,8 @@ namespace Sharplight.Import.Gguf;
 /// variant of the hyper-connections (see the Xing40 part), <c>kimi-k3</c> / <c>kimi-k31</c> attention residuals, situ and latent MoE on
 /// Kimi-Linear (see the KimiK3 part), <c>hy_v4_flash</c> (Hy4-flash: hyper-connections, sliding and pooled-indexer layers, sandwich norms,
 /// latent MoE and Engram; see the HyV4Flash part), <c>raon1</c> (Raon-1 mini: RDA, NoPE gated latent attention and Raon_mHC, see the Raon1
-/// part) and <c>raon1nano</c> (Raon-1 nano, KRAFTON's llama.cpp fork: fused tensors, per-layer embeddings and an MTP block, see the Raon1 part).
+/// part), <c>raon1nano</c> (Raon-1 nano, KRAFTON's llama.cpp fork: fused tensors, per-layer embeddings and an MTP block, see the Raon1 part)
+/// and <c>gigachat4</c> (GigaChat4, ai-sage's converter: Gated DeltaNet layers and gated norms, see the GigaChat4 part).
 /// </summary>
 internal sealed partial class LatentDecoderGgufMapping : IGgufArchitectureMapping, IGgufSplitMapping
 {
@@ -29,7 +30,7 @@ internal sealed partial class LatentDecoderGgufMapping : IGgufArchitectureMappin
     private const int GatingSigmoid = 2;
 
     /// <inheritdoc/>
-    public IReadOnlyList<string> GgufArchitectures { get; } = ["deepseek2", "minicpm3", "mistral4", "plm", "kimi-linear", "bailingmoe3", "deepseek32", "glm-dsa", "glm5-next", "mistral-large4", "dots3note", "xing4_0", "kimi-k3", "kimi-k31", "hy_v4_flash", "raon1", "raon1nano"];
+    public IReadOnlyList<string> GgufArchitectures { get; } = ["deepseek2", "minicpm3", "mistral4", "plm", "kimi-linear", "bailingmoe3", "deepseek32", "glm-dsa", "glm5-next", "mistral-large4", "dots3note", "xing4_0", "kimi-k3", "kimi-k31", "hy_v4_flash", "raon1", "raon1nano", "gigachat4"];
 
     /// <inheritdoc/>
     public string Architecture => "latent_decoder";
@@ -133,6 +134,11 @@ internal sealed partial class LatentDecoderGgufMapping : IGgufArchitectureMappin
             AddHyV4FlashHyperParameters(md, a, g);
         }
 
+        if (IsGigaChat4(g))
+        {
+            AddGigaChat4HyperParameters(md, a, g);
+        }
+
         // Mistral 4 / Mistral Large 3: Llama-4-style query temperature beyond the original context.
         if (g.Float("attention.temperature_scale", 0f) is var temperature && temperature != 0f)
         {
@@ -195,6 +201,55 @@ internal sealed partial class LatentDecoderGgufMapping : IGgufArchitectureMappin
         => g.GgufArchitecture == "deepseek2" && g.Int("expert_gating_func", 1) == GatingSigmoid && g.Int("expert_count", 0) == DeepSeekV3Experts
             && g.Int("expert_used_count", 0) == DeepSeekV3ExpertsUsed ? DeepSeekV3Groups : 1;
 
+    /// <summary>The latent decoder's per-layer tensors (GGUF suffix to canonical suffix), for the importance matrix's name inversion (<see cref="GgufLayerNames"/>).</summary>
+    internal static IReadOnlyDictionary<string, string> LayerTensors => s_layer;
+
+    /// <summary>
+    /// The per-layer tables <paramref name="ggufArchitecture"/> reads outside its delta layers before <see cref="LayerTensors"/>, in
+    /// <see cref="MapWeightName"/>'s order (GGUF suffix to canonical suffix; the importance matrix's llama.cpp names, <see cref="GgufLayerNames"/>).
+    /// </summary>
+    /// <param name="ggufArchitecture">The lower-case GGUF architecture.</param>
+    internal static IEnumerable<IReadOnlyDictionary<string, string>> ArchitectureLayerTensors(string ggufArchitecture)
+    {
+        if (ggufArchitecture == "raon1nano")
+        {
+            yield return s_raon1Nano;
+        }
+
+        if (ggufArchitecture is "glm5-next" or "xing4_0" or "hy_v4_flash" or "raon1" or "raon1nano")
+        {
+            yield return s_hyperConnections;
+        }
+
+        switch (ggufArchitecture)
+        {
+            case "glm5-next":
+                yield return s_poolIndexer;
+                break;
+            case "hy_v4_flash":
+                yield return s_hyV4Flash;
+                break;
+            case "kimi-k3" or "kimi-k31":
+                yield return s_kimiK3;
+                break;
+            case "raon1" or "raon1nano":
+                yield return s_raon1;
+                break;
+            case "mistral-large4":
+                yield return s_mistralLarge4;
+                break;
+            case "dots3note":
+                yield return s_dots3Note;
+                break;
+            case "bailingmoe3":
+                yield return s_bailing3Gate;
+                break;
+        }
+    }
+
+    /// <summary>Ling 3's one sigmoid gate per head (<see cref="MapWeightName"/> reads it before <see cref="LayerTensors"/>).</summary>
+    private static readonly Dictionary<string, string> s_bailing3Gate = new(StringComparer.Ordinal) { ["attn_gate.weight"] = "attention.gate.weight" };
+
     /// <summary>Per-layer tensors, GGUF suffix to canonical suffix.</summary>
     private static readonly Dictionary<string, string> s_layer = new(StringComparer.Ordinal)
     {
@@ -240,6 +295,11 @@ internal sealed partial class LatentDecoderGgufMapping : IGgufArchitectureMappin
     /// <inheritdoc/>
     public string? MapWeightName(string name, GgufMetadataView g)
     {
+        if (IsGigaChat4(g) && MapGigaChat4Name(name, g) is { } gigaChat4)
+        {
+            return gigaChat4;
+        }
+
         if (GgufTensorNames.MapGlobal(name) is { } globalName)
         {
             return globalName;
@@ -332,9 +392,9 @@ internal sealed partial class LatentDecoderGgufMapping : IGgufArchitectureMappin
             return $"layers.{layer}.{dots}";
         }
 
-        if (IsBailing3(g) && suffix == "attn_gate.weight")
+        if (IsBailing3(g) && s_bailing3Gate.TryGetValue(suffix, out var gate))
         {
-            return $"layers.{layer}.attention.gate.weight";   // one sigmoid gate per head
+            return $"layers.{layer}.{gate}";   // one sigmoid gate per head
         }
 
         return s_layer.TryGetValue(suffix, out var canonical) ? $"layers.{layer}.{canonical}" : null;

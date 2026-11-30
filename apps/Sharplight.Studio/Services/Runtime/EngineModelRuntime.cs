@@ -377,8 +377,11 @@ internal sealed class EngineModelRuntime : IModelRuntime
                 Name = request.Id,
                 Loader = new ObservedLoader(request.Kind switch
                 {
-                    ModelKindCatalog.Embeddings => CreateRetrievalLoader(request, device, task, reranker: false),
-                    ModelKindCatalog.Reranker => CreateRetrievalLoader(request, device, task, reranker: true),
+                    ModelKindCatalog.Embeddings => CreateRetrievalLoader(request, device, task, Sharplight.Models.ModelKinds.TextEmbedding),
+                    ModelKindCatalog.Reranker => CreateRetrievalLoader(request, device, task, Sharplight.Models.ModelKinds.TextReranking),
+                    Sharplight.Models.ModelKinds.MultiVectorEmbedding or Sharplight.Models.ModelKinds.SparseEmbedding
+                        or Sharplight.Models.ModelKinds.TextClassification or Sharplight.Models.ModelKinds.ZeroShotClassification
+                        or Sharplight.Models.ModelKinds.TokenClassification => CreateRetrievalLoader(request, device, task, request.Kind),
                     _ => CreateTaskLoader(request, device, task),
                 }, task.OnInstanceLoaded),
                 Pinned = pinned,
@@ -411,14 +414,23 @@ internal sealed class EngineModelRuntime : IModelRuntime
         return _selector.Usable(chosen);
     }
 
-    /// <summary>The GPUs a model can be split over: one entry per GPU, all of the first GPU's provider.</summary>
+    /// <summary>
+    /// The GPUs a model can be split over: one entry per GPU, all of the first one's provider; integrated GPUs only when there is no
+    /// discrete one (<see cref="ComputeDeviceOption.SplitCandidates"/>).
+    /// </summary>
     private List<ComputeDeviceOption> SplittableGpus()
     {
-        var gpus = _selector.Gpus.Select(gpu => gpu.Effective).ToList();
+        var gpus = ComputeDeviceOption.SplitCandidates(_selector.Gpus.Select(gpu => gpu.Effective));
         return gpus.Count == 0 ? [] : [.. gpus.Where(device => device.Provider == gpus[0].Provider)];
     }
 
-    private TaskModelLoader CreateRetrievalLoader(ModelLoadRequest request, ComputeDeviceOption device, EngineTaskModel model, bool reranker)
+    /// <summary>
+    /// The loader of a retrieval model with the embedding load defaults: dense embeddings and rerankers (their hosted kinds), ColBERT
+    /// (<c>multi-vector-embedding</c>: its client is also the MaxSim reranker), SPLADE (<c>sparse-embedding</c>) and the encoder classifiers
+    /// (<c>text-classification</c>, <c>zero-shot-classification</c>, <c>token-classification</c>: packed encoder runs like the embedders). The encoders
+    /// import as text generation models; the engine's factories pick the client by the model's metadata and graphs.
+    /// </summary>
+    private TaskModelLoader CreateRetrievalLoader(ModelLoadRequest request, ComputeDeviceOption device, EngineTaskModel model, string taskKind)
     {
         var disabled = new HashSet<string>(request.DisabledFeatures, StringComparer.OrdinalIgnoreCase);
         IReadOnlyList<DeviceSlot> slots = device.IsSplit ? SplitSlots(disabled) : [new DeviceSlot { Device = Open(device, disabled) }];
@@ -430,7 +442,7 @@ internal sealed class EngineModelRuntime : IModelRuntime
         options.AllowReducedPrecision = request.Settings.AllowReducedPrecision;
         options.Log = model.OnLoadMessage;
         options.Progress = new SynchronousProgress<LoadProgress>(model.OnLoadProgress);
-        return new TaskModelLoader(reranker ? Sharplight.Models.ModelKinds.TextReranking : Sharplight.Models.ModelKinds.TextEmbedding, options,
+        return new TaskModelLoader(taskKind, options,
             [.. slots.Select(slot => new ComputeDeviceMemoryDomain(slot.Device))], _engine.Services, model.Abandon.Token);
     }
 

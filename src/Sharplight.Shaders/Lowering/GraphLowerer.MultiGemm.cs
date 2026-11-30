@@ -240,6 +240,8 @@ public sealed partial class GraphLowerer
             EmitNativeF16TallMultiGemm(group);
             EmitNativeFp8TallMultiGemm(group);
             EmitNativeFp4MultiGemm(group);
+            EmitNativeMmqMultiGemm(group);
+            EmitMultiGemmDense(group);
             EmitMultiGemm(group);
             foreach (var emit in group.AfterEmit)
             {
@@ -268,8 +270,10 @@ public sealed partial class GraphLowerer
             return;
         }
 
-        Func<Bindings, bool> matvec = b => group.MatvecServes?.Invoke(b) ?? false;
-        Func<Bindings, bool> served = b => group.Serves.Values.Any(serves => serves(b)) || matvec(b);
+        // The multi-output matvec and the int8 MMA GEMM's multi-output form store no bias.
+        Func<Bindings, bool> matvec = b => (group.MatvecServes?.Invoke(b) ?? false) || (group.MmqServes?.Invoke(b) ?? false);
+        Func<Bindings, bool> dense = b => group.DenseServes?.Invoke(b) ?? false;
+        Func<Bindings, bool> served = b => group.Serves.Values.Any(serves => serves(b)) || matvec(b) || dense(b);
         // Batches whose multi-output GEMM stored the bias (int-dot weights' q / k / v biases) need no launch after it; the multi-output
         // matvec stores none.
         Func<Bindings, bool> servedWithoutBias = b => group.Serves.Any(kv => !group.StoresBias.Contains(kv.Key) && kv.Value(b)) || matvec(b);
@@ -278,7 +282,7 @@ public sealed partial class GraphLowerer
         _launchCondition = outer;
         group.AfterEmit.Add(() =>
         {
-            if (group.Serves.Count == 0 && group.MatvecServes is null)
+            if (group.Serves.Count == 0 && group.MatvecServes is null && group.MmqServes is null)
             {
                 return;
             }
@@ -305,20 +309,125 @@ public sealed partial class GraphLowerer
         {
             // gemm_cm2's multi-output form only where the target compiles CUDA C++: on the NVIDIA Vulkan driver gpt-oss-20b's
             // 64-sequence decode step lost 2.5 % with it (16.85 → 17.28 ms; benchmarks.md section 61), the fp8 form gained 1 %.
+            // SHARPLIGHT_MULTI_GEMM_VK_MIN_ROWS enables it there from a batch size on (#160, benchmarks.md section 139).
+            long minRows = MatvecMaxRows + 1;
             if (!family && !_compiler.CompilesCuda(_opt.Target))
             {
-                continue;
+                if (DiagnosticSwitches.MultiGemmVulkanMinRows is not { } vulkanMinRows)
+                {
+                    continue;
+                }
+
+                minRows = Math.Max(minRows, vulkanMinRows);
             }
 
             if (group.Members.All(m => group.Parts.ContainsKey((m, family))))
             {
-                EmitMultiGemm(group, family);
+                EmitMultiGemm(group, family, minRows);
             }
         }
     }
 
-    /// <summary>The multi-output GEMM of <paramref name="group"/> on one kernel family (see <see cref="EmitMultiGemm(MultiGemmGroup)"/>).</summary>
-    private void EmitMultiGemm(MultiGemmGroup group, bool family)
+    /// <summary>The bindings the unsplit multi-output GEMM of <paramref name="matmul"/>'s group leaves to the member's own launches.</summary>
+    private Func<Bindings, bool> OutsideMultiGemmDense(Node matmul)
+        => _multiGemmOf.TryGetValue(matmul, out var group) ? b => !(group.DenseServes?.Invoke(b) ?? false) : _ => true;
+
+    /// <summary>
+    /// Records a member's gemm_cm2 launches for the unsplit multi-output GEMM of its group (<see cref="EmitMultiGemmDense"/>): bf16 / f16 weights, f16
+    /// activations of which no row is scaled (row-ranged copies keep the members' launches and their range launch), an epilogue that
+    /// is a lone bias row.
+    /// </summary>
+    private void NoteMultiGemmDensePart(MatMulPlan p, TensorRef activations, Dictionary<string, string> macros, MatMulEpilogueCode? epilogue,
+        MatMulEpilogueCode? multiBias)
+    {
+        var stored = epilogue ?? multiBias;
+        if (DiagnosticSwitches.MultiGemmDenseMinRows <= 0 || !_multiGemmOf.TryGetValue(p.Node, out var group) || _compiler.CompilesCuda(_opt.Target)
+            || !MultiGemmCandidate(p) || p.RowsPerLead != 1 || p.WeightParts is not null || macros.ContainsKey("X_RS")
+            || (p.W.Type != DataType.BF16 && p.W.Type != DataType.F16)
+            || (stored is not null && EpilogueBias(stored) is null) || !DenseRowsOf(stored?.Output ?? p.Y, p.N))
+        {
+            return;
+        }
+
+        var condition = _launchCondition;
+        if (!group.DenseParts.TryAdd(p.Node, new MultiGemmPart(false, activations, p.W, stored?.Output ?? p.Y, EpilogueBias(stored), macros,
+                b => condition?.Invoke(b) ?? true, p.RowCount, p.X.Shape[0], TokenArg(p.X, 1))))
+        {
+            group.DenseUsable = false;
+        }
+    }
+
+    /// <summary>
+    /// The unsplit multi-output GEMM of a group (matmul.slang gemm_cm2 with MULTI and no SPLITK) on targets without CUDA C++: one launch
+    /// over the concatenated weight rows for the batches whose concatenated grid of 128-row tiles fills a wave (below, wall times are equal: the separate launches overlap). Each
+    /// tile stores dense rows of its member's output (with its bias row). Separate launches run in waves of their own: at 2048 rows on
+    /// 188 SMs (376 workgroups at once) gpt-oss-20b's q [2880 → 4096] is 512 tiles, so a third of the second wave is idle, and k / v
+    /// split K and reduce in a launch each. <c>SHARPLIGHT_MULTI_GEMM_DENSE_MIN_ROWS=0</c> keeps the members' launches.
+    /// </summary>
+    private void EmitMultiGemmDense(MultiGemmGroup group)
+    {
+        if (!group.DenseUsable || group.Members.Count > 3 || !group.Members.All(group.DenseParts.ContainsKey))
+        {
+            return;
+        }
+
+        var parts = group.Members.Select(m => group.DenseParts[m]).ToList();
+        var first = parts[0];
+        // Only with biases: their Adds run as launches of their own otherwise. Without them the separate launches overlap on the queue
+        // and the one launch gains nothing (Llama-3.1-8B bf16 pp2048: -0.5 % to +0.2 %).
+        if (parts.Any(pt => pt.Bias is null || pt.Activations.Buffer != first.Activations.Buffer
+                            || pt.Activations.ByteOffset != first.Activations.ByteOffset || pt.Weight.Type != first.Weight.Type
+                            || pt.Weight.Shape[1] != first.Weight.Shape[1] || pt.RowsMax != first.RowsMax
+                            || new[] { "X_F16", "X_STRIDE", "WFMT", "ROW_BYTES" }.Any(key => pt.Macros.GetValueOrDefault(key) != first.Macros.GetValueOrDefault(key))))
+        {
+            return;
+        }
+
+        long[] widths = [.. parts.Select(pt => pt.Weight.Shape[0])];
+        long n = widths.Sum();
+        long k = first.Weight.Shape[1];
+        bool Serves(long rows) => rows >= DiagnosticSwitches.MultiGemmDenseMinRows && Gemm2TileRowsFor(rows) == Gemm2TileRows
+                                  && Grid.Div(n, Gemm2TileColumns) * Grid.Div(rows, Gemm2TileRows) >= GemmWaveTiles;
+        if (!Serves(first.RowsMax) || widths.SkipLast(1).Any(w => w % Gemm2TileColumns != 0))
+        {
+            return;
+        }
+
+        var rowsOf = first.Rows;
+        Func<Bindings, bool> serves = b => Serves(rowsOf(b)) && parts.All(pt => pt.Serves(b));
+        var macros = new Dictionary<string, string>(Gemm2Macros(new Dictionary<string, string>(first.Macros)
+        {
+            ["N"] = n.ToString(CultureInfo.InvariantCulture),
+            ["Y_STRIDE"] = n.ToString(CultureInfo.InvariantCulture),
+        }, Gemm2TileRows))
+        {
+            ["MULTI"] = parts.Count.ToString(CultureInfo.InvariantCulture),
+            ["MULTI_O1"] = widths[0].ToString(CultureInfo.InvariantCulture),
+            ["MULTI_O2"] = (parts.Count > 2 ? widths[0] + widths[1] : n).ToString(CultureInfo.InvariantCulture),
+            ["MULTI_BIAS"] = "1",
+        };
+        KernelArg[] weights = [.. parts.Skip(1).Select(pt => Pointer(pt.Weight))];
+        KernelArg[] outputs = [.. parts.Skip(1).Select(pt => Pointer(pt.Output))];
+        KernelArg[] biases = [.. parts.Select(pt => Pointer(pt.Bias!))];
+        var outer = _launchCondition;
+        _launchCondition = null;
+        Emit($"matmul multi [{k}→{string.Join("+", widths)}] {first.Weight.Type} fused[Add]", group.Members,
+            [new KernelVariant(serves, Lib("matmul.slang", "gemm_cm2", macros), b => new Grid(Grid.Div(n, Gemm2TileColumns), Grid.Div(rowsOf(b), Gemm2TileRows)))],
+            [Pointer(first.Activations), Pointer(first.Weight), Pointer(first.Output), Pointer(first.Output), .. weights, .. outputs, .. biases, first.Tokens],
+            [first.Activations, .. parts.Select(pt => pt.Weight), .. parts.Select(pt => pt.Bias!)], [.. parts.Select(pt => pt.Output)]);
+        _launchCondition = outer;
+        group.DenseServes = serves;
+        if (DiagnosticSwitches.MultiGemmDebug)
+        {
+            Console.Error.WriteLine($"unsplit multi-output GEMM of {string.Join(", ", group.Members.Select(m => m.Output.Name))} up to {first.RowsMax} rows");
+        }
+    }
+
+    /// <summary>
+    /// The multi-output GEMM of <paramref name="group"/> on one kernel family (see <see cref="EmitMultiGemm(MultiGemmGroup)"/>), for
+    /// batches of at least <paramref name="minRows"/> rows.
+    /// </summary>
+    private void EmitMultiGemm(MultiGemmGroup group, bool family, long minRows)
     {
         void Skip(string why)
         {
@@ -371,7 +480,7 @@ public sealed partial class GraphLowerer
         var tiledSplits = new SortedSet<(int TileRows, int Split)>();
         long scratchBytes = 0;
         long tiles = 0;
-        for (long rows = MatvecMaxRows + 1; rows <= rowsMax; rows++)
+        for (long rows = minRows; rows <= rowsMax; rows++)
         {
             int split = Split(rows);
             int tileRows = TileRows(rows);
@@ -396,7 +505,7 @@ public sealed partial class GraphLowerer
         group.Serves[family] = b =>
         {
             long rows = rowsOf(b);
-            return rows > MatvecMaxRows && rows <= rowsMax && fits.Contains((TileRows(rows), Split(rows))) && parts.All(pt => pt.Serves(b));
+            return rows >= minRows && rows <= rowsMax && fits.Contains((TileRows(rows), Split(rows))) && parts.All(pt => pt.Serves(b));
         };
 
         if (DiagnosticSwitches.MultiGemmDebug)

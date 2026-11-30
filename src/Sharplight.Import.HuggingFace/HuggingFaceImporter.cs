@@ -122,6 +122,11 @@ public sealed class HuggingFaceImporter(HuggingFaceImportOptions? options = null
                 [CanonicalKeys.Architecture] = mapping.Architecture,
                 [CanonicalKeys.Name] = new DirectoryInfo(dir).Name,
             };
+            if (config.ModelType is { } modelType)
+            {
+                md[CanonicalKeys.SourceArchitecture] = modelType;
+            }
+
             foreach (var (k, v) in mapping.MapHyperParameters(config, options))
             {
                 md[k] = v;

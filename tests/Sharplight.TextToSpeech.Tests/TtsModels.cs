@@ -74,11 +74,15 @@ internal static class TtsModels
     /// <summary>Reference tensors of transformers' VibeVoice (raw arrays, see <c>VibeVoiceTests</c>).</summary>
     public static string VibeVoiceReference => Path.Combine(s_root, "..", "vibevoice", "ref");
 
-    /// <summary>OmniVoice (the checkpoint directory, with its audio tokenizer in <c>audio_tokenizer/</c>).</summary>
-    public static string OmniVoice => Path.Combine(s_root, "omnivoice");
+    /// <summary>
+    /// OmniVoice (the checkpoint directory, with its audio tokenizer in <c>audio_tokenizer/</c>); <c>SHARPLIGHT_OMNIVOICE</c> points the tests at another checkpoint of the
+    /// architecture (a fine-tune, #194: tokenaii/Replica-Harf-EG, whose tokenizer the importer then takes from the Hugging Face cache).
+    /// </summary>
+    public static string OmniVoice => Environment.GetEnvironmentVariable("SHARPLIGHT_OMNIVOICE") is { Length: > 0 } path ? path : Path.Combine(s_root, "omnivoice");
 
     /// <summary>Reference tokens, logits and audio of the official omnivoice package (raw arrays, see <c>OmniVoiceTests</c>).</summary>
-    public static string OmniVoiceReference => Path.Combine(s_root, "omnivoice-ref");
+    public static string OmniVoiceReference
+        => Environment.GetEnvironmentVariable("SHARPLIGHT_OMNIVOICE_REF") is { Length: > 0 } path ? path : Path.Combine(s_root, "omnivoice-ref");
 
     /// <summary>Dia-1.6B (the original checkpoint directory, with the 44.1 kHz DAC codec in <c>dac/</c>).</summary>
     public static string Dia => Path.Combine(s_root, "Dia-1.6B");
