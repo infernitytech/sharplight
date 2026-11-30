@@ -19,9 +19,9 @@ internal static class CpuProfiler
     private static readonly ConcurrentDictionary<string, long[]> s_ticks = new(StringComparer.Ordinal);
 
     /// <summary>Whether profiling is on (read once per process).</summary>
-    public static readonly bool Enabled = Environment.GetEnvironmentVariable("SHARPLIGHT_CPU_PROFILE") is "1" or "true" or "min";
+    public static readonly bool Enabled = FeatureToggles.Read("SHARPLIGHT_CPU_PROFILE") is "1" or "true" or "min";
 
-    private static readonly bool s_minimum = Environment.GetEnvironmentVariable("SHARPLIGHT_CPU_PROFILE") == "min";
+    private static readonly bool s_minimum = FeatureToggles.Read("SHARPLIGHT_CPU_PROFILE") == "min";
     private static readonly ConcurrentDictionary<CpuOp, long> s_minTicks = new(ReferenceEqualityComparer.Instance);
 
     static CpuProfiler()

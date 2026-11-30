@@ -30,15 +30,15 @@ public static class ExpertReadTuning
     public const double MinGain = 1.25;
 
     /// <summary>Whether the tuning is on (<see cref="Variable"/> is not <c>0</c> / <c>off</c> / <c>false</c>).</summary>
-    public static bool IsEnabled => Environment.GetEnvironmentVariable(Variable) is not ("0" or "off" or "false");
+    public static bool IsEnabled => FeatureToggles.Read(Variable) is not ("0" or "off" or "false");
 
     /// <summary>Whether the depth is the tuning's to choose (<c>SHARPLIGHT_EXPERT_READ_DEPTH</c> is unset).</summary>
-    public static bool ChoosesDepth => IsEnabled && !(int.TryParse(Environment.GetEnvironmentVariable("SHARPLIGHT_EXPERT_READ_DEPTH"), out int d) && d > 0);
+    public static bool ChoosesDepth => IsEnabled && !(int.TryParse(FeatureToggles.Read("SHARPLIGHT_EXPERT_READ_DEPTH"), out int d) && d > 0);
 
     /// <summary>Whether the ranks are the tuning's to choose (neither <c>SHARPLIGHT_EXPERT_PREDICT_RANKS</c> nor <c>SHARPLIGHT_EXPERT_PREDICT_MASS</c> is set).</summary>
     public static bool ChoosesRanks
-        => IsEnabled && string.IsNullOrEmpty(Environment.GetEnvironmentVariable("SHARPLIGHT_EXPERT_PREDICT_RANKS"))
-            && string.IsNullOrEmpty(Environment.GetEnvironmentVariable("SHARPLIGHT_EXPERT_PREDICT_MASS"));
+        => IsEnabled && string.IsNullOrEmpty(FeatureToggles.Read("SHARPLIGHT_EXPERT_PREDICT_RANKS"))
+            && string.IsNullOrEmpty(FeatureToggles.Read("SHARPLIGHT_EXPERT_PREDICT_MASS"));
 
     /// <summary>
     /// Whether a doubled depth may still pay: the throughput at <paramref name="depth"/> is at least half of what <paramref name="depth"/>

@@ -1,0 +1,120 @@
+using System.Collections.Concurrent;
+
+namespace Sharplight.Runtime;
+
+/// <summary>
+/// The process-wide feature toggles: the diagnostic, tuning and A/B switches of the engine (kernel choices, fusions, scheduler
+/// policies, CPU paths, ...). Every switch has a name such as <c>SHARPLIGHT_NO_DUAL</c>; the engine reads them only through
+/// <see cref="Read"/>. A value set from code (<see cref="Set"/> / <see cref="Apply"/>, or the <c>FeatureToggles</c> dictionaries of
+/// <see cref="DeviceOptions"/>, <c>TaskLoadOptions</c> and <c>ModelHostingOptions</c>, applied when a device opens or a model loads)
+/// takes precedence over the environment variable of the same name, which stays the fallback for command-line experiments.
+/// </summary>
+/// <remarks>
+/// <para>
+/// Names are case-insensitive and may leave out the <c>SHARPLIGHT_</c> prefix (<c>no_dual</c> = <c>SHARPLIGHT_NO_DUAL</c>). Values
+/// have the syntax documented for the switch (usually <c>0</c> / <c>1</c>); the defaults are the shipped behavior.
+/// </para>
+/// <para>
+/// Most switches are read once per process (static state of the kernels and lowerings), so set them before the first device opens or
+/// model loads. Changing a toggle that has already been read to another value throws <see cref="InvalidOperationException"/>
+/// instead of being silently ignored; setting the value already in effect is always allowed, so several loads may carry the same toggles.
+/// </para>
+/// <para>
+/// New switches must be read through <see cref="Read"/>, never with <see cref="Environment.GetEnvironmentVariable(string)"/>
+/// (<c>tools/check-feature-toggles.py</c> enforces it); a switch that callers are meant to choose per model belongs on an options object
+/// as a typed property, with the toggle at most as an override for measurements.
+/// </para>
+/// </remarks>
+public static class FeatureToggles
+{
+    /// <summary>The prefix of every toggle name (and of its environment variable).</summary>
+    public const string Prefix = "SHARPLIGHT_";
+
+    private static readonly Lock s_lock = new();
+    private static readonly ConcurrentDictionary<string, string> s_overrides = new(StringComparer.Ordinal);
+    private static readonly ConcurrentDictionary<string, string?> s_read = new(StringComparer.Ordinal);
+
+    /// <summary>The canonical name of a toggle: upper case, with the <c>SHARPLIGHT_</c> prefix.</summary>
+    /// <param name="name">A toggle name, with or without the prefix.</param>
+    public static string Normalize(string name)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(name);
+        string upper = name.Trim().ToUpperInvariant();
+        return upper.StartsWith(Prefix, StringComparison.Ordinal) ? upper : Prefix + upper;
+    }
+
+    /// <summary>
+    /// The value of a toggle: the one set from code, else the environment variable of that name; null when neither is set. The value
+    /// is recorded as read, so a later <see cref="Set"/> to another value fails.
+    /// </summary>
+    /// <param name="name">The toggle name, with or without the prefix.</param>
+    public static string? Read(string name)
+    {
+        string key = Normalize(name);
+        string? value = Effective(key);
+        s_read[key] = value;
+        return value;
+    }
+
+    /// <summary>The value a toggle currently has (as <see cref="Read"/>), without recording it as read.</summary>
+    /// <param name="name">The toggle name, with or without the prefix.</param>
+    public static string? Peek(string name) => Effective(Normalize(name));
+
+    /// <summary>
+    /// Sets a toggle for the process; it takes precedence over the environment variable. A null value removes the setting (the
+    /// environment variable applies again); an empty string hides the environment variable (the switch reads as unset).
+    /// </summary>
+    /// <param name="name">The toggle name, with or without the prefix.</param>
+    /// <param name="value">The value, or null to remove the setting.</param>
+    /// <exception cref="InvalidOperationException">The toggle was already read with another value.</exception>
+    public static void Set(string name, string? value)
+    {
+        string key = Normalize(name);
+        lock (s_lock)
+        {
+            string? effective = value ?? Environment.GetEnvironmentVariable(key);
+            if (s_read.TryGetValue(key, out string? seen) && !string.Equals(seen ?? "", effective ?? "", StringComparison.Ordinal))
+            {
+                throw new InvalidOperationException(
+                    $"Feature toggle {key} was already read as '{seen}' in this process and cannot change to '{effective}': " +
+                    "toggles are process-wide and mostly read once, so set them before the first device opens or model loads.");
+            }
+
+            if (value is null)
+            {
+                s_overrides.TryRemove(key, out _);
+            }
+            else
+            {
+                s_overrides[key] = value;
+            }
+        }
+    }
+
+    /// <summary>Sets every toggle of <paramref name="toggles"/> (see <see cref="Set"/>); null or empty does nothing.</summary>
+    /// <param name="toggles">Toggle names and values, e.g. an options object's <c>FeatureToggles</c>.</param>
+    /// <exception cref="InvalidOperationException">A toggle was already read with another value.</exception>
+    public static void Apply(IEnumerable<KeyValuePair<string, string>>? toggles)
+    {
+        if (toggles is null)
+        {
+            return;
+        }
+
+        foreach (var (name, value) in toggles)
+        {
+            Set(name, value);
+        }
+    }
+
+    /// <summary>The toggles set from code (canonical names), for logs and diagnostics.</summary>
+    public static IReadOnlyDictionary<string, string> Configured
+        => new Dictionary<string, string>(s_overrides, StringComparer.Ordinal);
+
+    /// <summary>The toggles read so far with a value (canonical names), i.e. the switches in effect, for logs and diagnostics.</summary>
+    public static IReadOnlyDictionary<string, string> InEffect
+        => s_read.Where(e => !string.IsNullOrEmpty(e.Value)).ToDictionary(e => e.Key, e => e.Value!, StringComparer.Ordinal);
+
+    private static string? Effective(string key)
+        => s_overrides.TryGetValue(key, out string? value) ? (value.Length == 0 ? null : value) : Environment.GetEnvironmentVariable(key);
+}

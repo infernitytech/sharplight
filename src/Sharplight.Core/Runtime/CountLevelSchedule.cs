@@ -25,7 +25,7 @@ internal static class CountLevelSchedule
     public const string DisableEnvironmentVariable = "SHARPLIGHT_COUNT_LEVELS";
 
     /// <summary>Whether the schedule is turned off by <see cref="DisableEnvironmentVariable"/>.</summary>
-    public static bool DisabledByEnvironment => Environment.GetEnvironmentVariable(DisableEnvironmentVariable) is "0" or "false";
+    public static bool DisabledByEnvironment => FeatureToggles.Read(DisableEnvironmentVariable) is "0" or "false";
 
     /// <summary>
     /// The node indices of <paramref name="graph"/> in execution order and the count level of each node (indexed like

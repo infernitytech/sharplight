@@ -101,6 +101,7 @@ public sealed class TaskModel : IDisposable
             throw new ArgumentException("TaskLoadOptions.Devices is empty: give at least one device.", nameof(options));
         }
 
+        FeatureToggles.Apply(options.FeatureToggles);
         var stopwatch = Stopwatch.StartNew();
         var adapter = options.ContextLength > 0 && options.Adapter.ContextLength == 0 ? options.Adapter.WithContext(options.ContextLength) : options.Adapter;
         var (definition, source) = loader.Load(options.ModelPath, options.Auxiliary, adapter, options.Progress, options.Log, cancellationToken,
