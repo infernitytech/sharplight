@@ -96,6 +96,12 @@ public sealed partial class GraphLowerer
         PlanChannelsLastConcats(units);
         PlanConvConcatInputs(units);
         PlanConcatSlices(units);
+        if (_permutedSliceInputs.Count > 0)
+        {
+            // Concatenations with permuted inputs computed in place copy only their other inputs: schedule them by those (#437).
+            units = Schedule(units, _permutedSliceInputs);
+        }
+
         ComputeLiveness(units);
         ExtendChannelsLastSources();
         ExtendConvConcatParts();
@@ -160,12 +166,22 @@ public sealed partial class GraphLowerer
         // Memory of dead values is only recycled once a later dependency level starts: reusing it within the
         // same level would add a write-after-read hazard (and a barrier) between otherwise independent launches.
         var deferred = new List<(Value Root, int Level)>();
+        int? batchLevel = null;
         for (int index = 0; index < units.Count; index++)
         {
             var unit = units[index];
+            if (unit.Level != batchLevel)
+            {
+                // The generated kernels of one level share a launch (GraphLowerer.LaunchBatch.cs); the next level's may read them.
+                FlushBatch();
+                batchLevel = unit.Level;
+            }
+
             FreeDeadValues(deferred, unit.Level);
             CollectInputStatistics(unit, after: false);
+            _batchCapturing = !unit.IsView;
             LowerUnit(unit);
+            _batchCapturing = false;
             CollectInputStatistics(unit, after: true);
             if (unit.Node is { } lowered)
             {
@@ -180,6 +196,8 @@ public sealed partial class GraphLowerer
                 }
             }
         }
+
+        FlushBatch();
     }
 
     /// <summary>Releases the memory of values whose last use was in an earlier dependency level than <paramref name="level"/>.</summary>
@@ -308,7 +326,16 @@ public sealed partial class GraphLowerer
         return slot;
     }
 
-    private Value RootOf(Value v) => _root.TryGetValue(v, out var r) ? r : v;
+    private Value RootOf(Value v)
+    {
+        // A slice may lie in a value that is itself a slice of a concatenation (TryPlanPermutedSlice): follow the chain to its end.
+        while (_root.TryGetValue(v, out var r) && r != v)
+        {
+            v = r;
+        }
+
+        return v;
+    }
 
     // ---- buffers & refs ----------------------------------------------------------------------
     private BufferDecl NewBuffer(BufferKind kind, string name, long bytes, WeightInfo? w = null, StateDefinition? s = null, byte[]? init = null)
@@ -565,15 +592,25 @@ public sealed partial class GraphLowerer
             variants = [.. variants.Select(v => v with { When = b => cond(b) && v.When(b) })];
         }
 
+        BufferRange[] written = [.. writes.Select(Range)];
+        BufferRange[] read = [.. reads.Select(Range)];
+        FlushBatchBefore(read, written);
+        object? group = _writeGroup;
+        if (group is null && written.Length > 0 && _sliceWriteGroups.TryGetValue(written[0].Buffer, out var sliceGroup)
+            && written.All(w => w.Buffer == written[0].Buffer))
+        {
+            group = sliceGroup;
+        }
+
         _launches.Add(new KernelLaunch
         {
             Name = name,
             Variants = variants,
             Args = WithGridArgument(args),
-            Reads = [.. reads.Select(Range)],
-            Writes = [.. writes.Select(Range)],
+            Reads = read,
+            Writes = written,
             Nodes = [.. nodes],
-            WriteGroup = _writeGroup,
+            WriteGroup = group,
         });
     }
 

@@ -13,6 +13,8 @@ namespace Sharplight.Shaders;
 /// <item><c>SHARPLIGHT_COMPILE_THREADS=n</c>: number of kernels compiled with Slang at the same time (default: half the processor
 /// count, between 2 and 8; more threads make the weight upload that overlaps the compilation slower).</item>
 /// <item><c>SHARPLIGHT_NO_DUAL=1</c>: do not fuse gate/up matmul pairs into one dual matvec.</item>
+/// <item><c>SHARPLIGHT_NO_LAUNCH_BATCH=1</c>: emit every generated elementwise / copy kernel as its own launch instead of running the
+/// small independent ones of a dependency level as one launch.</item>
 /// <item><c>SHARPLIGHT_NO_TOPK_REGISTER_ROW=1</c>: the router top-k keeps per-lane sorted lists instead of the row in registers.</item>
 /// <item><c>SHARPLIGHT_NO_GROUPED_KEY_HEADS=1</c>: materialize the in-place head repeats (Tile) of a delta rule's q / k instead of
 /// reading key head h / repeats in the kernel.</item>
@@ -272,6 +274,12 @@ internal static class DiagnosticSwitches
 
     /// <summary>False keeps the grid formats (IQ2 / IQ3) of routed experts off the integer-dot expert matvec (<c>SHARPLIGHT_MMVQ_GRID=0</c>).</summary>
     public static bool IntDotGridFormats { get; } = IsNotZero("SHARPLIGHT_MMVQ_GRID");
+
+    /// <summary>
+    /// Emits every generated one-thread-per-element kernel as its own launch instead of batching the independent ones of a dependency
+    /// level into one launch (<c>SHARPLIGHT_NO_LAUNCH_BATCH=1</c>, #476).
+    /// </summary>
+    public static bool NoLaunchBatch { get; } = IsSet("SHARPLIGHT_NO_LAUNCH_BATCH");
 
     /// <summary>Disables merging elementwise groups along data flow.</summary>
     public static bool NoGroupMerge { get; } = IsSet("SHARPLIGHT_NO_GROUP_MERGE");
