@@ -4942,7 +4942,7 @@ Two task kinds next to text embeddings and rerankers (docs/api-overview.md secti
 | prithivida/Splade_PP_en_v1 | SPLADE (BERT MLM, `.bin`) | ST SparseEncoder | 1e-5 | 2e-5 | - |
 
 One early run took the Vulkan rows on an RTX 4090 (F16 matrices): MaxSim within 0.003, sparse weights within 0.0023, min cosine
-0.999998. CUDA was not run. Not done yet (follow-up issues): ColPali / ColQwen (vision late interaction), the Studio Search page with
+0.999998. CUDA was not run. ColPali / ColQwen2: section 35.2. Not done yet (follow-up issues): the Studio Search page with
 ColBERT / SPLADE indexes, HTTP endpoints for multi-vector and sparse embeddings, and DistilBERT / ModernBERT SPLADE models (opensearch inference-free sparse, linkup-sparseup).
 
 ### 35.1 More sparse models and a CUDA run (2026-11-30, issue #223)
@@ -4973,6 +4973,42 @@ CPU and CUDA (RTX PRO 4500, `SHARPLIGHT_TEST_PROVIDER=cuda`) against sentence-tr
 
 #26's models on CUDA (same run): colbertv2.0 MaxSim within 0.0028, answerai-colbert-small 0.0003, GTE-ModernColBERT 0.0002, the two SPLADE
 models' weights within 0.0020, min cosine ≥ 0.999999. NVIDIA Vulkan was not run here (68a2a82ba96a's NVIDIA ICD does not initialize).
+
+### 35.2 Visual late interaction: ColPali and ColQwen2 (2026-11-30, issue #221)
+
+Document pages as images: `IVisualDocumentEmbedder : IMultiVectorEmbedder` adds `EmbedImagesAsync(images)`; queries and scoring as for ColBERT.
+
+- Import: HF `colpali` and `colqwen2` (`VisualRetrievalHfMapping`: the vision-language model in `vlm_config` / `vlm.*` through the PaliGemma or
+  Qwen2-VL / Qwen2.5-VL mapping, `embedding_proj_layer` as `embedding_projection.0`; a Qwen2.5-VL `vlm_config` maps but no such checkpoint was run).
+  The processors' prompts are the keys `late_interaction.image_prompt`, `query_start`, `query_prefix` and `query_suffix` (ten padding tokens and a
+  newline). The query prefix is `processor_config.json`'s, else `sentence_bert_config.json`'s `processor_kwargs` ("Query: " for colpali-v1.3-hf),
+  else the class default ("Question: " for ColPali, "Query: " for ColQwen2). A text's own special-token spellings stay text.
+- Graph: the packed `embed` graph with media inputs (`embeddings`, `embedding_mask`) and the model's position axes; no decode graphs. ColPali
+  attends bidirectionally (`attention.causal` false: the processor's `token_type_ids` are 0 for pages and queries), ColQwen2 causally. A page is a whole
+  sequence (ColPali 1030 rows, ColQwen2 up to about 780), several per pass up to `MaxBatchTokens`.
+- ColQwen2 positions: M-RoPE, as colpali-engine trained it. transformers 5.24's `ColQwen2ForRetrieval` gives the language model only `inputs_embeds`, so it
+  numbers the image rows consecutively; the reference passes `position_ids` from `get_rope_index`. Page vectors differ between the two (MaxSim 15.78 vs 16.56
+  on one pair), so an index built by transformers with its default positions should not be mixed with Sharplight's.
+- Text documents have no prompt in these processors; `EmbedDocumentsAsync` encodes them like queries. The MaxSim `ITextReranker` works on texts the same way.
+
+Against transformers 5.24 (CPU f32, `Fixtures/make_visual_retrieval_reference.py`; four drawn pages, four queries, every 16th page row, `VisualRetrievalTests`; RTX PRO 6000):
+
+| Model | Run | Query min cos | Page min / mean cos | Min cos, page without resize | Max MaxSim error |
+|---|---|---|---|---|---|
+| colpali-v1.3-hf | CPU | 1.000000 | 0.995173 / 0.999961 | 1.000000 | 0.0034 |
+| colpali-v1.3-hf | Vulkan / CUDA, F32 products | 1.000000 | 0.9953 / 0.999962 | 1.000000 | 0.0033 |
+| colpali-v1.3-hf | Vulkan, default (F16 products) | 0.999999 | 0.981914 / 0.999846 | 0.998908 | 0.0087 |
+| colpali-v1.3-hf | CUDA, default | 1.000000 | 0.985925 / 0.999889 | 0.995334 | 0.0057 |
+| colqwen2-v1.0-hf | CPU | 1.000000 | 0.999987 / 1.000000 | 1.000000 | 0.0007 |
+| colqwen2-v1.0-hf | Vulkan / CUDA, F32 products | 1.000000 | 0.999994 / 1.000000 | 1.000000 | 0.0010 |
+| colqwen2-v1.0-hf | Vulkan, default (F16 products) | 1.000000 | 0.250085 / 0.991427 | 0.987869 | 0.0431 |
+| colqwen2-v1.0-hf | CUDA, default | 1.000000 | 0.252996 / 0.991397 | 0.986314 | 0.0376 |
+
+Token ids are identical everywhere, every query ranks its own page first, and the `.slm` packages give the numbers of the HF folder (Vulkan, CUDA).
+Single page rows are sensitive: torch itself in bf16 against f32 has min cosine −0.06 and 120 of 649 rows below 0.99 on ColQwen2's first page (mean 0.959), so
+the F16 products of the GPUs are the milder case; `DisabledFeatures` `matrix_f16` (with `HalfPrecisionMatrices` false) gives the F32 rows. ColPali's
+0.995 on resized pages is the bicubic resize (with pages resized beforehand: 0.999999 on the CPU). The GPU tests therefore bound the mean cosine and the MaxSim error, the F32 and CPU runs the minimum.
+Not done (follow-up issues): page images in Studio's Search page and on the HTTP endpoints, catalog entries, other retrievers of the family.
 
 ## 36. 3D: TripoSR (2026-11-28, issue #27)
 
