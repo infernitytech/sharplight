@@ -90,8 +90,8 @@ public sealed class GigaAmParityTests
     /// The encoder output matches the reference encoder (relative to its largest value) at the default precision. On GPUs with tensor cores
     /// the f16 weights take GEMMs with f16 activations, which the CTC revision amplifies (up to 3.1 % of the largest value on an RTX PRO 6000,
     /// #271) and which move Multilingual-v2 by up to 2.1e-3 relative (RTX 4090 Vulkan; 1.2e-3 on CUDA, #278); tokens and text stay exact.
-    /// The GPU bound is 5e-2 for the CTC revision and 5e-3 otherwise; <see cref="GpuEncoderMatchesReferenceWithF32Products"/> checks the
-    /// graph itself tightly.
+    /// The GPU bound is 5e-2 for the CTC revision and 5e-3 otherwise (kept by #455: the character error rate does not depend on it);
+    /// <see cref="GpuEncoderMatchesReferenceAtFullPrecision"/> and <see cref="GpuEncoderMatchesReferenceWithF32Products"/> check the graph itself tightly.
     /// </summary>
     [Theory]
     [MemberData(nameof(Cases))]
@@ -104,9 +104,21 @@ public sealed class GigaAmParityTests
     public void GpuEncoderMatchesReferenceWithF32Products(string name, string clip)
         => CheckEncoder(name, clip, "vulkan", 1e-4, DeviceFeatures.MatrixF16);
 
+    /// <summary>
+    /// With <see cref="MatrixPrecision.Full"/> the tensor-core GEMMs keep f32-accurate activations (split f16; CUDA's native f16 GEMM stands
+    /// back), so the GPU encoder matches the reference as closely as the CPU's (#455).
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(GpuCases))]
+    public void GpuEncoderMatchesReferenceAtFullPrecision(string name, string clip)
+        => CheckEncoder(name, clip, "vulkan", 1e-4, MatrixPrecision.Full);
+
     private static void CheckEncoder(string name, string clip, string device, double tolerance, params string[] disabledFeatures)
+        => CheckEncoder(name, clip, device, tolerance, MatrixPrecision.Strict, disabledFeatures);
+
+    private static void CheckEncoder(string name, string clip, string device, double tolerance, MatrixPrecision precision, params string[] disabledFeatures)
     {
-        using var model = Load(name, clip, device, disabledFeatures);
+        using var model = Load(name, clip, device, precision, disabledFeatures);
         using var fixture = SpeechEnvironment.Fixture(name + ".json");
         var expected = fixture.RootElement.GetProperty(clip).GetProperty("encoder");
         float[] samples = WavFile.Read(SpeechEnvironment.Audio(Recording(clip))).ToModelInput(16000).Samples.ToArray();
@@ -126,7 +138,7 @@ public sealed class GigaAmParityTests
         float[] hidden = new float[expected.GetProperty("count").GetInt32()];
         encoder.GetOutput("hidden", hidden);
         double error = SpeechEnvironment.MaxError(hidden, expected, out double scale);
-        TestContext.Current.TestOutputHelper?.WriteLine($"{name} {clip} {device}{(disabledFeatures.Length > 0 ? " without " + string.Join(", ", disabledFeatures) : "")}: encoder max abs error {error:G3} of max abs {scale:G3}");
+        TestContext.Current.TestOutputHelper?.WriteLine($"{name} {clip} {device}{(disabledFeatures.Length > 0 ? " without " + string.Join(", ", disabledFeatures) : "")} {precision}: encoder max abs error {error:G3} of max abs {scale:G3}");
         Assert.True(error < tolerance * scale, $"encoder max abs error {error:G3} of max |value| {scale:G3} on {device}");
     }
 
@@ -216,7 +228,7 @@ public sealed class GigaAmParityTests
         return values;
     }
 
-    private static TaskModel Load(string name, string clip, string device, params string[] disabledFeatures)
+    private static TaskModel Load(string name, string clip, string device, MatrixPrecision precision = MatrixPrecision.Strict, params string[] disabledFeatures)
     {
         string path = SpeechEnvironment.HuggingFace(name);
         Skip(path, Recording(clip), device);
@@ -224,6 +236,7 @@ public sealed class GigaAmParityTests
         {
             ModelPath = path,
             Devices = [new DeviceSlot { Device = SpeechEnvironment.Device(device)! }],
+            MatrixPrecision = precision,
             DisabledFeatures = disabledFeatures.ToHashSet(StringComparer.Ordinal),
         });
     }

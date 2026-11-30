@@ -68,6 +68,7 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   sees every GPU regardless of `CUDA_VISIBLE_DEVICES`: without an assigned GPU, run with `VK_DRIVER_FILES=/nonexistent.json` so its cases skip;
   under memory pressure run the suites with `-parallel none` (otherwise CPU placement fails with "group 'input' has no room").
   On NVIDIA GPUs (#271) the f16 GEMMs' activations move the ctc revision's encoder by up to 3 % (ids / text exact, f32 products ≤ 1.1e-4).
+  Kept by decision (#455): marking costs up to 45 % of the encoder pass and changes no CER; `MatrixPrecision.Full` gives ≤ 1e-4 on both providers.
   GigaAM-Multilingual-v2 (#270, section 40.1, `~/models/hf/GigaAM-Multilingual-v2`): the language is the encoder's `prompt` input (slot
   vector, `SpeechRecognitionOptions.Language`, mixes "ru-en"); fixture keys are `clip@language` (`make_gigaam_fixtures.py ... jfk.wav@en`).
   GigaAM-v3 (#279, section 41): the conformer checkpoints (`pytorch_model.bin`, `cfg.model.cfg`) map to `ConformerEncoder` with
@@ -596,7 +597,8 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   GEMM with whole weights, `SPLIT_W16`, or the f32 kernels). A new kernel that reads a plain f16 copy of x for a matmul on 16-bit weights
   must gate on `CoopUsable` / `LibraryGemmUsable` / `MoeTensorCoreGemm` or `FullPrecisionWeights(type)` (`SplitHalfGemmTests.FullPrecision*`).
   Matmuls marked `f32_activations` on 16-bit weights (#420, §222) take the same split form (`F32AccurateHalfWeights(n, type)`); CUDA's
-  library / native f16 GEMM still serves them from its row threshold by intent (row-ranged f16 copy), `SplitHalfGemmTests.MarkedHalfWeights`.
+  library / native f16 GEMM still serves them from its row threshold by intent (row-ranged f16 copy), `SplitHalfGemmTests.MarkedHalfWeights`;
+  Vulkan has no such fallback: the split form at prompt-sized rows, f32 kernels for matvec rows / `SmallCoopGrid` / K not in 32-blocks (Z-Image F16 passes -28..-34 %, §222.1).
 - Don't bake large tables into kernels as `static const` arrays (macro initializer lists): NVIDIA's Vulkan compiler copies a
   dynamically indexed one into every thread's local memory, and at 16 KB per thread (T5-large's position-bias table) that
   corrupted other models' memory and lost the device (#88). Pass them as `const:` buffers (`NewBuffer(BufferKind.Weight, "const:…", init:)`).

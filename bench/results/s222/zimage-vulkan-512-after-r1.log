@@ -1,0 +1,22 @@
+xUnit.net v3 In-Process Runner v4.0.3+384aa7f0b4 (64-bit .NET 11.0.0)
+  Discovering: Sharplight.ImageGeneration.Tests (method display = ClassAndMethod, method display options = None)
+  Discovered:  Sharplight.ImageGeneration.Tests (1 test case to be run)
+  Starting:    Sharplight.ImageGeneration.Tests (parallel mode = collections [32 threads], stop on fail = off, explicit = off, seed = 696957134)
+20:23:09 Graph optimization (sharplight-ir/1): text_encode 793 -> 771 nodes, denoise 1461 -> 1460 nodes, vae_decode 136 -> 136 nodes, vae_encode 106 -> 106 nodes [52 ms]
+20:23:09 Loaded z-image-turbo-F16 (zimage, image-generation, components text-encoder, tokenizer, denoiser, vae, scheduler): 1095 tensors, 20.53 GB [454 ms]
+20:23:09 Graph optimization (sharplight-ir/1): text_encode 793 -> 771 nodes, denoise 1461 -> 1460 nodes, vae_decode 136 -> 136 nodes, vae_encode 106 -> 106 nodes [22 ms]
+20:23:09 Rebuilt z-image-turbo-F16 for height=512, width=512 [25 ms]
+20:23:12 Compiled 'denoise' in 3289 ms
+slot 0 NVIDIA GeForce RTX 4090: 38 groups, 11.47 GiB weights+state
+1 segment(s): [0@0: 1460 nodes]
+20:23:14 Graph optimization (sharplight-ir/1): text_encode 793 -> 771 nodes, denoise 1461 -> 1460 nodes, vae_decode 136 -> 136 nodes, vae_encode 106 -> 106 nodes [25 ms]
+20:23:14 Loaded z-image-turbo-F16 (zimage, image-generation, components text-encoder, tokenizer, denoiser, vae, scheduler): 1095 tensors, 20.53 GB [215 ms]
+20:23:14 Graph optimization (sharplight-ir/1): text_encode 793 -> 771 nodes, denoise 1461 -> 1460 nodes, vae_decode 136 -> 136 nodes, vae_encode 106 -> 106 nodes [28 ms]
+20:23:14 Rebuilt z-image-turbo-F16 for height=512, width=512 [30 ms]
+20:23:14 Compiled 'denoise' in 122 ms
+slot 0 AMD Ryzen 9 7950X 16-Core Processor: 38 groups, 11.47 GiB weights+state
+1 segment(s): [0@0: 1460 nodes]
+    [Sharplight.ImageGeneration.Tests] Z-Image-Turbo F16 512x512 vulkan: relative RMS 8.21E-004 (max 3.76E-002) from the CPU; GPU ms per pass 200.4 200.1 200.3 200.3
+  Finished:    Sharplight.ImageGeneration.Tests (ID = '13d5fafbbd027e40dc8f0d1d04f1e107aacb9ed3872f52509db305eb4f4b6e61')
+=== TEST EXECUTION SUMMARY ===
+   Sharplight.ImageGeneration.Tests  Total: 1, Errors: 0, Failed: 0, Skipped: 0, Not Run: 0, Time: 18.726s

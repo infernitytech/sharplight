@@ -1,0 +1,14 @@
+xUnit.net v3 In-Process Runner v4.0.3+384aa7f0b4 (64-bit .NET 11.0.0)
+  Discovering: Sharplight.Vulkan.Tests
+  Discovered:  Sharplight.Vulkan.Tests
+  Starting:    Sharplight.Vulkan.Tests
+    Sharplight.Vulkan.Tests.SplitHalfGemmTests.MarkedHalfWeights(type: "f16", rows: 1, k: 1024, f: 4096, reduced: False) [OUTPUT] f16 1 rows [1024, 4096]: relative rms marked 0.00E+000, unmarked 0.00E+000 from f32 weights
+    Sharplight.Vulkan.Tests.SplitHalfGemmTests.MarkedHalfWeights(type: "f16", rows: 40, k: 1024, f: 4096, reduced: False) [OUTPUT] f16 40 rows [1024, 4096]: relative rms marked 1.90E-007, unmarked 2.14E-004 from f32 weights
+    Sharplight.Vulkan.Tests.SplitHalfGemmTests.MarkedHalfWeights(type: "bf16", rows: 40, k: 1024, f: 4096, reduced: False) [OUTPUT] bf16 40 rows [1024, 4096]: relative rms marked 1.81E-007, unmarked 2.15E-004 from f32 weights
+    Sharplight.Vulkan.Tests.SplitHalfGemmTests.MarkedHalfWeights(type: "f16", rows: 700, k: 992, f: 4064, reduced: False) [OUTPUT] f16 700 rows [992, 4064]: relative rms marked 4.83E-007, unmarked 2.13E-004 from f32 weights
+    Sharplight.Vulkan.Tests.SplitHalfGemmTests.MarkedHalfWeights(type: "bf16", rows: 700, k: 992, f: 4064, reduced: False) [OUTPUT] bf16 700 rows [992, 4064]: relative rms marked 4.76E-007, unmarked 2.13E-004 from f32 weights
+    Sharplight.Vulkan.Tests.SplitHalfGemmTests.MarkedHalfWeights(type: "f16", rows: 700, k: 1024, f: 4096, reduced: False) [OUTPUT] f16 700 rows [1024, 4096]: relative rms marked 4.93E-007, unmarked 2.13E-004 from f32 weights
+    Sharplight.Vulkan.Tests.SplitHalfGemmTests.MarkedHalfWeights(type: "f16", rows: 700, k: 1024, f: 4096, reduced: True) [OUTPUT] f16 700 rows [1024, 4096] reduced: relative rms marked 2.13E-004, unmarked 2.13E-004 from f32 weights
+  Finished:    Sharplight.Vulkan.Tests (ID = '266bd4d5536d400dfba31d37acedfcd4230d2df6628662319b482ef04681ee0f')
+=== TEST EXECUTION SUMMARY ===
+   Sharplight.Vulkan.Tests  Total: 7, Errors: 0, Failed: 0, Skipped: 0, Not Run: 0, Time: 75.921s
