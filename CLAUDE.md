@@ -792,6 +792,10 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   loads) and the rotary key written into the present slice were all measured no faster. Don't redo them without a new idea.
   An L2 prefetch of o_proj's weights during the attention chain (#545, §261, `bench/results/s261/prefetch_chain.cu`) gains at most
   0.6 % and only from a side launch nothing joins until later; joined at the next barrier, as today's lanes do, it costs 1-8 %. Not built.
+  Arena placement (#589, §270): `ActivationAllocator` keeps scratch (`Temp`) and values off bytes freed in the last 2 dependency levels where
+  other free memory fits (scratch also in the free top below the high water), so a new writer does not wait for an unrelated launch's last read
+  (WAR) and split its hazard batch; a placement change elsewhere (#574) can shift every later one. `SHARPLIGHT_ARENA_FRESH_LEVELS=0` = plain first
+  fit, `SHARPLIGHT_ARENA_FRESH_VALUES=0` = scratch only (values in the free top grew arenas up to 58 %). Placement never changes outputs.
   Launch batches (#476, §253, `GraphLowerer.LaunchBatch.cs`): the generated one-thread-per-element kernels (`EmitGen`, `EmitElementwiseKernel`)
   of one dependency level (≤ 2^20 threads each) run as one launch, held back until the level ends or a launch touching their memory is
   emitted (`Emit` flushes on overlap), pointers shared per buffer + element offset. A new generated kernel stays batchable only if its body

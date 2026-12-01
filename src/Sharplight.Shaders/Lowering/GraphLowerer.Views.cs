@@ -180,7 +180,7 @@ public sealed partial class GraphLowerer
     {
         var key = new object();
         long bytes = type.ByteSize(ElementwiseCodegen.ElementCount(shape));
-        long off = _alloc.Allocate(key, Math.Max(16, bytes));
+        long off = _alloc.Allocate(key, Math.Max(16, bytes), scratch: true);
         _temps.Add(key);
         return new TensorRef(_arena, off, type, shape, TensorRef.DenseStrides(shape), symbol);
     }

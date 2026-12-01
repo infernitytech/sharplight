@@ -29935,3 +29935,75 @@ bench/results/s587/ab.sh <main OnnxBench.dll> yolov10n:1; REF=ref/survey bench/r
 bench/results/s587/exact.sh <main OnnxBench.dll> yolov10n:1 mobilenetv2-12:1 resnet50-v1-12:8 segformer-b0:1
 DLL=<main OnnxBench.dll> bench/results/s587/prof.sh yolov10n 1 main; bench/results/s587/prof.sh yolov10n 1 branch
 ```
+
+## 270. Arena placement away from freshly freed bytes (#589): fewer write-after-read hazards between independent launches; yolov10n b1 GPU -1.3 % (0.616 → 0.607 ms, below the pre-#574 base), yolov8n-seg -6.1 %, ppocrv5-det -3.7 %, Faster R-CNN -2.4 %, outputs identical (RTX PRO 4500 Blackwell, CUDA) (2026-12-01)
+
+Follow-up of §268, where yolov10n b1 lost 1.3 % GPU time after #574 although its launches only got fewer. A temporary dump of the
+recorded order (`CudaSegment.Record`: each launch's hazard batch and byte ranges; base #573 against #574) showed the cause:
+`/model.19/m.0/cv1`'s and `/model.22/cv1`'s split-K workspaces (1.2 MB scratch) were now placed by the arena's first fit into bytes
+whose values had just died, read by unrelated head launches (`one2one_cv2.0.2`, `one2one_cv3.1.0.1`, `one2one_cv3.1.1.0`) 1-3 launches
+earlier. The write-after-read hazard kept each gemm out of the batch it shared before. #574 had only moved the PSA concatenation's
+scaled form earlier, which shifted every later placement.
+
+`ActivationAllocator` now records the byte ranges freed in the last `SHARPLIGHT_ARENA_FRESH_LEVELS` (default 2) dependency levels
+(the lowerer sets `Level` per unit):
+
+- scratch tensors (`Temp`: split-K workspaces, dense copies; freed when their node is lowered) take the first place in a free block
+  or in the free top below the high water that misses those ranges;
+- values take the first such place in the free blocks only (`SHARPLIGHT_ARENA_FRESH_VALUES=0` = scratch only);
+- without one, both take plain first fit, so nothing grows the arena directly.
+
+Variants measured on the way (yolov10n GPU min, `bench/results/s589/envab.sh`; arenas over the survey, `arena-survey.txt`):
+
+| variant | yolov10n | arenas |
+|---|---|---|
+| plain first fit (main) | 0.616-0.618 | |
+| freed-level stamps per free block, every allocation (a merged block is as fresh as its freshest part) | 0.614-0.616 (before #587) | up to +41 % (emotion-ferplus), Mask R-CNN +10 % |
+| fresh byte ranges, scratch only | 0.620-0.622 (117 vs 122 batches) | ≤ +0.2 % except shufflenet-v2 +1 % |
+| fresh byte ranges, scratch + values with the free top | 0.608-0.610 | up to +58 % (vit-base), gpt2 +31 % |
+| **fresh byte ranges, scratch + values in free blocks (shipped)** | 0.606-0.608 | 20 of 67 grew (dpt-hybrid-midas +14 %, segformer-b0 +6.5 %, yolov10n +12 % = 2 MB, Mask R-CNN +3.9 %), 9 shrank |
+
+Batch counts alone do not predict the time (scratch only had 117 batches and was slower than main's 121): what counts is whether the
+head's chains overlap. Qwen3-0.6B Q8_0 through the CLI on CUDA keeps its 128.5 MB arena with every variant.
+
+### 270.1 Models (`bench/results/s574/ab.sh <main OnnxBench.dll>`, main = 51c337e5 with #587; interleaved, 3 rounds (yolov10n 5), 60 runs, b1, `--fast-precision`; min ms / GPU min ms, range of the rounds; `bench/results/s589/ab.txt`)
+
+| model | main | branch | GPU | batches main → branch |
+|---|---|---|---|---|
+| yolov10n | 0.626-0.628 / 0.615-0.617 | 0.617-0.618 / 0.606-0.608 | -1.3 % | 121 → 110 |
+| yolo11n-face | 0.626-0.627 / 0.599-0.600 | 0.615 / 0.592 | -1.3 % | 122 → 115 |
+| yolo26n | 0.709 / 0.688 | 0.702-0.703 / 0.682-0.684 | -0.9 % | 142 → 133 |
+| yolov8n-seg | 1.243-1.268 / 0.770-0.792 | 1.190-1.208 / 0.722-0.738 | -6.1 % | 101 → 92 |
+| ppocrv5-det | 1.731-1.740 / 1.688-1.693 | 1.670-1.681 / 1.624-1.632 | -3.7 % | 193 → 159 |
+| uvdoc | 1.219-1.228 / 0.952-0.955 | 1.202-1.232 / 0.932-0.936 | -2.1 % | 146 → 139 |
+| fasterrcnn-12-photo | 7.234-7.493 / 5.762-5.772 | 7.320-7.367 / 5.629-5.635 | -2.4 % | 506 → 212 |
+| maskrcnn-12-photo | 12.372-12.479 / 10.466-10.473 | 11.890-12.204 / 10.362-10.374 | -1.0 % | 566 → 270 |
+| rtmpose-m | 0.520-0.521 / 0.504 | 0.509-0.510 / 0.495 | -1.8 % | 125 → 121 |
+| depth-anything-v2-base | 1.983-2.054 / 1.952-1.966 | 1.964-1.970 / 1.938-1.941 | -0.8 % | 248 → 241 |
+| scrfd-10g | 0.993-0.996 / 0.893-0.895 | 0.982-0.984 / 0.887 | -0.7 % | 89 → 77 |
+| resnet50-v1-12 | 0.405-0.409 / 0.393-0.399 | 0.405-0.406 / 0.389-0.395 | -0.5 % | 87 → 85 |
+| retinanet-9 | 4.859-4.897 / 3.591-3.595 | 4.816-4.894 / 3.587-3.590 | -0.1 % | 245 → 214 |
+| u2netp, segformer-b0, detr-panoptic | | | 0 to +0.1 % | |
+| mobilenetv2-12 (lowering unchanged: noise) | 0.210-0.211 / 0.200-0.201 | 0.211 / 0.201-0.202 | +0.5 % | 66 → 66 |
+| ssd-10 | 6.681-6.704 / 6.633-6.646 | 6.707-6.737 / 6.651-6.679 | +0.4 % | 87 → 73 |
+| dpt-hybrid-midas | 5.995-6.011 / 5.929-5.934 | 6.030-6.041 / 5.961-5.975 | +0.7 % | 483 → 475 |
+| yolov3-12 | 1.770-1.777 / 1.505-1.509 | 1.784-1.811 / 1.518-1.522 | +0.9 % | 139 → 135 |
+
+`bench/results/s589/exact.txt` (`exact.sh`): every output's max abs / max rel / rms is the same to the last digit on main and the branch
+for 16 models (the yolo family, mobilenetv2, resnet50, segformer-b0, u2netp, ppocrv5-det, scrfd, ssd, uvdoc, dpt-hybrid-midas, both
+R-CNNs, yolov3): placement moves no arithmetic.
+
+### 270.2 Tests
+
+`ActivationAllocatorTests` (Vulkan.Tests, no device): plain first fit without fresh levels and for values when `FreshValues` is off,
+older blocks before fresh ones, the free top before a fresh block for scratch, a fresh block rather than growth, the fresh part of a
+coalesced block skipped, values not through the free top. On CUDA (`SHARPLIGHT_TEST_PROVIDER=cuda`) the conv / concat / resize / pool /
+split-K classes (313 cases) pass; the whole suite: see the issue's summary.
+
+### 270.3 Reproduce
+
+```
+bench/results/s574/ab.sh <main OnnxBench.dll> yolov10n:1; REF=ref/survey bench/results/s574/ab.sh <main OnnxBench.dll> yolov8n-seg:1 ppocrv5-det:1
+bench/results/s574/exact.sh <main OnnxBench.dll> yolov10n:1; REF=ref/survey bench/results/s574/exact.sh <main OnnxBench.dll> maskrcnn-12-photo:1
+bench/results/s589/envab.sh "SHARPLIGHT_ARENA_FRESH_LEVELS=0 SHARPLIGHT_ARENA_FRESH_VALUES=0 -" yolov10n:1
+```

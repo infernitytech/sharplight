@@ -1,37 +1,161 @@
 namespace Sharplight.Shaders.Lowering;
 
-/// <summary>First-fit allocator for the activation arena (offsets aligned to 256 bytes).</summary>
+/// <summary>
+/// First-fit allocator for the activation arena (offsets aligned to 256 bytes).
+/// <para>
+/// With <see cref="FreshLevels"/> &gt; 0 it avoids the bytes freed within that many dependency levels (<see cref="Level"/>): reusing
+/// them makes the new writer wait for the old value's last readers (a write-after-read hazard), which splits the launch batches of
+/// otherwise independent launches (#589: yolov10n's head lost its split-K workspaces' batch partners after #574 moved a value).
+/// Scratch tensors (split-K workspaces, dense copies; freed as soon as their node is lowered) take the first place in a free block or
+/// in the free top below the high water that misses those bytes; values (<see cref="FreshValues"/>) only look in the free blocks,
+/// since placing them in the top changed the fragmentation and grew arenas by up to 58 % (vit-base). Without such a place both take
+/// plain first fit. Values skipping fresh blocks still move later placements: of 67 ONNX models on CUDA, 20 arenas grew (up to 14 %,
+/// dpt-hybrid-midas), 9 shrank (benchmarks §270).
+/// </para>
+/// </summary>
 internal sealed class ActivationAllocator
 {
     private readonly SortedList<long, long> _free = [];   // offset → size
     private readonly Dictionary<object, (long Off, long Size)> _live = [];
+
+    /// <summary>Byte ranges freed at a level that may still be fresh (pruned as the levels move on).</summary>
+    private readonly List<(long Start, long End, int Level)> _recent = [];
     private long _top, _high;
+
+    /// <summary>Creates an allocator.</summary>
+    /// <param name="freshLevels">See <see cref="FreshLevels"/>.</param>
+    /// <param name="freshValues">See <see cref="FreshValues"/>.</param>
+    public ActivationAllocator(int freshLevels = 0, bool freshValues = false)
+    {
+        FreshLevels = freshLevels;
+        FreshValues = freshValues;
+    }
+
     public long HighWater => _high;
 
-    public long Allocate(object v, long bytes)
+    /// <summary>Bytes freed at a level greater than <see cref="Level"/> minus this are fresh (0: plain first fit for everything).</summary>
+    public int FreshLevels { get; }
+
+    /// <summary>Values (not only scratch tensors) avoid fresh bytes too, in the free blocks only (not the free top).</summary>
+    public bool FreshValues { get; }
+
+    /// <summary>The dependency level being lowered: stamps freed bytes and decides which are fresh.</summary>
+    public int Level { get; set; }
+
+    /// <summary>Places <paramref name="v"/>'s <paramref name="bytes"/>.</summary>
+    /// <param name="v">The allocation's key (for <see cref="Free"/>).</param>
+    /// <param name="bytes">Its size.</param>
+    /// <param name="scratch">A scratch tensor freed when its node is lowered (see the class remarks).</param>
+    public long Allocate(object v, long bytes, bool scratch = false)
     {
         bytes = (bytes + 255) & ~255L;
-        foreach (var (off, size) in _free)
+        long off = FreshLevels > 0 && (scratch || FreshValues) ? AwayFromFresh(bytes, blocksOnly: !scratch) : -1;
+        if (off < 0)
         {
-            if (size < bytes)
-            {
-                continue;
-            }
-
-            _free.Remove(off);
-            if (size > bytes)
-            {
-                _free.Add(off + bytes, size - bytes);
-            }
-
-            _live[v] = (off, bytes);
-            return off;
+            off = FirstFit(bytes);
         }
-        long o = _top;
-        _top += bytes;
-        _high = Math.Max(_high, _top);
-        _live[v] = (o, bytes);
-        return o;
+
+        if (off < 0)
+        {
+            off = _top;
+            _top += bytes;
+            _high = Math.Max(_high, _top);
+        }
+
+        _live[v] = (off, bytes);
+        return off;
+    }
+
+    /// <summary>Plain first fit in the free blocks; -1 when none is large enough.</summary>
+    private long FirstFit(long bytes)
+    {
+        for (int i = 0; i < _free.Count; i++)
+        {
+            if (_free.Values[i] >= bytes)
+            {
+                long off = _free.Keys[i];
+                Take(i, off, bytes);
+                return off;
+            }
+        }
+
+        return -1;
+    }
+
+    /// <summary>
+    /// The first place of <paramref name="bytes"/> in a free block, or (unless <paramref name="blocksOnly"/>) the free top below the high
+    /// water, that misses every fresh range; -1 when there is none.
+    /// </summary>
+    private long AwayFromFresh(long bytes, bool blocksOnly)
+    {
+        _recent.RemoveAll(r => r.Level <= Level - FreshLevels);
+        if (_recent.Count == 0)
+        {
+            return -1;
+        }
+
+        for (int i = 0; i < _free.Count; i++)
+        {
+            long start = _free.Keys[i];
+            long at = FirstMiss(start, start + _free.Values[i], bytes);
+            if (at >= 0)
+            {
+                Take(i, at, bytes);
+                return at;
+            }
+        }
+
+        long top = blocksOnly ? -1 : FirstMiss(_top, _high, bytes);
+        if (top >= 0)
+        {
+            if (top > _top)
+            {
+                AddFree(_top, top - _top);
+            }
+
+            _top = top + bytes;
+            return top;
+        }
+
+        return -1;
+    }
+
+    /// <summary>The lowest offset in [<paramref name="start"/>, <paramref name="end"/>) where <paramref name="bytes"/> overlap no fresh range; -1 when there is none.</summary>
+    private long FirstMiss(long start, long end, long bytes)
+    {
+        long at = start;
+        bool moved = true;
+        while (moved && at + bytes <= end)
+        {
+            moved = false;
+            foreach (var (s, e, _) in _recent)
+            {
+                if (s < at + bytes && at < e)
+                {
+                    at = e;   // ranges are allocations, so 256-byte aligned
+                    moved = true;
+                }
+            }
+        }
+
+        return at + bytes <= end ? at : -1;
+    }
+
+    /// <summary>Takes [<paramref name="at"/>, +<paramref name="bytes"/>) out of free block <paramref name="index"/>.</summary>
+    private void Take(int index, long at, long bytes)
+    {
+        long start = _free.Keys[index];
+        long end = start + _free.Values[index];
+        _free.RemoveAt(index);
+        if (at > start)
+        {
+            _free.Add(start, at - start);
+        }
+
+        if (at + bytes < end)
+        {
+            _free.Add(at + bytes, end - at - bytes);
+        }
     }
 
     public void Free(object v)
@@ -41,8 +165,29 @@ internal sealed class ActivationAllocator
             return;
         }
 
-        _free.Add(a.Off, a.Size);
-        // coalesce neighbours
+        if (FreshLevels > 0)
+        {
+            if (_recent.Count >= 256)
+            {
+                _recent.RemoveAll(r => r.Level <= Level - FreshLevels);
+            }
+
+            _recent.Add((a.Off, a.Off + a.Size, Level));
+        }
+
+        AddFree(a.Off, a.Size);
+        // shrink the top
+        if (_free.Count > 0 && _free.Keys[^1] + _free.Values[^1] == _top)
+        {
+            _top = _free.Keys[^1];
+            _free.RemoveAt(_free.Count - 1);
+        }
+    }
+
+    /// <summary>Adds a free block and coalesces its neighbours.</summary>
+    private void AddFree(long off, long size)
+    {
+        _free.Add(off, size);
         bool merged = true;
         while (merged)
         {
@@ -51,20 +196,14 @@ internal sealed class ActivationAllocator
             {
                 if (_free.Keys[i] + _free.Values[i] == _free.Keys[i + 1])
                 {
-                    long off = _free.Keys[i];
-                    long size = _free.Values[i] + _free.Values[i + 1];
+                    long start = _free.Keys[i];
+                    long total = _free.Values[i] + _free.Values[i + 1];
                     _free.RemoveAt(i + 1);
-                    _free[off] = size;
+                    _free[start] = total;
                     merged = true;
                     break;
                 }
             }
-        }
-        // shrink the top
-        if (_free.Count > 0 && _free.Keys[^1] + _free.Values[^1] == _top)
-        {
-            _top = _free.Keys[^1];
-            _free.RemoveAt(_free.Count - 1);
         }
     }
 }
