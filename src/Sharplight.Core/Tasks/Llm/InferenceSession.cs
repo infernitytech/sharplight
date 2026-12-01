@@ -18,6 +18,7 @@ public sealed class InferenceSession : IDisposable
 {
     private readonly CompiledModel _compiled;
     private readonly ComputeGraph _graph;
+    private readonly int _sourceRows;   // the encoder's token-id bound (encoder-decoder models)
     private readonly Value _tokens;
     private readonly Value? _positions;
     private readonly Value? _outputRows;
@@ -112,6 +113,15 @@ public sealed class InferenceSession : IDisposable
     /// source sequence (see the class remarks).
     /// </summary>
     public bool IsEncoderDecoder => _encoder is not null;
+    /// <summary>
+    /// Token ids the session accepts are 0 to <c>EmbeddingRows - 1</c>: the rows of the graph's token embedding table (usually
+    /// <see cref="VocabSize"/>; <see cref="int.MaxValue"/> when the graph gathers no table by token id). <see cref="Process(ReadOnlySpan{int})"/>
+    /// rejects other ids, which the embedding kernels would read out of bounds.
+    /// </summary>
+    public int EmbeddingRows { get; }
+    /// <summary>The token-id bound of a new context's tokens: the encoder's (source) for encoder-decoder models, else <see cref="EmbeddingRows"/>.</summary>
+    internal int PromptTokenRows => _encoder is null ? EmbeddingRows : _sourceRows;
+
     /// <summary>Longest source sequence an encoder-decoder session can encode (0 for decoder-only models).</summary>
     public int MaxSourceTokens => _encoder is null ? 0 : (int)_encoder.Options.MaxTokens;
 
@@ -170,6 +180,8 @@ public sealed class InferenceSession : IDisposable
         }
 
         VocabSize = (int)_graph.Outputs["logits"].Shape[-1].Fixed;
+        EmbeddingRows = TokenEmbeddingRows.Of(_graph);
+        _sourceRows = encoder is null ? int.MaxValue : TokenEmbeddingRows.Of(encoder.Graph);
         _logits = new float[VocabSize];
         _encoderOutputInput = _graph.TryInput(InputRole.EncoderOutput);
         if ((_encoder is null) != (_encoderOutputInput is null))
@@ -194,6 +206,7 @@ public sealed class InferenceSession : IDisposable
     /// The returned array is reused by the next call.
     /// </summary>
     /// <exception cref="ArgumentException"><paramref name="tokens"/> is empty.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">A token id is negative or not below <see cref="EmbeddingRows"/>.</exception>
     /// <exception cref="InvalidOperationException">The tokens do not fit the remaining context.</exception>
     public float[] Process(ReadOnlySpan<int> tokens)
     {
@@ -202,7 +215,9 @@ public sealed class InferenceSession : IDisposable
             throw new ArgumentException("No tokens.");
         }
 
-        if (_encoder is not null && Position == 0)
+        bool source = _encoder is not null && Position == 0;
+        TokenEmbeddingRows.Check(tokens, source ? _sourceRows : EmbeddingRows, nameof(tokens));
+        if (source)
         {
             // A new context of an encoder-decoder model: the tokens are the source sequence; the decoder starts from its start token.
             Encode(tokens);
@@ -235,6 +250,7 @@ public sealed class InferenceSession : IDisposable
             throw new InvalidOperationException("Source tokens can only be added to a new context of an encoder-decoder model.");
         }
 
+        TokenEmbeddingRows.Check(tokens, _sourceRows, nameof(tokens));
         _pendingSource.AddRange(tokens);
     }
 
@@ -635,6 +651,9 @@ public sealed class InferenceSession : IDisposable
         {
             throw new ArgumentException($"Prompt has {prompt.PositionAxes} position axes, the model uses {_posAxes}.");
         }
+
+        // Image rows keep their placeholder id, which the graph gathers too (its embedding is then replaced).
+        TokenEmbeddingRows.Check(prompt.Tokens, EmbeddingRows, nameof(prompt));
 
         if (Position + prompt.Length > ContextLength)
         {

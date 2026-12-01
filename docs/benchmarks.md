@@ -28338,7 +28338,7 @@ the split can win is what the plain grid's last wave leaves idle. Change of the 
 | 16 x 8,192 | 5.45 | 3.6 / 3.9 | +1.3 / -1.6 | -1.1 / -3.2 | -1.6 / -3.7 | plain |
 | 40 x 3,584 | 5.96 | -1.5 / -1.1 | +2.8 / +2.0 | +2.0 / +0.9 | +1.6 / +0.7 | plain |
 | 48 x 3,584 | 7.15 | 6.3 / 6.6 | -1.3 / -2.2 | -3.6 / -5.2 | -4.9 / -6.1 | split |
-| 32 x 2,048, 82 SMs (§141.3, not re-run) | 6.24 | 7.0 / 7.4 | -1.9 / -5.3 | -4.3 / -7.7 | -5.4 / -8.5 | split |
+| 32 x 2,048, 82 SMs (§141.3; re-run in §242.6) | 6.24 | 7.0 / 7.4 | -1.9 / -5.3 | -4.3 / -7.7 | -5.4 / -8.5 | split |
 
 Two things make up the difference between model and measurement:
 
@@ -28364,7 +28364,7 @@ change), `=0` turns it off. The five shapes 24 x 2,048, 24 x 2,560, 32 / 40 / 48
 the right side. Known cost of the thresholds: 1-2 % at depth given up at head size 128 and 5.45 waves, for +1.3 to +1.6 % not lost at 2K keys; and head size 256 with 32 x 2,048 keeps
 +1.6 % at 2K keys for -2 % from 6K. 16 x 8,192 at head size 256 (3.9 %) misses the gate by 0.1 point and gives up 2-4 %.
 
-On 82 SMs the rule keeps 2,048 rows x 32 heads (7.0 / 7.4 %), the shape of §141.3. It is not re-measured on that card. 128 SMs (RTX 4090), 32 heads: exactly 4
+On 82 SMs the rule keeps 2,048 rows x 32 heads (7.0 / 7.4 %), the shape of §141.3; §242.6 checks ten shapes on that card. 128 SMs (RTX 4090), 32 heads: exactly 4
 waves, gate -3.0 %, so the split is off there by the model only.
 
 ### 242.3 Whole model
@@ -28393,6 +28393,41 @@ failed (default, `=0`, `=1`); Sharplight.Vulkan.Tests `*Attention*` and `TailSpl
 ```bash
 NVCC=~/.local/cuda-13.2/bin/nvcc bench/results/s242/kernel.sh 188
 python3 bench/s141_tail_sim.py --slots 82,188 [--keys 32]
+```
+
+### 242.6 RTX PRO 4500 (82 SMs) (#516, 2026-12-01)
+
+RTX PRO 4500 Blackwell (82 SMs, 200 W, driver 595.112.07), nvcc 13.2, same harness and method; raw data
+[`kernel_82.txt`](../bench/results/s242/kernel_82.txt). Change of the pass with the split, %, head size 128 / 256 after 2,048, 6,144 and
+14,336 keys; *gate* from `bench/s141_tail_sim.py --slots 82` (`TailSplitModel.Gain`), *mean* the measured mean over the three depths:
+
+| heads x rows | waves | gate % | 2,048 | 6,144 | 14,336 | mean | now |
+|---|---:|---:|---:|---:|---:|---:|---|
+| 16 x 2,048 | 3.12 | 14.1 / 14.7 | -4.6 / -9.0 | -10.3 / -13.5 | -12.6 / -15.3 | -9.2 / -12.6 | split |
+| 16 x 2,560 | 3.90 | -1.3 / -0.6 | +7.2 / +1.9 | +4.7 / +0.5 | +3.5 / +0.4 | +5.1 / +0.9 | plain |
+| 16 x 3,072 | 4.68 | 3.5 / 3.8 | +1.6 / -1.5 | -0.2 / -3.5 | -0.9 / -3.3 | +0.2 / -2.8 | plain |
+| 24 x 2,048 | 4.68 | 3.7 / 4.1 | +0.7 / -1.3 | -1.0 / -2.6 | -1.5 / -3.0 | -0.6 / -2.3 | plain / split |
+| 16 x 3,584 | 5.46 | 4.6 / 5.1 | +0.3 / -2.8 | -1.5 / -4.8 | -2.4 / -5.4 | -1.2 / -4.3 | plain / split |
+| 24 x 2,560 | 5.85 | -0.7 / -0.3 | +3.0 / +1.4 | +2.5 / +0.7 | +2.1 / +0.3 | +2.5 / +0.8 | plain |
+| 32 x 2,048 | 6.24 | 7.0 / 7.4 | -2.2 / -5.5 | -4.3 / -7.6 | -5.5 / -8.3 | -4.0 / -7.1 | split |
+| 16 x 4,096 | 6.24 | 5.4 / 5.8 | -0.4 / -3.6 | -2.5 / -5.8 | -3.5 / -6.7 | -2.1 / -5.4 | split |
+| 24 x 3,072 | 7.02 | 6.7 / 7.0 | -2.9 / -4.5 | -5.0 / -6.6 | -5.9 / -7.5 | -4.6 / -6.2 | split |
+| 40 x 2,048 | 7.80 | -0.7 / -0.3 | +1.4 / +0.8 | +1.0 / +0.2 | +1.1 / 0.0 | +1.2 / +0.3 | plain |
+
+No shape falls on the wrong side: every split the gate takes is faster at all three depths, every shape the split slows down stays plain.
+The model sits 2-5 points above the measured mean at head size 128 where the split pays (0.5-4 where it loses) and 0-2 above it at 256, as on 188 SMs (§242.1). The
+32 x 2,048 numbers repeat §141.3's within 1 point. What the thresholds give up here: 16 x 3,072 at head size 256 (3.8 %, would take
+-2.8 %) and 16 x 3,584 / 24 x 2,048 at 128 (-1.2 / -0.6 %). Lowering the 256 threshold to 3.8 % would catch the first; the margin is too small
+to retune on one card (16 x 8,192 on 188 SMs at 3.9 % is the other shape it would move), so `NativeTailMinGain` stays at 5 / 4 %.
+
+The issue expected 16 x 2,560 to split on 82 SMs, as the test comment said: the model gives it -1.3 % there (the split is for 128 SMs),
+and the kernel loses 3.5-7.2 % with it, so plain is right. `NativeAttentionTailSplitMatchesTheGeneratedKernel` gained a 16 x 2,048 case
+(splits on 82 SMs only); `TailSplitModelTests` pins the ten 82-SM decisions. Sharplight.Cuda.Tests `NativeAttentionTailSplitMatchesTheGeneratedKernel`
+6 / 0 failed by default, with `SHARPLIGHT_ATTN_TAIL=0` and `=1`; `TailSplitModelTests` 25 / 0.
+
+```bash
+NVCC=/usr/local/cuda/bin/nvcc CCBIN=g++ bench/results/s242/kernel.sh 82 32-2048 16-2048 16-2560 16-3072 16-3584 16-4096 24-2048 24-2560 24-3072 40-2048
+python3 bench/s141_tail_sim.py --slots 82 --heads 16,24,32,40 --rows 2048,2560,3072,3584,4096 [--keys 32]
 ```
 
 ## 243. AQLM kept codebook-quantized (#186): TinyLlama-1.1B-Chat AQLM 2-bit 1x16 in 0.71 instead of 2.14 GiB, decode 1.20x the dense path on CUDA, 0.48x on the CPU; prompts 0.20x / 0.56x (RTX PRO 4500 Blackwell CUDA, EPYC 7663 CPU) (2026-11-30)
@@ -28521,7 +28556,52 @@ Measured and not kept:
   ms against 55.4-64.3 (12 threads), 54.4-55.5 against 55.9-57.5 (16), 53.7-53.9 against 52.5-54.3 (32). In cache, 16 threads need 70 µs for
   [2048 x 5632] and the model's products 270-285 µs: from 12 threads on this machine waits for memory (codes plus one copy of every module's
   codebook per CCD), as the dense path does.
-- The EPYC 7663 of §243 and Arm64 (the 128-bit form) are not measured.
+- Arm64 (the 128-bit form) is not measured; the EPYC 7663 of §243 is in §245.1.
+
+### 245.1 EPYC 7663 (#530): eight L3s — the codebooks read once per CCD before decode products, 0.48x → 0.88x the dense path (112 threads), 1.08x at 12 threads
+
+The §243 CLI run repeated on 68a2a82ba96a (EPYC 7663, 56 cores / 112 threads, eight CCDs of seven cores with 32 MiB L3 each, AVX2,
+one NUMA node; shared with other agents, load average 11-24 during the runs): `sharplight <TinyLlama AQLM 1x16> --cpu -p <593 tokens> -n 128
+--temp 0`, three runs per form interleaved (`bench/results/s530/ab.sh`), means; §243 used a 596-token prompt:
+
+| | §243 (#186) | #520 | #520 + warm (now) | dense (`SHARPLIGHT_AQLM_DENSE=1`) |
+|---|---|---|---|---|
+| decode, default (112) threads, tok/s | 21.7 | 40.1 | 45.6 | 52.1 (§243: 45.0) |
+| prompt, default threads, tok/s | 306 | 358 | 356 | 538 (§243: 545) |
+| decode, 12 threads + `SHARPLIGHT_CPU_PROFILE=min`, tok/s | | 24.5 | 30.3 | 28.1 |
+| prompt, 12 threads + profile, tok/s | | 195 | 191 | 344 |
+| 154 decode products, 12 threads (sum of minima) | | 30.5-33.5 ms | 24.8-26.4 ms | |
+| [5632 x 2048] / [2048 x 5632], 12 threads (min) | | ~338 / ~327 µs | ~240 / ~217 µs | |
+
+#520's register decode alone took decode from 0.48x to 0.77x the dense path here (the 7950X went to 2.3x: its dense path is bound by
+dual-channel DDR5, here 52 tok/s reads ~115 GB/s of the eight-channel DDR4). With 112 threads the codebook
+products take 87 % of a decode step (`SHARPLIGHT_CPU_PROFILE=1`: 2.79 s of 3.21 s over 127 steps, ~145 µs per product).
+
+Kept (`SHARPLIGHT_CPU_CODEBOOK_WARM=auto|1|0`, auto = more than two last-level caches, so the 7950X keeps the §245 code): a decode-sized
+product (≤ 4 rows, register kernels) first reads its codebooks sequentially once per L3 — each task claims 64 KiB slices from its cache's
+counter (`CpuTopology.CurrentLastLevelCache`) until the cache's copy is complete — and its rows run in one contiguous range per cache
+(`CpuParallel.For(n, body, caches)`). Every CCD otherwise pulls each 1 MiB codebook by 16-byte random reads (L2 is 512 KiB), eight times per
+module. Prompts are unchanged: their row blocks reuse each vector for every activation row.
+
+Variants (`bench/results/s530/exp.sh`, default threads, `SHARPLIGHT_CPU_PROFILE=1` sum of the 127 decode steps' products, two runs each; the
+experiment switches are not in the code):
+
+| variant | products, ms | decode tok/s |
+|---|---|---|
+| none (#520) | 2731-2853 | 38.3-40.3 |
+| one row range per cache only | 2702-2754 | 39.9-40.6 |
+| warm by `prefetcht1`, 16 KiB slices | 2545-2572 | 41.8-42.7 |
+| warm by `prefetcht1` + ranges per cache | 2514-2524 | 42.9-43.2 |
+| warm by `prefetcht0`, 16 KiB slices | 2552-2554 | 42.4-42.6 |
+| warm by loads, 4 / 16 / 64 KiB slices | 2485-2502 / 2341-2469 / 2282-2295 | 43.2-43.5 / 43.3-45.7 / 46.4-46.9 |
+| warm by loads, 16 KiB + ranges per cache | 2312-2316 | 46.2 |
+| warm by loads, 64 KiB + ranges per cache, on 2 / 3 / 4 / 6 of the 8 CCDs (the others' workers sit the product out) | 3463-3804 / 2608-2953 / 2420-2628 / 2399-2443 | 30.0-32.3 / 37.4-42.1 / 41.7-44.8 / 44.3-45.2 |
+
+Fewer CCDs do not help although they would read fewer codebook copies: the products are not bound by total memory traffic but by each
+core's random reads. In cache (`CodebookMatMulTests.OneRowTime`, 1x65536 [2048 x 5632], one row): 1 thread 1304-1344 µs, 2: 999, 7 on one
+CCD: 242, 14 on one CCD (SMT): 249, 56: 157-161, 112: 140-176; the L1-resident 1x256 form 476 µs on one thread and 32-41 µs on 56-112, at any
+task size (`Chunks` minimum 1024 / 4096 / 16384 per task). Past one or two CCDs a product of ~150 µs is dominated by the parallel loop's
+spread over eight CCDs, not by the kernel; that is why decode stays at 0.88x the dense path with 112 threads while 12 threads already beat it.
 
 ## 246. Activation x activation bmms on the tensor cores (#464): raft-large's correlation volume 1.33 -> 0.94 ms strict, 1.29 -> 0.36 ms fast; raft-large strict -1 %, fast -4 % GPU time (RTX PRO 4500 Blackwell, CUDA) (2026-11-30)
 

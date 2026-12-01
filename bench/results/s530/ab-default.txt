@@ -1,0 +1,9 @@
+default warm run=1 load=10.67 prompt: 593 tok in 1681 ms (352.8 tok/s) | generated: 128 tok, 44.91 tok/s 
+default nowarm run=1 load=13.90 prompt: 593 tok in 1665 ms (356.1 tok/s) | generated: 128 tok, 39.28 tok/s 
+default dense run=1 load=16.95 prompt: 593 tok in 1162 ms (510.3 tok/s) | generated: 128 tok, 52.15 tok/s 
+default warm run=2 load=17.62 prompt: 593 tok in 1660 ms (357.2 tok/s) | generated: 128 tok, 45.83 tok/s 
+default nowarm run=2 load=16.37 prompt: 593 tok in 1634 ms (363.0 tok/s) | generated: 128 tok, 41.08 tok/s 
+default dense run=2 load=17.92 prompt: 593 tok in 1059 ms (559.8 tok/s) | generated: 128 tok, 52.61 tok/s 
+default warm run=3 load=18.53 prompt: 593 tok in 1663 ms (356.5 tok/s) | generated: 128 tok, 46.17 tok/s 
+default nowarm run=3 load=21.13 prompt: 593 tok in 1675 ms (354.1 tok/s) | generated: 128 tok, 39.80 tok/s 
+default dense run=3 load=23.44 prompt: 593 tok in 1092 ms (543.0 tok/s) | generated: 128 tok, 51.57 tok/s 

@@ -985,6 +985,7 @@ public sealed class CudaCodeTests
     [InlineData(false, 40, 2048)]
     [InlineData(true, 40, 2048)]
     [InlineData(false, 16, 2560)]
+    [InlineData(false, 16, 2048)]
     public void NativeAttentionTailSplitMatchesTheGeneratedKernel(bool sinks, int heads, int rows)
     {
         var provider = new CudaProvider();
@@ -993,8 +994,9 @@ public sealed class CudaCodeTests
         Assert.SkipUnless(info.Features.Contains(DeviceFeatures.NativeAttention), "The GPU has no hand-written flash attention (compute capability below 8.0).");
 
         // Two passes (head size 128) of a short grid whose last wave the tail split of attn_prefill_native.cu divides in the second pass.
-        // The lowering takes it where the last wave leaves enough SMs idle (TailSplitModel): 32 heads x 2,048 rows on 82 SMs, 40 x 2,048 on
-        // 188, 16 x 2,560 on 128 and 82. The generated flash kernel serves the same attention with the feature disabled.
+        // The lowering takes it where the last wave leaves enough SMs idle (TailSplitModel): 32 and 16 heads x 2,048 rows on 82 SMs, 40 x 2,048
+        // on 188, 16 x 2,560 on 128 (not on 82: gate -1.3 %, benchmarks §242.6). The generated flash kernel serves the same attention with the
+        // feature disabled.
         int[] chunks = [rows, rows];
         var actual = RunCachedAttention(provider.OpenDevice(info), 128, 0, sinks, heads, 8, chunks);
         var generated = new DeviceOptions();

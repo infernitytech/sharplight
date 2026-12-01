@@ -68,6 +68,8 @@ public sealed class FakeBatchDecoder : IBatchDecoder, ISimulatedStepTime
     public int MaxBatchTokens { get; }
     public int MaxLogitsRows { get; }
     public int VocabSize => 260;
+    /// <summary>Rows of the "embedding table" (#611): the engine rejects prompt ids at or above it; default unbounded.</summary>
+    public int EmbeddingRows { get; set; } = int.MaxValue;
     public bool BatchesSequences { get; }
     public bool CanTruncate { get; }
     public Func<IReadOnlyList<int>, int> Next { get; set; }
