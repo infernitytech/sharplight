@@ -40,11 +40,11 @@ internal sealed unsafe class TableReadAhead
 
     /// <summary>
     /// Adds a gather's indices. False when they lie in another buffer than the first gather's, so they may not be computed yet when that
-    /// one runs (they then start a read-ahead of their own).
+    /// one runs, or have another row count (they then start a read-ahead of their own).
     /// </summary>
     public bool TryAdd(TRef indices)
     {
-        if (_indices.Count > 0 && _indices[0].Buf != indices.Buf)
+        if (_indices.Count > 0 && (_indices[0].Buf != indices.Buf || _indices[0].Sym != indices.Sym || _indices[0].Dims[0] != indices.Dims[0]))
         {
             return false;
         }
