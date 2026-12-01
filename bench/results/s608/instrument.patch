@@ -1,0 +1,113 @@
+diff --git a/bench/onnx/OnnxBench/ModelBench.cs b/bench/onnx/OnnxBench/ModelBench.cs
+index 532f2dff8..fb5197e8e 100644
+--- a/bench/onnx/OnnxBench/ModelBench.cs
++++ b/bench/onnx/OnnxBench/ModelBench.cs
+@@ -322,6 +322,11 @@ internal sealed class ModelBench(BenchArguments arguments, ReferenceManifest man
+             compiled.Run(run);
+         }
+ 
++        if (Environment.GetEnvironmentVariable("SHARPLIGHT_TMP608_TIMES") is { } tmpTimes)
++        {
++            File.WriteAllLines(tmpTimes, cudaSegments.SelectMany(s => s.TmpTimes.OrderBy(kv => kv.Key).Select(kv => $"{s.Segment.Index} {kv.Key} {kv.Value * 1000:F2}")));
++        }
++
+         result["profile"] = string.Join("\n", vulkanSegments.Select(s => s.ProfileReport(ProfileTop)).Concat(cudaSegments.Select(s => s.ProfileReport(ProfileTop))));
+     }
+ 
+diff --git a/src/Sharplight.Cuda/CudaSegment.cs b/src/Sharplight.Cuda/CudaSegment.cs
+index 466baddc7..ab553a07a 100644
+--- a/src/Sharplight.Cuda/CudaSegment.cs
++++ b/src/Sharplight.Cuda/CudaSegment.cs
+@@ -313,6 +313,57 @@ public sealed unsafe class CudaSegment : IStreamedSegment, IPartialOutputSegment
+     /// <summary>Accumulated GPU time per launch name (key: "&lt;launch&gt; T=&lt;tokens&gt;").</summary>
+     public Dictionary<string, (double Ms, int Count, double MinMs)> ProfileData { get; } = [];
+ 
++    /// <summary>TEMP (#608): minimum ms per program launch index from back-to-back repeats.</summary>
++    public Dictionary<int, double> TmpTimes { get; } = [];
++
++    private static double TmpFlops(KernelLaunch l)
++    {
++        double f = 0;
++        foreach (var n in l.Nodes)
++        {
++            try
++            {
++                double outs = n.Outputs.Length > 0 ? n.Outputs[0].Shape.Elements(null) : 0;
++                if (n.Op.Name.Contains("Conv") && n.Inputs.Length > 1 && n.Inputs[1].Rank >= 3)
++                {
++                    var w = n.Inputs[1];
++                    f += 2 * outs * w.Shape.Elements(null) / Math.Max(1, w.Shape.Resolve(null)[n.Op.Name.Contains("Transpose") ? 1 : 0]);
++                }
++                else if ((n.Op.Name.Contains("MatMul") || n.Op.Name == "Gemm" || n.Op.Name.Contains("Attention")) && n.Inputs.Length > 1)
++                {
++                    f += 2 * outs * n.Inputs[0].Shape.Resolve(null)[^1];
++                }
++                else
++                {
++                    f += outs;
++                }
++            }
++            catch (Exception)
++            {
++            }
++        }
++
++        return f;
++    }
++
++    private int TmpIndexOf(KernelLaunch? source)
++    {
++        if (source is null)
++        {
++            return -1;
++        }
++
++        for (int i = 0; i < _program.Launches.Count; i++)
++        {
++            if (ReferenceEquals(_program.Launches[i], source))
++            {
++                return i;
++            }
++        }
++
++        return -1;
++    }
++
+     /// <summary>Clears <see cref="ProfileData"/>.</summary>
+     public void ResetProfile() => ProfileData.Clear();
+ 
+@@ -1902,6 +1953,18 @@ public sealed unsafe class CudaSegment : IStreamedSegment, IPartialOutputSegment
+             tail[chosen] = j;
+         }
+ 
++        if (Sharplight.Runtime.FeatureToggles.Read("SHARPLIGHT_TMP608_DUMP") is { } tmpDump)
++        {
++            var sb = new System.Text.StringBuilder($"# segment {Segment.Index} launches {n}\n");
++            for (int j = 0; j < n; j++)
++            {
++                var deps = dependencies[j].ToList();
++                sb.AppendLine($"{j} {TmpIndexOf(recording[j].Source)} {streamOf[j]} {(recording[j].Kernel.Library is null ? 0 : 1)} {string.Join(",", deps)} {recording[j].GridX}x{recording[j].GridY}x{recording[j].GridZ} {recording[j].Name.Replace(' ', '_')} {recording[j].Source!.Reads.Sum(r => r.End - r.Start)} {recording[j].Source!.Writes.Sum(r => r.End - r.Start)} {recording[j].Kernel.ThreadsX * recording[j].Kernel.ThreadsY * recording[j].Kernel.ThreadsZ} {recording[j].Kernel.ResidentBlocks} {TmpFlops(recording[j].Source!)}");
++            }
++
++            System.IO.File.AppendAllText(tmpDump, sb.ToString());
++        }
++
+         lanes.Fork(_stream);
+         for (int j = 0; j < n; j++)
+         {
+@@ -2038,6 +2101,15 @@ public sealed unsafe class CudaSegment : IStreamedSegment, IPartialOutputSegment
+         {
+             double ms = Run(new ReadOnlySpan<CudaRecordedLaunch>(in launch));
+             total += ms;
++            if (Sharplight.Runtime.FeatureToggles.Read("SHARPLIGHT_TMP608_TIMES") is not null)
++            {
++                var rep = new CudaRecordedLaunch[20];
++                Array.Fill(rep, launch);
++                double each = Run(rep) / 20;
++                int ti = TmpIndexOf(launch.Source);
++                TmpTimes[ti] = TmpTimes.TryGetValue(ti, out var old) ? Math.Min(old, each) : each;
++            }
++
+             string name = $"{launch.ProfileName} {key}";
+             ProfileData[name] = ProfileData.TryGetValue(name, out var entry)
+                 ? (entry.Ms + ms, entry.Count + 1, Math.Min(entry.MinMs, ms))

@@ -83,6 +83,13 @@ public sealed unsafe class CudaSegment : IStreamedSegment, IPartialOutputSegment
     /// <summary>The input and output buffers that live in the memory of <see cref="CompileOptions.SegmentIo"/>, with their offsets there.</summary>
     private readonly IReadOnlyDictionary<BufferDecl, (long Offset, bool HostInput)> _segmentIo;
     private readonly Dictionary<string, CudaRecordedLaunch[]> _recorded = [];
+
+    /// <summary>Per recording key: the choice among the program's arena placements (<see cref="PlacementTrial"/>; only with alternatives).</summary>
+    private readonly Dictionary<string, PlacementTrial> _placementTrials = [];
+
+    /// <summary>The trial and placement of the pending execution when it is a measured replay, else null.</summary>
+    private (PlacementTrial Trial, int Placement)? _pendingPlacement;
+
     /// <summary>Executions of each recording so far, and its instantiated CUDA graph once it has repeated (see <see cref="RunStep"/>).</summary>
     private readonly Dictionary<string, (int Runs, nint Graph, nint Exec)> _graphs = [];
     /// <summary>The driver memory counted for each instantiated graph of <see cref="_graphs"/> (<see cref="CudaDevice.TryChargeDriverMemory"/>).</summary>
@@ -1092,6 +1099,8 @@ public sealed unsafe class CudaSegment : IStreamedSegment, IPartialOutputSegment
         var bindings = new Bindings(RecordingSymbols(parameters));
         var downloads = Downloads(bindings, skipDownloads);
         var key = RecordingKey(bindings, downloads);
+        var (launches, trial, placement) = Placement(key);
+        key = PlacementKey(key, placement);
         long recordStart = Stopwatch.GetTimestamp();
         bool recorded = false;
         if (!_recorded.TryGetValue(key, out var recording))
@@ -1102,7 +1111,7 @@ public sealed unsafe class CudaSegment : IStreamedSegment, IPartialOutputSegment
             EvictOldestRecording();
             // A shape's first run is launched launch by launch anyway: each launch goes out as soon as it is resolved, so the device
             // starts while the rest is still being recorded (mixed serving steps of a new row count record ~700 launches).
-            recording = Record(_program.Launches, bindings, launch: !Profile);
+            recording = Record(launches, bindings, launch: !Profile);
             _recorded[key] = recording;
             if (DiagnosticSwitches.Trace)
             {
@@ -1142,6 +1151,8 @@ public sealed unsafe class CudaSegment : IStreamedSegment, IPartialOutputSegment
         {
             RunStep(recording, key, bindings, downloads);
         }
+
+        _pendingPlacement = trial is not null && _replayed ? (trial, placement) : null;
 
         foreach (var (value, _, bytes) in downloads)
         {
@@ -1183,6 +1194,58 @@ public sealed unsafe class CudaSegment : IStreamedSegment, IPartialOutputSegment
 
         return downloads;
     }
+
+    /// <summary>
+    /// The launches an execution of recording <paramref name="key"/> runs: the program's, or while a <see cref="PlacementTrial"/> runs (the
+    /// program has arena placement alternatives, #608, and the recording's own graph has replayed) the next placement in turn, then the
+    /// chosen one. Once chosen, the other placements' recordings and graphs are released.
+    /// </summary>
+    private (IReadOnlyList<KernelLaunch> Launches, PlacementTrial? Trial, int Placement) Placement(string key)
+    {
+        var alternatives = _program.PlacementAlternatives;
+        if (alternatives.Count == 0 || Profile || !_dev.LaunchGraphs || DiagnosticSwitches.SyncEachLaunch)
+        {
+            return (_program.Launches, null, 0);
+        }
+
+        if (!_placementTrials.TryGetValue(key, out var trial))
+        {
+            // A shape that comes back: its graph has run (step shapes that come and go never pay for the other placements' captures).
+            if (!_graphs.TryGetValue(key, out var entry) || entry.Exec == 0 || entry.Runs < 3)
+            {
+                return (_program.Launches, null, 0);
+            }
+
+            _placementTrials[key] = trial = new PlacementTrial(alternatives.Count + 1);
+        }
+
+        int placement = trial.Next();
+        if (trial.Chosen >= 0 && !trial.Released)
+        {
+            trial.Released = true;
+            for (int p = 0; p <= alternatives.Count; p++)
+            {
+                if (p != trial.Chosen)
+                {
+                    string other = PlacementKey(key, p);
+                    _recorded.Remove(other);
+                    _lastExecuted.Remove(other);
+                    DestroyGraph(other);
+                }
+            }
+
+            if (DiagnosticSwitches.Trace)
+            {
+                Console.Error.WriteLine($"[cuda] segment {Segment.Index} {key}: arena placement {trial.Chosen} of {alternatives.Count + 1} "
+                    + $"(GPU ms {string.Join(" / ", trial.Best.Select(b => b == double.MaxValue ? "-" : b.ToString("F4", System.Globalization.CultureInfo.InvariantCulture)))})");
+            }
+        }
+
+        return (placement == 0 ? _program.Launches : alternatives[placement - 1], trial.Chosen >= 0 ? null : trial, placement);
+    }
+
+    /// <summary>The recording key of <paramref name="placement"/> of recording <paramref name="key"/> (the program's own placement: the key itself).</summary>
+    private static string PlacementKey(string key, int placement) => placement == 0 ? key : $"{key}|placement{placement}";
 
     /// <summary>The recording key's part for the downloads: the indices of the outputs downloaded, when that is not every output.</summary>
     /// <summary>The key of a step's recording: its symbol bindings and, since the downloads are part of a step's graph, the outputs it skips.</summary>
@@ -1281,6 +1344,12 @@ public sealed unsafe class CudaSegment : IStreamedSegment, IPartialOutputSegment
 
             _lastGpuMs = ms;
             _lastRunTimings = _pendingTimings with { GpuMs = ms, WaitMs = waitMs };
+            if (_pendingPlacement is { } trial)
+            {
+                trial.Trial.Record(trial.Placement, ms);
+                _pendingPlacement = null;
+            }
+
             if (_scopePending.Value == this)
             {
                 _scopePending.Value = null;
@@ -1379,6 +1448,7 @@ public sealed unsafe class CudaSegment : IStreamedSegment, IPartialOutputSegment
         _lastExecuted.Remove(key);
         _recorded.Remove(key);
         DestroyGraph(key);
+        _placementTrials.Remove(key);
     }
 
     /// <summary>

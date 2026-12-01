@@ -75,11 +75,17 @@ public sealed partial class GraphLowerer
     private int _unitIndex = -1;
     private HashSet<int>? _recentAncestors;
 
-    private GraphLowerer(GraphSegment seg, SlangCompiler compiler, LoweringOptions opt)
+    /// <summary>The arena placement rule of this lowering, and the rules whose choices it compares with its own (<see cref="ActivationAllocator.Probes"/>).</summary>
+    private readonly ArenaPlacementRule _rule;
+    private readonly ArenaPlacementRule[] _probeRules;
+
+    private GraphLowerer(GraphSegment seg, SlangCompiler compiler, LoweringOptions opt, ArenaPlacementRule rule, ArenaPlacementRule[] probeRules)
     {
         _seg = seg;
         _compiler = compiler;
         _opt = opt;
+        _rule = rule;
+        _probeRules = probeRules;
         _segmentOutputs = [.. seg.Outputs];
         _runtime = NewBuffer(BufferKind.Runtime, "runtime", 256);
         _arena = NewBuffer(BufferKind.Activations, "activations", 0);
@@ -98,7 +104,41 @@ public sealed partial class GraphLowerer
     /// <exception cref="NotSupportedException">A node has no lowering for its shapes or types.</exception>
     /// <exception cref="KernelCompilationException">A kernel failed to compile.</exception>
     public static KernelProgram Lower(GraphSegment segment, SlangCompiler compiler, LoweringOptions options)
-        => new GraphLowerer(segment, compiler, options).Run();
+    {
+        var rule = DiagnosticSwitches.ArenaRule;
+        ArenaPlacementRule[] others = options.PlacementAlternatives && DiagnosticSwitches.ArenaFreshLevels > 0 && options.MatMulInputStatistics is null
+            ? [.. Enum.GetValues<ArenaPlacementRule>().Where(r => r != rule)]
+            : [];
+        var lowerer = new GraphLowerer(segment, compiler, options, rule, others);
+        var program = lowerer.Run();
+        // Not for stateful programs (decoders: steps of few independent launches) nor ones CUDA orders by batches.
+        if (others.Length == 0 || program.Launches.Count > PlacementAlternatives.MaxLaunches
+            || program.Buffers.Any(b => b.Kind == BufferKind.State))
+        {
+            return program;
+        }
+
+        // Rules that chose another place at least once lower the segment differently from the first fresh-avoiding placement on (#608).
+        var alternatives = new List<IReadOnlyList<KernelLaunch>>();
+        for (int k = 0; k < others.Length; k++)
+        {
+            if (!lowerer._alloc.Disagreed[k])
+            {
+                continue;
+            }
+
+            var other = new GraphLowerer(segment, compiler, options, others[k], []);
+            var alternative = other.Run();
+            if (PlacementAlternatives.Map(program, lowerer._arena, alternative, other._arena, alternatives) is { } launches)
+            {
+                alternatives.Add(launches);
+                lowerer._arena.Bytes = Math.Max(lowerer._arena.Bytes, other._arena.Bytes);
+            }
+        }
+
+        program.PlacementAlternatives = alternatives;
+        return program;
+    }
 
     // ---- main --------------------------------------------------------------------------------
     private KernelProgram Run()
@@ -179,10 +219,8 @@ public sealed partial class GraphLowerer
     private void LowerUnits(List<LoweringUnit> units)
     {
         IndexUnitInputs(units);
-        if (DiagnosticSwitches.ArenaFreshAncestors)
-        {
-            _alloc.Settled = AccessesSettled;
-        }
+        _alloc.Settled = SettledFor(_rule);
+        _alloc.Probes = [.. _probeRules.Select(SettledFor)];
         // Memory of dead values is only recycled once a later dependency level starts: reusing it within the
         // same level would add a write-after-read hazard (and a barrier) between otherwise independent launches.
         var deferred = new List<(Value Root, int Level)>();
@@ -224,6 +262,10 @@ public sealed partial class GraphLowerer
         _unitIndex = -1;
     }
 
+    /// <summary>The allocator's <see cref="ActivationAllocator.Settled"/> function under <paramref name="rule"/> (null: every fresh range counts).</summary>
+    private Func<object, bool>? SettledFor(ArenaPlacementRule rule)
+        => rule == ArenaPlacementRule.Levels ? null : owner => AccessesSettled(owner, rule);
+
     /// <summary>Records each unit's level and the units producing its inputs (<see cref="AccessesSettled"/>).</summary>
     private void IndexUnitInputs(List<LoweringUnit> units)
     {
@@ -262,7 +304,7 @@ public sealed partial class GraphLowerer
     /// that unit's scratch) is an ancestor of the unit being lowered or lies more levels back than fresh bytes can: a writer there waits
     /// for those accesses through its inputs anyway, so reusing the bytes adds no hazard (#595).
     /// </summary>
-    private bool AccessesSettled(object owner)
+    private bool AccessesSettled(object owner, ArenaPlacementRule rule)
     {
         if (_unitIndex < 0)
         {
@@ -272,7 +314,7 @@ public sealed partial class GraphLowerer
         int oldest = _unitLevels[_unitIndex] - _alloc.FreshLevels - 1;
         if (owner is int unit)
         {
-            return Settled(unit, oldest);
+            return Settled(unit, oldest, rule);
         }
 
         if (owner is not Value root || !_accessors.TryGetValue(root, out var accessors))
@@ -282,17 +324,20 @@ public sealed partial class GraphLowerer
 
         foreach (int a in accessors)
         {
-            if (!Settled(a, oldest))
+            if (!Settled(a, oldest, rule))
             {
                 return false;
             }
         }
 
-        return !_lastUse.TryGetValue(root, out int last) || last >= _unitLevels.Length || Settled(last, oldest);
+        return !_lastUse.TryGetValue(root, out int last) || last >= _unitLevels.Length || Settled(last, oldest, rule);
     }
 
-    /// <summary>True when unit <paramref name="unit"/> is an ancestor of the current unit or lies below level <paramref name="oldest"/>.</summary>
-    private bool Settled(int unit, int oldest)
+    /// <summary>
+    /// True when unit <paramref name="unit"/> lies below level <paramref name="oldest"/> or is an ancestor of the current unit (under
+    /// <see cref="ArenaPlacementRule.DirectInputs"/>: one of its direct producers).
+    /// </summary>
+    private bool Settled(int unit, int oldest, ArenaPlacementRule rule)
     {
         if (unit >= _unitIndex)
         {
@@ -302,6 +347,11 @@ public sealed partial class GraphLowerer
         if (_unitLevels[unit] < oldest)
         {
             return true;
+        }
+
+        if (rule == ArenaPlacementRule.DirectInputs)
+        {
+            return _unitInputs[_unitIndex].Contains(unit);
         }
 
         if (_recentAncestors is null)

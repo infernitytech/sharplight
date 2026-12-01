@@ -1,0 +1,78 @@
+a271 seg 0 cp 2618.9
+      0 idx    0     53.6us est-bytes    15.6 flops    14.5 conv_7_[3→64_7x7_s2_g1]_f32_fused[Relu]_scaled-f16_cm
+      6 idx    6     27.7us est-bytes    34.9 flops     6.4 conv_29_[64→256_1x1_s1_g1]_fused[Add,Relu]_scaled-f16_channels-last_+scaled_out
+     10 idx   10     28.0us est-bytes    34.9 flops     6.4 conv_57_[64→256_1x1_s1_g1]_fused[Add,Relu]_scaled-f16_channels-last_+scaled_out
+     39 idx   39     21.3us est-bytes     8.6 flops    14.2 conv_188_[256→256_3x3_s1_g1]_fused[Relu]_scaled-f16_channels-last_scaled_out_only_gemm
+     44 idx   44     21.0us est-bytes     8.6 flops    14.2 conv_216_[256→256_3x3_s1_g1]_fused[Relu]_scaled-f16_channels-last_scaled_out_only_gemm
+     49 idx   49     20.9us est-bytes     8.6 flops    14.2 conv_238_[256→256_3x3_s1_g1]_fused[Relu]_scaled-f16_channels-last_scaled_out_only_gemm
+     54 idx   54     20.8us est-bytes     8.6 flops    14.2 conv_260_[256→256_3x3_s1_g1]_fused[Relu]_scaled-f16_channels-last_scaled_out_only_gemm
+     59 idx   59     20.9us est-bytes     8.6 flops    14.2 conv_282_[256→256_3x3_s1_g1]_fused[Relu]_scaled-f16_channels-last_scaled_out_only_gemm
+     64 idx   64     21.0us est-bytes     8.6 flops    14.2 conv_304_[256→256_3x3_s1_g1]_fused[Relu]_scaled-f16_channels-last_scaled_out_only_gemm
+    102 idx  102     21.4us est-bytes     8.6 flops    14.2 conv_423_[256→256_3x3_s1_g1]_scaled-f16_channels-last_+scaled_out_gemm
+    110 idx  110     21.6us est-bytes     8.6 flops    14.2 conv_503_[256→256_3x3_s1_g1]_fused[Relu]_scaled-f16_channels-last_gemm
+    124 idx  121     62.9us est-bytes    15.6 flops    56.6 conv_455_[256→256_3x3_s1_g1]_scaled-f16_channels-last_+scaled_out_gemm
+    131 idx  128     62.1us est-bytes    15.6 flops    56.6 conv_499_[256→256_3x3_s1_g1]_fused[Relu]_scaled-f16_channels-last_gemm
+    133 idx  130     35.3us est-bytes    40.2 flops    25.2 conv_483_[256→256_1x1_s1_g1]_fused[Add]_scaled-f16_channels-last_scaled_out_only
+    137 idx  136    229.6us est-bytes    27.8 flops   226.5 conv_487_[256→256_3x3_s1_g1]_scaled-f16_channels-last_+scaled_out
+    140 idx  140    223.1us est-bytes    20.9 flops   226.5 conv_491_[256→256_3x3_s1_g1]_fused[Relu]_scaled-f16_channels-last
+    150 idx  150     47.5us est-bytes     0.2 flops     0.0 topk_909.0_[1000_of_57600]
+    163 idx  163    292.2us est-bytes     0.0 flops     0.0 nms_1725
+    167 idx  167    290.7us est-bytes     0.0 flops     0.0 nms_1429
+    170 idx  170    310.0us est-bytes     0.0 flops     0.0 nms_1133
+a271 seg 1 cp 35.4
+a271 seg 2 cp 1568.1
+      2 idx    2     32.8us est-bytes    33.5 flops     0.0 fused[Add]
+      8 idx    7     64.4us est-bytes    66.9 flops     0.0 cast_f32->i32
+     15 idx   14    134.2us est-bytes    46.6 flops     0.0 roi_align_2421
+     17 idx   22    518.4us est-bytes   133.8 flops     0.0 scatter_elements
+     22 idx   23    119.5us est-bytes    66.9 flops     0.0 scatter-copy
+     24 idx   24     49.1us est-bytes   133.8 flops     0.0 scatter_elements
+     25 idx   25    126.2us est-bytes    66.9 flops     0.0 scatter-copy
+     26 idx   26     28.0us est-bytes   133.8 flops     0.0 scatter_elements
+     27 idx   27    119.4us est-bytes    66.9 flops     0.0 scatter-copy
+     29 idx   31     56.8us est-bytes    50.2 flops     0.0 matmul_2610_MatMul_[12544→1024]_f32_x→scaled_f16
+     30 idx   33    240.8us est-bytes    42.3 flops     0.0 matmul_2610_MatMul_[12544→1024]_f32_split-k
+     33 idx   39     24.1us est-bytes    11.2 flops     0.0 matmul_2614_MatMul_[1024→1024]_f32_split-k
+a271 seg 3 cp 145.5
+    183 idx  183     20.5us est-bytes     0.0 flops     0.0 nms_3093
+    193 idx  193     41.4us est-bytes     0.0 flops     0.0 nms_2873
+a271 seg 4 cp 36.9
+main seg 0 cp 2905.5
+      0 idx    0     53.6us est-bytes    15.6 flops    14.5 conv_7_[3→64_7x7_s2_g1]_f32_fused[Relu]_scaled-f16_cm
+      6 idx    6     27.7us est-bytes    34.9 flops     6.4 conv_29_[64→256_1x1_s1_g1]_fused[Add,Relu]_scaled-f16_channels-last_+scaled_out
+     10 idx   10     28.0us est-bytes    34.9 flops     6.4 conv_57_[64→256_1x1_s1_g1]_fused[Add,Relu]_scaled-f16_channels-last_+scaled_out
+     39 idx   39     21.3us est-bytes     8.6 flops    14.2 conv_188_[256→256_3x3_s1_g1]_fused[Relu]_scaled-f16_channels-last_scaled_out_only_gemm
+     44 idx   44     21.0us est-bytes     8.6 flops    14.2 conv_216_[256→256_3x3_s1_g1]_fused[Relu]_scaled-f16_channels-last_scaled_out_only_gemm
+     49 idx   49     20.9us est-bytes     8.6 flops    14.2 conv_238_[256→256_3x3_s1_g1]_fused[Relu]_scaled-f16_channels-last_scaled_out_only_gemm
+     54 idx   54     20.8us est-bytes     8.6 flops    14.2 conv_260_[256→256_3x3_s1_g1]_fused[Relu]_scaled-f16_channels-last_scaled_out_only_gemm
+     59 idx   59     20.9us est-bytes     8.6 flops    14.2 conv_282_[256→256_3x3_s1_g1]_fused[Relu]_scaled-f16_channels-last_scaled_out_only_gemm
+     64 idx   64     21.0us est-bytes     8.6 flops    14.2 conv_304_[256→256_3x3_s1_g1]_fused[Relu]_scaled-f16_channels-last_scaled_out_only_gemm
+     96 idx  102     21.4us est-bytes     8.6 flops    14.2 conv_423_[256→256_3x3_s1_g1]_scaled-f16_channels-last_+scaled_out_gemm
+    104 idx  110     21.6us est-bytes     8.6 flops    14.2 conv_503_[256→256_3x3_s1_g1]_fused[Relu]_scaled-f16_channels-last_gemm
+    123 idx  121     62.9us est-bytes    15.6 flops    56.6 conv_455_[256→256_3x3_s1_g1]_scaled-f16_channels-last_+scaled_out_gemm
+    131 idx  128     62.1us est-bytes    15.6 flops    56.6 conv_499_[256→256_3x3_s1_g1]_fused[Relu]_scaled-f16_channels-last_gemm
+    133 idx  130     35.3us est-bytes    40.2 flops    25.2 conv_483_[256→256_1x1_s1_g1]_fused[Add]_scaled-f16_channels-last_scaled_out_only
+    137 idx  136    229.6us est-bytes    27.8 flops   226.5 conv_487_[256→256_3x3_s1_g1]_scaled-f16_channels-last_+scaled_out
+    140 idx  140    223.1us est-bytes    20.9 flops   226.5 conv_491_[256→256_3x3_s1_g1]_fused[Relu]_scaled-f16_channels-last
+    150 idx  150     47.5us est-bytes     0.2 flops     0.0 topk_909.0_[1000_of_57600]
+    157 idx  157    293.9us est-bytes     0.0 flops     0.0 nms_2021
+    163 idx  163    292.2us est-bytes     0.0 flops     0.0 nms_1725
+    167 idx  167    290.7us est-bytes     0.0 flops     0.0 nms_1429
+    170 idx  170    310.0us est-bytes     0.0 flops     0.0 nms_1133
+main seg 1 cp 35.4
+main seg 2 cp 1568.1
+      2 idx    2     32.8us est-bytes    33.5 flops     0.0 fused[Add]
+      8 idx    7     64.4us est-bytes    66.9 flops     0.0 cast_f32->i32
+     15 idx   14    134.2us est-bytes    46.6 flops     0.0 roi_align_2421
+     17 idx   22    518.4us est-bytes   133.8 flops     0.0 scatter_elements
+     20 idx   23    119.5us est-bytes    66.9 flops     0.0 scatter-copy
+     22 idx   24     49.1us est-bytes   133.8 flops     0.0 scatter_elements
+     25 idx   25    126.2us est-bytes    66.9 flops     0.0 scatter-copy
+     26 idx   26     28.0us est-bytes   133.8 flops     0.0 scatter_elements
+     27 idx   27    119.4us est-bytes    66.9 flops     0.0 scatter-copy
+     29 idx   31     56.8us est-bytes    50.2 flops     0.0 matmul_2610_MatMul_[12544→1024]_f32_x→scaled_f16
+     30 idx   33    240.8us est-bytes    42.3 flops     0.0 matmul_2610_MatMul_[12544→1024]_f32_split-k
+     33 idx   39     24.1us est-bytes    11.2 flops     0.0 matmul_2614_MatMul_[1024→1024]_f32_split-k
+main seg 3 cp 62.3
+    178 idx  193     41.4us est-bytes     0.0 flops     0.0 nms_2873
+main seg 4 cp 34.9

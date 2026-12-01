@@ -39,4 +39,12 @@ public sealed class KernelProgram
     public IReadOnlyList<InputStatisticsBuffer> InputStatistics { get; init; } = [];
     /// <summary>The collector <see cref="InputStatistics"/> belong to, or null.</summary>
     public Runtime.MatMulInputStatistics? InputStatisticsCollector { get; init; }
+
+    /// <summary>
+    /// The launches of the same program lowered under other arena placement rules (<see cref="ArenaPlacementRule"/>), over this program's
+    /// buffers: they differ from <see cref="Launches"/> only in where activations lie in the arena (pointer offsets, accessed ranges and
+    /// maybe the kernels of generated launches), so they compute the same outputs with other write-after-read hazards. A backend may run
+    /// any of them; the arena holds the largest (#608). Empty unless <see cref="LoweringOptions.PlacementAlternatives"/> is set.
+    /// </summary>
+    public IReadOnlyList<IReadOnlyList<KernelLaunch>> PlacementAlternatives { get; internal set; } = [];
 }

@@ -30610,3 +30610,71 @@ fallback lose 0.6-2 % there, and `direct` wins only on yolo11n-face, yolov3 and 
 winner, so §272's rule stays the default. Under edges placement matters only through the write-after-read edges it adds on the weighted
 critical path. No rule that ignores launch durations hits those consistently. A placement objective on an estimated critical path (or a
 per-segment choice among the rules by that estimate) is follow-up #608.
+
+## 280. Arena placement chosen per segment by measurement (#608): CUDA lowers the other placement rules too and keeps the fastest captured graph; geomean -1.1 % GPU time, Faster R-CNN -5.7 %, yolo11n-face -2.3 %, outputs identical (RTX PRO 4500 Blackwell, CUDA) (2026-12-01)
+
+Follow-up of §279: under graph edges no arena rule wins everywhere. Files: `bench/results/s608/` (`instrument.patch` + `dump.sh`: per-arm
+edge and per-launch time dumps; `cp.py`, `est.py`, `fit.py`, `path.py`: the critical-path model; `model.txt`, `fasterrcnn-paths.txt`;
+`run.sh`, `ab.txt`, `summary.txt`, `exact.txt`; dumps: artifact `bench/issue-608-placement-dumps.tar.gz`).
+
+### 280.1 The critical path ranks the arms, a static estimate does not
+
+`instrument.patch` dumps each captured graph's edges as `LaunchWithEdges` builds them (with the library-GEMM chain) and each launch's time
+from 20 back-to-back repeats (profile mode). The weighted critical path with these times (`cp.py`) ranks the four §275 arms as measured
+wherever they differ by more than ~1 %: yolo11n-face (model 579.9 / 591.9 / 577.8 / 579.9 µs for §271 / §272 / direct / direct + fallback,
+measured 0.569 / 0.578 / 0.565 / 0.569 ms), yolov10n, Faster R-CNN (4405 / 4606 / 4645 / 4405 µs), retinanet (direct best), resnet101-duc and
+Mask R-CNN (§272 best). It misses the sub-1 % cases (dpt, scrfd, yolov3, segformer) and yolov8n-seg (§278.1), and its absolute error on
+resnet101-duc is large (13.98 ms path vs 17.4 ms: concurrent convs share the SMs). Picking the arm with the shortest modelled path (1 %
+margin) would give -0.71 % geomean on the 12 models (best rule per model: -1.13 %).
+
+The model needs measured launch times. A static estimate known at lowering, c + max(bytes / B, FLOPs / F) fitted to the 12 models (`fit.py`;
+log-rms error 0.76), picks the same arms everywhere except Faster R-CNN, where it keeps §272 (-0.33 % geomean). Faster R-CNN's longer path
+under §272 is an NMS launch of ~290 µs chained behind the other NMS launches by a write-after-read edge (`fasterrcnn-paths.txt`), and NMS,
+scatter and TopK times follow neither bytes nor FLOPs. So the choice is made by timing.
+
+### 280.2 Change
+
+- `GraphLowerer.Lower` with `LoweringOptions.PlacementAlternatives` (set by CUDA when graph edges and concurrent launches are on;
+  `SHARPLIGHT_ARENA_ALTERNATIVES=0` off): while lowering under the default rule (`ArenaPlacementRule.Ancestors`, §272), `ActivationAllocator`
+  probes where the other rules (`Levels` = §271, `DirectInputs` = §275's direct) would place each fresh-avoiding allocation
+  (`Probes` / `Disagreed`). Each rule that chose another place at least once lowers the segment again. `PlacementAlternatives.Map` keeps the
+  result when it differs only in arena offsets (same buffers and sizes but the arena's, refs, launch names, nodes, entry points and
+  non-pointer arguments) and is not
+  equal to a kept one, rebound to the first lowering's buffers (`KernelProgram.PlacementAlternatives`). The arena takes the largest high water.
+  Segments with state buffers or more than 8192 launches get none. `SHARPLIGHT_ARENA_RULE=ancestors|levels|direct` sets the first rule.
+- `CudaSegment`: per recording key whose own graph has replayed (a step shape that comes back; shapes seen once or twice pay nothing) a
+  `PlacementTrial` takes the placements in turn (each its own recording and graph); after 3 measured graph
+  replays each (GPU time between the graph's timing events), the fastest stays if it beats the program's own placement by ≥ 0.5 %. The
+  other recordings and graphs are then released. Profile mode, `SHARPLIGHT_CUDA_SYNC=1` and devices without graphs
+  keep the program's placement. `SHARPLIGHT_CUDA_TRACE=1` prints the choice with the times.
+
+Lowering the alternatives costs no measurable load time on these models (compileMs within run-to-run noise: dpt 2175 / 2008 ms, Faster
+R-CNN 1887 / 2274 ms without / with): the alternatives mostly reuse the first lowering's kernels.
+
+### 280.3 Results (b1, fast precision, GPU min ms, medians of 5 rounds, `summary.txt`)
+
+| model | §272 only (`SHARPLIGHT_ARENA_ALTERNATIVES=0`) | measured choice | change |
+|---|---|---|---|
+| yolo11n-face | 0.577 | 0.564 | -2.3 % |
+| yolov8n-seg | 0.714 | 0.706 | -1.1 % |
+| yolov10n | 0.577 | 0.569 | -1.4 % |
+| segformer-b0 | 1.430 | 1.428 | -0.1 % |
+| scrfd-10g | 0.843 | 0.844 | +0.1 % |
+| fasterrcnn-12-photo | 5.372 | 5.068 | -5.7 % |
+| maskrcnn-12-photo | 10.154 | 10.154 | +0.0 % |
+| dpt-hybrid-midas | 5.865 | 5.861 | -0.1 % |
+| yolov3-12 | 1.501 | 1.485 | -1.1 % |
+| resnet101-duc-12 | 17.435 | 17.432 | -0.0 % |
+| retinanet-9 | 3.380 | 3.360 | -0.6 % |
+| ppocrv5-det | 1.557 | 1.547 | -0.6 % |
+| geomean | | | -1.1 % |
+
+That matches the best rule per model (§279: -1.1 %) without its losses, and beats it on Faster R-CNN (-5.7 % against §271's -4.6 %), whose
+segments choose differently (segment 0 §271's rule: 2.86 vs 3.15 ms; the others keep §272 or `direct`). dpt and resnet101-duc keep the
+program's placement (trace: 5.857 / 5.927 / 5.909 and 17.42 / 17.74 / 17.80 ms). Outputs are identical to the build before (`exact.txt`, all
+12 models). An earlier run of the change, with trials from a recording's first execution, gave -1.0 % (Faster R-CNN -5.3 %).
+
+### 280.4 Tests
+
+`ArenaPlacementAlternativesTests` (Sharplight.Vulkan.Tests, no device: two matmul chains whose rules disagree; alternatives differ from the
+program only in arena pointers, stay inside the arena and change the hazard edges), `PlacementTrialTests` (Sharplight.Cuda.Tests).
