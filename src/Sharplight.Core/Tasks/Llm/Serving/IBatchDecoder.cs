@@ -17,6 +17,12 @@ public interface IBatchDecoder : IDisposable
     public int MaxBatchTokens { get; }
     /// <summary>Length of the logits arrays returned by <see cref="Step"/>.</summary>
     public int VocabSize { get; }
+    /// <summary>
+    /// Prompt token ids the decoder accepts are 0 to <c>EmbeddingRows - 1</c>: the rows of the model's token embedding table (#611;
+    /// the source vocabulary of encoder-decoder models). <see cref="Step"/> rejects other ids with an <see cref="ArgumentOutOfRangeException"/>
+    /// before running anything; <see cref="int.MaxValue"/> when the decoder has no such bound.
+    /// </summary>
+    public int EmbeddingRows => int.MaxValue;
     /// <summary>True when one <see cref="Step"/> really executes rows of several slots in one pass.</summary>
     public bool BatchesSequences { get; }
     /// <summary>Tokens currently in a slot's context.</summary>

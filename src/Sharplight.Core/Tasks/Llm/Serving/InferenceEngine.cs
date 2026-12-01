@@ -470,12 +470,13 @@ public sealed class InferenceEngine : IDisposable
             Metrics.Rejected();
             throw new EngineException("The prompt is empty.", "invalid_request");
         }
+        int vocabulary = Math.Min(_decoder.VocabSize, _decoder.EmbeddingRows);
         foreach (var t in request.PromptTokens)
         {
-            if ((uint)t >= (uint)_decoder.VocabSize)
+            if ((uint)t >= (uint)vocabulary)
             {
                 Metrics.Rejected();
-                throw new EngineException($"Token id {t} is outside the vocabulary.", "invalid_request");
+                throw new EngineException($"Token id {t} is outside the vocabulary of {vocabulary} tokens.", "invalid_request");
             }
         }
 

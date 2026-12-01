@@ -31,6 +31,8 @@ public sealed class DiffusionBatchDecoder : IBatchDecoder
     /// <inheritdoc/>
     public int VocabSize => _runner.OutputWidth;
     /// <inheritdoc/>
+    public int EmbeddingRows => _runner.EmbeddingRows;
+    /// <inheritdoc/>
     public bool BatchesSequences => SlotCount > 1;
     /// <inheritdoc/>
     public bool CanTruncate => false;

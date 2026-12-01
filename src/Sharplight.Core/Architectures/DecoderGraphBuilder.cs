@@ -973,7 +973,22 @@ internal sealed partial class DecoderGraphBuilder
             return proj;                       // embedding input or projection-only PLE (EmbeddingGemma 2): no token identity
         }
 
-        var tok = b.Scale(b.Gather(b.Weight("per_layer.embedding.weight"), tokens, "per_layer_tok"), MathF.Sqrt(P));
+        var tok = b.Scale(b.Gather(b.Weight("per_layer.embedding.weight"), PerLayerTokens(b, tokens), "per_layer_tok"), MathF.Sqrt(P));
         return b.Scale(b.Add(proj, tok), 0.70710678f, 0, "per_layer_inputs");
+    }
+
+    // The per-layer table may have fewer rows than the vocabulary (Gemma 3n: vocab_size_per_layer_input, without the image and audio soft
+    // tokens): ids past it read row 0, as in transformers (#614). Equal tables (GGUF files, Gemma 4) gather the ids directly.
+    private static Value PerLayerTokens(GraphBuilder b, Value tokens)
+    {
+        var rows = b.Weight("per_layer.embedding.weight").Shape[0].Fixed;
+        if (rows >= b.Weight("token_embedding.weight").Shape[0].Fixed)
+        {
+            return tokens;
+        }
+
+        var limit = b.Constant("per_layer_rows", DataType.I32, new Shape(1), BitConverter.GetBytes(checked((int)rows)));
+        var first = b.Constant("per_layer_first_row", DataType.I32, new Shape(1), BitConverter.GetBytes(0));
+        return b.Emit1("Where", [b.Binary("Less", tokens, limit), tokens, first], null, "per_layer_ids");
     }
 }

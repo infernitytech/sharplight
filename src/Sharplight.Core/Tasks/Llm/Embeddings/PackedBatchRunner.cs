@@ -27,6 +27,8 @@ internal sealed class PackedBatchRunner : IDisposable
     public int MaxBatchSequences { get; }
     /// <summary>Width of an output row (hidden size or label count).</summary>
     public int OutputWidth { get; }
+    /// <summary>Token ids the graph accepts: 0 to <c>EmbeddingRows - 1</c> (the rows of its token embedding table, #611).</summary>
+    public int EmbeddingRows { get; }
     /// <summary>The compiled graph.</summary>
     public CompiledModel Compiled => _compiled;
     /// <summary>Whether the graph emits one row per token (pooling "none") instead of one per sequence.</summary>
@@ -76,6 +78,7 @@ internal sealed class PackedBatchRunner : IDisposable
         var o = g.Outputs[output];
         _perToken = o.Shape[0].Symbol == WellKnown.TokenSymbol;
         OutputWidth = (int)o.Shape[-1].Fixed;
+        EmbeddingRows = TokenEmbeddingRows.Of(g);
         MaxBatchTokens = maxTokens;
         MaxBatchSequences = maxSequences;
         _tokBuf = new int[maxTokens];
@@ -89,8 +92,14 @@ internal sealed class PackedBatchRunner : IDisposable
     /// Runs all sequences and returns one output per sequence (<see cref="OutputWidth"/> floats, or tokens × width for per-token
     /// graphs). Every sequence must be non-empty and fit <see cref="MaxBatchTokens"/>.
     /// </summary>
+    /// <exception cref="ArgumentOutOfRangeException">A token id is negative or not below <see cref="EmbeddingRows"/> (checked before any pass runs).</exception>
     public float[][] Run(IReadOnlyList<PackedSequence> sequences)
     {
+        foreach (var sequence in sequences)
+        {
+            TokenEmbeddingRows.Check(sequence.Tokens, EmbeddingRows, nameof(sequences));
+        }
+
         var results = new float[sequences.Count][];
         int i = 0;
         while (i < sequences.Count)
