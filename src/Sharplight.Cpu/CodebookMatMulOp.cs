@@ -10,6 +10,11 @@ namespace Sharplight.Cpu;
 /// with four weight rows decoded in registers (<see cref="CodebookKernels"/>); more rows share blocks of four weight rows decoded into f32
 /// scratch. The output group's scale is applied to the dot product. The weights are never stored dense; codebooks of at
 /// most <see cref="WidenedValues"/> values are kept widened to f32.
+/// <para>
+/// With several last-level caches (<see cref="DiagnosticSwitches.CodebookWarm"/>), decode-sized products first read the codebooks
+/// sequentially, once per cache, its threads taking <see cref="WarmSliceBytes"/> slices by turns, and split their rows into one range per
+/// cache: every CCD otherwise fetches each codebook vector by a random read from memory (#530, benchmarks §245).
+/// </para>
 /// </summary>
 internal sealed unsafe class CodebookMatMulOp : CpuOp
 {
@@ -27,6 +32,12 @@ internal sealed unsafe class CodebookMatMulOp : CpuOp
 
     /// <summary>Codebooks up to this many values are widened to f32 once (128 KiB at most, the L2 cache).</summary>
     private const long WidenedValues = 32768;
+
+    /// <summary>Codebook bytes one thread reads per claim when it warms its last-level cache.</summary>
+    private const long WarmSliceBytes = 65536;
+
+    /// <summary>Longs between two caches' warm counters (128 bytes: adjacent-line prefetch pairs).</summary>
+    private const int CounterStride = 16;
 
     private readonly TRef _x;
     private readonly TRef _codes;
@@ -56,12 +67,19 @@ internal sealed unsafe class CodebookMatMulOp : CpuOp
     private long _m;
     private long _blocksPerTask;
     private long _blocks;
+    private long _bookBytes;
+    private bool _warm;
+    private long[] _warmed = [];
 
     [ThreadStatic]
     private static float[]? t_rows;
 
     [ThreadStatic]
     private static float[]? t_scaled;
+
+    /// <summary>Where <see cref="Warm"/> stores its sum, so the loads are not removed.</summary>
+    [ThreadStatic]
+    private static long t_warmSink;
 
     private delegate void DotKernel(float* x, in CodebookRows rows, float* res);
 
@@ -90,6 +108,7 @@ internal sealed unsafe class CodebookMatMulOp : CpuOp
         _widen = _codebookCount * _codebookSize * _outGroup * _inGroup <= WidenedValues;
         (_kernel, _decode) = SelectKernels();
         _scaleActivations = _kernel is not null && !_widen && !_bf16;
+        _bookBytes = _codebookCount * _codebookSize * _outGroup * VectorBytes;
         _body = Body;
     }
 
@@ -118,7 +137,21 @@ internal sealed unsafe class CodebookMatMulOp : CpuOp
         int tasks = CpuParallel.Chunks(_blocks * _k * Math.Max(1, _m / 4), 16384);
         tasks = (int)Math.Min(tasks, _blocks);
         _blocksPerTask = (_blocks + tasks - 1) / tasks;
-        CpuParallel.For((int)((_blocks + _blocksPerTask - 1) / _blocksPerTask), _body);
+        int caches = CpuTopology.LastLevelCaches;
+        _warm = _registers && _m <= SingleRows && caches > 1 && DiagnosticSwitches.CodebookWarm;
+        if (_warm)
+        {
+            if (_warmed.Length < caches * CounterStride)
+            {
+                _warmed = new long[caches * CounterStride];
+            }
+            else
+            {
+                Array.Clear(_warmed);
+            }
+        }
+
+        CpuParallel.For((int)((_blocks + _blocksPerTask - 1) / _blocksPerTask), _body, _warm ? caches : 1);
     }
 
     /// <summary>Scales the activation rows for the f16 register kernels.</summary>
@@ -217,6 +250,11 @@ internal sealed unsafe class CodebookMatMulOp : CpuOp
     {
         long first = task * _blocksPerTask;
         long last = Math.Min(_blocks, first + _blocksPerTask);
+        if (_warm)
+        {
+            Warm();
+        }
+
         if (_registers)
         {
             RunRegisters(first, last);
@@ -224,6 +262,31 @@ internal sealed unsafe class CodebookMatMulOp : CpuOp
         else
         {
             RunScratch(first, last);
+        }
+    }
+
+    /// <summary>
+    /// Reads slices of the codebooks that no other thread of this last-level cache has read in this product (plain loads: they measured
+    /// faster than prefetch instructions on the EPYC 7663), so the random vector reads that follow hit the cache.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    private void Warm()
+    {
+        ref long next = ref _warmed[CpuTopology.CurrentLastLevelCache() * CounterStride];
+        byte* books = _widen ? (byte*)_widened : _books.P;
+        long slices = (_bookBytes + WarmSliceBytes - 1) / WarmSliceBytes;
+        long slice;
+        while (Volatile.Read(ref next) < slices && (slice = Interlocked.Increment(ref next) - 1) < slices)
+        {
+            byte* p = books + slice * WarmSliceBytes;
+            long bytes = Math.Min(WarmSliceBytes, _bookBytes - slice * WarmSliceBytes);
+            long sum = 0;
+            for (long o = 0; o < bytes; o += 64)
+            {
+                sum += *(long*)(p + o);
+            }
+
+            t_warmSink = sum;
         }
     }
 

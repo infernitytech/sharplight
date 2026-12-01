@@ -1,0 +1,6 @@
+t12min dense=0 run=1 load=18.68 prompt: 593 tok in 2985 ms (198.6 tok/s) | generated: 128 tok, 24.15 tok/s
+t12min dense=0 run=2 load=20.99 prompt: 593 tok in 3073 ms (193.0 tok/s) | generated: 128 tok, 24.00 tok/s
+t12min dense=0 run=3 load=22.65 prompt: 593 tok in 3092 ms (191.8 tok/s) | generated: 128 tok, 24.44 tok/s
+t12min dense=1 run=1 load=22.83 prompt: 593 tok in 1701 ms (348.5 tok/s) | generated: 128 tok, 28.05 tok/s
+t12min dense=1 run=2 load=21.86 prompt: 593 tok in 1687 ms (351.5 tok/s) | generated: 128 tok, 28.26 tok/s
+t12min dense=1 run=3 load=17.30 prompt: 593 tok in 1742 ms (340.4 tok/s) | generated: 128 tok, 28.26 tok/s

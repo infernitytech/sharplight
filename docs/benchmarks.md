@@ -28556,7 +28556,52 @@ Measured and not kept:
   ms against 55.4-64.3 (12 threads), 54.4-55.5 against 55.9-57.5 (16), 53.7-53.9 against 52.5-54.3 (32). In cache, 16 threads need 70 µs for
   [2048 x 5632] and the model's products 270-285 µs: from 12 threads on this machine waits for memory (codes plus one copy of every module's
   codebook per CCD), as the dense path does.
-- The EPYC 7663 of §243 and Arm64 (the 128-bit form) are not measured.
+- Arm64 (the 128-bit form) is not measured; the EPYC 7663 of §243 is in §245.1.
+
+### 245.1 EPYC 7663 (#530): eight L3s — the codebooks read once per CCD before decode products, 0.48x → 0.88x the dense path (112 threads), 1.08x at 12 threads
+
+The §243 CLI run repeated on 68a2a82ba96a (EPYC 7663, 56 cores / 112 threads, eight CCDs of seven cores with 32 MiB L3 each, AVX2,
+one NUMA node; shared with other agents, load average 11-24 during the runs): `sharplight <TinyLlama AQLM 1x16> --cpu -p <593 tokens> -n 128
+--temp 0`, three runs per form interleaved (`bench/results/s530/ab.sh`), means; §243 used a 596-token prompt:
+
+| | §243 (#186) | #520 | #520 + warm (now) | dense (`SHARPLIGHT_AQLM_DENSE=1`) |
+|---|---|---|---|---|
+| decode, default (112) threads, tok/s | 21.7 | 40.1 | 45.6 | 52.1 (§243: 45.0) |
+| prompt, default threads, tok/s | 306 | 358 | 356 | 538 (§243: 545) |
+| decode, 12 threads + `SHARPLIGHT_CPU_PROFILE=min`, tok/s | | 24.5 | 30.3 | 28.1 |
+| prompt, 12 threads + profile, tok/s | | 195 | 191 | 344 |
+| 154 decode products, 12 threads (sum of minima) | | 30.5-33.5 ms | 24.8-26.4 ms | |
+| [5632 x 2048] / [2048 x 5632], 12 threads (min) | | ~338 / ~327 µs | ~240 / ~217 µs | |
+
+#520's register decode alone took decode from 0.48x to 0.77x the dense path here (the 7950X went to 2.3x: its dense path is bound by
+dual-channel DDR5, here 52 tok/s reads ~115 GB/s of the eight-channel DDR4). With 112 threads the codebook
+products take 87 % of a decode step (`SHARPLIGHT_CPU_PROFILE=1`: 2.79 s of 3.21 s over 127 steps, ~145 µs per product).
+
+Kept (`SHARPLIGHT_CPU_CODEBOOK_WARM=auto|1|0`, auto = more than two last-level caches, so the 7950X keeps the §245 code): a decode-sized
+product (≤ 4 rows, register kernels) first reads its codebooks sequentially once per L3 — each task claims 64 KiB slices from its cache's
+counter (`CpuTopology.CurrentLastLevelCache`) until the cache's copy is complete — and its rows run in one contiguous range per cache
+(`CpuParallel.For(n, body, caches)`). Every CCD otherwise pulls each 1 MiB codebook by 16-byte random reads (L2 is 512 KiB), eight times per
+module. Prompts are unchanged: their row blocks reuse each vector for every activation row.
+
+Variants (`bench/results/s530/exp.sh`, default threads, `SHARPLIGHT_CPU_PROFILE=1` sum of the 127 decode steps' products, two runs each; the
+experiment switches are not in the code):
+
+| variant | products, ms | decode tok/s |
+|---|---|---|
+| none (#520) | 2731-2853 | 38.3-40.3 |
+| one row range per cache only | 2702-2754 | 39.9-40.6 |
+| warm by `prefetcht1`, 16 KiB slices | 2545-2572 | 41.8-42.7 |
+| warm by `prefetcht1` + ranges per cache | 2514-2524 | 42.9-43.2 |
+| warm by `prefetcht0`, 16 KiB slices | 2552-2554 | 42.4-42.6 |
+| warm by loads, 4 / 16 / 64 KiB slices | 2485-2502 / 2341-2469 / 2282-2295 | 43.2-43.5 / 43.3-45.7 / 46.4-46.9 |
+| warm by loads, 16 KiB + ranges per cache | 2312-2316 | 46.2 |
+| warm by loads, 64 KiB + ranges per cache, on 2 / 3 / 4 / 6 of the 8 CCDs (the others' workers sit the product out) | 3463-3804 / 2608-2953 / 2420-2628 / 2399-2443 | 30.0-32.3 / 37.4-42.1 / 41.7-44.8 / 44.3-45.2 |
+
+Fewer CCDs do not help although they would read fewer codebook copies: the products are not bound by total memory traffic but by each
+core's random reads. In cache (`CodebookMatMulTests.OneRowTime`, 1x65536 [2048 x 5632], one row): 1 thread 1304-1344 µs, 2: 999, 7 on one
+CCD: 242, 14 on one CCD (SMT): 249, 56: 157-161, 112: 140-176; the L1-resident 1x256 form 476 µs on one thread and 32-41 µs on 56-112, at any
+task size (`Chunks` minimum 1024 / 4096 / 16384 per task). Past one or two CCDs a product of ~150 µs is dominated by the parallel loop's
+spread over eight CCDs, not by the kernel; that is why decode stays at 0.88x the dense path with 112 threads while 12 threads already beat it.
 
 ## 246. Activation x activation bmms on the tensor cores (#464): raft-large's correlation volume 1.33 -> 0.94 ms strict, 1.29 -> 0.36 ms fast; raft-large strict -1 %, fast -4 % GPU time (RTX PRO 4500 Blackwell, CUDA) (2026-11-30)
 

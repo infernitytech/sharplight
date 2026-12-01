@@ -21,10 +21,22 @@ namespace Sharplight.Cpu;
 /// <item><c>SHARPLIGHT_CPU_NO_CONV_PREFETCH=1</c>: the channels-last conv does not prefetch the next weight chunk into L2 (it does for tasks that stream weights larger than L2).</item>
 /// <item><c>SHARPLIGHT_CPU_WINOGRAD=auto|n|0</c>: from which batch (0: never) 3x3 stride-1 channels-last convs run by Winograd F(4x4, 3x3) (<see cref="WinogradConvOp.Policy"/>).</item>
 /// <item><c>SHARPLIGHT_CPU_NO_WINOGRAD_CACHE_SPLIT=1</c> / <c>SHARPLIGHT_CPU_WINOGRAD_SCRATCH_KB=n</c>: Winograd tasks in one range per participant instead of per last-level cache / a task scratch bound of n KiB instead of the tier's (#318, #333).</item>
+/// <item><c>SHARPLIGHT_CPU_CODEBOOK_WARM=auto|1|0</c>: decode-sized AQLM products (<see cref="CodebookMatMulOp"/>) first read the codebooks once per last-level cache and split their rows per cache (auto: with more than two last-level caches, #530).</item>
 /// </list>
 /// </summary>
 internal static class DiagnosticSwitches
 {
+    /// <summary>
+    /// Whether decode-sized codebook products warm every last-level cache with the codebooks and split their rows per cache
+    /// (<c>SHARPLIGHT_CPU_CODEBOOK_WARM=1|0</c>; default: with more than two last-level caches, e.g. the eight CCDs of an EPYC 7663, #530).
+    /// </summary>
+    public static readonly bool CodebookWarm = FeatureToggles.Read("SHARPLIGHT_CPU_CODEBOOK_WARM") switch
+    {
+        "1" or "true" => true,
+        "0" or "false" => false,
+        _ => CpuTopology.LastLevelCaches > 2,
+    };
+
     /// <summary>True when elementwise fusion is disabled.</summary>
     public static readonly bool NoFusion = FeatureToggles.Read("SHARPLIGHT_CPU_NO_FUSION") == "1";
 
