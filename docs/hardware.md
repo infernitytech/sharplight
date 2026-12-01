@@ -28,6 +28,7 @@ other devices, and the CPU always remains.
 | `matrix_f16`, `matrix_bf16`, `matrix_int8`, `matrix_fp8`, `matrix_workgroup` | Vulkan cooperative matrices (KHR, NV2), CUDA `mma.sync`, Metal simdgroup matrices (`matrix_f16_8x8`) | SIMT GEMMs and attention |
 | `fp16`, `bf16`, `fp8` | native 16/8-bit float arithmetic | f32 arithmetic on unpacked values |
 | `int_dot` | packed int8 dot products | scalar int8 products |
+| `subgroup_sum_tree` | explicit transposed subgroup sums in split-K matvecs (NVIDIA Blackwell on Vulkan) | one subgroup add per value |
 | `subgroup_size_control` | pinned subgroup size | kernels sized for the device's default subgroup |
 | `memory_budget` | `VK_EXT_memory_budget`; CUDA `cuMemGetInfo` | memory figures from Sharplight's own tally (other processes are not seen) |
 | `kernel_binaries` | `VK_KHR_pipeline_binary`, cubins, Metal binary archives | the driver's whole pipeline cache blob |

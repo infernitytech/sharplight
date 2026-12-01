@@ -290,10 +290,7 @@ public sealed partial class GraphLowerer
             macros["MULTI_BIAS"] = "1";
         }
 
-        if (_opt.Target == ShaderTarget.Ptx && DiagnosticSwitches.MatvecTransposedSum)
-        {
-            macros["MV_XSUM"] = "1";
-        }
+        AddTransposedSums(macros);
 
         macros["MVM_PART"] = Math.Max(16, 8 * maxRows * columns).ToString(CultureInfo.InvariantCulture);
         Func<Bindings, bool> serves = b => parts.All(pt => (pt.Condition?.Invoke(b) ?? true) && pt.RowCount(b) is var r && r > previous && r <= columns);

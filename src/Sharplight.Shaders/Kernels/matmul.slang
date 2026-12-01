@@ -172,9 +172,24 @@ float dot8_chain(float w[8], float4 a, float4 b)
     return fma(w[7], b.w, s);
 }
 
+// MV_DUAL_FMA (SPIR-V with MV_XSUM): the dual matvecs' plain sum written as NVIDIA's Blackwell Vulkan compiler contracts it (the first two products
+// in one fma). With mv_wave_sums in the kernel it would contract the plain sum into dot8_chain instead (#510, benchmarks §283).
+float dot8_dual(float w[8], float4 a, float4 b)
+{
+    float s = fma(w[0], a.x, w[1] * a.y);
+    s = fma(w[2], a.z, s);
+    s = fma(w[3], a.w, s);
+    s = fma(w[4], b.x, s);
+    s = fma(w[5], b.y, s);
+    s = fma(w[6], b.z, s);
+    return fma(w[7], b.w, s);
+}
+
 float dot8(float w[8], float4 a, float4 b)
 {
-#if DUAL || !defined(MV_FMA_CHAIN)
+#if DUAL && defined(MV_DUAL_FMA)
+    return dot8_dual(w, a, b);
+#elif DUAL || !defined(MV_FMA_CHAIN)
     return dot8_plain(w, a, b);
 #else
     return dot8_chain(w, a, b);
@@ -326,11 +341,23 @@ uint step_x(uint u, int i)
 }
 
 // ---------------------------------------------------------------------------------------------
-#if SL_TARGET_CUDA && SG == 32
+#if SG == 32
+#if SL_TARGET_CUDA
 float mv_shfl_xor(float v, uint o)
 {
     __target_switch { case cuda: __intrinsic_asm "__shfl_xor_sync(0xffffffffu, $0, $1)"; }
 }
+// Offset of butterfly stage st, and the lanes that hold each of n values once after the butterfly.
+#define MV_XSUM_OFFSET(st) (16u >> (st))
+#define MV_XSUM_HOLDER(lane, n) (((lane) & (32u / (n) - 1)) == 0)
+#else
+float mv_shfl_xor(float v, uint o)
+{
+    return WaveReadLaneAt(v, WaveGetLaneIndex() ^ o);
+}
+#define MV_XSUM_OFFSET(st) (1u << (st))
+#define MV_XSUM_HOLDER(lane, n) ((lane) / (n) == 0)
+#endif
 
 // The full-subgroup sums of a thread's XN values (a power of two, 2-32) as one transposed xor butterfly. Slang's CUDA WaveActiveSum
 // over a full subgroup is v + shfl_xor(v, o) for o = 16, 8, 4, 2, 1. Here, at each of the first log2(XN) offsets, a lane keeps half of its
@@ -338,13 +365,15 @@ float mv_shfl_xor(float v, uint o)
 // addition is commutative): bit-identical to one WaveActiveSum per value, with XN - 1 + 5 - log2(XN) shuffles instead of 5 XN (the
 // row-invariant buckets' matvecs at 4 columns spent their tails there; #77, benchmarks §238). Afterwards xs[0] of a lane holds the sum
 // of value idx (returned); the lanes whose low 5 - log2(XN) bits are zero hold each value once.
+// SPIR-V uses the offsets 1, 2, 4, 8, 16: the tree NVIDIA's Vulkan driver and RADV give OpGroupNonUniformFAdd over 32 lanes (#510,
+// benchmarks §283), so the sums equal WaveActiveSum's there too; then the lanes below XN hold each value once.
 uint mv_wave_sums<let XN : int>(inout float xs[XN], uint lane)
 {
     uint idx = 0;
     [ForceUnroll]
     for (int st = 0; st < 5; st++)
     {
-        const uint o = 16u >> st;
+        const uint o = MV_XSUM_OFFSET(st);
         const int half = XN >> (st + 1);
         if (half >= 1)
         {
@@ -367,6 +396,19 @@ uint mv_wave_sums<let XN : int>(inout float xs[XN], uint lane)
 }
 #endif
 
+#if SG == 32 && !SL_TARGET_CUDA && defined(MV_XSUM) && MV_XSUM
+float mv_sum1(float v, uint lane)
+{
+    float xs[1] = { v };
+    mv_wave_sums<1>(xs, lane);
+    return xs[0];
+}
+// Values without a transposed form (a count that is no power of two): the same tree one by one, not the driver's.
+#define MV_SUM(v, lane) mv_sum1(v, lane)
+#else
+#define MV_SUM(v, lane) WaveActiveSum(v)
+#endif
+
 // Split-K matrix-vector path for small N: one workgroup (8 subgroups) per output row, K spread over
 // all 256 threads, partial sums reduced through shared memory. Keeps the GPU busy when N/4 rows
 // would give too few workgroups.
@@ -385,15 +427,14 @@ groupshared float skPart[MV_SK_ROWS][MV_COLS][MV_SK_SG];
 #if DUAL
 groupshared float skPart2[MV_SK_ROWS][MV_COLS][MV_SK_SG];
 #endif
-// MV_XSUM (CUDA C++, GraphLowerer: SHARPLIGHT_MV_XSUM=0 off): the subgroup sums of a thread's accumulators (MV_SK_ROWS x MV_COLS,
-// twice with DUAL) as one transposed xor butterfly (mv_wave_sums, #77) instead of a WaveActiveSum per value. SPIR-V keeps
-// WaveActiveSum, whose order the driver chooses.
+// MV_XSUM (CUDA C++, and SPIR-V on NVIDIA Blackwell; GraphLowerer: SHARPLIGHT_MV_XSUM=0 off): the subgroup sums of a thread's accumulators
+// (MV_SK_ROWS x MV_COLS, twice with DUAL) as one transposed xor butterfly (mv_wave_sums, #77, #510) instead of a WaveActiveSum per value.
 #if DUAL
 #define MV_XSUM_N (2 * MV_SK_ROWS * MV_COLS)
 #else
 #define MV_XSUM_N (MV_SK_ROWS * MV_COLS)
 #endif
-#if SL_TARGET_CUDA && SG == 32 && defined(MV_XSUM) && MV_XSUM && MV_XSUM_N >= 2 && MV_XSUM_N <= 32 && (MV_XSUM_N & (MV_XSUM_N - 1)) == 0
+#if SG == 32 && defined(MV_XSUM) && MV_XSUM && (!SL_TARGET_CUDA || MV_XSUM_N >= 2) && MV_XSUM_N <= 32 && (MV_XSUM_N & (MV_XSUM_N - 1)) == 0
 #define MV_XSUM_ON 1
 #else
 #define MV_XSUM_ON 0
@@ -467,7 +508,7 @@ void matvec_sk(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Pa
         }
     }
     uint xi = mv_wave_sums<MV_XSUM_N>(xs, lane);
-    if ((lane & (32u / MV_XSUM_N - 1)) == 0)
+    if (MV_XSUM_HOLDER(lane, MV_XSUM_N))
     {
         uint xc = xi % MV_COLS, xr = (xi / MV_COLS) % MV_SK_ROWS;
 #if DUAL
@@ -488,10 +529,10 @@ void matvec_sk(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Pa
         [ForceUnroll]
         for (int c = 0; c < MV_COLS; c++)
         {
-            float s = WaveActiveSum(acc[r][c]);
+            float s = MV_SUM(acc[r][c], lane);
             if (lane == 0) skPart[r][c][sg] = s;
 #if DUAL
-            float s2 = WaveActiveSum(acc2[r][c]);
+            float s2 = MV_SUM(acc2[r][c], lane);
             if (lane == 0) skPart2[r][c][sg] = s2;
 #endif
         }

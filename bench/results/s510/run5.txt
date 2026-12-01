@@ -1,0 +1,22 @@
+steps r5 8b old  1 : 6.75 / 7.31, 6.66  2 : 8.37 / 8.65, 8.28  3 : 10.02 / 10.22, 9.92  4 : 10.86 / 11.04, 10.77 
+steps r5 8b new  1 : 6.68 / 7.23, 6.62  2 : 7.70 / 7.93, 7.62  3 : 8.43 / 8.57, 8.35  4 : 9.33 / 9.51, 9.26 
+steps r5 fp8 old  1 : 21.71 / 22.13, 21.54  2 : 24.73 / 24.93, 24.60  3 : 28.78 / 29.01, 28.69  4 : 31.62 / 31.81, 31.53 
+steps r5 fp8 new  1 : 21.70 / 22.13, 21.56  2 : 23.41 / 23.64, 23.27  3 : 25.20 / 25.37, 25.12  4 : 28.49 / 28.66, 28.41 
+== r5 fp8 old
+mtp k=0 depth=47: tg median 44.6 min 44.3 max 44.9 tok/s, prompt + 1 token 30 ms (min 30)
+mtp k=1 depth=47: tg median 67.3 min 65.6 max 69.6 tok/s, prompt + 1 token 29 ms (min 29) acceptance 0.85 (293/346)
+mtp k=3 depth=47: tg median 81.1 min 77.4 max 84.2 tok/s, prompt + 1 token 29 ms (min 29) acceptance 0.71 (434/609)
+== r5 fp8 new
+mtp k=0 depth=47: tg median 44.5 min 44.2 max 44.7 tok/s, prompt + 1 token 30 ms (min 30)
+mtp k=1 depth=47: tg median 70.8 min 69.0 max 73.1 tok/s, prompt + 1 token 29 ms (min 29) acceptance 0.85 (293/346)
+mtp k=3 depth=47: tg median 88.6 min 84.7 max 92.0 tok/s, prompt + 1 token 29 ms (min 29) acceptance 0.71 (434/609)
+steps r5 q8 old  1 : 21.43 / 21.79, 21.27  2 : 24.10 / 24.36, 24.00  3 : 28.49 / 28.71, 28.41  4 : 31.28 / 31.47, 31.18 
+steps r5 q8 new  1 : 21.37 / 21.78, 21.24  2 : 22.53 / 22.80, 22.45  3 : 24.51 / 24.72, 24.39  4 : 28.02 / 28.15, 27.87 
+== r5 q8 old
+mtp k=0 depth=47: tg median 45.3 min 45.1 max 45.6 tok/s, prompt + 1 token 37 ms (min 36)
+mtp k=1 depth=47: tg median 69.3 min 68.7 max 71.3 tok/s, prompt + 1 token 36 ms (min 36) acceptance 0.81 (285/351)
+mtp k=3 depth=47: tg median 83.2 min 76.7 max 97.0 tok/s, prompt + 1 token 36 ms (min 35) acceptance 0.67 (425/633)
+== r5 q8 new
+mtp k=0 depth=47: tg median 45.6 min 45.4 max 45.7 tok/s, prompt + 1 token 37 ms (min 36)
+mtp k=1 depth=47: tg median 73.8 min 73.0 max 76.0 tok/s, prompt + 1 token 35 ms (min 35) acceptance 0.81 (285/351)
+mtp k=3 depth=47: tg median 91.9 min 84.5 max 107.2 tok/s, prompt + 1 token 35 ms (min 35) acceptance 0.67 (425/633)

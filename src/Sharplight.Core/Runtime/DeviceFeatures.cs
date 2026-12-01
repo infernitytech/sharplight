@@ -55,6 +55,12 @@ public static class DeviceFeatures
     public const string IntDot = "int_dot";
     /// <summary>Subgroup/warp collective operations (reductions, shuffles).</summary>
     public const string SubgroupOps = "subgroup_ops";
+    /// <summary>
+    /// The driver's f32 subgroup sum over a full 32-lane subgroup is known to be the pairwise butterfly over lane offsets 1, 2, 4, 8, 16, and
+    /// its compiler's contraction of the split-K matvecs' product sums is known, so kernels may replace such sums with explicit
+    /// shuffles without changing a bit (measured: NVIDIA Blackwell on Vulkan).
+    /// </summary>
+    public const string SubgroupSumTree = "subgroup_sum_tree";
     /// <summary>The kernel can pin the subgroup size.</summary>
     public const string SubgroupSizeControl = "subgroup_size_control";
     /// <summary>
@@ -214,7 +220,7 @@ public static class DeviceFeatures
     public const string WindowKv = "window_kv";
 
     /// <summary>Every feature name defined here.</summary>
-    public static IReadOnlyList<string> All { get; } = [MemoryBudget, HostMemoryImport, KernelBinaries, ChannelsLast, PagedKv, WindowKv, MatrixF16, MatrixF16Small, MatrixBF16, MatrixInt8, MatrixFp8, MatrixWorkgroup, MatrixMmaLayout, Float16, BFloat16, Float8, IntDot, SubgroupOps, SubgroupSizeControl, LibraryGemm, NativeGemmFp8, NativeGemmF16, NativeGemmMoe, NativeGemmKQuant, NativeGemmInt8, NativeGemmInt8Preferred, NativeAttention, TensorCopies, BlockScaledFp8, BlockScaledFp4, RegisterReallocation, LaunchGraphs, DependentLaunches];
+    public static IReadOnlyList<string> All { get; } = [MemoryBudget, HostMemoryImport, KernelBinaries, ChannelsLast, PagedKv, WindowKv, MatrixF16, MatrixF16Small, MatrixBF16, MatrixInt8, MatrixFp8, MatrixWorkgroup, MatrixMmaLayout, Float16, BFloat16, Float8, IntDot, SubgroupOps, SubgroupSumTree, SubgroupSizeControl, LibraryGemm, NativeGemmFp8, NativeGemmF16, NativeGemmMoe, NativeGemmKQuant, NativeGemmInt8, NativeGemmInt8Preferred, NativeAttention, TensorCopies, BlockScaledFp8, BlockScaledFp4, RegisterReallocation, LaunchGraphs, DependentLaunches];
 
     /// <summary>
     /// Features disabled process-wide through the environment variable <c>SHARPLIGHT_DISABLE_FEATURES</c>

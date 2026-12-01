@@ -30945,3 +30945,67 @@ CreateSyntheticPrompt`); prompts of models with at least 50000 ids are unchanged
 Correctness: `MmqTests` (new 150 / 192-row cases) and `DualGemmTests` (new 160-row q4_k case; `DownProjectionOfDualAcrossStepSizes` steps
 through 129 rows) on CUDA 140 / 140; `CudaCodeTests.NativeMmqMultiGemmMatchesItsMembers` now also runs its Q4_K / Q5_K cases of at least 96
 rows on Blackwell (new 150 / 160-row cases), 7 pass, 2 skip (Q6_K / Q8_0, Ada only).
+
+## 283. Split-K matvecs on NVIDIA Vulkan with the transposed subgroup sums (#510): 3-row verification steps -12 to -16 %, 4-row -10 to -14 %, MTP k = 3 on the 27B +9 % (FP8) / +10 % (Q8_0 f32), output bit-identical (RTX PRO 6000 Blackwell Max-Q, Vulkan) (2026-12-01)
+
+The Vulkan half of §238 (#77), which summed a thread's `matvec_sk` accumulators in one transposed butterfly on CUDA only: on SPIR-V `WaveActiveSum` is
+`OpGroupNonUniformFAdd`, whose order the driver chooses. Raw data and scripts: [`bench/results/s510/`](../bench/results/s510).
+
+### 283.1 The driver's order
+
+`subgroup_tree.c` finds the tree of `subgroupAdd` over 32 lanes (+x at lane i, -x at lane j, 1 at lane k: the sum loses the 1 when k joins i or j
+before they cancel). NVIDIA 610.57 (RTX PRO 6000) and RADV (Raphael iGPU) give the same one: the butterfly over lane offsets 1, 2, 4, 8, 16, all lanes equal. CUDA's
+`mv_wave_sums` uses 16 .. 1, so it is another sum; SPIR-V takes the ascending offsets. The probe covers the sum alone, not what a
+compiler does with the code around it:
+
+| greedy trace, 48 steps, all logits, against `SHARPLIGHT_MV_XSUM=0` | result |
+|---|---|
+| descending offsets (CUDA's) | differs |
+| ascending, single matrices and `matvec_sk_multi` only | byte-identical |
+| ascending, dual gate / up pairs too | differs: next to the butterfly the compiler contracts the pairs' plain 8-product sum into the chain of `dot8_chain` |
+| ascending, pairs with the explicit sum it made of it before (`dot8_dual`: w0 x0 fused over w1 x1, then the chain) | byte-identical |
+
+So the last bits of plain Vulkan decoding do not change, and no output decision was needed.
+
+### 283.2 What changed
+
+`mv_wave_sums` compiles for SPIR-V (`WaveReadLaneAt` with lane ^ offset; `OpGroupNonUniformShuffleXor` was the same within 1 %), also for one value and, one by one, for counts
+without a transposed form, so every variant uses the same tree whatever the driver does. `GraphLowerer.AddTransposedSums` sets `MV_XSUM` (and `MV_DUAL_FMA`
+for pairs) on `matvec_sk`'s single-row kernel and buckets, the fused-bias kernel and `matvec_sk_multi`, where the device has the new feature `subgroup_sum_tree`.
+Vulkan reports it for NVIDIA Blackwell (PCI ids 2B80-2FFF) only, the one family checked: Ada's contraction of the pairs is unknown (#616), and RADV was
+not timed. `SHARPLIGHT_MV_XSUM=0|1` forces it. CUDA is unchanged.
+
+### 283.3 Results
+
+`run.sh`, one build, old = `SHARPLIGHT_MV_XSUM=0`, order swapped per round, median of rounds 2-5. Round 1 is discarded whole: another session's test ran on
+the GPU during it (its lines are still in `run.txt`); round 5 (`run5.txt`) replaces it. Same 300 W cap and desktop processes as §277.
+
+BatchBench greedy, `SHARPLIGHT_ROW_INVARIANT=4`, wall ms median:
+
+| model | 1 row | 2 rows | 3 rows | 4 rows |
+|---|---|---|---|---|
+| Qwen3-8B-FP8 | 7.29 → 7.24 | 8.61 → 7.92 (-8 %) | 10.20 → 8.58 (-16 %) | 11.04 → 9.51 (-14 %) |
+| Qwen3.8-27B-FP8 | 22.03 → 22.09 | 24.81 → 23.55 (-5 %) | 28.95 → 25.34 (-12 %) | 31.81 → 28.61 (-10 %) |
+| Qwen3.8-27B Q8_0, `--exact-q8 1` | 21.77 → 21.70 | 24.27 → 22.72 (-6 %) | 28.61 → 24.68 (-14 %) | 31.32 → 28.08 (-10 %) |
+
+SpecBench `--drafts 0,1,3 --depths 47`, tok/s:
+
+| model | k = 0 | k = 1 | k = 3 |
+|---|---|---|---|
+| Qwen3.8-27B-FP8 | 44.6 → 44.5 | 67.4 → 70.6 (+4.8 %) | 81.2 → 88.5 (+9.1 %) |
+| Qwen3.8-27B Q8_0 f32 | 45.3 → 45.6 (+0.7 %) | 69.3 → 73.7 (+6.3 %) | 83.3 → 91.7 (+10.1 %) |
+
+Single rows are level. With Vulkan's default int-dot Q8_0 rows (§158) the f32 matvec is not used, so Q8_0 gains only with `--exact-q8 1`.
+
+### 283.4 Correctness
+
+| check | result |
+|---|---|
+| logits traces old / new: Qwen3-8B-FP8, Qwen3.8-27B-FP8, Qwen3-0.6B and 27B Q8_0 (f32), Qwen3-0.6B bf16 (HF), Ministral-3-3B bf16 | byte-identical |
+| `RowInvarianceTests` (each f32 / plain-compared case now also against the driver's sums, feature disabled), `DualGemm*`, `PlainMatvecRows*`, Vulkan | 429 / 0 failed |
+| the wider set (`SkinnyGemm*`, `MoeTests`, `Fp8GemmTests`, `SplitKVariant*`, `MultiGemm*`, ...), Vulkan, before that test was added | 718 / 0 failed, 1 skipped |
+| `SharedInput*` with `SHARPLIGHT_MULTI_MATVEC_MAX_ROWS=8`, Vulkan | 48 / 0 failed |
+| `VerificationRowInvarianceTests`, `SHARPLIGHT_TEST_LARGE=1`, Vulkan | 18 / 0 failed, 0 skipped |
+| `RowInvarianceTests`, `SkinnyGemm*`, `DualGemm*`, `PlainMatvecRows*`, CUDA | 475 / 0 failed |
+
+The wider set was not completed on CUDA (the run was cut off by a time limit); the narrower one above was.

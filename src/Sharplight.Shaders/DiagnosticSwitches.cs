@@ -104,8 +104,9 @@ namespace Sharplight.Shaders;
 /// <item><c>SHARPLIGHT_MV_ROWS=n</c>: output rows per workgroup of the single-row split-K matvec (default 2 for single matrices
 /// with at least 1024 rows, else 1; 1 restores one row per workgroup). <c>SHARPLIGHT_MV_INVARIANT_ROWS=single[,dual]</c>: the same
 /// for the row-invariant 2-8-row buckets (SPIR-V default 8 for single matrices and 2 for dual pairs from 1024 rows, else the single-row count).</item>
-/// <item><c>SHARPLIGHT_MV_XSUM=0</c>: CUDA split-K matvecs sum each accumulator over the subgroup with its own WaveActiveSum instead of one
-/// transposed butterfly over all of a thread's accumulators (bit-identical, #77).</item>
+/// <item><c>SHARPLIGHT_MV_XSUM=0|1</c>: split-K matvecs sum each accumulator over the subgroup with its own WaveActiveSum (0) or all of a
+/// thread's accumulators in one transposed butterfly (1; bit-identical, #77). Default 1 on CUDA and on Vulkan devices with
+/// <c>subgroup_sum_tree</c> (NVIDIA Blackwell, #510), else 0.</item>
 /// <item><c>SHARPLIGHT_FP8_DUAL_TALL=0</c>: the dual fp8 gate / up GEMM keeps 64-row tiles above 64 rows.</item>
 /// <item><c>SHARPLIGHT_NORM_HALF_COPY=0</c>: row norms and dual GEMMs feeding matmuls do not also write the f16 activation copy the
 /// tensor-core GEMMs read; a separate conversion launch makes it.</item>
@@ -548,10 +549,10 @@ internal static class DiagnosticSwitches
         : null;
 
     /// <summary>
-    /// <c>SHARPLIGHT_MV_XSUM=0</c>: CUDA C++ split-K matvecs (<c>matvec_sk</c>) reduce each accumulator with its own WaveActiveSum instead of
-    /// one transposed xor butterfly over all of a thread's accumulators (same sums bit for bit, fewer shuffles at several rows / columns).
+    /// <c>SHARPLIGHT_MV_XSUM=0|1</c>: split-K matvecs (<c>matvec_sk</c>) reduce each accumulator with its own WaveActiveSum (0) or all of a
+    /// thread's accumulators in one transposed xor butterfly (1), or null for the default (GraphLowerer.TransposedMatvecSums).
     /// </summary>
-    public static bool MatvecTransposedSum { get; } = IsNotZero("SHARPLIGHT_MV_XSUM");
+    public static bool? MatvecTransposedSum { get; } = Read("SHARPLIGHT_MV_XSUM") is { } v ? v != "0" : null;
 
     /// <summary>
     /// <c>SHARPLIGHT_FP8_MATVEC_ROWS=single[,dual]</c>: rows up to which plain CUDA compiles run block-scaled FP8 matmuls (and gate / up pairs)

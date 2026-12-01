@@ -48,6 +48,36 @@ public sealed partial class GraphLowerer
     private bool PreferWorkgroupMatrixGemm => _opt.Compile.MatMulKernels?.PreferWorkgroupMatrixGemm ?? DiagnosticSwitches.WorkgroupMatrixGemm;
 
     /// <summary>
+    /// Split-K matvecs sum all of a thread's accumulators in one transposed xor butterfly (<c>MV_XSUM</c>): CUDA C++ (bit-identical to a
+    /// WaveActiveSum per value, #77) and SPIR-V where the driver's own subgroup sum is known to be the same tree
+    /// (<see cref="DeviceFeatures.SubgroupSumTree"/>, #510, benchmarks §283).
+    /// </summary>
+    private bool TransposedMatvecSums => _opt.Target switch
+    {
+        ShaderTarget.Ptx => DiagnosticSwitches.MatvecTransposedSum ?? true,
+        ShaderTarget.SpirV => _opt.SubgroupSize == 32 && (DiagnosticSwitches.MatvecTransposedSum ?? _opt.Has(DeviceFeatures.SubgroupSumTree)),
+        _ => false,
+    };
+
+    /// <summary>
+    /// Adds the macros of the transposed subgroup sums to a split-K matvec's. On SPIR-V a dual pair also takes the explicit form of its
+    /// 8-product sums: the compiler contracts the plain sum differently next to the butterfly.
+    /// </summary>
+    private void AddTransposedSums(Dictionary<string, string> macros)
+    {
+        if (!TransposedMatvecSums)
+        {
+            return;
+        }
+
+        macros["MV_XSUM"] = "1";
+        if (_opt.Target == ShaderTarget.SpirV && macros.TryGetValue("DUAL", out var dual) && dual == "1")
+        {
+            macros["MV_DUAL_FMA"] = "1";
+        }
+    }
+
+    /// <summary>
     /// Matrix-vector variants for up to 8 rows of x (memory bound: decode, small batches). Rows up to <see cref="InvariantRows"/>
     /// (and the plain rows of <see cref="PlainMatvecRows"/>) run the single-row kernel and K split with more columns, and all of these variants, single rows of compiles without row
     /// invariance included, sum each 8-weight group as one explicit fma chain (<c>MV_FMA_CHAIN</c>; dual pairs keep the plain sum),
@@ -69,10 +99,10 @@ public sealed partial class GraphLowerer
             m = new Dictionary<string, string>(m) { ["MV_FMA_CHAIN"] = "1" };
         }
 
-        if (_opt.Target == ShaderTarget.Ptx && DiagnosticSwitches.MatvecTransposedSum)
+        if (_opt.Target == ShaderTarget.Ptx)
         {
-            // CUDA C++: one transposed butterfly for all of a thread's accumulators, bit-identical to a WaveActiveSum per value (#77).
-            m = new Dictionary<string, string>(m) { ["MV_XSUM"] = "1" };
+            m = new Dictionary<string, string>(m);
+            AddTransposedSums(m);
         }
 
         KernelVariant SingleRowKernel(Func<Bindings, bool> when, long columns)
@@ -86,6 +116,11 @@ public sealed partial class GraphLowerer
             if (wgRows > 1 || !dual || columns > 1)
             {
                 macros["MV_FMA_CHAIN"] = "1";
+            }
+
+            if (K >= 1024)
+            {
+                AddTransposedSums(macros);
             }
 
             return K >= 1024
@@ -327,6 +362,7 @@ public sealed partial class GraphLowerer
                 // The explicit fma chain of MatvecVariants' launches, so a projection's single rows equal its rows of 2-8-row steps and
                 // its rows in the group's multi-output matvec.
                 ("MV_FMA_CHAIN", 1));
+            AddTransposedSums(macros);
 
             var tx = x;
             Func<Bindings, long> rows = b => Rows(b, tx) * rowsPerLead;

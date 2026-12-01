@@ -40,14 +40,14 @@
             }
         }
     }
-#if SL_TARGET_CUDA && SG == 32 && defined(MV_XSUM) && MV_XSUM && MVM_RN * MV_COLS >= 2 && MVM_RN * MV_COLS <= 32 \
+#if SG == 32 && defined(MV_XSUM) && MV_XSUM && (!SL_TARGET_CUDA || MVM_RN * MV_COLS >= 2) && MVM_RN * MV_COLS <= 32 \
     && ((MVM_RN * MV_COLS) & (MVM_RN * MV_COLS - 1)) == 0
     // One transposed butterfly for the member's MVM_RN x MV_COLS sums, bit-identical to a WaveActiveSum each (mv_wave_sums, as in matvec_sk).
     {
         float xs[MVM_RN * MV_COLS];
         [ForceUnroll] for (int r = 0; r < MVM_RN; r++) [ForceUnroll] for (int c = 0; c < MV_COLS; c++) xs[r * MV_COLS + c] = acc[r][c];
         uint xi = mv_wave_sums<MVM_RN * MV_COLS>(xs, lane);
-        if ((lane & (32u / (MVM_RN * MV_COLS) - 1)) == 0) skPartM[(team * MVM_RN * MV_COLS + xi) * MVM_SGN + ts] = xs[0];
+        if (MV_XSUM_HOLDER(lane, MVM_RN * MV_COLS)) skPartM[(team * MVM_RN * MV_COLS + xi) * MVM_SGN + ts] = xs[0];
     }
 #else
     [ForceUnroll]
@@ -56,7 +56,7 @@
         [ForceUnroll]
         for (int c = 0; c < MV_COLS; c++)
         {
-            float s = WaveActiveSum(acc[r][c]);
+            float s = MV_SUM(acc[r][c], lane);
             if (lane == 0) skPartM[((team * MVM_RN + r) * MV_COLS + c) * MVM_SGN + ts] = s;
         }
     }
