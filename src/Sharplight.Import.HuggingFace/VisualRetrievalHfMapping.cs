@@ -15,11 +15,21 @@ namespace Sharplight.Import.HuggingFace;
 /// (colpali-engine; transformers' <c>ColQwen2ForRetrieval</c> numbers them consecutively unless it is given <c>position_ids</c>). ColQwen3's
 /// processor appends <c>visual_prompt_suffix</c> to the image prompt and no newline to the query augmentation; its Qwen3-VL tower's DeepStack
 /// blocks travel in the media rows of the embed graph.
+/// <para>
+/// Retrievers that declare <c>model_type</c> <c>qwen3_vl</c> (#571; <see cref="IsQwen3VlRetriever"/>) come here through
+/// <see cref="HfArchitectureMappings.Find(HfConfig)"/>: colpali-engine's <c>ColQwen3</c> (<c>custom_text_proj</c> next to the Qwen3-VL tensors,
+/// ColQwen2's image prompt, queries <c>text + &lt;|endoftext|&gt; x 10</c> without a prefix) and sentence-transformers multi-vector encoders
+/// (<c>modules.json</c> with a <c>MultiVectorMask</c>; the projection is their Dense module, the prompts are their chat template's, rendered by
+/// <see cref="HfMessagePrompts"/>).
+/// </para>
 /// </summary>
 internal sealed class VisualRetrievalHfMapping : IHfArchitectureMapping
 {
     private const string ColPali = "colpali";
     private const string ColQwen3 = "colqwen3";
+    private const string Qwen3Vl = "qwen3_vl";
+    // colpali-engine's ColQwen3 (and SauerkrautLM-ColQwen3, which keeps it next to its identical sentence-transformers Dense module).
+    private const string CustomProjectionPrefix = "custom_text_proj.";
     private const string VlmPrefix = "vlm.";
     private const string ProjectionPrefix = "embedding_proj_layer.";
     private const int AugmentationTokens = 10;
@@ -32,6 +42,38 @@ internal sealed class VisualRetrievalHfMapping : IHfArchitectureMapping
 
     /// <inheritdoc/>
     public IReadOnlyList<string> ModelTypes { get; } = [ColPali, "colqwen2", ColQwen3];
+
+    /// <summary>
+    /// Whether a <c>qwen3_vl</c> checkpoint is a visual retriever rather than a chat model: a sentence-transformers multi-vector encoder
+    /// (<c>modules.json</c> lists a <c>MultiVectorMask</c> module) or colpali-engine's <c>ColQwen3</c> (<c>architectures</c> of the config or
+    /// its <c>text_config</c>).
+    /// </summary>
+    /// <param name="config">The checkpoint's config.</param>
+    public static bool IsQwen3VlRetriever(HfConfig config)
+    {
+        if (config.ModelType != Qwen3Vl)
+        {
+            return false;
+        }
+
+        if (config.Architectures.Contains("ColQwen3")
+            || config.Root.TryGetProperty("text_config", out var text) && text.ValueKind == JsonValueKind.Object
+               && text.TryGetProperty("architectures", out var archs) && archs.ValueKind == JsonValueKind.Array
+               && archs.EnumerateArray().Any(a => a.ValueKind == JsonValueKind.String && a.GetString() == "ColQwen3"))
+        {
+            return true;
+        }
+
+        string? modules = string.IsNullOrEmpty(config.Directory) ? null : Path.Combine(config.Directory, "modules.json");
+        if (modules is null || !File.Exists(modules))
+        {
+            return false;
+        }
+
+        using var doc = JsonDocument.Parse(File.ReadAllBytes(modules));
+        return doc.RootElement.ValueKind == JsonValueKind.Array && doc.RootElement.EnumerateArray().Any(m =>
+            m.TryGetProperty("type", out var type) && type.ValueKind == JsonValueKind.String && type.GetString()!.EndsWith(".MultiVectorMask", StringComparison.Ordinal));
+    }
 
     /// <inheritdoc/>
     public IEnumerable<string> Validate(HfConfig config)
@@ -62,6 +104,23 @@ internal sealed class VisualRetrievalHfMapping : IHfArchitectureMapping
     {
         using var vlm = Vlm(config)!;
         bool paligemma = Mapping(vlm.ModelType) == s_paligemma;
+        if (config.ModelType == Qwen3Vl)
+        {
+            AddQwen3VlPrompts(metadata, directory);
+        }
+        else
+        {
+            AddPrompts(metadata, config, directory, paligemma);
+        }
+
+        metadata[CanonicalKeys.EmbeddingPooling] = "none";
+        metadata[CanonicalKeys.EmbeddingNormalize] = true;
+        // Nothing to chat with: no language model head is trained.
+        metadata.Remove(CanonicalKeys.ChatTemplate);
+    }
+
+    private static void AddPrompts(IDictionary<string, object> metadata, HfConfig config, string directory, bool paligemma)
+    {
         bool colqwen3 = config.ModelType == ColQwen3;
         string pad = Pad(directory, paligemma ? "<pad>" : "<|endoftext|>");
         // ColQwen3's processor splits the image prompt in a prefix and a suffix (with the same default).
@@ -74,25 +133,64 @@ internal sealed class VisualRetrievalHfMapping : IHfArchitectureMapping
         // ColPaliProcessor's own default; released checkpoints say "Query: " (sentence_bert_config.json).
         metadata[CanonicalKeys.LateInteractionQueryPrefix] = HfProcessorSettings.Text(directory, "query_prefix") ?? (paligemma ? "Question: " : colqwen3 ? "" : "Query: ");
         metadata[CanonicalKeys.LateInteractionQuerySuffix] = string.Concat(Enumerable.Repeat(pad, AugmentationTokens)) + (colqwen3 ? "" : "\n");
-        metadata[CanonicalKeys.EmbeddingPooling] = "none";
-        metadata[CanonicalKeys.EmbeddingNormalize] = true;
-        // Nothing to chat with: no language model head is trained.
-        metadata.Remove(CanonicalKeys.ChatTemplate);
+    }
+
+    // qwen3_vl retrievers: a sentence-transformers chat template's prompts, else colpali-engine's ColQwen3Processor (0.3.18).
+    private static void AddQwen3VlPrompts(IDictionary<string, object> metadata, string directory)
+    {
+        if (HfMessagePrompts.Read(directory) is { } prompts)
+        {
+            metadata[CanonicalKeys.LateInteractionImagePrompt] = prompts.ImagePrompt;
+            metadata[CanonicalKeys.LateInteractionQueryStart] = prompts.QueryStart;
+            metadata[CanonicalKeys.LateInteractionQueryPrefix] = prompts.QueryPrefix;
+            metadata[CanonicalKeys.LateInteractionQuerySuffix] = prompts.QuerySuffix;
+            if (prompts.DocumentSuffix is { } documentSuffix)
+            {
+                metadata[CanonicalKeys.LateInteractionDocumentSuffix] = documentSuffix;
+            }
+
+            return;
+        }
+
+        metadata[CanonicalKeys.LateInteractionImagePrompt] = HfProcessorSettings.Text(directory, "visual_prompt_prefix")
+            ?? "<|im_start|>user\n<|vision_start|><|image_pad|><|vision_end|>Describe the image.<|im_end|><|endoftext|>";
+        metadata[CanonicalKeys.LateInteractionQueryStart] = "";
+        metadata[CanonicalKeys.LateInteractionQueryPrefix] = HfProcessorSettings.Text(directory, "query_prefix") ?? "";
+        // query_augmentation_token, not the tokenizer's padding token.
+        metadata[CanonicalKeys.LateInteractionQuerySuffix] = string.Concat(Enumerable.Repeat("<|endoftext|>", AugmentationTokens));
     }
 
     /// <inheritdoc/>
     public IReadOnlyDictionary<string, WeightInfo> MapWeights(HfConfig config, IReadOnlyDictionary<string, SafetensorsTensor> tensors, HuggingFaceImportOptions options)
     {
         using var vlm = Vlm(config)!;
+        bool qwen3Vl = config.ModelType == Qwen3Vl;
+        // The importer adds sentence-transformers Dense modules itself (embedding_projection.N).
+        bool dense = qwen3Vl && HfSentenceTransformers.HasDense(config.Directory);
         var inner = new Dictionary<string, SafetensorsTensor>(StringComparer.Ordinal);
         var projection = new Dictionary<string, WeightInfo>(StringComparer.Ordinal);
         foreach (var (name, tensor) in tensors)
         {
-            if (name.StartsWith(ProjectionPrefix, StringComparison.Ordinal) && name[ProjectionPrefix.Length..] is "weight" or "bias")
+            string? part = name.StartsWith(ProjectionPrefix, StringComparison.Ordinal) ? name[ProjectionPrefix.Length..]
+                : qwen3Vl && name.StartsWith(CustomProjectionPrefix, StringComparison.Ordinal) ? name[CustomProjectionPrefix.Length..] : null;
+            if (part is "weight" or "bias")
             {
-                string canonical = "embedding_projection.0." + name[ProjectionPrefix.Length..];
+                if (dense)
+                {
+                    continue;
+                }
+
+                string canonical = "embedding_projection.0." + part;
                 var w = tensor.ToWeightInfo();
                 projection[canonical] = w.Shape.Rank == 1 ? HfTransforms.ToF32(w, canonical) : HfTransforms.Plain(w, canonical);
+            }
+            else if (qwen3Vl)
+            {
+                // The Qwen3-VL tensors as they are (Qwen3VLModel or ForConditionalGeneration names); no language model head is used.
+                if (name != "lm_head.weight")
+                {
+                    inner[name] = tensor;
+                }
             }
             else if (name.StartsWith(VlmPrefix, StringComparison.Ordinal))
             {
@@ -104,9 +202,9 @@ internal sealed class VisualRetrievalHfMapping : IHfArchitectureMapping
             }
         }
 
-        if (!projection.ContainsKey("embedding_projection.0.weight"))
+        if (!dense && !projection.ContainsKey("embedding_projection.0.weight"))
         {
-            throw new NotSupportedException($"{config.ModelType}: the checkpoint has no embedding_proj_layer.weight.");
+            throw new NotSupportedException($"{config.ModelType}: the checkpoint has no projection (embedding_proj_layer / custom_text_proj / a sentence-transformers Dense module).");
         }
 
         var weights = new Dictionary<string, WeightInfo>(Mapping(vlm.ModelType)!.MapWeights(vlm, inner, options), StringComparer.Ordinal);
@@ -134,7 +232,8 @@ internal sealed class VisualRetrievalHfMapping : IHfArchitectureMapping
     };
 
     private static HfConfig? Vlm(HfConfig config)
-        => config.ModelType == ColQwen3 ? ColQwen3Vlm(config)
+        => config.ModelType == Qwen3Vl ? HfConfig.Parse(config.Root.GetRawText(), config.Directory)
+            : config.ModelType == ColQwen3 ? ColQwen3Vlm(config)
             : config.Root.TryGetProperty("vlm_config", out var vlm) && vlm.ValueKind == JsonValueKind.Object ? HfConfig.Parse(vlm.GetRawText(), config.Directory) : null;
 
     // colqwen3 (modeling_colqwen3.py) builds a Qwen3VLConfig from its own text_config / vision_config and token ids: the same object as qwen3_vl.

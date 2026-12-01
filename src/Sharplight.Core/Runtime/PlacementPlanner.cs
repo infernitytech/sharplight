@@ -158,8 +158,8 @@ public static class PlacementPlanner
         return n => experts.Contains(n) ? n.Group + ExpertGroupSuffix : tableKeys(n);
     }
 
-    /// <summary>The gathers of lookup tables in groups of their own (<see cref="TableGroupSuffix"/>), every other node in its group.</summary>
-    private static Func<Node, string> TableGroupKeys(ComputeGraph graph)
+    /// <summary>The lookup tables: the weights that only <c>Gather</c> reads, as its table input.</summary>
+    internal static HashSet<WeightInfo> TableWeights(ComputeGraph graph)
     {
         var gatherOnly = new Dictionary<WeightInfo, bool>();
         foreach (var n in graph.Nodes)
@@ -174,7 +174,13 @@ public static class PlacementPlanner
             }
         }
 
-        var tables = gatherOnly.Where(kv => kv.Value).Select(kv => kv.Key).ToHashSet();
+        return gatherOnly.Where(kv => kv.Value).Select(kv => kv.Key).ToHashSet();
+    }
+
+    /// <summary>The gathers of lookup tables in groups of their own (<see cref="TableGroupSuffix"/>), every other node in its group.</summary>
+    private static Func<Node, string> TableGroupKeys(ComputeGraph graph)
+    {
+        var tables = TableWeights(graph);
         var inTable = new HashSet<Node>(graph.Nodes.Where(n => IsTableGather(n) && n.Inputs[0].Weight is { } table && tables.Contains(table)));
         if (inTable.Count == 0)
         {
@@ -299,6 +305,7 @@ public static class PlacementPlanner
     /// <summary>
     /// The next-layer expert predictions (<see cref="Experts.ExpertPrediction"/>): every <c>ExpertPrefetch</c> node and the copied router nodes
     /// whose outputs only predictions read. They run on the CPU fallback, in segments of their own, so the layers' segments stay as they are.
+    /// Where the copy stays on the layer's device (<see cref="OnLayerDevice"/>) it has a segment of its own there.
     /// </summary>
     private static HashSet<Node> PredictionNodes(ComputeGraph graph)
     {
@@ -334,6 +341,28 @@ public static class PlacementPlanner
         }
 
         return prediction;
+    }
+
+    /// <summary>
+    /// The <paramref name="prediction"/> nodes that run on their layer's device instead of the CPU fallback: what the prefetches marked
+    /// <see cref="Experts.ExpertPrediction.OnLayerDeviceAttribute"/> are computed from.
+    /// </summary>
+    private static HashSet<Node> OnLayerDevice(HashSet<Node> prediction)
+    {
+        var nodes = new HashSet<Node>();
+        var pending = new Stack<Node>(prediction.Where(n => n.Attributes.Get(Experts.ExpertPrediction.OnLayerDeviceAttribute, false)));
+        while (pending.Count > 0)
+        {
+            foreach (var v in pending.Pop().Inputs)
+            {
+                if (v.Producer is { } p && prediction.Contains(p) && nodes.Add(p))
+                {
+                    pending.Push(p);
+                }
+            }
+        }
+
+        return nodes;
     }
 
     /// <summary>
@@ -734,11 +763,12 @@ public static class PlacementPlanner
     private static int[] AssignNodes(ComputeGraph graph, List<DeviceSlot> slots, Dictionary<string, int> groupDevice, int fallbackSlot, Func<Node, string> groupOf,
         HashSet<Node> prediction)
     {
+        var onLayerDevice = OnLayerDevice(prediction);
         var nodeSlot = new int[graph.Nodes.Count];
         for (int i = 0; i < graph.Nodes.Count; i++)
         {
             var n = graph.Nodes[i];
-            int s = prediction.Contains(n) && fallbackSlot >= 0 ? fallbackSlot : groupDevice[groupOf(n)];
+            int s = prediction.Contains(n) && !onLayerDevice.Contains(n) && fallbackSlot >= 0 ? fallbackSlot : groupDevice[groupOf(n)];
             if (n.Op.Category is not (OpCategory.View or OpCategory.ControlFlow) && !slots[s].Device.Supports(n).IsSupported)
             {
                 if (fallbackSlot >= 0 && slots[fallbackSlot].Device.Supports(n).IsSupported)

@@ -3,6 +3,7 @@ using System.Runtime.InteropServices;
 using System.Text.Json;
 using Sharplight.Samples;
 using Sharplight.Tokenizers;
+using Sharplight.Vision;
 
 namespace Sharplight.Cli;
 
@@ -10,15 +11,37 @@ namespace Sharplight.Cli;
 /// Greedy decoding one token at a time straight through the session, for comparisons with llama.cpp
 /// (<c>tests/Sharplight.Families.Tests/tools/llamacpp_greedy.c</c> prints the same fields): the prompt ids, the generated ids, the
 /// smallest top-1 / top-2 logit margin and each step's runner-up with its gap, plus the rendered prompt text (with <c>--chat</c>) so the
-/// reference can be fed exactly the same text. Lowest ids win exact ties, as the reference's scan does.
+/// reference can be fed exactly the same text. Lowest ids win exact ties, as the reference's scan does. With <c>--image</c> the prompt is the
+/// chat template's with the images (<c>mtmd_greedy.c</c> is the reference) and the prompt ids hold the image rows as the placeholder id.
 /// </summary>
 internal static class GreedyTracer
 {
-    public static void Run(LoadedModel loaded, GenerationSettings settings, string outputPath, TextWriter output, TextWriter log, CancellationToken cancellationToken)
+    public static void Run(LoadedModel loaded, GenerationSettings settings, IReadOnlyList<ImageInput> images, string outputPath, TextWriter output, TextWriter log, CancellationToken cancellationToken)
     {
         var tokenizer = loaded.Model.Tokenizer;
-        string text = settings.UseChatTemplate ? TextGenerator.RenderChat(loaded, settings.Prompt) : settings.Prompt;
-        int[] prompt = tokenizer.Encode(text, addSpecial: !settings.UseChatTemplate, parseSpecial: true);
+        string text = images.Count > 0 ? TextGenerator.RenderImageChat(loaded, settings, images.Count)
+            : settings.UseChatTemplate ? TextGenerator.RenderChat(loaded, settings.Prompt) : settings.Prompt;
+        int[] prompt;
+        Func<float[]> prefillPrompt;
+        using var vision = images.Count > 0 ? loaded.Model.CreateVisionEncoder() : null;
+        if (vision is null)
+        {
+            prompt = tokenizer.Encode(text, addSpecial: !settings.UseChatTemplate, parseSpecial: true);
+            prefillPrompt = () => loaded.Session.Process(prompt);
+        }
+        else
+        {
+            var tokens = tokenizer.Encode(vision.Parameters.WithImageTokens(text), addSpecial: true, parseSpecial: true);
+            var preprocessed = images.Select(vision.Preprocess).ToList();
+            var embeddings = preprocessed.Select(vision.Encode).ToList();
+            var context = new MultimodalContext(loaded.Model.Definition,
+                t => tokenizer.Encode(t, addSpecial: false, parseSpecial: true) is [var id] ? id : null);
+            var architecture = vision.Multimodal ?? throw new SampleException("The model has no multimodal prompt assembly.");
+            var assembled = architecture.Assemble(context, tokens, preprocessed, 0);
+            prompt = assembled.Tokens;
+            prefillPrompt = () => loaded.Session.Process(assembled, embeddings);
+        }
+
         if (loaded.Session.ReasoningEfforts is { } efforts)
         {
             loaded.Session.SteeringScale = efforts.TryGetScale(settings.ReasoningEffort, out float scale) ? scale
@@ -38,7 +61,7 @@ internal static class GreedyTracer
             ? [.. forceList.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Select(int.Parse)]
             : null;
         using var logitsOut = Environment.GetEnvironmentVariable("SHARPLIGHT_TRACE_LOGITS") is { Length: > 0 } logitsPath ? File.Create(logitsPath) : null;
-        float[] logits = loaded.Session.Process(prompt);
+        float[] logits = prefillPrompt();
         for (int step = 0; step < settings.MaxNewTokens; step++)
         {
             cancellationToken.ThrowIfCancellationRequested();

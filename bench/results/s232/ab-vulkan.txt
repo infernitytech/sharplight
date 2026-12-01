@@ -1,0 +1,42 @@
+r1 --fast-precision - min 0.643 med 0.65 gpu 0.616 rms 0.011890403323446746
+r1 --fast-precision SHARPLIGHT_NO_TOPK_SG_ROWS=1 min 0.776 med 0.783 gpu 0.748 rms 0.011890403323446746
+r1 --fast-precision SHARPLIGHT_TOPK_SG_WG=512 min 0.66 med 0.665 gpu 0.632 rms 0.011890403323446746
+r1 strict - min 0.795 med 0.804 gpu 0.767 rms 1.769682951821278e-05
+r1 strict SHARPLIGHT_NO_TOPK_SG_ROWS=1 min 0.928 med 0.938 gpu 0.9 rms 1.769682951821278e-05
+r1 strict SHARPLIGHT_TOPK_SG_WG=512 min 0.813 med 0.82 gpu 0.784 rms 1.769682951821278e-05
+r2 --fast-precision - min 0.645 med 0.652 gpu 0.618 rms 0.011890403323446746
+r2 --fast-precision SHARPLIGHT_NO_TOPK_SG_ROWS=1 min 0.777 med 0.784 gpu 0.749 rms 0.011890403323446746
+r2 --fast-precision SHARPLIGHT_TOPK_SG_WG=512 min 0.661 med 0.667 gpu 0.632 rms 0.011890403323446746
+r2 strict - min 0.795 med 0.803 gpu 0.767 rms 1.769682951821278e-05
+r2 strict SHARPLIGHT_NO_TOPK_SG_ROWS=1 min 0.931 med 0.951 gpu 0.898 rms 1.769682951821278e-05
+r2 strict SHARPLIGHT_TOPK_SG_WG=512 min 0.811 med 0.818 gpu 0.783 rms 1.769682951821278e-05
+r3 --fast-precision - min 0.645 med 0.652 gpu 0.618 rms 0.011890403323446746
+r3 --fast-precision SHARPLIGHT_NO_TOPK_SG_ROWS=1 min 0.775 med 0.785 gpu 0.749 rms 0.011890403323446746
+r3 --fast-precision SHARPLIGHT_TOPK_SG_WG=512 min 0.66 med 0.665 gpu 0.632 rms 0.011890403323446746
+r3 strict - min 0.794 med 0.803 gpu 0.767 rms 1.769682951821278e-05
+r3 strict SHARPLIGHT_NO_TOPK_SG_ROWS=1 min 0.929 med 0.937 gpu 0.9 rms 1.769682951821278e-05
+r3 strict SHARPLIGHT_TOPK_SG_WG=512 min 0.813 med 0.82 gpu 0.784 rms 1.769682951821278e-05
+profile --fast-precision -
+GPU time 2.51 ms
+     0.043 ms   1.7%      3x  min     14.3 us  topk [300 of 24000] topk_rows_sg T=
+     0.031 ms   1.2%      3x  min     10.2 us  topk [300 of 8400] topk_rows_sg T=
+profile --fast-precision SHARPLIGHT_NO_TOPK_SG_ROWS=1
+GPU time 2.89 ms
+     0.358 ms  12.4%      3x  min    118.8 us  topk [300 of 24000] topk_rows T=
+     0.111 ms   3.8%      3x  min     36.9 us  topk [300 of 8400] topk_rows T=
+profile --fast-precision SHARPLIGHT_TOPK_SG_WG=512
+GPU time 2.54 ms
+     0.080 ms   3.1%      3x  min     26.6 us  topk [300 of 24000] topk_rows_sg T=
+     0.037 ms   1.5%      3x  min     12.3 us  topk [300 of 8400] topk_rows_sg T=
+profile strict -
+GPU time 2.96 ms
+     0.043 ms   1.5%      3x  min     14.3 us  topk [300 of 24000] topk_rows_sg T=
+     0.031 ms   1.0%      3x  min     10.2 us  topk [300 of 8400] topk_rows_sg T=
+profile strict SHARPLIGHT_NO_TOPK_SG_ROWS=1
+GPU time 3.35 ms
+     0.359 ms  10.7%      3x  min    119.8 us  topk [300 of 24000] topk_rows T=
+     0.111 ms   3.3%      3x  min     36.9 us  topk [300 of 8400] topk_rows T=
+profile strict SHARPLIGHT_TOPK_SG_WG=512
+GPU time 3.01 ms
+     0.080 ms   2.7%      3x  min     26.6 us  topk [300 of 24000] topk_rows_sg T=
+     0.037 ms   1.2%      3x  min     12.3 us  topk [300 of 8400] topk_rows_sg T=

@@ -138,7 +138,10 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   which has the references; fedora-ws, venv `~/venvs/vlprep`). ModernBERT's embedding norm also applies to the image rows (`decoder.embedding_norm.media`).
   ColQwen3 (#561): TomoroAI's remote-code `colqwen3` (`tomoro-colqwen3-embed-4b` on 68a2a82ba96a) maps through `VisualRetrievalHfMapping` as `qwen3_vl`;
   the DeepStack blocks ride in the packed `embed` graph's media rows (`DecoderGraphBuilder.VisualDeepstackLayers`). Its reference rebuilds the remote code on
-  transformers' `Qwen3VLModel` without running it (`ColQwen3Reference`); the `qwen3_vl`-typed retrievers are #571.
+  transformers' `Qwen3VLModel` without running it (`ColQwen3Reference`). `qwen3_vl`-typed retrievers (#571, section 35.2.1: SauerkrautLM-ColQwen3,
+  tomaarsen's ColQwen3-VL-Embedding, goodman2001/colqwen3-v0.2) are routed by `HfArchitectureMappings.Find(HfConfig)` (`IsQwen3VlRetriever`: a
+  `MultiVectorMask` in modules.json or a `ColQwen3` architecture); sentence-transformers chat-template prompts are rendered at import (`HfMessagePrompts`).
+  Their references need sentence-transformers ≥ 6 (installed in 68a2a82ba96a's `~/venvs/colpali`).
   Page images (#528): `{"image": ...}` items on both routes (`MultiVectorInputs`), Studio's Search page indexes image files
   (`ISearchEncoder.EncodesImages`; a chunk is an image when its file name is one, so the `.slsx` format is unchanged). fedora-ws has colqwen2-v1.0-hf too.
   *Ask* attaches page images to vision chat models (#533: `AnswerPrompt.Build`, `ILoadedModel.CountImageTokensAsync` loads the model and counts exactly).
@@ -259,6 +262,9 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   llama.cpp counts M-RoPE time positions. So libmtmd is the reference for the image embeddings only (`TinyHyV4FlashVisionTests`;
   tools/mtmd_image_embeddings.c), greedy ids come from tools/hy_v4_flash_vl_hf_reference.py `--hash-image-ids` (#477; 68a2a82ba96a has its venv
   `~/venvs/hyv4flash`: torch CPU + transformers at eb1d5db4).
+  Real Hy4-flash tower / image chat (#481): `HyV4FlashVisionTests`, artifact `models/hy4-flash-mmproj-issue-481.tar.gz`; AtomicChat's GGUF needs
+  `rope.dimension_sections` (`tools/gguf_add_int_array.py`; the copy on fedora-blackwell is `~/models/gguf/Hy4-flash-AD-mrope`). Image-prompt greedy traces:
+  `sharplight ... --image F --trace out.json` against `mtmd_greedy` (`MTMD_GREEDY_*` env, teacher forcing as `SHARPLIGHT_TRACE_IDS`).
   Pooled indexer keys rotate at their first token's M-RoPE positions (#478): sparse layers of M-RoPE models keep `layers.N.indexer_position_cache`
   (f32 [ctx, 1, 4]) next to the indexer keys, read by `IndexerTopK` with `pool_rope_sections`; the reference script's `--index-topk 8 --suffix TEXT`
   gives the sparse regime (`Sparse_indexer_pools_rotate_at_their_M_RoPE_positions`).
@@ -515,7 +521,7 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   CPU against llama.cpp CPU on both runners (#242, docs/macos.md "CPU against llama.cpp"): `bench/arm64/cpu_vs_llama.py`; the local `gh`
   token is expired, so read results with `bench/arm64/read_ci_results.py` (anonymous check-run annotations of the public mirror);
   `--tests` prints the suites' counts and failed tests, which `tools/xunit-annotations.py` annotates in the "Failed tests" steps (#261); test steps run through `tools/xunit-run.py <name> <command>`, which annotates a non-zero exit with its code and console tail ("xunit-exit <name>", #392: xunit v3 exits 1 with 0 failed tests when its runner throws, and that is printed only to the log), also when the step timeout cancels it, and a green suite's `[Long Running Test]` lines as "xunit-slow <name>" notices (#393).
-  M1 CPU micro-benchmark notices come from `macos-bench`, the MoltenVK suites from `macos-arm64` (core) and `macos-vulkan` (the rest); keep each job's step `timeout-minutes` below its job timeout: a job that times out can lose every annotation (#549). `xunit-run.py --timeout` stays 3-5 minutes below the step's box: a step timeout itself leaves no `xunit-exit` (#551). A green "Save the kernel cache" step can have failed: look for `cache-warning` in `--tests`. xUnit's "Foreground threads were left running" (exit 1, 0 failed) only means that the process still lived 11 s after the runner returned: slow `ProcessExit` work (disposing a leaked Vulkan device, its pipeline cache save) triggers it too; `DeviceTeardown` (assembly fixture of Sharplight.Vulkan.Tests) disposes open devices before that (#576); its time over 1 s is a "device-teardown <name>" notice in `--tests` (#578). Every `xunit-run.py` suite prints an "xunit-trace <name>" notice (#580): first failed tests in order (m:ss, first message line), the first line of each driver-error kind (`[mvk-error]`, `VK_ERROR_*`) with the 8 lines after it, and the test process RSS (peak, per 10 min with macOS swap).
+  M1 CPU micro-benchmark notices come from `macos-bench`, the MoltenVK suites from `macos-arm64` (core) and `macos-vulkan` (the rest); keep each job's step `timeout-minutes` below its job timeout: a job that times out can lose every annotation (#549). `xunit-run.py --timeout` stays 3-5 minutes below the step's box: a step timeout itself leaves no `xunit-exit` (#551). A green "Save the kernel cache" step can have failed: look for `cache-warning` in `--tests`. xUnit's "Foreground threads were left running" (exit 1, 0 failed) only means that the process still lived 11 s after the runner returned: slow `ProcessExit` work (disposing a leaked Vulkan device, its pipeline cache save) triggers it too; `DeviceTeardown` (assembly fixture of Sharplight.Vulkan.Tests) disposes open devices before that (#576); its time over 1 s is a "device-teardown <name>" notice in `--tests` (#578). MoltenVK compiles every library of a pipeline cache blob when it loads it, so the driver cache stays in memory there (`SHARPLIGHT_VK_PIPELINE_CACHE=store|memory|off`, #581); "vulkan-pipelines <name>" notices have the creation times. Every `xunit-run.py` suite prints an "xunit-trace <name>" notice (#580): first failed tests in order (m:ss, first message line), the first line of each driver-error kind (`[mvk-error]`, `VK_ERROR_*`) with the 8 lines after it, and the test process RSS (peak, per 10 min with macOS swap).
   The M1 VM's decode moves 20-40 % between runs of the same build (sd 8-9 % within a run): compare decode on the N2 (`linux-arm64`)
   or within one run (`cpu_vs_llama.py --ab-env` interleaves the variants' decode runs, #385); the anonymous API limit is per IP and shared by the swarm's machines (#329, benchmarks §170.2).
 - Offline precompilation for GPUs that are not present (#34): CUDA profiles of known models come from `CudaKnownGpus`
@@ -662,7 +668,7 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   prep, sequential S ← Ac S + Hc scan, chunk-parallel outputs); the intra-chunk matrices take exp(G_t − G_s) per element, so any decay
   is safe without FLA's 16-row sub-chunks. Avoid fully unrolled triangular loops in Slang: a 32-row register-array inverse took
   21 s per compile (now ~1.5 s with runtime outer loops); time `CompileLibrary(...).Code` with `SHARPLIGHT_COMPILATION_CACHE=off`.
-  On Vulkan it serves runs from 128 rows (`SHARPLIGHT_WKV_CHUNK=1`: from 64; #421, §207.1). Per-launch profiler sums can mispredict such A/Bs
+  It serves runs from 128 rows (`SHARPLIGHT_WKV_CHUNK=1`: from 64; Vulkan #421, §207.1, CUDA #482, §207.2). Per-launch profiler sums can mispredict such A/Bs
   (7.2b: +37 % kernel time, 1.3 % less prefill time): decide with unprofiled runs in rotated order.
   FLA's split form of the chunked delta rule (stored per-chunk states, chunk-parallel outputs) was measured slower than the
   fused sequential pass on both providers (#115, benchmarks §134; patch in `bench/results/s134/`) — don't redo it without a new idea.
@@ -737,6 +743,12 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   persist between runs, transient `TRef.P` is null until the first `Execute`. Mapped lookup tables don't count in the expert cache's budget.
   fedora-blackwell has Flash-Next UD-IQ1_S in
   `~/models/gguf/Qwen3.8-Flash-Next-UD-IQ1_S/`. Compare VRAM by nvidia-smi.
+  Round 18 (#472, §266): a router behind a stream mixer (hyper-connections) is predicted from the streams through the next layer's mixer; those copies
+  run in a GPU segment of their own (`ExpertPrediction.OnLayerDeviceAttribute`) — inside the layer's segment they grew the activation arena.
+- Mapped weights (#472, §266; Linux, `MappedMemory` = madvise): `TableReadAhead` queues the rows gathered from a mapped table ≥ 64 MiB
+  (a fault reads around itself: 25 GB for 2.5 MB of n-gram rows on btrfs; `SHARPLIGHT_TABLE_READ_AHEAD=0`), `MappedWeightWarmup` reads the CPU segments'
+  mapped weights in the background from the start of the compilation when they fit (`SHARPLIGHT_WEIGHT_WARMUP=0`). To time cold runs, drop the files
+  (`dd oflag=nocache conv=notrunc,fdatasync count=0`) and check with `fincore`.
 - Segment I/O memory (#471, §233): values crossing a slot's segments live in one shared memory by live range (`SegmentIoPlan`, CUDA and Vulkan;
   `SHARPLIGHT_SHARED_SEGMENT_IO=0` = own buffers). An input buffer may be the producer's output or share bytes with a later value: kernels must
   never write a segment input. `IComputeDevice.SharedSegmentIoCopies` = copies of the plan a device keeps (0 = none, Vulkan 2 with staging).
@@ -816,7 +828,8 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
 - GPU TopK (#435, benchmarks §232): k > 16 on a subgroup device with k ≤ 1024 runs `topk_rows_sg` (one 11-bit radix pass; the k-th key's
   bin and those above it, when they fit one item per thread, ranked by (key desc, index asc) through subgroup-sorted lists; else the
   low radix passes and topk_rows' index-ordered collection). Rows are read strided (coalesced): contiguous per-thread chunks thrashed
-  L1 once shared memory grew. `SHARPLIGHT_NO_TOPK_SG_ROWS=1` = portable `topk_rows`, `SHARPLIGHT_TOPK_SG_WG` = workgroup A/B; on Metal at most 256 threads (#569: a pipeline's thread limit falls with its registers, 448-576 on the M1);
+  L1 once shared memory grew. `SHARPLIGHT_NO_TOPK_SG_ROWS=1` = portable `topk_rows`, `SHARPLIGHT_TOPK_SG_WG` = workgroup A/B; on Metal at most 256 threads (#569: a pipeline's thread limit falls with its registers, 448-576 on the M1),
+  on Vulkan at most `LoweringOptions.MaxWorkgroupThreads` (maxComputeWorkGroupInvocations; only 256 is guaranteed, #475): bound any workgroup above 256 by it;
   `bench/results/s232/ptx_bench.cpp` times a dumped kernel's PTX alone. TopK profile rows show `[k of len]`.
 - Fast-precision convs on CUDA (#434, benchmarks §227): `MatrixPrecision.Fast` convs with f32 constant weights and CG % 8 == 0 run conv_cl's
   `SCALED` form (channels-last f16 items scaled per item by a power of two, exponent bytes in item planes [N][C/8][H][W], per-block rescale

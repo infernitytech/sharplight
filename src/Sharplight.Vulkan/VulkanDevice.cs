@@ -40,6 +40,8 @@ internal sealed unsafe class VulkanDevice : IComputeDevice
     /// <summary>Records compilations that come without a model-level cache (graphs built in code) into the artifact store.</summary>
     private readonly CompilationArtifacts _ownArtifacts = new();
     private VkPipelineCache _pipelineCache;
+    /// <summary>Where the driver pipeline cache lives.</summary>
+    internal readonly PipelineCacheMode CacheMode;
     /// <summary>When the driver pipeline cache goes to the artifact store (created with it; under <see cref="_pipelineCacheLock"/>).</summary>
     private PipelineCacheSaver? _pipelineCacheSaver;
     /// <summary>Model-level cache key of the driver pipeline cache blob (device code without kernel binaries).</summary>
@@ -178,7 +180,9 @@ internal sealed unsafe class VulkanDevice : IComputeDevice
         Code = new SpirvCodeGenerator((int)phys.SubgroupSize, phys.MaxSharedMemory, EnabledFeatures,
             options.ResolveSubmissionBudgetMs(info.SubmissionBudgetMs),
             options.ResolveConcurrentWorkgroups(info.ConcurrentWorkgroups),
-            SpirvCodeGenerator.ComputeUnitsOf(info.Capabilities), SpirvCodeGenerator.CrossWorkgroupFencesOf(info.Capabilities));
+            SpirvCodeGenerator.ComputeUnitsOf(info.Capabilities), SpirvCodeGenerator.CrossWorkgroupFencesOf(info.Capabilities),
+            SpirvCodeGenerator.MaxWorkgroupThreadsOf(info.Capabilities));
+        CacheMode = DiagnosticSwitches.PipelineCache ?? (phys.MoltenVK ? PipelineCacheMode.Memory : PipelineCacheMode.Store);
         _kernelBinaries = phys.PipelineBinaries && !phys.PrefersInternalPipelineCache
             && !DeviceFeatures.DisabledByEnvironment.Contains(DeviceFeatures.KernelBinaries) && !options.DisabledFeatures.Contains(DeviceFeatures.KernelBinaries);
 
@@ -647,14 +651,25 @@ internal sealed unsafe class VulkanDevice : IComputeDevice
     /// <summary>
     /// Creates the driver pipeline cache on first compile, seeded from a saved model's cache when present and its header names this
     /// device and driver build, else from this device's pipeline cache set in the artifact store (same descriptor and key as the
-    /// package's; the driver validates the blob's header too and ignores data from another device/driver).
+    /// package's; the driver validates the blob's header too and ignores data from another device/driver). <see cref="CacheMode"/> can
+    /// leave the cache empty or out.
     /// </summary>
     private void EnsurePipelineCache(ICompilationCache? cache)
     {
         lock (_pipelineCacheLock)
         {
-            if (_pipelineCache != VkPipelineCache.Null)
+            if (_pipelineCache != VkPipelineCache.Null || CacheMode == PipelineCacheMode.Off)
             {
+                return;
+            }
+
+            if (CacheMode == PipelineCacheMode.Memory)
+            {
+                if (TryCreatePipelineCache(ReadOnlySpan<byte>.Empty, out var empty))
+                {
+                    _pipelineCache = empty;
+                }
+
                 return;
             }
 
@@ -699,12 +714,24 @@ internal sealed unsafe class VulkanDevice : IComputeDevice
         // The size of what the store already holds, so a process that only finds its pipelines there writes nothing.
         long stored = seededFromStore && TryGetPipelineCacheSize(pipelineCache, out var size) ? (long)size : -1;
         _pipelineCacheSaver = new PipelineCacheSaver(
-            () => TryGetPipelineCacheSize(pipelineCache, out var bytes) ? (long)bytes : -1,
-            () => TryGetPipelineCacheData(pipelineCache, out var data) ? data : null,
-            data => store.Put(PipelineCacheKey, data),
+            () => Timed(() => TryGetPipelineCacheSize(pipelineCache, out var bytes) ? (long)bytes : -1),
+            () => Timed(() => TryGetPipelineCacheData(pipelineCache, out var data) ? data : null),
+            data => Timed(() =>
+            {
+                store.Put(PipelineCacheKey, data);
+                return true;
+            }),
             () => store.Remove(PipelineCacheKey),
             MaxPipelineCacheBytes,
             stored);
+    }
+
+    private static T Timed<T>(Func<T> saveStep)
+    {
+        long start = Stopwatch.GetTimestamp();
+        var result = saveStep();
+        PipelineStatistics.SaveStep(start);
+        return result;
     }
 
     /// <summary>The pipeline cache blob in <paramref name="cache"/> when its header names this device and driver build, else empty.</summary>
@@ -731,7 +758,13 @@ internal sealed unsafe class VulkanDevice : IComputeDevice
         {
             var ci = new VkPipelineCacheCreateInfo { initialDataSize = (nuint)data.Length, pInitialData = data.Length > 0 ? p : null };
             VkPipelineCache pc;
+            long start = Stopwatch.GetTimestamp();
             var result = Api.vkCreatePipelineCache(&ci, null, &pc);
+            if (data.Length > 0)
+            {
+                PipelineStatistics.Seeded(start, data.Length);
+            }
+
             pipelineCache = result == VkResult.Success ? pc : VkPipelineCache.Null;
             return result == VkResult.Success;
         }
@@ -934,15 +967,15 @@ internal sealed unsafe class VulkanDevice : IComputeDevice
     {
         // Waits for a kernel that is still compiling; that time is not pipeline creation.
         var spirv = kernel.Code;
-        long startTicks = Stopwatch.GetTimestamp();
-        var module = Pipelines.CreateModule(spirv);
-        lock (_modules)
-        {
-            _modules.Add(module);
-        }
-
+        long startTicks = PipelineStatistics.Begin();
         try
         {
+            var module = Pipelines.CreateModule(spirv);
+            lock (_modules)
+            {
+                _modules.Add(module);
+            }
+
             if (TryCreateFromStoredBinary(kernel, module, cache) is { } fromBinary)
             {
                 return fromBinary;
@@ -971,6 +1004,7 @@ internal sealed unsafe class VulkanDevice : IComputeDevice
         {
             Interlocked.Add(ref PipelineTicks, Stopwatch.GetTimestamp() - startTicks);
             Interlocked.Increment(ref PipelinesCreated);
+            PipelineStatistics.End(startTicks, kernel.Name);
         }
     }
 

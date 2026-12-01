@@ -629,7 +629,22 @@ batching engine (paged slots, prefix-cache hits) against single sessions. The Hu
 too (`HyV4FlashVisionHfMapping`, #480: the same keys as the mmproj entry, pixel bounds and statistics from `processor_config.json`'s
 `image_processor`; a `projector_type` other than `rmsnorm_mlp_adapter` loads as text): the tiny checkpoint's safetensors give the GGUF's
 embeddings bit for bit on CPU and the same ids, with the text keys flat or below `text_config` as in the release
-(`HyV4FlashVisionImportTests`). The real release's tower was not run (#481).
+(`HyV4FlashVisionImportTests`). **Real tower (#481).** The 441 BF16 `vit.*` tensors of tencent/Hy4-flash (revision 1e3e400; `fetch_hf_vision_tensors.py ... vit.`, 933 MB,
+Tencent Hy License 1.0: redistribution allowed with the license and change notices, Section 10 binds recipients; artifact
+`models/hy4-flash-mmproj-issue-481.tar.gz` carries them) convert with llama.cpp e89795bf7 `convert_hf_to_gguf.py --mmproj --outtype f16` (972 MB).
+On llama.cpp's `test-1.jpeg` resized to 640×480 (15 rows of 20 + newline = 315 rows) and 630×470 (preprocessing resizes to the same grid):
+
+| relative rms | vs libmtmd CPU (640×480 / 630×470) | vs transformers PR 50903, f32, same f16 weights, tanh GELU |
+| --- | --- | --- |
+| Sharplight CPU | 9.7e-4 / 2.4e-3 | 1.3e-4 / 1.6e-4 |
+| Vulkan | 1.2e-3 / 2.4e-3 | 9.4e-4 / 9.8e-4 |
+| CUDA | 1.2e-3 / 2.4e-3 | 9.2e-4 / 9.0e-4 |
+
+The gap to libmtmd is libmtmd's (it is 9.8e-4 / 2.4e-3 from transformers: its CPU GELU table and torch-style resize). Resampling: transformers'
+image processor resizes bicubically on purpose ("config has `resample=1`, but the original implementation never uses it") and Sharplight's
+bicubic resize reproduces it. GELU: the config's `hidden_act` is "gelu" and transformers, vLLM and SGLang use it (exact), llama.cpp uses tanh
+(`bias_activation_fusion`); Sharplight follows llama.cpp. Exact would move the rows 2.4e-2 / 1.2e-2 rms, within the IQ2 text model's noise
+(section 26); #584. `HyV4FlashVisionTests` (files in `~/models/gguf/Hy4-flash-AD-mrope`).
 
 **gemma3 and idefics3 (#86, 2026-11-27).** `gemma3` (Gemma 3 4B/12B/27B): the SigLIP tower on the fixed `clip.vision.image_size` square (Pillow
 bilinear resize), trunk post-norm `v.post_ln`, 4×4 average pooling (`merger.pool.scale` `mean`), the soft-embedding RMS norm `mm.soft_emb_norm`
@@ -4309,6 +4324,29 @@ against numpy). The MTP block and the dfly draft layers are not imported (llama.
   14 steps with a gap under 0.5 (smallest 0.048); Sharplight CUDA (and Vulkan with `--cpu-offload`) equals llama.cpp CPU for 66 tokens,
   then a 0.11 / 0.12 near tie; Sharplight Vulkan equals llama.cpp Vulkan for 24 tokens (0.21 / 0.31) and llama.cpp CPU for 15 (0.35 / 0.26);
   llama.cpp CPU and Vulkan part from each other at that same 15th token. Every text explains Rayleigh scattering in the reasoning block.
+- Image prompt (#481): AtomicChat's GGUF has no `hy_v4_flash.rope.dimension_sections`, without which libmtmd refuses the projector, so both
+  runtimes ran a copy of the first shard with the key added ([12, 10, 10, 0], `tools/gguf_add_int_array.py`; tensor data compared equal, second
+  shard symlinked; `~/models/gguf/Hy4-flash-AD-mrope`). Prompt: moon-640x480.png (315 rows) and "Describe this image in one short paragraph." through
+  the template, 346 rows, + 96 greedy tokens: within the 512 window and `index_topk`, so neither of the two window / pool differences is in play (the
+  Engram media id of #483 is). `mtmd_greedy` (e89795bf7) got the same text with `<__media__>`. Another process held 13.5 GB of the GPU, so
+  Sharplight CUDA ran `--cpu-offload --gpu-mem 72` (69.5 GiB on the GPU), Vulkan the same flags (41.3 GiB there, all expert groups on the CPU; #585)
+  and llama.cpp Vulkan 34 GPU layers (it printed all ids, then crashed at exit). All five texts read the front page
+  (New York Times, "MEN WALK ON MOON"; llama.cpp CPU reads June 21 1969, the others July 21). Free-running first divergences, each with the runtime's
+  own top-2 gap (first / second):
+  Sharplight Vulkan = llama.cpp CPU for 19 tokens (0.061 / 0.037); Sharplight CPU = llama.cpp Vulkan for 18 (0.53 / 0.42), llama.cpp CPU for 2
+  (0.98 / 0.59); Sharplight CUDA takes another first token in a 0.005 tie (llama.cpp CPU 0.62, Vulkan 1.3); llama.cpp CPU and Vulkan part after 2.
+  Two of these are not near ties on llama.cpp CPU: at step 2 it prefers "provide" over "to" (the token all of llama.cpp Vulkan, Sharplight CPU and CUDA
+  take) by 2.66, and at step 29 its "June" / "July" choice is 2.45 from every other runtime's. Teacher-forced on llama.cpp CPU's 96 ids, logits rms:
+
+  | mean rms (top-1 differing of 96) | llama.cpp CPU | llama.cpp Vulkan |
+  | --- | --- | --- |
+  | llama.cpp Vulkan | 0.318 (3) | |
+  | Sharplight CPU | 0.331 (8) | 0.304 (5) |
+  | Sharplight CUDA | 0.321 (3) | 0.270 (2) |
+  | Sharplight Vulkan | 0.327 (6) | 0.261 (5) |
+
+  so Sharplight is as far from llama.cpp as llama.cpp's two backends are from each other. Hashing the pad id instead (as llama.cpp, #483) moves Sharplight
+  CUDA by 0.22 and the exact GELU in the tower (section 7) by 0.28, both below that spread, so this file cannot judge either choice.
 - Sparse regime (context > `index_topk` 2048, so both runtimes really select pools): docs/hardware.md plus "Summarize the document above in
   three sentences." through the template (5519 tokens). Against llama.cpp HEAD Vulkan: Sharplight Vulkan identical for 56 tokens (then
   0.05 / 0.03, "." vs ","), CUDA for 54 (0.36 / 0.05), CPU for 49 (0.12 / 0.08); the three Sharplight providers agree for 49 tokens. Decode
@@ -5016,7 +5054,7 @@ are read on the host (1e-5). Max error (MaxSim for ColBERT, weights for sparse; 
 | answerai-colbert-small-v1 | 0.0004 (1.000000) | 0.0003 (1.000000) |
 | GTE-ModernColBERT-v1 | 0.0003 (1.000000) | 0.0003 (1.000000) |
 
-### 35.2 Visual late interaction: ColPali, ColQwen2, ColQwen2.5, ColModernVBERT and ColQwen3 (2026-11-30, issues #221, #529, #560, #561)
+### 35.2 Visual late interaction: ColPali, ColQwen2, ColQwen2.5, ColModernVBERT and ColQwen3 (2026-11-30, issues #221, #529, #560, #561, #571)
 
 Document pages as images: `IVisualDocumentEmbedder : IMultiVectorEmbedder` adds `EmbedImagesAsync(images)`; queries and scoring as for ColBERT.
 
@@ -5114,7 +5152,48 @@ the remote code builds from the top-level `text_config` / `vision_config` and ma
 RTX PRO 4500 (68a2a82ba96a, CUDA; Vulkan not run there). Token ids are identical and every query ranks its own page first (MaxSim 11.8-13.9 against
 3.5-5.6). Unlike ColQwen2, the default F16 products move no page row noticeably.
 
-Not done (follow-up issues): the `qwen3_vl`-typed retrievers (SauerkrautLM-ColQwen3, ColQwen3-VL-Embedding, colqwen3-v0.2; #571), ColQwen2.5 on Vulkan (#562).
+Not done (follow-up issues): ColQwen2.5 on Vulkan (#562).
+
+#### 35.2.1 `qwen3_vl`-typed ColQwen3 retrievers (2026-12-01, issue #571)
+
+Three retrievers declare `model_type: qwen3_vl`, so they used to import as a Qwen3-VL *chat* model. `HfArchitectureMappings.Find(HfConfig)` now
+sends a `qwen3_vl` folder to `VisualRetrievalHfMapping` when `VisualRetrievalHfMapping.IsQwen3VlRetriever` holds: `modules.json` lists a
+sentence-transformers `MultiVectorMask` module, or `architectures` (of the config or its `text_config`) name colpali-engine's `ColQwen3`. The
+Qwen3-VL tensors (Qwen3VLModel's `language_model.*` / `visual.*` or the conditional-generation `model.*` names) go through `Qwen3VlHfMapping`
+as they are; `lm_head.weight` is dropped.
+
+| Model | Layout | Projection | Prompts |
+|---|---|---|---|
+| goodman2001/colqwen3-v0.2 (Apache-2.0) | colpali-engine `ColQwen3`, bf16, 2B | `custom_text_proj` (2048 → 128, bias) | ColQwen3Processor (0.3.18): pages the ColQwen2 page prompt, queries text + ten `<\|endoftext\|>` (no prefix, no newline); `max_pixels` 602112 |
+| VAGOsolutions/SauerkrautLM-ColQwen3-2b-v0.1 (Apache-2.0; 4b / 8b same layout) | sentence-transformers MultiVectorEncoder, f32 (8.5 GB) | `1_Dense` (bias; the identical `custom_text_proj` in model.safetensors is skipped) | `additional_chat_templates/sentence_transformers.jinja`: queries `Query: ` + text + ten `<\|endoftext\|>`, pages the ColQwen2 page prompt; pixels 65536 .. 1310720 |
+| tomaarsen/ColQwen3-VL-Embedding-2B-vdr (no license stated: not in the catalog) | sentence-transformers MultiVectorEncoder, bf16, `Qwen3VLModel` names | `1_Dense` (no bias) | the model's chat template with `add_generation_prompt` (default system message "Represent the user's input.", the empty query / document prompts add none) and the tokenizer post-processor's trailing `<\|endoftext\|>`; pixels 784 .. 360000 from `processor_config.json`'s `image_processor` |
+
+- sentence-transformers prompts (`HfMessagePrompts`): for models whose Transformer module takes chat messages (`modality_config.message.format`
+  "structured"), the importer renders the template the way sentence-transformers does (the named template of `processing_kwargs.chat_template`,
+  `add_generation_prompt`, `task` = "query" / "document" in the context, a non-empty task prompt as a system message, the tokenizer's
+  `TemplateProcessing` special tokens around it) once with a marker as the text, and splits it: up to the last special token before the text →
+  `late_interaction.query_start`, the plain text after it → `query_prefix` (tokenized with the query), the rest → `query_suffix`; an image part
+  gives `image_prompt`. Text documents rendered with another prefix than queries keep the query's (no key holds a document prefix).
+- Qwen-VL towers read the image processor nested in `processor_config.json` (transformers 5) before `preprocessor_config.json`.
+- References (`make_visual_retrieval_reference.py`, 68a2a82ba96a venv `~/venvs/colpali` + sentence-transformers 6.3): the two
+  MultiVectorEncoders run through sentence-transformers itself (token ids from its Transformer module's input); colpali-engine pins torch < 2.14,
+  so colqwen3-v0.2 is rebuilt on transformers' `Qwen3VLModel` + `Qwen3VLProcessor` (`ColpaliEngineQwen3Reference`). All three use M-RoPE positions
+  (the processors return `mm_token_type_ids`).
+
+| Model | Run | Query min cos | Page min / mean cos | Min cos, page without resize | Max MaxSim error |
+|---|---|---|---|---|---|
+| colqwen3-v0.2 | CPU | 1.000000 | 0.999999 / 1.000000 | 1.000000 | 0.0002 |
+| colqwen3-v0.2 | CUDA, F32 products | 1.000000 | 0.999999 / 1.000000 | 1.000000 | 0.0002 |
+| colqwen3-v0.2 | CUDA, default (HF folder and `.slm`) | 0.999999 | 0.999914 / 0.999998 | 0.999999 | 0.0010 |
+| SauerkrautLM-ColQwen3-2b-v0.1 | CPU | 1.000000 | 0.999256 / 0.999992 | 1.000000 | 0.0006 |
+| SauerkrautLM-ColQwen3-2b-v0.1 | CUDA, F32 products (and `.slm` default: f32 weights) | 1.000000 | 0.999231 / 0.999992 | 1.000000 | 0.0005 |
+| SauerkrautLM-ColQwen3-2b-v0.1 | CUDA, default (HF folder) | 0.999920 | 0.995105 / 0.999872 | 0.999997 | 0.0079 |
+| ColQwen3-VL-Embedding-2B-vdr | CPU | 1.000000 | 0.999974 / 1.000000 | 1.000000 | 0.0009 |
+| ColQwen3-VL-Embedding-2B-vdr | CUDA, F32 products | 1.000000 | 0.999974 / 1.000000 | 1.000000 | 0.0009 |
+| ColQwen3-VL-Embedding-2B-vdr | CUDA, default (HF folder and `.slm`) | 0.999997 | 0.997524 / 0.999964 | 0.997524 | 0.0049 |
+
+RTX PRO 4500 (68a2a82ba96a, CUDA; its Vulkan ICD does not initialize, so Vulkan is not run: follow-up issue). Token ids of queries and pages are
+identical and every query ranks its own page first. The catalog has tomoro-colqwen3-embed-4b and SauerkrautLM-ColQwen3-2b-v0.1 (CPU, CUDA).
 
 ## 36. 3D: TripoSR (2026-11-28, issue #27)
 

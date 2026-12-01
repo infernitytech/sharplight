@@ -26,5 +26,8 @@ public sealed class DeviceTeardown : IDisposable
         {
             Console.WriteLine($"Device teardown after the last test: {elapsed.TotalSeconds:F1} s");
         }
+
+        // Read by tools/xunit-run.py (#581); after the teardown, whose last cache save counts.
+        Console.WriteLine($"Vulkan pipelines: {PipelineStatistics.Describe()}");
     }
 }

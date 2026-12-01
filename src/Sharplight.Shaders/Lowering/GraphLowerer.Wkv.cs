@@ -100,18 +100,20 @@ public sealed partial class GraphLowerer
     private BufferDecl? _wkvChunkScratch;
 
     /// <summary>
-    /// Rows of a run from which the chunked Wkv7 form serves it on SPIR-V (RTX 4090, benchmarks §207.1: prefill of rwkv7-g1h
-    /// 1.5b / 7.2b loses 4 / 2 % at 64 rows, ties at 128 and gains from 256 on; kernel times alone put the crossover higher). <c>SHARPLIGHT_WKV_CHUNK=1</c> takes it from <see cref="DiagnosticSwitches.DeltaChunkMinRows"/> rows on.
+    /// Rows of a run from which the chunked Wkv7 form serves it by default. Unprofiled prefill of rwkv7-g1h 1.5b / 7.2b: RTX 4090, Vulkan
+    /// -4 / -2 % at 64 rows, ties at 128, gains from 256 on (benchmarks §207.1); RTX PRO 6000 Blackwell, CUDA -3.1 / -3.6 % at 64,
+    /// +6.0 / +0.2 % at 128 (§207.2); kernel times alone put the crossover higher. <c>SHARPLIGHT_WKV_CHUNK=1</c> takes it from
+    /// <see cref="DiagnosticSwitches.DeltaChunkMinRows"/> rows on.
     /// </summary>
-    private const int WkvChunkMinRowsVulkan = 128;
+    private const int WkvChunkDefaultMinRows = 128;
 
     /// <summary>Rows of a run from which the chunked Wkv7 form serves it.</summary>
-    private int WkvChunkMinRows
+    private static int WkvChunkMinRows
     {
         get
         {
             int min = Math.Max(1, DiagnosticSwitches.DeltaChunkMinRows);
-            return _opt.Target == ShaderTarget.SpirV && !DiagnosticSwitches.WkvChunkForced ? Math.Max(min, WkvChunkMinRowsVulkan) : min;
+            return DiagnosticSwitches.WkvChunkForced ? min : Math.Max(min, WkvChunkDefaultMinRows);
         }
     }
 

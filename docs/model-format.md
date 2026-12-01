@@ -275,7 +275,8 @@ Precedence when a device compiles a kernel:
 3. compilation; the new portable code is recorded for the model (`ExportCompilation`) and written to the store, and the driver
    pipeline cache is saved to the store's `pipeline-cache` set in the background (`PipelineCacheSaver`): at once after the first
    compile that created pipelines, then at least 10 s apart, and when the device is disposed; only when the blob grew, and not any
-   more in a process whose blob passed the 256 MB cap.
+   more in a process whose blob passed the 256 MB cap. Not on MoltenVK, which neither loads nor stores
+   the blob: loading one compiles every kernel in it (#581, docs/macos.md).
 
 The package stays the primary location. It is only written when a host precompiles, converts or saves on purpose, and device code
 from the store is never exported into a package. The store helps everything a package cannot: GGUF, Hugging Face and ONNX models

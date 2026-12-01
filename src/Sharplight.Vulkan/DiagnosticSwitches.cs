@@ -22,6 +22,8 @@ namespace Sharplight.Vulkan;
 /// <item><c>SHARPLIGHT_VK_SPIRV_PORTABILITY=0</c>: on portability-subset devices (MoltenVK), create pipelines from the
 /// kernels as compiled instead of applying <see cref="SpirvPortability.Rewrite"/>; <c>=all</c> applies the rewrite on
 /// every device (to check the rewritten kernels on a native driver).</item>
+/// <item><c>SHARPLIGHT_VK_PIPELINE_CACHE=store|memory|off</c>: overrides where the driver pipeline cache lives (<see cref="PipelineCacheMode"/>;
+/// default store, memory on MoltenVK).</item>
 /// <item><c>SHARPLIGHT_VK_PORTABILITY_FAST_MATH=1</c>: on macOS, keep MoltenVK's default Metal fast math instead of turning it off
 /// at instance creation.</item>
 /// <item><c>SHARPLIGHT_LOAD_TIMING=1</c>: print load-phase timings (pipeline creation, upload) to stderr.</item>
@@ -70,6 +72,15 @@ internal static class DiagnosticSwitches
 
     /// <summary>True when <see cref="SpirvPortability.Rewrite"/> applies on every device (<c>SHARPLIGHT_VK_SPIRV_PORTABILITY=all</c>).</summary>
     public static bool PortabilityRewriteAll { get; } = Read("SHARPLIGHT_VK_SPIRV_PORTABILITY") == "all";
+
+    /// <summary>The driver pipeline cache mode of <c>SHARPLIGHT_VK_PIPELINE_CACHE</c>, or null for the device's default.</summary>
+    public static PipelineCacheMode? PipelineCache { get; } = Read("SHARPLIGHT_VK_PIPELINE_CACHE") switch
+    {
+        "store" => PipelineCacheMode.Store,
+        "memory" => PipelineCacheMode.Memory,
+        "off" => PipelineCacheMode.Off,
+        _ => null,
+    };
 
     /// <summary>Prints load-phase timings.</summary>
     public static bool LoadTiming { get; } = IsSet("SHARPLIGHT_LOAD_TIMING");

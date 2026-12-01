@@ -25514,7 +25514,7 @@ the triangular solve. Three launches:
   chunk; snapshots cut a chunk at their row. BV = 16 on CUDA (8 on Vulkan, not measured there).
 * `wkv7_chunk_out` per (head, chunk): y += Qe S0ᵀ.
 
-Runs of at least `SHARPLIGHT_DELTA_CHUNK_MIN` (64) rows take it; multi-sequence steps hand shorter runs to the token kernel
+Runs of at least `SHARPLIGHT_DELTA_CHUNK_MIN` (64; 128 by default since §207.1 / §207.2) rows take it; multi-sequence steps hand shorter runs to the token kernel
 (`SEQ_MAX_ROWS`), and the rollback form replays the committed rows with the token kernel first, as for the delta rule and SSD.
 `SHARPLIGHT_WKV_CHUNK=0` turns it off, `SHARPLIGHT_WKV_CHUNK_BV=8|16` forces the scan width.
 
@@ -25531,7 +25531,7 @@ command without the profiler (whose per-launch events penalize the two extra lau
 | 2048 | 1477.9 | 467.2 + 197.9 + 127.2 = 792.3 | 18947 → 21476 (+13.3 %) |
 | 8192 | 5834.0 | 1846.3 + 794.5 + 505.7 = 3146.5 | 17513 → 19543 (+11.6 %) |
 
-The 64-row minimum stays (shared with the other chunked forms; 64-127 rows lose at most ~2 %).
+The 64-row minimum stayed (until §207.2; shared with the other chunked forms; 64-127 rows lose at most ~2 %).
 
 What the prep went through (T = 2048, µs): the first draft, one column per thread for the solves and Qe updated in global memory,
 702; all steps on all threads 544; register tiles 403 (steps 5-7 had been 222 µs, bound by two shared loads per product). Those tiles
@@ -25579,9 +25579,30 @@ against 1224 at 8192 (0.6 % slower). So decide from wall time. Unprofiled prefil
 | 384 | +5.0 % (+8.1 %) | +2.0 % (+1.9 %) |
 
 Longer runs of 1.5b (median of 5 rounds): 23045 → 24399 tok/s at 512 (+5.9 %), 24919 → 26187 at 2048 (+5.1 %), 21411 → 24010 at 8192
-(+12.1 %). Vulkan therefore takes the chunked form from 128 rows (`WkvChunkMinRowsVulkan`); `SHARPLIGHT_WKV_CHUNK=1` lifts the limit to
-`SHARPLIGHT_DELTA_CHUNK_MIN`. CUDA keeps 64 rows; on the RTX 4090 its 64-row kernels take 44-48 µs against 26 µs (wall time not
+(+12.1 %). Vulkan therefore takes the chunked form from 128 rows (`WkvChunkDefaultMinRows`); `SHARPLIGHT_WKV_CHUNK=1` lifts the limit to
+`SHARPLIGHT_DELTA_CHUNK_MIN`. CUDA kept 64 rows until §207.2; on the RTX 4090 its 64-row kernels take 44-48 µs against 26 µs (wall time not
 measured). Raw data: `bench/results/s207/vulkan/`.
+
+**207.2 CUDA minimum, wall time (RTX PRO 6000 Blackwell Max-Q, 2026-12-01, #482).** Unprofiled prefill tok/s, token by token → chunked,
+`--provider cuda --bench T --ctx T+256 --batch T`, i1-Q4_K_M, both variants per round in alternating order, median of 7 rounds (each the
+median of 5 runs); in brackets the range of the per-round gains. `bench/results/s207/wall_ab.sh` / `wall_ab_summary.py`:
+
+| T | 1.5b (32 heads) | 7.2b (64 heads) |
+|---|---|---|
+| 64 | 14162 → 13729, -3.1 % (-3.4 .. -2.9) | 5696 → 5490, -3.6 % (-3.8 .. -3.3) |
+| 96 | 10499 → 10719, +2.1 % (+1.7 .. +2.5) | 4661 → 4580, -1.8 % (-1.8 .. -1.6) |
+| 128 | 13342 → 14137, +6.0 % (+5.8 .. +6.1) | 6110 → 6125, +0.2 % (+0.1 .. +0.5) |
+| 192 | 16247 → 17600, +8.3 % (+8.1 .. +8.4) | 6127 → 6152, +0.4 % (+0.1 .. +0.7) |
+| 256 | 20635 → 23735, +15.0 % (+14.7 .. +15.2) | 8072 → 8353, +3.5 % (+3.2 .. +3.9) |
+| 512 | 27036 → 34056, +26.0 % (+25.7 .. +26.2) | 8908 → 9277, +4.1 % (+2.4 .. +4.5) |
+| 2048 | 26450 → 37145, +40.4 % (+40.3 .. +42.8) | 9080 → 9731, +7.2 % (+7.0 .. +7.3) |
+| 8192 | 24419 → 35210, +44.2 % (+43.9 .. +45.9) | 8549 → 9228, +7.9 % (+7.1 .. +8.6) |
+
+A run of 64 rows loses in every round on both models; 96 is +2.1 / -1.8 %; from 128 nothing loses. The RTX PRO 4500 (§207: -2.0 % at 64,
++1.0 % at 128) agrees, so CUDA takes the chunked form from 128 rows too (`WkvChunkDefaultMinRows`, no longer Vulkan only;
+`SHARPLIGHT_WKV_CHUNK=1` lifts the limit). The gain on 1.5b is larger than on the RTX PRO 4500 at long runs (+40-44 % against +12-13 %),
+on 7.2b +7-8 %, so no head-count gate. The RTX 4090 was not reachable from this machine and its CUDA wall time is still open (#586): its
+profile deficit at 64 rows and near tie at 192 only speak for a minimum of 128 or more. Raw data: `bench/results/s207/blackwell6000/wall.txt`.
 
 ## 208. f32-accurate activations for f16 / bf16 weights: `MatrixPrecision.Full` (GEMMs 1.0-3.6x, model prefill 1.1-2.4x the default's time; logits 37-127x closer to the f32 CPU path) (RTX 4090) (2026-11-30)
 
@@ -27577,7 +27598,42 @@ Tests: `TopKTests` gained long rows (smallest, k = 1024, odd k, a 100000-element
 long row), `LongRowTies` (3 to 1000 value levels with NaNs and signed zeros, which exercise both collection paths; a planted index error
 in either path fails them) and a 5000 × 6 middle axis. `TopKKernelCodeTests` compiles the kernel to SPIR-V and CUDA without a device
 (subgroups of 16, 32 and 64). On CUDA: TopKTests, TopKKernelCodeTests, NonMaxSuppressionTests and DataOpTests 108 / 108. Vulkan was not
-run (no working Vulkan ICD on this host): #475.
+run there (no working Vulkan ICD on that host): §232.4.
+
+### 232.4 Vulkan, and CUDA on the RTX PRO 6000 (#475, 2026-12-01)
+
+RTX PRO 6000 Blackwell Max-Q (driver shared with a desktop, host load average ~8), `PROVIDER=vulkan ENVS="- SHARPLIGHT_NO_TOPK_SG_ROWS=1
+SHARPLIGHT_TOPK_SG_WG=512" ab.sh 3` (`ab-vulkan.txt`) and `ab.sh 2` (CUDA, `ab-cuda-6000.txt`). Wall min / median ms, 100 runs, range over the
+rounds; the kernel is the only difference between rows of a precision.
+
+| provider, precision | kernel | wall min | wall median | TopK launches, 8400 + 24000 (profile min) |
+|---|---|---:|---:|---|
+| Vulkan fast | topk_rows | 0.775-0.777 | 0.783-0.785 | 36.9 + 118.8 µs |
+| Vulkan fast | topk_rows_sg, 512 threads | 0.660-0.661 | 0.665-0.667 | 12.3 + 26.6 µs |
+| Vulkan fast | **topk_rows_sg** (1024) | **0.643-0.645** | **0.650-0.652** | **10.2 + 14.3 µs** |
+| Vulkan strict | topk_rows | 0.928-0.931 | 0.937-0.951 | 36.9 + 119.8 µs |
+| Vulkan strict | topk_rows_sg, 512 threads | 0.811-0.813 | 0.818-0.820 | 12.3 + 26.6 µs |
+| Vulkan strict | **topk_rows_sg** (1024) | **0.794-0.795** | **0.803-0.804** | **10.2 + 14.3 µs** |
+| CUDA fast | topk_rows | 0.747-0.751 | 0.758 | 34.6 + 63.6 µs |
+| CUDA fast | **topk_rows_sg** | **0.671** | **0.674** | **8.4 + 10.2 µs** |
+| CUDA strict | topk_rows | 1.015 | 1.020-1.021 | 34.3 + 62.9 µs |
+| CUDA strict | **topk_rows_sg** | **0.934-0.941** | **0.942** | **7.7 + 10.1 µs** |
+
+Wall min on Vulkan: fast -17 %, strict -14 %; 1024 threads beat 512 in every round. The rms against the reference does not depend on the kernel
+(Vulkan 1.19e-2 fast, 1.77e-5 strict). The 24000 row gains more on Vulkan because topk_rows takes twice as long there as on CUDA.
+
+Other drivers, strict, one profiled series of two rounds (`ab-vulkan-radv-llvmpipe.txt`), 8400 + 24000: RADV on the 9950X's iGPU (subgroups of 64) 49.6 + 119.2 →
+12.8 + 18.6 µs (512 threads: 15.8 + 30.2); llvmpipe (subgroups of 8) 287 + 422 → 363 + 482 µs, i.e. **slower** by 0.14 ms of a 78 ms pass
+(512 threads: 311 + 434). Not special-cased: the fallback for hosts without a GPU is the CPU provider.
+
+Workgroup limit: 1024 threads assumed a device limit Vulkan does not guarantee (256 invocations). `LoweringOptions.MaxWorkgroupThreads`
+(Vulkan: the smaller of `maxComputeWorkGroupInvocations` and `maxComputeWorkGroupSize[0]`, recorded as the capability `max_workgroup_threads`, 1024 in profiles
+without it) now bounds the workgroup. A k above it runs on topk_rows (256 threads), and so does a `SHARPLIGHT_TOPK_SG_WG` above it.
+All three devices here report 1024, so the limit itself is only tested without a device (`TopKKernelCodeTests.WorkgroupsStayWithinTheDeviceLimit`
+reads the SPIR-V LocalSize for limits of 256 to 2048).
+
+TopKTests, TopKKernelCodeTests and NonMaxSuppressionTests pass on the RTX PRO 6000, RADV and llvmpipe (66 / 66 each, and with
+`SHARPLIGHT_TOPK_SG_WG=256` / `512`, where the 7 limit tests skip); with DataOpTests 115 / 115 on Vulkan and on CUDA.
 
 ## 233. VRAM of offloading placements: values that cross a device's segments share one memory, and `--gpu-mem` counts segment I/O, activations and streamed banks (Qwen3.8-Flash-Next at 2048 rows: 19.2 → 8.2 GiB on CUDA and 24.9 → 8.3 GiB on Vulkan for the same placement, logits bit-identical) (RTX PRO 6000 Blackwell, Ryzen 9 9950X) (2026-11-30)
 
@@ -29572,3 +29628,103 @@ ConvConcatInputTests, ActivationPrecisionTests; 145 cases): pass on Vulkan by de
 `_TBK=32`, `_SHARED=0` or tile 1,2,1,64, and on CUDA. `ConvChannelsLastScaledTests` and `ConvConcatInputTests` now expect the scaled launches
 only where the form is on (they failed on Vulkan's default since #434), so run them with `SHARPLIGHT_CONV_CL_SCALED=1` to cover the kernel on Vulkan. The default run also
 passes on RADV (the host's iGPU, no speed measured).
+
+## 266. Cold prompts of an offloaded model: rows of a mapped table read ahead exactly, mapped CPU weights read in the background from the start of the compilation, next-layer expert prediction through a stream mixer (Qwen3.8-Flash-Next cold prompt 8-10.4 → 2.2-2.8 s, llama.cpp 3.3-9.4) (RTX PRO 6000, Ryzen 9 9950X) (2026-12-01)
+
+Issue #472, the follow-up of §230. Host: fedora-blackwell (RTX PRO 6000 Max-Q, 16 cores, 92 GB, NVMe ~9 GB/s as the store measures it, btrfs,
+Linux 7.1). Model: Qwen3.8-Flash-Next UD-IQ1_S (66.4 GB). `main` is 27c7049e (before #473). Logs and scripts in
+[`bench/results/s266`](../bench/results/s266). The host was shared: another agent's builds, a game on the desktop for part of 266.1-266.3, load
+average 6-23; `flash.txt` has the load at every start. Page cache dropped before every run (`fincore` checked that the drop works).
+
+### 266.1 Where the cold prompt goes
+
+1723 tokens, `--gpu-mem 8`, one run each, `main`. "Cold table" / "cold experts": the other shard was read into the page cache first (shard 3 is
+the 26.8 GiB n-gram table and nothing else). No host limit, experts resident (`causes.txt`):
+
+| page cache | prompt |
+|---|---:|
+| everything warm (two runs) | 3.07 / 3.09 s |
+| table cold | 5.95 s |
+| everything but the table cold | 8.49 s |
+| all cold | 13.5 s |
+
+- **The table:** the prompt gathers 27,568 rows of 90 bytes (2.5 MB). Afterwards 24.9 GB of the table's file were in the page cache
+  (`fincore`): every fault reads around itself. Under a host limit those pages also push out others.
+- **The experts:** faulted in by the streamed prefill and the CPU's products, from a few threads.
+
+### 266.2 What changed
+
+- `TableReadAhead` (CPU `Gather`): the first gather of a large mapped table (≥ 64 MiB) queues the pages of all gathers of the segment whose
+  indices lie in the same buffer with `MADV_WILLNEED`, which reads exactly those pages. The gathers then find them. No `MADV_RANDOM`:
+  it would stay on the mapping and slow a later sequential read of it (saving a package, uploading the table) to single pages.
+  `SHARPLIGHT_TABLE_READ_AHEAD=0` off.
+- `MappedWeightWarmup`: from the start of the compilation, up to 8 threads read the mapped weights that CPU segments use in place (`MADV_WILLNEED` +
+  `MADV_POPULATE_READ`, 8 MiB pieces, graph order), except tables and experts on disk. Only from 256 MiB on, and only when they, the CPU's copied
+  weights and its states fit the available memory with 4 GiB left. `SHARPLIGHT_WEIGHT_WARMUP=0` off. Both are Linux only.
+- Both together, same runs as above: 13.5 → 2.89 s without a limit, 13.0 → 2.90 s at 48 GB, 9.7 → 4.6 s at 24 GB (experts on disk). They were not
+  measured separately.
+
+### 266.3 Prediction for hyper-connections
+
+The expert input of a qwen4exp layer is a gated mix of all residual streams, not a norm's output, so `ExpertPrediction.Rewrite` found no pair.
+Two forms of the copied router, accuracy per rank of the top 10 (traced, 128 rows per pass, 2,771 single-row predictions, `accuracy.py`; the
+same trace, cache 12 GiB):
+
+| router applied to | rank 0 | 1 | 2 | 3 | 4 | 5 | 7 | 9 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| this layer's mix (router only) | 91.7 % | 86.5 | 81.3 | 74.2 | 68.4 | 60.9 | 49.4 | 34.6 |
+| the streams through the next layer's own mixer | 98.0 % | 96.1 | 92.8 | 89.0 | 84.0 | 77.4 | 61.7 | 40.8 |
+
+The second form is kept. Where it runs mattered more than the form:
+
+- **On the CPU** (as for other models): all streams of 2048 rows for 46 layers are handed to the host; killed at a 24 GB limit. The router-only form
+  fits but costs 145 µs per layer and token (a 5.2 MB f32 matrix), which ate the waits it saved.
+- **In the layer's GPU segment:** the same placement held 740 MiB more (8,337 MiB at `--gpu-mem 8`, above the flag): those segments' activations grew from 470 to 740 MiB, past the
+  685 MiB of the segment compiled first, so a second arena was allocated. I did not look into what the compiler shares there.
+- **In a GPU segment of its own** (`on_layer_device`, kept): the layers' segments are as without predictions, 17-27 MiB more VRAM. Only the
+  top-k ids and scores go to the CPU.
+
+`SHARPLIGHT_EXPERT_PREDICT_RANKS` 6 (the default, 5/8 of 10), 8 and 10 at 24 GB, 192 tokens, two rounds (in-segment form, loaded host): prompt 3.6-3.65, 3.75-3.8, 3.8-3.8 s,
+decode 24.0-25.9, 25.4-25.5, 24.7-25.1 tok/s (without prediction 4.6-4.7 s, 24.6-26.3): more ranks read more and gain nothing.
+
+### 266.4 Against llama.cpp (b11177, CUDA, mmap)
+
+`flash.sh`, `--gpu-mem 17.6` (18.4 GiB measured) against `-ngl 99 -ncmoe 30` (18.5 GiB), 1723-token prompt, 2048 rows per pass, 64 greedy tokens,
+two rounds (r1 / r2). "No prediction" is the new build with `SHARPLIGHT_EXPERT_PREDICT=0`; from 48 GB on the experts are resident.
+
+Prompt, s:
+
+| host memory | main | this | this, no prediction | llama.cpp |
+|---|---:|---:|---:|---:|
+| 16 GB | 8.1 / 8.1 | **2.7 / 2.8** | 3.4 / 3.4 | 7.4 / 9.4 |
+| 24 GB | 8.0 / 7.9 | **7.2** (outlier) **/ 2.6** | 3.3 / 3.3 | 5.8 / 5.9 |
+| 48 GB | 9.8 / 10.4 | **2.2 / 2.2** | - | 3.3 / 3.3 |
+| no limit | 8.6 / 8.8 | **2.2 / 2.2** | - | 3.3 / 3.3 |
+
+Decode, tok/s:
+
+| host memory | main | this | this, no prediction | llama.cpp |
+|---|---:|---:|---:|---:|
+| 16 GB | 22.2 / 22.8 | 29.4 / 29.6 | 29.7 / 29.5 | 3.0 / 3.4 |
+| 24 GB | 27.3 / 27.4 | 36.5 / 35.4 | 37.2 / 37.1 | 36.1 / 29.3 |
+| 48 GB | 35.1 / 34.3 | 37.8 / 37.5 | - | 37.7 / 36.9 |
+| no limit | 38.8 / 38.7 | 36.6 / 38.1 | - | 36.9 / 37.7 |
+
+Process wall time (load, prompt, decode; s): 16 GB 21 → 15 (llama.cpp 51-54), 24 GB 21 → 15 (20 in the outlier; 24-25), 48 GB 20 → 13 (12-13), no limit 18-19 → 13 (13).
+
+- Prompts are faster than llama.cpp's at every limit (but for the outlier). Decode is level from 24 GB on (the spreads overlap) and 9x at 16 GB. The decode gap of §230 was mostly VRAM (#471)
+  and, under a limit, the page cache the table's read-around evicted.
+- Prediction: waits 1.48 → 0.53 s (16 GB) and 0.97 → 0.18 s (24 GB), prompt 0.6-0.7 s faster, decode 2-5 % **slower** at 24 GB (level at 16 GB): the
+  added GPU segments cost more than the few decode waits left. It stays on because it pays for itself up to roughly 700 tokens here and, I expect, more on a
+  slower drive (not measured); the follow-up is #583.
+- **One outlier is unexplained:** the r1 run at 24 GB took 7.2 s for its prompt (the same counters and reads as r2). An earlier series with the in-segment
+  form (`flash_shared_arena.txt`) has one too (16 GB, r1: 8.0 against 3.1 s). Eight further runs at 24 GB took 2.6-3.0 s (`repeat_24G.txt`).
+- No limit decode of this build is 36.6 / 38.1 against main's 38.8 / 38.7: nothing here runs during a resident decode after the warm-up; with this
+  host load I read it as noise, but it is not shown to be.
+
+### 266.5 Checks
+
+`--logits` (last token, 2048 rows, CUDA), same placement: Flash-Next at 67 groups (`--gpu-mem 17.6`): main resident, this resident, this with a 6 GiB
+cache and predictions (30,878 reads, 29,748 used) are byte-identical; at 52 groups also this resident, this with the 6 GiB cache and main's. Qwen3.6-35B-A3B
+UD-Q4_K_M (45 groups): identical in all four combinations with the in-segment form, and disk on the final build. Vulkan (Flash-Next, `--gpu-mem 12`): resident
+(57 groups) and disk with predictions (58) identical. Tests: `MappedWeightTests`, `DiskExpertPredictionTests.ARouterBehindAStreamMixerIsPredictedOnTheLayersDevice`.
