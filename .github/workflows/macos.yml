@@ -475,21 +475,21 @@ jobs:
       - name: IndexerTopK candidate cases, repeated (MoltenVK)
         if: success() || failure()
         continue-on-error: true
-        timeout-minutes: 30
+        timeout-minutes: 8
         env:
           SHARPLIGHT_TOPK_ROUNDS: 20
-        run: python3 tools/xunit-run.py --timeout 26 vulkan-topk-repeat dotnet tests/Sharplight.Vulkan.Tests/bin/Release/net11.0/Sharplight.Vulkan.Tests.dll -maxThreads 2 -explicit only -result-xml "$RUNNER_TEMP/vulkan-topk-repeat.xml" -class Sharplight.Vulkan.Tests.IndexerTopKRepeatCompressedTests -class Sharplight.Vulkan.Tests.IndexerTopKRepeatSparseTests
+        run: python3 tools/xunit-run.py --timeout 5 vulkan-topk-repeat dotnet tests/Sharplight.Vulkan.Tests/bin/Release/net11.0/Sharplight.Vulkan.Tests.dll -maxThreads 2 -explicit only -result-xml "$RUNNER_TEMP/vulkan-topk-repeat.xml" -class Sharplight.Vulkan.Tests.IndexerTopKRepeatCompressedTests -class Sharplight.Vulkan.Tests.IndexerTopKRepeatSparseTests
 
       - name: IndexerTopK candidate cases, 5 fresh processes (MoltenVK)
         if: success() || failure()
         continue-on-error: true
-        timeout-minutes: 35
+        timeout-minutes: 9
         env:
           SHARPLIGHT_TOPK_ROUNDS: 1
         run: |
           code=0
           for i in 1 2 3 4 5; do
-            python3 tools/xunit-run.py --timeout 6 vulkan-topk-fresh-$i dotnet tests/Sharplight.Vulkan.Tests/bin/Release/net11.0/Sharplight.Vulkan.Tests.dll -maxThreads 2 -explicit only -result-xml "$RUNNER_TEMP/vulkan-topk-fresh-$i.xml" -class Sharplight.Vulkan.Tests.IndexerTopKRepeatCompressedTests -class Sharplight.Vulkan.Tests.IndexerTopKRepeatSparseTests || code=1
+            python3 tools/xunit-run.py --timeout 1.5 vulkan-topk-fresh-$i dotnet tests/Sharplight.Vulkan.Tests/bin/Release/net11.0/Sharplight.Vulkan.Tests.dll -maxThreads 2 -explicit only -result-xml "$RUNNER_TEMP/vulkan-topk-fresh-$i.xml" -class Sharplight.Vulkan.Tests.IndexerTopKRepeatCompressedTests -class Sharplight.Vulkan.Tests.IndexerTopKRepeatSparseTests || code=1
           done
           exit $code
 
