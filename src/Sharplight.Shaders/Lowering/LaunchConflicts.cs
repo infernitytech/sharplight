@@ -20,13 +20,20 @@ internal sealed class LaunchConflicts
     private readonly Dictionary<long, bool>? _answers;
 
     /// <summary>Conflicts among <paramref name="launches"/>, by their position in the list.</summary>
-    public LaunchConflicts(IReadOnlyList<KernelLaunch> launches)
+    /// <param name="launches">The launches.</param>
+    /// <param name="remember">Keep each answer (for callers that ask about a pair more than once); without it only <see cref="Compute"/> may be used.</param>
+    public LaunchConflicts(IReadOnlyList<KernelLaunch> launches, bool remember = true)
     {
         // Arrays, not the launches' lists: indexing them allocates no enumerators (several per pair through the interface).
         _reads = [.. launches.Select(l => l.Reads.ToArray())];
         _writes = [.. launches.Select(l => l.Writes.ToArray())];
         _groups = [.. launches.Select(l => l.WriteGroup)];
         long n = launches.Count;
+        if (!remember)
+        {
+            return;
+        }
+
         if (n <= MaxMatrixLaunches)
         {
             long words = (n * (n - 1) / 2 + 63) / 64;
@@ -82,8 +89,8 @@ internal sealed class LaunchConflicts
         return (_conflicts![word] & bit) != 0;
     }
 
-    /// <summary>The accesses of launch <paramref name="later"/> against those of <paramref name="earlier"/>, as <see cref="HazardTracker.Conflicts"/> checks them.</summary>
-    private bool Compute(int later, int earlier)
+    /// <summary>The accesses of launch <paramref name="later"/> against those of <paramref name="earlier"/>, as <see cref="HazardTracker.Conflicts"/> checks them (not remembered).</summary>
+    public bool Compute(int later, int earlier)
     {
         var reads = _reads[later];
         var writes = _writes[later];

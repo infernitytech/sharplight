@@ -1,0 +1,2 @@
+yolo11n-face           SHARPLIGHT_ARENA_FRESH_ANCESTORS=0: min 0.569 med 0.570 | -: min 0.578 med 0.578 | SHARPLIGHT_ARENA_SETTLED_MODE=direct: min 0.564 med 0.565 | SHARPLIGHT_ARENA_SETTLED_MODE=direct,fallback: min 0.569 med 0.570
+yolov8n-seg            SHARPLIGHT_ARENA_FRESH_ANCESTORS=0: min 0.689 med 0.692 | -: min 0.705 med 0.713 | SHARPLIGHT_ARENA_SETTLED_MODE=direct: min 0.712 med 0.720 | SHARPLIGHT_ARENA_SETTLED_MODE=direct,fallback: min 0.691 med 0.692

@@ -15,6 +15,8 @@ namespace Sharplight.Cuda;
 /// <item><c>SHARPLIGHT_CUDA_SYNC=1</c>: waits for the stream after every launch, so a faulting kernel is reported by name.</item>
 /// <item><c>SHARPLIGHT_CUDA_CONCURRENT=0</c>: captured step graphs keep one launch after the other instead of running the launches between
 /// two hazards (the Vulkan provider's barrier batches) side by side.</item>
+/// <item><c>SHARPLIGHT_CUDA_GRAPH_EDGES=0</c>: captured step graphs join every barrier batch's launches before the next batch starts,
+/// instead of giving each launch edges from the launches it conflicts with only (#603).</item>
 /// <item><c>SHARPLIGHT_LOAD_TIMING=1</c>, <c>SHARPLIGHT_SUBMISSION_BUDGET_MS</c>, <c>SHARPLIGHT_CONCURRENT_WORKGROUPS</c>,
 /// <c>SHARPLIGHT_DEVICE_FORWARDING=0</c>: as for the Vulkan provider.</item>
 /// </list>
@@ -41,6 +43,9 @@ internal static class DiagnosticSwitches
 
     /// <summary><c>SHARPLIGHT_CUDA_CONCURRENT</c> (default on).</summary>
     public static bool ConcurrentLaunches { get; } = Read("SHARPLIGHT_CUDA_CONCURRENT") != "0";
+
+    /// <summary><c>SHARPLIGHT_CUDA_GRAPH_EDGES</c> (default on): captured graphs order launches by their conflicts, not by barrier batches.</summary>
+    public static bool GraphEdges { get; } = Read("SHARPLIGHT_CUDA_GRAPH_EDGES") != "0";
 
     /// <summary><c>SHARPLIGHT_CUDA_SYNC=1</c>.</summary>
     public static bool SyncEachLaunch { get; } = IsSet("SHARPLIGHT_CUDA_SYNC");

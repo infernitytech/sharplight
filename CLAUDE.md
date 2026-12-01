@@ -814,7 +814,13 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   Bytes whose producer and readers are all ancestors of the unit being lowered are not fresh (#595, §272: skipping them only cost L2 locality,
   also with concurrent launches off); pass the freed bytes' owner to `ActivationAllocator.Free` (a root value or the unit index), or they count as fresh.
   `SHARPLIGHT_ARENA_FRESH_ANCESTORS=0` = §271's rule. Refinements (direct inputs only, §271 first; #597 §275) only move the YOLO heads' greedy
-  batch pairing: ±1-2 % per model with no rule better everywhere. Don't tune the arena for one model's batches; the lever is batch filling (#603).
+  batch pairing: ±1-2 % per model with no rule better everywhere. Don't tune the arena for one model's batches.
+  CUDA graph edges (#603, §278): a captured step graph orders each launch after the launches it conflicts with only
+  (`HazardTracker.Dependencies`, transitively reduced; `CudaSegment.LaunchWithEdges` puts chains on the stream + 3 lanes, cross-lane waits via
+  `CudaConcurrentLanes.Edge` events, library GEMMs chained for their shared workspace), not after the whole previous barrier batch; the barrier
+  batches stay for Vulkan / Metal and the issue order. A batch-cost model (Σ of each batch's slowest launch, per-launch times from back-to-back
+  repeats) showed the greedy filling within ~0.2-2 % of the best batch schedule; the joins themselves cost 3-5 % on YOLO heads.
+  `SHARPLIGHT_CUDA_GRAPH_EDGES=0` = barrier batches. Placement still moves the critical path through write-after-read edges (rules re-measured under edges: #605).
   Launch batches (#476, §253, `GraphLowerer.LaunchBatch.cs`): the generated one-thread-per-element kernels (`EmitGen`, `EmitElementwiseKernel`)
   of one dependency level (≤ 2^20 threads each) run as one launch, held back until the level ends or a launch touching their memory is
   emitted (`Emit` flushes on overlap), pointers shared per buffer + element offset. A new generated kernel stays batchable only if its body
@@ -898,7 +904,7 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   `RowInvariantRows` that fused-bias launch uses `MV_FMA_CHAIN` like the buckets (`RowInvarianceTests.SharedInputBiasMatMul`).
   CUDA C++ split-K matvecs (`matvec_sk`, `matvec_sk_multi` members) sum all of a thread's accumulators in one transposed xor butterfly
   (`mv_wave_sums`, `MV_XSUM`, #77, benchmarks §238): bit-identical to Slang's CUDA `WaveActiveSum` per value, 4-row verification steps
-  9-12 % faster; `SHARPLIGHT_MV_XSUM=0` off. A new reduction there must keep each value's pairwise tree (offsets 16 .. 1).
+  9-12 % faster on Qwen3-8B (27B on the RTX PRO 6000: 6-8 %, still 11 % behind the skinny GEMM for FP8 at 4 rows, #508 §277, #604); `SHARPLIGHT_MV_XSUM=0` off. A new reduction there must keep each value's pairwise tree (offsets 16 .. 1).
   Single-row f32 matvecs of a single matrix (`matvec`, `matvec_sk`, `matvec_sk_multi` members) take the chain on every target, in plain compiles
   too (#443, #284): Blackwell's Vulkan compiler contracts the plain sum differently in `matvec_sk` and `matvec_sk_multi`, and the RTX 4090's Vulkan
   compiler (K < 1024) and NVRTC (also one output row per workgroup) contract it into another sum than the chain of row-invariant compiles.

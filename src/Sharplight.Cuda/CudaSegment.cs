@@ -1494,7 +1494,11 @@ public sealed unsafe class CudaSegment : IStreamedSegment, IPartialOutputSegment
             QueueInputCopies(bindings);
             CudaApi.Check(CudaApi.cuEventRecordWithFlags(_start, _stream, CudaApi.EventRecordExternal), "cuEventRecordWithFlags");
             _previousOneWave = false;
-            if (lanes is not null)
+            if (lanes is not null && DiagnosticSwitches.GraphEdges && recording.Length <= MaxGraphEdgeLaunches && recording.All(l => l.Source is not null))
+            {
+                LaunchWithEdges(recording, lanes);
+            }
+            else if (lanes is not null)
             {
                 LaunchBatches(recording, lanes);
             }
@@ -1622,7 +1626,7 @@ public sealed unsafe class CudaSegment : IStreamedSegment, IPartialOutputSegment
 
             var kernel = _dev.Kernel(variant.Kernel);
             recorded.Add(new CudaRecordedLaunch(item.Name, ProfileName(item.Name, variant.Kernel.EntryPoint), kernel, grid.X, grid.Y, grid.Z,
-                PackArguments(item, bindings, kernel.TensorMaps), barrierPending));
+                PackArguments(item, bindings, kernel.TensorMaps), barrierPending, item));
             barrierPending = false;
             if (launch)
             {
@@ -1812,6 +1816,120 @@ public sealed unsafe class CudaSegment : IStreamedSegment, IPartialOutputSegment
         return lane;
     }
 
+    /// <summary>
+    /// Most launches a captured graph orders by their conflicts (<see cref="LaunchWithEdges"/>); the edges' search keeps a bit set of
+    /// ancestors per launch (quadratic), so longer recordings keep the barrier batches.
+    /// </summary>
+    private const int MaxGraphEdgeLaunches = 8192;
+
+    /// <summary>
+    /// Launches a recording inside a stream capture so that each launch waits only for the launches it conflicts with
+    /// (<see cref="HazardTracker.Dependencies"/>), not for every launch of the previous barrier batch (#603): the segment's stream and the
+    /// side lanes carry chains, a launch goes on the stream whose last launch it depends on (the latest such), else on the stream idle
+    /// longest, and waits for its dependencies on other streams through <see cref="CudaConcurrentLanes.Edge"/> events. Library GEMMs share
+    /// one workspace, so each also waits for the previous one. A launch stays a programmatic dependent only where it follows its sole
+    /// dependency (or an unrelated launch) on the same stream with no other wait, as a single-launch batch after another would.
+    /// </summary>
+    private void LaunchWithEdges(CudaRecordedLaunch[] recording, CudaConcurrentLanes lanes)
+    {
+        int n = recording.Length;
+        var dependencies = HazardTracker.Dependencies([.. recording.Select(l => l.Source!)]);
+        const int streams = CudaConcurrentLanes.LaneCount + 1;
+        var tail = new int[streams];
+        Array.Fill(tail, -1);
+        // known[s * streams + t]: the latest launch of stream t that stream s has waited for (it then follows everything before it on t too).
+        var known = new int[streams * streams];
+        Array.Fill(known, -1);
+        var streamOf = new int[n];
+        var waits = new List<int>[n];
+        var edgeSlot = new int[n];
+        Array.Fill(edgeSlot, -1);
+        var dependent = new bool[n];
+        int slots = 0;
+        int lastLibrary = -1;
+        for (int j = 0; j < n; j++)
+        {
+            var deps = dependencies[j];
+            if (recording[j].Kernel.Library is not null)
+            {
+                if (lastLibrary >= 0 && !deps.Contains(lastLibrary))
+                {
+                    deps = [.. deps, lastLibrary];
+                }
+
+                lastLibrary = j;
+            }
+
+            int chosen = -1;
+            foreach (int d in deps)
+            {
+                if (tail[streamOf[d]] == d && (chosen < 0 || d > tail[chosen]))
+                {
+                    chosen = streamOf[d];
+                }
+            }
+
+            if (chosen < 0)
+            {
+                chosen = 0;
+                for (int s = 1; s < streams; s++)
+                {
+                    if (tail[s] < tail[chosen])
+                    {
+                        chosen = s;
+                    }
+                }
+            }
+
+            foreach (int d in deps)
+            {
+                int from = streamOf[d];
+                if (from == chosen || known[chosen * streams + from] >= d)
+                {
+                    continue;
+                }
+
+                (waits[j] ??= []).Add(d);
+                known[chosen * streams + from] = d;
+                if (edgeSlot[d] < 0)
+                {
+                    edgeSlot[d] = slots++;
+                }
+            }
+
+            dependent[j] = j > 0 && waits[j] is null && streamOf[j - 1] == chosen && tail[chosen] == j - 1 && deps.All(d => d == j - 1);
+            streamOf[j] = chosen;
+            tail[chosen] = j;
+        }
+
+        lanes.Fork(_stream);
+        for (int j = 0; j < n; j++)
+        {
+            nint stream = streamOf[j] == 0 ? _stream : lanes.Stream(streamOf[j] - 1);
+            if (waits[j] is { } list)
+            {
+                foreach (int d in list)
+                {
+                    CudaApi.Check(CudaApi.cuStreamWaitEvent(stream, lanes.Edge(edgeSlot[d]), 0), "cuStreamWaitEvent");
+                }
+            }
+
+            if (!dependent[j])
+            {
+                _previousOneWave = false;
+            }
+
+            Launch(recording[j], stream);
+            if (edgeSlot[j] >= 0)
+            {
+                CudaApi.Check(CudaApi.cuEventRecord(lanes.Edge(edgeSlot[j]), stream), "cuEventRecord");
+            }
+        }
+
+        lanes.Join(_stream);
+        _previousOneWave = false;
+    }
+
     private void Launch(CudaRecordedLaunch launch) => Launch(launch, _stream);
 
     private void Launch(CudaRecordedLaunch launch, nint stream)
@@ -1845,7 +1963,7 @@ public sealed unsafe class CudaSegment : IStreamedSegment, IPartialOutputSegment
             _previousShared = kernel.SharedPerBlock * kernel.BlocksPerMultiprocessor;
             _previousBlocks = blocks;
             int result = dependent
-                ? LaunchDependent(kernel, launch, &parameter)
+                ? LaunchDependent(kernel, launch, &parameter, stream)
                 : CudaApi.cuLaunchKernel(kernel.Function, launch.GridX, launch.GridY, launch.GridZ, kernel.ThreadsX, kernel.ThreadsY, kernel.ThreadsZ,
                     (uint)kernel.SharedBytes, stream, &parameter, null);
             if (result != 0)
@@ -1865,7 +1983,7 @@ public sealed unsafe class CudaSegment : IStreamedSegment, IPartialOutputSegment
     /// it may start while that launch's last blocks run and waits for it at its entry. A driver without <c>cuLaunchKernelEx</c> switches
     /// the device back to plain launches.
     /// </summary>
-    private int LaunchDependent(CudaKernel kernel, CudaRecordedLaunch launch, void** parameter)
+    private int LaunchDependent(CudaKernel kernel, CudaRecordedLaunch launch, void** parameter, nint stream)
     {
         var attribute = new CuLaunchAttribute { Id = CudaApi.LaunchAttributeProgrammaticStreamSerialization, Value = 1 };
         var config = new CuLaunchConfig
@@ -1877,7 +1995,7 @@ public sealed unsafe class CudaSegment : IStreamedSegment, IPartialOutputSegment
             BlockY = kernel.ThreadsY,
             BlockZ = kernel.ThreadsZ,
             SharedMemoryBytes = (uint)kernel.SharedBytes,
-            Stream = _stream,
+            Stream = stream,
             Attributes = &attribute,
             AttributeCount = 1,
         };
@@ -1889,7 +2007,7 @@ public sealed unsafe class CudaSegment : IStreamedSegment, IPartialOutputSegment
         {
             _dev.DependentLaunches = false;
             return CudaApi.cuLaunchKernel(kernel.Function, launch.GridX, launch.GridY, launch.GridZ, kernel.ThreadsX, kernel.ThreadsY, kernel.ThreadsZ,
-                (uint)kernel.SharedBytes, _stream, parameter, null);
+                (uint)kernel.SharedBytes, stream, parameter, null);
         }
     }
 
