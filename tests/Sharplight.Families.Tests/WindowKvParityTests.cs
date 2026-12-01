@@ -2,6 +2,7 @@ using Sharplight.Cpu;
 using Sharplight.Cuda;
 using Sharplight.Llm;
 using Sharplight.Llm.Serving;
+using Sharplight.Metal;
 using Sharplight.Runtime;
 using Sharplight.Vulkan;
 
@@ -11,7 +12,8 @@ namespace Sharplight.Families.Tests;
 /// Window-sized KV caches (<see cref="DeviceFeatures.WindowKv"/>) on real model graphs with sliding-window layers (tiny random Cohere2 MoE
 /// and Gemma 4 MoE, windows of 8 keys): sequences decoding far past the window give the same tokens as with full-length caches for those
 /// layers, also when prompts attach cached prefixes (whose window blocks stayed cached), run concurrently, and fork the context of a
-/// sample of the same prompt. The GPU cases run on Vulkan, or on CUDA with <c>SHARPLIGHT_TEST_PROVIDER=cuda</c>.
+/// sample of the same prompt. The GPU cases run on Vulkan, on CUDA with <c>SHARPLIGHT_TEST_PROVIDER=cuda</c> or on Metal with
+/// <c>SHARPLIGHT_TEST_PROVIDER=metal</c> (macos.yml generates the HF models there, #645).
 /// </summary>
 public class WindowKvParityTests
 {
@@ -20,7 +22,7 @@ public class WindowKvParityTests
     public static TheoryData<string, bool> Cases()
     {
         var data = new TheoryData<string, bool>();
-        foreach (string path in new[] { "gguf/tiny-random-cohere2-moe-f32.gguf", "gguf/tiny-random-gemma4-moe-f32.gguf", "hf/tiny-random-cohere2-moe" })
+        foreach (string path in new[] { "gguf/tiny-random-cohere2-moe-f32.gguf", "gguf/tiny-random-gemma4-moe-f32.gguf", "hf/tiny-random-cohere2-moe", "hf/tiny-random-gemma4-moe" })
         {
             data.Add(path, false);
             data.Add(path, true);
@@ -139,7 +141,10 @@ public class WindowKvParityTests
         return ([.. r.Logprobs.Select(l => l.TokenId)], r.Usage.CachedTokens);
     }
 
-    /// <summary>The CPU, or the test GPU (Vulkan, or CUDA with <c>SHARPLIGHT_TEST_PROVIDER=cuda</c>; skips without one).</summary>
+    /// <summary>
+    /// The CPU, or the test GPU (Vulkan, CUDA with <c>SHARPLIGHT_TEST_PROVIDER=cuda</c> or Metal with <c>SHARPLIGHT_TEST_PROVIDER=metal</c>;
+    /// skips without one).
+    /// </summary>
     internal static IComputeDevice OpenDevice(bool gpu)
     {
         if (!gpu)
@@ -148,9 +153,12 @@ public class WindowKvParityTests
             return cpu.OpenDevice(cpu.GetDevices()[0]);
         }
 
-        IExecutionProvider p = Environment.GetEnvironmentVariable("SHARPLIGHT_TEST_PROVIDER")?.ToLowerInvariant() == CudaProvider.ProviderName
-            ? new CudaProvider()
-            : new VulkanProvider();
+        IExecutionProvider p = Environment.GetEnvironmentVariable("SHARPLIGHT_TEST_PROVIDER")?.ToLowerInvariant() switch
+        {
+            CudaProvider.ProviderName => new CudaProvider(),
+            MetalProvider.ProviderName => new MetalProvider(),
+            _ => new VulkanProvider(),
+        };
         Assert.SkipUnless(p.CheckAvailability().IsAvailable, $"{p.Name} is not available");
         var devs = p.GetDevices();
         var dev = devs.FirstOrDefault(d => d.Kind == DeviceKind.DiscreteGpu) ?? devs.FirstOrDefault();

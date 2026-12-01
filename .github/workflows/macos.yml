@@ -16,6 +16,7 @@ on:
       - 'src/Sharplight.Metal/**'
       - 'src/Sharplight.Vulkan.MoltenVK/**'
       - 'src/Sharplight.Cpu/**'
+      - 'tests/Sharplight.Families.Tests/WindowKvParityTests.cs'
       - '.github/workflows/macos.yml'
   schedule:
     - cron: '17 3 * * 0'
@@ -72,6 +73,7 @@ jobs:
         run: |
           dotnet build tests/Sharplight.Metal.Tests -c Release
           dotnet build tests/Sharplight.Vulkan.Tests -c Release
+          dotnet build tests/Sharplight.Families.Tests -c Release
           dotnet build samples/Sharplight.Cli -c Release
 
       - name: Devices and features
@@ -183,6 +185,41 @@ jobs:
           SHARPLIGHT_MTL_ASYNC: 1
         run: python3 tools/xunit-run.py --timeout 75 metal-async-tests dotnet tests/Sharplight.Vulkan.Tests/bin/Release/net11.0/Sharplight.Vulkan.Tests.dll -maxThreads 2 -longRunning 300 -result-xml "$RUNNER_TEMP/metal-async-tests.xml"
 
+      # #645: window-sized KV caches (Gemma 4 / Cohere2 sliding layers) against full caches on real model graphs, on the Metal device.
+      # The tiny HF checkpoints are generated here (GPT-NeoX test tokenizer, Gemma 4 tokenizer from google/gemma-4-E2B-it); the GGUF
+      # cases of WindowKvParityTests skip.
+      - uses: actions/setup-python@v5
+        if: success() || failure()
+        with:
+          python-version: '3.12'
+
+      - name: Tiny window-KV models
+        if: success() || failure()
+        id: tinywkv
+        timeout-minutes: 20
+        run: |
+          python -m pip install --quiet torch transformers==5.24.1 safetensors
+          hf=$HOME/models/hf
+          mkdir -p "$hf/tiny-random-GPTNeoXForCausalLM" "$RUNNER_TEMP/gemma4-tok"
+          for f in config.json tokenizer.json tokenizer_config.json special_tokens_map.json; do
+            curl -fsSL --retry 3 -o "$hf/tiny-random-GPTNeoXForCausalLM/$f" "https://huggingface.co/hf-internal-testing/tiny-random-GPTNeoXForCausalLM/resolve/main/$f"
+          done
+          for f in tokenizer.json tokenizer_config.json chat_template.jinja; do
+            curl -fsSL --retry 3 -o "$RUNNER_TEMP/gemma4-tok/$f" "https://huggingface.co/google/gemma-4-E2B-it/resolve/main/$f"
+          done
+          python tests/Sharplight.Families.Tests/tools/mk_tiny_decoders.py "$hf" cohere2-moe
+          python tests/Sharplight.Families.Tests/tools/mk_tiny_gemma4_moe.py "$RUNNER_TEMP/gemma4-tok" "$hf/tiny-random-gemma4-moe"
+
+      - name: Window-KV parity on Metal (#645)
+        if: (success() || failure()) && steps.tinywkv.outcome == 'success'
+        timeout-minutes: 30
+        env:
+          SHARPLIGHT_TEST_PROVIDER: metal
+        run: >
+          python3 tools/xunit-run.py --timeout 25 metal-window-kv-tests dotnet tests/Sharplight.Families.Tests/bin/Release/net11.0/Sharplight.Families.Tests.dll
+          -maxThreads 2 -result-xml "$RUNNER_TEMP/metal-window-kv-tests.xml"
+          -class Sharplight.Families.Tests.WindowKvParityTests -class Sharplight.Families.Tests.SessionWindowKvTests
+
       # Diagnostics: the stateful attention classes again with serial dispatches (no concurrency, no reliance on barrier placement).
       - name: Metal stateful attention, serial dispatches (diagnostics)
         if: success() || failure()
@@ -200,6 +237,8 @@ jobs:
         run: >
           python3 tools/xunit-annotations.py "$RUNNER_TEMP"/metal-unit-tests.xml "$RUNNER_TEMP"/metal-core-tests.xml
           "$RUNNER_TEMP"/metal-attention-tests.xml "$RUNNER_TEMP"/metal-quant-tests.xml "$RUNNER_TEMP"/metal-other-tests.xml "$RUNNER_TEMP"/metal-async-tests.xml
+          "$RUNNER_TEMP"/metal-window-kv-tests.xml
+          "$RUNNER_TEMP"/metal-window-kv-tests.xml
 
       - name: Save the kernel cache
         if: success() || failure()
