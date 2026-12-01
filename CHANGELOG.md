@@ -5,6 +5,11 @@ have no curated notes; their changes are the commit log.
 
 ## 0.5
 
+Token ids outside the embedding table are rejected (#611): `InferenceSession.Process`, `IBatchDecoder.Step` (multi-sequence decoder) and the
+  packed embed / classify runner throw `ArgumentOutOfRangeException` (id and vocabulary size in the message) before anything runs; the engine
+  checks prompts against the new `IBatchDecoder.EmbeddingRows` / `InferenceSession.EmbeddingRows` too (`invalid_request`, HTTP 400). Such ids
+  used to make the GPU embedding gather read past the table (CUDA error 700 that can take other models' context with it).
+
 Page images for visual retrieval (#528, ColPali / ColQwen2):
 
 - `/v1/embeddings` and `/v1/multi-vector` take `{"image": "<data URL or base64>"}` items (and `{"text": ...}`) for `IVisualDocumentEmbedder` models

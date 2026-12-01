@@ -25,6 +25,8 @@ public sealed class SessionBatchDecoder(InferenceSession session, bool ownsSessi
     /// <inheritdoc/>
     public int VocabSize => session.VocabSize;
     /// <inheritdoc/>
+    public int EmbeddingRows => session.PromptTokenRows;
+    /// <inheritdoc/>
     public bool BatchesSequences => false;
     /// <inheritdoc/>
     public bool CanTruncate => false;
