@@ -30026,3 +30026,45 @@ All tables of 270.3 are from the fixed build. Not measured: the 82-SM RTX PRO 45
 OUT_ROOT=$PWD/bench/results/s500 MODELS=llama-3.1-8b-bf16 VLLM_ARGS="--gpu-util 0.7" bench/s234_gate.sh gap gap_r1
 bench/s500_gemm/run.sh "<name>|<flags>" ...   # flags in bench_sustained.cu
 ```
+
+### 270.6 RTX PRO 4500 Blackwell (82 SMs, 200 W; #593)
+
+Same build (#500's branch at dd0a2d12), CUDA 13.2. Raw data in `bench/results/s593`.
+
+In the model: Qwen3-8B bf16 (no Llama-3.1-8B checkpoint on this machine; same hidden size 4096 and MLP width 12,288, and q/k/v 4096 + 2 x 1024), `SHARPLIGHT_NATIVE_F16_TMA=0`
+against the default, order off on on off off on on off (`bench/results/s593/ab.sh`). Prefill median of 5, tok/s:
+
+| tokens | off | on | means |
+|---|---|---|---|
+| 512 | 9,283-9,348 | 10,004-10,091 | +7.9 % |
+| 2,048 | 9,451-9,512 | 10,191-10,243 | +7.8 % |
+| 8,192 | 8,425-8,465 | 8,984-9,026 | +6.7 % |
+
+Decode is unchanged (52.48-52.50 at 512 both ways). The ranges do not overlap, so the gain is about the same as on the RTX PRO 6000 (+9 / +8 / +7 %).
+
+Kernel sweep (`bench/s500_gemm/sweep.sh`, the grids from the device's 82 SMs; three passes, minimum per point in `sweep_min.txt`, `merge.py`). One
+0.3 s pass is too noisy for the small launches: the first pass alone puts the current speeds 2.6 % off the best, the other two passes and the minimum put them at 0.9-1.0 %.
+Tensor copies against `cp.async` (best configuration of each): -5 to -14 % from 192 rows up at every one of the 32 points (-8.7 to -10.6 % from 512 rows),
+and -6 to +0.3 % at 128 rows (a single token tile; d and g/up within 1.2 %). Same shapes as on the RTX PRO 6000.
+
+Tile choice (`bench/results/s500/pick.py <sweep> 82`, `score.py`: sum over the 36 points of pick / best - 1):
+
+| speeds 128x256 / 128x128 / 64x256, stream-K fixup | RTX PRO 4500 (82 SMs) | RTX PRO 6000 (188 SMs) |
+|---|---|---|
+| 1.0 / 0.86 / 0.78, 8 (`s_nativeF16TmaSpeed`, current) | 0.98 % | 0.64 % |
+| 1.0 / 0.94 / 0.85, 8 (the `cp.async` speeds) | 2.75 % | 2.6 % |
+| 1.0 / 0.86 / 0.84, 4 (best fit here) | 0.43 % | 1.33 % |
+| 1.0 / 0.86 / 0.84, 6 | 0.79 % | 0.74 % |
+
+The current speeds pick the best configuration (or one within 0.2 %) at 27 of 36 points; the worst are o at 1,536 rows (128x128 picked, 128x256
+stream-K 10 % faster), q at 320 (7 %), d at 320 (6 %) and d at 192 (4 %). The best fit here gains mostly through a lower stream-K fixup
+(`s_f16StreamKCost`, shared with the `cp.async` form), which costs the RTX PRO 6000 twice as much. A compromise (0.84, fixup 6) is within the
+passes' noise on both cards. The speeds are not clearly off on 82 SMs, so they are unchanged.
+
+`CudaCodeTests.NativeF16TensorCopies*` + `KernelEntriesTakeTheWaitForThePreviousLaunch` (12 cases): 10 of 10 repeats pass (`tests.log`).
+
+```
+NVCC=/usr/local/cuda/bin/nvcc CCBIN=g++ bench/s500_gemm/sweep.sh <build dir> > bench/results/s593/sweep.txt   # + two reruns of its run loop
+python3 bench/results/s593/merge.py sweep.txt sweep_r2.txt sweep_r3.txt > sweep_min.txt; python3 bench/results/s593/score.py sweep_min.txt 82 .86 .78 8
+bench/results/s593/ab.sh ~/models/hfsnap/Qwen3-8B > ab.txt; python3 bench/results/s593/ab.py ab.txt
+```
