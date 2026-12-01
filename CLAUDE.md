@@ -891,6 +891,8 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   boundaries instead (`TokenEmbeddingRows.Of(graph)`: the smallest weight table the token input gathers directly or through reshapes;
   `InferenceSession` / `MultiSequenceDecoder` / `PackedBatchRunner` check, the engine rejects prompts against `IBatchDecoder.EmbeddingRows`).
   A new entry point that feeds caller ids to a graph must check them too.
+  Per-layer tables with fewer rows than the vocabulary (HF Gemma 3n) are gathered with ids mapped to row 0 past them (#614, `PerLayerTokens`),
+  so they do not lower the bound.
 - Output buffers come from a reused arena: a GPU kernel that leaves part of its output unwritten gives a right first run and drifting later
   runs (#111, rank-3 `Gather` tables; now gathered as `[V, prod(rest)]` rows). Tests for such ops should run two steps with different inputs.
 - Slang is called through `SlangKernelSession` (raw COM vtables; releases on the worker that owns the global session), not SlangShaderSharp's
