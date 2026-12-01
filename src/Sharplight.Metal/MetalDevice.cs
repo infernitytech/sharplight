@@ -51,7 +51,7 @@ internal sealed unsafe class MetalDevice : IComputeDevice
         ArtifactStore = ArtifactStore.For(options);
         Code = new MetalCodeGenerator(properties.MaxSharedMemory, EnabledFeatures,
             options.ResolveSubmissionBudgetMs(info.SubmissionBudgetMs),
-            options.ResolveConcurrentWorkgroups(info.ConcurrentWorkgroups), 0);
+            options.ResolveConcurrentWorkgroups(info.ConcurrentWorkgroups), 0, options.Storage);
         _kernelBinaries = !DeviceFeatures.DisabledByEnvironment.Contains(DeviceFeatures.KernelBinaries) && !options.DisabledFeatures.Contains(DeviceFeatures.KernelBinaries);
         ArtifactTargets = _kernelBinaries ? [Code.CreateCodeTarget(info.Provider), CreateArchiveTarget()] : [Code.CreateCodeTarget(info.Provider)];
         _limits = DeviceMemoryLimits.For(options);
@@ -414,7 +414,7 @@ internal sealed unsafe class MetalDevice : IComputeDevice
                 return;
             }
 
-            _archive = MetalBinaryArchive.Load(Properties.Handle, data.Span);
+            _archive = MetalBinaryArchive.Load(Properties.Handle, data.Span, Options.Storage);
             if (_archive is null)
             {
                 Interlocked.Increment(ref RejectedDeviceCode);
@@ -434,7 +434,7 @@ internal sealed unsafe class MetalDevice : IComputeDevice
             return DeviceCodeSet.Empty(Info.Provider, Info.Name);
         }
 
-        using var archive = MetalBinaryArchive.CreateEmpty(Properties.Handle);
+        using var archive = MetalBinaryArchive.CreateEmpty(Properties.Handle, Options.Storage);
         foreach (var (key, code) in kernels)
         {
             cancellationToken.ThrowIfCancellationRequested();

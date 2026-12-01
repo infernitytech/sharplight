@@ -7,21 +7,28 @@ using Sharplight.Storage;
 namespace Sharplight.Shaders;
 
 /// <summary>
-/// The embedded Slang kernel sources, extracted on first use to a content-addressed directory in the storage layout's cache folder
+/// The embedded Slang kernel sources, extracted on first use to a content-addressed directory in a storage layout's cache folder
 /// (<see cref="StorageLayout.ShaderSourcesDirectory"/>).
 /// </summary>
 internal static partial class KernelLibrary
 {
     private const string Prefix = "Sharplight.Kernels.";
-    private static readonly Lazy<Extracted> s_extracted = new(DoExtract);
+    private static readonly Lazy<EmbeddedSources> s_embedded = new(ReadEmbedded);
+    private static readonly ConcurrentDictionary<string, Lazy<string>> s_extracted = new(StringComparer.Ordinal);
     private static readonly ConcurrentDictionary<string, string> s_closureHashes = new(StringComparer.Ordinal);
 
     /// <summary>Directory holding the extracted kernel sources.</summary>
-    public static string Extract() => s_extracted.Value.Directory;
+    /// <param name="storage">The storage layout to extract to, or null for the one of this process.</param>
+    public static string Extract(StorageLayout? storage)
+    {
+        // In the cache folder of the storage layout (portable, system or custom), so a portable install writes nothing elsewhere.
+        var root = (storage ?? StorageLayout.Resolve(StorageEnvironment.Process)).ShaderSourcesDirectory;
+        return s_extracted.GetOrAdd(Path.Combine(root, s_embedded.Value.Hash), directory => new(() => ExtractTo(directory))).Value;
+    }
 
     /// <summary>Text of a library file (read once: the files are embedded and never change during a process).</summary>
     public static string ReadSource(string file)
-        => s_extracted.Value.Sources.TryGetValue(file, out var text) ? text : File.ReadAllText(Path.Combine(Extract(), file));
+        => s_embedded.Value.Sources.TryGetValue(file, out var text) ? text : throw new FileNotFoundException($"The kernel library has no file '{file}'.", file);
 
     /// <summary>
     /// Content hash of a source text together with every library file it includes, directly or transitively, so that a
@@ -56,7 +63,7 @@ internal static partial class KernelLibrary
             return known;
         }
 
-        if (!s_extracted.Value.Sources.TryGetValue(file, out var text))
+        if (!s_embedded.Value.Sources.TryGetValue(file, out var text))
         {
             return file + ":missing";
         }
@@ -70,7 +77,7 @@ internal static partial class KernelLibrary
         return s_closureHashes[file] = HashText(sb.ToString());
     }
 
-    private static Extracted DoExtract()
+    private static EmbeddedSources ReadEmbedded()
     {
         var asm = typeof(KernelLibrary).Assembly;
         var files = new SortedDictionary<string, byte[]>(StringComparer.Ordinal);
@@ -89,15 +96,17 @@ internal static partial class KernelLibrary
         }
         var hash = Convert.ToHexString(sha.GetHashAndReset())[..16].ToLowerInvariant();
         var sources = files.ToDictionary(kv => kv.Key, kv => Encoding.UTF8.GetString(kv.Value), StringComparer.Ordinal);
+        return new EmbeddedSources(hash, files, sources);
+    }
 
-        // In the cache folder of the storage layout (portable, system or custom), so a portable install writes nothing elsewhere.
-        var dir = Path.Combine(StorageLayout.Resolve(StorageEnvironment.Process).ShaderSourcesDirectory, hash);
+    private static string ExtractTo(string dir)
+    {
         if (!Directory.Exists(dir))
         {
             Directory.CreateDirectory(Path.GetDirectoryName(dir)!);
             var tmp = dir + "." + Environment.ProcessId;
             Directory.CreateDirectory(tmp);
-            foreach (var (k, v) in files)
+            foreach (var (k, v) in s_embedded.Value.Files)
             {
                 File.WriteAllBytes(Path.Combine(tmp, k), v);
             }
@@ -112,8 +121,8 @@ internal static partial class KernelLibrary
                 Directory.Delete(tmp, true);
             }
         }
-        return new Extracted(dir, sources);
+        return dir;
     }
 
-    private sealed record Extracted(string Directory, Dictionary<string, string> Sources);
+    private sealed record EmbeddedSources(string Hash, SortedDictionary<string, byte[]> Files, Dictionary<string, string> Sources);
 }
