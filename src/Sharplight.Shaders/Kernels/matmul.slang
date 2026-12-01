@@ -173,7 +173,7 @@ float dot8_chain(float w[8], float4 a, float4 b)
 }
 
 // MV_DUAL_FMA (SPIR-V with MV_XSUM): the dual matvecs' plain sum written as NVIDIA's Blackwell Vulkan compiler contracts it (the first two products
-// in one fma). With mv_wave_sums in the kernel it would contract the plain sum into dot8_chain instead (#510, benchmarks §281).
+// in one fma). With mv_wave_sums in the kernel it would contract the plain sum into dot8_chain instead (#510, benchmarks §283).
 float dot8_dual(float w[8], float4 a, float4 b)
 {
     float s = fma(w[0], a.x, w[1] * a.y);
@@ -366,7 +366,7 @@ float mv_shfl_xor(float v, uint o)
 // row-invariant buckets' matvecs at 4 columns spent their tails there; #77, benchmarks §238). Afterwards xs[0] of a lane holds the sum
 // of value idx (returned); the lanes whose low 5 - log2(XN) bits are zero hold each value once.
 // SPIR-V uses the offsets 1, 2, 4, 8, 16: the tree NVIDIA's Vulkan driver and RADV give OpGroupNonUniformFAdd over 32 lanes (#510,
-// benchmarks §281), so the sums equal WaveActiveSum's there too; then the lanes below XN hold each value once.
+// benchmarks §283), so the sums equal WaveActiveSum's there too; then the lanes below XN hold each value once.
 uint mv_wave_sums<let XN : int>(inout float xs[XN], uint lane)
 {
     uint idx = 0;
