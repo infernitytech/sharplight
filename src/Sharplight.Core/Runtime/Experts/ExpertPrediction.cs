@@ -11,7 +11,7 @@ namespace Sharplight.Runtime.Experts;
 /// next <see cref="ExpertStore.Acquire"/>), so they overlap the layer's expert products and the next layer's attention without delaying
 /// the reads the layer waits for. A prediction only decides what is read ahead: results do not change.
 /// A layer whose norm works on more than its block input (hyper-connections mix it from all residual streams) has the next layer's mixer
-/// copied too; those copies stay on the layer's device and only the predicted experts go to the CPU (<see cref="OnLayerDeviceAttribute"/>).
+/// copied too; those copies run on the layer's device and only the predicted experts go to the CPU (<see cref="OnLayerDeviceAttribute"/>).
 /// </summary>
 /// <remarks>
 /// The store's <see cref="ExpertStore.PredictionLayers"/> (<see cref="Tasks.TaskLoadOptions.ExpertPredictionLayers"/>) decides how many layers
@@ -25,7 +25,7 @@ internal static class ExpertPrediction
     public const string Variable = "SHARPLIGHT_EXPERT_PREDICT";
 
     /// <summary>
-    /// Attribute of an <c>ExpertPrefetch</c> whose copied router stays on its layer's device: with a mixer in it the copy costs as much as a
+    /// Attribute of an <c>ExpertPrefetch</c> whose copied router runs on its layer's device (in a segment of its own): with a mixer in it the copy costs as much as a
     /// block's other small products, and its input (all residual streams of every row) is too large to hand to the CPU for every layer.
     /// </summary>
     public const string OnLayerDeviceAttribute = "on_layer_device";
@@ -145,13 +145,25 @@ internal static class ExpertPrediction
                     continue;
                 }
 
+                // On the layer's device the copies are a segment of their own: views of the hidden state are copied with them, so the segment
+                // reads the value itself and the layer's segment leaves no second form of it.
+                var (from, to) = (norm.Inputs[0], hidden);
+                if (mixed)
+                {
+                    (from, to) = (SkipViews(from, chain), SkipViews(to));
+                    if (!SameWidth(from, to))
+                    {
+                        continue;
+                    }
+                }
+
                 var copies = new Dictionary<Value, Value>();
                 Value Map(Value v) => copies.TryGetValue(v, out var c) ? c : v;
                 try
                 {
                     foreach (var n in chain.OrderBy(n => n.Id))
                     {
-                        var inputs = n.Inputs.Select((v, k) => n == norm && k == 0 ? hidden : Map(v)).ToList();
+                        var inputs = n.Inputs.Select((v, k) => v == from && (mixed || (n == norm && k == 0)) ? to : Map(v)).ToList();
                         var outputs = rewriter.InsertAfter(anchor, n.Op, n.Attributes, inputs, group);
                         for (int k = 0; k < outputs.Length; k++)
                         {
@@ -181,18 +193,25 @@ internal static class ExpertPrediction
     private static bool SameWidth(Value a, Value b)
         => a.Shape.Rank == b.Shape.Rank && Enumerable.Range(1, a.Shape.Rank - 1).All(i => a.Shape[i].Equals(b.Shape[i]));
 
+    /// <summary>The value <paramref name="x"/> is a view of; the view nodes are added to <paramref name="views"/>.</summary>
+    private static Value SkipViews(Value x, HashSet<Node>? views = null)
+    {
+        while (x.Producer is { } p && p.Op.Category == OpCategory.View && p.Inputs.Length == 1)
+        {
+            views?.Add(p);
+            x = p.Inputs[0];
+        }
+
+        return x;
+    }
+
     /// <summary>
     /// The input of the norm that the input of <paramref name="product"/> (an expert product) is computed from; null when there is no single
     /// one. <paramref name="mixed"/> tells that more than views lie between them.
     /// </summary>
     private static Value? NormInput(Node product, out bool mixed)
     {
-        var x = product.Inputs[0];
-        while (x.Producer is { } view && !IsNorm(view) && view.Op.Category == OpCategory.View && view.Inputs.Length == 1)
-        {
-            x = view.Inputs[0];
-        }
-
+        var x = SkipViews(product.Inputs[0]);
         mixed = x.Producer is not { } p || !IsNorm(p);
         return x.Producer is { } producer && TryChain(producer, product.Group, [], out var norm) ? norm.Inputs[0] : null;
     }
