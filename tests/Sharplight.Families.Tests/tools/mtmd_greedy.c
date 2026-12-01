@@ -5,6 +5,10 @@
 // Build against a llama.cpp build (HEAD):
 //   cc -O2 -o mtmd_greedy mtmd_greedy.c -I$L/include -I$L/ggml/include -I$L/tools/mtmd \
 //      -L$L/build/bin -lmtmd -lllama -lggml -lggml-base -Wl,-rpath,$L/build/bin
+// Real checkpoints (#481): MTMD_GREEDY_NGL (layers on the GPU of a CUDA / Vulkan build, default 0; the tower stays on the CPU),
+// MTMD_GREEDY_REPACK=0 (no CPU weight repacking, big GGUFs stay mapped), MTMD_GREEDY_CTX (default 8192), MTMD_GREEDY_GAPS=1 (each step's runner-up id and
+// its distance to the greedy logit, one line on stderr), MTMD_GREEDY_LOGITS=<file> (every step's logits, raw float32, as SHARPLIGHT_TRACE_LOGITS),
+// MTMD_GREEDY_IDS=<id,id,...> (feeds these ids instead of the greedy ones).
 // Usage: mtmd_greedy <text.gguf> <mmproj.gguf> <image> <prompt.txt> <N> [threads]
 #include <stdio.h>
 #include <stdlib.h>
@@ -13,6 +17,11 @@
 #include "llama.h"
 #include "mtmd.h"
 #include "mtmd-helper.h"
+
+static int env_int(const char * name, int fallback) {
+    const char * v = getenv(name);
+    return v && *v ? atoi(v) : fallback;
+}
 
 int main(int argc, char ** argv) {
     if (argc < 6) {
@@ -36,7 +45,8 @@ int main(int argc, char ** argv) {
 
     llama_backend_init();
     struct llama_model_params mp = llama_model_default_params();
-    mp.n_gpu_layers = 0;
+    mp.n_gpu_layers = env_int("MTMD_GREEDY_NGL", 0);
+    mp.use_extra_bufts = env_int("MTMD_GREEDY_REPACK", 1) != 0;
     struct llama_model * model = llama_model_load_from_file(argv[1], mp);
     if (!model) {
         fprintf(stderr, "cannot load %s\n", argv[1]);
@@ -44,7 +54,7 @@ int main(int argc, char ** argv) {
     }
 
     struct llama_context_params cparams = llama_context_default_params();
-    cparams.n_ctx = 8192;
+    cparams.n_ctx = env_int("MTMD_GREEDY_CTX", 8192);
     cparams.n_batch = 2048;
     cparams.n_threads = threads;
     cparams.n_threads_batch = threads;
@@ -85,6 +95,10 @@ int main(int argc, char ** argv) {
     int n_vocab = llama_vocab_n_tokens(vocab);
     char * out = calloc((size_t) n_new * 256 + 1, 1);
     size_t used = 0;
+    const char * forced = getenv("MTMD_GREEDY_IDS");
+    const char * logits_path = getenv("MTMD_GREEDY_LOGITS");
+    FILE * logits_out = logits_path && *logits_path ? fopen(logits_path, "wb") : NULL;
+    int want_gaps = env_int("MTMD_GREEDY_GAPS", 0);
     for (int step = 0; step < n_new; step++) {
         const float * logits = llama_get_logits_ith(lctx, -1);
         int best = 0;
@@ -93,10 +107,27 @@ int main(int argc, char ** argv) {
                 best = i;
             }
         }
+        if (logits_out) {
+            fwrite(logits, sizeof(float), n_vocab, logits_out);
+        }
+        if (want_gaps) {
+            int second = best == 0 ? 1 : 0;
+            for (int i = 0; i < n_vocab; i++) {
+                if (i != best && logits[i] > logits[second]) {
+                    second = i;
+                }
+            }
+            fprintf(stderr, "%s[%d, %.4g]", step == 0 ? "gaps " : ", ", second, logits[best] - logits[second]);
+        }
         printf(step == 0 ? "%d" : " %d", best);
         int n = llama_token_to_piece(vocab, best, out + used, 255, 0, false);
         used += n > 0 ? (size_t) n : 0;
         llama_token t = best;
+        if (forced && *forced) {
+            char * end;
+            t = strtol(forced, &end, 10);
+            forced = *end == ',' ? end + 1 : end;
+        }
         struct llama_batch batch = llama_batch_get_one(&t, 1);
         if (llama_decode(lctx, batch) != 0) {
             fprintf(stderr, "decode failed\n");
@@ -104,6 +135,12 @@ int main(int argc, char ** argv) {
         }
     }
     printf("\n");
+    if (want_gaps) {
+        fprintf(stderr, "\n");
+    }
+    if (logits_out) {
+        fclose(logits_out);
+    }
     fprintf(stderr, "text: %s\n", out);
     return 0;
 }

@@ -262,6 +262,9 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   llama.cpp counts M-RoPE time positions. So libmtmd is the reference for the image embeddings only (`TinyHyV4FlashVisionTests`;
   tools/mtmd_image_embeddings.c), greedy ids come from tools/hy_v4_flash_vl_hf_reference.py `--hash-image-ids` (#477; 68a2a82ba96a has its venv
   `~/venvs/hyv4flash`: torch CPU + transformers at eb1d5db4).
+  Real Hy4-flash tower / image chat (#481): `HyV4FlashVisionTests`, artifact `models/hy4-flash-mmproj-issue-481.tar.gz`; AtomicChat's GGUF needs
+  `rope.dimension_sections` (`tools/gguf_add_int_array.py`; the copy on fedora-blackwell is `~/models/gguf/Hy4-flash-AD-mrope`). Image-prompt greedy traces:
+  `sharplight ... --image F --trace out.json` against `mtmd_greedy` (`MTMD_GREEDY_*` env, teacher forcing as `SHARPLIGHT_TRACE_IDS`).
   Pooled indexer keys rotate at their first token's M-RoPE positions (#478): sparse layers of M-RoPE models keep `layers.N.indexer_position_cache`
   (f32 [ctx, 1, 4]) next to the indexer keys, read by `IndexerTopK` with `pool_rope_sections`; the reference script's `--index-topk 8 --suffix TEXT`
   gives the sparse regime (`Sparse_indexer_pools_rotate_at_their_M_RoPE_positions`).
