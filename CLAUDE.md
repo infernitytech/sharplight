@@ -961,7 +961,8 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   (source-generated JSON contexts, `(JsonNode)` casts in `JsonArray.Add`, no anonymous types in JSON). `tools/aot-check/run.sh [model]`
   publishes an AOT executable rooting all of them (CI step "NativeAOT check"); without clang use `CPP_LINKER=gcc` (68a2a82ba96a).
   `tools/aot-check/cli.sh [model]` does the same for the `sharplight` CLI (#631; CI step "NativeAOT CLI"). An AOT build only uses
-  CPU kernels within `IlcInstructionSet` (the CLI sets x86-64-v3; ILC's default makes CPU prefill 5x slower).
+  CPU kernels within `IlcInstructionSet` (`src/Sharplight.Cpu/buildTransitive/Sharplight.Cpu.targets` sets x86-64-v3 for every consumer;
+  ILC's default makes CPU prefill 5x slower). ILC never checks AVX-512 at run time unless it is in the baseline (x86-64-v4) (#633).
 - Layering: the core stays format-agnostic (format names only in `Sharplight.Import.*`); importers and
   architecture/graph generation stay outside `Sharplight.Core`; every model kind is storable in `.slm`
   (docs/model-format.md); task clients follow the one DI pattern (`services.AddSharplight()`, `Add<Client>`).

@@ -12,4 +12,6 @@
       <ResolvedFileToPublish Remove="@(_SharplightForeignNative)" />
     </ItemGroup>
   </Target>
+  <!-- NuGet consumers get this file from the Sharplight.Cpu package; project references don't import it. -->
+  <Import Project="$(MSBuildThisFileDirectory)src/Sharplight.Cpu/buildTransitive/Sharplight.Cpu.targets" />
 </Project>

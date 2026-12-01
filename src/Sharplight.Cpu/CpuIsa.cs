@@ -12,6 +12,7 @@ namespace Sharplight.Cpu;
 /// <c>avx512vnni</c>) caps the
 /// tier used by every kernel of the process, to benchmark or test the slower paths on a fast machine. A cap the host does not
 /// support selects the highest supported tier below it. Kernels test the <c>Use*</c> properties, which are JIT-time constants.
+/// Under NativeAOT a tier outside ILC's instruction set is compile-time false, AVX-512 included (docs/native-aot.md).
 /// </summary>
 internal static class CpuIsa
 {
