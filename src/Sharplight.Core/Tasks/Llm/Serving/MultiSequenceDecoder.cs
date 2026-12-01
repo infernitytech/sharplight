@@ -73,6 +73,8 @@ public sealed class MultiSequenceDecoder : IBatchDecoder, IDeviceSamplingDecoder
     /// <inheritdoc/>
     public int VocabSize { get; }
     /// <inheritdoc/>
+    public int EmbeddingRows { get; }
+    /// <inheritdoc/>
     public int MaxLogitsRows { get; }
     /// <inheritdoc/>
     public bool BatchesSequences => true;
@@ -327,6 +329,7 @@ public sealed class MultiSequenceDecoder : IBatchDecoder, IDeviceSamplingDecoder
         ContextLength = contextLength;
         MaxBatchTokens = (int)compiled.Options.MaxTokens;
         VocabSize = (int)g.Outputs["logits"].Shape[-1].Fixed;
+        EmbeddingRows = TokenEmbeddingRows.Of(g);
         CanTruncate = !hasRecurrentState;
         MaxSpeculativeRows = CanTruncate ? int.MaxValue : _commits is null ? 0 : rollbackRows;
         if (_commits is not null)
@@ -754,6 +757,7 @@ public sealed class MultiSequenceDecoder : IBatchDecoder, IDeviceSamplingDecoder
     /// <inheritdoc/>
     /// <exception cref="ArgumentException">Too many inputs, a slot twice, an empty input, more rows than <see cref="MaxBatchTokens"/>
     /// or more logits rows than <see cref="MaxLogitsRows"/>.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">A token id is negative or not below <see cref="EmbeddingRows"/>.</exception>
     /// <exception cref="InvalidOperationException">A slot's context would overflow.</exception>
     public IReadOnlyList<Memory<float>> Step(IReadOnlyList<SequenceInput> inputs) => Step(inputs, s_noSampling, [], []);
 
@@ -1031,6 +1035,9 @@ public sealed class MultiSequenceDecoder : IBatchDecoder, IDeviceSamplingDecoder
             {
                 throw new ArgumentException($"Empty input for slot {inp.Slot}.");
             }
+
+            // Placeholder ids of embedding rows are gathered too (their embedding is replaced afterwards).
+            TokenEmbeddingRows.Check(inp.Tokens.Span, EmbeddingRows, nameof(inputs));
 
             if (T + n > MaxBatchTokens)
             {
