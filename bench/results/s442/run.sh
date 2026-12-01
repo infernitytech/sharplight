@@ -1,5 +1,5 @@
 #!/bin/bash
-# Benchmarks §272 (#442): engine decode micro-batches (InferenceEngine lanes) with one GPU per pipeline stage.
+# Benchmarks §274 (#442): engine decode micro-batches (InferenceEngine lanes) with one GPU per pipeline stage.
 # 68a2a82ba96a, 2x RTX PRO 4500 Blackwell (CUDA). Stage 1 (coordinator, local CUDA stage) on GPU 0, stage 2 (segment worker) on GPU 1.
 # usage: run.sh <model.gguf> <tag> [round]
 set -u
