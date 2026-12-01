@@ -12,6 +12,7 @@
     <InternalsVisibleTo Include="Sharplight.Vulkan.Tests" />
     <InternalsVisibleTo Include="Sharplight.Shaders" />
     <InternalsVisibleTo Include="Sharplight.Import.Gguf" />
+    <InternalsVisibleTo Include="Sharplight.Import.HuggingFace" />
     <InternalsVisibleTo Include="Sharplight.Serving.Tests" />
     <InternalsVisibleTo Include="Sharplight.Embeddings.Tests" />
     <InternalsVisibleTo Include="Sharplight.Families.Tests" />

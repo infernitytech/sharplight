@@ -328,12 +328,12 @@ internal sealed partial class DecoderGgufMapping : IGgufArchitectureMapping, IGg
         }
 
         int headCount = g.Int("attention.head_count");
-        if (w.Name.EndsWith("attention.q.weight") || w.Name.EndsWith("attention.q.bias"))
+        if (w.Name.EndsWith("attention.q.weight", StringComparison.Ordinal) || w.Name.EndsWith("attention.q.bias", StringComparison.Ordinal))
         {
             return UnpermuteRows(w, headCount);
         }
 
-        if (w.Name.EndsWith("attention.k.weight") || w.Name.EndsWith("attention.k.bias"))
+        if (w.Name.EndsWith("attention.k.weight", StringComparison.Ordinal) || w.Name.EndsWith("attention.k.bias", StringComparison.Ordinal))
         {
             return UnpermuteRows(w, g.Int("attention.head_count_kv", headCount));
         }

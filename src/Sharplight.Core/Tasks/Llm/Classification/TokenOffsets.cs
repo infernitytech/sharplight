@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text;
 using Sharplight.Tokenizers;
+using Sharplight.Text;
 
 namespace Sharplight.Llm.Classification;
 
@@ -83,7 +84,7 @@ internal static class TokenOffsets
         var origin = new List<int>(text.Length);
         for (int i = 0; i < text.Length; i++)
         {
-            string decomposed = char.IsSurrogate(text[i]) ? text[i].ToString() : text[i].ToString().Normalize(NormalizationForm.FormD);
+            string decomposed = char.IsSurrogate(text[i]) ? text[i].ToString() : UnicodeNormalizer.Normalize(text[i].ToString(), NormalizationForm.FormD);
             foreach (char c in decomposed)
             {
                 if (CharUnicodeInfo.GetUnicodeCategory(c) == UnicodeCategory.NonSpacingMark)

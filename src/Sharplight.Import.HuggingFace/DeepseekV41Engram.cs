@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using Sharplight.Text;
 
 namespace Sharplight.Import.HuggingFace;
 
@@ -192,7 +193,7 @@ internal static partial class DeepseekV41Engram
     // The normalizer sequence of build_compressed_token_map (tokenizers: NFKC, NFD, StripAccents, Lowercase, whitespace folding, Strip).
     internal static string Normalize(string text)
     {
-        string decomposed = text.Normalize(NormalizationForm.FormKC).Normalize(NormalizationForm.FormD);
+        string decomposed = UnicodeNormalizer.Normalize(UnicodeNormalizer.Normalize(text, NormalizationForm.FormKC), NormalizationForm.FormD);
         var stripped = new StringBuilder(decomposed.Length);
         foreach (var rune in decomposed.EnumerateRunes())
         {

@@ -2,6 +2,7 @@ using System.Buffers;
 using System.Collections.Concurrent;
 using System.Runtime.CompilerServices;
 using System.Text;
+using Sharplight.Text;
 
 namespace Sharplight.Tokenizers.Bpe;
 
@@ -293,9 +294,9 @@ internal sealed class ByteLevelBpeTokenizer : ITokenizer
                 else
                 {
                     var raw = text.AsSpan(f.Start, f.Length);
-                    if (_normalizeNfc && !raw.IsNormalized(System.Text.NormalizationForm.FormC))
+                    if (_normalizeNfc && !UnicodeNormalizer.IsStable(raw, NormalizationForm.FormC))
                     {
-                        EncodeRaw(raw.ToString().Normalize(System.Text.NormalizationForm.FormC), ref output);
+                        EncodeRaw(UnicodeNormalizer.Normalize(raw.ToString(), NormalizationForm.FormC), ref output);
                     }
                     else
                     {
