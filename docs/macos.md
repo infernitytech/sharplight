@@ -71,7 +71,7 @@ A job cancelled this way can lose every `::notice` / `::error` of its steps: 464
 - **Not explained by that alone:** MMQ took 17 min in 46328547718, whose kernels were cold too, and more than 45 min afterwards,
   while the Metal job's quantized part (which includes MMQ) stayed at 11 min through the same runs. That points at MoltenVK's
   pipelines and not at Slang. Candidate, unmeasured on MoltenVK: `VulkanDevice.SavePipelineCache` before #552 writes the whole driver blob (up to 256 MB,
-  stale MSL included) after every compile that created a pipeline. The `kernel-cache` notices show the cache's size and its largest entries.
+  stale MSL included) after every compile that created a pipeline. Reading that blob back is a second candidate (#581, below). The `kernel-cache` notices show the cache's size and its largest entries.
 
 The step boxes of `macos-arm64`, `macos-vulkan` and `macos-bench` now add up to less than their job timeouts, so a suite that
 hangs ends at its own box and the rest of the job is kept.
@@ -125,6 +125,37 @@ and step times: artifact `logs/macos-ci-551-run46478640295.tar.gz`; the last run
   macos.yml's paths, so no run had it by 2026-12-01 (46533017556 and 46543620067 predate it); #578 touched the workflow so its own merge
   starts one, and `xunit-run.py` repeats the console's "Device teardown after the last test: N s" as a `device-teardown <name>` notice,
   which `read_ci_results.py --tests` prints, so the real teardown time on MoltenVK is readable without a token.
+
+#### MoltenVK's pipeline cache blob (#581)
+
+Where the MoltenVK suites' time can go, read in the source of the bundled v1.4.2; **not measured on a Mac yet**:
+
+- **Seeding compiles everything.** The blob holds MSL source. `vkCreatePipelineCache` with initial data (`MVKPipelineCache::readData`,
+  `addShaderLibrary`, the `MVKShaderLibrary` constructor) calls `newLibraryWithSource` for every stored library and waits for each, one
+  after the other, whether the process needs the kernel or not. The first test that compiles pays for it, which fits
+  `MmqTests.NormThenGemms` (5-10 min). One library that does not compile makes the call fail
+  (`ErrorInitializationFailed`); the provider then starts empty and drops the stored blob.
+- **What it saves** is SPIRV-Cross' translation: 3.1 ms per kernel on average (median 2.1, process start included; 400 of the 2854 cached
+  Vulkan kernels of a development machine with the pinned SPIRV-Cross on a 9950X), 27 KB of MSL each (median 17). At that size the
+  229 MB blob would be about 8500 libraries; 46533017556's 5-10 minutes would be 35-70 ms each. The GPU code is not in it: the pipeline state
+  (`newComputePipelineState`) is compiled again in each process, as far as Metal's own per-user cache does not have it.
+- **The lock.** With a pipeline cache, `getShaderLibrary` holds the cache's lock over the translation and `newLibraryWithSource`, so
+  the loader's threads take turns; without one, only the pipeline's shader module is locked. Pipeline states compile outside the lock either way.
+- **Size query, size query, data query** (`PipelineCacheSaver.Save`): the first size query walks the whole cache, the result is kept until
+  a library is added, so the second one costs nothing unless that happened; the data query serializes once. A library added between the
+  size and the data query resets the size to 0: the write into a 0-byte buffer throws in cereal, which is `[mvk-error] VK_INCOMPLETE:
+  Error writing pipeline cache data`. The provider retries twice. All three take the lock and so stall pipeline creation.
+- **9f5d78a7 to 77165114 changed no kernel MMQ runs on Vulkan.** In that range only `cuda_mma.slang` (included by `mmq`; NVRTC code),
+  `chunked`, `wkv`, `wkv7_chunked` and `input_stats` changed; the lowering changes apply to collected input statistics. The kernels'
+  keys changed (cold Slang cache), not the code. That the blob grew in between is an inference: no run before #549
+  printed its size.
+
+So `VulkanDevice` keeps the driver cache in memory on MoltenVK (`PipelineCacheMode.Memory`): no seed from the package or the artifact store and
+no saves. `SHARPLIGHT_VK_PIPELINE_CACHE=store|memory|off` overrides it on every driver (`off` creates pipelines without a cache).
+The Vulkan suite ends with "Vulkan pipelines: N created in W s wall, S s summed, ... cache seeds ... save steps ...", which `xunit-run.py` repeats as a
+`vulkan-pipelines <name>` notice (`read_ci_results.py --tests`). The job `macos-vulkan-pipelines` runs MMQ as `store-restored`,
+`store-own`, `memory`, `off` (Metal's per-user cache deleted before each) and `memory-warm` (kept); remove it once it has been read.
+A "0 cache seeds" in `store-restored` means that the restored cache had no blob (over 256 MB it is removed).
 
 ## Vulkan through MoltenVK
 
@@ -276,7 +307,8 @@ on the table:
 - **Memory.** Unified memory is exposed as a device-local, host-visible heap, but weights are still copied into Vulkan
   buffers. Metal can wrap page-aligned mmapped weights without a copy (`newBufferWithBytesNoCopy`).
 - **Pipeline creation.** SPIR-V → MSL translation and Metal compilation happen at pipeline creation, which makes the first
-  load slower than on other drivers; MoltenVK's pipeline cache keeps MSL, not GPU binaries.
+  load slower than on other drivers; MoltenVK's pipeline cache keeps MSL, not GPU binaries,
+  and is not stored between processes (#581).
 - **Submission.** Each Vulkan submit becomes Metal command buffers with MoltenVK's own encoding overhead; argument buffers
   and buffer device addresses are emulated on top of Metal 3 GPU addresses.
 - **Diagnostics.** `VK_EXT_memory_budget` is reported, but no pipeline statistics or GPU counters (`VK_KHR_pipeline_executable_properties`), so kernel tuning needs Xcode's Metal tools.
