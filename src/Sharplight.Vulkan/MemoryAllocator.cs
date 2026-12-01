@@ -22,6 +22,8 @@ internal sealed unsafe class MemoryAllocator : IDisposable
     /// <summary>Weights and state go in big device blocks; the small host-visible staging buffers of inputs/outputs in small ones (a 256 MiB mapped block per usage wastes memory on small models).</summary>
     private const ulong DeviceBlockSize = 256UL << 20;
     private const ulong StagingBlockSize = 16UL << 20;
+    /// <summary>The allocation of <see cref="ClearRefusedImport"/>.</summary>
+    private const ulong ClearAllocationSize = 1UL << 20;
     private const ulong Alignment = 256;
     private const ulong VkWholeSize = ulong.MaxValue;
     private readonly VulkanDevice _dev;
@@ -475,6 +477,27 @@ internal sealed unsafe class MemoryAllocator : IDisposable
         }
 
         return VkResult.Success;
+    }
+
+    /// <summary>
+    /// Allocates and frees a little device memory after the driver refused an import of host memory. NVIDIA's driver (610.57) then fails the
+    /// next large allocations with <see cref="VkResult.ErrorOutOfDeviceMemory"/> however much is free, until a small one succeeds; neither time
+    /// nor further attempts help (#488).
+    /// </summary>
+    internal void ClearRefusedImport()
+    {
+        var types = CandidateTypes(uint.MaxValue, MemoryUsage.Device);
+        if (types.Count == 0)
+        {
+            return;
+        }
+
+        var mai = new VkMemoryAllocateInfo { allocationSize = ClearAllocationSize, memoryTypeIndex = types[0].Index };
+        VkDeviceMemory mem;
+        if (_dev.Api.vkAllocateMemory(&mai, null, &mem) == VkResult.Success)
+        {
+            _dev.Api.vkFreeMemory(mem, null);
+        }
     }
 
     private void FreeMemory(MemoryChunk chunk)

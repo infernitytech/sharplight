@@ -27676,7 +27676,11 @@ total. Compare rows by the `slot 0` line, not by the flag.
 | `--gpu-mem 16` | 24880 MiB | 16922 MiB | 15759 MiB |
 
 The allocations stay inside the flag. The driver's context and the kernel code come on top (about 0.8-1.1 GiB here), as the option's help
-now says. On Vulkan the first placement of Flash-Next runs out of memory and is planned again with 768 MiB reserved; main does that too.
+now says. On Vulkan the first placement of Flash-Next ran out of memory and was planned again with 768 MiB reserved, on main too. That was not
+the planner (#488): the driver (610.57) refuses to import the mapped file (`vkAllocateMemory` with a host pointer: `ErrorOutOfDeviceMemory`) and
+then fails the next 256 MiB allocation, with 81 GiB of the heap's budget free, until a small allocation succeeds (2 s of waiting or
+400 attempts don't help). `HostMemoryImports` now makes a small allocation after each refusal: the first placement fits (512 MiB reserved, the
+same 51 groups, 8125 MiB held), logits bit-identical.
 
 ### 233.4 Decode and prefill at similar VRAM (§230's `flash.sh`, 1723-token prompt, 64 tokens, `bench/results/s233/flash.txt`)
 
