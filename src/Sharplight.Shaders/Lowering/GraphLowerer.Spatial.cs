@@ -483,7 +483,7 @@ public sealed partial class GraphLowerer
             return;
         }
 
-        if (TryLowerConvMatrix(n, nodes, epilogue, x, w, bias, y, common, name, parts))
+        if (TryLowerConvMatrix(n, fused?.Output ?? n.Output, nodes, epilogue, x, w, bias, y, common, name, parts))
         {
             return;
         }
@@ -814,8 +814,23 @@ public sealed partial class GraphLowerer
             macros.Add(("YS_N", y.Strides[0]));
         }
 
-        var k = Lib("spatial.slang", "resize", Macros([.. macros]));
         var tx = x;
+        // A part of a concatenation read by scaled conv_cl convolutions (#573, yolov10n's upsampled FPN maps): tiles of 16 (8) channels
+        // also store their range of its scaled channels-last form (YS, conv_ys.slang, as pool), so the readers skip its stage.
+        if (ConvOutputGap(y) == 0 && ScaledOutputFor(n.Output, y, C, C) is { } scaledOut)
+        {
+            long channelsPerGroup = ScaledOutputTileChannels(C);
+            long pixelsPerGroup = 256 / channelsPerGroup;
+            long pixels = OH * OW;
+            var ks = Lib("spatial.slang", "resize", Macros([.. macros, ("YS", true), ("YS_ONLY", scaledOut.Only), ("YS_C", channelsPerGroup),
+                .. ScaledOutputLayout(scaledOut.X, scaledOut.Exponents, C)]));
+            Emit($"resize {n.Output.Name}" + (scaledOut.Only ? " scaled out only" : " +scaled out"), [n],
+                [Always(ks, b => new Grid((uint)(Rows(b, tx) * (C * pixelsPerGroup / 256) * ((pixels + pixelsPerGroup - 1) / pixelsPerGroup))))],
+                [Pointer(x), Pointer(y), Pointer(scaledOut.X), Pointer(scaledOut.Exponents), CountArg(x, C * pixels)], [x], [y, scaledOut.X, scaledOut.Exponents]);
+            return;
+        }
+
+        var k = Lib("spatial.slang", "resize", Macros([.. macros]));
         Emit($"resize {n.Output.Name}", [n], [Always(k, b => new Grid(Grid.Div(Rows(b, tx) * C * OH * OW, 256)))],
             [Pointer(x), Pointer(y), CountArg(x, C * OH * OW)], [x], [y]);
     }

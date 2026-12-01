@@ -51,7 +51,7 @@ public class PixtralHfVisionTests
         var (maxAbs, _, rms) = Env.Compare(embeddings, expected);
         float range = expected.Max(MathF.Abs);
         Console.Error.WriteLine($"{name} ({where}): embeddings max |diff| {maxAbs:E2} of range {range:F2}, relative rms {rms:E2}");
-        // Measured on the RTX 4090 (#286): 4.9e-3 (Vulkan) and 2.7e-3 (CUDA) at most; the CPU 1.3e-5.
+        // Measured on the RTX 4090 (#286): 4.9e-3 (Vulkan) and 2.7e-3 (CUDA) at most; on the RTX PRO 6000 (#498) 6.3e-3 and 4.2e-3; the CPU 1.3e-5.
         Assert.True(rms < (gpu ? 1e-2 : 1e-3), $"embeddings relative rms {rms}");
 
         // The processor's chat template text (one [IMG] placeholder), rendered with the tokenizer's BOS as the serving path does. Ministral's

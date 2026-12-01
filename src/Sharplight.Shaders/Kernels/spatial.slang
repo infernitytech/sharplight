@@ -164,7 +164,25 @@ void pad(uint3 dtid : SV_DispatchThreadID, uniform PadParams p)
 //                                                 (NEAREST: 0 round_prefer_floor 1 round_prefer_ceil 2 floor 3 ceil)
 //         RIY RIX: nearest source index per output row / column (host-computed, exact ties; the GPU fallback without them
 //                  recomputes the coordinates with div_rn)
-struct ResizeParams { float* x; float* y; uint total; };
+// YS / YS_ONLY (#573): also (or only) y's scaled channels-last form for scaled conv_cl readers (conv_ys.slang, as pool; params
+// ys / ye; y dense).
+#ifndef YS
+#define YS 0
+#endif
+#if YS
+#define YS_O C
+#include "conv_ys.slang"
+#endif
+struct ResizeParams
+{
+    float* x;
+    float* y;
+#if YS
+    uint4* ys;
+    uint8_t* ye;
+#endif
+    uint total;
+};
 #ifndef YS_N
 #define YS_N (C * OH * OW)
 #endif
@@ -210,19 +228,10 @@ int nearest_pixel(float v)
 #endif
 }
 
-[shader("compute")]
-[numthreads(256, 1, 1)]
-void resize(uint3 dtid : SV_DispatchThreadID, uniform ResizeParams p)
+// Resized value of output (n, c, oy, ox).
+float resize_output(float* x, uint n, uint c, uint oy, uint ox)
 {
-    uint idx = dtid.x;
-    if (idx >= p.total) return;
-    uint ox = idx % OW;
-    uint t = idx / OW;
-    uint oy = t % OH;
-    uint nc = t / OH;
-    uint c = nc % C, n = nc / C;
-    float* xp = p.x + uint64_t(n) * XS_N + uint64_t(c) * XS_C;
-    uint64_t yi = uint64_t(n) * YS_N + (idx - n * (C * OH * OW));
+    float* xp = x + uint64_t(n) * XS_N + uint64_t(c) * XS_C;
     float sh = div_rn(float(OH), float(H)), sw = div_rn(float(OW), float(W));
     float fy = orig_coord(float(oy), sh, float(OH), float(H));
     float fx = orig_coord(float(ox), sw, float(OW), float(W));
@@ -236,14 +245,46 @@ void resize(uint3 dtid : SV_DispatchThreadID, uniform ResizeParams p)
     float v10 = xp[y1 * XS_H + x0 * XS_W], v11 = xp[y1 * XS_H + x1 * XS_W];
     float top = v00 * (1.0 - dx) + v01 * dx;
     float bot = v10 * (1.0 - dx) + v11 * dx;
-    p.y[yi] = top * (1.0 - dy) + bot * dy;
+    return top * (1.0 - dy) + bot * dy;
 #elif defined(RIY)
     // Host-computed source indices (exact CPU / ONNX Runtime float math, so round-half ties match; #67).
-    p.y[yi] = xp[RS_IY[oy] * XS_H + RS_IX[ox] * XS_W];
+    return xp[RS_IY[oy] * XS_H + RS_IX[ox] * XS_W];
 #else
     int iy = clamp(nearest_pixel(fy), 0, H - 1);
     int ix = clamp(nearest_pixel(fx), 0, W - 1);
-    p.y[yi] = xp[iy * XS_H + ix * XS_W];
+    return xp[iy * XS_H + ix * XS_W];
+#endif
+}
+
+[shader("compute")]
+[numthreads(256, 1, 1)]
+void resize(uint3 dtid : SV_DispatchThreadID, uniform ResizeParams p)
+{
+#if YS
+    // Tiles of 16 (8) channels x 16 (32) pixels, then the tile's scaled form (conv_ys.slang); p.total counts N * C * OH * OW.
+    uint t = dtid.x % 256;
+    YsTile tile = ys_tile(dtid.x / 256, OH * OW);
+    uint r = tile.r0 + t % YS_PX;
+    uint batch = p.total / (C * OH * OW);
+    if (r < OH * OW && tile.n < batch)
+    {
+        uint c = tile.cg * YS_C + t / YS_PX;
+        float v = resize_output(p.x, tile.n, c, r / OW, r % OW);
+#if !YS_ONLY
+        p.y[(uint64_t(tile.n) * C + c) * (OH * OW) + r] = v;
+#endif
+        sYs[t / YS_PX][t % YS_PX] = v;
+    }
+    ys_pack(t, tile, OH * OW, batch, p.ys, p.ye);
+#else
+    uint idx = dtid.x;
+    if (idx >= p.total) return;
+    uint ox = idx % OW;
+    uint t = idx / OW;
+    uint oy = t % OH;
+    uint nc = t / OH;
+    uint c = nc % C, n = nc / C;
+    p.y[uint64_t(n) * YS_N + (idx - n * (C * OH * OW))] = resize_output(p.x, n, c, oy, ox);
 #endif
 }
 #endif

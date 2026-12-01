@@ -149,7 +149,8 @@ internal sealed partial class ClipGgufMapping : IGgufArchitectureMapping, IGgufW
                 ["merger.norm.type"] = "rms", ["merger.row_separator"] = true, ["merger.boundary"] = true, ["image_positions"] = "sequential",
             }),
         // Hunyuan v4 Flash (Hy4-flash's vision tower, rmsnorm_mlp_adapter): HunyuanVL's SigLIP-shaped trunk (LayerNorm with the text model's
-        // rms_norm_eps, tanh GELU: llama.cpp's FFN_GELU, the reference's bias_activation_fusion) on the learned position grid of
+        // rms_norm_eps, tanh GELU: llama.cpp's FFN_GELU, the reference's bias_activation_fusion; kept by #584, the tower was trained with tanh,
+        // see docs/model-support.md "Real tower (#481)") on the learned position grid of
         // max_image_size / patch_size (class row dropped by the converter), resampled as llama.cpp does, half-pixel with the scale factor
         // (n + 0.1) / grid; the projector mm.pre_norm (RMS) → 2×2 convolution mm.0 → exact GELU → 1×1 convolution mm.2 → newline column
         // v.image_newline after every row, no output projection or boundary rows. The chat template frames the placeholder with

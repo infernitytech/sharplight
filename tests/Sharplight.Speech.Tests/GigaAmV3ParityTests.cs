@@ -74,8 +74,8 @@ public sealed class GigaAmV3ParityTests
 
     /// <summary>
     /// The encoder output matches the reference encoder (relative to its largest value) at the default precision. On GPUs with tensor cores
-    /// the f16 GEMM activations move the CTC revisions by up to 2.0e-3 relative (CUDA, RTX PRO 4500, #278; tokens and text exact), so the GPU
-    /// bound is 5e-3; <see cref="GpuEncoderMatchesReferenceWithF32Products"/> checks the graph itself tightly.
+    /// the f16 GEMM activations move the CTC revisions by up to 2.0e-3 relative on CUDA (RTX PRO 4500, #278) and 3.8e-3 on
+    /// Vulkan (RTX PRO 6000, #489; tokens and text exact), so the GPU bound is 5e-3; <see cref="GpuEncoderMatchesReferenceWithF32Products"/> checks the graph itself tightly.
     /// </summary>
     [Theory]
     [MemberData(nameof(Cases))]

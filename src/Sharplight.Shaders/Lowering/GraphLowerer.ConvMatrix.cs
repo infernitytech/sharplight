@@ -117,7 +117,11 @@ public sealed partial class GraphLowerer
     }
 
     /// <summary>Lowers a (non-depthwise) conv through conv_cm when <see cref="ChooseConvMatrixForm"/> allows; false otherwise.</summary>
-    private bool TryLowerConvMatrix(Node n, Node[] nodes, ConvEpilogueCode? epilogue, TensorRef x, TensorRef w, TensorRef? bias, TensorRef y,
+    /// <remarks>
+    /// When scaled conv_cl convolutions read <paramref name="output"/> (y's value), the store (or the split-K reduce) also writes their
+    /// scaled channels-last input (<see cref="ScaledOutputFor"/>, #587: RGB stems such as yolov10n's /model.0 feeding conv_cl).
+    /// </remarks>
+    private bool TryLowerConvMatrix(Node n, Value output, Node[] nodes, ConvEpilogueCode? epilogue, TensorRef x, TensorRef w, TensorRef? bias, TensorRef y,
         (string, object)[] common, string name, ConvConcatParts? parts = null)
     {
         long G = n.Attributes.Get("groups", 1L);
@@ -169,9 +173,11 @@ public sealed partial class GraphLowerer
             macros.AddRange([("X2_C0", parts!.FirstChannels), ("X2S_N", second.Strides[0]), ("X2S_C", second.Strides[1]), ("X2S_H", second.Strides[2]),
                 ("X2S_W", second.Strides[3])]);
         }
-        string label = $"{name} {form.Parts switch { 4 => hiOnly ? "scaled-f16" : "split-f16", 3 => "bf16x6", 2 => "bf16x3", _ => "f16" }} cm{(second is null ? "" : " parts")}";
+        var scaledOut = ScaledOutputFor(output, y, w.Shape[0], OG);
+        string label = $"{name} {form.Parts switch { 4 => hiOnly ? "scaled-f16" : "split-f16", 3 => "bf16x6", 2 => "bf16x3", _ => "f16" }} cm{(second is null ? "" : " parts")}"
+                       + (scaledOut is null ? "" : scaledOut.Value.Only ? " scaled out only" : " +scaled out");
         EmitConvMatrix(label, nodes, "conv_cm.slang", "conv_cm", macros, epilogue, x, weightArgs, scaleArgs, scaleReads, bias, y, G, OG, HW, K, bound,
-            tileRows, form.TileColumns, form.TileK);
+            tileRows, form.TileColumns, form.TileK, scaledOut: scaledOut is { } so ? (so.X, so.Exponents) : null, scaledOnly: scaledOut is { Only: true });
         return true;
     }
 

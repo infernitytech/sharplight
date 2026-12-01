@@ -20,6 +20,7 @@
 //            scale across steps while the values fit it (split_b), so the products accumulate on the tensor cores like TF32's.
 // Same layout and macros as conv_gemm (conv.slang): x [N, C, H, W] strided (XS_*), w [O, CG, KH, KW] dense (WFMT
 // f32/f16/bf16), y [N, O, HO, WO] dense per batch item (Y_GAP, conv_epilogue.slang). SPLITK > 1 writes partials [SPLITK][N][O][HO*WO] for conv_splitk_reduce.
+// YS / YS_ONLY / YS_PS / YS_EN (conv_epilogue.slang, #587): the store also writes y's scaled channels-last form (SPLITK 1 only).
 // TAP_MAJOR = 1 (PARTS 4): the reduction runs tap-major, k = (kh * KW + kw) * CG + c (the host reorders the split weights); with
 // CG % 8 == 0 a staged item of 8 k is 8 channels of one input pixel, otherwise its position is stepped per value.
 // Extra macros: PARTS (1-3) FRAG_N (1 or 2 pixel fragments per subgroup) WARPS_M (1 or 2) A_VEC (K % 8 == 0: weights loaded in groups of 8) SPLITK KPS (K per split,
@@ -130,8 +131,21 @@ struct ConvParams
 #if EPI_ARGS > 1
     float* e1;
 #endif
+#if YS
+    uint4* ys;     // y's scaled channels-last form (conv_epilogue.slang)
+    uint8_t* ye;
+#endif
     uint N;
 };
+#if YS && SPLITK > 1
+#error "conv_cm: the scaled output form is written by conv_splitk_reduce when K is split"
+#endif
+#ifndef YS_PS
+#define YS_PS (O / 8)
+#endif
+#ifndef YS_EN
+#define YS_EN (O / 8 * HO * WO)
+#endif
 
 // CONV_FRAG8 (DeviceFeatures.MatrixF16Small, Metal simdgroup_matrix; the f16 form PARTS 1 and the split f16 form PARTS 4): each
 // 16x16 tile is 2 x 2 fragments of 8x8 over K steps of 8, and the tiles are staged as half arrays (Slang's Metal target cannot load
@@ -818,6 +832,12 @@ void conv_cm(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Conv
     [ForceUnroll]
     for (int i = 0; i < FRAG_M; i++)
     {
+        // Row blocks past OG in every subgroup (narrow convs: 16 or 32 output channels on a 64-row tile) store nothing; the test is
+        // uniform over the workgroup (wm >= 0), so their barriers can be skipped.
+        if (mBase + i * 16 >= OG)
+        {
+            continue;
+        }
         [ForceUnroll]
         for (int j = 0; j < FRAG_N; j++)
         {
@@ -884,7 +904,7 @@ void conv_cm(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Conv
             [ForceUnroll]
             for (uint e = 0; e < 8; e++)
             {
-                if (inside[e])
+                if (inside[e] && !YS_ONLY)
                 {
 #if Y_GAP
                     p.y[at[e] + yGap[e]] = vs[e];
@@ -893,6 +913,39 @@ void conv_cm(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Conv
 #endif
                 }
             }
+#if YS
+            // The scaled channels-last form of the stored values (#587, as conv_cl's store): the final values back into the
+            // subgroup's slice (each lane over the elements it read), then lane l packs the 8-channel item l % 2 of pixel l / 2 of the
+            // 16 x 16 tile; a pixel's two 16-byte items are adjacent lanes.
+            [ForceUnroll]
+            for (uint e = 0; e < 8; e++)
+            {
+                sC[sg * 256 + lane + e * 32] = vs[e];
+            }
+            GroupMemoryBarrierWithWaveSync();
+            {
+                uint px = lane / 2;
+                uint half8 = lane % 2;
+                uint m = mBase + wm + i * 16 + half8 * 8;
+                uint col = colBase + wn + j * 16 + px;
+                if (m < OG && col < NC)
+                {
+                    float iv[8];
+                    [ForceUnroll]
+                    for (uint q = 0; q < 8; q++)
+                    {
+                        iv[q] = sC[sg * 256 + (half8 * 8 + q) * 16 + px];
+                    }
+                    uint n = col / HW;
+                    uint r = col - n * HW;
+                    uint o8 = (g * OG + m) / 8;
+                    uint4 packed;
+                    uint ex = conv_scaled_item(iv, packed);
+                    STORE16A(p.ys + (uint64_t(n) * HW + r) * YS_PS + o8, packed);
+                    p.ye[uint64_t(n) * YS_EN + uint64_t(o8) * HW + r] = uint8_t(ex);
+                }
+            }
+#endif
             GroupMemoryBarrierWithGroupSync();
         }
     }

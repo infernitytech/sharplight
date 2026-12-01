@@ -169,6 +169,9 @@ public sealed unsafe class VulkanSegment : IStreamedSegment, IPartialOutputSegme
     /// <summary>Clears <see cref="ProfileData"/>.</summary>
     public void ResetProfile() => ProfileData.Clear();
 
+    /// <summary>The full labels of the program's launches, in program order (tests count launches the profile keys merge).</summary>
+    internal IEnumerable<string> LaunchLabels => _program.Launches.Select(l => l.Name);
+
     /// <summary>Formats <see cref="ProfileData"/> as a table, heaviest first.</summary>
     public string ProfileReport(int top = 30)
     {

@@ -644,7 +644,17 @@ The gap to libmtmd is libmtmd's (it is 9.8e-4 / 2.4e-3 from transformers: its CP
 image processor resizes bicubically on purpose ("config has `resample=1`, but the original implementation never uses it") and Sharplight's
 bicubic resize reproduces it. GELU: the config's `hidden_act` is "gelu" and transformers, vLLM and SGLang use it (exact), llama.cpp uses tanh
 (`bias_activation_fusion`); Sharplight follows llama.cpp. Exact would move the rows 2.4e-2 / 1.2e-2 rms, within the IQ2 text model's noise
-(section 26); #584. `HyV4FlashVisionTests` (files in `~/models/gguf/Hy4-flash-AD-mrope`).
+(section 26). **Decision (#584): tanh.** Tencent publishes no modeling code of its own (tencent/Hy4-flash at 1e3e400 and
+github.com/Tencent-Hunyuan/Hy4-flash hold only `finetune/`, which imports PR 50903's classes and freezes the ViT by default, `freeze_vit=True`),
+so the weights' activation follows from how they were trained. (1) The `vision_config` is a Megatron `TransformerConfig` dump
+(`bias_activation_fusion`, `hidden_dropout`, `add_patchemb_bias`; `train_vl.py` calls the internal module `model.vit`), and Megatron-core's MLP
+with `bias_activation_fusion` and `activation_func == F.gelu` calls `bias_gelu_impl` (`megatron/core/transformer/mlp.py`), whose
+`fused_bias_gelu.py` is the tanh form ("this function is tanh approximation of gelu"), so "gelu" + fusion trained with tanh. (2) The tower is
+adapted from SigLIP2-So400m-Patch16-Res512 (model card), which was pre-trained with tanh: big_vision's `MlpBlock` calls `nn.gelu(x)`
+(`jax.nn.gelu(x, approximate=True)`), and transformers' `Siglip2VisionConfig` defaults to `gelu_pytorch_tanh` (google/siglip2-so400m-patch16-512's
+config names none). The ports' exact GELU reads the config key literally; llama.cpp's reading matches the training. Not measured on a
+higher-precision text model (none available; the difference is below the IQ2 file's noise). `HyV4FlashVisionTests` (files in
+`~/models/gguf/Hy4-flash-AD-mrope`).
 
 **gemma3 and idefics3 (#86, 2026-11-27).** `gemma3` (Gemma 3 4B/12B/27B): the SigLIP tower on the fixed `clip.vision.image_size` square (Pillow
 bilinear resize), trunk post-norm `v.post_ln`, 4×4 average pooling (`merger.pool.scale` `mean`), the soft-embedding RMS norm `mm.soft_emb_norm`
@@ -861,7 +871,18 @@ On an RTX 4090 (#286, `SHARPLIGHT_TEST_PROVIDER=vulkan|cuda`), relative RMS of t
 
 pixtral-12b's text model (23.1 GiB of weights and state) does not fit a 24 GB card next to the tower, so 38 of its 43 placement groups ran on
 the GPU and the last 5 on the CPU (the tower entirely on the GPU); the test does this only after the placement without a fallback has failed. The
-test's GPU limits are 1e-2 and a near tie below 0.1 at step 16 or later. Not measured: pixtral-12b entirely on one GPU.
+test's GPU limits are 1e-2 and a near tie below 0.1 at step 16 or later.
+
+Entirely on one GPU (#498, 2026-12-01, RTX PRO 6000 Blackwell 96 GB, driver 610.57; no fallback device, the placement without one succeeded, i.e. no
+"Offloading the rest to the CPU"; device memory over the test class peaked 25.5 / 25.7 GiB above the idle level):
+
+| Checkpoint | Vulkan | CUDA |
+|---|---|---|
+| Ministral-3-3B-Instruct-2512-BF16 | 5.5e-3, 48 of 48 | 3.9e-3, 48 of 48 |
+| pixtral-12b BF16 | 6.3e-3, 64 of 64 | 4.2e-3, 64 of 64 |
+
+The embeddings are further from the reference than on the RTX 4090. That is not a later change: #286's commit (bef40069) gives the same figures to
+all printed digits on this card. The tower ran entirely on the GPU on both machines, so it is not the offload either; the cause was not traced further.
 
 **kimivl / kimik25 / kimik31 (#131, 2026-11-27).** MoonViT, the tower of Kimi-VL-A3B (`kimivl`, text `deepseek2`), Kimi K2.5 (`kimik25`, text
 `deepseek2`) and Kimi K3.1 (`kimik31`, text `kimi-k31`), all on the canonical `latent_decoder`, which now takes a vision tower (primary or `mmproj`
@@ -2098,8 +2119,8 @@ adapter, the model knowledge lives in the importers, and only the feature extrac
 | Moonshine tiny, base | Hugging Face `moonshine`; `.slm` | **supported** (CPU and Vulkan) | transformers (encoder output, token-exact greedy ids) | hf/moonshine-{tiny,base}, audio/jfk.wav, audio/librispeech-1272-128104-0004.wav |
 | Parakeet CTC (parakeet-ctc-0.6b; 1.1b maps the same way) and TDT (parakeet-tdt-0.6b-v3); RNN-T maps but is not verified | Hugging Face `parakeet_ctc`, `parakeet_tdt`, `parakeet_rnnt` (transformers format); `.slm` | **supported** (CPU and Vulkan) | transformers (NeMo log-mel features, encoder output, token-exact greedy CTC / TDT ids) | hf/parakeet-ctc-0.6b, hf/parakeet-tdt-0.6b-v3 |
 | GigaAM-v4 (RNN-T main revision, CTC `ctc` branch; e2e head) | Hugging Face `gigaam` (ai-sage's remote-code layout, read without the code); `.slm` | **supported** (CPU, Vulkan, CUDA) | GigaAM's remote code in float32 (torchaudio log-mel features, encoder output, token-exact greedy RNN-T / CTC ids and text) | hf/GigaAM-v4, hf/GigaAM-v4-ctc |
-| GigaAM-Multilingual-v2 (21 languages, language-conditioned; e2e head) | Hugging Face `gigaam`; `.slm` | **supported** (CPU, Vulkan on llvmpipe; NVIDIA GPUs with #278; section 40.1) | GigaAM's remote code in float32 with the request's language (encoder output, token-exact greedy RNN-T ids and text) | hf/GigaAM-Multilingual-v2, audio/librivox-rotkaeppchen-de.wav |
-| GigaAM-v3 (`e2e_rnnt` = main, `e2e_ctc`, `rnnt`, `ctc` branches) | Hugging Face `gigaam` (`pytorch_model.bin`, read without the code); `.slm` | **supported** (CPU; GPUs: #278) | GigaAM's remote code in float32 (log-mel features, encoder output, token-exact greedy RNN-T / CTC ids and text; section 41) | hf/GigaAM-v3-{e2e-rnnt,e2e-ctc,rnnt,ctc} |
+| GigaAM-Multilingual-v2 (21 languages, language-conditioned; e2e head) | Hugging Face `gigaam`; `.slm` | **supported** (CPU, Vulkan, CUDA; section 40.1) | GigaAM's remote code in float32 with the request's language (encoder output, token-exact greedy RNN-T ids and text) | hf/GigaAM-Multilingual-v2, audio/librivox-rotkaeppchen-de.wav |
+| GigaAM-v3 (`e2e_rnnt` = main, `e2e_ctc`, `rnnt`, `ctc` branches) | Hugging Face `gigaam` (`pytorch_model.bin`, read without the code); `.slm` | **supported** (CPU, Vulkan, CUDA) | GigaAM's remote code in float32 (log-mel features, encoder output, token-exact greedy RNN-T / CTC ids and text; section 41) | hf/GigaAM-v3-{e2e-rnnt,e2e-ctc,rnnt,ctc} |
 | Canary (canary-1b-v2) | Hugging Face `canary` (transformers format); `.slm` | **supported** (CPU and Vulkan; transcription and translation prompts, no timestamps) | transformers (encoder output, token-exact greedy ids of an English transcription with punctuation) | hf/canary-1b-v2 |
 | Cohere Transcribe (cohere-transcribe-03-2026, 14 languages) | Hugging Face `cohere_asr` (the Hub layout with NeMo tensor names and transformers' own `save_pretrained` layout); `.slm` | **supported** (CPU, Vulkan, CUDA; transcription with punctuation, recordings over 35 s split on the waveform, no timestamps; section 13.5) | transformers' native `cohere_asr` (features, projected encoder output, token-exact greedy ids on 7 recordings in 5 languages incl. chunked 45-60 s recordings) | hf/cohere-transcribe-03-2026, hf/tiny-random-cohere-asr |
 | Qwen3-ASR (1.7B), Voxtral Mini 3B: audio language models | Hugging Face (`qwen3_asr` original and `-hf` layouts, `voxtral` with `tekken.json`); transcribe.cpp `qwen3_asr` GGUF | **supported** (CPU and Vulkan), section 13.2 | transformers (token-exact greedy ids) | hf/Qwen3-ASR-1.7B[-hf], speech-gguf/Qwen3-ASR-1.7B-F16.gguf, hf/Voxtral-Mini-3B-2507 |
@@ -3462,7 +3483,7 @@ column says what is missing), **community only**, **not run** (selected, not rea
 | 10 | CohereLabs/cohere-transcribe-03-2026 | Cohere Labs | 2026-03-24 | 94k / 1.2k | HF `cohere_asr` (gated, auto), handy-computer GGUF | **verified (2026-11-19)**: FastConformer encoder projected to a transformer decoder, token-exact greedy vs transformers on CPU, Vulkan and CUDA, 35 s waveform chunking (section 13.5); Apache-2.0. The `cohere-transcribe-arabic-07-2026` variant could not be checked (the gate is not approved for the machine's token: HTTP 403) |
 | 11 | ibm-granite/granite-speech-5.0-2b | IBM | 2026-10-07 | 11k / 85 | HF `granite_speech` (2.3 B) | needs arch: conformer encoder + window Q-former projector + Granite LLM (the Granite text model is supported) |
 | 12 | google/medasr | Google | 2025-12-18 | 7k / 389 | HF `lasr_ctc` (105 M, gated, auto) | needs arch: LASR conformer CTC; Health AI license |
-| 13 | ai-sage/GigaAM-v3 | Sber | 2025-11-19 | 342k / 210 | `pytorch_model.bin` (`gigaam`, MIT) | **verified** (CPU) in section 41 (#279): all four revisions (e2e / raw, RNN-T / CTC) |
+| 13 | ai-sage/GigaAM-v3 | Sber | 2025-11-19 | 342k / 210 | `pytorch_model.bin` (`gigaam`, MIT) | **verified** (CPU, Vulkan, CUDA) in section 41 (#279): all four revisions (e2e / raw, RNN-T / CTC) |
 | 14 | nvidia/parakeet-ctc-1.1b | NVIDIA | 2023-12-28 | 47k / 67 | HF `parakeet_ctc`, NVIDIA's own `q8_0.gguf` | not run (maps like the verified parakeet-ctc-0.6b) |
 | 15 | moonshine-ai/moonshine-streaming-medium | Moonshine AI | 2026-01-06 | 44k / 35 | HF `moonshine_streaming` | needs arch: sliding-window streaming encoder |
 | 16 | kyutai/stt-2.6b-en | Kyutai | 2025-06-06 | 0 / 128 | safetensors (moshi) | needs arch: Mimi-token delayed-stream LM (the Mimi codec is supported) |
@@ -4826,7 +4847,7 @@ are on the CUDA provider; the llama.cpp reference is upstream HEAD 115deee (2026
 | 8 | incoai/Inkling-2-Mini-DFlash2 | drafter | 9k / 39 | HF `DFlash2DraftModel` (`qwen3`) | **fixed + verified** (#193): imports as a `dflash` draft model (`DflashHfMapping`), the `draft` source of Inkling-2-Mini (IQ4_NL, CUDA): greedy output with speculation equals the output without, 78.0 % of the drafts accepted |
 | 9 | eltokh7/inkling-2-mini-decision | decision | 511 / 111 | `inkling2_loop_text` | rejected: 693 `attn_res.*` tensors unmapped (a text-only Inkling export with another layout); not inspected further |
 | 10 | gustavecortal/PhiloLM, internlm/Sage-Interaction | text, omni | 1.5k, 435 | `philolm`, `minicpmo` | rejected: model_type not supported (MiniCPM-o: #171) |
-| 11 | ai-sage/GigaAM-v4, GigaAM-Multilingual-v2 | speech to text | 1.8k / 50 | `gigaam` | GigaAM-v4 **verified** (CPU) in section 40 (#195); Multilingual-v2 **verified** (CPU) in section 40.1 (#270) |
+| 11 | ai-sage/GigaAM-v4, GigaAM-Multilingual-v2 | speech to text | 1.8k / 50 | `gigaam` | GigaAM-v4 **verified** (CPU, Vulkan, CUDA) in section 40 (#195); Multilingual-v2 **verified** (CPU, Vulkan, CUDA) in section 40.1 (#270) |
 | 12 | tokenaii/Replica-Harf-EG / -SA | text to speech | 166k, 103k | `omnivoice` fine-tunes without `audio_tokenizer/`, TokenAI custom non-commercial licence | **fixed + verified** (EG; SA loads): the codec folder was missing (the omnivoice package takes the base model's); section 33.3. #194 |
 | 13 | Ekam/Libra-TTS, n4ze3m/tiny-voca, Zyphra/ZONOS3-Mini, KittenML/kitten-tts-2 | text to speech | | `libra-tts`, own formats, ONNX | rejected / not checked (as section 23.4) |
 | 14 | hindsight-ai/hs-embed-1 | embeddings | 39k / 10 | ModernBERT (mmBERT-small) F32, mean pooling | **verified**, no code change: 8 texts tokenized identically, cosine to sentence-transformers above 0.9999995 on CPU and CUDA (`ReferenceTests.Embeddings`, new fixture); catalog entry `hs-embed-1` (companion of hs-rerank-1) |
@@ -5523,8 +5544,11 @@ archive.org `maerchen_grimm_1406_librivox`, `grimm_10_rotkaeppchen_64kb.mp3`, `f
 
 CUDA (#278, RTX PRO 4500 Blackwell): greedy e2e ids and text identical on all five cases. Encoder max abs error at the default precision
 (f16 GEMM activations) 2.3e-3 - 2.5e-3, jfk @ ru-en 4.4e-3 (1.2e-3 of the largest value; an RTX 4090 on Vulkan gave up to 2.1e-3 relative in
-the #270 review), with `matrix_f16` disabled 6.5e-6 - 1.7e-5; the GPU bound of `EncoderMatchesReference` is 5e-3 relative. Vulkan on a real
-NVIDIA GPU: #489. Tests: `GigaAmParityTests` (also `UnknownLanguageIsRejected`: "ja" throws,
+the #270 review), with `matrix_f16` disabled 6.5e-6 - 1.7e-5; the GPU bound of `EncoderMatchesReference` is 5e-3 relative.
+
+Vulkan (#489, RTX PRO 6000 Blackwell, driver 610.57): greedy e2e ids and text identical on all five cases, and the `.slm` package transcribes
+jfk like its source. Encoder max abs error at the default precision 2.4e-3 - 5.1e-3 (at most 1.4e-3 of the largest value, jfk @ ru-en), with
+`matrix_f16` disabled 6.6e-6 - 2.1e-5, with `MatrixPrecision.Full` 1.1e-5 - 3.0e-5. Tests: `GigaAmParityTests` (also `UnknownLanguageIsRejected`: "ja" throws,
 "kz" decodes like "kk"), `SpeechPackageTests.OtherFamiliesPackageAndTranscribeLikeTheirSources`. Catalog: `gigaam-multilingual-v2`.
 
 ## 41. GigaAM-v3 (2026-11-29, issue #279)
@@ -5572,8 +5596,18 @@ CUDA (#278, RTX PRO 4500 Blackwell): greedy ids and text identical on all three 
 | `matrix_f16` disabled (f32 products) | 2.3e-6 - 4.0e-6 | 4.2e-6 - 1.6e-5 | 1.9e-6 - 3.6e-6 | 3.2e-6 - 2.0e-5 |
 
 As with v4-ctc, the CTC revisions amplify the f16 activations most (up to 2.0e-3 of the largest value): `EncoderMatchesReference` allows
-5e-3 relative on GPUs, `GpuEncoderMatchesReferenceWithF32Products` 1e-4. Vulkan on a real NVIDIA GPU: #489. Tests: `GigaAmV3ParityTests`. Catalog: `gigaam-v3`, `gigaam-v3-e2e-ctc`,
-`gigaam-v3-rnnt`, `gigaam-v3-ctc` (pinned revisions).
+5e-3 relative on GPUs, `GpuEncoderMatchesReferenceWithF32Products` 1e-4.
+
+Vulkan (#489, RTX PRO 6000 Blackwell, driver 610.57): greedy ids and text identical on all three clips for all four revisions. Encoder max
+abs error:
+
+| Encoder run on Vulkan | e2e_rnnt | e2e_ctc | rnnt | ctc |
+|---|---|---|---|---|
+| default (f16 GEMM activations) | 8.1e-4 - 9.7e-4 | 1.1e-3 - 1.9e-3 | 5.4e-4 - 9.3e-4 | 7.6e-4 - 4.4e-3 |
+| `matrix_f16` disabled (f32 products) | 3.4e-6 - 9.6e-6 | 6.0e-6 - 7.3e-5 | 2.7e-6 - 5.9e-6 | 4.5e-6 - 8.6e-5 |
+
+The 29 s LibriSpeech recording on the ctc revision is the closest to both bounds: 3.8e-3 and 7.3e-5 of the largest value (that revision's other
+clips at most 9.1e-4 and 8.4e-6). Tests: `GigaAmV3ParityTests`. Catalog: `gigaam-v3`, `gigaam-v3-e2e-ctc`, `gigaam-v3-rnnt`, `gigaam-v3-ctc` (pinned revisions).
 
 ## 42. 3D: VGGT multi-view reconstruction (2026-11-30, issue #229)
 

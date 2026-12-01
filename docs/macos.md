@@ -123,7 +123,7 @@ and step times: artifact `logs/macos-ci-551-run46478640295.tar.gz`; the last run
   before. If it started from `rest`'s 223 MB blob, growing past the cap would have removed it (inferred).
 - **Core failures:** the visible annotations (truncated, 80 of 247) are pipeline creations failing with `ErrorInitializationFailed`
   (47 in `DataOpTests`: `gen.slang` 32, `elementwise.slang` 11, `topk.slang` 4; 1 in `RowInvarianceTests`, `moe.slang`) and `ErrorDeviceLost` (`RowInvarianceTests` 21, `StatefulTests` 9, `DataOpTests` 2).
-  The cause is not known, and core wrote no result file in the runs before, so it is not known when it started either (#580).
+  The cause is not known, and core wrote no result file in the runs before, so it is not known when it started either (#580, read below).
 
 #### First run with #569: [46533017556](https://github.com/infernitytech/sharplight/actions/runs/46533017556) (#570)
 
@@ -232,6 +232,32 @@ per-user compiler cache deleted before each variant except `memory-warm`:
 - **After the read:** the A/B job is removed, and the core and rest jobs delete the stale blob (`8d51d8fa...slc`, the
   `vulkan/pipeline_cache` entry of the artifact store) after restoring their kernel cache, so their saved caches stop carrying
   155-232 MB nothing reads. Raw notices: artifact `logs/macos-ci-582-run46562521952-tests.txt`.
+
+#### MoltenVK core: about 247 failed tests, every run since #549 (#580)
+
+- **When it started:** 46317118261 (9f5d78a7) had core at 814 / 813 / 0 failed / 1 skipped. The runs between hit core's box and wrote no
+  result file. 46533017556 (853f431f): 1107 / 859 / 247 / 1. [46554620458](https://github.com/infernitytech/sharplight/actions/runs/46554620458)
+  (08fb7c97, warm caches, a 155 MB driver blob in core's store): 1107 / 860 / 246 / 1, 94 min, the same tests with the same errors
+  and a 67 s device teardown. So the failures are reproducible, not a one-off.
+- **What fails:** almost only `DataOpTests` (pipeline creation `ErrorInitializationFailed` on `gen.slang`, `elementwise.slang`,
+  `topk.slang`; two `ErrorDeviceLost`), all 21 cases of `RowInvarianceTests.SharedInputBiasMatMul` (new since 9f5d78a7, `ErrorDeviceLost`,
+  also at k = 1024), `RowInvarianceTests.ExpertMatMul` (`moe.slang`), `StatefulTests.CachedAttentionLongPrefill` /
+  `CachedAttentionFewLongRows` (`ErrorDeviceLost`) and `RopeTests.AttentionFactor`. Each of these kernels passes on Metal (metal-core
+  1106 / 0) and the `gen.slang` / `topk.slang` kinds pass in `macos-vulkan` (other suites 900 / 0, quantized 538 / 1). In the console,
+  MoltenVK prints `[mvk-error] VK_ERROR_INITIALIZATION_FAILED: Compute pipeline compile failed (Error code 2):` for each one. If that is
+  Metal's `MTLLibraryErrorInternal` (2), the compiler failed rather than rejecting the MSL.
+- **Reading:** one device loss followed by failures for every later test of those classes that creates a pipeline (compile error) or
+  submits (device lost) fits these results. An invalid MSL per kernel does not fit them. Which test lost the device first is not known: xUnit lists failures by
+  class, and `xunit-exit` keeps the last 25 suspicious lines only. This is an inference from the results, not established.
+- **Changes (#580):** `xunit-run.py` prints an `xunit-trace <name>` notice for every suite: the first 12 failed tests in console order with
+  m:ss and their first message line, the first line of each driver-error kind with the 8 lines after it (where MoltenVK puts the
+  Metal compiler's text) and the minute of it, and the test process's RSS (peak, every 10 minutes with the runner's used swap, at
+  the first failure and the first driver error). `Gpu` in Sharplight.Vulkan.Tests opens a new shared device after any
+  `VkException` with `ErrorDeviceLost` (first-chance handler), so one loss no longer fails every test after it. It prints
+  `VK_ERROR_DEVICE_LOST: the device under test was lost; later tests open a new one (N so far)`, which the trace counts. The lost
+  device stays open until `DeviceTeardown`. #581's in-memory pipeline cache arrives in the same run.
+- **Next run:** the trace names the first loss (test, minute, MoltenVK's text). Whether later tests pass on a new device shows whether
+  the loss only cascades or Metal's compiler stays broken for the whole process. Follow-up: #588.
 
 ## Vulkan through MoltenVK
 
