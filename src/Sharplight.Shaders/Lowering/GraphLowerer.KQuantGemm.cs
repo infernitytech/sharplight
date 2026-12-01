@@ -36,9 +36,11 @@ public sealed partial class GraphLowerer
     /// </summary>
     private (long Min, long Max)? NativeKQuantSkinnyRange(DataType type, long n, long k, long skinnyMin, TensorRef w)
     {
+        // All of the skinny GEMM's rows or none: the callers drop its whole range (SHARPLIGHT_NATIVE_KQ_MIN_ROWS of 6-8 or a
+        // SHARPLIGHT_SKINNY_MAX_ROWS above 8 keep the skinny GEMM).
         long min = Math.Max(skinnyMin, NativeKQuantSkinnyMinRows);
-        long max = Math.Min(MatvecMaxRows, SkinnyMaxRowsFor(n, w));
-        if (min > max || min > MatvecMaxRows || !_compiler.CompilesCuda(_opt.Target) || CoopKQuantDecode || !UsesNativeKQuantDecode(type)
+        long max = SkinnyMaxRowsFor(n, w);
+        if (min != skinnyMin || min > max || max > MatvecMaxRows || min > MatvecMaxRows || !_compiler.CompilesCuda(_opt.Target) || CoopKQuantDecode || !UsesNativeKQuantDecode(type)
             || min <= InvariantRows || Math.Max(SkinnyMinRows, SkinnyHalfMinRows) > min || k % 256 != 0 || n < NativeKQuantColumns
             || !KQuantDecodeFits(NativeKQuantBlockBytes(type), k))
         {

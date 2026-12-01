@@ -1160,7 +1160,7 @@ internal static class DiagnosticSwitches
 
     /// <summary>
     /// <c>SHARPLIGHT_NATIVE_KQ_MIN_ROWS=n</c>: fewest rows the hand-written K-quant decode GEMM serves, or null for the default (the first batch past
-    /// the matvec: 9, and on CUDA C++ 5 where the int-dot matvec stops at 4 rows, #599). From 9 on it keeps the skinny GEMM at 5-8 rows.
+    /// the matvec: 9, and on CUDA C++ 5 where the int-dot matvec stops at 4 rows, #599). Above 5 it keeps the skinny GEMM at 5-8 rows.
     /// </summary>
     public static long? NativeKQuantMinRows { get; } = Read("SHARPLIGHT_NATIVE_KQ_MIN_ROWS") is { } v ? long.Parse(v, CultureInfo.InvariantCulture) : null;
 
