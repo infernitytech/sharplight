@@ -37,6 +37,11 @@ public sealed unsafe class CudaSegment : IStreamedSegment, IPartialOutputSegment
     private readonly HashSet<BufferDecl> _borrowedStates = [];
     /// <summary>Activation buffers shared with the model's other segments on this device (see <see cref="SharedArena{T}"/>).</summary>
     private readonly Dictionary<BufferDecl, SharedArenaBuffer<CudaBuffer>> _sharedArenas = [];
+    /// <summary>
+    /// The cuBLASLt workspace of the library GEMMs (<see cref="CudaBlas"/>), shared with the other segments of this segment's sharing scope on
+    /// the device (they run one at a time); null while the segment has no library launch (#607).
+    /// </summary>
+    private SharedArenaBuffer<CudaBuffer>? _blasWorkspace;
     /// <summary>With <see cref="CompileOptions.StreamWeights"/>: the weight buffers, copied in at every execution (see <see cref="StreamWeights"/>).</summary>
     private readonly List<BufferDecl> _streamedWeights = [];
     private IReadOnlyDictionary<BufferDecl, (int Rank, long Bytes)>? _streamRanks;
@@ -195,6 +200,11 @@ public sealed unsafe class CudaSegment : IStreamedSegment, IPartialOutputSegment
             foreach (var b in program.Buffers)
             {
                 bytes += AllocateBuffer(b);
+            }
+
+            if (HasLibraryLaunches(program))
+            {
+                bytes += AcquireBlasWorkspace();
             }
 
             DeviceMemoryBytes = bytes;
@@ -406,6 +416,41 @@ public sealed unsafe class CudaSegment : IStreamedSegment, IPartialOutputSegment
         sharedStates?.Add(b.State!, _alloc[b]);
         return b.Bytes;
     }
+
+    /// <summary>Whether a launch of <paramref name="program"/> may run a library GEMM (<see cref="Shaders.LibraryKernel"/>; their code is never compiled in the background).</summary>
+    private static bool HasLibraryLaunches(KernelProgram program)
+        => program.Launches.Concat(program.ResetLaunches).Any(l => l.Variants.Any(v => v.Kernel.IsReady && Shaders.LibraryKernel.TryParse(v.Kernel.Code, out _, out _)));
+
+    /// <summary>
+    /// Takes the cuBLASLt workspace of this segment's sharing scope on the device (<see cref="_blasWorkspace"/>); returns the bytes newly
+    /// allocated. Segments of one scope run one after another (<see cref="CudaDevice.PendingOf"/>) and a segment orders its own library GEMMs
+    /// (<see cref="BatchLanes"/>, <see cref="LaunchWithEdges"/>), so one workspace per scope is never used by two GEMMs at once; segments of
+    /// different scopes (two compiled models) run side by side and get their own (#607). Segments compiled without a scope share the
+    /// unscoped one, as they share its pending execution.
+    /// </summary>
+    private long AcquireBlasWorkspace()
+    {
+        if (_blasWorkspace is not null)
+        {
+            return 0;
+        }
+
+        var arenas = _dev.SharedArenas.GetOrCreateValue(_options.StateScope ?? _scopePending);
+        SharedArena<CudaBuffer>? arena;
+        lock (arenas)
+        {
+            if (!arenas.TryGetValue(BlasWorkspaceKey, out arena))
+            {
+                arenas[BlasWorkspaceKey] = arena = new SharedArena<CudaBuffer>();
+            }
+        }
+
+        _blasWorkspace = arena.Acquire(CudaBlas.WorkspaceBytes, n => _dev.Allocate(n, "cuBLASLt workspace"), _dev.Free, out bool allocated);
+        return allocated ? CudaBlas.WorkspaceBytes : 0;
+    }
+
+    /// <summary>The key of the cuBLASLt workspace in a scope's <see cref="CudaDevice.SharedArenas"/>.</summary>
+    private const string BlasWorkspaceKey = "cublaslt-workspace";
 
     /// <summary>
     /// Whether an input or output buffer of a streamed compilation can be shared with the other streamed compilations: it holds no graph input
@@ -1625,6 +1670,12 @@ public sealed unsafe class CudaSegment : IStreamedSegment, IPartialOutputSegment
             }
 
             var kernel = _dev.Kernel(variant.Kernel);
+            if (kernel.Library is not null)
+            {
+                // Normally taken at construction; recordings come before any capture, so allocating here is safe.
+                AcquireBlasWorkspace();
+            }
+
             recorded.Add(new CudaRecordedLaunch(item.Name, ProfileName(item.Name, variant.Kernel.EntryPoint), kernel, grid.X, grid.Y, grid.Z,
                 PackArguments(item, bindings, kernel.TensorMaps), barrierPending, item));
             barrierPending = false;
@@ -1744,7 +1795,7 @@ public sealed unsafe class CudaSegment : IStreamedSegment, IPartialOutputSegment
     /// first on the segment's stream, the others on the side lanes forked from it and joined back before the next batch. Launches of a
     /// batch of several are never programmatic dependents (their stream predecessor is not their producer); a single-launch batch keeps
     /// the dependent launch where the previous batch was one launch too. The library GEMMs of a batch share one stream
-    /// (<see cref="BatchLanes"/>): they all use the device's one cuBLASLt workspace.
+    /// (<see cref="BatchLanes"/>): they all use the scope's one cuBLASLt workspace.
     /// </summary>
     private void LaunchBatches(CudaRecordedLaunch[] recording, CudaConcurrentLanes lanes)
     {
@@ -1789,7 +1840,7 @@ public sealed unsafe class CudaSegment : IStreamedSegment, IPartialOutputSegment
     /// The stream of each launch of a barrier batch in <see cref="LaunchBatches"/>: -1 for the segment's stream, else the side-launch
     /// index passed to <see cref="CudaConcurrentLanes.Stream"/>. The first launch runs on the segment's stream, the others take the next
     /// side indices, except that every library GEMM (<paramref name="library"/>) after the batch's first one runs on that one's stream:
-    /// cuBLASLt's workspace (<see cref="CudaBlas"/>, one per device) must not be used by two GEMMs at once, and their writes do not list it,
+    /// cuBLASLt's workspace (<see cref="_blasWorkspace"/>, one per sharing scope) must not be used by two GEMMs at once, and their writes do not list it,
     /// so the hazard batches may hold several (the two products of a gate / up pair, q / k / v) (#606).
     /// </summary>
     /// <param name="library">Per launch of the batch, in recording order: whether it is a library GEMM.</param>
@@ -1941,7 +1992,7 @@ public sealed unsafe class CudaSegment : IStreamedSegment, IPartialOutputSegment
             var args = launch.Arguments;
             _previousOneWave = false;
             _dev.Blas!.Gemm(stream, gemm.Type, gemm.N, gemm.K, BitConverter.ToUInt32(args, 24),
-                BitConverter.ToUInt64(args, 0), BitConverter.ToUInt64(args, 8), BitConverter.ToUInt64(args, 16));
+                BitConverter.ToUInt64(args, 0), BitConverter.ToUInt64(args, 8), BitConverter.ToUInt64(args, 16), _blasWorkspace!.Buffer.Pointer);
             if (DiagnosticSwitches.SyncEachLaunch)
             {
                 Synchronize(launch.Name);
@@ -2131,6 +2182,8 @@ public sealed unsafe class CudaSegment : IStreamedSegment, IPartialOutputSegment
             lease.Dispose();
         }
 
+        _blasWorkspace?.Release();
+        _blasWorkspace = null;
         _leases.Clear();
         _alloc.Clear();
         if (_dev.IsDisposed)
