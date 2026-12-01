@@ -530,7 +530,7 @@ jobs:
         continue-on-error: true
         timeout-minutes: 18
         env:
-          SHARPLIGHT_VK_PIPELINE_CACHE: off
+          SHARPLIGHT_VK_PIPELINE_CACHE: 'off'
         run: |
           c="$(getconf DARWIN_USER_CACHE_DIR)"
           rm -rf "$c"com.apple.metal* "$c"*/com.apple.metal* || true

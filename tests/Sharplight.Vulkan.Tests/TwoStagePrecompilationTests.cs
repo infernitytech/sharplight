@@ -158,7 +158,7 @@ public sealed class TwoStagePrecompilationTests
             var code = Assert.Single(store.ArtifactSets, s => s.Tier == ArtifactTiers.Code);
             Assert.Equal("vulkan", ArtifactDescriptor.Get(code.Descriptor, ArtifactDescriptorKeys.Provider));
             // The driver pipeline cache is stored as the package stores it: the pipeline-cache set of this device and driver.
-            // Not on MoltenVK, whose blob is not reused across devices (#581).
+            // Not on MoltenVK, whose driver cache stays in memory (#581).
             bool stored = store.ArtifactSets.Any(s => s.Tier == ArtifactTiers.Binary && s.Entries.TryGet(VulkanDevice.PipelineCacheKey, out _));
             Assert.Equal(((VulkanDevice)Gpu.Device!).CacheMode == PipelineCacheMode.Store, stored);
 

@@ -63,6 +63,7 @@ A job cancelled this way can lose every `::notice` / `::error` of its steps: 464
 | 46355779625, 46391135587, 46412148426 | 90 min (box) | 45 min (box) | 60 min (box) | cancelled after 35-38 min | no (skipped) |
 | 46445244697 (6fdc16aa) | 90 min (box) | 45 min (box) | 60 min (box) | cancelled after 34 min | no (skipped) |
 | 46478640295 (d94df97c, first with #549) | 120 min (box) | 22 min | 26 min | 75 min (box) | rest: yes; core: no (`gtar` failed) |
+| 46533017556 (853f431f, first with #552) | 96 min (red) | 11 min | 10 min | 35 min (red) | core: yes; rest: no ("Cache save failed.") |
 
 - **Cold kernel caches.** 77165114 changed `cuda_mma.slang`, which `matmul`, `mmq`, `attention`, `moe`, `chunked` and other kernels
   include, dddcba32 changed `common.slang`: a kernel's cache key hashes every file it includes, so almost every kernel compiled again.
@@ -70,8 +71,11 @@ A job cancelled this way can lose every `::notice` / `::error` of its steps: 464
   runs restored the cache of 46328547718 and compiled everything again (the caches API shows no newer entry). It is `always()` now.
 - **Not explained by that alone:** MMQ took 17 min in 46328547718, whose kernels were cold too, and more than 45 min afterwards,
   while the Metal job's quantized part (which includes MMQ) stayed at 11 min through the same runs. That points at MoltenVK's
-  pipelines and not at Slang. Candidate, unmeasured on MoltenVK: `VulkanDevice.SavePipelineCache` before #552 writes the whole driver blob (up to 256 MB,
-  stale MSL included) after every compile that created a pipeline. Reading that blob back is a second candidate (#581, below). The `kernel-cache` notices show the cache's size and its largest entries.
+  pipelines and not at Slang. Candidate: `VulkanDevice.SavePipelineCache` before #552 wrote the whole driver blob (up to 256 MB, stale MSL
+  included) after every compile that created a pipeline. With the batched saves MMQ is at 11 min, half of 46478640295 but not at the
+  3 min of 46317118261, and caches and commits changed as well: not separated, see "First run with #552" below.
+  Reading that blob back is a second candidate (#581, below). The `kernel-cache`
+  notices show the cache's size and its largest entries.
 
 The step boxes of `macos-arm64`, `macos-vulkan` and `macos-bench` now add up to less than their job timeouts, so a suite that
 hangs ends at its own box and the rest of the job is kept.
@@ -98,6 +102,28 @@ and step times: artifact `logs/macos-ci-551-run46478640295.tar.gz`; the last run
 - **Driver pipeline blob:** `kernel-cache rest` is 1135 MB in 21866 files with a largest entry of 223 MB, `core` 945 MB in 23625 files with
   none over 304 KB. Before #552 a blob over 256 MB was removed from the store but still read from the driver after every compile that
   created a pipeline, which fits core's missing entry and its time; it is an inference from the sizes, not a measurement.
+
+#### First run with #552: [46533017556](https://github.com/infernitytech/sharplight/actions/runs/46533017556), MoltenVK jobs (#554)
+
+| Part | 46478640295 (before #552) | 46533017556 (with #552) | Slang cache, before -> after |
+| --- | --- | --- | --- |
+| MMQ (93 tests, 0 failed) | 21.8 min | 10.9 min | from 46328547718 (mostly cold) -> from 46478640295 (warm) |
+| quantized (539, 0 failed) | 25.5 min | 9.7 min | same |
+| remaining | 75.3 min (box) | 35.2 min, finished (962, 0 failed; exit 1 is #576) | same; `conv`, `conv_cl`, `conv_epilogue`, `general.slang` changed, so kernels of these are cold |
+| core | 120.2 min (box) | 95.8 min, finished (1107, 247 failed) | from 46328547718 (mostly cold) -> no core cache; the `macos-kernels-` fallback's newest match is 46478640295's `rest` cache (inferred) |
+
+- **What it says about #552:** every part is faster, but the Slang cache went from mostly cold to warm and the commits differ, so the share
+  of the batched saves is not measured. Core is no clean comparison either: 247 of its tests failed.
+- **MMQ is still slow:** 10.9 min against 3 min in 46317118261, with the same test class (`MmqTests` unchanged since 9f5d78a7).
+  Saves are not the whole cause. `MmqTests.NormThenGemms` was reported at 5:00 (one `xunit-slow` line, so 5-10 min if it
+  repeats every 5; 10:01 before). Cause read in MoltenVK's source, not measured yet: loading
+  the blob compiles every library in it ("MoltenVK's pipeline cache blob (#581)" below).
+- **Driver pipeline blob:** `kernel-cache rest` 1171 MB in 22631 files, largest entry 229 MB (223 MB before; taken to be the blob), close to
+  the 256 MB cap. `core` 1127 MB in 28571 files, largest 304 KB, so no blob in the store there, as
+  before. If it started from `rest`'s 223 MB blob, growing past the cap would have removed it (inferred).
+- **Core failures:** the visible annotations (truncated, 80 of 247) are pipeline creations failing with `ErrorInitializationFailed`
+  (47 in `DataOpTests`: `gen.slang` 32, `elementwise.slang` 11, `topk.slang` 4; 1 in `RowInvarianceTests`, `moe.slang`) and `ErrorDeviceLost` (`RowInvarianceTests` 21, `StatefulTests` 9, `DataOpTests` 2).
+  The cause is not known, and core wrote no result file in the runs before, so it is not known when it started either (#580).
 
 #### First run with #569: [46533017556](https://github.com/infernitytech/sharplight/actions/runs/46533017556) (#570)
 
