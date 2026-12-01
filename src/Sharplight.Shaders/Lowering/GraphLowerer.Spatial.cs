@@ -447,6 +447,22 @@ public sealed partial class GraphLowerer
         // Depthwise (channel multiplier OG) on float weights.
         if (G == C && CG == 1 && !w.Type.IsQuantized)
         {
+            // Read by scaled conv_cl convolutions (#566): one output per thread in tiles of 16 (8) channels, which also store the
+            // readers' scaled channels-last form (YS, conv_ys.slang), so they skip their stage. Each workgroup holds whole
+            // 8-channel items, so groups of one channel are no obstacle (OG = O for ScaledOutputFor).
+            if (ScaledOutputFor(fused?.Output ?? n.Output, y, O, O) is { } scaledOut)
+            {
+                long channelsPerGroup = ScaledOutputTileChannels(O);
+                long pixelsPerGroup = 256 / channelsPerGroup;
+                var ks = ConvKernel("conv.slang", "conv_dw", Macros([.. common, .. gap, ("DW_V", 1), ("YS", true), ("YS_ONLY", scaledOut.Only),
+                    ("YS_C", channelsPerGroup)]), epilogue);
+                Emit(name + (scaledOut.Only ? " scaled out only" : " +scaled out"), nodes,
+                    [Always(ks, b => new Grid((uint)(Rows(b, xr) * (O * pixelsPerGroup / 256) * ((HW + pixelsPerGroup - 1) / pixelsPerGroup))))],
+                    [Pointer(x), Pointer(w), Pointer(biasPtr), Pointer(y), .. resArgs, Pointer(scaledOut.X), Pointer(scaledOut.Exponents), CountArg(x, O * HW)],
+                    [.. bias is null ? [x, w] : new[] { x, w, bias }, .. resReads], [y, scaledOut.X, scaledOut.Exponents]);
+                return;
+            }
+
             // Wide kernels: several outputs of a row per thread share the input row segments and weights (3x fewer loads for
             // 7x7; convnext-tiny b8's 7x7 depthwise convs 2x faster). 3x3 kernels gain nothing and lose threads at batch 1.
             long dwV = DiagnosticSwitches.ConvDwSingle || KW < 5 ? 1 : WO % 4 == 0 ? 4 : WO % 2 == 0 ? 2 : 1;
@@ -514,6 +530,13 @@ public sealed partial class GraphLowerer
             [.. bias is null ? [dst] : new[] { dst, bias }, .. resReads], [y]);
     }
 
+    /// <summary>
+    /// Channels per workgroup tile of conv_dw's and pool's scaled output form (conv_ys.slang <c>YS_C</c>, #566): 16 where they divide
+    /// <paramref name="channels"/>, else 8; <c>SHARPLIGHT_CONV_YS_TILE_C=8</c> forces 8 (32-pixel rows).
+    /// </summary>
+    private static long ScaledOutputTileChannels(long channels)
+        => channels % 16 == 0 && DiagnosticSwitches.ConvScaledOutputTileChannels != 8 ? 16 : 8;
+
     // ---- Pool --------------------------------------------------------------------------------
     private void LowerPool(Node n)
     {
@@ -528,13 +551,31 @@ public sealed partial class GraphLowerer
         long C = x.Shape[1];
         long HO = y.Shape[2];
         long WO = y.Shape[3];
-        var k = Lib("spatial.slang", "pool", Macros(("C", C), ("H", x.Shape[2]), ("W", x.Shape[3]), ("HO", HO), ("WO", WO), ("KH", kernel[0]), ("KW", kernel[1]),
+        (string, object)[] macros =
+        [
+            ("C", C), ("H", x.Shape[2]), ("W", x.Shape[3]), ("HO", HO), ("WO", WO), ("KH", kernel[0]), ("KW", kernel[1]),
             ("SH", st[0]), ("SW", st[1]), ("PH", pd[0]), ("PW", pd[1]), ("PB", pd[2]), ("PR", pd[3]), ("DH", dl[0]), ("DW", dl[1]),
             ("XS_N", x.Strides[0]), ("XS_C", x.Strides[1]), ("XS_H", x.Strides[2]), ("XS_W", x.Strides[3]),
-            ("MODE", avg ? 1 : 0), ("COUNT_PAD", a.Get("count_include_pad", false))));
+            ("MODE", avg ? 1 : 0), ("COUNT_PAD", a.Get("count_include_pad", false)),
+        ];
         var tx = x;
-        Emit($"pool {n.Output.Name}", [n], [Always(k, b => new Grid(Grid.Div(Rows(b, tx) * C * HO * WO, 256)))],
-            [Pointer(x), Pointer(y), CountArg(x, C * HO * WO)], [x], [y]);
+        long HW = HO * WO;
+        // Read by scaled conv_cl convolutions (#566, resnet's max-pool): tiles of 16 (8) channels also store their scaled
+        // channels-last form (YS, conv_ys.slang), so the readers skip their stage. The pool kernel stores y dense (no Y_GAP).
+        if (ConvOutputGap(y) == 0 && ScaledOutputFor(n.Output, y, C, C) is { } scaledOut)
+        {
+            long channelsPerGroup = ScaledOutputTileChannels(C);
+            long pixelsPerGroup = 256 / channelsPerGroup;
+            var ks = Lib("spatial.slang", "pool", Macros([.. macros, ("YS", true), ("YS_ONLY", scaledOut.Only), ("YS_C", channelsPerGroup)]));
+            Emit($"pool {n.Output.Name}" + (scaledOut.Only ? " scaled out only" : " +scaled out"), [n],
+                [Always(ks, b => new Grid((uint)(Rows(b, tx) * (C * pixelsPerGroup / 256) * ((HW + pixelsPerGroup - 1) / pixelsPerGroup))))],
+                [Pointer(x), Pointer(y), Pointer(scaledOut.X), Pointer(scaledOut.Exponents), CountArg(x, C * HW)], [x], [y, scaledOut.X, scaledOut.Exponents]);
+            return;
+        }
+
+        var k = Lib("spatial.slang", "pool", Macros(macros));
+        Emit($"pool {n.Output.Name}", [n], [Always(k, b => new Grid(Grid.Div(Rows(b, tx) * C * HW, 256)))],
+            [Pointer(x), Pointer(y), CountArg(x, C * HW)], [x], [y]);
     }
 
     // ---- Reduce ------------------------------------------------------------------------------

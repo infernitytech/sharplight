@@ -29344,3 +29344,69 @@ SHARPLIGHT_TEST_PROVIDER=cuda dotnet Sharplight.Import.Onnx.Tests.dll -class Sha
 bench/results/s565/ab.sh <main OnnxBench.dll> <branch OnnxBench.dll> out.jsonl && python3 bench/results/s565/summary.py out.jsonl
 ONNXBENCH_PROFILE_TOP=200 dotnet bench/onnx/OnnxBench/bin/Release/net11.0/OnnxBench.dll ~/models/onnx/ref/zoo/raft-large.json cuda --profile
 ```
+
+## 263. Depthwise and pooling producers write the scaled conv_cl input (#566): mobilenetv2 stage launches 22 → 5 per pass, b1 0.232 → 0.220 ms (-5 %), b8 -5.6 %, yolov10n -1.5 %, resnet50 unchanged, outputs identical (RTX PRO 4500 Blackwell, CUDA) (2026-12-01)
+
+Follow-up of §260. After #542 a value read by scaled conv_cl convolutions got its scaled channels-last form (f16 items, exponent
+bytes) from its producer only when that was a conv_cl convolution; anything else was staged once by `conv_cl_stage`. In mobilenetv2
+those were the 17 depthwise convs (`conv_dw`, `fused[Clip]`) feeding each block's expansion 1x1 and 5 standalone residual Adds per
+pass (§260.2 blamed "the stem": it is the Adds), in resnet50 the max-pool.
+
+Now `conv_dw` and `pool` write the form themselves (`YS`, and `YS_ONLY` when only scaled convs read the value), in the tile layout
+`conv_splitk_reduce` already used for it, which moved into `conv_ys.slang` (`ys_tile`, `ys_pack`): workgroups of 16 pixels x 16
+channels (32 x 8 where the channels are no multiple of 16), one output per thread, the values meet in shared memory and one thread per
+8-channel item and pixel packs it with `conv_scaled_item`. `conv_dw` then runs one output per thread (`DW_V` 1; the 7x7 row form keeps
+`DW_V` up to 4 where nothing scaled reads the output). The lowering calls `ScaledOutputFor` from the depthwise path of `LowerConv2d`
+(with OG = O: a tile holds whole items, so one-channel groups are no obstacle) and from `LowerPool` (dense outputs only).
+`SHARPLIGHT_CONV_CL_SCALED_SHARED=0|stage` turn it off with the rest of §260; `SHARPLIGHT_CONV_YS_TILE_C=8` forces 32 x 8 tiles.
+
+### 263.1 Models (`bench/results/s566/ab.sh`: main (#542/#565) vs branch interleaved, 3 rounds, 60 runs, `--fast-precision`; min ms / GPU min ms; `ab.txt`)
+
+| model | main | branch |
+|---|---|---|
+| mobilenetv2-12 b1 | 0.232 / 0.221 | 0.220 / 0.208 (-5 %) |
+| mobilenetv2-12 b8 | 0.554 / 0.538 | 0.523 / 0.511 (-5.6 %) |
+| yolov10n b1 | 0.681 / 0.672 | 0.674 / 0.662 (-1.0 / -1.5 %) |
+| resnet50-v1-12 b1 | 0.406 / 0.395 | 0.406 / 0.395 (both arms flip to 0.417 in some rounds) |
+| resnet50-v1-12 b8 | 1.391 / 1.376 | 1.391 / 1.374 |
+
+Against `SHARPLIGHT_CONV_CL_SCALED_SHARED=0` (no sharing at all; `shared.txt`, 2 rounds): mobilenetv2 b1 0.244 → 0.220 (-10 %), b8
+0.567 → 0.530 (-6.5 %), yolov10n 0.728 → 0.675 (-7 %), resnet50 b8 1.494 → 1.390 (-7 %). 32 x 8 tiles instead of 16 x 16
+(`SHARPLIGHT_CONV_YS_TILE_C=8`, `tile.txt`, 3 rounds) are within ±1 % on all four, so 16 x 16 stays.
+
+`exact.txt` (`bench/results/s542/exact.sh`): every output's max abs / max rel / rms is the same to the last digit under `=0`,
+`=stage`, `=both` and the default, also with 32 x 8 tiles (mobilenetv2 b1 / b2, resnet50 b2, yolov10n b1).
+
+### 263.2 Profiles (`bench/results/s566/prof.sh`, 3 passes)
+
+| | main (§260) | branch |
+|---|---|---|
+| mobilenetv2 b1 stage launches | 66, 0.281 ms | 15, 0.068 ms (the Adds) |
+| mobilenetv2 b1 GPU time (sum) | 1.45 ms | 1.30 ms |
+| resnet50 b8 pool + its stage | 10.6 + 6.8 µs | 14.8 µs (`pool scaled out only`) |
+| yolov10n b1 stage launches | 87 + 30 parts, 0.556 ms | 54 + 30 parts, 0.412 ms |
+| yolov10n b1 GPU time (sum) | 3.68 ms | 3.60 ms |
+
+The depthwise convs pay part back: mobilenetv2's 384-channel 14 x 14 dw 2.8 → 4.1 µs (a 196-pixel map in 16-pixel tiles, the
+last one a quarter full), the 960-channel one 3.6 → 2.9 µs (no f32 output); yolov10n's 64-channel 80 x 80 dw 6.4 → 8.3 µs. The
+remaining stages read standalone Adds (mobilenetv2, yolov10n) and concatenation parts / other producers in yolov10n.
+
+### 263.3 Tests
+
+`ConvChannelsLastScaledTests.ScaledInputWrittenOnce` (Vulkan.Tests on CUDA, `SHARPLIGHT_TEST_PROVIDER=cuda`) has seven more chains:
+depthwise producers with 16-channel tiles and a partial pixel tile, 24 channels (8-channel tiles), the f32 output read by an Add, a
+segment output; max- and average-pool producers with one and two readers and as a segment output. Where the producer is depthwise or
+a pool it asserts no staging at all. `ConvChannelsLastCodeTests.ScaledOutputCompiles` compiles the `YS` forms of `conv_dw` and `pool`
+to SPIR-V and CUDA C++. Both classes pass under the default, `=0`, `=stage`, `=both` and `SHARPLIGHT_CONV_YS_TILE_C=8`;
+ConcatSliceConvTests, Conv1dTests, ConvChannelsLastTests, ConvConcatInput{,Code}Tests, ConvEpilogueTests, ConvMatrixTests,
+ConvTests, PoolArgMaxTests, PoolTests and SharedConcatBufferTests pass on CUDA (134). Vulkan was not run (no Vulkan driver on this
+host); scaled conv_cl is off there by default (#468).
+
+### 263.4 Reproduce
+
+```bash
+SHARPLIGHT_TEST_PROVIDER=cuda dotnet Sharplight.Vulkan.Tests.dll -class Sharplight.Vulkan.Tests.ConvChannelsLastScaledTests -class Sharplight.Vulkan.Tests.ConvChannelsLastCodeTests
+bench/results/s566/ab.sh <main build>/bench/onnx/OnnxBench/bin/Release/net11.0/OnnxBench.dll mobilenetv2-12:1 mobilenetv2-12:8 yolov10n:1 resnet50-v1-12:8
+bench/results/s542/exact.sh mobilenetv2-12.json:1 resnet50-v1-12.json:2
+bench/results/s566/prof.sh mobilenetv2-12 1 1
+```

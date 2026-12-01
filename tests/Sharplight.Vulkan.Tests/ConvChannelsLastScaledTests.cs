@@ -126,7 +126,10 @@ public sealed class ConvChannelsLastScaledTests
     /// readers' scaled channels-last input itself (" scaled out only" when nothing else reads the f32 output, " +scaled out" when
     /// something does), and several scaled readers of one value share one staging. Chains: "one" conv1 → conv2; "two" conv1 → conv2
     /// and conv3; "add" conv2(y1) + y1 (the f32 output is read too); "output" y1 is also a graph output; "input" the graph input read
-    /// by two convs (one shared stage, no producer). The split-K case is the 512-channel 7x7 map.
+    /// by two convs (one shared stage, no producer). The split-K case is the 512-channel 7x7 map. Depthwise producers (groups ==
+    /// channels, conv_dw) and pooling producers (<paramref name="producer"/> "maxpool" / "avgpool": 3x3, stride 2) write the form in
+    /// tiles of 16 or 8 channels (#566). One staging at most: the scaled producer's own input (the graph input); none where the
+    /// producer is depthwise or a pool.
     /// </summary>
     [Theory]
     [InlineData(64, 20, 64, 1, "one")]       // conv_cl store, both 8-channel items of a pixel per lane
@@ -137,7 +140,14 @@ public sealed class ConvChannelsLastScaledTests
     [InlineData(64, 20, 64, 1, "add")]       // the f32 output is read by the Add too
     [InlineData(64, 20, 64, 1, "output")]    // and is a segment output
     [InlineData(64, 20, 64, 1, "input")]     // two readers of the graph input
-    public void ScaledInputWrittenOnce(int c, int hw, int o, int groups, string readers)
+    [InlineData(64, 17, 64, 64, "one")]      // depthwise producer: 16-channel tiles, a partial pixel tile
+    [InlineData(24, 20, 24, 24, "two")]      // depthwise, 24 channels: 8-channel tiles of 32 pixels
+    [InlineData(64, 17, 64, 64, "add")]      // depthwise, the f32 output read too
+    [InlineData(32, 20, 32, 32, "output")]   // depthwise, and a segment output
+    [InlineData(64, 20, 64, 1, "one", "maxpool")]
+    [InlineData(24, 17, 24, 1, "two", "avgpool")]
+    [InlineData(64, 17, 64, 1, "output", "maxpool")]
+    public void ScaledInputWrittenOnce(int c, int hw, int o, int groups, string readers, string producer = "conv")
     {
         var tg = new TG();
         var x = tg.InF("x", TG.T, c, hw, hw);
@@ -148,7 +158,9 @@ public sealed class ConvChannelsLastScaledTests
         }
         else
         {
-            var y1 = tg.B.Unary("Relu", Conv(tg, x, c, o, 3, 1, 1, groups, name: "c1"));
+            var pool = Attributes.From(("mode", producer == "avgpool" ? "avg" : "max"), ("kernel", new long[] { 3, 3 }), ("strides", new long[] { 2, 2 }),
+                ("pads", new long[] { 1, 1, 1, 1 }));
+            var y1 = producer == "conv" ? tg.B.Unary("Relu", Conv(tg, x, c, o, 3, 1, 1, groups, name: "c1")) : tg.B.Emit1("Pool", [x], pool);
             var y2 = Conv(tg, y1, o, readers == "add" ? o : 128, 3, 1, 1, 1, name: "c2");
             tg.B.Output("y", readers == "add" ? tg.B.Add(y2, y1) : y2);
             if (readers == "two")
@@ -170,6 +182,7 @@ public sealed class ConvChannelsLastScaledTests
             _ => "scaled out only",
         };
         // Two convolutions in a row: twice the single conv's TF32-class error.
-        Check("Conv.channels-last.scaled.chain", tg.B.Build(), steps, 4e-3, 2e-3, $"C={c} {hw}x{hw} O={o} g{groups} {readers}", launched, maxStages: 1);
+        Check("Conv.channels-last.scaled.chain", tg.B.Build(), steps, 4e-3, 2e-3, $"C={c} {hw}x{hw} O={o} g{groups} {readers} {producer}", launched,
+            maxStages: readers == "input" || (producer == "conv" && groups != c) ? 1 : 0);
     }
 }

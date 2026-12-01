@@ -1269,6 +1269,12 @@ internal static class DiagnosticSwitches
     public static bool ConvChannelsLastScaledSkipF32 { get; } = Read("SHARPLIGHT_CONV_CL_SCALED_SHARED") is not "both";
 
     /// <summary>
+    /// Channels per workgroup tile of the scaled output form that conv_dw and pool write for scaled conv_cl readers (#566):
+    /// <c>SHARPLIGHT_CONV_YS_TILE_C=8</c> forces 8 channels x 32 pixels; unset, 16 x 16 where the channels allow.
+    /// </summary>
+    public static int ConvScaledOutputTileChannels { get; } = int.TryParse(Read("SHARPLIGHT_CONV_YS_TILE_C"), out int c) ? c : 16;
+
+    /// <summary>
     /// Tuning override of conv_cl's tile: <c>SHARPLIGHT_CONV_CL_TILE=warpsM,warpsN,fragN[,tileK]</c> (subgroup rows and columns,
     /// 16-pixel fragments per subgroup, K per step: 32 double-buffered or 64 single-buffered); unset, the lowering chooses.
     /// </summary>

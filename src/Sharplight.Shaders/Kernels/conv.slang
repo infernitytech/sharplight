@@ -2,7 +2,7 @@
 //  conv_gemm        : implicit-GEMM (weights [OG x K] times im2col(x) [K x N*HO*WO]) per group, shared-memory
 //                     tiles, register micro-tiles, fp32 accumulate. Optional split-K (partials to a workspace).
 //  conv_splitk_reduce: sums split-K partials and adds bias (YS: also the scaled channels-last form, conv_epilogue.slang).
-//  conv_dw          : depthwise / channel-multiplier convolution (groups == C, C/groups == 1).
+//  conv_dw          : depthwise / channel-multiplier convolution (groups == C, C/groups == 1; YS: also the scaled channels-last form).
 //  conv_narrow      : few output channels (O up to 8, one group): 32 output pixels per workgroup with the input channels
 //                     split over 8 subgroups, all O outputs per thread, partial sums reduced in shared memory.
 // x [N, C, H, W] with strides (XS_N, XS_C, XS_H, XS_W); w [O, CG, KH, KW] dense (format WFMT); y [N, O, HO, WO] dense per batch item, Y_GAP
@@ -12,6 +12,11 @@
 
 #define KHW (KH * KW)
 #define KTOT (CG * KH * KW)
+
+#if YS
+#define YS_O O
+#include "conv_ys.slang"
+#endif
 
 #ifdef KERNEL_CONV_GEMM
 // Extra macros: BM BN BK TM TN NT (= (BM/TM)*(BN/TN)) A_VEC SPLITK KPS (K elements per split, multiple of BK)
@@ -203,35 +208,21 @@ struct ReduceParams
     uint total;
 };
 
-#if YS
-#if O % 16 == 0
-#define YS_C 16
-#else
-#define YS_C 8
-#endif
-#define YS_PX (256 / YS_C)
-groupshared float sYs[YS_C][YS_PX + 1];
-#endif
-
 [shader("compute")]
 [numthreads(256, 1, 1)]
 void conv_splitk_reduce(uint3 dtid : SV_DispatchThreadID, uniform ReduceParams p)
 {
 #if YS
-    // Workgroups of YS_PX pixels x YS_C channels (16 x 16 where O allows, else 32 x 8), one output per thread (each subgroup
-    // along the pixels of its channels, so the loads and y's stores coalesce); the values meet in shared memory, and one thread
-    // per 8-channel item and pixel packs its scaled form into ys / ye (#542): the two items of a pixel fill a 32-byte sector of ys.
+    // One output per thread in the tile layout of ys_tile, then the tile's scaled form (#542).
     uint t = dtid.x % 256;
-    uint wg = dtid.x / 256;
-    uint tiles = (HW + YS_PX - 1) / YS_PX;
-    uint r = (wg % tiles) * YS_PX + t % YS_PX;
-    uint cg = (wg / tiles) % (O / YS_C);
-    uint n = wg / (tiles * (O / YS_C));
+    YsTile tile = ys_tile(dtid.x / 256, HW);
+    uint r = tile.r0 + t % YS_PX;
     uint c = t / YS_PX;
-    bool inside = r < HW && n < p.total / (O * HW);
-    if (inside)
+    uint n = tile.n;
+    uint batch = p.total / (O * HW);
+    if (r < HW && n < batch)
     {
-        uint o = cg * YS_C + c;
+        uint o = tile.cg * YS_C + c;
         uint idx = (n * O + o) * HW + r;
         float s = 0.0;
         for (uint k = 0; k < SPLITK; k++) s += p.ws[uint64_t(k) * p.total + idx];
@@ -244,27 +235,7 @@ void conv_splitk_reduce(uint3 dtid : SV_DispatchThreadID, uniform ReduceParams p
 #endif
         sYs[c][t % YS_PX] = s;
     }
-    GroupMemoryBarrierWithGroupSync();
-    if (t < YS_PX * YS_C / 8)
-    {
-        uint px = t % YS_PX;
-        uint h = t / YS_PX;
-        r = (wg % tiles) * YS_PX + px;
-        if (r < HW && n < p.total / (O * HW))
-        {
-            float v[8];
-            [ForceUnroll]
-            for (uint j = 0; j < 8; j++)
-            {
-                v[j] = sYs[h * 8 + j][px];
-            }
-            uint4 packed;
-            uint e = conv_scaled_item(v, packed);
-            uint o8 = cg * (YS_C / 8) + h;
-            p.ys[(uint64_t(n) * HW + r) * (O / 8) + o8] = packed;
-            p.ye[(uint64_t(n) * (O / 8) + o8) * HW + r] = uint8_t(e);
-        }
-    }
+    ys_pack(t, tile, HW, batch, p.ys, p.ye);
 #else
     uint i = dtid.x;
     if (i >= p.total) return;
@@ -320,26 +291,13 @@ float dw_weight(uint8_t* base, uint idx)
 #endif
 #define DW_SPAN ((DW_V - 1) * SW + (KW - 1) * DW + 1)
 
-[shader("compute")]
-[numthreads(256, 1, 1)]
-void conv_dw(uint3 dtid : SV_DispatchThreadID, uniform DwParams p)
+// The DW_V outputs (o, oh, ow0 ..) of batch item n before bias and epilogue.
+void dw_outputs(float* x, uint8_t* w, uint n, uint o, uint oh, uint ow0, out float acc[DW_V])
 {
-    uint idx = dtid.x;
-    if (idx >= p.total)
-    {
-        return;
-    }
-    uint ow0 = (idx % (WO / DW_V)) * DW_V;
-    uint t = idx / (WO / DW_V);
-    uint oh = t % HO;
-    uint no = t / HO;
-    uint o = no % O;
-    uint n = no / O;
     uint c = o / OG;
-    float* xp = p.x + uint64_t(n) * XS_N + uint64_t(c) * XS_C;
+    float* xp = x + uint64_t(n) * XS_N + uint64_t(c) * XS_C;
     int ih0 = int(oh) * SH - PH;
     int iw0 = int(ow0) * SW - PW;
-    float acc[DW_V];
     [ForceUnroll]
     for (int v = 0; v < DW_V; v++)
     {
@@ -369,7 +327,7 @@ void conv_dw(uint3 dtid : SV_DispatchThreadID, uniform DwParams p)
         [ForceUnroll]
         for (int kw = 0; kw < KW; kw++)
         {
-            float wv = dw_weight(p.w, o * KHW + kh * KW + kw);
+            float wv = dw_weight(w, o * KHW + kh * KW + kw);
             [ForceUnroll]
             for (int v = 0; v < DW_V; v++)
             {
@@ -377,6 +335,56 @@ void conv_dw(uint3 dtid : SV_DispatchThreadID, uniform DwParams p)
             }
         }
     }
+}
+
+#if YS && DW_V != 1
+#error "conv_dw: the scaled output form takes one output per thread"
+#endif
+
+[shader("compute")]
+[numthreads(256, 1, 1)]
+void conv_dw(uint3 dtid : SV_DispatchThreadID, uniform DwParams p)
+{
+#if YS
+    // One output per thread in the tile layout of ys_tile (16 or 8 channels of YS_PX pixels per workgroup), then the tile's scaled
+    // channels-last form for scaled conv_cl readers (#566); p.total counts N * O * HO * WO.
+    uint t = dtid.x % 256;
+    YsTile tile = ys_tile(dtid.x / 256, HO * WO);
+    uint r = tile.r0 + t % YS_PX;
+    uint batch = p.total / (O * HO * WO);
+    if (r < HO * WO && tile.n < batch)
+    {
+        uint n = tile.n;
+        uint o = tile.cg * YS_C + t / YS_PX;
+        uint oh = r / WO;
+        float acc[1];
+        dw_outputs(p.x, p.w, n, o, oh, r - oh * WO, acc);
+        float v = acc[0];
+#if HAS_BIAS
+        v += p.bias[o];
+#endif
+        uint64_t idx = (uint64_t(n) * O + o) * (HO * WO) + r;
+        CONV_EPI(v, idx, o);
+#if !YS_ONLY
+        p.y[idx + uint64_t(n) * Y_GAP] = v;
+#endif
+        sYs[t / YS_PX][t % YS_PX] = v;
+    }
+    ys_pack(t, tile, HO * WO, batch, p.ys, p.ye);
+#else
+    uint idx = dtid.x;
+    if (idx >= p.total)
+    {
+        return;
+    }
+    uint ow0 = (idx % (WO / DW_V)) * DW_V;
+    uint t = idx / (WO / DW_V);
+    uint oh = t % HO;
+    uint no = t / HO;
+    uint o = no % O;
+    uint n = no / O;
+    float acc[DW_V];
+    dw_outputs(p.x, p.w, n, o, oh, ow0, acc);
     uint64_t base = (uint64_t(no) * HO + oh) * WO + ow0;
     [ForceUnroll]
     for (int v = 0; v < DW_V; v++)
@@ -388,6 +396,7 @@ void conv_dw(uint3 dtid : SV_DispatchThreadID, uniform DwParams p)
         CONV_EPI(r, base + v, o);
         p.y[base + v + uint64_t(n) * Y_GAP] = r;
     }
+#endif
 }
 #endif
 
