@@ -19,8 +19,6 @@ namespace Sharplight.Samples;
 /// backend's choice (<c>TaskLoadOptions.ExactSingleRowActivations</c>).</param>
 /// <param name="ExpertPrefillOnDevices">With <paramref name="ExpertsOnDisk"/>: GPUs that stream from the expert cache run the disk layers'
 /// prompt passes (<c>TaskLoadOptions.ExpertPrefillOnDevices</c>).</param>
-/// <param name="ExpertDecodeSplit">With <paramref name="ExpertsOnDisk"/>: the disk layers' decode passes run split between the CPU and a GPU
-/// (<c>TaskLoadOptions.ExpertDecodeSplit</c>).</param>
 /// <param name="FeatureToggles">The feature toggles of <c>--toggle</c> by canonical name, already set for the process; null = none.</param>
 /// <param name="Threads">Threads of the CPU kernels (<c>DeviceOptions.Threads</c>), or null for the engine's default.</param>
 /// <param name="MatrixPrecision">Precision of the products of f32-weight matmuls (<c>TaskLoadOptions.MatrixPrecision</c>), or null for the default.</param>
@@ -42,7 +40,6 @@ public sealed record RuntimeSettings(
     long? ExpertCacheBytes = null,
     bool? ExactQ8 = null,
     bool ExpertPrefillOnDevices = true,
-    bool ExpertDecodeSplit = false,
     IReadOnlyDictionary<string, string>? FeatureToggles = null,
     int? Threads = null,
     MatrixPrecision? MatrixPrecision = null,

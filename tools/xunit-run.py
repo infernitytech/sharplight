@@ -13,6 +13,10 @@ A step that passes but has tests over the -longRunning limit prints one ::notice
 "[Long Running Test] 'name', Elapsed: hh:mm:ss" lines (#393: the MoltenVK core suite took 3389 to 3926 s instead of 1954 s, and
 green steps left nothing readable to say which test).
 
+Sharplight.Vulkan.Tests prints "Device teardown after the last test: N s" when disposing its open devices took over 1 s
+(`DeviceTeardown`, #576); that line is repeated as one ::notice (title "device-teardown NAME") whatever the exit code, so the
+teardown time on MoltenVK is readable without a token (#578).
+
 --timeout MINUTES stops the test command after that time, prints the ::error (long-running tests and last lines included) and
 exits with 124. Set it a few minutes below the step's timeout-minutes: that timeout signals the shell around this script. Two suites
 it stopped in macos.yml run 46478640295 left no annotation, and the kernel cache save after one of them failed in tar (#551; a test
@@ -35,6 +39,7 @@ ANNOTATION_CHARS = 4000
 ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 # xUnit's own console lines for failed tests ("[FAIL]" and their stack traces) are in the xunit-failures annotation already.
 LONG_RUNNING = re.compile(r"\[Long Running Test\]", re.IGNORECASE)
+TEARDOWN = re.compile(r"Device teardown after the last test: [0-9.]+ s")
 SUSPICIOUS = re.compile(r"exception|fatal|catastrophic|unhandled|abort|segmentation|crash|long running test|error", re.IGNORECASE)
 
 
@@ -99,6 +104,7 @@ def main(argv):
     tail = collections.deque(maxlen=TAIL_LINES)
     suspicious = collections.deque(maxlen=SUSPICIOUS_LINES)
     long_running = collections.OrderedDict()
+    teardown = None
     in_failure = False
     process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     signal.signal(signal.SIGTERM, cancel)
@@ -120,6 +126,8 @@ def main(argv):
             # xUnit colours its console output even into a pipe.
             line = ANSI.sub("", raw.decode("utf-8", "replace")).rstrip()
             tail.append(line)
+            if TEARDOWN.search(line):
+                teardown = TEARDOWN.search(line).group(0)
             if LONG_RUNNING.search(line):
                 # xUnit repeats the line every -longRunning seconds while the test runs: keep the latest elapsed time per test.
                 key = line.split("'")[1] if line.count("'") >= 2 else line
@@ -147,6 +155,8 @@ def main(argv):
     timed_out = expired.is_set() and cancelled is None
     if timed_out:
         code = 124
+    if teardown is not None:
+        print(f"\n::notice title=device-teardown {name}::{escape(name + ': ' + teardown)}", flush=True)
     if code != 0:
         text = message(name, code, list(suspicious), list(tail))
         if timed_out:

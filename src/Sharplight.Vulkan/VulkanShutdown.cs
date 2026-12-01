@@ -37,7 +37,11 @@ internal static class VulkanShutdown
         }
     }
 
-    private static void DisposeOpen()
+    /// <summary>
+    /// Disposes every device that is still open. A device's last pipeline cache save and the destruction of its pipelines can take many
+    /// seconds, so a process with a time limit on its exit (the xUnit runner) calls this before it exits.
+    /// </summary>
+    internal static void DisposeOpen()
     {
         VulkanDevice[] open;
         lock (s_lock)

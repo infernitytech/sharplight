@@ -99,6 +99,33 @@ and step times: artifact `logs/macos-ci-551-run46478640295.tar.gz`; the last run
   none over 304 KB. Before #552 a blob over 256 MB was removed from the store but still read from the driver after every compile that
   created a pipeline, which fits core's missing entry and its time; it is an inference from the sizes, not a measurement.
 
+#### First run with #569: [46533017556](https://github.com/infernitytech/sharplight/actions/runs/46533017556) (#570)
+
+853f431f, started 00:03 UTC on 2026-12-01. **The Metal job is green** (43 min) for the first time since the convolution and TopK work:
+
+| Part | Total | Passed | Failed | Skipped | 46478640295 (before #569) |
+| --- | --- | --- | --- | --- | --- |
+| metal-unit-tests | 17 | 15 | 0 | 2 | 11 / 9 / 0 / 2 |
+| metal-core-tests | 1107 | 1106 | 0 | 1 | same |
+| metal-attention-tests | 135 | 135 | 0 | 0 | same |
+| metal-quant-tests | 632 | 631 | 0 | 1 | 632 / 626 / 5 / 1 |
+| metal-other-tests | 827 | 738 | 0 | 89 | 801 / 708 / 4 / 89 |
+
+- The skip counts are unchanged, so the nine tests #569 fixed now run and pass, not skip: `TopKTests.LongRowTies` / `Rows` at n ≥ 24000
+  (`topk_rows_sg` at 256 threads, k = 513 on `topk_rows`), `SegmentIoTests.SharedValuesMatchTheCpu` (no memory bound without shared segment
+  I/O) and `InputStatisticsTests.GpuSumsMatchTheCpu(q8_0 / q4_k)`, i.e. `input_stats.slang` and the collecting lowering work on Metal.
+- `[mtl] fallback` lines: a green suite leaves no console tail in the annotations (job logs need a token), so whether a topk kernel still
+  falls back cannot be read. In 46478640295 the only fallback in the tail was `topk_rows_sg` at 1024 threads ("compiling it again without
+  matrix_f16_8x8, int_dot"), which then failed the same way; at 256 threads the pipeline is below the M1's 448-576 limit.
+- MoltenVK "other suites" (`macos-vulkan`) wrote a result file this time (962 tests, 900 / 0 / 62 in 34 min, no box hit) but exited 1:
+  "[FATAL ERROR] Foreground threads were left running, forcing process exit" after the summary line (see `xunit-exit vulkan-other-tests`),
+  next to `[mvk-error] VK_INCOMPLETE: Error writing pipeline cache data` (#576). Raw annotations of both jobs: artifact
+  `logs/macos-ci-570-run46533017556-metal-vulkanrest.json`.
+- #576 disposes the shared test device after the last test (`DeviceTeardown`) instead of in `ProcessExit`. Its merge touched none of
+  macos.yml's paths, so no run had it by 2026-12-01 (46533017556 and 46543620067 predate it); #578 touched the workflow so its own merge
+  starts one, and `xunit-run.py` repeats the console's "Device teardown after the last test: N s" as a `device-teardown <name>` notice,
+  which `read_ci_results.py --tests` prints, so the real teardown time on MoltenVK is readable without a token.
+
 ## Vulkan through MoltenVK
 
 macOS has no system Vulkan driver. MoltenVK is a Vulkan implementation layered on Metal (it translates SPIR-V to the Metal

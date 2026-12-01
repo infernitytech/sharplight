@@ -7,8 +7,8 @@ using Sharplight.Tests;
 namespace Sharplight.Vulkan.Tests;
 
 /// <summary>
-/// Routed experts on disk on a GPU that copies from the expert cache (<see cref="IComputeDevice.StreamsFromExpertCache"/>,
-/// <see cref="IComputeDevice.CopiesFromExpertCache"/>): the cache's slots imported (or page-locked), refused and copied through staging, laid out again
+/// Routed experts on disk on a GPU that copies from the expert cache (<see cref="IComputeDevice.StreamsFromExpertCache"/>):
+/// the cache's slots imported (or page-locked), refused and copied through staging, laid out again
 /// while the device holds them, and next to the next-layer predictions on the CPU fallback.
 /// </summary>
 public sealed class DiskExpertStreamingTests
@@ -86,7 +86,7 @@ public sealed class DiskExpertStreamingTests
     }
 
     private static void RequireStreaming(IComputeDevice device)
-        => Assert.SkipUnless(device.StreamsFromExpertCache && device.CopiesFromExpertCache, "The device does not copy from the expert cache.");
+        => Assert.SkipUnless(device.StreamsFromExpertCache, "The device does not copy from the expert cache.");
 
     /// <summary>
     /// Prefill-sized passes on the GPU from the cache (chunks of 16 of the 96 experts) equal resident streamed experts bit for bit, with the
@@ -144,7 +144,7 @@ public sealed class DiskExpertStreamingTests
 
     /// <summary>
     /// A second compilation registers one more layer's experts, so the store lays its pools out again while the device holds the first ones
-    /// imported: prefill and split passes of both models then copy from the new slots.
+    /// imported: prefill passes of both models then copy from the new slots (with CPU prefill, both models read them on the CPU).
     /// </summary>
     [Theory]
     [InlineData(true)]
@@ -156,7 +156,7 @@ public sealed class DiskExpertStreamingTests
         using var file = new FileWeights();
         var weights = new Dictionary<string, Models.WeightInfo>();
         // Less than two layers' experts (18 MiB), so they stay on disk.
-        using var store = new ExpertStore(12L << 20, ExpertReaders.CreateThreads(4)) { PrefillsOnDevices = stream, SplitsDecode = !stream };
+        using var store = new ExpertStore(12L << 20, ExpertReaders.CreateThreads(4)) { PrefillsOnDevices = stream };
         var twoLayers = BuildGraph(file, weights, 2, out var x2, out long dense2);
         using var first = CompiledModel.Compile(twoLayers, Placement(gpu, dense2, store, stream));
         int rows = stream ? 40 : 2;
@@ -165,7 +165,7 @@ public sealed class DiskExpertStreamingTests
         using var second = CompiledModel.Compile(threeLayers, Placement(gpu, dense3, store, stream));
         Assert.Equal(3, second.Plan.DiskExpertGroups.Count);
         Assert.Equal(stream ? 3 : 0, second.StreamedSegmentCount);
-        Assert.Equal(!stream && gpu.StreamsSelectedExperts, second.SparseSegmentCount > 0);
+        Assert.Equal(0, second.SparseSegmentCount);
         using var resident2 = CompiledModel.Compile(twoLayers, Placement(gpu, dense2, null, stream));
         using var resident3 = CompiledModel.Compile(threeLayers, Placement(gpu, dense3, null, stream));
         for (int pass = 0; pass < 4; pass++)

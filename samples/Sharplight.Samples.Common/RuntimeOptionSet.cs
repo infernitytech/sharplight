@@ -70,9 +70,6 @@ public sealed class RuntimeOptionSet
     /// <summary><c>--expert-prefill</c>.</summary>
     public Option<string> ExpertPrefill { get; } = CreateExpertPrefill();
 
-    /// <summary><c>--expert-decode</c>.</summary>
-    public Option<string> ExpertDecode { get; } = CreateExpertDecode();
-
     /// <summary><c>--reduced-precision</c>.</summary>
     public Option<bool> ReducedPrecision { get; } = new("--reduced-precision")
     {
@@ -128,7 +125,6 @@ public sealed class RuntimeOptionSet
         command.Options.Add(ExpertsOnDisk);
         command.Options.Add(ExpertCache);
         command.Options.Add(ExpertPrefill);
-        command.Options.Add(ExpertDecode);
         command.Options.Add(ReducedPrecision);
         command.Options.Add(ExactQ8);
         command.Options.Add(BlockScaledFp8);
@@ -185,7 +181,6 @@ public sealed class RuntimeOptionSet
             parseResult.GetValue(ExpertCache),
             parseResult.GetValue(ExactQ8),
             parseResult.GetValue(ExpertPrefill) != "cpu",
-            parseResult.GetValue(ExpertDecode) == "split",
             toggles,
             parseResult.GetValue(Threads),
             parseResult.GetValue(MatrixPrecision) is { } precision ? Enum.Parse<MatrixPrecision>(precision, ignoreCase: true) : null,
@@ -256,18 +251,6 @@ public sealed class RuntimeOptionSet
                 result.AddError("--expert-predict must be 0, 1 or 2.");
             }
         });
-        return option;
-    }
-
-    private static Option<string> CreateExpertDecode()
-    {
-        var option = new Option<string>("--expert-decode")
-        {
-            Description = "With --experts-on-disk: cpu (default) runs the decode passes of the layers whose experts are on disk on the CPU; split "
-                + "shares each pass's experts between the CPU and a GPU that copies its share from the expert cache (CUDA).",
-            DefaultValueFactory = _ => "cpu",
-        };
-        option.AcceptOnlyFromAmong("cpu", "split");
         return option;
     }
 

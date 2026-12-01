@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# --expert-decode was removed in #473: run this with a build before it.
 # Section 203: 64-token decode of Qwen3.6-35B-A3B with experts on disk, the disk layers' decode passes on the CPU (--expert-decode cpu) against
 # the split between the CPU and the GPU (--expert-decode split) with this build's overlapped GPU share, and (optionally) a build whose split runs
 # the GPU share before the CPU share (SERIAL=<cli>, as before #398). Prompt as in section 164 (2048-row passes, GPU prefill).

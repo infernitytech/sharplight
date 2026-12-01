@@ -158,10 +158,6 @@ internal sealed unsafe class VulkanDevice : IComputeDevice
     public bool StreamsSelectedExperts => HostImports is not null;
 
     /// <inheritdoc />
-    /// <remarks>Where the device imports host memory: the experts are copied from the imported slots.</remarks>
-    public bool CopiesFromExpertCache => HostImports is not null;
-
-    /// <inheritdoc />
     /// <remarks>Where the device imports host memory; slots an import is refused for (budget) are copied through staging.</remarks>
     public bool StreamsFromExpertCache => HostImports is not null;
 
