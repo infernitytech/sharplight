@@ -937,7 +937,8 @@ var chat = lease.As<ChatModelInstance>().Service;
 (`/v1/messages`, `/v1/messages/count_tokens`) endpoints, `/v1/embeddings` and `/v1/rerank` for registered retrieval models, `/v1/audio/transcriptions` and `/v1/audio/translations` for
 registered speech recognizers (`services.AddSharplightSpeechRecognizer("whisper-1")` serves the container's `ISpeechRecognizer`; multipart
 WAV upload, `json`, `text`, `srt`, `vtt` and `verbose_json` responses),
-`/health` (summary), `/health/live` and `/health/ready` (probes; ready answers 503 while draining or loading), `/metrics`
+`/health` (summary), `/health/live` and `/health/ready` (probes; ready answers 200 only while a model is resident, 503 while draining, loading or with every model unloaded; see
+[hosting.md](hosting.md#readiness)), `/metrics`
 (Prometheus: queue depth, batch size, step time, TTFT / inter-token histograms, KV-cache use, speculation acceptance) and
 `/admin/models`. Beyond the standard fields the APIs accept `ignore_eos`, `min_tokens`, `priority`, `user` (the fair-share
 tenant; else the API key), `response_format` (`json_object`, `json_schema`), strict tools (`tools[].function.strict`), the

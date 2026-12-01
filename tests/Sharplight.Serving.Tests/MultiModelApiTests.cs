@@ -232,4 +232,54 @@ public sealed class MultiModelApiTests : IAsyncLifetime
         Assert.Contains("sharplight_model_loaded{model=\"model-a\",kind=\"chat\"} 1", m);
         Assert.Contains("sharplight_device_memory_bytes", m);
     }
+
+    private async Task<(HttpStatusCode, JsonElement)> Ready(string query = "")
+    {
+        using var r = await _client.GetAsync("/health/ready" + query, TestContext.Current.CancellationToken);
+        return (r.StatusCode, JsonDocument.Parse(await r.Content.ReadAsStringAsync(TestContext.Current.CancellationToken)).RootElement.Clone());
+    }
+
+    private static bool Resident(JsonElement body, string id)
+        => body.GetProperty("models").EnumerateArray().Single(m => m.GetProperty("id").GetString() == id).GetProperty("resident").GetBoolean();
+
+    [Fact]
+    public async Task Readiness_RequiresAResidentModel_LazyLoadingStays()
+    {
+        var (s0, b0) = await Ready();   // both lazy, nothing resident
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, s0);
+        Assert.Equal("not_loaded", b0.GetProperty("status").GetString());
+        Assert.False(Resident(b0, "model-a"));
+
+        var (chat, _) = await Post("/v1/chat/completions", Chat("model-a"));   // the request still loads it
+        Assert.Equal(HttpStatusCode.OK, chat);
+        var (s1, b1) = await Ready();
+        Assert.Equal(HttpStatusCode.OK, s1);
+        Assert.Equal("ready", b1.GetProperty("status").GetString());
+        Assert.True(Resident(b1, "model-a"));
+        Assert.False(Resident(b1, "model-b"));
+        Assert.Equal("unloaded", b1.GetProperty("models").EnumerateArray().Single(m => m.GetProperty("id").GetString() == "model-b").GetProperty("state").GetString());
+
+        Assert.Equal(HttpStatusCode.OK, (await Ready("?model=model-a")).Item1);
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, (await Ready("?model=model-a,model-b")).Item1);
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, (await Ready("?model=model-a&model=model-b")).Item1);
+        var (s2, b2) = await Ready("?model=nope");
+        Assert.Equal(HttpStatusCode.NotFound, s2);
+        Assert.Equal("nope", b2.GetProperty("unknown")[0].GetString());
+
+        Assert.True(await _host.UnloadAsync("model-a", cancellationToken: TestContext.Current.CancellationToken));   // as an idle unload does
+        var (s3, b3) = await Ready();
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, s3);
+        Assert.Equal("not_loaded", b3.GetProperty("status").GetString());
+    }
+
+    [Fact]
+    public async Task Readiness_CountsLoadableModels_WhenConfigured()
+    {
+        await DisposeAsync();
+        await Start(o => o.ReadyWhenModelsLoadable = true);
+        var (s, b) = await Ready();
+        Assert.Equal(HttpStatusCode.OK, s);
+        Assert.Equal("ready", b.GetProperty("status").GetString());
+        Assert.False(Resident(b, "model-a"));
+    }
 }

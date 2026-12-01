@@ -5,6 +5,12 @@ have no curated notes; their changes are the commit log.
 
 ## 0.5
 
+`/health/ready` means resident (#643, behavior change): it answers 200 only while a model is loaded; a lazy model that has not loaded yet
+  or was unloaded when idle answers 503 `not_loaded` (`loading` during a load). Requests still load lazy models. The body lists every model
+  (`id`, `kind`, `state`, `resident`); `?model=a,b` (or repeated `model=`) asks for those models (all resident; 404 `unknown_model` for
+  unknown names). An orchestrator that routes only to ready instances never triggers a lazy load: load the model (`/admin/models/{name}/load`,
+  not lazy) or set the new `SharplightServerOptions.ReadyWhenModelsLoadable` for the old rule.
+
 C API, foundation (#649, docs/c-api.md): `src/Sharplight.Native`, a NativeAOT shared library with `sharplight.h` (engine, devices, logging, errors,
   ABI number). New `DeviceOptions.Storage`: devices opened by `DeviceInventory` keep their caches in the layout registered with
   `AddSharplightStorage`, and a layout made with `StorageLayout.Create` is not relocated by `SHARPLIGHT_COMPILATION_CACHE`. New
