@@ -108,14 +108,14 @@ public sealed class ConvConcatInputTests
     }
 
     /// <summary>
-    /// Fast matrix precision (#537): on CUDA the convs take conv_cl's scaled form, whose staging pass stages each part into its
-    /// channel range (with the items' exponent bytes), so the concatenations still have no launch of their own.
+    /// Fast matrix precision (#537): where conv_cl's scaled form is on (CUDA by default) the convs take it, and its staging pass stages
+    /// each part into its channel range (with the items' exponent bytes), so the concatenations still have no launch of their own.
     /// </summary>
     [Fact]
     public void FastPrecisionConvsStageConcatParts()
     {
         Gpu.Require();
-        bool scaled = Gpu.Device!.Info.Provider == CudaProvider.ProviderName && Gpu.Device.Info.Features.Contains(DeviceFeatures.MatrixF16);
+        bool scaled = ConvChannelsLastScaledTests.Enabled && Gpu.Device!.Info.Features.Contains(DeviceFeatures.MatrixF16);
         Check("fast", elided: scaled, precision: MatrixPrecision.Fast, tolerance: 2e-3, partsMarker: "stage channels-last scaled part");
     }
 

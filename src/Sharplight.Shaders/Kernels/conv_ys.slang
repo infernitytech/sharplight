@@ -56,7 +56,7 @@ void ys_pack(uint t, YsTile tile, uint hw, uint batch, uint4* ys, uint8_t* ye)
             uint4 packed;
             uint e = conv_scaled_item(v, packed);
             uint o8 = tile.cg * (YS_C / 8) + h;
-            ys[(uint64_t(tile.n) * hw + r) * (YS_O / 8) + o8] = packed;
+            STORE16A(ys + (uint64_t(tile.n) * hw + r) * (YS_O / 8) + o8, packed);
             ye[(uint64_t(tile.n) * (YS_O / 8) + o8) * hw + r] = uint8_t(e);
         }
     }
