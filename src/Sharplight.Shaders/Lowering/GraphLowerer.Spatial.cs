@@ -483,7 +483,7 @@ public sealed partial class GraphLowerer
             return;
         }
 
-        if (TryLowerConvMatrix(n, nodes, epilogue, x, w, bias, y, common, name, parts))
+        if (TryLowerConvMatrix(n, fused?.Output ?? n.Output, nodes, epilogue, x, w, bias, y, common, name, parts))
         {
             return;
         }

@@ -175,7 +175,7 @@ public sealed partial class GraphLowerer
 
     /// <summary>
     /// True when the unit producing <paramref name="v"/> is one that stores a scaled channels-last output (<see cref="ScaledOutputFor"/>):
-    /// a scaled conv_cl convolution, a float depthwise convolution (conv_dw), a pool or a 2-D Resize (#573). Decided on the graph alone (planning only).
+    /// a scaled conv_cl convolution, a conv_cm convolution (#587), a float depthwise convolution (conv_dw), a pool or a 2-D Resize (#573). Decided on the graph alone (planning only).
     /// </summary>
     private bool WritesScaledOutput(Value v, Dictionary<Value, LoweringUnit> unitOf)
     {
@@ -194,7 +194,7 @@ public sealed partial class GraphLowerer
         {
             "Pool" => true,
             "Resize" => node.Inputs[0].Rank == 4 && node.Inputs[0].Type == DataType.F32,
-            "Conv" => ChooseConvChannelsLast(node) is { Scaled: true }
+            "Conv" => ChooseConvChannelsLast(node) is { Scaled: true } || LowersOnConvMatrix(node)
                       || (node.Inputs[1].Rank == 4 && !node.Inputs[0].Shape[1].IsSymbolic && node.Attributes.Get("groups", 1L) == node.Inputs[0].Shape[1].Fixed && node.Inputs[1].Shape[1].Fixed == 1
                           && !node.Inputs[1].Type.IsQuantized),
             _ => false,
@@ -521,18 +521,26 @@ public sealed partial class GraphLowerer
     /// True when <paramref name="conv"/> lowers on conv_cm (one group, not channels-last, depthwise or narrow, a matrix form for its
     /// shape), the path that reads a concatenation's parts. Mirrors <see cref="LowerConv2d"/> and <see cref="TryLowerConvMatrix"/>.
     /// </summary>
-    private bool ConvMatrixReadsParts(Node conv)
+    private bool ConvMatrixReadsParts(Node conv) => conv.Attributes.Get("groups", 1L) == 1 && LowersOnConvMatrix(conv);
+
+    /// <summary>
+    /// True when <paramref name="conv"/> lowers on conv_cm (not channels-last, depthwise or narrow, a matrix form for its shape), decided
+    /// on the graph alone. Mirrors <see cref="LowerConv2d"/> and <see cref="TryLowerConvMatrix"/>.
+    /// </summary>
+    private bool LowersOnConvMatrix(Node conv)
     {
         var x = conv.Inputs[0];
         var w = conv.Inputs[1];
-        if (x.Rank != 4 || w.Rank != 4 || conv.Output.Rank != 4 || conv.Attributes.Get("groups", 1L) != 1 || w.Type.IsQuantized
+        if (x.Rank != 4 || w.Rank != 4 || conv.Output.Rank != 4 || w.Type.IsQuantized || x.Shape[1].IsSymbolic
             || w.Shape.Dims.Any(d => d.IsSymbolic) || conv.Output.Shape.Dims.Skip(1).Any(d => d.IsSymbolic) || ChooseConvChannelsLast(conv) is not null)
         {
             return false;
         }
 
+        long groups = conv.Attributes.Get("groups", 1L);
         long outputs = w.Shape[0].Fixed;
-        if ((outputs <= ConvNarrowMaxOutputs && !DiagnosticSwitches.NoNarrowConv) || WeightFormat(w.Type) is not { } format)
+        if (groups == x.Shape[1].Fixed && w.Shape[1].Fixed == 1 || groups == 1 && outputs <= ConvNarrowMaxOutputs && !DiagnosticSwitches.NoNarrowConv
+            || WeightFormat(w.Type) is not { } format)
         {
             return false;
         }
@@ -541,7 +549,7 @@ public sealed partial class GraphLowerer
         long columns = conv.Output.Shape[2].Fixed * conv.Output.Shape[3].Fixed;
         bool splitWeights = !HalfActivations && w.Type == DataType.F32 && (_opt.Has(DeviceFeatures.MatrixF16) || SmallFragments)
                             && w.Kind is ValueKind.Weight or ValueKind.Constant;
-        return ChooseConvMatrixForm(k, outputs, columns, format, Bound(x.Shape[0]), 1, splitWeights) is not null;
+        return ChooseConvMatrixForm(k, outputs / groups, columns, format, Bound(x.Shape[0]), groups, splitWeights) is not null;
     }
 
     /// <summary>

@@ -137,7 +137,10 @@ public sealed class ConvChannelsLastScaledTests
     /// tiles of 16 or 8 channels (#566), and so do Resize producers ("resize" nearest / "linear-resize" bilinear 2x upsampling, #573).
     /// "residual" (#573): the value is Add(shortcut conv, project conv) with the shortcut first and read by another conv too
     /// (mobilenetv2's first residual of a stage), which must still become the project conv's store epilogue and write the form.
-    /// One staging at most: the scaled producer's own input (the graph input); none where the producer is depthwise, a pool or a Resize.
+    /// "stem" (#587): a conv on conv_cm (input channels that are not whole 8-channel items, as an RGB stem) with a fused SiLU, whose
+    /// store writes the form too.
+    /// One staging at most: the scaled producer's own input (the graph input); none where the producer is depthwise, a pool, a Resize
+    /// or a conv_cm stem.
     /// </summary>
     [Theory]
     [InlineData(64, 20, 64, 1, "one")]       // conv_cl store, both 8-channel items of a pixel per lane
@@ -160,6 +163,10 @@ public sealed class ConvChannelsLastScaledTests
     [InlineData(64, 10, 64, 1, "output", "resize")]
     [InlineData(64, 20, 64, 1, "one", "residual")]       // shortcut conv + project conv: the Add is the project conv's epilogue
     [InlineData(32, 20, 32, 1, "two", "residual")]
+    [InlineData(3, 40, 16, 1, "one", "stem")]            // conv_cm producer (#587): RGB stem, 3x3 s2 + SiLU, as yolov10n's /model.0
+    [InlineData(3, 20, 24, 1, "two", "stem")]            // 24 outputs: one 8-channel item in the second 16-row block
+    [InlineData(3, 21, 32, 1, "output", "stem")]         // a partial pixel tile, and a segment output
+    [InlineData(12, 7, 64, 1, "add", "stem")]            // small map (49 pixels per image), the f32 output read too
     public void ScaledInputWrittenOnce(int c, int hw, int o, int groups, string readers, string producer = "conv")
     {
         var tg = new TG();
@@ -183,11 +190,19 @@ public sealed class ConvChannelsLastScaledTests
                 return tg.B.Add(shortcut, Conv(tg, tg.B.Unary("Relu", Conv(tg, shortcut, o, o, 3, 1, 1, 1, name: "c1a")), o, o, 1, 1, 0, 1, name: "c1b"));
             }
 
+            Value Stem()
+            {
+                // yolov10n's /model.0 (#587): 3x3 conv (stride 2 on the larger maps) and SiLU, on conv_cm.
+                var stem = Conv(tg, x, c, o, 3, hw > 30 ? 2 : 1, 1, 1, name: "c1");
+                return tg.B.Mul(stem, tg.B.Unary("Sigmoid", stem));
+            }
+
             var y1 = producer switch
             {
                 "conv" => tg.B.Unary("Relu", Conv(tg, x, c, o, 3, 1, 1, groups, name: "c1")),
                 "resize" or "linear-resize" => tg.B.Emit1("Resize", [x], resize),
                 "residual" => Residual(),
+                "stem" => Stem(),
                 _ => tg.B.Emit1("Pool", [x], pool),
             };
             var y2 = Conv(tg, y1, o, readers == "add" ? o : 128, 3, 1, 1, 1, name: "c2");
