@@ -29572,3 +29572,103 @@ ConvConcatInputTests, ActivationPrecisionTests; 145 cases): pass on Vulkan by de
 `_TBK=32`, `_SHARED=0` or tile 1,2,1,64, and on CUDA. `ConvChannelsLastScaledTests` and `ConvConcatInputTests` now expect the scaled launches
 only where the form is on (they failed on Vulkan's default since #434), so run them with `SHARPLIGHT_CONV_CL_SCALED=1` to cover the kernel on Vulkan. The default run also
 passes on RADV (the host's iGPU, no speed measured).
+
+## 266. Cold prompts of an offloaded model: rows of a mapped table read ahead exactly, mapped CPU weights read in the background from the start of the compilation, next-layer expert prediction through a stream mixer (Qwen3.8-Flash-Next cold prompt 8-10.4 → 2.2-2.8 s, llama.cpp 3.3-9.4) (RTX PRO 6000, Ryzen 9 9950X) (2026-12-01)
+
+Issue #472, the follow-up of §230. Host: fedora-blackwell (RTX PRO 6000 Max-Q, 16 cores, 92 GB, NVMe ~9 GB/s as the store measures it, btrfs,
+Linux 7.1). Model: Qwen3.8-Flash-Next UD-IQ1_S (66.4 GB). `main` is 27c7049e (before #473). Logs and scripts in
+[`bench/results/s266`](../bench/results/s266). The host was shared: another agent's builds, a game on the desktop for part of 266.1-266.3, load
+average 6-23; `flash.txt` has the load at every start. Page cache dropped before every run (`fincore` checked that the drop works).
+
+### 266.1 Where the cold prompt goes
+
+1723 tokens, `--gpu-mem 8`, one run each, `main`. "Cold table" / "cold experts": the other shard was read into the page cache first (shard 3 is
+the 26.8 GiB n-gram table and nothing else). No host limit, experts resident (`causes.txt`):
+
+| page cache | prompt |
+|---|---:|
+| everything warm (two runs) | 3.07 / 3.09 s |
+| table cold | 5.95 s |
+| everything but the table cold | 8.49 s |
+| all cold | 13.5 s |
+
+- **The table:** the prompt gathers 27,568 rows of 90 bytes (2.5 MB). Afterwards 24.9 GB of the table's file were in the page cache
+  (`fincore`): every fault reads around itself. Under a host limit those pages also push out others.
+- **The experts:** faulted in by the streamed prefill and the CPU's products, from a few threads.
+
+### 266.2 What changed
+
+- `TableReadAhead` (CPU `Gather`): the first gather of a large mapped table (≥ 64 MiB) queues the pages of all gathers of the segment whose
+  indices lie in the same buffer with `MADV_WILLNEED`, which reads exactly those pages. The gathers then find them. No `MADV_RANDOM`:
+  it would stay on the mapping and slow a later sequential read of it (saving a package, uploading the table) to single pages.
+  `SHARPLIGHT_TABLE_READ_AHEAD=0` off.
+- `MappedWeightWarmup`: from the start of the compilation, up to 8 threads read the mapped weights that CPU segments use in place (`MADV_WILLNEED` +
+  `MADV_POPULATE_READ`, 8 MiB pieces, graph order), except tables and experts on disk. Only from 256 MiB on, and only when they, the CPU's copied
+  weights and its states fit the available memory with 4 GiB left. `SHARPLIGHT_WEIGHT_WARMUP=0` off. Both are Linux only.
+- Both together, same runs as above: 13.5 → 2.89 s without a limit, 13.0 → 2.90 s at 48 GB, 9.7 → 4.6 s at 24 GB (experts on disk). They were not
+  measured separately.
+
+### 266.3 Prediction for hyper-connections
+
+The expert input of a qwen4exp layer is a gated mix of all residual streams, not a norm's output, so `ExpertPrediction.Rewrite` found no pair.
+Two forms of the copied router, accuracy per rank of the top 10 (traced, 128 rows per pass, 2,771 single-row predictions, `accuracy.py`; the
+same trace, cache 12 GiB):
+
+| router applied to | rank 0 | 1 | 2 | 3 | 4 | 5 | 7 | 9 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| this layer's mix (router only) | 91.7 % | 86.5 | 81.3 | 74.2 | 68.4 | 60.9 | 49.4 | 34.6 |
+| the streams through the next layer's own mixer | 98.0 % | 96.1 | 92.8 | 89.0 | 84.0 | 77.4 | 61.7 | 40.8 |
+
+The second form is kept. Where it runs mattered more than the form:
+
+- **On the CPU** (as for other models): all streams of 2048 rows for 46 layers are handed to the host; killed at a 24 GB limit. The router-only form
+  fits but costs 145 µs per layer and token (a 5.2 MB f32 matrix), which ate the waits it saved.
+- **In the layer's GPU segment:** the same placement held 740 MiB more (8,337 MiB at `--gpu-mem 8`, above the flag): those segments' activations grew from 470 to 740 MiB, past the
+  685 MiB of the segment compiled first, so a second arena was allocated. I did not look into what the compiler shares there.
+- **In a GPU segment of its own** (`on_layer_device`, kept): the layers' segments are as without predictions, 17-27 MiB more VRAM. Only the
+  top-k ids and scores go to the CPU.
+
+`SHARPLIGHT_EXPERT_PREDICT_RANKS` 6 (the default, 5/8 of 10), 8 and 10 at 24 GB, 192 tokens, two rounds (in-segment form, loaded host): prompt 3.6-3.65, 3.75-3.8, 3.8-3.8 s,
+decode 24.0-25.9, 25.4-25.5, 24.7-25.1 tok/s (without prediction 4.6-4.7 s, 24.6-26.3): more ranks read more and gain nothing.
+
+### 266.4 Against llama.cpp (b11177, CUDA, mmap)
+
+`flash.sh`, `--gpu-mem 17.6` (18.4 GiB measured) against `-ngl 99 -ncmoe 30` (18.5 GiB), 1723-token prompt, 2048 rows per pass, 64 greedy tokens,
+two rounds (r1 / r2). "No prediction" is the new build with `SHARPLIGHT_EXPERT_PREDICT=0`; from 48 GB on the experts are resident.
+
+Prompt, s:
+
+| host memory | main | this | this, no prediction | llama.cpp |
+|---|---:|---:|---:|---:|
+| 16 GB | 8.1 / 8.1 | **2.7 / 2.8** | 3.4 / 3.4 | 7.4 / 9.4 |
+| 24 GB | 8.0 / 7.9 | **7.2** (outlier) **/ 2.6** | 3.3 / 3.3 | 5.8 / 5.9 |
+| 48 GB | 9.8 / 10.4 | **2.2 / 2.2** | - | 3.3 / 3.3 |
+| no limit | 8.6 / 8.8 | **2.2 / 2.2** | - | 3.3 / 3.3 |
+
+Decode, tok/s:
+
+| host memory | main | this | this, no prediction | llama.cpp |
+|---|---:|---:|---:|---:|
+| 16 GB | 22.2 / 22.8 | 29.4 / 29.6 | 29.7 / 29.5 | 3.0 / 3.4 |
+| 24 GB | 27.3 / 27.4 | 36.5 / 35.4 | 37.2 / 37.1 | 36.1 / 29.3 |
+| 48 GB | 35.1 / 34.3 | 37.8 / 37.5 | - | 37.7 / 36.9 |
+| no limit | 38.8 / 38.7 | 36.6 / 38.1 | - | 36.9 / 37.7 |
+
+Process wall time (load, prompt, decode; s): 16 GB 21 → 15 (llama.cpp 51-54), 24 GB 21 → 15 (20 in the outlier; 24-25), 48 GB 20 → 13 (12-13), no limit 18-19 → 13 (13).
+
+- Prompts are faster than llama.cpp's at every limit (but for the outlier). Decode is level from 24 GB on (the spreads overlap) and 9x at 16 GB. The decode gap of §230 was mostly VRAM (#471)
+  and, under a limit, the page cache the table's read-around evicted.
+- Prediction: waits 1.48 → 0.53 s (16 GB) and 0.97 → 0.18 s (24 GB), prompt 0.6-0.7 s faster, decode 2-5 % **slower** at 24 GB (level at 16 GB): the
+  added GPU segments cost more than the few decode waits left. It stays on because it pays for itself up to roughly 700 tokens here and, I expect, more on a
+  slower drive (not measured); the follow-up is #583.
+- **One outlier is unexplained:** the r1 run at 24 GB took 7.2 s for its prompt (the same counters and reads as r2). An earlier series with the in-segment
+  form (`flash_shared_arena.txt`) has one too (16 GB, r1: 8.0 against 3.1 s). Eight further runs at 24 GB took 2.6-3.0 s (`repeat_24G.txt`).
+- No limit decode of this build is 36.6 / 38.1 against main's 38.8 / 38.7: nothing here runs during a resident decode after the warm-up; with this
+  host load I read it as noise, but it is not shown to be.
+
+### 266.5 Checks
+
+`--logits` (last token, 2048 rows, CUDA), same placement: Flash-Next at 67 groups (`--gpu-mem 17.6`): main resident, this resident, this with a 6 GiB
+cache and predictions (30,878 reads, 29,748 used) are byte-identical; at 52 groups also this resident, this with the 6 GiB cache and main's. Qwen3.6-35B-A3B
+UD-Q4_K_M (45 groups): identical in all four combinations with the in-segment form, and disk on the final build. Vulkan (Flash-Next, `--gpu-mem 12`): resident
+(57 groups) and disk with predictions (58) identical. Tests: `MappedWeightTests`, `DiskExpertPredictionTests.ARouterBehindAStreamMixerIsPredictedOnTheLayersDevice`.

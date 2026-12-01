@@ -1,0 +1,8 @@
+prompt: 1723 tok in 3004 ms (573.6 tok/s) | generated: 64 tok, 10.10 tok/s
+prompt: 1723 tok in 2609 ms (660.4 tok/s) | generated: 64 tok, 34.05 tok/s
+prompt: 1723 tok in 2658 ms (648.2 tok/s) | generated: 64 tok, 24.46 tok/s
+prompt: 1723 tok in 2601 ms (662.4 tok/s) | generated: 64 tok, 35.42 tok/s
+prompt: 1723 tok in 2594 ms (664.2 tok/s) | generated: 64 tok, 35.24 tok/s
+prompt: 1723 tok in 2573 ms (669.6 tok/s) | generated: 64 tok, 35.14 tok/s
+prompt: 1723 tok in 2593 ms (664.6 tok/s) | generated: 64 tok, 35.21 tok/s
+prompt: 1723 tok in 2591 ms (664.9 tok/s) | generated: 64 tok, 35.16 tok/s
