@@ -19,7 +19,8 @@
 //                  largest magnitude (into [2^14, 2^15)), and the byte s per item in a side tensor xe of item planes
 //                  [N][C / 8][H][W] (pixels adjacent, so the stage's stores and the conv's loads coalesce; 0xFF never
 //                  occurs, 253 marks an all-zero item). Staging one part of a concatenation (C_OFF > 0, #537), CT is the
-//                  whole tensor's channel count (the item planes' batch stride). conv_cl then
+//                  whole tensor's channel count (the item planes' batch stride). conv_cl reads x's exponent planes with batch stride XE_N
+//                  (default C / 8 * H * W; larger when x is a channel range of a concatenation's scaled form, #567). conv_cl then
 //                  scales each 16-pixel block per K step like conv_cm's HI_ONLY form (split_b): the block's step exponent is
 //                  the smallest s of its items (the largest magnitude); the block keeps its scale exponent across steps while the step's
 //                  values fit it (no overflow, the largest above 2^3), and each item is multiplied by 2^(cur - s) in half
@@ -243,6 +244,15 @@ struct ConvParams
 };
 #if YS && SPLITK > 1
 #error "conv_cl: the scaled output form is written by conv_splitk_reduce when K is split"
+#endif
+#ifndef YS_PS
+#define YS_PS (O / 8)
+#endif
+#ifndef YS_EN
+#define YS_EN (O / 8 * HW)
+#endif
+#ifndef XE_N
+#define XE_N (C / 8 * H * W)
 #endif
 
 // A: weights [o][k] (row-major), B: im2col [pix][k] (column-major B); 8 packed operands per uint4, NBUF buffers each. The epilogue
@@ -531,7 +541,7 @@ void conv_cl(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Conv
         px.iw0[it] = int(bow) * SW - PW;
         px.base[it] = valid ? uint64_t(bn) * XS_N + uint64_t(int64_t(px.ih0[it]) * XS_H + int64_t(px.iw0[it]) * XS_W) : 0;
 #if SCALED
-        px.ebase[it] = valid ? int(bn) * (C / 8 * H * W) + px.ih0[it] * W + px.iw0[it] : 0;
+        px.ebase[it] = valid ? int(bn) * XE_N + px.ih0[it] * W + px.iw0[it] : 0;
 #endif
     }
 
@@ -697,8 +707,8 @@ void conv_cl(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Conv
                     uint o8 = (g * OG + m) / 8;
                     uint4 packed;
                     uint ex = conv_scaled_item(iv, packed);
-                    p.ys[(uint64_t(n) * HW + r) * (O / 8) + o8] = packed;
-                    p.ye[(uint64_t(n) * (O / 8) + o8) * HW + r] = uint8_t(ex);
+                    p.ys[(uint64_t(n) * HW + r) * YS_PS + o8] = packed;
+                    p.ye[uint64_t(n) * YS_EN + uint64_t(o8) * HW + r] = uint8_t(ex);
                 }
             }
         }
@@ -734,8 +744,8 @@ void conv_cl(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Conv
                 uint o8 = (g * OG + m) / 8;
                 uint4 packed;
                 uint ex = conv_scaled_item(iv, packed);
-                p.ys[(uint64_t(n) * HW + r) * (O / 8) + o8] = packed;
-                p.ye[(uint64_t(n) * (O / 8) + o8) * HW + r] = uint8_t(ex);
+                p.ys[(uint64_t(n) * HW + r) * YS_PS + o8] = packed;
+                p.ye[uint64_t(n) * YS_EN + uint64_t(o8) * HW + r] = uint8_t(ex);
             }
         }
 #endif

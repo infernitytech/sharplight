@@ -41,11 +41,18 @@ public sealed class ConvChannelsLastCodeTests
         }
     }
 
+    /// <summary>
+    /// The scaled output forms (<c>YS</c>) of conv_cl, conv_splitk_reduce, conv_dw and pool compile for SPIR-V and CUDA C++; with
+    /// <paramref name="concat"/> as a channel range of a 256-channel concatenation's scaled form (#567: <c>YS_PS</c> / <c>YS_EN</c>,
+    /// and conv_cl reading its x as such a range, <c>XE_N</c>).
+    /// </summary>
     [Theory]
-    [InlineData(4, 96, false)]
-    [InlineData(2, 96, true)]
-    [InlineData(1, 24, false)]   // odd FRAG_N: the items go through the subgroup's slice of the A tiles
-    public void ScaledOutputCompiles(int fragN, int o, bool only)
+    [InlineData(4, 96, false, false)]
+    [InlineData(2, 96, true, false)]
+    [InlineData(1, 24, false, false)]   // odd FRAG_N: the items go through the subgroup's slice of the A tiles
+    [InlineData(2, 96, true, true)]
+    [InlineData(1, 24, false, true)]
+    public void ScaledOutputCompiles(int fragN, int o, bool only, bool concat)
     {
         var compiler = new SlangCompiler();
         var conv = new Dictionary<string, string>
@@ -74,6 +81,20 @@ public sealed class ConvChannelsLastCodeTests
             ["PH"] = "1", ["PW"] = "1", ["PB"] = "1", ["PR"] = "1", ["DH"] = "1", ["DW"] = "1", ["XS_N"] = $"{o * 400}", ["XS_C"] = "400",
             ["XS_H"] = "20", ["XS_W"] = "1", ["MODE"] = only ? "0" : "1", ["COUNT_PAD"] = "0", ["YS"] = "1", ["YS_ONLY"] = only ? "1" : "0",
         };
+        if (concat)
+        {
+            foreach (var (macros, pixels) in new[] { (conv, 400), (reduce, 400), (dw, 400), (pool, 100) })
+            {
+                macros["YS_PS"] = "32";
+                macros["YS_EN"] = $"{32 * pixels}";
+            }
+
+            conv["XE_N"] = $"{32 * 400}";
+            conv["XS_N"] = $"{256 * 400}";
+            conv["XS_H"] = $"{256 * 20}";
+            conv["XS_W"] = "256";
+        }
+
         foreach (var target in new[] { ShaderTarget.SpirV, ShaderTarget.CudaSource })
         {
             Assert.True(compiler.CompileLibrary("conv_cl.slang", "conv_cl", target, conv).Code.Length > 0, $"conv_cl {target}");

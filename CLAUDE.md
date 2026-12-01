@@ -826,7 +826,11 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   (#542, §260): a conv_cl producer's store / split-K reduce writes it too (`YS`; `YS_ONLY` skips the f32 output when only scaled convs
   read it), else the first scaled reader stages it for all (`_scaledStaged`); `SHARPLIGHT_CONV_CL_SCALED_SHARED=0|stage|both`. `conv_dw` and `pool`
   write it too (#566, §263) in `conv_ys.slang`'s tiles (shared with `conv_splitk_reduce`; a new one-output-per-thread producer can reuse `ys_tile` / `ys_pack`). The items
-  must stay bit-identical to `conv_cl_stage` (`conv_scaled_item`). `PlanChannelsLastConcats` still skips scaled readers. The scaled form steps 64 K (`CL_SINGLE`) from 64-value reductions and splits K down to
+  must stay bit-identical to `conv_cl_stage` (`conv_scaled_item`). Concatenations read only by scaled convs (#567, §264; any part count when at
+  most one part's producer cannot write) get one scaled form whose channel ranges the parts' producers write (`_scaledConcatTargets`,
+  `ScaledConcatOutputFor`: `YS_PS` / `YS_EN` give the range's layout; a C2f Split's source conv covers its slice parts), other parts are staged
+  into it, and a part's own scaled readers read its range (`XE_N`); `SHARPLIGHT_CONV_CL_SCALED_CONCAT=0` off. A new `YS` producer must take
+  `ScaledOutputLayout` macros. `PlanChannelsLastConcats` still skips scaled readers. The scaled form steps 64 K (`CL_SINGLE`) from 64-value reductions and splits K down to
   128 per part only for outputs of ≤ 3 · 2^16 values (#469, §249; `SHARPLIGHT_CONV_CL_SCALED_TBK=32|64` forces the step). `SHARPLIGHT_CONV_CL_MACROS` passes experiment macros to conv_cl.
 - Output buffers come from a reused arena: a GPU kernel that leaves part of its output unwritten gives a right first run and drifting later
   runs (#111, rank-3 `Gather` tables; now gathered as `[V, prod(rest)]` rows). Tests for such ops should run two steps with different inputs.

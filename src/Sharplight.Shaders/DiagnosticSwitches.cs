@@ -1269,6 +1269,14 @@ internal static class DiagnosticSwitches
     public static bool ConvChannelsLastScaledSkipF32 { get; } = Read("SHARPLIGHT_CONV_CL_SCALED_SHARED") is not "both";
 
     /// <summary>
+    /// Whether channel concatenations read only by scaled conv_cl convolutions get a scaled channels-last form that the parts'
+    /// producers write into their channel ranges (#567, yolov10n's C2f / SPPF concatenations): conv_cl, its split-K reduce, conv_dw
+    /// and pool store there (<c>YS_PS</c> / <c>YS_EN</c>), other parts are staged into it; such concatenations may have more than
+    /// two parts. <c>SHARPLIGHT_CONV_CL_SCALED_CONCAT=0</c>: two-part concatenations staged part by part only (as before).
+    /// </summary>
+    public static bool ConvChannelsLastScaledConcat { get; } = IsNotZero("SHARPLIGHT_CONV_CL_SCALED_CONCAT");
+
+    /// <summary>
     /// Channels per workgroup tile of the scaled output form that conv_dw and pool write for scaled conv_cl readers (#566):
     /// <c>SHARPLIGHT_CONV_YS_TILE_C=8</c> forces 8 channels x 32 pixels; unset, 16 x 16 where the channels allow.
     /// </summary>

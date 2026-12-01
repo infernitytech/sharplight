@@ -13,6 +13,9 @@
 //        [N][HO][WO][O] and the exponent bytes s in item planes [N][O / 8][HO][WO]), so scaled conv_cl readers of y skip their stage.
 //        Needs O and the channels per group multiples of 8; on conv_cl only with SPLITK == 1 (else conv_splitk_reduce writes it).
 // YS_ONLY = 1 (with YS): y itself is not stored (only scaled conv_cl convolutions read it).
+// YS_PS / YS_EN (#567): the items per pixel of ys and the exponent bytes per batch item of ye (defaults O / 8 and O / 8 * HO * WO).
+//        Larger when y's scaled form is a channel range of a concatenation's scaled form (read by scaled conv_cl convolutions): ys
+//        and ye then point at the range's first item and item plane.
 // Call sites: CONV_EPI_AT(v, r, o) is conv_epi of value v, residual element r and output channel o (in scope: the params p).
 #ifndef Y_GAP
 #define Y_GAP 0

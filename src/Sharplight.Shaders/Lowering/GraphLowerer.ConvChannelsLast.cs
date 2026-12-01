@@ -380,8 +380,19 @@ public sealed partial class GraphLowerer
     /// </summary>
     private (TensorRef X, TensorRef Exponents, bool Only)? ScaledOutputFor(Value output, TensorRef y, long O, long OG)
     {
-        if (!DiagnosticSwitches.ConvChannelsLastScaledProducers || !_scaledConvInputs.TryGetValue(output, out var readers) || _scaledStaged.ContainsKey(output)
-            || y.Type != DataType.F32 || y.Rank != 4 || O % 8 != 0 || OG % 8 != 0 || output.Shape.Dims.Skip(1).Any(d => d.IsSymbolic))
+        if (!DiagnosticSwitches.ConvChannelsLastScaledProducers || y.Type != DataType.F32 || y.Rank != 4 || O % 8 != 0 || OG % 8 != 0
+            || output.Shape.Dims.Skip(1).Any(d => d.IsSymbolic))
+        {
+            return null;
+        }
+
+        // A part of a concatenation read by scaled conv_cl convolutions: its channel range of the concatenation's scaled form (#567).
+        if (ScaledConcatOutputFor(output, y) is { } concatOut)
+        {
+            return concatOut;
+        }
+
+        if (!_scaledConvInputs.TryGetValue(output, out var readers) || _scaledStaged.ContainsKey(output))
         {
             return null;
         }
@@ -392,6 +403,14 @@ public sealed partial class GraphLowerer
         var (x, exponents) = StageScaledShared(output, y.Shape, y.Symbol);
         return (x, exponents, only);
     }
+
+    /// <summary>
+    /// The layout macros of a scaled output (<paramref name="x"/>, <paramref name="exponents"/>) of <paramref name="channels"/> channels
+    /// that is a channel range of a concatenation's scaled form (#567): items per pixel <c>YS_PS</c>, exponent bytes per batch item
+    /// <c>YS_EN</c>; none for a whole tensor (the kernels' defaults).
+    /// </summary>
+    private static (string, object)[] ScaledOutputLayout(TensorRef x, TensorRef exponents, long channels)
+        => x.Strides[3] == channels ? [] : [("YS_PS", x.Strides[3] / 8), ("YS_EN", exponents.Strides[0])];
 
     /// <summary>
     /// The tensors of <paramref name="value"/>'s shared scaled channels-last form (<see cref="_scaledStaged"/>; items of
@@ -721,7 +740,7 @@ public sealed partial class GraphLowerer
             return shared.X;
         }
 
-        TensorRef[] sources = concat is { } c ? [Ref(c.First), Ref(c.Second)] : [Ref(n.Inputs[0])];
+        TensorRef[] sources = concat is { } c ? [.. c.Parts.Select(Ref)] : [Ref(n.Inputs[0])];
         long[] shape = [sources[0].Shape[0], sources.Sum(p => p.Shape[1]), sources[0].Shape[2], sources[0].Shape[3]];
         var symbol = sources[0].Symbol;
         long[] exponentShape = [shape[0], shape[1] * shape[2] * shape[3] / 8];
@@ -737,6 +756,13 @@ public sealed partial class GraphLowerer
             x = Temp(type, shape, symbol) with { Strides = ChannelsLastStrides(shape) };
             exponents = scaled ? Temp(DataType.U8, exponentShape, symbol) : null;
         }
+        else if (scaled && (_scaledConcatTensors.ContainsKey(concat.Concat.Output) || _scaledConcatTargets.Values.Any(t => t.Concat == concat.Concat)))
+        {
+            // Parts' producers wrote theirs into it (#567): the others are staged into their channel ranges.
+            (x, var e) = ScaledConcatTensors(concat.Concat);
+            exponents = e;
+            _convConcatStaged[(concat.Concat.Output, type, scaled)] = (x, exponents);
+        }
         else
         {
             // Kept until the concatenation's last conv reader, which reads the same staged tensor (RAFT's convz / convr).
@@ -746,10 +772,14 @@ public sealed partial class GraphLowerer
         }
 
         long channel = 0;
-        foreach (var source in sources)
+        for (int i = 0; i < sources.Length; i++)
         {
-            StageChannelsLast(source, x, channel, [n], concat is null ? name : $"{name} part", exponents);
-            channel += source.Shape[1];
+            if (concat is null || !scaled || !_scaledConcatWritten.Contains(concat.Parts[i]))
+            {
+                StageChannelsLast(sources[i], x, channel, [n], concat is null ? name : $"{name} part", exponents);
+            }
+
+            channel += sources[i].Shape[1];
         }
 
         return x;
@@ -817,6 +847,12 @@ public sealed partial class GraphLowerer
             ("WARPS_M", form.WarpsM), ("WARPS_N", form.WarpsN), ("FRAG_M", 4), ("FRAG_N", form.FragN), ("CL_SINGLE", form.Buffers == 1),
             ("X_PARTS", Math.Max(1, parts.Count)), ("PART_C", x.Shape[1]), ("TBK", form.TileK), ("SCALED", form.Scaled),
         };
+        if (exponents is { } planes && planes.Strides[0] != x.Shape[1] / 8 * x.Shape[2] * x.Shape[3])
+        {
+            // A channel range of a concatenation's scaled form (#567): its exponent planes' batch stride is the whole form's.
+            macros.Add(("XE_N", planes.Strides[0]));
+        }
+
         macros.AddRange(DiagnosticSwitches.ConvChannelsLastExtraMacros.Select(m => (m.Key, (object)m.Value)));
         string type = form.Scaled ? "scaled-f16" : form.Type.Name;
         string name = $"conv {n.Output.Name} [{channelsTotal}→{O} {KH}x{KW} s{st[0]} g{G}]{fusedLabel} {type} channels-last{(parts.Count > 0 ? $" {parts.Count} parts" : "")}"

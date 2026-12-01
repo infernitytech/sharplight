@@ -455,7 +455,7 @@ public sealed partial class GraphLowerer
                 long channelsPerGroup = ScaledOutputTileChannels(O);
                 long pixelsPerGroup = 256 / channelsPerGroup;
                 var ks = ConvKernel("conv.slang", "conv_dw", Macros([.. common, .. gap, ("DW_V", 1), ("YS", true), ("YS_ONLY", scaledOut.Only),
-                    ("YS_C", channelsPerGroup)]), epilogue);
+                    ("YS_C", channelsPerGroup), .. ScaledOutputLayout(scaledOut.X, scaledOut.Exponents, O)]), epilogue);
                 Emit(name + (scaledOut.Only ? " scaled out only" : " +scaled out"), nodes,
                     [Always(ks, b => new Grid((uint)(Rows(b, xr) * (O * pixelsPerGroup / 256) * ((HW + pixelsPerGroup - 1) / pixelsPerGroup))))],
                     [Pointer(x), Pointer(w), Pointer(biasPtr), Pointer(y), .. resArgs, Pointer(scaledOut.X), Pointer(scaledOut.Exponents), CountArg(x, O * HW)],
@@ -566,7 +566,8 @@ public sealed partial class GraphLowerer
         {
             long channelsPerGroup = ScaledOutputTileChannels(C);
             long pixelsPerGroup = 256 / channelsPerGroup;
-            var ks = Lib("spatial.slang", "pool", Macros([.. macros, ("YS", true), ("YS_ONLY", scaledOut.Only), ("YS_C", channelsPerGroup)]));
+            var ks = Lib("spatial.slang", "pool", Macros([.. macros, ("YS", true), ("YS_ONLY", scaledOut.Only), ("YS_C", channelsPerGroup),
+                .. ScaledOutputLayout(scaledOut.X, scaledOut.Exponents, C)]));
             Emit($"pool {n.Output.Name}" + (scaledOut.Only ? " scaled out only" : " +scaled out"), [n],
                 [Always(ks, b => new Grid((uint)(Rows(b, tx) * (C * pixelsPerGroup / 256) * ((HW + pixelsPerGroup - 1) / pixelsPerGroup))))],
                 [Pointer(x), Pointer(y), Pointer(scaledOut.X), Pointer(scaledOut.Exponents), CountArg(x, C * HW)], [x], [y, scaledOut.X, scaledOut.Exponents]);

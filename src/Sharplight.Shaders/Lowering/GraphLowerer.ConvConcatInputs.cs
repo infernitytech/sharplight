@@ -13,11 +13,27 @@ namespace Sharplight.Shaders.Lowering;
 /// </summary>
 public sealed partial class GraphLowerer
 {
-    /// <summary>A concatenation of two parts that its conv readers read from the parts.</summary>
-    private sealed record ConvConcatParts(Node Concat, Value First, Value Second, long FirstChannels);
+    /// <summary>
+    /// A concatenation that its conv readers read from its parts: two, or (#567) more when every reader is a scaled conv_cl
+    /// convolution.
+    /// </summary>
+    private sealed record ConvConcatParts(Node Concat, Value[] Parts)
+    {
+        /// <summary>The first part (conv_cm's x).</summary>
+        public Value First => Parts[0];
+
+        /// <summary>The second part (conv_cm's x2; two-part concatenations only).</summary>
+        public Value Second => Parts[1];
+
+        /// <summary>The channels of the first part.</summary>
+        public long FirstChannels => Parts[0].Shape[1].Fixed;
+    }
 
     /// <summary>Concatenation output → its parts (<see cref="PlanConvConcatInputs"/>).</summary>
     private readonly Dictionary<Value, ConvConcatParts> _convConcats = [];
+
+    /// <summary>The conv readers of each planned concatenation, by its output.</summary>
+    private readonly Dictionary<Value, List<Node>> _convConcatReaders = [];
 
     /// <summary>
     /// Plans the concatenations read from their parts: rank 4 along the channel axis, two f32 parts of static channel / map extents
@@ -36,6 +52,8 @@ public sealed partial class GraphLowerer
 
         var readers = new Dictionary<Value, List<(Node Node, int Index)>>();
         var concats = new List<Node>();
+        var producers = new Dictionary<Value, Node>();
+        var unitOf = new Dictionary<Value, LoweringUnit>();
         foreach (var unit in units)
         {
             foreach (var node in unit.Nodes)
@@ -43,6 +61,12 @@ public sealed partial class GraphLowerer
                 if (node.Op.Name == "Concat")
                 {
                     concats.Add(node);
+                }
+
+                foreach (var output in node.Outputs)
+                {
+                    producers[output] = node;
+                    unitOf[output] = unit;
                 }
 
                 for (int i = 0; i < node.Inputs.Length; i++)
@@ -66,17 +90,280 @@ public sealed partial class GraphLowerer
                 axis += y.Rank;
             }
 
-            if (axis != 1 || y.Rank != 4 || concat.Inputs.Length != 2 || concat.Inputs[0] == concat.Inputs[1] || _segmentOutputs.Contains(y)
+            if (axis != 1 || y.Rank != 4 || concat.Inputs.Length < 2 || concat.Inputs.Distinct().Count() != concat.Inputs.Length || _segmentOutputs.Contains(y)
                 || _channelsLastConcats.ContainsKey(y) || _channelsLastParts.ContainsKey(y) || y.Type != DataType.F32
                 || concat.Inputs.Any(i => i.Type != DataType.F32 || i.Rank != 4 || i.Shape.Dims.Skip(1).Any(d => d.IsSymbolic))
-                || concat.Inputs[0].Shape[1].Fixed % 8 != 0 || !readers.TryGetValue(y, out var uses) || uses.Count == 0
+                || concat.Inputs.SkipLast(1).Any(i => i.Shape[1].Fixed % 8 != 0) || !readers.TryGetValue(y, out var uses) || uses.Count == 0
                 || !uses.All(u => u.Index == 0 && u.Node.Op.Name == "Conv" && u.Node.Inputs[1] != y && (ChooseConvChannelsLast(u.Node) is not null || ConvMatrixReadsParts(u.Node))))
             {
                 continue;
             }
 
-            _convConcats[y] = new ConvConcatParts(concat, concat.Inputs[0], concat.Inputs[1], concat.Inputs[0].Shape[1].Fixed);
+            // More than two parts (#567): only for scaled conv_cl readers, and only where at most one part is not written by its
+            // producer (each such part costs a stage launch; materializing in f32 costs one stage of the whole concatenation).
+            if (concat.Inputs.Length > 2 && (!DiagnosticSwitches.ConvChannelsLastScaledConcat || !uses.All(u => ChooseConvChannelsLast(u.Node) is { Scaled: true })
+                || ScaledConcatTargets(concat, producers).Count(t => !WritesScaledOutput(t.Target, unitOf)) > 1))
+            {
+                continue;
+            }
+
+            _convConcats[y] = new ConvConcatParts(concat, [.. concat.Inputs]);
+            _convConcatReaders[y] = [.. uses.Select(u => u.Node)];
         }
+    }
+
+    /// <summary>
+    /// The values whose producers can write <paramref name="concat"/>'s scaled form in place, in channel order (#567): each part, or
+    /// for consecutive parts that are channel slices covering one value in order (a C2f block's Split of its first conv's output),
+    /// that value; with each one's channel offset in the concatenation and the parts it covers.
+    /// </summary>
+    private static List<(Value Target, long Channel, Value[] Parts)> ScaledConcatTargets(Node concat, Dictionary<Value, Node> producers)
+    {
+        var targets = new List<(Value, long, Value[])>();
+        long channel = 0;
+        Value[] parts = [.. concat.Inputs];
+        for (int i = 0; i < parts.Length;)
+        {
+            int covered = 1;
+            var target = parts[i];
+            if (ChannelSliceOf(parts[i], producers) is ({ } source, 0, _))
+            {
+                long next = 0;
+                int j = i;
+                while (j < parts.Length && ChannelSliceOf(parts[j], producers) is var (s, start, length) && s == source && start == next)
+                {
+                    next += length;
+                    j++;
+                    if (next == source.Shape[1].Fixed)
+                    {
+                        target = source;
+                        covered = j - i;
+                        break;
+                    }
+                }
+            }
+
+            targets.Add((target, channel, parts[i..(i + covered)]));
+            channel += parts[i..(i + covered)].Sum(p => p.Shape[1].Fixed);
+            i += covered;
+        }
+
+        return targets;
+    }
+
+    /// <summary>The (source, start, length) of <paramref name="v"/> when it is a Slice along the channels of a rank-4 value.</summary>
+    private static (Value Source, long Start, long Length)? ChannelSliceOf(Value v, Dictionary<Value, Node> producers)
+    {
+        if (!producers.TryGetValue(v, out var slice) || slice.Op.Name != "Slice" || slice.Inputs[0].Rank != 4 || slice.Inputs[0].Shape[1].IsSymbolic)
+        {
+            return null;
+        }
+
+        int axis = slice.Attributes.Get<int>("axis");
+        return axis is 1 or -3 ? (slice.Inputs[0], slice.Attributes.Get<long>("start"), slice.Attributes.Get<long>("length")) : null;
+    }
+
+    /// <summary>
+    /// True when the unit producing <paramref name="v"/> is one that stores a scaled channels-last output (<see cref="ScaledOutputFor"/>):
+    /// a scaled conv_cl convolution, a float depthwise convolution (conv_dw) or a pool. Decided on the graph alone (planning only).
+    /// </summary>
+    private bool WritesScaledOutput(Value v, Dictionary<Value, LoweringUnit> unitOf)
+    {
+        if (!unitOf.TryGetValue(v, out var unit))
+        {
+            return false;
+        }
+
+        var node = unit.ConvHead is { } head && unit.FusedOutputs is [var output] && output == v ? head : unit.Node;
+        if (node is null || !node.Outputs.Contains(v) && node != unit.ConvHead || v.Rank != 4 || v.Type != DataType.F32)
+        {
+            return false;
+        }
+
+        return node.Op.Name switch
+        {
+            "Pool" => true,
+            "Conv" => ChooseConvChannelsLast(node) is { Scaled: true }
+                      || (node.Inputs[1].Rank == 4 && !node.Inputs[0].Shape[1].IsSymbolic && node.Attributes.Get("groups", 1L) == node.Inputs[0].Shape[1].Fixed && node.Inputs[1].Shape[1].Fixed == 1
+                          && !node.Inputs[1].Type.IsQuantized),
+            _ => false,
+        };
+    }
+
+    /// <summary>
+    /// A value whose producer writes its scaled channels-last form into a planned concatenation's (#567): the concatenation, the
+    /// value's channel offset there, the parts it covers (itself, or its channel slices), and whether only scaled conv_cl
+    /// convolutions read it and those parts (so its f32 form need not be stored, given their weights split).
+    /// </summary>
+    private sealed record ScaledConcatTarget(Node Concat, long Channel, Value[] Parts, bool Only);
+
+    /// <summary>Values whose producers write into a concatenation's scaled form, by value (<see cref="PlanScaledConcatTargets"/>).</summary>
+    private readonly Dictionary<Value, ScaledConcatTarget> _scaledConcatTargets = [];
+
+    /// <summary>The scaled forms (f16 items, exponent bytes) of planned concatenations their parts' producers write, by concatenation output.</summary>
+    private readonly Dictionary<Value, (TensorRef X, TensorRef Exponents)> _scaledConcatTensors = [];
+
+    /// <summary>Parts of planned concatenations whose producers wrote them into the concatenation's scaled form (not staged again).</summary>
+    private readonly HashSet<Value> _scaledConcatWritten = [];
+
+    /// <summary>
+    /// Plans which parts of the concatenations read from their parts by scaled conv_cl convolutions alone are written into the
+    /// concatenation's scaled form by their producers (#567, <see cref="ScaledOutputFor"/>): a part, or the value whose channel slices
+    /// consecutive parts are. The value's own scaled conv_cl readers then read its channel range of that form. Off with
+    /// <c>SHARPLIGHT_CONV_CL_SCALED_CONCAT=0</c> or without producer writes (<c>SHARPLIGHT_CONV_CL_SCALED_SHARED=0|stage</c>).
+    /// </summary>
+    private void PlanScaledConcatTargets(List<LoweringUnit> units)
+    {
+        if (!DiagnosticSwitches.ConvChannelsLastScaledConcat || !DiagnosticSwitches.ConvChannelsLastScaledProducers || _convConcats.Count == 0)
+        {
+            return;
+        }
+
+        var readers = new Dictionary<Value, List<Node>>();
+        var producers = new Dictionary<Value, Node>();
+        var unitOf = new Dictionary<Value, LoweringUnit>();
+        foreach (var unit in units)
+        {
+            foreach (var node in unit.Nodes)
+            {
+                foreach (var output in node.Outputs)
+                {
+                    producers[output] = node;
+                    unitOf[output] = unit;
+                }
+
+                foreach (var input in node.Inputs)
+                {
+                    if (!readers.TryGetValue(input, out var list))
+                    {
+                        readers[input] = list = [];
+                    }
+
+                    list.Add(node);
+                }
+            }
+        }
+
+        foreach (var (y, parts) in _convConcats)
+        {
+            var concatReaders = readers.GetValueOrDefault(y) ?? [];
+            long items = Bound(y.Shape[0]) * y.Shape[1].Fixed * y.Shape[2].Fixed * y.Shape[3].Fixed / 8;
+            if (concatReaders.Count == 0 || !concatReaders.All(r => ChooseConvChannelsLast(r) is { Scaled: true }) || items >= int.MaxValue)
+            {
+                continue;
+            }
+
+            foreach (var (target, channel, covered) in ScaledConcatTargets(parts.Concat, producers))
+            {
+                if (_scaledConcatTargets.ContainsKey(target) || _segmentOutputs.Contains(target) || covered.Any(_segmentOutputs.Contains) || channel % 8 != 0
+                    || target.Type != DataType.F32 || target.Shape[1].Fixed % 8 != 0 || !WritesScaledOutput(target, unitOf))
+                {
+                    continue;
+                }
+
+                // Read only through the concatenation and by scaled conv_cl convolutions (directly or through the covered slices).
+                bool ScaledReadersOnly(Value v) => (readers.GetValueOrDefault(v) ?? []).All(r => r == parts.Concat
+                    || (_scaledConvInputs.TryGetValue(v, out var scaled) && scaled.Contains(r)));
+                bool only = covered.All(ScaledReadersOnly)
+                            && (covered is [var single] && single == target || (readers.GetValueOrDefault(target) ?? []).All(r => r.Op.Name == "Slice" && covered.Contains(r.Output)));
+                _scaledConcatTargets[target] = new ScaledConcatTarget(parts.Concat, channel, covered, only);
+            }
+        }
+    }
+
+    /// <summary>
+    /// The scaled forms of planned concatenations live until the last scaled reader of a value whose range of them it reads (#567):
+    /// the concatenation's own last reader, or a later reader of one of its parts.
+    /// </summary>
+    private void ExtendScaledConcatTargets()
+    {
+        foreach (var (target, plan) in _scaledConcatTargets)
+        {
+            var root = RootOf(plan.Concat.Output);
+            if (!_lastUse.TryGetValue(root, out int last))
+            {
+                continue;
+            }
+
+            foreach (var value in plan.Parts.Append(target))
+            {
+                if (_lastUse.TryGetValue(RootOf(value), out int used) && used > last)
+                {
+                    last = used;
+                }
+            }
+
+            _lastUse[root] = last;
+        }
+    }
+
+    /// <summary>
+    /// The scaled form of planned concatenation <paramref name="concat"/> (f16 items [N][H][W][C] and exponent planes [N][C / 8][H][W]),
+    /// allocated by its first writer and released with the concatenation.
+    /// </summary>
+    private (TensorRef X, TensorRef Exponents) ScaledConcatTensors(Node concat)
+    {
+        var y = concat.Output;
+        if (_scaledConcatTensors.TryGetValue(y, out var tensors))
+        {
+            return tensors;
+        }
+
+        var shape = BoundShape(y.Shape);
+        var x = ChannelsLastScratch(y.Shape, DataType.F16, y);
+        var exponents = RootScratch(DataType.U8, [shape[0], shape[1] * shape[2] * shape[3] / 8], y.Shape.Symbol, y);
+        _scaledConcatTensors[y] = (x, exponents);
+        return (x, exponents);
+    }
+
+    /// <summary>
+    /// The channels [<paramref name="channel"/>, + <paramref name="channels"/>) of a scaled form (<paramref name="x"/>, <paramref name="exponents"/>):
+    /// items with x's pixel stride, exponent planes with x's batch stride (conv_cl reads them with <c>XE_N</c>, producers write them with
+    /// <c>YS_PS</c> / <c>YS_EN</c>).
+    /// </summary>
+    private static (TensorRef X, TensorRef Exponents) ScaledChannelRange(TensorRef x, TensorRef exponents, long channel, long channels)
+    {
+        long pixels = x.Shape[2] * x.Shape[3];
+        return (x with { ByteOffset = x.ByteOffset + channel * 2, Shape = [x.Shape[0], channels, x.Shape[2], x.Shape[3]] },
+            exponents with { ByteOffset = exponents.ByteOffset + channel / 8 * pixels, Shape = [exponents.Shape[0], channels / 8 * pixels] });
+    }
+
+    /// <summary>
+    /// The scaled output a producer of <paramref name="output"/> writes into its planned concatenation's scaled form (#567), with the
+    /// views of the covered parts registered for their scaled readers; null when <paramref name="output"/> has no such plan.
+    /// </summary>
+    private (TensorRef X, TensorRef Exponents, bool Only)? ScaledConcatOutputFor(Value output, TensorRef y)
+    {
+        if (!_scaledConcatTargets.TryGetValue(output, out var plan) || _scaledStaged.ContainsKey(output) || plan.Parts.Any(_scaledConcatWritten.Contains))
+        {
+            return null;
+        }
+
+        var (cx, ce) = ScaledConcatTensors(plan.Concat);
+        var (x, exponents) = ScaledChannelRange(cx, ce, plan.Channel, y.Shape[1]);
+        x = x with { Shape = (long[])y.Shape.Clone(), Symbol = y.Symbol };
+        exponents = exponents with { Shape = [y.Shape[0], exponents.Shape[1]], Symbol = y.Symbol };
+        _scaledStaged[output] = (x, exponents);
+        long channel = plan.Channel;
+        foreach (var part in plan.Parts)
+        {
+            _scaledConcatWritten.Add(part);
+            if (part != output)
+            {
+                var view = ScaledChannelRange(cx, ce, channel, part.Shape[1].Fixed);
+                _scaledStaged[part] = (view.X with { Shape = [y.Shape[0], .. view.X.Shape[1..]], Symbol = y.Symbol },
+                    view.Exponents with { Shape = [y.Shape[0], view.Exponents.Shape[1]], Symbol = y.Symbol });
+            }
+
+            channel += part.Shape[1].Fixed;
+        }
+
+        // y itself is not stored when only scaled conv_cl convolutions read it, the concatenation's and its own, whose weights all split.
+        var convReaders = _scaledConvInputs.Where(e => e.Key == output || plan.Parts.Contains(e.Key)).SelectMany(e => e.Value);
+        var concatReaders = _convConcatReaders.GetValueOrDefault(plan.Concat.Output) ?? [];
+        bool only = DiagnosticSwitches.ConvChannelsLastScaledSkipF32 && plan.Only && RootOf(output) == output
+                    && convReaders.Concat(concatReaders).All(r => SplitWeights(r.Inputs[1], Ref(r.Inputs[1]), r.Inputs[1].Shape[2].Fixed * r.Inputs[1].Shape[3].Fixed) is not null);
+        return (x, exponents, only);
     }
 
     /// <summary>The parts of a planned concatenation live until its last conv reader (it has no memory of its own).</summary>
@@ -89,7 +376,7 @@ public sealed partial class GraphLowerer
                 continue;
             }
 
-            foreach (var part in new[] { parts.First, parts.Second })
+            foreach (var part in parts.Parts)
             {
                 var root = RootOf(part);
                 if (_lastUse.TryGetValue(root, out int current) && last > current)
@@ -136,7 +423,7 @@ public sealed partial class GraphLowerer
         var y = parts.Concat.Output;
         var dst = Temp(DataType.F32, BoundShape(y.Shape), y.Shape.Symbol);
         long offset = 0;
-        foreach (var part in new[] { parts.First, parts.Second })
+        foreach (var part in parts.Parts)
         {
             var src = Ref(part);
             var shape = (long[])dst.Shape.Clone();

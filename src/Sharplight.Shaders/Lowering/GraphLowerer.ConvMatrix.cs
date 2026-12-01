@@ -199,7 +199,7 @@ public sealed partial class GraphLowerer
         // A batch-strided concatenation slice (PlanConcatSlices): only the kernel that stores y adds the gap (the workspace is dense).
         (string, object)[] gap = ConvOutputGap(y) is var yGap and > 0 ? [("Y_GAP", yGap)] : [];
         var kernelMacros = macros.Append(("HAS_BIAS", bias is not null && !useWorkspace)).Concat(useWorkspace ? [] : gap).ToList();
-        (string, object)[] scaledMacro = scaledOut is null ? [] : [("YS", true), ("YS_ONLY", scaledOnly)];
+        (string, object)[] scaledMacro = scaledOut is { } layout ? [("YS", true), ("YS_ONLY", scaledOnly), .. ScaledOutputLayout(layout.X, layout.Exponents, O)] : [];
         KernelArg[] scaledArgs = scaledOut is { } so ? [Pointer(so.X), Pointer(so.Exponents)] : [];
         TensorRef[] scaledWrites = scaledOut is { } sw ? [sw.X, sw.Exponents] : [];
         if (!useWorkspace)

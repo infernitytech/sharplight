@@ -96,6 +96,7 @@ public sealed partial class GraphLowerer
         PlanChannelsLastConcats(units);
         PlanConvConcatInputs(units);
         PlanScaledConvInputs(units);
+        PlanScaledConcatTargets(units);
         PlanConcatSlices(units);
         if (_permutedSliceInputs.Count > 0)
         {
@@ -106,6 +107,7 @@ public sealed partial class GraphLowerer
         ComputeLiveness(units);
         ExtendChannelsLastSources();
         ExtendConvConcatParts();
+        ExtendScaledConcatTargets();
         PlanSharedConcatBuffers(units);
         LowerUnits(units);
         CopyNonMaterializedOutputs();
