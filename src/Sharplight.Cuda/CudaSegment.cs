@@ -321,6 +321,9 @@ public sealed unsafe class CudaSegment : IStreamedSegment, IPartialOutputSegment
     private bool _replayed;
 
     /// <inheritdoc />
+    public bool RecordsShapes => true;
+
+    /// <inheritdoc />
     /// <remarks>True unless every execution is profiled (<see cref="Profile"/>) or synchronized per launch.</remarks>
     public bool ExecutesAsynchronously => !Profile && !DiagnosticSwitches.SyncEachLaunch && _program.ProducedSymbols.Count == 0;
 

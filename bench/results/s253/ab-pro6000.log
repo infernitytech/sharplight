@@ -1,0 +1,116 @@
+vulkan phi35-mini-q4f16 batch r1 ok True 1.21e-04 wall 2.934 gpu 2.157 load 4.49 
+vulkan phi35-mini-q4f16 no-batch r1 ok True 1.21e-04 wall 2.945 gpu 2.184 load 4.61 
+vulkan phi35-mini-q4f16 no-batch r2 ok True 1.21e-04 wall 2.962 gpu 2.189 load 4.80 
+vulkan phi35-mini-q4f16 batch r2 ok True 1.21e-04 wall 2.926 gpu 2.162 load 4.57 
+vulkan phi35-mini-q4f16 batch r3 ok True 1.21e-04 wall 2.927 gpu 2.162 load 4.29 
+vulkan phi35-mini-q4f16 no-batch r3 ok True 1.21e-04 wall 2.953 gpu 2.188 load 4.29 
+vulkan phi35-mini-q4f16 no-batch r4 ok True 1.21e-04 wall 2.962 gpu 2.19 load 4.10 
+vulkan phi35-mini-q4f16 batch r4 ok True 1.21e-04 wall 2.942 gpu 2.169 load 4.02 
+cuda phi35-mini-q4f16 batch r1 ok True 1.22e-04 wall 2.598 gpu 1.853 load 4.29 
+cuda phi35-mini-q4f16 no-batch r1 ok True 1.22e-04 wall 2.615 gpu 1.885 load 5.31 
+cuda phi35-mini-q4f16 no-batch r2 ok True 1.22e-04 wall 2.606 gpu 1.886 load 5.45 
+cuda phi35-mini-q4f16 batch r2 ok True 1.22e-04 wall 2.572 gpu 1.854 load 5.73 
+cuda phi35-mini-q4f16 batch r3 ok True 1.22e-04 wall 2.564 gpu 1.855 load 5.43 
+cuda phi35-mini-q4f16 no-batch r3 ok True 1.22e-04 wall 2.61 gpu 1.884 load 5.43 
+vulkan resnet50-v1-12 batch r1 ok True 1.02e-06 wall 0.58 gpu 0.548 load 5.72 
+vulkan resnet50-v1-12 no-batch r1 ok True 1.02e-06 wall 0.576 gpu 0.546 load 5.42 
+vulkan yolov10n batch r1 ok True 1.77e-05 wall 0.754 gpu 0.726 load 5.42 
+vulkan yolov10n no-batch r1 ok True 1.77e-05 wall 0.756 gpu 0.727 load 6.67 
+vulkan segformer-b0 batch r1 ok True 4.30e-07 wall 2.523 gpu 1.578 load 6.67 
+vulkan segformer-b0 no-batch r1 ok True 4.30e-07 wall 2.53 gpu 1.584 load 7.76 
+vulkan mobilenetv2-12 batch r1 ok True 1.78e-06 wall 0.309 gpu 0.284 load 7.76 
+vulkan mobilenetv2-12 no-batch r1 ok True 1.78e-06 wall 0.312 gpu 0.286 load 8.58 
+vulkan resnet50-v1-12 no-batch r2 ok True 1.02e-06 wall 0.577 gpu 0.548 load 8.58 
+vulkan resnet50-v1-12 batch r2 ok True 1.02e-06 wall 0.577 gpu 0.546 load 8.58 
+vulkan yolov10n no-batch r2 ok True 1.77e-05 wall 0.755 gpu 0.727 load 8.58 
+vulkan yolov10n batch r2 ok True 1.77e-05 wall 0.753 gpu 0.726 load 8.86 
+vulkan segformer-b0 no-batch r2 ok True 4.30e-07 wall 2.526 gpu 1.583 load 8.86 
+vulkan segformer-b0 batch r2 ok True 4.30e-07 wall 2.526 gpu 1.578 load 8.86 
+vulkan mobilenetv2-12 no-batch r2 ok True 1.78e-06 wall 0.311 gpu 0.284 load 8.87 
+vulkan mobilenetv2-12 batch r2 ok True 1.78e-06 wall 0.311 gpu 0.284 load 8.87 
+vulkan resnet50-v1-12 batch r3 ok True 1.02e-06 wall 0.574 gpu 0.544 load 8.87 
+vulkan resnet50-v1-12 no-batch r3 ok True 1.02e-06 wall 0.572 gpu 0.544 load 8.87 
+vulkan yolov10n batch r3 ok True 1.77e-05 wall 0.752 gpu 0.724 load 9.36 
+vulkan yolov10n no-batch r3 ok True 1.77e-05 wall 0.756 gpu 0.728 load 9.36 
+vulkan segformer-b0 batch r3 ok True 4.30e-07 wall 2.553 gpu 1.6 load 9.36 
+vulkan segformer-b0 no-batch r3 ok True 4.30e-07 wall 2.543 gpu 1.603 load 9.25 
+vulkan mobilenetv2-12 batch r3 ok True 1.78e-06 wall 0.311 gpu 0.284 load 9.25 
+vulkan mobilenetv2-12 no-batch r3 ok True 1.78e-06 wall 0.312 gpu 0.286 load 9.25 
+vulkan raft-large batch r1 ok True 1.88e-02 wall 26.757 gpu 20.703 load 9.23 
+vulkan raft-large no-batch r1 ok True 1.88e-02 wall 27.842 gpu 21.36 load 10.39 
+vulkan yolov8n batch r1 ok True 3.08e-07 wall 0.939 gpu 0.627 load 9.01 
+vulkan yolov8n no-batch r1 ok True 3.08e-07 wall 0.939 gpu 0.622 load 8.45 
+vulkan convnext-tiny batch r1 ok True 3.20e-06 wall 1.204 gpu 1.168 load 8.45 
+vulkan convnext-tiny no-batch r1 ok True 3.20e-06 wall 1.204 gpu 1.167 load 8.74 
+vulkan openunmix-vocals batch r1 ok True 5.60e-07 wall 4.252 gpu 3.964 load 8.36 
+vulkan openunmix-vocals no-batch r1 ok True 5.60e-07 wall 4.164 gpu 3.839 load 8.49 
+vulkan fasterrcnn-12-photo batch r1 ok True 1.76e-06 wall 6.568 gpu 6.246 load 8.21 
+vulkan fasterrcnn-12-photo no-batch r1 ok True 1.76e-06 wall 6.88 gpu 6.536 load 7.92 
+vulkan maskrcnn-12-photo batch r1 ok True 1.48e-06 wall 10.072 gpu 9.497 load 7.60 
+vulkan maskrcnn-12-photo no-batch r1 ok True 1.48e-06 wall 10.447 gpu 9.604 load 8.11 
+vulkan raft-large no-batch r2 ok True 1.88e-02 wall 29.125 gpu 22.205 load 8.10 
+vulkan raft-large batch r2 ok True 1.88e-02 wall 29.476 gpu 22.959 load 8.25 
+vulkan yolov8n no-batch r2 ok True 3.08e-07 wall 0.943 gpu 0.628 load 8.28 
+vulkan yolov8n batch r2 ok True 3.08e-07 wall 0.939 gpu 0.627 load 8.28 
+vulkan convnext-tiny no-batch r2 ok True 3.20e-06 wall 1.206 gpu 1.171 load 8.28 
+vulkan convnext-tiny batch r2 ok True 3.20e-06 wall 1.209 gpu 1.174 load 8.28 
+vulkan openunmix-vocals no-batch r2 ok True 5.60e-07 wall 4.101 gpu 3.772 load 8.42 
+vulkan openunmix-vocals batch r2 ok True 5.60e-07 wall 3.867 gpu 3.628 load 8.42 
+vulkan fasterrcnn-12-photo no-batch r2 ok True 1.76e-06 wall 6.848 gpu 6.559 load 10.55 
+vulkan fasterrcnn-12-photo batch r2 ok True 1.76e-06 wall 6.627 gpu 6.315 load 9.78 
+vulkan maskrcnn-12-photo no-batch r2 ok True 1.48e-06 wall 10.056 gpu 9.628 load 9.78 
+vulkan maskrcnn-12-photo batch r2 ok True 1.48e-06 wall 9.831 gpu 9.386 load 9.72 
+vulkan raft-large batch r3 ok True 1.88e-02 wall 27.153 gpu 21.101 load 9.66 
+vulkan raft-large no-batch r3 ok True 1.88e-02 wall 27.513 gpu 21.225 load 9.48 
+vulkan yolov8n batch r3 ok True 3.08e-07 wall 0.933 gpu 0.627 load 9.33 
+vulkan yolov8n no-batch r3 ok True 3.08e-07 wall 0.934 gpu 0.629 load 9.33 
+vulkan convnext-tiny batch r3 ok True 3.20e-06 wall 1.197 gpu 1.166 load 9.94 
+vulkan convnext-tiny no-batch r3 ok True 3.20e-06 wall 1.199 gpu 1.17 load 9.94 
+vulkan openunmix-vocals batch r3 ok True 5.60e-07 wall 3.886 gpu 3.668 load 9.94 
+vulkan openunmix-vocals no-batch r3 ok True 5.60e-07 wall 3.958 gpu 3.737 load 11.79 
+vulkan fasterrcnn-12-photo batch r3 ok True 1.76e-06 wall 6.555 gpu 6.293 load 11.79 
+vulkan fasterrcnn-12-photo no-batch r3 ok True 1.76e-06 wall 6.862 gpu 6.552 load 11.00 
+vulkan maskrcnn-12-photo batch r3 ok True 1.48e-06 wall 9.754 gpu 9.334 load 10.20 
+vulkan maskrcnn-12-photo no-batch r3 ok True 1.48e-06 wall 9.988 gpu 9.605 load 9.47 
+fast vulkan resnet50-v1-12 batch r1 ok False 7.33e-04 wall 0.449 gpu 0.423 load 8.79 
+fast vulkan resnet50-v1-12 no-batch r1 ok False 7.33e-04 wall 0.449 gpu 0.423 load 8.79 
+fast vulkan yolov10n batch r1 ok False 1.19e-02 wall 0.636 gpu 0.609 load 8.79 
+fast vulkan yolov10n no-batch r1 ok False 1.19e-02 wall 0.636 gpu 0.609 load 8.16 
+fast vulkan raft-large batch r1 ok False 2.40e-01 wall 19.593 gpu 13.796 load 8.16 
+fast vulkan raft-large no-batch r1 ok False 2.40e-01 wall 19.582 gpu 13.699 load 6.98 
+fast vulkan resnet50-v1-12 no-batch r2 ok False 7.33e-04 wall 0.45 gpu 0.423 load 5.91 
+fast vulkan resnet50-v1-12 batch r2 ok False 7.33e-04 wall 0.448 gpu 0.423 load 5.91 
+fast vulkan yolov10n no-batch r2 ok False 1.19e-02 wall 0.635 gpu 0.609 load 5.91 
+fast vulkan yolov10n batch r2 ok False 1.19e-02 wall 0.635 gpu 0.609 load 5.91 
+fast vulkan raft-large no-batch r2 ok False 2.40e-01 wall 19.573 gpu 13.727 load 5.91 
+fast vulkan raft-large batch r2 ok False 2.40e-01 wall 19.547 gpu 13.73 load 5.07 
+fast vulkan resnet50-v1-12 batch r3 ok False 7.33e-04 wall 0.449 gpu 0.423 load 4.53 
+fast vulkan resnet50-v1-12 no-batch r3 ok False 7.33e-04 wall 0.45 gpu 0.423 load 4.53 
+fast vulkan yolov10n batch r3 ok False 1.19e-02 wall 0.634 gpu 0.609 load 4.53 
+fast vulkan yolov10n no-batch r3 ok False 1.19e-02 wall 0.634 gpu 0.609 load 4.53 
+fast vulkan raft-large batch r3 ok False 2.40e-01 wall 19.599 gpu 13.727 load 4.53 
+fast vulkan raft-large no-batch r3 ok False 2.40e-01 wall 19.707 gpu 13.793 load 3.98 
+vulkan raft-large batch r1 ok True 1.88e-02 wall 26.951 gpu 20.727 load 2.98 
+vulkan raft-large no-batch r1 ok True 1.88e-02 wall 27.268 gpu 21.08 load 2.75 
+vulkan openunmix-vocals batch r1 ok True 5.60e-07 wall 3.816 gpu 3.602 load 2.63 
+vulkan openunmix-vocals no-batch r1 ok True 5.60e-07 wall 3.906 gpu 3.689 load 2.63 
+vulkan fasterrcnn-12-photo batch r1 ok True 1.76e-06 wall 6.612 gpu 6.316 load 2.50 
+vulkan fasterrcnn-12-photo no-batch r1 ok True 1.76e-06 wall 6.885 gpu 6.573 load 2.50 
+vulkan raft-large no-batch r2 ok True 1.88e-02 wall 27.198 gpu 21.147 load 2.38 
+vulkan raft-large batch r2 ok True 1.88e-02 wall 27.498 gpu 21.238 load 2.17 
+vulkan openunmix-vocals no-batch r2 ok True 5.60e-07 wall 4.027 gpu 3.804 load 1.98 
+vulkan openunmix-vocals batch r2 ok True 5.60e-07 wall 3.934 gpu 3.713 load 1.90 
+vulkan fasterrcnn-12-photo no-batch r2 ok True 1.76e-06 wall 6.901 gpu 6.605 load 1.90 
+vulkan fasterrcnn-12-photo batch r2 ok True 1.76e-06 wall 6.657 gpu 6.359 load 2.15 
+vulkan raft-large batch r3 ok True 1.88e-02 wall 27.47 gpu 21.444 load 2.14 
+vulkan raft-large no-batch r3 ok True 1.88e-02 wall 27.369 gpu 21.343 load 1.81 
+vulkan openunmix-vocals batch r3 ok True 5.60e-07 wall 4.18 gpu 3.815 load 1.61 
+vulkan openunmix-vocals no-batch r3 ok True 5.60e-07 wall 4.295 gpu 3.969 load 1.61 
+vulkan fasterrcnn-12-photo batch r3 ok True 1.76e-06 wall 7.166 gpu 6.506 load 1.64 
+vulkan fasterrcnn-12-photo no-batch r3 ok True 1.76e-06 wall 6.899 gpu 6.6 load 1.75 
+vulkan raft-large no-batch r4 ok True 1.88e-02 wall 27.315 gpu 21.242 load 1.75 
+vulkan raft-large batch r4 ok True 1.88e-02 wall 27.441 gpu 21.254 load 2.03 
+vulkan openunmix-vocals no-batch r4 ok True 5.60e-07 wall 3.989 gpu 3.774 load 4.46 
+vulkan openunmix-vocals batch r4 ok True 5.60e-07 wall 3.991 gpu 3.762 load 4.34 
+vulkan fasterrcnn-12-photo no-batch r4 ok True 1.76e-06 wall 6.875 gpu 6.581 load 4.23 
+vulkan fasterrcnn-12-photo batch r4 ok True 1.76e-06 wall 6.55 gpu 6.289 load 4.23 

@@ -117,6 +117,9 @@ public sealed record HostedModelSettings
     /// <summary>How a paged KV cache admits requests when it runs short, or null (the engine's default: queue).</summary>
     public Llm.Serving.KvAdmissionPolicy? KvAdmission { get; init; }
 
+    /// <summary>Whether prompt-bearing steps may be padded to shape buckets, or null (the engine's default: on where it pays).</summary>
+    public bool? StepShapeBuckets { get; init; }
+
     /// <summary>Prompt-lookup draft length (0 = off).</summary>
     public int NgramDraftTokens { get; init; }
 
@@ -192,6 +195,7 @@ public sealed record HostedModelSettings
             StepFloor = defaults.StepFloor,
             StepRowsPerSequence = defaults.StepRowsPerSequence,
             KvAdmission = defaults.KvAdmission,
+            StepShapeBuckets = defaults.StepShapeBuckets,
             NgramDraftTokens = defaults.NgramDraftTokens,
             MtpDraftTokens = defaults.MtpDraftTokens,
             SpeculationMaxBatch = defaults.SpeculationMaxBatch,

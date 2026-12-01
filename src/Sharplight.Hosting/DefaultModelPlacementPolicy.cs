@@ -23,7 +23,7 @@ public sealed class DefaultModelPlacementPolicy(DeviceInventory devices, IOption
     {
         ArgumentNullException.ThrowIfNull(model);
         long reserve = options.Value.Reserve;
-        var chosen = devices.Resolve(model.Device).Select(device => device ?? ChooseAuto(estimatedBytes, reserve, model.CpuOffload && devices.Cpu is not null)).Distinct().ToList();
+        var chosen = devices.Resolve(model.Device).Select(device => device ?? devices.ChooseAuto(estimatedBytes, model.CpuOffload && devices.Cpu is not null)).Distinct().ToList();
         var opened = chosen.Select(devices.Open).Concat(model.Workers.Select(w => remoteDevices.Open(SegmentEndpoint.Parse(w)))).ToList();
         IReadOnlyList<DeviceSlot> slots = opened.Count == 1
             ? [new DeviceSlot { Device = opened[0] }]
@@ -31,15 +31,5 @@ public sealed class DefaultModelPlacementPolicy(DeviceInventory devices, IOption
         bool offload = model.CpuOffload && chosen[0].IsGpu && devices.Cpu is not null;
         var fallback = offload ? new DeviceSlot { Device = devices.Open(devices.Cpu!) } : null;
         return new DevicePlacement(slots, fallback);
-    }
-
-    private HostDevice ChooseAuto(long estimatedBytes, long reserve, bool offload)
-        => AutoPlacement.Choose(devices.Devices.Where(device => device.IsGpu), device => DevicePreference.Rank(device.Info.Kind), Memory, estimatedBytes, reserve, offload)
-            ?? devices.Cpu ?? throw new InvalidOperationException("No device is available.");
-
-    private (long Available, long Capacity) Memory(HostDevice device)
-    {
-        var info = devices.Open(device).GetMemoryInfo();
-        return (info.Available, info.Capacity);
     }
 }

@@ -186,7 +186,7 @@ internal sealed unsafe class VulkanDevice : IComputeDevice
             options.ResolveSubmissionBudgetMs(info.SubmissionBudgetMs),
             options.ResolveConcurrentWorkgroups(info.ConcurrentWorkgroups),
             SpirvCodeGenerator.ComputeUnitsOf(info.Capabilities), SpirvCodeGenerator.CrossWorkgroupFencesOf(info.Capabilities),
-            SpirvCodeGenerator.MaxWorkgroupThreadsOf(info.Capabilities));
+            SpirvCodeGenerator.MaxWorkgroupThreadsOf(info.Capabilities), options.Storage);
         CacheMode = DiagnosticSwitches.PipelineCache ?? (phys.MoltenVK ? PipelineCacheMode.Memory : PipelineCacheMode.Store);
         _kernelBinaries = phys.PipelineBinaries && !phys.PrefersInternalPipelineCache
             && !DeviceFeatures.DisabledByEnvironment.Contains(DeviceFeatures.KernelBinaries) && !options.DisabledFeatures.Contains(DeviceFeatures.KernelBinaries);
@@ -1077,6 +1077,17 @@ internal sealed unsafe class VulkanDevice : IComputeDevice
         Console.Error.WriteLine($"[pipeline] {kernel.Name} {kernel.EntryPoint}: {string.Join(", ", parts)}");
     }
 
+    /// <summary>Throws when a submission or wait failed, with <see cref="DeviceLostException"/> when the driver lost the device.</summary>
+    internal void CheckDevice(VkResult result)
+    {
+        if (result == VkResult.ErrorDeviceLost)
+        {
+            throw new DeviceLostException(Info.Name, "The driver reported VK_ERROR_DEVICE_LOST.");
+        }
+
+        result.CheckResult();
+    }
+
     /// <summary>Submits a command buffer and waits for completion.</summary>
     internal void SubmitAndWait(VkCommandBuffer cb)
     {
@@ -1088,10 +1099,10 @@ internal sealed unsafe class VulkanDevice : IComputeDevice
             var si = new VkSubmitInfo { commandBufferCount = 1, pCommandBuffers = &cb };
             lock (_queueLock)
             {
-                Api.vkQueueSubmit(Queue, 1, &si, fence).CheckResult();
+                CheckDevice(Api.vkQueueSubmit(Queue, 1, &si, fence));
             }
 
-            Api.vkWaitForFences(1, &fence, true, ulong.MaxValue).CheckResult();
+            CheckDevice(Api.vkWaitForFences(1, &fence, true, ulong.MaxValue));
         }
         finally
         {
@@ -1109,10 +1120,10 @@ internal sealed unsafe class VulkanDevice : IComputeDevice
         {
             lock (_queueLock)
             {
-                Api.vkQueueBindSparse(Queue, 1, info, fence).CheckResult();
+                CheckDevice(Api.vkQueueBindSparse(Queue, 1, info, fence));
             }
 
-            Api.vkWaitForFences(1, &fence, true, ulong.MaxValue).CheckResult();
+            CheckDevice(Api.vkWaitForFences(1, &fence, true, ulong.MaxValue));
         }
         finally
         {
@@ -1139,7 +1150,7 @@ internal sealed unsafe class VulkanDevice : IComputeDevice
             var si = new VkSubmitInfo { commandBufferCount = (uint)cbs.Length, pCommandBuffers = p };
             lock (_queueLock)
             {
-                Api.vkQueueSubmit(Queue, 1, &si, fence).CheckResult();
+                CheckDevice(Api.vkQueueSubmit(Queue, 1, &si, fence));
             }
         }
     }
@@ -1155,7 +1166,7 @@ internal sealed unsafe class VulkanDevice : IComputeDevice
             var si = new VkSubmitInfo { commandBufferCount = (uint)cbs.Length, pCommandBuffers = p, signalSemaphoreCount = 1, pSignalSemaphores = &ready };
             lock (_queueLock)
             {
-                Api.vkQueueSubmit(Queue, 1, &si, VkFence.Null).CheckResult();
+                CheckDevice(Api.vkQueueSubmit(Queue, 1, &si, VkFence.Null));
             }
         }
 
@@ -1163,7 +1174,7 @@ internal sealed unsafe class VulkanDevice : IComputeDevice
         var ti = new VkSubmitInfo { commandBufferCount = 1, pCommandBuffers = &download, waitSemaphoreCount = 1, pWaitSemaphores = &ready, pWaitDstStageMask = &stage };
         lock (_transferLock)
         {
-            Api.vkQueueSubmit(TransferQueue, 1, &ti, fence).CheckResult();
+            CheckDevice(Api.vkQueueSubmit(TransferQueue, 1, &ti, fence));
         }
     }
 

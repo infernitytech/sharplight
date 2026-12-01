@@ -191,6 +191,9 @@ public sealed unsafe class MetalSegment : IStreamedSegment, IPartialOutputSegmen
     }
 
     /// <inheritdoc />
+    public bool RecordsShapes => true;
+
+    /// <inheritdoc />
     /// <remarks>
     /// Only with <c>SHARPLIGHT_MTL_ASYNC=1</c> (off by default until measured on Apple hardware, #624), and never when every execution is
     /// profiled (<see cref="Profile"/>), the segment computes data-dependent counts (read back at once) or streams its weights (the CPU

@@ -3,6 +3,7 @@ using System.Globalization;
 using Sharplight.Runtime;
 using Sharplight.Shaders;
 using Sharplight.Shaders.Lowering;
+using Sharplight.Storage;
 
 namespace Sharplight.Metal;
 
@@ -19,14 +20,14 @@ internal sealed class MetalCodeGenerator
     /// <summary>Threads per SIMD-group of every Apple GPU, the subgroup size the kernels are specialized for.</summary>
     public const int SimdWidth = 32;
 
-    public MetalCodeGenerator(long maxSharedMemory, IReadOnlySet<string> enabledFeatures, double submissionBudgetMs, int concurrentWorkgroups, int computeUnits)
+    public MetalCodeGenerator(long maxSharedMemory, IReadOnlySet<string> enabledFeatures, double submissionBudgetMs, int concurrentWorkgroups, int computeUnits, StorageLayout? storage = null)
     {
         MaxSharedMemory = maxSharedMemory;
         EnabledFeatures = enabledFeatures;
         SubmissionBudgetMs = submissionBudgetMs;
         ConcurrentWorkgroups = concurrentWorkgroups;
         ComputeUnits = computeUnits;
-        Compiler = new SlangCompiler();
+        Compiler = new SlangCompiler(null, storage);
     }
 
     /// <summary>The Slang profile of every kernel (<c>metal</c>).</summary>
