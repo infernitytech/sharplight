@@ -55,7 +55,7 @@ internal static partial class HfTokenizerTranslator
 
             int id = index.TryGetValue(content, out int existing) ? existing : next++;
             ids[content] = id;
-            added.Add(new JsonObject
+            added.Add((JsonNode)new JsonObject
             {
                 ["id"] = id, ["content"] = content, ["single_word"] = false, ["lstrip"] = false, ["rstrip"] = false, ["normalized"] = false, ["special"] = true,
             });
@@ -64,7 +64,7 @@ internal static partial class HfTokenizerTranslator
         var vocab = new JsonArray();
         for (int i = 0; i < model.Pieces.Length; i++)
         {
-            vocab.Add(new JsonArray(model.Pieces[i], model.Scores[i]));
+            vocab.Add((JsonNode)new JsonArray(model.Pieces[i], model.Scores[i]));
         }
 
         string unk = SpecialTokenContent(tokenizerConfig, "unk_token") ?? "[UNK]";
@@ -72,12 +72,12 @@ internal static partial class HfTokenizerTranslator
         var normalizers = new JsonArray();
         if (lowercase)
         {
-            normalizers.Add(new JsonObject { ["type"] = "Lowercase" });
+            normalizers.Add((JsonNode)new JsonObject { ["type"] = "Lowercase" });
         }
 
-        normalizers.Add(new JsonObject { ["type"] = "Replace", ["pattern"] = new JsonObject { ["Regex"] = @"\s{2,}|[\n\r\t]" }, ["content"] = " " });
-        normalizers.Add(new JsonObject { ["type"] = "NFC" });
-        normalizers.Add(new JsonObject { ["type"] = "Strip", ["strip_left"] = false, ["strip_right"] = true });
+        normalizers.Add((JsonNode)new JsonObject { ["type"] = "Replace", ["pattern"] = new JsonObject { ["Regex"] = @"\s{2,}|[\n\r\t]" }, ["content"] = " " });
+        normalizers.Add((JsonNode)new JsonObject { ["type"] = "NFC" });
+        normalizers.Add((JsonNode)new JsonObject { ["type"] = "Strip", ["strip_left"] = false, ["strip_right"] = true });
         if (splitByPunctuation)
         {
             // The unigram tokenizer has no punctuation pre-split; tokenizing without it would silently differ.
@@ -86,7 +86,7 @@ internal static partial class HfTokenizerTranslator
 
         var preTokenizers = new JsonArray();
         string scheme = addPrefixSpace ? "always" : "first";
-        preTokenizers.Add(new JsonObject { ["type"] = "Metaspace", ["replacement"] = "▁", ["prepend_scheme"] = scheme, ["split"] = true });
+        preTokenizers.Add((JsonNode)new JsonObject { ["type"] = "Metaspace", ["replacement"] = "▁", ["prepend_scheme"] = scheme, ["split"] = true });
         string cls = SpecialTokenContent(tokenizerConfig, "cls_token") ?? "[CLS]";
         string sep = SpecialTokenContent(tokenizerConfig, "sep_token") ?? "[SEP]";
         JsonObject Special(string id, int type) => new() { ["SpecialToken"] = new JsonObject { ["id"] = id, ["type_id"] = type } };

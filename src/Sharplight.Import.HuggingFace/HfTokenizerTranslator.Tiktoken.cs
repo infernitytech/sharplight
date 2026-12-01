@@ -71,7 +71,7 @@ internal static partial class HfTokenizerTranslator
             string name = decoderNames.TryGetValue(id, out var text) ? text : $"<|reserved_token_{id}|>";
             tokens[id] = name;
             types[id] = TypeControl;
-            specials.Add(JsonSerializer.SerializeToElement(new Dictionary<string, object> { ["id"] = id, ["content"] = name, ["special"] = true }));
+            specials.Add(SpecialTokenEntry(id, name));
         }
 
         md[CanonicalKeys.TokenizerModel] = "gpt2";
@@ -82,6 +82,22 @@ internal static partial class HfTokenizerTranslator
 
         using var empty = JsonDocument.Parse("{}");
         HfSpecialVocab.AddTo(md, dir, config, empty.RootElement, tokenizerConfig, [.. specials]);
+    }
+
+    // {"id": id, "content": name, "special": true} written directly (no reflection-based serialization; NativeAOT safe).
+    private static JsonElement SpecialTokenEntry(int id, string name)
+    {
+        var buffer = new System.Buffers.ArrayBufferWriter<byte>();
+        using (var writer = new Utf8JsonWriter(buffer))
+        {
+            writer.WriteStartObject();
+            writer.WriteNumber("id", id);
+            writer.WriteString("content", name);
+            writer.WriteBoolean("special", true);
+            writer.WriteEndObject();
+        }
+
+        return JsonElement.Parse(buffer.WrittenSpan);
     }
 
     /// <summary>The ranks of a tiktoken file (<c>base64 rank</c> per line), keyed by the token bytes as a Latin-1 string.</summary>

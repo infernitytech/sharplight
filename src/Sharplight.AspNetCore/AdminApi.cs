@@ -112,7 +112,7 @@ internal static class AdminApi
         var devices = new JsonArray();
         foreach (var (d, i) in host.MemoryPools())
         {
-            devices.Add(new JsonObject
+            devices.Add((JsonNode)new JsonObject
             {
                 ["device"] = d.Name, ["total_bytes"] = i.Total, ["budget_bytes"] = i.Budget, ["used_bytes"] = i.Usage,
                 ["used_by_sharplight_bytes"] = i.UsedByUs, ["available_bytes"] = i.Available, ["exact"] = i.IsExact,

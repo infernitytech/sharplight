@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    NativeAOT check of the shipped libraries (docs/native-aot.md): references every project under src/ and roots each assembly, so
+    `dotnet publish -c Release` runs ILC's whole-program trim and AOT analysis over all of their code, not just what this app calls.
+    tools/aot-check/run.sh publishes it, fails on any IL warning and runs the result (an HTTP smoke test of Sharplight.AspNetCore).
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <IsPackable>false</IsPackable>
+    <RootNamespace>Sharplight.AotCheck</RootNamespace>
+    <PublishAot>true</PublishAot>
+    <!-- One warning per call site, not one per assembly. -->
+    <TrimmerSingleWarn>false</TrimmerSingleWarn>
+    <InvariantGlobalization>true</InvariantGlobalization>
+  </PropertyGroup>
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <ProjectReference Include="../../../src/*/*.csproj" />
+    <TrimmerRootAssembly Include="@(ProjectReference->'%(Filename)')" />
+  </ItemGroup>
+</Project>

@@ -51,7 +51,7 @@ public sealed class Sam2Adapter : IModelAdapter
                 new ModelComponent
                 {
                     Role = ModelComponentRoles.FeatureExtractor,
-                    Config = new Dictionary<string, JsonElement> { [ImageProcessor.ComponentKey] = JsonSerializer.SerializeToElement(processor) },
+                    Config = new Dictionary<string, JsonElement> { [ImageProcessor.ComponentKey] = ComponentConfig.Element(processor) },
                 },
                 new ModelComponent
                 {

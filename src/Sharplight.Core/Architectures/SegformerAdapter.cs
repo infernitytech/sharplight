@@ -42,13 +42,13 @@ public sealed class SegformerAdapter : IModelAdapter
         var description = new ModelDescription
         {
             Kind = ModelKinds.SemanticSegmentation,
-            Config = new Dictionary<string, JsonElement> { ["labels"] = JsonSerializer.SerializeToElement(labels) },
+            Config = new Dictionary<string, JsonElement> { ["labels"] = ComponentConfig.Element(labels) },
             Components =
             [
                 new ModelComponent
                 {
                     Role = ModelComponentRoles.FeatureExtractor,
-                    Config = new Dictionary<string, JsonElement> { [ImageProcessor.ComponentKey] = JsonSerializer.SerializeToElement(processor) },
+                    Config = new Dictionary<string, JsonElement> { [ImageProcessor.ComponentKey] = ComponentConfig.Element(processor) },
                 },
                 new ModelComponent { Role = ModelComponentRoles.VisionEncoder, Graphs = [WellKnown.SemanticSegmentGraph], Config = ComponentConfig.Of(("imageSize", size)) },
             ],

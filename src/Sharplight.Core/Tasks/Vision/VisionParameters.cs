@@ -1137,7 +1137,7 @@ public sealed record VisionParameters
         if (typeof(T).IsArray && v is Array src)
         {
             var et = typeof(T).GetElementType()!;
-            var dst = Array.CreateInstance(et, src.Length);
+            var dst = Array.CreateInstanceFromArrayType(typeof(T), src.Length);
             for (int i = 0; i < src.Length; i++)
             {
                 dst.SetValue(System.Convert.ChangeType(src.GetValue(i), et, CultureInfo.InvariantCulture), i);

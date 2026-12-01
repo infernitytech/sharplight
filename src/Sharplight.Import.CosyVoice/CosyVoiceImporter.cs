@@ -215,7 +215,7 @@ public sealed partial class CosyVoiceImporter : IModelImporter
                 continue;
             }
 
-            added.Add(new JsonObject
+            added.Add((JsonNode)new JsonObject
             {
                 ["id"] = next++,
                 ["content"] = token,

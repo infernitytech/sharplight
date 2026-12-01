@@ -118,7 +118,7 @@ public static class ImageApi
         var data = new JsonArray();
         foreach (var image in result.Images)
         {
-            data.Add(new JsonObject { ["b64_json"] = Convert.ToBase64String(PngCodec.Encode(image)) });
+            data.Add((JsonNode)new JsonObject { ["b64_json"] = Convert.ToBase64String(PngCodec.Encode(image)) });
         }
 
         await HttpJson.WriteAsync(http, new JsonObject

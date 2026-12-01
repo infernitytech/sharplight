@@ -200,7 +200,7 @@ public static class ClassificationApi
             var labels = new JsonArray();
             foreach (var prediction in results[i].Predictions)
             {
-                labels.Add(new JsonObject
+                labels.Add((JsonNode)new JsonObject
                 {
                     ["label"] = prediction.Label,
                     ["score"] = Finite(prediction.Score),
@@ -209,7 +209,7 @@ public static class ClassificationApi
                 });
             }
 
-            data.Add(new JsonObject { ["index"] = i, ["labels"] = labels });
+            data.Add((JsonNode)new JsonObject { ["index"] = i, ["labels"] = labels });
         }
 
         await HttpJson.WriteAsync(http, List(model, data, tokens));
@@ -248,7 +248,7 @@ public static class ClassificationApi
             var entities = new JsonArray();
             foreach (var entity in results[i].Entities)
             {
-                entities.Add(new JsonObject
+                entities.Add((JsonNode)new JsonObject
                 {
                     [labelField] = entity.Label,
                     ["score"] = Finite(entity.Score),
@@ -259,7 +259,7 @@ public static class ClassificationApi
                 });
             }
 
-            data.Add(new JsonObject { ["index"] = i, ["entities"] = entities });
+            data.Add((JsonNode)new JsonObject { ["index"] = i, ["entities"] = entities });
         }
 
         await HttpJson.WriteAsync(http, List(leased.Name, data, tokens));

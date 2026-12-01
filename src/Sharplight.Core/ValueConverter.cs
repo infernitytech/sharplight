@@ -25,7 +25,7 @@ internal static class ValueConverter
         if (target.IsArray && value is Array source)
         {
             var elementType = target.GetElementType()!;
-            var converted = Array.CreateInstance(elementType, source.Length);
+            var converted = Array.CreateInstanceFromArrayType(target, source.Length);
             for (int i = 0; i < source.Length; i++)
             {
                 converted.SetValue(System.Convert.ChangeType(source.GetValue(i), elementType, CultureInfo.InvariantCulture), i);

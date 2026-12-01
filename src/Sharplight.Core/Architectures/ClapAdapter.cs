@@ -113,5 +113,9 @@ public sealed class ClapAdapter : IModelAdapter
         };
     }
 
-    private static JsonElement Json(object value) => JsonSerializer.SerializeToElement(JsonDocument.Parse(value is string text ? text : Convert.ToString(value, System.Globalization.CultureInfo.InvariantCulture)!).RootElement);
+    private static JsonElement Json(object value)
+    {
+        using var document = JsonDocument.Parse(value is string text ? text : Convert.ToString(value, System.Globalization.CultureInfo.InvariantCulture)!);
+        return document.RootElement.Clone();
+    }
 }

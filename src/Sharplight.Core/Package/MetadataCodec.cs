@@ -88,7 +88,7 @@ internal static class MetadataCodec
 
         var et = tag & ~Tag.Array;
         long n = r.ReadInt64();
-        var arr = Array.CreateInstance(ClrType(et), n);
+        var arr = NewArray(et, n);
         for (long i = 0; i < n; i++)
         {
             arr.SetValue(ReadScalar(r, et), i);
@@ -115,12 +115,13 @@ internal static class MetadataCodec
         _ => throw new NotSupportedException($"value type {t.FullName} cannot be stored in a package"),
     };
 
-    private static Type ClrType(Tag t) => t switch
+    // Typed array creation without Array.CreateInstance(Type, ...), which NativeAOT can't guarantee for arbitrary element types.
+    private static Array NewArray(Tag t, long n) => t switch
     {
-        Tag.String => typeof(string), Tag.Bool => typeof(bool), Tag.I8 => typeof(sbyte), Tag.U8 => typeof(byte),
-        Tag.I16 => typeof(short), Tag.U16 => typeof(ushort), Tag.I32 => typeof(int), Tag.U32 => typeof(uint),
-        Tag.I64 => typeof(long), Tag.U64 => typeof(ulong), Tag.F32 => typeof(float), Tag.F64 => typeof(double),
-        Tag.DataType => typeof(DataType),
+        Tag.String => new string[n], Tag.Bool => new bool[n], Tag.I8 => new sbyte[n], Tag.U8 => new byte[n],
+        Tag.I16 => new short[n], Tag.U16 => new ushort[n], Tag.I32 => new int[n], Tag.U32 => new uint[n],
+        Tag.I64 => new long[n], Tag.U64 => new ulong[n], Tag.F32 => new float[n], Tag.F64 => new double[n],
+        Tag.DataType => new DataType[n],
         _ => throw new InvalidDataException($"Unknown package value tag {t}."),
     };
 

@@ -49,7 +49,7 @@ internal static class GgufConvert
             return false;
         }
 
-        var destination = Array.CreateInstance(elementType, source.Length);
+        var destination = Array.CreateInstanceFromArrayType(typeof(T), source.Length);
         for (int i = 0; i < source.Length; i++)
         {
             if (!TryConvertTo(elementType, source.GetValue(i)!, out var converted))
