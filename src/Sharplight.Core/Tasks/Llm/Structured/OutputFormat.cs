@@ -45,14 +45,25 @@ public sealed class OutputFormat
     /// <summary>Exactly one of <paramref name="choices"/>.</summary>
     public static OutputFormat Choice(IReadOnlyList<string> choices) => new(FormatKind.Choice, "", choices);
 
-    /// <summary>True for the JSON formats (the chat layer adds a JSON instruction to the prompt for them).</summary>
+    /// <summary>True for the JSON formats (the chat layer adds a JSON instruction to the prompt for them, see <see cref="PromptHint"/>).</summary>
     public bool IsJson => _kind is FormatKind.JsonObject or FormatKind.JsonSchema;
+
+    /// <summary>
+    /// The instruction the chat layers append to the system prompt for a JSON format (the schema included for <see cref="JsonSchema"/>), or
+    /// null for the other formats. The grammar enforces the format either way; the hint keeps models from spending tokens fighting the
+    /// mask, at the cost of the prompt tokens. Switch it off per request (<c>ChatRequest.ResponseFormatHint</c>, HTTP
+    /// <c>response_format_hint</c>) or per model (<c>ModelServiceOptions.ResponseFormatHint</c>). One wording for every chat layer, so the
+    /// same request renders the same prompt (and hits the same prefix cache) through each of them.
+    /// </summary>
+    public string? PromptHint => _kind switch
+    {
+        FormatKind.JsonSchema => "Respond only with valid JSON that matches this JSON schema, and no other text:\n" + _text,
+        FormatKind.JsonObject => "Respond only with a single valid JSON object and no other text.",
+        _ => null,
+    };
 
     /// <summary>Identifies the format for caching compiled grammars.</summary>
     internal string CacheKey => $"{_kind}\u0001{_text}\u0001{string.Join('\u0001', _choices)}";
-
-    /// <summary>The schema text of a JSON-schema format, else null.</summary>
-    internal string? Schema => _kind == FormatKind.JsonSchema ? _text : null;
 
     /// <summary>Compiles the format alone into a grammar, validating it.</summary>
     /// <exception cref="FormatException">An invalid regex or grammar.</exception>

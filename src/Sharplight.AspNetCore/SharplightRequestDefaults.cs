@@ -23,6 +23,9 @@ public sealed record SharplightRequestDefaults
     /// <summary>System prompt put first when the request's messages have no system message (chat APIs), or null.</summary>
     public string? SystemPrompt { get; init; }
 
+    /// <summary>Default of the requests' <c>response_format_hint</c> (see <see cref="SharplightServerOptions.ResponseFormatHint"/>), or null.</summary>
+    public bool? ResponseFormatHint { get; init; }
+
     /// <summary>These defaults with every unset value taken from <paramref name="fallback"/>.</summary>
     /// <param name="fallback">The defaults to fall back to, or null.</param>
     /// <returns>The merged defaults.</returns>
@@ -33,5 +36,6 @@ public sealed record SharplightRequestDefaults
         MaxTokensLimit = MaxTokensLimit ?? fallback.MaxTokensLimit,
         RequestTimeout = RequestTimeout ?? fallback.RequestTimeout,
         SystemPrompt = SystemPrompt ?? fallback.SystemPrompt,
+        ResponseFormatHint = ResponseFormatHint ?? fallback.ResponseFormatHint,
     };
 }

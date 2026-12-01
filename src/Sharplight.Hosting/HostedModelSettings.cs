@@ -45,6 +45,9 @@ public sealed record HostedModelSettings
     /// <summary>Chat template file that replaces the model's own, or null.</summary>
     public string? ChatTemplate { get; init; }
 
+    /// <summary>Whether JSON response formats append their instruction to the system prompt, or null for the library default (on).</summary>
+    public bool? ResponseFormatHint { get; init; }
+
     /// <summary>Further files by role.</summary>
     public IReadOnlyDictionary<string, string> Auxiliary { get; init; } = new Dictionary<string, string>();
 
@@ -171,6 +174,7 @@ public sealed record HostedModelSettings
             KvCacheType = model.KvCacheType ?? defaults.KvCacheType,
             Projector = model.Projector ?? defaults.Projector,
             ChatTemplate = model.ChatTemplate ?? defaults.ChatTemplate,
+            ResponseFormatHint = model.ResponseFormatHint ?? defaults.ResponseFormatHint,
             Auxiliary = model.Auxiliary is { } auxiliary ? new Dictionary<string, string>(auxiliary, StringComparer.Ordinal) : new Dictionary<string, string>(),
             Lazy = model.Lazy ?? lazyByDefault,
             Pinned = model.Pinned ?? false,

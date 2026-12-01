@@ -34,6 +34,13 @@ public sealed record ServingChatClientOptions
     /// <summary>System prompt put first when the messages have no system message, or null.</summary>
     public string? DefaultSystemPrompt { get; init; }
 
+    /// <summary>
+    /// Whether a JSON response format appends its instruction to the system prompt (<see cref="Sharplight.Llm.Serving.Chat.ChatRequest.ResponseFormatHint"/>;
+    /// per call <see cref="ServingChatClient.ResponseFormatHintProperty"/>); null = the service's
+    /// <see cref="Sharplight.Llm.Serving.Chat.ModelServiceOptions.ResponseFormatHint"/>. The grammar enforces the format either way.
+    /// </summary>
+    public bool? ResponseFormatHint { get; init; }
+
     /// <summary>Total time budget per request, or null.</summary>
     public TimeSpan? Timeout { get; init; }
 }

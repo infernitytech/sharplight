@@ -124,6 +124,13 @@ internal sealed class SharplightServerContext
     public TimeSpan? RequestTimeout(HttpContext http) => Defaults(http)?.RequestTimeout ?? Options.RequestTimeout;
 
     /// <summary>
+    /// Whether a JSON response format appends its instruction to the system prompt (<see cref="ChatRequest.ResponseFormatHint"/>): the
+    /// request's <c>response_format_hint</c>, else the request context's default, else <see cref="SharplightServerOptions.ResponseFormatHint"/>;
+    /// null leaves it to the model's <see cref="ModelServiceOptions.ResponseFormatHint"/>.
+    /// </summary>
+    public bool? ResponseFormatHint(HttpContext http, bool? requested) => requested ?? Defaults(http)?.ResponseFormatHint ?? Options.ResponseFormatHint;
+
+    /// <summary>
     /// Notes the model the request names (or the default alias) so the per-model defaults of the request's context
     /// (<see cref="SharplightRequestContext.ModelDefaults"/>) apply while the body is parsed.
     /// </summary>
