@@ -552,5 +552,6 @@ llama.cpp's ARM CPU and Adreno OpenCL backends. Not started.
   process-wide and transient failures are retried (`VulkanDevice.CreateDeviceSerialized`,
   `DeviceLifetimeTests.OpenAndDisposeDevicesInParallel`). Stress run (#511, RTX PRO 6000 on driver 610.57, plus the test loop on
   RADV / Mesa 26.1): about 14,000 calls, no failure and no retry: 4 suites in concurrent processes, then each with parallel
-  collections (partly concurrent, limited by memory). 23 control runs without lock and retries were clean too, so the original flake no longer reproduces on this driver
+  collections (partly concurrent, limited by memory). 23 control runs without lock and retries were clean too,
+  so the original flake no longer reproduces on this driver
   and the run does not show that the lock is what prevents it.
