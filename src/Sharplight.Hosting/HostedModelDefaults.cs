@@ -21,8 +21,9 @@ public sealed class HostedModelDefaults
     /// <summary>Concurrent sequences of a chat model (batched per forward pass).</summary>
     public int Slots { get; set; } = 4;
 
-    /// <summary>Decode micro-batches of a chat model (scheduler lanes, <see cref="Llm.Serving.Hosting.ChatModelOptions.MicroBatches"/>); default 1.</summary>
-    public int MicroBatches { get; set; } = 1;
+    /// <summary>Decode micro-batches of a chat model (scheduler lanes, <see cref="Llm.Serving.Hosting.ChatModelOptions.MicroBatches"/>); default 0, automatic:
+    /// one lane per pipeline stage over segment workers while each lane keeps at least 16 slots, else one.</summary>
+    public int MicroBatches { get; set; }
 
     /// <summary>Paged KV cache: one pool of this many tokens shared by the slots; null reserves the full context per slot.</summary>
     public long? KvCacheTokens { get; set; }

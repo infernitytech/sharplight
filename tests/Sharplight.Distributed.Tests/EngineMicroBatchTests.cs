@@ -70,4 +70,53 @@ public class EngineMicroBatchTests
             }
         }
     }
+
+    [Theory]
+    [InlineData(16, 2, 1)]
+    [InlineData(31, 2, 1)]
+    [InlineData(32, 2, 2)]
+    [InlineData(64, 2, 2)]
+    [InlineData(48, 4, 3)]
+    [InlineData(64, 1, 1)]
+    [InlineData(1, 3, 1)]
+    public void AutomaticMicroBatchesKeepSixteenSlotsPerLane(int slots, int stages, int lanes)
+    {
+        Assert.Equal(lanes, ChatModelOptions.AutomaticMicroBatches(slots, stages));
+    }
+
+    /// <summary>The default (<see cref="ChatModelOptions.MicroBatches"/> = 0) gives a lane per stage over a worker from 32 slots, one below and in one process.</summary>
+    [Theory]
+    [InlineData(32, true, 2)]
+    [InlineData(16, true, 1)]
+    [InlineData(32, false, 1)]
+    public void AutomaticLanesFollowTheStages(int slots, bool overWorker, int lanes)
+    {
+        string path = TestModels.Require(TestModels.SmolLm);
+        using var worker = overWorker ? TestModels.StartWorker(path) : null;
+        using var provider = worker is null ? null : new RemoteProvider(TestModels.Options(worker));
+        var remote = provider?.OpenAll() ?? [];
+        using var local = TestModels.Cpu();
+        try
+        {
+            var load = new LlmLoadOptions
+            {
+                Devices = [.. new[] { local }.Concat(remote).Select(d => new DeviceSlot { Device = d, Weight = 1, MemoryLimit = TestModels.MemoryLimit })],
+                ReservePerDevice = 0,
+                ContextLength = 256,
+                MaxBatchTokens = 32,
+            };
+            var chat = new ChatModelOptions { Slots = slots, KvCacheTokens = 0 };
+            using var prepared = new LlmChatModelLoader(TestModels.Loader, "smol", path, load, chat).Prepare();
+            using var instance = (ChatModelInstance)prepared.Load(null);
+            Assert.Equal(lanes, instance.Engine.LaneCount);
+            Assert.Equal(slots, instance.Engine.SlotCount);
+        }
+        finally
+        {
+            foreach (var device in remote)
+            {
+                device.Dispose();
+            }
+        }
+    }
 }

@@ -63,8 +63,8 @@ public sealed record HostedModelSettings
     /// <summary>Segment workers (<c>host:port</c>) that run the later pipeline stages on other machines; empty for none.</summary>
     public IReadOnlyList<string> Workers { get; init; } = [];
 
-    /// <summary>Decode micro-batches (scheduler lanes) of a chat model; 1 for one.</summary>
-    public int MicroBatches { get; init; } = 1;
+    /// <summary>Decode micro-batches (scheduler lanes) of a chat model; 1 for one, 0 automatic (<see cref="Llm.Serving.Hosting.ChatModelOptions.MicroBatches"/>).</summary>
+    public int MicroBatches { get; init; }
 
     /// <summary>With <see cref="ExpertsOnDisk"/>: bytes of the expert cache, or null to size it from the free host memory.</summary>
     public long? ExpertCacheBytes { get; init; }
@@ -174,7 +174,7 @@ public sealed record HostedModelSettings
             CpuOffload = model.CpuOffload ?? defaults.CpuOffload,
             ExpertsOnDisk = model.ExpertsOnDisk ?? defaults.ExpertsOnDisk,
             Workers = model.Workers is { } workers ? [.. workers.Where(w => !string.IsNullOrWhiteSpace(w))] : [],
-            MicroBatches = Math.Max(1, model.MicroBatches ?? defaults.MicroBatches),
+            MicroBatches = Math.Max(0, model.MicroBatches ?? defaults.MicroBatches),
             ExpertCacheBytes = model.ExpertCacheGiB is > 0 ? (long)(model.ExpertCacheGiB.Value * (1L << 30)) : null,
             ExpertReadDepth = model.ExpertReadDepth ?? defaults.ExpertReadDepth,
             ExpertPredictionLayers = model.ExpertPredictionLayers ?? defaults.ExpertPredictionLayers,

@@ -510,8 +510,9 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   engine callers hold; its `_lanes` lists the others, which share its `EngineMetrics` and request ids. Scheduler code must use the lane's own
   `OwnContextLength` / `_slots`, not the engine-wide `ContextLength` / `SlotCount`. `PipelineBench --engine N --gen G` measures serving;
   `MinTokens` there would sample on the host (EOS mask) and return full logits rows. GPU stages (#442, §274: one GPU each, `CUDA_VISIBLE_DEVICES`
-  per process; `bench/results/s442/run.sh`): lanes pay only with ≥ 16 slots each (2 lanes of the single batch's size 1.66-1.86x), so
-  `microBatches` stays 1 by default.
+  per process; `bench/results/s442/run.sh`, `OUT=` for a rerun's folder): lanes pay only with ≥ 16 slots each (2 lanes of 8 still 0.93x
+  after #599's 5-8-row fix, §274.1), so `microBatches` defaults to 0 = automatic (#602, `ChatModelOptions.AutomaticMicroBatches`):
+  min(stages, slots / 16) lanes when the placement has a remote segment worker (provider "remote"), else one; an explicit count wins.
 - cuBLASLt library GEMMs (`CudaBlas`, only with `native_gemm_f16` disabled: the hand-written f16 GEMM wins wherever both exist) use a
   32 MB workspace that no launch's `Writes` lists: in a captured graph a barrier batch's library GEMMs run on one stream
   (`CudaSegment.BatchLanes`, #606; a gate / up pair is such a batch), and `LaunchWithEdges` chains them. The workspace is one per sharing scope
