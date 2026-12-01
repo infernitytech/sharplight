@@ -145,6 +145,12 @@ internal sealed unsafe class MetalDevice : IComputeDevice
     /// </summary>
     internal System.Runtime.CompilerServices.ConditionalWeakTable<object, Dictionary<string, SharedArena<MetalBuffer>>> SharedArenas { get; } = new();
 
+    /// <summary>
+    /// Committed, not yet waited for work per compiled graph (<see cref="CompileOptions.StateScope"/>; a segment without one has its own):
+    /// the graph's segments run in order and share states, so each CPU access of their buffers waits for the graph's pending work.
+    /// </summary>
+    internal System.Runtime.CompilerServices.ConditionalWeakTable<object, MetalPendingWork> PendingWork { get; } = new();
+
     internal long PipelineTicks;
     internal int PipelinesCreated;
 

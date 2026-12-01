@@ -203,4 +203,13 @@ internal static class Selectors
 
     /// <summary><c>removeResidencySet:</c> (MTLCommandQueue).</summary>
     internal static readonly nint RemoveResidencySet = ObjCRuntime.RegisterSelector("removeResidencySet:");
+
+    /// <summary><c>newFence</c> (MTLDevice).</summary>
+    internal static readonly nint NewFence = ObjCRuntime.RegisterSelector("newFence");
+
+    /// <summary><c>updateFence:</c> (MTLComputeCommandEncoder).</summary>
+    internal static readonly nint UpdateFence = ObjCRuntime.RegisterSelector("updateFence:");
+
+    /// <summary><c>waitForFence:</c> (MTLComputeCommandEncoder).</summary>
+    internal static readonly nint WaitForFence = ObjCRuntime.RegisterSelector("waitForFence:");
 }
