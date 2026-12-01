@@ -18,6 +18,7 @@ public sealed class DualGemmTests
     [InlineData("f16", 100, 96, 64, "Gelu")]
     [InlineData("f16", 77, 128, 64, "GeluTanh")]
     [InlineData("q4_k", 512, 4096, 1024)]
+    [InlineData("q4_k", 160, 4096, 1024)]
     [InlineData("q6_k", 300, 2048, 1024)]
     [InlineData("q5_k", 640, 1024, 2048)]
     [InlineData("q4_0", 512, 2048, 1024)]

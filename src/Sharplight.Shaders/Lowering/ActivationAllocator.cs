@@ -57,6 +57,26 @@ internal sealed class ActivationAllocator
     /// </summary>
     public Func<object, bool>? Settled { get; set; }
 
+    /// <summary>
+    /// The <see cref="Settled"/> functions of other placement rules (a null entry: every fresh range counts) whose choices are compared with
+    /// this rule's at every placement that avoids fresh bytes; <see cref="Disagreed"/> records which of them ever chose another place.
+    /// A rule that never did would lower the segment exactly as this one does (#608).
+    /// </summary>
+    public IReadOnlyList<Func<object, bool>?> Probes
+    {
+        get => _probes;
+        set
+        {
+            _probes = value;
+            Disagreed = new bool[value.Count];
+        }
+    }
+
+    private IReadOnlyList<Func<object, bool>?> _probes = [];
+
+    /// <summary>Per entry of <see cref="Probes"/>: that rule chose another place at least once.</summary>
+    public bool[] Disagreed { get; private set; } = [];
+
     /// <summary>Places <paramref name="v"/>'s <paramref name="bytes"/>.</summary>
     /// <param name="v">The allocation's key (for <see cref="Free"/>).</param>
     /// <param name="bytes">Its size.</param>
@@ -104,10 +124,45 @@ internal sealed class ActivationAllocator
     private long AwayFromFresh(long bytes, bool blocksOnly)
     {
         _recent.RemoveAll(r => r.Level <= Level - FreshLevels);
+        var (at, block) = FindAwayFromFresh(bytes, blocksOnly, Settled);
+        for (int k = 0; k < _probes.Count; k++)
+        {
+            if (!Disagreed[k] && FindAwayFromFresh(bytes, blocksOnly, _probes[k]).At != at)
+            {
+                Disagreed[k] = true;
+            }
+        }
+
+        if (at < 0)
+        {
+            return -1;
+        }
+
+        if (block >= 0)
+        {
+            Take(block, at, bytes);
+            return at;
+        }
+
+        if (at > _top)
+        {
+            AddFree(_top, at - _top);
+        }
+
+        _top = at + bytes;
+        return at;
+    }
+
+    /// <summary>
+    /// Where <see cref="AwayFromFresh"/> would place <paramref name="bytes"/> when <paramref name="settled"/> decides which owners are not
+    /// fresh, without taking the place: the offset (-1: none) and the free block holding it (-1: the free top).
+    /// </summary>
+    private (long At, int Block) FindAwayFromFresh(long bytes, bool blocksOnly, Func<object, bool>? settled)
+    {
         _fresh.Clear();
         foreach (var r in _recent)
         {
-            if (r.Owner is null || Settled is null || !Settled(r.Owner))
+            if (r.Owner is null || settled is null || !settled(r.Owner))
             {
                 _fresh.Add(r);
             }
@@ -115,7 +170,7 @@ internal sealed class ActivationAllocator
 
         if (_fresh.Count == 0)
         {
-            return -1;
+            return (-1, -1);
         }
 
         for (int i = 0; i < _free.Count; i++)
@@ -124,24 +179,11 @@ internal sealed class ActivationAllocator
             long at = FirstMiss(start, start + _free.Values[i], bytes);
             if (at >= 0)
             {
-                Take(i, at, bytes);
-                return at;
+                return (at, i);
             }
         }
 
-        long top = blocksOnly ? -1 : FirstMiss(_top, _high, bytes);
-        if (top >= 0)
-        {
-            if (top > _top)
-            {
-                AddFree(_top, top - _top);
-            }
-
-            _top = top + bytes;
-            return top;
-        }
-
-        return -1;
+        return (blocksOnly ? -1 : FirstMiss(_top, _high, bytes), -1);
     }
 
     /// <summary>The lowest offset in [<paramref name="start"/>, <paramref name="end"/>) where <paramref name="bytes"/> overlap no fresh range; -1 when there is none.</summary>

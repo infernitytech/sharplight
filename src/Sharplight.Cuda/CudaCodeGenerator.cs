@@ -148,8 +148,16 @@ internal sealed class CudaCodeGenerator
             MatMulInputStatistics = (device as CudaDevice)?.Options.MatMulInputStatistics,
             AlignedVectorAccess = true,
             Cache = cache,
+            // Captured graphs ordered by conflicts measure the placements and keep the fastest (CudaSegment.PlacementTrial, #608).
+            PlacementAlternatives = Sharplight.Shaders.DiagnosticSwitches.ArenaAlternatives && DiagnosticSwitches.ConcurrentLaunches
+                && DiagnosticSwitches.GraphEdges,
         });
-        kernels = [.. program.Launches.Concat(program.ResetLaunches).SelectMany(l => l.Variants).Select(v => v.Kernel).DistinctBy(k => k.CacheKey)];
+        kernels = [.. program.Launches.Concat(program.ResetLaunches).Concat(program.PlacementAlternatives.SelectMany(a => a))
+            .SelectMany(l => l.Variants).Select(v => v.Kernel).DistinctBy(k => k.CacheKey)];
+        if (DiagnosticSwitches.Trace && program.PlacementAlternatives.Count > 0)
+        {
+            Console.Error.WriteLine($"[cuda] segment {segment.Index}: {program.PlacementAlternatives.Count} arena placement alternative(s)");
+        }
         if (DiagnosticSwitches.LoadTiming)
         {
             Console.Error.WriteLine($"[load] lower segment {segment.Index}: {stopwatch.ElapsedMilliseconds} ms ({program.Launches.Count} launches, {program.Buffers.Count} buffers)");

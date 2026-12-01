@@ -1,0 +1,12 @@
+yolo11n-face           SHARPLIGHT_ARENA_ALTERNATIVES=0: min 0.573 med 0.577 | -: min 0.562 med 0.564 | -2.3 %
+yolov8n-seg            SHARPLIGHT_ARENA_ALTERNATIVES=0: min 0.707 med 0.714 | -: min 0.699 med 0.706 | -1.1 %
+scrfd-10g              SHARPLIGHT_ARENA_ALTERNATIVES=0: min 0.841 med 0.843 | -: min 0.842 med 0.844 | +0.1 %
+fasterrcnn-12-photo    SHARPLIGHT_ARENA_ALTERNATIVES=0: min 5.362 med 5.372 | -: min 5.059 med 5.068 | -5.7 %
+maskrcnn-12-photo      SHARPLIGHT_ARENA_ALTERNATIVES=0: min 10.139 med 10.154 | -: min 10.151 med 10.154 | +0.0 %
+dpt-hybrid-midas       SHARPLIGHT_ARENA_ALTERNATIVES=0: min 5.859 med 5.865 | -: min 5.859 med 5.861 | -0.1 %
+yolov3-12              SHARPLIGHT_ARENA_ALTERNATIVES=0: min 1.499 med 1.501 | -: min 1.482 med 1.485 | -1.1 %
+resnet101-duc-12       SHARPLIGHT_ARENA_ALTERNATIVES=0: min 17.416 med 17.435 | -: min 17.419 med 17.432 | -0.0 %
+retinanet-9            SHARPLIGHT_ARENA_ALTERNATIVES=0: min 3.378 med 3.380 | -: min 3.352 med 3.360 | -0.6 %
+ppocrv5-det            SHARPLIGHT_ARENA_ALTERNATIVES=0: min 1.556 med 1.557 | -: min 1.544 med 1.547 | -0.6 %
+yolov10n               SHARPLIGHT_ARENA_ALTERNATIVES=0: min 0.577 med 0.577 | -: min 0.567 med 0.569 | -1.4 %
+segformer-b0           SHARPLIGHT_ARENA_ALTERNATIVES=0: min 1.426 med 1.430 | -: min 1.427 med 1.428 | -0.1 %

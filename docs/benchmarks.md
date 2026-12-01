@@ -30663,3 +30663,128 @@ Conditions: fedora-blackwell, 300 W power cap (the steps drift by 2-3 % with tem
 | the same with `SHARPLIGHT_FP8_MATVEC_ROWS=4` | 583 / 0 failed, 11 skipped (`PlainMatvecRowsTests`, the toggle forces the rows) |
 | the same suites on Vulkan (`SHARPLIGHT_VK_DEVICES=0`) | 583 / 0 failed, 1 skipped |
 | `VerificationRowInvarianceTests` with `SHARPLIGHT_TEST_LARGE=1` (Families, CUDA) | 18 / 0 failed |
+
+## 281. Arena placement chosen per segment by measurement (#608): CUDA lowers the other placement rules too and keeps the fastest captured graph; geomean -1.1 % GPU time, Faster R-CNN -5.7 %, yolo11n-face -2.3 %, outputs identical (RTX PRO 4500 Blackwell, CUDA) (2026-12-01)
+
+Follow-up of §279: under graph edges no arena rule wins everywhere. Files: `bench/results/s608/` (`instrument.patch` + `dump.sh`: per-arm
+edge and per-launch time dumps; `cp.py`, `est.py`, `fit.py`, `path.py`: the critical-path model; `model.txt`, `fasterrcnn-paths.txt`;
+`run.sh`, `ab.txt`, `summary.txt`, `exact.txt`; dumps: artifact `bench/issue-608-placement-dumps.tar.gz`).
+
+### 281.1 The critical path ranks the arms, a static estimate does not
+
+`instrument.patch` dumps each captured graph's edges as `LaunchWithEdges` builds them (with the library-GEMM chain) and each launch's time
+from 20 back-to-back repeats (profile mode). The weighted critical path with these times (`cp.py`) ranks the four §275 arms as measured
+wherever they differ by more than ~1 %: yolo11n-face (model 579.9 / 591.9 / 577.8 / 579.9 µs for §271 / §272 / direct / direct + fallback,
+measured 0.569 / 0.578 / 0.565 / 0.569 ms), yolov10n, Faster R-CNN (4405 / 4606 / 4645 / 4405 µs), retinanet (direct best), resnet101-duc and
+Mask R-CNN (§272 best). It misses the sub-1 % cases (dpt, scrfd, yolov3, segformer) and yolov8n-seg (§278.1), and its absolute error on
+resnet101-duc is large (13.98 ms path vs 17.4 ms: concurrent convs share the SMs). Picking the arm with the shortest modelled path (1 %
+margin) would give -0.71 % geomean on the 12 models (best rule per model: -1.13 %).
+
+The model needs measured launch times. A static estimate known at lowering, c + max(bytes / B, FLOPs / F) fitted to the 12 models (`fit.py`;
+log-rms error 0.76), picks the same arms everywhere except Faster R-CNN, where it keeps §272 (-0.33 % geomean). Faster R-CNN's longer path
+under §272 is an NMS launch of ~290 µs chained behind the other NMS launches by a write-after-read edge (`fasterrcnn-paths.txt`), and NMS,
+scatter and TopK times follow neither bytes nor FLOPs. So the choice is made by timing.
+
+### 281.2 Change
+
+- `GraphLowerer.Lower` with `LoweringOptions.PlacementAlternatives` (set by CUDA when graph edges and concurrent launches are on;
+  `SHARPLIGHT_ARENA_ALTERNATIVES=0` off): while lowering under the default rule (`ArenaPlacementRule.Ancestors`, §272), `ActivationAllocator`
+  probes where the other rules (`Levels` = §271, `DirectInputs` = §275's direct) would place each fresh-avoiding allocation
+  (`Probes` / `Disagreed`). Each rule that chose another place at least once lowers the segment again. `PlacementAlternatives.Map` keeps the
+  result when it differs only in arena offsets (same buffers and sizes but the arena's, refs, launch names, nodes, entry points and
+  non-pointer arguments) and is not
+  equal to a kept one, rebound to the first lowering's buffers (`KernelProgram.PlacementAlternatives`). The arena takes the largest high water.
+  Segments with state buffers or more than 8192 launches get none. `SHARPLIGHT_ARENA_RULE=ancestors|levels|direct` sets the first rule.
+- `CudaSegment`: per recording key whose own graph has replayed (a step shape that comes back; shapes seen once or twice pay nothing) a
+  `PlacementTrial` takes the placements in turn (each its own recording and graph); after 3 measured graph
+  replays each (GPU time between the graph's timing events), the fastest stays if it beats the program's own placement by ≥ 0.5 %. The
+  other recordings and graphs are then released. Profile mode, `SHARPLIGHT_CUDA_SYNC=1` and devices without graphs
+  keep the program's placement. `SHARPLIGHT_CUDA_TRACE=1` prints the choice with the times.
+
+Lowering the alternatives costs no measurable load time on these models (compileMs within run-to-run noise: dpt 2175 / 2008 ms, Faster
+R-CNN 1887 / 2274 ms without / with): the alternatives mostly reuse the first lowering's kernels.
+
+### 281.3 Results (b1, fast precision, GPU min ms, medians of 5 rounds, `summary.txt`)
+
+| model | §272 only (`SHARPLIGHT_ARENA_ALTERNATIVES=0`) | measured choice | change |
+|---|---|---|---|
+| yolo11n-face | 0.577 | 0.564 | -2.3 % |
+| yolov8n-seg | 0.714 | 0.706 | -1.1 % |
+| yolov10n | 0.577 | 0.569 | -1.4 % |
+| segformer-b0 | 1.430 | 1.428 | -0.1 % |
+| scrfd-10g | 0.843 | 0.844 | +0.1 % |
+| fasterrcnn-12-photo | 5.372 | 5.068 | -5.7 % |
+| maskrcnn-12-photo | 10.154 | 10.154 | +0.0 % |
+| dpt-hybrid-midas | 5.865 | 5.861 | -0.1 % |
+| yolov3-12 | 1.501 | 1.485 | -1.1 % |
+| resnet101-duc-12 | 17.435 | 17.432 | -0.0 % |
+| retinanet-9 | 3.380 | 3.360 | -0.6 % |
+| ppocrv5-det | 1.557 | 1.547 | -0.6 % |
+| geomean | | | -1.1 % |
+
+That matches the best rule per model (§279: -1.1 %) without its losses, and beats it on Faster R-CNN (-5.7 % against §271's -4.6 %), whose
+segments choose differently (segment 0 §271's rule: 2.86 vs 3.15 ms; the others keep §272 or `direct`). dpt and resnet101-duc keep the
+program's placement (trace: 5.857 / 5.927 / 5.909 and 17.42 / 17.74 / 17.80 ms). Outputs are identical to the build before (`exact.txt`, all
+12 models). An earlier run of the change, with trials from a recording's first execution, gave -1.0 % (Faster R-CNN -5.3 %).
+
+### 281.4 Tests
+
+`ArenaPlacementAlternativesTests` (Sharplight.Vulkan.Tests, no device: two matmul chains whose rules disagree; alternatives differ from the
+program only in arena pointers, stay inside the arena and change the hazard edges), `PlacementTrialTests` (Sharplight.Cuda.Tests).
+
+## 282. Q4_K / Q5_K int8 MMA GEMM at 66-224 tokens on the 82-SM RTX PRO 4500 (#461): 65 rows wins from 66 tokens (+17 to +34 %), so the SM gate stays; 64-row tiles at 129-192 rows +3 to +10 % prefill (RTX PRO 4500 Blackwell, CUDA) (2026-12-01)
+
+Follow-up of §223 (#390), which found 65 rows losing below ~96 tokens on the 188-SM RTX PRO 6000 and moved that card to 96 rows
+(`NativeMmqWideMinRows` above `NativeMmqWideUnits` = 128 SMs). §198 had measured the 82-SM RTX PRO 4500 end to end only from 96 tokens.
+RTX PRO 4500 Blackwell (82 SMs, driver 595.112.07), CUDA, EPYC 7663; each model on its own GPU of the two. `sharplight --bench N
+--ctx N+256`, 3 rounds, order rotated per round; best tok/s of the rounds and median of the medians of 5. Raw data, scripts and
+`summary.txt` in `bench/results/s461` (README there).
+
+**65 rows below 96 tokens** (`old` = `SHARPLIGHT_NATIVE_MMQ_MIN_ROWS=256 SHARPLIGHT_NATIVE_MMQ_FORMATS=q4_k,q5_k,q8_0`, the f16 GEMMs at
+these lengths; `new` = the defaults, 65 rows here):
+
+| N | Qwen3-8B old | new | | median | Mistral-7B old | new | | median |
+|---|---|---|---|---|---|---|---|---|
+| 66 | 3120 | 3651 | +17.0 % | +16.9 % | 3398 | 3972 | +16.9 % | +16.6 % |
+| 72 | 3371 | 4170 | +23.7 % | +24.0 % | 3658 | 4519 | +23.5 % | +23.7 % |
+| 80 | 3692 | 4689 | +27.0 % | +27.1 % | 3998 | 5105 | +27.7 % | +27.9 % |
+| 88 | 3990 | 5194 | +30.2 % | +30.2 % | 4321 | 5656 | +30.9 % | +31.3 % |
+| 96 | 4306 | 5675 | +31.8 % | +32.4 % | 4655 | 6200 | +33.2 % | +33.7 % |
+
+Every round of both models favours 65 rows, so the 82-SM card has no such range as the 188-SM one: the threshold stays 65 up to 128 SMs and
+the SM gate stays (the 188-SM card is the only one measured above it). The likely cause there (few 128-row tiles for many SMs) costs less
+with 82 SMs, and the f16 GEMMs it competes against are slower here (Qwen3-8B 96 tokens: 4306 tok/s against 6628 on the RTX PRO 6000).
+
+**64-row tiles** (`SHARPLIGHT_NATIVE_MMQ_BM=64`, every batch; before, 128-row tiles from 65 rows). They lose 3-4 % (Qwen3) / 7-10 %
+(Mistral) at 66-128 tokens and 10-13 % at 208-224, but win just above 128: a 129-192-row batch takes two 128-row tiles, the second at most
+half full, and the int8 GEMM's time nearly doubles from 128 to 144 rows (`SHARPLIGHT_CUDA_PROFILE=1`, Qwen3-8B gate / up 194 → 344 µs per
+layer, prefill 18.2 → 30.6 ms GPU time; the f16 Q6_K down projection grows 1.7x too, untouched here). Prefill at 144 tokens is slower than at
+128 for that reason (also visible in §198 / §223 at 192).
+
+**Change**: `NativeMmqTileRows(type, rows)` takes 64-row tiles for Q4_K / Q5_K batches of 129-192 rows on Blackwell (int8 GEMM not
+preferred) with at most 128 SMs (`NativeMmqTailRows`; three 64-row tiles instead of two 128-row tiles), the K split following the tile count
+as before. Final build (`def`) against `SHARPLIGHT_NATIVE_MMQ_BM=128` (the rule before), best tok/s and median:
+
+| N | Qwen3-8B 128 | def | | median | Mistral-7B 128 | def | | median |
+|---|---|---|---|---|---|---|---|---|
+| 96 | 5691 | 5690 | −0.0 % | +0.0 % | 6142 | 6143 | +0.0 % | −0.0 % |
+| 128 | 7418 | 7420 | +0.0 % | +0.1 % | 8015 | 8026 | +0.1 % | −0.1 % |
+| 144 | 4891 | 5285 | +8.0 % | +9.3 % | 4975 | 5412 | +8.8 % | +9.9 % |
+| 160 | 5509 | 5845 | +6.1 % | +6.8 % | 5585 | 5984 | +7.1 % | +9.1 % |
+| 176 | 6128 | 6383 | +4.1 % | +5.4 % | 6209 | 6535 | +5.3 % | +6.6 % |
+| 192 | 6729 | 6915 | +2.8 % | +3.4 % | 6788 | 7083 | +4.3 % | +5.5 % |
+| 208 | 7264 | 7273 | +0.1 % | −0.0 % | 7328 | 7332 | +0.1 % | +0.0 % |
+| 224 | 7797 | 7798 | +0.0 % | +0.3 % | 7852 | 7847 | −0.1 % | +0.4 % |
+
+Outside 129-192 rows the lowering is unchanged (±0.1 %). A mixed grid (one 128-row tile and a 64-row tail) might recover more of the step
+from 128 to 144 but needs kernel work; not tried. The RTX PRO 6000 (above 128 SMs, where 64-row tiles at 66-95 rows were also suggested) and
+Ada keep 128-row tiles: not measured here (no such GPU on this machine).
+
+**Bench prompt fix**: `--bench` drew its prompt ids from [1000, 50000), beyond Mistral-7B's 32768-token vocabulary, so the embedding gather
+read past its table: ~30 % of the first Mistral runs died with CUDA error 700 (compute-sanitizer: `gather` out of bounds; Qwen3's 151936
+ids never did), and §223's Mistral figures were taken on such prompts. The range now ends at the vocabulary size (`BenchmarkRunner.
+CreateSyntheticPrompt`); prompts of models with at least 50000 ids are unchanged. All Mistral figures above are from the fixed build.
+
+Correctness: `MmqTests` (new 150 / 192-row cases) and `DualGemmTests` (new 160-row q4_k case; `DownProjectionOfDualAcrossStepSizes` steps
+through 129 rows) on CUDA 140 / 140; `CudaCodeTests.NativeMmqMultiGemmMatchesItsMembers` now also runs its Q4_K / Q5_K cases of at least 96
+rows on Blackwell (new 150 / 160-row cases), 7 pass, 2 skip (Q6_K / Q8_0, Ada only).

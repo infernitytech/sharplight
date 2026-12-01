@@ -47,6 +47,13 @@ public sealed record LoweringOptions
     public bool AlignedVectorAccess { get; init; }
     /// <summary>Model-level compile options (symbol bounds, context length, precision policy).</summary>
     public required CompileOptions Compile { get; init; }
+
+    /// <summary>
+    /// Also lower the segment under the other arena placement rules where they place anything differently, and attach those launches as
+    /// <see cref="KernelProgram.PlacementAlternatives"/> (#608): for a backend that runs launches by their conflicts (CUDA graph edges)
+    /// and picks the fastest placement by measurement. Off with <c>SHARPLIGHT_ARENA_ALTERNATIVES=0</c>.
+    /// </summary>
+    public bool PlacementAlternatives { get; init; }
     /// <summary>Model-level compilation cache for this device (see <see cref="CompileOptions.CacheFor"/>).</summary>
     public Runtime.ICompilationCache? Cache { get; init; }
     /// <summary>

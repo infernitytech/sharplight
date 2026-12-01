@@ -284,6 +284,25 @@ internal static class DiagnosticSwitches
     public static bool ArenaFreshAncestors { get; } = Read("SHARPLIGHT_ARENA_FRESH_ANCESTORS") != "0";
 
     /// <summary>
+    /// The arena placement rule of a lowering (<c>Lowering.ArenaPlacementRule</c>): <c>SHARPLIGHT_ARENA_RULE=ancestors</c> (default, #595),
+    /// <c>levels</c> (#589, also <c>SHARPLIGHT_ARENA_FRESH_ANCESTORS=0</c>) or <c>direct</c> (#597).
+    /// </summary>
+    internal static Lowering.ArenaPlacementRule ArenaRule { get; } = Read("SHARPLIGHT_ARENA_RULE") switch
+    {
+        "levels" => Lowering.ArenaPlacementRule.Levels,
+        "direct" => Lowering.ArenaPlacementRule.DirectInputs,
+        "ancestors" => Lowering.ArenaPlacementRule.Ancestors,
+        null => ArenaFreshAncestors ? Lowering.ArenaPlacementRule.Ancestors : Lowering.ArenaPlacementRule.Levels,
+        var other => throw new ArgumentException($"SHARPLIGHT_ARENA_RULE={other}: expected ancestors, levels or direct."),
+    };
+
+    /// <summary>
+    /// Backends that measure placements (CUDA graph edges) get the segment lowered under the other arena rules too and keep the fastest
+    /// per recording (#608, <c>LoweringOptions.PlacementAlternatives</c>; off with <c>SHARPLIGHT_ARENA_ALTERNATIVES=0</c>).
+    /// </summary>
+    public static bool ArenaAlternatives { get; } = Read("SHARPLIGHT_ARENA_ALTERNATIVES") != "0";
+
+    /// <summary>
     /// Concatenations that repeat another one's in-place input at the same slice, with disjoint live ranges, reuse that concatenation's
     /// buffer, so the shared input is written once (RAFT's update block, #565; off with <c>SHARPLIGHT_NO_SHARED_CONCAT_BUFFERS=1</c>).
     /// </summary>

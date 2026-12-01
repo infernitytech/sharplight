@@ -98,13 +98,15 @@ internal sealed class BenchmarkRunner
     /// <summary>
     /// Random token ids from [<see cref="FirstSyntheticTokenId"/>, <see cref="EndSyntheticTokenId"/>), or with <c>SHARPLIGHT_BENCH_PROMPT=vocab</c>
     /// from the whole vocabulary, as llama-bench draws its prompts (the experts a mixture-of-experts prompt selects depend on its tokens).
+    /// The range ends at the vocabulary size (#461: Mistral-7B's 32768 ids made the embedding gather read past its table, intermittently
+    /// failing with an illegal address), and starts at 0 when the vocabulary has no more than <see cref="FirstSyntheticTokenId"/> ids.
     /// </summary>
     private static int[] CreateSyntheticPrompt(int count, int vocabularySize)
     {
         var random = new Random(RandomSeed);
         bool wholeVocabulary = Environment.GetEnvironmentVariable(PromptVariable) == WholeVocabularyPrompt;
-        int first = wholeVocabulary ? 0 : FirstSyntheticTokenId;
-        int end = wholeVocabulary ? vocabularySize : EndSyntheticTokenId;
+        int end = wholeVocabulary ? vocabularySize : Math.Min(EndSyntheticTokenId, vocabularySize);
+        int first = wholeVocabulary || end <= FirstSyntheticTokenId ? 0 : FirstSyntheticTokenId;
         return [.. Enumerable.Range(0, count).Select(_ => random.Next(first, end))];
     }
 

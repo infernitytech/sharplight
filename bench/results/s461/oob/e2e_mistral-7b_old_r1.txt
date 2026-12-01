@@ -1,0 +1,5 @@
+[N=66] prefill 66 tok: best 19 ms = 3423.4 tok/s | decode: best 161.31, median 160.87, mean 158.36 tok/s | GPU ms/step: best 6.15, median 6.17, wall best 6.20 | prefill median of 5: 19.3 ms = 3416.4 tok/s | per run: prefill 3194.0 ± 500.4 tok/s of 5, decode 158.36 ± 0.00 tok/s of 1 (158.36)
+[N=72] Unhandled exception: Sharplight.Cuda.CudaException: CUDA execution of the launches of segment 0 failed: an illegal memory access was encountered (700)
+[N=80] prefill 80 tok: best 20 ms = 4060.3 tok/s | decode: best 161.39, median 160.92, mean 159.16 tok/s | GPU ms/step: best 6.15, median 6.16, wall best 6.20 | prefill median of 5: 19.7 ms = 4054.2 tok/s | per run: prefill 3747.4 ± 681.1 tok/s of 5, decode 159.16 ± 0.00 tok/s of 1 (159.16)
+[N=88] Unhandled exception: Sharplight.Cuda.CudaException: CUDA execution of the launches of segment 0 failed: an illegal memory access was encountered (700)
+[N=96] Unhandled exception: Sharplight.Cuda.CudaException: CUDA execution of the launches of segment 0 failed: an illegal memory access was encountered (700)

@@ -570,7 +570,7 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   adds experiment macros to the 2-8-row buckets.
 - CUDA int8 prompt GEMMs (`native_gemm_int8`, set for compute capability 8.9 and 12.x; `gemm_mmq_native.cu`, `GraphLowerer.NativeMmq.cs`;
   #182 / #215, benchmarks §147 / §155): on Ada (`native_gemm_int8_preferred` too) Q4_K / Q5_K / Q6_K / Q8_0 products from 65 rows run on
-  int8 `mma.sync` with q8_1 activations; on Blackwell 12.x Q4_K / Q5_K from 65 rows too (256 before the raw ring, #388 §198; from 96 above 128 SMs, #390 §223), Q8_0
+  int8 `mma.sync` with q8_1 activations; on Blackwell 12.x Q4_K / Q5_K from 65 rows too (256 before the raw ring, #388 §198; from 96 above 128 SMs, #390 §223; 65 re-checked at 66-96 tokens on 82 SMs and 129-192 rows in 64-row tiles up to 128 SMs, `NativeMmqTailRows`, #461 §282), Q8_0
   (matmuls of at least 4096 x 4096) from 128, Q6_K from 1024 (#391 §199; `NativeMmqServes` / `NativeMmqMinRowsFor`) for N ≥ 4096 only
   (#394 §200, `NativeMmqMinColumnsFor`, `SHARPLIGHT_NATIVE_MMQ_Q6K_MIN_N`: narrower Q6_K weights such as attn_v [4096 → 1024] lower as with Q6_K off). Below a format's
   int8 threshold (`MmqMinRowsFor`) its matmuls must lower exactly as with the format off: the dual gate / up writes the down
@@ -823,7 +823,12 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   batches stay for Vulkan / Metal and the issue order. A batch-cost model (Σ of each batch's slowest launch, per-launch times from back-to-back
   repeats) showed the greedy filling within ~0.2-2 % of the best batch schedule; the joins themselves cost 3-5 % on YOLO heads.
   `SHARPLIGHT_CUDA_GRAPH_EDGES=0` = barrier batches. Placement still moves the critical path through write-after-read edges: under edges the rules differ by up to 4.6 % per model (Faster R-CNN
-  §271's rule -4.6 %, resnet101-duc +1.8 %) with no winner across the survey (#605 §279: geomean -0.3 / -0.4 %), so §272's rule stays; a critical-path objective is #608.
+  §271's rule -4.6 %, resnet101-duc +1.8 %) with no winner across the survey (#605 §279: geomean -0.3 / -0.4 %). So CUDA measures (#608, §281):
+  `LoweringOptions.PlacementAlternatives` lowers a segment again under each other `ArenaPlacementRule` whose probe (`ActivationAllocator.Probes`)
+  chose another place, `PlacementAlternatives.Map` keeps those differing only in arena offsets (rebound to the first lowering's buffers,
+  `KernelProgram.PlacementAlternatives`), and `CudaSegment`'s `PlacementTrial` runs them in turn as graphs and keeps the fastest (≥ 0.5 % better
+  than §272's rule, only for recordings whose graph has replayed; geomean -1.1 %, Faster R-CNN -5.7 %). A static duration estimate (bytes / FLOPs) mispicked Faster R-CNN (NMS durations), so
+  don't replace the measurement with one without a better estimate. `SHARPLIGHT_ARENA_ALTERNATIVES=0` off, `SHARPLIGHT_ARENA_RULE=levels|direct`.
   Launch batches (#476, §253, `GraphLowerer.LaunchBatch.cs`): the generated one-thread-per-element kernels (`EmitGen`, `EmitElementwiseKernel`)
   of one dependency level (≤ 2^20 threads each) run as one launch, held back until the level ends or a launch touching their memory is
   emitted (`Emit` flushes on overlap), pointers shared per buffer + element offset. A new generated kernel stays batchable only if its body
