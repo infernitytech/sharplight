@@ -105,6 +105,7 @@ trailing commas allowed, sizes as bytes or `"2G"`):
 |---|---|
 | `reserve` | memory kept free on every device for other applications (default 1 GiB); a model loads only when it fits with this to spare |
 | `budget` | cap on what the host uses of each GPU (default: what the driver reports as available) |
+| `fitMemory` | which memory `PlanFit` counts as usable when the call gives no mode: `Installed` (default: the device's capacity, the whole RAM / VRAM where nothing else is known) or `Available` (only what is free now) |
 | `maxLoadedModels` | resident model limit (0 = none); loading another evicts the least recently used idle, unpinned model |
 | `idleTimeoutSeconds` | unload models idle this long (they reload on demand) |
 | `lazy` | models without their own `lazy` load on the first request instead of at startup |
@@ -199,6 +200,17 @@ embedding, reranker and task models are sized from their files (weights plus a q
 `PlanFit(footprint, device, cpuOffload)` answers whether a model of a given footprint would load on the named devices now, as the
 host admits a load: fits, fits after unloading idle models (which ones), needs CPU offload (which share) or does not fit. It is the
 same `FitPlanner` Studio uses for its fit badges.
+
+Devices the host has not opened yet are read live through `IExecutionProvider.QueryMemory` (#642), without opening them: the CPU's
+available memory (Linux: MemAvailable within the process's cgroup limit; macOS: free, inactive and purgeable pages; Windows: free physical
+memory within the job object's limit), CUDA GPUs' free memory from NVML (no CUDA context), Vulkan's VK_EXT_memory_budget of the
+largest device-local heap; Metal and remote providers return null, which falls back to the installed memory. `PlanFit(..., memoryMode)` /
+`fitMemory` choose what `DeviceMemory.UsableBytes` (the "fits this machine" figure, also the `auto` GPU choice) counts:
+`FitMemoryMode.Installed` the capacity once the host's own models are unloaded (the installed RAM / VRAM where nothing else is known),
+`FitMemoryMode.Available` only the free memory, what other applications hold taken off. Where the free
+memory is unknown (`DeviceMemory.IsFreeUnknown`, e.g. a Metal GPU that is not open), `Available` counts the installed memory too and
+`PlanFit` logs that once per device. Studio has the same switch under *Settings >
+Residency* ("Fit estimates count only free memory").
 
 `PlanFit(HostedModelOptions)` reads the footprint itself, with the settings the model would be hosted with, without opening a device or
 registering anything. Of a GGUF model the start of the file is enough (metadata and tensor table, usually a few MB; the starts of every

@@ -229,6 +229,10 @@ internal sealed partial class SettingsPageViewModel : PageViewModel
     [ObservableProperty]
     public partial bool PinManualLoads { get; set; }
 
+    /// <summary>Fit estimates count only free memory.</summary>
+    [ObservableProperty]
+    public partial bool FitAvailableMemoryOnly { get; set; }
+
     /// <summary>Load library models on demand.</summary>
     [ObservableProperty]
     public partial bool LoadOnDemand { get; set; }
@@ -369,6 +373,7 @@ internal sealed partial class SettingsPageViewModel : PageViewModel
     partial void OnIdleUnloadMinutesChanged(double value) => Save();
 
     partial void OnPinManualLoadsChanged(bool value) => Save();
+    partial void OnFitAvailableMemoryOnlyChanged(bool value) => Save();
 
     partial void OnLoadOnDemandChanged(bool value) => Save();
 
@@ -521,6 +526,7 @@ internal sealed partial class SettingsPageViewModel : PageViewModel
         MaxLoadedModels = residency.MaxLoadedModels;
         IdleUnloadMinutes = residency.IdleUnloadMinutes;
         PinManualLoads = residency.PinManualLoads;
+        FitAvailableMemoryOnly = residency.FitAvailableMemoryOnly;
         LoadOnDemand = residency.LoadOnDemand;
         PrecompileAfterDownload = settings.PrecompileAfterDownload;
         UseCompilationCache = settings.UseCompilationCache;
@@ -651,6 +657,7 @@ internal sealed partial class SettingsPageViewModel : PageViewModel
                 MaxLoadedModels = Math.Max(0, (int)MaxLoadedModels),
                 IdleUnloadMinutes = Math.Max(0, (int)IdleUnloadMinutes),
                 PinManualLoads = PinManualLoads,
+                FitAvailableMemoryOnly = FitAvailableMemoryOnly,
                 LoadOnDemand = LoadOnDemand,
             },
             DisabledFeatures = [.. Features.Where(feature => !feature.IsEnabled).Select(feature => feature.Name)],

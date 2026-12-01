@@ -45,6 +45,26 @@ public sealed class CpuProvider : IExecutionProvider
 
     /// <inheritdoc />
     /// <remarks>
+    /// The host's memory as <see cref="CpuDevice"/> reports it: /proc/meminfo's MemTotal and MemAvailable (Linux), each bounded by the
+    /// process's control-group limit; the Mach virtual memory statistics (macOS); GlobalMemoryStatusEx within the job object's limit
+    /// (Windows). Null where the available memory is unknown.
+    /// </remarks>
+    public DeviceMemoryInfo? QueryMemory(DeviceInfo device)
+    {
+        ArgumentNullException.ThrowIfNull(device);
+        if (device.Provider != Name || HostCpuInfo.AvailableMemory() is not { } available)
+        {
+            return null;
+        }
+
+        long total = HostCpuInfo.TotalMemory() ?? device.TotalMemory;
+        available = total > 0 ? Math.Min(total, available) : available;
+        long usage = Math.Max(0, total - available);
+        return new DeviceMemoryInfo(total, usage + available, usage, 0, true);
+    }
+
+    /// <inheritdoc />
+    /// <remarks>
     /// <see cref="DeviceOptions.Settings"/> key <c>threads</c> sets the degree of parallelism used by all CPU kernels.
     /// The value is process-wide, not per device. <see cref="DeviceOptions.MemoryBudget"/> caps the reported available memory.
     /// </remarks>

@@ -1549,7 +1549,7 @@ Per-repository table (check and import columns count files by outcome; greedy on
 | unsloth/gemma-4-E4B-it-GGUF | mtp-BF16, mtp-F16, mtp-Q8_0, BF16, IQ4_NL, IQ4_XS, Q3_K_M, Q3_K_S, Q4_0, Q4_1, Q4_K_M, ... (25 files) | 21 supported, 4 draft | 21 ok, 4 draft |  |
 | unsloth/gemma-4-31B-it-GGUF | BF16, mtp-BF16, mtp-F16, mtp-Q8_0, IQ4_NL, IQ4_XS, Q3_K_M, Q3_K_S, Q4_0, Q4_1, Q4_K_M, ... (26 files) | 22 supported, 4 draft | 22 ok, 4 draft |  |
 | google/gemma-4-E4B-it-qat-q4_0-gguf | gemma-4-E4B_q4_0-it | supported | ok | q4_0: identical (Vulkan, CPU) |
-| google/gemma-4-12B-it-qat-q4_0-gguf | (base) | supported | ok |  |
+| google/gemma-4-12B-it-qat-q4_0-gguf | (base) | supported | ok | q4_0: CPU 4 of 5 chat prompts identical, CUDA 3 of 5; the rest split at near ties (section 10.1, #645) |
 | unsloth/Qwen3.8-27B-GGUF | BF16, Q4_0, Q4_1, Q8_0, UD-IQ1_M, UD-IQ1_S, UD-IQ2_S, UD-IQ2_XS, UD-IQ2_XXS, UD-IQ3_S, ... (28 files) | 26 supported, 1 no arch, 1 draft | 26 ok, 1 no arch, 1 draft |  |
 | unsloth/Qwen3.6-35B-A3B-GGUF | BF16, MXFP4_MOE, Q8_0, UD-IQ1_M, UD-IQ2_M, UD-IQ2_XXS, UD-IQ3_S, UD-IQ3_XXS, UD-IQ4_NL, ... (24 files) | 24 supported | 24 ok |  |
 | unsloth/Qwen3.6-35B-A3B-MTP-GGUF | BF16, MXFP4_MOE, Q8_0, UD-IQ1_M, UD-IQ2_M, UD-IQ2_XXS, UD-IQ3_S, UD-IQ3_XXS, UD-IQ4_NL, ... (22 files) | 22 supported | 22 ok |  |
@@ -1703,6 +1703,36 @@ Per-repository table (check and import columns count files by outcome; greedy on
 | ornith-ai/Ornith-1.0-35B | safetensors | supported | ok |  |
 | farbodtavakkoli/OTel-2.0-Decision-26B-A4B-4bit | Q4_K_M, Q4_K_M_systemone, Q8_0, Q8_0_systemone | 4 supported | 4 ok |  |
 | webAI-Official/TwIL-8B | F16-verbose, Q4_K_M-balanced, Q4_K_M-verbose, Q8_0-verbose | 4 supported | 4 ok |  |
+
+### 10.1 Gemma 4 12B-it QAT q4_0 against llama.cpp (#645)
+
+`gemma-4-12b-it-qat-q4_0.gguf` (google/gemma-4-12B-it-qat-q4_0-gguf, 6.98 GB) was compared with llama.cpp HEAD bf062c6 (CPU,
+`tests/Sharplight.Families.Tests/tools/llamacpp_greedy.c`). There were five chat prompts (thinking off, the template's default) and 128 greedy tokens each.
+The engine ran the CLI's `--chat ... --trace`, and llama.cpp read the trace's rendered `text`. All prompt ids were identical. Hardware: RTX PRO 4500 (CUDA) and EPYC 7663 (CPU); Vulkan is unavailable on that host.
+
+| Prompt | CPU vs llama.cpp | CUDA vs llama.cpp |
+|---|---|---|
+| capital of France (one sentence) | identical | identical |
+| fridge in three German sentences | identical | from step 74 ("die Wärme" / "die aufgenommene Wärme": top-2 gaps 0.12 / 0.12) |
+| Python Fibonacci function | identical | identical |
+| JSON extraction (name / age / city) | identical, valid JSON | identical, valid JSON |
+| Romeo and Juliet in two sentences | from step 14 (gaps 0.15 / 0.14) | from step 17 |
+
+Teacher-forced on llama.cpp's ids of the last prompt (`SHARPLIGHT_TRACE_IDS` + `SHARPLIGHT_TRACE_LOGITS`, `tools/parity/step_logits.py`), every run's
+logits are about the same distance from every other's: CUDA to our CPU 0.156 RMS, CUDA to llama.cpp 0.170. Step 17 is a three-way tie:
+
+| Step 17 | 18716 | 258883 | 15914 |
+|---|---|---|---|
+| CUDA | **20.231** | 20.031 | 19.953 |
+| CPU | 20.126 | **20.348** | 19.985 |
+| llama.cpp | 20.098 | 20.050 | **20.153** |
+
+These are the activation-rounding differences of the q4_0 products (8-bit activations in both engines' CPU paths and on CUDA), not a model
+bug. The same pattern fits the customer report (4 of 5 answers word-identical on Metal, the fifth differing in one word and a line break). With
+thinking off, no answer contained a thought block, and the JSON answer parses on both providers. The model greedily emits `<image|>` (an image-end
+control token) in the middle of the German answer ("auf<image|>die Außenseite"); llama.cpp does the same, so it comes from the checkpoint.
+`WindowKvParityTests` (and `SessionWindowKvTests`) now take `SHARPLIGHT_TEST_PROVIDER=metal`, and macos.yml's metal job runs them on the HF tiny
+Cohere2-MoE and Gemma 4 MoE checkpoints it generates. The 12B on a real Mac remains open (no Mac in the swarm).
 
 ## 11. Bring-up round 11 (2026-11-15): the sweep's open rows
 

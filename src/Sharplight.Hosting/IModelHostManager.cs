@@ -73,8 +73,13 @@ public interface IModelHostManager
     /// <param name="device">The device specification (<see cref="DeviceSpecifications"/>); null = the default.</param>
     /// <param name="cpuOffload">Layers that do not fit may run on the CPU.</param>
     /// <param name="expertsOnDisk">Routed experts that do not fit host memory may stay on disk (with <paramref name="cpuOffload"/>).</param>
+    /// <param name="memoryMode">
+    /// Which memory counts as usable (<see cref="DeviceMemory.UsableBytes"/>, also for the <c>auto</c> device choice): the installed memory /
+    /// capacity, or only what is free now; null = <see cref="ModelHostingOptions.FitMemory"/>.
+    /// </param>
     /// <returns>The verdict and the figures behind it.</returns>
-    public FitReport PlanFit(ModelFootprint footprint, string? device = null, bool cpuOffload = false, bool expertsOnDisk = false);
+    public FitReport PlanFit(ModelFootprint footprint, string? device = null, bool cpuOffload = false, bool expertsOnDisk = false,
+        FitMemoryMode? memoryMode = null);
 
     /// <summary>
     /// The same for a model that is not registered (and may not be downloaded): its footprint is read from its files with the settings it would be
