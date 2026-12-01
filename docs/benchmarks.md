@@ -29283,8 +29283,52 @@ batches. The fastest step has no such wait in either build (3.4 / 3.3 µs), so t
 * Sharplight.Vulkan.Tests on CUDA (`SHARPLIGHT_TEST_PROVIDER=cuda`, all classes in 10 batches): 2660 tests, 2581 passed, 78 skipped,
   1 failed: `Fp8BlockScaledTests.E4m3StoreMatchesSeparateQuantization`, which fails the same way on main (#547).
 
-Not measured here: Vulkan, where each dependency level is a barrier and the issue expected a larger gain (#544), and idea 2 of #476,
+Not measured here: Vulkan, where each dependency level is a barrier and the issue expected a larger gain (§253.4), and idea 2 of #476,
 an L2 prefetch of o_proj's weights during the attention chain (#545).
+
+### 253.4 NVIDIA Vulkan (#544): correct, phi-3.5 decode -1.2 %, the R-CNNs -2 to -4 %, no model measurably slower (RTX PRO 6000 Blackwell Max-Q) (2026-12-02)
+
+Host fedora-blackwell, main 3f63cd42, this build with and without `SHARPLIGHT_NO_LAUNCH_BATCH=1` (the rotary key's present slice of §253 is not
+behind the switch, so it is in both arms). `bench/results/s253/`: `ab-vulkan.sh` (alternated, order swapped per round), `ab-pro6000.log`,
+`bitwise-switch.sh`, `bitwise-pro6000-vulkan.log`. Other agents' CPU work ran beside it (load 2-12), so the GPU times are the ones to read.
+
+phi-3.5-mini q4f16 decode (best of the rounds' minima, ms; ranges don't overlap):
+
+| provider | rounds | batch wall | no-batch wall | batch GPU | no-batch GPU | GPU |
+|---|---:|---:|---:|---:|---:|---:|
+| Vulkan | 4 | 2.926 | 2.945 | 2.157 | 2.184 | -1.2 % |
+| CUDA | 3 | 2.564 | 2.606 | 1.853 | 1.884 | -1.6 % |
+
+Launches per step (Vulkan, `--profile`): 427 → 293. The gain is 27 µs on Vulkan against 31 µs on CUDA, so #476's expectation that Vulkan gains more
+(a barrier per level) does not hold here; probably because the batched launches are of one level and shared its barrier already (not traced).
+
+Other models on Vulkan, strict precision unless marked (median of the rounds' GPU minima, ms; 7 rounds for raft-large, openunmix-vocals and
+fasterrcnn, else 3):
+
+| model | batch | no-batch | |
+|---|---:|---:|---:|
+| fasterrcnn-12-photo | 6.315 | 6.573 | -3.9 % |
+| maskrcnn-12-photo | 9.386 | 9.605 | -2.3 % |
+| openunmix-vocals | 3.713 | 3.774 | -1.6 % (inside the noise: 3.60-3.96 / 3.69-3.97) |
+| mobilenetv2-12 | 0.284 | 0.286 | -0.7 % |
+| segformer-b0 | 1.578 | 1.584 | -0.4 % |
+| yolov8n | 0.627 | 0.628 | 0 |
+| convnext-tiny | 1.168 | 1.170 | 0 |
+| yolov10n | 0.726 | 0.727 | 0 |
+| resnet50-v1-12 | 0.546 | 0.546 | 0 |
+| raft-large | 21.238 | 21.242 | 0 (20.7-23.0 / 21.1-22.2: noisy) |
+| raft-large `--fast-precision` | 13.730 | 13.727 | 0 |
+| resnet50-v1-12 / yolov10n `--fast-precision` | 0.423 / 0.609 | 0.423 / 0.609 | 0 |
+
+No threshold changed.
+
+* Bitwise (`bitwise-switch.sh vulkan`, strict, all 132 manifests of `ref/`, `ref/survey/`, `ref/zoo/`): 129 identical in every output. The other three
+  (gliner-small, grounding-dino-tiny, kokoro-82m) don't import in either arm (runtime extents without a bound, a batch-axis Gather). Parity
+  against ORT fails for bert-base-uncased fp16 (7.5e-4) and dynamic-int8, qwen2.5-0.5b dynamic-int8 and ssd-10 (§37.3's NMS tie order) with the
+  same RMS in both arms, so batching doesn't cause it. The comparison is against this build's unbatched form, not against a pre-#476 build.
+* Sharplight.Vulkan.Tests on NVIDIA Vulkan, all 111 classes in 10 batches: 2970 tests, 0 failed, 76 skipped; the eight classes #544 names
+  (`LaunchBatchTests`, `ElementwiseTests`, `FusionTests`, `DataOpTests`, `ConcatSliceConvTests`, `ConvConcatInputTests`, `GatherTests`,
+  `CastAndIntegerTests`): 274 / 274.
 
 ## 254. Driver pipeline cache saved in batches (#552): warm MMQ suite with a 247 MB blob 32.0 -> 2.7 s (Vulkan, RTX PRO 6000 Blackwell Max-Q) (2026-11-30)
 

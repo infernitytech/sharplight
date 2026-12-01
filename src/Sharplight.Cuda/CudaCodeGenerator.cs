@@ -3,6 +3,7 @@ using System.Globalization;
 using Sharplight.Runtime;
 using Sharplight.Shaders;
 using Sharplight.Shaders.Lowering;
+using Sharplight.Storage;
 
 namespace Sharplight.Cuda;
 
@@ -37,8 +38,9 @@ internal sealed class CudaCodeGenerator
     /// <param name="concurrentWorkgroups">Workgroups resident at once.</param>
     /// <param name="computeUnits">SMs.</param>
     /// <param name="archCubins">Also compile every kernel to machine code for the real architecture (<see cref="NvrtcTranslator.ArchCubins"/>).</param>
+    /// <param name="storage">The storage layout of the kernel library, or null for the one of this process.</param>
     public CudaCodeGenerator(int computeCapability, long maxSharedMemory, IReadOnlySet<string> enabledFeatures, double submissionBudgetMs,
-        int concurrentWorkgroups, int computeUnits, bool archCubins = false)
+        int concurrentWorkgroups, int computeUnits, bool archCubins = false, StorageLayout? storage = null)
     {
         ComputeCapability = computeCapability;
         MaxSharedMemory = maxSharedMemory;
@@ -47,7 +49,7 @@ internal sealed class CudaCodeGenerator
         ConcurrentWorkgroups = concurrentWorkgroups;
         ComputeUnits = computeUnits;
         Translator = new NvrtcTranslator(computeCapability) { ArchCubins = archCubins ? new(StringComparer.Ordinal) : null };
-        Compiler = new SlangCompiler(Translator);
+        Compiler = new SlangCompiler(Translator, storage);
     }
 
     /// <summary>The code target of a compute capability (<c>ptx_120</c> for 12.0): PTX for its virtual architecture.</summary>

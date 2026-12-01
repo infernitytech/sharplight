@@ -1,6 +1,7 @@
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using Sharplight.Runtime;
+using Sharplight.Storage;
 
 namespace Sharplight.Hosting.Tests;
 
@@ -84,6 +85,23 @@ public sealed class DeviceInventoryTests
 
         Assert.Equal("vulkan:0", Assert.Single(integrated.Resolve("gpu"))?.Id);
         Assert.Throws<InvalidOperationException>(() => none.Resolve("gpu"));
+    }
+
+    [Fact]
+    public void OpenedDevicesKeepTheirCachesInTheRegisteredStorageLayout()
+    {
+        var layout = StorageLayout.Create(StorageMode.Custom, Path.Combine(Path.GetTempPath(), "sharplight-inventory"), StorageEnvironment.Process);
+        var listed = new ListedProvider("cpu", [Device("cpu", 0, "CPU", DeviceKind.Cpu)]);
+        var services = new ServiceCollection();
+        services.AddSingleton(new ExecutionProviderCatalog([listed]));
+        services.AddSharplightStorage(layout);
+        services.AddSharplightHosting();
+        using var provider = services.BuildServiceProvider();
+        var inventory = provider.GetRequiredService<DeviceInventory>();
+
+        Assert.Equal("cpu:0", inventory.ChooseAuto().Id);
+        Assert.Throws<NotSupportedException>(() => inventory.Open(inventory.Cpu!));
+        Assert.Same(layout, listed.OpenOptions?.Storage);
     }
 
     private static DeviceInventory Inventory(params IExecutionProvider[] providers) =>

@@ -1,4 +1,5 @@
 using Sharplight.Runtime;
+using Sharplight.Storage;
 using Xunit;
 
 namespace Sharplight.Core.Tests.Runtime;
@@ -110,6 +111,17 @@ public sealed class ArtifactStoreTests : IDisposable
         Assert.NotNull(store);
         Assert.Equal(Path.GetFullPath(_directory), store.Directory);
         Assert.Same(store, ArtifactStore.For(new DeviceOptions { KernelCacheDirectory = _directory }));
+    }
+
+    [Fact]
+    public void AnExplicitStorageLayoutHoldsTheStoreWhateverTheEnvironmentSays()
+    {
+        var layout = StorageLayout.Create(StorageMode.Custom, _directory, StorageEnvironment.Process);
+
+        Assert.Equal(layout.ArtifactsDirectory, ArtifactStore.DirectoryFor(layout));
+        var store = ArtifactStore.For(new DeviceOptions { Storage = layout });
+        Assert.NotNull(store);
+        Assert.Equal(Path.GetFullPath(layout.ArtifactsDirectory), store.Directory);
     }
 
     [Fact]
