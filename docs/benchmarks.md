@@ -31204,6 +31204,55 @@ bench/results/s622/onerow.sh 3 48 28 > onerow.txt; bench/results/s622/ab.sh 6 48
 python3 bench/results/s622/summary.py
 ```
 
+### 285.2 Pinning on two CCDs (#625): `core` costs 10-32 % of Q8_0 and AQLM decode, `cache` gains nothing clear; pinning stays off (Ryzen 9 9950X, CPU) (2026-12-01)
+
+§285.1's A/B on fedora-blackwell (2 CCDs, 16 cores / 32 threads, no CPU quota). The host was not quiet: another agent's GPU benchmarks
+and compiles ran throughout. Tables give min-max (median) over interleaved rounds, with no run removed. `bench/results/s625/`.
+
+**End to end**, decode tok/s (TinyLlama-1.1B-Chat AQLM 1x16 / dense: `s622/ab.sh`, 6 rounds; Qwen3-0.6B Q8_0: `kq.sh`, 9 rounds):
+
+| | off | core | cache |
+|---|---|---|---|
+| Q8_0, 16 threads | 45.0-63.4 (60.8) | 35.6-57.4 (54.4) | 45.8-63.8 (62.6) |
+| Q8_0, 32 | 37.3-57.4 (56.5) | 32.0-49.5 (38.8) | 36.5-58.5 (57.1) |
+| AQLM, 16 | 41.1-51.8 (47.3) | 30.1-49.5 (36.4) | 32.9-51.8 (47.7) |
+| AQLM, 32 | 24.1-49.3 (47.9) | 29.6-38.5 (32.5) | 40.9-49.5 (47.0) |
+| dense, 16 | 20.3-25.4 (25.1) | 23.9-25.3 (24.6) | 21.8-25.2 (24.8) |
+| dense, 32 | 14.6-22.4 (21.1) | 16.7-18.6 (17.8) | 15.3-22.7 (21.5) |
+
+Prompt tok/s, medians off / core / cache: Q8_0 1953 / 2012 / 2091 (16 threads), 1840 / 1803 / 2086 (32); AQLM 564 / 558 / 562,
+587 / 535 / 525; dense 912 / 920 / 902, 883 / 823 / 903. The ranges overlap almost fully (e.g. AQLM at 16 threads: 350-571, 381-596,
+224-578), so these show no reliable gain, the Q8_0 `cache` medians (+7 %, +13 %) included.
+
+**Contention.** The slow runs coincided with the other jobs, so `fg.py` (10 rounds, also 15 threads) records the CPUs other processes used
+per run; runs below 2 (cutoff set beforehand) count as quiet. Only 42 of 210 runs were. Decode medians (runs):
+
+| | quiet: off / core / cache | contended: off / core / cache |
+|---|---|---|
+| Q8_0, 15 threads | 62.0 (1) / 47.4 (3) / 58.4 (1) | 55.3 (9) / 46.9 (7) / 54.7 (9) |
+| Q8_0, 16 | 58.8 (2) / 51.4 (2) / 60.0 (3) | 54.0 (8) / 47.0 (8) / 51.1 (7) |
+| Q8_0, 32 | 54.5 (2) / 38.6 (3) / 56.7 (4) | 46.6 (8) / 39.6 (7) / 50.8 (6) |
+| AQLM, 16 | 47.7 (3) / 34.5 (4) / 43.3 (1) | 41.5 (7) / 30.0 (6) / 32.2 (9) |
+| AQLM, 32 | 47.5 (3) / 33.1 (3) / 44.2 (1) | 37.4 (7) / 29.4 (7) / 41.3 (9) |
+| dense, 16 | 23.9 (2) / 24.2 (2) / - | 20.6 (8) / 21.0 (8) / 21.5 (10) |
+| dense, 32 | 20.6 (2) / - / - | 19.8 (8) / 16.2 (10) / 19.8 (10) |
+
+The quiet cells hold 0-4 runs and cannot resolve a few percent. `core`'s loss on Q8_0 and AQLM is in every group; on dense it is absent
+at 16 threads. `cache` minus off changes sign between cells (Q8_0 at 32: +4 % quiet, +9 % contended; AQLM at 16: -9 %, -22 %), and the foreign
+load differed between the variants' runs, so a small gain or loss of `cache` is not excluded.
+
+**Ops** (`OneRowTime`, 3 rounds): at 16 threads the best times of some shapes are lower with `core` (1x256, 4 rows: 97-98 → 74-83 µs; 1x4096, 4 rows:
+165-172 → 130-149), but its medians often are not (1x4096, 4 rows: 177-181 → 167-408; 2x65536, 4 rows: 420-489 → 468-3948). At 32 threads there
+is no consistent difference. The slow 1x65536 one-row start of §285.1 shows here too (medians 68-82 off, up to 516 `core`, 528-554 `cache`).
+
+Why `core` loses was not established. The unpinned caller landing on a pinned worker's core was one guess; 15 threads, which leave a spare
+core, lose as well. No per-topology default is added: pinning stays opt-in.
+
+```
+bench/results/s622/onerow.sh 3 16 32; bench/results/s622/ab.sh 6 16 32   # model: BlackSamorez/TinyLlama-1_1B-Chat-v1_0-AQLM-2Bit-1x16-hf
+bench/results/s625/kq.sh 9 16 32; python3 bench/results/s625/fg.py 10; python3 bench/results/s625/fg.py --summary bench/results/s625/fg.txt
+```
+
 ## 286. Engine decode micro-batches over two local GPUs in one process (#618): two lanes gain as over a segment worker (32 slots 1.08x, 64 slots 1.23x, 16 slots 0.94x), so the automatic rule counts distinct local GPUs as stages (2x RTX PRO 4500 Blackwell, CUDA) (2026-12-01)
 
 Follow-up of §274.1 (#602), whose automatic `microBatches` rule counted a placement's devices as stages only over a remote segment worker.
