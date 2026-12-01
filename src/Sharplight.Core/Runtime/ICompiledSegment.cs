@@ -44,6 +44,13 @@ public interface ICompiledSegment : IDisposable
     /// before it reads an output or takes an input), so the host can do other work meanwhile. The default is false.
     /// </summary>
     public bool ExecutesAsynchronously => false;
+    /// <summary>
+    /// Whether this segment keeps its work recorded per binding of its symbols (command buffers, resolved launches, graphs), so that a run
+    /// of a shape that ran before is cheaper than the first run of a new one; such a segment reports the recording in
+    /// <see cref="LastRunTimings"/> (<see cref="SegmentRunTimings.Recorded"/>, <see cref="SegmentRunTimings.RecordMs"/>). Callers may pad
+    /// shapes to reuse recordings where that pays (serving steps in shape buckets). The default is false.
+    /// </summary>
+    public bool RecordsShapes => false;
     /// <summary>Where the most recent execution spent its time (diagnostics). The default reports zeros.</summary>
     public SegmentRunTimings LastRunTimings => default;
 }

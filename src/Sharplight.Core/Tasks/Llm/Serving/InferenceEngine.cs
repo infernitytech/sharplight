@@ -127,6 +127,8 @@ public sealed class InferenceEngine : IDisposable
     // What steps and state copies cost, learnt from the steps run (prices the prefix cache's waits, recomputations and snapshots).
     private readonly StepCostModel _cost;
     private readonly TileStepCost? _tiles;
+    /// <summary>Whether padding a step to a shape bucket pays (<see cref="EngineOptions.PricedStepShapes"/>), or null.</summary>
+    private readonly StepShapePrice? _shapePrice;
     /// <summary>The admission policy at KV saturation (<see cref="EngineOptions.KvAdmission"/>, or the process override).</summary>
     private readonly KvAdmissionPolicy _kvAdmission;
     /// <summary>Prompt rows the current step held back for a later one (<see cref="HoldRowsPastTile"/>; scheduler trace).</summary>
@@ -326,7 +328,14 @@ public sealed class InferenceEngine : IDisposable
 
         if (decoder is MultiSequenceDecoder multi)
         {
-            multi.PadsStepShapes = _opt.StepShapeBuckets;
+            // Shape buckets save only the recording of new step shapes: none on a device that records nothing, and with prices only
+            // where the pad rows cost less than such a recording (#651).
+            multi.PadsStepShapes = _opt.StepShapeBuckets && multi.RecordsStepShapes;
+            if (multi.PadsStepShapes && (DiagnosticSwitches.PricedStepShapes ?? _opt.PricedStepShapes))
+            {
+                _shapePrice = new StepShapePrice();
+                multi.ShapePrice = _shapePrice;
+            }
         }
 
         if (decoder is MultiSequenceDecoder { RunsAsynchronously: true } asynchronous && DiagnosticSwitches.DeferEmits)
@@ -1921,6 +1930,11 @@ public sealed class InferenceEngine : IDisposable
         }
 
         _cost.Observe(stepTokens - budget.Tokens, elapsed.TotalMilliseconds);
+        if (_shapePrice is not null && _decoder is MultiSequenceDecoder stepped)
+        {
+            _shapePrice.Observe(stepped.LastRunRows, elapsed.TotalMilliseconds, stepped.LastStepPhases.Segments);
+        }
+
         if (DiagnosticSwitches.SchedulerTrace)
         {
             TraceStep(elapsed, stepTokens - budget.Tokens);
@@ -1950,7 +1964,7 @@ public sealed class InferenceEngine : IDisposable
         {
             _profiler.Write(stepStart, profileRows.Decode, profileRows.Prompt, profileRows.PromptInputs, _active.Count, Stopwatch.GetElapsedTime(stepStart, t0).TotalMilliseconds,
                 (_decoder as MultiSequenceDecoder)?.LastStepPhases ?? new StepPhaseTimes(0, 0, elapsed.TotalMilliseconds, 0, default),
-                Stopwatch.GetElapsedTime(processStart).TotalMilliseconds);
+                Stopwatch.GetElapsedTime(processStart).TotalMilliseconds, (_decoder as MultiSequenceDecoder)?.LastPadRows ?? 0);
         }
     }
 

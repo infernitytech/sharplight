@@ -68,9 +68,20 @@ public sealed class EngineOptions
     /// chunk (positions the sequence has not reached yet), their logits rows up to a multiple of 8 and their run table to the slot count,
     /// so steps with nearby row counts replay one recorded step (a CUDA graph) instead of each paying the first run of a new shape (its
     /// recording, then its capture). Applies to decoders whose caches allow it (paged, causal attention, no recurrent state or
-    /// window-sized caches); others run every step at its exact shape (benchmarks.md §114).
+    /// window-sized caches); others run every step at its exact shape (benchmarks.md §114). Only on devices that record their work per
+    /// step shape (<see cref="Runtime.ICompiledSegment.RecordsShapes"/>), and with <see cref="PricedStepShapes"/> only where the pad rows
+    /// cost less than the recording they may save.
     /// </summary>
     public bool StepShapeBuckets { get; set; } = true;
+    /// <summary>
+    /// With <see cref="StepShapeBuckets"/>, pad a step only where its pad rows cost no more than recording a new step shape (default on): the
+    /// engine measures both on its own steps (a step's time per row, pad rows included; the recording time the device reports) and runs a
+    /// step at its exact shape until both are measured and wherever the pad rows cost more. GPUs whose prompt rows are cheap next to a
+    /// recording (CUDA / Vulkan, 64-row GEMM tiles) keep padding; slow devices (tens of prompt tokens per second, where padding 4 new
+    /// tokens to 64 rows cost about a second of time to first token, #651) stop. False pads wherever the caches allow, as before #651.
+    /// The environment variable <c>SHARPLIGHT_STEP_SHAPE_PRICED</c> (<c>0</c>, <c>1</c>) overrides it for the process.
+    /// </summary>
+    public bool PricedStepShapes { get; set; } = true;
     /// <summary>
     /// Paged KV cache: what happens when the pool runs short of blocks. <see cref="KvAdmissionPolicy.Queue"/> (default) admits a request only
     /// with room for its prompt and some growth, so new requests wait while the pool is full; <see cref="KvAdmissionPolicy.Preempt"/> admits on
