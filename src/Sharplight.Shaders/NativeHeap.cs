@@ -3,24 +3,38 @@ using System.Runtime.InteropServices;
 namespace Sharplight.Shaders;
 
 /// <summary>
-/// Returns freed native heap memory to the operating system. glibc keeps what a thread's malloc arena freed (a Slang global session
-/// frees ~190 MB in many small blocks) unless asked; elsewhere this does nothing.
+/// Returns freed native heap memory to the operating system. The C allocators keep what was freed (a Slang global session frees
+/// ~190 MB in many small blocks: glibc in the thread's malloc arena, macOS in its "Malloc Small" regions) unless asked (#640).
 /// </summary>
 internal static partial class NativeHeap
 {
     private static bool s_unavailable;
 
-    /// <summary>Calls glibc's <c>malloc_trim(0)</c> on Linux; a no-op elsewhere or without glibc (musl).</summary>
+    /// <summary>
+    /// Linux: glibc's <c>malloc_trim(0)</c>; macOS: <c>malloc_zone_pressure_relief(NULL, 0)</c> (every zone); Windows: the CRT's
+    /// <c>_heapmin()</c>. A no-op where the call does not exist (musl, other systems).
+    /// </summary>
     public static void Trim()
     {
-        if (!OperatingSystem.IsLinux() || Volatile.Read(ref s_unavailable))
+        if (Volatile.Read(ref s_unavailable))
         {
             return;
         }
 
         try
         {
-            MallocTrim(0);
+            if (OperatingSystem.IsLinux())
+            {
+                MallocTrim(0);
+            }
+            else if (OperatingSystem.IsMacOS() || OperatingSystem.IsMacCatalyst())
+            {
+                MallocZonePressureRelief(0, 0);
+            }
+            else if (OperatingSystem.IsWindows())
+            {
+                HeapMin();
+            }
         }
         catch (Exception e) when (e is DllNotFoundException or EntryPointNotFoundException)
         {
@@ -30,4 +44,10 @@ internal static partial class NativeHeap
 
     [LibraryImport("libc", EntryPoint = "malloc_trim")]
     private static partial int MallocTrim(nuint pad);
+
+    [LibraryImport("/usr/lib/libSystem.dylib", EntryPoint = "malloc_zone_pressure_relief")]
+    private static partial nuint MallocZonePressureRelief(nint zone, nuint goal);
+
+    [LibraryImport("ucrtbase", EntryPoint = "_heapmin")]
+    private static partial int HeapMin();
 }
