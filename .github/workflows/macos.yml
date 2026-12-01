@@ -367,6 +367,23 @@ jobs:
         timeout-minutes: 120
         run: python3 tools/xunit-run.py --timeout 115 vulkan-core-tests dotnet tests/Sharplight.Vulkan.Tests/bin/Release/net11.0/Sharplight.Vulkan.Tests.dll -maxThreads 2 -longRunning 300 -result-xml "$RUNNER_TEMP/vulkan-core-tests.xml" ${{ env.VULKAN_CORE }}
 
+      # TEMPORARY (#588; read and remove in #594): RowInvarianceTests.SharedInputBiasMatMul hung the GPU in run 46580809122
+      # (first case bf16, k 1024; MoltenVK skips the method since). Its first hanging case once per switch, each in a fresh process
+      # boxed at 5 minutes: "hang-default" lists the recorded launches (the last ones before a timeout are the hanging submission's),
+      # each other variant drops one launch form. A variant whose trace shows "0 failed tests" and exit 0 no longer hangs. The default
+      # runs last: a hang may also break the next process's compiles.
+      - name: SharedInputBiasMatMul hang bisection (MoltenVK)
+        if: success() || failure()
+        continue-on-error: true
+        timeout-minutes: 30
+        env:
+          SHARPLIGHT_TEST_HANG_CASES: 'fmt: "bf16", k: 1024, widths: "1024,512,256"'
+        run: |
+          for variant in multi-matvec-off:SHARPLIGHT_MULTI_MATVEC=0 no-epilogue:SHARPLIGHT_NO_MATMUL_EPILOGUE=1 no-launch-batch:SHARPLIGHT_NO_LAUNCH_BATCH=1 \
+                         no-portability-rewrite:SHARPLIGHT_VK_SPIRV_PORTABILITY=0 default:SHARPLIGHT_VK_LIST_LAUNCHES=1; do
+            env "${variant#*:}" python3 tools/xunit-run.py --timeout 5 "hang-${variant%%:*}" dotnet tests/Sharplight.Vulkan.Tests/bin/Release/net11.0/Sharplight.Vulkan.Tests.dll -maxThreads 2 -method Sharplight.Vulkan.Tests.RowInvarianceTests.SharedInputBiasMatMul || true
+          done
+
       # Size of the kernel cache and of its largest entries: #549 (the largest was the driver pipeline cache blob until #581/#582).
       - name: Kernel cache size
         if: always()

@@ -565,6 +565,12 @@ public sealed partial class GraphLowerer
     private static readonly double[] s_nativeF16Speed = [1.0, 0.94, 0, DiagnosticSwitches.NativeF16Speed3 ?? 0.85];
 
     /// <summary>
+    /// <see cref="s_nativeF16Speed"/> of the tensor-copy form (<see cref="NativeF16TensorCopies"/>), fitted with the stream-K costs on a sweep
+    /// of the Llama-3.1-8B shapes at 128-2,048 rows (RTX PRO 6000 Blackwell, benchmarks.md section 270): the picks are 0.6 % off the best on average.
+    /// </summary>
+    private static readonly double[] s_nativeF16TmaSpeed = [1.0, 0.86, 0, DiagnosticSwitches.NativeF16Speed3 ?? 0.78];
+
+    /// <summary>
     /// True when the f16 products of the library GEMM path (bf16 weights stored as f16, the f16 copies of x) run on the hand-written
     /// f16 GEMM of the provider (<see cref="DeviceFeatures.NativeGemmF16"/>, <c>gemm_f16_native.cu</c>), preferred over the vendor
     /// library when both are there; disabling <c>native_gemm_f16</c> leaves them to the library (or the generated GEMMs).
@@ -597,7 +603,7 @@ public sealed partial class GraphLowerer
                 continue;
             }
 
-            double area = (double)s_nativeF16TileRows[c] * s_nativeF16TileColumns[c] / s_nativeF16Speed[c];
+            double area = (double)s_nativeF16TileRows[c] * s_nativeF16TileColumns[c] / (NativeF16TensorCopies ? s_nativeF16TmaSpeed : s_nativeF16Speed)[c];
             double cost = (double)((Tiles(c) + sms - 1) / sms) * area;
             if (cost < bestWhole)
             {
@@ -626,7 +632,7 @@ public sealed partial class GraphLowerer
     /// stream-K variants (true: a launch of their own, see <see cref="EmitNativeF16"/>) serve the batches <see cref="UseStreamK"/> selects.
     private KernelVariant[] NativeF16Variants(long n, long k, long maxRows, string? dualEpilogue, Func<Bindings, long> rows, long minRows,
         bool bias = false, long? rangeScales = null, Func<int, bool>? allowed = null, IReadOnlyDictionary<string, string>? extra = null,
-        bool? streamK = null)
+        bool? streamK = null, long[]? weightRows = null)
     {
         bool dual = dualEpilogue is not null;
         long streamKSteps = streamK is null ? 0 : k / 64;
@@ -675,9 +681,16 @@ public sealed partial class GraphLowerer
                 macros["H_XRS"] = scales.ToString(CultureInfo.InvariantCulture) + "ull";
             }
 
-            var kernel = _compiler.CompileCuda("gemm_f16_native.cu", dualEpilogue?.Replace("F8N_EPI2", "H_EPI2", StringComparison.Ordinal) ?? "",
-                "gemm_f16_native", s_nativeF16Threads[c], s_nativeF16Shared[c], _opt.Target, macros, _opt.Cache);
             long columns = dual ? s_nativeF16TileColumns[c] / 2 : s_nativeF16TileColumns[c];
+            string? maps = null;
+            if (NativeF16TensorCopies)
+            {
+                macros["H_TMA"] = "1";
+                maps = NativeF16TensorMaps(k, maxRows, s_nativeF16TileRows[c], columns, dual, weightRows ?? [n], bias);
+            }
+
+            var kernel = _compiler.CompileCuda("gemm_f16_native.cu", dualEpilogue?.Replace("F8N_EPI2", "H_EPI2", StringComparison.Ordinal) ?? "",
+                "gemm_f16_native", s_nativeF16Threads[c], s_nativeF16Shared[c] + (maps is null ? 0 : NativeF16BarrierBytes), _opt.Target, macros, _opt.Cache, maps);
             bool Serves(Bindings b)
             {
                 if (rows(b) < minRows)
@@ -690,9 +703,45 @@ public sealed partial class GraphLowerer
             }
 
             // Stream-K: StreamKBlocks blocks (at most one per SM) walk their shares (a 1-D grid).
+            // Tensor copies: persistent blocks (at most one per SM, a 1-D grid) walk the tiles.
             return new KernelVariant(Serves, kernel, b => streamK is true ? new Grid((uint)StreamKBlocks(Grid.Div(rows(b), s_nativeF16TileRows[c])))
-                : new Grid(Grid.Div(rows(b), s_nativeF16TileRows[c]), Grid.Div(n, columns)));
+                : maps is null ? new Grid(Grid.Div(rows(b), s_nativeF16TileRows[c]), Grid.Div(n, columns))
+                : new Grid((uint)Math.Min(Math.Max(1L, _opt.ComputeUnits), (long)Grid.Div(rows(b), s_nativeF16TileRows[c]) * Grid.Div(n, columns))));
         })];
+    }
+
+    /// <summary>Full barriers of the f16 GEMM's tensor-copy form (one per stage, at most three) after its stages.</summary>
+    private const int NativeF16BarrierBytes = 64;
+
+    /// <summary>
+    /// True when the prompt tiles of the hand-written f16 GEMM run with tensor copies and persistent blocks (<c>H_TMA</c> of
+    /// <c>gemm_f16_native.cu</c>, <see cref="DeviceFeatures.TensorCopies"/>) instead of per-thread asynchronous copies: the same results bit
+    /// for bit (benchmarks.md section 270). Disabling <c>tensor_copies</c> or <c>SHARPLIGHT_NATIVE_F16_TMA=0</c> keeps the asynchronous copies.
+    /// </summary>
+    private bool NativeF16TensorCopies => DiagnosticSwitches.NativeF16Tma && _opt.Has(DeviceFeatures.TensorCopies)
+        && _opt.MaxSharedMemory >= s_nativeF16Shared.Max() + NativeF16BarrierBytes;
+
+    /// <summary>
+    /// The tensor maps of <c>H_TMA</c>: the activation copy's rows (pointer 0) in boxes of the tile's token rows, and each weight matrix
+    /// (<paramref name="weightRows"/>: its rows, one entry per member of the multi-output form; the pair's two matrices have the same) in boxes
+    /// of <paramref name="columns"/> rows, 128 bytes of K each. Pointers: x, w (, w2), y (, bias), then the members' further weights.
+    /// </summary>
+    private static string NativeF16TensorMaps(long k, long maxRows, int tileRows, long columns, bool dual, long[] weightRows, bool bias)
+    {
+        var inv = CultureInfo.InvariantCulture;
+        string Map(int pointer, long rows, long box) => string.Create(inv, $"{pointer} 2 {2 * k},{rows} {2 * k} 128,{box}");
+        var maps = new List<string> { Map(0, maxRows, tileRows), Map(1, weightRows[0], columns) };
+        if (dual)
+        {
+            maps.Add(Map(2, weightRows[0], columns));
+        }
+
+        for (int m = 1; m < weightRows.Length; m++)
+        {
+            maps.Add(Map((bias ? 3 : 2) + m, weightRows[m], columns));
+        }
+
+        return string.Join(';', maps);
     }
 
     /// <summary>Bytes of a block's partial sums in a stream-K launch of the hand-written f16 GEMM (<c>H_SK</c>): its largest tile, 128 x 256 f32.</summary>
