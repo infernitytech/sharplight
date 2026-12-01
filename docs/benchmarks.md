@@ -28528,7 +28528,7 @@ Tried, Vulkan decode step (best GPU ms):
 | branch-free, 1 subgroup, unrolled x1 / 2 / 4 / 8 | 2.06-2.07 / 2.03-2.04 / 2.01 / 2.47 |
 
 Unrolling the group loop gains at most 1 % and makes 8-row prompts 2x slower on Vulkan; not kept. No codebook pipeline spills
-(`SHARPLIGHT_VK_PIPELINE_STATS=1`: 24-36 registers before, 25-56 now; nine of the 32 new pipelines report 16 bytes of local memory, as the
+(`SHARPLIGHT_VK_PIPELINE_STATS=1`: 24-36 registers before, 25-56 now; 13 of the 32 new pipelines report 16 bytes of local memory, as the
 attention kernels do, far too little and at too few registers for a spill). Decode runs 18 us for a [5632 x 2048] product, i.e. ~80 G random 16-byte
 codebook loads per second.
 
