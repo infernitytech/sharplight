@@ -25772,7 +25772,7 @@ Checked on CUDA (the same Slang kernel through NVRTC, matrix features disabled b
 now covers D = 80, 96, 128, 160 and 256 (masks per key and per query, cross attention, batched, key ranges at 1500 rows) at
 5e-6 against the CPU oracle; the kernel dumps confirm `fes` with `FS_DS=2 / 4` serves them. `SimtEncoderFlashCodeTests` compiles the
 wide forms to SPIR-V, CUDA C++ and Metal without a device. This host has no working Vulkan driver, so the timing on an integrated
-GPU (the case `fes` exists for) is a follow-up (#514; NVIDIA Vulkan: §239).
+GPU (the case `fes` exists for) is in §284 (#514; NVIDIA Vulkan: §239).
 
 ### 210.2 `ConcurrentWorkgroups` from the compute units
 
@@ -25804,7 +25804,7 @@ A/B with `SHARPLIGHT_CONCURRENT_WORKGROUPS=0` (the old discrete default) against
 whose only change from the fix is vit's strict cell; mobilenetv2 b8 fast moved ±3 % between runs on both settings. yolov10n has a fixed
 batch of 1; the "fast" cells fail parity against the strict references by design.) The tensor-core paths do not read the hint; the
 SIMT GEMM gains from the smaller split-K target. Vulkan discrete GPUs (RTX 4090: 128 x 1536 → 768; RTX PRO 6000: 188 x 1536 → 1128) and
-integrated RADV GPUs (whose hint moves off 64) are not measured here: §239 (#427) measures the RTX 4090, #514 is for RADV. Raw data: `bench/results/s210/`.
+integrated RADV GPUs (whose hint moves off 64) are not measured here: §239 (#427) measures the RTX 4090, §284 (#514) a RADV iGPU. Raw data: `bench/results/s210/`.
 
 ## 211. Split-f16 activations written by the producing LayerNorm, a narrow split pass for short rows (strict: convnext-tiny b8 4.20 → 4.05 ms, vit-base b8 9.29 → 9.22 ms, b1 2.24 → 2.22 ms; fast precision: convnext b8 2.67 → 2.51 ms; outputs unchanged) (RTX PRO 4500 Blackwell, CUDA) (2026-11-30)
 
@@ -28084,7 +28084,7 @@ SHARPLIGHT_MV_XSUM=0|1 SHARPLIGHT_TRACE_LOGITS=out.bin sharplight <model> --prov
 
 ## 239. `ConcurrentWorkgroups` and `fes` above head size 64 on Vulkan: the derived hint is neutral or better after a conv-tiling fix (SIMT convs of resnet50 b8 -20 %, depth-anything b1 -11 %, mobilenetv2 b1 +35 % regression removed); `fes` 4-12x the per-query kernel at D = 96 / 128 (RTX 4090, Vulkan) (2026-11-30)
 
-Issue #427, the Vulkan half of §210. This host has no RADV iGPU (both PCI GPUs are RTX 4090); the integrated-GPU half is #514.
+Issue #427, the Vulkan half of §210. This host has no RADV iGPU (both PCI GPUs are RTX 4090); the integrated-GPU half is §284 (#514).
 Derived hint (`sharplight --devices`): 768 on both RTX 4090, 64 on llvmpipe (unchanged; it reports no compute units).
 
 ### 239.1 A/B of the hint (Vulkan, driver 610.57.04)
@@ -31015,3 +31015,77 @@ Single rows are level. With Vulkan's default int-dot Q8_0 rows (§158) the f32 m
 | `RowInvarianceTests`, `SkinnyGemm*`, `DualGemm*`, `PlainMatvecRows*`, CUDA | 475 / 0 failed |
 
 The wider set was not completed on CUDA (the run was cut off by a time limit); the narrower one above was.
+
+## 284. `fes` and `ConcurrentWorkgroups` on the RADV integrated GPU (#514): `fes` 6-19x the per-query kernel; the derived hint of 16 stays after a conv-tile rule (resnet50 b8 385 → 341 ms, its +7 % at b1 and mobilenetv2's +1.5-2.9 % removed) (Ryzen 9 9950X iGPU, RADV, Vulkan) (2026-12-01)
+
+Issue #514, the integrated-GPU half of §239 and §210. fedora-blackwell, RADV RAPHAEL_MENDOCINO (RDNA2, 2 CUs, Mesa 26.1.6), Vulkan index 1 (`SHARPLIGHT_VK_DEVICES=1`),
+subgroups of 64, no cooperative matrices. `sharplight --devices`: `concurrent_workgroups=16` (2 CUs x 2048 / 256; before #73: 64). The iGPU read 0 % busy when idle.
+On RADV the GPU ms are wall times around the submissions (the 250 ms submission budget), repeatable to about 0.2 %.
+
+### 284.1 `fes`
+
+`FullAttentionTests.WithoutMatrixUnits` passes on RADV (14 / 14, none skipped). `BenchTests.EncoderAttentionWithoutMatrixUnits` against `SHARPLIGHT_ATTN_FES=0`
+(min of 200, 2 repetitions, `fes_radv.txt`, ms):
+
+| heads x head size | rows | per-query kernel | `fes` | |
+|---|---|---|---|---|
+| 12 x 64 | 197 | 17.0 | 1.37 | 12.4x |
+| 8 x 96 | 512 | 104.2 | 5.4-5.6 | 19x |
+| 8 x 128 | 197 | 19.3 | 1.96 | 9.9x |
+| 8 x 128 | 512 | 139-140 | 10.0 | 13.9x |
+| 8 x 128 | 1500 | 1175 (mean) | 71.9 | 16x |
+| 4 x 256 | 197 | 20.0 | 3.43 | 5.8x |
+| 4 x 256 | 1500 | 1262 (mean) | 144.4 | 8.7x |
+
+No lane form loses, so nothing is gated. The bench line of the two 1500-row per-query cells (195 / 200 ms) is wrong: the launch is split into 7 unequal pieces and the
+report multiplies the smallest one's minimum by 7. The table has their total time / 200 runs instead (235.1 s and 252.4 s).
+
+### 284.2 A/B of the hint, 16 against 64
+
+`OLD=64 REPS=2 RUNS=100 MODES="strict fast" bench/results/s239/ab.sh` (`ab_radv.txt`; GPU min ms). Both modes measure the same (the tensor-core forms do not exist here; fast
+differs by at most 0.5 %), and `--no-split-f16` equals strict (checked on resnet50 only, one repetition, `ab_radv_nosplit_resnet50.txt`). yolov10n and densenet-9 have a fixed batch of 1.
+
+| model | batch | 64 | 16 (before) | 16 (new rule) | new against the old 64 |
+|---|---|---|---|---|---|
+| resnet50 | 1 | 52.48 | 56.31 (+7.3 %) | 52.66 | +0.3 % |
+| resnet50 | 8 | 385.0 | 361.1 (-6.2 %) | 341.4 | -11.3 % |
+| mobilenetv2 | 1 | 7.478 | 7.676 (+2.6 %) | 7.463 | -0.2 % |
+| mobilenetv2 | 8 | 55.75 | 56.56 (+1.5 %) | 54.14 | -2.9 % |
+| yolov10n | 1 | 56.68 | 56.65 | 56.31 | -0.7 % |
+| densenet-9 | 1 | 47.29 | 46.84 (-0.9 %) | 46.65 | -1.3 % |
+| vit-base | 1 | 124.30 | 122.65 (-1.3 %) | 122.77 | -1.2 % |
+| vit-base | 8 | 809.0 | 809.9 | 810.2 | +0.1 % |
+| bert-base | 1 | 34.75 | 34.58 (-0.5 %) | 34.57 | -0.5 % |
+| bert-base | 8 | 72.42 | 71.20 (-1.7 %) | 71.36 | -1.5 % |
+| depth-anything-v2-base | 1 | 310.9 | 307.7 (-1.0 %) | 308.6 | -0.7 % |
+| depth-anything-v2-base | 8 | 1978 | 1968 (-0.5 %) | 1978 | 0 |
+
+The last column compares builds (new rule against the earlier run's 64). In the new build's own A/B (`ab_radv_fixed.txt`, strict, 2 repetitions) the hint of 16 is at
+most 0.4 % above 64 (mobilenetv2 b1) and up to 6.5 % below (resnet50 b8). depth-anything gave back 0.3-0.5 % to the new rule.
+
+**Cause.** Per launch (`prof_*.txt`, compare with `cmp.py`) a smaller tile target means larger tiles, which
+gains where K is large (resnet50 b8's 512 → 512 3x3 -13 %; a K-split target of 16 with the tiles of 64 gains nothing, see below). But a target of 16 also takes the
+128 x 128 tile for most shapes, and it is slow for convolutions with few weights per output: 64 → 256 1x1 at 56x56 1284 µs against 675 µs on the 128 x 64 tile, 128 → 512 904 / 645,
+mobilenetv2's 24 → 144 342 / 259. At b8 a hint of 64 takes that tile too (64 → 256 is about 9.8-10.2 ms either way, 1.9x per image of the 128 x 64 tile), so a floor of 64 would only
+have hidden the loss at batch 1 and given up resnet50 b8's gain. Not established: why; the tile's 33 KB of shared memory leaves room for fewer workgroups per CU.
+
+**Fix.** On devices with a known hint up to `SimtSmallDeviceWorkgroups` (128) `ChooseConv` takes the 128 x 128 tile only for K > 256 and at least 128 outputs per group
+(`ConvWideMinK`, `ConvWideMinOutputs`). The targets keep the derived hint. Variants (`variants*.txt`, t / s = tile / split target, k = smallest K, o = smallest
+outputs; knobs in `variants_knobs.diff`), resnet50 b1 / b8 and mobilenetv2 b1 / b8 in ms:
+
+| variant | resnet50 b1 | b8 | mobilenetv2 b1 | b8 |
+|---|---|---|---|---|
+| hint 16 | 56.21 | 361.5 | 7.676 | 56.57 |
+| hint 64 | 52.47 | 384.9 | 7.468 | 55.67 |
+| tile target 64, split 16 | 52.63 | 386.8 | 7.438 | 55.48 |
+| no 128 x 128 tile at all | 52.93 | 357.0 | 7.467 | 54.08 |
+| K >= 256 | 53.69 | 343.4 | 7.486 | 54.19 |
+| K > 256 | 53.08 | 342.6 | 7.476 | 54.20 |
+| K > 256, outputs >= 128 (kept) | 52.73 | 341.9 | 7.473 | 54.19 |
+| same, split target 32 | 52.65 | 340.8 | 7.524 | 54.14 |
+| hint 32, K >= 256 | 52.50 | 357.7 | 7.452 | 54.10 |
+
+The rule cannot reach MoltenVK or llvmpipe: the tile needs 33 KB of shared memory and they have 32 KB. Discrete GPUs above 128 workgroups and CUDA are unchanged; Intel
+integrated GPUs (hint 64) get the rule unmeasured if they report more than 32 KB. The tuned models are the measured ones; no other RDNA iGPU was available.
+
+Tests: the `*Conv*` and `*FullAttention*` classes of the Vulkan tests, 215 / 0 failed, 0 skipped, on RADV and on the RTX PRO 6000. Raw data: `bench/results/s514/`.
