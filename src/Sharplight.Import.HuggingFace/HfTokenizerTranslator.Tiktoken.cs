@@ -84,7 +84,6 @@ internal static partial class HfTokenizerTranslator
         HfSpecialVocab.AddTo(md, dir, config, empty.RootElement, tokenizerConfig, [.. specials]);
     }
 
-    /// <summary>The ranks of a tiktoken file (<c>base64 rank</c> per line), keyed by the token bytes as a Latin-1 string.</summary>
     // {"id": id, "content": name, "special": true} written directly (no reflection-based serialization; NativeAOT safe).
     private static JsonElement SpecialTokenEntry(int id, string name)
     {
@@ -101,6 +100,7 @@ internal static partial class HfTokenizerTranslator
         return JsonElement.Parse(buffer.WrittenSpan);
     }
 
+    /// <summary>The ranks of a tiktoken file (<c>base64 rank</c> per line), keyed by the token bytes as a Latin-1 string.</summary>
     private static Dictionary<string, int> ReadTiktokenRanks(string path)
     {
         var ranks = new Dictionary<string, int>(StringComparer.Ordinal);
