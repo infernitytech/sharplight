@@ -1,6 +1,5 @@
 using System.Collections.Concurrent;
 using Sharplight.Cuda.Interop;
-using Sharplight.Runtime;
 
 namespace Sharplight.Cuda;
 
@@ -8,26 +7,26 @@ namespace Sharplight.Cuda;
 /// The library GEMMs of a CUDA device (<see cref="Runtime.DeviceFeatures.LibraryGemm"/>) on cuBLASLt from the optional
 /// <c>Sharplight.Cuda.Blas</c> package: y [rows, N] f32 = x [rows, K] · wᵀ with x and w (N rows of K values) in bf16 or f16, f32
 /// accumulation. cuBLASLt is column-major, so the product is computed as yᵀ = w · xᵀ: w is the transposed K x N operand A, x the K x rows
-/// operand B. One handle and workspace per device; a plan (descriptors and the heuristic's algorithm) per shape and row count.
+/// operand B. One handle per device; a plan (descriptors and the heuristic's algorithm) per shape and row count. The workspace is the
+/// caller's: the segments of one compiled model (<see cref="Runtime.CompileOptions.StateScope"/>) share one, since they run one at a time,
+/// while segments of different models run side by side on their own streams and must not share it (#607, <see cref="CudaSegment"/>).
 /// </summary>
 internal sealed unsafe class CudaBlas : IDisposable
 {
-    /// <summary>Workspace the algorithms may use.</summary>
-    private const long WorkspaceBytes = 32L << 20;
+    /// <summary>Bytes of the workspace every <see cref="Gemm"/> is given; the algorithms are chosen to fit it.</summary>
+    internal const long WorkspaceBytes = 32L << 20;
 
     private static readonly Lazy<ulong> s_version = new(LoadVersion);
 
     private readonly CudaDevice _device;
     private readonly nint _handle;
-    private readonly CudaBuffer _workspace;
     private readonly ConcurrentDictionary<(int Type, long N, long K, long Rows, int Alignment), Plan> _plans = new();
     private bool _disposed;
 
-    private CudaBlas(CudaDevice device, nint handle, CudaBuffer workspace)
+    private CudaBlas(CudaDevice device, nint handle)
     {
         _device = device;
         _handle = handle;
-        _workspace = workspace;
     }
 
     /// <summary>The cuBLASLt version (e.g. 130100 for 13.1.0), or 0 when the library is not installed.</summary>
@@ -36,7 +35,7 @@ internal sealed unsafe class CudaBlas : IDisposable
     /// <summary>True when cuBLASLt can be loaded.</summary>
     public static bool Available => Version != 0;
 
-    /// <summary>Creates the cuBLASLt handle and workspace of <paramref name="device"/>, or returns null when cuBLASLt is not installed.</summary>
+    /// <summary>Creates the cuBLASLt handle of <paramref name="device"/>, or returns null when cuBLASLt is not installed.</summary>
     public static CudaBlas? TryCreate(CudaDevice device)
     {
         if (!Available)
@@ -51,16 +50,7 @@ internal sealed unsafe class CudaBlas : IDisposable
             return null;
         }
 
-        try
-        {
-            return new CudaBlas(device, handle, device.Allocate(WorkspaceBytes, "cuBLASLt workspace"));
-        }
-        catch (DeviceOutOfMemoryException)
-        {
-            // No room for the workspace on a small or crowded device: the products stay on the generated kernels.
-            CublasLtApi.cublasLtDestroy(handle);
-            return null;
-        }
+        return new CudaBlas(device, handle);
     }
 
     /// <summary>The cuBLASLt data type of a library kernel's operand type, or null when the library GEMM does not take it.</summary>
@@ -72,8 +62,19 @@ internal sealed unsafe class CudaBlas : IDisposable
     };
 
     /// <summary>Queues y = x · wᵀ on <paramref name="stream"/>.</summary>
+    /// <param name="stream">The stream to queue the GEMM on.</param>
+    /// <param name="type">The cuBLASLt data type of x and w (<see cref="DataType"/>).</param>
+    /// <param name="n">Rows of w (columns of y).</param>
+    /// <param name="k">Values per row of x and w.</param>
+    /// <param name="rows">Rows of x and y.</param>
+    /// <param name="x">Device address of x.</param>
+    /// <param name="w">Device address of w.</param>
+    /// <param name="y">Device address of y (f32).</param>
+    /// <param name="workspace">
+    /// <see cref="WorkspaceBytes"/> of device memory no other GEMM uses at the same time: the caller orders the GEMMs sharing it.
+    /// </param>
     /// <exception cref="CudaException">cuBLASLt has no algorithm for the shape or the call failed.</exception>
-    public void Gemm(nint stream, int type, long n, long k, long rows, ulong x, ulong w, ulong y)
+    public void Gemm(nint stream, int type, long n, long k, long rows, ulong x, ulong w, ulong y, ulong workspace)
     {
         if (rows == 0)
         {
@@ -88,7 +89,7 @@ internal sealed unsafe class CudaBlas : IDisposable
         fixed (byte* algo = plan.Algorithm)
         {
             int status = CublasLtApi.cublasLtMatmul(_handle, plan.Desc, &alpha, w, plan.A, x, plan.B, &beta, y, plan.D, y, plan.D, algo,
-                _workspace.Pointer, (nuint)WorkspaceBytes, stream);
+                workspace, (nuint)WorkspaceBytes, stream);
             if (status != 0)
             {
                 throw new CudaException(status, $"cuBLASLt GEMM [{k}→{n}] x {rows} rows failed (status {status}).");
@@ -184,7 +185,6 @@ internal sealed unsafe class CudaBlas : IDisposable
         }
 
         CublasLtApi.cublasLtDestroy(_handle);
-        _device.Free(_workspace);
     }
 
     /// <summary>The descriptors and algorithm of one GEMM shape.</summary>
