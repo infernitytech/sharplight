@@ -16,7 +16,8 @@ namespace Sharplight.Shaders;
 /// <item><c>SHARPLIGHT_NO_LAUNCH_BATCH=1</c>: emit every generated elementwise / copy kernel as its own launch instead of running the
 /// small independent ones of a dependency level as one launch.</item>
 /// <item><c>SHARPLIGHT_ARENA_FRESH_LEVELS=n</c>: the activation arena avoids bytes freed within n dependency levels (default 2; 0 = plain
-/// first fit); <c>SHARPLIGHT_ARENA_FRESH_VALUES=0</c>: only scratch tensors avoid them (#589).</item>
+/// first fit); <c>SHARPLIGHT_ARENA_FRESH_VALUES=0</c>: only scratch tensors avoid them (#589); <c>SHARPLIGHT_ARENA_FRESH_ANCESTORS=0</c>:
+/// also bytes whose accesses all come from ancestors of the writer (#595).</item>
 /// <item><c>SHARPLIGHT_NO_TOPK_REGISTER_ROW=1</c>: the router top-k keeps per-lane sorted lists instead of the row in registers.</item>
 /// <item><c>SHARPLIGHT_NO_GROUPED_KEY_HEADS=1</c>: materialize the in-place head repeats (Tile) of a delta rule's q / k instead of
 /// reading key head h / repeats in the kernel.</item>
@@ -272,6 +273,12 @@ internal static class DiagnosticSwitches
     /// which keeps the arena sizes of plain first fit more closely, #589).
     /// </summary>
     public static bool ArenaFreshValues { get; } = Read("SHARPLIGHT_ARENA_FRESH_VALUES") != "0";
+
+    /// <summary>
+    /// Freed arena bytes whose producer and readers are all ancestors of the writer being placed count as old, not fresh: the writer waits
+    /// for them anyway, and reusing them keeps L2-warm bytes in use (#595; off with <c>SHARPLIGHT_ARENA_FRESH_ANCESTORS=0</c>, as in #589).
+    /// </summary>
+    public static bool ArenaFreshAncestors { get; } = Read("SHARPLIGHT_ARENA_FRESH_ANCESTORS") != "0";
 
     /// <summary>
     /// Concatenations that repeat another one's in-place input at the same slice, with disjoint live ranges, reuse that concatenation's

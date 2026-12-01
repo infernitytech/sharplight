@@ -1,0 +1,17 @@
+# #595 diagnosis: #589 build, SHARPLIGHT_CUDA_CONCURRENT=0 (launches serialized, no hazard batches); arms: FRESH_VALUES=0 (scratch only, ~plain) vs - (#589)
+# the loss remains without concurrency, so it is not the batching
+r1 yolov3-12 b1 SHARPLIGHT_ARENA_FRESH_VALUES=0 min 1.807 gpu 1.518 rms 0.00426
+r1 yolov3-12 b1 - min 1.798 gpu 1.528 rms 0.00426
+r2 yolov3-12 b1 SHARPLIGHT_ARENA_FRESH_VALUES=0 min 1.779 gpu 1.516 rms 0.00426
+r2 yolov3-12 b1 - min 1.793 gpu 1.527 rms 0.00426
+r3 yolov3-12 b1 SHARPLIGHT_ARENA_FRESH_VALUES=0 min 1.779 gpu 1.517 rms 0.00426
+r3 yolov3-12 b1 - min 1.801 gpu 1.526 rms 0.00426
+r1 dpt-hybrid-midas b1 SHARPLIGHT_ARENA_FRESH_VALUES=0 min 6.043 gpu 5.973 rms 0.000467
+r1 dpt-hybrid-midas b1 - min 6.069 gpu 6.003 rms 0.000467
+r2 dpt-hybrid-midas b1 SHARPLIGHT_ARENA_FRESH_VALUES=0 min 6.05 gpu 5.984 rms 0.000467
+r2 dpt-hybrid-midas b1 - min 6.065 gpu 6 rms 0.000467
+r3 dpt-hybrid-midas b1 SHARPLIGHT_ARENA_FRESH_VALUES=0 min 6.051 gpu 5.982 rms 0.000467
+r3 dpt-hybrid-midas b1 - min 6.068 gpu 6.005 rms 0.000467
+# with concurrency on (#589 build): plain (FRESH_LEVELS=0) / scratch only (FRESH_VALUES=0) / #589
+# yolov3-12 gpu 1.501-1.505 / 1.507-1.509 / 1.517-1.519; dpt-hybrid-midas 5.915-5.928 / 5.926-5.944 / 5.960-5.962
+# hazard batches (temporary dump of CudaSegment.Record's order): yolov3 135 (scratch only) vs 134 (#589), dpt 474 vs 474

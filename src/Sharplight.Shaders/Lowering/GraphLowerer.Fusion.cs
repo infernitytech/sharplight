@@ -1266,6 +1266,20 @@ public sealed partial class GraphLowerer
         return [.. units.Select((u, i) => (u, i)).OrderBy(x => x.u.Level).ThenBy(x => x.i).Select(x => x.u)];
     }
 
+    /// <summary>Adds unit <paramref name="u"/> to <paramref name="root"/>'s accessors (<see cref="_accessors"/>).</summary>
+    private void NoteAccess(Value root, int u)
+    {
+        if (!_accessors.TryGetValue(root, out var list))
+        {
+            _accessors[root] = list = [];
+        }
+
+        if (list.Count == 0 || list[^1] != u)
+        {
+            list.Add(u);
+        }
+    }
+
     private void ComputeLiveness(List<LoweringUnit> units)
     {
         // Root of each value: views map to the root of their input; everything else is its own root.
@@ -1289,11 +1303,13 @@ public sealed partial class GraphLowerer
                 foreach (var o in n.Outputs)
                 {
                     _lastUse.TryAdd(RootOf(o), u);
+                    NoteAccess(RootOf(o), u);
                 }
 
                 foreach (var i in n.Inputs)
                 {
                     _lastUse[RootOf(i)] = u;
+                    NoteAccess(RootOf(i), u);
                 }
             }
         }

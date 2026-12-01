@@ -125,4 +125,41 @@ public sealed class ActivationAllocatorTests
         Assert.Equal(0, alloc.Allocate("w", 1024));
         Assert.Equal(5 * 1024, alloc.HighWater);
     }
+
+    [Fact]
+    public void Bytes_whose_accesses_are_settled_are_not_fresh()
+    {
+        // #595: bytes only ancestors of the writer touched are reused as in plain first fit; the others stay fresh.
+        var alloc = new ActivationAllocator(2, freshValues: true) { Settled = owner => (string)owner == "ancestor" };
+        long settled = alloc.Allocate("settled", 1024);
+        long unrelated = alloc.Allocate("unrelated", 1024);
+        alloc.Allocate("keep", 1024);
+        long old = alloc.Allocate("old", 1024);
+        alloc.Allocate("keep2", 1024);
+        alloc.Level = 1;
+        alloc.Free("old", "sibling");
+        alloc.Level = 5;
+        alloc.Free("unrelated", "sibling");
+        alloc.Free("settled", "ancestor");
+        // [0, 2048) is one free block; its first half is settled, its second half fresh.
+        Assert.Equal(settled, alloc.Allocate("v", 1024));
+        Assert.Equal(old, alloc.Allocate("w", 1024));
+        Assert.Equal(unrelated, alloc.Allocate("x", 1024, scratch: true));
+        Assert.Equal(5 * 1024, alloc.HighWater);
+    }
+
+    [Fact]
+    public void Bytes_freed_without_an_owner_stay_fresh()
+    {
+        var alloc = new ActivationAllocator(2, freshValues: true) { Settled = _ => true };
+        alloc.Allocate("fresh", 1024);
+        alloc.Allocate("keep", 1024);
+        long old = alloc.Allocate("old", 1024);
+        alloc.Allocate("keep2", 1024);
+        alloc.Level = 1;
+        alloc.Free("old");
+        alloc.Level = 5;
+        alloc.Free("fresh");
+        Assert.Equal(old, alloc.Allocate("v", 1024));
+    }
 }
