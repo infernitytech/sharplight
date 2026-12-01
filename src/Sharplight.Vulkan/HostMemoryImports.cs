@@ -16,7 +16,7 @@ internal sealed unsafe class HostMemoryImports : IDisposable
     private readonly VulkanDevice _dev;
     private readonly Dictionary<nint, Entry> _entries = [];
     private long _importedBytes;
-    /// <summary>Set by the first import the driver refuses: later ones are not tried (a refused import can cost the driver memory).</summary>
+    /// <summary>Set by the first import the driver refuses: later ones are not tried (each costs a driver call that pins nothing).</summary>
     private bool _refused;
     /// <summary>As <see cref="_refused"/> for committed memory, which drivers that refuse file mappings may still import.</summary>
     private bool _refusedCommitted;
@@ -238,6 +238,8 @@ internal sealed unsafe class HostMemoryImports : IDisposable
                 allocated = memoryOfType;
                 break;
             }
+
+            _dev.Memory.ClearRefusedImport();
         }
 
         if (allocated == VkDeviceMemory.Null)
