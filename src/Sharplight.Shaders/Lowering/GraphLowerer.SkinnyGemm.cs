@@ -25,11 +25,12 @@ public sealed partial class GraphLowerer
     /// Rows up to which small batches of [.., <paramref name="k"/>] weights of <paramref name="type"/> run the f32 split-K matvec's
     /// multi-column buckets (<see cref="MatvecBucket"/>, the kernels of row-invariant rows) instead of the skinny GEMM; 0 for none.
     /// Block-scaled FP8 on Blackwell with CUDA C++ only, whose transposed subgroup sums (<c>MV_XSUM</c>) made them faster there.
-    /// RTX PRO 6000 (188 SMs), Qwen3-8B-FP8 at 2 / 3 / 4 rows: 7.49 → 7.00 / 7.61 → 7.51 / 7.70 → 8.03 ms; its K = 5120 gate / up pairs
-    /// (Qwen3.8 27B) lose at 2 rows already while its single matmuls gain 1-2 %, hence the bounds by K. RTX PRO 4500 (82 SMs), Qwen3-8B-FP8: 12.30 →
-    /// 11.22 / 12.46 → 11.57 / 12.61 → 12.09 ms, so up to 4 rows there. The K bounds depend on K alone so that matmuls sharing x keep
-    /// sharing its f16 copy. 16-bit weights stay on the skinny GEMM. <c>SHARPLIGHT_FP8_MATVEC_ROWS</c>, <c>SHARPLIGHT_HALF_MATVEC_ROWS</c>
-    /// (benchmarks.md section 278).
+    /// RTX PRO 6000 (188 SMs), Qwen3-8B-FP8 at 2 / 3 / 4 rows: 7.62 → 7.08 / 7.74 → 7.66 / 7.84 → 8.18 ms with all matmuls moved, so 2 rows
+    /// there; the gate / up pairs of Qwen3.8 27B (K = 5120) lose 1-2 % at 2 rows, its single matmuls are level, hence the bound for pairs.
+    /// RTX PRO 4500 (82 SMs), Qwen3-8B-FP8: 12.30 → 11.22 / 12.46 → 11.57 / 12.61 → 12.09 ms (section 238), so up to 4 rows there, up to
+    /// the largest K measured. The bounds depend on K alone so that matmuls sharing x keep sharing its f16 copy. 16-bit weights stay on
+    /// the skinny GEMM. <c>SHARPLIGHT_FP8_MATVEC_ROWS</c>, <c>SHARPLIGHT_HALF_MATVEC_ROWS</c>
+    /// (benchmarks.md section 280).
     /// </summary>
     private long PlainMatvecRows(DataType type, long k, bool dual)
     {

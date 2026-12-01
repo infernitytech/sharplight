@@ -30610,3 +30610,56 @@ fallback lose 0.6-2 % there, and `direct` wins only on yolo11n-face, yolov3 and 
 winner, so §272's rule stays the default. Under edges placement matters only through the write-after-read edges it adds on the weighted
 critical path. No rule that ignores launch durations hits those consistently. A placement objective on an estimated critical path (or a
 per-segment choice among the rules by that estimate) is follow-up #608.
+
+## 280. Block-scaled FP8 at 2 rows on the f32 split-K matvec in plain CUDA compiles (#509): Qwen3-8B-FP8 2 rows 7.62 → 7.08 ms (-7 %), the 27B level, 3-4 rows stay on the skinny GEMM above 128 SMs (RTX PRO 6000 Blackwell Max-Q, CUDA) (2026-12-01)
+
+Follow-up of §238.3 / §277.2. Plain compiles served FP8 from 2 rows on the skinny tensor-core GEMM; with the transposed sums (`MV_XSUM`) the
+row-invariant matvec buckets are faster at few rows for some models. `GraphLowerer.PlainMatvecRows` now leaves those rows to the matvec
+(`MatvecBucket` emits the buckets without `RowInvariantRows` too). Raw data: [`bench/results/s509/`](../bench/results/s509) (`final.txt` after
+#603's graph edges; `before-603/` the sweeps the rule was found with; its `aa-control.txt` compares two identical plain builds, i.e. the noise).
+
+Conditions: fedora-blackwell, 300 W power cap (the steps drift by 2-3 % with temperature), `bench/results/s509/sweep.sh`: `BatchBench --slots 8 --ctx 2048 --modes greedy
+--provider cuda`, 60-100 reps, wall ms median. Configurations of a round run back to back. `final.txt` has two rounds in reversed order. `old` is
+`SHARPLIGHT_FP8_MATVEC_ROWS=0`.
+
+### 280.1 Result (rounds 1 / 2)
+
+| model, config | 1 row | 2 rows | 3 rows | 4 rows | 8 rows |
+|---|---|---|---|---|---|
+| Qwen3-8B-FP8, old | 6.46 / 6.76 | 7.46 / 7.77 | 7.58 / 7.90 | 7.67 / 8.00 | 8.01 / 8.34 |
+| Qwen3-8B-FP8, new | 6.50 / 6.76 | **6.94 / 7.21** | 7.62 / 7.90 | 7.71 / 7.97 | 8.04 / 8.33 |
+| Qwen3-8B-FP8, all FP8 matmuls to 4 rows (`=4`) | 6.55 / 6.76 | 7.00 / 7.22 | 7.54 / 7.78 | 8.05 / 8.30 | 8.11 / 8.33 |
+| Qwen3.8-27B-FP8, old | 21.10 / 21.65 | 22.41 / 22.99 | 22.85 / 23.44 | 23.30 / 23.90 | 24.90 / 25.50 |
+| Qwen3.8-27B-FP8, new | 21.25 / 21.61 | 22.50 / 22.87 | 23.01 / 23.42 | 23.44 / 23.84 | 25.08 / 25.43 |
+| Qwen3.8-27B-FP8, all to 4 rows (`=4`) | 21.46 / 21.53 | 23.01 / 23.08 | 24.96 / 25.04 | 26.68 / 26.75 | 25.39 / 25.39 |
+
+* **8B, 2 rows: -7 %** in both rounds. 3 rows would gain 0.5-1.5 %, 4 rows lose 4-5 %, so 2 rows is the bound on this GPU.
+* **27B, 2 rows: level** (+0.4 / -0.5 %; before #603 -0.4 / -1.6 %). Its 1, 3, 4 and 8 rows run unchanged kernels and differ by as much (round 1: +0.6 to +0.7 %), so that is
+  the noise. Moving its gate / up pairs (K = 5120) too costs 1-2 % more (`=4`, 2 rows: +2.7 / +0.4 %), hence pairs move only up to K = 4096.
+* **bf16 (Llama-3.1-8B, before #603, `SHARPLIGHT_HALF_MATVEC_ROWS=4,0`, single matmuls only):** 2 rows 10.33 / 10.36 → 10.02 / 10.07 (-3 %),
+  3 rows 10.41 / 10.44 → 10.18 / 10.23 (-2 %), 4 rows level; with the pairs (`=4`) 2 rows -2 %, 3-4 rows +0.5 to +4 %. The 27B's f16 head got slower with it (+0.4 to +1.0 %).
+  One model, small: 16-bit weights keep the skinny GEMM by default.
+
+### 280.2 The rule
+
+| | single matmuls | gate / up pairs |
+|---|---|---|
+| Blackwell (`block_scaled_fp8`), > 128 SMs | 2 rows | 2 rows for K ≤ 4096 |
+| Blackwell, ≤ 128 SMs | 4 rows for K ≤ 12288, else 2 | 4 rows for K ≤ 4096, else none |
+| others, Vulkan, Metal | unchanged | unchanged |
+
+* The ≤ 128 SM row is **not measured here**: it rests on §238.3's RTX PRO 4500 steps of the row-invariant compile (2 / 3 / 4 rows -9 / -7 / -4 %).
+  On the RTX PRO 6000 the same matmuls in a plain compile (`=4`) gave the same times as that compile (2-4 rows within 1.5 %: `before-603/invariant-vs-plain.txt`, `shapes.txt`). Follow-up #609
+  confirms it there.
+* RTX 4090 (Ada): unmeasured, unchanged. Vulkan keeps `WaveActiveSum` and the skinny GEMM (§216), not measured again: the kernels it compiles did not change.
+* Matmuls with a fused epilogue (a projection's bias) keep the skinny GEMM, which adds it in its store.
+* Output: rows of such steps read f32 activations instead of f16, so batched greedy output at 2 rows can differ from before at near ties.
+
+### 280.3 Correctness
+
+| check | result |
+|---|---|
+| `RowInvarianceTests`, `SkinnyGemmTests`, `DualGemmTests`, `Fp8GemmTests`, `SplitKVariantTests`, `*MultiGemm*`, `PlainMatvecRowsTests` (Vulkan.Tests, `SHARPLIGHT_TEST_PROVIDER=cuda`) | 583 / 0 failed |
+| the same with `SHARPLIGHT_FP8_MATVEC_ROWS=4` | 583 / 0 failed, 11 skipped (`PlainMatvecRowsTests`, the toggle forces the rows) |
+| the same suites on Vulkan (`SHARPLIGHT_VK_DEVICES=0`) | 583 / 0 failed, 1 skipped |
+| `VerificationRowInvarianceTests` with `SHARPLIGHT_TEST_LARGE=1` (Families, CUDA) | 18 / 0 failed |
