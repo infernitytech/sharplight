@@ -6,11 +6,12 @@ namespace Sharplight.Llm.Serving;
 /// <summary>
 /// Writes one CSV line per serving step (<c>SHARPLIGHT_STEP_PROFILE=&lt;file&gt;</c>): when it started, its rows, and where the scheduler
 /// thread's time went between this step's start and the next one's (admission, scheduling, the decoder's phases, the device time, result
-/// processing), and the rows a step was padded with to a shape bucket (<c>pad_rows</c>, <see cref="EngineOptions.StepShapeBuckets"/>). The gap between consecutive starts minus the device time is the time the device waited for the host.
+/// processing), and the rows a step was padded with to a shape bucket (<c>pad_rows</c>, <see cref="EngineOptions.StepShapeBuckets"/>) with the
+/// padding price after the step (<c>shape_row_ms</c>, <c>shape_record_ms</c>: <see cref="StepShapePrice"/>, empty until measured or without it). The gap between consecutive starts minus the device time is the time the device waited for the host.
 /// </summary>
 internal sealed class StepProfiler : IDisposable
 {
-    private const string Header = "start_ms,decode_rows,prompt_rows,prompt_inputs,active,admit_ms,schedule_ms,pack_ms,upload_ms,run_ms,gpu_ms,record_ms,submit_ms,wait_ms,recorded,replayed,overlap_ms,read_ms,process_ms,gc_pause_ms,gc0,gc1,gc2,pad_rows";
+    private const string Header = "start_ms,decode_rows,prompt_rows,prompt_inputs,active,admit_ms,schedule_ms,pack_ms,upload_ms,run_ms,gpu_ms,record_ms,submit_ms,wait_ms,recorded,replayed,overlap_ms,read_ms,process_ms,gc_pause_ms,gc0,gc1,gc2,pad_rows,shape_row_ms,shape_record_ms";
     private readonly StreamWriter _out;
     private readonly long _origin = Stopwatch.GetTimestamp();
     private int _lines;
@@ -32,11 +33,12 @@ internal sealed class StepProfiler : IDisposable
     public double AdmitMs { get; set; }
 
     /// <summary>Writes one step.</summary>
-    public void Write(long start, int decodeRows, int promptRows, int promptInputs, int active, double scheduleMs, StepPhaseTimes phases, double processMs, int padRows = 0)
+    public void Write(long start, int decodeRows, int promptRows, int promptInputs, int active, double scheduleMs, StepPhaseTimes phases, double processMs, int padRows = 0,
+        StepShapePrice? shapePrice = null)
     {
         var c = CultureInfo.InvariantCulture;
         var t = phases.Segments;
-        _out.WriteLine(string.Create(c, $"{Stopwatch.GetElapsedTime(_origin, start).TotalMilliseconds:F3},{decodeRows},{promptRows},{promptInputs},{active},{AdmitMs:F3},{scheduleMs:F3},{phases.PackMs:F3},{phases.UploadMs:F3},{phases.RunMs:F3},{t.GpuMs:F3},{t.RecordMs:F3},{t.SubmitMs:F3},{t.WaitMs:F3},{(t.Recorded ? 1 : 0)},{(t.Replayed ? 1 : 0)},{phases.OverlapMs:F3},{phases.ReadMs:F3},{processMs:F3},{GcSince():F3},{Collections(0, ref _gc0)},{Collections(1, ref _gc1)},{Collections(2, ref _gc2)},{padRows}"));
+        _out.WriteLine(string.Create(c, $"{Stopwatch.GetElapsedTime(_origin, start).TotalMilliseconds:F3},{decodeRows},{promptRows},{promptInputs},{active},{AdmitMs:F3},{scheduleMs:F3},{phases.PackMs:F3},{phases.UploadMs:F3},{phases.RunMs:F3},{t.GpuMs:F3},{t.RecordMs:F3},{t.SubmitMs:F3},{t.WaitMs:F3},{(t.Recorded ? 1 : 0)},{(t.Replayed ? 1 : 0)},{phases.OverlapMs:F3},{phases.ReadMs:F3},{processMs:F3},{GcSince():F3},{Collections(0, ref _gc0)},{Collections(1, ref _gc1)},{Collections(2, ref _gc2)},{padRows},{ShapeColumns(shapePrice)}"));
         AdmitMs = 0;
         if (++_lines % 256 == 0)
         {
@@ -64,4 +66,8 @@ internal sealed class StepProfiler : IDisposable
 
     /// <summary>Flushes and closes the file.</summary>
     public void Dispose() => _out.Dispose();
+
+    /// <summary>The padding price after the step: ms per row and ms per recording, empty until both were measured.</summary>
+    private static string ShapeColumns(StepShapePrice? price) =>
+        price is { Priced: true } ? string.Create(CultureInfo.InvariantCulture, $"{price.RowMs:F5},{price.RecordMs:F3}") : ",";
 }

@@ -147,7 +147,8 @@ that the device replays a recorded step (a CUDA graph, Vulkan command buffers) i
 pads only on devices that record step shapes (`ICompiledSegment.RecordsShapes`: not the CPU) and, with `EngineOptions.PricedStepShapes`
 (default on, `SHARPLIGHT_STEP_SHAPE_PRICED=0|1`), only where the pad rows cost no more than a recording, both measured on its own steps (#651:
 on a GPU that prefills ~60 tokens per second, 4 new prompt tokens after a prefix-cache hit padded to 64 rows cost about a second of TTFT).
-`false` runs every step at its exact shape. The step profile (`SHARPLIGHT_STEP_PROFILE`) shows each step's `pad_rows`.
+`false` runs every step at its exact shape. The step profile (`SHARPLIGHT_STEP_PROFILE`) shows each step's `pad_rows` and the
+price after it (`shape_row_ms` per row, `shape_record_ms` per recording; empty until both were measured).
 
 Delegates that are not part of the JSON form: `Log` (load, unload and eviction messages; default the manager's `ILogger`),
 `ConfigureLoad` (adjust each model's load options: progress, logging, compilation artifacts) and `ConfigureChat` (adjust each chat
@@ -210,6 +211,21 @@ var report = manager.PlanFit(new HostedModelOptions { Name = "m", Path = "m.gguf
 `LlmModel.LoadHeader(loader, path, options)` is the same for an incomplete file on disk. Such a model can be sized but not run. A start
 that ends within the header fails with `InvalidDataException`. Other model kinds are sized from the weights the header lists (as their loads are
 from the file sizes); other formats need their complete files.
+
+## Readiness
+
+`GET /health/ready` (Sharplight.AspNetCore) answers 200 `{"status":"ready"}` only while the server is not draining and a model is
+resident (state `loaded`). Lazy models (`Lazy`, or unloaded after their idle timeout) are not ready until a request or
+`POST /admin/models/{name}/load` loads them: requests still load them on demand, but a probe no longer promises that the next request
+is served without a load. Other answers are 503 with `status` `draining`, `loading` (a load is running) or `not_loaded`.
+
+The body lists every served model with `id`, `kind`, `state` (`unloaded`, `loading`, `loaded`, `unloading`, `failed`) and `resident`.
+On a server with several models, `GET /health/ready?model=a,b` (or `?model=a&model=b`) is ready only when all named models are
+resident; unknown names answer 404 `unknown_model` with the names in `unknown`.
+
+An orchestrator that routes only to ready instances never sends the request that would load a lazy model. Either load the models at
+startup (not lazy) or pinned, warm them through the admin endpoint, or set `SharplightServerOptions.ReadyWhenModelsLoadable` to count
+unloaded models as ready (the rule before 0.5).
 
 ## Extending
 
