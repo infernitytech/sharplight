@@ -31,6 +31,13 @@ public interface IModelImporter
     public ModelSource Open(string path);
 
     /// <summary>
+    /// Opens the start of a model file (e.g. the part of a download that is there) far enough to size the model: names, types and shapes of
+    /// every weight; reading data that is not there fails. Formats without such a start (the default) open the whole model.
+    /// </summary>
+    /// <param name="path">A file or a directory, possibly incomplete.</param>
+    public ModelSource OpenHeader(string path) => Open(path);
+
+    /// <summary>
     /// The companion files the model at <paramref name="path"/> needs and this importer finds next to it, by auxiliary role (e.g. the
     /// text encoders and the VAE of a transformer-only diffusion checkpoint). <see cref="ModelImporterCatalog.OpenSet"/> opens them for
     /// the roles the caller does not give; empty by default.

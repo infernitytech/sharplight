@@ -66,4 +66,18 @@ public interface IModelHostManager
     /// <param name="expertsOnDisk">Routed experts that do not fit host memory may stay on disk (with <paramref name="cpuOffload"/>).</param>
     /// <returns>The verdict and the figures behind it.</returns>
     public FitReport PlanFit(ModelFootprint footprint, string? device = null, bool cpuOffload = false, bool expertsOnDisk = false);
+
+    /// <summary>
+    /// The same for a model that is not registered (and may not be downloaded): its footprint is read from its files with the settings it would be
+    /// hosted with, and planned on its own device, CPU offload and experts-on-disk settings. Of GGUF files (shards and projectors too) the start is
+    /// enough, i.e. the metadata and the tensor table, so a partial download or the first megabytes of a file can be planned. No device is opened
+    /// and nothing is registered.
+    /// </summary>
+    /// <param name="model">The model; <see cref="HostedModelOptions.Path"/> may name an incomplete GGUF file.</param>
+    /// <param name="cancellationToken">Cancels reading the model.</param>
+    /// <returns>The verdict and the figures behind it (<see cref="FitReport.Footprint"/> is the footprint read).</returns>
+    /// <exception cref="ArgumentException">The model is invalid or no factory loads it.</exception>
+    /// <exception cref="InvalidDataException">A GGUF file ends before its metadata and tensor table do.</exception>
+    /// <exception cref="NotSupportedException">No importer or architecture handles the model.</exception>
+    public FitReport PlanFit(HostedModelOptions model, CancellationToken cancellationToken = default);
 }

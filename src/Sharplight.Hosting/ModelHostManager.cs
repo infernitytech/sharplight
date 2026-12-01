@@ -153,6 +153,14 @@ public sealed class ModelHostManager : IModelHostManager, IDisposable
         });
     }
 
+    /// <inheritdoc/>
+    public FitReport PlanFit(HostedModelOptions model, CancellationToken cancellationToken = default)
+    {
+        var (settings, factory) = Resolve(model);
+        var footprint = factory.EstimateFootprint(new HostedModelLoadContext(settings, _options, _placement, _services), cancellationToken);
+        return PlanFit(footprint, settings.Device, settings.CpuOffload, settings.ExpertsOnDisk);
+    }
+
     /// <summary>
     /// The memory entry of one part of a device specification: a pool id as listed, else the inventory device it names; <c>auto</c> is the
     /// GPU the default placement takes (<see cref="AutoPlacement"/>; else the CPU).
@@ -184,9 +192,7 @@ public sealed class ModelHostManager : IModelHostManager, IDisposable
 
     private (HostedModelSettings Settings, ModelRegistration Registration) CreateRegistration(HostedModelOptions model)
     {
-        var settings = HostedModelSettings.Resolve(model, _options.Defaults, _options.Lazy);
-        var factory = _factories.FirstOrDefault(candidate => candidate.CanLoad(settings))
-            ?? throw new ArgumentException($"No loader is registered for model '{settings.Name}' of kind {settings.Kind}.", nameof(model));
+        var (settings, factory) = Resolve(model);
         var loader = factory.CreateLoader(new HostedModelLoadContext(settings, _options, _placement, _services));
         var registration = new ModelRegistration
         {
@@ -198,6 +204,14 @@ public sealed class ModelHostManager : IModelHostManager, IDisposable
             Description = settings.Description,
         };
         return (settings, registration);
+    }
+
+    private (HostedModelSettings Settings, IHostedModelLoaderFactory Factory) Resolve(HostedModelOptions model)
+    {
+        var settings = HostedModelSettings.Resolve(model, _options.Defaults, _options.Lazy);
+        var factory = _factories.FirstOrDefault(candidate => candidate.CanLoad(settings))
+            ?? throw new ArgumentException($"No loader is registered for model '{settings.Name}' of kind {settings.Kind}.", nameof(model));
+        return (settings, factory);
     }
 
     private ModelRegistration? ResolveOnDemand(string name)

@@ -186,6 +186,23 @@ embedding, reranker and task models are sized from their files (weights plus a q
 host admits a load: fits, fits after unloading idle models (which ones), needs CPU offload (which share) or does not fit. It is the
 same `FitPlanner` Studio uses for its fit badges.
 
+`PlanFit(HostedModelOptions)` reads the footprint itself, with the settings the model would be hosted with, without opening a device or
+registering anything. Of a GGUF model the start of the file is enough (metadata and tensor table, usually a few MB; the starts of every
+shard and of the projector where there are any), so a partial download, or the first bytes of a file saved under its name, can be planned:
+the footprint equals the complete file's. Rows per step chosen automatically (`batchTokens` 0) count at their minimum, as a load
+shrinks to it before it fails. Without a file, size the bytes of a range request and plan the footprint (`GgufHeaderProbe.ReadTensorTable`
+returns null while a prefix is too short):
+
+```csharp
+var source = GgufImporter.OpenHeader([prefix]);   // the first bytes of every shard
+using var model = LlmModel.Load(loader, new ModelSourceSet { Primary = source }, new LlmLoadOptions { Devices = [], ContextLength = 8192 });
+var report = manager.PlanFit(model.EstimateFootprint(slots: 4), "auto");
+```
+
+`LlmModel.LoadHeader(loader, path, options)` is the same for an incomplete file on disk. Such a model can be sized but not run. A start
+that ends within the header fails with `InvalidDataException`. Other model kinds are sized from the weights the header lists (as their loads are
+from the file sizes); other formats need their complete files.
+
 ## Extending
 
 - A new model kind: implement `IHostedModelLoaderFactory` (`CanLoad` by `HostedModelSettings.Kind` or path, `CreateLoader` returning an

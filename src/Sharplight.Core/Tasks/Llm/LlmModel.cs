@@ -178,13 +178,53 @@ public sealed class LlmModel : IDisposable
         ArgumentNullException.ThrowIfNull(loader);
         ArgumentException.ThrowIfNullOrEmpty(path);
         ArgumentNullException.ThrowIfNull(options);
+        return Load(loader, options, adapter => loader.Load(path, options.Auxiliary, adapter, options.Progress, options.Log, options.CancellationToken));
+    }
+
+    /// <summary>
+    /// Builds the model from opened sources: those of <see cref="ModelLoader.Open"/>, or the start of a file that an importer opened from memory
+    /// (the GGUF importer's <c>OpenHeader</c> takes the first bytes of a download), which can be sized but not run.
+    /// </summary>
+    /// <param name="loader">The model loader (from the service container).</param>
+    /// <param name="sources">The sources; the model owns their resources (also when building it fails).</param>
+    /// <param name="options">Devices and compile settings; also kept for later session / decoder creation.</param>
+    /// <returns>The loaded model; the caller disposes it.</returns>
+    /// <exception cref="NotSupportedException">No registered architecture adapter handles the model.</exception>
+    public static LlmModel Load(ModelLoader loader, ModelSourceSet sources, LlmLoadOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(loader);
+        ArgumentNullException.ThrowIfNull(sources);
+        ArgumentNullException.ThrowIfNull(options);
+        return Load(loader, options, adapter => loader.Load(sources, adapter, options.Progress, options.Log, options.CancellationToken));
+    }
+
+    /// <summary>
+    /// Loads a model of which only the start of the file(s) may be there (a partial download; GGUF files need their metadata and tensor table),
+    /// to size it: <see cref="EstimateFootprint"/> gives what it gives for the complete file. Reading weights that are not there fails, so a
+    /// session or decoder can be created only when the files are complete.
+    /// </summary>
+    /// <param name="loader">The model loader (from the service container).</param>
+    /// <param name="path">Model file or directory, possibly incomplete; <see cref="TaskLoadOptions.Auxiliary"/> files may be too.</param>
+    /// <param name="options">Devices (may be empty) and compile settings.</param>
+    /// <returns>The model; the caller disposes it.</returns>
+    /// <exception cref="NotSupportedException">No registered importer or architecture adapter handles the model.</exception>
+    /// <exception cref="InvalidDataException">The file ends before the part that describes the model.</exception>
+    public static LlmModel LoadHeader(ModelLoader loader, string path, LlmLoadOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(loader);
+        ArgumentException.ThrowIfNullOrEmpty(path);
+        ArgumentNullException.ThrowIfNull(options);
+        return Load(loader, options, adapter => loader.Load(loader.OpenHeader(path, options.Auxiliary), adapter, options.Progress, options.Log, options.CancellationToken));
+    }
+
+    private static LlmModel Load(ModelLoader loader, LlmLoadOptions options, Func<AdapterOptions, (ModelDefinition Definition, ModelSource Source)> load)
+    {
         FeatureToggles.Apply(options.FeatureToggles);
         var sw = Stopwatch.StartNew();
-        var ct = options.CancellationToken;
-        ct.ThrowIfCancellationRequested();
+        options.CancellationToken.ThrowIfCancellationRequested();
         var adapter = options.Adapter.With(options.KvCacheType ?? options.Adapter.KvCacheType,
             options.Adapter.ContextLength > 0 ? options.Adapter.ContextLength : options.ContextLength, RecurrentStateType(options));
-        var (def, source) = loader.Load(path, options.Auxiliary, adapter, options.Progress, options.Log, ct);
+        var (def, source) = load(adapter);
         var kvStates = def.States.Where(st => st.Kind is StateKind.KeyCache or StateKind.ValueCache).ToList();
         int kept = kvStates.Count(st => st.Type != adapter.KvCacheType);
         if (kept > 0 && adapter.KvCacheType.BlockSize > 1)
