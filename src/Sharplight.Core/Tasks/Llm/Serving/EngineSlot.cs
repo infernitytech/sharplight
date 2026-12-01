@@ -19,6 +19,8 @@ internal sealed class EngineSlot(int index)
     public UInt128 Seed { get; set; }
     /// <summary>Paged cache with prefix caching: content hashes of the full blocks of <see cref="Tokens"/>, published to the decoder.</summary>
     public List<UInt128> BlockHashes { get; } = [];
+    /// <summary>The decoder failed to reset the slot: it must be reset before the next request takes it.</summary>
+    public bool NeedsReset { get; set; }
     /// <summary>The sequence running in the slot, or null when idle.</summary>
     public EngineSequence? Active { get; set; }
 }

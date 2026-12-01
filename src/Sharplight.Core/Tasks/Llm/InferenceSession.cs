@@ -307,7 +307,7 @@ public sealed class InferenceSession : IDisposable
             _sampleRow = null;
         }
 
-        return (_sampledToken[0], _sampledLogprob[0]);
+        return Sampled();
     }
 
     /// <summary>Multimodal form of <see cref="ProcessSampled(ReadOnlySpan{int}, SamplingRow)"/>.</summary>
@@ -323,8 +323,13 @@ public sealed class InferenceSession : IDisposable
             _sampleRow = null;
         }
 
-        return (_sampledToken[0], _sampledLogprob[0]);
+        return Sampled();
     }
+
+    /// <summary>The token the device chose for the last row and its log-probability.</summary>
+    /// <exception cref="InvalidLogitsException">The row had no finite logit (the device reports -1).</exception>
+    private (int Token, float Logprob) Sampled()
+        => _sampledToken[0] >= 0 ? (_sampledToken[0], _sampledLogprob[0]) : throw new InvalidLogitsException();
 
     private void RunChunk(ReadOnlySpan<int> tokens, bool wantLogits)
     {

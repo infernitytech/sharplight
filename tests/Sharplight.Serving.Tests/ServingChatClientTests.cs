@@ -179,5 +179,6 @@ public sealed class ServingChatClientTests
         Assert.Null(ServingChatClient.ToUpdate(new ChatEvent(0, Logprobs: []), Create));
         Assert.Throws<InvalidOperationException>(() => ServingChatClient.ToUpdate(new ChatEvent(0, Finish: Sharplight.Llm.Serving.Chat.ChatFinishReason.Error, Error: "boom"), Create));
         Assert.Throws<InvalidOperationException>(() => ServingChatClient.ToUpdate(new ChatEvent(0, Finish: Sharplight.Llm.Serving.Chat.ChatFinishReason.Timeout), Create));
+        Assert.Throws<InvalidOperationException>(() => ServingChatClient.ToUpdate(new ChatEvent(0, Finish: Sharplight.Llm.Serving.Chat.ChatFinishReason.Cancelled), Create));
     }
 }

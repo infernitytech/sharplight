@@ -12,6 +12,19 @@ namespace Sharplight.Metal.Tests;
 /// </summary>
 public sealed class MetalCodeTests
 {
+    [Theory]
+    [InlineData(5ul, 2ul, false)]   // timeout
+    [InlineData(5ul, 8ul, false)]   // out of memory
+    [InlineData(0ul, 0ul, false)]   // never committed
+    [InlineData(5ul, 4ul, true)]    // access revoked
+    [InlineData(5ul, 11ul, true)]   // device removed
+    public void FailedCommandBuffersMapToProviderNeutralExceptions(ulong status, ulong code, bool lost)
+    {
+        var failure = MetalPendingWork.Failure("M1", status, code, "text");
+        Assert.Contains("text", failure.Message);
+        Assert.Equal(lost ? typeof(DeviceLostException) : typeof(DeviceExecutionException), failure.GetType());
+    }
+
     [Fact]
     public void LibraryKernelCompilesToMslWithItsThreadgroupSize()
     {

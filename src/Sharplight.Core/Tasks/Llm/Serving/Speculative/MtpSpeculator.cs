@@ -90,8 +90,15 @@ public sealed class MtpSpeculator : ISpeculator
             var logits = _draft.Step(_inputs);
             for (int u = 0; u < _inputs.Count; u++)
             {
-                _argmax[u] = LogitsMath.ArgMax(logits[u].Span);
+                var row = logits[u].Span;
+                _argmax[u] = LogitsMath.ArgMax(row);
+                LogitsMath.RequireFinite(row[_argmax[u]]);
             }
+        }
+
+        if (_argmax.AsSpan(0, _inputs.Count).ContainsAnyInRange(int.MinValue, -1))
+        {
+            throw new InvalidLogitsException();   // the device's mark of a row without finite logits
         }
 
         if (_tokenMap is not null)
@@ -160,7 +167,7 @@ public sealed class MtpSpeculator : ISpeculator
         }
         catch (InvalidOperationException)
         {
-            // The head's paged cache ran out of blocks (it can hold more rows than the target after prefix reuse): start the
+            // The head's paged cache ran out of blocks (it can hold more rows than the target after prefix reuse) or its logits are NaN: start the
             // sequences over; they propose again once new rows were observed.
             foreach (var r in requests)
             {

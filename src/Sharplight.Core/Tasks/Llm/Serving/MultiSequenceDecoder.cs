@@ -498,6 +498,9 @@ public sealed class MultiSequenceDecoder : IBatchDecoder, IDeviceSamplingDecoder
         _pool?.Release(slot, 0);
     }
 
+    /// <inheritdoc/>
+    public void DropPublishedKv() => _pool?.DropPublished();
+
     /// <summary>Forgets a slot's speculative rows (nothing to replay).</summary>
     private void ClearPending(int slot)
     {

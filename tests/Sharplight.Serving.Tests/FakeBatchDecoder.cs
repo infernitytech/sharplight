@@ -86,6 +86,13 @@ public sealed class FakeBatchDecoder : IBatchDecoder, ISimulatedStepTime
     /// <inheritdoc/>
     public TimeSpan? LastStepTime { get; private set; }
     public int FailAfterSteps { get; set; } = -1;
+    /// <summary>Called at the start of every step with its number (counting failed ones): throws to inject a device failure.</summary>
+    public Action<int>? Fault { get; set; }
+    private int _attempts;
+    /// <summary>Changes a computed logits row (slot, context, row) before it is returned: NaN values of a failed computation, say.</summary>
+    public Action<int, IReadOnlyList<int>, Memory<float>>? Corrupt { get; set; }
+    /// <summary>Injects a failure into <see cref="Reset"/>.</summary>
+    public Action<int>? ResetFault { get; set; }
     public RecordedList<(int Slot, int Rows, bool Logits)[]> Steps { get; } = new();
     /// <summary>Embedding width of a decoder with media input (0: token rows only).</summary>
     public int EmbeddingWidth { get; set; }
@@ -226,6 +233,8 @@ public sealed class FakeBatchDecoder : IBatchDecoder, ISimulatedStepTime
         }
     }
 
+    public void DropPublishedKv() => _kv?.DropPublished();
+
     public bool ForkKv(int slot, int source)
     {
         if (_kv is null || _ctx[slot].Count != 0 || !_kv.Fork(slot, source))
@@ -320,6 +329,7 @@ public sealed class FakeBatchDecoder : IBatchDecoder, ISimulatedStepTime
     public int Length(int slot) => _ctx[slot].Count;
     public void Reset(int slot)
     {
+        ResetFault?.Invoke(slot);
         _ctx[slot].Clear();
         _kv?.Release(slot, 0);
         lock (Resets)
@@ -380,6 +390,7 @@ public sealed class FakeBatchDecoder : IBatchDecoder, ISimulatedStepTime
 
     public IReadOnlyList<Memory<float>> Step(IReadOnlyList<SequenceInput> inputs)
     {
+        Fault?.Invoke(_attempts++);
         if (inputs.Select(i => i.Slot).Distinct().Count() != inputs.Count)
         {
             throw new InvalidOperationException("two inputs for one slot");
@@ -502,6 +513,7 @@ public sealed class FakeBatchDecoder : IBatchDecoder, ISimulatedStepTime
                 }
 
                 l[Next(c)] = 10f;
+                Corrupt?.Invoke(inputs[i].Slot, c, _logits.AsMemory((r + row) * VocabSize, VocabSize));
             }
 
             r += rows;

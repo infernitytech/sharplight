@@ -325,9 +325,12 @@ internal static class OpenAiApi
 
     // ---- chat completions -------------------------------------------------------------------------------------------
 
+    private const string CancelledMessage = "The request was cancelled because the server is shutting down.";
+
     private static string FinishName(ChatFinishReason r) => r switch
     {
-        ChatFinishReason.Length => "length", ChatFinishReason.ToolCalls => "tool_calls", _ => "stop",
+        ChatFinishReason.Length => "length", ChatFinishReason.ToolCalls => "tool_calls", ChatFinishReason.Stop => "stop",
+        _ => throw new InvalidOperationException($"A generation that ended with {r} is an error, not an answer."),
     };
 
     private static JsonObject UsageJson(GenerationUsage u) => new()
@@ -469,7 +472,7 @@ internal static class OpenAiApi
             }
             else if (e.Finish is { } f)
             {
-                if (f is ChatFinishReason.Error or ChatFinishReason.Timeout)
+                if (f is ChatFinishReason.Error or ChatFinishReason.Timeout or ChatFinishReason.Cancelled)
                 {
                     WriteStreamFailure(sse, f, e.Error);
                     return false;
@@ -501,7 +504,8 @@ internal static class OpenAiApi
     /// <summary>Ends a stream with an error event (a stream already started cannot change its HTTP status).</summary>
     private static void WriteStreamFailure(SseWriter sse, ChatFinishReason reason, string? message)
     {
-        sse.Data(ApiErrors.Body(false, reason == ChatFinishReason.Timeout ? "timeout" : "server_error", message ?? "generation failed"));
+        sse.Data(ApiErrors.Body(false, reason == ChatFinishReason.Timeout ? "timeout" : "server_error",
+            message ?? (reason == ChatFinishReason.Cancelled ? CancelledMessage : "generation failed")));
     }
 
     private static (int Status, string Type, string Message)? FailureOf(IReadOnlyList<ChatChoice> choices)
@@ -520,7 +524,7 @@ internal static class OpenAiApi
 
             if (c.Finish == ChatFinishReason.Cancelled)
             {
-                return (503, "server_error", "The request was cancelled because the server is shutting down.");
+                return (503, "server_error", c.Error ?? CancelledMessage);
             }
         }
         return null;
@@ -658,7 +662,7 @@ internal static class OpenAiApi
             }
             else if (e.Finish is { } f)
             {
-                if (f is ChatFinishReason.Error or ChatFinishReason.Timeout)
+                if (f is ChatFinishReason.Error or ChatFinishReason.Timeout or ChatFinishReason.Cancelled)
                 {
                     WriteStreamFailure(sse, f, e.Error);
                     return false;

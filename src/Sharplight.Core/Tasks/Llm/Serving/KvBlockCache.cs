@@ -380,6 +380,15 @@ internal sealed class KvBlockCache
         _window?.Publish(slot, first, hashes);
     }
 
+    /// <summary>Forgets all published content: no block is found by its hash any more and no state snapshot is restored.</summary>
+    public void DropPublished()
+    {
+        _pool.UnpublishAll();
+        _window?.DropPublished();
+        _snapByKey.Clear();
+        Array.Clear(_snapUsed);
+    }
+
     /// <summary>Whether a snapshot of recurrent state exists for the block boundary <paramref name="hash"/>.</summary>
     public bool HasSnapshot(UInt128 hash) => _snapByKey.ContainsKey(hash);
 

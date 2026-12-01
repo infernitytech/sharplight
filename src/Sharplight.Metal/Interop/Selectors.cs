@@ -21,6 +21,9 @@ internal static class Selectors
     /// <summary><c>UTF8String</c>.</summary>
     internal static readonly nint Utf8String = ObjCRuntime.RegisterSelector("UTF8String");
 
+    /// <summary><c>code</c>.</summary>
+    internal static readonly nint Code = ObjCRuntime.RegisterSelector("code");
+
     /// <summary><c>localizedDescription</c>.</summary>
     internal static readonly nint LocalizedDescription = ObjCRuntime.RegisterSelector("localizedDescription");
 

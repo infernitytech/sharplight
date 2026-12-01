@@ -35,6 +35,16 @@ internal static class LogitsMath
         return 0;
     }
 
+    /// <summary>Checks the largest value of a row (<see cref="Max"/>) before a token is chosen by it.</summary>
+    /// <exception cref="InvalidLogitsException">It is not finite: the row has no selectable entry.</exception>
+    public static void RequireFinite(float max)
+    {
+        if (!float.IsFinite(max))
+        {
+            throw new InvalidLogitsException();
+        }
+    }
+
     /// <summary>Largest value; NaN entries are skipped (negative infinity when there is no number).</summary>
     public static float Max(ReadOnlySpan<float> values)
     {
