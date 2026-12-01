@@ -1,0 +1,25 @@
+device: cuda:0 NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition (DiscreteGpu, 97285 MiB)
+decoder: MultiSequenceDecoder, slots 4, vocab 248320, device sampling: True, KV paged 512 x 16
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 20 steps after 5 warm-up steps; first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| 4 | 34.5 | 821 / 0 | 25.55 / 26.07, 25.51; mean 26.02 ± 0.19 |
+--- profile batch 4 (greedy)
+GPU time 514.55 ms
+   172.763 ms  33.6%   1280x  min    128.4 us  matmul2 [5120→17408]x2 f8e4m3_b128g fused[Silu,Mul] matvec_sk T=4,U=4,R=4|2,3
+   108.427 ms  21.1%   1280x  min     77.7 us  matmul [17408→5120] f8e4m3_b128g matvec_sk T=4,U=4,R=4|2,3
+    43.832 ms   8.5%    960x  min     38.9 us  matmul [5120→10240] f8e4m3_b128g matvec_sk T=4,U=4,R=4|2,3
+    35.369 ms   6.9%   1280x  min     24.4 us  matmul [6144→5120] f8e4m3_b128g matvec_sk T=4,U=4,R=4|2,3
+    34.624 ms   6.7%     20x  min   1666.8 us  matmul [5120→248320] f16 matvec_sk T=4,U=4,R=4|2,3
+    29.346 ms   5.7%    960x  min     26.3 us  matmul [5120→6144] f8e4m3_b128g matvec_sk T=4,U=4,R=4|2,3
+    16.808 ms   3.3%    320x  min     49.5 us  matmul [5120→12288] f8e4m3_b128g matvec_sk T=4,U=4,R=4|2,3
+    15.953 ms   3.1%    960x  min     14.3 us  delta_rule delta_rule T=4,U=4,R=4|2,3
+    15.675 ms   3.0%   2560x  min      4.0 us  fused[Add]+RmsNorm main T=4,U=4,R=4|2,3
+    12.082 ms   2.3%   1920x  min      5.3 us  matmul [5120→48] f16 matvec_sk T=4,U=4,R=4|2,3
+     7.157 ms   1.4%    640x  min      9.8 us  matmul [5120→1024] f8e4m3_b128g matvec_sk T=4,U=4,R=4|2,3
+     4.896 ms   1.0%    960x  min      3.6 us  conv1d conv1d T=4,U=4,R=4|2,3
+     4.016 ms   0.8%    960x  min      3.0 us  RmsNorm+fused[Silu,Mul] main T=4,U=4,R=4|2,3
+     3.791 ms   0.7%    960x  min      2.3 us  batch[fused[Sigmoid] fused[Add,Softplus,Mul]] main T=4,U=4,R=4|2,3
+     3.045 ms   0.6%    320x  min      8.1 us  attention attn_decode_native T=4,U=4,R=4|2,3
+     2.609 ms   0.5%    320x  min      6.6 us  rope+qkv+cache_write rope_qkv T=4,U=4,R=4|2,3
+

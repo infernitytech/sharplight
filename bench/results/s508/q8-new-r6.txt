@@ -1,0 +1,4 @@
+device: cuda:0 NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition (DiscreteGpu, 97285 MiB)
+mtp k=0 depth=47: tg median 48.4 min 48.1 max 49.0 tok/s, prompt + 1 token 34 ms (min 34)
+mtp k=1 depth=47: tg median 75.5 min 75.0 max 76.0 tok/s, prompt + 1 token 34 ms (min 34) acceptance 0.79 (282/356)
+mtp k=3 depth=47: tg median 99.1 min 90.7 max 115.8 tok/s, prompt + 1 token 34 ms (min 33) acceptance 0.68 (427/630)

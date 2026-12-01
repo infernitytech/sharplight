@@ -1,0 +1,25 @@
+device: cuda:0 NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition (DiscreteGpu, 97285 MiB)
+decoder: MultiSequenceDecoder, slots 4, vocab 248320, device sampling: True, KV paged 512 x 16
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 20 steps after 5 warm-up steps; first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| 4 | 31.7 | 950 / 0 | 22.95 / 23.28, 22.91; mean 23.25 ± 0.13 |
+--- profile batch 4 (greedy)
+GPU time 491.16 ms
+   169.397 ms  34.5%   1280x  min    126.6 us  matmul2 [5120→17408]x2 f8e4m3_b128g fused[Silu,Mul] skinny gemm_sk T=4,U=4,R=4|2,3
+    83.898 ms  17.1%   1280x  min     63.0 us  matmul [17408→5120] f8e4m3_b128g skinny gemm_sk T=4,U=4,R=4|2,3
+    39.776 ms   8.1%    960x  min     40.2 us  matmul [5120→10240] f8e4m3_b128g skinny gemm_sk T=4,U=4,R=4|2,3
+    34.139 ms   7.0%   1280x  min     24.7 us  matmul [6144→5120] f8e4m3_b128g skinny gemm_sk T=4,U=4,R=4|2,3
+    31.826 ms   6.5%    960x  min     32.0 us  matmul [5120→6144] f8e4m3_b128g skinny gemm_sk T=4,U=4,R=4|2,3
+    31.697 ms   6.5%     20x  min   1582.9 us  matmul [5120→248320] f16 skinny gemm_sk T=4,U=4,R=4|2,3
+    17.123 ms   3.5%    320x  min     51.6 us  matmul [5120→12288] f8e4m3_b128g skinny gemm_sk T=4,U=4,R=4|2,3
+    14.554 ms   3.0%    960x  min     14.0 us  delta_rule delta_rule T=4,U=4,R=4|2,3
+    14.215 ms   2.9%   2560x  min      3.9 us  fused[Add]+RmsNorm main T=4,U=4,R=4|2,3
+    11.800 ms   2.4%   1920x  min      4.6 us  matmul [5120→48] f16 matvec_sk T=4,U=4,R=4|2,3
+     9.113 ms   1.9%    640x  min     12.3 us  matmul [5120→1024] f8e4m3_b128g skinny gemm_sk T=4,U=4,R=4|2,3
+     7.826 ms   1.6%   1280x  min      5.2 us  matmul [17408→5120] f8e4m3_b128g x→ranged f16 to_f16_ranged T=4,U=4,R=4|2,3
+     5.382 ms   1.1%   1280x  min      2.9 us  matmul [6144→5120] f8e4m3_b128g x→ranged f16 to_f16_ranged T=4,U=4,R=4|2,3
+     4.080 ms   0.8%    960x  min      3.5 us  conv1d conv1d T=4,U=4,R=4|2,3
+     4.053 ms   0.8%    960x  min      2.8 us  RmsNorm+fused[Silu,Mul] main T=4,U=4,R=4|2,3
+     3.764 ms   0.8%    960x  min      2.2 us  batch[fused[Sigmoid] fused[Add,Softplus,Mul]] main T=4,U=4,R=4|2,3
+

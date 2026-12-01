@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# benchmarks §277 (#603): CUDA graph edges vs barrier batches. Run from anywhere after building bench/onnx/OnnxBench and bench/BatchBench.
+# benchmarks §278 (#603): CUDA graph edges vs barrier batches. Run from anywhere after building bench/onnx/OnnxBench and bench/BatchBench.
 # BASE = another build's OnnxBench.dll (e.g. main before #603) for the bit-exactness check.
 cd "$(dirname "$0")/../../.."
 R=bench/results/s603
