@@ -274,6 +274,10 @@ byte-identical to `develop` ([benchmarks.md §53.7](benchmarks.md)).
   With `H_BIAS` the store adds a bias row, and with `H_XRS` it first undoes the row scales of a row-ranged copy (exact), so projections
   with biases (gpt-oss, Qwen2) take it from 1024 rows instead of gemm_cm2 (gpt-oss-20b prefill +2 % at 2048 / 8192 tokens,
   [benchmarks.md §61.5](benchmarks.md#61-llm-round-15-decode-step-projections-and-expert-gemms-the-native-f16-gemm-with-a-bias-store-2026-11-20)).
+  From compute capability 9.0 (`tensor_copies`) the prompt tiles run with tensor copies (`H_TMA`, 128-byte swizzled 2D maps over the x copy and
+  each weight matrix) and persistent blocks whose ring runs across their tiles, and a stage is refilled right after the last `ldmatrix`
+  of its K step: 9-12 % less time per launch at 2,048 rows, bit-identical per tile configuration ([benchmarks.md §270](benchmarks.md);
+  `SHARPLIGHT_NATIVE_F16_TMA=0` keeps `cp.async`).
   A decode form (`H_CFG` 2: 64 tokens x 64 or 32 weight rows, the narrower where 64-row tiles would leave a quarter of the SMs idle,
   four stages, no K split) serves 33-64 rows where gemm_cm2 split K and reduced, with the bias store, and a multi-output form of it
   (`MULTI`) runs q / k / v as one launch, each weight tile in one member's matrix: gpt-oss-20b at 64 sequences q / k / v + o 102 → 79 µs
