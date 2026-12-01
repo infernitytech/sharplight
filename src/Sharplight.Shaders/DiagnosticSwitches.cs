@@ -1123,7 +1123,7 @@ internal static class DiagnosticSwitches
 
     /// <summary>
     /// <c>SHARPLIGHT_NATIVE_F16_TMA=0</c> keeps the prompt tiles of the hand-written f16 GEMM on asynchronous copies where the device has
-    /// <c>tensor_copies</c> (default: tensor copies and persistent blocks, <c>H_TMA</c> of gemm_f16_native.cu; bit-identical).
+    /// <c>tensor_copies</c> (default: tensor copies and persistent blocks, <c>H_TMA</c> of gemm_f16_native.cu; bit-identical per tile configuration, the tile choice differs).
     /// </summary>
     public static bool NativeF16Tma { get; } = IsNotZero("SHARPLIGHT_NATIVE_F16_TMA");
 

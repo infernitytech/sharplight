@@ -1,0 +1,15 @@
+1 x execute_context_1(8192)_generation_0(0) (first 0 left out): GPU time per step 546.95 ms (annotated range), kernel sum 544.01 ms
+ 313.361 ms  57.6%   96.0x     3264.2 us/call  void cutlass::Kernel2<cutlass_80_tensorop_bf16_s16816gemm_relu_bf16_256x128_32x3_tn_align8>(cutlass_80_tensorop_bf16_s16816gemm_relu_bf16_256x128_32x3
+ 116.111 ms  21.3%   32.0x     3628.5 us/call  void cutlass::Kernel2<cutlass_80_tensorop_bf16_s16816gemm_relu_bf16_128x256_32x3_tn_align8>(cutlass_80_tensorop_bf16_s16816gemm_relu_bf16_128x256_32x3
+  87.497 ms  16.1%   32.0x     2734.3 us/call  void flash::flash_fwd_splitkv_kernel<Flash_fwd_kernel_traits<128, 64, 128, 4, false, false, cutlass::bfloat16_t, Flash_kernel_traits<128, 64, 128, 4, 
+  13.733 ms   2.5%   32.0x      429.1 us/call  triton_poi_fused_mul_silu_slice_1
+   5.920 ms   1.1%   32.0x      185.0 us/call  triton_red_fused_fused_add_rms_norm_2
+   2.820 ms   0.5%   32.0x       88.1 us/call  triton_red_fused_fused_add_rms_norm_0
+   2.055 ms   0.4%   31.0x       66.3 us/call  triton_poi_fused_add_cat_index_select_mul_split_split_with_sizes_sub_unsqueeze_view_4
+   1.945 ms   0.4%   32.0x       60.8 us/call  void vllm::reshape_and_cache_flash_kernel<__nv_bfloat16, __nv_bfloat16, (vllm::Fp8KVCacheDataType)0>(__nv_bfloat16 const*, __nv_bfloat16 const*, __nv_
+   0.329 ms   0.1%   31.0x       10.6 us/call  triton_poi_fused_add_cat_index_select_mul_split_split_with_sizes_sub_unsqueeze_view_3
+   0.099 ms   0.0%    1.0x       99.4 us/call  triton_red_fused__to_copy_embedding_rms_norm_0
+   0.079 ms   0.0%    1.0x       78.6 us/call  triton_poi_fused_add_cat_index_select_mul_split_split_with_sizes_sub_unsqueeze_view_2
+   0.018 ms   0.0%    4.0x        4.5 us/call  _apply_write_kernel
+   0.011 ms   0.0%    1.0x       11.2 us/call  _compute_slot_mappings_kernel
+   0.011 ms   0.0%    1.0x       10.7 us/call  triton_poi_fused_add_cat_index_select_mul_split_split_with_sizes_sub_unsqueeze_view_1

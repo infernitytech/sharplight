@@ -359,6 +359,39 @@ public sealed class CudaCodeTests
         }
     }
 
+    /// <summary>
+    /// The entries of the CUDA C++ kernels have no preprocessor directive between <c>extern "C"</c> and the opening brace, where
+    /// <see cref="NvrtcTranslator.WaitForPrevious"/> inserts the wait for the previous launch: a brace per branch would leave the other
+    /// branches without it (#500: gemm_f16_native's asynchronous copies read their inputs too early). The f16 GEMM gets that wait, so its
+    /// source, comments included, must not look like one that waits itself.
+    /// </summary>
+    [Fact]
+    public void KernelEntriesTakeTheWaitForThePreviousLaunch()
+    {
+        var assembly = typeof(SlangCompiler).Assembly;
+        string[] kernels = [.. assembly.GetManifestResourceNames().Where(n => n.EndsWith(".cu", StringComparison.Ordinal))];
+        Assert.NotEmpty(kernels);
+        bool f16 = false;
+        foreach (string kernel in kernels)
+        {
+            using var reader = new System.IO.StreamReader(assembly.GetManifestResourceStream(kernel)!);
+            string source = reader.ReadToEnd();
+            foreach (System.Text.RegularExpressions.Match entry in System.Text.RegularExpressions.Regex.Matches(source, @"extern\s+""C""\s+__global__[^{;]*\{"))
+            {
+                Assert.False(entry.Value.Contains("\n#", StringComparison.Ordinal), $"{kernel}: directive inside a kernel entry");
+            }
+
+            if (kernel.EndsWith("gemm_f16_native.cu", StringComparison.Ordinal))
+            {
+                f16 = true;
+                Assert.True(NvrtcTranslator.WaitForPrevious(ref source));
+                Assert.Contains("asm volatile(\"griddepcontrol.wait;", source, StringComparison.Ordinal);
+            }
+        }
+
+        Assert.True(f16);
+    }
+
     private static (CudaProvider Provider, DeviceInfo Info) NativeF16TensorCopyDevice()
     {
         var provider = new CudaProvider();

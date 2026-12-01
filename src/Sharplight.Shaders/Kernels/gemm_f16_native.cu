@@ -365,16 +365,20 @@ static __device__ __forceinline__ h_u32 h_walk_global(const HWalk& w, h_u32 m)
 }
 #endif
 
-extern "C" __global__ void __launch_bounds__(H_THREADS, H_CFG == 2 ? 2 : 1) gemm_f16_native(
+// One opening brace for both forms: the translator puts the wait for the previous launch after the entry's first brace
+// (NvrtcTranslator.WaitForPrevious), so a second one under #else would leave that form without it. That instruction's name must not
+// appear in this file either: the translator takes a source that has it for one that waits itself.
 #if H_TMA
-    const __grid_constant__ HParams p)
-{
-    extern __shared__ __align__(1024) unsigned char smem[];
+#define H_PARAM const __grid_constant__ HParams
+#define H_SMEM_ALIGN 1024
 #else
-    HParams p)
-{
-    extern __shared__ __align__(128) unsigned char smem[];
+#define H_PARAM HParams
+#define H_SMEM_ALIGN 128
 #endif
+
+extern "C" __global__ void __launch_bounds__(H_THREADS, H_CFG == 2 ? 2 : 1) gemm_f16_native(H_PARAM p)
+{
+    extern __shared__ __align__(H_SMEM_ALIGN) unsigned char smem[];
     const h_u32 tid = threadIdx.x, lane = tid & 31, warp = tid >> 5;
     const h_u32 wm = warp / H_WN, wn = warp % H_WN;
     const h_u32 nk = K / 64;
