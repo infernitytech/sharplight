@@ -659,9 +659,12 @@ public sealed partial class GraphLowerer
 
             var inGroup = group.ToHashSet();
             var external = group.SelectMany(n => n.Inputs).Where(v => v.Producer is null || !inGroup.Contains(v.Producer)).Distinct().ToList();
-            var conv = external.Select(v => v.Producer).OfType<Node>().FirstOrDefault(p => p.Op.Name == "Conv" && position.ContainsKey(p));
+            // The first conv whose output only the group reads, not just the first conv: a residual Add of two conv outputs whose
+            // shortcut conv has other readers (mobilenetv2's first residual of a stage reads the previous block's project conv first, #573).
+            var conv = external.Select(v => v.Producer).OfType<Node>()
+                .FirstOrDefault(p => p.Op.Name == "Conv" && position.ContainsKey(p) && consumers[p.Output].All(inGroup.Contains));
             if (conv is null || external.Count > MaxConvEpilogueArgs + 2 || _segmentOutputs.Contains(conv.Output) || conv.Output.Type != DataType.F32
-                || conv.Output.Shape.Rank != 4 || consumers[conv.Output].Any(c => !inGroup.Contains(c)))
+                || conv.Output.Shape.Rank != 4)
             {
                 continue;
             }

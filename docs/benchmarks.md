@@ -29572,3 +29572,73 @@ ConvConcatInputTests, ActivationPrecisionTests; 145 cases): pass on Vulkan by de
 `_TBK=32`, `_SHARED=0` or tile 1,2,1,64, and on CUDA. `ConvChannelsLastScaledTests` and `ConvConcatInputTests` now expect the scaled launches
 only where the form is on (they failed on Vulkan's default since #434), so run them with `SHARPLIGHT_CONV_CL_SCALED=1` to cover the kernel on Vulkan. The default run also
 passes on RADV (the host's iGPU, no speed measured).
+
+## 266. Residual Adds of two conv outputs fused into the project conv, Resize writes the scaled conv_cl input (#573): mobilenetv2 b1 stage launches 5 → 0 per pass, GPU 0.208 → 0.200 ms (-3.8 %), u2netp -2.1 %, yolov10n stages 2 + 3 → 2 + 1 per pass (-0.5 %), outputs identical (RTX PRO 4500 Blackwell, CUDA) (2026-12-01)
+
+Follow-up of §263 / §264. Under `MatrixPrecision.Fast` two kinds of scaled conv_cl inputs were still staged by `conv_cl_stage`:
+
+- **mobilenetv2's first residual of each stage** (5 per pass). ONNX writes it as `Add(shortcut, project)`, where the shortcut is the
+  previous block's project conv, which also feeds this block's expansion conv. `FoldConvEpilogues` took the *first* conv among the
+  group's inputs, found it read elsewhere and gave up, so the Add ran as a standalone generated kernel (`fused[Add] main`), and the next
+  block's expansion conv staged its output. It now takes the first conv that only the group reads (the project conv), so the Add is
+  that conv's store epilogue and the conv writes its readers' scaled form (`YS`, §260). All 10 residuals are fused now. The one
+  `fused[Add] main` left per pass is the classifier's bias Add. Picking the first *qualifying* conv keeps every previously fused group
+  as it was.
+- **Resize parts of concatenations** (yolov10n's PAN `/model.12`, `/model.15`, u2netp's decoder skips; #574's idea 1). `resize`
+  (spatial.slang, nearest and bilinear) takes the `YS` form like `pool` (§263: `conv_ys.slang`'s `ys_tile` / `ys_pack`, 16- or 8-channel
+  tiles, `YS_PS` / `YS_EN` for a concatenation's channel range), `LowerResize` asks `ScaledOutputFor`, and `WritesScaledOutput` lists
+  Resize, so a Resize part writes its range of the concatenation's scaled form (`resize … scaled out only`).
+
+Left per yolov10n pass: the first conv's output (`/model.0`, produced by conv_cm, which has no `YS` store: C = 3 input channels) and
+PSA's two halves of `/model.10/cv1` (one is a concatenation part, the other read whole by `attn.qkv` and by the residual Add; #574).
+
+### 266.1 Models (`bench/results/s573/ab.sh <main OnnxBench.dll>`, interleaved, 3-4 rounds, 60 runs, b1 / b8, `--fast-precision`; min ms / GPU min ms, best of the rounds; `bench/results/s573/ab.txt`)
+
+| model | main | branch | GPU |
+|---|---|---|---|
+| mobilenetv2-12 b1 | 0.224 / 0.208 | 0.212 / 0.200 | -3.8 % |
+| u2netp b1 | 2.972 / 2.661 | 2.945 / 2.603 | -2.1 % |
+| yolov10n b1 | 0.629 / 0.618 | 0.629 / 0.614 | -0.5 % |
+| yolo11n-face b1 | 0.645 / 0.619 | 0.643 / 0.616 | -0.5 % |
+| yolov8n-seg b1 | 1.277 / 0.769 | 1.271 / 0.764 | 0 (rounds overlap) |
+| resnet50-v1-12 b8 | 1.393 / 1.374 | 1.394 / 1.376 | 0 |
+
+Every round of mobilenetv2 and u2netp agreed (GPU 0.208 against 0.200-0.201 in all four rounds; u2netp 2.661-2.662 against
+2.603-2.610). `bench/results/s573/exact.txt` (`exact.sh <main dll>`): every output's max abs / max rel / rms is the same to the last
+digit on main and the branch for mobilenetv2 b1 / b2, yolov10n, resnet50 b1 / b8, segformer-b0, u2netp, yolo11n-face and yolov8n-seg.
+
+### 266.2 Profiles (`bench/results/s573/prof.sh <model> 1 main|branch`, `DLL=<main dll>` for main, 3 passes; launches per 3 passes)
+
+| | main | branch |
+|---|---|---|
+| mobilenetv2 `conv_cl_stage` | 15 | 0 |
+| mobilenetv2 `fused[Add] main` | 18 | 3 (the classifier's bias) |
+| yolov10n stages (whole + part) | 6 + 9 | 6 + 3 |
+| yolov10n `resize` | 6 (f32) | 6 (`scaled out only`) |
+| u2netp stages (whole + part) | 3 + 99 | 3 + 0 |
+| u2netp `resize` | 114 (f32) | 99 `scaled out only` + 15 f32 (not read by convs) |
+
+The profiled GPU-time sums moved by up to 20 % between runs of the same build on this shared host (clocks in profiling mode), so
+only the launch counts and the unprofiled A/B above are meaningful. The remaining yolov10n stages: `/model.0`'s SiLU output
+(whole; conv_cm producer), `/model.10/cv1`'s halves (one whole for `attn.qkv`, one part of the PSA concatenation; #574).
+
+### 266.3 Tests
+
+`ConvChannelsLastScaledTests.ScaledInputWrittenOnce` (Vulkan.Tests on CUDA, `SHARPLIGHT_TEST_PROVIDER=cuda`): new producers "resize"
+(nearest 2x, 64 channels, one reader / a segment output) and "linear-resize" (bilinear, 24 channels: 8-channel tiles, two readers),
+both without a staging, and "residual" (Add(shortcut conv, project conv), shortcut first and read by another conv; 64 and 32
+channels), with only the graph input staged. `ConcatPartsWrittenInPlace("upsample")`: a nearest Resize of a strided conv's map and a
+conv part, the Resize writing its range. 243 cases of ConvChannelsLast{Scaled,Code,}Tests, ConvConcatInputTests, ResizeTests,
+ConvEpilogueTests, ConvTests, PoolTests, ConcatSliceConvTests, ConvMatrixTests and SharedConcatBufferTests pass on CUDA;
+ConvChannelsLastScaledTests and ResizeTests also with `SHARPLIGHT_CONV_CL_SCALED_SHARED=0|stage` and `SHARPLIGHT_CONV_CL_SCALED_CONCAT=0`.
+Vulkan was not run (no Vulkan driver on this host; scaled conv_cl is off there by default, #468).
+
+### 266.4 Reproduce
+
+```bash
+SHARPLIGHT_TEST_PROVIDER=cuda dotnet Sharplight.Vulkan.Tests.dll -class Sharplight.Vulkan.Tests.ConvChannelsLastScaledTests -class Sharplight.Vulkan.Tests.ResizeTests
+ROUNDS=4 bench/results/s573/ab.sh <main OnnxBench.dll> mobilenetv2-12:1 yolov10n:1 resnet50-v1-12:8
+REF=ref/survey ROUNDS=3 bench/results/s573/ab.sh <main OnnxBench.dll> u2netp:1 yolo11n-face:1 yolov8n-seg:1
+bench/results/s573/exact.sh <main OnnxBench.dll> mobilenetv2-12:1 yolov10n:1 resnet50-v1-12:8
+DLL=<main OnnxBench.dll> bench/results/s573/prof.sh mobilenetv2-12 1 main; bench/results/s573/prof.sh mobilenetv2-12 1 branch
+```

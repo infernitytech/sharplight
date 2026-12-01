@@ -135,8 +135,10 @@ public sealed class ConvChannelsLastScaledTests
     /// and conv3; "add" conv2(y1) + y1 (the f32 output is read too); "output" y1 is also a graph output; "input" the graph input read
     /// by two convs (one shared stage, no producer). The split-K case is the 512-channel 7x7 map. Depthwise producers (groups ==
     /// channels, conv_dw) and pooling producers (<paramref name="producer"/> "maxpool" / "avgpool": 3x3, stride 2) write the form in
-    /// tiles of 16 or 8 channels (#566). One staging at most: the scaled producer's own input (the graph input); none where the
-    /// producer is depthwise or a pool.
+    /// tiles of 16 or 8 channels (#566), and so do Resize producers ("resize" nearest / "linear-resize" bilinear 2x upsampling, #573).
+    /// "residual" (#573): the value is Add(shortcut conv, project conv) with the shortcut first and read by another conv too
+    /// (mobilenetv2's first residual of a stage), which must still become the project conv's store epilogue and write the form.
+    /// One staging at most: the scaled producer's own input (the graph input); none where the producer is depthwise, a pool or a Resize.
     /// </summary>
     [Theory]
     [InlineData(64, 20, 64, 1, "one")]       // conv_cl store, both 8-channel items of a pixel per lane
@@ -154,6 +156,11 @@ public sealed class ConvChannelsLastScaledTests
     [InlineData(64, 20, 64, 1, "one", "maxpool")]
     [InlineData(24, 17, 24, 1, "two", "avgpool")]
     [InlineData(64, 17, 64, 1, "output", "maxpool")]
+    [InlineData(64, 10, 64, 1, "one", "resize")]         // nearest 2x upsample (yolov10n's FPN): 16-channel tiles
+    [InlineData(24, 9, 24, 1, "two", "linear-resize")]   // bilinear, 24 channels: 8-channel tiles, partial pixel tile
+    [InlineData(64, 10, 64, 1, "output", "resize")]
+    [InlineData(64, 20, 64, 1, "one", "residual")]       // shortcut conv + project conv: the Add is the project conv's epilogue
+    [InlineData(32, 20, 32, 1, "two", "residual")]
     public void ScaledInputWrittenOnce(int c, int hw, int o, int groups, string readers, string producer = "conv")
     {
         var tg = new TG();
@@ -167,7 +174,23 @@ public sealed class ConvChannelsLastScaledTests
         {
             var pool = Attributes.From(("mode", producer == "avgpool" ? "avg" : "max"), ("kernel", new long[] { 3, 3 }), ("strides", new long[] { 2, 2 }),
                 ("pads", new long[] { 1, 1, 1, 1 }));
-            var y1 = producer == "conv" ? tg.B.Unary("Relu", Conv(tg, x, c, o, 3, 1, 1, groups, name: "c1")) : tg.B.Emit1("Pool", [x], pool);
+            var resize = Attributes.From(("size", new long[] { 2 * hw, 2 * hw }), ("mode", producer == "linear-resize" ? "linear" : "nearest"),
+                ("coord", producer == "linear-resize" ? "half_pixel" : "asymmetric"), ("nearest_mode", "floor"));
+            Value Residual()
+            {
+                // mobilenetv2's first residual of a stage (#573): Add(shortcut, project) where the shortcut is a conv output read
+                // elsewhere too and comes first, so the epilogue fold must pick the project conv.
+                var shortcut = Conv(tg, x, c, o, 1, 1, 0, 1, name: "c0");
+                return tg.B.Add(shortcut, Conv(tg, tg.B.Unary("Relu", Conv(tg, shortcut, o, o, 3, 1, 1, 1, name: "c1a")), o, o, 1, 1, 0, 1, name: "c1b"));
+            }
+
+            var y1 = producer switch
+            {
+                "conv" => tg.B.Unary("Relu", Conv(tg, x, c, o, 3, 1, 1, groups, name: "c1")),
+                "resize" or "linear-resize" => tg.B.Emit1("Resize", [x], resize),
+                "residual" => Residual(),
+                _ => tg.B.Emit1("Pool", [x], pool),
+            };
             var y2 = Conv(tg, y1, o, readers == "add" ? o : 128, 3, 1, 1, 1, name: "c2");
             tg.B.Output("y", readers == "add" ? tg.B.Add(y2, y1) : y2);
             if (readers == "two")
@@ -190,7 +213,7 @@ public sealed class ConvChannelsLastScaledTests
         };
         // Two convolutions in a row: twice the single conv's TF32-class error.
         Check("Conv.channels-last.scaled.chain", tg.B.Build(), steps, 4e-3, 2e-3, $"C={c} {hw}x{hw} O={o} g{groups} {readers} {producer}", launched,
-            maxStages: readers == "input" || (producer == "conv" && groups != c) ? 1 : 0);
+            maxStages: readers == "input" || producer == "residual" || (producer == "conv" && groups != c) ? 1 : 0);
     }
 
     /// <summary>
@@ -201,7 +224,8 @@ public sealed class ConvChannelsLastScaledTests
     /// fourth part's conv; the concatenation read by two convs); "sppf" a conv and two 5x5 max pools of it; "mixed" a conv part, a
     /// Sigmoid part (staged into its range) and a depthwise conv part; "add" two conv parts, the first also read by an Add (its f32
     /// output stored too); "output" two conv parts, the second a segment output; "split" a 512-channel 7x7 map (split-K: the reduce
-    /// writes the range) and a 64-channel part. Stagings: the graph input's (shared) and the Sigmoid part's.
+    /// writes the range) and a 64-channel part; "upsample" a Resize of a strided conv's map and a conv part (#573). Stagings: the graph
+    /// input's (shared) and the Sigmoid part's.
     /// </summary>
     [Theory]
     [InlineData("c2f", 64, 20)]
@@ -211,6 +235,7 @@ public sealed class ConvChannelsLastScaledTests
     [InlineData("add", 64, 20)]
     [InlineData("output", 64, 20)]
     [InlineData("split", 512, 7)]
+    [InlineData("upsample", 64, 20)]
     public void ConcatPartsWrittenInPlace(string shape, int c, int hw)
     {
         var tg = new TG();
@@ -270,6 +295,16 @@ public sealed class ConvChannelsLastScaledTests
                 tg.B.Output("y2", y2);
                 channels = 64;
                 stages = 2;
+                break;
+            }
+
+            case "upsample":
+            {
+                // yolov10n's FPN (#573): a nearest 2x upsample of a strided conv's map and a conv part; the Resize writes its range.
+                var up = tg.B.Emit1("Resize", [Silu(Conv(tg, x, c, 64, 3, 2, 1, 1, name: "c1"))],
+                    Attributes.From(("size", new long[] { hw, hw }), ("mode", "nearest"), ("coord", "asymmetric"), ("nearest_mode", "floor")));
+                concat = tg.B.Concat(1, up, Silu(Conv(tg, x, c, 32, 1, 1, 0, 1, name: "c2")));
+                channels = 96;
                 break;
             }
 
