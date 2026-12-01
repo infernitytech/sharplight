@@ -152,6 +152,33 @@ and step times: artifact `logs/macos-ci-551-run46478640295.tar.gz`; the last run
   starts one, and `xunit-run.py` repeats the console's "Device teardown after the last test: N s" as a `device-teardown <name>` notice,
   which `read_ci_results.py --tests` prints, so the real teardown time on MoltenVK is readable without a token.
 
+#### First run with #576 + #578: [46554620458](https://github.com/infernitytech/sharplight/actions/runs/46554620458) (#579)
+
+08fb7c97 (#578's merge), queued 01:36 UTC on 2026-12-01, jobs 01:46-03:28; it predates #581 (driver pipeline cache still `store` on
+MoltenVK). **No suite printed "Foreground threads were left running"**, and the MoltenVK "other suites" job is green for the first time
+since #549 (mmq 93 / 93, quantized 539 / 538 / 0 / 1, remaining 978 / 916 / 0 / 62). The device teardown that `DeviceTeardown` now runs
+inside the test run:
+
+| Suite | Device teardown | Exit |
+| --- | --- | --- |
+| vulkan-core-tests | 67.3 s | 1: 246 failed tests (#580) |
+| vulkan-other-tests | 43.2 s | 0 |
+| vulkan-quant-tests | 5.2 s | 0 |
+| vulkan-mmq-tests | under 1 s (no notice) | 0 |
+
+- Teardowns this long explain the old exits: xUnit waits 10 s after the runner returns, so 43-67 s in `ProcessExit` always ended in the
+  "Foreground threads" exit. In 46533017556 core printed it too, after its 247 failures ("Waiting 10 seconds for foreground threads to
+  exit..." then the fatal line, then MoltenVK's device destruction); #395's "exit 1 with 0 failed tests" in core fits the same cause.
+- Core still exits 1, now only for its failed tests: 1107 / 860 / 246 / 1, the same pipeline-creation `ErrorInitializationFailed` and
+  `ErrorDeviceLost` set as 46533017556 (#580, read again by #588). Its `kernel-cache core` is 1513 MB in 35646 files with a 155 MB largest
+  entry (the driver blob, which core's cache did not hold before #552), `rest` 1338 MB with a 232 MB one.
+- The teardown includes the last driver cache save (size, size, data, write) of a blob of that size; since #581 MoltenVK keeps the
+  cache in memory and saves nothing, so the next run's `device-teardown` notices show what is left (pipeline and library destruction).
+  #582 reads them with the pipeline A/B.
+- Metal: 0 failed in every part (unit 17 / 15 / 0 / 2, core 1107 / 1106 / 0 / 1, attention 135 / 135, quantized 632 / 631 / 0 / 1,
+  remaining 843 / 754 / 0 / 89). Linux arm64: Cpu 2560 / 2450 / 0 / 110, `neon` tier 358 / 357 / 0 / 1. `read_ci_results.py --tests`
+  output: artifact `logs/macos-ci-579-run46554620458-tests.txt`.
+
 #### MoltenVK's pipeline cache blob (#581)
 
 Where the MoltenVK suites' time can go, read in the source of the bundled v1.4.2; **not measured on a Mac yet**:
