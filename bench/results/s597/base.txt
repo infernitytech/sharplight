@@ -1,0 +1,21 @@
+# #597 A/B (CUDA RTX PRO 4500, b1, --fast-precision, s589/envab.sh, 5 rounds): FRESH_ANCESTORS=0 = #589 rule, - = #595 (main)
+r1 yolo11n-face b1 SHARPLIGHT_ARENA_FRESH_ANCESTORS=0 min 0.615 gpu 0.59 rms 0.000204
+r1 yolo11n-face b1 - min 0.618 gpu 0.595 rms 0.000204
+r2 yolo11n-face b1 SHARPLIGHT_ARENA_FRESH_ANCESTORS=0 min 0.615 gpu 0.592 rms 0.000204
+r2 yolo11n-face b1 - min 0.619 gpu 0.596 rms 0.000204
+r3 yolo11n-face b1 SHARPLIGHT_ARENA_FRESH_ANCESTORS=0 min 0.614 gpu 0.59 rms 0.000204
+r3 yolo11n-face b1 - min 0.618 gpu 0.595 rms 0.000204
+r4 yolo11n-face b1 SHARPLIGHT_ARENA_FRESH_ANCESTORS=0 min 0.614 gpu 0.591 rms 0.000204
+r4 yolo11n-face b1 - min 0.618 gpu 0.595 rms 0.000204
+r5 yolo11n-face b1 SHARPLIGHT_ARENA_FRESH_ANCESTORS=0 min 0.615 gpu 0.59 rms 0.000204
+r5 yolo11n-face b1 - min 0.619 gpu 0.595 rms 0.000204
+r1 yolov8n-seg b1 SHARPLIGHT_ARENA_FRESH_ANCESTORS=0 min 1.213 gpu 0.736 rms 0.00174
+r1 yolov8n-seg b1 - min 1.22 gpu 0.744 rms 0.00174
+r2 yolov8n-seg b1 SHARPLIGHT_ARENA_FRESH_ANCESTORS=0 min 1.198 gpu 0.723 rms 0.00174
+r2 yolov8n-seg b1 - min 1.213 gpu 0.731 rms 0.00174
+r3 yolov8n-seg b1 SHARPLIGHT_ARENA_FRESH_ANCESTORS=0 min 1.242 gpu 0.723 rms 0.00174
+r3 yolov8n-seg b1 - min 1.228 gpu 0.745 rms 0.00174
+r4 yolov8n-seg b1 SHARPLIGHT_ARENA_FRESH_ANCESTORS=0 min 1.222 gpu 0.742 rms 0.00174
+r4 yolov8n-seg b1 - min 1.261 gpu 0.733 rms 0.00174
+r5 yolov8n-seg b1 SHARPLIGHT_ARENA_FRESH_ANCESTORS=0 min 1.195 gpu 0.721 rms 0.00174
+r5 yolov8n-seg b1 - min 1.216 gpu 0.738 rms 0.00174

@@ -30307,3 +30307,51 @@ CUDA_VISIBLE_DEVICES=0 PipelineBench <model> --workers 127.0.0.1:7191 --provider
   --gen 128 --reps 50 --prefill 128 --chunks 128 --tokens 8          # one GPU: the same without --workers
 bench/results/s442/run.sh ~/models/gguf/Qwen3-8B/Qwen3-8B-Q4_K_M.gguf q8b 1; python3 bench/results/s442/summary.py
 ```
+
+## 275. Arena placement (#597): no refinement of §272's ancestor rule recovers yolo11n-face without losing elsewhere; the head pairing is the greedy batcher's, so §272's rule stays (RTX PRO 4500 Blackwell, CUDA) (2026-12-01)
+
+Follow-up of §272, where yolo11n-face (+0.9 %) and yolov8n-seg (+1.9 %) gave back part of §271's gain. No code change: the experiments are
+in `bench/results/s597/variants.patch` (switch `SHARPLIGHT_ARENA_SETTLED_MODE`, plus a dump of `HazardTracker.Order`'s result in
+`CudaSegment.Record`, `SHARPLIGHT_TMP597_DUMP=file`).
+
+### 275.1 Cause
+
+The CUDA graph runs a hazard batch's launches side by side and joins them all before the next batch (`CudaSegment.LaunchBatches`), so a segment
+costs about the sum of each batch's slowest launch. Single-launch batches also keep programmatic dependent launches, so fewer batches can still
+be slower (yolov8n-seg: 92 batches under §271's rule, 89 under §272's). `HazardTracker.Order` fills batches greedily in program order. In the
+YOLO heads the split-K `gemm` / `reduce` launches of independent chains (yolo11n-face /model.19, /model.22 and the /model.23 cv2 / cv3 branches;
+yolov8n-seg /16, /18 and /22's box, mask and proto convs) can pair in many ways. Every placement rule pairs them differently
+(`batches.txt`: 6-9 differing multi-launch batches per model and rule). The pairing follows from which write-after-read hazards the placement
+leaves, not from the rule's intent, so a rule that suits one head loses on another model.
+
+### 275.2 Variants (GPU min ms; `base.txt`, `variants1.txt`, `variants2.txt`, `broad.txt`)
+
+- `direct`: an owner is settled only if its accessors are direct input producers of the unit, or lie more levels back than fresh bytes can.
+- `fallback`: §271's rule first, settled bytes only when that finds no place.
+- `prevlevel`: accessors on the previous level stay fresh.
+
+| model | §271 rule | §272 (main) | direct | direct + fallback |
+|---|---|---|---|---|
+| yolo11n-face (9-14 rounds) | 0.590-0.593 | 0.595-0.597 | **0.585-0.588** | 0.591-0.593 |
+| yolov8n-seg (median of 5-14 rounds) | 0.723 | 0.732 | 0.742 | 0.725 |
+| yolov10n | 0.608 | **0.602** | 0.608-0.609 | 0.607-0.610 |
+| dpt-hybrid-midas | 5.957-5.972 | **5.890-5.906** | 5.944-5.966 | 5.966-5.976 |
+| resnet101-duc-12 | 17.81-17.83 | **17.51-17.56** | 17.79-17.85 | 17.86-17.89 |
+| fasterrcnn-12-photo | 5.627-5.633 | **5.569-5.598** | 5.600-5.605 | 5.624-5.631 |
+| maskrcnn-12-photo | 10.39-10.41 | **10.27-10.29** | 10.32-10.36 | 10.35-10.38 |
+| yolov3-12 | 1.519-1.523 | 1.511-1.514 | **1.499-1.505** | 1.519-1.521 |
+| retinanet-9 | 3.596-3.600 | 3.554-3.560 | **3.542-3.548** | 3.569-3.575 |
+| scrfd-10g, ssd-10, segformer-b0, ppocrv5-det, depth-anything-v2-base | | | -0.4 to +0.7 % vs §272 | -0.6 to +1.4 % |
+
+`fallback` alone: yolo11n-face 0.596-0.597 (as §272); `prevlevel`: 0.596. yolov8n-seg is bimodal in every arm (0.72 or 0.74-0.77 per round),
+so only medians over many rounds separate the rules (§271 0.723, §272 0.732 over 14 rounds each). `direct` gains on yolo11n-face (-1.5 %),
+yolov3 and retinanet but loses 0.5-1.6 % on yolov10n, dpt, resnet101-duc and the R-CNNs, which §272 fixed. §272's rule stays. Making batch
+filling aware of launch durations / the critical path, so placement stops moving the head pairing, is follow-up #603.
+
+### 275.3 Reproduce
+
+```
+git apply bench/results/s597/variants.patch   # experiment switches, not for main
+REF=ref/survey ROUNDS=5 bench/results/s589/envab.sh "SHARPLIGHT_ARENA_FRESH_ANCESTORS=0 - SHARPLIGHT_ARENA_SETTLED_MODE=direct SHARPLIGHT_ARENA_SETTLED_MODE=direct,fallback" yolo11n-face:1 yolov8n-seg:1
+SHARPLIGHT_TMP597_DUMP=/tmp/order.txt dotnet bench/onnx/OnnxBench/bin/Release/net11.0/OnnxBench.dll ~/models/onnx/ref/survey/yolo11n-face.json cuda --fast-precision --batch 1 --runs 3
+```
