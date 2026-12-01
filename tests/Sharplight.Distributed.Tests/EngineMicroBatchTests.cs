@@ -84,6 +84,35 @@ public class EngineMicroBatchTests
         Assert.Equal(lanes, ChatModelOptions.AutomaticMicroBatches(slots, stages));
     }
 
+    /// <summary>
+    /// Stages of the automatic rule (#618): every device over a worker, distinct local GPUs in one process (benchmarks §286), never the CPU
+    /// provider or the same GPU twice.
+    /// </summary>
+    [Theory]
+    [InlineData("cuda:0", 1)]
+    [InlineData("cuda:0,cuda:1", 2)]
+    [InlineData("cuda:0,cuda:0", 1)]
+    [InlineData("cuda:0,cpu:0", 1)]
+    [InlineData("cpu:0,cpu:0", 1)]
+    [InlineData("cuda:0,cuda:1,vulkan:0=cuda:0", 2)]
+    [InlineData("cpu:0,remote:0", 2)]
+    [InlineData("cuda:0,cuda:1,remote:0", 3)]
+    public void ConcurrentStagesCountGpusAndWorkers(string devices, int stages)
+    {
+        // provider:index, optionally "=provider:index" naming the GPU (Uuid) another entry stands for.
+        var infos = devices.Split(',').Select(entry =>
+        {
+            string[] parts = entry.Split('=');
+            string[] id = parts[0].Split(':');
+            return new DeviceInfo
+            {
+                Provider = id[0], Index = int.Parse(id[1]), Name = entry, Kind = id[0] == "cpu" ? DeviceKind.Cpu : DeviceKind.DiscreteGpu,
+                Uuid = id[0] is "cpu" or "remote" ? null : parts.Length > 1 ? parts[1] : parts[0],
+            };
+        }).ToList();
+        Assert.Equal(stages, ChatModelOptions.ConcurrentStages(infos));
+    }
+
     /// <summary>The default (<see cref="ChatModelOptions.MicroBatches"/> = 0) gives a lane per stage over a worker from 32 slots, one below and in one process.</summary>
     [Theory]
     [InlineData(32, true, 2)]

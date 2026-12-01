@@ -164,7 +164,8 @@ workers' connections come from the `RemoteDevicePool` (`AddSharplightHosting()` 
 sets TLS and timeouts); a worker failure fails the model's requests with `SegmentWorkerException` until the model is loaded again.
 Over workers, `"microBatches": 2` (or the defaults' `microBatches`, `sharplight serve --micro-batches 2`) splits a chat model's slots over two
 scheduler lanes whose steps overlap on the stages (decode micro-batches, multinode.md; benchmarks §217). The default, 0, is automatic: one lane
-per pipeline stage over workers while each lane keeps at least 16 slots, else fewer (one in one process; benchmarks §274.1); `1` forces one lane.
+per pipeline stage over workers or several local GPUs while each lane keeps at least 16 slots, else fewer (one on a single device; benchmarks
+§274.1, §286); `1` forces one lane.
 
 The placement is decided each time a model loads, so `auto` follows the memory that is free at that moment. With `cpuOffload` a
 GPU placement gets the CPU as fallback for layers that do not fit. Chat models are sized exactly (`LlmModel.EstimateFootprint`);

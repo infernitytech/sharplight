@@ -81,19 +81,8 @@ public sealed class LlmChatModelLoader(ModelLoader loader, string name, string p
         return lanes;
     }
 
-    /// <summary>
-    /// Pipeline stages whose steps overlap for the automatic rule: the placement's devices when a remote segment worker is among them
-    /// (the measured case, benchmarks §274.1), else 1 — in one process on one device lanes only cost, and a split over several
-    /// local devices is unmeasured.
-    /// </summary>
-    private int ConcurrentStages()
-    {
-        var devs = load.Devices;
-        return devs.Count > 1 && devs.Any(d => d.Device.Info.Provider == RemoteProviderName) ? devs.Count : 1;
-    }
-
-    /// <summary>Provider name of segment-worker devices (<c>Sharplight.Distributed.RemoteProvider.ProviderName</c>).</summary>
-    private const string RemoteProviderName = "remote";
+    /// <summary>Pipeline stages whose steps overlap for the automatic rule (<see cref="ChatModelOptions.ConcurrentStages"/> of the placement's devices).</summary>
+    private int ConcurrentStages() => ChatModelOptions.ConcurrentStages([.. load.Devices.Select(d => d.Device.Info)]);
 
     private sealed class Prepared(LlmChatModelLoader owner, LlmModel model, ModelFootprint fp, long headBytes, long visionBytes, bool media,
         IReadOnlyList<MemoryRequirement> reqs, int lanes) : IPreparedModel

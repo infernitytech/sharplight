@@ -31152,3 +31152,40 @@ throttled loops) describe a thread count this runner cannot sustain. Fewer threa
 TinyLlama's dense f16 decode matvecs (`BenchTests.MatMulThroughput` f16 T=1, [5632 x 2048] / [2048 x 5632] / [2048 x 2048], p10)
 at 7 threads 0.53 / 0.66 / 0.25 ms before, 0.53 / 0.55 / 0.20 ms now; 14 threads 0.32 / 0.29 / 0.11 before, 0.32 / 0.31 / 0.13 now
 (one run each, noise level). They are ~500 µs ops with 64-ish items, where the completion count was never the cost.
+
+## 286. Engine decode micro-batches over two local GPUs in one process (#618): two lanes gain as over a segment worker (32 slots 1.08x, 64 slots 1.23x, 16 slots 0.94x), so the automatic rule counts distinct local GPUs as stages (2x RTX PRO 4500 Blackwell, CUDA) (2026-12-01)
+
+Follow-up of §274.1 (#602), whose automatic `microBatches` rule counted a placement's devices as stages only over a remote segment worker.
+Same host, model and settings (Qwen3-8B Q4_K_M, `--engine S --slots S --groups 1,2 --gen 128 --reps 50`, 64 random prompt tokens), but
+both stages in one process: `PipelineBench --devices 0,1` (new: one local stage per listed device; `--local-stages N` opens one device N
+times) with `CUDA_VISIBLE_DEVICES=0,1`, default even split, sampling on the last stage. Two runs on different processes
+(`bench/results/s618/run.sh <model> q8b <round>`, logs in `bench/results/s618/`, table by `python3 bench/results/s442/summary.py bench/results/s618`).
+
+| form | slots | 1 lane (S slots) tok/s | 2 lanes (S/2 each) tok/s | 2 lanes / 1 lane | ITL 1 lane → 2 lanes |
+|---|---:|---:|---:|---:|---:|
+| 2 GPUs, one process | 16 | 1,851 / 1,854 | 1,744 / 1,756 | 0.94x | 8.11 → 8.3 ms |
+| | 32 | 2,895 / 2,915 | 3,164 / 3,112 | 1.08x | 9.6 → 8.9 ms |
+| | 64 | 3,673 / 3,681 | **4,511 / 4,534** | 1.23x | 14.9 → 11.7 ms |
+| 2 GPUs, coordinator + worker (§274.1) | 16 | 1,730 / 1,734 | 1,603 / 1,614 | 0.93x | 8.5 → 9.1 ms |
+| | 32 | 2,629 / 2,662 | 2,907 / 2,914 | 1.10x | 10.5 → 9.5 ms |
+| | 64 | 3,319 / 3,383 | 4,440 / 4,482 | 1.33x | 16.3 → 12.2 ms |
+| one GPU (§274.1) | 16 / 32 / 64 | 1,812 / 2,672 / 3,425 | 1,099 / 2,025 / 2,892 | 0.61-0.85x | |
+
+- The lanes overlap the two GPUs in one process as they do over a worker: each lane's thread runs its step through both devices, and the
+  devices' segments of different decoders (different compiled models, `CudaDevice.PendingOf`) run side by side. Raw `decode G=2` steps match
+  the two-process ones (two groups of 8: 12.2-12.8 ms per round in one process, 11.5-12.2 ms over the worker).
+- One lane is 7-10 % faster in one process (no TCP round trip, 0.2-0.9 ms per execution over loopback in §274), so the same two lanes give a
+  slightly smaller ratio at 64 slots (1.23x vs 1.33x) at higher absolute speed (4,522 vs 4,461 tok/s).
+- The ≥ 16-slots-per-lane rule picks two lanes exactly where they gain here too (32 slots 1.08x, 64 slots 1.23x) and leaves 16 slots
+  (0.94x) at one lane.
+
+Default since #618: `ChatModelOptions.ConcurrentStages` counts the distinct local devices other than the native CPU provider as stages
+(`device: "cuda:0,cuda:1"`-style placements; the same GPU twice, or under two providers by `DeviceInfo.Uuid`, is one stage); over a worker
+every device still counts. A CPU stage next to GPUs (`cpuOffload`, CPU + GPU splits) keeps one lane: unmeasured, and the CPU stage's threads
+would compete with the lanes' own.
+
+```
+CUDA_VISIBLE_DEVICES=0,1 PipelineBench <model> --devices 0,1 --provider cuda --slots S --sizes S/2,S --groups 1,2 --engine S \
+  --gen 128 --reps 50 --prefill 128 --chunks 128 --tokens 8
+bench/results/s618/run.sh ~/models/gguf/Qwen3-8B/Qwen3-8B-Q4_K_M.gguf q8b 1; python3 bench/results/s442/summary.py bench/results/s618
+```

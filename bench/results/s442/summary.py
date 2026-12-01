@@ -4,7 +4,7 @@ import glob, os, re, sys
 d = sys.argv[1] if len(sys.argv) > 1 else os.path.dirname(os.path.abspath(__file__))  # e.g. bench/results/s602
 rows = {}
 for f in sorted(glob.glob(os.path.join(d, "*-r*.txt"))):
-    m = re.match(r"(\w+)-(pipeline|one-gpu)-s(\d+)-r(\d+)\.txt", os.path.basename(f))
+    m = re.match(r"(\w+)-(pipeline|one-gpu|local2)-s(\d+)-r(\d+)\.txt", os.path.basename(f))
     if not m:
         continue
     model, form, slots, rnd = m.group(1), m.group(2), int(m.group(3)), m.group(4)

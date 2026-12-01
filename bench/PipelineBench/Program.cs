@@ -1,8 +1,9 @@
-// PipelineBench <model> [--workers h:p,h:p] [--local-stages N] [--provider cpu|cuda|vulkan] [--remote-only] [--slots 8] [--ctx 512]
+// PipelineBench <model> [--workers h:p,h:p] [--local-stages N | --devices 0,1] [--provider cpu|cuda|vulkan] [--remote-only] [--slots 8] [--ctx 512]
 //               [--depth 64] [--sizes 1,4,8] [--groups 1,2] [--reps 20] [--prefill 512] [--chunks 512,128] [--tokens 16]
 //               [--split 1,4] (one share per stage) [--boundary f32|f16|bf16] (boundary values on the wire)
 //               [--engine 8 --gen 64] (serving through InferenceEngine lanes, one per group)
-// Stages: the local device (or --local-stages copies of it: the same split in one process), then the segment workers.
+// Stages: the local device (or --local-stages copies of it: the same split in one process; or --devices i,j: several local devices of the
+// provider, by position in its list, one stage each in one process), then the segment workers.
 // 1. greedy tokens of one sequence (compare runs for correctness);
 // 2. decode: for each micro-batch count G and batch size B, G multi-sequence decoders (B/G rows each) step concurrently from G threads
 //    through the same stages, so one group's step runs on one stage while another's runs on the next; aggregate tokens/s;
@@ -93,8 +94,18 @@ var provider = services.GetRequiredService<ExecutionProviderCatalog>().Discover(
 int localStages = argv.Contains("--remote-only") ? 0 : int.Parse(Opt("--local-stages", "1")!);
 // --device i: the position in the provider's device list (default: the first discrete GPU, else the first device).
 int? deviceIndex = Opt("--device") is { } position ? int.Parse(position) : null;
-var localDevice = localStages > 0 ? BenchDevices.Select(provider, deviceIndex) : null;
-var local = Enumerable.Range(0, localStages).Select(_ => provider.OpenDevice(localDevice!)).ToList();
+List<IComputeDevice> local;
+if (Opt("--devices") is { } deviceList && localStages > 0)
+{
+    // Several local devices (e.g. two GPUs in one process): one stage per listed position.
+    local = [.. deviceList.Split(',').Select(p => provider.OpenDevice(BenchDevices.Select(provider, int.Parse(p))))];
+}
+else
+{
+    var localDevice = localStages > 0 ? BenchDevices.Select(provider, deviceIndex) : null;
+    local = [.. Enumerable.Range(0, localStages).Select(_ => provider.OpenDevice(localDevice!))];
+}
+
 var workers = (Opt("--workers") ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries);
 using var remoteProvider = new RemoteProvider(new RemoteSegmentOptions
 {
@@ -102,7 +113,7 @@ using var remoteProvider = new RemoteProvider(new RemoteSegmentOptions
     BoundaryPrecision = RemoteSegmentOptions.ParseBoundaryPrecision(Opt("--boundary") ?? Environment.GetEnvironmentVariable("SHARPLIGHT_REMOTE_BOUNDARY")),
 });
 var remote = workers.Length > 0 ? remoteProvider.OpenAll() : [];
-var devices = local.Cast<IComputeDevice>().Concat(remote).ToList();
+var devices = local.Concat(remote).ToList();
 int slots = int.Parse(Opt("--slots", "8")!);
 int ctx = int.Parse(Opt("--ctx", "512")!);
 int depth = int.Parse(Opt("--depth", "64")!);

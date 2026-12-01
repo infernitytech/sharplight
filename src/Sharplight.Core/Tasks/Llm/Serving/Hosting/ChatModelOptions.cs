@@ -1,5 +1,6 @@
 using Sharplight.Llm.Serving.Chat;
 using Sharplight.Llm.Serving.Speculative;
+using Sharplight.Runtime;
 
 namespace Sharplight.Llm.Serving.Hosting;
 
@@ -38,7 +39,8 @@ public sealed class ChatModelOptions
     /// share of the paged KV cache), stepping as soon as its previous step returned (<see cref="InferenceEngine(IReadOnlyList{IBatchDecoder}, ITokenizer, EngineOptions?)"/>).
     /// Over a pipeline of stages (remote segment workers, docs/multinode.md) the lanes' steps overlap on the stages; in one process on one
     /// device they only cost the other lanes' activation memory. 0 (default): automatic, <see cref="AutomaticMicroBatches"/> over the
-    /// placement's pipeline stages when one of them is a remote segment worker, else one lane. Ignored (one lane) for speculative decoding.
+    /// placement's pipeline stages (<see cref="ConcurrentStages"/>: remote segment workers or several local GPUs), else one lane. Ignored
+    /// (one lane) for speculative decoding.
     /// </summary>
     public int MicroBatches { get; set; }
 
@@ -54,6 +56,31 @@ public sealed class ChatModelOptions
     /// <param name="slots">Slots of the model's engine.</param>
     /// <param name="stages">Pipeline stages that run concurrently (1 in one process).</param>
     public static int AutomaticMicroBatches(int slots, int stages) => Math.Max(1, Math.Min(stages, slots / AutomaticLaneSlots));
+
+    /// <summary>
+    /// Pipeline stages of a placement whose steps overlap, for <see cref="AutomaticMicroBatches"/>: every device when one of them is a
+    /// remote segment worker (provider <c>remote</c>; benchmarks §274.1), else the distinct local devices other than the native CPU provider
+    /// (several GPUs in one process, e.g. <c>cuda:0,cuda:1</c>: two lanes gain as over a worker, §286), else 1 — one device's lanes only cost,
+    /// and CPU stages next to GPUs are unmeasured. The same GPU listed twice (or under two providers, by <see cref="DeviceInfo.Uuid"/>) is
+    /// one stage.
+    /// </summary>
+    /// <param name="devices">The placement's devices in pipeline order.</param>
+    public static int ConcurrentStages(IReadOnlyList<DeviceInfo> devices)
+    {
+        if (devices.Count > 1 && devices.Any(d => d.Provider == RemoteProviderName))
+        {
+            return devices.Count;
+        }
+
+        int local = devices.Where(d => d.Provider != CpuProviderName).Select(d => d.Uuid ?? $"{d.Provider}:{d.Index}").Distinct().Count();
+        return Math.Max(1, local);
+    }
+
+    /// <summary>Provider name of segment-worker devices (<c>Sharplight.Distributed.RemoteProvider.ProviderName</c>).</summary>
+    private const string RemoteProviderName = "remote";
+
+    /// <summary>Provider name of the native CPU provider.</summary>
+    private const string CpuProviderName = "cpu";
     /// <summary>Scheduler settings of the model's engine.</summary>
     public EngineOptions Engine { get; set; } = new();
     /// <summary>Name reported by the API is the registration name; the other settings (chat template override, tool formats, default max tokens) apply.</summary>
