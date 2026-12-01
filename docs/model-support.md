@@ -871,7 +871,18 @@ On an RTX 4090 (#286, `SHARPLIGHT_TEST_PROVIDER=vulkan|cuda`), relative RMS of t
 
 pixtral-12b's text model (23.1 GiB of weights and state) does not fit a 24 GB card next to the tower, so 38 of its 43 placement groups ran on
 the GPU and the last 5 on the CPU (the tower entirely on the GPU); the test does this only after the placement without a fallback has failed. The
-test's GPU limits are 1e-2 and a near tie below 0.1 at step 16 or later. Not measured: pixtral-12b entirely on one GPU.
+test's GPU limits are 1e-2 and a near tie below 0.1 at step 16 or later.
+
+Entirely on one GPU (#498, 2026-12-01, RTX PRO 6000 Blackwell 96 GB, driver 610.57; no fallback device, the placement without one succeeded, i.e. no
+"Offloading the rest to the CPU"; device memory over the test class peaked 25.5 / 25.7 GiB above the idle level):
+
+| Checkpoint | Vulkan | CUDA |
+|---|---|---|
+| Ministral-3-3B-Instruct-2512-BF16 | 5.5e-3, 48 of 48 | 3.9e-3, 48 of 48 |
+| pixtral-12b BF16 | 6.3e-3, 64 of 64 | 4.2e-3, 64 of 64 |
+
+The embeddings are further from the reference than on the RTX 4090. That is not a later change: #286's commit (bef40069) gives the same figures to
+all printed digits on this card. The tower ran entirely on the GPU on both machines, so it is not the offload either; the cause was not traced further.
 
 **kimivl / kimik25 / kimik31 (#131, 2026-11-27).** MoonViT, the tower of Kimi-VL-A3B (`kimivl`, text `deepseek2`), Kimi K2.5 (`kimik25`, text
 `deepseek2`) and Kimi K3.1 (`kimik31`, text `kimi-k31`), all on the canonical `latent_decoder`, which now takes a vision tower (primary or `mmproj`
