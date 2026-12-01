@@ -79,7 +79,29 @@ public sealed class FitMemoryModeTests
         Assert.Equal(20 * GiB, memory.In(FitMemoryMode.Available).In(FitMemoryMode.Installed).UsableBytes);
     }
 
-    private static ServiceProvider Services(long cpuTotal, long cpuFree, long? discreteFree = null, FitMemoryMode mode = FitMemoryMode.Installed)
+    [Fact]
+    public void AvailableMode_WithUnknownFreeMemory_SaysSoOncePerDevice()
+    {
+        var log = new List<string>();
+        using var services = Services(cpuTotal: 64 * GiB, cpuFree: 8 * GiB, log: log.Add);
+        var manager = services.GetRequiredService<IModelHostManager>();
+
+        // vulkan:1 has no live figures; cpu:0 has.
+        var footprint = new ModelFootprint(GiB, 0, 0);
+        manager.PlanFit(footprint, "vulkan:1");
+        Assert.Empty(log);
+        var report = manager.PlanFit(footprint, "vulkan:1", memoryMode: FitMemoryMode.Available);
+        manager.PlanFit(footprint, "vulkan:1", memoryMode: FitMemoryMode.Available);
+        manager.PlanFit(footprint, "cpu", memoryMode: FitMemoryMode.Available);
+
+        var device = Assert.Single(report.Devices).Device;
+        Assert.True(device.IsFreeUnknown);
+        Assert.Equal(16 * GiB, device.UsableBytes);
+        Assert.Contains("vulkan:1", Assert.Single(log));
+    }
+
+    private static ServiceProvider Services(long cpuTotal, long cpuFree, long? discreteFree = null, FitMemoryMode mode = FitMemoryMode.Installed,
+        Action<string>? log = null)
     {
         var gpus = new ListedProvider("vulkan",
             [Device("vulkan", 0, "Discrete GPU", DeviceKind.DiscreteGpu, 24 * GiB), Device("vulkan", 1, "Integrated GPU", DeviceKind.IntegratedGpu, 16 * GiB)],
@@ -87,7 +109,11 @@ public sealed class FitMemoryModeTests
         var cpu = new ListedProvider("cpu", [Device("cpu", 0, "CPU", DeviceKind.Cpu, cpuTotal)], memory: _ => Live(cpuTotal, cpuFree));
         var services = new ServiceCollection();
         services.AddSingleton(new ExecutionProviderCatalog([gpus, cpu]));
-        services.AddSharplightHosting(options => options.FitMemory = mode);
+        services.AddSharplightHosting(options =>
+        {
+            options.FitMemory = mode;
+            options.Log = log;
+        });
         return services.BuildServiceProvider();
     }
 

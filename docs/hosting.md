@@ -196,11 +196,14 @@ host admits a load: fits, fits after unloading idle models (which ones), needs C
 same `FitPlanner` Studio uses for its fit badges.
 
 Devices the host has not opened yet are read live through `IExecutionProvider.QueryMemory` (#642), without opening them: the CPU's
-MemAvailable within the process's cgroup limit, CUDA GPUs' free memory from NVML (no CUDA context), Vulkan's VK_EXT_memory_budget of the
+available memory (Linux: MemAvailable within the process's cgroup limit; macOS: free, inactive and purgeable pages; Windows: free physical
+memory within the job object's limit), CUDA GPUs' free memory from NVML (no CUDA context), Vulkan's VK_EXT_memory_budget of the
 largest device-local heap; Metal and remote providers return null, which falls back to the installed memory. `PlanFit(..., memoryMode)` /
 `fitMemory` choose what `DeviceMemory.UsableBytes` (the "fits this machine" figure, also the `auto` GPU choice) counts:
 `FitMemoryMode.Installed` the capacity once the host's own models are unloaded (the installed RAM / VRAM where nothing else is known),
-`FitMemoryMode.Available` only the free memory, what other applications hold taken off. Studio has the same switch under *Settings >
+`FitMemoryMode.Available` only the free memory, what other applications hold taken off. Where the free
+memory is unknown (`DeviceMemory.IsFreeUnknown`, e.g. a Metal GPU that is not open), `Available` counts the installed memory too and
+`PlanFit` logs that once per device. Studio has the same switch under *Settings >
 Residency* ("Fit estimates count only free memory").
 
 `PlanFit(HostedModelOptions)` reads the footprint itself, with the settings the model would be hosted with, without opening a device or

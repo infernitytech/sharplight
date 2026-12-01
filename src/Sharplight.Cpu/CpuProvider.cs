@@ -46,7 +46,8 @@ public sealed class CpuProvider : IExecutionProvider
     /// <inheritdoc />
     /// <remarks>
     /// The host's memory as <see cref="CpuDevice"/> reports it: /proc/meminfo's MemTotal and MemAvailable (Linux), each bounded by the
-    /// process's control-group limit; null where the available memory is unknown.
+    /// process's control-group limit; the Mach virtual memory statistics (macOS); GlobalMemoryStatusEx within the job object's limit
+    /// (Windows). Null where the available memory is unknown.
     /// </remarks>
     public DeviceMemoryInfo? QueryMemory(DeviceInfo device)
     {

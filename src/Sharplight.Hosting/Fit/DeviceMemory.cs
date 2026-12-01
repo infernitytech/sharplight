@@ -28,6 +28,12 @@ public sealed record DeviceMemory(string Id, string Name, bool IsGpu, long Total
         ? (TotalBytes > 0 ? Math.Min(FreeBytes, TotalBytes) : FreeBytes)
         : CapacityBytes > 0 ? Math.Min(CapacityBytes, TotalBytes) : TotalBytes;
 
+    /// <summary>
+    /// <see cref="FreeBytes"/> is only the installed memory: no driver or operating system figure stands behind it, so what other
+    /// applications hold is not taken off and <see cref="FitMemoryMode.Available"/> counts the whole device.
+    /// </summary>
+    public bool IsFreeUnknown => !IsExact && FreeBytes >= TotalBytes;
+
     /// <summary>This entry with <see cref="Mode"/> set to <paramref name="mode"/>.</summary>
     /// <param name="mode">The figure <see cref="UsableBytes"/> counts.</param>
     public DeviceMemory In(FitMemoryMode mode) => Mode == mode ? this : this with { Mode = mode };

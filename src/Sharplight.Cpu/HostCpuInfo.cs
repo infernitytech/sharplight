@@ -5,8 +5,8 @@ using System.Text;
 namespace Sharplight.Cpu;
 
 /// <summary>
-/// Best-effort host description read from <c>/proc</c> (Linux) or <c>sysctl</c> (macOS); every query degrades to a neutral
-/// value elsewhere.
+/// Best-effort host description read from <c>/proc</c> (Linux), <c>sysctl</c> and the Mach statistics (macOS, <see cref="MacMemory"/>) or
+/// the Win32 memory status (Windows, <see cref="WindowsMemory"/>); every query degrades to a neutral value elsewhere.
 /// </summary>
 internal static unsafe partial class HostCpuInfo
 {
@@ -22,10 +22,20 @@ internal static unsafe partial class HostCpuInfo
 
     /// <summary>
     /// Host memory this process may use, in bytes: the smaller of the machine's memory and the memory limit of its control group
-    /// (containers: <c>free</c> and /proc/meminfo show the whole machine, the OOM killer enforces the cgroup limit). Null when unknown.
+    /// (containers: <c>free</c> and /proc/meminfo show the whole machine, the OOM killer enforces the cgroup limit; Windows: of its job object). Null when unknown.
     /// </summary>
     public static long? TotalMemory()
     {
+        if (OperatingSystem.IsMacOS())
+        {
+            return MacMemory.Total();
+        }
+
+        if (OperatingSystem.IsWindows())
+        {
+            return WindowsMemory.Total();
+        }
+
         long? machine = MemInfo("MemTotal");
         long? limit = CgroupLimit()?.Limit;
         return machine is null ? limit : limit is null ? machine : Math.Min(machine.Value, limit.Value);
@@ -33,10 +43,21 @@ internal static unsafe partial class HostCpuInfo
 
     /// <summary>
     /// Host memory this process can still allocate, in bytes: /proc/meminfo's MemAvailable, bounded by what the control group's limit
-    /// leaves (its usage minus reclaimable file cache, see <see cref="ReclaimableFileCache"/>). Null when unknown.
+    /// leaves (its usage minus reclaimable file cache, see <see cref="ReclaimableFileCache"/>);
+    /// macOS: the free, inactive and purgeable pages; Windows: the free physical memory within the job object's limit. Null when unknown.
     /// </summary>
     public static long? AvailableMemory()
     {
+        if (OperatingSystem.IsMacOS())
+        {
+            return MacMemory.Available();
+        }
+
+        if (OperatingSystem.IsWindows())
+        {
+            return WindowsMemory.Available();
+        }
+
         long? machine = MemInfo("MemAvailable");
         if (CgroupLimit() is not { } cgroup)
         {

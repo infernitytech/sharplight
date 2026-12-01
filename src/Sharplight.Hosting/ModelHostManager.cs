@@ -23,6 +23,8 @@ public sealed class ModelHostManager : IModelHostManager, IDisposable
     private readonly IServiceProvider _services;
     private readonly IHostedModelResolver? _resolver;
     private readonly ConcurrentDictionary<string, HostedModelSettings> _settings = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, bool> _freeUnknownLogged = new(StringComparer.Ordinal);
+    private readonly Action<string>? _log;
 
     /// <summary>Creates the host and registers the configured models (nothing is loaded yet).</summary>
     /// <param name="options">The hosting options.</param>
@@ -47,12 +49,13 @@ public sealed class ModelHostManager : IModelHostManager, IDisposable
         _services = services;
         _resolver = _options.OnDemand ? services.GetService<IHostedModelResolver>() : null;
         var logger = services.GetService<ILoggerFactory>()?.CreateLogger<ModelHostManager>();
+        _log = _options.Log ?? (logger is null ? null : message => logger.LogInformation("{Message}", message));
         Host = new ModelHost(new ModelHostOptions
         {
             ReserveBytes = _options.Reserve,
             MaxLoadedModels = _options.MaxLoadedModels,
             IdleTimeout = _options.IdleTimeout,
-            Log = _options.Log ?? (logger is null ? null : message => logger.LogInformation("{Message}", message)),
+            Log = _log,
             Resolve = _resolver is null ? null : ResolveOnDemand,
             Time = services.GetService<TimeProvider>() ?? TimeProvider.System,
         });
@@ -142,6 +145,12 @@ public sealed class ModelHostManager : IModelHostManager, IDisposable
             }
         }
 
+        var system = Devices.Cpu is { } cpu ? memory.First(entry => entry.Id == cpu.Id) : null;
+        if (mode == FitMemoryMode.Available)
+        {
+            LogUnknownFreeMemory(system is null ? targets : targets.Append(system));
+        }
+
         var residents = Host.List()
             .Where(model => model.State == ModelState.Loaded)
             .Select(model => new ResidentUsage(model.Name, model.Devices ?? [], Math.Max(model.ResidentBytes, model.EstimatedBytes),
@@ -151,7 +160,7 @@ public sealed class ModelHostManager : IModelHostManager, IDisposable
         {
             Footprint = footprint,
             Targets = targets,
-            SystemMemory = Devices.Cpu is { } cpu ? memory.First(entry => entry.Id == cpu.Id) : null,
+            SystemMemory = system,
             ReserveBytes = _options.Reserve,
             Residents = residents,
             CpuOffload = cpuOffload,
@@ -328,6 +337,16 @@ public sealed class ModelHostManager : IModelHostManager, IDisposable
         }
 
         return memory;
+    }
+
+    /// <summary>Says once per device that <see cref="FitMemoryMode.Available"/> has no free memory figure and counts the installed memory.</summary>
+    private void LogUnknownFreeMemory(IEnumerable<DeviceMemory> devices)
+    {
+        foreach (var device in devices.Where(device => device.IsFreeUnknown && _freeUnknownLogged.TryAdd(device.Id, true)))
+        {
+            _log?.Invoke($"The free memory of {device.Id} ({device.Name}) is unknown: fit planning counts its installed "
+                + $"{device.TotalBytes >> 20} MiB although only available memory was asked for.");
+        }
     }
 
     private static DeviceMemoryInfo? QueryMemory(HostDevice device)
