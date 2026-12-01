@@ -168,13 +168,14 @@ public class MiniCpmVVisionTests
     /// 3644 by only 0.027 logits at step 36 in transformers (float32), and the f16 rounding of the GPU's tower (see <see cref="GpuBound"/>; almost
     /// all of it in image token 59) moves that gap to -0.009 on an RTX 4090 (Vulkan). With an f32 tower (<c>matrix_f16</c> off) every language
     /// model keeps the token, and transformers itself flips it for one of 12 seeds of random half-ulp f16 errors on the tower's Linear inputs
-    /// (gaps -0.001 to 0.035), so it is noise, not a kernel error (#296).
+    /// (gaps -0.001 to 0.035), so it is noise, not a kernel error (#296). The text test against llama-mtmd-cli has the same step (#503); CUDA and the
+    /// Vulkan run on an RTX PRO 6000 Blackwell keep the token.
     /// </summary>
-    private static (int Step, int Other, float Gap)? GpuTie(string version, string size, bool fourX)
-        => version == "4.7" && size == "448x448" && !fourX ? (36, 3644, 0.02f) : null;
+    private static (int Step, int Token, int Other, float Gap)? GpuTie(string version, string size, bool fourX)
+        => version == "4.7" && size == "448x448" && !fourX ? (36, 7731, 3644, 0.02f) : null;
 
     private static void CheckAgainstReference(LlmModel model, string png, string refPath, string label, bool gpu, double gpuBound,
-        (int Step, int Other, float Gap)? gpuTie)
+        (int Step, int Token, int Other, float Gap)? gpuTie)
     {
         using var doc = System.Text.Json.JsonDocument.Parse(File.ReadAllBytes(refPath));
         var r = doc.RootElement;
@@ -220,15 +221,20 @@ public class MiniCpmVVisionTests
         }
 
         var greedy = r.GetProperty("greedy").EnumerateArray().Select(e => e.GetInt32()).ToArray();
+        if (gpuTie is { } known)
+        {
+            Assert.Equal(known.Token, greedy[known.Step]);
+        }
+
         var ours = new List<int>();
         int next = Enumerable.Range(0, logits.Length).MaxBy(i => logits[i]);
         var current = logits;
         while (ours.Count < greedy.Length)
         {
-            if (gpu && gpuTie is { } tie && ours.Count == tie.Step && next == tie.Other && current[next] - current[greedy[tie.Step]] < tie.Gap)
+            if (gpu && gpuTie is { } tie && ours.Count == tie.Step && next == tie.Other && current[next] - current[tie.Token] < tie.Gap)
             {
-                Console.Error.WriteLine($"  near tie at step {tie.Step}: {next} over {greedy[tie.Step]} by {current[next] - current[greedy[tie.Step]]:F4}; continuing with the reference token");
-                next = greedy[tie.Step];
+                Console.Error.WriteLine($"  near tie at step {tie.Step}: {next} over {tie.Token} by {current[next] - current[tie.Token]:F4}; continuing with the reference token");
+                next = tie.Token;
             }
 
             ours.Add(next);
@@ -268,14 +274,54 @@ public class MiniCpmVVisionTests
         // The GGUF's template takes the image marker in the text: right before it, where llama-mtmd-cli puts its marker; thinking off.
         var prompt = new ChatTemplate(model.ChatTemplate!, "", "").Render(
             [new ChatMessage("user", vision.Parameters.ImageToken + "Describe this image.")], addGenerationPrompt: true);
+        const int Count = 64;
+        var ids = new List<int>();
         var sb = new StringBuilder();
-        foreach (var t in gen.Generate(prompt, [image], new TextGenerationOptions { MaxNewTokens = 64, Sampling = SamplingOptions.Greedy }))
+        var tie = gpu ? GpuTie(version, $"{image.Width}x{image.Height}", fourX: false) : null;
+        bool flipped = false;
+        foreach (var t in gen.Generate(prompt, [image], Greedy(Count)))
         {
-            sb.Append(t.Text);
+            if (tie is { } at && ids.Count == at.Step && t.Id == at.Other)
+            {
+                // The session has not processed this token: the generation goes on from the reference's below.
+                flipped = true;
+                break;
+            }
+
+            AddToken(t);
+        }
+
+        if (flipped)
+        {
+            var (step, token, other, gap) = tie!.Value;
+            // The logits of that step, from the same generation stopped before its last token is processed.
+            using var probe = model.CreateSession(WellKnown.DecodeMultimodalGraph);
+            var prefix = new Generator(probe, model.Tokenizer, vision).Generate(prompt, [image], Greedy(step)).Where(t => t.Id >= 0).Select(t => t.Id).ToArray();
+            Assert.Equal(ids, prefix);
+            var logits = probe.Process([prefix[^1]]);
+            float lead = logits[other] - logits[token];
+            Console.Error.WriteLine($"  near tie at step {step}: {other} over {token} by {lead:F4}; continuing with the reference token");
+            Assert.True(lead < gap, $"step {step}: {other} over {token} by {lead}");
+            AddToken(new GeneratedToken(token, model.Tokenizer.Decode([token])));
+            foreach (var t in gen.Generate([token], Greedy(Count - step - 1)))
+            {
+                AddToken(t);
+            }
         }
 
         string text = sb.ToString();
         Console.Error.WriteLine($"MiniCPM-V {version} {file} ({(gpu ? "Vulkan" : "CPU")}): {text.ReplaceLineEndings(" ")}");
         Assert.Equal(version == "4.6" ? (sliced ? Tiled : Single) : (sliced ? Tiled47 : Single47), text);
+
+        void AddToken(GeneratedToken t)
+        {
+            sb.Append(t.Text);
+            if (t.Id >= 0)
+            {
+                ids.Add(t.Id);
+            }
+        }
+
+        static TextGenerationOptions Greedy(int count) => new() { MaxNewTokens = count, Sampling = SamplingOptions.Greedy };
     }
 }
