@@ -810,6 +810,31 @@ branch `macos/metal-r1`, round 2 (split-K `gemm_sg`, 8x8 flash attention, `int_d
   adds an async row per model. It stays off by default until a real Mac compares it with llama.cpp (the M1 VM is no reference:
   llama.cpp ran 3-11 tok/s there).
 
+  First main run with the switch (#639; run 46758648474, `a5597442`, `macos-15` M1 VM): the async smoke test passes, and so does the
+  whole GPU suite with `SHARPLIGHT_MTL_ASYNC=1` except one test: `metal-async-tests` 2986 tests, 2865 pass, 120 skip, 1 fail. The
+  four synchronous Metal suites of the same run were green (2986 tests together, 0 fail). The one failure,
+  `LoadThreadsTests.ForEach_is_cancelled_by_its_token`, has nothing to do with Metal: it is a race in the test on the 3-core VM (the worker
+  that takes item 5 can be preempted before it cancels while the other worker finishes items 6-999, so the loop ends with no item left
+  and completes normally). It passed in the synchronous "remaining classes" suite of the same run. So no test fails only with
+  asynchronous submission, and no missing `_pending.Wait()` showed up. Interleaved `--bench 128` on Qwen2.5-0.5B Q4_K_M (the
+  "metal-async" notices; async-single = `SHARPLIGHT_MTL_SINGLE_COMMAND_BUFFER=1`, i.e. without the first-64-launch command buffer):
+
+  | round | mode | prefill tok/s (median of 5) | decode tok/s (median) | GPU ms/step best / median | wall ms/step best |
+  |---|---|---|---|---|---|
+  | 1 | sync | 1542.5 | 55.60 | 15.19 / 17.49 | 15.65 |
+  | 1 | async | 1510.4 | 56.69 | 15.59 / 17.22 | 16.07 |
+  | 1 | async-single | 1488.4 | 59.60 | 15.15 / 16.32 | 15.86 |
+  | 2 | sync | 1536.0 | 54.85 | 16.09 / 17.59 | 16.63 |
+  | 2 | async | 1625.8 | 59.58 | 15.25 / 16.32 | 15.65 |
+  | 2 | async-single | 1659.6 | 65.46 | 13.67 / 14.95 | 13.98 |
+
+  Decode on the VM is GPU-bound: wall best minus GPU best is 0.3-0.7 ms of a 14-17 ms step in every mode, and that host gap is all that
+  asynchronous submission can hide. The GPU time itself moves more than that between rounds (best 13.7-16.1 ms). Within each round
+  both async modes decode at least as fast as sync (+2 to +9 % async, +7 to +19 % async-single), and async-single is the fastest
+  mode in both rounds. Prefill is mixed: async loses 2-4 % in round 1 and gains 6-8 % in round 2 (each round runs sync, async, async-single in that order). Two rounds on a
+  noisy paravirtual GPU do not settle whether the first-64-launch command buffer helps. The switch stays opt-in until a real Mac
+  measures it next to llama.cpp.
+
 **Round 2** (run 44031312716, branch `macos/metal-r2`): the GPU suite stays green on Metal (1486 pass, 0 fail, 40 skip) with
 split-K `gemm_sg`, the 8x8 flash attention and `int_dot`. Prefill of 512 tokens rises 20-64 % over round 1 (Qwen3-0.6B Q4_K_M
 811.9 -> 1331.5 tok/s, Qwen2.5-0.5B 1281 -> 1710); `int_dot` speeds up Q4_K_M decode by 5-25 % and leaves Q8_0 about equal
