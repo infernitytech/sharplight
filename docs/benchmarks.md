@@ -29998,7 +29998,7 @@ R-CNNs, yolov3): placement moves no arithmetic.
 `ActivationAllocatorTests` (Vulkan.Tests, no device): plain first fit without fresh levels and for values when `FreshValues` is off,
 older blocks before fresh ones, the free top before a fresh block for scratch, a fresh block rather than growth, the fresh part of a
 coalesced block skipped, values not through the free top. On CUDA (`SHARPLIGHT_TEST_PROVIDER=cuda`) the conv / concat / resize / pool /
-split-K classes (313 cases) pass; the whole suite: see the issue's summary.
+split-K classes (313 cases) pass, and so does the whole suite in 12 batches of classes (2745 cases, 79 skipped, 0 failed).
 
 ### 270.3 Reproduce
 
