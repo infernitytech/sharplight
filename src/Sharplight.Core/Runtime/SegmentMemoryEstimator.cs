@@ -10,6 +10,9 @@ namespace Sharplight.Runtime;
 /// </summary>
 internal sealed class SegmentMemoryEstimator
 {
+    /// <summary>Fewest rows per pass from which the GPU lowering keeps a decoded panel for codebook products.</summary>
+    private const int CodebookPanelMinRows = 9;
+
     private readonly PlacementOptions _options;
     private readonly int[] _groupOfNode;
     private readonly List<string> _groups = [];
@@ -17,6 +20,8 @@ internal sealed class SegmentMemoryEstimator
     /// <summary>Per node, the node whose output it views, or -1: views run where their input was produced.</summary>
     private readonly int[] _viewOf;
     private readonly List<ValueUse> _values = [];
+    /// <summary>Per node, scratch that lives while it runs: the decoded f16 panel of prompt-sized codebook products (#519).</summary>
+    private readonly long[] _scratch;
     private readonly Dictionary<string, (long Io, long Arena)> _known = [];
 
     /// <summary>A value of the graph: its bytes at the bounds, producing node (-1: graph input), reading nodes, the last reading node through views.</summary>
@@ -28,6 +33,7 @@ internal sealed class SegmentMemoryEstimator
         int count = graph.Nodes.Count;
         _groupOfNode = new int[count];
         _viewOf = new int[count];
+        _scratch = new long[count];
         var groupIndex = new Dictionary<string, int>();
         var producer = new Dictionary<Value, int>();
         var readers = new Dictionary<Value, List<int>>();
@@ -43,6 +49,13 @@ internal sealed class SegmentMemoryEstimator
 
             _groupOfNode[i] = g;
             _viewOf[i] = n.Op.Category == OpCategory.View && producer.TryGetValue(n.Inputs[0], out int source) ? source : -1;
+            if (n.Op.Name == "CodebookMatMul")
+            {
+                long n16 = n.Outputs[0].Shape[-1].Fixed * 2;
+                long k = n.Inputs[0].Shape[-1].Fixed;
+                _scratch[i] = PlacementPlanner.ValueBytes(n.Inputs[0], options.Compile) / (4 * k) >= CodebookPanelMinRows ? n16 * k : 0;
+            }
+
             foreach (var v in n.Inputs.Where(v => v.Kind is ValueKind.Input or ValueKind.Intermediate).Distinct())
             {
                 if (!readers.TryGetValue(v, out var list))
@@ -183,10 +196,10 @@ internal sealed class SegmentMemoryEstimator
 
         long alive = 0;
         long most = 0;
-        foreach (long c in change)
+        for (int i = 0; i <= count; i++)
         {
-            alive += c;
-            most = Math.Max(most, alive);
+            alive += change[i];
+            most = Math.Max(most, alive + (i < count && on(i) ? _scratch[i] : 0));
         }
 
         return most;

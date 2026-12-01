@@ -807,6 +807,7 @@ public sealed partial class GraphLowerer
                 Macros = halfMacros,
                 Coop = plan.Coop,
                 WorkgroupMatrix = plan.WorkgroupMatrix,
+                GemmOnly = plan.GemmOnly,
                 SplitRows = plan.SplitRows,
             };
         }
@@ -988,7 +989,7 @@ public sealed partial class GraphLowerer
     }
 
     /// <summary>Resolves operands, kernel format macros and which GEMM family applies to a MatMul node.</summary>
-    private MatMulPlan PlanMatMul(Node n, TensorRef x, TensorRef w)
+    private MatMulPlan PlanMatMul(Node n, TensorRef x, TensorRef w, bool gemmOnly = false)
     {
         long N = w.Shape[0];
         long K = w.Shape[1];
@@ -1070,6 +1071,7 @@ public sealed partial class GraphLowerer
             SplitActivationsOnly = splitActivations,
             WorkgroupMatrix = workgroupMatrix,
             SmallMatrix = smallMatrix,
+            GemmOnly = gemmOnly,
             SplitRows = splitRows,
         };
     }
@@ -1136,6 +1138,10 @@ public sealed partial class GraphLowerer
     }
 
 
+    /// <summary>The f32 matvec variants of <paramref name="p"/> (none with <see cref="MatMulPlan.GemmOnly"/>).</summary>
+    private List<KernelVariant> PlanMatvecVariants(MatMulPlan p)
+        => p.GemmOnly ? [] : MatvecVariants((entry, macros) => Lib("matmul.slang", entry, macros), p.Macros, p.N, p.K, p.RowCount, p.W.Type);
+
     /// <summary>One launch with matvec variants and GEMM variants that read f32 activations.</summary>
     private void EmitDirectMatMul(MatMulPlan p)
     {
@@ -1143,14 +1149,13 @@ public sealed partial class GraphLowerer
         if (!p.Coop)
         {
             Emit(MatMulLabel(p), [p.Node],
-                MemberMatvecVariants(p, m, [.. MatvecVariants((entry, macros) => Lib("matmul.slang", entry, macros), m, p.N, p.K, p.RowCount, p.W.Type),
-                    .. SimtGemmVariants(p)]),
+                MemberMatvecVariants(p, m, [.. PlanMatvecVariants(p), .. SimtGemmVariants(p)]),
                 [Pointer(p.X), Pointer(p.W), Pointer(p.Y), TokenArg(p.X, p.RowsPerLead)],
                 [p.X, p.W], [p.Y]);
             return;
         }
 
-        List<KernelVariant> variants = MatvecVariants((entry, macros) => Lib("matmul.slang", entry, macros), m, p.N, p.K, p.RowCount, p.W.Type);
+        List<KernelVariant> variants = PlanMatvecVariants(p);
         if (DiagnosticSwitches.Gemm2)
         {
             variants.AddRange(Gemm2Variants(p, m, _ => true));
@@ -1175,10 +1180,12 @@ public sealed partial class GraphLowerer
         var x = p.X;
         long K = p.K;
         long rowsPerLead = p.RowsPerLead;
-        Emit(MatMulLabel(p), [p.Node],
-            MemberMatvecVariants(p, p.Macros, MatvecVariants((entry, macros) => Lib("matmul.slang", entry, macros), p.Macros, p.N, K, p.RowCount, p.W.Type)),
-            [Pointer(x), Pointer(p.W), Pointer(p.Y), TokenArg(x, rowsPerLead)],
-            [x, p.W], [p.Y]);
+        if (!p.GemmOnly)
+        {
+            Emit(MatMulLabel(p), [p.Node], MemberMatvecVariants(p, p.Macros, PlanMatvecVariants(p)),
+                [Pointer(x), Pointer(p.W), Pointer(p.Y), TokenArg(x, rowsPerLead)],
+                [x, p.W], [p.Y]);
+        }
 
         var half = shared;
         if (half is null)

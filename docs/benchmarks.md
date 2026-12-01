@@ -28466,8 +28466,7 @@ products differ from the dense products by 1.3-4.6e-4 of their largest value wit
 
 ### 243.2 Not yet
 
-Vulkan is measured in §243.4; prompt-sized products (decode once into an f16 panel, then
-the dense GEMM), the CPU decode, and packages that store the dense fallback next to the codebook form (`sharplight-convert convert` writes
+Vulkan is measured in §243.4, prompt-sized products decode once into an f16 panel for the dense GEMMs since #519 (§243.5); the CPU decode, and packages that store the dense fallback next to the codebook form (`sharplight-convert convert` writes
 2.44 GiB for TinyLlama, the graphs read 636 MiB of it) are follow-ups.
 
 ### 243.3 Reproduce
@@ -28539,6 +28538,52 @@ codebooks in shared memory; the CPU's register decode on the same machine runs 4
 ```bash
 bench/results/s518/ab.sh nvidia|radeon <runs>          # CLI, codebook form against dense
 bench/results/s518/batch.sh 3 <BatchBench before> <BatchBench after>
+```
+
+### 243.5 Prompts on a decoded panel (#519): from 9 rows the weight is decoded once into an f16 panel for the dense GEMMs — CUDA prompts 3760 → 55600 tok/s (0.62x dense), Vulkan 3590 → 47600 (0.79x), CPU 620 → 1130 (0.96x) (2026-12-01)
+
+RTX PRO 6000 Blackwell Max-Q (driver 610.57), Ryzen 9950X (32 threads, host load 20-50 from other agents), TinyLlama AQLM 1x16.
+
+- GPU (`GraphLowerer.Codebook.cs`, shared by CUDA, Vulkan and Metal (not run there)): `codebook_decode` writes the [N, K] f16 weight into arena scratch, then
+  the dense path's library / native f16 GEMM and gemm_cm2 (SIMT where there are no matrix units) multiply it, with one shared f16 copy of x. The
+  decoded values are the dense fallback's (sums and products rounded as in the reference): 206 of the 210 panel products of `AqlmCodebookTests`
+  equal the device's dense product bit for bit on NVIDIA, the other four differ by ≤ 3.4e-7 (RADV: 202 of 210, ≤ 3.4e-8). RADV removes
+  `f16tof32(f32tof16(v))`, so the rounding is done on the bits (`cb_round`). `SHARPLIGHT_CODEBOOK_PANEL_MIN_ROWS=n` (0 off).
+- CPU (`CodebookMatMulOp` → `MatMulOp` with a `WeightRowDecoder`): GEMM panels of NR weight rows are decoded and interleaved per K block; nothing
+  is stored. From 24 rows on x86 vector tiers; never on the scalar tier (slower); 128 on NEON, not measured.
+  `SHARPLIGHT_CPU_CODEBOOK_GEMM_MIN_ROWS=n` (0 off). Interleaving eight rows by register transposes (`Gemm.InterleaveEight`, every `MatMulOp` GEMM that
+  does not prepack) took [2048 x 5632] at 32 rows from 785 to 423 µs; before it the GEMM only won above 32 rows.
+
+`--bench 512`, three interleaved rounds, median of the runs' prefill medians (`bench/results/s519/bench.txt`; its last block is one round of the final
+kernel, whose rounding changed after the three: 51067 tok/s on CUDA and 47187 on Vulkan, against the rounds' spread of 49200-55700 / 47400-47800):
+
+| prompt 512, tok/s | codebook kernels | decoded panel | dense fallback | panel / dense |
+|---|---|---|---|---|
+| CUDA | 3762 | 55649 | 89509 | 0.62 |
+| Vulkan | 3588 | 47592 | 60114 | 0.79 |
+| CPU | 623 | 1134 | 1180 | 0.96 |
+| RADV iGPU (prompt 128, one run) | 15.3 | 111 | 154 | 0.72 |
+
+Decode steps are unchanged (CUDA 1.80 ms, Vulkan 2.02 ms median). Peak process VRAM on CUDA 1592 → 1902 MiB (dense 3290); Vulkan 1014-1270 → 1271-1527
+(sampled, dense 3071). The panels are part of it (23 MB for TinyLlama's largest module; 470 MB for a [28672 x 8192] one), and the placement planner
+counts the largest of them as scratch. More kernels: 129 instead of 54 on CUDA, so a cold compile takes longer (5.2 s with 54 of 129 cached; dense ~6 s).
+
+Step time by rows (BatchBench, minimum wall ms of a step, median of three rounds, `batch.txt`, first panel row 9 against never):
+
+| rows | 9 | 10 | 12 | 14 | 16 | 17 | 20 | 24 | 32 | 48 | 64 |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| CUDA, codes → panel | 3.75 → 2.71 | 3.91 → 2.77 | 4.37 → 2.91 | 4.86 → 2.98 | 6.58 → 3.01 | 6.93 → 3.08 | 7.28 → 3.12 | 7.85 → 3.19 | 10.2 → 3.30 | 14.3 → 3.86 | 18.2 → 4.24 |
+| Vulkan, codes → panel | 4.58 → 3.52 | 4.57 → 3.60 | 5.12 → 3.69 | 5.39 → 3.73 | 6.18 → 3.92 | 7.57 → 4.10 | 7.71 → 3.92 | 8.21 → 4.06 | 11.0 → 4.14 | 15.1 → 4.40 | 20.0 → 4.86 |
+
+The panel wins at every row count tried, so it starts right above the row-exact kernels (1-8 rows, verification steps). Left out: the
+dense path's fused forms (dual gate / up, multi-output q / k / v, norm-written f16 copies), which with the decode make up the gap to it (#635).
+
+CPU by rows ([2048 x 5632] 1x65536, best of 50 µs, two runs, `cpu-rows.txt`): AVX-512 dots / GEMM 16 rows 304-312 / 312-315, 24 398-402 / 355-368, 64
+930-972 / 594-667, 256 3870 / 1820-1830; AVX2 crosses at 24-32; v128 at 16.
+
+```bash
+bench/results/s519/cli.sh 3 cuda vulkan cpu
+bench/results/s519/batch.sh 3 0 9
 ```
 
 ## 244. GEMM stores into concatenation slices (#462): not worth building — no surveyed ONNX model concatenates GEMM outputs into slices that a row / batch stride would fill in place (survey of 71 graphs; RTX PRO 4500 Blackwell, CUDA) (2026-11-30)

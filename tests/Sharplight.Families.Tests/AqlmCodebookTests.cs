@@ -32,6 +32,9 @@ public sealed class AqlmCodebookTests(ITestOutputHelper output)
     /// </summary>
     private const double DensePerplexity = 26.126;
 
+    /// <summary>Activation rows up to which the GPU runs codebook.slang's row-exact product; more rows take the decoded panel.</summary>
+    private const int GpuSingleRows = 8;
+
     public static TheoryData<string, string> Modules() => new()
     {
         { "aqlm-synth/aqlm-1x8-g8", "" },
@@ -85,8 +88,9 @@ public sealed class AqlmCodebookTests(ITestOutputHelper output)
                 {
                     // Half an ulp of the codebook type per weight, a few times over.
                     double bound = w.Codebook!.Codebooks.Type == DataType.BF16 ? 1e-2 : 2e-3;
-                    // One product per module runs every tile size of the GPU kernel (1..8 rows per workgroup, 9 = two tiles of 5).
-                    int[] rowCounts = ReferenceEquals(w, modules[0]) ? [1, 2, 3, 4, 5, 6, 7, 8, 9, 13, 16] : [1, 13];
+                    // One product per module runs every tile size of the GPU kernel (1..8 rows per workgroup); from 9 rows the GPU (24 on the CPU)
+                    // multiplies a decoded panel with the dense GEMMs (#519), whose forms change with the rows.
+                    int[] rowCounts = ReferenceEquals(w, modules[0]) ? [1, 2, 3, 4, 5, 6, 7, 8, 9, 13, 16, 24, 40, 70, 130, 260] : [1, 13, 130];
                     foreach (int rows in rowCounts)
                     {
                         var values = Activations(w, rows);
@@ -101,7 +105,15 @@ public sealed class AqlmCodebookTests(ITestOutputHelper output)
                             double denseError = RelativeError(gpuDense, dense);
                             line += $", {gpu.Info.Name} {gpuError:E2} (its dense path {denseError:E2})";
                             Assert.True(gpuError < Math.Max(bound, 2 * denseError), line);
-                            if (ReferenceEquals(w, modules[0]) && rows > 1)
+                            if (rows > GpuSingleRows)
+                            {
+                                // The panel holds the dense weight's f16 values: only the choice of GEMM may differ from the dense product's.
+                                double panelError = RelativeError(gpuCodebook, gpuDense);
+                                line += $", from its dense path {panelError:E2}";
+                                Assert.True(panelError < 2 * Math.Max(denseError, 1e-6), line);
+                            }
+
+                            if (ReferenceEquals(w, modules[0]) && rows is > 1 and <= GpuSingleRows)
                             {
                                 int k = values.Length / rows;
                                 int n = gpuCodebook.Length / rows;
@@ -167,6 +179,7 @@ public sealed class AqlmCodebookTests(ITestOutputHelper output)
             var ids = model.Tokenizer.Encode(DequantizedCheckpointParityTests.ParityText, addSpecial: true, parseSpecial: false);
             double nll = 0;
             Stopwatch clock;
+            float[] last;
             using (var session = model.CreateSession(WellKnown.DecodeGraph))
             {
                 float[] logits = [.. session.Process(ids.AsSpan(0, 1))];
@@ -178,6 +191,17 @@ public sealed class AqlmCodebookTests(ITestOutputHelper output)
                 }
 
                 clock.Stop();
+                last = logits;
+            }
+
+            // The same text as one prompt (decoded panels): the last row's logits must be those of the single-row steps.
+            using (var prompted = model.CreateSession(WellKnown.DecodeGraph))
+            {
+                float[] prefilled = [.. prompted.Process(ids)];
+                double squares = prefilled.Zip(last, (a, b) => (double)(a - b) * (a - b)).Sum();
+                double rms = Math.Sqrt(squares / prefilled.Length);
+                output.WriteLine($"prompt of {ids.Length} tokens: last logits {rms:E2} RMS from single-row steps");
+                Assert.True(rms < 0.1, $"prompt logits {rms:E2} RMS from single-row steps");
             }
 
             double perplexity = Math.Exp(nll / (ids.Length - 1));
@@ -260,8 +284,8 @@ public sealed class AqlmCodebookTests(ITestOutputHelper output)
             Devices = [new DeviceSlot { Device = device }],
             Compile = new CompileOptions
             {
-                MaxTokens = 16,
-                ContextLength = 16,
+                MaxTokens = 260,
+                ContextLength = 260,
                 DisabledFeatures = exactDense ? new HashSet<string> { DeviceFeatures.IntDot } : null,
             },
             ReservePerDevice = 0,

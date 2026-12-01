@@ -32,6 +32,18 @@ float cb_book(uint16_t h)
 #endif
 }
 
+/// v rounded to the codebook type, ties to even, by its bits: RADV removes f16tof32(f32tof16(v)) (#519).
+float cb_round(float v)
+{
+    uint bits = asuint(v);
+#if CB_BF16
+    return asfloat((bits + 0x7FFFu + ((bits >> 16) & 1u)) & 0xFFFF0000u);
+#else
+    // Below 2^-14 f16 is a grid of 2^-24.
+    return abs(v) < 6.103515625e-5 ? rint(v * 16777216.0) / 16777216.0 : asfloat((bits + 0x0FFFu + ((bits >> 13) & 1u)) & 0xFFFFE000u);
+#endif
+}
+
 /// The scale of output group o, rounded to the codebook type (as the reference dequantization reads it).
 float cb_scale(uint8_t* scales, uint o)
 {
@@ -42,12 +54,7 @@ float cb_scale(uint8_t* scales, uint o)
 #else
     float s = bf2f(((uint16_t*)scales)[o]);
 #endif
-#if CB_BF16
-    uint bits = asuint(s);
-    return asfloat((bits + 0x7FFFu + ((bits >> 16) & 1u)) & 0xFFFF0000u);
-#else
-    return f16tof32(f32tof16(s));
-#endif
+    return cb_round(s);
 }
 
 [shader("compute")]
@@ -142,3 +149,82 @@ void codebook_matmul(uint3 gid : SV_GroupID, uint3 tid : SV_GroupThreadID, unifo
         }
     }
 }
+
+#ifdef CB_LINE
+// The dense f16 weight of the product (#519): each thread decodes one input group of one output row per step, four steps apart by the
+// thread count. Sum and product are rounded to the codebook type as the reference dequantization rounds them (bf16 values then become f16).
+#define CB_DTHREADS 256
+#define CB_DSTEPS 4
+
+struct CodebookDecodeParams { uint8_t* codes; uint16_t* books; uint8_t* scales; uint16_t* w; };
+
+uint cb_half(float sum, float scale)
+{
+#if CB_C > 1
+    sum = cb_round(sum);
+#endif
+#if CB_BF16
+    return f32tof16(cb_round(sum * scale));
+#else
+    return f32tof16(sum * scale);
+#endif
+}
+
+[shader("compute")]
+[numthreads(CB_DTHREADS, 1, 1)]
+void codebook_decode(uint3 gid : SV_GroupID, uint3 tid : SV_GroupThreadID, uniform CodebookDecodeParams p)
+{
+    uint64_t first = (uint64_t(gid.y) * CB_LINE + gid.x) * (CB_DTHREADS * CB_DSTEPS) + tid.x;
+    [ForceUnroll]
+    for (uint step = 0; step < CB_DSTEPS; step++)
+    {
+        uint64_t item = first + step * CB_DTHREADS;
+        if (item < uint64_t(CB_N) * CB_GROUPS)
+        {
+            uint row = uint(item / CB_GROUPS);
+            uint g = uint(item % CB_GROUPS);
+            uint outGroup = row / CB_OG;
+            float w[CB_IG];
+            [ForceUnroll]
+            for (int b = 0; b < CB_IG; b++)
+            {
+                w[b] = 0;
+            }
+
+            [ForceUnroll]
+            for (int c = 0; c < CB_C; c++)
+            {
+                uint code = cb_code(p.codes, (outGroup * CB_GROUPS + g) * CB_C + c) & uint(CB_S - 1);
+                uint64_t base = (uint64_t(uint(c) * CB_S + code) * CB_OG + row % CB_OG) * CB_IG;
+#if CB_VEC
+                uint4 u = LOAD16A(p.books + base);
+                w[0] += cb_book(uint16_t(u.x & 0xFFFF)); w[1] += cb_book(uint16_t(u.x >> 16));
+                w[2] += cb_book(uint16_t(u.y & 0xFFFF)); w[3] += cb_book(uint16_t(u.y >> 16));
+                w[4] += cb_book(uint16_t(u.z & 0xFFFF)); w[5] += cb_book(uint16_t(u.z >> 16));
+                w[6] += cb_book(uint16_t(u.w & 0xFFFF)); w[7] += cb_book(uint16_t(u.w >> 16));
+#else
+                [ForceUnroll]
+                for (int b = 0; b < CB_IG; b++)
+                {
+                    w[b] += cb_book(p.books[base + b]);
+                }
+#endif
+            }
+
+            float scale = cb_scale(p.scales, outGroup);
+            uint64_t dst = item * CB_IG;
+#if CB_VEC
+            uint4 packed = uint4(cb_half(w[0], scale) | (cb_half(w[1], scale) << 16), cb_half(w[2], scale) | (cb_half(w[3], scale) << 16),
+                cb_half(w[4], scale) | (cb_half(w[5], scale) << 16), cb_half(w[6], scale) | (cb_half(w[7], scale) << 16));
+            STORE16A((uint4*)(p.w + dst), packed);
+#else
+            [ForceUnroll]
+            for (int b = 0; b < CB_IG; b++)
+            {
+                p.w[dst + b] = uint16_t(cb_half(w[b], scale));
+            }
+#endif
+        }
+    }
+}
+#endif

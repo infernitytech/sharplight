@@ -1,4 +1,5 @@
 using System.Runtime.CompilerServices;
+using System.Runtime.Intrinsics.X86;
 using Sharplight.Runtime;
 
 namespace Sharplight.Cpu;
@@ -125,6 +126,7 @@ internal sealed unsafe class MatMulOp : CpuOp
     private readonly Action<int> _prepackBody;
     private readonly bool _prepack;
     private readonly OutputEpilogue? _epilogue;
+    private readonly WeightRowDecoder? _decoder;
     private readonly Action<int> _epilogueBody;
     private float* _bprepacked;
     [ThreadStatic] private static float[]? s_acc;
@@ -162,8 +164,14 @@ internal sealed unsafe class MatMulOp : CpuOp
     /// into the GEMM's B layout once, on the first run that takes the GEMM path.
     /// </param>
     /// <param name="epilogue">Elementwise ops applied to the output (rows of <paramref name="y"/>), or null.</param>
-    public MatMulOp(TRef x, TRef w, TRef y, WeightFormat fmt, bool intDot, bool staticWeight = false, OutputEpilogue? epilogue = null)
+    /// <param name="decoder">
+    /// Produces the f32 weight rows of the GEMM path instead of reading them from <paramref name="w"/>, which then only gives the shape (format f32,
+    /// not static); every run must have at least <see cref="GemmMinRows"/> rows.
+    /// </param>
+    public MatMulOp(TRef x, TRef w, TRef y, WeightFormat fmt, bool intDot, bool staticWeight = false, OutputEpilogue? epilogue = null,
+        WeightRowDecoder? decoder = null)
     {
+        _decoder = decoder;
         _x = x;
         _w = w;
         _y = y;
@@ -610,8 +618,9 @@ internal sealed unsafe class MatMulOp : CpuOp
 
         long n0 = (long)panel * nr;
         int cols = (int)Math.Min(nr, _n - n0);
-        float* bpack = (float*)ThreadScratch.Get(ThreadScratch.Worker, ((long)kcMax * nr + kcMax) * sizeof(float));
+        float* bpack = (float*)ThreadScratch.Get(ThreadScratch.Worker, ((long)kcMax * nr + 8L * kcMax) * sizeof(float));
         float* row = bpack + (long)kcMax * nr;
+        float** src = stackalloc float*[8];
         float* y = (float*)_y.P;
         int bs = Quant.BlockSize(_fmt);
         int bb = Quant.BlockBytes(_fmt);
@@ -623,32 +632,43 @@ internal sealed unsafe class MatMulOp : CpuOp
                 bpack = _bprepacked + ((long)panel * _k + kb) * nr;
             }
 
-            for (int j = 0; j < nr && _bprepacked == null; j++)
+            for (int j = 0; j < nr && _bprepacked == null;)
             {
-                if (j < cols)
+                // Whole groups of eight rows are interleaved by register transposes (they are most of a decoded panel's time, #519).
+                int lanes = Avx.IsSupported && CpuIsa.Use256 && j + 8 <= cols ? 8 : 1;
+                for (int l = 0; l < lanes && j < cols; l++)
                 {
-                    float* src = row;
-                    if (_fmt == WeightFormat.F32)
+                    float* dst = row + (long)l * kcMax;
+                    src[l] = dst;
+                    if (_decoder is not null)
                     {
-                        src = (float*)(_w.P + (n0 + j) * _rowBytes) + kb;
+                        _decoder(n0 + j + l, kb, kc, dst);
+                    }
+                    else if (_fmt == WeightFormat.F32)
+                    {
+                        src[l] = (float*)(_w.P + (n0 + j + l) * _rowBytes) + kb;
                     }
                     else
                     {
-                        Quant.Dequantize(_fmt, _w.P + (n0 + j) * _rowBytes + kb / bs * bb, kc, row);
+                        Quant.Dequantize(_fmt, _w.P + (n0 + j + l) * _rowBytes + kb / bs * bb, kc, dst);
                     }
+                }
 
-                    for (int k = 0; k < kc; k++)
-                    {
-                        bpack[k * nr + j] = src[k];
-                    }
-                }
-                else
+                int interleaved = lanes == 8 ? kc & ~7 : 0;
+                if (interleaved > 0)
                 {
-                    for (int k = 0; k < kc; k++)
+                    Gemm.InterleaveEight(src, interleaved, bpack + j, nr);
+                }
+
+                for (int l = 0; l < lanes; l++)
+                {
+                    for (int k = interleaved; k < kc; k++)
                     {
-                        bpack[k * nr + j] = 0f;
+                        bpack[k * nr + j + l] = j < cols ? src[l][k] : 0f;
                     }
                 }
+
+                j += lanes;
             }
 
             bool accumulate = kb > 0;
