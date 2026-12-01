@@ -1,5 +1,6 @@
 using Sharplight.Models;
 using Sharplight.Runtime;
+using Sharplight.Storage;
 
 namespace Sharplight.Package;
 
@@ -63,6 +64,13 @@ public sealed record PrecompileOptions
     /// this model's kernels and pipelines.
     /// </summary>
     public bool UseUserKernelCache { get; init; }
+
+    /// <summary>
+    /// The storage layout the compiling devices keep their caches in (<see cref="DeviceOptions.Storage"/>: the per-user artifact store with
+    /// <see cref="UseUserKernelCache"/>, extracted shader sources, temporary driver files), or <see langword="null"/> for this process's
+    /// layout. Hosts that registered a layout (<c>services.AddSharplightStorage(...)</c>) pass it here.
+    /// </summary>
+    public StorageLayout? Storage { get; init; }
 
     /// <summary>Device features never to use (see <c>DeviceFeatures</c>); the stored code is keyed by the features in use.</summary>
     public IReadOnlyCollection<string> DisabledFeatures { get; init; } = [];

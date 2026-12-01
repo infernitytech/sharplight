@@ -408,6 +408,8 @@
               </Grid>
               <ToggleSwitch Content="Pin models loaded by hand (never evicted or unloaded for idleness)" IsChecked="{Binding PinManualLoads}" />
               <ToggleSwitch Content="Load library models on demand for API requests" IsChecked="{Binding LoadOnDemand}" />
+              <ToggleSwitch Content="Fit estimates count only free memory (not the installed RAM / VRAM)" IsChecked="{Binding FitAvailableMemoryOnly}" />
+              <TextBlock Classes="caption" TextWrapping="Wrap" Text="Off: a model fits when the machine has the memory once Studio's own models are unloaded, whatever other applications use. On: only the memory that is free right now counts." />
             </StackPanel>
           </Border>
           <!-- Engine -->

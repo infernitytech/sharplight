@@ -26,13 +26,21 @@ public sealed class FakeCodeProvider(IComputeDevice cpu, IReadOnlyList<string> d
 
     public IReadOnlyList<DeviceInfo> GetDevices() => [.. drivers.Select((driver, index) => new RecordingArtifactDevice(cpu, driver, index).Info)];
 
-    public IComputeDevice OpenDevice(DeviceInfo device, DeviceOptions? options = null) => new RecordingArtifactDevice(cpu, device.Driver, device.Index);
+    /// <summary>The options of every device opened and every portable compilation, in order.</summary>
+    public List<DeviceOptions?> Options { get; } = [];
+
+    public IComputeDevice OpenDevice(DeviceInfo device, DeviceOptions? options = null)
+    {
+        Options.Add(options);
+        return new RecordingArtifactDevice(cpu, device.Driver, device.Index);
+    }
 
     public bool CanCompileFor(DeviceProfile profile) => profile.Provider == Name;
 
     public Task<PortableCodeSet> CompilePortableAsync(PortableCompilationRequest request, CancellationToken cancellationToken = default)
     {
         PortableCalls++;
+        Options.Add(request.DeviceOptions);
         var device = new RecordingArtifactDevice(cpu);
         var artifacts = new CompilationArtifacts(request.Stored);
         request.Workload(device, artifacts, cancellationToken);

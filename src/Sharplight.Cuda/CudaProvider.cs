@@ -97,6 +97,30 @@ public sealed class CudaProvider(CudaProviderOptions? options = null) : IExecuti
     public IReadOnlyList<DeviceInfo> GetDevices() => [.. Usable().Select(x => x.Device.ToDeviceInfo(x.Index))];
 
     /// <inheritdoc />
+    /// <remarks>
+    /// NVML's free memory of the GPU (every process), read without a CUDA context; null where NVML is missing (it ships with the driver).
+    /// </remarks>
+    public DeviceMemoryInfo? QueryMemory(DeviceInfo device)
+    {
+        ArgumentNullException.ThrowIfNull(device);
+        var devices = s_devices.Value.Devices;
+        if (device.Provider != Name || device.Index < 0 || device.Index >= devices.Count)
+        {
+            return null;
+        }
+
+        if (Interop.NvmlApi.MemoryOf(devices[device.Index].Uuid) is not { } memory || memory.Total <= 0)
+        {
+            return null;
+        }
+
+        // NVML's total includes what the driver reserves; the opened device reports cuMemGetInfo's total, so keep that one.
+        long total = devices[device.Index].TotalMemory > 0 ? devices[device.Index].TotalMemory : memory.Total;
+        long usage = Math.Max(0, total - Math.Min(total, memory.Free));
+        return new DeviceMemoryInfo(total, total, usage, 0, true);
+    }
+
+    /// <inheritdoc />
     /// <exception cref="ArgumentException"><paramref name="device"/> was listed by another provider.</exception>
     public IComputeDevice OpenDevice(DeviceInfo device, DeviceOptions? options = null)
     {

@@ -58,7 +58,7 @@ internal sealed class CpuDevice : IComputeDevice
     {
         get
         {
-            // Bounded by the container's memory limit, which /proc/meminfo does not show.
+            // Bounded by the container's (or Windows job's) memory limit, which the machine's figures do not show.
             long available = HostCpuInfo.AvailableMemory() ?? Info.TotalMemory;
             return _options?.MemoryBudget is { } budget ? Math.Min(budget, available) : available;
         }
