@@ -53,13 +53,16 @@ partial speed-up.
 ### Job layout and the 240-minute timeouts (#549)
 
 Main runs 46355779625, 46391135587 and 46412148426 were cancelled at the job timeout of the single job that then held everything.
-A job cancelled this way loses every `::notice` / `::error` of its steps, the M1 micro benchmarks of its first minutes included.
+A job cancelled this way can lose every `::notice` / `::error` of its steps: 46412148426 kept only GitHub's own two annotations, while
+46391135587 and 46445244697 (the last run of the old layout) kept theirs, the M1 micro benchmarks included (#551).
 
 | Run | core | MMQ | quantized | remaining | Kernel cache saved |
 | --- | --- | --- | --- | --- | --- |
 | 46317118261 (9f5d78a7) | 67 min | 3 min | 9 min | 46 min | yes |
 | 46328547718 (77165114) | 90 min (box) | 17 min | 17 min | 60 min (box) | yes |
 | 46355779625, 46391135587, 46412148426 | 90 min (box) | 45 min (box) | 60 min (box) | cancelled after 35-38 min | no (skipped) |
+| 46445244697 (6fdc16aa) | 90 min (box) | 45 min (box) | 60 min (box) | cancelled after 34 min | no (skipped) |
+| 46478640295 (d94df97c, first with #549) | 120 min (box) | 22 min | 26 min | 75 min (box) | rest: yes; core: no (`gtar` failed) |
 
 - **Cold kernel caches.** 77165114 changed `cuda_mma.slang`, which `matmul`, `mmq`, `attention`, `moe`, `chunked` and other kernels
   include, dddcba32 changed `common.slang`: a kernel's cache key hashes every file it includes, so almost every kernel compiled again.
@@ -67,11 +70,34 @@ A job cancelled this way loses every `::notice` / `::error` of its steps, the M1
   runs restored the cache of 46328547718 and compiled everything again (the caches API shows no newer entry). It is `always()` now.
 - **Not explained by that alone:** MMQ took 17 min in 46328547718, whose kernels were cold too, and more than 45 min afterwards,
   while the Metal job's quantized part (which includes MMQ) stayed at 11 min through the same runs. That points at MoltenVK's
-  pipelines and not at Slang. Candidate, unmeasured: `VulkanDevice.SavePipelineCache` writes the whole driver blob (up to 256 MB,
+  pipelines and not at Slang. Candidate, unmeasured on MoltenVK: `VulkanDevice.SavePipelineCache` before #552 writes the whole driver blob (up to 256 MB,
   stale MSL included) after every compile that created a pipeline. The `kernel-cache` notices show the cache's size and its largest entries.
 
 The step boxes of `macos-arm64`, `macos-vulkan` and `macos-bench` now add up to less than their job timeouts, so a suite that
-hangs ends at its own box (`tools/xunit-run.py` annotates it) and the rest of the job is kept.
+hangs ends at its own box and the rest of the job is kept.
+
+#### First run with this layout: [46478640295](https://github.com/infernitytech/sharplight/actions/runs/46478640295) (#551)
+
+d94df97c, started 21:52 UTC on 2026-11-30, 130 minutes, red. It contains #350 and not #552 (batched pipeline cache saves). Raw annotations
+and step times: artifact `logs/macos-ci-551-run46478640295.tar.gz`; the last run of the old layout: `logs/macos-ci-551-run46445244697.tar.gz`.
+
+- **M1 micro benchmarks:** `macos-bench` took 17 minutes, all steps green, with every notice: int-dot `neon` / `neondot`, int-tile (2),
+  int-pack (2), int-gemm-sweep, silu, attention (4), cpu-vs-llama.cpp and cpu-profile.
+- **Counts:** Cpu 2560 tests (2450 pass, 110 skip) on macOS and Linux (`neon` tier 358: 357 / 1), MMQ 93 / 0, quantized 538 / 1. Core and
+  remaining wrote no result file. The Metal job had 9 failed tests, the same ones as in 46445244697 (#569).
+- **Boxes hit:** core (120 min) and remaining (75 min), both on caches restored from 46328547718, so mostly cold. One test of MMQ,
+  `MmqTests.NormThenGemms`, ran for at least 10 of the part's 22 minutes, and `Fp8GemmTests.ShortTilesBelowMaxTokensOptIn` for at least
+  8 of the quantized part's 26.
+- **Kernel cache save:** the step is green in both jobs, but only `rest` exists (caches API, 183 MiB). In `core` actions/cache warned
+  "Failed to save: gtar ... exit code 1", which does not fail the step. `read_ci_results.py --tests` lists such warnings as `cache-warning`.
+- **No `xunit-exit` for a timed-out step:** neither suite left one. The step timeout signals the step's shell; a local reproduction of
+  SIGINT + SIGTERM to that shell leaves `xunit-run.py` and the test process running, unannotated. A test process still writing to
+  `.kernel-cache` would explain `gtar`'s exit code in core; that part is not established (the same timeout did not break `rest`'s save).
+  The time-boxed suites now pass `--timeout` (3-5 minutes below the step's box): `xunit-run.py` stops the suite itself, annotates it
+  and exits with 124. It has not run on a macOS runner yet.
+- **Driver pipeline blob:** `kernel-cache rest` is 1135 MB in 21866 files with a largest entry of 223 MB, `core` 945 MB in 23625 files with
+  none over 304 KB. Before #552 a blob over 256 MB was removed from the store but still read from the driver after every compile that
+  created a pipeline, which fits core's missing entry and its time; it is an inference from the sizes, not a measurement.
 
 ## Vulkan through MoltenVK
 

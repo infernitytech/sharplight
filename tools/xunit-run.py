@@ -11,10 +11,14 @@ output is passed through unchanged and the command's exit code is returned (128 
 
 A step that passes but has tests over the -longRunning limit prints one ::notice (title "xunit-slow NAME") with xUnit's
 "[Long Running Test] 'name', Elapsed: hh:mm:ss" lines (#393: the MoltenVK core suite took 3389 to 3926 s instead of 1954 s, and
-green steps left nothing readable to say which test). When the step's timeout-minutes cancels it, the runner sends SIGINT or
-SIGTERM: the test command is stopped and the ::error is still printed, so a hang shows its long-running tests too.
+green steps left nothing readable to say which test).
 
-usage: xunit-run.py NAME COMMAND [ARG ...]
+--timeout MINUTES stops the test command after that time, prints the ::error (long-running tests and last lines included) and
+exits with 124. Set it a few minutes below the step's timeout-minutes: that timeout signals the shell around this script. Two suites
+it stopped in macos.yml run 46478640295 left no annotation, and the kernel cache save after one of them failed in tar (#551; a test
+process that still wrote to the cache is the likely cause). A SIGINT or SIGTERM that does arrive here stops the command the same way.
+
+usage: xunit-run.py [--timeout MINUTES] NAME COMMAND [ARG ...]
 """
 
 import collections
@@ -22,6 +26,7 @@ import re
 import signal
 import subprocess
 import sys
+import threading
 
 TAIL_LINES = 25
 SUSPICIOUS_LINES = 25
@@ -75,7 +80,18 @@ def cancel(signum, frame):
     raise Cancelled(signum)
 
 
+def stop(process, grace=10):
+    process.terminate()
+    try:
+        process.wait(timeout=grace)
+    except subprocess.TimeoutExpired:
+        process.kill()
+
+
 def main(argv):
+    minutes = None
+    if len(argv) >= 2 and argv[0] == "--timeout":
+        minutes, argv = float(argv[1]), argv[2:]
     if len(argv) < 2:
         print(__doc__, file=sys.stderr)
         return 2
@@ -88,6 +104,15 @@ def main(argv):
     signal.signal(signal.SIGTERM, cancel)
     signal.signal(signal.SIGINT, cancel)
     cancelled = None
+    expired = threading.Event()
+    timer = None
+    if minutes is not None:
+        def expire():
+            expired.set()
+            stop(process)
+        timer = threading.Timer(minutes * 60, expire)
+        timer.daemon = True
+        timer.start()
     try:
         for raw in process.stdout:
             sys.stdout.buffer.write(raw)
@@ -110,19 +135,24 @@ def main(argv):
             if SUSPICIOUS.search(line):
                 suspicious.append(line.strip())
         code = process.wait()
-    except Cancelled as stop:
-        cancelled = stop.signum
+    except Cancelled as cancel_signal:
+        cancelled = cancel_signal.signum
         signal.signal(signal.SIGTERM, signal.SIG_IGN)
         signal.signal(signal.SIGINT, signal.SIG_IGN)
-        process.terminate()
-        try:
-            process.wait(timeout=3)
-        except subprocess.TimeoutExpired:
-            process.kill()
-            process.wait()
+        stop(process, grace=3)
+        process.wait()
         code = -cancelled
+    if timer is not None:
+        timer.cancel()
+    timed_out = expired.is_set() and cancelled is None
+    if timed_out:
+        code = 124
     if code != 0:
         text = message(name, code, list(suspicious), list(tail))
+        if timed_out:
+            # A suite that hangs repeats its long-running lines: the tail can miss the tests that ran longest before.
+            slow = "".join(line[:LINE_CHARS] + "\n" for line in list(long_running.values())[-5:])
+            text = f"{name}: stopped after {minutes:g} minutes (--timeout)\n{slow}" + text
         if cancelled is not None:
             text = f"{name}: cancelled by signal {cancelled} (step timeout or job cancel)\n" + text
         print(f"\n::error title=xunit-exit {name}::{escape(text)}", flush=True)

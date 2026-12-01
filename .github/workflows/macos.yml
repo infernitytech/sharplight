@@ -128,28 +128,28 @@ jobs:
         timeout-minutes: 60
         env:
           SHARPLIGHT_TEST_PROVIDER: metal
-        run: python3 tools/xunit-run.py metal-core-tests dotnet tests/Sharplight.Vulkan.Tests/bin/Release/net11.0/Sharplight.Vulkan.Tests.dll -maxThreads 2 -longRunning 300 -result-xml "$RUNNER_TEMP/metal-core-tests.xml" ${{ env.VULKAN_CORE }}
+        run: python3 tools/xunit-run.py --timeout 55 metal-core-tests dotnet tests/Sharplight.Vulkan.Tests/bin/Release/net11.0/Sharplight.Vulkan.Tests.dll -maxThreads 2 -longRunning 300 -result-xml "$RUNNER_TEMP/metal-core-tests.xml" ${{ env.VULKAN_CORE }}
 
       - name: Metal kernel suite, attention
         if: success() || failure()
         timeout-minutes: 30
         env:
           SHARPLIGHT_TEST_PROVIDER: metal
-        run: python3 tools/xunit-run.py metal-attention-tests dotnet tests/Sharplight.Vulkan.Tests/bin/Release/net11.0/Sharplight.Vulkan.Tests.dll -maxThreads 2 -longRunning 300 -result-xml "$RUNNER_TEMP/metal-attention-tests.xml" ${{ env.METAL_ATTENTION }}
+        run: python3 tools/xunit-run.py --timeout 25 metal-attention-tests dotnet tests/Sharplight.Vulkan.Tests/bin/Release/net11.0/Sharplight.Vulkan.Tests.dll -maxThreads 2 -longRunning 300 -result-xml "$RUNNER_TEMP/metal-attention-tests.xml" ${{ env.METAL_ATTENTION }}
 
       - name: Metal kernel suite, quantized formats and data kernels
         if: success() || failure()
         timeout-minutes: 45
         env:
           SHARPLIGHT_TEST_PROVIDER: metal
-        run: python3 tools/xunit-run.py metal-quant-tests dotnet tests/Sharplight.Vulkan.Tests/bin/Release/net11.0/Sharplight.Vulkan.Tests.dll -maxThreads 2 -longRunning 300 -result-xml "$RUNNER_TEMP/metal-quant-tests.xml" ${{ env.VULKAN_QUANT }} ${{ env.VULKAN_MMQ }}
+        run: python3 tools/xunit-run.py --timeout 40 metal-quant-tests dotnet tests/Sharplight.Vulkan.Tests/bin/Release/net11.0/Sharplight.Vulkan.Tests.dll -maxThreads 2 -longRunning 300 -result-xml "$RUNNER_TEMP/metal-quant-tests.xml" ${{ env.VULKAN_QUANT }} ${{ env.VULKAN_MMQ }}
 
       - name: Metal kernel suite, remaining classes
         if: success() || failure()
         timeout-minutes: 45
         env:
           SHARPLIGHT_TEST_PROVIDER: metal
-        run: python3 tools/xunit-run.py metal-other-tests dotnet tests/Sharplight.Vulkan.Tests/bin/Release/net11.0/Sharplight.Vulkan.Tests.dll -maxThreads 2 -longRunning 300 -result-xml "$RUNNER_TEMP/metal-other-tests.xml" $(echo "${{ env.VULKAN_CORE }} ${{ env.VULKAN_MMQ }} ${{ env.VULKAN_QUANT }} ${{ env.METAL_ATTENTION }}" | sed 's/-class /-class- /g')
+        run: python3 tools/xunit-run.py --timeout 40 metal-other-tests dotnet tests/Sharplight.Vulkan.Tests/bin/Release/net11.0/Sharplight.Vulkan.Tests.dll -maxThreads 2 -longRunning 300 -result-xml "$RUNNER_TEMP/metal-other-tests.xml" $(echo "${{ env.VULKAN_CORE }} ${{ env.VULKAN_MMQ }} ${{ env.VULKAN_QUANT }} ${{ env.METAL_ATTENTION }}" | sed 's/-class /-class- /g')
 
       # Diagnostics: the stateful attention classes again with serial dispatches (no concurrency, no reliance on barrier placement).
       - name: Metal stateful attention, serial dispatches (diagnostics)
@@ -320,7 +320,7 @@ jobs:
       - name: Cpu suite
         if: success() || failure()
         timeout-minutes: 20
-        run: python3 tools/xunit-run.py cpu-tests dotnet tests/Sharplight.Cpu.Tests/bin/Release/net11.0/Sharplight.Cpu.Tests.dll -maxThreads 2 -result-xml "$RUNNER_TEMP/cpu-tests.xml"
+        run: python3 tools/xunit-run.py --timeout 17 cpu-tests dotnet tests/Sharplight.Cpu.Tests/bin/Release/net11.0/Sharplight.Cpu.Tests.dll -maxThreads 2 -result-xml "$RUNNER_TEMP/cpu-tests.xml"
 
       - name: Smoke model
         if: success() || failure()
@@ -354,7 +354,7 @@ jobs:
       - name: Vulkan suite, core (MoltenVK)
         if: success() || failure()
         timeout-minutes: 120
-        run: python3 tools/xunit-run.py vulkan-core-tests dotnet tests/Sharplight.Vulkan.Tests/bin/Release/net11.0/Sharplight.Vulkan.Tests.dll -maxThreads 2 -longRunning 300 -result-xml "$RUNNER_TEMP/vulkan-core-tests.xml" ${{ env.VULKAN_CORE }}
+        run: python3 tools/xunit-run.py --timeout 115 vulkan-core-tests dotnet tests/Sharplight.Vulkan.Tests/bin/Release/net11.0/Sharplight.Vulkan.Tests.dll -maxThreads 2 -longRunning 300 -result-xml "$RUNNER_TEMP/vulkan-core-tests.xml" ${{ env.VULKAN_CORE }}
 
       # Size of the kernel cache and of its largest entries (the driver pipeline cache blob, which every compile writes whole): #549.
       - name: Kernel cache size
@@ -418,17 +418,17 @@ jobs:
       - name: Vulkan suite, MMQ GEMMs (MoltenVK)
         if: success() || failure()
         timeout-minutes: 60
-        run: python3 tools/xunit-run.py vulkan-mmq-tests dotnet tests/Sharplight.Vulkan.Tests/bin/Release/net11.0/Sharplight.Vulkan.Tests.dll -maxThreads 2 -longRunning 300 -result-xml "$RUNNER_TEMP/vulkan-mmq-tests.xml" ${{ env.VULKAN_MMQ }}
+        run: python3 tools/xunit-run.py --timeout 55 vulkan-mmq-tests dotnet tests/Sharplight.Vulkan.Tests/bin/Release/net11.0/Sharplight.Vulkan.Tests.dll -maxThreads 2 -longRunning 300 -result-xml "$RUNNER_TEMP/vulkan-mmq-tests.xml" ${{ env.VULKAN_MMQ }}
 
       - name: Vulkan suite, quantized formats and data kernels (MoltenVK)
         if: success() || failure()
         timeout-minutes: 60
-        run: python3 tools/xunit-run.py vulkan-quant-tests dotnet tests/Sharplight.Vulkan.Tests/bin/Release/net11.0/Sharplight.Vulkan.Tests.dll -maxThreads 2 -longRunning 300 -result-xml "$RUNNER_TEMP/vulkan-quant-tests.xml" ${{ env.VULKAN_QUANT }}
+        run: python3 tools/xunit-run.py --timeout 55 vulkan-quant-tests dotnet tests/Sharplight.Vulkan.Tests/bin/Release/net11.0/Sharplight.Vulkan.Tests.dll -maxThreads 2 -longRunning 300 -result-xml "$RUNNER_TEMP/vulkan-quant-tests.xml" ${{ env.VULKAN_QUANT }}
 
       - name: Vulkan suite, remaining classes (MoltenVK)
         if: success() || failure()
         timeout-minutes: 75
-        run: python3 tools/xunit-run.py vulkan-other-tests dotnet tests/Sharplight.Vulkan.Tests/bin/Release/net11.0/Sharplight.Vulkan.Tests.dll -maxThreads 2 -longRunning 300 -result-xml "$RUNNER_TEMP/vulkan-other-tests.xml" $(echo "${{ env.VULKAN_CORE }} ${{ env.VULKAN_MMQ }} ${{ env.VULKAN_QUANT }}" | sed 's/-class /-class- /g')
+        run: python3 tools/xunit-run.py --timeout 70 vulkan-other-tests dotnet tests/Sharplight.Vulkan.Tests/bin/Release/net11.0/Sharplight.Vulkan.Tests.dll -maxThreads 2 -longRunning 300 -result-xml "$RUNNER_TEMP/vulkan-other-tests.xml" $(echo "${{ env.VULKAN_CORE }} ${{ env.VULKAN_MMQ }} ${{ env.VULKAN_QUANT }}" | sed 's/-class /-class- /g')
 
       # Size of the kernel cache and of its largest entries (the driver pipeline cache blob, which every compile writes whole): #549.
       - name: Kernel cache size
