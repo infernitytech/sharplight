@@ -26,6 +26,14 @@ public sealed class MetalCodeTests
     }
 
     [Fact]
+    public void SamplingKernelCompilesToMsl()
+    {
+        var macros = new Dictionary<string, string> { ["V"] = "1000", ["WG"] = "256", ["NC"] = "1024", ["VEC"] = "1" };
+        var source = MetalKernelSource.Parse(new SlangCompiler().CompileLibrary("sample.slang", "sample", ShaderTarget.Metal, macros));
+        Assert.Equal(256u, source.Threads);
+    }
+
+    [Fact]
     public void LibraryKernelCompilesToMslWithItsThreadgroupSize()
     {
         var compiler = new SlangCompiler();

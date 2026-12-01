@@ -211,7 +211,7 @@ public sealed class FailedGenerationTests
                 row.Span.Fill(float.NaN);
             }
         };
-        using var e = new InferenceEngine(d, new FakeTokenizer());
+        using var e = new InferenceEngine(d, new FakeTokenizer(), new EngineOptions { MaxQueue = 1000 });
         int errors = 0;
         var runs = Enumerable.Range(0, 300).Select(async i =>
         {

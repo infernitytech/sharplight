@@ -1014,3 +1014,6 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
 - The enterprise server lives in the private sibling repository `sharplight-server` (same workspace); it consumes the
   engine as NuGet packages and can build against this checkout with `-p:SharplightSource=local`. Keep engine API
   changes and their server callers in the same issue.
+- Failures of a generation must surface as errors (#660): providers throw `DeviceExecutionException` / `DeviceLostException` for failed work, samplers throw
+  `InvalidLogitsException` for rows without a finite value (device sampling returns token -1), `InferenceEngine.FailAll` drops idle contexts and published
+  KV blocks. Inject them in tests with `FakeBatchDecoder.Fault` / `Corrupt` / `ResetFault` (`FailedGenerationTests`).
