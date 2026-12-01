@@ -1,3 +1,4 @@
+using Sharplight.Architectures;
 using Sharplight.Graph;
 using Sharplight.Runtime;
 using Sharplight.Runtime.Experts;
@@ -19,8 +20,11 @@ public sealed class DiskExpertPredictionTests
     private const int Layers = 3;
 
     // Per layer: a dense product, then a routed MoE block (RmsNorm, router, top-k, softmax over the selected scores, gate / up / down).
-    private static ComputeGraph BuildGraph(FileWeights file, out Value x, out long denseBytes)
+    // With streams > 0 the residual is streams copies wide and the block input is mixed from them (hyper-connections) instead of normalized.
+    private static ComputeGraph BuildGraph(FileWeights file, out Value x, out long denseBytes, int streams = 0)
     {
+        const int Rank = 8;
+        int width = Hidden * Math.Max(1, streams);
         var tg = new TestGraph();
         Value Weight(string name, int seed, params long[] dims)
         {
@@ -29,14 +33,27 @@ public sealed class DiskExpertPredictionTests
             return tg.B.Weight(name);
         }
 
-        x = tg.InF("x", TestGraph.T, Hidden);
+        x = tg.InF("x", TestGraph.T, width);
         var h = x;
         for (int layer = 0; layer < Layers; layer++)
         {
             using var _ = tg.B.Group($"layers.{layer}");
             // A small residual update: consecutive layers see similar hidden states, as in a real model.
-            h = tg.B.Add(h, tg.B.MatMul(h, tg.WF($"dense{layer}", Kit.Rand(Hidden * Hidden, layer, 0.02f), Hidden, Hidden)));
-            var normed = tg.B.RmsNorm(h, tg.WF($"norm{layer}", Enumerable.Repeat(1f, Hidden).ToArray(), Hidden), 1e-6f);
+            h = tg.B.Add(h, tg.B.MatMul(h, tg.WF($"dense{layer}", Kit.Rand(width * width, layer, 0.02f), width, width)));
+            Value normed;
+            if (streams > 0)
+            {
+                string p = $"mix{layer}.";
+                tg.WF(p + "norm.weight", Enumerable.Repeat(1f, width).ToArray(), width);
+                tg.WF(p + "down.weight", Kit.Rand(Rank * width, 50, 0.2f), Rank, width);
+                tg.WF(p + "up.weight", Kit.Rand(width * Rank, 60, 0.2f), width, Rank);
+                normed = HyperConnections.Mix(tg.B, h, p, streams, Hidden, 1e-6f).Mixed;
+            }
+            else
+            {
+                normed = tg.B.RmsNorm(h, tg.WF($"norm{layer}", Enumerable.Repeat(1f, Hidden).ToArray(), Hidden), 1e-6f);
+            }
+
             // Every layer routes with the same router, so the prediction from the previous layer is mostly right.
             var logits = tg.B.MatMul(normed, tg.WF($"router{layer}", Kit.Rand(Hidden * Experts, 99, 1f), Hidden, Experts));
             var top = tg.B.Emit("TopK", [logits], Attributes.From(("k", (long)Slots)));
@@ -47,11 +64,12 @@ public sealed class DiskExpertPredictionTests
             var act = tg.B.Mul(tg.B.Emit1("Silu", [gate]), up);
             var down = tg.B.Emit1("MatMulId", [act, Weight($"down{layer}", 30 + layer, Experts, Hidden, Inner), ids]);
             var summed = tg.B.Emit1("ReduceSum", [tg.B.Permute(tg.B.Mul(down, slotWeights), 0, 2, 1)]);
-            h = tg.B.Add(h, tg.B.Reshape(summed, 0, Hidden));
+            var block = tg.B.Reshape(summed, 0, Hidden);
+            h = tg.B.Add(h, streams > 0 ? HyperConnections.Expand(tg.B, block, streams) : block);
         }
 
         tg.B.Output("y", h);
-        denseBytes = Layers * (2 * Hidden * Hidden + Hidden * Experts + Hidden) * sizeof(float);
+        denseBytes = Layers * (2 * (long)width * width + Hidden * Experts + width + (streams > 0 ? 2 * Rank * width : 0)) * sizeof(float);
         return tg.B.Build();
     }
 
@@ -108,6 +126,44 @@ public sealed class DiskExpertPredictionTests
         Assert.True(stats.PredictedReads > 0, stats.ToString());
         Assert.True(stats.PredictedUsed > 0, stats.ToString());
         Assert.True(stats.PredictedUsed <= stats.ReadAhead && stats.PredictedReads <= stats.Prefetched, stats.ToString());
+    }
+
+    [Fact]
+    public void ARouterBehindAStreamMixerIsPredictedOnTheLayersDevice()
+    {
+        // Hyper-connections: the copied router starts at the next layer's mixer norm, and only the prefetch runs on the CPU fallback.
+        using var file = new FileWeights();
+        var graph = BuildGraph(file, out var x, out long denseBytes, streams: 4);
+        using var device = Kit.Provider.OpenDevice(Kit.Provider.GetDevices()[0]);
+        using var fallback = Kit.Provider.OpenDevice(Kit.Provider.GetDevices()[0]);
+        using var store = new ExpertStore(cacheBytes: 1, ExpertReaders.CreateThreads(4));
+        using var resident = CompiledModel.Compile(graph, Options(device, fallback, denseBytes, null));
+        using var disk = CompiledModel.Compile(graph, Options(device, fallback, denseBytes, store));
+
+        Assert.Equal(Layers, disk.Plan.DiskExpertGroups.Count);
+        var predictions = disk.Plan.Segments.Where(s => s.Nodes.Any(n => n.Op == StandardOps.ExpertPrefetch)).ToList();
+        Assert.Equal(Layers - 1, predictions.Count);
+        Assert.All(predictions, s =>
+        {
+            Assert.Equal(1, s.DeviceSlot);
+            Assert.All(s.Nodes, n => Assert.Equal(StandardOps.ExpertPrefetch, n.Op));
+        });
+        for (int step = 0; step < 6; step++)
+        {
+            float[] input = Kit.Rand(4 * Hidden, 100 + step);
+            var p = Kit.P(1);
+            var outputs = new[] { resident, disk }.Select(m =>
+            {
+                Kit.Set(m, x, input);
+                m.Run(p);
+                return Kit.Out(m, "y", p);
+            }).ToArray();
+            Assert.Equal(outputs[0], outputs[1]);
+        }
+
+        var stats = store.Statistics;
+        Assert.Equal(6 * (Layers - 1), stats.Predictions);
+        Assert.True(stats.PredictedUsed > 0, stats.ToString());
     }
 
     [Fact]

@@ -309,6 +309,7 @@ public static class PlacementPlanner
     /// <summary>
     /// The next-layer expert predictions (<see cref="Experts.ExpertPrediction"/>): every <c>ExpertPrefetch</c> node and the copied router nodes
     /// whose outputs only predictions read. They run on the CPU fallback, in segments of their own, so the layers' segments stay as they are.
+    /// Where the copy is to stay on the layer's device (<see cref="Experts.ExpertPrediction.OnLayerDeviceAttribute"/>) only the prefetch does.
     /// </summary>
     private static HashSet<Node> PredictionNodes(ComputeGraph graph)
     {
@@ -333,10 +334,11 @@ public static class PlacementPlanner
         }
 
         var graphOutputs = graph.Outputs.Values.ToHashSet();
+        var onLayerDevice = prediction.Where(n => n.Attributes.Get(Experts.ExpertPrediction.OnLayerDeviceAttribute, false)).SelectMany(n => n.Inputs).ToHashSet();
         for (int i = graph.Nodes.Count - 1; i >= 0; i--)
         {
             var n = graph.Nodes[i];
-            if (!prediction.Contains(n) && n.Writes.Length == 0 && n.Outputs.Any(consumers.ContainsKey) && !n.Outputs.Any(graphOutputs.Contains)
+            if (!n.Outputs.Any(onLayerDevice.Contains) && !prediction.Contains(n) && n.Writes.Length == 0 && n.Outputs.Any(consumers.ContainsKey) && !n.Outputs.Any(graphOutputs.Contains)
                 && n.Outputs.All(o => !consumers.TryGetValue(o, out var users) || users.All(prediction.Contains)))
             {
                 prediction.Add(n);

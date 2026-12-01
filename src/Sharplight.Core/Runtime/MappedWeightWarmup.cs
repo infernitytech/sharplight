@@ -23,9 +23,11 @@ internal sealed unsafe class MappedWeightWarmup : IDisposable
     private readonly (nint Start, long Bytes)[] _pieces;
     private readonly Thread[] _threads;
     private int _next;
+    private int _done;
     private volatile bool _stop;
 
-    private MappedWeightWarmup(IEnumerable<(nint Start, long Bytes)> ranges)
+    /// <summary>Starts reading <paramref name="ranges"/>, the first of them first.</summary>
+    internal MappedWeightWarmup(IEnumerable<(nint Start, long Bytes)> ranges)
     {
         var pieces = new List<(nint, long)>();
         foreach (var (start, bytes) in ranges)
@@ -110,6 +112,9 @@ internal sealed unsafe class MappedWeightWarmup : IDisposable
         return ranges;
     }
 
+    /// <summary>Whether every range was read (tests).</summary>
+    internal bool IsComplete => Volatile.Read(ref _done) == _pieces.Length;
+
     /// <summary>Waits until everything is read (tests).</summary>
     internal void Wait()
     {
@@ -128,6 +133,7 @@ internal sealed unsafe class MappedWeightWarmup : IDisposable
             // it does nothing: the reads are queued, which is most of it).
             MappedMemory.WillNeed((void*)start, bytes);
             MappedMemory.Populate((void*)start, bytes);
+            Interlocked.Increment(ref _done);
         }
     }
 

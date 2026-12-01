@@ -10,6 +10,8 @@ namespace Sharplight.Runtime.Experts;
 /// The nodes run on the CPU right before the layer's expert products; the store submits the predicted reads behind the layer's own (at its
 /// next <see cref="ExpertStore.Acquire"/>), so they overlap the layer's expert products and the next layer's attention without delaying
 /// the reads the layer waits for. A prediction only decides what is read ahead: results do not change.
+/// A layer whose norm works on more than its block input (hyper-connections mix it from all residual streams) has the next layer's mixer
+/// copied too; those copies stay on the layer's device and only the predicted experts go to the CPU (<see cref="OnLayerDeviceAttribute"/>).
 /// </summary>
 /// <remarks>
 /// The store's <see cref="ExpertStore.PredictionLayers"/> (<see cref="Tasks.TaskLoadOptions.ExpertPredictionLayers"/>) decides how many layers
@@ -21,6 +23,12 @@ internal static class ExpertPrediction
 {
     /// <summary>The environment variable that switches the prediction.</summary>
     public const string Variable = "SHARPLIGHT_EXPERT_PREDICT";
+
+    /// <summary>
+    /// Attribute of an <c>ExpertPrefetch</c> whose copied router stays on its layer's device: with a mixer in it the copy costs as much as a
+    /// block's other small products, and its input (all residual streams of every row) is too large to hand to the CPU for every layer.
+    /// </summary>
+    public const string OnLayerDeviceAttribute = "on_layer_device";
 
     /// <summary>Nodes of a copied router at most (norm, product, bias, score function, selection bias, group limits, top-k).</summary>
     private const int MaxRouterNodes = 48;
@@ -120,7 +128,7 @@ internal static class ExpertPrediction
         for (int i = 0; i + 1 < layers.Count; i++)
         {
             var (group, products) = layers[i];
-            if (!plan.DiskExpertGroups.Contains(group + PlacementPlanner.ExpertGroupSuffix) || NormInput(products[0].Inputs[0]) is not { } hidden)
+            if (!plan.DiskExpertGroups.Contains(group + PlacementPlanner.ExpertGroupSuffix) || NormInput(products[0], out bool mixed) is not { } hidden)
             {
                 continue;
             }
@@ -132,7 +140,7 @@ internal static class ExpertPrediction
                 var (nextGroup, nextProducts) = layers[i + distance];
                 if (!plan.DiskExpertGroups.Contains(nextGroup + PlacementPlanner.ExpertGroupSuffix)
                     || !TryRouter(nextProducts[0], out var chain, out var norm, out var topK)
-                    || hidden.Shape[-1] != norm.Inputs[0].Shape[-1])
+                    || !SameWidth(hidden, norm.Inputs[0]))
                 {
                     continue;
                 }
@@ -153,7 +161,7 @@ internal static class ExpertPrediction
 
                     string weights = string.Join(',', nextProducts.Select(p => p.Inputs[1].Weight!.Name).Distinct());
                     rewriter.InsertAfter(anchor, StandardOps.ExpertPrefetch,
-                        Attributes.From(("weights", weights), ("group", nextGroup + PlacementPlanner.ExpertGroupSuffix), ("ahead", (long)distance)),
+                        Attributes.From(("weights", weights), ("group", nextGroup + PlacementPlanner.ExpertGroupSuffix), ("ahead", (long)distance), (OnLayerDeviceAttribute, mixed)),
                         [copies[topK.Outputs[1]], copies[topK.Outputs[0]]], group);
                     predicted++;
                 }
@@ -169,25 +177,24 @@ internal static class ExpertPrediction
         return predicted > 0 ? rewriter.Build() : null;
     }
 
-    /// <summary>The input of the norm that <paramref name="x"/> (an expert product's input) comes from, through views; null when there is none.</summary>
-    private static Value? NormInput(Value x)
+    /// <summary>Whether the two values [T, ...] have the same dimensions after the rows.</summary>
+    private static bool SameWidth(Value a, Value b)
+        => a.Shape.Rank == b.Shape.Rank && Enumerable.Range(1, a.Shape.Rank - 1).All(i => a.Shape[i].Equals(b.Shape[i]));
+
+    /// <summary>
+    /// The input of the norm that the input of <paramref name="product"/> (an expert product) is computed from; null when there is no single
+    /// one. <paramref name="mixed"/> tells that more than views lie between them.
+    /// </summary>
+    private static Value? NormInput(Node product, out bool mixed)
     {
-        for (int depth = 0; depth < 8 && x.Producer is { } p; depth++)
+        var x = product.Inputs[0];
+        while (x.Producer is { } view && !IsNorm(view) && view.Op.Category == OpCategory.View && view.Inputs.Length == 1)
         {
-            if (IsNorm(p))
-            {
-                return p.Inputs[0];
-            }
-
-            if (p.Op.Category != OpCategory.View || p.Inputs.Length != 1)
-            {
-                return null;
-            }
-
-            x = p.Inputs[0];
+            x = view.Inputs[0];
         }
 
-        return null;
+        mixed = x.Producer is not { } p || !IsNorm(p);
+        return x.Producer is { } producer && TryChain(producer, product.Group, [], out var norm) ? norm.Inputs[0] : null;
     }
 
     /// <summary>
@@ -217,9 +224,20 @@ internal static class ExpertPrediction
         }
 
         topK = top;
-        Node? found = null;
-        var pending = new Stack<Node>([top]);
-        chain.Add(top);
+        return TryChain(top, product.Group, chain, out norm);
+    }
+
+    /// <summary>
+    /// The nodes of <paramref name="group"/> from the one norm that <paramref name="end"/> is computed from (included) to it, added to
+    /// <paramref name="chain"/>. False when there is no single norm, or the nodes read anything but its input, weights and constants. With
+    /// hyper-connections the norm is the one of the block's stream mixer, so the mixer is part of the chain.
+    /// </summary>
+    private static bool TryChain(Node end, string group, HashSet<Node> chain, out Node norm)
+    {
+        norm = null!;
+        Node? found = IsNorm(end) ? end : null;
+        var pending = new Stack<Node>([end]);
+        chain.Add(end);
         while (pending.Count > 0)
         {
             var n = pending.Pop();
@@ -232,7 +250,7 @@ internal static class ExpertPrediction
                 }
 
                 if (v.Producer is not { } p || p.Writes.Length > 0 || p.Op.Category == OpCategory.ControlFlow || p.Inputs.Any(i => i.Kind == ValueKind.State)
-                    || p.Group != product.Group)
+                    || p.Group != group)
                 {
                     return false;
                 }
