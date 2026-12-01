@@ -67,6 +67,9 @@ internal sealed class MatMulPlan
     /// <summary>True when the workgroup-matrix GEMM replaces gemm_cm2 for prefill.</summary>
     public required bool WorkgroupMatrix { get; init; }
 
+    /// <summary>True when the launches only serve rows beyond the matvecs': no matvec kernels are built (a decoded codebook panel, #519).</summary>
+    public bool GemmOnly { get; init; }
+
     /// <summary>Split-K factor for a given number of activation rows.</summary>
     public required Func<long, int> SplitRows { get; init; }
 

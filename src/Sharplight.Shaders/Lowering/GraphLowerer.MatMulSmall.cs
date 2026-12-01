@@ -55,10 +55,13 @@ public sealed partial class GraphLowerer
     /// </summary>
     private (TensorRef Activations, MatMulPlan Plan) EmitSmallMatrixMatMul(MatMulPlan p)
     {
-        Emit(MatMulLabel(p), [p.Node],
-            MemberMatvecVariants(p, p.Macros, MatvecVariants((entry, macros) => Lib("matmul.slang", entry, macros), p.Macros, p.N, p.K, p.RowCount, p.W.Type)),
-            [Pointer(p.X), Pointer(p.W), Pointer(p.Y), TokenArg(p.X, p.RowsPerLead)],
-            [p.X, p.W], [p.Y]);
+        if (!p.GemmOnly)
+        {
+            Emit(MatMulLabel(p), [p.Node], MemberMatvecVariants(p, p.Macros, PlanMatvecVariants(p)),
+                [Pointer(p.X), Pointer(p.W), Pointer(p.Y), TokenArg(p.X, p.RowsPerLead)],
+                [p.X, p.W], [p.Y]);
+        }
+
         long rowsMax = p.X.Shape[0] * p.RowsPerLead;
         if (rowsMax <= MatvecMaxRows)
         {

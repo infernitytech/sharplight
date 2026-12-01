@@ -23,10 +23,14 @@ namespace Sharplight.Cpu;
 /// <item><c>SHARPLIGHT_CPU_WINOGRAD=auto|n|0</c>: from which batch (0: never) 3x3 stride-1 channels-last convs run by Winograd F(4x4, 3x3) (<see cref="WinogradConvOp.Policy"/>).</item>
 /// <item><c>SHARPLIGHT_CPU_NO_WINOGRAD_CACHE_SPLIT=1</c> / <c>SHARPLIGHT_CPU_WINOGRAD_SCRATCH_KB=n</c>: Winograd tasks in one range per participant instead of per last-level cache / a task scratch bound of n KiB instead of the tier's (#318, #333).</item>
 /// <item><c>SHARPLIGHT_CPU_CODEBOOK_WARM=auto|1|0</c>: decode-sized AQLM products (<see cref="CodebookMatMulOp"/>) first read the codebooks once per last-level cache and split their rows per cache (auto: with more than two last-level caches, #530).</item>
+/// <item><c>SHARPLIGHT_CPU_CODEBOOK_GEMM_MIN_ROWS=n</c>: rows from which AQLM products run the dense GEMM on decoded weight panels (0: never, #519).</item>
 /// </list>
 /// </summary>
 internal static class DiagnosticSwitches
 {
+    /// <summary>Rows from which codebook products run the dense GEMM (<c>SHARPLIGHT_CPU_CODEBOOK_GEMM_MIN_ROWS</c>, 0: never), null: the tier's default.</summary>
+    public static readonly int? CodebookGemmMinRows = int.TryParse(FeatureToggles.Read("SHARPLIGHT_CPU_CODEBOOK_GEMM_MIN_ROWS"), out int rows) && rows >= 0 ? rows : null;
+
     /// <summary>
     /// Whether decode-sized codebook products warm every last-level cache with the codebooks and split their rows per cache
     /// (<c>SHARPLIGHT_CPU_CODEBOOK_WARM=1|0</c>; default: with more than two last-level caches, e.g. the eight CCDs of an EPYC 7663, #530).

@@ -8,7 +8,7 @@ namespace Sharplight.Cpu;
 /// <summary>
 /// Additive codebook (AQLM) matrix product (<see cref="Graph.StandardOps.CodebookMatMul"/>). Few activation rows are multiplied one by one
 /// with four weight rows decoded in registers (<see cref="CodebookKernels"/>); more rows share blocks of four weight rows decoded into f32
-/// scratch. The output group's scale is applied to the dot product. The weights are never stored dense; codebooks of at
+/// scratch, and prompt-sized batches run the dense GEMM on panels decoded the same way. The output group's scale is applied to the dot product. The weights are never stored dense; codebooks of at
 /// most <see cref="WidenedValues"/> values are kept widened to f32.
 /// <para>
 /// With several last-level caches (<see cref="DiagnosticSwitches.CodebookWarm"/>), decode-sized products first read the codebooks
@@ -39,6 +39,15 @@ internal sealed unsafe class CodebookMatMulOp : CpuOp
     /// <summary>Longs between two caches' warm counters (128 bytes: adjacent-line prefetch pairs).</summary>
     private const int CounterStride = 16;
 
+    /// <summary>
+    /// Rows from which the weight is decoded panel by panel into the dense GEMM (<see cref="MatMulOp"/>) instead of row blocks for dots
+    /// (<c>SHARPLIGHT_CPU_CODEBOOK_GEMM_MIN_ROWS</c>, 0: never; at least <see cref="MatMulOp.GemmMinRows"/>; #519, benchmarks §243.5). 24 on
+    /// x86 vector tiers (even with the dots at 16-24 rows on AVX2 / AVX-512), never on the scalar tier, where it is slower; 128 on NEON (not
+    /// measured: its tile is narrow and the panels are interleaved value by value, as they were where the crossover lay above 32 rows).
+    /// </summary>
+    private static readonly int s_gemmMinRows = (DiagnosticSwitches.CodebookGemmMinRows ?? (!CpuIsa.Use128 ? 0 : CpuIsa.UseNeon ? 128 : 24)) is > 0 and var rows
+        ? Math.Max(rows, MatMulOp.GemmMinRows) : 0;
+
     private readonly TRef _x;
     private readonly TRef _codes;
     private readonly TRef _books;
@@ -61,6 +70,7 @@ internal sealed unsafe class CodebookMatMulOp : CpuOp
     private float[]? _scaleValues;
     private float[]? _widenedBooks;
     private float* _widened;
+    private readonly MatMulOp? _gemm;
     private bool _registers;
     private float* _scaled;
     private float[] _rowFactors = [];
@@ -110,7 +120,16 @@ internal sealed unsafe class CodebookMatMulOp : CpuOp
         _scaleActivations = _kernel is not null && !_widen && !_bf16;
         _bookBytes = _codebookCount * _codebookSize * _outGroup * VectorBytes;
         _body = Body;
+        if (s_gemmMinRows > 0 && Gemm.KC % _inGroup == 0)
+        {
+            // Only the shape of this view is read: the rows come from the decoder.
+            var shape = new TRef { Type = DataType.F32, Dims = [_n, _k], Strides = [_k, 1], Buf = codes.Buf };
+            _gemm = new MatMulOp(x, shape, y, WeightFormat.F32, intDot: false, decoder: DecodeScaledRow);
+        }
     }
+
+    /// <inheritdoc/>
+    public override void Dispose() => _gemm?.Dispose();
 
     public override void Run(RunParameters p)
     {
@@ -124,6 +143,12 @@ internal sealed unsafe class CodebookMatMulOp : CpuOp
         if (_widen && _widenedBooks is null)
         {
             WidenBooks();
+        }
+
+        if (_gemm is not null && _m >= s_gemmMinRows)
+        {
+            _gemm.Run(p);
+            return;
         }
 
         // Without vector dots of f32 rows (Simd.Dot4 on the x86 v128 tier) the register kernels win at any row count.
@@ -411,6 +436,38 @@ internal sealed unsafe class CodebookMatMulOp : CpuOp
                     }
                 }
             }
+        }
+    }
+
+    /// <summary>A part of weight row <paramref name="row"/> with its scale, for the dense GEMM's panels.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    private void DecodeScaledRow(long row, long first, int count, float* dst)
+    {
+        long g0 = first / _inGroup;
+        long groups = count / _inGroup;
+        if (_decode is not null)
+        {
+            var layout = Layout();
+            layout.Codes[0] = (long)(_codes.P + row / _outGroup * _inGroups * _codebookCount * _codeBytes);
+            layout.Books[0] = (long)((_widen ? (byte*)_widened : _books.P) + row % _outGroup * VectorBytes);
+            _decode(in layout, 0, (nint)g0, (nint)groups, dst);
+        }
+        else
+        {
+            DecodeRow(row, g0, groups, dst);
+        }
+
+        float scale = _scaleValues![row / _outGroup];
+        var scales = new Vector<float>(scale);
+        int i = 0;
+        for (; i + Vector<float>.Count <= count; i += Vector<float>.Count)
+        {
+            (Vector.Load(dst + i) * scales).Store(dst + i);
+        }
+
+        for (; i < count; i++)
+        {
+            dst[i] *= scale;
         }
     }
 
