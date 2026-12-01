@@ -31424,7 +31424,7 @@ RTX PRO 6000 Blackwell Max-Q, driver 610.57.04, shared with a desktop (`bench/re
 
 So it depends neither on AQLM, the weight format, the KV length nor the allocation. P3 lowers SM and memory clocks together; that the bandwidth-bound dense and quantized steps slow
 down and the codebook form and prompts do not points to the memory clock, but the two were not separated (locking a clock needs root). The Vulkan times of this table
-are up to 10 % above the 1.89 ms of other runs, also without idle (desktop load). `SHARPLIGHT_VK_PROFILE=2` shows the same: all f16 matvecs slower, no kernel stands out
+are up to 16 % above those of other runs (1.89 ms TinyLlama, 1.30 InternVL3), also without idle (desktop load). `SHARPLIGHT_VK_PROFILE=2` shows the same: all f16 matvecs slower, no kernel stands out
 (cold against warm: gate/up 56 / 48 ms, `ffn_out` 30.5 / 24.7, attention 20 / 22 per 64 steps, only a part of the cold run being slow).
 
 Fix: `--bench` decodes untimed for `SHARPLIGHT_BENCH_WARMUP_MS` (default 1000, 0 = off) before measuring on Vulkan; not with experts on disk. `warmup.txt` (12 s idle, then the process;
