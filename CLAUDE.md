@@ -822,7 +822,8 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   `CudaConcurrentLanes.Edge` events, library GEMMs chained for their shared workspace), not after the whole previous barrier batch; the barrier
   batches stay for Vulkan / Metal and the issue order. A batch-cost model (Σ of each batch's slowest launch, per-launch times from back-to-back
   repeats) showed the greedy filling within ~0.2-2 % of the best batch schedule; the joins themselves cost 3-5 % on YOLO heads.
-  `SHARPLIGHT_CUDA_GRAPH_EDGES=0` = barrier batches. Placement still moves the critical path through write-after-read edges (rules re-measured under edges: #605).
+  `SHARPLIGHT_CUDA_GRAPH_EDGES=0` = barrier batches. Placement still moves the critical path through write-after-read edges: under edges the rules differ by up to 4.6 % per model (Faster R-CNN
+  §271's rule -4.6 %, resnet101-duc +1.8 %) with no winner across the survey (#605 §279: geomean -0.3 / -0.4 %), so §272's rule stays; a critical-path objective is #608.
   Launch batches (#476, §253, `GraphLowerer.LaunchBatch.cs`): the generated one-thread-per-element kernels (`EmitGen`, `EmitElementwiseKernel`)
   of one dependency level (≤ 2^20 threads each) run as one launch, held back until the level ends or a launch touching their memory is
   emitted (`Emit` flushes on overlap), pointers shared per buffer + element offset. A new generated kernel stays batchable only if its body

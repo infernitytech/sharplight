@@ -30572,3 +30572,41 @@ re-measuring across the survey (follow-up #605).
 
 `HazardOrderTests.DependenciesOrderEveryConflict` (no device: every conflict reachable through the edges, every edge a conflict, none
 implied by the others); Sharplight.Cuda.Tests 167 (159 passed, 8 skipped).
+
+## 279. Arena placement under CUDA graph edges (#605): no rule wins across the survey (§271's rule -0.3 %, direct + fallback -0.4 % geomean, each losing up to 2 % elsewhere); §272's rule stays (RTX PRO 4500 Blackwell, CUDA) (2026-12-01)
+
+Follow-up of §278.4: under graph edges §271's rule beat §272's on both YOLO heads, so the four arms of §275 were measured again across
+the survey. No code change: the switches come from `bench/results/s597/variants.patch` (without its `CudaSegment.cs` part). Files:
+`bench/results/s605/` (`run.sh`, `heads.txt`, `ref.txt`, `survey.txt`, `confirm.txt`, `summary.txt`).
+
+### 279.1 Results (b1, fast precision, GPU median ms; YOLO heads 10 rounds, the rest 5)
+
+| model | §271 rule | §272 (main) | direct | direct + fallback |
+|---|---|---|---|---|
+| yolo11n-face | 0.569 | 0.578 | **0.565** | 0.569 |
+| yolov8n-seg | 0.696 | 0.708 | 0.715 | **0.693** |
+| yolov10n | **0.569** | 0.578 | 0.587 | **0.569** |
+| segformer-b0 | 1.439 | **1.428** | 1.445 | 1.441 |
+| scrfd-10g | 0.848 | **0.843** | 0.844 | 0.846 |
+| fasterrcnn-12-photo | 5.130 | 5.375 | 5.396 | **5.119** |
+| maskrcnn-12-photo | 10.27 | **10.18** | 10.22 | 10.26 |
+| dpt-hybrid-midas | 5.935 | **5.868** | 5.911 | 5.937 |
+| yolov3-12 | 1.500 | 1.500 | **1.483** | 1.501 |
+| resnet101-duc-12 | 17.78 | **17.47** | 17.75 | 17.82 |
+| retinanet-9 | 3.439 | 3.388 | **3.360** | 3.403 |
+| ppocrv5-det | 1.545 | 1.557 | 1.550 | **1.545** |
+| geomean vs §272 | -0.30 % | | +0.20 % | -0.44 % |
+
+A second run of §271 vs §272 (`confirm.txt`) reproduces the largest differences: fasterrcnn-12-photo 5.132 / 5.373 (-4.5 %),
+resnet101-duc-12 17.74 / 17.45 (+1.7 %), retinanet-9 3.435 / 3.384 (+1.5 %). Every arm gives the same error per model (placement never
+changes outputs).
+
+### 279.2 Reading
+
+Edges changed which rule wins on 5 of the 12 models, against §275's batches. yolov10n flips from §272 to §271 (-1.6 %), and Faster R-CNN
+from §272 (-1 % under batches) to §271 (-4.6 %). Main's rule still wins on dpt, resnet101-duc, Mask R-CNN, segformer and scrfd. §271 / direct +
+fallback lose 0.6-2 % there, and `direct` wins only on yolo11n-face, yolov3 and retinanet. The best rule per model would give -0.85 %
+(§271 / §272 only) or -1.1 % (all four) geomean, and the best fixed alternative -0.44 % at a 1-2 % loss on four models. That is no clear
+winner, so §272's rule stays the default. Under edges placement matters only through the write-after-read edges it adds on the weighted
+critical path. No rule that ignores launch durations hits those consistently. A placement objective on an estimated critical path (or a
+per-segment choice among the rules by that estimate) is follow-up #608.
