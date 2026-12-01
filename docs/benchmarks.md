@@ -30537,6 +30537,12 @@ Gemma 4 31B Q4_K_M (round 1 all forms, round 2 the first two; `bench/results/s59
   `GatedProjection`; their compiles hold no `gemm_sk` any more, with `SHARPLIGHT_NATIVE_KQ_MIN_ROWS=9` they do) and `DualGemmTests` 64/64,
   Cuda.Tests `*KQuant*` (with new 5-8-row `KQuantGatedProjectionMatchesTheCpu` cases) 22/22, `RowInvarianceTests` 396/396,
   `VerificationRowInvarianceTests` + `SpeculativeRowInvarianceTests` 14 passed (12 skipped: models not on this host).
+- Vulkan (#620, RTX PRO 6000): 9 of the new 5-8-row test cases exceeded their bounds there, because Vulkan keeps the int-dot matvec up to 8 rows
+  (`IntDotMaxRows`; so does CUDA on Ada), and the bounds were those of f16 activations. Not a defect: forcing the matvec on CUDA
+  (`SHARPLIGHT_CUDA_KQ_SKINNY=0`) fails the same 9 cases, `SHARPLIGHT_MMVQ_MAX_ROWS=4` passes all 42 on Vulkan. With activations that 8-bit blocks represent
+  exactly the matvec agrees with the CPU to 1.3e-7 - 6.5e-7 relative RMS (the f16 GEMMs: 2.5e-4 - 3.6e-4), so all of its error on random ones (0.29-0.50 % per
+  product, 0.54-0.59 % per gated pair, the same on both providers; 0.03-0.05 % on the f16 GEMMs) is the rounding of the activations. The
+  tests now use such exact activations at these rows under the unchanged bounds, and bound the relative RMS error of random ones.
 - Not measured: the RTX PRO 6000 (188 SMs, #600) and Ada, where the matvec keeps 5-8 rows (#446) and nothing changes (#601).
 
 ## 277. MTP verification on the 27B with the transposed matvec sums (#508): k = 3 +6.9 % (FP8 86.9 → 92.9 tok/s) and +6.6 % (Q8_0 f32 93.1 → 99.3), k = 1 +3 %, k = 0 +1.3 to +1.7 %, outputs identical; the 27B FP8's 4-row step is still 11 % behind the skinny GEMM, unlike §238's 8B (RTX PRO 6000 Blackwell Max-Q, CUDA) (2026-12-01)

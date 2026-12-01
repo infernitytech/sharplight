@@ -548,6 +548,10 @@ llama.cpp's ARM CPU and Adreno OpenCL backends. Not started.
   profiles of known NVIDIA GPU models built without the device (`IKnownDeviceCatalog`, `precompile --profile cuda:rtx-4090`, #34).
   Open: driver-independent cubins compiled offline for a known model's real architecture, known Apple GPU families for Metal,
   choosing a known device in Studio's precompile dialog (follow-up issues of #34).
-- Known flake: an occasional `vkCreateDevice` failure when tests create devices in parallel. Mitigated (#35): device creation and
-  teardown are serialized process-wide and transient `vkCreateDevice` failures are retried (`VulkanDevice.CreateDeviceSerialized`,
-  `DeviceLifetimeTests.OpenAndDisposeDevicesInParallel`); open until the stress run confirms it on NVIDIA and RADV (follow-up of #35).
+- `vkCreateDevice` failures when tests create devices in parallel: done (#35). Device creation and teardown are serialized
+  process-wide and transient failures are retried (`VulkanDevice.CreateDeviceSerialized`,
+  `DeviceLifetimeTests.OpenAndDisposeDevicesInParallel`). Stress run (#511, RTX PRO 6000 on driver 610.57, plus the test loop on
+  RADV / Mesa 26.1): about 14,000 calls, no failure and no retry: 4 suites in concurrent processes, then each with parallel
+  collections (partly concurrent, limited by memory). 23 control runs without lock and retries were clean too,
+  so the original flake no longer reproduces on this driver
+  and the run does not show that the lock is what prevents it.
