@@ -5016,7 +5016,7 @@ are read on the host (1e-5). Max error (MaxSim for ColBERT, weights for sparse; 
 | answerai-colbert-small-v1 | 0.0004 (1.000000) | 0.0003 (1.000000) |
 | GTE-ModernColBERT-v1 | 0.0003 (1.000000) | 0.0003 (1.000000) |
 
-### 35.2 Visual late interaction: ColPali, ColQwen2, ColQwen2.5, ColModernVBERT and ColQwen3 (2026-11-30, issues #221, #529, #560, #561)
+### 35.2 Visual late interaction: ColPali, ColQwen2, ColQwen2.5, ColModernVBERT and ColQwen3 (2026-11-30, issues #221, #529, #560, #561, #571)
 
 Document pages as images: `IVisualDocumentEmbedder : IMultiVectorEmbedder` adds `EmbedImagesAsync(images)`; queries and scoring as for ColBERT.
 
@@ -5114,7 +5114,48 @@ the remote code builds from the top-level `text_config` / `vision_config` and ma
 RTX PRO 4500 (68a2a82ba96a, CUDA; Vulkan not run there). Token ids are identical and every query ranks its own page first (MaxSim 11.8-13.9 against
 3.5-5.6). Unlike ColQwen2, the default F16 products move no page row noticeably.
 
-Not done (follow-up issues): the `qwen3_vl`-typed retrievers (SauerkrautLM-ColQwen3, ColQwen3-VL-Embedding, colqwen3-v0.2; #571), ColQwen2.5 on Vulkan (#562).
+Not done (follow-up issues): ColQwen2.5 on Vulkan (#562).
+
+#### 35.2.1 `qwen3_vl`-typed ColQwen3 retrievers (2026-12-01, issue #571)
+
+Three retrievers declare `model_type: qwen3_vl`, so they used to import as a Qwen3-VL *chat* model. `HfArchitectureMappings.Find(HfConfig)` now
+sends a `qwen3_vl` folder to `VisualRetrievalHfMapping` when `VisualRetrievalHfMapping.IsQwen3VlRetriever` holds: `modules.json` lists a
+sentence-transformers `MultiVectorMask` module, or `architectures` (of the config or its `text_config`) name colpali-engine's `ColQwen3`. The
+Qwen3-VL tensors (Qwen3VLModel's `language_model.*` / `visual.*` or the conditional-generation `model.*` names) go through `Qwen3VlHfMapping`
+as they are; `lm_head.weight` is dropped.
+
+| Model | Layout | Projection | Prompts |
+|---|---|---|---|
+| goodman2001/colqwen3-v0.2 (Apache-2.0) | colpali-engine `ColQwen3`, bf16, 2B | `custom_text_proj` (2048 → 128, bias) | ColQwen3Processor (0.3.18): pages the ColQwen2 page prompt, queries text + ten `<\|endoftext\|>` (no prefix, no newline); `max_pixels` 602112 |
+| VAGOsolutions/SauerkrautLM-ColQwen3-2b-v0.1 (Apache-2.0; 4b / 8b same layout) | sentence-transformers MultiVectorEncoder, f32 (8.5 GB) | `1_Dense` (bias; the identical `custom_text_proj` in model.safetensors is skipped) | `additional_chat_templates/sentence_transformers.jinja`: queries `Query: ` + text + ten `<\|endoftext\|>`, pages the ColQwen2 page prompt; pixels 65536 .. 1310720 |
+| tomaarsen/ColQwen3-VL-Embedding-2B-vdr (no license stated: not in the catalog) | sentence-transformers MultiVectorEncoder, bf16, `Qwen3VLModel` names | `1_Dense` (no bias) | the model's chat template with `add_generation_prompt` (default system message "Represent the user's input.", the empty query / document prompts add none) and the tokenizer post-processor's trailing `<\|endoftext\|>`; pixels 784 .. 360000 from `processor_config.json`'s `image_processor` |
+
+- sentence-transformers prompts (`HfMessagePrompts`): for models whose Transformer module takes chat messages (`modality_config.message.format`
+  "structured"), the importer renders the template the way sentence-transformers does (the named template of `processing_kwargs.chat_template`,
+  `add_generation_prompt`, `task` = "query" / "document" in the context, a non-empty task prompt as a system message, the tokenizer's
+  `TemplateProcessing` special tokens around it) once with a marker as the text, and splits it: up to the last special token before the text →
+  `late_interaction.query_start`, the plain text after it → `query_prefix` (tokenized with the query), the rest → `query_suffix`; an image part
+  gives `image_prompt`. Text documents rendered with another prefix than queries keep the query's (no key holds a document prefix).
+- Qwen-VL towers read the image processor nested in `processor_config.json` (transformers 5) before `preprocessor_config.json`.
+- References (`make_visual_retrieval_reference.py`, 68a2a82ba96a venv `~/venvs/colpali` + sentence-transformers 6.3): the two
+  MultiVectorEncoders run through sentence-transformers itself (token ids from its Transformer module's input); colpali-engine pins torch < 2.14,
+  so colqwen3-v0.2 is rebuilt on transformers' `Qwen3VLModel` + `Qwen3VLProcessor` (`ColpaliEngineQwen3Reference`). All three use M-RoPE positions
+  (the processors return `mm_token_type_ids`).
+
+| Model | Run | Query min cos | Page min / mean cos | Min cos, page without resize | Max MaxSim error |
+|---|---|---|---|---|---|
+| colqwen3-v0.2 | CPU | 1.000000 | 0.999999 / 1.000000 | 1.000000 | 0.0002 |
+| colqwen3-v0.2 | CUDA, F32 products | 1.000000 | 0.999999 / 1.000000 | 1.000000 | 0.0002 |
+| colqwen3-v0.2 | CUDA, default (HF folder and `.slm`) | 0.999999 | 0.999914 / 0.999998 | 0.999999 | 0.0010 |
+| SauerkrautLM-ColQwen3-2b-v0.1 | CPU | 1.000000 | 0.999256 / 0.999992 | 1.000000 | 0.0006 |
+| SauerkrautLM-ColQwen3-2b-v0.1 | CUDA, F32 products (and `.slm` default: f32 weights) | 1.000000 | 0.999231 / 0.999992 | 1.000000 | 0.0005 |
+| SauerkrautLM-ColQwen3-2b-v0.1 | CUDA, default (HF folder) | 0.999920 | 0.995105 / 0.999872 | 0.999997 | 0.0079 |
+| ColQwen3-VL-Embedding-2B-vdr | CPU | 1.000000 | 0.999974 / 1.000000 | 1.000000 | 0.0009 |
+| ColQwen3-VL-Embedding-2B-vdr | CUDA, F32 products | 1.000000 | 0.999974 / 1.000000 | 1.000000 | 0.0009 |
+| ColQwen3-VL-Embedding-2B-vdr | CUDA, default (HF folder and `.slm`) | 0.999997 | 0.997524 / 0.999964 | 0.997524 | 0.0049 |
+
+RTX PRO 4500 (68a2a82ba96a, CUDA; its Vulkan ICD does not initialize, so Vulkan is not run: follow-up issue). Token ids of queries and pages are
+identical and every query ranks its own page first. The catalog has tomoro-colqwen3-embed-4b and SauerkrautLM-ColQwen3-2b-v0.1 (CPU, CUDA).
 
 ## 36. 3D: TripoSR (2026-11-28, issue #27)
 

@@ -138,7 +138,10 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   which has the references; fedora-ws, venv `~/venvs/vlprep`). ModernBERT's embedding norm also applies to the image rows (`decoder.embedding_norm.media`).
   ColQwen3 (#561): TomoroAI's remote-code `colqwen3` (`tomoro-colqwen3-embed-4b` on 68a2a82ba96a) maps through `VisualRetrievalHfMapping` as `qwen3_vl`;
   the DeepStack blocks ride in the packed `embed` graph's media rows (`DecoderGraphBuilder.VisualDeepstackLayers`). Its reference rebuilds the remote code on
-  transformers' `Qwen3VLModel` without running it (`ColQwen3Reference`); the `qwen3_vl`-typed retrievers are #571.
+  transformers' `Qwen3VLModel` without running it (`ColQwen3Reference`). `qwen3_vl`-typed retrievers (#571, section 35.2.1: SauerkrautLM-ColQwen3,
+  tomaarsen's ColQwen3-VL-Embedding, goodman2001/colqwen3-v0.2) are routed by `HfArchitectureMappings.Find(HfConfig)` (`IsQwen3VlRetriever`: a
+  `MultiVectorMask` in modules.json or a `ColQwen3` architecture); sentence-transformers chat-template prompts are rendered at import (`HfMessagePrompts`).
+  Their references need sentence-transformers ≥ 6 (installed in 68a2a82ba96a's `~/venvs/colpali`).
   Page images (#528): `{"image": ...}` items on both routes (`MultiVectorInputs`), Studio's Search page indexes image files
   (`ISearchEncoder.EncodesImages`; a chunk is an image when its file name is one, so the `.slsx` format is unchanged). fedora-ws has colqwen2-v1.0-hf too.
   *Ask* attaches page images to vision chat models (#533: `AnswerPrompt.Build`, `ILoadedModel.CountImageTokensAsync` loads the model and counts exactly).
