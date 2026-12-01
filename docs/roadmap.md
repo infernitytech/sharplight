@@ -342,8 +342,8 @@ Numbers below refer to sections of [benchmarks.md](benchmarks.md).
     runs on the tensor cores with operands split per call (§246, #464: 1.33 -> 0.94 ms strict, 1.29 -> 0.36 ms fast; model -1 % / -4 %;
     Vulkan unmeasured, #531); convs read the ConvGRU concatenations from their parts (§247, #465: 73 -> 25 concat launches per pass,
     -1.2 %; fast precision's conv_cl not yet, #537); left: 25 concatenations (grid_sample lookups, an unaligned flow slice, #538);
-  - `fes` serves head sizes up to 256 and `ConcurrentWorkgroups` comes from the compute-unit query (§210, #73; Vulkan RTX 4090 §239);
-    not yet timed on an integrated RADV GPU (#514);
+  - `fes` serves head sizes up to 256 and `ConcurrentWorkgroups` comes from the compute-unit query (§210, #73; Vulkan RTX 4090 §239;
+    RADV iGPU §284: `fes` 6-19x, the derived hint kept with a 128 x 128 conv-tile rule for small devices);
   - CPU Winograd on the channels-last layout (§117) wins only with AVX2 at batch ≥ 4; CPU vit b8 1.03x of ORT CPU after the
     L2-blocked GEMM on prepacked weights (§152; Faster / Mask R-CNN on the CPU now 0.86 / 0.98x, vit b1 1.00x, resnet50 b8 0.95x).
 - **Sharplight Studio**: desktop app (Avalonia) for model search, download, conversion, chat and serving.

@@ -1,0 +1,50 @@
+diff --git a/src/Sharplight.Shaders/Lowering/GraphLowerer.Spatial.cs b/src/Sharplight.Shaders/Lowering/GraphLowerer.Spatial.cs
+index 080bcaa8b..afc392fa4 100644
+--- a/src/Sharplight.Shaders/Lowering/GraphLowerer.Spatial.cs
++++ b/src/Sharplight.Shaders/Lowering/GraphLowerer.Spatial.cs
+@@ -213,6 +213,9 @@ public sealed partial class GraphLowerer
+     private ConvCfg ChooseConv(long N, long OG, long G, long HW, long K)
+     {
+         long NC = N * HW;
++        static long Env(string n, long d) => long.TryParse(Environment.GetEnvironmentVariable(n), out long v) ? v : d;
++        long TileTarget = Env("XP_TILE", TargetWorkgroups), SplitTarget = Env("XP_SPLIT", TargetWorkgroups), wideK = Env("XP_WIDEK", 0);
++        long xpOut = Env("XP_WIDEOUT", 0);
+         ConvTile? best = null;
+         long bestWgs = 0;
+         // Devices with a known capacity count workgroups in 256-thread units (the small tiles have 64 threads). On a large device a
+@@ -231,6 +234,11 @@ public sealed partial class GraphLowerer
+                 continue;
+             }
+ 
++            if (t.BM * t.BN == 128 * 128 && (K < wideK || OG < xpOut))
++            {
++                continue;
++            }
++
+             // Avoid grossly oversized tiles for small problems.
+             if (t.BM > 2 * Math.Max(OG, 16) && t.BM > 32)
+             {
+@@ -254,20 +262,20 @@ public sealed partial class GraphLowerer
+                 bestWgs = wgs;
+             }
+ 
+-            if (wgs >= TargetWorkgroups)
++            if (wgs >= TileTarget)
+             {
+                 break;
+             }
+         }
+         best ??= s_convTiles[^1];
+         bestWgs = Math.Max(1, known && !weighted ? InUnits(bestWgs, best) : bestWgs);
+-        if (bestWgs >= TargetWorkgroups)
++        if (bestWgs >= SplitTarget)
+         {
+             return new ConvCfg(best, 1, K);
+         }
+ 
+         long kTiles = (K + ConvBK - 1) / ConvBK;
+-        long split = Math.Min(Math.Min((TargetWorkgroups + bestWgs - 1) / bestWgs, kTiles / 4), 16);
++        long split = Math.Min(Math.Min((SplitTarget + bestWgs - 1) / bestWgs, kTiles / 4), 16);
+         if (split < 2)
+         {
+             return new ConvCfg(best, 1, K);

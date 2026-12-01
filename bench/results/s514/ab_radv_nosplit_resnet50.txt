@@ -1,0 +1,8 @@
+1 resnet50-v1-12 b1 strict cw=derived 56.234 56.532 True
+1 resnet50-v1-12 b1 strict cw=old 52.51 52.759 True
+1 resnet50-v1-12 b8 strict cw=derived 361.288 362.193 True
+1 resnet50-v1-12 b8 strict cw=old 384.918 385.72 True
+1 resnet50-v1-12 b1 nosplit cw=derived 56.178 56.523 True
+1 resnet50-v1-12 b1 nosplit cw=old 52.431 52.756 True
+1 resnet50-v1-12 b8 nosplit cw=derived 361.05 361.901 True
+1 resnet50-v1-12 b8 nosplit cw=old 385.193 386.119 True

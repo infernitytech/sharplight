@@ -1,0 +1,42 @@
+gpuMinMs 7.676
+GPU time 23.76 ms
+     2.155 ms   9.1%      6x  min    341.8 us  conv [24→144 1x1 s1 g1] f32 fused[Clip] conv_gemm T=1
+     1.477 ms   6.2%      3x  min    489.2 us  conv [16→96 1x1 s1 g1] f32 fused[Clip] conv_gemm T=1
+     1.444 ms   6.1%      3x  min    480.5 us  conv [144→144 3x3 s1 g144] f32 fused[Clip] conv_dw T=1
+     1.402 ms   5.9%      3x  min    278.2 us  conv [3→32 3x3 s2 g1] f32 fused[Clip] conv_gemm T=1
+     1.220 ms   5.1%      3x  min    406.2 us  conv [32→32 3x3 s1 g32] f32 fused[Clip] conv_dw T=1
+     1.187 ms   5.0%      9x  min    129.2 us  conv [96→576 1x1 s1 g1] f32 fused[Clip] conv_gemm T=1
+     1.003 ms   4.2%      9x  min    109.3 us  conv [384→64 1x1 s1 g1] f32 fused[Add] gemm conv_gemm T=1
+     0.992 ms   4.2%     12x  min     81.9 us  conv [384→384 3x3 s1 g384] f32 fused[Clip] conv_dw T=1
+     0.986 ms   4.2%      6x  min    164.0 us  conv [192→192 3x3 s1 g192] f32 fused[Clip] conv_dw T=1
+     0.959 ms   4.0%      3x  min    319.2 us  conv [96→96 3x3 s2 g96] f32 fused[Clip] conv_dw T=1
+     0.941 ms   4.0%      6x  min    155.2 us  conv [576→96 1x1 s1 g1] f32 fused[Add] gemm conv_gemm T=1
+     0.863 ms   3.6%      9x  min     94.0 us  conv [160→960 1x1 s1 g1] f32 fused[Clip] conv_gemm T=1
+     0.777 ms   3.3%     12x  min     63.0 us  conv [64→384 1x1 s1 g1] f32 fused[Clip] conv_gemm T=1
+     0.768 ms   3.2%      9x  min     83.8 us  conv [32→192 1x1 s1 g1] f32 fused[Clip] conv_gemm T=1
+     0.750 ms   3.2%      6x  min    124.5 us  conv [576→576 3x3 s1 g576] f32 fused[Clip] conv_dw T=1
+     0.696 ms   2.9%      3x  min    229.9 us  conv [32→16 1x1 s1 g1] f32 conv_gemm T=1
+     0.692 ms   2.9%      3x  min    226.4 us  conv [320→1280 1x1 s1 g1] f32 fused[Clip] conv_gemm T=1
+     0.662 ms   2.8%      6x  min    107.0 us  conv [960→160 1x1 s1 g1] f32 fused[Add] gemm conv_gemm T=1
+     0.642 ms   2.7%      3x  min    211.3 us  conv [144→24 1x1 s1 g1] f32 fused[Add] conv_gemm T=1
+     0.575 ms   2.4%      6x  min     94.3 us  conv [192→32 1x1 s1 g1] f32 fused[Add] conv_gemm T=1
+     0.525 ms   2.2%      3x  min    171.5 us  conv [960→320 1x1 s1 g1] f32 gemm conv_gemm T=1
+     0.474 ms   2.0%      9x  min     52.1 us  conv [960→960 3x3 s1 g960] f32 fused[Clip] conv_dw T=1
+     0.425 ms   1.8%      3x  min    140.5 us  conv [96→24 1x1 s1 g1] f32 conv_gemm T=1
+     0.372 ms   1.6%      3x  min    121.0 us  conv [384→96 1x1 s1 g1] f32 gemm conv_gemm T=1
+     0.369 ms   1.6%      3x  min    122.7 us  conv [144→144 3x3 s2 g144] f32 fused[Clip] conv_dw T=1
+     0.322 ms   1.4%      3x  min    106.3 us  matmul [1280→1000] f32 matvec_sk T=1
+     0.234 ms   1.0%      3x  min     77.9 us  conv [144→32 1x1 s1 g1] f32 conv_gemm T=1
+     0.203 ms   0.9%      3x  min     67.5 us  conv [576→160 1x1 s1 g1] f32 gemm conv_gemm T=1
+     0.157 ms   0.7%      3x  min     50.8 us  conv [192→64 1x1 s1 g1] f32 conv_gemm T=1
+     0.128 ms   0.5%      3x  min     42.3 us  conv [192→192 3x3 s2 g192] f32 fused[Clip] conv_dw T=1
+     0.099 ms   0.4%      3x  min     32.8 us  conv [576→576 3x3 s2 g576] f32 fused[Clip] conv_dw T=1
+     0.063 ms   0.3%      9x  min      6.6 us  conv [384→64 1x1 s1 g1] f32 fused[Add] reduce conv_splitk_reduce T=1
+     0.047 ms   0.2%      6x  min      7.2 us  conv [576→96 1x1 s1 g1] f32 fused[Add] reduce conv_splitk_reduce T=1
+     0.042 ms   0.2%      3x  min     13.9 us  reduce-mean reduce T=1
+     0.042 ms   0.2%      6x  min      6.6 us  conv [960→160 1x1 s1 g1] f32 fused[Add] reduce conv_splitk_reduce T=1
+     0.024 ms   0.1%      3x  min      7.4 us  conv [960→320 1x1 s1 g1] f32 reduce conv_splitk_reduce T=1
+     0.021 ms   0.1%      3x  min      6.8 us  conv [384→96 1x1 s1 g1] f32 reduce conv_splitk_reduce T=1
+     0.016 ms   0.1%      3x  min      5.0 us  conv [576→160 1x1 s1 g1] f32 reduce conv_splitk_reduce T=1
+     0.008 ms   0.0%      3x  min      2.2 us  fused[Add] main T=1
+

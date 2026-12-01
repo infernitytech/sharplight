@@ -202,6 +202,15 @@ public sealed partial class GraphLowerer
     /// </summary>
     private const double ConvWorkPerWorkgroup = 64.0 * 64 * ConvBK;
 
+    /// <summary>
+    /// Smallest K (weights per output) and output channels per group of the 128 x 128 tile on devices that run few workgroups at once
+    /// (<see cref="SimtSmallDeviceWorkgroups"/>). Expanding 1x1 convolutions write as much as they read and run up to twice as fast on
+    /// the 128 x 64 tile (RDNA2 iGPU, 64 -> 256 at 56x56: 1284 -> 675 us), fewer outputs leave half the tile empty; larger ones gain
+    /// from the fewer input loads of the 128 x 128 tile (resnet50 b8: 357 ms without it, 342 ms with it; #514).
+    /// </summary>
+    private const long ConvWideMinK = 257;
+    private const long ConvWideMinOutputs = 128;
+
     private sealed record ConvCfg(ConvTile Tile, int Split, long Kps);
 
     /// <summary>Shared memory of a conv_gemm tile: <c>As[BK][BM + 1]</c> and <c>Bs[BK][BN + 1]</c> floats.</summary>
@@ -227,6 +236,12 @@ public sealed partial class GraphLowerer
             // The 128x128 tile needs 33 KB of shared memory: more than the 32 KiB of Apple GPUs (MoltenVK fails to create the
             // pipeline, #323).
             if (ConvSharedBytes(t) > _opt.MaxSharedMemory)
+            {
+                continue;
+            }
+
+            if (t is { BM: 128, BN: 128 } && known && _opt.ConcurrentWorkgroups <= SimtSmallDeviceWorkgroups
+                && (K < ConvWideMinK || OG < ConvWideMinOutputs))
             {
                 continue;
             }

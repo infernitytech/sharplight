@@ -94,7 +94,7 @@ internal sealed class CpuThreadJob
             }
 
             // Counted once per range: one add per claim on this line, shared by every participant on every CCD, cost
-            // 1024-item loops ~12 us at 56-112 threads on the EPYC 7663 (#615, benchmarks §284).
+            // 1024-item loops ~12 us at 56-112 threads on the EPYC 7663 (#615, benchmarks §285).
             if (ran > 0)
             {
                 Interlocked.Add(ref done, ran);

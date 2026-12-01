@@ -1,4 +1,4 @@
-# #615: CPU parallel loops on the EPYC 7663 (benchmarks §284)
+# #615: CPU parallel loops on the EPYC 7663 (benchmarks §285)
 
 - `loop-old.txt` / `loop-new.txt`: `CpuParallelTests.LoopOverheadTime` (`SHARPLIGHT_BENCH=1 SHARPLIGHT_CPU_THREADS=48|112`) with the
   per-claim completion add (main before #615) and with one add per range.
