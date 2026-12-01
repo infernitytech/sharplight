@@ -17,6 +17,8 @@ internal static class Gpu
     private static (IComputeDevice? Dev, string Reason)? s_gpu;
     private static int s_deviceLost;
     private static int s_reopened;
+    private static string? s_lostIn;
+    private static int s_lossReported;
 
     static Gpu()
     {
@@ -26,11 +28,15 @@ internal static class Gpu
     /// <summary>
     /// A Vulkan call of any test reported a lost device: the shared device is replaced at the next access. A lost device fails every
     /// later submission, so without this one loss failed every test after it (MoltenVK core run 46533017556: 247 of 1107, #580).
+    /// On a portability-subset device (MoltenVK) it is not replaced: after a GPU hang the Metal compiler fails every pipeline of a new
+    /// device too ("Compute pipeline compile failed (Error code 2)"), and run 46580809122 hung twice more and crashed (SIGSEGV) after
+    /// three reopens, leaving no result file (#588). There <see cref="Require"/> fails every later test at once instead.
     /// </summary>
     private static void NoteDeviceLoss(object? sender, FirstChanceExceptionEventArgs e)
     {
         if (e.Exception is VkException { Result: VkResult.ErrorDeviceLost })
         {
+            Interlocked.CompareExchange(ref s_lostIn, TestContext.Current.Test?.TestDisplayName ?? "(outside a test)", null);
             Volatile.Write(ref s_deviceLost, 1);
         }
     }
@@ -47,12 +53,13 @@ internal static class Gpu
                     Interlocked.Exchange(ref s_deviceLost, 0);
                     s_gpu = OpenDevice(null);
                 }
-                else if (Interlocked.Exchange(ref s_deviceLost, 0) == 1 && s_gpu.Value.Dev is not null)
+                else if (Volatile.Read(ref s_deviceLost) == 1 && s_gpu.Value.Dev is { } lost && Recovers(lost)
+                         && Interlocked.Exchange(ref s_deviceLost, 0) == 1)
                 {
                     // The lost device stays open (a test running in parallel may still hold it); DeviceTeardown disposes it after the
                     // last test. The line matches tools/xunit-run.py's driver errors, so CI's "xunit-trace" notice counts the losses.
                     int count = Interlocked.Increment(ref s_reopened);
-                    Console.WriteLine($"VK_ERROR_DEVICE_LOST: the device under test was lost; later tests open a new one ({count} so far)");
+                    Console.WriteLine($"VK_ERROR_DEVICE_LOST: the device under test was lost in {Interlocked.Exchange(ref s_lostIn, null)}; later tests open a new one ({count} so far)");
                     s_gpu = OpenDevice(null);
                 }
 
@@ -60,6 +67,21 @@ internal static class Gpu
             }
         }
     }
+
+    /// <summary>
+    /// True when a new device can replace a lost one: not on portability-subset devices (MoltenVK), where the Metal compiler fails
+    /// every pipeline after a GPU hang, also of a new device (#588).
+    /// </summary>
+    private static bool Recovers(IComputeDevice dev) => !IsPortabilitySubset(dev);
+
+    private static bool IsPortabilitySubset(IComputeDevice dev)
+        => dev.Info.Capabilities.TryGetValue("portability_subset", out var value) && value == "True";
+
+    /// <summary>
+    /// True when the GPU under test is a Vulkan portability-subset device (MoltenVK, which runs the kernels on Metal through
+    /// SPIRV-Cross), false when it is another device or unavailable.
+    /// </summary>
+    public static bool PortabilitySubset => Device is { } dev && IsPortabilitySubset(dev);
 
     /// <summary>Opens another device of the provider under test (the same GPU) with <paramref name="options"/>; the caller disposes it.</summary>
     public static IComputeDevice Open(DeviceOptions options)
@@ -118,7 +140,24 @@ internal static class Gpu
         => Device?.Info.Capabilities.TryGetValue("compute_units", out var text) is true && int.TryParse(text, System.Globalization.CultureInfo.InvariantCulture, out int units)
             ? units : 0;
 
-    public static void Require() => Assert.SkipUnless(Device is not null, $"No usable {TestSwitches.Provider} device: " + Shared.Reason);
+    /// <summary>
+    /// Skips the test without a GPU under test; fails it when a portability-subset device was lost earlier (MoltenVK does not
+    /// recover from a GPU hang, see <see cref="NoteDeviceLoss"/>).
+    /// </summary>
+    public static void Require()
+    {
+        Assert.SkipUnless(Device is not null, $"No usable {TestSwitches.Provider} device: " + Shared.Reason);
+        if (Volatile.Read(ref s_deviceLost) == 1 && Device is { } dev && !Recovers(dev))
+        {
+            if (Interlocked.Exchange(ref s_lossReported, 1) == 0)
+            {
+                // Counted by tools/xunit-run.py's "xunit-trace" notice as a driver error, with the test that lost the device.
+                Console.WriteLine($"VK_ERROR_DEVICE_LOST: the device under test was lost in {Volatile.Read(ref s_lostIn)}; later tests fail without it (portability subset, #588)");
+            }
+
+            Assert.Fail($"The device under test was lost in {Volatile.Read(ref s_lostIn)}; a portability-subset device (MoltenVK) is not opened again (#588).");
+        }
+    }
 
     /// <summary>Requires the Vulkan provider under test (tests of Vulkan internals: pipeline caches, profile devices, segment statistics).</summary>
     public static void RequireVulkan()
