@@ -39,6 +39,16 @@ public interface IExecutionProvider : IDisposable
     public IComputeDevice OpenDevice(DeviceInfo device, DeviceOptions? options = null);
 
     /// <summary>
+    /// Live memory figures of a device that need not be opened (no context, no allocation): what the operating system or driver reports
+    /// as free now, so fit decisions can count what is actually available rather than the installed memory. Cheap; safe from any thread.
+    /// <see cref="DeviceMemoryInfo.UsedByUs"/> is 0 (nothing of an opened device is counted), so <see cref="DeviceMemoryInfo.Capacity"/>
+    /// is the available memory. The default (and providers that cannot ask without opening the device) returns <see langword="null"/>.
+    /// </summary>
+    /// <param name="device">A device from <see cref="GetDevices"/>.</param>
+    /// <returns>The figures, or <see langword="null"/> when unknown.</returns>
+    public DeviceMemoryInfo? QueryMemory(DeviceInfo device) => null;
+
+    /// <summary>
     /// The portable code format the provider generates in <see cref="CompilePortableAsync"/> (the <see cref="DeviceProfile.CodeTarget"/>
     /// of its profiles, e.g. <c>spirv_1_6</c>), or <see langword="null"/> when it has no portable stage (the CPU).
     /// </summary>

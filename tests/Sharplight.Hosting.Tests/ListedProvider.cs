@@ -2,8 +2,12 @@ using Sharplight.Runtime;
 
 namespace Sharplight.Hosting.Tests;
 
-/// <summary>An available provider that only lists devices; with <paramref name="open"/> they can be opened (<see cref="Opened"/> records which).</summary>
-internal sealed class ListedProvider(string name, IReadOnlyList<DeviceInfo> devices, Func<DeviceInfo, IComputeDevice>? open = null) : IExecutionProvider
+/// <summary>
+/// An available provider that only lists devices; with <paramref name="open"/> they can be opened (<see cref="Opened"/> records which),
+/// with <paramref name="memory"/> their live memory is known without opening them.
+/// </summary>
+internal sealed class ListedProvider(string name, IReadOnlyList<DeviceInfo> devices, Func<DeviceInfo, IComputeDevice>? open = null,
+    Func<DeviceInfo, DeviceMemoryInfo?>? memory = null) : IExecutionProvider
 {
     public string Name => name;
 
@@ -20,6 +24,8 @@ internal sealed class ListedProvider(string name, IReadOnlyList<DeviceInfo> devi
         Opened.Add(device.Index);
         return open is null ? throw new NotSupportedException() : open(device);
     }
+
+    public DeviceMemoryInfo? QueryMemory(DeviceInfo device) => memory?.Invoke(device);
 
     public bool CanCompileFor(DeviceProfile profile) => false;
 

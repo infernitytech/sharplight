@@ -127,9 +127,11 @@ public sealed class ModelHostManager : IModelHostManager, IDisposable
     }
 
     /// <inheritdoc/>
-    public FitReport PlanFit(ModelFootprint footprint, string? device = null, bool cpuOffload = false, bool expertsOnDisk = false)
+    public FitReport PlanFit(ModelFootprint footprint, string? device = null, bool cpuOffload = false, bool expertsOnDisk = false,
+        FitMemoryMode? memoryMode = null)
     {
-        var memory = CurrentMemory();
+        var mode = memoryMode ?? _options.FitMemory;
+        var memory = CurrentMemory().Select(entry => entry.In(mode)).ToList();
         var targets = new List<DeviceMemory>();
         foreach (var part in DeviceSpecifications.Split(device ?? _options.Defaults.Device))
         {
@@ -271,6 +273,15 @@ public sealed class ModelHostManager : IModelHostManager, IDisposable
                 continue;
             }
 
+            // Not opened yet: the provider's live figures where it can read them without opening the device (RAM's MemAvailable, the
+            // GPU driver's free memory), else the installed memory. The capacity stays unknown (the installed memory in that mode).
+            if (QueryMemory(device) is { } live)
+            {
+                long total = live.Total > 0 ? live.Total : device.TotalBytes;
+                memory.Add(new DeviceMemory(device.Id, device.Name, device.IsGpu, total, Math.Min(total, live.Available), live.IsExact));
+                continue;
+            }
+
             memory.Add(new DeviceMemory(device.Id, device.Name, device.IsGpu, device.TotalBytes, device.TotalBytes, false));
         }
 
@@ -280,6 +291,19 @@ public sealed class ModelHostManager : IModelHostManager, IDisposable
         }
 
         return memory;
+    }
+
+    private static DeviceMemoryInfo? QueryMemory(HostDevice device)
+    {
+        try
+        {
+            return device.Provider.QueryMemory(device.Info);
+        }
+        catch (Exception error) when (error is not OutOfMemoryException)
+        {
+            // A provider that cannot read its figures leaves them unknown.
+            return null;
+        }
     }
 
     private List<DeviceStatus> DeviceStatuses(IReadOnlyList<HostedModelStatus> models)
@@ -294,7 +318,8 @@ public sealed class ModelHostManager : IModelHostManager, IDisposable
                 Id = device.Id,
                 Name = device.Name,
                 IsGpu = device.IsGpu,
-                IsOpen = device.IsExact || Devices.OpenedDevices.Any(opened => $"{opened.Info.Provider}:{opened.Info.Index}" == device.Id)
+                // Pools that are no inventory device (segment workers) are open; probed figures of unopened devices are exact too.
+                IsOpen = Devices.OpenedDevices.Any(opened => $"{opened.Info.Provider}:{opened.Info.Index}" == device.Id)
                     || Devices.Devices.All(known => known.Id != device.Id),
                 TotalBytes = device.TotalBytes,
                 UsedBytes = Math.Max(0, device.TotalBytes - device.FreeBytes),

@@ -14,8 +14,21 @@ namespace Sharplight.Hosting.Fit;
 public sealed record DeviceMemory(string Id, string Name, bool IsGpu, long TotalBytes, long FreeBytes, bool IsExact, long CapacityBytes = 0)
 {
     /// <summary>
-    /// What a model can use on this device once the app's own models are unloaded: <see cref="CapacityBytes"/> when known, else
-    /// <see cref="TotalBytes"/>. "Fits this machine" decisions use it; memory other applications hold is not counted.
+    /// Which figure <see cref="UsableBytes"/> is: <see cref="FitMemoryMode.Installed"/> (default) the capacity or installed memory,
+    /// <see cref="FitMemoryMode.Available"/> only <see cref="FreeBytes"/>.
     /// </summary>
-    public long UsableBytes => CapacityBytes > 0 ? Math.Min(CapacityBytes, TotalBytes) : TotalBytes;
+    public FitMemoryMode Mode { get; init; }
+
+    /// <summary>
+    /// What a model can use on this device. <see cref="FitMemoryMode.Installed"/>: once the app's own models are unloaded,
+    /// <see cref="CapacityBytes"/> when known, else <see cref="TotalBytes"/>. <see cref="FitMemoryMode.Available"/>: <see cref="FreeBytes"/>,
+    /// the memory that is free now. "Fits this machine" decisions use it.
+    /// </summary>
+    public long UsableBytes => Mode == FitMemoryMode.Available
+        ? (TotalBytes > 0 ? Math.Min(FreeBytes, TotalBytes) : FreeBytes)
+        : CapacityBytes > 0 ? Math.Min(CapacityBytes, TotalBytes) : TotalBytes;
+
+    /// <summary>This entry with <see cref="Mode"/> set to <paramref name="mode"/>.</summary>
+    /// <param name="mode">The figure <see cref="UsableBytes"/> counts.</param>
+    public DeviceMemory In(FitMemoryMode mode) => Mode == mode ? this : this with { Mode = mode };
 }

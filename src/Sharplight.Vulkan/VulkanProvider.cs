@@ -1,4 +1,5 @@
 using Sharplight.Runtime;
+using Vortice.Vulkan;
 
 namespace Sharplight.Vulkan;
 
@@ -97,6 +98,45 @@ public sealed unsafe class VulkanProvider(VulkanProviderOptions? options = null)
             list.Add(p.ToDeviceInfo(i));
         }
         return list;
+    }
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// The largest device-local heap's VK_EXT_memory_budget figures (what the driver lets this process use, other processes taken off);
+    /// null without the extension. The query needs only the physical device, no logical device.
+    /// </remarks>
+    public DeviceMemoryInfo? QueryMemory(DeviceInfo device)
+    {
+        ArgumentNullException.ThrowIfNull(device);
+        if (device.Provider != Name)
+        {
+            return null;
+        }
+
+        var inst = Instance;
+        if (device.Index < 0 || device.Index >= inst.PhysicalDevices.Count)
+        {
+            return null;
+        }
+
+        var phys = inst.PhysicalDevices[device.Index];
+        if (!phys.MemoryBudgetExt || phys.DeviceLocalBytes <= 0)
+        {
+            return null;
+        }
+
+        var bp = new VkPhysicalDeviceMemoryBudgetPropertiesEXT();
+        var mp = new VkPhysicalDeviceMemoryProperties2 { pNext = &bp };
+        inst.Api.vkGetPhysicalDeviceMemoryProperties2(phys.Handle, &mp);
+        long budget = (long)bp.heapBudget[phys.DeviceLocalHeap];
+        long usage = (long)bp.heapUsage[phys.DeviceLocalHeap];
+        if (budget <= 0)
+        {
+            return null;
+        }
+
+        long total = phys.DeviceLocalBytes;
+        return new DeviceMemoryInfo(total, Math.Min(total, budget), Math.Min(total, usage), 0, true);
     }
 
     /// <inheritdoc />

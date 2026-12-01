@@ -165,7 +165,9 @@ internal sealed class DeviceMemoryWatch : IDisposable
     {
         try
         {
-            var memory = await _runtime.GetDeviceMemoryAsync(_settings.Current.DisabledFeatures, CancellationToken.None).ConfigureAwait(false);
+            var mode = _settings.Current.Residency.FitMemoryMode;
+            var read = await _runtime.GetDeviceMemoryAsync(_settings.Current.DisabledFeatures, CancellationToken.None).ConfigureAwait(false);
+            IReadOnlyList<DeviceMemory> memory = [.. read.Select(entry => entry.In(mode))];
             bool changed;
             lock (_lock)
             {
