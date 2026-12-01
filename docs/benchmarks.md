@@ -30508,3 +30508,105 @@ bench/results/s508/plain.sh out "fp8:<...>:" "q8:<...>:--exact-q8 1"; python3 be
 SIZES=1,2,3,4 bench/results/s238/sweep.sh <model> "inv4-old:SHARPLIGHT_ROW_INVARIANT=4 SHARPLIGHT_MV_XSUM=0" "inv4-new:SHARPLIGHT_ROW_INVARIANT=4" "plain-new:SHARPLIGHT_ROW_INVARIANT=0"
 SHARPLIGHT_TEST_LARGE=1 SHARPLIGHT_TEST_PROVIDER=cuda dotnet Sharplight.Families.Tests.dll -class '*VerificationRowInvarianceTests' -parallel none -showLiveOutput
 ```
+
+## 278. CUDA graph edges instead of barrier-batch joins (#603): each captured launch waits only for the launches it conflicts with; YOLO heads / detectors -2.6 to -5.1 % GPU time, every surveyed model faster, outputs identical (RTX PRO 4500 Blackwell, CUDA) (2026-12-01)
+
+Follow-up of §275, which traced the ±1-2 % swings of yolo11n-face / yolov8n-seg with arena placement to the pairing of launches in
+`HazardTracker.Order`'s greedy barrier batches. Files: `bench/results/s603/` (`run.sh`, `ab.txt`, `exact.txt`, `decode.txt`,
+`arena-arms.txt`, the batch-cost model in `model/`, the measuring prototype in `instrument.patch`; dumps: artifact
+`bench/issue-603-hazard-order-dumps.tar.gz`).
+
+### 278.1 Batch filling is not the lever
+
+The prototype dumped each arm's order with buffer accesses (`SHARPLIGHT_TMP603_DUMP`) and per-launch times from 20 back-to-back repeats in
+profile mode (`SHARPLIGHT_TMP603_TIMES`; one-off profiled times are 4-5x too long: the GPU idles between them). Cost model of a captured graph:
+Σ over batches of the slowest launch. It ranks yolo11n-face's four #597 arms as measured (§275: 0.590 / 0.596 / 0.586 / 0.592 ms;
+model 601.5 / 607.7 / 596.2 / 601.5 µs), not yolov8n-seg's (its 135 µs ConvTranspose shares the GPU with whatever runs beside it).
+- The greedy filling is near the best batch schedule: single-launch moves within each launch's slack lower the model by 0.2 % on
+  yolo11n-face and 1-2 % on yolov8n-seg (`model/localsearch.py`). Duration-aware filling has little to win.
+- The arms differ in the weighted critical path (yolo11n-face §272 589.9 µs, `direct` 575.9, §271 577.9): placement adds or removes
+  write-after-read edges on it. Greedy batches sit ~18 µs above it in every arm: that is the joins, where a launch waits for the slowest
+  launch of the previous batch although it needs none of its results.
+
+### 278.2 Change
+
+`CudaSegment.LaunchWithEdges` (default for captured graphs with lanes, up to 8192 launches; `SHARPLIGHT_CUDA_GRAPH_EDGES=0` = §253's
+batches): `HazardTracker.Dependencies` gives each launch, in the batches' order, the earlier launches it conflicts with, transitively reduced
+(bit sets of ancestors). Launches go on the stream whose last launch is their latest dependency, else on the stream idle longest (segment
+stream + 3 lanes); dependencies on other streams become `cuStreamWaitEvent` on per-launch `CudaConcurrentLanes.Edge` events, i.e. graph
+edges. Library GEMMs (one cuBLASLt workspace) also wait for the previous one. A launch stays a programmatic dependent only where it follows
+its sole dependency on the same stream without other waits. Vulkan and Metal keep their barrier batches (`Order` is unchanged).
+
+### 278.3 Results (b1, fast precision, GPU min / median ms over 5 rounds, `ab.txt`)
+
+| model | batches | edges | median |
+|---|---|---|---|
+| yolo11n-face | 0.597 / 0.598 | 0.577 / 0.578 | -3.3 % |
+| yolov8n-seg | 0.725 / 0.737 | 0.697 / 0.718 | -2.6 % |
+| scrfd-10g | 0.873 / 0.874 | 0.842 / 0.844 | -3.4 % |
+| yolov10n | 0.602 / 0.602 | 0.577 / 0.577 | -4.2 % |
+| fasterrcnn-12-photo | 5.568 / 5.575 | 5.368 / 5.377 | -3.6 % |
+| maskrcnn-12-photo | 10.25 / 10.27 | 10.15 / 10.17 | -1.0 % |
+| retinanet-9 | 3.561 / 3.563 | 3.377 / 3.382 | -5.1 % |
+| dpt-hybrid-midas | 5.907 / 5.912 | 5.859 / 5.870 | -0.7 % |
+| yolov3-12 | 1.511 / 1.513 | 1.497 / 1.499 | -0.9 % |
+| resnet101-duc-12 | 17.51 / 17.52 | 17.41 / 17.43 | -0.5 % |
+
+The model predicted -2.9 % for yolo11n-face (critical path) and measured -3.3 %. Outputs are bit-identical to the build before
+(`exact.txt`, all ten models) and every run's error equals the batches' arm. LLM decode steps (BatchBench, 4 slots, sizes 1 / 4) are
+unchanged: Qwen3-0.6B Q8_0 1.41 / 1.76 ms, Qwen3-8B Q4_K_M 6.70 / 7.41-7.47 ms GPU in both arms (`decode.txt`): decode chains have few
+independent launches.
+
+### 278.4 Placement under edges (`arena-arms.txt`, medians of 5 rounds)
+
+| model | §271 rule | §272 (main) | direct | direct + fallback |
+|---|---|---|---|---|
+| yolo11n-face | 0.570 | 0.578 | **0.565** | 0.570 |
+| yolov8n-seg | **0.692** | 0.713 | 0.720 | **0.692** |
+
+Every arm is 2.5-4 % faster than under batches, but placement still moves the critical path (2-4 %): edges remove the batch-pairing part
+of the sensitivity, not the write-after-read edges themselves. Under edges §271's rule beats §272's on both heads, so the arena rules need
+re-measuring across the survey (follow-up #605).
+
+### 278.5 Tests
+
+`HazardOrderTests.DependenciesOrderEveryConflict` (no device: every conflict reachable through the edges, every edge a conflict, none
+implied by the others); Sharplight.Cuda.Tests 167 (159 passed, 8 skipped).
+
+## 279. Arena placement under CUDA graph edges (#605): no rule wins across the survey (§271's rule -0.3 %, direct + fallback -0.4 % geomean, each losing up to 2 % elsewhere); §272's rule stays (RTX PRO 4500 Blackwell, CUDA) (2026-12-01)
+
+Follow-up of §278.4: under graph edges §271's rule beat §272's on both YOLO heads, so the four arms of §275 were measured again across
+the survey. No code change: the switches come from `bench/results/s597/variants.patch` (without its `CudaSegment.cs` part). Files:
+`bench/results/s605/` (`run.sh`, `heads.txt`, `ref.txt`, `survey.txt`, `confirm.txt`, `summary.txt`).
+
+### 279.1 Results (b1, fast precision, GPU median ms; YOLO heads 10 rounds, the rest 5)
+
+| model | §271 rule | §272 (main) | direct | direct + fallback |
+|---|---|---|---|---|
+| yolo11n-face | 0.569 | 0.578 | **0.565** | 0.569 |
+| yolov8n-seg | 0.696 | 0.708 | 0.715 | **0.693** |
+| yolov10n | **0.569** | 0.578 | 0.587 | **0.569** |
+| segformer-b0 | 1.439 | **1.428** | 1.445 | 1.441 |
+| scrfd-10g | 0.848 | **0.843** | 0.844 | 0.846 |
+| fasterrcnn-12-photo | 5.130 | 5.375 | 5.396 | **5.119** |
+| maskrcnn-12-photo | 10.27 | **10.18** | 10.22 | 10.26 |
+| dpt-hybrid-midas | 5.935 | **5.868** | 5.911 | 5.937 |
+| yolov3-12 | 1.500 | 1.500 | **1.483** | 1.501 |
+| resnet101-duc-12 | 17.78 | **17.47** | 17.75 | 17.82 |
+| retinanet-9 | 3.439 | 3.388 | **3.360** | 3.403 |
+| ppocrv5-det | 1.545 | 1.557 | 1.550 | **1.545** |
+| geomean vs §272 | -0.30 % | | +0.20 % | -0.44 % |
+
+A second run of §271 vs §272 (`confirm.txt`) reproduces the largest differences: fasterrcnn-12-photo 5.132 / 5.373 (-4.5 %),
+resnet101-duc-12 17.74 / 17.45 (+1.7 %), retinanet-9 3.435 / 3.384 (+1.5 %). Every arm gives the same error per model (placement never
+changes outputs).
+
+### 279.2 Reading
+
+Edges changed which rule wins on 5 of the 12 models, against §275's batches. yolov10n flips from §272 to §271 (-1.6 %), and Faster R-CNN
+from §272 (-1 % under batches) to §271 (-4.6 %). Main's rule still wins on dpt, resnet101-duc, Mask R-CNN, segformer and scrfd. §271 / direct +
+fallback lose 0.6-2 % there, and `direct` wins only on yolo11n-face, yolov3 and retinanet. The best rule per model would give -0.85 %
+(§271 / §272 only) or -1.1 % (all four) geomean, and the best fixed alternative -0.44 % at a 1-2 % loss on four models. That is no clear
+winner, so §272's rule stays the default. Under edges placement matters only through the write-after-read edges it adds on the weighted
+critical path. No rule that ignores launch durations hits those consistently. A placement objective on an estimated critical path (or a
+per-segment choice among the rules by that estimate) is follow-up #608.

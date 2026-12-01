@@ -512,6 +512,9 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   `MinTokens` there would sample on the host (EOS mask) and return full logits rows. GPU stages (#442, §274: one GPU each, `CUDA_VISIBLE_DEVICES`
   per process; `bench/results/s442/run.sh`): lanes pay only with ≥ 16 slots each (2 lanes of the single batch's size 1.66-1.86x), so
   `microBatches` stays 1 by default.
+- cuBLASLt library GEMMs (`CudaBlas`, only with `native_gemm_f16` disabled: the hand-written f16 GEMM wins wherever both exist) share one
+  32 MB workspace per device that no launch's `Writes` lists: in a captured graph a barrier batch's library GEMMs run on one stream
+  (`CudaSegment.BatchLanes`, #606; a gate / up pair is such a batch). Segments of different compiled models still share it unordered (#607).
 - Multi-node RDMA (#58, docs/multinode.md "Transport"): `RdmaSegmentTransport` binds rdma-core verbs by P/Invoke with hard-coded ABI
   offsets (`VerbsNative`; re-check with `tools/rdma-layout-check.c` against new headers). No machine has an RDMA NIC or root for
   Soft-RoCE, so the tests run on the in-process `FakeRdmaProvider`; `RealDeviceCarriesFrames` skips without a device. `IsSupported` also creates a probe queue pair: GitHub's hosted runners have
@@ -811,7 +814,14 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   Bytes whose producer and readers are all ancestors of the unit being lowered are not fresh (#595, §272: skipping them only cost L2 locality,
   also with concurrent launches off); pass the freed bytes' owner to `ActivationAllocator.Free` (a root value or the unit index), or they count as fresh.
   `SHARPLIGHT_ARENA_FRESH_ANCESTORS=0` = §271's rule. Refinements (direct inputs only, §271 first; #597 §275) only move the YOLO heads' greedy
-  batch pairing: ±1-2 % per model with no rule better everywhere. Don't tune the arena for one model's batches; the lever is batch filling (#603).
+  batch pairing: ±1-2 % per model with no rule better everywhere. Don't tune the arena for one model's batches.
+  CUDA graph edges (#603, §278): a captured step graph orders each launch after the launches it conflicts with only
+  (`HazardTracker.Dependencies`, transitively reduced; `CudaSegment.LaunchWithEdges` puts chains on the stream + 3 lanes, cross-lane waits via
+  `CudaConcurrentLanes.Edge` events, library GEMMs chained for their shared workspace), not after the whole previous barrier batch; the barrier
+  batches stay for Vulkan / Metal and the issue order. A batch-cost model (Σ of each batch's slowest launch, per-launch times from back-to-back
+  repeats) showed the greedy filling within ~0.2-2 % of the best batch schedule; the joins themselves cost 3-5 % on YOLO heads.
+  `SHARPLIGHT_CUDA_GRAPH_EDGES=0` = barrier batches. Placement still moves the critical path through write-after-read edges: under edges the rules differ by up to 4.6 % per model (Faster R-CNN
+  §271's rule -4.6 %, resnet101-duc +1.8 %) with no winner across the survey (#605 §279: geomean -0.3 / -0.4 %), so §272's rule stays; a critical-path objective is #608.
   Launch batches (#476, §253, `GraphLowerer.LaunchBatch.cs`): the generated one-thread-per-element kernels (`EmitGen`, `EmitElementwiseKernel`)
   of one dependency level (≤ 2^20 threads each) run as one launch, held back until the level ends or a launch touching their memory is
   emitted (`Emit` flushes on overlap), pointers shared per buffer + element offset. A new generated kernel stays batchable only if its body
