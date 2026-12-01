@@ -6,6 +6,13 @@
     <AssemblyName>Sharplight.Cli</AssemblyName>
     <ServerGarbageCollection>false</ServerGarbageCollection>
   </PropertyGroup>
+  <!-- NativeAOT publishing is opt-in: dotnet publish -r <rid> -p:PublishAot=true (docs/native-aot.md). -->
+  <PropertyGroup Condition="'$(PublishAot)' == 'true'">
+    <!-- One warning per call site, not one per package. -->
+    <TrimmerSingleWarn>false</TrimmerSingleWarn>
+    <PublishDocumentationFiles>false</PublishDocumentationFiles>
+    <PublishReferencesDocumentationFiles>false</PublishReferencesDocumentationFiles>
+  </PropertyGroup>
   <ItemGroup>
     <!-- Image file decoding lives in samples only; the libraries take raw RGB pixels. -->
     <PackageReference Include="StbImageSharp" />
@@ -26,5 +33,17 @@
   </ItemGroup>
   <Target Name="CopySharplightCommand" AfterTargets="Build" Condition="Exists('$(OutDir)$(AssemblyName)$(_NativeExecutableExtension)')">
     <Copy SourceFiles="$(OutDir)$(AssemblyName)$(_NativeExecutableExtension)" DestinationFiles="$(OutDir)sharplight$(_NativeExecutableExtension)" SkipUnchangedFiles="true" />
+  </Target>
+  <!-- ILC's default x64 baseline lacks AVX2, which costs the CPU kernels up to 5x (docs/native-aot.md). Set in a target because the
+       runtime identifier may be inferred after this file is read; macOS stays at the default (Rosetta). -->
+  <Target Name="SetSharplightIlcInstructionSet" BeforeTargets="WriteIlcRspFileForCompilation"
+          Condition="'$(IlcInstructionSet)' == '' And $(RuntimeIdentifier.EndsWith('-x64')) And !$(RuntimeIdentifier.StartsWith('osx'))">
+    <PropertyGroup>
+      <IlcInstructionSet>x86-64-v3</IlcInstructionSet>
+    </PropertyGroup>
+  </Target>
+  <!-- A native executable does not need Sharplight.Cli.dll, so it gets the command's name. -->
+  <Target Name="RenameNativeSharplightCommand" AfterTargets="Publish" Condition="'$(PublishAot)' == 'true' And Exists('$(PublishDir)$(AssemblyName)$(_NativeExecutableExtension)')">
+    <Move SourceFiles="$(PublishDir)$(AssemblyName)$(_NativeExecutableExtension)" DestinationFiles="$(PublishDir)sharplight$(_NativeExecutableExtension)" />
   </Target>
 </Project>

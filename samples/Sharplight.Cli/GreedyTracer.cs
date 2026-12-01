@@ -51,7 +51,7 @@ internal static class GreedyTracer
         // Streamed like generation: a per-token Decode([id]) would strip every token's ▁ space as the text's dummy prefix (#524).
         var decoder = new StreamingDecoder(tokenizer);
         var ids = new List<int>();
-        var gaps = new List<object[]>();
+        var gaps = new List<(int Token, float Gap)>();
         float margin = float.MaxValue;
         var sw = Stopwatch.StartNew();
         TimeSpan prefill = default;
@@ -91,7 +91,7 @@ internal static class GreedyTracer
             float gap = logits[best] - logits[second];
             margin = Math.Min(margin, gap);
             ids.Add(best);
-            gaps.Add([second, MathF.Round(gap, 4)]);
+            gaps.Add((second, MathF.Round(gap, 4)));
             output.Write(decoder.Push(best));
             logitsOut?.Write(MemoryMarshal.AsBytes(logits.AsSpan()));
             if (forced is not null && step < forced.Length)
@@ -110,14 +110,39 @@ internal static class GreedyTracer
         var total = sw.Elapsed;
         log.WriteLine($"prompt: {prompt.Length} tok in {prefill.TotalMilliseconds:F0} ms | generated: {ids.Count} tok, "
             + $"{Math.Max(0, ids.Count - 1) / Math.Max(1e-9, (total - prefill).TotalSeconds):F2} tok/s");
-        var trace = new Dictionary<string, object>
+        WriteTrace(outputPath, prompt, ids, margin, gaps, text);
+    }
+
+    private static void WriteTrace(string path, int[] prompt, List<int> ids, float margin, List<(int Token, float Gap)> gaps, string text)
+    {
+        using var stream = File.Create(path);
+        using var json = new Utf8JsonWriter(stream);
+        json.WriteStartObject();
+        WriteIds(json, "prompt", prompt);
+        WriteIds(json, "ids", ids);
+        json.WriteNumber("margin", margin);
+        json.WriteStartArray("gaps");
+        foreach (var (token, gap) in gaps)
         {
-            ["prompt"] = prompt,
-            ["ids"] = ids,
-            ["margin"] = margin,
-            ["gaps"] = gaps,
-            ["text"] = text,
-        };
-        File.WriteAllText(outputPath, JsonSerializer.Serialize(trace));
+            json.WriteStartArray();
+            json.WriteNumberValue(token);
+            json.WriteNumberValue(gap);
+            json.WriteEndArray();
+        }
+
+        json.WriteEndArray();
+        json.WriteString("text", text);
+        json.WriteEndObject();
+    }
+
+    private static void WriteIds(Utf8JsonWriter json, string name, IEnumerable<int> ids)
+    {
+        json.WriteStartArray(name);
+        foreach (int id in ids)
+        {
+            json.WriteNumberValue(id);
+        }
+
+        json.WriteEndArray();
     }
 }

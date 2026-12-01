@@ -3,16 +3,7 @@
 # (IL2xxx/IL3xxx) and runs the executable's HTTP smoke test; arguments go to it (MODEL [DEVICE]: also load and query a chat model). Needs clang (or gcc: CPP_LINKER=gcc) and zlib. See docs/native-aot.md.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
-rid="${RID:-linux-x64}"
+source tools/aot-check/publish.sh
 out="$(mktemp -d)"
-log="$out/publish.log"
-extra=()
-if [[ -n "${CPP_LINKER:-}" ]]; then extra+=("-p:CppCompilerAndLinker=$CPP_LINKER"); fi
-dotnet publish tools/aot-check/Sharplight.AotCheck -c Release -r "$rid" -o "$out/bin" "${extra[@]}" 2>&1 | tee "$log"
-warnings="$(grep -E 'warning IL[0-9]+' "$log" | sed -E 's/ \[[^]]*\]$//' | sort -u || true)"
-if [[ -n "$warnings" ]]; then
-    echo "$warnings"
-    echo "aot-check: $(echo "$warnings" | wc -l) trim/AOT warning(s)" >&2
-    exit 1
-fi
+publish_aot tools/aot-check/Sharplight.AotCheck "$out/bin"
 "$out/bin/Sharplight.AotCheck" "$@"

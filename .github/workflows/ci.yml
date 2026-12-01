@@ -77,6 +77,10 @@ jobs:
       - name: NativeAOT check
         run: tools/aot-check/run.sh
 
+      # The sharplight CLI publishes with NativeAOT without IL warnings and starts (docs/native-aot.md).
+      - name: NativeAOT CLI
+        run: tools/aot-check/cli.sh
+
       # The Vulkan suite needs a GPU and the ONNX conformance runner needs downloaded models: neither runs on hosted runners.
       - name: Test
         shell: bash

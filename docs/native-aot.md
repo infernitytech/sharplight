@@ -20,9 +20,39 @@ The executable starts `Sharplight.AspNetCore` on Kestrel (`WebApplication.Create
 `/admin/status` and an invalid request. With a model it also posts chat completions (with logprobs, and streamed),
 completions with logprobs and an Anthropic message. CI (`ci.yml`, step "NativeAOT check") runs it without a model.
 
+## The `sharplight` CLI
+
+`samples/Sharplight.Cli` publishes with NativeAOT on request (the default publish stays JIT):
+
+```bash
+dotnet publish samples/Sharplight.Cli -c Release -r linux-x64 -p:PublishAot=true -o out   # no clang: -p:CppCompilerAndLinker=gcc
+out/sharplight serve model.gguf
+```
+
+The executable is called `sharplight` (46 MB), next to the native libraries (Slang, the CUDA runtime compiler). The `.dbg` and
+`.pdb` files are debug information and need not be shipped. `tools/aot-check/cli.sh [model.gguf [serve arguments]]` publishes it,
+fails on any IL2xxx / IL3xxx warning and starts it; with a model it also runs `--trace` on the CPU, then `serve` with a plain and a
+streamed chat completion. CI (step "NativeAOT CLI") runs it without a model.
+
+**Instruction set.** ILC compiles for a fixed baseline, so kernels outside it are not used even when the CPU has them
+(`--devices` shows the tier). The project sets `IlcInstructionSet=x86-64-v3` on linux-x64 and win-x64, which needs a CPU with
+AVX2. Override it with `-p:IlcInstructionSet=x86-64-v4` (AVX-512), `native` (this host) or `x86-64-v2` (older CPUs). Other
+applications that use the CPU provider under NativeAOT should set it too. Qwen3-0.6B Q8_0 on a Ryzen 9 9950X, `--cpu --threads 8
+--bench 256`, range over 3 rounds on a host with other load:
+
+| Build | prefill best tok/s | decode median tok/s |
+| --- | --- | --- |
+| JIT | 2475-2600 | 50-57 |
+| AOT, ILC default | 514-519 | 37-40 |
+| AOT, `OptimizationPreference=Speed` (ILC default set) | 512-521 | 37-41 |
+| AOT, `x86-64-v3` (project default) | 1678-1741 | 51-64 |
+| AOT, `x86-64-v4` | 2527-2735 | 51-62 |
+| AOT, `native` | 2536-2649 | 51-53 |
+
 ## Rules for library code
 
-The per-library analyzers (IL2026 / IL3050 and friends) report most problems at build time; keep the build free of them.
+The analyzers (IL2026 / IL3050 and friends) report most problems at build time; keep the build free of them. They also run on
+the samples and tools: `Directory.Build.props` is read before a project sets `OutputType`, and the CLI depends on it (#631).
 
 - JSON: no `JsonSerializer` calls with `JsonSerializerOptions` alone. Use a source-generated `JsonSerializerContext`
   (`ModelDescriptionJsonContext`, `ComponentConfigJsonContext`, ...) and pass its `JsonTypeInfo`, or write JSON with
