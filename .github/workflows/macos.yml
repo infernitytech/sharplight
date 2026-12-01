@@ -351,6 +351,8 @@ jobs:
       # reported), so core got 90, and 120 since #549.
       # tools/xunit-run.py repeats a suite's exit code and the console's last and suspicious lines as an ::error ("xunit-exit <name>")
       # when the process fails: run 46283596035 exited 1 here with 0 failed tests and no readable reason (#392).
+      # A device teardown after the last test (DeviceTeardown, #576) that took over 1 s is repeated as a "device-teardown <name>"
+      # notice (#578): over 11 s xUnit reports "Foreground threads were left running" and exits 1.
       - name: Vulkan suite, core (MoltenVK)
         if: success() || failure()
         timeout-minutes: 120

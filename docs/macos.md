@@ -121,6 +121,10 @@ and step times: artifact `logs/macos-ci-551-run46478640295.tar.gz`; the last run
   "[FATAL ERROR] Foreground threads were left running, forcing process exit" after the summary line (see `xunit-exit vulkan-other-tests`),
   next to `[mvk-error] VK_INCOMPLETE: Error writing pipeline cache data` (#576). Raw annotations of both jobs: artifact
   `logs/macos-ci-570-run46533017556-metal-vulkanrest.json`.
+- #576 disposes the shared test device after the last test (`DeviceTeardown`) instead of in `ProcessExit`. Its merge touched none of
+  macos.yml's paths, so no run had it by 2026-12-01 (46533017556 and 46543620067 predate it); #578 touched the workflow so its own merge
+  starts one, and `xunit-run.py` repeats the console's "Device teardown after the last test: N s" as a `device-teardown <name>` notice,
+  which `read_ci_results.py --tests` prints, so the real teardown time on MoltenVK is readable without a token.
 
 ## Vulkan through MoltenVK
 
