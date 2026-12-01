@@ -25514,7 +25514,7 @@ the triangular solve. Three launches:
   chunk; snapshots cut a chunk at their row. BV = 16 on CUDA (8 on Vulkan, not measured there).
 * `wkv7_chunk_out` per (head, chunk): y += Qe S0ᵀ.
 
-Runs of at least `SHARPLIGHT_DELTA_CHUNK_MIN` (64) rows take it; multi-sequence steps hand shorter runs to the token kernel
+Runs of at least `SHARPLIGHT_DELTA_CHUNK_MIN` (64; 128 by default since §207.1 / §207.2) rows take it; multi-sequence steps hand shorter runs to the token kernel
 (`SEQ_MAX_ROWS`), and the rollback form replays the committed rows with the token kernel first, as for the delta rule and SSD.
 `SHARPLIGHT_WKV_CHUNK=0` turns it off, `SHARPLIGHT_WKV_CHUNK_BV=8|16` forces the scan width.
 
@@ -25531,7 +25531,7 @@ command without the profiler (whose per-launch events penalize the two extra lau
 | 2048 | 1477.9 | 467.2 + 197.9 + 127.2 = 792.3 | 18947 → 21476 (+13.3 %) |
 | 8192 | 5834.0 | 1846.3 + 794.5 + 505.7 = 3146.5 | 17513 → 19543 (+11.6 %) |
 
-The 64-row minimum stays (shared with the other chunked forms; 64-127 rows lose at most ~2 %).
+The 64-row minimum stayed (until §207.2; shared with the other chunked forms; 64-127 rows lose at most ~2 %).
 
 What the prep went through (T = 2048, µs): the first draft, one column per thread for the solves and Qe updated in global memory,
 702; all steps on all threads 544; register tiles 403 (steps 5-7 had been 222 µs, bound by two shared loads per product). Those tiles
@@ -25579,9 +25579,30 @@ against 1224 at 8192 (0.6 % slower). So decide from wall time. Unprofiled prefil
 | 384 | +5.0 % (+8.1 %) | +2.0 % (+1.9 %) |
 
 Longer runs of 1.5b (median of 5 rounds): 23045 → 24399 tok/s at 512 (+5.9 %), 24919 → 26187 at 2048 (+5.1 %), 21411 → 24010 at 8192
-(+12.1 %). Vulkan therefore takes the chunked form from 128 rows (`WkvChunkMinRowsVulkan`); `SHARPLIGHT_WKV_CHUNK=1` lifts the limit to
-`SHARPLIGHT_DELTA_CHUNK_MIN`. CUDA keeps 64 rows; on the RTX 4090 its 64-row kernels take 44-48 µs against 26 µs (wall time not
+(+12.1 %). Vulkan therefore takes the chunked form from 128 rows (`WkvChunkDefaultMinRows`); `SHARPLIGHT_WKV_CHUNK=1` lifts the limit to
+`SHARPLIGHT_DELTA_CHUNK_MIN`. CUDA kept 64 rows until §207.2; on the RTX 4090 its 64-row kernels take 44-48 µs against 26 µs (wall time not
 measured). Raw data: `bench/results/s207/vulkan/`.
+
+**207.2 CUDA minimum, wall time (RTX PRO 6000 Blackwell Max-Q, 2026-12-01, #482).** Unprofiled prefill tok/s, token by token → chunked,
+`--provider cuda --bench T --ctx T+256 --batch T`, i1-Q4_K_M, both variants per round in alternating order, median of 7 rounds (each the
+median of 5 runs); in brackets the range of the per-round gains. `bench/results/s207/wall_ab.sh` / `wall_ab_summary.py`:
+
+| T | 1.5b (32 heads) | 7.2b (64 heads) |
+|---|---|---|
+| 64 | 14162 → 13729, -3.1 % (-3.4 .. -2.9) | 5696 → 5490, -3.6 % (-3.8 .. -3.3) |
+| 96 | 10499 → 10719, +2.1 % (+1.7 .. +2.5) | 4661 → 4580, -1.8 % (-1.8 .. -1.6) |
+| 128 | 13342 → 14137, +6.0 % (+5.8 .. +6.1) | 6110 → 6125, +0.2 % (+0.1 .. +0.5) |
+| 192 | 16247 → 17600, +8.3 % (+8.1 .. +8.4) | 6127 → 6152, +0.4 % (+0.1 .. +0.7) |
+| 256 | 20635 → 23735, +15.0 % (+14.7 .. +15.2) | 8072 → 8353, +3.5 % (+3.2 .. +3.9) |
+| 512 | 27036 → 34056, +26.0 % (+25.7 .. +26.2) | 8908 → 9277, +4.1 % (+2.4 .. +4.5) |
+| 2048 | 26450 → 37145, +40.4 % (+40.3 .. +42.8) | 9080 → 9731, +7.2 % (+7.0 .. +7.3) |
+| 8192 | 24419 → 35210, +44.2 % (+43.9 .. +45.9) | 8549 → 9228, +7.9 % (+7.1 .. +8.6) |
+
+A run of 64 rows loses in every round on both models; 96 is +2.1 / -1.8 %; from 128 nothing loses. The RTX PRO 4500 (§207: -2.0 % at 64,
++1.0 % at 128) agrees, so CUDA takes the chunked form from 128 rows too (`WkvChunkDefaultMinRows`, no longer Vulkan only;
+`SHARPLIGHT_WKV_CHUNK=1` lifts the limit). The gain on 1.5b is larger than on the RTX PRO 4500 at long runs (+40-44 % against +12-13 %),
+on 7.2b +7-8 %, so no head-count gate. The RTX 4090 was not reachable from this machine and its CUDA wall time is still open (#586): its
+profile deficit at 64 rows and near tie at 192 only speak for a minimum of 128 or more. Raw data: `bench/results/s207/blackwell6000/wall.txt`.
 
 ## 208. f32-accurate activations for f16 / bf16 weights: `MatrixPrecision.Full` (GEMMs 1.0-3.6x, model prefill 1.1-2.4x the default's time; logits 37-127x closer to the f32 CPU path) (RTX 4090) (2026-11-30)
 
