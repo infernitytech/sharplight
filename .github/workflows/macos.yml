@@ -238,7 +238,6 @@ jobs:
           python3 tools/xunit-annotations.py "$RUNNER_TEMP"/metal-unit-tests.xml "$RUNNER_TEMP"/metal-core-tests.xml
           "$RUNNER_TEMP"/metal-attention-tests.xml "$RUNNER_TEMP"/metal-quant-tests.xml "$RUNNER_TEMP"/metal-other-tests.xml "$RUNNER_TEMP"/metal-async-tests.xml
           "$RUNNER_TEMP"/metal-window-kv-tests.xml
-          "$RUNNER_TEMP"/metal-window-kv-tests.xml
 
       - name: Save the kernel cache
         if: success() || failure()
