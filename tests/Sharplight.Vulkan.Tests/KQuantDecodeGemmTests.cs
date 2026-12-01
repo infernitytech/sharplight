@@ -10,7 +10,8 @@ namespace Sharplight.Vulkan.Tests;
 /// GEMMs. Single projections with bias rows (a partial last weight tile; K = 1280: five superblocks, Q6_K rows of 1050 bytes whose
 /// blocks start at any even byte), the q / k / v multi-output form, and the dual gate / up form with its activation in the store.
 /// At 5-8 rows Vulkan and CUDA on Ada run the int-dot matvec (<c>mmvq.slang</c>) by design, whose 8-bit activations these bounds do not
-/// allow: those cases take <see cref="ExactActivations"/> under the same bounds, and random ones under a relative RMS bound (#620).
+/// allow: those cases take exactly representable ones (<see cref="Activations"/>) under the same bounds, and random ones
+/// under a relative RMS bound (#620).
 /// </summary>
 public sealed class KQuantDecodeGemmTests
 {
