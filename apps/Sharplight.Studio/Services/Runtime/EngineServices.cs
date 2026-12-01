@@ -2,6 +2,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Sharplight.Models;
 using Sharplight.Package;
 using Sharplight.Runtime;
+using Sharplight.Storage;
 
 namespace Sharplight.Studio.Services.Runtime;
 
@@ -20,4 +21,10 @@ internal sealed record EngineServices(IServiceProvider Services, ModelLoader Loa
     public static EngineServices From(IServiceProvider services)
         => new(services, services.GetRequiredService<ModelLoader>(), services.GetRequiredService<ExecutionProviderCatalog>(),
             services.GetRequiredService<ModelConverter>());
+
+    /// <summary>
+    /// The storage layout registered with <c>services.AddSharplightStorage(...)</c> (the one Studio runs in), or null: every device the app
+    /// opens and every precompilation keeps its caches there (<see cref="DeviceOptions.Storage"/>, <see cref="PrecompileOptions.Storage"/>).
+    /// </summary>
+    public StorageLayout? Storage => Services.GetService<StorageLayout>();
 }

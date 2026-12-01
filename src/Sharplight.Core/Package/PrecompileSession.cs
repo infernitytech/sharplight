@@ -324,7 +324,7 @@ internal sealed class PrecompileSession : IDisposable
 
     private DeviceOptions DeviceOptions(bool includeCache)
     {
-        var options = new DeviceOptions { KernelCacheDirectory = includeCache ? _temporaryCache : null };
+        var options = new DeviceOptions { KernelCacheDirectory = includeCache ? _temporaryCache : null, Storage = _options.Storage };
         foreach (var feature in _options.DisabledFeatures)
         {
             options.DisabledFeatures.Add(feature);

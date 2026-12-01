@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using Sharplight.Package;
 using Sharplight.Runtime;
+using Sharplight.Storage;
 using Sharplight.Studio.Models;
 using Sharplight.Studio.Services.Runtime;
 using Sharplight.Studio.Services.Settings;
@@ -54,7 +55,7 @@ internal sealed class PrecompileService(ISettingsService settings, EngineService
 
                 // Loads in Studio always have the CPU as fallback, so the offline profiles are compiled with it too.
                 using var cpu = OpenCpu();
-                var options = CreateOptions(settings.Current, cpu, log: null, kernels: null);
+                var options = CreateOptions(settings.Current, engine.Storage, cpu, log: null, kernels: null);
                 var report = await PackagePrecompiler.PrecompileAsync(path, targets.LocalDevices ? providers : [], profiles, options, progress, cancellationToken)
                     .ConfigureAwait(false);
                 return unsupported.Count == 0 ? report : report with { Skipped = [.. report.Skipped, .. unsupported] };
@@ -86,10 +87,11 @@ internal sealed class PrecompileService(ISettingsService settings, EngineService
     /// disabled device features, and the per-user compilation cache when it is on (faster; the stored sets still hold only the model's code).
     /// </summary>
     /// <param name="settings">The app settings.</param>
+    /// <param name="storage">The storage layout the compiling devices keep their caches in (<see cref="EngineServices.Storage"/>), or null for this process's.</param>
     /// <param name="fallback">Device for ops an accelerator cannot run in non-LLM graphs (the CPU), or <see langword="null"/>.</param>
     /// <param name="log">Receives progress messages, or <see langword="null"/>.</param>
     /// <param name="kernels">Receives kernel compilation progress, or <see langword="null"/>.</param>
-    public static PrecompileOptions CreateOptions(AppSettings settings, IComputeDevice? fallback, Action<string>? log, IProgress<LoadProgress>? kernels) => new()
+    public static PrecompileOptions CreateOptions(AppSettings settings, StorageLayout? storage, IComputeDevice? fallback, Action<string>? log, IProgress<LoadProgress>? kernels) => new()
     {
         ContextLength = settings.DefaultLoad.ContextLength,
         BatchTokens = settings.DefaultLoad.BatchTokens,
@@ -97,12 +99,13 @@ internal sealed class PrecompileService(ISettingsService settings, EngineService
         DisabledFeatures = settings.DisabledFeatures,
         FallbackDevice = fallback,
         UseUserKernelCache = settings.UseCompilationCache,
+        Storage = storage,
         Log = log,
         Progress = kernels,
     };
 
     private IComputeDevice? OpenCpu()
     {
-        return engine.Providers.TryFind("cpu", out var provider) ? provider.OpenDevice(provider.GetDevices()[0]) : null;
+        return engine.Providers.TryFind("cpu", out var provider) ? provider.OpenDevice(provider.GetDevices()[0], new DeviceOptions { Storage = engine.Storage }) : null;
     }
 }

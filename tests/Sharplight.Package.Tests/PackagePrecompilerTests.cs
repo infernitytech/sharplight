@@ -1,5 +1,6 @@
 using Sharplight.Cpu;
 using Sharplight.Runtime;
+using Sharplight.Storage;
 using Xunit;
 
 namespace Sharplight.Package.Tests;
@@ -190,6 +191,21 @@ public sealed class PackagePrecompilerTests
         Assert.IsType<InvalidOperationException>(error.InnerException);
         Assert.Contains(progress, p => p.Stage == PrecompileStage.Failed);
         Assert.Equal(before, new FileInfo(path).Length);
+    }
+
+    /// <summary>The host's storage layout reaches every device the session opens or compiles for (#644), not the process's.</summary>
+    [Fact]
+    public async Task DevicesKeepTheirCachesInTheGivenStorageLayout()
+    {
+        using var tmp = new TempDir();
+        var path = Package(tmp);
+        var provider = new FakeCodeProvider(s_cpu.Value, ["1"]);
+        var layout = StorageLayout.Create(StorageMode.Custom, Path.Combine(tmp.Path, "storage"), StorageEnvironment.Process);
+        var options = new PrecompileOptions { SymbolBounds = Options.SymbolBounds, Storage = layout };
+        await PackagePrecompiler.PrecompileAsync(path, [provider], options, cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.Equal(2, provider.Options.Count);
+        Assert.All(provider.Options, o => Assert.Same(layout, o!.Storage));
     }
 
     [Fact]
