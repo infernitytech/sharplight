@@ -106,6 +106,9 @@ public sealed unsafe class VulkanSegment : IStreamedSegment, IPartialOutputSegme
     private SegmentRunTimings _pendingTimings;
 
     /// <inheritdoc />
+    public bool RecordsShapes => true;
+
+    /// <inheritdoc />
     /// <remarks>
     /// True unless executions are profiled or split by a submission budget: an execution returns once its command buffers are submitted,
     /// and the segment waits for its fence before it reads an output, takes an input or runs again.
@@ -140,7 +143,7 @@ public sealed unsafe class VulkanSegment : IStreamedSegment, IPartialOutputSegme
 
             long start = Stopwatch.GetTimestamp();
             var fence = _fence;
-            _dev.Api.vkWaitForFences(1, &fence, true, ulong.MaxValue).CheckResult();
+            _dev.CheckDevice(_dev.Api.vkWaitForFences(1, &fence, true, ulong.MaxValue));
             double waitMs = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
             ulong* ts = stackalloc ulong[2];
             if (_dev.Timestamps && _dev.Api.vkGetQueryPoolResults(_stepPool, 0, 2, 16, ts, 8, VkQueryResultFlags.Bit64) == VkResult.Success)
@@ -1420,7 +1423,7 @@ public sealed unsafe class VulkanSegment : IStreamedSegment, IPartialOutputSegme
             var cb = c.Cb;
             long t0 = Stopwatch.GetTimestamp();
             _dev.Submit(cb, fence);
-            _dev.Api.vkWaitForFences(1, &fence, true, ulong.MaxValue).CheckResult();
+            _dev.CheckDevice(_dev.Api.vkWaitForFences(1, &fence, true, ulong.MaxValue));
             double ms = Stopwatch.GetElapsedTime(t0).TotalMilliseconds;
             total += ms;
             if (ms > 2 * _dev.SubmissionBudgetMs && c.End - c.Start > 1)

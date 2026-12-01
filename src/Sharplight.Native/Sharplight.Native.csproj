@@ -1,0 +1,28 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    The C API (docs/c-api.md): a NativeAOT shared library with include/sharplight.h. Composition root: it references the execution
+    providers and importers it registers. Publish with `dotnet publish src/Sharplight.Native -c Release -r <rid>`.
+  -->
+  <PropertyGroup>
+    <Description>C API of Sharplight: a NativeAOT shared library.</Description>
+    <!-- Ships as a native library, not as a managed package. -->
+    <IsPackable>false</IsPackable>
+    <PublishAot>true</PublishAot>
+    <NativeLib>Shared</NativeLib>
+    <TrimmerSingleWarn>false</TrimmerSingleWarn>
+    <!-- Without ICU installed, a culture lookup would abort the host process. -->
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <PublishDocumentationFiles>false</PublishDocumentationFiles>
+    <PublishReferencesDocumentationFiles>false</PublishReferencesDocumentationFiles>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Extensions.DependencyInjection" />
+    <ProjectReference Include="../Sharplight.Core/Sharplight.Core.csproj" />
+    <ProjectReference Include="../Sharplight.Import.Gguf/Sharplight.Import.Gguf.csproj" />
+    <ProjectReference Include="../Sharplight.Hosting/Sharplight.Hosting.csproj" />
+    <ProjectReference Include="../Sharplight.Metal/Sharplight.Metal.csproj" />
+    <ProjectReference Include="../Sharplight.Vulkan/Sharplight.Vulkan.csproj" />
+    <ProjectReference Include="../Sharplight.Cpu/Sharplight.Cpu.csproj" />
+    <None Include="include/sharplight.h" CopyToPublishDirectory="PreserveNewest" Link="include/sharplight.h" />
+  </ItemGroup>
+</Project>

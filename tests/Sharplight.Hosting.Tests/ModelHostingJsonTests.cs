@@ -1,3 +1,4 @@
+using Microsoft.Extensions.DependencyInjection;
 using Sharplight.Hosting.Loaders;
 using Sharplight.Llm.Serving;
 using Sharplight.Llm.Serving.Hosting;
@@ -166,7 +167,7 @@ public sealed class ModelHostingJsonTests
 
     private static EngineOptions EngineOf(HostedModelSettings settings)
     {
-        var context = new HostedModelLoadContext(settings, new ModelHostingOptions(), null!, null!);
+        var context = new HostedModelLoadContext(settings, new ModelHostingOptions(), null!, new ServiceCollection().BuildServiceProvider());
         return ChatModelLoaderFactory.CreateChatOptions(context).Engine;
     }
 }

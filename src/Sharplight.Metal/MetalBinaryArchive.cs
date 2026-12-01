@@ -11,11 +11,13 @@ namespace Sharplight.Metal;
 internal sealed unsafe class MetalBinaryArchive : IDisposable
 {
     private readonly string? _file;
+    private readonly StorageLayout? _storage;
 
-    private MetalBinaryArchive(nint handle, string? file)
+    private MetalBinaryArchive(nint handle, string? file, StorageLayout? storage)
     {
         Handle = handle;
         _file = file;
+        _storage = storage;
     }
 
     /// <summary>The retained <c>MTLBinaryArchive</c>.</summary>
@@ -23,14 +25,14 @@ internal sealed unsafe class MetalBinaryArchive : IDisposable
 
     /// <summary>A new, empty archive.</summary>
     /// <exception cref="InvalidOperationException">Metal could not create the archive.</exception>
-    public static MetalBinaryArchive CreateEmpty(nint device) => Create(device, null) ?? throw new InvalidOperationException("Metal could not create a binary archive.");
+    public static MetalBinaryArchive CreateEmpty(nint device, StorageLayout? storage) => Create(device, null, storage) ?? throw new InvalidOperationException("Metal could not create a binary archive.");
 
     /// <summary>The archive serialized in <paramref name="data"/>, or null when Metal rejects it (damaged, other GPU or OS build).</summary>
-    public static MetalBinaryArchive? Load(nint device, ReadOnlySpan<byte> data)
+    public static MetalBinaryArchive? Load(nint device, ReadOnlySpan<byte> data, StorageLayout? storage)
     {
-        string file = TemporaryFile();
+        string file = TemporaryFile(storage);
         File.WriteAllBytes(file, data.ToArray());
-        var archive = Create(device, file);
+        var archive = Create(device, file, storage);
         if (archive is null)
         {
             File.Delete(file);
@@ -39,7 +41,7 @@ internal sealed unsafe class MetalBinaryArchive : IDisposable
         return archive;
     }
 
-    private static MetalBinaryArchive? Create(nint device, string? file)
+    private static MetalBinaryArchive? Create(nint device, string? file, StorageLayout? storage)
     {
         using var pool = AutoreleasePool.Push();
         nint descriptor = Foundation.New("MTLBinaryArchiveDescriptor");
@@ -52,7 +54,7 @@ internal sealed unsafe class MetalBinaryArchive : IDisposable
 
             nint error = 0;
             nint handle = ObjCRuntime.Send(device, Selectors.NewBinaryArchiveWithDescriptor, descriptor, &error);
-            return handle == 0 ? null : new MetalBinaryArchive(handle, file);
+            return handle == 0 ? null : new MetalBinaryArchive(handle, file, storage);
         }
         finally
         {
@@ -85,7 +87,7 @@ internal sealed unsafe class MetalBinaryArchive : IDisposable
     /// <exception cref="InvalidOperationException">Metal could not serialize the archive.</exception>
     public byte[] Serialize()
     {
-        string file = TemporaryFile();
+        string file = TemporaryFile(_storage);
         try
         {
             using var pool = AutoreleasePool.Push();
@@ -103,9 +105,9 @@ internal sealed unsafe class MetalBinaryArchive : IDisposable
         }
     }
 
-    private static string TemporaryFile()
+    private static string TemporaryFile(StorageLayout? storage)
     {
-        string directory = Path.Combine(StorageLayout.Resolve(StorageEnvironment.Process).CacheDirectory, "metal");
+        string directory = Path.Combine((storage ?? StorageLayout.Resolve(StorageEnvironment.Process)).CacheDirectory, "metal");
         Directory.CreateDirectory(directory);
         return Path.Combine(directory, $"archive-{Guid.NewGuid():N}.metallib");
     }

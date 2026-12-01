@@ -39,26 +39,27 @@ public sealed class ArtifactStore : ICompilationCacheStore
 
     /// <summary>
     /// The store directory of <paramref name="layout"/>: its <see cref="StorageLayout.ArtifactsDirectory"/>, unless
-    /// <see cref="FileCompilationCache.EnvironmentVariable"/> relocates the store or turns it off (then null).
+    /// <see cref="FileCompilationCache.EnvironmentVariable"/> relocates the store or turns it off (then null). A layout the host
+    /// created itself (<see cref="StorageModeSource.Explicit"/>) is used as it is, whatever the environment says.
     /// </summary>
     /// <param name="layout">The storage layout in effect.</param>
     public static string? DirectoryFor(StorageLayout layout)
     {
         ArgumentNullException.ThrowIfNull(layout);
-        return FileCompilationCache.ResolveDirectory(layout.ArtifactsDirectory);
+        return layout.Source == StorageModeSource.Explicit ? layout.ArtifactsDirectory : FileCompilationCache.ResolveDirectory(layout.ArtifactsDirectory);
     }
 
     /// <summary>
     /// The store a device with <paramref name="options"/> uses: none when <see cref="DeviceOptions.UseCompilationCache"/> is off, else
-    /// the one in <see cref="DeviceOptions.KernelCacheDirectory"/>, else the one of this process's storage layout
-    /// (<see cref="DirectoryFor"/>, which <see cref="FileCompilationCache.EnvironmentVariable"/> can relocate or disable). Opened once
+    /// the one in <see cref="DeviceOptions.KernelCacheDirectory"/>, else the one of its
+    /// <see cref="DeviceOptions.Storage"/> or this process's storage layout (<see cref="DirectoryFor"/>, which <see cref="FileCompilationCache.EnvironmentVariable"/> can relocate or disable). Opened once
     /// per directory and process.
     /// </summary>
     /// <param name="options">The device options.</param>
     public static ArtifactStore? For(DeviceOptions options)
     {
         ArgumentNullException.ThrowIfNull(options);
-        var directory = !options.UseCompilationCache ? null : options.KernelCacheDirectory ?? DirectoryFor(StorageLayout.Resolve(StorageEnvironment.Process));
+        var directory = !options.UseCompilationCache ? null : options.KernelCacheDirectory ?? DirectoryFor(options.Storage ?? StorageLayout.Resolve(StorageEnvironment.Process));
         return directory is null ? null : s_opened.GetOrAdd(Path.GetFullPath(directory), path => new ArtifactStore(path));
     }
 

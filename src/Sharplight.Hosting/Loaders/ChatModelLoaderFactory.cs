@@ -1,4 +1,5 @@
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Sharplight.Llm;
 using Sharplight.Llm.Serving;
 using Sharplight.Llm.Serving.Chat;
@@ -91,7 +92,9 @@ public sealed class ChatModelLoaderFactory : IHostedModelLoaderFactory
                 StepFloor = settings.StepFloor ?? new EngineOptions().StepFloor,
                 BatchTokensPerSequence = settings.StepRowsPerSequence ?? new EngineOptions().BatchTokensPerSequence,
                 KvAdmission = settings.KvAdmission ?? new EngineOptions().KvAdmission,
+                StepShapeBuckets = settings.StepShapeBuckets ?? new EngineOptions().StepShapeBuckets,
                 SpeculationMaxBatch = settings.SpeculationMaxBatch,
+                RequestFinished = LogFailures(context),
             },
             Speculator = settings.NgramDraftTokens > 0 ? _ => new NgramSpeculator(settings.NgramDraftTokens) : null,
             MtpDraftTokens = settings.MtpDraftTokens,
@@ -99,6 +102,41 @@ public sealed class ChatModelLoaderFactory : IHostedModelLoaderFactory
         };
         context.Options.ConfigureChat?.Invoke(settings, chat);
         return chat;
+    }
+
+    /// <summary>Writes requests that failed, timed out or ended without a token to the host's log (<c>ConfigureChat</c> can set another callback).</summary>
+    private static Action<FinishedRequest>? LogFailures(HostedModelLoadContext context)
+    {
+        var logger = context.Services.GetService<ILoggerFactory>()?.CreateLogger<ModelHostManager>();
+        Action<string>? log = context.Options.Log ?? (logger is null ? null : message => logger.LogWarning("{Message}", message));
+        if (log is null)
+        {
+            return null;
+        }
+
+        string model = context.Settings.Name;
+        return request =>
+        {
+            if (FailureLine(model, request) is { } line)
+            {
+                log(line);
+            }
+        };
+    }
+
+    /// <summary>The log line of a request worth one (null: it was answered, or cancelled).</summary>
+    internal static string? FailureLine(string model, FinishedRequest request)
+    {
+        string? what = request.Finish switch
+        {
+            FinishReason.Error => "failed",
+            FinishReason.Timeout => "timed out",
+            FinishReason.Stop when request.Usage.CompletionTokens == 0 => "ended without a token",
+            _ => null,
+        };
+        return what is null
+            ? null
+            : $"model '{model}': request {request.Id} {what} ({request.Finish}, {request.Usage.PromptTokens} prompt tokens, {request.Usage.CompletionTokens} completion tokens){(request.Error is { } error ? ": " + error : "")}";
     }
 
     private static string ReadTemplate(string path)

@@ -22,8 +22,11 @@ internal static class MetalConstants
     /// <summary><c>MTLCommandBufferStatusCompleted</c>.</summary>
     internal const ulong CommandBufferCompleted = 4;
 
-    /// <summary><c>MTLCommandBufferStatusError</c>.</summary>
-    internal const ulong CommandBufferError = 5;
+    /// <summary><c>MTLCommandBufferErrorAccessRevoked</c>: the process lost GPU access after earlier faults.</summary>
+    internal const ulong CommandBufferErrorAccessRevoked = 4;
+
+    /// <summary><c>MTLCommandBufferErrorDeviceRemoved</c>.</summary>
+    internal const ulong CommandBufferErrorDeviceRemoved = 11;
 
     /// <summary><c>MTLGPUFamilyApple7</c> (M1, A14).</summary>
     internal const nint FamilyApple7 = 1007;

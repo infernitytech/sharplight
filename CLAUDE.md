@@ -536,6 +536,10 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   The M1 VM's decode moves 20-40 % between runs of the same build (sd 8-9 % within a run): compare decode on the N2 (`linux-arm64`)
   or within one run (`cpu_vs_llama.py --ab-env` interleaves the variants' decode runs, #385); the anonymous API limit is per IP and shared by the swarm's machines (#329, benchmarks §170.2).
   Metal submission (#624): executions wait for their command buffers unless `SHARPLIGHT_MTL_ASYNC=1` (opt-in, unmeasured on a real Mac; docs/macos.md "Asynchronous submission"); any new CPU access of a Metal segment's shared-storage buffers must call `_pending.Wait()` first.
+- Metal precompilation (#648, docs/macos.md "Precompiled kernels"): the code tier holds MSL (`kernel/<hash>`) and, when the portable stage ran on
+  a Mac with Apple's Metal toolchain (`MetalToolchain`, `xcrun metal`), a metallib per kernel (`metallib/<hash>`, same set); loads then skip
+  `newLibraryWithSource` (`MetalDevice.LibrariesFromMetallibs`). The archive is keyed on `MTLDevice.architecture` (GPU name before macOS 14) and
+  OS version + build (`DeviceInfo.Driver`). `SHARPLIGHT_MTL_METALLIB=0` off. Unmeasured on a real Mac; the macOS CI's Metal unit tests cover it.
 - CUDA f16 prompt GEMM (`gemm_f16_native.cu`, #500, benchmarks §270): tensor copies (`H_TMA`, from 9.0; `SHARPLIGHT_NATIVE_F16_TMA=0` for
   `cp.async`) with a stage released and refilled right after the last `ldmatrix` of its K step (tensor copies alone -4.5 %, with the early release
   -8 % in the prototype), bit-identical to `cp.async` per tile configuration. The tile choice uses its own speeds (`s_nativeF16TmaSpeed`, fitted on the RTX
@@ -848,7 +852,7 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   emitted (`Emit` flushes on overlap), pointers shared per buffer + element offset. A new generated kernel stays batchable only if its body
   indexes its pointers as `p.inN[...]` / `p.outN[...]` and does not use `dtid` / barriers / subgroup ops; `SHARPLIGHT_NO_LAUNCH_BATCH=1` off.
   MultiHeadAttention's rotary key is now computed in its present-key slice (`TryPlanPermutedSlice`, #437's patch), so a decode step's rotary q /
-  k and present K / V copies are one launch (phi-3.5 q4f16 CUDA GPU time -1.9 %, bit-identical).
+  k and present K / V copies are one launch (phi-3.5 q4f16 GPU time -1.9 % CUDA, -1.2 % NVIDIA Vulkan (§253.4), bit-identical).
 - GPU concatenation slices (#424, benchmarks §226): 2-D conv outputs may be batch-strided slices of a channel concatenation, so every
   conv store kernel adds `n * Y_GAP` (conv_epilogue.slang) to its y index while residual / split-K workspace indices stay dense; a new
   conv kernel or path in `LowerConv2d` must do the same (`ConvOutputGap(y)`). Conv epilogues also read up to two scalar / per-channel operands (#467, §248: params `e0` / `e1`
@@ -906,6 +910,10 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
 - Sizing from a file's start (#641): `GgufImporter.OpenHeader` (truncated file or bytes) / `LlmModel.LoadHeader` / `IModelHostManager.PlanFit(HostedModelOptions)`
   build the graphs without tensor data; a GGUF mapping or adapter that reads tensor data while importing / building (not lazily) breaks it
   (`GgufHeaderOnlyDataException`). The footprint must equal the complete file's (`HeaderPlanFitTests`).
+- Step shape buckets (#651): `MultiSequenceDecoder` pads prompt-bearing steps to 64-row buckets only where the compiled model records step
+  shapes (`ICompiledSegment.RecordsShapes`, CUDA / Vulkan / Metal; a new recording provider must report `SegmentRunTimings.Recorded` / `RecordMs`)
+  and, with `EngineOptions.PricedStepShapes`, where `StepShapePrice` (row price fitted over the rows a step ran, pad rows included, against the
+  reported recording time) says the pad rows cost less; nothing pads until both are measured. Step profiles have a `pad_rows` column.
 - Token ids (#611): the embedding `Gather` kernels read their table unchecked on every provider, so ids are validated once per call at the
   boundaries instead (`TokenEmbeddingRows.Of(graph)`: the smallest weight table the token input gathers directly or through reshapes;
   `InferenceSession` / `MultiSequenceDecoder` / `PackedBatchRunner` check, the engine rejects prompts against `IBatchDecoder.EmbeddingRows`).
@@ -970,6 +978,10 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
 - NativeAOT (#628, docs/native-aot.md): every `src/` library is `IsAotCompatible` and must build without IL2xxx / IL3xxx warnings
   (source-generated JSON contexts, `(JsonNode)` casts in `JsonArray.Add`, no anonymous types in JSON). `tools/aot-check/run.sh [model]`
   publishes an AOT executable rooting all of them (CI step "NativeAOT check"); without clang use `CPP_LINKER=gcc` (68a2a82ba96a).
+  C API (#649, docs/c-api.md): `src/Sharplight.Native` (NativeAOT shared library, the composition root of its providers; `include/sharplight.h`),
+  checked by `tools/c-api-check/run.sh`; exports go through `Exports.Guard`, structs grow at the end only, `AppContext.BaseDirectory` is the
+  host's folder there. Storage is explicit: `DeviceOptions.Storage` (from `AddSharplightStorage(layout)` through `DeviceInventory`), no new
+  `StorageLayout.Resolve(StorageEnvironment.Process)` in device code.
   `tools/aot-check/cli.sh [model]` does the same for the `sharplight` CLI (#631; CI step "NativeAOT CLI"). An AOT build only uses
   CPU kernels within `IlcInstructionSet` (`src/Sharplight.Cpu/buildTransitive/Sharplight.Cpu.targets` sets x86-64-v3 for every consumer;
   ILC's default makes CPU prefill 5x slower). ILC never checks AVX-512 at run time unless it is in the baseline (x86-64-v4) (#633).
@@ -1002,3 +1014,6 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
 - The enterprise server lives in the private sibling repository `sharplight-server` (same workspace); it consumes the
   engine as NuGet packages and can build against this checkout with `-p:SharplightSource=local`. Keep engine API
   changes and their server callers in the same issue.
+- Failures of a generation must surface as errors (#660): providers throw `DeviceExecutionException` / `DeviceLostException` for failed work, samplers throw
+  `InvalidLogitsException` for rows without a finite value (device sampling returns token -1), `InferenceEngine.FailAll` drops idle contexts and published
+  KV blocks. Inject them in tests with `FakeBatchDecoder.Fault` / `Corrupt` / `ResetFault` (`FailedGenerationTests`).

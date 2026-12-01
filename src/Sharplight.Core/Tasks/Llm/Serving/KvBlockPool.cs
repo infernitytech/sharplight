@@ -160,6 +160,14 @@ internal sealed class KvBlockPool
         _hashed[block] = false;
     }
 
+    /// <summary>Drops the content hash of every block, held or cached (cached blocks become plain free ones).</summary>
+    public void UnpublishAll()
+    {
+        Array.Clear(_hashed);
+        _byHash.Clear();
+        _cached = 0;
+    }
+
     private void Append(int block)
     {
         _prev[block] = _tail;

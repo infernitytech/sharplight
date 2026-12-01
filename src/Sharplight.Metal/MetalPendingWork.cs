@@ -1,81 +1,104 @@
 using System.Diagnostics;
 using Sharplight.Metal.Interop;
+using Sharplight.Runtime;
 
 namespace Sharplight.Metal;
 
 /// <summary>
-/// The command buffers of one compiled graph (<see cref="Runtime.CompileOptions.StateScope"/>) on a Metal device that were committed
+/// The command buffers of one compiled graph (<see cref="CompileOptions.StateScope"/>) on a Metal device that were committed
 /// and not waited for yet: an execution returns once its work is committed, and the next access of the graph's shared-storage buffers
 /// by the CPU (inputs, outputs, state copies, the next execution) waits here first. Thread-safe.
 /// </summary>
 internal sealed class MetalPendingWork
 {
     private readonly Lock _lock = new();
-    /// <summary>The first and last command buffer of the pending execution (retained), or 0.</summary>
-    private nint _first;
-    private nint _last;
+    /// <summary>The pending execution's command buffers (retained) in commit order; each completes after those before it.</summary>
+    private readonly List<nint> _committed = [];
     private MetalSegment? _owner;
 
-    /// <summary>Takes over the committed command buffers of an execution of <paramref name="owner"/> (retains them).</summary>
+    /// <summary>
+    /// Takes over a command buffer of an execution of <paramref name="owner"/> that was just committed (retains it). Called right after each
+    /// commit, so that the buffers before a failing encode are waited for too.
+    /// </summary>
     /// <param name="owner">The segment the work belongs to (gets its GPU time when it completes).</param>
-    /// <param name="first">The execution's first command buffer.</param>
-    /// <param name="last">Its last command buffer (the same as <paramref name="first"/> for a single one); completes after the others.</param>
-    internal void Submit(MetalSegment owner, nint first, nint last)
+    /// <param name="commandBuffer">The command buffer.</param>
+    internal void Add(MetalSegment owner, nint commandBuffer)
     {
         lock (_lock)
         {
-            Debug.Assert(_last == 0, "The previous execution was not waited for.");
-            _first = ObjCRuntime.Send(first, Selectors.Retain);
-            _last = last == first ? 0 : ObjCRuntime.Send(last, Selectors.Retain);
+            _committed.Add(ObjCRuntime.Send(commandBuffer, Selectors.Retain));
             _owner = owner;
         }
     }
 
     /// <summary>Waits for the pending execution, if any, reports its times to its segment and throws when a command buffer failed.</summary>
-    /// <exception cref="InvalidOperationException">A command buffer of the execution failed.</exception>
+    /// <exception cref="DeviceExecutionException">A command buffer of the execution did not complete: its results are undefined.</exception>
+    /// <exception cref="DeviceLostException">The process lost access to the GPU.</exception>
     internal void Wait()
     {
         lock (_lock)
         {
-            if (_first == 0)
+            if (_committed.Count == 0)
             {
                 return;
             }
 
-            nint first = _first;
-            nint last = _last == 0 ? _first : _last;
             var owner = _owner!;
-            _first = 0;
-            _last = 0;
             _owner = null;
             using var pool = AutoreleasePool.Push();
             try
             {
                 long started = Stopwatch.GetTimestamp();
-                ObjCRuntime.SendVoid(last, Selectors.WaitUntilCompleted);
+                foreach (nint commandBuffer in _committed)
+                {
+                    ObjCRuntime.SendVoid(commandBuffer, Selectors.WaitUntilCompleted);
+                }
+
                 double waitMs = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
-                CheckCompleted(last);
-                CheckCompleted(first);
-                double gpuMs = (ObjCRuntime.SendDouble(last, Selectors.GpuEndTime) - ObjCRuntime.SendDouble(first, Selectors.GpuStartTime)) * 1000;
+                foreach (nint commandBuffer in _committed)
+                {
+                    CheckCompleted(owner.DeviceName, commandBuffer);
+                }
+
+                double gpuMs = (ObjCRuntime.SendDouble(_committed[^1], Selectors.GpuEndTime) - ObjCRuntime.SendDouble(_committed[0], Selectors.GpuStartTime)) * 1000;
                 owner.Completed(gpuMs, waitMs);
             }
             finally
             {
-                Foundation.Release(first);
-                if (last != first)
+                foreach (nint commandBuffer in _committed)
                 {
-                    Foundation.Release(last);
+                    Foundation.Release(commandBuffer);
                 }
+
+                _committed.Clear();
             }
         }
     }
 
-    private static void CheckCompleted(nint commandBuffer)
+    /// <summary>Throws unless the command buffer completed: any other status (failed, never scheduled) leaves its results undefined.</summary>
+    private static void CheckCompleted(string device, nint commandBuffer)
     {
         ulong status = ObjCRuntime.SendUInt64(commandBuffer, Selectors.Status);
-        if (status == MetalConstants.CommandBufferError)
+        if (status == MetalConstants.CommandBufferCompleted)
         {
-            throw new InvalidOperationException("Metal command buffer failed: " + Foundation.ErrorText(ObjCRuntime.Send(commandBuffer, Selectors.Error), "unknown error"));
+            return;
         }
+
+        nint error = ObjCRuntime.Send(commandBuffer, Selectors.Error);
+        ulong code = error == 0 ? 0 : ObjCRuntime.SendUInt64(error, Selectors.Code);
+        throw Failure(device, status, code, Foundation.ErrorText(error, "unknown error"));
+    }
+
+    /// <summary>The provider-neutral exception of a command buffer that did not complete.</summary>
+    /// <param name="device">The device's name.</param>
+    /// <param name="status">Its <c>MTLCommandBufferStatus</c>.</param>
+    /// <param name="code">Its <c>MTLCommandBufferError</c> (0: none).</param>
+    /// <param name="text">The error's description.</param>
+    internal static Exception Failure(string device, ulong status, ulong code, string text)
+    {
+        string details = $"Metal command buffer failed (status {status}, error {code}): {text}";
+        return code is MetalConstants.CommandBufferErrorAccessRevoked or MetalConstants.CommandBufferErrorDeviceRemoved
+            ? new DeviceLostException(device, details)
+            : new DeviceExecutionException(device, details);
     }
 }

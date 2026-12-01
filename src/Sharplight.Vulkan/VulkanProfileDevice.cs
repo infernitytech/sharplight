@@ -42,7 +42,7 @@ internal sealed class VulkanProfileDevice : IComputeDevice
             options.ResolveSubmissionBudgetMs(profile.SubmissionBudgetMs),
             options.ResolveConcurrentWorkgroups(profile.ConcurrentWorkgroups),
             SpirvCodeGenerator.ComputeUnitsOf(profile.Properties), SpirvCodeGenerator.CrossWorkgroupFencesOf(profile.Properties),
-            SpirvCodeGenerator.MaxWorkgroupThreadsOf(profile.Properties));
+            SpirvCodeGenerator.MaxWorkgroupThreadsOf(profile.Properties), options.Storage);
         ArtifactStore = ArtifactStore.For(options);
         ArtifactTargets = [_code.CreateCodeTarget(Info.Provider)];
     }

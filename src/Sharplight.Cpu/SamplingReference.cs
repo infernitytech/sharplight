@@ -43,10 +43,19 @@ internal static class SamplingReference
 
     private static float FromKey(uint k) => BitConverter.UInt32BitsToSingle((k & 0x80000000u) != 0 ? k & 0x7FFFFFFFu : ~k);
 
-    /// <summary>Chooses the token of one logits row; <paramref name="logprob"/> is set when the row asks for it (0 otherwise).</summary>
+    /// <summary>
+    /// Chooses the token of one logits row (-1: no entry is finite, as for NaN logits); <paramref name="logprob"/> is set when the row asks for it
+    /// (0 otherwise).
+    /// </summary>
     public static int Sample(ReadOnlySpan<float> x, in SamplingRow row, out float logprob)
     {
         int am = ArgMax(x, out float m);
+        if (!float.IsFinite(m))
+        {
+            logprob = 0f;
+            return -1;
+        }
+
         int token = row.IsGreedy ? am : SampleFiltered(x, row, m, am);
         logprob = row.WantLogprob ? Logprob(x, token, m) : 0f;
         return token;
@@ -56,8 +65,8 @@ internal static class SamplingReference
     private static int ArgMax(ReadOnlySpan<float> x, out float max)
     {
         int am = 0;
-        max = x[0];
-        for (int i = 1; i < x.Length; i++)
+        max = float.NegativeInfinity;
+        for (int i = 0; i < x.Length; i++)
         {
             if (x[i] > max)
             {
@@ -169,6 +178,11 @@ internal static class SamplingReference
         for (int j = 0; j < cut; j++)
         {
             int i = cand[j];
+            if (float.IsNaN(x[i]))
+            {
+                continue;
+            }
+
             float s = (x[i] - m) * invT + Gumbel(stream, (uint)i);
             if (best < 0 || s > bestScore || (s == bestScore && i < best))
             {

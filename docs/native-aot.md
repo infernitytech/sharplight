@@ -34,6 +34,11 @@ The executable is called `sharplight` (46 MB), next to the native libraries (Sla
 fails on any IL2xxx / IL3xxx warning and starts it; with a model it also runs `--trace` on the CPU, then `serve` with a plain and a
 streamed chat completion. CI (step "NativeAOT CLI") runs it without a model.
 
+## The C API library
+
+`src/Sharplight.Native` publishes a shared library with a C header ([c-api.md](c-api.md)); `tools/c-api-check/run.sh` publishes it, fails
+on any IL2xxx / IL3xxx warning and runs a C program against it (CI step "C API").
+
 ## CPU instruction set
 
 ILC compiles for a fixed baseline (`IlcInstructionSet`; x86-64-v2 on x64 when it is not set), and only some instruction sets above it

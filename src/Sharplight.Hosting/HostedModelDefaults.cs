@@ -111,6 +111,13 @@ public sealed class HostedModelDefaults
     /// </summary>
     public Llm.Serving.KvAdmissionPolicy? KvAdmission { get; set; }
 
+    /// <summary>
+    /// Whether prompt-bearing steps may be padded to shape buckets so that recorded steps are reused
+    /// (<see cref="Llm.Serving.EngineOptions.StepShapeBuckets"/>; the engine pads only on devices that record step shapes and where the pad
+    /// rows cost less than a recording, <see cref="Llm.Serving.EngineOptions.PricedStepShapes"/>); null = the engine's default (on).
+    /// </summary>
+    public bool? StepShapeBuckets { get; set; }
+
     /// <summary>Draft length of prompt-lookup speculation; 0 disables it.</summary>
     public int NgramDraftTokens { get; set; }
 

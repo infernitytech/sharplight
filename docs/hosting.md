@@ -89,6 +89,7 @@ trailing commas allowed, sizes as bytes or `"2G"`):
     "stepFloor": "waves",
     "stepRowsPerSequence": 48,
     "kvAdmission": "queue",
+    "stepShapeBuckets": true,
     "maxQueue": 64
   },
   "models": [
@@ -111,7 +112,7 @@ trailing commas allowed, sizes as bytes or `"2G"`):
 | `onDemand` | also serve the models of the registered `IHostedModelResolver` |
 | `disabledFeatures` | device features no model may use (fallback testing, broken drivers) |
 | `cpuThreads` | threads of the CPU kernels (`DeviceOptions.Threads` of the CPU device the host opens, shared by its models and CPU offload; default one per logical processor or `SHARPLIGHT_CPU_THREADS`) |
-| `defaults` | per-model settings for models that do not set their own: device, context, batch rows, slots, paged KV cache (`kvCacheTokens`), KV type, CPU offload, experts on disk (`expertsOnDisk`, `expertReadDepth`, `expertPredictionLayers`, below), matrix precision (`matrixPrecision`, below), reduced precision, block-scaled FP8 (`blockScaledFp8`, below), queue limit, prefill chunk, step tokens (`stepTokens`, `minStepTokens`, `stepFloor`, `stepRowsPerSequence`, below), KV admission when the paged cache runs short (`kvAdmission`: `queue` or `preempt`, below), n-gram and MTP speculation, projector, chat template |
+| `defaults` | per-model settings for models that do not set their own: device, context, batch rows, slots, paged KV cache (`kvCacheTokens`), KV type, CPU offload, experts on disk (`expertsOnDisk`, `expertReadDepth`, `expertPredictionLayers`, below), matrix precision (`matrixPrecision`, below), reduced precision, block-scaled FP8 (`blockScaledFp8`, below), queue limit, prefill chunk, step tokens (`stepTokens`, `minStepTokens`, `stepFloor`, `stepRowsPerSequence`, below), KV admission when the paged cache runs short (`kvAdmission`: `queue` or `preempt`, below), step shape buckets (`stepShapeBuckets`, below), n-gram and MTP speculation, projector, chat template |
 
 Per model: `name`, `path`, `kind` (`chat` default, `embedding`, `reranker`, `task` with `task` = the task kind; optional for `embedding` /
 `reranker`, see above), `device`,
@@ -141,6 +142,13 @@ while the pool is full; `preempt` admits on the prompt alone and preempts the ne
 need blocks, as vLLM does: at KV saturation a lower time to first token for some throughput (Llama-3.1-8B bf16, 256 streams over a pool of
 100,480 tokens: TTFT p50 1.9 against 3.9 s, -4 % tok/s; docs/kv-cache.md 2.5, benchmarks.md §109). Both admit the same requests while the pool
 has room.
+
+`stepShapeBuckets` (defaults; `EngineOptions.StepShapeBuckets`, default on): prompt-bearing steps may be padded to 64-row shape buckets so
+that the device replays a recorded step (a CUDA graph, Vulkan command buffers) instead of recording a new shape (benchmarks.md §114). The engine
+pads only on devices that record step shapes (`ICompiledSegment.RecordsShapes`: not the CPU) and, with `EngineOptions.PricedStepShapes`
+(default on, `SHARPLIGHT_STEP_SHAPE_PRICED=0|1`), only where the pad rows cost no more than a recording, both measured on its own steps (#651:
+on a GPU that prefills ~60 tokens per second, 4 new prompt tokens after a prefix-cache hit padded to 64 rows cost about a second of TTFT).
+`false` runs every step at its exact shape. The step profile (`SHARPLIGHT_STEP_PROFILE`) shows each step's `pad_rows`.
 
 Delegates that are not part of the JSON form: `Log` (load, unload and eviction messages; default the manager's `ILogger`),
 `ConfigureLoad` (adjust each model's load options: progress, logging, compilation artifacts) and `ConfigureChat` (adjust each chat

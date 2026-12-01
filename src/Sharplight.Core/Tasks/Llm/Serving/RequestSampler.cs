@@ -101,13 +101,14 @@ internal sealed class RequestSampler
         };
     }
 
-    /// <summary>Picks the next token from <paramref name="logits"/> (not modified) after applying bias and penalties.</summary>
+    /// <summary>Picks the next token from <paramref name="logits"/> (not modified) after applying bias and penalties. NaN entries are never picked.</summary>
+    /// <exception cref="InvalidLogitsException">No entry has a finite value.</exception>
     public int Sample(ReadOnlySpan<float> logits)
     {
         int n = logits.Length;
         if (_p.IsGreedy && !_hasPenalties && _p.LogitBias is null)
         {
-            return ArgMax(logits);
+            return FiniteArgMax(logits);
         }
 
         if (_work.Length < n)
@@ -120,7 +121,7 @@ internal sealed class RequestSampler
         ApplyBiasAndPenalties(w);
         if (_p.IsGreedy)
         {
-            return ArgMax(w);
+            return FiniteArgMax(w);
         }
 
         float invT = 1f / _p.Temperature;
@@ -177,23 +178,33 @@ internal sealed class RequestSampler
             }
         }
 
+        LogitsMath.RequireFinite(max);
         double sum = 0;
         foreach (var v in w)
         {
-            sum += Math.Exp((v - max) * invT);
+            double p = Math.Exp((v - max) * invT);
+            sum += p > 0 ? p : 0;
         }
 
         double r = _rng.NextDouble() * sum;
+        int last = 0;
         for (int i = 0; i < w.Length; i++)
         {
-            r -= Math.Exp((w[i] - max) * invT);
+            double p = Math.Exp((w[i] - max) * invT);
+            if (!(p > 0))
+            {
+                continue;   // masked (-inf), NaN or vanishing: never chosen, not even by rounding
+            }
+
+            last = i;
+            r -= p;
             if (r <= 0)
             {
                 return i;
             }
         }
 
-        return w.Length - 1;
+        return last;
     }
 
     /// <summary>Samples among the top-k candidates, cut by min-p and then top-p.</summary>
@@ -203,6 +214,7 @@ internal sealed class RequestSampler
         SelectTop(w, k, out int candidates);
         var ids = _ti;
         var values = _tv;
+        LogitsMath.RequireFinite(values[0]);
         var probs = new double[candidates];
         double tot = 0;
         for (int i = 0; i < candidates; i++)
@@ -212,9 +224,14 @@ internal sealed class RequestSampler
         }
 
         int cut = candidates;
+        while (cut > 1 && probs[cut - 1] == 0)
+        {
+            cut--;   // masked or vanishing candidates are never chosen, not even by rounding
+        }
+
         if (_p.MinP > 0)
         {
-            for (int i = 1; i < candidates; i++)
+            for (int i = 1; i < cut; i++)
             {
                 if (probs[i] < _p.MinP * probs[0])
                 {
@@ -271,7 +288,7 @@ internal sealed class RequestSampler
         int size = 0;
         for (int i = 0; i < w.Length; i++)
         {
-            float v = w[i];
+            float v = float.IsNaN(w[i]) ? float.NegativeInfinity : w[i];
             if (size < k)
             {
                 SiftUp(heapValues, heapIds, size++, v, i);
@@ -334,6 +351,13 @@ internal sealed class RequestSampler
 
         values[j] = value;
         ids[j] = id;
+    }
+
+    private static int FiniteArgMax(ReadOnlySpan<float> logits)
+    {
+        int best = ArgMax(logits);
+        LogitsMath.RequireFinite(logits[best]);
+        return best;
     }
 
     public static int ArgMax(ReadOnlySpan<float> logits) => LogitsMath.ArgMax(logits);

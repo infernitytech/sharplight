@@ -1,4 +1,5 @@
 using System.Globalization;
+using Sharplight.Storage;
 
 namespace Sharplight.Runtime;
 
@@ -8,10 +9,15 @@ public sealed class DeviceOptions
     /// <summary>Max bytes of device memory the runtime may use (null = most of the free memory).</summary>
     public long? MemoryBudget { get; set; }
     /// <summary>
-    /// Directory of the persistent compilation cache (null = the per-user default, or what <c>SHARPLIGHT_COMPILATION_CACHE</c> says; see
-    /// <see cref="FileCompilationCache"/>).
+    /// Directory of the persistent compilation cache (null = the artifact store of <see cref="Storage"/>; see
+    /// <see cref="ArtifactStore.DirectoryFor"/>).
     /// </summary>
     public string? KernelCacheDirectory { get; set; }
+    /// <summary>
+    /// The storage layout the device keeps its caches in (compiled kernels unless <see cref="KernelCacheDirectory"/> is set, extracted shader
+    /// sources, temporary files of driver caches); null = the layout of this process.
+    /// </summary>
+    public StorageLayout? Storage { get; set; }
     /// <summary>
     /// Use the persistent compilation cache (compiled kernels and driver pipeline caches kept across processes). Default true; hosts
     /// switch it off to never read or write cache files.

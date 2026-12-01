@@ -788,7 +788,8 @@ branch `macos/metal-r1`, round 2 (split-K `gemm_sg`, 8x8 flash attention, `int_d
   suitable GPU, the provider reports itself unavailable. Studio lists both devices of the same GPU but splits a model only over
   GPUs of one provider. The CLI's `--provider metal|vulkan` picks one explicitly.
 - **Offline compilation.** `MetalProvider.CompilePortableAsync` runs on any OS (a compile-only `MetalProfileDevice`), so MSL
-  for a Metal profile can be precompiled on Linux. The device stage (binary archives) is not implemented yet.
+  for a Metal profile can be precompiled on Linux; on a Mac with the Metal toolchain it adds a metallib per kernel. The device stage
+  is one `MTLBinaryArchive` per model, GPU architecture and OS build. See [Precompiled kernels](#precompiled-kernels-648).
 - **Tests.** `Sharplight.Metal.Tests` checks MSL generation on any OS (every kernel of a transformer block compiles for a
   Metal profile, with and without `matrix_f16_8x8`). The GPU kernel suite `Sharplight.Vulkan.Tests` is provider-neutral (graphs
   against the CPU oracle) and runs on the Metal device with `SHARPLIGHT_TEST_PROVIDER=metal`; the tests of Vulkan internals
@@ -980,6 +981,56 @@ First run with the annotations: main run [46220253738](https://github.com/infern
   It should also compare `SHARPLIGHT_MTL_RESIDENCY_SET=0` against the default on a large model.
 - Smaller: the decode attention's fused combine needs device-scope fences Metal lacks within a dispatch; the split-f16 GEMM
   (`gemm_cm2` with `GEMM_SPLIT`) has no 8x8 form yet, so strict f32 matmuls with constant weights keep the SIMT GEMM on Metal.
+
+### Precompiled kernels (#648)
+
+A Metal kernel goes through three steps before it runs: Slang → MSL, MSL → AIR (Metal's front end, `newLibraryWithSource`), and
+AIR → GPU machine code (the back end, at pipeline creation). A `.slm` stores all three outputs through the provider-neutral
+two-stage contract ([model-format.md](model-format.md#two-stage-precompilation)), the same contract the Vulkan provider uses:
+
+| Stage | Tier, kind | Keys | Matched on | Produced by |
+|---|---|---|---|---|
+| MSL | code, `msl` | `kernel/<hash>` | code target (content addressed) | `CompilePortableAsync`, any OS |
+| metallib (AIR) | code, `msl` (same set) | `metallib/<hash>` (hash of the kernel) | as the MSL | `CompilePortableAsync` on a Mac with the Metal toolchain |
+| GPU machine code | binary, `binary-archive` | `metal/binary_archive` | GPU architecture, OS version + build, kernel ABI | `CompileDeviceSpecificAsync` on the device |
+
+- **No front-end compile at load.** A load that finds a kernel's metallib in the model's code tier creates its library with
+  `newLibraryWithData` instead of `newLibraryWithSource`, then looks the pipeline up in the archive. Before #648 every load compiled
+  the MSL first, and the archive only saved the back end: a customer measured 15.3 s for a Gemma 4 12B `.slm` in a new program
+  even though all 148 pipelines came from the archive. A refused metallib (counted in `RejectedMetallibs`; e.g. an OS that cannot
+  read the AIR) falls back to the MSL. `SHARPLIGHT_LOAD_TIMING=1` prints `libraries from metallibs`. Not measured on a real Mac
+  yet (no Mac in the swarm); `PrecompiledMetallibsReplaceTheSourceCompileAtLoad` checks the path on the macOS CI runner.
+- **Where metallibs come from.** Only Apple's offline compiler (`xcrun metal` + `metallib`) writes AIR. It comes with Xcode, or
+  with `xcodebuild -downloadComponent MetalToolchain` (Xcode 26 ships the toolchain separately), and is not installed on
+  end users' Macs. Metal itself cannot serialize an executable library (only `MTLDynamicLibrary`, which cannot hold kernels), so a
+  load without the toolchain cannot produce metallibs. So: precompile on a development Mac (`sharplight-convert precompile
+  model.slm --all-devices` or `--profile`) and ship the `.slm`. `MetalToolchain` compiles with `-fno-fast-math` (as the loads do;
+  `SHARPLIGHT_MTL_FAST_MATH=1` skips metallibs) and `-mmacosx-version-min=13.0`, so the AIR loads on every macOS the provider
+  supports, on any Apple GPU. A kernel the toolchain rejects keeps only its MSL (`[mtl] no metallib for ...` on stderr).
+  `SHARPLIGHT_MTL_METALLIB=0` neither builds nor uses them. The metallibs share the MSL set: a set from Linux (MSL only) and one
+  from a Mac (MSL + metallibs) have the same descriptor, and the Mac's is appended as the newer set.
+- **Archive key.** `DeviceInfo.Driver` is the OS version with its build (`15.3.1 (24D70)`, from `kern.osversion`), not only
+  `Environment.OSVersion`. Metal's compiler ships with the OS and can change with any build, including a Rapid Security Response
+  that keeps the version number. The device identity is the GPU architecture (`MTLDevice.architecture.name`, macOS 14+, e.g.
+  `applegpu_g13s` for the M1 Pro; descriptor key `device`), not the GPU family: Apple7 covers the A14 and every M1 variant, but
+  their binaries differ (M1 Pro `g13s`, M1 Max `g13c`), so a family-keyed archive would be consulted and miss. Before macOS 14 the
+  GPU name stands in (one name per chip). Archives from before #648 (matched on the GPU name) no longer match and are rebuilt.
+- **Parallel device stage.** `CompileDeviceCode` used to compile each kernel's library and add its pipeline to the archive in one
+  serial loop (125 kernels of Qwen3 took 32.3 s cold). It now creates every library and pipeline on all cores (`LoadThreads`,
+  cancellable between kernels), which fills Metal's compiler cache, then adds the functions to the archive serially, since the
+  archive is not documented as thread-safe. Those adds find the pipelines in the cache, as after a normal load (0.3-0.5 s for the
+  same model in the customer's measurement). Not yet measured on a Mac.
+- **`sharplight-convert`** registers the Metal provider: `AddSharplight()` adds Metal, Vulkan, then CPU, and the tool adds CUDA.
+  `--device metal:0` and `--all-devices` run both stages on a Mac, and `--profile <metal profile>` writes MSL anywhere, plus
+  metallibs on a Mac with the toolchain. The old docs listed only Vulkan, CUDA and the CPU.
+- **`sharplight --save`** (`PackageSaver`) stores the MSL a load used plus the archive, but no metallibs: it exports the load's
+  recording instead of running the portable stage. Use `sharplight-convert precompile` on the saved file to add them.
+- **"Cold in program B once more, then warm for every program" (customer report, unexplained).** Kernels that program A compiled
+  were cold again on the first load in a differently signed copy B (9-15 s). After that they were warm for every copy, even
+  never-started ones, and the MSL handed to Metal was byte-identical. This fits a system shader cache whose entries are first
+  written per program (code-signing identity) and later promoted to a shared cache. That is an inference, not documented by
+  Apple. With metallibs and the archive stored in the `.slm` the load skips both compilers, so it does not depend on that cache.
+  To measure cold loads, use a new signed copy of the program and an empty `SHARPLIGHT_COMPILATION_CACHE`.
 
 ### Slang: 8x8 fragment loads from `uint4` shared arrays on Metal
 

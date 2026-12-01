@@ -62,7 +62,7 @@ internal sealed unsafe class CudaDevice : IComputeDevice
         ArtifactStore = ArtifactStore.For(options);
         Code = new CudaCodeGenerator(properties.ComputeCapability, properties.KernelSharedMemory, EnabledFeatures,
             options.ResolveSubmissionBudgetMs(info.SubmissionBudgetMs),
-            options.ResolveConcurrentWorkgroups(info.ConcurrentWorkgroups), properties.Multiprocessors);
+            options.ResolveConcurrentWorkgroups(info.ConcurrentWorkgroups), properties.Multiprocessors, storage: options.Storage);
         _kernelBinaries = !DeviceFeatures.DisabledByEnvironment.Contains(DeviceFeatures.KernelBinaries) && !options.DisabledFeatures.Contains(DeviceFeatures.KernelBinaries);
         LaunchGraphs = !DeviceFeatures.DisabledByEnvironment.Contains(DeviceFeatures.LaunchGraphs) && !options.DisabledFeatures.Contains(DeviceFeatures.LaunchGraphs);
         BatchesCopies = properties.DriverVersion >= CudaApi.BatchCopyDriverVersion;

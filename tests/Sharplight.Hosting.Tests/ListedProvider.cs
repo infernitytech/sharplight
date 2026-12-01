@@ -13,6 +13,9 @@ internal sealed class ListedProvider(string name, IReadOnlyList<DeviceInfo> devi
 
     public List<int> Opened { get; } = [];
 
+    /// <summary>The options of the last open.</summary>
+    public DeviceOptions? OpenOptions { get; private set; }
+
     public string? PortableCodeFormat => null;
 
     public ProviderAvailability CheckAvailability() => ProviderAvailability.Available();
@@ -22,6 +25,7 @@ internal sealed class ListedProvider(string name, IReadOnlyList<DeviceInfo> devi
     public IComputeDevice OpenDevice(DeviceInfo device, DeviceOptions? options = null)
     {
         Opened.Add(device.Index);
+        OpenOptions = options;
         return open is null ? throw new NotSupportedException() : open(device);
     }
 
