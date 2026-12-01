@@ -262,6 +262,9 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   llama.cpp counts M-RoPE time positions. So libmtmd is the reference for the image embeddings only (`TinyHyV4FlashVisionTests`;
   tools/mtmd_image_embeddings.c), greedy ids come from tools/hy_v4_flash_vl_hf_reference.py `--hash-image-ids` (#477; 68a2a82ba96a has its venv
   `~/venvs/hyv4flash`: torch CPU + transformers at eb1d5db4).
+  Real Hy4-flash tower / image chat (#481): `HyV4FlashVisionTests`, artifact `models/hy4-flash-mmproj-issue-481.tar.gz`; AtomicChat's GGUF needs
+  `rope.dimension_sections` (`tools/gguf_add_int_array.py`; the copy on fedora-blackwell is `~/models/gguf/Hy4-flash-AD-mrope`). Image-prompt greedy traces:
+  `sharplight ... --image F --trace out.json` against `mtmd_greedy` (`MTMD_GREEDY_*` env, teacher forcing as `SHARPLIGHT_TRACE_IDS`).
   Pooled indexer keys rotate at their first token's M-RoPE positions (#478): sparse layers of M-RoPE models keep `layers.N.indexer_position_cache`
   (f32 [ctx, 1, 4]) next to the indexer keys, read by `IndexerTopK` with `pool_rope_sections`; the reference script's `--index-topk 8 --suffix TEXT`
   gives the sparse regime (`Sparse_indexer_pools_rotate_at_their_M_RoPE_positions`).
@@ -740,6 +743,12 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   persist between runs, transient `TRef.P` is null until the first `Execute`. Mapped lookup tables don't count in the expert cache's budget.
   fedora-blackwell has Flash-Next UD-IQ1_S in
   `~/models/gguf/Qwen3.8-Flash-Next-UD-IQ1_S/`. Compare VRAM by nvidia-smi.
+  Round 18 (#472, §266): a router behind a stream mixer (hyper-connections) is predicted from the streams through the next layer's mixer; those copies
+  run in a GPU segment of their own (`ExpertPrediction.OnLayerDeviceAttribute`) — inside the layer's segment they grew the activation arena.
+- Mapped weights (#472, §266; Linux, `MappedMemory` = madvise): `TableReadAhead` queues the rows gathered from a mapped table ≥ 64 MiB
+  (a fault reads around itself: 25 GB for 2.5 MB of n-gram rows on btrfs; `SHARPLIGHT_TABLE_READ_AHEAD=0`), `MappedWeightWarmup` reads the CPU segments'
+  mapped weights in the background from the start of the compilation when they fit (`SHARPLIGHT_WEIGHT_WARMUP=0`). To time cold runs, drop the files
+  (`dd oflag=nocache conv=notrunc,fdatasync count=0`) and check with `fincore`.
 - Segment I/O memory (#471, §233): values crossing a slot's segments live in one shared memory by live range (`SegmentIoPlan`, CUDA and Vulkan;
   `SHARPLIGHT_SHARED_SEGMENT_IO=0` = own buffers). An input buffer may be the producer's output or share bytes with a later value: kernels must
   never write a segment input. `IComputeDevice.SharedSegmentIoCopies` = copies of the plan a device keeps (0 = none, Vulkan 2 with staging).
@@ -819,7 +828,8 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
 - GPU TopK (#435, benchmarks §232): k > 16 on a subgroup device with k ≤ 1024 runs `topk_rows_sg` (one 11-bit radix pass; the k-th key's
   bin and those above it, when they fit one item per thread, ranked by (key desc, index asc) through subgroup-sorted lists; else the
   low radix passes and topk_rows' index-ordered collection). Rows are read strided (coalesced): contiguous per-thread chunks thrashed
-  L1 once shared memory grew. `SHARPLIGHT_NO_TOPK_SG_ROWS=1` = portable `topk_rows`, `SHARPLIGHT_TOPK_SG_WG` = workgroup A/B; on Metal at most 256 threads (#569: a pipeline's thread limit falls with its registers, 448-576 on the M1);
+  L1 once shared memory grew. `SHARPLIGHT_NO_TOPK_SG_ROWS=1` = portable `topk_rows`, `SHARPLIGHT_TOPK_SG_WG` = workgroup A/B; on Metal at most 256 threads (#569: a pipeline's thread limit falls with its registers, 448-576 on the M1),
+  on Vulkan at most `LoweringOptions.MaxWorkgroupThreads` (maxComputeWorkGroupInvocations; only 256 is guaranteed, #475): bound any workgroup above 256 by it;
   `bench/results/s232/ptx_bench.cpp` times a dumped kernel's PTX alone. TopK profile rows show `[k of len]`.
 - Fast-precision convs on CUDA (#434, benchmarks §227): `MatrixPrecision.Fast` convs with f32 constant weights and CG % 8 == 0 run conv_cl's
   `SCALED` form (channels-last f16 items scaled per item by a power of two, exponent bytes in item planes [N][C/8][H][W], per-block rescale
@@ -827,7 +837,7 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   (`SHARPLIGHT_CONV_CL_SCALED=1` on Vulkan too, e.g. for `ConvChannelsLastScaledTests`' launch checks; up to 37 % slower there at b1, #468 §265; `=0` = conv_cm's scaled form). A scaled conv's input is written once per value
   (#542, §260): a conv_cl producer's store / split-K reduce writes it too (`YS`; `YS_ONLY` skips the f32 output when only scaled convs
   read it), else the first scaled reader stages it for all (`_scaledStaged`); `SHARPLIGHT_CONV_CL_SCALED_SHARED=0|stage|both`. `conv_dw`, `pool`
-  and `resize` write it too (#566, §263; #573, §266) in `conv_ys.slang`'s tiles (shared with `conv_splitk_reduce`; a new one-output-per-thread producer can reuse `ys_tile` / `ys_pack`). The items
+  and `resize` write it too (#566, §263; #573, §267) in `conv_ys.slang`'s tiles (shared with `conv_splitk_reduce`; a new one-output-per-thread producer can reuse `ys_tile` / `ys_pack`). The items
   must stay bit-identical to `conv_cl_stage` (`conv_scaled_item`). Concatenations read only by scaled convs (#567, §264; any part count when at
   most one part's producer cannot write) get one scaled form whose channel ranges the parts' producers write (`_scaledConcatTargets`,
   `ScaledConcatOutputFor`: `YS_PS` / `YS_EN` give the range's layout; a C2f Split's source conv covers its slice parts), other parts are staged

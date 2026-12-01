@@ -50,6 +50,8 @@ internal sealed unsafe class PhysicalDeviceInfo
     /// <summary>Nanoseconds per timestamp tick.</summary>
     public float TimestampPeriod { get; }
     public uint MaxSharedMemory { get; }
+    /// <summary>Most invocations of a workgroup along x (<c>maxComputeWorkGroupInvocations</c>, <c>maxComputeWorkGroupSize[0]</c>).</summary>
+    public uint MaxWorkgroupThreads { get; }
     public uint[] MaxWorkgroupCount { get; }
     public bool CooperativeMatrix { get; }
     public bool CooperativeMatrix2 { get; }
@@ -183,6 +185,7 @@ internal sealed unsafe class PhysicalDeviceInfo
         SparseAddressSpaceSize = p.limits.sparseAddressSpaceSize;
         TimestampPeriod = p.limits.timestampPeriod;
         MaxSharedMemory = p.limits.maxComputeSharedMemorySize;
+        MaxWorkgroupThreads = Math.Min(p.limits.maxComputeWorkGroupInvocations, p.limits.maxComputeWorkGroupSize[0]);
         MaxWorkgroupCount = [p.limits.maxComputeWorkGroupCount[0], p.limits.maxComputeWorkGroupCount[1], p.limits.maxComputeWorkGroupCount[2]];
         Uuid = Convert.ToHexString(new ReadOnlySpan<byte>(idp.deviceUUID, 16));
         DeviceId = p.deviceID;
@@ -513,6 +516,7 @@ internal sealed unsafe class PhysicalDeviceInfo
             ["coopvec_types"] = string.Join(" ", CoopVecTypes),
             ["integer_dot_product"] = IntegerDotProduct.ToString(),
             ["max_shared_memory"] = MaxSharedMemory.ToString(),
+            ["max_workgroup_threads"] = MaxWorkgroupThreads.ToString(),
             ["compute_units"] = ComputeUnits.ToString(),
             ["cross_workgroup_fences"] = CrossWorkgroupFences.ToString(),
             ["threads_per_compute_unit"] = ThreadsPerComputeUnit.ToString(),

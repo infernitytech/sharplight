@@ -44,7 +44,7 @@ internal static class CliApplication
         }
         else if (settings.TracePath is { } tracePath)
         {
-            GreedyTracer.Run(loaded, settings.Generation, tracePath, Console.Out, Console.Error, cancellationToken);
+            GreedyTracer.Run(loaded, settings.Generation, images, tracePath, Console.Out, Console.Error, cancellationToken);
         }
         else
         {

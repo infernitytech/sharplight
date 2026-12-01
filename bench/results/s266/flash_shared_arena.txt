@@ -1,0 +1,24 @@
+r1_16G_base rc 0 wall 23.00 s vram 18420 MiB load 10.90 | prompt: 1723 tok in 8582 ms (200.8 tok/s) | generated: 64 tok, 20.33 tok/s read 18.65 GB waited 1.44 s 
+r1_16G_new rc 0 wall 21.88 s vram 19164 MiB load 13.32 | prompt: 1723 tok in 8039 ms (214.3 tok/s) | generated: 64 tok, 25.37 tok/s read 19.62 GB waited 0.59 s predicted 34144 reads, 31854 used 
+r1_16G_llama rc 0 wall 55.43 s vram 18536 MiB load 17.97 |  prompt eval time =    8319.40 ms /  1723 tokens ( 207.11 tokens per second eval time =   21417.41 ms /    63 runs 2.94 tokens per second 
+r1_24G_base rc 0 wall 23.19 s vram 18420 MiB load 16.74 | prompt: 1723 tok in 8468 ms (203.5 tok/s) | generated: 64 tok, 23.16 tok/s read 16.31 GB waited 0.94 s 
+r1_24G_new rc 0 wall 17.25 s vram 19164 MiB load 17.99 | prompt: 1723 tok in 2907 ms (592.7 tok/s) | generated: 64 tok, 29.97 tok/s read 16.84 GB waited 0.18 s predicted 30898 reads, 29769 used 
+r1_24G_llama rc 0 wall 27.22 s vram 18536 MiB load 19.88 |  prompt eval time =    6552.09 ms /  1723 tokens ( 262.97 tokens per second eval time =    2210.59 ms /    63 runs 28.50 tokens per second 
+r1_48G_base rc 0 wall 22.01 s vram 18424 MiB load 15.61 | prompt: 1723 tok in 11190 ms (154.0 tok/s) | generated: 64 tok, 29.39 tok/s 
+r1_48G_new rc 0 wall 14.35 s vram 18424 MiB load 14.41 | prompt: 1723 tok in 2466 ms (698.6 tok/s) | generated: 64 tok, 31.53 tok/s 
+r1_48G_llama rc 0 wall 14.41 s vram 18536 MiB load 13.78 |  prompt eval time =    3558.92 ms /  1723 tokens ( 484.14 tokens per second eval time =    2094.62 ms /    63 runs 30.08 tokens per second 
+r1_infinity_base rc 0 wall 20.50 s vram 18424 MiB load 12.52 | prompt: 1723 tok in 9450 ms (182.3 tok/s) | generated: 64 tok, 31.83 tok/s 
+r1_infinity_new rc 0 wall 14.52 s vram 18424 MiB load 10.71 | prompt: 1723 tok in 2433 ms (708.2 tok/s) | generated: 64 tok, 31.16 tok/s 
+r1_infinity_llama rc 0 wall 15.08 s vram 18536 MiB load 10.58 |  prompt eval time =    3609.56 ms /  1723 tokens ( 477.34 tokens per second eval time =    2229.47 ms /    63 runs 28.26 tokens per second 
+r2_16G_base rc 0 wall 23.11 s vram 18420 MiB load 8.54 | prompt: 1723 tok in 8628 ms (199.7 tok/s) | generated: 64 tok, 19.48 tok/s read 18.65 GB waited 1.44 s 
+r2_16G_new rc 0 wall 17.14 s vram 19164 MiB load 14.21 | prompt: 1723 tok in 3069 ms (561.4 tok/s) | generated: 64 tok, 24.66 tok/s read 19.62 GB waited 0.60 s predicted 34144 reads, 31854 used 
+r2_16G_llama rc 0 wall 58.02 s vram 18536 MiB load 13.89 |  prompt eval time =   10821.21 ms /  1723 tokens ( 159.22 tokens per second eval time =   19831.47 ms /    63 runs 3.18 tokens per second 
+r2_24G_base rc 0 wall 23.18 s vram 18420 MiB load 15.30 | prompt: 1723 tok in 8426 ms (204.5 tok/s) | generated: 64 tok, 22.77 tok/s read 16.31 GB waited 0.97 s 
+r2_24G_new rc 0 wall 17.01 s vram 19164 MiB load 23.03 | prompt: 1723 tok in 2820 ms (611.0 tok/s) | generated: 64 tok, 30.82 tok/s read 16.84 GB waited 0.18 s predicted 30898 reads, 29769 used 
+r2_24G_llama rc 0 wall 27.54 s vram 18536 MiB load 20.27 |  prompt eval time =    6489.00 ms /  1723 tokens ( 265.53 tokens per second eval time =    2270.15 ms /    63 runs 27.75 tokens per second 
+r2_48G_base rc 0 wall 22.29 s vram 18424 MiB load 17.06 | prompt: 1723 tok in 11484 ms (150.0 tok/s) | generated: 64 tok, 29.03 tok/s 
+r2_48G_new rc 0 wall 14.41 s vram 18424 MiB load 12.45 | prompt: 1723 tok in 2411 ms (714.5 tok/s) | generated: 64 tok, 31.28 tok/s 
+r2_48G_llama rc 0 wall 14.72 s vram 18536 MiB load 12.20 |  prompt eval time =    3575.87 ms /  1723 tokens ( 481.84 tokens per second eval time =    2135.25 ms /    63 runs 29.50 tokens per second 
+r2_infinity_base rc 0 wall 20.20 s vram 18424 MiB load 9.66 | prompt: 1723 tok in 9253 ms (186.2 tok/s) | generated: 64 tok, 31.54 tok/s 
+r2_infinity_new rc 0 wall 14.66 s vram 18424 MiB load 11.54 | prompt: 1723 tok in 2452 ms (702.7 tok/s) | generated: 64 tok, 30.78 tok/s 
+r2_infinity_llama rc 0 wall 15.07 s vram 18536 MiB load 12.84 |  prompt eval time =    3640.69 ms /  1723 tokens ( 473.26 tokens per second eval time =    2226.66 ms /    63 runs 28.29 tokens per second 

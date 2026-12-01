@@ -1,0 +1,12 @@
+base_24G | prompt: 1723 tok in 9706 ms (177.5 tok/s) | generated: 64 tok, 17.23 tok/s | major faults 11470 | waited 1.82 s
+base_48G | prompt: 1723 tok in 13029 ms (132.2 tok/s) | generated: 64 tok, 18.76 tok/s | major faults 21218 | 
+base_infinity | prompt: 1723 tok in 13518 ms (127.5 tok/s) | generated: 64 tok, 28.89 tok/s | major faults 17136 | 
+base_warm | prompt: 1723 tok in 3089 ms (557.8 tok/s) | generated: 64 tok, 28.85 tok/s | major faults 127 | 
+base_warm2 | prompt: 1723 tok in 3073 ms (560.7 tok/s) | generated: 64 tok, 29.68 tok/s | major faults 81 | 
+coldtable | prompt: 1723 tok in 5949 ms (289.6 tok/s) | generated: 64 tok, 27.62 tok/s | major faults 7706 | 
+coldexperts | prompt: 1723 tok in 8487 ms (203.0 tok/s) | generated: 64 tok, 29.37 tok/s | major faults 8305 | 
+coldall_disk60 | prompt: 1723 tok in 6809 ms (253.0 tok/s) | generated: 64 tok, 23.92 tok/s | major faults 10231 | waited 1.83 s
+new_24G | prompt: 1723 tok in 4589 ms (375.5 tok/s) | generated: 64 tok, 23.06 tok/s | major faults 2758 | waited 1.84 s
+new_48G | prompt: 1723 tok in 2897 ms (594.8 tok/s) | generated: 64 tok, 28.83 tok/s | major faults 21165 | 
+new_infinity | prompt: 1723 tok in 2889 ms (596.5 tok/s) | generated: 64 tok, 28.86 tok/s | major faults 21447 | 
+new_warm | prompt: 1723 tok in 2892 ms (595.7 tok/s) | generated: 64 tok, 29.59 tok/s | major faults 0 | 

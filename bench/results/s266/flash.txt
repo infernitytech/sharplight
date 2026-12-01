@@ -1,0 +1,28 @@
+r1_16G_base rc 0 wall 21.27 s vram 18420 MiB load 6.43 | prompt: 1723 tok in 8139 ms (211.7 tok/s) | generated: 64 tok, 22.18 tok/s read 18.65 GB waited 1.49 s 
+r1_16G_new rc 0 wall 15.44 s vram 18440 MiB load 9.49 | prompt: 1723 tok in 2749 ms (626.9 tok/s) | generated: 64 tok, 29.35 tok/s read 19.62 GB waited 0.53 s predicted 34148 reads, 31854 used 
+r1_16G_nopred rc 0 wall 15.69 s vram 18420 MiB load 10.03 | prompt: 1723 tok in 3414 ms (504.7 tok/s) | generated: 64 tok, 29.66 tok/s read 18.65 GB waited 1.48 s 
+r1_16G_llama rc 0 wall 51.22 s vram 18536 MiB load 10.88 |  prompt eval time =    7386.82 ms /  1723 tokens ( 233.25 tokens per second eval time =   20998.87 ms /    63 runs 3.00 tokens per second 
+r1_24G_base rc 0 wall 21.28 s vram 18420 MiB load 9.89 | prompt: 1723 tok in 7975 ms (216.0 tok/s) | generated: 64 tok, 27.31 tok/s read 16.31 GB waited 0.97 s 
+r1_24G_new rc 0 wall 19.70 s vram 18440 MiB load 13.59 | prompt: 1723 tok in 7248 ms (237.7 tok/s) | generated: 64 tok, 36.54 tok/s read 16.84 GB waited 0.18 s predicted 30898 reads, 29769 used 
+r1_24G_nopred rc 0 wall 15.92 s vram 18420 MiB load 14.55 | prompt: 1723 tok in 3255 ms (529.3 tok/s) | generated: 64 tok, 37.22 tok/s read 16.31 GB waited 0.97 s 
+r1_24G_llama rc 0 wall 24.16 s vram 18536 MiB load 15.31 |  prompt eval time =    5826.83 ms /  1723 tokens ( 295.70 tokens per second eval time =    1744.40 ms /    63 runs 36.12 tokens per second 
+r1_48G_base rc 0 wall 19.54 s vram 18424 MiB load 13.02 | prompt: 1723 tok in 9774 ms (176.3 tok/s) | generated: 64 tok, 35.07 tok/s 
+r1_48G_new rc 0 wall 12.54 s vram 18424 MiB load 14.53 | prompt: 1723 tok in 2184 ms (788.9 tok/s) | generated: 64 tok, 37.75 tok/s 
+r1_48G_llama rc 0 wall 12.40 s vram 18536 MiB load 14.09 |  prompt eval time =    3310.30 ms /  1723 tokens ( 520.50 tokens per second eval time =    1671.93 ms /    63 runs 37.68 tokens per second 
+r1_infinity_base rc 0 wall 18.32 s vram 18424 MiB load 11.19 | prompt: 1723 tok in 8618 ms (199.9 tok/s) | generated: 64 tok, 38.82 tok/s 
+r1_infinity_new rc 0 wall 12.69 s vram 18424 MiB load 12.17 | prompt: 1723 tok in 2192 ms (785.9 tok/s) | generated: 64 tok, 36.58 tok/s 
+r1_infinity_llama rc 0 wall 13.04 s vram 18536 MiB load 12.01 |  prompt eval time =    3331.94 ms /  1723 tokens ( 517.12 tokens per second eval time =    1708.98 ms /    63 runs 36.86 tokens per second 
+r2_16G_base rc 0 wall 21.02 s vram 18420 MiB load 9.64 | prompt: 1723 tok in 8086 ms (213.1 tok/s) | generated: 64 tok, 22.76 tok/s read 18.65 GB waited 1.46 s 
+r2_16G_new rc 0 wall 15.11 s vram 18440 MiB load 12.33 | prompt: 1723 tok in 2781 ms (619.5 tok/s) | generated: 64 tok, 29.56 tok/s read 19.62 GB waited 0.53 s predicted 34148 reads, 31854 used 
+r2_16G_nopred rc 0 wall 15.72 s vram 18420 MiB load 11.87 | prompt: 1723 tok in 3421 ms (503.7 tok/s) | generated: 64 tok, 29.51 tok/s read 18.65 GB waited 1.47 s 
+r2_16G_llama rc 0 wall 54.07 s vram 18536 MiB load 10.57 |  prompt eval time =    9440.98 ms /  1723 tokens ( 182.50 tokens per second eval time =   18379.43 ms /    63 runs 3.43 tokens per second 
+r2_24G_base rc 0 wall 21.40 s vram 18420 MiB load 10.62 | prompt: 1723 tok in 7939 ms (217.0 tok/s) | generated: 64 tok, 27.38 tok/s read 16.31 GB waited 0.96 s 
+r2_24G_new rc 0 wall 15.21 s vram 18440 MiB load 12.95 | prompt: 1723 tok in 2583 ms (667.1 tok/s) | generated: 64 tok, 35.38 tok/s read 16.84 GB waited 0.17 s predicted 30898 reads, 29769 used 
+r2_24G_nopred rc 0 wall 15.95 s vram 18420 MiB load 12.49 | prompt: 1723 tok in 3318 ms (519.2 tok/s) | generated: 64 tok, 37.11 tok/s read 16.31 GB waited 0.98 s 
+r2_24G_llama rc 0 wall 25.44 s vram 18536 MiB load 13.38 |  prompt eval time =    5906.84 ms /  1723 tokens ( 291.70 tokens per second eval time =    2150.33 ms /    63 runs 29.30 tokens per second 
+r2_48G_base rc 0 wall 20.20 s vram 18424 MiB load 12.63 | prompt: 1723 tok in 10385 ms (165.9 tok/s) | generated: 64 tok, 34.34 tok/s 
+r2_48G_new rc 0 wall 12.89 s vram 18424 MiB load 9.27 | prompt: 1723 tok in 2188 ms (787.5 tok/s) | generated: 64 tok, 37.49 tok/s 
+r2_48G_llama rc 0 wall 12.72 s vram 18536 MiB load 8.05 |  prompt eval time =    3314.66 ms /  1723 tokens ( 519.81 tokens per second eval time =    1709.72 ms /    63 runs 36.85 tokens per second 
+r2_infinity_base rc 0 wall 18.60 s vram 18424 MiB load 6.63 | prompt: 1723 tok in 8785 ms (196.1 tok/s) | generated: 64 tok, 38.70 tok/s 
+r2_infinity_new rc 0 wall 12.81 s vram 18424 MiB load 7.42 | prompt: 1723 tok in 2182 ms (789.6 tok/s) | generated: 64 tok, 38.07 tok/s 
+r2_infinity_llama rc 0 wall 12.72 s vram 18536 MiB load 7.42 |  prompt eval time =    3312.02 ms /  1723 tokens ( 520.23 tokens per second eval time =    1671.07 ms /    63 runs 37.70 tokens per second 

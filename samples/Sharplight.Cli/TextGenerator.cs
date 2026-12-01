@@ -143,15 +143,18 @@ internal sealed class TextGenerator
         return generator.Generate(_settings.Prompt, options);
     }
 
-    private string RenderImagePrompt(int imageCount)
+    private string RenderImagePrompt(int imageCount) => RenderImageChat(_loaded, _settings, imageCount);
+
+    /// <summary>The model's chat template applied to one user message with images and the prompt, with the generation prompt.</summary>
+    internal static string RenderImageChat(LoadedModel loaded, GenerationSettings settings, int imageCount)
     {
         // The template turns each image part into the model's placeholder tokens.
-        var template = new ChatTemplate(RequireChatTemplate(), bosToken: "", eosToken: "");
+        var template = new ChatTemplate(RequireChatTemplate(loaded), bosToken: "", eosToken: "");
         var parts = Enumerable.Range(0, imageCount)
             .Select(_ => ChatContentPart.Image())
-            .Append(ChatContentPart.FromText(_settings.Prompt))
+            .Append(ChatContentPart.FromText(settings.Prompt))
             .ToList();
-        var context = new Dictionary<string, object?> { ["enable_thinking"] = _settings.EnableThinking };
+        var context = new Dictionary<string, object?> { ["enable_thinking"] = settings.EnableThinking };
         return template.Render([new ChatMessage("user", Parts: parts)], addGenerationPrompt: true, context);
     }
 
@@ -174,8 +177,6 @@ internal sealed class TextGenerator
         var template = new ChatTemplate(RequireChatTemplate(loaded), TokenText(tokenizer.BosId), TokenText(tokenizer.EosId));
         return template.Render([new ChatMessage("user", prompt)], addGenerationPrompt: true);
     }
-
-    private string RequireChatTemplate() => RequireChatTemplate(_loaded);
 
     private static string RequireChatTemplate(LoadedModel loaded)
     {

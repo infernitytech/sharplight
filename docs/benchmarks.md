@@ -27577,7 +27577,42 @@ Tests: `TopKTests` gained long rows (smallest, k = 1024, odd k, a 100000-element
 long row), `LongRowTies` (3 to 1000 value levels with NaNs and signed zeros, which exercise both collection paths; a planted index error
 in either path fails them) and a 5000 × 6 middle axis. `TopKKernelCodeTests` compiles the kernel to SPIR-V and CUDA without a device
 (subgroups of 16, 32 and 64). On CUDA: TopKTests, TopKKernelCodeTests, NonMaxSuppressionTests and DataOpTests 108 / 108. Vulkan was not
-run (no working Vulkan ICD on this host): #475.
+run there (no working Vulkan ICD on that host): §232.4.
+
+### 232.4 Vulkan, and CUDA on the RTX PRO 6000 (#475, 2026-12-01)
+
+RTX PRO 6000 Blackwell Max-Q (driver shared with a desktop, host load average ~8), `PROVIDER=vulkan ENVS="- SHARPLIGHT_NO_TOPK_SG_ROWS=1
+SHARPLIGHT_TOPK_SG_WG=512" ab.sh 3` (`ab-vulkan.txt`) and `ab.sh 2` (CUDA, `ab-cuda-6000.txt`). Wall min / median ms, 100 runs, range over the
+rounds; the kernel is the only difference between rows of a precision.
+
+| provider, precision | kernel | wall min | wall median | TopK launches, 8400 + 24000 (profile min) |
+|---|---|---:|---:|---|
+| Vulkan fast | topk_rows | 0.775-0.777 | 0.783-0.785 | 36.9 + 118.8 µs |
+| Vulkan fast | topk_rows_sg, 512 threads | 0.660-0.661 | 0.665-0.667 | 12.3 + 26.6 µs |
+| Vulkan fast | **topk_rows_sg** (1024) | **0.643-0.645** | **0.650-0.652** | **10.2 + 14.3 µs** |
+| Vulkan strict | topk_rows | 0.928-0.931 | 0.937-0.951 | 36.9 + 119.8 µs |
+| Vulkan strict | topk_rows_sg, 512 threads | 0.811-0.813 | 0.818-0.820 | 12.3 + 26.6 µs |
+| Vulkan strict | **topk_rows_sg** (1024) | **0.794-0.795** | **0.803-0.804** | **10.2 + 14.3 µs** |
+| CUDA fast | topk_rows | 0.747-0.751 | 0.758 | 34.6 + 63.6 µs |
+| CUDA fast | **topk_rows_sg** | **0.671** | **0.674** | **8.4 + 10.2 µs** |
+| CUDA strict | topk_rows | 1.015 | 1.020-1.021 | 34.3 + 62.9 µs |
+| CUDA strict | **topk_rows_sg** | **0.934-0.941** | **0.942** | **7.7 + 10.1 µs** |
+
+Wall min on Vulkan: fast -17 %, strict -14 %; 1024 threads beat 512 in every round. The rms against the reference does not depend on the kernel
+(Vulkan 1.19e-2 fast, 1.77e-5 strict). The 24000 row gains more on Vulkan because topk_rows takes twice as long there as on CUDA.
+
+Other drivers, strict, one profiled series of two rounds (`ab-vulkan-radv-llvmpipe.txt`), 8400 + 24000: RADV on the 9950X's iGPU (subgroups of 64) 49.6 + 119.2 →
+12.8 + 18.6 µs (512 threads: 15.8 + 30.2); llvmpipe (subgroups of 8) 287 + 422 → 363 + 482 µs, i.e. **slower** by 0.14 ms of a 78 ms pass
+(512 threads: 311 + 434). Not special-cased: the fallback for hosts without a GPU is the CPU provider.
+
+Workgroup limit: 1024 threads assumed a device limit Vulkan does not guarantee (256 invocations). `LoweringOptions.MaxWorkgroupThreads`
+(Vulkan: the smaller of `maxComputeWorkGroupInvocations` and `maxComputeWorkGroupSize[0]`, recorded as the capability `max_workgroup_threads`, 1024 in profiles
+without it) now bounds the workgroup. A k above it runs on topk_rows (256 threads), and so does a `SHARPLIGHT_TOPK_SG_WG` above it.
+All three devices here report 1024, so the limit itself is only tested without a device (`TopKKernelCodeTests.WorkgroupsStayWithinTheDeviceLimit`
+reads the SPIR-V LocalSize for limits of 256 to 2048).
+
+TopKTests, TopKKernelCodeTests and NonMaxSuppressionTests pass on the RTX PRO 6000, RADV and llvmpipe (66 / 66 each, and with
+`SHARPLIGHT_TOPK_SG_WG=256` / `512`, where the 7 limit tests skip); with DataOpTests 115 / 115 on Vulkan and on CUDA.
 
 ## 233. VRAM of offloading placements: values that cross a device's segments share one memory, and `--gpu-mem` counts segment I/O, activations and streamed banks (Qwen3.8-Flash-Next at 2048 rows: 19.2 → 8.2 GiB on CUDA and 24.9 → 8.3 GiB on Vulkan for the same placement, logits bit-identical) (RTX PRO 6000 Blackwell, Ryzen 9 9950X) (2026-11-30)
 
@@ -29573,7 +29608,107 @@ ConvConcatInputTests, ActivationPrecisionTests; 145 cases): pass on Vulkan by de
 only where the form is on (they failed on Vulkan's default since #434), so run them with `SHARPLIGHT_CONV_CL_SCALED=1` to cover the kernel on Vulkan. The default run also
 passes on RADV (the host's iGPU, no speed measured).
 
-## 266. Residual Adds of two conv outputs fused into the project conv, Resize writes the scaled conv_cl input (#573): mobilenetv2 b1 stage launches 5 → 0 per pass, GPU 0.208 → 0.200 ms (-3.8 %), u2netp -2.1 %, yolov10n stages 2 + 3 → 2 + 1 per pass (-0.5 %), outputs identical (RTX PRO 4500 Blackwell, CUDA) (2026-12-01)
+## 266. Cold prompts of an offloaded model: rows of a mapped table read ahead exactly, mapped CPU weights read in the background from the start of the compilation, next-layer expert prediction through a stream mixer (Qwen3.8-Flash-Next cold prompt 8-10.4 → 2.2-2.8 s, llama.cpp 3.3-9.4) (RTX PRO 6000, Ryzen 9 9950X) (2026-12-01)
+
+Issue #472, the follow-up of §230. Host: fedora-blackwell (RTX PRO 6000 Max-Q, 16 cores, 92 GB, NVMe ~9 GB/s as the store measures it, btrfs,
+Linux 7.1). Model: Qwen3.8-Flash-Next UD-IQ1_S (66.4 GB). `main` is 27c7049e (before #473). Logs and scripts in
+[`bench/results/s266`](../bench/results/s266). The host was shared: another agent's builds, a game on the desktop for part of 266.1-266.3, load
+average 6-23; `flash.txt` has the load at every start. Page cache dropped before every run (`fincore` checked that the drop works).
+
+### 266.1 Where the cold prompt goes
+
+1723 tokens, `--gpu-mem 8`, one run each, `main`. "Cold table" / "cold experts": the other shard was read into the page cache first (shard 3 is
+the 26.8 GiB n-gram table and nothing else). No host limit, experts resident (`causes.txt`):
+
+| page cache | prompt |
+|---|---:|
+| everything warm (two runs) | 3.07 / 3.09 s |
+| table cold | 5.95 s |
+| everything but the table cold | 8.49 s |
+| all cold | 13.5 s |
+
+- **The table:** the prompt gathers 27,568 rows of 90 bytes (2.5 MB). Afterwards 24.9 GB of the table's file were in the page cache
+  (`fincore`): every fault reads around itself. Under a host limit those pages also push out others.
+- **The experts:** faulted in by the streamed prefill and the CPU's products, from a few threads.
+
+### 266.2 What changed
+
+- `TableReadAhead` (CPU `Gather`): the first gather of a large mapped table (≥ 64 MiB) queues the pages of all gathers of the segment whose
+  indices lie in the same buffer with `MADV_WILLNEED`, which reads exactly those pages. The gathers then find them. No `MADV_RANDOM`:
+  it would stay on the mapping and slow a later sequential read of it (saving a package, uploading the table) to single pages.
+  `SHARPLIGHT_TABLE_READ_AHEAD=0` off.
+- `MappedWeightWarmup`: from the start of the compilation, up to 8 threads read the mapped weights that CPU segments use in place (`MADV_WILLNEED` +
+  `MADV_POPULATE_READ`, 8 MiB pieces, graph order), except tables and experts on disk. Only from 256 MiB on, and only when they, the CPU's copied
+  weights and its states fit the available memory with 4 GiB left. `SHARPLIGHT_WEIGHT_WARMUP=0` off. Both are Linux only.
+- Both together, same runs as above: 13.5 → 2.89 s without a limit, 13.0 → 2.90 s at 48 GB, 9.7 → 4.6 s at 24 GB (experts on disk). They were not
+  measured separately.
+
+### 266.3 Prediction for hyper-connections
+
+The expert input of a qwen4exp layer is a gated mix of all residual streams, not a norm's output, so `ExpertPrediction.Rewrite` found no pair.
+Two forms of the copied router, accuracy per rank of the top 10 (traced, 128 rows per pass, 2,771 single-row predictions, `accuracy.py`; the
+same trace, cache 12 GiB):
+
+| router applied to | rank 0 | 1 | 2 | 3 | 4 | 5 | 7 | 9 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| this layer's mix (router only) | 91.7 % | 86.5 | 81.3 | 74.2 | 68.4 | 60.9 | 49.4 | 34.6 |
+| the streams through the next layer's own mixer | 98.0 % | 96.1 | 92.8 | 89.0 | 84.0 | 77.4 | 61.7 | 40.8 |
+
+The second form is kept. Where it runs mattered more than the form:
+
+- **On the CPU** (as for other models): all streams of 2048 rows for 46 layers are handed to the host; killed at a 24 GB limit. The router-only form
+  fits but costs 145 µs per layer and token (a 5.2 MB f32 matrix), which ate the waits it saved.
+- **In the layer's GPU segment:** the same placement held 740 MiB more (8,337 MiB at `--gpu-mem 8`, above the flag): those segments' activations grew from 470 to 740 MiB, past the
+  685 MiB of the segment compiled first, so a second arena was allocated. I did not look into what the compiler shares there.
+- **In a GPU segment of its own** (`on_layer_device`, kept): the layers' segments are as without predictions, 17-27 MiB more VRAM. Only the
+  top-k ids and scores go to the CPU.
+
+`SHARPLIGHT_EXPERT_PREDICT_RANKS` 6 (the default, 5/8 of 10), 8 and 10 at 24 GB, 192 tokens, two rounds (in-segment form, loaded host): prompt 3.6-3.65, 3.75-3.8, 3.8-3.8 s,
+decode 24.0-25.9, 25.4-25.5, 24.7-25.1 tok/s (without prediction 4.6-4.7 s, 24.6-26.3): more ranks read more and gain nothing.
+
+### 266.4 Against llama.cpp (b11177, CUDA, mmap)
+
+`flash.sh`, `--gpu-mem 17.6` (18.4 GiB measured) against `-ngl 99 -ncmoe 30` (18.5 GiB), 1723-token prompt, 2048 rows per pass, 64 greedy tokens,
+two rounds (r1 / r2). "No prediction" is the new build with `SHARPLIGHT_EXPERT_PREDICT=0`; from 48 GB on the experts are resident.
+
+Prompt, s:
+
+| host memory | main | this | this, no prediction | llama.cpp |
+|---|---:|---:|---:|---:|
+| 16 GB | 8.1 / 8.1 | **2.7 / 2.8** | 3.4 / 3.4 | 7.4 / 9.4 |
+| 24 GB | 8.0 / 7.9 | **7.2** (outlier) **/ 2.6** | 3.3 / 3.3 | 5.8 / 5.9 |
+| 48 GB | 9.8 / 10.4 | **2.2 / 2.2** | - | 3.3 / 3.3 |
+| no limit | 8.6 / 8.8 | **2.2 / 2.2** | - | 3.3 / 3.3 |
+
+Decode, tok/s:
+
+| host memory | main | this | this, no prediction | llama.cpp |
+|---|---:|---:|---:|---:|
+| 16 GB | 22.2 / 22.8 | 29.4 / 29.6 | 29.7 / 29.5 | 3.0 / 3.4 |
+| 24 GB | 27.3 / 27.4 | 36.5 / 35.4 | 37.2 / 37.1 | 36.1 / 29.3 |
+| 48 GB | 35.1 / 34.3 | 37.8 / 37.5 | - | 37.7 / 36.9 |
+| no limit | 38.8 / 38.7 | 36.6 / 38.1 | - | 36.9 / 37.7 |
+
+Process wall time (load, prompt, decode; s): 16 GB 21 → 15 (llama.cpp 51-54), 24 GB 21 → 15 (20 in the outlier; 24-25), 48 GB 20 → 13 (12-13), no limit 18-19 → 13 (13).
+
+- Prompts are faster than llama.cpp's at every limit (but for the outlier). Decode is level from 24 GB on (the spreads overlap) and 9x at 16 GB. The decode gap of §230 was mostly VRAM (#471)
+  and, under a limit, the page cache the table's read-around evicted.
+- Prediction: waits 1.48 → 0.53 s (16 GB) and 0.97 → 0.18 s (24 GB), prompt 0.6-0.7 s faster, decode 2-5 % **slower** at 24 GB (level at 16 GB): the
+  added GPU segments cost more than the few decode waits left. It stays on because it pays for itself up to roughly 700 tokens here and, I expect, more on a
+  slower drive (not measured); the follow-up is #583.
+- **One outlier is unexplained:** the r1 run at 24 GB took 7.2 s for its prompt (the same counters and reads as r2). An earlier series with the in-segment
+  form (`flash_shared_arena.txt`) has one too (16 GB, r1: 8.0 against 3.1 s). Eight further runs at 24 GB took 2.6-3.0 s (`repeat_24G.txt`).
+- No limit decode of this build is 36.6 / 38.1 against main's 38.8 / 38.7: nothing here runs during a resident decode after the warm-up; with this
+  host load I read it as noise, but it is not shown to be.
+
+### 266.5 Checks
+
+`--logits` (last token, 2048 rows, CUDA), same placement: Flash-Next at 67 groups (`--gpu-mem 17.6`): main resident, this resident, this with a 6 GiB
+cache and predictions (30,878 reads, 29,748 used) are byte-identical; at 52 groups also this resident, this with the 6 GiB cache and main's. Qwen3.6-35B-A3B
+UD-Q4_K_M (45 groups): identical in all four combinations with the in-segment form, and disk on the final build. Vulkan (Flash-Next, `--gpu-mem 12`): resident
+(57 groups) and disk with predictions (58) identical. Tests: `MappedWeightTests`, `DiskExpertPredictionTests.ARouterBehindAStreamMixerIsPredictedOnTheLayersDevice`.
+
+## 267. Residual Adds of two conv outputs fused into the project conv, Resize writes the scaled conv_cl input (#573): mobilenetv2 b1 stage launches 5 → 0 per pass, GPU 0.208 → 0.200 ms (-3.8 %), u2netp -2.1 %, yolov10n stages 2 + 3 → 2 + 1 per pass (-0.5 %), outputs identical (RTX PRO 4500 Blackwell, CUDA) (2026-12-01)
 
 Follow-up of §263 / §264. Under `MatrixPrecision.Fast` two kinds of scaled conv_cl inputs were still staged by `conv_cl_stage`:
 
@@ -29592,7 +29727,7 @@ Follow-up of §263 / §264. Under `MatrixPrecision.Fast` two kinds of scaled con
 Left per yolov10n pass: the first conv's output (`/model.0`, produced by conv_cm, which has no `YS` store: C = 3 input channels) and
 PSA's two halves of `/model.10/cv1` (one is a concatenation part, the other read whole by `attn.qkv` and by the residual Add; #574).
 
-### 266.1 Models (`bench/results/s573/ab.sh <main OnnxBench.dll>`, interleaved, 3-4 rounds, 60 runs, b1 / b8, `--fast-precision`; min ms / GPU min ms, best of the rounds; `bench/results/s573/ab.txt`)
+### 267.1 Models (`bench/results/s573/ab.sh <main OnnxBench.dll>`, interleaved, 3-4 rounds, 60 runs, b1 / b8, `--fast-precision`; min ms / GPU min ms, best of the rounds; `bench/results/s573/ab.txt`)
 
 | model | main | branch | GPU |
 |---|---|---|---|
@@ -29607,7 +29742,7 @@ Every round of mobilenetv2 and u2netp agreed (GPU 0.208 against 0.200-0.201 in a
 2.603-2.610). `bench/results/s573/exact.txt` (`exact.sh <main dll>`): every output's max abs / max rel / rms is the same to the last
 digit on main and the branch for mobilenetv2 b1 / b2, yolov10n, resnet50 b1 / b8, segformer-b0, u2netp, yolo11n-face and yolov8n-seg.
 
-### 266.2 Profiles (`bench/results/s573/prof.sh <model> 1 main|branch`, `DLL=<main dll>` for main, 3 passes; launches per 3 passes)
+### 267.2 Profiles (`bench/results/s573/prof.sh <model> 1 main|branch`, `DLL=<main dll>` for main, 3 passes; launches per 3 passes)
 
 | | main | branch |
 |---|---|---|
@@ -29622,7 +29757,7 @@ The profiled GPU-time sums moved by up to 20 % between runs of the same build on
 only the launch counts and the unprofiled A/B above are meaningful. The remaining yolov10n stages: `/model.0`'s SiLU output
 (whole; conv_cm producer), `/model.10/cv1`'s halves (one whole for `attn.qkv`, one part of the PSA concatenation; #574).
 
-### 266.3 Tests
+### 267.3 Tests
 
 `ConvChannelsLastScaledTests.ScaledInputWrittenOnce` (Vulkan.Tests on CUDA, `SHARPLIGHT_TEST_PROVIDER=cuda`): new producers "resize"
 (nearest 2x, 64 channels, one reader / a segment output) and "linear-resize" (bilinear, 24 channels: 8-channel tiles, two readers),
@@ -29633,7 +29768,7 @@ ConvEpilogueTests, ConvTests, PoolTests, ConcatSliceConvTests, ConvMatrixTests a
 ConvChannelsLastScaledTests and ResizeTests also with `SHARPLIGHT_CONV_CL_SCALED_SHARED=0|stage` and `SHARPLIGHT_CONV_CL_SCALED_CONCAT=0`.
 Vulkan was not run (no Vulkan driver on this host; scaled conv_cl is off there by default, #468).
 
-### 266.4 Reproduce
+### 267.4 Reproduce
 
 ```bash
 SHARPLIGHT_TEST_PROVIDER=cuda dotnet Sharplight.Vulkan.Tests.dll -class Sharplight.Vulkan.Tests.ConvChannelsLastScaledTests -class Sharplight.Vulkan.Tests.ResizeTests

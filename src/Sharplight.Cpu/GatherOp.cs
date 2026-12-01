@@ -4,7 +4,10 @@ using Sharplight.Tensors;
 
 namespace Sharplight.Cpu;
 
-/// <summary>Row gather from a (possibly quantized) table; indices are i32.</summary>
+/// <summary>
+/// Row gather from a (possibly quantized) table; indices are i32. The first gather of a <see cref="TableReadAhead"/> starts the reads of the
+/// rows that it and the gathers after it take from a mapped file.
+/// </summary>
 internal sealed unsafe class GatherOp : CpuOp
 {
     private readonly TRef _table;
@@ -15,12 +18,14 @@ internal sealed unsafe class GatherOp : CpuOp
     private readonly long _d;
     private readonly long _rowBytes;
     private readonly Action<int> _body;
+    private readonly TableReadAhead? _readAhead;
     private long _n;
     private long _per;
     public override string Name => "Gather";
 
-    public GatherOp(TRef table, TRef idx, TRef y, WeightFormat fmt)
+    public GatherOp(TRef table, TRef idx, TRef y, WeightFormat fmt, TableReadAhead? readAhead = null)
     {
+        _readAhead = readAhead;
         _table = table;
         _idx = idx;
         _y = y;
@@ -44,6 +49,7 @@ internal sealed unsafe class GatherOp : CpuOp
             return;
         }
 
+        _readAhead?.Run(this, p);
         int chunks = (int)Math.Min(_n, CpuParallel.Chunks(_n * _d, 8192));
         _per = (_n + chunks - 1) / chunks;
         CpuParallel.For(chunks, _body);
