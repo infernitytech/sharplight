@@ -25,6 +25,13 @@ exits with 124. Set it a few minutes below the step's timeout-minutes: that time
 it stopped in macos.yml run 46478640295 left no annotation, and the kernel cache save after one of them failed in tar (#551; a test
 process that still wrote to the cache is the likely cause). A SIGINT or SIGTERM that does arrive here stops the command the same way.
 
+Whatever the exit code, one ::notice (title "xunit-trace NAME") gives the order in which things went wrong and the process's memory
+(#580: MoltenVK core run 46533017556 ended with 247 failed tests, pipeline creation "Compute pipeline compile failed (Error code 2)"
+and device losses, and neither the tail nor the failures annotation, which lists failures by class, showed what failed first or the
+driver's text after the error line): the first failed tests with their first message line and the minute they failed, the first
+line of each kind of driver error ("[mvk-error] ...", "VK_ERROR_...") with the lines printed after it, and the test process's
+resident memory (peak, every 10 minutes with macOS's used swap, at the first failure and the first driver error; `ps`).
+
 usage: xunit-run.py [--timeout MINUTES] NAME COMMAND [ARG ...]
 """
 
@@ -34,6 +41,7 @@ import signal
 import subprocess
 import sys
 import threading
+import time
 
 TAIL_LINES = 25
 SUSPICIOUS_LINES = 25
@@ -45,6 +53,15 @@ LONG_RUNNING = re.compile(r"\[Long Running Test\]", re.IGNORECASE)
 TEARDOWN = re.compile(r"Device teardown after the last test: [0-9.]+ s")
 PIPELINES = re.compile(r"Vulkan pipelines: [1-9][0-9]* created in ")
 SUSPICIOUS = re.compile(r"exception|fatal|catastrophic|unhandled|abort|segmentation|crash|long running test|error", re.IGNORECASE)
+# Driver errors (MoltenVK logs "[mvk-error] VK_ERROR_X: message", the message's own lines follow) and the lines kept after them.
+DRIVER_ERROR = re.compile(r"\[mvk-error\]|VK_ERROR_[A-Z_]+")
+DRIVER_ERROR_KINDS = 4
+DRIVER_ERROR_CONTEXT = 8
+FIRST_FAILURES = 12
+FAIL_LINE = re.compile(r"^\s*(\S.*?)\s+\[FAIL\]\s*$")
+MEMORY_SAMPLE_SECONDS = 15
+MEMORY_REPORT_MINUTES = 10
+TRACE_CHARS = 4000
 
 
 def escape(text):
@@ -60,6 +77,127 @@ def describe(code):
     if code == 1:
         return "exit code 1 (xUnit: failed tests or errors, or an exception in the runner)"
     return f"exit code {code}"
+
+
+def rss_kb(pid):
+    """Resident memory of the process in KB, or None (exited, no ps)."""
+    try:
+        out = subprocess.run(["ps", "-o", "rss=", "-p", str(pid)], capture_output=True, text=True, timeout=10).stdout.strip()
+        return int(out) if out else None
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+
+
+def swap_used():
+    """The system's used swap ("used = 1234.50M" of macOS's vm.swapusage), or None elsewhere: the runners have 7 GB of RAM."""
+    if sys.platform != "darwin":
+        return None
+    try:
+        out = subprocess.run(["sysctl", "-n", "vm.swapusage"], capture_output=True, text=True, timeout=10).stdout
+    except (OSError, subprocess.SubprocessError):
+        return None
+    match = re.search(r"used = (\S+)", out)
+    return match.group(1) if match else None
+
+
+def gb(kb):
+    return "?" if kb is None else f"{kb / 1048576:.2f} GB"
+
+
+def minute(start):
+    seconds = time.monotonic() - start
+    return f"{int(seconds // 60)}:{int(seconds % 60):02d}"
+
+
+def driver_error_kind(line):
+    """The part of a driver error line that names its kind: "VK_ERROR_X: message" without numbers and handles."""
+    match = re.search(r"VK_ERROR_[A-Z_]+(: [^:(]*)?", line)
+    text = match.group(0) if match else line[line.find("[mvk-error]"):]
+    return re.sub(r"0x[0-9a-fA-F]+|\d+", "N", text).strip()[:120]
+
+
+class Trace:
+    """The order in which tests and the driver failed, and the process's memory (#580)."""
+
+    def __init__(self):
+        self.start = time.monotonic()
+        self.failures = []  # [minute, test, first message line]
+        self.failure_count = 0
+        self.kinds = collections.OrderedDict()  # kind -> [count, minute, lines]
+        self.open_context = None  # lines list still collecting the lines after a first driver error
+        self.awaiting_message = None  # failure entry waiting for its first message line
+        self.peak = None
+        self.samples = []  # (minute index, KB)
+        self.at_first_failure = None
+        self.at_first_driver_error = None
+        self.lock = threading.Lock()
+
+    def sample(self, pid, stop_event):
+        next_report = 0
+        while not stop_event.wait(MEMORY_SAMPLE_SECONDS):
+            kb = rss_kb(pid)
+            if kb is None:
+                continue
+            with self.lock:
+                self.peak = kb if self.peak is None else max(self.peak, kb)
+                elapsed = (time.monotonic() - self.start) / 60
+                if elapsed >= next_report:
+                    self.samples.append((int(elapsed), kb, swap_used()))
+                    next_report = (int(elapsed) // MEMORY_REPORT_MINUTES + 1) * MEMORY_REPORT_MINUTES
+
+    def line(self, line, pid):
+        if self.open_context is not None:
+            if len(self.open_context) < DRIVER_ERROR_CONTEXT + 1 and not DRIVER_ERROR.search(line) and not FAIL_LINE.match(line):
+                self.open_context.append(line.strip())
+            else:
+                self.open_context = None
+        if self.awaiting_message is not None:
+            text = line.strip()
+            if text:
+                self.awaiting_message[2] = text
+                self.awaiting_message = None
+        fail = FAIL_LINE.match(line)
+        if fail:
+            self.failure_count += 1
+            if self.at_first_failure is None:
+                self.at_first_failure = rss_kb(pid)
+            if len(self.failures) < FIRST_FAILURES:
+                entry = [minute(self.start), fail.group(1), ""]
+                self.failures.append(entry)
+                self.awaiting_message = entry
+            return
+        if DRIVER_ERROR.search(line):
+            if self.at_first_driver_error is None:
+                self.at_first_driver_error = rss_kb(pid)
+            kind = driver_error_kind(line)
+            if kind in self.kinds:
+                self.kinds[kind][0] += 1
+            elif len(self.kinds) < DRIVER_ERROR_KINDS:
+                lines = [line.strip()]
+                last_failed = self.failures[-1][1] if self.failures else "none yet"
+                self.kinds[kind] = [1, minute(self.start), lines, self.failure_count, last_failed]
+                self.open_context = lines
+            else:
+                self.kinds.setdefault("(other kinds)", [0, "", [], 0, ""])[0] += 1
+
+    def message(self, name, code):
+        with self.lock:
+            memory = (f"memory (RSS): peak {gb(self.peak)}, at first failure {gb(self.at_first_failure)}, at first driver error "
+                      f"{gb(self.at_first_driver_error)}; by minute: " + ", ".join(f"{m}: {gb(kb)}" + (f" (swap {swap})" if swap else "") for m, kb, swap in self.samples))
+        parts = [f"{name}: exit {code}, {minute(self.start)} (m:ss), {self.failure_count} failed tests", memory]
+        if self.failures:
+            parts.append(f"first {len(self.failures)} failures (m:ss, test, first message line):")
+            parts.extend(f"{m} {test} | {text}" for m, test, text in self.failures)
+        for kind, (count, first_minute, lines, failures_before, last_failed) in self.kinds.items():
+            if kind == "(other kinds)":
+                parts.append(f"{count} driver error lines of other kinds")
+                continue
+            parts.append(f"driver error x{count}, first at {first_minute} after {failures_before} failed tests (last: {last_failed}):")
+            parts.extend("  " + line for line in lines)
+        text = "\n".join(line[:LINE_CHARS] for line in parts)
+        while len(escape(text)) > TRACE_CHARS:
+            text = text[:len(text) * 9 // 10]
+        return text
 
 
 def message(name, code, suspicious, tail):
@@ -112,6 +250,10 @@ def main(argv):
     pipelines = None
     in_failure = False
     process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    trace = Trace()
+    sampling = threading.Event()
+    sampler = threading.Thread(target=trace.sample, args=(process.pid, sampling), daemon=True)
+    sampler.start()
     signal.signal(signal.SIGTERM, cancel)
     signal.signal(signal.SIGINT, cancel)
     cancelled = None
@@ -131,6 +273,7 @@ def main(argv):
             # xUnit colours its console output even into a pipe.
             line = ANSI.sub("", raw.decode("utf-8", "replace")).rstrip()
             tail.append(line)
+            trace.line(line, process.pid)
             if TEARDOWN.search(line):
                 teardown = TEARDOWN.search(line).group(0)
             if PIPELINES.search(line):
@@ -159,6 +302,7 @@ def main(argv):
         code = -cancelled
     if timer is not None:
         timer.cancel()
+    sampling.set()
     timed_out = expired.is_set() and cancelled is None
     if timed_out:
         code = 124
@@ -166,6 +310,7 @@ def main(argv):
         print(f"\n::notice title=device-teardown {name}::{escape(name + ': ' + teardown)}", flush=True)
     if pipelines is not None:
         print(f"\n::notice title=vulkan-pipelines {name}::{escape(name + ': ' + pipelines[:LINE_CHARS * 2])}", flush=True)
+    print(f"\n::notice title=xunit-trace {name}::{escape(trace.message(name, code))}", flush=True)
     if code != 0:
         text = message(name, code, list(suspicious), list(tail))
         if timed_out:

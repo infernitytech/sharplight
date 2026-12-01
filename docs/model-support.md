@@ -644,7 +644,17 @@ The gap to libmtmd is libmtmd's (it is 9.8e-4 / 2.4e-3 from transformers: its CP
 image processor resizes bicubically on purpose ("config has `resample=1`, but the original implementation never uses it") and Sharplight's
 bicubic resize reproduces it. GELU: the config's `hidden_act` is "gelu" and transformers, vLLM and SGLang use it (exact), llama.cpp uses tanh
 (`bias_activation_fusion`); Sharplight follows llama.cpp. Exact would move the rows 2.4e-2 / 1.2e-2 rms, within the IQ2 text model's noise
-(section 26); #584. `HyV4FlashVisionTests` (files in `~/models/gguf/Hy4-flash-AD-mrope`).
+(section 26). **Decision (#584): tanh.** Tencent publishes no modeling code of its own (tencent/Hy4-flash at 1e3e400 and
+github.com/Tencent-Hunyuan/Hy4-flash hold only `finetune/`, which imports PR 50903's classes and freezes the ViT by default, `freeze_vit=True`),
+so the weights' activation follows from how they were trained. (1) The `vision_config` is a Megatron `TransformerConfig` dump
+(`bias_activation_fusion`, `hidden_dropout`, `add_patchemb_bias`; `train_vl.py` calls the internal module `model.vit`), and Megatron-core's MLP
+with `bias_activation_fusion` and `activation_func == F.gelu` calls `bias_gelu_impl` (`megatron/core/transformer/mlp.py`), whose
+`fused_bias_gelu.py` is the tanh form ("this function is tanh approximation of gelu"), so "gelu" + fusion trained with tanh. (2) The tower is
+adapted from SigLIP2-So400m-Patch16-Res512 (model card), which was pre-trained with tanh: big_vision's `MlpBlock` calls `nn.gelu(x)`
+(`jax.nn.gelu(x, approximate=True)`), and transformers' `Siglip2VisionConfig` defaults to `gelu_pytorch_tanh` (google/siglip2-so400m-patch16-512's
+config names none). The ports' exact GELU reads the config key literally; llama.cpp's reading matches the training. Not measured on a
+higher-precision text model (none available; the difference is below the IQ2 file's noise). `HyV4FlashVisionTests` (files in
+`~/models/gguf/Hy4-flash-AD-mrope`).
 
 **gemma3 and idefics3 (#86, 2026-11-27).** `gemma3` (Gemma 3 4B/12B/27B): the SigLIP tower on the fixed `clip.vision.image_size` square (Pillow
 bilinear resize), trunk post-norm `v.post_ln`, 4×4 average pooling (`merger.pool.scale` `mean`), the soft-embedding RMS norm `mm.soft_emb_norm`

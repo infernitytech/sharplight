@@ -123,7 +123,7 @@ and step times: artifact `logs/macos-ci-551-run46478640295.tar.gz`; the last run
   before. If it started from `rest`'s 223 MB blob, growing past the cap would have removed it (inferred).
 - **Core failures:** the visible annotations (truncated, 80 of 247) are pipeline creations failing with `ErrorInitializationFailed`
   (47 in `DataOpTests`: `gen.slang` 32, `elementwise.slang` 11, `topk.slang` 4; 1 in `RowInvarianceTests`, `moe.slang`) and `ErrorDeviceLost` (`RowInvarianceTests` 21, `StatefulTests` 9, `DataOpTests` 2).
-  The cause is not known, and core wrote no result file in the runs before, so it is not known when it started either (#580).
+  The cause is not known, and core wrote no result file in the runs before, so it is not known when it started either (#580, read below).
 
 #### First run with #569: [46533017556](https://github.com/infernitytech/sharplight/actions/runs/46533017556) (#570)
 
@@ -151,6 +151,33 @@ and step times: artifact `logs/macos-ci-551-run46478640295.tar.gz`; the last run
   macos.yml's paths, so no run had it by 2026-12-01 (46533017556 and 46543620067 predate it); #578 touched the workflow so its own merge
   starts one, and `xunit-run.py` repeats the console's "Device teardown after the last test: N s" as a `device-teardown <name>` notice,
   which `read_ci_results.py --tests` prints, so the real teardown time on MoltenVK is readable without a token.
+
+#### First run with #576 + #578: [46554620458](https://github.com/infernitytech/sharplight/actions/runs/46554620458) (#579)
+
+08fb7c97 (#578's merge), queued 01:36 UTC on 2026-12-01, jobs 01:46-03:28; it predates #581 (driver pipeline cache still `store` on
+MoltenVK). **No suite printed "Foreground threads were left running"**, and the MoltenVK "other suites" job is green for the first time
+since #549 (mmq 93 / 93, quantized 539 / 538 / 0 / 1, remaining 978 / 916 / 0 / 62). The device teardown that `DeviceTeardown` now runs
+inside the test run:
+
+| Suite | Device teardown | Exit |
+| --- | --- | --- |
+| vulkan-core-tests | 67.3 s | 1: 246 failed tests (#580) |
+| vulkan-other-tests | 43.2 s | 0 |
+| vulkan-quant-tests | 5.2 s | 0 |
+| vulkan-mmq-tests | under 1 s (no notice) | 0 |
+
+- Teardowns this long explain the old exits: xUnit waits 10 s after the runner returns, so 43-67 s in `ProcessExit` always ended in the
+  "Foreground threads" exit. In 46533017556 core printed it too, after its 247 failures ("Waiting 10 seconds for foreground threads to
+  exit..." then the fatal line, then MoltenVK's device destruction); #395's "exit 1 with 0 failed tests" in core fits the same cause.
+- Core still exits 1, now only for its failed tests: 1107 / 860 / 246 / 1, the same pipeline-creation `ErrorInitializationFailed` and
+  `ErrorDeviceLost` set as 46533017556 (#580, read again by #588). Its `kernel-cache core` is 1513 MB in 35646 files with a 155 MB largest
+  entry (the driver blob, which core's cache did not hold before #552), `rest` 1338 MB with a 232 MB one.
+- The teardown includes the last driver cache save (size, size, data, write) of a blob of that size; since #581 MoltenVK keeps the
+  cache in memory and saves nothing, so the next run's `device-teardown` notices show what is left (pipeline and library destruction).
+  #582 reads them with the pipeline A/B.
+- Metal: 0 failed in every part (unit 17 / 15 / 0 / 2, core 1107 / 1106 / 0 / 1, attention 135 / 135, quantized 632 / 631 / 0 / 1,
+  remaining 843 / 754 / 0 / 89). Linux arm64: Cpu 2560 / 2450 / 0 / 110, `neon` tier 358 / 357 / 0 / 1. `read_ci_results.py --tests`
+  output: artifact `logs/macos-ci-579-run46554620458-tests.txt`.
 
 #### MoltenVK's pipeline cache blob (#581)
 
@@ -182,6 +209,32 @@ The Vulkan suite ends with "Vulkan pipelines: N created in W s wall, S s summed,
 `vulkan-pipelines <name>` notice (`read_ci_results.py --tests`). The job `macos-vulkan-pipelines` runs MMQ as `store-restored`,
 `store-own`, `memory`, `off` (Metal's per-user cache deleted before each) and `memory-warm` (kept); remove it once it has been read.
 A "0 cache seeds" in `store-restored` means that the restored cache had no blob (over 256 MB it is removed).
+
+#### MoltenVK core: about 247 failed tests, every run since #549 (#580)
+
+- **When it started:** 46317118261 (9f5d78a7) had core at 814 / 813 / 0 failed / 1 skipped. The runs between hit core's box and wrote no
+  result file. 46533017556 (853f431f): 1107 / 859 / 247 / 1. [46554620458](https://github.com/infernitytech/sharplight/actions/runs/46554620458)
+  (08fb7c97, warm caches, a 155 MB driver blob in core's store): 1107 / 860 / 246 / 1, 94 min, the same tests with the same errors
+  and a 67 s device teardown. So the failures are reproducible, not a one-off.
+- **What fails:** almost only `DataOpTests` (pipeline creation `ErrorInitializationFailed` on `gen.slang`, `elementwise.slang`,
+  `topk.slang`; two `ErrorDeviceLost`), all 21 cases of `RowInvarianceTests.SharedInputBiasMatMul` (new since 9f5d78a7, `ErrorDeviceLost`,
+  also at k = 1024), `RowInvarianceTests.ExpertMatMul` (`moe.slang`), `StatefulTests.CachedAttentionLongPrefill` /
+  `CachedAttentionFewLongRows` (`ErrorDeviceLost`) and `RopeTests.AttentionFactor`. Each of these kernels passes on Metal (metal-core
+  1106 / 0) and the `gen.slang` / `topk.slang` kinds pass in `macos-vulkan` (other suites 900 / 0, quantized 538 / 1). In the console,
+  MoltenVK prints `[mvk-error] VK_ERROR_INITIALIZATION_FAILED: Compute pipeline compile failed (Error code 2):` for each one. If that is
+  Metal's `MTLLibraryErrorInternal` (2), the compiler failed rather than rejecting the MSL.
+- **Reading:** one device loss followed by failures for every later test of those classes that creates a pipeline (compile error) or
+  submits (device lost) fits these results. An invalid MSL per kernel does not fit them. Which test lost the device first is not known: xUnit lists failures by
+  class, and `xunit-exit` keeps the last 25 suspicious lines only. This is an inference from the results, not established.
+- **Changes (#580):** `xunit-run.py` prints an `xunit-trace <name>` notice for every suite: the first 12 failed tests in console order with
+  m:ss and their first message line, the first line of each driver-error kind with the 8 lines after it (where MoltenVK puts the
+  Metal compiler's text) and the minute of it, and the test process's RSS (peak, every 10 minutes with the runner's used swap, at
+  the first failure and the first driver error). `Gpu` in Sharplight.Vulkan.Tests opens a new shared device after any
+  `VkException` with `ErrorDeviceLost` (first-chance handler), so one loss no longer fails every test after it. It prints
+  `VK_ERROR_DEVICE_LOST: the device under test was lost; later tests open a new one (N so far)`, which the trace counts. The lost
+  device stays open until `DeviceTeardown`. #581's in-memory pipeline cache arrives in the same run.
+- **Next run:** the trace names the first loss (test, minute, MoltenVK's text). Whether later tests pass on a new device shows whether
+  the loss only cascades or Metal's compiler stays broken for the whole process. Follow-up: #588.
 
 ## Vulkan through MoltenVK
 

@@ -6,7 +6,9 @@ namespace Sharplight.Import.HuggingFace;
 /// Vision tower of Hy4-flash (HF <c>hy_v4_flash</c>, <c>vit.*</c> tensors of <c>HYV4FlashForConditionalGeneration</c>, <c>vision_config</c>) → the
 /// canonical vision vocabulary documented on <c>Sharplight.Vision.VisionParameters</c>: what <c>ClipGgufMapping</c>'s <c>hy_v4_flash</c> projector
 /// gives for llama.cpp's mmproj (there is no transformers class, llama.cpp is the reference). HunyuanVL's trunk (<see cref="HunyuanVlVisionHfMapping"/>,
-/// which maps the tensors) with the tanh GELU llama.cpp runs for the config's "gelu" and the position grid resampled with the scale factor
+/// which maps the tensors) with the tanh GELU llama.cpp runs for the config's "gelu" (#584: the tower was trained with tanh, Megatron's fused
+/// bias-GELU under <c>bias_activation_fusion</c> on SigLIP2's tanh-GELU weights; the ports' exact GELU reads the key literally; docs/model-support.md
+/// "Real tower (#481)") and the position grid resampled with the scale factor
 /// (n + 0.1) / grid; the <c>rmsnorm_mlp_adapter</c> projector is an RMS norm per patch, the 2×2 convolution, exact GELU, the 1×1 convolution to the
 /// text width and the newline column, without HunyuanVL's output projection and begin / end rows. Towers with another projector are not imported
 /// (the checkpoint then loads as text).

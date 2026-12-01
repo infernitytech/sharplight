@@ -10,7 +10,7 @@ namespace Sharplight.Vision.Tests;
 /// 640×480 (whole 32-pixel merge units) and 630×470 (resized to 640×480 by the preprocessing): 15 × 20 merged tokens plus 15 newline rows. References:
 /// libmtmd on the CPU (tools/mtmd_image_embeddings.c, <c>reference-moon-{size}.bin</c>) and transformers PR 50903's <c>HYV4VLVisionModel</c> in f32 on
 /// the mmproj's f16-rounded weights with the tanh GELU llama.cpp runs (<c>hf-moon-{size}.bin</c>; the port itself, vLLM and SGLang run the exact GELU
-/// the config names, which moves the rows by 1-2 % relative rms). libmtmd's CPU GELU reads an f16 table (1e-3 from transformers on the aligned image).
+/// the config names, which moves the rows by 1-2 % relative rms; #584 settled on tanh, the form the tower was trained with). libmtmd's CPU GELU reads an f16 table (1e-3 from transformers on the aligned image).
 /// The text model only supplies the vocabulary and width (AtomicChat's IQ2 GGUF with <c>hy_v4_flash.rope.dimension_sections</c> added, without
 /// which libmtmd refuses the projector). Skipped without the files in <c>~/models/gguf/Hy4-flash-AD-mrope</c>.
 /// </summary>

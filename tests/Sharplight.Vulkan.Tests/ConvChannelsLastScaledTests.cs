@@ -55,7 +55,7 @@ public sealed class ConvChannelsLastScaledTests
     }
 
     private static void Check(string op, ComputeGraph g, IReadOnlyList<Step> steps, double atol, double rtol, string what, string? alsoLaunched = null,
-        int? maxStages = null)
+        int? maxStages = null, bool exactStages = false)
     {
         ICompiledSegment? segment = null;
         Diff.Check(op, g, steps, atol: atol, rtol: rtol, maxTokens: 2, precision: MatrixPrecision.Fast, what: what, inspect: m =>
@@ -77,10 +77,9 @@ public sealed class ConvChannelsLastScaledTests
 
                 if (maxStages is { } most)
                 {
-                    // Labels "conv <output> stage channels-last scaled <kernel> T=<rows>": one per staging conv over the batch variants.
-                    var stages = names.Where(n => n.Contains("stage channels-last scaled", StringComparison.Ordinal))
-                        .Select(n => n[..n.IndexOf(" stage", StringComparison.Ordinal)]).Distinct().ToList();
-                    Assert.True(stages.Count <= most, $"{stages.Count} stagings: {string.Join("; ", stages)}");
+                    // Launch labels "conv <output> stage channels-last scaled[ part]": one per staging (the profile keys drop the output).
+                    var stages = (ConvChannelsLastTests.LaunchLabels(segment) ?? []).Where(n => n.Contains("stage channels-last scaled", StringComparison.Ordinal)).ToList();
+                    Assert.True(exactStages ? stages.Count == most : stages.Count <= most, $"{stages.Count} stagings: {string.Join("; ", stages)}");
                 }
             }
         }
@@ -135,8 +134,10 @@ public sealed class ConvChannelsLastScaledTests
     /// and conv3; "add" conv2(y1) + y1 (the f32 output is read too); "output" y1 is also a graph output; "input" the graph input read
     /// by two convs (one shared stage, no producer). The split-K case is the 512-channel 7x7 map. Depthwise producers (groups ==
     /// channels, conv_dw) and pooling producers (<paramref name="producer"/> "maxpool" / "avgpool": 3x3, stride 2) write the form in
-    /// tiles of 16 or 8 channels (#566). One staging at most: the scaled producer's own input (the graph input); none where the
-    /// producer is depthwise or a pool.
+    /// tiles of 16 or 8 channels (#566), and so do Resize producers ("resize" nearest / "linear-resize" bilinear 2x upsampling, #573).
+    /// "residual" (#573): the value is Add(shortcut conv, project conv) with the shortcut first and read by another conv too
+    /// (mobilenetv2's first residual of a stage), which must still become the project conv's store epilogue and write the form.
+    /// One staging at most: the scaled producer's own input (the graph input); none where the producer is depthwise, a pool or a Resize.
     /// </summary>
     [Theory]
     [InlineData(64, 20, 64, 1, "one")]       // conv_cl store, both 8-channel items of a pixel per lane
@@ -154,6 +155,11 @@ public sealed class ConvChannelsLastScaledTests
     [InlineData(64, 20, 64, 1, "one", "maxpool")]
     [InlineData(24, 17, 24, 1, "two", "avgpool")]
     [InlineData(64, 17, 64, 1, "output", "maxpool")]
+    [InlineData(64, 10, 64, 1, "one", "resize")]         // nearest 2x upsample (yolov10n's FPN): 16-channel tiles
+    [InlineData(24, 9, 24, 1, "two", "linear-resize")]   // bilinear, 24 channels: 8-channel tiles, partial pixel tile
+    [InlineData(64, 10, 64, 1, "output", "resize")]
+    [InlineData(64, 20, 64, 1, "one", "residual")]       // shortcut conv + project conv: the Add is the project conv's epilogue
+    [InlineData(32, 20, 32, 1, "two", "residual")]
     public void ScaledInputWrittenOnce(int c, int hw, int o, int groups, string readers, string producer = "conv")
     {
         var tg = new TG();
@@ -167,7 +173,23 @@ public sealed class ConvChannelsLastScaledTests
         {
             var pool = Attributes.From(("mode", producer == "avgpool" ? "avg" : "max"), ("kernel", new long[] { 3, 3 }), ("strides", new long[] { 2, 2 }),
                 ("pads", new long[] { 1, 1, 1, 1 }));
-            var y1 = producer == "conv" ? tg.B.Unary("Relu", Conv(tg, x, c, o, 3, 1, 1, groups, name: "c1")) : tg.B.Emit1("Pool", [x], pool);
+            var resize = Attributes.From(("size", new long[] { 2 * hw, 2 * hw }), ("mode", producer == "linear-resize" ? "linear" : "nearest"),
+                ("coord", producer == "linear-resize" ? "half_pixel" : "asymmetric"), ("nearest_mode", "floor"));
+            Value Residual()
+            {
+                // mobilenetv2's first residual of a stage (#573): Add(shortcut, project) where the shortcut is a conv output read
+                // elsewhere too and comes first, so the epilogue fold must pick the project conv.
+                var shortcut = Conv(tg, x, c, o, 1, 1, 0, 1, name: "c0");
+                return tg.B.Add(shortcut, Conv(tg, tg.B.Unary("Relu", Conv(tg, shortcut, o, o, 3, 1, 1, 1, name: "c1a")), o, o, 1, 1, 0, 1, name: "c1b"));
+            }
+
+            var y1 = producer switch
+            {
+                "conv" => tg.B.Unary("Relu", Conv(tg, x, c, o, 3, 1, 1, groups, name: "c1")),
+                "resize" or "linear-resize" => tg.B.Emit1("Resize", [x], resize),
+                "residual" => Residual(),
+                _ => tg.B.Emit1("Pool", [x], pool),
+            };
             var y2 = Conv(tg, y1, o, readers == "add" ? o : 128, 3, 1, 1, 1, name: "c2");
             tg.B.Output("y", readers == "add" ? tg.B.Add(y2, y1) : y2);
             if (readers == "two")
@@ -190,7 +212,7 @@ public sealed class ConvChannelsLastScaledTests
         };
         // Two convolutions in a row: twice the single conv's TF32-class error.
         Check("Conv.channels-last.scaled.chain", tg.B.Build(), steps, 4e-3, 2e-3, $"C={c} {hw}x{hw} O={o} g{groups} {readers} {producer}", launched,
-            maxStages: readers == "input" || (producer == "conv" && groups != c) ? 1 : 0);
+            maxStages: readers == "input" || producer == "residual" || (producer == "conv" && groups != c) ? 1 : 0);
     }
 
     /// <summary>
@@ -201,7 +223,11 @@ public sealed class ConvChannelsLastScaledTests
     /// fourth part's conv; the concatenation read by two convs); "sppf" a conv and two 5x5 max pools of it; "mixed" a conv part, a
     /// Sigmoid part (staged into its range) and a depthwise conv part; "add" two conv parts, the first also read by an Add (its f32
     /// output stored too); "output" two conv parts, the second a segment output; "split" a 512-channel 7x7 map (split-K: the reduce
-    /// writes the range) and a 64-channel part. Stagings: the graph input's (shared) and the Sigmoid part's.
+    /// writes the range) and a 64-channel part; "upsample" a Resize of a strided conv's map and a conv part (#573); "psa" as yolov10n's
+    /// PSA block (#574): a conv's output split into halves, the first a part, the second read by a conv and two residual Adds whose
+    /// result is the second part, so the conv writes all its channels and the second part's producer writes over the second half
+    /// after its reads; "psa-side" the same with the second half also read by a conv the second part does not depend on, so the halves
+    /// are staged (the second once for both readers). Stagings: the graph input's (shared) and the Sigmoid part's.
     /// </summary>
     [Theory]
     [InlineData("c2f", 64, 20)]
@@ -211,6 +237,9 @@ public sealed class ConvChannelsLastScaledTests
     [InlineData("add", 64, 20)]
     [InlineData("output", 64, 20)]
     [InlineData("split", 512, 7)]
+    [InlineData("upsample", 64, 20)]
+    [InlineData("psa", 64, 20)]
+    [InlineData("psa-side", 64, 20)]
     public void ConcatPartsWrittenInPlace(string shape, int c, int hw)
     {
         var tg = new TG();
@@ -273,6 +302,38 @@ public sealed class ConvChannelsLastScaledTests
                 break;
             }
 
+            case "upsample":
+            {
+                // yolov10n's FPN (#573): a nearest 2x upsample of a strided conv's map and a conv part; the Resize writes its range.
+                var up = tg.B.Emit1("Resize", [Silu(Conv(tg, x, c, 64, 3, 2, 1, 1, name: "c1"))],
+                    Attributes.From(("size", new long[] { hw, hw }), ("mode", "nearest"), ("coord", "asymmetric"), ("nearest_mode", "floor")));
+                concat = tg.B.Concat(1, up, Silu(Conv(tg, x, c, 32, 1, 1, 0, 1, name: "c2")));
+                channels = 96;
+                break;
+            }
+
+            case "psa":
+            case "psa-side":
+            {
+                var y = Silu(Conv(tg, x, c, c, 1, 1, 0, 1, name: "cv1"));
+                var a = tg.B.Slice(y, 1, 0, c / 2);
+                var b = tg.B.Slice(y, 1, c / 2, c / 2);
+                var b1 = tg.B.Add(b, Conv(tg, tg.B.Unary("Relu", Conv(tg, b, c / 2, c, 1, 1, 0, 1, name: "qkv")), c, c / 2, 1, 1, 0, 1, name: "proj"));
+                var b2 = tg.B.Add(b1, Conv(tg, Silu(Conv(tg, b1, c / 2, c, 1, 1, 0, 1, name: "ffn0")), c, c / 2, 1, 1, 0, 1, name: "ffn1"));
+                concat = tg.B.Concat(1, a, b2);
+                channels = c;
+                launched = "+scaled out";
+                if (shape == "psa-side")
+                {
+                    // Not an ancestor of b2: the second part's producer may run before it, so cv1 must not write over that range.
+                    tg.B.Output("side", Conv(tg, b, c / 2, 16, 3, 1, 1, 1, name: "side"));
+                    launched = "scaled out only";
+                    stages = 3;
+                }
+
+                break;
+            }
+
             default:
                 concat = tg.B.Concat(1, Silu(Conv(tg, x, c, 512, 3, 1, 1, 1, name: "c1")), Silu(Conv(tg, x, c, 64, 1, 1, 0, 1, name: "c2")));
                 channels = 576;
@@ -285,6 +346,6 @@ public sealed class ConvChannelsLastScaledTests
         // Two or three convolutions in a row: about twice the single conv's TF32-class error.
         Check("Conv.channels-last.scaled.concat", tg.B.Build(), steps, 6e-3, 3e-3, $"{shape} C={c} {hw}x{hw}",
             FeatureToggles.Read("SHARPLIGHT_CONV_CL_SCALED_CONCAT") is null ? launched : null,
-            maxStages: FeatureToggles.Read("SHARPLIGHT_CONV_CL_SCALED_CONCAT") is null ? stages : null);
+            maxStages: FeatureToggles.Read("SHARPLIGHT_CONV_CL_SCALED_CONCAT") is null ? stages : null, exactStages: true);
     }
 }
