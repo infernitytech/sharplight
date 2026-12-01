@@ -1,0 +1,18 @@
+# Sourced by run.sh and cli.sh: publish_aot PROJECT OUTPUT_DIR [dotnet arguments] publishes with NativeAOT and fails on any trim/AOT
+# warning (IL2xxx/IL3xxx).
+publish_aot() {
+    local project="$1" output="$2" log warnings
+    shift 2
+    local extra=("$@")
+    if [[ -n "${CPP_LINKER:-}" ]]; then extra+=("-p:CppCompilerAndLinker=$CPP_LINKER"); fi
+    mkdir -p "$output"
+    log="$output.log"
+    dotnet publish "$project" -c Release -r "${RID:-linux-x64}" -o "$output" "${extra[@]}" 2>&1 | tee "$log" || return 1
+    # The analyzers print "warning IL2026", ILC "Trim analysis warning IL2026" / "AOT analysis warning IL3050".
+    warnings="$(grep -E 'warning IL[0-9]+' "$log" | sed -E 's/ \[[^]]*\]$//' | sort -u || true)"
+    if [[ -n "$warnings" ]]; then
+        echo "$warnings"
+        echo "aot-check: $(echo "$warnings" | wc -l) trim/AOT warning(s)" >&2
+        return 1
+    fi
+}
