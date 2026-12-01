@@ -188,6 +188,51 @@ public sealed class LlmModel : IDisposable
         ArgumentNullException.ThrowIfNull(loader);
         ArgumentException.ThrowIfNullOrEmpty(path);
         ArgumentNullException.ThrowIfNull(options);
+        return Load(loader, options, (adapter, token) => loader.Load(path, options.Auxiliary, adapter, options.Progress, options.Log, token), cancellationToken);
+    }
+
+    /// <summary>
+    /// Builds the model from opened sources: those of <see cref="ModelLoader.Open"/>, or the start of a file that an importer opened from memory
+    /// (the first bytes of a download), which can be sized but not run.
+    /// </summary>
+    /// <param name="loader">The model loader (from the service container).</param>
+    /// <param name="sources">The sources; the model owns their resources (also when building it fails).</param>
+    /// <param name="options">Devices and compile settings; also kept for later session / decoder creation.</param>
+    /// <param name="cancellationToken">Cancels reading the model.</param>
+    /// <returns>The loaded model; the caller disposes it.</returns>
+    /// <exception cref="NotSupportedException">No registered architecture adapter handles the model.</exception>
+    public static LlmModel Load(ModelLoader loader, ModelSourceSet sources, LlmLoadOptions options, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(loader);
+        ArgumentNullException.ThrowIfNull(sources);
+        ArgumentNullException.ThrowIfNull(options);
+        return Load(loader, options, (adapter, token) => loader.Load(sources, adapter, options.Progress, options.Log, token), cancellationToken);
+    }
+
+    /// <summary>
+    /// Loads a model of which only the start of the file(s) may be there (a partial download),
+    /// to size it, as far as its importer supports that (<see cref="IModelImporter.OpenHeader"/>): <see cref="EstimateFootprint"/> gives what it gives for the complete file. Reading weights that are not there fails, so a
+    /// session or decoder can be created only when the files are complete.
+    /// </summary>
+    /// <param name="loader">The model loader (from the service container).</param>
+    /// <param name="path">Model file or directory, possibly incomplete; <see cref="TaskLoadOptions.Auxiliary"/> files may be too.</param>
+    /// <param name="options">Devices (may be empty) and compile settings.</param>
+    /// <param name="cancellationToken">Cancels reading the model.</param>
+    /// <returns>The model; the caller disposes it.</returns>
+    /// <exception cref="NotSupportedException">No registered importer or architecture adapter handles the model.</exception>
+    /// <exception cref="InvalidDataException">The file ends before the part that describes the model.</exception>
+    public static LlmModel LoadHeader(ModelLoader loader, string path, LlmLoadOptions options, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(loader);
+        ArgumentException.ThrowIfNullOrEmpty(path);
+        ArgumentNullException.ThrowIfNull(options);
+        return Load(loader, options,
+            (adapter, token) => loader.Load(loader.OpenHeader(path, options.Auxiliary), adapter, options.Progress, options.Log, token), cancellationToken);
+    }
+
+    private static LlmModel Load(ModelLoader loader, LlmLoadOptions options,
+        Func<AdapterOptions, CancellationToken, (ModelDefinition Definition, ModelSource Source)> load, CancellationToken cancellationToken)
+    {
         FeatureToggles.Apply(options.FeatureToggles);
         var sw = Stopwatch.StartNew();
         var cancellation = LinkedCancellation.Of(options.CancellationToken, cancellationToken);
@@ -197,7 +242,7 @@ public sealed class LlmModel : IDisposable
         ModelSource source;
         try
         {
-            (def, source) = loader.Load(path, options.Auxiliary, adapter, options.Progress, options.Log, cancellation.Token);
+            (def, source) = load(adapter, cancellation.Token);
         }
         catch
         {

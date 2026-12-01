@@ -7,6 +7,7 @@
   </ItemGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="Sharplight.Import.Gguf.Tests" />
+    <InternalsVisibleTo Include="Sharplight.Hosting.Tests" />
     <InternalsVisibleTo Include="Sharplight.Vision.Tests" />
     <InternalsVisibleTo Include="Sharplight.Import.Diffusers" />
   </ItemGroup>

@@ -5,6 +5,7 @@ using Sharplight.Llm.Serving.Chat;
 using Sharplight.Llm.Serving.Hosting;
 using Sharplight.Llm.Serving.Speculative;
 using Sharplight.Models;
+using Sharplight.Runtime;
 using Sharplight.Tensors;
 using Sharplight.Vision;
 
@@ -25,6 +26,18 @@ public sealed class ChatModelLoaderFactory : IHostedModelLoaderFactory
         var auxiliary = settings.Projector is { } projector ? settings.Auxiliary.Values.Append(projector) : settings.Auxiliary.Values;
         return new PlacedModelLoader(ModelKind.Chat, context, () => FileFootprint.Estimate(settings.Path, auxiliary),
             placement => new LlmChatModelLoader(loader, settings.Name, settings.Path, CreateLoadOptions(context, placement), CreateChatOptions(context)));
+    }
+
+    /// <inheritdoc/>
+    public ModelFootprint EstimateFootprint(HostedModelLoadContext context, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        var load = CreateLoadOptions(context, new DevicePlacement([], null));
+        var loader = context.Services.GetRequiredService<ModelLoader>();
+        using var model = context.Sources is { } sources
+            ? LlmModel.Load(loader, sources, load, cancellationToken)
+            : LlmModel.LoadHeader(loader, context.Settings.Path, load, cancellationToken);
+        return LlmChatModelLoader.EstimateFootprint(model, CreateChatOptions(context), load.ContextLength);
     }
 
     private static LlmLoadOptions CreateLoadOptions(HostedModelLoadContext context, DevicePlacement placement)

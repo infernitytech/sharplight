@@ -903,6 +903,9 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   before the overwriting parts (ancestors); its other slices' scaled readers read views (`ScaledConcatTarget.Overlap`). `PlanChannelsLastConcats` still skips scaled readers. A residual Add of two conv outputs becomes the
   store epilogue of the conv only the Add reads (`FoldConvEpilogues`, #573: mobilenetv2's Add(shortcut conv, project conv)), so its output writes `YS` too. The scaled form steps 64 K (`CL_SINGLE`) from 64-value reductions and splits K down to
   128 per part only for outputs of ≤ 3 · 2^16 values (#469, §249; `SHARPLIGHT_CONV_CL_SCALED_TBK=32|64` forces the step). `SHARPLIGHT_CONV_CL_MACROS` passes experiment macros to conv_cl.
+- Sizing from a file's start (#641): `GgufImporter.OpenHeader` (truncated file or bytes) / `LlmModel.LoadHeader` / `IModelHostManager.PlanFit(HostedModelOptions)`
+  build the graphs without tensor data; a GGUF mapping or adapter that reads tensor data while importing / building (not lazily) breaks it
+  (`GgufHeaderOnlyDataException`). The footprint must equal the complete file's (`HeaderPlanFitTests`).
 - Token ids (#611): the embedding `Gather` kernels read their table unchecked on every provider, so ids are validated once per call at the
   boundaries instead (`TokenEmbeddingRows.Of(graph)`: the smallest weight table the token input gathers directly or through reshapes;
   `InferenceSession` / `MultiSequenceDecoder` / `PackedBatchRunner` check, the engine rejects prompts against `IBatchDecoder.EmbeddingRows`).

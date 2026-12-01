@@ -31,17 +31,17 @@ internal sealed unsafe class GgufWeightSource(GgufFile file, long offset, long l
     public bool TryGetMapping(out nint mappingBase, out long mappingLength)
     {
         file.ThrowIfDisposed();
-        mappingBase = (nint)file.BasePointer;
-        mappingLength = file.FileLength;
-        return true;
+        mappingBase = file.IsMapped ? (nint)file.BasePointer : 0;
+        mappingLength = file.IsMapped ? file.FileLength : 0;
+        return file.IsMapped;
     }
 
     /// <inheritdoc/>
     public bool TryGetFileRange(out string path, out long fileOffset)
     {
         file.ThrowIfDisposed();
-        path = file.Path;
-        fileOffset = offset;
-        return true;
+        path = file.IsMapped ? file.Path : "";
+        fileOffset = file.IsMapped ? offset : 0;
+        return file.IsMapped;
     }
 }

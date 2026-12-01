@@ -44,6 +44,8 @@ public sealed class GgufImporter : IModelImporter
 
     ModelSource IModelImporter.Open(string path) => Open(path);
 
+    ModelSource IModelImporter.OpenHeader(string path) => OpenHeader(path);
+
     /// <summary>Opens a GGUF model (single file or first shard of a split model).</summary>
     /// <param name="path">The <c>.gguf</c> file, or the <c>-00001-of-N.gguf</c> shard of a split model.</param>
     /// <returns>
@@ -57,9 +59,33 @@ public sealed class GgufImporter : IModelImporter
     /// </exception>
     /// <exception cref="UnsupportedArchitectureException">The architecture has no mapping.</exception>
     /// <exception cref="UnsupportedWeightFormatException">A tensor's ggml type id is unknown.</exception>
-    public static ModelSource Open(string path)
+    public static ModelSource Open(string path) => Import(path, GgufModelFiles.Open(path));
+
+    /// <summary>
+    /// Opens a GGUF model of which only the start may be on disk (a partial download), to size it (<c>LlmModel.LoadHeader</c>): the metadata and
+    /// tensor table of every shard must be there, weights whose data is missing have names, types and shapes and fail when read. A complete file opens as with
+    /// <see cref="Open"/>.
+    /// </summary>
+    /// <param name="path">The start of a <c>.gguf</c> file, or of the first shard of a split model with the starts of the others next to it.</param>
+    /// <returns>The model source, as <see cref="Open"/> returns it.</returns>
+    /// <exception cref="InvalidDataException">A file ends within its header, or as for <see cref="Open"/>.</exception>
+    /// <exception cref="NotSupportedException">As for <see cref="Open"/>.</exception>
+    public static ModelSource OpenHeader(string path) => Import(path, GgufModelFiles.OpenHeader(path));
+
+    /// <summary>
+    /// The same as <see cref="OpenHeader(string)"/> for the first bytes of the file, e.g. fetched with HTTP range requests (the bytes are
+    /// copied). <see cref="GgufHeaderProbe.ReadTensorTable"/> tells whether a prefix is long enough.
+    /// </summary>
+    /// <param name="prefixes">The first bytes of every shard, in order (one entry for an unsplit model).</param>
+    /// <param name="name">What errors call the model.</param>
+    /// <returns>The model source.</returns>
+    /// <exception cref="InvalidDataException">Bytes end within a header, a shard is missing, or as for <see cref="Open"/>.</exception>
+    /// <exception cref="NotSupportedException">As for <see cref="Open"/>.</exception>
+    public static ModelSource OpenHeader(IReadOnlyList<ReadOnlyMemory<byte>> prefixes, string name = "model.gguf")
+        => Import(name, GgufModelFiles.OpenHeader(prefixes, name));
+
+    private static ModelSource Import(string path, GgufModelFiles files)
     {
-        var files = GgufModelFiles.Open(path);
         try
         {
             string ggufArchitecture = files.Architecture ?? throw MissingArchitecture(path, files.Tensors);
@@ -80,7 +106,7 @@ public sealed class GgufImporter : IModelImporter
                 Weights = weights,
                 Attachments = attachments,
                 OwnedResources = [files],
-                Path = path,
+                Path = files.First.IsMapped ? path : null,
             };
         }
         catch

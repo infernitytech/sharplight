@@ -195,6 +195,23 @@ largest device-local heap; Metal and remote providers return null, which falls b
 `FitMemoryMode.Available` only the free memory, what other applications hold taken off. Studio has the same switch under *Settings >
 Residency* ("Fit estimates count only free memory").
 
+`PlanFit(HostedModelOptions)` reads the footprint itself, with the settings the model would be hosted with, without opening a device or
+registering anything. Of a GGUF model the start of the file is enough (metadata and tensor table, usually a few MB; the starts of every
+shard and of the projector where there are any), so a partial download, or the first bytes of a file saved under its name, can be planned:
+the footprint equals the complete file's. Rows per step chosen automatically (`batchTokens` 0) count at their minimum, as a load
+shrinks to it before it fails. Without a file, plan the bytes of a range request (`GgufHeaderProbe.ReadTensorTable`
+returns null while a prefix is too short):
+
+```csharp
+var source = GgufImporter.OpenHeader([prefix]);   // the first bytes of every shard
+var report = manager.PlanFit(new HostedModelOptions { Name = "m", Path = "m.gguf", Slots = 4, ContextLength = 8192, KvCacheType = "q8_0" },
+    new ModelSourceSet { Primary = source });
+```
+
+`LlmModel.LoadHeader(loader, path, options)` is the same for an incomplete file on disk. Such a model can be sized but not run. A start
+that ends within the header fails with `InvalidDataException`. Other model kinds are sized from the weights the header lists (as their loads are
+from the file sizes); other formats need their complete files.
+
 ## Extending
 
 - A new model kind: implement `IHostedModelLoaderFactory` (`CanLoad` by `HostedModelSettings.Kind` or path, `CreateLoader` returning an

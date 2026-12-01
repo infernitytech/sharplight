@@ -6,7 +6,7 @@ namespace Sharplight.Import.Gguf;
 /// <summary>Describes one tensor stored in a GGUF file. Valid while the owning <see cref="GgufFile"/> is open.</summary>
 public sealed class GgufTensorInfo
 {
-    /// <summary>The file holding the data, or null for a tensor read from a header alone (<see cref="FromHeader"/>).</summary>
+    /// <summary>The file holding the data, or null for a tensor whose data is not there (<see cref="FromHeader"/>, <see cref="GgufFile.OpenHeader(string)"/>).</summary>
     private readonly GgufFile? _file;
 
     internal GgufTensorInfo(GgufFile? file, string name, int ggmlType, DataType dataType, long[] ne, long relativeOffset, long absoluteOffset, long byteSize)

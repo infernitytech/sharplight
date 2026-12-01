@@ -42,6 +42,13 @@ public sealed class ModelLoader
     /// <exception cref="NotSupportedException">No registered importer can open one of the paths.</exception>
     public ModelSourceSet Open(string path, IEnumerable<KeyValuePair<string, string>>? auxiliary = null) => Importers.OpenSet(path, auxiliary);
 
+    /// <summary>Opens the starts of a model's files to size it (see <see cref="ModelImporterCatalog.OpenHeaderSet"/>).</summary>
+    /// <param name="path">The primary model file or directory, possibly incomplete.</param>
+    /// <param name="auxiliary">Auxiliary files by role, or <see langword="null"/> for none.</param>
+    /// <returns>The opened sources.</returns>
+    /// <exception cref="NotSupportedException">No registered importer can open one of the paths.</exception>
+    public ModelSourceSet OpenHeader(string path, IEnumerable<KeyValuePair<string, string>>? auxiliary = null) => Importers.OpenHeaderSet(path, auxiliary);
+
     /// <summary>Builds the definition of opened sources (see <see cref="ArchitectureCatalog.Build"/>).</summary>
     /// <param name="sources">The sources to build from.</param>
     /// <param name="options">Adapter options, or <see langword="null"/> for the defaults.</param>
@@ -89,6 +96,13 @@ public sealed class ModelLoader
         var reading = new LoadProgressCounter(progress, LoadStage.Reading, 1, path);
         var sources = Open(path, auxiliary);
         reading.Complete();
+        return Load(sources, adapter, progress, log, cancellationToken, transformSources);
+    }
+
+    /// <summary>The same as the path overload for opened sources, which it releases when it fails.</summary>
+    internal (ModelDefinition Definition, ModelSource Source) Load(ModelSourceSet sources, AdapterOptions adapter, IProgress<LoadProgress>? progress,
+        Action<string>? log, CancellationToken cancellationToken, Func<ModelSourceSet, ModelSourceSet>? transformSources = null)
+    {
         try
         {
             if (transformSources is not null)

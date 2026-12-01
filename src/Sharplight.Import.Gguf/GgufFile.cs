@@ -30,6 +30,8 @@ public sealed unsafe class GgufFile : IDisposable
     private bool _pointerAcquired;
     private readonly Dictionary<string, object> _metadata;
     private readonly GgufTensorInfo[] _tensors;
+    private readonly bool _headerOnly;
+    private readonly byte[]? _content;
     private readonly Dictionary<string, GgufTensorInfo> _byName;
 
     /// <summary>The path the file was opened from.</summary>
@@ -59,40 +61,50 @@ public sealed unsafe class GgufFile : IDisposable
 
     internal void ThrowIfDisposed() => ObjectDisposedException.ThrowIf(_base == null, this);
 
-    private GgufFile(string path)
+    /// <param name="path">The file, or a name for <paramref name="content"/>.</param>
+    /// <param name="content">The bytes on the pinned object heap instead of a file, or null.</param>
+    /// <param name="headerOnly">Tensors may lie beyond the end (the file is only the start of one).</param>
+    private GgufFile(string path, byte[]? content, bool headerOnly)
     {
         Path = path;
-        FileLength = LengthOf(path);
+        _content = content;
+        _headerOnly = headerOnly;
+        FileLength = content?.Length ?? LengthOf(path);
         if (FileLength < HeaderBytes)
         {
             throw new InvalidDataException("File too small to be GGUF.");
         }
 
-        _mmf = MemoryMappedFile.CreateFromFile(path, FileMode.Open, null, 0, MemoryMappedFileAccess.Read);
         try
         {
-            _view = _mmf.CreateViewAccessor(0, 0, MemoryMappedFileAccess.Read);
-            byte* pointer = null;
-            _view.SafeMemoryMappedViewHandle.AcquirePointer(ref pointer);
-            _pointerAcquired = true;
-            _base = pointer + _view.PointerOffset;
-
+            _base = content is null ? MapFile(path) : (byte*)System.Runtime.InteropServices.Marshal.UnsafeAddrOfPinnedArrayElement(content, 0);
             var reader = new GgufReader(_base, FileLength);
             Version = ReadVersion(ref reader);
-            long tensorCount = checked((long)reader.ReadU64());
-            long kvCount = checked((long)reader.ReadU64());
-            if (tensorCount < 0 || kvCount < 0 || tensorCount > FileLength || kvCount > FileLength)
+            (string Name, int Type, long[] Ne, long Offset)[] rawTensors;
+            try
             {
-                throw new InvalidDataException("Implausible tensor/KV count.");
+                long tensors = checked((long)reader.ReadU64());
+                long kvCount = checked((long)reader.ReadU64());
+                if (tensors > FileLength || kvCount > FileLength)
+                {
+                    throw new InvalidDataException("Implausible tensor/KV count.");
+                }
+
+                _metadata = ReadMetadata(ref reader, kvCount);
+                Alignment = ReadAlignment(_metadata);
+                rawTensors = ReadTensorHeaders(ref reader, tensors);
+            }
+            catch (InvalidDataException error) when (headerOnly)
+            {
+                throw new InvalidDataException(
+                    $"{path}: the {FileLength} bytes at hand do not hold a complete GGUF header (metadata and tensor table); read more of the file. ({error.Message})", error);
             }
 
-            _metadata = ReadMetadata(ref reader, kvCount);
-            Alignment = ReadAlignment(_metadata);
-            var rawTensors = ReadTensorHeaders(ref reader, tensorCount);
+            int tensorCount = rawTensors.Length;
             DataOffset = (reader.Position + Alignment - 1) / Alignment * Alignment;
 
             _tensors = new GgufTensorInfo[tensorCount];
-            _byName = new Dictionary<string, GgufTensorInfo>((int)tensorCount, StringComparer.Ordinal);
+            _byName = new Dictionary<string, GgufTensorInfo>(tensorCount, StringComparer.Ordinal);
             BuildTensorTable(rawTensors);
         }
         catch
@@ -105,7 +117,41 @@ public sealed unsafe class GgufFile : IDisposable
     /// <summary>Opens and memory-maps <paramref name="path"/>, parsing the header, metadata and tensor table.</summary>
     /// <exception cref="InvalidDataException">The file is not a well-formed GGUF file.</exception>
     /// <exception cref="NotSupportedException">The GGUF version or a tensor type is not supported.</exception>
-    public static GgufFile Open(string path) => new(path);
+    public static GgufFile Open(string path) => new(path, null, headerOnly: false);
+
+    /// <summary>
+    /// Opens a file of which only the start may be there (a partial download): the header, the metadata and the tensor table must be
+    /// complete, tensor data may be missing. Tensors within the file read as usual, reading the others throws
+    /// <see cref="GgufHeaderOnlyDataException"/>.
+    /// </summary>
+    /// <exception cref="InvalidDataException">The file ends within its header, or is not a well-formed GGUF file.</exception>
+    /// <exception cref="NotSupportedException">The GGUF version or a tensor type is not supported.</exception>
+    public static GgufFile OpenHeader(string path) => new(path, null, headerOnly: true);
+
+    /// <summary>The same as <see cref="OpenHeader(string)"/> for the first bytes of a file (e.g. from an HTTP range request); they are copied.</summary>
+    /// <param name="prefix">The first bytes of a GGUF file.</param>
+    /// <param name="name">What <see cref="Path"/> and errors call the file.</param>
+    /// <exception cref="InvalidDataException">The bytes end within the header, or are not a well-formed GGUF file.</exception>
+    /// <exception cref="NotSupportedException">The GGUF version or a tensor type is not supported.</exception>
+    public static GgufFile OpenHeader(ReadOnlySpan<byte> prefix, string name)
+    {
+        var content = GC.AllocateUninitializedArray<byte>(prefix.Length, pinned: true);
+        prefix.CopyTo(content);
+        return new GgufFile(name, content, headerOnly: true);
+    }
+
+    /// <summary>Whether the bytes are those of the file <see cref="Path"/> names (else a copy in memory).</summary>
+    internal bool IsMapped => _content is null;
+
+    private byte* MapFile(string path)
+    {
+        _mmf = MemoryMappedFile.CreateFromFile(path, FileMode.Open, null, 0, MemoryMappedFileAccess.Read);
+        _view = _mmf.CreateViewAccessor(0, 0, MemoryMappedFileAccess.Read);
+        byte* pointer = null;
+        _view.SafeMemoryMappedViewHandle.AcquirePointer(ref pointer);
+        _pointerAcquired = true;
+        return pointer + _view.PointerOffset;
+    }
 
     /// <summary>Why a big-endian GGUF file (see <see cref="GgufHeaderProbe.IsBigEndian"/>) is rejected.</summary>
     internal const string BigEndianMessage =
@@ -200,12 +246,13 @@ public sealed unsafe class GgufFile : IDisposable
 
             long absoluteOffset = DataOffset + offset;
             long storedSize = StoredByteSize(type, size);
-            if (absoluteOffset < 0 || absoluteOffset + storedSize > FileLength)
+            bool isMissing = absoluteOffset < 0 || absoluteOffset > FileLength - storedSize;
+            if (isMissing && (!_headerOnly || absoluteOffset < 0))
             {
                 throw new InvalidDataException($"Tensor '{name}' extends beyond the end of the file (offset {absoluteOffset}, size {storedSize}, file {FileLength}).");
             }
 
-            var info = new GgufTensorInfo(this, name, type, dataType, ne, offset, absoluteOffset, size);
+            var info = new GgufTensorInfo(isMissing ? null : this, name, type, dataType, ne, offset, absoluteOffset, size);
             _tensors[i] = info;
             _byName[name] = info;
         }
