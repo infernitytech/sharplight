@@ -56,7 +56,8 @@ has an accessible name, and the entries their description as help text and toolt
 The application name is *Sharplight Studio* everywhere macOS shows it: `Application.Name`, and `CFBundleName` and
 `CFBundleDisplayName` of `packaging/macos/Info.plist`. The application menu has *About Sharplight Studio* (an About dialog with the
 version, license and links), *Settings…* (Cmd+,), *Check for Updates…* (opens Settings and checks now) and the standard Services,
-Hide, Hide Others, Show All and Quit items; the menu bar has *File* (model library, Hugging Face search, downloads), *View* (every
+Hide, Hide Others, Show All and *Quit Sharplight Studio* items (never Avalonia's default *About Avalonia*: `App` registers the
+application menu in `Initialize`, before Avalonia exports it, and fills it once the view model exists, #623); the menu bar has *File* (model library, Hugging Face search, downloads), *View* (every
 page in the order of the navigation, Cmd+1 to Cmd+9) and *Help* (documentation, report an issue). They are built by `Platform/AppMenu` as Avalonia `NativeMenu`s.
 Windows and Linux draw no native menu: the same pages and the Settings page are reached through the navigation as before, and the
 About dialog through the same command.

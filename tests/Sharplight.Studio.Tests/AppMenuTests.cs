@@ -18,7 +18,26 @@ public sealed class AppMenuTests
     public Task ApplicationName_IsTheProductName() => HeadlessApp.RunAsync(() =>
     {
         Assert.Equal("Sharplight Studio", Application.Current!.Name);
+        // Registered in Initialize, before Avalonia's macOS exporter reads it; otherwise it installs its "About Avalonia" default (#623).
+        Assert.NotNull(NativeMenu.GetMenu(Application.Current));
         return Task.CompletedTask;
+    });
+
+    [Fact]
+    public Task FillApplicationMenu_PutsStudioItemsAboveTheStandardOnes_AndNamesQuit() => HeadlessApp.RunAsync(async () =>
+    {
+        using var services = new TestServices();
+        var viewModel = new MainWindowViewModel(services.Services);
+        // What Avalonia's macOS exporter leaves in the registered menu: its standard items, no "About Avalonia".
+        NativeMenu menu = [new NativeMenuItemSeparator(), new NativeMenuItem("Services"), new NativeMenuItemSeparator(), new NativeMenuItem("Hide Sharplight Studio"), new NativeMenuItemSeparator(), new NativeMenuItem("Quit")];
+
+        AppMenu.FillApplicationMenu(menu, viewModel);
+
+        Assert.Equal(["About Sharplight Studio", "Settings…", "Check for Updates…", "Services", "Hide Sharplight Studio", "Quit Sharplight Studio"],
+            menu.Items.OfType<NativeMenuItem>().Where(item => item is not NativeMenuItemSeparator).Select(item => item.Header));
+        Assert.DoesNotContain(menu.Items.OfType<NativeMenuItem>(), item => item.Header?.Contains("Avalonia", StringComparison.Ordinal) == true);
+        await RunAsync(Item(menu, "Settings…"));
+        Assert.Same(viewModel.Settings, viewModel.CurrentPage);
     });
 
     [Fact]
