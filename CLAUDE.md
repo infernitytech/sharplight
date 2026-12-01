@@ -825,7 +825,8 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
 - GPU TopK (#435, benchmarks §232): k > 16 on a subgroup device with k ≤ 1024 runs `topk_rows_sg` (one 11-bit radix pass; the k-th key's
   bin and those above it, when they fit one item per thread, ranked by (key desc, index asc) through subgroup-sorted lists; else the
   low radix passes and topk_rows' index-ordered collection). Rows are read strided (coalesced): contiguous per-thread chunks thrashed
-  L1 once shared memory grew. `SHARPLIGHT_NO_TOPK_SG_ROWS=1` = portable `topk_rows`, `SHARPLIGHT_TOPK_SG_WG` = workgroup A/B; on Metal at most 256 threads (#569: a pipeline's thread limit falls with its registers, 448-576 on the M1);
+  L1 once shared memory grew. `SHARPLIGHT_NO_TOPK_SG_ROWS=1` = portable `topk_rows`, `SHARPLIGHT_TOPK_SG_WG` = workgroup A/B; on Metal at most 256 threads (#569: a pipeline's thread limit falls with its registers, 448-576 on the M1),
+  on Vulkan at most `LoweringOptions.MaxWorkgroupThreads` (maxComputeWorkGroupInvocations; only 256 is guaranteed, #475): bound any workgroup above 256 by it;
   `bench/results/s232/ptx_bench.cpp` times a dumped kernel's PTX alone. TopK profile rows show `[k of len]`.
 - Fast-precision convs on CUDA (#434, benchmarks §227): `MatrixPrecision.Fast` convs with f32 constant weights and CG % 8 == 0 run conv_cl's
   `SCALED` form (channels-last f16 items scaled per item by a power of two, exponent bytes in item planes [N][C/8][H][W], per-block rescale

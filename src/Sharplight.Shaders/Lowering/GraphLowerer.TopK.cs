@@ -218,11 +218,13 @@ public sealed partial class GraphLowerer
     /// </summary>
     private CompiledKernel TopKRowsKernel(long len, long k, long inner, bool largest, long sortSlots, bool dynamic)
     {
-        int wg = DiagnosticSwitches.TopKRowsWorkgroup ?? TopKRowsWorkgroupFor(len, k, _opt.Target == ShaderTarget.Metal ? TopKLongWorkgroupMetal : TopKLongWorkgroup);
+        // Devices with smaller workgroups (Vulkan guarantees 256 invocations) take topk_rows for k above their limit.
+        int maxWorkgroup = Math.Min(_opt.MaxWorkgroupThreads, _opt.Target == ShaderTarget.Metal ? TopKLongWorkgroupMetal : TopKLongWorkgroup);
+        int wg = DiagnosticSwitches.TopKRowsWorkgroup ?? TopKRowsWorkgroupFor(len, k, maxWorkgroup);
         // Shared memory: 2048 bins, WG items (8 B) and their ranks (4 B), per-subgroup totals.
         long sharedBytes = 2048 * 4 + wg * 12L + 1024;
         if (DiagnosticSwitches.NoTopKSubgroupRows || !_opt.Has(DeviceFeatures.SubgroupOps) || _opt.SubgroupSize > 256 || 256 % _opt.SubgroupSize != 0
-            || k > wg || sharedBytes > _opt.MaxSharedMemory)
+            || k > wg || wg > maxWorkgroup || sharedBytes > _opt.MaxSharedMemory)
         {
             return Lib("topk.slang", "topk_rows", Macros(("LEN", len), ("K", k), ("INNER", inner), ("LARGEST", largest), ("WG", TopKWorkgroup), ("P2", sortSlots),
                 ("DYNAMIC", dynamic)));
@@ -236,12 +238,12 @@ public sealed partial class GraphLowerer
     /// <summary>
     /// Threads of <c>topk_rows_sg</c>: at least 256, at least 2k (its usual path ranks the k-th key's bin and the bins above it, up to one
     /// item per thread) and an eighth of the row (short register shares), at most <paramref name="maxWorkgroup"/>
-    /// (<see cref="TopKLongWorkgroup"/>, on Metal <see cref="TopKLongWorkgroupMetal"/>).
+    /// (<see cref="TopKLongWorkgroup"/>, on Metal <see cref="TopKLongWorkgroupMetal"/>, and the device's <see cref="LoweringOptions.MaxWorkgroupThreads"/>).
     /// </summary>
     private static int TopKRowsWorkgroupFor(long len, long k, int maxWorkgroup)
     {
         int wg = TopKWorkgroup;
-        while (wg < maxWorkgroup && (wg < 2 * k || wg < len / 8))
+        while (2 * wg <= maxWorkgroup && (wg < 2 * k || wg < len / 8))
         {
             wg <<= 1;
         }

@@ -200,7 +200,7 @@ internal static class DiagnosticSwitches
 
     /// <summary>
     /// Workgroup size of <c>topk_rows_sg</c> (256, 512 or 1024, <c>SHARPLIGHT_TOPK_SG_WG</c>) instead of the one chosen from the row length
-    /// and k (#435 A/B); k above it lowers to <c>topk_rows</c>.
+    /// and k (#435 A/B); k above it, or a size above the device's limit, lowers to <c>topk_rows</c>.
     /// </summary>
     public static int? TopKRowsWorkgroup { get; } = Read("SHARPLIGHT_TOPK_SG_WG") is { } v ? int.Parse(v, CultureInfo.InvariantCulture) : null;
 

@@ -12,6 +12,11 @@ public sealed record LoweringOptions
     /// <summary>Shared (workgroup) memory per workgroup in bytes.</summary>
     public long MaxSharedMemory { get; init; } = 32768;
     /// <summary>
+    /// Most threads of one workgroup on the device (Vulkan: <c>maxComputeWorkGroupInvocations</c>, at least 256). Kernels with larger
+    /// workgroups shrink to it. Metal's limit also falls with a pipeline's registers, so kernels cap their workgroups there themselves.
+    /// </summary>
+    public int MaxWorkgroupThreads { get; init; } = 1024;
+    /// <summary>
     /// Effective device features (<see cref="DeviceFeatures"/>) the generated code may use. Every
     /// feature-specific kernel has a portable fallback used when its feature is absent.
     /// </summary>

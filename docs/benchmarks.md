@@ -27577,7 +27577,42 @@ Tests: `TopKTests` gained long rows (smallest, k = 1024, odd k, a 100000-element
 long row), `LongRowTies` (3 to 1000 value levels with NaNs and signed zeros, which exercise both collection paths; a planted index error
 in either path fails them) and a 5000 × 6 middle axis. `TopKKernelCodeTests` compiles the kernel to SPIR-V and CUDA without a device
 (subgroups of 16, 32 and 64). On CUDA: TopKTests, TopKKernelCodeTests, NonMaxSuppressionTests and DataOpTests 108 / 108. Vulkan was not
-run (no working Vulkan ICD on this host): #475.
+run there (no working Vulkan ICD on that host): §232.4.
+
+### 232.4 Vulkan, and CUDA on the RTX PRO 6000 (#475, 2026-12-01)
+
+RTX PRO 6000 Blackwell Max-Q (driver shared with a desktop, host load average ~8), `PROVIDER=vulkan ENVS="- SHARPLIGHT_NO_TOPK_SG_ROWS=1
+SHARPLIGHT_TOPK_SG_WG=512" ab.sh 3` (`ab-vulkan.txt`) and `ab.sh 2` (CUDA, `ab-cuda-6000.txt`). Wall min / median ms, 100 runs, range over the
+rounds; the kernel is the only difference between rows of a precision.
+
+| provider, precision | kernel | wall min | wall median | TopK launches, 8400 + 24000 (profile min) |
+|---|---|---:|---:|---|
+| Vulkan fast | topk_rows | 0.775-0.777 | 0.783-0.785 | 36.9 + 118.8 µs |
+| Vulkan fast | topk_rows_sg, 512 threads | 0.660-0.661 | 0.665-0.667 | 12.3 + 26.6 µs |
+| Vulkan fast | **topk_rows_sg** (1024) | **0.643-0.645** | **0.650-0.652** | **10.2 + 14.3 µs** |
+| Vulkan strict | topk_rows | 0.928-0.931 | 0.937-0.951 | 36.9 + 119.8 µs |
+| Vulkan strict | topk_rows_sg, 512 threads | 0.811-0.813 | 0.818-0.820 | 12.3 + 26.6 µs |
+| Vulkan strict | **topk_rows_sg** (1024) | **0.794-0.795** | **0.803-0.804** | **10.2 + 14.3 µs** |
+| CUDA fast | topk_rows | 0.747-0.751 | 0.758 | 34.6 + 63.6 µs |
+| CUDA fast | **topk_rows_sg** | **0.671** | **0.674** | **8.4 + 10.2 µs** |
+| CUDA strict | topk_rows | 1.015 | 1.020-1.021 | 34.3 + 62.9 µs |
+| CUDA strict | **topk_rows_sg** | **0.934-0.941** | **0.942** | **7.7 + 10.1 µs** |
+
+Wall min on Vulkan: fast -17 %, strict -14 %; 1024 threads beat 512 in every round. The rms against the reference does not depend on the kernel
+(Vulkan 1.19e-2 fast, 1.77e-5 strict). The 24000 row gains more on Vulkan because topk_rows takes twice as long there as on CUDA.
+
+Other drivers, strict, one profiled series of two rounds (`ab-vulkan-radv-llvmpipe.txt`), 8400 + 24000: RADV on the 9950X's iGPU (subgroups of 64) 49.6 + 119.2 →
+12.8 + 18.6 µs (512 threads: 15.8 + 30.2); llvmpipe (subgroups of 8) 287 + 422 → 363 + 482 µs, i.e. **slower** by 0.14 ms of a 78 ms pass
+(512 threads: 311 + 434). Not special-cased: the fallback for hosts without a GPU is the CPU provider.
+
+Workgroup limit: 1024 threads assumed a device limit Vulkan does not guarantee (256 invocations). `LoweringOptions.MaxWorkgroupThreads`
+(Vulkan: the smaller of `maxComputeWorkGroupInvocations` and `maxComputeWorkGroupSize[0]`, recorded as the capability `max_workgroup_threads`, 1024 in profiles
+without it) now bounds the workgroup. A k above it runs on topk_rows (256 threads), and so does a `SHARPLIGHT_TOPK_SG_WG` above it.
+All three devices here report 1024, so the limit itself is only tested without a device (`TopKKernelCodeTests.WorkgroupsStayWithinTheDeviceLimit`
+reads the SPIR-V LocalSize for limits of 256 to 2048).
+
+TopKTests, TopKKernelCodeTests and NonMaxSuppressionTests pass on the RTX PRO 6000, RADV and llvmpipe (66 / 66 each, and with
+`SHARPLIGHT_TOPK_SG_WG=256` / `512`, where the 7 limit tests skip); with DataOpTests 115 / 115 on Vulkan and on CUDA.
 
 ## 233. VRAM of offloading placements: values that cross a device's segments share one memory, and `--gpu-mem` counts segment I/O, activations and streamed banks (Qwen3.8-Flash-Next at 2048 rows: 19.2 → 8.2 GiB on CUDA and 24.9 → 8.3 GiB on Vulkan for the same placement, logits bit-identical) (RTX PRO 6000 Blackwell, Ryzen 9 9950X) (2026-11-30)
 

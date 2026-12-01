@@ -18,11 +18,12 @@ internal sealed class SpirvCodeGenerator
     public const string CodeKind = "spirv";
 
     public SpirvCodeGenerator(int subgroupSize, long maxSharedMemory, IReadOnlySet<string> enabledFeatures, double submissionBudgetMs, int concurrentWorkgroups,
-        int computeUnits, bool crossWorkgroupFences)
+        int computeUnits, bool crossWorkgroupFences, int maxWorkgroupThreads)
     {
         ConcurrentWorkgroups = concurrentWorkgroups;
         ComputeUnits = computeUnits;
         CrossWorkgroupFences = crossWorkgroupFences;
+        MaxWorkgroupThreads = maxWorkgroupThreads;
         SubgroupSize = subgroupSize;
         MaxSharedMemory = maxSharedMemory;
         EnabledFeatures = enabledFeatures;
@@ -51,6 +52,16 @@ internal sealed class SpirvCodeGenerator
 
     /// <summary>See <see cref="LoweringOptions.CrossWorkgroupFences"/>.</summary>
     public bool CrossWorkgroupFences { get; }
+
+    /// <summary>See <see cref="LoweringOptions.MaxWorkgroupThreads"/>.</summary>
+    public int MaxWorkgroupThreads { get; }
+
+    /// <summary>
+    /// Most threads of a workgroup recorded in a device's capabilities or a profile's properties (<c>max_workgroup_threads</c>); 1024, the
+    /// limit of desktop drivers, if absent (profiles recorded before the property).
+    /// </summary>
+    public static int MaxWorkgroupThreadsOf(IReadOnlyDictionary<string, string> properties)
+        => properties.TryGetValue("max_workgroup_threads", out var v) && int.TryParse(v, NumberStyles.Integer, CultureInfo.InvariantCulture, out int threads) ? threads : 1024;
 
     /// <summary>Compute units recorded in a device's capabilities or a profile's properties (<c>compute_units</c>), 0 if absent.</summary>
     public static int ComputeUnitsOf(IReadOnlyDictionary<string, string> properties)
@@ -107,6 +118,7 @@ internal sealed class SpirvCodeGenerator
             ConcurrentWorkgroups = ConcurrentWorkgroups,
             ComputeUnits = ComputeUnits,
             CrossWorkgroupFences = CrossWorkgroupFences,
+            MaxWorkgroupThreads = MaxWorkgroupThreads,
             MatMulInputStatistics = (device as VulkanDevice)?.Options.MatMulInputStatistics,
             Cache = cache,
         });
