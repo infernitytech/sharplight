@@ -28505,8 +28505,8 @@ Two changes to `codebook.slang` / its lowering:
 
 CLI as in §243 (593-token prompt, 128 tokens, Vulkan, five interleaved runs, medians; `cli.txt`): decode 464 tok/s (458-468) against 384
 dense (370-391), prompt 3295 tok/s against 16500. Before, in three interleaved runs: decode 425-430 against 377-442, prompt 3150-3180 (not kept). Dense decode
-on Vulkan is bimodal (#629): the fastest steps take 1.89 ms, the median 3.16 (stable over all runs; SM clock 2280 MHz, memory clock 13365 MHz, 80 W, no
-throttle reason), CUDA's 1.58-1.59 throughout. Against its fast mode the codebook form is 7 % slower, against its usual one 1.5x faster.
+on Vulkan is bimodal (the fastest steps take 1.89 ms, the median 3.16), CUDA's is 1.58-1.59 throughout. Cause, found in #629 (§288): the GPU had dropped to
+P3 during the compile and the first ~0.2 s of steps ran before its clocks rose, so 1.89 is the dense path's speed and 3.16 / 310 tok/s is not. The codebook form (2.02) is 7 % slower than that; the bench's 1.5x is against the slow phase, and the CLI's 1.21x (384 tok/s dense, 2.6 ms) probably includes part of it.
 
 BatchBench, GPU + wall step ms (median of three rounds, `batch.txt`, change against before):
 
@@ -31403,3 +31403,33 @@ Vulkan only) the code loads stay plain (`MQ_X4`, mmvq.slang); declaring 16 there
 
 Tests: Vulkan `RowInvarianceTests` (cases that compare with the plain compile are also byte-compared to a compile with the feature disabled) and `AlignedLoadKernelCodeTests` 404 / 0 failed;
 Families `VerificationRowInvarianceTests` 14 passed, 4 skipped (large models).
+
+## 288. Bimodal Vulkan decode steps (#629): the GPU idles down to P3 during the compile and the first ~0.2 s of steps run before its clocks rise — `--bench` now warms the device for 1 s; TinyLlama f16 median 1.90 / 3.16 (varying) -> 1.90 ms (RTX PRO 6000, Vulkan) (2026-12-01)
+
+RTX PRO 6000 Blackwell Max-Q, driver 610.57.04, shared with a desktop (`bench/results/s629`). Not a kernel problem:
+
+* Per-step GPU times (`SHARPLIGHT_BENCH_STEPS=1`): one switch per process, 3.16 -> 1.89 ms, at step 12 to 63 in different runs, and no switch back in the traced runs (some without pause up to 512 steps).
+* NVML (`clk.py`, refreshed every 0.5 s): P3, memory 7001 MHz, SM 200-500 MHz during the ~5 s compile; P1, 13365 MHz, 2280 MHz under load. A CUDA process stays at P1 from its
+  start, through the compile, to its end. The earlier reading of 13365 MHz was of the loaded phase.
+* 100 prefills before the decode (0.8 s of load): 64 of 64 steps fast in 3 of 3 runs, at KV 512 and, one run each, at 32 and 1024 tokens.
+* Forced idle before each of 4 decode runs (`idle.txt`, mean of a run's first / last 20 steps, ms, run 0). In an earlier pass (TinyLlama f16, not kept) a pause of 1 s changed nothing, 3 s and 8 s made the first 0.2 s slow:
+
+| model | Vulkan no idle | Vulkan 8 s idle | CUDA no idle | CUDA 8 s idle |
+|---|---|---|---|---|
+| TinyLlama f16 | 2.20 / 2.12 | 3.78 / 2.10 | 1.60 / 1.60 | 1.61 / 1.60 |
+| TinyLlama AQLM codebook | 2.27 / 2.16 | 2.33 / 2.15 | 1.81 / 1.80 | 1.80 / 1.79 |
+| InternVL3-1B f16 (GGUF) | 1.49 / 1.49 | 2.12 / 1.49 | 1.04 / 1.04 | 1.04 / 1.04 |
+| Qwen3-8B Q4_K_M | 5.56 / 5.60 | 7.98 / 5.23 | 4.32 / 4.33 | 4.28 / 4.28 |
+| Qwen3-0.6B Q8_0 | 1.52 / 1.51 | 2.04 / 2.16 | 1.05 / 1.05 | 1.05 / 1.05 |
+
+So it depends neither on AQLM, the weight format, the KV length nor the allocation. P3 lowers SM and memory clocks together; that the bandwidth-bound dense and quantized steps slow
+down and the codebook form and prompts do not points to the memory clock, but the two were not separated (locking a clock needs root). The Vulkan times of this table
+are up to 10 % above the 1.89 ms of other runs, also without idle (desktop load). `SHARPLIGHT_VK_PROFILE=2` shows the same: all f16 matvecs slower, no kernel stands out
+(cold against warm: gate/up 56 / 48 ms, `ffn_out` 30.5 / 24.7, attention 20 / 22 per 64 steps, only a part of the cold run being slow).
+
+Fix: `--bench` decodes untimed for `SHARPLIGHT_BENCH_WARMUP_MS` (default 1000, 0 = off) before measuring on Vulkan; not with experts on disk. `warmup.txt` (12 s idle, then the process;
+rounds 1-3, GPU ms median): TinyLlama f16 1.90 / 2.39 / 3.16 without, 1.89-1.90 with 500 and 1000 ms. InternVL3 and Qwen3-8B showed no slow phase in that script even without
+the warm-up (their GPU had not idled long enough), so they only show that it does no harm.
+
+Left: this is also what a user sees after a pause of some seconds (the first ~0.2 s of a Vulkan reply run up to 1.7x slower); we set no clocks. The other bench tools (BatchBench warms
+5 steps) and published Vulkan medians of short runs may contain the slow phase (#632).
