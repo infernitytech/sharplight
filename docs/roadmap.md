@@ -275,8 +275,9 @@ Numbers below refer to sections of [benchmarks.md](benchmarks.md).
 - **Row-invariant MTP verification** (§28.1, §123): verification rows now reproduce plain decoding bit for bit, on K-quant
   weights too (§123: the int-dot matvec's explicit sums; on Mesa RADV they only agree within the speculative compile). The 5-8 % that
   FP8 k = 3 lost to the skinny GEMM (§28.1): on CUDA the f32 matvec's subgroup sums as one transposed butterfly make the 4-row
-  verification step 12 % faster (FP8) and faster than the skinny GEMM (§238, bit-identical; a skinny GEMM for single rows cost
-  10 % at k = 0). Left: SpecBench on the 27B (#508), the SPIR-V form (#510), FP8 2-4-row plain steps on the matvec (#509).
+  verification step 12 % faster (FP8) and faster than the skinny GEMM on Qwen3-8B / RTX PRO 4500 (§238, bit-identical; a skinny GEMM for
+  single rows cost 10 % at k = 0). On the 27B / RTX PRO 6000 (§277) MTP k = 3 gained 6.9 % (FP8) and 6.6 % (Q8_0), but the FP8 4-row
+  step is still 11 % behind the skinny GEMM (#604). Left: #604, the SPIR-V form (#510), FP8 2-4-row plain steps on the matvec (#509; a loss at 3-4 rows on the 27B).
 - **MTP follow-ups**: the shared embedding / LM head, device-side verification (greedy and sampled), the footprint of the
   records and the head, the DeepSeek-V3 / GLM-4.5 NextN heads and the chunked delta rule in rollback-form graphs are done
   (§17.4). Left: acceptance of the NextN heads on real DeepSeek-V3 / GLM-4.5 checkpoints (only tiny models were run).

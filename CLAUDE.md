@@ -895,7 +895,7 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   `RowInvariantRows` that fused-bias launch uses `MV_FMA_CHAIN` like the buckets (`RowInvarianceTests.SharedInputBiasMatMul`).
   CUDA C++ split-K matvecs (`matvec_sk`, `matvec_sk_multi` members) sum all of a thread's accumulators in one transposed xor butterfly
   (`mv_wave_sums`, `MV_XSUM`, #77, benchmarks §238): bit-identical to Slang's CUDA `WaveActiveSum` per value, 4-row verification steps
-  9-12 % faster; `SHARPLIGHT_MV_XSUM=0` off. A new reduction there must keep each value's pairwise tree (offsets 16 .. 1).
+  9-12 % faster on Qwen3-8B (27B on the RTX PRO 6000: 6-8 %, still 11 % behind the skinny GEMM for FP8 at 4 rows, #508 §277, #604); `SHARPLIGHT_MV_XSUM=0` off. A new reduction there must keep each value's pairwise tree (offsets 16 .. 1).
   Single-row f32 matvecs of a single matrix (`matvec`, `matvec_sk`, `matvec_sk_multi` members) take the chain on every target, in plain compiles
   too (#443, #284): Blackwell's Vulkan compiler contracts the plain sum differently in `matvec_sk` and `matvec_sk_multi`, and the RTX 4090's Vulkan
   compiler (K < 1024) and NVRTC (also one output row per workgroup) contract it into another sum than the chain of row-invariant compiles.

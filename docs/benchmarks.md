@@ -30431,3 +30431,80 @@ Gemma 4 31B Q4_K_M (round 1 all forms, round 2 the first two; `bench/results/s59
   Cuda.Tests `*KQuant*` (with new 5-8-row `KQuantGatedProjectionMatchesTheCpu` cases) 22/22, `RowInvarianceTests` 396/396,
   `VerificationRowInvarianceTests` + `SpeculativeRowInvarianceTests` 14 passed (12 skipped: models not on this host).
 - Not measured: the RTX PRO 6000 (188 SMs, #600) and Ada, where the matvec keeps 5-8 rows (#446) and nothing changes (#601).
+
+## 277. MTP verification on the 27B with the transposed matvec sums (#508): k = 3 +6.9 % (FP8 86.9 → 92.9 tok/s) and +6.6 % (Q8_0 f32 93.1 → 99.3), k = 1 +3 %, k = 0 +1.3 to +1.7 %, outputs identical; the 27B FP8's 4-row step is still 11 % behind the skinny GEMM, unlike §238's 8B (RTX PRO 6000 Blackwell Max-Q, CUDA) (2026-12-01)
+
+Follow-up of §238 (#77), whose host had no 27B checkpoint. Main at c4721f12; raw data and scripts in
+[`bench/results/s508/`](../bench/results/s508). `Qwen3.8-27B-FP8` (`~/models/hf`) and the Q8_0 GGUF, RTX PRO 6000 Blackwell Max-Q. The GPU also
+held a desktop and an idle process of 13.5 GB; during the runs it was at its 300 W power cap (mean 292 W, 1.65 GHz SM clock, 85 °C on FP8).
+
+### 277.1 SpecBench, old sums against new
+
+`SpecBench --provider cuda --drafts 0,1,3 --depths 47` (Q8_0 with `--exact-q8 1`), one build, `--toggle SHARPLIGHT_MV_XSUM=0` (old) against the
+default (new). Six rounds back to back after a warm-up run, old and new in swapped order every round. tg tok/s, median of the six rounds' medians;
+the change is the median of the paired round ratios (range):
+
+| model | k | old | new | change |
+|---|---|---:|---:|---|
+| FP8 | 0 | 45.0 | 45.6 | +1.3 % (+0.9 to +1.8) |
+| FP8 | 1 | 71.8 | 73.9 | +3.0 % (+2.5 to +3.4) |
+| FP8 | 3 | 86.9 | 92.9 | +6.9 % (+5.8 to +7.3) |
+| Q8_0 f32 | 0 | 47.7 | 48.5 | +1.7 % (+1.3 to +1.7) |
+| Q8_0 f32 | 1 | 73.5 | 75.8 | +3.0 % (+2.4 to +3.5) |
+| Q8_0 f32 | 3 | 93.1 | 99.3 | +6.6 % (+6.2 to +6.9) |
+
+Acceptance is the same in old and new (FP8 0.88 / 0.69, Q8_0 0.79 / 0.68 at k = 1 / 3). The old and new 200-token greedy texts of k = 0, 1 and 3
+are byte-identical per model (one `--dump` run each, `specbench.log`).
+
+Against §28.1 and §216.2: §28.1's FP8 k = 3 was 82-86 tok/s after its change (plus 5-8 % from the skinny GEMM it gave up) and §216.2's
+Vulkan run 81.6. Neither is comparable with the 92.9 here: §28.1 ran on a shared GPU with another build, §216.2 on Vulkan.
+
+### 277.2 The FP8 4-row step against the skinny GEMM
+
+The skinny GEMM's 4-row step is reached with `SHARPLIGHT_ROW_INVARIANT=0` (`plain.sh`, 2 rounds with swapped order; not bit-identical to plain
+decoding, the point of row-invariant compiles):
+
+| model | k = 1: row-invariant → plain | k = 3: row-invariant → plain |
+|---|---|---|
+| FP8 | 75.6, 73.2 → 76.8, 73.0 | 93.3, 90.6 → 103.5, 99.3 (+10.3 %) |
+| Q8_0 (plain: int-dot) | 77.6, 76.8 → 86.6, 85.0 | 92.6, 91.6 → 108.3, 105.3 (+16.0 %) |
+
+Two rounds only, and the first is the cooler one; the Q8_0 arms also accept different drafts (0.59 and 0.57 at k = 3), so its ratio
+includes other text. These tok/s are not those of §277.1 either: SpecBench pads the prompt from one random stream, so `--drafts 1,3` and
+`0,1,3` measure different prompts. FP8's two arms had identical acceptance (421 of 648).
+
+`BatchBench` greedy steps (`s238/sweep.sh`, 100 reps, two rounds, wall ms median, rounds 1 / 2):
+
+| model, compile | 1 row | 2 rows | 3 rows | 4 rows |
+|---|---|---|---|---|
+| FP8, invariant 4, old sums | 21.06 / 21.97 | 23.00 / 23.95 | 26.34 / 27.30 | 28.24 / 29.23 |
+| FP8, invariant 4, new sums | 21.08 / 21.61 | 22.60 / 23.21 | 24.73 / 25.33 | **26.44 / 27.01** |
+| FP8, plain (skinny GEMM from 2 rows) | 21.28 / 21.56 | 22.85 / 23.18 | 23.34 / 23.72 | **23.81 / 24.19** |
+| Q8_0, invariant 4, old sums | 20.32 / 20.58 | 22.26 / 22.57 | 25.51 / 25.76 | 27.53 / 27.77 |
+| Q8_0, invariant 4, new sums | 20.14 / 20.34 | 21.83 / 21.99 | 23.90 / 24.04 | 25.81 / 26.03 |
+| Q8_0, plain (int-dot from 2 rows) | 20.28 / 20.38 | 19.63 / 19.70 | 21.37 / 21.56 | 21.75 / 21.89 |
+
+* **The sums:** the 4-row verification step is 6-8 % faster on FP8 and 6 % on Q8_0, at 2 rows 2-3 %; single rows are within 1-2 %.
+* **§238's expectation did not hold:** on Qwen3-8B-FP8 (RTX PRO 4500) the 4-row step was 4 % ahead of the skinny GEMM. On the 27B FP8 it is 11-12 %
+  behind (3 rows: 6-7 %, 2 rows: level), so on this GPU and model §28.1's cost is only partly recovered. #509 (FP8 2-4-row plain steps on
+  the matvec) would be a loss at 3-4 rows here; its issue has the numbers.
+* **Where:** the serialized 4-row profile (`profile-fp8-inv{4,0}.txt`) shows the down projection [17408→5120] as the largest gap (77.7
+  against 63.0 µs per launch, min), gate / up 128.4 against 126.6, [5120→10240] 38.9 against 40.2 and [5120→6144] 26.3 against 32.0: the matvec is
+  ahead on the narrower ones. The profiled totals differ by about 1.2 ms of the 2.6-2.8 ms unprofiled gap; the rest is not explained. Follow-up: #604.
+  Vulkan's form (SPIR-V keeps `WaveActiveSum`): #510.
+
+### 277.3 Correctness
+
+`SHARPLIGHT_TEST_LARGE=1 SHARPLIGHT_TEST_PROVIDER=cuda` `VerificationRowInvarianceTests`: 18 of 18 pass, none skipped, all comparisons "identical",
+with the new sums (Q8_0 and FP8 27B at 3 and 7 drafts, 700-token prompt; `verif_cuda.txt`). The two 27B failures the issue warned about (#438) were
+fixed before this issue ran (the `conv1d_tokens` fma chain), so they are not there any more.
+
+### 277.4 Commands
+
+```bash
+dotnet build bench/SpecBench -c Release && dotnet build bench/BatchBench -c Release
+ROUNDS=6 bench/results/s508/specbench.sh out "fp8:<Qwen3.8-27B-FP8>:" "q8:<Q8_0.gguf>:--exact-q8 1"; python3 bench/results/s508/summarize.py out
+bench/results/s508/plain.sh out "fp8:<...>:" "q8:<...>:--exact-q8 1"; python3 bench/results/s508/summarize.py out cmp- inv plain
+SIZES=1,2,3,4 bench/results/s238/sweep.sh <model> "inv4-old:SHARPLIGHT_ROW_INVARIANT=4 SHARPLIGHT_MV_XSUM=0" "inv4-new:SHARPLIGHT_ROW_INVARIANT=4" "plain-new:SHARPLIGHT_ROW_INVARIANT=0"
+SHARPLIGHT_TEST_LARGE=1 SHARPLIGHT_TEST_PROVIDER=cuda dotnet Sharplight.Families.Tests.dll -class '*VerificationRowInvarianceTests' -parallel none -showLiveOutput
+```

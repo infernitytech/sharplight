@@ -1,0 +1,108 @@
+== r1 fp8 old
+mtp k=0 depth=47: tg median 45.2 min 45.0 max 45.7 tok/s, prompt + 1 token 30 ms (min 30)
+mtp k=1 depth=47: tg median 71.9 min 68.3 max 73.6 tok/s, prompt + 1 token 30 ms (min 30) acceptance 0.88 (298/340)
+mtp k=3 depth=47: tg median 87.2 min 82.7 max 92.3 tok/s, prompt + 1 token 30 ms (min 29) acceptance 0.69 (429/623)
+== r1 fp8 new
+mtp k=0 depth=47: tg median 45.6 min 45.3 max 46.0 tok/s, prompt + 1 token 30 ms (min 30)
+mtp k=1 depth=47: tg median 73.7 min 70.0 max 75.5 tok/s, prompt + 1 token 30 ms (min 30) acceptance 0.88 (298/340)
+mtp k=3 depth=47: tg median 92.7 min 87.9 max 98.2 tok/s, prompt + 1 token 30 ms (min 29) acceptance 0.69 (429/623)
+== r1 q8 old
+mtp k=0 depth=47: tg median 47.9 min 47.6 max 48.4 tok/s, prompt + 1 token 34 ms (min 34)
+mtp k=1 depth=47: tg median 73.5 min 73.0 max 74.0 tok/s, prompt + 1 token 34 ms (min 34) acceptance 0.79 (282/356)
+mtp k=3 depth=47: tg median 93.0 min 85.1 max 108.6 tok/s, prompt + 1 token 34 ms (min 33) acceptance 0.68 (427/630)
+== r1 q8 new
+mtp k=0 depth=47: tg median 48.5 min 48.3 max 48.8 tok/s, prompt + 1 token 34 ms (min 34)
+mtp k=1 depth=47: tg median 75.9 min 75.3 max 76.4 tok/s, prompt + 1 token 34 ms (min 34) acceptance 0.79 (282/356)
+mtp k=3 depth=47: tg median 99.4 min 91.1 max 116.3 tok/s, prompt + 1 token 33 ms (min 33) acceptance 0.68 (427/630)
+== r2 fp8 new
+mtp k=0 depth=47: tg median 45.7 min 45.5 max 46.1 tok/s, prompt + 1 token 30 ms (min 30)
+mtp k=1 depth=47: tg median 74.1 min 70.2 max 75.7 tok/s, prompt + 1 token 30 ms (min 30) acceptance 0.88 (298/340)
+mtp k=3 depth=47: tg median 93.0 min 88.4 max 98.7 tok/s, prompt + 1 token 30 ms (min 29) acceptance 0.69 (429/623)
+== r2 fp8 old
+mtp k=0 depth=47: tg median 45.0 min 44.8 max 45.6 tok/s, prompt + 1 token 30 ms (min 30)
+mtp k=1 depth=47: tg median 71.7 min 68.0 max 73.2 tok/s, prompt + 1 token 30 ms (min 30) acceptance 0.88 (298/340)
+mtp k=3 depth=47: tg median 86.8 min 82.3 max 91.8 tok/s, prompt + 1 token 30 ms (min 29) acceptance 0.69 (429/623)
+== r2 q8 new
+mtp k=0 depth=47: tg median 48.5 min 48.2 max 49.1 tok/s, prompt + 1 token 34 ms (min 34)
+mtp k=1 depth=47: tg median 75.7 min 75.1 max 76.2 tok/s, prompt + 1 token 34 ms (min 34) acceptance 0.79 (282/356)
+mtp k=3 depth=47: tg median 99.2 min 90.8 max 116.0 tok/s, prompt + 1 token 34 ms (min 33) acceptance 0.68 (427/630)
+== r2 q8 old
+mtp k=0 depth=47: tg median 47.7 min 47.6 max 48.1 tok/s, prompt + 1 token 34 ms (min 34)
+mtp k=1 depth=47: tg median 73.7 min 73.1 max 74.1 tok/s, prompt + 1 token 34 ms (min 34) acceptance 0.79 (282/356)
+mtp k=3 depth=47: tg median 93.3 min 85.6 max 109.2 tok/s, prompt + 1 token 34 ms (min 33) acceptance 0.68 (427/630)
+== r3 fp8 old
+mtp k=0 depth=47: tg median 44.9 min 44.8 max 45.3 tok/s, prompt + 1 token 30 ms (min 30)
+mtp k=1 depth=47: tg median 71.9 min 68.2 max 73.6 tok/s, prompt + 1 token 30 ms (min 30) acceptance 0.88 (298/340)
+mtp k=3 depth=47: tg median 87.0 min 82.7 max 92.3 tok/s, prompt + 1 token 30 ms (min 29) acceptance 0.69 (429/623)
+== r3 fp8 new
+mtp k=0 depth=47: tg median 45.7 min 45.5 max 46.1 tok/s, prompt + 1 token 30 ms (min 30)
+mtp k=1 depth=47: tg median 73.8 min 69.9 max 75.4 tok/s, prompt + 1 token 30 ms (min 30) acceptance 0.88 (298/340)
+mtp k=3 depth=47: tg median 92.8 min 88.0 max 98.2 tok/s, prompt + 1 token 30 ms (min 29) acceptance 0.69 (429/623)
+== r3 q8 old
+mtp k=0 depth=47: tg median 47.8 min 47.5 max 48.3 tok/s, prompt + 1 token 34 ms (min 34)
+mtp k=1 depth=47: tg median 73.3 min 72.8 max 73.7 tok/s, prompt + 1 token 34 ms (min 34) acceptance 0.79 (282/356)
+mtp k=3 depth=47: tg median 93.0 min 85.1 max 108.8 tok/s, prompt + 1 token 34 ms (min 33) acceptance 0.68 (427/630)
+== r3 q8 new
+mtp k=0 depth=47: tg median 48.5 min 48.4 max 48.8 tok/s, prompt + 1 token 34 ms (min 34)
+mtp k=1 depth=47: tg median 75.9 min 75.2 max 76.2 tok/s, prompt + 1 token 34 ms (min 34) acceptance 0.79 (282/356)
+mtp k=3 depth=47: tg median 99.4 min 90.9 max 116.0 tok/s, prompt + 1 token 34 ms (min 33) acceptance 0.68 (427/630)
+== r4 fp8 new
+mtp k=0 depth=47: tg median 45.5 min 45.4 max 45.9 tok/s, prompt + 1 token 30 ms (min 30)
+mtp k=1 depth=47: tg median 74.0 min 70.1 max 75.6 tok/s, prompt + 1 token 30 ms (min 30) acceptance 0.88 (298/340)
+mtp k=3 depth=47: tg median 93.0 min 88.0 max 98.5 tok/s, prompt + 1 token 30 ms (min 29) acceptance 0.69 (429/623)
+== r4 fp8 old
+mtp k=0 depth=47: tg median 45.1 min 44.8 max 45.6 tok/s, prompt + 1 token 30 ms (min 30)
+mtp k=1 depth=47: tg median 71.6 min 67.9 max 73.2 tok/s, prompt + 1 token 30 ms (min 30) acceptance 0.88 (298/340)
+mtp k=3 depth=47: tg median 86.8 min 82.2 max 91.8 tok/s, prompt + 1 token 30 ms (min 29) acceptance 0.69 (429/623)
+== r4 q8 new
+mtp k=0 depth=47: tg median 48.5 min 48.2 max 49.1 tok/s, prompt + 1 token 34 ms (min 34)
+mtp k=1 depth=47: tg median 75.6 min 74.8 max 75.9 tok/s, prompt + 1 token 34 ms (min 34) acceptance 0.79 (282/356)
+mtp k=3 depth=47: tg median 99.0 min 90.6 max 115.9 tok/s, prompt + 1 token 34 ms (min 33) acceptance 0.68 (427/630)
+== r4 q8 old
+mtp k=0 depth=47: tg median 47.7 min 47.6 max 48.0 tok/s, prompt + 1 token 34 ms (min 34)
+mtp k=1 depth=47: tg median 73.6 min 72.9 max 73.9 tok/s, prompt + 1 token 34 ms (min 34) acceptance 0.79 (282/356)
+mtp k=3 depth=47: tg median 93.2 min 85.4 max 109.0 tok/s, prompt + 1 token 34 ms (min 33) acceptance 0.68 (427/630)
+== r5 fp8 old
+mtp k=0 depth=47: tg median 44.9 min 44.8 max 45.3 tok/s, prompt + 1 token 30 ms (min 30)
+mtp k=1 depth=47: tg median 71.9 min 68.2 max 73.4 tok/s, prompt + 1 token 30 ms (min 30) acceptance 0.88 (298/340)
+mtp k=3 depth=47: tg median 87.3 min 82.7 max 92.3 tok/s, prompt + 1 token 30 ms (min 29) acceptance 0.69 (429/623)
+== r5 fp8 new
+mtp k=0 depth=47: tg median 45.6 min 45.3 max 46.2 tok/s, prompt + 1 token 30 ms (min 30)
+mtp k=1 depth=47: tg median 73.7 min 70.0 max 75.3 tok/s, prompt + 1 token 30 ms (min 30) acceptance 0.88 (298/340)
+mtp k=3 depth=47: tg median 92.4 min 87.8 max 97.9 tok/s, prompt + 1 token 30 ms (min 30) acceptance 0.69 (429/623)
+== r5 q8 old
+mtp k=0 depth=47: tg median 47.7 min 47.4 max 48.2 tok/s, prompt + 1 token 34 ms (min 34)
+mtp k=1 depth=47: tg median 73.4 min 72.8 max 73.7 tok/s, prompt + 1 token 34 ms (min 34) acceptance 0.79 (282/356)
+mtp k=3 depth=47: tg median 93.0 min 85.2 max 108.9 tok/s, prompt + 1 token 34 ms (min 33) acceptance 0.68 (427/630)
+== r5 q8 new
+mtp k=0 depth=47: tg median 48.5 min 48.4 max 48.8 tok/s, prompt + 1 token 34 ms (min 34)
+mtp k=1 depth=47: tg median 75.9 min 75.3 max 76.4 tok/s, prompt + 1 token 34 ms (min 34) acceptance 0.79 (282/356)
+mtp k=3 depth=47: tg median 99.4 min 91.1 max 116.4 tok/s, prompt + 1 token 34 ms (min 33) acceptance 0.68 (427/630)
+== r6 fp8 new
+mtp k=0 depth=47: tg median 45.6 min 45.4 max 46.0 tok/s, prompt + 1 token 30 ms (min 30)
+mtp k=1 depth=47: tg median 74.1 min 70.2 max 75.7 tok/s, prompt + 1 token 30 ms (min 30) acceptance 0.88 (298/340)
+mtp k=3 depth=47: tg median 93.1 min 88.1 max 98.5 tok/s, prompt + 1 token 30 ms (min 29) acceptance 0.69 (429/623)
+== r6 fp8 old
+mtp k=0 depth=47: tg median 45.1 min 44.8 max 45.6 tok/s, prompt + 1 token 30 ms (min 30)
+mtp k=1 depth=47: tg median 71.7 min 68.1 max 73.3 tok/s, prompt + 1 token 30 ms (min 30) acceptance 0.88 (298/340)
+mtp k=3 depth=47: tg median 86.8 min 82.1 max 91.8 tok/s, prompt + 1 token 30 ms (min 30) acceptance 0.69 (429/623)
+== r6 q8 new
+mtp k=0 depth=47: tg median 48.4 min 48.1 max 49.0 tok/s, prompt + 1 token 34 ms (min 34)
+mtp k=1 depth=47: tg median 75.5 min 75.0 max 76.0 tok/s, prompt + 1 token 34 ms (min 34) acceptance 0.79 (282/356)
+mtp k=3 depth=47: tg median 99.1 min 90.7 max 115.8 tok/s, prompt + 1 token 34 ms (min 33) acceptance 0.68 (427/630)
+== r6 q8 old
+mtp k=0 depth=47: tg median 47.6 min 47.5 max 48.0 tok/s, prompt + 1 token 34 ms (min 34)
+mtp k=1 depth=47: tg median 73.7 min 73.0 max 74.0 tok/s, prompt + 1 token 34 ms (min 34) acceptance 0.79 (282/356)
+mtp k=3 depth=47: tg median 93.2 min 85.3 max 108.8 tok/s, prompt + 1 token 34 ms (min 33) acceptance 0.68 (427/630)
+733291130f0d2a1760f1a6319c325e06  /tmp/dump-fp8-new/k0.txt
+733291130f0d2a1760f1a6319c325e06  /tmp/dump-fp8-new/k1.txt
+733291130f0d2a1760f1a6319c325e06  /tmp/dump-fp8-new/k3.txt
+733291130f0d2a1760f1a6319c325e06  /tmp/dump-fp8-old/k0.txt
+733291130f0d2a1760f1a6319c325e06  /tmp/dump-fp8-old/k1.txt
+733291130f0d2a1760f1a6319c325e06  /tmp/dump-fp8-old/k3.txt
+c69ddb198c3278db92b0d0a100437fbc  /tmp/dump-q8-new/k0.txt
+c69ddb198c3278db92b0d0a100437fbc  /tmp/dump-q8-new/k1.txt
+c69ddb198c3278db92b0d0a100437fbc  /tmp/dump-q8-new/k3.txt
+c69ddb198c3278db92b0d0a100437fbc  /tmp/dump-q8-old/k0.txt
+c69ddb198c3278db92b0d0a100437fbc  /tmp/dump-q8-old/k1.txt
+c69ddb198c3278db92b0d0a100437fbc  /tmp/dump-q8-old/k3.txt
