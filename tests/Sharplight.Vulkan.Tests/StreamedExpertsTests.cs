@@ -290,9 +290,7 @@ public sealed class StreamedExpertsTests
     /// <summary>
     /// Routed experts on the CPU left on disk (<see cref="CompileOptions.DiskExperts"/>, the smallest cache): the router runs on the GPU, the CPU
     /// reads the selected experts from the file, and the outputs equal those of the same placement with resident experts (CPU experts for
-    /// every pass: no streamed compilations, which the disk placement does not make either), for decode-sized and prefill-sized passes. On a
-    /// device that copies from the expert cache (<see cref="IComputeDevice.CopiesFromExpertCache"/>) small passes split with the GPU, which
-    /// copies its experts from the page-locked cache slots: those match the CPU as the split of resident experts does.
+    /// every pass: no streamed compilations, which the disk placement does not make either), for decode-sized and prefill-sized passes.
     /// </summary>
     [Theory]
     [InlineData(1)]
@@ -331,10 +329,10 @@ public sealed class StreamedExpertsTests
         tg.B.Output("y", h);
         var graph = tg.B.Build();
         // Prefill of the disk layers on the CPU (round 13's placement): DiskExpertsStreamedForPrefillMatchTheResidentStreamedExperts covers the GPU's.
-        using var store = new Sharplight.Runtime.Experts.ExpertStore(cacheBytes: 1, Sharplight.Runtime.Experts.ExpertReaders.CreateThreads(4)) { PrefillsOnDevices = false, SplitsDecode = true };
+        using var store = new Sharplight.Runtime.Experts.ExpertStore(cacheBytes: 1, Sharplight.Runtime.Experts.ExpertReaders.CreateThreads(4)) { PrefillsOnDevices = false };
         PlacementOptions Placement(Sharplight.Runtime.Experts.ExpertStore? disk) => new()
         {
-            // The dense layers and routers, the transfer buffers and the sparse banks (3 x 8 experts of 32 KiB) only: every layer's experts go to the CPU.
+            // The dense layers and routers, and the transfer buffers only: every layer's experts go to the CPU.
             Devices = [new DeviceSlot { Device = Gpu.Device!, MemoryLimit = Layers * (DenseBytes + experts * Hidden * sizeof(float)) + (1280 << 10) }],
             Fallback = new DeviceSlot { Device = Gpu.Cpu },
             Compile = new CompileOptions { MaxTokens = 64, ContextLength = 64, DisabledFeatures = Compile.DisabledFeatures, DiskExperts = disk },
@@ -350,8 +348,7 @@ public sealed class StreamedExpertsTests
         Assert.All(Enumerable.Range(0, Layers), l => Assert.Equal(0, resident.Plan.GroupDevice[$"layers.{l}"]));
         Assert.Equal(Layers, disk.Plan.DiskExpertGroups.Count);
         Assert.Equal(0, disk.StreamedSegmentCount);
-        bool split = Gpu.Device!.CopiesFromExpertCache && Gpu.Device.StreamsSelectedExperts;
-        Assert.Equal(split, disk.SparseSegmentCount > 0);
+        Assert.Equal(0, disk.SparseSegmentCount);   // small passes of disk layers run on the CPU alone
 
         var input = Rnd.F(rows * Hidden, 3);
         float[] Run(CompiledModel m)
@@ -366,20 +363,9 @@ public sealed class StreamedExpertsTests
         }
 
         var expected = Run(resident);
-        // Several passes: a split pass's GPU share moves between them (the balancer), its experts copied from the cache each time.
         for (int pass = 0; pass < 4; pass++)
         {
-            var actual = Run(disk);
-            if (!split || rows > 4)
-            {
-                Assert.Equal(expected, actual);
-                continue;
-            }
-
-            for (int i = 0; i < actual.Length; i++)
-            {
-                Assert.True(Math.Abs(expected[i] - actual[i]) <= 1e-3 + 1e-3 * Math.Abs(expected[i]), $"pass {pass} [{i}]: {actual[i]} vs the CPU's {expected[i]}");
-            }
+            Assert.Equal(expected, Run(disk));
         }
 
         var stats = store.Statistics;
@@ -454,7 +440,7 @@ public sealed class StreamedExpertsTests
         Assert.Equal(Layers, disk.Plan.DiskExpertGroups.Count);
         Assert.Equal(Layers, resident.StreamedSegmentCount);
         Assert.Equal(Layers, disk.StreamedSegmentCount);
-        Assert.Equal(0, disk.SparseSegmentCount);   // decode of disk layers on the CPU (ExpertStore.SplitsDecode)
+        Assert.Equal(0, disk.SparseSegmentCount);   // decode of disk layers on the CPU
 
         var input = Rnd.F(rows * Hidden, 3);
         float[] Run(CompiledModel m, int pass)

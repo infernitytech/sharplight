@@ -138,9 +138,6 @@ internal sealed unsafe class CudaDevice : IComputeDevice
     public bool StreamsSelectedExperts => true;
 
     /// <inheritdoc/>
-    public bool CopiesFromExpertCache => true;
-
-    /// <inheritdoc/>
     public bool StreamsFromExpertCache => true;
 
     /// <summary>The submission budget in ms (0 = unlimited).</summary>

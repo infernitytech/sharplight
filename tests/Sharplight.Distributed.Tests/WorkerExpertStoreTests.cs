@@ -23,7 +23,6 @@ public class WorkerExpertStoreTests
         Assert.Equal(8, store.ReadDepth);
         Assert.Equal(2, store.PredictionLayers);
         Assert.True(store.PrefillsOnDevices);
-        Assert.False(store.SplitsDecode);
     }
 
     [Fact]
@@ -41,7 +40,6 @@ public class WorkerExpertStoreTests
         using var worker = Worker(o => o.ExpertPrefillOnDevices = false);
         var store = worker.DiskExperts!;
         Assert.False(store.PrefillsOnDevices);
-        Assert.False(store.SplitsDecode);
         Assert.Equal(1, store.PredictionLayers);
     }
 

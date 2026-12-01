@@ -46,7 +46,6 @@ internal static class CliModelLoader
             ExpertsOnDisk = runtime.ExpertsOnDisk,
             ExpertCacheBytes = runtime.ExpertCacheBytes,
             ExpertPrefillOnDevices = runtime.ExpertPrefillOnDevices,
-            ExpertDecodeSplit = runtime.ExpertDecodeSplit,
             ExpertReadDepth = runtime.ExpertReadDepth,
             ExpertPredictionLayers = runtime.ExpertPredictionLayers ?? 1,
             MatrixPrecision = runtime.MatrixPrecision ?? default,

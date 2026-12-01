@@ -116,14 +116,14 @@ exists, else 92 % of the device-local heap. Switches: `SHARPLIGHT_SPLIT_EXPERTS=
 mixture-of-experts models larger than RAM and VRAM together. When the routed experts the placement puts on the CPU fallback do not fit the
 host memory beside the CPU's other weights and state (`DeviceSlot.MemoryLimit` of the fallback, else the free memory of the process,
 cgroup-aware, minus 4 GiB, `SHARPLIGHT_EXPERT_HOST_RESERVE_MIB`), or the cache asked for is smaller than they are, they stay in the model
-file: the placement neither counts them as resident nor page-locks or imports them, and makes no streamed or split GPU compilations of them
-(placed again without the GPU memory streaming keeps free, so more expert layers stay on the GPU), except that small passes still split
-with a GPU that copies from the expert cache (`IComputeDevice.CopiesFromExpertCache`: CUDA, and Vulkan where it imports host memory, VK_EXT_external_memory_host):
-the store page-locks or imports its slot pools for that device (`cuMemHostRegister` / `HostMemoryImports`, within
-`DeviceMemoryLimits.PinnedHostMemory`, `ExpertStore.PinFor`), the sparse compilation holds the experts
-its share of the slots selects in the cache and copies each one asynchronously straight from its slot, the same memory the disk read filled
-with `O_DIRECT`: no CPU copy between the disk and the GPU. The same devices run
-prompt passes of the disk layers, filling a whole bank from the slots (`IComputeDevice.StreamsFromExpertCache`). Metal runs the disk-backed layers on the CPU alone for now. The CPU's expert products read the experts each
+file: the placement neither counts them as resident nor page-locks or imports them, and makes no split GPU compilations of them: small passes
+(decode) run on the CPU alone, since a split with the GPU measured slower on every host (benchmarks §203, §206, §230; removed in #473). GPUs
+that stream from the expert cache (`IComputeDevice.StreamsFromExpertCache`: CUDA, and Vulkan where it imports host memory,
+VK_EXT_external_memory_host) run the prompt passes of the disk layers, filling a whole bank from the slots: the store page-locks or imports
+its slot pools for that device (`cuMemHostRegister` / `HostMemoryImports`, within `DeviceMemoryLimits.PinnedHostMemory`,
+`ExpertStore.PinFor`), and each expert is copied straight from its slot, the same memory the disk read filled with `O_DIRECT`: no CPU copy
+between the disk and the GPU. On other devices the model is placed again without the GPU memory streaming keeps free, so more expert layers
+stay on the GPU. Metal runs the disk-backed layers on the CPU alone for now. The CPU's expert products read the experts each
 pass selects into an `ExpertStore` (one per loaded model, shared by its graphs): fixed-size slots of one expert of one weight (gate, up or
 down of one layer), one pool per slot size with the budget split by bytes, least recently used evicted first among the slots that no pass
 holds and no read fills; `ExpertStore.Statistics` has hits, misses, prefetches, evictions, bytes read and the time passes waited
