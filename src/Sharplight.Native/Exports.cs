@@ -4,7 +4,7 @@ using System.Runtime.InteropServices;
 namespace Sharplight.Native;
 
 /// <summary>
-/// The exported functions of <c>include/sharplight.h</c>. Every fallible one runs in <see cref="Guard"/>: no exception leaves the library.
+/// The exported functions of <c>include/sharplight.h</c>. Every fallible one runs in <see cref="Guard(byte**, Action)"/>: no exception leaves the library.
 /// </summary>
 internal static unsafe class Exports
 {
