@@ -559,7 +559,10 @@ internal static class DiagnosticSwitches
     /// </summary>
     public static long[]? Fp8MatvecRows { get; } = Read("SHARPLIGHT_FP8_MATVEC_ROWS")?.Split(',').Select(v => long.Parse(v, CultureInfo.InvariantCulture)).ToArray();
 
-    /// <summary><c>SHARPLIGHT_HALF_MATVEC_ROWS=single[,dual]</c>: the same for f16 / bf16 weights (default: none).</summary>
+    /// <summary>
+    /// <c>SHARPLIGHT_HALF_MATVEC_ROWS=single[,dual]</c>: the same for f16 / bf16 weights, or null for the default (Blackwell with at most
+    /// 128 SMs only).
+    /// </summary>
     public static long[]? HalfMatvecRows { get; } = Read("SHARPLIGHT_HALF_MATVEC_ROWS")?.Split(',').Select(v => long.Parse(v, CultureInfo.InvariantCulture)).ToArray();
 
     /// <summary>False keeps small-batch matmuls off the skinny tensor-core GEMM.</summary>
