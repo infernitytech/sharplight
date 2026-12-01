@@ -279,6 +279,112 @@ public sealed class CudaCodeTests
         Assert.NotEqual(kernels, actual);
     }
 
+    /// <summary>
+    /// Two compiled models with library GEMMs on one device, run from two threads at once: their segments run side by side on their own
+    /// streams (different sharing scopes), so each needs a cuBLASLt workspace of its own (#607). Long, narrow products (K = 16384 into 256
+    /// columns on 256 rows: a few output tiles) make cuBLASLt split K through the workspace; every concurrent run must equal the model's run alone.
+    /// </summary>
+    [Fact]
+    public void LibraryGemmsOfTwoModelsRunConcurrently()
+    {
+        var provider = new CudaProvider();
+        Assert.SkipUnless(provider.CheckAvailability().IsAvailable, "No CUDA device.");
+        var info = provider.GetDevices()[0];
+        Assert.SkipUnless(info.Features.Contains(DeviceFeatures.LibraryGemm), "cuBLASLt is not installed (Sharplight.Cuda.Blas or SHARPLIGHT_CUDA_BLAS_DIR).");
+        var libraryOnly = new DeviceOptions();
+        libraryOnly.DisabledFeatures.Add(DeviceFeatures.NativeGemmF16);
+        using var device = provider.OpenDevice(info, libraryOnly);
+
+        const int Rows = 256;
+        const int K = 16384;
+        const int N = 256;
+        // Products per run (one chain of library GEMMs in the captured step), so that the two models' GEMMs overlap often.
+        const int Products = 8;
+        var models = new (CompiledModel Model, float[] Expected)[2];
+        try
+        {
+            for (int m = 0; m < models.Length; m++)
+            {
+                var tg = new TG($"cuda-library-gemm-{m}");
+                var x = tg.InF("x", TG.T, K);
+                for (int p = 0; p < Products; p++)
+                {
+                    tg.B.Output("y" + p, tg.B.MatMul(x, tg.RandW($"w{m}.{p}", DataType.F16, 0.05f, N, K)));
+                }
+
+                var graph = tg.B.Build();
+                var model = CompiledModel.Compile(graph, new PlacementOptions
+                {
+                    Devices = [new DeviceSlot { Device = device }],
+                    Compile = new CompileOptions { MaxTokens = Rows, ContextLength = Rows },
+                    ReservePerDevice = 0,
+                });
+                var input = new float[Rows * K];
+                for (int i = 0; i < input.Length; i++)
+                {
+                    input[i] = MathF.Sin(i * (0.37f + 0.11f * m));
+                }
+
+                model.SetInput(graph.Inputs.Single(), System.Runtime.InteropServices.MemoryMarshal.AsBytes(input.AsSpan()));
+                models[m] = (model, RunOnce(model));
+            }
+
+            Assert.NotEqual(models[0].Expected, models[1].Expected);
+            var errors = new System.Collections.Concurrent.ConcurrentQueue<string>();
+            var threads = models.Select((entry, m) => new Thread(() =>
+            {
+                try
+                {
+                    for (int run = 0; run < 300; run++)
+                    {
+                        var actual = RunOnce(entry.Model);
+                        int differing = actual.Where((v, i) => v != entry.Expected[i]).Count();
+                        if (differing > 0)
+                        {
+                            errors.Enqueue($"model {m}, run {run}: {differing} of {actual.Length} outputs differ from the model's run alone");
+                        }
+                    }
+                }
+                catch (Exception e)
+                {
+                    errors.Enqueue($"model {m}: {e}");
+                }
+            })).ToArray();
+            foreach (var thread in threads)
+            {
+                thread.Start();
+            }
+
+            foreach (var thread in threads)
+            {
+                thread.Join();
+            }
+
+            Assert.Empty(errors);
+        }
+        finally
+        {
+            foreach (var entry in models)
+            {
+                entry.Model?.Dispose();
+            }
+        }
+
+        static float[] RunOnce(CompiledModel model)
+        {
+            var parameters = new RunParameters();
+            parameters.Symbols["T"] = Rows;
+            model.Run(parameters);
+            var output = new float[Products * Rows * N];
+            for (int p = 0; p < Products; p++)
+            {
+                model.GetOutput<float>("y" + p, output.AsSpan(p * Rows * N, Rows * N));
+            }
+
+            return output;
+        }
+    }
+
     [Theory]
     [InlineData(300, false)]
     [InlineData(700, false)]
