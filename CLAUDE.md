@@ -752,7 +752,7 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   Round 17 (#406, §230): `SHARPLIGHT_EXPERT_READER=io_uring` + `_READ_LIMIT_MBPS` paces the ring (agrees with the threads' emulation). The CPU
   segments of one compiled graph share their transient activations (`CpuSharedArena`, per `StateScope`): only pinned buffers (inputs, outputs)
   persist between runs, transient `TRef.P` is null until the first `Execute`. Layout: `CpuArenaPacker` (best fit; buffers >= 16 MB on the most
-  recently released bytes if that costs <= 1/8 more, #505 §273): on L3-sized activations the layout alone moves elementwise ops by 10-30 %. Mapped lookup tables don't count in the expert cache's budget.
+  recently released bytes if that costs <= 1/8 more, #505 §273; confirmed on the 8-CCD EPYC 7663, cap kept, #598 §273.1): on L3-sized activations the layout alone moves elementwise ops by 10-30 %. Mapped lookup tables don't count in the expert cache's budget.
   fedora-blackwell has Flash-Next UD-IQ1_S in
   `~/models/gguf/Qwen3.8-Flash-Next-UD-IQ1_S/`. Compare VRAM by nvidia-smi.
   Round 18 (#472, §266): a router behind a stream mixer (hyper-connections) is predicted from the streams through the next layer's mixer; those copies

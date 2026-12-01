@@ -30251,6 +30251,37 @@ within the noise of 1 %.
 BASE=<80a7fd90 OnnxBench.dll> bench/results/s505/ab.sh out.jsonl 6 40 survey/maskrcnn-12-photo.json; python3 bench/results/s505/summarize.py out.jsonl
 ```
 
+### 273.1 EPYC 7663 (8 CCDs of 7 cores, 32 MB L3 each, AVX2; #598): confirmed, the rule stays ungated
+
+`bench/results/s598/ab.sh` (= the s505 script, plus a wait for a quiet host before each process and the busy CPUs outside the pinned
+set during it, `busyOut`; the swarm shared the host). One CCD = CPUs 0-6 (7 threads), two = 0-13 (14), 48 threads on 0-47 (the runner's
+cgroup cap). 6 rounds × 40 runs for the R-CNNs, 4 × 30 for MobileSAM, 4 × 20 for SAM2 / RAFT; best / median of the process minima, ms;
+off = `SHARPLIGHT_CPU_NO_ARENA_RECENT_SPACE=1`, same build (main c4721f12, the merge of #505; `ab.jsonl`, `summarize.py`):
+
+| model | 7 threads (one CCD): off | new | 14 threads: off | new | 48 threads: off | new |
+|---|---:|---:|---:|---:|---:|---:|
+| Mask R-CNN photo | 344.74 / 345.66 | 341.62 / 343.14 (-0.9 / -0.7 %) | 209.09 / 211.39 | 204.53 / 207.10 (-2.2 / -2.0 %) | 142.22 / 144.21 | 137.95 / 140.68 (-3.0 / -2.4 %) |
+| Faster R-CNN photo | 275.30 / 276.63 | 275.19 / 275.75 (-0.0 / -0.3 %) | 153.93 / 155.92 | 154.65 / 155.65 (+0.5 / -0.2 %) | 93.23 / 96.61 | 91.52 / 94.44 (-1.8 / -2.2 %) |
+| SAM2 encoder | 681.52 / 695.96 | 676.57 / 692.38 (-0.7 / -0.5 %) | 394.43 / 407.33 | 399.45 / 406.65 (+1.3 / -0.2 %) | 247.31 / 253.36 | 250.13 / 251.12 (+1.1 / -0.9 %) |
+| RAFT large | 2263.59 / 2271.70 | 2253.79 / 2265.66 (-0.4 / -0.3 %) | 1370.25 / 1414.16 | 1349.85 / 1363.50 (-1.5 / -3.6 %) | 875.75 / 983.14 | 859.88 / 912.71 (-1.8 / -7.2 %) |
+| MobileSAM encoder (control: cap keeps best fit) | 228.89 / 230.22 | 229.50 / 231.65 (+0.3 / +0.6 %) | 141.73 / 146.55 | 145.77 / 148.38 (+2.9 / +1.2 %) | 97.89 / 99.30 | 96.22 / 97.79 (-1.7 / -1.5 %) |
+| — without the cap (`MaxGrowthDivisor` 1 build) | | 230.12 / 231.76 (+0.5 / +0.7 %) | | 147.09 / 147.41 (+3.8 / +0.6 %) | | 94.90 / 96.25 (-3.1 / -3.1 %) |
+
+Peak RSS (14 threads, 2 runs) confirms the layouts: MobileSAM off = new 399 MB, without the cap 449 MB (§273's 168 → 222 MB arena);
+Faster R-CNN 817 → 781 MB, Mask R-CNN 831 → 888 MB. So MobileSAM's new vs off is a same-layout control: up to ±3 % for the best,
+±1.5 % for the median on this shared host. Mask R-CNN gains at every thread count, more with more CCDs (-0.9 / -2.2 / -3.0 %).
+RAFT's medians gain (its 48-thread off rounds are bimodal, as on the 9950X at 16). Faster R-CNN and SAM2 stay within the control's
+noise. No model loses beyond the noise, so the rule is not gated on the topology. Lifting the cap for MobileSAM gives no clear gain
+either: +0.6 % at 14 threads, -1.4 / -1.6 % vs the capped (= best-fit) layout at 48, both inside the control's spread. The 1/8 cap stays.
+
+```
+CONFIGS="0-6:7 0-13:14 0-47:48" QUIET=6 bench/results/s598/ab.sh out.jsonl 6 40 survey/maskrcnn-12-photo.json survey/fasterrcnn-12-photo.json
+BASE=<OnnxBench.dll built with CpuArenaPacker.MaxGrowthDivisor = 1> QUIET=6 bench/results/s598/ab.sh out.jsonl 4 30 zoo/mobilesam-encoder.json
+QUIET=6 bench/results/s598/ab.sh out.jsonl 4 20 zoo/sam2-encoder.json zoo/raft-large.json; python3 bench/results/s598/summarize.py out.jsonl
+```
+SAM2 is `onnx-community/sam2-hiera-tiny-ONNX` `onnx/vision_encoder.onnx` (+ `.onnx_data`) in `~/models/onnx/sam2-tiny/`, MobileSAM from
+`bench/onnx/fetch_parity_models.py mobilesam-encoder`; references from `make_zoo_refs.py sam2-encoder mobilesam-encoder` (`~/venvs/ortcpu`).
+
 ## 274. Multi-node: engine decode micro-batches with one GPU per stage (#442): two lanes of as many slots as the single batch 1.66-1.86x one lane over 2 stages (Qwen3-8B Q4_K_M 2,654 → 4,397 tok/s, Qwen3-0.6B Q8_0 9,756 → 17,789), lanes of half the batch +7 % to +42 % or, on 8B at 16 slots, -24 % (5-8-row step cliff); `microBatches` stays 1 by default (2x RTX PRO 4500 Blackwell, CUDA) (2026-12-01)
 
 Issue #442, follow-up of §217 (whose GPU run shared one GPU between both stages). 68a2a82ba96a, two RTX PRO 4500 Blackwell (32 GB, 82 SMs,
