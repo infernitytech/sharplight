@@ -247,8 +247,10 @@ public sealed class CudaCodeTests
         }
     }
 
-    [Fact]
-    public void LibraryGemmMatchesTheCpu()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void LibraryGemmMatchesTheCpu(bool swiglu)
     {
         var provider = new CudaProvider();
         Assert.SkipUnless(provider.CheckAvailability().IsAvailable, "No CUDA device.");
@@ -260,8 +262,10 @@ public sealed class CudaCodeTests
         // The hand-written f16 GEMM is preferred over the library where both exist: switch it off to reach the library.
         var libraryOnly = new DeviceOptions();
         libraryOnly.DisabledFeatures.Add(DeviceFeatures.NativeGemmF16);
-        var expected = RunProjection(cpuProvider.OpenDevice(cpuProvider.GetDevices()[0]), 300);
-        var actual = RunProjection(provider.OpenDevice(info, libraryOnly), 300);
+        // With the SiLU·mul pair both products are library GEMMs of one hazard batch; the second and third runs replay a captured graph,
+        // whose batch lanes must not run them at once on the shared cuBLASLt workspace (#606).
+        var expected = RunProjection(cpuProvider.OpenDevice(cpuProvider.GetDevices()[0]), 300, swiglu);
+        var actual = RunProjection(provider.OpenDevice(info, libraryOnly), 300, swiglu, runs: 3);
         for (int i = 0; i < expected.Length; i++)
         {
             Assert.True(Math.Abs(expected[i] - actual[i]) <= 3e-2 + 1e-2 * Math.Abs(expected[i]), $"y[{i}]: {actual[i]} vs {expected[i]}");
@@ -271,7 +275,7 @@ public sealed class CudaCodeTests
         var withoutLibrary = new DeviceOptions();
         withoutLibrary.DisabledFeatures.Add(DeviceFeatures.LibraryGemm);
         withoutLibrary.DisabledFeatures.Add(DeviceFeatures.NativeGemmF16);
-        var kernels = RunProjection(provider.OpenDevice(info, withoutLibrary), 300);
+        var kernels = RunProjection(provider.OpenDevice(info, withoutLibrary), 300, swiglu);
         Assert.NotEqual(kernels, actual);
     }
 
@@ -1320,7 +1324,8 @@ public sealed class CudaCodeTests
     /// y = x · Wᵀ with W [512, 1024] (bf16, or <paramref name="weightType"/>) on <paramref name="rows"/> rows, or with
     /// <paramref name="swiglu"/> the gated pair silu(x · Wgᵀ) · (x · Wuᵀ).
     /// </summary>
-    private static float[] RunProjection(IComputeDevice device, int rows, bool swiglu = false, DataType? weightType = null)
+    // runs: runs of the same step (from the second, a captured graph where the device has launch graphs); every run's output must be equal.
+    private static float[] RunProjection(IComputeDevice device, int rows, bool swiglu = false, DataType? weightType = null, int runs = 1)
     {
         using (device)
         {
@@ -1353,6 +1358,14 @@ public sealed class CudaCodeTests
             model.Run(parameters);
             var output = new float[rows * 512];
             model.GetOutput<float>("y", output);
+            for (int run = 1; run < runs; run++)
+            {
+                model.Run(parameters);
+                var again = new float[rows * 512];
+                model.GetOutput<float>("y", again);
+                Assert.Equal(output, again);
+            }
+
             return output;
         }
     }

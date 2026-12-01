@@ -512,6 +512,9 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   `MinTokens` there would sample on the host (EOS mask) and return full logits rows. GPU stages (#442, §274: one GPU each, `CUDA_VISIBLE_DEVICES`
   per process; `bench/results/s442/run.sh`): lanes pay only with ≥ 16 slots each (2 lanes of the single batch's size 1.66-1.86x), so
   `microBatches` stays 1 by default.
+- cuBLASLt library GEMMs (`CudaBlas`, only with `native_gemm_f16` disabled: the hand-written f16 GEMM wins wherever both exist) share one
+  32 MB workspace per device that no launch's `Writes` lists: in a captured graph a barrier batch's library GEMMs run on one stream
+  (`CudaSegment.BatchLanes`, #606; a gate / up pair is such a batch). Segments of different compiled models still share it unordered (#607).
 - Multi-node RDMA (#58, docs/multinode.md "Transport"): `RdmaSegmentTransport` binds rdma-core verbs by P/Invoke with hard-coded ABI
   offsets (`VerbsNative`; re-check with `tools/rdma-layout-check.c` against new headers). No machine has an RDMA NIC or root for
   Soft-RoCE, so the tests run on the in-process `FakeRdmaProvider`; `RealDeviceCarriesFrames` skips without a device. `IsSupported` also creates a probe queue pair: GitHub's hosted runners have

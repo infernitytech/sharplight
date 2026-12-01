@@ -1739,10 +1739,12 @@ public sealed unsafe class CudaSegment : IStreamedSegment, IPartialOutputSegment
     /// Launches a recording inside a stream capture, its hazard batches one after another and the launches of a batch side by side: the
     /// first on the segment's stream, the others on the side lanes forked from it and joined back before the next batch. Launches of a
     /// batch of several are never programmatic dependents (their stream predecessor is not their producer); a single-launch batch keeps
-    /// the dependent launch where the previous batch was one launch too.
+    /// the dependent launch where the previous batch was one launch too. The library GEMMs of a batch share one stream
+    /// (<see cref="BatchLanes"/>): they all use the device's one cuBLASLt workspace.
     /// </summary>
     private void LaunchBatches(CudaRecordedLaunch[] recording, CudaConcurrentLanes lanes)
     {
+        var library = new List<bool>();
         for (int begin = 0; begin < recording.Length;)
         {
             int end = begin + 1;
@@ -1758,19 +1760,56 @@ public sealed unsafe class CudaSegment : IStreamedSegment, IPartialOutputSegment
                 continue;
             }
 
+            library.Clear();
+            for (int i = begin; i < end; i++)
+            {
+                library.Add(recording[i].Kernel.Library is not null);
+            }
+
+            int[] lane = BatchLanes(library);
             lanes.Fork(_stream);
             _previousOneWave = false;
-            Launch(recording[begin]);
-            for (int i = begin + 1; i < end; i++)
+            for (int i = begin; i < end; i++)
             {
                 _previousOneWave = false;
-                Launch(recording[i], lanes.Stream(i - begin - 1));
+                Launch(recording[i], lane[i - begin] < 0 ? _stream : lanes.Stream(lane[i - begin]));
             }
 
             lanes.Join(_stream);
             _previousOneWave = false;
             begin = end;
         }
+    }
+
+    /// <summary>
+    /// The stream of each launch of a barrier batch in <see cref="LaunchBatches"/>: -1 for the segment's stream, else the side-launch
+    /// index passed to <see cref="CudaConcurrentLanes.Stream"/>. The first launch runs on the segment's stream, the others take the next
+    /// side indices, except that every library GEMM (<paramref name="library"/>) after the batch's first one runs on that one's stream:
+    /// cuBLASLt's workspace (<see cref="CudaBlas"/>, one per device) must not be used by two GEMMs at once, and their writes do not list it,
+    /// so the hazard batches may hold several (the two products of a gate / up pair, q / k / v) (#606).
+    /// </summary>
+    /// <param name="library">Per launch of the batch, in recording order: whether it is a library GEMM.</param>
+    internal static int[] BatchLanes(IReadOnlyList<bool> library)
+    {
+        var lane = new int[library.Count];
+        int next = 0;
+        int? libraryLane = null;
+        for (int i = 0; i < library.Count; i++)
+        {
+            if (library[i] && libraryLane is { } shared)
+            {
+                lane[i] = shared;
+                continue;
+            }
+
+            lane[i] = i == 0 ? -1 : next++;
+            if (library[i])
+            {
+                libraryLane = lane[i];
+            }
+        }
+
+        return lane;
     }
 
     private void Launch(CudaRecordedLaunch launch) => Launch(launch, _stream);
