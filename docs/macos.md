@@ -74,8 +74,8 @@ A job cancelled this way can lose every `::notice` / `::error` of its steps: 464
   pipelines and not at Slang. Candidate: `VulkanDevice.SavePipelineCache` before #552 wrote the whole driver blob (up to 256 MB, stale MSL
   included) after every compile that created a pipeline. With the batched saves MMQ is at 11 min, half of 46478640295 but not at the
   3 min of 46317118261, and caches and commits changed as well: not separated, see "First run with #552" below.
-  Reading that blob back is a second candidate (#581, below). The `kernel-cache`
-  notices show the cache's size and its largest entries.
+  Reading that blob back was the rest: seeding MoltenVK's cache with it took 553-615 s of MMQ's time, and without it MMQ takes
+  1.9 min (#582, "MoltenVK's pipeline cache blob (#581)" below). The `kernel-cache` notices show the cache's size and its largest entries.
 
 The step boxes of `macos-arm64`, `macos-vulkan` and `macos-bench` now add up to less than their job timeouts, so a suite that
 hangs ends at its own box and the rest of the job is kept.
@@ -116,8 +116,8 @@ and step times: artifact `logs/macos-ci-551-run46478640295.tar.gz`; the last run
   of the batched saves is not measured. Core is no clean comparison either: 247 of its tests failed.
 - **MMQ is still slow:** 10.9 min against 3 min in 46317118261, with the same test class (`MmqTests` unchanged since 9f5d78a7).
   Saves are not the whole cause. `MmqTests.NormThenGemms` was reported at 5:00 (one `xunit-slow` line, so 5-10 min if it
-  repeats every 5; 10:01 before). Cause read in MoltenVK's source, not measured yet: loading
-  the blob compiles every library in it ("MoltenVK's pipeline cache blob (#581)" below).
+  repeats every 5; 10:01 before). Cause, read in MoltenVK's source and measured by #582: loading
+  the blob compiles every library in it, 553-615 s for the 238 MB blob ("MoltenVK's pipeline cache blob (#581)" below).
 - **Driver pipeline blob:** `kernel-cache rest` 1171 MB in 22631 files, largest entry 229 MB (223 MB before; taken to be the blob), close to
   the 256 MB cap. `core` 1127 MB in 28571 files, largest 304 KB, so no blob in the store there, as
   before. If it started from `rest`'s 223 MB blob, growing past the cap would have removed it (inferred).
@@ -159,12 +159,12 @@ MoltenVK). **No suite printed "Foreground threads were left running"**, and the 
 since #549 (mmq 93 / 93, quantized 539 / 538 / 0 / 1, remaining 978 / 916 / 0 / 62). The device teardown that `DeviceTeardown` now runs
 inside the test run:
 
-| Suite | Device teardown | Exit |
-| --- | --- | --- |
-| vulkan-core-tests | 67.3 s | 1: 246 failed tests (#580) |
-| vulkan-other-tests | 43.2 s | 0 |
-| vulkan-quant-tests | 5.2 s | 0 |
-| vulkan-mmq-tests | under 1 s (no notice) | 0 |
+| Suite | Device teardown | Exit | 46562521952 (with #581: no driver cache save) |
+| --- | --- | --- | --- |
+| vulkan-core-tests | 67.3 s | 1: 246 failed tests (#580) | 74.4 s, exit 1 (246 failed) |
+| vulkan-other-tests | 43.2 s | 0 | 4.8 s, exit 1 (2 failed, #590) |
+| vulkan-quant-tests | 5.2 s | 0 | under 1 s (no notice), 0 |
+| vulkan-mmq-tests | under 1 s (no notice) | 0 | under 1 s (no notice), 0 |
 
 - Teardowns this long explain the old exits: xUnit waits 10 s after the runner returns, so 43-67 s in `ProcessExit` always ended in the
   "Foreground threads" exit. In 46533017556 core printed it too, after its 247 failures ("Waiting 10 seconds for foreground threads to
@@ -173,15 +173,16 @@ inside the test run:
   `ErrorDeviceLost` set as 46533017556 (#580, read again by #588). Its `kernel-cache core` is 1513 MB in 35646 files with a 155 MB largest
   entry (the driver blob, which core's cache did not hold before #552), `rest` 1338 MB with a 232 MB one.
 - The teardown includes the last driver cache save (size, size, data, write) of a blob of that size; since #581 MoltenVK keeps the
-  cache in memory and saves nothing, so the next run's `device-teardown` notices show what is left (pipeline and library destruction).
-  #582 reads them with the pipeline A/B.
+  cache in memory and saves nothing. In 46562521952 (#582) that took other from 43.2 to 4.8 s and quant from 5.2 s to under 1 s, so
+  those were the save. Core's 74.4 s is not: its cache saved nothing either ("0 save steps"), so it is the destruction of what core
+  leaves after its `ErrorDeviceLost` failures (#580/#588), not measured further.
 - Metal: 0 failed in every part (unit 17 / 15 / 0 / 2, core 1107 / 1106 / 0 / 1, attention 135 / 135, quantized 632 / 631 / 0 / 1,
   remaining 843 / 754 / 0 / 89). Linux arm64: Cpu 2560 / 2450 / 0 / 110, `neon` tier 358 / 357 / 0 / 1. `read_ci_results.py --tests`
   output: artifact `logs/macos-ci-579-run46554620458-tests.txt`.
 
 #### MoltenVK's pipeline cache blob (#581)
 
-Where the MoltenVK suites' time can go, read in the source of the bundled v1.4.2; **not measured on a Mac yet**:
+Where the MoltenVK suites' time can go, read in the source of the bundled v1.4.2 and measured in 46562521952 (#582, table below):
 
 - **Seeding compiles everything.** The blob holds MSL source. `vkCreatePipelineCache` with initial data (`MVKPipelineCache::readData`,
   `addShaderLibrary`, the `MVKShaderLibrary` constructor) calls `newLibraryWithSource` for every stored library and waits for each, one
@@ -206,9 +207,31 @@ Where the MoltenVK suites' time can go, read in the source of the bundled v1.4.2
 So `VulkanDevice` keeps the driver cache in memory on MoltenVK (`PipelineCacheMode.Memory`): no seed from the package or the artifact store and
 no saves. `SHARPLIGHT_VK_PIPELINE_CACHE=store|memory|off` overrides it on every driver (`off` creates pipelines without a cache).
 The Vulkan suite ends with "Vulkan pipelines: N created in W s wall, S s summed, ... cache seeds ... save steps ...", which `xunit-run.py` repeats as a
-`vulkan-pipelines <name>` notice (`read_ci_results.py --tests`). The job `macos-vulkan-pipelines` runs MMQ as `store-restored`,
-`store-own`, `memory`, `off` (Metal's per-user cache deleted before each) and `memory-warm` (kept); remove it once it has been read.
-A "0 cache seeds" in `store-restored` means that the restored cache had no blob (over 256 MB it is removed).
+`vulkan-pipelines <name>` notice (`read_ci_results.py --tests`).
+
+**Measured (#582):** the one-off job `macos-vulkan-pipelines` of [46562521952](https://github.com/infernitytech/sharplight/actions/runs/46562521952)
+(fd0565ef, the first main run with #581) ran the MMQ suite (93 tests, 1079 pipelines, all green) five times in a row on one runner, Metal's
+per-user compiler cache deleted before each variant except `memory-warm`:
+
+| Variant | Step | Cache seed | Pipelines: wall / summed / longest | `NormThenGemms` |
+| --- | --- | --- | --- | --- |
+| `store-restored` (blob of the `rest` kernel cache) | 11.3 min | 238 MB in 614.5 s | 55.9 s / 163.0 s / 0.4 s | 10:01 (`xunit-slow`) |
+| `store-own` (blob the previous step saved) | 10.3 min | 238 MB in 552.9 s | 57.8 s / 168.6 s / 0.4 s | 5:00 |
+| `memory` (default) | 2.0 min | none | 110.8 s / 317.1 s / 1.0 s | - |
+| `off` | 2.1 min | none | 113.7 s / 318.2 s / 1.4 s | - |
+| `memory-warm` (Metal's cache kept) | 1.4 min | none | 74.1 s / 216.9 s / 0.5 s | - |
+
+- **The hypothesis holds.** Seeding is 9-10 minutes of the suite, and MSL translation from the blob saves about 55 s of pipeline
+  wall time (1079 pipelines, ~50 ms each), so a stored blob never pays on MoltenVK. `Store` stays off there: the blob is not cheap.
+- **`off` does not beat `memory`** (113.7 against 110.8 s wall): the cache's lock is not what limits the loader, so `memory` stays the
+  default. Metal's own per-user cache is worth ~35 s here (`memory-warm`); it is not kept between CI runs.
+- **The suites with #581** (same run, against 46533017556 with #552): MMQ 10.9 -> 1.9 min (1079 pipelines, 101.9 s wall), quantized
+  9.7 -> 2.5 min (1109, 104.0 s), remaining 35.2 -> 18.5 min (4207, 400.9 s), core 95.8 -> 47.7 min (6696, 1203.4 s wall, longest
+  82.3 s in `matmul.slang`). MMQ is below 46317118261's 3 min again. Core's failures are unchanged (1107 / 860 / 246 / 1, the #580
+  set); remaining had 2 failures, top-k selections of `CompressedKvTests` / `SparseAttentionTests` (#590).
+- **After the read:** the A/B job is removed, and the core and rest jobs delete the stale blob (`8d51d8fa...slc`, the
+  `vulkan/pipeline_cache` entry of the artifact store) after restoring their kernel cache, so their saved caches stop carrying
+  155-232 MB nothing reads. Raw notices: artifact `logs/macos-ci-582-run46562521952-tests.txt`.
 
 ## Vulkan through MoltenVK
 
