@@ -118,4 +118,101 @@ public sealed class TileStepCostTests
         Assert.Null(cost.MarginalRowMs(256));
         Assert.False(cost.PrefersSmallChunks(256, 768));
     }
+    /// <summary>Steps of 16 decode rows (12 ms alone) with <paramref name="prompt"/> prompt rows at <paramref name="rowMs"/> per row.</summary>
+    private static void Chunk(TileStepCost cost, int prompt, double rowMs, int padRows = 0)
+    {
+        cost.Observe(16, 0, 12);
+        cost.Observe(16, prompt, 12 + (prompt + padRows) * rowMs, padRows);
+    }
+
+    [Fact]
+    public void SmallChunksAreMeasuredOnTheirOwnTilesBeforeTheyAreRefused()
+    {
+        // A server running large chunks (6 tiles of 128 rows) sees few smaller steps: here one wave tail of 3 tiles, partly filled and dear
+        // per row. Before #674 that price stood for the 2-tile chunks and kept the large ones for good.
+        var cost = new TileStepCost(128);
+        for (int i = 0; i < 4; i++)
+        {
+            Chunk(cost, 752, 0.10);
+        }
+
+        Chunk(cost, 250, 0.16);
+        Assert.True(cost.PrefersSmallChunks(256, 768));
+
+        // Two steps of the small chunks' own tiles decide.
+        Chunk(cost, 240, 0.075);
+        Assert.True(cost.PrefersSmallChunks(256, 768));
+        Chunk(cost, 240, 0.075);
+        Assert.True(cost.PrefersSmallChunks(256, 768));
+
+        var dear = new TileStepCost(128);
+        for (int i = 0; i < 4; i++)
+        {
+            Chunk(dear, 752, 0.10);
+        }
+
+        Chunk(dear, 240, 0.12);
+        Chunk(dear, 240, 0.12);
+        Assert.False(dear.PrefersSmallChunks(256, 768));
+    }
+
+    [Fact]
+    public void ChunkChoiceHasHysteresis()
+    {
+        var cost = new TileStepCost(128);
+        for (int i = 0; i < 4; i++)
+        {
+            Chunk(cost, 752, 0.10);
+        }
+
+        // 0.093 of 0.1: within the margin, large chunks stay.
+        for (int i = 0; i < 3; i++)
+        {
+            Chunk(cost, 240, 0.093);
+        }
+
+        Assert.False(cost.PrefersSmallChunks(256, 768));
+
+        // 0.08: small chunks are chosen, and stay while they save more than 5 %.
+        for (int i = 0; i < 40; i++)
+        {
+            Chunk(cost, 240, 0.08);
+        }
+
+        Assert.True(cost.PrefersSmallChunks(256, 768));
+        for (int i = 0; i < 40; i++)
+        {
+            Chunk(cost, 240, 0.093);
+        }
+
+        Assert.True(cost.PrefersSmallChunks(256, 768));
+
+        // 0.097 of 0.1: back to large chunks.
+        for (int i = 0; i < 40; i++)
+        {
+            Chunk(cost, 240, 0.097);
+        }
+
+        Assert.False(cost.PrefersSmallChunks(256, 768));
+    }
+
+    [Fact]
+    public void PadRowsCountAsPromptRows()
+    {
+        // 230 prompt rows padded by 10 to a 64-row bucket, at 0.08 ms per row run: the price per row is 0.08, not 0.08 · 240 / 230.
+        var cost = new TileStepCost(128);
+        Chunk(cost, 230, 0.08, padRows: 10);
+        Chunk(cost, 230, 0.08, padRows: 10);
+        Assert.InRange(cost.MarginalRowMs(256)!.Value, 0.0799, 0.0801);
+
+        // Held rows are classified by their prompt rows: 4 prompt rows padded by 44 are a held-row step, priced with their pad rows.
+        var held = new TileStepCost(128);
+        for (int i = 0; i < 3; i++)
+        {
+            held.Observe(16, 0, 12);
+            held.Observe(16, 4, 14, padRows: 44);
+        }
+
+        Assert.InRange(held.HeldMs(4)!.Value, 1.99, 2.01);
+    }
 }
