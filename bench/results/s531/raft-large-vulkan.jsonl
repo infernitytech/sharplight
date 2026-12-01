@@ -1,0 +1,12 @@
+{"round": 1, "precision": "strict", "bmmSplit": 0, "parityOk": true, "worstRms": 0.0202682252457964, "gpuMinMs": 20.911, "gpuMedMs": 21.008, "minMs": 26.784, "medMs": 26.941}
+{"round": 1, "precision": "strict", "bmmSplit": 1, "parityOk": true, "worstRms": 0.01876972003278087, "gpuMinMs": 20.462, "gpuMedMs": 20.623, "minMs": 26.297, "medMs": 26.528}
+{"round": 1, "precision": "fast", "bmmSplit": 0, "parityOk": false, "worstRms": 0.2752220766786305, "gpuMinMs": 14.119, "gpuMedMs": 14.204, "minMs": 19.916, "medMs": 20.086}
+{"round": 1, "precision": "fast", "bmmSplit": 1, "parityOk": false, "worstRms": 0.23965775929164487, "gpuMinMs": 13.447, "gpuMedMs": 13.518, "minMs": 19.296, "medMs": 19.481}
+{"round": 2, "precision": "strict", "bmmSplit": 0, "parityOk": true, "worstRms": 0.0202682252457964, "gpuMinMs": 20.918, "gpuMedMs": 21.077, "minMs": 26.787, "medMs": 27.027}
+{"round": 2, "precision": "strict", "bmmSplit": 1, "parityOk": true, "worstRms": 0.01876972003278087, "gpuMinMs": 20.531, "gpuMedMs": 20.686, "minMs": 26.483, "medMs": 26.622}
+{"round": 2, "precision": "fast", "bmmSplit": 0, "parityOk": false, "worstRms": 0.2752220766786305, "gpuMinMs": 14.161, "gpuMedMs": 14.242, "minMs": 19.919, "medMs": 20.097}
+{"round": 2, "precision": "fast", "bmmSplit": 1, "parityOk": false, "worstRms": 0.23965775929164487, "gpuMinMs": 13.464, "gpuMedMs": 13.547, "minMs": 19.184, "medMs": 19.379}
+{"round": 3, "precision": "strict", "bmmSplit": 0, "parityOk": true, "worstRms": 0.0202682252457964, "gpuMinMs": 20.988, "gpuMedMs": 21.136, "minMs": 26.806, "medMs": 27.025}
+{"round": 3, "precision": "strict", "bmmSplit": 1, "parityOk": true, "worstRms": 0.01876972003278087, "gpuMinMs": 20.56, "gpuMedMs": 20.74, "minMs": 26.443, "medMs": 26.627}
+{"round": 3, "precision": "fast", "bmmSplit": 0, "parityOk": false, "worstRms": 0.2752220766786305, "gpuMinMs": 14.176, "gpuMedMs": 14.272, "minMs": 19.916, "medMs": 20.051}
+{"round": 3, "precision": "fast", "bmmSplit": 1, "parityOk": false, "worstRms": 0.23965775929164487, "gpuMinMs": 13.483, "gpuMedMs": 13.565, "minMs": 19.325, "medMs": 19.491}

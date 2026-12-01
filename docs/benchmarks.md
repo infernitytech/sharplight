@@ -28766,7 +28766,7 @@ ONNX models are not on this machine; their bmms are batched over heads and canno
 
 `BatchMatMulTests.SplitHalf*` (CUDA): RAFT's transposed layout, rows of K, non-tile edges, values of 3e5 (beyond f16's range: row
 scales), the fast form. Each asserts the launch ran. `SplitStridedKernelCodeTests` compiles every `split_strided` form to SPIR-V and CUDA
-C++ without a device. Vulkan was not run: this host has no NVIDIA Vulkan ICD (#531).
+C++ without a device. Vulkan was not run: this host has no NVIDIA Vulkan ICD (#531, now §246.5).
 
 ### 246.4 Reproduce
 
@@ -28776,6 +28776,65 @@ SHARPLIGHT_BENCH=1 SHARPLIGHT_TEST_PROVIDER=cuda dotnet Sharplight.Vulkan.Tests.
 bench/results/s246/ab.sh <main OnnxBench.dll> <branch OnnxBench.dll> out.jsonl
 ONNXBENCH_PROFILE_TOP=200 dotnet bench/onnx/OnnxBench/bin/Release/net11.0/OnnxBench.dll ~/models/onnx/ref/zoo/raft-large.json cuda [--fast-precision] --profile
 ```
+
+### 246.5 NVIDIA Vulkan (#531): correct, raft-large GPU time -2.0 % strict / -4.8 % fast; strict K ≥ 512 over few tiles goes back to SIMT on wide devices (RTX PRO 6000 Blackwell Max-Q, 188 SMs, driver 610.57.04, 2026-12-01)
+
+`BatchMatMulTests` 26 / 26 on Vulkan (the `SplitHalf*` cases assert their launch) and on CUDA.
+
+raft-large b1 on Vulkan, `SHARPLIGHT_BMM_SPLIT_F16=0` → default, 3 interleaved rounds of 30 runs, min over the rounds
+(`bench/results/s531/raft-large-vulkan.jsonl`):
+
+| precision | GPU ms | wall ms | bmm kernel (profile) | parity |
+|---|---|---|---|---|
+| strict | 20.91 → 20.46 (0.979x) | 26.78 → 26.30 | 955 → 524 + 16 + 12 µs | ok / ok (worst rms 0.0203 / 0.0188) |
+| fast | 14.12 → 13.45 (0.952x) | 19.92 → 19.18 | 955 → 248 + 10 + 8 µs | fails without it too (rms 0.275 / 0.240) |
+
+Gate: `BenchTests.Bmm` now also prints the GPU time of the whole unprofiled run. The profile serializes the two split passes, which overlap
+otherwise, so sums of per-launch minima overstate the split form by about one pass. The run includes input / output copies on Vulkan, the
+same for every form: compare differences. Gate off, best of two rounds, whole run in µs: SIMT, then the change of strict / fast
+(`bmm-gateoff-*.txt`; repeats of a Vulkan time differ by at most 2 µs in this table except 7800², 14 µs):
+
+| M x K x N | work | Vulkan SIMT | strict | fast | CUDA SIMT | strict | fast |
+|---|---|---|---|---|---|---|---|
+| 7800 x 256 x 7800 | 2^33.9 | 955 | -389 | -670 | 883 | -273 | -603 |
+| 2048 x 256 x 2048 | 2^30 | 101 | -35 | -62 | 104 | -51 | -79 |
+| 1024 x 512 x 1024 | 2^29 | 90.6 | -24.6 | -51.2 | 85.5 | -36.2 | -58.3 |
+| 16384 x 512 x 64 | 2^29 | 152 | +3.1 | -38.3 | 85.5 | -28.1 | -53.3 |
+| 16384 x 256 x 64 | 2^28 | 80.2 | +2.1 | -16.5 | 44.3 | -11.8 | -24.3 |
+| 1024 x 256 x 1024 | 2^28 | 49.3 | -10.3 | -24.6 | 43.5 | -14.1 | -25.3 |
+| 2048 x 64 x 2048 | 2^28 | 31.0 | -0.1 | -10.4 | 26.7 | -3.6 | -11.5 |
+| 1024 x 384 x 512 | 2^27.6 | 60.2 | -8.1 | -30.6 | 55.0 | -15.1 | -31.7 |
+| 64 x 256 x 8192 | 2^27 | 57.4 | -10.2 | -21.3 | 37.9 | -13.6 | -23.4 |
+| 8192 x 256 x 64 | 2^27 | 57.5 | 0.0 | -16.0 | 37.9 | -10.0 | -20.7 |
+| 1024 x 128 x 1024 | 2^27 | 28.9 | -2.1 | -8.3 | 23.3 | -2.5 | -8.0 |
+| 2048 x 64 x 1024 | 2^27 | 20.6 | 0.0 | -2.0 | 14.6 | +0.3 | -1.4 |
+| *below the gate:* | | | | | | | |
+| 1024 x 64 x 1024 | 2^26 | 17.5 | +2.0 | -1.2 | 13.3 | +1.2 | -0.2 |
+| 512 x 256 x 512 | 2^26 | 31.0 | +4.0 | -8.3 | 25.4 | +4.2 | -6.7 |
+| 64 x 256 x 4096 | 2^26 | 37.8 | -4.3 | -12.5 | 26.2 | -2.7 | -13.1 |
+| 512 x 64 x 512 | 2^24 | 13.0 | +6.4 | +2.7 | 7.8 | +7.6 | +5.4 |
+| *long K, few tiles (back to SIMT, strict):* | | | | | | | |
+| 8192 x 1024 x 64 | 2^29 | 124 | +67.7 | +5.8 | 50.9 | +38.7 | -5.6 |
+| 512 x 1024 x 1024 | 2^29 | 66.5 | +47.2 | -6.1 | 52.9 | +36.6 | -9.0 |
+| 768 x 512 x 1024 | 2^28.6 | 59.9 | +5.7 | -20.9 | 48.4 | +1.3 | -21.1 |
+| 8192 x 512 x 64 | 2^28 | 82.4 | +20.3 | -12.4 | 42.4 | +6.2 | -16.0 |
+| 512 x 512 x 1024 | 2^28 | 51.6 | +12.2 | -14.4 | 40.8 | +8.2 | -13.7 |
+| 4096 x 512 x 64 | 2^27 | 62.1 | +11.8 | -12.8 | 42.8 | +5.0 | -17.3 |
+| 512 x 512 x 512 | 2^27 | 53.7 | +7.9 | -18.7 | 48.0 | +1.7 | -20.5 |
+| 512 x 1024 x 512 | 2^28 | 102.9 | +6.2 | -47.1 | 93.8 | -3.8 | -49.3 |
+| 64 x 512 x 8192 | 2^28 | 82.3 | -3.8 | -20.5 | 44.3 | -3.9 | -23.3 |
+| 64 x 512 x 4096 | 2^27 | 69.7 | -12.2 | -26.6 | 49.1 | -11.3 | -29.7 |
+| 64 x 1024 x 8192 | 2^29 | 124 | +24.4 | -12.5 | 50.7 | +23.8 | -17.4 |
+
+2^27 holds on Vulkan, with no per-target constant. The strict losses above it are the shapes with K ≥ 512 and fewer than 240 tiles of 64 x 64
+(M·N below about 2^20), on both providers: in most of them the SIMT bmm splits K over the idle units, while the GEMM runs three products over the
+whole K on few units. Above 128 compute units they now keep the SIMT bmm under strict precision (`BmmFewTilesLongK`,
+`BmmSplitHalfWideUnits`). Fast precision keeps the split form: it gains on all of them but 8192 x 1024 x 64 on Vulkan (+5.8 µs). Given
+up with the rule: 64 x 512 x 4096 / 8192 (-12 / -4 µs). Kept although slightly slower on Vulkan (2-3 %): 16384 x 256 / 512 x 64, which CUDA
+gains 27-33 % on. 82 SMs: only 4096 x 512 x 64 is measured there (§246.1, a gain), so devices up to 128 units are unchanged.
+With the new gate the declined shapes time like SIMT (`bmm-gated-*.txt`). raft-large's correlation volume (K = 256) is unaffected.
+
+`SplitHalfBmmGateTests` pins the gate (188 / 82 / unknown units) without a device.
 
 ## 247. Convolutions read channel concatenations from their parts (#465): raft-large's 48 ConvGRU copies per pass are gone, 73 -> 25 concat launches, strict GPU time -1.2 % (RTX PRO 4500 Blackwell, CUDA) (2026-11-30)
 

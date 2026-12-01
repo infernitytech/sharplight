@@ -872,7 +872,8 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   Single-batch bmms of fixed shape with M·N·K ≥ 2^27 (K % 32 == 0, K ≥ 64; #464, §246) run on the split-f16 GEMM instead: `split_strided`
   (data.slang) splits both operands per call into split_rows' / the host split's row layouts (alpha folded into a's row scales), then
   gemm_cm2 with GEMM_SPLIT (fast precision: SPLIT_PARTS 1). `GraphLowerer.SplitBmm.cs`; `SHARPLIGHT_BMM_SPLIT_F16=0` = the SIMT bmm;
-  `BenchTests.Bmm` times both per shape. Batched (per-head) bmms stay SIMT.
+  `BenchTests.Bmm` times both per shape (compare "whole run": the profile serializes the split passes). Above 128 compute units strict
+  products with K ≥ 512 over fewer than 240 64x64 tiles stay SIMT (#531, §246.5; `SplitHalfBmmGateTests`). Batched (per-head) bmms stay SIMT.
   `ONNXBENCH_PROFILE_TOP=n` makes `OnnxBench --profile` print n kernel rows (default 40).
 - GPU TopK (#435, benchmarks §232): k > 16 on a subgroup device with k ≤ 1024 runs `topk_rows_sg` (one 11-bit radix pass; the k-th key's
   bin and those above it, when they fit one item per thread, ranked by (key desc, index asc) through subgroup-sorted lists; else the
