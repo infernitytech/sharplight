@@ -317,6 +317,12 @@ jobs:
             macos-kernels-core-
             macos-kernels-
 
+      # The driver pipeline cache blob (artifact store key "vulkan/pipeline_cache", ~229 MB in 46533017556) is no longer read on
+      # MoltenVK (memory mode, #581): drop it so the caches saved by this job stop carrying it (#582).
+      - name: Drop the stale driver pipeline cache blob
+        if: success() || failure()
+        run: find .kernel-cache -name 8d51d8fafb2a6a5261e7fd1db1e091122e64ea3b.slc -print -delete 2>/dev/null || true
+
       - name: Cpu suite
         if: success() || failure()
         timeout-minutes: 20
@@ -361,7 +367,7 @@ jobs:
         timeout-minutes: 120
         run: python3 tools/xunit-run.py --timeout 115 vulkan-core-tests dotnet tests/Sharplight.Vulkan.Tests/bin/Release/net11.0/Sharplight.Vulkan.Tests.dll -maxThreads 2 -longRunning 300 -result-xml "$RUNNER_TEMP/vulkan-core-tests.xml" ${{ env.VULKAN_CORE }}
 
-      # Size of the kernel cache and of its largest entries (the driver pipeline cache blob, which every compile writes whole): #549.
+      # Size of the kernel cache and of its largest entries: #549 (the largest was the driver pipeline cache blob until #581/#582).
       - name: Kernel cache size
         if: always()
         continue-on-error: true
@@ -378,6 +384,28 @@ jobs:
         with:
           path: ${{ github.workspace }}/.kernel-cache
           key: macos-kernels-core-${{ hashFiles('src/Sharplight.Shaders/Kernels/**', 'Directory.Packages.props') }}-${{ github.run_id }}
+
+      # A failed save is green and outputs nothing (#572: gtar's exit 1 in 46478640295, a cache entry it could not reserve in 46533017556),
+      # and the next run then starts cold: look the entry up and save once more under another key.
+      - name: Look the saved kernel cache up
+        id: saved
+        if: always()
+        timeout-minutes: 2
+        continue-on-error: true
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ github.workspace }}/.kernel-cache
+          key: macos-kernels-core-${{ hashFiles('src/Sharplight.Shaders/Kernels/**', 'Directory.Packages.props') }}-${{ github.run_id }}
+          lookup-only: true
+
+      - name: Save the kernel cache again
+        if: always() && steps.saved.outputs.cache-hit != 'true'
+        timeout-minutes: 5
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ github.workspace }}/.kernel-cache
+          key: macos-kernels-core-${{ hashFiles('src/Sharplight.Shaders/Kernels/**', 'Directory.Packages.props') }}-${{ github.run_id }}-retry
 
       - name: Failed tests
         if: success() || failure()
@@ -420,6 +448,12 @@ jobs:
             macos-kernels-rest-
             macos-kernels-
 
+      # The driver pipeline cache blob (artifact store key "vulkan/pipeline_cache", ~229 MB in 46533017556) is no longer read on
+      # MoltenVK (memory mode, #581): drop it so the caches saved by this job stop carrying it (#582).
+      - name: Drop the stale driver pipeline cache blob
+        if: success() || failure()
+        run: find .kernel-cache -name 8d51d8fafb2a6a5261e7fd1db1e091122e64ea3b.slc -print -delete 2>/dev/null || true
+
       - name: Vulkan suite, MMQ GEMMs (MoltenVK)
         if: success() || failure()
         timeout-minutes: 60
@@ -435,7 +469,31 @@ jobs:
         timeout-minutes: 75
         run: python3 tools/xunit-run.py --timeout 70 vulkan-other-tests dotnet tests/Sharplight.Vulkan.Tests/bin/Release/net11.0/Sharplight.Vulkan.Tests.dll -maxThreads 2 -longRunning 300 -result-xml "$RUNNER_TEMP/vulkan-other-tests.xml" $(echo "${{ env.VULKAN_CORE }} ${{ env.VULKAN_MMQ }} ${{ env.VULKAN_QUANT }}" | sed 's/-class /-class- /g')
 
-      # Size of the kernel cache and of its largest entries (the driver pipeline cache blob, which every compile writes whole): #549.
+      # TEMPORARY (#591; read and remove in its follow-up issue): the IndexerTopK cases with candidate groups (CompressedKvTests /
+      # SparseAttentionTests, IndexerTopKRepeatTests.cs) 20 times in one process, then in 5 fresh processes: how often does the second
+      # selection return -1 on MoltenVK (2 failures in 46562521952, #590)? A failure's message has the whole selection and candidates rows.
+      - name: IndexerTopK candidate cases, repeated (MoltenVK)
+        if: success() || failure()
+        continue-on-error: true
+        timeout-minutes: 8
+        env:
+          SHARPLIGHT_TOPK_ROUNDS: 20
+        run: python3 tools/xunit-run.py --timeout 5 vulkan-topk-repeat dotnet tests/Sharplight.Vulkan.Tests/bin/Release/net11.0/Sharplight.Vulkan.Tests.dll -maxThreads 2 -explicit only -result-xml "$RUNNER_TEMP/vulkan-topk-repeat.xml" -class Sharplight.Vulkan.Tests.IndexerTopKRepeatCompressedTests -class Sharplight.Vulkan.Tests.IndexerTopKRepeatSparseTests
+
+      - name: IndexerTopK candidate cases, 5 fresh processes (MoltenVK)
+        if: success() || failure()
+        continue-on-error: true
+        timeout-minutes: 9
+        env:
+          SHARPLIGHT_TOPK_ROUNDS: 1
+        run: |
+          code=0
+          for i in 1 2 3 4 5; do
+            python3 tools/xunit-run.py --timeout 1.5 vulkan-topk-fresh-$i dotnet tests/Sharplight.Vulkan.Tests/bin/Release/net11.0/Sharplight.Vulkan.Tests.dll -maxThreads 2 -explicit only -result-xml "$RUNNER_TEMP/vulkan-topk-fresh-$i.xml" -class Sharplight.Vulkan.Tests.IndexerTopKRepeatCompressedTests -class Sharplight.Vulkan.Tests.IndexerTopKRepeatSparseTests || code=1
+          done
+          exit $code
+
+      # Size of the kernel cache and of its largest entries: #549 (the largest was the driver pipeline cache blob until #581/#582).
       - name: Kernel cache size
         if: always()
         continue-on-error: true
@@ -453,10 +511,33 @@ jobs:
           path: ${{ github.workspace }}/.kernel-cache
           key: macos-kernels-rest-${{ hashFiles('src/Sharplight.Shaders/Kernels/**', 'Directory.Packages.props') }}-${{ github.run_id }}
 
+      # A failed save is green and outputs nothing (#572: gtar's exit 1 in 46478640295, a cache entry it could not reserve in 46533017556),
+      # and the next run then starts cold: look the entry up and save once more under another key.
+      - name: Look the saved kernel cache up
+        id: saved
+        if: always()
+        timeout-minutes: 2
+        continue-on-error: true
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ github.workspace }}/.kernel-cache
+          key: macos-kernels-rest-${{ hashFiles('src/Sharplight.Shaders/Kernels/**', 'Directory.Packages.props') }}-${{ github.run_id }}
+          lookup-only: true
+
+      - name: Save the kernel cache again
+        if: always() && steps.saved.outputs.cache-hit != 'true'
+        timeout-minutes: 5
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ github.workspace }}/.kernel-cache
+          key: macos-kernels-rest-${{ hashFiles('src/Sharplight.Shaders/Kernels/**', 'Directory.Packages.props') }}-${{ github.run_id }}-retry
+
       - name: Failed tests
         if: success() || failure()
         run: >
           python3 tools/xunit-annotations.py "$RUNNER_TEMP"/vulkan-mmq-tests.xml "$RUNNER_TEMP"/vulkan-quant-tests.xml "$RUNNER_TEMP"/vulkan-other-tests.xml
+          "$RUNNER_TEMP"/vulkan-topk-repeat.xml "$RUNNER_TEMP"/vulkan-topk-fresh-{1,2,3,4,5}.xml
 
       - uses: actions/upload-artifact@v4
         if: success() || failure()
@@ -464,89 +545,6 @@ jobs:
           name: macos-arm64-vulkan-test-results
           path: ${{ runner.temp }}/*.xml
           if-no-files-found: ignore
-
-  # Diagnostics of #581, to remove once read: what MoltenVK's pipeline cache costs the MMQ suite ("vulkan-pipelines mmq-<variant>" notices).
-  # store-restored starts from the driver blob of the suites' kernel cache, store-own from what that run left; the default is memory.
-  # Metal's per-user compiler cache is deleted before each variant except memory-warm. Nothing is saved.
-  macos-vulkan-pipelines:
-    name: macOS arm64 (MoltenVK pipeline cache A/B)
-    runs-on: macos-15
-    if: ${{ !startsWith(github.ref_name, 'macos/metal-') }}
-    timeout-minutes: 150
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-
-      - uses: actions/setup-dotnet@v4
-        with:
-          dotnet-version: '11.0.x'
-
-      - name: Build
-        timeout-minutes: 20
-        run: dotnet build tests/Sharplight.Vulkan.Tests -c Release
-
-      - name: Restore the kernel cache
-        uses: actions/cache/restore@v4
-        with:
-          path: ${{ github.workspace }}/.kernel-cache
-          key: macos-kernels-rest-${{ hashFiles('src/Sharplight.Shaders/Kernels/**', 'Directory.Packages.props') }}
-          restore-keys: |
-            macos-kernels-rest-
-            macos-kernels-
-
-      - name: MMQ GEMMs, store-restored
-        if: success() || failure()
-        continue-on-error: true
-        timeout-minutes: 28
-        env:
-          SHARPLIGHT_VK_PIPELINE_CACHE: store
-        run: |
-          c="$(getconf DARWIN_USER_CACHE_DIR)"
-          rm -rf "$c"com.apple.metal* "$c"*/com.apple.metal* || true
-          python3 tools/xunit-run.py --timeout 25 mmq-store-restored dotnet tests/Sharplight.Vulkan.Tests/bin/Release/net11.0/Sharplight.Vulkan.Tests.dll -maxThreads 2 -longRunning 300 ${{ env.VULKAN_MMQ }}
-
-      - name: MMQ GEMMs, store-own
-        if: success() || failure()
-        continue-on-error: true
-        timeout-minutes: 28
-        env:
-          SHARPLIGHT_VK_PIPELINE_CACHE: store
-        run: |
-          c="$(getconf DARWIN_USER_CACHE_DIR)"
-          rm -rf "$c"com.apple.metal* "$c"*/com.apple.metal* || true
-          python3 tools/xunit-run.py --timeout 25 mmq-store-own dotnet tests/Sharplight.Vulkan.Tests/bin/Release/net11.0/Sharplight.Vulkan.Tests.dll -maxThreads 2 -longRunning 300 ${{ env.VULKAN_MMQ }}
-
-      - name: MMQ GEMMs, memory
-        if: success() || failure()
-        continue-on-error: true
-        timeout-minutes: 18
-        env:
-          SHARPLIGHT_VK_PIPELINE_CACHE: memory
-        run: |
-          c="$(getconf DARWIN_USER_CACHE_DIR)"
-          rm -rf "$c"com.apple.metal* "$c"*/com.apple.metal* || true
-          python3 tools/xunit-run.py --timeout 15 mmq-memory dotnet tests/Sharplight.Vulkan.Tests/bin/Release/net11.0/Sharplight.Vulkan.Tests.dll -maxThreads 2 -longRunning 300 ${{ env.VULKAN_MMQ }}
-
-      - name: MMQ GEMMs, off
-        if: success() || failure()
-        continue-on-error: true
-        timeout-minutes: 18
-        env:
-          SHARPLIGHT_VK_PIPELINE_CACHE: 'off'
-        run: |
-          c="$(getconf DARWIN_USER_CACHE_DIR)"
-          rm -rf "$c"com.apple.metal* "$c"*/com.apple.metal* || true
-          python3 tools/xunit-run.py --timeout 15 mmq-off dotnet tests/Sharplight.Vulkan.Tests/bin/Release/net11.0/Sharplight.Vulkan.Tests.dll -maxThreads 2 -longRunning 300 ${{ env.VULKAN_MMQ }}
-
-      - name: MMQ GEMMs, memory-warm
-        if: success() || failure()
-        continue-on-error: true
-        timeout-minutes: 18
-        env:
-          SHARPLIGHT_VK_PIPELINE_CACHE: memory
-        run: |
-          python3 tools/xunit-run.py --timeout 15 mmq-memory-warm dotnet tests/Sharplight.Vulkan.Tests/bin/Release/net11.0/Sharplight.Vulkan.Tests.dll -maxThreads 2 -longRunning 300 ${{ env.VULKAN_MMQ }}
 
   # The MoltenVK LLM benchmark in its own job (in parallel with the suites, its log is readable as soon as it ends): the
   # defaults, then each perf default of main switched off, with the per-kernel GPU profile of the prefill for the defaults.

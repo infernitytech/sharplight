@@ -64,6 +64,8 @@ A job cancelled this way can lose every `::notice` / `::error` of its steps: 464
 | 46445244697 (6fdc16aa) | 90 min (box) | 45 min (box) | 60 min (box) | cancelled after 34 min | no (skipped) |
 | 46478640295 (d94df97c, first with #549) | 120 min (box) | 22 min | 26 min | 75 min (box) | rest: yes; core: no (`gtar` failed) |
 | 46533017556 (853f431f, first with #552) | 96 min (red) | 11 min | 10 min | 35 min (red) | core: yes; rest: no ("Cache save failed.") |
+| 46554620458 (08fb7c97, first with #551's `--timeout`) | 95 min (red) | 19 min | 19 min | 45 min | yes |
+| 46562521952 (fd0565ef, with #581) | 48 min (red) | 1.9 min | 2.5 min | 19 min (red) | yes |
 
 - **Cold kernel caches.** 77165114 changed `cuda_mma.slang`, which `matmul`, `mmq`, `attention`, `moe`, `chunked` and other kernels
   include, dddcba32 changed `common.slang`: a kernel's cache key hashes every file it includes, so almost every kernel compiled again.
@@ -74,8 +76,8 @@ A job cancelled this way can lose every `::notice` / `::error` of its steps: 464
   pipelines and not at Slang. Candidate: `VulkanDevice.SavePipelineCache` before #552 wrote the whole driver blob (up to 256 MB, stale MSL
   included) after every compile that created a pipeline. With the batched saves MMQ is at 11 min, half of 46478640295 but not at the
   3 min of 46317118261, and caches and commits changed as well: not separated, see "First run with #552" below.
-  Reading that blob back is a second candidate (#581, below). The `kernel-cache`
-  notices show the cache's size and its largest entries.
+  Reading that blob back was the rest: seeding MoltenVK's cache with it took 553-615 s of MMQ's time, and without it MMQ takes
+  1.9 min (#582, "MoltenVK's pipeline cache blob (#581)" below). The `kernel-cache` notices show the cache's size and its largest entries.
 
 The step boxes of `macos-arm64`, `macos-vulkan` and `macos-bench` now add up to less than their job timeouts, so a suite that
 hangs ends at its own box and the rest of the job is kept.
@@ -98,7 +100,7 @@ and step times: artifact `logs/macos-ci-551-run46478640295.tar.gz`; the last run
   SIGINT + SIGTERM to that shell leaves `xunit-run.py` and the test process running, unannotated. A test process still writing to
   `.kernel-cache` would explain `gtar`'s exit code in core; that part is not established (the same timeout did not break `rest`'s save).
   The time-boxed suites now pass `--timeout` (3-5 minutes below the step's box): `xunit-run.py` stops the suite itself, annotates it
-  and exits with 124. It has not run on a macOS runner yet.
+  and exits with 124. No suite has hit its limit on a macOS runner since (#572).
 - **Driver pipeline blob:** `kernel-cache rest` is 1135 MB in 21866 files with a largest entry of 223 MB, `core` 945 MB in 23625 files with
   none over 304 KB. Before #552 a blob over 256 MB was removed from the store but still read from the driver after every compile that
   created a pipeline, which fits core's missing entry and its time; it is an inference from the sizes, not a measurement.
@@ -116,8 +118,8 @@ and step times: artifact `logs/macos-ci-551-run46478640295.tar.gz`; the last run
   of the batched saves is not measured. Core is no clean comparison either: 247 of its tests failed.
 - **MMQ is still slow:** 10.9 min against 3 min in 46317118261, with the same test class (`MmqTests` unchanged since 9f5d78a7).
   Saves are not the whole cause. `MmqTests.NormThenGemms` was reported at 5:00 (one `xunit-slow` line, so 5-10 min if it
-  repeats every 5; 10:01 before). Cause read in MoltenVK's source, not measured yet: loading
-  the blob compiles every library in it ("MoltenVK's pipeline cache blob (#581)" below).
+  repeats every 5; 10:01 before). Cause, read in MoltenVK's source and measured by #582: loading
+  the blob compiles every library in it, 553-615 s for the 238 MB blob ("MoltenVK's pipeline cache blob (#581)" below).
 - **Driver pipeline blob:** `kernel-cache rest` 1171 MB in 22631 files, largest entry 229 MB (223 MB before; taken to be the blob), close to
   the 256 MB cap. `core` 1127 MB in 28571 files, largest 304 KB, so no blob in the store there, as
   before. If it started from `rest`'s 223 MB blob, growing past the cap would have removed it (inferred).
@@ -152,6 +154,28 @@ and step times: artifact `logs/macos-ci-551-run46478640295.tar.gz`; the last run
   starts one, and `xunit-run.py` repeats the console's "Device teardown after the last test: N s" as a `device-teardown <name>` notice,
   which `read_ci_results.py --tests` prints, so the real teardown time on MoltenVK is readable without a token.
 
+#### First runs with `--timeout`: [46554620458](https://github.com/infernitytech/sharplight/actions/runs/46554620458), [46562521952](https://github.com/infernitytech/sharplight/actions/runs/46562521952) (#572)
+
+- **No suite hit its limit**, in either run, so no `xunit-exit` "stopped after N minutes" exists yet: `--timeout` is still untested on a
+  macOS runner. 46554620458 was mostly cold (`common.slang` changed since 46533017556), 46562521952 warm (no kernel source changed in
+  between) and with #581. Core's red steps are failed tests (246 in both, #580 / #588), remaining's in 46562521952 two (#590).
+- **No further split.** Core needs 48 of its 120 minutes with warm caches, remaining 19 of 75. Cold caches without MoltenVK's blob have
+  not been seen. The core time may move once its failing tests run through.
+- **Long tests:** `MmqTests.NormThenGemms` and `Fp8GemmTests.ShortTilesBelowMaxTokensOptIn` are gone from `xunit-slow` with #581 (5:00 and
+  6:34 in 46554620458). The first one paid for seeding the driver cache (#582); the second starts a test process of its own, which
+  would have seeded it again (inferred; only MMQ's seed time was measured).
+- **Cache saves:** both jobs saved in both runs, without a `cache-warning`; the caches API lists `core` (269 MiB) and `rest` (222 MiB).
+- **The two failed saves had different causes** (messages looked up in the source of actions/cache v4.3.0). 46478640295's `core`: `gtar`
+  itself exited 1. GNU tar does that when a file changes while it is read, which a still running writer would explain; no suite has
+  timed out since, so that stays open. 46533017556's `rest`: "Cache save failed." without a "Failed to save" warning is the one silent path, a
+  `ReserveCacheError` (the service refused the new entry without a message, or the request failed); no tar problem, so the writer does
+  not explain that one. Both jobs now look the saved entry up and save a second time (key suffix `-retry`) when it is missing.
+- **`--timeout` left grandchildren running:** it stopped only the test process. A child test process (`ShortTilesBelowMaxTokensOptIn`) kept
+  the pipe open, so `xunit-run.py` would have waited for it past the limit and into the step's box (reproduced locally). It now kills the
+  whole process group.
+
+Raw annotations of the first run: artifact `logs/macos-ci-572-run46554620458.tar.gz`; the second: `logs/macos-ci-572-run46562521952.tar.gz`.
+
 #### First run with #576 + #578: [46554620458](https://github.com/infernitytech/sharplight/actions/runs/46554620458) (#579)
 
 08fb7c97 (#578's merge), queued 01:36 UTC on 2026-12-01, jobs 01:46-03:28; it predates #581 (driver pipeline cache still `store` on
@@ -159,12 +183,12 @@ MoltenVK). **No suite printed "Foreground threads were left running"**, and the 
 since #549 (mmq 93 / 93, quantized 539 / 538 / 0 / 1, remaining 978 / 916 / 0 / 62). The device teardown that `DeviceTeardown` now runs
 inside the test run:
 
-| Suite | Device teardown | Exit |
-| --- | --- | --- |
-| vulkan-core-tests | 67.3 s | 1: 246 failed tests (#580) |
-| vulkan-other-tests | 43.2 s | 0 |
-| vulkan-quant-tests | 5.2 s | 0 |
-| vulkan-mmq-tests | under 1 s (no notice) | 0 |
+| Suite | Device teardown | Exit | 46562521952 (with #581: no driver cache save) |
+| --- | --- | --- | --- |
+| vulkan-core-tests | 67.3 s | 1: 246 failed tests (#580) | 74.4 s, exit 1 (246 failed) |
+| vulkan-other-tests | 43.2 s | 0 | 4.8 s, exit 1 (2 failed, #590) |
+| vulkan-quant-tests | 5.2 s | 0 | under 1 s (no notice), 0 |
+| vulkan-mmq-tests | under 1 s (no notice) | 0 | under 1 s (no notice), 0 |
 
 - Teardowns this long explain the old exits: xUnit waits 10 s after the runner returns, so 43-67 s in `ProcessExit` always ended in the
   "Foreground threads" exit. In 46533017556 core printed it too, after its 247 failures ("Waiting 10 seconds for foreground threads to
@@ -173,15 +197,16 @@ inside the test run:
   `ErrorDeviceLost` set as 46533017556 (#580, read again by #588). Its `kernel-cache core` is 1513 MB in 35646 files with a 155 MB largest
   entry (the driver blob, which core's cache did not hold before #552), `rest` 1338 MB with a 232 MB one.
 - The teardown includes the last driver cache save (size, size, data, write) of a blob of that size; since #581 MoltenVK keeps the
-  cache in memory and saves nothing, so the next run's `device-teardown` notices show what is left (pipeline and library destruction).
-  #582 reads them with the pipeline A/B.
+  cache in memory and saves nothing. In 46562521952 (#582) that took other from 43.2 to 4.8 s and quant from 5.2 s to under 1 s, so
+  those were the save. Core's 74.4 s is not: its cache saved nothing either ("0 save steps"), so it is the destruction of what core
+  leaves after its `ErrorDeviceLost` failures (#580/#588), not measured further.
 - Metal: 0 failed in every part (unit 17 / 15 / 0 / 2, core 1107 / 1106 / 0 / 1, attention 135 / 135, quantized 632 / 631 / 0 / 1,
   remaining 843 / 754 / 0 / 89). Linux arm64: Cpu 2560 / 2450 / 0 / 110, `neon` tier 358 / 357 / 0 / 1. `read_ci_results.py --tests`
   output: artifact `logs/macos-ci-579-run46554620458-tests.txt`.
 
 #### MoltenVK's pipeline cache blob (#581)
 
-Where the MoltenVK suites' time can go, read in the source of the bundled v1.4.2; **not measured on a Mac yet**:
+Where the MoltenVK suites' time can go, read in the source of the bundled v1.4.2 and measured in 46562521952 (#582, table below):
 
 - **Seeding compiles everything.** The blob holds MSL source. `vkCreatePipelineCache` with initial data (`MVKPipelineCache::readData`,
   `addShaderLibrary`, the `MVKShaderLibrary` constructor) calls `newLibraryWithSource` for every stored library and waits for each, one
@@ -206,9 +231,58 @@ Where the MoltenVK suites' time can go, read in the source of the bundled v1.4.2
 So `VulkanDevice` keeps the driver cache in memory on MoltenVK (`PipelineCacheMode.Memory`): no seed from the package or the artifact store and
 no saves. `SHARPLIGHT_VK_PIPELINE_CACHE=store|memory|off` overrides it on every driver (`off` creates pipelines without a cache).
 The Vulkan suite ends with "Vulkan pipelines: N created in W s wall, S s summed, ... cache seeds ... save steps ...", which `xunit-run.py` repeats as a
-`vulkan-pipelines <name>` notice (`read_ci_results.py --tests`). The job `macos-vulkan-pipelines` runs MMQ as `store-restored`,
-`store-own`, `memory`, `off` (Metal's per-user cache deleted before each) and `memory-warm` (kept); remove it once it has been read.
-A "0 cache seeds" in `store-restored` means that the restored cache had no blob (over 256 MB it is removed).
+`vulkan-pipelines <name>` notice (`read_ci_results.py --tests`).
+
+**Measured (#582):** the one-off job `macos-vulkan-pipelines` of [46562521952](https://github.com/infernitytech/sharplight/actions/runs/46562521952)
+(fd0565ef, the first main run with #581) ran the MMQ suite (93 tests, 1079 pipelines, all green) five times in a row on one runner, Metal's
+per-user compiler cache deleted before each variant except `memory-warm`:
+
+| Variant | Step | Cache seed | Pipelines: wall / summed / longest | `NormThenGemms` |
+| --- | --- | --- | --- | --- |
+| `store-restored` (blob of the `rest` kernel cache) | 11.3 min | 238 MB in 614.5 s | 55.9 s / 163.0 s / 0.4 s | 10:01 (`xunit-slow`) |
+| `store-own` (blob the previous step saved) | 10.3 min | 238 MB in 552.9 s | 57.8 s / 168.6 s / 0.4 s | 5:00 |
+| `memory` (default) | 2.0 min | none | 110.8 s / 317.1 s / 1.0 s | - |
+| `off` | 2.1 min | none | 113.7 s / 318.2 s / 1.4 s | - |
+| `memory-warm` (Metal's cache kept) | 1.4 min | none | 74.1 s / 216.9 s / 0.5 s | - |
+
+- **The hypothesis holds.** Seeding is 9-10 minutes of the suite, and MSL translation from the blob saves about 55 s of pipeline
+  wall time (1079 pipelines, ~50 ms each), so a stored blob never pays on MoltenVK. `Store` stays off there: the blob is not cheap.
+- **`off` does not beat `memory`** (113.7 against 110.8 s wall): the cache's lock is not what limits the loader, so `memory` stays the
+  default. Metal's own per-user cache is worth ~35 s here (`memory-warm`); it is not kept between CI runs.
+- **The suites with #581** (same run, against 46533017556 with #552): MMQ 10.9 -> 1.9 min (1079 pipelines, 101.9 s wall), quantized
+  9.7 -> 2.5 min (1109, 104.0 s), remaining 35.2 -> 18.5 min (4207, 400.9 s), core 95.8 -> 47.7 min (6696, 1203.4 s wall, longest
+  82.3 s in `matmul.slang`). MMQ is below 46317118261's 3 min again. Core's failures are unchanged (1107 / 860 / 246 / 1, the #580
+  set); remaining had 2 failures, top-k selections of `CompressedKvTests` / `SparseAttentionTests` (#590).
+- **After the read:** the A/B job is removed, and the core and rest jobs delete the stale blob (`8d51d8fa...slc`, the
+  `vulkan/pipeline_cache` entry of the artifact store) after restoring their kernel cache, so their saved caches stop carrying
+  155-232 MB nothing reads. Raw notices: artifact `logs/macos-ci-582-run46562521952-tests.txt`.
+
+#### Two IndexerTopK failures in the first run with #581: a one-off (#590)
+
+[46562521952](https://github.com/infernitytech/sharplight/actions/runs/46562521952) (fd0565ef, the first main run with the in-memory
+driver cache) had remaining 978 / 914 / **2** / 62 on MoltenVK. Both failed tests are the second `IndexerTopK` of a chain, which selects
+among the first one's candidate groups (`index_select` with `CAND_GROUP`), and both have -1 (an unfilled selection entry) where the CPU
+has a low position:
+
+- `CompressedKvTests.CompressedAttentionMatchesCpu("f32", 2, false, true, "multi", true)`: "multi step 4 output selection[36]: vulkan -1 != cpu 2"
+  (step 4 is the step where slot 0 starts over);
+- `SparseAttentionTests.IndexerTopKPoolAndForcedAcrossSteps("f16", 4, 32, 4, 16, 12, 3, 5, true)`: "step 6 output selection[72]: vulkan -1 != cpu 0"
+  (position 0 is a sink, which `CAND_FORCED` always picks).
+
+The next main run, [46571315969](https://github.com/infernitytech/sharplight/actions/runs/46571315969) (d3d6cdf8), has remaining at
+985 / 923 / 0 / 62. Its configuration is the same: in-memory cache, "4207 created in 396.7 s wall, 0 cache seeds", against 4207 / 400.9 s
+in 46562521952. Metal was green in both runs. So this is not a deterministic result of #581, and no commit between 08fb7c97 and fd0565ef
+touches `indexer.slang`, `radix_select.slang` or their lowering. On a read of `index_select` / `radix_select.slang`, every shared-memory
+handoff has a barrier. A reproduction would be needed to say more. If it shows up again, the next step is listed in #591.
+
+Repetition (#591): no newer main run than 46571315969 at the start of #591, so neither failure recurred. The `macos-vulkan` job got two temporary steps
+(continue-on-error) after the remaining suite: "IndexerTopK candidate cases, repeated" runs `IndexerTopKRepeatCompressedTests` /
+`IndexerTopKRepeatSparseTests` (explicit theories, the 4 + 3 candidate cases of the two tests, `SHARPLIGHT_TOPK_ROUNDS=20` rounds, xunit
+counts "vulkan-topk-repeat") in one process, and "5 fresh processes" one round each ("vulkan-topk-fresh-1..5"). An int32 mismatch in
+`Diff.Check` now reports how many entries and rows differ, the whole failing row on both devices and the same row of every other int32 output
+(here the first `IndexerTopK`'s candidates, with "(= cpu)" when they match): a stale candidates row, a row left unwritten (whole row
+differs) and a wrong L look different there. The follow-up issue reads the run and removes the steps and the test file.
+`read_ci_results.py --tests` output: artifacts `logs/macos-ci-582-run46562521952-tests.txt` and `logs/macos-ci-590-run46571315969-tests.txt`.
 
 #### MoltenVK core: about 247 failed tests, every run since #549 (#580)
 
