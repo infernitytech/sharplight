@@ -147,7 +147,8 @@ that the device replays a recorded step (a CUDA graph, Vulkan command buffers) i
 pads only on devices that record step shapes (`ICompiledSegment.RecordsShapes`: not the CPU) and, with `EngineOptions.PricedStepShapes`
 (default on, `SHARPLIGHT_STEP_SHAPE_PRICED=0|1`), only where the pad rows cost no more than a recording, both measured on its own steps (#651:
 on a GPU that prefills ~60 tokens per second, 4 new prompt tokens after a prefix-cache hit padded to 64 rows cost about a second of TTFT).
-`false` runs every step at its exact shape. The step profile (`SHARPLIGHT_STEP_PROFILE`) shows each step's `pad_rows`.
+`false` runs every step at its exact shape. The step profile (`SHARPLIGHT_STEP_PROFILE`) shows each step's `pad_rows` and the
+price after it (`shape_row_ms` per row, `shape_record_ms` per recording; empty until both were measured).
 
 Delegates that are not part of the JSON form: `Log` (load, unload and eviction messages; default the manager's `ILogger`),
 `ConfigureLoad` (adjust each model's load options: progress, logging, compilation artifacts) and `ConfigureChat` (adjust each chat

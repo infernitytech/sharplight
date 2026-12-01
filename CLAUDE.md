@@ -913,7 +913,8 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
 - Step shape buckets (#651): `MultiSequenceDecoder` pads prompt-bearing steps to 64-row buckets only where the compiled model records step
   shapes (`ICompiledSegment.RecordsShapes`, CUDA / Vulkan / Metal; a new recording provider must report `SegmentRunTimings.Recorded` / `RecordMs`)
   and, with `EngineOptions.PricedStepShapes`, where `StepShapePrice` (row price fitted over the rows a step ran, pad rows included, against the
-  reported recording time) says the pad rows cost less; nothing pads until both are measured. Step profiles have a `pad_rows` column.
+  reported recording time) says the pad rows cost less; nothing pads until both are measured. Step profiles have a `pad_rows` column and the price after each step
+  (`shape_row_ms`, `shape_record_ms`, #671). CUDA serving A/B in benchmarks.md §289 (`bench/results/s289/ab.sh`, `rounds.py`).
 - Token ids (#611): the embedding `Gather` kernels read their table unchecked on every provider, so ids are validated once per call at the
   boundaries instead (`TokenEmbeddingRows.Of(graph)`: the smallest weight table the token input gathers directly or through reshapes;
   `InferenceSession` / `MultiSequenceDecoder` / `PackedBatchRunner` check, the engine rejects prompts against `IBatchDecoder.EmbeddingRows`).
