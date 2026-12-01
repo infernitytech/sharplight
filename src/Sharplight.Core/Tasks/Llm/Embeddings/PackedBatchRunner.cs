@@ -37,7 +37,7 @@ internal sealed class PackedBatchRunner : IDisposable
     /// <summary>Compiles graph <paramref name="graph"/> of <paramref name="def"/> for batches of up to <paramref name="maxBatchTokens"/> tokens and <paramref name="maxBatchSequences"/> sequences, reading output <paramref name="output"/>.</summary>
     public static PackedBatchRunner Compile(ModelDefinition def, string graph, string output, IReadOnlyList<DeviceSlot> devices, DeviceSlot? fallback,
         int maxBatchTokens, int maxBatchSequences, IReadOnlySet<string>? disabledFeatures, Func<IComputeDevice, ICompilationCache?>? cacheFor, Action<string>? log,
-        MatrixPrecision? matrixPrecision = null)
+        MatrixPrecision? matrixPrecision = null, CancellationToken cancellationToken = default)
     {
         var sw = Stopwatch.StartNew();
         var compiled = CompiledModel.Compile(def.Graph(graph), new PlacementOptions
@@ -52,6 +52,7 @@ internal sealed class PackedBatchRunner : IDisposable
                 DisabledFeatures = disabledFeatures ?? new HashSet<string>(),
                 MatrixPrecision = matrixPrecision ?? CompileOptions.MatrixPrecisionFromEnvironment(),
                 CacheFor = cacheFor,
+                CancellationToken = cancellationToken,
             },
         });
         log?.Invoke($"Compiled '{graph}' for {maxBatchSequences} sequences / {maxBatchTokens} tokens per batch in {sw.ElapsedMilliseconds} ms\n{compiled.Plan.Describe()}");

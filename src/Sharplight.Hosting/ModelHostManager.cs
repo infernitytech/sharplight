@@ -92,6 +92,9 @@ public sealed class ModelHostManager : IModelHostManager, IDisposable
     public Task LoadAsync(string name, CancellationToken cancellationToken = default) => Host.LoadAsync(name, cancellationToken);
 
     /// <inheritdoc/>
+    public bool CancelLoad(string name) => Host.CancelLoad(name);
+
+    /// <inheritdoc/>
     public Task<bool> UnloadAsync(string name, TimeSpan? drainTimeout = null, bool force = false, CancellationToken cancellationToken = default)
         => Host.UnloadAsync(name, drainTimeout, force, cancellationToken);
 

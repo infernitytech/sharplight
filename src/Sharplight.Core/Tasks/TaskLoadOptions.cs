@@ -177,4 +177,11 @@ public class TaskLoadOptions
 
     /// <summary>Receives load and compile progress; null for none.</summary>
     public IProgress<LoadProgress>? Progress { get; set; }
+
+    /// <summary>
+    /// Abandons the model: checked between load stages and during compilation (between segments, kernels and weight uploads), which
+    /// then throws <see cref="OperationCanceledException"/> after releasing what it allocated. It applies to the load and to every
+    /// later compilation of the model (a task client's first request compiles its graphs), so cancel it only to abandon the model.
+    /// </summary>
+    public CancellationToken CancellationToken { get; set; }
 }

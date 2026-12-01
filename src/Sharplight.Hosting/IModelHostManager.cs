@@ -36,7 +36,15 @@ public interface IModelHostManager
     /// <exception cref="ModelDoesNotFitException">It cannot be made to fit.</exception>
     public Task LoadAsync(string name, CancellationToken cancellationToken = default);
 
-    /// <summary>Unloads a model (it stays registered and reloads on demand). See <see cref="ModelHost.UnloadAsync"/>.</summary>
+    /// <summary>
+    /// Cancels the model's load in progress (<see cref="ModelHost.CancelLoad"/>): it stops at its next check, releases what it allocated and
+    /// leaves the model unloaded; requests waiting for it get <see cref="ModelLoadCanceledException"/>.
+    /// </summary>
+    /// <param name="name">The registered name.</param>
+    /// <returns>Whether a load was in progress.</returns>
+    public bool CancelLoad(string name);
+
+    /// <summary>Unloads a model (it stays registered and reloads on demand); a load in progress is cancelled. See <see cref="ModelHost.UnloadAsync"/>.</summary>
     /// <param name="name">The registered name.</param>
     /// <param name="drainTimeout">How long running requests may take, or null for the host's default.</param>
     /// <param name="force">Cut running requests off after the timeout instead of throwing.</param>

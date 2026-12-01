@@ -21,7 +21,8 @@ public sealed class LlmChatModelLoader(ModelLoader loader, string name, string p
     /// <inheritdoc/>
     public IPreparedModel Prepare(CancellationToken cancellationToken = default)
     {
-        var model = LlmModel.Load(loader, path, load);
+        // The token stays with the model: it also cancels the compilations and uploads of the prepared model's Load.
+        var model = LlmModel.Load(loader, path, load, cancellationToken);
         try
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -126,8 +127,11 @@ public sealed class LlmChatModelLoader(ModelLoader loader, string name, string p
         }
         public ModelFootprint Footprint => fp;
 
-        public LoadedModel Load(long? primaryLimit)
+        public LoadedModel Load(long? primaryLimit) => Load(primaryLimit, CancellationToken.None);
+
+        public LoadedModel Load(long? primaryLimit, CancellationToken cancellationToken)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             // The limit covers the whole model on the primary device; placement only sees weights + state, so leave room for activations.
             // The draft head (compiled first) and the vision encoder take their shares of the limit too.
             long? limit = primaryLimit is { } l ? Math.Max(0, l - fp.ActivationBytes - headBytes - visionBytes) : null;
@@ -149,6 +153,7 @@ public sealed class LlmChatModelLoader(ModelLoader loader, string name, string p
                 // window pool.
                 for (int i = 0; i < lanes; i++)
                 {
+                    cancellationToken.ThrowIfCancellationRequested();
                     int slots = chat.Slots / lanes + (i < chat.Slots % lanes ? 1 : 0);
                     long? laneKv = lanes == 1 || kvTokens is not > 0 ? kvTokens : Math.Max(1, kvTokens.Value * slots / chat.Slots);
                     int? windowSlots = lanes == 1 || chat.KvWindowSlots is not { } w ? chat.KvWindowSlots : Math.Max(1, (w * slots + chat.Slots - 1) / chat.Slots);
@@ -171,6 +176,7 @@ public sealed class LlmChatModelLoader(ModelLoader loader, string name, string p
             try
             {
                 // The vision encoder before the engine starts its scheduler thread (which prepares the decode steps on the device).
+                cancellationToken.ThrowIfCancellationRequested();
                 images = media && decoders[0].EmbeddingWidth > 0 ? new ImagePrompts(model.CreateVisionEncoder(), model.Tokenizer, ownsEncoder: true) : null;
                 engine = new InferenceEngine(decoders, model.Tokenizer, options);
                 var serviceOptions = owner._chat.Service.Copy();
