@@ -72,6 +72,8 @@ internal sealed unsafe class PhysicalDeviceInfo
     /// the features in <see cref="PortabilityRestrictions"/> must not be used.
     /// </summary>
     public bool PortabilitySubset { get; }
+    /// <summary>The driver is MoltenVK (VkPhysicalDeviceDriverProperties.driverID).</summary>
+    public bool MoltenVK { get; }
     /// <summary>The VkPhysicalDevicePortabilitySubsetFeaturesKHR members the device does not support, for diagnostics.</summary>
     public IReadOnlyList<string> PortabilityRestrictions { get; } = [];
     /// <summary>Provider-neutral features (<see cref="DeviceFeatures"/>) this device supports.</summary>
@@ -392,6 +394,10 @@ internal sealed unsafe class PhysicalDeviceInfo
         DeviceLocalHeap = heap;
         MemoryBudgetExt = Extensions.Contains("VK_EXT_memory_budget");
         (PipelineBinaries, PrefersInternalPipelineCache) = DetectPipelineBinaries(api, pd);
+        var driver = new VkPhysicalDeviceDriverProperties();
+        var driverProperties = new VkPhysicalDeviceProperties2 { pNext = &driver };
+        api.vkGetPhysicalDeviceProperties2(pd, &driverProperties);
+        MoltenVK = driver.driverID == VkDriverId.Moltenvk;
     }
 
     /// <summary>Whether VK_KHR_pipeline_binary is usable (extension, maintenance5 and the pipelineBinaries feature) and whether the driver prefers its internal cache.</summary>

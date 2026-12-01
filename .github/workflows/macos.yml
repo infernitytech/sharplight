@@ -462,6 +462,89 @@ jobs:
           path: ${{ runner.temp }}/*.xml
           if-no-files-found: ignore
 
+  # Diagnostics of #581, to remove once read: what MoltenVK's pipeline cache costs the MMQ suite ("vulkan-pipelines mmq-<variant>" notices).
+  # store-restored starts from the driver blob of the suites' kernel cache, store-own from what that run left; the default is memory.
+  # Metal's per-user compiler cache is deleted before each variant except memory-warm. Nothing is saved.
+  macos-vulkan-pipelines:
+    name: macOS arm64 (MoltenVK pipeline cache A/B)
+    runs-on: macos-15
+    if: ${{ !startsWith(github.ref_name, 'macos/metal-') }}
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '11.0.x'
+
+      - name: Build
+        timeout-minutes: 20
+        run: dotnet build tests/Sharplight.Vulkan.Tests -c Release
+
+      - name: Restore the kernel cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ github.workspace }}/.kernel-cache
+          key: macos-kernels-rest-${{ hashFiles('src/Sharplight.Shaders/Kernels/**', 'Directory.Packages.props') }}
+          restore-keys: |
+            macos-kernels-rest-
+            macos-kernels-
+
+      - name: MMQ GEMMs, store-restored
+        if: success() || failure()
+        continue-on-error: true
+        timeout-minutes: 28
+        env:
+          SHARPLIGHT_VK_PIPELINE_CACHE: store
+        run: |
+          c="$(getconf DARWIN_USER_CACHE_DIR)"
+          rm -rf "$c"com.apple.metal* "$c"*/com.apple.metal* || true
+          python3 tools/xunit-run.py --timeout 25 mmq-store-restored dotnet tests/Sharplight.Vulkan.Tests/bin/Release/net11.0/Sharplight.Vulkan.Tests.dll -maxThreads 2 -longRunning 300 ${{ env.VULKAN_MMQ }}
+
+      - name: MMQ GEMMs, store-own
+        if: success() || failure()
+        continue-on-error: true
+        timeout-minutes: 28
+        env:
+          SHARPLIGHT_VK_PIPELINE_CACHE: store
+        run: |
+          c="$(getconf DARWIN_USER_CACHE_DIR)"
+          rm -rf "$c"com.apple.metal* "$c"*/com.apple.metal* || true
+          python3 tools/xunit-run.py --timeout 25 mmq-store-own dotnet tests/Sharplight.Vulkan.Tests/bin/Release/net11.0/Sharplight.Vulkan.Tests.dll -maxThreads 2 -longRunning 300 ${{ env.VULKAN_MMQ }}
+
+      - name: MMQ GEMMs, memory
+        if: success() || failure()
+        continue-on-error: true
+        timeout-minutes: 18
+        env:
+          SHARPLIGHT_VK_PIPELINE_CACHE: memory
+        run: |
+          c="$(getconf DARWIN_USER_CACHE_DIR)"
+          rm -rf "$c"com.apple.metal* "$c"*/com.apple.metal* || true
+          python3 tools/xunit-run.py --timeout 15 mmq-memory dotnet tests/Sharplight.Vulkan.Tests/bin/Release/net11.0/Sharplight.Vulkan.Tests.dll -maxThreads 2 -longRunning 300 ${{ env.VULKAN_MMQ }}
+
+      - name: MMQ GEMMs, off
+        if: success() || failure()
+        continue-on-error: true
+        timeout-minutes: 18
+        env:
+          SHARPLIGHT_VK_PIPELINE_CACHE: 'off'
+        run: |
+          c="$(getconf DARWIN_USER_CACHE_DIR)"
+          rm -rf "$c"com.apple.metal* "$c"*/com.apple.metal* || true
+          python3 tools/xunit-run.py --timeout 15 mmq-off dotnet tests/Sharplight.Vulkan.Tests/bin/Release/net11.0/Sharplight.Vulkan.Tests.dll -maxThreads 2 -longRunning 300 ${{ env.VULKAN_MMQ }}
+
+      - name: MMQ GEMMs, memory-warm
+        if: success() || failure()
+        continue-on-error: true
+        timeout-minutes: 18
+        env:
+          SHARPLIGHT_VK_PIPELINE_CACHE: memory
+        run: |
+          python3 tools/xunit-run.py --timeout 15 mmq-memory-warm dotnet tests/Sharplight.Vulkan.Tests/bin/Release/net11.0/Sharplight.Vulkan.Tests.dll -maxThreads 2 -longRunning 300 ${{ env.VULKAN_MMQ }}
+
   # The MoltenVK LLM benchmark in its own job (in parallel with the suites, its log is readable as soon as it ends): the
   # defaults, then each perf default of main switched off, with the per-kernel GPU profile of the prefill for the defaults.
   macos-bench:
