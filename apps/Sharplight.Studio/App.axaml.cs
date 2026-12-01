@@ -14,12 +14,23 @@ internal sealed partial class App : Application
 {
     private StudioHost? _host;
 
+    /// <summary>
+    /// The application menu, registered in <see cref="Initialize"/> and filled in <see cref="OnFrameworkInitializationCompleted"/>
+    /// (see <see cref="AppMenu.FillApplicationMenu"/>).
+    /// </summary>
+    private readonly NativeMenu _applicationMenu = [];
+
     /// <inheritdoc/>
     public override void Initialize()
     {
         AvaloniaXamlLoader.Load(this);
         // The name macOS shows in the application menu ("About ...", "Hide ...", "Quit ..."); the bundle's Info.plist has the same.
         Name = AboutViewModel.ApplicationName;
+        // On macOS Avalonia exports the application menu once, right after Initialize (before OnFrameworkInitializationCompleted):
+        // without a menu on the application by then it installs its own default ("About Avalonia") and ignores a menu set later. So the
+        // (still empty) menu is registered now, Avalonia appends its standard Services, Hide and Quit items to it, and the Studio items
+        // are inserted once the view model exists; item changes reach the native menu (#623).
+        NativeMenu.SetMenu(this, _applicationMenu);
     }
 
     /// <inheritdoc/>
@@ -35,7 +46,7 @@ internal sealed partial class App : Application
             ApplyChrome(window, _host.Services.Settings);
             var viewModel = new MainWindowViewModel(_host.Services);
             window.DataContext = viewModel;
-            NativeMenu.SetMenu(this, AppMenu.BuildApplicationMenu(viewModel));
+            AppMenu.FillApplicationMenu(_applicationMenu, viewModel);
             NativeMenu.SetMenu(window, AppMenu.BuildMenuBar(viewModel));
             desktop.MainWindow = window;
             desktop.ShutdownRequested += (_, _) =>
