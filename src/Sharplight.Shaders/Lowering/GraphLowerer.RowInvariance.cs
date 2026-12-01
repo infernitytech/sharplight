@@ -44,4 +44,12 @@ public sealed partial class GraphLowerer
 
     /// <summary>True when a matvec bucket serving up to <paramref name="columns"/> rows (above half of it) holds row-invariant rows.</summary>
     private bool InvariantBucket(long columns) => columns > 1 && columns / 2 < InvariantRows;
+
+    /// <summary>
+    /// True when the f32 matvec of [.., <paramref name="k"/>] weights of <paramref name="type"/> has a bucket of its own for up to
+    /// <paramref name="columns"/> rows (the single-row kernel with more columns): row-invariant rows, or plain rows the skinny GEMM
+    /// leaves to the matvec (<see cref="PlainMatvecRows"/>).
+    /// </summary>
+    private bool MatvecBucket(long columns, DataType type, long k, bool dual)
+        => InvariantBucket(columns) || (columns > 1 && columns / 2 < PlainMatvecRows(type, k, dual));
 }
