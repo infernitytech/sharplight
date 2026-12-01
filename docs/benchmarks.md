@@ -30098,7 +30098,7 @@ bench/results/s574/exact.sh <main OnnxBench.dll> yolov10n:1; REF=ref/survey benc
 bench/results/s589/envab.sh "SHARPLIGHT_ARENA_FRESH_LEVELS=0 SHARPLIGHT_ARENA_FRESH_VALUES=0 -" yolov10n:1
 ```
 
-## 272. Mask R-CNN's 2 % on one CCD was the CPU arena's layout (#505): large activations go on the most recently released bytes (Mask R-CNN photo 139.1 → 136.8 ms on 8 threads, 103.5 → 99.9 on 16, level with the build before) (Ryzen 9 9950X) (2026-12-01)
+## 273. Mask R-CNN's 2 % on one CCD was the CPU arena's layout (#505): large activations go on the most recently released bytes (Mask R-CNN photo 139.1 → 136.8 ms on 8 threads, 103.5 → 99.9 on 16, level with the build before) (Ryzen 9 9950X) (2026-12-01)
 
 Follow-up of §236.3. The host was idle except for these runs; `survey/maskrcnn-12-photo.json`, 8 threads on CPUs 0-7, AVX-512, per-op minima
 (`SHARPLIGHT_CPU_PROFILE=min`, 40 runs per process, 8 interleaved rounds, best / median of the sums in ms):

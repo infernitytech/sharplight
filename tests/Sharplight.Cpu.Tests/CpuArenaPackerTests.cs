@@ -2,7 +2,7 @@ namespace Sharplight.Cpu.Tests;
 
 /// <summary>
 /// #505: activation buffers of 16 MB and more go on the most recently released bytes of the arena when that layout is at most an
-/// eighth larger than best fit (docs/benchmarks.md section 272).
+/// eighth larger than best fit (docs/benchmarks.md section 273).
 /// </summary>
 public class CpuArenaPackerTests
 {
