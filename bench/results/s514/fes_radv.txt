@@ -1,0 +1,82 @@
+== fes=1
+[0mBENCH encoder attention H=12 D=64 T=197 AMD Ryzen 9 9950X 16-Core Processor (RADV RAPHAEL_MENDOCINO):     1.372 ms
+   259.103 ms  93.4%    200x  min   1283.8 us  attention fes T=197
+    18.213 ms   6.6%    200x  min     88.6 us  attention combine combine T=197
+BENCH encoder attention H=8 D=128 T=197 AMD Ryzen 9 9950X 16-Core Processor (RADV RAPHAEL_MENDOCINO):     1.959 ms
+   381.701 ms  96.6%    200x  min   1893.7 us  attention fes T=197
+    13.583 ms   3.4%    200x  min     65.5 us  attention combine combine T=197
+BENCH encoder attention H=8 D=128 T=512 AMD Ryzen 9 9950X 16-Core Processor (RADV RAPHAEL_MENDOCINO):    10.041 ms
+  1974.283 ms  95.8%    200x  min   9611.0 us  attention fes T=512
+    87.567 ms   4.2%    200x  min    430.3 us  attention combine combine T=512
+BENCH encoder attention H=8 D=128 T=1500 AMD Ryzen 9 9950X 16-Core Processor (RADV RAPHAEL_MENDOCINO):    71.884 ms
+ 14312.707 ms  99.2%    200x  min  71312.0 us  attention fes T=1500
+   115.382 ms   0.8%    200x  min    571.8 us  attention combine combine T=1500
+BENCH encoder attention H=8 D=96 T=512 AMD Ryzen 9 9950X 16-Core Processor (RADV RAPHAEL_MENDOCINO):     5.397 ms
+  1031.672 ms  93.1%    200x  min   5018.0 us  attention fes T=512
+    76.674 ms   6.9%    200x  min    379.2 us  attention combine combine T=512
+BENCH encoder attention H=4 D=256 T=197 AMD Ryzen 9 9950X 16-Core Processor (RADV RAPHAEL_MENDOCINO):     3.430 ms
+   677.483 ms  98.3%    200x  min   3373.2 us  attention fes T=197
+    11.775 ms   1.7%    200x  min     57.1 us  attention combine combine T=197
+BENCH encoder attention H=4 D=256 T=1500 AMD Ryzen 9 9950X 16-Core Processor (RADV RAPHAEL_MENDOCINO):   144.400 ms
+ 28705.549 ms  99.3%    200x  min 143351.8 us  attention fes T=1500
+   211.019 ms   0.7%    200x  min   1048.7 us  attention combine combine T=1500
+Vulkan pipelines: 18 created in 0.3 s wall, 0.3 s summed, longest 0.1 s (attention.slang); 1 cache seeds of 3 MB in 0.0 s; 12 save steps in 0.0 s
+[0m[37m   Sharplight.Vulkan.Tests  Total: 7, Errors: 0, Failed: 0, Skipped: 0, Not Run: 0, Time: 60.702s
+== fes=0
+[0mBENCH encoder attention H=12 D=64 T=197 AMD Ryzen 9 9950X 16-Core Processor (RADV RAPHAEL_MENDOCINO):    17.023 ms
+  3421.279 ms 100.0%    200x  min  17022.6 us  attention main T=197
+BENCH encoder attention H=8 D=128 T=197 AMD Ryzen 9 9950X 16-Core Processor (RADV RAPHAEL_MENDOCINO):    19.305 ms
+  3886.116 ms 100.0%    200x  min  19305.4 us  attention main T=197
+BENCH encoder attention H=8 D=128 T=512 AMD Ryzen 9 9950X 16-Core Processor (RADV RAPHAEL_MENDOCINO):   139.392 ms
+ 28716.220 ms 100.0%    200x  min 139391.6 us  attention main T=512
+BENCH encoder attention H=8 D=128 T=1500 AMD Ryzen 9 9950X 16-Core Processor (RADV RAPHAEL_MENDOCINO):   194.955 ms
+235111.039 ms 100.0%   1400x  min  27850.7 us  attention main T=1500
+BENCH encoder attention H=8 D=96 T=512 AMD Ryzen 9 9950X 16-Core Processor (RADV RAPHAEL_MENDOCINO):   104.232 ms
+ 20936.863 ms 100.0%    200x  min 104231.6 us  attention main T=512
+BENCH encoder attention H=4 D=256 T=197 AMD Ryzen 9 9950X 16-Core Processor (RADV RAPHAEL_MENDOCINO):    20.031 ms
+  4055.606 ms 100.0%    200x  min  20031.4 us  attention main T=197
+BENCH encoder attention H=4 D=256 T=1500 AMD Ryzen 9 9950X 16-Core Processor (RADV RAPHAEL_MENDOCINO):   200.058 ms
+252481.413 ms 100.0%   1400x  min  28579.8 us  attention main T=1500
+Vulkan pipelines: 4 created in 0.0 s wall, 0.0 s summed, longest 0.0 s (attention.slang); 1 cache seeds of 3 MB in 0.0 s; 4 save steps in 0.0 s
+[0m[37m   Sharplight.Vulkan.Tests  Total: 7, Errors: 0, Failed: 0, Skipped: 0, Not Run: 0, Time: 613.853s
+== fes=1
+[0mBENCH encoder attention H=12 D=64 T=197 AMD Ryzen 9 9950X 16-Core Processor (RADV RAPHAEL_MENDOCINO):     1.370 ms
+   258.489 ms  93.4%    200x  min   1282.2 us  attention fes T=197
+    18.200 ms   6.6%    200x  min     88.2 us  attention combine combine T=197
+BENCH encoder attention H=8 D=128 T=197 AMD Ryzen 9 9950X 16-Core Processor (RADV RAPHAEL_MENDOCINO):     1.956 ms
+   382.714 ms  96.6%    200x  min   1890.6 us  attention fes T=197
+    13.561 ms   3.4%    200x  min     65.8 us  attention combine combine T=197
+BENCH encoder attention H=8 D=128 T=512 AMD Ryzen 9 9950X 16-Core Processor (RADV RAPHAEL_MENDOCINO):    10.082 ms
+  1975.722 ms  95.8%    200x  min   9655.0 us  attention fes T=512
+    87.471 ms   4.2%    200x  min    426.9 us  attention combine combine T=512
+BENCH encoder attention H=8 D=128 T=1500 AMD Ryzen 9 9950X 16-Core Processor (RADV RAPHAEL_MENDOCINO):    71.861 ms
+ 14298.773 ms  99.2%    200x  min  71290.2 us  attention fes T=1500
+   115.397 ms   0.8%    200x  min    571.1 us  attention combine combine T=1500
+BENCH encoder attention H=8 D=96 T=512 AMD Ryzen 9 9950X 16-Core Processor (RADV RAPHAEL_MENDOCINO):     5.616 ms
+  1094.079 ms  93.5%    200x  min   5237.7 us  attention fes T=512
+    76.556 ms   6.5%    200x  min    378.4 us  attention combine combine T=512
+BENCH encoder attention H=4 D=256 T=197 AMD Ryzen 9 9950X 16-Core Processor (RADV RAPHAEL_MENDOCINO):     3.428 ms
+   676.987 ms  98.3%    200x  min   3371.0 us  attention fes T=197
+    11.773 ms   1.7%    200x  min     57.0 us  attention combine combine T=197
+BENCH encoder attention H=4 D=256 T=1500 AMD Ryzen 9 9950X 16-Core Processor (RADV RAPHAEL_MENDOCINO):   144.384 ms
+ 28692.837 ms  99.3%    200x  min 143336.5 us  attention fes T=1500
+   210.892 ms   0.7%    200x  min   1047.1 us  attention combine combine T=1500
+Vulkan pipelines: 18 created in 0.0 s wall, 0.0 s summed, longest 0.0 s (attention.slang); 1 cache seeds of 3 MB in 0.0 s; 4 save steps in 0.0 s
+[0m[37m   Sharplight.Vulkan.Tests  Total: 7, Errors: 0, Failed: 0, Skipped: 0, Not Run: 0, Time: 57.202s
+== fes=0
+[0mBENCH encoder attention H=12 D=64 T=197 AMD Ryzen 9 9950X 16-Core Processor (RADV RAPHAEL_MENDOCINO):    16.998 ms
+  3413.677 ms 100.0%    200x  min  16997.6 us  attention main T=197
+BENCH encoder attention H=8 D=128 T=197 AMD Ryzen 9 9950X 16-Core Processor (RADV RAPHAEL_MENDOCINO):    19.311 ms
+  3887.465 ms 100.0%    200x  min  19311.2 us  attention main T=197
+BENCH encoder attention H=8 D=128 T=512 AMD Ryzen 9 9950X 16-Core Processor (RADV RAPHAEL_MENDOCINO):   140.005 ms
+ 28682.516 ms 100.0%    200x  min 140005.4 us  attention main T=512
+BENCH encoder attention H=8 D=128 T=1500 AMD Ryzen 9 9950X 16-Core Processor (RADV RAPHAEL_MENDOCINO):   194.767 ms
+235087.200 ms 100.0%   1400x  min  27823.9 us  attention main T=1500
+BENCH encoder attention H=8 D=96 T=512 AMD Ryzen 9 9950X 16-Core Processor (RADV RAPHAEL_MENDOCINO):   104.230 ms
+ 20936.116 ms 100.0%    200x  min 104229.8 us  attention main T=512
+BENCH encoder attention H=4 D=256 T=197 AMD Ryzen 9 9950X 16-Core Processor (RADV RAPHAEL_MENDOCINO):    19.979 ms
+  4054.851 ms 100.0%    200x  min  19978.8 us  attention main T=197
+BENCH encoder attention H=4 D=256 T=1500 AMD Ryzen 9 9950X 16-Core Processor (RADV RAPHAEL_MENDOCINO):   200.813 ms
+252358.264 ms 100.0%   1400x  min  28687.6 us  attention main T=1500
+Vulkan pipelines: 4 created in 0.0 s wall, 0.0 s summed, longest 0.0 s (attention.slang); 1 cache seeds of 3 MB in 0.0 s; 4 save steps in 0.0 s
+[0m[37m   Sharplight.Vulkan.Tests  Total: 7, Errors: 0, Failed: 0, Skipped: 0, Not Run: 0, Time: 613.755s
