@@ -1246,7 +1246,7 @@ internal static class DiagnosticSwitches
 
     /// <summary>
     /// Whether fast-precision convolutions (<c>MatrixPrecision.Fast</c>) run conv_cl's scaled form over channels-last f16 activations
-    /// with per-item exponents where it applies: unset, on CUDA C++ targets only (slower at batch 1 on NVIDIA Vulkan, benchmarks §264); <c>SHARPLIGHT_CONV_CL_SCALED=1</c>
+    /// with per-item exponents where it applies: unset, on CUDA C++ targets only (slower at batch 1 on NVIDIA Vulkan, benchmarks §265); <c>SHARPLIGHT_CONV_CL_SCALED=1</c>
     /// on every target, <c>=0</c> nowhere (conv_cm's scaled form with f32 activations).
     /// </summary>
     public static bool? ConvChannelsLastScaled { get; } = FeatureToggles.Read("SHARPLIGHT_CONV_CL_SCALED") is { } scaled ? scaled != "0" : null;
@@ -1267,6 +1267,14 @@ internal static class DiagnosticSwitches
     /// #542); <c>SHARPLIGHT_CONV_CL_SCALED_SHARED=both</c> stores the f32 output too.
     /// </summary>
     public static bool ConvChannelsLastScaledSkipF32 { get; } = Read("SHARPLIGHT_CONV_CL_SCALED_SHARED") is not "both";
+
+    /// <summary>
+    /// Whether channel concatenations read only by scaled conv_cl convolutions get a scaled channels-last form that the parts'
+    /// producers write into their channel ranges (#567, yolov10n's C2f / SPPF concatenations): conv_cl, its split-K reduce, conv_dw
+    /// and pool store there (<c>YS_PS</c> / <c>YS_EN</c>), other parts are staged into it; such concatenations may have more than
+    /// two parts. <c>SHARPLIGHT_CONV_CL_SCALED_CONCAT=0</c>: two-part concatenations staged part by part only (as before).
+    /// </summary>
+    public static bool ConvChannelsLastScaledConcat { get; } = IsNotZero("SHARPLIGHT_CONV_CL_SCALED_CONCAT");
 
     /// <summary>
     /// Channels per workgroup tile of the scaled output form that conv_dw and pool write for scaled conv_cl readers (#566):

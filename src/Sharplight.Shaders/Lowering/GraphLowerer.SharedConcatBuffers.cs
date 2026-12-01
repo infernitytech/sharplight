@@ -149,7 +149,7 @@ public sealed partial class GraphLowerer
     private int LastRead(List<LoweringUnit> units, Value root, Value shared, bool owner)
     {
         int last = owner ? -1 : _lastUse.GetValueOrDefault(root, -1);
-        var parted = _convConcats.Where(c => RootOf(c.Value.First) == root || RootOf(c.Value.Second) == root).Select(c => c.Key).ToHashSet();
+        var parted = _convConcats.Where(c => c.Value.Parts.Any(p => RootOf(p) == root)).Select(c => c.Key).ToHashSet();
         for (int u = 0; u < units.Count; u++)
         {
             foreach (var node in units[u].Nodes)

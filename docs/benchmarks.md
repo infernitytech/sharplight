@@ -27060,7 +27060,7 @@ with channel groups of whole 8-value items, now runs conv_cl's scaled form:
   of lane l is pixel it · 32 / KG + l / KG, k group l % KG (as before). Tiles need FragN / WarpsM in 1-4 (every tile the lowering picks).
 - Concatenations stay materialized under Fast (no in-place parts); every scaled conv stages its own input.
 
-Default on CUDA C++ targets only; `SHARPLIGHT_CONV_CL_SCALED=1` enables it on Vulkan too (measured in §264, #468), `=0` disables it.
+Default on CUDA C++ targets only; `SHARPLIGHT_CONV_CL_SCALED=1` enables it on Vulkan too (measured in §265, #468), `=0` disables it.
 `SHARPLIGHT_CONV_CL_MACROS=NAME=v,...` passes experiment macros to the conv kernel.
 
 ### 227.1 Wall time (min ms; `ab.sh`, both rounds; TensorRT from `trt.sh`)
@@ -27100,7 +27100,7 @@ fused residual + ReLU; TF32-class tolerances 2e-3 of the term magnitude; each ca
 rescale, the accumulator factors or the epilogue scales removed. `ConvChannelsLastCodeTests` (new) compiles both kernels' forms to
 SPIR-V and CUDA C++ without a device. On CUDA: ActivationPrecisionTests, ConcatSliceConvTests, Conv1dTests, ConvChannelsLast{Code,Scaled,}Tests,
 ConvEpilogueTests, ConvMatrixTests, ConvTests, NormSplitCopyTests, SplitHalfGemmTests 176 / 176; Sharplight.Cuda.Tests
-ConvChannelsLastCudaTests 4 / 4. Vulkan was not run (no working ICD on this host; §264 has it).
+ConvChannelsLastCudaTests 4 / 4. Vulkan was not run (no working ICD on this host; §265 has it).
 
 ## 228. raft-large: RAFT's convex upsampling as one softmax-weighted-sum launch, 128 x 128 SIMT bmm tiles for the correlation volume (GPU time strict 41.26 → 34.81 ms, -15.6 %; fast 30.30 → 23.82 ms, -21.4 %; outputs as before); its 129 concatenations counted (RTX PRO 4500 Blackwell, CUDA) (2026-11-30)
 
@@ -29442,7 +29442,80 @@ bench/results/s542/exact.sh mobilenetv2-12.json:1 resnet50-v1-12.json:2
 bench/results/s566/prof.sh mobilenetv2-12 1 1
 ```
 
-## 264. Scaled channels-last convs (conv_cl `SCALED`) on NVIDIA Vulkan (#468): correct, but the default stays off there (resnet50 b8 -4 %, b1 +25 %, mobilenetv2 +31 to 37 %, yolov10n +35 %); 16-byte aligned item accesses speed every conv_cl form up on Vulkan (reduced-precision resnet50 b8 1.43 → 1.10 ms, -23 %) (RTX PRO 6000 Blackwell, Vulkan) (2026-12-01)
+## 264. Concatenation parts written in place in scaled conv_cl form (#567): yolov10n b1 GPU 0.663 → 0.617 ms (-6.9 %), stage launches 28 → 5 and f32 concat launches 10 → 2 per pass, u2netp -3.1 %, yolo11n-face -5.1 %, outputs identical (RTX PRO 4500 Blackwell, CUDA) (2026-12-01)
+
+Follow-up of §258 / §260 / §263. Under `MatrixPrecision.Fast` a channel concatenation read by scaled conv_cl convolutions was
+either read from its two parts (`PlanConvConcatInputs`, each part staged into its channel range by `conv_cl_stage`, #537) or, with
+more parts, materialized in f32 (producers writing their concat slices, Split slices copied: yolov10n's `concat main`) and then
+staged whole. Now:
+
+- Such a concatenation has one scaled form (f16 items `[N][H][W][C]`, exponent planes `[N][C/8][H][W]`), and the parts' producers
+  write their channel ranges of it (`_scaledConcatTargets`, `ScaledConcatOutputFor` in `GraphLowerer.ConvConcatInputs.cs`):
+  conv_cl's store, its split-K reduce, `conv_dw` and `pool` take `YS_PS` (items per pixel) / `YS_EN` (exponent bytes per batch
+  item) with `ys` / `ye` pointing at the range (`ScaledOutputLayout`). `YS_ONLY` when the part has no other reader than the
+  concatenation and scaled convs.
+- Consecutive parts that are channel slices covering one value in order (a C2f block's Split of its first conv) are written by that
+  value's producer in one go.
+- A part's own scaled readers (C2f's bottleneck convs, the next block of a chain) read its range in place: conv_cl reads x with the
+  concatenation's pixel stride and its exponent planes with batch stride `XE_N`.
+- Parts no producer writes (Resize, Sigmoid, segment outputs) are staged into their ranges by the first reader as before.
+- Concatenations of more than two parts are read from their parts when every reader is a scaled conv_cl conv and at most one part
+  needs a stage (else the old f32 path is not worse). The scaled form lives until the last reader of the concatenation or of a part
+  reading its range (`ExtendScaledConcatTargets`).
+
+`SHARPLIGHT_CONV_CL_SCALED_CONCAT=0` restores the previous behaviour (the A arm below); `SHARPLIGHT_CONV_CL_SCALED_SHARED=0|stage`
+turns it off along with §260.
+
+### 264.1 Models (`bench/results/s469/multi.sh "SHARPLIGHT_CONV_CL_SCALED_CONCAT=0" "-"`, interleaved, 3 rounds, 60 runs, b1, `--fast-precision`; min ms / GPU min ms over the rounds; `bench/results/s567/ab.txt`)
+
+| model | `=0` (main) | branch | GPU |
+|---|---|---|---|
+| yolov10n | 0.674 / 0.663 | 0.627 / 0.617 | -6.9 % |
+| u2netp (UNet skips) | 2.992 / 2.739 | 2.912 / 2.655 | -3.1 % |
+| yolo11n-face | 0.677 / 0.652 | 0.642 / 0.619 | -5.1 % |
+| yolov8n-seg | 1.279 / 0.805 | 1.248 / 0.780 | -3.1 % |
+| ppocrv5-det | 1.770 / 1.726 | 1.730 / 1.680 | -2.7 % |
+| modnet | 0.562 / 0.534 | 0.562 / 0.535 | 0 |
+
+Every round agreed within 0.01 ms. `bench/results/s567/exact.txt` (`exact.sh`): every output's max abs / max rel / rms is the same
+to the last digit with `=0` and the default on yolov10n, u2netp, yolo11n-face, yolo26n, yolov8n-seg, modnet, ppocrv5-det,
+rtmpose-m, scrfd-10g, densenet-9, mobilenetv2 b1 and resnet50 b2.
+
+### 264.2 Profiles (`bench/results/s567/prof.sh`, 3 passes)
+
+| | `=0` | branch |
+|---|---|---|
+| yolov10n stages (whole + part) | 54 + 30, 0.418 ms | 6 + 9, 0.088 ms |
+| yolov10n `concat main` | 30, 0.155 ms | 6, 0.035 ms (the head's concatenations, not conv inputs) |
+| yolov10n GPU time (sum) | 3.61 ms | 3.31 ms |
+| u2netp part stages | 300, 1.54 ms | 99, 0.50 ms |
+| u2netp GPU time (sum) | 11.35 ms | 10.40 ms |
+
+The stages left: yolov10n's two PAN concatenations and u2netp's decoder skips start with a nearest `Resize` part, and yolov10n's
+PSA concatenation takes one half of a Split (the source is not covered): #574.
+
+### 264.3 Tests
+
+`ConvChannelsLastScaledTests.ConcatPartsWrittenInPlace` (Vulkan.Tests on CUDA, `SHARPLIGHT_TEST_PROVIDER=cuda`): a C2f block (Split
+halves of a conv, a residual bottleneck part read by the next part's conv, the concatenation read by one conv; 64 and 32 channels),
+SPPF (a conv and two chained 5x5 max pools), a conv / Sigmoid / depthwise mix, a part also read by an Add, a part that is a segment
+output, and a split-K 512-channel 7x7 producer; batches 1 and 2 of a symbolic batch against the CPU oracle, with the number of
+stagings asserted. `ConvChannelsLastCodeTests.ScaledOutputCompiles` compiles the range forms (`YS_PS` / `YS_EN`, `XE_N`) to SPIR-V
+and CUDA C++. Both classes and ConvConcatInputTests pass under the default, `SHARPLIGHT_CONV_CL_SCALED_CONCAT=0` and
+`SHARPLIGHT_CONV_CL_SCALED_SHARED=0|stage|both`; ConcatSliceConvTests, Conv1dTests, ConvChannelsLastTests, ConvConcatInputCodeTests,
+ConvEpilogueTests, ConvMatrixTests, ConvTests, PoolArgMaxTests, PoolTests (138) and SharedConcatBufferTests pass on CUDA. Vulkan was
+not run (no Vulkan driver on this host); scaled conv_cl is off there by default (#468).
+
+### 264.4 Reproduce
+
+```bash
+SHARPLIGHT_TEST_PROVIDER=cuda dotnet Sharplight.Vulkan.Tests.dll -class Sharplight.Vulkan.Tests.ConvChannelsLastScaledTests -class Sharplight.Vulkan.Tests.ConvConcatInputTests
+ROUNDS="1 2 3" bench/results/s469/multi.sh "SHARPLIGHT_CONV_CL_SCALED_CONCAT=0" "-" -- yolov10n.json:1 survey/u2netp.json:1 survey/yolo11n-face.json:1
+bench/results/s567/exact.sh yolov10n:1 survey/u2netp:1
+bench/results/s567/prof.sh yolov10n 1 1; REF=ref/survey bench/results/s567/prof.sh u2netp 1 1
+```
+
+## 265. Scaled channels-last convs (conv_cl `SCALED`) on NVIDIA Vulkan (#468): correct, but the default stays off there (resnet50 b8 -4 %, b1 +25 %, mobilenetv2 +31 to 37 %, yolov10n +35 %); 16-byte aligned item accesses speed every conv_cl form up on Vulkan (reduced-precision resnet50 b8 1.43 → 1.10 ms, -23 %) (RTX PRO 6000 Blackwell, Vulkan) (2026-12-01)
 
 Follow-up of §227 / §260. Host fedora-blackwell, RTX PRO 6000 Blackwell Max-Q, driver 610.57.04 (another process held 13.5 GB of the
 GPU, idle). `bench/results/s468/ab.sh` (OnnxBench, 60 runs, min ms, two rounds) → `ab.txt` (Vulkan), `cuda.txt`; "main" is 05382dd3.

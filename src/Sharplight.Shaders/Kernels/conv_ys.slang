@@ -17,6 +17,9 @@
 #error "conv_ys: YS_C is 8 or 16 and divides the channels"
 #endif
 #define YS_PX (256 / YS_C)
+#ifndef YS_PS
+#define YS_PS (YS_O / 8)
+#endif
 groupshared float sYs[YS_C][YS_PX + 1];
 
 struct YsTile
@@ -56,8 +59,12 @@ void ys_pack(uint t, YsTile tile, uint hw, uint batch, uint4* ys, uint8_t* ye)
             uint4 packed;
             uint e = conv_scaled_item(v, packed);
             uint o8 = tile.cg * (YS_C / 8) + h;
-            STORE16A(ys + (uint64_t(tile.n) * hw + r) * (YS_O / 8) + o8, packed);
+            STORE16A(ys + (uint64_t(tile.n) * hw + r) * YS_PS + o8, packed);
+#ifdef YS_EN
+            ye[uint64_t(tile.n) * YS_EN + uint64_t(o8) * hw + r] = uint8_t(e);
+#else
             ye[(uint64_t(tile.n) * (YS_O / 8) + o8) * hw + r] = uint8_t(e);
+#endif
         }
     }
 }

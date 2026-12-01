@@ -192,4 +192,99 @@ public sealed class ConvChannelsLastScaledTests
         Check("Conv.channels-last.scaled.chain", tg.B.Build(), steps, 4e-3, 2e-3, $"C={c} {hw}x{hw} O={o} g{groups} {readers} {producer}", launched,
             maxStages: readers == "input" || (producer == "conv" && groups != c) ? 1 : 0);
     }
+
+    /// <summary>
+    /// Channel concatenations of conv outputs read by scaled convolutions (#567): the parts' producers (conv_cl's store or split-K
+    /// reduce, conv_dw, pool) write their channel ranges of the concatenation's scaled form, so neither the parts nor the
+    /// concatenation are staged, and readers of a part read its range. Shapes: "c2f" as yolov10n's C2f blocks (a conv's output sliced
+    /// into halves that are the first two parts, the second half read by a conv whose residual output is the third part and by the
+    /// fourth part's conv; the concatenation read by two convs); "sppf" a conv and two 5x5 max pools of it; "mixed" a conv part, a
+    /// Sigmoid part (staged into its range) and a depthwise conv part; "add" two conv parts, the first also read by an Add (its f32
+    /// output stored too); "output" two conv parts, the second a segment output; "split" a 512-channel 7x7 map (split-K: the reduce
+    /// writes the range) and a 64-channel part. Stagings: the graph input's (shared) and the Sigmoid part's.
+    /// </summary>
+    [Theory]
+    [InlineData("c2f", 64, 20)]
+    [InlineData("c2f", 32, 17)]
+    [InlineData("sppf", 64, 20)]
+    [InlineData("mixed", 64, 17)]
+    [InlineData("add", 64, 20)]
+    [InlineData("output", 64, 20)]
+    [InlineData("split", 512, 7)]
+    public void ConcatPartsWrittenInPlace(string shape, int c, int hw)
+    {
+        var tg = new TG();
+        var x = tg.InF("x", TG.T, c, hw, hw);
+        Value Silu(Value v) => tg.B.Mul(v, tg.B.Unary("Sigmoid", v));
+        Value concat;
+        int channels;
+        int stages = 1;
+        string launched = "scaled out only";
+        switch (shape)
+        {
+            case "c2f":
+            {
+                var y = Silu(Conv(tg, x, c, c, 1, 1, 0, 1, name: "cv1"));
+                var a = tg.B.Slice(y, 1, 0, c / 2);
+                var b = tg.B.Slice(y, 1, c / 2, c / 2);
+                var m = tg.B.Add(b, Silu(Conv(tg, Silu(Conv(tg, b, c / 2, c / 2, 3, 1, 1, 1, name: "m1")), c / 2, c / 2, 3, 1, 1, 1, name: "m2")));
+                var d = Silu(Conv(tg, m, c / 2, 16, 3, 1, 1, 1, name: "m3"));
+                concat = tg.B.Concat(1, a, b, m, d);
+                channels = c / 2 * 3 + 16;
+                tg.B.Output("z", Conv(tg, concat, channels, 32, 3, 1, 1, 1, name: "cv3"));
+                break;
+            }
+
+            case "sppf":
+            {
+                var pool = Attributes.From(("mode", "max"), ("kernel", new long[] { 5, 5 }), ("strides", new long[] { 1, 1 }), ("pads", new long[] { 2, 2, 2, 2 }));
+                var y = Silu(Conv(tg, x, c, 32, 1, 1, 0, 1, name: "cv1"));
+                var p1 = tg.B.Emit1("Pool", [y], pool);
+                var p2 = tg.B.Emit1("Pool", [p1], pool);
+                concat = tg.B.Concat(1, y, p1, p2);
+                channels = 96;
+                launched = "+scaled out";
+                break;
+            }
+
+            case "mixed":
+                concat = tg.B.Concat(1, Silu(Conv(tg, x, c, 24, 3, 1, 1, 1, name: "c1")), tg.B.Unary("Sigmoid", x),
+                    tg.B.Unary("Relu", Conv(tg, x, c, c, 3, 1, 1, c, name: "dw")));
+                channels = 24 + 2 * c;
+                stages = 2;
+                break;
+            case "add":
+            {
+                var y1 = Silu(Conv(tg, x, c, 32, 3, 1, 1, 1, name: "c1"));
+                concat = tg.B.Concat(1, y1, Silu(Conv(tg, x, c, 32, 1, 1, 0, 1, name: "c2")));
+                tg.B.Output("sum", tg.B.Add(y1, tg.B.Unary("Tanh", y1)));
+                channels = 64;
+                launched = "+scaled out";
+                break;
+            }
+
+            case "output":
+            {
+                var y2 = Silu(Conv(tg, x, c, 32, 1, 1, 0, 1, name: "c2"));
+                concat = tg.B.Concat(1, Silu(Conv(tg, x, c, 32, 3, 1, 1, 1, name: "c1")), y2);
+                tg.B.Output("y2", y2);
+                channels = 64;
+                stages = 2;
+                break;
+            }
+
+            default:
+                concat = tg.B.Concat(1, Silu(Conv(tg, x, c, 512, 3, 1, 1, 1, name: "c1")), Silu(Conv(tg, x, c, 64, 1, 1, 0, 1, name: "c2")));
+                channels = 576;
+                break;
+        }
+
+        tg.B.Output("y", Conv(tg, concat, channels, 64, 3, 1, 1, 1, name: "reader"));
+        int[] batches = [1, 2];
+        var steps = batches.Select((n, i) => new Step(n, 0, (x, Data(n, c, hw, 140 + i, "none", 1f)))).ToArray();
+        // Two or three convolutions in a row: about twice the single conv's TF32-class error.
+        Check("Conv.channels-last.scaled.concat", tg.B.Build(), steps, 6e-3, 3e-3, $"{shape} C={c} {hw}x{hw}",
+            FeatureToggles.Read("SHARPLIGHT_CONV_CL_SCALED_CONCAT") is null ? launched : null,
+            maxStages: FeatureToggles.Read("SHARPLIGHT_CONV_CL_SCALED_CONCAT") is null ? stages : null);
+    }
 }
