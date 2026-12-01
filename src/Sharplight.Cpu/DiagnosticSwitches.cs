@@ -17,6 +17,7 @@ namespace Sharplight.Cpu;
 /// <item><c>SHARPLIGHT_CPU_PROFILE=1|true|min</c>: per-op timing report (<c>min</c>: minimum per op instance).</item>
 /// <item><c>SHARPLIGHT_CPU_NO_POOL_SEPARABLE=1</c>: channels-last pooling always runs the direct window loop (no separable row / column passes).</item>
 /// <item><c>SHARPLIGHT_CPU_NO_CONCAT_IN_PLACE=1</c>: channel concats copy every input (producers never write into the concat's buffer).</item>
+/// <item><c>SHARPLIGHT_CPU_NO_ARENA_RECENT_SPACE=1</c>: activation buffers of 16 MB and more are placed best fit like the others, not on the most recently released bytes (<see cref="CpuArenaPacker"/>).</item>
 /// <item><c>SHARPLIGHT_CPU_NO_CONV_PREFETCH=1</c>: the channels-last conv does not prefetch the next weight chunk into L2 (it does for tasks that stream weights larger than L2).</item>
 /// <item><c>SHARPLIGHT_CPU_WINOGRAD=auto|n|0</c>: from which batch (0: never) 3x3 stride-1 channels-last convs run by Winograd F(4x4, 3x3) (<see cref="WinogradConvOp.Policy"/>).</item>
 /// <item><c>SHARPLIGHT_CPU_NO_WINOGRAD_CACHE_SPLIT=1</c> / <c>SHARPLIGHT_CPU_WINOGRAD_SCRATCH_KB=n</c>: Winograd tasks in one range per participant instead of per last-level cache / a task scratch bound of n KiB instead of the tier's (#318, #333).</item>
@@ -32,6 +33,12 @@ internal static class DiagnosticSwitches
     /// as before #291; the concat then copies every input.
     /// </summary>
     public static readonly bool NoConcatInPlace = FeatureToggles.Read("SHARPLIGHT_CPU_NO_CONCAT_IN_PLACE") == "1";
+
+    /// <summary>
+    /// True when large activation buffers are placed best fit (<c>SHARPLIGHT_CPU_NO_ARENA_RECENT_SPACE=1</c>), as before #505, instead of on
+    /// the most recently released bytes of the arena.
+    /// </summary>
+    public static readonly bool NoArenaRecentSpace = FeatureToggles.Read("SHARPLIGHT_CPU_NO_ARENA_RECENT_SPACE") == "1";
 
     /// <summary>True when matmul weight prepacking is disabled.</summary>
     public static readonly bool NoPrepack = FeatureToggles.Read("SHARPLIGHT_CPU_NO_PREPACK") == "1";

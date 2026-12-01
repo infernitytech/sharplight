@@ -30097,3 +30097,50 @@ bench/results/s574/ab.sh <main OnnxBench.dll> yolov10n:1; REF=ref/survey bench/r
 bench/results/s574/exact.sh <main OnnxBench.dll> yolov10n:1; REF=ref/survey bench/results/s574/exact.sh <main OnnxBench.dll> maskrcnn-12-photo:1
 bench/results/s589/envab.sh "SHARPLIGHT_ARENA_FRESH_LEVELS=0 SHARPLIGHT_ARENA_FRESH_VALUES=0 -" yolov10n:1
 ```
+
+## 272. Mask R-CNN's 2 % on one CCD was the CPU arena's layout (#505): large activations go on the most recently released bytes (Mask R-CNN photo 139.1 → 136.8 ms on 8 threads, 103.5 → 99.9 on 16, level with the build before) (Ryzen 9 9950X) (2026-12-01)
+
+Follow-up of §236.3. The host was idle except for these runs; `survey/maskrcnn-12-photo.json`, 8 threads on CPUs 0-7, AVX-512, per-op minima
+(`SHARPLIGHT_CPU_PROFILE=min`, 40 runs per process, 8 interleaved rounds, best / median of the sums in ms):
+
+| op | pre-#318 80a7fd90 | #332 build 78c5faea | main f8da72b7 |
+|---|---:|---:|---:|
+| all ops | 124.42 / 125.66 | 128.08 / 128.48 | 127.89 / 128.59 |
+| `Binary.Mul` (103) | 4.79 / 4.84 | 6.23 / 6.31 | 6.14 / 6.25 |
+| `Binary.Add` (144) | 9.22 / 9.32 | 10.42 / 10.50 | 10.37 / 10.51 |
+| `Unary.Relu` (50) | 3.69 / 3.71 | 4.08 / 4.11 | 4.09 / 4.15 |
+| `Conv.wino+Relu` (4) | 8.18 / 8.26 | 8.50 / 8.52 | 8.47 / 8.51 |
+| process minimum (no profile) | 134.6-136.9 | 138.5-139.6 | 137.9-139.4 |
+
+The 3 ms are in the frozen batch norms' Mul / Add and the Relu after them, 19.7 MB each at 1x256x160x120. No kernel changed:
+
+1. **Bisect** (builds right before / after each candidate, 4 rounds, median of the op sums): #317's prefetch removal 126.9 / 127.0, #310's
+   odometer 126.7 / 127.0 (Mul +0.2), **8bb348a3 (#406, the shared transient arena) 126.9 / 130.2**, 78c5faea 129.7.
+2. **Not the memory's source**: clearing the `calloc` block first (sequential first touch), 2 MB alignment, both: 129.8-129.9 as before (129.8);
+   `MADV_HUGEPAGE` 128.4-128.5 (RoiAlign, Copy and the 1x1 convs gain, ScatterElements loses 0.4 ms, the elementwise ops stay slow).
+3. **The layout**: #406 took the pinned buffers (inputs, outputs) out of the packing. They had kept free blocks apart, so large results
+   rotated through the same 19.7 MB slots of the 32 MB L3. Without them the blocks merge, small buffers take the front of the merged
+   block, and each large result lands on other, colder bytes. Forcing the one-allocation layout on main gives the old times back.
+
+`CpuArenaPacker` now packs a second time when a buffer is at least 16 MB: such buffers go to the free-block end released most recently (bytes
+written since, capped at 64 MB); the layout is taken when it is at most 1/8 larger than best fit (`SHARPLIGHT_CPU_NO_ARENA_RECENT_SPACE=1` off).
+`bench/results/s505/ab.sh` (`ab.jsonl`, best / median of the process minima, ms; off = best fit, same build; 6 rounds for the R-CNNs, else 4;
+arenas from the prototype of the same rule):
+
+| model | arena MB off → new | 8 threads, one CCD: off | new | 16 threads: off | new |
+|---|---|---:|---:|---:|---:|
+| Mask R-CNN photo | 255 → 279 | 138.26 / 139.05 | 136.38 / 136.81 (-1.4 / -1.6 %) | 101.87 / 103.48 | 96.23 / 99.86 (-5.5 / -3.5 %) |
+| — pre-#318 80a7fd90 | | | 135.78 / 136.41 | | 99.24 / 99.87 |
+| Faster R-CNN photo | 271 → 214 | 106.78 / 107.19 | 106.72 / 106.83 (-0.1 / -0.3 %) | 69.40 / 71.73 | 70.54 / 72.27 (+1.6 / +0.7 %) |
+| SAM2 encoder | 315 → 302 | 281.30 / 283.77 | 281.94 / 282.89 (+0.2 / -0.3 %) | 223.00 / 226.49 | 218.30 / 222.21 (-2.1 / -1.9 %) |
+| RAFT large | 511 → 519 | 976.93 / 986.56 | 976.42 / 980.89 (-0.1 / -0.6 %) | 800.12 / 808.94 | 714.68 / 816.18 (bimodal) |
+| DPT hybrid (control: same layout) | 94 | 163.29 / 163.87 | 162.83 / 163.51 (-0.3 / -0.2 %) | 114.27 / 114.56 | 112.30 / 114.50 (-1.7 / -0.0 %) |
+
+The control bounds the noise of the 16-thread rows. Of 90 models of the survey / zoo / basic sets the rule without the cap changed eight; the
+cap keeps best fit for AnimeGANv2 (303 → 380 MB), DPT hybrid (94 → 132) and MobileSAM's encoder (168 → 222, which lost a 1.6 % gain by it).
+Recency for all buffers, or from 256 KiB / 1 / 4 MB, also recovers Mask R-CNN, but grows the arenas of small nets (candy 29 → 33, segformer 88 → 99,
+fcn-resnet50 19 → 28 MB) and costs them up to 1-3 %.
+
+```
+BASE=<80a7fd90 OnnxBench.dll> bench/results/s505/ab.sh out.jsonl 6 40 survey/maskrcnn-12-photo.json; python3 bench/results/s505/summarize.py out.jsonl
+```
