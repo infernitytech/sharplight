@@ -29,7 +29,7 @@ public sealed partial class GraphLowerer
     private readonly Dictionary<string, TensorRef> _producedSymbols = new(StringComparer.Ordinal);
     private readonly BufferDecl _arena;
     private readonly BufferDecl _runtime;
-    private readonly ActivationAllocator _alloc = new();
+    private readonly ActivationAllocator _alloc = new(DiagnosticSwitches.ArenaFreshLevels, DiagnosticSwitches.ArenaFreshValues);
 
     /// <summary>Norm output → norm node computed inside its consumer's kernel (delta rule, rope).</summary>
     private readonly Dictionary<Value, Node> _absorbedNorms = [];
@@ -181,6 +181,7 @@ public sealed partial class GraphLowerer
                 batchLevel = unit.Level;
             }
 
+            _alloc.Level = unit.Level;
             FreeDeadValues(deferred, unit.Level);
             CollectInputStatistics(unit, after: false);
             _batchCapturing = !unit.IsView;

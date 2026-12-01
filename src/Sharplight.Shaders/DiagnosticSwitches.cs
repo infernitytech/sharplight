@@ -15,6 +15,8 @@ namespace Sharplight.Shaders;
 /// <item><c>SHARPLIGHT_NO_DUAL=1</c>: do not fuse gate/up matmul pairs into one dual matvec.</item>
 /// <item><c>SHARPLIGHT_NO_LAUNCH_BATCH=1</c>: emit every generated elementwise / copy kernel as its own launch instead of running the
 /// small independent ones of a dependency level as one launch.</item>
+/// <item><c>SHARPLIGHT_ARENA_FRESH_LEVELS=n</c>: the activation arena avoids bytes freed within n dependency levels (default 2; 0 = plain
+/// first fit); <c>SHARPLIGHT_ARENA_FRESH_VALUES=0</c>: only scratch tensors avoid them (#589).</item>
 /// <item><c>SHARPLIGHT_NO_TOPK_REGISTER_ROW=1</c>: the router top-k keeps per-lane sorted lists instead of the row in registers.</item>
 /// <item><c>SHARPLIGHT_NO_GROUPED_KEY_HEADS=1</c>: materialize the in-place head repeats (Tile) of a delta rule's q / k instead of
 /// reading key head h / repeats in the kernel.</item>
@@ -257,6 +259,19 @@ internal static class DiagnosticSwitches
     /// (off with <c>SHARPLIGHT_NO_CONCAT_IN_PLACE=1</c>).
     /// </summary>
     public static bool ConcatInPlace { get; } = !IsSet("SHARPLIGHT_NO_CONCAT_IN_PLACE");
+
+    /// <summary>
+    /// The activation arena avoids bytes freed within this many dependency levels where other free memory fits (<c>ActivationAllocator</c>,
+    /// #589: fewer write-after-read hazards between independent launches, so larger launch batches; default 2,
+    /// <c>SHARPLIGHT_ARENA_FRESH_LEVELS=0</c> = plain first fit).
+    /// </summary>
+    public static int ArenaFreshLevels { get; } = int.Parse(Read("SHARPLIGHT_ARENA_FRESH_LEVELS") ?? "2", CultureInfo.InvariantCulture);
+
+    /// <summary>
+    /// Values, not only scratch tensors, avoid freshly freed arena bytes (in free blocks only; off with <c>SHARPLIGHT_ARENA_FRESH_VALUES=0</c>,
+    /// which keeps the arena sizes of plain first fit more closely, #589).
+    /// </summary>
+    public static bool ArenaFreshValues { get; } = Read("SHARPLIGHT_ARENA_FRESH_VALUES") != "0";
 
     /// <summary>
     /// Concatenations that repeat another one's in-place input at the same slice, with disjoint live ranges, reuse that concatenation's

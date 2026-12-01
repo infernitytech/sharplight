@@ -1,0 +1,74 @@
+# #589 arena survey: CUDA, --fast-precision, b1, 70 ONNX models; activation arena MB (sum over programs) and hazard batches (sum over recorded orders)
+# plain = SHARPLIGHT_ARENA_FRESH_LEVELS=0 (main #587); scratch = FRESH_LEVELS=2 FRESH_VALUES=0; default = FRESH_LEVELS=2 (scratch + values in free blocks)
+# scratch column measured before merging #587 (yolov10n / yolo11n-face stem differs), plain/default after
+model                                        plain MB    scratch    default    plain   scr.   def.
+mobilenetv2-12                                   6.69       6.69       6.69       66     66     66
+resnet50-v1-12                                  14.07      14.07      14.07       87     85     85
+segformer-b0                                   132.19     132.38     140.77      157    157    158
+arcface-w600k-r50                               20.87      20.87      20.87      149    147    147
+arcfaceresnet100-8                              19.52      19.52      19.52      300    298    298
+bert-base-uncased.model                          2.03       2.03       2.03      162    162    162
+bert-base-uncased.model_fp16                     2.05       2.05       2.05      238    238    238
+bert-base-uncased.model_q4                       2.03       2.03       2.03      162    162    162
+bert-base-uncased.model_quantized                2.03       2.03       2.03      334    334    334
+bertsquad-12                                     9.58       9.58       9.97      314    314    314
+candy-9                                         32.34      32.34      32.34       92     92     92
+deberta-v3-small                                20.13      20.13      20.13      130    130    130
+densenet-9                                      14.05      13.18      13.18      367    367    367
+depth-anything-v2-base                          30.29      30.29      30.29      248    242    241
+detr-panoptic                                  148.55     148.55     148.15      391    382    379
+distilbart-cnn.decoder_model_merged              1.46       1.46       1.46      235    235    235
+distilbart-cnn.encoder_model                     1.12       1.12       1.08      114    114    114
+dpt-hybrid-midas                               134.48     134.48     153.35      483    475    475
+emotion-ferplus-8                                6.45       6.45       6.45       30     30     30
+fasterrcnn-12-photo                            607.95     607.95     616.86      506    209    212
+fasterrcnn-12                                  607.95     607.95     616.86      506    209    212
+florence2-base.decoder_model_merged              1.32       1.32       1.32      247    247    247
+florence2-base.embed_tokens                      0.00       0.00       0.00        1      1      1
+florence2-base.encoder_model                     0.84       0.84       0.81      114    114    114
+florence2-base.vision_encoder                   56.73      56.73      56.73      574    574    574
+gemma3-270m                                      1.07       1.07       1.08      312    312    312
+gliner-small                               (did not run on CUDA)
+gpt2-lm-head-10                                 17.90      17.90      17.89      245    245    245
+grounding-dino-tiny                        (did not run on CUDA)
+kokoro-82m                                 (did not run on CUDA)
+lfm2-350m                                        1.16       1.16       1.14      231    231    231
+maskrcnn-12-photo                              806.86     806.86     838.23      566    269    270
+maskrcnn-12                                    806.86     806.86     838.23      566    269    270
+mobilevitv2                                     25.34      25.34      25.34      896    897    893
+modernbert-base                                  4.38       4.38       4.44      490    490    490
+modnet                                          20.22      20.22      20.62      130    127    127
+openunmix-vocals                                 4.10       4.10       4.10      914    914    914
+phi35-mini-q4f16                                 0.17       0.17       0.17      259    259    259
+ppocrv5-det                                     65.95      65.95      65.95      193    162    159
+qwen2.5-0.5b.model_fp16                          0.61       0.61       0.62      679    679    679
+qwen2.5-0.5b.model_q4                            0.61       0.61       0.62      583    583    582
+qwen2.5-0.5b.model_quantized                     0.62       0.62       0.62      893    893    893
+resnet101-duc-12                               320.64     320.64     321.28      168    168    167
+resnet18-v1-7                                    7.30       7.30       7.30       40     40     40
+retinanet-9                                     86.17      86.17      86.17      245    208    214
+roberta-base                                     3.29       3.29       3.29      170    170    170
+roberta-seqcls-9                                 0.57       0.57       0.57      165    165    165
+rtmpose-m                                        8.26       7.74       7.74      125    122    121
+scrfd-10g                                       45.88      45.88      45.88       89     78     77
+shufflenet-v2-12                                 4.44       4.49       4.49      101    101    100
+ssd-10                                         127.82     127.82     127.82       87     73     73
+super-resolution-10                             39.34      39.34      39.34        6      6      6
+t5-small.decoder_model_merged                    0.38       0.38       0.39      182    182    182
+t5-small.encoder_model                           0.54       0.54       0.57      157    157    157
+tinyyolov2-8                                    15.92      15.92      15.92       22     22     22
+trocr-small-printed.decoder_model_merged         0.20       0.20       0.20      228    228    228
+trocr-small-printed.encoder_model               11.54      11.54      11.54      162    162    162
+u2netp                                         159.49     138.85     159.49      236    237    235
+uvdoc                                           26.84      27.80      26.84      146    139    139
+version-rfb-320                                  5.57       5.57       5.57       42     41     41
+vit-gpt2-caption.decoder_model_merged            0.90       0.90       0.95      502    502    502
+vit-gpt2-caption.encoder_model                   7.86       7.86       7.86      174    174    174
+vitpose-base                                    17.42      17.42      17.13      176    176    176
+yolo11n-face                                    18.61      18.61      18.61      122    119    115
+yolo26n                                         18.61      18.61      18.71      142    137    133
+yolov3-12                                       50.88      50.88      50.88      139    138    135
+yolov8n-seg                                     47.90      47.90      45.31      101     91     92
+zipformer-encoder                                2.16       2.16       2.18      971    971    971
+vit-base-patch16-224                             7.86       7.86       7.86      176    176    176
+yolov10n                                        16.87      16.87      18.84      121    117    110
