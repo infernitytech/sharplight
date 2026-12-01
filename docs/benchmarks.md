@@ -27193,7 +27193,38 @@ that are also a graph output (no fold), against the CPU oracle; each case assert
 softmax / reduce did not (or the reverse). `BatchMatMulTests.LargeTiles` / `LargeTilesOddN` (transposed A as in RAFT, edges that are not
 tile multiples, an odd N for the scalar stores). On CUDA: SoftmaxWeightedSumTests, BatchMatMulTests and ReduceTests 42 / 42; RowOpTests,
 FusionTests, ElementwiseTests, GeneralNumericTests, FullAttentionTests, ConcatSliceConvTests, RowsSplitTests, ConvTests and MatMulTests
-511 / 511. Vulkan was not run (no working Vulkan ICD on this host): #466.
+511 / 511. Vulkan was not run (no working Vulkan ICD on this host): §228.6.
+
+### 228.6 Vulkan (RTX PRO 6000 Blackwell Max-Q, driver 610.57.04, #466) (2026-12-01)
+
+One build (main at 67664cf4, so with #464's tensor-core bmm) and the switches as arms, 4 rounds with the arm order swapped, every arm warmed
+up first, 30 runs each; `bench/results/s228/vulkan/` (`ab.py`, `ab.jsonl`, `table.py`, `profile-*.table`). raft-large b1, minima of the
+rounds in ms (GPU / wall):
+
+| arm | strict | fast |
+|---|---:|---:|
+| default | 21.00 / 27.06 | 13.45 / 19.68 |
+| `SHARPLIGHT_NO_SOFTMAX_WSUM=1` | 24.08 / 30.36 | 16.62 / 22.77 |
+| `SHARPLIGHT_NO_BMM_LARGE_TILES=1` | 20.94 / 27.16 | 13.43 / 19.62 |
+| both | 24.17 / 30.43 | 16.61 / 22.58 |
+| `SHARPLIGHT_BMM_SPLIT_F16=0` (SIMT bmm, 128 x 128 tiles) | 21.45 / 27.61 | 14.15 / 20.35 |
+| same with `SHARPLIGHT_NO_BMM_LARGE_TILES=1` | 21.73 / 27.86 | 14.31 / 20.40 |
+
+- **softmax_wsum**: GPU time -12.8 % strict, -19.1 % fast. Profiled per pass: 3.36 → 0.23 ms strict, 3.65 → 0.17 ms fast (minima per
+  launch: densify 45 + softmax 74 + Mul 68 + reduce 74 µs → 12-14 µs). 25 registers. Parity ok (strict), worst RMS equal to 8 digits.
+- **128 x 128 bmm tiles**: raft's bmm no longer reaches them by default, because the split-f16 / scaled-f16 GEMM of #464 takes it (516 /
+  244 µs), so that switch alone changes nothing there. On the SIMT bmm the launch goes 1158 → 947 µs (-18 %), raft-large -1.3 %
+  strict / -1.1 % fast. Devices without f16 tensor cores, batched products and K % 32 != 0 still take this path.
+  `BenchTests.Bmm`, simt form, µs per launch, 64 x 64 → 128 x 128: 7800 x 256 x 7800 1130 → 926, 4096 x 256 x 4096 293 → 245,
+  4096 x 64 x 4096 79.4 → 77.5; smaller cases are below the rule and unchanged. 128 x 128 is not slower in any case.
+- **Pipeline statistics** (`SHARPLIGHT_VK_PIPELINE_STATS=1`): 128 x 128 x BK 32 (33024 B shared) uses 155 registers in raft, 156 and 169 in
+  the two `LargeTiles` tests, with no local memory, so no spills; 64 x 64 uses 48. Binary 52-57 KB against 7.7-9.0 KB.
+- **Others** (default / no wsum / no large tiles, GPU min ms): segformer-b0 b1 strict 1.60 / 1.58 / 1.59, b8 strict 9.10 / 8.79 / 9.06 (the
+  8.79 is one round of four, the rest 9.12-9.24) and fast 7.62 / 7.63 / 7.58; vit-base b1 strict 1.68 / 1.68 / 1.69, b8 strict 6.61 /
+  6.62 / 6.62, fast 3.31 / 3.31 / 3.32; maskrcnn-12 strict 7.27 / 7.27 / 7.28, fast 5.75 / 5.75 / 5.74. Unchanged within the noise.
+- **Tests** (Sharplight.Vulkan.Tests): SoftmaxWeightedSumTests, BatchMatMulTests, ReduceTests, RowOpTests and FusionTests 188 / 188, none
+  skipped, on the RTX PRO 6000 and on the RADV iGPU. The two `LargeTiles` tests ran the 128 x 128 kernel on the RTX PRO 6000.
+- Not measured: an RTX 4090 (no such GPU on this host).
 
 ## 229. Chunked scan on Vulkan and on 128 SMs: state plan by compute units (16 or 32 columns × 8 subgroups while the workgroups fit), register state split on Vulkan, SSD prep head blocks by compute units (`delta_chunk_state` Vulkan T = 2048 / 8192: granite-4.0-h-350m 274 → 159 / 1191 → 646 µs, granite-4.0-h-tiny Q8_0 263 → 189 / 1152 → 798, Qwen3.5-0.8B 367 → 201 / 1378 → 857, Qwen3.6-35B-A3B 367 → 271 / 1451 → 1056; CUDA Qwen3.5-0.8B 333 → 203; Vulkan logits byte-identical) (RTX 4090) (2026-11-30)
 
