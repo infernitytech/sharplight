@@ -499,9 +499,7 @@ public sealed partial class GraphLowerer
         }
 
         macros["SL_A16_MV"] = "1";
-        bool fp8 = type == DataType.F8E4M3 || type == DataType.F8E4M3_B32 || type == DataType.F8E4M3_B128 || type == ShaderTypes.F8E4M3_B32R
-                   || type == ShaderTypes.F8E4M3_B128R || type == ShaderTypes.F8E4M3_B128G;
-        if (fp8)
+        if (type == DataType.F8E4M3 || IsFp8Weight(type))
         {
             macros["SL_A16_SK"] = "1";
         }
