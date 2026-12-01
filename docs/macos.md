@@ -274,6 +274,14 @@ The next main run, [46571315969](https://github.com/infernitytech/sharplight/act
 in 46562521952. Metal was green in both runs. So this is not a deterministic result of #581, and no commit between 08fb7c97 and fd0565ef
 touches `indexer.slang`, `radix_select.slang` or their lowering. On a read of `index_select` / `radix_select.slang`, every shared-memory
 handoff has a barrier. A reproduction would be needed to say more. If it shows up again, the next step is listed in #591.
+
+Repetition (#591): no newer main run than 46571315969 at the start of #591, so neither failure recurred. The `macos-vulkan` job got two temporary steps
+(continue-on-error) after the remaining suite: "IndexerTopK candidate cases, repeated" runs `IndexerTopKRepeatCompressedTests` /
+`IndexerTopKRepeatSparseTests` (explicit theories, the 4 + 3 candidate cases of the two tests, `SHARPLIGHT_TOPK_ROUNDS=20` rounds, xunit
+counts "vulkan-topk-repeat") in one process, and "5 fresh processes" one round each ("vulkan-topk-fresh-1..5"). An int32 mismatch in
+`Diff.Check` now reports how many entries and rows differ, the whole failing row on both devices and the same row of every other int32 output
+(here the first `IndexerTopK`'s candidates, with "(= cpu)" when they match): a stale candidates row, a row left unwritten (whole row
+differs) and a wrong L look different there. The follow-up issue reads the run and removes the steps and the test file.
 `read_ci_results.py --tests` output: artifacts `logs/macos-ci-582-run46562521952-tests.txt` and `logs/macos-ci-590-run46571315969-tests.txt`.
 
 #### MoltenVK core: about 247 failed tests, every run since #549 (#580)

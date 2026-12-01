@@ -18,6 +18,8 @@ import xml.etree.ElementTree as ElementTree
 
 MAX_FAILURES = 80
 MESSAGE_CHARS = 200
+# Diff.Check's int32 mismatches append " | rows: ..." (the failing row on both devices, the other int32 outputs' row, #591): kept longer.
+ROWS_MESSAGE_CHARS = 900
 ANNOTATION_CHARS = 4000
 MAX_ERRORS = 10
 
@@ -28,6 +30,11 @@ def escape(text):
 
 def one_line(text):
     return " ".join(text.split())
+
+
+def message_of(node):
+    text = one_line(node.findtext("failure/message") or "")
+    return text[:ROWS_MESSAGE_CHARS if " | rows: " in text else MESSAGE_CHARS]
 
 
 def short_name(name):
@@ -85,11 +92,13 @@ def main(paths):
             print(f"=== {name}: no result file")
             continue
         root = ElementTree.parse(path).getroot()
-        totals = {key: 0 for key in ("total", "passed", "failed", "skipped", "errors")}
+        totals = {key: 0 for key in ("total", "passed", "failed", "skipped", "not-run", "errors")}
         for assembly in root.iter("assembly"):
             for key in totals:
                 totals[key] += int(assembly.get(key) or 0)
         line = f"{name}: total {totals['total']}, passed {totals['passed']}, failed {totals['failed']}, skipped {totals['skipped']}"
+        if totals["not-run"]:
+            line += f", not run {totals['not-run']}"
         if totals["errors"]:
             line += f", errors {totals['errors']}"
         counts.append(line)
@@ -97,12 +106,12 @@ def main(paths):
         failed = [test for test in root.iter("test") if test.get("result") == "Fail"]
         lines = []
         for test in failed:
-            message = one_line(test.findtext("failure/message") or "")[:MESSAGE_CHARS]
+            message = message_of(test)
             print(f"FAIL {test.get('name')} | {message}")
             lines.append(f"{short_name(test.get('name') or '')} | {message}")
         # Errors outside of tests (assembly or collection failures) leave no failed test behind.
         for error in root.iter("error"):
-            message = one_line(error.findtext("failure/message") or "")[:MESSAGE_CHARS]
+            message = message_of(error)
             print(f"ERROR {error.get('type')} {error.get('name') or ''} | {message}")
             lines.append(f"[{error.get('type')}] {error.get('name') or ''} | {message}")
         if lines:

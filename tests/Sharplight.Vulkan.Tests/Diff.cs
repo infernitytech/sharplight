@@ -214,7 +214,7 @@ internal static class Diff
                     {
                         if (a[i] != b[i])
                         {
-                            Assert.Fail($"{op} {what} step {si} output {name}[{i}]: vulkan {a[i]} != cpu {b[i]}");
+                            Assert.Fail($"{op} {what} step {si} output {name}[{i}]: vulkan {a[i]} != cpu {b[i]}" + IntRows(g, vk, cpu, name, v, i, a, b, p.Symbols));
                         }
                     }
 
@@ -263,6 +263,59 @@ internal static class Diff
         }
         Results.AddOrUpdate(op, (maxAbs, maxScaled, 1), (_, o) => (Math.Max(o.MaxAbs, maxAbs), Math.Max(o.MaxScaled, maxScaled), o.Cases + 1));
         return maxAbs;
+    }
+
+    /// <summary>
+    /// The context of an int32 mismatch (#591; the first mismatch alone does not tell a stale input from an unwritten row): how many entries and
+    /// rows (last axis) differ, the whole failing row on both devices, and the same row of every other int32 output with as many rows (e.g. the
+    /// candidates a selection chose among). Starts with " | rows" so that tools/xunit-annotations.py keeps it in the annotation.
+    /// </summary>
+    private static string IntRows(ComputeGraph g, CompiledModel vk, CompiledModel cpu, string name, Value v, long first, int[] a, int[] b,
+        IReadOnlyDictionary<string, long> symbols)
+    {
+        long width = v.Shape.Rank > 1 ? v.Shape.Resolve(symbols)[^1] : a.Length;
+        if (width <= 0)
+        {
+            return "";
+        }
+
+        long row = first / width, rows = a.Length / width;
+        long entries = 0;
+        var badRows = new SortedSet<long>();
+        for (long i = 0; i < a.Length; i++)
+        {
+            if (a[i] != b[i])
+            {
+                entries++;
+                badRows.Add(i / width);
+            }
+        }
+
+        static string Row(int[] x, long r, long w) => "[" + string.Join(",", x.AsSpan((int)(r * w), (int)w).ToArray()) + "]";
+        var text = new System.Text.StringBuilder();
+        text.Append($" | rows: {entries} of {a.Length} entries differ in {badRows.Count} of {rows} rows ({string.Join(",", badRows.Take(8))}");
+        text.Append(badRows.Count > 8 ? ",...)" : ")");
+        text.Append($"; {name} row {row}: vulkan {Row(a, row, width)} cpu {Row(b, row, width)}");
+        foreach (var (other, o) in g.Outputs)
+        {
+            if (other == name || o.Type != DataType.I32 || o.Shape.Rank < 2)
+            {
+                continue;
+            }
+
+            long n = o.Shape.Elements(symbols), w = o.Shape.Resolve(symbols)[^1];
+            if (w <= 0 || n / w != rows)
+            {
+                continue;
+            }
+
+            var x = new int[n];
+            var y = new int[n];
+            vk.GetOutput<int>(other, x); cpu.GetOutput<int>(other, y);
+            text.Append($"; {other} row {row}: vulkan {Row(x, row, w)}" + (x.AsSpan().SequenceEqual(y) ? " (= cpu)" : $" cpu {Row(y, row, w)}"));
+        }
+
+        return text.ToString();
     }
 
     public static double Check(string op, ComputeGraph g, Step step, double atol = 1e-4, double rtol = 1e-4, long maxTokens = 64, long ctx = 64, string? what = null,
