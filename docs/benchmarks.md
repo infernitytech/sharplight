@@ -30187,3 +30187,60 @@ within the noise of 1 %.
 ```
 BASE=<80a7fd90 OnnxBench.dll> bench/results/s505/ab.sh out.jsonl 6 40 survey/maskrcnn-12-photo.json; python3 bench/results/s505/summarize.py out.jsonl
 ```
+
+## 274. Multi-node: engine decode micro-batches with one GPU per stage (#442): two lanes of as many slots as the single batch 1.66-1.86x one lane over 2 stages (Qwen3-8B Q4_K_M 2,654 → 4,397 tok/s, Qwen3-0.6B Q8_0 9,756 → 17,789), lanes of half the batch +7 % to +42 % or, on 8B at 16 slots, -24 % (5-8-row step cliff); `microBatches` stays 1 by default (2x RTX PRO 4500 Blackwell, CUDA) (2026-12-01)
+
+Issue #442, follow-up of §217 (whose GPU run shared one GPU between both stages). 68a2a82ba96a, two RTX PRO 4500 Blackwell (32 GB, 82 SMs,
+200 W) on one host: stage 1 is the coordinator's local CUDA stage on GPU 0 (`PipelineBench`), stage 2 a `sharplight segment-worker
+--provider cuda` on GPU 1 over loopback TCP (default even split, sampling on the last stage). "One GPU" is the same bench in one process on
+GPU 0 (no worker). `PipelineBench --engine S --slots S --groups 1,2`: S concurrent greedy requests of 64 random prompt tokens and 128
+generated tokens through an `InferenceEngine` with 1 or 2 lanes, the S slots split over the lanes (as hosted `microBatches` does); tok/s
+over the whole round including prefill, 10 rounds after a warm-up, median; ITL median per request. Two runs on different processes (r1 / r2,
+`bench/results/s442/run.sh <model> <tag> <round>`), tables by `bench/results/s442/summary.py`.
+
+| model, form | slots | 1 lane (S slots) tok/s | 2 lanes (S/2 each) tok/s | 2 lanes / 1 lane | ITL 1 lane → 2 lanes |
+|---|---:|---:|---:|---:|---:|
+| Qwen3-0.6B Q8_0, 2 GPUs | 16 | 5,854 / 5,914 | 7,115 / 7,066 | 1.20x | 2.56 → 2.15 ms |
+| | 32 | 9,659 / 9,852 | 11,013 / 10,860 | 1.12x | 3.09 → 2.71 ms |
+| | 64 | 12,276 / 12,797 | **17,326 / 18,251** | 1.42x | 4.7 → 3.3 ms |
+| Qwen3-0.6B Q8_0, one GPU | 16 | 7,186 / 7,170 | 6,559 / 6,173 | 0.89x | 2.13 → 2.42 ms |
+| | 32 | 11,550 / 11,504 | 9,317 / 9,166 | 0.80x | 2.59 → 3.26 ms |
+| | 64 | 14,620 / 14,637 | 13,643 / 13,595 | 0.93x | 4.04 → 4.34 ms |
+| Qwen3-8B Q4_K_M, 2 GPUs | 16 | 1,699 / 1,707 | 1,286 / 1,270 | **0.75x** | 8.7 → 11.7 ms |
+| | 32 | 2,675 / 2,632 | 2,851 / 2,874 | 1.08x | 10.5 → 9.7 ms |
+| | 64 | 3,342 / 3,348 | **4,409 / 4,384** | 1.32x | 16.4 → 12.2 ms |
+| Qwen3-8B Q4_K_M, one GPU | 16 | 1,805 / 1,809 | 858 / 864 | 0.48x | 8.3 → 17.6 ms |
+| | 32 | 2,655 / 2,656 | 2,017 / 2,095 | 0.78x | 10.5 → 13.9 ms |
+| | 64 | 3,434 / 3,397 | 2,897 / 2,920 | 0.85x | 16.0 → 19.2 ms |
+
+Lanes with as many slots each as the single batch (more slots in total), two GPUs, from the same runs:
+
+| model | 1 lane of 16 → 2 lanes of 16 | 1 lane of 32 → 2 lanes of 32 | one GPU, 32 / 64 slots |
+|---|---:|---:|---:|
+| Qwen3-0.6B Q8_0 | 5,884 → 10,937 (1.86x) | 9,756 → 17,789 (1.82x) | 11,527 / 14,629 |
+| Qwen3-8B Q4_K_M | 1,703 → 2,863 (1.68x) | 2,654 → 4,397 (1.66x) | 2,656 / 3,416 |
+
+- As §88 / §214 predicted: a GPU decode step barely shrinks with its rows (Qwen3-8B Q4_K_M worker stage 4.0 ms at 16 rows, 4.8 ms at 32,
+  7.1 ms at 64; whole-model steps in one process 7.8 / 9.8 / 14.3 ms at 16 / 32 / 64 rows), so halving the batch buys little time per
+  step and two lanes of half the batch gain only where the step does shrink (64 slots: 1.32-1.42x). Lanes as large as the single batch
+  overlap the stages: 1.66-1.86x of one lane over 2 stages (the stage round trip adds 0.3-0.6 ms of overhead per execution and the two
+  stages are not exactly equal, so 2x is not reached).
+- Qwen3-8B at 16 slots loses with two lanes (0.75x): lanes of 8 rows hit the CUDA 5-8-row step, which is slower than a 9-16-row step on
+  this GPU (#599; `bench/results/s442/q8b-rows-skinny.txt`, one process: 4 rows 7.50 ms, 6 / 8 rows 9.74 / 9.99 ms on the skinny GEMM
+  (11.27 ms at 8 with `SHARPLIGHT_CUDA_KQ_SKINNY=0`), 9 / 12 / 16 rows 7.82 / 7.92 / 8.07 ms on the native gemm_kq).
+- In one process lanes only cost (0.48-0.93x): the two lanes' steps compete for the same GPU (as §88 and §217 found).
+- Against one GPU: a pipeline over two GPUs with two lanes gives 1.28x (8B, 64 slots: 4,397 vs 3,416) to 1.22x (0.6B) of one GPU at the
+  same slot count, and 1.54-1.66x of one GPU at half the slots (each lane's size). Two replicas of the model (one per GPU, 2 x 2,656 = 5,312 tok/s
+  at 32 slots each for the 8B) would still beat it; a pipeline over GPUs pays where the model does not fit one GPU.
+
+Default: `microBatches` stays 1. The hosted / `ChatModelOptions.MicroBatches` lanes split the model's slots, which is the "2 lanes (S/2
+each)" column: it gains 1.08-1.42x at 32-64 slots but loses 25 % at 16 slots on the 8B (and would lose in one process). Configure
+`microBatches` = number of stages when each lane keeps ≥ 16 slots (better: raise `slots` with the lanes so each lane keeps the single batch's
+size, 1.66-1.86x); an automatic rule (lanes = stages while slots / lanes ≥ 16) is left until the 5-8-row cliff (#599) is gone.
+
+```
+CUDA_VISIBLE_DEVICES=1 sharplight segment-worker <model> --provider cuda --listen 127.0.0.1:7191 &
+CUDA_VISIBLE_DEVICES=0 PipelineBench <model> --workers 127.0.0.1:7191 --provider cuda --slots S --sizes S/2,S --groups 1,2 --engine S \
+  --gen 128 --reps 50 --prefill 128 --chunks 128 --tokens 8          # one GPU: the same without --workers
+bench/results/s442/run.sh ~/models/gguf/Qwen3-8B/Qwen3-8B-Q4_K_M.gguf q8b 1; python3 bench/results/s442/summary.py
+```

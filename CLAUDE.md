@@ -509,7 +509,9 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   micro-batches over a pipeline; `ChatModelOptions.MicroBatches`, hosted `microBatches`, `serve --micro-batches`). The first lane is the
   engine callers hold; its `_lanes` lists the others, which share its `EngineMetrics` and request ids. Scheduler code must use the lane's own
   `OwnContextLength` / `_slots`, not the engine-wide `ContextLength` / `SlotCount`. `PipelineBench --engine N --gen G` measures serving;
-  `MinTokens` there would sample on the host (EOS mask) and return full logits rows.
+  `MinTokens` there would sample on the host (EOS mask) and return full logits rows. GPU stages (#442, §274: one GPU each, `CUDA_VISIBLE_DEVICES`
+  per process; `bench/results/s442/run.sh`): lanes pay only with ≥ 16 slots each (2 lanes of the single batch's size 1.66-1.86x), so
+  `microBatches` stays 1 by default.
 - Multi-node RDMA (#58, docs/multinode.md "Transport"): `RdmaSegmentTransport` binds rdma-core verbs by P/Invoke with hard-coded ABI
   offsets (`VerbsNative`; re-check with `tools/rdma-layout-check.c` against new headers). No machine has an RDMA NIC or root for
   Soft-RoCE, so the tests run on the in-process `FakeRdmaProvider`; `RealDeviceCarriesFrames` skips without a device. `IsSupported` also creates a probe queue pair: GitHub's hosted runners have
