@@ -1,3 +1,4 @@
+using Sharplight.Cuda;
 using Sharplight.Graph;
 using Sharplight.Runtime;
 using Sharplight.Tensors;
@@ -11,10 +12,16 @@ namespace Sharplight.Vulkan.Tests;
 /// oracle at TF32-class tolerances: tiles with one to four blocks per subgroup, partial tiles, groups, strides, dilation, no padding,
 /// K splits, a symbolic batch, magnitudes far outside f16's range, channels whose magnitudes grow and shrink along K (the block scale
 /// moves and converts the accumulators), all-zero channels and a fused residual epilogue. Each case checks that the scaled kernel ran
-/// where the device has f16 matrices.
+/// where it is on (by default on CUDA; with <c>SHARPLIGHT_CONV_CL_SCALED=1</c> on Vulkan too, where the default runs conv_cm's scaled
+/// form, #468) and the device has f16 matrices.
 /// </summary>
 public sealed class ConvChannelsLastScaledTests
 {
+    /// <summary>Whether the test device's fast-precision convolutions may take the scaled form (the lowering's default, or the toggle).</summary>
+    internal static bool Enabled => FeatureToggles.Read("SHARPLIGHT_CONV_CL_SCALED") is { } toggle
+        ? toggle != "0"
+        : Gpu.Device!.Info.Provider == CudaProvider.ProviderName;
+
     private static Value Conv(TG tg, Value x, int c, int o, int k, int stride, int pad, int groups, int dilation = 1, string? name = null)
     {
         var w = tg.RandW("w" + tg.Weights.Count, DataType.F32, 0.5f / MathF.Sqrt(c / groups * k * k), o, c / groups, k, k);
@@ -57,7 +64,7 @@ public sealed class ConvChannelsLastScaledTests
             ConvChannelsLastTests.SetProfile(segment);
         });
         var features = Gpu.Device!.Info.Features;
-        if (features.Contains(DeviceFeatures.MatrixF16) && features.Contains(DeviceFeatures.Float16) && segment is not null
+        if (Enabled && features.Contains(DeviceFeatures.MatrixF16) && features.Contains(DeviceFeatures.Float16) && segment is not null
             && ConvChannelsLastTests.LaunchNames(segment) is { } names)
         {
             Assert.True(names.Any(n => n.Contains("scaled-f16 channels-last", StringComparison.Ordinal)), $"no scaled conv_cl among: {string.Join("; ", names)}");

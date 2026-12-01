@@ -150,7 +150,7 @@ public sealed partial class GraphLowerer
     private ConvChannelsLastForm? ChooseConvChannelsLast(Node n)
     {
         // Fast matrix precision: the scaled f16 form, for the convs conv_cm's scaled form (PARTS 4, HI_ONLY) would take (by default on
-        // CUDA only: benchmarks §227).
+        // CUDA only, benchmarks §227: on NVIDIA Vulkan it wins at resnet50 b8 and loses up to 37 % elsewhere, §265).
         bool scaled = !_opt.Compile.AllowReducedPrecision && FastMatrixProducts && (DiagnosticSwitches.ConvChannelsLastScaled ?? _compiler.CompilesCuda(_opt.Target))
                       && _opt.Has(DeviceFeatures.MatrixF16) && _opt.Has(DeviceFeatures.Float16) && _opt.Compile.SplitHalfMatMul
                       && DiagnosticSwitches.ConvSplitHalf && !DiagnosticSwitches.ConvNoTapMajor && n.Inputs.Length > 1 && n.Inputs[1].Type == DataType.F32;

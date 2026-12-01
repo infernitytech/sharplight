@@ -1246,7 +1246,7 @@ internal static class DiagnosticSwitches
 
     /// <summary>
     /// Whether fast-precision convolutions (<c>MatrixPrecision.Fast</c>) run conv_cl's scaled form over channels-last f16 activations
-    /// with per-item exponents where it applies: unset, on CUDA C++ targets only (not yet measured on Vulkan); <c>SHARPLIGHT_CONV_CL_SCALED=1</c>
+    /// with per-item exponents where it applies: unset, on CUDA C++ targets only (slower at batch 1 on NVIDIA Vulkan, benchmarks §265); <c>SHARPLIGHT_CONV_CL_SCALED=1</c>
     /// on every target, <c>=0</c> nowhere (conv_cm's scaled form with f32 activations).
     /// </summary>
     public static bool? ConvChannelsLastScaled { get; } = FeatureToggles.Read("SHARPLIGHT_CONV_CL_SCALED") is { } scaled ? scaled != "0" : null;

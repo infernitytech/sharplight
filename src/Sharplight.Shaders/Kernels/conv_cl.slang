@@ -7,8 +7,8 @@
 //                  the next K step's global loads are in registers during this step's products: TBK = 32 with two shared
 //                  buffers (one barrier per step), or TBK = 64 with one (CL_SINGLE, two barriers per step). y [N, O, HO, WO] f32, dense per batch item (Y_GAP, conv_epilogue.slang) (+ bias, fused epilogue), stored along the pixels through
 //                  the A tiles; SPLITK > 1 writes partials [SPLITK][N][O][HO*WO] for conv_splitk_reduce (conv.slang).
-//                  Needs CG % 8 == 0 and XS_N, XS_H, XS_W multiples of 8 (16-byte aligned items). X_PARTS > 1: x is a channel
-//                  concatenation read from its parts in place (see ConvParams).
+//                  Needs CG % 8 == 0 and XS_N, XS_H, XS_W multiples of 8 (16-byte aligned items, declared so: LOAD16A /
+//                  STORE16A, #468). X_PARTS > 1: x is a channel concatenation read from its parts in place (see ConvParams).
 //  conv_cl_stage : converts x [N, C, H, W] (strides XS_*, XFMT f32 / f16 / bf16) to the channels-last 16-bit layout, channel
 //                  range [C_OFF, C_OFF + C) of a tensor with strides OS_N, OS_H, OS_W (channel stride 1): one convolution's
 //                  input, or one part of a channel concatenation that only convolutions read. Each thread converts V (8 or 16)
@@ -134,7 +134,7 @@ void conv_cl_stage(uint3 dtid : SV_DispatchThreadID, uniform StageParams p)
         }
         *(uint8_t*)(uint64_t(p.xe) + uint64_t(n) * (CT / 8 * H * W) + uint64_t((C_OFF + c0) / 8 + part) * (H * W) + r) = uint8_t((asuint(s) >> 23) & 0xFFu);
 #endif
-        p.xs[dst + part] = pack16(v);
+        STORE16A(p.xs + dst + part, pack16(v));
     }
 }
 #endif
@@ -369,7 +369,7 @@ void fetch(ConvParams p, uint g, uint mBase, uint k0, uint kEnd, uint tid, Pixel
         a[it] = 0;
         if (a_inside(mBase, tid, it, s))
         {
-            a[it] = p.w[a_index(g, mBase, k0, tid, it)];
+            a[it] = LOAD16A(p.w + a_index(g, mBase, k0, tid, it));
         }
     }
     [ForceUnroll]
@@ -379,7 +379,7 @@ void fetch(ConvParams p, uint g, uint mBase, uint k0, uint kEnd, uint tid, Pixel
         be[it] = 0xFFu;
         if (b_inside(px, it, s))
         {
-            b[it] = *(uint4*)(s.x + (px.base[it] + s.offset) * 2);
+            b[it] = LOAD16A(s.x + (px.base[it] + s.offset) * 2);
 #if SCALED
             be[it] = uint(*(uint8_t*)(uint64_t(p.xe) + uint(px.ebase[it] + (s.dh * W + s.dw) + int(s.c8) * (H * W))));
 #endif
@@ -707,7 +707,7 @@ void conv_cl(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Conv
                     uint o8 = (g * OG + m) / 8;
                     uint4 packed;
                     uint ex = conv_scaled_item(iv, packed);
-                    p.ys[(uint64_t(n) * HW + r) * YS_PS + o8] = packed;
+                    STORE16A(p.ys + (uint64_t(n) * HW + r) * YS_PS + o8, packed);
                     p.ye[uint64_t(n) * YS_EN + uint64_t(o8) * HW + r] = uint8_t(ex);
                 }
             }
@@ -744,7 +744,7 @@ void conv_cl(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Conv
                 uint o8 = (g * OG + m) / 8;
                 uint4 packed;
                 uint ex = conv_scaled_item(iv, packed);
-                p.ys[(uint64_t(n) * HW + r) * YS_PS + o8] = packed;
+                STORE16A(p.ys + (uint64_t(n) * HW + r) * YS_PS + o8, packed);
                 p.ye[uint64_t(n) * YS_EN + uint64_t(o8) * HW + r] = uint8_t(ex);
             }
         }

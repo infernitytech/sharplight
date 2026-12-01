@@ -27060,7 +27060,7 @@ with channel groups of whole 8-value items, now runs conv_cl's scaled form:
   of lane l is pixel it · 32 / KG + l / KG, k group l % KG (as before). Tiles need FragN / WarpsM in 1-4 (every tile the lowering picks).
 - Concatenations stay materialized under Fast (no in-place parts); every scaled conv stages its own input.
 
-Default on CUDA C++ targets only; `SHARPLIGHT_CONV_CL_SCALED=1` enables it on Vulkan too (not measured, #468), `=0` disables it.
+Default on CUDA C++ targets only; `SHARPLIGHT_CONV_CL_SCALED=1` enables it on Vulkan too (measured in §265, #468), `=0` disables it.
 `SHARPLIGHT_CONV_CL_MACROS=NAME=v,...` passes experiment macros to the conv kernel.
 
 ### 227.1 Wall time (min ms; `ab.sh`, both rounds; TensorRT from `trt.sh`)
@@ -27100,7 +27100,7 @@ fused residual + ReLU; TF32-class tolerances 2e-3 of the term magnitude; each ca
 rescale, the accumulator factors or the epilogue scales removed. `ConvChannelsLastCodeTests` (new) compiles both kernels' forms to
 SPIR-V and CUDA C++ without a device. On CUDA: ActivationPrecisionTests, ConcatSliceConvTests, Conv1dTests, ConvChannelsLast{Code,Scaled,}Tests,
 ConvEpilogueTests, ConvMatrixTests, ConvTests, NormSplitCopyTests, SplitHalfGemmTests 176 / 176; Sharplight.Cuda.Tests
-ConvChannelsLastCudaTests 4 / 4. Vulkan was not run (no working ICD on this host).
+ConvChannelsLastCudaTests 4 / 4. Vulkan was not run (no working ICD on this host; §265 has it).
 
 ## 228. raft-large: RAFT's convex upsampling as one softmax-weighted-sum launch, 128 x 128 SIMT bmm tiles for the correlation volume (GPU time strict 41.26 → 34.81 ms, -15.6 %; fast 30.30 → 23.82 ms, -21.4 %; outputs as before); its 129 concatenations counted (RTX PRO 4500 Blackwell, CUDA) (2026-11-30)
 
@@ -29514,3 +29514,60 @@ ROUNDS="1 2 3" bench/results/s469/multi.sh "SHARPLIGHT_CONV_CL_SCALED_CONCAT=0" 
 bench/results/s567/exact.sh yolov10n:1 survey/u2netp:1
 bench/results/s567/prof.sh yolov10n 1 1; REF=ref/survey bench/results/s567/prof.sh u2netp 1 1
 ```
+
+## 265. Scaled channels-last convs (conv_cl `SCALED`) on NVIDIA Vulkan (#468): correct, but the default stays off there (resnet50 b8 -4 %, b1 +25 %, mobilenetv2 +31 to 37 %, yolov10n +35 %); 16-byte aligned item accesses speed every conv_cl form up on Vulkan (reduced-precision resnet50 b8 1.43 → 1.10 ms, -23 %) (RTX PRO 6000 Blackwell, Vulkan) (2026-12-01)
+
+Follow-up of §227 / §260. Host fedora-blackwell, RTX PRO 6000 Blackwell Max-Q, driver 610.57.04 (another process held 13.5 GB of the
+GPU, idle). `bench/results/s468/ab.sh` (OnnxBench, 60 runs, min ms, two rounds) → `ab.txt` (Vulkan), `cuda.txt`; "main" is 05382dd3.
+
+**Aligned accesses.** conv_cl's 16-byte items were `*(uint4*)p` loads and `p.ys[i] = v` stores, which Slang emits with the element alignment
+(`Aligned 4`) and NVIDIA's Vulkan compiler splits into 4-byte accesses (§139). The addresses are 16-byte aligned (CUDA reads them as one
+vector already), so conv_cl, conv_cl_stage and `ys_pack` (conv_splitk_reduce, conv_dw, pool) now use `LOAD16A` and the new `STORE16A`
+(common.slang). Of resnet50 b8's gain in the scaled form, with the stage's stores not aligned in any arm: none 1.397, loads 1.374,
+conv_cl's stores 1.256, both 1.229 ms.
+
+| Vulkan, min ms (round 1 / 2) | fast, conv_cm scaled (default) | scaled conv_cl, main | scaled conv_cl, aligned | reduced, main | reduced, aligned |
+|---|---|---|---|---|---|
+| resnet50 b8 | 1.276 / 1.277 | 1.388 / 1.394 | 1.227 / 1.226 | 1.443 / 1.430 | 1.105 / 1.103 (-23 %) |
+| resnet50 b1 | 0.440 / 0.439 | 0.597 / 0.599 | 0.550 / 0.552 | 0.677 / 0.675 | 0.563 / 0.563 (-17 %) |
+| mobilenetv2 b8 | 0.413 / 0.417 | 0.565 / 0.576 | 0.542 / 0.545 | 0.628 / 0.629 | 0.528 / 0.528 (-16 %) |
+| mobilenetv2 b1 | 0.266 / 0.268 | 0.378 / 0.374 | 0.366 / 0.363 | 0.425 / 0.426 | 0.385 / 0.387 (-9 %) |
+| yolov10n b1 | 0.651 / 0.645 | 0.947 / 0.946 | 0.875 / 0.879 | 1.097 / 1.091 | 0.912 / 0.911 (-17 %) |
+| convnext-tiny b8 | 1.979 / 1.966 | 1.973 / 1.979 | 1.957 / 1.954 | 2.731 / 2.724 | 2.702 / 2.696 (-1 %) |
+| convnext-tiny b1 | 0.941 / 0.940 | 0.960 / 0.958 | 0.949 / 0.955 | 1.230 / 1.190 | 1.182 / 1.178 |
+
+The rms against ORT is identical with and without the aligned accesses. The scaled form's rms is at the conv_cm form's level: resnet50
+b8 8.8e-4 / 8.3e-4, b1 8.4e-4 / 7.3e-4, mobilenetv2 2.4e-3 / 2.6e-3, yolov10n 1.08e-2 / 1.19e-2, convnext-tiny b8 7.8e-4 / 7.7e-4. On
+CUDA the change is neutral: fast and reduced precision are within 1 % on all seven (`cuda.txt`; one noisier reduced case, resnet50 b1, +1 to 2 %).
+
+**The Vulkan default stays off** (`ChooseConvChannelsLast` unchanged). On the same GPU CUDA gains from the form (resnet50 b8 1.452 → 0.983,
+b1 0.622 → 0.376 ms; a single round), Vulkan only at resnet50 b8 (-4 %) and convnext-tiny b8 (-1 %). Its conv_cm launches are faster than
+CUDA's to begin with (resnet50 b8 1.28 against 1.45 ms), its conv_cl launches slower. In the b1 profiles (before conv_cl's aligned stores)
+the extra time is in short launches: mobilenetv2's 1x1 expansions 8-10 against 6 µs, its stages 61 µs of 1.30 ms per 3 passes, and
+resnet50's 256→1024 1x1 (unsplit) 16.4 against 8.2 + 4.1 µs (conv_cm with split K). The cause of the launch gap was not isolated.
+
+**Variants tried** (scaled form, min ms, resnet50 b8 / b1 / yolov10n; aligned, default 1.225 / 0.551 / 0.874):
+
+| `SHARPLIGHT_CONV_CL_TILE` | ms |
+|---|---|
+| 2,2,2,64 | 1.252 / 0.540 / 0.829 |
+| 2,1,2,64 | 1.282 / 0.548 / 0.860 |
+| 1,2,2,64 | 1.223 / 0.576 / 0.896 |
+| 2,2,2,32 | 1.574 / 0.557 / 0.865 |
+| 2,1,2,32 | 1.520 / 0.555 / 0.872 |
+| 1,2,2,32 | 1.445 / 0.589 / 0.909 |
+| 2,2,4,32 | 2.175 / 1.061 / 1.476 |
+| 2,1,4,64 | 2.254 / 0.973 / 1.398 |
+| 1,2,4,64 | 2.608 / 1.183 / 1.616 |
+| 1,1,4,64 | 2.806 / 1.240 / 1.694 |
+
+No tile reaches conv_cm's 0.440 / 0.643 ms at b1; FragN 4 is 1.8-2.3x slower throughout. `SHARPLIGHT_CONV_CL_SCALED_TBK=32` (32 K double-buffered)
+is slower or equal (resnet50 b8 1.543, b1 0.567, yolov10n 0.893). The producer-written inputs of §260 help on Vulkan too:
+`SHARPLIGHT_CONV_CL_SCALED_SHARED=0` resnet50 b8 1.339, b1 0.665, yolov10n 1.000; `=stage` 1.307 / 0.641, `=both` 1.261 / 0.556 (resnet50). `SHARPLIGHT_VK_PIPELINE_STATS=1`
+(resnet50 b8, yolov10n; main build) shows no spill: local memory 2^36 exactly, at most 255 registers.
+
+Tests (Vulkan.Tests; ConvChannelsLast{,Scaled,Code}Tests, ConvMatrixTests, ConcatSliceConvTests, ConvTests, ConvEpilogueTests,
+ConvConcatInputTests, ActivationPrecisionTests; 145 cases): pass on Vulkan by default, with `SHARPLIGHT_CONV_CL_SCALED=1`, also with
+`_TBK=32`, `_SHARED=0` or tile 1,2,1,64, and on CUDA. `ConvChannelsLastScaledTests` and `ConvConcatInputTests` now expect the scaled launches
+only where the form is on (they failed on Vulkan's default since #434), so run them with `SHARPLIGHT_CONV_CL_SCALED=1` to cover the kernel on Vulkan. The default run also
+passes on RADV (the host's iGPU, no speed measured).

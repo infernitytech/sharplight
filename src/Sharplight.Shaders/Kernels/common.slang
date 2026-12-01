@@ -591,6 +591,9 @@ uint mxfp4r_scale(uint8_t* table, uint64_t rowBytes, uint row, uint block)
 // Other targets: a plain load.
 #define LOAD16A(p) loadAligned<16>((uint4*)(p))
 #define LOAD16AF(p) loadAligned<16>((float4*)(p))
+// The store of the same kind (p a uint4*, v a uint4): without it NVIDIA's Vulkan compiler splits the store into 4-byte stores (conv_cl's
+// 16-byte items: resnet50 b8 -12 % fast, -23 % reduced precision on an RTX PRO 6000, #468, benchmarks.md section 265).
+#define STORE16A(p, v) storeAligned<16>(p, v)
 
 // Opt-in 16-byte-aligned loads outside the GEMM fetch paths (#189), one switch per kernel family so each can be measured on its
 // own: SL_A16_MV (matmul.slang matvecs), SL_A16_KQ (gemm_kq), SL_A16_SK (matmul_skinny), SL_A16_MQ (mmvq int-dot matvecs),
