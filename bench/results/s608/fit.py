@@ -1,4 +1,4 @@
-"""benchmarks §280 (#608): fit a static duration estimate c + max(bytes / B, flops / F) to the measured per-launch times, then rank
+"""benchmarks §281 (#608): fit a static duration estimate c + max(bytes / B, flops / F) to the measured per-launch times, then rank
 the arms by the critical path under the estimate and under the measured times. usage: fit.py DIR"""
 import sys, os, glob, math, itertools
 sys.path.insert(0, os.path.dirname(__file__)); from cp import *

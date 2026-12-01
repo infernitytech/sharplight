@@ -94,7 +94,9 @@ namespace Sharplight.Shaders;
 /// <c>SHARPLIGHT_SKINNY_MAX_ROWS=n</c>: largest row count it serves at every width (default 16 for N of at least 4096, at most
 /// 64). <c>SHARPLIGHT_SKINNY_CFG=fn,sg,bk</c>: force its weight fragments per workgroup, subgroups per workgroup and K block.
 /// <c>SHARPLIGHT_SKINNY_X16=0</c>: convert f32 activation rows while staging instead of reading the shared f16 copy.
-/// <c>SHARPLIGHT_SKINNY_DIRECT=0</c>: always stage its operands in shared memory (no direct fragment loads).</item>
+/// <c>SHARPLIGHT_SKINNY_DIRECT=0</c>: always stage its operands in shared memory (no direct fragment loads).
+/// <c>SHARPLIGHT_FP8_MATVEC_ROWS=single[,dual]</c> / <c>SHARPLIGHT_HALF_MATVEC_ROWS=single[,dual]</c>: rows up to which plain CUDA compiles keep FP8 /
+/// 16-bit matmuls (gate / up pairs) on the f32 split-K matvec.</item>
 /// <item><c>SHARPLIGHT_GEMM_WAVE=n</c>: tensor-core GEMM tiles assumed to run at once when choosing K splits (default: the
 /// device's compute units, 192 when unknown); <c>fixed</c> restores the earlier 192-tile splits.</item>
 /// <item><c>SHARPLIGHT_ATTN_FE_CAUSAL=0</c>: causal single-sequence prefill attention on the general flash kernel <c>fa</c>
@@ -550,6 +552,15 @@ internal static class DiagnosticSwitches
     /// one transposed xor butterfly over all of a thread's accumulators (same sums bit for bit, fewer shuffles at several rows / columns).
     /// </summary>
     public static bool MatvecTransposedSum { get; } = IsNotZero("SHARPLIGHT_MV_XSUM");
+
+    /// <summary>
+    /// <c>SHARPLIGHT_FP8_MATVEC_ROWS=single[,dual]</c>: rows up to which plain CUDA compiles run block-scaled FP8 matmuls (and gate / up pairs)
+    /// on the f32 split-K matvec instead of the skinny GEMM (0: none), or null for the default (GraphLowerer.PlainMatvecRows).
+    /// </summary>
+    public static long[]? Fp8MatvecRows { get; } = Read("SHARPLIGHT_FP8_MATVEC_ROWS")?.Split(',').Select(v => long.Parse(v, CultureInfo.InvariantCulture)).ToArray();
+
+    /// <summary><c>SHARPLIGHT_HALF_MATVEC_ROWS=single[,dual]</c>: the same for f16 / bf16 weights (default: none).</summary>
+    public static long[]? HalfMatvecRows { get; } = Read("SHARPLIGHT_HALF_MATVEC_ROWS")?.Split(',').Select(v => long.Parse(v, CultureInfo.InvariantCulture)).ToArray();
 
     /// <summary>False keeps small-batch matmuls off the skinny tensor-core GEMM.</summary>
     public static bool SkinnyGemm { get; } = IsNotZero("SHARPLIGHT_SKINNY_GEMM");

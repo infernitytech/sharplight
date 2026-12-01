@@ -823,7 +823,7 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   batches stay for Vulkan / Metal and the issue order. A batch-cost model (Σ of each batch's slowest launch, per-launch times from back-to-back
   repeats) showed the greedy filling within ~0.2-2 % of the best batch schedule; the joins themselves cost 3-5 % on YOLO heads.
   `SHARPLIGHT_CUDA_GRAPH_EDGES=0` = barrier batches. Placement still moves the critical path through write-after-read edges: under edges the rules differ by up to 4.6 % per model (Faster R-CNN
-  §271's rule -4.6 %, resnet101-duc +1.8 %) with no winner across the survey (#605 §279: geomean -0.3 / -0.4 %). So CUDA measures (#608, §280):
+  §271's rule -4.6 %, resnet101-duc +1.8 %) with no winner across the survey (#605 §279: geomean -0.3 / -0.4 %). So CUDA measures (#608, §281):
   `LoweringOptions.PlacementAlternatives` lowers a segment again under each other `ArenaPlacementRule` whose probe (`ActivationAllocator.Probes`)
   chose another place, `PlacementAlternatives.Map` keeps those differing only in arena offsets (rebound to the first lowering's buffers,
   `KernelProgram.PlacementAlternatives`), and `CudaSegment`'s `PlacementTrial` runs them in turn as graphs and keeps the fastest (≥ 0.5 % better
@@ -913,6 +913,8 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   CUDA C++ split-K matvecs (`matvec_sk`, `matvec_sk_multi` members) sum all of a thread's accumulators in one transposed xor butterfly
   (`mv_wave_sums`, `MV_XSUM`, #77, benchmarks §238): bit-identical to Slang's CUDA `WaveActiveSum` per value, 4-row verification steps
   9-12 % faster on Qwen3-8B (27B on the RTX PRO 6000: 6-8 %, still 11 % behind the skinny GEMM for FP8 at 4 rows, #508 §277, #604); `SHARPLIGHT_MV_XSUM=0` off. A new reduction there must keep each value's pairwise tree (offsets 16 .. 1).
+  Plain CUDA compiles use those buckets for block-scaled FP8 too (`PlainMatvecRows`, #509 §280: 2 rows on Blackwell, up to 4 on ≤ 128 SMs, bounded by K; Qwen3-8B-FP8 2 rows -7 %);
+  `SHARPLIGHT_FP8_MATVEC_ROWS=0` = the skinny GEMM from 2 rows. A rule there must depend on K only, or matmuls sharing x stop sharing its f16 copy.
   Single-row f32 matvecs of a single matrix (`matvec`, `matvec_sk`, `matvec_sk_multi` members) take the chain on every target, in plain compiles
   too (#443, #284): Blackwell's Vulkan compiler contracts the plain sum differently in `matvec_sk` and `matvec_sk_multi`, and the RTX 4090's Vulkan
   compiler (K < 1024) and NVRTC (also one output row per workgroup) contract it into another sum than the chain of row-invariant compiles.

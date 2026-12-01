@@ -1,4 +1,4 @@
-"""benchmarks §280 (#608): the measured critical path of each arm of one model, launches over 20 µs. usage (from the repo root): path.py DIR model arm..."""
+"""benchmarks §281 (#608): the measured critical path of each arm of one model, launches over 20 µs. usage (from the repo root): path.py DIR model arm..."""
 import sys, glob; sys.path.insert(0, 'bench/results/s608'); from cp import *
 d, m = sys.argv[1], sys.argv[2]
 w = times(glob.glob(f'{d}/{m}.*.times'))

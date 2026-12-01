@@ -6,7 +6,7 @@ namespace Sharplight.Cuda;
 /// the one with the shortest GPU time stays, unless it beats the first placement by less than <see cref="Margin"/>. Placement never
 /// changes outputs, so the trial runs are ordinary executions. Under graph edges a placement matters only through the write-after-read
 /// edges it adds on the critical path, which depends on launch durations no static estimate predicts well enough (NMS and scatter
-/// launches, benchmarks §280).
+/// launches, benchmarks §281).
 /// </summary>
 internal sealed class PlacementTrial
 {

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# benchmarks §280 (#608): measured arena placement per segment (default) vs §272's rule alone (SHARPLIGHT_ARENA_ALTERNATIVES=0) across
+# benchmarks §281 (#608): measured arena placement per segment (default) vs §272's rule alone (SHARPLIGHT_ARENA_ALTERNATIVES=0) across
 # the survey, and output identity (the same error per run in both arms; exact.sh against a build without #608 via BASE).
 # Run from anywhere after dotnet build bench/onnx/OnnxBench -c Release.
 cd "$(dirname "$0")/../../.."

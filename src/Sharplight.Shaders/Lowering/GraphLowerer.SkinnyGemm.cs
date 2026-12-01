@@ -14,6 +14,55 @@ public sealed partial class GraphLowerer
     private long SkinnyMinRows => Math.Max(2, InvariantRows + 1);
 
     /// <summary>
+    /// <see cref="SkinnyMinRows"/> for [.., <paramref name="k"/>] weights of <paramref name="type"/>: above the rows it leaves to the f32
+    /// matvec (<see cref="PlainMatvecRows"/>). A matmul with a fused <paramref name="epilogue"/> keeps the skinny GEMM, which applies it in
+    /// its store.
+    /// </summary>
+    private long SkinnyMinRowsFor(DataType type, long k, bool dual, bool epilogue)
+        => epilogue ? SkinnyMinRows : Math.Max(SkinnyMinRows, PlainMatvecRows(type, k, dual) + 1);
+
+    /// <summary>
+    /// Rows up to which small batches of [.., <paramref name="k"/>] weights of <paramref name="type"/> run the f32 split-K matvec's
+    /// multi-column buckets (<see cref="MatvecBucket"/>, the kernels of row-invariant rows) instead of the skinny GEMM; 0 for none.
+    /// Block-scaled FP8 on Blackwell with CUDA C++ only, whose transposed subgroup sums (<c>MV_XSUM</c>) made them faster there.
+    /// RTX PRO 6000 (188 SMs), Qwen3-8B-FP8 at 2 / 3 / 4 rows: 7.62 → 7.08 / 7.74 → 7.66 / 7.84 → 8.18 ms with all matmuls moved, so 2 rows
+    /// there; the gate / up pairs of Qwen3.8 27B (K = 5120) lose 1-2 % at 2 rows, its single matmuls are level, hence the bound for pairs.
+    /// RTX PRO 4500 (82 SMs), Qwen3-8B-FP8: 12.30 → 11.22 / 12.46 → 11.57 / 12.61 → 12.09 ms (section 238), so up to 4 rows there, up to
+    /// the largest K measured. The bounds depend on K alone so that matmuls sharing x keep sharing its f16 copy. 16-bit weights stay on
+    /// the skinny GEMM. <c>SHARPLIGHT_FP8_MATVEC_ROWS</c>, <c>SHARPLIGHT_HALF_MATVEC_ROWS</c>
+    /// (benchmarks.md section 280).
+    /// </summary>
+    private long PlainMatvecRows(DataType type, long k, bool dual)
+    {
+        bool fp8 = IsFp8Weight(type);
+        if (_opt.Target != ShaderTarget.Ptx || k < 1024 || k % 32 != 0 || !(fp8 || type == DataType.F16 || type == DataType.BF16))
+        {
+            return 0;
+        }
+
+        if ((fp8 ? DiagnosticSwitches.Fp8MatvecRows : DiagnosticSwitches.HalfMatvecRows) is { Length: > 0 } forced)
+        {
+            return Math.Clamp(dual ? forced[^1] : forced[0], 0L, MatvecMaxRows);
+        }
+
+        if (!fp8 || !_opt.Has(DeviceFeatures.BlockScaledFp8) || (dual && k > PlainMatvecDualMaxK))
+        {
+            return 0;
+        }
+
+        return _opt.ComputeUnits is > 0 and <= PlainMatvecSmallUnits && k <= PlainMatvecSingleMaxK ? 4 : 2;
+    }
+
+    /// <summary>Largest K of a gate / up pair whose 2-row batches leave the skinny GEMM (<see cref="PlainMatvecRows"/>).</summary>
+    private const long PlainMatvecDualMaxK = 4096;
+
+    /// <summary>Largest K for which batches of 3-4 rows leave the skinny GEMM too, on at most <see cref="PlainMatvecSmallUnits"/> compute units.</summary>
+    private const long PlainMatvecSingleMaxK = 12288;
+
+    /// <summary>Compute units up to which batches of 3-4 rows leave the skinny GEMM too (<see cref="PlainMatvecRows"/>).</summary>
+    private const int PlainMatvecSmallUnits = 128;
+
+    /// <summary>
     /// Largest activation row count the skinny GEMM serves at any output width. Up to 16 rows it reads the weights at the 1-row
     /// matvec's speed; above, its per-subgroup tiles make it slower than gemm_cm2's shared tiles (Blackwell, FP8 [5120→17408]:
     /// 80 vs 74 µs at 32 rows, 172 vs 106 µs at 64).

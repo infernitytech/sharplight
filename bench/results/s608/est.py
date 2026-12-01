@@ -1,4 +1,4 @@
-"""benchmarks §280 (#608): can a duration estimate known at lowering time (bytes touched, blocks) rank the arms as the measured
+"""benchmarks §281 (#608): can a duration estimate known at lowering time (bytes touched, blocks) rank the arms as the measured
 per-launch times do? usage: est.py DIR model..."""
 import sys, glob, math, os
 sys.path.insert(0, os.path.dirname(__file__)); from cp import *

@@ -1,4 +1,4 @@
-"""benchmarks §280 (#608): weighted critical path of each arm's captured graph (edges dumped by SHARPLIGHT_TMP608_DUMP,
+"""benchmarks §281 (#608): weighted critical path of each arm's captured graph (edges dumped by SHARPLIGHT_TMP608_DUMP,
 per-launch times by SHARPLIGHT_TMP608_TIMES; see instrument.patch). usage: cp.py DIR model... (arms a271 main direct fallback)."""
 import sys, glob, collections
 ARMS = ['a271', 'main', 'direct', 'fallback']

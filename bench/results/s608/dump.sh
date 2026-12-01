@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# benchmarks §280 (#608): dumps one model's captured graphs (edges, streams, bytes, FLOPs) and per-launch times under the four arena rules of §275.
+# benchmarks §281 (#608): dumps one model's captured graphs (edges, streams, bytes, FLOPs) and per-launch times under the four arena rules of §275.
 # Needs git apply bench/results/s608/instrument.patch and git apply --exclude=src/Sharplight.Cuda/CudaSegment.cs bench/results/s597/variants.patch on a
 # build before #608 (6754fde4), then dotnet build bench/onnx/OnnxBench -c Release. usage: D=dir dump.sh model...
 cd "$(dirname "$0")/../../.."

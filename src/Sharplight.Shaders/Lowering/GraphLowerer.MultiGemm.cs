@@ -149,7 +149,7 @@ public sealed partial class GraphLowerer
         long previous = 0;
         for (long columns = 1; columns <= Math.Min(MatvecMaxRows, MultiMatvecMaxRows); columns *= 2)
         {
-            if (columns > 1 && !InvariantBucket(columns))
+            if (columns > 1 && !MatvecBucket(columns, first.Weight.Type, k, dual: false))
             {
                 continue;
             }

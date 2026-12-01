@@ -49,7 +49,7 @@ public sealed partial class GraphLowerer
 
     /// <summary>
     /// Matrix-vector variants for up to 8 rows of x (memory bound: decode, small batches). Rows up to <see cref="InvariantRows"/>
-    /// run the single-row kernel and K split with more columns, and all of these variants, single rows of compiles without row
+    /// (and the plain rows of <see cref="PlainMatvecRows"/>) run the single-row kernel and K split with more columns, and all of these variants, single rows of compiles without row
     /// invariance included, sum each 8-weight group as one explicit fma chain (<c>MV_FMA_CHAIN</c>; dual pairs keep the plain sum),
     /// so each row's sum is computed exactly as for one row. Left to the compilers, the plain sum of a one-row workgroup came out
     /// differently from the chain, and differently per kernel: NVIDIA Vulkan and NVRTC below K = 1024 (<c>matvec</c>), NVRTC
@@ -57,7 +57,7 @@ public sealed partial class GraphLowerer
     /// <c>matvec_sk_multi</c> (#443).
     /// </summary>
     private List<KernelVariant> MatvecVariants(Func<string, Dictionary<string, string>, CompiledKernel> lib, Dictionary<string, string> m,
-        long N, long K, Func<Bindings, long> rows)
+        long N, long K, Func<Bindings, long> rows, DataType type)
     {
         // Decode (one token): split-K matvec, one workgroup per output row, K spread over enough threads that
         // each walks only a few 8-weight groups (keeps many loads in flight per row).
@@ -83,7 +83,7 @@ public sealed partial class GraphLowerer
                 ["MV_COLS"] = columns.ToString(CultureInfo.InvariantCulture), ["MV_SK_SG"] = skSg.ToString(CultureInfo.InvariantCulture),
                 ["MV_SK_ROWS"] = wgRows.ToString(CultureInfo.InvariantCulture),
             };
-            if (wgRows > 1 || !dual)
+            if (wgRows > 1 || !dual || columns > 1)
             {
                 macros["MV_FMA_CHAIN"] = "1";
             }
@@ -96,7 +96,7 @@ public sealed partial class GraphLowerer
         List<KernelVariant> variants = [SingleRowKernel(b => rows(b) == 1, 1)];
         for (long columns = 2; columns <= MatvecMaxRows; columns *= 2)
         {
-            if (InvariantBucket(columns))
+            if (MatvecBucket(columns, type, K, dual))
             {
                 long bucket = columns;
                 variants.Add(SingleRowKernel(b => rows(b) <= bucket, bucket));
@@ -206,7 +206,7 @@ public sealed partial class GraphLowerer
 
         string source = DualEpilogueSource(a, bNode, group, output, "matmul.slang");
         bool dualIntDot = UseIntDotMatvec(a, weightA.Type, K);
-        long dualSkinnyMin = dualIntDot ? IntDotSkinnyMinRows(weightA, K, N) : SkinnyMinRows;
+        long dualSkinnyMin = dualIntDot ? IntDotSkinnyMinRows(weightA, K, N) : SkinnyMinRowsFor(weightA.Type, K, dual: true, epilogue: false);
         Func<long, bool>? kquantDual = null;
         if (dualIntDot && weightB.Type == weightA.Type && DiagnosticSwitches.SkinnyGemm && CoopUsable(a, weightA.Type, K)
             && NativeKQuantSkinnyRange(weightA.Type, N, K, dualSkinnyMin, weightA) is { } kquantRange)
@@ -240,7 +240,7 @@ public sealed partial class GraphLowerer
 
         Emit($"matmul2 {output.Name} [{K}→{N}]x2 {weightA.Type} fused[{groupNames}]", [a, bNode, .. group],
             MatvecVariants((entry, entryMacros) => _compiler.Compile("matmul_dual.slang", source, entry, _opt.Target,
-                new Dictionary<string, string>(entryMacros) { ["KERNEL_" + entry.ToUpperInvariant()] = "1" }, _opt.Cache), macros, N, K, rows),
+                new Dictionary<string, string>(entryMacros) { ["KERNEL_" + entry.ToUpperInvariant()] = "1" }, _opt.Cache), macros, N, K, rows, weightA.Type),
             [Pointer(x), Pointer(weightA), Pointer(weightB), Pointer(y), TokenArg(x, rowsPerLead)],
             [x, weightA, weightB], [y]);
 
@@ -588,11 +588,11 @@ public sealed partial class GraphLowerer
         bool nativeBias = !mmq && !fp8Gemm && !fp4Gemm && UseNativeBiasGemm(plan, epilogue);
         bool library = !mmq && !fp8Gemm && !fp4Gemm && (UseLibraryGemm(plan, epilogue is not null) || nativeBias);
         bool skinny = UseSkinnyGemm(plan);
-        long skinnyMin = intDot ? IntDotSkinnyMinRows(plan.W, plan.K, plan.N) : SkinnyMinRows;
+        long skinnyMin = intDot ? IntDotSkinnyMinRows(plan.W, plan.K, plan.N) : SkinnyMinRowsFor(plan.W.Type, plan.K, dual: false, epilogue is not null);
         bool skinnyHere = skinny && SkinnyMaxRowsFor(plan.N, plan.W) >= skinnyMin;
         // One f16 copy of x for every f16 tensor-core launch of this matmul (skinny GEMM, gemm_cm2), emitted under the outer
         // condition so that the matmuls reading the same rows (Q/K/V, gate/up, ...) share it.
-        var half = SharedHalfActivations(plan, intDot, skinny && !intDot, mmq ? MmqMinRowsFor(plan.W.Type, plan.N, plan.K) : fp8Gemm ? Fp8GemmMinRows(plan.W.Type, plan.N, plan.K) : fp4Gemm ? NativeFp4MinRows : null);
+        var half = SharedHalfActivations(plan, intDot, skinny && !intDot, epilogue is not null, mmq ? MmqMinRowsFor(plan.W.Type, plan.N, plan.K) : fp8Gemm ? Fp8GemmMinRows(plan.W.Type, plan.N, plan.K) : fp4Gemm ? NativeFp4MinRows : null);
         if (intDot)
         {
             var outsideIntDot = OutsideIntDotRange(plan.X, plan.RowsPerLead, plan.W.Type, plan.K, plan.N);
@@ -704,13 +704,13 @@ public sealed partial class GraphLowerer
     }
 
     /// <summary>
-    /// The shared f16 copy of a matmul's activations for the row counts its f16 tensor-core launches serve: from 2 rows with the
-    /// skinny GEMM, else above the int-dot or matvec range, up to the first row count of the int8 / fp8 GEMM
+    /// The shared f16 copy of a matmul's activations for the row counts its f16 tensor-core launches serve: from the skinny GEMM's
+    /// first row count (<see cref="SkinnyMinRowsFor"/>), else above the int-dot or matvec range, up to the first row count of the int8 / fp8 GEMM
     /// (<paramref name="quantizedGemmMinRows"/>) when one serves larger batches. Null when no tensor-core launch reads f16 activations.
     /// When the skinny GEMM converts f32 rows itself (<c>SHARPLIGHT_SKINNY_X16=0</c>), the copy starts above the rows it serves at
     /// this matmul's width (<see cref="SkinnyMaxRowsFor"/>), where gemm_cm2 takes over.
     /// </summary>
-    private TensorRef? SharedHalfActivations(MatMulPlan p, bool intDot, bool skinny, long? quantizedGemmMinRows)
+    private TensorRef? SharedHalfActivations(MatMulPlan p, bool intDot, bool skinny, bool epilogue, long? quantizedGemmMinRows)
     {
         if (!p.Coop || p.SplitHalf || !DiagnosticSwitches.Gemm2 || !DiagnosticSwitches.GemmHalfActivations)
         {
@@ -719,7 +719,7 @@ public sealed partial class GraphLowerer
 
         long rowsMax = p.X.Shape[0] * p.RowsPerLead;
         long FirstRow() => intDot ? (UseSkinnyGemm(p) ? IntDotSkinnyMinRows(p.W, p.K, p.N) : Math.Max(MatvecMaxRows, IntDotMaxRows(p.W.Type, p.K, p.N)) + 1)
-            : skinny ? Math.Min(Math.Max(SkinnyMinRows, SkinnyHalfMinRows), Math.Max(MatvecMaxRows, SkinnyMaxRowsFor(p.N, p.W)) + 1)
+            : skinny ? Math.Min(Math.Max(SkinnyMinRowsFor(p.W.Type, p.K, dual: false, epilogue), SkinnyHalfMinRows), Math.Max(MatvecMaxRows, SkinnyMaxRowsFor(p.N, p.W)) + 1)
             : MatvecMaxRows + 1;
         long minRows = FirstRow();
         long maxRows = quantizedGemmMinRows is { } gemmMin ? Math.Min(rowsMax, gemmMin - 1) : rowsMax;
@@ -796,7 +796,7 @@ public sealed partial class GraphLowerer
     {
         if (MinRows(p.X) * p.RowsPerLead <= MatvecMaxRows)
         {
-            var matvecs = MatvecVariants((entry, macros) => Lib("matmul.slang", entry, macros), WithoutSplit(p.Macros), p.N, p.K, p.RowCount);
+            var matvecs = MatvecVariants((entry, macros) => Lib("matmul.slang", entry, macros), WithoutSplit(p.Macros), p.N, p.K, p.RowCount, p.W.Type);
             Emit(MatMulLabel(p), [p.Node],
                 p.SplitActivationsOnly ? MemberMatvecVariants(p, WithoutSplit(p.Macros), matvecs) : [.. matvecs],
                 [Pointer(p.X), Pointer(p.W), Pointer(p.Y), TokenArg(p.X, p.RowsPerLead)],
@@ -1105,14 +1105,14 @@ public sealed partial class GraphLowerer
         if (!p.Coop)
         {
             Emit(MatMulLabel(p), [p.Node],
-                MemberMatvecVariants(p, m, [.. MatvecVariants((entry, macros) => Lib("matmul.slang", entry, macros), m, p.N, p.K, p.RowCount),
+                MemberMatvecVariants(p, m, [.. MatvecVariants((entry, macros) => Lib("matmul.slang", entry, macros), m, p.N, p.K, p.RowCount, p.W.Type),
                     .. SimtGemmVariants(p)]),
                 [Pointer(p.X), Pointer(p.W), Pointer(p.Y), TokenArg(p.X, p.RowsPerLead)],
                 [p.X, p.W], [p.Y]);
             return;
         }
 
-        List<KernelVariant> variants = MatvecVariants((entry, macros) => Lib("matmul.slang", entry, macros), m, p.N, p.K, p.RowCount);
+        List<KernelVariant> variants = MatvecVariants((entry, macros) => Lib("matmul.slang", entry, macros), m, p.N, p.K, p.RowCount, p.W.Type);
         if (DiagnosticSwitches.Gemm2)
         {
             variants.AddRange(Gemm2Variants(p, m, _ => true));
@@ -1138,7 +1138,7 @@ public sealed partial class GraphLowerer
         long K = p.K;
         long rowsPerLead = p.RowsPerLead;
         Emit(MatMulLabel(p), [p.Node],
-            MemberMatvecVariants(p, p.Macros, MatvecVariants((entry, macros) => Lib("matmul.slang", entry, macros), p.Macros, p.N, K, p.RowCount)),
+            MemberMatvecVariants(p, p.Macros, MatvecVariants((entry, macros) => Lib("matmul.slang", entry, macros), p.Macros, p.N, K, p.RowCount, p.W.Type)),
             [Pointer(x), Pointer(p.W), Pointer(p.Y), TokenArg(x, rowsPerLead)],
             [x, p.W], [p.Y]);
 

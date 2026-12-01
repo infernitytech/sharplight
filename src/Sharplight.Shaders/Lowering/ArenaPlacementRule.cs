@@ -4,7 +4,7 @@ namespace Sharplight.Shaders.Lowering;
 /// Which freshly freed arena bytes a new writer avoids (<see cref="ActivationAllocator"/>): bytes whose old accesses the writer is not
 /// already ordered after add a write-after-read edge. The rules differ in what counts as ordered. Placement never changes outputs, only
 /// the launches' order constraints, and no rule is fastest on every model (#605, benchmarks §279), so CUDA lowers the others too and keeps
-/// the fastest per segment by measurement (#608, §280).
+/// the fastest per segment by measurement (#608, §281).
 /// </summary>
 internal enum ArenaPlacementRule
 {

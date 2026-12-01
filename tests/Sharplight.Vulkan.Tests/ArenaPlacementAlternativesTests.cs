@@ -6,7 +6,7 @@ using Sharplight.Tensors;
 namespace Sharplight.Vulkan.Tests;
 
 /// <summary>
-/// Arena placement alternatives (#608, benchmarks §280): with <see cref="LoweringOptions.PlacementAlternatives"/> a segment whose arena
+/// Arena placement alternatives (#608, benchmarks §281): with <see cref="LoweringOptions.PlacementAlternatives"/> a segment whose arena
 /// rules place anything differently gets the other rules' launches too, over the first lowering's buffers and differing only in arena
 /// offsets, so a backend can run any of them (CUDA measures them and keeps the fastest). No device: the lowering alone.
 /// </summary>
