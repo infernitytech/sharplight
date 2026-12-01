@@ -47,8 +47,15 @@ public sealed class MetalCodeTests
         Assert.Equal("metal", portable.Format);
         Assert.Equal("metal", portable.Provider);
         Assert.NotEmpty(portable.Entries);
-        Assert.All(portable.Entries.Keys, key => Assert.StartsWith(SlangCompiler.KernelKeyPrefix, key));
-        var sources = portable.Entries.Values.Select(code => System.Text.Encoding.UTF8.GetString(code.Span)).ToList();
+        // MSL for every kernel, and a metallib (same hash) for some where the Metal toolchain is installed (macOS with Xcode).
+        Assert.All(portable.Entries.Keys, key => Assert.True(key.StartsWith(SlangCompiler.KernelKeyPrefix, StringComparison.Ordinal)
+            || (key.StartsWith(MetalLibraries.KeyPrefix, StringComparison.Ordinal) && portable.Entries.ContainsKey(SlangCompiler.KernelKeyPrefix + key[MetalLibraries.KeyPrefix.Length..])), key));
+        if (MetalToolchain.Default is null)
+        {
+            Assert.DoesNotContain(portable.Entries.Keys, key => key.StartsWith(MetalLibraries.KeyPrefix, StringComparison.Ordinal));
+        }
+
+        var sources = portable.Entries.Where(e => e.Key.StartsWith(SlangCompiler.KernelKeyPrefix, StringComparison.Ordinal)).Select(e => System.Text.Encoding.UTF8.GetString(e.Value.Span)).ToList();
         Assert.All(sources, source => Assert.StartsWith(SlangCompiler.MetalThreadsHeader, source));
         // The prefill matmuls take the 8x8 subgroup-matrix GEMM exactly when the profile has simdgroup matrices.
         Assert.Equal(simdgroupMatrix, sources.Any(source => source.Contains("simdgroup_multiply_accumulate", StringComparison.Ordinal)));
@@ -169,6 +176,82 @@ public sealed class MetalCodeTests
     }
 
     [Fact]
+    public void MetallibsComeFromTheStoredSetsOrTheCompilerNextToTheirMsl()
+    {
+        Assert.SkipWhen(DiagnosticSwitches.FastMath, "Metallibs are not used with fast math.");
+        var descriptor = new Dictionary<string, string>
+        {
+            [ArtifactDescriptorKeys.Provider] = "metal",
+            [ArtifactDescriptorKeys.Tier] = ArtifactTiers.Code,
+            [ArtifactDescriptorKeys.Kind] = MetalCodeGenerator.CodeKind,
+            [ArtifactDescriptorKeys.Target] = "metal",
+        };
+        var msl = new Dictionary<string, ReadOnlyMemory<byte>>
+        {
+            ["kernel/a"] = "A"u8.ToArray(),
+            ["kernel/b"] = "B"u8.ToArray(),
+            ["kernel/c"] = "C"u8.ToArray(),
+        };
+        var portable = new PortableCodeSet("metal", descriptor, msl, reusedEntries: 1);
+        var stored = new Dictionary<string, ReadOnlyMemory<byte>> { ["metallib/a"] = new byte[] { 1 } };
+        var compiled = new List<string>();
+        var log = new List<string>();
+        byte[]? Compile(string source, out string? error, CancellationToken cancellationToken)
+        {
+            lock (compiled)
+            {
+                compiled.Add(source);
+            }
+
+            error = source == "C" ? "rejected" : null;
+            return source == "C" ? null : [2];
+        }
+
+        var withLibraries = MetalLibraries.AddTo(portable, key => stored.TryGetValue(key, out var data) ? data : (ReadOnlyMemory<byte>?)null, Compile, log.Add, TestContext.Current.CancellationToken);
+
+        Assert.Equal(["kernel/a", "kernel/b", "kernel/c", "metallib/a", "metallib/b"], withLibraries.Entries.Keys.Order(StringComparer.Ordinal));
+        Assert.Equal([1], withLibraries.Entries["metallib/a"].ToArray());
+        Assert.Equal([2], withLibraries.Entries["metallib/b"].ToArray());
+        Assert.Equal(["B", "C"], compiled.Order(StringComparer.Ordinal));
+        Assert.Equal(2, withLibraries.ReusedEntries);
+        Assert.Contains(log, line => line.Contains("kernel/c", StringComparison.Ordinal) && line.Contains("rejected", StringComparison.Ordinal));
+        Assert.Equal(withLibraries.Id, portable.Id);
+
+        // Without a toolchain only the stored metallibs join the set.
+        var storedOnly = MetalLibraries.AddTo(portable, key => stored.TryGetValue(key, out var data) ? data : (ReadOnlyMemory<byte>?)null, null, null, TestContext.Current.CancellationToken);
+        Assert.Equal(["kernel/a", "kernel/b", "kernel/c", "metallib/a"], storedOnly.Entries.Keys.Order(StringComparer.Ordinal));
+    }
+
+    [Fact]
+    public void CodeTierHoldsTheMetallibs()
+    {
+        using var device = new MetalProfileDevice(Profile(false), new DeviceOptions());
+        var code = Assert.Single(device.ArtifactTargets, t => t.Tier == ArtifactTiers.Code);
+        Assert.True(code.Claims(SlangCompiler.KernelKeyPrefix + "abc"));
+        Assert.True(code.Claims(MetalLibraries.KeyOf("abc")));
+    }
+
+    [Fact]
+    public void ArchiveIsKeyedByGpuArchitectureAndOsBuild()
+    {
+        var info = new DeviceInfo { Provider = "metal", Index = 0, Name = "Apple M1 Pro", Kind = DeviceKind.IntegratedGpu, Driver = "15.3.1 (24D70)" };
+        var target = MetalDevice.ArchiveTargetOf(info, "applegpu_g13s");
+        Assert.Equal("applegpu_g13s", target.Descriptor[ArtifactDescriptorKeys.Device]);
+        Assert.Equal("15.3.1 (24D70)", target.Descriptor[ArtifactDescriptorKeys.Driver]);
+
+        // Another Mac with the same chip and OS build (the display name is informational).
+        var sameChip = new Dictionary<string, string>(target.Descriptor) { [ArtifactDescriptorKeys.DeviceName] = "Apple M1 Pro (other machine)" };
+        Assert.True(target.Matches(sameChip));
+        // Another architecture of the same GPU family (M1 Max), another OS build (a Rapid Security Response), another kernel ABI.
+        Assert.False(target.Matches(new Dictionary<string, string>(target.Descriptor) { [ArtifactDescriptorKeys.Device] = "applegpu_g13c" }));
+        Assert.False(target.Matches(new Dictionary<string, string>(target.Descriptor) { [ArtifactDescriptorKeys.Driver] = "15.3.1 (24D70a)" }));
+        Assert.False(target.Matches(new Dictionary<string, string>(target.Descriptor) { [ArtifactDescriptorKeys.KernelAbi] = "0" }));
+
+        // Before macOS 14 there is no architecture name: the GPU name stands in for it.
+        Assert.Equal("Apple M1 Pro", MetalDevice.ArchiveTargetOf(info, null).Descriptor[ArtifactDescriptorKeys.Device]);
+    }
+
+    [Fact]
     public void ProviderListsAMetal3DeviceOnMacOS()
     {
         Assert.SkipUnless(OperatingSystem.IsMacOS(), "Needs macOS.");
@@ -225,6 +308,43 @@ public sealed class MetalCodeTests
         Workload(loaded, new CompilationArtifacts(new MemoryStore([portable.ToArtifactSet(), deviceCode.ToArtifactSet()])), TestContext.Current.CancellationToken);
         Assert.Equal(0, loaded.RejectedDeviceCode);
         Assert.True(loaded.PipelinesFromArchive > 0, $"{loaded.PipelinesFromArchive} of {loaded.PipelinesCreated} pipelines from the archive");
+        if (portable.Entries.Keys.Any(key => key.StartsWith(MetalLibraries.KeyPrefix, StringComparison.Ordinal)))
+        {
+            Assert.Equal(0, loaded.RejectedMetallibs);
+            Assert.True(loaded.LibrariesFromMetallibs > 0, $"{loaded.LibrariesFromMetallibs} of {loaded.PipelinesCreated} libraries from metallibs");
+        }
+    }
+
+    [Fact]
+    public async Task PrecompiledMetallibsReplaceTheSourceCompileAtLoad()
+    {
+        Assert.SkipUnless(OperatingSystem.IsMacOS(), "Needs macOS.");
+        var provider = new MetalProvider();
+        Assert.SkipUnless(provider.CheckAvailability().IsAvailable, "No usable Metal device.");
+        Assert.SkipWhen(MetalToolchain.Default is null, $"No metallibs: {MetalToolchain.MissingReason}");
+        Assert.SkipUnless(MetalLibraries.UsedAtLoad, "Metallibs are off (SHARPLIGHT_MTL_METALLIB=0 or fast math).");
+        var info = provider.GetDevices()[0];
+        PortableCodeSet portable;
+        using (var device = provider.OpenDevice(info))
+        {
+            portable = await provider.CompilePortableAsync(new PortableCompilationRequest(device.CreateProfile(), Workload), TestContext.Current.CancellationToken);
+        }
+
+        int kernels = portable.Entries.Keys.Count(key => key.StartsWith(SlangCompiler.KernelKeyPrefix, StringComparison.Ordinal));
+        int metallibs = portable.Entries.Keys.Count(key => key.StartsWith(MetalLibraries.KeyPrefix, StringComparison.Ordinal));
+        Assert.True(metallibs == kernels, $"{metallibs} metallibs for {kernels} kernels");
+
+        var expected = RunBlock((MetalDevice)provider.OpenDevice(info), null, out _);
+        var loaded = (MetalDevice)provider.OpenDevice(info);
+        var actual = RunBlock(loaded, null, out _, new CompilationArtifacts(new MemoryStore([portable.ToArtifactSet()])));
+
+        Assert.Equal(0, loaded.RejectedMetallibs);
+        Assert.True(loaded.LibrariesFromMetallibs == loaded.PipelinesCreated, $"{loaded.LibrariesFromMetallibs} of {loaded.PipelinesCreated} libraries from metallibs");
+        Assert.Equal(expected.Length, actual.Length);
+        for (int i = 0; i < expected.Length; i++)
+        {
+            Assert.True(Math.Abs(expected[i] - actual[i]) <= 1e-5 + 1e-4 * Math.Abs(expected[i]), $"y[{i}]: {actual[i]} vs {expected[i]}");
+        }
     }
 
     [Fact]
@@ -249,7 +369,7 @@ public sealed class MetalCodeTests
     }
 
     /// <summary>Runs the MLP block on 16 rows and returns its softmax output and the device's pipeline fallbacks.</summary>
-    private static float[] RunBlock(MetalDevice device, Func<CompiledKernel, bool>? invalidSource, out int fallbacks)
+    private static float[] RunBlock(MetalDevice device, Func<CompiledKernel, bool>? invalidSource, out int fallbacks, CompilationArtifacts? artifacts = null)
     {
         using (device)
         {
@@ -258,7 +378,7 @@ public sealed class MetalCodeTests
             using var model = CompiledModel.Compile(graph, new PlacementOptions
             {
                 Devices = [new DeviceSlot { Device = device }],
-                Compile = new CompileOptions { MaxTokens = 64, ContextLength = 256 },
+                Compile = new CompileOptions { MaxTokens = 64, ContextLength = 256, CacheFor = artifacts is null ? null : artifacts.For },
                 ReservePerDevice = 0,
             });
             const int Rows = 16;

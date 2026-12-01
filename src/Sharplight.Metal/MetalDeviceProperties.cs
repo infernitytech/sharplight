@@ -22,6 +22,12 @@ internal sealed class MetalDeviceProperties
 
     public string Name { get; private init; } = "";
 
+    /// <summary>
+    /// The GPU architecture (<c>MTLDevice.architecture.name</c>, macOS 14+, e.g. <c>applegpu_g13s</c> for the M1 Pro), the class of GPUs
+    /// that run the same machine code; null where the OS does not report it.
+    /// </summary>
+    public string? Architecture { get; private init; }
+
     /// <summary>The IORegistry id: stable for a GPU while the machine runs.</summary>
     public ulong RegistryId { get; private init; }
 
@@ -86,6 +92,7 @@ internal sealed class MetalDeviceProperties
         {
             Handle = device,
             Name = Foundation.ToManaged(ObjCRuntime.Send(device, Selectors.Name)),
+            Architecture = QueryArchitecture(device),
             RegistryId = ObjCRuntime.SendUInt64(device, Selectors.RegistryId),
             UnifiedMemory = ObjCRuntime.SendBool(device, Selectors.HasUnifiedMemory) != 0,
             WorkingSetBytes = (long)ObjCRuntime.SendUInt64(device, Selectors.RecommendedMaxWorkingSetSize),
@@ -99,6 +106,30 @@ internal sealed class MetalDeviceProperties
             Metal4 = Supports(device, MetalConstants.FamilyMetal4),
             MissingFeatures = missing,
         };
+    }
+
+    /// <summary><c>device.architecture.name</c>, or null before macOS 14 (or when it is empty).</summary>
+    private static string? QueryArchitecture(nint device)
+    {
+        if (ObjCRuntime.SendBool(device, Selectors.RespondsToSelector, Selectors.Architecture) == 0)
+        {
+            return null;
+        }
+
+        nint architecture = ObjCRuntime.Send(device, Selectors.Architecture);
+        string name = architecture == 0 ? "" : Foundation.ToManaged(ObjCRuntime.Send(architecture, Selectors.Name));
+        return name.Length == 0 ? null : name;
+    }
+
+    /// <summary>
+    /// The OS version with its build (<c>kern.osversion</c>, e.g. <c>15.3.1 (24D70)</c>): Metal's compiler ships with the OS, and a new
+    /// build (also a Rapid Security Response, whose build gets a letter suffix) may change it without changing the version number.
+    /// </summary>
+    internal static string OsVersionWithBuild()
+    {
+        string version = Environment.OSVersion.Version.ToString();
+        string? build = OperatingSystem.IsMacOS() ? LibSystem.SysctlString("kern.osversion") : null;
+        return string.IsNullOrEmpty(build) ? version : $"{version} ({build})";
     }
 
     private static bool Supports(nint device, nint family) => ObjCRuntime.SendBool(device, Selectors.SupportsFamily, family) != 0;
@@ -130,7 +161,7 @@ internal sealed class MetalDeviceProperties
         Kind = UnifiedMemory ? DeviceKind.IntegratedGpu : DeviceKind.DiscreteGpu,
         TotalMemory = WorkingSetBytes,
         Vendor = "Apple",
-        Driver = Environment.OSVersion.Version.ToString(),
+        Driver = OsVersionWithBuild(),
         Uuid = RegistryId.ToString("x16", CultureInfo.InvariantCulture),
         Features = Features(),
         ConcurrentWorkgroups = UnifiedMemory ? SmallDeviceWorkgroups : 0,
@@ -146,6 +177,7 @@ internal sealed class MetalDeviceProperties
             ["max_threads_per_threadgroup"] = MaxThreadsPerThreadgroup.ToString(CultureInfo.InvariantCulture),
             ["max_buffer_bytes"] = MaxBufferBytes.ToString(CultureInfo.InvariantCulture),
             ["subgroup_size"] = MetalCodeGenerator.SimdWidth.ToString(CultureInfo.InvariantCulture),
+            ["architecture"] = Architecture ?? "",
         },
     };
 }
