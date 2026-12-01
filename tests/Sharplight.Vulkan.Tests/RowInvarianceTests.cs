@@ -236,6 +236,18 @@ public sealed class RowInvarianceTests
 
         var outputs = Diff.RunVulkan(graph, steps, maxTokens: 16, rowInvariantRows: rows);
         var single = outputs[..rows];
+        if (againstPlain && Gpu.Device!.Info.Features.Contains(Runtime.DeviceFeatures.SubgroupSumTree))
+        {
+            // The transposed subgroup sums of the split-K matvecs equal the driver's own sums (#510).
+            var driverSums = Diff.RunVulkan(graph, steps, maxTokens: 16, disabledFeatures: new HashSet<string> { Runtime.DeviceFeatures.SubgroupSumTree },
+                rowInvariantRows: rows);
+            for (int s = 0; s < steps.Count; s++)
+            {
+                int at = MemoryMarshal.Cast<float, int>(outputs[s]).CommonPrefixLength(MemoryMarshal.Cast<float, int>(driverSums[s]));
+                Assert.True(at == outputs[s].Length, $"step {s}, value {at} differs from the driver's subgroup sums");
+            }
+        }
+
         if (againstPlain)
         {
             var plain = Diff.RunVulkan(graph, steps[..rows], maxTokens: 16);

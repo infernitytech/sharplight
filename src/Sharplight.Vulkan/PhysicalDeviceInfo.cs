@@ -356,6 +356,12 @@ internal sealed unsafe class PhysicalDeviceInfo
             feats.Add(DeviceFeatures.MatrixMmaLayout);
         }
 
+        // Blackwell (GB20x, PCI ids from 2B80 on): checked bit for bit there only (#510, benchmarks §281). Vulkan does not report the architecture.
+        if (VendorId == 0x10DE && DeviceId is >= 0x2B80 and <= 0x2FFF && SubgroupSize == 32)
+        {
+            feats.Add(DeviceFeatures.SubgroupSumTree);
+        }
+
         Features = feats;
 
         void Need(bool ok, string what)
