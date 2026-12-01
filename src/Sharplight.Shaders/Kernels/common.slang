@@ -597,10 +597,17 @@ uint mxfp4r_scale(uint8_t* table, uint64_t rowBytes, uint row, uint block)
 
 // 16-byte-aligned loads outside the GEMM fetch paths (#189), one switch per kernel family so each can be measured on its
 // own: SL_A16_MV (matmul.slang matvecs), SL_A16_KQ (gemm_kq), SL_A16_SK (matmul_skinny), SL_A16_MQ (mmvq int-dot matvecs),
-// SL_A16_ATT (attention K / V loads). Set by the lowering (MV, MQ, SK for E4M3, on Blackwell, #517) or SHARPLIGHT_ALIGNED_LOADS=MV,KQ,... (SPIR-V and Metal compiles only; CUDA C++
-// reads `*(uint4*)p` as one 16-byte load already). Off, each such load (MV_U4, KQ_U4, ...) is the plain `*(T*)p` of before. Only expressions that
-// the CUDA provider reads as a vector of the same size take them (CUDA faults on a misaligned vector load, so they are aligned);
-// the *_U4A forms take a compile-time alignment (Q8R_ALIGN) and declare 16 only where it holds (LOAD_U4_ALIGNED).
+// SL_A16_ATT (attention K / V loads). Set by the lowering (MV, MQ, SK for E4M3, on Blackwell, #517) or SHARPLIGHT_ALIGNED_LOADS=MV,KQ,...
+// (SPIR-V and Metal compiles only; CUDA C++ reads `*(uint4*)p` as one 16-byte load already). Off, each such load (MV_U4, KQ_U4, ...) is the
+// plain `*(T*)p` of before. A declared alignment that does not hold gives wrong results on NVIDIA's Vulkan driver. That CUDA reads the
+// expression as a vector is no proof: the lowering may keep the misaligned shapes from CUDA only (LoweringOptions.AlignedVectorAccess: the
+// int-dot matvecs at K % 64 != 0). What guarantees the 16 bytes (buffers and arena allocations start at multiples of 256):
+//  * f32 x rows (MV, SK, quantize_q8_1): PrepareMatMulInput (base a multiple of 16 bytes, X_STRIDE of 4 values, else a dense copy; K is a multiple of 8).
+//  * f16 x rows (SK): dense 2 K byte rows, K % 32 == 0.
+//  * q8_1 rows (MQ): codes only where QROW = 5 K / 4 is a multiple of 16 (MQ_X4 in mmvq.slang); block scales read as vectors only by K-quants (K % 256 == 0).
+//  * weights: K-quant super-blocks of 144 / 176 bytes, mxfp4r codes (rows of K / 2 bytes, K % 32 == 0), E4M3 codes without block scales (rows of K bytes,
+//    K % 32 == 0) and split ones (WeightRepack only where the rows are multiples of 16 bytes). The *_U4A forms take a compile-time
+//    alignment (Q8R_ALIGN) and declare 16 only where it holds (LOAD_U4_ALIGNED).
 #if defined(SL_A16_MV) && SL_A16_MV
 #define MV_U4(p) LOAD16A(p)
 #define MV_U4A(p, align) LOAD_U4_ALIGNED(p, align)

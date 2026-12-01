@@ -655,7 +655,9 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   (`ATT`) have aligned forms (`MV_U4` / `MQ_F4` / ... in common.slang, macro `SL_A16_<family>`). The lowering sets MQ and MV, and SK for E4M3
   weights, on devices with `aligned_vector_loads` (Vulkan on Blackwell, #517, benchmarks §287; Ada unmeasured): Q4_K_M steps of 1-8 rows -3 to -30 %;
   SK loses 2 % on Q8_0, KQ / ATT gain nothing. `SHARPLIGHT_ALIGNED_LOADS=MV,MQ,...` (SPIR-V / Metal only) replaces that choice, `0` turns all off.
-  Check with `AlignedLoadKernelCodeTests` (no device). New such loads must be addresses CUDA also reads as one vector (so 16-byte aligned).
+  Check with `AlignedLoadKernelCodeTests` (no device). New such loads must be provably 16-byte aligned
+  (common.slang lists what guarantees each): a wrong declaration gives wrong results on NVIDIA Vulkan. CUDA reading the address as a vector is not enough,
+  check for lowering gates on `AlignedVectorAccess` (int-dot matvecs at K % 64 != 0 run on Vulkan only, `MQ_X4`).
   Vulkan device indices are not stable (fedora-blackwell's NVIDIA card was index 0 in #517, the RADV iGPU 1): pin with `VK_DRIVER_FILES`, check the `device:` line.
 - Grouped MoE gemm_cm2 (Vulkan, #66, benchmarks §142): the dual gate / up launch stores the down projection's expert-sorted f16 rows
   itself (`MOE_Y16`, as CUDA's `NM_Y16`; `MoeSortedStore.Producer` covers gemm_cm2 and the native GEMM, `SHARPLIGHT_MOE_SORTED_STORE_CM2=0`

@@ -472,6 +472,8 @@ public sealed partial class GraphLowerer
     /// <summary>
     /// Declares the 16-byte alignment of mmvq.slang's vector loads (<c>SL_A16_MQ</c>) where the device's compiler gains from it
     /// (<see cref="DeviceFeatures.AlignedVectorLoads"/>, #517, benchmarks §287), unless <c>SHARPLIGHT_ALIGNED_LOADS</c> lists the families itself.
+    /// At K % 64 != 0, which only targets without <see cref="LoweringOptions.AlignedVectorAccess"/> lower, the quantized rows are not 16-byte
+    /// aligned and the shader keeps plain loads for them (<c>MQ_X4</c>).
     /// </summary>
     private Dictionary<string, string> AlignIntDotLoads(Dictionary<string, string> macros)
     {

@@ -31336,5 +31336,8 @@ run of rounds 2 (FP8) and 3 overlapped on the GPU by mistake; both rounds were m
 Not covered: RTX 4090 (no such machine was online; `aligned_vector_loads` is set on Blackwell only), MXFP4R, and expert (MoE) GEMMs / matvecs of matmul.slang; the vector stores and other
 loads named in #517.
 
+Alignment gate (after the measurements): the q8_1 rows of the integer-dot matvec are K + K / 4 bytes, 16-byte aligned only at K % 64 == 0. At other K (32-value block formats,
+Vulkan only) the code loads stay plain (`MQ_X4`, mmvq.slang); declaring 16 there gave wrong results from 2 rows. Kernels at K % 64 == 0, so every one measured here, are unchanged.
+
 Tests: Vulkan `RowInvarianceTests` (cases that compare with the plain compile are also byte-compared to a compile with the feature disabled) and `AlignedLoadKernelCodeTests` 404 / 0 failed;
 Families `VerificationRowInvarianceTests` 14 passed, 4 skipped (large models).
