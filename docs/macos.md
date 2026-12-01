@@ -121,7 +121,7 @@ and step times: artifact `logs/macos-ci-551-run46478640295.tar.gz`; the last run
   the 256 MB cap. `core` 1127 MB in 28571 files, largest 304 KB, so no blob in the store there, as
   before. If it started from `rest`'s 223 MB blob, growing past the cap would have removed it (inferred).
 - **Core failures:** the visible annotations (truncated, 80 of 247) are pipeline creations failing with `ErrorInitializationFailed`
-  (47 in `DataOpTests`, kernels `gen.slang` and `topk_subgroup`; 1 in `RowInvarianceTests`) and `ErrorDeviceLost` (`RowInvarianceTests` 21, `StatefulTests` 9, `DataOpTests` 2).
+  (47 in `DataOpTests`: `gen.slang` 32, `elementwise.slang` 11, `topk.slang` 4; 1 in `RowInvarianceTests`, `moe.slang`) and `ErrorDeviceLost` (`RowInvarianceTests` 21, `StatefulTests` 9, `DataOpTests` 2).
   The cause is not known, and core wrote no result file in the runs before, so it is not known when it started either (#580).
 
 #### First run with #569: [46533017556](https://github.com/infernitytech/sharplight/actions/runs/46533017556) (#570)
