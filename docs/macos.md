@@ -64,6 +64,8 @@ A job cancelled this way can lose every `::notice` / `::error` of its steps: 464
 | 46445244697 (6fdc16aa) | 90 min (box) | 45 min (box) | 60 min (box) | cancelled after 34 min | no (skipped) |
 | 46478640295 (d94df97c, first with #549) | 120 min (box) | 22 min | 26 min | 75 min (box) | rest: yes; core: no (`gtar` failed) |
 | 46533017556 (853f431f, first with #552) | 96 min (red) | 11 min | 10 min | 35 min (red) | core: yes; rest: no ("Cache save failed.") |
+| 46554620458 (08fb7c97, first with #551's `--timeout`) | 95 min (red) | 19 min | 19 min | 45 min | yes |
+| 46562521952 (fd0565ef, with #581) | 48 min (red) | 1.9 min | 2.5 min | 19 min (red) | yes |
 
 - **Cold kernel caches.** 77165114 changed `cuda_mma.slang`, which `matmul`, `mmq`, `attention`, `moe`, `chunked` and other kernels
   include, dddcba32 changed `common.slang`: a kernel's cache key hashes every file it includes, so almost every kernel compiled again.
@@ -98,7 +100,7 @@ and step times: artifact `logs/macos-ci-551-run46478640295.tar.gz`; the last run
   SIGINT + SIGTERM to that shell leaves `xunit-run.py` and the test process running, unannotated. A test process still writing to
   `.kernel-cache` would explain `gtar`'s exit code in core; that part is not established (the same timeout did not break `rest`'s save).
   The time-boxed suites now pass `--timeout` (3-5 minutes below the step's box): `xunit-run.py` stops the suite itself, annotates it
-  and exits with 124. It has not run on a macOS runner yet.
+  and exits with 124. No suite has hit its limit on a macOS runner since (#572).
 - **Driver pipeline blob:** `kernel-cache rest` is 1135 MB in 21866 files with a largest entry of 223 MB, `core` 945 MB in 23625 files with
   none over 304 KB. Before #552 a blob over 256 MB was removed from the store but still read from the driver after every compile that
   created a pipeline, which fits core's missing entry and its time; it is an inference from the sizes, not a measurement.
@@ -151,6 +153,28 @@ and step times: artifact `logs/macos-ci-551-run46478640295.tar.gz`; the last run
   macos.yml's paths, so no run had it by 2026-12-01 (46533017556 and 46543620067 predate it); #578 touched the workflow so its own merge
   starts one, and `xunit-run.py` repeats the console's "Device teardown after the last test: N s" as a `device-teardown <name>` notice,
   which `read_ci_results.py --tests` prints, so the real teardown time on MoltenVK is readable without a token.
+
+#### First runs with `--timeout`: [46554620458](https://github.com/infernitytech/sharplight/actions/runs/46554620458), [46562521952](https://github.com/infernitytech/sharplight/actions/runs/46562521952) (#572)
+
+- **No suite hit its limit**, in either run, so no `xunit-exit` "stopped after N minutes" exists yet: `--timeout` is still untested on a
+  macOS runner. 46554620458 was mostly cold (`common.slang` changed since 46533017556), 46562521952 warm (no kernel source changed in
+  between) and with #581. Core's red steps are failed tests (246 in both, #580 / #588), remaining's in 46562521952 two (#590).
+- **No further split.** Core needs 48 of its 120 minutes with warm caches, remaining 19 of 75. Cold caches without MoltenVK's blob have
+  not been seen. The core time may move once its failing tests run through.
+- **Long tests:** `MmqTests.NormThenGemms` and `Fp8GemmTests.ShortTilesBelowMaxTokensOptIn` are gone from `xunit-slow` with #581 (5:00 and
+  6:34 in 46554620458). The first one paid for seeding the driver cache (#582); the second starts a test process of its own, which
+  would have seeded it again (inferred; only MMQ's seed time was measured).
+- **Cache saves:** both jobs saved in both runs, without a `cache-warning`; the caches API lists `core` (269 MiB) and `rest` (222 MiB).
+- **The two failed saves had different causes** (messages looked up in the source of actions/cache v4.3.0). 46478640295's `core`: `gtar`
+  itself exited 1. GNU tar does that when a file changes while it is read, which a still running writer would explain; no suite has
+  timed out since, so that stays open. 46533017556's `rest`: "Cache save failed." without a "Failed to save" warning is the one silent path, a
+  `ReserveCacheError` (the service refused the new entry without a message, or the request failed); no tar problem, so the writer does
+  not explain that one. Both jobs now look the saved entry up and save a second time (key suffix `-retry`) when it is missing.
+- **`--timeout` left grandchildren running:** it stopped only the test process. A child test process (`ShortTilesBelowMaxTokensOptIn`) kept
+  the pipe open, so `xunit-run.py` would have waited for it past the limit and into the step's box (reproduced locally). It now kills the
+  whole process group.
+
+Raw annotations of the first run: artifact `logs/macos-ci-572-run46554620458.tar.gz`; the second: `logs/macos-ci-572-run46562521952.tar.gz`.
 
 #### First run with #576 + #578: [46554620458](https://github.com/infernitytech/sharplight/actions/runs/46554620458) (#579)
 

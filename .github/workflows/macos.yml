@@ -385,6 +385,28 @@ jobs:
           path: ${{ github.workspace }}/.kernel-cache
           key: macos-kernels-core-${{ hashFiles('src/Sharplight.Shaders/Kernels/**', 'Directory.Packages.props') }}-${{ github.run_id }}
 
+      # A failed save is green and outputs nothing (#572: gtar's exit 1 in 46478640295, a cache entry it could not reserve in 46533017556),
+      # and the next run then starts cold: look the entry up and save once more under another key.
+      - name: Look the saved kernel cache up
+        id: saved
+        if: always()
+        timeout-minutes: 2
+        continue-on-error: true
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ github.workspace }}/.kernel-cache
+          key: macos-kernels-core-${{ hashFiles('src/Sharplight.Shaders/Kernels/**', 'Directory.Packages.props') }}-${{ github.run_id }}
+          lookup-only: true
+
+      - name: Save the kernel cache again
+        if: always() && steps.saved.outputs.cache-hit != 'true'
+        timeout-minutes: 5
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ github.workspace }}/.kernel-cache
+          key: macos-kernels-core-${{ hashFiles('src/Sharplight.Shaders/Kernels/**', 'Directory.Packages.props') }}-${{ github.run_id }}-retry
+
       - name: Failed tests
         if: success() || failure()
         run: >
@@ -464,6 +486,28 @@ jobs:
         with:
           path: ${{ github.workspace }}/.kernel-cache
           key: macos-kernels-rest-${{ hashFiles('src/Sharplight.Shaders/Kernels/**', 'Directory.Packages.props') }}-${{ github.run_id }}
+
+      # A failed save is green and outputs nothing (#572: gtar's exit 1 in 46478640295, a cache entry it could not reserve in 46533017556),
+      # and the next run then starts cold: look the entry up and save once more under another key.
+      - name: Look the saved kernel cache up
+        id: saved
+        if: always()
+        timeout-minutes: 2
+        continue-on-error: true
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ github.workspace }}/.kernel-cache
+          key: macos-kernels-rest-${{ hashFiles('src/Sharplight.Shaders/Kernels/**', 'Directory.Packages.props') }}-${{ github.run_id }}
+          lookup-only: true
+
+      - name: Save the kernel cache again
+        if: always() && steps.saved.outputs.cache-hit != 'true'
+        timeout-minutes: 5
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ github.workspace }}/.kernel-cache
+          key: macos-kernels-rest-${{ hashFiles('src/Sharplight.Shaders/Kernels/**', 'Directory.Packages.props') }}-${{ github.run_id }}-retry
 
       - name: Failed tests
         if: success() || failure()

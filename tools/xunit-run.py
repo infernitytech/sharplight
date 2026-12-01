@@ -20,7 +20,7 @@ teardown time on MoltenVK is readable without a token (#578).
 It also prints "Vulkan pipelines: N created in ..." (`PipelineStatistics`: pipeline creation, pipeline cache seeds and saves), repeated
 as one ::notice (title "vulkan-pipelines NAME") when a pipeline was created (#581).
 
---timeout MINUTES stops the test command after that time, prints the ::error (long-running tests and last lines included) and
+--timeout MINUTES stops the test command and its child processes after that time, prints the ::error (long-running tests and last lines included) and
 exits with 124. Set it a few minutes below the step's timeout-minutes: that timeout signals the shell around this script. Two suites
 it stopped in macos.yml run 46478640295 left no annotation, and the kernel cache save after one of them failed in tar (#551; a test
 process that still wrote to the cache is the likely cause). A SIGINT or SIGTERM that does arrive here stops the command the same way.
@@ -36,6 +36,7 @@ usage: xunit-run.py [--timeout MINUTES] NAME COMMAND [ARG ...]
 """
 
 import collections
+import os
 import re
 import signal
 import subprocess
@@ -227,12 +228,23 @@ def cancel(signum, frame):
     raise Cancelled(signum)
 
 
+def signal_group(process, signum):
+    try:
+        os.killpg(process.pid, signum)
+    except (ProcessLookupError, PermissionError):
+        # Nobody left (macOS reports EPERM when only zombies are).
+        pass
+
+
 def stop(process, grace=10):
-    process.terminate()
+    # The whole process group: a test can run a child test process (Fp8GemmTests.ShortTilesBelowMaxTokensOptIn), which would keep the
+    # pipe open past the limit and go on writing to the kernel cache (#572).
+    signal_group(process, signal.SIGTERM)
     try:
         process.wait(timeout=grace)
     except subprocess.TimeoutExpired:
-        process.kill()
+        pass
+    signal_group(process, signal.SIGKILL)
 
 
 def main(argv):
@@ -249,7 +261,7 @@ def main(argv):
     teardown = None
     pipelines = None
     in_failure = False
-    process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True)
     trace = Trace()
     sampling = threading.Event()
     sampler = threading.Thread(target=trace.sample, args=(process.pid, sampling), daemon=True)
