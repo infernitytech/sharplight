@@ -830,7 +830,7 @@ public sealed partial class GraphLowerer
         };
         Func<Bindings, bool> serves = b => parts.All(pt => pt.Serves(b));
         var rowsOf = first.Rows;
-        KernelVariant[] Variants(bool sk) => Unless(NativeF16Variants(n, k, first.MaxRows, null, rowsOf, first.MinRows, bias, first.RangeScales, Allowed, multi, sk), serves);
+        KernelVariant[] Variants(bool sk) => Unless(NativeF16Variants(n, k, first.MaxRows, null, rowsOf, first.MinRows, bias, first.RangeScales, Allowed, multi, sk, widths), serves);
         KernelArg[] weights = [.. parts.Skip(1).Select(pt => Pointer(pt.Weight))];
         KernelArg[] outputs = [.. parts.Skip(1).Select(pt => Pointer(pt.Output))];
         KernelArg[] firstBias = bias ? [Pointer(first.Bias!)] : [];

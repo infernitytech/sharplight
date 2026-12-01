@@ -38,8 +38,18 @@
 // tiles and leaves the accumulators, and finishes the tile its range starts in last from the previous block's accumulators, so
 // every output sums its K steps in the grid's order: the same results bit for bit.
 //
+// H_TMA (prompt tiles; DeviceFeatures.TensorCopies, compute capability 9.0 and later; benchmarks.md section 270): the stages are filled by
+// the copy engine (one thread issues a 128-byte swizzled tensor copy per operand and stage, full barriers count its bytes) instead of
+// cp.async copies of every thread, and gridDim.x persistent blocks (a 1-D grid, at most one per SM; H_SK: its walk) keep the ring running
+// across their tiles, so a tile's first stages load under the previous tile's last products and stores. A stage is refilled as
+// soon as every warp has loaded its last fragments from it (the block barrier sits after the last ldmatrix of a K step, not after
+// its MMAs). The products and the order of every sum are those of the form without it: the same results bit for bit. The tensor maps
+// (CUtensorMap, "sharplight-tensormaps") follow the row count in the parameters: mx over x [rows][2 K bytes] with boxes of H_BM rows, mw (mw2,
+// mw_1, mw_2) over each weight matrix with boxes of H_BOUT rows (DUAL: the B tile holds H_BN / 2 rows of w, then those of w2); rows
+// past a matrix's end are filled with zeros, and their outputs are never stored.
+//
 // Specialization macros: K, N (all rows with MULTI), Y_STRIDE, H_CFG, H_DBN (H_CFG 2), DUAL, H_EPI2 (DUAL), MULTI, MULTI_O1,
-// MULTI_O2, H_BIAS, H_XRS, H_SK. Requires K % 64 == 0, 16-byte aligned operands and an even Y_STRIDE (MULTI: even widths). Grid:
+// MULTI_O2, H_BIAS, H_XRS, H_SK, H_TMA. Requires K % 64 == 0, 16-byte aligned operands and an even Y_STRIDE (MULTI: even widths). Grid:
 // x = token tiles, y = weight tiles.
 #ifndef DUAL
 #define DUAL 0
@@ -58,6 +68,12 @@
 #endif
 #ifndef H_SK
 #define H_SK 0
+#endif
+#ifndef H_TMA
+#define H_TMA 0
+#endif
+#if H_TMA && H_CFG == 2
+#error "gemm_f16_native: H_TMA with the decode form"
 #endif
 #if H_SK && H_CFG == 2
 #error "gemm_f16_native: H_SK with the decode form"
@@ -117,6 +133,13 @@ struct h_flag
     static constexpr bool value = B;
 };
 
+#if H_TMA
+struct __align__(64) HTensorMap
+{
+    h_u64 opaque[16];
+};
+#endif
+
 struct HParams
 {
     const unsigned char* x;
@@ -149,6 +172,19 @@ struct HParams
     h_u32* flags;
 #endif
     h_u32 T;
+#if H_TMA
+    HTensorMap mx;
+    HTensorMap mw;
+#if DUAL
+    HTensorMap mw2;
+#endif
+#if MULTI
+    HTensorMap mw_1;
+#if MULTI > 2
+    HTensorMap mw_2;
+#endif
+#endif
+#endif
 };
 
 // The matrix a block's weight tile lies in (MULTI: its member's), with that member's output, bias, row count and first row.
@@ -166,6 +202,27 @@ static __device__ __forceinline__ void h_cp16(h_u32 dst, const void* src)
 {
     asm volatile("cp.async.cg.shared.global [%0], [%1], 16;\n" :: "r"(dst), "l"(src));
 }
+
+#if H_TMA
+static __device__ __forceinline__ void h_bar_wait(h_u32 bar, h_u32 parity)
+{
+    asm volatile("{\n .reg .pred p;\n H_WAIT_%=:\n mbarrier.try_wait.parity.shared::cta.b64 p, [%0], %1;\n @!p bra H_WAIT_%=;\n}\n"
+                 :: "r"(bar), "r"(parity) : "memory");
+}
+
+// Destination space of the tensor copies: the block's own shared memory (PTX 8.6, CUDA 12.8; see gemm_fp8_tma.cu F8N_DST).
+#if __CUDACC_VER_MAJOR__ > 12 || (__CUDACC_VER_MAJOR__ == 12 && __CUDACC_VER_MINOR__ >= 8)
+#define H_DST "shared::cta"
+#else
+#define H_DST "shared::cluster"
+#endif
+
+static __device__ __forceinline__ void h_tma2(h_u32 dst, const HTensorMap* map, int c0, int c1, h_u32 bar)
+{
+    asm volatile("cp.async.bulk.tensor.2d." H_DST ".global.mbarrier::complete_tx::bytes [%0], [%1, {%2, %3}], [%4];\n"
+                 :: "r"(dst), "l"((h_u64)map), "r"(c0), "r"(c1), "r"(bar) : "memory");
+}
+#endif
 
 static __device__ __forceinline__ void h_ldsm4(h_u32 addr, h_u32& r0, h_u32& r1, h_u32& r2, h_u32& r3)
 {
@@ -308,9 +365,16 @@ static __device__ __forceinline__ h_u32 h_walk_global(const HWalk& w, h_u32 m)
 }
 #endif
 
-extern "C" __global__ void __launch_bounds__(H_THREADS, H_CFG == 2 ? 2 : 1) gemm_f16_native(HParams p)
+extern "C" __global__ void __launch_bounds__(H_THREADS, H_CFG == 2 ? 2 : 1) gemm_f16_native(
+#if H_TMA
+    const __grid_constant__ HParams p)
+{
+    extern __shared__ __align__(1024) unsigned char smem[];
+#else
+    HParams p)
 {
     extern __shared__ __align__(128) unsigned char smem[];
+#endif
     const h_u32 tid = threadIdx.x, lane = tid & 31, warp = tid >> 5;
     const h_u32 wm = warp / H_WN, wn = warp % H_WN;
     const h_u32 nk = K / 64;
@@ -319,6 +383,90 @@ extern "C" __global__ void __launch_bounds__(H_THREADS, H_CFG == 2 ? 2 : 1) gemm
     const h_u32 tilesX = (p.T + H_BM - 1) / H_BM, tilesY = (N + H_BOUT - 1) / H_BOUT;
     const HWalk walk = h_walk(tilesX * tilesY, nk);
     const h_u32 total = walk.dpIters + (walk.end - walk.begin);
+#elif H_TMA
+    const h_u32 tilesX = (p.T + H_BM - 1) / H_BM, tilesY = (N + H_BOUT - 1) / H_BOUT, tiles = tilesX * tilesY;
+    const h_u32 total = (blockIdx.x < tiles ? (tiles - blockIdx.x + gridDim.x - 1) / gridDim.x : 0) * nk;
+#endif
+#if H_TMA
+    const h_u32 ring = (h_u32)__cvta_generic_to_shared(smem), bars = ring + H_STAGES * H_STAGE_BYTES;
+    if (tid == 0)
+    {
+        for (int s = 0; s < H_STAGES; s++)
+        {
+            asm volatile("mbarrier.init.shared::cta.b64 [%0], %1;\n" :: "r"(bars + s * 8), "r"(1));
+        }
+        asm volatile("fence.mbarrier_init.release.cluster;\n" ::: "memory");
+    }
+    __syncthreads();
+
+    // Thread 0: the copies of the block's ring step (its tile's origin is kept until the tile changes).
+    h_u32 copyTile = ~0u, copyT0 = 0, copyN0 = 0, copyMember = 0;
+    auto issue = [&](h_u32 ringStep) {
+#if H_SK
+        h_u32 id, kb;
+        if (ringStep < walk.dpIters)
+        {
+            id = blockIdx.x + ringStep / nk * gridDim.x;
+            kb = ringStep % nk;
+        }
+        else
+        {
+            const h_u32 g = h_walk_global(walk, ringStep - walk.dpIters);
+            id = g / nk;
+            kb = g % nk;
+        }
+#else
+        const h_u32 id = blockIdx.x + ringStep / nk * gridDim.x, kb = ringStep % nk;
+#endif
+        if (id != copyTile)
+        {
+            copyTile = id;
+#if H_SK
+            const h_u32 t = h_walk_tile(walk, id, tilesX);
+#else
+            const h_u32 t = id;
+#endif
+            const h_u32 groupBlocks = H_GROUP * tilesY, first = t / groupBlocks * H_GROUP, groupRows = min(tilesX - first, (h_u32)H_GROUP);
+            copyT0 = (first + t % groupBlocks % groupRows) * H_BM;
+            copyN0 = t % groupBlocks / groupRows * H_BOUT;
+#if MULTI
+            copyMember = copyN0 < MULTI_O1 ? 0 : 1;
+            copyN0 -= copyMember ? MULTI_O1 : 0;
+#if MULTI > 2
+            if (copyMember && copyN0 >= MULTI_O2 - MULTI_O1)
+            {
+                copyMember = 2;
+                copyN0 -= MULTI_O2 - MULTI_O1;
+            }
+#endif
+#endif
+        }
+
+        const h_u32 s = ringStep % H_STAGES, dst = ring + s * H_STAGE_BYTES, bar = bars + s * 8;
+        asm volatile("{\n .reg .b64 st;\n mbarrier.arrive.expect_tx.shared::cta.b64 st, [%0], %1;\n}\n" :: "r"(bar), "r"(H_STAGE_BYTES) : "memory");
+        h_tma2(dst, &p.mx, kb * 128, copyT0, bar);
+        const HTensorMap* map = &p.mw;
+#if MULTI
+        map = copyMember == 0 ? map : &p.mw_1;
+#if MULTI > 2
+        map = copyMember == 2 ? &p.mw_2 : map;
+#endif
+#endif
+        h_tma2(dst + H_BM * 128, map, kb * 128, copyN0, bar);
+#if DUAL
+        h_tma2(dst + (H_BM + H_BOUT) * 128, &p.mw2, kb * 128, copyN0, bar);
+#endif
+    };
+    if (tid == 0)
+    {
+        for (h_u32 m = 0; m < min(total, (h_u32)H_STAGES); m++)
+        {
+            issue(m);
+        }
+    }
+
+#endif
+#if H_SK
     for (h_u32 step = 0; step < total;)
     {
         h_u32 id, kbBegin;
@@ -336,15 +484,28 @@ extern "C" __global__ void __launch_bounds__(H_THREADS, H_CFG == 2 ? 2 : 1) gemm
 
         const bool head = h_chain(walk) && step >= walk.dpIters && step - walk.dpIters < walk.end - h_head(walk);
         const h_u32 kbEnd = head ? walk.end - h_head(walk) : min(nk, kbBegin + (total - step));
+#if H_TMA
+        // Ring step of the segment's K step kb: ringBase + kb.
+        const h_u32 ringBase = step - kbBegin;
+#endif
         step += kbEnd - kbBegin;
+#if !H_TMA
         // The previous segment's last stage reads are done before this one's copies.
         __syncthreads();
+#endif
         const h_u32 tile = id;
         id = h_walk_tile(walk, id, tilesX);
         const h_u32 groupBlocks = H_GROUP * tilesY;
         const h_u32 first = id / groupBlocks * H_GROUP, groupRows = min(tilesX - first, (h_u32)H_GROUP);
 #define H_KB0 kbBegin
 #define H_KB1 kbEnd
+#elif H_TMA
+    for (h_u32 ringBase = 0; ringBase < total; ringBase += nk)
+    {
+        const h_u32 id = blockIdx.x + ringBase / nk * gridDim.x, groupBlocks = H_GROUP * tilesY;
+        const h_u32 first = id / groupBlocks * H_GROUP, groupRows = min(tilesX - first, (h_u32)H_GROUP);
+#define H_KB0 0
+#define H_KB1 nk
 #else
     {
         const h_u32 id = blockIdx.y * gridDim.x + blockIdx.x, groupBlocks = H_GROUP * gridDim.y;
@@ -361,6 +522,7 @@ extern "C" __global__ void __launch_bounds__(H_THREADS, H_CFG == 2 ? 2 : 1) gemm
         const h_u32 tileRows = min(p.T - t0, (h_u32)H_BM), usedRows = (tileRows + 15u) & ~15u;
         const h_u32 warpRow = wm * H_TM, fragments = usedRows > warpRow ? min((usedRows - warpRow) / 16u, (h_u32)H_FM) : 0u;
 
+#if !H_TMA
         auto load = [&](h_u32 s, h_u32 kb, auto partial) {
             h_u32 base = (h_u32)__cvta_generic_to_shared(smem + s * H_STAGE_BYTES);
             const h_u32 k0 = kb * 128;
@@ -387,6 +549,7 @@ extern "C" __global__ void __launch_bounds__(H_THREADS, H_CFG == 2 ? 2 : 1) gemm
                 h_cp16(base + H_BM * 128 + h_swz(r, c), h_wrow(p, m, n0, r) + k0 + c * 16);
             }
         };
+#endif
 
         float acc[H_FM][H_FN][4];
 #pragma unroll
@@ -437,6 +600,16 @@ extern "C" __global__ void __launch_bounds__(H_THREADS, H_CFG == 2 ? 2 : 1) gemm
 
         auto mainLoop = [&](auto partial) {
             constexpr bool Partial = decltype(partial)::value;
+#if H_TMA
+            // Every warp has read the ring step's stage (its last fragments are in registers): thread 0 refills it.
+            auto release = [&](h_u32 ringStep) {
+                __syncthreads();
+                if (tid == 0 && ringStep + H_STAGES < total)
+                {
+                    issue(ringStep + H_STAGES);
+                }
+            };
+#else
 #pragma unroll
             for (int s = 0; s < H_STAGES - 1; s++)
             {
@@ -446,9 +619,24 @@ extern "C" __global__ void __launch_bounds__(H_THREADS, H_CFG == 2 ? 2 : 1) gemm
                 }
                 asm volatile("cp.async.commit_group;\n" ::);
             }
+#endif
 
             for (h_u32 kb = H_KB0; kb < H_KB1; kb++)
             {
+#if H_TMA
+                const h_u32 ringStep = ringBase + kb, s = ringStep % H_STAGES;
+                if constexpr (Partial)
+                {
+                    if (fragments == 0)
+                    {
+                        release(ringStep);
+                        continue;
+                    }
+                }
+
+                h_bar_wait(bars + s * 8, (ringStep / H_STAGES) & 1);
+                const h_u32 sa = ring + s * H_STAGE_BYTES, sb = sa + H_BM * 128;
+#else
                 asm volatile("cp.async.wait_group %0;\n" :: "n"(H_STAGES - 2));
                 __syncthreads();
                 h_u32 next = kb + H_STAGES - 1;
@@ -466,6 +654,7 @@ extern "C" __global__ void __launch_bounds__(H_THREADS, H_CFG == 2 ? 2 : 1) gemm
                 }
 
                 const h_u32 sa = (h_u32)__cvta_generic_to_shared(smem + ((kb - H_KB0) % H_STAGES) * H_STAGE_BYTES), sb = sa + H_BM * 128;
+#endif
 #pragma unroll
                 for (h_u32 kk = 0; kk < 4; kk++)
                 {
@@ -482,9 +671,20 @@ extern "C" __global__ void __launch_bounds__(H_THREADS, H_CFG == 2 ? 2 : 1) gemm
 #pragma unroll
                     for (int j = 0; j < H_FN; j += 2)
                     {
+#if H_TMA && DUAL
+                        // The B tile's halves are w's and w2's rows; fragment j reads w (even) or w2 (odd).
+                        h_u32 r = (lane >> 4) * H_BOUT + wn * (H_TN / 2) + j * 4 + (lane & 7);
+#else
                         h_u32 r = wn * H_TN + j * 8 + (lane & 7) + ((lane >> 4) << 3);
+#endif
                         h_ldsm4(sb + h_swz(r, kk * 2 + ((lane >> 3) & 1)), b[j][0], b[j][1], b[j + 1][0], b[j + 1][1]);
                     }
+#if H_TMA
+                    if (kk == 3)
+                    {
+                        release(ringStep);
+                    }
+#endif
 #pragma unroll
                     for (int i = 0; i < H_FM; i++)
                     {
@@ -508,7 +708,9 @@ extern "C" __global__ void __launch_bounds__(H_THREADS, H_CFG == 2 ? 2 : 1) gemm
         {
             mainLoop(h_flag<true>{});
         }
+#if !H_TMA
         asm volatile("cp.async.wait_group 0;\n" ::);
+#endif
 
 #if H_SK
         if (h_chain(walk) ? head : kbBegin > 0)

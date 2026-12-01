@@ -303,6 +303,72 @@ public sealed class CudaCodeTests
         Assert.NotEqual(RunProjection(provider.OpenDevice(info, generated), rows, swiglu), actual);
     }
 
+    /// <summary>
+    /// The prompt tiles of the hand-written f16 GEMM with tensor copies (<c>H_TMA</c>) against the asynchronous copies and the generated
+    /// GEMMs: single and dual (SiLU·mul) products, batches that end inside a token tile, below and above a wave of blocks.
+    /// </summary>
+    [Theory]
+    [InlineData(70, false)]
+    [InlineData(130, true)]
+    [InlineData(300, false)]
+    [InlineData(700, true)]
+    [InlineData(1500, false)]
+    [InlineData(2048, true)]
+    public void NativeF16TensorCopiesMatchTheOtherForms(int rows, bool swiglu)
+    {
+        var (provider, info) = NativeF16TensorCopyDevice();
+        var actual = RunProjection(provider.OpenDevice(info), rows, swiglu);
+        double scale = actual.Max(MathF.Abs);
+        foreach (string[] features in new string[][] { [DeviceFeatures.TensorCopies], [DeviceFeatures.NativeGemmF16, DeviceFeatures.LibraryGemm] })
+        {
+            var options = new DeviceOptions();
+            options.DisabledFeatures.UnionWith(features);
+            var reference = RunProjection(provider.OpenDevice(info, options), rows, swiglu);
+            for (int i = 0; i < reference.Length; i++)
+            {
+                Assert.True(Math.Abs(reference[i] - actual[i]) <= 1e-4 * scale, $"y[{i}]: {actual[i]} vs {reference[i]} without {string.Join(", ", features)}");
+            }
+        }
+    }
+
+    /// <summary>As <see cref="NativeF16TensorCopiesMatchTheOtherForms"/> for q / k / v groups and single matrices with a bias store (two and three members, member widths on 128- and 256-row tiles).</summary>
+    [Theory]
+    [InlineData(1100, new[] { 2048, 256, 256 }, true)]
+    [InlineData(1100, new[] { 2048, 256, 256 }, false)]
+    [InlineData(300, new[] { 2048, 512 }, false)]
+    [InlineData(700, new[] { 1152, 128, 128 }, false)]
+    [InlineData(1500, new[] { 2560 }, true)]
+    public void NativeF16TensorCopiesMatchTheOtherFormsWithSeveralOutputs(int rows, int[] widths, bool bias)
+    {
+        var (provider, info) = NativeF16TensorCopyDevice();
+        var actual = RunBiasProjections(provider.OpenDevice(info), rows, widths, 2048, bias);
+        foreach (string[] features in new string[][] { [DeviceFeatures.TensorCopies], [DeviceFeatures.NativeGemmF16, DeviceFeatures.LibraryGemm] })
+        {
+            var options = new DeviceOptions();
+            options.DisabledFeatures.UnionWith(features);
+            var reference = RunBiasProjections(provider.OpenDevice(info, options), rows, widths, 2048, bias);
+            for (int o = 0; o < widths.Length; o++)
+            {
+                double scale = actual[o].Max(MathF.Abs);
+                for (int i = 0; i < actual[o].Length; i++)
+                {
+                    Assert.True(Math.Abs(reference[o][i] - actual[o][i]) <= 1e-4 * scale,
+                        $"y{o}[{i}]: {actual[o][i]} vs {reference[o][i]} without {string.Join(", ", features)}");
+                }
+            }
+        }
+    }
+
+    private static (CudaProvider Provider, DeviceInfo Info) NativeF16TensorCopyDevice()
+    {
+        var provider = new CudaProvider();
+        Assert.SkipUnless(provider.CheckAvailability().IsAvailable, "No CUDA device.");
+        var info = provider.GetDevices()[0];
+        Assert.SkipUnless(info.Features.Contains(DeviceFeatures.NativeGemmF16) && info.Features.Contains(DeviceFeatures.TensorCopies),
+            "The GPU has no hand-written f16 GEMM with tensor copies (compute capability below 9.0).");
+        return (provider, info);
+    }
+
     [Theory]
     [InlineData(40, false)]
     [InlineData(64, true)]
@@ -1065,7 +1131,7 @@ public sealed class CudaCodeTests
     /// y_o = x · W_oᵀ + b_o for bf16 weights [<paramref name="widths"/>[o], 2880] and f32 bias rows of the same activations (the
     /// projections of <see cref="NativeF16DecodeGemmMatchesTheCpu"/>) on <paramref name="rows"/> rows.
     /// </summary>
-    private static float[][] RunBiasProjections(IComputeDevice device, int rows, int[] widths)
+    private static float[][] RunBiasProjections(IComputeDevice device, int rows, int[] widths, int maxTokens = 256, bool bias = true)
     {
         using (device)
         {
@@ -1074,14 +1140,14 @@ public sealed class CudaCodeTests
             for (int o = 0; o < widths.Length; o++)
             {
                 var y = tg.B.MatMul(x, tg.RandW("w" + o, DataType.BF16, 0.05f, widths[o], 2880));
-                tg.B.Output("y" + o, tg.B.Add(y, tg.RandW("b" + o, DataType.F32, 0.5f, widths[o])));
+                tg.B.Output("y" + o, bias ? tg.B.Add(y, tg.RandW("b" + o, DataType.F32, 0.5f, widths[o])) : y);
             }
 
             var graph = tg.B.Build();
             using var model = CompiledModel.Compile(graph, new PlacementOptions
             {
                 Devices = [new DeviceSlot { Device = device }],
-                Compile = new CompileOptions { MaxTokens = 256, ContextLength = 256 },
+                Compile = new CompileOptions { MaxTokens = maxTokens, ContextLength = maxTokens },
                 ReservePerDevice = 0,
             });
             var input = new float[rows * 2880];
