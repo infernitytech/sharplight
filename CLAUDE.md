@@ -840,8 +840,8 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   (`SHARPLIGHT_CONV_CL_SCALED=1` on Vulkan too, e.g. for `ConvChannelsLastScaledTests`' launch checks; up to 37 % slower there at b1, #468 §265; `=0` = conv_cm's scaled form). A scaled conv's input is written once per value
   (#542, §260): a conv_cl producer's store / split-K reduce writes it too (`YS`; `YS_ONLY` skips the f32 output when only scaled convs
   read it), else the first scaled reader stages it for all (`_scaledStaged`); `SHARPLIGHT_CONV_CL_SCALED_SHARED=0|stage|both`. `conv_dw`, `pool`
-  and `resize` write it too (#566, §263; #573, §267), and so does conv_cm's store (RGB stems, #587, §269) in `conv_ys.slang`'s tiles (shared with `conv_splitk_reduce`; a new one-output-per-thread producer can reuse `ys_tile` / `ys_pack`). The items
-  must stay bit-identical to `conv_cl_stage` (`conv_scaled_item`). Concatenations read only by scaled convs (#567, §264; any part count when at
+  and `resize` write it too (#566, §263; #573, §267) in `conv_ys.slang`'s tiles (shared with `conv_splitk_reduce`; a new one-output-per-thread producer can reuse `ys_tile` / `ys_pack`). conv_cm's store writes it
+  through its subgroup's `sC` slice (RGB stems, #587, §269; SPLITK > 1: the reduce). The items must stay bit-identical to `conv_cl_stage` (`conv_scaled_item`). Concatenations read only by scaled convs (#567, §264; any part count when at
   most one part's producer cannot write) get one scaled form whose channel ranges the parts' producers write (`_scaledConcatTargets`,
   `ScaledConcatOutputFor`: `YS_PS` / `YS_EN` give the range's layout; a C2f Split's source conv covers its slice parts), other parts are staged
   into it, and a part's own scaled readers read its range (`XE_N`); `SHARPLIGHT_CONV_CL_SCALED_CONCAT=0` off. A new `YS` producer must take
