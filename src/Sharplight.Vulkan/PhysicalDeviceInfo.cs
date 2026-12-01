@@ -360,6 +360,8 @@ internal sealed unsafe class PhysicalDeviceInfo
         if (VendorId == 0x10DE && DeviceId is >= 0x2B80 and <= 0x2FFF && SubgroupSize == 32)
         {
             feats.Add(DeviceFeatures.SubgroupSumTree);
+            // Measured there only too (#517, benchmarks §287).
+            feats.Add(DeviceFeatures.AlignedVectorLoads);
         }
 
         Features = feats;

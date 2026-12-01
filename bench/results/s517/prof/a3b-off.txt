@@ -1,0 +1,50 @@
+device: vulkan:0 NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition (DiscreteGpu, 97887 MiB)
+decoder: MultiSequenceDecoder, slots 64, vocab 248320, device sampling: True, KV paged 4096 x 16
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 20 steps after 5 warm-up steps; first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| 4 | 15.3 | 896 / 505 | 5.43 / 5.64, 5.29; mean 6.16 ± 2.22 |
+| 8 | 12.9 | 926 / 535 | 7.45 / 7.89, 7.28; mean 7.88 ± 0.23 |
+--- profile batch 8 (greedy)
+GPU time 198.62 ms
+    27.275 ms  13.7%    800x  min     27.3 us  matmul-id2 [256x2048→512]x2 q4_k fused[Silu,Mul] int-dot moe_mmvq T=8,8,8
+    26.004 ms  13.1%    740x  min     30.7 us  matmul-id-sum [256x512→2048] q5_k fused[Mul]+slot-sum int-dot moe_mmvq T=8,8,8
+    15.340 ms   7.7%    800x  min     16.0 us  matmul [2048→8192] q8_0r skinny gemm_sk T=8,8,8
+    11.560 ms   5.8%     20x  min    573.4 us  matmul [2048→248320] q6_k int-dot mmvq T=8,8,8
+    11.441 ms   5.8%    800x  min      8.6 us  matmul [2048→256] f32 matvec_sk T=8,8,8
+    11.394 ms   5.7%    600x  min     15.7 us  delta_rule delta_rule T=8,8,8
+    11.350 ms   5.7%    800x  min     10.1 us  matmul [4096→2048] q8_0r skinny gemm_sk T=8,8,8
+     8.886 ms   4.5%   1200x  min      5.6 us  matmul [2048→32] f32 matvec_sk T=8,8,8
+     7.375 ms   3.7%    800x  min      7.9 us  matmul2 [2048→512]x2 q8_0r fused[Silu,Mul] int-dot mmvq T=8,8,8
+     6.829 ms   3.4%    600x  min      8.9 us  matmul [2048→4096] q8_0r skinny gemm_sk T=8,8,8
+     6.012 ms   3.0%    800x  min      3.9 us  fused[Add]+RmsNorm main T=8,8,8
+     5.694 ms   2.9%    800x  min      5.2 us  matmul [2048→1] f32 matvec_sk T=8,8,8
+     4.191 ms   2.1%    200x  min     18.2 us  attention fa_mqa T=8,8,8
+     4.104 ms   2.1%    800x  min      4.2 us  fused[Mul,Add,Add]+RmsNorm main T=8,8,8
+     4.080 ms   2.1%     60x  min     51.2 us  matmul-id-sum [256x512→2048] q6_k fused[Mul]+slot-sum int-dot moe_mmvq T=8,8,8
+     3.705 ms   1.9%    800x  min      3.7 us  matmul [4096→2048] q8_0r x→ranged f16 to_f16_ranged T=8,8,8
+     3.538 ms   1.8%    800x  min      3.8 us  matmul [512→2048] q8_0r skinny gemm_sk T=8,8,8
+     3.401 ms   1.7%    400x  min      5.5 us  matmul [2048→512] q8_0r int-dot mmvq T=8,8,8
+     3.007 ms   1.5%   1400x  min      1.6 us  fused[Sigmoid] main T=8,8,8
+     2.836 ms   1.4%    600x  min      3.3 us  conv1d conv1d T=8,8,8
+     2.578 ms   1.3%    600x  min      1.7 us  fused[Add,Softplus,Mul] main T=8,8,8
+     2.460 ms   1.2%    600x  min      3.6 us  RmsNorm+fused[Silu,Mul] main T=8,8,8
+     2.337 ms   1.2%    800x  min      2.0 us  matmul [512→2048] q8_0r x→ranged f16 to_f16_ranged T=8,8,8
+     1.726 ms   0.9%    740x  min      1.9 us  matmul-id-sum [256x512→2048] q5_k fused[Mul]+slot-sum x→q8 quantize_q8_1 T=8,8,8
+     1.455 ms   0.7%     20x  min     31.7 us  sample sample T=8,8,8
+     1.244 ms   0.6%    200x  min      3.6 us  attention combine decode_combine T=8,8,8
+     1.078 ms   0.5%    200x  min      4.3 us  rope+norm rope_row T=8,8,8
+     1.043 ms   0.5%    200x  min      4.1 us  rope+norm+cache_write rope_row T=8,8,8
+     0.590 ms   0.3%     20x  min      5.7 us  router topk_237 topk_softmax T=8,8,8
+     0.420 ms   0.2%    200x  min      2.0 us  cache_write cache_write T=8,8,8
+     0.416 ms   0.2%    200x  min      1.9 us  fused[Sigmoid,Mul] main T=8,8,8
+     0.166 ms   0.1%     40x  min      3.6 us  gather gather T=8,8,8
+     0.138 ms   0.1%     60x  min      2.1 us  matmul-id-sum [256x512→2048] q6_k fused[Mul]+slot-sum x→q8 quantize_q8_1 T=8,8,8
+     0.123 ms   0.1%     20x  min      6.1 us  router topk_651 topk_softmax T=8,8,8
+     0.123 ms   0.1%     20x  min      6.1 us  router topk_858 topk_softmax T=8,8,8
+     0.123 ms   0.1%     20x  min      6.1 us  router topk_1426 topk_softmax T=8,8,8
+     0.123 ms   0.1%     20x  min      6.1 us  router topk_1946 topk_softmax T=8,8,8
+     0.123 ms   0.1%     20x  min      6.1 us  router topk_1686 topk_softmax T=8,8,8
+     0.123 ms   0.1%     20x  min      6.1 us  router topk_30 topk_softmax T=8,8,8
+     0.123 ms   0.1%     20x  min      6.1 us  router topk_83 topk_softmax T=8,8,8
+

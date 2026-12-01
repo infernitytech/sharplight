@@ -31240,3 +31240,52 @@ CUDA_VISIBLE_DEVICES=0,1 PipelineBench <model> --devices 0,1 --provider cuda --s
   --gen 128 --reps 50 --prefill 128 --chunks 128 --tokens 8
 bench/results/s618/run.sh ~/models/gguf/Qwen3-8B/Qwen3-8B-Q4_K_M.gguf q8b 1; python3 bench/results/s442/summary.py bench/results/s618
 ```
+
+## 287. 16-byte-aligned loads outside the GEMM fetch paths (#517): on by default on Vulkan on Blackwell for the integer-dot matvec (Q4_K_M -3 to -30 % per step of 1-8 rows), the f32 matvecs and E4M3 skinny GEMMs; KQ and ATT stay off (RTX PRO 6000, Vulkan) (2026-12-01)
+
+Vulkan follow-up of #189 (`SHARPLIGHT_ALIGNED_LOADS=MV,KQ,SK,MQ,ATT`). RTX PRO 6000 Blackwell Max-Q, driver 610.57.04, shared with a desktop. GPU min ms of BatchBench
+greedy steps (depth 256, 64 slots, 40 steps), one build. Runs: `bench/results/s517/ab.sh` (arm order rotated per round, round 0 compiles and is not counted), `sum.py`.
+Pin the GPU with `VK_DRIVER_FILES=.../nvidia_icd.x86_64.json`: the NVIDIA device was index 0 here, not 1 as #189 assumed (1 was the RADV iGPU, about 100x slower).
+
+### 287.1 Families one at a time (three rounds each)
+
+Median of the per-round change against no family, in percent, per decode rows:
+
+| model | family | 1 | 2 | 3 | 4 | 5 | 8 | 16 | 32-64 |
+|---|---|---|---|---|---|---|---|---|---|
+| Qwen3-8B Q4_K_M | MQ | -2.6 | -6.5 | -10.2 | -10.3 | -14.5 | -14.7 | 0 | 0 |
+| gemma-4-31B Q4_K_M | MQ | -8.1 | -6.4 | -9.3 | -9.5 | -29.8 | -28.2 | 0 | 0 |
+| Qwen3.6-35B-A3B Q4_K_M | MQ | +0.3 | -1.3 | -1.6 | -4.7 | -5.4 | -7.3 | 0 | 0 |
+| Qwen2.5-7B Q8_0 | MQ | +0.3 | -1.0 | -2.8 | -3.3 | -1.3 | -0.4 | 0 | 0 |
+| Qwen2.5-7B Q8_0 `--exact-q8 1` | MV | -2.6 | 0 | 0 | -0.5 | -0.4 | -1.0 | 0 | 0 |
+| Qwen3.8-27B FP8 | MV | -3.1 | -0.5 | -0.7 | -0.8 | -0.9 | -2.0 | -1.0 | 0 |
+| Qwen3.8-27B FP8 | SK | -0.1 | -0.5 | -0.8 | -1.3 | -1.6 | -2.0 | -2.3 | 0 |
+| Qwen2.5-7B Q8_0 | SK | 0 | +0.2 | 0 | 0 | +2.1 | +2.2 | +1.0 | 0 |
+| Qwen3.6-35B-A3B Q4_K_M | MV | -0.9 | -1.0 | -1.6 | -1.4 | -2.4 | -3.9 | -0.5 | -1.0 to -1.7 |
+
+* MV on the MoE model is its f32 projections (`profile` at 8 rows: `matvec_sk` 2048 -> 256 / 32 / 1 -12 / -9 / -15 % per launch). On Q4_K_M and bf16 (Ministral-3-3B) MV shows no change beyond the noise.
+* KQ within noise, ATT +0.1 to +0.9 % on decode of most dense models and no gain on prefill (Qwen3-8B 64 / 512 rows, Qwen3-0.6B; `prefill/`), so both stay off.
+* Noise: some rounds read 5-15 % slow (other processes on the GPU and host), in arms that cannot change the model (KQ on a Q8_0 model). Test projects were built while Qwen3.8-27B Q8_0 ran, so its rounds are not in the table; use §287.2 for it.
+
+### 287.2 The new default against `SHARPLIGHT_ALIGNED_LOADS=0` (four rounds, median)
+
+| model | 1 | 2 | 3 | 4 | 5 | 8 | 16 | 32 | 64 |
+|---|---|---|---|---|---|---|---|---|---|
+| Qwen3-8B Q4_K_M | -3.0 | -6.7 | -10.4 | -11.0 | -15.1 | -15.0 | -0.1 | -0.2 | -0.1 |
+| gemma-4-31B Q4_K_M | -7.4 | -6.7 | -9.1 | -9.3 | -30.1 | -28.4 | -0.1 | -0.3 | -0.2 |
+| Qwen3.6-35B-A3B Q4_K_M | -0.2 | -2.0 | -3.2 | -8.2 | -11.1 | -12.5 | +0.4 | +1.8 | +0.6 |
+| Qwen3.8-27B FP8 | -2.8 | -0.5 | -1.1 | -0.9 | -2.0 | -3.7 | -1.9 | 0 | -0.1 |
+| Qwen3.8-27B Q8_0 | -1.2 | -1.6 | -2.5 | -2.5 | -0.2 | -0.5 | +1.1 | +0.3 | +0.1 |
+| Qwen2.5-7B Q8_0 | +0.2 | -0.8 | -2.7 | -3.2 | -0.1 | -0.1 | +0.2 | 0 | -0.3 |
+| Ministral-3-3B bf16 | -0.4 | +0.3 | +1.0 | +0.9 | +0.9 | +0.8 | -0.7 | -0.8 | -1.3 |
+
+Values of about ±1 % (bf16, Q8_0 at 16+ rows) have per-round ranges that include 0. SpecBench (tg median tok/s, `spec/`, `spec.sh`, six rounds, three with off first and three with the new default first; change per round):
+Qwen3.8-27B FP8 MTP k = 3 76-85 -> 86-96 (+6 to +17 %), k = 0 42-46 -> 42-48 (+1 to +4 %); Qwen3-8B Q4_K_M ngram k = 3 182-209 -> 194-231 (+7 to +16 %),
+k = 0 -6 to +16 % (noise larger than the effect). Wall times on a host that other agents loaded (load average 20-26 when rounds 2 and 3 were measured). The first
+run of rounds 2 (FP8) and 3 overlapped on the GPU by mistake; both rounds were measured again and replaced.
+
+Not covered: RTX 4090 (no such machine was online; `aligned_vector_loads` is set on Blackwell only), MXFP4R, and expert (MoE) GEMMs / matvecs of matmul.slang; the vector stores and other
+loads named in #517.
+
+Tests: Vulkan `RowInvarianceTests` (cases that compare with the plain compile are also byte-compared to a compile with the feature disabled) and `AlignedLoadKernelCodeTests` 404 / 0 failed;
+Families `VerificationRowInvarianceTests` 14 passed, 4 skipped (large models).

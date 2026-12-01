@@ -1,0 +1,4 @@
+toggle: SHARPLIGHT_ALIGNED_LOADS=0
+device: vulkan:0 NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition (DiscreteGpu, 97887 MiB)
+mtp k=0 depth=47: tg median 41.7 min 41.5 max 41.7 tok/s, prompt + 1 token 34 ms (min 33)
+mtp k=3 depth=47: tg median 76.5 min 75.2 max 86.0 tok/s, prompt + 1 token 33 ms (min 32) acceptance 0.71 (259/367)

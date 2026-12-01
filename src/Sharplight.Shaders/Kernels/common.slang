@@ -595,9 +595,9 @@ uint mxfp4r_scale(uint8_t* table, uint64_t rowBytes, uint row, uint block)
 // 16-byte items: resnet50 b8 -12 % fast, -23 % reduced precision on an RTX PRO 6000, #468, benchmarks.md section 265).
 #define STORE16A(p, v) storeAligned<16>(p, v)
 
-// Opt-in 16-byte-aligned loads outside the GEMM fetch paths (#189), one switch per kernel family so each can be measured on its
+// 16-byte-aligned loads outside the GEMM fetch paths (#189), one switch per kernel family so each can be measured on its
 // own: SL_A16_MV (matmul.slang matvecs), SL_A16_KQ (gemm_kq), SL_A16_SK (matmul_skinny), SL_A16_MQ (mmvq int-dot matvecs),
-// SL_A16_ATT (attention K / V loads). Set through SHARPLIGHT_ALIGNED_LOADS=MV,KQ,... (SPIR-V and Metal compiles only; CUDA C++
+// SL_A16_ATT (attention K / V loads). Set by the lowering (MV, MQ, SK for E4M3, on Blackwell, #517) or SHARPLIGHT_ALIGNED_LOADS=MV,KQ,... (SPIR-V and Metal compiles only; CUDA C++
 // reads `*(uint4*)p` as one 16-byte load already). Off, each such load (MV_U4, KQ_U4, ...) is the plain `*(T*)p` of before. Only expressions that
 // the CUDA provider reads as a vector of the same size take them (CUDA faults on a misaligned vector load, so they are aligned);
 // the *_U4A forms take a compile-time alignment (Q8R_ALIGN) and declare 16 only where it holds (LOAD_U4_ALIGNED).
