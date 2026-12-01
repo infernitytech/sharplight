@@ -31085,7 +31085,7 @@ outputs; knobs in `variants_knobs.diff`), resnet50 b1 / b8 and mobilenetv2 b1 / 
 | same, split target 32 | 52.65 | 340.8 | 7.524 | 54.14 |
 | hint 32, K >= 256 | 52.50 | 357.7 | 7.452 | 54.10 |
 
-The rule cannot reach MoltenVK or llvmpipe: the tile needs 33 KB of shared memory and they have 32 KB. Discrete GPUs above 128 workgroups and CUDA are unchanged; Intel
+The rule cannot reach MoltenVK or llvmpipe: the tile needs 33 KB of shared memory and they have 32 KB. Devices above 128 workgroups (Vulkan and CUDA; about 21 NVIDIA SMs) are unchanged; Intel
 integrated GPUs (hint 64) get the rule unmeasured if they report more than 32 KB. The tuned models are the measured ones; no other RDNA iGPU was available.
 
 Tests: the `*Conv*` and `*FullAttention*` classes of the Vulkan tests, 215 / 0 failed, 0 skipped, on RADV and on the RTX PRO 6000. Raw data: `bench/results/s514/`.
