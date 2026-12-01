@@ -593,7 +593,7 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   already overlap on the concurrent lanes (`SHARPLIGHT_CUDA_CONCURRENT=0` shows the gap).
 - CUDA K-quant decode at 5-8 rows runs the skinny GEMM (`gemm_sk`), not the int-dot matvec (`IntDotMaxRows` 4 via
   `KQuantSkinnyFromFiveRows`, #209, benchmarks §148; `SHARPLIGHT_CUDA_KQ_SKINNY=0|1` forces; since #217 the matvec ties it there on Blackwell, §218.3),
-  except on Ada (`native_gemm_int8_preferred`), where the matvec keeps all 8 rows (GPU time -23 to -29 % on 27-31B, #446, §218.4). Since #599 (§275)
+  except on Ada (`native_gemm_int8_preferred`), where the matvec keeps all 8 rows (GPU time -23 to -29 % on 27-31B, #446, §218.4). Since #599 (§276)
   `gemm_kq_native` takes those 5-8 rows from the skinny GEMM (`NativeKQuantSkinnyRange`: single matmuls as their own launch, gate / up as the dual
   form from 5 to 64 rows; q / k / v stay separate launches below 9 rows); `SHARPLIGHT_NATIVE_KQ_MIN_ROWS=9` restores the skinny GEMM. Its dual gate / up form takes the K split of one member's own launch (not of
   its 2 n-row grid), so it stays bit-identical to the separate launches (#387, `DualGemmTests`).
@@ -810,7 +810,8 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   fit, `SHARPLIGHT_ARENA_FRESH_VALUES=0` = scratch only (values in the free top grew arenas up to 58 %). Placement never changes outputs.
   Bytes whose producer and readers are all ancestors of the unit being lowered are not fresh (#595, §272: skipping them only cost L2 locality,
   also with concurrent launches off); pass the freed bytes' owner to `ActivationAllocator.Free` (a root value or the unit index), or they count as fresh.
-  `SHARPLIGHT_ARENA_FRESH_ANCESTORS=0` = §271's rule.
+  `SHARPLIGHT_ARENA_FRESH_ANCESTORS=0` = §271's rule. Refinements (direct inputs only, §271 first; #597 §275) only move the YOLO heads' greedy
+  batch pairing: ±1-2 % per model with no rule better everywhere. Don't tune the arena for one model's batches; the lever is batch filling (#603).
   Launch batches (#476, §253, `GraphLowerer.LaunchBatch.cs`): the generated one-thread-per-element kernels (`EmitGen`, `EmitElementwiseKernel`)
   of one dependency level (≤ 2^20 threads each) run as one launch, held back until the level ends or a launch touching their memory is
   emitted (`Emit` flushes on overlap), pointers shared per buffer + element offset. A new generated kernel stays batchable only if its body

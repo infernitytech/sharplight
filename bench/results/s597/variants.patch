@@ -1,0 +1,83 @@
+diff --git a/src/Sharplight.Cuda/CudaSegment.cs b/src/Sharplight.Cuda/CudaSegment.cs
+index d36951217..38777a467 100644
+--- a/src/Sharplight.Cuda/CudaSegment.cs
++++ b/src/Sharplight.Cuda/CudaSegment.cs
+@@ -1611,6 +1611,20 @@ public sealed unsafe class CudaSegment : IStreamedSegment, IPartialOutputSegment
+         // The order cache holds the program's launch list only (other lists, such as state copies, are ordered afresh).
+         var ordered = ReferenceEquals(launches, _program.Launches) ? HazardTracker.Order(launches, bindings, reorder, _orders, 0)
+             : HazardTracker.Order(launches, bindings, reorder);
++        if (Sharplight.Runtime.FeatureToggles.Read("SHARPLIGHT_TMP597_DUMP") is { } dumpPath && ReferenceEquals(launches, _program.Launches))
++        {
++            var sb = new System.Text.StringBuilder();
++            sb.AppendLine($"# segment {Segment.Index} launches {ordered.Count}");
++            foreach (var (item, index, variant, barrierBefore) in ordered)
++            {
++                var g = variant.Grid(bindings);
++                string R(IReadOnlyList<BufferRange> rs) => string.Join(",", rs.Select(r => $"{r.Buffer.Name}[{r.Start}-{r.End})"));
++                sb.AppendLine($"{(barrierBefore ? "|" : " ")} {index} {item.Name} grid={g.X}x{g.Y}x{g.Z} R={R(item.Reads)} W={R(item.Writes)}");
++            }
++
++            System.IO.File.AppendAllText(dumpPath, sb.ToString());
++        }
++
+         foreach (var (item, _, variant, barrierBefore) in ordered)
+         {
+             barrierPending |= barrierBefore;
+diff --git a/src/Sharplight.Shaders/DiagnosticSwitches.cs b/src/Sharplight.Shaders/DiagnosticSwitches.cs
+index 436fa2cce..f603c56b6 100644
+--- a/src/Sharplight.Shaders/DiagnosticSwitches.cs
++++ b/src/Sharplight.Shaders/DiagnosticSwitches.cs
+@@ -280,6 +280,9 @@ internal static class DiagnosticSwitches
+     /// </summary>
+     public static bool ArenaFreshAncestors { get; } = Read("SHARPLIGHT_ARENA_FRESH_ANCESTORS") != "0";
+ 
++    /// <summary>TEMP (#597) experiment mode.</summary>
++    public static string ArenaSettledMode { get; } = Read("SHARPLIGHT_ARENA_SETTLED_MODE") ?? "";
++
+     /// <summary>
+     /// Concatenations that repeat another one's in-place input at the same slice, with disjoint live ranges, reuse that concatenation's
+     /// buffer, so the shared input is written once (RAFT's update block, #565; off with <c>SHARPLIGHT_NO_SHARED_CONCAT_BUFFERS=1</c>).
+diff --git a/src/Sharplight.Shaders/Lowering/ActivationAllocator.cs b/src/Sharplight.Shaders/Lowering/ActivationAllocator.cs
+index 7c5a5d0b3..231554811 100644
+--- a/src/Sharplight.Shaders/Lowering/ActivationAllocator.cs
++++ b/src/Sharplight.Shaders/Lowering/ActivationAllocator.cs
+@@ -103,6 +103,18 @@ internal sealed class ActivationAllocator
+     /// </summary>
+     private long AwayFromFresh(long bytes, bool blocksOnly)
+     {
++        if (DiagnosticSwitches.ArenaSettledMode.Contains("fallback") && Settled is not null)
++        {
++            var keep = Settled;
++            Settled = null;
++            long first = AwayFromFresh(bytes, blocksOnly);
++            Settled = keep;
++            if (first >= 0)
++            {
++                return first;
++            }
++        }
++
+         _recent.RemoveAll(r => r.Level <= Level - FreshLevels);
+         _fresh.Clear();
+         foreach (var r in _recent)
+diff --git a/src/Sharplight.Shaders/Lowering/GraphLowerer.cs b/src/Sharplight.Shaders/Lowering/GraphLowerer.cs
+index 3838ca9aa..c3a2e3521 100644
+--- a/src/Sharplight.Shaders/Lowering/GraphLowerer.cs
++++ b/src/Sharplight.Shaders/Lowering/GraphLowerer.cs
+@@ -304,6 +304,16 @@ public sealed partial class GraphLowerer
+             return true;
+         }
+ 
++        if (DiagnosticSwitches.ArenaSettledMode.Contains("direct"))
++        {
++            return _unitInputs[_unitIndex].Contains(unit);
++        }
++
++        if (DiagnosticSwitches.ArenaSettledMode.Contains("prevlevel") && _unitLevels[unit] >= _unitLevels[_unitIndex] - 1)
++        {
++            return false;
++        }
++
+         if (_recentAncestors is null)
+         {
+             // Levels never rise along an input edge, so ancestors at level >= oldest are reached through such units only.

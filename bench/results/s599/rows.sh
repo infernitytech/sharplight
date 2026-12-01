@@ -1,5 +1,5 @@
 #!/bin/bash
-# Benchmarks §275 (#599): whole-model decode steps at 2-16 rows, native gemm_kq at 5-8 rows (default) against the skinny GEMM
+# Benchmarks §276 (#599): whole-model decode steps at 2-16 rows, native gemm_kq at 5-8 rows (default) against the skinny GEMM
 # (SHARPLIGHT_NATIVE_KQ_MIN_ROWS=9) and the int-dot matvec (SHARPLIGHT_CUDA_KQ_SKINNY=0), interleaved per round.
 # 68a2a82ba96a, RTX PRO 4500 Blackwell (CUDA). usage: rows.sh <model.gguf> <out.txt> [rounds] [sizes]
 set -u
