@@ -353,6 +353,9 @@ jobs:
       # when the process fails: run 46283596035 exited 1 here with 0 failed tests and no readable reason (#392).
       # A device teardown after the last test (DeviceTeardown, #576) that took over 1 s is repeated as a "device-teardown <name>"
       # notice (#578): over 11 s xUnit reports "Foreground threads were left running" and exits 1.
+      # Every suite also gets an "xunit-trace <name>" notice (#580): its first failed tests in console order with the minute, the first
+      # line of each MoltenVK error kind with the lines after it (the Metal compiler's text) and the test process's memory; run
+      # 46533017556 ended here with 247 failed tests (pipeline creation "Error code 2", device losses) and no readable first failure.
       - name: Vulkan suite, core (MoltenVK)
         if: success() || failure()
         timeout-minutes: 120

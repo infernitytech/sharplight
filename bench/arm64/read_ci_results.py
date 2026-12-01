@@ -3,7 +3,7 @@
 
 bench/arm64/cpu_vs_llama.py writes its table and profile excerpt as ::notice annotations (the IntGemm micro kernel step "int-tile ...", #293; the IntGemm panel pack step "int-pack ...", #322; neondot prefill by rows "int-gemm-sweep ...", #307; the fused int-dot matvec step "int-dot ...", #302; the tiled attention step "attention ...", #303; the SiLU micro benchmark "silu ...", #376), tools/xunit-annotations.py the suites'
 counts and failed tests ("xunit-counts" notices, "xunit-failures <file>" errors), tools/xunit-run.py a suite's
-exit code and console tail when its process fails without a failed test to show ("xunit-exit <name>" errors, #392) and a green suite's tests over its -longRunning limit ("xunit-slow <name>" notices, #393) and the Vulkan suites' device teardown when it took over 1 s ("device-teardown <name>" notices, #578), the MoltenVK jobs the size of their kernel cache ("kernel-cache <job>" notices, #549; a cache step's own warnings are listed as "cache-warning", #551), and the Studio job's Velopack step the tail of its
+exit code and console tail when its process fails without a failed test to show ("xunit-exit <name>" errors, #392) and a green suite's tests over its -longRunning limit ("xunit-slow <name>" notices, #393) and the Vulkan suites' device teardown when it took over 1 s ("device-teardown <name>" notices, #578) and every suite's first failed tests, first driver errors with the lines after them and memory ("xunit-trace <name>" notices, #580), the MoltenVK jobs the size of their kernel cache ("kernel-cache <job>" notices, #549; a cache step's own warnings are listed as "cache-warning", #551), and the Studio job's Velopack step the tail of its
 output when it fails ("velopack" errors, --velopack, #314); check-run annotations of a public repository are
 readable anonymously (job logs, step summaries and artifacts are not). Anonymous API calls are limited to
 60 per hour; set GITHUB_TOKEN to lift that.
@@ -18,7 +18,7 @@ import urllib.request
 
 API = "https://api.github.com"
 BENCH_TITLES = ("cpu-vs-llama.cpp", "cpu-profile", "int-tile", "int-pack", "int-gemm-sweep", "int-dot", "attention", "silu")
-TEST_TITLES = ("xunit-counts", "xunit-failures", "xunit-exit", "xunit-slow", "device-teardown", "kernel-cache")
+TEST_TITLES = ("xunit-counts", "xunit-failures", "xunit-exit", "xunit-slow", "device-teardown", "xunit-trace", "kernel-cache")
 VELOPACK_TITLES = ("velopack",)
 
 
