@@ -7,7 +7,7 @@ namespace Sharplight.Vulkan.Tests;
 /// fast matrix precision (<c>SCALED</c>: one to four 16-pixel blocks per subgroup, 32-value double-buffered and 64-value
 /// single-buffered K steps), so a host without a working Vulkan driver still checks the SPIR-V side. The scaled output form a
 /// producer writes for its scaled readers (<c>YS</c>, #542) is compiled in conv_cl's store (even and odd FRAG_N) and in
-/// conv_splitk_reduce (16 or 8 channels per workgroup row, with and without the f32 output).
+/// conv_splitk_reduce (16 or 8 channels per workgroup row, with and without the f32 output), and since #566 in conv_dw and pool.
 /// </summary>
 public sealed class ConvChannelsLastCodeTests
 {
@@ -61,10 +61,25 @@ public sealed class ConvChannelsLastCodeTests
         {
             ["SPLITK"] = "2", ["O"] = $"{o}", ["HW"] = "400", ["HAS_BIAS"] = "1", ["YS"] = "1", ["YS_ONLY"] = only ? "1" : "0",
         };
+        var dw = new Dictionary<string, string>
+        {
+            ["C"] = $"{o}", ["H"] = "20", ["W"] = "20", ["O"] = $"{o}", ["HO"] = "20", ["WO"] = "20", ["CG"] = "1", ["OG"] = "1", ["G"] = $"{o}",
+            ["KH"] = "3", ["KW"] = "3", ["SH"] = "1", ["SW"] = "1", ["PH"] = "1", ["PW"] = "1", ["DH"] = "1", ["DW"] = "1",
+            ["XS_N"] = $"{o * 400}", ["XS_C"] = "400", ["XS_H"] = "20", ["XS_W"] = "1", ["WFMT"] = "0", ["ROW_BYTES"] = "36ull", ["HAS_BIAS"] = "1",
+            ["NOPAD"] = "0", ["DW_V"] = "1", ["YS"] = "1", ["YS_ONLY"] = only ? "1" : "0",
+        };
+        var pool = new Dictionary<string, string>
+        {
+            ["C"] = $"{o}", ["H"] = "20", ["W"] = "20", ["HO"] = "10", ["WO"] = "10", ["KH"] = "3", ["KW"] = "3", ["SH"] = "2", ["SW"] = "2",
+            ["PH"] = "1", ["PW"] = "1", ["PB"] = "1", ["PR"] = "1", ["DH"] = "1", ["DW"] = "1", ["XS_N"] = $"{o * 400}", ["XS_C"] = "400",
+            ["XS_H"] = "20", ["XS_W"] = "1", ["MODE"] = only ? "0" : "1", ["COUNT_PAD"] = "0", ["YS"] = "1", ["YS_ONLY"] = only ? "1" : "0",
+        };
         foreach (var target in new[] { ShaderTarget.SpirV, ShaderTarget.CudaSource })
         {
             Assert.True(compiler.CompileLibrary("conv_cl.slang", "conv_cl", target, conv).Code.Length > 0, $"conv_cl {target}");
             Assert.True(compiler.CompileLibrary("conv.slang", "conv_splitk_reduce", target, reduce).Code.Length > 0, $"conv_splitk_reduce {target}");
+            Assert.True(compiler.CompileLibrary("conv.slang", "conv_dw", target, dw).Code.Length > 0, $"conv_dw {target}");
+            Assert.True(compiler.CompileLibrary("spatial.slang", "pool", target, pool).Code.Length > 0, $"pool {target}");
         }
     }
 }

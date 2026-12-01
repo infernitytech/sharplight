@@ -372,8 +372,9 @@ public sealed partial class GraphLowerer
     }
 
     /// <summary>
-    /// The scaled channels-last form a conv_cl convolution writing <paramref name="output"/> (f32 <paramref name="y"/>, O output
-    /// channels in groups of OG) also stores for the value's scaled readers (<c>YS</c>), registered in <see cref="_scaledStaged"/>;
+    /// The scaled channels-last form a conv_cl convolution (or, #566, a conv_dw / pool launch, called with OG = O) writing
+    /// <paramref name="output"/> (f32 <paramref name="y"/>, O output channels in groups of OG) also stores for the value's scaled
+    /// readers (<c>YS</c>), registered in <see cref="_scaledStaged"/>;
     /// null when no scaled conv reads the value or the channels do not form whole 8-channel items per group. <c>Only</c>: the
     /// value's readers are all scaled conv_cl convolutions that take this form (their weights split), so y itself is not stored.
     /// </summary>

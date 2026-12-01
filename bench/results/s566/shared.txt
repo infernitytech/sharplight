@@ -1,0 +1,16 @@
+r1 mobilenetv2-12.json b1 SHARPLIGHT_CONV_CL_SCALED_SHARED=0 min 0.245 gpu 0.234 rms 0.00177
+r1 mobilenetv2-12.json b1 - min 0.22 gpu 0.209 rms 0.00177
+r1 mobilenetv2-12.json b8 SHARPLIGHT_CONV_CL_SCALED_SHARED=0 min 0.567 gpu 0.554 rms 0.00177
+r1 mobilenetv2-12.json b8 - min 0.53 gpu 0.517 rms 0.00177
+r1 yolov10n.json b1 SHARPLIGHT_CONV_CL_SCALED_SHARED=0 min 0.728 gpu 0.719 rms 0.0045
+r1 yolov10n.json b1 - min 0.675 gpu 0.663 rms 0.0045
+r1 resnet50-v1-12.json b8 SHARPLIGHT_CONV_CL_SCALED_SHARED=0 min 1.495 gpu 1.48 rms 0.000845
+r1 resnet50-v1-12.json b8 - min 1.39 gpu 1.373 rms 0.000845
+r2 mobilenetv2-12.json b1 SHARPLIGHT_CONV_CL_SCALED_SHARED=0 min 0.244 gpu 0.234 rms 0.00177
+r2 mobilenetv2-12.json b1 - min 0.221 gpu 0.208 rms 0.00177
+r2 mobilenetv2-12.json b8 SHARPLIGHT_CONV_CL_SCALED_SHARED=0 min 0.568 gpu 0.554 rms 0.00177
+r2 mobilenetv2-12.json b8 - min 0.53 gpu 0.515 rms 0.00177
+r2 yolov10n.json b1 SHARPLIGHT_CONV_CL_SCALED_SHARED=0 min 0.736 gpu 0.721 rms 0.0045
+r2 yolov10n.json b1 - min 0.675 gpu 0.663 rms 0.0045
+r2 resnet50-v1-12.json b8 SHARPLIGHT_CONV_CL_SCALED_SHARED=0 min 1.494 gpu 1.481 rms 0.000845
+r2 resnet50-v1-12.json b8 - min 1.391 gpu 1.376 rms 0.000845

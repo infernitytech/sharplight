@@ -7,20 +7,29 @@
 // 2-D pooling, one thread per output element. x [N, C, H, W] strides (XS_N, XS_C, XS_H, XS_W),
 // y dense [N, C, HO, WO]. MODE 0 = max, 1 = avg.
 // Macros: C H W HO WO KH KW SH SW PH PW PB PR DH DW XS_* MODE COUNT_PAD
-struct PoolParams { float* x; float* y; uint total; };
-
-[shader("compute")]
-[numthreads(256, 1, 1)]
-void pool(uint3 dtid : SV_DispatchThreadID, uniform PoolParams p)
+// YS / YS_ONLY (#566): also (or only) y's scaled channels-last form for scaled conv_cl readers (conv_ys.slang; params ys / ye).
+#ifndef YS
+#define YS 0
+#endif
+#if YS
+#define YS_O C
+#include "conv_ys.slang"
+#endif
+struct PoolParams
 {
-    uint idx = dtid.x;
-    if (idx >= p.total) return;
-    uint ow = idx % WO;
-    uint t = idx / WO;
-    uint oh = t % HO;
-    uint nc = t / HO;
-    uint c = nc % C, n = nc / C;
-    float* xp = p.x + uint64_t(n) * XS_N + uint64_t(c) * XS_C;
+    float* x;
+    float* y;
+#if YS
+    uint4* ys;
+    uint8_t* ye;
+#endif
+    uint total;
+};
+
+// Pooled value of output (n, c, oh, ow).
+float pool_output(float* x, uint n, uint c, uint oh, uint ow)
+{
+    float* xp = x + uint64_t(n) * XS_N + uint64_t(c) * XS_C;
     int hs = int(oh) * SH - PH;
     int ws = int(ow) * SW - PW;
 #if MODE == 0
@@ -36,7 +45,7 @@ void pool(uint3 dtid : SV_DispatchThreadID, uniform PoolParams p)
             acc = max(acc, xp[ih * XS_H + iw * XS_W]);
         }
     }
-    p.y[idx] = acc;
+    return acc;
 #else
     float acc = 0;
     int cnt = 0;
@@ -59,7 +68,39 @@ void pool(uint3 dtid : SV_DispatchThreadID, uniform PoolParams p)
 #else
     float div = float(cnt);
 #endif
-    p.y[idx] = div > 0.0 ? acc / div : 0.0;
+    return div > 0.0 ? acc / div : 0.0;
+#endif
+}
+
+[shader("compute")]
+[numthreads(256, 1, 1)]
+void pool(uint3 dtid : SV_DispatchThreadID, uniform PoolParams p)
+{
+#if YS
+    // Tiles of 16 (8) channels x 16 (32) pixels, then the tile's scaled form (conv_ys.slang); p.total counts N * C * HO * WO.
+    uint t = dtid.x % 256;
+    YsTile tile = ys_tile(dtid.x / 256, HO * WO);
+    uint r = tile.r0 + t % YS_PX;
+    uint batch = p.total / (C * HO * WO);
+    if (r < HO * WO && tile.n < batch)
+    {
+        uint c = tile.cg * YS_C + t / YS_PX;
+        float v = pool_output(p.x, tile.n, c, r / WO, r % WO);
+#if !YS_ONLY
+        p.y[(uint64_t(tile.n) * C + c) * (HO * WO) + r] = v;
+#endif
+        sYs[t / YS_PX][t % YS_PX] = v;
+    }
+    ys_pack(t, tile, HO * WO, batch, p.ys, p.ye);
+#else
+    uint idx = dtid.x;
+    if (idx >= p.total) return;
+    uint ow = idx % WO;
+    uint t = idx / WO;
+    uint oh = t % HO;
+    uint nc = t / HO;
+    uint c = nc % C, n = nc / C;
+    p.y[idx] = pool_output(p.x, n, c, oh, ow);
 #endif
 }
 #endif
