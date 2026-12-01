@@ -47,8 +47,17 @@ internal sealed class PrecompileRunner(SampleRuntime runtime, TextWriter output)
         {
             throw new SampleException($"{error.Message} Give it with --bound SYMBOL=VALUE.", ExitCodes.InvalidInput);
         }
+        catch (PackagePrecompileException error)
+        {
+            // The log (options.Log) already has the error with its stack.
+            throw new SampleException(error.Message, ExitCodes.RuntimeError);
+        }
 
         Print(report);
+        if (report.Failures.Count > 0)
+        {
+            throw new SampleException($"Precompiling failed for {string.Join(", ", report.Failures.Select(f => $"{f.Provider} {f.Device}"))}.", ExitCodes.RuntimeError);
+        }
     }
 
     private static Task<PackagePrecompileReport> PrecompileAsync(DeviceOpener devices, PrecompileSettings settings, PrecompileOptions options, CancellationToken cancellationToken)
@@ -82,7 +91,7 @@ internal sealed class PrecompileRunner(SampleRuntime runtime, TextWriter output)
 
         foreach (var skipped in report.Skipped)
         {
-            output.WriteLine($"Skipped {skipped.Provider}{(skipped.Device.Length == 0 ? "" : " " + skipped.Device)}: {skipped.Reason}");
+            output.WriteLine($"{(skipped.Failed ? "Failed" : "Skipped")} {skipped.Provider}{(skipped.Device.Length == 0 ? "" : " " + skipped.Device)}: {skipped.Reason}");
         }
 
         output.WriteLine($"slang {Shaders.SlangCompiler.Statistics}");

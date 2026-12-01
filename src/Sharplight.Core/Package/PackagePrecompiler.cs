@@ -20,7 +20,10 @@ public static class PackagePrecompiler
 {
     /// <summary>Precompiles the package for every device of every available provider in <paramref name="providers"/>.</summary>
     /// <param name="packagePath">The package to compile and update.</param>
-    /// <param name="providers">The execution providers to precompile for; unavailable ones are reported in <see cref="PackagePrecompileReport.Skipped"/>.</param>
+    /// <param name="providers">
+    /// The execution providers to precompile for; unavailable ones are reported in <see cref="PackagePrecompileReport.Skipped"/>, devices whose
+    /// compilation failed in <see cref="PackagePrecompileReport.Failures"/>.
+    /// </param>
     /// <param name="options">How to compile, or <see langword="null"/> for the defaults.</param>
     /// <param name="progress">Receives the stage of each provider and device, or <see langword="null"/>.</param>
     /// <param name="cancellationToken">Cancels between kernels; nothing is written then.</param>
@@ -43,7 +46,7 @@ public static class PackagePrecompiler
     /// Precompiles the package for every device of every available provider in <paramref name="providers"/> (both stages) and for device
     /// profiles without their devices (the portable stage only), in one run that writes everything in one append: the --all-devices
     /// semantics plus devices that are not present. A profile its provider does not compile for, or whose compilation fails for a reason
-    /// other than the model (a missing compiler library, ...), is reported in <see cref="PackagePrecompileReport.Skipped"/>.
+    /// other than the model (a missing compiler library, ...), is reported in <see cref="PackagePrecompileReport.Failures"/>.
     /// </summary>
     /// <param name="packagePath">The package to compile and update.</param>
     /// <param name="providers">The execution providers whose devices to precompile for (may be empty); unavailable ones are reported as skipped.</param>
@@ -74,7 +77,7 @@ public static class PackagePrecompiler
         return session.Store();
     }
 
-    /// <summary>Precompiles the package for one device of <paramref name="provider"/> (both stages).</summary>
+    /// <summary>Precompiles the package for one device of <paramref name="provider"/> (both stages); a failure of the device throws.</summary>
     /// <param name="packagePath">The package to compile and update.</param>
     /// <param name="provider">The execution provider of the device.</param>
     /// <param name="device">The device.</param>
@@ -83,6 +86,7 @@ public static class PackagePrecompiler
     /// <param name="cancellationToken">Cancels between kernels; nothing is written then.</param>
     /// <returns>What was produced and stored.</returns>
     /// <exception cref="MissingSymbolBoundException">A non-LLM graph has a symbolic dimension without a bound.</exception>
+    /// <exception cref="PackagePrecompileException">The device could not be opened or its compilation failed; nothing was stored.</exception>
     public static async Task<PackagePrecompileReport> PrecompileAsync(string packagePath, IExecutionProvider provider, DeviceInfo device,
         PrecompileOptions? options = null, IProgress<PrecompileProgress>? progress = null, CancellationToken cancellationToken = default)
     {
@@ -90,6 +94,7 @@ public static class PackagePrecompiler
         ArgumentNullException.ThrowIfNull(device);
         using var session = new PrecompileSession(packagePath, options ?? new PrecompileOptions(), progress, cancellationToken);
         await session.CompileDeviceAsync(provider, device).ConfigureAwait(false);
+        session.ThrowIfFailed();
         return session.Store();
     }
 

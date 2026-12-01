@@ -25,6 +25,8 @@ internal sealed class PrecompileSession : IDisposable
     private readonly Dictionary<string, (DeviceCodeSet Set, string Device)> _deviceCode = new(StringComparer.Ordinal);
     private readonly List<DevicePrecompileResult> _results = [];
     private readonly List<SkippedProvider> _skipped = [];
+    /// <summary>The error of the first failed device or profile (<see cref="SkippedProvider.Failed"/>), for callers that compile one target.</summary>
+    private Exception? _firstFailure;
 
     public PrecompileSession(string path, PrecompileOptions options, IProgress<PrecompileProgress>? progress, CancellationToken cancellationToken)
     {
@@ -77,7 +79,7 @@ internal sealed class PrecompileSession : IDisposable
         }
         catch (Exception error) when (IsDeviceFailure(error))
         {
-            Skip(provider.Name, info.Name, $"cannot open the device: {error.Message}");
+            Fail(provider.Name, info.Name, $"cannot open the device: {error.Message}", error);
             return;
         }
 
@@ -89,7 +91,7 @@ internal sealed class PrecompileSession : IDisposable
             }
             catch (Exception error) when (IsDeviceFailure(error))
             {
-                Skip(provider.Name, info.Name, $"failed: {error.Message}");
+                Fail(provider.Name, info.Name, $"failed: {error.Message}", error);
             }
         }
     }
@@ -132,7 +134,21 @@ internal sealed class PrecompileSession : IDisposable
         }
         catch (Exception error) when (IsDeviceFailure(error))
         {
-            Skip(provider.Name, profile.Name, $"failed: {error.Message}");
+            Fail(provider.Name, profile.Name, $"failed: {error.Message}", error);
+        }
+    }
+
+    /// <summary>
+    /// Throws when a device or profile failed: for the calls that compile one target the caller asked for, which must not end as a
+    /// quiet success with nothing stored.
+    /// </summary>
+    /// <exception cref="PackagePrecompileException">A device or profile failed.</exception>
+    public void ThrowIfFailed()
+    {
+        if (_firstFailure is not null)
+        {
+            var failure = _skipped.First(s => s.Failed);
+            throw new PackagePrecompileException($"Precompiling for {failure.Provider} {failure.Device} {failure.Reason}", _firstFailure);
         }
     }
 
@@ -322,6 +338,16 @@ internal sealed class PrecompileSession : IDisposable
         _skipped.Add(new SkippedProvider(provider, device, reason));
         _options.Log?.Invoke(device.Length == 0 ? $"Skipped {provider}: {reason}" : $"Skipped {provider} {device}: {reason}");
         Report(provider, device, PrecompileStage.Skipped, reason);
+    }
+
+    /// <summary>A device or profile whose compilation failed: reported as a failure (<see cref="SkippedProvider.Failed"/>), with the error in the log.</summary>
+    private void Fail(string provider, string device, string reason, Exception error)
+    {
+        _firstFailure ??= error;
+        _skipped.Add(new SkippedProvider(provider, device, reason) { Failed = true });
+        _options.Log?.Invoke($"Failed {provider} {device}: {reason}");
+        _options.Log?.Invoke(error.ToString());
+        Report(provider, device, PrecompileStage.Failed, reason);
     }
 
     private void Report(string provider, string device, PrecompileStage stage, string message, LoadProgress? kernels = null)
