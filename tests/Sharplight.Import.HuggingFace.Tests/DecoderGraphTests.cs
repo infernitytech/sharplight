@@ -75,6 +75,33 @@ public class DecoderGraphTests
 
     private static IEnumerable<Sharplight.Graph.Node> Nodes(ModelDefinition d, string op) => d.Graph(WellKnown.DecodeGraph).Nodes.Where(n => n.Op.Name == op);
 
+    /// <summary>Gemma 3n (#614): a per-layer table with fewer rows than the vocabulary is gathered with mapped ids, a full one with the ids themselves.</summary>
+    [Theory]
+    [InlineData(Vocab, false)]
+    [InlineData(Vocab - 2, true)]
+    public void PerLayerTableMapsIdsPastItsRows(int rows, bool mapped)
+    {
+        const int P = 2;
+        var src = Source(new() { ["decoder.per_layer.size"] = P });
+        var w = new Dictionary<string, WeightInfo>(src.Weights.ToDictionary());
+        void Add(WeightInfo x) => w[x.Name] = x;
+        Add(W("per_layer.embedding.weight", rows, Layers * P));
+        Add(W("per_layer.model_projection.weight", Layers * P, Hidden));
+        Add(W("per_layer.projection_norm.weight", P));
+        for (int i = 0; i < Layers; i++)
+        {
+            Add(W($"layers.{i}.per_layer.gate.weight", P, Hidden));
+            Add(W($"layers.{i}.per_layer.projection.weight", Hidden, P));
+            Add(W($"layers.{i}.per_layer.norm.weight", Hidden));
+        }
+
+        var def = Build(new ModelSource { Format = src.Format, Architecture = src.Architecture, Metadata = src.Metadata, Weights = w });
+        var graph = def.Graph(WellKnown.DecodeGraph);
+        var gather = Assert.Single(graph.Nodes, n => n.Op.Name == "Gather" && n.Inputs[0].Name == "per_layer.embedding.weight");
+        Assert.Equal(mapped ? "Where" : null, gather.Inputs[1].Producer?.Op.Name);
+        Assert.Equal(mapped, gather.Inputs[1] != graph.Input(InputRole.TokenIds));
+    }
+
     [Theory]
     [InlineData(4096, "rope.freq_factors")]        // at the original context: short factors
     [InlineData(2048, "rope.freq_factors")]

@@ -94,7 +94,7 @@ namespace Sharplight.Architectures;
 /// <c>attention.block_indexer.{q,k,q_norm,k_norm}.weight</c> (see <see cref="BlockSparseIndexer"/>): those layers attend only the key blocks their
 /// indexer picks per key-value group. When the context does not exceed the budget the indexer is left out (every block would be picked).</item>
 /// <item>Per-layer embeddings without <c>per_layer.embedding.weight</c> (EmbeddingGemma 2) use the projection part alone: input = norm(proj(e)·H^-½).</item>
-/// <item>Per-layer embeddings (Gemma 3n/4 "PLE"; present when <c>per_layer.size</c> = P &gt; 0): weights <c>per_layer.embedding.weight</c> [V, L·P],
+/// <item>Per-layer embeddings (Gemma 3n/4 "PLE"; present when <c>per_layer.size</c> = P &gt; 0): weights <c>per_layer.embedding.weight</c> [V, L·P] (token ids past a table with fewer rows than <c>token_embedding.weight</c> read row 0),
 /// <c>per_layer.model_projection.weight</c> [L·P, H], <c>per_layer.projection_norm.weight</c> [P]; per layer <c>layers.{i}.per_layer.{gate,projection}.weight</c>
 /// ([P, H] / [H, P]) and <c>layers.{i}.per_layer.norm.weight</c>. Per-layer input = (norm(proj(e)·H^-½) + emb[token]·√P)·2^-½ with e the scaled token embedding;
 /// each layer ends with x += norm(projection(act(gate(x)) · input_i)) (before <c>output_scale</c>).</item>
