@@ -52,6 +52,12 @@ public sealed class SharplightServerOptions
     /// being used (an embedding application that starts and stops the endpoints): draining stops the models' schedulers for good.
     /// </summary>
     public bool DrainModelsOnStop { get; set; } = true;
+    /// <summary>
+    /// <c>/health/ready</c> also counts registered but unloaded models (lazy, or unloaded when idle) as ready, as their next request
+    /// loads them. Default off: ready means a model is resident, so a load balancer does not send traffic that would wait for a load.
+    /// Turn on when the orchestrator routes only to ready instances and lazy models must still be reachable (else they never load).
+    /// </summary>
+    public bool ReadyWhenModelsLoadable { get; set; }
 
     /// <summary>
     /// Serve the host's task models (speech recognition on <c>/v1/audio/transcriptions</c>, speech synthesis on <c>/v1/audio/speech</c>,

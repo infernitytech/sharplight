@@ -145,7 +145,7 @@ public static class SharplightServerExtensions
 
         /// <summary>
         /// <c>GET /health</c> (status summary), <c>GET /health/live</c> (liveness: the process serves HTTP),
-        /// <c>GET /health/ready</c> (readiness: not draining and a model is loaded or loadable; 503 otherwise) and
+        /// <c>GET /health/ready</c> (readiness: not draining and a model resident, or with <c>?model=a,b</c> all named models resident; 503 otherwise, 404 for unknown names) and
         /// (if enabled) <c>GET /metrics</c>.
         /// </summary>
         internal IEndpointRouteBuilder MapOperations()
@@ -297,12 +297,59 @@ public static class SharplightServerExtensions
         var chats = ctx.LoadedChatModels();
         bool draining = chats.Count > 0 && chats.All(c => c.Instance.Engine.IsDraining);
         var models = ctx.ListModels();
-        // Lazily loaded models count as ready: the first request loads them. A model still loading at startup does not.
-        bool servable = models.Any(m => m.State is Llm.Serving.Hosting.ModelState.Loaded or Llm.Serving.Hosting.ModelState.Unloaded);
-        string status = draining ? "draining" : servable ? "ready" : "loading";
-        http.Response.StatusCode = status == "ready" ? 200 : 503;
+        var requested = http.Request.Query["model"].SelectMany(v => (v ?? "").Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
+            .Distinct(StringComparer.Ordinal).ToList();
+        var unknown = requested.Where(name => !models.Any(m => m.Name == name)).ToList();
+        string status = ReadinessStatus(draining, models, requested, unknown, ctx.Options.ReadyWhenModelsLoadable);
+        http.Response.StatusCode = status switch { "ready" => 200, "unknown_model" => 404, _ => 503 };
         http.Response.ContentType = "application/json";
-        await http.Response.WriteAsync(new JsonObject { ["status"] = status }.ToJsonString());
+        var list = new JsonArray();
+        foreach (var m in models)
+        {
+            list.Add((JsonNode)new JsonObject
+            {
+                ["id"] = m.Name, ["kind"] = m.Kind.ToString().ToLowerInvariant(), ["state"] = m.State.ToString().ToLowerInvariant(),
+                ["resident"] = m.State == Llm.Serving.Hosting.ModelState.Loaded,
+            });
+        }
+
+        var body = new JsonObject { ["status"] = status, ["models"] = list };
+        if (unknown.Count > 0)
+        {
+            body["unknown"] = new JsonArray([.. unknown.Select(n => (JsonNode)n)]);
+        }
+
+        await http.Response.WriteAsync(body.ToJsonString());
+    }
+
+    /// <summary>
+    /// Readiness (#643): ready only while a model is resident (<see cref="Llm.Serving.Hosting.ModelState.Loaded"/>), so an idle-unloaded
+    /// lazy model is not ready although its next request would load it; with <paramref name="requested"/> names, all of them must be
+    /// resident. <paramref name="loadable"/> (<see cref="SharplightServerOptions.ReadyWhenModelsLoadable"/>) restores the older rule
+    /// where an unloaded model counts as ready.
+    /// </summary>
+    internal static string ReadinessStatus(bool draining, IReadOnlyList<Llm.Serving.Hosting.ModelInfo> models, IReadOnlyList<string> requested,
+        IReadOnlyList<string> unknown, bool loadable)
+    {
+        if (draining)
+        {
+            return "draining";
+        }
+
+        if (unknown.Count > 0)
+        {
+            return "unknown_model";
+        }
+
+        var considered = requested.Count == 0 ? models : [.. models.Where(m => requested.Contains(m.Name))];
+        bool Ready(Llm.Serving.Hosting.ModelInfo m) => m.State == Llm.Serving.Hosting.ModelState.Loaded || (loadable && m.State == Llm.Serving.Hosting.ModelState.Unloaded);
+        bool ready = considered.Count > 0 && (requested.Count == 0 ? considered.Any(Ready) : considered.All(Ready));
+        if (ready)
+        {
+            return "ready";
+        }
+
+        return considered.Any(m => m.State == Llm.Serving.Hosting.ModelState.Loading) ? "loading" : "not_loaded";
     }
 
     private static async Task WriteHealthAsync(SharplightServerContext ctx, HttpContext http)
