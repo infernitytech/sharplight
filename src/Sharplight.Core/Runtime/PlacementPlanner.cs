@@ -162,8 +162,8 @@ public static class PlacementPlanner
         return n => experts.Contains(n) ? n.Group + ExpertGroupSuffix : tableKeys(n);
     }
 
-    /// <summary>The gathers of lookup tables in groups of their own (<see cref="TableGroupSuffix"/>), every other node in its group.</summary>
-    private static Func<Node, string> TableGroupKeys(ComputeGraph graph)
+    /// <summary>The lookup tables: the weights that only <c>Gather</c> reads, as its table input.</summary>
+    internal static HashSet<WeightInfo> TableWeights(ComputeGraph graph)
     {
         var gatherOnly = new Dictionary<WeightInfo, bool>();
         foreach (var n in graph.Nodes)
@@ -178,7 +178,13 @@ public static class PlacementPlanner
             }
         }
 
-        var tables = gatherOnly.Where(kv => kv.Value).Select(kv => kv.Key).ToHashSet();
+        return gatherOnly.Where(kv => kv.Value).Select(kv => kv.Key).ToHashSet();
+    }
+
+    /// <summary>The gathers of lookup tables in groups of their own (<see cref="TableGroupSuffix"/>), every other node in its group.</summary>
+    private static Func<Node, string> TableGroupKeys(ComputeGraph graph)
+    {
+        var tables = TableWeights(graph);
         var inTable = new HashSet<Node>(graph.Nodes.Where(n => IsTableGather(n) && n.Inputs[0].Weight is { } table && tables.Contains(table)));
         if (inTable.Count == 0)
         {

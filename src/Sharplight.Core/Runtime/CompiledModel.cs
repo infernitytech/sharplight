@@ -58,6 +58,8 @@ public sealed class CompiledModel : IDisposable
 
     /// <summary>Runs the GPU shares of split passes whose experts are on disk while the CPU share runs (<see cref="RunSplit"/>); created on first use.</summary>
     private SplitShareWorker? _splitWorker;
+    /// <summary>Reads the CPU segments' mapped weights into the page cache in the background, or null.</summary>
+    private MappedWeightWarmup? _warmup;
     /// <summary>Per segment: whether it has a streamed compilation whose expert banks are on disk (never kept resident for decode).</summary>
     private readonly bool[] _diskStreamed;
     /// <summary>Per segment with a sparse compilation: the expert ids input of its expert products.</summary>
@@ -451,6 +453,7 @@ public sealed class CompiledModel : IDisposable
         var order = CompileOrder(plan);
         var segmentIo = plan.Slots.Select((s, i) => SegmentIoPlan.CopiesOn(s.Device) > 0 ? SegmentIoPlan.Create(graph, plan, i, placement.Compile) : null).ToArray();
         bool twinsCompiled = false;
+        var warmup = MappedWeightWarmup.Start(graph, plan, placement.Compile);
         try
         {
             for (int i = 0; i < order.Indices.Count; i++)
@@ -481,6 +484,7 @@ public sealed class CompiledModel : IDisposable
                 shortfall.Value = MemoryShortfall(plan, placement.Compile, compiled, twinsCompiled);
             }
 
+            warmup?.Dispose();
             foreach (var c in compiled.Concat(streamed).Concat(sparse))
             {
                 c?.Dispose();
@@ -507,7 +511,7 @@ public sealed class CompiledModel : IDisposable
             }
         }
 
-        return new CompiledModel(graph, plan, placement.Compile, compiled, streamed, placement.StreamExpertsMinRows, buffers, streamBufferOf, sparse);
+        return new CompiledModel(graph, plan, placement.Compile, compiled, streamed, placement.StreamExpertsMinRows, buffers, streamBufferOf, sparse) { _warmup = warmup };
     }
 
     /// <summary>
@@ -1332,6 +1336,7 @@ public sealed class CompiledModel : IDisposable
     /// <summary>Releases the compiled segments and their device memory.</summary>
     public void Dispose()
     {
+        _warmup?.Dispose();
         _splitWorker?.Dispose();
         foreach (var s in _segments)
         {

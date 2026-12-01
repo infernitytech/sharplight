@@ -14,6 +14,9 @@ internal sealed unsafe partial class CpuCompiledSegment
         return IsStatic(v) ? r : Dense(r);
     }
 
+    /// <summary>The latest read-ahead of each large mapped table (<see cref="ReadAheadFor"/>).</summary>
+    private readonly Dictionary<Models.WeightInfo, TableReadAhead> _tableReadAheads = [];
+
     private void LowerGather(Node n)
     {
         var ins = n.Inputs;
@@ -26,8 +29,26 @@ internal sealed unsafe partial class CpuCompiledSegment
             table = Dense(table);
         }
 
-        AddStep(new GatherOp(table, indices, y, format), table, indices, y);
+        AddStep(new GatherOp(table, indices, y, format, ReadAheadFor(ins[0], table, indices, format)), table, indices, y);
         _refs[n.Output] = y;
+    }
+
+    /// <summary>The read-ahead of the gather of <paramref name="indices"/> from a large memory-mapped table, or null when it needs none.</summary>
+    private TableReadAhead? ReadAheadFor(Value table, TRef rows, TRef indices, WeightFormat format)
+    {
+        if (table.Weight is not { } weight || weight.ByteSize < TableReadAhead.MinTableBytes || !weight.Source.TryGetMapping(out _, out _) || !TableReadAhead.Enabled)
+        {
+            return null;
+        }
+
+        if (_tableReadAheads.TryGetValue(weight, out var readAhead) && readAhead.TryAdd(indices))
+        {
+            return readAhead;
+        }
+
+        _tableReadAheads[weight] = readAhead = new TableReadAhead(rows, rows.Dims[1..].Aggregate(1L, (a, d) => a * d) / Quant.BlockSize(format) * Quant.BlockBytes(format));
+        readAhead.TryAdd(indices);
+        return readAhead;
     }
 
     /// <summary>
