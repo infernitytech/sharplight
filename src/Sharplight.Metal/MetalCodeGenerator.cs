@@ -45,7 +45,10 @@ internal sealed class MetalCodeGenerator
 
     public SlangCompiler Compiler { get; }
 
-    /// <summary>The code tier: MSL kernels (<c>kernel/*</c>), content addressed like the SPIR-V ones of the Vulkan provider.</summary>
+    /// <summary>
+    /// The code tier: MSL kernels (<c>kernel/*</c>), content addressed like the SPIR-V ones of the Vulkan provider, and the metallibs
+    /// compiled from them where precompilation had the Metal toolchain (<c>metallib/*</c>, same hashes; <see cref="MetalLibraries"/>).
+    /// </summary>
     public ArtifactTarget CreateCodeTarget(string provider) => new(
         new Dictionary<string, string>
         {
@@ -59,7 +62,7 @@ internal sealed class MetalCodeGenerator
             [ArtifactDescriptorKeys.Compiler] = SlangCompiler.CompilerId,
         },
         [ArtifactDescriptorKeys.Target],
-        [SlangCompiler.KernelKeyPrefix]);
+        [SlangCompiler.KernelKeyPrefix, MetalLibraries.KeyPrefix]);
 
     /// <summary>Lowers <paramref name="segment"/>; its kernels may still be compiling when this returns.</summary>
     /// <param name="segment">The segment.</param>
