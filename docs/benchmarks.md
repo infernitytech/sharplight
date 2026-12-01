@@ -28943,7 +28943,7 @@ residual, then Relu) and `ScalarAndChannelOperandsChannelsLast` run against the 
 conv_gemm with and without split-K (matrix features disabled), conv_dw, conv_narrow and conv_cl with and without split-K (each path
 checked in the launch list), and assert that the group gets no launch of its own (they fail with `SHARPLIGHT_NO_CONV_EPILOGUE=1`).
 Run on CUDA (`SHARPLIGHT_TEST_PROVIDER=cuda`); the `*Conv*`, `*Fusion*`, `*Concat*`, `*SplitK*`, `*Elementwise*` and `*Epilogue*`
-classes pass there. Vulkan was not run: this host has no NVIDIA Vulkan ICD.
+classes pass there. Vulkan was not run: this host has no NVIDIA Vulkan ICD (done in §248.5).
 
 ### 248.4 Reproduce
 
@@ -28951,6 +28951,31 @@ classes pass there. Vulkan was not run: this host has no NVIDIA Vulkan ICD.
 SHARPLIGHT_TEST_PROVIDER=cuda dotnet Sharplight.Vulkan.Tests.dll -class Sharplight.Vulkan.Tests.ConvEpilogueTests
 bench/results/s248/ab.sh <main OnnxBench.dll> <branch OnnxBench.dll> out.jsonl
 ONNXBENCH_PROFILE_TOP=200 dotnet bench/onnx/OnnxBench/bin/Release/net11.0/OnnxBench.dll ~/models/onnx/ref/zoo/raft-large.json cuda --profile
+```
+
+### 248.5 NVIDIA Vulkan (#539): correct, the mask-head `Mul` is in the conv's store (RTX PRO 6000 Blackwell Max-Q, 188 SMs, driver 610.57.04, 2026-12-01)
+
+`ConvEpilogueTests` 14 / 14 on Vulkan, none skipped; with `SHARPLIGHT_NO_CONV_EPILOGUE=1` the 10 `ScalarAndChannelOperands*` cases fail, as
+they should. The `*Conv*` classes and `MatMulEpilogueTests` pass (197 / 197 with `ConvEpilogueTests`, none skipped).
+
+raft-large b1 (`ONNXBENCH_PROFILE_TOP=200 ... vulkan --profile`, 3 profiled passes, one run per form, `bench/results/s539/*.table`).
+The comparison is `SHARPLIGHT_NO_CONV_EPILOGUE=1`, which turns off every conv epilogue (Relu, residuals, ...), not just #467's:
+
+| rows | strict, epilogues off | strict | fast, epilogues off | fast |
+|---|---|---|---|---|
+| conv [256 -> 576 1x1] (36x) | 1.626 ms, min 45.0 us | 1.640 ms, min 45.0 us (`fused[Mul]`) | 1.144 ms, min 30.3 us | 1.189 ms, min 30.7 us (`fused[Mul]`) |
+| `fused[Mul] main` (36x) | 0.516 ms, min 14.3 us | — | 0.484 ms, min 12.3 us | — |
+| profiled GPU time (sum) | 67.47 ms | 64.47 ms | 44.85 ms | 41.83 ms |
+| GPU ms of the run (min of 30, all epilogues) | 21.12 | 20.30 | 14.12 | 13.34 |
+
+The fused multiply costs the conv 0.4 us (strict) / 1.3 us (fast) of mean time per launch and no more than 0.4 us of the minimum; the
+launch it replaces took 13-14 us, so about 0.17 ms (strict) / 0.15 ms (fast) of profiled time per pass net. Outputs have the same worst RMS with and
+without epilogues (strict 0.0188, parity ok; fast 0.240, fails parity either way, as in §246.5).
+
+```bash
+export VK_DRIVER_FILES=/usr/share/vulkan/icd.d/nvidia_icd.x86_64.json
+dotnet Sharplight.Vulkan.Tests.dll -class Sharplight.Vulkan.Tests.ConvEpilogueTests
+ONNXBENCH_PROFILE_TOP=200 dotnet bench/onnx/OnnxBench/bin/Release/net11.0/OnnxBench.dll ~/models/onnx/ref/zoo/raft-large.json vulkan --profile
 ```
 
 ## 249. conv_cl's scaled form takes 64-value K steps (#469): resnet50 b8 fast 1.724 → 1.497 ms (-13 %, now below reduced precision's 1.59 and 0.75x TensorRT), b1 -6 %, mobilenetv2 -3 to -4 %, yolov10n -1.6 % (RTX PRO 4500 Blackwell, CUDA) (2026-11-30)
