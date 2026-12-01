@@ -29064,6 +29064,42 @@ fixed tree alternating, 4 runs each; GPU ms minimum of each run:
 | Domyn-Edge-Teacher bf16 | 5.75 / 5.74 / 5.74 / 5.75 | 5.75 / 5.75 / 5.74 / 5.75 |
 | Qwen3.8-27B FP8 | 20.56 / 20.71 / 20.72 / 20.75 | 20.58 / 20.74 / 20.72 / 20.72 |
 
+### 252.1 Rest of the check (#526): RADV, the NVIDIA Vulkan control, and the decode A/B on Vulkan and on Llama (2026-12-01)
+
+Same GPU (driver 610.57.04), main at a66568e09; the control is that tree with #284's `src/Sharplight.Shaders` changes reverted.
+`RowInvarianceTests`, failures of 396 cases:
+
+| | main | control |
+|---|---|---|
+| CUDA | 0 | 56 (`MatMul` 39, `SharedInputMatMul` 5, `SharedInputBiasMatMul` 5, `IntDotMatMul` 4, `ExpertMatMul` 3) |
+| NVIDIA Vulkan | 0 | 3 (`ExpertMatMul`) |
+| RADV (Ryzen 9 9950X iGPU) | 0 | 0 |
+
+No case had to be gated; on this GPU's Vulkan compiler the tested plain sums below K = 1024 (`matvec`) come out equal to the chain
+(unlike the RTX 4090's, #284); what the control fails there is #284's other rule, single-row expert products staying on the matvec.
+
+Decode step, `BatchBench --slots 1 --sizes 1 --modes greedy --reps 200 --warmup 30`, control (base) and main alternating, 4 runs each (GPU shared
+with the desktop); GPU ms minimum of each run. Script and full log (wall times too): `bench/results/s252/`. Llama-3.2-1B bf16 isn't on this
+machine: Llama-3.1-8B bf16 and Llama-3.2-1B Q8_0 stand in for it.
+
+| model | provider | base | main |
+|---|---|---|---|
+| SmolLM2-135M Q8_0 | CUDA | 0.71 / 0.71 / 0.71 / 0.71 | 0.71 / 0.71 / 0.71 / 0.71 |
+| Llama-3.2-1B Q8_0 | CUDA | 1.20 / 1.20 / 1.20 / 1.20 | 1.20 / 1.20 / 1.20 / 1.20 |
+| Qwen3-0.6B bf16 | CUDA | 1.45 / 1.45 / 1.46 / 1.45 | 1.45 / 1.45 / 1.45 / 1.45 |
+| Qwen3-0.6B Q8_0 | CUDA | 1.12 / 1.13 / 1.13 / 1.12 | 1.13 / 1.13 / 1.13 / 1.12 |
+| Llama-3.1-8B bf16 | CUDA | 9.84 / 9.87 / 9.87 / 9.89 | 9.86 / 9.87 / 9.88 / 9.89 |
+| Qwen3-8B FP8 | CUDA | 6.59 / 6.57 / 6.58 / 6.58 | 6.59 / 6.58 / 6.57 / 6.57 |
+| granite-4.0-h-350m bf16 | CUDA | 0.93 / 0.93 / 0.93 / 0.93 | 0.93 / 0.93 / 0.93 / 0.93 |
+| granite-4.0-h-350m bf16 | Vulkan | 1.15 / 1.15 / 1.15 / 1.15 | 1.15 / 1.15 / 1.15 / 1.15 |
+| Qwen3-0.6B bf16 | Vulkan | 1.58 / 1.57 / 1.57 / 1.57 | 1.57 / 1.57 / 1.57 / 1.57 |
+| Llama-3.1-8B bf16 | Vulkan | 10.47 / 10.47 / 10.49 / 10.52 | 10.46 / 10.49 / 10.51 / 10.51 |
+| Qwen3-8B FP8 | Vulkan | 6.59 / 6.76 / 6.79 / 6.79 | 6.60 / 6.77 / 6.60 / 6.79 |
+
+No difference beyond run-to-run noise. On SPIR-V the control already used the chain from K = 1024, so of the Vulkan rows only granite
+(f32 `matvec` at K = 768: 768→3376, 768→100352) changes its kernels; the others are controls. Q8_0 on Vulkan is left out of the table
+(integer-dot matvecs, which #284 does not touch; unchanged in the log).
+
 ## 253. Launch batches (#476): the generated elementwise / copy kernels of a dependency level run as one launch — phi-3.5-mini q4f16 decode's rotary q / k and present K / V copies take one launch per layer instead of four, GPU time 3.022 → 2.964 ms (-1.9 %), wall 3.65 → 3.58 ms, outputs bit-identical (RTX PRO 4500 Blackwell, CUDA) (2026-11-30)
 
 Issue #476, follow-up of §231. Host 68a2a82ba96a, CUDA only (no Vulkan ICD on this host; Vulkan: #544). Raw data and scripts in

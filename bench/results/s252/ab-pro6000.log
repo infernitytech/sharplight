@@ -1,0 +1,561 @@
+== cuda SmolLM2-135M.Q8_0.gguf r1 base load 3.39
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 200 steps after 30 warm-up steps; first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| 1 | 4.4 | 305 / 0 | 0.74 / 0.74, 0.71; mean 0.74 ± 0.00 |
+== cuda SmolLM2-135M.Q8_0.gguf r1 new load 3.00
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 200 steps after 30 warm-up steps; first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| 1 | 4.4 | 305 / 0 | 0.74 / 0.74, 0.71; mean 0.74 ± 0.00 |
+== cuda SmolLM2-135M.Q8_0.gguf r2 base load 3.24
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 200 steps after 30 warm-up steps; first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| 1 | 5.6 | 305 / 0 | 0.73 / 0.74, 0.71; mean 0.75 ± 0.16 |
+== cuda SmolLM2-135M.Q8_0.gguf r2 new load 3.24
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 200 steps after 30 warm-up steps; first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| 1 | 4.9 | 305 / 0 | 0.74 / 0.75, 0.71; mean 0.83 ± 0.20 |
+== cuda SmolLM2-135M.Q8_0.gguf r3 base load 3.06
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 200 steps after 30 warm-up steps; first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| 1 | 4.5 | 305 / 0 | 0.73 / 0.74, 0.71; mean 0.75 ± 0.15 |
+== cuda SmolLM2-135M.Q8_0.gguf r3 new load 3.06
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 200 steps after 30 warm-up steps; first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| 1 | 4.5 | 305 / 0 | 0.73 / 0.74, 0.71; mean 0.75 ± 0.15 |
+== cuda SmolLM2-135M.Q8_0.gguf r4 base load 3.06
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 200 steps after 30 warm-up steps; first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| 1 | 4.5 | 305 / 0 | 0.73 / 0.74, 0.71; mean 0.75 ± 0.20 |
+== cuda SmolLM2-135M.Q8_0.gguf r4 new load 2.90
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 200 steps after 30 warm-up steps; first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| 1 | 5.3 | 305 / 0 | 0.73 / 0.74, 0.71; mean 0.76 ± 0.19 |
+== cuda Llama-3.2-1B-Instruct-Q8_0.gguf r1 base load 2.90
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 200 steps after 30 warm-up steps; first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| 1 | 4.4 | 133 / 0 | 1.22 / 1.25, 1.20; mean 1.25 ± 0.02 |
+== cuda Llama-3.2-1B-Instruct-Q8_0.gguf r1 new load 3.53
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 200 steps after 30 warm-up steps; first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| 1 | 5.2 | 133 / 0 | 1.22 / 1.26, 1.20; mean 1.31 ± 0.10 |
+== cuda Llama-3.2-1B-Instruct-Q8_0.gguf r2 base load 3.81
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 200 steps after 30 warm-up steps; first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| 1 | 4.5 | 133 / 0 | 1.22 / 1.25, 1.20; mean 1.26 ± 0.20 |
+== cuda Llama-3.2-1B-Instruct-Q8_0.gguf r2 new load 3.58
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 200 steps after 30 warm-up steps; first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| 1 | 4.9 | 133 / 0 | 1.22 / 1.26, 1.20; mean 1.27 ± 0.19 |
+== cuda Llama-3.2-1B-Instruct-Q8_0.gguf r3 base load 3.58
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 200 steps after 30 warm-up steps; first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| 1 | 4.3 | 133 / 0 | 1.22 / 1.25, 1.20; mean 1.26 ± 0.18 |
+== cuda Llama-3.2-1B-Instruct-Q8_0.gguf r3 new load 3.37
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 200 steps after 30 warm-up steps; first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| 1 | 4.3 | 133 / 0 | 1.22 / 1.26, 1.20; mean 1.27 ± 0.18 |
+== cuda Llama-3.2-1B-Instruct-Q8_0.gguf r4 base load 3.37
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 200 steps after 30 warm-up steps; first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| 1 | 4.5 | 133 / 0 | 1.22 / 1.25, 1.20; mean 1.26 ± 0.14 |
+== cuda Llama-3.2-1B-Instruct-Q8_0.gguf r4 new load 3.37
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 200 steps after 30 warm-up steps; first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| 1 | 4.5 | 133 / 0 | 1.22 / 1.25, 1.20; mean 1.26 ± 0.15 |
+== cuda Qwen3-0.6B r1 base load 3.18
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 200 steps after 30 warm-up steps; first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| 1 | 5.4 | 229 / 0 | 1.48 / 1.57, 1.45; mean 1.57 ± 0.01 |
+== cuda Qwen3-0.6B r1 new load 3.57
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 200 steps after 30 warm-up steps; first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| 1 | 5.5 | 229 / 0 | 1.48 / 1.57, 1.45; mean 1.57 ± 0.01 |
+== cuda Qwen3-0.6B r2 base load 3.84
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 200 steps after 30 warm-up steps; first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| 1 | 5.2 | 229 / 0 | 1.48 / 1.58, 1.45; mean 1.66 ± 0.14 |
+== cuda Qwen3-0.6B r2 new load 3.84
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 200 steps after 30 warm-up steps; first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| 1 | 5.2 | 229 / 0 | 1.48 / 1.57, 1.45; mean 1.59 ± 0.22 |
+== cuda Qwen3-0.6B r3 base load 3.84
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 200 steps after 30 warm-up steps; first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| 1 | 5.2 | 229 / 0 | 1.48 / 1.57, 1.46; mean 1.58 ± 0.10 |
+== cuda Qwen3-0.6B r3 new load 3.61
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 200 steps after 30 warm-up steps; first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| 1 | 5.7 | 229 / 0 | 1.48 / 1.57, 1.45; mean 1.61 ± 0.15 |
+== cuda Qwen3-0.6B r4 base load 3.61
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 200 steps after 30 warm-up steps; first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| 1 | 5.3 | 229 / 0 | 1.48 / 1.57, 1.45; mean 1.64 ± 0.15 |
+== cuda Qwen3-0.6B r4 new load 3.48
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 200 steps after 30 warm-up steps; first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| 1 | 5.4 | 229 / 0 | 1.48 / 1.57, 1.45; mean 1.58 ± 0.13 |
+== cuda Qwen3-0.6B-Q8_0.gguf r1 base load 3.48
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 200 steps after 30 warm-up steps; first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| 1 | 4.6 | 229 / 0 | 1.15 / 1.24, 1.12; mean 1.26 ± 0.14 |
+== cuda Qwen3-0.6B-Q8_0.gguf r1 new load 3.48
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 200 steps after 30 warm-up steps; first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| 1 | 4.5 | 229 / 0 | 1.16 / 1.24, 1.13; mean 1.25 ± 0.16 |
+== cuda Qwen3-0.6B-Q8_0.gguf r2 base load 3.28
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 200 steps after 30 warm-up steps; first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| 1 | 4.7 | 229 / 0 | 1.15 / 1.24, 1.13; mean 1.26 ± 0.15 |
+== cuda Qwen3-0.6B-Q8_0.gguf r2 new load 3.28
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 200 steps after 30 warm-up steps; first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| 1 | 4.6 | 229 / 0 | 1.15 / 1.24, 1.13; mean 1.26 ± 0.21 |
+== cuda Qwen3-0.6B-Q8_0.gguf r3 base load 3.28
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 200 steps after 30 warm-up steps; first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| 1 | 4.6 | 229 / 0 | 1.15 / 1.24, 1.13; mean 1.25 ± 0.15 |
+== cuda Qwen3-0.6B-Q8_0.gguf r3 new load 3.10
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 200 steps after 30 warm-up steps; first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| 1 | 4.6 | 229 / 0 | 1.15 / 1.24, 1.13; mean 1.25 ± 0.17 |
+== cuda Qwen3-0.6B-Q8_0.gguf r4 base load 3.10
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 200 steps after 30 warm-up steps; first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| 1 | 4.6 | 229 / 0 | 1.15 / 1.24, 1.12; mean 1.25 ± 0.18 |
+== cuda Qwen3-0.6B-Q8_0.gguf r4 new load 3.10
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 200 steps after 30 warm-up steps; first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| 1 | 4.7 | 229 / 0 | 1.15 / 1.24, 1.12; mean 1.27 ± 0.14 |
+== cuda Llama-3.1-8B-Instruct r1 base load 2.93
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 200 steps after 30 warm-up steps; first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| 1 | 19.7 | 293 / 0 | 9.86 / 9.93, 9.84; mean 10.32 ± 0.76 |
+== cuda Llama-3.1-8B-Instruct r1 new load 4.57
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 200 steps after 30 warm-up steps; first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| 1 | 14.4 | 293 / 0 | 9.89 / 9.93, 9.86; mean 10.15 ± 0.56 |
+== cuda Llama-3.1-8B-Instruct r2 base load 4.31
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 200 steps after 30 warm-up steps; first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| 1 | 14.6 | 293 / 0 | 9.90 / 9.95, 9.87; mean 9.97 ± 0.14 |
+== cuda Llama-3.1-8B-Instruct r2 new load 4.05
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 200 steps after 30 warm-up steps; first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| 1 | 14.7 | 293 / 0 | 9.90 / 9.95, 9.87; mean 10.15 ± 0.53 |
+== cuda Llama-3.1-8B-Instruct r3 base load 5.81
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 200 steps after 30 warm-up steps; first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| 1 | 14.8 | 293 / 0 | 9.89 / 9.96, 9.87; mean 10.40 ± 0.66 |
+== cuda Llama-3.1-8B-Instruct r3 new load 5.50
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 200 steps after 30 warm-up steps; first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| 1 | 14.7 | 293 / 0 | 9.91 / 11.03, 9.88; mean 10.93 ± 0.94 |
+== cuda Llama-3.1-8B-Instruct r4 base load 5.14
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 200 steps after 30 warm-up steps; first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| 1 | 15.2 | 293 / 0 | 9.93 / 9.97, 9.89; mean 10.00 ± 0.17 |
+== cuda Llama-3.1-8B-Instruct r4 new load 4.58
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 200 steps after 30 warm-up steps; first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| 1 | 14.9 | 293 / 0 | 9.93 / 9.97, 9.89; mean 10.00 ± 0.18 |
+== cuda Qwen3-8B-FP8 r1 base load 4.29
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 200 steps after 30 warm-up steps; first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| 1 | 11.1 | 329 / 0 | 6.61 / 6.75, 6.59; mean 6.75 ± 0.08 |
+== cuda Qwen3-8B-FP8 r1 new load 4.89
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 200 steps after 30 warm-up steps; first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| 1 | 10.9 | 329 / 0 | 6.61 / 6.74, 6.59; mean 6.75 ± 0.13 |
+== cuda Qwen3-8B-FP8 r2 base load 4.51
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 200 steps after 30 warm-up steps; first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| 1 | 11.8 | 329 / 0 | 6.61 / 6.74, 6.57; mean 6.75 ± 0.11 |
+== cuda Qwen3-8B-FP8 r2 new load 4.23
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 200 steps after 30 warm-up steps; first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| 1 | 11.6 | 329 / 0 | 6.61 / 6.74, 6.58; mean 6.76 ± 0.14 |
+== cuda Qwen3-8B-FP8 r3 base load 4.05
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 200 steps after 30 warm-up steps; first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| 1 | 10.9 | 329 / 0 | 6.60 / 6.74, 6.58; mean 6.74 ± 0.09 |
+== cuda Qwen3-8B-FP8 r3 new load 3.73
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 200 steps after 30 warm-up steps; first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| 1 | 11.9 | 329 / 0 | 6.61 / 6.74, 6.57; mean 6.74 ± 0.09 |
+== cuda Qwen3-8B-FP8 r4 base load 3.60
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 200 steps after 30 warm-up steps; first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| 1 | 11.3 | 329 / 0 | 6.60 / 6.74, 6.58; mean 6.74 ± 0.08 |
+== cuda Qwen3-8B-FP8 r4 new load 3.27
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 200 steps after 30 warm-up steps; first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| 1 | 11.5 | 329 / 0 | 6.60 / 6.74, 6.57; mean 6.74 ± 0.09 |
+== vulkan SmolLM2-135M.Q8_0.gguf r1 base load 4.05
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 200 steps after 30 warm-up steps; first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| 1 | 5.1 | 427 / 306 | 0.93 / 1.00, 0.89; mean 0.98 ± 0.04 |
+== vulkan SmolLM2-135M.Q8_0.gguf r1 new load 4.93
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 200 steps after 30 warm-up steps; first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| 1 | 5.1 | 427 / 306 | 0.90 / 0.91, 0.87; mean 0.91 ± 0.01 |
+== vulkan SmolLM2-135M.Q8_0.gguf r2 base load 5.17
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 200 steps after 30 warm-up steps; first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| 1 | 4.8 | 427 / 306 | 0.90 / 0.91, 0.86; mean 0.92 ± 0.13 |
+== vulkan SmolLM2-135M.Q8_0.gguf r2 new load 5.17
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 200 steps after 30 warm-up steps; first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| 1 | 4.9 | 427 / 306 | 0.90 / 0.91, 0.87; mean 0.91 ± 0.01 |
+== vulkan SmolLM2-135M.Q8_0.gguf r3 base load 5.17
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 200 steps after 30 warm-up steps; first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| 1 | 4.8 | 427 / 306 | 0.91 / 0.92, 0.87; mean 0.93 ± 0.15 |
+== vulkan SmolLM2-135M.Q8_0.gguf r3 new load 5.17
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 200 steps after 30 warm-up steps; first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| 1 | 5.0 | 427 / 306 | 0.90 / 0.91, 0.86; mean 0.93 ± 0.17 |
+== vulkan SmolLM2-135M.Q8_0.gguf r4 base load 4.84
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 200 steps after 30 warm-up steps; first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| 1 | 4.9 | 427 / 306 | 0.90 / 0.91, 0.87; mean 0.93 ± 0.19 |
+== vulkan SmolLM2-135M.Q8_0.gguf r4 new load 4.84
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 200 steps after 30 warm-up steps; first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| 1 | 5.0 | 427 / 306 | 0.90 / 0.91, 0.86; mean 0.91 ± 0.01 |
+== vulkan Llama-3.2-1B-Instruct-Q8_0.gguf r1 base load 4.84
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 200 steps after 30 warm-up steps; first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| 1 | 6.3 | 230 / 165 | 1.42 / 1.45, 1.38; mean 1.78 ± 0.42 |
+== vulkan Llama-3.2-1B-Instruct-Q8_0.gguf r1 new load 4.93
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 200 steps after 30 warm-up steps; first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| 1 | 6.5 | 230 / 165 | 1.43 / 1.66, 1.39; mean 1.86 ± 0.42 |
+== vulkan Llama-3.2-1B-Instruct-Q8_0.gguf r2 base load 5.90
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 200 steps after 30 warm-up steps; first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| 1 | 5.3 | 230 / 165 | 1.42 / 1.45, 1.37; mean 1.45 ± 0.01 |
+== vulkan Llama-3.2-1B-Instruct-Q8_0.gguf r2 new load 5.90
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 200 steps after 30 warm-up steps; first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| 1 | 5.3 | 230 / 165 | 1.42 / 1.46, 1.38; mean 1.47 ± 0.11 |
+== vulkan Llama-3.2-1B-Instruct-Q8_0.gguf r3 base load 5.51
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 200 steps after 30 warm-up steps; first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| 1 | 5.1 | 230 / 165 | 1.40 / 1.44, 1.37; mean 1.45 ± 0.14 |
+== vulkan Llama-3.2-1B-Instruct-Q8_0.gguf r3 new load 5.51
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 200 steps after 30 warm-up steps; first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| 1 | 5.3 | 230 / 165 | 1.43 / 1.45, 1.37; mean 1.45 ± 0.01 |
+== vulkan Llama-3.2-1B-Instruct-Q8_0.gguf r4 base load 5.14
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 200 steps after 30 warm-up steps; first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| 1 | 5.4 | 230 / 165 | 1.41 / 1.45, 1.37; mean 1.51 ± 0.19 |
+== vulkan Llama-3.2-1B-Instruct-Q8_0.gguf r4 new load 5.14
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 200 steps after 30 warm-up steps; first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| 1 | 5.2 | 230 / 165 | 1.41 / 1.46, 1.38; mean 1.47 ± 0.12 |
+== vulkan Qwen3-0.6B r1 base load 5.14
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 200 steps after 30 warm-up steps; first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| 1 | 6.4 | 285 / 228 | 1.62 / 1.71, 1.58; mean 1.81 ± 0.22 |
+== vulkan Qwen3-0.6B r1 new load 5.45
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 200 steps after 30 warm-up steps; first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| 1 | 7.5 | 285 / 228 | 1.62 / 1.69, 1.57; mean 1.79 ± 0.18 |
+== vulkan Qwen3-0.6B r2 base load 5.90
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 200 steps after 30 warm-up steps; first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| 1 | 6.4 | 285 / 228 | 1.62 / 1.68, 1.57; mean 1.70 ± 0.21 |
+== vulkan Qwen3-0.6B r2 new load 5.90
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 200 steps after 30 warm-up steps; first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| 1 | 5.6 | 285 / 228 | 1.62 / 1.67, 1.57; mean 1.71 ± 0.27 |
+== vulkan Qwen3-0.6B r3 base load 5.90
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 200 steps after 30 warm-up steps; first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| 1 | 5.5 | 285 / 228 | 1.61 / 1.68, 1.57; mean 1.70 ± 0.27 |
+== vulkan Qwen3-0.6B r3 new load 5.51
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 200 steps after 30 warm-up steps; first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| 1 | 5.5 | 285 / 228 | 1.62 / 1.71, 1.57; mean 1.84 ± 0.27 |
+== vulkan Qwen3-0.6B r4 base load 5.51
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 200 steps after 30 warm-up steps; first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| 1 | 5.5 | 285 / 228 | 1.61 / 1.66, 1.57; mean 1.69 ± 0.25 |
+== vulkan Qwen3-0.6B r4 new load 5.14
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 200 steps after 30 warm-up steps; first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| 1 | 5.4 | 285 / 228 | 1.62 / 1.67, 1.57; mean 1.70 ± 0.21 |
+== vulkan Qwen3-0.6B-Q8_0.gguf r1 base load 5.14
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 200 steps after 30 warm-up steps; first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| 1 | 5.8 | 398 / 285 | 1.39 / 1.49, 1.36; mean 1.65 ± 0.26 |
+== vulkan Qwen3-0.6B-Q8_0.gguf r1 new load 5.37
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 200 steps after 30 warm-up steps; first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| 1 | 6.7 | 398 / 285 | 1.39 / 1.44, 1.35; mean 1.45 ± 0.06 |
+== vulkan Qwen3-0.6B-Q8_0.gguf r2 base load 5.37
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 200 steps after 30 warm-up steps; first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| 1 | 5.2 | 398 / 285 | 1.39 / 1.45, 1.35; mean 1.47 ± 0.19 |
+== vulkan Qwen3-0.6B-Q8_0.gguf r2 new load 4.94
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 200 steps after 30 warm-up steps; first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| 1 | 5.1 | 398 / 285 | 1.37 / 1.45, 1.34; mean 1.46 ± 0.18 |
+== vulkan Qwen3-0.6B-Q8_0.gguf r3 base load 4.94
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 200 steps after 30 warm-up steps; first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| 1 | 5.6 | 398 / 285 | 1.39 / 1.46, 1.36; mean 1.53 ± 0.21 |
+== vulkan Qwen3-0.6B-Q8_0.gguf r3 new load 4.94
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 200 steps after 30 warm-up steps; first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| 1 | 5.6 | 398 / 285 | 1.39 / 1.47, 1.35; mean 1.51 ± 0.22 |
+== vulkan Qwen3-0.6B-Q8_0.gguf r4 base load 4.55
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 200 steps after 30 warm-up steps; first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| 1 | 5.2 | 398 / 285 | 1.38 / 1.46, 1.34; mean 1.47 ± 0.23 |
+== vulkan Qwen3-0.6B-Q8_0.gguf r4 new load 4.55
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 200 steps after 30 warm-up steps; first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| 1 | 5.2 | 398 / 285 | 1.38 / 1.45, 1.35; mean 1.45 ± 0.11 |
+== vulkan Llama-3.1-8B-Instruct r1 base load 4.55
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 200 steps after 30 warm-up steps; first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| 1 | 24.0 | 357 / 292 | 10.56 / 10.68, 10.47; mean 10.68 ± 0.10 |
+== vulkan Llama-3.1-8B-Instruct r1 new load 5.17
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 200 steps after 30 warm-up steps; first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| 1 | 24.0 | 357 / 292 | 10.56 / 10.70, 10.46; mean 10.71 ± 0.13 |
+== vulkan Llama-3.1-8B-Instruct r2 base load 7.64
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 200 steps after 30 warm-up steps; first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| 1 | 17.1 | 357 / 292 | 10.57 / 10.70, 10.47; mean 10.71 ± 0.11 |
+== vulkan Llama-3.1-8B-Instruct r2 new load 7.03
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 200 steps after 30 warm-up steps; first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| 1 | 15.1 | 357 / 292 | 10.59 / 10.73, 10.49; mean 10.73 ± 0.10 |
+== vulkan Llama-3.1-8B-Instruct r3 base load 6.46
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 200 steps after 30 warm-up steps; first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| 1 | 14.8 | 357 / 292 | 10.59 / 10.72, 10.49; mean 10.73 ± 0.11 |
+== vulkan Llama-3.1-8B-Instruct r3 new load 5.95
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 200 steps after 30 warm-up steps; first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| 1 | 14.9 | 357 / 292 | 10.57 / 10.80, 10.51; mean 11.33 ± 0.76 |
+== vulkan Llama-3.1-8B-Instruct r4 base load 8.35
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 200 steps after 30 warm-up steps; first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| 1 | 14.8 | 357 / 292 | 10.63 / 10.75, 10.52; mean 10.74 ± 0.09 |
+== vulkan Llama-3.1-8B-Instruct r4 new load 8.89
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 200 steps after 30 warm-up steps; first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| 1 | 14.8 | 357 / 292 | 10.62 / 10.76, 10.51; mean 10.99 ± 0.55 |
+== vulkan Qwen3-8B-FP8 r1 base load 7.67
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 200 steps after 30 warm-up steps; first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| 1 | 17.6 | 401 / 328 | 6.69 / 7.06, 6.59; mean 7.05 ± 0.11 |
+== vulkan Qwen3-8B-FP8 r1 new load 7.70
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 200 steps after 30 warm-up steps; first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| 1 | 17.6 | 401 / 328 | 6.67 / 7.07, 6.60; mean 7.06 ± 0.10 |
+== vulkan Qwen3-8B-FP8 r2 base load 6.96
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 200 steps after 30 warm-up steps; first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| 1 | 12.1 | 401 / 328 | 6.85 / 7.06, 6.76; mean 7.08 ± 0.12 |
+== vulkan Qwen3-8B-FP8 r2 new load 6.41
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 200 steps after 30 warm-up steps; first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| 1 | 17.3 | 401 / 328 | 6.83 / 7.06, 6.77; mean 7.06 ± 0.08 |
+== vulkan Qwen3-8B-FP8 r3 base load 5.89
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 200 steps after 30 warm-up steps; first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| 1 | 11.9 | 401 / 328 | 6.90 / 7.08, 6.79; mean 7.08 ± 0.07 |
+== vulkan Qwen3-8B-FP8 r3 new load 5.42
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 200 steps after 30 warm-up steps; first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| 1 | 17.0 | 401 / 328 | 6.73 / 7.06, 6.60; mean 7.05 ± 0.10 |
+== vulkan Qwen3-8B-FP8 r4 base load 5.07
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 200 steps after 30 warm-up steps; first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| 1 | 11.6 | 401 / 328 | 6.90 / 7.09, 6.79; mean 7.09 ± 0.11 |
+== vulkan Qwen3-8B-FP8 r4 new load 5.38
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 200 steps after 30 warm-up steps; first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| 1 | 12.1 | 401 / 328 | 6.87 / 7.06, 6.79; mean 7.07 ± 0.09 |
+ALLDONE
+== vulkan granite-4.0-h-350m r1 base load 0.91
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 200 steps after 30 warm-up steps; first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| 1 | 6.6 | 358 / 345 | 1.19 / 1.20, 1.15; mean 1.21 ± 0.11 |
+== vulkan granite-4.0-h-350m r1 new load 0.92
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 200 steps after 30 warm-up steps; first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| 1 | 5.0 | 358 / 345 | 1.19 / 1.21, 1.15; mean 1.23 ± 0.19 |
+== vulkan granite-4.0-h-350m r2 base load 0.93
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 200 steps after 30 warm-up steps; first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| 1 | 5.2 | 358 / 345 | 1.19 / 1.21, 1.15; mean 1.22 ± 0.19 |
+== vulkan granite-4.0-h-350m r2 new load 0.93
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 200 steps after 30 warm-up steps; first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| 1 | 7.2 | 358 / 345 | 1.18 / 1.20, 1.15; mean 1.21 ± 0.17 |
+== vulkan granite-4.0-h-350m r3 base load 0.93
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 200 steps after 30 warm-up steps; first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| 1 | 5.1 | 358 / 345 | 1.19 / 1.20, 1.15; mean 1.22 ± 0.21 |
+== vulkan granite-4.0-h-350m r3 new load 0.93
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 200 steps after 30 warm-up steps; first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| 1 | 7.4 | 358 / 345 | 1.18 / 1.20, 1.15; mean 1.21 ± 0.17 |
+== vulkan granite-4.0-h-350m r4 base load 0.93
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 200 steps after 30 warm-up steps; first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| 1 | 5.0 | 358 / 345 | 1.18 / 1.20, 1.15; mean 1.22 ± 0.20 |
+== vulkan granite-4.0-h-350m r4 new load 0.93
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 200 steps after 30 warm-up steps; first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| 1 | 5.0 | 358 / 345 | 1.19 / 1.21, 1.15; mean 1.23 ± 0.22 |
+== cuda granite-4.0-h-350m r1 base load 1.02
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 200 steps after 30 warm-up steps; first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| 1 | 4.9 | 358 / 0 | 0.96 / 0.96, 0.93; mean 0.97 ± 0.03 |
+== cuda granite-4.0-h-350m r1 new load 2.10
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 200 steps after 30 warm-up steps; first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| 1 | 4.9 | 358 / 0 | 0.96 / 0.96, 0.93; mean 0.96 ± 0.00 |
+== cuda granite-4.0-h-350m r2 base load 2.46
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 200 steps after 30 warm-up steps; first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| 1 | 4.7 | 358 / 0 | 0.96 / 0.96, 0.93; mean 0.98 ± 0.20 |
+== cuda granite-4.0-h-350m r2 new load 2.46
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 200 steps after 30 warm-up steps; first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| 1 | 5.0 | 358 / 0 | 0.96 / 0.96, 0.93; mean 0.98 ± 0.20 |
+== cuda granite-4.0-h-350m r3 base load 2.46
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 200 steps after 30 warm-up steps; first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| 1 | 4.7 | 358 / 0 | 0.96 / 0.96, 0.93; mean 0.98 ± 0.20 |
+== cuda granite-4.0-h-350m r3 new load 2.34
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 200 steps after 30 warm-up steps; first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| 1 | 4.7 | 358 / 0 | 0.96 / 0.96, 0.93; mean 0.98 ± 0.19 |
+== cuda granite-4.0-h-350m r4 base load 2.34
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 200 steps after 30 warm-up steps; first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| 1 | 4.7 | 358 / 0 | 0.96 / 0.96, 0.93; mean 0.97 ± 0.15 |
+== cuda granite-4.0-h-350m r4 new load 2.34
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 200 steps after 30 warm-up steps; first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| 1 | 4.7 | 358 / 0 | 0.96 / 0.96, 0.93; mean 0.98 ± 0.17 |
