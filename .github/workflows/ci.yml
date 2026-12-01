@@ -72,6 +72,15 @@ jobs:
       - name: Build
         run: dotnet build Sharplight.slnx -c Release --no-restore
 
+      # Every library under src/ stays trimming and NativeAOT clean: tools/aot-check publishes an executable rooting all of them
+      # (ILC's whole-program analysis), fails on any IL2xxx/IL3xxx warning and smoke-tests the HTTP endpoints (docs/native-aot.md).
+      - name: NativeAOT check
+        run: tools/aot-check/run.sh
+
+      # The sharplight CLI publishes with NativeAOT without IL warnings and starts (docs/native-aot.md).
+      - name: NativeAOT CLI
+        run: tools/aot-check/cli.sh
+
       # The Vulkan suite needs a GPU and the ONNX conformance runner needs downloaded models: neither runs on hosted runners.
       - name: Test
         shell: bash

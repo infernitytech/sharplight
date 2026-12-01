@@ -16,7 +16,8 @@ public sealed partial class GraphLowerer
     /// Least work (M x N x K multiply-adds) a bmm needs for the split-f16 GEMM: the two split passes cost 3-5 us each, so smaller
     /// products stay on the f32 SIMT kernel (RTX PRO 4500, CUDA, benchmarks §246: 4096x512x64 59 -> 48 us and 1024x256x1024
     /// 44 -> 31 us strict, while 1024x64x1024 12.9 -> 15.5 us and 512x64x512 9.2 -> 14.3 us would lose; §21.5 had a split-bf16 GEMM
-    /// lose at vit's attention sizes).
+    /// lose at vit's attention sizes). It holds on Vulkan too (RTX PRO 6000, §246.5): the split passes overlap outside profiling, and
+    /// 2048x64x1024 is even there.
     /// </summary>
     private const long BmmSplitHalfMinWork = 1L << 27;
 
@@ -25,6 +26,14 @@ public sealed partial class GraphLowerer
 
     /// <summary>Fewest rows and columns of a split-f16 bmm (the GEMM's tiles are 128 x 128 or 64 x 128).</summary>
     private const long BmmSplitHalfMinSide = 64;
+
+    /// <summary>
+    /// Compute units above which <see cref="BmmFewTilesLongK"/> products stay on the SIMT bmm under strict precision: its K split fills the
+    /// device, while the GEMM's few tiles (M x N below about 2^20) each run three products over the whole K on one unit. 188 SMs
+    /// (RTX PRO 6000, §246.5): 512x512x1024 +12 us of a 52 us Vulkan run and +8 of 41 us on CUDA, 8192x1024x64 +68 of 124 / +38 of 52 us;
+    /// 1024x512x1024, whose SIMT bmm no longer splits K, gains 25 / 36 us. With 82 SMs 4096x512x64 (as few tiles) gains 10 us (§246.1).
+    /// </summary>
+    private const int BmmSplitHalfWideUnits = 128;
 
     /// <summary>
     /// Lowers bmm <paramref name="n"/> (y = <paramref name="alpha"/> · op(a) · op(b), strides as in <see cref="LowerBmm"/>) onto the
@@ -44,6 +53,11 @@ public sealed partial class GraphLowerer
         }
 
         bool fast = FastMatrixProducts;
+        if (!fast && _opt.ComputeUnits > BmmSplitHalfWideUnits && BmmFewTilesLongK(M, N, K))
+        {
+            return false;
+        }
+
         long halves = fast ? 1 : 2;
         string form = fast ? "scaled-f16" : "split-f16";
         string label = $"bmm {n.Output.Name} [{M}x{K}x{N}] {form}";
@@ -84,6 +98,12 @@ public sealed partial class GraphLowerer
             [Pointer(xs), Pointer(ws), Pointer(y), Pointer(scales), TokenArg(xs)], [xs, ws, scales], [y]);
         return true;
     }
+
+    /// <summary>
+    /// Whether a single-batch M x K x N product is a long K over few output tiles: the 64 x 64 tiles of the output fill less than half of
+    /// the target, so the SIMT bmm splits K or (below 120 tiles) goes to smaller tiles.
+    /// </summary>
+    private bool BmmFewTilesLongK(long M, long N, long K) => K >= BmmSplitMinK && (long)Grid.Div(M, 64) * Grid.Div(N, 64) < TargetWorkgroups / 2;
 
     /// <summary>
     /// Emits <c>split_strided</c>: the <paramref name="rows"/> x <paramref name="k"/> matrix of <paramref name="src"/> (row stride

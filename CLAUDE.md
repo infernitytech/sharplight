@@ -48,6 +48,8 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   `hf/` + `gguf/` of minimax-m3, glm5-next, deepseek-v32, glm-moe-dsa (dense and `-sparse`), hy-v4(-sparse), kimi-k3(-f32), kimi-k31(-shared)-f32,
   cogvlm (+ mmproj). Regeneration commands and the recovered indexer seeds are in docs/model-support.md section 8.3.
   Their GPU cases pass on an RTX 4090 (#299; which suite on Vulkan / CUDA: section 8.3), so a failure there is a regression.
+- NVIDIA Vulkan timings (#629, benchmarks §288): after ~3 s idle (a compile) the GPU is at P3 and the first ~0.2 s of steps run up to 1.7x slower; CUDA is not affected. `--bench` warms up
+  for 1 s (`SHARPLIGHT_BENCH_WARMUP_MS`); other tools need enough warm-up. `SHARPLIGHT_BENCH_STEPS=1` prints the GPU time of every decode step.
 - 68a2a82ba96a (RTX PRO 4500 container): `dotnet` is `~/.dotnet/dotnet` (not on PATH), the NVIDIA Vulkan ICD does not
   initialize, so GPU work runs on CUDA (`SHARPLIGHT_TEST_PROVIDER=cuda`, `bench/ParitySweep ... --cuda`, `SpecBench --provider cuda`; Vulkan suites skip).
   `LLAMA_ROOT=~/llama` holds the b11177 CUDA 12.8 release build with its cudart in `runtime.llama-b11177-cuda12` (#178; use
@@ -353,7 +355,7 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   `tiny-random-{bert,roberta,modernbert}-ner` models (tokenizers from `~/models/hf/{wikineural-multilingual-ner,roberta-base-go_emotions}`
   and `~/scratch/tok/modernbert`); assets in artifact `models/classification-issue-274.tar.gz`. Checked on RTX PRO 6000 Vulkan + CUDA (#281). HTTP `/v1/classify{,/zero-shot,/tokens}`.
 - AQLM stays codebook-quantized (#186, benchmarks §243): `WeightInfo.Codebook` (codes / codebooks / scales) next to the dense fallback bytes;
-  `GraphBuilder.MatMul` emits `CodebookMatMul` for such weights (CPU `CodebookMatMulOp`, GPU `codebook.slang`). Views that change the shape,
+  `GraphBuilder.MatMul` emits `CodebookMatMul` for such weights (CPU `CodebookMatMulOp`, GPU `codebook.slang`: one kernel per tile of 1-8 rows, no branch per row, rows byte-equal to single-row products, #518 §243.4; from 9 rows `codebook_decode` writes the dense f16 weight into arena scratch for the dense GEMMs (`MatMulPlan.GemmOnly`), CPU from 24 rows panels through `MatMulOp`'s `WeightRowDecoder`, #519 §243.5. Never round through `f16tof32(f32tof16(v))` in a kernel: RADV drops it, use `cb_round`). Views that change the shape,
   row slices, stacks and concatenations drop the form (dense products); a new `new WeightInfo { ... }` copy of an importer weight must carry
   `Codebook` like `InputOrder`. The dense bytes come from `CodebookWeight.ToDense` (`CodebookWeightSource`); packages store such weights only as the
   codebook form (`WCBK` section, #521), so use `ModelDefinition.WeightBytes` / `PackageInfo.ParameterCount` instead of summing `Weights`. `SHARPLIGHT_AQLM_DENSE=1` = dense only. CPU (#520, §245): `CodebookKernels` decodes in registers up to 4 rows (row by row: verification steps must equal single rows), scratch above; f16 vectors load as value x 2^-112 and the activations carry 2^112. With more than two L3s (EPYC, #530, §245.1) decode products first read the codebooks once per L3 (64 KiB slices per cache counter) and split rows per cache; `SHARPLIGHT_CPU_CODEBOOK_WARM=1|0` forces it. Tests: `AqlmCodebookTests` (Families; synthetic checkpoints from
@@ -496,7 +498,7 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   `CpuThreadJob` starts each thread in the range of its CPU's cache, `CpuTopology.LastLevelCaches` / `CurrentLastLevelCache` from Linux sysfs;
   `SHARPLIGHT_CPU_NO_WINOGRAD_CACHE_SPLIT=1` off). Task scratch bound: 192 KiB with AVX-512 (Zen 4 / Zen 5, §177 / §236), 448 KiB on AVX2 / below at ≤ 16 threads (#333, §235;
   `SHARPLIGHT_CPU_WINOGRAD_SCRATCH_KB=n` for sweeps). On 68a2a82ba96a (EPYC 7663) the runner's cgroup caps a process at ~48 CPUs (`/sys/fs/cgroup/cpu.max`):
-  the default thread count there is 48, not 112, and more threads get throttled (112 threads halve TinyLlama decode, #615 §285; best-of-N op timings hide it). `CpuThreadJob` adds to its completion count once per range, not per claim (#615: per-claim adds cost ~12 µs per 1024-item loop at 56-112 threads); `CpuParallelTests.LoopOverheadTime` / `BroadcastReadTime` time the bare loop. Under the swarm's load, compare CPU kernels by per-op minima (`SHARPLIGHT_CPU_PROFILE=min`,
+  the default thread count there is 48, not 112, and more threads get throttled (112 threads halve TinyLlama decode, #615 §285; best-of-N op timings hide it). `CpuThreadJob` adds to its completion count once per range, not per claim (#615: per-claim adds cost ~12 µs per 1024-item loop at 56-112 threads); `CpuParallelTests.LoopOverheadTime` / `BroadcastReadTime` time the bare loop. `SHARPLIGHT_CPU_PIN=core|cache` (#622, §285.1, Linux, off) pins pool worker i to one CPU / L3 (round robin over the L3s): 15-30 % on 30-500 µs codebook products at 48 threads, no decode gain, and `core` loses when the host's other containers take its cores. On the 2-CCD Ryzen 9950X (#625, §285.2) `core` costs 10-32 % of Q8_0 / AQLM decode and `cache` gains nothing clear. Under the swarm's load, compare CPU kernels by per-op minima (`SHARPLIGHT_CPU_PROFILE=min`,
   `bench/results/onnx-cpu-318/perop.sh`) with the direct convs of the same run as a noise control; model minima move by ±30 %. The channels-last conv prefetches its next
   weight chunk into L2 (`SHARPLIGHT_CPU_NO_CONV_PREFETCH=1` off).
   A cross-step weight prefetch (#306: thread-pool claims prefetching later steps' packed conv weights) was measured and removed
@@ -653,9 +655,13 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   `SHARPLIGHT_DUMP_KERNELS=dir` also writes each kernel's `.spv` (`spirv-dis`); `SHARPLIGHT_CUDA_TRACE=1` prints CUDA register
   counts; `BenchTests.MatMulPrefill` runs on both providers (`bench/results/s139/mb.sh`).
   Outside the GEMM fetch paths (#189) the matvecs (`MV`), gemm_kq (`KQ`), the skinny GEMM (`SK`), mmvq (`MQ`) and attention K / V loads
-  (`ATT`) have opt-in aligned forms (`MV_U4` / `MQ_F4` / ... in common.slang, macro `SL_A16_<family>`), off by default and unmeasured on
-  Vulkan: A/B with `SHARPLIGHT_ALIGNED_LOADS=MV,MQ,...` (SPIR-V / Metal only; a macro the lowering sets itself wins), check with
-  `AlignedLoadKernelCodeTests` (no device). New such loads must be addresses CUDA also reads as one vector (so 16-byte aligned).
+  (`ATT`) have aligned forms (`MV_U4` / `MQ_F4` / ... in common.slang, macro `SL_A16_<family>`). The lowering sets MQ and MV, and SK for E4M3
+  weights, on devices with `aligned_vector_loads` (Vulkan on Blackwell, #517, benchmarks §287; Ada unmeasured): Q4_K_M steps of 1-8 rows -3 to -30 %;
+  SK loses 2 % on Q8_0, KQ / ATT gain nothing. `SHARPLIGHT_ALIGNED_LOADS=MV,MQ,...` (SPIR-V / Metal only) replaces that choice, `0` turns all off.
+  Check with `AlignedLoadKernelCodeTests` (no device). New such loads must be provably 16-byte aligned
+  (common.slang lists what guarantees each): a wrong declaration gives wrong results on NVIDIA Vulkan. CUDA reading the address as a vector is not enough,
+  check for lowering gates on `AlignedVectorAccess` (int-dot matvecs at K % 64 != 0 run on Vulkan only, `MQ_X4`).
+  Vulkan device indices are not stable (fedora-blackwell's NVIDIA card was index 0 in #517, the RADV iGPU 1): pin with `VK_DRIVER_FILES`, check the `device:` line.
 - Grouped MoE gemm_cm2 (Vulkan, #66, benchmarks §142): the dual gate / up launch stores the down projection's expert-sorted f16 rows
   itself (`MOE_Y16`, as CUDA's `NM_Y16`; `MoeSortedStore.Producer` covers gemm_cm2 and the native GEMM, `SHARPLIGHT_MOE_SORTED_STORE_CM2=0`
   for the old f32 store + gather). Its 128-row tile is at 255 registers: check `SHARPLIGHT_VK_PIPELINE_STATS=1` (local memory = spill)
@@ -867,7 +873,8 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   Single-batch bmms of fixed shape with M·N·K ≥ 2^27 (K % 32 == 0, K ≥ 64; #464, §246) run on the split-f16 GEMM instead: `split_strided`
   (data.slang) splits both operands per call into split_rows' / the host split's row layouts (alpha folded into a's row scales), then
   gemm_cm2 with GEMM_SPLIT (fast precision: SPLIT_PARTS 1). `GraphLowerer.SplitBmm.cs`; `SHARPLIGHT_BMM_SPLIT_F16=0` = the SIMT bmm;
-  `BenchTests.Bmm` times both per shape. Batched (per-head) bmms stay SIMT.
+  `BenchTests.Bmm` times both per shape (compare "whole run": the profile serializes the split passes). Above 128 compute units strict
+  products with K ≥ 512 over fewer than 240 64x64 tiles stay SIMT (#531, §246.5; `SplitHalfBmmGateTests`). Batched (per-head) bmms stay SIMT.
   `ONNXBENCH_PROFILE_TOP=n` makes `OnnxBench --profile` print n kernel rows (default 40).
 - GPU TopK (#435, benchmarks §232): k > 16 on a subgroup device with k ≤ 1024 runs `topk_rows_sg` (one 11-bit radix pass; the k-th key's
   bin and those above it, when they fit one item per thread, ranked by (key desc, index asc) through subgroup-sorted lists; else the
@@ -932,7 +939,7 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   Single-row f32 matvecs of a single matrix (`matvec`, `matvec_sk`, `matvec_sk_multi` members) take the chain on every target, in plain compiles
   too (#443, #284): Blackwell's Vulkan compiler contracts the plain sum differently in `matvec_sk` and `matvec_sk_multi`, and the RTX 4090's Vulkan
   compiler (K < 1024) and NVRTC (also one output row per workgroup) contract it into another sum than the chain of row-invariant compiles.
-  `RowInvarianceTests` therefore compares every case with a plain compile (`againstPlain`); keep K < 512 shapes in its cases. Blackwell: §252.
+  `RowInvarianceTests` therefore compares every case with a plain compile (`againstPlain`); keep K < 512 shapes in its cases. Blackwell: §252 (RADV and Vulkan decode: §252.1).
   Q8_0 single rows (#157, benchmarks §158): `CompileOptions` / `TaskLoadOptions.ExactSingleRowActivations` (`bool?`, no env var) — null =
   int-dot matvec on SPIR-V (Vulkan verification rows then run at int-dot speed; RTX PRO 6000, 27B: k = 0 +4 to 7 %, k = 3 +31 to 36 %, §158.6; RTX 4090: one row 2.5 % slower, 4 rows 12-13 % faster, §158.7), f32 matvec on CUDA / Metal (faster there); true / false
   force it (CLI `--exact-q8`, BatchBench / SpecBench `--exact-q8 1|0`). Greedy output of Q8_0 models differs between the two forms.
@@ -952,6 +959,12 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
 - docs/code-style.md is binding: one type per file, braces always, no single-line scopes, C# 14 extension blocks,
   file-scoped namespaces, XML docs on public members. The mechanical rules are build errors; before committing run
   `python3 tools/check-one-type-per-file.py && python3 tools/check-single-line-scopes.py` (CI runs them too).
+- NativeAOT (#628, docs/native-aot.md): every `src/` library is `IsAotCompatible` and must build without IL2xxx / IL3xxx warnings
+  (source-generated JSON contexts, `(JsonNode)` casts in `JsonArray.Add`, no anonymous types in JSON). `tools/aot-check/run.sh [model]`
+  publishes an AOT executable rooting all of them (CI step "NativeAOT check"); without clang use `CPP_LINKER=gcc` (68a2a82ba96a).
+  `tools/aot-check/cli.sh [model]` does the same for the `sharplight` CLI (#631; CI step "NativeAOT CLI"). An AOT build only uses
+  CPU kernels within `IlcInstructionSet` (`src/Sharplight.Cpu/buildTransitive/Sharplight.Cpu.targets` sets x86-64-v3 for every consumer;
+  ILC's default makes CPU prefill 5x slower). ILC never checks AVX-512 at run time unless it is in the baseline (x86-64-v4) (#633).
 - Layering: the core stays format-agnostic (format names only in `Sharplight.Import.*`); importers and
   architecture/graph generation stay outside `Sharplight.Core`; every model kind is storable in `.slm`
   (docs/model-format.md); task clients follow the one DI pattern (`services.AddSharplight()`, `Add<Client>`).

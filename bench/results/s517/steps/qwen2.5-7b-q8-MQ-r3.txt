@@ -1,0 +1,15 @@
+toggle: SHARPLIGHT_ALIGNED_LOADS=MQ
+device: vulkan:0 NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition (DiscreteGpu, 97887 MiB)
+decoder: MultiSequenceDecoder, slots 64, vocab 152064, device sampling: True, KV paged 4096 x 16
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 40 steps after 5 warm-up steps; first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| 1 | 12.1 | 426 / 313 | 5.89 / 5.95, 5.82; mean 5.94 ± 0.02 |
+| 2 | 7.5 | 426 / 313 | 6.00 / 6.05, 5.91; mean 6.05 ± 0.02 |
+| 3 | 7.7 | 426 / 313 | 6.30 / 6.34, 6.23; mean 6.34 ± 0.02 |
+| 4 | 7.8 | 426 / 313 | 6.32 / 6.37, 6.25; mean 6.38 ± 0.03 |
+| 5 | 12.8 | 454 / 341 | 6.97 / 7.14, 6.89; mean 7.12 ± 0.06 |
+| 8 | 9.0 | 454 / 341 | 7.30 / 7.38, 7.20; mean 7.37 ± 0.03 |
+| 16 | 11.5 | 650 / 425 | 8.75 / 8.89, 8.68; mean 8.88 ± 0.05 |
+| 32 | 14.1 | 763 / 482 | 11.09 / 11.24, 10.99; mean 11.24 ± 0.05 |
+| 64 | 17.5 | 763 / 482 | 15.25 / 15.44, 15.16; mean 15.43 ± 0.06 |

@@ -180,7 +180,7 @@ internal sealed partial class HarmonyOutputTranslator
     private void AppendToolCall(StringBuilder output)
     {
         string arguments = _toolArguments.ToString().Trim();
-        output.Append("<tool_call>{\"name\": ").Append(JsonSerializer.Serialize(_toolName)).Append(", \"arguments\": ")
+        output.Append("<tool_call>{\"name\": \"").Append(JsonEncodedText.Encode(_toolName).Value).Append("\", \"arguments\": ")
             .Append(arguments.Length == 0 ? "{}" : arguments).Append("}</tool_call>");
         _toolArguments.Clear();
     }

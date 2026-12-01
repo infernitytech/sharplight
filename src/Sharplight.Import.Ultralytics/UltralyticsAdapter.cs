@@ -71,13 +71,13 @@ public sealed class UltralyticsAdapter : IModelAdapter
         var description = new ModelDescription
         {
             Kind = ModelKinds.ObjectDetection,
-            Config = new Dictionary<string, JsonElement> { ["labels"] = JsonSerializer.SerializeToElement(labels) },
+            Config = new Dictionary<string, JsonElement> { ["labels"] = JsonSerializer.SerializeToElement(labels, UltralyticsJsonContext.Default.StringArray) },
             Components =
             [
                 new ModelComponent
                 {
                     Role = ModelComponentRoles.FeatureExtractor,
-                    Config = new Dictionary<string, JsonElement> { [ImageProcessor.ComponentKey] = JsonSerializer.SerializeToElement(processor.ToJson()) },
+                    Config = new Dictionary<string, JsonElement> { [ImageProcessor.ComponentKey] = JsonSerializer.SerializeToElement(processor.ToJson(), UltralyticsJsonContext.Default.JsonNode) },
                 },
                 new ModelComponent
                 {
@@ -86,8 +86,8 @@ public sealed class UltralyticsAdapter : IModelAdapter
                     SymbolBounds = new Dictionary<string, long> { [OnnxGraphAdapter.BatchSymbol] = 1 },
                     Config = new Dictionary<string, JsonElement>
                     {
-                        ["imageSize"] = JsonSerializer.SerializeToElement(Math.Max(width, height)),
-                        ["denseHead"] = JsonSerializer.SerializeToElement(head),
+                        ["imageSize"] = JsonSerializer.SerializeToElement(Math.Max(width, height), UltralyticsJsonContext.Default.Int32),
+                        ["denseHead"] = JsonSerializer.SerializeToElement(head, UltralyticsJsonContext.Default.JsonNode),
                     },
                 },
             ],

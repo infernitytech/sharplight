@@ -20,6 +20,9 @@ internal sealed class BenchmarkRunner
     private const string PrefillRepeatsVariable = "SHARPLIGHT_BENCH_PREFILL_REPEATS";
     private const int DefaultDecodeRuns = 1;
     private const string DecodeRunsVariable = "SHARPLIGHT_BENCH_DECODE_RUNS";
+    private const int DefaultWarmUpMilliseconds = 1000;
+    private const string WarmUpVariable = "SHARPLIGHT_BENCH_WARMUP_MS";
+    private const string StepsVariable = "SHARPLIGHT_BENCH_STEPS";
     private const int RandomSeed = 1;
     private const int FirstSyntheticTokenId = 1000;
     private const int EndSyntheticTokenId = 50000;
@@ -54,6 +57,14 @@ internal sealed class BenchmarkRunner
     /// </summary>
     private static int DecodeRuns
         => int.TryParse(Environment.GetEnvironmentVariable(DecodeRunsVariable), out int runs) && runs >= 1 ? runs : DefaultDecodeRuns;
+
+    /// <summary>
+    /// How long the warm-up keeps a Vulkan device busy with untimed decode steps (<c>SHARPLIGHT_BENCH_WARMUP_MS</c>, default 1000, 0 = none).
+    /// </summary>
+    private static int WarmUpMilliseconds
+        => int.TryParse(Environment.GetEnvironmentVariable(WarmUpVariable), out int milliseconds) && milliseconds >= 0
+            ? milliseconds
+            : DefaultWarmUpMilliseconds;
 
     private IEnumerable<VulkanSegment> VulkanSegments => _session.Compiled.Segments.OfType<VulkanSegment>();
 
@@ -122,6 +133,35 @@ internal sealed class BenchmarkRunner
         _session.Process(_promptTokens);
         _session.Process([WarmUpDecodeTokenId]);
         _session.Reset();
+        RaiseDeviceClocks();
+    }
+
+    /// <summary>
+    /// Decodes untimed until the device had time to reach its clocks (#629): an NVIDIA GPU that idled for a few seconds, as during a
+    /// compile, runs at a low memory clock under Vulkan and needs about 0.2 s of load to leave it, longer than a small model's prefills
+    /// and first decode steps take. CUDA keeps the clocks up from the creation of its context. Not with experts on disk: the steps would
+    /// change which experts are resident when the measurement starts.
+    /// </summary>
+    private void RaiseDeviceClocks()
+    {
+        if (_diskExperts is not null || !VulkanSegments.Any())
+        {
+            return;
+        }
+
+        int milliseconds = WarmUpMilliseconds;
+        var stopwatch = Stopwatch.StartNew();
+        for (int step = 0; stopwatch.ElapsedMilliseconds < milliseconds; step++)
+        {
+            if (step % DecodeSteps == 0)
+            {
+                _session.Reset();
+            }
+
+            _session.Process([WarmUpDecodeTokenId]);
+        }
+
+        _session.Reset();
     }
 
     /// <summary>The timed prefills after the warm-up (the first one and <see cref="PrefillRepeats"/> more), sorted.</summary>
@@ -168,6 +208,11 @@ internal sealed class BenchmarkRunner
             }
 
             runSeconds.Add(seconds);
+        }
+
+        if (Environment.GetEnvironmentVariable(StepsVariable) == "1")
+        {
+            _log.WriteLine("decode GPU ms per step: " + string.Join(" ", gpuMilliseconds.Select(milliseconds => milliseconds.ToString("F2"))));
         }
 
         return new DecodeMeasurement(stepSeconds, gpuMilliseconds, runSeconds);

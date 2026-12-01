@@ -1,0 +1,16 @@
+<Project>
+  <!--
+    NativeAOT applications that use the CPU provider (docs/native-aot.md). ILC compiles for a fixed instruction set, and its x64 default
+    (x86-64-v2) makes every Avx*.IsSupported check in the CPU kernels false, which costs up to 5x on prompts. Without an
+    IlcInstructionSet of its own the application is compiled for x86-64-v3, so it needs a CPU with AVX2; AVX-VNNI is then still checked
+    at run time. Opt out with IlcInstructionSet=x86-64-v2, or go further with x86-64-v4 (AVX-512) or native (the build host).
+    It is set in a target because the runtime identifier may be inferred after this file is read. macOS stays at the default (Rosetta).
+  -->
+  <Target Name="SetSharplightIlcInstructionSet" BeforeTargets="WriteIlcRspFileForCompilation"
+          Condition="'$(IlcInstructionSet)' == '' And $(RuntimeIdentifier.EndsWith('-x64')) And ($(RuntimeIdentifier.StartsWith('linux')) Or $(RuntimeIdentifier.StartsWith('win')))">
+    <PropertyGroup>
+      <IlcInstructionSet>x86-64-v3</IlcInstructionSet>
+    </PropertyGroup>
+    <Message Importance="high" Text="Sharplight.Cpu: compiling native code for $(IlcInstructionSet) (needs AVX2; set IlcInstructionSet to choose another instruction set)" />
+  </Target>
+</Project>

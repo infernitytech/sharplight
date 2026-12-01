@@ -61,6 +61,11 @@ public static class DeviceFeatures
     /// shuffles without changing a bit (measured: NVIDIA Blackwell on Vulkan).
     /// </summary>
     public const string SubgroupSumTree = "subgroup_sum_tree";
+    /// <summary>
+    /// The driver's compiler splits 16-byte vector loads that declare only their element's alignment, and kernels that declare the 16 bytes
+    /// are measured to gain (NVIDIA Blackwell on Vulkan, #517); which kernels do is up to the lowering.
+    /// </summary>
+    public const string AlignedVectorLoads = "aligned_vector_loads";
     /// <summary>The kernel can pin the subgroup size.</summary>
     public const string SubgroupSizeControl = "subgroup_size_control";
     /// <summary>
@@ -220,7 +225,7 @@ public static class DeviceFeatures
     public const string WindowKv = "window_kv";
 
     /// <summary>Every feature name defined here.</summary>
-    public static IReadOnlyList<string> All { get; } = [MemoryBudget, HostMemoryImport, KernelBinaries, ChannelsLast, PagedKv, WindowKv, MatrixF16, MatrixF16Small, MatrixBF16, MatrixInt8, MatrixFp8, MatrixWorkgroup, MatrixMmaLayout, Float16, BFloat16, Float8, IntDot, SubgroupOps, SubgroupSumTree, SubgroupSizeControl, LibraryGemm, NativeGemmFp8, NativeGemmF16, NativeGemmMoe, NativeGemmKQuant, NativeGemmInt8, NativeGemmInt8Preferred, NativeAttention, TensorCopies, BlockScaledFp8, BlockScaledFp4, RegisterReallocation, LaunchGraphs, DependentLaunches];
+    public static IReadOnlyList<string> All { get; } = [MemoryBudget, HostMemoryImport, KernelBinaries, ChannelsLast, PagedKv, WindowKv, MatrixF16, MatrixF16Small, MatrixBF16, MatrixInt8, MatrixFp8, MatrixWorkgroup, MatrixMmaLayout, Float16, BFloat16, Float8, IntDot, SubgroupOps, SubgroupSumTree, AlignedVectorLoads, SubgroupSizeControl, LibraryGemm, NativeGemmFp8, NativeGemmF16, NativeGemmMoe, NativeGemmKQuant, NativeGemmInt8, NativeGemmInt8Preferred, NativeAttention, TensorCopies, BlockScaledFp8, BlockScaledFp4, RegisterReallocation, LaunchGraphs, DependentLaunches];
 
     /// <summary>
     /// Features disabled process-wide through the environment variable <c>SHARPLIGHT_DISABLE_FEATURES</c>

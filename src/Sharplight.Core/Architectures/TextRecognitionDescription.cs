@@ -36,11 +36,11 @@ internal static class TextRecognitionDescription
         var config = new Dictionary<string, JsonElement>(StringComparer.Ordinal);
         if (promptEncoder)
         {
-            config["tasks"] = JsonSerializer.SerializeToElement(System.Text.Json.Nodes.JsonNode.Parse(src.Arch<string>("prompt.tasks")));
-            config["promptBos"] = JsonSerializer.SerializeToElement(src.Arch("prompt.bos_token", 0));
-            config["promptEos"] = JsonSerializer.SerializeToElement(src.Arch("prompt.eos_token", 2));
-            config["quadTasks"] = JsonSerializer.SerializeToElement(src.Arch("prompt.quad_tasks", "").Split(',', StringSplitOptions.RemoveEmptyEntries));
-            config["locationBins"] = JsonSerializer.SerializeToElement(src.Arch("prompt.location_bins", 1000));
+            config["tasks"] = ComponentConfig.Element(System.Text.Json.Nodes.JsonNode.Parse(src.Arch<string>("prompt.tasks")));
+            config["promptBos"] = ComponentConfig.Element(src.Arch("prompt.bos_token", 0));
+            config["promptEos"] = ComponentConfig.Element(src.Arch("prompt.eos_token", 2));
+            config["quadTasks"] = ComponentConfig.Element(src.Arch("prompt.quad_tasks", "").Split(',', StringSplitOptions.RemoveEmptyEntries));
+            config["locationBins"] = ComponentConfig.Element(src.Arch("prompt.location_bins", 1000));
         }
 
         var description = new ModelDescription
@@ -79,7 +79,7 @@ internal static class TextRecognitionDescription
                 new ModelComponent
                 {
                     Role = ModelComponentRoles.FeatureExtractor,
-                    Config = new Dictionary<string, JsonElement> { [Imaging.ImageProcessor.ComponentKey] = JsonSerializer.SerializeToElement(processor) },
+                    Config = new Dictionary<string, JsonElement> { [Imaging.ImageProcessor.ComponentKey] = ComponentConfig.Element(processor) },
                 },
             ],
         };

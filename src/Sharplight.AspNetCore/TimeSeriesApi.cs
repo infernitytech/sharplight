@@ -115,7 +115,7 @@ public static class TimeSeriesApi
         for (int i = 0; i < forecasts.Count; i++)
         {
             var forecast = forecasts[i];
-            data.Add(new JsonObject
+            data.Add((JsonNode)new JsonObject
             {
                 ["index"] = i,
                 ["mean"] = Values(forecast.Mean),

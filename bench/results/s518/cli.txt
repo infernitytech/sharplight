@@ -1,0 +1,10 @@
+nvidia dense=0 run=1 load=3.53 slot 0 NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition: 24 groups, 0.71 GiB weights+state prompt: 593 tok in 184 ms (3228.3 tok/s) | generated: 128 tok, 458.08 tok/s 
+nvidia dense=1 run=1 load=3.32 slot 0 NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition: 24 groups, 2.14 GiB weights+state prompt: 593 tok in 36 ms (16433.2 tok/s) | generated: 128 tok, 370.25 tok/s 
+nvidia dense=0 run=2 load=3.14 slot 0 NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition: 24 groups, 0.71 GiB weights+state prompt: 593 tok in 181 ms (3272.0 tok/s) | generated: 128 tok, 464.50 tok/s 
+nvidia dense=1 run=2 load=3.14 slot 0 NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition: 24 groups, 2.14 GiB weights+state prompt: 593 tok in 36 ms (16630.1 tok/s) | generated: 128 tok, 370.12 tok/s 
+nvidia dense=0 run=3 load=2.81 slot 0 NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition: 24 groups, 0.71 GiB weights+state prompt: 593 tok in 180 ms (3295.2 tok/s) | generated: 128 tok, 463.43 tok/s 
+nvidia dense=1 run=3 load=2.81 slot 0 NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition: 24 groups, 2.14 GiB weights+state prompt: 593 tok in 36 ms (16529.5 tok/s) | generated: 128 tok, 391.36 tok/s 
+nvidia dense=0 run=4 load=2.66 slot 0 NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition: 24 groups, 0.71 GiB weights+state prompt: 593 tok in 179 ms (3312.0 tok/s) | generated: 128 tok, 466.60 tok/s 
+nvidia dense=1 run=4 load=2.66 slot 0 NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition: 24 groups, 2.14 GiB weights+state prompt: 593 tok in 37 ms (16098.5 tok/s) | generated: 128 tok, 389.35 tok/s 
+nvidia dense=0 run=5 load=2.49 slot 0 NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition: 24 groups, 0.71 GiB weights+state prompt: 593 tok in 178 ms (3328.1 tok/s) | generated: 128 tok, 467.86 tok/s 
+nvidia dense=1 run=5 load=2.49 slot 0 NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition: 24 groups, 2.14 GiB weights+state prompt: 593 tok in 35 ms (16732.2 tok/s) | generated: 128 tok, 384.38 tok/s 

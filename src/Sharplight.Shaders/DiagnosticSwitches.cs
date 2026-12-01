@@ -13,6 +13,8 @@ namespace Sharplight.Shaders;
 /// <item><c>SHARPLIGHT_COMPILE_THREADS=n</c>: number of kernels compiled with Slang at the same time (default: half the processor
 /// count, between 2 and 8; more threads make the weight upload that overlaps the compilation slower).</item>
 /// <item><c>SHARPLIGHT_NO_DUAL=1</c>: do not fuse gate/up matmul pairs into one dual matvec.</item>
+/// <item><c>SHARPLIGHT_CODEBOOK_PANEL_MIN_ROWS=n</c>: fewest rows from which AQLM products decode their weight into an f16 panel and run the
+/// dense GEMMs on it (0: never; #519).</item>
 /// <item><c>SHARPLIGHT_NO_LAUNCH_BATCH=1</c>: emit every generated elementwise / copy kernel as its own launch instead of running the
 /// small independent ones of a dependency level as one launch.</item>
 /// <item><c>SHARPLIGHT_ARENA_FRESH_LEVELS=n</c>: the activation arena avoids bytes freed within n dependency levels (default 2; 0 = plain
@@ -61,7 +63,9 @@ namespace Sharplight.Shaders;
 /// (<c>d</c> = dual gate / up), replacing the default rule for the listed buckets.</item>
 /// <item><c>SHARPLIGHT_MMVQ_MACROS=NAME=value,...</c>: extra macros for the integer-dot matvec's 2-8-row buckets (kernel experiments).</item>
 /// <item><c>SHARPLIGHT_ALIGNED_LOADS=MV,KQ,SK,MQ,ATT</c>: kernel families whose 16-byte vector loads declare 16-byte alignment on
-/// SPIR-V / Metal (matvecs, gemm_kq, the skinny GEMM, the integer-dot matvec, attention K / V; #189, common.slang <c>SL_A16_*</c>).</item>
+/// SPIR-V / Metal (matvecs, gemm_kq, the skinny GEMM, the integer-dot matvec, attention K / V; #189, common.slang <c>SL_A16_*</c>),
+/// replacing the default (<c>MQ</c>, <c>MV</c> and, for E4M3 weights, <c>SK</c> on devices with <c>aligned_vector_loads</c>: NVIDIA
+/// Blackwell on Vulkan, #517); <c>0</c>: none.</item>
 /// <item><c>SHARPLIGHT_MMQ=0|all|fmt,fmt</c>: weight formats whose prefill matmuls use the int8 tensor-core GEMM (q8_1
 /// activations, <c>mmq.slang</c>) instead of the f16 one: none, every supported format (q8_0, q4_k, q5_k, q6_k, iq4_nl, iq4_xs),
 /// or a list (default: iq4_nl, iq4_xs, and q8_0 for matmuls with N and K of at least 4096; an explicit list drops that size
@@ -709,10 +713,12 @@ internal static class DiagnosticSwitches
 
     /// <summary>
     /// Kernel families whose 16-byte vector loads declare their 16-byte alignment on SPIR-V / Metal (<c>SHARPLIGHT_ALIGNED_LOADS=MV,KQ,SK,MQ,ATT</c>,
-    /// #189): NVIDIA's Vulkan compiler splits a load that declares only the element alignment into 4-byte loads. Empty by default.
+    /// #189): NVIDIA's Vulkan compiler splits a load that declares only the element alignment into 4-byte loads. Null (unset): the lowering's
+    /// choice (MQ, MV and, for E4M3 weights, SK on devices with <see cref="Runtime.DeviceFeatures.AlignedVectorLoads"/>, #517); set, exactly the
+    /// listed families (<c>0</c>: none).
     /// </summary>
-    public static IReadOnlyList<string> AlignedLoads { get; } = (Read("SHARPLIGHT_ALIGNED_LOADS") ?? "")
-        .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Select(f => f.ToUpperInvariant()).ToArray();
+    public static IReadOnlyList<string>? AlignedLoads { get; } = Read("SHARPLIGHT_ALIGNED_LOADS")?
+        .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Where(f => f != "0").Select(f => f.ToUpperInvariant()).ToArray();
 
     /// <summary>Extra macros for the integer-dot matvec at 2-8 rows (<c>SHARPLIGHT_MMVQ_MACROS=NAME=value,...</c>), for kernel experiments.</summary>
     public static IReadOnlyDictionary<string, string> IntDotExtraMacros { get; } = (Read("SHARPLIGHT_MMVQ_MACROS") ?? "")
@@ -1364,6 +1370,9 @@ internal static class DiagnosticSwitches
 
     /// <summary>One output per thread in the depthwise conv (conv_dw) instead of up to 4 of a row.</summary>
     public static bool ConvDwSingle { get; } = IsSet("SHARPLIGHT_CONV_DW_SINGLE");
+
+    /// <summary>First rows of the decoded codebook panel (<c>SHARPLIGHT_CODEBOOK_PANEL_MIN_ROWS</c>, 0: never), null: the default.</summary>
+    public static int? CodebookPanelMinRows { get; } = Read("SHARPLIGHT_CODEBOOK_PANEL_MIN_ROWS") is { Length: > 0 } rows ? int.Parse(rows, CultureInfo.InvariantCulture) : null;
 
     private static string? Read(string name) => FeatureToggles.Read(name);
 

@@ -8,6 +8,7 @@ namespace Sharplight.Cpu;
 /// <list type="bullet">
 /// <item><c>SHARPLIGHT_CPU_THREADS=n</c>: degree of parallelism (default: processor count) of CPU devices opened without <see cref="Runtime.DeviceOptions.Threads"/>.</item>
 /// <item><c>SHARPLIGHT_CPU_SPIN_US=n</c>: microseconds a pool thread spins before sleeping.</item>
+/// <item><c>SHARPLIGHT_CPU_PIN=core|cache</c>: pin pool worker i to one CPU / one last-level cache's CPUs (Linux; <see cref="CpuAffinity"/>, off by default, #622).</item>
 /// <item><c>SHARPLIGHT_CPU_NO_FUSION=1</c>: disable elementwise fusion into producing ops.</item>
 /// <item><c>SHARPLIGHT_CPU_NO_PREPACK=1</c>: do not keep a packed copy of static f32 matmul weights.</item>
 /// <item><c>SHARPLIGHT_CPU_NO_GEMM_L2=1</c>: no L2 row blocking of GEMMs on prepacked f32 weights (one panel over all rows per task).</item>
@@ -22,10 +23,14 @@ namespace Sharplight.Cpu;
 /// <item><c>SHARPLIGHT_CPU_WINOGRAD=auto|n|0</c>: from which batch (0: never) 3x3 stride-1 channels-last convs run by Winograd F(4x4, 3x3) (<see cref="WinogradConvOp.Policy"/>).</item>
 /// <item><c>SHARPLIGHT_CPU_NO_WINOGRAD_CACHE_SPLIT=1</c> / <c>SHARPLIGHT_CPU_WINOGRAD_SCRATCH_KB=n</c>: Winograd tasks in one range per participant instead of per last-level cache / a task scratch bound of n KiB instead of the tier's (#318, #333).</item>
 /// <item><c>SHARPLIGHT_CPU_CODEBOOK_WARM=auto|1|0</c>: decode-sized AQLM products (<see cref="CodebookMatMulOp"/>) first read the codebooks once per last-level cache and split their rows per cache (auto: with more than two last-level caches, #530).</item>
+/// <item><c>SHARPLIGHT_CPU_CODEBOOK_GEMM_MIN_ROWS=n</c>: rows from which AQLM products run the dense GEMM on decoded weight panels (0: never, #519).</item>
 /// </list>
 /// </summary>
 internal static class DiagnosticSwitches
 {
+    /// <summary>Rows from which codebook products run the dense GEMM (<c>SHARPLIGHT_CPU_CODEBOOK_GEMM_MIN_ROWS</c>, 0: never), null: the tier's default.</summary>
+    public static readonly int? CodebookGemmMinRows = int.TryParse(FeatureToggles.Read("SHARPLIGHT_CPU_CODEBOOK_GEMM_MIN_ROWS"), out int rows) && rows >= 0 ? rows : null;
+
     /// <summary>
     /// Whether decode-sized codebook products warm every last-level cache with the codebooks and split their rows per cache
     /// (<c>SHARPLIGHT_CPU_CODEBOOK_WARM=1|0</c>; default: with more than two last-level caches, e.g. the eight CCDs of an EPYC 7663, #530).
@@ -36,6 +41,9 @@ internal static class DiagnosticSwitches
         "0" or "false" => false,
         _ => CpuTopology.LastLevelCaches > 2,
     };
+
+    /// <summary><c>SHARPLIGHT_CPU_PIN</c>: pool worker pinning (<see cref="CpuAffinity.Mode"/>); empty = off.</summary>
+    public static readonly string CpuPin = FeatureToggles.Read("SHARPLIGHT_CPU_PIN") ?? "";
 
     /// <summary>True when elementwise fusion is disabled.</summary>
     public static readonly bool NoFusion = FeatureToggles.Read("SHARPLIGHT_CPU_NO_FUSION") == "1";

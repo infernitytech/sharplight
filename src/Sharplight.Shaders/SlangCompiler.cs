@@ -270,13 +270,13 @@ public sealed class SlangCompiler : IDisposable
     /// </summary>
     private static IReadOnlyDictionary<string, string> WithAlignedLoads(IReadOnlyDictionary<string, string> macros, ShaderTarget target)
     {
-        if (DiagnosticSwitches.AlignedLoads.Count == 0 || target is not (ShaderTarget.SpirV or ShaderTarget.Metal))
+        if (DiagnosticSwitches.AlignedLoads is not { Count: > 0 } families || target is not (ShaderTarget.SpirV or ShaderTarget.Metal))
         {
             return macros;
         }
 
         var m = new Dictionary<string, string>(macros);
-        foreach (var family in DiagnosticSwitches.AlignedLoads)
+        foreach (var family in families)
         {
             m.TryAdd("SL_A16_" + family, "1");
         }

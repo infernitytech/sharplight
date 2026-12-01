@@ -37,7 +37,13 @@ public unsafe class CodebookMatMulTests
     }
 
     [Fact]
-    public void OtherInputGroups() => Check(codebooks: 2, size: 256, codeBytes: 1, outGroup: 1, n: 10, groups: 300, inGroup: 4, bf16: false, 1);
+    public void OtherInputGroups()
+    {
+        Check(codebooks: 2, size: 256, codeBytes: 1, outGroup: 1, n: 10, groups: 300, inGroup: 4, bf16: false, 1);
+
+        // Groups that do not divide the GEMM's K blocks keep the row-block dots.
+        Check(codebooks: 2, size: 256, codeBytes: 1, outGroup: 1, n: 34, groups: 100, inGroup: 6, bf16: false, 1);
+    }
 
     [Theory]
     [MemberData(nameof(Shapes))]
@@ -60,25 +66,26 @@ public unsafe class CodebookMatMulTests
         Assert.SkipUnless(Environment.GetEnvironmentVariable("SHARPLIGHT_BENCH") == "1", "set SHARPLIGHT_BENCH=1 to run benchmarks");
         foreach (var (codebooks, size, codeBytes) in new[] { (1, 65536, 2), (1, 4096, 2), (1, 256, 1), (2, 256, 1), (4, 256, 1), (2, 4096, 2), (2, 65536, 2) })
         {
-            foreach (int m in new[] { 1, 2, 4, 13 })
+            foreach (int m in new[] { 1, 2, 4, 8, 13, 16, 24, 32, 48, 64, 128, 256 })
             {
                 using var product = new Product(codebooks, size, codeBytes, 1, 2048, 704, 8, false, m, 1);
-                double best = double.MaxValue;
-                for (int i = 0; i < 50; i++)
+                var times = new double[50];
+                for (int i = 0; i < times.Length; i++)
                 {
                     long t0 = Stopwatch.GetTimestamp();
                     product.Run();
-                    best = Math.Min(best, Stopwatch.GetElapsedTime(t0).TotalMicroseconds);
+                    times[i] = Stopwatch.GetElapsedTime(t0).TotalMicroseconds;
                 }
 
-                Console.Error.WriteLine($"{CpuIsa.Name(CpuIsa.Level)} {CpuParallel.Threads} threads, {codebooks}x{size} [2048 x 5632], {m} rows: {best:F0} us");
+                Array.Sort(times);
+                Console.Error.WriteLine($"{CpuIsa.Name(CpuIsa.Level)} {CpuParallel.Threads} threads, {codebooks}x{size} [2048 x 5632], {m} rows: {times[0]:F0} us (median {times[times.Length / 2]:F0})");
             }
         }
     }
 
     private static void Check(int codebooks, int size, int codeBytes, int outGroup, int n, int groups, int inGroup, bool bf16, float magnitude)
     {
-        foreach (int m in new[] { 1, 2, 5 })
+        foreach (int m in new[] { 1, 2, 5, 9, 33 })
         {
             using var product = new Product(codebooks, size, codeBytes, outGroup, n, groups, inGroup, bf16, m, magnitude);
             product.Run();

@@ -221,7 +221,8 @@ public sealed partial class GraphLowerer
         x = PrepareMatMulInput(x, "matmul", out long xStride, out long rowsPerLead);
         var y = Produce(output);
         int format = WeightFormat(weightA.Type) ?? throw new NotSupportedException($"MatMul weight type {weightA.Type}");
-        var macros = Macros(("WFMT", format), ("K", K), ("N", N), ("X_STRIDE", xStride), ("Y_STRIDE", N), ("ROW_BYTES", weightA.Type.ByteSize(K) + "ull"), ("DUAL", 1));
+        var macros = AlignMatMulLoads(Macros(("WFMT", format), ("K", K), ("N", N), ("X_STRIDE", xStride), ("Y_STRIDE", N), ("ROW_BYTES", weightA.Type.ByteSize(K) + "ull"), ("DUAL", 1)),
+            weightA.Type);
 
         var tx = x;
         Func<Bindings, long> rows = b => Rows(b, tx) * rowsPerLead;
@@ -363,6 +364,7 @@ public sealed partial class GraphLowerer
                 // its rows in the group's multi-output matvec.
                 ("MV_FMA_CHAIN", 1));
             AddTransposedSums(macros);
+            AlignMatMulLoads(macros, w.Type);
 
             var tx = x;
             Func<Bindings, long> rows = b => Rows(b, tx) * rowsPerLead;
@@ -370,7 +372,7 @@ public sealed partial class GraphLowerer
             if (DiagnosticSwitches.MultiMatvec && rowsPerLead == 1 && _multiGemmOf.TryGetValue(matmul, out var group))
             {
                 // The q / k / v group's MULTI_BIAS multi-output matvec (EmitBiasMultiMatvec) serves these rows when every member records one.
-                var shared = Macros(("WFMT", format), ("K", K), ("N", N), ("X_STRIDE", xStride), ("Y_STRIDE", N), ("ROW_BYTES", w.Type.ByteSize(K) + "ull"));
+                var shared = AlignMatMulLoads(Macros(("WFMT", format), ("K", K), ("N", N), ("X_STRIDE", xStride), ("Y_STRIDE", N), ("ROW_BYTES", w.Type.ByteSize(K) + "ull")), w.Type);
                 if (group.BiasMatvecParts.TryAdd(matmul, new MultiMatvecPart(x, w, y, shared, outer, rows, TokenArg(x, rowsPerLead), bias, add)))
                 {
                     variants = Unless(variants, b => !(group.BiasMatvecServes?.Invoke(b) ?? false));
@@ -805,6 +807,7 @@ public sealed partial class GraphLowerer
                 Macros = halfMacros,
                 Coop = plan.Coop,
                 WorkgroupMatrix = plan.WorkgroupMatrix,
+                GemmOnly = plan.GemmOnly,
                 SplitRows = plan.SplitRows,
             };
         }
@@ -986,14 +989,14 @@ public sealed partial class GraphLowerer
     }
 
     /// <summary>Resolves operands, kernel format macros and which GEMM family applies to a MatMul node.</summary>
-    private MatMulPlan PlanMatMul(Node n, TensorRef x, TensorRef w)
+    private MatMulPlan PlanMatMul(Node n, TensorRef x, TensorRef w, bool gemmOnly = false)
     {
         long N = w.Shape[0];
         long K = w.Shape[1];
         x = PrepareMatMulInput(x, "matmul", out long xStride, out long rowsPerLead);
         var y = Produce(n.Output);
         int format = WeightFormat(w.Type) ?? throw new NotSupportedException($"MatMul weight type {w.Type}");
-        var macros = Macros(("WFMT", format), ("K", K), ("N", N), ("X_STRIDE", xStride), ("Y_STRIDE", N), ("ROW_BYTES", w.Type.ByteSize(K) + "ull"));
+        var macros = AlignMatMulLoads(Macros(("WFMT", format), ("K", K), ("N", N), ("X_STRIDE", xStride), ("Y_STRIDE", N), ("ROW_BYTES", w.Type.ByteSize(K) + "ull")), w.Type);
 
         bool coop = CoopUsable(n, w.Type, K);
         if (coop && w.Type == DataType.F32 && SmallCoopGrid(N, K, (x.Symbol is null ? x.Shape[0] : _opt.Compile.Bound(x.Symbol)) * rowsPerLead))
@@ -1068,6 +1071,7 @@ public sealed partial class GraphLowerer
             SplitActivationsOnly = splitActivations,
             WorkgroupMatrix = workgroupMatrix,
             SmallMatrix = smallMatrix,
+            GemmOnly = gemmOnly,
             SplitRows = splitRows,
         };
     }
@@ -1134,6 +1138,10 @@ public sealed partial class GraphLowerer
     }
 
 
+    /// <summary>The f32 matvec variants of <paramref name="p"/> (none with <see cref="MatMulPlan.GemmOnly"/>).</summary>
+    private List<KernelVariant> PlanMatvecVariants(MatMulPlan p)
+        => p.GemmOnly ? [] : MatvecVariants((entry, macros) => Lib("matmul.slang", entry, macros), p.Macros, p.N, p.K, p.RowCount, p.W.Type);
+
     /// <summary>One launch with matvec variants and GEMM variants that read f32 activations.</summary>
     private void EmitDirectMatMul(MatMulPlan p)
     {
@@ -1141,14 +1149,13 @@ public sealed partial class GraphLowerer
         if (!p.Coop)
         {
             Emit(MatMulLabel(p), [p.Node],
-                MemberMatvecVariants(p, m, [.. MatvecVariants((entry, macros) => Lib("matmul.slang", entry, macros), m, p.N, p.K, p.RowCount, p.W.Type),
-                    .. SimtGemmVariants(p)]),
+                MemberMatvecVariants(p, m, [.. PlanMatvecVariants(p), .. SimtGemmVariants(p)]),
                 [Pointer(p.X), Pointer(p.W), Pointer(p.Y), TokenArg(p.X, p.RowsPerLead)],
                 [p.X, p.W], [p.Y]);
             return;
         }
 
-        List<KernelVariant> variants = MatvecVariants((entry, macros) => Lib("matmul.slang", entry, macros), m, p.N, p.K, p.RowCount, p.W.Type);
+        List<KernelVariant> variants = PlanMatvecVariants(p);
         if (DiagnosticSwitches.Gemm2)
         {
             variants.AddRange(Gemm2Variants(p, m, _ => true));
@@ -1173,10 +1180,12 @@ public sealed partial class GraphLowerer
         var x = p.X;
         long K = p.K;
         long rowsPerLead = p.RowsPerLead;
-        Emit(MatMulLabel(p), [p.Node],
-            MemberMatvecVariants(p, p.Macros, MatvecVariants((entry, macros) => Lib("matmul.slang", entry, macros), p.Macros, p.N, K, p.RowCount, p.W.Type)),
-            [Pointer(x), Pointer(p.W), Pointer(p.Y), TokenArg(x, rowsPerLead)],
-            [x, p.W], [p.Y]);
+        if (!p.GemmOnly)
+        {
+            Emit(MatMulLabel(p), [p.Node], MemberMatvecVariants(p, p.Macros, PlanMatvecVariants(p)),
+                [Pointer(x), Pointer(p.W), Pointer(p.Y), TokenArg(x, rowsPerLead)],
+                [x, p.W], [p.Y]);
+        }
 
         var half = shared;
         if (half is null)

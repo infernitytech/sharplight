@@ -96,6 +96,27 @@ public sealed class MatMulTests
         Diff.Check("MatMul.exact8." + fmt, tg.B.Build(), new Step(t, 0, (x, Rnd.ExactInt8((long)t * K, 5))), atol: 2e-3, rtol: 1e-3, what: $"T={t}");
     }
 
+    public static IEnumerable<object[]> UnalignedRowCases()
+        => from fmt in new[] { "q8_0", "q4_0", "q5_0", "iq4_nl", "mxfp4", "q4z_g32", "q8z_g32" } from k in new[] { 32, 96, 160 } from t in new[] { 1, 2, 3, 5, 8 } select new object[] { fmt, k, t };
+
+    /// <summary>
+    /// K % 64 == 32: the quantized activation rows (K + K / 4 bytes) of odd tokens start at 8-byte aligned addresses, so the integer-dot
+    /// matvec must not declare its code loads 16-byte aligned there (#517). Every integer-dot block format whose blocks allow such K (those of 64
+    /// and 128 values do not; MXFP4R is MoeTests.IntDotUnalignedRows).
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(UnalignedRowCases))]
+    public void IntDotUnalignedRows(string fmt, int k, int t)
+    {
+        Gpu.Require();
+        int n = 130;
+        var tg = new TG();
+        var x = tg.InF("x", TG.T, k);
+        var w = tg.RandW("w", DataType.Get(fmt), 1f, n, k);
+        tg.B.Output("y", tg.B.MatMul(x, w));
+        Diff.Check("MatMul.unaligned8." + fmt, tg.B.Build(), new Step(t, 0, (x, Rnd.ExactInt8((long)t * k, 5))), atol: 2e-3, rtol: 1e-3, what: $"T={t} K={k}");
+    }
+
     /// <summary>
     /// Prompt batches whose tiles of the CUDA provider's hand-written f16 GEMM (bf16 weights stored as f16) do not fill whole waves of
     /// the SMs run stream-K (the last waves' K steps shared evenly by every SM's block, the partial sums of a tile split between blocks

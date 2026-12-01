@@ -1,0 +1,18 @@
+toggle: SHARPLIGHT_ALIGNED_LOADS=0
+device: vulkan:0 NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition (DiscreteGpu, 97887 MiB)
+decoder: MultiSequenceDecoder, slots 4, vocab 151936, device sampling: True, KV paged 256 x 16
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 30 steps after 5 warm-up steps; first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| decode rows | prompt rows (sequences) | first ms | dispatches / barriers | greedy wall min / median, GPU min; mean ± sd | GPU ms per prompt row over decode-only |
+|---|---|---|---|---|---|
+[first] 0+64: 24.0 ms; recorded True replayed True record 8.9 submit 0.1 wait 2.8 gpu 2.6
+[run 2] 0+64: 3.4 ms; recorded False replayed True record 0.0 submit 0.0 wait 3.2 gpu 2.4
+[run 3] 0+64: 2.8 ms; recorded False replayed True record 0.0 submit 0.0 wait 2.7 gpu 2.6
+[run 4] 0+64: 3.0 ms; recorded False replayed True record 0.0 submit 0.0 wait 2.9 gpu 2.8
+| 0 | 64 (1) | 24.0 | 397 / 283 | 2.58 / 2.90, 2.44; mean 3.19 ± 1.16 |  |
+[first] 0+512: 15.6 ms; recorded True replayed True record 7.9 submit 0.0 wait 7.3 gpu 6.9
+[run 2] 0+512: 9.0 ms; recorded False replayed True record 0.0 submit 0.1 wait 8.7 gpu 6.9
+[run 3] 0+512: 10.5 ms; recorded False replayed True record 0.0 submit 0.1 wait 10.2 gpu 7.2
+[run 4] 0+512: 7.2 ms; recorded False replayed True record 0.0 submit 0.1 wait 7.0 gpu 6.9
+| 0 | 512 (1) | 15.6 | 679 / 454 | 7.01 / 7.59, 6.66; mean 7.85 ± 0.78 |  |

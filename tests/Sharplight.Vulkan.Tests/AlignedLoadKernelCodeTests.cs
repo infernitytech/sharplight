@@ -3,7 +3,7 @@ using Sharplight.Shaders;
 namespace Sharplight.Vulkan.Tests;
 
 /// <summary>
-/// The opt-in 16-byte-aligned vector loads of #189 (common.slang <c>SL_A16_*</c>, <c>SHARPLIGHT_ALIGNED_LOADS</c>): per kernel family, a
+/// The 16-byte-aligned vector loads of #189 (common.slang <c>SL_A16_*</c>, <c>SHARPLIGHT_ALIGNED_LOADS</c>): per kernel family, a
 /// SPIR-V compile without the macro has no vector load that declares 16-byte alignment beyond the GEMM fetch paths' own, and with it
 /// more of them (same number of vector loads), without a device. The macro sets are those the lowering wrote (<c>SHARPLIGHT_DUMP_KERNELS</c>).
 /// </summary>
@@ -45,6 +45,34 @@ public sealed class AlignedLoadKernelCodeTests
         {
             Assert.True(compiler.CompileLibrary(file, entry, ShaderTarget.CudaSource, macros).Code.Length > 0, $"{entry} CUDA C++ with the macro");
         }
+    }
+
+    /// <summary>
+    /// The integer-dot matvec's q8_1 rows (K + K / 4 bytes) are 16-byte aligned only where K is a multiple of 64: at other K the activation
+    /// loads, the only wide ones of these formats, keep the element alignment (#517).
+    /// </summary>
+    [Theory]
+    [InlineData("mmvq", "WFMT=8 ROW_BYTES=102ull KERNEL_MMVQ=1", 96, false)]
+    [InlineData("mmvq", "WFMT=8 ROW_BYTES=68ull KERNEL_MMVQ=1", 64, true)]
+    [InlineData("mmvq", "WFMT=8 ROW_BYTES=136ull KERNEL_MMVQ=1", 128, true)]
+    [InlineData("mmvq", "WFMT=61 ROW_BYTES=60ull KERNEL_MMVQ=1", 96, false)]
+    [InlineData("mmvq", "WFMT=61 ROW_BYTES=40ull KERNEL_MMVQ=1", 64, true)]
+    [InlineData("moe_mmvq", "WFMT=8 ROW_BYTES=102ull KERNEL_MOE_MMVQ=1 E=4 S=2 PER_SLOT=0 EXPERT_BYTES=6528ull", 96, false)]
+    public void UnalignedQuantizedRowsKeepPlainLoads(string entry, string form, int k, bool aligned)
+    {
+        var macros = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["SG"] = "32", ["K"] = k.ToString(), ["N"] = "64", ["Y_STRIDE"] = "64", ["MQ_COLS"] = entry == "mmvq" ? "8" : "1", ["MQ_ROWS"] = "1", ["MQ_SG"] = "2", ["MQ_LPR"] = "32",
+            ["DUAL"] = "0", ["SL_A16_MQ"] = "1",
+        };
+        foreach (string item in form.Split(' '))
+        {
+            string[] kv = item.Split('=');
+            macros[kv[0]] = kv[1];
+        }
+
+        var loads = AlignedVectorLoads(new SlangCompiler().CompileLibrary("mmvq.slang", entry, ShaderTarget.SpirV, macros).Code);
+        Assert.True(loads.Aligned16 > 0 == aligned, $"K {k}: {loads.Aligned16} of {loads.Loads} vector loads declare 16 bytes");
     }
 
     /// <summary>Vector-typed <c>OpLoad</c>s with an <c>Aligned</c> memory operand, and those among them that declare 16 bytes or more.</summary>

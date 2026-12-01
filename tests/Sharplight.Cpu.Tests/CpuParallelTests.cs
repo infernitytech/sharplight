@@ -158,4 +158,30 @@ public class CpuParallelTests
             }
         }
     }
+
+    /// <summary>#622: the pinning order lists every allowed CPU once, one thread per core before SMT siblings, and pinning a thread holds.</summary>
+    [Fact]
+    public void PinOrderCoversAllowedCpusAndPins()
+    {
+        Assert.SkipUnless(OperatingSystem.IsLinux(), "Linux only");
+        var order = CpuTopology.PinOrder();
+        Assert.SkipWhen(order is null, "no sysfs topology");
+        string allowed = File.ReadLines("/proc/self/status").First(l => l.StartsWith("Cpus_allowed_list:", StringComparison.Ordinal))["Cpus_allowed_list:".Length..].Trim();
+        Assert.Equal(CpuTopology.ParseList(allowed).Order(), order!.Select(o => o.Cpu).Order());
+        Assert.Equal(CpuTopology.LastLevelCaches, order.Select(o => o.Cache).Distinct().Count());
+
+        int target = order[^1].Cpu;
+        int seen = -1;
+        bool pinned = false;
+        var thread = new Thread(() =>
+        {
+            pinned = CpuAffinity.SetCurrentThread([target]);
+            Thread.Sleep(1);
+            seen = Thread.GetCurrentProcessorId();
+        });
+        thread.Start();
+        thread.Join();
+        Assert.True(pinned);
+        Assert.Equal(target, seen);
+    }
 }

@@ -496,6 +496,27 @@ public sealed class BenchTests
     [InlineData(197, 64, 197)]
     [InlineData(4096, 64, 256)]
     [InlineData(4096, 512, 64)]
+    [InlineData(1024, 128, 1024)]
+    [InlineData(512, 512, 512)]
+    [InlineData(2048, 64, 1024)]
+    [InlineData(8192, 256, 64)]
+    [InlineData(64, 256, 8192)]
+    [InlineData(4096, 256, 64)]
+    [InlineData(64, 256, 4096)]
+    [InlineData(2048, 64, 512)]
+    [InlineData(4096, 256, 256)]
+    [InlineData(2048, 128, 1024)]
+    [InlineData(4096, 64, 1024)]
+    [InlineData(512, 512, 1024)]
+    [InlineData(512, 1024, 512)]
+    [InlineData(16384, 256, 64)]
+    [InlineData(8192, 512, 64)]
+    [InlineData(2048, 128, 2048)]
+    [InlineData(4096, 64, 2048)]
+    [InlineData(1024, 512, 1024)]
+    [InlineData(8192, 1024, 64)]
+    [InlineData(16384, 512, 64)]
+    [InlineData(4096, 512, 256)]
     public void Bmm(int rows, int k, int columns)
     {
         RequireBenchVulkanOrCuda();
@@ -520,8 +541,19 @@ public sealed class BenchTests
             }
 
             var (ms, rep) = Profile(m, 1, 50);
+            // Unprofiled: the two split passes overlap; includes the copies of the inputs / outputs, the same for every form.
+            var p = new RunParameters();
+            p.Symbols["T"] = 1;
+            p.Scalars["n_past"] = 0;
+            double run = double.MaxValue;
+            for (int i = 0; i < 100; i++)
+            {
+                m.Run(p);
+                run = Math.Min(run, m.LastRunTimings.GpuMs);
+            }
+
             double tflop = 2.0 * rows * columns * k * 1e-12;
-            Console.WriteLine($"BENCH bmm {rows}x{k}x{columns} {name,-6} {ms * 1000,9:F1} us {tflop / (ms * 1e-3),7:F1} TFLOP/s\n{rep}");
+            Console.WriteLine($"BENCH bmm {rows}x{k}x{columns} {name,-6} {ms * 1000,9:F1} us {tflop / (ms * 1e-3),7:F1} TFLOP/s, whole run {run * 1000:F1} us\n{rep}");
         }
     }
 

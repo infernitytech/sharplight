@@ -1,0 +1,95 @@
+# NativeAOT and trimming
+
+Every library under `src/` is trimming and NativeAOT compatible (`IsAotCompatible`, set for all non-executable projects in
+`Directory.Build.props`), including `Sharplight.AspNetCore` since #628. An application can publish with `PublishAot=true`
+and host models over the OpenAI and Anthropic endpoints without reflection-based JSON or runtime code generation.
+
+## The check
+
+`tools/aot-check` is an executable that references every project under `src/` and roots each assembly
+(`TrimmerRootAssembly`), so ILC's whole-program analysis covers all of their code, not only what the app calls.
+
+```bash
+tools/aot-check/run.sh                          # publish, fail on any IL2xxx / IL3xxx warning, HTTP smoke test without models
+tools/aot-check/run.sh model.gguf [cpu|cuda:0]  # also load a chat model and query it through the server
+CPP_LINKER=gcc tools/aot-check/run.sh           # hosts without clang (NativeAOT links with clang by default)
+```
+
+The executable starts `Sharplight.AspNetCore` on Kestrel (`WebApplication.CreateSlimBuilder`, `AddSharplight`,
+`AddCudaProvider`, `AddSharplightHosting`, `AddSharplightServer`) and checks `/health`, `/health/ready`, `/v1/models`,
+`/admin/status` and an invalid request. With a model it also posts chat completions (with logprobs, and streamed),
+completions with logprobs and an Anthropic message. CI (`ci.yml`, step "NativeAOT check") runs it without a model.
+
+## The `sharplight` CLI
+
+`samples/Sharplight.Cli` publishes with NativeAOT on request (the default publish stays JIT):
+
+```bash
+dotnet publish samples/Sharplight.Cli -c Release -r linux-x64 -p:PublishAot=true -o out   # no clang: -p:CppCompilerAndLinker=gcc
+out/sharplight serve model.gguf
+```
+
+The executable is called `sharplight` (46 MB), next to the native libraries (Slang, the CUDA runtime compiler). The `.dbg` and
+`.pdb` files are debug information and need not be shipped. `tools/aot-check/cli.sh [model.gguf [serve arguments]]` publishes it,
+fails on any IL2xxx / IL3xxx warning and starts it; with a model it also runs `--trace` on the CPU, then `serve` with a plain and a
+streamed chat completion. CI (step "NativeAOT CLI") runs it without a model.
+
+## CPU instruction set
+
+ILC compiles for a fixed baseline (`IlcInstructionSet`; x86-64-v2 on x64 when it is not set), and only some instruction sets above it
+are checked at run time. Measured with ILC 11.0.0 on a Ryzen 9 9950X, which has all of them (`IsSupported` in the native binary):
+
+| `IlcInstructionSet` | Avx2 / Fma | AvxVnni | `Vector256` accelerated | Avx512 F/BW/VL | Avx512Vbmi, AVX-512 VNNI | CPU kernel tier |
+| --- | --- | --- | --- | --- | --- | --- |
+| not set (x86-64-v2) | no | no | no | no | no | v128 |
+| `avx` (don't use) | run time | run time | no | no | no | avxvnni |
+| `x86-64-v3` | yes | run time | yes | no | no | avxvnni |
+| `x86-64-v4` | yes | run time | yes | yes | run time | avx512vnni |
+| `native` (this host) | yes | yes | yes | yes | yes | avx512vnni |
+
+"Run time" sets are ILC's optimistic ones: a check is a test of a flag read at startup, and the code behind it is compiled. `no` is a
+compile-time false: the code behind it is not in the binary, so the kernels can't select it, however they write the check. ILC
+(`InstructionSetHelpers.cs`) only makes VEX sets (AVX2, FMA, AVX-VNNI) optimistic when the baseline has AVX, and AVX-512 VNNI / VBMI
+only when it has AVX-512; AVX-512 itself is never optimistic. So one binary can't both run on a CPU without AVX-512 and use it where
+it exists: an application that wants both ships two builds. A binary whose baseline the CPU lacks exits with an error at startup (the
+runtime's own check, not tried here). `--devices` shows which sets a build uses.
+
+An `avx` baseline looks like the answer for AVX2 but isn't: prefill drops to 53 tok/s, 10x slower than ILC's default, most likely
+(not profiled) because `Vector256` is not accelerated there and its operations in the AVX2 kernels become software fallbacks. On Arm64
+`dotprod` is in ILC's optimistic list (read from the source, not measured), so the NEON dot product kernels should need no setting.
+
+The Sharplight.Cpu package (`buildTransitive/Sharplight.Cpu.targets`; `Directory.Build.targets` imports it for the projects of this
+repository) therefore sets `IlcInstructionSet=x86-64-v3` for NativeAOT applications on linux and windows x64 that don't set it, the
+CLI included. Such an application needs a CPU with AVX2. Set `-p:IlcInstructionSet=x86-64-v2` for older CPUs, `x86-64-v4` for AVX-512
+hosts or `native` for the build host.
+
+Qwen3-0.6B Q8_0 on a Ryzen 9 9950X, `--cpu --threads 8 --bench 256`, range over 2 rounds on a host with other load (#633):
+
+| Build | prefill best tok/s | decode median tok/s |
+| --- | --- | --- |
+| JIT | 2620-2753 | 69-70 |
+| JIT, `SHARPLIGHT_CPU_ISA=avxvnni` | 1830-1859 | 68 |
+| AOT, `x86-64-v2` (ILC default) | 515-518 | 44-45 |
+| AOT, `x86-64-v3` (the targets' default) | 1745-1798 | 64-67 |
+| AOT, `x86-64-v4` | 2676-2708 | 68-69 |
+
+AOT code is as fast as JIT code on the same tier (within about 5 %); the rest of the difference is the tier. `OptimizationPreference=Speed`
+changed nothing (#631).
+
+## Rules for library code
+
+The analyzers (IL2026 / IL3050 and friends) report most problems at build time; keep the build free of them. They also run on
+the samples and tools: `Directory.Build.props` is read before a project sets `OutputType`, and the CLI depends on it (#631).
+
+- JSON: no `JsonSerializer` calls with `JsonSerializerOptions` alone. Use a source-generated `JsonSerializerContext`
+  (`ModelDescriptionJsonContext`, `ComponentConfigJsonContext`, ...) and pass its `JsonTypeInfo`, or write JSON with
+  `JsonNode` / `Utf8JsonWriter`. Component configuration values in architecture adapters go through
+  `ComponentConfig.Element(...)` (Core) or the project's own context.
+- `JsonArray.Add(x)` with an argument whose static type is not `JsonNode` (a `JsonObject`, a string, a number) binds to
+  the generic `Add<T>`, which needs reflection: cast the argument, `array.Add((JsonNode)new JsonObject { ... })`.
+- Anonymous types are not serializable under AOT: build a `JsonObject` instead.
+- Arrays of a runtime element type: `Array.CreateInstanceFromArrayType(typeof(T[]), n)` when the array type is a type
+  argument, or a `switch` over the known element types; not `Array.CreateInstance(Type, ...)`.
+- ASP.NET Core endpoints are `RequestDelegate` lambdas (`routes.MapPost(path, http => ...)`) that read the body with
+  `HttpJson.ReadBodyAsync` and write `JsonNode`s, so no request delegate generator is needed. Don't map `Delegate` handlers
+  with parameter binding.

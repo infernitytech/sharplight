@@ -51,4 +51,8 @@
   <PropertyGroup Condition="($(MSBuildProjectDirectory.Contains('/tests/')) Or $(MSBuildProjectDirectory.Contains('\tests\'))) Or ($(MSBuildProjectDirectory.Contains('/samples/')) Or $(MSBuildProjectDirectory.Contains('\samples\')))">
     <NoWarn>$(NoWarn);CS1591</NoWarn>
   </PropertyGroup>
+  <!-- Test suites are executables that xunit makes Exe after this file is read: they don't ship and aren't NativeAOT checked (docs/native-aot.md). -->
+  <PropertyGroup Condition="$(MSBuildProjectDirectory.Contains('/tests/')) Or $(MSBuildProjectDirectory.Contains('\tests\'))">
+    <IsAotCompatible>false</IsAotCompatible>
+  </PropertyGroup>
 </Project>

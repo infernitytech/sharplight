@@ -305,17 +305,17 @@ internal static class AnthropicApi
         var content = new JsonArray();
         if (choice.Reasoning is not null)
         {
-            content.Add(new JsonObject { ["type"] = "thinking", ["thinking"] = choice.Reasoning, ["signature"] = "" });
+            content.Add((JsonNode)new JsonObject { ["type"] = "thinking", ["thinking"] = choice.Reasoning, ["signature"] = "" });
         }
 
         if (choice.Content.Length > 0 || choice.ToolCalls.Count == 0)
         {
-            content.Add(new JsonObject { ["type"] = "text", ["text"] = choice.Content });
+            content.Add((JsonNode)new JsonObject { ["type"] = "text", ["text"] = choice.Content });
         }
 
         foreach (var t in choice.ToolCalls)
         {
-            content.Add(new JsonObject { ["type"] = "tool_use", ["id"] = ToolUseId(t.Id), ["name"] = t.Name, ["input"] = ParseInput(t.ArgumentsJson) });
+            content.Add((JsonNode)new JsonObject { ["type"] = "tool_use", ["id"] = ToolUseId(t.Id), ["name"] = t.Name, ["input"] = ParseInput(t.ArgumentsJson) });
         }
 
         return content;

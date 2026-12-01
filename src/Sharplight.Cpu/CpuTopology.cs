@@ -43,6 +43,59 @@ internal static class CpuTopology
     }
 
     /// <summary>
+    /// The allowed CPUs in the order <see cref="CpuAffinity"/> hands them to pool threads, with the index of each one's last-level
+    /// cache: the first allowed hardware thread of every physical core (sysfs <c>topology/thread_siblings_list</c>), taken round
+    /// robin over the last-level caches (in order of first appearance), then the remaining SMT siblings in the same order. Null off Linux or when
+    /// sysfs does not tell.
+    /// </summary>
+    public static (int Cpu, int Cache)[]? PinOrder()
+    {
+        try
+        {
+            if (!OperatingSystem.IsLinux() || AllowedCpus() is not { } allowed)
+            {
+                return null;
+            }
+
+            int[] cpus = ParseList(allowed).ToArray();
+            var allowedSet = cpus.ToHashSet();
+            var cacheIds = new Dictionary<string, int>(StringComparer.Ordinal);
+            var entries = new List<(int Cpu, int Cache, bool Sibling)>();
+            foreach (int cpu in cpus)
+            {
+                if (LastLevelCacheCpus(cpu) is not { } shared)
+                {
+                    return null;
+                }
+
+                if (!cacheIds.TryGetValue(shared, out int cache))
+                {
+                    cache = cacheIds.Count;
+                    cacheIds.Add(shared, cache);
+                }
+
+                string siblingsFile = $"/sys/devices/system/cpu/cpu{cpu}/topology/thread_siblings_list";
+                int first = File.Exists(siblingsFile)
+                    ? ParseList(File.ReadAllText(siblingsFile).Trim()).Where(allowedSet.Contains).DefaultIfEmpty(cpu).Min()
+                    : cpu;
+                entries.Add((cpu, cache, first != cpu));
+            }
+
+            // Round robin over the caches (the k-th core of every cache before the (k+1)-th of any): fewer threads than cores
+            // still use every CCD's L3 and memory link. Packing them by cache cost 4-10 % of TinyLlama's dense decode at 28
+            // threads on the EPYC 7663 (#622, benchmarks §285.1).
+            return entries.GroupBy(e => (e.Sibling, e.Cache))
+                .SelectMany(g => g.OrderBy(e => e.Cpu).Select((e, rank) => (e.Cpu, e.Cache, e.Sibling, Rank: rank)))
+                .OrderBy(e => e.Sibling).ThenBy(e => e.Rank).ThenBy(e => e.Cache)
+                .Select(e => (e.Cpu, e.Cache)).ToArray();
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or FormatException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
     /// CPU number → index of its last-level cache among the allowed CPUs' caches, numbered by first appearance in the
     /// affinity list (-1 for CPUs the process may not run on); null when unknown or when there is only one.
     /// </summary>

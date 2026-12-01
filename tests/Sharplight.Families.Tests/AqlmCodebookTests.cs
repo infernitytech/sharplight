@@ -32,6 +32,9 @@ public sealed class AqlmCodebookTests(ITestOutputHelper output)
     /// </summary>
     private const double DensePerplexity = 26.126;
 
+    /// <summary>Activation rows up to which the GPU runs codebook.slang's row-exact product; more rows take the decoded panel.</summary>
+    private const int GpuSingleRows = 8;
+
     public static TheoryData<string, string> Modules() => new()
     {
         { "aqlm-synth/aqlm-1x8-g8", "" },
@@ -85,19 +88,41 @@ public sealed class AqlmCodebookTests(ITestOutputHelper output)
                 {
                     // Half an ulp of the codebook type per weight, a few times over.
                     double bound = w.Codebook!.Codebooks.Type == DataType.BF16 ? 1e-2 : 2e-3;
-                    foreach (int rows in new[] { 1, 13 })
+                    // One product per module runs every tile size of the GPU kernel (1..8 rows per workgroup); from 9 rows the GPU (24 on the CPU)
+                    // multiplies a decoded panel with the dense GEMMs (#519), whose forms change with the rows.
+                    int[] rowCounts = ReferenceEquals(w, modules[0]) ? [1, 2, 3, 4, 5, 6, 7, 8, 9, 13, 16, 24, 40, 70, 130, 260] : [1, 13, 130];
+                    foreach (int rows in rowCounts)
                     {
-                        var (codebook, dense) = Products(w, rows, Cpu, exactDense: true);
+                        var values = Activations(w, rows);
+                        var (codebook, dense) = Products(w, values, Cpu, exactDense: true);
                         double cpuError = RelativeError(codebook, dense);
                         string line = $"{w.Name} [{w.Shape}] T={rows}: CPU {cpuError:E2}";
                         Assert.True(cpuError < bound, line);
                         if (gpu is not null)
                         {
-                            var (gpuCodebook, gpuDense) = Products(w, rows, gpu, exactDense: false);
+                            var (gpuCodebook, gpuDense) = Products(w, values, gpu, exactDense: false);
                             double gpuError = RelativeError(gpuCodebook, dense);
                             double denseError = RelativeError(gpuDense, dense);
                             line += $", {gpu.Info.Name} {gpuError:E2} (its dense path {denseError:E2})";
                             Assert.True(gpuError < Math.Max(bound, 2 * denseError), line);
+                            if (rows > GpuSingleRows)
+                            {
+                                // The panel holds the dense weight's f16 values: only the choice of GEMM may differ from the dense product's.
+                                double panelError = RelativeError(gpuCodebook, gpuDense);
+                                line += $", from its dense path {panelError:E2}";
+                                Assert.True(panelError < 2 * Math.Max(denseError, 1e-6), line);
+                            }
+
+                            if (ReferenceEquals(w, modules[0]) && rows is > 1 and <= GpuSingleRows)
+                            {
+                                int k = values.Length / rows;
+                                int n = gpuCodebook.Length / rows;
+                                for (int t = 0; t < rows; t++)
+                                {
+                                    var (single, _) = Products(w, values[(t * k)..((t + 1) * k)], gpu, exactDense: false);
+                                    Assert.True(single.AsSpan().SequenceEqual(gpuCodebook.AsSpan(t * n, n)), $"{line}: row {t} differs from its single-row product");
+                                }
+                            }
                         }
 
                         output.WriteLine(line);
@@ -139,7 +164,7 @@ public sealed class AqlmCodebookTests(ITestOutputHelper output)
         }
 
         var devices = provider.GetDevices();
-        var device = devices.FirstOrDefault(d => d.Kind == DeviceKind.DiscreteGpu) ?? devices[0];
+        var device = Gpu(devices) ?? devices[0];
         var slot = new DeviceSlot { Device = provider.OpenDevice(device) };
         try
         {
@@ -154,6 +179,7 @@ public sealed class AqlmCodebookTests(ITestOutputHelper output)
             var ids = model.Tokenizer.Encode(DequantizedCheckpointParityTests.ParityText, addSpecial: true, parseSpecial: false);
             double nll = 0;
             Stopwatch clock;
+            float[] last;
             using (var session = model.CreateSession(WellKnown.DecodeGraph))
             {
                 float[] logits = [.. session.Process(ids.AsSpan(0, 1))];
@@ -165,6 +191,17 @@ public sealed class AqlmCodebookTests(ITestOutputHelper output)
                 }
 
                 clock.Stop();
+                last = logits;
+            }
+
+            // The same text as one prompt (decoded panels): the last row's logits must be those of the single-row steps.
+            using (var prompted = model.CreateSession(WellKnown.DecodeGraph))
+            {
+                float[] prefilled = [.. prompted.Process(ids)];
+                double squares = prefilled.Zip(last, (a, b) => (double)(a - b) * (a - b)).Sum();
+                double rms = Math.Sqrt(squares / prefilled.Length);
+                output.WriteLine($"prompt of {ids.Length} tokens: last logits {rms:E2} RMS from single-row steps");
+                Assert.True(rms < 0.1, $"prompt logits {rms:E2} RMS from single-row steps");
             }
 
             double perplexity = Math.Exp(nll / (ids.Length - 1));
@@ -216,21 +253,26 @@ public sealed class AqlmCodebookTests(ITestOutputHelper output)
         }
 
         var devices = provider.GetDevices();
-        var device = devices.FirstOrDefault(d => d.Kind == DeviceKind.DiscreteGpu);
+        var device = Gpu(devices);
         return device is null ? null : provider.OpenDevice(device);
     }
 
+    /// <summary>The first discrete GPU, else an integrated one (RADV with the NVIDIA driver hidden), else null.</summary>
+    private static DeviceInfo? Gpu(IReadOnlyList<DeviceInfo> devices) =>
+        devices.FirstOrDefault(d => d.Kind == DeviceKind.DiscreteGpu) ?? devices.FirstOrDefault(d => d.Kind == DeviceKind.IntegratedGpu);
+
     /// <summary>
-    /// The codebook product and the dense product of <paramref name="weight"/> with the same random activations of <paramref name="rows"/>
-    /// rows on <paramref name="device"/>; <paramref name="exactDense"/> keeps the CPU's f32 activations (no integer dots).
+    /// The codebook product and the dense product of <paramref name="weight"/> with the same activations <paramref name="values"/>
+    /// (T rows) on <paramref name="device"/>; <paramref name="exactDense"/> keeps the CPU's f32 activations (no integer dots).
     /// </summary>
-    private static (float[] Codebook, float[] Dense) Products(WeightInfo weight, int rows, IComputeDevice device, bool exactDense)
+    private static (float[] Codebook, float[] Dense) Products(WeightInfo weight, float[] values, IComputeDevice device, bool exactDense)
     {
         var dense = new WeightInfo { Name = weight.Name + ".dense", Type = weight.Type, Shape = weight.Shape, Source = weight.Source };
         var lookup = new Dictionary<string, WeightInfo> { [weight.Name] = weight, [dense.Name] = dense };
         var b = new GraphBuilder("aqlm", name => lookup.GetValueOrDefault(name));
         long k = weight.Shape[1].Fixed;
         long n = weight.Shape[0].Fixed;
+        int rows = (int)(values.Length / k);
         var x = b.Input("x", InputRole.Other, DataType.F32, new Shape(Dim.Sym("T"), k));
         var viaCodebook = b.MatMul(x, b.Weight(weight.Name));
         Assert.Equal("CodebookMatMul", viaCodebook.Producer!.Op.Name);
@@ -242,19 +284,12 @@ public sealed class AqlmCodebookTests(ITestOutputHelper output)
             Devices = [new DeviceSlot { Device = device }],
             Compile = new CompileOptions
             {
-                MaxTokens = 16,
-                ContextLength = 16,
+                MaxTokens = 260,
+                ContextLength = 260,
                 DisabledFeatures = exactDense ? new HashSet<string> { DeviceFeatures.IntDot } : null,
             },
             ReservePerDevice = 0,
         });
-        var random = new Random(186 + rows);
-        var values = new float[rows * k];
-        for (int i = 0; i < values.Length; i++)
-        {
-            values[i] = (float)(random.NextDouble() * 2 - 1);
-        }
-
         model.SetInput(graph.Inputs.Single(v => v.Name == "x"), values.AsSpan());
         var parameters = new RunParameters();
         parameters.Symbols["T"] = rows;
@@ -264,6 +299,18 @@ public sealed class AqlmCodebookTests(ITestOutputHelper output)
         model.GetOutput<float>("codebook", codebook);
         model.GetOutput<float>("dense", plain);
         return (codebook, plain);
+    }
+
+    private static float[] Activations(WeightInfo weight, int rows)
+    {
+        var random = new Random(186 + rows);
+        var values = new float[rows * weight.Shape[1].Fixed];
+        for (int i = 0; i < values.Length; i++)
+        {
+            values[i] = (float)(random.NextDouble() * 2 - 1);
+        }
+
+        return values;
     }
 
     /// <summary>Largest |a - b| over the largest |b|.</summary>

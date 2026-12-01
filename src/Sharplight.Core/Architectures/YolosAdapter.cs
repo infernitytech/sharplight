@@ -48,13 +48,13 @@ public sealed class YolosAdapter : IModelAdapter
         {
             Kind = ModelKinds.ObjectDetection,
             Config = ComponentConfig.Of(("scoring", "softmax-background")).Concat(
-                new Dictionary<string, JsonElement> { ["labels"] = JsonSerializer.SerializeToElement(labels) }).ToDictionary(),
+                new Dictionary<string, JsonElement> { ["labels"] = ComponentConfig.Element(labels) }).ToDictionary(),
             Components =
             [
                 new ModelComponent
                 {
                     Role = ModelComponentRoles.FeatureExtractor,
-                    Config = new Dictionary<string, JsonElement> { [ImageProcessor.ComponentKey] = JsonSerializer.SerializeToElement(processor) },
+                    Config = new Dictionary<string, JsonElement> { [ImageProcessor.ComponentKey] = ComponentConfig.Element(processor) },
                 },
                 new ModelComponent { Role = ModelComponentRoles.VisionEncoder, Graphs = [WellKnown.DetectGraph], Config = ComponentConfig.Of(("imageSize", size)) },
             ],

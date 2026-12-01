@@ -62,6 +62,18 @@ public sealed class MoeTests
     [InlineData("mxfp4", 5, 4, false)]
     public void IntDotExactActivations(string fmt, int t, int s, bool perSlot) => Run(fmt, t, s, perSlot, "random", exactInt8: true);
 
+    /// <summary>The same at K = 96, where the quantized rows of odd tokens or items are only 8-byte aligned (#517): moe_mmvq, MXFP4 repacked (N a multiple of 16) and not.</summary>
+    [Theory]
+    [InlineData("q8_0", 3, 2, false, 96)]
+    [InlineData("q8_0", 2, 4, true, 96)]
+    [InlineData("q4_0", 3, 2, false, 96)]
+    [InlineData("q5_0", 2, 2, true, 96)]
+    [InlineData("iq4_nl", 3, 2, false, 96)]
+    [InlineData("mxfp4", 3, 2, false, 96)]
+    [InlineData("mxfp4", 2, 4, true, 96)]
+    [InlineData("mxfp4", 3, 2, false, 90)]
+    public void IntDotUnalignedRows(string fmt, int t, int s, bool perSlot, int n) => Run(fmt, t, s, perSlot, "random", N: n, K: 96, exactInt8: true);
+
     /// <summary>
     /// Steps above the per-item matvec range and up to 12 items per expert (direct path: MXFP4, Q8_0, FP8) or one per expert
     /// (staged path: the other formats, here with 64 experts) run the expert-grouped skinny GEMM (16-row expert tiles; an expert

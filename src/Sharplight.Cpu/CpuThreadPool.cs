@@ -69,6 +69,7 @@ internal sealed class CpuThreadPool
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     private void WorkerLoop(int id)
     {
+        CpuAffinity.PinWorker(id);
         long seen = 0;
         while (true)
         {

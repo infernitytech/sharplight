@@ -197,50 +197,14 @@ internal static unsafe partial class Gemm
             // overwrites; the last 8-k block is left to the scalar loop so nothing is written past the panel.
             long vecEnd = mr == 8 ? k & ~7L : Math.Max(0, (k - 1) & ~7L);
 
-            float* s0 = src[0];
-            float* s1 = src[1];
-            float* s2 = src[2];
-            float* s3 = src[3];
-            float* s4 = src[4];
-            float* s5 = src[5];
-            float* s6 = mr == 8 ? src[6] : src[0];
-            float* s7 = mr == 8 ? src[7] : src[0];
-            for (; k0 < vecEnd; k0 += 8)
+            float** lanes = stackalloc float*[8];
+            for (int i = 0; i < 8; i++)
             {
-                var r0 = Avx.LoadVector256(s0 + k0);
-                var r1 = Avx.LoadVector256(s1 + k0);
-                var r2 = Avx.LoadVector256(s2 + k0);
-                var r3 = Avx.LoadVector256(s3 + k0);
-                var r4 = Avx.LoadVector256(s4 + k0);
-                var r5 = Avx.LoadVector256(s5 + k0);
-                var r6 = Avx.LoadVector256(s6 + k0);
-                var r7 = Avx.LoadVector256(s7 + k0);
-                var t0 = Avx.UnpackLow(r0, r1);
-                var t1 = Avx.UnpackHigh(r0, r1);
-                var t2 = Avx.UnpackLow(r2, r3);
-                var t3 = Avx.UnpackHigh(r2, r3);
-                var t4 = Avx.UnpackLow(r4, r5);
-                var t5 = Avx.UnpackHigh(r4, r5);
-                var t6 = Avx.UnpackLow(r6, r7);
-                var t7 = Avx.UnpackHigh(r6, r7);
-                var u0 = Avx.Shuffle(t0, t2, 0x44);
-                var u1 = Avx.Shuffle(t0, t2, 0xEE);
-                var u2 = Avx.Shuffle(t1, t3, 0x44);
-                var u3 = Avx.Shuffle(t1, t3, 0xEE);
-                var u4 = Avx.Shuffle(t4, t6, 0x44);
-                var u5 = Avx.Shuffle(t4, t6, 0xEE);
-                var u6 = Avx.Shuffle(t5, t7, 0x44);
-                var u7 = Avx.Shuffle(t5, t7, 0xEE);
-                float* d = dst + k0 * mr;
-                Avx.Store(d, Avx.Permute2x128(u0, u4, 0x20));
-                Avx.Store(d + mr, Avx.Permute2x128(u1, u5, 0x20));
-                Avx.Store(d + 2 * mr, Avx.Permute2x128(u2, u6, 0x20));
-                Avx.Store(d + 3 * mr, Avx.Permute2x128(u3, u7, 0x20));
-                Avx.Store(d + 4 * mr, Avx.Permute2x128(u0, u4, 0x31));
-                Avx.Store(d + 5 * mr, Avx.Permute2x128(u1, u5, 0x31));
-                Avx.Store(d + 6 * mr, Avx.Permute2x128(u2, u6, 0x31));
-                Avx.Store(d + 7 * mr, Avx.Permute2x128(u3, u7, 0x31));
+                lanes[i] = src[i < mr ? i : 0];
             }
+
+            InterleaveEight(lanes, vecEnd, dst, mr);
+            k0 = vecEnd;
         }
 
         for (long kk = k0; kk < k; kk++)
@@ -256,6 +220,59 @@ internal static unsafe partial class Gemm
             {
                 d[i] = 0f;
             }
+        }
+    }
+
+    /// <summary>
+    /// Writes src[i][k] to dst[k·stride + i] for eight rows and <paramref name="count"/> (a multiple of 8) values each by 8 x 8 register
+    /// transposes (AVX).
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    public static void InterleaveEight(float** src, long count, float* dst, long stride)
+    {
+        float* s0 = src[0];
+        float* s1 = src[1];
+        float* s2 = src[2];
+        float* s3 = src[3];
+        float* s4 = src[4];
+        float* s5 = src[5];
+        float* s6 = src[6];
+        float* s7 = src[7];
+        for (long k0 = 0; k0 < count; k0 += 8)
+        {
+            var r0 = Avx.LoadVector256(s0 + k0);
+            var r1 = Avx.LoadVector256(s1 + k0);
+            var r2 = Avx.LoadVector256(s2 + k0);
+            var r3 = Avx.LoadVector256(s3 + k0);
+            var r4 = Avx.LoadVector256(s4 + k0);
+            var r5 = Avx.LoadVector256(s5 + k0);
+            var r6 = Avx.LoadVector256(s6 + k0);
+            var r7 = Avx.LoadVector256(s7 + k0);
+            var t0 = Avx.UnpackLow(r0, r1);
+            var t1 = Avx.UnpackHigh(r0, r1);
+            var t2 = Avx.UnpackLow(r2, r3);
+            var t3 = Avx.UnpackHigh(r2, r3);
+            var t4 = Avx.UnpackLow(r4, r5);
+            var t5 = Avx.UnpackHigh(r4, r5);
+            var t6 = Avx.UnpackLow(r6, r7);
+            var t7 = Avx.UnpackHigh(r6, r7);
+            var u0 = Avx.Shuffle(t0, t2, 0x44);
+            var u1 = Avx.Shuffle(t0, t2, 0xEE);
+            var u2 = Avx.Shuffle(t1, t3, 0x44);
+            var u3 = Avx.Shuffle(t1, t3, 0xEE);
+            var u4 = Avx.Shuffle(t4, t6, 0x44);
+            var u5 = Avx.Shuffle(t4, t6, 0xEE);
+            var u6 = Avx.Shuffle(t5, t7, 0x44);
+            var u7 = Avx.Shuffle(t5, t7, 0xEE);
+            float* d = dst + k0 * stride;
+            Avx.Store(d, Avx.Permute2x128(u0, u4, 0x20));
+            Avx.Store(d + stride, Avx.Permute2x128(u1, u5, 0x20));
+            Avx.Store(d + 2 * stride, Avx.Permute2x128(u2, u6, 0x20));
+            Avx.Store(d + 3 * stride, Avx.Permute2x128(u3, u7, 0x20));
+            Avx.Store(d + 4 * stride, Avx.Permute2x128(u0, u4, 0x31));
+            Avx.Store(d + 5 * stride, Avx.Permute2x128(u1, u5, 0x31));
+            Avx.Store(d + 6 * stride, Avx.Permute2x128(u2, u6, 0x31));
+            Avx.Store(d + 7 * stride, Avx.Permute2x128(u3, u7, 0x31));
         }
     }
 

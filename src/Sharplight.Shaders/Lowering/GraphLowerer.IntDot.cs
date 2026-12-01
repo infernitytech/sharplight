@@ -200,6 +200,7 @@ public sealed partial class GraphLowerer
                 macros["MQ_FMA_CHAIN"] = "1";
             }
 
+            AlignIntDotLoads(macros);
             if (columns > 1)
             {
                 foreach (var (name, value) in DiagnosticSwitches.IntDotExtraMacros)
@@ -393,7 +394,7 @@ public sealed partial class GraphLowerer
             ActivationCode.F16 when ranged => Lib("data.slang", "to_f16_ranged", Macros(("K", k), ("X_STRIDE", xStride), ("Y_RS", _rangeScales[quantized] + "ull"))),
             ActivationCode.F16 => Lib("data.slang", "to_f16", Macros(("K", k), ("X_STRIDE", xStride))),
             ActivationCode.SplitF16 or ActivationCode.ScaledF16 => SplitRowsKernel(code, k, xStride),
-            _ => Lib("mmvq.slang", "quantize_q8_1", Macros(("K", k), ("X_STRIDE", xStride), ("KERNEL_QUANTIZE_Q8_1", 1))),
+            _ => Lib("mmvq.slang", "quantize_q8_1", AlignIntDotLoads(Macros(("K", k), ("X_STRIDE", xStride), ("KERNEL_QUANTIZE_Q8_1", 1)))),
         };
         long valuesPerThread = code == ActivationCode.F16 ? 8 : 4;
         int splitLanes = code is ActivationCode.SplitF16 or ActivationCode.ScaledF16 ? SplitRowsLanes(k) : 0;
@@ -469,6 +470,46 @@ public sealed partial class GraphLowerer
     }
 
     /// <summary>
+    /// Declares the 16-byte alignment of mmvq.slang's vector loads (<c>SL_A16_MQ</c>) where the device's compiler gains from it
+    /// (<see cref="DeviceFeatures.AlignedVectorLoads"/>, #517, benchmarks §287), unless <c>SHARPLIGHT_ALIGNED_LOADS</c> lists the families itself.
+    /// At K % 64 != 0, which only targets without <see cref="LoweringOptions.AlignedVectorAccess"/> lower, the quantized rows are not 16-byte
+    /// aligned and the shader keeps plain loads for them (<c>MQ_X4</c>).
+    /// </summary>
+    private Dictionary<string, string> AlignIntDotLoads(Dictionary<string, string> macros)
+    {
+        if (AlignedLoadsByDefault)
+        {
+            macros["SL_A16_MQ"] = "1";
+        }
+
+        return macros;
+    }
+
+    /// <summary>Whether the lowering picks the kernels whose vector loads declare 16-byte alignment (<see cref="DeviceFeatures.AlignedVectorLoads"/>).</summary>
+    private bool AlignedLoadsByDefault
+        => DiagnosticSwitches.AlignedLoads is null && _opt.Target == ShaderTarget.SpirV && _opt.Has(DeviceFeatures.AlignedVectorLoads);
+
+    /// <summary>
+    /// The same for the matmul.slang matvecs (<c>SL_A16_MV</c>, every weight format: f32, E4M3 and Q8_0 gain, the others measure equal) and the
+    /// skinny GEMM (<c>SL_A16_SK</c>: E4M3 only; Q8_0 is 2 % slower with it) of weights of <paramref name="type"/>.
+    /// </summary>
+    private Dictionary<string, string> AlignMatMulLoads(Dictionary<string, string> macros, DataType type)
+    {
+        if (!AlignedLoadsByDefault)
+        {
+            return macros;
+        }
+
+        macros["SL_A16_MV"] = "1";
+        if (type == DataType.F8E4M3 || IsFp8Weight(type))
+        {
+            macros["SL_A16_SK"] = "1";
+        }
+
+        return macros;
+    }
+
+    /// <summary>
     /// Emits the int-dot form of the per-item expert matvec of a MatMulId (decode): quantizes the activation rows and runs
     /// <c>moe_mmvq</c> while there are at most <paramref name="maxItems"/> (token, slot) items.
     /// </summary>
@@ -510,6 +551,7 @@ public sealed partial class GraphLowerer
             ["DUAL"] = (weights.Length - 1).ToString(CultureInfo.InvariantCulture),
             ["SLOT_SUM"] = slotSum ? "1" : "0",
         };
+        AlignIntDotLoads(m);
         Emit(label + " int-dot", nodes,
             [new KernelVariant(b => items(b) <= maxItems && Rows(b, x) * rowsPerLead <= maxRows, compile(m),
                 b => new Grid(Grid.Div(N, rowsPerWorkgroup), (uint)Math.Max(1, slotSum ? Rows(b, ids) : items(b))))],
