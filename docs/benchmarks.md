@@ -28338,7 +28338,7 @@ the split can win is what the plain grid's last wave leaves idle. Change of the 
 | 16 x 8,192 | 5.45 | 3.6 / 3.9 | +1.3 / -1.6 | -1.1 / -3.2 | -1.6 / -3.7 | plain |
 | 40 x 3,584 | 5.96 | -1.5 / -1.1 | +2.8 / +2.0 | +2.0 / +0.9 | +1.6 / +0.7 | plain |
 | 48 x 3,584 | 7.15 | 6.3 / 6.6 | -1.3 / -2.2 | -3.6 / -5.2 | -4.9 / -6.1 | split |
-| 32 x 2,048, 82 SMs (§141.3, not re-run) | 6.24 | 7.0 / 7.4 | -1.9 / -5.3 | -4.3 / -7.7 | -5.4 / -8.5 | split |
+| 32 x 2,048, 82 SMs (§141.3; re-run in §242.6) | 6.24 | 7.0 / 7.4 | -1.9 / -5.3 | -4.3 / -7.7 | -5.4 / -8.5 | split |
 
 Two things make up the difference between model and measurement:
 
@@ -28364,7 +28364,7 @@ change), `=0` turns it off. The five shapes 24 x 2,048, 24 x 2,560, 32 / 40 / 48
 the right side. Known cost of the thresholds: 1-2 % at depth given up at head size 128 and 5.45 waves, for +1.3 to +1.6 % not lost at 2K keys; and head size 256 with 32 x 2,048 keeps
 +1.6 % at 2K keys for -2 % from 6K. 16 x 8,192 at head size 256 (3.9 %) misses the gate by 0.1 point and gives up 2-4 %.
 
-On 82 SMs the rule keeps 2,048 rows x 32 heads (7.0 / 7.4 %), the shape of §141.3. It is not re-measured on that card. 128 SMs (RTX 4090), 32 heads: exactly 4
+On 82 SMs the rule keeps 2,048 rows x 32 heads (7.0 / 7.4 %), the shape of §141.3; §242.6 checks ten shapes on that card. 128 SMs (RTX 4090), 32 heads: exactly 4
 waves, gate -3.0 %, so the split is off there by the model only.
 
 ### 242.3 Whole model
@@ -28393,6 +28393,41 @@ failed (default, `=0`, `=1`); Sharplight.Vulkan.Tests `*Attention*` and `TailSpl
 ```bash
 NVCC=~/.local/cuda-13.2/bin/nvcc bench/results/s242/kernel.sh 188
 python3 bench/s141_tail_sim.py --slots 82,188 [--keys 32]
+```
+
+### 242.6 RTX PRO 4500 (82 SMs) (#516, 2026-12-01)
+
+RTX PRO 4500 Blackwell (82 SMs, 200 W, driver 595.112.07), nvcc 13.2, same harness and method; raw data
+[`kernel_82.txt`](../bench/results/s242/kernel_82.txt). Change of the pass with the split, %, head size 128 / 256 after 2,048, 6,144 and
+14,336 keys; *gate* from `bench/s141_tail_sim.py --slots 82` (`TailSplitModel.Gain`), *mean* the measured mean over the three depths:
+
+| heads x rows | waves | gate % | 2,048 | 6,144 | 14,336 | mean | now |
+|---|---:|---:|---:|---:|---:|---:|---|
+| 16 x 2,048 | 3.12 | 14.1 / 14.7 | -4.6 / -9.0 | -10.3 / -13.5 | -12.6 / -15.3 | -9.2 / -12.6 | split |
+| 16 x 2,560 | 3.90 | -1.3 / -0.6 | +7.2 / +1.9 | +4.7 / +0.5 | +3.5 / +0.4 | +5.1 / +0.9 | plain |
+| 16 x 3,072 | 4.68 | 3.5 / 3.8 | +1.6 / -1.5 | -0.2 / -3.5 | -0.9 / -3.3 | +0.2 / -2.8 | plain |
+| 24 x 2,048 | 4.68 | 3.7 / 4.1 | +0.7 / -1.3 | -1.0 / -2.6 | -1.5 / -3.0 | -0.6 / -2.3 | plain / split |
+| 16 x 3,584 | 5.46 | 4.6 / 5.1 | +0.3 / -2.8 | -1.5 / -4.8 | -2.4 / -5.4 | -1.2 / -4.3 | plain / split |
+| 24 x 2,560 | 5.85 | -0.7 / -0.3 | +3.0 / +1.4 | +2.5 / +0.7 | +2.1 / +0.3 | +2.5 / +0.8 | plain |
+| 32 x 2,048 | 6.24 | 7.0 / 7.4 | -2.2 / -5.5 | -4.3 / -7.6 | -5.5 / -8.3 | -4.0 / -7.1 | split |
+| 16 x 4,096 | 6.24 | 5.4 / 5.8 | -0.4 / -3.6 | -2.5 / -5.8 | -3.5 / -6.7 | -2.1 / -5.4 | split |
+| 24 x 3,072 | 7.02 | 6.7 / 7.0 | -2.9 / -4.5 | -5.0 / -6.6 | -5.9 / -7.5 | -4.6 / -6.2 | split |
+| 40 x 2,048 | 7.80 | -0.7 / -0.3 | +1.4 / +0.8 | +1.0 / +0.2 | +1.1 / 0.0 | +1.2 / +0.3 | plain |
+
+No shape falls on the wrong side: every split the gate takes is faster at all three depths, every shape the split slows down stays plain.
+The model sits 2-5 points above the measured mean at head size 128 where the split pays (0.5-4 where it loses) and 0-2 above it at 256, as on 188 SMs (§242.1). The
+32 x 2,048 numbers repeat §141.3's within 1 point. What the thresholds give up here: 16 x 3,072 at head size 256 (3.8 %, would take
+-2.8 %) and 16 x 3,584 / 24 x 2,048 at 128 (-1.2 / -0.6 %). Lowering the 256 threshold to 3.8 % would catch the first; the margin is too small
+to retune on one card (16 x 8,192 on 188 SMs at 3.9 % is the other shape it would move), so `NativeTailMinGain` stays at 5 / 4 %.
+
+The issue expected 16 x 2,560 to split on 82 SMs, as the test comment said: the model gives it -1.3 % there (the split is for 128 SMs),
+and the kernel loses 3.5-7.2 % with it, so plain is right. `NativeAttentionTailSplitMatchesTheGeneratedKernel` gained a 16 x 2,048 case
+(splits on 82 SMs only); `TailSplitModelTests` pins the ten 82-SM decisions. Sharplight.Cuda.Tests `NativeAttentionTailSplitMatchesTheGeneratedKernel`
+6 / 0 failed by default, with `SHARPLIGHT_ATTN_TAIL=0` and `=1`; `TailSplitModelTests` 25 / 0.
+
+```bash
+NVCC=/usr/local/cuda/bin/nvcc CCBIN=g++ bench/results/s242/kernel.sh 82 32-2048 16-2048 16-2560 16-3072 16-3584 16-4096 24-2048 24-2560 24-3072 40-2048
+python3 bench/s141_tail_sim.py --slots 82 --heads 16,24,32,40 --rows 2048,2560,3072,3584,4096 [--keys 32]
 ```
 
 ## 243. AQLM kept codebook-quantized (#186): TinyLlama-1.1B-Chat AQLM 2-bit 1x16 in 0.71 instead of 2.14 GiB, decode 1.20x the dense path on CUDA, 0.48x on the CPU; prompts 0.20x / 0.56x (RTX PRO 4500 Blackwell CUDA, EPYC 7663 CPU) (2026-11-30)
