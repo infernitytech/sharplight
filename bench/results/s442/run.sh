@@ -8,7 +8,7 @@ cd "$(dirname "$0")/../../.."
 export PATH=~/.dotnet:$PATH DOTNET_ROOT=~/.dotnet
 CLI=samples/Sharplight.Cli/bin/Release/net11.0/Sharplight.Cli
 PB=bench/PipelineBench/bin/Release/net11.0/PipelineBench.dll
-OUT=bench/results/s442
+OUT=${OUT:-bench/results/s442}   # OUT=bench/results/s602 for #602's rerun
 COMMON="--provider cuda --gen 128 --reps 50 --prefill 128 --chunks 128 --tokens 8"
 CUDA_VISIBLE_DEVICES=1 $CLI segment-worker $M --provider cuda --listen 127.0.0.1:7191 > $OUT/$TAG-worker-r$R.log 2>&1 &
 WPID=$!

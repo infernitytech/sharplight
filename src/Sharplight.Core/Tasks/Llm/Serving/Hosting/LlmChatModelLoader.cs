@@ -53,11 +53,26 @@ public sealed class LlmChatModelLoader(ModelLoader loader, string name, string p
         }
     }
 
-    /// <summary>Scheduler lanes of the engine: <see cref="ChatModelOptions.MicroBatches"/> (at most one per slot), one when speculating.</summary>
+    /// <summary>
+    /// Scheduler lanes of the engine: <see cref="ChatModelOptions.MicroBatches"/> (at most one per slot), when 0 the automatic rule over the
+    /// pipeline's stages (<see cref="ChatModelOptions.AutomaticMicroBatches"/>), one when speculating.
+    /// </summary>
     private int Lanes(bool mtp)
     {
+        bool speculating = mtp || _chat.Speculator is not null || _chat.Engine.Speculator is not null;
+        if (_chat.MicroBatches <= 0)
+        {
+            int auto = speculating ? 1 : ChatModelOptions.AutomaticMicroBatches(_chat.Slots, ConcurrentStages());
+            if (auto > 1)
+            {
+                load.Log?.Invoke($"Decode micro-batches: {auto} lanes of {_chat.Slots / auto} slots over {load.Devices.Count} pipeline stages (automatic).");
+            }
+
+            return auto;
+        }
+
         int lanes = Math.Clamp(_chat.MicroBatches, 1, Math.Max(1, _chat.Slots));
-        if (lanes > 1 && (mtp || _chat.Speculator is not null || _chat.Engine.Speculator is not null))
+        if (lanes > 1 && speculating)
         {
             load.Log?.Invoke($"Decode micro-batches ({lanes}) are not combined with speculative decoding; serving one lane.");
             return 1;
@@ -65,6 +80,20 @@ public sealed class LlmChatModelLoader(ModelLoader loader, string name, string p
 
         return lanes;
     }
+
+    /// <summary>
+    /// Pipeline stages whose steps overlap for the automatic rule: the placement's devices when a remote segment worker is among them
+    /// (the measured case, benchmarks §274.1), else 1 — in one process on one device lanes only cost, and a split over several
+    /// local devices is unmeasured.
+    /// </summary>
+    private int ConcurrentStages()
+    {
+        var devs = load.Devices;
+        return devs.Count > 1 && devs.Any(d => d.Device.Info.Provider == RemoteProviderName) ? devs.Count : 1;
+    }
+
+    /// <summary>Provider name of segment-worker devices (<c>Sharplight.Distributed.RemoteProvider.ProviderName</c>).</summary>
+    private const string RemoteProviderName = "remote";
 
     private sealed class Prepared(LlmChatModelLoader owner, LlmModel model, ModelFootprint fp, long headBytes, long visionBytes, bool media,
         IReadOnlyList<MemoryRequirement> reqs, int lanes) : IPreparedModel

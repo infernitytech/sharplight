@@ -30383,9 +30383,15 @@ over the whole round including prefill, 10 rounds after a warm-up, median; ITL m
 | Qwen3-8B Q4_K_M, 2 GPUs | 16 | 1,699 / 1,707 | 1,286 / 1,270 | **0.75x** | 8.7 → 11.7 ms |
 | | 32 | 2,675 / 2,632 | 2,851 / 2,874 | 1.08x | 10.5 → 9.7 ms |
 | | 64 | 3,342 / 3,348 | **4,409 / 4,384** | 1.32x | 16.4 → 12.2 ms |
+| Qwen3-8B Q4_K_M, 2 GPUs, after #599 (§274.1) | 16 | 1,730 / 1,734 | 1,603 / 1,614 | 0.93x | 8.5 → 9.1 ms |
+| | 32 | 2,629 / 2,662 | 2,907 / 2,914 | 1.10x | 10.5 → 9.5 ms |
+| | 64 | 3,319 / 3,383 | **4,440 / 4,482** | 1.33x | 16.3 → 12.2 ms |
 | Qwen3-8B Q4_K_M, one GPU | 16 | 1,805 / 1,809 | 858 / 864 | 0.48x | 8.3 → 17.6 ms |
 | | 32 | 2,655 / 2,656 | 2,017 / 2,095 | 0.78x | 10.5 → 13.9 ms |
 | | 64 | 3,434 / 3,397 | 2,897 / 2,920 | 0.85x | 16.0 → 19.2 ms |
+| Qwen3-8B Q4_K_M, one GPU, after #599 (§274.1) | 16 | 1,817 / 1,807 | 1,099 / 1,098 | 0.61x | 8.3 → 13.6 ms |
+| | 32 | 2,665 / 2,680 | 2,030 / 2,020 | 0.76x | 10.5 → 14.6 ms |
+| | 64 | 3,427 / 3,423 | 2,898 / 2,885 | 0.85x | 16.0 → 19.4 ms |
 
 Lanes with as many slots each as the single batch (more slots in total), two GPUs, from the same runs:
 
@@ -30411,6 +30417,7 @@ Default: `microBatches` stays 1. The hosted / `ChatModelOptions.MicroBatches` la
 each)" column: it gains 1.08-1.42x at 32-64 slots but loses 25 % at 16 slots on the 8B (and would lose in one process). Configure
 `microBatches` = number of stages when each lane keeps ≥ 16 slots (better: raise `slots` with the lanes so each lane keeps the single batch's
 size, 1.66-1.86x); an automatic rule (lanes = stages while slots / lanes ≥ 16) is left until the 5-8-row cliff (#599) is gone.
+Superseded by §274.1: that rule is now the default.
 
 ```
 CUDA_VISIBLE_DEVICES=1 sharplight segment-worker <model> --provider cuda --listen 127.0.0.1:7191 &
@@ -30418,6 +30425,26 @@ CUDA_VISIBLE_DEVICES=0 PipelineBench <model> --workers 127.0.0.1:7191 --provider
   --gen 128 --reps 50 --prefill 128 --chunks 128 --tokens 8          # one GPU: the same without --workers
 bench/results/s442/run.sh ~/models/gguf/Qwen3-8B/Qwen3-8B-Q4_K_M.gguf q8b 1; python3 bench/results/s442/summary.py
 ```
+
+### 274.1 After #599 (#602): the 16-slot loss shrinks to 0.93x, so the automatic rule keeps 16 slots per lane and becomes the default
+
+Rerun of the 8B rows after #599 (§276: 5-8-row K-quant steps on the native gemm_kq, 8 rows 10.10 → 7.96 ms), same host, script and settings,
+two rounds (`OUT=bench/results/s602 bench/results/s442/run.sh ~/models/gguf/Qwen3-8B/Qwen3-8B-Q4_K_M.gguf q8b <round>`; logs in
+`bench/results/s602/`, table by `python3 bench/results/s442/summary.py bench/results/s602`). The "after #599" rows above.
+
+- The cliff is gone: in the pipeline's raw steps 8 rows now take as long as 16 (7.72-7.77 vs 7.73-8.09 ms per step in one process; the
+  worker stage 4.04 ms at 16 rows, 4.47 ms per execution with two groups of 8 in flight). Two lanes of 8 over two GPUs rise from 1,278 to
+  1,608 tok/s, but still give 0.93x of one lane of 16: a step of 8 rows costs what a step of 16 does, so two lanes of 8 at best produce what
+  one lane of 16 does, and the second lane's overhead (round trips, scheduling, the stages being unequal) is not recovered.
+- 32 and 64 slots are unchanged within noise (1.10x / 1.33x, §274: 1.08x / 1.32x); one GPU still only loses (0.61-0.85x; 16 slots 0.48 →
+  0.61x with the cliff gone).
+- So "≥ 8 slots per lane" would lose 7 % at 16 slots, while "≥ 16 slots per lane" picks two lanes exactly where they gain (32 slots 1.10x,
+  64 slots 1.33x; Qwen3-0.6B Q8_0 1.12x / 1.42x, and 1.20x already at 16 slots, which the rule leaves at one lane).
+
+Default since #602: `ChatModelOptions.MicroBatches` / hosted `microBatches` / `serve --micro-batches` = 0 means automatic
+(`ChatModelOptions.AutomaticMicroBatches`): over a pipeline with a remote segment worker, lanes = min(stages, slots / 16), at least 1; one
+lane in one process (lanes only cost there) and over local devices only (in-process multi-GPU splits are unmeasured). An explicit count still
+wins (1 = one lane). Speculative decoding keeps one lane.
 
 ## 275. Arena placement (#597): no refinement of §272's ancestor rule recovers yolo11n-face without losing elsewhere; the head pairing is the greedy batcher's, so §272's rule stays (RTX PRO 4500 Blackwell, CUDA) (2026-12-01)
 
@@ -30505,7 +30532,7 @@ Gemma 4 31B Q4_K_M (round 1 all forms, round 2 the first two; `bench/results/s59
   11.72 / 12.16 ms (`bench/results/s599/q8b-q8_0.txt`, two runs within 0.02 ms). Q5_K is covered by the tests only (no Q5_K-heavy model here).
 - Engine lanes of 8 slots (§274's case, one GPU, `--slots 16 --sizes 8,16 --groups 1,2 --engine 16`; `bench/results/s599/q8b-one-gpu-s16.txt`):
   2 lanes of 8: 857.5 → 1,093.7 tok/s (+28 %, ITL 17.65 → 13.68 ms); the two-lane step at 16 rows 15.30 → 13.46 ms; one lane of 16 unchanged
-  (1,805 → 1,818 tok/s). The two-GPU pipeline row of §274 (0.75x at 16 slots) is left to #602.
+  (1,805 → 1,818 tok/s). The two-GPU pipeline row of §274 (0.75x at 16 slots): 0.93x after this fix, §274.1 (#602).
 - Tests (CUDA, `SHARPLIGHT_TEST_PROVIDER=cuda`): `KQuantDecodeGemmTests` with new 5-8-row cases (`WideProjection`, `WideQkvProjections`,
   `GatedProjection`; their compiles hold no `gemm_sk` any more, with `SHARPLIGHT_NATIVE_KQ_MIN_ROWS=9` they do) and `DualGemmTests` 64/64,
   Cuda.Tests `*KQuant*` (with new 5-8-row `KQuantGatedProjectionMatchesTheCpu` cases) 22/22, `RowInvarianceTests` 396/396,

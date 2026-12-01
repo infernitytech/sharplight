@@ -138,8 +138,10 @@ and detokenization, and the embedding lookup of the next step runs on the first 
   chats: 150 → 202 tok/s with two lanes, ITL 50 → 36 ms (benchmarks §217). On GPUs (two RTX PRO 4500, one per stage, §274) a decode step
   barely shrinks with its rows, so lanes pay when each keeps a large batch: lanes of as many slots as one lane had (more slots in total) give
   1.66x (Qwen3-8B Q4_K_M) to 1.86x (Qwen3-0.6B) of one lane; halving 64 slots into two lanes 1.32-1.42x, 32 slots 1.08-1.12x, and 16 slots
-  of the 8B 0.75x (8-row steps are slower than 16-row steps there). Use as many lanes as stages and give each lane at least 16 slots
-  (`microBatches` stays 1 by default); in one process lanes only cost memory and speed. Lanes do not speculate.
+  of the 8B 0.93x (an 8-row step costs what a 16-row step does; 0.75x before #599, §274.1). The default (`microBatches` 0, automatic,
+  `ChatModelOptions.AutomaticMicroBatches`) therefore runs as many lanes as stages while each lane keeps at least 16 slots (fewer lanes
+  otherwise, at least one) when the placement has a segment worker, and one lane in one process, where lanes only cost memory and speed;
+  local multi-device splits keep one lane (unmeasured). An explicit count wins (`1` = one lane). Lanes do not speculate.
 
 ### Transport
 

@@ -37,9 +37,23 @@ public sealed class ChatModelOptions
     /// Decode micro-batches: scheduler lanes of the model's engine, each with its own decoder over <c>Slots / MicroBatches</c> slots (and its
     /// share of the paged KV cache), stepping as soon as its previous step returned (<see cref="InferenceEngine(IReadOnlyList{IBatchDecoder}, ITokenizer, EngineOptions?)"/>).
     /// Over a pipeline of stages (remote segment workers, docs/multinode.md) the lanes' steps overlap on the stages; in one process on one
-    /// device they only cost the other lanes' activation memory. Default 1. Ignored (one lane) for speculative decoding.
+    /// device they only cost the other lanes' activation memory. 0 (default): automatic, <see cref="AutomaticMicroBatches"/> over the
+    /// placement's pipeline stages when one of them is a remote segment worker, else one lane. Ignored (one lane) for speculative decoding.
     /// </summary>
-    public int MicroBatches { get; set; } = 1;
+    public int MicroBatches { get; set; }
+
+    /// <summary>Slots each lane of the automatic micro-batch rule keeps at least (benchmarks §274.1).</summary>
+    public const int AutomaticLaneSlots = 16;
+
+    /// <summary>
+    /// The automatic decode micro-batches (<see cref="MicroBatches"/> = 0): one lane per pipeline stage while every lane keeps at least
+    /// <see cref="AutomaticLaneSlots"/> slots, else as many lanes as keep that many, at least one. On GPU stages a decode step barely shrinks
+    /// with its rows, so lanes of half a 16-slot batch lose (Qwen3-8B Q4_K_M over two GPUs: 0.93x) while lanes of 16 and 32 slots gain
+    /// 1.11x and 1.34x (benchmarks §274.1).
+    /// </summary>
+    /// <param name="slots">Slots of the model's engine.</param>
+    /// <param name="stages">Pipeline stages that run concurrently (1 in one process).</param>
+    public static int AutomaticMicroBatches(int slots, int stages) => Math.Max(1, Math.Min(stages, slots / AutomaticLaneSlots));
     /// <summary>Scheduler settings of the model's engine.</summary>
     public EngineOptions Engine { get; set; } = new();
     /// <summary>Name reported by the API is the registration name; the other settings (chat template override, tool formats, default max tokens) apply.</summary>

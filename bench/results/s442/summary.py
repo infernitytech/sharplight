@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Tables of bench/results/s442: engine tok/s / ITL per model, slots, lanes, form and round."""
 import glob, os, re, sys
-d = os.path.dirname(os.path.abspath(__file__))
+d = sys.argv[1] if len(sys.argv) > 1 else os.path.dirname(os.path.abspath(__file__))  # e.g. bench/results/s602
 rows = {}
 for f in sorted(glob.glob(os.path.join(d, "*-r*.txt"))):
     m = re.match(r"(\w+)-(pipeline|one-gpu)-s(\d+)-r(\d+)\.txt", os.path.basename(f))
