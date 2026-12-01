@@ -1,0 +1,10 @@
+yolo11n-face           SHARPLIGHT_CUDA_GRAPH_EDGES=0: min 0.597 med 0.598 | -: min 0.577 med 0.578 | -3.3 %
+yolov8n-seg            SHARPLIGHT_CUDA_GRAPH_EDGES=0: min 0.725 med 0.737 | -: min 0.697 med 0.718 | -2.6 %
+scrfd-10g              SHARPLIGHT_CUDA_GRAPH_EDGES=0: min 0.873 med 0.874 | -: min 0.842 med 0.844 | -3.4 %
+fasterrcnn-12-photo    SHARPLIGHT_CUDA_GRAPH_EDGES=0: min 5.568 med 5.575 | -: min 5.368 med 5.377 | -3.6 %
+maskrcnn-12-photo      SHARPLIGHT_CUDA_GRAPH_EDGES=0: min 10.252 med 10.268 | -: min 10.153 med 10.170 | -1.0 %
+dpt-hybrid-midas       SHARPLIGHT_CUDA_GRAPH_EDGES=0: min 5.907 med 5.912 | -: min 5.859 med 5.870 | -0.7 %
+yolov3-12              SHARPLIGHT_CUDA_GRAPH_EDGES=0: min 1.511 med 1.513 | -: min 1.497 med 1.499 | -0.9 %
+resnet101-duc-12       SHARPLIGHT_CUDA_GRAPH_EDGES=0: min 17.506 med 17.519 | -: min 17.412 med 17.434 | -0.5 %
+retinanet-9            SHARPLIGHT_CUDA_GRAPH_EDGES=0: min 3.561 med 3.563 | -: min 3.377 med 3.382 | -5.1 %
+yolov10n               SHARPLIGHT_CUDA_GRAPH_EDGES=0: min 0.602 med 0.602 | -: min 0.577 med 0.577 | -4.2 %

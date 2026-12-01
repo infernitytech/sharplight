@@ -19,6 +19,60 @@ public sealed class HazardOrderTests
     [InlineData(4, 900, 64)]
     public void MatchesReference(int seed, int count, int bufferCount)
     {
+        var launches = RandomProgram(seed, count, bufferCount);
+        var bindings = new Bindings(new Dictionary<string, long>());
+        var expected = Reference(launches);
+        var actual = HazardTracker.Order(launches, bindings, reorder: true).Select(o => (o.Index, o.BarrierBefore)).ToList();
+        Assert.Equal(expected, actual);
+        var cached = HazardTracker.Order(launches, bindings, reorder: true, [], 0).Select(o => (o.Index, o.BarrierBefore)).ToList();
+        Assert.Equal(expected, cached);
+    }
+
+    /// <summary>
+    /// <see cref="HazardTracker.Dependencies"/> on random programs in their reordered order: every conflicting pair is ordered through the
+    /// edges (the later launch reaches the earlier one), every edge is a conflict, and no edge is implied by the others (CUDA graph edges, #603).
+    /// </summary>
+    [Theory]
+    [InlineData(5, 40, 3)]
+    [InlineData(6, 300, 6)]
+    [InlineData(7, 600, 24)]
+    [InlineData(8, 900, 64)]
+    public void DependenciesOrderEveryConflict(int seed, int count, int bufferCount)
+    {
+        var program = RandomProgram(seed, count, bufferCount);
+        var launches = HazardTracker.Order(program, new Bindings(new Dictionary<string, long>()), reorder: true).Select(o => o.Launch).ToList();
+        var dependencies = HazardTracker.Dependencies(launches);
+        int n = launches.Count;
+        var reach = new HashSet<int>[n];
+        for (int j = 0; j < n; j++)
+        {
+            reach[j] = [];
+            foreach (int d in dependencies[j])
+            {
+                Assert.True(d < j);
+                Assert.True(Conflict(launches[d], launches[j]), $"edge {d} -> {j} is no conflict");
+                reach[j].Add(d);
+                reach[j].UnionWith(reach[d]);
+            }
+
+            foreach (int d in dependencies[j])
+            {
+                Assert.False(dependencies[j].Any(o => o != d && reach[o].Contains(d)), $"edge {d} -> {j} is implied by another edge");
+            }
+
+            for (int i = 0; i < j; i++)
+            {
+                if (Conflict(launches[i], launches[j]))
+                {
+                    Assert.True(reach[j].Contains(i), $"conflict {i} -> {j} is not ordered");
+                }
+            }
+        }
+    }
+
+    /// <summary>A random launch list with shared buffers, overlapping ranges and write groups.</summary>
+    private static List<KernelLaunch> RandomProgram(int seed, int count, int bufferCount)
+    {
         var random = new Random(seed);
         var buffers = Enumerable.Range(0, bufferCount)
             .Select(i => new BufferDecl { Id = i, Kind = BufferKind.Activations, Name = $"b{i}", Bytes = 4096 })
@@ -32,7 +86,7 @@ public sealed class HazardOrderTests
             return new BufferRange(buffers[random.Next(bufferCount)], start, start + random.Next(1, 16) * 64);
         }
 
-        var launches = Enumerable.Range(0, count).Select(i => new KernelLaunch
+        return Enumerable.Range(0, count).Select(i => new KernelLaunch
         {
             Name = $"l{i}",
             Variants = [variant],
@@ -41,14 +95,13 @@ public sealed class HazardOrderTests
             Writes = [.. Enumerable.Range(0, random.Next(1, 3)).Select(_ => Range())],
             WriteGroup = random.Next(4) == 0 ? groups[random.Next(2)] : null,
         }).ToList();
-
-        var bindings = new Bindings(new Dictionary<string, long>());
-        var expected = Reference(launches);
-        var actual = HazardTracker.Order(launches, bindings, reorder: true).Select(o => (o.Index, o.BarrierBefore)).ToList();
-        Assert.Equal(expected, actual);
-        var cached = HazardTracker.Order(launches, bindings, reorder: true, [], 0).Select(o => (o.Index, o.BarrierBefore)).ToList();
-        Assert.Equal(expected, cached);
     }
+
+    /// <summary>True when <paramref name="later"/> must run after <paramref name="earlier"/> (read after write, write after read or write).</summary>
+    private static bool Conflict(KernelLaunch earlier, KernelLaunch later)
+        => later.Reads.Any(r => earlier.Writes.Any(w => w.Overlaps(r)))
+           || later.Writes.Any(w => earlier.Writes.Any(o => o.Overlaps(w) && (earlier.WriteGroup is null || !ReferenceEquals(earlier.WriteGroup, later.WriteGroup)))
+                                    || earlier.Reads.Any(r => r.Overlaps(w)));
 
     /// <summary>The original placement: pending accesses as lists, every check against the union of a batch's or the deferred launches' accesses.</summary>
     private static List<(int Index, bool BarrierBefore)> Reference(List<KernelLaunch> launches)

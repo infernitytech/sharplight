@@ -30400,3 +30400,67 @@ Gemma 4 31B Q4_K_M (round 1 all forms, round 2 the first two; `bench/results/s59
   Cuda.Tests `*KQuant*` (with new 5-8-row `KQuantGatedProjectionMatchesTheCpu` cases) 22/22, `RowInvarianceTests` 396/396,
   `VerificationRowInvarianceTests` + `SpeculativeRowInvarianceTests` 14 passed (12 skipped: models not on this host).
 - Not measured: the RTX PRO 6000 (188 SMs, #600) and Ada, where the matvec keeps 5-8 rows (#446) and nothing changes (#601).
+
+## 277. CUDA graph edges instead of barrier-batch joins (#603): each captured launch waits only for the launches it conflicts with; YOLO heads / detectors -2.6 to -5.1 % GPU time, every surveyed model faster, outputs identical (RTX PRO 4500 Blackwell, CUDA) (2026-12-01)
+
+Follow-up of §275, which traced the ±1-2 % swings of yolo11n-face / yolov8n-seg with arena placement to the pairing of launches in
+`HazardTracker.Order`'s greedy barrier batches. Files: `bench/results/s603/` (`run.sh`, `ab.txt`, `exact.txt`, `decode.txt`,
+`arena-arms.txt`, the batch-cost model in `model/`, the measuring prototype in `instrument.patch`; dumps: artifact
+`bench/issue-603-hazard-order-dumps.tar.gz`).
+
+### 277.1 Batch filling is not the lever
+
+The prototype dumped each arm's order with buffer accesses (`SHARPLIGHT_TMP603_DUMP`) and per-launch times from 20 back-to-back repeats in
+profile mode (`SHARPLIGHT_TMP603_TIMES`; one-off profiled times are 4-5x too long: the GPU idles between them). Cost model of a captured graph:
+Σ over batches of the slowest launch. It ranks yolo11n-face's four #597 arms as measured (§275: 0.590 / 0.596 / 0.586 / 0.592 ms;
+model 601.5 / 607.7 / 596.2 / 601.5 µs), not yolov8n-seg's (its 135 µs ConvTranspose shares the GPU with whatever runs beside it).
+- The greedy filling is near the best batch schedule: single-launch moves within each launch's slack lower the model by 0.2 % on
+  yolo11n-face and 1-2 % on yolov8n-seg (`model/localsearch.py`). Duration-aware filling has little to win.
+- The arms differ in the weighted critical path (yolo11n-face §272 589.9 µs, `direct` 575.9, §271 577.9): placement adds or removes
+  write-after-read edges on it. Greedy batches sit ~18 µs above it in every arm: that is the joins, where a launch waits for the slowest
+  launch of the previous batch although it needs none of its results.
+
+### 277.2 Change
+
+`CudaSegment.LaunchWithEdges` (default for captured graphs with lanes, up to 8192 launches; `SHARPLIGHT_CUDA_GRAPH_EDGES=0` = §253's
+batches): `HazardTracker.Dependencies` gives each launch, in the batches' order, the earlier launches it conflicts with, transitively reduced
+(bit sets of ancestors). Launches go on the stream whose last launch is their latest dependency, else on the stream idle longest (segment
+stream + 3 lanes); dependencies on other streams become `cuStreamWaitEvent` on per-launch `CudaConcurrentLanes.Edge` events, i.e. graph
+edges. Library GEMMs (one cuBLASLt workspace) also wait for the previous one. A launch stays a programmatic dependent only where it follows
+its sole dependency on the same stream without other waits. Vulkan and Metal keep their barrier batches (`Order` is unchanged).
+
+### 277.3 Results (b1, fast precision, GPU min / median ms over 5 rounds, `ab.txt`)
+
+| model | batches | edges | median |
+|---|---|---|---|
+| yolo11n-face | 0.597 / 0.598 | 0.577 / 0.578 | -3.3 % |
+| yolov8n-seg | 0.725 / 0.737 | 0.697 / 0.718 | -2.6 % |
+| scrfd-10g | 0.873 / 0.874 | 0.842 / 0.844 | -3.4 % |
+| yolov10n | 0.602 / 0.602 | 0.577 / 0.577 | -4.2 % |
+| fasterrcnn-12-photo | 5.568 / 5.575 | 5.368 / 5.377 | -3.6 % |
+| maskrcnn-12-photo | 10.25 / 10.27 | 10.15 / 10.17 | -1.0 % |
+| retinanet-9 | 3.561 / 3.563 | 3.377 / 3.382 | -5.1 % |
+| dpt-hybrid-midas | 5.907 / 5.912 | 5.859 / 5.870 | -0.7 % |
+| yolov3-12 | 1.511 / 1.513 | 1.497 / 1.499 | -0.9 % |
+| resnet101-duc-12 | 17.51 / 17.52 | 17.41 / 17.43 | -0.5 % |
+
+The model predicted -2.9 % for yolo11n-face (critical path) and measured -3.3 %. Outputs are bit-identical to the build before
+(`exact.txt`, all ten models) and every run's error equals the batches' arm. LLM decode steps (BatchBench, 4 slots, sizes 1 / 4) are
+unchanged: Qwen3-0.6B Q8_0 1.41 / 1.76 ms, Qwen3-8B Q4_K_M 6.70 / 7.41-7.47 ms GPU in both arms (`decode.txt`): decode chains have few
+independent launches.
+
+### 277.4 Placement under edges (`arena-arms.txt`, medians of 5 rounds)
+
+| model | §271 rule | §272 (main) | direct | direct + fallback |
+|---|---|---|---|---|
+| yolo11n-face | 0.570 | 0.578 | **0.565** | 0.570 |
+| yolov8n-seg | **0.692** | 0.713 | 0.720 | **0.692** |
+
+Every arm is 2.5-4 % faster than under batches, but placement still moves the critical path (2-4 %): edges remove the batch-pairing part
+of the sensitivity, not the write-after-read edges themselves. Under edges §271's rule beats §272's on both heads, so the arena rules need
+re-measuring across the survey (follow-up #605).
+
+### 277.5 Tests
+
+`HazardOrderTests.DependenciesOrderEveryConflict` (no device: every conflict reachable through the edges, every edge a conflict, none
+implied by the others); Sharplight.Cuda.Tests 167 (159 passed, 8 skipped).

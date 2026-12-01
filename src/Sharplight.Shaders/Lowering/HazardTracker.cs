@@ -197,4 +197,49 @@ internal sealed class HazardTracker
 
         return order;
     }
+
+    /// <summary>
+    /// The launches each of <paramref name="launches"/> (in the order they run, e.g. from <see cref="Order(IReadOnlyList{KernelLaunch}, Bindings, bool)"/>)
+    /// must wait for: the earlier launches it conflicts with (reads what they write, or writes what they read or write outside a shared
+    /// write group), less those another of them already waits for, directly or not. A provider that runs every launch once these are done
+    /// (CUDA graph edges, #603) keeps every order the barrier batches keep, without the batches' joins: a launch does not wait for the
+    /// slowest launch of the previous batch unless it needs its results.
+    /// </summary>
+    /// <returns>Per launch, the positions in <paramref name="launches"/> it waits for, latest first.</returns>
+    public static int[][] Dependencies(IReadOnlyList<KernelLaunch> launches)
+    {
+        int n = launches.Count;
+        var conflicts = new LaunchConflicts(launches, remember: false);
+        int words = (n + 63) / 64;
+        // Bit sets of each launch's ancestors (direct and indirect dependencies): a conflict with an ancestor is already ordered.
+        var ancestors = new ulong[n][];
+        var dependencies = new int[n][];
+        var chosen = new List<int>();
+        for (int later = 0; later < n; later++)
+        {
+            var mine = new ulong[words];
+            chosen.Clear();
+            // Latest first: an earlier launch reached through a later dependency needs no edge of its own.
+            for (int earlier = later - 1; earlier >= 0; earlier--)
+            {
+                if ((mine[earlier >> 6] & (1UL << (earlier & 63))) != 0 || !conflicts.Compute(later, earlier))
+                {
+                    continue;
+                }
+
+                chosen.Add(earlier);
+                mine[earlier >> 6] |= 1UL << (earlier & 63);
+                var theirs = ancestors[earlier];
+                for (int w = 0; w < (earlier >> 6) + 1; w++)
+                {
+                    mine[w] |= theirs[w];
+                }
+            }
+
+            ancestors[later] = mine;
+            dependencies[later] = [.. chosen];
+        }
+
+        return dependencies;
+    }
 }

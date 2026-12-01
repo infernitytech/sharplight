@@ -6,7 +6,8 @@ namespace Sharplight.Cuda;
 /// Side streams of a graph capture (the device lends one set to one segment's capture at a time) that let a captured step graph run
 /// independent launches side by side: <see cref="Fork"/> makes every lane wait for the work queued so far on the main stream, launches then
 /// go to <see cref="Stream"/>, and <see cref="Join"/> makes the main stream wait for the lanes used since the fork. Inside a stream capture these event records and waits become the edges of the
-/// graph, so the launches between a fork and its join are parallel branches of one graph node set.
+/// graph, so the launches between a fork and its join are parallel branches of one graph node set. <see cref="Edge"/> events order single
+/// launches on different lanes (a captured graph's edges between them).
 /// </summary>
 internal sealed unsafe class CudaConcurrentLanes : IDisposable
 {
@@ -16,6 +17,8 @@ internal sealed unsafe class CudaConcurrentLanes : IDisposable
     private readonly nint[] _streams = new nint[LaneCount];
     private readonly nint[] _done = new nint[LaneCount];
     private readonly bool[] _used = new bool[LaneCount];
+    /// <summary>Events marking launches that launches on other streams wait for (<see cref="Edge"/>), kept for the next captures.</summary>
+    private readonly List<nint> _edges = [];
     private nint _fork;
 
     /// <summary>Creates the side streams and their events (the caller has the device's context current).</summary>
@@ -78,9 +81,31 @@ internal sealed unsafe class CudaConcurrentLanes : IDisposable
         }
     }
 
+    /// <summary>
+    /// Event <paramref name="slot"/> of the set that marks single launches for waits on other streams (graph edges between two lanes' launches);
+    /// created on first use and kept with the lanes.
+    /// </summary>
+    public nint Edge(int slot)
+    {
+        while (_edges.Count <= slot)
+        {
+            nint created;
+            CudaApi.Check(CudaApi.cuEventCreate(&created, CudaApi.EventDisableTiming), "cuEventCreate");
+            _edges.Add(created);
+        }
+
+        return _edges[slot];
+    }
+
     /// <inheritdoc />
     public void Dispose()
     {
+        foreach (var edge in _edges)
+        {
+            CudaApi.cuEventDestroy(edge);
+        }
+
+        _edges.Clear();
         for (int i = 0; i < LaneCount; i++)
         {
             if (_done[i] != 0)

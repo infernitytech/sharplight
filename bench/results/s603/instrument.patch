@@ -1,0 +1,407 @@
+diff --git a/bench/onnx/OnnxBench/ModelBench.cs b/bench/onnx/OnnxBench/ModelBench.cs
+index 532f2dff8..0335efbdc 100644
+--- a/bench/onnx/OnnxBench/ModelBench.cs
++++ b/bench/onnx/OnnxBench/ModelBench.cs
+@@ -317,11 +317,16 @@ internal sealed class ModelBench(BenchArguments arguments, ReferenceManifest man
+             segment.ResetProfile();
+         }
+ 
+-        for (int i = 0; i < 3; i++)
++        for (int i = 0; i < 10; i++)
+         {
+             compiled.Run(run);
+         }
+ 
++        if (Environment.GetEnvironmentVariable("SHARPLIGHT_TMP603_TIMES") is { } tmpTimes)
++        {
++            File.WriteAllLines(tmpTimes, cudaSegments.SelectMany(s => s.TmpTimes.OrderBy(kv => kv.Key).Select(kv => $"{s.Segment.Index} {kv.Key} {kv.Value * 1000:F2}")));
++        }
++
+         result["profile"] = string.Join("\n", vulkanSegments.Select(s => s.ProfileReport(ProfileTop)).Concat(cudaSegments.Select(s => s.ProfileReport(ProfileTop))));
+     }
+ 
+diff --git a/src/Sharplight.Cuda/CudaConcurrentLanes.cs b/src/Sharplight.Cuda/CudaConcurrentLanes.cs
+index 7eb875c1f..75dc08989 100644
+--- a/src/Sharplight.Cuda/CudaConcurrentLanes.cs
++++ b/src/Sharplight.Cuda/CudaConcurrentLanes.cs
+@@ -78,9 +78,31 @@ internal sealed unsafe class CudaConcurrentLanes : IDisposable
+         }
+     }
+ 
++    private readonly List<nint> _events = [];
++
++    /// <summary>TEMP (#603): at least <paramref name="count"/> per-launch events.</summary>
++    public void EnsureEvents(int count)
++    {
++        while (_events.Count < count)
++        {
++            nint e;
++            CudaApi.Check(CudaApi.cuEventCreate(&e, CudaApi.EventDisableTiming), "cuEventCreate");
++            _events.Add(e);
++        }
++    }
++
++    /// <summary>TEMP (#603): the event of launch <paramref name="index"/>.</summary>
++    public nint Event(int index) => _events[index];
++
+     /// <inheritdoc />
+     public void Dispose()
+     {
++        foreach (var e in _events)
++        {
++            CudaApi.cuEventDestroy(e);
++        }
++
++        _events.Clear();
+         for (int i = 0; i < LaneCount; i++)
+         {
+             if (_done[i] != 0)
+diff --git a/src/Sharplight.Cuda/CudaRecordedLaunch.cs b/src/Sharplight.Cuda/CudaRecordedLaunch.cs
+index a78c362fd..aa4d13aa4 100644
+--- a/src/Sharplight.Cuda/CudaRecordedLaunch.cs
++++ b/src/Sharplight.Cuda/CudaRecordedLaunch.cs
+@@ -11,4 +11,11 @@ namespace Sharplight.Cuda;
+ /// <param name="BarrierBefore">The launch conflicts with a launch since the previous barrier (its hazard batch starts here), so a captured
+ /// graph runs it after every launch before it; launches of one batch may run side by side.</param>
+ internal sealed record CudaRecordedLaunch(string Name, string ProfileName, CudaKernel Kernel, uint GridX, uint GridY, uint GridZ, byte[] Arguments,
+-    bool BarrierBefore = true);
++    bool BarrierBefore = true)
++{
++    /// <summary>TEMP (#603): program index.</summary>
++    public int TmpIndex { get; init; }
++
++    /// <summary>TEMP (#603): positions of the launches this one waits for.</summary>
++    public int[]? Deps { get; init; }
++}
+diff --git a/src/Sharplight.Cuda/CudaSegment.cs b/src/Sharplight.Cuda/CudaSegment.cs
+index d36951217..c68af5f7f 100644
+--- a/src/Sharplight.Cuda/CudaSegment.cs
++++ b/src/Sharplight.Cuda/CudaSegment.cs
+@@ -313,6 +313,9 @@ public sealed unsafe class CudaSegment : IStreamedSegment, IPartialOutputSegment
+     /// <summary>Accumulated GPU time per launch name (key: "&lt;launch&gt; T=&lt;tokens&gt;").</summary>
+     public Dictionary<string, (double Ms, int Count, double MinMs)> ProfileData { get; } = [];
+ 
++    /// <summary>TEMP (#603): minimum profiled ms per program launch index.</summary>
++    public Dictionary<int, double> TmpTimes { get; } = [];
++
+     /// <summary>Clears <see cref="ProfileData"/>.</summary>
+     public void ResetProfile() => ProfileData.Clear();
+ 
+@@ -1494,7 +1497,11 @@ public sealed unsafe class CudaSegment : IStreamedSegment, IPartialOutputSegment
+             QueueInputCopies(bindings);
+             CudaApi.Check(CudaApi.cuEventRecordWithFlags(_start, _stream, CudaApi.EventRecordExternal), "cuEventRecordWithFlags");
+             _previousOneWave = false;
+-            if (lanes is not null)
++            if (lanes is not null && recording.Length > 0 && recording[0].Deps is not null)
++            {
++                LaunchDag(recording, lanes);
++            }
++            else if (lanes is not null)
+             {
+                 LaunchBatches(recording, lanes);
+             }
+@@ -1611,8 +1618,18 @@ public sealed unsafe class CudaSegment : IStreamedSegment, IPartialOutputSegment
+         // The order cache holds the program's launch list only (other lists, such as state copies, are ordered afresh).
+         var ordered = ReferenceEquals(launches, _program.Launches) ? HazardTracker.Order(launches, bindings, reorder, _orders, 0)
+             : HazardTracker.Order(launches, bindings, reorder);
+-        foreach (var (item, _, variant, barrierBefore) in ordered)
++        var recordedItems = new List<KernelLaunch>(launches.Count);
++        var tmpDump = ReferenceEquals(launches, _program.Launches) ? Sharplight.Runtime.FeatureToggles.Read("SHARPLIGHT_TMP603_DUMP") : null;
++        var tmpSb = tmpDump is null ? null : new System.Text.StringBuilder($"# segment {Segment.Index} launches {ordered.Count} reorder {reorder}\n");
++        foreach (var (item, tmpIndex, variant, barrierBefore) in ordered)
+         {
++            if (tmpSb is not null)
++            {
++                var g0 = variant.Grid(bindings);
++                string R(IReadOnlyList<BufferRange> rs) => string.Join(",", rs.Select(r => $"{r.Buffer.Name}#{System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(r.Buffer)}[{r.Start}-{r.End})"));
++                tmpSb.AppendLine($"{(barrierBefore ? "|" : " ")} {tmpIndex} {g0.X}x{g0.Y}x{g0.Z} {variant.Kernel.EntryPoint} G={(item.WriteGroup is null ? "-" : item.WriteGroup.GetHashCode())} R={R(item.Reads)} W={R(item.Writes)} N={item.Name}");
++            }
++
+             barrierPending |= barrierBefore;
+             var grid = variant.Grid(bindings);
+             if (grid.X == 0 || grid.Y == 0 || grid.Z == 0)
+@@ -1622,7 +1639,8 @@ public sealed unsafe class CudaSegment : IStreamedSegment, IPartialOutputSegment
+ 
+             var kernel = _dev.Kernel(variant.Kernel);
+             recorded.Add(new CudaRecordedLaunch(item.Name, ProfileName(item.Name, variant.Kernel.EntryPoint), kernel, grid.X, grid.Y, grid.Z,
+-                PackArguments(item, bindings, kernel.TensorMaps), barrierPending));
++                PackArguments(item, bindings, kernel.TensorMaps), barrierPending) { TmpIndex = tmpIndex });
++            recordedItems.Add(item);
+             barrierPending = false;
+             if (launch)
+             {
+@@ -1630,6 +1648,20 @@ public sealed unsafe class CudaSegment : IStreamedSegment, IPartialOutputSegment
+             }
+         }
+ 
++        if (tmpSb is not null)
++        {
++            System.IO.File.AppendAllText(tmpDump!, tmpSb.ToString());
++        }
++
++        if (reorder && Sharplight.Runtime.FeatureToggles.Read("SHARPLIGHT_TMP603_DAG") == "1")
++        {
++            var deps = HazardTracker.Dependencies(recordedItems);
++            for (int i = 0; i < recorded.Count; i++)
++            {
++                recorded[i] = recorded[i] with { Deps = deps[i] };
++            }
++        }
++
+         return [.. recorded];
+     }
+ 
+@@ -1773,6 +1805,87 @@ public sealed unsafe class CudaSegment : IStreamedSegment, IPartialOutputSegment
+         }
+     }
+ 
++    /// <summary>TEMP (#603): launches each recorded launch after the launches it depends on only (graph edges instead of batch joins).</summary>
++    private void LaunchDag(CudaRecordedLaunch[] recording, CudaConcurrentLanes lanes)
++    {
++        int streams = CudaConcurrentLanes.LaneCount + 1;
++        var tail = new int[streams];
++        Array.Fill(tail, -1);
++        var streamOf = new int[recording.Length];
++        var known = new HashSet<int>[streams];
++        for (int s = 0; s < streams; s++)
++        {
++            known[s] = [];
++        }
++
++        lanes.Fork(_stream);
++        lanes.EnsureEvents(recording.Length);
++        int previousStream = 0;
++        for (int j = 0; j < recording.Length; j++)
++        {
++            var deps = recording[j].Deps!;
++            // The stream whose last launch is the latest dependency, else the least recently used one.
++            int chosen = -1;
++            foreach (int d in deps)
++            {
++                int s = streamOf[d];
++                if (tail[s] == d && (chosen < 0 || d > tail[chosen]))
++                {
++                    chosen = s;
++                }
++            }
++
++            if (chosen < 0)
++            {
++                chosen = 0;
++                for (int s = 1; s < streams; s++)
++                {
++                    if (tail[s] < tail[chosen])
++                    {
++                        chosen = s;
++                    }
++                }
++            }
++
++            nint stream = chosen == 0 ? _stream : lanes.Stream(chosen - 1);
++            bool waited = false;
++            foreach (int d in deps)
++            {
++                if (streamOf[d] != chosen || (tail[chosen] != d && !known[chosen].Contains(d)) )
++                {
++                    if (streamOf[d] == chosen)
++                    {
++                        continue;   // earlier on the same stream: ordered already
++                    }
++
++                    if (known[chosen].Contains(d))
++                    {
++                        continue;
++                    }
++
++                    CudaApi.Check(CudaApi.cuStreamWaitEvent(stream, lanes.Event(d), 0), "cuStreamWaitEvent");
++                    known[chosen].Add(d);
++                    waited = true;
++                }
++            }
++
++            bool single = !waited && deps.Length == 1 && tail[chosen] == deps[0] && chosen == previousStream;
++            if (!single)
++            {
++                _previousOneWave = false;
++            }
++
++            Launch(recording[j], stream);
++            CudaApi.Check(CudaApi.cuEventRecord(lanes.Event(j), stream), "cuEventRecord");
++            streamOf[j] = chosen;
++            tail[chosen] = j;
++            previousStream = chosen;
++        }
++
++        lanes.Join(_stream);
++        _previousOneWave = false;
++    }
++
+     private void Launch(CudaRecordedLaunch launch) => Launch(launch, _stream);
+ 
+     private void Launch(CudaRecordedLaunch launch, nint stream)
+@@ -1806,7 +1919,7 @@ public sealed unsafe class CudaSegment : IStreamedSegment, IPartialOutputSegment
+             _previousShared = kernel.SharedPerBlock * kernel.BlocksPerMultiprocessor;
+             _previousBlocks = blocks;
+             int result = dependent
+-                ? LaunchDependent(kernel, launch, &parameter)
++                ? LaunchDependent(kernel, launch, &parameter, stream)
+                 : CudaApi.cuLaunchKernel(kernel.Function, launch.GridX, launch.GridY, launch.GridZ, kernel.ThreadsX, kernel.ThreadsY, kernel.ThreadsZ,
+                     (uint)kernel.SharedBytes, stream, &parameter, null);
+             if (result != 0)
+@@ -1826,7 +1939,7 @@ public sealed unsafe class CudaSegment : IStreamedSegment, IPartialOutputSegment
+     /// it may start while that launch's last blocks run and waits for it at its entry. A driver without <c>cuLaunchKernelEx</c> switches
+     /// the device back to plain launches.
+     /// </summary>
+-    private int LaunchDependent(CudaKernel kernel, CudaRecordedLaunch launch, void** parameter)
++    private int LaunchDependent(CudaKernel kernel, CudaRecordedLaunch launch, void** parameter, nint stream)
+     {
+         var attribute = new CuLaunchAttribute { Id = CudaApi.LaunchAttributeProgrammaticStreamSerialization, Value = 1 };
+         var config = new CuLaunchConfig
+@@ -1838,7 +1951,7 @@ public sealed unsafe class CudaSegment : IStreamedSegment, IPartialOutputSegment
+             BlockY = kernel.ThreadsY,
+             BlockZ = kernel.ThreadsZ,
+             SharedMemoryBytes = (uint)kernel.SharedBytes,
+-            Stream = _stream,
++            Stream = stream,
+             Attributes = &attribute,
+             AttributeCount = 1,
+         };
+@@ -1850,7 +1963,7 @@ public sealed unsafe class CudaSegment : IStreamedSegment, IPartialOutputSegment
+         {
+             _dev.DependentLaunches = false;
+             return CudaApi.cuLaunchKernel(kernel.Function, launch.GridX, launch.GridY, launch.GridZ, kernel.ThreadsX, kernel.ThreadsY, kernel.ThreadsZ,
+-                (uint)kernel.SharedBytes, _stream, parameter, null);
++                (uint)kernel.SharedBytes, stream, parameter, null);
+         }
+     }
+ 
+@@ -1881,6 +1994,10 @@ public sealed unsafe class CudaSegment : IStreamedSegment, IPartialOutputSegment
+         {
+             double ms = Run(new ReadOnlySpan<CudaRecordedLaunch>(in launch));
+             total += ms;
++            var tmpRep = new CudaRecordedLaunch[20];
++            Array.Fill(tmpRep, launch);
++            double tmpMs = Run(tmpRep) / 20;
++            TmpTimes[launch.TmpIndex] = TmpTimes.TryGetValue(launch.TmpIndex, out var tmpMin) ? Math.Min(tmpMin, tmpMs) : tmpMs;
+             string name = $"{launch.ProfileName} {key}";
+             ProfileData[name] = ProfileData.TryGetValue(name, out var entry)
+                 ? (entry.Ms + ms, entry.Count + 1, Math.Min(entry.MinMs, ms))
+diff --git a/src/Sharplight.Shaders/DiagnosticSwitches.cs b/src/Sharplight.Shaders/DiagnosticSwitches.cs
+index 436fa2cce..f603c56b6 100644
+--- a/src/Sharplight.Shaders/DiagnosticSwitches.cs
++++ b/src/Sharplight.Shaders/DiagnosticSwitches.cs
+@@ -280,6 +280,9 @@ internal static class DiagnosticSwitches
+     /// </summary>
+     public static bool ArenaFreshAncestors { get; } = Read("SHARPLIGHT_ARENA_FRESH_ANCESTORS") != "0";
+ 
++    /// <summary>TEMP (#597) experiment mode.</summary>
++    public static string ArenaSettledMode { get; } = Read("SHARPLIGHT_ARENA_SETTLED_MODE") ?? "";
++
+     /// <summary>
+     /// Concatenations that repeat another one's in-place input at the same slice, with disjoint live ranges, reuse that concatenation's
+     /// buffer, so the shared input is written once (RAFT's update block, #565; off with <c>SHARPLIGHT_NO_SHARED_CONCAT_BUFFERS=1</c>).
+diff --git a/src/Sharplight.Shaders/Lowering/ActivationAllocator.cs b/src/Sharplight.Shaders/Lowering/ActivationAllocator.cs
+index 7c5a5d0b3..231554811 100644
+--- a/src/Sharplight.Shaders/Lowering/ActivationAllocator.cs
++++ b/src/Sharplight.Shaders/Lowering/ActivationAllocator.cs
+@@ -103,6 +103,18 @@ internal sealed class ActivationAllocator
+     /// </summary>
+     private long AwayFromFresh(long bytes, bool blocksOnly)
+     {
++        if (DiagnosticSwitches.ArenaSettledMode.Contains("fallback") && Settled is not null)
++        {
++            var keep = Settled;
++            Settled = null;
++            long first = AwayFromFresh(bytes, blocksOnly);
++            Settled = keep;
++            if (first >= 0)
++            {
++                return first;
++            }
++        }
++
+         _recent.RemoveAll(r => r.Level <= Level - FreshLevels);
+         _fresh.Clear();
+         foreach (var r in _recent)
+diff --git a/src/Sharplight.Shaders/Lowering/GraphLowerer.cs b/src/Sharplight.Shaders/Lowering/GraphLowerer.cs
+index 3838ca9aa..c3a2e3521 100644
+--- a/src/Sharplight.Shaders/Lowering/GraphLowerer.cs
++++ b/src/Sharplight.Shaders/Lowering/GraphLowerer.cs
+@@ -304,6 +304,16 @@ public sealed partial class GraphLowerer
+             return true;
+         }
+ 
++        if (DiagnosticSwitches.ArenaSettledMode.Contains("direct"))
++        {
++            return _unitInputs[_unitIndex].Contains(unit);
++        }
++
++        if (DiagnosticSwitches.ArenaSettledMode.Contains("prevlevel") && _unitLevels[unit] >= _unitLevels[_unitIndex] - 1)
++        {
++            return false;
++        }
++
+         if (_recentAncestors is null)
+         {
+             // Levels never rise along an input edge, so ancestors at level >= oldest are reached through such units only.
+diff --git a/src/Sharplight.Shaders/Lowering/HazardTracker.cs b/src/Sharplight.Shaders/Lowering/HazardTracker.cs
+index 12c5b5804..e4b2d1653 100644
+--- a/src/Sharplight.Shaders/Lowering/HazardTracker.cs
++++ b/src/Sharplight.Shaders/Lowering/HazardTracker.cs
+@@ -197,4 +197,43 @@ internal sealed class HazardTracker
+ 
+         return order;
+     }
++
++    /// <summary>
++    /// The launches each launch of <paramref name="launches"/> (in the order they run) must wait for: the earlier launches it conflicts with,
++    /// without those another chosen one already waits for (directly or not). Positions in the list.
++    /// </summary>
++    public static int[][] Dependencies(IReadOnlyList<KernelLaunch> launches)
++    {
++        int n = launches.Count;
++        var conflicts = new LaunchConflicts(launches);
++        int words = (n + 63) / 64;
++        var ancestors = new ulong[n][];
++        var deps = new int[n][];
++        var chosen = new List<int>();
++        for (int j = 0; j < n; j++)
++        {
++            var mine = new ulong[words];
++            chosen.Clear();
++            for (int i = j - 1; i >= 0; i--)
++            {
++                if ((mine[i >> 6] & (1UL << (i & 63))) != 0 || !conflicts.Conflict(j, i))
++                {
++                    continue;
++                }
++
++                chosen.Add(i);
++                mine[i >> 6] |= 1UL << (i & 63);
++                var theirs = ancestors[i];
++                for (int w = 0; w < words; w++)
++                {
++                    mine[w] |= theirs[w];
++                }
++            }
++
++            ancestors[j] = mine;
++            deps[j] = [.. chosen];
++        }
++
++        return deps;
++    }
+ }
+diff --git a/src/Sharplight.Shaders/Lowering/LaunchConflicts.cs b/src/Sharplight.Shaders/Lowering/LaunchConflicts.cs
+index 3c7dff5ab..c0645311a 100644
+--- a/src/Sharplight.Shaders/Lowering/LaunchConflicts.cs
++++ b/src/Sharplight.Shaders/Lowering/LaunchConflicts.cs
+@@ -54,7 +54,7 @@ internal sealed class LaunchConflicts
+     }
+ 
+     /// <summary>True when the launch at <paramref name="later"/> must not share a barrier batch with the one at <paramref name="earlier"/>.</summary>
+-    private bool Conflict(int later, int earlier)
++    public bool Conflict(int later, int earlier)
+     {
+         long pair = (long)later * (later - 1) / 2 + earlier;
+         if (_answers is not null)
