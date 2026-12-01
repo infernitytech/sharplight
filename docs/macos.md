@@ -210,6 +210,25 @@ The Vulkan suite ends with "Vulkan pipelines: N created in W s wall, S s summed,
 `store-own`, `memory`, `off` (Metal's per-user cache deleted before each) and `memory-warm` (kept); remove it once it has been read.
 A "0 cache seeds" in `store-restored` means that the restored cache had no blob (over 256 MB it is removed).
 
+#### Two IndexerTopK failures in the first run with #581: a one-off (#590)
+
+[46562521952](https://github.com/infernitytech/sharplight/actions/runs/46562521952) (fd0565ef, the first main run with the in-memory
+driver cache) had remaining 978 / 914 / **2** / 62 on MoltenVK. Both failed tests are the second `IndexerTopK` of a chain, which selects
+among the first one's candidate groups (`index_select` with `CAND_GROUP`), and both have -1 (an unfilled selection entry) where the CPU
+has a low position:
+
+- `CompressedKvTests.CompressedAttentionMatchesCpu("f32", 2, false, true, "multi", true)`: "multi step 4 output selection[36]: vulkan -1 != cpu 2"
+  (step 4 is the step where slot 0 starts over);
+- `SparseAttentionTests.IndexerTopKPoolAndForcedAcrossSteps("f16", 4, 32, 4, 16, 12, 3, 5, true)`: "step 6 output selection[72]: vulkan -1 != cpu 0"
+  (position 0 is a sink, which `CAND_FORCED` always picks).
+
+The next main run, [46571315969](https://github.com/infernitytech/sharplight/actions/runs/46571315969) (d3d6cdf8), has remaining at
+985 / 923 / 0 / 62. Its configuration is the same: in-memory cache, "4207 created in 396.7 s wall, 0 cache seeds", against 4207 / 400.9 s
+in 46562521952. Metal was green in both runs. So this is not a deterministic result of #581, and no commit between 08fb7c97 and fd0565ef
+touches `indexer.slang`, `radix_select.slang` or their lowering. On a read of `index_select` / `radix_select.slang`, every shared-memory
+handoff has a barrier. A reproduction would be needed to say more. If it shows up again, the next step is listed in #591.
+`read_ci_results.py --tests` output: artifacts `logs/macos-ci-582-run46562521952-tests.txt` and `logs/macos-ci-590-run46571315969-tests.txt`.
+
 #### MoltenVK core: about 247 failed tests, every run since #549 (#580)
 
 - **When it started:** 46317118261 (9f5d78a7) had core at 814 / 813 / 0 failed / 1 skipped. The runs between hit core's box and wrote no
