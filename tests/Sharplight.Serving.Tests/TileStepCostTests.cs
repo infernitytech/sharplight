@@ -215,4 +215,25 @@ public sealed class TileStepCostTests
 
         Assert.InRange(held.HeldMs(4)!.Value, 1.99, 2.01);
     }
+    [Fact]
+    public void HostStallsCountAtMostAQuarterOverThePrice()
+    {
+        // Steps of a 2-tile shape at 0.075 ms per row, then one that waited 35 ms for the host: it raises the price by at most a quarter of
+        // one step's share, so the small chunks keep winning against large ones at 0.1 ms per row.
+        var cost = new TileStepCost(128);
+        for (int i = 0; i < 4; i++)
+        {
+            Chunk(cost, 752, 0.10);
+        }
+
+        for (int i = 0; i < 8; i++)
+        {
+            Chunk(cost, 240, 0.075);
+        }
+
+        cost.Observe(16, 0, 12);
+        cost.Observe(16, 240, 12 + 240 * 0.075 + 35);
+        Assert.InRange(cost.MarginalRowMs(256)!.Value, 0.075, 0.075 * 1.25);
+        Assert.True(cost.PrefersSmallChunks(256, 768));
+    }
 }

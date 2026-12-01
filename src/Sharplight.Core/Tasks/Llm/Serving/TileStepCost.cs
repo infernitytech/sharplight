@@ -25,7 +25,7 @@ internal sealed class TileStepCost
     private const int MinChunkSteps = 2;
     /// <summary>Weight of a token-tile bucket's previous prompt-row sums per new step in that bucket.</summary>
     private const double ChunkDecay = 0.9;
-    /// <summary>Most a decode-only step counts in its row count's price, as a multiple of the price.</summary>
+    /// <summary>Most a decode-only step counts in its row count's price, and a prompt-bearing step in its tile count's price per row, as a multiple of the price.</summary>
     private const double DecodeStallCap = 1.25;
     /// <summary>Share of the larger chunks' price per row that smaller chunks must save to be chosen (<see cref="PrefersSmallChunks"/>).</summary>
     private const double MarginalMargin = 0.1;
@@ -256,6 +256,13 @@ internal sealed class TileStepCost
     {
         long tiles = Tiles(stepRows);
         var (extra, rows, steps) = _chunks.GetValueOrDefault(tiles);
+        if (steps >= MinChunkSteps && rows > 0)
+        {
+            // As for decode-only steps: a step that waited for the host's CPU share counts at most DecodeStallCap times the bucket's price
+            // (#674: one 67 ms step of a 32 ms shape on a loaded host made the next step take the large chunks).
+            extraMs = Math.Min(extraMs, DecodeStallCap * promptRows * Math.Max(0, extra) / rows);
+        }
+
         _chunks[tiles] = (ChunkDecay * extra + extraMs, ChunkDecay * rows + promptRows, steps + 1);
     }
 
