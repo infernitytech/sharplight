@@ -21,6 +21,13 @@ public sealed unsafe class MetalSegment : IStreamedSegment, IPartialOutputSegmen
     /// <summary>Most launches encoded into one command buffer; longer steps are committed as several command buffers in order.</summary>
     private const int MaxLaunchesPerCommandBuffer = 8192;
 
+    /// <summary>
+    /// Launches of a step's first command buffer, committed before the rest is encoded so that the GPU starts while the CPU encodes
+    /// (steps of more than twice as many launches, only with <c>SHARPLIGHT_MTL_ASYNC=1</c>; as llama.cpp's Metal backend commits its
+    /// first nodes at once).
+    /// </summary>
+    private const int FirstCommandBufferLaunches = 64;
+
     /// <summary>Bytes of weight data copied per call (rows of repacked weights stay whole).</summary>
     private const long WeightChunkBytes = 256L << 20;
 
@@ -33,7 +40,7 @@ public sealed unsafe class MetalSegment : IStreamedSegment, IPartialOutputSegmen
     /// <summary>State buffers another segment of the same graph allocated (and frees).</summary>
     private readonly HashSet<BufferDecl> _borrowedStates = [];
     /// <summary>Inputs copied from an earlier segment's output buffer instead of from <see cref="SetInput"/> (<see cref="TryForwardFrom"/>).</summary>
-    private readonly Dictionary<BufferDecl, (MetalBuffer Source, long SourceOffset)> _forwarded = [];
+    private readonly Dictionary<BufferDecl, (MetalBuffer Source, long SourceOffset, MetalSegment Owner)> _forwarded = [];
     private readonly Dictionary<string, MetalRecordedLaunch[]> _recorded = [];
     private readonly Queue<string> _recordOrder = new();
     /// <summary>With <see cref="CompileOptions.StreamWeights"/>: the weight buffers, copied in at every execution (see <see cref="StreamWeights"/>).</summary>
@@ -47,6 +54,12 @@ public sealed unsafe class MetalSegment : IStreamedSegment, IPartialOutputSegmen
     private bool _weightsResident;
     /// <summary>Every buffer the kernels may address, made resident for each encoder (pointer arguments are indirect references).</summary>
     private nint[] _resources = [];
+    /// <summary>The committed, not yet waited for work of this segment's graph (see <see cref="MetalDevice.PendingWork"/>).</summary>
+    private readonly MetalPendingWork _pending;
+    /// <summary>Orders the command buffers of one execution (<c>MTLFence</c>): buffers are untracked, so Metal does not order them.</summary>
+    private nint _fence;
+    private double _lastGpuMs;
+    private SegmentRunTimings _lastRunTimings;
     private bool _disposed;
 
     internal MetalSegment(MetalDevice dev, GraphSegment segment, KernelProgram program, CompileOptions options)
@@ -55,8 +68,15 @@ public sealed unsafe class MetalSegment : IStreamedSegment, IPartialOutputSegmen
         _program = program;
         _options = options;
         Segment = segment;
+        _pending = options.StateScope is { } pendingScope ? dev.PendingWork.GetValue(pendingScope, _ => new MetalPendingWork()) : new MetalPendingWork();
         try
         {
+            _fence = ObjCRuntime.Send(dev.Properties.Handle, Selectors.NewFence);
+            if (_fence == 0)
+            {
+                throw new InvalidOperationException($"Metal device {dev.Info.Name}: no fence.");
+            }
+
             if (options.StreamWeights && options.SparseExpertSlots > 0)
             {
                 throw new NotSupportedException("Metal does not compile sparse expert segments (CompileOptions.SparseExpertSlots).");
@@ -117,7 +137,7 @@ public sealed unsafe class MetalSegment : IStreamedSegment, IPartialOutputSegmen
 
     /// <summary>
     /// Adds the device sums of the input statistics to their entries and zeroes them (<see cref="Runtime.MatMulInputStatistics.Flush"/>).
-    /// Executions wait for their command buffers and the buffers are in shared storage, so the sums are read in place.
+    /// The buffers are in shared storage, so the sums are read in place once the pending execution is done.
     /// </summary>
     private void FlushInputStatistics()
     {
@@ -126,6 +146,7 @@ public sealed unsafe class MetalSegment : IStreamedSegment, IPartialOutputSegmen
             return;
         }
 
+        _pending.Wait();
         FlushInputStatisticsNow();
     }
 
@@ -148,8 +169,41 @@ public sealed unsafe class MetalSegment : IStreamedSegment, IPartialOutputSegmen
     /// <inheritdoc />
     public long DeviceMemoryBytes { get; }
 
-    /// <summary>GPU time (first to last command) of the most recent <see cref="Execute(RunParameters)"/>, in ms.</summary>
-    public double LastGpuMs { get; private set; }
+    /// <summary>GPU time (first to last command) of the most recent <see cref="Execute(RunParameters)"/>, in ms. Waits for the execution.</summary>
+    public double LastGpuMs
+    {
+        get
+        {
+            _pending.Wait();
+            return _lastGpuMs;
+        }
+    }
+
+    /// <inheritdoc />
+    /// <remarks>Waits for the execution.</remarks>
+    public SegmentRunTimings LastRunTimings
+    {
+        get
+        {
+            _pending.Wait();
+            return _lastRunTimings;
+        }
+    }
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// Only with <c>SHARPLIGHT_MTL_ASYNC=1</c> (off by default until measured on Apple hardware, #624), and never when every execution is
+    /// profiled (<see cref="Profile"/>), the segment computes data-dependent counts (read back at once) or streams its weights (the CPU
+    /// copies them into memory the graph's streamed segments share).
+    /// </remarks>
+    public bool ExecutesAsynchronously => DiagnosticSwitches.Asynchronous && !Profile && _program.ProducedSymbols.Count == 0 && _streamedWeights.Count == 0;
+
+    /// <summary>Called by <see cref="MetalPendingWork.Wait"/> when an execution of this segment completed.</summary>
+    internal void Completed(double gpuMs, double waitMs)
+    {
+        _lastGpuMs = gpuMs;
+        _lastRunTimings = _lastRunTimings with { GpuMs = gpuMs, WaitMs = waitMs };
+    }
 
     /// <summary>Per-launch GPU timing: every launch runs in its own command buffer. Defaults to on with <c>SHARPLIGHT_MTL_PROFILE=1</c>.</summary>
     public bool Profile { get; set; } = DiagnosticSwitches.Profile;
@@ -300,7 +354,7 @@ public sealed unsafe class MetalSegment : IStreamedSegment, IPartialOutputSegmen
     /// <summary>
     /// Copies the streamed weights into their shared buffers: with <paramref name="usedExperts"/>, of the expert banks
     /// (<see cref="_streamedBanks"/>) only the experts it marks, in runs of consecutive experts at their places in the bank. Every execution
-    /// waits for its command buffers and the graph's streamed segments alternate between memories, so no kernel reads the memory meanwhile.
+    /// with streamed weights waits for its command buffers (<see cref="ExecutesAsynchronously"/> is false) and the graph's streamed segments alternate between memories, so no kernel reads the memory meanwhile.
     /// </summary>
     private void CopyStreamedWeights(bool[]? usedExperts)
     {
@@ -437,6 +491,8 @@ public sealed unsafe class MetalSegment : IStreamedSegment, IPartialOutputSegmen
         }
 
         var a = _alloc[r.Buffer];
+        // The pending execution may still read the input buffer.
+        _pending.Wait();
         if (data.Length > a.Bytes - r.ByteOffset)
         {
             throw new ArgumentException($"Input {value.Name}: {data.Length} bytes exceeds the compiled maximum ({r.Buffer.Bytes}). Increase CompileOptions.MaxTokens.");
@@ -455,7 +511,7 @@ public sealed unsafe class MetalSegment : IStreamedSegment, IPartialOutputSegmen
             return false;
         }
 
-        _forwarded[r.Buffer] = (source._alloc[o.Buffer], o.ByteOffset - r.ByteOffset);
+        _forwarded[r.Buffer] = (source._alloc[o.Buffer], o.ByteOffset - r.ByteOffset, source);
         return true;
     }
 
@@ -466,6 +522,7 @@ public sealed unsafe class MetalSegment : IStreamedSegment, IPartialOutputSegmen
     public void GetOutput(Value value, long byteOffset, Span<byte> destination)
     {
         var r = _program.OutputRefs[value];
+        _pending.Wait();
         new ReadOnlySpan<byte>(_alloc[r.Buffer].Contents + r.ByteOffset + byteOffset, destination.Length).CopyTo(destination);
     }
 
@@ -473,6 +530,8 @@ public sealed unsafe class MetalSegment : IStreamedSegment, IPartialOutputSegmen
     /// <inheritdoc />
     public void Execute(RunParameters parameters)
     {
+        // The runtime scalars, inputs and states are in shared storage: the previous execution of the graph must be done with them.
+        _pending.Wait();
         if (_streamedWeights.Count > 0)
         {
             StreamWeights();
@@ -487,9 +546,12 @@ public sealed unsafe class MetalSegment : IStreamedSegment, IPartialOutputSegmen
 
         var bindings = new Bindings(RecordingSymbols(parameters));
         CopyForwardedInputs(bindings);
-        var key = string.Join(",", _program.Symbols.Select(s => $"{s}={bindings[s]}"));
+        var key = RecordingKey(bindings);
+        long recordStart = Stopwatch.GetTimestamp();
+        bool recorded = false;
         if (!_recorded.TryGetValue(key, out var recording))
         {
+            recorded = true;
             CheckWithinCompiledBounds(bindings);
             EvictOldestRecording();
             recording = Record(_program.Launches, bindings);
@@ -501,16 +563,35 @@ public sealed unsafe class MetalSegment : IStreamedSegment, IPartialOutputSegmen
             }
         }
 
+        double recordMs = recorded ? Stopwatch.GetElapsedTime(recordStart).TotalMilliseconds : 0;
         if (Profile)
         {
             RunProfiled(recording, key);
         }
         else
         {
-            LastGpuMs = Run(recording);
+            long submitStart = Stopwatch.GetTimestamp();
+            Submit(recording);
+            _lastRunTimings = new SegmentRunTimings(0, recordMs, Stopwatch.GetElapsedTime(submitStart).TotalMilliseconds, 0, recorded, false);
+            if (!ExecutesAsynchronously)
+            {
+                _pending.Wait();
+            }
         }
 
         PublishProducedSymbols(parameters);
+    }
+
+    /// <summary>The key of the recording for these bindings ("T=1" for a single symbol; allocation-free for up to two symbols).</summary>
+    private string RecordingKey(Bindings bindings)
+    {
+        var symbols = _program.Symbols;
+        return symbols.Count switch
+        {
+            0 => "",
+            1 => $"{symbols[0]}={bindings[symbols[0]]}",
+            _ => string.Join(",", symbols.Select(s => $"{s}={bindings[s]}")),
+        };
     }
 
     /// <summary>
@@ -552,6 +633,8 @@ public sealed unsafe class MetalSegment : IStreamedSegment, IPartialOutputSegmen
                 continue;
             }
 
+            // The producer runs before this segment; when it belongs to another graph its work is not in this graph's pending work.
+            f.Owner._pending.Wait();
             long size = UsedBytes(r, bindings);
             var destination = _alloc[r.Buffer];
             Buffer.MemoryCopy(f.Source.Contents + r.ByteOffset + f.SourceOffset, destination.Contents + r.ByteOffset, destination.Bytes - r.ByteOffset, size);
@@ -600,11 +683,12 @@ public sealed unsafe class MetalSegment : IStreamedSegment, IPartialOutputSegmen
 
     /// <inheritdoc/>
     /// <remarks>
-    /// The buffers are in shared storage and every execution waits for its command buffers, so the rows are copied on the CPU, after the
+    /// The buffers are in shared storage, so the rows are copied on the CPU once the graph's pending execution is done, after the
     /// work already submitted and before later work.
     /// </remarks>
     public void CopyStateRows(IReadOnlyCollection<string> states, int from, int to, int count)
     {
+        _pending.Wait();
         foreach (var (b, source, destination, bytes) in StateRowCopies.Regions(_program, _borrowedStates, states, from, to, count, b => _alloc[b].Bytes))
         {
             byte* contents = _alloc[b].Contents;
@@ -619,7 +703,8 @@ public sealed unsafe class MetalSegment : IStreamedSegment, IPartialOutputSegmen
             return;
         }
 
-        Run(Record(launches, new Bindings(new Dictionary<string, long>())));
+        Submit(Record(launches, new Bindings(new Dictionary<string, long>())));
+        _pending.Wait();
     }
 
     /// <summary>Resolves the launches for <paramref name="bindings"/>: variant, pipeline, packed arguments, grid and barriers.</summary>
@@ -683,9 +768,15 @@ public sealed unsafe class MetalSegment : IStreamedSegment, IPartialOutputSegmen
         return packed;
     }
 
-    /// <summary>Encodes and runs <paramref name="launches"/>, waits for them and returns the GPU time in ms.</summary>
-    private double Run(ReadOnlySpan<MetalRecordedLaunch> launches)
+    /// <summary>
+    /// Waits for the graph's pending work, encodes <paramref name="launches"/> and commits them without waiting (the graph's pending work
+    /// afterwards). A step of more than <see cref="MaxLaunchesPerCommandBuffer"/> launches goes into several command buffers, ordered by
+    /// the segment's fence; with <c>SHARPLIGHT_MTL_ASYNC=1</c> the first one holds only <see cref="FirstCommandBufferLaunches"/> launches
+    /// and is committed before the others are encoded.
+    /// </summary>
+    private void Submit(ReadOnlySpan<MetalRecordedLaunch> launches)
     {
+        _pending.Wait();
         using var pool = AutoreleasePool.Push();
         _dev.Residency?.CommitPending();
         nint first = 0;
@@ -693,18 +784,18 @@ public sealed unsafe class MetalSegment : IStreamedSegment, IPartialOutputSegmen
         int start = 0;
         do
         {
-            int count = Math.Min(MaxLaunchesPerCommandBuffer, launches.Length - start);
-            last = Encode(launches.Slice(start, count));
+            int count = start == 0 && launches.Length > 2 * FirstCommandBufferLaunches && DiagnosticSwitches.Asynchronous && !DiagnosticSwitches.SingleCommandBuffer
+                ? FirstCommandBufferLaunches
+                : Math.Min(MaxLaunchesPerCommandBuffer, launches.Length - start);
+            last = Encode(launches.Slice(start, count), waitForPrevious: start > 0, signalNext: start + count < launches.Length);
             first = first == 0 ? last : first;
             ObjCRuntime.SendVoid(last, Selectors.Commit);
             start += count;
         }
         while (start < launches.Length);
 
-        ObjCRuntime.SendVoid(last, Selectors.WaitUntilCompleted);
-        CheckCompleted(last);
-        CheckCompleted(first);
-        return (ObjCRuntime.SendDouble(last, Selectors.GpuEndTime) - ObjCRuntime.SendDouble(first, Selectors.GpuStartTime)) * 1000;
+        // Retained before the pool releases the command buffers.
+        _pending.Submit(this, first, last);
     }
 
     /// <summary>Runs each launch in its own command buffer and accumulates its GPU time in <see cref="ProfileData"/>.</summary>
@@ -713,7 +804,9 @@ public sealed unsafe class MetalSegment : IStreamedSegment, IPartialOutputSegmen
         double total = 0;
         foreach (var launch in launches)
         {
-            double ms = Run(new ReadOnlySpan<MetalRecordedLaunch>(in launch));
+            Submit(new ReadOnlySpan<MetalRecordedLaunch>(in launch));
+            _pending.Wait();
+            double ms = _lastGpuMs;
             total += ms;
             string name = $"{launch.Name} {key}";
             ProfileData[name] = ProfileData.TryGetValue(name, out var entry)
@@ -721,15 +814,24 @@ public sealed unsafe class MetalSegment : IStreamedSegment, IPartialOutputSegmen
                 : (ms, 1, ms);
         }
 
-        LastGpuMs = total;
+        _lastGpuMs = total;
+        _lastRunTimings = new SegmentRunTimings(total, 0, 0, 0, false, false);
     }
 
     /// <summary>Encodes <paramref name="launches"/> into a new (autoreleased) command buffer, not yet committed.</summary>
-    private nint Encode(ReadOnlySpan<MetalRecordedLaunch> launches)
+    /// <param name="launches">The launches.</param>
+    /// <param name="waitForPrevious">Wait for the segment's fence first (the previous command buffer of the same execution).</param>
+    /// <param name="signalNext">Update the segment's fence at the end (a later command buffer of the execution waits for it).</param>
+    private nint Encode(ReadOnlySpan<MetalRecordedLaunch> launches, bool waitForPrevious, bool signalNext)
     {
         nint commandBuffer = ObjCRuntime.Send(_dev.Queue, Selectors.CommandBufferWithUnretainedReferences);
         nint encoder = ObjCRuntime.SendIndex(commandBuffer, Selectors.ComputeCommandEncoderWithDispatchType,
             DiagnosticSwitches.Serial ? MetalConstants.DispatchSerial : MetalConstants.DispatchConcurrent);
+        if (waitForPrevious)
+        {
+            ObjCRuntime.SendVoid(encoder, Selectors.WaitForFence, _fence);
+        }
+
         // With the device's residency set attached to the queue every buffer is resident already.
         if (_dev.Residency is null)
         {
@@ -763,17 +865,13 @@ public sealed unsafe class MetalSegment : IStreamedSegment, IPartialOutputSegmen
             ObjCRuntime.SendVoid(encoder, Selectors.DispatchThreadgroups, launch.Threadgroups, launch.Threads);
         }
 
+        if (signalNext)
+        {
+            ObjCRuntime.SendVoid(encoder, Selectors.UpdateFence, _fence);
+        }
+
         ObjCRuntime.SendVoid(encoder, Selectors.EndEncoding);
         return commandBuffer;
-    }
-
-    private static void CheckCompleted(nint commandBuffer)
-    {
-        ulong status = ObjCRuntime.SendUInt64(commandBuffer, Selectors.Status);
-        if (status == MetalConstants.CommandBufferError)
-        {
-            throw new InvalidOperationException("Metal command buffer failed: " + Foundation.ErrorText(ObjCRuntime.Send(commandBuffer, Selectors.Error), "unknown error"));
-        }
     }
 
     /// <summary>Number of dispatches and barriers of a step with the given token count.</summary>
@@ -796,6 +894,17 @@ public sealed unsafe class MetalSegment : IStreamedSegment, IPartialOutputSegmen
         _disposed = true;
         try
         {
+            // No work of the segment may be in flight when its buffers are freed.
+            _pending.Wait();
+        }
+        catch (InvalidOperationException e)
+        {
+            // A failed command buffer of the last execution: its error belongs to a read that never came.
+            Console.Error.WriteLine($"[mtl] segment {Segment.Index} disposed after a failed execution: {e.Message}");
+        }
+
+        try
+        {
             // A copy BeginStreaming started without an execution may still write the shared weight buffers.
             _streaming?.Wait();
         }
@@ -805,7 +914,6 @@ public sealed unsafe class MetalSegment : IStreamedSegment, IPartialOutputSegmen
         }
 
         _streaming = null;
-        // Every execution waits for its command buffers, so no work of this segment is in flight.
         if (_inputStatistics is not null)
         {
             FlushInputStatisticsNow();
@@ -835,5 +943,7 @@ public sealed unsafe class MetalSegment : IStreamedSegment, IPartialOutputSegmen
         _sharedArenas.Clear();
         _alloc.Clear();
         _resources = [];
+        Foundation.Release(_fence);
+        _fence = 0;
     }
 }
