@@ -302,7 +302,7 @@ internal sealed class HubService : IHubService, IDisposable
     private PrecompileTarget CreatePrecompileTarget(PullProgressTracker tracker)
     {
         var providers = _engine.Providers.Discover().Select(p => p.Provider).ToList();
-        var options = PrecompileService.CreateOptions(_settings.Current, null, tracker.Log, new SynchronousProgress<LoadProgress>(tracker.Report));
+        var options = PrecompileService.CreateOptions(_settings.Current, _engine.Storage, null, tracker.Log, new SynchronousProgress<LoadProgress>(tracker.Report));
         return new PrecompileTarget(providers, options, new SynchronousProgress<PrecompileProgress>(tracker.Report));
     }
 }

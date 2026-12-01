@@ -45,6 +45,12 @@ public interface ICompiledSegment : IDisposable
     /// </summary>
     public bool ExecutesAsynchronously => false;
     /// <summary>
+    /// Whether the segment can run (<see cref="Execute(RunParameters)"/>, <see cref="SetInput"/>, <see cref="GetOutput"/>). False for a
+    /// segment compiled for a device profile without the device (offline precompilation): its kernels exist, nothing else, so callers
+    /// that only compile (precompilation) skip their run-time setup for it, and running it fails. The default is true.
+    /// </summary>
+    public bool CanExecute => true;
+    /// <summary>
     /// Whether this segment keeps its work recorded per binding of its symbols (command buffers, resolved launches, graphs), so that a run
     /// of a shape that ran before is cheaper than the first run of a new one; such a segment reports the recording in
     /// <see cref="LastRunTimings"/> (<see cref="SegmentRunTimings.Recorded"/>, <see cref="SegmentRunTimings.RecordMs"/>). Callers may pad

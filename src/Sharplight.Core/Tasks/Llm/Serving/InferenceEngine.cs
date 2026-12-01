@@ -2081,7 +2081,7 @@ public sealed class InferenceEngine : IDisposable
         {
             _profiler.Write(stepStart, profileRows.Decode, profileRows.Prompt, profileRows.PromptInputs, _active.Count, Stopwatch.GetElapsedTime(stepStart, t0).TotalMilliseconds,
                 (_decoder as MultiSequenceDecoder)?.LastStepPhases ?? new StepPhaseTimes(0, 0, elapsed.TotalMilliseconds, 0, default),
-                Stopwatch.GetElapsedTime(processStart).TotalMilliseconds, (_decoder as MultiSequenceDecoder)?.LastPadRows ?? 0);
+                Stopwatch.GetElapsedTime(processStart).TotalMilliseconds, (_decoder as MultiSequenceDecoder)?.LastPadRows ?? 0, _shapePrice);
         }
     }
 

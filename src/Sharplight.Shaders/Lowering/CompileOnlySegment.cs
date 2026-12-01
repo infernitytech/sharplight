@@ -13,6 +13,9 @@ internal sealed class CompileOnlySegment(GraphSegment segment, int launches) : I
 
     public long DeviceMemoryBytes => 0;
 
+    /// <summary>False: the segment has no device to run on.</summary>
+    public bool CanExecute => false;
+
     public void SetInput(Value value, ReadOnlySpan<byte> data) => throw NotRunnable();
 
     public void Execute(RunParameters parameters) => throw NotRunnable();

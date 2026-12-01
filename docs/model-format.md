@@ -257,7 +257,13 @@ stages for a package: per device it opens the device, takes its profile (`ICompu
 appends every new set in one crash-safe write (`ModelPackage.AddArtifacts`: sections and table are flushed before the header
 switches to the new table; an exception truncates the file back to its original length). It returns a `PackagePrecompileReport`
 (per device: portable and device code summaries with sizes and sharing; skipped providers and devices with the reason; stored and
-unchanged sets). The compilation workload (`ModelCompilation`) compiles the graphs the way the loaders do (see `precompile` below).
+unchanged sets). A device or profile whose compilation failed (driver or compiler error) is a `SkippedProvider` with `Failed`
+(listed in `report.Failures`, progress stage `Failed`), not a quiet skip; the single-device overload throws `PackagePrecompileException`
+instead (nothing is stored), and `sharplight-convert precompile` exits with code 2 when anything failed (#652). The compilation
+workload (`ModelCompilation`) compiles the graphs the way the loaders do (see `precompile` below), creating their sessions and
+decoders on compile-only devices: segments that cannot run report `ICompiledSegment.CanExecute` false, and
+`CompiledModel.SetInput` skips them, so the clients' construction-time inputs (the fixed block tables of window-sized session caches,
+Gemma 3 / 4) need no special case, while running such a model still fails.
 
 ## The per-user artifact store
 

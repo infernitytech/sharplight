@@ -246,13 +246,21 @@ internal sealed partial class LibraryEntryViewModel : ObservableObject
 
         foreach (var skipped in report.Skipped)
         {
-            Row(skipped.Provider, skipped.Device).Skip(skipped.Reason);
+            var row = Row(skipped.Provider, skipped.Device);
+            if (skipped.Failed)
+            {
+                row.Fail(skipped.Reason);
+            }
+            else
+            {
+                row.Skip(skipped.Reason);
+            }
         }
 
         PrecompileStatus = Summarize(report);
     }
 
-    /// <summary><c>Stored 3 artifact sets (14.2 MB) for 3 devices in 41 s · skipped: cpu (nothing to precompile)</c>.</summary>
+    /// <summary><c>Stored 3 artifact sets (14.2 MB) for 3 devices in 41 s · failed: metal Apple M1 Pro (...) · skipped: cpu (nothing to precompile)</c>.</summary>
     public static string Summarize(PackagePrecompileReport report)
     {
         int devices = report.Devices.Count(d => d.Portable is not null || d.DeviceCode is not null);
@@ -260,9 +268,17 @@ internal sealed partial class LibraryEntryViewModel : ObservableObject
             ? $"Already up to date for {ByteFormat.Count(devices, "device", "devices")}"
             : $"Stored {ByteFormat.Count(report.StoredSets.Count, "artifact set", "artifact sets")} ({ByteFormat.Format(report.StoredBytes)}) for {ByteFormat.Count(devices, "device", "devices")}";
         var skipped = report.Devices.Where(d => d.Portable is null && d.DeviceCode is null).Select(d => $"{d.Provider} ({d.Note ?? "nothing to precompile"})")
-            .Concat(report.Skipped.Select(s => $"{s.Provider}{(s.Device.Length == 0 ? "" : " " + s.Device)} ({s.Reason})")).ToList();
+            .Concat(report.Skipped.Where(s => !s.Failed).Select(Describe)).ToList();
+        var failed = report.Failures.Select(Describe).ToList();
         var text = $"{stored} in {ByteFormat.Duration(report.Elapsed)}";
+        if (failed.Count > 0)
+        {
+            text = $"{text} · failed: {string.Join(", ", failed)}";
+        }
+
         return skipped.Count == 0 ? text : $"{text} · skipped: {string.Join(", ", skipped)}";
+
+        static string Describe(SkippedProvider s) => $"{s.Provider}{(s.Device.Length == 0 ? "" : " " + s.Device)} ({s.Reason})";
     }
 
     private PrecompileRowViewModel Row(string provider, string device)

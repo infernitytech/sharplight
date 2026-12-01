@@ -42,6 +42,10 @@ internal sealed partial class PrecompileRowViewModel : ObservableObject
     [ObservableProperty]
     public partial bool IsSkipped { get; private set; }
 
+    /// <summary>The device or profile failed (a driver or compiler error); nothing was produced for it.</summary>
+    [ObservableProperty]
+    public partial bool IsFailed { get; private set; }
+
     /// <summary>Active without known counts (opening, driver compilation).</summary>
     public bool IsIndeterminate => IsActive && Progress <= 0;
 
@@ -70,6 +74,9 @@ internal sealed partial class PrecompileRowViewModel : ObservableObject
                 Set(update.Message, active: false);
                 IsSkipped = true;
                 break;
+            case PrecompileStage.Failed:
+                Fail(update.Message);
+                break;
             default:
                 Status = update.Message;
                 break;
@@ -81,6 +88,14 @@ internal sealed partial class PrecompileRowViewModel : ObservableObject
     {
         Set(Describe(result), active: false);
         IsSkipped = result.Portable is null && result.DeviceCode is null;
+    }
+
+    /// <summary>Shows why the device or profile failed.</summary>
+    public void Fail(string reason)
+    {
+        Set($"Failed: {reason}", active: false);
+        IsSkipped = true;
+        IsFailed = true;
     }
 
     /// <summary>Shows why the provider or device was skipped.</summary>
