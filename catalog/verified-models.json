@@ -13687,17 +13687,18 @@
       "companions": [],
       "verification": {
         "reference": "GigaAM\u0027s remote code (modeling_gigaam.py, float32 CPU)",
-        "summary": "punctuated, cased text: greedy RNN-T token ids and text identical to the remote code on GigaAM\u0027s Russian example, jfk and a 29 s LibriSpeech recording; encoder within 3e-5 on the CPU, 2e-5 on CUDA with f32 products (up to 2e-3 of the largest value at the default f16 GEMMs, text unchanged)",
+        "summary": "punctuated, cased text: greedy RNN-T token ids and text identical to the remote code on GigaAM\u0027s Russian example, jfk and a 29 s LibriSpeech recording; encoder within 3e-5 on the CPU, 9e-5 on Vulkan and 2e-5 on CUDA with f32 products (up to 4e-3 of the largest value at the default f16 GEMMs, text unchanged)",
         "providers": [
           "CPU",
+          "Vulkan",
           "CUDA"
         ],
-        "date": "2026-11-30",
+        "date": "2026-12-01",
         "tests": [
           "Sharplight.Speech.Tests.GigaAmV3ParityTests"
         ]
       },
-      "notes": "the repository\u0027s \u0060e2e_rnnt\u0060 branch (= main); conformer encoder (rotary attention), full-context windows of up to 30 s; trained for Russian; Vulkan on a real GPU is checked in #489",
+      "notes": "the repository\u0027s \u0060e2e_rnnt\u0060 branch (= main); conformer encoder (rotary attention), full-context windows of up to 30 s; trained for Russian",
       "doc": [
         {
           "section": "2",
@@ -13762,17 +13763,18 @@
       "companions": [],
       "verification": {
         "reference": "GigaAM\u0027s remote code (modeling_gigaam.py, float32 CPU)",
-        "summary": "punctuated, cased text: greedy CTC token ids and text identical to the remote code on GigaAM\u0027s Russian example, jfk and a 29 s LibriSpeech recording; encoder within 3e-5 on the CPU, 2e-5 on CUDA with f32 products (up to 2e-3 of the largest value at the default f16 GEMMs, text unchanged)",
+        "summary": "punctuated, cased text: greedy CTC token ids and text identical to the remote code on GigaAM\u0027s Russian example, jfk and a 29 s LibriSpeech recording; encoder within 3e-5 on the CPU, 9e-5 on Vulkan and 2e-5 on CUDA with f32 products (up to 4e-3 of the largest value at the default f16 GEMMs, text unchanged)",
         "providers": [
           "CPU",
+          "Vulkan",
           "CUDA"
         ],
-        "date": "2026-11-30",
+        "date": "2026-12-01",
         "tests": [
           "Sharplight.Speech.Tests.GigaAmV3ParityTests"
         ]
       },
-      "notes": "the repository\u0027s \u0060e2e_ctc\u0060 branch; conformer encoder (rotary attention), full-context windows of up to 30 s; trained for Russian; Vulkan on a real GPU is checked in #489",
+      "notes": "the repository\u0027s \u0060e2e_ctc\u0060 branch; conformer encoder (rotary attention), full-context windows of up to 30 s; trained for Russian",
       "doc": [
         {
           "section": "2",
@@ -13831,17 +13833,18 @@
       "companions": [],
       "verification": {
         "reference": "GigaAM\u0027s remote code (modeling_gigaam.py, float32 CPU)",
-        "summary": "lower-case characters without punctuation: greedy RNN-T token ids and text identical to the remote code on GigaAM\u0027s Russian example, jfk and a 29 s LibriSpeech recording; encoder within 3e-5 on the CPU, 2e-5 on CUDA with f32 products (up to 2e-3 of the largest value at the default f16 GEMMs, text unchanged)",
+        "summary": "lower-case characters without punctuation: greedy RNN-T token ids and text identical to the remote code on GigaAM\u0027s Russian example, jfk and a 29 s LibriSpeech recording; encoder within 3e-5 on the CPU, 9e-5 on Vulkan and 2e-5 on CUDA with f32 products (up to 4e-3 of the largest value at the default f16 GEMMs, text unchanged)",
         "providers": [
           "CPU",
+          "Vulkan",
           "CUDA"
         ],
-        "date": "2026-11-30",
+        "date": "2026-12-01",
         "tests": [
           "Sharplight.Speech.Tests.GigaAmV3ParityTests"
         ]
       },
-      "notes": "the repository\u0027s \u0060rnnt\u0060 branch; conformer encoder (rotary attention), full-context windows of up to 30 s; trained for Russian; Vulkan on a real GPU is checked in #489",
+      "notes": "the repository\u0027s \u0060rnnt\u0060 branch; conformer encoder (rotary attention), full-context windows of up to 30 s; trained for Russian",
       "doc": [
         {
           "section": "2",
@@ -13900,17 +13903,18 @@
       "companions": [],
       "verification": {
         "reference": "GigaAM\u0027s remote code (modeling_gigaam.py, float32 CPU)",
-        "summary": "lower-case characters without punctuation: greedy CTC token ids and text identical to the remote code on GigaAM\u0027s Russian example, jfk and a 29 s LibriSpeech recording; encoder within 3e-5 on the CPU, 2e-5 on CUDA with f32 products (up to 2e-3 of the largest value at the default f16 GEMMs, text unchanged)",
+        "summary": "lower-case characters without punctuation: greedy CTC token ids and text identical to the remote code on GigaAM\u0027s Russian example, jfk and a 29 s LibriSpeech recording; encoder within 3e-5 on the CPU, 9e-5 on Vulkan and 2e-5 on CUDA with f32 products (up to 4e-3 of the largest value at the default f16 GEMMs, text unchanged)",
         "providers": [
           "CPU",
+          "Vulkan",
           "CUDA"
         ],
-        "date": "2026-11-30",
+        "date": "2026-12-01",
         "tests": [
           "Sharplight.Speech.Tests.GigaAmV3ParityTests"
         ]
       },
-      "notes": "the repository\u0027s \u0060ctc\u0060 branch; conformer encoder (rotary attention), full-context windows of up to 30 s; trained for Russian; Vulkan on a real GPU is checked in #489",
+      "notes": "the repository\u0027s \u0060ctc\u0060 branch; conformer encoder (rotary attention), full-context windows of up to 30 s; trained for Russian",
       "doc": [
         {
           "section": "2",
@@ -14123,17 +14127,18 @@
       "companions": [],
       "verification": {
         "reference": "GigaAM\u0027s remote code (modeling_gigaam.py, float32 CPU)",
-        "summary": "e2e head with the request\u0027s language (21 languages, auto, mixes such as ru-en): greedy RNN-T token ids and text identical to the remote code on jfk (en, ru-en), GigaAM\u0027s Russian example (ru) and a German LibriVox clip (de, auto); encoder within 4e-5 on the CPU, 2e-5 on CUDA with f32 products (1.2e-3 of the largest value at the default f16 GEMMs, text unchanged)",
+        "summary": "e2e head with the request\u0027s language (21 languages, auto, mixes such as ru-en): greedy RNN-T token ids and text identical to the remote code on jfk (en, ru-en), GigaAM\u0027s Russian example (ru) and a German LibriVox clip (de, auto); encoder within 4e-5 on the CPU, 3e-5 on Vulkan and CUDA with f32 products (1.4e-3 of the largest value at the default f16 GEMMs, text unchanged)",
         "providers": [
           "CPU",
+          "Vulkan",
           "CUDA"
         ],
-        "date": "2026-11-30",
+        "date": "2026-12-01",
         "tests": [
           "Sharplight.Speech.Tests.GigaAmParityTests"
         ]
       },
-      "notes": "language-conditioned Zapformer encoder (language embedding, FiLM, late fusion); the language comes from the request (SpeechRecognitionOptions.Language, default auto); full-context windows of up to 30 s; the raw head is not imported; Vulkan on a real GPU is checked in #489",
+      "notes": "language-conditioned Zapformer encoder (language embedding, FiLM, late fusion); the language comes from the request (SpeechRecognitionOptions.Language, default auto); full-context windows of up to 30 s; the raw head is not imported",
       "doc": [
         {
           "section": "2",
