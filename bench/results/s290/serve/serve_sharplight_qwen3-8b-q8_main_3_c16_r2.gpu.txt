@@ -1,0 +1,3 @@
+gpu util,memused,power,smclk,memclk,temp,pstate: 0 %, 4 MiB, 5.39 W, 180 MHz, 405 MHz, 31, P8
+gpu util,memused,power,smclk,memclk,temp,pstate: 21 %, 10646 MiB, 180.79 W, 2692 MHz, 13365 MHz, 59, P1
+2968965, /home/bglueck/scratch/i674/base/samples/Sharplight.Cli/bin/Release/net11.0/sharplight, 10636 MiB
