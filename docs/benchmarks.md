@@ -30757,13 +30757,11 @@ Conditions: fedora-blackwell, 300 W power cap (the steps drift by 2-3 % with tem
 
 | | single matmuls | gate / up pairs |
 |---|---|---|
-| Blackwell (`block_scaled_fp8`), > 128 SMs | 2 rows | 2 rows for K ≤ 4096 |
-| Blackwell, ≤ 128 SMs | 4 rows for K ≤ 12288, else 2 | 4 rows for K ≤ 4096, else none |
-| others, Vulkan, Metal | unchanged | unchanged |
+| Blackwell (`block_scaled_fp8`), > 128 SMs, FP8 | 2 rows | 2 rows for K ≤ 4096 |
+| Blackwell, ≤ 128 SMs, FP8 and f16 / bf16 (since #609) | 4 rows for K ≤ 12288, else 2 | 4 rows for K ≤ 5120 (#609; 4096 before), else none |
+| f16 / bf16 above 128 SMs, others, Vulkan, Metal | unchanged | unchanged |
 
-* The ≤ 128 SM row is **not measured here**: it rests on §238.3's RTX PRO 4500 steps of the row-invariant compile (2 / 3 / 4 rows -9 / -7 / -4 %).
-  On the RTX PRO 6000 the same matmuls in a plain compile (`=4`) gave the same times as that compile (2-4 rows within 1.5 %: `before-603/invariant-vs-plain.txt`, `shapes.txt`). Follow-up #609
-  confirms it there.
+* The ≤ 128 SM row was first derived from §238.3's row-invariant steps; #609 measured it in plain compiles on the RTX PRO 4500 (§280.4).
 * RTX 4090 (Ada): unmeasured, unchanged. Vulkan keeps `WaveActiveSum` and the skinny GEMM (§216), not measured again: the kernels it compiles did not change.
 * Matmuls with a fused epilogue (a projection's bias) keep the skinny GEMM, which adds it in its store.
 * Output: rows of such steps read f32 activations instead of f16, so batched greedy output at 2 rows can differ from before at near ties.
@@ -30776,6 +30774,58 @@ Conditions: fedora-blackwell, 300 W power cap (the steps drift by 2-3 % with tem
 | the same with `SHARPLIGHT_FP8_MATVEC_ROWS=4` | 583 / 0 failed, 11 skipped (`PlainMatvecRowsTests`, the toggle forces the rows) |
 | the same suites on Vulkan (`SHARPLIGHT_VK_DEVICES=0`) | 583 / 0 failed, 1 skipped |
 | `VerificationRowInvarianceTests` with `SHARPLIGHT_TEST_LARGE=1` (Families, CUDA) | 18 / 0 failed |
+
+### 280.4 The RTX PRO 4500 (82 SMs, #609): FP8 up to 4 rows confirmed, gate / up pairs to K = 5120, bf16 on too
+
+Raw data: [`bench/results/s609/`](../bench/results/s609) (`run.sh` → `fp8.txt` / `bf16.txt`: forced configurations; `confirm.sh` →
+`confirm-*.txt`: the final rule against the skinny GEMM). 68a2a82ba96a, 200 W cap, same `sweep.sh` (8 slots, ctx 2048, 100 reps, wall ms median),
+two rounds each, configurations in reversed order in round 2; FP8 models on one GPU while the bf16 models ran on the other. Rounds agree within ~0.1 ms.
+Labels: `old` = `SHARPLIGHT_FP8_MATVEC_ROWS=0` (FP8) or the default (bf16, before this change); `sXpY` = `SHARPLIGHT_FP8_MATVEC_ROWS=X,Y`;
+`hXY` = `SHARPLIGHT_HALF_MATVEC_ROWS=X,Y`; `#509` = the default before this change; `rule` = the default after it.
+
+| model, config (round 1 / 2) | 1 row | 2 rows | 3 rows | 4 rows | 8 rows |
+|---|---|---|---|---|---|
+| Qwen3-8B-FP8, old | 11.00 / 11.05 | 12.19 / 12.32 | 12.34 / 12.47 | 12.49 / 12.62 | 12.94 / 13.05 |
+| Qwen3-8B-FP8, #509 (= `rule`: 4 rows everywhere) | 11.00 / 11.02 | **11.24 / 11.25** | **11.58 / 11.61** | **12.01 / 12.07** | 12.99 / 13.00 |
+| Qwen3-8B-FP8, `=2` | 11.02 / 11.01 | 11.24 / 11.25 | 12.42 / 12.40 | 12.57 / 12.54 | 12.99 / 12.99 |
+| Qwen3-8B-FP8, `=3` | 11.01 / 11.01 | 11.23 / 11.24 | 11.59 / 11.61 | 12.56 / 12.59 | 13.01 / 13.02 |
+| Qwen3-14B-FP8, old | 19.34 / 19.34 | 20.76 / 20.78 | 20.95 / 20.95 | 21.13 / 21.13 | 21.68 / 21.69 |
+| Qwen3-14B-FP8, #509 (single K = 5120 at 4 rows, down at 2, pairs none) | 19.34 / 19.34 | 20.34 / 20.34 | 20.78 / 20.79 | 21.06 / 21.06 | 21.69 / 21.69 |
+| Qwen3-14B-FP8, `s2p0` | 19.34 / 19.33 | 20.34 / 20.34 | 20.95 / 20.95 | 21.13 / 21.14 | 21.68 / 21.69 |
+| Qwen3-14B-FP8, `s2p2` | 19.33 / 19.34 | 19.74 / 19.75 | 20.94 / 20.95 | 21.12 / 21.13 | 21.68 / 21.68 |
+| Qwen3-14B-FP8, `s4p0` (down K = 17408 at 4 rows too) | 19.33 / 19.34 | 20.34 / 20.35 | 20.89 / 20.89 | 21.52 / 21.52 | 21.68 / 21.68 |
+| Qwen3-14B-FP8, `s4p4` | 19.33 / 19.35 | 19.75 / 19.75 | 20.42 / 20.43 | 21.35 / 21.36 | 21.67 / 21.68 |
+| Qwen2.5-1.5B-Instruct bf16, old | 4.23 / 4.24 | 4.45 / 4.48 | 4.48 / 4.49 | 4.52 / 4.53 | 4.64 / 4.63 |
+| Qwen2.5-1.5B-Instruct bf16, `h40` | 4.23 / 4.25 | 4.31 / 4.33 | 4.34 / 4.34 | 4.39 / 4.37 | 4.64 / 4.63 |
+| Qwen2.5-1.5B-Instruct bf16, `h44` | 4.24 / 4.23 | **4.27 / 4.28** | **4.30 / 4.32** | **4.35 / 4.34** | 4.64 / 4.64 |
+| Qwen3-8B bf16, old | 19.02 / 19.05 | 19.56 / 19.57 | 19.69 / 19.73 | 19.82 / 19.87 | 20.23 / 20.29 |
+| Qwen3-8B bf16, `h40` | 19.03 / 19.02 | 19.23 / 19.24 | 19.42 / 19.43 | 19.61 / 19.62 | 20.27 / 20.27 |
+| Qwen3-8B bf16, `h44` | 19.03 / 19.03 | **19.13 / 19.14** | **19.32 / 19.31** | **19.52 / 19.51** | 20.27 / 20.25 |
+
+(`h20` equals `h40` at 2 rows and `old` at 3-4 rows: `fp8.txt` / `bf16.txt`.)
+
+Final rule against the skinny GEMM (`confirm-*.txt`, rounds 1 / 2):
+
+| model | 2 rows | 3 rows | 4 rows | 1 / 8 rows |
+|---|---|---|---|---|
+| Qwen3-8B-FP8 | 12.22 → 11.20 / 12.22 → 11.21 (-8 %) | 12.39 → 11.56 / 12.38 → 11.57 (-7 %) | 12.53 → 12.01 / 12.52 → 12.03 (-4 %) | level |
+| Qwen3-14B-FP8 | 20.69 → 19.71 / 20.75 → 19.72 (-5 %) | 20.88 → 20.28 / 20.93 → 20.29 (-3 %) | 21.06 → 20.69 / 21.12 → 20.71 (-2 %) | level |
+| Qwen2.5-1.5B-Instruct bf16 | 4.48 → 4.28 / 4.48 → 4.28 (-4.5 %) | 4.49 → 4.30 / 4.50 → 4.30 (-4.4 %) | 4.52 → 4.34 / 4.53 → 4.34 (-4 %) | level |
+| Qwen3-8B bf16 | 19.55 → 19.14 / 19.55 → 19.12 (-2.1 %) | 19.70 → 19.32 / 19.70 → 19.30 (-2.0 %) | 19.84 → 19.52 / 19.83 → 19.51 (-1.6 %) | level |
+
+* **FP8 up to 4 rows (K ≤ 12288): confirmed**, Qwen3-8B-FP8 -8 / -7 / -4 %. `=3` is level with it at 3 rows and 4 % slower at 4 rows, `=2` loses at 3-4 rows.
+* **K = 17408 (Qwen3-14B's down projection) at 3-4 rows loses** (`s4p0` against #509: +0.5 % / +2.2 %), so singles keep the 12288 bound.
+* **Gate / up pairs at K = 5120 gain here** (`s2p2` against `s2p0`: 2 rows -3 %; `s4p4` against `s4p0` at 3 / 4 rows -2.2 / -0.8 %, both with the
+  down projection at 4 rows), unlike the RTX PRO 6000's 27B (§280.1). On ≤ 128 SMs pairs now move up to K = 5120 (the largest measured), 4 rows:
+  the 14B gains -5 / -3 / -2 % instead of #509's -2 / -0.8 / -0.3 %.
+* **bf16 wins on both models at 2-4 rows**, pairs included (`h44` better than `h40` on both); single matmuls and pairs take the FP8 rule's rows and
+  K bounds on Blackwell with ≤ 128 SMs. Above 128 SMs 16-bit weights stay on the skinny GEMM: §280.1 has one model there (Llama-3.1-8B, 2 rows -3 %, pairs
+  lose at 3-4 rows), so that is still open. K bounds for bf16 pairs above K = 4096 and singles above 12288 are not measured (no 14B bf16 fits next to
+  its cache here); they follow FP8's. Matmuls with a bias (Qwen2.5's q / k / v) keep the skinny GEMM as before.
+* Correctness (CUDA, RTX PRO 4500, new defaults): `DualGemmTests`, `Fp8GemmTests`, `MatvecStepKernelCodeTests`, `PlainMatvecRowsTests` (with bf16
+  and K = 5120 / 6144 pair cases), `RowInvarianceTests`, `SkinnyGemmTests`, `SplitHalfGemmTests`, `SplitKVariantTests`, `F16RangeTests`: 664 / 0 failed;
+  `*MultiGemm*` + `*SharedInput*` methods: 55 / 0 failed.
+* RTX 4090 (Ada, 128 SMs): unchanged (no `block_scaled_fp8`), unmeasured.
 
 ## 281. Arena placement chosen per segment by measurement (#608): CUDA lowers the other placement rules too and keeps the fastest captured graph; geomean -1.1 % GPU time, Faster R-CNN -5.7 %, yolo11n-face -2.3 %, outputs identical (RTX PRO 4500 Blackwell, CUDA) (2026-12-01)
 

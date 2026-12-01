@@ -924,8 +924,9 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   Vulkan on NVIDIA Blackwell does the same (feature `subgroup_sum_tree`, #510, benchmarks §283: MTP k = 3 on the 27B +9-10 %) with offsets 1 .. 16, the tree
   NVIDIA and RADV give `WaveActiveSum`, and the explicit `dot8_dual` sum for gate / up pairs (code next to the butterfly changes how the compiler contracts
   the plain one). Byte-identical to `SHARPLIGHT_MV_XSUM=0`; `RowInvarianceTests` checks it per case. Ada / RADV stay off (unchecked).
-  Plain CUDA compiles use those buckets for block-scaled FP8 too (`PlainMatvecRows`, #509 §280: 2 rows on Blackwell, up to 4 on ≤ 128 SMs, bounded by K; Qwen3-8B-FP8 2 rows -7 %);
-  `SHARPLIGHT_FP8_MATVEC_ROWS=0` = the skinny GEMM from 2 rows. A rule there must depend on K only, or matmuls sharing x stop sharing its f16 copy.
+  Plain CUDA compiles use those buckets for block-scaled FP8 too (`PlainMatvecRows`, #509 §280: 2 rows on Blackwell, up to 4 on ≤ 128 SMs, bounded by K; Qwen3-8B-FP8 2 rows -7 %),
+  and on Blackwell with ≤ 128 SMs for f16 / bf16 too (#609 §280.4: 82 SMs, bf16 2-4 rows -2 to -4.5 %, pairs to K = 5120);
+  `SHARPLIGHT_FP8_MATVEC_ROWS=0` / `SHARPLIGHT_HALF_MATVEC_ROWS=0` = the skinny GEMM from 2 rows. A rule there must depend on K only, or matmuls sharing x stop sharing its f16 copy.
   Single-row f32 matvecs of a single matrix (`matvec`, `matvec_sk`, `matvec_sk_multi` members) take the chain on every target, in plain compiles
   too (#443, #284): Blackwell's Vulkan compiler contracts the plain sum differently in `matvec_sk` and `matvec_sk_multi`, and the RTX 4090's Vulkan
   compiler (K < 1024) and NVRTC (also one output row per workgroup) contract it into another sum than the chain of row-invariant compiles.
