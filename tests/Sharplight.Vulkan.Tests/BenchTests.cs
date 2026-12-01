@@ -517,6 +517,13 @@ public sealed class BenchTests
     [InlineData(8192, 1024, 64)]
     [InlineData(16384, 512, 64)]
     [InlineData(4096, 512, 256)]
+    [InlineData(64, 512, 8192)]
+    [InlineData(64, 1024, 8192)]
+    [InlineData(4096, 1024, 64)]
+    [InlineData(8192, 512, 128)]
+    [InlineData(8192, 1024, 128)]
+    [InlineData(16384, 512, 128)]
+    [InlineData(8192, 2048, 64)]
     public void Bmm(int rows, int k, int columns)
     {
         RequireBenchVulkanOrCuda();
