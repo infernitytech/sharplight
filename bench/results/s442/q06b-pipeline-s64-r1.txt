@@ -1,0 +1,18 @@
+device: cuda:0 NVIDIA RTX PRO 4500 Blackwell (DiscreteGpu, 32126 MiB)
+stages: NVIDIA RTX PRO 4500 Blackwell | 127.0.0.1:7191 (NVIDIA RTX PRO 4500 Blackwell)
+sampling: on the last stage (token ids return)
+greedy: 12095,13,576,6722,315,15344,374,21718 " Paris. The capital of Italy is Rome"
+decode G=1 B=32: median 2.54 ms/step, min 2.44 ms, 12577.6 tok/s
+  [decode G=1 B=32] 127.0.0.1:7191: 65 exec, round trip 4.523 ms, worker 1.378 ms, wait 3.001 ms, overhead 0.144 ms, 104.8 KiB out, 0.3 KiB in per exec
+decode G=1 B=64: median 4.24 ms/step, min 4.06 ms, 15082.6 tok/s
+  [decode G=1 B=64] 127.0.0.1:7191: 52 exec, round trip 2.613 ms, worker 2.114 ms, wait 0.090 ms, overhead 0.409 ms, 261.7 KiB out, 0.6 KiB in per exec
+decode G=2 B=32: median 2.85 ms/step, min 2.72 ms, 11223.7 tok/s
+  [decode G=2 B=32] 127.0.0.1:7191: 112 exec, round trip 2.318 ms, worker 1.460 ms, wait 0.612 ms, overhead 0.246 ms, 60.9 KiB out, 0.2 KiB in per exec
+decode G=2 B=64: median 4.38 ms/step, min 4.08 ms, 14606.9 tok/s
+  [decode G=2 B=64] 127.0.0.1:7191: 104 exec, round trip 2.569 ms, worker 2.165 ms, wait 0.084 ms, overhead 0.320 ms, 130.9 KiB out, 0.3 KiB in per exec
+engine G=1 slots=64 requests=64 gen=128: median 12276.2 tok/s (max 12362.6), ITL median 4.81 ms
+  [engine G=1] 127.0.0.1:7191: 136 exec, round trip 2.821 ms, worker 2.338 ms, wait 0.109 ms, overhead 0.374 ms, 370.2 KiB out, 0.5 KiB in per exec
+engine G=2 slots=64 requests=64 gen=128: median 17325.9 tok/s (max 17974.9), ITL median 3.38 ms
+  [engine G=2] 127.0.0.1:7191: 265 exec, round trip 2.095 ms, worker 1.687 ms, wait 0.094 ms, overhead 0.314 ms, 189.6 KiB out, 0.3 KiB in per exec
+prefill 128 tok in chunks of 128: median 5.7 ms, 22550.7 tok/s
+  [prefill chunk 128] 127.0.0.1:7191: 4 exec, round trip 5.128 ms, worker 3.540 ms, wait 0.278 ms, overhead 1.310 ms, 514.9 KiB out, 593.6 KiB in per exec

@@ -1,0 +1,11 @@
+device: cuda:0 NVIDIA RTX PRO 4500 Blackwell (DiscreteGpu, 32126 MiB)
+stages: NVIDIA RTX PRO 4500 Blackwell
+sampling: on the last stage (token ids return)
+greedy: 12095,13,576,6722,315,15344,374,21718 " Paris. The capital of Italy is Rome"
+decode G=1 B=8: median 9.89 ms/step, min 9.53 ms, 809.0 tok/s
+decode G=1 B=16: median 7.76 ms/step, min 7.53 ms, 2061.3 tok/s
+decode G=2 B=8: median 12.22 ms/step, min 11.98 ms, 654.7 tok/s
+decode G=2 B=16: median 15.41 ms/step, min 14.84 ms, 1038.6 tok/s
+engine G=1 slots=16 requests=16 gen=128: median 1808.7 tok/s (max 1811.4), ITL median 8.29 ms
+engine G=2 slots=16 requests=16 gen=128: median 864.3 tok/s (max 881.6), ITL median 17.55 ms
+prefill 128 tok in chunks of 128: median 17.7 ms, 7228.4 tok/s

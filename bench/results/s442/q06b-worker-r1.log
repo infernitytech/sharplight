@@ -1,0 +1,90 @@
+[08:22:52] segment worker 68a2a82ba96a listening on 127.0.0.1:7191 (tcp), model Qwen3-0.6B (decoder), NVIDIA RTX PRO 4500 Blackwell 31863 MiB free
+listening on 127.0.0.1:7191
+[08:22:53] handshake with 127.0.0.1:47564 failed: 127.0.0.1:47564 closed the connection.
+[08:22:54] coordinator 68a2a82ba96a connected from 127.0.0.1:47578
+[08:23:05] compiled decode#1 (436 nodes, 0.57 GiB) for 127.0.0.1:47578 in 3088 ms
+slot 0 NVIDIA RTX PRO 4500 Blackwell: 19 groups, 0.50 GiB weights+state
+1 segment(s): [0@0: 436 nodes]
+[08:23:06] compiled decode#1 (436 nodes, 0.57 GiB) for 127.0.0.1:47578 in 283 ms
+slot 0 NVIDIA RTX PRO 4500 Blackwell: 19 groups, 0.50 GiB weights+state
+1 segment(s): [0@0: 436 nodes]
+[08:23:07] compiled decode#1 (388 nodes, 0.98 GiB) for 127.0.0.1:47578 in 1268 ms
+slot 0 NVIDIA RTX PRO 4500 Blackwell: 17 groups, 0.90 GiB weights+state
+1 segment(s): [0@0: 388 nodes]
+[08:23:09] compiled decode#1 (388 nodes, 0.73 GiB) for 127.0.0.1:47578 in 1611 ms
+slot 0 NVIDIA RTX PRO 4500 Blackwell: 17 groups, 0.65 GiB weights+state
+1 segment(s): [0@0: 388 nodes]
+[08:23:10] compiled decode#1 (268 nodes, 0.24 GiB) for 127.0.0.1:47578 in 34 ms
+slot 0 NVIDIA RTX PRO 4500 Blackwell: 12 groups, 0.17 GiB weights+state
+1 segment(s): [0@0: 268 nodes]
+[08:23:10] compiled decode#1 (388 nodes, 0.98 GiB) for 127.0.0.1:47578 in 236 ms
+slot 0 NVIDIA RTX PRO 4500 Blackwell: 17 groups, 0.90 GiB weights+state
+1 segment(s): [0@0: 388 nodes]
+[08:23:15] compiled decode#1 (388 nodes, 0.73 GiB) for 127.0.0.1:47578 in 237 ms
+slot 0 NVIDIA RTX PRO 4500 Blackwell: 17 groups, 0.65 GiB weights+state
+1 segment(s): [0@0: 388 nodes]
+[08:23:15] compiled decode#1 (268 nodes, 0.24 GiB) for 127.0.0.1:47578 in 29 ms
+slot 0 NVIDIA RTX PRO 4500 Blackwell: 12 groups, 0.17 GiB weights+state
+1 segment(s): [0@0: 268 nodes]
+[08:23:19] compiled decode#1 (436 nodes, 0.57 GiB) for 127.0.0.1:47578 in 220 ms
+slot 0 NVIDIA RTX PRO 4500 Blackwell: 19 groups, 0.50 GiB weights+state
+1 segment(s): [0@0: 436 nodes]
+[08:23:19] coordinator 127.0.0.1:47578 disconnected: 127.0.0.1:47578 closed the connection.
+[08:23:32] coordinator 68a2a82ba96a connected from 127.0.0.1:36326
+[08:23:34] compiled decode#1 (436 nodes, 0.57 GiB) for 127.0.0.1:36326 in 227 ms
+slot 0 NVIDIA RTX PRO 4500 Blackwell: 19 groups, 0.50 GiB weights+state
+1 segment(s): [0@0: 436 nodes]
+[08:23:35] compiled decode#1 (436 nodes, 0.57 GiB) for 127.0.0.1:36326 in 241 ms
+slot 0 NVIDIA RTX PRO 4500 Blackwell: 19 groups, 0.50 GiB weights+state
+1 segment(s): [0@0: 436 nodes]
+[08:23:36] compiled decode#1 (364 nodes, 1.41 GiB) for 127.0.0.1:36326 in 1234 ms
+slot 0 NVIDIA RTX PRO 4500 Blackwell: 16 groups, 1.33 GiB weights+state
+1 segment(s): [0@0: 364 nodes]
+[08:23:37] compiled decode#1 (388 nodes, 0.98 GiB) for 127.0.0.1:36326 in 206 ms
+slot 0 NVIDIA RTX PRO 4500 Blackwell: 17 groups, 0.90 GiB weights+state
+1 segment(s): [0@0: 388 nodes]
+[08:23:37] compiled decode#1 (292 nodes, 0.45 GiB) for 127.0.0.1:36326 in 40 ms
+slot 0 NVIDIA RTX PRO 4500 Blackwell: 13 groups, 0.38 GiB weights+state
+1 segment(s): [0@0: 292 nodes]
+[08:23:38] compiled decode#1 (364 nodes, 1.41 GiB) for 127.0.0.1:36326 in 213 ms
+slot 0 NVIDIA RTX PRO 4500 Blackwell: 16 groups, 1.33 GiB weights+state
+1 segment(s): [0@0: 364 nodes]
+[08:23:44] compiled decode#1 (388 nodes, 0.98 GiB) for 127.0.0.1:36326 in 216 ms
+slot 0 NVIDIA RTX PRO 4500 Blackwell: 17 groups, 0.90 GiB weights+state
+1 segment(s): [0@0: 388 nodes]
+[08:23:44] compiled decode#1 (292 nodes, 0.45 GiB) for 127.0.0.1:36326 in 45 ms
+slot 0 NVIDIA RTX PRO 4500 Blackwell: 13 groups, 0.38 GiB weights+state
+1 segment(s): [0@0: 292 nodes]
+[08:23:49] compiled decode#1 (436 nodes, 0.57 GiB) for 127.0.0.1:36326 in 243 ms
+slot 0 NVIDIA RTX PRO 4500 Blackwell: 19 groups, 0.50 GiB weights+state
+1 segment(s): [0@0: 436 nodes]
+[08:23:49] coordinator 127.0.0.1:36326 disconnected: 127.0.0.1:36326 closed the connection.
+[08:24:05] coordinator 68a2a82ba96a connected from 127.0.0.1:33818
+[08:24:06] compiled decode#1 (436 nodes, 0.57 GiB) for 127.0.0.1:33818 in 263 ms
+slot 0 NVIDIA RTX PRO 4500 Blackwell: 19 groups, 0.50 GiB weights+state
+1 segment(s): [0@0: 436 nodes]
+[08:24:07] compiled decode#1 (436 nodes, 0.57 GiB) for 127.0.0.1:33818 in 229 ms
+slot 0 NVIDIA RTX PRO 4500 Blackwell: 19 groups, 0.50 GiB weights+state
+1 segment(s): [0@0: 436 nodes]
+[08:24:08] compiled decode#1 (364 nodes, 2.37 GiB) for 127.0.0.1:33818 in 1246 ms
+slot 0 NVIDIA RTX PRO 4500 Blackwell: 16 groups, 2.26 GiB weights+state
+1 segment(s): [0@0: 364 nodes]
+[08:24:09] compiled decode#1 (364 nodes, 1.41 GiB) for 127.0.0.1:33818 in 214 ms
+slot 0 NVIDIA RTX PRO 4500 Blackwell: 16 groups, 1.33 GiB weights+state
+1 segment(s): [0@0: 364 nodes]
+[08:24:10] compiled decode#1 (316 nodes, 0.90 GiB) for 127.0.0.1:33818 in 35 ms
+slot 0 NVIDIA RTX PRO 4500 Blackwell: 14 groups, 0.81 GiB weights+state
+1 segment(s): [0@0: 316 nodes]
+[08:24:11] compiled decode#1 (364 nodes, 2.37 GiB) for 127.0.0.1:33818 in 207 ms
+slot 0 NVIDIA RTX PRO 4500 Blackwell: 16 groups, 2.26 GiB weights+state
+1 segment(s): [0@0: 364 nodes]
+[08:24:19] compiled decode#1 (364 nodes, 1.41 GiB) for 127.0.0.1:33818 in 220 ms
+slot 0 NVIDIA RTX PRO 4500 Blackwell: 16 groups, 1.33 GiB weights+state
+1 segment(s): [0@0: 364 nodes]
+[08:24:19] compiled decode#1 (316 nodes, 0.90 GiB) for 127.0.0.1:33818 in 45 ms
+slot 0 NVIDIA RTX PRO 4500 Blackwell: 14 groups, 0.81 GiB weights+state
+1 segment(s): [0@0: 316 nodes]
+[08:24:25] compiled decode#1 (436 nodes, 0.57 GiB) for 127.0.0.1:33818 in 224 ms
+slot 0 NVIDIA RTX PRO 4500 Blackwell: 19 groups, 0.50 GiB weights+state
+1 segment(s): [0@0: 436 nodes]
+[08:24:25] coordinator 127.0.0.1:33818 disconnected: 127.0.0.1:33818 closed the connection.

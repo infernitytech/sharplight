@@ -30098,6 +30098,48 @@ bench/results/s574/exact.sh <main OnnxBench.dll> yolov10n:1; REF=ref/survey benc
 bench/results/s589/envab.sh "SHARPLIGHT_ARENA_FRESH_LEVELS=0 SHARPLIGHT_ARENA_FRESH_VALUES=0 -" yolov10n:1
 ```
 
+### 270.6 RTX PRO 4500 Blackwell (82 SMs, 200 W; #593)
+
+Same build (#500's branch at dd0a2d12), CUDA 13.2. Raw data in `bench/results/s593`.
+
+In the model: Qwen3-8B bf16 (no Llama-3.1-8B checkpoint on this machine; same hidden size 4096 and MLP width 12,288, and q/k/v 4096 + 2 x 1024), `SHARPLIGHT_NATIVE_F16_TMA=0`
+against the default, order off on on off off on on off (`bench/results/s593/ab.sh`). Prefill median of 5, tok/s:
+
+| tokens | off | on | means |
+|---|---|---|---|
+| 512 | 9,283-9,348 | 10,004-10,091 | +7.9 % |
+| 2,048 | 9,451-9,512 | 10,191-10,243 | +7.8 % |
+| 8,192 | 8,425-8,465 | 8,984-9,026 | +6.7 % |
+
+Decode is unchanged (52.48-52.50 at 512 both ways). The ranges do not overlap, so the gain is about the same as on the RTX PRO 6000 (+9 / +8 / +7 %).
+
+Kernel sweep (`bench/s500_gemm/sweep.sh`, the grids from the device's 82 SMs; three passes, minimum per point in `sweep_min.txt`, `merge.py`). One
+0.3 s pass is too noisy for the small launches: the first pass alone puts the current speeds 2.6 % off the best, the other two passes and the minimum put them at 0.9-1.0 %.
+Tensor copies against `cp.async` (best configuration of each): -5 to -14 % from 192 rows up at every one of the 32 points (-8.7 to -10.6 % from 512 rows),
+and -6 to +0.3 % at 128 rows (a single token tile; d and g/up within 1.2 %). Same shapes as on the RTX PRO 6000.
+
+Tile choice (`bench/results/s500/pick.py <sweep> 82`, `score.py`: sum over the 36 points of pick / best - 1):
+
+| speeds 128x256 / 128x128 / 64x256, stream-K fixup | RTX PRO 4500 (82 SMs) | RTX PRO 6000 (188 SMs) |
+|---|---|---|
+| 1.0 / 0.86 / 0.78, 8 (`s_nativeF16TmaSpeed`, current) | 0.98 % | 0.64 % |
+| 1.0 / 0.94 / 0.85, 8 (the `cp.async` speeds) | 2.75 % | 2.6 % |
+| 1.0 / 0.86 / 0.84, 4 (best fit here) | 0.43 % | 1.33 % |
+| 1.0 / 0.86 / 0.84, 6 | 0.79 % | 0.74 % |
+
+The current speeds pick the best configuration (or one within 0.2 %) at 27 of 36 points; the worst are o at 1,536 rows (128x128 picked, 128x256
+stream-K 10 % faster), q at 320 (7 %), d at 320 (6 %) and d at 192 (4 %). The best fit here gains mostly through a lower stream-K fixup
+(`s_f16StreamKCost`, shared with the `cp.async` form), which costs the RTX PRO 6000 twice as much. A compromise (0.84, fixup 6) is within the
+passes' noise on both cards. The speeds are not clearly off on 82 SMs, so they are unchanged.
+
+`CudaCodeTests.NativeF16TensorCopies*` + `KernelEntriesTakeTheWaitForThePreviousLaunch` (12 cases): 10 of 10 repeats pass (`tests.log`).
+
+```
+NVCC=/usr/local/cuda/bin/nvcc CCBIN=g++ bench/s500_gemm/sweep.sh <build dir> > bench/results/s593/sweep.txt   # + two reruns of its run loop
+python3 bench/results/s593/merge.py sweep.txt sweep_r2.txt sweep_r3.txt > sweep_min.txt; python3 bench/results/s593/score.py sweep_min.txt 82 .86 .78 8
+bench/results/s593/ab.sh ~/models/hfsnap/Qwen3-8B > ab.txt; python3 bench/results/s593/ab.py ab.txt
+```
+
 ## 272. Arena placement (#595): bytes only the writer's ancestors touched are not fresh; yolov3 / dpt-hybrid losses of §271 gone, yolov10n b1 GPU -1.2 % more (0.601 ms), fewer arena growths (RTX PRO 4500 Blackwell, CUDA) (2026-12-01)
 
 Follow-up of §271, which lost a little on yolov3-12 (+0.9 % GPU), dpt-hybrid-midas (+0.7 %, arena +10 %) and ssd-10 (+0.4 %).
@@ -30159,4 +30201,109 @@ size. The one large growth is resnet101-duc-12 (320.6 → 352.0 MB, +9.8 %), whi
 bench/results/s589/envab.sh "SHARPLIGHT_ARENA_FRESH_LEVELS=0 SHARPLIGHT_ARENA_FRESH_ANCESTORS=0 -" yolov10n:1
 REF=ref/survey bench/results/s589/envab.sh "SHARPLIGHT_ARENA_FRESH_LEVELS=0 SHARPLIGHT_ARENA_FRESH_ANCESTORS=0 -" yolov3-12:1 dpt-hybrid-midas:1
 REF=ref/survey bench/results/s574/exact.sh <§271 OnnxBench.dll> yolov3-12:1 dpt-hybrid-midas:1
+```
+
+## 273. Mask R-CNN's 2 % on one CCD was the CPU arena's layout (#505): large activations go on the most recently released bytes (Mask R-CNN photo 139.1 → 136.8 ms on 8 threads, 103.5 → 99.9 on 16, level with the build before) (Ryzen 9 9950X) (2026-12-01)
+
+Follow-up of §236.3. The host was idle except for these runs; `survey/maskrcnn-12-photo.json`, 8 threads on CPUs 0-7, AVX-512, per-op minima
+(`SHARPLIGHT_CPU_PROFILE=min`, 40 runs per process, 8 interleaved rounds, best / median of the sums in ms):
+
+| op | pre-#318 80a7fd90 | #332 build 78c5faea | main f8da72b7 |
+|---|---:|---:|---:|
+| all ops | 124.42 / 125.66 | 128.08 / 128.48 | 127.89 / 128.59 |
+| `Binary.Mul` (103) | 4.79 / 4.84 | 6.23 / 6.31 | 6.14 / 6.25 |
+| `Binary.Add` (144) | 9.22 / 9.32 | 10.42 / 10.50 | 10.37 / 10.51 |
+| `Unary.Relu` (50) | 3.69 / 3.71 | 4.08 / 4.11 | 4.09 / 4.15 |
+| `Conv.wino+Relu` (4) | 8.18 / 8.26 | 8.50 / 8.52 | 8.47 / 8.51 |
+| process minimum (no profile) | 134.6-136.9 | 138.5-139.6 | 137.9-139.4 |
+
+The 3 ms are in the frozen batch norms' Mul / Add and the Relu after them, 19.7 MB each at 1x256x160x120. No kernel changed:
+
+1. **Bisect** (builds right before / after each candidate, 4 rounds, median of the op sums): #317's prefetch removal 126.9 / 127.0, #310's
+   odometer 126.7 / 127.0 (Mul +0.2), **8bb348a3 (#406, the shared transient arena) 126.9 / 130.2**, 78c5faea 129.7.
+2. **Not the memory's source**: clearing the `calloc` block first (sequential first touch), 2 MB alignment, both: 129.8-129.9 as before (129.8);
+   `MADV_HUGEPAGE` 128.4-128.5 (RoiAlign, Copy and the 1x1 convs gain, ScatterElements loses 0.4 ms, the elementwise ops stay slow).
+3. **The layout**: #406 took the pinned buffers (inputs, outputs) out of the packing. They had kept free blocks apart, so large results
+   rotated through the same 19.7 MB slots of the 32 MB L3. Without them the blocks merge, small buffers take the front of the merged
+   block, and each large result lands on other, colder bytes (read off the operands' addresses). Forcing the one-allocation layout on main gives the old times back.
+
+`CpuArenaPacker` now packs a second time when a buffer is at least 16 MB: such buffers go to the free-block end released most recently (bytes
+written since, capped at 64 MB); the layout is taken when it is at most 1/8 larger than best fit (`SHARPLIGHT_CPU_NO_ARENA_RECENT_SPACE=1` off).
+`bench/results/s505/ab.sh` (`ab.jsonl`, best / median of the process minima, ms; off = best fit, same build; 6 rounds for the R-CNNs, else 4;
+arenas from the prototype of the same rule):
+
+| model | arena MB off → new | 8 threads, one CCD: off | new | 16 threads: off | new |
+|---|---|---:|---:|---:|---:|
+| Mask R-CNN photo | 255 → 279 | 138.26 / 139.05 | 136.38 / 136.81 (-1.4 / -1.6 %) | 101.87 / 103.48 | 96.23 / 99.86 (-5.5 / -3.5 %) |
+| — pre-#318 80a7fd90 | | | 135.78 / 136.41 | | 99.24 / 99.87 |
+| Faster R-CNN photo | 271 → 214 | 106.78 / 107.19 | 106.72 / 106.83 (-0.1 / -0.3 %) | 69.40 / 71.73 | 70.54 / 72.27 (+1.6 / +0.7 %) |
+| SAM2 encoder | 315 → 302 | 281.30 / 283.77 | 281.94 / 282.89 (+0.2 / -0.3 %) | 223.00 / 226.49 | 218.30 / 222.21 (-2.1 / -1.9 %) |
+| RAFT large | 511 → 519 | 976.93 / 986.56 | 976.42 / 980.89 (-0.1 / -0.6 %) | 800.12 / 808.94 | 714.68 / 816.18 (bimodal) |
+| DPT hybrid (control: same layout) | 94 | 163.29 / 163.87 | 162.83 / 163.51 (-0.3 / -0.2 %) | 114.27 / 114.56 | 112.30 / 114.50 (-1.7 / -0.0 %) |
+
+The control bounds the noise of the 16-thread rows. Of 90 models of the survey / zoo / basic sets the rule without the cap changed eight; the
+cap keeps best fit for AnimeGANv2 (303 → 380 MB), DPT hybrid (94 → 132) and MobileSAM's encoder (168 → 222, which lost a 1.6 % gain by it).
+Recency for all buffers also recovers Mask R-CNN, but grows the arenas of small nets (candy 29 → 33, segformer 88 → 99, fcn-resnet50 19 → 28 MB)
+and cost segformer, candy, ConvNeXt and YOLO11n 1-3 % on 8 threads; a bound of 256 KiB or 1 MB grows the arenas alike (not timed), 4 MB behaves like 16 MB
+within the noise of 1 %.
+
+```
+BASE=<80a7fd90 OnnxBench.dll> bench/results/s505/ab.sh out.jsonl 6 40 survey/maskrcnn-12-photo.json; python3 bench/results/s505/summarize.py out.jsonl
+```
+
+## 274. Multi-node: engine decode micro-batches with one GPU per stage (#442): two lanes of as many slots as the single batch 1.66-1.86x one lane over 2 stages (Qwen3-8B Q4_K_M 2,654 → 4,397 tok/s, Qwen3-0.6B Q8_0 9,756 → 17,789), lanes of half the batch +7 % to +42 % or, on 8B at 16 slots, -24 % (5-8-row step cliff); `microBatches` stays 1 by default (2x RTX PRO 4500 Blackwell, CUDA) (2026-12-01)
+
+Issue #442, follow-up of §217 (whose GPU run shared one GPU between both stages). 68a2a82ba96a, two RTX PRO 4500 Blackwell (32 GB, 82 SMs,
+200 W) on one host: stage 1 is the coordinator's local CUDA stage on GPU 0 (`PipelineBench`), stage 2 a `sharplight segment-worker
+--provider cuda` on GPU 1 over loopback TCP (default even split, sampling on the last stage). "One GPU" is the same bench in one process on
+GPU 0 (no worker). `PipelineBench --engine S --slots S --groups 1,2`: S concurrent greedy requests of 64 random prompt tokens and 128
+generated tokens through an `InferenceEngine` with 1 or 2 lanes, the S slots split over the lanes (as hosted `microBatches` does); tok/s
+over the whole round including prefill, 10 rounds after a warm-up, median; ITL median per request. Two runs on different processes (r1 / r2,
+`bench/results/s442/run.sh <model> <tag> <round>`), tables by `bench/results/s442/summary.py`.
+
+| model, form | slots | 1 lane (S slots) tok/s | 2 lanes (S/2 each) tok/s | 2 lanes / 1 lane | ITL 1 lane → 2 lanes |
+|---|---:|---:|---:|---:|---:|
+| Qwen3-0.6B Q8_0, 2 GPUs | 16 | 5,854 / 5,914 | 7,115 / 7,066 | 1.20x | 2.56 → 2.15 ms |
+| | 32 | 9,659 / 9,852 | 11,013 / 10,860 | 1.12x | 3.09 → 2.71 ms |
+| | 64 | 12,276 / 12,797 | **17,326 / 18,251** | 1.42x | 4.7 → 3.3 ms |
+| Qwen3-0.6B Q8_0, one GPU | 16 | 7,186 / 7,170 | 6,559 / 6,173 | 0.89x | 2.13 → 2.42 ms |
+| | 32 | 11,550 / 11,504 | 9,317 / 9,166 | 0.80x | 2.59 → 3.26 ms |
+| | 64 | 14,620 / 14,637 | 13,643 / 13,595 | 0.93x | 4.04 → 4.34 ms |
+| Qwen3-8B Q4_K_M, 2 GPUs | 16 | 1,699 / 1,707 | 1,286 / 1,270 | **0.75x** | 8.7 → 11.7 ms |
+| | 32 | 2,675 / 2,632 | 2,851 / 2,874 | 1.08x | 10.5 → 9.7 ms |
+| | 64 | 3,342 / 3,348 | **4,409 / 4,384** | 1.32x | 16.4 → 12.2 ms |
+| Qwen3-8B Q4_K_M, one GPU | 16 | 1,805 / 1,809 | 858 / 864 | 0.48x | 8.3 → 17.6 ms |
+| | 32 | 2,655 / 2,656 | 2,017 / 2,095 | 0.78x | 10.5 → 13.9 ms |
+| | 64 | 3,434 / 3,397 | 2,897 / 2,920 | 0.85x | 16.0 → 19.2 ms |
+
+Lanes with as many slots each as the single batch (more slots in total), two GPUs, from the same runs:
+
+| model | 1 lane of 16 → 2 lanes of 16 | 1 lane of 32 → 2 lanes of 32 | one GPU, 32 / 64 slots |
+|---|---:|---:|---:|
+| Qwen3-0.6B Q8_0 | 5,884 → 10,937 (1.86x) | 9,756 → 17,789 (1.82x) | 11,527 / 14,629 |
+| Qwen3-8B Q4_K_M | 1,703 → 2,863 (1.68x) | 2,654 → 4,397 (1.66x) | 2,656 / 3,416 |
+
+- As §88 / §214 predicted: a GPU decode step barely shrinks with its rows (Qwen3-8B Q4_K_M worker stage 4.0 ms at 16 rows, 4.8 ms at 32,
+  7.1 ms at 64; whole-model steps in one process 7.8 / 9.8 / 14.3 ms at 16 / 32 / 64 rows), so halving the batch buys little time per
+  step and two lanes of half the batch gain only where the step does shrink (64 slots: 1.32-1.42x). Lanes as large as the single batch
+  overlap the stages: 1.66-1.86x of one lane over 2 stages (the stage round trip adds 0.3-0.6 ms of overhead per execution and the two
+  stages are not exactly equal, so 2x is not reached).
+- Qwen3-8B at 16 slots loses with two lanes (0.75x): lanes of 8 rows hit the CUDA 5-8-row step, which is slower than a 9-16-row step on
+  this GPU (#599; `bench/results/s442/q8b-rows-skinny.txt`, one process: 4 rows 7.50 ms, 6 / 8 rows 9.74 / 9.99 ms on the skinny GEMM
+  (11.27 ms at 8 with `SHARPLIGHT_CUDA_KQ_SKINNY=0`), 9 / 12 / 16 rows 7.82 / 7.92 / 8.07 ms on the native gemm_kq).
+- In one process lanes only cost (0.48-0.93x): the two lanes' steps compete for the same GPU (as §88 and §217 found).
+- Against one GPU: a pipeline over two GPUs with two lanes gives 1.28x (8B, 64 slots: 4,397 vs 3,416) to 1.22x (0.6B) of one GPU at the
+  same slot count, and 1.54-1.66x of one GPU at half the slots (each lane's size). Two replicas of the model (one per GPU, 2 x 2,656 = 5,312 tok/s
+  at 32 slots each for the 8B) would still beat it; a pipeline over GPUs pays where the model does not fit one GPU.
+
+Default: `microBatches` stays 1. The hosted / `ChatModelOptions.MicroBatches` lanes split the model's slots, which is the "2 lanes (S/2
+each)" column: it gains 1.08-1.42x at 32-64 slots but loses 25 % at 16 slots on the 8B (and would lose in one process). Configure
+`microBatches` = number of stages when each lane keeps ≥ 16 slots (better: raise `slots` with the lanes so each lane keeps the single batch's
+size, 1.66-1.86x); an automatic rule (lanes = stages while slots / lanes ≥ 16) is left until the 5-8-row cliff (#599) is gone.
+
+```
+CUDA_VISIBLE_DEVICES=1 sharplight segment-worker <model> --provider cuda --listen 127.0.0.1:7191 &
+CUDA_VISIBLE_DEVICES=0 PipelineBench <model> --workers 127.0.0.1:7191 --provider cuda --slots S --sizes S/2,S --groups 1,2 --engine S \
+  --gen 128 --reps 50 --prefill 128 --chunks 128 --tokens 8          # one GPU: the same without --workers
+bench/results/s442/run.sh ~/models/gguf/Qwen3-8B/Qwen3-8B-Q4_K_M.gguf q8b 1; python3 bench/results/s442/summary.py
 ```

@@ -32,7 +32,7 @@ The CPU micro benchmarks (kernel tiers, int-gemm-sweep, int-tile, silu, int-pack
 `macos-bench` (#549, "Job layout" below).
 
 Two jobs run the Vulkan suite in four time-boxed parts (`-class` filters in the workflow's `env`): `macos-arm64` the Cpu suite,
-the smoke tests and core (in three processes since #594: row invariance, the GEMM classes, the rest); `macos-vulkan` the other three:
+the smoke tests and core (in three processes since #594, green since #596's read: row invariance, the GEMM classes, the rest); `macos-vulkan` the other three:
 
 | Part | Classes | Tests (pass / skip) | Time on `macos-15` (earlier rounds; run 46233111362) |
 | --- | --- | --- | --- |
@@ -362,6 +362,32 @@ the next step then is an A/B of `SHARPLIGHT_VK_PIPELINE_CACHE=store` against `me
   (`VULKAN_CORE` without those, 327). A device loss now prints the pipelines the device held and the process had created then
   (`... lost in <test> (N pipelines on the device, M created by the process)`), so the next hang tests the pipeline-count reading. The
   next main run tells: three green parts confirm the per-process cause. A part that still hangs gives its count at the loss.
+- **Last run in one process, [46594782161](https://github.com/infernitytech/sharplight/actions/runs/46594782161)** (901ca96c, before #594;
+  artifact `logs/macos-ci-596-run46594782161-tests.txt`): core 1107 / 884 / 198 / 25 again, 6245 pipelines by its end. The first failure was
+  the same test, `DataOpTests.GatherElements(axis: 1)` at 16:19, but as a failed pipeline compile ("Error code 2") instead of a GPU hang;
+  the device loss came later, in `StatefulTests.CachedAttentionFewLongRows`. So a hang is not always the first symptom. The RSS at the
+  first error was 1.43 GB (1.73 GB in the two runs before).
+- **Confirmed per process (#596), [46597367975](https://github.com/infernitytech/sharplight/actions/runs/46597367975)** (d56c3bf4, the first
+  with #594; artifact `logs/macos-ci-596-run46597367975-tests.txt`; its Metal job was still running when read): the core job is green, for
+  the first time since #549. No failed test, no driver error, no device loss:
+
+  | Part | Total / passed / failed / skipped | Time (`--timeout`) | Pipelines (wall) | RSS peak |
+  | --- | --- | --- | --- | --- |
+  | `vulkan-core-rowinv-tests` | 396 / 396 / 0 / 0 | 7:37 (45 min) | 4800 (342 s) | 1.79 GB |
+  | `vulkan-core-gemm-tests` | 384 / 383 / 0 / 1 | 4:07 (40 min) | 1848 (150 s) | 2.40 GB |
+  | `vulkan-core-ops-tests` | 327 / 327 / 0 / 0 | 1:11 (30 min) | 563 (26 s) | 1.61 GB |
+  | together | 1107 / 1106 / 0 / 1 | 12:58 (step, box 120) | 7211 | |
+
+  - Every test that failed in one process passes here, so the cause is what one process accumulates. The memory of the test process is
+    not it: the GEMM part passed at 2.40 GB, above the 1.43-1.73 GB at the earlier first errors.
+  - **Not separated:** live pipelines, all pipelines the process created, and other things that grow with them. The counts fit a limit
+    between 4800 (passes) and about 6000 (an upper bound: 6222 and 6245 are the counts at process end), but no run lost a device since
+    the loss line prints its counts. One green run, against failures in every complete run since #549.
+  - `VulkanDevice` keeps its unbounded pipeline map: real models use a few hundred pipelines.
+  - The timeouts fit on a warm cache (restored, 1.36 GB): the longest part used a sixth of its box, so they stay for a cold cache and
+    for slow runners (2.5-4x, run 46233111362). No cold-cache time of the split parts exists yet.
+  - **Headroom:** the row-invariance part is the one near the limit (4800). Before it grows past about 5500 pipelines ("vulkan-pipelines"
+    notice), split it by test method.
 
 ## Vulkan through MoltenVK
 

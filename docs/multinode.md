@@ -135,8 +135,11 @@ and detokenization, and the embedding lookup of the next step runs on the first 
   decoder: each lane has its own slots (the model's slots split over the lanes), queue and prefix cache and steps as soon as its previous
   step returned, so the stages work on several batches at once without a bubble. Requests go to the lane their prompt's first tokens hash
   to while it has a free slot and is not clearly fuller than the others, else to the least loaded lane. Two CPU workers, Qwen3-0.6B, 8
-  chats: 150 → 202 tok/s with two lanes, ITL 50 → 36 ms (benchmarks §217). Use as many lanes as stages; in one process lanes only cost
-  memory and speed. Lanes do not speculate.
+  chats: 150 → 202 tok/s with two lanes, ITL 50 → 36 ms (benchmarks §217). On GPUs (two RTX PRO 4500, one per stage, §274) a decode step
+  barely shrinks with its rows, so lanes pay when each keeps a large batch: lanes of as many slots as one lane had (more slots in total) give
+  1.66x (Qwen3-8B Q4_K_M) to 1.86x (Qwen3-0.6B) of one lane; halving 64 slots into two lanes 1.32-1.42x, 32 slots 1.08-1.12x, and 16 slots
+  of the 8B 0.75x (8-row steps are slower than 16-row steps there). Use as many lanes as stages and give each lane at least 16 slots
+  (`microBatches` stays 1 by default); in one process lanes only cost memory and speed. Lanes do not speculate.
 
 ### Transport
 

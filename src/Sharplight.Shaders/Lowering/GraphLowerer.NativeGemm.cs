@@ -566,7 +566,8 @@ public sealed partial class GraphLowerer
 
     /// <summary>
     /// <see cref="s_nativeF16Speed"/> of the tensor-copy form (<see cref="NativeF16TensorCopies"/>), fitted with the stream-K costs on a sweep
-    /// of the Llama-3.1-8B shapes at 128-2,048 rows (RTX PRO 6000 Blackwell, benchmarks.md section 270): the picks are 0.6 % off the best on average.
+    /// of the Llama-3.1-8B shapes at 128-2,048 rows (RTX PRO 6000 Blackwell, benchmarks.md section 270: the picks are 0.6 % off the best on average;
+    /// 1.0 % on the 82-SM RTX PRO 4500, section 270.6).
     /// </summary>
     private static readonly double[] s_nativeF16TmaSpeed = [1.0, 0.86, 0, DiagnosticSwitches.NativeF16Speed3 ?? 0.78];
 
