@@ -279,7 +279,7 @@ public static class RetrievalApi
                 item["tokens"] = new JsonArray([.. vector.Indices.Select(x => (JsonNode?)JsonValue.Create(model.TokenText(x)))]);
             }
 
-            data.Add(item);
+            data.Add((JsonNode)item);
         }
 
         return List(data, result.TotalTokens);
@@ -331,7 +331,7 @@ public static class RetrievalApi
                     : new JsonArray([.. vector.ToArray().Select(x => (JsonNode)JsonValue.Create(x))]));
             }
 
-            data.Add(new JsonObject { ["object"] = jina ? "embeddings" : "embedding", ["index"] = i, [jina ? "embeddings" : "embedding"] = vectors });
+            data.Add((JsonNode)new JsonObject { ["object"] = jina ? "embeddings" : "embedding", ["index"] = i, [jina ? "embeddings" : "embedding"] = vectors });
         }
 
         return List(data, result.TotalTokens);
@@ -384,7 +384,7 @@ public static class RetrievalApi
             JsonNode embedding = base64
                 ? JsonValue.Create(Convert.ToBase64String(MemoryMarshal.AsBytes(vector.Span)))
                 : new JsonArray([.. vector.ToArray().Select(x => (JsonNode)JsonValue.Create(x))]);
-            data.Add(new JsonObject { ["object"] = "embedding", ["index"] = i, ["embedding"] = embedding });
+            data.Add((JsonNode)new JsonObject { ["object"] = "embedding", ["index"] = i, ["embedding"] = embedding });
         }
 
         return data;
@@ -480,7 +480,7 @@ public static class RetrievalApi
                 result["document"] = new JsonObject { ["text"] = docs[i] };
             }
 
-            results.Add(result);
+            results.Add((JsonNode)result);
         }
 
         return results;

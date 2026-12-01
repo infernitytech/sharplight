@@ -56,8 +56,8 @@ public sealed class ImageEncoderAdapter : IModelAdapter
         if (classifier)
         {
             var labels = src.Get(CanonicalKeys.ClassifierLabels, Array.Empty<string>());
-            config["labels"] = JsonSerializer.SerializeToElement(labels);
-            config["scoring"] = JsonSerializer.SerializeToElement(src.Get(CanonicalKeys.ClassifierActivation, "softmax"));
+            config["labels"] = ComponentConfig.Element(labels);
+            config["scoring"] = ComponentConfig.Element(src.Get(CanonicalKeys.ClassifierActivation, "softmax"));
         }
 
         var processor = JsonNode.Parse(src.Get<string>(CanonicalKeys.ImageProcessor))!;
@@ -70,7 +70,7 @@ public sealed class ImageEncoderAdapter : IModelAdapter
                 new ModelComponent
                 {
                     Role = ModelComponentRoles.FeatureExtractor,
-                    Config = new Dictionary<string, JsonElement> { [ImageProcessor.ComponentKey] = JsonSerializer.SerializeToElement(processor) },
+                    Config = new Dictionary<string, JsonElement> { [ImageProcessor.ComponentKey] = ComponentConfig.Element(processor) },
                 },
                 new ModelComponent
                 {
@@ -78,8 +78,8 @@ public sealed class ImageEncoderAdapter : IModelAdapter
                     Graphs = [WellKnown.ImageEncodeGraph],
                     Config = new Dictionary<string, JsonElement>
                     {
-                        ["patchSize"] = JsonSerializer.SerializeToElement(patch),
-                        ["imageSize"] = JsonSerializer.SerializeToElement(imageSize),
+                        ["patchSize"] = ComponentConfig.Element(patch),
+                        ["imageSize"] = ComponentConfig.Element(imageSize),
                     },
                 },
             ],

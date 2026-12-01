@@ -1,6 +1,6 @@
 using System.Security.Cryptography;
 using System.Text;
-using System.Text.Json;
+using System.Text.Json.Nodes;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
@@ -302,7 +302,7 @@ public static class SharplightServerExtensions
         string status = draining ? "draining" : servable ? "ready" : "loading";
         http.Response.StatusCode = status == "ready" ? 200 : 503;
         http.Response.ContentType = "application/json";
-        await http.Response.WriteAsync(JsonSerializer.Serialize(new { status }));
+        await http.Response.WriteAsync(new JsonObject { ["status"] = status }.ToJsonString());
     }
 
     private static async Task WriteHealthAsync(SharplightServerContext ctx, HttpContext http)
@@ -314,14 +314,23 @@ public static class SharplightServerExtensions
         var defaultMetrics = defaultChat.Instance?.Engine.GetMetrics();
         http.Response.StatusCode = draining ? 503 : 200;
         http.Response.ContentType = "application/json";
-        await http.Response.WriteAsync(JsonSerializer.Serialize(new
+        var models = new JsonArray();
+        foreach (var i in ctx.ListModels())
         {
-            status = draining ? "draining" : "ok",
-            model = defaultName,
-            slots = defaultMetrics?.SlotCount ?? 0,
-            active = chats.Sum(c => c.Instance.Engine.GetMetrics().ActiveSequences),
-            queued = chats.Sum(c => c.Instance.Engine.GetMetrics().QueueDepth),
-            models = ctx.ListModels().Select(i => new { id = i.Name, kind = i.Kind.ToString().ToLowerInvariant(), state = i.State.ToString().ToLowerInvariant() }),
-        }));
+            models.Add((JsonNode)new JsonObject
+            {
+                ["id"] = i.Name, ["kind"] = i.Kind.ToString().ToLowerInvariant(), ["state"] = i.State.ToString().ToLowerInvariant(),
+            });
+        }
+
+        await http.Response.WriteAsync(new JsonObject
+        {
+            ["status"] = draining ? "draining" : "ok",
+            ["model"] = defaultName,
+            ["slots"] = defaultMetrics?.SlotCount ?? 0,
+            ["active"] = chats.Sum(c => c.Instance.Engine.GetMetrics().ActiveSequences),
+            ["queued"] = chats.Sum(c => c.Instance.Engine.GetMetrics().QueueDepth),
+            ["models"] = models,
+        }.ToJsonString());
     }
 }

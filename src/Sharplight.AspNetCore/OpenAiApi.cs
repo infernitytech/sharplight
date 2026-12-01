@@ -355,7 +355,7 @@ internal static class OpenAiApi
         var arr = new JsonArray();
         foreach (var lp in lps)
         {
-            arr.Add(new JsonObject
+            arr.Add((JsonNode)new JsonObject
             {
                 ["token"] = lp.Token, ["logprob"] = lp.Logprob, ["bytes"] = Bytes(lp.Token),
                 ["top_logprobs"] = new JsonArray(lp.TopAlternatives.Select(a => (JsonNode)new JsonObject { ["token"] = a.Token, ["logprob"] = a.Logprob, ["bytes"] = Bytes(a.Token) }).ToArray()),
@@ -423,7 +423,7 @@ internal static class OpenAiApi
                 message["tool_calls"] = new JsonArray(c.ToolCalls.Select(t => (JsonNode)ToolCallJson(t)).ToArray());
             }
 
-            result.Add(new JsonObject
+            result.Add((JsonNode)new JsonObject
             {
                 ["index"] = c.Index,
                 ["message"] = message,
@@ -537,9 +537,9 @@ internal static class OpenAiApi
         int off = 0;
         foreach (var t in lps)
         {
-            tokens.Add(t.Token);
-            lp.Add(t.Logprob);
-            offs.Add(off);
+            tokens.Add((JsonNode)t.Token);
+            lp.Add((JsonNode)t.Logprob);
+            offs.Add((JsonNode)off);
             off += t.Token.Length;
             var d = new JsonObject();
             foreach (var a in t.TopAlternatives)
@@ -547,7 +547,7 @@ internal static class OpenAiApi
                 d[a.Token] = a.Logprob;
             }
 
-            top.Add(d);
+            top.Add((JsonNode)d);
         }
         return new JsonObject { ["tokens"] = tokens, ["token_logprobs"] = lp, ["top_logprobs"] = top, ["text_offset"] = offs };
     }

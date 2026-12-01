@@ -114,15 +114,15 @@ public sealed class MbConvClassifierAdapter : IModelAdapter
             Kind = ModelKinds.ImageClassification,
             Config = new Dictionary<string, JsonElement>
             {
-                ["labels"] = JsonSerializer.SerializeToElement(labels),
-                ["scoring"] = JsonSerializer.SerializeToElement("softmax"),
+                ["labels"] = ComponentConfig.Element(labels),
+                ["scoring"] = ComponentConfig.Element("softmax"),
             },
             Components =
             [
                 new ModelComponent
                 {
                     Role = ModelComponentRoles.FeatureExtractor,
-                    Config = new Dictionary<string, JsonElement> { [ImageProcessor.ComponentKey] = JsonSerializer.SerializeToElement(processor) },
+                    Config = new Dictionary<string, JsonElement> { [ImageProcessor.ComponentKey] = ComponentConfig.Element(processor) },
                 },
                 new ModelComponent
                 {
@@ -130,8 +130,8 @@ public sealed class MbConvClassifierAdapter : IModelAdapter
                     Graphs = [WellKnown.ImageEncodeGraph],
                     Config = new Dictionary<string, JsonElement>
                     {
-                        ["patchSize"] = JsonSerializer.SerializeToElement(size),
-                        ["imageSize"] = JsonSerializer.SerializeToElement(size),
+                        ["patchSize"] = ComponentConfig.Element(size),
+                        ["imageSize"] = ComponentConfig.Element(size),
                     },
                 },
             ],

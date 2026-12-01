@@ -63,6 +63,7 @@
     <Project Path="tools/catalog/Sharplight.CatalogTool/Sharplight.CatalogTool.csproj" />
     <Project Path="tools/model-feed/Sharplight.FeedTool/Sharplight.FeedTool.csproj" />
     <Project Path="tools/design-tokens/Sharplight.DesignTool/Sharplight.DesignTool.csproj" />
+    <Project Path="tools/aot-check/Sharplight.AotCheck/Sharplight.AotCheck.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/Sharplight.Core.Tests/Sharplight.Core.Tests.csproj" />
