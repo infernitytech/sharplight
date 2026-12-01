@@ -52,6 +52,7 @@ public class BenchTests
     [InlineData("q8_0", 1, 1024, 1024), InlineData("q8_0", 1, 3072, 1024), InlineData("q4_k", 1, 3072, 1024)]
     [InlineData("f32", 197, 3072, 768), InlineData("f32", 197, 768, 3072), InlineData("f32", 197, 2304, 768), InlineData("f32", 1576, 3072, 768)]
     [InlineData("f32", 1000, 1024, 12544)]
+    [InlineData("f16", 1, 5632, 2048), InlineData("f16", 1, 2048, 5632), InlineData("f16", 1, 2048, 2048)]
     public void MatMulThroughput(string type, int tokens, int N = 17408, int K = 5120)
     {
         Assert.SkipUnless(Environment.GetEnvironmentVariable("SHARPLIGHT_BENCH") == "1", "set SHARPLIGHT_BENCH=1 to run benchmarks");

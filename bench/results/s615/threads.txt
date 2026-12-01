@@ -1,0 +1,16 @@
+threads=14 dense=0 run=1 load=22.91 prompt: 593 tok in 2722 ms (217.9 tok/s) | generated: 128 tok, 34.02 tok/s
+threads=14 dense=1 run=1 load=23.61 prompt: 593 tok in 1538 ms (385.7 tok/s) | generated: 128 tok, 32.49 tok/s
+threads=21 dense=0 run=1 load=21.36 prompt: 593 tok in 2053 ms (288.9 tok/s) | generated: 128 tok, 37.30 tok/s
+threads=21 dense=1 run=1 load=22.14 prompt: 593 tok in 1342 ms (441.8 tok/s) | generated: 128 tok, 42.13 tok/s
+threads=28 dense=0 run=1 load=21.60 prompt: 593 tok in 1852 ms (320.2 tok/s) | generated: 128 tok, 42.14 tok/s
+threads=28 dense=1 run=1 load=22.28 prompt: 593 tok in 1193 ms (497.0 tok/s) | generated: 128 tok, 47.32 tok/s
+threads=48 dense=0 run=1 load=20.32 prompt: 593 tok in 1553 ms (381.8 tok/s) | generated: 128 tok, 46.39 tok/s
+threads=48 dense=1 run=1 load=22.78 prompt: 593 tok in 1114 ms (532.3 tok/s) | generated: 128 tok, 52.18 tok/s
+threads=14 dense=0 run=2 load=22.38 prompt: 593 tok in 2753 ms (215.4 tok/s) | generated: 128 tok, 33.68 tok/s
+threads=14 dense=1 run=2 load=23.40 prompt: 593 tok in 1578 ms (375.8 tok/s) | generated: 128 tok, 31.99 tok/s
+threads=21 dense=0 run=2 load=21.83 prompt: 593 tok in 2116 ms (280.3 tok/s) | generated: 128 tok, 39.49 tok/s
+threads=21 dense=1 run=2 load=23.37 prompt: 593 tok in 1343 ms (441.5 tok/s) | generated: 128 tok, 42.27 tok/s
+threads=28 dense=0 run=2 load=22.62 prompt: 593 tok in 1958 ms (302.9 tok/s) | generated: 128 tok, 42.70 tok/s
+threads=28 dense=1 run=2 load=24.73 prompt: 593 tok in 1213 ms (489.0 tok/s) | generated: 128 tok, 47.79 tok/s
+threads=48 dense=0 run=2 load=23.74 prompt: 593 tok in 1575 ms (376.5 tok/s) | generated: 128 tok, 44.73 tok/s
+threads=48 dense=1 run=2 load=25.20 prompt: 593 tok in 1064 ms (557.5 tok/s) | generated: 128 tok, 50.91 tok/s

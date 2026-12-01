@@ -9,7 +9,8 @@ namespace Sharplight.Cpu;
 /// range, then steals from the others' ranges. Consecutive ops that split their outputs alike thus run the same region on
 /// the same core, which finds the previous op's output for that region in its own caches, while a participant that is
 /// descheduled (a shared machine) still has its remaining items taken by the others. Items are claimed several at a
-/// time when there are many per participant; each range's counter has its own cache line.
+/// time when there are many per participant; each range's counter has its own cache line. A participant adds the items it ran
+/// to the completion count once per range it worked in, not per claim.
 /// <para>
 /// A job split by last-level cache (<c>caches</c> &gt; 1) instead has one contiguous range per cache (CCD): every participant
 /// starts in the range of the cache of the CPU it runs on (<see cref="CpuTopology.CurrentLastLevelCache"/>) and the
@@ -67,12 +68,13 @@ internal sealed class CpuThreadJob
     public void Work(int participant)
     {
         int own = (_byCache ? CpuTopology.CurrentLastLevelCache() : participant) % _ranges;
+        ref long done = ref _counters[(_ranges + 1) * CounterStride];
         for (int k = 0; k < _ranges; k++)
         {
             int r = (own + k) % _ranges;
             long end = RangeStart(r + 1);
             ref long next = ref _counters[(r + 1) * CounterStride];
-            long start;
+            long start, ran = 0;
             while (Volatile.Read(ref next) < end && (start = Interlocked.Add(ref next, _batch) - _batch) < end)
             {
                 long stop = Math.Min(end, start + _batch);
@@ -88,7 +90,14 @@ internal sealed class CpuThreadJob
                     }
                 }
 
-                Interlocked.Add(ref _counters[(_ranges + 1) * CounterStride], stop - start);
+                ran += stop - start;
+            }
+
+            // Counted once per range: one add per claim on this line, shared by every participant on every CCD, cost
+            // 1024-item loops ~12 us at 56-112 threads on the EPYC 7663 (#615, benchmarks §284).
+            if (ran > 0)
+            {
+                Interlocked.Add(ref done, ran);
             }
         }
     }

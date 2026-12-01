@@ -1,0 +1,15 @@
+   7 threads,     7 items,  0.0 us work/thread: best     0.7 us, median     1.7 us, p90     3.0 us
+   7 threads,    28 items,  0.0 us work/thread: best     1.9 us, median     2.8 us, p90     4.0 us
+   7 threads,  1024 items,  0.0 us work/thread: best     4.2 us, median     5.2 us, p90     6.6 us
+  14 threads,    14 items,  0.0 us work/thread: best     1.8 us, median     2.6 us, p90     4.5 us
+  14 threads,    56 items,  0.0 us work/thread: best     3.2 us, median     4.4 us, p90     6.3 us
+  14 threads,  1024 items,  0.0 us work/thread: best     6.4 us, median     7.5 us, p90     9.5 us
+  28 threads,    28 items,  0.0 us work/thread: best     2.4 us, median     4.1 us, p90     5.5 us
+  28 threads,   112 items,  0.0 us work/thread: best     4.9 us, median     6.8 us, p90     8.4 us
+  28 threads,  1024 items,  0.0 us work/thread: best     9.1 us, median    11.4 us, p90    13.2 us
+  56 threads,    56 items,  0.0 us work/thread: best     3.3 us, median     5.1 us, p90     6.4 us
+  56 threads,   224 items,  0.0 us work/thread: best     8.5 us, median    10.7 us, p90    11.5 us
+  56 threads,  1024 items,  0.0 us work/thread: best    17.6 us, median    20.2 us, p90    21.5 us
+ 112 threads,   112 items,  0.0 us work/thread: best     4.8 us, median     6.8 us, p90     7.4 us
+ 112 threads,   448 items,  0.0 us work/thread: best    15.4 us, median    18.0 us, p90    19.1 us
+ 112 threads,  1024 items,  0.0 us work/thread: best    17.4 us, median    20.3 us, p90    21.8 us

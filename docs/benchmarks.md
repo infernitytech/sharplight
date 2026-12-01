@@ -31015,3 +31015,67 @@ Single rows are level. With Vulkan's default int-dot Q8_0 rows (§158) the f32 m
 | `RowInvarianceTests`, `SkinnyGemm*`, `DualGemm*`, `PlainMatvecRows*`, CUDA | 475 / 0 failed |
 
 The wider set was not completed on CUDA (the run was cut off by a time limit); the narrower one above was.
+
+## 284. CPU parallel loops on the 8-CCD EPYC 7663 (#615): one completion add per range instead of per claim — empty 1024-item loops 20 → 8 µs at 56-112 threads; the 1x256 codebook product's floor is the items' cross-CCD slowdown and, at 112 threads, the runner's CPU quota, not the join (EPYC 7663, CPU) (2026-12-01)
+
+Follow-up of §245.1, which blamed the parallel loop for the codebook products' floor (1x256 [2048 x 5632], one row: 476 µs on one
+thread, 32-41 µs at 56-112). 68a2a82ba96a: EPYC 7663, eight CCDs of seven cores, SMT; the runner's cgroup allows 47.6 CPUs
+(`/sys/fs/cgroup/cpu.max`), so .NET's processor count and the default thread count are 48, and the host's other containers kept the load
+average at 10-45 during these runs.
+
+**Empty loops** (`CpuParallelTests.LoopOverheadTime`, `SHARPLIGHT_BENCH=1`, trivial items, median of 2000 loops, µs;
+`bench/results/s615/loop-{old,new}.txt`):
+
+| threads, items | 7, 1024 | 14, 1024 | 28, 112 | 28, 1024 | 56, 56 | 56, 224 | 56, 1024 | 112, 112 | 112, 448 | 112, 1024 |
+|---|---|---|---|---|---|---|---|---|---|---|
+| before | 5.2 | 7.5 | 6.8 | 11.4 | 5.1 | 10.7 | 20.2 | 6.8 | 18.0 | 20.3 |
+| one add per range (now) | 4.5 | 4.6 | 4.6 | 5.8 | 5.9 | 6.8 | 7.9 | 6.3 | 7.8 | 8.0 |
+
+Every claim (one item when a loop has fewer than 8 per participant, i.e. most decode ops at 48-112 threads) added to one shared
+completion counter; at 448-1024 items those adds alone took ~12 µs. Now (`CpuThreadJob.Work`) a participant adds what it ran in a
+range once when the range is exhausted. The caller still sees completion only after every item's body has returned. Loops with
+one item per participant are unchanged.
+
+Where the remaining ~6 µs of a 112-item loop at 112 threads goes (temporary timestamps, empty bodies): the generation write and
+`PulseAll` ~0.2 µs, workers enter 0.7 µs later on average (1.2 µs the last), the caller's own item with its completion add ~1.7 µs, the
+caller's steal scan over the 111 other ranges' counters ~3 µs (one cross-CCD miss each), the final join ~0.8 µs. Tried and not kept,
+within ±1 µs of the above in two runs: a completion check before every 2 / 4 / 8 ranges of the steal scan (exit early when all items are
+done), and one completion counter per L3 (participants add to their CCD's, the caller sums eight lines).
+
+**Why the codebook product does not follow.** On the real 1x256 product the change is within noise (40 → 40 µs at 112 threads, 34-38
+µs at 56). Per-item timestamps (176 tasks of ~2.8 µs single-thread work at 56-112 threads) show items starting promptly (10th percentile
+1-2 µs after the start) but running 2.5-3.5x longer than on one thread: 7-10 µs at 28-112 threads. Pinned:
+
+| CPUs (`taskset`) | threads | item, µs (single-thread equivalent) | product, µs (ideal) |
+|---|---|---|---|
+| 0-6 (one CCD) | 7 | 17.9 (17.6) | 72-73 (68) |
+| 0-3, 7-10 (two CCDs) | 8 | 15.2 (14.9) | 62 (60) |
+| 0, 7, 14, ..., 49 (one per CCD) | 8 | 15.4-16.6 (14.9) | 80-86 (60) |
+| 0-13 | 14 | 9.6 (9.2) | 42 (34) |
+| 0-27 | 28 | 6.6-7.6 (4.6) | 32-39 (17) |
+| 0-55 | 56 | 4.0-8.3 (2.8) | 26-52 (8.5) |
+
+Twenty busy cores elsewhere leave the one-thread time unchanged (484 µs), so this is not the clock. Freshly written shared inputs cost
+part of it (`CpuParallelTests.BroadcastReadTime`: each of N threads reads an 8 KiB buffer the caller rewrote before the loop: +1.5 µs
+at 7 threads, +3 µs at 28-112, +8 µs for 32 KiB at 56), as the activation row the caller scales just before every product is; the rest is
+each item's first touch of rows and codes from another CCD's cache, plus cores shared with the host's other containers: only 21-36 of 28-56
+pinned threads ran an item at all, the others' items were stolen. `SHARPLIGHT_CPU_CODEBOOK_WARM=0|1` swapped places between runs at 56
+pinned threads (26 vs 52 µs, 32 vs 39 µs at 28), within this host's noise.
+
+**End to end** (`bench/results/s615/ab.sh`, §245.1's TinyLlama AQLM 1x16 CLI run, 593-token prompt, 128 tokens, three interleaved runs;
+"before" = the per-claim add behind a temporary switch):
+
+| decode tok/s | 48 threads (default) | 112 threads |
+|---|---|---|
+| AQLM, before / now | 44.8-47.1 / 44.6-45.6 | 20.9-21.2 / 20.6-21.1 |
+| dense, before / now | 50.2-52.2 / 51.3-52.6 | 23.5-24.1 / 23.5-23.7 |
+
+No difference end to end. 112 threads halve decode here: the cgroup throttled the run in 11 periods (8 s of throttled CPU time in a
+1.5 s generation) and the 48-thread run in none of note, so §245.1's "112 threads" figures (best of 50 in `OneRowTime`, which skips
+throttled loops) describe a thread count this runner cannot sustain. Fewer threads than the quota do not help either
+(`bench/results/s615/threads.txt`, AQLM / dense decode tok/s: 14 threads 33.7-34.0 / 32.0-32.5, 21: 37.3-39.5 / 42.1-42.3, 28: 42.1-42.7 /
+47.3-47.8, 48: 44.7-46.4 / 50.9-52.2), so the default (the quota) stays.
+
+TinyLlama's dense f16 decode matvecs (`BenchTests.MatMulThroughput` f16 T=1, [5632 x 2048] / [2048 x 5632] / [2048 x 2048], p10)
+at 7 threads 0.53 / 0.66 / 0.25 ms before, 0.53 / 0.55 / 0.20 ms now; 14 threads 0.32 / 0.29 / 0.11 before, 0.32 / 0.31 / 0.13 now
+(one run each, noise level). They are ~500 µs ops with 64-ish items, where the completion count was never the cost.
