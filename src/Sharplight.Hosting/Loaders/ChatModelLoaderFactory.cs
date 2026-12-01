@@ -91,6 +91,7 @@ public sealed class ChatModelLoaderFactory : IHostedModelLoaderFactory
                 StepFloor = settings.StepFloor ?? new EngineOptions().StepFloor,
                 BatchTokensPerSequence = settings.StepRowsPerSequence ?? new EngineOptions().BatchTokensPerSequence,
                 KvAdmission = settings.KvAdmission ?? new EngineOptions().KvAdmission,
+                StepShapeBuckets = settings.StepShapeBuckets ?? new EngineOptions().StepShapeBuckets,
                 SpeculationMaxBatch = settings.SpeculationMaxBatch,
             },
             Speculator = settings.NgramDraftTokens > 0 ? _ => new NgramSpeculator(settings.NgramDraftTokens) : null,

@@ -106,6 +106,9 @@ public sealed unsafe class VulkanSegment : IStreamedSegment, IPartialOutputSegme
     private SegmentRunTimings _pendingTimings;
 
     /// <inheritdoc />
+    public bool RecordsShapes => true;
+
+    /// <inheritdoc />
     /// <remarks>
     /// True unless executions are profiled or split by a submission budget: an execution returns once its command buffers are submitted,
     /// and the segment waits for its fence before it reads an output, takes an input or runs again.
