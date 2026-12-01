@@ -7,7 +7,7 @@ namespace Sharplight.Vulkan.Tests;
 /// <summary>
 /// The chunked form of the RWKV-7 recurrence (<c>wkv7_chunked.slang</c>: 32-row chunks, intra-chunk matrices with per-channel decay,
 /// the a bᵀ term through a triangular solve, a sequential pass of S ← Ac S + Hc) against the CPU oracle. Batches long enough for the
-/// chunked form (at least 128 rows on SPIR-V; partial last chunks, several chunks per step) alternate with short batches of the token-by-token <c>wkv7</c>, so the
+/// chunked form (at least 128 rows; partial last chunks, several chunks per step) alternate with short batches of the token-by-token <c>wkv7</c>, so the
 /// state is handed back and forth; single and multi-sequence (long and short runs in one step, a slot that starts over), f32 and
 /// 16-bit states (rounded after every chunk by the chunked form, after every row by the oracle).
 /// </summary>
