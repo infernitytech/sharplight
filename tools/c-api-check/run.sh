@@ -11,13 +11,14 @@ publish_aot src/Sharplight.Native "$out/lib"
 mkdir "$out/host" "$out/home"
 "${CC:-gcc}" -std=c11 -Wall -Wextra -Werror -pedantic -I"$out/lib/include" tools/c-api-check/smoke.c -o "$out/host/smoke" \
     "$out/lib/libSharplight.Native.so" -Wl,-rpath,"$out/lib" -pthread
-(cd "$out/host" && HOME="$out/home" SHARPLIGHT_HOME="$out/env-home" SHARPLIGHT_COMPILATION_CACHE="$out/env-cache" \
+(cd "$out/host" && env -u XDG_CONFIG_HOME -u XDG_CACHE_HOME -u XDG_DATA_HOME HOME="$out/home" SHARPLIGHT_HOME="$out/env-home" SHARPLIGHT_COMPILATION_CACHE="$out/env-cache" \
     ./smoke "$out/störage" 2> "$out/stderr.txt") || { cat "$out/stderr.txt" >&2; exit 1; }
 if [[ -s "$out/stderr.txt" ]]; then
     echo "c-api-check: something wrote to stderr:" >&2
     cat "$out/stderr.txt" >&2
+    exit 1
 fi
-for untouched in "$out/env-home" "$out/env-cache"; do
+for untouched in "$out/env-home" "$out/env-cache" "$out/home/.config/sharplight" "$out/home/.cache/sharplight" "$out/home/.local/share/sharplight"; do
     if [[ -e "$untouched" ]]; then
         echo "c-api-check: the engine wrote to $untouched" >&2
         exit 1
