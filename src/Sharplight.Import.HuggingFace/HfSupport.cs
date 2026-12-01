@@ -436,7 +436,7 @@ public static class HfSupport
             return ["config.json is not a JSON object."];
         }
 
-        if (HfArchitectureMappings.Find(config.ModelType) is not { } mapping)
+        if (HfArchitectureMappings.Find(config) is not { } mapping)
         {
             return [$"Hugging Face model_type '{config.ModelType}' has no mapping."];
         }

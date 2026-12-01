@@ -18,6 +18,12 @@ modeling_colqwen3.py / processing_colqwen3.py do without running them: transform
 the checkpoint's pixel bounds), queries `query_prefix + text + <|endoftext|> x 10`. Qwen3-VL computes the M-RoPE positions itself from
 mm_token_type_ids, as the remote code asks it to (its processor returns them).
 
+The qwen3_vl-typed retrievers (#571): sentence-transformers MultiVectorEncoders (VAGOsolutions/SauerkrautLM-ColQwen3-2b-v0.1,
+tomaarsen/ColQwen3-VL-Embedding-2B-vdr) run through sentence-transformers itself (>= 6, encode_query / encode_document on CPU f32; the token ids
+are taken from the Transformer module's input). goodman2001/colqwen3-v0.2 is colpali-engine's ColQwen3 (colpali-engine pins torch < 2.14): rebuilt
+like ColQwen3Reference on transformers' Qwen3VLModel (`model.` prefix dropped), `custom_text_proj`, L2 norm, Qwen3VLProcessor with the checkpoint's
+pixel bounds; queries `text + <|endoftext|> x 10` (ColQwen3Processor has no query prefix), pages the ColQwen2 image prompt.
+
 Positions of ColQwen2 (and ColQwen2.5): transformers' ColQwen2ForRetrieval passes only inputs_embeds to the language model, which then numbers image rows
 consecutively; colpali-engine, which trained the checkpoint, computes the M-RoPE positions (get_rope_index). The reference uses the latter,
 passed as position_ids; the scores of the former are printed for comparison.
@@ -157,10 +163,78 @@ class ColQwen3Reference:
         return Out()
 
 
+class ColpaliEngineQwen3Reference(ColQwen3Reference):
+    """colpali_engine.models.ColQwen3 / ColQwen3Processor (0.3.18) rebuilt on transformers' Qwen3-VL: a qwen3_vl checkpoint with custom_text_proj."""
+
+    def __init__(self, path):
+        from safetensors.torch import load_file
+        from transformers import Qwen3VLConfig, Qwen3VLModel, Qwen3VLProcessor
+        vlm = Qwen3VLConfig.from_pretrained(path)
+        self.model = Qwen3VLModel(vlm).float().eval()
+        state = {}
+        for f in sorted(os.listdir(path)):
+            if f.endswith(".safetensors"):
+                state.update(load_file(os.path.join(path, f)))
+        # ColQwen3._checkpoint_conversion_mapping: model.visual -> visual, model.language_model -> language_model; the lm_head is unused.
+        inner = {k[len("model."):]: v.float() for k, v in state.items() if k.startswith("model.")}
+        missing, unexpected = self.model.load_state_dict(inner, strict=False)
+        assert not unexpected and not missing, (missing, unexpected)
+        w = state["custom_text_proj.weight"]
+        self.proj = torch.nn.Linear(w.shape[1], w.shape[0])
+        self.proj.load_state_dict({"weight": w.float(), "bias": state["custom_text_proj.bias"].float()})
+        # ColQwen3Processor is a Qwen3VLProcessor (AutoProcessor does not know its processor_class and falls back to the tokenizer).
+        self.processor = Qwen3VLProcessor.from_pretrained(path)
+        self.tokenizer = self.processor.tokenizer
+        self.image_prompt = "<|im_start|>user\n<|vision_start|><|image_pad|><|vision_end|>Describe the image.<|im_end|><|endoftext|>"
+        self.image_token_id = vlm.image_token_id
+
+    def process_queries(self, text):
+        return self.processor(text=[t + "<|endoftext|>" * 10 for t in text], return_tensors="pt")
+
+    def process_images(self, images):
+        return self.processor(text=[self.image_prompt] * len(images), images=images, return_tensors="pt")
+
+
+def sentence_transformers_reference(name, path):
+    """A sentence-transformers MultiVectorEncoder: its own encode_query / encode_document, token ids from the Transformer module's input."""
+    from sentence_transformers import MultiVectorEncoder
+    m = MultiVectorEncoder(path, device="cpu", model_kwargs={"dtype": torch.float32})
+    module = m[0]
+    seen = []
+    forward = module.forward
+
+    def capture(features, **kwargs):
+        seen.append(features["input_ids"])
+        return forward(features, **kwargs)
+    module.forward = capture
+
+    def run(encode, item):
+        seen.clear()
+        e = encode([item])[0]
+        return {"input_ids": seen[0]}, torch.as_tensor(e).float()
+
+    cache = {}
+
+    def process(encode):
+        def f(items):
+            inputs, e = run(encode, items[0])
+            cache[id(inputs)] = e
+            return inputs
+        return f
+    write(name, process(m.encode_query), process(m.encode_document), lambda i: cache[id(i)])
+
+
 def reference(name):
     path = os.path.join(MODELS, name)
     if not os.path.isdir(path):
         print("skip", name)
+        return
+    if os.path.exists(os.path.join(path, "modules.json")) and "MultiVectorMask" in open(os.path.join(path, "modules.json")).read():
+        sentence_transformers_reference(name, path)
+        return
+    if json.load(open(os.path.join(path, "config.json")))["model_type"] == "qwen3_vl":
+        m = ColpaliEngineQwen3Reference(path)
+        write(name, m.process_queries, m.process_images, lambda i: m(**i).embeddings[0].float())
         return
     if json.load(open(os.path.join(path, "config.json")))["model_type"] == "colqwen3":
         m = ColQwen3Reference(path)
@@ -222,6 +296,7 @@ def write(name, process_queries, process_images, embed, documents=None, compare=
     print("wrote", name, [len(t) for t in result["page_tokens"]])
 
 
-for n in ["colpali-v1.3-hf", "colqwen2-v1.0-hf", "colqwen2.5-v0.2-hf", "colmodernvbert-hf", "tomoro-colqwen3-embed-4b"]:
+for n in ["colpali-v1.3-hf", "colqwen2-v1.0-hf", "colqwen2.5-v0.2-hf", "colmodernvbert-hf", "tomoro-colqwen3-embed-4b",
+          "SauerkrautLM-ColQwen3-2b-v0.1", "ColQwen3-VL-Embedding-2B-vdr", "colqwen3-v0.2"]:
     if not ONLY or n in ONLY:
         reference(n)

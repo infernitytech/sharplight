@@ -56,7 +56,7 @@ public sealed class HuggingFaceImporter(HuggingFaceImportOptions? options = null
         }
 
         using var config = HfConfig.Load(dir);
-        return HfArchitectureMappings.Find(config.ModelType)?.FindCompanions(dir) ?? new Dictionary<string, string>();
+        return HfArchitectureMappings.Find(config)?.FindCompanions(dir) ?? new Dictionary<string, string>();
     }
 
     private static string? ResolveDirectory(string path)
@@ -96,7 +96,7 @@ public sealed class HuggingFaceImporter(HuggingFaceImportOptions? options = null
         var decision = HfDecisionPackage.Find(dir);
         string weightsDir = decision?.BackboneDirectory ?? dir;
         using var config = HfConfig.Load(weightsDir);
-        var mapping = HfArchitectureMappings.Find(config.ModelType)
+        var mapping = HfArchitectureMappings.Find(config)
             ?? throw new UnsupportedArchitectureException(config.ModelType ?? string.Join(", ", config.Architectures),
                 $"Hugging Face model_type '{config.ModelType}' ({string.Join(", ", config.Architectures)}) is not supported. " +
                 $"Supported: {string.Join(", ", HfArchitectureMappings.All.SelectMany(m => m.ModelTypes))}.");
