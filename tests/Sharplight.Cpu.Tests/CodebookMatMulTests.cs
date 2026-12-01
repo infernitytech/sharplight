@@ -63,15 +63,16 @@ public unsafe class CodebookMatMulTests
             foreach (int m in new[] { 1, 2, 4, 13 })
             {
                 using var product = new Product(codebooks, size, codeBytes, 1, 2048, 704, 8, false, m, 1);
-                double best = double.MaxValue;
-                for (int i = 0; i < 50; i++)
+                var times = new double[50];
+                for (int i = 0; i < times.Length; i++)
                 {
                     long t0 = Stopwatch.GetTimestamp();
                     product.Run();
-                    best = Math.Min(best, Stopwatch.GetElapsedTime(t0).TotalMicroseconds);
+                    times[i] = Stopwatch.GetElapsedTime(t0).TotalMicroseconds;
                 }
 
-                Console.Error.WriteLine($"{CpuIsa.Name(CpuIsa.Level)} {CpuParallel.Threads} threads, {codebooks}x{size} [2048 x 5632], {m} rows: {best:F0} us");
+                Array.Sort(times);
+                Console.Error.WriteLine($"{CpuIsa.Name(CpuIsa.Level)} {CpuParallel.Threads} threads, {codebooks}x{size} [2048 x 5632], {m} rows: {times[0]:F0} us (median {times[times.Length / 2]:F0})");
             }
         }
     }

@@ -31153,6 +31153,57 @@ TinyLlama's dense f16 decode matvecs (`BenchTests.MatMulThroughput` f16 T=1, [56
 at 7 threads 0.53 / 0.66 / 0.25 ms before, 0.53 / 0.55 / 0.20 ms now; 14 threads 0.32 / 0.29 / 0.11 before, 0.32 / 0.31 / 0.13 now
 (one run each, noise level). They are ~500 µs ops with 64-ish items, where the completion count was never the cost.
 
+### 285.1 Pinning the pool's workers (#622): ops of 30-500 µs gain 15-30 % on one core each, decode does not (opt-in `SHARPLIGHT_CPU_PIN=core|cache`) (EPYC 7663, CPU) (2026-12-01)
+
+Follow-up of §285, which found that a codebook product's items run 2.5-3.5x slower than on one thread once a loop spans several CCDs,
+partly because the unpinned workers land on other cores every op. `SHARPLIGHT_CPU_PIN=core` now pins pool worker i to one CPU,
+`=cache` to its CPU's L3 (Linux `sched_setaffinity`, `CpuAffinity`); the order is one hardware thread per core, round robin over the
+L3s, SMT siblings last, slot 0 left for the unpinned caller. Participant p's range of a loop split alike thus runs on the same core / CCD
+op after op. Default off. Interleaved runs on 68a2a82ba96a at the default 48 threads (load average 15-30 from other containers),
+`bench/results/s622/`.
+
+**Ops** (`CodebookMatMulTests.OneRowTime`, [2048 x 5632], best of 50 per product, range over three rounds, µs):
+
+| shape, rows | off | core | cache |
+|---|---|---|---|
+| 1x256, 1 | 34-47 | 28-35 | 38-44 |
+| 1x256, 4 | 100-123 | 83-95 | 95-114 |
+| 1x4096, 1 | 53-72 | 38-45 | 51-62 |
+| 1x4096, 4 | 178-223 | 125-154 | 163-211 |
+| 1x65536, 4 | 353-452 | 233-283 | 315-366 |
+| 2x4096, 4 | 378-493 | 300-322 | 322-453 |
+| 2x65536, 1 | 187-301 | 155-199 | 227-304 |
+
+One CPU per worker gains 15-30 % on most shapes (best and median alike); one L3 per worker little. At 28 threads the gains shrink to
+0-15 %. The 1x65536 one-row case (the first shape the test times) has medians of ~1.4 ms pinned vs 0.2-0.3 ms unpinned in every round,
+which go away when the same shape runs again later in the process (a start-up effect, not a steady cost).
+
+**End to end** (TinyLlama AQLM 1x16 / dense, §245.1's 593-token prompt, 128 tokens; min-max (median), tok/s):
+
+| | off | core | cache |
+|---|---|---|---|
+| AQLM decode, 48 threads (6 rounds) | 33.3-45.3 (43.2) | 39.4-44.3 (41.4) | 30.5-44.8 (42.6) |
+| dense decode, 48 | 43.4-52.0 (48.6) | 44.9-51.9 (49.4) | 40.6-53.2 (52.4) |
+| AQLM decode, 28 threads (3 rounds) | 40.2-42.8 (42.6) | 40.3-41.1 (41.0) | 41.3-42.5 (42.5) |
+| dense decode, 28 | 47.3-48.9 (48.5) | 45.9-47.8 (47.5) | 48.9-49.2 (49.1) |
+| AQLM prompt, 48 | 359-380 (369) | 303-427 (404) | 323-408 (399) |
+| dense prompt, 48 | 520-558 (539) | 543-601 (560) | 466-607 (554) |
+
+Decode does not gain: the pinned medians lie within the unpinned runs' ranges. The prompt pass gains 4-9 % (medians, with wider ranges).
+A first round with the workers packed by CCD (cores 1-6, 7-13, ...; `packed/`, 10 rounds at 48 threads) had AQLM decode 46.0 → 47.0 (core)
+/ 48.5 (cache) tok/s and dense unchanged, but at 28 threads dense decode lost 10 % (core) / 4 % (cache): 28 packed threads use four of the
+eight CCDs' L3s and memory links. Hence the round-robin order. While another container's 64-thread job shared the quota
+(`ab-contended.txt`), `core` gave the slowest runs (7.1, 9.4, 10.7 tok/s against 11-16 for the others): a pinned worker
+whose core is busy cannot move, and the loop waits for the items it claimed.
+
+So the per-op gains do not carry over to decode, and pinning stays opt-in (`DiagnosticSwitches.CpuPin`). The caller (the inference thread)
+is never pinned. Pinning it, or ranges that follow the CCD layout for every loop (not only the cache-split ones), are left untried.
+
+```
+bench/results/s622/onerow.sh 3 48 28 > onerow.txt; bench/results/s622/ab.sh 6 48 > ab.txt; bench/results/s622/ab.sh 3 28 >> ab.txt
+python3 bench/results/s622/summary.py
+```
+
 ## 286. Engine decode micro-batches over two local GPUs in one process (#618): two lanes gain as over a segment worker (32 slots 1.08x, 64 slots 1.23x, 16 slots 0.94x), so the automatic rule counts distinct local GPUs as stages (2x RTX PRO 4500 Blackwell, CUDA) (2026-12-01)
 
 Follow-up of §274.1 (#602), whose automatic `microBatches` rule counted a placement's devices as stages only over a remote segment worker.
