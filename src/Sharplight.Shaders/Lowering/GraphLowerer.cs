@@ -64,6 +64,17 @@ public sealed partial class GraphLowerer
     /// <summary>Root → index of the last unit using it.</summary>
     private readonly Dictionary<Value, int> _lastUse = [];
 
+    /// <summary>Root → indices of the units producing or reading it (ascending; for <see cref="ActivationAllocator.Settled"/>).</summary>
+    private readonly Dictionary<Value, List<int>> _accessors = [];
+
+    /// <summary>Per unit (lowering order): its dependency level and the units producing its inputs.</summary>
+    private int[] _unitLevels = [];
+    private List<int>[] _unitInputs = [];
+
+    /// <summary>The unit being lowered (-1 outside <see cref="LowerUnits"/>) and its ancestors at recent levels (built on demand).</summary>
+    private int _unitIndex = -1;
+    private HashSet<int>? _recentAncestors;
+
     private GraphLowerer(GraphSegment seg, SlangCompiler compiler, LoweringOptions opt)
     {
         _seg = seg;
@@ -167,6 +178,11 @@ public sealed partial class GraphLowerer
 
     private void LowerUnits(List<LoweringUnit> units)
     {
+        IndexUnitInputs(units);
+        if (DiagnosticSwitches.ArenaFreshAncestors)
+        {
+            _alloc.Settled = AccessesSettled;
+        }
         // Memory of dead values is only recycled once a later dependency level starts: reusing it within the
         // same level would add a write-after-read hazard (and a barrier) between otherwise independent launches.
         var deferred = new List<(Value Root, int Level)>();
@@ -182,6 +198,8 @@ public sealed partial class GraphLowerer
             }
 
             _alloc.Level = unit.Level;
+            _unitIndex = index;
+            _recentAncestors = null;
             FreeDeadValues(deferred, unit.Level);
             CollectInputStatistics(unit, after: false);
             _batchCapturing = !unit.IsView;
@@ -203,6 +221,108 @@ public sealed partial class GraphLowerer
         }
 
         FlushBatch();
+        _unitIndex = -1;
+    }
+
+    /// <summary>Records each unit's level and the units producing its inputs (<see cref="AccessesSettled"/>).</summary>
+    private void IndexUnitInputs(List<LoweringUnit> units)
+    {
+        var producer = new Dictionary<Value, int>();
+        _unitLevels = new int[units.Count];
+        _unitInputs = new List<int>[units.Count];
+        for (int i = 0; i < units.Count; i++)
+        {
+            _unitLevels[i] = units[i].Level;
+            var inputs = new List<int>();
+            foreach (var n in units[i].Nodes)
+            {
+                foreach (var v in n.Inputs.Concat(n.Writes))
+                {
+                    if (producer.TryGetValue(v, out int p) && p != i && !inputs.Contains(p))
+                    {
+                        inputs.Add(p);
+                    }
+                }
+            }
+
+            foreach (var n in units[i].Nodes)
+            {
+                foreach (var o in n.Outputs)
+                {
+                    producer[o] = i;
+                }
+            }
+
+            _unitInputs[i] = inputs;
+        }
+    }
+
+    /// <summary>
+    /// True when every unit that accessed the bytes of <paramref name="owner"/> (a root value: its producer and readers; a boxed unit index:
+    /// that unit's scratch) is an ancestor of the unit being lowered or lies more levels back than fresh bytes can: a writer there waits
+    /// for those accesses through its inputs anyway, so reusing the bytes adds no hazard (#595).
+    /// </summary>
+    private bool AccessesSettled(object owner)
+    {
+        if (_unitIndex < 0)
+        {
+            return false;
+        }
+
+        int oldest = _unitLevels[_unitIndex] - _alloc.FreshLevels - 1;
+        if (owner is int unit)
+        {
+            return Settled(unit, oldest);
+        }
+
+        if (owner is not Value root || !_accessors.TryGetValue(root, out var accessors))
+        {
+            return false;
+        }
+
+        foreach (int a in accessors)
+        {
+            if (!Settled(a, oldest))
+            {
+                return false;
+            }
+        }
+
+        return !_lastUse.TryGetValue(root, out int last) || last >= _unitLevels.Length || Settled(last, oldest);
+    }
+
+    /// <summary>True when unit <paramref name="unit"/> is an ancestor of the current unit or lies below level <paramref name="oldest"/>.</summary>
+    private bool Settled(int unit, int oldest)
+    {
+        if (unit >= _unitIndex)
+        {
+            return false;
+        }
+
+        if (_unitLevels[unit] < oldest)
+        {
+            return true;
+        }
+
+        if (_recentAncestors is null)
+        {
+            // Levels never rise along an input edge, so ancestors at level >= oldest are reached through such units only.
+            _recentAncestors = [];
+            var stack = new Stack<int>();
+            stack.Push(_unitIndex);
+            while (stack.Count > 0)
+            {
+                foreach (int p in _unitInputs[stack.Pop()])
+                {
+                    if (_unitLevels[p] >= oldest && _recentAncestors.Add(p))
+                    {
+                        stack.Push(p);
+                    }
+                }
+            }
+        }
+
+        return _recentAncestors.Contains(unit);
     }
 
     /// <summary>Releases the memory of values whose last use was in an earlier dependency level than <paramref name="level"/>.</summary>
@@ -215,7 +335,7 @@ public sealed partial class GraphLowerer
                 return false;
             }
 
-            _alloc.Free(entry.Root);
+            _alloc.Free(entry.Root, entry.Root);
             ReleaseRootScratch(entry.Root);
             return true;
         });

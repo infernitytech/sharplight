@@ -527,7 +527,7 @@ public sealed partial class GraphLowerer
 
         foreach (var allocation in allocations)
         {
-            _alloc.Free(allocation);
+            _alloc.Free(allocation, root);
         }
 
         _halfCopies.Remove(root);

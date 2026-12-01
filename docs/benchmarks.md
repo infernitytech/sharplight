@@ -30097,3 +30097,66 @@ bench/results/s574/ab.sh <main OnnxBench.dll> yolov10n:1; REF=ref/survey bench/r
 bench/results/s574/exact.sh <main OnnxBench.dll> yolov10n:1; REF=ref/survey bench/results/s574/exact.sh <main OnnxBench.dll> maskrcnn-12-photo:1
 bench/results/s589/envab.sh "SHARPLIGHT_ARENA_FRESH_LEVELS=0 SHARPLIGHT_ARENA_FRESH_VALUES=0 -" yolov10n:1
 ```
+
+## 272. Arena placement (#595): bytes only the writer's ancestors touched are not fresh; yolov3 / dpt-hybrid losses of §271 gone, yolov10n b1 GPU -1.2 % more (0.601 ms), fewer arena growths (RTX PRO 4500 Blackwell, CUDA) (2026-12-01)
+
+Follow-up of §271, which lost a little on yolov3-12 (+0.9 % GPU), dpt-hybrid-midas (+0.7 %, arena +10 %) and ssd-10 (+0.4 %).
+
+### 272.1 Cause
+
+The loss came from the values' part of #589 (scratch only was level with plain first fit) and stayed with concurrent launches off
+(`SHARPLIGHT_CUDA_CONCURRENT=0`: yolov3 1.517 → 1.527 ms, dpt 5.98 → 6.00; `bench/results/s595/concurrent-off.txt`); the hazard batches
+barely moved (yolov3 135 → 134, dpt 474 → 474, temporary dump of `CudaSegment.Record`'s order). So it was not the batching but where the
+values went: a chain's output (conv → conv) avoided the bytes its own input chain had just freed and went to colder memory, while reusing
+them adds no hazard (the writer waits for those reads through its inputs anyway) and keeps L2-warm lines, whose dead contents need no write-back.
+
+### 272.2 The change
+
+`ActivationAllocator.Free` takes the freed bytes' owner (a root value or a scratch tensor's unit); `GraphLowerer.AccessesSettled` reports an
+owner settled when every unit that produced or read it (`_accessors`, plus its last use) is an ancestor of the unit being lowered or lies
+more levels back than fresh bytes can (ancestors at recent levels by a search over the units' inputs, `IndexUnitInputs`). Settled ranges are
+not fresh, for scratch and values alike, so first fit takes them as on main. Allocations freed without an owner stay fresh.
+`SHARPLIGHT_ARENA_FRESH_ANCESTORS=0` = §271's rule. Outputs are identical to the §271 build for 20 models (`exact.txt`).
+
+### 272.3 Models (`bench/results/s589/envab.sh "SHARPLIGHT_ARENA_FRESH_LEVELS=0 SHARPLIGHT_ARENA_FRESH_ANCESTORS=0 -"`, one build, 3 rounds, b1, `--fast-precision`; GPU min ms, range of the rounds; `bench/results/s595/ab.txt`)
+
+| model | plain first fit | §271 | this | vs plain | vs §271 |
+|---|---|---|---|---|---|
+| yolov10n | 0.617-0.618 | 0.608-0.609 | 0.601-0.602 | -2.6 % | -1.2 % |
+| scrfd-10g | 0.895 | 0.886-0.901 | 0.874-0.876 | -2.2 % | -1.8 % |
+| resnet101-duc-12 | 17.48-17.56 | 17.71-17.76 | 17.43-17.48 | -0.4 % | -1.6 % |
+| dpt-hybrid-midas | 5.929-5.932 | 5.966-5.975 | 5.897-5.909 | -0.4 % | -1.1 % |
+| retinanet-9 | 3.593-3.599 | 3.589-3.596 | 3.552-3.561 | -1.1 % | -1.0 % |
+| fasterrcnn-12-photo | 5.759-5.765 | 5.626-5.631 | 5.577-5.582 | -3.2 % | -0.9 % |
+| maskrcnn-12-photo | 10.461-10.470 | 10.359-10.374 | 10.267-10.282 | -1.8 % | -0.9 % |
+| ssd-10 | 6.644-6.653 | 6.663-6.697 | 6.628-6.636 | -0.3 % | -0.8 % |
+| yolov3-12 | 1.505 | 1.519-1.522 | 1.511-1.512 | +0.4 % | -0.6 % |
+| segformer-b0 | 1.462-1.463 | 1.463-1.465 | 1.455-1.456 | -0.5 % | -0.6 % |
+| ppocrv5-det | 1.690-1.694 | 1.628-1.630 | 1.624-1.628 | -3.9 % | -0.1 % |
+| uvdoc, rtmpose-m, yolo26n, resnet50, mobilenetv2, u2netp, detr-panoptic | | | | -1.9 to +0.2 % | -0.3 to +0.1 % |
+| depth-anything-v2-base | 1.955-1.961 | 1.939-1.942 | 1.945-1.947 | -0.6 % | +0.3 % |
+| yolo11n-face (5 rounds) | 0.599-0.600 | 0.589-0.591 | 0.595-0.596 | -0.3 % | +0.9 % |
+| yolov8n-seg (5 rounds) | 0.768-0.782 | 0.719-0.750 | 0.734-0.758 | -3.3 % | +1.9 % |
+
+Every model is now at or below plain first fit except yolov3 (+0.4 %). yolo11n-face and yolov8n-seg give back part of §271's gain:
+their head launches pair differently (yolo11n-face 115 → 116 batches, yolov8n-seg 91 → 88 and still slower), and applying the rule to values
+only (scratch kept on §271's rule, `variants.txt`) does not change that (yolo11n-face 0.596). Follow-up #597.
+
+### 272.4 Arenas (`arena-survey.txt`, 67 ONNX models)
+
+Against plain first fit 5 arenas grew (§271: 20) and 2 shrank (§271: 8); the sum over the survey is 5059 MB plain, 5166 MB §271, 5097 MB
+now. dpt-hybrid-midas (191.6 / 210.5 / 191.6 MB summed over its programs), segformer-b0, yolov10n, Mask R-CNN and densenet are back at plain
+size. The one large growth is resnet101-duc-12 (320.6 → 352.0 MB, +9.8 %), which runs 0.4 % faster than plain (above). Faster R-CNN +0.7 %.
+
+### 272.5 Verification
+
+`ActivationAllocatorTests` (10 cases: settled owners reused, ownerless frees stay fresh). The whole Sharplight.Vulkan.Tests on CUDA
+(`SHARPLIGHT_TEST_PROVIDER=cuda`, 12 batches of classes): 2754 cases, 0 failed, 79 skipped.
+
+### 272.6 Reproduce
+
+```
+bench/results/s589/envab.sh "SHARPLIGHT_ARENA_FRESH_LEVELS=0 SHARPLIGHT_ARENA_FRESH_ANCESTORS=0 -" yolov10n:1
+REF=ref/survey bench/results/s589/envab.sh "SHARPLIGHT_ARENA_FRESH_LEVELS=0 SHARPLIGHT_ARENA_FRESH_ANCESTORS=0 -" yolov3-12:1 dpt-hybrid-midas:1
+REF=ref/survey bench/results/s574/exact.sh <§271 OnnxBench.dll> yolov3-12:1 dpt-hybrid-midas:1
+```

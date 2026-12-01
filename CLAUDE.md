@@ -804,6 +804,9 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   other free memory fits (scratch also in the free top below the high water), so a new writer does not wait for an unrelated launch's last read
   (WAR) and split its hazard batch; a placement change elsewhere (#574) can shift every later one. `SHARPLIGHT_ARENA_FRESH_LEVELS=0` = plain first
   fit, `SHARPLIGHT_ARENA_FRESH_VALUES=0` = scratch only (values in the free top grew arenas up to 58 %). Placement never changes outputs.
+  Bytes whose producer and readers are all ancestors of the unit being lowered are not fresh (#595, §272: skipping them only cost L2 locality,
+  also with concurrent launches off); pass the freed bytes' owner to `ActivationAllocator.Free` (a root value or the unit index), or they count as fresh.
+  `SHARPLIGHT_ARENA_FRESH_ANCESTORS=0` = §271's rule.
   Launch batches (#476, §253, `GraphLowerer.LaunchBatch.cs`): the generated one-thread-per-element kernels (`EmitGen`, `EmitElementwiseKernel`)
   of one dependency level (≤ 2^20 threads each) run as one launch, held back until the level ends or a launch touching their memory is
   emitted (`Emit` flushes on overlap), pointers shared per buffer + element offset. A new generated kernel stays batchable only if its body

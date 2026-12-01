@@ -23,7 +23,7 @@ public sealed partial class GraphLowerer
     {
         foreach (var temp in _temps)
         {
-            _alloc.Free(temp);
+            _alloc.Free(temp, _unitIndex >= 0 ? _unitIndex : null);
         }
 
         _temps.Clear();

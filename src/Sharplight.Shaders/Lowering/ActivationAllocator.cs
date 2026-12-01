@@ -12,6 +12,11 @@ namespace Sharplight.Shaders.Lowering;
 /// plain first fit. Values skipping fresh blocks still move later placements: of 67 ONNX models on CUDA, 20 arenas grew (up to 14 %,
 /// dpt-hybrid-midas), 9 shrank (benchmarks §271).
 /// </para>
+/// <para>
+/// Bytes whose accesses all come from ancestors of the writer (<see cref="Settled"/>) are not fresh: their write-after-read order is
+/// already implied, and skipping them only moved values away from warm L2 lines (#595: yolov3-12 +0.9 %, dpt-hybrid-midas +0.7 % GPU
+/// time, also with concurrent launches off).
+/// </para>
 /// </summary>
 internal sealed class ActivationAllocator
 {
@@ -19,7 +24,10 @@ internal sealed class ActivationAllocator
     private readonly Dictionary<object, (long Off, long Size)> _live = [];
 
     /// <summary>Byte ranges freed at a level that may still be fresh (pruned as the levels move on).</summary>
-    private readonly List<(long Start, long End, int Level)> _recent = [];
+    private readonly List<(long Start, long End, int Level, object? Owner)> _recent = [];
+
+    /// <summary>The fresh ranges that count for the current allocation (those whose owner is not <see cref="Settled"/>).</summary>
+    private readonly List<(long Start, long End, int Level, object? Owner)> _fresh = [];
     private long _top, _high;
 
     /// <summary>Creates an allocator.</summary>
@@ -41,6 +49,13 @@ internal sealed class ActivationAllocator
 
     /// <summary>The dependency level being lowered: stamps freed bytes and decides which are fresh.</summary>
     public int Level { get; set; }
+
+    /// <summary>
+    /// True when every access to the bytes of a freed allocation (the owner passed to <see cref="Free"/>) is ordered before the writer
+    /// being placed anyway (#595: its launches are ancestors of the current unit). Reusing such bytes adds no hazard, and plain first fit
+    /// keeps them: they are still in L2 and their dead lines need no write-back. Null, or an owner of null: every fresh range counts.
+    /// </summary>
+    public Func<object, bool>? Settled { get; set; }
 
     /// <summary>Places <paramref name="v"/>'s <paramref name="bytes"/>.</summary>
     /// <param name="v">The allocation's key (for <see cref="Free"/>).</param>
@@ -89,7 +104,16 @@ internal sealed class ActivationAllocator
     private long AwayFromFresh(long bytes, bool blocksOnly)
     {
         _recent.RemoveAll(r => r.Level <= Level - FreshLevels);
-        if (_recent.Count == 0)
+        _fresh.Clear();
+        foreach (var r in _recent)
+        {
+            if (r.Owner is null || Settled is null || !Settled(r.Owner))
+            {
+                _fresh.Add(r);
+            }
+        }
+
+        if (_fresh.Count == 0)
         {
             return -1;
         }
@@ -128,7 +152,7 @@ internal sealed class ActivationAllocator
         while (moved && at + bytes <= end)
         {
             moved = false;
-            foreach (var (s, e, _) in _recent)
+            foreach (var (s, e, _, _) in _fresh)
             {
                 if (s < at + bytes && at < e)
                 {
@@ -158,7 +182,10 @@ internal sealed class ActivationAllocator
         }
     }
 
-    public void Free(object v)
+    /// <summary>Frees <paramref name="v"/>'s bytes.</summary>
+    /// <param name="v">The allocation's key.</param>
+    /// <param name="owner">Who accessed the bytes, for <see cref="Settled"/> (null: always fresh).</param>
+    public void Free(object v, object? owner = null)
     {
         if (!_live.Remove(v, out var a))
         {
@@ -172,7 +199,7 @@ internal sealed class ActivationAllocator
                 _recent.RemoveAll(r => r.Level <= Level - FreshLevels);
             }
 
-            _recent.Add((a.Off, a.Off + a.Size, Level));
+            _recent.Add((a.Off, a.Off + a.Size, Level, owner));
         }
 
         AddFree(a.Off, a.Size);
