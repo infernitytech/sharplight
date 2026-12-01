@@ -98,6 +98,11 @@ public sealed class RowInvarianceTests
     [MemberData(nameof(SharedInputCases))]
     public void SharedInputBiasMatMul(string fmt, int k, string widths)
     {
+        // MoltenVK (macos.yml core, run 46580809122): the first case hung the GPU (kIOGPUCommandBufferCallbackErrorHang) after 10 minutes,
+        // then every pipeline compile failed, also on a new device, and the process crashed. The kernel is not known yet: macos.yml's
+        // hang bisection runs a case with SHARPLIGHT_TEST_HANG_CASES under switches that drop one launch form each (#588, read in #594).
+        Assert.SkipWhen(Gpu.PortabilitySubset && !TestSwitches.RunsHangCase(TestContext.Current.Test?.TestDisplayName ?? ""),
+            "Hangs the GPU of MoltenVK (#588); SHARPLIGHT_TEST_HANG_CASES=all runs it");
         var tg = new TG();
         var x = tg.InF("x", TG.T, k);
         int[] n = [.. widths.Split(',').Select(int.Parse)];

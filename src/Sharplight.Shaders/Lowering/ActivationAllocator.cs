@@ -10,7 +10,7 @@ namespace Sharplight.Shaders.Lowering;
 /// in the free top below the high water that misses those bytes; values (<see cref="FreshValues"/>) only look in the free blocks,
 /// since placing them in the top changed the fragmentation and grew arenas by up to 58 % (vit-base). Without such a place both take
 /// plain first fit. Values skipping fresh blocks still move later placements: of 67 ONNX models on CUDA, 20 arenas grew (up to 14 %,
-/// dpt-hybrid-midas), 9 shrank (benchmarks §270).
+/// dpt-hybrid-midas), 9 shrank (benchmarks §271).
 /// </para>
 /// </summary>
 internal sealed class ActivationAllocator

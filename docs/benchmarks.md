@@ -29936,7 +29936,97 @@ bench/results/s587/exact.sh <main OnnxBench.dll> yolov10n:1 mobilenetv2-12:1 res
 DLL=<main OnnxBench.dll> bench/results/s587/prof.sh yolov10n 1 main; bench/results/s587/prof.sh yolov10n 1 branch
 ```
 
-## 270. Arena placement away from freshly freed bytes (#589): fewer write-after-read hazards between independent launches; yolov10n b1 GPU -1.3 % (0.616 → 0.607 ms, below the pre-#574 base), yolov8n-seg -6.1 %, ppocrv5-det -3.7 %, Faster R-CNN -2.4 %, outputs identical (RTX PRO 4500 Blackwell, CUDA) (2026-12-01)
+## 270. CUDA f16 prompt GEMM with tensor copies (#500): Llama-3.1-8B bf16 prefill +9 % at 512, +8 % at 2,048 and +7 % at 8,192 tokens; 1.16x / 1.02x / 1.01x of vLLM 0.33 (RTX PRO 6000 Blackwell Max-Q, CUDA) (2026-12-01)
+
+§234 left Llama-3.1-8B bf16 prefill at 0.94-0.95x of vLLM 0.33 from 2,048 rows. Same card (300 W cap) and checkpoint; vLLM 0.33.0
+(torch 2.14). Raw data in `bench/results/s500`.
+
+### 270.1 Where the gap was
+
+One 2,048-token prefill, GPU ms. Sharplight from `SHARPLIGHT_CUDA_PROFILE=1` (first profile of the issue, before the change), vLLM from
+`bench/s54_vllm_decode_profile.py --prefill`:
+
+| | Sharplight before | vLLM |
+|---|---|---|
+| GEMMs | 111.6 (gate/up 59.1 with SiLU·mul, down 29.7, q/k/v 13.3, o 9.5) | 100.5 (65.4 + 35.0) + 2.5 SiLU·mul |
+| x → f16 copies | 3.1 | - |
+| attention | 5.4 | 6.3 |
+| norms | 2.5 | ~1.2 |
+| total | 124.4-124.7 | 113.9 (kernel sum 111.2) |
+
+Attention was already ahead; the GEMMs (and the f16 copies of x) are the gap. Both engines sit at the power cap in the GEMMs, at similar clocks (sustained, standalone:
+gate/up 1570-1630 MHz, cuBLASLt bf16 1510-1550 MHz), so the loss is cycles. It is not the MMA type (bf16 and f16 MMAs time the same).
+Our gate/up kernel takes ~3.19 M cycles, 2.77 M with its data copies ablated; cuBLASLt takes 2.74 M. The rest is the copies and their barriers.
+
+### 270.2 The change
+
+`H_TMA` of `gemm_f16_native.cu` (compute capability ≥ 9.0): the stages are filled by `cp.async.bulk.tensor` (one thread issues, mbarriers), blocks
+are persistent and the ring runs across their tiles, and a stage is released and refilled right after the last `ldmatrix` of its K step. In the
+prototype tensor copies alone gave -4.5 %, with the early release -8 %; the early release on `cp.async` only -1 %.
+
+Sustained ms per launch at 2,048 rows (`bench/s500_gemm`); cuBLASLt's gate/up figure has no SiLU·mul:
+
+| | cp.async | H_TMA | cuBLASLt |
+|---|---|---|---|
+| gate/up dual | 1.951 | 1.778 (-9 %) | 1.77-1.82 |
+| down, stream-K | 1.012 | 0.914 (-10 %) | 0.99-1.01 |
+| o | 0.297 | 0.261 (-12 %) | 0.262 |
+| q/k/v | 0.447 | 0.406 (-9 %) | 0.390 |
+
+q/k/v stays 4 % behind. Over 128-2,048 rows every one of the 36 points is faster (best tile choice against best: -4 to -11 %). The tile
+choice's speeds (`s_nativeF16TmaSpeed` 1.0 / 0.86 / 0.78) pick within 0.6 % of the best on average (old constants: 2.6 %). Fitted on this
+card and these shapes only.
+
+Tried without gain: 32-value K steps (64-byte rows) with either copy, a third stage (shared memory over 100 KB, not launchable), smaller copy groups, L2
+promotion, a copy warp (spills), fragment prefetch, 128x128 tiles with tensor copies.
+
+### 270.3 In the model
+
+`SHARPLIGHT_NATIVE_F16_TMA=0` against the default, same build, order off on on off off on on off (the card warms up over the runs). Prefill median
+of 5, tok/s:
+
+| tokens | off | on | means |
+|---|---|---|---|
+| 512 | 14,521-15,221 | 15,915-16,402 | +9.1 % |
+| 2,048 | 15,117-15,562 | 16,337-16,687 | +7.8 % |
+| 8,192 | 13,674-14,023 | 14,620-14,861 | +6.8 % |
+
+Decode is unchanged (101.3-102.0 at 512, both ways). Profiles, off → on: pp2048 GPU 129.4 → 119.7 ms (gate/up 61.5 → 56.8, down 30.8 → 28.3,
+q/k/v 13.8 → 12.6, o 9.9 → 8.5), pp8192 596.9 → 557.2 ms. The card was warmer than for 270.1's profile, so compare within a pair only.
+
+Against vLLM, `bench/s234_gate.sh gap`, foreign SM use 0 %, two interleaved pairs (vLLM first):
+
+| tok/s | Sharplight | vLLM 0.33 | ratio of means |
+|---|---|---|---|
+| pp512 | 16,332 / 16,340 | 14,097 / 14,155 | 1.16x |
+| pp2048 | 16,609 / 16,583 | 16,312 / 16,343 | 1.02x |
+| pp8192 | 14,813 / 14,765 | 14,637 / 14,600 | 1.01x |
+
+* vLLM ran with `--gpu-util 0.7`: at the script's 0.85 it does not start, because another process holds 13.5 GB. It is ~4 % faster at 2,048 than in
+  §234 (15.6-15.8k), for a reason not established; with the change off Sharplight's 15.1-15.6k would be ~0.94x of it, as in §234.
+* Clocks were not compared at a useful resolution: the gate samples every 2 s and a prefill run has only a few samples (`mon_*.smi.txt`).
+* pp8192 per kernel: GEMMs incl. SiLU·mul 444.0 ms against vLLM's 429.5 + 13.7; attention 81.2 against 87.5; totals 557.2 against 547.0 (range) /
+  544.0 (kernel sum). GPU time is thus 2 % behind in this pair of single profiles (a profiled run serializes launches) while wall time is level.
+
+### 270.4 Verification
+
+Logits (2,600 / 900 / 110-word prompts): byte-identical on / off with each tile configuration forced (`SHARPLIGHT_NATIVE_F16_CONFIG=0|1|3`) and by default at
+2,600; at 900 and 110 words the default picks other tiles (RMS 1.6e-3 / 3.5e-3). `CudaCodeTests.NativeF16TensorCopies*` compare the forms (11 cases; 10 of 10 repeats pass on
+and off); Cuda.Tests 163 (0 failed, 8 skipped), nine GEMM / MatMul classes of Vulkan.Tests on CUDA 392 (0 failed, 6 skipped).
+
+The repeats found a bug in the first version of this change that single suite runs had passed: the kernel's signature had an opening brace per
+`#if` branch, and the translator inserts the wait for the previous launch (`griddepcontrol.wait`) after the first one, so the `cp.async` form
+started before its inputs were written (7 of 10 runs failed on the 70-row case). A comment that named the instruction then removed the wait
+from both forms, because the translator takes a source containing it for one that waits itself. `KernelEntriesTakeTheWaitForThePreviousLaunch` covers both.
+All tables of 270.3 are from the fixed build. Not measured: the 82-SM RTX PRO 4500.
+
+### 270.5 Reproduce
+
+```
+OUT_ROOT=$PWD/bench/results/s500 MODELS=llama-3.1-8b-bf16 VLLM_ARGS="--gpu-util 0.7" bench/s234_gate.sh gap gap_r1
+bench/s500_gemm/run.sh "<name>|<flags>" ...   # flags in bench_sustained.cu
+
+## 271. Arena placement away from freshly freed bytes (#589): fewer write-after-read hazards between independent launches; yolov10n b1 GPU -1.3 % (0.616 → 0.607 ms, below the pre-#574 base), yolov8n-seg -6.1 %, ppocrv5-det -3.7 %, Faster R-CNN -2.4 %, outputs identical (RTX PRO 4500 Blackwell, CUDA) (2026-12-01)
 
 Follow-up of §268, where yolov10n b1 lost 1.3 % GPU time after #574 although its launches only got fewer. A temporary dump of the
 recorded order (`CudaSegment.Record`: each launch's hazard batch and byte ranges; base #573 against #574) showed the cause:
@@ -29966,7 +30056,7 @@ Variants measured on the way (yolov10n GPU min, `bench/results/s589/envab.sh`; a
 Batch counts alone do not predict the time (scratch only had 117 batches and was slower than main's 121): what counts is whether the
 head's chains overlap. Qwen3-0.6B Q8_0 through the CLI on CUDA keeps its 128.5 MB arena with every variant.
 
-### 270.1 Models (`bench/results/s574/ab.sh <main OnnxBench.dll>`, main = 51c337e5 with #587; interleaved, 3 rounds (yolov10n 5), 60 runs, b1, `--fast-precision`; min ms / GPU min ms, range of the rounds; `bench/results/s589/ab.txt`)
+### 271.1 Models (`bench/results/s574/ab.sh <main OnnxBench.dll>`, main = 51c337e5 with #587; interleaved, 3 rounds (yolov10n 5), 60 runs, b1, `--fast-precision`; min ms / GPU min ms, range of the rounds; `bench/results/s589/ab.txt`)
 
 | model | main | branch | GPU | batches main → branch |
 |---|---|---|---|---|
@@ -29993,14 +30083,14 @@ head's chains overlap. Qwen3-0.6B Q8_0 through the CLI on CUDA keeps its 128.5 M
 for 16 models (the yolo family, mobilenetv2, resnet50, segformer-b0, u2netp, ppocrv5-det, scrfd, ssd, uvdoc, dpt-hybrid-midas, both
 R-CNNs, yolov3): placement moves no arithmetic.
 
-### 270.2 Tests
+### 271.2 Tests
 
 `ActivationAllocatorTests` (Vulkan.Tests, no device): plain first fit without fresh levels and for values when `FreshValues` is off,
 older blocks before fresh ones, the free top before a fresh block for scratch, a fresh block rather than growth, the fresh part of a
 coalesced block skipped, values not through the free top. On CUDA (`SHARPLIGHT_TEST_PROVIDER=cuda`) the conv / concat / resize / pool /
 split-K classes (313 cases) pass, and so does the whole suite in 12 batches of classes (2745 cases, 79 skipped, 0 failed).
 
-### 270.3 Reproduce
+### 271.3 Reproduce
 
 ```
 bench/results/s574/ab.sh <main OnnxBench.dll> yolov10n:1; REF=ref/survey bench/results/s574/ab.sh <main OnnxBench.dll> yolov8n-seg:1 ppocrv5-det:1
