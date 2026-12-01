@@ -850,12 +850,17 @@ public sealed class CudaCodeTests
     [InlineData("q5_k", 512, 4096, false)]
     [InlineData("q4_k", 512, 4096, true)]
     [InlineData("q4_k", 130, 4096, false)]
+    [InlineData("q4_k", 160, 4096, false)]
+    [InlineData("q5_k", 150, 512, true)]
     public void NativeMmqMultiGemmMatchesItsMembers(string format, int rows, int k, bool bias)
     {
         var provider = new CudaProvider();
         Assert.SkipUnless(provider.CheckAvailability().IsAvailable, "No CUDA device.");
         var info = provider.GetDevices()[0];
-        Assert.SkipUnless(info.Features.Contains(DeviceFeatures.NativeGemmInt8Preferred), "The GPU does not prefer the int8 MMA GEMM (GeForce Ada).");
+        // Blackwell serves Q4_K / Q5_K from 96 rows on every SM count (from 65 up to 128 SMs; 129-192 rows in 64-row tiles there, #461).
+        bool blackwellServes = info.Features.Contains(DeviceFeatures.NativeGemmInt8) && format is ("q4_k" or "q5_k") && rows >= 96;
+        Assert.SkipUnless(info.Features.Contains(DeviceFeatures.NativeGemmInt8Preferred) || blackwellServes,
+            "The GPU does not take the int8 MMA GEMM for this format and row count (GeForce Ada: all; Blackwell: Q4_K / Q5_K).");
         var type = DataType.Get(format);
         // q / k / v widths of a 4:1 grouped attention; the last member's width is not a multiple of the 128-row column tiles.
         int[] widths = k == 512 ? [1024, 256, 208] : [4096, 1024, 1024];

@@ -24,7 +24,7 @@ public sealed class MmqTests
     {
         foreach (var fmt in s_formats)
         {
-            foreach (var (t, n) in new[] { (65, 96), (200, 100), (300, 520), (200, 97), (300, 3001) })
+            foreach (var (t, n) in new[] { (65, 96), (150, 100), (192, 520), (200, 100), (300, 520), (200, 97), (300, 3001) })
             {
                 yield return [fmt, t, n];
             }

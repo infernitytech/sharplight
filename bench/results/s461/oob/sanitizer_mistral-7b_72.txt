@@ -1,0 +1,75 @@
+========= COMPUTE-SANITIZER
+Graph optimization (sharplight-ir/1): decode 708 -> 708 nodes, decode_embeddings 707 -> 707 nodes, embed 644 -> 644 nodes, classify 644 -> 644 nodes [50 ms]
+Loaded Mistral-7B-Instruct-v0.3 (decoder): 291 tensors, 4.37 GB, vocab 32768 [297 ms]
+Rows per forward pass: 512 (automatic, 30699 MiB available).
+Compiling 236 / 236, 236 cached (NVIDIA RTX PRO 4500 Blackwell)
+Uploading weights 4.37 / 4.37 GB (NVIDIA RTX PRO 4500 Blackwell)
+Compiled 'decode' in 5123 ms
+slot 0 NVIDIA RTX PRO 4500 Blackwell: 34 groups, 4.11 GiB weights+state
+1 segment(s): [0@0: 709 nodes]
+Ready (decode)
+========= Invalid __global__ read of size 1 bytes
+=========     at gather+0x220
+=========     by thread (112,0,0) in block (186,0,0)
+=========     Access to 0x7555a8b20d34 is out of bounds
+=========     and is 3280181 bytes after the nearest allocation at 0x7555a4000000 of size 75497472 bytes
+=========     Saved host backtrace up to driver entry point at kernel launch time
+=========         Host Frame: cuLaunchKernel [0x367caa] in libcuda.so.1
+=========         Host Frame:  [0x75c82932a0f5]
+========= 
+========= Invalid __global__ read of size 1 bytes
+=========     at gather+0x220
+=========     by thread (113,0,0) in block (186,0,0)
+=========     Access to 0x7555a8b20d34 is out of bounds
+=========     and is 3280181 bytes after the nearest allocation at 0x7555a4000000 of size 75497472 bytes
+=========     Saved host backtrace up to driver entry point at kernel launch time
+=========         Host Frame: cuLaunchKernel [0x367caa] in libcuda.so.1
+=========         Host Frame:  [0x75c82932a0f5]
+========= 
+========= Invalid __global__ read of size 1 bytes
+=========     at gather+0x220
+=========     by thread (114,0,0) in block (186,0,0)
+=========     Access to 0x7555a8b20d34 is out of bounds
+=========     and is 3280181 bytes after the nearest allocation at 0x7555a4000000 of size 75497472 bytes
+=========     Saved host backtrace up to driver entry point at kernel launch time
+=========         Host Frame: cuLaunchKernel [0x367caa] in libcuda.so.1
+=========         Host Frame:  [0x75c82932a0f5]
+========= 
+========= Invalid __global__ read of size 1 bytes
+=========     at gather+0x220
+=========     by thread (115,0,0) in block (186,0,0)
+=========     Access to 0x7555a8b20d34 is out of bounds
+=========     and is 3280181 bytes after the nearest allocation at 0x7555a4000000 of size 75497472 bytes
+=========     Saved host backtrace up to driver entry point at kernel launch time
+=========         Host Frame: cuLaunchKernel [0x367caa] in libcuda.so.1
+=========         Host Frame:  [0x75c82932a0f5]
+========= 
+========= Invalid __global__ read of size 1 bytes
+=========     at gather+0x220
+=========     by thread (116,0,0) in block (186,0,0)
+=========     Access to 0x7555a8b20d35 is out of bounds
+=========     and is 3280182 bytes after the nearest allocation at 0x7555a4000000 of size 75497472 bytes
+=========     Saved host backtrace up to driver entry point at kernel launch time
+=========         Host Frame: cuLaunchKernel [0x367caa] in libcuda.so.1
+=========         Host Frame:  [0x75c82932a0f5]
+========= 
+Unhandled exception: Sharplight.Cuda.CudaException: CUDA launch of rope+qkv+cache_write rope_4 (grid 864x1x1) failed: unspecified launch failure (719)
+   at Sharplight.Cuda.CudaSegment.Launch(CudaRecordedLaunch launch, IntPtr stream) in <repo>/src/Sharplight.Cuda/CudaSegment.cs:line 2092
+   at Sharplight.Cuda.CudaSegment.Record(IReadOnlyList`1 launches, Bindings bindings, Boolean launch) in <repo>/src/Sharplight.Cuda/CudaSegment.cs:line 1754
+   at Sharplight.Cuda.CudaSegment.Execute(RunParameters parameters, IReadOnlySet`1 skipDownloads) in <repo>/src/Sharplight.Cuda/CudaSegment.cs:line 1159
+   at Sharplight.Cuda.CudaSegment.Execute(RunParameters parameters) in <repo>/src/Sharplight.Cuda/CudaSegment.cs:line 1117
+   at Sharplight.Runtime.CompiledModel.Run(RunParameters parameters) in <repo>/src/Sharplight.Core/Runtime/CompiledModel.cs:line 1064
+   at Sharplight.Llm.InferenceSession.Execute(Int32 T, Boolean wantLogits) in <repo>/src/Sharplight.Core/Tasks/Llm/InferenceSession.cs:line 436
+   at Sharplight.Llm.InferenceSession.RunChunk(ReadOnlySpan`1 tokens, Boolean wantLogits) in <repo>/src/Sharplight.Core/Tasks/Llm/InferenceSession.cs:line 352
+   at Sharplight.Llm.InferenceSession.Process(ReadOnlySpan`1 tokens) in <repo>/src/Sharplight.Core/Tasks/Llm/InferenceSession.cs:line 219
+   at Sharplight.Cli.BenchmarkRunner.WarmUp() in <repo>/samples/Sharplight.Cli/BenchmarkRunner.cs:line 120
+   at Sharplight.Cli.BenchmarkRunner.Run(CancellationToken cancellationToken) in <repo>/samples/Sharplight.Cli/BenchmarkRunner.cs:line 67
+   at Sharplight.Cli.CliApplication.RunAsync(SampleRuntime runtime, CliSettings settings, CancellationToken cancellationToken) in <repo>/samples/Sharplight.Cli/CliApplication.cs:line 38
+   at Sharplight.Samples.Hub.HubGuard.<>c__DisplayClass0_0.<<Guard>b__0>d.MoveNext() in <repo>/samples/Sharplight.Samples.Hub/HubGuard.cs:line 15
+--- End of stack trace from previous location ---
+   at Sharplight.Samples.CommandRunner.<>c__DisplayClass2_0.<<Guard>b__0>d.MoveNext() in <repo>/samples/Sharplight.Samples.Common/CommandRunner.cs:line 61
+--- End of stack trace from previous location ---
+   at System.CommandLine.Invocation.InvocationPipeline.InvokeAsync(ParseResult parseResult, CancellationToken cancellationToken)
+========= Target application returned an error
+========= ERROR SUMMARY: 4744 errors
+========= ERROR SUMMARY: 4739 errors were not printed. Use --print-limit option to adjust the number of printed errors
