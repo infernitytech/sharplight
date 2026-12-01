@@ -84,7 +84,7 @@ and step times: artifact `logs/macos-ci-551-run46478640295.tar.gz`; the last run
 - **M1 micro benchmarks:** `macos-bench` took 17 minutes, all steps green, with every notice: int-dot `neon` / `neondot`, int-tile (2),
   int-pack (2), int-gemm-sweep, silu, attention (4), cpu-vs-llama.cpp and cpu-profile.
 - **Counts:** Cpu 2560 tests (2450 pass, 110 skip) on macOS and Linux (`neon` tier 358: 357 / 1), MMQ 93 / 0, quantized 538 / 1. Core and
-  remaining wrote no result file. The Metal job had 9 failed tests, the same ones as in 46445244697 (#569).
+  remaining wrote no result file. The Metal job had 9 failed tests, the same ones as in 46445244697 (fixed in #569, read back in #570).
 - **Boxes hit:** core (120 min) and remaining (75 min), both on caches restored from 46328547718, so mostly cold. One test of MMQ,
   `MmqTests.NormThenGemms`, ran for at least 10 of the part's 22 minutes, and `Fp8GemmTests.ShortTilesBelowMaxTokensOptIn` for at least
   8 of the quantized part's 26.
