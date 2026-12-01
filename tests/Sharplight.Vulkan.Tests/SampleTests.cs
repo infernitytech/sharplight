@@ -181,6 +181,48 @@ public sealed class SampleTests
     }
 
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void RowsWithoutAFiniteLogitHaveNoToken(bool gpu)
+    {
+        if (gpu)
+        {
+            Gpu.Require();
+        }
+
+        const int Vocab = 1000;
+        float[] bad = [float.NaN, float.NegativeInfinity, float.PositiveInfinity];
+        SamplingRow[] kinds =
+        [
+            SamplingRow.Greedy(),
+            new() { Temperature = 1, Seed = 1, WantLogprob = true },
+            new() { Temperature = 1, TopK = 40, Seed = 1 },
+            new() { Temperature = 1, TopK = 40, TopP = 0.9f, Seed = 1 },
+        ];
+        var rows = new List<SamplingRow?>();
+        var x = new float[(bad.Length + 1) * kinds.Length * Vocab];
+        foreach (var kind in kinds)
+        {
+            foreach (float value in bad)
+            {
+                x.AsSpan(rows.Count * Vocab, Vocab).Fill(value);
+                rows.Add(kind);
+            }
+
+            // A usable row next to them.
+            x[rows.Count * Vocab + 77] = 100;
+            rows.Add(kind);
+        }
+
+        using var sampler = new Sampler(gpu ? Gpu.Device! : Gpu.Cpu, Vocab);
+        var (tokens, _) = sampler.Run(x, rows);
+        for (int i = 0; i < tokens.Length; i++)
+        {
+            Assert.Equal(i % (bad.Length + 1) == bad.Length ? 77 : -1, tokens[i]);
+        }
+    }
+
+    [Theory]
     [MemberData(nameof(Configurations))]
     public void SampledDistributionMatchesTheFilters(string name, float temperature, int topK, float topP, float minP)
     {

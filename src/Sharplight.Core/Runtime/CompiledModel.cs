@@ -948,12 +948,22 @@ public sealed class CompiledModel : IDisposable
     /// </summary>
     public long ResidentMemoryBytes => _segments.Sum(s => s.DeviceMemoryBytes);
 
-    /// <summary>Supplies a graph input for the next <see cref="Run"/> (dense logical layout).</summary>
+    /// <summary>
+    /// Whether every segment can run (<see cref="ICompiledSegment.CanExecute"/>). False for a model compiled for a device profile without
+    /// the device (offline precompilation): <see cref="SetInput(Value, ReadOnlySpan{byte})"/> then ignores the segments that cannot run, so
+    /// the setup of the clients that compile it (fixed block tables, ...) works, and <see cref="Run"/> fails.
+    /// </summary>
+    public bool CanExecute => _segments.All(s => s.CanExecute) && _streamed.Concat(_sparse).All(s => s is null || s.CanExecute);
+
+    /// <summary>
+    /// Supplies a graph input for the next <see cref="Run"/> (dense logical layout). Segments that cannot run (<see cref="ICompiledSegment.CanExecute"/>)
+    /// do not take it.
+    /// </summary>
     public void SetInput(Value input, ReadOnlySpan<byte> data)
     {
         foreach (var s in _segments)
         {
-            if (s.Segment.Inputs.Contains(input))
+            if (s.CanExecute && s.Segment.Inputs.Contains(input))
             {
                 s.SetInput(input, data);
             }
@@ -961,7 +971,7 @@ public sealed class CompiledModel : IDisposable
 
         foreach (var s in _streamed.Concat(_sparse))
         {
-            if (s is not null && s.Segment.Inputs.Contains(input))
+            if (s is not null && s.CanExecute && s.Segment.Inputs.Contains(input))
             {
                 s.SetInput(input, data);
             }
@@ -1214,6 +1224,12 @@ public sealed class CompiledModel : IDisposable
     /// (<see cref="ICompiledSegment.ExecutesAsynchronously"/>), so work between <see cref="Run"/> and the first <see cref="GetOutput(string, Span{byte})"/> overlaps it.
     /// </summary>
     public bool RunsAsynchronously => _segments.Length > 0 && _segments[^1].ExecutesAsynchronously;
+
+    /// <summary>
+    /// Whether some segment keeps its work recorded per shape (<see cref="ICompiledSegment.RecordsShapes"/>), so a run of a shape that ran
+    /// before is cheaper than the first run of a new one.
+    /// </summary>
+    public bool RecordsShapes => _segments.Any(s => s.RecordsShapes);
 
     /// <summary>Where the most recent <see cref="Run"/> spent its time, summed over the segments (diagnostics).</summary>
     public SegmentRunTimings LastRunTimings

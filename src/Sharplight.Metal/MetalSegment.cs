@@ -166,6 +166,9 @@ public sealed unsafe class MetalSegment : IStreamedSegment, IPartialOutputSegmen
     /// <inheritdoc />
     public GraphSegment Segment { get; }
 
+    /// <summary>The name of the device the segment runs on (in errors).</summary>
+    internal string DeviceName => _dev.Info.Name;
+
     /// <inheritdoc />
     public long DeviceMemoryBytes { get; }
 
@@ -189,6 +192,9 @@ public sealed unsafe class MetalSegment : IStreamedSegment, IPartialOutputSegmen
             return _lastRunTimings;
         }
     }
+
+    /// <inheritdoc />
+    public bool RecordsShapes => true;
 
     /// <inheritdoc />
     /// <remarks>
@@ -779,23 +785,18 @@ public sealed unsafe class MetalSegment : IStreamedSegment, IPartialOutputSegmen
         _pending.Wait();
         using var pool = AutoreleasePool.Push();
         _dev.Residency?.CommitPending();
-        nint first = 0;
-        nint last = 0;
         int start = 0;
         do
         {
             int count = start == 0 && launches.Length > 2 * FirstCommandBufferLaunches && DiagnosticSwitches.Asynchronous && !DiagnosticSwitches.SingleCommandBuffer
                 ? FirstCommandBufferLaunches
                 : Math.Min(MaxLaunchesPerCommandBuffer, launches.Length - start);
-            last = Encode(launches.Slice(start, count), waitForPrevious: start > 0, signalNext: start + count < launches.Length);
-            first = first == 0 ? last : first;
-            ObjCRuntime.SendVoid(last, Selectors.Commit);
+            nint commandBuffer = Encode(launches.Slice(start, count), waitForPrevious: start > 0, signalNext: start + count < launches.Length);
+            ObjCRuntime.SendVoid(commandBuffer, Selectors.Commit);
+            _pending.Add(this, commandBuffer);   // retained before the pool releases it
             start += count;
         }
         while (start < launches.Length);
-
-        // Retained before the pool releases the command buffers.
-        _pending.Submit(this, first, last);
     }
 
     /// <summary>Runs each launch in its own command buffer and accumulates its GPU time in <see cref="ProfileData"/>.</summary>
@@ -827,6 +828,12 @@ public sealed unsafe class MetalSegment : IStreamedSegment, IPartialOutputSegmen
         nint commandBuffer = ObjCRuntime.Send(_dev.Queue, Selectors.CommandBufferWithUnretainedReferences);
         nint encoder = ObjCRuntime.SendIndex(commandBuffer, Selectors.ComputeCommandEncoderWithDispatchType,
             DiagnosticSwitches.Serial ? MetalConstants.DispatchSerial : MetalConstants.DispatchConcurrent);
+        if (commandBuffer == 0 || encoder == 0)
+        {
+            // Messages to nil do nothing: without this check the execution would "succeed" without running.
+            throw new DeviceExecutionException(DeviceName, "Metal created no command buffer or encoder (out of memory or no GPU access).");
+        }
+
         if (waitForPrevious)
         {
             ObjCRuntime.SendVoid(encoder, Selectors.WaitForFence, _fence);
@@ -897,7 +904,7 @@ public sealed unsafe class MetalSegment : IStreamedSegment, IPartialOutputSegmen
             // No work of the segment may be in flight when its buffers are freed.
             _pending.Wait();
         }
-        catch (InvalidOperationException e)
+        catch (Exception e) when (e is DeviceExecutionException or DeviceLostException)
         {
             // A failed command buffer of the last execution: its error belongs to a read that never came.
             Console.Error.WriteLine($"[mtl] segment {Segment.Index} disposed after a failed execution: {e.Message}");

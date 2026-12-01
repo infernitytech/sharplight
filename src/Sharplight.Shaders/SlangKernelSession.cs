@@ -1,6 +1,5 @@
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
-using System.Runtime.InteropServices.Marshalling;
 using SlangShaderSharp;
 
 namespace Sharplight.Shaders;
@@ -31,14 +30,14 @@ internal sealed unsafe class SlangKernelSession : IDisposable
     private void* _linked;
 
     /// <summary>Opens a session for one target.</summary>
-    /// <param name="globalSession">The calling thread's global session.</param>
+    /// <param name="globalSession">The calling worker's global session (<see cref="SlangWorkerPool.Session"/>).</param>
     /// <param name="format">Code format.</param>
     /// <param name="profile">Profile name (e.g. <c>spirv_1_6</c>).</param>
     /// <param name="searchPath">Folder <c>#include</c>s are resolved in.</param>
     /// <param name="macros">Preprocessor macros.</param>
     /// <param name="capability">A capability of the target beyond the profile's (e.g. <c>vk_mem_model</c>), or <see langword="null"/>.</param>
     /// <exception cref="KernelCompilationException">Slang does not open the session.</exception>
-    public SlangKernelSession(IGlobalSession globalSession, SlangCompileTarget format, string profile, string searchPath, IReadOnlyCollection<KeyValuePair<string, string>> macros,
+    public SlangKernelSession(SlangGlobalSession globalSession, SlangCompileTarget format, string profile, string searchPath, IReadOnlyCollection<KeyValuePair<string, string>> macros,
         string? capability = null)
     {
         var strings = new List<nint>();
@@ -82,11 +81,10 @@ internal sealed unsafe class SlangKernelSession : IDisposable
                 Macros = macroDescs,
                 MacroCount = count,
             };
-            var table = ((IUnmanagedVirtualMethodTableProvider)globalSession).GetVirtualMethodTableInfoForKey(typeof(IGlobalSession));
+            void* global = globalSession.Pointer;
             void* session = null;
-            int result = ((delegate* unmanaged[MemberFunction]<void*, SessionDescription*, void**, int>)table.VirtualMethodTable[GlobalCreateSession])(
-                table.ThisPointer, &description, &session);
-            GC.KeepAlive(globalSession);
+            int result = ((delegate* unmanaged[MemberFunction]<void*, SessionDescription*, void**, int>)Table(global)[GlobalCreateSession])(
+                global, &description, &session);
             if (result < 0)
             {
                 throw new KernelCompilationException($"Slang create session failed ({new SlangResult(result)}).");

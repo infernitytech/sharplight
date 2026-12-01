@@ -48,7 +48,7 @@ public sealed class VisionEncoder : IDisposable
     /// </summary>
     internal static VisionEncoder Create(ModelDefinition def, IReadOnlyList<DeviceSlot> devices, DeviceSlot? fallback = null, ImageTokenLimits? limits = null,
         IReadOnlySet<string>? disabledFeatures = null, Func<IComputeDevice, ICompilationCache?>? cacheFor = null, IMultimodalArchitecture? multimodal = null,
-        MatrixPrecision? matrixPrecision = null)
+        MatrixPrecision? matrixPrecision = null, CancellationToken cancellationToken = default)
     {
         var precision = matrixPrecision ?? CompileOptions.MatrixPrecisionFromEnvironment();
         var p = VisionParameters.Of(def) ?? throw new NotSupportedException("This model has no vision tower (for GGUF models pass the projector file as the \"mmproj\" auxiliary file).");
@@ -59,7 +59,7 @@ public sealed class VisionEncoder : IDisposable
             {
                 Devices = devices,
                 Fallback = fallback,
-                Compile = new CompileOptions { MaxTokens = 1, ContextLength = 1, DisabledFeatures = disabledFeatures ?? new HashSet<string>(), MatrixPrecision = precision, CacheFor = cacheFor },
+                Compile = new CompileOptions { MaxTokens = 1, ContextLength = 1, DisabledFeatures = disabledFeatures ?? new HashSet<string>(), MatrixPrecision = precision, CacheFor = cacheFor, CancellationToken = cancellationToken },
             });
             var global = CompileView(WellKnown.VisionEncodeGraph);
             var tile = def.Graphs.ContainsKey(SamParameters.TileGraph) ? CompileView(SamParameters.TileGraph) : null;
@@ -94,6 +94,7 @@ public sealed class VisionEncoder : IDisposable
                 DisabledFeatures = disabledFeatures ?? new HashSet<string>(),
                 MatrixPrecision = precision,
                 CacheFor = cacheFor,
+                CancellationToken = cancellationToken,
             },
         });
         var pre = new VisionPreprocessor(p, new ImageTokenLimits(limits?.MinTokens, modelBudget ? null : resizeTokens));

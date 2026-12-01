@@ -165,8 +165,31 @@ public sealed class PackagePrecompilerTests
         Assert.Contains("nothing to precompile", cpuResult.Note);
         Assert.Contains(report.Skipped, s => s.Provider == "missing" && s.Reason.Contains("no driver", StringComparison.Ordinal));
         Assert.Contains(report.Skipped, s => s.Provider == "fake" && s.Device == "Recording GPU 1" && s.Reason.Contains("driver error", StringComparison.Ordinal));
+        // Only the device whose compilation failed is a failure (#652); unavailable providers are not.
+        var failure = Assert.Single(report.Failures);
+        Assert.Equal(("fake", "Recording GPU 1"), (failure.Provider, failure.Device));
+        Assert.DoesNotContain(report.Skipped, s => s.Provider == "missing" && s.Failed);
         Assert.Equal(2, report.StoredSets.Count);
         Assert.True(new FileInfo(path).Length > before);
+    }
+
+    /// <summary>A device given alone whose compilation fails throws instead of returning a quiet report with nothing stored (#652).</summary>
+    [Fact]
+    public async Task AFailedDeviceGivenAloneThrows()
+    {
+        using var tmp = new TempDir();
+        var path = Package(tmp);
+        var failing = new FakeCodeProvider(s_cpu.Value, ["9"]) { FailingDriver = "9" };
+        var progress = new List<PrecompileProgress>();
+        long before = new FileInfo(path).Length;
+
+        var error = await Assert.ThrowsAsync<PackagePrecompileException>(() => PackagePrecompiler.PrecompileAsync(path, failing, failing.GetDevices()[0], Options,
+            new SyncProgress(progress.Add), TestContext.Current.CancellationToken));
+
+        Assert.Contains("driver error", error.Message, StringComparison.Ordinal);
+        Assert.IsType<InvalidOperationException>(error.InnerException);
+        Assert.Contains(progress, p => p.Stage == PrecompileStage.Failed);
+        Assert.Equal(before, new FileInfo(path).Length);
     }
 
     [Fact]

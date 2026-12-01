@@ -79,7 +79,7 @@ public sealed class ServingChatClient : IChatClient
     }
 
     /// <inheritdoc/>
-    /// <exception cref="InvalidOperationException">Generation failed or timed out.</exception>
+    /// <exception cref="InvalidOperationException">Generation failed, timed out or was cancelled by the engine (it shut down).</exception>
     public async IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? options = null,
         [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
@@ -99,6 +99,7 @@ public sealed class ServingChatClient : IChatClient
         var run = _service.StartChat(request, cancellationToken);
         await foreach (var chat in run.ReadAllAsync(cancellationToken).ConfigureAwait(false))
         {
+            cancellationToken.ThrowIfCancellationRequested();
             if (ToUpdate(chat, Update) is { } update)
             {
                 yield return update;
@@ -141,10 +142,10 @@ public sealed class ServingChatClient : IChatClient
     /// The update of one engine event, with every part the event carries (reasoning, text, tool call, usage, finish reason) so none is
     /// lost; null for events without any (e.g. logprobs only). Internal for tests.
     /// </summary>
-    /// <exception cref="InvalidOperationException">The event reports an error or a timeout.</exception>
+    /// <exception cref="InvalidOperationException">The event reports an error, a timeout or a cancellation (the engine shut down).</exception>
     internal static ChatResponseUpdate? ToUpdate(ChatEvent chat, Func<IList<AIContent>, ChatResponseUpdate> create)
     {
-        if (chat.Error is not null || chat.Finish is ServingFinishReason.Error or ServingFinishReason.Timeout)
+        if (chat.Error is not null || chat.Finish is ServingFinishReason.Error or ServingFinishReason.Timeout or ServingFinishReason.Cancelled)
         {
             throw new InvalidOperationException(chat.Error ?? $"Generation ended with {chat.Finish}.");
         }

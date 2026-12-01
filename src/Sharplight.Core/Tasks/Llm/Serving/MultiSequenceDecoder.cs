@@ -102,6 +102,24 @@ public sealed class MultiSequenceDecoder : IBatchDecoder, IDeviceSamplingDecoder
     /// </summary>
     internal bool PadsStepShapes { get; set; }
 
+    /// <summary>
+    /// The price that decides whether a step's pad rows pay (<see cref="StepShapePrice.Pays"/>; a step whose pad rows do not pay runs at
+    /// its exact shape), or null to pad wherever <see cref="PadsStepShapes"/> allows.
+    /// </summary>
+    internal StepShapePrice? ShapePrice { get; set; }
+
+    /// <summary>
+    /// Whether the compiled model keeps its work recorded per step shape (<see cref="CompiledModel.RecordsShapes"/>): only then can shape
+    /// buckets save anything.
+    /// </summary>
+    internal bool RecordsStepShapes => _compiled.RecordsShapes;
+
+    /// <summary>Rows the most recent step ran, its pad rows included (diagnostics and step prices).</summary>
+    internal int LastRunRows { get; private set; }
+
+    /// <summary>Pad rows of all steps so far (<see cref="ShapePaddingRows"/>; diagnostics and tests).</summary>
+    internal long PadRowsRun { get; private set; }
+
     /// <summary>Pad rows of the most recent step (<see cref="ShapePaddingRows"/>; diagnostics and tests).</summary>
     internal int LastPadRows { get; private set; }
 
@@ -480,6 +498,9 @@ public sealed class MultiSequenceDecoder : IBatchDecoder, IDeviceSamplingDecoder
         _pool?.Release(slot, 0);
     }
 
+    /// <inheritdoc/>
+    public void DropPublishedKv() => _pool?.DropPublished();
+
     /// <summary>Forgets a slot's speculative rows (nothing to replay).</summary>
     private void ClearPending(int slot)
     {
@@ -782,6 +803,7 @@ public sealed class MultiSequenceDecoder : IBatchDecoder, IDeviceSamplingDecoder
         padRows = Math.Max(0, padRows);
         LastPadRows = padRows;
         LastStepBucketed = bucketed;
+        PadRowsRun += padRows;
         if (_pool is not null)
         {
             GrowBlocksForStep(inputs, padRows);
@@ -801,6 +823,11 @@ public sealed class MultiSequenceDecoder : IBatchDecoder, IDeviceSamplingDecoder
         {
             PadStep(inputs, T, padRows);
             T += padRows;
+        }
+
+        LastRunRows = T;
+        if (bucketed)
+        {
             runs = SlotCount;
             logitsRows = Math.Min(MaxLogitsRows, (R + LogitsRowsBucket - 1) / LogitsRowsBucket * LogitsRowsBucket);
             _outBuf.AsSpan(R, logitsRows - R).Fill(_outBuf[R - 1]);
@@ -1307,7 +1334,8 @@ public sealed class MultiSequenceDecoder : IBatchDecoder, IDeviceSamplingDecoder
     /// not reached, whose KV rows its own later rows overwrite before any query reads them. So bucketing needs causal attention over
     /// paged caches (window-sized caches take blocks by position too; no recurrent state, bidirectional runs or hidden-state inputs),
     /// and pad rows a last input of several rows with room in its slot's context and blocks for them (else the step is bucketed by its
-    /// runs and logits rows only).
+    /// runs and logits rows only). With a <see cref="ShapePrice"/>, a step whose pad rows cost more than a recording runs at its exact
+    /// shape.
     /// </summary>
     /// <returns>The pad rows, or -1 when the step runs at its exact shape.</returns>
     private int ShapePaddingRows(IReadOnlyList<SequenceInput> inputs, int rows)
@@ -1324,6 +1352,12 @@ public sealed class MultiSequenceDecoder : IBatchDecoder, IDeviceSamplingDecoder
         if (pad <= 0 || last.Tokens.Length < 2 || _length[last.Slot] + last.Tokens.Length + pad > ContextLength)
         {
             return 0;
+        }
+
+        if (ShapePrice is { } price && !price.Pays(pad))
+        {
+            // The pad rows would cost more than the recording of a new shape they may save (a device whose rows are expensive).
+            return -1;
         }
 
         int need = 0, windowNeed = 0;

@@ -40,7 +40,7 @@ internal sealed class MetalProfileDevice : IComputeDevice
         EnabledFeatures = DeviceFeatures.Effective(Info.Features, options.DisabledFeatures);
         _code = new MetalCodeGenerator(profile.MaxSharedMemory, EnabledFeatures,
             options.ResolveSubmissionBudgetMs(profile.SubmissionBudgetMs),
-            options.ResolveConcurrentWorkgroups(profile.ConcurrentWorkgroups), 0);
+            options.ResolveConcurrentWorkgroups(profile.ConcurrentWorkgroups), 0, options.Storage);
         ArtifactStore = ArtifactStore.For(options);
         ArtifactTargets = [_code.CreateCodeTarget(Info.Provider)];
     }

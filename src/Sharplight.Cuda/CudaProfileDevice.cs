@@ -52,7 +52,7 @@ internal sealed class CudaProfileDevice : IComputeDevice
         EnabledFeatures = DeviceFeatures.Effective(Info.Features, options.DisabledFeatures);
         _code = new CudaCodeGenerator(computeCapability, profile.MaxSharedMemory, EnabledFeatures,
             options.ResolveSubmissionBudgetMs(profile.SubmissionBudgetMs),
-            options.ResolveConcurrentWorkgroups(profile.ConcurrentWorkgroups), CudaCodeGenerator.ComputeUnitsOf(profile.Properties), archCubins);
+            options.ResolveConcurrentWorkgroups(profile.ConcurrentWorkgroups), CudaCodeGenerator.ComputeUnitsOf(profile.Properties), archCubins, options.Storage);
         ArtifactStore = ArtifactStore.For(options);
         ArchCubinTarget = archCubins
             ? CudaCodeGenerator.CreateArchCubinTarget(Info.Provider, computeCapability, NvrtcTranslator.NvrtcVersion is { } nvrtc ? "nvrtc-" + nvrtc : null)

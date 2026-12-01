@@ -6,7 +6,7 @@ using Sharplight.Vision;
 namespace Sharplight.Llm;
 
 /// <summary>
-/// Options for loading and compiling a language model with <see cref="LlmModel.Load(ModelLoader, string, LlmLoadOptions)"/>: the
+/// Options for loading and compiling a language model with <see cref="LlmModel.Load(ModelLoader, string, LlmLoadOptions, CancellationToken)"/>: the
 /// settings every model kind shares (<see cref="TaskLoadOptions"/>; <see cref="TaskLoadOptions.ContextLength"/> defaults to 8192 here
 /// and <see cref="TaskLoadOptions.MaxBatchTokens"/> to 0, the automatic choice of <see cref="LlmModel.BatchTokens"/>) plus the
 /// text-generation ones. Settable properties, so it binds with Microsoft.Extensions.Options.
@@ -56,11 +56,4 @@ public sealed class LlmLoadOptions : TaskLoadOptions
     /// penalties, logit bias, alternatives for logprobs) still run on the CPU. Also disabled by <c>SHARPLIGHT_DEVICE_SAMPLING=0</c>.
     /// </summary>
     public bool DeviceSampling { get; set; } = true;
-
-    /// <summary>
-    /// Cancels loading: checked between load stages and during compilation (between segments, kernels and weight uploads), which
-    /// then throws <see cref="OperationCanceledException"/> after releasing what it allocated. It applies to every compilation of
-    /// the model, so cancel it only to abandon the model.
-    /// </summary>
-    public CancellationToken CancellationToken { get; set; }
 }

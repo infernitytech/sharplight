@@ -40,7 +40,7 @@ internal sealed class PrecompileCommand
 
     private readonly Option<string> _tier = new("--tier")
     {
-        Description = "Artifact tiers to store: code (portable kernels, e.g. SPIR-V), binary (device code: pipeline binaries or pipeline cache, CUDA cubins) or all.",
+        Description = "Artifact tiers to store: code (portable kernels: SPIR-V, Metal MSL plus metallibs where the Metal toolchain is installed), binary (device code: pipeline binaries or pipeline cache, CUDA cubins, Metal binary archives) or all.",
         DefaultValueFactory = _ => AllTiers,
         HelpName = "tier",
     };

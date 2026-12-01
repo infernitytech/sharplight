@@ -21,24 +21,18 @@ public sealed class LlmChatModelLoader(ModelLoader loader, string name, string p
     /// <inheritdoc/>
     public IPreparedModel Prepare(CancellationToken cancellationToken = default)
     {
-        var model = LlmModel.Load(loader, path, load);
+        // The token stays with the model: it also cancels the compilations and uploads of the prepared model's Load.
+        var model = LlmModel.Load(loader, path, load, cancellationToken);
         try
         {
             cancellationToken.ThrowIfCancellationRequested();
-            // Speculation with the model's MTP head: rollback records, verification logits rows and the head itself. (A custom
-            // speculator's draft count is known only once it is created at load; its records are not reserved here.)
-            bool mtp = _chat.MtpDraftTokens > 0 && model.HasDraftHead;
-            int drafts = mtp ? _chat.MtpDraftTokens : 0;
-            int? rows = drafts > 0 ? _chat.Slots + Math.Min(_chat.Slots, _chat.Engine.SpeculationMaxBatch) * drafts : null;
-            // Image input: the multimodal decode graph and the vision encoder, loaded with the model and counted in its footprint.
-            bool media = _chat.ImageInput && model.SupportsImages && model.SupportsMediaInput && model.Architectures.TryFindMultimodal(model.Definition.Architecture, out _);
-            var fp = model.EstimateFootprint(_chat.Slots, load.ContextLength, _chat.KvCacheTokens, drafts, mtp, rows, _chat.KvStateSnapshots, media, _chat.KvWindowSlots);
+            bool mtp = UsesDraftHead(model, _chat);
+            bool media = TakesMedia(model, _chat);
             // Micro-batches: the lanes' decoders share the weights and split the slots and the cache; each has its own activations.
             int lanes = Lanes(mtp);
+            var fp = EstimateFootprint(model, _chat, load.ContextLength, mtp);
             fp = fp with { ActivationBytes = fp.ActivationBytes * lanes };
-            long headBytes = mtp
-                ? fp.Total - model.EstimateFootprint(_chat.Slots, load.ContextLength, _chat.KvCacheTokens, drafts, false, rows, _chat.KvStateSnapshots, media, _chat.KvWindowSlots).Total
-                : 0;
+            long headBytes = mtp ? fp.Total - EstimateFootprint(model, _chat, load.ContextLength, draftHead: false).Total : 0;
             long visionBytes = media ? model.EstimateVisionFootprint().Total : 0;
             // The model is split over the pipeline devices in proportion to their weights (equal when unset).
             var devs = load.Devices;
@@ -52,6 +46,38 @@ public sealed class LlmChatModelLoader(ModelLoader loader, string name, string p
             throw;
         }
     }
+
+    /// <summary>
+    /// The footprint a load of <paramref name="model"/> with <paramref name="chat"/> is admitted by, before micro-batch lanes multiply its
+    /// activations (one lane unless a pipeline spans several devices).
+    /// </summary>
+    /// <param name="model">The model (<see cref="LlmModel.LoadHeader"/> is enough).</param>
+    /// <param name="chat">Slots, cache, speculation and image settings.</param>
+    /// <param name="contextLength">Context per sequence.</param>
+    public static ModelFootprint EstimateFootprint(LlmModel model, ChatModelOptions chat, int contextLength)
+    {
+        ArgumentNullException.ThrowIfNull(model);
+        ArgumentNullException.ThrowIfNull(chat);
+        return EstimateFootprint(model, chat, contextLength, UsesDraftHead(model, chat));
+    }
+
+    /// <summary>
+    /// Speculation with the model's MTP head: rollback records, verification logits rows and (with <paramref name="draftHead"/>) the head
+    /// itself. (A custom speculator's draft count is known only once it is created at load; its records are not reserved here.) Image input:
+    /// the multimodal decode graph and the vision encoder, loaded with the model and counted in its footprint.
+    /// </summary>
+    private static ModelFootprint EstimateFootprint(LlmModel model, ChatModelOptions chat, int contextLength, bool draftHead)
+    {
+        int drafts = UsesDraftHead(model, chat) ? chat.MtpDraftTokens : 0;
+        int? rows = drafts > 0 ? chat.Slots + Math.Min(chat.Slots, chat.Engine.SpeculationMaxBatch) * drafts : null;
+        return model.EstimateFootprint(chat.Slots, contextLength, chat.KvCacheTokens, drafts, draftHead, rows, chat.KvStateSnapshots,
+            TakesMedia(model, chat), chat.KvWindowSlots);
+    }
+
+    private static bool UsesDraftHead(LlmModel model, ChatModelOptions chat) => chat.MtpDraftTokens > 0 && model.HasDraftHead;
+
+    private static bool TakesMedia(LlmModel model, ChatModelOptions chat)
+        => chat.ImageInput && model.SupportsImages && model.SupportsMediaInput && model.Architectures.TryFindMultimodal(model.Definition.Architecture, out _);
 
     /// <summary>
     /// Scheduler lanes of the engine: <see cref="ChatModelOptions.MicroBatches"/> (at most one per slot), when 0 the automatic rule over the
@@ -126,8 +152,11 @@ public sealed class LlmChatModelLoader(ModelLoader loader, string name, string p
         }
         public ModelFootprint Footprint => fp;
 
-        public LoadedModel Load(long? primaryLimit)
+        public LoadedModel Load(long? primaryLimit) => Load(primaryLimit, CancellationToken.None);
+
+        public LoadedModel Load(long? primaryLimit, CancellationToken cancellationToken)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             // The limit covers the whole model on the primary device; placement only sees weights + state, so leave room for activations.
             // The draft head (compiled first) and the vision encoder take their shares of the limit too.
             long? limit = primaryLimit is { } l ? Math.Max(0, l - fp.ActivationBytes - headBytes - visionBytes) : null;
@@ -149,6 +178,7 @@ public sealed class LlmChatModelLoader(ModelLoader loader, string name, string p
                 // window pool.
                 for (int i = 0; i < lanes; i++)
                 {
+                    cancellationToken.ThrowIfCancellationRequested();
                     int slots = chat.Slots / lanes + (i < chat.Slots % lanes ? 1 : 0);
                     long? laneKv = lanes == 1 || kvTokens is not > 0 ? kvTokens : Math.Max(1, kvTokens.Value * slots / chat.Slots);
                     int? windowSlots = lanes == 1 || chat.KvWindowSlots is not { } w ? chat.KvWindowSlots : Math.Max(1, (w * slots + chat.Slots - 1) / chat.Slots);
@@ -171,6 +201,7 @@ public sealed class LlmChatModelLoader(ModelLoader loader, string name, string p
             try
             {
                 // The vision encoder before the engine starts its scheduler thread (which prepares the decode steps on the device).
+                cancellationToken.ThrowIfCancellationRequested();
                 images = media && decoders[0].EmbeddingWidth > 0 ? new ImagePrompts(model.CreateVisionEncoder(), model.Tokenizer, ownsEncoder: true) : null;
                 engine = new InferenceEngine(decoders, model.Tokenizer, options);
                 var serviceOptions = owner._chat.Service.Copy();

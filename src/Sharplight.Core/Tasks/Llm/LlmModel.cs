@@ -80,10 +80,12 @@ public sealed class LlmModel : IDisposable
     private readonly LlmLoadOptions _options;
     private readonly CompilationArtifacts _artifacts;
     private readonly bool _ownsDefinition;
+    private readonly LinkedCancellation _cancellation;
 
     private LlmModel(ModelDefinition def, ModelSource source, ITokenizer tok, LlmLoadOptions options, bool ownsDefinition, SharedWeights? sharedWeights,
-        ArchitectureCatalog architectures, TaskModel? taskModel = null)
+        ArchitectureCatalog architectures, LinkedCancellation cancellation, TaskModel? taskModel = null)
     {
+        _cancellation = cancellation;
         _ownsDiskExperts = taskModel is null;
         _diskExperts = taskModel is null
             ? new Lazy<Runtime.Experts.ExpertStore?>(() => Runtime.Experts.ExpertStore.ForLoad(options))
@@ -133,7 +135,9 @@ public sealed class LlmModel : IDisposable
             ExpertPredictionLayers = load.ExpertPredictionLayers,
         };
         var tokenizer = model.CreateTokenizer();
-        return new LlmModel(model.Definition, model.Source, tokenizer, options, ownsDefinition: false, model.SharedWeights, model.Architectures, model);
+        // The task model's token already holds its options' token: the view's compilations are cancelled with the task model's.
+        return new LlmModel(model.Definition, model.Source, tokenizer, options, ownsDefinition: false, model.SharedWeights, model.Architectures,
+            LinkedCancellation.Of(model.CancellationToken, CancellationToken.None), model);
     }
 
     /// <summary>
@@ -145,14 +149,17 @@ public sealed class LlmModel : IDisposable
 
     /// <summary>
     /// Loads <see cref="TaskLoadOptions.ModelPath"/> through the loader's importers and architectures (see
-    /// <see cref="Load(ModelLoader, string, LlmLoadOptions)"/>).
+    /// <see cref="Load(ModelLoader, string, LlmLoadOptions, CancellationToken)"/>).
     /// </summary>
     /// <param name="loader">The model loader (from the service container: <c>services.AddSharplight()</c>).</param>
     /// <param name="options">Model path, devices and compile settings; also kept for later session / decoder creation.</param>
+    /// <param name="cancellationToken">Abandons the model, like <see cref="TaskLoadOptions.CancellationToken"/>: cancels the load and every
+    /// later compilation of the model (sessions, batch decoders, encoders).</param>
     /// <returns>The loaded model; the caller disposes it.</returns>
     /// <exception cref="ArgumentException">No model path is configured.</exception>
     /// <exception cref="NotSupportedException">No registered importer or architecture adapter handles the model.</exception>
-    public static LlmModel Load(ModelLoader loader, LlmLoadOptions options)
+    /// <exception cref="OperationCanceledException">The load was cancelled; what it opened is released.</exception>
+    public static LlmModel Load(ModelLoader loader, LlmLoadOptions options, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(options);
         if (string.IsNullOrEmpty(options.ModelPath))
@@ -160,7 +167,7 @@ public sealed class LlmModel : IDisposable
             throw new ArgumentException("LlmLoadOptions.ModelPath is not set.", nameof(options));
         }
 
-        return Load(loader, options.ModelPath, options);
+        return Load(loader, options.ModelPath, options, cancellationToken);
     }
 
     /// <summary>
@@ -172,19 +179,77 @@ public sealed class LlmModel : IDisposable
     /// <param name="options">Devices and compile settings; also kept for later session / decoder creation.</param>
     /// <returns>The loaded model; the caller disposes it. Nothing is compiled yet, so <see cref="TaskLoadOptions.Devices"/> may still be empty
     /// for a model that is only inspected.</returns>
+    /// <param name="cancellationToken">Abandons the model, like <see cref="TaskLoadOptions.CancellationToken"/>: cancels the load and every
+    /// later compilation of the model (sessions, batch decoders, encoders, draft heads).</param>
     /// <exception cref="NotSupportedException">No registered importer or architecture adapter handles the model.</exception>
-    public static LlmModel Load(ModelLoader loader, string path, LlmLoadOptions options)
+    /// <exception cref="OperationCanceledException">The load was cancelled; what it opened is released.</exception>
+    public static LlmModel Load(ModelLoader loader, string path, LlmLoadOptions options, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(loader);
         ArgumentException.ThrowIfNullOrEmpty(path);
         ArgumentNullException.ThrowIfNull(options);
+        return Load(loader, options, (adapter, token) => loader.Load(path, options.Auxiliary, adapter, options.Progress, options.Log, token), cancellationToken);
+    }
+
+    /// <summary>
+    /// Builds the model from opened sources: those of <see cref="ModelLoader.Open"/>, or the start of a file that an importer opened from memory
+    /// (the first bytes of a download), which can be sized but not run.
+    /// </summary>
+    /// <param name="loader">The model loader (from the service container).</param>
+    /// <param name="sources">The sources; the model owns their resources (also when building it fails).</param>
+    /// <param name="options">Devices and compile settings; also kept for later session / decoder creation.</param>
+    /// <param name="cancellationToken">Cancels reading the model.</param>
+    /// <returns>The loaded model; the caller disposes it.</returns>
+    /// <exception cref="NotSupportedException">No registered architecture adapter handles the model.</exception>
+    public static LlmModel Load(ModelLoader loader, ModelSourceSet sources, LlmLoadOptions options, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(loader);
+        ArgumentNullException.ThrowIfNull(sources);
+        ArgumentNullException.ThrowIfNull(options);
+        return Load(loader, options, (adapter, token) => loader.Load(sources, adapter, options.Progress, options.Log, token), cancellationToken);
+    }
+
+    /// <summary>
+    /// Loads a model of which only the start of the file(s) may be there (a partial download),
+    /// to size it, as far as its importer supports that (<see cref="IModelImporter.OpenHeader"/>): <see cref="EstimateFootprint"/> gives what it gives for the complete file. Reading weights that are not there fails, so a
+    /// session or decoder can be created only when the files are complete.
+    /// </summary>
+    /// <param name="loader">The model loader (from the service container).</param>
+    /// <param name="path">Model file or directory, possibly incomplete; <see cref="TaskLoadOptions.Auxiliary"/> files may be too.</param>
+    /// <param name="options">Devices (may be empty) and compile settings.</param>
+    /// <param name="cancellationToken">Cancels reading the model.</param>
+    /// <returns>The model; the caller disposes it.</returns>
+    /// <exception cref="NotSupportedException">No registered importer or architecture adapter handles the model.</exception>
+    /// <exception cref="InvalidDataException">The file ends before the part that describes the model.</exception>
+    public static LlmModel LoadHeader(ModelLoader loader, string path, LlmLoadOptions options, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(loader);
+        ArgumentException.ThrowIfNullOrEmpty(path);
+        ArgumentNullException.ThrowIfNull(options);
+        return Load(loader, options,
+            (adapter, token) => loader.Load(loader.OpenHeader(path, options.Auxiliary), adapter, options.Progress, options.Log, token), cancellationToken);
+    }
+
+    private static LlmModel Load(ModelLoader loader, LlmLoadOptions options,
+        Func<AdapterOptions, CancellationToken, (ModelDefinition Definition, ModelSource Source)> load, CancellationToken cancellationToken)
+    {
         FeatureToggles.Apply(options.FeatureToggles);
         var sw = Stopwatch.StartNew();
-        var ct = options.CancellationToken;
-        ct.ThrowIfCancellationRequested();
+        var cancellation = LinkedCancellation.Of(options.CancellationToken, cancellationToken);
         var adapter = options.Adapter.With(options.KvCacheType ?? options.Adapter.KvCacheType,
             options.Adapter.ContextLength > 0 ? options.Adapter.ContextLength : options.ContextLength, RecurrentStateType(options));
-        var (def, source) = loader.Load(path, options.Auxiliary, adapter, options.Progress, options.Log, ct);
+        ModelDefinition def;
+        ModelSource source;
+        try
+        {
+            (def, source) = load(adapter, cancellation.Token);
+        }
+        catch
+        {
+            cancellation.Dispose();
+            throw;
+        }
+
         var kvStates = def.States.Where(st => st.Kind is StateKind.KeyCache or StateKind.ValueCache).ToList();
         int kept = kvStates.Count(st => st.Type != adapter.KvCacheType);
         if (kept > 0 && adapter.KvCacheType.BlockSize > 1)
@@ -194,7 +259,7 @@ public sealed class LlmModel : IDisposable
 
         var tok = TokenizerFactory.Create(TokenizerData.FromMetadata(def.SourceMetadata));
         options.Log?.Invoke($"Loaded {def.Name} ({def.Architecture}): {def.Weights.Count} tensors, {def.WeightBytes / 1e9:F2} GB, vocab {tok.VocabSize} [{sw.ElapsedMilliseconds} ms]");
-        return new LlmModel(def, source, tok, options, ownsDefinition: true, sharedWeights: null, loader.Architectures);
+        return new LlmModel(def, source, tok, options, ownsDefinition: true, sharedWeights: null, loader.Architectures, cancellation);
     }
 
     /// <summary>The recurrent state type of <see cref="LlmLoadOptions.RecurrentStateType"/>, after the diagnostic override.</summary>
@@ -278,7 +343,7 @@ public sealed class LlmModel : IDisposable
         int maskToken = DiffusionMaskToken();
         int context = DiffusionContext(null);
         var runner = PackedBatchRunner.Compile(Definition, WellKnown.DenoiseGraph, WellKnown.LogitsOutput, [.. _options.Devices], _options.Fallback, context, 1,
-            _options.CompileDisabledFeatures(), CacheFor, _options.Log, _options.CompileMatrixPrecision());
+            _options.CompileDisabledFeatures(), CacheFor, _options.Log, _options.CompileMatrixPrecision(), _cancellation.Token);
         ReportReady(WellKnown.DenoiseGraph);
         return new DiffusionGenerator(runner, Tokenizer, maskToken, Definition.Property(WellKnown.DiffusionShiftLogits, false));
     }
@@ -291,7 +356,7 @@ public sealed class LlmModel : IDisposable
     {
         int maskToken = DiffusionMaskToken();
         var runner = PackedBatchRunner.Compile(Definition, WellKnown.DenoiseGraph, WellKnown.LogitsOutput, [.. _options.Devices], _options.Fallback, context,
-            Math.Max(1, slots), _options.CompileDisabledFeatures(), CacheFor, _options.Log, _options.CompileMatrixPrecision());
+            Math.Max(1, slots), _options.CompileDisabledFeatures(), CacheFor, _options.Log, _options.CompileMatrixPrecision(), _cancellation.Token);
         ReportReady(WellKnown.DenoiseGraph);
         return new Serving.DiffusionBatchDecoder(runner, Math.Max(1, slots), context, maskToken, Definition.Property(WellKnown.DiffusionShiftLogits, false));
     }
@@ -868,7 +933,7 @@ public sealed class LlmModel : IDisposable
             ExactSingleRowActivations = _options.ExactSingleRowActivations,
             CacheFor = CacheFor,
             Progress = _options.Progress,
-            CancellationToken = _options.CancellationToken,
+            CancellationToken = _cancellation.Token,
             SharedWeights = _sharedWeights,
             DiskExperts = DiskExperts,
         },
@@ -1097,7 +1162,7 @@ public sealed class LlmModel : IDisposable
         var sw = Stopwatch.StartNew();
         Architectures.TryFindMultimodal(Definition.Architecture, out var multimodal);
         var enc = VisionEncoder.Create(Definition, [.. _options.Devices], _options.Fallback, _options.ImageTokens,
-            _options.CompileDisabledFeatures(), CacheFor, multimodal, _options.CompileMatrixPrecision());
+            _options.CompileDisabledFeatures(), CacheFor, multimodal, _options.CompileMatrixPrecision(), _cancellation.Token);
         _options.Log?.Invoke($"Compiled '{WellKnown.VisionEncodeGraph}' (up to {enc.MaxPatches / enc.Parameters.MergeUnit} image tokens) in {sw.ElapsedMilliseconds} ms\n{enc.Compiled.Plan.Describe()}");
         return enc;
     }
@@ -1123,6 +1188,7 @@ public sealed class LlmModel : IDisposable
     /// <summary>Releases the weight memory (mapped files, host buffers). Sessions and decoders created from the model must be disposed first.</summary>
     public void Dispose()
     {
+        _cancellation.Dispose();
         if (_ownsDiskExperts && _diskExperts.IsValueCreated)
         {
             _diskExperts.Value?.Dispose();

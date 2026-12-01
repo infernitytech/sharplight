@@ -4,6 +4,7 @@ using System.Globalization;
 using System.Reflection;
 using System.Security.Cryptography;
 using System.Text;
+using Sharplight.Storage;
 using SlangShaderSharp;
 
 namespace Sharplight.Shaders;
@@ -31,9 +32,10 @@ public sealed class SlangCompiler : IDisposable
 
     /// <summary>Creates a compiler whose requests for <see cref="KernelTranslator.Target"/> go through <paramref name="translator"/>.</summary>
     /// <param name="translator">Translates Slang's output before it is cached, or <see langword="null"/>.</param>
-    public SlangCompiler(KernelTranslator? translator)
+    /// <param name="storage">The storage layout the kernel library is extracted to, or <see langword="null"/> for the one of this process.</param>
+    public SlangCompiler(KernelTranslator? translator, StorageLayout? storage = null)
     {
-        _libraryDir = KernelLibrary.Extract();
+        _libraryDir = KernelLibrary.Extract(storage);
         _translator = translator;
     }
 
@@ -165,7 +167,7 @@ public sealed class SlangCompiler : IDisposable
             else
             {
                 SlangWorkerPool.Shared.Enqueue(
-                    _ => fresh.Complete(translator.Translate(file, entryPoint, Encoding.UTF8.GetBytes(source))),
+                    () => fresh.Complete(translator.Translate(file, entryPoint, Encoding.UTF8.GetBytes(source))),
                     error =>
                     {
                         _memCache.TryRemove(new KeyValuePair<string, CompiledKernel>(key, fresh));
@@ -243,10 +245,10 @@ public sealed class SlangCompiler : IDisposable
         }
 
         SlangWorkerPool.Shared.Enqueue(
-            session =>
+            () =>
             {
                 long start = Stopwatch.GetTimestamp();
-                var code = CompileUncached(session, kernel.Name, source, kernel.EntryPoint, translator?.SourceTarget ?? kernel.Target, macros);
+                var code = CompileUncached(SlangWorkerPool.Session, kernel.Name, source, kernel.EntryPoint, translator?.SourceTarget ?? kernel.Target, macros);
                 Interlocked.Add(ref s_compileTicks, Stopwatch.GetTimestamp() - start);
                 Interlocked.Increment(ref s_compiled);
                 if (translator is not null)
@@ -290,7 +292,7 @@ public sealed class SlangCompiler : IDisposable
     /// </summary>
     internal const string VulkanMemoryModelMacro = "SL_VULKAN_MEMORY_MODEL";
 
-    private byte[] CompileUncached(IGlobalSession gs, string name, string source, string entryPoint, ShaderTarget target, IReadOnlyDictionary<string, string> macros)
+    private byte[] CompileUncached(SlangGlobalSession gs, string name, string source, string entryPoint, ShaderTarget target, IReadOnlyDictionary<string, string> macros)
     {
         try
         {

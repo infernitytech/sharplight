@@ -96,6 +96,9 @@ public class TaskClientProviderTests
     }
 
     internal static TaskModel Model(string? kind, string architecture, params string[] graphs)
+        => ModelWith(new TaskLoadOptions(), kind, architecture, graphs);
+
+    internal static TaskModel ModelWith(TaskLoadOptions options, string? kind, string architecture, params string[] graphs)
     {
         var graphMap = (graphs.Length == 0 ? ["encode"] : graphs).ToDictionary(g => g, TestGraphs.Trivial);
         var definition = new ModelDefinition
@@ -114,7 +117,7 @@ public class TaskClientProviderTests
             Weights = new Dictionary<string, WeightInfo>(),
             Definition = definition,
         };
-        return new TaskModel(definition, source, new TaskLoadOptions(), new ArchitectureCatalog([]));
+        return new TaskModel(definition, source, options, new ArchitectureCatalog([]));
     }
 
     private sealed class FakeRecognizer(TaskModel model, string variant) : ISpeechRecognizer

@@ -13,6 +13,11 @@ public sealed class FakeLoader : IHostedModelLoader
     public long? LastLimit;
     public Func<FakeBatchDecoder>? MakeDecoder;
     public TimeSpan LoadDelay;
+    /// <summary>When set, a load signals <see cref="LoadStarted"/> and then blocks until this is set or the load is cancelled.</summary>
+    public ManualResetEventSlim? LoadGate;
+    public ManualResetEventSlim LoadStarted { get; } = new();
+    /// <summary>Loads that ended with a cancellation (after <see cref="LoadStarted"/>).</summary>
+    public int CanceledLoads;
     public string Reply = "ok";
     public List<FakeLoaded> Instances { get; } = [];
     public FakeLoader(FakePool pool, long bytes, bool offload = false)
@@ -34,13 +39,29 @@ public sealed class FakeLoader : IHostedModelLoader
         public IReadOnlyList<MemoryRequirement> Requirements => [new MemoryRequirement(o._pool, o._bytes)];
         public bool CanOffload => o._offload;
         public long? ShrinkableTo => o.ShrinkableTo;
-        public LoadedModel Load(long? limit)
+        public LoadedModel Load(long? limit) => Load(limit, CancellationToken.None);
+
+        public LoadedModel Load(long? limit, CancellationToken cancellationToken)
         {
             Interlocked.Increment(ref o.Loads);
             o.LastLimit = limit;
             if (o.LoadDelay > TimeSpan.Zero)
             {
                 Thread.Sleep(o.LoadDelay);
+            }
+
+            o.LoadStarted.Set();
+            if (o.LoadGate is { } gate)
+            {
+                try
+                {
+                    gate.Wait(cancellationToken);
+                }
+                catch (OperationCanceledException)
+                {
+                    Interlocked.Increment(ref o.CanceledLoads);
+                    throw;
+                }
             }
 
             long bytes = limit is { } l ? Math.Min(l, o._bytes) : o._bytes;

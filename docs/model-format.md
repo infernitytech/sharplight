@@ -238,11 +238,11 @@ a device uses whichever entries its own lowering asks for (e.g. `nvidia-no-matri
 
 Every execution provider implements the same contract on `IExecutionProvider` (Sharplight.Core, no provider names):
 
-| Member | Vulkan | CPU | Metal (planned) |
+| Member | Vulkan | CPU | Metal |
 |---|---|---|---|
-| `PortableCodeFormat` | `spirv_1_6` | null | AIR / metallib |
-| `CompilePortableAsync(PortableCompilationRequest)` → `PortableCodeSet` (code tier) | SPIR-V for the request's `DeviceProfile`, by running its `CompilationWorkload` on a compile-only device; no driver | empty | AIR from Slang's Metal output, compiled with the Metal toolchain for a profile |
-| `CompileDeviceSpecificAsync(device, portable)` → `DeviceCodeSet` (binary tier) | pipeline binaries per kernel (VK_KHR_pipeline_binary) when `kernel_binaries` is enabled, else one dedicated pipeline cache | empty | an `MTLBinaryArchive` with a pipeline per kernel, keyed by GPU family and OS build |
+| `PortableCodeFormat` | `spirv_1_6` | null | `metal` (MSL, plus a metallib per kernel where the Metal toolchain is installed) |
+| `CompilePortableAsync(PortableCompilationRequest)` → `PortableCodeSet` (code tier) | SPIR-V for the request's `DeviceProfile`, by running its `CompilationWorkload` on a compile-only device; no driver | empty | MSL for the profile on any OS (`kernel/<hash>`); on a Mac with the Metal toolchain also each kernel's metallib (`metallib/<hash>`), from which loads create the library without compiling MSL (docs/macos.md, #648) |
+| `CompileDeviceSpecificAsync(device, portable)` → `DeviceCodeSet` (binary tier) | pipeline binaries per kernel (VK_KHR_pipeline_binary) when `kernel_binaries` is enabled, else one dedicated pipeline cache | empty | an `MTLBinaryArchive` with a pipeline per kernel (libraries and pipelines compiled in parallel first), keyed by GPU architecture, OS version + build and kernel ABI |
 
 The code sets are opaque keyed entries plus a descriptor (`CodeSet.ToArtifactSet()` stores them as ARTS sections), so the package
 format does not change for a new provider; it only declares its `ArtifactTargets` (a code target matched on its portable format
@@ -257,7 +257,13 @@ stages for a package: per device it opens the device, takes its profile (`ICompu
 appends every new set in one crash-safe write (`ModelPackage.AddArtifacts`: sections and table are flushed before the header
 switches to the new table; an exception truncates the file back to its original length). It returns a `PackagePrecompileReport`
 (per device: portable and device code summaries with sizes and sharing; skipped providers and devices with the reason; stored and
-unchanged sets). The compilation workload (`ModelCompilation`) compiles the graphs the way the loaders do (see `precompile` below).
+unchanged sets). A device or profile whose compilation failed (driver or compiler error) is a `SkippedProvider` with `Failed`
+(listed in `report.Failures`, progress stage `Failed`), not a quiet skip; the single-device overload throws `PackagePrecompileException`
+instead (nothing is stored), and `sharplight-convert precompile` exits with code 2 when anything failed (#652). The compilation
+workload (`ModelCompilation`) compiles the graphs the way the loaders do (see `precompile` below), creating their sessions and
+decoders on compile-only devices: segments that cannot run report `ICompiledSegment.CanExecute` false, and
+`CompiledModel.SetInput` skips them, so the clients' construction-time inputs (the fixed block tables of window-sized session caches,
+Gemma 3 / 4) need no special case, while running such a model still fails.
 
 ## The per-user artifact store
 
@@ -326,7 +332,7 @@ kind, shown raw); `ArtifactEntryInfo.Offset` is an entry's absolute file offset;
     bounds (the ONNX batch symbol defaults to 1). Not compiled: `decode_embeddings` (no loader compiles it; multimodal prompts use
     `decode_multimodal`) and the speculative-decoding variant of the batch decoder (its logits-row bound depends on the
     speculator). By default into a fresh temporary artifact store instead of the per-user one. `--all-devices` precompiles for every device of every available
-    provider (as Sharplight Studio does; the tool registers Vulkan, CUDA and the CPU). Sets the package already holds completely are not stored again.
+    provider (as Sharplight Studio does; the tool registers Metal, Vulkan, CUDA and the CPU). Sets the package already holds completely are not stored again.
   - `strip <slm> [--provider] [--tier] [--compact]`, `compact <slm>`.
   - `optimize <slm> [-o dst.slm] [--force] [--drop-artifacts] [--passes]` (`PackageOptimizer` in Sharplight.Core): runs the
     graph optimization phase over the stored definition of an existing package — for packages converted by an older pipeline or

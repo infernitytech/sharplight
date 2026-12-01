@@ -1,5 +1,6 @@
 using Microsoft.Extensions.Options;
 using Sharplight.Runtime;
+using Sharplight.Storage;
 
 namespace Sharplight.Hosting;
 
@@ -12,18 +13,21 @@ public sealed class DeviceInventory : IDisposable
 {
     private readonly ExecutionProviderCatalog _providers;
     private readonly ModelHostingOptions _options;
+    private readonly StorageLayout? _storage;
     private readonly DevicePool _pool = new();
     private readonly Lazy<IReadOnlyList<HostDevice>> _devices;
 
     /// <summary>Creates the inventory.</summary>
     /// <param name="providers">The execution providers (<c>services.AddSharplight()</c>).</param>
     /// <param name="options">The hosting options (budget and disabled features of opened GPUs).</param>
-    public DeviceInventory(ExecutionProviderCatalog providers, IOptions<ModelHostingOptions> options)
+    /// <param name="storage">Where opened devices keep their caches (<c>services.AddSharplightStorage(...)</c>), or null for the layout of this process.</param>
+    public DeviceInventory(ExecutionProviderCatalog providers, IOptions<ModelHostingOptions> options, StorageLayout? storage = null)
     {
         ArgumentNullException.ThrowIfNull(providers);
         ArgumentNullException.ThrowIfNull(options);
         _providers = providers;
         _options = options.Value;
+        _storage = storage;
         _devices = new(Discover);
     }
 
@@ -53,7 +57,7 @@ public sealed class DeviceInventory : IDisposable
     public IComputeDevice Open(HostDevice device)
     {
         ArgumentNullException.ThrowIfNull(device);
-        var options = new DeviceOptions { MemoryBudget = device.IsGpu ? _options.Budget : null, Threads = device.IsGpu ? null : _options.CpuThreads };
+        var options = new DeviceOptions { MemoryBudget = device.IsGpu ? _options.Budget : null, Threads = device.IsGpu ? null : _options.CpuThreads, Storage = _storage };
         foreach (var feature in _options.DisabledFeatures)
         {
             options.DisabledFeatures.Add(feature);
@@ -86,6 +90,25 @@ public sealed class DeviceInventory : IDisposable
     public IReadOnlyList<HostDevice?> Resolve(string? specification)
     {
         return [.. DeviceSpecifications.Split(specification).Select(ResolveOne)];
+    }
+
+    /// <summary>
+    /// The device <see cref="DeviceSpecifications.Auto"/> places a model of <paramref name="requiredBytes"/> on: the GPU of the best class
+    /// (<see cref="DevicePreference"/>) with the most free memory beyond the reserve, one where the model fits first, and the CPU when
+    /// there is no GPU. Opens the GPUs it compares.
+    /// </summary>
+    /// <param name="requiredBytes">The estimated footprint, or 0 when no model is known yet.</param>
+    /// <param name="cpuOffload">What does not fit runs on the CPU, so the best class takes every model.</param>
+    /// <returns>The device.</returns>
+    /// <exception cref="InvalidOperationException">No device is available.</exception>
+    public HostDevice ChooseAuto(long requiredBytes = 0, bool cpuOffload = false)
+        => AutoPlacement.Choose(Devices.Where(device => device.IsGpu), device => DevicePreference.Rank(device.Info.Kind), FreeMemory, requiredBytes, _options.Reserve, cpuOffload)
+            ?? Cpu ?? throw new InvalidOperationException("No device is available.");
+
+    private (long Available, long Capacity) FreeMemory(HostDevice device)
+    {
+        var info = Open(device).GetMemoryInfo();
+        return (info.Available, info.Capacity);
     }
 
     private HostDevice? ResolveOne(string part)

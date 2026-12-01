@@ -399,10 +399,21 @@ void sample(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Sampl
         [ForceUnroll] for (uint e = 0; e < E; e++)
         {
             uint i = elem(b, e);
-            if (i < V && (v[e] > m || am == NONE)) { m = v[e]; am = i; }
+            if (i < V)
+            {
+                if (v[e] > m) { m = v[e]; am = i; }
+                else if (am == NONE) { am = i; }   // NaN or -inf: m stays -inf
+            }
         }
     }
     reduce_argmax(t, m, am);
+
+    // No finite logit (all NaN or -inf, or +inf; by its bits, which fast-math cannot fold): the row has no token.
+    if ((asuint(m) & 0x7F800000u) == 0x7F800000u)
+    {
+        if (t == 0) { p.tok[row] = -1; p.lp[row] = 0.0; }
+        return;
+    }
 
     uint token = am;
     if ((flags & FLAG_GREEDY) == 0)

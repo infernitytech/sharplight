@@ -5,6 +5,7 @@ using Microsoft.Extensions.Options;
 using Sharplight.Hosting.Fit;
 using Sharplight.Hosting.Loaders;
 using Sharplight.Llm.Serving.Hosting;
+using Sharplight.Models;
 using Sharplight.Runtime;
 
 namespace Sharplight.Hosting;
@@ -92,6 +93,9 @@ public sealed class ModelHostManager : IModelHostManager, IDisposable
     public Task LoadAsync(string name, CancellationToken cancellationToken = default) => Host.LoadAsync(name, cancellationToken);
 
     /// <inheritdoc/>
+    public bool CancelLoad(string name) => Host.CancelLoad(name);
+
+    /// <inheritdoc/>
     public Task<bool> UnloadAsync(string name, TimeSpan? drainTimeout = null, bool force = false, CancellationToken cancellationToken = default)
         => Host.UnloadAsync(name, drainTimeout, force, cancellationToken);
 
@@ -153,6 +157,36 @@ public sealed class ModelHostManager : IModelHostManager, IDisposable
         });
     }
 
+    /// <inheritdoc/>
+    public FitReport PlanFit(HostedModelOptions model, CancellationToken cancellationToken = default)
+    {
+        return PlanFrom(model, null, cancellationToken);
+    }
+
+    /// <inheritdoc/>
+    public FitReport PlanFit(HostedModelOptions model, ModelSourceSet sources, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(sources);
+        try
+        {
+            return PlanFrom(model, sources, cancellationToken);
+        }
+        finally
+        {
+            foreach (var resource in sources.Auxiliary.Values.Prepend(sources.Primary).SelectMany(source => source.OwnedResources))
+            {
+                resource.Dispose();
+            }
+        }
+    }
+
+    private FitReport PlanFrom(HostedModelOptions model, ModelSourceSet? sources, CancellationToken cancellationToken)
+    {
+        var (settings, factory) = Resolve(model);
+        var footprint = factory.EstimateFootprint(new HostedModelLoadContext(settings, _options, _placement, _services) { Sources = sources }, cancellationToken);
+        return PlanFit(footprint, settings.Device, settings.CpuOffload, settings.ExpertsOnDisk);
+    }
+
     /// <summary>
     /// The memory entry of one part of a device specification: a pool id as listed, else the inventory device it names; <c>auto</c> is the
     /// GPU the default placement takes (<see cref="AutoPlacement"/>; else the CPU).
@@ -184,9 +218,7 @@ public sealed class ModelHostManager : IModelHostManager, IDisposable
 
     private (HostedModelSettings Settings, ModelRegistration Registration) CreateRegistration(HostedModelOptions model)
     {
-        var settings = HostedModelSettings.Resolve(model, _options.Defaults, _options.Lazy);
-        var factory = _factories.FirstOrDefault(candidate => candidate.CanLoad(settings))
-            ?? throw new ArgumentException($"No loader is registered for model '{settings.Name}' of kind {settings.Kind}.", nameof(model));
+        var (settings, factory) = Resolve(model);
         var loader = factory.CreateLoader(new HostedModelLoadContext(settings, _options, _placement, _services));
         var registration = new ModelRegistration
         {
@@ -198,6 +230,14 @@ public sealed class ModelHostManager : IModelHostManager, IDisposable
             Description = settings.Description,
         };
         return (settings, registration);
+    }
+
+    private (HostedModelSettings Settings, IHostedModelLoaderFactory Factory) Resolve(HostedModelOptions model)
+    {
+        var settings = HostedModelSettings.Resolve(model, _options.Defaults, _options.Lazy);
+        var factory = _factories.FirstOrDefault(candidate => candidate.CanLoad(settings))
+            ?? throw new ArgumentException($"No loader is registered for model '{settings.Name}' of kind {settings.Kind}.", nameof(model));
+        return (settings, factory);
     }
 
     private ModelRegistration? ResolveOnDemand(string name)
