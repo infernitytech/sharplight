@@ -137,6 +137,31 @@ public sealed class HeaderPlanFitTests : IDisposable
         Assert.Throws<GgufHeaderOnlyDataException>(() => start.Definition.Weights.Values.First().Source.Read(0, new byte[4]));
     }
 
+    [Theory]
+    [InlineData(ModelKind.Chat)]
+    [InlineData(ModelKind.Embedding)]
+    public void BytesOfARangeRequestPlanWithTheModelsSettings(ModelKind kind)
+    {
+        var (full, _, header) = Files();
+        using var services = Services();
+        var manager = services.GetRequiredService<IModelHostManager>();
+        HostedModelOptions Options(string? type, int? pool)
+            => new() { Name = "m", Path = full, Kind = kind, Slots = 2, ContextLength = 256, KvCacheType = type, KvCacheTokens = pool };
+        Fit.FitReport FromBytes(string? type, int? pool) => manager.PlanFit(Options(type, pool),
+            new ModelSourceSet { Primary = GgufImporter.OpenHeader([TinyLlama().AsMemory(0, header)]) }, TestContext.Current.CancellationToken);
+
+        foreach (var (type, pool) in ((string?, int?)[])[(null, null), ("f32", null), ("f16", 4096)])
+        {
+            Assert.Equal(manager.PlanFit(Options(type, pool), TestContext.Current.CancellationToken).Footprint, FromBytes(type, pool).Footprint);
+        }
+
+        if (kind == ModelKind.Chat)
+        {
+            Assert.True(FromBytes("f32", null).Footprint.StateBytes > FromBytes("f16", null).Footprint.StateBytes);
+            Assert.True(FromBytes("f16", 8192).Footprint.StateBytes > FromBytes("f16", 4096).Footprint.StateBytes);
+        }
+    }
+
     [Fact]
     public void AStartThatEndsInTheHeaderSaysSo()
     {

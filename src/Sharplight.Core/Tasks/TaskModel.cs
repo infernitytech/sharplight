@@ -35,10 +35,18 @@ public sealed class TaskModel : IDisposable
     private const string ActivationRangeKeyPrefix = "activation-range|";
     private readonly ConcurrentDictionary<string, Lazy<ModelDefinition>> _variants = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, Lazy<ActivationPrecision>> _activationPrecisions = new(StringComparer.Ordinal);
+    private readonly LinkedCancellation _cancellation;
     private bool _disposed;
 
     internal TaskModel(ModelDefinition definition, ModelSource source, TaskLoadOptions options, ArchitectureCatalog architectures)
+        : this(definition, source, options, architectures, LinkedCancellation.Of(options.CancellationToken, CancellationToken.None))
     {
+    }
+
+    private TaskModel(ModelDefinition definition, ModelSource source, TaskLoadOptions options, ArchitectureCatalog architectures,
+        LinkedCancellation cancellation)
+    {
+        _cancellation = cancellation;
         Architectures = architectures;
         Definition = definition;
         Source = source;
@@ -59,6 +67,14 @@ public sealed class TaskModel : IDisposable
 
     /// <summary>The architectures the model was built with (for task clients that need architecture services such as prompt assembly).</summary>
     public ArchitectureCatalog Architectures { get; }
+
+    /// <summary>
+    /// Cancels the model's compilations (<see cref="Compile(ComputeGraph, IReadOnlyDictionary{string, long}?, long?, long?)"/>,
+    /// <see cref="CompileComponent(string, string?, IReadOnlyDictionary{string, long}?)"/>): <see cref="TaskLoadOptions.CancellationToken"/>
+    /// together with the token given to <see cref="Load(ModelLoader, TaskLoadOptions, CancellationToken)"/>. Task clients that do long
+    /// work of their own outside compilation may observe it too.
+    /// </summary>
+    public CancellationToken CancellationToken => _cancellation.Token;
 
     /// <summary>The options the model was loaded with; also used for every compilation.</summary>
     public TaskLoadOptions Options { get; }
@@ -83,8 +99,10 @@ public sealed class TaskModel : IDisposable
     /// </summary>
     /// <param name="loader">The model loader (from the service container: <c>services.AddSharplight()</c>).</param>
     /// <param name="options">Model path, devices and compile settings; kept for every later compilation.</param>
-    /// <param name="cancellationToken">Cancels loading between stages.</param>
+    /// <param name="cancellationToken">Abandons the model, like <see cref="TaskLoadOptions.CancellationToken"/>: cancels loading between stages
+    /// and every later compilation of the model (<see cref="CancellationToken"/>), which then throws <see cref="OperationCanceledException"/>.</param>
     /// <returns>The loaded model; the caller disposes it after every client created from it.</returns>
+    /// <exception cref="OperationCanceledException">The load was cancelled; what it opened is released.</exception>
     /// <exception cref="ArgumentException">No model path or no device is configured.</exception>
     /// <exception cref="NotSupportedException">No registered importer or architecture adapter handles the model.</exception>
     public static TaskModel Load(ModelLoader loader, TaskLoadOptions options, CancellationToken cancellationToken = default)
@@ -104,9 +122,21 @@ public sealed class TaskModel : IDisposable
         FeatureToggles.Apply(options.FeatureToggles);
         var stopwatch = Stopwatch.StartNew();
         var adapter = options.ContextLength > 0 && options.Adapter.ContextLength == 0 ? options.Adapter.WithContext(options.ContextLength) : options.Adapter;
-        var (definition, source) = loader.Load(options.ModelPath, options.Auxiliary, adapter, options.Progress, options.Log, cancellationToken,
-            HalfPrecisionMatrices.Enabled(options.HalfPrecisionMatrices, options.Devices) ? HalfPrecisionMatrices.Transform : null);
-        var model = new TaskModel(definition, source, options, loader.Architectures);
+        var cancellation = LinkedCancellation.Of(options.CancellationToken, cancellationToken);
+        ModelDefinition definition;
+        ModelSource source;
+        try
+        {
+            (definition, source) = loader.Load(options.ModelPath, options.Auxiliary, adapter, options.Progress, options.Log, cancellation.Token,
+                HalfPrecisionMatrices.Enabled(options.HalfPrecisionMatrices, options.Devices) ? HalfPrecisionMatrices.Transform : null);
+        }
+        catch
+        {
+            cancellation.Dispose();
+            throw;
+        }
+
+        var model = new TaskModel(definition, source, options, loader.Architectures, cancellation);
         options.Log?.Invoke($"Loaded {definition.Name} ({definition.Architecture}, {model.Description.Kind}, components "
             + $"{string.Join(", ", model.Description.Components.Select(c => c.Role))}): {definition.Weights.Count} tensors, "
             + $"{definition.WeightBytes / 1e9:F2} GB [{stopwatch.ElapsedMilliseconds} ms]");
@@ -116,7 +146,7 @@ public sealed class TaskModel : IDisposable
     /// <summary>Loads the model on a background thread, returning at once (see <see cref="Load(ModelLoader, TaskLoadOptions, CancellationToken)"/>).</summary>
     /// <param name="loader">The model loader.</param>
     /// <param name="options">Model path, devices and compile settings.</param>
-    /// <param name="cancellationToken">Cancels loading between stages.</param>
+    /// <param name="cancellationToken">Abandons the model: cancels loading and the model's later compilations.</param>
     /// <returns>The loaded model.</returns>
     public static Task<TaskModel> LoadAsync(ModelLoader loader, TaskLoadOptions options, CancellationToken cancellationToken = default)
         => BackgroundCompute.RunAsync(() => Load(loader, options, cancellationToken), cancellationToken);
@@ -380,6 +410,7 @@ public sealed class TaskModel : IDisposable
                 ActivationPrecision = ActivationPrecisionOf(graph.Name),
                 CacheFor = Artifacts.For,
                 Progress = Options.Progress,
+                CancellationToken = _cancellation.Token,
                 SharedWeights = SharedWeights,
                 DiskExperts = DiskExperts,
             },
@@ -413,6 +444,7 @@ public sealed class TaskModel : IDisposable
         }
 
         _disposed = true;
+        _cancellation.Dispose();
         if (_diskExperts.IsValueCreated)
         {
             _diskExperts.Value?.Dispose();

@@ -21,7 +21,7 @@ public interface IHostedModelLoaderFactory
 
     /// <summary>
     /// The footprint of loading the model, read without opening a device (<see cref="IModelHostManager.PlanFit(HostedModelOptions, CancellationToken)"/>).
-    /// The start of a GGUF file is enough; the default sizes the model from its weights, or its files where no importer reads them.
+    /// The starts of the files may be enough (<see cref="Models.IModelImporter.OpenHeader"/>); the default sizes the model from its weights, or its files where no importer reads them.
     /// </summary>
     /// <param name="context">The model's settings and the services; the placement is not asked.</param>
     /// <param name="cancellationToken">Cancels reading the model.</param>

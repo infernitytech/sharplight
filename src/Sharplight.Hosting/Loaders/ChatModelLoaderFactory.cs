@@ -33,8 +33,10 @@ public sealed class ChatModelLoaderFactory : IHostedModelLoaderFactory
     {
         ArgumentNullException.ThrowIfNull(context);
         var load = CreateLoadOptions(context, new DevicePlacement([], null));
-        load.CancellationToken = cancellationToken;
-        using var model = LlmModel.LoadHeader(context.Services.GetRequiredService<ModelLoader>(), context.Settings.Path, load);
+        var loader = context.Services.GetRequiredService<ModelLoader>();
+        using var model = context.Sources is { } sources
+            ? LlmModel.Load(loader, sources, load, cancellationToken)
+            : LlmModel.LoadHeader(loader, context.Settings.Path, load, cancellationToken);
         return LlmChatModelLoader.EstimateFootprint(model, CreateChatOptions(context), load.ContextLength);
     }
 

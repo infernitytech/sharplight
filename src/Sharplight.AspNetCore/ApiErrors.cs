@@ -20,6 +20,7 @@ internal static class ApiErrors
             "model_not_found" => WriteAsync(http, 404, anthropic ? "not_found_error" : "invalid_request_error", ex.Message, "model_not_found", "model"),
             "insufficient_memory" => WriteAsync(http, 503, anthropic ? "api_error" : "server_error", ex.Message, "insufficient_memory", retryAfter: 5),
             "model_busy" => WriteAsync(http, 503, anthropic ? "overloaded_error" : "server_error", ex.Message, "model_busy", retryAfter: 2),
+            "model_load_canceled" => WriteAsync(http, 503, anthropic ? "overloaded_error" : "server_error", ex.Message, "model_load_canceled", retryAfter: 2),
             _ => WriteAsync(http, 400, "invalid_request_error", ex.Message, ex.Code),
         };
     }

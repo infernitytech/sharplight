@@ -286,6 +286,13 @@ Task clients are safe to call from a UI thread, and implementations (built-in or
   their UI thread (throttled: progress can be reported per kernel, per tensor or per token).
 - **One request at a time per client**: built-in clients serialize requests (later ones wait for the earlier). Disposing a client while
   a request runs is not supported.
+- **Loads and compilations are cancellable** (#638): `TaskLoadOptions.CancellationToken` (also on `LlmLoadOptions`, `SpanScorerLoadOptions`)
+  or the token of `TaskModel.Load` / `LoadAsync` / `LlmModel.Load` abandons the model: it is checked between load stages and inside every
+  compilation of the model (segments, kernels, weight uploads; `TaskModel.CancellationToken`, also for clients' lazy first compiles), which then
+  throws `OperationCanceledException` after releasing what it allocated. Cancel it only to abandon the model. `ModelHost.CancelLoad(name)`
+  (`IModelHostManager.CancelLoad`) stops a hosted load; `UnloadAsync` of a loading model cancels it too (a pinned one's only with `force`), and so
+  does the host's disposal. The model goes back to `Unloaded` and the requests waiting for it get `ModelLoadCanceledException`
+  (`model_load_canceled`, HTTP 503). Hosted loaders observe the token of `IHostedModelLoader.Prepare` through `IPreparedModel.Load(limit, token)`.
 - `TaskModel.LoadAsync` loads on a background thread; the synchronous `TaskModel.Load` and `CreateTokenizer`/`CompileComponent` block
   and belong on a worker, never on a UI thread. Synchronous serving calls (`ModelService.StartChat`, which builds and tokenizes the
   prompt) likewise.

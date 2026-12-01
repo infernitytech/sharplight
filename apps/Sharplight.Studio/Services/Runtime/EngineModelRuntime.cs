@@ -448,6 +448,7 @@ internal sealed class EngineModelRuntime : IModelRuntime
         options.MatrixPrecision = request.Settings.MatrixPrecision;
         options.Log = model.OnLoadMessage;
         options.Progress = new SynchronousProgress<LoadProgress>(model.OnLoadProgress);
+        options.CancellationToken = model.Abandon.Token;
         return new TaskModelLoader(taskKind, options,
             [.. slots.Select(slot => new ComputeDeviceMemoryDomain(slot.Device))], _engine.Services, model.Abandon.Token);
     }
@@ -476,6 +477,7 @@ internal sealed class EngineModelRuntime : IModelRuntime
             AllowReducedPrecision = settings.AllowReducedPrecision,
             Log = model.OnLoadMessage,
             Progress = new SynchronousProgress<LoadProgress>(model.OnLoadProgress),
+            CancellationToken = model.Abandon.Token,
         };
         return new TaskModelLoader(request.Kind, options, [.. slots.Select(slot => new ComputeDeviceMemoryDomain(slot.Device))], _engine.Services, model.Abandon.Token);
     }

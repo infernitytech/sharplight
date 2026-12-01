@@ -1,5 +1,6 @@
 using Sharplight.Hosting.Fit;
 using Sharplight.Llm.Serving.Hosting;
+using Sharplight.Models;
 using Sharplight.Runtime;
 
 namespace Sharplight.Hosting;
@@ -36,7 +37,15 @@ public interface IModelHostManager
     /// <exception cref="ModelDoesNotFitException">It cannot be made to fit.</exception>
     public Task LoadAsync(string name, CancellationToken cancellationToken = default);
 
-    /// <summary>Unloads a model (it stays registered and reloads on demand). See <see cref="ModelHost.UnloadAsync"/>.</summary>
+    /// <summary>
+    /// Cancels the model's load in progress (<see cref="ModelHost.CancelLoad"/>): it stops at its next check, releases what it allocated and
+    /// leaves the model unloaded; requests waiting for it get <see cref="ModelLoadCanceledException"/>.
+    /// </summary>
+    /// <param name="name">The registered name.</param>
+    /// <returns>Whether a load was in progress.</returns>
+    public bool CancelLoad(string name);
+
+    /// <summary>Unloads a model (it stays registered and reloads on demand); a load in progress is cancelled. See <see cref="ModelHost.UnloadAsync"/>.</summary>
     /// <param name="name">The registered name.</param>
     /// <param name="drainTimeout">How long running requests may take, or null for the host's default.</param>
     /// <param name="force">Cut running requests off after the timeout instead of throwing.</param>
@@ -69,15 +78,27 @@ public interface IModelHostManager
 
     /// <summary>
     /// The same for a model that is not registered (and may not be downloaded): its footprint is read from its files with the settings it would be
-    /// hosted with, and planned on its own device, CPU offload and experts-on-disk settings. Of GGUF files (shards and projectors too) the start is
-    /// enough, i.e. the metadata and the tensor table, so a partial download or the first megabytes of a file can be planned. No device is opened
-    /// and nothing is registered.
+    /// hosted with, and planned on its own device, CPU offload and experts-on-disk settings. Where
+    /// the importer sizes a model from its start (<see cref="IModelImporter.OpenHeader"/>, e.g. GGUF) the start of every file is enough, so a partial
+    /// download or the first megabytes of a file can be planned. No device is opened and nothing is registered.
     /// </summary>
-    /// <param name="model">The model; <see cref="HostedModelOptions.Path"/> may name an incomplete GGUF file.</param>
+    /// <param name="model">The model; <see cref="HostedModelOptions.Path"/> may name an incomplete file.</param>
     /// <param name="cancellationToken">Cancels reading the model.</param>
     /// <returns>The verdict and the figures behind it (<see cref="FitReport.Footprint"/> is the footprint read).</returns>
     /// <exception cref="ArgumentException">The model is invalid or no factory loads it.</exception>
-    /// <exception cref="InvalidDataException">A GGUF file ends before its metadata and tensor table do.</exception>
+    /// <exception cref="InvalidDataException">A file ends before the part that describes the model.</exception>
     /// <exception cref="NotSupportedException">No importer or architecture handles the model.</exception>
     public FitReport PlanFit(HostedModelOptions model, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// The same as <see cref="PlanFit(HostedModelOptions, CancellationToken)"/> for opened sources instead of files, e.g. what an importer reads out of
+    /// the first bytes of a download in memory. <see cref="HostedModelOptions.Path"/> only names the model.
+    /// </summary>
+    /// <param name="model">The model's settings.</param>
+    /// <param name="sources">The model and its auxiliary sources; their resources are released.</param>
+    /// <param name="cancellationToken">Cancels reading the model.</param>
+    /// <returns>The verdict and the figures behind it.</returns>
+    /// <exception cref="ArgumentException">The model is invalid or no factory loads it.</exception>
+    /// <exception cref="NotSupportedException">No architecture handles the model.</exception>
+    public FitReport PlanFit(HostedModelOptions model, ModelSourceSet sources, CancellationToken cancellationToken = default);
 }
