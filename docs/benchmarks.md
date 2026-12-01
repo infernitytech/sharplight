@@ -29777,3 +29777,76 @@ REF=ref/survey ROUNDS=3 bench/results/s573/ab.sh <main OnnxBench.dll> u2netp:1 y
 bench/results/s573/exact.sh <main OnnxBench.dll> mobilenetv2-12:1 yolov10n:1 resnet50-v1-12:8
 DLL=<main OnnxBench.dll> bench/results/s573/prof.sh mobilenetv2-12 1 main; bench/results/s573/prof.sh mobilenetv2-12 1 branch
 ```
+
+## 268. PSA's partial Split written into its concatenation's scaled form (#574): yolov10n stage launches 2 + 1 → 1 per pass, yolo11n-face 3 + 1 → 2; GPU yolo11n-face -2.1 %, yolo26n -0.6 %, yolov10n +1.3 % (launch batches shifted, equal serialized), outputs identical (RTX PRO 4500 Blackwell, CUDA) (2026-12-01)
+
+Follow-up of §264 / §267 (#574's idea 1, Resize parts, was done in #573). Left was the PSA block of yolov10n (`/model.10`) and YOLO11's
+C2PSA: `cv1`'s output is split into halves, the first half is the concatenation's first part, the second half is read by `attn.qkv`
+(a scaled conv_cl conv) and by the residual Add, and the concatenation's second part is the block's output computed from it.
+`ScaledConcatTargets` only took slices that cover their source, so the first half was staged into the concatenation (`... stage
+channels-last scaled part`) and the second half staged again for `attn.qkv`.
+
+Now consecutive slices from channel 0 that cover only part of their source give that source as the target too, when its remaining
+channels still fit in the concatenation. Its producer (here cv1's split-K reduce) writes all of its channels into the concatenation's
+scaled form, so the remaining channels land on the following parts' ranges. The source's other channel slices (the second half) get
+views of that range for their scaled readers (`ScaledConcatTarget.Overlap`), and the part producers overwrite the range later.
+`OverlapSlices` allows this only when it is safe:
+
+- every part overlapping the remaining channels is computed from the source;
+- every scaled conv_cl reader of a slice reaching into them is an ancestor of each such part, so it reads before the overwrite (the
+  hazard tracker also orders the write after the read: the ranges overlap);
+- no scaled conv reads the source whole, and slices start and end on 8-channel items.
+
+Otherwise the slice parts are staged as before. The source's f32 output is still stored (`Only` is false). Left per yolov10n pass:
+`/model.0`'s whole stage (conv_cm producer, #587).
+
+### 268.1 Models (`bench/results/s574/ab.sh <issue-573 OnnxBench.dll>`, interleaved, 5 rounds, 60 runs, b1, `--fast-precision`; min ms / GPU min ms, range of the rounds; `bench/results/s574/ab.txt`)
+
+| model | base (#573) | branch | GPU |
+|---|---|---|---|
+| yolov10n | 0.627-0.628 / 0.617-0.619 | 0.637-0.638 / 0.626 | +1.3 % |
+| yolov10n, `SHARPLIGHT_CUDA_CONCURRENT=0` (3 rounds) | 0.658-0.662 / 0.646-0.647 | 0.655-0.661 / 0.644-0.648 | 0 |
+| yolo11n-face | 0.642-0.645 / 0.620-0.621 | 0.630-0.632 / 0.606-0.608 | -2.1 % |
+| yolo26n | 0.719-0.721 / 0.698-0.700 | 0.713-0.715 / 0.694-0.696 | -0.6 % |
+
+The rounds never overlap. yolov10n's loss does not come from the PSA block. Its recorded launch order (temporary dump of
+`CudaSegment.Record`) has 140 instead of 142 launches with the same 122 hazard batches. The PSA's two stage barriers are gone, but
+`/model.19/m.0/cv1`'s split-K gemm and reduce and `/model.22/cv1`'s launches each lost their batch partners. Those are unrelated
+head launches, so these are WAR conflicts from a different arena placement: the concatenation's scaled form now lives from cv1 on,
+not from the block's output on. With serialized launches the two builds tie. yolo26n: 4 → 2 stage launches per pass, 144 → 143
+batches.
+
+`bench/results/s574/exact.txt` (`exact.sh`): every output's max abs / max rel / rms is the same to the last digit on the base and the
+branch for yolov10n, u2netp, mobilenetv2 b1 / b2, resnet50 b1 / b8, segformer-b0, yolo11n-face, yolov8n-seg and yolo26n.
+
+### 268.2 Profiles (`bench/results/s574/prof.sh <model> 1 base|branch`, `DLL=<base dll>` for the base; stage launches per 3 passes)
+
+| | base | branch |
+|---|---|---|
+| yolov10n stages (whole + part) | 6 + 3 | 3 + 0 |
+| yolo11n-face stages (whole + part) | 9 + 3 | 6 + 0 |
+| yolov8n-seg, u2netp | unchanged (no PSA) | |
+
+### 268.3 Tests
+
+`ConvChannelsLastScaledTests.ConcatPartsWrittenInPlace` (Vulkan.Tests on CUDA, `SHARPLIGHT_TEST_PROVIDER=cuda`):
+
+- "psa": cv1 split into halves, the second read by a 1x1 conv chain and two residual Adds that give the second part. Only the graph
+  input is staged; the base build fails it with 3 stagings.
+- "psa-side": the same plus a conv of the second half that the second part does not depend on. It must fall back to 3 stagings.
+
+The test's stage count was ineffective before: the CUDA / Vulkan profile keys drop the output name, so all stagings collapsed into one
+key and any `maxStages` ≥ 1 passed. It now counts the program's launch labels (`CudaSegment` / `VulkanSegment.LaunchLabels`,
+internal), and `ConcatPartsWrittenInPlace` checks the exact count. The existing cases already had the documented counts.
+245 cases pass on CUDA: ConvChannelsLast{Scaled,Code,}Tests, ConvConcatInputTests, ResizeTests, ConvEpilogueTests, ConvTests,
+PoolTests, ConcatSliceConvTests, ConvMatrixTests and SharedConcatBufferTests. ConvChannelsLastScaledTests and ConvConcatInputTests
+also pass with `SHARPLIGHT_CONV_CL_SCALED_SHARED=0|stage` and `SHARPLIGHT_CONV_CL_SCALED_CONCAT=0`. Vulkan was not run (no Vulkan
+driver on this host).
+
+### 268.4 Reproduce
+
+```
+bench/results/s574/ab.sh <base OnnxBench.dll> yolov10n:1 survey/yolo11n-face:1 survey/yolo26n:1
+bench/results/s574/exact.sh <base OnnxBench.dll> yolov10n:1 survey/yolo11n-face:1 survey/yolo26n:1
+DLL=<base OnnxBench.dll> bench/results/s574/prof.sh yolov10n 1 base; bench/results/s574/prof.sh yolov10n 1 branch
+```

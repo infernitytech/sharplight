@@ -842,7 +842,9 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   most one part's producer cannot write) get one scaled form whose channel ranges the parts' producers write (`_scaledConcatTargets`,
   `ScaledConcatOutputFor`: `YS_PS` / `YS_EN` give the range's layout; a C2f Split's source conv covers its slice parts), other parts are staged
   into it, and a part's own scaled readers read its range (`XE_N`); `SHARPLIGHT_CONV_CL_SCALED_CONCAT=0` off. A new `YS` producer must take
-  `ScaledOutputLayout` macros. `PlanChannelsLastConcats` still skips scaled readers. A residual Add of two conv outputs becomes the
+  `ScaledOutputLayout` macros. Consecutive slices from channel 0 that cover only part of their source (PSA / C2PSA's Split, #574, §268) make the
+  source write all its channels there, over the following parts' ranges, when `OverlapSlices` finds every scaled read of those channels
+  before the overwriting parts (ancestors); its other slices' scaled readers read views (`ScaledConcatTarget.Overlap`). `PlanChannelsLastConcats` still skips scaled readers. A residual Add of two conv outputs becomes the
   store epilogue of the conv only the Add reads (`FoldConvEpilogues`, #573: mobilenetv2's Add(shortcut conv, project conv)), so its output writes `YS` too. The scaled form steps 64 K (`CL_SINGLE`) from 64-value reductions and splits K down to
   128 per part only for outputs of ≤ 3 · 2^16 values (#469, §249; `SHARPLIGHT_CONV_CL_SCALED_TBK=32|64` forces the step). `SHARPLIGHT_CONV_CL_MACROS` passes experiment macros to conv_cl.
 - Output buffers come from a reused arena: a GPU kernel that leaves part of its output unwritten gives a right first run and drifting later

@@ -115,13 +115,17 @@ public sealed partial class GraphLowerer
     /// <summary>
     /// The values whose producers can write <paramref name="concat"/>'s scaled form in place, in channel order (#567): each part, or
     /// for consecutive parts that are channel slices covering one value in order (a C2f block's Split of its first conv's output),
-    /// that value; with each one's channel offset in the concatenation and the parts it covers.
+    /// that value; with each one's channel offset in the concatenation and the parts it covers. Consecutive slices that cover only the
+    /// first channels of a value whose remaining channels still fit in the concatenation (PSA's Split, whose other half is not a part,
+    /// #574) also give that value: it then writes over the following parts' ranges (<see cref="PlanScaledConcatTargets"/> checks that
+    /// those are written after every read of the overlapping channels).
     /// </summary>
     private static List<(Value Target, long Channel, Value[] Parts)> ScaledConcatTargets(Node concat, Dictionary<Value, Node> producers)
     {
         var targets = new List<(Value, long, Value[])>();
         long channel = 0;
         Value[] parts = [.. concat.Inputs];
+        long total = parts.Sum(p => p.Shape[1].Fixed);
         for (int i = 0; i < parts.Length;)
         {
             int covered = 1;
@@ -140,6 +144,12 @@ public sealed partial class GraphLowerer
                         covered = j - i;
                         break;
                     }
+                }
+
+                if (target != source && j < parts.Length && channel + source.Shape[1].Fixed <= total)
+                {
+                    target = source;
+                    covered = j - i;
                 }
             }
 
@@ -194,9 +204,11 @@ public sealed partial class GraphLowerer
     /// <summary>
     /// A value whose producer writes its scaled channels-last form into a planned concatenation's (#567): the concatenation, the
     /// value's channel offset there, the parts it covers (itself, or its channel slices), and whether only scaled conv_cl
-    /// convolutions read it and those parts (so its f32 form need not be stored, given their weights split).
+    /// convolutions read it and those parts (so its f32 form need not be stored, given their weights split). <c>Overlap</c>: channel
+    /// slices of a value that covers the following parts' ranges too (#574), with their channel offsets in the value; their scaled readers
+    /// read the concatenation's range before those parts are written.
     /// </summary>
-    private sealed record ScaledConcatTarget(Node Concat, long Channel, Value[] Parts, bool Only);
+    private sealed record ScaledConcatTarget(Node Concat, long Channel, Value[] Parts, bool Only, (Value Slice, long Start)[] Overlap);
 
     /// <summary>Values whose producers write into a concatenation's scaled form, by value (<see cref="PlanScaledConcatTargets"/>).</summary>
     private readonly Dictionary<Value, ScaledConcatTarget> _scaledConcatTargets = [];
@@ -267,9 +279,118 @@ public sealed partial class GraphLowerer
                     || (_scaledConvInputs.TryGetValue(v, out var scaled) && scaled.Contains(r)));
                 bool only = covered.All(ScaledReadersOnly)
                             && (covered is [var single] && single == target || (readers.GetValueOrDefault(target) ?? []).All(r => r.Op.Name == "Slice" && covered.Contains(r.Output)));
-                _scaledConcatTargets[target] = new ScaledConcatTarget(parts.Concat, channel, covered, only);
+                (Value, long)[] overlap = [];
+                long coveredChannels = covered.Sum(p => p.Shape[1].Fixed);
+                if (coveredChannels < target.Shape[1].Fixed)
+                {
+                    if (OverlapSlices(parts.Concat, target, channel, coveredChannels, covered, readers, producers) is not { } slices)
+                    {
+                        continue;
+                    }
+
+                    overlap = slices;
+                    only = false;
+                }
+
+                _scaledConcatTargets[target] = new ScaledConcatTarget(parts.Concat, channel, covered, only, overlap);
             }
         }
+    }
+
+    /// <summary>
+    /// The other channel slices of <paramref name="source"/>, whose producer writes all its channels into <paramref name="concat"/>'s scaled
+    /// form from <paramref name="channel"/> although its slices there (<paramref name="covered"/>) cover only the first
+    /// <paramref name="coveredChannels"/> (PSA, #574: the Split's second half is read by attention and its residual Add, the concatenation's
+    /// second part is the block's output); null when that is unsafe. The remaining channels land on the following parts' ranges, so every
+    /// part overlapping them must be computed from <paramref name="source"/> after every scaled conv_cl read of those channels (its producer
+    /// or its stage then writes over them later), and nothing but channel slices of whole 8-channel items may read the value's scaled form.
+    /// </summary>
+    private (Value Slice, long Start)[]? OverlapSlices(Node concat, Value source, long channel, long coveredChannels, Value[] covered,
+        Dictionary<Value, List<Node>> readers, Dictionary<Value, Node> producers)
+    {
+        if (coveredChannels % 8 != 0 || _scaledConvInputs.ContainsKey(source))
+        {
+            return null;
+        }
+
+        var slices = new List<(Value, long)>();
+        var scaledReads = new List<Node>();
+        foreach (var reader in readers.GetValueOrDefault(source) ?? [])
+        {
+            if (covered.Contains(reader.Output))
+            {
+                continue;
+            }
+
+            if (reader.Op.Name != "Slice")
+            {
+                // f32 readers read the value's own output; nothing else may read the shared scaled form.
+                continue;
+            }
+
+            if (ChannelSliceOf(reader.Output, producers) is not var (_, start, length))
+            {
+                continue;
+            }
+
+            var slice = reader.Output;
+            var scaled = _scaledConvInputs.GetValueOrDefault(slice);
+            if (scaled is null)
+            {
+                continue;
+            }
+
+            if (start % 8 != 0 || length % 8 != 0 || _segmentOutputs.Contains(slice) || _scaledConcatTargets.ContainsKey(slice)
+                || _convConcats.Values.Any(c => c.Parts.Contains(slice)))
+            {
+                return null;
+            }
+
+            slices.Add((slice, start));
+            if (start + length > coveredChannels)
+            {
+                scaledReads.AddRange(scaled);
+            }
+        }
+
+        // The parts the remaining channels land on, and the nodes each is computed from.
+        long end = channel + source.Shape[1].Fixed;
+        long offset = 0;
+        foreach (var part in concat.Inputs)
+        {
+            long partEnd = offset + part.Shape[1].Fixed;
+            if (partEnd > channel + coveredChannels && offset < end)
+            {
+                var ancestors = AncestorsOf(part, producers);
+                if (!ancestors.Contains(source) || !scaledReads.All(r => ancestors.Contains(r.Output)))
+                {
+                    return null;
+                }
+            }
+
+            offset = partEnd;
+        }
+
+        return [.. slices];
+    }
+
+    /// <summary><paramref name="value"/> and every value it is computed from.</summary>
+    private static HashSet<Value> AncestorsOf(Value value, Dictionary<Value, Node> producers)
+    {
+        var seen = new HashSet<Value>();
+        var stack = new Stack<Value>([value]);
+        while (stack.TryPop(out var v))
+        {
+            if (seen.Add(v) && producers.TryGetValue(v, out var node))
+            {
+                foreach (var input in node.Inputs)
+                {
+                    stack.Push(input);
+                }
+            }
+        }
+
+        return seen;
     }
 
     /// <summary>
@@ -286,7 +407,7 @@ public sealed partial class GraphLowerer
                 continue;
             }
 
-            foreach (var value in plan.Parts.Append(target))
+            foreach (var value in plan.Parts.Append(target).Concat(plan.Overlap.Select(o => o.Slice)))
             {
                 if (_lastUse.TryGetValue(RootOf(value), out int used) && used > last)
                 {
@@ -357,6 +478,14 @@ public sealed partial class GraphLowerer
             }
 
             channel += part.Shape[1].Fixed;
+        }
+
+        // Slices of the remaining channels (#574) read their range before the following parts are written over it.
+        foreach (var (slice, start) in plan.Overlap)
+        {
+            var view = ScaledChannelRange(cx, ce, plan.Channel + start, slice.Shape[1].Fixed);
+            _scaledStaged[slice] = (view.X with { Shape = [y.Shape[0], .. view.X.Shape[1..]], Symbol = y.Symbol },
+                view.Exponents with { Shape = [y.Shape[0], view.Exponents.Shape[1]], Symbol = y.Symbol });
         }
 
         // y itself is not stored when only scaled conv_cl convolutions read it, the concatenation's and its own, whose weights all split.
