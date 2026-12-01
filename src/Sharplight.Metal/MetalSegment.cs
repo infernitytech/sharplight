@@ -23,7 +23,8 @@ public sealed unsafe class MetalSegment : IStreamedSegment, IPartialOutputSegmen
 
     /// <summary>
     /// Launches of a step's first command buffer, committed before the rest is encoded so that the GPU starts while the CPU encodes
-    /// (steps of more than twice as many launches; as llama.cpp's Metal backend commits its first nodes at once).
+    /// (steps of more than twice as many launches, only with <c>SHARPLIGHT_MTL_ASYNC=1</c>; as llama.cpp's Metal backend commits its
+    /// first nodes at once).
     /// </summary>
     private const int FirstCommandBufferLaunches = 64;
 
@@ -191,10 +192,11 @@ public sealed unsafe class MetalSegment : IStreamedSegment, IPartialOutputSegmen
 
     /// <inheritdoc />
     /// <remarks>
-    /// True unless every execution is profiled (<see cref="Profile"/>), the segment computes data-dependent counts (read back at once) or
-    /// streams its weights (the CPU copies them into memory the graph's streamed segments share).
+    /// Only with <c>SHARPLIGHT_MTL_ASYNC=1</c> (off by default until measured on Apple hardware, #624), and never when every execution is
+    /// profiled (<see cref="Profile"/>), the segment computes data-dependent counts (read back at once) or streams its weights (the CPU
+    /// copies them into memory the graph's streamed segments share).
     /// </remarks>
-    public bool ExecutesAsynchronously => !Profile && !DiagnosticSwitches.Synchronous && _program.ProducedSymbols.Count == 0 && _streamedWeights.Count == 0;
+    public bool ExecutesAsynchronously => DiagnosticSwitches.Asynchronous && !Profile && _program.ProducedSymbols.Count == 0 && _streamedWeights.Count == 0;
 
     /// <summary>Called by <see cref="MetalPendingWork.Wait"/> when an execution of this segment completed.</summary>
     internal void Completed(double gpuMs, double waitMs)
@@ -768,8 +770,9 @@ public sealed unsafe class MetalSegment : IStreamedSegment, IPartialOutputSegmen
 
     /// <summary>
     /// Waits for the graph's pending work, encodes <paramref name="launches"/> and commits them without waiting (the graph's pending work
-    /// afterwards). A long step goes into several command buffers, ordered by the segment's fence; the first one holds only
-    /// <see cref="FirstCommandBufferLaunches"/> launches and is committed before the others are encoded.
+    /// afterwards). A step of more than <see cref="MaxLaunchesPerCommandBuffer"/> launches goes into several command buffers, ordered by
+    /// the segment's fence; with <c>SHARPLIGHT_MTL_ASYNC=1</c> the first one holds only <see cref="FirstCommandBufferLaunches"/> launches
+    /// and is committed before the others are encoded.
     /// </summary>
     private void Submit(ReadOnlySpan<MetalRecordedLaunch> launches)
     {
@@ -781,7 +784,7 @@ public sealed unsafe class MetalSegment : IStreamedSegment, IPartialOutputSegmen
         int start = 0;
         do
         {
-            int count = start == 0 && launches.Length > 2 * FirstCommandBufferLaunches && !DiagnosticSwitches.SingleCommandBuffer
+            int count = start == 0 && launches.Length > 2 * FirstCommandBufferLaunches && DiagnosticSwitches.Asynchronous && !DiagnosticSwitches.SingleCommandBuffer
                 ? FirstCommandBufferLaunches
                 : Math.Min(MaxLaunchesPerCommandBuffer, launches.Length - start);
             last = Encode(launches.Slice(start, count), waitForPrevious: start > 0, signalNext: start + count < launches.Length);

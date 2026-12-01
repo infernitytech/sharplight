@@ -123,6 +123,29 @@ jobs:
             done
           done
 
+      # #624: an execution returns once its command buffers are committed and a step's first 64 launches are committed early
+      # (SHARPLIGHT_MTL_ASYNC=1, opt-in until measured): smoke test, then sync / async decode and prefill interleaved, twice.
+      - name: LLM smoke test and benchmark, async submission (#624)
+        if: (success() || failure()) && steps.model.outcome == 'success'
+        timeout-minutes: 20
+        run: |
+          cli=samples/Sharplight.Cli/bin/Release/net11.0/Sharplight.Cli.dll
+          SHARPLIGHT_MTL_ASYNC=1 dotnet $cli "${{ steps.model.outputs.path }}" --provider metal -p "$SMOKE_PROMPT" -n 32 | tee "$RUNNER_TEMP/smoke-metal-async.txt"
+          grep -q Paris "$RUNNER_TEMP/smoke-metal-async.txt"
+          for round in 1 2; do
+            for mode in sync async async-single; do
+              case $mode in
+                sync) vars="" ;;
+                async) vars="SHARPLIGHT_MTL_ASYNC=1" ;;
+                async-single) vars="SHARPLIGHT_MTL_ASYNC=1 SHARPLIGHT_MTL_SINGLE_COMMAND_BUFFER=1" ;;
+              esac
+              out=$(env $vars dotnet $cli "${{ steps.model.outputs.path }}" --provider metal --bench 128 2>&1 | grep -E 'dispatches|prefill [0-9]+ tok|GPU ms' || echo "(failed)")
+              echo "=== $mode round $round"
+              echo "$out"
+              echo "::notice title=metal-async $mode round $round::$(echo "$out" | tr '\n' ' ' | cut -c1-900)"
+            done
+          done
+
       - name: Metal kernel suite, core
         if: success() || failure()
         timeout-minutes: 60
@@ -151,6 +174,15 @@ jobs:
           SHARPLIGHT_TEST_PROVIDER: metal
         run: python3 tools/xunit-run.py --timeout 40 metal-other-tests dotnet tests/Sharplight.Vulkan.Tests/bin/Release/net11.0/Sharplight.Vulkan.Tests.dll -maxThreads 2 -longRunning 300 -result-xml "$RUNNER_TEMP/metal-other-tests.xml" $(echo "${{ env.VULKAN_CORE }} ${{ env.VULKAN_MMQ }} ${{ env.VULKAN_QUANT }} ${{ env.METAL_ATTENTION }}" | sed 's/-class /-class- /g')
 
+      # #624: the whole suite again with async submission (SHARPLIGHT_MTL_ASYNC=1): compare its failed tests with the four steps above.
+      - name: Metal kernel suite, async submission (#624)
+        if: success() || failure()
+        timeout-minutes: 80
+        env:
+          SHARPLIGHT_TEST_PROVIDER: metal
+          SHARPLIGHT_MTL_ASYNC: 1
+        run: python3 tools/xunit-run.py --timeout 75 metal-async-tests dotnet tests/Sharplight.Vulkan.Tests/bin/Release/net11.0/Sharplight.Vulkan.Tests.dll -maxThreads 2 -longRunning 300 -result-xml "$RUNNER_TEMP/metal-async-tests.xml"
+
       # Diagnostics: the stateful attention classes again with serial dispatches (no concurrency, no reliance on barrier placement).
       - name: Metal stateful attention, serial dispatches (diagnostics)
         if: success() || failure()
@@ -167,7 +199,7 @@ jobs:
         if: success() || failure()
         run: >
           python3 tools/xunit-annotations.py "$RUNNER_TEMP"/metal-unit-tests.xml "$RUNNER_TEMP"/metal-core-tests.xml
-          "$RUNNER_TEMP"/metal-attention-tests.xml "$RUNNER_TEMP"/metal-quant-tests.xml "$RUNNER_TEMP"/metal-other-tests.xml
+          "$RUNNER_TEMP"/metal-attention-tests.xml "$RUNNER_TEMP"/metal-quant-tests.xml "$RUNNER_TEMP"/metal-other-tests.xml "$RUNNER_TEMP"/metal-async-tests.xml
 
       - name: Save the kernel cache
         if: success() || failure()
@@ -244,6 +276,9 @@ jobs:
               dotnet $cli "$model" --provider $provider --bench 512 2>&1 | grep -E 'prefill [0-9]+ tok' || echo "(failed)"
             done
             # Metal with the f32 matvecs instead of the (emulated) integer-dot ones, and with weights copied instead of mapped.
+            # #624: async submission (opt-in).
+            echo "=== $name sharplight metal, SHARPLIGHT_MTL_ASYNC=1"
+            SHARPLIGHT_MTL_ASYNC=1 dotnet $cli "$model" --provider metal --bench 512 2>&1 | grep -E 'prefill [0-9]+ tok' || echo "(failed)"
             echo "=== $name sharplight metal, int_dot off"
             dotnet $cli "$model" --provider metal --disable-features int_dot --bench 512 2>&1 | grep -E 'prefill [0-9]+ tok' || echo "(failed)"
             if [ -x "$bench" ]; then

@@ -11,10 +11,11 @@ namespace Sharplight.Metal;
 /// row invariance, and assumes finite values, which masked softmax scores are not).</item>
 /// <item><c>SHARPLIGHT_MTL_TRACE=1</c>: prints recordings and pipeline creation.</item>
 /// <item><c>SHARPLIGHT_MTL_PROFILE=1</c>: runs every launch in its own command buffer and accumulates per-kernel GPU times.</item>
-/// <item><c>SHARPLIGHT_MTL_SYNC=1</c>: wait for every execution before <c>Execute</c> returns (as before #624) instead of returning once
-/// its command buffers are committed (the host's work until the next access of the segment's buffers overlaps the GPU's).</item>
-/// <item><c>SHARPLIGHT_MTL_SINGLE_COMMAND_BUFFER=1</c>: encode a step into one command buffer (up to 8192 launches) instead of committing
-/// its first 64 launches before encoding the rest (#624).</item>
+/// <item><c>SHARPLIGHT_MTL_ASYNC=1</c> (#624, opt-in until measured on Apple hardware): an execution returns once its command buffers are
+/// committed instead of waiting for them (the host's work until the next access of the graph's buffers overlaps the GPU's), and a step's
+/// first 64 launches are committed before the rest is encoded (as llama.cpp's Metal backend does).</item>
+/// <item><c>SHARPLIGHT_MTL_SINGLE_COMMAND_BUFFER=1</c>: with <c>SHARPLIGHT_MTL_ASYNC=1</c>, encode a step into one command buffer (up to 8192
+/// launches) instead of committing its first 64 launches early.</item>
 /// <item><c>SHARPLIGHT_MTL_NO_COPY=0</c>: copy the weights into Metal buffers instead of wrapping each mapped model file once with
 /// <c>newBufferWithBytesNoCopy</c> (on the CI's Apple GPU, warm page cache: 56 ms against 301 ms for the 0.49 GB smoke model).</item>
 /// <item><c>SHARPLIGHT_MTL_RESIDENCY_SET=0</c>: make each segment's buffers resident with <c>useResources</c> per command encoder
@@ -38,7 +39,7 @@ internal static class DiagnosticSwitches
 
     public static bool Profile { get; } = IsSet("SHARPLIGHT_MTL_PROFILE");
 
-    public static bool Synchronous { get; } = IsSet("SHARPLIGHT_MTL_SYNC");
+    public static bool Asynchronous { get; } = IsSet("SHARPLIGHT_MTL_ASYNC");
 
     public static bool SingleCommandBuffer { get; } = IsSet("SHARPLIGHT_MTL_SINGLE_COMMAND_BUFFER");
 

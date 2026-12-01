@@ -796,6 +796,19 @@ branch `macos/metal-r1`, round 2 (split-K `gemm_sg`, 8x8 flash attention, `int_d
 - **Diagnostics** (`DiagnosticSwitches`): `SHARPLIGHT_MTL_SERIAL=1` (serial dispatches instead of concurrent ones with
   barriers), `SHARPLIGHT_MTL_FAST_MATH=1`, `SHARPLIGHT_MTL_TRACE=1`, `SHARPLIGHT_MTL_PROFILE=1` (one command buffer per launch,
   per-kernel GPU times in `--bench`), `SHARPLIGHT_MTL_DUMP_SOURCE=dir`.
+- **Asynchronous submission (#624, opt-in, unmeasured on real Apple hardware).** `SHARPLIGHT_MTL_ASYNC=1` lets
+  `MetalSegment.Execute` return once its command buffers are committed (`ExecutesAsynchronously`, as on CUDA / Vulkan), so the
+  engine's host work (sampling, the next step's inputs) overlaps the GPU. A per-graph `MetalPendingWork` (`MetalDevice.PendingWork`,
+  keyed by `StateScope`) is waited on by every CPU access of the graph's shared-storage buffers: `SetInput`, `GetOutput`,
+  `CopyStateRows`, forwarded inputs (also of another graph's producer), the next `Execute`, the statistics flush and `Dispose`.
+  Segments that stream weights, publish data-dependent counts or are profiled stay synchronous. With the switch a step's first 64
+  launches also go into a command buffer of their own, committed before the rest is encoded, as llama.cpp's Metal backend does
+  (`SHARPLIGHT_MTL_SINGLE_COMMAND_BUFFER=1` turns that part off). The command buffers of one step are ordered by the segment's
+  `MTLFence` (buffers are untracked), which also orders steps of more than 8192 launches by default. `--segment-timing` shows
+  record / submit / wait / GPU ms (`LastRunTimings`). macos.yml's metal job runs the smoke test, an interleaved sync / async /
+  async-single `--bench 128` ("metal-async" notices) and the whole GPU suite with the switch (`metal-async-tests`); `metal-bench`
+  adds an async row per model. It stays off by default until a real Mac compares it with llama.cpp (the M1 VM is no reference:
+  llama.cpp ran 3-11 tok/s there).
 
 **Round 2** (run 44031312716, branch `macos/metal-r2`): the GPU suite stays green on Metal (1486 pass, 0 fail, 40 skip) with
 split-K `gemm_sg`, the 8x8 flash attention and `int_dot`. Prefill of 512 tokens rises 20-64 % over round 1 (Qwen3-0.6B Q4_K_M
