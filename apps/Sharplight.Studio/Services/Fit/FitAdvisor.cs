@@ -47,7 +47,14 @@ internal sealed class FitAdvisor
     /// <summary>The memory of every physical device now.</summary>
     /// <param name="cancellationToken">Cancels the query.</param>
     public Task<IReadOnlyList<DeviceMemory>> GetMemoryAsync(CancellationToken cancellationToken)
-        => _memory?.RefreshAsync(cancellationToken) ?? _runtime.GetDeviceMemoryAsync(_settings.Current.DisabledFeatures, cancellationToken);
+        => _memory?.RefreshAsync(cancellationToken) ?? ReadMemoryAsync(cancellationToken);
+
+    private async Task<IReadOnlyList<DeviceMemory>> ReadMemoryAsync(CancellationToken cancellationToken)
+    {
+        var mode = _settings.Current.Residency.FitMemoryMode;
+        var memory = await _runtime.GetDeviceMemoryAsync(_settings.Current.DisabledFeatures, cancellationToken).ConfigureAwait(false);
+        return [.. memory.Select(entry => entry.In(mode))];
+    }
 
     /// <summary>The query for loading a model of <paramref name="footprint"/> with <paramref name="settings"/>.</summary>
     /// <param name="footprint">The estimated footprint.</param>

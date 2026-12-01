@@ -300,7 +300,8 @@ internal sealed partial class WelcomePageViewModel : PageViewModel
         Items.Clear();
         try
         {
-            Machine = await _profiler.DescribeAsync(_services.Settings.StoreRoot, _services.Settings.Current.DisabledFeatures, CancellationToken.None);
+            Machine = await _profiler.DescribeAsync(_services.Settings.StoreRoot, _services.Settings.Current.DisabledFeatures, CancellationToken.None,
+                _services.Settings.Current.Residency.FitMemoryMode);
             OnPropertyChanged(nameof(GpuText));
             OnPropertyChanged(nameof(MemoryText));
             OnPropertyChanged(nameof(DiskText));
