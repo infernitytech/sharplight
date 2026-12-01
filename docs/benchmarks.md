@@ -30731,3 +30731,60 @@ program's placement (trace: 5.857 / 5.927 / 5.909 and 17.42 / 17.74 / 17.80 ms).
 
 `ArenaPlacementAlternativesTests` (Sharplight.Vulkan.Tests, no device: two matmul chains whose rules disagree; alternatives differ from the
 program only in arena pointers, stay inside the arena and change the hazard edges), `PlacementTrialTests` (Sharplight.Cuda.Tests).
+
+## 282. Q4_K / Q5_K int8 MMA GEMM at 66-224 tokens on the 82-SM RTX PRO 4500 (#461): 65 rows wins from 66 tokens (+17 to +34 %), so the SM gate stays; 64-row tiles at 129-192 rows +3 to +10 % prefill (RTX PRO 4500 Blackwell, CUDA) (2026-12-01)
+
+Follow-up of §223 (#390), which found 65 rows losing below ~96 tokens on the 188-SM RTX PRO 6000 and moved that card to 96 rows
+(`NativeMmqWideMinRows` above `NativeMmqWideUnits` = 128 SMs). §198 had measured the 82-SM RTX PRO 4500 end to end only from 96 tokens.
+RTX PRO 4500 Blackwell (82 SMs, driver 595.112.07), CUDA, EPYC 7663; each model on its own GPU of the two. `sharplight --bench N
+--ctx N+256`, 3 rounds, order rotated per round; best tok/s of the rounds and median of the medians of 5. Raw data, scripts and
+`summary.txt` in `bench/results/s461` (README there).
+
+**65 rows below 96 tokens** (`old` = `SHARPLIGHT_NATIVE_MMQ_MIN_ROWS=256 SHARPLIGHT_NATIVE_MMQ_FORMATS=q4_k,q5_k,q8_0`, the f16 GEMMs at
+these lengths; `new` = the defaults, 65 rows here):
+
+| N | Qwen3-8B old | new | | median | Mistral-7B old | new | | median |
+|---|---|---|---|---|---|---|---|---|
+| 66 | 3120 | 3651 | +17.0 % | +16.9 % | 3398 | 3972 | +16.9 % | +16.6 % |
+| 72 | 3371 | 4170 | +23.7 % | +24.0 % | 3658 | 4519 | +23.5 % | +23.7 % |
+| 80 | 3692 | 4689 | +27.0 % | +27.1 % | 3998 | 5105 | +27.7 % | +27.9 % |
+| 88 | 3990 | 5194 | +30.2 % | +30.2 % | 4321 | 5656 | +30.9 % | +31.3 % |
+| 96 | 4306 | 5675 | +31.8 % | +32.4 % | 4655 | 6200 | +33.2 % | +33.7 % |
+
+Every round of both models favours 65 rows, so the 82-SM card has no such range as the 188-SM one: the threshold stays 65 up to 128 SMs and
+the SM gate stays (the 188-SM card is the only one measured above it). The likely cause there (few 128-row tiles for many SMs) costs less
+with 82 SMs, and the f16 GEMMs it competes against are slower here (Qwen3-8B 96 tokens: 4306 tok/s against 6628 on the RTX PRO 6000).
+
+**64-row tiles** (`SHARPLIGHT_NATIVE_MMQ_BM=64`, every batch; before, 128-row tiles from 65 rows). They lose 3-4 % (Qwen3) / 7-10 %
+(Mistral) at 66-128 tokens and 10-13 % at 208-224, but win just above 128: a 129-192-row batch takes two 128-row tiles, the second at most
+half full, and the int8 GEMM's time nearly doubles from 128 to 144 rows (`SHARPLIGHT_CUDA_PROFILE=1`, Qwen3-8B gate / up 194 → 344 µs per
+layer, prefill 18.2 → 30.6 ms GPU time; the f16 Q6_K down projection grows 1.7x too, untouched here). Prefill at 144 tokens is slower than at
+128 for that reason (also visible in §198 / §223 at 192).
+
+**Change**: `NativeMmqTileRows(type, rows)` takes 64-row tiles for Q4_K / Q5_K batches of 129-192 rows on Blackwell (int8 GEMM not
+preferred) with at most 128 SMs (`NativeMmqTailRows`; three 64-row tiles instead of two 128-row tiles), the K split following the tile count
+as before. Final build (`def`) against `SHARPLIGHT_NATIVE_MMQ_BM=128` (the rule before), best tok/s and median:
+
+| N | Qwen3-8B 128 | def | | median | Mistral-7B 128 | def | | median |
+|---|---|---|---|---|---|---|---|---|
+| 96 | 5691 | 5690 | −0.0 % | +0.0 % | 6142 | 6143 | +0.0 % | −0.0 % |
+| 128 | 7418 | 7420 | +0.0 % | +0.1 % | 8015 | 8026 | +0.1 % | −0.1 % |
+| 144 | 4891 | 5285 | +8.0 % | +9.3 % | 4975 | 5412 | +8.8 % | +9.9 % |
+| 160 | 5509 | 5845 | +6.1 % | +6.8 % | 5585 | 5984 | +7.1 % | +9.1 % |
+| 176 | 6128 | 6383 | +4.1 % | +5.4 % | 6209 | 6535 | +5.3 % | +6.6 % |
+| 192 | 6729 | 6915 | +2.8 % | +3.4 % | 6788 | 7083 | +4.3 % | +5.5 % |
+| 208 | 7264 | 7273 | +0.1 % | −0.0 % | 7328 | 7332 | +0.1 % | +0.0 % |
+| 224 | 7797 | 7798 | +0.0 % | +0.3 % | 7852 | 7847 | −0.1 % | +0.4 % |
+
+Outside 129-192 rows the lowering is unchanged (±0.1 %). A mixed grid (one 128-row tile and a 64-row tail) might recover more of the step
+from 128 to 144 but needs kernel work; not tried. The RTX PRO 6000 (above 128 SMs, where 64-row tiles at 66-95 rows were also suggested) and
+Ada keep 128-row tiles: not measured here (no such GPU on this machine).
+
+**Bench prompt fix**: `--bench` drew its prompt ids from [1000, 50000), beyond Mistral-7B's 32768-token vocabulary, so the embedding gather
+read past its table: ~30 % of the first Mistral runs died with CUDA error 700 (compute-sanitizer: `gather` out of bounds; Qwen3's 151936
+ids never did), and §223's Mistral figures were taken on such prompts. The range now ends at the vocabulary size (`BenchmarkRunner.
+CreateSyntheticPrompt`); prompts of models with at least 50000 ids are unchanged. All Mistral figures above are from the fixed build.
+
+Correctness: `MmqTests` (new 150 / 192-row cases) and `DualGemmTests` (new 160-row q4_k case; `DownProjectionOfDualAcrossStepSizes` steps
+through 129 rows) on CUDA 140 / 140; `CudaCodeTests.NativeMmqMultiGemmMatchesItsMembers` now also runs its Q4_K / Q5_K cases of at least 96
+rows on Blackwell (new 150 / 160-row cases), 7 pass, 2 skip (Q6_K / Q8_0, Ada only).
