@@ -1,0 +1,4 @@
+old
+prompt: 593 tok in 36537 ms (16.2 tok/s) | generated: 32 tok, 3.40 tok/s
+new
+prompt: 593 tok in 35635 ms (16.6 tok/s) | generated: 32 tok, 3.39 tok/s

@@ -104,27 +104,30 @@ void codebook_matmul(uint3 gid : SV_GroupID, uint3 tid : SV_GroupThreadID, unifo
         [ForceUnroll]
         for (int t = 0; t < CB_TT; t++)
         {
-            if (t0 + t < p.T)
-            {
-                float* xr = p.x + uint64_t(t0 + t) * CB_K + g * CB_IG;
-                float s = 0;
-#if CB_XVEC
-                [ForceUnroll]
-                for (int b = 0; b < CB_IG; b += 4)
-                {
-                    float4 v = LOAD16AF(xr + b);
-                    s += v.x * w[b] + v.y * w[b + 1] + v.z * w[b + 2] + v.w * w[b + 3];
-                }
+            // Rows past T read row T - 1 (never stored): a branch per row kept the loads of the tile from overlapping (#518).
+            // Tiles of one row only serve T = 1.
+#if CB_TT == 1
+            float* xr = p.x + g * CB_IG;
 #else
-                [ForceUnroll]
-                for (int b = 0; b < CB_IG; b++)
-                {
-                    s += xr[b] * w[b];
-                }
+            float* xr = p.x + uint64_t(min(t0 + t, p.T - 1)) * CB_K + g * CB_IG;
+#endif
+            float s = 0;
+#if CB_XVEC
+            [ForceUnroll]
+            for (int b = 0; b < CB_IG; b += 4)
+            {
+                float4 v = LOAD16AF(xr + b);
+                s += v.x * w[b] + v.y * w[b + 1] + v.z * w[b + 2] + v.w * w[b + 3];
+            }
+#else
+            [ForceUnroll]
+            for (int b = 0; b < CB_IG; b++)
+            {
+                s += xr[b] * w[b];
+            }
 #endif
 
-                acc[t] += s;
-            }
+            acc[t] += s;
         }
     }
 

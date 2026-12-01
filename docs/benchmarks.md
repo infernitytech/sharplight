@@ -28466,7 +28466,7 @@ products differ from the dense products by 1.3-4.6e-4 of their largest value wit
 
 ### 243.2 Not yet
 
-Vulkan is unmeasured (the container's ICD on 68a2a82ba96a does not initialize); prompt-sized products (decode once into an f16 panel, then
+Vulkan is measured in §243.4; prompt-sized products (decode once into an f16 panel, then
 the dense GEMM), the CPU decode, and packages that store the dense fallback next to the codebook form (`sharplight-convert convert` writes
 2.44 GiB for TinyLlama, the graphs read 636 MiB of it) are follow-ups.
 
@@ -28477,6 +28477,68 @@ the dense GEMM), the CPU decode, and packages that store the dense fallback next
 # BlackSamorez/TinyLlama-1_1B-Chat-v1_0-AQLM-2Bit-1x16-hf in ~/models/hf/quant/aqlm/TinyLlama-1.1B-AQLM-2Bit-1x16
 SHARPLIGHT_TEST_PROVIDER=cuda dotnet Sharplight.Families.Tests.dll -class Sharplight.Families.Tests.AqlmCodebookTests -showLiveOutput
 SHARPLIGHT_AQLM_DENSE=0|1 sharplight ~/models/hf/quant/aqlm/TinyLlama-1.1B-AQLM-2Bit-1x16 --provider cuda -p "..." -n 128 --temp 0
+```
+
+### 243.4 Vulkan (#518): rows of a tile without branches and tiles that fit the step — Vulkan steps of 1-64 rows -5 to -25 %, CUDA prompts 1.3x; NVIDIA decode 1.21x the dense path in the CLI (whose steps are bimodal), RADV iGPU 0.19x (2026-12-01)
+
+RTX PRO 6000 Blackwell Max-Q (driver 610.57) on Vulkan and CUDA, Ryzen 9950X iGPU on RADV; TinyLlama AQLM 1x16. `AqlmCodebookTests` passes on
+all three: perplexity 26.127 (NVIDIA Vulkan, CUDA) and 26.125 (RADV) against the dense 26.126, the same greedy text. The module test used to
+skip integrated GPUs (it ran the CPU only); it now also runs tiles of 1-8 rows and asserts that every row equals its single-row product
+byte for byte (holds on NVIDIA Vulkan, CUDA and RADV).
+
+Two changes to `codebook.slang` / its lowering:
+
+- The branch `t < T` around each activation row of a tile is gone: rows past T read row T - 1 and are not stored. On Vulkan the branch cost
+  10 % of a decode step (one row per tile, where it is always true); a 512-token prompt gains 9 % on Vulkan and 29 % on CUDA.
+- One kernel per tile size, 1 to 8 rows: a step of T rows uses ceil(T / 8) columns of ceil(T / columns) rows (9 rows: two tiles of 5). Without
+  that the branch-free 8-row tile is slower than before where most of its rows are surplus (CUDA 2 rows 2.02 -> 2.63 ms).
+
+`--bench 512` (three interleaved rounds, medians; `bench/results/s518/bench.txt`):
+
+| | before | now | dense fallback |
+|---|---|---|---|
+| Vulkan decode, GPU ms/step best / median | 2.24 / 2.25 | 2.02 / 2.03 | 1.89 / 3.16 |
+| Vulkan decode, median tok/s | 430 | 476 | 310 |
+| Vulkan prompt 512, median tok/s | 3327 | 3614 | 59900 |
+| CUDA decode, GPU ms/step best / median | 1.78 / 1.80 | 1.79 / 1.80 | 1.58 / 1.59 |
+| CUDA prompt 512, median tok/s | 3029 | 3913 | 90400 |
+
+CLI as in §243 (593-token prompt, 128 tokens, Vulkan, five interleaved runs, medians; `cli.txt`): decode 464 tok/s (458-468) against 384
+dense (370-391), prompt 3295 tok/s against 16500. Before, in three interleaved runs: decode 425-430 against 377-442, prompt 3150-3180 (not kept). Dense decode
+on Vulkan is bimodal (#629): the fastest steps take 1.89 ms, the median 3.16 (stable over all runs; SM clock 2280 MHz, memory clock 13365 MHz, 80 W, no
+throttle reason), CUDA's 1.58-1.59 throughout. Against its fast mode the codebook form is 7 % slower, against its usual one 1.5x faster.
+
+BatchBench, GPU + wall step ms (median of three rounds, `batch.txt`, change against before):
+
+| rows | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 12 | 16 | 17 | 24 | 32 | 64 |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| Vulkan, % | -10 | -20 | -16 | -22 | -21 | -21 | -23 | -25 | -13 | -13 | -14 | -9 | -9 | -5 | -11 |
+| CUDA, % | -2 | -12 | -7 | -4 | -9 | -6 | -3 | -2 | -7 | -7 | **+9** | **+6** | +1 | -7 | -11 |
+
+CUDA loses at 16-17 rows (5.37 -> 5.85 ms; two / three full tiles), not at 8 or from 32; left for the prompt form of #519. The variants cost
+compile time: graph compile without the kernel cache 1404 -> 1625 ms.
+
+Tried, Vulkan decode step (best GPU ms):
+
+| variant | ms |
+|---|---|
+| before (4 subgroups per workgroup) | 2.24 |
+| before, 1 / 2 / 8 subgroups | 2.15 / 2.24-2.25 / 2.25-2.26 |
+| branch-free, 4 subgroups, group loop unrolled x1 / 2 / 4 / 8 | 2.03-2.04 / 2.02-2.03 / 2.15-2.17 / 2.25 |
+| branch-free, 1 subgroup, unrolled x1 / 2 / 4 / 8 | 2.06-2.07 / 2.03-2.04 / 2.01 / 2.47 |
+
+Unrolling the group loop gains at most 1 % and makes 8-row prompts 2x slower on Vulkan; not kept. No codebook pipeline spills
+(`SHARPLIGHT_VK_PIPELINE_STATS=1`: 24-36 registers before, 25-56 now; nine of the 32 new pipelines report 16 bytes of local memory, as the
+attention kernels do, far too little and at too few registers for a spill). Decode runs 18 us for a [5632 x 2048] product, i.e. ~80 G random 16-byte
+codebook loads per second.
+
+RADV (two 593-token runs, 32 tokens, `cli-radv.txt`): decode 3.4 tok/s against 18.2 dense (0.19x), prompt 16.6 against 107 tok/s (0.15x); this
+change is neutral there (3.40 -> 3.39, 16.2 -> 16.6; one run each, `radv-before-after.txt`). A step makes ~120 M random loads from 1 MiB
+codebooks in shared memory; the CPU's register decode on the same machine runs 48 tok/s (§285.2). Use `SHARPLIGHT_AQLM_DENSE=1` or the CPU there (#630).
+
+```bash
+bench/results/s518/ab.sh nvidia|radeon <runs>          # CLI, codebook form against dense
+bench/results/s518/batch.sh 3 <BatchBench before> <BatchBench after>
 ```
 
 ## 244. GEMM stores into concatenation slices (#462): not worth building — no surveyed ONNX model concatenates GEMM outputs into slices that a row / batch stride would fill in place (survey of 71 graphs; RTX PRO 4500 Blackwell, CUDA) (2026-11-30)
