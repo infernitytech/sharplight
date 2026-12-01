@@ -11,6 +11,8 @@ namespace Sharplight.Vulkan.Tests;
 /// <item><c>SHARPLIGHT_BENCH_REPORT=1</c>: print the per-kernel profile of every matmul benchmark.</item>
 /// <item><c>SHARPLIGHT_BENCH_SHAPES=K,N;K,N</c>: matmul benchmark shapes instead of the default 27B / Mistral set.</item>
 /// <item><c>SHARPLIGHT_BENCH_ROWS=n</c>: activation rows of the matmul benchmarks (default 512).</item>
+/// <item><c>SHARPLIGHT_TEST_HANG_CASES=all|&lt;display name part&gt;</c>: run the cases skipped on MoltenVK because they hang its GPU
+/// (<c>RowInvarianceTests.SharedInputBiasMatMul</c>, #588) whose display name contains the text, or all of them (macos.yml's hang bisection).</item>
 /// </list>
 /// </summary>
 internal static class TestSwitches
@@ -25,6 +27,14 @@ internal static class TestSwitches
     /// internals skip. The CUDA device is the first one the driver lists (<c>CUDA_VISIBLE_DEVICES</c> selects it).
     /// </summary>
     public static string Provider { get; } = Environment.GetEnvironmentVariable("SHARPLIGHT_TEST_PROVIDER") ?? "vulkan";
+
+    /// <summary>
+    /// The cases skipped on MoltenVK because they hang its GPU that run anyway (<c>SHARPLIGHT_TEST_HANG_CASES</c>): true for "all"
+    /// or when <paramref name="displayName"/> contains the switch's text.
+    /// </summary>
+    public static bool RunsHangCase(string displayName)
+        => Environment.GetEnvironmentVariable("SHARPLIGHT_TEST_HANG_CASES") is { Length: > 0 } cases
+           && (cases == "all" || displayName.Contains(cases, StringComparison.Ordinal));
 
     public static bool BenchmarksEnabled { get; } = Environment.GetEnvironmentVariable("SHARPLIGHT_BENCH") == "1";
 
