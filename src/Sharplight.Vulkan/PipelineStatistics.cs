@@ -81,6 +81,18 @@ internal static class PipelineStatistics
         }
     }
 
+    /// <summary>Pipeline creations so far (failed ones included), over all devices.</summary>
+    public static int Created
+    {
+        get
+        {
+            lock (s_lock)
+            {
+                return s_pipelines;
+            }
+        }
+    }
+
     /// <summary>The totals in one line. "wall" is the time with at least one creation running, "summed" adds the threads' times.</summary>
     public static string Describe()
     {

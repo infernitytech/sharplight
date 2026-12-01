@@ -36,6 +36,11 @@ internal sealed unsafe class VulkanDevice : IComputeDevice
     /// <summary>The queue families buffers are shared by (compute and transfer), or empty when only the compute queue is used.</summary>
     internal readonly uint[] SharingFamilies;
     private readonly ConcurrentDictionary<string, Lazy<VkPipeline>> _pipelines = new();
+    /// <summary>
+    /// Pipelines this device holds (created or being created; they live until the device is disposed). The Vulkan tests print it with
+    /// a device loss: MoltenVK's core suite lost its device after about 6000 pipelines in one process, at whichever test ran there (#594).
+    /// </summary>
+    internal int PipelineCount => _pipelines.Count;
     private readonly Lock _pipelineCacheLock = new();
     /// <summary>Records compilations that come without a model-level cache (graphs built in code) into the artifact store.</summary>
     private readonly CompilationArtifacts _ownArtifacts = new();

@@ -32,7 +32,7 @@ The CPU micro benchmarks (kernel tiers, int-gemm-sweep, int-tile, silu, int-pack
 `macos-bench` (#549, "Job layout" below).
 
 Two jobs run the Vulkan suite in four time-boxed parts (`-class` filters in the workflow's `env`): `macos-arm64` the Cpu suite,
-the smoke tests and core; `macos-vulkan` the other three:
+the smoke tests and core (in three processes since #594: row invariance, the GEMM classes, the rest); `macos-vulkan` the other three:
 
 | Part | Classes | Tests (pass / skip) | Time on `macos-15` (earlier rounds; run 46233111362) |
 | --- | --- | --- | --- |
@@ -273,16 +273,26 @@ The next main run, [46571315969](https://github.com/infernitytech/sharplight/act
 985 / 923 / 0 / 62. Its configuration is the same: in-memory cache, "4207 created in 396.7 s wall, 0 cache seeds", against 4207 / 400.9 s
 in 46562521952. Metal was green in both runs. So this is not a deterministic result of #581, and no commit between 08fb7c97 and fd0565ef
 touches `indexer.slang`, `radix_select.slang` or their lowering. On a read of `index_select` / `radix_select.slang`, every shared-memory
-handoff has a barrier. A reproduction would be needed to say more. If it shows up again, the next step is listed in #591.
+handoff has a barrier. A reproduction would be needed to say more.
 
-Repetition (#591): no newer main run than 46571315969 at the start of #591, so neither failure recurred. The `macos-vulkan` job got two temporary steps
-(continue-on-error) after the remaining suite: "IndexerTopK candidate cases, repeated" runs `IndexerTopKRepeatCompressedTests` /
-`IndexerTopKRepeatSparseTests` (explicit theories, the 4 + 3 candidate cases of the two tests, `SHARPLIGHT_TOPK_ROUNDS=20` rounds, xunit
-counts "vulkan-topk-repeat") in one process, and "5 fresh processes" one round each ("vulkan-topk-fresh-1..5"). An int32 mismatch in
-`Diff.Check` now reports how many entries and rows differ, the whole failing row on both devices and the same row of every other int32 output
-(here the first `IndexerTopK`'s candidates, with "(= cpu)" when they match): a stale candidates row, a row left unwritten (whole row
-differs) and a wrong L look different there. The follow-up issue reads the run and removes the steps and the test file.
-`read_ci_results.py --tests` output: artifacts `logs/macos-ci-582-run46562521952-tests.txt` and `logs/macos-ci-590-run46571315969-tests.txt`.
+Repetition (#591 / #592): not reproduced. [46580809122](https://github.com/infernitytech/sharplight/actions/runs/46580809122) (c4462f13) ran
+two temporary steps after the remaining suite in `macos-vulkan`: the 4 candidate cases of `CompressedAttentionMatchesCpu` and the 3 of
+`IndexerTopKPoolAndForcedAcrossSteps`, 20 rounds in one process and one round in each of 5 fresh processes.
+
+| xunit file | total / passed / failed / skipped |
+|---|---|
+| vulkan-topk-repeat (20 rounds, one process) | 140 / 140 / 0 / 0 |
+| vulkan-topk-fresh-1 to -5 (one round each) | 7 / 7 / 0 / 0 each |
+| vulkan-other-tests, the suite with the original failures (remaining) | 1005 / 936 / 0 / 62 (and 7 not run: the explicit repeat cases) |
+
+That is 0 failures in 175 cases plus a green remaining suite. The repeats ran on their own (49 pipelines per fresh process), not amid the rest
+of the remaining suite as the two failures did, so this does not rule out a cause that needs that load; the cause stays unknown. The
+steps and `IndexerTopKRepeatTests.cs` are removed. What stays from #591: an int32 mismatch in `Diff.Check` reports how many entries and rows
+differ, the whole failing row on both devices and the same row of every other int32 output (here the first `IndexerTopK`'s candidates, with
+"(= cpu)" when they match). So if it recurs, a stale candidates row, a row left unwritten (whole row differs) and a wrong L look different;
+the next step then is an A/B of `SHARPLIGHT_VK_PIPELINE_CACHE=store` against `memory`.
+`read_ci_results.py --tests` output: artifacts `logs/macos-ci-582-run46562521952-tests.txt`,
+`logs/macos-ci-590-run46571315969-tests.txt` and `logs/macos-ci-592-run46580809122-tests.txt`.
 
 #### MoltenVK core: about 247 failed tests, every run since #549 (#580)
 
@@ -327,15 +337,31 @@ differs) and a wrong L look different there. The follow-up issue reads the run a
   - The same kernels pass on Metal (metal-core 1106 / 0), and `SharedInputMatMul` (the same shapes without biases) passes on MoltenVK.
     The bias form adds the fused-bias single-row matvec (`matvec_sk` with `BIAS`), its `MULTI_BIAS` `matvec_sk_multi` and the
     separate bias Adds of the 2-4-row buckets. Which of them hangs is not known yet.
-- **Changes (#588):** `SharedInputBiasMatMul` skips on portability-subset devices (MoltenVK) unless `SHARPLIGHT_TEST_HANG_CASES` names
-  the case (`all` or a part of its display name). `Gpu` no longer opens a new device after a loss on a portability-subset device:
-  `Gpu.Require` fails every later test at once with the name of the test that lost the device (printed once as
-  `VK_ERROR_DEVICE_LOST: the device under test was lost in <test>; ...`, which `xunit-trace` shows). Other drivers still get a new
-  device. The temporary core-job step "SharedInputBiasMatMul hang bisection (MoltenVK)" runs the first hanging case in fresh processes
-  boxed at 5 minutes, with `SHARPLIGHT_MULTI_MATVEC=0`, `SHARPLIGHT_NO_MATMUL_EPILOGUE=1`, `SHARPLIGHT_NO_LAUNCH_BATCH=1`,
-  `SHARPLIGHT_VK_SPIRV_PORTABILITY=0` and then the defaults with `SHARPLIGHT_VK_LIST_LAUNCHES=1`. Each gets its own `xunit-trace hang-<variant>`
-  notice and, on a timeout, an `xunit-exit` notice whose last lines are the hanging submission's launches. Follow-up #594 reads it,
-  fixes or gates the kernel and removes the step.
+- **Changes (#588):** `SharedInputBiasMatMul` skipped on portability-subset devices, and a temporary core-job step ran its first hanging
+  case in fresh processes under switches that drop one launch form each (removed again in #594, see below). `Gpu` no longer opens a new
+  device after a loss on a portability-subset device: `Gpu.Require` fails every later test at once with the name of the test that lost
+  the device (printed once as `VK_ERROR_DEVICE_LOST: the device under test was lost in <test> (...)`, which `xunit-trace` shows). Other
+  drivers still get a new device.
+- **Read (#594), [46590760831](https://github.com/infernitytech/sharplight/actions/runs/46590760831)** (6992a727, the first with #588;
+  artifact `logs/macos-ci-594-run46590760831-tests.txt`):
+  - **No kernel of the bias form hangs.** In fresh processes, the case that hung (`bf16`, k 1024, widths 1024,512,256) passed with the
+    defaults (`hang-default`: exit 0, 3 s, 38 pipelines) and with `SHARPLIGHT_MULTI_MATVEC=0`, `SHARPLIGHT_NO_MATMUL_EPILOGUE=1` and
+    `SHARPLIGHT_NO_LAUNCH_BATCH=1`. `SHARPLIGHT_VK_SPIRV_PORTABILITY=0` failed to compile, as expected (`*_107.x = entryPointParams.p.x`,
+    the `OpCopyLogical` translation the rewrite exists for), not with a hang.
+  - **Core hung anyway, in another test.** With the method skipped, core lost the device in `DataOpTests.GatherElements(axis: 1)` at
+    14:14 (`kIOGPUCommandBufferCallbackErrorHang`; 1107 / 884 / 198 failed / 25 skipped). The RSS was 1.73 GB at the first driver error,
+    the same as at the hang of 46580809122. The process had created 6222 pipelines by its end (46562521952: 6696). The tests failed
+    after the loss create no pipelines, so most of those 6222 came before it.
+  - **Reading:** the hang comes from what one process has done before the test, not from one kernel. The trigger is not age:
+    `vulkan-other-tests` ran 21 min to 2.45 GB in one process and passed with 4234 pipelines. A count of live pipelines fits the
+    numbers: `VulkanDevice` keeps every pipeline until the device is disposed, and the shared test device holds all of them. Core passed
+    with 814 tests (46317118261) and has failed since it grew to 1107. This is an inference from four runs, not established.
+- **Changes (#594):** `SharedInputBiasMatMul` runs on MoltenVK again, and the bisection step and `SHARPLIGHT_TEST_HANG_CASES` are
+  removed. Core runs in three processes within the same step and box: `vulkan-core-rowinv-tests` (`RowInvarianceTests`, 396 cases),
+  `vulkan-core-gemm-tests` (`MatMulTests`, `FusionTests`, the SIMT / skinny / split-half GEMMs, 384) and `vulkan-core-ops-tests`
+  (`VULKAN_CORE` without those, 327). A device loss now prints the pipelines the device held and the process had created then
+  (`... lost in <test> (N pipelines on the device, M created by the process)`), so the next hang tests the pipeline-count reading. The
+  next main run tells: three green parts confirm the per-process cause. A part that still hangs gives its count at the loss.
 
 ## Vulkan through MoltenVK
 
