@@ -67,6 +67,14 @@ public sealed class ConvChannelsLastTests
         _ => null,
     };
 
+    /// <summary>The full labels of the segment's launches (with value names, unlike the profile keys).</summary>
+    internal static IEnumerable<string>? LaunchLabels(ICompiledSegment segment) => segment switch
+    {
+        VulkanSegment vulkan => vulkan.LaunchLabels,
+        CudaSegment cuda => cuda.LaunchLabels,
+        _ => null,
+    };
+
     [Theory]
     [InlineData(64, 20, 96, 3, 1, 1, 1, 1, "f32")]     // partial channel and pixel tiles, split-K
     [InlineData(32, 33, 48, 3, 1, 1, 1, 1, "f16")]     // f16 weights, 48 outputs (one 64-row tile, partly empty)
