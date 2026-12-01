@@ -426,7 +426,7 @@ GPU (Vulkan):
   Round 6 (§85): routed experts on disk for models larger than RAM + VRAM (opt-in `ExpertsOnDisk`, CLI `--experts-on-disk`, hosting,
   Studio): the CPU's experts stay in the model file and are read on demand into a segmented-LRU slot cache through `IExpertReader`
   (io_uring with a thread fallback detected at run time, `O_DIRECT`), layer prefetch and chunked prefill, outputs bit-identical to resident
-  experts; CUDA split decode copies from the page-locked cache slots. DeepSeek-V3.1 Q4_K_M (405 GB) on the 62 GB / 32 GB pod: 0.9-1.2 tok/s
+  experts; CUDA split decode copies from the page-locked cache slots (removed in #473: slower than the CPU alone on every host, §230). DeepSeek-V3.1 Q4_K_M (405 GB) on the 62 GB / 32 GB pod: 0.9-1.2 tok/s
   decode, reads at the disk's 7.3 GB/s. Next: next-layer expert prediction to overlap the reads with the GPU part of the step, spare VRAM
   as a second cache tier, prefill on the GPU from the cache slots (streamed chunks), Vulkan imports of the slots, io_uring on a host that
   allows it, DirectStorage / GPUDirect Storage readers.

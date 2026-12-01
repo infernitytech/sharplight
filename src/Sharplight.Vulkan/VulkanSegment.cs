@@ -37,12 +37,6 @@ public sealed unsafe class VulkanSegment : IStreamedSegment, IPartialOutputSegme
     /// <see cref="BeginStreaming()"/> fills them from the expert cache's slots.
     /// </summary>
     private readonly List<StreamedDiskBank<BufferDecl>> _streamedDisk = [];
-    /// <summary>Per sparse bank whose experts stay on disk (<see cref="CompileOptions.DiskExperts"/>): the weight in the expert cache.</summary>
-    private readonly Dictionary<BufferDecl, DiskExpertTensor> _diskBanks = [];
-    /// <summary>Per sparse bank on disk, the address of each expert's cache slot while this segment holds it.</summary>
-    private readonly Dictionary<BufferDecl, nint[]> _diskSlots = [];
-    /// <summary>The experts of sparse banks on disk this segment holds until the copies from their slots completed (locked by itself).</summary>
-    private readonly List<(DiskExpertTensor Tensor, int[] Experts)> _diskHeld = [];
     /// <summary>With <see cref="CompileOptions.SparseExpertSlots"/>: the expert ids input, the experts of the banks and the gathered tables.</summary>
     private readonly SparseExpertLayout? _sparse;
     /// <summary>The experts the last <see cref="SetInput"/> of the ids selected, in slot order (copied in at the next execution).</summary>
@@ -132,7 +126,6 @@ public sealed unsafe class VulkanSegment : IStreamedSegment, IPartialOutputSegme
     /// <summary>Waits for the submitted execution, if any, and reads its timestamps. Thread-safe.</summary>
     internal void WaitForCompletion()
     {
-        ReleaseDiskExperts();
         if (!_pending)
         {
             return;
@@ -237,20 +230,6 @@ public sealed unsafe class VulkanSegment : IStreamedSegment, IPartialOutputSegme
                 // compilation that would copy through staging is not used.
                 foreach (var b in program.Buffers.Where(b => b.Kind == BufferKind.Weight && b.Weight is not null && !_sparse.Tables.Contains(b.Weight)))
                 {
-                    if (b.Repack == WeightRepack.None && b.InitialData is null && options.DiskExperts?.Find(b.Weight!) is { } disk)
-                    {
-                        // Copied from the expert cache's slots, never from the file's mapping.
-                        ImportExpertCache();
-                        if (!options.DiskExperts.IsPinnedFor(dev, disk))
-                        {
-                            throw new NotSupportedException($"Sparse expert streaming: the device does not import the expert cache's slots of {b.Name}.");
-                        }
-
-                        _diskBanks[b] = disk;
-                        _diskSlots[b] = new nint[disk.Experts];
-                        continue;
-                    }
-
                     if (!TryImportSource(b))
                     {
                         throw new NotSupportedException($"Sparse expert streaming: the device does not import the mapped source of {b.Name}.");
@@ -449,7 +428,7 @@ public sealed unsafe class VulkanSegment : IStreamedSegment, IPartialOutputSegme
     private long AllocateSparseWeight(BufferDecl b, SparseExpertLayout sparse, object scope)
     {
         nint source = b.Repack == WeightRepack.None && b.InitialData is null ? b.Weight!.Source.TryGetPointer() : 0;
-        if ((source == 0 && !_diskBanks.ContainsKey(b)) || b.Bytes % sparse.Experts != 0 || b.Bytes != b.Weight!.ByteSize)
+        if (source == 0 || b.Bytes % sparse.Experts != 0 || b.Bytes != b.Weight!.ByteSize)
         {
             throw new NotSupportedException($"Sparse expert streaming: {b.Name} is repacked or not memory-mapped.");
         }
@@ -498,104 +477,17 @@ public sealed unsafe class VulkanSegment : IStreamedSegment, IPartialOutputSegme
     }
 
     /// <summary>
-    /// Holds the selected experts of the sparse banks on disk in the expert cache (reading those it lacks; the layer's banks together) until
-    /// <see cref="ReleaseDiskExperts"/>, and records their slots' addresses. Runs before the stream lock is taken: it may wait for the disk.
-    /// </summary>
-    private void AcquireDiskExperts()
-    {
-        if (_diskBanks.Count == 0)
-        {
-            return;
-        }
-
-        ReleaseDiskExperts();
-        int[] experts = [.. _sparseSelection!.Selected];
-        if (experts.Length == 0)
-        {
-            return;
-        }
-
-        var store = _options.DiskExperts!;
-        // Every bank's missing experts queued first: the banks' reads overlap instead of one bank's waiting for the one before.
-        foreach (var tensor in _diskBanks.Values)
-        {
-            store.Prefetch(tensor, null, experts);
-        }
-
-        lock (_diskHeld)
-        {
-            foreach (var (b, tensor) in _diskBanks)
-            {
-                fixed (nint* slots = _diskSlots[b])
-                {
-                    // The CPU share of the split pass acquires the weight's other experts: their predicted slots stay held for it.
-                    store.Acquire(tensor, null, experts, (byte**)slots, null, prefetchLayer: false, keepPredicted: true);
-                }
-
-                _diskHeld.Add((tensor, experts));
-            }
-        }
-    }
-
-    /// <summary>
-    /// Lets the expert cache evict the experts <see cref="AcquireDiskExperts"/> held, once the copies from their slots completed. Thread-safe.
-    /// </summary>
-    private void ReleaseDiskExperts()
-    {
-        if (_diskBanks.Count == 0)
-        {
-            return;
-        }
-
-        lock (_diskHeld)
-        {
-            if (_diskHeld.Count == 0)
-            {
-                return;
-            }
-
-            if (!_dev.IsDisposed)
-            {
-                lock (_dev.StreamLock)
-                {
-                    _dev.StreamUploader(1).Complete();
-                }
-            }
-
-            foreach (var (tensor, experts) in _diskHeld)
-            {
-                _options.DiskExperts!.Release(tensor, null, experts);
-            }
-
-            _diskHeld.Clear();
-        }
-    }
-
-    /// <summary>
     /// Queues the copies of the selected experts (<see cref="SparseExpertSelection.Selected"/>) of every bank into their slots, from the
-    /// imported pages, on the device queue (the execution submitted next runs after them). Banks on disk are copied from the expert
-    /// cache's imported slots, held until the copies completed.
+    /// imported pages, on the device queue (the execution submitted next runs after them).
     /// </summary>
     private void CopySelectedExperts()
     {
-        AcquireDiskExperts();
         var selected = _sparseSelection!.Selected;
         lock (_dev.StreamLock)
         {
             var uploader = _dev.StreamUploader(1);
             foreach (var (b, expertBytes) in _sparseWeights)
             {
-                if (_diskSlots.TryGetValue(b, out var slots))
-                {
-                    // One copy per expert: the cache's slots have no order.
-                    for (int slot = 0; slot < selected.Count; slot++)
-                    {
-                        uploader.UploadHost((byte*)slots[selected[slot]], expertBytes, _alloc[b], (ulong)(slot * expertBytes));
-                    }
-
-                    continue;
-                }
-
                 for (int slot = 0; slot < selected.Count; slot++)
                 {
                     // Runs of consecutive experts go in one copy.
@@ -1910,10 +1802,6 @@ public sealed unsafe class VulkanSegment : IStreamedSegment, IPartialOutputSegme
         if (!_dev.IsDisposed)
         {
             WaitForCompletion();
-        }
-        else
-        {
-            ReleaseDiskExperts();
         }
 
         if (_inputStatistics is not null)

@@ -107,7 +107,7 @@ public sealed unsafe class ExpertStore : IDisposable
         }
 
         return Create(options.ExpertCacheBytes, options.ExpertReadDepth, options.ExpertPredictionLayers, options.Log,
-            options.ExpertPrefillOnDevices, options.ExpertDecodeSplit);
+            options.ExpertPrefillOnDevices);
     }
 
     /// <summary>
@@ -119,9 +119,8 @@ public sealed unsafe class ExpertStore : IDisposable
     /// <param name="predictionLayers">Routed layers predicted ahead (<see cref="PredictionLayers"/>), 0 to <see cref="ExpertPrediction.MaxLayers"/>.</param>
     /// <param name="log">As in the public constructor.</param>
     /// <param name="prefillsOnDevices"><see cref="PrefillsOnDevices"/>.</param>
-    /// <param name="splitsDecode"><see cref="SplitsDecode"/>.</param>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="readDepth"/> is below 1 or <paramref name="predictionLayers"/> out of range.</exception>
-    internal static ExpertStore Create(long? cacheBytes, int? readDepth, int predictionLayers, Action<string>? log, bool prefillsOnDevices = true, bool splitsDecode = false)
+    internal static ExpertStore Create(long? cacheBytes, int? readDepth, int predictionLayers, Action<string>? log, bool prefillsOnDevices = true)
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(readDepth ?? 1, 1, nameof(readDepth));
         ArgumentOutOfRangeException.ThrowIfNegative(predictionLayers, nameof(predictionLayers));
@@ -131,7 +130,6 @@ public sealed unsafe class ExpertStore : IDisposable
             ReadDepth = readDepth,
             PredictionLayers = predictionLayers,
             PrefillsOnDevices = prefillsOnDevices,
-            SplitsDecode = splitsDecode,
         };
     }
 
@@ -154,15 +152,6 @@ public sealed unsafe class ExpertStore : IDisposable
     /// those passes on the CPU, as before round 14 (#269); <see cref="Tasks.TaskLoadOptions.ExpertPrefillOnDevices"/>.
     /// </summary>
     public bool PrefillsOnDevices { get; init; } = true;
-
-    /// <summary>
-    /// Whether small passes (decode) of the layers with experts on disk run split between the CPU and a GPU that copies its share from the
-    /// cache's slots (<see cref="IComputeDevice.CopiesFromExpertCache"/>). Off: measured slower than the CPU alone (Qwen3.6-35B-A3B, RTX PRO 4500,
-    /// 0.6 / 4 GiB caches: 12.8 / 22.2 against 15.2 / 25.9 tok/s, docs/benchmarks.md section 164; with the GPU share overlapping the CPU share
-    /// since #398 still 12.8-13.0 / 22.5-23.8 against 15.1-15.8 / 24-27 tok/s, section 203). Default false;
-    /// <see cref="Tasks.TaskLoadOptions.ExpertDecodeSplit"/> (CLI <c>--expert-decode split</c>) for hosts where the CPU's share is slower.
-    /// </summary>
-    public bool SplitsDecode { get; init; }
 
     /// <summary>The cache size asked for, or null.</summary>
     public long? RequestedCacheBytes { get; }
@@ -765,15 +754,12 @@ public sealed unsafe class ExpertStore : IDisposable
     /// predictions itself (<see cref="EndChunkedPass"/>, <see cref="ReadAheadPredictions"/>; the GPU prefill from the slots): the pending
     /// predictions are not submitted (they would queue ahead of the pass's later chunks), the arriving weights' pending predictions are
     /// dropped (the pass reads what it lacks itself), and the weights' predicted experts that this chunk does not take stay predicted (a
-    /// later chunk of the pass takes them). With <paramref name="keepPredicted"/> (the GPU share of a split decode pass, whose CPU share
-    /// acquires the same weights' other experts at the same time) the weights' predicted experts that this acquire does not take also stay
-    /// predicted: the CPU share's acquire takes them and frees the leftovers. Without it, the GPU share freed the CPU share's predicted
-    /// experts, and the reads around them evicted 13 % of the predictions before their use (docs/benchmarks.md section 203).
+    /// later chunk of the pass takes them).
     /// </summary>
     /// <exception cref="InvalidOperationException">The cache has too few free slots for the experts.</exception>
     /// <exception cref="IOException">A read failed.</exception>
     internal void Acquire(DiskExpertTensor first, DiskExpertTensor? second, ReadOnlySpan<int> experts, byte** firstPointers, byte** secondPointers, bool prefetchLayer,
-        bool chunked = false, bool keepPredicted = false)
+        bool chunked = false)
     {
         long started = Stopwatch.GetTimestamp();
         var waits = new List<ExpertReadBatch>();
@@ -786,12 +772,12 @@ public sealed unsafe class ExpertStore : IDisposable
                 DropArrivedPredictionsLocked(first, second, everyKind: chunked);
             }
 
-            PinLocked(first, experts, waits, keepPredicted: chunked || keepPredicted);
+            PinLocked(first, experts, waits, keepPredicted: chunked);
             if (second is not null)
             {
                 try
                 {
-                    PinLocked(second, experts, waits, keepPredicted: chunked || keepPredicted);
+                    PinLocked(second, experts, waits, keepPredicted: chunked);
                 }
                 catch (InvalidOperationException)
                 {

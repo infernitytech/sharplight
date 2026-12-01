@@ -60,19 +60,16 @@ public static class PlacementPlanner
         var estimator = new SegmentMemoryEstimator(graph, options, groupOf);
         var groupDevice = AssignGroups(groupOrder, groupBytes, mappedBytes, transfers, estimator, stream, sparseBytes, options, slots.Count, fallbackSlot, out long[] used);
         var diskGroups = DiskExpertGroups(groupDevice, groupBytes, mappedBytes, transfers, options, fallbackSlot, splitExperts, used);
-        bool diskSparse = false;
         // GPUs that stream from the expert cache's slots run the disk layers' large passes too: the placement made for streaming stands.
         bool diskStream = diskGroups.Count > 0 && stream && options.Compile.DiskExperts is { PrefillsOnDevices: true }
-            && options.Devices.All(d => d.Device.StreamsFromExpertCache && d.Device.CopiesFromExpertCache);
+            && options.Devices.All(d => d.Device.StreamsFromExpertCache);
         if (diskGroups.Count > 0 && (stream || sparseBytes.Count > 0) && !diskStream)
         {
-            // Elsewhere experts read from disk run on the CPU for large passes (no streamed prefill of the mapped file), and small passes split with
-            // the GPU only where it copies the selected experts from the expert cache's slots: place again without the GPU memory the
-            // streaming keeps free (and the sparse banks where they are not used), so more expert layers stay on the devices.
+            // Elsewhere experts read from disk run on the CPU for every pass (no streamed prefill of the mapped file): place again without the
+            // GPU memory the streaming and the sparse banks keep free, so more expert layers stay on the devices.
             stream = false;
-            diskSparse = sparseBytes.Count > 0 && options.Compile.DiskExperts is { SplitsDecode: true } && options.Devices.All(d => d.Device.CopiesFromExpertCache);
-            sparseBytes = diskSparse ? sparseBytes : [];
-            groupDevice = AssignGroups(groupOrder, groupBytes, mappedBytes, transfers, estimator, stream, sparseBytes, options, slots.Count, fallbackSlot, out used, twins: diskSparse);
+            sparseBytes = [];
+            groupDevice = AssignGroups(groupOrder, groupBytes, mappedBytes, transfers, estimator, stream, sparseBytes, options, slots.Count, fallbackSlot, out used);
             diskGroups = [.. groupDevice.Where(kv => kv.Value == fallbackSlot && IsExpertGroup(kv.Key)).Select(kv => kv.Key)];
         }
 
@@ -87,8 +84,7 @@ public static class PlacementPlanner
             GroupDevice = groupDevice,
             BytesPerSlot = Enumerable.Range(0, slots.Count).ToDictionary(i => i, i => used[i]),
             PagedBytesPerSlot = PagedBytes(groupDevice, groupBytes, mappedBytes, diskGroups, options),
-            StreamedSegments = stream || diskSparse ? StreamedSegments(segments, slots, fallbackSlot, groupOf, prediction) : new Dictionary<int, int>(),
-            StreamsPrefill = stream,
+            StreamedSegments = stream ? StreamedSegments(segments, slots, fallbackSlot, groupOf, prediction) : new Dictionary<int, int>(),
             DiskExpertGroups = diskGroups,
         };
     }
@@ -509,7 +505,7 @@ public static class PlacementPlanner
 
     private static Dictionary<string, int> AssignGroups(List<string> groupOrder, Dictionary<string, long> groupBytes, Dictionary<string, long> mappedBytes,
         Dictionary<string, long> transfers, SegmentMemoryEstimator estimator, bool stream,
-        Dictionary<string, long> sparseBytes, PlacementOptions options, int slotCount, int fallbackSlot, out long[] used, bool twins = false)
+        Dictionary<string, long> sparseBytes, PlacementOptions options, int slotCount, int fallbackSlot, out long[] used)
     {
         var expertGroups = groupOrder.Where(IsExpertGroup).ToList();
         var pinned = new HashSet<string>();
@@ -521,7 +517,7 @@ public static class PlacementPlanner
         // A moved group splits its layer into one more device segment (its own streams, launch recordings and graphs, library workspace:
         // PlacementOptions.SegmentReserve each) and, with streaming, adds a streamed compilation with copies of the exchanged values; the
         // streamed compilations share those buffers (they run one at a time), so they count once.
-        int perGroup = stream || twins ? 2 : 1;
+        int perGroup = stream ? 2 : 1;
         long segmentReserve = options.SegmentReserve;
         long Overhead(IReadOnlyDictionary<string, int> placed)
         {

@@ -49,13 +49,6 @@ public interface IComputeDevice : IDisposable
     public bool StreamsSelectedExperts => false;
 
     /// <summary>
-    /// Whether the sparse compilations of <see cref="StreamsSelectedExperts"/> also take routed experts left on disk
-    /// (<see cref="CompileOptions.DiskExperts"/>): they copy the selected experts straight from the expert cache's slots, which the device
-    /// page-locks or imports, so a split decode pass needs no CPU copy of them.
-    /// </summary>
-    public bool CopiesFromExpertCache => false;
-
-    /// <summary>
     /// Whether the streamed compilations of <see cref="StreamsWeights"/> also take routed experts left on disk (<see cref="CompileOptions.DiskExperts"/>):
     /// before a pass they copy its experts from the expert cache's slots into the whole bank, a chunk of the cache at a time, so large passes
     /// (prefill) of those layers run on the device instead of the CPU. False (the default) keeps them on the CPU.

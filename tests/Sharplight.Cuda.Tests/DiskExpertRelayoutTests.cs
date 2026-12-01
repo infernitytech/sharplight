@@ -9,12 +9,12 @@ using Sharplight.Vulkan.Tests;
 namespace Sharplight.Cuda.Tests;
 
 /// <summary>
-/// Routed experts on disk on a CUDA placement: the GPU copies the experts of its share of a split pass from the cache's page-locked slots.
+/// Routed experts on disk on a CUDA placement: the GPU copies the experts of a streamed prefill pass from the cache's page-locked slots.
 /// When a second compilation registers more experts with the same store (a placement retried after an out-of-memory failure put one more
 /// layer on the CPU), the store lays its pools out again at the next pass. DeepSeek-V4-Flash with <c>--batch 64</c> hit that: the first pools
 /// had been page-locked twice and were released once, so they stayed registered after they were freed, and the new pools at the same
 /// addresses counted as registered with the freed pages. The GPU then copied stale experts (wrong text) or failed the copy. The output
-/// must match the CPU's with the experts resident.
+/// must equal the same placement's with the experts resident.
 /// </summary>
 public sealed class DiskExpertRelayoutTests
 {
@@ -67,14 +67,18 @@ public sealed class DiskExpertRelayoutTests
         return tg.B.Build();
     }
 
-    /// <summary>The dense layers on the GPU, every layer's experts on the CPU (the GPU's limit has no room for one layer's 24 MiB).</summary>
+    private const long LayerExperts = 3L * Experts * Inner * Hidden * sizeof(float);
+    private const int MinRows = 16;
+
+    /// <summary>The dense layers and one layer's streamed experts (24 MiB) on the GPU, every layer's experts on the CPU.</summary>
     private static PlacementOptions Options(IComputeDevice gpu, IComputeDevice cpu, long denseBytes, ExpertStore? store) => new()
     {
-        Devices = [new DeviceSlot { Device = gpu, MemoryLimit = denseBytes + (8L << 20) }],
+        Devices = [new DeviceSlot { Device = gpu, MemoryLimit = denseBytes + (8L << 20) + LayerExperts }],
         Fallback = new DeviceSlot { Device = cpu },
-        Compile = new CompileOptions { MaxTokens = 16, ContextLength = 16, DiskExperts = store },
+        Compile = new CompileOptions { MaxTokens = 64, ContextLength = 64, DiskExperts = store },
         ReservePerDevice = 0,
         ReservePerSegment = 0,
+        StreamExpertsMinRows = MinRows,
     };
 
     private static float[] Run(CompiledModel model, Value x, float[] input, int rows)
@@ -89,7 +93,7 @@ public sealed class DiskExpertRelayoutTests
     }
 
     [Fact]
-    public void SplitPassesAfterTheCacheIsLaidOutAgainMatchTheCpu()
+    public void StreamedPassesAfterTheCacheIsLaidOutAgainMatchResidentExperts()
     {
         var provider = new CudaProvider();
         Assert.SkipUnless(provider.CheckAvailability().IsAvailable, "No CUDA device.");
@@ -98,38 +102,31 @@ public sealed class DiskExpertRelayoutTests
         using var cpu = cpuProvider.OpenDevice(cpuProvider.GetDevices()[0]);
         using var file = new FileWeights();
         var weights = new Dictionary<string, Models.WeightInfo>();
-        // Split decode of the disk layers (off by default, ExpertStore.SplitsDecode) on round 13's placement (prefill on the CPU).
-        using var store = new ExpertStore(CacheBytes, ExpertReaders.CreateThreads(4)) { PrefillsOnDevices = false, SplitsDecode = true };
+        using var store = new ExpertStore(CacheBytes, ExpertReaders.CreateThreads(4));
 
         // The first compilation registers two layers' experts and page-locks the pools for the GPU.
         var twoLayers = BuildGraph(file, weights, 2, out var x2, out long dense2);
         using (var first = CompiledModel.Compile(twoLayers, Options(gpu, cpu, dense2, store)))
         {
             Assert.Equal(2, first.Plan.DiskExpertGroups.Count);
-            Assert.True(first.SparseSegmentCount > 0, "no split passes: the test would not reach the GPU's copies from the cache");
-            Run(first, x2, Rnd.F(Hidden, 1, 1f), 1);
+            Assert.Equal(2, first.StreamedSegmentCount);
+            Run(first, x2, Rnd.F(40 * Hidden, 1, 1f), 40);
         }
 
         // The second registers a third layer: the pools are laid out again at its first pass.
         var threeLayers = BuildGraph(file, weights, 3, out var x, out long dense3);
         using var model = CompiledModel.Compile(threeLayers, Options(gpu, cpu, dense3, store));
         Assert.Equal(3, model.Plan.DiskExpertGroups.Count);
-        Assert.True(model.SparseSegmentCount > 0);
-        using var reference = CompiledModel.Compile(threeLayers, new PlacementOptions
-        {
-            Devices = [new DeviceSlot { Device = cpu }],
-            Compile = new CompileOptions { MaxTokens = 16, ContextLength = 16 },
-        });
+        Assert.Equal(3, model.StreamedSegmentCount);
+        using var reference = CompiledModel.Compile(threeLayers, Options(gpu, cpu, dense3, null));
+        Assert.Equal(3, reference.StreamedSegmentCount);
 
-        foreach (int rows in new[] { 1, 3, 1, 2, 1, 1 })
+        foreach (int rows in new[] { 40, 20, 64, 20, 40, 40 })
         {
             var input = Rnd.F(rows * Hidden, 10 + rows, 1f);
             var expected = Run(reference, x, input, rows);
             var actual = Run(model, x, input, rows);
-            for (int i = 0; i < expected.Length; i++)
-            {
-                Assert.True(Math.Abs(expected[i] - actual[i]) <= 2e-3f * (1 + Math.Abs(expected[i])), $"{rows} rows, value {i}: {actual[i]} instead of {expected[i]}");
-            }
+            Assert.Equal(expected, actual);
         }
     }
 }

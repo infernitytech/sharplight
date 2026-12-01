@@ -129,7 +129,6 @@ public sealed class LlmModel : IDisposable
             ExpertsOnDisk = load.ExpertsOnDisk,
             ExpertCacheBytes = load.ExpertCacheBytes,
             ExpertPrefillOnDevices = load.ExpertPrefillOnDevices,
-            ExpertDecodeSplit = load.ExpertDecodeSplit,
             ExpertReadDepth = load.ExpertReadDepth,
             ExpertPredictionLayers = load.ExpertPredictionLayers,
         };

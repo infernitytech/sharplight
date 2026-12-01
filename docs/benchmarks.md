@@ -25290,7 +25290,8 @@ The overlap closes about half of the loss, but the split still decodes slower th
   - In all, 34.8 against 30.6 ms per step.
 
 So on a host whose CPU decodes a layer's 8 experts in about a millisecond, the split cannot pay off. It stays off by default. It is still
-useful as an opt-in (`--expert-decode split`) where the CPU's share is slow against the GPU (fewer cores, larger experts).
+useful as an opt-in (`--expert-decode split`) where the CPU's share is slow against the GPU (fewer cores, larger experts). (Removed in
+#473: it lost on every host measured, §230.2.)
 
 ### 203.3 Tests
 
@@ -27366,7 +27367,7 @@ latency.
 | 8 GiB | 29.7-30.2 tok/s | 26.4-27.1 |
 
 Flash-Next: 14.1-14.5 against 13.3-13.5 (16 GB of host memory), 16.4-16.8 against 15.7 (24 GB). It loses on every host and model measured so
-far, also with 16 cores and a 96 GB GPU; the removal is #473.
+far, also with 16 cores and a 96 GB GPU; it was removed in #473 (`--expert-decode` and `TaskLoadOptions.ExpertDecodeSplit` are gone).
 
 ### 230.3 Qwen3.8-Flash-Next against llama.cpp
 
