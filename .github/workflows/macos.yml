@@ -362,27 +362,24 @@ jobs:
       # Every suite also gets an "xunit-trace <name>" notice (#580): its first failed tests in console order with the minute, the first
       # line of each MoltenVK error kind with the lines after it (the Metal compiler's text) and the test process's memory; run
       # 46533017556 ended here with 247 failed tests (pipeline creation "Error code 2", device losses) and no readable first failure.
+      # Core runs in three processes (#594): in one process MoltenVK's paravirtual GPU hung after about 6000 pipelines, in whichever
+      # test ran there (SharedInputBiasMatMul in 46580809122, DataOpTests.GatherElements once that was skipped in 46590760831), while
+      # each hanging case passed in a fresh process. A device loss prints the pipelines the process held then ("xunit-trace").
+      # Each part has its own --timeout; together they stay below the step's box.
       - name: Vulkan suite, core (MoltenVK)
         if: success() || failure()
         timeout-minutes: 120
-        run: python3 tools/xunit-run.py --timeout 115 vulkan-core-tests dotnet tests/Sharplight.Vulkan.Tests/bin/Release/net11.0/Sharplight.Vulkan.Tests.dll -maxThreads 2 -longRunning 300 -result-xml "$RUNNER_TEMP/vulkan-core-tests.xml" ${{ env.VULKAN_CORE }}
-
-      # TEMPORARY (#588; read and remove in #594): RowInvarianceTests.SharedInputBiasMatMul hung the GPU in run 46580809122
-      # (first case bf16, k 1024; MoltenVK skips the method since). Its first hanging case once per switch, each in a fresh process
-      # boxed at 5 minutes: "hang-default" lists the recorded launches (the last ones before a timeout are the hanging submission's),
-      # each other variant drops one launch form. A variant whose trace shows "0 failed tests" and exit 0 no longer hangs. The default
-      # runs last: a hang may also break the next process's compiles.
-      - name: SharedInputBiasMatMul hang bisection (MoltenVK)
-        if: success() || failure()
-        continue-on-error: true
-        timeout-minutes: 30
         env:
-          SHARPLIGHT_TEST_HANG_CASES: 'fmt: "bf16", k: 1024, widths: "1024,512,256"'
+          CORE_ROWINV: -class Sharplight.Vulkan.Tests.RowInvarianceTests
+          CORE_GEMM: -class Sharplight.Vulkan.Tests.MatMulTests -class Sharplight.Vulkan.Tests.FusionTests -class Sharplight.Vulkan.Tests.SimtGemmTests -class Sharplight.Vulkan.Tests.SkinnyGemmTests -class Sharplight.Vulkan.Tests.SplitHalfGemmTests
         run: |
-          for variant in multi-matvec-off:SHARPLIGHT_MULTI_MATVEC=0 no-epilogue:SHARPLIGHT_NO_MATMUL_EPILOGUE=1 no-launch-batch:SHARPLIGHT_NO_LAUNCH_BATCH=1 \
-                         no-portability-rewrite:SHARPLIGHT_VK_SPIRV_PORTABILITY=0 default:SHARPLIGHT_VK_LIST_LAUNCHES=1; do
-            env "${variant#*:}" python3 tools/xunit-run.py --timeout 5 "hang-${variant%%:*}" dotnet tests/Sharplight.Vulkan.Tests/bin/Release/net11.0/Sharplight.Vulkan.Tests.dll -maxThreads 2 -method Sharplight.Vulkan.Tests.RowInvarianceTests.SharedInputBiasMatMul || true
-          done
+          suite="dotnet tests/Sharplight.Vulkan.Tests/bin/Release/net11.0/Sharplight.Vulkan.Tests.dll -maxThreads 2 -longRunning 300"
+          rc=0
+          python3 tools/xunit-run.py --timeout 45 vulkan-core-rowinv-tests $suite -result-xml "$RUNNER_TEMP/vulkan-core-rowinv-tests.xml" $CORE_ROWINV || rc=1
+          python3 tools/xunit-run.py --timeout 40 vulkan-core-gemm-tests $suite -result-xml "$RUNNER_TEMP/vulkan-core-gemm-tests.xml" $CORE_GEMM || rc=1
+          # The other core classes: VULKAN_CORE without the two parts above.
+          python3 tools/xunit-run.py --timeout 30 vulkan-core-ops-tests $suite -result-xml "$RUNNER_TEMP/vulkan-core-ops-tests.xml" ${{ env.VULKAN_CORE }} $(echo "$CORE_ROWINV $CORE_GEMM" | sed 's/-class /-class- /g') || rc=1
+          exit $rc
 
       # Size of the kernel cache and of its largest entries: #549 (the largest was the driver pipeline cache blob until #581/#582).
       - name: Kernel cache size
@@ -427,7 +424,7 @@ jobs:
       - name: Failed tests
         if: success() || failure()
         run: >
-          python3 tools/xunit-annotations.py "$RUNNER_TEMP"/cpu-tests.xml "$RUNNER_TEMP"/vulkan-core-tests.xml
+          python3 tools/xunit-annotations.py "$RUNNER_TEMP"/cpu-tests.xml "$RUNNER_TEMP"/vulkan-core-rowinv-tests.xml "$RUNNER_TEMP"/vulkan-core-gemm-tests.xml "$RUNNER_TEMP"/vulkan-core-ops-tests.xml
 
       - uses: actions/upload-artifact@v4
         if: success() || failure()

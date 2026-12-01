@@ -19,6 +19,7 @@ internal static class Gpu
     private static int s_reopened;
     private static string? s_lostIn;
     private static int s_lossReported;
+    private static string? s_lostAt;
 
     static Gpu()
     {
@@ -36,7 +37,13 @@ internal static class Gpu
     {
         if (e.Exception is VkException { Result: VkResult.ErrorDeviceLost })
         {
-            Interlocked.CompareExchange(ref s_lostIn, TestContext.Current.Test?.TestDisplayName ?? "(outside a test)", null);
+            if (Interlocked.CompareExchange(ref s_lostIn, TestContext.Current.Test?.TestDisplayName ?? "(outside a test)", null) is null)
+            {
+                // How much the process had compiled when it lost the device (#594: MoltenVK core lost it after about 6000 pipelines,
+                // in a different test once the first one was skipped).
+                Volatile.Write(ref s_lostAt, PipelinesAtLoss());
+            }
+
             Volatile.Write(ref s_deviceLost, 1);
         }
     }
@@ -59,13 +66,33 @@ internal static class Gpu
                     // The lost device stays open (a test running in parallel may still hold it); DeviceTeardown disposes it after the
                     // last test. The line matches tools/xunit-run.py's driver errors, so CI's "xunit-trace" notice counts the losses.
                     int count = Interlocked.Increment(ref s_reopened);
-                    Console.WriteLine($"VK_ERROR_DEVICE_LOST: the device under test was lost in {Interlocked.Exchange(ref s_lostIn, null)}; later tests open a new one ({count} so far)");
+                    Console.WriteLine($"VK_ERROR_DEVICE_LOST: the device under test was lost in {Interlocked.Exchange(ref s_lostIn, null)} ({Volatile.Read(ref s_lostAt)}); later tests open a new one ({count} so far)");
                     s_gpu = OpenDevice(null);
                 }
 
                 return s_gpu.Value;
             }
         }
+    }
+
+    /// <summary>The pipelines the shared device held and the process had created when the device was lost, for the loss's console line.</summary>
+    private static string PipelinesAtLoss()
+    {
+        // A first-chance handler: never wait for the device lock (its holder may be the thread that threw).
+        string held = "";
+        if (s_gpuLock.TryEnter())
+        {
+            try
+            {
+                held = s_gpu?.Dev is VulkanDevice vulkan ? $"{vulkan.PipelineCount} pipelines on the device, " : "";
+            }
+            finally
+            {
+                s_gpuLock.Exit();
+            }
+        }
+
+        return $"{held}{PipelineStatistics.Created} created by the process";
     }
 
     /// <summary>
@@ -152,7 +179,7 @@ internal static class Gpu
             if (Interlocked.Exchange(ref s_lossReported, 1) == 0)
             {
                 // Counted by tools/xunit-run.py's "xunit-trace" notice as a driver error, with the test that lost the device.
-                Console.WriteLine($"VK_ERROR_DEVICE_LOST: the device under test was lost in {Volatile.Read(ref s_lostIn)}; later tests fail without it (portability subset, #588)");
+                Console.WriteLine($"VK_ERROR_DEVICE_LOST: the device under test was lost in {Volatile.Read(ref s_lostIn)} ({Volatile.Read(ref s_lostAt)}); later tests fail without it (portability subset, #588)");
             }
 
             Assert.Fail($"The device under test was lost in {Volatile.Read(ref s_lostIn)}; a portability-subset device (MoltenVK) is not opened again (#588).");
