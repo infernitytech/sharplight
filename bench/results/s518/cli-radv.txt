@@ -1,0 +1,4 @@
+radeon dense=0 run=1 load=2.37 slot 0 AMD Ryzen 9 9950X 16-Core Processor (RADV RAPHAEL_MENDOCINO): 24 groups, 0.71 GiB weights+state prompt: 593 tok in 35921 ms (16.5 tok/s) | generated: 32 tok, 3.38 tok/s 
+radeon dense=1 run=1 load=1.98 slot 0 AMD Ryzen 9 9950X 16-Core Processor (RADV RAPHAEL_MENDOCINO): 24 groups, 2.14 GiB weights+state prompt: 593 tok in 5538 ms (107.1 tok/s) | generated: 32 tok, 18.13 tok/s 
+radeon dense=0 run=2 load=1.75 slot 0 AMD Ryzen 9 9950X 16-Core Processor (RADV RAPHAEL_MENDOCINO): 24 groups, 0.71 GiB weights+state prompt: 593 tok in 35758 ms (16.6 tok/s) | generated: 32 tok, 3.41 tok/s 
+radeon dense=1 run=2 load=1.12 slot 0 AMD Ryzen 9 9950X 16-Core Processor (RADV RAPHAEL_MENDOCINO): 24 groups, 2.14 GiB weights+state prompt: 593 tok in 5509 ms (107.6 tok/s) | generated: 32 tok, 18.24 tok/s 

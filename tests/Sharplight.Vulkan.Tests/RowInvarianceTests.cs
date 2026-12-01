@@ -236,15 +236,20 @@ public sealed class RowInvarianceTests
 
         var outputs = Diff.RunVulkan(graph, steps, maxTokens: 16, rowInvariantRows: rows);
         var single = outputs[..rows];
-        if (againstPlain && Gpu.Device!.Info.Features.Contains(Runtime.DeviceFeatures.SubgroupSumTree))
+        // The transposed subgroup sums of the split-K matvecs equal the driver's own sums (#510), and the integer-dot matvec's aligned loads
+        // change no value (#517).
+        foreach (string feature in new[] { Runtime.DeviceFeatures.SubgroupSumTree, Runtime.DeviceFeatures.AlignedVectorLoads })
         {
-            // The transposed subgroup sums of the split-K matvecs equal the driver's own sums (#510).
-            var driverSums = Diff.RunVulkan(graph, steps, maxTokens: 16, disabledFeatures: new HashSet<string> { Runtime.DeviceFeatures.SubgroupSumTree },
-                rowInvariantRows: rows);
+            if (!againstPlain || !Gpu.Device!.Info.Features.Contains(feature))
+            {
+                continue;
+            }
+
+            var without = Diff.RunVulkan(graph, steps, maxTokens: 16, disabledFeatures: new HashSet<string> { feature }, rowInvariantRows: rows);
             for (int s = 0; s < steps.Count; s++)
             {
-                int at = MemoryMarshal.Cast<float, int>(outputs[s]).CommonPrefixLength(MemoryMarshal.Cast<float, int>(driverSums[s]));
-                Assert.True(at == outputs[s].Length, $"step {s}, value {at} differs from the driver's subgroup sums");
+                int at = MemoryMarshal.Cast<float, int>(outputs[s]).CommonPrefixLength(MemoryMarshal.Cast<float, int>(without[s]));
+                Assert.True(at == outputs[s].Length, $"step {s}, value {at} differs without {feature}");
             }
         }
 

@@ -221,7 +221,8 @@ public sealed partial class GraphLowerer
         x = PrepareMatMulInput(x, "matmul", out long xStride, out long rowsPerLead);
         var y = Produce(output);
         int format = WeightFormat(weightA.Type) ?? throw new NotSupportedException($"MatMul weight type {weightA.Type}");
-        var macros = Macros(("WFMT", format), ("K", K), ("N", N), ("X_STRIDE", xStride), ("Y_STRIDE", N), ("ROW_BYTES", weightA.Type.ByteSize(K) + "ull"), ("DUAL", 1));
+        var macros = AlignMatMulLoads(Macros(("WFMT", format), ("K", K), ("N", N), ("X_STRIDE", xStride), ("Y_STRIDE", N), ("ROW_BYTES", weightA.Type.ByteSize(K) + "ull"), ("DUAL", 1)),
+            weightA.Type);
 
         var tx = x;
         Func<Bindings, long> rows = b => Rows(b, tx) * rowsPerLead;
@@ -363,6 +364,7 @@ public sealed partial class GraphLowerer
                 // its rows in the group's multi-output matvec.
                 ("MV_FMA_CHAIN", 1));
             AddTransposedSums(macros);
+            AlignMatMulLoads(macros, w.Type);
 
             var tx = x;
             Func<Bindings, long> rows = b => Rows(b, tx) * rowsPerLead;
@@ -370,7 +372,7 @@ public sealed partial class GraphLowerer
             if (DiagnosticSwitches.MultiMatvec && rowsPerLead == 1 && _multiGemmOf.TryGetValue(matmul, out var group))
             {
                 // The q / k / v group's MULTI_BIAS multi-output matvec (EmitBiasMultiMatvec) serves these rows when every member records one.
-                var shared = Macros(("WFMT", format), ("K", K), ("N", N), ("X_STRIDE", xStride), ("Y_STRIDE", N), ("ROW_BYTES", w.Type.ByteSize(K) + "ull"));
+                var shared = AlignMatMulLoads(Macros(("WFMT", format), ("K", K), ("N", N), ("X_STRIDE", xStride), ("Y_STRIDE", N), ("ROW_BYTES", w.Type.ByteSize(K) + "ull")), w.Type);
                 if (group.BiasMatvecParts.TryAdd(matmul, new MultiMatvecPart(x, w, y, shared, outer, rows, TokenArg(x, rowsPerLead), bias, add)))
                 {
                     variants = Unless(variants, b => !(group.BiasMatvecServes?.Invoke(b) ?? false));
@@ -993,7 +995,7 @@ public sealed partial class GraphLowerer
         x = PrepareMatMulInput(x, "matmul", out long xStride, out long rowsPerLead);
         var y = Produce(n.Output);
         int format = WeightFormat(w.Type) ?? throw new NotSupportedException($"MatMul weight type {w.Type}");
-        var macros = Macros(("WFMT", format), ("K", K), ("N", N), ("X_STRIDE", xStride), ("Y_STRIDE", N), ("ROW_BYTES", w.Type.ByteSize(K) + "ull"));
+        var macros = AlignMatMulLoads(Macros(("WFMT", format), ("K", K), ("N", N), ("X_STRIDE", xStride), ("Y_STRIDE", N), ("ROW_BYTES", w.Type.ByteSize(K) + "ull")), w.Type);
 
         bool coop = CoopUsable(n, w.Type, K);
         if (coop && w.Type == DataType.F32 && SmallCoopGrid(N, K, (x.Symbol is null ? x.Shape[0] : _opt.Compile.Bound(x.Symbol)) * rowsPerLead))

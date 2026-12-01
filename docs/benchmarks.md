@@ -28466,7 +28466,7 @@ products differ from the dense products by 1.3-4.6e-4 of their largest value wit
 
 ### 243.2 Not yet
 
-Vulkan is unmeasured (the container's ICD on 68a2a82ba96a does not initialize); prompt-sized products (decode once into an f16 panel, then
+Vulkan is measured in §243.4; prompt-sized products (decode once into an f16 panel, then
 the dense GEMM), the CPU decode, and packages that store the dense fallback next to the codebook form (`sharplight-convert convert` writes
 2.44 GiB for TinyLlama, the graphs read 636 MiB of it) are follow-ups.
 
@@ -28477,6 +28477,68 @@ the dense GEMM), the CPU decode, and packages that store the dense fallback next
 # BlackSamorez/TinyLlama-1_1B-Chat-v1_0-AQLM-2Bit-1x16-hf in ~/models/hf/quant/aqlm/TinyLlama-1.1B-AQLM-2Bit-1x16
 SHARPLIGHT_TEST_PROVIDER=cuda dotnet Sharplight.Families.Tests.dll -class Sharplight.Families.Tests.AqlmCodebookTests -showLiveOutput
 SHARPLIGHT_AQLM_DENSE=0|1 sharplight ~/models/hf/quant/aqlm/TinyLlama-1.1B-AQLM-2Bit-1x16 --provider cuda -p "..." -n 128 --temp 0
+```
+
+### 243.4 Vulkan (#518): rows of a tile without branches and tiles that fit the step — Vulkan steps of 1-64 rows -5 to -25 %, CUDA prompts 1.3x; NVIDIA decode 1.21x the dense path in the CLI (whose steps are bimodal), RADV iGPU 0.19x (2026-12-01)
+
+RTX PRO 6000 Blackwell Max-Q (driver 610.57) on Vulkan and CUDA, Ryzen 9950X iGPU on RADV; TinyLlama AQLM 1x16. `AqlmCodebookTests` passes on
+all three: perplexity 26.127 (NVIDIA Vulkan, CUDA) and 26.125 (RADV) against the dense 26.126, the same greedy text. The module test used to
+skip integrated GPUs (it ran the CPU only); it now also runs tiles of 1-8 rows and asserts that every row equals its single-row product
+byte for byte (holds on NVIDIA Vulkan, CUDA and RADV).
+
+Two changes to `codebook.slang` / its lowering:
+
+- The branch `t < T` around each activation row of a tile is gone: rows past T read row T - 1 and are not stored. On Vulkan the branch cost
+  10 % of a decode step (one row per tile, where it is always true); a 512-token prompt gains 9 % on Vulkan and 29 % on CUDA.
+- One kernel per tile size, 1 to 8 rows: a step of T rows uses ceil(T / 8) columns of ceil(T / columns) rows (9 rows: two tiles of 5). Without
+  that the branch-free 8-row tile is slower than before where most of its rows are surplus (CUDA 2 rows 2.02 -> 2.63 ms).
+
+`--bench 512` (three interleaved rounds, medians; `bench/results/s518/bench.txt`):
+
+| | before | now | dense fallback |
+|---|---|---|---|
+| Vulkan decode, GPU ms/step best / median | 2.24 / 2.25 | 2.02 / 2.03 | 1.89 / 3.16 |
+| Vulkan decode, median tok/s | 430 | 476 | 310 |
+| Vulkan prompt 512, median tok/s | 3327 | 3614 | 59900 |
+| CUDA decode, GPU ms/step best / median | 1.78 / 1.80 | 1.79 / 1.80 | 1.58 / 1.59 |
+| CUDA prompt 512, median tok/s | 3029 | 3913 | 90400 |
+
+CLI as in §243 (593-token prompt, 128 tokens, Vulkan, five interleaved runs, medians; `cli.txt`): decode 464 tok/s (458-468) against 384
+dense (370-391), prompt 3295 tok/s against 16500. Before, in three interleaved runs: decode 425-430 against 377-442, prompt 3150-3180 (not kept). Dense decode
+on Vulkan is bimodal (#629): the fastest steps take 1.89 ms, the median 3.16 (stable over all runs; SM clock 2280 MHz, memory clock 13365 MHz, 80 W, no
+throttle reason), CUDA's 1.58-1.59 throughout. Against its fast mode the codebook form is 7 % slower, against its usual one 1.5x faster.
+
+BatchBench, GPU + wall step ms (median of three rounds, `batch.txt`, change against before):
+
+| rows | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 12 | 16 | 17 | 24 | 32 | 64 |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| Vulkan, % | -10 | -20 | -16 | -22 | -21 | -21 | -23 | -25 | -13 | -13 | -14 | -9 | -9 | -5 | -11 |
+| CUDA, % | -2 | -12 | -7 | -4 | -9 | -6 | -3 | -2 | -7 | -7 | **+9** | **+6** | +1 | -7 | -11 |
+
+CUDA loses at 16-17 rows (5.37 -> 5.85 ms; two / three full tiles), not at 8 or from 32; left for the prompt form of #519. The variants cost
+compile time: graph compile without the kernel cache 1404 -> 1625 ms.
+
+Tried, Vulkan decode step (best GPU ms):
+
+| variant | ms |
+|---|---|
+| before (4 subgroups per workgroup) | 2.24 |
+| before, 1 / 2 / 8 subgroups | 2.15 / 2.24-2.25 / 2.25-2.26 |
+| branch-free, 4 subgroups, group loop unrolled x1 / 2 / 4 / 8 | 2.03-2.04 / 2.02-2.03 / 2.15-2.17 / 2.25 |
+| branch-free, 1 subgroup, unrolled x1 / 2 / 4 / 8 | 2.06-2.07 / 2.03-2.04 / 2.01 / 2.47 |
+
+Unrolling the group loop gains at most 1 % and makes 8-row prompts 2x slower on Vulkan; not kept. No codebook pipeline spills
+(`SHARPLIGHT_VK_PIPELINE_STATS=1`: 24-36 registers before, 25-56 now; 13 of the 32 new pipelines report 16 bytes of local memory, as the
+attention kernels do, far too little and at too few registers for a spill). Decode runs 18 us for a [5632 x 2048] product, i.e. ~80 G random 16-byte
+codebook loads per second.
+
+RADV (two 593-token runs, 32 tokens, `cli-radv.txt`): decode 3.4 tok/s against 18.2 dense (0.19x), prompt 16.6 against 107 tok/s (0.15x); this
+change is neutral there (3.40 -> 3.39, 16.2 -> 16.6; one run each, `radv-before-after.txt`). A step makes ~120 M random loads from 1 MiB
+codebooks in shared memory; the CPU's register decode on the same machine runs 48 tok/s (§285.2). Use `SHARPLIGHT_AQLM_DENSE=1` or the CPU there (#630).
+
+```bash
+bench/results/s518/ab.sh nvidia|radeon <runs>          # CLI, codebook form against dense
+bench/results/s518/batch.sh 3 <BatchBench before> <BatchBench after>
 ```
 
 ## 244. GEMM stores into concatenation slices (#462): not worth building — no surveyed ONNX model concatenates GEMM outputs into slices that a row / batch stride would fill in place (survey of 71 graphs; RTX PRO 4500 Blackwell, CUDA) (2026-11-30)
@@ -31204,6 +31266,55 @@ bench/results/s622/onerow.sh 3 48 28 > onerow.txt; bench/results/s622/ab.sh 6 48
 python3 bench/results/s622/summary.py
 ```
 
+### 285.2 Pinning on two CCDs (#625): `core` costs 10-32 % of Q8_0 and AQLM decode, `cache` gains nothing clear; pinning stays off (Ryzen 9 9950X, CPU) (2026-12-01)
+
+§285.1's A/B on fedora-blackwell (2 CCDs, 16 cores / 32 threads, no CPU quota). The host was not quiet: another agent's GPU benchmarks
+and compiles ran throughout. Tables give min-max (median) over interleaved rounds, with no run removed. `bench/results/s625/`.
+
+**End to end**, decode tok/s (TinyLlama-1.1B-Chat AQLM 1x16 / dense: `s622/ab.sh`, 6 rounds; Qwen3-0.6B Q8_0: `kq.sh`, 9 rounds):
+
+| | off | core | cache |
+|---|---|---|---|
+| Q8_0, 16 threads | 45.0-63.4 (60.8) | 35.6-57.4 (54.4) | 45.8-63.8 (62.6) |
+| Q8_0, 32 | 37.3-57.4 (56.5) | 32.0-49.5 (38.8) | 36.5-58.5 (57.1) |
+| AQLM, 16 | 41.1-51.8 (47.3) | 30.1-49.5 (36.4) | 32.9-51.8 (47.7) |
+| AQLM, 32 | 24.1-49.3 (47.9) | 29.6-38.5 (32.5) | 40.9-49.5 (47.0) |
+| dense, 16 | 20.3-25.4 (25.1) | 23.9-25.3 (24.6) | 21.8-25.2 (24.8) |
+| dense, 32 | 14.6-22.4 (21.1) | 16.7-18.6 (17.8) | 15.3-22.7 (21.5) |
+
+Prompt tok/s, medians off / core / cache: Q8_0 1953 / 2012 / 2091 (16 threads), 1840 / 1803 / 2086 (32); AQLM 564 / 558 / 562,
+587 / 535 / 525; dense 912 / 920 / 902, 883 / 823 / 903. The ranges overlap almost fully (e.g. AQLM at 16 threads: 350-571, 381-596,
+224-578), so these show no reliable gain, the Q8_0 `cache` medians (+7 %, +13 %) included.
+
+**Contention.** The slow runs coincided with the other jobs, so `fg.py` (10 rounds, also 15 threads) records the CPUs other processes used
+per run; runs below 2 (cutoff set beforehand) count as quiet. Only 42 of 210 runs were. Decode medians (runs):
+
+| | quiet: off / core / cache | contended: off / core / cache |
+|---|---|---|
+| Q8_0, 15 threads | 62.0 (1) / 47.4 (3) / 58.4 (1) | 55.3 (9) / 46.9 (7) / 54.7 (9) |
+| Q8_0, 16 | 58.8 (2) / 51.4 (2) / 60.0 (3) | 54.0 (8) / 47.0 (8) / 51.1 (7) |
+| Q8_0, 32 | 54.5 (2) / 38.6 (3) / 56.7 (4) | 46.6 (8) / 39.6 (7) / 50.8 (6) |
+| AQLM, 16 | 47.7 (3) / 34.5 (4) / 43.3 (1) | 41.5 (7) / 30.0 (6) / 32.2 (9) |
+| AQLM, 32 | 47.5 (3) / 33.1 (3) / 44.2 (1) | 37.4 (7) / 29.4 (7) / 41.3 (9) |
+| dense, 16 | 23.9 (2) / 24.2 (2) / - | 20.6 (8) / 21.0 (8) / 21.5 (10) |
+| dense, 32 | 20.6 (2) / - / - | 19.8 (8) / 16.2 (10) / 19.8 (10) |
+
+The quiet cells hold 0-4 runs and cannot resolve a few percent. `core`'s loss on Q8_0 and AQLM is in every group; on dense it is absent
+at 16 threads. `cache` minus off changes sign between cells (Q8_0 at 32: +4 % quiet, +9 % contended; AQLM at 16: -9 %, -22 %), and the foreign
+load differed between the variants' runs, so a small gain or loss of `cache` is not excluded.
+
+**Ops** (`OneRowTime`, 3 rounds): at 16 threads the best times of some shapes are lower with `core` (1x256, 4 rows: 97-98 → 74-83 µs; 1x4096, 4 rows:
+165-172 → 130-149), but its medians often are not (1x4096, 4 rows: 177-181 → 167-408; 2x65536, 4 rows: 420-489 → 468-3948). At 32 threads there
+is no consistent difference. The slow 1x65536 one-row start of §285.1 shows here too (medians 68-82 off, up to 516 `core`, 528-554 `cache`).
+
+Why `core` loses was not established. The unpinned caller landing on a pinned worker's core was one guess; 15 threads, which leave a spare
+core, lose as well. No per-topology default is added: pinning stays opt-in.
+
+```
+bench/results/s622/onerow.sh 3 16 32; bench/results/s622/ab.sh 6 16 32   # model: BlackSamorez/TinyLlama-1_1B-Chat-v1_0-AQLM-2Bit-1x16-hf
+bench/results/s625/kq.sh 9 16 32; python3 bench/results/s625/fg.py 10; python3 bench/results/s625/fg.py --summary bench/results/s625/fg.txt
+```
+
 ## 286. Engine decode micro-batches over two local GPUs in one process (#618): two lanes gain as over a segment worker (32 slots 1.08x, 64 slots 1.23x, 16 slots 0.94x), so the automatic rule counts distinct local GPUs as stages (2x RTX PRO 4500 Blackwell, CUDA) (2026-12-01)
 
 Follow-up of §274.1 (#602), whose automatic `microBatches` rule counted a placement's devices as stages only over a remote segment worker.
@@ -31240,3 +31351,55 @@ CUDA_VISIBLE_DEVICES=0,1 PipelineBench <model> --devices 0,1 --provider cuda --s
   --gen 128 --reps 50 --prefill 128 --chunks 128 --tokens 8
 bench/results/s618/run.sh ~/models/gguf/Qwen3-8B/Qwen3-8B-Q4_K_M.gguf q8b 1; python3 bench/results/s442/summary.py bench/results/s618
 ```
+
+## 287. 16-byte-aligned loads outside the GEMM fetch paths (#517): on by default on Vulkan on Blackwell for the integer-dot matvec (Q4_K_M -3 to -30 % per step of 1-8 rows), the f32 matvecs and E4M3 skinny GEMMs; KQ and ATT stay off (RTX PRO 6000, Vulkan) (2026-12-01)
+
+Vulkan follow-up of #189 (`SHARPLIGHT_ALIGNED_LOADS=MV,KQ,SK,MQ,ATT`). RTX PRO 6000 Blackwell Max-Q, driver 610.57.04, shared with a desktop. GPU min ms of BatchBench
+greedy steps (depth 256, 64 slots, 40 steps), one build. Runs: `bench/results/s517/ab.sh` (arm order rotated per round, round 0 compiles and is not counted), `sum.py`.
+Pin the GPU with `VK_DRIVER_FILES=.../nvidia_icd.x86_64.json`: the NVIDIA device was index 0 here, not 1 as #189 assumed (1 was the RADV iGPU, about 100x slower).
+
+### 287.1 Families one at a time (three rounds each)
+
+Median of the per-round change against no family, in percent, per decode rows:
+
+| model | family | 1 | 2 | 3 | 4 | 5 | 8 | 16 | 32-64 |
+|---|---|---|---|---|---|---|---|---|---|
+| Qwen3-8B Q4_K_M | MQ | -2.6 | -6.5 | -10.2 | -10.3 | -14.5 | -14.7 | 0 | 0 |
+| gemma-4-31B Q4_K_M | MQ | -8.1 | -6.4 | -9.3 | -9.5 | -29.8 | -28.2 | 0 | 0 |
+| Qwen3.6-35B-A3B Q4_K_M | MQ | +0.3 | -1.3 | -1.6 | -4.7 | -5.4 | -7.3 | 0 | 0 |
+| Qwen2.5-7B Q8_0 | MQ | +0.3 | -1.0 | -2.8 | -3.3 | -1.3 | -0.4 | 0 | 0 |
+| Qwen2.5-7B Q8_0 `--exact-q8 1` | MV | -2.6 | 0 | 0 | -0.5 | -0.4 | -1.0 | 0 | 0 |
+| Qwen3.8-27B FP8 | MV | -3.1 | -0.5 | -0.7 | -0.8 | -0.9 | -2.0 | -1.0 | 0 |
+| Qwen3.8-27B FP8 | SK | -0.1 | -0.5 | -0.8 | -1.3 | -1.6 | -2.0 | -2.3 | 0 |
+| Qwen2.5-7B Q8_0 | SK | 0 | +0.2 | 0 | 0 | +2.1 | +2.2 | +1.0 | 0 |
+| Qwen3.6-35B-A3B Q4_K_M | MV | -0.9 | -1.0 | -1.6 | -1.4 | -2.4 | -3.9 | -0.5 | -1.0 to -1.7 |
+
+* MV on the MoE model is its f32 projections (`profile` at 8 rows: `matvec_sk` 2048 -> 256 / 32 / 1 -12 / -9 / -15 % per launch). On Q4_K_M and bf16 (Ministral-3-3B) MV shows no change beyond the noise.
+* KQ within noise, ATT +0.1 to +0.9 % on decode of most dense models and no gain on prefill (Qwen3-8B 64 / 512 rows, Qwen3-0.6B; `prefill/`), so both stay off.
+* Noise: some rounds read 5-15 % slow (other processes on the GPU and host), in arms that cannot change the model (KQ on a Q8_0 model). Test projects were built while Qwen3.8-27B Q8_0 ran, so its rounds are not in the table; use §287.2 for it.
+
+### 287.2 The new default against `SHARPLIGHT_ALIGNED_LOADS=0` (four rounds, median)
+
+| model | 1 | 2 | 3 | 4 | 5 | 8 | 16 | 32 | 64 |
+|---|---|---|---|---|---|---|---|---|---|
+| Qwen3-8B Q4_K_M | -3.0 | -6.7 | -10.4 | -11.0 | -15.1 | -15.0 | -0.1 | -0.2 | -0.1 |
+| gemma-4-31B Q4_K_M | -7.4 | -6.7 | -9.1 | -9.3 | -30.1 | -28.4 | -0.1 | -0.3 | -0.2 |
+| Qwen3.6-35B-A3B Q4_K_M | -0.2 | -2.0 | -3.2 | -8.2 | -11.1 | -12.5 | +0.4 | +1.8 | +0.6 |
+| Qwen3.8-27B FP8 | -2.8 | -0.5 | -1.1 | -0.9 | -2.0 | -3.7 | -1.9 | 0 | -0.1 |
+| Qwen3.8-27B Q8_0 | -1.3 | -1.5 | -2.5 | -3.0 | 0 | -0.2 | +0.5 | +0.2 | +0.3 |
+| Qwen2.5-7B Q8_0 | +0.2 | -0.8 | -2.7 | -3.2 | -0.1 | -0.1 | +0.2 | 0 | -0.3 |
+| Ministral-3-3B bf16 | -0.4 | +0.3 | +1.0 | +0.9 | +0.9 | +0.8 | -0.7 | -0.8 | -1.3 |
+
+Values of about ±1 % (bf16, Q8_0 at 16+ rows) have per-round ranges that include 0. SpecBench (tg median tok/s, `spec/`, `spec.sh`, six rounds, three with off first and three with the new default first; change per round):
+Qwen3.8-27B FP8 MTP k = 3 76-85 -> 86-96 (+6 to +17 %), k = 0 42-46 -> 42-48 (+1 to +4 %); Qwen3-8B Q4_K_M ngram k = 3 182-209 -> 194-231 (+7 to +16 %),
+k = 0 -6 to +16 % (noise larger than the effect). Wall times on a host that other agents loaded (load average 20-26 when rounds 2 and 3 were measured). The first
+run of rounds 2 (FP8) and 3 overlapped on the GPU by mistake; both rounds were measured again and replaced.
+
+Not covered: RTX 4090 (no such machine was online; `aligned_vector_loads` is set on Blackwell only), MXFP4R, and expert (MoE) GEMMs / matvecs of matmul.slang; the vector stores and other
+loads named in #517.
+
+Alignment gate (after the measurements): the q8_1 rows of the integer-dot matvec are K + K / 4 bytes, 16-byte aligned only at K % 64 == 0. At other K (32-value block formats,
+Vulkan only) the code loads stay plain (`MQ_X4`, mmvq.slang); declaring 16 there gave wrong results from 2 rows. Kernels at K % 64 == 0, so every one measured here, are unchanged.
+
+Tests: Vulkan `RowInvarianceTests` (cases that compare with the plain compile are also byte-compared to a compile with the feature disabled) and `AlignedLoadKernelCodeTests` 404 / 0 failed;
+Families `VerificationRowInvarianceTests` 14 passed, 4 skipped (large models).

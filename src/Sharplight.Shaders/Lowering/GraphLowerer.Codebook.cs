@@ -7,7 +7,7 @@ namespace Sharplight.Shaders.Lowering;
 // Additive codebook (AQLM) products (#186): codebook.slang decodes the weights from the codes as it multiplies.
 public sealed partial class GraphLowerer
 {
-    /// <summary>Activation rows per <c>codebook_matmul</c> workgroup column.</summary>
+    /// <summary>Most activation rows per <c>codebook_matmul</c> workgroup column (<see cref="CodebookTile"/>).</summary>
     private const int CodebookTileRows = 8;
 
     /// <summary>Subgroups (one output row each) per <c>codebook_matmul</c> workgroup.</summary>
@@ -32,6 +32,16 @@ public sealed partial class GraphLowerer
             ? OpSupport.Yes : OpSupport.No($"CodebookMatMul codes {ins[1].Type}, codebooks {ins[2].Type}, scales {ins[3].Type}");
     }
 
+    /// <summary>
+    /// Activation rows per workgroup column of a product of <paramref name="rows"/> rows: the fewest columns, their tiles as small as they
+    /// can be (9 rows: two columns of 5), because the kernel multiplies the rows past the last one too (#518).
+    /// </summary>
+    private static long CodebookTile(long rows)
+    {
+        long columns = Math.Max(1, Grid.Div(rows, CodebookTileRows));
+        return Math.Max(1, (rows + columns - 1) / columns);
+    }
+
     private void LowerCodebookMatMul(Node n)
     {
         var x = EnsureDense(AsF32(Ref(n.Inputs[0]), "codebook"), "codebook");
@@ -52,11 +62,9 @@ public sealed partial class GraphLowerer
             ("CB_OG", outGroup), ("CB_IG", inGroup), ("CB_CODE_BYTES", codes.Type.BlockBytes), ("CB_BF16", books.Type == DataType.BF16), ("CB_SCALE", scaleType),
             ("CB_TT", tileRows), ("CB_WARPS", CodebookWarps), ("CB_VEC", vector), ("CB_XVEC", activationVector)));
         var tx = x;
-        Emit($"codebook-matmul {n.Output.Name}", [n],
-            [
-                new KernelVariant(b => Rows(b, tx) == 1, Kernel(1), _ => new Grid(Grid.Div(rows, CodebookWarps))),
-                Always(Kernel(CodebookTileRows), b => new Grid(Grid.Div(rows, CodebookWarps), Grid.Div(Rows(b, tx), CodebookTileRows))),
-            ],
+        KernelVariant Variant(int tileRows) => new(b => CodebookTile(Rows(b, tx)) == tileRows, Kernel(tileRows),
+            b => new Grid(Grid.Div(rows, CodebookWarps), Grid.Div(Rows(b, tx), tileRows)));
+        Emit($"codebook-matmul {n.Output.Name}", [n], [.. Enumerable.Range(1, CodebookTileRows).Select(Variant)],
             [Pointer(codes), Pointer(books), Pointer(scales), Pointer(x), Pointer(y), TokenArg(x)],
             [codes, books, scales, x], [y]);
     }
