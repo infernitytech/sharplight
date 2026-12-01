@@ -21,6 +21,68 @@ public sealed partial class GraphLowerer
     /// </summary>
     private static long NativeKQuantMinRows => DiagnosticSwitches.NativeKQuantMinRows ?? MatvecMaxRows + 1;
 
+    /// <summary>
+    /// Fewest rows the hand-written K-quant decode GEMM serves in place of the skinny GEMM, where the int-dot matvec leaves the rows from 5 to it
+    /// (<see cref="KQuantSkinnyFromFiveRows"/>; <c>SHARPLIGHT_NATIVE_KQ_MIN_ROWS</c> of 9 or more keeps the skinny GEMM there).
+    /// </summary>
+    private static long NativeKQuantSkinnyMinRows => DiagnosticSwitches.NativeKQuantMinRows ?? CudaKQuantIntDotMaxRows + 1;
+
+    /// <summary>
+    /// The rows from <paramref name="skinnyMin"/> up to the skinny GEMM's range (at most <see cref="MatvecMaxRows"/>) that the hand-written
+    /// K-quant decode GEMM (<c>gemm_kq_native.cu</c>) takes instead of the skinny GEMM for [<paramref name="n"/>, <paramref name="k"/>] weights of
+    /// <paramref name="type"/>, or null: CUDA C++ compiles whose int-dot matvec stops at 4 rows (so not Ada, not row-invariant rows) and whose
+    /// skinny GEMM reads the f16 copy of x. On the 82-SM RTX PRO 4500 its 16-row tile at 5-8 rows costs what it costs at 9 rows, and the skinny
+    /// GEMM 25 % more per decode step (Qwen3-8B Q4_K_M at 8 rows 9.99 ms against 7.82 ms at 9, #599, benchmarks §275).
+    /// </summary>
+    private (long Min, long Max)? NativeKQuantSkinnyRange(DataType type, long n, long k, long skinnyMin, TensorRef w)
+    {
+        long min = Math.Max(skinnyMin, NativeKQuantSkinnyMinRows);
+        long max = Math.Min(MatvecMaxRows, SkinnyMaxRowsFor(n, w));
+        if (min > max || min > MatvecMaxRows || !_compiler.CompilesCuda(_opt.Target) || CoopKQuantDecode || !UsesNativeKQuantDecode(type)
+            || min <= InvariantRows || Math.Max(SkinnyMinRows, SkinnyHalfMinRows) > min || k % 256 != 0 || n < NativeKQuantColumns
+            || !KQuantDecodeFits(NativeKQuantBlockBytes(type), k))
+        {
+            return null;
+        }
+
+        return (min, max);
+    }
+
+    /// <summary>
+    /// The hand-written K-quant decode GEMM for the rows of <see cref="NativeKQuantSkinnyRange"/> of a single matmul (no epilogue: K-quant
+    /// weights with an int-dot matvec keep theirs as its own launch), reading the shared f16 copy of x <paramref name="half"/>.
+    /// Returns the batches it serves, or null when it does not apply (the skinny GEMM then serves them).
+    /// </summary>
+    private Func<Bindings, bool>? EmitNativeKQuantSkinnyGemm(MatMulPlan p, TensorRef? half, long skinnyMin)
+    {
+        if (half is null || NativeKQuantSkinnyRange(p.W.Type, p.N, p.K, skinnyMin, p.W) is not { } range)
+        {
+            return null;
+        }
+
+        var macros = new Dictionary<string, string>(p.Macros)
+        {
+            ["X_F16"] = "1",
+            ["X_STRIDE"] = p.K.ToString(CultureInfo.InvariantCulture),
+        };
+        var plan = new MatMulPlan
+        {
+            Node = p.Node,
+            X = p.X,
+            W = p.W,
+            Y = p.Y,
+            N = p.N,
+            K = p.K,
+            XStride = p.XStride,
+            RowsPerLead = p.RowsPerLead,
+            Macros = macros,
+            Coop = p.Coop,
+            WorkgroupMatrix = p.WorkgroupMatrix,
+            SplitRows = p.SplitRows,
+        };
+        return EmitNativeKQuantDecodeGemm(plan, half, null, _ => true, range.Min, range.Max);
+    }
+
     /// <summary>Bytes of one block of 256 values of a K-quant format the hand-written decode GEMM reads (0: not one of them).</summary>
     private static int NativeKQuantBlockBytes(DataType type) => type == DataType.Q4_K ? 144 : type == DataType.Q5_K ? 176 : type == DataType.Q6_K ? 210 : 0;
 
@@ -169,10 +231,13 @@ public sealed partial class GraphLowerer
     /// <paramref name="serves"/> (the split-K batches its multi-output group leaves to it), when the matmul reads the f16 copy of x with
     /// K-quant weights (<see cref="UseNativeKQuantDecode"/>) into dense rows and its epilogue is none or a lone bias row, which the store
     /// adds (and undoes a row-ranged copy's row scales). One launch per batch: its K split reduces in the last block of each tile.
+    /// <paramref name="minRows"/> / <paramref name="maxRows"/> narrow the rows (the 5-8-row form of <see cref="EmitNativeKQuantSkinnyGemm"/>).
     /// Returns the batches it serves, or null.
     /// </summary>
-    private Func<Bindings, bool>? EmitNativeKQuantDecodeGemm(MatMulPlan p, TensorRef activations, MatMulEpilogueCode? epilogue, Func<Bindings, bool> serves)
+    private Func<Bindings, bool>? EmitNativeKQuantDecodeGemm(MatMulPlan p, TensorRef activations, MatMulEpilogueCode? epilogue, Func<Bindings, bool> serves,
+        long minRows = 0, long maxRows = NativeKQuantMaxRows)
     {
+        long rowsMin = minRows > 0 ? minRows : NativeKQuantMinRows;
         var bias = EpilogueBias(epilogue);
         if (!MultiGemmCandidate(p) || p.RowsPerLead != 1 || p.WeightParts is not null || (epilogue is not null && bias is null)
             || !UseNativeKQuantDecode(p.W.Type, p.N, p.K, p.Macros) || p.W.ByteOffset % 16 != 0 || activations.ByteOffset % 16 != 0)
@@ -186,15 +251,15 @@ public sealed partial class GraphLowerer
             return null;
         }
 
-        long rowsMax = Math.Min(NativeKQuantMaxRows, p.X.Shape[0]);
-        if (rowsMax < NativeKQuantMinRows)
+        long rowsMax = Math.Min(maxRows, p.X.Shape[0]);
+        if (rowsMax < rowsMin)
         {
             return null;
         }
 
         long? rangeScales = _rangeScales.TryGetValue(activations, out long xrs) ? xrs : null;
-        Func<Bindings, bool> decode = b => serves(b) && p.RowCount(b) >= NativeKQuantMinRows && p.RowCount(b) <= rowsMax;
-        var (variants, scratch, arrivals) = NativeKQuantVariants(p.W.Type, p.N, p.K, rowsMax, bias is not null, rangeScales, null, decode, p.RowCount);
+        Func<Bindings, bool> decode = b => serves(b) && p.RowCount(b) >= rowsMin && p.RowCount(b) <= rowsMax;
+        var (variants, scratch, arrivals) = NativeKQuantVariants(p.W.Type, p.N, p.K, rowsMin, rowsMax, bias is not null, rangeScales, null, decode, p.RowCount);
         KernelArg[] biasArgs = bias is null ? [] : [Pointer(bias)];
         TensorRef[] biasReads = bias is null ? [] : [bias];
         Emit($"{MatMulLabel(p)} native kquant decode{epilogue?.Label}", [p.Node, .. epilogue?.Group ?? []], variants,
@@ -235,7 +300,7 @@ public sealed partial class GraphLowerer
             ["MULTI_O2"] = (parts.Count > 2 ? widths[0] + widths[1] : n).ToString(CultureInfo.InvariantCulture),
         };
         long? rangeScales = _rangeScales.TryGetValue(first.Activations, out long xrs) ? xrs : null;
-        var (variants, scratch, arrivals) = NativeKQuantVariants(first.Weight.Type, n, k, rowsMax, bias, rangeScales, multi, decode, rowsOf);
+        var (variants, scratch, arrivals) = NativeKQuantVariants(first.Weight.Type, n, k, NativeKQuantMinRows, rowsMax, bias, rangeScales, multi, decode, rowsOf);
         KernelArg[] weights = [.. parts.Skip(1).Select(pt => Pointer(pt.Weight))];
         KernelArg[] outputs = [.. parts.Skip(1).Select(pt => Pointer(pt.Output))];
         KernelArg[] firstBias = bias ? [Pointer(first.Bias!)] : [];
@@ -253,10 +318,12 @@ public sealed partial class GraphLowerer
     /// <paramref name="coopEpilogue"/>, its <c>epi2</c> source including <c>gemm_kq.slang</c>): one launch over the
     /// interleaved rows of both matrices, each block 32 outputs of both, applying the group in its store, for the decode batches of
     /// <see cref="NativeKQuantMinRows"/> to <see cref="NativeKQuantMaxRows"/> rows above <paramref name="fusedBelow"/> (instead of two
-    /// K-quant GEMM launches and the elementwise launch). Returns the row counts it serves, or null when it does not apply.
+    /// K-quant GEMM launches and the elementwise launch); with <paramref name="skinnyRows"/> from <paramref name="fusedBelow"/> + 1 rows
+    /// whatever <see cref="NativeKQuantMinRows"/> says (in place of the dual skinny GEMM, <see cref="NativeKQuantSkinnyRange"/>).
+    /// Returns the row counts it serves, or null when it does not apply.
     /// </summary>
     private Func<long, bool>? EmitNativeKQuantDualGemm(string label, Node[] nodes, Value source, TensorRef x, long xStride, long rowsPerLead,
-        TensorRef weightA, TensorRef weightB, TensorRef y, long n, long k, string? epilogue, string? coopEpilogue, long fusedBelow)
+        TensorRef weightA, TensorRef weightB, TensorRef y, long n, long k, string? epilogue, string? coopEpilogue, long fusedBelow, bool skinnyRows = false)
     {
         if (!DiagnosticSwitches.NativeKQuantDual || weightA.Type != weightB.Type || !UsesNativeKQuantDecode(weightA.Type) || k % 256 != 0
             || n < NativeKQuantColumns || rowsPerLead != 1 || weightA.ByteOffset % 16 != 0 || weightB.ByteOffset % 16 != 0 || !y.IsDense
@@ -266,7 +333,7 @@ public sealed partial class GraphLowerer
             return null;
         }
 
-        long minRows = Math.Max(NativeKQuantMinRows, fusedBelow + 1);
+        long minRows = skinnyRows ? fusedBelow + 1 : Math.Max(NativeKQuantMinRows, fusedBelow + 1);
         long rowsMax = Math.Min(NativeKQuantMaxRows, x.Shape[0]);
         if (rowsMax < minRows)
         {
@@ -283,7 +350,7 @@ public sealed partial class GraphLowerer
         Func<Bindings, long> rowsOf = b => Rows(b, tx);
         Func<Bindings, bool> decode = b => rowsOf(b) >= minRows && rowsOf(b) <= rowsMax;
         long? rangeScales = _rangeScales.TryGetValue(half, out long xrs) ? xrs : null;
-        var (variants, scratch, arrivals) = NativeKQuantVariants(weightA.Type, n, k, rowsMax, false, rangeScales, new Dictionary<string, string> { ["KQ_DUAL"] = "1" },
+        var (variants, scratch, arrivals) = NativeKQuantVariants(weightA.Type, n, k, minRows, rowsMax, false, rangeScales, new Dictionary<string, string> { ["KQ_DUAL"] = "1" },
             decode, rowsOf, CoopKQuantDecode ? coopEpilogue! : epilogue!.Replace("F8N_EPI2", "KQ_EPI2", StringComparison.Ordinal), dual: true);
         Emit($"{label} native kquant decode", nodes, variants,
             [Pointer(half), Pointer(weightA), Pointer(y), Pointer(weightB), Pointer(scratch), Pointer(arrivals), TokenArg(x, rowsPerLead)],
@@ -293,13 +360,13 @@ public sealed partial class GraphLowerer
 
     /// <summary>
     /// The launch variants of <c>gemm_kq_native.cu</c> for [<paramref name="n"/>, <paramref name="k"/>] weights of <paramref name="type"/> at
-    /// the batches <paramref name="decode"/> of up to <paramref name="rowsMax"/> rows: one per (token tile rows, K split), with the bias
+    /// the batches <paramref name="decode"/> of <paramref name="rowsMin"/> to <paramref name="rowsMax"/> rows: one per (token tile rows, K split), with the bias
     /// store, the row scales of a row-ranged copy of x at byte <paramref name="rangeScales"/> and the <paramref name="extra"/> macros (the
     /// multi-output form's); the split-K partial slices and the arrival counters they use. The <paramref name="dual"/> form's tiles cover
     /// the interleaved rows of two matrices (2 <paramref name="n"/> rows) with the K split of one matrix's launch, its source starting with
     /// <paramref name="prefix"/> (the epilogue).
     /// </summary>
-    private (KernelVariant[] Variants, TensorRef Scratch, TensorRef Arrivals) NativeKQuantVariants(DataType type, long n, long k, long rowsMax, bool bias,
+    private (KernelVariant[] Variants, TensorRef Scratch, TensorRef Arrivals) NativeKQuantVariants(DataType type, long n, long k, long rowsMin, long rowsMax, bool bias,
         long? rangeScales, IReadOnlyDictionary<string, string>? extra, Func<Bindings, bool> decode, Func<Bindings, long> rowsOf, string prefix = "",
         bool dual = false)
     {
@@ -315,7 +382,7 @@ public sealed partial class GraphLowerer
         int Split(long rows) => NativeKQuantSplit(splitColumns * Grid.Div(rows, NativeKQuantTileRows(rows)), steps, NativeKQuantTileRows(rows));
         // One variant per (token tile rows, split) over the served batches; the split depends on rows only through the token tiles.
         var configs = new SortedSet<(int TileRows, int Split)>();
-        for (long rows = NativeKQuantMinRows; rows <= rowsMax; rows++)
+        for (long rows = rowsMin; rows <= rowsMax; rows++)
         {
             configs.Add((NativeKQuantTileRows(rows), Split(rows)));
         }

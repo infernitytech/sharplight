@@ -593,8 +593,9 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   already overlap on the concurrent lanes (`SHARPLIGHT_CUDA_CONCURRENT=0` shows the gap).
 - CUDA K-quant decode at 5-8 rows runs the skinny GEMM (`gemm_sk`), not the int-dot matvec (`IntDotMaxRows` 4 via
   `KQuantSkinnyFromFiveRows`, #209, benchmarks §148; `SHARPLIGHT_CUDA_KQ_SKINNY=0|1` forces; since #217 the matvec ties it there on Blackwell, §218.3),
-  except on Ada (`native_gemm_int8_preferred`), where the matvec keeps all 8 rows (GPU time -23 to -29 % on 27-31B, #446, §218.4). `gemm_kq_native` only serves 9-64 rows:
-  `SHARPLIGHT_NATIVE_KQ_MIN_ROWS` below 9 has no effect. Its dual gate / up form takes the K split of one member's own launch (not of
+  except on Ada (`native_gemm_int8_preferred`), where the matvec keeps all 8 rows (GPU time -23 to -29 % on 27-31B, #446, §218.4). Since #599 (§275)
+  `gemm_kq_native` takes those 5-8 rows from the skinny GEMM (`NativeKQuantSkinnyRange`: single matmuls as their own launch, gate / up as the dual
+  form from 5 to 64 rows; q / k / v stay separate launches below 9 rows); `SHARPLIGHT_NATIVE_KQ_MIN_ROWS=9` restores the skinny GEMM. Its dual gate / up form takes the K split of one member's own launch (not of
   its 2 n-row grid), so it stays bit-identical to the separate launches (#387, `DualGemmTests`).
 - Batch decoders fit themselves to the device (#210, benchmarks §154, docs/kv-cache.md "Defaults and sizing"): without a fallback,
   `CreateBatchDecoder` shrinks a default-sized paged pool, then halves its rows per step below `LlmModel.BatchTokens` (≥ 128) until

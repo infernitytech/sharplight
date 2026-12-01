@@ -1,0 +1,37 @@
+== round 1 
+decode G=1 B=2: median 25.19 ms/step, min 24.97 ms, 79.4 tok/s
+decode G=1 B=4: median 28.23 ms/step, min 27.48 ms, 141.7 tok/s
+decode G=1 B=5: median 31.56 ms/step, min 30.80 ms, 158.4 tok/s
+decode G=1 B=6: median 32.14 ms/step, min 31.36 ms, 186.7 tok/s
+decode G=1 B=8: median 32.31 ms/step, min 31.56 ms, 247.6 tok/s
+decode G=1 B=9: median 33.00 ms/step, min 32.05 ms, 272.7 tok/s
+decode G=1 B=12: median 33.83 ms/step, min 32.94 ms, 354.7 tok/s
+decode G=1 B=16: median 35.13 ms/step, min 34.11 ms, 455.4 tok/s
+== round 1 --toggle SHARPLIGHT_NATIVE_KQ_MIN_ROWS=9
+decode G=1 B=2: median 25.20 ms/step, min 25.00 ms, 79.4 tok/s
+decode G=1 B=4: median 28.29 ms/step, min 27.56 ms, 141.4 tok/s
+decode G=1 B=5: median 38.07 ms/step, min 37.31 ms, 131.3 tok/s
+decode G=1 B=6: median 38.91 ms/step, min 38.17 ms, 154.2 tok/s
+decode G=1 B=8: median 40.38 ms/step, min 39.62 ms, 198.1 tok/s
+decode G=1 B=9: median 33.28 ms/step, min 32.22 ms, 270.5 tok/s
+decode G=1 B=12: median 34.11 ms/step, min 33.17 ms, 351.8 tok/s
+decode G=1 B=16: median 35.36 ms/step, min 34.23 ms, 452.6 tok/s
+== round 1 --toggle SHARPLIGHT_CUDA_KQ_SKINNY=0
+decode G=1 B=2: median 25.21 ms/step, min 25.03 ms, 79.3 tok/s
+decode G=1 B=4: median 28.34 ms/step, min 27.60 ms, 141.1 tok/s
+decode G=1 B=5: median 37.90 ms/step, min 36.96 ms, 131.9 tok/s
+decode G=1 B=6: median 39.22 ms/step, min 38.12 ms, 153.0 tok/s
+decode G=1 B=8: median 41.19 ms/step, min 40.23 ms, 194.2 tok/s
+decode G=1 B=9: median 33.30 ms/step, min 32.16 ms, 270.2 tok/s
+decode G=1 B=12: median 34.12 ms/step, min 33.27 ms, 351.7 tok/s
+decode G=1 B=16: median 35.43 ms/step, min 34.38 ms, 451.6 tok/s
+== round 2 
+decode G=1 B=4: median 28.06 ms/step, min 27.35 ms, 142.6 tok/s
+decode G=1 B=5: median 31.43 ms/step, min 30.16 ms, 159.1 tok/s
+decode G=1 B=8: median 31.84 ms/step, min 31.11 ms, 251.2 tok/s
+decode G=1 B=9: median 32.52 ms/step, min 31.54 ms, 276.8 tok/s
+== round 2 --toggle SHARPLIGHT_NATIVE_KQ_MIN_ROWS=9
+decode G=1 B=4: median 28.11 ms/step, min 27.34 ms, 142.3 tok/s
+decode G=1 B=5: median 37.89 ms/step, min 37.05 ms, 132.0 tok/s
+decode G=1 B=8: median 39.78 ms/step, min 39.12 ms, 201.1 tok/s
+decode G=1 B=9: median 32.71 ms/step, min 31.67 ms, 275.1 tok/s

@@ -30244,3 +30244,48 @@ CUDA_VISIBLE_DEVICES=0 PipelineBench <model> --workers 127.0.0.1:7191 --provider
   --gen 128 --reps 50 --prefill 128 --chunks 128 --tokens 8          # one GPU: the same without --workers
 bench/results/s442/run.sh ~/models/gguf/Qwen3-8B/Qwen3-8B-Q4_K_M.gguf q8b 1; python3 bench/results/s442/summary.py
 ```
+
+## 275. CUDA K-quant decode steps of 5-8 rows on the hand-written K-quant GEMM (#599): no more cliff below 9 rows — Qwen3-8B Q4_K_M 8 rows 10.10 → 7.96 ms (9 rows 7.98), Gemma 4 31B Q4_K_M 40.4 / 39.8 → 32.3 / 31.8 ms (9 rows 33.0 / 32.5) (RTX PRO 4500 Blackwell, CUDA) (2026-12-01)
+
+Issue #599, found in §274. On CUDA C++ compiles except Ada the int-dot matvec stops at 4 rows (`KQuantSkinnyFromFiveRows`, §148 / §218.3) and
+the skinny GEMM (`gemm_sk`) took Q4_K / Q5_K / Q6_K decode rows 5-8, while the hand-written K-quant decode GEMM (`gemm_kq_native`, §77) only
+served 9-64. Its 16-row token tile costs about the same at 5 rows as at 9, so a 5-8-row step cost 20-25 % more than a 9-16-row step.
+Now `NativeKQuantSkinnyRange` gives those rows to it wherever the skinny GEMM would take them (from the first row past the int-dot
+range, at least `SHARPLIGHT_NATIVE_KQ_MIN_ROWS`, default 5; row-invariant rows stay on the matvec): single matmuls as their own
+`gemm_kq_native` launch on the shared f16 copy of x (`EmitNativeKQuantSkinnyGemm`), gate / up pairs as the dual form from 5 to 64 rows (one
+launch range, `EmitNativeKQuantDualGemm(..., skinnyRows: true)`). q / k / v stay three launches below 9 rows (the multi-output form starts
+with gemm_cm2's split plan at 9). `SHARPLIGHT_NATIVE_KQ_MIN_ROWS=9` restores the skinny GEMM, `SHARPLIGHT_CUDA_KQ_SKINNY=0` the matvec at 5-8.
+
+68a2a82ba96a, RTX PRO 4500 Blackwell (82 SMs, 200 W). Whole-model decode steps, `PipelineBench --slots 16 --groups 1` in one process
+(`bench/results/s599/rows.sh <model> <out> <rounds> [sizes]`: the three forms interleaved per round), median ms per step of 50.
+
+Qwen3-8B Q4_K_M (3 rounds, the ranges of the medians; `bench/results/s599/q8b-q4km.txt`):
+
+| rows | 2 | 4 | 5 | 6 | 7 | 8 | 9 | 12 | 16 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| gemm_kq_native at 5-8 (new default) | 6.82-6.87 | 7.51-7.56 | **7.90-7.93** | **7.88-7.91** | **7.97-7.99** | **7.94-7.97** | 7.94-7.99 | 8.02-8.06 | 8.09-8.14 |
+| skinny GEMM (`NATIVE_KQ_MIN_ROWS=9`, before) | 6.82-6.86 | 7.54-7.55 | 9.59-9.60 | 9.75-9.78 | 9.94-9.98 | 10.10-10.11 | 7.97-7.98 | 8.04-8.05 | 8.08-8.11 |
+| int-dot matvec (`CUDA_KQ_SKINNY=0`) | 6.82-6.83 | 7.52-7.54 | 10.61-10.67 | 10.88-10.94 | 11.13-11.18 | 11.36-11.42 | 7.98-7.99 | 8.05-8.07 | 8.10-8.12 |
+
+Gemma 4 31B Q4_K_M (round 1 all forms, round 2 the first two; `bench/results/s599/gemma31b-q4km.txt`):
+
+| rows | 2 | 4 | 5 | 6 | 8 | 9 | 12 | 16 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| gemm_kq_native at 5-8 | 25.19 | 28.23 / 28.06 | **31.56 / 31.43** | **32.14** | **32.31 / 31.84** | 33.00 / 32.52 | 33.83 | 35.13 |
+| skinny GEMM (before) | 25.20 | 28.29 / 28.11 | 38.07 / 37.89 | 38.91 | 40.38 / 39.78 | 33.28 / 32.71 | 34.11 | 35.36 |
+| int-dot matvec | 25.21 | 28.34 | 37.90 | 39.22 | 41.19 | 33.30 | 34.12 | 35.43 |
+
+- 5-8-row steps now cost what a 9-row step costs (8B) or a little less (31B: 2-4 % below 9 rows); -17 to -21 % against the skinny GEMM.
+  Rows 1-4 and 9+ are unchanged (same kernels; the differences are run-to-run noise).
+- 4 rows stay on the matvec: on the 8B its 4-row step (7.5 ms) is faster than the native GEMM's 5-row step (7.9 ms), so the int-dot range
+  is unchanged.
+- Q8_0 (Qwen3-8B Q8_0, not affected: the direct skinny GEMM serves its 5-8 rows, §129) has no cliff: 4 / 5 / 8 / 9 rows 10.86 / 11.48 /
+  11.72 / 12.16 ms (`bench/results/s599/q8b-q8_0.txt`, two runs within 0.02 ms). Q5_K is covered by the tests only (no Q5_K-heavy model here).
+- Engine lanes of 8 slots (§274's case, one GPU, `--slots 16 --sizes 8,16 --groups 1,2 --engine 16`; `bench/results/s599/q8b-one-gpu-s16.txt`):
+  2 lanes of 8: 857.5 → 1,093.7 tok/s (+28 %, ITL 17.65 → 13.68 ms); the two-lane step at 16 rows 15.30 → 13.46 ms; one lane of 16 unchanged
+  (1,805 → 1,818 tok/s). The two-GPU pipeline row of §274 (0.75x at 16 slots) is left to #602.
+- Tests (CUDA, `SHARPLIGHT_TEST_PROVIDER=cuda`): `KQuantDecodeGemmTests` with new 5-8-row cases (`WideProjection`, `WideQkvProjections`,
+  `GatedProjection`; their compiles hold no `gemm_sk` any more, with `SHARPLIGHT_NATIVE_KQ_MIN_ROWS=9` they do) and `DualGemmTests` 64/64,
+  Cuda.Tests `*KQuant*` (with new 5-8-row `KQuantGatedProjectionMatchesTheCpu` cases) 22/22, `RowInvarianceTests` 396/396,
+  `VerificationRowInvarianceTests` + `SpeculativeRowInvarianceTests` 14 passed (12 skipped: models not on this host).
+- Not measured: the RTX PRO 6000 (188 SMs, #600) and Ada, where the matvec keeps 5-8 rows (#446) and nothing changes (#601).

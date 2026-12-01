@@ -1213,6 +1213,10 @@ public sealed class CudaCodeTests
     [InlineData(64, "q4_k", false, 4096)]
     [InlineData(20, "q6_k", true, 1000)]
     [InlineData(64, "q5_k", true, 1000)]
+    [InlineData(5, "q4_k", false, 4096)]
+    [InlineData(8, "q4_k", false, 4096)]
+    [InlineData(6, "q5_k", false, 4096)]
+    [InlineData(7, "q6_k", true, 4096)]
     public void KQuantGatedProjectionMatchesTheCpu(int rows, string format, bool gelu, int n)
     {
         var provider = new CudaProvider();

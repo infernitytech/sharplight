@@ -1,0 +1,16 @@
+r1 decode G=1 B=2: median 10.66 ms/step, min 10.64 ms, 187.6 tok/s
+r1 decode G=1 B=4: median 10.86 ms/step, min 10.77 ms, 368.4 tok/s
+r1 decode G=1 B=5: median 11.48 ms/step, min 11.38 ms, 435.4 tok/s
+r1 decode G=1 B=6: median 11.57 ms/step, min 11.49 ms, 518.8 tok/s
+r1 decode G=1 B=8: median 11.72 ms/step, min 11.66 ms, 682.7 tok/s
+r1 decode G=1 B=9: median 12.16 ms/step, min 12.07 ms, 740.4 tok/s
+r1 decode G=1 B=12: median 12.39 ms/step, min 12.29 ms, 968.3 tok/s
+r1 decode G=1 B=16: median 12.73 ms/step, min 12.58 ms, 1256.5 tok/s
+r2 decode G=1 B=2: median 10.67 ms/step, min 10.66 ms, 187.5 tok/s
+r2 decode G=1 B=4: median 10.88 ms/step, min 10.78 ms, 367.5 tok/s
+r2 decode G=1 B=5: median 11.49 ms/step, min 11.42 ms, 435.3 tok/s
+r2 decode G=1 B=6: median 11.58 ms/step, min 11.51 ms, 518.2 tok/s
+r2 decode G=1 B=8: median 11.73 ms/step, min 11.65 ms, 682.1 tok/s
+r2 decode G=1 B=9: median 12.16 ms/step, min 12.07 ms, 740.3 tok/s
+r2 decode G=1 B=12: median 12.39 ms/step, min 12.29 ms, 968.1 tok/s
+r2 decode G=1 B=16: median 12.73 ms/step, min 12.61 ms, 1256.4 tok/s

@@ -205,8 +205,27 @@ public sealed partial class GraphLowerer
         }
 
         string source = DualEpilogueSource(a, bNode, group, output, "matmul.slang");
-        long dualSkinnyMin = UseIntDotMatvec(a, weightA.Type, K) ? IntDotSkinnyMinRows(weightA, K, N) : SkinnyMinRows;
-        if (DiagnosticSwitches.SkinnyGemm && CoopUsable(a, weightA.Type, K) && SkinnyMaxRowsFor(N, weightA) >= dualSkinnyMin)
+        bool dualIntDot = UseIntDotMatvec(a, weightA.Type, K);
+        long dualSkinnyMin = dualIntDot ? IntDotSkinnyMinRows(weightA, K, N) : SkinnyMinRows;
+        Func<long, bool>? kquantDual = null;
+        if (dualIntDot && weightB.Type == weightA.Type && DiagnosticSwitches.SkinnyGemm && CoopUsable(a, weightA.Type, K)
+            && NativeKQuantSkinnyRange(weightA.Type, N, K, dualSkinnyMin, weightA) is { } kquantRange)
+        {
+            // K-quant pairs past the int-dot matvec's 4 rows: the hand-written K-quant GEMM's dual form from there to 64 rows (#599),
+            // instead of the dual skinny GEMM at 5-8 rows and the dual form from 9.
+            kquantDual = EmitNativeKQuantDualGemm($"matmul2 {output.Name} [{K}→{N}]x2 {weightA.Type} fused[{groupNames}]", [a, bNode, .. group],
+                a.Inputs[0], x, xStride, rowsPerLead, weightA, weightB, y, N, K, DualEpilogueCudaSource(a, bNode, group, output),
+                DualEpilogueSource(a, bNode, group, output, "gemm_kq.slang"), kquantRange.Min - 1, skinnyRows: true);
+            if (kquantDual is not null)
+            {
+                var beforeKQuant = _launchCondition;
+                var served = kquantDual;
+                _launchCondition = b => (beforeKQuant?.Invoke(b) ?? true) && !served(rows(b));
+                fusedMaxRows = Math.Max(fusedMaxRows, kquantRange.Max);
+            }
+        }
+
+        if (kquantDual is null && DiagnosticSwitches.SkinnyGemm && CoopUsable(a, weightA.Type, K) && SkinnyMaxRowsFor(N, weightA) >= dualSkinnyMin)
         {
             // Up to 16 rows (above the int-dot range for formats with one): both matrices on the skinny GEMM with the group as
             // its epilogue.
@@ -259,8 +278,8 @@ public sealed partial class GraphLowerer
             }
         }
 
-        // K-quant pairs at 9-64 rows: the hand-written K-quant GEMM's dual form, the group in its store.
-        var kquantDual = dualFp8 ? null : EmitNativeKQuantDualGemm($"matmul2 {output.Name} [{K}→{N}]x2 {weightA.Type} fused[{groupNames}]", [a, bNode, .. group],
+        // K-quant pairs at 9-64 rows: the hand-written K-quant GEMM's dual form, the group in its store (unless it serves them from 5 rows already).
+        kquantDual ??= dualFp8 ? null : EmitNativeKQuantDualGemm($"matmul2 {output.Name} [{K}→{N}]x2 {weightA.Type} fused[{groupNames}]", [a, bNode, .. group],
             a.Inputs[0], x, xStride, rowsPerLead, weightA, weightB, y, N, K, DualEpilogueCudaSource(a, bNode, group, output),
             DualEpilogueSource(a, bNode, group, output, "gemm_kq.slang"), fusedBelow);
         // K-quant / Q8_0 pairs on the hand-written int8 MMA GEMM (prompt batches, above the K-quant decode GEMM's dual form): its dual
@@ -628,6 +647,15 @@ public sealed partial class GraphLowerer
         }
 
         Func<Bindings, bool> skinnyEpilogue = _ => false;
+        if (skinnyHere && intDot && EmitNativeKQuantSkinnyGemm(plan, half, skinnyMin) is not null)
+        {
+            // K-quant rows past the int-dot matvec's 4 on the hand-written K-quant decode GEMM instead of the skinny GEMM (#599); the rows
+            // above the skinny range keep the launches below.
+            var beforeKQuant = _launchCondition;
+            _launchCondition = b => (beforeKQuant?.Invoke(b) ?? true) && !InSkinnyRange(plan.RowCount(b), plan.N, plan.W, skinnyMin);
+            skinnyHere = false;
+        }
+
         if (skinnyHere)
         {
             // Up to 16 rows (above the int-dot range for formats with one): weights read once by the skinny GEMM; the launches below
