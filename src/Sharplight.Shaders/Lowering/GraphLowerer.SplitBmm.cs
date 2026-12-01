@@ -31,9 +31,17 @@ public sealed partial class GraphLowerer
     /// Compute units above which <see cref="BmmFewTilesLongK"/> products stay on the SIMT bmm under strict precision: its K split fills the
     /// device, while the GEMM's few tiles (M x N below about 2^20) each run three products over the whole K on one unit. 188 SMs
     /// (RTX PRO 6000, §246.5): 512x512x1024 +12 us of a 52 us Vulkan run and +8 of 41 us on CUDA, 8192x1024x64 +68 of 124 / +38 of 52 us;
-    /// 1024x512x1024, whose SIMT bmm no longer splits K, gains 25 / 36 us. With 82 SMs 4096x512x64 (as few tiles) gains 10 us (§246.1).
+    /// 1024x512x1024, whose SIMT bmm no longer splits K, gains 25 / 36 us. Not below: with 82 SMs (RTX PRO 4500, CUDA, §246.6) every
+    /// such product with more than 64 columns gains (512x512x512 60 -> 41 us, 512x512x1024 46 -> 41, 512x1024x512 119 -> 74,
+    /// 4096x512x64 59 -> 41); there <see cref="BmmNarrowTallLongK"/> applies instead.
     /// </summary>
     private const int BmmSplitHalfWideUnits = 128;
+
+    /// <summary>Fewest rows of a <see cref="BmmNarrowTallLongK"/> product.</summary>
+    private const long BmmNarrowTallMinRows = 8192;
+
+    /// <summary>Most columns of a <see cref="BmmNarrowTallLongK"/> product: half of the GEMM's 128-column tile.</summary>
+    private const long BmmNarrowMaxColumns = 64;
 
     /// <summary>
     /// Lowers bmm <paramref name="n"/> (y = <paramref name="alpha"/> · op(a) · op(b), strides as in <see cref="LowerBmm"/>) onto the
@@ -54,6 +62,11 @@ public sealed partial class GraphLowerer
 
         bool fast = FastMatrixProducts;
         if (!fast && _opt.ComputeUnits > BmmSplitHalfWideUnits && BmmFewTilesLongK(M, N, K))
+        {
+            return false;
+        }
+
+        if (!fast && _opt.ComputeUnits is > 0 and <= BmmSplitHalfWideUnits && BmmNarrowTallLongK(M, N, K))
         {
             return false;
         }
@@ -104,6 +117,16 @@ public sealed partial class GraphLowerer
     /// the target, so the SIMT bmm splits K or (below 120 tiles) goes to smaller tiles.
     /// </summary>
     private bool BmmFewTilesLongK(long M, long N, long K) => K >= BmmSplitMinK && (long)Grid.Div(M, 64) * Grid.Div(N, 64) < TargetWorkgroups / 2;
+
+    /// <summary>
+    /// Whether a single-batch M x K x N product is narrow, tall and long: at most <see cref="BmmNarrowMaxColumns"/> columns (the
+    /// split GEMM's 128-column tiles run half empty), at least <see cref="BmmNarrowTallMinRows"/> rows and K of at least
+    /// <see cref="BmmSplitMinK"/> (the SIMT bmm splits K). Up to <see cref="BmmSplitHalfWideUnits"/> compute units the strict split form
+    /// loses there: the split pass over a costs about as much as the SIMT bmm's whole run (RTX PRO 4500, 82 SMs, CUDA, §246.6:
+    /// 8192x512x64 46 -> 49 us, 8192x1024x64 80 -> 97-106, 16384x512x64 92 -> 109, 8192x2048x64 218 -> 389), while 4096 rows,
+    /// 128 columns, K = 256 or a narrow M (64x512x8192 46 -> 42 us) still gain. 188 SMs split 16384x512x64 profitably (§246.5).
+    /// </summary>
+    private static bool BmmNarrowTallLongK(long M, long N, long K) => K >= BmmSplitMinK && N <= BmmNarrowMaxColumns && M >= BmmNarrowTallMinRows;
 
     /// <summary>
     /// Emits <c>split_strided</c>: the <paramref name="rows"/> x <paramref name="k"/> matrix of <paramref name="src"/> (row stride

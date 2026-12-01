@@ -28836,6 +28836,46 @@ With the new gate the declined shapes time like SIMT (`bmm-gated-*.txt`). raft-l
 
 `SplitHalfBmmGateTests` pins the gate (188 / 82 / unknown units) without a device.
 
+### 246.6 82 SMs (#637): square long-K products gain, narrow tall ones lose; strict N ≤ 64 x M ≥ 8192 x K ≥ 512 goes back to SIMT up to 128 units (RTX PRO 4500 Blackwell, 82 SMs, CUDA, driver 595.112.07, 2026-12-01)
+
+Follow-up of §246.5: does the wide devices' rule (strict, K ≥ 512, fewer than 240 tiles of 64 x 64 → SIMT) also hold on 82 SMs?
+`SHARPLIGHT_BENCH=1 SHARPLIGHT_TEST_PROVIDER=cuda dotnet Sharplight.Vulkan.Tests.dll -method Sharplight.Vulkan.Tests.BenchTests.Bmm
+-showLiveOutput` on one GPU, four runs (`bench/results/s637/bmm-cuda-{1,2,3,4}.txt`; 3 and 4 add the shapes below 64 x 1024 x 8192 in the
+table). Whole run = unprofiled GPU time of the step (minimum of 100), µs, two runs each:
+
+| M x K x N | SIMT | strict | Δ strict | fast | 64-tiles | now |
+|---|---|---|---|---|---|---|
+| *few tiles, long K (declined on 188 SMs):* | | | | | | |
+| 512 x 512 x 512 | 59.5 / 59.7 | 41.2 / 41.4 | -31 % | 22.9 / 23.0 | 64 | split |
+| 512 x 512 x 1024 | 46.2 / 46.5 | 41.1 / 41.6 | -11 % | 22.8 / 23.1 | 128 | split |
+| 512 x 1024 x 512 | 119.0 / 119.2 | 74.1 / 74.5 | -38 % | 36.6 / 37.2 | 64 | split |
+| 4096 x 512 x 64 | 58.9 / 58.8 | 40.9 / 41.0 | -30 % | 23.0 / 23.0 | 64 | split |
+| 4096 x 1024 x 64 | 118.8 / 117.5 | 74.5 / 74.6 | -37 % | 37.9 / 37.9 | 64 | split |
+| 64 x 512 x 8192 | 45.6 / 45.9 | 41.7 / 41.7 | -9 % | 22.8 / 22.4 | 128 | split |
+| 64 x 1024 x 8192 | 81.4 / 82.6 | 84.2 / 86.0 | +4 % | 39.4 / 38.9 | 128 | split |
+| 8192 x 512 x 64 | 45.9 / 46.4 | 48.8 / 49.4 | +6 % | 26.9 / 27.3 | 128 | **SIMT** |
+| 8192 x 1024 x 64 | 79.5 / 81.0 | 106.0 / 106.2 (97.0 / 98.0 in runs 3-4) | +22-33 % | 47.7 / 47.8 | 128 | **SIMT** |
+| 8192 x 2048 x 64 | 217.2 / 217.8 | 389.7 / 388.7 | +79 % | 257.7 / 257.5 | 128 | **SIMT** |
+| *more tiles:* | | | | | | |
+| 16384 x 512 x 64 | 91.6 / 91.6 | 108.5 / 110.1 | +19 % | 44.6 / 45.8 | 256 | **SIMT** |
+| 16384 x 256 x 64 | 46.4 / 46.3 | 48.4 / 48.7 | +5 % | 25.9 / 26.1 | 256 | split |
+| 8192 x 256 x 64 | 37.3 / 36.2 | 27.3 / 27.4 | -25 % | 16.7 / 16.9 | 128 | split |
+| 8192 x 512 x 128 | 90.4 / 93.1 | 51.4 / 51.8 | -44 % | 28.4 / 28.5 | 256 | split |
+| 8192 x 1024 x 128 | 183.7 / 185.7 | 108.9 / 110.2 | -41 % | 50.1 / 49.6 | 256 | split |
+| 16384 x 512 x 128 | 165.2 / 166.5 | 136.6 / 136.6 | -18 % | 48.7 / 48.4 | 512 | split |
+| 1024 x 512 x 1024 | 87.1 / 87.3 | 42.1 / 42.3 | -52 % | 23.3 / 23.4 | 256 | split |
+
+So the wide devices' rule does not carry over: on 82 SMs the few-tile shapes it declines gain 9-38 % (the SIMT bmm's K split fills
+82 SMs no better than the GEMM's tiles), and `BmmSplitHalfWideUnits` stays. What loses here is a different class: **N ≤ 64 columns, M ≥ 8192
+rows, K ≥ 512**. The GEMM's 128-column tiles run half empty, and the split pass over the tall a costs about as much as the SIMT bmm's whole run
+(8192 x 1024 x 64: a → split-f16 47.5 µs, GEMM 58.9 µs, SIMT 76 + 6 µs). The same shapes split with M and N swapped (64 x K x 8192) are even
+(-9 % / +4 %), and with 128 columns or K = 256 the split form gains, apart from 16384 x 256 x 64 (+2 µs, kept). On 188 SMs 16384 x 512 x 64
+gains 33 % (§246.5), so the new rule only applies up to 128 units: `BmmNarrowTallLongK` (`GraphLowerer.SplitBmm.cs`), strict precision only,
+units known (0 = unchanged). Fast precision keeps the split form; it wins on all of these but 8192 x 2048 x 64 (+40 µs, the only K = 2048
+shape measured; not gated on one point). With the rule the declined shapes time like SIMT (`bmm-cuda-gated.txt`: 8192 x 1024 x 64 80.7 µs,
+16384 x 512 x 64 91.5, 8192 x 2048 x 64 216.1), and the kept ones are unchanged. raft-large's correlation volume (K = 256, N = 7800) is not
+affected. `SplitHalfBmmGateTests` pins both rules (82 / 188 / unknown units); `BatchMatMulTests` 26/26 on CUDA.
+
 ## 247. Convolutions read channel concatenations from their parts (#465): raft-large's 48 ConvGRU copies per pass are gone, 73 -> 25 concat launches, strict GPU time -1.2 % (RTX PRO 4500 Blackwell, CUDA) (2026-11-30)
 
 Follow-up of §228. raft-large's ConvGRU builds `cat([h, x])` (read by convz and convr) and `cat([r*h, x])` (read by convq) twice per

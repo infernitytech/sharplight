@@ -1,0 +1,647 @@
+xUnit.net v3 In-Process Runner v4.0.3+384aa7f0b4 (64-bit .NET 11.0.0)
+[37m  Discovering: Sharplight.Vulkan.Tests
+[0m[37m  Discovered:  Sharplight.Vulkan.Tests
+[0m[37m  Starting:    Sharplight.Vulkan.Tests
+[0mBENCH bmm 7800x256x7800 simt      1426.9 us    21.8 TFLOP/s, whole run 1436.6 us
+GPU time 72.02 ms
+    72.022 ms 100.0%     50x  min   1426.9 us  bmm [7800x256x7800] bmm |
+
+BENCH bmm 7800x256x7800 strict     988.0 us    31.5 TFLOP/s, whole run 997.3 us
+GPU time 50.14 ms
+    48.309 ms  96.3%     50x  min    954.5 us  bmm [7800x256x7800] split-f16 gemm_cm2 |
+     0.934 ms   1.9%     50x  min     17.4 us  bmm [7800x256x7800] split-f16 a→split-f16 split_strided |
+     0.899 ms   1.8%     50x  min     16.0 us  bmm [7800x256x7800] split-f16 b→split-f16 split_strided |
+
+BENCH bmm 7800x256x7800 fast       424.4 us    73.4 TFLOP/s, whole run 425.8 us
+GPU time 21.53 ms
+    19.813 ms  92.0%     50x  min    392.7 us  bmm [7800x256x7800] scaled-f16 gemm_cm2 |
+     0.890 ms   4.1%     50x  min     16.1 us  bmm [7800x256x7800] scaled-f16 a→scaled-f16 split_strided |
+     0.826 ms   3.8%     50x  min     15.6 us  bmm [7800x256x7800] scaled-f16 b→scaled-f16 split_strided |
+
+BENCH bmm 2048x128x1024 simt        41.4 us    13.0 TFLOP/s, whole run 41.2 us
+GPU time 2.14 ms
+     2.141 ms 100.0%     50x  min     41.4 us  bmm [2048x128x1024] bmm |
+
+BENCH bmm 2048x128x1024 strict      39.5 us    13.6 TFLOP/s, whole run 29.5 us
+GPU time 2.27 ms
+     1.342 ms  59.1%     50x  min     25.5 us  bmm [2048x128x1024] split-f16 gemm_cm2 |
+     0.502 ms  22.1%     50x  min      7.0 us  bmm [2048x128x1024] split-f16 a→split-f16 split_strided |
+     0.427 ms  18.8%     50x  min      7.0 us  bmm [2048x128x1024] split-f16 b→split-f16 split_strided |
+
+BENCH bmm 2048x128x1024 fast        25.1 us    21.4 TFLOP/s, whole run 19.2 us
+GPU time 1.36 ms
+     0.749 ms  55.0%     50x  min     14.6 us  bmm [2048x128x1024] scaled-f16 gemm_cm2 |
+     0.310 ms  22.8%     50x  min      5.5 us  bmm [2048x128x1024] scaled-f16 b→scaled-f16 split_strided |
+     0.303 ms  22.2%     50x  min      5.0 us  bmm [2048x128x1024] scaled-f16 a→scaled-f16 split_strided |
+
+BENCH bmm 4096x64x1024 simt        38.0 us    14.1 TFLOP/s, whole run 38.1 us
+GPU time 1.95 ms
+     1.948 ms 100.0%     50x  min     38.0 us  bmm [4096x64x1024] bmm |
+
+BENCH bmm 4096x64x1024 strict      35.2 us    15.2 TFLOP/s, whole run 33.1 us
+GPU time 1.96 ms
+     1.525 ms  77.9%     50x  min     28.9 us  bmm [4096x64x1024] split-f16 gemm_cm2 |
+     0.227 ms  11.6%     50x  min      3.5 us  bmm [4096x64x1024] split-f16 a→split-f16 split_strided |
+     0.205 ms  10.5%     50x  min      2.8 us  bmm [4096x64x1024] split-f16 b→split-f16 split_strided |
+
+BENCH bmm 4096x64x1024 fast        23.3 us    23.1 TFLOP/s, whole run 20.4 us
+GPU time 1.34 ms
+     0.910 ms  67.7%     50x  min     16.8 us  bmm [4096x64x1024] scaled-f16 gemm_cm2 |
+     0.224 ms  16.7%     50x  min      3.5 us  bmm [4096x64x1024] scaled-f16 a→scaled-f16 split_strided |
+     0.210 ms  15.7%     50x  min      2.9 us  bmm [4096x64x1024] scaled-f16 b→scaled-f16 split_strided |
+
+BENCH bmm 512x512x1024 simt        48.5 us    11.1 TFLOP/s, whole run 46.3 us
+GPU time 2.53 ms
+     2.269 ms  89.6%     50x  min     44.3 us  bmm [512x512x1024] split-k bmm |
+     0.264 ms  10.4%     50x  min      4.2 us  bmm [512x512x1024] reduce bmm_reduce |
+
+BENCH bmm 512x512x1024 strict      49.2 us    10.9 TFLOP/s, whole run 41.5 us
+GPU time 2.61 ms
+     1.748 ms  66.9%     50x  min     34.1 us  bmm [512x512x1024] split-f16 gemm_cm2 |
+     0.440 ms  16.8%     50x  min      7.6 us  bmm [512x512x1024] split-f16 a→split-f16 split_strided |
+     0.423 ms  16.2%     50x  min      7.6 us  bmm [512x512x1024] split-f16 b→split-f16 split_strided |
+
+BENCH bmm 512x512x1024 fast        30.9 us    17.4 TFLOP/s, whole run 22.8 us
+GPU time 1.65 ms
+     0.846 ms  51.1%     50x  min     15.9 us  bmm [512x512x1024] scaled-f16 gemm_cm2 |
+     0.405 ms  24.5%     50x  min      7.5 us  bmm [512x512x1024] scaled-f16 a→scaled-f16 split_strided |
+     0.403 ms  24.4%     50x  min      7.4 us  bmm [512x512x1024] scaled-f16 b→scaled-f16 split_strided |
+
+BENCH bmm 512x1024x512 simt       117.5 us     4.6 TFLOP/s, whole run 119.3 us
+GPU time 5.95 ms
+     5.949 ms 100.0%     50x  min    117.5 us  bmm [512x1024x512] bmm 
+
+BENCH bmm 512x1024x512 strict      87.1 us     6.2 TFLOP/s, whole run 74.1 us
+GPU time 4.55 ms
+     3.117 ms  68.5%     50x  min     61.0 us  bmm [512x1024x512] split-f16 gemm_cm2 
+     0.716 ms  15.7%     50x  min     13.0 us  bmm [512x1024x512] split-f16 a→split-f16 split_strided 
+     0.715 ms  15.7%     50x  min     13.1 us  bmm [512x1024x512] split-f16 b→split-f16 split_strided 
+
+BENCH bmm 512x1024x512 fast        48.3 us    11.1 TFLOP/s, whole run 37.1 us
+GPU time 2.58 ms
+     1.339 ms  51.9%     50x  min     25.8 us  bmm [512x1024x512] scaled-f16 gemm_cm2 
+     0.621 ms  24.1%     50x  min     10.9 us  bmm [512x1024x512] scaled-f16 a→scaled-f16 split_strided 
+     0.617 ms  23.9%     50x  min     11.5 us  bmm [512x1024x512] scaled-f16 b→scaled-f16 split_strided 
+
+BENCH bmm 16384x256x64 simt        47.0 us    11.4 TFLOP/s, whole run 46.8 us
+GPU time 2.43 ms
+     2.427 ms 100.0%     50x  min     47.0 us  bmm [16384x256x64] bmm |
+
+BENCH bmm 16384x256x64 strict      56.3 us     9.5 TFLOP/s, whole run 48.7 us
+GPU time 2.96 ms
+     1.751 ms  59.1%     50x  min     34.0 us  bmm [16384x256x64] split-f16 gemm_cm2 |
+     0.888 ms  30.0%     50x  min     16.3 us  bmm [16384x256x64] split-f16 a→split-f16 split_strided |
+     0.322 ms  10.9%     50x  min      5.9 us  bmm [16384x256x64] split-f16 b→split-f16 split_strided |
+
+BENCH bmm 16384x256x64 fast        31.7 us    16.9 TFLOP/s, whole run 26.0 us
+GPU time 1.75 ms
+     0.787 ms  44.9%     50x  min     14.6 us  bmm [16384x256x64] scaled-f16 gemm_cm2 |
+     0.710 ms  40.5%     50x  min     12.9 us  bmm [16384x256x64] scaled-f16 a→scaled-f16 split_strided |
+     0.256 ms  14.6%     50x  min      4.2 us  bmm [16384x256x64] scaled-f16 b→scaled-f16 split_strided |
+
+BENCH bmm 8192x512x64 simt        48.4 us    11.1 TFLOP/s, whole run 46.3 us
+GPU time 2.50 ms
+     2.272 ms  91.0%     50x  min     44.4 us  bmm [8192x512x64] split-k bmm |
+     0.225 ms   9.0%     50x  min      4.0 us  bmm [8192x512x64] reduce bmm_reduce |
+
+BENCH bmm 8192x512x64 strict      57.2 us     9.4 TFLOP/s, whole run 49.0 us
+GPU time 3.07 ms
+     1.640 ms  53.5%     50x  min     31.7 us  bmm [8192x512x64] split-f16 gemm_cm2 |
+     1.012 ms  33.0%     50x  min     17.9 us  bmm [8192x512x64] split-f16 a→split-f16 split_strided |
+     0.415 ms  13.5%     50x  min      7.5 us  bmm [8192x512x64] split-f16 b→split-f16 split_strided |
+
+BENCH bmm 8192x512x64 fast        34.3 us    15.7 TFLOP/s, whole run 27.2 us
+GPU time 1.91 ms
+     0.796 ms  41.8%     50x  min     14.8 us  bmm [8192x512x64] scaled-f16 gemm_cm2 |
+     0.722 ms  37.9%     50x  min     13.7 us  bmm [8192x512x64] scaled-f16 a→scaled-f16 split_strided |
+     0.388 ms  20.3%     50x  min      5.8 us  bmm [8192x512x64] scaled-f16 b→scaled-f16 split_strided |
+
+BENCH bmm 2048x128x2048 simt        72.8 us    14.7 TFLOP/s, whole run 71.9 us
+GPU time 3.69 ms
+     3.688 ms 100.0%     50x  min     72.8 us  bmm [2048x128x2048] bmm |
+
+BENCH bmm 2048x128x2048 strict      55.2 us    19.5 TFLOP/s, whole run 49.9 us
+GPU time 2.88 ms
+     2.260 ms  78.5%     50x  min     44.4 us  bmm [2048x128x2048] split-f16 gemm_cm2 |
+     0.313 ms  10.9%     50x  min      5.4 us  bmm [2048x128x2048] split-f16 b→split-f16 split_strided |
+     0.305 ms  10.6%     50x  min      5.4 us  bmm [2048x128x2048] split-f16 a→split-f16 split_strided |
+
+BENCH bmm 2048x128x2048 fast        34.6 us    31.0 TFLOP/s, whole run 31.0 us
+GPU time 1.90 ms
+     1.297 ms  68.4%     50x  min     24.2 us  bmm [2048x128x2048] scaled-f16 gemm_cm2 |
+     0.303 ms  16.0%     50x  min      5.6 us  bmm [2048x128x2048] scaled-f16 a→scaled-f16 split_strided |
+     0.297 ms  15.7%     50x  min      4.9 us  bmm [2048x128x2048] scaled-f16 b→scaled-f16 split_strided |
+
+BENCH bmm 4096x64x2048 simt        79.0 us    13.6 TFLOP/s, whole run 79.1 us
+GPU time 4.04 ms
+     4.040 ms 100.0%     50x  min     79.0 us  bmm [4096x64x2048] bmm |
+
+BENCH bmm 4096x64x2048 strict      58.5 us    18.3 TFLOP/s, whole run 57.3 us
+GPU time 3.10 ms
+     2.616 ms  84.4%     50x  min     51.3 us  bmm [4096x64x2048] split-f16 gemm_cm2 |
+     0.260 ms   8.4%     50x  min      3.6 us  bmm [4096x64x2048] split-f16 a→split-f16 split_strided |
+     0.222 ms   7.2%     50x  min      3.7 us  bmm [4096x64x2048] split-f16 b→split-f16 split_strided |
+
+BENCH bmm 4096x64x2048 fast        35.6 us    30.2 TFLOP/s, whole run 34.3 us
+GPU time 2.01 ms
+     1.551 ms  77.3%     50x  min     29.0 us  bmm [4096x64x2048] scaled-f16 gemm_cm2 |
+     0.232 ms  11.6%     50x  min      3.4 us  bmm [4096x64x2048] scaled-f16 b→scaled-f16 split_strided |
+     0.224 ms  11.2%     50x  min      3.2 us  bmm [4096x64x2048] scaled-f16 a→scaled-f16 split_strided |
+
+BENCH bmm 1024x512x1024 simt        87.4 us    12.3 TFLOP/s, whole run 87.4 us
+GPU time 4.46 ms
+     4.457 ms 100.0%     50x  min     87.4 us  bmm [1024x512x1024] bmm |
+
+BENCH bmm 1024x512x1024 strict      49.8 us    21.6 TFLOP/s, whole run 43.1 us
+GPU time 2.63 ms
+     1.773 ms  67.4%     50x  min     34.2 us  bmm [1024x512x1024] split-f16 gemm_cm2 |
+     0.430 ms  16.4%     50x  min      8.1 us  bmm [1024x512x1024] split-f16 a→split-f16 split_strided |
+     0.429 ms  16.3%     50x  min      7.5 us  bmm [1024x512x1024] split-f16 b→split-f16 split_strided |
+
+BENCH bmm 1024x512x1024 fast        30.9 us    34.8 TFLOP/s, whole run 23.4 us
+GPU time 1.73 ms
+     0.909 ms  52.4%     50x  min     16.6 us  bmm [1024x512x1024] scaled-f16 gemm_cm2 |
+     0.413 ms  23.8%     50x  min      7.6 us  bmm [1024x512x1024] scaled-f16 a→scaled-f16 split_strided |
+     0.411 ms  23.7%     50x  min      6.7 us  bmm [1024x512x1024] scaled-f16 b→scaled-f16 split_strided |
+
+BENCH bmm 8192x1024x64 simt        83.2 us    12.9 TFLOP/s, whole run 81.1 us
+GPU time 4.24 ms
+     3.920 ms  92.4%     50x  min     77.1 us  bmm [8192x1024x64] split-k bmm |
+     0.322 ms   7.6%     50x  min      6.1 us  bmm [8192x1024x64] reduce bmm_reduce |
+
+BENCH bmm 8192x1024x64 strict     111.5 us     9.6 TFLOP/s, whole run 97.0 us
+GPU time 5.82 ms
+     2.979 ms  51.1%     50x  min     58.3 us  bmm [8192x1024x64] split-f16 gemm_cm2 |
+     1.997 ms  34.3%     50x  min     38.0 us  bmm [8192x1024x64] split-f16 a→split-f16 split_strided |
+     0.848 ms  14.6%     50x  min     15.2 us  bmm [8192x1024x64] split-f16 b→split-f16 split_strided |
+
+BENCH bmm 8192x1024x64 fast        58.3 us    18.4 TFLOP/s, whole run 47.9 us
+GPU time 3.15 ms
+     1.289 ms  41.0%     50x  min     24.0 us  bmm [8192x1024x64] scaled-f16 a→scaled-f16 split_strided |
+     1.265 ms  40.2%     50x  min     24.3 us  bmm [8192x1024x64] scaled-f16 gemm_cm2 |
+     0.592 ms  18.8%     50x  min     10.0 us  bmm [8192x1024x64] scaled-f16 b→scaled-f16 split_strided |
+
+BENCH bmm 16384x512x64 simt        92.0 us    11.7 TFLOP/s, whole run 92.4 us
+GPU time 4.72 ms
+     4.718 ms 100.0%     50x  min     92.0 us  bmm [16384x512x64] bmm |
+
+BENCH bmm 16384x512x64 strict     116.3 us     9.2 TFLOP/s, whole run 110.1 us
+GPU time 5.95 ms
+     3.115 ms  52.4%     50x  min     61.6 us  bmm [16384x512x64] split-f16 gemm_cm2 |
+     2.341 ms  39.3%     50x  min     45.9 us  bmm [16384x512x64] split-f16 a→split-f16 split_strided |
+     0.493 ms   8.3%     50x  min      8.9 us  bmm [16384x512x64] split-f16 b→split-f16 split_strided |
+
+BENCH bmm 16384x512x64 fast        53.6 us    20.0 TFLOP/s, whole run 45.5 us
+GPU time 2.94 ms
+     1.284 ms  43.7%     50x  min     24.7 us  bmm [16384x512x64] scaled-f16 gemm_cm2 |
+     1.217 ms  41.4%     50x  min     22.5 us  bmm [16384x512x64] scaled-f16 a→scaled-f16 split_strided |
+     0.437 ms  14.9%     50x  min      6.5 us  bmm [16384x512x64] scaled-f16 b→scaled-f16 split_strided |
+
+BENCH bmm 4096x512x256 simt        87.4 us    12.3 TFLOP/s, whole run 86.4 us
+GPU time 4.47 ms
+     4.475 ms 100.0%     50x  min     87.4 us  bmm [4096x512x256] bmm |
+
+BENCH bmm 4096x512x256 strict      54.8 us    19.6 TFLOP/s, whole run 43.4 us
+GPU time 2.95 ms
+     1.807 ms  61.2%     50x  min     34.4 us  bmm [4096x512x256] split-f16 gemm_cm2 |
+     0.663 ms  22.4%     50x  min     11.4 us  bmm [4096x512x256] split-f16 a→split-f16 split_strided |
+     0.484 ms  16.4%     50x  min      9.0 us  bmm [4096x512x256] split-f16 b→split-f16 split_strided |
+
+BENCH bmm 4096x512x256 fast        34.1 us    31.4 TFLOP/s, whole run 23.4 us
+GPU time 1.94 ms
+     0.914 ms  47.2%     50x  min     17.2 us  bmm [4096x512x256] scaled-f16 gemm_cm2 |
+     0.556 ms  28.7%     50x  min      9.2 us  bmm [4096x512x256] scaled-f16 a→scaled-f16 split_strided |
+     0.467 ms  24.1%     50x  min      7.7 us  bmm [4096x512x256] scaled-f16 b→scaled-f16 split_strided |
+
+BENCH bmm 64x512x8192 simt        47.3 us    11.3 TFLOP/s, whole run 45.9 us
+GPU time 2.50 ms
+     2.257 ms  90.4%     50x  min     43.6 us  bmm [64x512x8192] split-k bmm |
+     0.239 ms   9.6%     50x  min      3.7 us  bmm [64x512x8192] reduce bmm_reduce |
+
+BENCH bmm 64x512x8192 strict      48.7 us    11.0 TFLOP/s, whole run 41.7 us
+GPU time 2.61 ms
+     1.292 ms  49.5%     50x  min     24.3 us  bmm [64x512x8192] split-f16 gemm_cm2 |
+     0.900 ms  34.5%     50x  min     16.7 us  bmm [64x512x8192] split-f16 b→split-f16 split_strided |
+     0.415 ms  15.9%     50x  min      7.6 us  bmm [64x512x8192] split-f16 a→split-f16 split_strided |
+
+BENCH bmm 64x512x8192 fast        30.4 us    17.6 TFLOP/s, whole run 22.8 us
+GPU time 1.66 ms
+     0.722 ms  43.5%     50x  min     13.1 us  bmm [64x512x8192] scaled-f16 b→scaled-f16 split_strided |
+     0.537 ms  32.3%     50x  min     10.3 us  bmm [64x512x8192] scaled-f16 gemm_cm2 |
+     0.403 ms  24.2%     50x  min      7.1 us  bmm [64x512x8192] scaled-f16 a→scaled-f16 split_strided |
+
+BENCH bmm 64x1024x8192 simt        85.3 us    12.6 TFLOP/s, whole run 82.6 us
+GPU time 4.42 ms
+     4.064 ms  92.0%     50x  min     79.4 us  bmm [64x1024x8192] split-k bmm |
+     0.353 ms   8.0%     50x  min      6.0 us  bmm [64x1024x8192] reduce bmm_reduce |
+
+BENCH bmm 64x1024x8192 strict      98.1 us    10.9 TFLOP/s, whole run 86.0 us
+GPU time 5.27 ms
+     2.508 ms  47.6%     50x  min     48.7 us  bmm [64x1024x8192] split-f16 gemm_cm2 |
+     1.938 ms  36.8%     50x  min     36.5 us  bmm [64x1024x8192] split-f16 b→split-f16 split_strided |
+     0.826 ms  15.7%     50x  min     12.9 us  bmm [64x1024x8192] split-f16 a→split-f16 split_strided |
+
+BENCH bmm 64x1024x8192 fast        50.6 us    21.2 TFLOP/s, whole run 39.4 us
+GPU time 2.67 ms
+     1.232 ms  46.1%     50x  min     23.8 us  bmm [64x1024x8192] scaled-f16 b→scaled-f16 split_strided |
+     0.833 ms  31.1%     50x  min     15.8 us  bmm [64x1024x8192] scaled-f16 gemm_cm2 |
+     0.610 ms  22.8%     50x  min     10.9 us  bmm [64x1024x8192] scaled-f16 a→scaled-f16 split_strided |
+
+BENCH bmm 4096x1024x64 simt       116.2 us     4.6 TFLOP/s, whole run 117.5 us
+GPU time 5.92 ms
+     5.916 ms 100.0%     50x  min    116.2 us  bmm [4096x1024x64] bmm 
+
+BENCH bmm 4096x1024x64 strict      87.0 us     6.2 TFLOP/s, whole run 74.6 us
+GPU time 4.51 ms
+     2.916 ms  64.7%     50x  min     57.5 us  bmm [4096x1024x64] split-f16 gemm_cm2 
+     0.934 ms  20.7%     50x  min     17.8 us  bmm [4096x1024x64] split-f16 a→split-f16 split_strided 
+     0.657 ms  14.6%     50x  min     11.8 us  bmm [4096x1024x64] split-f16 b→split-f16 split_strided 
+
+BENCH bmm 4096x1024x64 fast        47.8 us    11.2 TFLOP/s, whole run 37.9 us
+GPU time 2.57 ms
+     1.249 ms  48.5%     50x  min     24.4 us  bmm [4096x1024x64] scaled-f16 gemm_cm2 
+     0.734 ms  28.5%     50x  min     13.7 us  bmm [4096x1024x64] scaled-f16 a→scaled-f16 split_strided 
+     0.590 ms  22.9%     50x  min      9.8 us  bmm [4096x1024x64] scaled-f16 b→scaled-f16 split_strided 
+
+BENCH bmm 8192x512x128 simt        93.2 us    11.5 TFLOP/s, whole run 93.1 us
+GPU time 4.79 ms
+     4.792 ms 100.0%     50x  min     93.2 us  bmm [8192x512x128] bmm |
+
+BENCH bmm 8192x512x128 strict      62.8 us    17.1 TFLOP/s, whole run 51.8 us
+GPU time 3.37 ms
+     1.804 ms  53.5%     50x  min     35.6 us  bmm [8192x512x128] split-f16 gemm_cm2 |
+     1.093 ms  32.4%     50x  min     18.4 us  bmm [8192x512x128] split-f16 a→split-f16 split_strided |
+     0.475 ms  14.1%     50x  min      8.7 us  bmm [8192x512x128] split-f16 b→split-f16 split_strided |
+
+BENCH bmm 8192x512x128 fast        36.0 us    29.8 TFLOP/s, whole run 28.4 us
+GPU time 1.94 ms
+     0.838 ms  43.2%     50x  min     15.8 us  bmm [8192x512x128] scaled-f16 gemm_cm2 |
+     0.719 ms  37.1%     50x  min     13.8 us  bmm [8192x512x128] scaled-f16 a→scaled-f16 split_strided |
+     0.380 ms  19.6%     50x  min      6.4 us  bmm [8192x512x128] scaled-f16 b→scaled-f16 split_strided |
+
+BENCH bmm 8192x1024x128 simt       185.9 us    11.6 TFLOP/s, whole run 185.7 us
+GPU time 9.43 ms
+     9.428 ms 100.0%     50x  min    185.9 us  bmm [8192x1024x128] bmm |
+
+BENCH bmm 8192x1024x128 strict     124.4 us    17.3 TFLOP/s, whole run 110.2 us
+GPU time 6.47 ms
+     3.297 ms  50.9%     50x  min     64.3 us  bmm [8192x1024x128] split-f16 gemm_cm2 |
+     2.339 ms  36.1%     50x  min     45.0 us  bmm [8192x1024x128] split-f16 a→split-f16 split_strided |
+     0.838 ms  12.9%     50x  min     15.1 us  bmm [8192x1024x128] split-f16 b→split-f16 split_strided |
+
+BENCH bmm 8192x1024x128 fast        60.8 us    35.3 TFLOP/s, whole run 50.1 us
+GPU time 3.29 ms
+     1.365 ms  41.5%     50x  min     26.2 us  bmm [8192x1024x128] scaled-f16 gemm_cm2 |
+     1.304 ms  39.6%     50x  min     24.0 us  bmm [8192x1024x128] scaled-f16 a→scaled-f16 split_strided |
+     0.622 ms  18.9%     50x  min     10.6 us  bmm [8192x1024x128] scaled-f16 b→scaled-f16 split_strided |
+
+BENCH bmm 4096x256x256 simt        44.2 us    12.1 TFLOP/s, whole run 43.3 us
+GPU time 2.33 ms
+     2.329 ms 100.0%     50x  min     44.2 us  bmm [4096x256x256] bmm |
+
+BENCH bmm 4096x256x256 strict      29.7 us    18.1 TFLOP/s, whole run 25.5 us
+GPU time 1.70 ms
+     1.025 ms  60.3%     50x  min     19.2 us  bmm [4096x256x256] split-f16 gemm_cm2 |
+     0.374 ms  22.0%     50x  min      5.6 us  bmm [4096x256x256] split-f16 a→split-f16 split_strided |
+     0.301 ms  17.7%     50x  min      4.9 us  bmm [4096x256x256] split-f16 b→split-f16 split_strided |
+
+BENCH bmm 4096x256x256 fast        20.7 us    25.9 TFLOP/s, whole run 15.6 us
+GPU time 1.20 ms
+     0.614 ms  51.0%     50x  min     10.6 us  bmm [4096x256x256] scaled-f16 gemm_cm2 |
+     0.332 ms  27.6%     50x  min      5.8 us  bmm [4096x256x256] scaled-f16 a→scaled-f16 split_strided |
+     0.257 ms  21.4%     50x  min      4.3 us  bmm [4096x256x256] scaled-f16 b→scaled-f16 split_strided |
+
+BENCH bmm 2048x64x512 simt        13.8 us     9.8 TFLOP/s, whole run 13.6 us
+GPU time 0.71 ms
+     0.710 ms 100.0%     50x  min     13.8 us  bmm [2048x64x512] bmm |
+
+BENCH bmm 2048x64x512 strict      12.9 us    10.4 TFLOP/s, whole run 13.3 us
+GPU time 0.77 ms
+     0.767 ms 100.0%     50x  min     12.9 us  bmm [2048x64x512] bmm |
+
+BENCH bmm 2048x64x512 fast        14.2 us     9.4 TFLOP/s, whole run 13.6 us
+GPU time 0.79 ms
+     0.787 ms 100.0%     50x  min     14.2 us  bmm [2048x64x512] bmm |
+
+BENCH bmm 64x256x4096 simt        31.4 us     4.3 TFLOP/s, whole run 30.2 us
+GPU time 1.62 ms
+     1.621 ms 100.0%     50x  min     31.4 us  bmm [64x256x4096] bmm 
+
+BENCH bmm 64x256x4096 strict      29.9 us     4.5 TFLOP/s, whole run 30.1 us
+GPU time 1.54 ms
+     1.544 ms 100.0%     50x  min     29.9 us  bmm [64x256x4096] bmm 
+
+BENCH bmm 64x256x4096 fast        29.9 us     4.5 TFLOP/s, whole run 30.1 us
+GPU time 1.54 ms
+     1.543 ms 100.0%     50x  min     29.9 us  bmm [64x256x4096] bmm 
+
+BENCH bmm 4096x256x64 simt        29.9 us     4.5 TFLOP/s, whole run 30.2 us
+GPU time 1.54 ms
+     1.539 ms 100.0%     50x  min     29.9 us  bmm [4096x256x64] bmm 
+
+BENCH bmm 4096x256x64 strict      29.8 us     4.5 TFLOP/s, whole run 30.0 us
+GPU time 1.53 ms
+     1.534 ms 100.0%     50x  min     29.8 us  bmm [4096x256x64] bmm 
+
+BENCH bmm 4096x256x64 fast        29.5 us     4.6 TFLOP/s, whole run 30.0 us
+GPU time 1.54 ms
+     1.538 ms 100.0%     50x  min     29.5 us  bmm [4096x256x64] bmm 
+
+BENCH bmm 4096x256x4096 simt       408.9 us    21.0 TFLOP/s, whole run 403.5 us
+GPU time 20.67 ms
+    20.674 ms 100.0%     50x  min    408.9 us  bmm [4096x256x4096] bmm |
+
+BENCH bmm 4096x256x4096 strict     292.4 us    29.4 TFLOP/s, whole run 288.6 us
+GPU time 14.87 ms
+    13.549 ms  91.1%     50x  min    269.1 us  bmm [4096x256x4096] split-f16 gemm_cm2 |
+     0.666 ms   4.5%     50x  min     11.6 us  bmm [4096x256x4096] split-f16 a→split-f16 split_strided |
+     0.658 ms   4.4%     50x  min     11.8 us  bmm [4096x256x4096] split-f16 b→split-f16 split_strided |
+
+BENCH bmm 4096x256x4096 fast       128.6 us    66.8 TFLOP/s, whole run 126.2 us
+GPU time 6.67 ms
+     5.495 ms  82.4%     50x  min    107.9 us  bmm [4096x256x4096] scaled-f16 gemm_cm2 |
+     0.590 ms   8.8%     50x  min      9.8 us  bmm [4096x256x4096] scaled-f16 b→scaled-f16 split_strided |
+     0.584 ms   8.8%     50x  min     10.9 us  bmm [4096x256x4096] scaled-f16 a→scaled-f16 split_strided |
+
+BENCH bmm 4096x64x4096 simt       123.9 us    17.3 TFLOP/s, whole run 123.9 us
+GPU time 6.28 ms
+     6.279 ms 100.0%     50x  min    123.9 us  bmm [4096x64x4096] bmm |
+
+BENCH bmm 4096x64x4096 strict     113.5 us    18.9 TFLOP/s, whole run 113.2 us
+GPU time 5.91 ms
+     5.172 ms  87.5%     50x  min    101.9 us  bmm [4096x64x4096] split-f16 gemm_cm2 |
+     0.377 ms   6.4%     50x  min      5.7 us  bmm [4096x64x4096] split-f16 b→split-f16 split_strided |
+     0.365 ms   6.2%     50x  min      5.8 us  bmm [4096x64x4096] split-f16 a→split-f16 split_strided |
+
+BENCH bmm 4096x64x4096 fast        92.8 us    23.1 TFLOP/s, whole run 86.7 us
+GPU time 5.07 ms
+     4.041 ms  79.7%     50x  min     78.0 us  bmm [4096x64x4096] scaled-f16 gemm_cm2 |
+     0.527 ms  10.4%     50x  min      7.3 us  bmm [4096x64x4096] scaled-f16 a→scaled-f16 split_strided |
+     0.502 ms   9.9%     50x  min      7.6 us  bmm [4096x64x4096] scaled-f16 b→scaled-f16 split_strided |
+
+BENCH bmm 2048x256x2048 simt       142.7 us    15.1 TFLOP/s, whole run 142.7 us
+GPU time 7.26 ms
+     7.257 ms 100.0%     50x  min    142.7 us  bmm [2048x256x2048] bmm |
+
+BENCH bmm 2048x256x2048 strict      85.4 us    25.1 TFLOP/s, whole run 79.7 us
+GPU time 4.40 ms
+     3.787 ms  86.1%     50x  min     75.2 us  bmm [2048x256x2048] split-f16 gemm_cm2 |
+     0.309 ms   7.0%     50x  min      5.5 us  bmm [2048x256x2048] split-f16 a→split-f16 split_strided |
+     0.302 ms   6.9%     50x  min      4.8 us  bmm [2048x256x2048] split-f16 b→split-f16 split_strided |
+
+BENCH bmm 2048x256x2048 fast        39.8 us    53.9 TFLOP/s, whole run 34.8 us
+GPU time 2.14 ms
+     1.539 ms  72.1%     50x  min     30.1 us  bmm [2048x256x2048] scaled-f16 gemm_cm2 |
+     0.303 ms  14.2%     50x  min      5.2 us  bmm [2048x256x2048] scaled-f16 a→scaled-f16 split_strided |
+     0.293 ms  13.7%     50x  min      4.5 us  bmm [2048x256x2048] scaled-f16 b→scaled-f16 split_strided |
+
+BENCH bmm 2048x64x2048 simt        38.2 us    14.1 TFLOP/s, whole run 38.0 us
+GPU time 1.96 ms
+     1.959 ms 100.0%     50x  min     38.2 us  bmm [2048x64x2048] bmm |
+
+BENCH bmm 2048x64x2048 strict      37.8 us    14.2 TFLOP/s, whole run 33.2 us
+GPU time 1.99 ms
+     1.553 ms  78.2%     50x  min     30.1 us  bmm [2048x64x2048] split-f16 gemm_cm2 |
+     0.229 ms  11.5%     50x  min      4.1 us  bmm [2048x64x2048] split-f16 b→split-f16 split_strided |
+     0.205 ms  10.3%     50x  min      3.5 us  bmm [2048x64x2048] split-f16 a→split-f16 split_strided |
+
+BENCH bmm 2048x64x2048 fast        22.6 us    23.8 TFLOP/s, whole run 20.3 us
+GPU time 1.27 ms
+     0.894 ms  70.3%     50x  min     16.2 us  bmm [2048x64x2048] scaled-f16 gemm_cm2 |
+     0.197 ms  15.5%     50x  min      3.4 us  bmm [2048x64x2048] scaled-f16 a→scaled-f16 split_strided |
+     0.181 ms  14.2%     50x  min      3.0 us  bmm [2048x64x2048] scaled-f16 b→scaled-f16 split_strided |
+
+BENCH bmm 1024x256x1024 simt        44.4 us    12.1 TFLOP/s, whole run 44.2 us
+GPU time 2.25 ms
+     2.251 ms 100.0%     50x  min     44.4 us  bmm [1024x256x1024] bmm |
+
+BENCH bmm 1024x256x1024 strict      30.6 us    17.5 TFLOP/s, whole run 25.3 us
+GPU time 1.70 ms
+     1.068 ms  62.8%     50x  min     20.2 us  bmm [1024x256x1024] split-f16 gemm_cm2 |
+     0.334 ms  19.7%     50x  min      5.5 us  bmm [1024x256x1024] split-f16 a→split-f16 split_strided |
+     0.297 ms  17.5%     50x  min      4.9 us  bmm [1024x256x1024] split-f16 b→split-f16 split_strided |
+
+BENCH bmm 1024x256x1024 fast        20.5 us    26.2 TFLOP/s, whole run 16.3 us
+GPU time 1.25 ms
+     0.637 ms  51.0%     50x  min     11.6 us  bmm [1024x256x1024] scaled-f16 gemm_cm2 |
+     0.314 ms  25.2%     50x  min      4.6 us  bmm [1024x256x1024] scaled-f16 a→scaled-f16 split_strided |
+     0.297 ms  23.8%     50x  min      4.3 us  bmm [1024x256x1024] scaled-f16 b→scaled-f16 split_strided |
+
+BENCH bmm 1024x64x1024 simt        13.7 us     9.8 TFLOP/s, whole run 13.3 us
+GPU time 0.72 ms
+     0.722 ms 100.0%     50x  min     13.7 us  bmm [1024x64x1024] bmm |
+
+BENCH bmm 1024x64x1024 strict      13.6 us     9.9 TFLOP/s, whole run 13.8 us
+GPU time 0.72 ms
+     0.716 ms 100.0%     50x  min     13.6 us  bmm [1024x64x1024] bmm |
+
+BENCH bmm 1024x64x1024 fast        13.7 us     9.8 TFLOP/s, whole run 13.7 us
+GPU time 0.71 ms
+     0.711 ms 100.0%     50x  min     13.7 us  bmm [1024x64x1024] bmm |
+
+BENCH bmm 512x256x512 simt        31.7 us     4.2 TFLOP/s, whole run 32.4 us
+GPU time 1.69 ms
+     1.694 ms 100.0%     50x  min     31.7 us  bmm [512x256x512] bmm 
+
+BENCH bmm 512x256x512 strict      31.0 us     4.3 TFLOP/s, whole run 31.2 us
+GPU time 1.63 ms
+     1.630 ms 100.0%     50x  min     31.0 us  bmm [512x256x512] bmm 
+
+BENCH bmm 512x256x512 fast        31.1 us     4.3 TFLOP/s, whole run 31.3 us
+GPU time 1.62 ms
+     1.616 ms 100.0%     50x  min     31.1 us  bmm [512x256x512] bmm 
+
+BENCH bmm 512x64x512 simt         9.6 us     3.5 TFLOP/s, whole run 9.7 us
+GPU time 0.52 ms
+     0.521 ms 100.0%     50x  min      9.6 us  bmm [512x64x512] bmm 
+
+BENCH bmm 512x64x512 strict       9.4 us     3.6 TFLOP/s, whole run 9.7 us
+GPU time 0.53 ms
+     0.528 ms 100.0%     50x  min      9.4 us  bmm [512x64x512] bmm 
+
+BENCH bmm 512x64x512 fast         9.7 us     3.5 TFLOP/s, whole run 9.8 us
+GPU time 0.57 ms
+     0.566 ms 100.0%     50x  min      9.7 us  bmm [512x64x512] bmm 
+
+BENCH bmm 16384x512x128 simt       167.4 us    12.8 TFLOP/s, whole run 166.5 us
+GPU time 8.48 ms
+     8.483 ms 100.0%     50x  min    167.4 us  bmm [16384x512x128] bmm |
+
+BENCH bmm 16384x512x128 strict     140.7 us    15.3 TFLOP/s, whole run 136.6 us
+GPU time 7.21 ms
+     3.438 ms  47.7%     50x  min     67.5 us  bmm [16384x512x128] split-f16 gemm_cm2 |
+     3.273 ms  45.4%     50x  min     64.3 us  bmm [16384x512x128] split-f16 a→split-f16 split_strided |
+     0.501 ms   6.9%     50x  min      8.9 us  bmm [16384x512x128] split-f16 b→split-f16 split_strided |
+
+BENCH bmm 16384x512x128 fast        54.4 us    39.5 TFLOP/s, whole run 48.7 us
+GPU time 2.93 ms
+     1.349 ms  46.0%     50x  min     25.9 us  bmm [16384x512x128] scaled-f16 gemm_cm2 |
+     1.192 ms  40.6%     50x  min     22.0 us  bmm [16384x512x128] scaled-f16 a→scaled-f16 split_strided |
+     0.393 ms  13.4%     50x  min      6.6 us  bmm [16384x512x128] scaled-f16 b→scaled-f16 split_strided |
+
+BENCH bmm 256x256x256 simt        17.1 us     2.0 TFLOP/s, whole run 18.0 us
+GPU time 0.92 ms
+     0.918 ms 100.0%     50x  min     17.1 us  bmm [256x256x256] bmm 
+
+BENCH bmm 256x256x256 strict      17.5 us     1.9 TFLOP/s, whole run 17.9 us
+GPU time 0.91 ms
+     0.907 ms 100.0%     50x  min     17.5 us  bmm [256x256x256] bmm 
+
+BENCH bmm 256x256x256 fast        17.7 us     1.9 TFLOP/s, whole run 18.0 us
+GPU time 0.92 ms
+     0.918 ms 100.0%     50x  min     17.7 us  bmm [256x256x256] bmm 
+
+BENCH bmm 197x64x197 simt         6.9 us     0.7 TFLOP/s, whole run 7.1 us
+GPU time 0.40 ms
+     0.404 ms 100.0%     50x  min      6.9 us  bmm [197x64x197] bmm 
+
+BENCH bmm 197x64x197 strict       5.3 us     0.9 TFLOP/s, whole run 6.1 us
+GPU time 0.35 ms
+     0.349 ms 100.0%     50x  min      5.3 us  bmm [197x64x197] bmm 
+
+BENCH bmm 197x64x197 fast         5.5 us     0.9 TFLOP/s, whole run 6.2 us
+GPU time 0.34 ms
+     0.340 ms 100.0%     50x  min      5.5 us  bmm [197x64x197] bmm 
+
+BENCH bmm 4096x64x256 simt        13.2 us    10.2 TFLOP/s, whole run 13.2 us
+GPU time 0.71 ms
+     0.711 ms 100.0%     50x  min     13.2 us  bmm [4096x64x256] bmm |
+
+BENCH bmm 4096x64x256 strict      13.4 us    10.0 TFLOP/s, whole run 13.4 us
+GPU time 0.71 ms
+     0.707 ms 100.0%     50x  min     13.4 us  bmm [4096x64x256] bmm |
+
+BENCH bmm 4096x64x256 fast        13.6 us     9.9 TFLOP/s, whole run 12.9 us
+GPU time 0.71 ms
+     0.715 ms 100.0%     50x  min     13.6 us  bmm [4096x64x256] bmm |
+
+BENCH bmm 4096x512x64 simt        58.8 us     4.6 TFLOP/s, whole run 59.0 us
+GPU time 2.97 ms
+     2.972 ms 100.0%     50x  min     58.8 us  bmm [4096x512x64] bmm 
+
+BENCH bmm 4096x512x64 strict      47.6 us     5.6 TFLOP/s, whole run 41.8 us
+GPU time 2.60 ms
+     1.579 ms  60.8%     50x  min     30.4 us  bmm [4096x512x64] split-f16 gemm_cm2 
+     0.604 ms  23.3%     50x  min      9.8 us  bmm [4096x512x64] split-f16 a→split-f16 split_strided 
+     0.414 ms  15.9%     50x  min      7.4 us  bmm [4096x512x64] split-f16 b→split-f16 split_strided 
+
+BENCH bmm 4096x512x64 fast        27.7 us     9.7 TFLOP/s, whole run 22.8 us
+GPU time 1.61 ms
+     0.761 ms  47.4%     50x  min     14.0 us  bmm [4096x512x64] scaled-f16 gemm_cm2 
+     0.466 ms  29.0%     50x  min      7.9 us  bmm [4096x512x64] scaled-f16 a→scaled-f16 split_strided 
+     0.380 ms  23.6%     50x  min      5.9 us  bmm [4096x512x64] scaled-f16 b→scaled-f16 split_strided 
+
+BENCH bmm 1024x128x1024 simt        24.0 us    11.2 TFLOP/s, whole run 24.0 us
+GPU time 1.30 ms
+     1.302 ms 100.0%     50x  min     24.0 us  bmm [1024x128x1024] bmm |
+
+BENCH bmm 1024x128x1024 strict      24.4 us    11.0 TFLOP/s, whole run 18.3 us
+GPU time 1.36 ms
+     0.732 ms  53.9%     50x  min     13.7 us  bmm [1024x128x1024] split-f16 gemm_cm2 |
+     0.318 ms  23.4%     50x  min      5.2 us  bmm [1024x128x1024] split-f16 a→split-f16 split_strided |
+     0.309 ms  22.7%     50x  min      5.5 us  bmm [1024x128x1024] split-f16 b→split-f16 split_strided |
+
+BENCH bmm 1024x128x1024 fast        18.3 us    14.7 TFLOP/s, whole run 12.9 us
+GPU time 1.05 ms
+     0.462 ms  43.9%     50x  min      8.2 us  bmm [1024x128x1024] scaled-f16 gemm_cm2 |
+     0.295 ms  28.1%     50x  min      5.0 us  bmm [1024x128x1024] scaled-f16 b→scaled-f16 split_strided |
+     0.293 ms  27.9%     50x  min      5.2 us  bmm [1024x128x1024] scaled-f16 a→scaled-f16 split_strided |
+
+BENCH bmm 512x512x512 simt        58.9 us     4.6 TFLOP/s, whole run 59.7 us
+GPU time 3.03 ms
+     3.030 ms 100.0%     50x  min     58.9 us  bmm [512x512x512] bmm 
+
+BENCH bmm 512x512x512 strict      48.2 us     5.6 TFLOP/s, whole run 41.3 us
+GPU time 2.56 ms
+     1.722 ms  67.3%     50x  min     33.5 us  bmm [512x512x512] split-f16 gemm_cm2 
+     0.444 ms  17.4%     50x  min      7.7 us  bmm [512x512x512] split-f16 a→split-f16 split_strided 
+     0.392 ms  15.3%     50x  min      6.9 us  bmm [512x512x512] split-f16 b→split-f16 split_strided 
+
+BENCH bmm 512x512x512 fast        29.2 us     9.2 TFLOP/s, whole run 22.9 us
+GPU time 1.62 ms
+     0.839 ms  51.7%     50x  min     15.8 us  bmm [512x512x512] scaled-f16 gemm_cm2 
+     0.401 ms  24.7%     50x  min      6.9 us  bmm [512x512x512] scaled-f16 a→scaled-f16 split_strided 
+     0.384 ms  23.6%     50x  min      6.5 us  bmm [512x512x512] scaled-f16 b→scaled-f16 split_strided 
+
+BENCH bmm 2048x64x1024 simt        21.7 us    12.4 TFLOP/s, whole run 21.7 us
+GPU time 1.12 ms
+     1.124 ms 100.0%     50x  min     21.7 us  bmm [2048x64x1024] bmm |
+
+BENCH bmm 2048x64x1024 strict      21.9 us    12.3 TFLOP/s, whole run 19.7 us
+GPU time 1.25 ms
+     0.845 ms  67.8%     50x  min     15.8 us  bmm [2048x64x1024] split-f16 gemm_cm2 |
+     0.203 ms  16.3%     50x  min      2.8 us  bmm [2048x64x1024] split-f16 b→split-f16 split_strided |
+     0.198 ms  15.9%     50x  min      3.2 us  bmm [2048x64x1024] split-f16 a→split-f16 split_strided |
+
+BENCH bmm 2048x64x1024 fast        15.8 us    17.0 TFLOP/s, whole run 13.5 us
+GPU time 0.93 ms
+     0.528 ms  57.0%     50x  min      9.6 us  bmm [2048x64x1024] scaled-f16 gemm_cm2 |
+     0.199 ms  21.5%     50x  min      2.8 us  bmm [2048x64x1024] scaled-f16 b→scaled-f16 split_strided |
+     0.199 ms  21.5%     50x  min      3.4 us  bmm [2048x64x1024] scaled-f16 a→scaled-f16 split_strided |
+
+BENCH bmm 8192x256x64 simt        36.3 us     7.4 TFLOP/s, whole run 35.9 us
+GPU time 1.85 ms
+     1.847 ms 100.0%     50x  min     36.3 us  bmm [8192x256x64] bmm |
+
+BENCH bmm 8192x256x64 strict      33.4 us     8.0 TFLOP/s, whole run 27.5 us
+GPU time 1.87 ms
+     0.970 ms  52.0%     50x  min     18.4 us  bmm [8192x256x64] split-f16 gemm_cm2 |
+     0.595 ms  31.9%     50x  min     10.2 us  bmm [8192x256x64] split-f16 a→split-f16 split_strided |
+     0.300 ms  16.1%     50x  min      4.9 us  bmm [8192x256x64] split-f16 b→split-f16 split_strided |
+
+BENCH bmm 8192x256x64 fast        21.0 us    12.8 TFLOP/s, whole run 16.7 us
+GPU time 1.25 ms
+     0.545 ms  43.4%     50x  min      9.7 us  bmm [8192x256x64] scaled-f16 gemm_cm2 |
+     0.441 ms  35.1%     50x  min      7.6 us  bmm [8192x256x64] scaled-f16 a→scaled-f16 split_strided |
+     0.269 ms  21.5%     50x  min      3.8 us  bmm [8192x256x64] scaled-f16 b→scaled-f16 split_strided |
+
+BENCH bmm 64x256x8192 simt        36.2 us     7.4 TFLOP/s, whole run 36.3 us
+GPU time 1.87 ms
+     1.869 ms 100.0%     50x  min     36.2 us  bmm [64x256x8192] bmm |
+
+BENCH bmm 64x256x8192 strict      29.4 us     9.1 TFLOP/s, whole run 25.0 us
+GPU time 1.63 ms
+     0.813 ms  49.8%     50x  min     14.8 us  bmm [64x256x8192] split-f16 gemm_cm2 |
+     0.513 ms  31.4%     50x  min      9.1 us  bmm [64x256x8192] split-f16 b→split-f16 split_strided |
+     0.307 ms  18.8%     50x  min      5.5 us  bmm [64x256x8192] split-f16 a→split-f16 split_strided |
+
+BENCH bmm 64x256x8192 fast        19.6 us    13.7 TFLOP/s, whole run 15.0 us
+GPU time 1.15 ms
+     0.430 ms  37.4%     50x  min      7.5 us  bmm [64x256x8192] scaled-f16 b→scaled-f16 split_strided |
+     0.412 ms  35.8%     50x  min      7.5 us  bmm [64x256x8192] scaled-f16 gemm_cm2 |
+     0.308 ms  26.8%     50x  min      4.6 us  bmm [64x256x8192] scaled-f16 a→scaled-f16 split_strided |
+
+BENCH bmm 256x64x256 simt         5.6 us     1.5 TFLOP/s, whole run 6.0 us
+GPU time 0.33 ms
+     0.327 ms 100.0%     50x  min      5.6 us  bmm [256x64x256] bmm 
+
+BENCH bmm 256x64x256 strict       5.3 us     1.6 TFLOP/s, whole run 5.4 us
+GPU time 0.34 ms
+     0.338 ms 100.0%     50x  min      5.3 us  bmm [256x64x256] bmm 
+
+BENCH bmm 256x64x256 fast         5.3 us     1.6 TFLOP/s, whole run 5.4 us
+GPU time 0.33 ms
+     0.329 ms 100.0%     50x  min      5.3 us  bmm [256x64x256] bmm 
+
+BENCH bmm 8192x2048x64 simt       218.3 us     9.8 TFLOP/s, whole run 217.8 us
+GPU time 11.12 ms
+    10.825 ms  97.4%     50x  min    214.4 us  bmm [8192x2048x64] split-k bmm |
+     0.291 ms   2.6%     50x  min      4.0 us  bmm [8192x2048x64] reduce bmm_reduce |
+
+BENCH bmm 8192x2048x64 strict     417.2 us     5.1 TFLOP/s, whole run 388.7 us
+GPU time 21.12 ms
+    12.145 ms  57.5%     50x  min    240.8 us  bmm [8192x2048x64] split-f16 a→split-f16 split_strided |
+     7.532 ms  35.7%     50x  min    149.0 us  bmm [8192x2048x64] split-f16 gemm_cm2 |
+     1.441 ms   6.8%     50x  min     27.4 us  bmm [8192x2048x64] split-f16 b→split-f16 split_strided |
+
+BENCH bmm 8192x2048x64 fast       282.2 us     7.6 TFLOP/s, whole run 257.7 us
+GPU time 14.34 ms
+    10.284 ms  71.7%     50x  min    204.0 us  bmm [8192x2048x64] scaled-f16 a→scaled-f16 split_strided |
+     2.747 ms  19.2%     50x  min     52.9 us  bmm [8192x2048x64] scaled-f16 gemm_cm2 |
+     1.308 ms   9.1%     50x  min     25.2 us  bmm [8192x2048x64] scaled-f16 b→scaled-f16 split_strided |
+
+Vulkan pipelines: 0 created in 0.0 s wall, 0.0 s summed, longest 0.0 s (); 0 cache seeds of 0 MB in 0.0 s; 0 save steps in 0.0 s
+[37m  Finished:    Sharplight.Vulkan.Tests (ID = '5c83c914bc0629d54c9a7a3d3db4b2297203010d6597abbf09e2ba5b74937ec0')
+[0m[37m=== TEST EXECUTION SUMMARY ===
+[0m[37m   Sharplight.Vulkan.Tests  Total: 42, Errors: 0, Failed: 0, Skipped: 0, Not Run: 0, Time: 68.987s
+[0m[0m
