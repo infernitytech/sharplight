@@ -44,6 +44,12 @@ public interface ICompiledSegment : IDisposable
     /// before it reads an output or takes an input), so the host can do other work meanwhile. The default is false.
     /// </summary>
     public bool ExecutesAsynchronously => false;
+    /// <summary>
+    /// Whether the segment can run (<see cref="Execute(RunParameters)"/>, <see cref="SetInput"/>, <see cref="GetOutput"/>). False for a
+    /// segment compiled for a device profile without the device (offline precompilation): its kernels exist, nothing else, so callers
+    /// that only compile (precompilation) skip their run-time setup for it, and running it fails. The default is true.
+    /// </summary>
+    public bool CanExecute => true;
     /// <summary>Where the most recent execution spent its time (diagnostics). The default reports zeros.</summary>
     public SegmentRunTimings LastRunTimings => default;
 }
