@@ -107,7 +107,8 @@ internal static partial class QwenVisionHfMapping
         }
 
         md[a + "rope.base"] = theta;
-        AddPreprocessorConfig(c, md, a);
+        // transformers 5 folders (tomaarsen's ColQwen3-VL-Embedding) keep the image processor only in processor_config.json.
+        AddProcessorConfig(c, md, a);
     }
 
     /// <summary>Image preprocessing from <c>preprocessor_config.json</c> (normalization and pixel bounds), over the defaults already in <paramref name="md"/>.</summary>

@@ -199,4 +199,12 @@ internal static class HfArchitectureMappings
     /// <summary>The mapping for a <c>model_type</c>, or null.</summary>
     public static IHfArchitectureMapping? Find(string? modelType)
         => modelType != null && s_byModelType.TryGetValue(modelType, out var m) ? m : null;
+
+    /// <summary>
+    /// The mapping of a checkpoint: by its <c>model_type</c>, except for checkpoints whose model type names their backbone rather than what
+    /// they are (<c>qwen3_vl</c> visual retrievers, <see cref="VisualRetrievalHfMapping.IsQwen3VlRetriever"/>).
+    /// </summary>
+    /// <param name="config">The checkpoint's config (its directory is read for sentence-transformers modules).</param>
+    public static IHfArchitectureMapping? Find(HfConfig config)
+        => VisualRetrievalHfMapping.IsQwen3VlRetriever(config) ? Find("colpali") : Find(config.ModelType);
 }
