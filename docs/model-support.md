@@ -1127,9 +1127,12 @@ tiny-random-minicpmv4_7 and -4x (`mk_tiny_minicpmv.py --v47`; references `siglip
 GGUFs from llama.cpp HEAD's converter with `--no-mtp`) vs transformers (`Tiny_vl_gguf_mmproj_image_prompt_matches_transformers`: embeddings 1e-6,
 the processor's prompt, every row's positions, logits, greedy; CPU and Vulkan) and MiniCPM-V 4.7-1B (F16 + mmproj; `MiniCpmVVisionTests`): the
 positions of the whole prompt and 64 greedy tokens identical to transformers 5.24 in float32 (`minicpmv_reference.py`, `--4x` for the 4x mmproj)
-for the moon image at 448×448, 896×448 and 700×448 (16x) and 448×448, 896×448 (4x), CPU and Vulkan; with the 16x mmproj the text also equals
+for the moon image at 448×448, 896×448 and 700×448 (16x) and 448×448, 896×448 (4x), CPU, CUDA and Vulkan; with the 16x mmproj the text also equals
 llama-mtmd-cli's on 448×448 and 896×448 (the GGUF's template has thinking hard-disabled, so no template copy is needed), with the 4x mmproj
-llama.cpp leaves the transformers text after 41 and 5 tokens. Not checked: MiniCPM-V 4.7 35B-A3B (QWEN35MOE).
+llama.cpp leaves the transformers text after 41 and 5 tokens. One exception on an RTX 4090 (Vulkan): 16x 448×448 takes the other token of the near
+tie at greedy step 36 ("section" over "distribution"), against transformers and llama-mtmd-cli alike (#296 below, #503). An RTX PRO 6000 Blackwell
+keeps the token (Vulkan, embeddings 7.8e-3 relative rms, 1.26e-2 on the 4090; CUDA 1.9e-3), as does its host's RADV iGPU (5e-5). Both tests allow that
+one token on a GPU within 0.02 logits and go on from the reference's; the rest must be equal. Not checked: MiniCPM-V 4.7 35B-A3B (QWEN35MOE).
 
 **minicpmv4_7 safetensors (#258, 2026-11-29).** The HF checkpoints (`model_type` `minicpmv4_7`, `MiniCPMV4_7ForConditionalGeneration`) import
 through the 4.6 mapping (`MiniCpmV46HfMapping`, `MiniCpmVVisionHfMapping`): transformers 5.24's `minicpmv4_7` config, processor and tower are

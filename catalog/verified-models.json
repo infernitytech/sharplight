@@ -4877,9 +4877,10 @@
       ],
       "verification": {
         "reference": "transformers, llama.cpp",
-        "summary": "64 greedy tokens and the canvas M-RoPE positions of every prompt row identical to transformers 5.24 (float32) for three image sizes (the overview alone; overview \u002B 1x2 slices), with the 16x and the 4x mmproj, CPU and GPU; the 16x text also identical to llama-mtmd-cli (HEAD ed2153e); tiny MiniCPM-V 4.7 towers (16x and 4x) vs transformers; the BF16 safetensors (#258): 64 greedy tokens and the canvas positions identical to transformers in float32 on the same weights for the three sizes, 16x and (downsample_mode 4x) 4x (CPU); tiny MiniCPM-V 4.7 checkpoints (16x, 4x and a Qwen3.5-MoE text model in the 35B-A3B\u0027s fused-expert layout) vs transformers from safetensors",
+        "summary": "64 greedy tokens and the canvas M-RoPE positions of every prompt row identical to transformers 5.24 (float32) for three image sizes (the overview alone; overview \u002B 1x2 slices), with the 16x and the 4x mmproj, CPU, CUDA and Vulkan; the 16x text also identical to llama-mtmd-cli (HEAD ed2153e), except that on an RTX 4090 over Vulkan the 16x mmproj\u0027s 448x448 case takes the other token of a 0.03-logit near tie at greedy step 36, the rest is the same (CUDA and Vulkan on an RTX PRO 6000 Blackwell keep the token); tiny MiniCPM-V 4.7 towers (16x and 4x) vs transformers; the BF16 safetensors (#258): 64 greedy tokens and the canvas positions identical to transformers in float32 on the same weights for the three sizes, 16x and (downsample_mode 4x) 4x (CPU); tiny MiniCPM-V 4.7 checkpoints (16x, 4x and a Qwen3.5-MoE text model in the 35B-A3B\u0027s fused-expert layout) vs transformers from safetensors",
         "providers": [
           "CPU",
+          "CUDA",
           "Vulkan"
         ],
         "date": "2026-11-27",
@@ -4892,7 +4893,7 @@
           "cells": {
             "repositories": "openbmb/MiniCPM-V-4.7-1B-gguf, openbmb/MiniCPM-V-4.7-1B",
             "formats": "GGUF F16 \u002B mmproj (BF16; 16x and 4x), safetensors (BF16)",
-            "verification": "64 greedy tokens and the canvas positions identical to transformers (three sizes, 16x and 4x mmproj, CPU and GPU) and, with the 16x mmproj, to llama-mtmd-cli; tiny MiniCPM-V 4.7 towers vs transformers; safetensors: 64 greedy tokens and the canvas positions identical to transformers on the same weights (three sizes, 16x and 4x; CPU, CUDA and Vulkan, where one 16x case takes the other token of a 0.03-logit near tie)",
+            "verification": "64 greedy tokens and the canvas positions identical to transformers (three sizes, 16x and 4x mmproj; CPU, CUDA and Vulkan, where on an RTX 4090 the 16x 448x448 case takes the other token of a 0.03-logit near tie) and, with the 16x mmproj, to llama-mtmd-cli (same tie); tiny MiniCPM-V 4.7 towers vs transformers; safetensors: 64 greedy tokens and the canvas positions identical to transformers on the same weights (three sizes, 16x and 4x; CPU, CUDA and Vulkan, where one 16x case takes the other token of a 0.03-logit near tie)",
             "notes": "llama.cpp places the image\u0027s separator tokens and the text after it differently from transformers (its 4x text diverges); MiniCPM-V 4.7 35B-A3B (Qwen3.5-MoE text) only checked on a tiny checkpoint of its layout"
           }
         }
