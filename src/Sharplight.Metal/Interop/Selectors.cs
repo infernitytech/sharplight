@@ -78,6 +78,12 @@ internal static class Selectors
     /// <summary><c>newLibraryWithSource:options:error:</c>.</summary>
     internal static readonly nint NewLibraryWithSource = ObjCRuntime.RegisterSelector("newLibraryWithSource:options:error:");
 
+    /// <summary><c>newLibraryWithData:error:</c> (a metallib in a dispatch data object).</summary>
+    internal static readonly nint NewLibraryWithData = ObjCRuntime.RegisterSelector("newLibraryWithData:error:");
+
+    /// <summary><c>architecture</c> (MTLDevice, macOS 14: an <c>MTLArchitecture</c>).</summary>
+    internal static readonly nint Architecture = ObjCRuntime.RegisterSelector("architecture");
+
     /// <summary><c>newFunctionWithName:</c>.</summary>
     internal static readonly nint NewFunctionWithName = ObjCRuntime.RegisterSelector("newFunctionWithName:");
 

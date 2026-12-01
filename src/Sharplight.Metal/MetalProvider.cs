@@ -113,6 +113,10 @@ public sealed class MetalProvider(MetalProviderOptions? options = null) : IExecu
     /// <remarks>
     /// Runs the workload on a compile-only device of the profile, which lowers every segment and compiles its kernels to MSL exactly as an
     /// opened device with that profile would, on any operating system. The kernels of the model are the entries <c>kernel/&lt;content hash&gt;</c>.
+    /// Where Apple's Metal toolchain is installed (Xcode, or <c>xcodebuild -downloadComponent MetalToolchain</c>; see <see cref="MetalToolchain"/>),
+    /// each kernel also gets its metallib (<c>metallib/&lt;content hash&gt;</c>, built in parallel), from which loads create the kernel's
+    /// library without compiling its MSL; metallibs stored with the model are reused. Elsewhere (Linux, Macs without the toolchain) the set
+    /// holds the MSL only.
     /// </remarks>
     public Task<PortableCodeSet> CompilePortableAsync(PortableCompilationRequest request, CancellationToken cancellationToken = default)
     {
@@ -132,14 +136,38 @@ public sealed class MetalProvider(MetalProviderOptions? options = null) : IExecu
             using var device = new MetalProfileDevice(profile, request.DeviceOptions ?? new DeviceOptions());
             var artifacts = new CompilationArtifacts(request.Stored);
             request.Workload(device, artifacts, cancellationToken);
-            return artifacts.PortableCodeFor(device);
+            var portable = artifacts.PortableCodeFor(device);
+            var codeTarget = device.ArtifactTargets.Single(t => t.Tier == ArtifactTiers.Code);
+            var stored = request.Stored is { } store ? CompilationArtifacts.Matching(store, device, codeTarget) : [];
+            var toolchain = MetalToolchain.Default;
+            if (toolchain is null && DiagnosticSwitches.LoadTiming)
+            {
+                Console.Error.WriteLine($"[mtl] portable stage without metallibs: {MetalToolchain.MissingReason}");
+            }
+
+            return MetalLibraries.AddTo(portable, key => Lookup(stored, key), toolchain is null ? null : toolchain.Compile, Console.Error.WriteLine, cancellationToken);
         }, cancellationToken, TaskCreationOptions.LongRunning | TaskCreationOptions.DenyChildAttach, TaskScheduler.Default);
+    }
+
+    private static ReadOnlyMemory<byte>? Lookup(IReadOnlyList<StoredArtifactSet> sets, string key)
+    {
+        foreach (var set in sets)
+        {
+            if (set.Entries.TryGet(key, out var data))
+            {
+                return data;
+            }
+        }
+
+        return null;
     }
 
     /// <inheritdoc />
     /// <remarks>
     /// Compiles the pipeline of every kernel into one <c>MTLBinaryArchive</c> (entry <c>metal/binary_archive</c>): GPU machine code for this
-    /// GPU and OS build, which later loads pass to pipeline creation so that Metal skips its backend compiler. Empty when
+    /// GPU architecture and OS build, which later loads pass to pipeline creation so that Metal skips its backend compiler. The kernels'
+    /// libraries (from their metallibs where <paramref name="portable"/> has them) and pipelines are compiled in parallel first; adding them
+    /// to the archive, which is not thread-safe, then finds them in Metal's compiler cache. Empty when
     /// <see cref="DeviceFeatures.KernelBinaries"/> is disabled for the device.
     /// </remarks>
     public Task<DeviceCodeSet> CompileDeviceSpecificAsync(IComputeDevice device, PortableCodeSet portable, CancellationToken cancellationToken = default)

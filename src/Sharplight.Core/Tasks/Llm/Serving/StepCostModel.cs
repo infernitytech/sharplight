@@ -20,17 +20,23 @@ internal sealed class StepCostModel
     private int _seen;
     private double _fixed, _perRow, _copy;
     private readonly bool _frozen;
+    private readonly bool _keepOutliers;
 
     /// <param name="fixedMs">Prior cost of a step without rows (launch overhead, weights streamed once), in milliseconds.</param>
     /// <param name="perRowMs">Prior cost of one more row in a step, in milliseconds.</param>
     /// <param name="copyMs">Prior cost of copying one slot's recurrent state (a snapshot or its restore), in milliseconds.</param>
     /// <param name="frozen">Keep the priors whatever is observed (deterministic scheduling for tests).</param>
-    public StepCostModel(double fixedMs = 2.0, double perRowMs = 0.01, double copyMs = 0.2, bool frozen = false)
+    /// <param name="keepOutliers">
+    /// Fit every step, also those far slower than predicted (for callers that take the first runs' surcharge out themselves: a device
+    /// whose rows are expensive must not have its prompt steps left out as outliers of the decode steps' fit).
+    /// </param>
+    public StepCostModel(double fixedMs = 2.0, double perRowMs = 0.01, double copyMs = 0.2, bool frozen = false, bool keepOutliers = false)
     {
         _fixed = fixedMs;
         _perRow = perRowMs;
         _copy = copyMs;
         _frozen = frozen;
+        _keepOutliers = keepOutliers;
     }
 
     /// <summary>Estimated milliseconds of a step regardless of its rows.</summary>
@@ -41,6 +47,8 @@ internal sealed class StepCostModel
     public double CopyMs => _copy;
     /// <summary>Steps observed (outliers included).</summary>
     public int Seen => _seen;
+    /// <summary>Whether the fit replaced the prior (at least the warm-up's steps were observed).</summary>
+    public bool Warm => _seen >= Warmup;
 
     /// <summary>Estimated milliseconds of a step of <paramref name="rows"/> rows.</summary>
     public double StepMs(int rows) => _fixed + _perRow * rows;
@@ -51,7 +59,7 @@ internal sealed class StepCostModel
     public void Observe(int rows, double ms)
     {
         _seen++;
-        if (_frozen || rows <= 0 || ms <= 0 || (_seen > Warmup && ms > OutlierFactor * StepMs(rows) + 1))
+        if (_frozen || rows <= 0 || ms <= 0 || (!_keepOutliers && _seen > Warmup && ms > OutlierFactor * StepMs(rows) + 1))
         {
             return;
         }

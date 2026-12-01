@@ -306,7 +306,7 @@ internal sealed unsafe class WeightUploader : IDisposable
         _slot = (_slot + 1) % _created;
         _fill = 0;
         var next = _fences[_slot];
-        _dev.Api.vkWaitForFences(1, &next, true, ulong.MaxValue).CheckResult();
+        _dev.CheckDevice(_dev.Api.vkWaitForFences(1, &next, true, ulong.MaxValue));
     }
 
     /// <summary>Frees the staging memory, command buffers and fences. Callers must have completed or abandoned the uploads.</summary>

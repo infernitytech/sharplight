@@ -3,6 +3,7 @@ using System.Globalization;
 using Sharplight.Runtime;
 using Sharplight.Shaders;
 using Sharplight.Shaders.Lowering;
+using Sharplight.Storage;
 
 namespace Sharplight.Vulkan;
 
@@ -18,7 +19,7 @@ internal sealed class SpirvCodeGenerator
     public const string CodeKind = "spirv";
 
     public SpirvCodeGenerator(int subgroupSize, long maxSharedMemory, IReadOnlySet<string> enabledFeatures, double submissionBudgetMs, int concurrentWorkgroups,
-        int computeUnits, bool crossWorkgroupFences, int maxWorkgroupThreads)
+        int computeUnits, bool crossWorkgroupFences, int maxWorkgroupThreads, StorageLayout? storage = null)
     {
         ConcurrentWorkgroups = concurrentWorkgroups;
         ComputeUnits = computeUnits;
@@ -28,7 +29,7 @@ internal sealed class SpirvCodeGenerator
         MaxSharedMemory = maxSharedMemory;
         EnabledFeatures = enabledFeatures;
         SubmissionBudgetMs = submissionBudgetMs;
-        Compiler = new SlangCompiler();
+        Compiler = new SlangCompiler(null, storage);
     }
 
     /// <summary>The Slang profile of every kernel (<c>spirv_1_6</c>).</summary>

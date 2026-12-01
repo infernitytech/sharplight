@@ -74,7 +74,8 @@ internal sealed class VisualDocumentEmbedderClient : IVisualDocumentEmbedder, IT
     {
         model.Architectures.TryFindMultimodal(model.Definition.Architecture, out var multimodal);
         var o = model.Options;
-        return VisionEncoder.Create(model.Definition, [.. o.Devices], o.Fallback, null, o.CompileDisabledFeatures(), model.Artifacts.For, multimodal, o.CompileMatrixPrecision());
+        return VisionEncoder.Create(model.Definition, [.. o.Devices], o.Fallback, null, o.CompileDisabledFeatures(), model.Artifacts.For, multimodal, o.CompileMatrixPrecision(),
+            model.CancellationToken);
     }
 
     public TaskClientMetadata Metadata { get; }

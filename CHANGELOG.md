@@ -5,6 +5,11 @@ have no curated notes; their changes are the commit log.
 
 ## 0.5
 
+C API, foundation (#649, docs/c-api.md): `src/Sharplight.Native`, a NativeAOT shared library with `sharplight.h` (engine, devices, logging, errors,
+  ABI number). New `DeviceOptions.Storage`: devices opened by `DeviceInventory` keep their caches in the layout registered with
+  `AddSharplightStorage`, and a layout made with `StorageLayout.Create` is not relocated by `SHARPLIGHT_COMPILATION_CACHE`. New
+  `DeviceInventory.ChooseAuto` and `DeviceLostException` (Vulkan submissions and waits; was `VkException`).
+
 Token ids outside the embedding table are rejected (#611): `InferenceSession.Process`, `IBatchDecoder.Step` (multi-sequence decoder) and the
   packed embed / classify runner throw `ArgumentOutOfRangeException` (id and vocabulary size in the message) before anything runs; the engine
   checks prompts against the new `IBatchDecoder.EmbeddingRows` / `InferenceSession.EmbeddingRows` too (`invalid_request`, HTTP 400). Such ids

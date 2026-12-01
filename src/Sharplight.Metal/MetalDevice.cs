@@ -34,6 +34,12 @@ internal sealed unsafe class MetalDevice : IComputeDevice
     /// <summary>Stored device code that was rejected (damaged, other GPU or OS build).</summary>
     internal int RejectedDeviceCode;
 
+    /// <summary>Kernel libraries created from stored metallibs, without compiling their MSL (diagnostics, tests; #648).</summary>
+    internal int LibrariesFromMetallibs;
+
+    /// <summary>Stored metallibs Metal refused (the kernel's MSL was compiled instead).</summary>
+    internal int RejectedMetallibs;
+
     /// <summary>Wrapped file mappings by start address (see <see cref="TryWrapMapping"/>).</summary>
     private readonly Dictionary<nint, MappingEntry> _mappings = [];
     private readonly long _budget;
@@ -51,7 +57,7 @@ internal sealed unsafe class MetalDevice : IComputeDevice
         ArtifactStore = ArtifactStore.For(options);
         Code = new MetalCodeGenerator(properties.MaxSharedMemory, EnabledFeatures,
             options.ResolveSubmissionBudgetMs(info.SubmissionBudgetMs),
-            options.ResolveConcurrentWorkgroups(info.ConcurrentWorkgroups), 0);
+            options.ResolveConcurrentWorkgroups(info.ConcurrentWorkgroups), 0, options.Storage);
         _kernelBinaries = !DeviceFeatures.DisabledByEnvironment.Contains(DeviceFeatures.KernelBinaries) && !options.DisabledFeatures.Contains(DeviceFeatures.KernelBinaries);
         ArtifactTargets = _kernelBinaries ? [Code.CreateCodeTarget(info.Provider), CreateArchiveTarget()] : [Code.CreateCodeTarget(info.Provider)];
         _limits = DeviceMemoryLimits.For(options);
@@ -92,7 +98,7 @@ internal sealed unsafe class MetalDevice : IComputeDevice
 
     /// <summary>
     /// Code tier: MSL kernels (<c>kernel/*</c>), content addressed. Binary tier (unless <see cref="DeviceFeatures.KernelBinaries"/> is
-    /// disabled): the device stage's binary archive (<c>metal/binary_archive</c>), matched on GPU name, OS build and kernel ABI.
+    /// disabled): the device stage's binary archive (<c>metal/binary_archive</c>), matched on GPU architecture, OS build and kernel ABI.
     /// </summary>
     public IReadOnlyList<ArtifactTarget> ArtifactTargets { get; }
 
@@ -200,7 +206,7 @@ internal sealed unsafe class MetalDevice : IComputeDevice
 
         // Slang keeps compiling in the background while the weights are copied; pipelines are created as the kernels complete.
         var compiling = new LoadProgressCounter(options.Progress, LoadStage.Compiling, kernels.Count, Info.Name, kernels.Count(k => k.FromCache));
-        var pipelines = CreatePipelines(kernels, compiling, options.CancellationToken);
+        var pipelines = CreatePipelines(kernels, cache, compiling, options.CancellationToken);
         MetalSegment compiled;
         try
         {
@@ -225,7 +231,7 @@ internal sealed unsafe class MetalDevice : IComputeDevice
 
         if (DiagnosticSwitches.LoadTiming)
         {
-            Console.Error.WriteLine($"[load] kernels and pipelines segment {segment.Index}: waited {waitTimer.ElapsedMilliseconds} ms for {kernels.Count} kernels; slang {SlangCompiler.Statistics}; {PipelinesCreated} pipelines ({PipelinesFromArchive} from the binary archive), {(double)PipelineTicks / Stopwatch.Frequency * 1000:F0} ms summed");
+            Console.Error.WriteLine($"[load] kernels and pipelines segment {segment.Index}: waited {waitTimer.ElapsedMilliseconds} ms for {kernels.Count} kernels; slang {SlangCompiler.Statistics}; {PipelinesCreated} pipelines ({PipelinesFromArchive} from the binary archive, {LibrariesFromMetallibs} libraries from metallibs, {RejectedMetallibs} metallibs refused), {(double)PipelineTicks / Stopwatch.Frequency * 1000:F0} ms summed");
         }
 
         return compiled;
@@ -235,10 +241,10 @@ internal sealed unsafe class MetalDevice : IComputeDevice
     /// <exception cref="KernelCompilationException">Slang rejected one of the kernels.</exception>
     // Threads of their own, not the thread pool: the bodies block until Slang / NVRTC deliver the kernel, which made the pool of a
     // hosting process grow to 150+ threads and starved its awaited work for seconds (#386).
-    private Task CreatePipelines(IReadOnlyList<CompiledKernel> kernels, LoadProgressCounter progress, CancellationToken ct)
+    private Task CreatePipelines(IReadOnlyList<CompiledKernel> kernels, ICompilationCache? cache, LoadProgressCounter progress, CancellationToken ct)
         => LoadThreads.ForEachAsync(kernels, Environment.ProcessorCount, kernel =>
         {
-            Pipeline(kernel);
+            Pipeline(kernel, cache);
             progress.Add();
         }, ct);
 
@@ -254,11 +260,14 @@ internal sealed unsafe class MetalDevice : IComputeDevice
         }
     }
 
-    /// <summary>The pipeline of <paramref name="kernel"/>, created on first use (thread-safe).</summary>
-    internal MetalPipeline Pipeline(CompiledKernel kernel)
-        => _pipelines.GetOrAdd(kernel.CacheKey, _ => new Lazy<MetalPipeline>(() => CreatePipeline(kernel))).Value;
+    /// <summary>
+    /// The pipeline of <paramref name="kernel"/>, created on first use (thread-safe); its library comes from the kernel's metallib in
+    /// <paramref name="cache"/> when there is one (<see cref="MetalLibraries"/>), else from its MSL.
+    /// </summary>
+    internal MetalPipeline Pipeline(CompiledKernel kernel, ICompilationCache? cache = null)
+        => _pipelines.GetOrAdd(kernel.CacheKey, _ => new Lazy<MetalPipeline>(() => CreatePipeline(kernel, cache))).Value;
 
-    private MetalPipeline CreatePipeline(CompiledKernel kernel)
+    private MetalPipeline CreatePipeline(CompiledKernel kernel, ICompilationCache? cache)
     {
         long start = Stopwatch.GetTimestamp();
         var source = MetalKernelSource.Parse(kernel);
@@ -268,9 +277,14 @@ internal sealed unsafe class MetalDevice : IComputeDevice
             File.WriteAllText(Path.Combine(dump, $"{Path.GetFileNameWithoutExtension(kernel.Name)}_{kernel.EntryPoint}_{kernel.CacheKey[..12]}.metal"), source.Source);
         }
 
+        ReadOnlyMemory<byte>? metallib = null;
         if (InvalidSourceFor?.Invoke(kernel) == true)
         {
             source = source.WithSource("kernel void broken( {");
+        }
+        else if (MetalLibraries.UsedAtLoad && cache is not null && cache.TryGet(MetalLibraries.KeyOf(kernel.CacheKey), out var stored) && !stored.IsEmpty)
+        {
+            metallib = stored;
         }
 
         using var pool = AutoreleasePool.Push();
@@ -286,7 +300,7 @@ internal sealed unsafe class MetalDevice : IComputeDevice
 
             try
             {
-                return CreatePipelineOnce(kernel, source, start);
+                return CreatePipelineOnce(kernel, source, metallib, start);
             }
             catch (KernelCompilationException e)
             {
@@ -301,9 +315,9 @@ internal sealed unsafe class MetalDevice : IComputeDevice
     private const int PipelineAttempts = 2;
     private const int PipelineRetryDelayMs = 250;
 
-    private MetalPipeline CreatePipelineOnce(CompiledKernel kernel, MetalKernelSource source, long start)
+    private MetalPipeline CreatePipelineOnce(CompiledKernel kernel, MetalKernelSource source, ReadOnlyMemory<byte>? metallib, long start)
     {
-        var (library, function) = CompileFunction(source, $"{kernel.Name}:{kernel.EntryPoint} ({kernel.CacheKey})");
+        var (library, function) = Function(source, metallib, $"{kernel.Name}:{kernel.EntryPoint} ({kernel.CacheKey})");
         try
         {
             nint state = _archive is { } archive ? FromArchive(archive, function) : 0;
@@ -344,6 +358,66 @@ internal sealed unsafe class MetalDevice : IComputeDevice
             Foundation.Release(function);
             Foundation.Release(library);
         }
+    }
+
+    /// <summary>
+    /// The retained library and kernel function of a kernel: from <paramref name="metallib"/> when given and Metal accepts it (no source
+    /// compile), else compiled from its MSL. A refused metallib is counted in <see cref="RejectedMetallibs"/>.
+    /// </summary>
+    /// <exception cref="KernelCompilationException">Metal rejected the source.</exception>
+    private (nint Library, nint Function) Function(MetalKernelSource source, ReadOnlyMemory<byte>? metallib, string what)
+    {
+        if (metallib is { } data)
+        {
+            if (LoadMetallib(data.Span, source.Function) is { } loaded)
+            {
+                Interlocked.Increment(ref LibrariesFromMetallibs);
+                return loaded;
+            }
+
+            if (Interlocked.Increment(ref RejectedMetallibs) == 1 || DiagnosticSwitches.Trace)
+            {
+                Console.Error.WriteLine($"[mtl] stored metallib of {what} refused; compiling its MSL");
+            }
+        }
+
+        return CompileFunction(source, what);
+    }
+
+    /// <summary>The retained library and function <paramref name="function"/> of a metallib, or null when Metal refuses it.</summary>
+    private (nint Library, nint Function)? LoadMetallib(ReadOnlySpan<byte> metallib, string function)
+    {
+        using var pool = AutoreleasePool.Push();
+        nint data = LibSystem.DispatchData(metallib);
+        if (data == 0)
+        {
+            return null;
+        }
+
+        nint library;
+        try
+        {
+            nint error = 0;
+            library = ObjCRuntime.Send(Properties.Handle, Selectors.NewLibraryWithData, data, &error);
+        }
+        finally
+        {
+            LibSystem.DispatchRelease(data);
+        }
+
+        if (library == 0)
+        {
+            return null;
+        }
+
+        nint kernel = ObjCRuntime.Send(library, Selectors.NewFunctionWithName, Foundation.String(function));
+        if (kernel == 0)
+        {
+            Foundation.Release(library);
+            return null;
+        }
+
+        return (library, kernel);
     }
 
     /// <summary>Compiles the MSL of a kernel (fast math off) and returns the retained library and kernel function.</summary>
@@ -414,7 +488,7 @@ internal sealed unsafe class MetalDevice : IComputeDevice
                 return;
             }
 
-            _archive = MetalBinaryArchive.Load(Properties.Handle, data.Span);
+            _archive = MetalBinaryArchive.Load(Properties.Handle, data.Span, Options.Storage);
             if (_archive is null)
             {
                 Interlocked.Increment(ref RejectedDeviceCode);
@@ -423,52 +497,86 @@ internal sealed unsafe class MetalDevice : IComputeDevice
     }
 
     /// <summary>
-    /// The device stage: one binary archive with the pipeline of every kernel of <paramref name="portable"/> (MSL), compiled for this
-    /// GPU and OS build (<see cref="MetalProvider.CompileDeviceSpecificAsync"/>).
+    /// The device stage: one binary archive with the pipeline of every kernel of <paramref name="portable"/>, compiled for this GPU
+    /// architecture and OS build (<see cref="MetalProvider.CompileDeviceSpecificAsync"/>). The libraries (from the kernels' metallibs where
+    /// <paramref name="portable"/> has them, else from MSL) and their pipelines are compiled on all cores first, which leaves the
+    /// pipelines in Metal's compiler cache; the archive (not thread-safe) then takes them one by one.
     /// </summary>
     internal DeviceCodeSet CompileDeviceCode(PortableCodeSet portable, CancellationToken cancellationToken)
     {
-        var kernels = portable.Entries.Where(e => e.Key.StartsWith(SlangCompiler.KernelKeyPrefix, StringComparison.Ordinal)).ToList();
+        var kernels = portable.Entries.Where(e => e.Key.StartsWith(SlangCompiler.KernelKeyPrefix, StringComparison.Ordinal)).OrderBy(e => e.Key, StringComparer.Ordinal).ToList();
         if (kernels.Count == 0 || !_kernelBinaries)
         {
             return DeviceCodeSet.Empty(Info.Provider, Info.Name);
         }
 
-        using var archive = MetalBinaryArchive.CreateEmpty(Properties.Handle);
-        foreach (var (key, code) in kernels)
+        var functions = new (nint Library, nint Function)[kernels.Count];
+        try
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            var kernel = new CompiledKernel(key, "main", ShaderTarget.Metal, code.ToArray(), key[SlangCompiler.KernelKeyPrefix.Length..]);
-            using var pool = AutoreleasePool.Push();
-            var (library, function) = CompileFunction(MetalKernelSource.Parse(kernel), key);
-            try
+            LoadThreads.ForEachAsync(Enumerable.Range(0, kernels.Count).ToList(), Environment.ProcessorCount, i =>
             {
+                var (key, code) = kernels[i];
+                var kernel = new CompiledKernel(key, "main", ShaderTarget.Metal, code.ToArray(), key[SlangCompiler.KernelKeyPrefix.Length..]);
+                ReadOnlyMemory<byte>? metallib = MetalLibraries.UsedAtLoad && portable.Entries.TryGetValue(MetalLibraries.KeyOfEntry(key), out var stored) ? stored : null;
+                using var pool = AutoreleasePool.Push();
+                functions[i] = Function(MetalKernelSource.Parse(kernel), metallib, key);
+                // The pipeline itself is thrown away: creating it fills Metal's compiler cache, from which the archive below takes it.
+                nint error = 0;
+                Foundation.Release(ObjCRuntime.Send(Properties.Handle, Selectors.NewComputePipelineStateWithFunction, functions[i].Function, &error));
+            }, cancellationToken).GetAwaiter().GetResult();
+            cancellationToken.ThrowIfCancellationRequested();
+
+            using var archive = MetalBinaryArchive.CreateEmpty(Properties.Handle, Options.Storage);
+            foreach (var (_, function) in functions)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
                 archive.Add(function);
             }
-            finally
+
+            var target = ArtifactTargets.Single(t => t.Kind == BinaryArchiveKind);
+            return new DeviceCodeSet(Info.Provider, Info.Name, target.Descriptor,
+                new Dictionary<string, ReadOnlyMemory<byte>> { [BinaryArchiveKey] = archive.Serialize() });
+        }
+        finally
+        {
+            foreach (var (library, function) in functions)
             {
                 Foundation.Release(function);
                 Foundation.Release(library);
             }
         }
-
-        var target = ArtifactTargets.Single(t => t.Kind == BinaryArchiveKind);
-        return new DeviceCodeSet(Info.Provider, Info.Name, target.Descriptor,
-            new Dictionary<string, ReadOnlyMemory<byte>> { [BinaryArchiveKey] = archive.Serialize() });
     }
 
-    /// <summary>The binary tier: the device stage's archive, valid for the GPU model and OS build it was compiled on.</summary>
-    private ArtifactTarget CreateArchiveTarget() => new(
+    /// <summary>
+    /// The binary tier: the device stage's archive, valid for the GPU architecture and OS build it was compiled on (see
+    /// <see cref="ArchiveTargetOf"/>).
+    /// </summary>
+    private ArtifactTarget CreateArchiveTarget() => ArchiveTargetOf(Info, Properties.Architecture);
+
+    /// <summary>
+    /// The archive's target for <paramref name="info"/>: matched on the GPU architecture (<see cref="ArtifactDescriptorKeys.Device"/>), the
+    /// OS version with its build (<see cref="ArtifactDescriptorKeys.Driver"/>) and the kernel ABI.
+    /// </summary>
+    /// <remarks>
+    /// Device identity: an archive holds machine code of one GPU architecture (<c>MTLDevice.architecture</c>, e.g. <c>applegpu_g13s</c> for
+    /// the M1 Pro, <c>applegpu_g13c</c> for the M1 Max). The GPU family (Apple7 for every M1 and the A14) is too coarse: its members run
+    /// different binaries, so a family-keyed archive would be consulted and miss on most of them. The architecture is exactly the
+    /// class whose binaries are interchangeable; before macOS 14, which does not report it, the GPU name (one name per chip, e.g.
+    /// "Apple M1 Pro") stands in for it. Driver: Metal's compiler ships with the OS and can change with any build, also a Rapid Security
+    /// Response that keeps the version number, so the build (<c>kern.osversion</c>) is part of the key, not only the version.
+    /// </remarks>
+    internal static ArtifactTarget ArchiveTargetOf(DeviceInfo info, string? architecture) => new(
         new Dictionary<string, string>
         {
-            [ArtifactDescriptorKeys.Provider] = Info.Provider,
+            [ArtifactDescriptorKeys.Provider] = info.Provider,
             [ArtifactDescriptorKeys.Tier] = ArtifactTiers.Binary,
             [ArtifactDescriptorKeys.Kind] = BinaryArchiveKind,
-            [ArtifactDescriptorKeys.DeviceName] = Info.Name,
-            [ArtifactDescriptorKeys.Driver] = Info.Driver,
+            [ArtifactDescriptorKeys.Device] = string.IsNullOrEmpty(architecture) ? info.Name : architecture,
+            [ArtifactDescriptorKeys.DeviceName] = info.Name,
+            [ArtifactDescriptorKeys.Driver] = info.Driver,
             [ArtifactDescriptorKeys.KernelAbi] = KernelAbiVersion,
         },
-        [ArtifactDescriptorKeys.DeviceName, ArtifactDescriptorKeys.Driver, ArtifactDescriptorKeys.KernelAbi],
+        [ArtifactDescriptorKeys.Device, ArtifactDescriptorKeys.Driver, ArtifactDescriptorKeys.KernelAbi],
         [BinaryArchiveKey]);
 
     /// <summary>Allocates a zero-filled shared buffer of at least 16 bytes.</summary>

@@ -38,6 +38,9 @@ public sealed class ModelHost : IDisposable
         public bool Draining;
         public DateTimeOffset? LoadedAt, LastUsed;
         public Task? LoadTask;
+        /// <summary>Cancels the load in progress (<see cref="CancelLoad"/>, an unload, the host's disposal); kept with the loaded instance, whose
+        /// model holds its token, and disposed when the instance is unloaded or the load fails.</summary>
+        public CancellationTokenSource? LoadCancellation;
         public string? Error;
         public TaskCompletionSource Changed = new(TaskCreationOptions.RunContinuationsAsynchronously);
     }
@@ -256,8 +259,9 @@ public sealed class ModelHost : IDisposable
                 {
                     SetState(e, ModelState.Loading);
                     e.Error = null;
+                    var cancellation = e.LoadCancellation = new CancellationTokenSource();
                     // A load compiles and uploads for seconds to minutes: a thread of its own, not one of the host's pool (#386).
-                    wait = e.LoadTask = Task.Factory.StartNew(() => DoLoad(e), CancellationToken.None, TaskCreationOptions.LongRunning | TaskCreationOptions.DenyChildAttach, TaskScheduler.Default);
+                    wait = e.LoadTask = Task.Factory.StartNew(() => DoLoad(e, cancellation.Token), CancellationToken.None, TaskCreationOptions.LongRunning | TaskCreationOptions.DenyChildAttach, TaskScheduler.Default);
                 }
                 else
                 {
@@ -378,16 +382,59 @@ public sealed class ModelHost : IDisposable
         }
     }
 
-    private void DoLoad(Entry e)
+    /// <summary>
+    /// Cancels the load of <paramref name="name"/> in progress, also one still waiting for an earlier load to finish: the load stops at its next
+    /// check (between load stages, compilations, segments, kernels and weight uploads), releases what it allocated and leaves the model
+    /// <see cref="ModelState.Unloaded"/>; its waiters get <see cref="ModelLoadCanceledException"/>. A later request loads it again.
+    /// </summary>
+    /// <param name="name">The registered name.</param>
+    /// <returns>Whether a load was in progress.</returns>
+    public bool CancelLoad(string name)
     {
-        _loadGate.Wait();
+        CancellationTokenSource? cancellation;
+        lock (_gate)
+        {
+            cancellation = _entries.TryGetValue(name, out var e) && e.State == ModelState.Loading ? e.LoadCancellation : null;
+        }
+
+        return cancellation is not null && Cancel(cancellation);
+    }
+
+    /// <summary>Cancels a load's source, which a load that just failed may have disposed (then there is nothing left to cancel).</summary>
+    private static bool Cancel(CancellationTokenSource cancellation)
+    {
+        try
+        {
+            cancellation.Cancel();
+            return true;
+        }
+        catch (ObjectDisposedException)
+        {
+            return false;
+        }
+    }
+
+    private void DoLoad(Entry e, CancellationToken cancellationToken)
+    {
+        try
+        {
+            _loadGate.Wait(cancellationToken);
+        }
+        catch (OperationCanceledException)
+        {
+            var canceled = new ModelLoadCanceledException(e.Reg.Name);
+            FailLoad(e, null, canceled);
+            throw canceled;
+        }
+
         IPreparedModel? prepared = null;
         try
         {
             var sw = System.Diagnostics.Stopwatch.StartNew();
-            prepared = e.Reg.Loader.Prepare(CancellationToken.None);
+            prepared = e.Reg.Loader.Prepare(cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
             long? limit = Admit(e, prepared);
-            var instance = prepared.Load(limit);
+            var instance = prepared.Load(limit, cancellationToken);
             lock (_gate)
             {
                 e.Instance = instance;
@@ -398,19 +445,15 @@ public sealed class ModelHost : IDisposable
             }
             _opt.Log?.Invoke($"Model '{e.Reg.Name}' loaded in {sw.ElapsedMilliseconds} ms (estimated {e.Estimated / 1048576.0:F0} MiB, resident {instance.ResidentBytes / 1048576.0:F0} MiB{(limit is null ? "" : ", fitted to the free memory")}).");
         }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            var canceled = new ModelLoadCanceledException(e.Reg.Name);
+            FailLoad(e, prepared, canceled);
+            throw canceled;
+        }
         catch (Exception ex)
         {
-            lock (_gate)
-            {
-                e.Error = ex.Message;
-                if (prepared is not null)
-                {
-                    e.Requirements = prepared.Requirements;
-                    e.Estimated = prepared.Requirements.Sum(r => r.Bytes);
-                }
-                SetState(e, ModelState.Failed);
-            }
-            _opt.Log?.Invoke($"Model '{e.Reg.Name}' failed to load: {ex.Message}");
+            FailLoad(e, prepared, ex);
             throw;
         }
         finally
@@ -418,6 +461,30 @@ public sealed class ModelHost : IDisposable
             prepared?.Dispose();
             _loadGate.Release();
         }
+    }
+
+    /// <summary>
+    /// Records a load that did not finish: <see cref="ModelState.Unloaded"/> without an error when it was cancelled
+    /// (<see cref="ModelLoadCanceledException"/>), otherwise <see cref="ModelState.Failed"/> with the error.
+    /// </summary>
+    private void FailLoad(Entry e, IPreparedModel? prepared, Exception ex)
+    {
+        bool canceled = ex is ModelLoadCanceledException;
+        CancellationTokenSource? cancellation;
+        lock (_gate)
+        {
+            e.Error = canceled ? null : ex.Message;
+            if (prepared is not null)
+            {
+                e.Requirements = prepared.Requirements;
+                e.Estimated = prepared.Requirements.Sum(r => r.Bytes);
+            }
+            cancellation = e.LoadCancellation;
+            e.LoadCancellation = null;
+            cancellation?.Dispose();
+            SetState(e, canceled ? ModelState.Unloaded : ModelState.Failed);
+        }
+        _opt.Log?.Invoke(canceled ? $"Model '{e.Reg.Name}': the load was cancelled." : $"Model '{e.Reg.Name}' failed to load: {ex.Message}");
     }
 
     /// <summary>Makes room for <paramref name="p"/> (evicting idle models); returns the primary-device limit when the model must be loaded partly offloaded.</summary>
@@ -561,6 +628,8 @@ public sealed class ModelHost : IDisposable
             lock (_gate)
             {
                 e.Draining = false;
+                e.LoadCancellation?.Dispose();
+                e.LoadCancellation = null;
                 SetState(e, ModelState.Unloaded);
                 if (instance is not null)
                 {
@@ -577,12 +646,15 @@ public sealed class ModelHost : IDisposable
     /// <summary>
     /// Unloads a model and frees its device memory. New requests wait while running ones drain (up to <paramref name="drainTimeout"/>,
     /// default <see cref="ModelHostOptions.UnloadDrainTimeout"/>); if they do not finish, <paramref name="force"/> cuts them off,
-    /// otherwise <see cref="ModelBusyException"/> is thrown and the model stays loaded. Returns false when it was not loaded.
+    /// otherwise <see cref="ModelBusyException"/> is thrown and the model stays loaded. Returns false when it was not loaded. A load in
+    /// progress is cancelled (<see cref="CancelLoad"/>; a pinned model's only with <paramref name="force"/>, otherwise the load is waited out)
+    /// and the call returns once it has released what it allocated.
     /// </summary>
     /// <param name="name">The registered name.</param>
     /// <param name="drainTimeout">How long running requests may take, or <see langword="null"/> for <see cref="ModelHostOptions.UnloadDrainTimeout"/>.</param>
     /// <param name="force">Cut running requests off after the timeout instead of throwing.</param>
-    /// <param name="cancellationToken">Stops waiting for a load in progress or for running requests; the model stays loaded.</param>
+    /// <param name="cancellationToken">Stops waiting for a load in progress or for running requests; the model stays loaded (a load in progress
+    /// is cancelled regardless).</param>
     /// <returns>False when the model was not loaded.</returns>
     /// <exception cref="ModelNotFoundException">No model has this name.</exception>
     /// <exception cref="ModelBusyException">Requests did not finish in time and <paramref name="force"/> is false.</exception>
@@ -596,11 +668,18 @@ public sealed class ModelHost : IDisposable
                 throw new ModelNotFoundException(name);
             }
         }
-        // Wait out a load in progress.
+        // Cancel a load in progress (a pinned model's only when forced) and wait until it has released what it allocated.
         Task? loading;
+        CancellationTokenSource? cancel;
         lock (_gate)
         {
             loading = e.State == ModelState.Loading ? e.LoadTask : null;
+            cancel = loading is not null && (force || !e.Reg.Pinned) ? e.LoadCancellation : null;
+        }
+
+        if (cancel is not null)
+        {
+            Cancel(cancel);
         }
 
         if (loading is not null)
@@ -762,6 +841,7 @@ public sealed class ModelHost : IDisposable
     /// </summary>
     public void Dispose()
     {
+        List<CancellationTokenSource> loads;
         lock (_gate)
         {
             if (_disposed)
@@ -770,9 +850,15 @@ public sealed class ModelHost : IDisposable
             }
 
             _disposed = true;
+            loads = [.. _entries.Values.Where(e => e.State == ModelState.Loading && e.LoadCancellation is not null).Select(e => e.LoadCancellation!)];
         }
         _timer?.Dispose();
-        _loadGate.Wait();   // let a load in progress finish
+        foreach (var cancellation in loads)
+        {
+            Cancel(cancellation);
+        }
+
+        _loadGate.Wait();   // let a load in progress stop
         try
         {
             List<(Entry Entry, LoadedModel Instance)> loaded = [];

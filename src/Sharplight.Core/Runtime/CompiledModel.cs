@@ -1215,6 +1215,12 @@ public sealed class CompiledModel : IDisposable
     /// </summary>
     public bool RunsAsynchronously => _segments.Length > 0 && _segments[^1].ExecutesAsynchronously;
 
+    /// <summary>
+    /// Whether some segment keeps its work recorded per shape (<see cref="ICompiledSegment.RecordsShapes"/>), so a run of a shape that ran
+    /// before is cheaper than the first run of a new one.
+    /// </summary>
+    public bool RecordsShapes => _segments.Any(s => s.RecordsShapes);
+
     /// <summary>Where the most recent <see cref="Run"/> spent its time, summed over the segments (diagnostics).</summary>
     public SegmentRunTimings LastRunTimings
     {

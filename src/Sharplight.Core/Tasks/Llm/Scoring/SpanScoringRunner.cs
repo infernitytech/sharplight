@@ -63,6 +63,7 @@ internal sealed class SpanScoringRunner : IDisposable
                 MatrixPrecision = o.CompileMatrixPrecision(),
                 SegmentTiming = o.SegmentTiming,
                 CacheFor = cacheFor,
+                CancellationToken = o.CancellationToken,
             },
         });
         o.Log?.Invoke($"Compiled '{WellKnown.ScoreSpansGraph}' for {o.MaxBatchTokens} tokens, {o.MaxQuestions} questions, {o.MaxOptions} options in {sw.ElapsedMilliseconds} ms\n{compiled.Plan.Describe()}");

@@ -48,17 +48,33 @@ public sealed partial class GgufModelFiles : IDisposable
     /// <param name="path">A <c>.gguf</c> file; for a split model the first shard (<c>-00001-of-N</c>).</param>
     /// <exception cref="ArgumentException"><paramref name="path"/> names a shard other than the first.</exception>
     /// <exception cref="InvalidDataException">A file is not a well-formed GGUF file.</exception>
-    public static GgufModelFiles Open(string path)
+    public static GgufModelFiles Open(string path) => Open(path, GgufFile.Open);
+
+    /// <summary>The same as <see cref="Open(string)"/> for files of which only the start may be there (<see cref="GgufFile.OpenHeader(string)"/>).</summary>
+    /// <param name="path">A <c>.gguf</c> file; for a split model the first shard, with the (starts of the) others next to it.</param>
+    /// <exception cref="ArgumentException"><paramref name="path"/> names a shard other than the first.</exception>
+    /// <exception cref="InvalidDataException">A file ends within its header, or is not a well-formed GGUF file.</exception>
+    public static GgufModelFiles OpenHeader(string path) => Open(path, GgufFile.OpenHeader);
+
+    /// <summary>The same as <see cref="OpenHeader(string)"/> for the first bytes of every shard, in order (one for an unsplit model).</summary>
+    /// <param name="prefixes">The first bytes of each shard.</param>
+    /// <param name="name">What errors call the model.</param>
+    /// <exception cref="InvalidDataException">Bytes end within a header, are not well-formed, or a shard is missing.</exception>
+    public static GgufModelFiles OpenHeader(IReadOnlyList<ReadOnlyMemory<byte>> prefixes, string name)
     {
+        ArgumentNullException.ThrowIfNull(prefixes);
+        ArgumentOutOfRangeException.ThrowIfZero(prefixes.Count, nameof(prefixes));
         var files = new List<GgufFile>();
         try
         {
-            var shardMatch = ShardRegex().Match(System.IO.Path.GetFileName(path));
-            var first = GgufFile.Open(path);
-            files.Add(first);
-            if (shardMatch.Success)
+            foreach (var prefix in prefixes)
             {
-                OpenRemainingShards(path, shardMatch, first, files);
+                files.Add(GgufFile.OpenHeader(prefix.Span, name));
+            }
+
+            if (files[0].TryGet<long>("split.count", out long shards) && shards > 1 && shards != files.Count)
+            {
+                throw new InvalidDataException($"{name}: the model is split into {shards} files, but the start of {files.Count} was given.");
             }
 
             return new GgufModelFiles(files);
@@ -74,7 +90,33 @@ public sealed partial class GgufModelFiles : IDisposable
         }
     }
 
-    private static void OpenRemainingShards(string path, Match shardMatch, GgufFile first, List<GgufFile> files)
+    private static GgufModelFiles Open(string path, Func<string, GgufFile> open)
+    {
+        var files = new List<GgufFile>();
+        try
+        {
+            var shardMatch = ShardRegex().Match(System.IO.Path.GetFileName(path));
+            var first = open(path);
+            files.Add(first);
+            if (shardMatch.Success)
+            {
+                OpenRemainingShards(path, shardMatch, first, files, open);
+            }
+
+            return new GgufModelFiles(files);
+        }
+        catch
+        {
+            foreach (var file in files)
+            {
+                file.Dispose();
+            }
+
+            throw;
+        }
+    }
+
+    private static void OpenRemainingShards(string path, Match shardMatch, GgufFile first, List<GgufFile> files, Func<string, GgufFile> open)
     {
         int index = int.Parse(shardMatch.Groups["idx"].Value);
         int count = int.Parse(shardMatch.Groups["n"].Value);
@@ -95,7 +137,7 @@ public sealed partial class GgufModelFiles : IDisposable
         {
             string shardIndex = i.ToString().PadLeft(width, '0');
             string shardCount = count.ToString().PadLeft(width, '0');
-            files.Add(GgufFile.Open(System.IO.Path.Combine(directory, $"{prefix}-{shardIndex}-of-{shardCount}.gguf")));
+            files.Add(open(System.IO.Path.Combine(directory, $"{prefix}-{shardIndex}-of-{shardCount}.gguf")));
         }
     }
 

@@ -342,6 +342,110 @@ public class ModelHostTests
     }
 
     [Fact]
+    public async Task CancelLoad_StopsTheLoad_WaitersGetLoadCanceled_AndALaterRequestLoadsAgain()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var pool = new FakePool("gpu", 10 * GiB);
+        using var gate = new ManualResetEventSlim();
+        var l = new FakeLoader(pool, GiB) { LoadGate = gate };
+        using var host = Host();
+        host.Register(Reg("a", l));
+        Assert.False(host.CancelLoad("a"));   // nothing loading
+        var first = host.AcquireAsync("a", cancellationToken: ct);
+        var second = host.AcquireAsync("a", cancellationToken: ct);
+        Assert.True(l.LoadStarted.Wait(TimeSpan.FromSeconds(10), ct));
+        Assert.Equal(ModelState.Loading, host.Get("a")!.State);
+
+        Assert.True(host.CancelLoad("a"));
+        var e1 = await Assert.ThrowsAsync<ModelLoadCanceledException>(() => first);
+        await Assert.ThrowsAsync<ModelLoadCanceledException>(() => second);
+        Assert.Equal("model_load_canceled", e1.Code);
+        Assert.Equal(1, l.CanceledLoads);
+        var info = host.Get("a")!;
+        Assert.Equal(ModelState.Unloaded, info.State);
+        Assert.Null(info.Error);
+        Assert.Equal(0, pool.Ours);
+
+        gate.Set();
+        using var lease = await host.AcquireAsync("a", cancellationToken: ct);
+        Assert.Equal(ModelState.Loaded, host.Get("a")!.State);
+        Assert.Equal(2, l.Loads);
+        Assert.False(host.CancelLoad("a"));   // loaded: nothing to cancel
+    }
+
+    [Fact]
+    public async Task Unload_WhileLoading_CancelsTheLoad()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var pool = new FakePool("gpu", 10 * GiB);
+        using var gate = new ManualResetEventSlim();
+        var l = new FakeLoader(pool, GiB) { LoadGate = gate };
+        using var host = Host();
+        host.Register(Reg("a", l));
+        var acquire = host.AcquireAsync("a", cancellationToken: ct);
+        Assert.True(l.LoadStarted.Wait(TimeSpan.FromSeconds(10), ct));
+
+        // The gate never opens: the unload returns only because it cancelled the load.
+        Assert.False(await host.UnloadAsync("a", cancellationToken: ct).WaitAsync(TimeSpan.FromSeconds(10), ct));
+        await Assert.ThrowsAsync<ModelLoadCanceledException>(() => acquire);
+        Assert.Equal(ModelState.Unloaded, host.Get("a")!.State);
+        Assert.Equal(1, l.CanceledLoads);
+        Assert.Empty(l.Instances);
+    }
+
+    [Fact]
+    public async Task Unload_WhileAPinnedModelLoads_WaitsForTheLoad_UnlessForced()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var pool = new FakePool("gpu", 10 * GiB);
+        using var gate = new ManualResetEventSlim();
+        var l = new FakeLoader(pool, GiB) { LoadGate = gate };
+        using var host = Host();
+        host.Register(Reg("a", l, pinned: true));
+        var acquire = host.AcquireAsync("a", cancellationToken: ct);
+        Assert.True(l.LoadStarted.Wait(TimeSpan.FromSeconds(10), ct));
+        var unload = host.UnloadAsync("a", cancellationToken: ct);
+        await Task.Delay(100, ct);
+        Assert.False(unload.IsCompleted);
+        Assert.Equal(0, l.CanceledLoads);
+        gate.Set();
+        (await acquire).Dispose();
+        await Assert.ThrowsAsync<ModelBusyException>(() => unload);   // pinned
+
+        Assert.True(await host.UnloadAsync("a", force: true, cancellationToken: ct));
+        gate.Reset();
+        l.LoadStarted.Reset();
+        acquire = host.AcquireAsync("a", cancellationToken: ct);
+        Assert.True(l.LoadStarted.Wait(TimeSpan.FromSeconds(10), ct));
+        Assert.False(await host.UnloadAsync("a", force: true, cancellationToken: ct).WaitAsync(TimeSpan.FromSeconds(10), ct));
+        await Assert.ThrowsAsync<ModelLoadCanceledException>(() => acquire);
+        Assert.Equal(1, l.CanceledLoads);
+    }
+
+    [Fact]
+    public async Task Dispose_CancelsALoadInProgress_AndOneWaitingForIt()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var pool = new FakePool("gpu", 10 * GiB);
+        using var gate = new ManualResetEventSlim();
+        var a = new FakeLoader(pool, GiB) { LoadGate = gate };
+        var b = new FakeLoader(pool, GiB);
+        var host = Host();
+        host.Register(Reg("a", a));
+        host.Register(Reg("b", b));
+        var loadingA = host.AcquireAsync("a", cancellationToken: ct);
+        Assert.True(a.LoadStarted.Wait(TimeSpan.FromSeconds(10), ct));
+        var queuedB = host.AcquireAsync("b", cancellationToken: ct);   // waits for a's load (one load at a time)
+        await Task.Delay(50, ct);
+
+        await Task.Run(host.Dispose, ct).WaitAsync(TimeSpan.FromSeconds(10), ct);
+        await Assert.ThrowsAsync<ModelLoadCanceledException>(() => loadingA);
+        await Assert.ThrowsAsync<ModelLoadCanceledException>(() => queuedB);
+        Assert.Equal(0, b.Loads);
+        Assert.Equal(0, pool.Ours);
+    }
+
+    [Fact]
     public async Task ConcurrentRequests_ToTwoModels_RunInParallel_AndStayIsolated()
     {
         var pool = new FakePool("gpu", 10 * GiB);
