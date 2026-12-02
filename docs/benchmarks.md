@@ -32827,5 +32827,5 @@ At T = 8192 the options are within 25 % of each other. The prep is about a tenth
 12 heads measured best, and 48 (the new pick) beats the old 24 by 3-4 %. The rule's "most heads that still fill the units" cannot pick
 12 there; that is about 8 µs per layer.
 
-Not measured: Vulkan on the RTX PRO 4500 and RTX 4090 with the current driver. On those the 16-column register split stays off. On the
-RTX PRO 4500 none of these models takes a 16-column plan (§256).
+Not measured: Vulkan on the RTX PRO 4500 and RTX 4090 with the current driver. The RTX 4090 keeps the 16-column register split off; the
+RTX PRO 4500 is Blackwell (PCI id from 2B80), so it gets `narrow_state_register_split` too, unmeasured there.
