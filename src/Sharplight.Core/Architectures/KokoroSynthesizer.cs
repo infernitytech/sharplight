@@ -126,7 +126,7 @@ internal sealed class KokoroSynthesizer : ISpeechSynthesizer
         foreach (string phonemes in PhonemizerFor(options).Chunks(text, options.Language, _context - 2))
         {
             cancellationToken.ThrowIfCancellationRequested();
-            yield return await Task.Run(() => SynthesizePhonemes(phonemes, options.Voice, options.Speed, options.Sampling.Seed is { } seed ? Tasks.Seeds.ToInt32(seed) : 0), cancellationToken).ConfigureAwait(false);
+            yield return await Task.Run(() => SynthesizePhonemes(phonemes, options.Voice, options.Speed, options.Sampling.Seed is { } seed ? Tasks.Seeds.ToInt32(seed) : 0, cancellationToken), cancellationToken).ConfigureAwait(false);
         }
     }
 
@@ -135,9 +135,10 @@ internal sealed class KokoroSynthesizer : ISpeechSynthesizer
     /// <param name="voice">The voice name.</param>
     /// <param name="speed">The speaking rate (1 is the voice's natural rate).</param>
     /// <param name="seed">The seed of the excitation noise.</param>
-    public AudioBuffer SynthesizePhonemes(string phonemes, string? voice, float speed = 1f, int seed = 0)
+    /// <param name="cancellationToken">Cancels the lazy compilation of the graphs on the first call.</param>
+    public AudioBuffer SynthesizePhonemes(string phonemes, string? voice, float speed = 1f, int seed = 0, CancellationToken cancellationToken = default)
     {
-        var run = Run(phonemes, voice, speed, seed);
+        var run = Run(phonemes, voice, speed, seed, cancellationToken);
         return new AudioBuffer(run.Samples, SampleRate);
     }
 
@@ -146,7 +147,8 @@ internal sealed class KokoroSynthesizer : ISpeechSynthesizer
     /// <param name="voice">The voice name.</param>
     /// <param name="speed">The speaking rate.</param>
     /// <param name="seed">The seed of the excitation noise (ignored when <see cref="NoiseSource"/> is set).</param>
-    public KokoroRun Run(string phonemes, string? voice, float speed = 1f, int seed = 0)
+    /// <param name="cancellationToken">Cancels the lazy compilation of the graphs on the first call.</param>
+    public KokoroRun Run(string phonemes, string? voice, float speed = 1f, int seed = 0, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(phonemes);
         var symbols = new List<int>();
@@ -171,7 +173,7 @@ internal sealed class KokoroSynthesizer : ISpeechSynthesizer
         var style = VoiceStyle(voice, symbols.Count);
         int[] ids = [0, .. symbols, 0];
         int t = ids.Length;
-        _text ??= _model.Compile(_model.ComponentGraph(KokoroAdapter.TextRole), null, _context);
+        _text ??= _model.Compile(_model.ComponentGraph(KokoroAdapter.TextRole), null, _context, null, cancellationToken);
         _text.SetInput<int>(Input(_text, KokoroTextGraph.IdsInput), ids);
         _text.SetInput<int>(Input(_text, KokoroTextGraph.PositionsInput), [.. Enumerable.Range(0, t)]);
         _text.SetInput<float>(Input(_text, KokoroTextGraph.StyleInput), style.AsSpan(_p.StyleDim, _p.StyleDim));
@@ -198,17 +200,17 @@ internal sealed class KokoroSynthesizer : ISpeechSynthesizer
             throw new ArgumentException($"The utterance needs {frames} decoder frames, the model runs at most {_maxFrames}; split the text.", nameof(phonemes));
         }
 
-        var (samples, f0) = Decode(prosody, acoustic, durations, (int)frames, style, seed);
+        var (samples, f0) = Decode(prosody, acoustic, durations, (int)frames, style, seed, cancellationToken);
         return new KokoroRun(ids, durations, raw, f0, samples);
     }
 
-    private (float[] Samples, float[] F0) Decode(float[] prosody, float[] acoustic, int[] durations, int frames, float[] style, int seed)
+    private (float[] Samples, float[] F0) Decode(float[] prosody, float[] acoustic, int[] durations, int frames, float[] style, int seed, CancellationToken cancellationToken)
     {
         var en = Expand(prosody, _p.Hidden + _p.StyleDim, durations, frames);
         var asr = Expand(acoustic, _p.Hidden, durations, frames);
         int count = frames * (int)_p.SamplesPerFrame * _p.Harmonics;
         var noise = (NoiseSource ?? (n => SpeechNoise.Gaussian(n, seed)))(count);
-        _acoustic ??= _model.Compile(_model.ComponentGraph(KokoroAdapter.AcousticRole), null, _maxFrames);
+        _acoustic ??= _model.Compile(_model.ComponentGraph(KokoroAdapter.AcousticRole), null, _maxFrames, null, cancellationToken);
         _acoustic.SetInput<float>(Input(_acoustic, KokoroAcousticGraph.ProsodyInput), en);
         _acoustic.SetInput<float>(Input(_acoustic, KokoroAcousticGraph.AcousticInput), asr);
         _acoustic.SetInput<float>(Input(_acoustic, KokoroAcousticGraph.DecoderStyleInput), style.AsSpan(0, _p.StyleDim));

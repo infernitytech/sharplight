@@ -49,6 +49,7 @@ internal static class CliModelLoader
             ExpertReadDepth = runtime.ExpertReadDepth,
             ExpertPredictionLayers = runtime.ExpertPredictionLayers ?? 1,
             MatrixPrecision = runtime.MatrixPrecision ?? default,
+            Adapter = { PackageGraphs = runtime.PackageGraphs ?? default },
             SegmentTiming = runtime.SegmentTiming,
             ContextLength = runtime.ContextLength,
             MaxBatchTokens = runtime.BatchTokens,

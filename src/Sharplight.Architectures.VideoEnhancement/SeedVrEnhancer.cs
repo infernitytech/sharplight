@@ -126,7 +126,7 @@ internal sealed class SeedVrEnhancer : IVideoEnhancer
                 cancellationToken.ThrowIfCancellationRequested();
                 emit(new VideoEnhancementUpdate(VideoEnhancementPhase.Encoding, b, batches));
                 var clip = Prepare(request, plan, b);
-                conditions[b] = Encode(plan, b, clip, b == 0 ? options.EncoderNoise : default);
+                conditions[b] = Encode(plan, b, clip, b == 0 ? options.EncoderNoise : default, cancellationToken);
                 kept = batches == 1 ? clip : null;
             }
 
@@ -135,7 +135,7 @@ internal sealed class SeedVrEnhancer : IVideoEnhancer
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 emit(new VideoEnhancementUpdate(VideoEnhancementPhase.Restoring, b, batches));
-                restored[b] = Restore(plan, b, conditions[b], b == 0 ? options.InitialNoise : default);
+                restored[b] = Restore(plan, b, conditions[b], b == 0 ? options.InitialNoise : default, cancellationToken);
             }
 
             var all = new List<ImageInput>(request.Frames.Count);
@@ -143,7 +143,7 @@ internal sealed class SeedVrEnhancer : IVideoEnhancer
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 emit(new VideoEnhancementUpdate(VideoEnhancementPhase.Decoding, b, batches));
-                var images = Decode(plan, plan.Batches[b], restored[b], kept ?? Prepare(request, plan, b));
+                var images = Decode(plan, plan.Batches[b], restored[b], kept ?? Prepare(request, plan, b), cancellationToken);
                 restored[b] = [];
                 all.AddRange(images);
                 emit(new VideoEnhancementUpdate(VideoEnhancementPhase.Decoding, b, batches, Frames: images));
@@ -167,7 +167,7 @@ internal sealed class SeedVrEnhancer : IVideoEnhancer
     }
 
     /// <summary>Encodes one batch and samples the latent: mean + deviation · noise (scaled latent space, [C, T, h, w]).</summary>
-    private float[] Encode(EnhancementPlan plan, int index, float[] clip, ReadOnlyMemory<float> explicitNoise)
+    private float[] Encode(EnhancementPlan plan, int index, float[] clip, ReadOnlyMemory<float> explicitNoise, CancellationToken cancellationToken)
     {
         var batch = plan.Batches[index];
         int size = LatentSize(plan, batch);
@@ -179,7 +179,8 @@ internal sealed class SeedVrEnhancer : IVideoEnhancer
             {
                 encoder.GetOutput<float>(SeedVrGraphs.Mean, mean);
                 encoder.GetOutput<float>(SeedVrGraphs.Deviation, deviation);
-            });
+            },
+            cancellationToken);
         var noise = !explicitNoise.IsEmpty ? explicitNoise.Span[..size].ToArray() : LatentNoise.Draw(plan.Seed, StreamsPerBatch * index + 1, size);
         for (int i = 0; i < size; i++)
         {
@@ -190,7 +191,7 @@ internal sealed class SeedVrEnhancer : IVideoEnhancer
     }
 
     /// <summary>The one-step restoration: x₀ = x_t − t/1000 · v from noise x_t at the model's timestep.</summary>
-    private float[] Restore(EnhancementPlan plan, int index, float[] condition, ReadOnlyMemory<float> explicitNoise)
+    private float[] Restore(EnhancementPlan plan, int index, float[] condition, ReadOnlyMemory<float> explicitNoise, CancellationToken cancellationToken)
     {
         var batch = plan.Batches[index];
         int size = LatentSize(plan, batch);
@@ -203,7 +204,8 @@ internal sealed class SeedVrEnhancer : IVideoEnhancer
                 transformer.SetInput<float>(Input(transformer, SeedVrGraphs.Condition), condition);
                 transformer.SetInput<float>(Input(transformer, VideoDiffusionGraphs.Timestep), [_timestep]);
             },
-            transformer => transformer.GetOutput<float>(VideoDiffusionGraphs.Prediction, prediction));
+            transformer => transformer.GetOutput<float>(VideoDiffusionGraphs.Prediction, prediction),
+            cancellationToken);
         float sigma = _timestep / 1000f;
         for (int i = 0; i < size; i++)
         {
@@ -214,13 +216,14 @@ internal sealed class SeedVrEnhancer : IVideoEnhancer
     }
 
     /// <summary>Decodes one batch, corrects its colours against the resized input and crops it to the requested frames and size.</summary>
-    private List<ImageInput> Decode(EnhancementPlan plan, EnhancementBatch batch, float[] latent, float[] reference)
+    private List<ImageInput> Decode(EnhancementPlan plan, EnhancementBatch batch, float[] latent, float[] reference, CancellationToken cancellationToken)
     {
         var dimensions = Dimensions(plan, batch);
         var decoded = new float[reference.Length];
         RunGraph(ModelComponentRoles.Vae, SeedVrGraphs.VaeDecode, dimensions,
             decoder => decoder.SetInput<float>(Input(decoder, VideoDiffusionGraphs.Latent), latent),
-            decoder => decoder.GetOutput<float>(VideoDiffusionGraphs.Frames, decoded));
+            decoder => decoder.GetOutput<float>(VideoDiffusionGraphs.Frames, decoded),
+            cancellationToken);
         switch (plan.ColorCorrection)
         {
             case VideoColorCorrection.Wavelet:
@@ -230,7 +233,8 @@ internal sealed class SeedVrEnhancer : IVideoEnhancer
                         corrector.SetInput<float>(Input(corrector, VideoDiffusionGraphs.Frames), decoded);
                         corrector.SetInput<float>(Input(corrector, SeedVrGraphs.Reference), reference);
                     },
-                    corrector => corrector.GetOutput<float>(SeedVrGraphs.Output, decoded));
+                    corrector => corrector.GetOutput<float>(SeedVrGraphs.Output, decoded),
+                    cancellationToken);
                 return ClipPixels.ToImages(decoded, batch.Count, plan.PaddedWidth, plan.PaddedHeight, plan.Width, plan.Height, signed: false);
             case VideoColorCorrection.AdaIn:
                 AdaptiveInstanceNorm.Apply(decoded, reference, batch.PaddedFrames, plan.PaddedWidth * plan.PaddedHeight);
@@ -256,7 +260,8 @@ internal sealed class SeedVrEnhancer : IVideoEnhancer
     /// the device: when it runs out of memory, every compiled graph is released (the DiT's weights and the VAE's activations need not fit
     /// together) and the graph is compiled again, from the cached kernels, and run once more.
     /// </summary>
-    private void RunGraph(string role, string graph, IReadOnlyDictionary<string, long> dimensions, Action<CompiledModel> bind, Action<CompiledModel> read)
+    private void RunGraph(string role, string graph, IReadOnlyDictionary<string, long> dimensions, Action<CompiledModel> bind, Action<CompiledModel> read,
+        CancellationToken cancellationToken)
     {
         string key = $"{graph}@{dimensions[VideoDiffusionGraphs.Width]}x{dimensions[VideoDiffusionGraphs.Height]}x{dimensions[VideoDiffusionGraphs.FramesDimension]}";
         for (int attempt = 0; ; attempt++)
@@ -265,7 +270,7 @@ internal sealed class SeedVrEnhancer : IVideoEnhancer
             {
                 if (!_compiled.TryGetValue(key, out var compiled))
                 {
-                    compiled = _model.CompileComponent(role, graph, null, dimensions);
+                    compiled = _model.CompileComponent(role, graph, null, dimensions, cancellationToken);
                     _compiled[key] = compiled;
                     _model.Options.Log?.Invoke($"{key}: {compiled.ResidentMemoryBytes / (1024.0 * 1024 * 1024):F2} GiB on the device");
                 }

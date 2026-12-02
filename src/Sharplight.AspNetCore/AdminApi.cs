@@ -12,7 +12,8 @@ namespace Sharplight.AspNetCore;
 /// <summary>
 /// Model management: <c>GET /admin/models</c> (state, memory per model and device), <c>GET /admin/status</c> (the Sharplight.Hosting
 /// status: free memory per device, loaded models, queue depth, throughput), <c>POST /admin/models/{name}/load</c> and
-/// <c>POST /admin/models/{name}/unload[?force=true]</c>. Protected by the API keys when any are configured; without keys only
+/// <c>POST /admin/models/{name}/unload[?force=true]</c> and <c>POST /admin/models/{name}/cancel-load</c> (cancels a load in progress,
+/// <see cref="ModelHost.CancelLoad"/>; the response's <c>canceled</c> says whether one was). Protected by the API keys when any are configured; without keys only
 /// loopback callers are let in (the API-key middleware has nothing to check).
 /// </summary>
 internal static class AdminApi
@@ -78,6 +79,24 @@ internal static class AdminApi
                 bool force = http.Request.Query.TryGetValue("force", out var f) && f.ToString() is "1" or "true";
                 await host.UnloadAsync(name, null, force);
                 await HttpJson.WriteAsync(http, ModelJson(host.Get(name)!));
+            });
+            routes.MapPost("/admin/models/{name}/cancel-load", async http =>
+            {
+                if (!await Allowed(http, ctx))
+                {
+                    return;
+                }
+
+                string name = (string)http.Request.RouteValues["name"]!;
+                if (!host.Contains(name))
+                {
+                    throw new ModelNotFoundException(name);   // 404 through the shared handler
+                }
+
+                bool canceled = host.CancelLoad(name);
+                var json = ModelJson(host.Get(name)!);
+                json["canceled"] = canceled;
+                await HttpJson.WriteAsync(http, json);
             });
             return routes;
         }

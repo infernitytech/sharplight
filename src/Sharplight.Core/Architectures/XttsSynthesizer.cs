@@ -169,7 +169,7 @@ internal sealed class XttsSynthesizer : ISpeechSynthesizer, IVoiceCloner
                 hidden[r].CopyTo(latents, r * _width);
             }
 
-            var audio = Decode(latents, voice);
+            var audio = Decode(latents, voice, cancellationToken);
             int upto = final ? audio.Length : Math.Min(audio.Length, (int)((hidden.Count - StreamHoldbackRows) * (audio.Length / (double)hidden.Count)));
             if (upto > emitted)
             {
@@ -265,7 +265,8 @@ internal sealed class XttsSynthesizer : ISpeechSynthesizer, IVoiceCloner
     /// <summary>The waveform of latents [rows, width] for a voice: linear interpolation to the decoder's frame rate, then the HiFi-GAN.</summary>
     /// <param name="latents">The latents.</param>
     /// <param name="voice">The voice name.</param>
-    public float[] Decode(float[] latents, XttsVoice voice)
+    /// <param name="cancellationToken">Cancels the lazy compilation of the vocoder on the first call.</param>
+    public float[] Decode(float[] latents, XttsVoice voice, CancellationToken cancellationToken = default)
     {
         var frames = Interpolate(Interpolate(latents, _width, _upsample), _width, _resample);
         int count = frames.Length / _width;
@@ -274,7 +275,7 @@ internal sealed class XttsSynthesizer : ISpeechSynthesizer, IVoiceCloner
             return [];
         }
 
-        var vocoder = _vocoder ??= _model.CompileComponent(XttsAdapter.VocoderRole);
+        var vocoder = _vocoder ??= _model.CompileComponent(XttsAdapter.VocoderRole, null, null, cancellationToken);
         vocoder.SetInput<float>(Input(vocoder, XttsVocoderGraph.LatentsInput), frames);
         vocoder.SetInput<float>(Input(vocoder, XttsVocoderGraph.SpeakerInput), voice.Speaker);
         var run = new RunParameters();
@@ -408,7 +409,7 @@ internal sealed class XttsSynthesizer : ISpeechSynthesizer, IVoiceCloner
         foreach (string sentence in XttsTextSplitter.Split(text, MaxSentenceLength))
         {
             var (_, latents) = Generate(TextTokens(sentence, options?.Language), voice, sampling, cancellationToken);
-            samples.AddRange(Decode(latents, voice));
+            samples.AddRange(Decode(latents, voice, cancellationToken));
         }
 
         return new AudioBuffer(samples.ToArray(), SampleRate);

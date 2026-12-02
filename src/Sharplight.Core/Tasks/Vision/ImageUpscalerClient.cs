@@ -182,7 +182,7 @@ internal sealed class ImageUpscalerClient : IImageUpscaler
     private float[] Run(float[] input, int width, int height, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        var compiled = Compiled(width, height);
+        var compiled = Compiled(width, height, cancellationToken);
         var pixels = compiled.Graph.Inputs.First(v => v.Input!.Name == "pixels");
         compiled.SetInput<float>(pixels, input);
         compiled.Run(new RunParameters());
@@ -191,7 +191,7 @@ internal sealed class ImageUpscalerClient : IImageUpscaler
         return output;
     }
 
-    private CompiledModel Compiled(int width, int height)
+    private CompiledModel Compiled(int width, int height, CancellationToken cancellationToken)
     {
         if (_compiled.TryGetValue((width, height), out var existing))
         {
@@ -210,7 +210,7 @@ internal sealed class ImageUpscalerClient : IImageUpscaler
             [WellKnown.UpscaleWidthDimension] = width,
             [WellKnown.UpscaleHeightDimension] = height,
         };
-        var compiled = _model.CompileComponent(ModelComponentRoles.VisionEncoder, WellKnown.UpscaleGraph, null, dimensions);
+        var compiled = _model.CompileComponent(ModelComponentRoles.VisionEncoder, WellKnown.UpscaleGraph, null, dimensions, cancellationToken);
         _compiled[(width, height)] = compiled;
         _order.Enqueue((width, height));
         return compiled;

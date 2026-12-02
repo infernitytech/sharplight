@@ -31941,3 +31941,31 @@ Not measured: GPUs other than the 188-SM RTX PRO 6000 (the rule scales with comp
 Vulkan devices get the rule unmeasured), serving end to end. Tests: Vulkan.Tests (Stateful, PagedAttention, LookaheadAttention, RowInvariance,
 PackedSequence, StateHandoff, FullAttention, CompressedKv, SparseAttention, SubmissionBudget; 662 passed on Vulkan, 659 + 3 skipped on CUDA),
 Families `VerificationRowInvarianceTests` 14 passed / 4 skipped (large models) on both providers, `RecurrentFormInvarianceTests`.
+
+## 293. Sampling kernel of #660 (arg-max skips NaN, rows without a finite logit get token -1) on NVIDIA: token-identical, no speed change (RTX PRO 6000 Blackwell Max-Q, Vulkan + CUDA) (#673) (2026-12-02)
+
+A/B: main at 28c240d9 against the same tree with only #660's `sample.slang` hunk reverted (`git show 814ed565 -- src/Sharplight.Shaders/Kernels/sample.slang | git apply -R`).
+The reverted kernel fails `SampleTests.RowsWithoutAFiniteLogitHaveNoToken(gpu: True)` on both providers, so the runs compiled the old kernel;
+with #660 all 24 `SampleTests` pass on NVIDIA Vulkan and on CUDA (`SHARPLIGHT_TEST_PROVIDER=cuda`).
+
+Tokens: `BatchBench <model> --slots 8 --ctx 1024 --depth 256 --engine 8 --gen 128 --engine-out ids` (8 concurrent chats through
+`InferenceEngine`, device sampling), greedy and with `--engine-top-p 0.9` (temperature 0.8, seed 1000 + chat; new option of this issue).
+Llama-3.2-1B-Instruct Q8_0 and Qwen3-8B Q4_K_M, each on Vulkan and CUDA: the 8 × 128 ids are identical old vs new in all 8 runs (top-p ids differ
+from greedy, so sampling ran on the device).
+
+Speed: `BatchBench ... --sizes 1,8 --modes greedy,sampled --feedback --warmup 20 --reps 100`, wall ms min / median (old → new, second new run);
+the GPU was shared with another process (18 GB, ~12 % busy), medians move ±0.3 ms between equal runs.
+
+| model | provider | rows | greedy | sampled (top-k 40, top-p 0.95) |
+|---|---|---|---|---|
+| Llama-3.2-1B Q8_0 | vulkan | 1 | 1.43 / 1.82 → 1.42 / 1.66, 1.44 / 1.87 | 1.48 / 1.91 → 1.48 / 1.73, 1.49 / 1.93 |
+|  |  | 8 | 1.71 / 2.14 → 1.71 / 1.95, 1.73 / 2.16 | 1.82 / 2.25 → 1.82 / 2.28, 1.80 / 2.27 |
+|  | cuda | 1 | 1.23 / 1.44 → 1.24 / 1.48, 1.24 / 1.56 | 1.30 / 1.62 → 1.31 / 1.58, 1.31 / 1.56 |
+|  |  | 8 | 1.58 / 1.91 → 1.59 / 1.94, 1.59 / 2.02 | 1.70 / 2.08 → 1.71 / 2.07, 1.71 / 2.06 |
+| Qwen3-8B Q4_K_M | vulkan | 1 | 5.14 / 5.67 → 5.21 / 5.70, 5.16 / 5.69 | 5.35 / 5.88 → 5.22 / 5.60, 5.29 / 5.82 |
+|  |  | 8 | 10.41 / 11.40 → 10.19 / 10.75, 10.30 / 11.49 | 10.18 / 11.74 → 10.27 / 11.11, 10.24 / 11.64 |
+|  | cuda | 1 | 4.39 / 4.80 → 4.49 / 4.72, 4.13 / 4.66 | 4.51 / 4.87 → 4.56 / 4.82, 4.50 / 4.74 |
+|  |  | 8 | 7.03 / 7.77 → 7.02 / 7.78, 7.07 / 7.65 | 7.17 / 8.17 → 7.22 / 8.13, 7.38 / 7.86 |
+
+Minima agree within 0.1 ms everywhere (one extra uniform branch per row after the arg-max reduction). Metal (#660's command buffer checks
+and the MSL of this kernel) is checked on the Mac mini in #684.
