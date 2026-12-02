@@ -34,13 +34,15 @@ public sealed class ApiHost : IAsyncDisposable
         Model = new ModelService(Engine, template, mo ?? new ModelServiceOptions { ModelName = "fake-model", DefaultMaxTokens = 256 });
     }
 
-    public static async Task<ApiHost> Create(Action<SharplightServerOptions>? configure = null, int slots = 2, string? template = Template, ModelServiceOptions? mo = null, EngineOptions? eo = null)
+    public static async Task<ApiHost> Create(Action<SharplightServerOptions>? configure = null, int slots = 2, string? template = Template, ModelServiceOptions? mo = null, EngineOptions? eo = null,
+        Action<IServiceCollection>? services = null)
     {
         var h = new ApiHost(new FakeBatchDecoder(slots), template, mo, eo);
         var b = WebApplication.CreateBuilder();
         b.WebHost.UseTestServer();
         b.Logging.ClearProviders();
         b.Services.AddSharplightServer(h.Model, configure);
+        services?.Invoke(b.Services);
         h.App = b.Build();
         h.App.UseSharplightServer();
         h.App.MapSharplightServer();

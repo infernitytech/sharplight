@@ -82,7 +82,7 @@ public class AceStepTests
     public async Task Package_generates_the_same_audio()
     {
         AudioModels.Require(AudioModels.Model(Model));
-        string folder = Path.Combine(Environment.GetEnvironmentVariable("SHARPLIGHT_WORK") ?? Path.GetTempPath(), "audio-tests");
+        string folder = Path.Combine(Path.GetTempPath(), "audio-tests");
         Directory.CreateDirectory(folder);
         string path = Path.Combine(folder, $"acestep-{Guid.NewGuid():N}.slm");
         try

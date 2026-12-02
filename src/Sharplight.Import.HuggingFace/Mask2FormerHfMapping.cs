@@ -250,7 +250,7 @@ internal sealed partial class Mask2FormerHfMapping : IHfArchitectureMapping
         return name.StartsWith(Transformer, StringComparison.Ordinal) ? DecoderName(name[Transformer.Length..]) : null;
     }
 
-    private static string? SwinName(string name)
+    internal static string? SwinName(string name)
     {
         switch (name)
         {
@@ -291,7 +291,7 @@ internal sealed partial class Mask2FormerHfMapping : IHfArchitectureMapping
         return module.Length == 0 ? null : $"backbone.layers.{block.Groups[1].Value}.blocks.{block.Groups[2].Value}.{module}.{block.Groups[4].Value}";
     }
 
-    private static string? PixelName(string name)
+    internal static string? PixelName(string name)
     {
         if (name == "level_embed")
         {

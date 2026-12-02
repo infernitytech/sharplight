@@ -1,0 +1,233 @@
+using System.Runtime.CompilerServices;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Threading.Channels;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.DependencyInjection;
+using Sharplight.Audio;
+using Sharplight.Llm.Serving.Chat;
+using Sharplight.Speech;
+
+namespace Sharplight.AspNetCore;
+
+/// <summary>
+/// Spoken chat answers on <c>/v1/chat/completions</c> (#998), in OpenAI's shape: a request with <c>"modalities": ["text", "audio"]</c> and
+/// <c>"audio": {"voice": ..., "format": "wav" | "pcm16"}</c> gets the answer as <c>message.audio</c> (<c>id</c>, base64 <c>data</c>, <c>transcript</c>,
+/// <c>expires_at</c>, <c>format</c>, plus <c>sample_rate</c>) with <c>content</c> null; streamed, <c>delta.audio.transcript</c> carries the text and
+/// <c>delta.audio.data</c> base64 16-bit PCM chunks. The answer is spoken by a speech synthesis model: <c>audio.model</c> (extension), else
+/// <see cref="SharplightServerOptions.ChatSpeechModel"/>, else the registered default synthesizer. Streamed answers are spoken sentence by sentence while the
+/// text is still generated (<see cref="SpeakableSentences"/>), so audio starts after the first sentence; Markdown markup and code are not spoken.
+/// </summary>
+internal static class ChatAudioOutput
+{
+    /// <summary>How long the base64 audio of an answer stays valid in OpenAI's sense (<c>expires_at</c>); the server keeps nothing, so this is informational.</summary>
+    private static readonly TimeSpan Expiry = TimeSpan.FromHours(1);
+
+    /// <summary>The <c>modalities</c> / <c>audio</c> request: <see langword="null"/> when the client wants text only.</summary>
+    public static Request? Parse(JsonElement body, bool stream, int n)
+    {
+        bool audio = false;
+        if (body.Get("modalities") is { } modalities)
+        {
+            if (modalities.ValueKind != JsonValueKind.Array)
+            {
+                throw ApiException.BadRequest("'modalities' must be an array of \"text\" and \"audio\".", "modalities");
+            }
+
+            foreach (var modality in modalities.EnumerateArray())
+            {
+                switch (modality.ValueKind == JsonValueKind.String ? modality.GetString() : null)
+                {
+                    case "text":
+                        break;
+                    case "audio":
+                        audio = true;
+                        break;
+                    default:
+                        throw ApiException.BadRequest("'modalities' must be an array of \"text\" and \"audio\".", "modalities");
+                }
+            }
+        }
+
+        if (!audio)
+        {
+            return null;
+        }
+
+        if (n != 1)
+        {
+            throw ApiException.BadRequest("Audio output needs 'n' = 1.", "n");
+        }
+
+        var settings = body.Obj("audio");
+        string format = settings?.Str("format") ?? (stream ? "pcm16" : "wav");
+        if (format is not ("wav" or "pcm16"))
+        {
+            throw ApiException.BadRequest("'audio.format' must be wav or pcm16 (16-bit little-endian mono at the speech model's sample rate).", "audio.format");
+        }
+
+        if (stream && format != "pcm16")
+        {
+            throw ApiException.BadRequest("Streamed audio output needs 'audio.format' pcm16.", "audio.format");
+        }
+
+        return new Request(settings?.Str("model"), settings?.Str("voice") is { Length: > 0 } voice ? voice : null, format);
+    }
+
+    /// <summary>Leases the synthesizer that speaks the answers of <paramref name="request"/>; dispose the lease after the response.</summary>
+    /// <exception cref="ApiException">No synthesizer is named or registered (400), or the named one does not exist (404).</exception>
+    public static async Task<Speaker> AcquireAsync(HttpContext http, SharplightServerContext ctx, Request request)
+    {
+        var models = http.RequestServices.GetService<AudioModels>() ?? new AudioModels();
+        string? name = request.Model ?? ctx.Options.ChatSpeechModel;
+        if (name is null && models.Synthesizers.Count == 0)
+        {
+            throw ApiException.BadRequest("Audio output needs a speech synthesis model: name one in 'audio.model' (or configure ChatSpeechModel on the server).", "audio.model");
+        }
+
+        var (synthesizer, lease) = await AudioApi.AcquireSynthesizerAsync(http, models, name, "audio.model");
+        return new Speaker(synthesizer, lease, new SpeechSynthesisOptions { Voice = request.Voice }, request.Format);
+    }
+
+    /// <summary>Speaks a complete answer: the <c>message.audio</c> object, or <see langword="null"/> when the answer has nothing to speak (tool calls only).</summary>
+    public static async Task<JsonObject?> SpeakAsync(Speaker speaker, string answer, CancellationToken cancellationToken)
+    {
+        string text = SpeakableText.From(answer);
+        if (text.Length == 0)
+        {
+            return null;
+        }
+
+        var result = await speaker.Synthesizer.SynthesizeAsync(text, speaker.Options, cancellationToken);
+        var mono = result.Audio.ToMono();
+        string data;
+        if (speaker.Format == "wav")
+        {
+            using var wav = new MemoryStream();
+            WavFile.Write(wav, mono);
+            data = Convert.ToBase64String(wav.GetBuffer(), 0, (int)wav.Length);
+        }
+        else
+        {
+            data = Convert.ToBase64String(AudioApi.Pcm16(mono.Samples.Span));
+        }
+
+        return new JsonObject
+        {
+            ["id"] = NewId(),
+            ["data"] = data,
+            ["expires_at"] = ExpiresAt(),
+            ["transcript"] = answer,
+            ["format"] = speaker.Format,
+            ["sample_rate"] = mono.SampleRate,
+        };
+    }
+
+    /// <summary>
+    /// The chat events of a one-choice run with the spoken answer mixed in: <see cref="ChatEvent"/>s as they arrive, <see cref="AudioChunk"/>s as the synthesizer
+    /// produces them (sentence by sentence, in order), and the finish event only after the last chunk. A failed, timed-out or cancelled generation stops the speech.
+    /// </summary>
+    public static async IAsyncEnumerable<object> InterleaveAsync(IAsyncEnumerable<ChatEvent> events, Speaker speaker, [EnumeratorCancellation] CancellationToken cancellationToken)
+    {
+        var output = Channel.CreateUnbounded<object>(new UnboundedChannelOptions { SingleReader = true });
+        var sentences = Channel.CreateUnbounded<string>(new UnboundedChannelOptions { SingleReader = true, SingleWriter = true });
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        var speech = Task.Run(() => SpeakSentencesAsync(sentences.Reader, output.Writer, speaker, stop.Token), CancellationToken.None);
+        var producer = Task.Run(async () =>
+        {
+            var splitter = new SpeakableSentences();
+            try
+            {
+                await foreach (var e in events.WithCancellation(stop.Token))
+                {
+                    if (e.Content is { } content)
+                    {
+                        foreach (var sentence in splitter.Append(content))
+                        {
+                            sentences.Writer.TryWrite(sentence);
+                        }
+                    }
+
+                    if (e.Finish is { } finish)
+                    {
+                        if (finish is ChatFinishReason.Error or ChatFinishReason.Timeout or ChatFinishReason.Cancelled)
+                        {
+                            await stop.CancelAsync();
+                        }
+                        else
+                        {
+                            if (splitter.Flush() is { } rest)
+                            {
+                                sentences.Writer.TryWrite(rest);
+                            }
+
+                            sentences.Writer.TryComplete();
+                            await speech;
+                        }
+                    }
+
+                    output.Writer.TryWrite(e);
+                }
+
+                output.Writer.TryComplete();
+            }
+            catch (Exception ex)
+            {
+                await stop.CancelAsync();
+                output.Writer.TryComplete(ex);
+            }
+            finally
+            {
+                sentences.Writer.TryComplete();
+            }
+        }, CancellationToken.None);
+
+        try
+        {
+            await foreach (var item in output.Reader.ReadAllAsync(cancellationToken))
+            {
+                yield return item;
+            }
+        }
+        finally
+        {
+            await stop.CancelAsync();
+            await Task.WhenAll(producer, speech).ContinueWith(_ => { }, TaskScheduler.Default);
+        }
+    }
+
+    private static async Task SpeakSentencesAsync(ChannelReader<string> sentences, ChannelWriter<object> output, Speaker speaker, CancellationToken cancellationToken)
+    {
+        await foreach (var sentence in sentences.ReadAllAsync(cancellationToken))
+        {
+            await foreach (var chunk in speaker.Synthesizer.SynthesizeStreamingAsync(sentence, speaker.Options, cancellationToken))
+            {
+                if (chunk.Samples.Length > 0)
+                {
+                    output.TryWrite(new AudioChunk(chunk.ToMono()));
+                }
+            }
+        }
+    }
+
+    /// <summary>A new audio id (<c>audio_…</c>).</summary>
+    public static string NewId() => "audio_" + Guid.NewGuid().ToString("N")[..24];
+
+    /// <summary>Unix time at which the answer's audio expires (<c>expires_at</c>).</summary>
+    public static long ExpiresAt() => DateTimeOffset.UtcNow.Add(Expiry).ToUnixTimeSeconds();
+
+    /// <summary>The parsed audio-output request.</summary>
+    /// <param name="Model">The speech synthesis model (<c>audio.model</c>), or <see langword="null"/> for the server's default.</param>
+    /// <param name="Voice">The voice (<c>audio.voice</c>), or <see langword="null"/> for the model's default.</param>
+    /// <param name="Format"><c>wav</c> or <c>pcm16</c>.</param>
+    public sealed record Request(string? Model, string? Voice, string Format);
+
+    /// <summary>A leased synthesizer with the request's settings.</summary>
+    public sealed record Speaker(ISpeechSynthesizer Synthesizer, IDisposable? Lease, SpeechSynthesisOptions Options, string Format) : IDisposable
+    {
+        public void Dispose() => Lease?.Dispose();
+    }
+
+    /// <summary>A piece of the spoken answer (mono, at the synthesizer's rate).</summary>
+    public sealed record AudioChunk(AudioBuffer Audio);
+}

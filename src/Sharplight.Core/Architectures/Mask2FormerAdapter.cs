@@ -30,20 +30,49 @@ namespace Sharplight.Architectures;
 /// ffn_norm}</c>, <c>pixel.lateral.0.{conv,norm}</c>, <c>pixel.output.0.{conv,norm}</c> (convolutions without bias), <c>pixel.mask_proj</c>; <c>decoder.query_embed</c>,
 /// <c>decoder.query_feat</c> [Q, D], <c>decoder.level_embed</c> [3, D], <c>decoder.layers.{i}.{cross_attn.{q,k,v,o}, cross_norm, self_attn.{q,k,v,o}, self_norm, fc1, fc2,
 /// ffn_norm}</c>, <c>decoder.norm</c>, <c>decoder.mask_embed.{0,1,2}</c>, <c>class_head</c> (K + 1 classes, the last one null).
+/// <para>
+/// OneFormer (canonical arch <c>oneformer</c>, #970) shares the backbone, the pixel decoder and the masked-attention decoder (keys under <c>oneformer.*</c>) and adds
+/// the task token: a two-layer MLP (<c>task.mlp.{0,1}</c>) over the 77 CLIP token ids of "the task is {semantic|instance|panoptic}" (as floats, padding 0), normalized
+/// by <c>decoder.norm</c> when <c>task_norm</c> is set. A query transformer (<c>query.layer_count</c> post-norm layers <c>query.layers.{i}.{self_attn, self_norm,
+/// cross_attn, cross_norm, fc1, fc2, ffn_norm}</c>, final <c>query.norm</c>) turns the task token, repeated for Q - 1 queries with the first Q - 1 rows of
+/// <c>decoder.query_embed</c> as positions, into object queries by cross-attending to the sine positions of the stride-4 map (keys plus the 1x1 projection
+/// <c>query.input_proj</c> of the mask features); with the task token appended they are the decoder's initial queries (there is no <c>decoder.query_feat</c>).
+/// The semantic graph bakes in the semantic token (<c>task.inputs.semantic</c>, comma-separated ids) and returns transformers' OneFormer
+/// <c>post_process_semantic_segmentation</c> scores at the mask resolution (stride 4, no resize to the input size); <see cref="WellKnown.SegmentQueriesGraph"/>
+/// takes the token ids as input <c>task</c> f32 [1, 77], the ids of each task are in the vision encoder's component config (<see cref="TaskInputsKey"/>).
+/// </para>
 /// </remarks>
 public sealed class Mask2FormerAdapter : IModelAdapter
 {
     /// <summary>The canonical architecture id.</summary>
     public const string Architecture = "mask2former";
 
+    /// <summary>The canonical architecture id of OneFormer, built by this adapter too.</summary>
+    public const string OneFormerArchitecture = "oneformer";
+
+    /// <summary>
+    /// Vision encoder component config of OneFormer: an object with the task names (<c>semantic</c>, <c>instance</c>, <c>panoptic</c>) as keys and their token
+    /// ids (the <c>task</c> input of <see cref="WellKnown.SegmentQueriesGraph"/>) as values.
+    /// </summary>
+    public const string TaskInputsKey = "taskInputs";
+
+    /// <summary>
+    /// Vision encoder component config: how the host post-processes <see cref="WellKnown.SegmentQueriesGraph"/>, <c>mask2former</c> (the default) or
+    /// <c>oneformer</c> (transformers' OneFormer processor: no resample to the input size first, instances as non-overlapping segments).
+    /// </summary>
+    public const string PostProcessingKey = "postProcessing";
+
+    /// <summary>The OneFormer task names, in the order of the token ids stored at import.</summary>
+    public static readonly string[] Tasks = ["semantic", "instance", "panoptic"];
+
     private const int Levels = 3;
     private const float NormEps = 1e-5f;
 
     /// <inheritdoc/>
-    public string Name => "Mask2Former segmenter";
+    public string Name => "Mask2Former / OneFormer segmenter";
 
     /// <inheritdoc/>
-    public IReadOnlyList<string> Architectures => [Architecture];
+    public IReadOnlyList<string> Architectures => [Architecture, OneFormerArchitecture];
 
     /// <inheritdoc/>
     public ModelDefinition Build(ModelSourceSet sources, AdapterOptions options)
@@ -52,13 +81,20 @@ public sealed class Mask2FormerAdapter : IModelAdapter
         int size = src.Arch<int>("image_size");
         if (size % 32 != 0)
         {
-            throw new NotSupportedException($"mask2former: the input size {size} is not a multiple of 32.");
+            throw new NotSupportedException($"{src.Architecture}: the input size {size} is not a multiple of 32.");
         }
 
         var semantic = new Builder(src, size, WellKnown.SemanticSegmentGraph).Build();
         var queries = new Builder(src, size, WellKnown.SegmentQueriesGraph).Build();
         var labels = src.Get(CanonicalKeys.ClassifierLabels, Array.Empty<string>());
         var processor = JsonNode.Parse(src.Get<string>(CanonicalKeys.ImageProcessor))!;
+        var encoderConfig = new Dictionary<string, JsonElement>(ComponentConfig.Of(("imageSize", size)), StringComparer.Ordinal);
+        if (src.Architecture == OneFormerArchitecture)
+        {
+            encoderConfig[PostProcessingKey] = ComponentConfig.Element(OneFormerArchitecture);
+            encoderConfig[TaskInputsKey] = ComponentConfig.Element(new JsonObject(Tasks.Select(t => KeyValuePair.Create(t, (JsonNode?)new JsonArray([.. TaskIds(src, t).Select(i => (JsonNode?)i)])))));
+        }
+
         var description = new ModelDescription
         {
             Kind = ModelKinds.SemanticSegmentation,
@@ -70,7 +106,7 @@ public sealed class Mask2FormerAdapter : IModelAdapter
                     Role = ModelComponentRoles.FeatureExtractor,
                     Config = new Dictionary<string, JsonElement> { [ImageProcessor.ComponentKey] = ComponentConfig.Element(processor) },
                 },
-                new ModelComponent { Role = ModelComponentRoles.VisionEncoder, Graphs = [WellKnown.SemanticSegmentGraph, WellKnown.SegmentQueriesGraph], Config = ComponentConfig.Of(("imageSize", size)) },
+                new ModelComponent { Role = ModelComponentRoles.VisionEncoder, Graphs = [WellKnown.SemanticSegmentGraph, WellKnown.SegmentQueriesGraph], Config = encoderConfig },
             ],
         };
         return new ModelDefinition
@@ -85,6 +121,9 @@ public sealed class Mask2FormerAdapter : IModelAdapter
         };
     }
 
+    // The token ids of a OneFormer task (task.inputs.{task}, comma-separated).
+    private static int[] TaskIds(ModelSource src, string task) => [.. src.Arch<string>($"task.inputs.{task}").Split(',').Select(int.Parse)];
+
     private sealed class Builder
     {
         private readonly ModelSource _src;
@@ -96,6 +135,7 @@ public sealed class Mask2FormerAdapter : IModelAdapter
         private readonly int _heads;
         private readonly int _points;
         private readonly int _queries;
+        private readonly bool _oneFormer;
 
         public Builder(ModelSource src, int size, string graph)
         {
@@ -108,6 +148,7 @@ public sealed class Mask2FormerAdapter : IModelAdapter
             _heads = src.Arch<int>("head_count");
             _points = src.Arch("pixel.point_count", 4);
             _queries = src.Arch<int>("query_count");
+            _oneFormer = src.Architecture == OneFormerArchitecture;
         }
 
         private static int[] Ints(ModelSource src, string key) => [.. src.Arch<string>(key).Split(',').Select(int.Parse)];
@@ -130,7 +171,7 @@ public sealed class Mask2FormerAdapter : IModelAdapter
             }
 
             var (maskFeatures, levels, shapes) = PixelDecoder(stages);
-            var (masks, classes) = Decoder(maskFeatures, levels, shapes);
+            var (masks, classes) = Decoder(maskFeatures, levels, shapes, _oneFormer ? TaskToken() : null);
             if (_graph == WellKnown.SegmentQueriesGraph)
             {
                 // transformers' class_queries_logits and masks_queries_logits of the last layer: the host does the instance and panoptic post-processing.
@@ -142,6 +183,17 @@ public sealed class Mask2FormerAdapter : IModelAdapter
 
             using (b.Group("semantic"))
             {
+                if (_oneFormer)
+                {
+                    // OneFormer's processor sums the sigmoid masks weighted by the class probabilities at the mask resolution; the client resizes the scores.
+                    int side = _size / 4;
+                    var maskProbs = b.Sigmoid(b.Reshape(masks, 1, _queries, (long)side * side));
+                    int k = (int)classes.Shape[1].Fixed - 1;
+                    var classWeights = b.Reshape(b.Contiguous(b.Permute(b.Slice(b.Emit1("Softmax", [classes]), 1, 0, k), 1, 0)), 1, k, _queries);
+                    b.Output(WellKnown.SemanticLogitsOutput, b.Reshape(b.Emit1("BatchMatMul", [classWeights, maskProbs]), 1, k, side, side));
+                    return b.Build();
+                }
+
                 // transformers resamples the mask logits to the 384 px processor size, takes their sigmoid and sums them weighted by the class probabilities.
                 int stride4 = _size / 4;
                 var full = Resize(b.Reshape(masks, 1, _queries, stride4, stride4), _size, _size);
@@ -249,7 +301,7 @@ public sealed class Mask2FormerAdapter : IModelAdapter
         }
 
         // The masked-attention decoder: the last layer's mask logits [Q, (H/4)·(W/4)] and class logits [Q, K + 1].
-        private (Value Masks, Value Classes) Decoder(Value maskFeatures, Value[] levels, (int H, int W)[] shapes)
+        private (Value Masks, Value Classes) Decoder(Value maskFeatures, Value[] levels, (int H, int W)[] shapes, (Value Start, Value Token)? task)
         {
             var b = _b;
             int stride4 = (int)maskFeatures.Shape[2].Fixed;
@@ -263,7 +315,7 @@ public sealed class Mask2FormerAdapter : IModelAdapter
             }
 
             var queryPos = b.Weight("decoder.query_embed");
-            var h = b.Weight("decoder.query_feat");
+            var h = task is { } t ? b.Concat(0, QueryTransformer(maskFeatures, t.Start), t.Token) : b.Weight("decoder.query_feat");
             var (masks, bias) = PredictMasks(h, pixelRows, stride4, shapes[0]);
             int layers = _src.Arch<int>("decoder.layer_count");
             for (int i = 0; i < layers; i++)
@@ -272,10 +324,10 @@ public sealed class Mask2FormerAdapter : IModelAdapter
                 string p = $"decoder.layers.{i}.";
                 int l = i % Levels;
                 int keyRows = shapes[l].H * shapes[l].W;
-                var cross = Attention(b.Add(h, queryPos), keys[l], values[l], bias, p + "cross_attn.", keyRows);
+                var cross = Attention(b.Add(h, queryPos), keys[l], values[l], bias, p + "cross_attn.", _queries, keyRows);
                 h = LayerNorm(b.Add(h, cross), p + "cross_norm");
                 var qk = b.Add(h, queryPos);
-                h = LayerNorm(b.Add(h, Attention(qk, qk, h, null, p + "self_attn.", _queries)), p + "self_norm");
+                h = LayerNorm(b.Add(h, Attention(qk, qk, h, null, p + "self_attn.", _queries, _queries)), p + "self_norm");
                 var ffn = b.Linear(b.Unary("Relu", b.Linear(h, p + "fc1.weight", p + "fc1.bias")), p + "fc2.weight", p + "fc2.bias");
                 h = LayerNorm(b.Add(h, ffn), p + "ffn_norm");
                 (masks, bias) = PredictMasks(h, pixelRows, stride4, i + 1 < layers ? shapes[(i + 1) % Levels] : null);
@@ -314,20 +366,67 @@ public sealed class Mask2FormerAdapter : IModelAdapter
             return (masks, b.Reshape(bias, 1, _queries, target.H * target.W));
         }
 
+        // OneFormer's task token from the task's token ids: the start of the query transformer's queries (the normalized token, or zeros without task_norm)
+        // and the token appended to its object queries [1, D].
+        private (Value Start, Value Token) TaskToken()
+        {
+            var b = _b;
+            using var _ = b.Group("task");
+            var ids = TaskIds(_src, "semantic");
+            var input = _graph == WellKnown.SegmentQueriesGraph
+                ? b.Input("task", InputRole.Other, DataType.F32, new Shape(1, ids.Length))
+                : _k.F32("task_semantic", new Shape(1, ids.Length), () => [.. ids.Select(i => (float)i)]);
+            var token = b.Linear(b.Unary("Relu", b.Linear(input, "task.mlp.0.weight", "task.mlp.0.bias")), "task.mlp.1.weight", "task.mlp.1.bias");
+            if (!_src.Arch("task_norm", true))
+            {
+                return (_k.F32("task_zero", new Shape(1, _d), () => new float[_d]), token);
+            }
+
+            token = LayerNorm(token, "decoder.norm");
+            return (token, token);
+        }
+
+        // OneFormer's query transformer: Q - 1 queries (all starting as the task token, positions decoder.query_embed[:-1]) attend to the sine positions of the
+        // stride-4 map, whose keys add the projected mask features; post-norm layers (self-attention, cross-attention, ReLU MLP), a final norm. [Q - 1, D].
+        private Value QueryTransformer(Value maskFeatures, Value start)
+        {
+            var b = _b;
+            using var _ = b.Group("query");
+            int h = (int)maskFeatures.Shape[2].Fixed;
+            int w = (int)maskFeatures.Shape[3].Fixed;
+            int rows = _queries - 1;
+            var memory = SinePositions(h, w);
+            var keys = b.Add(memory, Rows(Conv(maskFeatures, "query.input_proj", 1, 0), h, w));
+            var pos = b.Slice(b.Weight("decoder.query_embed"), 0, 0, rows);
+            var x = b.Add(_k.F32($"zeros_{rows}", new Shape(rows, _d), () => new float[rows * _d]), start);
+            int layers = _src.Arch<int>("query.layer_count");
+            for (int i = 0; i < layers; i++)
+            {
+                string p = $"query.layers.{i}.";
+                var qk = b.Add(x, pos);
+                x = LayerNorm(b.Add(x, Attention(qk, qk, x, null, p + "self_attn.", rows, rows)), p + "self_norm");
+                x = LayerNorm(b.Add(x, Attention(b.Add(x, pos), keys, memory, null, p + "cross_attn.", rows, h * w)), p + "cross_norm");
+                var ffn = b.Linear(b.Unary("Relu", b.Linear(x, p + "fc1.weight", p + "fc1.bias")), p + "fc2.weight", p + "fc2.bias");
+                x = LayerNorm(b.Add(x, ffn), p + "ffn_norm");
+            }
+
+            return LayerNorm(x, "query.norm");
+        }
+
         // Multi-head attention of the queries [Q, D] over keys / values [K, D] (separate projections), with an optional additive bias [1, Q, K].
-        private Value Attention(Value query, Value key, Value value, Value? bias, string p, int keyRows)
+        private Value Attention(Value query, Value key, Value value, Value? bias, string p, int queryRows, int keyRows)
         {
             var b = _b;
             int hd = _d / _heads;
             Value Heads(Value x, string name, int rows) => b.Contiguous(b.Permute(b.Reshape(b.Linear(x, p + name + ".weight", p + name + ".bias"), rows, _heads, hd), 1, 0, 2));
-            var scores = b.Emit1("BatchMatMul", [Heads(query, "q", _queries), Heads(key, "k", keyRows)], Attributes.From(("trans_b", true), ("alpha", 1f / MathF.Sqrt(hd))));
+            var scores = b.Emit1("BatchMatMul", [Heads(query, "q", queryRows), Heads(key, "k", keyRows)], Attributes.From(("trans_b", true), ("alpha", 1f / MathF.Sqrt(hd))));
             if (bias is not null)
             {
                 scores = b.Add(scores, bias);
             }
 
             var o = b.Emit1("BatchMatMul", [b.Emit1("Softmax", [scores]), Heads(value, "v", keyRows)]);
-            o = b.Reshape(b.Contiguous(b.Permute(o, 1, 0, 2)), _queries, _d);
+            o = b.Reshape(b.Contiguous(b.Permute(o, 1, 0, 2)), queryRows, _d);
             return b.Linear(o, p + "o.weight", p + "o.bias");
         }
 

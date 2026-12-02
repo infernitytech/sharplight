@@ -44,7 +44,8 @@ public sealed class TaskModelLoaderFactory : IHostedModelLoaderFactory
         var hostedKind = retrievalKind ? settings.Kind : task is null ? ModelKind.Task : TaskKindClients.HostedKind(task);
         bool detect = settings.Kind == ModelKind.Embedding && settings.Task is null;
         bool retrieval = retrievalKind || task is null || TaskKindClients.UsesEncoderDefaults(task);
-        return new PlacedModelLoader(hostedKind, context, () => FileFootprint.Estimate(settings.Path, settings.Auxiliary.Values), placement =>
+        int clients = task is null ? 1 : TaskKindClients.ClientCount(task, settings);
+        return new PlacedModelLoader(hostedKind, context, () => FileFootprint.Estimate(settings.Path, settings.Auxiliary.Values, clients), placement =>
         {
             var options = new TaskLoadOptions
             {
@@ -68,7 +69,7 @@ public sealed class TaskModelLoaderFactory : IHostedModelLoaderFactory
             options.Log ??= HostedLoadWarnings.For(context);
             IReadOnlyList<IMemoryDomain> pools = [.. placement.Devices.Select(slot => new ComputeDeviceMemoryDomain(slot.Device))];
             return new TaskModelLoader(task, options, pools, context.Services, hostedKind: hostedKind, detectEmbedding: detect,
-                clients: task is null ? 1 : TaskKindClients.ClientCount(task, settings));
+                clients: clients);
         });
     }
 }

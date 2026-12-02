@@ -105,7 +105,7 @@ internal sealed class GotOcr2HfMapping : IHfArchitectureMapping
         md[a + "image_mean"] = Floats(c, "image_mean") ?? [0.48145466f, 0.4578275f, 0.40821073f];
         md[a + "image_std"] = Floats(c, "image_std") ?? [0.26862954f, 0.26130258f, 0.27577711f];
         md[CanonicalKeys.TokenizerEotId] = VibeVoiceHfShared.TokenId(c, "<|im_end|>", 151645);
-        md[CanonicalKeys.RecognitionTasks] = HfRecognitionTasks.GotOcr2.ToArray();
+        md[CanonicalKeys.RecognitionTasks] = OcrRecognitionTasks.GotOcr2.ToArray();
         return md;
     }
 

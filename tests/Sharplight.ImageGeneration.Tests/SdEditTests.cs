@@ -166,7 +166,7 @@ public sealed class SdEditTests
         var slot = Env.Vulkan();
         Assert.SkipWhen(slot is null, "no Vulkan device");
         _ = Env.Services;
-        string folder = Path.Combine(Environment.GetEnvironmentVariable("SHARPLIGHT_WORK") ?? Path.GetTempPath(), "imagegen-tests");
+        string folder = Path.Combine(Path.GetTempPath(), "imagegen-tests");
         Directory.CreateDirectory(folder);
         string path = Path.Combine(folder, $"{kind}-{Guid.NewGuid():N}.slm");
         try

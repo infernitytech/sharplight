@@ -48,7 +48,8 @@ public sealed class GgufImporter : IModelImporter
     /// <remarks>
     /// A speech model llama.cpp splits into a text model and a gen projector (<c>pockettts</c>, <c>qwen3tts</c>) finds its projector beside it: the <c>*mmproj*.gguf</c> in the folder
     /// whose <c>clip.gen.audio.projector_type</c> belongs to the text model's architecture becomes the <see cref="Vision.AuxiliaryRoles.Mmproj"/> source; of several, the one
-    /// whose name without "mmproj" shares the longest prefix with the text model's.
+    /// whose name without "mmproj" shares the longest prefix with the text model's. A GLM-OCR text model (<see cref="GgufRecognitionTasks"/>) finds its vision tower the same
+    /// way: the <c>*mmproj*.gguf</c> with <c>clip.projector_type</c> <c>glm4v</c>.
     /// A text model finds openbmb's MiniCPM-o audio tower (<c>whisper</c> with <c>audio_pool_step</c>) as the <see cref="Vision.AuxiliaryRoles.Audio"/> source:
     /// the first such <c>.gguf</c> in the folder's <c>audio/</c> subfolder (the Hub repo's layout), else in the folder with "audio" in its name.
     /// </remarks>
@@ -57,36 +58,25 @@ public sealed class GgufImporter : IModelImporter
         var companions = new Dictionary<string, string>(StringComparer.Ordinal);
         try
         {
-            if (!File.Exists(path) || ReadArchitecture(path, "general.architecture") is not { } architecture
-                || Path.GetDirectoryName(Path.GetFullPath(path)) is not { } folder)
+            if (!File.Exists(path) || Path.GetDirectoryName(Path.GetFullPath(path)) is not { } folder)
             {
                 return companions;
             }
 
-            if (s_genProjectors.TryGetValue(architecture, out var projectorType))
+            var metadata = ReadMetadataPrefix(path);
+            if (metadata.GetValueOrDefault("general.architecture") is not string architecture)
             {
-                // Several pairs in one folder (e.g. the CustomVoice and Base models): the projector whose name without "mmproj" shares the longest prefix with the
-                // text model's name (mmproj-qwen3-tts-0.6b-base-f32 for qwen3-tts-0.6b-base-f32 / -q8_0), the first in name order on a tie.
-                string stem = Path.GetFileNameWithoutExtension(path);
-                string? best = null;
-                int bestShared = -1;
-                foreach (string candidate in Directory.EnumerateFiles(folder, "*.gguf").Order(StringComparer.Ordinal))
-                {
-                    if (Path.GetFileName(candidate).Contains("mmproj", StringComparison.OrdinalIgnoreCase)
-                        && ReadArchitecture(candidate, "clip.gen.audio.projector_type") == projectorType)
-                    {
-                        int shared = SharedPrefix(ProjectorStem(candidate), stem);
-                        if (shared > bestShared)
-                        {
-                            (best, bestShared) = (candidate, shared);
-                        }
-                    }
-                }
+                return companions;
+            }
 
-                if (best is not null)
-                {
-                    companions[Vision.AuxiliaryRoles.Mmproj] = best;
-                }
+            if (s_genProjectors.TryGetValue(architecture, out var projectorType)
+                && FindProjector(folder, path, candidate => candidate.GetValueOrDefault("clip.gen.audio.projector_type") as string == projectorType) is { } gen)
+            {
+                companions[Vision.AuxiliaryRoles.Mmproj] = gen;
+            }
+            else if (GgufRecognitionTasks.IsGlmOcr(path, metadata) && GgufRecognitionTasks.FindGlmOcrProjector(path) is { } tower)
+            {
+                companions[Vision.AuxiliaryRoles.Mmproj] = tower;
             }
 
             if (architecture is not ("clip" or "whisper") && FindChatAudioTower(folder, path) is { } audio)
@@ -102,6 +92,30 @@ public sealed class GgufImporter : IModelImporter
         }
 
         return companions;
+    }
+
+    /// <summary>
+    /// The <c>*mmproj*.gguf</c> in <paramref name="folder"/> whose metadata (the start of it) passes <paramref name="accepts"/>; of several, the one whose name without
+    /// "mmproj" shares the longest prefix with the text model's (mmproj-qwen3-tts-0.6b-base-f32 for qwen3-tts-0.6b-base-f32 / -q8_0), the first in name order on a tie.
+    /// </summary>
+    internal static string? FindProjector(string folder, string textModel, Func<IReadOnlyDictionary<string, object>, bool> accepts)
+    {
+        string stem = Path.GetFileNameWithoutExtension(textModel);
+        string? best = null;
+        int bestShared = -1;
+        foreach (string candidate in Directory.EnumerateFiles(folder, "*.gguf").Order(StringComparer.Ordinal))
+        {
+            if (Path.GetFileName(candidate).Contains("mmproj", StringComparison.OrdinalIgnoreCase) && accepts(ReadMetadataPrefix(candidate)))
+            {
+                int shared = SharedPrefix(ProjectorStem(candidate), stem);
+                if (shared > bestShared)
+                {
+                    (best, bestShared) = (candidate, shared);
+                }
+            }
+        }
+
+        return best;
     }
 
     // A projector's file name without the extension and the "mmproj" word with its separator ("mmproj-x-f16" → "x-f16", "x.mmproj-f16" → "x.f16").
@@ -156,11 +170,8 @@ public sealed class GgufImporter : IModelImporter
         ["qwen3tts"] = Qwen3TtsGenGgufMapping.ProjectorType,
     };
 
-    // A string metadata value from the first 64 KiB of a GGUF file (the general and clip keys come before the tokenizer's), or null.
-    private static string? ReadArchitecture(string path, string key) => ReadMetadataPrefix(path).GetValueOrDefault(key) as string;
-
-    // The metadata values within the first 64 KiB of a GGUF file.
-    private static IReadOnlyDictionary<string, object> ReadMetadataPrefix(string path)
+    // The metadata values within the first 64 KiB of a GGUF file (the general, architecture and clip keys come before the tokenizer's).
+    internal static IReadOnlyDictionary<string, object> ReadMetadataPrefix(string path)
     {
         var prefix = new byte[64 * 1024];
         int read;
@@ -302,6 +313,11 @@ public sealed class GgufImporter : IModelImporter
         if (fused.Count > 0)
         {
             metadata[CanonicalKeys.SourceFusedTensors] = fused.ToArray();
+        }
+
+        if (GgufRecognitionTasks.ForMetadata(path, gguf) is { Count: > 0 } tasks)
+        {
+            metadata[CanonicalKeys.RecognitionTasks] = tasks.ToArray();
         }
 
         mapping.RefineHyperParameters(metadata, view, weights);
