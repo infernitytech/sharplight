@@ -165,6 +165,10 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   spiece.model folder, e.g. the tiny 2b's). The references replace diffusers' posterior sampling of the start image by its mean (the engine's
   choice); `make-cogvideox-references.py --device cpu` dry-runs on tiny folders. Vulkan on the Mac mini: build the test project with
   `-p:SharplightBundleMoltenVK=true` (the VAE decode graph check is flaky there, #827).
+  #767: `tools/make-tiny-cogvideox-extras.py` (after make-tiny-cogvideox.py) adds the single files (diffusers / ComfyUI / SAT names, GGUF), a
+  `tiled/` folder whose VAE sample size gives 48 × 40 tiles and the dynamic-guidance / tiled references (no artifact needed: it runs in seconds).
+  Spatial decode tiles are rebuilt per tile size through the adapter dimension `VideoDiffusionGraphs.DecodeTileDimension` (VAE graphs only,
+  unclamped frames: diffusers blends tiles before clamping). Preview factors: `tools/fit-cogvideox-latent-rgb.py` (fits any VAE the same way).
 - Mochi 1 (#764, docs/model-support.md 18): tiny pipeline from `tools/make-tiny-mochi.py` (~/venvs/diffusers; `--tokenizer` = genmo/mochi-1-preview's
   `tokenizer/` folder, in `~/models/video/mochi-1-preview/tokenizer` on the Mac mini), real-model references `tools/make-mochi-references.py` (f32 on CUDA,
   ~45 GB VRAM / ~70 GB host). Mochi's scheduler is inverted: the `denoise` graph takes σ · 1000 and returns ε − x₀ (negated), so the generic flow

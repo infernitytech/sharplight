@@ -37,10 +37,12 @@ internal sealed class CogVideoXVaeGraphBuilder
     private readonly GraphBuilder _b;
     private readonly int _groups;
     private readonly bool _first;
+    private readonly bool _clamp;
     private Value _latents = null!;
 
-    private CogVideoXVaeGraphBuilder(Func<string, WeightInfo?> weights, int groups, bool first, string? graph = null)
+    private CogVideoXVaeGraphBuilder(Func<string, WeightInfo?> weights, int groups, bool first, bool clamp = true, string? graph = null)
     {
+        _clamp = clamp;
         _b = new GraphBuilder(graph ?? (first ? VideoDiffusionGraphs.VaeDecodeFirst : VideoDiffusionGraphs.VaeDecodeNext), weights);
         _groups = groups;
         _first = first;
@@ -56,7 +58,7 @@ internal sealed class CogVideoXVaeGraphBuilder
     /// <param name="width">Image width.</param>
     public static ComputeGraph BuildEncoder(Func<string, WeightInfo?> weights, int latentChannels, float scalingFactor, bool invertScale, int groups,
         long height, long width)
-        => new CogVideoXVaeGraphBuilder(weights, groups, first: true, VideoDiffusionGraphs.VaeEncode).Encoder(latentChannels, invertScale ? 1f / scalingFactor : scalingFactor, height, width);
+        => new CogVideoXVaeGraphBuilder(weights, groups, first: true, graph: VideoDiffusionGraphs.VaeEncode).Encoder(latentChannels, invertScale ? 1f / scalingFactor : scalingFactor, height, width);
 
     private ComputeGraph Encoder(int channels, float scale, long height, long width)
     {
@@ -131,9 +133,11 @@ internal sealed class CogVideoXVaeGraphBuilder
     /// <param name="latentHeight">Latent height.</param>
     /// <param name="latentWidth">Latent width.</param>
     /// <param name="first">The first chunk (no cache inputs) or a further one.</param>
+    /// <param name="clamp">Clamp the frames to [0, 1]; spatial decode tiles are blended unclamped (as diffusers' tiled decode does) and clamped
+    /// after.</param>
     public static ComputeGraph BuildDecoder(Func<string, WeightInfo?> weights, int latentChannels, float scalingFactor, int groups, int temporalCompression,
-        long chunkFrames, long latentHeight, long latentWidth, bool first)
-        => new CogVideoXVaeGraphBuilder(weights, groups, first).Decoder(latentChannels, scalingFactor, temporalCompression, chunkFrames, latentHeight, latentWidth);
+        long chunkFrames, long latentHeight, long latentWidth, bool first, bool clamp = true)
+        => new CogVideoXVaeGraphBuilder(weights, groups, first, clamp).Decoder(latentChannels, scalingFactor, temporalCompression, chunkFrames, latentHeight, latentWidth);
 
     private ComputeGraph Decoder(int channels, float scalingFactor, int temporalCompression, long frames, long height, long width)
     {
@@ -165,7 +169,7 @@ internal sealed class CogVideoXVaeGraphBuilder
         }
 
         x = CausalConv(_b.Silu(SpatialNorm(x, P + "norm_out")), P + "conv_out");
-        var clamped = _b.Emit1("Clip", [x], Attributes.From(("min", -1f), ("max", 1f)));
+        var clamped = _clamp ? _b.Emit1("Clip", [x], Attributes.From(("min", -1f), ("max", 1f))) : x;
         _b.Output(VideoDiffusionGraphs.Frames, _b.Scale(clamped, 0.5f, 0.5f));
         return _b.Build();
     }

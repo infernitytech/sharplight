@@ -128,4 +128,11 @@ public static class VideoDiffusionGraphs
 
     /// <summary>Dimension name (<c>AdapterOptions.Dimensions</c>): video width in pixels.</summary>
     public const string Width = "width";
+
+    /// <summary>
+    /// Adapter dimension: 1 when the model is rebuilt for one spatial decode tile (<see cref="Height"/> / <see cref="Width"/> are the
+    /// tile's pixels, multiples of the VAE's downscale only); adapters then need to build only the VAE decoder graphs at that size, and their
+    /// frames unclamped (the pipeline blends the tiles and clamps after, as diffusers does).
+    /// </summary>
+    public const string DecodeTileDimension = "decodeTile";
 }
