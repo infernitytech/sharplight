@@ -794,6 +794,17 @@ branch `macos/metal-r1`, round 2 (split-K `gemm_sg`, 8x8 flash attention, `int_d
   `fe` is not used there). `int_dot` is reported too: Metal has no packed int8 dot instruction, so the integer-dot matvecs
   compile to unpacked integer multiply-adds (as MoltenVK emulates it), which still read fewer activation bytes than the f32
   matvecs. No `bf16` yet.
+- **Causal flash attention on 8x8 fragments (`fm`, #656).** `fa`'s 32-query tiles need 48 KiB of threadgroup memory at head size 256
+  (Metal has 32 KiB), so before #656 causal prompt rows with head sizes above 128 (Gemma 4's 256 sliding / 512 global layers, Gemma 3,
+  Qwen3.5) ran the per-(head, query) kernel on Metal. `fm` (attention.slang, `GraphLowerer.Frag8Flash`) keeps scores, probabilities and
+  output accumulators in `simdgroup_matrix` fragments within 32 KiB for padded head sizes up to 512 (subgroup pairs split the head
+  dimensions above 256), over any KV format, with windows, multi-sequence runs, paged caches and per-head sinks; lookahead passes (image
+  prompts) still take the older kernels (#718). It serves head size 128 too (6 % faster than `fa` there). Its per-lane rescale needs MSL's
+  `thread_elements()`, which Slang's `CoopMat` does not expose on Metal, so the kernel carries it in `__intrinsic_asm` helpers; on current
+  Metal compilers `thread_elements()` returns the whole `storage_type` (vec<T, 64>), whose first two entries are the lane's elements. Gemma 4
+  12B QAT on the M6: a 2048-token prefill's attention 7.1 s → 0.6 s, prefill 114 → 182 tok/s (llama.cpp without the tensor API: 193;
+  benchmarks.md §295). `SHARPLIGHT_ATTN_FM=0` off, `SHARPLIGHT_ATTN_FM_CFG=bk,qreg` for tile experiments. The same `__intrinsic_asm`
+  route can carry Metal 4 tensor operations before Slang emits them (#717).
 - **Registration.** `services.AddMetalProvider(o => ...)`; `AddSharplightProviders()` registers Metal, Vulkan, CPU in that order,
   so discovery, the CLI and Studio prefer Metal on Apple silicon; MoltenVK is the fallback only where an app bundles it (#661). Off macOS, or without a
   suitable GPU, the provider reports itself unavailable. Studio lists both devices of the same GPU but splits a model only over
@@ -901,7 +912,8 @@ Round 5 (issue #243):
   `useResources`; older systems use it anyway.
 - **8x8 causal `fe`: not needed as a separate kernel.** An 8x8 `fe` would have to keep its output accumulators out of the fragments
   for the same reason as the convolution, and with SIMT accumulators rescaled per key tile it is the `fa` kernel's `FA_FRAG8` form,
-  which already serves causal prefill on Metal.
+  which already serves causal prefill on Metal. (Superseded by `fm`, #656: `fa`'s tiles did not fit 32 KiB above head size 128, and
+  `fm` keeps the accumulators in fragments, rescaled per lane through `thread_elements()`.)
 
 **Round 5 on the runner** (#261). The first `metal` run with round 5 is main run
 [46211857518](https://github.com/infernitytech/sharplight/actions/runs/46211857518) (commit 2168169a, 2026-11-29). Only step
@@ -1138,7 +1150,8 @@ a component-wise multiply) is emitted as `a * b` on two `simdgroup_matrix` value
 and `conv_cm` (single-product form) only load, multiply-accumulate and store fragments. The causal `fe` kernel
 keeps its output accumulators in fragments and rescales them per row with exactly such a product (`o[i] * cm`) on every key
 tile; a diagonal-matrix product would need the accumulator as a B operand, which Slang's `CoopMat` cannot convert to, so `fe`
-has no Metal form and causal prefill runs `fa` (`FA_FRAG8`) there.
+has no Metal form and causal prefill ran `fa` (`FA_FRAG8`) there. Since #656 `fm` does that rescale on each lane's elements through an
+`__intrinsic_asm` helper on `thread_elements()` instead of a fragment product (see "Causal flash attention on 8x8 fragments").
 
 Issue text for upstream (not posted):
 
