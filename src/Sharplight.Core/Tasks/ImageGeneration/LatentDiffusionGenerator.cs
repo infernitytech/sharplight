@@ -67,6 +67,9 @@ internal sealed class LatentDiffusionGenerator : IImageGenerator
     private readonly bool _controlLatent;
     /// <summary>FLUX ControlNets loaded (0: none or a UNet ControlNet, which takes one condition per batch row).</summary>
     private readonly int _controlNets;
+
+    /// <summary>Channels per condition of <see cref="DiffusionGraphs.ControlLatent"/>: the latent channels, plus the mask of an inpainting ControlNet.</summary>
+    private readonly int _controlChannels;
     private readonly int[] _controlModes;
     /// <summary>Image size of the VAE activation-range measurement (<see cref="TaskModel.CalibrateActivationPrecision"/>).</summary>
     private const long ProbeSize = 256;
@@ -157,6 +160,10 @@ internal sealed class LatentDiffusionGenerator : IImageGenerator
         _controlNet = description.TryGetComponent(DiffusionGraphs.ControlNetRole, out var controlNet) && controlNet.Graphs.Contains(DiffusionGraphs.DenoiseControl);
         _controlLatent = _controlNet && controlNet!.ConfigValue(DiffusionGraphs.ControlLatentConfigKey, false);
         _controlNets = _controlNet ? controlNet!.ConfigValue(DiffusionGraphs.ControlNetsConfigKey, 0) : 0;
+        _controlChannels = _controlLatent
+            && model.ComponentGraph(DiffusionGraphs.ControlNetRole, DiffusionGraphs.DenoiseControl).Inputs.FirstOrDefault(i => i.Name == DiffusionGraphs.ControlLatent) is { } controlInput
+            ? (int)controlInput.Shape[1].Fixed
+            : 0;
         _controlModes = _controlNets > 0 && controlNet!.Config.TryGetValue(DiffusionGraphs.ControlModesConfigKey, out var modes)
             ? [.. modes.EnumerateArray().Select(m => m.GetInt32())]
             : [];
@@ -177,6 +184,9 @@ internal sealed class LatentDiffusionGenerator : IImageGenerator
 
     /// <inheritdoc/>
     public TaskClientMetadata Metadata { get; }
+
+    /// <summary>Whether the ControlNet takes a mask beside the latents (SD3 inpainting ControlNets): the request's image and mask are its input.</summary>
+    private bool InpaintingControlNet => _controlChannels > _latentChannels;
 
     /// <summary>diffusers' default aesthetic score of the prompt's row (SDXL refiner, <c>aesthetic_score</c>).</summary>
     private const float DefaultAestheticScore = 6f;
@@ -256,11 +266,12 @@ internal sealed class LatentDiffusionGenerator : IImageGenerator
         bool imageConditioned = _conditionMode == DiffusionConfigKeys.ConditionImage;
         bool inpaintConditioned = _conditionMode == DiffusionConfigKeys.ConditionInpaint;
         // InstructPix2Pix starts from pure noise (its image enters as extra channels); an inpainting UNet at full strength does as well.
-        bool startsFromImage = request.Image is not null && !imageConditioned && !(inpaintConditioned && request.Strength >= 1f);
+        // So does an inpainting ControlNet (the image and mask are its input; diffusers' StableDiffusion3ControlNetInpaintingPipeline).
+        bool startsFromImage = request.Image is not null && !imageConditioned && !(inpaintConditioned && request.Strength >= 1f) && run.ControlMask is null;
         var reference = request.Image is null || !(startsFromImage || inpaintConditioned && request.Mask is not null)
             ? null
             : await Task.Run(() => EncodeImage(request.Image, run, cancellationToken: cancellationToken), cancellationToken).ConfigureAwait(false);
-        var mask = request.Mask is null ? null : LatentMask(request.Mask, run);
+        var mask = request.Mask is null || run.ControlMask is not null ? null : LatentMask(request.Mask, run);
         var condition = _conditionMode is null ? null : await Task.Run(() => ConditionLatents(request, run, mask, cancellationToken), cancellationToken).ConfigureAwait(false);
         var references = run.References == 0 ? null : await Task.Run(() => EncodeReferences(request.ReferenceImages!, run, cancellationToken), cancellationToken).ConfigureAwait(false);
         // FLUX ControlNets (except XLabs') take the control images' latents (diffusers encodes them once per call), UNet ControlNets their pixels.
@@ -478,7 +489,7 @@ internal sealed class LatentDiffusionGenerator : IImageGenerator
                 : $"{_model.Definition.Name} takes at most {_maxReferences} reference image(s); {references} were given.");
         }
 
-        var conditions = request.Controls is { Count: > 0 } controls ? controls
+        IReadOnlyList<ControlCondition> conditions = request.Controls is { Count: > 0 } controls ? controls
             : request.ControlImage is null ? []
             : [new ControlCondition(request.ControlImage)];
         if (request.ControlImage is not null && request.Controls is { Count: > 0 })
@@ -509,6 +520,25 @@ internal sealed class LatentDiffusionGenerator : IImageGenerator
         if (request.Mask is not null && request.Image is null)
         {
             throw new ArgumentException("Inpainting needs ImageGenerationRequest.Image as well as the mask.", nameof(request));
+        }
+
+        ImageInput? controlMask = null;
+        if (InpaintingControlNet && request.Mask is not null)
+        {
+            // An inpainting ControlNet takes the request's image and mask as its condition.
+            if (conditions.Count > 0)
+            {
+                throw new ArgumentException($"{_model.Definition.Name}'s ControlNet is an inpainting ControlNet: give the image to inpaint as "
+                    + "ImageGenerationRequest.Image with the Mask, not a control image as well.", nameof(request));
+            }
+
+            conditions = [new ControlCondition(request.Image!)];
+            controlMask = request.Mask;
+        }
+        else if (InpaintingControlNet && conditions.Count > 0)
+        {
+            throw new ArgumentException($"{_model.Definition.Name}'s ControlNet is an inpainting ControlNet: give the image to inpaint as ImageGenerationRequest.Image "
+                + "and the region to regenerate as Mask (white), not a control image.", nameof(request));
         }
 
         if (conditions.Count > 0 && !_controlNet)
@@ -564,6 +594,7 @@ internal sealed class LatentDiffusionGenerator : IImageGenerator
             TinyAutoencoder = options.TinyAutoencoder,
             ControlScale = options.ControlScale ?? 1f,
             Controls = resolved,
+            ControlMask = controlMask,
             ControlStart = controlStart,
             ControlEnd = controlEnd,
             InitialNoise = options.InitialNoise,
@@ -960,7 +991,7 @@ internal sealed class LatentDiffusionGenerator : IImageGenerator
     /// </summary>
     private float[] ControlInputs(DiffusionRun run, CancellationToken cancellationToken)
     {
-        int size = _controlLatent ? run.LatentSize : 3 * run.Width * run.Height;
+        int size = _controlLatent ? _controlChannels * run.LatentWidth * run.LatentHeight : 3 * run.Width * run.Height;
         var inputs = new float[size * run.Controls.Count];
         for (int k = 0; k < run.Controls.Count; k++)
         {
@@ -969,7 +1000,8 @@ internal sealed class LatentDiffusionGenerator : IImageGenerator
                 continue;
             }
 
-            var values = _controlLatent ? EncodeImage(image, run, lanczos: true, tiny: false, cancellationToken) : ControlPixels(image, run);
+            var values = run.ControlMask is { } mask ? InpaintControlLatents(image, mask, run, cancellationToken)
+                : _controlLatent ? EncodeImage(image, run, lanczos: true, tiny: false, cancellationToken) : ControlPixels(image, run);
             values.CopyTo(inputs, k * size);
         }
 
@@ -1220,6 +1252,51 @@ internal sealed class LatentDiffusionGenerator : IImageGenerator
         return image.Width == run.Width && image.Height == run.Height
             ? planes
             : PlanarResize.Resize(planes, 3, image.Height, image.Width, run.Height, run.Width, lanczos: true);
+    }
+
+    /// <summary>
+    /// An inpainting ControlNet's input (diffusers' <c>prepare_image_with_mask</c>): the image resized to the output size (Lanczos) with the pixels
+    /// under the mask black, its model latents ((mean − shift) · scale), then the mask at latent resolution (nearest) inverted: 1 = keep. The
+    /// mask is binarized at 0.5 after a Lanczos resize of its luma (PIL's "L"), as diffusers' mask processor does.
+    /// </summary>
+    private float[] InpaintControlLatents(ImageInput image, ImageInput mask, DiffusionRun run, CancellationToken cancellationToken)
+    {
+        var pixels = ControlPixels(image, run);
+        var maskPixels = ControlPixels(mask, run);
+        int plane = run.Width * run.Height;
+        var masked = new bool[plane];
+        for (int i = 0; i < plane; i++)
+        {
+            masked[i] = maskPixels[i] * 0.299f + maskPixels[plane + i] * 0.587f + maskPixels[2 * plane + i] * 0.114f >= 0.5f;
+            if (masked[i])
+            {
+                pixels[i] = pixels[plane + i] = pixels[2 * plane + i] = 0f;
+            }
+        }
+
+        var encoder = Compiled(ModelComponentRoles.Vae, DiffusionGraphs.VaeEncode, run.Dimensions, cancellationToken);
+        encoder.SetInput<float>(Input(encoder, DiffusionGraphs.Image), pixels);
+        var parameters = new RunParameters();
+        parameters.Symbols[DiffusionGraphs.BatchSymbol] = 1;
+        encoder.Run(parameters);
+        int latentPlane = run.LatentWidth * run.LatentHeight;
+        var values = new float[_controlChannels * latentPlane];
+        encoder.GetOutput<float>(DiffusionGraphs.Latent, values.AsSpan(0, run.LatentSize));
+        for (int y = 0; y < run.LatentHeight; y++)
+        {
+            for (int x = 0; x < run.LatentWidth; x++)
+            {
+                // torch's nearest interpolation: source index floor(i · in / out).
+                int source = y * run.Height / run.LatentHeight * run.Width + x * run.Width / run.LatentWidth;
+                float keep = masked[source] ? 0f : 1f;
+                for (int c = run.LatentSize / latentPlane; c < _controlChannels; c++)
+                {
+                    values[c * latentPlane + y * run.LatentWidth + x] = keep;
+                }
+            }
+        }
+
+        return values;
     }
 
     /// <summary>Whether the ControlNet applies at a step (diffusers' <c>controlnet_keep</c> for <c>control_guidance_start</c> / <c>_end</c>).</summary>

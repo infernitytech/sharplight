@@ -17,9 +17,10 @@ namespace Sharplight.Vulkan.Tests;
 /// <c>VK_EXT_subgroup_size_control</c>. llvmpipe reports one size, its vector width: 8 at 256 bits (the default on AVX2), 16 at
 /// 512 bits (<c>LP_NATIVE_VECTOR_WIDTH=512</c> in the test process's environment: the Mali class); RADV runs 32 and 64 (Xclipse, Adreno's
 /// default). 128 (Adreno wave128) needs a driver with that range; no desktop Mesa driver has it. A size no device covers skips.
-/// llvmpipe at 512 bits (Mesa 26 / LLVM 22 on fedora-blackwell, #748) aborts the process while it JIT-compiles the SIMT gemm
-/// ("stack smashing detected" in <c>lp_build_pack</c>; MatMulTests crash the same way without mobile limits), so the 16 case has not
-/// run yet: a driver bug, not a kernel's.
+/// llvmpipe at 512 bits before Mesa 27 aborts the process while it JIT-compiles the SIMT gemm ("stack smashing detected": the NIR
+/// translator's <c>lp_build_pack</c> in <c>lp_bld_nir_soa.c</c> writes 2 x 16 shuffle indices into a 16-entry array; fixed by Mesa commit
+/// 06cfd2aee, "gallivm: size NIR pack shuffles for two entries per lane", on main for 27.0, not in 26.3.1). Such drivers are skipped
+/// (<see cref="MesaPackOverflow"/>); with Mesa main built locally the 16 case passes (#761, docs/android.md "Vulkan mobile profiles").
 /// </para>
 /// <para>
 /// Shared memory: the <c>max_shared_memory</c> device setting caps it at 16 KiB, the PowerVR class's (and the Vulkan minimum), so the
@@ -69,6 +70,14 @@ public sealed class AndroidProfileDeviceTests
             : $"No llvmpipe or RADV device runs subgroups of {subgroupSize} (llvmpipe: LP_NATIVE_VECTOR_WIDTH=512 for 16; RADV: 32 and 64)");
 
         var output = TestContext.Current.TestOutputHelper;
+        var crashing = devices.Where(MesaPackOverflow).ToList();
+        devices = [.. devices.Except(crashing)];
+        if (devices.Count == 0)
+        {
+            Assert.Skip($"{crashing[0].Name} (Mesa {MesaVersion(crashing[0])}) at 16 lanes aborts the process in lp_build_pack before Mesa 27"
+                + " (commit 06cfd2aee): run with a newer lavapipe (docs/android.md, #761)");
+        }
+
         foreach (var info in devices)
         {
             var options = new DeviceOptions();
@@ -139,6 +148,20 @@ public sealed class AndroidProfileDeviceTests
 
     private static bool IsMesaReference(DeviceInfo device)
         => device.Name.Contains("llvmpipe", StringComparison.OrdinalIgnoreCase) || device.Name.Contains("RADV", StringComparison.Ordinal);
+
+    /// <summary>
+    /// llvmpipe at 16 lanes (<c>LP_NATIVE_VECTOR_WIDTH=512</c>) of a Mesa before 27.0: its NIR <c>lp_build_pack</c> overflows a stack
+    /// array while compiling the SIMT gemm and the process aborts (#761), so such a device is never opened. lavapipe's
+    /// <c>driverVersion</c> is the Mesa version in <c>VK_MAKE_VERSION</c> form; main builds of 27.0-devel report 26.99.99 and count as
+    /// fixed (the few from before 2026-10-14 are not).
+    /// </summary>
+    private static bool MesaPackOverflow(DeviceInfo device)
+        => device.Name.Contains("llvmpipe", StringComparison.OrdinalIgnoreCase)
+           && device.Capabilities.GetValueOrDefault("subgroup_size_range", "").Split('-') is [_, var max] && int.TryParse(max, out int lanes) && lanes >= 16
+           && uint.TryParse(device.Driver, out uint version) && version < ((26u << 22) | (99u << 12));
+
+    private static string MesaVersion(DeviceInfo device)
+        => uint.TryParse(device.Driver, out uint v) ? $"{v >> 22}.{(v >> 12) & 0x3FF}.{v & 0xFFF}" : device.Driver;
 
     private static bool Covers(DeviceInfo device, int size)
     {

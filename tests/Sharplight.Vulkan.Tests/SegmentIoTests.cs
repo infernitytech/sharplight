@@ -104,7 +104,7 @@ public sealed class SegmentIoTests
         // Nothing of other passes is left in the shared memory.
         Assert.Equal(first, Run(model, MaxRows, 3));
 
-        // Devices without shared segment I/O memory (Metal until #487) give every segment buffers of its own: only the results apply there.
+        // Devices without shared segment I/O memory give every segment buffers of its own: only the results apply there.
         if (Gpu.Device!.SharedSegmentIoCopies == 0)
         {
             return;

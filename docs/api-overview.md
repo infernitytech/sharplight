@@ -587,7 +587,10 @@ await foreach (var update in generator.GenerateStreamingAsync(request, options))
   `ImageGenerationRequest.Controls` (a `ControlCondition` per ControlNet, each with its own `Scale` / `Mode`; with one ControlNet every
   condition runs it, e.g. a union ControlNet with a canny and a depth map), residuals summed.
   SD3 / SD3.5 take SD3 ControlNets (diffusers' `SD3ControlNetModel`: InstantX's, Stability's SD3.5 Large canny / depth / blur; #784) the same
-  way as FLUX.1's latent ControlNets, multi-ControlNet included.
+  way as FLUX.1's latent ControlNets, multi-ControlNet included. An SD3 inpainting ControlNet (alimama-creative/SD3-Controlnet-Inpainting,
+  `extra_conditioning_channels` 1; #842) takes `ImageGenerationRequest.Image` + `Mask` (white = regenerate) instead of a control image: the run
+  starts from noise and the ControlNet sees the masked image and the mask (diffusers' `StableDiffusion3ControlNetInpaintingPipeline`); a control
+  image with it is refused, and it runs alone (no multi-ControlNet).
   Both add-ons are stored in a `.slm` like the model's own components.
 
 ```csharp
