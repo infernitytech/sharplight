@@ -893,6 +893,8 @@ prerelease NuGet feed (GitHub Packages; daily `0.X.0-alpha.<height>` on nuget.or
   after #599's 5-8-row fix, §274.1), so `microBatches` defaults to 0 = automatic (#602, `ChatModelOptions.AutomaticMicroBatches`):
   min(stages, slots / 16) lanes; stages (`ChatModelOptions.ConcurrentStages`) = every device with a remote segment worker (provider
   "remote"), else the distinct local non-CPU devices (two GPUs in one process gain alike, #618 §286; `PipelineBench --devices 0,1`); an explicit count wins.
+  A one-slot lane is a multi-sequence decoder (the loader passes `singleSlotSession: false` while the prefix cache is on); the public
+  `CreateBatchDecoder(1, …)` gives a single-sequence session, another graph that rounds differently (#1077): references for lanes use the internal overload.
 - cuBLASLt library GEMMs (`CudaBlas`, only with `native_gemm_f16` disabled: the hand-written f16 GEMM wins wherever both exist) use a
   32 MB workspace that no launch's `Writes` lists: in a captured graph a barrier batch's library GEMMs run on one stream
   (`CudaSegment.BatchLanes`, #606; a gate / up pair is such a batch), and `LaunchWithEdges` chains them. The workspace is one per sharing scope
