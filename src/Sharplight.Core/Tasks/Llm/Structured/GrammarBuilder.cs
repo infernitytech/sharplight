@@ -93,6 +93,85 @@ internal sealed class GrammarBuilder
         return GrammarExpr.Ref($"{prefix}-0");
     }
 
+    /// <summary>
+    /// Any byte string up to and including the first occurrence of any of the terminators, followed by that terminator's continuation
+    /// (a reasoning block that ends at its end marker or at a tool call's start marker, #703). The states are the prefixes of the
+    /// terminators; a byte moves to the longest suffix that is still such a prefix. Where several terminators end at the same byte, the
+    /// first listed one wins.
+    /// </summary>
+    /// <param name="branches">Terminators (non-empty, distinct) and what follows each.</param>
+    public GrammarExpr UntilAny(IReadOnlyList<(string Terminator, GrammarExpr Then)> branches)
+    {
+        var terminators = branches.Select(b => System.Text.Encoding.UTF8.GetBytes(b.Terminator)).ToArray();
+        if (terminators.Any(t => t.Length == 0))
+        {
+            throw new ArgumentException("Terminators must not be empty.", nameof(branches));
+        }
+
+        // State = a prefix of some terminator (not a whole one), identified by its bytes.
+        List<byte[]> states = [[]];
+        var index = new Dictionary<string, int>(StringComparer.Ordinal) { [""] = 0 };
+        static string Key(ReadOnlySpan<byte> bytes) => Convert.ToHexString(bytes);
+        foreach (var t in terminators)
+        {
+            for (int k = 1; k < t.Length; k++)
+            {
+                if (index.TryAdd(Key(t.AsSpan(0, k)), states.Count))
+                {
+                    states.Add(t[..k]);
+                }
+            }
+        }
+
+        string prefix = NewName("until-any");
+        for (int state = 0; state < states.Count; state++)
+        {
+            var toState = new Dictionary<int, ByteSet>();
+            var toEnd = new ByteSet[terminators.Length];
+            var text = new byte[states[state].Length + 1];
+            states[state].CopyTo(text, 0);
+            for (int b = 0; b < 256; b++)
+            {
+                text[^1] = (byte)b;
+                int ended = Array.FindIndex(terminators, t => text.AsSpan().EndsWith(t));
+                if (ended >= 0)
+                {
+                    toEnd[ended] = toEnd[ended].Union(ByteSet.Of((byte)b));
+                    continue;
+                }
+
+                int next = 0;
+                for (int start = 0; start < text.Length; start++)
+                {
+                    if (index.TryGetValue(Key(text.AsSpan(start)), out next))
+                    {
+                        break;
+                    }
+                }
+
+                toState[next] = toState.GetValueOrDefault(next).Union(ByteSet.Of((byte)b));
+            }
+
+            var alternatives = new List<GrammarExpr>();
+            for (int t = 0; t < terminators.Length; t++)
+            {
+                if (!toEnd[t].IsEmpty)
+                {
+                    alternatives.Add(GrammarExpr.Seq(GrammarExpr.Bytes(toEnd[t]), branches[t].Then));
+                }
+            }
+
+            foreach (var (next, set) in toState.OrderBy(kv => kv.Key))
+            {
+                alternatives.Add(GrammarExpr.Seq(GrammarExpr.Bytes(set), GrammarExpr.Ref($"{prefix}-{next}")));
+            }
+
+            Add($"{prefix}-{state}", GrammarExpr.Choice(alternatives));
+        }
+
+        return GrammarExpr.Ref($"{prefix}-0");
+    }
+
     /// <summary>Compiles the rules reachable from <paramref name="root"/>.</summary>
     /// <exception cref="ArgumentException">An undefined rule is referenced, or a rule is left-recursive.</exception>
     public Grammar Build(string root)

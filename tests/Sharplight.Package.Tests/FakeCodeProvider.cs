@@ -19,6 +19,12 @@ public sealed class FakeCodeProvider(IComputeDevice cpu, IReadOnlyList<string> d
 
     public int DeviceCalls { get; private set; }
 
+    /// <summary>
+    /// When set, the device stage returns one <c>fake/binary_archive</c> entry with these bytes instead of one entry per kernel: a
+    /// single-blob set whose key stays the same when its content changes (Metal's binary archive, Vulkan's pipeline cache; #736).
+    /// </summary>
+    public byte[]? Archive { get; set; }
+
     /// <summary>Fails the device stage of devices with this driver (a driver error), or null.</summary>
     public string? FailingDriver { get; init; }
 
@@ -56,7 +62,9 @@ public sealed class FakeCodeProvider(IComputeDevice cpu, IReadOnlyList<string> d
         }
 
         var target = device.ArtifactTargets.Single(t => t.Tier == ArtifactTiers.Binary);
-        var entries = portable.Entries.ToDictionary(e => "fake/binary/" + e.Key, e => (ReadOnlyMemory<byte>)new byte[] { 2, 2 });
+        var entries = Archive is { } archive
+            ? new Dictionary<string, ReadOnlyMemory<byte>> { ["fake/binary_archive"] = archive }
+            : portable.Entries.ToDictionary(e => "fake/binary/" + e.Key, e => (ReadOnlyMemory<byte>)new byte[] { 2, 2 });
         return Task.FromResult(new DeviceCodeSet(Name, device.Info.Name, target.Descriptor, entries));
     }
 

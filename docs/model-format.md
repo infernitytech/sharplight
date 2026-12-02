@@ -461,7 +461,9 @@ package inspector checks a package's sets on the local devices and prunes stale 
 artifact store"). The owner refreshes it explicitly:
 
 1. `sharplight-convert precompile x.slm --device <provider:index>` (or `--all-devices` / `--profile`) appends sets for the current
-   driver, OS and Sharplight (crash-safe append; identical descriptors replace their old section);
+   driver, OS and Sharplight (crash-safe append; identical descriptors replace their old section). A produced set counts as
+   "Already stored" only when the stored set with its descriptor holds every entry with the same bytes, so a single-blob device set
+   (Metal's binary archive, Vulkan's pipeline cache) built with other options, graphs or kernels replaces the old one (#736);
 2. `sharplight-convert prune x.slm [--device ...] [--dry-run] [--compact]` removes the sets that are `Stale` on at least one device
    checked and `Usable` on none (`ArtifactCompatibility.StaleModelSets` + `ModelPackage.RemoveArtifactSets`, which rewrites only the
    section table); sets for GPUs or providers that were not checked are never removed;

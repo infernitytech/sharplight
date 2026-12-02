@@ -79,9 +79,11 @@ internal sealed class ModelCompilation(string packagePath, ModelDefinition defin
                 using var encoder = model.CreateVisionEncoder();
             }
 
-            if (options.Slots > 1)
+            // One slot: the hosts serve on a one-slot multi-sequence decoder (prefix caching, #714), not on the session.
+            using (options.Slots > 1
+                ? model.CreateBatchDecoder(options.Slots, options.ContextLength, kvCacheTokens: options.KvCacheTokens)
+                : model.CreateBatchDecoder(1, options.ContextLength, null, null, options.KvCacheTokens, 0, null, false, singleSlotSession: false))
             {
-                using var decoder = model.CreateBatchDecoder(options.Slots, options.ContextLength, kvCacheTokens: options.KvCacheTokens);
             }
 
             if (options.DraftTokens > 0)

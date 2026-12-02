@@ -107,7 +107,7 @@ An `avx` baseline looks like the answer for AVX2 but isn't: prefill drops to 53 
 The Sharplight.Cpu package (`buildTransitive/Sharplight.Cpu.targets`; `Directory.Build.targets` imports it for the projects of this
 repository) therefore sets `IlcInstructionSet=x86-64-v3` for NativeAOT applications on linux and windows x64 that don't set it, the
 CLI included. Such an application needs a CPU with AVX2. Set `-p:IlcInstructionSet=x86-64-v2` for older CPUs, `x86-64-v4` for AVX-512
-hosts or `native` for the build host.
+hosts or `native` for the build host. The CLI can also ship both builds (below).
 
 Qwen3-0.6B Q8_0 on a Ryzen 9 9950X, `--cpu --threads 8 --bench 256`, range over 2 rounds on a host with other load (#633):
 
@@ -121,6 +121,35 @@ Qwen3-0.6B Q8_0 on a Ryzen 9 9950X, `--cpu --threads 8 --bench 256`, range over 
 
 AOT code is as fast as JIT code on the same tier (within about 5 %); the rest of the difference is the tier. `OptimizationPreference=Speed`
 changed nothing (#631).
+
+### AVX-512 companion
+
+A download that should run on every AVX2 CPU and still use AVX-512 where it exists ships two executables (#636): the CLI publishes the
+x86-64-v4 build next to the x86-64-v3 one when asked.
+
+```bash
+dotnet publish samples/Sharplight.Cli -c Release -r linux-x64 -p:PublishAot=true -p:SharplightAvx512Companion=true -o out
+# out/sharplight (x86-64-v3) and out/sharplight-avx512 (x86-64-v4), one set of native libraries
+```
+
+`sharplight` checks at startup (`Avx512Companion.cs`, before anything else runs) whether an x86-64-v4 image starts on this host and, if
+so, hands over to `sharplight-avx512` next to it:
+
+- Host check: CPUID leaf 7 has AVX-512 F, BW, CD, DQ and VL, and the OS saves their register state: on Linux the `/proc/cpuinfo` flags
+  (the kernel drops the avx512 flags when it doesn't enable that state), on Windows `IsProcessorFeaturePresent(PF_AVX512F_INSTRUCTIONS_AVAILABLE)`.
+  `DOTNET_EnableAVX512F=0` (and the other `DOTNET_Enable*` switches that would make the v4 image refuse to start) keep the v3 build.
+- Linux: `execv`, so the v4 build is the same process (pid, arguments, environment, open terminal and signals); `ps` shows
+  `sharplight-avx512`. Windows: a child process on the same console. The parent ignores Ctrl+C, which the child gets too, waits and
+  returns the child's exit code. If the companion can't be started, `sharplight` prints why and carries on as the v3 build.
+- Only NativeAOT x64 builds without AVX-512 hand over; JIT builds and the companion itself never do. A missing `sharplight-avx512` changes
+  nothing, so a distribution can leave it out. `SHARPLIGHT_AOT_COMPANION=0` stays in the v3 build (A/B runs); `=force` skips the host
+  check.
+- `--devices` shows the tier in use (`isa=avx512vnni` from the companion, `avxvnni` / `avx2` from the v3 build).
+
+The companion is a second ILC run (about as long as the first, own `obj/.../avx512/` folders) and adds ~46 MB. `tools/aot-check/cli.sh`
+publishes it on linux-x64 / win-x64 (`AOT_AVX512_COMPANION=0` skips it) and checks that `sharplight` runs the AVX-512 kernels exactly when
+`/proc/cpuinfo` lists the five sets, and never in the v3 build. A separate v4 kernel library behind a C ABI (one executable) would save
+the second copy of everything else, but it would split the CPU provider across two runtimes, so it is not built.
 
 ## Rules for library code
 
