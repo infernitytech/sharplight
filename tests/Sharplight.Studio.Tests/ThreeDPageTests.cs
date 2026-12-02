@@ -450,4 +450,144 @@ public sealed class ThreeDPageTests
         new MeshRasterizer(new Mesh3D(cloud.Positions, ReadOnlyMemory<int>.Empty, cloud.Colors)).Render(points, 64, 64, 0, 0.6f, 1, background);
         Assert.InRange(points.Count(pixel => pixel != background), 50, 600);
     }
+
+    private static async Task<ThreeDPageViewModel> OpenTrackingAsync(TestServices services, FakeSceneReconstructor client)
+    {
+        var model = new FakeModel("vggt") { Kind = ModelKinds.ThreeDGeneration };
+        model.Clients[typeof(IMeshGenerator)] = client;
+        services.Runtime.Add(model);
+        return await OpenAsync(services);
+    }
+
+    [Fact]
+    public async Task TrackingModel_TakesPointsOnTheFirstView_AndShowsTheirTracksInEveryView()
+    {
+        using var services = new TestServices();
+        var client = new FakeSceneReconstructor();
+        var page = await OpenTrackingAsync(services, client);
+        Assert.True(page.ReconstructsScene);
+        Assert.Equal(8, page.MaxTrackQueries);
+        Assert.True(page.CanTrack);
+        Assert.StartsWith("Click points on the first view", page.TrackHint, StringComparison.Ordinal);
+
+        // Clicks are fractions of the first view (64 × 48): pixel centres count from 0.
+        page.PlaceTrackPoint(0.5, 0.5, remove: false);
+        page.PlaceTrackPoint(0.25, 0.75, remove: false);
+        page.PlaceTrackPoint(0.9, 0.1, remove: false);
+        Assert.Equal([new(31.5f, 23.5f), new(15.5f, 35.5f), new(57.1f, 4.3f)], page.TrackQueries);
+        Assert.Equal([1, 2, 3], page.QueryMarkers.Select(marker => marker.Label));
+        Assert.Equal(3, page.QueryMarkers.Select(marker => marker.Color).Distinct().Count());
+        Assert.Contains("Add further views", page.TrackHint, StringComparison.Ordinal);
+        // Right-click removes the nearest point, a click far from every point removes none.
+        page.PlaceTrackPoint(0.91, 0.11, remove: true);
+        page.PlaceTrackPoint(0.0, 1.0, remove: true);
+        Assert.Equal(2, page.TrackQueries.Count);
+
+        for (int i = 0; i < 2; i++)
+        {
+            string path = services.Directory + $"/view{i}.png";
+            PngCodec.Write(path, FakeImageGenerator.Gradient(40 + i, 30, i));
+            Assert.True(await page.AddViewAsync(path));
+        }
+
+        Assert.StartsWith("2 of up to 8 points", page.TrackHint, StringComparison.Ordinal);
+        await RunAsync(page);
+
+        var request = Assert.Single(client.Reconstructions);
+        Assert.Empty(client.Generations);
+        Assert.Equal(page.TrackQueries, request.TrackQueries);
+        Assert.Equal(3, request.Views.Count);
+        Assert.Equal(MeshOutputKind.PointCloud, page.Mesh!.Kind);
+
+        Assert.True(page.HasTracks);
+        Assert.Equal(3, page.TrackViews.Count);
+        Assert.Equal(["View 1 · chair.png", "View 2 · view0.png", "View 3 · view1.png"], page.TrackViews.Select(view => view.Title));
+        Assert.Equal([64, 40, 41], page.TrackViews.Select(view => view.Width));
+        var last = page.TrackViews[2];
+        Assert.Equal(31.5 + 20, last.Markers[0].X, 3);   // the view's input-image positions
+        Assert.Equal(TrackDrawing.HiddenOpacity, last.Markers[0].Opacity);   // visibility 0.2: faded
+        Assert.False(last.Markers[0].Dashed);
+        Assert.True(last.Markers[1].Dashed);   // confidence 0.1: dashed
+        Assert.Equal(1, last.Markers[1].Opacity);
+        Assert.Equal(page.QueryMarkers.Select(marker => marker.Color), last.Markers.Select(marker => marker.Color));
+        Assert.Equal("1 of 2 visible, 1 unsure", last.Summary);
+        Assert.Equal("2 of 2 visible, 1 unsure", page.TrackViews[1].Summary);
+
+        // The queries in the scene: the first view's depth unprojected through its camera, turned to +Y up.
+        var markers = page.SceneMarkers!;
+        Assert.Equal(2, markers.Count);
+        Assert.Equal(new System.Numerics.Vector3(2, -2, -2), markers[0].Position);
+        var record = page.History.Items.Single().Record;
+        Assert.Equal("2", record.Input["track points"]);
+        Assert.Equal("view 2: 2 of 2 visible, 1 unsure · view 3: 1 of 2 visible, 1 unsure", record.Metadata["tracked"]);
+    }
+
+    [Fact]
+    public async Task TrackGrid_IsBoundByTheModel_AndANewFirstViewClearsThePoints()
+    {
+        using var services = new TestServices();
+        var client = new FakeSceneReconstructor();
+        var page = await OpenTrackingAsync(services, client);
+        page.TrackGridSide = 3;
+        page.TrackGridCommand.Execute(null);
+        Assert.Equal(8, page.TrackQueries.Count);   // 9 grid points, the model tracks 8
+        Assert.Equal(new System.Numerics.Vector2((64f / 6) - 0.5f, (48f / 6) - 0.5f), page.TrackQueries[0]);
+        page.PlaceTrackPoint(0.5, 0.5, remove: false);
+        Assert.Equal(8, page.TrackQueries.Count);
+        Assert.Contains("at most 8 points", page.Notice, StringComparison.Ordinal);
+
+        page.ClearTrackPointsCommand.Execute(null);
+        Assert.Empty(page.TrackQueries);
+        page.TrackGridCommand.Execute(null);
+        string other = services.Directory + "/other.png";
+        PngCodec.Write(other, FakeImageGenerator.Gradient(32, 32, 2));
+        Assert.True(await page.Source.SetFileAsync(other));
+        Assert.Empty(page.TrackQueries);
+        Assert.Empty(page.QueryMarkers);
+
+        // Without points (or without further views) the run reconstructs without tracking and shows no tracks.
+        string path = services.Directory + "/view.png";
+        PngCodec.Write(path, FakeImageGenerator.Gradient(40, 30, 1));
+        Assert.True(await page.AddViewAsync(path));
+        await RunAsync(page);
+        Assert.Single(client.Generations);
+        Assert.Null(client.Generations[0].TrackQueries);
+        Assert.False(page.HasTracks);
+        Assert.Null(page.SceneMarkers);
+    }
+
+    [Fact]
+    public async Task ModelsWithoutTracking_OfferNoTrackPoints()
+    {
+        using var services = new TestServices();
+        var client = new FakeSceneReconstructor { Capabilities = new(AcceptsImage: true, AcceptsPrompt: false, MeshOutputKind.PointCloud, MaxImages: 4) };
+        var page = await OpenTrackingAsync(services, client);
+        Assert.True(page.ReconstructsScene);
+        Assert.Equal(0, page.MaxTrackQueries);
+        Assert.False(page.CanTrack);
+        page.PlaceTrackPoint(0.5, 0.5, remove: false);
+        Assert.Empty(page.TrackQueries);
+    }
+
+    [Fact]
+    public void Rasterizer_DrawsMarkersOverTheObject()
+    {
+        const uint background = 0xFF101010u;
+        var torus = FakeMeshGenerator.Torus(24, 12);
+        var rasterizer = new MeshRasterizer(torus);
+        var pixels = new uint[64 * 64];
+        rasterizer.Render(pixels, 64, 64, 0, 0.6f, 1, background);
+        // A marker at the object's centre lands in the hole in the middle of the ring.
+        Assert.Equal(background, pixels[(32 * 64) + 32]);
+        rasterizer.RenderMarkers(pixels, 64, 64, 0, 0.6f, 1, [new MeshMarker(System.Numerics.Vector3.Zero, 0xFFFF0000u)]);
+        Assert.Equal(0xFFFF0000u, pixels[(32 * 64) + 32]);
+    }
+
+    [Fact]
+    public void TrackColors_DifferBetweenNeighbours()
+    {
+        var colors = Enumerable.Range(0, 64).Select(TrackDrawing.ColorOf).ToArray();
+        Assert.Equal(64, colors.Distinct().Count());
+        Assert.All(colors, color => Assert.Equal(0xFF000000u, color & 0xFF000000u));
+    }
 }
