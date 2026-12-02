@@ -77,13 +77,26 @@ jobs:
           setAllVars: true
 
       # Vulkan without a GPU: Mesa's lavapipe, so the Linux run compiles kernels with Slang next to the library. clang and lld link
-      # NativeAOT against the sysroot. The loader (libvulkan1) explicitly: the ubuntu-24.04-arm image has none (#706).
+      # NativeAOT against the sysroot. The loader (libvulkan1) explicitly: the ubuntu-24.04-arm image has none (#706). Mesa 25 names
+      # the ICD lvp_icd.json (older ones lvp_icd.<arch>.json). llvmpipe's subgroups are as wide as its native vectors: 128 bits = 4 fp32
+      # lanes on arm64, below the provider's minimum of 8 ("missing subgroup size >= 8", #716), so LP_NATIVE_VECTOR_WIDTH=256 there
+      # (LLVM splits the 256-bit vectors into NEON pairs; x64 runners are 256 bits already). Should lavapipe still report fewer than 8
+      # lanes, the smoke test runs on the CPU only and says so (SMOKE_DEVICES).
       - name: Vulkan (lavapipe), clang, lld
         if: runner.os == 'Linux'
         run: |
-          sudo apt-get update && sudo apt-get install -y --no-install-recommends libvulkan1 mesa-vulkan-drivers clang lld
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends libvulkan1 mesa-vulkan-drivers vulkan-tools clang lld
           ldconfig -p | grep -q 'libvulkan.so.1 ' || echo "::error title=c-api $RID::no Vulkan loader (libvulkan.so.1)"
-          ls /usr/share/vulkan/icd.d/lvp_icd.*.json || echo "::error title=c-api $RID::no lavapipe ICD"
+          ls /usr/share/vulkan/icd.d/lvp_icd*.json /etc/vulkan/icd.d/lvp_icd*.json 2> /dev/null || echo "::error title=c-api $RID::no lavapipe ICD"
+          if [[ "$RID" == *-arm64 ]]; then echo "LP_NATIVE_VECTOR_WIDTH=256" >> "$GITHUB_ENV"; export LP_NATIVE_VECTOR_WIDTH=256; fi
+          info=$(vulkaninfo 2> /dev/null || true)
+          device=$(grep -m1 'deviceName' <<< "$info" | sed 's/.*= //')
+          subgroup=$(grep -m1 -E '^\s*subgroupSize\s*=' <<< "$info" | sed 's/.*= //')
+          echo "lavapipe: ${device:-no device}, subgroup size ${subgroup:-?}"
+          if [[ -z "$subgroup" || "$subgroup" -lt 8 ]]; then
+            echo "::warning title=c-api $RID::lavapipe (${device:-no device}) has subgroup size ${subgroup:-?} < 8: smoke test on the CPU only"
+            echo "SMOKE_DEVICES=cpu" >> "$GITHUB_ENV"
+          fi
 
       # The library runs on older distributions than the runner (RHEL 9, Ubuntu 22.04): linked against the glibc 2.27 sysroot .NET itself
       # is built with (Ubuntu 18.04, from the .NET cross-build image), so only Slang sets the floor (GLIBC_2.34; docs/c-api.md).
@@ -143,6 +156,7 @@ jobs:
           # macOS: the library and the host signed ad hoc with the hardened runtime, without allow-jit (tools/aot-check/codesign.sh).
           AOT_CODESIGN: ${{ runner.os == 'macOS' && format('{0}/tools/aot-check/hardened-runtime.entitlements', github.workspace) || '' }}
         run: |
+          export SHARPLIGHT_SMOKE_DEVICES="${SMOKE_DEVICES:-$SHARPLIGHT_SMOKE_DEVICES}"
           export C_API_LIB="$RUNNER_TEMP/dist/sharplight-c-$NBGV_NuGetPackageVersion-$RID/lib"
           export SHARPLIGHT_SMOKE_MODEL="$RUNNER_TEMP/aot-model/model.gguf"
           tools/aot-check/ci-step.sh "$RID smoke" tools/c-api-check/run.sh
@@ -168,6 +182,8 @@ jobs:
   floor:
     name: floor (${{ matrix.image }})
     needs: build
+    # Only the linux-x64 package is needed: run when another runtime failed too (download-artifact fails without c-api-linux-x64).
+    if: ${{ !cancelled() }}
     strategy:
       fail-fast: false
       matrix:

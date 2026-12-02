@@ -42,7 +42,7 @@ Every runtime is built, packaged and tested on its own runner by `.github/workfl
 | Runtime | Runner | Providers | Smoke test devices |
 | --- | --- | --- | --- |
 | `linux-x64` | ubuntu-24.04 | Vulkan, CPU | CPU, Vulkan (lavapipe) |
-| `linux-arm64` | ubuntu-24.04-arm | Vulkan, CPU | CPU, Vulkan (lavapipe) |
+| `linux-arm64` | ubuntu-24.04-arm | Vulkan, CPU | CPU, Vulkan (lavapipe with `LP_NATIVE_VECTOR_WIDTH=256`: at its native 128 bits its subgroups are 4 lanes, the provider needs 8, #716) |
 | `osx-arm64` | macos-15 | Metal, CPU (no MoltenVK, #661) | Metal, CPU; signed with the hardened runtime, no `allow-jit` |
 | `win-x64` | windows-latest | Vulkan, CPU | CPU |
 | `win-arm64` | windows-11-arm | Vulkan, CPU | CPU |
@@ -75,8 +75,17 @@ Requirements of the binaries:
   layer of `mcr.microsoft.com/dotnet-buildtools/prereqs:azurelinux-3.0-net11.0-cross-<amd64|arm64>`, fetched without Docker by
   `tools/aot-check/sysroot.py`, `AOT_SYSROOT` in `tools/aot-check/publish.sh`: `-p:SysRoot=... -p:LinkerFlavor=lld` with the runner's own
   clang and lld). A build against the runner's glibc would need 2.38 on ubuntu-24.04 (`fmod` / `fmodf`, #696) and 2.43 on Fedora 44 (`coshf`). The package
-  step prints the newest glibc symbol version each binary needs and the package's (first run, 46788072143: `GLIBC_2.34` on linux-x64
-  and linux-arm64). The `floor` job of c-api.yml runs the linux-x64 package's C smoke test on the CPU in `almalinux:9` (RHEL 9, glibc 2.34)
+  step prints the newest glibc symbol version each binary needs and the package's; run 46801555985 (#716), the same on linux-x64 and
+  linux-arm64:
+
+  | Binary | Needs |
+  | --- | --- |
+  | `libSharplight.Native.so` | `GLIBC_2.27` |
+  | `libslang-compiler.so` | `GLIBC_2.34` |
+  | `libslang-glslang.so` | `GLIBC_2.29` |
+
+  Slang is not a link-time dependency: the library loads it from its own folder (`NativeLibraries`) when the Vulkan provider first
+  compiles kernels. The package's promise is 2.34 all the same; a CPU-only run on an older glibc is untested and unsupported. The `floor` job of c-api.yml runs the linux-x64 package's C smoke test on the CPU in `almalinux:9` (RHEL 9, glibc 2.34)
   and `ubuntu:22.04` containers (#706). Vulkan GPUs need the system's Vulkan loader and driver.
 - **Arm64 (linux-arm64, win-arm64):** compiled for ILC's default Arm64 instruction set (`Sharplight.Cpu.targets` sets none there).
   linux-arm64 is built on the native runner against the arm64 sysroot.

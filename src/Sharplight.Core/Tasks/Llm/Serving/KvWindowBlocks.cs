@@ -90,12 +90,15 @@ internal sealed class KvWindowBlocks
     public int Needed(int slot, long length, int tokens)
         => Math.Max(0, BlocksFor(length + tokens) - _blocks[slot].Count) + (tokens > 0 && SharesTail(slot, length) ? 1 : 0);
 
-    /// <summary>Whether the slot's context ends inside a held window block that another slot also holds.</summary>
+    /// <summary>
+    /// Whether the slot's context ends inside a held window block that another slot also holds or that is published (kept by a truncation
+    /// into it, <see cref="KvBlockCache.Truncate"/>): the slot's next write copies it first.
+    /// </summary>
     private bool SharesTail(int slot, long length)
     {
         var list = _blocks[slot];
         long k = length / BlockSize;
-        return length % BlockSize != 0 && k < list.Count && list[(int)k] != None && _pool.RefCount(list[(int)k]) > 1;
+        return length % BlockSize != 0 && k < list.Count && list[(int)k] != None && (_pool.RefCount(list[(int)k]) > 1 || _pool.IsPublished(list[(int)k]));
     }
 
     /// <summary>Window blocks that become free when the slot is reset (those it holds that no other slot holds).</summary>
@@ -215,7 +218,7 @@ internal sealed class KvWindowBlocks
     {
         var list = _blocks[slot];
         int k = length / BlockSize;
-        if (length % BlockSize == 0 || k >= list.Count || list[k] == None || _pool.RefCount(list[k]) <= 1)
+        if (!SharesTail(slot, length))
         {
             return true;
         }

@@ -448,4 +448,51 @@ public sealed class WindowKvCacheTests
         window.Grow(1, 64);                              // takes every free window block, evicting the cached ones
         Assert.Equal(0, kv.Find([10, 11, 12, 13, 14, 15], out _));
     }
+
+    [Fact]
+    public void Truncation_IntoAPublishedBlock_KeepsItAndCopiesOnWrite()
+    {
+        int copies = 0;
+        var window = new KvWindowBlocks(1, 4, 16, 16, window: 64, margin: 0, copyKv: (_, _, n) => { copies += n; return true; });
+        var kv = new KvBlockCache(1, 4, 16, 16, copyKv: (_, _, n) => { copies += n; return true; }, window: window);
+        kv.Grow(0, 30);
+        kv.Publish(0, 0, [10, 11, 12, 13, 14, 15, 16]);
+        Assert.Equal(23, kv.Truncate(0, 23));           // inside the published block 5: kept (#743)
+        int published = kv.Blocks(0)[5];
+        Assert.False(kv.IsPrivate(0, 5));
+        Assert.Equal(1, kv.Needed(0, 23, 1));           // its copy
+        Assert.Equal(1, kv.WindowNeeded(0, 23, 1));
+        Assert.True(kv.Unshare(0, 23));
+        Assert.Equal(6, copies);                        // 3 rows of each pool
+        Assert.NotEqual(published, kv.Blocks(0)[5]);
+        Assert.True(kv.IsPrivate(0, 5));
+        Assert.Equal(6, kv.Find([10, 11, 12, 13, 14, 15], out _));   // the published block stays cached
+
+        // A device that cannot copy drops the block, as before.
+        var plain = new KvBlockCache(1, 4, 16, 16);
+        plain.Grow(0, 30);
+        plain.Publish(0, 0, [10, 11, 12, 13, 14, 15, 16]);
+        Assert.Equal(20, plain.Truncate(0, 23));
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(64)]
+    public async Task RepeatedPrompt_EndingInsideAPublishedBlock_ReusesAllButItsLastToken(int window)
+    {
+        // #743: a prompt of a whole number of blocks, sent again after its reply, reuses its first n - 1 tokens from the slot, not only
+        // the whole blocks before them (Gemma 3 1B in the C API smoke test: 96 instead of 111 of 112).
+        var d = new FakeBatchDecoder(2, kvBlockSize: BlockSize, kvBlocks: 64, kvWindow: window);
+        d.Script("0123456789");
+        using var e = new InferenceEngine(d, new FakeTokenizer());
+        string prompt = new('p', 31);   // 32 tokens with the marker
+        var first = await e.Submit(Req(prompt)).CompleteAsync();
+        Assert.Equal(0, first.Usage.PromptTokens % BlockSize);
+        var again = await e.Submit(Req(prompt)).CompleteAsync();
+        Assert.Equal(first.Text, again.Text);
+        Assert.Equal(first.Usage.PromptTokens - 1, again.Usage.CachedTokens);
+        var third = await e.Submit(Req(prompt)).CompleteAsync();
+        Assert.Equal(first.Text, third.Text);
+        Assert.Equal(first.Usage.PromptTokens - 1, third.Usage.CachedTokens);
+    }
 }

@@ -1736,6 +1736,23 @@ llama-server: "aufdie Außenseite"); the CLI still prints them (docs/api-overvie
 `WindowKvParityTests` (and `SessionWindowKvTests`) now take `SHARPLIGHT_TEST_PROVIDER=metal`, and macos.yml's metal job runs them on the HF tiny
 Cohere2-MoE and Gemma 4 MoE checkpoints it generates. The 12B on a real Mac remains open (no Mac in the swarm).
 
+#### 10.1.1 Thinking output over `sharplight serve` (#702)
+
+This is the real-model check of #693, where the reasoning markers come from the chat template. The run used `sharplight serve <gguf> --provider cuda --slots 1` on an RTX PRO 6000
+(CUDA). The request was `"What is 17 * 3?"` at temperature 0, and the comparison was llama-server b11177 `--jinja` on the same GGUF.
+
+| Request | Sharplight | llama-server |
+|---|---|---|
+| `enable_thinking` true | `reasoning_content` "The user is asking for the product of 17 and 3.\n17 * 3.\n    *   10 * 3 = 30 …The result is 51." (no `thought\n`, no markers), `content` "17 * 3 = 51" | byte-identical |
+| the same, streamed | `delta.reasoning_content` / `delta.content` concatenate to the same two strings | byte-identical |
+| `enable_thinking` false | `reasoning_content` null, `content` "17 * 3 = 51" | identical |
+| thinking + `response_format` json_schema `{answer: integer}` | valid `{"answer": 51}`; with the default `response_format_hint` the reasoning mentions the JSON instruction | valid `{"answer": 51}` |
+| the same, `response_format_hint` false | reasoning byte-identical to llama.cpp; content `{\n  "answer": 51\n}` | `{"answer": 51}` |
+
+The one difference in whitespace has a known cause. llama.cpp's Gemma 4 grammar lets the answer open with a Markdown fence: the model writes
+`` ```json\n{"answer": 51}\n``` `` (top-1 at each step) and the parser strips the fence. Sharplight's grammar starts the JSON right after `<channel|>`,
+so `{` is forced (logprob −17.8) and the model then chooses `\n` and two-space indentation. Both answers are valid and identical as JSON.
+
 ## 11. Bring-up round 11 (2026-11-15): the sweep's open rows
 
 Round 11 worked through the open items of section 10: the 19 Hugging Face `model_type` values the sweep could not map (by Hub popularity), the dflash drafters, inkling and the fork-only ggml types. Quantized formats (NVFP4, GPTQ, AWQ, MXFP4, bitsandbytes, modelopt, the FP8 / FP4 layouts of MiMo-V2.6-Pro and DeepSeek-V4-Flash) belong to the quantization workstream and were left alone.

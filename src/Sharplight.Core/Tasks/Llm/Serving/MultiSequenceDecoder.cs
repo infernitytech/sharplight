@@ -786,7 +786,8 @@ public sealed class MultiSequenceDecoder : IBatchDecoder, IDeviceSamplingDecoder
 
         if (_pool is not null)
         {
-            // Never write into a shared or published block: a cut inside one drops the whole block (the context ends at its start).
+            // Never write into a shared or published block: a cut inside one keeps it for copy-on-write where the device copies rows,
+            // else drops the whole block (the context ends at its start; #743).
             length = _pool.Truncate(slot, length);
         }
 
