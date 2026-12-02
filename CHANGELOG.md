@@ -6,6 +6,10 @@ Breaking changes per version (old → new, renamed packages, changed defaults) a
 
 ## 0.6 (in development)
 
+Mochi 1 text-to-video (#764, docs/model-support.md section 18): genmo/mochi-1-preview diffusers folders load as `video-generation` models
+  (architecture `mochi`, public `MochiAdapter`); flow schedules take the timestep spacing `linear_quadratic` (Mochi's levels). Diffusers folders
+  that hold `.bf16` / `.fp16` variant shards beside the plain ones now read only the plain ones.
+
 Pocket TTS from llama.cpp's GGUF pair (#737, docs/model-support.md 12.4): the `pockettts` text GGUF and its `pockettts_gen` mmproj load as one
   speech-synthesis model (the projector is found beside the text GGUF, or passed as auxiliary `mmproj`; `sharplight-speak --mmproj`). The voices are
   the converter's prompt frames (attachments `voice-frames/{name}.f32`), prompted before the text. Qwen3-TTS's GGUF pair follows in #821.
