@@ -1,33 +1,123 @@
 #!/usr/bin/env bash
 # Publishes the C API library (src/Sharplight.Native) with NativeAOT, fails on any trim/AOT warning (IL2xxx/IL3xxx), builds smoke.c
 # against its header and runs it. The host executable lies in another folder than the library, and the environment points Sharplight
-# at folders the engine must not touch. Needs gcc (CC), clang (or CPP_LINKER=gcc) and zlib. See docs/c-api.md.
-# Plan-fit and a failing load run on a GGUF header fixture of the repository. SHARPLIGHT_SMOKE_MODEL=<small GGUF chat model> also
-# prepares, loads, cancels and unloads it, on SHARPLIGHT_SMOKE_DEVICE (default auto).
+# at folders the engine must not touch. See docs/c-api.md.
+#
+#   RID=linux-x64 (default) | osx-arm64 | win-x64   the target, on its own OS (Windows: Git Bash with LLVM's clang and llvm-readobj)
+#   C_API_LIB=<folder>                               test this library folder (a release archive's lib/, next to its include/) instead of
+#                                                    publishing; C_API_INCLUDE=<folder> overrides the header's folder
+#   SHARPLIGHT_SMOKE_MODEL=<small GGUF chat model>   also prepare, load, cancel, chat and unload it, once per device of
+#   SHARPLIGHT_SMOKE_DEVICES="cpu vulkan"            (or SHARPLIGHT_SMOKE_DEVICE=<one>; default auto)
+#   AOT_CODESIGN=<entitlements.plist>|none           macOS: sign the library and the host with the hardened runtime (codesign.sh) first
+#
+# Linux needs gcc (CC), clang (or CPP_LINKER=gcc) and zlib; macOS and Windows clang (CC).
+# Plan-fit and a failing load run on a GGUF header fixture of the repository.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 source tools/aot-check/publish.sh
+rid="${RID:-linux-x64}"
+case "$rid" in
+    linux-*) library=libSharplight.Native.so slang=libslang-compiler.so host=smoke ;;
+    osx-*) library=libSharplight.Native.dylib slang=libslang-compiler.dylib host=smoke ;;
+    win-*) library=Sharplight.Native.dll slang=slang-compiler.dll host=smoke.exe ;;
+    *) echo "c-api-check: unknown RID $rid" >&2; exit 1 ;;
+esac
+# Paths handed to native programs: Windows ones on Windows (Git Bash converts only some arguments).
+native_path() {
+    if [[ "$rid" == win-* ]]; then cygpath -m "$1"; else echo "$1"; fi
+}
+
 out="$(mktemp -d)"
 trap 'rm -rf "$out"' EXIT
-publish_aot src/Sharplight.Native "$out/lib"
-mkdir "$out/host" "$out/home"
-header="$(realpath tests/Sharplight.Import.Gguf.Tests/Fixtures/Llama-3.2-1B-Instruct-Q4_0_4_4.header.gguf)"
-"${CC:-gcc}" -std=c11 -Wall -Wextra -Werror -pedantic -I"$out/lib/include" tools/c-api-check/smoke.c -o "$out/host/smoke" \
-    "$out/lib/libSharplight.Native.so" -Wl,-rpath,"$out/lib" -pthread
-(cd "$out/host" && env -u XDG_CONFIG_HOME -u XDG_CACHE_HOME -u XDG_DATA_HOME HOME="$out/home" SHARPLIGHT_HOME="$out/env-home" SHARPLIGHT_COMPILATION_CACHE="$out/env-cache" \
-    ./smoke "$out/störage" "$header" ${SHARPLIGHT_SMOKE_MODEL:+"$(realpath "$SHARPLIGHT_SMOKE_MODEL")"} ${SHARPLIGHT_SMOKE_DEVICE:+"$SHARPLIGHT_SMOKE_DEVICE"} 2> "$out/stderr.txt") || { cat "$out/stderr.txt" >&2; exit 1; }
-if [[ -s "$out/stderr.txt" ]]; then
-    echo "c-api-check: something wrote to stderr:" >&2
-    cat "$out/stderr.txt" >&2
-    exit 1
+if [[ -n "${C_API_LIB:-}" ]]; then
+    # A copy: signing changes the files.
+    mkdir "$out/lib"
+    cp -R "$C_API_LIB/." "$out/lib/"
+    include="$(cd "${C_API_INCLUDE:-$C_API_LIB/../include}" && pwd)"
+else
+    AOT_CODESIGN='' publish_aot src/Sharplight.Native "$out/lib"
+    include="$out/lib/include"
 fi
-for untouched in "$out/env-home" "$out/env-cache" "$out/home/.config/sharplight" "$out/home/.cache/sharplight" "$out/home/.local/share/sharplight"; do
+lib="$out/lib"
+[[ -f "$lib/$library" ]] || { echo "c-api-check: $lib has no $library" >&2; exit 1; }
+[[ -f "$lib/$slang" ]] || { echo "c-api-check: $lib has no $slang" >&2; exit 1; }
+mkdir "$out/host" "$out/home"
+
+warnings=(-std=c11 -Wall -Wextra -Werror)
+case "$rid" in
+    linux-*)
+        "${CC:-gcc}" "${warnings[@]}" -pedantic -I"$include" tools/c-api-check/smoke.c -o "$out/host/$host" "$lib/$library" \
+            -Wl,-rpath,"$lib" -pthread ;;
+    osx-*)
+        "${CC:-clang}" "${warnings[@]}" -I"$include" tools/c-api-check/smoke.c -o "$out/host/$host" -L"$lib" -lSharplight.Native \
+            -Wl,-rpath,"$lib" ;;
+    win-*)
+        # Against the import library; the DLL is found through PATH, Slang next to it through the library's own folder.
+        "${CC:-clang}" "${warnings[@]}" -D_CRT_SECURE_NO_WARNINGS -I"$(native_path "$include")" tools/c-api-check/smoke.c \
+            -o "$(native_path "$out/host/$host")" "$(native_path "$lib/Sharplight.Native.lib")" -lshell32 ;;
+esac
+
+if [[ "$rid" == osx-* && -n "${AOT_CODESIGN:-}" ]]; then
+    entitlements=()
+    if [[ "$AOT_CODESIGN" != none ]]; then entitlements=("$AOT_CODESIGN"); fi
+    tools/aot-check/codesign.sh "$lib" "${entitlements[@]}"
+    tools/aot-check/codesign.sh "$out/host" "${entitlements[@]}"
+fi
+
+header="$(realpath tests/Sharplight.Import.Gguf.Tests/Fixtures/Llama-3.2-1B-Instruct-Q4_0_4_4.header.gguf)"
+model_args=()
+if [[ -n "${SHARPLIGHT_SMOKE_MODEL:-}" ]]; then model_args=("$(native_path "$(realpath "$SHARPLIGHT_SMOKE_MODEL")")"); fi
+read -r -a devices <<< "${SHARPLIGHT_SMOKE_DEVICES:-${SHARPLIGHT_SMOKE_DEVICE:-}}"
+if [[ ${#devices[@]} -eq 0 ]]; then devices=(""); fi
+
+run=0
+for device in "${devices[@]}"; do
+    run=$((run + 1))
+    device_args=()
+    if [[ ${#model_args[@]} -gt 0 && -n "$device" ]]; then device_args=("$device"); fi
+    echo "c-api-check: run $run (${model_args[*]:-no model}${device:+ on $device})"
+    # Every place the engine could fall back to without an explicit storage root points into $out, and must stay untouched.
+    (cd "$out/host" && env -u XDG_CONFIG_HOME -u XDG_CACHE_HOME -u XDG_DATA_HOME HOME="$out/home" USERPROFILE="$(native_path "$out/home")" \
+        LOCALAPPDATA="$(native_path "$out/home/AppData/Local")" APPDATA="$(native_path "$out/home/AppData/Roaming")" \
+        SHARPLIGHT_HOME="$(native_path "$out/env-home")" SHARPLIGHT_COMPILATION_CACHE="$(native_path "$out/env-cache")" \
+        PATH="$lib:$PATH" \
+        "./$host" "$(native_path "$out/störage-$run")" "$(native_path "$header")" ${model_args[@]+"${model_args[@]}"} ${device_args[@]+"${device_args[@]}"} \
+        > "$out/stdout.txt" 2> "$out/stderr.txt") || { cat "$out/stdout.txt"; cat "$out/stderr.txt" >&2; exit 1; }
+    cat "$out/stdout.txt"
+    # Drivers may write to stderr on their own (docs/c-api.md); the engine must not.
+    grep -vE '^WARNING: lavapipe is not a conformant vulkan implementation' "$out/stderr.txt" > "$out/stderr-engine.txt" || true
+    if [[ -s "$out/stderr-engine.txt" ]]; then
+        echo "c-api-check: something wrote to stderr:" >&2
+        cat "$out/stderr-engine.txt" >&2
+        exit 1
+    fi
+    # The library found its own folder (dladdr / GetModuleHandleExW) and Slang next to it, though the host lies elsewhere.
+    grep -q 'Sharplight library folder: .*; Slang next to it: yes' "$out/stdout.txt" \
+        || { echo "c-api-check: the library did not find Slang next to itself" >&2; exit 1; }
+done
+
+for untouched in "$out/env-home" "$out/env-cache"; do
     if [[ -e "$untouched" ]]; then
         echo "c-api-check: the engine wrote to $untouched" >&2
         exit 1
     fi
 done
+if found="$(find "$out/home" -iname '*sharplight*' | head -1)" && [[ -n "$found" ]]; then
+    echo "c-api-check: the engine wrote to $found" >&2
+    exit 1
+fi
+
 # The exports are exactly the functions of the header.
-diff <(grep -oE '\bsharplight_[a-z_]+\(' src/Sharplight.Native/include/sharplight.h | tr -d '(' | sort -u | grep -vE '^sharplight_device_at$') \
-    <(nm -D --defined-only "$out/lib/libSharplight.Native.so" | awk '{sub(/@.*/, "", $3); print $3}' | grep '^sharplight_' | sort -u)
-echo "c-api-check: passed"
+case "$rid" in
+    linux-*) exports="$(nm -D --defined-only "$lib/$library" | awk '{sub(/@.*/, "", $3); print $3}')" ;;
+    osx-*) exports="$(nm -gU "$lib/$library" | awk '{print $3}' | sed 's/^_//')" ;;
+    win-*)
+        if command -v llvm-readobj > /dev/null; then
+            exports="$(llvm-readobj --coff-exports "$lib/$library" | awk '/Name:/ {print $2}')"
+        else
+            exports="$(objdump -p "$lib/$library" | grep -oE '\bsharplight_[a-z_]+$')"
+        fi ;;
+esac
+diff <(grep -oE '\bsharplight_[a-z_]+\(' "$include/sharplight.h" | tr -d '(' | sort -u | grep -vE '^sharplight_device_at$') \
+    <(echo "$exports" | grep '^sharplight_' | sort -u)
+echo "c-api-check: passed ($rid, $run run(s))"

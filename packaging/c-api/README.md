@@ -1,0 +1,29 @@
+# Sharplight C API
+
+Sharplight as a native library with a C header, for hosts written in C, C++, Rust or anything that calls C. No .NET runtime, JIT or ICU is
+needed. The contract (versions, memory, threads, callbacks, errors, every function) is
+[docs/c-api.md](https://github.com/infernitytech/sharplight/blob/main/docs/c-api.md); the functions are in `include/sharplight.h`.
+
+| Folder | Contents |
+| --- | --- |
+| `include/` | `sharplight.h` |
+| `lib/` | the library and Slang (which compiles the GPU kernels); keep them together in one folder. Windows: also the import library `Sharplight.Native.lib` (link time only) |
+| `licenses/`, `LICENSE`, `THIRD-PARTY-NOTICES.md` | licenses (Sharplight: MIT) |
+
+Build a host (`chat.c`):
+
+```sh
+cc chat.c -Iinclude -Llib -lSharplight.Native -Wl,-rpath,'$ORIGIN/lib' -o chat          # Linux
+cc chat.c -Iinclude -Llib -lSharplight.Native -Wl,-rpath,@executable_path/lib -o chat     # macOS
+clang chat.c -Iinclude lib/Sharplight.Native.lib -o chat.exe                               # Windows: ship the DLLs next to chat.exe
+```
+
+Requirements:
+
+- linux-x64: glibc 2.39 or newer and libstdc++ (Slang), an x86-64 CPU with AVX2 (x86-64-v3). Vulkan drivers for GPUs.
+- osx-arm64: macOS on Apple silicon; Metal and the CPU (no Vulkan / MoltenVK). Runs under the hardened runtime without
+  `com.apple.security.cs.allow-jit`: sign every Mach-O file in `lib/` with your Developer ID (`codesign --options runtime`) and notarize
+  your app as usual.
+- win-x64: Windows 10 or newer, an x86-64 CPU with AVX2. Vulkan drivers for GPUs.
+
+Check `sharplight_abi_version() == SHARPLIGHT_ABI_VERSION` first. Debug information is in the separate `-symbols` archive.

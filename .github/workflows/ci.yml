@@ -103,9 +103,7 @@ jobs:
       - name: NativeAOT CLI
         run: tools/aot-check/cli.sh "$RUNNER_TEMP/aot-model/model.gguf" --cpu
 
-      # The C API library publishes with NativeAOT without IL warnings, and a C program built with its header uses it (docs/c-api.md).
-      - name: C API
-        run: tools/c-api-check/run.sh
+      # The C API library is built, packaged and smoke-tested per runtime (with this model) in c-api.yml (docs/c-api.md "Distribution").
 
       # The Vulkan suite needs a GPU and the ONNX conformance runner needs downloaded models: neither runs on hosted runners.
       - name: Test
