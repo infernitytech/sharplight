@@ -1,7 +1,7 @@
 // BatchBench <model> [--slots 64] [--ctx 512] [--depth 256] [--sizes 1,2,4,8,16,32,64] [--reps 30] [--profile B[,B...]] [--profile-mode logits|greedy|sampled]
 //            [--modes logits,download,greedy,sampled,no-logits] [--profile-top 40] [--batch 512] [--mixed D+P[x N],...] [--text] [--feedback]
 //            [--warmup 5] [--refill] [--dump-steps <file>] [--log] [--exact-q8 0|1] [--kv-tokens N] [--window-slots N]
-//            [--engine N [--gen 256] [--serial] [--engine-out <file>]]
+//            [--engine N [--gen 256] [--serial] [--engine-top-p P] [--engine-out <file>]]
 // <model> is a GGUF, a .slm package or a Hugging Face safetensors directory.
 // Prefills every slot with --depth random tokens, then times decode steps of the multi-sequence decoder for each batch size
 // (rows = batch size). Modes per step: "logits" = logits downloaded for every row and arg-max taken on the CPU (the path without a
@@ -388,9 +388,12 @@ foreach (int b in sizes)
 // the serving engine (InferenceEngine on this decoder, so its admission / step budgets / preemption by main and window KV blocks, #366),
 // all submitted at once (or one after the other with --serial). Prints wall time, completion tokens per second and the engine's
 // preemptions; --engine-out writes each chat's generated ids (one line per chat) for token-exact comparisons between runs.
+// --engine-top-p P: the chats sample (temperature 0.8, top-p P, seed 1000 + chat index) instead of decoding greedily, so --engine-out
+// compares the device sampling kernel's choices too (#673).
 async Task RunEngine(int chats)
 {
     int gen = int.Parse(Opt("--gen", "256")!);
+    float? topP = Opt("--engine-top-p") is { } tp ? float.Parse(tp, System.Globalization.CultureInfo.InvariantCulture) : null;
     var promptRng = new Random(1);
     var prompts = new int[chats][];
     for (int c = 0; c < chats; c++)
@@ -408,7 +411,8 @@ async Task RunEngine(int chats)
     var ct = CancellationToken.None;
     async Task<GenerationResult> Run(int[] prompt) => await engine.Submit(new GenerationRequest
     {
-        PromptTokens = prompt, MaxTokens = gen, StopAtEog = false, Logprobs = true, Sampling = SamplingParams.GreedyDefault,
+        PromptTokens = prompt, MaxTokens = gen, StopAtEog = false, Logprobs = true,
+        Sampling = topP is { } p ? new SamplingParams { Temperature = 0.8f, TopP = p, Seed = 1000 + Array.IndexOf(prompts, prompt) } : SamplingParams.GreedyDefault,
     }, ct).CompleteAsync(ct);
     var sw = Stopwatch.StartNew();
     GenerationResult[] results;
