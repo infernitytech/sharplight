@@ -339,7 +339,6 @@ internal static class Mask2FormerPostProcessing
 
     private static float Sigmoid(float x) => 1f / (1f + MathF.Exp(-x));
 
-    // A query's mask logits resampled to the input size (bilinear, half-pixel centers).
     // A query's mask logits as the square map compute_segments resamples: at the input size, or as they are for OneFormer.
     private static float[] SourceMap(QueryOutputs o, int query)
     {
@@ -347,6 +346,7 @@ internal static class Mask2FormerPostProcessing
         return o.Direct ? o.MaskLogits.AsSpan(query * plane, plane).ToArray() : Upsample(o, query);
     }
 
+    // A query's mask logits resampled to the input size (bilinear, half-pixel centers).
     private static float[] Upsample(QueryOutputs o, int query)
     {
         int plane = o.MaskWidth * o.MaskHeight;
