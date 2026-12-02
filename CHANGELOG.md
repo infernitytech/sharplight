@@ -6,6 +6,16 @@ Breaking changes per version (old → new, renamed packages, changed defaults) a
 
 ## 0.5
 
+The first published version after 0.3.3 (0.4 was cut but never published): NativeAOT-capable libraries and CLI, the C API, a failed or
+lost device never looks like an answer, cancellable loads, plan-fit and precompile APIs, packages that rebuild their graphs, and everything
+of 0.4. Details, numbers, breaking changes since 0.3.3 and known issues: [docs/release-notes/v0.5.md](docs/release-notes/v0.5.md); every
+break old → new: [docs/migration.md](docs/migration.md) ("0.3 → 0.4" and "0.4 → 0.5"). The entries below list the API changes since 0.4.
+
+NativeAOT (#628, #631, #633, #657, docs/native-aot.md): every library under `src/` (Sharplight.AspNetCore included) builds without trim
+  or AOT warnings, so applications publish with `PublishAot=true` and serve models over the OpenAI and Anthropic endpoints; the `sharplight`
+  CLI publishes with NativeAOT; the Sharplight.Cpu package sets `IlcInstructionSet=x86-64-v3` for every consumer (buildTransitive); CI
+  publishes an AOT host and loads and queries a model with it on linux-x64 and osx-arm64 (Metal and CPU, hardened runtime).
+
 API compatibility check (#658): `dotnet pack` validates every package against the last version on nuget.org (SDK package validation,
   `api/ApiCompat.props`, parameter names included) and fails on a break that `api/suppressions/<PackageId>.xml` does not list; CI checks
   that docs/migration.md describes each listed break (`tools/api-compat/check.py`). docs/migration.md lists the breaks of 0.3 → 0.4 and
@@ -141,7 +151,9 @@ Default devices (#407):
 - `DevicePool.Open(catalog, providerName, index)`: `index` is `int?`, null (the default) opens the provider's preferred device instead of the
   first listed one (binary breaking).
 
-## 0.4
+## 0.4 (never published)
+
+`release/v0.4` was cut (2026-11-29) but never published on nuget.org; its content ships in 0.5.
 
 Metal and Arm64 CPU performance, CUDA int8 prompt GEMMs on Ada and Blackwell, many new model architectures and vision towers, time
 series, 3D, retrieval and classification task kinds, `sharplight-convert quantize` / `imatrix` / `optimize`, and an API consistency pass.
