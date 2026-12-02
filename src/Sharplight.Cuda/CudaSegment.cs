@@ -236,6 +236,7 @@ public sealed unsafe class CudaSegment : IStreamedSegment, IPartialOutputSegment
 
             // Buffers are zeroed and weights copied on the device's upload stream; the segment's stream must see them.
             dev.Synchronize();
+            KernelLaunch.WaitForKernels(program.ResetLaunches, options.CancellationToken);
             RunLaunches(program.ResetLaunches);
             _inputStatistics = InputStatisticsReadback.Register(program, FlushInputStatistics);
         }
