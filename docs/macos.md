@@ -1267,6 +1267,42 @@ two-stage contract ([model-format.md](model-format.md#two-stage-precompilation))
   Apple. With metallibs and the archive stored in the `.slm` the load skips both compilers, so it does not depend on that cache.
   To measure cold loads, use a new signed copy of the program and an empty `SHARPLIGHT_COMPILATION_CACHE`.
 
+### Cold loads of large packages (#932)
+
+Report: a 6.5 GB `.slm` took 13 s to load on a Mac whose SSD reads 5 GB/s sequentially (0.5 GB/s). Metal wraps the mapped model
+file without a copy (`newBufferWithBytesNoCopy`, `MetalDevice.TryWrapMapping`). Before that, it brings the whole mapping into memory,
+so a cold load is bounded by how fast that happens. Measured on the Mac mini (Apple M6, 16 GB, internal SSD at 3.2-3.3 GB/s with
+large reads; each file was evicted from the page cache with `msync(MS_INVALIDATE)` before a run, since there is no `sudo purge`):
+
+- **Page faults are slow.** Touching one byte per page of a mapping on 12 threads (the prefault before #932) reaches 1.0-1.6 GB/s.
+  Each fault reads one small read-ahead cluster. On one thread it is 0.8-0.9 GB/s, and `madvise(MADV_WILLNEED)` / `F_RDADVISE` first
+  only get it to 2.0-2.4 GB/s. Plain `pread`s of 8 MiB on 1-6 threads read at the disk's 3.2-3.3 GB/s; 12 threads lose ~10 %.
+- **Read, then touch, piece by piece.** `MappedFilePrefault` (since #932) reads each 8 MiB piece through the file (at most 4 reads
+  in flight) and then touches its pages, which are soft faults by then. Reading the whole file first and touching it afterwards is
+  no good when the file is larger than the free memory. The pages are evicted in between, and the 7 GB file took 11.9 s that way.
+  Pieces already in the page cache (`mincore`) are only touched. `SHARPLIGHT_MTL_PREFAULT_READ=0` restores the touch-only form,
+  and `SHARPLIGHT_LOAD_TIMING=1` prints `[load] mapping wrapped: … prefault N ms (file reads|page touches, MB/s)`.
+
+  | Package (cold) | Prefault, touch only | Prefault, read + touch | CLI `-p hi -n 1`, touch / read |
+  |---|---|---|---|
+  | Llama-3.1-8B Q4_K_M `.slm` (4.9 GB) | 3.06-4.43 s (1.1-1.6 GB/s) | 1.45-2.02 s (2.4-3.4 GB/s) | 3.8-5.2 s / 2.15-2.85 s |
+  | Gemma 4 12B QAT Q4_0 `.slm` (7.0 GB) | 4.7-9.5 s (0.7-1.5 GB/s) | 2.09-2.45 s (2.9-3.3 GB/s) | — (see below) |
+  | Warm page cache, Llama `.slm` | 60 ms | 72 ms | |
+
+  The Gemma runs failed their first execution with Metal's "Insufficient Memory": other agents held up to 10 GB wired on the 16 GB
+  machine at the time. The load itself took 3.0 s: 0.6 s import, 0.3 s lowering, 0.4 s kernels from the cache, 2.1 s prefault.
+  The ranges are over interleaved runs with memory pressure from other agents.
+- **Fragmented files read slowly whatever the reader.** Meta-Llama-3.1-8B-Instruct-Q4_K_M.gguf in `~/models` reads at 0.8 GB/s even
+  with sequential `read()`s. `F_LOG2PHYS_EXT` shows 581,235 extents of 8 KiB on average. The same bytes rewritten (`cat a > b`, or
+  `cp`, which does not clone without `-c`) are 153 extents and read at 3.1 GB/s. Our converter's `.slm` files have 60-220 extents of
+  30-80 MB. The two fragmented files on the Mac mini (81k and 581k extents) were both written while its disk was full (#683,
+  1.9 GB free), when APFS fills the remaining small free blocks. Interleaved 64 KiB writes of two files did not fragment them
+  (APFS's delayed allocation gives 8 MB extents), so our sequential downloaders (`FileTransfer`, `PackageDownloader`) are not
+  suspected. A model file that loads far below the disk's speed with `SHARPLIGHT_LOAD_TIMING`'s `file reads` may be fragmented. Copying it
+  to a new file on a volume with free space fixes it.
+- Not done yet: the prefault runs after lowering and the kernel loads (0.7 s for Gemma) instead of beside them. The CPU provider's
+  mapped weights on macOS have no warm-up at all (`MappedWeightWarmup` is Linux-only) and fault in during the first pass.
+
 ### Slang: 8x8 fragment loads from `uint4` shared arrays on Metal
 
 The 16x16-fragment kernels `fe` (causal flash attention), `conv_cm` (convolution GEMMs) and the MoE GEMM stage their tiles in

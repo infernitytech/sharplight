@@ -413,10 +413,21 @@ public sealed unsafe class MetalSegment : IStreamedSegment, IPartialOutputSegmen
         if (DiagnosticSwitches.NoCopyWeights && b.Repack == WeightRepack.None && b.InitialData is null && b.Weight is { } w
             && w.ByteSize == b.Bytes && w.Source?.TryGetPointer() is { } pointer && pointer != 0)
         {
-            if (w.Source.TryGetMapping(out nint mappingBase, out long mappingLength)
-                && _dev.TryWrapMapping(pointer, b.Bytes, mappingBase, mappingLength) is { } wrapped)
+            if (w.Source.TryGetMapping(out nint mappingBase, out long mappingLength))
             {
-                return wrapped;
+                // The mapped file, so that the first wrap of the mapping can read it with large file reads (#932).
+                string? path = null;
+                long mappingFileOffset = 0;
+                if (w.Source.TryGetFileRange(out string filePath, out long fileOffset) && fileOffset - (pointer - mappingBase) >= 0)
+                {
+                    path = filePath;
+                    mappingFileOffset = fileOffset - (pointer - mappingBase);
+                }
+
+                if (_dev.TryWrapMapping(pointer, b.Bytes, mappingBase, mappingLength, path, mappingFileOffset) is { } wrapped)
+                {
+                    return wrapped;
+                }
             }
         }
 
