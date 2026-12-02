@@ -28,12 +28,6 @@ concurrency:
   group: packages-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
-jobs: 44 queued Packages runs on 2026-12-02 held the account's macOS runners, and ci.yml's osx-arm64 smoke job
-# (and so build-test) waited over an hour for one (#812). The prerelease feed takes the newest main commit anyway.
-concurrency:
-  group: packages-${{ (github.ref == 'refs/heads/main' || github.event_name == 'pull_request') && github.ref || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
-
 jobs:
   native:
     uses: ./.github/workflows/native.yml
