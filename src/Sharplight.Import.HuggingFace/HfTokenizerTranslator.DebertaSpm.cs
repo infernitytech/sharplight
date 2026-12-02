@@ -26,7 +26,7 @@ internal static partial class HfTokenizerTranslator
     /// <c>tokenizer_config.json</c>: a unigram model over the SentencePiece pieces and scores (unknown pieces → the unk token, no byte
     /// fallback), the normalizer Lowercase (with <c>do_lower_case</c>), runs of whitespace and tabs / newlines → one space, NFC and a strip
     /// of trailing whitespace, a Metaspace pre-tokenizer (prepend scheme "always", "first" without <c>add_prefix_space</c>;
-    /// <c>split_by_punct</c> is not supported), the special tokens as added tokens ([MASK] appended after the pieces
+    /// with <c>split_by_punct</c> a Punctuation pre-tokenizer (behavior "isolated") before it), the special tokens as added tokens ([MASK] appended after the pieces
     /// when the model lacks it) and the "[CLS] A [SEP] (B [SEP])" template.
     /// </summary>
     internal static byte[] ConvertDebertaSpm(string dir)
@@ -78,13 +78,12 @@ internal static partial class HfTokenizerTranslator
         normalizers.Add((JsonNode)new JsonObject { ["type"] = "Replace", ["pattern"] = new JsonObject { ["Regex"] = @"\s{2,}|[\n\r\t]" }, ["content"] = " " });
         normalizers.Add((JsonNode)new JsonObject { ["type"] = "NFC" });
         normalizers.Add((JsonNode)new JsonObject { ["type"] = "Strip", ["strip_left"] = false, ["strip_right"] = true });
+        var preTokenizers = new JsonArray();
         if (splitByPunctuation)
         {
-            // The unigram tokenizer has no punctuation pre-split; tokenizing without it would silently differ.
-            throw new NotSupportedException($"{dir}: DeBERTa-v2 tokenizers with split_by_punct are not supported.");
+            preTokenizers.Add((JsonNode)new JsonObject { ["type"] = "Punctuation", ["behavior"] = "Isolated" });
         }
 
-        var preTokenizers = new JsonArray();
         string scheme = addPrefixSpace ? "always" : "first";
         preTokenizers.Add((JsonNode)new JsonObject { ["type"] = "Metaspace", ["replacement"] = "▁", ["prepend_scheme"] = scheme, ["split"] = true });
         string cls = SpecialTokenContent(tokenizerConfig, "cls_token") ?? "[CLS]";

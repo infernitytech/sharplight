@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text;
 using System.Text.RegularExpressions;
 using Sharplight.Text;
@@ -33,6 +34,8 @@ internal sealed partial class UnigramTokenizer : ITokenizer
     private readonly bool _stripLeft;
     private readonly bool _stripRight;
     private readonly NormalizationForm? _form;
+    private readonly bool _splitPunctuation;
+    private readonly bool _prefixFirstPieceOnly;
 
     /// <inheritdoc/>
     public int VocabSize => _tokens.Length;
@@ -86,6 +89,8 @@ internal sealed partial class UnigramTokenizer : ITokenizer
             "none" => null,
             var other => throw new InvalidDataException($"Unknown {Models.CanonicalKeys.TokenizerUnicodeNormalization} '{other}' (nfkc, nfc, none)."),
         };
+        _splitPunctuation = data.SplitPunctuation ?? false;
+        _prefixFirstPieceOnly = data.SpacePrefixScheme == "first";
         _eog = EosId is int e ? [e] : [];
         _specials = new SpecialTokens(_tokens, i => _types[i]);
     }
@@ -173,20 +178,38 @@ internal sealed partial class UnigramTokenizer : ITokenizer
                 continue;
             }
 
-            s = s.Replace(' ', Space);
-            if (_addSpacePrefix && s[0] != Space)
+            if (!_splitPunctuation)
             {
-                s = Space + s;
+                EncodePiece(s, _addSpacePrefix, output);
+                continue;
             }
 
-            int start = 0;
-            for (int i = 1; i <= s.Length; i++)
+            // The Punctuation pre-tokenizer (behavior "isolated") runs before Metaspace, which prefixes every resulting piece.
+            int pieceStart = 0;
+            bool firstPiece = true;
+            for (int i = 0; i < s.Length;)
             {
-                if (i == s.Length || s[i] == Space)
+                var rune = Rune.GetRuneAt(s, i);
+                int next = i + rune.Utf16SequenceLength;
+                if (IsPunctuation(rune))
                 {
-                    EncodeWord(s.AsSpan(start, i - start), output);
-                    start = i;
+                    if (i > pieceStart)
+                    {
+                        EncodePiece(s[pieceStart..i], _addSpacePrefix && (firstPiece || !_prefixFirstPieceOnly), output);
+                        firstPiece = false;
+                    }
+
+                    EncodePiece(s[i..next], _addSpacePrefix && (firstPiece || !_prefixFirstPieceOnly), output);
+                    firstPiece = false;
+                    pieceStart = next;
                 }
+
+                i = next;
+            }
+
+            if (pieceStart < s.Length)
+            {
+                EncodePiece(s[pieceStart..], _addSpacePrefix && (firstPiece || !_prefixFirstPieceOnly), output);
             }
         }
         if (addSpecial && AddEos && EosId is int eos)
@@ -196,6 +219,33 @@ internal sealed partial class UnigramTokenizer : ITokenizer
 
         return [.. output];
     }
+
+    // One pre-tokenized piece: spaces become ▁, the optional ▁ prefix, then a word per ▁.
+    private void EncodePiece(string s, bool prefix, List<int> output)
+    {
+        s = s.Replace(' ', Space);
+        if (prefix && s[0] != Space)
+        {
+            s = Space + s;
+        }
+
+        int start = 0;
+        for (int i = 1; i <= s.Length; i++)
+        {
+            if (i == s.Length || s[i] == Space)
+            {
+                EncodeWord(s.AsSpan(start, i - start), output);
+                start = i;
+            }
+        }
+    }
+
+    /// <summary>Hugging Face tokenizers' punctuation test: ASCII punctuation (symbols such as $ + &lt; included) or a Unicode P* category.</summary>
+    private static bool IsPunctuation(Rune r)
+        => r.IsAscii && char.IsAsciiLetterOrDigit((char)r.Value) is false && r.Value is > 0x20 and < 0x7F
+           || Rune.GetUnicodeCategory(r) is UnicodeCategory.ConnectorPunctuation or UnicodeCategory.DashPunctuation or UnicodeCategory.OpenPunctuation
+               or UnicodeCategory.ClosePunctuation or UnicodeCategory.InitialQuotePunctuation or UnicodeCategory.FinalQuotePunctuation
+               or UnicodeCategory.OtherPunctuation;
 
     [GeneratedRegex(" {2,}")]
     private static partial Regex MultiSpace();

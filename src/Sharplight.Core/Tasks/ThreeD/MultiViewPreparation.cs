@@ -90,7 +90,7 @@ internal static class MultiViewPreparation
             nh = Math.Max(patch, (int)Math.Round(h * ((double)nw / w) / patch, MidpointRounding.ToEven) * patch);
         }
 
-        var rgb = nw == w && nh == h ? image.Rgb : VisionPreprocessor.Resize(image.Rgb, w, h, nw, nh, ImageResampleFilter.Bicubic, pillowOrder: true);
+        var rgb = nw == w && nh == h ? image.Rgb.AsArray() : VisionPreprocessor.Resize(image.Rgb.AsArray(), w, h, nw, nh, ImageResampleFilter.Bicubic, pillowOrder: true);
         if (fit == ViewFit.Crop && nh > side)
         {
             int top = (nh - side) / 2;

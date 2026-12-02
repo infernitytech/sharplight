@@ -132,7 +132,7 @@ public class StableAudio3Tests
         var latents = await generator.GenerateLatentsAsync(Request(), Options());
         ParityReport.Write($"stable-audio-3 gpu={gpu} 8 Euler steps with APG in {watch.Elapsed.TotalSeconds:F1} s");
         Assert.Equal(Frames, latents.Frames);
-        Report(gpu, "final latents", latents.Values, AudioModels.Floats("sa3_latent.f32"), tolerance);
+        Report(gpu, "final latents", latents.Values.Span, AudioModels.Floats("sa3_latent.f32"), tolerance);
 
         var audio = (await generator.GenerateAsync(Request(), Options())).Audio;
         Report(gpu, "audio", audio.Samples.Span, AudioModels.Floats("sa3_wav.f32"), tolerance * 2);
@@ -149,7 +149,7 @@ public class StableAudio3Tests
         using var generator = AudioModels.Client<IAudioGenerator>(model);
         var client = Assert.IsType<FlowAudioDiffusionClient>(generator);
         var latents = await client.GenerateLatentsAsync(Request(), Options("sa3pp", 1f), pingPong: true);
-        Report(gpu, "ping-pong latents", latents.Values, AudioModels.Floats("sa3pp_latent.f32"), tolerance);
+        Report(gpu, "ping-pong latents", latents.Values.Span, AudioModels.Floats("sa3pp_latent.f32"), tolerance);
     }
 
     [Theory]
@@ -169,7 +169,7 @@ public class StableAudio3Tests
         var watch = System.Diagnostics.Stopwatch.StartNew();
         var latents = await generator.GenerateLatentsAsync(request, options);
         ParityReport.Write($"{name} gpu={gpu} 8 Euler steps with APG in {watch.Elapsed.TotalSeconds:F1} s");
-        Report(gpu, $"{name} final latents", latents.Values, AudioModels.Floats($"{tag}_latent.f32"), tolerance);
+        Report(gpu, $"{name} final latents", latents.Values.Span, AudioModels.Floats($"{tag}_latent.f32"), tolerance);
         var client = Assert.IsType<FlowAudioDiffusionClient>(generator);
         Report(gpu, $"{name} audio", client.Decode(latents, request, options, CancellationToken.None).Samples.Span, AudioModels.Floats($"{tag}_wav.f32"), tolerance * 2);
         Report(gpu, $"{name} decoded reference latents", client.Decode(new AudioLatents(Frames, Channels, AudioModels.Floats($"{tag}_latent.f32")), request,

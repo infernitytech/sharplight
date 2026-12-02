@@ -22,7 +22,7 @@ public sealed class ImageAnnotator
         ArgumentNullException.ThrowIfNull(image);
         _width = image.Width;
         _height = image.Height;
-        _rgb = (byte[])image.Rgb.Clone();
+        _rgb = image.Rgb.ToArray();
     }
 
     /// <summary>Draws a 2 pixel box in the color of <paramref name="colorIndex"/> with a label on a filled strip above it.</summary>

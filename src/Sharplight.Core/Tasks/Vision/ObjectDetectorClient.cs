@@ -57,7 +57,7 @@ internal sealed class ObjectDetectorClient : IObjectDetector
         return BackgroundCompute.RunAsync(_gate, () =>
         {
             var processed = _processor.Process(image);
-            _compiled.SetInput<float>(_pixels, processed.Planes);
+            _compiled.SetInput<float>(_pixels, processed.Planes.Span);
             _compiled.Run(new RunParameters());
             var logits = new float[_queries * _classes];
             var boxes = new float[_queries * 4];

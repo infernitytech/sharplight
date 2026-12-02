@@ -28,9 +28,10 @@ internal static class FrameResampler
 
         // Horizontal pass into a float buffer of source height × target width, then the vertical pass into bytes.
         var rows = new float[source.Height * width * Channels];
-        byte[] input = source.Rgb;
+        var pixels = source.Rgb;
         Parallel.For(0, source.Height, y =>
         {
+            var input = pixels.Span;
             int sourceRow = y * source.Width * Channels;
             int targetRow = y * width * Channels;
             for (int x = 0; x < width; x++)

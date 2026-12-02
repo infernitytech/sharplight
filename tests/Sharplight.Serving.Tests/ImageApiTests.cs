@@ -59,7 +59,7 @@ public sealed class ImageApiTests : IAsyncLifetime
         var second = PngCodec.Decode(Convert.FromBase64String(data[1].GetProperty("b64_json").GetString()!));
         Assert.Equal(16, second.Width);
         Assert.Equal(8, second.Height);
-        Assert.Equal(43, second.Rgb[0]);
+        Assert.Equal(43, second.Rgb.Span[0]);
 
         var (request, options) = Assert.Single(_generator.Calls);
         Assert.Equal("a lighthouse", request.Prompt);

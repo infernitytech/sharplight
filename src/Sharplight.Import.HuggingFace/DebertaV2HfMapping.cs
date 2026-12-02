@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Sharplight.Models;
+using Sharplight.Tensors;
 
 namespace Sharplight.Import.HuggingFace;
 
@@ -13,8 +14,9 @@ namespace Sharplight.Import.HuggingFace;
 /// <c>pos_q</c>, <c>embeddings.embed_proj</c> (embedding_size below hidden_size) <c>token_embedding_projection</c>. Sequence classifiers'
 /// ContextPooler (<c>pooler.dense</c> + <c>pooler_hidden_act</c>) and <c>classifier</c> become <c>classifier.pre</c> / <c>classifier.out</c>,
 /// token classifiers' <c>classifier</c> <c>token_classifier</c>. The position table is only used with <c>position_biased_input</c>;
-/// masked-LM / replaced-token heads are dropped. The convolution layer of DeBERTa-v2 xlarge / xxlarge (<c>conv_kernel_size</c>) is not
-/// supported.
+/// masked-LM / replaced-token heads are dropped. The convolution layer of DeBERTa-v2 xlarge / xxlarge (<c>conv_kernel_size</c>, odd, with
+/// <c>conv_act</c>; <c>conv_groups</c> 1) becomes <c>conv.weight</c> (the Conv1d weight [H, H, K] read as [H, H·K]), <c>conv.bias</c> and
+/// <c>conv_norm</c>, with <c>encoder.conv.kernel_size</c> / <c>encoder.conv.activation</c>.
 /// </summary>
 internal sealed partial class DebertaV2HfMapping : IHfArchitectureMapping
 {
@@ -29,9 +31,17 @@ internal sealed partial class DebertaV2HfMapping : IHfArchitectureMapping
     /// <inheritdoc/>
     public IEnumerable<string> Validate(HfConfig c)
     {
-        if ((c.GetInt("conv_kernel_size") ?? 0) > 0)
+        if (c.GetInt("conv_kernel_size") is > 0 and var kernel)
         {
-            yield return "deberta-v2: the convolution layer (conv_kernel_size, DeBERTa-v2 xlarge / xxlarge) is not supported";
+            if (kernel % 2 == 0)
+            {
+                yield return $"deberta-v2: an even conv_kernel_size ({kernel}) is not supported";
+            }
+
+            if ((c.GetInt("conv_groups") ?? 1) != 1)
+            {
+                yield return "deberta-v2: a grouped convolution layer (conv_groups other than 1) is not supported";
+            }
         }
 
         if (c.GetBool("relative_attention") != true && c.GetBool("position_biased_input") == false)
@@ -97,6 +107,12 @@ internal sealed partial class DebertaV2HfMapping : IHfArchitectureMapping
             md[Relative + "terms"] = string.Join(',', terms);
         }
 
+        if (c.GetInt("conv_kernel_size") is > 0 and var kernel)
+        {
+            md[a + "conv.kernel_size"] = kernel;
+            md[a + "conv.activation"] = Activation(c, c.GetString("conv_act") ?? "tanh");
+        }
+
         if (IsSequenceClassifier(c))
         {
             md[CanonicalKeys.ClassifierHeadActivation] = Activation(c, c.GetString("pooler_hidden_act") ?? "gelu");
@@ -145,6 +161,9 @@ internal sealed partial class DebertaV2HfMapping : IHfArchitectureMapping
         ["encoder.rel_embeddings.weight"] = "relative_embedding.weight",
         ["encoder.LayerNorm.weight"] = "relative_embedding_norm.weight",
         ["encoder.LayerNorm.bias"] = "relative_embedding_norm.bias",
+        ["encoder.conv.conv.bias"] = "conv.bias",
+        ["encoder.conv.LayerNorm.weight"] = "conv_norm.weight",
+        ["encoder.conv.LayerNorm.bias"] = "conv_norm.bias",
     };
 
     /// <inheritdoc/>
@@ -181,6 +200,10 @@ internal sealed partial class DebertaV2HfMapping : IHfArchitectureMapping
                         collector.Add(info.As((token ? "token_classifier." : "classifier.out.") + name[(name.LastIndexOf('.') + 1)..]));
                     }
 
+                    continue;
+                case "encoder.conv.conv.weight":
+                    // PyTorch's Conv1d weight [O, C, K] is row-major, so each output row reads as C·K values (index c·K + k).
+                    collector.Add(info.As("conv.weight", new Shape(info.Shape[0], info.Shape[1].Fixed * info.Shape[2].Fixed)));
                     continue;
                 case "encoder.LayerNorm.weight" or "encoder.LayerNorm.bias" when !normRelative:
                 case "encoder.rel_embeddings.weight" when !relative:

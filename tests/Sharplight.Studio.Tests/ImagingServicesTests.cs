@@ -59,11 +59,11 @@ public sealed class ImagingServicesTests
         var annotator = new ImageAnnotator(image);
         annotator.DrawBox(new BoundingBox(5, 10, 30, 25), 0, "cat 93%");
         var drawn = annotator.ToImage();
-        Assert.All(image.Rgb, value => Assert.Equal(0, value));
+        Assert.All(image.Rgb.ToArray(), value => Assert.Equal(0, value));
         int top = 3 * (10 * 40 + 6);
-        Assert.Equal(((byte)230, (byte)25, (byte)75), (drawn.Rgb[top], drawn.Rgb[top + 1], drawn.Rgb[top + 2]));
+        Assert.Equal(((byte)230, (byte)25, (byte)75), (drawn.Rgb.Span[top], drawn.Rgb.Span[top + 1], drawn.Rgb.Span[top + 2]));
         int inside = 3 * (17 * 40 + 17);
-        Assert.Equal(0, drawn.Rgb[inside]);
+        Assert.Equal(0, drawn.Rgb.Span[inside]);
         Assert.Equal(0xE6194Bu, ImageAnnotator.ColorOf(0));
         Assert.Equal(ImageAnnotator.ColorOf(0), ImageAnnotator.ColorOf(16));
     }
@@ -73,14 +73,14 @@ public sealed class ImagingServicesTests
     {
         var map = new DepthMap(4, 1, new float[] { 2f, 4f, 6f, 10f });
         var gray = DepthColormap.Render(map, DepthColormap.Gray);
-        Assert.Equal(0, gray.Rgb[0]);
-        Assert.Equal(255, gray.Rgb[9]);
+        Assert.Equal(0, gray.Rgb.Span[0]);
+        Assert.Equal(255, gray.Rgb.Span[9]);
         var inverted = DepthColormap.Render(map, DepthColormap.Gray, invert: true);
-        Assert.Equal(255, inverted.Rgb[0]);
+        Assert.Equal(255, inverted.Rgb.Span[0]);
         foreach (string name in DepthColormap.Names.Skip(1))
         {
             var colored = DepthColormap.Render(map, name);
-            Assert.NotEqual((colored.Rgb[0], colored.Rgb[1]), (colored.Rgb[9], colored.Rgb[10]));
+            Assert.NotEqual((colored.Rgb.Span[0], colored.Rgb.Span[1]), (colored.Rgb.Span[9], colored.Rgb.Span[10]));
         }
     }
 

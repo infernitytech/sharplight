@@ -106,8 +106,8 @@ public sealed class FluxDevControlNetTests
             File.WriteAllBytes(Path.Combine(output, "flux-dev-controlnet-canny-uncontrolled.png"), PngCodec.Encode(uncontrolled));
         }
 
-        double psnr = Env.Psnr(result.Images[0].Rgb, expected.Rgb);
-        double fromBase = Env.Psnr(result.Images[0].Rgb, uncontrolled.Rgb);
+        double psnr = Env.Psnr(result.Images[0].Rgb.AsArray(), expected.Rgb.AsArray());
+        double fromBase = Env.Psnr(result.Images[0].Rgb.AsArray(), uncontrolled.Rgb.AsArray());
         TestContext.Current.SendDiagnosticMessage($"FLUX.1-dev + Canny ControlNet on {device}: {psnr:F1} dB from diffusers, {fromBase:F1} dB from the image without control");
         Assert.True(psnr > 30, $"{device}: PSNR {psnr:F1} dB");
         Assert.True(fromBase < psnr - 10, $"the control barely changes the image ({fromBase:F1} dB from the uncontrolled one)");

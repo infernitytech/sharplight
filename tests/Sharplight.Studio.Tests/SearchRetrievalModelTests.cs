@@ -176,7 +176,7 @@ public sealed class SearchRetrievalModelTests
         Assert.Equal("3 documents, 3 passages, fake-colbert (token vectors)", other.IndexSummary);
 
         static void Page(string path, byte topic, int width = 8)
-            => File.WriteAllBytes(path, PngCodec.Encode(new ImageInput(width, 2, [.. Enumerable.Repeat(topic, width * 2 * 3)])));
+            => File.WriteAllBytes(path, PngCodec.Encode(new ImageInput(width, 2, Enumerable.Repeat(topic, width * 2 * 3).ToArray())));
     }
 
     [Fact]
@@ -186,7 +186,7 @@ public sealed class SearchRetrievalModelTests
         services.Runtime.Add(new FakeModel("fake-colpali") { Kind = ModelKinds.MultiVectorEmbedding, Clients = { [typeof(IMultiVectorEmbedder)] = new FakeVisualDocumentEmbedder() } });
         string folder = Documents(services);
         string scan = Path.Combine(folder, "scan.png");
-        byte[] png = PngCodec.Encode(new ImageInput(8, 2, [.. Enumerable.Repeat((byte)5, 8 * 2 * 3)]));
+        byte[] png = PngCodec.Encode(new ImageInput(8, 2, Enumerable.Repeat((byte)5, 8 * 2 * 3).ToArray()));
         File.WriteAllBytes(scan, png);
         var page = new SearchPageViewModel(services.Services, new FakeNavigator());
         await page.ActivateAsync();
@@ -288,8 +288,8 @@ public sealed class SearchRetrievalModelTests
         SearchIndexStore.Save(file, sparse);
         var loaded = SearchIndexStore.Load(file)!;
         Assert.Equal(IndexVectors.Sparse, loaded.Vectors);
-        Assert.Equal([3, 70000], loaded.Chunks[0].Sparse!.Indices);
-        Assert.Equal([0.5f, 2.25f], loaded.Chunks[0].Sparse!.Values);
+        Assert.Equal([3, 70000], loaded.Chunks[0].Sparse!.Indices.ToArray());
+        Assert.Equal([0.5f, 2.25f], loaded.Chunks[0].Sparse!.Values.ToArray());
 
         Half[] tokens = [(Half)1, (Half)0, (Half)0.5f, (Half)(-0.25f), (Half)0, (Half)1];
         var multi = sparse with { Chunks = [new IndexedChunk(Path.Combine(folder, "a.txt"), 0, "a", []) { Tokens = tokens }], Vectors = IndexVectors.MultiVector, TokenDimensions = 3 };
@@ -350,8 +350,8 @@ public sealed class SearchRetrievalModelTests
 
             // A4 (595 x 842 points) at 150 dpi.
             Assert.Equal((1240, 1754), (page.Width, page.Height));
-            Assert.Equal([255, 255, 255], page.Rgb[..3]);
-            Assert.Contains(page.Rgb, value => value < 128);   // the text
+            Assert.Equal([255, 255, 255], page.Rgb[..3].ToArray());
+            Assert.Contains(page.Rgb.ToArray(), value => value < 128);   // the text
             var small = document.Render(1, maxPixels: 100);
             Assert.Equal(100, small.Height);
         }
@@ -434,8 +434,8 @@ public sealed class SearchRetrievalModelTests
         Assert.Equal([(2, 3f), (0, 2f)], index.Search(new SparseVector([5, 9], [1, 1]), 10));
 
         var merged = SparseSearchEncoder.Max([new SparseVector([1, 5], [1, 2]), new SparseVector([3, 5], [4, 1])]);
-        Assert.Equal([1, 3, 5], merged.Indices);
-        Assert.Equal([1f, 4f, 2f], merged.Values);
+        Assert.Equal([1, 3, 5], merged.Indices.ToArray());
+        Assert.Equal([1f, 4f, 2f], merged.Values.ToArray());
 
         var joined = LateInteractionSearchEncoder.Join([new MultiVectorEmbedding(new float[] { 1, 0 }, 2), new MultiVectorEmbedding(new float[] { 0, 1, 1, 0 }, 2)], 2);
         Assert.Equal(3, joined.Count);

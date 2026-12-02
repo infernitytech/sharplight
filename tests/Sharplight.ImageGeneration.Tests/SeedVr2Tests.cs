@@ -133,7 +133,7 @@ public sealed class SeedVr2Tests
         var perFrame = new List<string>();
         for (int f = 0; f < result.Frames.Count; f++)
         {
-            double psnr = Env.Psnr(result.Frames[f].Rgb, expected.AsSpan(f * frameBytes, frameBytes).ToArray());
+            double psnr = Env.Psnr(result.Frames[f].Rgb.AsArray(), expected.AsSpan(f * frameBytes, frameBytes).ToArray());
             perFrame.Add($"{psnr:F1}");
             worst = Math.Min(worst, psnr);
         }

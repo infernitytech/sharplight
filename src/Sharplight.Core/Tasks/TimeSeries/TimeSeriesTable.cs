@@ -108,7 +108,7 @@ public sealed class TimeSeriesTable
 
         var columns = numeric.Select(c => new TimeSeriesColumn(
             header && c < names.Count && names[c].Length > 0 ? names[c] : $"column {c + 1}",
-            [.. data.Select(r => float.TryParse(Cell(r, c), NumberStyles.Float, CultureInfo.InvariantCulture, out float v) ? v : float.NaN)])).ToList();
+            data.Select(r => float.TryParse(Cell(r, c), NumberStyles.Float, CultureInfo.InvariantCulture, out float v) ? v : float.NaN).ToArray())).ToList();
         IReadOnlyList<string>? timestamps = time is { } t ? [.. data.Select(r => Cell(r, t))] : null;
         string? timeName = time is { } tn && header && tn < names.Count ? names[tn] : null;
         return new TimeSeriesTable(timestamps, timeName, columns);
