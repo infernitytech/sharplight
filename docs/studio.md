@@ -559,7 +559,9 @@ with a clear message and *Try again*. Without a saved listing the page explains 
 answers are slower. When no chat model fits the memory or the disk, the page says which.
 
 **The recommendation service.** `StarterRecommender` (`Services/FirstRun`) is pure: a listing, a `MachineProfile` (from the engine's devices by
-`MachineProfiler`) and the preferences give the same answer. It names no model id. A package qualifies for a role by the feed's metadata (`model.kind`,
+`MachineProfiler`) and the preferences give the same answer. Both are thin adapters over the public `Sharplight.Hosting.Recommendation` API
+(`MachineProfile.Describe`, `ModelRecommender`; docs/hosting.md "Recommending a model for a machine", #662): feed packages become `ModelCandidate`s,
+the chat role is the primary role, and Studio words the messages. It names no model id. A package qualifies for a role by the feed's metadata (`model.kind`,
 `model.tasks`, not yanked or deprecated, requirements met by this Studio and engine, required dependencies listed), must fit the memory budget (the
 feed's memory figure for one slot, else the file size; GPU memory times `gpuMemoryFraction`, or the CPU budget, whichever is larger), the free disk
 (minus a reserve) and the role's download limit. Candidates are ordered by the rank of the first `prefer` fragment found in the package's family, name,
