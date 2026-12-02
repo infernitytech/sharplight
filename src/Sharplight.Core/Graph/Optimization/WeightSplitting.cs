@@ -15,6 +15,14 @@ namespace Sharplight.Graph.Optimization;
 /// product may pick).</item>
 /// <item><c>Gather</c> (table [V, ...]): one gather per range of table rows with the ids moved into the range and clamped, then the rows of
 /// the range each id falls in picked by <c>Where</c>: bit for bit the unsplit rows.</item>
+/// <item><c>MatMulId</c> (bank [E, N, K], #758): the same by expert ranges. Every piece computes every slot (ids outside it clamped onto its
+/// first or last expert) and each slot takes the piece its expert is in, bit for bit the unsplit product. A piece reads at most the
+/// selected experts plus its two edge experts, but its arithmetic covers all slots: P pieces cost P times the expert products' arithmetic.
+/// The pieces stay expert-indexed products (<see cref="Runtime.PlacementPlanner"/> groups them with the layer's routed experts while they
+/// hold more experts than a row selects); their ids are computed, so sparse expert compilations do not take them.</item>
+/// <item><c>CodebookMatMul</c>: codes and scales by output groups, the codebooks whole in every piece, concatenated like <c>MatMul</c>.</item>
+/// <item><c>Conv</c> / <c>SequenceConv2d</c> / <c>Conv1d</c> with one group: weight and bias by output channels, concatenated along the
+/// channel axis.</item>
 /// </list>
 /// Rows are contiguous in every storage type, so pieces are zero-copy row slices (<see cref="WeightInfo.RowSlice"/>) and quantized blocks
 /// stay whole. Piece boundaries fall on multiples of <see cref="RowAlignment"/> rows where the pieces allow it (repacked layouts group up to
@@ -31,6 +39,12 @@ internal static class WeightSplitting
     /// <summary>Attribute of the nodes computing a piece gather's ids from the original ids (for <see cref="TokenEmbeddingRows"/>).</summary>
     public const string PieceIdsAttribute = "split_piece_ids";
 
+    /// <summary>
+    /// Attribute of the nodes computing an expert bank piece's ids and slot masks (#758): <see cref="Runtime.PlacementPlanner"/> keeps them
+    /// with the layer's routed experts, so the pieces and the selection between them form one expert group.
+    /// </summary>
+    public const string ExpertIdsAttribute = "split_expert_ids";
+
     /// <summary>The most pieces one weight is split into (the operand limit of <c>Concat</c>); larger splits are left alone.</summary>
     public const int MaxPieces = 64;
 
@@ -38,7 +52,7 @@ internal static class WeightSplitting
     private static readonly ConditionalWeakTable<IWeightSource, ConcurrentDictionary<(DataType Type, string Shape, int[]? InputOrder, int ScaleRowBlock, ActivationScheme Activations, long First, long Rows), WeightInfo>> s_pieces = [];
 
     /// <summary>
-    /// The graph with every <c>MatMul</c> / <c>Gather</c> weight larger than <paramref name="largestBuffer"/> bytes split into row ranges, or
+    /// The graph with every weight of the nodes listed above larger than <paramref name="largestBuffer"/> bytes split into row ranges, or
     /// <paramref name="graph"/> itself when none is.
     /// </summary>
     public static ComputeGraph Split(ComputeGraph graph, long largestBuffer)
@@ -71,69 +85,167 @@ internal static class WeightSplitting
             return c;
         }
 
+        // Ids moved into a piece and clamped (shared by the products of one expert-indexed layer, so gate / up keep one ids input), and
+        // the masks of the slots at or past a piece's first row.
+        var indexed = new IndexedSplit(rewriter, Piece, Int);
         foreach (var n in graph.Nodes)
         {
             if (n.Op.Name == "MatMul" && n.Inputs.Length == 2 && Ranges(n.Inputs[1], largestBuffer) is { } products)
             {
                 var w = n.Inputs[1].Weight!;
                 var outputs = products.Select(r => rewriter.InsertBefore(n, n.Op, n.Attributes, [n.Inputs[0], Piece(w, r.First, r.Rows)], n.Group)[0]).ToList();
-                if (!rewriter.TryRewrite(n, StandardOps.Concat, Attributes.From(("axis", -1)), outputs))
-                {
-                    throw new InvalidOperationException($"Splitting {w}: the concatenation of its pieces does not give {n.Output}.");
-                }
+                Concatenate(rewriter, n, w, outputs, -1);
             }
             else if (n.Op.Name == "Gather" && n.Inputs.Length == 2 && n.Inputs[1].Type == DataType.I32 && n.Inputs[1].Rank == 1
                      && Ranges(n.Inputs[0], largestBuffer) is { } tables)
             {
-                SplitGather(rewriter, n, tables, Piece, Int);
+                indexed.Split(n, 0, 1, tables, gather: true);
+            }
+            else if (n.Op.Name == "MatMulId" && n.Inputs.Length == 3 && n.Inputs[2].Type == DataType.I32 && n.Inputs[2].Rank == 2
+                     && !n.Inputs[2].Shape[1].IsSymbolic && Ranges(n.Inputs[1], largestBuffer) is { } banks)
+            {
+                // Expert banks [E, N, K] by expert ranges (#758): every piece computes every slot with its ids clamped into the piece, and each
+                // slot takes the piece its expert falls in.
+                indexed.Split(n, 1, 2, banks, gather: false);
+            }
+            else if (n.Op.Name == "CodebookMatMul" && n.Inputs.Length == 4 && n.Inputs[3].Kind == ValueKind.Weight && n.Inputs[3].Weight is not null
+                     && n.Inputs[3].Shape[0] == n.Inputs[1].Shape[0] && Ranges(n.Inputs[1], largestBuffer) is { } groups)
+            {
+                // Codes [N / OG, K / IG, C] and scales [N / OG, 1, 1, 1] by output groups; every piece reads the codebooks whole.
+                var codes = n.Inputs[1].Weight!;
+                var scales = n.Inputs[3].Weight!;
+                var outputs = groups.Select(r => rewriter.InsertBefore(n, n.Op, n.Attributes,
+                    [n.Inputs[0], Piece(codes, r.First, r.Rows), n.Inputs[2], Piece(scales, r.First, r.Rows)], n.Group)[0]).ToList();
+                Concatenate(rewriter, n, codes, outputs, -1);
+            }
+            else if (ConvolutionChannelAxis(n) is { } axis && Ranges(n.Inputs[1], largestBuffer) is { } channels)
+            {
+                // Convolutions by output channels [O, ...] (one group), the bias with them.
+                var w = n.Inputs[1].Weight!;
+                var bias = n.Inputs.Length > 2 ? n.Inputs[2].Weight : null;
+                var outputs = channels.Select(r => rewriter.InsertBefore(n, n.Op, n.Attributes,
+                    bias is null ? [n.Inputs[0], Piece(w, r.First, r.Rows)] : [n.Inputs[0], Piece(w, r.First, r.Rows), Piece(bias, r.First, r.Rows)], n.Group)[0]).ToList();
+                Concatenate(rewriter, n, w, outputs, axis);
             }
         }
 
         return rewriter.Build();
     }
 
-    private static void SplitGather(GraphRewriter rewriter, Node n, List<(long First, long Rows)> ranges, Func<WeightInfo, long, long, Value> piece, Func<int, Value> constant)
+    /// <summary>
+    /// The axis of the output channels of a convolution whose weight [O, C, ...] can be split by output channels (one group; a bias, if any,
+    /// is a weight [O]); null for every other node.
+    /// </summary>
+    private static int? ConvolutionChannelAxis(Node n)
     {
-        var w = n.Inputs[0].Weight!;
-        var ids = n.Inputs[1];
-        var piecesIds = Attributes.From((PieceIdsAttribute, true));
-        var gatherAttributes = n.Attributes.With(TableRowsAttribute, w.Shape[0].Fixed);
-        int rank = n.Output.Rank;
-        Value? picked = null;
-        for (int p = 0; p < ranges.Count; p++)
+        int? axis = n.Op.Name switch
         {
-            var (first, rows) = ranges[p];
-            // The ids moved into the piece and clamped to its rows: every id reads a valid row; the ones outside are not picked below.
-            var local = first == 0 ? ids : rewriter.InsertBefore(n, OpRegistry.Get("Sub"), piecesIds, [ids, constant((int)first)], n.Group)[0];
-            local = rewriter.InsertBefore(n, OpRegistry.Get("Max"), piecesIds, [local, constant(0)], n.Group)[0];
-            local = rewriter.InsertBefore(n, OpRegistry.Get("Min"), piecesIds, [local, constant((int)(rows - 1))], n.Group)[0];
-            var gathered = rewriter.InsertBefore(n, n.Op, gatherAttributes, [piece(w, first, rows), local], n.Group)[0];
-            if (picked is null)
-            {
-                picked = gathered;
-                continue;
-            }
+            "Conv" or "SequenceConv2d" => 1,
+            "Conv1d" => -1,
+            _ => null,
+        };
+        if (axis is null || n.Inputs.Length is < 2 or > 3 || n.Attributes.Get("groups", 1L) != 1)
+        {
+            return null;
+        }
 
-            // Ids at or past the piece's first row take its rows (later pieces override earlier ones).
-            var mask = rewriter.InsertBefore(n, OpRegistry.Get("GreaterEqual"), Attributes.Empty, [ids, constant((int)first)], n.Group)[0];
-            if (rank > 1)
-            {
-                // 0 keeps a symbolic row count.
-                long[] shape = [ids.Shape[0].IsSymbolic ? 0 : ids.Shape[0].Fixed, .. Enumerable.Repeat(1L, rank - 1)];
-                mask = rewriter.InsertBefore(n, StandardOps.Reshape, Attributes.From(("shape", shape)), [mask], n.Group)[0];
-            }
+        var w = n.Inputs[1];
+        return n.Inputs.Length == 3 && (n.Inputs[2].Weight is null || n.Inputs[2].Rank != 1 || n.Inputs[2].Shape[0] != w.Shape[0]) ? null : axis;
+    }
 
-            if (p == ranges.Count - 1)
+    private static void Concatenate(GraphRewriter rewriter, Node n, WeightInfo w, List<Value> outputs, int axis)
+    {
+        if (!rewriter.TryRewrite(n, StandardOps.Concat, Attributes.From(("axis", axis)), outputs))
+        {
+            throw new InvalidOperationException($"Splitting {w}: the concatenation of its pieces does not give {n.Output}.");
+        }
+    }
+
+    /// <summary>
+    /// Splits a node that reads rows of a weight by ids (<c>Gather</c>: table [V, ...] by ids [T]; <c>MatMulId</c>: bank [E, N, K] by ids
+    /// [T, S]): one node per row range with the ids moved into the range and clamped, so every id reads a valid row, then the outputs of the
+    /// range each id falls in picked by <c>Where</c> (later ranges override earlier ones). Bit for bit the unsplit outputs.
+    /// </summary>
+    private sealed class IndexedSplit(GraphRewriter rewriter, Func<WeightInfo, long, long, Value> piece, Func<int, Value> constant)
+    {
+        private readonly Dictionary<(Value Ids, long First, long Rows), Value> _localIds = [];
+        private readonly Dictionary<(Value Ids, long First, int Rank), Value> _masks = [];
+
+        public void Split(Node n, int tableInput, int idsInput, List<(long First, long Rows)> ranges, bool gather)
+        {
+            var w = n.Inputs[tableInput].Weight!;
+            var ids = n.Inputs[idsInput];
+            var attributes = gather ? n.Attributes.With(TableRowsAttribute, w.Shape[0].Fixed) : n.Attributes;
+            Value? picked = null;
+            for (int p = 0; p < ranges.Count; p++)
             {
-                if (!rewriter.TryRewrite(n, StandardOps.Where, Attributes.Empty, [mask, gathered, picked]))
+                var (first, rows) = ranges[p];
+                var inputs = n.Inputs.ToArray();
+                inputs[tableInput] = piece(w, first, rows);
+                inputs[idsInput] = gather ? Local(n, ids, first, rows, true) : SharedLocal(n, ids, first, rows);
+                var computed = rewriter.InsertBefore(n, n.Op, attributes, inputs, n.Group)[0];
+                if (picked is null)
                 {
-                    throw new InvalidOperationException($"Splitting {w}: the gathered pieces do not give {n.Output}.");
+                    picked = computed;
+                    continue;
                 }
 
-                return;
+                var mask = gather ? Mask(n, ids, first, n.Output.Rank, Attributes.Empty) : SharedMask(n, ids, first, n.Output.Rank);
+                if (p == ranges.Count - 1)
+                {
+                    if (!rewriter.TryRewrite(n, StandardOps.Where, Attributes.Empty, [mask, computed, picked]))
+                    {
+                        throw new InvalidOperationException($"Splitting {w}: the pieces do not give {n.Output}.");
+                    }
+
+                    return;
+                }
+
+                picked = rewriter.InsertBefore(n, StandardOps.Where, Attributes.Empty, [mask, computed, picked], n.Group)[0];
+            }
+        }
+
+        /// <summary>The ids moved into the piece [first, first + rows) and clamped to its rows; gathers mark them for <see cref="TokenEmbeddingRows"/>.</summary>
+        private Value Local(Node n, Value ids, long first, long rows, bool tokenIds)
+        {
+            var attributes = Attributes.From((tokenIds ? PieceIdsAttribute : ExpertIdsAttribute, true));
+            var local = first == 0 ? ids : rewriter.InsertBefore(n, OpRegistry.Get("Sub"), attributes, [ids, constant((int)first)], n.Group)[0];
+            local = rewriter.InsertBefore(n, OpRegistry.Get("Max"), attributes, [local, constant(0)], n.Group)[0];
+            return rewriter.InsertBefore(n, OpRegistry.Get("Min"), attributes, [local, constant((int)(rows - 1))], n.Group)[0];
+        }
+
+        private Value SharedLocal(Node n, Value ids, long first, long rows)
+        {
+            if (!_localIds.TryGetValue((ids, first, rows), out var local))
+            {
+                _localIds[(ids, first, rows)] = local = Local(n, ids, first, rows, tokenIds: false);
             }
 
-            picked = rewriter.InsertBefore(n, StandardOps.Where, Attributes.Empty, [mask, gathered, picked], n.Group)[0];
+            return local;
+        }
+
+        /// <summary>Whether each id is at or past <paramref name="first"/>, shaped to broadcast over an output of <paramref name="rank"/>.</summary>
+        private Value Mask(Node n, Value ids, long first, int rank, Attributes tag)
+        {
+            var mask = rewriter.InsertBefore(n, OpRegistry.Get("GreaterEqual"), tag, [ids, constant((int)first)], n.Group)[0];
+            if (rank > ids.Rank)
+            {
+                // 0 keeps a symbolic row count (the ids' other axes are fixed).
+                long[] shape = [ids.Shape[0].IsSymbolic ? 0 : ids.Shape[0].Fixed, .. Enumerable.Range(1, ids.Rank - 1).Select(i => ids.Shape[i].Fixed), .. Enumerable.Repeat(1L, rank - ids.Rank)];
+                mask = rewriter.InsertBefore(n, StandardOps.Reshape, tag.With("shape", shape), [mask], n.Group)[0];
+            }
+
+            return mask;
+        }
+
+        private Value SharedMask(Node n, Value ids, long first, int rank)
+        {
+            if (!_masks.TryGetValue((ids, first, rank), out var mask))
+            {
+                _masks[(ids, first, rank)] = mask = Mask(n, ids, first, rank, Attributes.From((ExpertIdsAttribute, true)));
+            }
+
+            return mask;
         }
     }
 
@@ -156,7 +268,7 @@ internal static class WeightSplitting
 
         long rowBytes = w.ByteSize / total;
         long fit = largestBuffer / rowBytes;
-        long alignment = w.ScaleRowBlock > 1 ? Lcm(RowAlignment, w.ScaleRowBlock) : RowAlignment;
+        long alignment = w.ScaleRowBlock > 1 && w.Shape.Rank == 2 ? Lcm(RowAlignment, w.ScaleRowBlock) : RowAlignment;
         if (fit >= alignment)
         {
             fit -= fit % alignment;

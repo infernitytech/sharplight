@@ -117,4 +117,93 @@ public sealed class WeightSplittingTests
 
         Assert.Equal(expected, actual);
     }
+
+    private static float[] RunAll(ComputeGraph graph, IComputeDevice device, IReadOnlyDictionary<Value, byte[]> inputs, int rows, out CompiledModel model)
+    {
+        model = Compile(graph, device);
+        foreach (var (v, data) in inputs)
+        {
+            model.SetInput(v, data);
+        }
+
+        var parameters = new RunParameters();
+        parameters.Symbols["T"] = rows;
+        model.Run(parameters);
+        var y = graph.Outputs["y"];
+        var bytes = new byte[y.Type.ByteSize(y.Shape.Elements(parameters.Symbols))];
+        model.GetOutput("y", bytes);
+        return MemoryMarshal.Cast<byte, float>(bytes).ToArray();
+    }
+
+    private static void AssertClose(float[] expected, float[] actual)
+    {
+        double scale = expected.Max(Math.Abs);
+        for (int i = 0; i < expected.Length; i++)
+        {
+            Assert.True(Math.Abs(expected[i] - actual[i]) <= 2e-3 * scale, $"y[{i}] = {actual[i]}, unsplit {expected[i]}");
+        }
+    }
+
+    /// <summary>Expert banks above the limit (#758): pieces by expert ranges, each slot taking the piece its expert is in.</summary>
+    [Theory]
+    [InlineData("F32", 12)]   // 3 MiB: 3 pieces of 4 experts
+    [InlineData("Q8_0", 24)]  // 1.6 MiB: 2 pieces of 12 experts
+    public void ExpertProductsOfSplitBanksMatchTheWholeBank(string type, int experts)
+    {
+        Gpu.RequireVulkan();
+        const int n = 128, slots = 2, rows = 6;
+        var tg = new TG();
+        var x = tg.InF("x", TG.T, K);
+        var ids = tg.B.Input("ids", InputRole.Other, DataType.I32, new Shape(TG.T, slots));
+        var bank = tg.RandW("bank", DataType.Get(type), 0.05f, experts, n, K);
+        tg.B.Output("y", tg.B.Emit1("MatMulId", [x, bank, ids]));
+        var graph = tg.B.Build();
+        int[] picked = [.. Enumerable.Range(0, rows * slots).Select(i => i * 7 % experts)];
+        picked[0] = experts - 1;
+        var inputs = new Dictionary<Value, byte[]>
+        {
+            [x] = MemoryMarshal.AsBytes(Rnd.F(rows * K, 6, 1f).AsSpan()).ToArray(),
+            [ids] = MemoryMarshal.AsBytes(picked.AsSpan()).ToArray(),
+        };
+
+        var expected = RunAll(graph, Gpu.Device!, inputs, rows, out var whole);
+        whole.Dispose();
+        using var device = OpenPhoneLike();
+        var actual = RunAll(graph, device, inputs, rows, out var split);
+        using (split)
+        {
+            var weights = split.Plan.Segments.SelectMany(s => s.Weights).Distinct().ToList();
+            Assert.Equal(WeightSplitting.Ranges(bank, Limit)!.Count, weights.Count);
+            Assert.All(weights, v => Assert.True(v.Weight!.ByteSize <= Limit, $"{v} exceeds one allocation"));
+        }
+
+        AssertClose(expected, actual);
+    }
+
+    /// <summary>Convolution weights above the limit (#758): pieces by output channels, concatenated.</summary>
+    [Fact]
+    public void ConvolutionsWithSplitWeightsMatchTheWholeWeight()
+    {
+        Gpu.RequireVulkan();
+        const int o = 1024, c = 64;   // 2.25 MiB: 4 pieces of 256 channels
+        var tg = new TG();
+        var x = tg.InF("x", TG.T, c, 4, 4);   // small activations: the arena is one allocation too
+        var w = tg.RandW("w", DataType.F32, 0.05f, o, c, 3, 3);
+        var b = tg.RandW("b", DataType.F32, 0.1f, o);
+        tg.B.Output("y", tg.B.Emit1("Conv", [x, w, b], Attributes.From(("pads", new long[] { 1, 1, 1, 1 }))));
+        var graph = tg.B.Build();
+        var inputs = new Dictionary<Value, byte[]> { [x] = MemoryMarshal.AsBytes(Rnd.F(2 * c * 16, 7, 1f).AsSpan()).ToArray() };
+
+        var expected = RunAll(graph, Gpu.Device!, inputs, 2, out var whole);
+        whole.Dispose();
+        using var device = OpenPhoneLike();
+        var actual = RunAll(graph, device, inputs, 2, out var split);
+        using (split)
+        {
+            Assert.Equal(4, split.Graph.Nodes.Count(m => m.Op.Name == "Conv"));
+            Assert.All(split.Plan.Segments.SelectMany(s => s.Weights), v => Assert.True(v.Weight!.ByteSize <= Limit));
+        }
+
+        AssertClose(expected, actual);
+    }
 }

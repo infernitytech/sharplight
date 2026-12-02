@@ -29,6 +29,9 @@ internal sealed unsafe class MetalDevice : IComputeDevice
     private MetalBinaryArchive? _archive;
     /// <summary>Whether the artifact store's archive was looked at (once per device, under <see cref="_archiveLock"/>).</summary>
     private bool _storeOpened;
+
+    /// <summary>Time spent opening the artifact store's archive (<see cref="OpenStoredArchive"/>), for <c>SHARPLIGHT_LOAD_TIMING</c>.</summary>
+    private long _storedArchiveOpenTicks;
     /// <summary>The device's archive from the artifact store (#655), consulted after <see cref="_archive"/>.</summary>
     private MetalBinaryArchive? _storedArchive;
     /// <summary>Records the pipelines this device compiles into the store's archive, and when (null without a store).</summary>
@@ -136,6 +139,12 @@ internal sealed unsafe class MetalDevice : IComputeDevice
 
     public long AvailableMemory => GetMemoryInfo().Available;
 
+    /// <summary>
+    /// The largest buffer Metal creates (<c>maxBufferLength</c>, small on iOS devices) or <see cref="DeviceMemoryLimits.MaxAllocation"/>: larger
+    /// weights are split into row ranges at placement (#758).
+    /// </summary>
+    public long LargestWeightBuffer => DeviceMemoryLimits.Apply(Properties.MaxBufferBytes > 0 ? Properties.MaxBufferBytes : long.MaxValue, _limits.MaxAllocation);
+
     /// <inheritdoc />
     public bool SharesWeights => true;
 
@@ -241,6 +250,7 @@ internal sealed unsafe class MetalDevice : IComputeDevice
         var deviceStage = new LoadProgressCounter(options.Progress, LoadStage.DeviceCompiling, kernels.Count, Info.Name);
         var pipelines = CreatePipelines(kernels, cache, compiling, deviceStage, options.CancellationToken);
         MetalSegment compiled;
+        long segmentStart = Stopwatch.GetTimestamp();
         try
         {
             compiled = new MetalSegment(this, segment, program, options);
@@ -251,6 +261,7 @@ internal sealed unsafe class MetalDevice : IComputeDevice
             throw;
         }
 
+        long segmentTicks = Stopwatch.GetTimestamp() - segmentStart;
         var waitTimer = Stopwatch.StartNew();
         try
         {
@@ -265,7 +276,7 @@ internal sealed unsafe class MetalDevice : IComputeDevice
         _archiveSaves?.Request();
         if (DiagnosticSwitches.LoadTiming)
         {
-            Console.Error.WriteLine($"[load] kernels and pipelines segment {segment.Index}: waited {waitTimer.ElapsedMilliseconds} ms for {kernels.Count} kernels; slang {SlangCompiler.Statistics}; {PipelinesCreated} pipelines ({PipelinesFromArchive} from binary archives, {PipelinesFromStoredArchive} of them from the artifact store's, {LibrariesFromMetallibs} libraries from metallibs, {RejectedMetallibs} metallibs refused), {(double)PipelineTicks / Stopwatch.Frequency * 1000:F0} ms summed");
+            Console.Error.WriteLine($"[load] kernels and pipelines segment {segment.Index}: waited {waitTimer.ElapsedMilliseconds} ms for {kernels.Count} kernels; slang {SlangCompiler.Statistics}; {PipelinesCreated} pipelines ({PipelinesFromArchive} from binary archives, {PipelinesFromStoredArchive} of them from the artifact store's, {LibrariesFromMetallibs} libraries from metallibs, {RejectedMetallibs} metallibs refused), {(double)PipelineTicks / Stopwatch.Frequency * 1000:F0} ms summed; segment built in {Stopwatch.GetElapsedTime(0, segmentTicks).TotalMilliseconds:F0} ms, stored archive opened in {Stopwatch.GetElapsedTime(0, _storedArchiveOpenTicks).TotalMilliseconds:F0} ms");
         }
 
         return compiled;
@@ -539,7 +550,9 @@ internal sealed unsafe class MetalDevice : IComputeDevice
             if (!_storeOpened)
             {
                 _storeOpened = true;
+                long openStart = Stopwatch.GetTimestamp();
                 OpenStoredArchive();
+                _storedArchiveOpenTicks = Stopwatch.GetTimestamp() - openStart;
             }
 
             if (cache is null || _archive is not null || !cache.TryGet(BinaryArchiveKey, out var data) || data.IsEmpty)
@@ -731,7 +744,7 @@ internal sealed unsafe class MetalDevice : IComputeDevice
     internal MetalBuffer Allocate(long bytes, string? purpose = null)
     {
         long size = Math.Max(16, bytes);
-        long largest = DeviceMemoryLimits.Apply(Properties.MaxBufferBytes > 0 ? Properties.MaxBufferBytes : long.MaxValue, _limits.MaxAllocation);
+        long largest = LargestWeightBuffer;
         string details = $"Device: {Info.TotalMemory / 1048576} MiB, Sharplight {Interlocked.Read(ref _used) / 1048576} MiB, largest buffer {largest / 1048576} MiB."
             + (_limits.IsEmpty ? "" : $" Limits: {_limits}.");
         if (size > largest)
