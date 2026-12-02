@@ -286,6 +286,7 @@ public sealed class DecoderAdapter : IModelAdapter
 
         // Audio tower (audio language models such as Qwen3-ASR): its rows replace the audio placeholders through the multimodal graph.
         ModelDescription? audioDescription = null;
+        StateDefinition[] audioStreamStates = [];
         // MiniCPM-o's pooled Whisper tower and Gemma 4's waveform frames are chat audio input (above), not speech recognizers.
         if (AudioTowerParameters.From(src) is { IsChatInput: false } audio)
         {
@@ -304,6 +305,14 @@ public sealed class DecoderAdapter : IModelAdapter
             graphs[ChunkedAudioTowerGraph.AudioEncodeGraph] = causal ? CausalAudioTowerGraph.Build(audio, merged.GetValueOrDefault)
                 : whisper ? WhisperAudioTowerGraph.Build(audio, merged.GetValueOrDefault)
                 : ChunkedAudioTowerGraph.Build(audio, merged.GetValueOrDefault);
+            if (causal)
+            {
+                // Live transcription (#1043): the stem and the incremental tower over per-layer key / value states.
+                audioStreamStates = CausalAudioTowerGraph.StreamStates(audio);
+                graphs[CausalAudioTowerGraph.StemGraph] = CausalAudioTowerGraph.BuildStem(audio, merged.GetValueOrDefault);
+                graphs[CausalAudioTowerGraph.StreamGraph] = CausalAudioTowerGraph.BuildStream(audio, merged.GetValueOrDefault, audioStreamStates);
+            }
+
             if (!graphs.ContainsKey(WellKnown.DecodeMultimodalGraph))
             {
                 graphs[WellKnown.DecodeMultimodalGraph] = graphBuilder.BuildMultimodal(0);
@@ -446,7 +455,7 @@ public sealed class DecoderAdapter : IModelAdapter
             Name = src.Get(CanonicalKeys.Name, src.Architecture),
             Weights = weights,
             Graphs = graphs,
-            States = states,
+            States = [.. states, .. audioStreamStates],
             SourceMetadata = metadata,
             OwnedResources = owned,
             Properties = props,

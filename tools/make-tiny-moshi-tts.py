@@ -1,4 +1,5 @@
-"""A tiny random Kyutai TTS (kyutai/tts-1.6b-en_fr's layout) for the .slm round trip and the parity cases of MoshiTtsTests.
+"""A tiny random Kyutai TTS (kyutai/tts-1.6b-en_fr's layout, or another release's: the layout follows the config.json given) for the .slm round trip and the
+parity cases of MoshiTtsTests.
 
 The LM has the release's streams (text + 32 Mimi codebooks, delays [0, 0, 2 x 31]), vocabularies, conditioners (speaker_wavs tensor of width 512 by
 cross-attention with sinusoidal positions, cfg and control LUTs summed into the input), second text stream (demuxed text embeddings) and depformer
@@ -6,10 +7,18 @@ cross-attention with sinusoidal positions, cfg and control LUTs summed into the 
 sliding window shows within a short utterance. The Mimi codec and the text tokenizer are copied (the STT release's Mimi is the same checkpoint,
 e351c8d8 epoch 125). Also writes a random voice embedding (`voices/tiny.safetensors`, the layout of kyutai/tts-voices: speaker_wavs [1, 512, frames]).
 
+Variants (#1042): kyutai/tts-0.75b-en-public's config.json gives its layout (no conditioners, no cross-attention: voices are audio prefixes; 16 codebooks,
+a 5-entry text head, real classifier-free guidance); `--drop-condition cfg` removes the distilled CFG condition from a conditioned release's config (a
+voice-embedding model with real CFG, as no release has it). Neither writes a voice embedding when the config has no `speaker_wavs` condition.
+
 Usage (Mac mini; see tests/Sharplight.TextToSpeech.Tests/tools/make_moshi_tts_reference.py for the environment):
   NO_TORCH_COMPILE=1 PYTHONPATH=~/venvs/moshi-pkgs ~/venvs/diffusers/bin/python tools/make-tiny-moshi-tts.py \
       ~/models/s2s/tts-1.6b-en_fr/config.json ~/models/s2s/stt-1b-en_fr/mimi-pytorch-e351c8d8@125.safetensors \
       ~/models/s2s/tts-1.6b-en_fr/tokenizer_spm_8k_en_fr_audio.model ~/models/s2s/tiny-moshi-tts
+  ... tools/make-tiny-moshi-tts.py ~/models/s2s/tts-0.75b-en-public/config.json \
+      ~/models/s2s/tts-0.75b-en-public/tokenizer-e351c8d8-checkpoint125.safetensors \
+      ~/models/s2s/tts-0.75b-en-public/tokenizer_spm_8k_en_fr_audio.model ~/models/s2s/tiny-moshi-tts-public
+  ... tools/make-tiny-moshi-tts.py ~/models/s2s/tiny-moshi-tts/config.json <mimi> <tokenizer> ~/models/s2s/tiny-moshi-tts-nocfg --drop-condition cfg
 """
 
 import json
@@ -55,11 +64,17 @@ def release_layout(state):
 
 def main():
     config_path, mimi, tokenizer, out = sys.argv[1:5]
+    dropped = [sys.argv[i + 1] for i, a in enumerate(sys.argv) if a == "--drop-condition"]
     from moshi.models import loaders
 
     raw = json.loads(open(config_path).read())
     raw = raw | TINY
-    raw["conditioners"]["control"]["lut"]["dim"] = 64
+    for name in dropped:
+        del raw["conditioners"][name]
+        for kind in ("sum", "cross", "prepend"):
+            raw["fuser"][kind] = [c for c in raw["fuser"].get(kind, []) if c != name]
+    if "control" in raw["conditioners"]:
+        raw["conditioners"]["control"]["lut"]["dim"] = 64
     raw["moshi_name"] = "model.safetensors"
     raw["mimi_name"] = "tokenizer-e351c8d8-checkpoint125.safetensors"
     raw["tokenizer_name"] = os.path.basename(tokenizer)
@@ -87,6 +102,9 @@ def main():
     shutil.copyfile(tokenizer, os.path.join(out, raw["tokenizer_name"]))
     with open(os.path.join(out, "config.json"), "w") as f:
         json.dump(raw, f, indent=1)
+    if "speaker_wavs" not in raw["conditioners"]:
+        print("wrote", out, sum(v.numel() for v in state.values()), "parameters")
+        return
     voice = torch.randn(1, 512, 20)
     os.makedirs(os.path.join(out, "voices"), exist_ok=True)
     save_file({"speaker_wavs": voice.contiguous()}, os.path.join(out, "voices", "tiny.safetensors"), metadata={"sig": raw["model_id"]["sig"], "epoch": str(raw["model_id"]["epoch"])})

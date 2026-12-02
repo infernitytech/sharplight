@@ -80,7 +80,8 @@ free_kb() { df -Pk "$HOME" | awk 'NR==2 {print $4}'; }
 free_gb() { echo $(( $(free_kb) / 1048576 )); }
 
 # One lsof call per run: every path any of this user's processes holds open, plus their working directories.
-lsof -n -w -u "$(id -u)" -Fn 2>/dev/null | sed -n 's/^n//p' | sort -u > "$WORK/open"
+# lsof prints /private/tmp and /private/var where the paths below say /tmp and /var, so that prefix is dropped.
+lsof -n -w -u "$(id -u)" -Fn 2>/dev/null | sed -n 's/^n//p' | sed -E 's#^/private/(tmp|var|etc)(/|$)#/\1\2#' | sort -u > "$WORK/open"
 OPEN_COUNT=$(wc -l < "$WORK/open")
 if [ "$OPEN_COUNT" -lt 10 ]; then
     # lsof failed or is missing: without it nothing is known to be unused, so delete nothing this run.
@@ -138,11 +139,12 @@ remove() { # remove <path> <reason>
 # Runs remove on every NUL-separated path read from stdin.
 remove_all() { local p; while IFS= read -r -d '' p; do remove "$p" "$1"; done; }
 
+# find -H: /tmp is a symlink on macOS.
 # Top-level entries of a temp dir that Sharplight's tests and tools create (prefixes from Path.GetTempPath()
 # callers, empty 6-character dirs (mkdtemp-style names), GUID names, model copies).
 temp_entries() { # temp_entries <dir> <age-min>
     [ -d "$1" ] || return 0
-    find "$1" ${REGEX_OPTS[@]+"${REGEX_OPTS[@]}"} -mindepth 1 -maxdepth 1 -user "$(id -u)" -mmin +"$2" \( \
+    find -H "$1" ${REGEX_OPTS[@]+"${REGEX_OPTS[@]}"} -mindepth 1 -maxdepth 1 -user "$(id -u)" -mmin +"$2" \( \
         -name 'sl-*' -o -name 'sl[a-z]*-*' -o -name 'sharplight-*' -o -name 'studio-*' -o -name '*-tests' -o -name '*-tests-*' \
         -o -name 'imatrix-*' -o -name 'modelfeed-*' -o -name '*.slm' -o -name '*.slm.tmp' -o -name '*.gguf' -o -name '*.safetensors' \
         -o -name 'tmp*.tmp' -o -name 'archive-*.metallib' \
@@ -153,7 +155,7 @@ temp_entries() { # temp_entries <dir> <age-min>
 # Issue scratch dirs: i123, s123, rv123, td123, t123-x, a123, ... and *-issue-123.tar.gz downloads.
 scratch_entries() { # scratch_entries <dir> <age-hours>
     [ -d "$1" ] || return 0
-    find "$1" ${REGEX_OPTS[@]+"${REGEX_OPTS[@]}"} -mindepth 1 -maxdepth 1 -user "$(id -u)" -mmin +$(( $2 * 60 )) \( \
+    find -H "$1" ${REGEX_OPTS[@]+"${REGEX_OPTS[@]}"} -mindepth 1 -maxdepth 1 -user "$(id -u)" -mmin +$(( $2 * 60 )) \( \
         -regex '.*/[a-z]\{1,3\}[0-9]\{2,5\}' -o -regex '.*/[a-z]\{1,3\}[0-9]\{2,5\}[-_.][^/]*' -o -name '*-issue-*.tar.gz' \
         \) -print0 2>/dev/null
 }

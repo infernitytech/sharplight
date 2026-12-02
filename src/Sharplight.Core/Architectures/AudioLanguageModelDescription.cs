@@ -11,6 +11,9 @@ namespace Sharplight.Architectures;
 /// </summary>
 internal static class AudioLanguageModelDescription
 {
+    // The causal tower's live-transcription graphs (#1043), part of the encoder component.
+    private static readonly string[] EncoderGraphs = [CausalAudioTowerGraph.StemGraph, CausalAudioTowerGraph.StreamGraph];
+
     /// <summary>The longest window the encoder takes, in seconds.</summary>
     public const int MaxWindowSeconds = 30;
 
@@ -48,7 +51,7 @@ internal static class AudioLanguageModelDescription
                 new ModelComponent
                 {
                     Role = ModelComponentRoles.Encoder,
-                    Graphs = [ChunkedAudioTowerGraph.AudioEncodeGraph],
+                    Graphs = [ChunkedAudioTowerGraph.AudioEncodeGraph, .. EncoderGraphs.Where(graphs.ContainsKey)],
                     WeightPrefixes = [AudioTowerParameters.WeightPrefix],
                     Config = SpeechRecognitionDescription.JsonConfig(encoderConfig),
                     SymbolBounds = causal
@@ -68,7 +71,7 @@ internal static class AudioLanguageModelDescription
                 new ModelComponent
                 {
                     Role = ModelComponentRoles.Decoder,
-                    Graphs = [.. graphs.Keys.Where(g => g != ChunkedAudioTowerGraph.AudioEncodeGraph).Order(StringComparer.Ordinal)],
+                    Graphs = [.. graphs.Keys.Where(g => g != ChunkedAudioTowerGraph.AudioEncodeGraph && !EncoderGraphs.Contains(g)).Order(StringComparer.Ordinal)],
                     WeightPrefixes = decoderPrefixes,
                     Config = SpeechRecognitionDescription.JsonConfig(prompt.ComponentConfig()),
                 },

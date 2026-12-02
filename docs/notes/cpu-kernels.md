@@ -1,0 +1,57 @@
+# CPU kernels
+
+Agent notes moved from CLAUDE.md (#1065). CPU instruction-set tiers (`SHARPLIGHT_CPU_ISA`) and quantized matmuls on the CPU. NativeAOT instruction-set rules: native-aot.md here and docs/native-aot.md.
+Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks.md.
+
+- CPU tiers: `SHARPLIGHT_CPU_ISA=scalar|v128|avx2|avx512|...` caps the kernels' tier (`CpuIsa`; `avx512` is AVX-512 *without* VNNI, the Zen 4 / 5
+  default is `avx512vnni`, and the tiers' int-dot products round differently: check the CPU device's `isa` / `isa_detected` capabilities, the CLI's
+  "capped by" note or `--trace`'s `devices` before calling a logit difference nondeterministic, #897); on these Zen hosts v128
+  still has FMA3 and VEX encoding. To emulate a real pre-AVX x86 (unfused mul + add), run with `DOTNET_EnableAVX=0`.
+  Run Sharplight.Cpu.Tests under `v128` and `scalar` too when changing CPU kernels.
+  Paired-row kernels must sum each row exactly as their single-row form (`Simd.Dot4x2` = two `Dot4`s, `SimdDotTests`): callers pair rows and run an odd
+  one alone, so a mismatch makes a row's product depend on its place in the pass (#916: split MoE banks were 1 ulp off on AVX-512 / NEON only).
+  Helpers called per element / vector from an `AggressiveOptimization` kernel need `AggressiveInlining` (no PGO there, so the inliner skips
+  mid-sized ones), else they are calls, into tier-0 code for a process's first few dozen runs (#884, §301.2). `System.Numerics.Complex` is
+  `Complex<double>` in .NET 11 and its `*` is never inlined: write the product out (`FftPlan.Mul`). `DOTNET_JitDisasmSummary=1
+  DOTNET_JitStdOutFile=f` lists what runs at tier 0; `DOTNET_TieredCompilation=0` shows whether a short benchmark is warm-up bound.
+  `IFloatLanes.Max` is the IEEE form (`Vector256.Max`: NaN / signed-zero handling, several instructions); hot max loops use
+  `MaxNative` (one `maxps`; channels-last pooling, #65 / benchmarks §153).
+  Decode attention (T ≤ 2, #369 §194) splits by key range over all KV heads (`AttentionOp.Positions.cs`: contiguous `[hkv, d]` position
+  rows, four positions per `Dot4x2` / `Axpy4`, one range per thread, parallel merge; `SHARPLIGHT_CPU_ATTENTION_BY_HEAD=1` = the old
+  per-KV-head tasks). The single-op micro bench keeps K / V in L2 / L3; time decode attention as a model sees it (DRAM) with
+  `BenchTests.AttentionThroughputLayers` (28 layers' caches).
+  Tiled attention (#303, §171): prompt passes over an f16 cache convert the visible K / V rows to f32 once per pass
+  (`SHARPLIGHT_CPU_NO_ATTENTION_CONVERT=1` = per task, as before); NEON runs by-lane `fmla` score / PV kernels (`AttentionOp.Neon.cs`;
+  `SHARPLIGHT_CPU_ATTENTION_LANE_FMA=0` off, `=emulate` with `SHARPLIGHT_CPU_ISA=v128` runs them on x86). Bit-identical either way. On by default for every case: on
+  N2 / M1 they win at T = 512 (1.3-1.8x over `=0`) and in the encoder, and tie at T = 1 (#337 table in §171).
+  In `IFloatLanes` kernels write `TL.FmaBroadcast(a, p, c)`, not `TL.Fma(a, TL.Broadcast(*p), c)`: only the former folds the load into
+  the FMA (`vfmadd231ps …{1to16}`); the struct broadcast costs a `vbroadcastss` per FMA (~30 % of the tiled attention kernels, #305 §176).
+  At 512 bits its tasks hold up to two lane groups (32 query rows, `TwoLaneGroups`: 1.1-1.3x on Zen 5, #331 §237; `SHARPLIGHT_CPU_ATTENTION_LANE_GROUPS=1|2`).
+  Op timings of < 100 µs move ±6 % with the JIT's code placement alone; compare several process forms before believing a small-case difference.
+  Softmax probabilities use `VectorExp.ExpNonPositive` (arguments ≤ 0, ≤ 3e-7 relative, about half of `Exp`'s instructions); so does SiLU
+  (`UnaryVectorLoops.SiluV`: e = e^-|x|, x / (1 + e) or x e / (1 + e); #376 §193.1, ~1.9x the old `Exp` form). The SiLU op, the MoE gated
+  activation and the GEMM epilogue all go through `SiluV` and must stay bit-equal: change the three loops (`Silu`, `SiluTail`, `SiluRows`) together.
+
+- CPU quantized matmuls: with `DeviceFeatures.IntDot` (8-bit activations) `MatMulOp` runs the int-dot rows below
+  `MatMulOp.IntGemmMinRows` (16 on x86, 5 on the `sdot` tile, #351 §188; `SHARPLIGHT_CPU_INT_GEMM_MIN_ROWS`) rows and the integer GEMM (`IntGemm/`, #80, benchmarks §150: quantized activation tiles x decoded
+  u8 weight panels, VNNI / pmaddubsw tiles on x86 avx512vnni .. v128, a 4x8 `sdot` tile on Arm64 `neondot` (#293, signed codes; check it on x86 with
+  `SHARPLIGHT_CPU_ISA=v128 SHARPLIGHT_CPU_INT_GEMM_EMULATE_SDOT=1`, an SSSE3 emulation; on CI it runs 2-2.3x the f32 GEMM's prefill, §182, and macos.yml's `int-gemm-sweep` notices time it by rows; symmetric formats store centered codes so their chunks have no offsets, Q6_K sums int32 sub-block scales per 32 values: `IntGemmChunkLayout`, `IntGemm.LayoutOf`, #343)) from there; without int-dot, on `neon` / scalar and with
+  `SHARPLIGHT_CPU_INT_GEMM=0` prompt-sized matmuls take the f32 GEMM (dequantized weight panels; from `IntDotGemmMinRows` = 32 rows with int-dot). `MatMulIdOp` (MoE experts) runs
+  experts with ≥ 8 items on the same integer GEMM (#224, benchmarks §162; `SHARPLIGHT_CPU_INT_GEMM_MOE_MIN_ITEMS`, `MoeIntGemmTests`: bit for bit
+  equal to a plain MatMul of the expert's rows), fewer on the int-dot rows (grid formats 5-15 items on the f32 path). Both MoE paths take the rows quantized once per token (`QuantizeItems`; GEMM tiles via `IntGemm.PackQuantized`); `PackB` decodes 4 rows and interleaves them with 4x4 int32 transposes (#290, `IntGemmTests.PackBMatchesScalarInterleave` pins its bytes, `PanelPackVersusTiles` times it; benchmarks §169), full Q8_0 / Q4_K panels skip the scratch and pack straight from the blocks (`IntGemm.PackDirect.cs`, #321 §178; `SHARPLIGHT_CPU_INT_GEMM_DIRECT_PACK=0` off); the MoE GEMM threshold is 8 items on every tile (#309, §174; `MoeIntGemmTests.ItemThreshold` times both paths per item count). The GEMMs' fused epilogues run per stored tile through `OutputEpilogue.ApplyTile` (SiLU as one loop over the tile, `UnaryVectorLoops.SiluRows`, bit-identical to the per-row form; #368 §193: per-row dispatch made the gate projection 1.41x the up on Arm64; 1.06-1.10 after #376, the rest is SiLU's own arithmetic, §193.2). `IntGemmTests.MicroKernel` (`SHARPLIGHT_BENCH=1`) times the tile; random bytes in its float areas are denormals. `SHARPLIGHT_CPU_PROFILE=1`
+  prints separate decode (T=1) and prefill (T>1) op tables; `=min` prints per-op minima (in an LLM `--bench` these are decode-step times).
+  Decode-sized rows use `IntDot.FusedDot` (decode in registers, no scratch row) where `HasFusedDot`: AVX2 grid formats / MXFP4 / Q4_K / Q6_K;
+  Arm64 `neon` / `neondot` Q8_0 / Q4_0 / Q5_0 / Q4_K / Q6_K (#302, `IntDot.FusedNeon.cs`) and Q4_1 / Q5_1 / Q5_K / IQ4_NL / IQ4_XS (#328,
+  `IntDot.FusedNeonExt.cs`: 32-value formats through `ISdotBlock32`, mins from the activation group sums, IQ4 codebook by `IntDot.Lookup16` = `tbl`; generic over `IIntDotSdotOps`; on x86 run them with
+  `SHARPLIGHT_CPU_ISA=v128 SHARPLIGHT_CPU_INT_DOT_EMULATE_SDOT=1`, and `IntDotSdotTests` calls the SSSE3 emulation directly; Q5_0's fifth bit comes from the register form `Q5SpreadCompare` on the `sdot`
+  forms and the 2 KiB offset table `Q5SpreadTable` on `neon` (#326 / #342 §181.1: each the faster one there on the N2 and the M1);
+  Q5_1's by the same rule (#348 §184.2: `neondot` cmtst 1.06-1.08x on the M1 in three runs, 0.90-1.04x on the N2; #396 had it on the table from N2 data alone); `SHARPLIGHT_CPU_Q5_SPREAD=table|cmtst` forces one
+  for both (one- and two-row dots alike)).
+  `IntDot.FusedDot2` (two rows per activation pass, bit-identical to two `FusedDot`s; AVX2 Q4_K / Q6_K, every sdot format) drives
+  `MatMulOp`'s decode rows in pairs on the sdot tiers only (#327 §183: off on AVX2, where the 8-thread decode is memory bound and the
+  lm_head was slower; on Arm64 only the `IntDot.PrefersFusedDot2` formats, i.e. not `neon`-tier Q5_0 / Q5_1 nor Q5_1 on the table spread, slower in pairs on the N2, #344 §183.1; Q5_1 with the cmtst spread (`neondot` default) pairs again, N2 1.02-1.06x / M1 1.16-1.21x, #350 / #550 §184.4; decode tok/s gains nothing from pairs on the N2, unresolved on the noisy M1 VM, #349 §183.2; `SHARPLIGHT_CPU_INT_DOT_ROW_PAIRS=0/1` overrides) and `MatMulIdOp`'s single MoE items at K ≤ 512 (`PrefersFusedDot2` formats).
+  `SHARPLIGHT_CPU_INT_DOT_EXCLUDE=<regex>` keeps f32 activations for matmuls whose weight name matches, for bisecting int-dot drift.
+  Int-dot logits drift about 0.09 RMS from f32 on Raon-1-mini, which is less than llama.cpp CPU's own q8_K drift (0.115; #125). A CPU-only flip at a
+  margin below ~0.3 is a near tie, not a bug. To compare runtimes on one history, the CLI `--trace` takes `SHARPLIGHT_TRACE_IDS=<id,...>`
+  (teacher forcing) and `SHARPLIGHT_TRACE_LOGITS=<file>` (raw f32 logits of every step); `tools/parity/step_logits.py` compares them with
+  `llamacpp_greedy.c`'s logits JSON.

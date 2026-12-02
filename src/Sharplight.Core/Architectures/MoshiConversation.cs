@@ -472,6 +472,10 @@ internal sealed class MoshiConversation : ISpeechConversation
             var graph = o._depth![k];
             graph.SetInput<float>(MoshiStreams.Input(graph, MoshiDepformerGraph.HiddenInput), hidden);
             graph.SetInput<int>(MoshiStreams.Input(graph, MoshiDepformerGraph.TokenInput), [previous]);
+            if (k == 0 && MoshiStreams.HasInput(graph, MoshiDepformerGraph.TokenScaleInput))
+            {
+                graph.SetInput<float>(MoshiStreams.Input(graph, MoshiDepformerGraph.TokenScaleInput), [1f]);
+            }
             graph.SetInput<int>(MoshiStreams.Input(graph, MoshiDepformerGraph.SpansInput), [0, k + 1]);
             for (int il = 0; il < past.Length; il++)
             {

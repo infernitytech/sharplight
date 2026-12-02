@@ -10,4 +10,7 @@ internal sealed record ChatPrompt(string Text, int[] Tokens, bool StartsInReason
 
     /// <summary>The recordings of the prompt's audio placeholders, in order (empty without audio).</summary>
     public IReadOnlyList<Audio.AudioBuffer> Audio { get; init; } = [];
+
+    /// <summary>The videos of the prompt's video placeholders, in order (empty without video).</summary>
+    public IReadOnlyList<VideoInput> Videos { get; init; } = [];
 }
