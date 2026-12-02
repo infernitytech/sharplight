@@ -1047,8 +1047,9 @@ two-stage contract ([model-format.md](model-format.md#two-stage-precompilation))
   `newLibraryWithData` instead of `newLibraryWithSource`, then looks the pipeline up in the archive. Before #648 every load compiled
   the MSL first, and the archive only saved the back end: a customer measured 15.3 s for a Gemma 4 12B `.slm` in a new program
   even though all 148 pipelines came from the archive. A refused metallib (counted in `RejectedMetallibs`; e.g. an OS that cannot
-  read the AIR) falls back to the MSL. `SHARPLIGHT_LOAD_TIMING=1` prints `libraries from metallibs`. Not measured on a real Mac
-  yet (no Mac in the swarm); `PrecompiledMetallibsReplaceTheSourceCompileAtLoad` checks the path on the macOS CI runner.
+  read the AIR) falls back to the MSL. `SHARPLIGHT_LOAD_TIMING=1` prints `libraries from metallibs`. The metallib path itself is still unmeasured: the Mac
+  mini has no Metal toolchain (see "Measured on the Mac mini" below); `PrecompiledMetallibsReplaceTheSourceCompileAtLoad` checks it
+  where one is installed and skips with "No metallibs: ..." elsewhere.
 - **Where metallibs come from.** Only Apple's offline compiler (`xcrun metal` + `metallib`) writes AIR. It comes with Xcode, or
   with `xcodebuild -downloadComponent MetalToolchain` (Xcode 26 ships the toolchain separately), and is not installed on
   end users' Macs. Metal itself cannot serialize an executable library (only `MTLDynamicLibrary`, which cannot hold kernels), so a
@@ -1068,7 +1069,40 @@ two-stage contract ([model-format.md](model-format.md#two-stage-precompilation))
   serial loop (125 kernels of Qwen3 took 32.3 s cold). It now creates every library and pipeline on all cores (`LoadThreads`,
   cancellable between kernels), which fills Metal's compiler cache, then adds the functions to the archive serially, since the
   archive is not documented as thread-safe. Those adds find the pipelines in the cache, as after a normal load (0.3-0.5 s for the
-  same model in the customer's measurement). Not yet measured on a Mac.
+  same model in the customer's measurement). Measured on the Mac mini (#669, below): about 3x faster than serial.
+- **Measured on the Mac mini (#669).** Apple M6 (12 cores, `applegpu_g18g`), macOS 27.2.1 (26B131), Command Line Tools 27.2 only:
+  no Xcode, so no `xcrun metal` and no metallibs (installing Xcode 26 + `xcodebuild -downloadComponent MetalToolchain` needs an
+  admin; deferred). `Sharplight.Metal.Tests`: 55 tests, 0 failed, 2 skipped (`ProviderIsUnavailableOffMacOS`;
+  `PrecompiledMetallibsReplaceTheSourceCompileAtLoad` with "No metallibs: no Metal toolchain (xcrun: ... unable to find utility
+  "metal" ...)"). `DeviceStageArchiveServesThePipelinesOfLaterLoads` and both `ProfileDeviceCompilesEveryKernelOfATransformerBlock`
+  cases pass. The run found one bug: the device stage passed an *empty* metallib for every kernel without one. In
+  `found ? stored : null`, the `null` becomes an empty `ReadOnlyMemory<byte>` (implicit conversion from `byte[]`). Metal refused
+  each of those (`[mtl] stored metallib of kernel/... refused` on every Mac without the toolchain), and `RejectedMetallibs` counted
+  them in `CodeStatistics.RejectedDeviceCode`. Fixed with `MetalLibraries.Find`.
+  Timings (`sharplight-convert precompile --device metal:0 --tier binary`, device stage only, 3-4 runs each). Metal's on-disk
+  compiler cache (`$(getconf DARWIN_USER_CACHE_DIR)/com.apple.metal`) is shared with the other agents on the Mac, so it was not
+  wiped. Instead, cold runs prefixed every MSL with a unique unused declaration (a local, uncommitted change), which misses Metal's
+  library cache. Whether that also misses its back-end cache is not certain. "Serial" is `DOTNET_PROCESSOR_COUNT=1` (one thread in
+  `LoadThreads.ForEachAsync`), close to the loop before #648:
+
+  | Model (kernels) | Parallel, cold | Serial, cold | Parallel / serial, warm Metal cache |
+  |---|---|---|---|
+  | Qwen3-0.6B Q8_0 (159) | 0.68-0.85 s | 2.30-2.41 s | 0.20 / 0.24 s |
+  | Gemma 4 12B QAT q4_0 (196) | 0.79-0.97 s | 2.48-3.49 s | 0.23-0.32 / 0.24-0.28 s |
+
+  Cold loads (`sharplight <model.slm> --provider metal`, empty `SHARPLIGHT_COMPILATION_CACHE`, `SHARPLIGHT_LOAD_TIMING=1`;
+  MSL from the package, so no Slang compile; time to compile `decode`):
+
+  | Model (pipelines) | Archive hit, Metal cache warm | Archive hit, front end cold | Archive missed, cold |
+  |---|---|---|---|
+  | Qwen3-0.6B (100) | 0.33 s (0.2 s summed) | 0.70-0.72 s (4.1-4.2 s summed) | 0.67-0.75 s (3.9-4.3 s summed) |
+  | Gemma 4 12B (140) | 0.44 s (0.2 s summed) | 0.85-1.0 s (6.1-6.3 s summed) | 0.82-0.85 s (6.0 s summed) |
+
+  On this machine the front end (`newLibraryWithSource`) is the whole cold cost: 4-6 s of CPU per load, 0.4-0.6 s wall time on
+  12 cores. That is what metallibs would remove. With a cold front end, archive hits saved nothing measurable here. On a Mac with
+  fewer cores (the customer's M1 Pro: 15.3 s) the same work takes longer. Metallib loads are measured in #735 (waits for the toolchain).
+  Pitfall: `sharplight-convert precompile` does not replace a binary set whose descriptor is already stored, even when its single
+  archive entry differs (other `--slots` / `--ctx`, more kernels): it logs "Already stored". `strip --tier binary` first (#736).
 - **`sharplight-convert`** registers the Metal provider: `AddSharplight()` adds Metal, Vulkan, then CPU, and the tool adds CUDA.
   `--device metal:0` and `--all-devices` run both stages on a Mac, and `--profile <metal profile>` writes MSL anywhere, plus
   metallibs on a Mac with the toolchain. The old docs listed only Vulkan, CUDA and the CPU.

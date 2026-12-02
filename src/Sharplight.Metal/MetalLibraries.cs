@@ -27,6 +27,25 @@ internal static class MetalLibraries
     public static bool UsedAtLoad => DiagnosticSwitches.Metallibs && !DiagnosticSwitches.FastMath;
 
     /// <summary>
+    /// The metallib stored next to the MSL entry <paramref name="kernelKey"/> in <paramref name="portable"/>, or null when there is none,
+    /// it is empty or loads do not use metallibs (<see cref="UsedAtLoad"/>).
+    /// </summary>
+    /// <remarks>
+    /// Typed as a nullable on purpose: <c>found ? stored : null</c> would convert the <c>null</c> to an empty
+    /// <see cref="ReadOnlyMemory{T}"/> (through the implicit conversion from <c>byte[]</c>), so every kernel without a metallib got an
+    /// empty one, which Metal refused and <c>RejectedMetallibs</c> counted (#669).
+    /// </remarks>
+    public static ReadOnlyMemory<byte>? Find(PortableCodeSet portable, string kernelKey)
+    {
+        if (!UsedAtLoad || !portable.Entries.TryGetValue(KeyOfEntry(kernelKey), out var stored) || stored.IsEmpty)
+        {
+            return null;
+        }
+
+        return stored;
+    }
+
+    /// <summary>
     /// <paramref name="portable"/> with a metallib for each of its kernels: the one stored with the model (<paramref name="stored"/>), else
     /// one <paramref name="compile"/> builds (null = no toolchain: only stored ones are added). Kernels the compiler rejects keep only
     /// their MSL (reported through <paramref name="log"/>). Compiles run in parallel.
