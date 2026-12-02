@@ -254,7 +254,8 @@ A load that fails leaves the model `FAILED` with the reason in `sharplight_model
 ### State, unload, idle
 
 `sharplight_model_get_info` returns the state (unloaded, loading, loaded, unloading, failed), the device memory it holds and its estimate,
-the device, the time since its last use and running requests. Models are never unloaded by the engine: when to unload an idle model is
+the device, the time since its last use and running requests. Its `path` is the model file as an absolute path, normalized by the system
+(Windows: `D:/models/a.gguf` comes back as `D:\models\a.gguf`; compare paths accordingly). Models are never unloaded by the engine: when to unload an idle model is
 the host's decision (an idle timeout is a timer and `sharplight_model_unload`).
 
 `sharplight_model_get_load_statistics` tells how a loaded model was loaded (`sharplight_load_statistics`, summed over its devices; Core's
