@@ -26,7 +26,9 @@ namespace Sharplight.Architectures;
 /// <c>det.neck.lateral.{i}</c> 9 x 9, an intraclass block per level (<c>det.neck.intra.{i}.reduce</c> 1 x 1, <c>.conv.{0,1,2}</c> 7 / 5 / 3, <c>.final</c> 1 x 1 with ReLU,
 /// residual) upsampled by <c>neck.scale_factors</c> and concatenated deepest first; then the PFHead: the DB head above, whose <c>det.head.up</c> features,
 /// upsampled by <c>head.scale_factor</c> and concatenated after its probabilities, give <c>det.head.refine</c> (3 x 3, ReLU) and <c>det.head.refine_final</c>
-/// (1 x 1, sigmoid); the output is the mean of both maps. Graph <see cref="DetectGraph"/> takes <c>pixels</c> [1, 3, H, W] (adapter dimensions <c>det_height</c> / <c>det_width</c>, multiples of 32)
+/// (1 x 1, sigmoid); the output is the mean of both maps. PP-OCRv6 medium (#861): <c>backbone</c> <c>pp_lcnet_v4</c> with <c>neck</c> <c>lkpan</c>, the
+/// <c>backbone.feature_blocks</c> as the stages (the projection and lateral convolutions may carry a bias), and <c>head</c> <c>db</c>: the DB head alone
+/// (default <c>pf</c>, the PFHead). Graph <see cref="DetectGraph"/> takes <c>pixels</c> [1, 3, H, W] (adapter dimensions <c>det_height</c> / <c>det_width</c>, multiples of 32)
 /// in the checkpoint's channel order (the importer reverses the stem's input channels where the model was trained on BGR) and returns
 /// <see cref="ProbabilitiesOutput"/> [1, 1, H, W].</para>
 /// <para>Recognizer (weights <c>rec.*</c>, metadata <c>pp_ocr_rec.*</c>): a PP-LCNetV3 (<c>backbone</c> <c>pp_lcnet_v3</c>) or HGNetV2 (<c>hgnet_v2</c>, the
@@ -252,8 +254,18 @@ public sealed class PpOcrAdapter : IModelAdapter
                     RseFpn(PpLcNetV3Backbone.Build(b, pixels, "det.backbone.", PpLcNetV3Backbone.Parse(src.Get<string>(a + "backbone.layers"))), mode);
                     break;
                 case "pp_lcnet_v4":
-                    RseFpn(PpLcNetV4Backbone.Build(b, pixels, "det.backbone.", src.Get(a + "backbone.stem", "large"), StemStrides(src, a),
-                        PpLcNetV4Backbone.Parse(src.Get<string>(a + "backbone.layers"))), mode);
+                    var blocks = PpLcNetV4Backbone.Build(b, pixels, "det.backbone.", src.Get(a + "backbone.stem", "large"), StemStrides(src, a),
+                        PpLcNetV4Backbone.Parse(src.Get<string>(a + "backbone.layers")));
+                    if (src.Get(a + "neck", "rse_fpn") == "lkpan")
+                    {
+                        // PP-OCRv6 medium (#861): the feature blocks are the LKPAN's stages.
+                        Lkpan([.. Ints(src.Get(a + "backbone.feature_blocks", "0,1,2,3")).Select(i => blocks[i])], mode);
+                    }
+                    else
+                    {
+                        RseFpn(blocks, mode);
+                    }
+
                     break;
                 case "hgnet_v2":
                     Lkpan(HgNetV2Backbone.Build(b, pixels, "det.backbone.", HgNetTables(src, a)), mode);
@@ -302,7 +314,7 @@ public sealed class PpOcrAdapter : IModelAdapter
             b.Output(ProbabilitiesOutput, b.Sigmoid(Transposed(b, x, "det.head.final")));
         }
 
-        // The LKPAN neck over the backbone stages (strides 4 .. 32) and the PFHead (server): 1 x 1 channel adjustment, nearest 2x top-down sums, 9 x 9
+        // The LKPAN neck over the backbone stages (strides 4 .. 32) and the PFHead (server) or, with head "db", the DB head alone (v6 medium): 1 x 1 channel adjustment, nearest 2x top-down sums, 9 x 9
         // projections, stride-2 3 x 3 bottom-up sums, 9 x 9 lateral convolutions, an intraclass block per level, the levels upsampled to stride 4 and
         // concatenated deepest first; then the DB head whose stride-2 feature map, upsampled, refines its probabilities: (p + sigmoid(refine(p | f))) / 2.
         private void Lkpan(Value[] stages, string mode)
@@ -346,6 +358,18 @@ public sealed class PpOcrAdapter : IModelAdapter
             var x = b.Unary("Relu", Conv(b, b.Concat(1, levels), "det.head.down"));
             var feature = b.Unary("Relu", Transposed(b, x, "det.head.up"));
             var initial = b.Sigmoid(Transposed(b, feature, "det.head.final"));
+            switch (src.Get(a + "head", "pf"))
+            {
+                case "db":
+                    // The mobile DB head alone (PP-OCRv6 medium, #861).
+                    b.Output(ProbabilitiesOutput, initial);
+                    return;
+                case "pf":
+                    break;
+                case var other:
+                    throw new NotSupportedException($"PP-OCR detector head '{other}' is not supported after the LKPAN neck.");
+            }
+
             var upsampled = Resize(b, feature, src.Get(a + "head.scale_factor", 2), mode);
             var refined = b.Unary("Relu", Conv(b, b.Concat(1, initial, upsampled), "det.head.refine"));
             refined = b.Sigmoid(Conv(b, refined, "det.head.refine_final"));

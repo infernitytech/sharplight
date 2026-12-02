@@ -36725,6 +36725,117 @@
       ]
     },
     {
+      "id": "pp-ocrv6-medium",
+      "name": "PP-OCRv6 medium (detection \u002B recognition)",
+      "kind": "ocr",
+      "family": "PP-OCR",
+      "architecture": "pp_ocr_det",
+      "level": "verified",
+      "license": "apache-2.0",
+      "gated": false,
+      "publisher": {
+        "name": "Baidu (PaddlePaddle)",
+        "countryOfOrigin": "CN",
+        "url": "https://github.com/PaddlePaddle/PaddleOCR"
+      },
+      "tags": [
+        "vision",
+        "ocr"
+      ],
+      "variants": [
+        {
+          "id": "f32-safetensors",
+          "label": "F32 safetensors",
+          "format": "safetensors",
+          "quantization": "F32",
+          "recommended": true,
+          "memoryBytes": 592129635,
+          "companions": [
+            "recognizer"
+          ],
+          "repository": "PaddlePaddle/PP-OCRv6_medium_det_safetensors",
+          "revision": "4236c2b61741a259c091fd879dcc4edc339e916c",
+          "include": [
+            "config.json",
+            "model.safetensors",
+            "preprocessor_config.json"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "config.json",
+              "size": 2134,
+              "gitOid": "34a0df6a1f303958eefebb9d0bf5513de6f039be"
+            },
+            {
+              "path": "model.safetensors",
+              "size": 88020412,
+              "sha256": "bd393266c02e1a680b1b34c301d5d0d81e6290440b7f8ab0f5d5032276b17eb1"
+            },
+            {
+              "path": "preprocessor_config.json",
+              "size": 838,
+              "gitOid": "cf946a94e56b1dfb13230462e9f3a490a485a023"
+            }
+          ]
+        }
+      ],
+      "companions": [
+        {
+          "id": "recognizer",
+          "role": "text-recognizer",
+          "additionalRoles": [],
+          "intoVariantFolder": false,
+          "besideVariantFolder": false,
+          "label": "PP-OCRv6 medium recognizer",
+          "repository": "PaddlePaddle/PP-OCRv6_medium_rec_safetensors",
+          "revision": "024cad6a831de75c2c3c26e711ba8c4a82ccd24b",
+          "include": [
+            "config.json",
+            "model.safetensors",
+            "preprocessor_config.json"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "config.json",
+              "size": 1131,
+              "gitOid": "0ab20491d9741f2a6df83eef3f150641ba854ebe"
+            },
+            {
+              "path": "model.safetensors",
+              "size": 76741720,
+              "sha256": "5f43c16f2a684b1d2284662178bdb604febd3d6bfdb5ca73828d08d0f7c0c3e9"
+            },
+            {
+              "path": "preprocessor_config.json",
+              "size": 206177,
+              "gitOid": "3ee26c2de9e6c48ad1dbc139c58d13c5aecdf0a3"
+            }
+          ]
+        }
+      ],
+      "verification": {
+        "reference": "transformers",
+        "summary": "page OCR on a synthetic page: same lines and texts as transformers\u0027 detector \u002B model-card crop \u002B recognizer pipeline; detector probability map within 1e-6, boxes within 1 px, also from an .slm (CPU; Vulkan on llvmpipe)",
+        "providers": [
+          "CPU"
+        ],
+        "date": "2026-12-02",
+        "tests": []
+      },
+      "notes": "page OCR: DB text detection on PP-LCNetV4 with the PP-OCRv5 server\u0027s LKPAN neck (intraclass blocks) and the mobile DB head (boxes per line, reading order) and the PP-LCNetV4 SVTR / CTC recognizer (18709 characters) through ITextRecognizer (TextRecognition.Regions with boxes and confidence); the largest PP-OCRv6 pair",
+      "doc": [
+        {
+          "section": "5",
+          "cells": {
+            "repositories": "PaddlePaddle/PP-OCRv6_medium_det_safetensors \u002B PP-OCRv6_medium_rec_safetensors (\u0060text-recognizer\u0060 auxiliary)",
+            "task": "page OCR (text lines with boxes)"
+          }
+        }
+      ]
+    },
+    {
       "id": "omnivoice",
       "name": "OmniVoice",
       "kind": "speech-synthesis",
