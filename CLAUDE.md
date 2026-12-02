@@ -81,7 +81,7 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   `AudioEmbedderClient.CropStarts` mirrors; a single input is always `is_longer` in transformers), artifact `refs/clap-fused-refs-issue-865.tar.gz`.
   EnCodec 48 kHz (#864): `encodec_48khz` in `~/models/audio-models` (fedora-blackwell); refs from `reference_encodec.py` (`encodec48_*`, a synthetic stereo
   clip whose last chunk is whole frames: transformers reflect-pads a partial chunk inside every conv, the client zero-pads it). Chunking / RMS scales /
-  overlap-add live in `AudioCodecClient` (component config `chunkLength` / `chunkStride` / `normalize` / `channels`), the scales in `CodecCodes.Scales`.
+  overlap-add live in `AudioCodecClient` (chunks stop at the one reaching the end: all whole but the last) (component config `chunkLength` / `chunkStride` / `normalize` / `channels`), the scales in `CodecCodes.Scales`.
   Artifact `refs/encodec48-refs-issue-864.tar.gz` (into `~/models/audio-models/refs`).
   MusicGen melody (#862): `musicgen-melody`, `musicgen-stereo-melody` (canonical `musicgen` + `musicgen.chroma.*`: conditioning rows prefilled into the step
   graphs' KV caches, host chroma `MelodyChroma`); refs artifact `refs/musicgen-melody-refs-issue-862.tar.gz`. The reference script prints the smallest guided

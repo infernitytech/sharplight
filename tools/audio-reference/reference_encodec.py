@@ -54,3 +54,17 @@ with torch.no_grad():
         dec = m48.decode(out.audio_codes, out.audio_scales, last_frame_pad_length=pad)[0][0]  # [2, T]
         print(dec.shape, dec.abs().max(), scales)
         dec.numpy().T.astype('<f4').tofile(f'{REFS}/encodec48_dec_{int(bw)}.f32')
+
+# Short 48 kHz clips (#864 review): one chunk of 3 frames (the frame-rate convolutions' reflect padding of 3 is not shorter than the signal, so
+# _pad1d first extends it by zeros) and one of 4 frames. Files encodec48_short{frames}_{codes.i32,scales.f32,dec.f32}, input = the first samples of
+# encodec48_in.f32, 6 kbps.
+with torch.no_grad():
+    for nf in (3, 4):
+        xs = x48[..., : nf * 320]
+        out = m48.encode(xs, bandwidth=6.0)
+        assert out.audio_codes.shape[0] == 1 and out.last_frame_pad_length == 0, (out.audio_codes.shape, out.last_frame_pad_length)
+        out.audio_codes[0, 0].numpy().astype('<i4').tofile(f'{REFS}/encodec48_short{nf}_codes.i32')
+        torch.stack([s.reshape(()) for s in out.audio_scales]).numpy().astype('<f4').tofile(f'{REFS}/encodec48_short{nf}_scales.f32')
+        dec = m48.decode(out.audio_codes, out.audio_scales)[0][0]
+        print('48k short', nf, out.audio_codes.shape, dec.shape)
+        dec.numpy().T.astype('<f4').tofile(f'{REFS}/encodec48_short{nf}_dec.f32')

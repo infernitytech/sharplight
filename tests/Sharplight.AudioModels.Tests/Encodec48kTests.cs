@@ -83,4 +83,76 @@ public class Encodec48kTests
 
         await Assert.ThrowsAsync<ArgumentException>(() => codec.DecodeAsync(new CodecCodes(fromMono.Codebooks, fromMono.Frames, fromMono.Values, new float[] { 1f })));
     }
+
+    // Clips of 3 and 4 frames: one chunk whose frame-rate convolutions pad by 3 on each side, so at 3 frames the reflect padding first extends the
+    // signal by zeros (transformers' _pad1d).
+    [Theory]
+    [InlineData(false, 3)]
+    [InlineData(true, 3)]
+    [InlineData(false, 4)]
+    [InlineData(true, 4)]
+    public async Task Short_clips_match_the_reference(bool gpu, int frames)
+    {
+        AudioModels.Require(AudioModels.Model(Model), AudioModels.Reference($"encodec48_short{frames}_codes.i32"));
+        using var model = AudioModels.Load(AudioModels.Open(gpu), AudioModels.Model(Model));
+        using var codec = AudioModels.Client<IAudioCodec>(model);
+        var input = AudioModels.Floats("encodec48_in.f32").AsMemory(0, frames * 320 * 2);
+        var codes = await codec.EncodeAsync(new AudioBuffer(input, 48000, 2), new AudioCodecOptions { Codebooks = 4 });
+        var expected = AudioModels.Ints($"encodec48_short{frames}_codes.i32");
+        var scales = AudioModels.Floats($"encodec48_short{frames}_scales.f32");
+        Assert.Equal(frames, codes.Frames);
+        Assert.Equal(expected, codes.Values.ToArray());
+        Assert.Single(scales);
+        Assert.True(Math.Abs(codes.Scales.Span[0] - scales[0]) <= 1e-5 * scales[0], $"scale: {codes.Scales.Span[0]} vs {scales[0]}");
+
+        var reference = AudioModels.Floats($"encodec48_short{frames}_dec.f32");
+        var decoded = await codec.DecodeAsync(new CodecCodes(4, frames, expected, scales));
+        Assert.Equal(reference.Length, decoded.Samples.Length);
+        double error = AudioModels.RelativeRms(decoded.Samples.Span, reference);
+        ParityReport.Write($"encodec 48 kHz {AudioModels.Provider(gpu)} {frames}-frame clip: decoded audio relative RMS {error:E2}");
+        Assert.True(error < 1e-3, $"relative RMS {error}");
+    }
+
+    // Lengths around the chunk boundaries (stride 47520, chunks of 48000 samples = 150 frames): shorter than a frame, a chunk reaching just past a
+    // stride (the next chunk would lie in its overlap), whole strides, strides + the overlap, and a short last chunk after whole ones.
+    public static TheoryData<bool, int> RoundTripLengths()
+    {
+        var data = new TheoryData<bool, int>();
+        foreach (bool gpu in new[] { false, true })
+        {
+            foreach (int length in new[] { 100, 47520, 47620, 48000, 48001, 49520, 95040, 95340, 95520, 95521 })
+            {
+                data.Add(gpu, length);
+            }
+        }
+
+        return data;
+    }
+
+    [Theory]
+    [MemberData(nameof(RoundTripLengths))]
+    public async Task Any_length_round_trips(bool gpu, int length)
+    {
+        AudioModels.Require(AudioModels.Model(Model), AudioModels.Reference("encodec48_in.f32"));
+        using var model = AudioModels.Load(AudioModels.Open(gpu), AudioModels.Model(Model));
+        using var codec = AudioModels.Client<IAudioCodec>(model);
+        var input = new AudioBuffer(AudioModels.Floats("encodec48_in.f32").AsMemory(0, 2 * length), 48000, 2);
+        var codes = await codec.EncodeAsync(input);
+
+        // Chunks until one reaches the end: all whole but the last.
+        int chunks = length <= 48000 ? 1 : 1 + ((length - 48000 + 47519) / 47520);
+        int lastLength = length - ((chunks - 1) * 47520);
+        Assert.Equal(chunks, codes.Scales.Length);
+        Assert.Equal(((chunks - 1) * 150) + ((lastLength + 319) / 320), codes.Frames);
+
+        var decoded = await codec.DecodeAsync(codes);
+        Assert.Equal(2, decoded.Channels);
+        Assert.True(decoded.FrameCount >= length, $"{decoded.FrameCount} frames for {length} samples");
+        Assert.All(decoded.Samples.ToArray(), v => Assert.True(float.IsFinite(v)));
+
+        // The codec keeps the signal recognizable (6 kbps on speech: relative RMS well below 1).
+        double error = AudioModels.RelativeRms(decoded.Samples.Span[..(2 * length)], input.Samples.Span);
+        ParityReport.Write($"encodec 48 kHz {AudioModels.Provider(gpu)} round trip of {length} samples: {chunks} chunks, relative RMS {error:E2}");
+        Assert.True(length < 320 || error < 0.8, $"relative RMS {error}");
+    }
 }

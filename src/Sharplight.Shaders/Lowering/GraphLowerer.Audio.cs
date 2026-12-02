@@ -29,8 +29,10 @@ public sealed partial class GraphLowerer
         long outPerGroup = outputs / groups;
         bool reflect = a.Get("pad_mode", "zeros") == "reflect";
         string weight = ToFloat(w.Type, $"p.in1[(o * {perGroup}u + c) * {taps}u + k]");
+        // Reflect padding of a signal not longer than the padding mirrors it extended by zeros to padding + 1 samples (transformers' _pad1d).
+        long reflectLength = Math.Max(padLeft, a.Get("pad_right", 0L)) + 1;
         string edge = reflect
-            ? "if (ti < 0) { ti = -ti; } else if (ti >= int(p.tin)) { ti = 2 * (int(p.tin) - 1) - ti; }"
+            ? $"int tl = max(int(p.tin), {reflectLength}); if (ti < 0) {{ ti = -ti; }} else if (ti >= tl) {{ ti = 2 * (tl - 1) - ti; }} if (ti >= int(p.tin)) {{ continue; }}"
             : "if (ti < 0 || ti >= int(p.tin)) { continue; }";
         string biasInit = bias is null ? "0.0" : "p.in2[o]";
         string body = $$"""

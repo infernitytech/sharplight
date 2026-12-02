@@ -10,7 +10,8 @@ public static partial class StandardOps
     /// weight <c>[O, C/groups, K]</c> (any dense float type), optional bias <c>[O]</c>. Attributes: <c>stride</c> (default 1),
     /// <c>pad_left</c> and <c>pad_right</c> (zeros, default 0), <c>dilation</c> (default 1), <c>groups</c> (default 1; <c>groups</c> = C with
     /// one input channel per group is a depthwise convolution), <c>pad_mode</c> ("zeros" (default) or "reflect": the padding mirrors the signal
-    /// without repeating the edge sample, as PyTorch's <c>padding_mode='reflect'</c>; the padding must be smaller than T). Output <c>[T_out, O]</c> with
+    /// without repeating the edge sample, as PyTorch's <c>padding_mode='reflect'</c>; a signal not longer than the larger padding is first extended by zeros to that padding + 1 samples, as
+    /// transformers' EnCodec <c>_pad1d</c>). Output <c>[T_out, O]</c> with
     /// <c>T_out = (T + pad_left + pad_right - dilation·(K - 1) - 1) / stride + 1</c>.
     /// </summary>
     public static readonly OpSchema Conv1d = new("Conv1d", OpCategory.MatMul, 2, 3, (i, a) =>

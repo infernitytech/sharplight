@@ -7,8 +7,8 @@ namespace Sharplight.Audio;
 
 /// <summary>
 /// The built-in <see cref="IAudioCodec"/> over the <see cref="AudioCodecGraphs"/> contract. Chunked codecs (<see cref="AudioCodecGraphs.ChunkLengthKey"/>) follow
-/// transformers' <c>EncodecModel.encode</c> / <c>decode</c>: chunks start every stride samples while the audio lasts (the last one shorter, zero-padded to whole
-/// frames), each is encoded on its own (divided by its RMS scale when the codec normalizes), and the decoded chunks are overlap-added with triangular weights
+/// transformers' <c>EncodecModel.encode</c> / <c>decode</c>: chunks start every stride samples until one reaches the end of the audio (the last one shorter,
+/// zero-padded to whole frames; transformers would add a chunk lying wholly in the previous one's overlap, which its own stacking rejects when that chunk is short), each is encoded on its own (divided by its RMS scale when the codec normalizes), and the decoded chunks are overlap-added with triangular weights
 /// (<c>_linear_overlap_add</c>).
 /// </summary>
 internal sealed class AudioCodecClient : IAudioCodec
@@ -184,9 +184,14 @@ internal sealed class AudioCodecClient : IAudioCodec
         var pieces = new List<(int Start, int Length)>();
         if (_chunkLength > 0)
         {
+            // Stop at the chunk that reaches the end: every chunk but the last is then whole, so the frame count alone gives the layout back.
             for (int offset = 0; offset < length; offset += _chunkStride)
             {
                 pieces.Add((offset, Math.Min(_chunkLength, length - offset)));
+                if (offset + _chunkLength >= length)
+                {
+                    break;
+                }
             }
         }
 
@@ -287,7 +292,13 @@ internal sealed class AudioCodecClient : IAudioCodec
         int chunkFrames = ChunkFrames;
         int lastFrames = codes.Frames - ((chunks - 1) * chunkFrames);
         int firstLength = Math.Min(chunkFrames, codes.Frames) * SamplesPerFrame;
-        int total = ((chunks - 1) * _chunkStride) + (lastFrames * SamplesPerFrame);
+
+        // The end of the last chunk (transformers' total_size), or of an earlier one reaching past it.
+        int total = 0;
+        for (int c = 0; c < chunks; c++)
+        {
+            total = Math.Max(total, (c * _chunkStride) + ((c == chunks - 1 ? lastFrames : chunkFrames) * SamplesPerFrame));
+        }
         var weight = new float[firstLength];
         for (int i = 0; i < weight.Length; i++)
         {
