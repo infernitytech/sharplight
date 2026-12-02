@@ -6,9 +6,9 @@ namespace Sharplight.Cpu;
 /// Every <c>SHARPLIGHT_CPU_*</c> feature toggle (<see cref="Sharplight.Runtime.FeatureToggles"/>: options objects or environment variables) read by the CPU provider, read once per process. The defaults are the shipped
 /// behavior. <c>SHARPLIGHT_CPU_ISA</c> is documented on <see cref="CpuIsa"/>.
 /// <list type="bullet">
-/// <item><c>SHARPLIGHT_CPU_THREADS=n</c>: degree of parallelism (default: processor count) of CPU devices opened without <see cref="Runtime.DeviceOptions.Threads"/>.</item>
+/// <item><c>SHARPLIGHT_CPU_THREADS=n</c>: degree of parallelism (default: processor count; performance cores on Arm64 big.LITTLE, <see cref="CpuParallel.DefaultThreads"/>) of CPU devices opened without <see cref="Runtime.DeviceOptions.Threads"/>.</item>
 /// <item><c>SHARPLIGHT_CPU_SPIN_US=n</c>: microseconds a pool thread spins before sleeping.</item>
-/// <item><c>SHARPLIGHT_CPU_PIN=core|cache</c>: pin pool worker i to one CPU / one last-level cache's CPUs (Linux; <see cref="CpuAffinity"/>, off by default, #622).</item>
+/// <item><c>SHARPLIGHT_CPU_PIN=core|cache</c>: pin pool worker i to one CPU / one last-level cache's CPUs (Linux / Android, performance cores first; <see cref="CpuAffinity"/>, off by default, #622).</item>
 /// <item><c>SHARPLIGHT_CPU_NO_FUSION=1</c>: disable elementwise fusion into producing ops.</item>
 /// <item><c>SHARPLIGHT_CPU_NO_PREPACK=1</c>: do not keep a packed copy of static f32 matmul weights.</item>
 /// <item><c>SHARPLIGHT_CPU_NO_GEMM_L2=1</c>: no L2 row blocking of GEMMs on prepacked f32 weights (one panel over all rows per task).</item>

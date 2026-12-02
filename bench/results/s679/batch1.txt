@@ -1,0 +1,64 @@
+Qwen3-0.6B-Q8_0 depth 1024 arm default decoder: MultiSequenceDecoder, slots 64, vocab 151936, device sampling: True, KV paged 6144 x 16
+Qwen3-0.6B-Q8_0 depth 1024 arm default Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 40 steps after 5 warm-up steps; first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+Qwen3-0.6B-Q8_0 depth 1024 arm default | batch | first ms | dispatches / barriers | greedy |
+Qwen3-0.6B-Q8_0 depth 1024 arm default |---|---|---|---|
+Qwen3-0.6B-Q8_0 depth 1024 arm default | 1 | 6.3 | 229 / 0 | 1.34 / 1.57, 1.31; mean 1.57 ± 0.12 |
+Qwen3-0.6B-Q8_0 depth 1024 arm default | 4 | 3.4 | 342 / 0 | 1.83 / 1.97, 1.60; mean 2.02 ± 0.31 |
+Qwen3-0.6B-Q8_0 depth 1024 arm default | 16 | 6.3 | 482 / 0 | 3.05 / 3.47, 2.80; mean 3.44 ± 0.13 |
+Qwen3-0.6B-Q8_0 depth 1024 arm default | 64 | 11.5 | 483 / 0 | 8.74 / 8.92, 8.37; mean 8.92 ± 0.12 |
+Qwen3-0.6B-Q8_0 depth 1024 arm native decoder: MultiSequenceDecoder, slots 64, vocab 151936, device sampling: True, KV paged 6144 x 16
+Qwen3-0.6B-Q8_0 depth 1024 arm native Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 40 steps after 5 warm-up steps; first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+Qwen3-0.6B-Q8_0 depth 1024 arm native | batch | first ms | dispatches / barriers | greedy |
+Qwen3-0.6B-Q8_0 depth 1024 arm native |---|---|---|---|
+Qwen3-0.6B-Q8_0 depth 1024 arm native | 1 | 5.9 | 257 / 0 | 1.00 / 1.21, 0.98; mean 1.18 ± 0.13 |
+Qwen3-0.6B-Q8_0 depth 1024 arm native | 4 | 2.9 | 370 / 0 | 1.45 / 1.69, 1.42; mean 1.67 ± 0.12 |
+Qwen3-0.6B-Q8_0 depth 1024 arm native | 16 | 6.1 | 510 / 0 | 3.08 / 3.36, 2.77; mean 3.36 ± 0.14 |
+Qwen3-0.6B-Q8_0 depth 1024 arm native | 64 | 11.7 | 483 / 0 | 7.97 / 8.33, 7.73; mean 8.36 ± 0.17 |
+Qwen3-0.6B-Q8_0 depth 4096 arm default decoder: MultiSequenceDecoder, slots 64, vocab 151936, device sampling: True, KV paged 18432 x 16
+Qwen3-0.6B-Q8_0 depth 4096 arm default Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 40 steps after 5 warm-up steps; first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+Qwen3-0.6B-Q8_0 depth 4096 arm default | batch | first ms | dispatches / barriers | greedy |
+Qwen3-0.6B-Q8_0 depth 4096 arm default |---|---|---|---|
+Qwen3-0.6B-Q8_0 depth 4096 arm default | 1 | 6.3 | 229 / 0 | 1.39 / 1.61, 1.37; mean 1.62 ± 0.12 |
+Qwen3-0.6B-Q8_0 depth 4096 arm default | 4 | 4.4 | 342 / 0 | 2.60 / 3.13, 2.37; mean 3.19 ± 0.48 |
+Qwen3-0.6B-Q8_0 depth 4096 arm default | 16 | 11.8 | 482 / 0 | 7.63 / 8.19, 7.40; mean 8.21 ± 0.27 |
+Qwen3-0.6B-Q8_0 depth 4096 arm default | 64 | 27.9 | 483 / 0 | 26.02 / 26.33, 25.60; mean 26.31 ± 0.17 |
+Qwen3-0.6B-Q8_0 depth 4096 arm native decoder: MultiSequenceDecoder, slots 64, vocab 151936, device sampling: True, KV paged 18432 x 16
+Qwen3-0.6B-Q8_0 depth 4096 arm native Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 40 steps after 5 warm-up steps; first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+Qwen3-0.6B-Q8_0 depth 4096 arm native | batch | first ms | dispatches / barriers | greedy |
+Qwen3-0.6B-Q8_0 depth 4096 arm native |---|---|---|---|
+Qwen3-0.6B-Q8_0 depth 4096 arm native | 1 | 6.0 | 257 / 0 | 1.18 / 1.39, 1.16; mean 1.38 ± 0.14 |
+Qwen3-0.6B-Q8_0 depth 4096 arm native | 4 | 4.3 | 370 / 0 | 2.37 / 2.92, 2.34; mean 2.87 ± 0.22 |
+Qwen3-0.6B-Q8_0 depth 4096 arm native | 16 | 10.4 | 510 / 0 | 7.56 / 7.89, 7.31; mean 7.86 ± 0.15 |
+Qwen3-0.6B-Q8_0 depth 4096 arm native | 64 | 29.6 | 483 / 0 | 25.56 / 26.88, 25.34; mean 26.81 ± 0.92 |
+Llama-3.2-1B-Instruct-Q8_0 depth 1024 arm default decoder: MultiSequenceDecoder, slots 64, vocab 128256, device sampling: True, KV paged 6144 x 16
+Llama-3.2-1B-Instruct-Q8_0 depth 1024 arm default Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 40 steps after 5 warm-up steps; first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+Llama-3.2-1B-Instruct-Q8_0 depth 1024 arm default | batch | first ms | dispatches / barriers | greedy |
+Llama-3.2-1B-Instruct-Q8_0 depth 1024 arm default |---|---|---|---|
+Llama-3.2-1B-Instruct-Q8_0 depth 1024 arm default | 1 | 5.4 | 133 / 0 | 1.27 / 1.48, 1.25; mean 1.47 ± 0.14 |
+Llama-3.2-1B-Instruct-Q8_0 depth 1024 arm default | 4 | 2.5 | 198 / 0 | 1.49 / 1.70, 1.46; mean 1.73 ± 0.14 |
+Llama-3.2-1B-Instruct-Q8_0 depth 1024 arm default | 16 | 8.8 | 214 / 0 | 2.22 / 2.36, 1.99; mean 2.33 ± 0.08 |
+Llama-3.2-1B-Instruct-Q8_0 depth 1024 arm default | 64 | 7.2 | 279 / 0 | 4.58 / 5.15, 4.53; mean 5.07 ± 0.23 |
+Llama-3.2-1B-Instruct-Q8_0 depth 1024 arm native decoder: MultiSequenceDecoder, slots 64, vocab 128256, device sampling: True, KV paged 6144 x 16
+Llama-3.2-1B-Instruct-Q8_0 depth 1024 arm native Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 40 steps after 5 warm-up steps; first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+Llama-3.2-1B-Instruct-Q8_0 depth 1024 arm native | batch | first ms | dispatches / barriers | greedy |
+Llama-3.2-1B-Instruct-Q8_0 depth 1024 arm native |---|---|---|---|
+Llama-3.2-1B-Instruct-Q8_0 depth 1024 arm native | 1 | 5.3 | 149 / 0 | 1.17 / 1.38, 1.15; mean 1.35 ± 0.12 |
+Llama-3.2-1B-Instruct-Q8_0 depth 1024 arm native | 4 | 2.5 | 214 / 0 | 1.38 / 1.61, 1.36; mean 1.61 ± 0.11 |
+Llama-3.2-1B-Instruct-Q8_0 depth 1024 arm native | 16 | 3.4 | 230 / 0 | 2.17 / 2.31, 1.95; mean 2.29 ± 0.08 |
+Llama-3.2-1B-Instruct-Q8_0 depth 1024 arm native | 64 | 6.7 | 295 / 0 | 4.35 / 5.11, 4.14; mean 5.00 ± 0.26 |
+Llama-3.2-1B-Instruct-Q8_0 depth 4096 arm default decoder: MultiSequenceDecoder, slots 64, vocab 128256, device sampling: True, KV paged 18432 x 16
+Llama-3.2-1B-Instruct-Q8_0 depth 4096 arm default Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 40 steps after 5 warm-up steps; first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+Llama-3.2-1B-Instruct-Q8_0 depth 4096 arm default | batch | first ms | dispatches / barriers | greedy |
+Llama-3.2-1B-Instruct-Q8_0 depth 4096 arm default |---|---|---|---|
+Llama-3.2-1B-Instruct-Q8_0 depth 4096 arm default | 1 | 5.6 | 133 / 0 | 1.32 / 1.61, 1.29; mean 1.62 ± 0.16 |
+Llama-3.2-1B-Instruct-Q8_0 depth 4096 arm default | 4 | 2.8 | 198 / 0 | 1.71 / 2.00, 1.68; mean 2.01 ± 0.18 |
+Llama-3.2-1B-Instruct-Q8_0 depth 4096 arm default | 16 | 5.0 | 214 / 0 | 3.22 / 3.70, 3.15; mean 3.72 ± 0.38 |
+Llama-3.2-1B-Instruct-Q8_0 depth 4096 arm default | 64 | 12.2 | 279 / 0 | 8.50 / 9.94, 8.46; mean 9.91 ± 0.67 |
+Llama-3.2-1B-Instruct-Q8_0 depth 4096 arm native decoder: MultiSequenceDecoder, slots 64, vocab 128256, device sampling: True, KV paged 18432 x 16
+Llama-3.2-1B-Instruct-Q8_0 depth 4096 arm native Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 40 steps after 5 warm-up steps; first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+Llama-3.2-1B-Instruct-Q8_0 depth 4096 arm native | batch | first ms | dispatches / barriers | greedy |
+Llama-3.2-1B-Instruct-Q8_0 depth 4096 arm native |---|---|---|---|
+Llama-3.2-1B-Instruct-Q8_0 depth 4096 arm native | 1 | 5.6 | 149 / 0 | 1.23 / 1.27, 1.21; mean 1.37 ± 0.18 |
+Llama-3.2-1B-Instruct-Q8_0 depth 4096 arm native | 4 | 2.7 | 214 / 0 | 1.65 / 1.84, 1.62; mean 1.84 ± 0.19 |
+Llama-3.2-1B-Instruct-Q8_0 depth 4096 arm native | 16 | 4.8 | 230 / 0 | 3.18 / 3.60, 3.12; mean 3.64 ± 0.34 |
+Llama-3.2-1B-Instruct-Q8_0 depth 4096 arm native | 64 | 13.5 | 295 / 0 | 10.08 / 11.08, 9.89; mean 11.03 ± 0.59 |

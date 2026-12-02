@@ -1060,6 +1060,17 @@ two-stage contract ([model-format.md](model-format.md#two-stage-precompilation))
 - **`sharplight-convert`** registers the Metal provider: `AddSharplight()` adds Metal, Vulkan, then CPU, and the tool adds CUDA.
   `--device metal:0` and `--all-devices` run both stages on a Mac, and `--profile <metal profile>` writes MSL anywhere, plus
   metallibs on a Mac with the toolchain. The old docs listed only Vulkan, CUDA and the CPU.
+- **Known GPU families (#252).** `MetalProvider` is an `IKnownDeviceCatalog`: `--profile metal:apple7` (`apple8`, `apple9`,
+  `apple10`; `profile --list` / `profile --known metal:apple9 --driver 15.3`) needs no exported profile and no Mac. Metal code
+  generation reads only the SIMD width (32), the threadgroup memory the kernels are specialized for (32 KB) and the features
+  (`fp16`, `subgroup_ops`, `int_dot`, `matrix_f16_8x8` from Apple7 on), all the same on every Apple-silicon family, so the code tier
+  descriptor (what stored sets are matched on) is identical for every family and a set built for one serves every Apple-silicon Mac.
+  `--driver` is the target's macOS version (default 13.0); it only fills `os_version` / `metal4`. Memory, buffer limit, GPU
+  architecture and registry id differ per chip and are left out; the archive (GPU machine code) still needs the Mac. Checked on the
+  Mac mini (M6, `apple_family` 10, macOS 27.2): `KnownFamilyProfileTests.ProfileMatchesTheLiveDevicesCodeTier` compares a live export
+  with the family profile, and Qwen3-0.6B Q8_0 precompiled with `--profile metal:apple7` (159 MSL kernels, 55 s, no toolchain
+  installed) loaded on the M6 with an empty kernel cache and zero Slang compilations. An Apple GPU with other limits (a future family
+  with more threadgroup memory or 16x16 matrices) would need its own entry and a new code tier.
 - **`sharplight --save`** (`PackageSaver`) stores the MSL a load used, the metallibs and the archive (#670). It exports the load's
   recording instead of running the portable stage again, and completes it first through the provider-neutral
   `IExecutionProvider.CompletePortableCodeAsync` (via `CompilationArtifacts.CompletePortableCodeAsync`), which Metal implements with the

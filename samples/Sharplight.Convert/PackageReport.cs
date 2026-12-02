@@ -145,6 +145,11 @@ internal sealed class PackageReport(PackageInfo info, TextWriter output)
     private void WriteArtifactSets(bool listEntries)
     {
         output.WriteLine();
+        foreach (var set in info.UnreadableArtifactSets)
+        {
+            output.WriteLine($"Artifact set {set.Id} cannot be read by this version and is skipped at load ({ByteSize.Format(set.Length)}): {set.Reason}");
+        }
+
         if (info.ArtifactSets.Count == 0)
         {
             output.WriteLine("Artifact sets: none (kernels are compiled at load)");

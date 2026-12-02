@@ -97,7 +97,16 @@ internal sealed class MetalCodeGenerator
     }
 
     /// <summary>The profile of a device with these code generation settings.</summary>
-    public DeviceProfile CreateProfile(DeviceInfo info, IReadOnlyDictionary<string, string> properties) => new()
+    public DeviceProfile CreateProfile(DeviceInfo info, IReadOnlyDictionary<string, string> properties)
+        => CreateProfile(info, MaxSharedMemory, EnabledFeatures, SubmissionBudgetMs, ConcurrentWorkgroups, properties);
+
+    /// <summary>
+    /// The profile of a device whose code generator would have these settings, without creating one (the known families of
+    /// <see cref="MetalProvider.CreateKnownProfile"/>); equal to <see cref="CreateProfile(DeviceInfo, IReadOnlyDictionary{string, string})"/>
+    /// of such a generator.
+    /// </summary>
+    public static DeviceProfile CreateProfile(DeviceInfo info, long maxSharedMemory, IReadOnlySet<string> enabledFeatures, double submissionBudgetMs,
+        int concurrentWorkgroups, IReadOnlyDictionary<string, string> properties) => new()
     {
         Provider = info.Provider,
         Name = info.Name,
@@ -106,10 +115,10 @@ internal sealed class MetalCodeGenerator
         TotalMemory = info.TotalMemory,
         CodeTarget = CodeTarget,
         SubgroupSize = SimdWidth,
-        MaxSharedMemory = MaxSharedMemory,
-        Features = [.. EnabledFeatures.Order(StringComparer.Ordinal)],
-        SubmissionBudgetMs = SubmissionBudgetMs,
-        ConcurrentWorkgroups = ConcurrentWorkgroups,
+        MaxSharedMemory = maxSharedMemory,
+        Features = [.. enabledFeatures.Order(StringComparer.Ordinal)],
+        SubmissionBudgetMs = submissionBudgetMs,
+        ConcurrentWorkgroups = concurrentWorkgroups,
         Properties = properties,
     };
 }

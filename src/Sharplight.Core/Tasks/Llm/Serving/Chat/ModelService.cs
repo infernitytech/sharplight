@@ -31,6 +31,7 @@ public sealed class ModelService
     private readonly string? _bos;
     /// <summary>The template can emit a <c>&lt;think&gt;</c> block (structured output leaves it free).</summary>
     private readonly bool _reasoningTemplate;
+    private readonly ReasoningMarkers _reasoning;
     private readonly bool _harmony;   // OpenAI harmony output (gpt-oss): channels and recipients instead of think / tool markup
     /// <summary>Compiled output constraints by request shape (format, tools, flags); cleared when it reaches <see cref="MaxCachedConstraints"/>.</summary>
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, GrammarConstraint> _constraints = new(StringComparer.Ordinal);
@@ -79,7 +80,8 @@ public sealed class ModelService
         _templateSource = src;
         _harmony = ChatOutputParser.IsHarmonyTemplate(src);
         _formats = Options.ToolFormats ?? (_harmony ? [ToolCallFormats.Hermes] : ToolCallFormats.ForTemplate(src));
-        _reasoningTemplate = src?.Contains("<think>", StringComparison.Ordinal) == true;
+        _reasoningTemplate = ReasoningMarkers.Find(src) is not null;
+        _reasoning = ReasoningMarkers.ForTemplate(src);
     }
 
     // ---- prompt -----------------------------------------------------------------------------------------------------
@@ -143,7 +145,7 @@ public sealed class ModelService
             text = _images!.Encoder.Parameters.WithImageTokens(text);
         }
 
-        return new ChatPrompt(text, Encode(text), ChatOutputParser.PromptEndsInReasoning(text)) { Images = [.. images.Select(p => DecodeImage(p.Image))] };
+        return new ChatPrompt(text, Encode(text), ChatOutputParser.PromptEndsInReasoning(text, _reasoning.Start)) { Images = [.. images.Select(p => DecodeImage(p.Image))] };
     }
 
     /// <summary>The tokens of a rendered prompt (BOS added unless the template wrote it).</summary>
@@ -266,6 +268,8 @@ public sealed class ModelService
             ToolCallFormats = useTools ? _formats : [],
             ToolNames = useTools ? names : [],
             StartsInReasoning = prompt.StartsInReasoning,
+            ReasoningStart = _reasoning.Start,
+            ReasoningEnd = _reasoning.End,
             Harmony = _harmony,
         };
         return Start(template, r.N, () => new ChatOutputParser(parserOptions), cancellationToken);
@@ -406,7 +410,7 @@ public sealed class ModelService
 
     private IReadOnlySet<int> ProtocolTokens()
     {
-        var texts = new List<string?> { _templateSource, ChatOutputParserOptions.DefaultReasoningStart, ChatOutputParserOptions.DefaultReasoningEnd };
+        var texts = new List<string?> { _templateSource, ChatOutputParserOptions.DefaultReasoningStart, ChatOutputParserOptions.DefaultReasoningEnd, _reasoning.Start, _reasoning.End };
         texts.AddRange(_formats.SelectMany(f => new[] { f.StartMarker, f.EndMarker }));
         return KeptSpecialTokens(null, texts) ?? new HashSet<int>();
     }
@@ -462,17 +466,17 @@ public sealed class ModelService
                 : format!.AddTo(b);
             if (prompt.StartsInReasoning)
             {
-                return GrammarExpr.Seq(b.Until("</think>"), JsonSchemaCompiler.Whitespace(), body);
+                return GrammarExpr.Seq(b.Until(_reasoning.End), JsonSchemaCompiler.Whitespace(), body);
             }
 
             if (_reasoningTemplate)
             {
-                var think = GrammarExpr.Seq(GrammarExpr.Literal("<think>"), b.Until("</think>"), JsonSchemaCompiler.Whitespace());
+                var think = GrammarExpr.Seq(GrammarExpr.Literal(_reasoning.Start), b.Until(_reasoning.End), JsonSchemaCompiler.Whitespace());
                 return GrammarExpr.Seq(GrammarExpr.Optional(think), body);
             }
 
             return body;
-        }, new GrammarConstraintOptions { SpecialTokens = ToolCallGrammar.Markers });
+        }, new GrammarConstraintOptions { SpecialTokens = [.. ToolCallGrammar.Markers, .. _reasoning.ControlTokens] });
     }
 
     private static string ToolsKey(IToolCallFormat format, IReadOnlyList<ToolSpec> tools)

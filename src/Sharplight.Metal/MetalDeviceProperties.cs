@@ -59,6 +59,30 @@ internal sealed class MetalDeviceProperties
     /// <summary>Required capabilities the GPU lacks (the device is not listed when non-empty).</summary>
     public IReadOnlyList<string> MissingFeatures { get; private init; } = [];
 
+    /// <summary>The OS version of a target machine for properties built from a known family (<see cref="FromKnown"/>), null for a queried GPU.</summary>
+    public string? KnownOsVersion { get; private init; }
+
+    /// <summary>
+    /// The properties a Mac of GPU family <paramref name="family"/> reports on macOS <paramref name="osVersion"/>, for the profile of a GPU
+    /// that is not present (<see cref="MetalProvider.CreateKnownProfile"/>). The limits code generation reads are the same on every Apple GPU
+    /// (32 KB threadgroup memory, 1024 threads per threadgroup, Metal 3, argument buffers tier 2, unified memory); memory, buffer limit and
+    /// architecture differ per chip and are left unknown.
+    /// </summary>
+    public static MetalDeviceProperties FromKnown(MetalKnownFamily family, Version osVersion) => new()
+    {
+        Name = $"Apple GPU family {family.Generation} ({family.Chips})",
+        UnifiedMemory = true,
+        MaxSharedMemory = MaxKernelSharedMemory,
+        MaxThreadsPerThreadgroup = 1024,
+        AppleFamily = family.Generation,
+        Metal3 = true,
+        Mac2 = true,
+        ArgumentBuffersTier = MetalConstants.ArgumentBuffersTier2,
+        // Metal 4 (MTLGPUFamilyMetal4) needs macOS 26 and an Apple7 or later GPU.
+        Metal4 = osVersion.Major >= 26,
+        KnownOsVersion = osVersion.ToString(),
+    };
+
     /// <summary>Reads the properties of <paramref name="device"/>. The caller holds an autorelease pool.</summary>
     public static MetalDeviceProperties Query(nint device)
     {
@@ -161,7 +185,7 @@ internal sealed class MetalDeviceProperties
         Kind = UnifiedMemory ? DeviceKind.IntegratedGpu : DeviceKind.DiscreteGpu,
         TotalMemory = WorkingSetBytes,
         Vendor = "Apple",
-        Driver = OsVersionWithBuild(),
+        Driver = KnownOsVersion ?? OsVersionWithBuild(),
         Uuid = RegistryId.ToString("x16", CultureInfo.InvariantCulture),
         Features = Features(),
         ConcurrentWorkgroups = UnifiedMemory ? SmallDeviceWorkgroups : 0,
