@@ -98,6 +98,21 @@ public static class TaskKindClients
     }
 
     /// <summary>
+    /// The task kind of a loaded model whose settings name none, where its graphs prove it: <see cref="ModelKinds.EntityExtraction"/> for a model
+    /// with the <see cref="WellKnown.ExtractEntitiesGraph"/> (GLiNER), <see cref="ModelKinds.TokenClassification"/> for one with the
+    /// <see cref="WellKnown.TokenClassifyGraph"/>; else null (the other kinds share their graphs with language models and must be named).
+    /// </summary>
+    /// <param name="model">The loaded model.</param>
+    public static string? DetectTaskKind(TaskModel model)
+    {
+        ArgumentNullException.ThrowIfNull(model);
+        var graphs = model.Definition.Graphs;
+        return graphs.ContainsKey(WellKnown.ExtractEntitiesGraph) ? ModelKinds.EntityExtraction
+            : graphs.ContainsKey(WellKnown.TokenClassifyGraph) ? ModelKinds.TokenClassification
+            : null;
+    }
+
+    /// <summary>
     /// Whether models of task kind <paramref name="kind"/> are encoders that load with <see cref="TextEmbeddingLoadDefaults"/> (batched packed
     /// sequences, F16 matrices on GPUs): the retrieval kinds, the text, zero-shot and token classification kinds and entity extraction.
     /// </summary>

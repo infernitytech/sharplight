@@ -140,6 +140,27 @@ Second round (#851; runs 46833556079 and 46948769959 of main, the first ones wit
   importer had the format name "gguf", and `ModelImporterCatalog` keeps one importer per format), which would have failed every desktop
   check; fixed in #851 (`GgufImporterRegistrationTests`).
 
+Third round (#1004; run 46953187409 of main `f54ed5d6`, the first one with #851):
+
+- **build / sample app:** green (library publish 2:21 min arm64, 2:22 min x64; APK publish 2:33 min, 31 MB; emulator self-test 21 s,
+  `isa=v128`, digit 7 p=0.9999, "The capital of France is Paris." with 1179 ms to the first token, 8.7 tok/s).
+- **container (both arches):** the smoke step is green ("c-api-check: passed", arm64 34 s, x64 7 s): the own entry point and the quiet
+  smoke engine fixed the stderr failures. The Android side of the CPU check passed too (`linux-bionic-* check (container)`, 1-2 s), and
+  the tiers were right: `SHARPLIGHT_CPU_ISA=neondot` on the arm64 runner, `SHARPLIGHT_CPU_ISA=v128 DOTNET_EnableAVX=0` on x64.
+- **emulator:** the x64 check reads `isa=v128`, `fma=false`, 2 threads, 3.83 GiB total / 1.82 GiB available; SmolLM2's 32 greedy ids in
+  2.0 s ("The capital of France is Paris. Paris is the largest city in France and the capital of the French department of the northern
+  part of the country. ..."), mnist-12 argmax 5 = 1.52219, squeezenet1.1-7 argmax 418 = 7.279 (51 ms). The C smoke test and the arm64
+  build through the native bridge pass as before.
+- **the "exit code 1" of the desktop check:** all three desktop runs (`... check (desktop)`, emulator and both containers) failed in
+  18-33 s before the program started: `dotnet run` builds Sharplight.AndroidCheck, and Nerdbank.GitVersioning failed on the container /
+  emulator jobs' shallow checkout ("Shallow clone lacks the objects required to calculate version height", MSB4018). That was the
+  emulator's "exit code 1" since #797 too (it predates #781); the build and sample jobs had `fetch-depth: 0` already. Both jobs now check
+  out the full history, and `ci-step.sh` passes the `android-check:` lines of a passing check (CPU, memory, LLM text, ONNX) on in its
+  notice, so the container's own results are readable as well. The comparisons themselves (`android-check <rid> container`,
+  `android-check emulator x86_64`) have therefore not run yet: #1004's follow-up reads them on the next run. For reference, the same
+  check on the desktop at other tiers gives the same ONNX argmaxes and leading values (Apple M6 at `neondot`: mnist 5 = 1.52219,
+  squeezenet 418 = 7.279; text "Paris is a city known for its historical landmarks ...", as expected at another tier).
+
 ## Sample app
 
 `samples/android/Sharplight.AndroidSample` (#709) is a one-screen .NET for Android app (`net11.0-android`, min API 24, CoreCLR + JIT,

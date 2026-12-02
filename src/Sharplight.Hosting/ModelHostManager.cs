@@ -411,8 +411,11 @@ public sealed class ModelHostManager : IModelHostManager, IDisposable
         {
             if (Devices.FindOpened(device) is { } opened)
             {
+                // Free: the reported figure (other processes' use off). Capacity: what placements can fill (AvailableMemory), which on
+                // unified memory (Metal) leaves the host's free pages out, as the installed figure did before the device was opened (#801).
                 var info = opened.GetMemoryInfo();
-                memory.Add(new DeviceMemory(device.Id, device.Name, device.IsGpu, info.Total, info.Available, info.IsExact, info.Capacity));
+                long capacity = Math.Min(info.Total > 0 ? info.Total : long.MaxValue, info.UsedByUs + Math.Max(info.Available, opened.AvailableMemory));
+                memory.Add(new DeviceMemory(device.Id, device.Name, device.IsGpu, info.Total, info.Available, info.IsExact, capacity));
                 continue;
             }
 

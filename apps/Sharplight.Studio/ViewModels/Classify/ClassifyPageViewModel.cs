@@ -22,14 +22,18 @@ namespace Sharplight.Studio.ViewModels.Classify;
 /// labels of the model's head (sentiment, topic, ...) as ranked score bars; an NLI model (zero-shot) scores the candidate labels the user types,
 /// optionally several at once (multi-label) through a hypothesis template, and classifies with the labels of its own head when there are no
 /// candidates; token classification shows the text with its entities highlighted, a list of them (label, text, confidence, character range) and an
-/// aggregation choice. Results export as JSON. Built from the shared inference blocks.
+/// aggregation choice; entity extraction (GLiNER) finds the entities of the types the user names (threshold, nested, several types per span) and shows
+/// them the same way. Results export as JSON. Built from the shared inference blocks.
 /// </summary>
 internal sealed partial class ClassifyPageViewModel : InferencePageViewModel
 {
     private const string ResultName = "result.json";
     private const int TitleLength = 48;
 
-    private static readonly string[] s_kinds = [ModelKinds.TextClassification, ModelKinds.ZeroShotClassification, ModelKinds.TokenClassification];
+    private static readonly string[] s_kinds = [ModelKinds.TextClassification, ModelKinds.ZeroShotClassification, ModelKinds.TokenClassification, ModelKinds.EntityExtraction];
+
+    /// <summary>The entity types the box starts with.</summary>
+    internal const string DefaultEntityTypes = "person, organization, location, date";
 
     private ClassificationResultFile? _file;
 
@@ -65,6 +69,13 @@ internal sealed partial class ClassifyPageViewModel : InferencePageViewModel
     [NotifyPropertyChangedFor(nameof(RunText))]
     public partial string Candidates { get; set; } = "";
 
+    /// <summary>The entity types of an entity extraction (any words: "person", "medication", "date of birth"), separated by commas or lines.</summary>
+    [ObservableProperty]
+    public partial string EntityTypes { get; set; } = DefaultEntityTypes;
+
+    /// <summary>The entity types box is shown (an entity extraction model).</summary>
+    public bool ShowEntityTypes => Mode == ClassifyMode.Entities;
+
     /// <summary>The page is classifying (a run is queued or running).</summary>
     public bool IsRunning => Queue.IsBusy;
 
@@ -75,7 +86,7 @@ internal sealed partial class ClassifyPageViewModel : InferencePageViewModel
     public string RunText => Mode switch
     {
         ClassifyMode.ZeroShot when ParseCandidates(Candidates).Count > 0 => "Score labels",
-        ClassifyMode.Token => "Find entities",
+        ClassifyMode.Token or ClassifyMode.Entities => "Find entities",
         _ => "Classify",
     };
 
@@ -85,6 +96,7 @@ internal sealed partial class ClassifyPageViewModel : InferencePageViewModel
         ClassifyMode.Text => "Text classification: the labels of the model (sentiment, topic, ...) with their scores.",
         ClassifyMode.ZeroShot => "Zero-shot classification: type candidate labels and the model scores how well each fits the text; without labels it classifies with its own labels.",
         ClassifyMode.Token => "Token classification: the entities (people, places, organizations, ...) the text contains, highlighted in it.",
+        ClassifyMode.Entities => "Entity extraction: type the entity types to look for (any words, e.g. person, medication, date of birth) and the model finds them in the text.",
         _ => "Load a text classification model to classify text.",
     };
 
@@ -117,7 +129,9 @@ internal sealed partial class ClassifyPageViewModel : InferencePageViewModel
     public partial string ResultSummary { get; set; } = "";
 
     /// <summary>Why <see cref="RunCommand"/> cannot run, for the hint under the button; empty when it can.</summary>
-    public string RunHint => !HasModel ? "Load a text classification model first." : string.IsNullOrWhiteSpace(InputText) ? "Type some text first." : "";
+    public string RunHint => !HasModel ? "Load a text classification model first."
+        : string.IsNullOrWhiteSpace(InputText) ? "Type some text first."
+        : Mode == ClassifyMode.Entities && ParseCandidates(EntityTypes).Count == 0 ? "Type the entity types to look for." : "";
 
     /// <summary>The labels of a candidate list: separated by commas or lines, trimmed, without duplicates.</summary>
     /// <param name="text">The text the user typed.</param>
@@ -147,6 +161,12 @@ internal sealed partial class ClassifyPageViewModel : InferencePageViewModel
         RunCommand.NotifyCanExecuteChanged();
     }
 
+    partial void OnEntityTypesChanged(string value)
+    {
+        OnPropertyChanged(nameof(RunHint));
+        RunCommand.NotifyCanExecuteChanged();
+    }
+
     private void ApplyMode()
     {
         Mode = SelectedModel?.Kind switch
@@ -154,6 +174,7 @@ internal sealed partial class ClassifyPageViewModel : InferencePageViewModel
             ModelKinds.TextClassification => ClassifyMode.Text,
             ModelKinds.ZeroShotClassification => ClassifyMode.ZeroShot,
             ModelKinds.TokenClassification => ClassifyMode.Token,
+            ModelKinds.EntityExtraction => ClassifyMode.Entities,
             _ => ClassifyMode.None,
         };
         bool labels = Mode is ClassifyMode.Text or ClassifyMode.ZeroShot or ClassifyMode.None;
@@ -162,10 +183,14 @@ internal sealed partial class ClassifyPageViewModel : InferencePageViewModel
         Panel.SetVisible("template", Mode == ClassifyMode.ZeroShot);
         Panel.SetVisible("multilabel", Mode == ClassifyMode.ZeroShot);
         Panel.SetVisible("aggregation", Mode == ClassifyMode.Token);
+        Panel.SetVisible("threshold", Mode == ClassifyMode.Entities);
+        Panel.SetVisible("nested", Mode == ClassifyMode.Entities);
+        Panel.SetVisible("multitype", Mode == ClassifyMode.Entities);
         OnPropertyChanged(nameof(Mode));
         OnPropertyChanged(nameof(RunText));
         OnPropertyChanged(nameof(ModeDescription));
         OnPropertyChanged(nameof(ShowCandidates));
+        OnPropertyChanged(nameof(ShowEntityTypes));
         OnPropertyChanged(nameof(RunHint));
         RunCommand.NotifyCanExecuteChanged();
     }
@@ -180,7 +205,8 @@ internal sealed partial class ClassifyPageViewModel : InferencePageViewModel
         ResultMode = "";
     }
 
-    private bool CanRun() => HasModel && Mode != ClassifyMode.None && !string.IsNullOrWhiteSpace(InputText);
+    private bool CanRun() => HasModel && Mode != ClassifyMode.None && !string.IsNullOrWhiteSpace(InputText)
+        && (Mode != ClassifyMode.Entities || ParseCandidates(EntityTypes).Count > 0);
 
     /// <summary>Classifies the text with the chosen model and the current parameters.</summary>
     [RelayCommand(CanExecute = nameof(CanRun))]
@@ -189,7 +215,12 @@ internal sealed partial class ClassifyPageViewModel : InferencePageViewModel
         var model = SelectedModel!;
         string text = InputText;
         var mode = Mode;
-        var candidates = mode == ClassifyMode.ZeroShot ? ParseCandidates(Candidates) : [];
+        var candidates = mode switch
+        {
+            ClassifyMode.ZeroShot => ParseCandidates(Candidates),
+            ClassifyMode.Entities => ParseCandidates(EntityTypes),
+            _ => [],
+        };
         var options = Panel.Options;
         var values = Panel.Snapshot();
         string title = text.Length <= TitleLength ? text : text[..TitleLength].TrimEnd() + "…";
@@ -225,6 +256,23 @@ internal sealed partial class ClassifyPageViewModel : InferencePageViewModel
                         Text = text,
                         Model = model.Id,
                         Tokens = result.TokenCount,
+                        Entities = [.. result.Entities.Select(entity => new ClassificationEntityRecord(entity.Label, entity.Score, entity.Text, entity.Start, entity.End))],
+                    };
+                    break;
+                }
+
+                case ClassifyMode.Entities:
+                {
+                    using var lease = await model.AcquireClientAsync<IEntityExtractor>(token).ConfigureAwait(false);
+                    context.Report(null, "Finding entities");
+                    var result = (await lease.Client.ExtractAsync([text], candidates, options.Entities, token).ConfigureAwait(false))[0];
+                    file = new ClassificationResultFile
+                    {
+                        Mode = "entities",
+                        Text = text,
+                        Model = model.Id,
+                        Tokens = result.TokenCount,
+                        Candidates = [.. candidates],
                         Entities = [.. result.Entities.Select(entity => new ClassificationEntityRecord(entity.Label, entity.Score, entity.Text, entity.Start, entity.End))],
                     };
                     break;
@@ -268,7 +316,7 @@ internal sealed partial class ClassifyPageViewModel : InferencePageViewModel
         if (file is not null)
         {
             metadata["tokens"] = file.Tokens.ToString(CultureInfo.InvariantCulture);
-            preview = file.Mode == "token"
+            preview = IsEntityResult(file)
                 ? $"{file.Entities.Count} entities"
                 : file.Labels.Count > 0 ? $"{file.Labels[0].Label} {VisionRowViewModel.Percent(file.Labels[0].Score)}" : "";
             var shown = file;
@@ -284,7 +332,7 @@ internal sealed partial class ClassifyPageViewModel : InferencePageViewModel
             var input = new Dictionary<string, string> { ["text"] = text };
             if (candidates.Count > 0)
             {
-                input["labels"] = string.Join(", ", candidates);
+                input[mode == ClassifyMode.Entities ? "entity types" : "labels"] = string.Join(", ", candidates);
             }
 
             var record = new RunRecord
@@ -346,7 +394,15 @@ internal sealed partial class ClassifyPageViewModel : InferencePageViewModel
         var file = PageJson.Read(path, StudioJsonContext.Default.ClassificationResultFile);
         Panel.Apply(record.Options);
         InputText = file.Text;
-        Candidates = string.Join(", ", file.Candidates);
+        if (file.Mode == "entities")
+        {
+            EntityTypes = string.Join(", ", file.Candidates);
+        }
+        else
+        {
+            Candidates = string.Join(", ", file.Candidates);
+        }
+
         Notice = "";
         Show(file, record.Seconds);
     }
@@ -357,12 +413,14 @@ internal sealed partial class ClassifyPageViewModel : InferencePageViewModel
         Rows.Clear();
         Entities.Clear();
         Segments = [];
-        if (file.Mode == "token")
+        if (IsEntityResult(file))
         {
+            bool tagged = file.Mode == "token";
             var colors = new Dictionary<string, string>(StringComparer.Ordinal);
             string ColorOf(string label)
             {
-                string group = EntityGroup(label);
+                // A token classifier's B- / I- pieces of one type share a color; extracted entity types are whatever the user typed.
+                string group = tagged ? EntityGroup(label) : label;
                 if (!colors.TryGetValue(group, out string? color))
                 {
                     color = $"#{ImageAnnotator.ColorOf(colors.Count):X6}";
@@ -392,6 +450,8 @@ internal sealed partial class ClassifyPageViewModel : InferencePageViewModel
             ResultMode = "labels";
         }
     }
+
+    private static bool IsEntityResult(ClassificationResultFile file) => file.Mode is "token" or "entities";
 
     /// <summary>The group an entity label belongs to: the label without its <c>B-</c> or <c>I-</c> prefix, so the pieces of one entity type share a color.</summary>
     /// <param name="label">The entity label.</param>
@@ -462,6 +522,9 @@ internal sealed partial class ClassifyPageViewModel : InferencePageViewModel
                 [.. Enum.GetValues<ClassifierScoring>().Select(scoring => new ParameterChoice(scoring.ToString(), scoring.ToString()))], nameof(ClassifierScoring.Auto)),
             new TextParameterViewModel("template", "Hypothesis template", "The sentence each candidate label is put into; {} stands for the label.", ZeroShotClassificationOptions.DefaultHypothesisTemplate, ZeroShotClassificationOptions.DefaultHypothesisTemplate),
             new BoolParameterViewModel("multilabel", "Multi-label", "Score every label on its own (several can be true) instead of sharing one probability among them.", false),
+            new NumberParameterViewModel("threshold", "Threshold", "Entities whose score is not above this are dropped; lower finds more (and more doubtful) entities.", 0.05, 0.95, 0.05, 0.5),
+            new BoolParameterViewModel("nested", "Nested entities", "Allow an entity inside another one (\"New York\" in \"University of New York\"); off keeps entities apart.", false),
+            new BoolParameterViewModel("multitype", "Several types per span", "Let the same words be an entity of several types at once.", false),
             new ChoiceParameterViewModel("aggregation", "Aggregation", "How tokens become entities: None lists every token, Simple joins neighbours of one entity, First, Average and Max pick the score of its sub-words.",
                 [.. Enum.GetValues<TokenAggregation>().Select(aggregation => new ParameterChoice(aggregation.ToString(), aggregation.ToString()))], nameof(TokenAggregation.Simple)),
         ];
@@ -473,7 +536,8 @@ internal sealed partial class ClassifyPageViewModel : InferencePageViewModel
                 new TextClassificationOptions { TopK = panel.GetInt("topk"), Scoring = scoring },
                 new ZeroShotClassificationOptions { HypothesisTemplate = template.Length > 0 ? template : ZeroShotClassificationOptions.DefaultHypothesisTemplate, MultiLabel = panel.GetBool("multilabel") },
                 new TokenClassificationOptions { Aggregation = Enum.Parse<TokenAggregation>(panel.GetChoice("aggregation")) },
-                panel.GetInt("topk"));
+                panel.GetInt("topk"),
+                new EntityExtractionOptions { Threshold = (float)panel.GetNumber("threshold"), Flat = !panel.GetBool("nested"), MultiLabel = panel.GetBool("multitype") });
         });
     }
 }

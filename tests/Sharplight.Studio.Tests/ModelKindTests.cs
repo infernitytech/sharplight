@@ -83,6 +83,9 @@ public sealed class ModelKindTests
     // An encoder with the token classification graph is a token classifier.
     [InlineData(ModelKinds.TextGeneration, "classify_tokens", "bert-ner", null, ModelKinds.TokenClassification)]
     [InlineData(ModelKinds.TextGeneration, "decode classify_tokens", "odd", null, ModelKinds.TextGeneration)]
+    // GLiNER (an encoder with the extract_entities graph) extracts entities (#833).
+    [InlineData(ModelKinds.TextGeneration, "extract_entities", "gliner_small-v2.1", null, ModelKinds.EntityExtraction)]
+    [InlineData(ModelKinds.TextGeneration, "embed extract_entities", "gliner", null, ModelKinds.EntityExtraction)]
     public void Inspector_KindOfAPackage_IsItsDeclaredKind_RefinedOnlyByWhatTheGraphsProve(string declared, string graphs, string name, string? generalName, string expected)
         => Assert.Equal(expected, ModelInspector.KindOf(declared, graphs.Split(' ').ToHashSet(), name, generalName));
 
@@ -151,6 +154,22 @@ public sealed class ModelKindTests
         {
             Assert.True(Sharplight.Hosting.Loaders.TaskKindClients.Handles(kind), kind);
         }
+    }
+
+    /// <summary>A GLiNER folder (gliner_config.json and the weights, no config.json) is an entity extraction model before it is loaded (#833).</summary>
+    [Fact]
+    public void Inspector_RecognizesGlinerFolders()
+    {
+        using var dir = new TempDir();
+        string folder = dir.File("gliner_small-v2.1");
+        Directory.CreateDirectory(folder);
+        File.WriteAllText(Path.Combine(folder, "gliner_config.json"), """{"model_name": "microsoft/deberta-v3-small", "span_mode": "markerV0"}""");
+        File.WriteAllBytes(Path.Combine(folder, "pytorch_model.bin"), [1, 2, 3]);
+
+        Assert.Equal(ModelKinds.EntityExtraction, ModelInspector.Inspect(folder).Kind);
+        Assert.True(Sharplight.Hosting.Loaders.TaskKindClients.Handles(ModelKinds.EntityExtraction));
+        Assert.True(ModelKindCatalog.For(ModelKinds.EntityExtraction).Runnable);
+        Assert.Equal("Entity extraction", ModelKindCatalog.For(ModelKinds.EntityExtraction).Title);
     }
 
     [Fact]

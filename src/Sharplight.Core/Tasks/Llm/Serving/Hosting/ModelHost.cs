@@ -778,7 +778,7 @@ public sealed class ModelHost : IDisposable
             var req = p.Requirements[i];
             while (true)
             {
-                long avail = req.Domain.GetMemoryInfo().Available - _opt.ReserveBytes;
+                long avail = req.Domain.PlacementAvailable - _opt.ReserveBytes;
                 if (avail >= req.Bytes)
                 {
                     break;
