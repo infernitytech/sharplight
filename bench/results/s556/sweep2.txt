@@ -1,0 +1,328 @@
+seg m350 T=2048 cuda default r1 state=75.6 prep=32.4 qk=2.7 segpass=3.8 segfix=27.0 | best 16 ms = 131101.4 tok/s median of 5: 15.7 ms = 130730.6 tok/s 
+seg m350 T=2048 cuda 32x4 S=1 r1 state=254.3 prep=32.2 qk=2.6 segpass= segfix= | best 19 ms = 106123.9 tok/s median of 5: 19.4 ms = 105589.3 tok/s 
+seg m350 T=2048 cuda 32x4 S=2 r1 state=129.5 prep=32.4 qk=2.7 segpass=3.4 segfix=27.1 | best 17 ms = 119335.5 tok/s median of 5: 17.2 ms = 119005.4 tok/s 
+seg m350 T=2048 cuda 32x4 S=3 r1 state=92.0 prep=32.0 qk=2.6 segpass=3.8 segfix=27.2 | best 16 ms = 127659.3 tok/s median of 5: 16.1 ms = 127329.1 tok/s 
+seg m350 T=2048 cuda 32x4 S=4 r1 state=86.6 prep=32.4 qk=2.7 segpass=4.4 segfix=27.1 | best 16 ms = 128789.6 tok/s median of 5: 17.1 ms = 119565.4 tok/s 
+seg m350 T=2048 cuda 32x8 S=1 r1 state=216.8 prep=32.2 qk=2.7 segpass= segfix= | best 18 ms = 112049.1 tok/s median of 5: 18.3 ms = 111881.4 tok/s 
+seg m350 T=2048 cuda 32x8 S=2 r1 state=104.6 prep=32.5 qk=2.6 segpass=3.0 segfix=26.6 | best 18 ms = 116504.6 tok/s median of 5: 17.7 ms = 115584.8 tok/s 
+seg m350 T=2048 cuda 32x8 S=3 r1 state=75.6 prep=32.4 qk=2.6 segpass=3.8 segfix=26.8 | best 15 ms = 132471.7 tok/s median of 5: 15.5 ms = 131764.3 tok/s 
+seg m350 T=2048 cuda 32x8 S=4 r1 state=106.3 prep=32.4 qk=2.7 segpass=4.7 segfix=27.0 | best 16 ms = 124187.4 tok/s median of 5: 16.5 ms = 123761.2 tok/s 
+seg m350 T=2048 cuda 16x8 S=1 r1 state=159.5 prep=32.4 qk=2.8 segpass= segfix= | best 17 ms = 122816.4 tok/s median of 5: 16.7 ms = 122646.5 tok/s 
+seg m350 T=2048 cuda 16x8 S=2 r1 state=161.4 prep=32.4 qk=2.6 segpass=3.0 segfix=26.7 | best 18 ms = 114357.8 tok/s median of 5: 18.0 ms = 114007.7 tok/s 
+seg m350 T=2048 cuda 16x8 S=3 r1 state=113.2 prep=32.0 qk=2.7 segpass=3.8 segfix=27.0 | best 18 ms = 114841.3 tok/s median of 5: 18.1 ms = 113117.3 tok/s 
+seg m350 T=2048 cuda 16x8 S=4 r1 state=122.8 prep=32.4 qk=2.7 segpass=4.4 segfix=27.6 | best 18 ms = 112999.3 tok/s median of 5: 18.2 ms = 112690.9 tok/s 
+seg m350 T=2048 vulkan default r1 state=71.6 prep=28.7 qk=4.1 segpass=4.1 segfix=34.8 | best 23 ms = 88790.6 tok/s median of 5: 23.2 ms = 88126.6 tok/s 
+seg m350 T=2048 vulkan 32x4 S=1 r1 state=260.1 prep=28.7 qk=4.1 segpass= segfix= | best 27 ms = 75373.4 tok/s median of 5: 27.8 ms = 73656.6 tok/s 
+seg m350 T=2048 vulkan 32x4 S=2 r1 state=124.9 prep=28.7 qk=4.1 segpass=4.1 segfix=32.7 | best 24 ms = 83642.4 tok/s median of 5: 24.6 ms = 83099.0 tok/s 
+seg m350 T=2048 vulkan 32x4 S=3 r1 state=90.1 prep=30.7 qk=4.1 segpass=3.8 segfix=33.8 | best 23 ms = 88846.5 tok/s median of 5: 23.6 ms = 86824.5 tok/s 
+seg m350 T=2048 vulkan 32x4 S=4 r1 state=84.0 prep=30.7 qk=4.1 segpass=4.1 segfix=33.8 | best 23 ms = 88899.3 tok/s median of 5: 23.3 ms = 88075.4 tok/s 
+seg m350 T=2048 vulkan 32x8 S=1 r1 state=196.6 prep=28.7 qk=4.1 segpass= segfix= | best 25 ms = 82025.6 tok/s median of 5: 25.2 ms = 81415.9 tok/s 
+seg m350 T=2048 vulkan 32x8 S=2 r1 state=98.3 prep=28.7 qk=4.1 segpass=4.1 segfix=32.8 | best 23 ms = 87198.3 tok/s median of 5: 23.9 ms = 85787.3 tok/s 
+seg m350 T=2048 vulkan 32x8 S=3 r1 state=71.6 prep=28.7 qk=4.1 segpass=4.1 segfix=34.8 | best 22 ms = 91318.5 tok/s median of 5: 22.9 ms = 89289.6 tok/s 
+seg m350 T=2048 vulkan 32x8 S=4 r1 state=100.4 prep=30.7 qk=4.1 segpass=4.1 segfix=32.8 | best 23 ms = 87744.1 tok/s median of 5: 23.7 ms = 86537.3 tok/s 
+seg m350 T=2048 vulkan 16x8 S=1 r1 state=163.8 prep=28.7 qk=4.1 segpass= segfix= | best 24 ms = 85879.4 tok/s median of 5: 24.3 ms = 84262.5 tok/s 
+seg m350 T=2048 vulkan 16x8 S=2 r1 state=170.0 prep=28.7 qk=4.1 segpass=4.1 segfix=32.7 | best 25 ms = 81249.5 tok/s median of 5: 25.4 ms = 80492.4 tok/s 
+seg m350 T=2048 vulkan 16x8 S=3 r1 state=118.8 prep=28.7 qk=4.1 segpass=4.1 segfix=32.8 | best 24 ms = 84801.2 tok/s median of 5: 24.6 ms = 83341.1 tok/s 
+seg m350 T=2048 vulkan 16x8 S=4 r1 state=131.1 prep=30.7 qk=4.1 segpass=4.1 segfix=34.8 | best 24 ms = 84897.2 tok/s median of 5: 24.7 ms = 83067.7 tok/s 
+seg m350 T=8192 cuda default r1 state=336.5 prep=98.9 qk=6.7 segpass=3.9 segfix=56.5 | best 50 ms = 164769.6 tok/s median of 5: 49.9 ms = 164131.2 tok/s 
+seg m350 T=8192 cuda 32x4 S=1 r1 state=1146.6 prep=94.4 qk=5.9 segpass= segfix= | best 71 ms = 114823.3 tok/s median of 5: 72.6 ms = 112796.0 tok/s 
+seg m350 T=8192 cuda 32x4 S=2 r1 state=560.0 prep=98.7 qk=6.7 segpass=3.1 segfix=53.1 | best 56 ms = 147103.7 tok/s median of 5: 56.1 ms = 145938.3 tok/s 
+seg m350 T=8192 cuda 32x4 S=3 r1 state=388.8 prep=100.1 qk=6.5 segpass=3.8 segfix=57.1 | best 51 ms = 160522.6 tok/s median of 5: 51.3 ms = 159695.3 tok/s 
+seg m350 T=8192 cuda 32x4 S=4 r1 state=356.3 prep=100.1 qk=6.8 segpass=4.5 segfix=59.1 | best 50 ms = 163404.7 tok/s median of 5: 50.8 ms = 161380.6 tok/s 
+seg m350 T=8192 cuda 32x8 S=1 r1 state=979.1 prep=98.8 qk=6.6 segpass= segfix= | best 67 ms = 122777.7 tok/s median of 5: 67.0 ms = 122312.7 tok/s 
+seg m350 T=8192 cuda 32x8 S=2 r1 state=472.0 prep=94.7 qk=6.4 segpass=3.7 segfix=52.5 | best 54 ms = 153010.0 tok/s median of 5: 53.7 ms = 152579.1 tok/s 
+seg m350 T=8192 cuda 32x8 S=3 r1 state=336.3 prep=98.8 qk=6.9 segpass=3.8 segfix=56.7 | best 49 ms = 167307.3 tok/s median of 5: 49.9 ms = 164043.4 tok/s 
+seg m350 T=8192 cuda 32x8 S=4 r1 state=469.4 prep=94.8 qk=6.6 segpass=4.6 segfix=58.4 | best 53 ms = 154149.3 tok/s median of 5: 53.6 ms = 152863.5 tok/s 
+seg m350 T=8192 cuda 16x8 S=1 r1 state=719.3 prep=94.5 qk=5.9 segpass= segfix= | best 58 ms = 140076.3 tok/s median of 5: 59.7 ms = 137131.0 tok/s 
+seg m350 T=8192 cuda 16x8 S=2 r1 state=706.5 prep=98.9 qk=6.9 segpass=3.8 segfix=53.3 | best 60 ms = 137235.3 tok/s median of 5: 60.2 ms = 135998.2 tok/s 
+seg m350 T=8192 cuda 16x8 S=3 r1 state=493.4 prep=98.8 qk=6.6 segpass=3.8 segfix=55.5 | best 54 ms = 151824.9 tok/s median of 5: 54.3 ms = 150807.2 tok/s 
+seg m350 T=8192 cuda 16x8 S=4 r1 state=540.7 prep=94.2 qk=6.0 segpass=4.8 segfix=57.1 | best 55 ms = 147803.3 tok/s median of 5: 55.9 ms = 146588.3 tok/s 
+seg m350 T=8192 vulkan default r1 state=301.1 prep=100.4 qk=6.1 segpass=4.1 segfix=67.6 | best 59 ms = 138085.9 tok/s median of 5: 59.8 ms = 136963.9 tok/s 
+seg m350 T=8192 vulkan 32x4 S=1 r1 state=1150.0 prep=94.2 qk=6.1 segpass= segfix= | best 83 ms = 99011.7 tok/s median of 5: 82.9 ms = 98830.7 tok/s 
+seg m350 T=8192 vulkan 32x4 S=2 r1 state=559.1 prep=98.3 qk=6.1 segpass=3.9 segfix=63.5 | best 66 ms = 124322.2 tok/s median of 5: 67.0 ms = 122336.4 tok/s 
+seg m350 T=8192 vulkan 32x4 S=3 r1 state=383.0 prep=100.4 qk=6.1 segpass=3.7 segfix=67.6 | best 61 ms = 134815.8 tok/s median of 5: 61.5 ms = 133252.7 tok/s 
+seg m350 T=8192 vulkan 32x4 S=4 r1 state=335.9 prep=100.3 qk=6.1 segpass=4.1 segfix=79.9 | best 60 ms = 137309.8 tok/s median of 5: 60.9 ms = 134576.8 tok/s 
+seg m350 T=8192 vulkan 32x8 S=1 r1 state=817.1 prep=94.0 qk=6.1 segpass= segfix= | best 72 ms = 114316.5 tok/s median of 5: 72.4 ms = 113165.0 tok/s 
+seg m350 T=8192 vulkan 32x8 S=2 r1 state=424.0 prep=98.3 qk=6.1 segpass=3.8 segfix=63.5 | best 62 ms = 131924.8 tok/s median of 5: 63.3 ms = 129514.7 tok/s 
+seg m350 T=8192 vulkan 32x8 S=3 r1 state=299.0 prep=96.3 qk=5.8 segpass=4.0 segfix=67.6 | best 59 ms = 139112.2 tok/s median of 5: 59.6 ms = 137507.6 tok/s 
+seg m350 T=8192 vulkan 32x8 S=4 r1 state=421.9 prep=98.3 qk=6.1 segpass=4.1 segfix=73.7 | best 63 ms = 130621.0 tok/s median of 5: 63.4 ms = 129246.8 tok/s 
+seg m350 T=8192 vulkan 16x8 S=1 r1 state=700.4 prep=94.2 qk=6.1 segpass= segfix= | best 68 ms = 120885.2 tok/s median of 5: 69.2 ms = 118304.6 tok/s 
+seg m350 T=8192 vulkan 16x8 S=2 r1 state=760.8 prep=106.5 qk=6.1 segpass=4.1 segfix=65.5 | best 68 ms = 121131.3 tok/s median of 5: 68.2 ms = 120146.2 tok/s 
+seg m350 T=8192 vulkan 16x8 S=3 r1 state=524.3 prep=104.4 qk=5.8 segpass=4.1 segfix=65.5 | best 61 ms = 134031.4 tok/s median of 5: 61.8 ms = 132577.9 tok/s 
+seg m350 T=8192 vulkan 16x8 S=4 r1 state=575.5 prep=106.5 qk=6.1 segpass=4.1 segfix=69.6 | best 63 ms = 130721.0 tok/s median of 5: 62.8 ms = 130382.7 tok/s 
+seg tiny T=2048 cuda default r1 state=122.6 prep=32.5 qk=3.8 segpass=4.7 segfix=25.1 | best 71 ms = 28907.6 tok/s median of 5: 74.3 ms = 27575.1 tok/s 
+seg tiny T=2048 cuda 32x4 S=1 r1 state=256.2 prep=32.8 qk=3.3 segpass= segfix= | best 74 ms = 27703.0 tok/s median of 5: 74.1 ms = 27620.4 tok/s 
+seg tiny T=2048 cuda 32x4 S=2 r1 state=168.2 prep=32.7 qk=3.8 segpass=3.8 segfix=24.3 | best 72 ms = 28317.4 tok/s median of 5: 72.8 ms = 28142.9 tok/s 
+seg tiny T=2048 cuda 32x4 S=3 r1 state=122.7 prep=32.5 qk=3.0 segpass=4.7 segfix=25.2 | best 73 ms = 27951.3 tok/s median of 5: 75.5 ms = 27115.6 tok/s 
+seg tiny T=2048 cuda 32x4 S=4 r1 state=155.4 prep=33.0 qk=3.0 segpass=5.6 segfix=25.2 | best 72 ms = 28439.7 tok/s median of 5: 72.6 ms = 28222.5 tok/s 
+seg tiny T=2048 cuda 32x8 S=1 r1 state=218.8 prep=32.6 qk=3.4 segpass= segfix= | best 72 ms = 28249.1 tok/s median of 5: 72.9 ms = 28093.5 tok/s 
+seg tiny T=2048 cuda 32x8 S=2 r1 state=210.9 prep=32.5 qk=3.0 segpass=3.8 segfix=24.3 | best 79 ms = 25958.4 tok/s median of 5: 80.5 ms = 25438.8 tok/s 
+seg tiny T=2048 cuda 32x8 S=3 r1 state=147.8 prep=32.7 qk=3.1 segpass=4.5 segfix=24.9 | best 77 ms = 26602.6 tok/s median of 5: 78.0 ms = 26264.8 tok/s 
+seg tiny T=2048 cuda 32x8 S=4 r1 state=162.3 prep=32.5 qk=3.1 segpass=5.9 segfix=25.2 | best 77 ms = 26517.3 tok/s median of 5: 79.0 ms = 25914.3 tok/s 
+seg tiny T=2048 cuda 16x8 S=1 r1 state=319.4 prep=32.8 qk=3.5 segpass= segfix= | best 82 ms = 24980.0 tok/s median of 5: 83.1 ms = 24636.2 tok/s 
+seg tiny T=2048 cuda 16x8 S=2 r1 state=245.4 prep=33.0 qk=3.1 segpass=3.8 segfix=24.3 | best 81 ms = 25315.4 tok/s median of 5: 81.5 ms = 25120.3 tok/s 
+seg tiny T=2048 cuda 16x8 S=3 r1 state=219.0 prep=32.4 qk=3.8 segpass=4.5 segfix=25.2 | best 79 ms = 25832.0 tok/s median of 5: 80.5 ms = 25448.8 tok/s 
+seg tiny T=2048 cuda 16x8 S=4 r1 state=208.7 prep=32.4 qk=3.2 segpass=5.5 segfix=24.9 | best 80 ms = 25517.8 tok/s median of 5: 80.8 ms = 25352.6 tok/s 
+seg tiny T=2048 vulkan default r1 state=116.8 prep=28.6 qk=3.1 segpass=4.1 segfix=34.8 | best 83 ms = 24698.0 tok/s median of 5: 85.7 ms = 23904.4 tok/s 
+seg tiny T=2048 vulkan 32x4 S=1 r1 state=234.5 prep=28.7 qk=4.1 segpass= segfix= | best 79 ms = 26058.5 tok/s median of 5: 80.9 ms = 25322.1 tok/s 
+seg tiny T=2048 vulkan 32x4 S=2 r1 state=157.7 prep=28.7 qk=4.1 segpass=4.1 segfix=32.7 | best 80 ms = 25485.8 tok/s median of 5: 81.9 ms = 24999.2 tok/s 
+seg tiny T=2048 vulkan 32x4 S=3 r1 state=118.8 prep=28.6 qk=3.1 segpass=4.1 segfix=34.8 | best 77 ms = 26436.9 tok/s median of 5: 78.7 ms = 26032.4 tok/s 
+seg tiny T=2048 vulkan 32x4 S=4 r1 state=147.5 prep=28.7 qk=3.7 segpass=6.1 segfix=33.8 | best 80 ms = 25736.5 tok/s median of 5: 80.0 ms = 25608.0 tok/s 
+seg tiny T=2048 vulkan 32x8 S=1 r1 state=198.7 prep=28.7 qk=4.1 segpass= segfix= | best 78 ms = 26150.6 tok/s median of 5: 79.6 ms = 25723.7 tok/s 
+seg tiny T=2048 vulkan 32x8 S=2 r1 state=196.6 prep=28.7 qk=4.1 segpass=4.1 segfix=32.7 | best 80 ms = 25706.7 tok/s median of 5: 81.0 ms = 25279.5 tok/s 
+seg tiny T=2048 vulkan 32x8 S=3 r1 state=137.2 prep=28.6 qk=4.1 segpass=4.1 segfix=34.8 | best 77 ms = 26502.4 tok/s median of 5: 79.0 ms = 25940.1 tok/s 
+seg tiny T=2048 vulkan 32x8 S=4 r1 state=151.6 prep=28.7 qk=4.1 segpass=6.1 segfix=32.7 | best 78 ms = 26264.4 tok/s median of 5: 79.5 ms = 25749.3 tok/s 
+seg tiny T=2048 vulkan 16x8 S=1 r1 state=323.6 prep=28.6 qk=3.6 segpass= segfix= | best 84 ms = 24455.9 tok/s median of 5: 84.9 ms = 24131.5 tok/s 
+seg tiny T=2048 vulkan 16x8 S=2 r1 state=258.0 prep=28.7 qk=4.1 segpass=4.1 segfix=32.7 | best 81 ms = 25176.7 tok/s median of 5: 83.3 ms = 24579.0 tok/s 
+seg tiny T=2048 vulkan 16x8 S=3 r1 state=229.4 prep=28.7 qk=4.1 segpass=4.1 segfix=33.8 | best 81 ms = 25333.4 tok/s median of 5: 82.6 ms = 24801.8 tok/s 
+seg tiny T=2048 vulkan 16x8 S=4 r1 state=217.1 prep=28.6 qk=4.1 segpass=6.1 segfix=32.7 | best 82 ms = 25085.7 tok/s median of 5: 82.2 ms = 24912.7 tok/s 
+seg tiny T=8192 cuda default r1 state=531.0 prep=94.1 qk=8.0 segpass= segfix=92.6 | best 251 ms = 32625.4 tok/s median of 5: 257.8 ms = 31777.0 tok/s 
+seg tiny T=8192 cuda 32x4 S=1 r1 state=1180.2 prep=94.1 qk=7.4 segpass= segfix= | best 267 ms = 30663.9 tok/s median of 5: 272.0 ms = 30115.9 tok/s 
+seg tiny T=8192 cuda 32x4 S=2 r1 state=716.6 prep=96.0 qk=8.0 segpass= segfix=82.6 | best 258 ms = 31786.0 tok/s median of 5: 264.2 ms = 31007.4 tok/s 
+seg tiny T=8192 cuda 32x4 S=3 r1 state=540.5 prep=94.5 qk=6.8 segpass= segfix=92.5 | best 252 ms = 32493.1 tok/s median of 5: 258.7 ms = 31670.6 tok/s 
+seg tiny T=8192 cuda 32x4 S=4 r1 state=702.5 prep=94.7 qk=7.9 segpass= segfix=108.6 | best 250 ms = 32732.8 tok/s median of 5: 250.8 ms = 32661.3 tok/s 
+seg tiny T=8192 cuda 32x8 S=1 r1 state=1014.0 prep=102.9 qk=8.0 segpass= segfix= | best 248 ms = 33029.6 tok/s median of 5: 255.5 ms = 32066.1 tok/s 
+seg tiny T=8192 cuda 32x8 S=2 r1 state=976.7 prep=102.8 qk=8.1 segpass= segfix=79.0 | best 252 ms = 32493.7 tok/s median of 5: 257.3 ms = 31835.0 tok/s 
+seg tiny T=8192 cuda 32x8 S=3 r1 state=699.1 prep=94.7 qk=8.2 segpass= segfix=84.7 | best 248 ms = 33071.6 tok/s median of 5: 250.6 ms = 32685.6 tok/s 
+seg tiny T=8192 cuda 32x8 S=4 r1 state=764.4 prep=94.6 qk=8.2 segpass= segfix=110.4 | best 251 ms = 32648.8 tok/s median of 5: 257.6 ms = 31796.0 tok/s 
+seg tiny T=8192 cuda 16x8 S=1 r1 state=1489.2 prep=94.7 qk=8.0 segpass= segfix= | best 270 ms = 30363.9 tok/s median of 5: 274.3 ms = 29862.6 tok/s 
+seg tiny T=8192 cuda 16x8 S=2 r1 state=1116.7 prep=106.2 qk=8.0 segpass= segfix=74.3 | best 259 ms = 31642.6 tok/s median of 5: 264.1 ms = 31017.9 tok/s 
+seg tiny T=8192 cuda 16x8 S=3 r1 state=1008.3 prep=106.2 qk=8.5 segpass= segfix=83.7 | best 256 ms = 31964.0 tok/s median of 5: 267.6 ms = 30609.0 tok/s 
+seg tiny T=8192 cuda 16x8 S=4 r1 state=948.8 prep=95.3 qk=8.4 segpass=7.6 segfix=111.1 | best 271 ms = 30265.1 tok/s median of 5: 275.8 ms = 29703.0 tok/s 
+seg tiny T=8192 vulkan default r1 state=497.7 prep=96.2 qk=6.2 segpass= segfix=141.3 | best 260 ms = 31474.9 tok/s median of 5: 269.4 ms = 30408.9 tok/s 
+seg tiny T=8192 vulkan 32x4 S=1 r1 state=1169.4 prep=98.3 qk=8.2 segpass= segfix= | best 276 ms = 29693.0 tok/s median of 5: 282.7 ms = 28980.1 tok/s 
+seg tiny T=8192 vulkan 32x4 S=2 r1 state=691.2 prep=96.3 qk=8.2 segpass= segfix=116.7 | best 265 ms = 30879.3 tok/s median of 5: 274.8 ms = 29812.3 tok/s 
+seg tiny T=8192 vulkan 32x4 S=3 r1 state=495.6 prep=98.3 qk=8.2 segpass= segfix=139.3 | best 261 ms = 31381.7 tok/s median of 5: 269.8 ms = 30367.0 tok/s 
+seg tiny T=8192 vulkan 32x4 S=4 r1 state=684.0 prep=96.3 qk=7.7 segpass= segfix=155.6 | best 267 ms = 30677.4 tok/s median of 5: 275.0 ms = 29787.6 tok/s 
+seg tiny T=8192 vulkan 32x8 S=1 r1 state=841.7 prep=98.3 qk=8.2 segpass= segfix= | best 266 ms = 30816.7 tok/s median of 5: 274.0 ms = 29895.2 tok/s 
+seg tiny T=8192 vulkan 32x8 S=2 r1 state=866.3 prep=96.3 qk=8.2 segpass= segfix=108.5 | best 271 ms = 30270.8 tok/s median of 5: 277.8 ms = 29483.7 tok/s 
+seg tiny T=8192 vulkan 32x8 S=3 r1 state=602.1 prep=96.3 qk=6.1 segpass= segfix=116.7 | best 263 ms = 31168.7 tok/s median of 5: 272.3 ms = 30082.2 tok/s 
+seg tiny T=8192 vulkan 32x8 S=4 r1 state=667.6 prep=100.4 qk=8.2 segpass= segfix=153.6 | best 265 ms = 30931.4 tok/s median of 5: 274.6 ms = 29834.8 tok/s 
+seg tiny T=8192 vulkan 16x8 S=1 r1 state=1452.0 prep=94.2 qk=8.2 segpass= segfix= | best 287 ms = 28520.9 tok/s median of 5: 293.6 ms = 27900.9 tok/s 
+seg tiny T=8192 vulkan 16x8 S=2 r1 state=1172.5 prep=98.3 qk=6.1 segpass= segfix=100.4 | best 283 ms = 28934.2 tok/s median of 5: 290.4 ms = 28209.8 tok/s 
+seg tiny T=8192 vulkan 16x8 S=3 r1 state=1043.5 prep=96.3 qk=7.8 segpass= segfix=116.7 | best 280 ms = 29264.9 tok/s median of 5: 288.2 ms = 28428.9 tok/s 
+seg tiny T=8192 vulkan 16x8 S=4 r1 state=991.2 prep=96.2 qk=6.1 segpass= segfix=159.7 | best 280 ms = 29276.7 tok/s median of 5: 288.7 ms = 28370.6 tok/s 
+seg m350 T=2048 cuda default r2 state=75.6 prep=32.1 qk=2.6 segpass=3.8 segfix=27.0 | best 17 ms = 122466.1 tok/s median of 5: 16.9 ms = 121050.2 tok/s 
+seg m350 T=2048 cuda 32x4 S=1 r2 state=253.8 prep=32.0 qk=2.6 segpass= segfix= | best 21 ms = 99510.7 tok/s median of 5: 20.7 ms = 99117.2 tok/s 
+seg m350 T=2048 cuda 32x4 S=2 r2 state=130.8 prep=32.4 qk=2.8 segpass=2.8 segfix=26.6 | best 18 ms = 112315.2 tok/s median of 5: 18.5 ms = 110978.0 tok/s 
+seg m350 T=2048 cuda 32x4 S=3 r2 state=92.0 prep=32.2 qk=2.8 segpass=3.8 segfix=26.8 | best 17 ms = 118556.9 tok/s median of 5: 17.4 ms = 117644.4 tok/s 
+seg m350 T=2048 cuda 32x4 S=4 r2 state=86.2 prep=32.5 qk=2.7 segpass=4.5 segfix=27.2 | best 17 ms = 119866.3 tok/s median of 5: 17.3 ms = 118314.5 tok/s 
+seg m350 T=2048 cuda 32x8 S=1 r2 state=216.8 prep=32.4 qk=2.7 segpass= segfix= | best 19 ms = 105997.0 tok/s median of 5: 19.6 ms = 104524.5 tok/s 
+seg m350 T=2048 cuda 32x8 S=2 r2 state=104.5 prep=32.2 qk=2.9 segpass=3.0 segfix=26.6 | best 18 ms = 116650.6 tok/s median of 5: 17.7 ms = 115746.1 tok/s 
+seg m350 T=2048 cuda 32x8 S=3 r2 state=76.1 prep=32.5 qk=2.6 segpass=3.8 segfix=27.0 | best 17 ms = 118753.6 tok/s median of 5: 17.3 ms = 118467.8 tok/s 
+seg m350 T=2048 cuda 32x8 S=4 r2 state=106.2 prep=32.0 qk=2.7 segpass=4.4 segfix=27.2 | best 17 ms = 117116.2 tok/s median of 5: 17.9 ms = 114124.6 tok/s 
+seg m350 T=2048 cuda 16x8 S=1 r2 state=159.4 prep=32.5 qk=2.7 segpass= segfix= | best 18 ms = 114723.6 tok/s median of 5: 17.9 ms = 114310.0 tok/s 
+seg m350 T=2048 cuda 16x8 S=2 r2 state=161.5 prep=32.1 qk=2.6 segpass=2.7 segfix=26.6 | best 19 ms = 107680.7 tok/s median of 5: 19.4 ms = 105475.7 tok/s 
+seg m350 T=2048 cuda 16x8 S=3 r2 state=112.7 prep=32.4 qk=2.6 segpass=3.8 segfix=26.8 | best 18 ms = 115117.6 tok/s median of 5: 17.9 ms = 114143.7 tok/s 
+seg m350 T=2048 cuda 16x8 S=4 r2 state=122.7 prep=32.0 qk=2.7 segpass=4.4 segfix=27.2 | best 18 ms = 114127.8 tok/s median of 5: 18.3 ms = 111858.8 tok/s 
+seg m350 T=2048 vulkan default r2 state=71.7 prep=28.7 qk=4.1 segpass=4.1 segfix=34.8 | best 22 ms = 91132.0 tok/s median of 5: 22.7 ms = 90388.3 tok/s 
+seg m350 T=2048 vulkan 32x4 S=1 r2 state=260.1 prep=28.7 qk=4.1 segpass= segfix= | best 26 ms = 79959.1 tok/s median of 5: 26.3 ms = 77932.7 tok/s 
+seg m350 T=2048 vulkan 32x4 S=2 r2 state=124.9 prep=29.7 qk=4.1 segpass=4.1 segfix=32.8 | best 23 ms = 89442.1 tok/s median of 5: 24.0 ms = 85407.0 tok/s 
+seg m350 T=2048 vulkan 32x4 S=3 r2 state=90.1 prep=30.7 qk=4.1 segpass=3.7 segfix=33.8 | best 22 ms = 93809.0 tok/s median of 5: 21.9 ms = 93496.3 tok/s 
+seg m350 T=2048 vulkan 32x4 S=4 r2 state=84.0 prep=28.7 qk=4.1 segpass=4.1 segfix=33.7 | best 22 ms = 94899.2 tok/s median of 5: 21.7 ms = 94318.8 tok/s 
+seg m350 T=2048 vulkan 32x8 S=1 r2 state=196.6 prep=28.7 qk=4.1 segpass= segfix= | best 24 ms = 86641.6 tok/s median of 5: 23.7 ms = 86266.8 tok/s 
+seg m350 T=2048 vulkan 32x8 S=2 r2 state=98.3 prep=28.7 qk=3.6 segpass=4.1 segfix=32.7 | best 22 ms = 93454.5 tok/s median of 5: 22.1 ms = 92794.4 tok/s 
+seg m350 T=2048 vulkan 32x8 S=3 r2 state=71.7 prep=28.7 qk=4.1 segpass=4.1 segfix=34.8 | best 22 ms = 92775.9 tok/s median of 5: 22.6 ms = 90790.6 tok/s 
+seg m350 T=2048 vulkan 32x8 S=4 r2 state=100.4 prep=28.7 qk=4.1 segpass=4.1 segfix=33.8 | best 22 ms = 92493.9 tok/s median of 5: 22.2 ms = 92190.0 tok/s 
+seg m350 T=2048 vulkan 16x8 S=1 r2 state=163.8 prep=28.7 qk=4.1 segpass= segfix= | best 22 ms = 92258.1 tok/s median of 5: 22.3 ms = 91753.4 tok/s 
+seg m350 T=2048 vulkan 16x8 S=2 r2 state=172.0 prep=28.7 qk=4.1 segpass=4.1 segfix=32.7 | best 24 ms = 85276.1 tok/s median of 5: 24.2 ms = 84769.6 tok/s 
+seg m350 T=2048 vulkan 16x8 S=3 r2 state=120.8 prep=28.7 qk=4.1 segpass=4.1 segfix=33.8 | best 23 ms = 90573.4 tok/s median of 5: 22.7 ms = 90354.0 tok/s 
+seg m350 T=2048 vulkan 16x8 S=4 r2 state=131.1 prep=30.7 qk=3.1 segpass=4.1 segfix=34.8 | best 24 ms = 85223.6 tok/s median of 5: 24.6 ms = 83405.6 tok/s 
+seg m350 T=8192 cuda default r2 state=337.9 prep=94.0 qk=6.6 segpass=3.8 segfix=56.6 | best 49 ms = 167764.0 tok/s median of 5: 50.2 ms = 163118.7 tok/s 
+seg m350 T=8192 cuda 32x4 S=1 r2 state=1144.5 prep=98.8 qk=6.3 segpass= segfix= | best 71 ms = 115338.5 tok/s median of 5: 72.4 ms = 113078.1 tok/s 
+seg m350 T=8192 cuda 32x4 S=2 r2 state=563.7 prep=94.9 qk=6.2 segpass=3.6 segfix=53.2 | best 56 ms = 145796.0 tok/s median of 5: 56.4 ms = 145211.4 tok/s 
+seg m350 T=8192 cuda 32x4 S=3 r2 state=387.9 prep=94.8 qk=6.7 segpass=3.8 segfix=56.5 | best 51 ms = 160693.0 tok/s median of 5: 51.3 ms = 159790.0 tok/s 
+seg m350 T=8192 cuda 32x4 S=4 r2 state=358.2 prep=94.8 qk=6.3 segpass=4.5 segfix=58.6 | best 50 ms = 162809.7 tok/s median of 5: 50.7 ms = 161617.1 tok/s 
+seg m350 T=8192 cuda 32x8 S=1 r2 state=977.4 prep=95.3 qk=6.6 segpass= segfix= | best 66 ms = 123196.5 tok/s median of 5: 66.6 ms = 122914.0 tok/s 
+seg m350 T=8192 cuda 32x8 S=2 r2 state=475.3 prep=100.1 qk=6.8 segpass=3.7 segfix=52.7 | best 53 ms = 154075.9 tok/s median of 5: 53.7 ms = 152552.6 tok/s 
+seg m350 T=8192 cuda 32x8 S=3 r2 state=336.5 prep=99.0 qk=6.7 segpass=3.9 segfix=56.5 | best 50 ms = 164969.7 tok/s median of 5: 50.0 ms = 163888.5 tok/s 
+seg m350 T=8192 cuda 32x8 S=4 r2 state=466.9 prep=97.1 qk=6.0 segpass=4.4 segfix=57.9 | best 53 ms = 153806.6 tok/s median of 5: 53.5 ms = 153245.0 tok/s 
+seg m350 T=8192 cuda 16x8 S=1 r2 state=717.7 prep=94.2 qk=6.1 segpass= segfix= | best 59 ms = 139837.5 tok/s median of 5: 59.4 ms = 137998.0 tok/s 
+seg m350 T=8192 cuda 16x8 S=2 r2 state=708.4 prep=100.1 qk=6.6 segpass=3.7 segfix=53.8 | best 60 ms = 135798.7 tok/s median of 5: 61.3 ms = 133697.4 tok/s 
+seg m350 T=8192 cuda 16x8 S=3 r2 state=493.2 prep=94.8 qk=6.7 segpass=3.8 segfix=55.2 | best 54 ms = 151589.7 tok/s median of 5: 55.1 ms = 148684.0 tok/s 
+seg m350 T=8192 cuda 16x8 S=4 r2 state=539.7 prep=94.8 qk=6.6 segpass=5.2 segfix=57.6 | best 55 ms = 148148.1 tok/s median of 5: 56.2 ms = 145638.1 tok/s 
+seg m350 T=8192 vulkan default r2 state=299.0 prep=98.3 qk=5.8 segpass=4.0 segfix=69.6 | best 60 ms = 137259.0 tok/s median of 5: 59.8 ms = 136896.1 tok/s 
+seg m350 T=8192 vulkan 32x4 S=1 r2 state=1151.0 prep=94.2 qk=6.1 segpass= segfix= | best 82 ms = 99554.2 tok/s median of 5: 82.5 ms = 99315.7 tok/s 
+seg m350 T=8192 vulkan 32x4 S=2 r2 state=553.0 prep=94.2 qk=6.1 segpass=4.1 segfix=63.5 | best 66 ms = 123924.6 tok/s median of 5: 67.4 ms = 121613.0 tok/s 
+seg m350 T=8192 vulkan 32x4 S=3 r2 state=380.9 prep=98.3 qk=6.1 segpass=3.7 segfix=67.6 | best 61 ms = 134091.7 tok/s median of 5: 62.1 ms = 131814.2 tok/s 
+seg m350 T=8192 vulkan 32x4 S=4 r2 state=331.8 prep=100.4 qk=6.1 segpass=3.9 segfix=79.9 | best 61 ms = 135026.9 tok/s median of 5: 61.3 ms = 133723.6 tok/s 
+seg m350 T=8192 vulkan 32x8 S=1 r2 state=815.1 prep=94.2 qk=6.1 segpass= segfix= | best 72 ms = 113249.9 tok/s median of 5: 72.7 ms = 112738.4 tok/s 
+seg m350 T=8192 vulkan 32x8 S=2 r2 state=421.9 prep=100.3 qk=6.1 segpass=3.9 segfix=63.5 | best 62 ms = 132991.3 tok/s median of 5: 62.9 ms = 130262.7 tok/s 
+seg m350 T=8192 vulkan 32x8 S=3 r2 state=299.0 prep=100.4 qk=6.1 segpass=4.1 segfix=69.6 | best 59 ms = 139983.7 tok/s median of 5: 59.7 ms = 137283.8 tok/s 
+seg m350 T=8192 vulkan 32x8 S=4 r2 state=421.9 prep=100.3 qk=6.1 segpass=3.7 segfix=75.8 | best 64 ms = 128527.0 tok/s median of 5: 64.3 ms = 127407.2 tok/s 
+seg m350 T=8192 vulkan 16x8 S=1 r2 state=706.5 prep=94.2 qk=6.1 segpass= segfix= | best 69 ms = 118822.8 tok/s median of 5: 69.2 ms = 118375.5 tok/s 
+seg m350 T=8192 vulkan 16x8 S=2 r2 state=753.7 prep=98.3 qk=6.1 segpass=4.1 segfix=64.5 | best 72 ms = 113260.1 tok/s median of 5: 73.7 ms = 111204.9 tok/s 
+seg m350 T=8192 vulkan 16x8 S=3 r2 state=522.3 prep=94.2 qk=6.1 segpass=3.8 segfix=65.6 | best 66 ms = 124550.0 tok/s median of 5: 66.4 ms = 123325.9 tok/s 
+seg m350 T=8192 vulkan 16x8 S=4 r2 state=569.3 prep=96.3 qk=5.5 segpass=4.1 segfix=68.6 | best 68 ms = 120694.8 tok/s median of 5: 68.3 ms = 120017.5 tok/s 
+seg tiny T=2048 cuda default r2 state=123.0 prep=32.5 qk=3.2 segpass=4.8 segfix=25.5 | best 77 ms = 26521.7 tok/s median of 5: 77.3 ms = 26489.6 tok/s 
+seg tiny T=2048 cuda 32x4 S=1 r2 state=256.4 prep=32.6 qk=2.9 segpass= segfix= | best 79 ms = 25892.9 tok/s median of 5: 80.5 ms = 25445.1 tok/s 
+seg tiny T=2048 cuda 32x4 S=2 r2 state=169.7 prep=32.6 qk=3.9 segpass=3.8 segfix=24.3 | best 78 ms = 26371.1 tok/s median of 5: 78.5 ms = 26085.6 tok/s 
+seg tiny T=2048 cuda 32x4 S=3 r2 state=122.8 prep=32.6 qk=3.3 segpass=4.7 segfix=25.3 | best 76 ms = 26824.3 tok/s median of 5: 77.4 ms = 26466.5 tok/s 
+seg tiny T=2048 cuda 32x4 S=4 r2 state=155.5 prep=33.2 qk=3.2 segpass=5.3 segfix=25.2 | best 78 ms = 26351.9 tok/s median of 5: 79.0 ms = 25936.2 tok/s 
+seg tiny T=2048 cuda 32x8 S=1 r2 state=218.8 prep=32.5 qk=3.1 segpass= segfix= | best 78 ms = 26116.1 tok/s median of 5: 78.9 ms = 25951.1 tok/s 
+seg tiny T=2048 cuda 32x8 S=2 r2 state=210.9 prep=33.2 qk=3.0 segpass=3.6 segfix=24.2 | best 79 ms = 25871.8 tok/s median of 5: 80.8 ms = 25338.4 tok/s 
+seg tiny T=2048 cuda 32x8 S=3 r2 state=147.9 prep=32.8 qk=3.1 segpass=4.7 segfix=25.2 | best 78 ms = 26307.5 tok/s median of 5: 78.2 ms = 26191.1 tok/s 
+seg tiny T=2048 cuda 32x8 S=4 r2 state=161.5 prep=33.0 qk=3.5 segpass=5.6 segfix=25.2 | best 78 ms = 26114.5 tok/s median of 5: 78.5 ms = 26077.0 tok/s 
+seg tiny T=2048 cuda 16x8 S=1 r2 state=321.3 prep=32.4 qk=3.0 segpass= segfix= | best 82 ms = 24858.2 tok/s median of 5: 82.6 ms = 24787.0 tok/s 
+seg tiny T=2048 cuda 16x8 S=2 r2 state=245.8 prep=32.6 qk=3.3 segpass=3.8 segfix=24.3 | best 81 ms = 25133.3 tok/s median of 5: 81.6 ms = 25105.5 tok/s 
+seg tiny T=2048 cuda 16x8 S=3 r2 state=219.0 prep=33.0 qk=3.6 segpass=4.4 segfix=25.3 | best 80 ms = 25526.4 tok/s median of 5: 80.9 ms = 25309.8 tok/s 
+seg tiny T=2048 cuda 16x8 S=4 r2 state=209.4 prep=32.6 qk=3.4 segpass=5.9 segfix=25.1 | best 80 ms = 25618.9 tok/s median of 5: 80.4 ms = 25478.0 tok/s 
+seg tiny T=2048 vulkan default r2 state=118.8 prep=28.6 qk=4.1 segpass=4.1 segfix=34.8 | best 74 ms = 27813.2 tok/s median of 5: 74.8 ms = 27366.0 tok/s 
+seg tiny T=2048 vulkan 32x4 S=1 r2 state=233.5 prep=28.6 qk=4.1 segpass= segfix= | best 76 ms = 26831.2 tok/s median of 5: 78.4 ms = 26134.4 tok/s 
+seg tiny T=2048 vulkan 32x4 S=2 r2 state=163.8 prep=28.7 qk=4.1 segpass=4.1 segfix=32.7 | best 73 ms = 27885.3 tok/s median of 5: 81.4 ms = 25156.9 tok/s 
+seg tiny T=2048 vulkan 32x4 S=3 r2 state=119.8 prep=28.8 qk=4.1 segpass=4.1 segfix=34.8 | best 72 ms = 28592.4 tok/s median of 5: 73.1 ms = 28029.3 tok/s 
+seg tiny T=2048 vulkan 32x4 S=4 r2 state=151.5 prep=28.6 qk=4.1 segpass=6.1 segfix=33.8 | best 73 ms = 28235.3 tok/s median of 5: 73.8 ms = 27732.0 tok/s 
+seg tiny T=2048 vulkan 32x8 S=1 r2 state=198.6 prep=30.7 qk=4.1 segpass= segfix= | best 73 ms = 28196.7 tok/s median of 5: 73.5 ms = 27848.2 tok/s 
+seg tiny T=2048 vulkan 32x8 S=2 r2 state=198.6 prep=28.7 qk=4.1 segpass=4.1 segfix=32.7 | best 74 ms = 27708.4 tok/s median of 5: 75.1 ms = 27275.6 tok/s 
+seg tiny T=2048 vulkan 32x8 S=3 r2 state=139.3 prep=28.7 qk=4.1 segpass=4.1 segfix=34.8 | best 77 ms = 26516.1 tok/s median of 5: 79.1 ms = 25891.3 tok/s 
+seg tiny T=2048 vulkan 32x8 S=4 r2 state=153.2 prep=28.6 qk= segpass=5.1 segfix=34.8 | best 78 ms = 26162.7 tok/s median of 5: 79.8 ms = 25656.8 tok/s 
+seg tiny T=2048 vulkan 16x8 S=1 r2 state=323.6 prep=28.7 qk=3.1 segpass= segfix= | best 82 ms = 24919.9 tok/s median of 5: 83.9 ms = 24396.8 tok/s 
+seg tiny T=2048 vulkan 16x8 S=2 r2 state=258.0 prep=28.6 qk=3.6 segpass=4.1 segfix=32.7 | best 82 ms = 25072.2 tok/s median of 5: 83.5 ms = 24536.7 tok/s 
+seg tiny T=2048 vulkan 16x8 S=3 r2 state=227.4 prep=28.6 qk=4.1 segpass=4.1 segfix=32.8 | best 81 ms = 25428.8 tok/s median of 5: 82.8 ms = 24745.7 tok/s 
+seg tiny T=2048 vulkan 16x8 S=4 r2 state=221.2 prep=28.7 qk=3.7 segpass=5.7 segfix=34.8 | best 82 ms = 25105.8 tok/s median of 5: 82.4 ms = 24856.9 tok/s 
+seg tiny T=8192 cuda default r2 state=530.9 prep=94.3 qk=7.9 segpass= segfix=92.6 | best 253 ms = 32403.9 tok/s median of 5: 258.1 ms = 31742.6 tok/s 
+seg tiny T=8192 cuda 32x4 S=1 r2 state=1176.3 prep=95.9 qk=6.8 segpass= segfix= | best 267 ms = 30646.9 tok/s median of 5: 272.4 ms = 30071.5 tok/s 
+seg tiny T=8192 cuda 32x4 S=2 r2 state=723.6 prep=96.0 qk=8.1 segpass= segfix=83.7 | best 258 ms = 31789.8 tok/s median of 5: 264.8 ms = 30939.0 tok/s 
+seg tiny T=8192 cuda 32x4 S=3 r2 state=541.2 prep=96.4 qk=7.8 segpass= segfix=94.0 | best 253 ms = 32328.7 tok/s median of 5: 259.9 ms = 31516.4 tok/s 
+seg tiny T=8192 cuda 32x4 S=4 r2 state=704.9 prep=94.7 qk=8.1 segpass= segfix=108.6 | best 258 ms = 31772.4 tok/s median of 5: 265.1 ms = 30904.3 tok/s 
+seg tiny T=8192 cuda 32x8 S=1 r2 state=1009.5 prep=94.6 qk=7.6 segpass= segfix= | best 263 ms = 31141.2 tok/s median of 5: 269.9 ms = 30357.1 tok/s 
+seg tiny T=8192 cuda 32x8 S=2 r2 state=972.5 prep=96.6 qk= segpass=3.8 segfix=79.7 | best 281 ms = 29163.1 tok/s median of 5: 289.2 ms = 28322.0 tok/s 
+seg tiny T=8192 cuda 32x8 S=3 r2 state=692.6 prep=94.8 qk=8.5 segpass= segfix=85.4 | best 259 ms = 31644.1 tok/s median of 5: 286.5 ms = 28598.0 tok/s 
+seg tiny T=8192 cuda 32x8 S=4 r2 state=745.6 prep=95.3 qk=8.5 segpass=6.9 segfix=108.8 | best 270 ms = 30288.1 tok/s median of 5: 279.0 ms = 29359.2 tok/s 
+seg tiny T=8192 cuda 16x8 S=1 r2 state=1481.4 prep=95.4 qk=8.0 segpass= segfix= | best 280 ms = 29258.1 tok/s median of 5: 285.0 ms = 28747.2 tok/s 
+seg tiny T=8192 cuda 16x8 S=2 r2 state=1106.9 prep=101.1 qk=8.1 segpass= segfix=73.8 | best 274 ms = 29885.1 tok/s median of 5: 278.7 ms = 29395.2 tok/s 
+seg tiny T=8192 cuda 16x8 S=3 r2 state=986.8 prep=96.3 qk=8.1 segpass= segfix=84.3 | best 272 ms = 30096.5 tok/s median of 5: 276.0 ms = 29683.3 tok/s 
+seg tiny T=8192 cuda 16x8 S=4 r2 state=936.4 prep=95.8 qk=7.0 segpass=7.4 segfix=109.6 | best 272 ms = 30120.5 tok/s median of 5: 278.0 ms = 29467.2 tok/s 
+seg tiny T=8192 vulkan default r2 state=503.8 prep=96.2 qk=8.2 segpass= segfix=141.3 | best 264 ms = 30999.5 tok/s median of 5: 269.4 ms = 30410.2 tok/s 
+seg tiny T=8192 vulkan 32x4 S=1 r2 state=1175.6 prep=98.3 qk=8.2 segpass= segfix= | best 275 ms = 29798.8 tok/s median of 5: 282.3 ms = 29023.4 tok/s 
+seg tiny T=8192 vulkan 32x4 S=2 r2 state=694.3 prep=100.4 qk=7.7 segpass= segfix=116.7 | best 266 ms = 30850.6 tok/s median of 5: 275.3 ms = 29760.8 tok/s 
+seg tiny T=8192 vulkan 32x4 S=3 r2 state=499.7 prep=96.2 qk=6.2 segpass= segfix=141.3 | best 251 ms = 32700.7 tok/s median of 5: 269.0 ms = 30458.6 tok/s 
+seg tiny T=8192 vulkan 32x4 S=4 r2 state=684.0 prep=98.3 qk=8.2 segpass= segfix=155.6 | best 257 ms = 31911.4 tok/s median of 5: 260.1 ms = 31496.4 tok/s 
+seg tiny T=8192 vulkan 32x8 S=1 r2 state=844.8 prep=104.4 qk=8.2 segpass= segfix= | best 260 ms = 31514.9 tok/s median of 5: 263.5 ms = 31088.5 tok/s 
+seg tiny T=8192 vulkan 32x8 S=2 r2 state=874.5 prep=98.3 qk=8.2 segpass= segfix=108.5 | best 265 ms = 30895.2 tok/s median of 5: 271.1 ms = 30213.3 tok/s 
+seg tiny T=8192 vulkan 32x8 S=3 r2 state=609.2 prep=104.4 qk=8.2 segpass= segfix=114.7 | best 247 ms = 33156.9 tok/s median of 5: 257.3 ms = 31836.1 tok/s 
+seg tiny T=8192 vulkan 32x8 S=4 r2 state=659.5 prep=94.0 qk=6.1 segpass= segfix=153.6 | best 270 ms = 30297.2 tok/s median of 5: 276.1 ms = 29668.6 tok/s 
+seg tiny T=8192 vulkan 16x8 S=1 r2 state=1459.2 prep=96.3 qk= segpass= segfix= | best 289 ms = 28342.3 tok/s median of 5: 306.0 ms = 26767.5 tok/s 
+seg tiny T=8192 vulkan 16x8 S=2 r2 state=1172.5 prep=102.4 qk=8.2 segpass= segfix=100.4 | best 282 ms = 29005.8 tok/s median of 5: 291.1 ms = 28141.6 tok/s 
+seg tiny T=8192 vulkan 16x8 S=3 r2 state=1047.5 prep=98.3 qk=8.2 segpass= segfix=117.8 | best 281 ms = 29169.0 tok/s median of 5: 288.5 ms = 28393.7 tok/s 
+seg tiny T=8192 vulkan 16x8 S=4 r2 state=988.1 prep=94.3 qk=8.2 segpass=6.1 segfix=159.7 | best 279 ms = 29403.2 tok/s median of 5: 286.4 ms = 28601.1 tok/s 
+prep m350 T=1024 cuda default r1 state=81.7 prep=17.1 qk=2.4 segpass= segfix= | best 11 ms = 90077.4 tok/s median of 5: 12.7 ms = 80738.6 tok/s 
+prep m350 T=1024 cuda heads=6 r1 state=82.0 prep=17.5 qk=2.3 segpass= segfix= | best 11 ms = 90158.3 tok/s median of 5: 12.6 ms = 81422.3 tok/s 
+prep m350 T=1024 cuda heads=12 r1 state=81.9 prep=27.1 qk=2.3 segpass= segfix= | best 12 ms = 87734.3 tok/s median of 5: 12.9 ms = 79362.0 tok/s 
+prep m350 T=1024 cuda heads=24 r1 state=81.8 prep=46.8 qk=2.5 segpass= segfix= | best 13 ms = 77098.0 tok/s median of 5: 13.5 ms = 76038.3 tok/s 
+prep m350 T=1024 cuda heads=48 r1 state=81.7 prep=85.7 qk=2.5 segpass= segfix= | best 13 ms = 77391.7 tok/s median of 5: 14.6 ms = 70208.2 tok/s 
+prep m350 T=1024 vulkan default r1 state=81.9 prep=20.5 qk=4.1 segpass= segfix= | best 16 ms = 64757.3 tok/s median of 5: 15.9 ms = 64316.4 tok/s 
+prep m350 T=1024 vulkan heads=6 r1 state=81.9 prep=20.4 qk=2.1 segpass= segfix= | best 16 ms = 64797.8 tok/s median of 5: 16.3 ms = 62704.4 tok/s 
+prep m350 T=1024 vulkan heads=12 r1 state=81.9 prep=28.7 qk=2.0 segpass= segfix= | best 16 ms = 65662.1 tok/s median of 5: 16.4 ms = 62596.7 tok/s 
+prep m350 T=1024 vulkan heads=24 r1 state=81.9 prep=47.1 qk=4.1 segpass= segfix= | best 16 ms = 63774.8 tok/s median of 5: 16.8 ms = 60912.1 tok/s 
+prep m350 T=1024 vulkan heads=48 r1 state=82.9 prep=81.9 qk=2.0 segpass= segfix= | best 18 ms = 57036.2 tok/s median of 5: 18.6 ms = 55111.5 tok/s 
+prep m350 T=2048 cuda default r1 state=159.6 prep=32.2 qk=2.7 segpass= segfix= | best 18 ms = 114584.3 tok/s median of 5: 18.1 ms = 113280.6 tok/s 
+prep m350 T=2048 cuda heads=6 r1 state=159.6 prep=32.2 qk=2.6 segpass= segfix= | best 18 ms = 114245.5 tok/s median of 5: 18.0 ms = 113608.0 tok/s 
+prep m350 T=2048 cuda heads=12 r1 state=159.7 prep=27.3 qk=2.7 segpass= segfix= | best 18 ms = 115445.3 tok/s median of 5: 17.9 ms = 114461.4 tok/s 
+prep m350 T=2048 cuda heads=24 r1 state=159.6 prep=46.8 qk=2.7 segpass= segfix= | best 18 ms = 111860.0 tok/s median of 5: 18.5 ms = 110535.4 tok/s 
+prep m350 T=2048 cuda heads=48 r1 state=159.6 prep=86.6 qk=2.6 segpass= segfix= | best 19 ms = 105406.7 tok/s median of 5: 19.6 ms = 104404.6 tok/s 
+prep m350 T=2048 vulkan default r1 state=163.8 prep=28.7 qk=4.1 segpass= segfix= | best 24 ms = 85578.7 tok/s median of 5: 25.1 ms = 81690.6 tok/s 
+prep m350 T=2048 vulkan heads=6 r1 state=163.8 prep=28.7 qk=4.1 segpass= segfix= | best 24 ms = 86140.5 tok/s median of 5: 24.2 ms = 84497.5 tok/s 
+prep m350 T=2048 vulkan heads=12 r1 state=163.8 prep=30.7 qk=4.1 segpass= segfix= | best 24 ms = 85993.0 tok/s median of 5: 24.4 ms = 83952.0 tok/s 
+prep m350 T=2048 vulkan heads=24 r1 state=161.8 prep=49.1 qk=4.1 segpass= segfix= | best 24 ms = 84429.9 tok/s median of 5: 24.7 ms = 83021.5 tok/s 
+prep m350 T=2048 vulkan heads=48 r1 state=161.8 prep=86.0 qk=4.1 segpass= segfix= | best 26 ms = 79583.7 tok/s median of 5: 26.2 ms = 78243.5 tok/s 
+prep m350 T=8192 cuda default r1 state=721.3 prep=94.0 qk=6.3 segpass= segfix= | best 58 ms = 140350.2 tok/s median of 5: 59.3 ms = 138079.4 tok/s 
+prep m350 T=8192 cuda heads=6 r1 state=727.5 prep=102.9 qk=6.8 segpass= segfix= | best 59 ms = 139495.0 tok/s median of 5: 59.8 ms = 136991.1 tok/s 
+prep m350 T=8192 cuda heads=12 r1 state=724.7 prep=82.2 qk=6.0 segpass= segfix= | best 58 ms = 141454.0 tok/s median of 5: 59.0 ms = 138906.6 tok/s 
+prep m350 T=8192 cuda heads=24 r1 state=723.4 prep=94.8 qk=6.5 segpass= segfix= | best 59 ms = 137705.7 tok/s median of 5: 65.5 ms = 124992.2 tok/s 
+prep m350 T=8192 cuda heads=48 r1 state=715.6 prep=91.0 qk=6.2 segpass= segfix= | best 62 ms = 132003.8 tok/s median of 5: 63.3 ms = 129346.2 tok/s 
+prep m350 T=8192 vulkan default r1 state=702.5 prep=98.3 qk=6.1 segpass= segfix= | best 73 ms = 112760.7 tok/s median of 5: 73.8 ms = 110979.1 tok/s 
+prep m350 T=8192 vulkan heads=6 r1 state=710.6 prep=81.9 qk=6.1 segpass= segfix= | best 74 ms = 111266.6 tok/s median of 5: 76.2 ms = 107481.2 tok/s 
+prep m350 T=8192 vulkan heads=12 r1 state=702.5 prep=71.7 qk=5.8 segpass= segfix= | best 68 ms = 119652.9 tok/s median of 5: 69.2 ms = 118306.5 tok/s 
+prep m350 T=8192 vulkan heads=24 r1 state=704.5 prep=98.3 qk=6.1 segpass= segfix= | best 68 ms = 119771.0 tok/s median of 5: 68.8 ms = 119123.8 tok/s 
+prep m350 T=8192 vulkan heads=48 r1 state=700.4 prep=86.0 qk=6.1 segpass= segfix= | best 68 ms = 120116.4 tok/s median of 5: 68.8 ms = 119056.8 tok/s 
+prep tiny T=1024 cuda default r1 state=112.1 prep=18.1 qk=2.6 segpass= segfix= | best 47 ms = 21659.4 tok/s median of 5: 47.3 ms = 21631.6 tok/s 
+prep tiny T=1024 cuda heads=6 r1 state=112.0 prep=18.1 qk=2.5 segpass= segfix= | best 47 ms = 21653.9 tok/s median of 5: 47.3 ms = 21630.8 tok/s 
+prep tiny T=1024 cuda heads=12 r1 state=112.3 prep=27.3 qk=2.5 segpass= segfix= | best 48 ms = 21476.3 tok/s median of 5: 47.7 ms = 21457.9 tok/s 
+prep tiny T=1024 cuda heads=24 r1 state=112.3 prep=47.1 qk=2.7 segpass= segfix= | best 48 ms = 21278.1 tok/s median of 5: 49.4 ms = 20727.7 tok/s 
+prep tiny T=1024 cuda heads=48 r1 state=112.3 prep=86.4 qk=2.6 segpass= segfix= | best 50 ms = 20443.9 tok/s median of 5: 50.2 ms = 20414.9 tok/s 
+prep tiny T=1024 vulkan default r1 state=102.4 prep=20.5 qk=4.1 segpass= segfix= | best 56 ms = 18243.7 tok/s median of 5: 60.5 ms = 16916.5 tok/s 
+prep tiny T=1024 vulkan heads=6 r1 state=101.4 prep=20.5 qk=4.1 segpass= segfix= | best 50 ms = 20318.9 tok/s median of 5: 52.4 ms = 19523.7 tok/s 
+prep tiny T=1024 vulkan heads=12 r1 state=100.4 prep=28.7 qk=4.1 segpass= segfix= | best 49 ms = 20807.9 tok/s median of 5: 50.5 ms = 20276.9 tok/s 
+prep tiny T=1024 vulkan heads=24 r1 state=100.4 prep=49.1 qk=2.0 segpass= segfix= | best 49 ms = 20729.0 tok/s median of 5: 50.2 ms = 20379.8 tok/s 
+prep tiny T=1024 vulkan heads=48 r1 state=100.4 prep=86.0 qk=4.1 segpass= segfix= | best 52 ms = 19857.0 tok/s median of 5: 52.1 ms = 19643.9 tok/s 
+prep tiny T=2048 cuda default r1 state=218.6 prep=32.7 qk=3.1 segpass= segfix= | best 92 ms = 22290.7 tok/s median of 5: 94.8 ms = 21607.3 tok/s 
+prep tiny T=2048 cuda heads=6 r1 state=217.4 prep=32.9 qk=2.9 segpass= segfix= | best 78 ms = 26144.1 tok/s median of 5: 98.2 ms = 20856.1 tok/s 
+prep tiny T=2048 cuda heads=12 r1 state=217.7 prep=28.4 qk=3.1 segpass= segfix= | best 78 ms = 26219.9 tok/s median of 5: 79.1 ms = 25899.6 tok/s 
+prep tiny T=2048 cuda heads=24 r1 state=218.2 prep=47.5 qk=3.0 segpass= segfix= | best 78 ms = 26108.5 tok/s median of 5: 79.7 ms = 25684.6 tok/s 
+prep tiny T=2048 cuda heads=48 r1 state=217.0 prep=86.5 qk=3.2 segpass= segfix= | best 80 ms = 25619.5 tok/s median of 5: 80.5 ms = 25455.7 tok/s 
+prep tiny T=2048 vulkan default r1 state=198.7 prep=28.7 qk=3.5 segpass= segfix= | best 77 ms = 26484.8 tok/s median of 5: 78.7 ms = 26037.4 tok/s 
+prep tiny T=2048 vulkan heads=6 r1 state=198.7 prep=28.7 qk=4.1 segpass= segfix= | best 78 ms = 26246.9 tok/s median of 5: 79.0 ms = 25909.8 tok/s 
+prep tiny T=2048 vulkan heads=12 r1 state=196.6 prep=30.7 qk=4.1 segpass= segfix= | best 78 ms = 26354.1 tok/s median of 5: 79.0 ms = 25922.4 tok/s 
+prep tiny T=2048 vulkan heads=24 r1 state=196.6 prep=49.2 qk=4.1 segpass= segfix= | best 78 ms = 26124.7 tok/s median of 5: 80.4 ms = 25476.8 tok/s 
+prep tiny T=2048 vulkan heads=48 r1 state=195.6 prep=86.0 qk=4.1 segpass= segfix= | best 79 ms = 25872.2 tok/s median of 5: 80.6 ms = 25406.4 tok/s 
+prep tiny T=8192 cuda default r1 state=1007.5 prep=94.1 qk=6.1 segpass= segfix= | best 260 ms = 31494.1 tok/s median of 5: 266.4 ms = 30749.4 tok/s 
+prep tiny T=8192 cuda heads=6 r1 state=1016.3 prep=99.1 qk=7.4 segpass= segfix= | best 267 ms = 30720.6 tok/s median of 5: 271.7 ms = 30151.9 tok/s 
+prep tiny T=8192 cuda heads=12 r1 state=1015.2 prep=80.8 qk=7.7 segpass= segfix= | best 274 ms = 29866.6 tok/s median of 5: 281.3 ms = 29121.1 tok/s 
+prep tiny T=8192 cuda heads=24 r1 state=1011.1 prep=95.5 qk=6.3 segpass= segfix= | best 294 ms = 27851.5 tok/s median of 5: 298.1 ms = 27480.9 tok/s 
+prep tiny T=8192 cuda heads=48 r1 state=1007.8 prep=89.9 qk=8.4 segpass= segfix= | best 267 ms = 30665.1 tok/s median of 5: 267.8 ms = 30588.1 tok/s 
+prep tiny T=8192 vulkan default r1 state=836.6 prep=98.3 qk=8.2 segpass= segfix= | best 263 ms = 31179.0 tok/s median of 5: 271.1 ms = 30218.4 tok/s 
+prep tiny T=8192 vulkan heads=6 r1 state=846.8 prep=92.1 qk=8.2 segpass= segfix= | best 265 ms = 30916.0 tok/s median of 5: 273.0 ms = 30012.0 tok/s 
+prep tiny T=8192 vulkan heads=12 r1 state=843.8 prep=91.2 qk=8.2 segpass= segfix= | best 268 ms = 30552.8 tok/s median of 5: 278.0 ms = 29462.7 tok/s 
+prep tiny T=8192 vulkan heads=24 r1 state=837.6 prep=103.4 qk=8.2 segpass= segfix= | best 250 ms = 32734.5 tok/s median of 5: 259.0 ms = 31631.4 tok/s 
+prep tiny T=8192 vulkan heads=48 r1 state=845.8 prep=94.2 qk=7.2 segpass= segfix= | best 249 ms = 32875.9 tok/s median of 5: 258.0 ms = 31748.6 tok/s 
+prep m350 T=1024 cuda default r2 state=81.7 prep=17.1 qk=2.7 segpass= segfix= | best 11 ms = 91065.9 tok/s median of 5: 11.3 ms = 90488.9 tok/s 
+prep m350 T=1024 cuda heads=6 r2 state=81.7 prep=17.0 qk=2.2 segpass= segfix= | best 11 ms = 91169.7 tok/s median of 5: 11.3 ms = 90397.1 tok/s 
+prep m350 T=1024 cuda heads=12 r2 state=82.0 prep=27.0 qk=2.7 segpass= segfix= | best 12 ms = 88351.3 tok/s median of 5: 12.7 ms = 80614.1 tok/s 
+prep m350 T=1024 cuda heads=24 r2 state=81.7 prep=46.8 qk=2.3 segpass= segfix= | best 12 ms = 84760.5 tok/s median of 5: 12.2 ms = 84220.9 tok/s 
+prep m350 T=1024 cuda heads=48 r2 state=81.8 prep=85.9 qk=2.3 segpass= segfix= | best 13 ms = 77507.1 tok/s median of 5: 13.3 ms = 77212.5 tok/s 
+prep m350 T=1024 vulkan default r2 state=81.9 prep=20.5 qk=4.1 segpass= segfix= | best 15 ms = 70498.2 tok/s median of 5: 14.6 ms = 70321.0 tok/s 
+prep m350 T=1024 vulkan heads=6 r2 state=81.9 prep=20.4 qk=2.0 segpass= segfix= | best 15 ms = 66490.5 tok/s median of 5: 15.9 ms = 64254.6 tok/s 
+prep m350 T=1024 vulkan heads=12 r2 state=81.9 prep=28.6 qk=2.1 segpass= segfix= | best 15 ms = 68828.8 tok/s median of 5: 15.0 ms = 68072.9 tok/s 
+prep m350 T=1024 vulkan heads=24 r2 state=81.9 prep=47.1 qk=2.0 segpass= segfix= | best 17 ms = 60061.5 tok/s median of 5: 18.1 ms = 56656.6 tok/s 
+prep m350 T=1024 vulkan heads=48 r2 state=83.9 prep=81.9 qk=2.1 segpass= segfix= | best 28 ms = 36394.7 tok/s median of 5: 29.1 ms = 35133.6 tok/s 
+prep m350 T=2048 cuda default r2 state=159.6 prep=32.1 qk=2.8 segpass= segfix= | best 21 ms = 96889.0 tok/s median of 5: 22.3 ms = 91941.2 tok/s 
+prep m350 T=2048 cuda heads=6 r2 state=159.5 prep=32.1 qk=3.1 segpass= segfix= | best 18 ms = 113887.9 tok/s median of 5: 18.2 ms = 112461.4 tok/s 
+prep m350 T=2048 cuda heads=12 r2 state=160.3 prep=27.5 qk=3.1 segpass= segfix= | best 22 ms = 92073.5 tok/s median of 5: 24.4 ms = 83804.6 tok/s 
+prep m350 T=2048 cuda heads=24 r2 state=159.5 prep=46.9 qk=2.6 segpass= segfix= | best 18 ms = 110980.5 tok/s median of 5: 18.6 ms = 110240.9 tok/s 
+prep m350 T=2048 cuda heads=48 r2 state=159.2 prep=86.6 qk=2.8 segpass= segfix= | best 20 ms = 103065.3 tok/s median of 5: 21.8 ms = 93861.4 tok/s 
+prep m350 T=2048 vulkan default r2 state=163.8 prep=28.7 qk=4.1 segpass= segfix= | best 31 ms = 66068.8 tok/s median of 5: 31.7 ms = 64671.6 tok/s 
+prep m350 T=2048 vulkan heads=6 r2 state=163.8 prep=28.7 qk=4.1 segpass= segfix= | best 24 ms = 86317.4 tok/s median of 5: 23.9 ms = 85535.8 tok/s 
+prep m350 T=2048 vulkan heads=12 r2 state=161.8 prep=28.7 qk=4.1 segpass= segfix= | best 24 ms = 86752.5 tok/s median of 5: 24.2 ms = 84585.1 tok/s 
+prep m350 T=2048 vulkan heads=24 r2 state=163.8 prep=49.1 qk=4.1 segpass= segfix= | best 24 ms = 84035.7 tok/s median of 5: 24.8 ms = 82600.3 tok/s 
+prep m350 T=2048 vulkan heads=48 r2 state=161.8 prep=86.0 qk=4.1 segpass= segfix= | best 26 ms = 79851.5 tok/s median of 5: 26.1 ms = 78434.4 tok/s 
+prep m350 T=8192 cuda default r2 state=719.2 prep=98.5 qk=6.8 segpass= segfix= | best 58 ms = 140949.8 tok/s median of 5: 59.4 ms = 137992.6 tok/s 
+prep m350 T=8192 cuda heads=6 r2 state=727.7 prep=99.3 qk=6.7 segpass= segfix= | best 63 ms = 130984.8 tok/s median of 5: 63.0 ms = 130013.0 tok/s 
+prep m350 T=8192 cuda heads=12 r2 state=725.9 prep=86.2 qk=6.4 segpass= segfix= | best 58 ms = 141424.5 tok/s median of 5: 59.6 ms = 137508.7 tok/s 
+prep m350 T=8192 cuda heads=24 r2 state=719.2 prep=100.2 qk=6.2 segpass= segfix= | best 58 ms = 141669.1 tok/s median of 5: 59.4 ms = 138003.1 tok/s 
+prep m350 T=8192 cuda heads=48 r2 state=711.7 prep=88.8 qk=6.8 segpass= segfix= | best 59 ms = 139787.6 tok/s median of 5: 59.6 ms = 137503.2 tok/s 
+prep m350 T=8192 vulkan default r2 state=706.5 prep=98.3 qk=6.1 segpass= segfix= | best 69 ms = 118654.3 tok/s median of 5: 69.5 ms = 117865.9 tok/s 
+prep m350 T=8192 vulkan heads=6 r2 state=712.7 prep=79.9 qk=6.1 segpass= segfix= | best 72 ms = 113672.5 tok/s median of 5: 73.4 ms = 111683.1 tok/s 
+prep m350 T=8192 vulkan heads=12 r2 state=704.5 prep=81.9 qk=5.8 segpass= segfix= | best 72 ms = 113893.1 tok/s median of 5: 72.5 ms = 112952.8 tok/s 
+prep m350 T=8192 vulkan heads=24 r2 state=705.5 prep=96.2 qk=5.8 segpass= segfix= | best 68 ms = 120972.4 tok/s median of 5: 69.6 ms = 117621.4 tok/s 
+prep m350 T=8192 vulkan heads=48 r2 state=704.5 prep=96.3 qk=6.1 segpass= segfix= | best 68 ms = 120155.4 tok/s median of 5: 68.4 ms = 119727.0 tok/s 
+prep tiny T=1024 cuda default r2 state=112.3 prep=18.0 qk=2.7 segpass= segfix= | best 64 ms = 16090.4 tok/s median of 5: 67.2 ms = 15235.6 tok/s 
+prep tiny T=1024 cuda heads=6 r2 state=111.6 prep=17.5 qk=2.5 segpass= segfix= | best 56 ms = 18158.9 tok/s median of 5: 57.8 ms = 17725.1 tok/s 
+prep tiny T=1024 cuda heads=12 r2 state=112.3 prep=27.1 qk=2.6 segpass= segfix= | best 52 ms = 19600.7 tok/s median of 5: 52.9 ms = 19374.7 tok/s 
+prep tiny T=1024 cuda heads=24 r2 state=111.1 prep=46.8 qk=2.5 segpass= segfix= | best 53 ms = 19395.4 tok/s median of 5: 53.0 ms = 19319.0 tok/s 
+prep tiny T=1024 cuda heads=48 r2 state=112.3 prep=86.3 qk=2.6 segpass= segfix= | best 54 ms = 19137.3 tok/s median of 5: 54.2 ms = 18893.4 tok/s 
+prep tiny T=1024 vulkan default r2 state=102.4 prep=20.5 qk=4.1 segpass= segfix= | best 62 ms = 16542.5 tok/s median of 5: 65.6 ms = 15614.0 tok/s 
+prep tiny T=1024 vulkan heads=6 r2 state=100.4 prep=20.5 qk=4.1 segpass= segfix= | best 48 ms = 21309.4 tok/s median of 5: 48.3 ms = 21183.9 tok/s 
+prep tiny T=1024 vulkan heads=12 r2 state=100.3 prep=30.7 qk=4.1 segpass= segfix= | best 47 ms = 21736.5 tok/s median of 5: 47.6 ms = 21515.6 tok/s 
+prep tiny T=1024 vulkan heads=24 r2 state=100.4 prep=49.2 qk=4.1 segpass= segfix= | best 45 ms = 22513.7 tok/s median of 5: 45.9 ms = 22291.0 tok/s 
+prep tiny T=1024 vulkan heads=48 r2 state=100.4 prep=84.0 qk=4.1 segpass= segfix= | best 48 ms = 21226.2 tok/s median of 5: 50.6 ms = 20217.9 tok/s 
+prep tiny T=2048 cuda default r2 state=218.8 prep=32.6 qk=3.4 segpass= segfix= | best 73 ms = 28241.8 tok/s median of 5: 73.0 ms = 28042.2 tok/s 
+prep tiny T=2048 cuda heads=6 r2 state=219.0 prep=32.5 qk=3.1 segpass= segfix= | best 73 ms = 28130.7 tok/s median of 5: 73.1 ms = 28027.0 tok/s 
+prep tiny T=2048 cuda heads=12 r2 state=218.7 prep=28.2 qk=3.6 segpass= segfix= | best 73 ms = 28220.1 tok/s median of 5: 73.4 ms = 27914.1 tok/s 
+prep tiny T=2048 cuda heads=24 r2 state=217.7 prep=47.3 qk=2.8 segpass= segfix= | best 74 ms = 27861.9 tok/s median of 5: 73.8 ms = 27739.6 tok/s 
+prep tiny T=2048 cuda heads=48 r2 state=217.4 prep=86.7 qk=3.0 segpass= segfix= | best 75 ms = 27325.8 tok/s median of 5: 75.2 ms = 27243.0 tok/s 
+prep tiny T=2048 vulkan default r2 state=198.7 prep=28.7 qk=4.1 segpass= segfix= | best 78 ms = 26381.5 tok/s median of 5: 79.6 ms = 25737.4 tok/s 
+prep tiny T=2048 vulkan heads=6 r2 state=198.6 prep=28.6 qk=4.1 segpass= segfix= | best 77 ms = 26523.0 tok/s median of 5: 78.6 ms = 26043.2 tok/s 
+prep tiny T=2048 vulkan heads=12 r2 state=196.6 prep=30.7 qk=4.1 segpass= segfix= | best 79 ms = 25924.8 tok/s median of 5: 80.4 ms = 25480.9 tok/s 
+prep tiny T=2048 vulkan heads=24 r2 state=196.6 prep=49.1 qk=4.1 segpass= segfix= | best 91 ms = 22438.2 tok/s median of 5: 93.7 ms = 21866.1 tok/s 
+prep tiny T=2048 vulkan heads=48 r2 state=195.6 prep=84.3 qk=4.1 segpass= segfix= | best 79 ms = 25790.0 tok/s median of 5: 81.0 ms = 25283.3 tok/s 
+prep tiny T=8192 cuda default r2 state=1011.0 prep=95.5 qk=7.6 segpass= segfix= | best 261 ms = 31405.5 tok/s median of 5: 267.5 ms = 30621.1 tok/s 
+prep tiny T=8192 cuda heads=6 r2 state=1013.0 prep=96.8 qk=7.2 segpass= segfix= | best 262 ms = 31258.2 tok/s median of 5: 268.6 ms = 30497.0 tok/s 
+prep tiny T=8192 cuda heads=12 r2 state=1010.8 prep=82.1 qk=8.3 segpass= segfix= | best 261 ms = 31375.8 tok/s median of 5: 268.1 ms = 30553.0 tok/s 
+prep tiny T=8192 cuda heads=24 r2 state=1013.5 prep=96.1 qk=7.9 segpass= segfix= | best 262 ms = 31310.4 tok/s median of 5: 268.8 ms = 30476.0 tok/s 
+prep tiny T=8192 cuda heads=48 r2 state=1010.3 prep=89.9 qk=8.0 segpass= segfix= | best 263 ms = 31152.8 tok/s median of 5: 269.0 ms = 30452.6 tok/s 
+prep tiny T=8192 vulkan default r2 state=835.6 prep=96.2 qk=8.2 segpass= segfix= | best 265 ms = 30916.7 tok/s median of 5: 273.3 ms = 29972.3 tok/s 
+prep tiny T=8192 vulkan heads=6 r2 state=843.8 prep=84.0 qk=8.2 segpass= segfix= | best 265 ms = 30950.0 tok/s median of 5: 272.9 ms = 30020.5 tok/s 
+prep tiny T=8192 vulkan heads=12 r2 state=842.7 prep=90.1 qk=6.7 segpass= segfix= | best 264 ms = 31005.3 tok/s median of 5: 273.4 ms = 29967.5 tok/s 
+prep tiny T=8192 vulkan heads=24 r2 state=838.7 prep=102.4 qk=8.2 segpass= segfix= | best 264 ms = 31008.4 tok/s median of 5: 273.4 ms = 29965.3 tok/s 
+prep tiny T=8192 vulkan heads=48 r2 state=839.7 prep=90.1 qk=8.2 segpass= segfix= | best 265 ms = 30924.8 tok/s median of 5: 273.5 ms = 29954.6 tok/s 

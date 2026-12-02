@@ -32659,3 +32659,92 @@ This matches §209.5: on this driver, driver-staged tiles cost more than the exp
 E4M3 1.8x). The shipped gemm_fp8 measured 333-343 TFLOPS in the same hold, well above §113.1's 196 at [4096 → 12288], which
 leaves less room still. Re-measuring is only worth it with a driver whose f16 `gemm_nv2` (§209.5) closes on gemm_cm2. The
 probe patch then serves as the starting point.
+
+## 307. Chunked scan plans of §229 checked on 188 SMs, CUDA and Vulkan (#556): state plans and segments are the best measured everywhere; 16-column state plans take the register split on Blackwell Vulkan (`delta_chunk_state` granite-4.0-h-350m T = 2048 / 8192 163.8 → 143.4 / 702.5 → 600.1 µs, Qwen3.5-0.8B 198.6 → 188.4 / 824.3 → 789.5 µs), SSD prep threshold 3/4 → 3/5 of the compute units (CUDA T = 2048 32.1 → 27.2 µs) (RTX PRO 6000 Blackwell Max-Q, CUDA and Vulkan) (2026-12-02)
+
+Follow-up of §256 (82 SMs, CUDA only) for #422's compute-unit rules in `GraphLowerer.DeltaChunk.cs`. Host: fedora-blackwell, one RTX PRO 6000
+Blackwell Max-Q (188 SMs, 96 GB), driver 610.57.04, `SHARPLIGHT_VK_DEVICES=0`. The GPU also drives the desktop and holds two idle
+processes of other programs. Each cell is the minimum of two alternated rounds of `Sharplight.Cli --bench T` (`bench/results/s229/run.sh`);
+rounds agree within 1 % except the prep cells at T = 8192 (up to 12 %). Vulkan's profile times step in 2.05 µs ticks. Qwen3.5-0.8B is the HF BF16
+checkpoint (`~/models/hf/Qwen3.5-0.8B`), the same weights as the BF16 gguf of §229 / §256. Raw data: [`bench/results/s556`](../bench/results/s556)
+(`sweep.txt` plans, `sweep2.txt` segments and prep, `after.txt` the defaults after the change, `table.txt` the minima from `tab.py`;
+`all.sh` runs the first two).
+
+**State plan** (`sweep.sh`, `SHARPLIGHT_SSD_SEGMENTS=0`; `delta_chunk_state` µs; Vulkan with `REG_SPLIT` = 1 unless marked; **bold** = the
+plan the compute-unit rule picks):
+
+| model | T | CUDA 16 × 8 | 32 × 8 | 32 × 4 | 64 × 8 | default | Vulkan 16 × 8 staged | 16 × 8 | 32 × 8 | 32 × 4 | default before | after |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| granite-4.0-h-350m (96 / 48 workgroups) | 512 | **42.2** | 56.4 | 65.4 | - | 42.1 | 43.0 | **38.9** | 51.2 | 65.5 | 43.0 | 38.9 |
+| | 2048 | **159.4** | 216.8 | 253.9 | - | 159.6 | 163.8 | **145.4** | 194.6 | 260.1 | 163.8 | 143.4 |
+| | 8192 | **718.6** | 973.2 | 1143.8 | - | 718.7 | 702.5 | **600.1** | 813.1 | 1152.0 | 702.5 | 600.1 |
+| granite-4.0-h-tiny Q8_0 (192 / 96) | 512 | 83.4 | **57.7** | 67.2 | 83.8 | 57.8 | 81.9 | 73.7 | **53.2** | 61.4 | 52.2 | |
+| | 2048 | 319.7 | **218.2** | 255.9 | 320.4 | 218.8 | 326.7 | 292.9 | **196.6** | 233.5 | 198.6 | |
+| | 8192 | 1470.9 | **1007.6** | 1178.1 | 1418.9 | 1008.5 | 1436.7 | 1281.0 | **837.6** | 1169.4 | 835.6 | |
+| Qwen3.5-0.8B BF16 (128 / 64) | 512 | **59.8** | 68.0 | 91.3 | - | 60.1 | 51.2 | **48.1** | 69.6 | 84.0 | 51.2 | 48.7 |
+| | 2048 | **235.6** | 270.1 | 362.2 | - | 235.8 | 198.7 | **188.4** | 276.5 | 333.8 | 198.6 | 188.4 |
+| | 8192 | **1341.2** | 1359.7 | 1658.8 | - | 1342.0 | 824.3 | **793.6** | 1152.0 | 1502.2 | 824.3 | 789.5 |
+| Qwen3.6-35B-A3B UD-Q4_K_M (256 / 128) | 512 | 94.8 | **71.6** | 93.9 | - | 71.6 | 102.4 | 96.3 | **73.7** | 81.9 | 73.6 | |
+| | 2048 | 378.7 | **286.4** | 370.4 | - | 288.5 | 410.6 | 389.1 | **288.8** | 331.7 | 286.7 | |
+| | 8192 | 1747.1 | **1354.0** | 1720.9 | - | 1347.5 | 1757.0 | 1687.6 | **1211.4** | 1471.5 | 1210.4 | |
+
+The rule's picks are as #556 predicted: 16 × 8 for the 350m (96 workgroups ≤ 188) and Qwen3.5-0.8B (128), 32 × 8 for tiny (96) and
+Qwen3.6 (128). On CUDA every default is the best plan, or within 0.8 % of it. Vulkan picks the same column plans, and they are again the best
+column choice. But its 16-column plans ran without the register split: §229 had measured the split 5-35 % slower with 16 columns on the
+RTX 4090's SSD pass. On this Blackwell GPU it is faster by 10-15 % for the SSD pass (350m) and 4-6 % for the delta rule (Qwen3.5-0.8B), with
+the same logits: last-token logits of a 600-token prompt are byte-identical with and without the split for both models. The 32-column plans
+confirm §229's split, -7 ... -13 %. So Vulkan devices with the new `narrow_state_register_split` feature (NVIDIA Blackwell, PCI ids from 2B80,
+set in `PhysicalDeviceInfo` next to `subgroup_sum_tree` / `aligned_vector_loads`) take `REG_SPLIT` on 16-column plans too
+(`VulkanStateRegisterSplit`). Ada and other devices are unchanged. With segments on (the default), the 350m's SSD pass is segmented from 2048
+rows on Vulkan, so the change reaches it below that (T = 1024: 81.9 → 73.7 µs), and Qwen3.5's delta rule at every length (unsegmented
+prefill T = 8192 78.9k → 85.4k tok/s). tiny's 64 × 8 base plan loses 30-45 % to the fitting 32 × 8, and the rule does not pick it.
+
+**Segments** (`sweep2.sh`; state + segpass + segfix µs; default = segments on):
+
+| model | T | provider | 32 × 4 S = 1 / 2 / 3 / 4 | 32 × 8 S = 1 / 2 / 3 / 4 | 16 × 8 S = 1 / 2 / 3 / 4 | default |
+|---|---|---|---|---|---|---|
+| granite-4.0-h-350m | 2048 | CUDA | 254.3 / 160.0 / 123.0 / 118.1 | 216.8 / 134.2 / **106.2** / 138.0 | 159.5 / 191.1 / 144.0 / 154.8 | 106.4 |
+| | | Vulkan | 260.1 / 161.7 / 127.7 / 121.9 | 196.6 / 135.2 / **110.5** / 137.3 | 163.8 / 206.8 / 155.7 / 170.0 | 110.5 |
+| | 8192 | CUDA | 1146.6 / 616.2 / 449.7 / 419.9 | 979.1 / 528.2 / **396.8** / 532.4 | 719.3 / 763.6 / 552.7 / 602.6 | 396.9 |
+| | | Vulkan | 1150.0 / 626.5 / 454.3 / 419.9 | 817.1 / 491.3 / **370.6** / 499.7 | 700.4 / 830.4 / 593.9 / 649.2 | 372.8 |
+| granite-4.0-h-tiny Q8_0 | 2048 | CUDA | 256.2 / 196.3 / **152.6** / 185.9 | 218.8 / 238.7 / 177.2 / 192.3 | 319.4 / 273.5 / 248.6 / 239.1 | 152.4 |
+| | | Vulkan | 233.5 / 194.5 / **157.7** / 187.4 | 198.6 / 233.4 / 176.1 / 189.4 | 323.6 / 294.8 / 264.3 / 255.5 | 155.7 |
+| | 8192 | CUDA | 1176.3 / 799.2 / **633.0** / 811.1 | 1009.5 / 1051.5 / 777.3 / 854.4 | 1481.4 / 1180.7 / 1070.5 / 1053.4 | 623.5 |
+| | | Vulkan | 1169.4 / 807.9 / **634.9** / 839.6 | 841.7 / 974.8 / 716.8 / 813.1 | 1452.0 / 1272.9 / 1160.2 / 1147.8 | 639.0 |
+
+`SsdSegmentsFor` picks 3 × 32 × 8 for the 350m and 3 × 32 × 4 for tiny, the best of the twelve combinations in all eight rows; the default
+is within 0.7 % of that cell. Against the unsegmented default the 350m saves 33 % / 45 % (CUDA, T = 2048 / 8192) and tiny 30 % / 38 %.
+The wave model ranks well on the 350m at T = 8192 on CUDA. Relative to unsegmented 32 × 4 it gives 16 × 8 0.65 (measured 0.63), 32 × 8 0.85
+(0.85), 3 × 32 × 8 0.42 (0.35), 3 × 32 × 4 0.47 (0.39) and 2 × 32 × 8 0.53 (0.46). It underestimates 4 × 32 × 4 at 0.53 (measured 0.37): 192
+workgroups, four more than the SMs, are costed as a 1.5 wave. That does not change the choice. The wave costs 0.65 / 0.85 / 1.5 and the
+0.2 correction stay.
+
+**SSD prep** (`delta_chunk_prep` µs, segments off; 48 heads in one B / C group):
+
+| model | T | provider | 6 | 12 | 24 | 48 | default 3/4 (heads) | default 3/5 (heads) |
+|---|---|---|---|---|---|---|---|---|
+| granite-4.0-h-350m | 1024 | CUDA | **17.0** | 27.0 | 46.8 | 85.7 | 17.0 (6) | 17.1 (6) |
+| | | Vulkan | **20.4** | 28.6 | 47.1 | 81.9 | 20.2 (6) | 19.6 (6) |
+| | 2048 | CUDA | 32.1 | **27.3** | 46.8 | 86.6 | 32.1 (6) | 27.2 (12) |
+| | | Vulkan | 28.7 | **28.7** | 49.1 | 86.0 | 28.7 (6) | 30.7 (12) |
+| | 8192 | CUDA | 99.3 | **82.2** | 94.8 | 88.8 | 94.0 (24) | 91.1 (48) |
+| | | Vulkan | 79.9 | **71.7** | 96.2 | 86.0 | 98.3 (24) | 94.2 (48) |
+| granite-4.0-h-tiny Q8_0 | 1024 | CUDA | **17.5** | 27.1 | 46.8 | 86.3 | 18.0 (6) | 17.4 (6) |
+| | | Vulkan | **20.5** | 28.7 | 49.1 | 84.0 | 20.5 (6) | 20.5 (6) |
+| | 2048 | CUDA | 32.5 | **28.2** | 47.3 | 86.5 | 32.6 (6) | 27.7 (12) |
+| | | Vulkan | **28.6** | 30.7 | 49.1 | 84.3 | 28.7 (6) | 30.7 (12) |
+| | 8192 | CUDA | 96.8 | **80.8** | 95.5 | 89.9 | 94.1 (24) | 92.3 (48) |
+| | | Vulkan | **84.0** | 90.1 | 102.4 | 90.1 | 96.2 (24) | 94.2 (48) |
+
+With 188 SMs the 3/4 threshold is 141 workgroups. At T = 2048 (32 chunks) that refused 12 heads (128 workgroups), which is 13-15 %
+faster than 6 heads (256 workgroups) on CUDA and ties on Vulkan (one 2 µs tick either way). The threshold had to separate 128 workgroups on
+188 SMs (0.68, wins) from 64 on the RTX 4090's 128 (0.5, loses, §229), and 64 on 82 SMs (0.78, wins, §256) from 32 there (0.39, loses).
+Three fifths lies between those bounds: 112 / 76 / 49 workgroups on 188 / 128 / 82 SMs. It keeps every §229 / §256 pick: 4090 6 / 12 / 48
+heads at T = 512 / 2048 / 8192, RTX PRO 4500 12 / 24 at 1024 / 2048. Here it now picks 6 / 12 / 48 at 1024 / 2048 / 8192.
+
+At T = 8192 the options are within 25 % of each other. The prep is about a tenth of the state pass there, and the rounds differ by up to 12 %.
+12 heads measured best, and 48 (the new pick) beats the old 24 by 3-4 %. The rule's "most heads that still fill the units" cannot pick
+12 there; that is about 8 µs per layer.
+
+Not measured: Vulkan on the RTX PRO 4500 and RTX 4090 with the current driver. On those the 16-column register split stays off. On the
+RTX PRO 4500 none of these models takes a 16-column plan (§256).

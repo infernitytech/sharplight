@@ -73,6 +73,11 @@ public static class DeviceFeatures
     /// are measured to gain (NVIDIA Blackwell on Vulkan, #517); which kernels do is up to the lowering.
     /// </summary>
     public const string AlignedVectorLoads = "aligned_vector_loads";
+    /// <summary>
+    /// The chunked scan's state pass splits its accumulators in registers (<c>REG_SPLIT</c>) on 16-column plans too, not only from 32 columns:
+    /// measured faster there (NVIDIA Blackwell on Vulkan, #556, benchmarks §307: state pass -4 ... -15 %; slower on the RTX 4090, §229).
+    /// </summary>
+    public const string NarrowStateRegisterSplit = "narrow_state_register_split";
     /// <summary>The kernel can pin the subgroup size.</summary>
     public const string SubgroupSizeControl = "subgroup_size_control";
     /// <summary>

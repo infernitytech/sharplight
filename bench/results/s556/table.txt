@@ -1,0 +1,326 @@
+m350 T=512 cuda default                  state    42.1 prep   17.0 segpass   0.0 segfix    0.0 sum    42.1 | 53.3k
+m350 T=512 cuda 16x8                     state    42.2 prep   16.9 segpass   0.0 segfix    0.0 sum    42.2 | 53.2k
+m350 T=512 cuda 32x8                     state    56.4 prep   17.0 segpass   0.0 segfix    0.0 sum    56.4 | 51.2k
+m350 T=512 cuda 32x4                     state    65.4 prep   17.2 segpass   0.0 segfix    0.0 sum    65.4 | 50.0k
+m350 T=512 vulkan default                state    43.0 prep   20.2 segpass   0.0 segfix    0.0 sum    43.0 | 46.8k
+m350 T=512 vulkan 16x8 REG=0             state    43.0 prep   20.5 segpass   0.0 segfix    0.0 sum    43.0 | 47.1k
+m350 T=512 vulkan 16x8 REG=1             state    38.9 prep   19.5 segpass   0.0 segfix    0.0 sum    38.9 | 47.0k
+m350 T=512 vulkan 32x8 REG=0             state    57.3 prep   19.5 segpass   0.0 segfix    0.0 sum    57.3 | 45.2k
+m350 T=512 vulkan 32x8 REG=1             state    51.2 prep   19.5 segpass   0.0 segfix    0.0 sum    51.2 | 44.4k
+m350 T=512 vulkan 32x4 REG=0             state    69.5 prep   20.4 segpass   0.0 segfix    0.0 sum    69.5 | 43.5k
+m350 T=512 vulkan 32x4 REG=1             state    65.5 prep   19.5 segpass   0.0 segfix    0.0 sum    65.5 | 42.4k
+m350 T=2048 cuda default                 state   159.6 prep   32.1 segpass   0.0 segfix    0.0 sum   159.6 | 115.5k
+m350 T=2048 cuda 16x8                    state   159.4 prep   31.9 segpass   0.0 segfix    0.0 sum   159.4 | 115.3k
+m350 T=2048 cuda 32x8                    state   216.8 prep   32.0 segpass   0.0 segfix    0.0 sum   216.8 | 105.0k
+m350 T=2048 cuda 32x4                    state   253.9 prep   32.0 segpass   0.0 segfix    0.0 sum   253.9 | 100.3k
+m350 T=2048 vulkan default               state   163.8 prep   28.7 segpass   0.0 segfix    0.0 sum   163.8 | 85.8k
+m350 T=2048 vulkan 16x8 REG=0            state   163.8 prep   28.6 segpass   0.0 segfix    0.0 sum   163.8 | 85.7k
+m350 T=2048 vulkan 16x8 REG=1            state   145.4 prep   28.6 segpass   0.0 segfix    0.0 sum   145.4 | 88.1k
+m350 T=2048 vulkan 32x8 REG=0            state   221.2 prep   28.2 segpass   0.0 segfix    0.0 sum   221.2 | 80.4k
+m350 T=2048 vulkan 32x8 REG=1            state   194.6 prep   28.7 segpass   0.0 segfix    0.0 sum   194.6 | 83.2k
+m350 T=2048 vulkan 32x4 REG=0            state   270.3 prep   28.7 segpass   0.0 segfix    0.0 sum   270.3 | 76.1k
+m350 T=2048 vulkan 32x4 REG=1            state   260.1 prep   28.7 segpass   0.0 segfix    0.0 sum   260.1 | 76.8k
+m350 T=8192 cuda default                 state   718.7 prep   94.7 segpass   0.0 segfix    0.0 sum   718.7 | 150.6k
+m350 T=8192 cuda 16x8                    state   718.6 prep   95.3 segpass   0.0 segfix    0.0 sum   718.6 | 150.6k
+m350 T=8192 cuda 32x8                    state   973.2 prep   94.8 segpass   0.0 segfix    0.0 sum   973.2 | 133.0k
+m350 T=8192 cuda 32x4                    state  1143.8 prep  100.1 segpass   0.0 segfix    0.0 sum  1143.8 | 123.6k
+m350 T=8192 vulkan default               state   702.5 prep   94.2 segpass   0.0 segfix    0.0 sum   702.5 | 128.8k
+m350 T=8192 vulkan 16x8 REG=0            state   702.5 prep   96.2 segpass   0.0 segfix    0.0 sum   702.5 | 128.5k
+m350 T=8192 vulkan 16x8 REG=1            state   600.1 prep   94.2 segpass   0.0 segfix    0.0 sum   600.1 | 134.0k
+m350 T=8192 vulkan 32x8 REG=0            state   921.6 prep   96.3 segpass   0.0 segfix    0.0 sum   921.6 | 112.1k
+m350 T=8192 vulkan 32x8 REG=1            state   813.1 prep   96.2 segpass   0.0 segfix    0.0 sum   813.1 | 113.9k
+m350 T=8192 vulkan 32x4 REG=0            state  1182.7 prep   94.2 segpass   0.0 segfix    0.0 sum  1182.7 | 98.6k
+m350 T=8192 vulkan 32x4 REG=1            state  1152.0 prep   94.2 segpass   0.0 segfix    0.0 sum  1152.0 | 99.7k
+tiny T=512 cuda default                  state    57.8 prep   17.4 segpass   0.0 segfix    0.0 sum    57.8 | 13.9k
+tiny T=512 cuda 16x8                     state    83.4 prep   17.2 segpass   0.0 segfix    0.0 sum    83.4 | 13.5k
+tiny T=512 cuda 32x8                     state    57.7 prep   17.0 segpass   0.0 segfix    0.0 sum    57.7 | 13.8k
+tiny T=512 cuda 32x4                     state    67.2 prep   17.1 segpass   0.0 segfix    0.0 sum    67.2 | 13.6k
+tiny T=512 cuda 64x8                     state    83.8 prep   17.0 segpass   0.0 segfix    0.0 sum    83.8 | 13.4k
+tiny T=512 vulkan default                state    52.2 prep   19.5 segpass   0.0 segfix    0.0 sum    52.2 | 15.2k
+tiny T=512 vulkan 16x8 REG=0             state    81.9 prep   19.5 segpass   0.0 segfix    0.0 sum    81.9 | 14.3k
+tiny T=512 vulkan 16x8 REG=1             state    73.7 prep   20.4 segpass   0.0 segfix    0.0 sum    73.7 | 14.6k
+tiny T=512 vulkan 32x8 REG=0             state    59.4 prep   20.5 segpass   0.0 segfix    0.0 sum    59.4 | 14.7k
+tiny T=512 vulkan 32x8 REG=1             state    53.2 prep   19.5 segpass   0.0 segfix    0.0 sum    53.2 | 14.9k
+tiny T=512 vulkan 32x4 REG=0             state    71.6 prep   19.5 segpass   0.0 segfix    0.0 sum    71.6 | 14.5k
+tiny T=512 vulkan 32x4 REG=1             state    61.4 prep   19.5 segpass   0.0 segfix    0.0 sum    61.4 | 16.0k
+tiny T=2048 cuda default                 state   218.8 prep   32.4 segpass   0.0 segfix    0.0 sum   218.8 | 28.3k
+tiny T=2048 cuda 16x8                    state   319.7 prep   32.5 segpass   0.0 segfix    0.0 sum   319.7 | 26.9k
+tiny T=2048 cuda 32x8                    state   218.2 prep   32.5 segpass   0.0 segfix    0.0 sum   218.2 | 28.2k
+tiny T=2048 cuda 32x4                    state   255.9 prep   32.5 segpass   0.0 segfix    0.0 sum   255.9 | 27.6k
+tiny T=2048 cuda 64x8                    state   320.4 prep   32.5 segpass   0.0 segfix    0.0 sum   320.4 | 26.9k
+tiny T=2048 vulkan default               state   198.6 prep   28.7 segpass   0.0 segfix    0.0 sum   198.6 | 28.3k
+tiny T=2048 vulkan 16x8 REG=0            state   326.7 prep   28.7 segpass   0.0 segfix    0.0 sum   326.7 | 26.5k
+tiny T=2048 vulkan 16x8 REG=1            state   292.9 prep   28.7 segpass   0.0 segfix    0.0 sum   292.9 | 27.0k
+tiny T=2048 vulkan 32x8 REG=0            state   223.2 prep   28.6 segpass   0.0 segfix    0.0 sum   223.2 | 27.9k
+tiny T=2048 vulkan 32x8 REG=1            state   196.6 prep   28.6 segpass   0.0 segfix    0.0 sum   196.6 | 28.3k
+tiny T=2048 vulkan 32x4 REG=0            state   272.0 prep   28.7 segpass   0.0 segfix    0.0 sum   272.0 | 27.2k
+tiny T=2048 vulkan 32x4 REG=1            state   233.5 prep   28.6 segpass   0.0 segfix    0.0 sum   233.5 | 26.0k
+tiny T=8192 cuda default                 state  1008.5 prep   94.5 segpass   0.0 segfix    0.0 sum  1008.5 | 31.5k
+tiny T=8192 cuda 16x8                    state  1470.9 prep   94.3 segpass   0.0 segfix    0.0 sum  1470.9 | 29.6k
+tiny T=8192 cuda 32x8                    state  1007.6 prep   93.9 segpass   0.0 segfix    0.0 sum  1007.6 | 31.3k
+tiny T=8192 cuda 32x4                    state  1178.1 prep   94.7 segpass   0.0 segfix    0.0 sum  1178.1 | 30.7k
+tiny T=8192 cuda 64x8                    state  1418.9 prep   94.1 segpass   0.0 segfix    0.0 sum  1418.9 | 30.1k
+tiny T=8192 vulkan default               state   835.6 prep   98.3 segpass   0.0 segfix    0.0 sum   835.6 | 31.1k
+tiny T=8192 vulkan 16x8 REG=0            state  1436.7 prep   96.3 segpass   0.0 segfix    0.0 sum  1436.7 | 28.7k
+tiny T=8192 vulkan 16x8 REG=1            state  1281.0 prep   96.3 segpass   0.0 segfix    0.0 sum  1281.0 | 29.3k
+tiny T=8192 vulkan 32x8 REG=0            state   958.4 prep   96.0 segpass   0.0 segfix    0.0 sum   958.4 | 30.5k
+tiny T=8192 vulkan 32x8 REG=1            state   837.6 prep   96.3 segpass   0.0 segfix    0.0 sum   837.6 | 31.0k
+tiny T=8192 vulkan 32x4 REG=0            state  1237.0 prep   95.3 segpass   0.0 segfix    0.0 sum  1237.0 | 29.5k
+tiny T=8192 vulkan 32x4 REG=1            state  1169.4 prep   96.2 segpass   0.0 segfix    0.0 sum  1169.4 | 29.7k
+q08 T=512 cuda default                   state    60.1 prep   16.4 segpass   0.0 segfix    0.0 sum    60.1 | 51.7k
+q08 T=512 cuda 16x8                      state    59.8 prep   16.4 segpass   0.0 segfix    0.0 sum    59.8 | 52.0k
+q08 T=512 cuda 32x8                      state    68.0 prep   16.4 segpass   0.0 segfix    0.0 sum    68.0 | 50.1k
+q08 T=512 cuda 32x4                      state    91.3 prep   16.5 segpass   0.0 segfix    0.0 sum    91.3 | 48.7k
+q08 T=512 vulkan default                 state    51.2 prep   22.5 segpass   0.0 segfix    0.0 sum    51.2 | 38.2k
+q08 T=512 vulkan 16x8 REG=0              state    51.2 prep   22.5 segpass   0.0 segfix    0.0 sum    51.2 | 37.7k
+q08 T=512 vulkan 16x8 REG=1              state    48.1 prep   22.5 segpass   0.0 segfix    0.0 sum    48.1 | 40.0k
+q08 T=512 vulkan 32x8 REG=0              state    75.8 prep   21.5 segpass   0.0 segfix    0.0 sum    75.8 | 38.3k
+q08 T=512 vulkan 32x8 REG=1              state    69.6 prep   21.5 segpass   0.0 segfix    0.0 sum    69.6 | 38.8k
+q08 T=512 vulkan 32x4 REG=0              state    98.3 prep   21.5 segpass   0.0 segfix    0.0 sum    98.3 | 37.5k
+q08 T=512 vulkan 32x4 REG=1              state    84.0 prep   21.5 segpass   0.0 segfix    0.0 sum    84.0 | 38.3k
+q08 T=2048 cuda default                  state   235.8 prep   50.0 segpass   0.0 segfix    0.0 sum   235.8 | 97.6k
+q08 T=2048 cuda 16x8                     state   235.6 prep   50.5 segpass   0.0 segfix    0.0 sum   235.6 | 97.9k
+q08 T=2048 cuda 32x8                     state   270.1 prep   49.9 segpass   0.0 segfix    0.0 sum   270.1 | 94.3k
+q08 T=2048 cuda 32x4                     state   362.2 prep   49.7 segpass   0.0 segfix    0.0 sum   362.2 | 87.6k
+q08 T=2048 vulkan default                state   198.6 prep   61.4 segpass   0.0 segfix    0.0 sum   198.6 | 69.8k
+q08 T=2048 vulkan 16x8 REG=0             state   198.7 prep   59.4 segpass   0.0 segfix    0.0 sum   198.7 | 69.4k
+q08 T=2048 vulkan 16x8 REG=1             state   188.4 prep   61.4 segpass   0.0 segfix    0.0 sum   188.4 | 69.8k
+q08 T=2048 vulkan 32x8 REG=0             state   303.1 prep   61.4 segpass   0.0 segfix    0.0 sum   303.1 | 65.8k
+q08 T=2048 vulkan 32x8 REG=1             state   276.5 prep   61.4 segpass   0.0 segfix    0.0 sum   276.5 | 66.5k
+q08 T=2048 vulkan 32x4 REG=0             state   390.1 prep   61.4 segpass   0.0 segfix    0.0 sum   390.1 | 62.5k
+q08 T=2048 vulkan 32x4 REG=1             state   333.8 prep   61.4 segpass   0.0 segfix    0.0 sum   333.8 | 65.2k
+q08 T=8192 cuda default                  state  1342.0 prep  182.8 segpass   0.0 segfix    0.0 sum  1342.0 | 95.4k
+q08 T=8192 cuda 16x8                     state  1341.2 prep  182.7 segpass   0.0 segfix    0.0 sum  1341.2 | 88.5k
+q08 T=8192 cuda 32x8                     state  1359.7 prep  182.9 segpass   0.0 segfix    0.0 sum  1359.7 | 89.5k
+q08 T=8192 cuda 32x4                     state  1658.8 prep  183.3 segpass   0.0 segfix    0.0 sum  1658.8 | 83.7k
+q08 T=8192 vulkan default                state   824.3 prep  217.1 segpass   0.0 segfix    0.0 sum   824.3 | 78.9k
+q08 T=8192 vulkan 16x8 REG=0             state   824.3 prep  217.1 segpass   0.0 segfix    0.0 sum   824.3 | 79.2k
+q08 T=8192 vulkan 16x8 REG=1             state   793.6 prep  217.1 segpass   0.0 segfix    0.0 sum   793.6 | 80.0k
+q08 T=8192 vulkan 32x8 REG=0             state  1238.0 prep  217.1 segpass   0.0 segfix    0.0 sum  1238.0 | 73.8k
+q08 T=8192 vulkan 32x8 REG=1             state  1152.0 prep  219.1 segpass   0.0 segfix    0.0 sum  1152.0 | 75.0k
+q08 T=8192 vulkan 32x4 REG=0             state  1745.9 prep  217.1 segpass   0.0 segfix    0.0 sum  1745.9 | 67.6k
+q08 T=8192 vulkan 32x4 REG=1             state  1502.2 prep  217.1 segpass   0.0 segfix    0.0 sum  1502.2 | 70.6k
+q36 T=512 cuda default                   state    71.6 prep   32.6 segpass   0.0 segfix    0.0 sum    71.6 | 9.0k
+q36 T=512 cuda 16x8                      state    94.8 prep   32.8 segpass   0.0 segfix    0.0 sum    94.8 | 8.9k
+q36 T=512 cuda 32x8                      state    71.6 prep   32.5 segpass   0.0 segfix    0.0 sum    71.6 | 9.0k
+q36 T=512 cuda 32x4                      state    93.9 prep   32.5 segpass   0.0 segfix    0.0 sum    93.9 | 9.0k
+q36 T=512 vulkan default                 state    73.6 prep   41.0 segpass   0.0 segfix    0.0 sum    73.6 | 9.4k
+q36 T=512 vulkan 16x8 REG=0              state   102.4 prep   41.0 segpass   0.0 segfix    0.0 sum   102.4 | 9.1k
+q36 T=512 vulkan 16x8 REG=1              state    96.3 prep   41.0 segpass   0.0 segfix    0.0 sum    96.3 | 9.1k
+q36 T=512 vulkan 32x8 REG=0              state    79.7 prep   41.0 segpass   0.0 segfix    0.0 sum    79.7 | 9.3k
+q36 T=512 vulkan 32x8 REG=1              state    73.7 prep   41.0 segpass   0.0 segfix    0.0 sum    73.7 | 9.3k
+q36 T=512 vulkan 32x4 REG=0              state    99.3 prep   41.0 segpass   0.0 segfix    0.0 sum    99.3 | 9.1k
+q36 T=512 vulkan 32x4 REG=1              state    81.9 prep   41.0 segpass   0.0 segfix    0.0 sum    81.9 | 9.2k
+q36 T=2048 cuda default                  state   288.5 prep   95.9 segpass   0.0 segfix    0.0 sum   288.5 | 14.4k
+q36 T=2048 cuda 16x8                     state   378.7 prep   95.9 segpass   0.0 segfix    0.0 sum   378.7 | 14.1k
+q36 T=2048 cuda 32x8                     state   286.4 prep   96.0 segpass   0.0 segfix    0.0 sum   286.4 | 14.4k
+q36 T=2048 cuda 32x4                     state   370.4 prep   95.9 segpass   0.0 segfix    0.0 sum   370.4 | 14.4k
+q36 T=2048 vulkan default                state   286.7 prep  116.7 segpass   0.0 segfix    0.0 sum   286.7 | 15.6k
+q36 T=2048 vulkan 16x8 REG=0             state   410.6 prep  116.8 segpass   0.0 segfix    0.0 sum   410.6 | 15.1k
+q36 T=2048 vulkan 16x8 REG=1             state   389.1 prep  116.7 segpass   0.0 segfix    0.0 sum   389.1 | 15.4k
+q36 T=2048 vulkan 32x8 REG=0             state   309.2 prep  118.8 segpass   0.0 segfix    0.0 sum   309.2 | 15.7k
+q36 T=2048 vulkan 32x8 REG=1             state   288.8 prep  116.7 segpass   0.0 segfix    0.0 sum   288.8 | 15.7k
+q36 T=2048 vulkan 32x4 REG=0             state   391.1 prep  116.7 segpass   0.0 segfix    0.0 sum   391.1 | 15.3k
+q36 T=2048 vulkan 32x4 REG=1             state   331.7 prep  118.8 segpass   0.0 segfix    0.0 sum   331.7 | 15.6k
+q36 T=8192 cuda default                  state  1347.5 prep  352.9 segpass   0.0 segfix    0.0 sum  1347.5 | 15.9k
+q36 T=8192 cuda 16x8                     state  1747.1 prep  356.6 segpass   0.0 segfix    0.0 sum  1747.1 | 15.4k
+q36 T=8192 cuda 32x8                     state  1354.0 prep  358.2 segpass   0.0 segfix    0.0 sum  1354.0 | 15.7k
+q36 T=8192 cuda 32x4                     state  1720.9 prep  358.5 segpass   0.0 segfix    0.0 sum  1720.9 | 15.4k
+q36 T=8192 vulkan default                state  1210.4 prep  421.9 segpass   0.0 segfix    0.0 sum  1210.4 | 15.0k
+q36 T=8192 vulkan 16x8 REG=0             state  1757.0 prep  420.9 segpass   0.0 segfix    0.0 sum  1757.0 | 14.5k
+q36 T=8192 vulkan 16x8 REG=1             state  1687.6 prep  421.9 segpass   0.0 segfix    0.0 sum  1687.6 | 14.5k
+q36 T=8192 vulkan 32x8 REG=0             state  1296.4 prep  422.9 segpass   0.0 segfix    0.0 sum  1296.4 | 14.9k
+q36 T=8192 vulkan 32x8 REG=1             state  1211.4 prep  421.9 segpass   0.0 segfix    0.0 sum  1211.4 | 14.9k
+q36 T=8192 vulkan 32x4 REG=0             state  1760.3 prep  423.9 segpass   0.0 segfix    0.0 sum  1760.3 | 15.1k
+q36 T=8192 vulkan 32x4 REG=1             state  1471.5 prep  423.9 segpass   0.0 segfix    0.0 sum  1471.5 | 15.6k
+seg m350 T=2048 cuda default             state    75.6 prep   32.1 segpass   3.8 segfix   27.0 sum   106.4 | 131.1k
+seg m350 T=2048 cuda 32x4 S=1            state   253.8 prep   32.0 segpass   0.0 segfix    0.0 sum   253.8 | 106.1k
+seg m350 T=2048 cuda 32x4 S=2            state   129.5 prep   32.4 segpass   2.8 segfix   26.6 sum   158.9 | 119.3k
+seg m350 T=2048 cuda 32x4 S=3            state    92.0 prep   32.0 segpass   3.8 segfix   26.8 sum   122.6 | 127.7k
+seg m350 T=2048 cuda 32x4 S=4            state    86.2 prep   32.4 segpass   4.4 segfix   27.1 sum   117.7 | 128.8k
+seg m350 T=2048 cuda 32x8 S=1            state   216.8 prep   32.2 segpass   0.0 segfix    0.0 sum   216.8 | 112.0k
+seg m350 T=2048 cuda 32x8 S=2            state   104.5 prep   32.2 segpass   3.0 segfix   26.6 sum   134.1 | 116.7k
+seg m350 T=2048 cuda 32x8 S=3            state    75.6 prep   32.4 segpass   3.8 segfix   26.8 sum   106.2 | 132.5k
+seg m350 T=2048 cuda 32x8 S=4            state   106.2 prep   32.0 segpass   4.4 segfix   27.0 sum   137.6 | 124.2k
+seg m350 T=2048 cuda 16x8 S=1            state   159.4 prep   32.4 segpass   0.0 segfix    0.0 sum   159.4 | 122.8k
+seg m350 T=2048 cuda 16x8 S=2            state   161.4 prep   32.1 segpass   2.7 segfix   26.6 sum   190.7 | 114.4k
+seg m350 T=2048 cuda 16x8 S=3            state   112.7 prep   32.0 segpass   3.8 segfix   26.8 sum   143.3 | 115.1k
+seg m350 T=2048 cuda 16x8 S=4            state   122.7 prep   32.0 segpass   4.4 segfix   27.2 sum   154.3 | 114.1k
+seg m350 T=2048 vulkan default           state    71.6 prep   28.7 segpass   4.1 segfix   34.8 sum   110.5 | 91.1k
+seg m350 T=2048 vulkan 32x4 S=1          state   260.1 prep   28.7 segpass   0.0 segfix    0.0 sum   260.1 | 80.0k
+seg m350 T=2048 vulkan 32x4 S=2          state   124.9 prep   28.7 segpass   4.1 segfix   32.7 sum   161.7 | 89.4k
+seg m350 T=2048 vulkan 32x4 S=3          state    90.1 prep   30.7 segpass   3.7 segfix   33.8 sum   127.6 | 93.8k
+seg m350 T=2048 vulkan 32x4 S=4          state    84.0 prep   28.7 segpass   4.1 segfix   33.7 sum   121.8 | 94.9k
+seg m350 T=2048 vulkan 32x8 S=1          state   196.6 prep   28.7 segpass   0.0 segfix    0.0 sum   196.6 | 86.6k
+seg m350 T=2048 vulkan 32x8 S=2          state    98.3 prep   28.7 segpass   4.1 segfix   32.7 sum   135.1 | 93.5k
+seg m350 T=2048 vulkan 32x8 S=3          state    71.6 prep   28.7 segpass   4.1 segfix   34.8 sum   110.5 | 92.8k
+seg m350 T=2048 vulkan 32x8 S=4          state   100.4 prep   28.7 segpass   4.1 segfix   32.8 sum   137.3 | 92.5k
+seg m350 T=2048 vulkan 16x8 S=1          state   163.8 prep   28.7 segpass   0.0 segfix    0.0 sum   163.8 | 92.3k
+seg m350 T=2048 vulkan 16x8 S=2          state   170.0 prep   28.7 segpass   4.1 segfix   32.7 sum   206.8 | 85.3k
+seg m350 T=2048 vulkan 16x8 S=3          state   118.8 prep   28.7 segpass   4.1 segfix   32.8 sum   155.7 | 90.6k
+seg m350 T=2048 vulkan 16x8 S=4          state   131.1 prep   30.7 segpass   4.1 segfix   34.8 sum   170.0 | 85.2k
+seg m350 T=8192 cuda default             state   336.5 prep   94.0 segpass   3.8 segfix   56.5 sum   396.8 | 167.8k
+seg m350 T=8192 cuda 32x4 S=1            state  1144.5 prep   94.4 segpass   0.0 segfix    0.0 sum  1144.5 | 115.3k
+seg m350 T=8192 cuda 32x4 S=2            state   560.0 prep   94.9 segpass   3.1 segfix   53.1 sum   616.2 | 147.1k
+seg m350 T=8192 cuda 32x4 S=3            state   387.9 prep   94.8 segpass   3.8 segfix   56.5 sum   448.2 | 160.7k
+seg m350 T=8192 cuda 32x4 S=4            state   356.3 prep   94.8 segpass   4.5 segfix   58.6 sum   419.4 | 163.4k
+seg m350 T=8192 cuda 32x8 S=1            state   977.4 prep   95.3 segpass   0.0 segfix    0.0 sum   977.4 | 123.2k
+seg m350 T=8192 cuda 32x8 S=2            state   472.0 prep   94.7 segpass   3.7 segfix   52.5 sum   528.2 | 154.1k
+seg m350 T=8192 cuda 32x8 S=3            state   336.3 prep   98.8 segpass   3.8 segfix   56.5 sum   396.6 | 167.3k
+seg m350 T=8192 cuda 32x8 S=4            state   466.9 prep   94.8 segpass   4.4 segfix   57.9 sum   529.2 | 154.1k
+seg m350 T=8192 cuda 16x8 S=1            state   717.7 prep   94.2 segpass   0.0 segfix    0.0 sum   717.7 | 140.1k
+seg m350 T=8192 cuda 16x8 S=2            state   706.5 prep   98.9 segpass   3.7 segfix   53.3 sum   763.5 | 137.2k
+seg m350 T=8192 cuda 16x8 S=3            state   493.2 prep   94.8 segpass   3.8 segfix   55.2 sum   552.2 | 151.8k
+seg m350 T=8192 cuda 16x8 S=4            state   539.7 prep   94.2 segpass   4.8 segfix   57.1 sum   601.6 | 148.1k
+seg m350 T=8192 vulkan default           state   299.0 prep   98.3 segpass   4.0 segfix   67.6 sum   370.6 | 138.1k
+seg m350 T=8192 vulkan 32x4 S=1          state  1150.0 prep   94.2 segpass   0.0 segfix    0.0 sum  1150.0 | 99.6k
+seg m350 T=8192 vulkan 32x4 S=2          state   553.0 prep   94.2 segpass   3.9 segfix   63.5 sum   620.4 | 124.3k
+seg m350 T=8192 vulkan 32x4 S=3          state   380.9 prep   98.3 segpass   3.7 segfix   67.6 sum   452.2 | 134.8k
+seg m350 T=8192 vulkan 32x4 S=4          state   331.8 prep  100.3 segpass   3.9 segfix   79.9 sum   415.6 | 137.3k
+seg m350 T=8192 vulkan 32x8 S=1          state   815.1 prep   94.0 segpass   0.0 segfix    0.0 sum   815.1 | 114.3k
+seg m350 T=8192 vulkan 32x8 S=2          state   421.9 prep   98.3 segpass   3.8 segfix   63.5 sum   489.2 | 133.0k
+seg m350 T=8192 vulkan 32x8 S=3          state   299.0 prep   96.3 segpass   4.0 segfix   67.6 sum   370.6 | 140.0k
+seg m350 T=8192 vulkan 32x8 S=4          state   421.9 prep   98.3 segpass   3.7 segfix   73.7 sum   499.3 | 130.6k
+seg m350 T=8192 vulkan 16x8 S=1          state   700.4 prep   94.2 segpass   0.0 segfix    0.0 sum   700.4 | 120.9k
+seg m350 T=8192 vulkan 16x8 S=2          state   753.7 prep   98.3 segpass   4.1 segfix   64.5 sum   822.3 | 121.1k
+seg m350 T=8192 vulkan 16x8 S=3          state   522.3 prep   94.2 segpass   3.8 segfix   65.5 sum   591.6 | 134.0k
+seg m350 T=8192 vulkan 16x8 S=4          state   569.3 prep   96.3 segpass   4.1 segfix   68.6 sum   642.0 | 130.7k
+seg tiny T=2048 cuda default             state   122.6 prep   32.5 segpass   4.7 segfix   25.1 sum   152.4 | 28.9k
+seg tiny T=2048 cuda 32x4 S=1            state   256.2 prep   32.6 segpass   0.0 segfix    0.0 sum   256.2 | 27.7k
+seg tiny T=2048 cuda 32x4 S=2            state   168.2 prep   32.6 segpass   3.8 segfix   24.3 sum   196.3 | 28.3k
+seg tiny T=2048 cuda 32x4 S=3            state   122.7 prep   32.5 segpass   4.7 segfix   25.2 sum   152.6 | 28.0k
+seg tiny T=2048 cuda 32x4 S=4            state   155.4 prep   33.0 segpass   5.3 segfix   25.2 sum   185.9 | 28.4k
+seg tiny T=2048 cuda 32x8 S=1            state   218.8 prep   32.5 segpass   0.0 segfix    0.0 sum   218.8 | 28.2k
+seg tiny T=2048 cuda 32x8 S=2            state   210.9 prep   32.5 segpass   3.6 segfix   24.2 sum   238.7 | 26.0k
+seg tiny T=2048 cuda 32x8 S=3            state   147.8 prep   32.7 segpass   4.5 segfix   24.9 sum   177.2 | 26.6k
+seg tiny T=2048 cuda 32x8 S=4            state   161.5 prep   32.5 segpass   5.6 segfix   25.2 sum   192.3 | 26.5k
+seg tiny T=2048 cuda 16x8 S=1            state   319.4 prep   32.4 segpass   0.0 segfix    0.0 sum   319.4 | 25.0k
+seg tiny T=2048 cuda 16x8 S=2            state   245.4 prep   32.6 segpass   3.8 segfix   24.3 sum   273.5 | 25.3k
+seg tiny T=2048 cuda 16x8 S=3            state   219.0 prep   32.4 segpass   4.4 segfix   25.2 sum   248.6 | 25.8k
+seg tiny T=2048 cuda 16x8 S=4            state   208.7 prep   32.4 segpass   5.5 segfix   24.9 sum   239.1 | 25.6k
+seg tiny T=2048 vulkan default           state   116.8 prep   28.6 segpass   4.1 segfix   34.8 sum   155.7 | 27.8k
+seg tiny T=2048 vulkan 32x4 S=1          state   233.5 prep   28.6 segpass   0.0 segfix    0.0 sum   233.5 | 26.8k
+seg tiny T=2048 vulkan 32x4 S=2          state   157.7 prep   28.7 segpass   4.1 segfix   32.7 sum   194.5 | 27.9k
+seg tiny T=2048 vulkan 32x4 S=3          state   118.8 prep   28.6 segpass   4.1 segfix   34.8 sum   157.7 | 28.6k
+seg tiny T=2048 vulkan 32x4 S=4          state   147.5 prep   28.6 segpass   6.1 segfix   33.8 sum   187.4 | 28.2k
+seg tiny T=2048 vulkan 32x8 S=1          state   198.6 prep   28.7 segpass   0.0 segfix    0.0 sum   198.6 | 28.2k
+seg tiny T=2048 vulkan 32x8 S=2          state   196.6 prep   28.7 segpass   4.1 segfix   32.7 sum   233.4 | 27.7k
+seg tiny T=2048 vulkan 32x8 S=3          state   137.2 prep   28.6 segpass   4.1 segfix   34.8 sum   176.1 | 26.5k
+seg tiny T=2048 vulkan 32x8 S=4          state   151.6 prep   28.6 segpass   5.1 segfix   32.7 sum   189.4 | 26.3k
+seg tiny T=2048 vulkan 16x8 S=1          state   323.6 prep   28.6 segpass   0.0 segfix    0.0 sum   323.6 | 24.9k
+seg tiny T=2048 vulkan 16x8 S=2          state   258.0 prep   28.6 segpass   4.1 segfix   32.7 sum   294.8 | 25.2k
+seg tiny T=2048 vulkan 16x8 S=3          state   227.4 prep   28.6 segpass   4.1 segfix   32.8 sum   264.3 | 25.4k
+seg tiny T=2048 vulkan 16x8 S=4          state   217.1 prep   28.6 segpass   5.7 segfix   32.7 sum   255.5 | 25.1k
+seg tiny T=8192 cuda default             state   530.9 prep   94.1 segpass   0.0 segfix   92.6 sum   623.5 | 32.6k
+seg tiny T=8192 cuda 32x4 S=1            state  1176.3 prep   94.1 segpass   0.0 segfix    0.0 sum  1176.3 | 30.7k
+seg tiny T=8192 cuda 32x4 S=2            state   716.6 prep   96.0 segpass   0.0 segfix   82.6 sum   799.2 | 31.8k
+seg tiny T=8192 cuda 32x4 S=3            state   540.5 prep   94.5 segpass   0.0 segfix   92.5 sum   633.0 | 32.5k
+seg tiny T=8192 cuda 32x4 S=4            state   702.5 prep   94.7 segpass   0.0 segfix  108.6 sum   811.1 | 32.7k
+seg tiny T=8192 cuda 32x8 S=1            state  1009.5 prep   94.6 segpass   0.0 segfix    0.0 sum  1009.5 | 33.0k
+seg tiny T=8192 cuda 32x8 S=2            state   972.5 prep   96.6 segpass   0.0 segfix   79.0 sum  1051.5 | 32.5k
+seg tiny T=8192 cuda 32x8 S=3            state   692.6 prep   94.7 segpass   0.0 segfix   84.7 sum   777.3 | 33.1k
+seg tiny T=8192 cuda 32x8 S=4            state   745.6 prep   94.6 segpass   0.0 segfix  108.8 sum   854.4 | 32.6k
+seg tiny T=8192 cuda 16x8 S=1            state  1481.4 prep   94.7 segpass   0.0 segfix    0.0 sum  1481.4 | 30.4k
+seg tiny T=8192 cuda 16x8 S=2            state  1106.9 prep  101.1 segpass   0.0 segfix   73.8 sum  1180.7 | 31.6k
+seg tiny T=8192 cuda 16x8 S=3            state   986.8 prep   96.3 segpass   0.0 segfix   83.7 sum  1070.5 | 32.0k
+seg tiny T=8192 cuda 16x8 S=4            state   936.4 prep   95.3 segpass   7.4 segfix  109.6 sum  1053.4 | 30.3k
+seg tiny T=8192 vulkan default           state   497.7 prep   96.2 segpass   0.0 segfix  141.3 sum   639.0 | 31.5k
+seg tiny T=8192 vulkan 32x4 S=1          state  1169.4 prep   98.3 segpass   0.0 segfix    0.0 sum  1169.4 | 29.8k
+seg tiny T=8192 vulkan 32x4 S=2          state   691.2 prep   96.3 segpass   0.0 segfix  116.7 sum   807.9 | 30.9k
+seg tiny T=8192 vulkan 32x4 S=3          state   495.6 prep   96.2 segpass   0.0 segfix  139.3 sum   634.9 | 32.7k
+seg tiny T=8192 vulkan 32x4 S=4          state   684.0 prep   96.3 segpass   0.0 segfix  155.6 sum   839.6 | 31.9k
+seg tiny T=8192 vulkan 32x8 S=1          state   841.7 prep   98.3 segpass   0.0 segfix    0.0 sum   841.7 | 31.5k
+seg tiny T=8192 vulkan 32x8 S=2          state   866.3 prep   96.3 segpass   0.0 segfix  108.5 sum   974.8 | 30.9k
+seg tiny T=8192 vulkan 32x8 S=3          state   602.1 prep   96.3 segpass   0.0 segfix  114.7 sum   716.8 | 33.2k
+seg tiny T=8192 vulkan 32x8 S=4          state   659.5 prep   94.0 segpass   0.0 segfix  153.6 sum   813.1 | 30.9k
+seg tiny T=8192 vulkan 16x8 S=1          state  1452.0 prep   94.2 segpass   0.0 segfix    0.0 sum  1452.0 | 28.5k
+seg tiny T=8192 vulkan 16x8 S=2          state  1172.5 prep   98.3 segpass   0.0 segfix  100.4 sum  1272.9 | 29.0k
+seg tiny T=8192 vulkan 16x8 S=3          state  1043.5 prep   96.3 segpass   0.0 segfix  116.7 sum  1160.2 | 29.3k
+seg tiny T=8192 vulkan 16x8 S=4          state   988.1 prep   94.3 segpass   0.0 segfix  159.7 sum  1147.8 | 29.4k
+prep m350 T=1024 cuda default            state    81.7 prep   17.1 segpass   0.0 segfix    0.0 sum    81.7 | 91.1k
+prep m350 T=1024 cuda heads=6            state    81.7 prep   17.0 segpass   0.0 segfix    0.0 sum    81.7 | 91.2k
+prep m350 T=1024 cuda heads=12           state    81.9 prep   27.0 segpass   0.0 segfix    0.0 sum    81.9 | 88.4k
+prep m350 T=1024 cuda heads=24           state    81.7 prep   46.8 segpass   0.0 segfix    0.0 sum    81.7 | 84.8k
+prep m350 T=1024 cuda heads=48           state    81.7 prep   85.7 segpass   0.0 segfix    0.0 sum    81.7 | 77.5k
+prep m350 T=1024 vulkan default          state    81.9 prep   20.5 segpass   0.0 segfix    0.0 sum    81.9 | 70.5k
+prep m350 T=1024 vulkan heads=6          state    81.9 prep   20.4 segpass   0.0 segfix    0.0 sum    81.9 | 66.5k
+prep m350 T=1024 vulkan heads=12         state    81.9 prep   28.6 segpass   0.0 segfix    0.0 sum    81.9 | 68.8k
+prep m350 T=1024 vulkan heads=24         state    81.9 prep   47.1 segpass   0.0 segfix    0.0 sum    81.9 | 63.8k
+prep m350 T=1024 vulkan heads=48         state    82.9 prep   81.9 segpass   0.0 segfix    0.0 sum    82.9 | 57.0k
+prep m350 T=2048 cuda default            state   159.6 prep   32.1 segpass   0.0 segfix    0.0 sum   159.6 | 114.6k
+prep m350 T=2048 cuda heads=6            state   159.5 prep   32.1 segpass   0.0 segfix    0.0 sum   159.5 | 114.2k
+prep m350 T=2048 cuda heads=12           state   159.7 prep   27.3 segpass   0.0 segfix    0.0 sum   159.7 | 115.4k
+prep m350 T=2048 cuda heads=24           state   159.5 prep   46.8 segpass   0.0 segfix    0.0 sum   159.5 | 111.9k
+prep m350 T=2048 cuda heads=48           state   159.2 prep   86.6 segpass   0.0 segfix    0.0 sum   159.2 | 105.4k
+prep m350 T=2048 vulkan default          state   163.8 prep   28.7 segpass   0.0 segfix    0.0 sum   163.8 | 85.6k
+prep m350 T=2048 vulkan heads=6          state   163.8 prep   28.7 segpass   0.0 segfix    0.0 sum   163.8 | 86.3k
+prep m350 T=2048 vulkan heads=12         state   161.8 prep   28.7 segpass   0.0 segfix    0.0 sum   161.8 | 86.8k
+prep m350 T=2048 vulkan heads=24         state   161.8 prep   49.1 segpass   0.0 segfix    0.0 sum   161.8 | 84.4k
+prep m350 T=2048 vulkan heads=48         state   161.8 prep   86.0 segpass   0.0 segfix    0.0 sum   161.8 | 79.9k
+prep m350 T=8192 cuda default            state   719.2 prep   94.0 segpass   0.0 segfix    0.0 sum   719.2 | 140.9k
+prep m350 T=8192 cuda heads=6            state   727.5 prep   99.3 segpass   0.0 segfix    0.0 sum   727.5 | 139.5k
+prep m350 T=8192 cuda heads=12           state   724.7 prep   82.2 segpass   0.0 segfix    0.0 sum   724.7 | 141.5k
+prep m350 T=8192 cuda heads=24           state   719.2 prep   94.8 segpass   0.0 segfix    0.0 sum   719.2 | 141.7k
+prep m350 T=8192 cuda heads=48           state   711.7 prep   88.8 segpass   0.0 segfix    0.0 sum   711.7 | 139.8k
+prep m350 T=8192 vulkan default          state   702.5 prep   98.3 segpass   0.0 segfix    0.0 sum   702.5 | 118.7k
+prep m350 T=8192 vulkan heads=6          state   710.6 prep   79.9 segpass   0.0 segfix    0.0 sum   710.6 | 113.7k
+prep m350 T=8192 vulkan heads=12         state   702.5 prep   71.7 segpass   0.0 segfix    0.0 sum   702.5 | 119.7k
+prep m350 T=8192 vulkan heads=24         state   704.5 prep   96.2 segpass   0.0 segfix    0.0 sum   704.5 | 121.0k
+prep m350 T=8192 vulkan heads=48         state   700.4 prep   86.0 segpass   0.0 segfix    0.0 sum   700.4 | 120.2k
+prep tiny T=1024 cuda default            state   112.1 prep   18.0 segpass   0.0 segfix    0.0 sum   112.1 | 21.7k
+prep tiny T=1024 cuda heads=6            state   111.6 prep   17.5 segpass   0.0 segfix    0.0 sum   111.6 | 21.7k
+prep tiny T=1024 cuda heads=12           state   112.3 prep   27.1 segpass   0.0 segfix    0.0 sum   112.3 | 21.5k
+prep tiny T=1024 cuda heads=24           state   111.1 prep   46.8 segpass   0.0 segfix    0.0 sum   111.1 | 21.3k
+prep tiny T=1024 cuda heads=48           state   112.3 prep   86.3 segpass   0.0 segfix    0.0 sum   112.3 | 20.4k
+prep tiny T=1024 vulkan default          state   102.4 prep   20.5 segpass   0.0 segfix    0.0 sum   102.4 | 18.2k
+prep tiny T=1024 vulkan heads=6          state   100.4 prep   20.5 segpass   0.0 segfix    0.0 sum   100.4 | 21.3k
+prep tiny T=1024 vulkan heads=12         state   100.3 prep   28.7 segpass   0.0 segfix    0.0 sum   100.3 | 21.7k
+prep tiny T=1024 vulkan heads=24         state   100.4 prep   49.1 segpass   0.0 segfix    0.0 sum   100.4 | 22.5k
+prep tiny T=1024 vulkan heads=48         state   100.4 prep   84.0 segpass   0.0 segfix    0.0 sum   100.4 | 21.2k
+prep tiny T=2048 cuda default            state   218.6 prep   32.6 segpass   0.0 segfix    0.0 sum   218.6 | 28.2k
+prep tiny T=2048 cuda heads=6            state   217.4 prep   32.5 segpass   0.0 segfix    0.0 sum   217.4 | 28.1k
+prep tiny T=2048 cuda heads=12           state   217.7 prep   28.2 segpass   0.0 segfix    0.0 sum   217.7 | 28.2k
+prep tiny T=2048 cuda heads=24           state   217.7 prep   47.3 segpass   0.0 segfix    0.0 sum   217.7 | 27.9k
+prep tiny T=2048 cuda heads=48           state   217.0 prep   86.5 segpass   0.0 segfix    0.0 sum   217.0 | 27.3k
+prep tiny T=2048 vulkan default          state   198.7 prep   28.7 segpass   0.0 segfix    0.0 sum   198.7 | 26.5k
+prep tiny T=2048 vulkan heads=6          state   198.6 prep   28.6 segpass   0.0 segfix    0.0 sum   198.6 | 26.5k
+prep tiny T=2048 vulkan heads=12         state   196.6 prep   30.7 segpass   0.0 segfix    0.0 sum   196.6 | 26.4k
+prep tiny T=2048 vulkan heads=24         state   196.6 prep   49.1 segpass   0.0 segfix    0.0 sum   196.6 | 26.1k
+prep tiny T=2048 vulkan heads=48         state   195.6 prep   84.3 segpass   0.0 segfix    0.0 sum   195.6 | 25.9k
+prep tiny T=8192 cuda default            state  1007.5 prep   94.1 segpass   0.0 segfix    0.0 sum  1007.5 | 31.5k
+prep tiny T=8192 cuda heads=6            state  1013.0 prep   96.8 segpass   0.0 segfix    0.0 sum  1013.0 | 31.3k
+prep tiny T=8192 cuda heads=12           state  1010.8 prep   80.8 segpass   0.0 segfix    0.0 sum  1010.8 | 31.4k
+prep tiny T=8192 cuda heads=24           state  1011.1 prep   95.5 segpass   0.0 segfix    0.0 sum  1011.1 | 31.3k
+prep tiny T=8192 cuda heads=48           state  1007.8 prep   89.9 segpass   0.0 segfix    0.0 sum  1007.8 | 31.2k
+prep tiny T=8192 vulkan default          state   835.6 prep   96.2 segpass   0.0 segfix    0.0 sum   835.6 | 31.2k
+prep tiny T=8192 vulkan heads=6          state   843.8 prep   84.0 segpass   0.0 segfix    0.0 sum   843.8 | 30.9k
+prep tiny T=8192 vulkan heads=12         state   842.7 prep   90.1 segpass   0.0 segfix    0.0 sum   842.7 | 31.0k
+prep tiny T=8192 vulkan heads=24         state   837.6 prep  102.4 segpass   0.0 segfix    0.0 sum   837.6 | 32.7k
+prep tiny T=8192 vulkan heads=48         state   839.7 prep   90.1 segpass   0.0 segfix    0.0 sum   839.7 | 32.9k
+# after the change (after.sh)
+m350 T=512 vulkan default                state    38.9 prep   20.5 segpass   0.0 segfix    0.0 sum    38.9 | 44.7k
+m350 T=2048 vulkan default               state   143.4 prep   30.7 segpass   0.0 segfix    0.0 sum   143.4 | 89.9k
+m350 T=8192 vulkan default               state   600.1 prep   96.2 segpass   0.0 segfix    0.0 sum   600.1 | 128.9k
+q08 T=512 vulkan default                 state    48.7 prep   22.5 segpass   0.0 segfix    0.0 sum    48.7 | 38.1k
+q08 T=2048 vulkan default                state   188.4 prep   61.4 segpass   0.0 segfix    0.0 sum   188.4 | 69.5k
+q08 T=8192 vulkan default                state   789.5 prep  216.5 segpass   0.0 segfix    0.0 sum   789.5 | 85.4k
+prep m350 T=1024 cuda default            state    82.0 prep   17.1 segpass   0.0 segfix    0.0 sum    82.0 | 84.9k
+prep m350 T=1024 vulkan default          state    73.7 prep   19.6 segpass   0.0 segfix    0.0 sum    73.7 | 67.8k
+prep m350 T=2048 cuda default            state   159.5 prep   27.2 segpass   0.0 segfix    0.0 sum   159.5 | 121.3k
+prep m350 T=2048 vulkan default          state   143.4 prep   30.7 segpass   0.0 segfix    0.0 sum   143.4 | 77.9k
+prep m350 T=8192 cuda default            state   714.8 prep   91.1 segpass   0.0 segfix    0.0 sum   714.8 | 150.7k
+prep m350 T=8192 vulkan default          state   602.1 prep   94.2 segpass   0.0 segfix    0.0 sum   602.1 | 132.1k
+prep tiny T=1024 cuda default            state   111.9 prep   17.4 segpass   0.0 segfix    0.0 sum   111.9 | 20.9k
+prep tiny T=1024 vulkan default          state   100.5 prep   20.5 segpass   0.0 segfix    0.0 sum   100.5 | 22.2k
+prep tiny T=2048 cuda default            state   217.5 prep   27.7 segpass   0.0 segfix    0.0 sum   217.5 | 27.8k
+prep tiny T=2048 vulkan default          state   197.6 prep   30.7 segpass   0.0 segfix    0.0 sum   197.6 | 28.4k
+prep tiny T=8192 cuda default            state  1008.0 prep   92.3 segpass   0.0 segfix    0.0 sum  1008.0 | 33.6k
+prep tiny T=8192 vulkan default          state   844.8 prep   94.2 segpass   0.0 segfix    0.0 sum   844.8 | 33.2k
+seg m350 T=2048 cuda default             state    75.8 prep   27.2 segpass   3.6 segfix   27.1 sum   106.5 | 131.2k
+seg m350 T=2048 vulkan default           state    69.6 prep   30.3 segpass   3.4 segfix   33.8 sum   106.8 | 90.8k
+seg m350 T=8192 cuda default             state   335.6 prep   92.3 segpass   3.8 segfix   56.6 sum   396.0 | 178.2k
+seg m350 T=8192 vulkan default           state   296.9 prep   96.3 segpass   3.9 segfix   67.6 sum   368.4 | 146.9k
+seg tiny T=2048 cuda default             state   122.1 prep   27.9 segpass   4.6 segfix   25.2 sum   151.9 | 28.7k
+seg tiny T=2048 vulkan default           state   116.7 prep   30.7 segpass   4.1 segfix   34.8 sum   155.6 | 28.3k
+seg tiny T=8192 cuda default             state   534.9 prep   94.5 segpass   0.0 segfix   92.7 sum   627.6 | 34.8k
+seg tiny T=8192 vulkan default           state   494.6 prep   94.2 segpass   0.0 segfix  137.2 sum   631.8 | 34.1k
