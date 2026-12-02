@@ -13,7 +13,9 @@ namespace Sharplight.Architectures;
 /// The camera head refines a 9-value pose encoding in four iterations (adaptive layer norm on the camera tokens, four blocks attending across views); two DPT
 /// heads read the concatenated frame / global tokens of layers 4, 11, 17 and 23 and give a depth map and a world point map with confidences per pixel. Builds
 /// <see cref="ReconstructionGraphs.Reconstruct"/> for the view count and image size in <see cref="AdapterOptions.Dimensions"/> (default 2 views of 518 x 518);
-/// the activations (exp, inverse log, 1 + exp, the field of view's ReLU) run on the host.
+/// the activations (exp, inverse log, 1 + exp, the field of view's ReLU) run on the host. When the checkpoint has the tracking head (<c>track_head.*</c>), the
+/// adapter dimension <see cref="ReconstructionGraphs.TrackingDimension"/> adds its DPT feature maps to that graph and <see cref="ReconstructionGraphs.TrackUpdate"/>
+/// holds one step of its update transformer (see VggtAdapter.Tracking.cs).
 /// </summary>
 /// <remarks>
 /// Hyper-parameters (<c>vggt.*</c>): <c>patch_size</c>, <c>image_size</c> (the DINOv2 training side, 518), <c>hidden_size</c>, <c>head_count</c>,
@@ -23,7 +25,7 @@ namespace Sharplight.Architectures;
 /// <c>aggregator.patch_embed.cls_token</c> [1, hidden], <c>aggregator.patch_embed.register_tokens</c> [registers, hidden],
 /// <c>aggregator.camera_token</c> [2, hidden], <c>aggregator.register_token</c> [2 · registers, hidden] and <c>camera_head.empty_pose_tokens</c> [1, 9].
 /// </remarks>
-public sealed class VggtAdapter : IModelAdapter
+public sealed partial class VggtAdapter : IModelAdapter
 {
     /// <summary>The canonical architecture id.</summary>
     public const string Architecture = "vggt";
@@ -59,7 +61,29 @@ public sealed class VggtAdapter : IModelAdapter
             throw new ArgumentOutOfRangeException(nameof(options), $"VGGT: the image size {width}x{height} must be multiples of {patch} up to {4 * imageSize}.");
         }
 
-        var graph = BuildGraph(src, patch, views, height, width);
+        bool tracking = HasTrackHead(src);
+        bool trackFeatures = tracking && options.Dimensions.GetValueOrDefault(ReconstructionGraphs.TrackingDimension, 0) != 0;
+        int queries = (int)options.Dimensions.GetValueOrDefault(ReconstructionGraphs.QueriesDimension, 1);
+        if (queries < 1 || queries > MaxTrackQueries)
+        {
+            throw new ArgumentOutOfRangeException(nameof(options), $"VGGT: {queries} query points is outside 1 to {MaxTrackQueries}.");
+        }
+
+        var graph = BuildGraph(src, patch, views, height, width, trackFeatures);
+        var graphs = new Dictionary<string, ComputeGraph> { [ReconstructionGraphs.Reconstruct] = graph };
+        var encoderConfig = new List<(string, object)>
+        {
+            (ReconstructionGraphs.ViewsKey, views), (ReconstructionGraphs.HeightKey, height), (ReconstructionGraphs.WidthKey, width),
+            (ReconstructionGraphs.MaxViewsKey, MaxViews),
+        };
+        if (tracking)
+        {
+            graphs[ReconstructionGraphs.TrackUpdate] = BuildTrackUpdate(src, views, queries);
+            encoderConfig.AddRange([(ReconstructionGraphs.TrackIterationsKey, TrackIterations), (ReconstructionGraphs.TrackStrideKey, TrackStride),
+                (ReconstructionGraphs.TrackChannelsKey, TrackChannels), (ReconstructionGraphs.TrackLevelsKey, TrackLevels),
+                (ReconstructionGraphs.TrackRadiusKey, TrackRadius), (ReconstructionGraphs.MaxTrackQueriesKey, MaxTrackQueries)]);
+        }
+
         var description = new ModelDescription
         {
             Kind = ModelKinds.ThreeDGeneration,
@@ -73,9 +97,8 @@ public sealed class VggtAdapter : IModelAdapter
                 new ModelComponent
                 {
                     Role = ModelComponentRoles.VisionEncoder,
-                    Graphs = [ReconstructionGraphs.Reconstruct],
-                    Config = ComponentConfig.Of((ReconstructionGraphs.ViewsKey, views), (ReconstructionGraphs.HeightKey, height), (ReconstructionGraphs.WidthKey, width),
-                        (ReconstructionGraphs.MaxViewsKey, MaxViews)),
+                    Graphs = tracking ? [ReconstructionGraphs.Reconstruct, ReconstructionGraphs.TrackUpdate] : [ReconstructionGraphs.Reconstruct],
+                    Config = ComponentConfig.Of([.. encoderConfig]),
                 },
             ],
         };
@@ -84,7 +107,7 @@ public sealed class VggtAdapter : IModelAdapter
             Architecture = src.Architecture,
             Name = src.Get(CanonicalKeys.Name, src.Architecture),
             Weights = src.Weights,
-            Graphs = new Dictionary<string, ComputeGraph> { [ReconstructionGraphs.Reconstruct] = graph },
+            Graphs = graphs,
             SourceMetadata = src.Metadata,
             OwnedResources = src.OwnedResources,
             Description = description,
@@ -102,7 +125,7 @@ public sealed class VggtAdapter : IModelAdapter
         public int HeadDim => Hidden / Heads;
     }
 
-    private static ComputeGraph BuildGraph(ModelSource src, int patch, int views, int height, int width)
+    private static ComputeGraph BuildGraph(ModelSource src, int patch, int views, int height, int width, bool trackFeatures)
     {
         int hidden = src.Arch<int>("hidden_size");
         int heads = src.Arch<int>("head_count");
@@ -169,6 +192,14 @@ public sealed class VggtAdapter : IModelAdapter
         using (b.Group("point_head"))
         {
             b.Output(ReconstructionGraphs.PointsOutput, DptHead(b, "point_head", features, d, height, width));
+        }
+
+        if (trackFeatures)
+        {
+            using (b.Group(TrackPrefix + "feature_extractor"))
+            {
+                b.Output(ReconstructionGraphs.TrackFeaturesOutput, TrackFeatures(b, features, d, height, width));
+            }
         }
 
         return b.Build();
@@ -350,6 +381,11 @@ public sealed class VggtAdapter : IModelAdapter
     // A DPT head on the tapped layers' patch tokens: per level layer norm, 1x1 projection, UV position embedding, resize (4x, 2x, 1x, 1/2x), 3x3 to the feature
     // width; fusion from the coarsest level up; 3x3, resize to the image, position embedding, 3x3 + ReLU + 1x1. Returns [views, channels, H, W].
     private static Value DptHead(GraphBuilder b, string p, Value[] features, Dims d, int height, int width)
+        => DptHead(b, p, features, d, height, width, positions: true, featureOnly: false);
+
+    // featureOnly (the track head's feature extractor): output_conv1 keeps the feature width and the result is resized to half the image, without the
+    // position embeddings (positions false) and the final convolutions.
+    private static Value DptHead(GraphBuilder b, string p, Value[] features, Dims d, int height, int width, bool positions, bool featureOnly)
     {
         int c = 2 * d.Hidden;
         float aspect = (float)width / height;
@@ -363,7 +399,11 @@ public sealed class VggtAdapter : IModelAdapter
             var map = b.Reshape(b.Contiguous(b.Permute(normed, 0, 2, 1)), d.Views, c, d.GridH, d.GridW);
             map = Conv(b, map, $"{p}.projects.{s}", 1, 0);
             int channels = (int)b.Weight($"{p}.projects.{s}.weight").Shape[0].Fixed;
-            map = AddPositionEmbedding(b, map, channels, d.GridH, d.GridW, aspect);
+            if (positions)
+            {
+                map = AddPositionEmbedding(b, map, channels, d.GridH, d.GridW, aspect);
+            }
+
             switch (s)
             {
                 case 0:
@@ -399,6 +439,11 @@ public sealed class VggtAdapter : IModelAdapter
         {
             int half = (int)b.Weight($"{p}.scratch.output_conv1.weight").Shape[0].Fixed;
             var y = Conv(b, fused, $"{p}.scratch.output_conv1", 1, 1);
+            if (featureOnly)
+            {
+                return Resize(b, y, (height / 2, width / 2));
+            }
+
             y = Resize(b, y, (height, width));
             y = AddPositionEmbedding(b, y, half, height, width, aspect);
             y = b.Unary("Relu", Conv(b, y, $"{p}.scratch.output_conv2.0", 1, 1));

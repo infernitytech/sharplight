@@ -222,7 +222,7 @@
                 <TextBlock TextWrapping="Wrap" Text="{Binding DeprecationText}" />
               </Border>
               <StackPanel Spacing="3" IsVisible="{Binding HasDependencies}">
-                <TextBlock Classes="section" Text="INSTALLED WITH" />
+                <TextBlock Classes="section" Text="INSTALLED TOGETHER WITH" ToolTip.Tip="Downloaded and installed along with this model (a model it needs to run)" />
                 <ItemsControl ItemsSource="{Binding Dependencies}">
                   <ItemsControl.ItemTemplate>
                     <DataTemplate x:DataType="x:String">

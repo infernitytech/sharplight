@@ -97,7 +97,8 @@ public sealed class PageScreenshotTests
                 first.IsBreakdownOpen = true;
             }
 
-            library.Confirmation = new ConfirmationViewModel("Delete 3 models? This frees 12.4 GB. 1 model is skipped because it is in use: qwen3. Unload first.", "Delete", true, () => Task.CompletedTask, _ => { });
+            library.Confirmation = new ConfirmationViewModel("Delete 3 models? This frees 12.4 GB. 1 model is skipped because it is in use: qwen3.", "Delete", true, () => Task.CompletedTask, _ => { },
+                "Unload qwen3", () => Task.CompletedTask);
             await HeadlessApp.RenderAsync(window);
         }),
         ("models-library-importing", async (model, window) =>
@@ -251,9 +252,18 @@ public sealed class PageScreenshotTests
 
             var texts = window.GetVisualDescendants().OfType<Avalonia.Controls.TextBlock>().Where(block => block.IsEffectivelyVisible).Select(block => block.Text ?? "").ToList();
             Assert.Contains("Compute devices", texts);
-            Assert.Contains(texts, text => text.StartsWith("Runs on ", StringComparison.Ordinal));
             Assert.Equal(variant != "cuda-chosen", texts.Any(text => text.Contains("Vulkan is used", StringComparison.Ordinal)));
-            Assert.Equal(variant == "cuda-chosen", texts.Contains("Runs on CUDA"));
+            // The closed provider picker names the choice and, where it differs, the provider that runs; with nothing to pick it is disabled (#731).
+            string expected = variant switch
+            {
+                "cuda-chosen" => "CUDA",
+                "cuda-fallback" => "CUDA (not available, using Vulkan)",
+                _ => "Automatic (Vulkan)",
+            };
+            var picker = window.GetVisualDescendants().OfType<Avalonia.Controls.ComboBox>().Single(box => box.Name == "ProviderBox");
+            Assert.True(picker.IsEffectivelyVisible);
+            Assert.Equal(variant != "cuda-unavailable", picker.IsEnabled);
+            Assert.Contains(picker.GetVisualDescendants().OfType<Avalonia.Controls.TextBlock>(), block => block.Text == expected);
             var problems = LayoutChecker.Find(window, IsChecked).Distinct().Take(8).ToList();
             Save(window, $"settings-engine-{variant}-{theme}-{width}");
             Assert.True(problems.Count == 0, $"settings-engine {variant} ({theme}, {width} px):\n" + string.Join("\n", problems));
@@ -425,7 +435,7 @@ public sealed class PageScreenshotTests
                     var synthesizer = new Fakes.FakeSynthesizer("omnivoice") { LanguageNames = ["abkhazian", "english", "german", "japanese"] };
                     var model = new Fakes.FakeModel("omnivoice") { Kind = ModelKinds.SpeechSynthesis };
                     model.Clients[typeof(Sharplight.Speech.ISpeechSynthesizer)] = synthesizer;
-                    rig.Services.Runtime.Add(model);
+                    // The library entry and the catalog first: adding the model to the runtime selects it on the page, which looks up its licence notice.
                     rig.Services.Library.Entries.Add(new Services.Library.LibraryEntry
                     {
                         Id = "omnivoice",
@@ -446,8 +456,10 @@ public sealed class PageScreenshotTests
                             Notes = "LICENSE TERMS, read before use: the weights are CC-BY-NC (non-commercial use only); the bundled audio tokenizer is under the Boson Higgs Audio 2 Community License.",
                         }],
                     };
+                    rig.Services.Runtime.Add(model);
                     viewModel.OpenKind(ModelKinds.SpeechSynthesis, model);
                     await HeadlessApp.WaitForAsync(window, () => viewModel.Speak.HasLicenseNotice && viewModel.Speak.Panel.Parameters.First(parameter => parameter.Key == "language").IsVisibleNow);
+                    Assert.True(viewModel.Speak.HasLicenseNotice, "the licence notice of the catalog entry is shown");
                     viewModel.Speak.InputText = "Guten Tag, wie geht es Ihnen?";
                     viewModel.Speak.Panel.Apply(new Dictionary<string, string> { ["language"] = "german", ["design"] = "female, young adult, british accent" });
                     break;

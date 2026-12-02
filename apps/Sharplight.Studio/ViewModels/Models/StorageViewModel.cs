@@ -138,7 +138,9 @@ internal sealed partial class StorageViewModel : ObservableObject
         Locations.Clear();
         foreach (var location in overview.Locations)
         {
-            Locations.Add(new StorageLocationViewModel(location));
+            // The disk's figures are shown once, on the first card of each volume; the others name that card.
+            var first = location.Volume is null ? null : Locations.FirstOrDefault(other => other.Volume == location.Volume);
+            Locations.Add(new StorageLocationViewModel(location, first?.Title));
         }
 
         long Used(string key) => overview.Locations.SelectMany(location => location.Items).Where(item => item.Key == key).Sum(item => item.Bytes);

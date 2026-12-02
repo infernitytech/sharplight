@@ -202,8 +202,15 @@ public sealed class FeedViewTests
 
             models.Library.UpdateFromFeedCommand.Execute(entry);
             await models.Discover.Feed.Installs[0].Completion;
-            await HeadlessApp.WaitForAsync(window, () => !entry.HasFeedUpdate);
-            Assert.Equal("1.1.0", rig.Store.List().Single(model => model.FeedPackage == "alpha.q8").FeedVersion);
+            var updated = rig.Store.List().Single(model => model.FeedPackage == "alpha.q8");
+            Assert.Equal("1.1.0", updated.FeedVersion);
+
+            // The fake library does not rescan the store (the real one does after the install): give it the updated package, then refresh.
+            // (Before #762 this waited for the old entry to lose its update, which never happens: 40 render passes for nothing.)
+            rig.Services.Library.Entries[^1] = new LibraryEntry { Id = updated.ShortName, DisplayName = updated.Name, Path = updated.PackagePath, Format = "Slm", SizeBytes = 20_000, Manifest = updated };
+            await models.Library.RefreshAsync();
+            models.Library.ApplyFeedUpdates();
+            Assert.False(Assert.Single(models.Library.Entries).HasFeedUpdate);
             Assert.True(sink.Messages.Count == 0, string.Join("\n", sink.Messages));
         }
         finally

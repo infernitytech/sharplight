@@ -79,6 +79,11 @@ internal sealed class MetalPendingWork
     private static void CheckCompleted(IComputeDevice device, nint commandBuffer)
     {
         ulong status = ObjCRuntime.SendUInt64(commandBuffer, Selectors.Status);
+        if ((device as MetalDevice)?.CommandBufferFailure?.Invoke() is { } injected)
+        {
+            throw Failure(device.Info, injected.Status, injected.Code, "injected failure (test hook)", device);
+        }
+
         if (status == MetalConstants.CommandBufferCompleted)
         {
             return;

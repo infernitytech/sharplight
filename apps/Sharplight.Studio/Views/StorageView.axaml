@@ -7,8 +7,11 @@
              x:DataType="mvm:StorageViewModel">
   <DockPanel Margin="0,0,0,16">
     <DockPanel DockPanel.Dock="Top" Margin="0,0,0,10">
-      <Button DockPanel.Dock="Right" Classes="small" Command="{Binding RefreshCommand}" ToolTip.Tip="Measure again">
-        <Path Classes="icon" Data="{StaticResource IconRefresh}" Width="13" Height="13" />
+      <Button DockPanel.Dock="Right" Classes="small" Command="{Binding RefreshCommand}" ToolTip.Tip="Measure the folders and disks again">
+        <StackPanel Orientation="Horizontal" Spacing="6">
+          <Path Classes="icon" Data="{StaticResource IconRefresh}" Width="12" Height="12" />
+          <TextBlock Text="Measure again" />
+        </StackPanel>
       </Button>
       <TextBlock Classes="caption" Text="{Binding Status}" TextWrapping="Wrap" VerticalAlignment="Center" />
     </DockPanel>
@@ -21,16 +24,17 @@
             <DataTemplate x:DataType="mvm:StorageLocationViewModel">
               <Border Classes="card" Margin="0,0,0,10" Padding="16,14">
                 <StackPanel Spacing="8">
-                  <DockPanel>
-                    <TextBlock DockPanel.Dock="Right" Classes="caption" Text="{Binding VolumeText}" VerticalAlignment="Center" />
-                    <StackPanel Orientation="Horizontal" Spacing="10">
-                      <TextBlock Text="{Binding Title}" FontWeight="SemiBold" FontSize="14.5" />
-                      <TextBlock Classes="caption" Text="{Binding UsedText}" VerticalAlignment="Center" />
-                    </StackPanel>
-                  </DockPanel>
+                  <StackPanel Orientation="Horizontal" Spacing="10">
+                    <TextBlock Text="{Binding Title}" FontWeight="SemiBold" FontSize="14.5" />
+                    <TextBlock Classes="caption" Text="{Binding UsedText}" VerticalAlignment="Center" />
+                  </StackPanel>
                   <TextBlock Classes="caption" Text="{Binding Path}" TextTrimming="CharacterEllipsis" />
-                  <ProgressBar Classes="thin" Minimum="0" Maximum="1" Value="{Binding VolumeFullFraction}" ToolTip.Tip="How full the volume is" />
-                  <TextBlock Classes="caption danger" Text="Less than 10 % of the volume is free." IsVisible="{Binding IsLow}" />
+                  <StackPanel Spacing="4" IsVisible="{Binding ShowsDisk}">
+                    <TextBlock Classes="caption" Text="{Binding VolumeText}" />
+                    <ProgressBar Classes="thin" Minimum="0" Maximum="1" Value="{Binding VolumeFullFraction}" ToolTip.Tip="How full the disk is (all files on it, not only Studio's)" />
+                    <TextBlock Classes="caption danger" Text="Less than 10 % of the disk is free." IsVisible="{Binding IsLow}" />
+                  </StackPanel>
+                  <TextBlock Classes="caption" Text="{Binding SameDiskText}" IsVisible="{Binding !ShowsDisk}" />
                   <ItemsControl ItemsSource="{Binding Slices}">
                     <ItemsControl.ItemTemplate>
                       <DataTemplate x:DataType="mvm:StorageSliceViewModel">
