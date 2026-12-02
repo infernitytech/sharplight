@@ -1270,7 +1270,8 @@ public sealed partial class GraphLowerer
     /// Split-K flash decoding (<c>decode</c> in attention.slang): one workgroup per (GQA group, query row, key range), so
     /// K/V rows are read once per group; the number of key ranges follows each row's context length at run time (short
     /// contexts run one range and skip the combine). Needs subgroup shuffles/reductions and head sizes that are multiples
-    /// of 8; returns null when it does not apply (the per-head kernels are the fallback).
+    /// of 8; returns null when it does not apply (the per-head kernels are the fallback). On the Apple M6 batched decode of 8-64 rows reads the
+    /// cache at 82-97 % of the device's read bandwidth with the default configuration; no split / batch alternative won consistently (#920, benchmarks.md §323).
     /// </summary>
     /// <summary>
     /// Key rows each lane group of the decode attention takes per batch (<c>DEC_R</c>) unless <c>SHARPLIGHT_ATTN_DECODE_CFG</c> sets

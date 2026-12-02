@@ -75,6 +75,11 @@ public sealed partial class GraphLowerer
         }
         else
         {
+            if (!SmallMatrixDoubleBuffer)
+            {
+                macros["SG_DB"] = "0";
+            }
+
             foreach (var (name, value) in DiagnosticSwitches.SmallMatrixGemmExtraMacros)
             {
                 macros[name] = value;
@@ -86,6 +91,16 @@ public sealed partial class GraphLowerer
 
         return Lib("matmul.slang", "gemm_sg", macros);
     }
+
+    /// <summary>
+    /// True when the simdgroup form of <c>gemm_sg</c> stages through two buffers (<c>SG_DB</c>, one barrier per K step): only on devices
+    /// with <see cref="Runtime.DeviceFeatures.MatrixTensorOps"/> (Apple GPU family 10), which run it only with <c>SHARPLIGHT_GEMM_TM=0</c>
+    /// and where it is 9-12 % faster (M6, #788). Without tensor operations it is off (#915): on the CI M1 VM the second buffer costs
+    /// prefill (Qwen2.5-0.5B Q4_K_M pp512 1380-1394 → 1803-1823 tok/s with <c>SG_DB=0</c>, kernels 1.06-1.17 → 1.42-1.58 TFLOPS at 512
+    /// rows; benchmarks §310), and M2-M4 (unmeasured) are assumed to behave like the M1. <c>SG_DB</c> in
+    /// <c>SHARPLIGHT_GEMM_SG_MACROS</c> overrides it; outputs are bit-identical either way.
+    /// </summary>
+    private bool SmallMatrixDoubleBuffer => _opt.Has(Runtime.DeviceFeatures.MatrixTensorOps);
 
     /// <summary>
     /// True when <c>gemm_sg</c> runs each K step's product as one tensor operation over the staged tiles (<c>GEMM_TM</c>,

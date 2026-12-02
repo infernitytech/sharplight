@@ -1172,6 +1172,9 @@ void gemm_cm(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Para
 // step's reads issued before and staged after the current step's products (SG_DB), one barrier per step. Against 64 x 128 tiles of 8
 // SIMD-groups, padded row-major staging and two barriers per step: 9-12 % faster on the M6 (4.0 -> 4.4 TFLOPS on Llama-3.1-8B's
 // Q4_K / Q6_K shapes), every output bit-identical (each output sums its K steps and 8x8 products in the same order for any tile).
+// The lowering sets SG_DB=0 on devices without matrix_tensor_ops (#915: on the M1 the second buffer costs ~25 % of the kernel's
+// throughput; 128 x 32 tiles with contiguous fragments and one buffer beat both #788's form and the old one there), so SG_DB 1 runs
+// only on family-10 GPUs with SHARPLIGHT_GEMM_TM=0.
 // Experiments: SHARPLIGHT_GEMM_SG_MACROS=SG_TBM=64,SG_TBN=128,SG_LAYOUT=0,SG_DB=0 is the old form.
 using namespace linalg;
 #ifndef GEMM_SPLITK

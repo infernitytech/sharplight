@@ -80,6 +80,47 @@ internal static unsafe partial class Simd
         var c1 = a0;
         var c2 = a0;
         var c3 = a0;
+        // As Dot4Neon sums (second accumulators for the upper 4 values of each 8-value step): bit-identical to two Dot4Neon calls (#916).
+        var b0 = a0;
+        var b1 = a0;
+        var b2 = a0;
+        var b3 = a0;
+        var d0 = a0;
+        var d1 = a0;
+        var d2 = a0;
+        var d3 = a0;
+        for (; i + 8 <= n; i += 8)
+        {
+            var xa = Vector128.Load(x0 + i);
+            var xb = Vector128.Load(x1 + i);
+            var v0 = Vector128.Load(w0 + i);
+            var v1 = Vector128.Load(w1 + i);
+            var v2 = Vector128.Load(w2 + i);
+            var v3 = Vector128.Load(w3 + i);
+            a0 = AdvSimd.FusedMultiplyAdd(a0, v0, xa);
+            c0 = AdvSimd.FusedMultiplyAdd(c0, v0, xb);
+            a1 = AdvSimd.FusedMultiplyAdd(a1, v1, xa);
+            c1 = AdvSimd.FusedMultiplyAdd(c1, v1, xb);
+            a2 = AdvSimd.FusedMultiplyAdd(a2, v2, xa);
+            c2 = AdvSimd.FusedMultiplyAdd(c2, v2, xb);
+            a3 = AdvSimd.FusedMultiplyAdd(a3, v3, xa);
+            c3 = AdvSimd.FusedMultiplyAdd(c3, v3, xb);
+            var xa2 = Vector128.Load(x0 + i + 4);
+            var xb2 = Vector128.Load(x1 + i + 4);
+            var u0 = Vector128.Load(w0 + i + 4);
+            var u1 = Vector128.Load(w1 + i + 4);
+            var u2 = Vector128.Load(w2 + i + 4);
+            var u3 = Vector128.Load(w3 + i + 4);
+            b0 = AdvSimd.FusedMultiplyAdd(b0, u0, xa2);
+            d0 = AdvSimd.FusedMultiplyAdd(d0, u0, xb2);
+            b1 = AdvSimd.FusedMultiplyAdd(b1, u1, xa2);
+            d1 = AdvSimd.FusedMultiplyAdd(d1, u1, xb2);
+            b2 = AdvSimd.FusedMultiplyAdd(b2, u2, xa2);
+            d2 = AdvSimd.FusedMultiplyAdd(d2, u2, xb2);
+            b3 = AdvSimd.FusedMultiplyAdd(b3, u3, xa2);
+            d3 = AdvSimd.FusedMultiplyAdd(d3, u3, xb2);
+        }
+
         for (; i + 4 <= n; i += 4)
         {
             var xa = Vector128.Load(x0 + i);
@@ -98,14 +139,14 @@ internal static unsafe partial class Simd
             c3 = AdvSimd.FusedMultiplyAdd(c3, v3, xb);
         }
 
-        res[0] = Vector128.Sum(a0);
-        res[1] = Vector128.Sum(a1);
-        res[2] = Vector128.Sum(a2);
-        res[3] = Vector128.Sum(a3);
-        res[4] = Vector128.Sum(c0);
-        res[5] = Vector128.Sum(c1);
-        res[6] = Vector128.Sum(c2);
-        res[7] = Vector128.Sum(c3);
+        res[0] = Vector128.Sum(a0 + b0);
+        res[1] = Vector128.Sum(a1 + b1);
+        res[2] = Vector128.Sum(a2 + b2);
+        res[3] = Vector128.Sum(a3 + b3);
+        res[4] = Vector128.Sum(c0 + d0);
+        res[5] = Vector128.Sum(c1 + d1);
+        res[6] = Vector128.Sum(c2 + d2);
+        res[7] = Vector128.Sum(c3 + d3);
     }
 
     private static float SumSqNeon(float* a, long n, ref long i)
