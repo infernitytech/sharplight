@@ -2677,6 +2677,17 @@ the next partial) and `Final` (confirmed text, appended; texts carry their leadi
   frames with Mimi (128 frames of encoder context, as the conversation does) and steps them through the temporal transformer; a word is final when the next
   word's end-of-padding token arrives (or the audio ends), the word in progress is the partial text. Windows are cut like `TranscribeAsync`'s (the session's
   frames less the padding), so the words and their times equal the whole recording's.
+  Nemotron 3.5 ASR streaming (#961, `FrameSpeechRecognizer.Live.cs`, `ConformerStreamEncoder`) runs NeMo's cache-aware streaming: the adapter adds the graph
+  `encode_stream` (`ConformerEncoder.BuildStream`) next to `encode` for causal chunked encoders. Each run takes the feature frames of whole new attention chunks
+  (the subsampling over a stretch from three rows before them, picked by a row index input), and every layer attends over its cached normed inputs of the last
+  left-context rows (56) and the new rows, and convolves its cached last kernel − 1 depthwise inputs with the new ones; the host keeps those caches from the
+  graph's per-layer row outputs. A row is complete one subsampling stride after the frames that `encode` counts for it (its last offline row reads the right
+  padding), so runs stop there; the last run of the stream takes the rest as `encode` does. Feature frames come from the received samples from a margin of
+  fft / hop + 1 frames before the run (pre-emphasis and padding never reach a used frame), so front ends with a recording-wide step (per-channel
+  normalization, a dynamic-range clamp) keep re-decoding. The RNN-T decoding continues over the rows with its state (`TransducerDecoding.Continue`); a word
+  is final once the next word-start token arrives (or the audio ends), the word in progress is the partial text. The rows equal `encode`'s over the whole
+  recording (max abs 1.9e-5 of 25 on a random 3-layer model, 369 rows), so the words and times equal `TranscribeAsync`'s for recordings up to its 30 s window
+  (longer recordings stream as one, while `TranscribeAsync` cuts windows). Compute per update is the new chunks only.
 - **Every other recognizer** (Whisper, Parakeet / Canary / the transducers, Moonshine, audio language models, VibeVoice, ...) gets the default implementation
   (`LiveTranscription`, `LiveTranscriptionState`): the input is read on its own task, and every `UpdateInterval` of new audio one `TranscribeAsync` pass decodes
   the pending audio (everything after the last cut); the words that the last `AgreementPasses` hypotheses agree on (compared without case and punctuation)
@@ -2690,8 +2701,7 @@ the next partial) and `Final` (confirmed text, appended; texts carry their leadi
   confirmed words when the model gives word times); beyond `MaxPendingAudio` everything but its last segment is confirmed as it stands. A pass that takes
   longer than the interval makes the next one take all audio received meanwhile. With `ConditionOnPreviousText` each pass is prompted with the last 200
   characters of confirmed text; a detected language is kept for later passes. Segment-only recognizers spread a segment's time over its words by length.
-  Streaming-trained encoders (Nemotron 3.5 ASR's cache-aware FastConformer, Voxtral Realtime's causal tower) still re-decode here: incremental encoder
-  states are a follow-up.
+  Voxtral Realtime's causal tower still re-decodes here: its incremental encoder state is a follow-up (#1043).
   Over HTTP (#958): the `/v1/audio/transcriptions` WebSocket (`transcript.partial` / `transcript.final` / `transcript.done` events) and `stream=true` on
   the upload (OpenAI's `transcript.text.delta` / `.done`); docs/api-overview.md "Live transcription over HTTP".
   From C (#959): `sharplight_transcription_live_start` / `_push` / `_finish` with a callback per update; docs/c-api.md "Live transcription".
@@ -2804,7 +2814,8 @@ chunk-limited attention: `RelativeAttention` got an optional sixth input of row 
 normalization (128 mel bins), the RNN-T prediction and joint networks, and the language prompt: the one-hot of the request's language (locale or
 code, "auto" by default) goes through `prompt.linear_1` (split into the part over the encoder rows and the part over the one-hot) and
 `prompt.linear_2` before the joint projection. Lookahead of 3 rows (the checkpoint's default; 0, 6 and 13 are trained too, not exposed yet).
-Not done: NVIDIA's own q8_0 GGUF, the other lookaheads, feeding audio incrementally (windows are 30 s as for the other transducers).
+Not done: NVIDIA's own q8_0 GGUF, the other lookaheads. Live transcription feeds audio incrementally through the cache-aware streaming form (#961, see
+"Live transcription" above); `TranscribeAsync` keeps 30 s windows as for the other transducers.
 
 | Check (jfk.wav 11 s, LibriSpeech 1272-128104-0004 29 s) | Result |
 |---|---|
