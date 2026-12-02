@@ -3,7 +3,8 @@
 
 bench/arm64/cpu_vs_llama.py writes its table and profile excerpt as ::notice annotations (the IntGemm micro kernel step "int-tile ...", #293; the IntGemm panel pack step "int-pack ...", #322; neondot prefill by rows "int-gemm-sweep ...", #307; the fused int-dot matvec step "int-dot ...", #302; the tiled attention step "attention ...", #303; the SiLU micro benchmark "silu ...", #376; NativeAOT CPU prefill by IlcInstructionSet on linux-arm64 "aot-isa ...", #707), tools/xunit-annotations.py the suites'
 counts and failed tests ("xunit-counts" notices; the metal job's "[mtl] fallback" lines as "mtl-fallback <name>" warnings and its LLM
-prefill / decode lines as "metal-bench" / "metal-async" notices, #893, "xunit-failures <file>" errors), tools/xunit-run.py a suite's
+prefill / decode lines as "metal-bench" / "metal-async" notices, #893, and its gemm_sg form A/B as "metal-sg <tokens>" (prefill per
+form and round) and "metal-sg-gemm <form>" (GemmThroughputTests TFLOPS and checksums) notices, #914, "xunit-failures <file>" errors), tools/xunit-run.py a suite's
 exit code and console tail when its process fails without a failed test to show ("xunit-exit <name>" errors, #392) and a green suite's tests over its -longRunning limit ("xunit-slow <name>" notices, #393) and the Vulkan suites' device teardown when it took over 1 s ("device-teardown <name>" notices, #578) and their pipeline creation times ("vulkan-pipelines <name>" notices, #581), the MoltenVK jobs the size of their kernel cache ("kernel-cache <job>" notices, #549; a cache step's own warnings are listed as "cache-warning", #551), and the Studio job's Velopack step the tail of its
 output when it fails ("velopack" errors, --velopack, #314); check-run annotations of a public repository are
 readable anonymously (job logs, step summaries and artifacts are not). Anonymous API calls are limited to
@@ -28,7 +29,7 @@ import urllib.request
 API = "https://api.github.com"
 BENCH_TITLES = ("cpu-vs-llama.cpp", "cpu-profile", "int-tile", "int-pack", "int-gemm-sweep", "int-dot", "attention", "silu", "aot-isa")
 TEST_TITLES = ("xunit-counts", "xunit-failures", "xunit-exit", "xunit-slow", "device-teardown", "kernel-cache", "vulkan-pipelines", "xunit-trace",
-               "mtl-fallback", "metal-bench", "metal-async")
+               "mtl-fallback", "metal-bench", "metal-async", "metal-sg")  # metal-sg: gemm_sg forms, also metal-sg-gemm (#914)
 VELOPACK_TITLES = ("velopack",)
 STUDIO_TITLES = ("PDFium", "Studio smoke")  # studio.yml / studio-published-smoke.yml (#782)
 AOT_TITLES = ("aot-step", "c-api ", "android-check")  # c-api.yml's own notices / warnings / errors per runtime (#754) and android.yml's comparisons (#708)
