@@ -8,7 +8,7 @@ using Sharplight.Vulkan.Tests;
 namespace Sharplight.Cuda.Tests;
 
 /// <summary>
-/// The detached L2 prefetch of a decode matvec's weight after an attention (#568, benchmarks §298): the lowering emits
+/// The detached L2 prefetch of a decode matvec's weight after an attention (#568, benchmarks §299): the lowering emits
 /// <c>weight_prefetch.cu</c> for a large enough weight behind an attention on devices with bulk copies (9.0 and later), and a captured
 /// step graph runs it on the lanes' detached stream without changing any output.
 /// </summary>

@@ -15,13 +15,13 @@ public sealed partial class GraphLowerer
 
     /// <summary>
     /// Blocks of the prefetch launch: two drain the bytes fast enough to land mostly before the matvec starts; more compete with the
-    /// chain's and the matvec's own reads (phi-3.5-mini q4f16 on the RTX PRO 4500, §298: 1 block -0.1 %, 2 blocks -0.5 % per step).
+    /// chain's and the matvec's own reads (phi-3.5-mini q4f16 on the RTX PRO 4500, §299: 1 block -0.1 %, 2 blocks -0.5 % per step).
     /// </summary>
     private const int WeightPrefetchBlocks = 2;
 
     /// <summary>
     /// Most rows of a step the prefetch runs for: at 5-8 rows (K-quant skinny GEMMs on CUDA) Qwen3-8B Q4_K_M steps were 0.5-0.7 % slower
-    /// with it, at 1-2 rows 0.9 % faster, at 4 even (§298).
+    /// with it, at 1-2 rows 0.9 % faster, at 4 even (§299).
     /// </summary>
     private const long WeightPrefetchMaxRows = 4;
 
@@ -98,7 +98,7 @@ public sealed partial class GraphLowerer
     /// leads to the matvec. These are the launches writing the attention's query (<see cref="WritersBefore"/>: a matvec and its prompt-sized
     /// alternatives), or, when they are launches of elementwise work (the rotary / present-key batch of a decode step), the writers of what
     /// they read (the q / k / v matvec), so that the prefetch overlaps that batch too: started after the batch, it began only ~1.3 µs before
-    /// the matvec and gained nothing (§298). Empty when no launch of this program writes the query (it comes from another segment).
+    /// the matvec and gained nothing (§299). Empty when no launch of this program writes the query (it comes from another segment).
     /// </summary>
     private List<KernelLaunch> ChainStart(Node attention)
     {
