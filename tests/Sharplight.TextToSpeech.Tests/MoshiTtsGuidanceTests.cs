@@ -253,6 +253,7 @@ public class MoshiTtsGuidanceTests
             else
             {
                 string wav = Path.Combine(model, "voice.wav");
+                TtsModels.Require(wav);
                 byPath = await synthesizer.SynthesizeAsync(text, seeded with { Voice = wav }, ct);
                 var byRecording = await synthesizer.SynthesizeAsync(text, seeded with { ReferenceAudio = WavFile.Read(wav) }, ct);
                 Assert.Equal(byRecording.Audio.Samples.ToArray(), byPath.Audio.Samples.ToArray());
