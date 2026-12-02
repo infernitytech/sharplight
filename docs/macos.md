@@ -812,7 +812,8 @@ branch `macos/metal-r1`, round 2 (split-K `gemm_sg`, 8x8 flash attention, `int_d
   block's key range from its last / first row as in `fa`; before, they took `fa` up to head size 128 and the per-(head, query) kernel
   above). One lookahead pass at Gemma 4 12B's sliding-layer shape (16 / 8 heads, head size 256, window 1024, f16 cache, a 280-row image block)
   on the M6, wall time per pass including upload and readback: 1024 rows 22 → 6.5-11 ms, 2048 rows 58 → 15-31 ms; head size 512 (one KV head)
-  at 1024 rows 43 → 16-28 ms (`SHARPLIGHT_ATTN_LOOKAHEAD_FLASH=0` gives the old kernels). It serves head size 128 too (6 % faster than `fa` there). Its per-lane rescale needs MSL's
+  at 1024 rows 43 → 16-28 ms (`SHARPLIGHT_ATTN_LOOKAHEAD_FLASH=0` gives the old kernels). End to end (#881, benchmarks §316): Gemma 4
+  12B QAT with Google's `gemma4uv` mmproj describing a 912×672 image (285-row prompt) prefills in 608-610 ms instead of 757-758 ms (-20 %), same text. It serves head size 128 too (6 % faster than `fa` there). Its per-lane rescale needs MSL's
   `thread_elements()`, which Slang's `CoopMat` does not expose on Metal, so the kernel carries it in `__intrinsic_asm` helpers; on current
   Metal compilers `thread_elements()` returns the whole `storage_type` (vec<T, 64>), whose first two entries are the lane's elements. Gemma 4
   12B QAT on the M6: a 2048-token prefill's attention 7.1 s → 0.6 s, prefill 114 → 182 tok/s (llama.cpp without the tensor API: 193;

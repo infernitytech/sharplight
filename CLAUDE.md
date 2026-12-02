@@ -370,7 +370,7 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   every caller of a graph with that input must bind `A`. `bidirectional_sliding` (Gemma 4 12B / 26B-A4B / 31B, set per file by the gemma4v
   mapping from the projection width; #104) gives the lookahead to the sliding-window layers only, the full layers stay causal.
   `gemma4uv` (#867, Google's QAT GGUF mmproj) has no blocks: `PatchScale` 3 (48-pixel patches), `vision.patch_input_norm` on the raw patch rows;
-  reference `tests/Sharplight.Vision.Tests/tools/gemma4uv_reference.py`, real-file test `Gemma4UnifiedVisionTests` (files in `~/models/gguf/gemma-4-12b-it-qat-q4_0` on 68a2a82ba96a and fedora-blackwell).
+  reference `tests/Sharplight.Vision.Tests/tools/gemma4uv_reference.py`, real-file test `Gemma4UnifiedVisionTests` (files in `~/models/gguf/gemma-4-12b-it-qat-q4_0` on 68a2a82ba96a, fedora-blackwell and the Mac mini; Metal: #881).
   Its greedy text has sub-0.2 near ties (#894: step 10 "The" / "a" is -0.0016 on AVX-512 VNNI, +0.062 on the `avx512` tier, 0.12 on AVX2, 0.19 with f32
   activations; #897: bit-identical across processes, the "+0.06 in some runs" were `SHARPLIGHT_CPU_ISA=avx512`, which drops VNNI), so it checks
   libmtmd's ids teacher-forced (deficit ≤ 0.3) and the free-running text only up to a divergence at such a tie.
