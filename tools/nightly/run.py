@@ -20,7 +20,8 @@ usage: python3 tools/nightly/run.py --class cpu|cuda|vulkan|metal [--workdir DIR
 Classes (what CI already covers is noted: ci.yml runs every CPU suite on a hosted ubuntu runner without model assets, and the CUDA
 code generation; macos.yml runs the Metal unit tests and the MoltenVK suites on hosted M1 runners weekly and on Metal / MoltenVK / Cpu
 pushes):
-  cpu     every suite CPU-only (GPUs hidden) with the machine's ~/models: the model-asset cases CI skips, plus the ONNX conformance runner.
+  cpu     every suite but Cuda.Tests CPU-only (GPUs hidden) with the machine's ~/models: the model-asset cases CI skips, the ONNX
+          conformance runner and the Vulkan / Metal code-generation tests (no device needed).
   cuda    the kernel suite (Sharplight.Vulkan.Tests) on SHARPLIGHT_TEST_PROVIDER=cuda, Sharplight.Cuda.Tests and the GPU cases of the
           mixed model suites.
   vulkan  the same on Vulkan (NVIDIA / RADV).
@@ -51,7 +52,6 @@ MIXED_GPU_SUITES = [
     "Sharplight.Import.HuggingFace.Tests", "Sharplight.Import.Onnx.Tests", "Sharplight.Serving.Tests", "Sharplight.Speech.Tests",
     "Sharplight.TextToSpeech.Tests", "Sharplight.TimeSeries.Tests", "Sharplight.Vision.Tests",
 ]
-GPU_ONLY_SUITES = {"Sharplight.Vulkan.Tests", "Sharplight.Cuda.Tests", "Sharplight.Metal.Tests"}
 CPU_ONLY_ENV = {"VK_DRIVER_FILES": "/nonexistent.json", "CUDA_VISIBLE_DEVICES": ""}
 BIG_SUITES = {"Sharplight.Families.Tests", "Sharplight.Vision.Tests", "Sharplight.Speech.Tests", "Sharplight.ImageGeneration.Tests"}
 
@@ -63,7 +63,8 @@ def all_suites(root):
 def class_plan(name, root):
     """(suites, environment) of a machine class."""
     if name == "cpu":
-        return [s for s in all_suites(root) if s not in GPU_ONLY_SUITES], dict(CPU_ONLY_ENV)
+        # The GPU suites' code-generation tests run without a device; ci.yml covers Cuda.Tests' already.
+        return [s for s in all_suites(root) if s != "Sharplight.Cuda.Tests"], dict(CPU_ONLY_ENV)
     if name == "cuda":
         return ["Sharplight.Vulkan.Tests", "Sharplight.Cuda.Tests"] + MIXED_GPU_SUITES, \
             {"SHARPLIGHT_TEST_PROVIDER": "cuda", "SHARPLIGHT_TEST_CUDA": "1"}

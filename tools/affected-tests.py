@@ -35,43 +35,45 @@ import time
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
-# Minutes of a whole-suite run on fedora-ws (Ryzen 9 7950X, Release, models provisioned under ~/models; #1064). CPU-only unless
-# the suite is a GPU suite, whose time is with an RTX 4090. Unknown suites count DEFAULT_SUITE_MINUTES.
+# Minutes of a whole-suite run, measured CPU-only on fedora-ws (Ryzen 9 7950X, Release, ~/models provisioned, other agents busy beside it;
+# main 5222599a, 2026-12-03, #1064). GPU cases skipped there; a run on a GPU provider counts GPU_FACTOR times these, the kernel suite
+# its own GPU figure. Unknown suites count DEFAULT_SUITE_MINUTES.
 SUITE_MINUTES = {
-    "Sharplight.Audio.Tests": 0.3,
-    "Sharplight.AudioModels.Tests": 3,
-    "Sharplight.Core.Tests": 2,
-    "Sharplight.Cpu.Tests": 4,
-    "Sharplight.Cuda.Tests": 1,
-    "Sharplight.Distributed.Tests": 1,
-    "Sharplight.Embeddings.Tests": 2,
-    "Sharplight.Extensions.AI.Tests": 1,
-    "Sharplight.Families.Tests": 20,
-    "Sharplight.Hosting.Tests": 2,
-    "Sharplight.Hub.Tests": 1,
-    "Sharplight.ImageCodecs.Tests": 0.5,
-    "Sharplight.ImageGeneration.Tests": 5,
-    "Sharplight.Import.Gguf.Tests": 0.5,
-    "Sharplight.Import.HuggingFace.Tests": 4,
-    "Sharplight.Import.Onnx.Tests": 4,
-    "Sharplight.Import.PyTorch.Tests": 0.5,
-    "Sharplight.Metal.Tests": 3,
-    "Sharplight.ModelFeed.Tests": 0.5,
-    "Sharplight.Package.Tests": 1,
-    "Sharplight.Serving.Tests": 5,
-    "Sharplight.Speech.Tests": 8,
-    "Sharplight.Studio.Tests": 5.5,
-    "Sharplight.TextToSpeech.Tests": 5,
-    "Sharplight.TimeSeries.Tests": 1,
-    "Sharplight.Video.Tests": 0.5,
-    "Sharplight.Vision.Tests": 6,
-    "Sharplight.Vulkan.Tests": 25,
+    "Sharplight.Audio.Tests": 0.1,
+    "Sharplight.AudioModels.Tests": 0.1,
+    "Sharplight.Core.Tests": 0.2,
+    "Sharplight.Cpu.Tests": 0.3,
+    "Sharplight.Cuda.Tests": 7.6,  # NVRTC code generation of every kernel family (CPU)
+    "Sharplight.Distributed.Tests": 0.7,
+    "Sharplight.Embeddings.Tests": 3.5,
+    "Sharplight.Extensions.AI.Tests": 0.3,
+    "Sharplight.Families.Tests": 5.9,
+    "Sharplight.Hosting.Tests": 0.1,
+    "Sharplight.Hub.Tests": 0.1,
+    "Sharplight.ImageCodecs.Tests": 0.1,
+    "Sharplight.ImageGeneration.Tests": 0.4,
+    "Sharplight.Import.Gguf.Tests": 0.1,
+    "Sharplight.Import.HuggingFace.Tests": 0.8,
+    "Sharplight.Import.Onnx.Tests": 0.5,
+    "Sharplight.Import.PyTorch.Tests": 0.1,
+    "Sharplight.Metal.Tests": 1.5,
+    "Sharplight.ModelFeed.Tests": 0.1,
+    "Sharplight.Package.Tests": 0.2,
+    "Sharplight.Serving.Tests": 1.2,
+    "Sharplight.Speech.Tests": 2.8,
+    "Sharplight.Studio.Tests": 7.3,
+    "Sharplight.TextToSpeech.Tests": 0.1,
+    "Sharplight.TimeSeries.Tests": 1.3,
+    "Sharplight.Video.Tests": 0.1,
+    "Sharplight.Vision.Tests": 25,
+    "Sharplight.Vulkan.Tests": 25,  # estimate on an RTX 4090 (serial collection)
 }
+GPU_FACTOR = 2
 DEFAULT_SUITE_MINUTES = 3
 STARTUP_MINUTES = 0.3  # process start + discovery of a filtered run
-BUILD_MINUTES_FIRST = 2.0  # first test project after a change in a library many projects share (incremental)
-BUILD_MINUTES_MORE = 0.5  # every further test project (shared outputs are built once)
-BUILD_MINUTES_SLNX = 6.0  # Sharplight.slnx after a Directory.Build.* / package change
+BUILD_MINUTES_FIRST = 0.5  # first test project after a change in Core (measured: 20 s incremental on fedora-ws)
+BUILD_MINUTES_MORE = 0.3  # every further test project (shared outputs are built once)
+BUILD_MINUTES_SLNX = 6.0  # Sharplight.slnx after a Directory.Build.* / package change (104 s with nothing to compile; a full rebuild takes minutes)
 
 # Suites that peak above ~16 GB RSS in a whole run: run them in a memory-capped scope (CLAUDE.md "Build and test", #430).
 BIG_SUITES = {"Sharplight.Families.Tests", "Sharplight.Vision.Tests", "Sharplight.Speech.Tests", "Sharplight.ImageGeneration.Tests"}
@@ -113,7 +115,7 @@ CPU_ONLY_ENV = {"VK_DRIVER_FILES": "/nonexistent.json", "CUDA_VISIBLE_DEVICES": 
 NO_TEST_SUFFIXES = (".md", ".txt", ".png", ".jpg", ".jpeg", ".svg", ".gif")
 NO_TEST_PREFIXES = ("docs/", ".github/", "bench/results/", "third_party/")
 NO_TEST_FILES = {"LICENSE", "CHANGELOG.md", ".gitignore", ".gitattributes", "CLAUDE.md", "AGENTS.md", "README.md"}
-GLOBAL_BUILD_FILES = {"Directory.Build.props", "Directory.Build.targets", "Directory.Packages.props", "Sharplight.slnx",
+GLOBAL_BUILD_FILES = {"Directory.Build.props", "Directory.Build.targets", "Directory.Packages.props",
                       "global.json", "nuget.config", "version.json", "trimming.globalconfig"}
 # Paths outside .NET projects that CI checks with a command of their own (from ci.yml).
 PATH_CHECKS = (
@@ -286,6 +288,7 @@ class Plan:
         self.notes = []
         self.reasons = []
         self.priority = set()  # suites kept when the plan is wider than MAX_SUITES
+        self.reached = set()  # every test project the change reaches (for the comparison with whole-suite runs)
 
     def run(self, suite, provider=None, classes=(), methods=(), whole=False):
         entry = self.runs.setdefault(suite, {"classes": set(), "methods": set(), "whole": False, "provider": None})
@@ -295,6 +298,9 @@ class Plan:
         entry["provider"] = entry["provider"] or provider
 
     def check(self, command):
+        script = next((part for part in command.split() if part.endswith(".py")), None)
+        if script and not (ROOT / script).exists():  # the other repository (sharplight-server) has its own set
+            return
         if command not in self.checks:
             self.checks.append(command)
 
@@ -374,9 +380,9 @@ def main():
         for prefix, command in PATH_CHECKS:
             if text.startswith(prefix):
                 plan.check(command)
-        if text in GLOBAL_BUILD_FILES:
+        if text in GLOBAL_BUILD_FILES or (path.suffix == ".slnx" and len(path.parts) == 1):
             plan.build_slnx = True
-            plan.reasons.append(f"{text}: build settings of every project -> build Sharplight.slnx (tests: the nightly run)")
+            plan.reasons.append(f"{text}: build settings of every project -> build the solution (tests: the nightly run)")
             continue
         if text in NO_TEST_FILES or path.suffix in NO_TEST_SUFFIXES or text.startswith(NO_TEST_PREFIXES):
             continue
@@ -388,6 +394,7 @@ def main():
             continue
         if path in linked_by:  # tests/Shared/*.cs
             suites = {projects[p].name for p in linked_by[path]}
+            plan.reached |= suites
             if not select_for_type(type_name(path), suites, None, None):
                 plan.note(f"{text}: linked into {', '.join(sorted(suites))}; no test class uses {type_name(path)}")
             plan.build |= suites
@@ -403,6 +410,7 @@ def main():
         if project.is_test:
             suite = project.name
             plan.priority.add(suite)
+            plan.reached.add(suite)
             if path.suffix in (".py", ".sh", ".c", ".ipynb"):
                 plan.note(f"{text}: a reference / fixture script; run it directly if it changed behaviour")
                 continue
@@ -442,6 +450,7 @@ def main():
         if provider:
             providers.add(provider)
         suites = {projects[p].name for p in users.get(project.path, ())}
+        plan.reached |= suites
         if not suites:
             if not project.is_test:
                 reason = f"{project.name} has no test project -> build it"
@@ -491,12 +500,6 @@ def main():
         for command in STYLE_CHECKS:
             plan.check(command)
 
-    # Metal suites run only on macOS.
-    if platform.system() != "Darwin":
-        for suite in [s for s in plan.runs if s == "Sharplight.Metal.Tests"]:
-            del plan.runs[suite]
-            plan.build.discard(suite)
-            plan.note("Sharplight.Metal.Tests runs only on macOS (the Mac mini / macos.yml)")
     # Too wide: keep the closest suites.
     if len(plan.runs) > MAX_SUITES:
         dropped = sorted(s for s in plan.runs if s not in plan.priority)
@@ -532,7 +535,8 @@ def commands(plan, test_classes):
     """(command, environment, minutes) of the build and the test runs."""
     builds = []
     if plan.build_slnx:
-        builds.append(("dotnet build Sharplight.slnx -c Release", {}, BUILD_MINUTES_SLNX))
+        solution = next(iter(sorted(p.name for p in ROOT.glob("*.slnx"))), "Sharplight.slnx")
+        builds.append((f"dotnet build {solution} -c Release", {}, BUILD_MINUTES_SLNX))
     else:
         for index, target in enumerate(sorted(plan.build)):
             path = target if target.endswith(".csproj") else suite_path(target)
@@ -541,7 +545,7 @@ def commands(plan, test_classes):
     linux = platform.system() == "Linux"
     for suite in sorted(plan.runs):
         entry = plan.runs[suite]
-        full = SUITE_MINUTES.get(suite, DEFAULT_SUITE_MINUTES)
+        full = SUITE_MINUTES.get(suite, DEFAULT_SUITE_MINUTES) * (GPU_FACTOR if entry["provider"] and suite != KERNEL_SUITE else 1)
         filters = [f'-class "{c}"' for c in sorted(entry["classes"])]
         # xunit ORs filters of one kind but ANDs -class with -method: run methods in a command of their own.
         method_filters = [f'-method "{m}"' for m in sorted(entry["methods"])]
@@ -590,6 +594,9 @@ def report(options, merge_base, files, plan, test_classes):
             print(f"  - {note}")
     print(f"\nEstimated time: ~{build_minutes + test_minutes:.0f} min (build {build_minutes:.0f}, tests {test_minutes:.0f}; "
           "fedora-ws full-suite times scaled by the selected share of test classes)")
+    if plan.reached:
+        whole = sum(SUITE_MINUTES.get(s, DEFAULT_SUITE_MINUTES) for s in plan.reached)
+        print(f"(The whole suites of all {len(plan.reached)} test projects the change reaches: ~{whole:.0f} min CPU-only, plus Sharplight.slnx.)")
     if any(env.get("SHARPLIGHT_TEST_PROVIDER") for _, env, _ in runs):
         print("GPU runs need a GPU session (an issue with requires gpu); without one they skip, which is no evidence.")
     if not options.run:

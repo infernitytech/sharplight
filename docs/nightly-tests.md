@@ -12,7 +12,7 @@ python3 tools/affected-tests.py --head origin/issue-123   # reviewer: the pushed
 python3 tools/affected-tests.py --run              # run the printed commands, stop at the first failure
 ```
 
-It reads the diff, maps each file to its project (nearest `.csproj`; the linked `tests/Shared/*.cs` to the projects that link it), and
+It works on any checkout it is run from, so sharplight-server uses it as `python3 ../sharplight/tools/affected-tests.py`. It reads the diff, maps each file to its project (nearest `.csproj`; the linked `tests/Shared/*.cs` to the projects that link it), and
 walks the ProjectReference graph to the test projects. Then it applies these rules:
 
 | change | build | tests |
@@ -38,7 +38,7 @@ One run per machine class and night:
 
 | class | where | what | CI already covers |
 |---|---|---|---|
-| `cpu` | fedora-ws (any machine with `~/models` provisioned) | every suite CPU-only, the ONNX conformance runner included | ci.yml runs the same suites on hosted runners without model assets, so the model cases skip there |
+| `cpu` | fedora-ws (any machine with `~/models` provisioned) | every suite but Cuda.Tests CPU-only, with the ONNX conformance runner and the Vulkan / Metal code-generation tests | ci.yml runs the same suites on hosted runners without model assets, so the model cases skip there |
 | `cuda` | an NVIDIA machine (fedora-ws GPU 1, fedora-blackwell) | kernel suite on CUDA, Cuda.Tests, the GPU cases of the model suites (`SHARPLIGHT_TEST_CUDA=1`) | ci.yml compiles the CUDA kernels to PTX only (no GPU) |
 | `vulkan` | an NVIDIA machine | kernel suite and model suites on Vulkan | nothing (no GPU runner) |
 | `metal` | the Mac mini | Metal.Tests, kernel suite and model suites on Metal | macos.yml: Metal unit tests and MoltenVK suites on hosted M1 VMs (weekly and on Metal / MoltenVK / Cpu pushes) |
