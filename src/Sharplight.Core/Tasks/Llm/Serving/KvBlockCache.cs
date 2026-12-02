@@ -380,6 +380,12 @@ internal sealed class KvBlockCache
         _window?.Publish(slot, first, hashes);
     }
 
+    /// <summary>
+    /// Keeps the window blocks a continuation of the slot at a block boundary in [<paramref name="from"/>, <paramref name="to"/>] reads cached
+    /// longest (<see cref="KvWindowBlocks.Keep"/>; no-op without window-sized caches).
+    /// </summary>
+    public void KeepWindow(int slot, long from, long to) => _window?.Keep(slot, from, to);
+
     /// <summary>Forgets all published content: no block is found by its hash any more and no state snapshot is restored.</summary>
     public void DropPublished()
     {

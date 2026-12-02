@@ -235,6 +235,14 @@ public sealed class FakeBatchDecoder : IBatchDecoder, ISimulatedStepTime
         }
     }
 
+    public void KeepKvWindow(int slot, int from, int to)
+    {
+        if (_kv is { CachesBlocks: true })
+        {
+            _kv.KeepWindow(slot, from, Math.Min(to, _ctx[slot].Count));
+        }
+    }
+
     public void DropPublishedKv() => _kv?.DropPublished();
 
     public bool ForkKv(int slot, int source)
