@@ -30114,7 +30114,7 @@ Process wall time (load, prompt, decode; s): 16 GB 21 → 15 (llama.cpp 51-54), 
   and, under a limit, the page cache the table's read-around evicted.
 - Prediction: waits 1.48 → 0.53 s (16 GB) and 0.97 → 0.18 s (24 GB), prompt 0.6-0.7 s faster, decode 2-5 % **slower** at 24 GB (level at 16 GB): the
   added GPU segments cost more than the few decode waits left. It stays on because it pays for itself up to roughly 700 tokens here and, I expect, more on a
-  slower drive (not measured); the follow-up is #583.
+  slower drive (not measured); the follow-up is #583 (§315: decode passes skip it while the cache holds their experts, or when skipping measures faster).
 - **One outlier is unexplained:** the r1 run at 24 GB took 7.2 s for its prompt (the same counters and reads as r2). An earlier series with the in-segment
   form (`flash_shared_arena.txt`) has one too (16 GB, r1: 8.0 against 3.1 s). Eight further runs at 24 GB took 2.6-3.0 s (`repeat_24G.txt`).
 - No limit decode of this build is 36.6 / 38.1 against main's 38.8 / 38.7: nothing here runs during a resident decode after the warm-up; with this
@@ -33204,3 +33204,81 @@ workgroups, pairs, Q4_K / Q6_K / Q5_K / Q8_0 / Q4_0 / f16 / f32 against the CPU 
 cases, the other two being Q8_0 at 3-4 rows on the int-dot matvec), `RowInvarianceTests`, `QuantFormatTests`, `DualGemmTests`,
 `PlainMatvecRowsTests` and `FusionTests` pass 1056 / 0 failed / 1 skipped; `Sharplight.Metal.Tests` 88 / 0 / 2 (`MetalCodeTests.FewRowStepsRunTheMmaKernel`
 checks where the kernel is compiled).
+
+## 315. Next-layer expert prediction gated per pass (#583, follow-up of §266): decode skips the copied routers while the expert cache holds what it selects, or when skipping measures faster — Qwen3.8-Flash-Next at 24 GB decode 36.9 → 38.2-38.6 tok/s (no prediction 39.2), 16 GB 31.2-31.4 → 31.5-31.9 (32.0-32.1), prompts unchanged (4.0 s, no prediction 4.6 s), logits unchanged (RTX PRO 6000, Ryzen 9 9950X) (2026-12-02)
+
+Issue #583. Host: fedora-blackwell (RTX PRO 6000 Max-Q, 16 cores, 92 GB, NVMe ~9 GB/s, btrfs, Linux 7.1; shared with other agents, load 5-17 at the starts).
+Model: Qwen3.8-Flash-Next UD-IQ1_S, `--provider cuda --cpu-offload --gpu-mem 17.6 --experts-on-disk`, 2628-token prompt (two passes, 2048 + 580),
+cgroup memory cap with the page cache dropped before every run, as §266.4. `main` is c8471b6e. Scripts and logs in
+[`bench/results/s315`](../bench/results/s315).
+
+### 315.1 What changed
+
+- `CompiledModel.Run` asks `ExpertStore.PredictsPass(rows)` once per pass and skips the segments that hold only predictions (`PlacementPlanner.PredictionNodes`:
+  the copied mixer + router on the layer's GPU and the CPU's `ExpertPrefetch` segments; nothing else reads them). A prediction only decides what is read
+  ahead, so the answer cannot change results.
+- `PredictionGateState` decides. Passes above 16 rows (prompts) always predict. Decode-sized passes count the experts each pass read: misses plus
+  experts read ahead and then used. That is the same count whether or not the pass predicted, so a skipping pass sees every read it needed.
+  - **Quiet:** while the decayed mean (0.75) is at most 1, the pass skips.
+  - **Trial:** otherwise 32 + 32 passes alternate in ABBA order (next-layer predictions serve the same pass, so neighbours compare fairly; ABBA cancels the
+    warm-up trend after a prompt). The mode with the shorter median time between passes runs the next 128 passes that read. Predicting must win by 2 %.
+- Trace (`SHARPLIGHT_EXPERT_TRACE`): `G` lines (rows, reads, predicted, reason `p f q t r x`, ms since the previous pass) and `T` lines (a trial's medians).
+  The store's line adds "predictions skipped in N of M decode passes". `SHARPLIGHT_EXPERT_PREDICT_GATE=0` predicts every pass, as before; `_ROWS`,
+  `_READS`, `_DECAY`, `_TRIAL`, `_RUN` and `_MARGIN` tune the gate.
+
+### 315.2 The decode cost of predicting
+
+Everything below runs on the fast drive. The 24 GB case of §266.4 (cache 18.6 GiB) has 0-3 reads per pass after the first ~30 tokens. Prediction cost
+1.5 ms per pass there (passes 24.5 → 26 ms in a run that alternated). The 16 GB case (cache 10.6 GiB) reads 10-170 experts every pass. In a run that
+alternated ABBA through 192 tokens (`alternate_16G.gates`), not predicting was faster in both halves by ~1 ms (median 33.9 / 32.7 ms, 31.0 / 30.0 ms),
+though it waits more. The 24 GB and 16 GB cases need different rules: a read threshold alone (s1) skipped 172 of 191 passes at 24 GB but none at 16 GB.
+
+How the trial rule got its numbers, all on these runs:
+
+- Pass times follow the pass's reads (σ ~5 ms at 16 GB), so trials need many passes. On the alternating run, 16 + 16-pass windows picked the wrong mode
+  in 25 % of positions, 32 + 32 in ~10 %. A least-squares fit on reads did no better.
+- The first 64 passes after the prompt are a tie (33.6 / 33.5, 33.9 / 34.2 ms) and came out as "predict" in both rounds of s5 (32 + 32 trial, no
+  margin, run 256). With the 2 % margin the tie goes to skipping (s6).
+- In s2, quiet passes ended the winner's run, so 24 GB spent most passes in trials (118 skipped instead of 172). Quiet passes now skip without ending it.
+
+### 315.3 Results (`s6.txt`, final defaults, 256 tokens, two rounds)
+
+| host memory | | main | this | gate off (= main's rule) | no prediction |
+|---|---|---:|---:|---:|---:|
+| 24 GB | decode, tok/s | 37.3 / 36.7 ¹ | **38.6 / 38.2** | 36.9 / 36.9 | 39.2 / 39.2 |
+| | prompt, s | 4.1 / 4.0 ¹ | 4.0 / 4.0 | 4.0 / 4.0 | 4.6 / 4.6 |
+| | passes skipped | - | 207 of 255 | - | all |
+| 16 GB | decode, tok/s | 30.7 / 31.1 ¹ | **31.5 / 31.9** | 31.4 / 31.2 | 32.1 / 32.0 |
+| | prompt, s | 5.1 / 5.0 ¹ | 5.3 / 5.0 | 4.9 / 5.2 | 6.0 / 6.2 |
+| | passes skipped | - | 191 of 255 | - | all |
+
+¹ `s1.txt` (192 tokens, same host session).
+
+- At 24 GB the gate recovers 1.3-1.7 of the 2.3 tok/s that predicting cost. The rest are the trial passes (half of 64 predict) and passes that read.
+  At 16 GB it is level with no prediction in r2 and 0.6 behind in r1. The prompt keeps prediction's 0.6-1.2 s.
+- Slow drive (`s4.txt`: io_uring paced to 1.5 GB/s, earlier defaults, one round): main / gate / gate off / no prediction decode 37.1 / 38.6 / 36.9 / 38.3 tok/s at 24 GB
+  and 24.1 / 24.1 / 24.1 / 24.2 at 16 GB. Prompts 13.0 s with prediction against 14.0 s without (24 GB), 21.3 against 22.8 s (16 GB). Decode is
+  bandwidth-bound there: reading ahead moves the same bytes, so prediction pays only in the prompt on this drive, not in decode as §266.4 expected.
+  A drive with a latency per read (where the store reads every rank, §156) is where the trials should pick prediction; not measured.
+
+### 315.4 Checks
+
+- `--logits` (`--batch 8`, a 1200-character prompt: every pass is gated, cache 6 GiB): the gate's default (18 of 37 passes skipped in trials), every gated pass
+  skipping (`_GATE_READS=1e9`, 36 of 37), the gate off and main's disk run give byte-identical files. At 2048 rows (no pass is gated) this branch equals main too.
+- Resident against disk on the same placement (67 groups) is **not** identical on main either (RMS 0.11, max 0.58, same argmax; one- and two-pass prompts),
+  unlike §266.5's 1723-token check: #911.
+- Tests: `DiskExpertPredictionTests` (`DecodePassesSkipPredictionsWhileTheCacheHoldsTheirExperts` with and without a stream mixer: outputs equal the
+  resident experts' while passes skip, a prompt-sized pass predicts; `TrialsAlternateAndTheFasterModeRuns`: the state machine on synthetic times). The
+  tests that count predictions set `ExpertStore.Gate = PredictionGate.Always`.
+
+### 315.5 The prompt outlier of §266.4
+
+Two of about 55 cold runs at 16 GB had a 9.75 / 9.78 s prompt instead of 5.0 s. None of about 35 at 24 GB did, nor 15 repeats with the sampler
+(`outlier_repeats_16G.txt`). Both had the same expert counters, reads and read waits as the other runs, and **exactly +8.45k major faults**
+(15,602 / 15,608 against ~7,150). So the time goes into a fixed set of mapped-file pages read again one fault at a time.
+
+- Turning `TableReadAhead` off gives 20,290 faults and a 12.2 s prompt. The weight warm-up (`SHARPLIGHT_WEIGHT_WARMUP=0`) changes nothing.
+- The scope's `memory.stat` during a normal prompt (`fault_16G_normal.samples`): anon grows 0.6 → 13 GB (the expert cache fills) while the cgroup reclaims
+  3.2M file pages (file 11.8 → 2.9 GB).
+- So the likely cause: the table rows' `MADV_WILLNEED` pages, untouched on the inactive list, get reclaimed between the read-ahead and the gathers. The
+  gathers then fault each row again with btrfs's 4 MiB read-around. Not confirmed (it was not reproducible on demand): #912.
