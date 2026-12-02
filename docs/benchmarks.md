@@ -34036,3 +34036,132 @@ classes on CPU + Metal: whisper.cpp segment parity of ggml tiny / tiny.en / base
 / Q4_K_M, large-v3-turbo Q8_0 / Q4_K_M text and the transformers encoder / greedy / beam parity of whisper-tiny / tiny.en / base / small all pass.
 Failures that happen with or without #939: ggml-small* fails to load (align graph Concat of 72 heads, #952), and distil-small.en's current Hub
 generation_config names alignment heads outside its 4 decoder layers (#953).
+
+## 327. Metal against llama.cpp b12774 Metal with the docs/macos.md procedure (#262, follow-up of §297): prefill 0.85-0.93x of llama.cpp's tensor-API run (Qwen2.5-0.5B 0.75x), decode 0.98-1.07x (Qwen3-0.6B Q4_K_M 0.91x, Qwen2.5-0.5B 0.82x); residency sets (#243) neutral for decode, prefill +2-10 % in five of six pairs (Apple M6, Metal) (2026-12-02)
+
+Mac mini `Mac18,5`, Apple M6 (12 GPU cores, `MTLGPUFamilyApple11`), 16 GB, macOS 27.2.1 (26B131), on AC power. The GPU was free; other
+agents' CPU work kept the load average at 2-9 (logged per model in `bench/results/s262/run.txt`). llama.cpp b12774 built on the Mac
+(`-DGGML_METAL=ON`): `llama-bench -m <gguf> -ngl 99 -fa 1 -p 512 -n 128 -r 5`, with its M5 / M6 tensor API (default) and with
+`GGML_METAL_TENSOR_DISABLE=1` (the simdgroup path M1-M4 run). Sharplight main `e4fec337` with #851's GGUF importer fix (#781 had broken
+GGUF loads): `dotnet samples/Sharplight.Cli/bin/Release/net11.0/Sharplight.Cli.dll <gguf> --provider metal --bench 512`. Gemma has a q8_0 KV
+cache in both engines (`-ctk q8_0 -ctv q8_0` / `--ctx 8192 --kv-type q8_0`), as in §297. Two rounds over all models, interleaved
+(`bench/results/s262/run.sh`, reusing `s297/env.sh`); each cell is the better round (llama.cpp: mean of 5, Sharplight: prefill median of 5,
+decode median step). gpt-oss-20b does not fit 16 GB; Gemma 4 12B QAT q4_0 (6.5 GiB) is the large model.
+
+| Model | llama.cpp pp512 tensor / simdgroup | Sharplight pp512 | vs tensor / simdgroup | llama.cpp tg128 tensor / simdgroup | Sharplight decode | vs tensor / simdgroup |
+|---|---:|---:|---:|---:|---:|---:|
+| Qwen3-0.6B Q8_0 | 9973 / 4233 | 9208 | 0.92x / 2.18x | 182.1 / 182.3 | 178.1 | 0.98x / 0.98x |
+| Qwen3-0.6B Q4_K_M | 9856 / 4079 | 8376 | 0.85x / 2.05x | 256.1 / 259.0 | 234.3 | 0.91x / 0.90x |
+| Qwen2.5-0.5B-Instruct Q4_K_M | 13149 / 5342 | 9812 | 0.75x / 1.84x | 260.7 / 263.2 | 214.5 | 0.82x / 0.81x |
+| Llama-3.1-8B Q4_K_M | 832 / 309 | 772 | 0.93x / 2.50x | 28.0 / 28.9 | 27.7 | 0.99x / 0.96x |
+| Gemma 4 12B QAT q4_0 (KV q8_0) | 588 / 200 | 547 | 0.93x / 2.73x | 17.6 / 18.2 | 18.8 | 1.07x / 1.04x |
+
+- **Against §297** (before #717 / #788 / #854 / #909): prefill 2.2-2.9x what it was; Sharplight's prefill is now compared with llama.cpp's
+  tensor-API run on M5 / M6 and with the simdgroup run on M1-M4 (where Sharplight's own simdgroup form runs, §310 / #915). Decode is unchanged.
+- **Qwen2.5-0.5B is the outlier** (prefill 0.75x, decode 0.81-0.82x). Its 896-wide rows are no multiple of the K-quants' 256-value blocks, so
+  Qwen's `q4_k_m` file is mostly Q5_0 (q / k / v / o, gate, up, embeddings), with Q8_0 / Q6_K / Q4_K for some `attn_v` / `ffn_down` and the
+  head. Q5_0 has had none of the Metal decode / prefill tuning the Q4_K / Q4_0 / Q8_0 paths got: follow-up #1005.
+- **Qwen3-0.6B Q4_K_M decode** stays at 0.90-0.91x (§297: 0.90x); Q8_0 and the 8B / 12B models are at 0.96-1.07x.
+- **Noise.** Round 1 ran at load 4-9: Sharplight's small-model decode medians were 158-220 tok/s there (best steps 180-238) against 178-234
+  in round 2 at load 2-3, and llama.cpp's tg128 moved by up to ±14 tok/s within its 5 repetitions. Llama-3.1-8B's second-round Sharplight
+  decode was 25.0 (GPU median 39.0 ms per step against 35.9), and the residency runs below gave 27.1-27.8 again. Read decode
+  differences below ~5 % as noise.
+
+**Residency sets (#243)**: `SHARPLIGHT_MTL_RESIDENCY_SET=0` (`useResources` per encoder) against the default, three rounds with the order
+rotated, Gemma 4 12B and Llama-3.1-8B (`bench/results/s262/residency.sh`, `residency.txt`; tok/s, prefill median of 5 / decode median):
+
+| Model | default prefill | `=0` prefill | default decode | `=0` decode |
+|---|---|---|---:|---:|
+| Gemma 4 12B QAT q4_0 | 568 / 485 / 522 | 517 / 452 / 512 | 18.63-18.78 | 18.23-18.74 |
+| Llama-3.1-8B Q4_K_M | 717 / 713 / 765 | 692 / 724 / 721 | 27.11-27.77 | 27.31-27.77 |
+
+Decode is the same either way; prefill is 2-10 % faster with residency sets in five of the six pairs (one -1.5 %). Process wall time
+(8-17 s) follows the order of the runs (the first run of a model in a round re-reads the file), not the mode. The default stays.
+
+**Website data**: neither repository holds the website's benchmark data, so no Metal row was added there. If it is published, the fair rows
+are the "vs tensor" columns above (same files, same flags, llama.cpp's default build on this Mac).
+
+## 328. Whisper large-v3-turbo on NVIDIA after #939 (#951): 1.7-1.9x faster on CUDA and Vulkan — 30 s clip 0.221 → 0.115 s (CUDA) / 0.222 → 0.127 s (Vulkan) on Q8_0, JFK 11 s 0.103 → 0.056 / 0.101 → 0.058 s; transcribe.cpp 0.098 / 0.124 s; the Conv1d GEMM form wins every speech / codec shape from 16 rows (RTX PRO 6000 Blackwell Max-Q, CUDA + Vulkan) (2026-12-02)
+
+RTX PRO 6000 Blackwell Max-Q (96 GB, 300 W, driver 610.57), Ryzen 9 9950X, fedora-blackwell, GPU reserved for the session. Sharplight main
+`36272c53` (after, includes #939's merge `c81432d7` and its follow-up `64001bd1`) against `157a7988` (before: #939's merge parent), both with
+this issue's `sharplight-transcribe --provider` (the sample registered only Vulkan / CPU before; CUDA now comes after Vulkan as in the CLI).
+Reference: transcribe.cpp `af4ea6d4` (0.5.2, the commit §326 used), built here with cmake + Ninja, Release: `-DTRANSCRIBE_VULKAN=ON
+-DGGML_VULKAN=ON` and `-DTRANSCRIBE_CUDA=ON -DGGML_CUDA=ON -DCMAKE_CUDA_ARCHITECTURES=120` (nvcc 13.2, host g++-15). Models:
+handy-computer/whisper-large-v3-turbo-gguf `Q8_0` and `F16`, the same files in both engines.
+
+**Wall time per transcription** (`sharplight-transcribe <gguf> <wav> -l en --provider cuda|vulkan --repeat 8`, first run dropped, median
+(min-max) of the other 7; transcribe.cpp `transcribe-cli -m <gguf> -l en --backend cuda|vulkan -r 8`, its `realtime` line = mel + encode +
+decode of a steady-state run, no host overhead; jfk30.wav = jfk.wav three times cut to 30.0 s, two windows; jfk.wav 11 s, one window). Round 2,
+quiet GPU:
+
+| model | audio | provider | before | after | speed-up | transcribe.cpp |
+|---|---|---|---:|---:|---:|---:|
+| Q8_0 | jfk 11 s | CUDA | 0.103 (0.100-0.109) s | **0.056** (0.054-0.060) s | 1.84x | 0.049 s |
+| Q8_0 | jfk 11 s | Vulkan | 0.101 (0.099-0.110) s | **0.058** (0.057-0.061) s | 1.74x | 0.059 s |
+| Q8_0 | 30 s | CUDA | 0.221 (0.219-0.238) s | **0.115** (0.113-0.120) s | 1.92x | 0.098 s |
+| Q8_0 | 30 s | Vulkan | 0.222 (0.220-0.233) s | **0.127** (0.123-0.133) s | 1.75x | 0.124 s |
+| F16 | jfk 11 s | CUDA | 0.099 (0.098-0.116) s | **0.051** (0.050-0.054) s | 1.94x | 0.048 s |
+| F16 | jfk 11 s | Vulkan | 0.102 (0.101-0.105) s | **0.059** (0.058-0.066) s | 1.73x | 0.058 s |
+| F16 | 30 s | CUDA | 0.214 (0.214-0.217) s | **0.111** (0.109-0.113) s | 1.93x | 0.102 s |
+| F16 | 30 s | Vulkan | 0.226 (0.223-0.234) s | **0.127** (0.126-0.138) s | 1.78x | 0.126 s |
+
+Round 1 (same day, while builds and model downloads ran on the host; the sample then printed 10 ms steps) gave the same picture: before
+0.10-0.26 s, after 0.05-0.20 s; transcribe.cpp's 30 s times moved most (CUDA 118-135 ms, Vulkan 204-235 ms). Transcripts are identical in all
+runs, before and after, on both providers and both files, and equal transcribe.cpp's (three segments 0-10.38, 10.86-21.38, 21.38-29.5 s).
+
+**Where the time went** (`SHARPLIGHT_CUDA_PROFILE=1` / `SHARPLIGHT_VK_PROFILE=1`, per-launch GPU times of one warm JFK transcription with the
+Q8_0 file: the encoder pass and 28 decoder steps; a scratch harness that profiles the recognizer's compiled models, since the sample prints no
+profile):
+
+| part | CUDA before | CUDA after | Vulkan before | Vulkan after |
+|---|---:|---:|---:|---:|
+| encoder pass (GPU sum) | 64.3 ms | 26.5 ms | 58.7 ms | 23.5 ms |
+| conv0 (128 → 1280, k 3, 3000 rows) + conv1 (1280 → 1280, k 3, s 2, 1500 rows) | 32.5 ms (direct kernel, both convs; f32 kernels in the GGUF) | 0.47 ms (im2col 2 × 10 µs, f32 `gemm_wide` 89 + 345 µs, bias 2 × 10 µs) | 30.7 ms | 0.52 ms (88 + 381 µs GEMMs) |
+| encoder self-attention, 32 layers | 32 × 268 µs (`fe` split-f16) | 32 × 117 µs (`fe`, f16 products) | 32 × 266 µs | 32 × 117 µs |
+| decoder, 28 steps (GPU sum) | 30.0 ms | 24.1 ms | 32.4 ms | 17.8 ms |
+| cross attention per layer and step | 117-119 µs (`main`, one workgroup per head) | 23 µs (`main` with SPLITS 18.3 µs + `combine` 5.1 µs) | 147 µs | 24 µs (19.6 + 4.0 µs) |
+
+So all three #939 changes take effect on NVIDIA: the Conv1d GEMM form turns 50 % of the encoder into < 2 %, f16 products halve the encoder
+attention, and the split cross attention cuts it 5-6x per step. The rest of the encoder is mostly the q8_0 GEMMs and their split-K reductions (16-17 ms on both providers). Not
+changed by #939 and small: on CUDA the dense copy of the transposed mel input (`dense_f32:conv1d`) takes 120 µs, on Vulkan 6 µs.
+
+**Conv1d forms** (`BenchTests.Conv1dForms`, new: `SHARPLIGHT_BENCH=1 SHARPLIGHT_TEST_PROVIDER=cuda|vulkan`, run once by default and once with
+`SHARPLIGHT_CONV1D_GEMM_MIN_ROWS=0`; sum of per-launch minimum GPU times of the whole layer, im2col + GEMM + bias vs the direct kernel):
+
+| shape (channels → outputs, taps, stride, dilation, output rows, weight) | CUDA GEMM | CUDA direct | Vulkan GEMM | Vulkan direct |
+|---|---:|---:|---:|---:|
+| whisper-large conv0: 128 → 1280, k3, 3000 rows, f16 | 56 µs | 3504 µs | 55 µs | 3754 µs |
+| whisper-large conv1: 1280 → 1280, k3 s2, 1500 rows, f16 | 126 µs | 18539 µs | 474 µs | 19096 µs |
+| same, f32 weights | 391 µs | 24224 µs | 426 µs | 20857 µs |
+| whisper-tiny conv1: 384 → 384, k3 s2, 1500 rows, f16 | 32 µs | 1637 µs | 36 µs | 1671 µs |
+| wav2vec2 feature encoder: 512 → 512, k3 s2, 1600 / 200 rows | 104 / 25 µs | 4285 / 688 µs | 102 / 28 µs | 3091 / 531 µs |
+| wav2vec2: 512 → 512, k2 s2, 49 rows | 12 µs | 119 µs | 12 µs | 118 µs |
+| moonshine-tiny conv2 288 → 576, k7 s3, 834 rows / conv3 576 → 288, k3 s2, 417 rows | 85 / 31 µs | 6714 / 708 µs | 86 / 37 µs | 4815 / 649 µs |
+| codec 32 → 32, k7, 24000 rows / k3 d9 | 71 / 25 µs | 412 / 178 µs | 71 / 26 µs | 412 / 179 µs |
+| codec 64 → 64, k7, 44100 rows / 64 → 128, k4 s2, 22050 rows | 241 / 98 µs | 3005 / 1724 µs | 268 / 102 µs | 3072 / 1744 µs |
+| codec 512 → 512, k3, 1000 rows | 73 µs | 2725 µs | 69 µs | 1946 µs |
+| 1280 → 1280, k3, 16 / 32 / 64 rows | 26 / 37 / 32 µs | 436 / 494 / 1033 µs | 29 / 43 / 35 µs | 462 / 469 / 975 µs |
+| 256 → 256, k3, 16 / 64 rows | 12 / 13 µs | 89 / 89 µs | 12 / 14 µs | 89 / 90 µs |
+| 32 → 32, k3, 16 / 256 rows | 9.2 / 10.1 µs | 12.5 / 13.8 µs | 10.1 / 12.4 µs | 12.3 / 13.8 µs |
+| 512 → 1024, k1, 100 rows | 15 µs | 178 µs | 18 µs | 182 µs |
+
+The GEMM form wins every shape from 16 rows, by 1.2x (32 channels) to 150x, so `Conv1dGemmDefaultMinRows` stays 16. Below 16 rows (forced with
+`SHARPLIGHT_CONV1D_GEMM_MIN_ROWS=1`) it would still win 2.4-3x on wide convs at 4-8 rows (1280 → 1280: 144 vs 436 µs; 256 → 256: 32 vs 88 µs),
+tie at 1 row and lose on 32 → 32 at 4 rows (9.8 vs 7.1 µs); there the f32 GEMM runs without a K split (141 µs for 8 × 3840 × 1280 against 20 µs
+split-K at 16 rows), so that range needs a matvec / split-K plan first (#985). On Vulkan the f16-weight conv1 runs no faster than with f32 weights (474 vs
+426 µs; CUDA 126 µs). The Q8_0 GGUF keeps its conv kernels in f32 (the profile above), so it is not affected.
+
+**Tests on NVIDIA** (`SHARPLIGHT_TEST_PROVIDER=cuda` and Vulkan, main `36272c53`): `Sharplight.Vulkan.Tests` `Conv1dTests` + `FullAttentionTests`
+57 / 57 on both. `Sharplight.Speech.Tests` classes Canary*, CohereTranscribe*, Moonshine*, Parakeet*, Voxtral*, Wav2Vec2*, Whisper* (235 cases,
+with the Hub checkpoints fetched for this run: whisper-tiny / tiny.en / base / small, distil-small.en, distil-large-v3.5, moonshine-base,
+parakeet-ultra, canary-1b-v2, Voxtral-Mini-3B-2507, Voxtral-Mini-4B-Realtime-2602, transcribe.cpp's parakeet-tdt-0.6b-v3-F16.gguf, oxide-lab's
+large-v3-turbo GGUFs; cohere-transcribe-03-2026 is gated and skips): whisper.cpp segment parity of ggml tiny / tiny.en / base / base.en /
+small / small.en and their q5_1 files (24 cases, the ggml-small* GPU cases included), `WordTimestampsCoverTheText` (ggml-tiny.en, ggml-small,
+ggml-small.en-q5_1 on the CPU; ggml-tiny.en and ggml-small on the GPU, cases added here), `WhisperGgufParityTests` (tiny F16 / F32 / Q8_0 / Q4_K_M against whisper.cpp, large-v3-turbo Q8_0 / Q4_K_M / oxide-lab
+q5_0, the Candle file's rejection), transformers parity of whisper-tiny / tiny.en / base / small (encoder, greedy, beam, language detection,
+word timestamps, long form), Voxtral, Voxtral Realtime, Wav2Vec2, Canary and Parakeet all pass on both providers. Failures that are the same at
+`157a7988` (before #939) and not caused by it: distil-small.en's generation_config names alignment heads outside its 4 decoder layers (#953;
+CPU too), parakeet-ultra's GPU encoder misses its 1e-3 relative bound on jfk (1.72e-4 of max 0.137; #983), and on CUDA only
+moonshine-tiny / moonshine-base greedy decoding diverges from transformers (the encoder matches; #981).
+`WhisperCppParityTests` + `WhisperGgufParityTests` again after merging main `9f1cb54b` (with #940 / #943 / #948): 66 / 66 on Vulkan and on CUDA.

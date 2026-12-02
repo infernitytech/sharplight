@@ -564,6 +564,59 @@ public sealed class BenchTests
         }
     }
 
+    /// <summary>
+    /// Dense Conv1d shapes of the speech / audio models (#951): GPU time of the whole layer. The im2col + GEMM form runs from
+    /// <c>Conv1dGemmDefaultMinRows</c> output rows; run once more with <c>SHARPLIGHT_CONV1D_GEMM_MIN_ROWS=0</c> for the direct kernel.
+    /// </summary>
+    [Theory]
+    [InlineData("whisper-large conv0", 128, 1280, 3, 1, 1, 3000, "f16")]
+    [InlineData("whisper-large conv1", 1280, 1280, 3, 2, 1, 3000, "f16")]
+    [InlineData("whisper-tiny conv1", 384, 384, 3, 2, 1, 3000, "f16")]
+    [InlineData("whisper-large conv1 f32", 1280, 1280, 3, 2, 1, 3000, "f32")]
+    [InlineData("wav2vec2 fe 1 s", 512, 512, 3, 2, 1, 3199, "f32")]
+    [InlineData("wav2vec2 fe 1 s, late", 512, 512, 3, 2, 1, 399, "f32")]
+    [InlineData("wav2vec2 fe 1 s, k2", 512, 512, 2, 2, 1, 99, "f32")]
+    [InlineData("moonshine-tiny conv2 10 s", 288, 576, 7, 3, 1, 2500, "f32")]
+    [InlineData("moonshine-tiny conv3 10 s", 576, 288, 3, 2, 1, 833, "f32")]
+    [InlineData("codec 32ch k7 1 s", 32, 32, 7, 1, 1, 24000, "f32")]
+    [InlineData("codec 32ch k3 d9 1 s", 32, 32, 3, 1, 9, 24000, "f32")]
+    [InlineData("codec 64ch k7 1 s", 64, 64, 7, 1, 1, 44100, "f32")]
+    [InlineData("codec 64->128 k4 s2", 64, 128, 4, 2, 1, 44100, "f32")]
+    [InlineData("codec 512ch k3 d1", 512, 512, 3, 1, 1, 1000, "f32")]
+    [InlineData("1280ch k3, 1 row", 1280, 1280, 3, 1, 1, 1, "f32")]
+    [InlineData("1280ch k3, 4 rows", 1280, 1280, 3, 1, 1, 4, "f32")]
+    [InlineData("1280ch k3, 8 rows", 1280, 1280, 3, 1, 1, 8, "f32")]
+    [InlineData("1280ch k3, 16 rows", 1280, 1280, 3, 1, 1, 16, "f32")]
+    [InlineData("1280ch k3, 32 rows", 1280, 1280, 3, 1, 1, 32, "f32")]
+    [InlineData("1280ch k3, 64 rows", 1280, 1280, 3, 1, 1, 64, "f32")]
+    [InlineData("256ch k3, 4 rows", 256, 256, 3, 1, 1, 4, "f32")]
+    [InlineData("256ch k3, 8 rows", 256, 256, 3, 1, 1, 8, "f32")]
+    [InlineData("256ch k3, 16 rows", 256, 256, 3, 1, 1, 16, "f32")]
+    [InlineData("256ch k3, 64 rows", 256, 256, 3, 1, 1, 64, "f32")]
+    [InlineData("32->32 k3, 4 rows", 32, 32, 3, 1, 1, 4, "f32")]
+    [InlineData("32->32 k3, 16 rows", 32, 32, 3, 1, 1, 16, "f32")]
+    [InlineData("32->32 k3, 256 rows", 32, 32, 3, 1, 1, 256, "f32")]
+    [InlineData("512->1024 k1, 100 rows", 512, 1024, 1, 1, 1, 100, "f32")]
+    public void Conv1dForms(string label, int channels, int outputs, int taps, int stride, int dilation, int rows, string wtype)
+    {
+        RequireBenchVulkanOrCuda();
+        var tg = new TG();
+        var x = tg.InF("x", TG.T, channels);
+        var w = tg.RandW("w", DataType.Get(wtype), 0.1f, outputs, channels, taps);
+        var b = tg.RandW("b", DataType.F32, 0.1f, outputs);
+        long pad = (taps - 1) * dilation / 2;
+        var y = tg.B.Emit1("Conv1d", [x, w, b], Attributes.From(("stride", (long)stride), ("pad_left", pad), ("pad_right", pad), ("dilation", (long)dilation)));
+        tg.B.Output("y", y);
+        using var m = Compile(tg.B.Build(), rows);
+        Feed(m, x, (long)rows * channels);
+        var (ms, rep) = Profile(m, rows);
+        long outRows = (rows + 2 * pad - dilation * (taps - 1) - 1) / stride + 1;
+        double gflop = 2.0 * outRows * outputs * channels * taps * 1e-9;
+        string form = Environment.GetEnvironmentVariable("SHARPLIGHT_CONV1D_GEMM_MIN_ROWS") switch { "0" => "direct", null => "default", var v => "gemm>=" + v };
+        Console.WriteLine($"BENCH conv1d {TestSwitches.Provider} {form,-7} {label,-28} {channels}->{outputs} k{taps} s{stride} d{dilation} {outRows} rows {wtype}: "
+            + $"{ms * 1000,9:F1} us {gflop / ms,7:F2} TFLOP/s\n{rep}");
+    }
+
     [Fact]
     public void ConvLayers()
     {

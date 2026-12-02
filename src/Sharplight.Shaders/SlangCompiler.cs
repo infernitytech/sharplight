@@ -477,7 +477,7 @@ public sealed class SlangCompiler : IDisposable
 
         if (halfConversions)
         {
-            sb.Append("half-conversions-1\n");
+            sb.Append("half-conversions-3\n");
         }
 
         foreach (var kv in macros.OrderBy(k => k.Key, StringComparer.Ordinal))
