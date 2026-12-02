@@ -863,6 +863,15 @@ int main(int argc, char **argv) {
     CHECK(sharplight_engine_select_device(engine, "nothing", &device, NULL) == SHARPLIGHT_ERROR_INVALID_ARGUMENT);
     EXPECT(sharplight_engine_devices(engine, NULL, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
 
+    /* No device was lost: no restart required (#757). */
+    sharplight_restart_required *restart;
+    EXPECT(sharplight_engine_restart_required(engine, &restart, &error), SHARPLIGHT_OK);
+    CHECK(restart->struct_size == sizeof(sharplight_restart_required));
+    CHECK(restart->restart_required == 0 && restart->device_count == 0);
+    CHECK(restart->device_id == NULL && restart->reason == NULL);
+    sharplight_free(restart);
+    EXPECT(sharplight_engine_restart_required(engine, NULL, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+
     /* Threads .NET does not know. */
     thread threads[4];
     for (int i = 0; i < 4; i++) {
@@ -885,6 +894,8 @@ int main(int argc, char **argv) {
     EXPECT(sharplight_engine_devices(engine, &list, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
     CHECK(list == NULL);
     EXPECT(sharplight_engine_devices(NULL, &list, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    EXPECT(sharplight_engine_restart_required(engine, &restart, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    CHECK(restart == NULL);
     EXPECT(sharplight_engine_destroy(engine, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
     EXPECT(sharplight_engine_destroy(NULL, &error), SHARPLIGHT_OK);
     printf("smoke test passed\n");

@@ -8,6 +8,8 @@ pub const SHARPLIGHT_ABI_VERSION: u32 = 1;
 
 pub type sharplight_status = i32;
 pub const SHARPLIGHT_OK: sharplight_status = 0;
+pub const SHARPLIGHT_ERROR_DEVICE_LOST: sharplight_status = 7;
+pub const SHARPLIGHT_ERROR_CANCELLED: sharplight_status = 8;
 
 pub type sharplight_log_level = i32;
 pub const SHARPLIGHT_LOG_INFO: sharplight_log_level = 3;
@@ -128,6 +130,16 @@ pub struct sharplight_chat_result {
     pub reasoning: *const c_char,
 }
 
+#[repr(C)]
+pub struct sharplight_restart_required {
+    pub struct_size: u32,
+    pub restart_required: i32,
+    pub device_count: u32,
+    pub reserved: u32,
+    pub device_id: *const c_char,
+    pub reason: *const c_char,
+}
+
 extern "C" {
     pub fn sharplight_abi_version() -> u32;
     pub fn sharplight_version() -> *const c_char;
@@ -139,6 +151,11 @@ extern "C" {
         error: *mut *mut c_char,
     ) -> sharplight_status;
     pub fn sharplight_engine_destroy(engine: *mut sharplight_engine, error: *mut *mut c_char) -> sharplight_status;
+    pub fn sharplight_engine_restart_required(
+        engine: *mut sharplight_engine,
+        result: *mut *mut sharplight_restart_required,
+        error: *mut *mut c_char,
+    ) -> sharplight_status;
     pub fn sharplight_model_create(
         engine: *mut sharplight_engine,
         options: *const sharplight_model_options,

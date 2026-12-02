@@ -47,6 +47,12 @@ public sealed class SlangCompiler : IDisposable
         _pool = pool;
     }
 
+    /// <summary>
+    /// SPIR-V for a device without <c>shaderFloat16</c> (#746): kernels go through <see cref="SpirvHalfConversions.Rewrite"/>, so
+    /// <c>f16tof32</c> / <c>f32tof16</c> do not declare the <c>Float16</c> capability. Part of every SPIR-V cache key.
+    /// </summary>
+    internal bool SpirvWithoutFloat16 { get; init; }
+
     /// <summary>Process-wide totals of the kernels this process compiled with Slang (diagnostics).</summary>
     public static CompileStatistics Statistics
         => new(Volatile.Read(ref s_compiled), TimeSpan.FromSeconds((double)Volatile.Read(ref s_compileTicks) / Stopwatch.Frequency));
@@ -250,7 +256,7 @@ public sealed class SlangCompiler : IDisposable
     {
         var translator = _translator is { } t && t.Target == target ? t : null;
         macros = WithAlignedLoads(macros, target);
-        var key = CacheKey(sourceDigest, entryPoint, target, macros, translator?.Id);
+        var key = CacheKey(sourceDigest, entryPoint, target, macros, translator?.Id, HalfConversions(target));
         string ckey = KernelKeyPrefix + key;
         if (DiagnosticSwitches.DumpKernelsDirectory is { } dumpDirectory)
         {
@@ -297,6 +303,11 @@ public sealed class SlangCompiler : IDisposable
                 if (translator is not null)
                 {
                     code = translator.Translate(kernel.Name, kernel.EntryPoint, code);
+                }
+
+                if (HalfConversions(kernel.Target))
+                {
+                    code = SpirvHalfConversions.Rewrite(code);
                 }
 
                 kernel.Complete(code);
@@ -431,13 +442,21 @@ public sealed class SlangCompiler : IDisposable
         _ => "",
     };
 
-    private static string CacheKey(string sourceDigest, string entry, ShaderTarget target, IReadOnlyDictionary<string, string> macros, string? translatorId)
+    private bool HalfConversions(ShaderTarget target) => SpirvWithoutFloat16 && target == ShaderTarget.SpirV;
+
+    private static string CacheKey(string sourceDigest, string entry, ShaderTarget target, IReadOnlyDictionary<string, string> macros, string? translatorId,
+        bool halfConversions = false)
     {
         var sb = new StringBuilder();
         sb.Append(Version).Append('\n').Append(sourceDigest).Append('\n').Append(target).Append('\n').Append(entry).Append('\n');
         if (translatorId is not null)
         {
             sb.Append(translatorId).Append('\n');
+        }
+
+        if (halfConversions)
+        {
+            sb.Append("half-conversions-1\n");
         }
 
         foreach (var kv in macros.OrderBy(k => k.Key, StringComparer.Ordinal))
