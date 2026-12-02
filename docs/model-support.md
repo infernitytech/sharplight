@@ -562,7 +562,7 @@ Recommended order: Wave 1a first (it is also what Qwen3.6-35B-A3B needs), then `
 
 ## 7. Multimodal projectors (mmproj)
 
-llama.cpp `tools/mtmd/models/` implements these vision/audio front ends (file names = projector families). As of 2026-11-27 (llama.cpp HEAD b12798) llama.cpp knows 99 `clip.projector_type` values; Sharplight's mmproj importer (`ClipGgufMapping`) handles 24: `qwen2vl_merger`, `qwen2.5vl_merger`, `qwen3vl_merger` (incl. DeepStack), `gemma4v`, `glm4v`, `paddleocr`, `deepseekocr`, `deepseekocr2`, `hunyuanvl`, `cogvlm`, `gemma3`, `idefics3` (#86), `lfm2` (#99), `pixtral` (#87), `internvl` (#100), `minicpmv4_6` (#101, see below), `minicpmv4_7` (#140, see below), `inkling2v` (#129, section 26), `kimivl` / `kimik25` / `kimik31` (#131, see below) and `llama4` (#130, see below) and `resampler` (#141, the older MiniCPM-V releases' perceiver resampler, see below) and `hy_v4_flash` (#127, see below). The remaining SigLIP / LLaVA-like tower is #109 (lfm3vl); bidirectional image attention (Gemma 3) is done (#98), Gemma 4's sliding-layer form too (#104); pixtral (#87), llama4 (#130) and kimivl / kimik25 / kimik31 (#131) are done; the 16 types added after 8ca5a80 are almost all audio generation (#16, #21) plus `hy_v4_flash` (#127, done; its text model is #83) and `inkling2v` (#85). The status column below predates several of those rows.
+llama.cpp `tools/mtmd/models/` implements these vision/audio front ends (file names = projector families). As of 2026-11-27 (llama.cpp HEAD b12798) llama.cpp knows 99 `clip.projector_type` values; Sharplight's mmproj importer (`ClipGgufMapping`) handles 25: `qwen2vl_merger`, `qwen2.5vl_merger`, `qwen3vl_merger` (incl. DeepStack), `gemma4v`, `gemma4uv` (#867, vision only), `glm4v`, `paddleocr`, `deepseekocr`, `deepseekocr2`, `hunyuanvl`, `cogvlm`, `gemma3`, `idefics3` (#86), `lfm2` (#99), `pixtral` (#87), `internvl` (#100), `minicpmv4_6` (#101, see below), `minicpmv4_7` (#140, see below), `inkling2v` (#129, section 26), `kimivl` / `kimik25` / `kimik31` (#131, see below) and `llama4` (#130, see below) and `resampler` (#141, the older MiniCPM-V releases' perceiver resampler, see below) and `hy_v4_flash` (#127, see below). The remaining SigLIP / LLaVA-like tower is #109 (lfm3vl); bidirectional image attention (Gemma 3) is done (#98), Gemma 4's sliding-layer form too (#104); pixtral (#87), llama4 (#130) and kimivl / kimik25 / kimik31 (#131) are done; the 16 types added after 8ca5a80 are almost all audio generation (#16, #21) plus `hy_v4_flash` (#127, done; its text model is #83) and `inkling2v` (#85). The status column below predates several of those rows.
 
 | Family | llama.cpp projector files | Used by | Status |
 |---|---|---|---|
@@ -691,8 +691,17 @@ top logits by up to 1.6 against the causal one and by 0.2 against an all-layer m
 `Tiny_vl_gguf_mmproj_image_prompt_matches_transformers`, `BidirectionalImageRowsTests`); the width rule (`SyntheticImporterTests`);
 gemma-4-26B-A4B-it UD-Q4_K_S + mmproj-F16 on the moon-landing image resized to 912×672 (266 tokens), greedy, 64 tokens: CPU and Vulkan give
 exactly llama-mtmd-cli's text (HEAD ed2153e70, CPU, thinking off in a template copy, `--image-max-tokens 280`; `Gemma4VisionTests`), while causal
-image rows differ from the 4th token ("medium shot" for "full shot") and all-layer bidirectional rows on the CPU from the 12th. `gemma4uv` is not
-imported. `idefics3` (SmolVLM / SmolVLM2): images are
+image rows differ from the 4th token ("medium shot" for "full shot") and all-layer bidirectional rows on the CPU from the 12th.
+**Gemma 4 unified (`gemma4uv`, #867).** Google's own gemma-4-*-it-qat-q4_0-gguf mmproj files carry an encoder-free tower (llama.cpp's
+`clip_graph_gemma4uv`, b11177): no transformer blocks; 48×48 patches (`clip.vision.patch_size` 16 times the pooling kernel 3, the projector's
+`PatchScale`) of the pixels in [0, 1], LayerNorm `v.patch_norm.1` (canonical `vision.patch_input_norm`, a norm of the raw patch rows) → `v.patch_embd`
+with bias → LayerNorm `v.patch_norm.2` → the x / y position tables → LayerNorm `v.patch_norm.3` (`vision.pre_norm`), torch's default eps 1e-5, then
+a weightless RMS norm (the file's 1e-6) and `mm.input_projection` (bf16); merge size 1, the 280-token fit-budget resize of `gemma4v`, the same
+`<|image>` / `<image|>` frame and `bidirectional_sliding` image rows (llama.cpp makes every `gemma4uv` image batch non-causal). The audio half
+(`gemma4ua`, `mm.a.input_projection` on raw 640-sample frames) is not read. Verified on gemma-4-12b-it-qat-q4_0 (`Gemma4UnifiedVisionTests`,
+CPU): the tower vs a float64 numpy port on the mmproj's weights (`tests/Sharplight.Vision.Tests/tools/gemma4uv_reference.py`) at 1.1e-6 relative
+rms, vs libmtmd 1.2e-3 (libmtmd's bf16 projection; the numpy port is 1.2e-3 from it too), and 48 greedy tokens on the 912×672 moon image identical
+to `mtmd_greedy.c` (285 prompt rows on both); a tiny synthetic file in `Gemma4UnifiedTowerTests`. `idefics3` (SmolVLM / SmolVLM2): images are
 resized (Lanczos) so the longer side is `clip.vision.preproc_image_size` (default 4 · image_size, transformers' `size.longest_edge`), then to
 whole tiles of `clip.vision.image_size`, cut into a tile grid plus an overview; every view is one attention window of the tower
 (`VisionParameters.TileSize`), pixel shuffle (`clip.vision.projector.scale_factor`) and the linear `mm.model.fc`; the prompt layout is the
@@ -4176,7 +4185,7 @@ Gemma 4 vision tower (mmproj projector type `gemma4v`, which the importer now al
 tables, split-halves 2-D rope, q/k/v norms, sandwich norms, average pooling with standardization, a fit-budget resize and the image framing
 tokens, on the shared tower graph. Verified for gemma-4-31B-it: tower and embedder vs transformers (float32, CPU) at 1.1e-4 relative error,
 and end to end against llama-mtmd-cli as described in 20.1.1. gemma-4-26B-A4B-it with its mmproj is identical to llama-mtmd-cli end to end since
-the bidirectional image rows (#104, section 7). Not verified: the 12B and E4B mmproj files (the same projector type) and the Hugging Face `gemma4_vision` import (the tower loads from the mmproj only).
+the bidirectional image rows (#104, section 7). Not verified: the E4B mmproj file (the same projector type; Google's official 12B QAT mmproj is `gemma4uv`, section 7) and the Hugging Face `gemma4_vision` import (the tower loads from the mmproj only).
 
 The other findings above are open items.
 
