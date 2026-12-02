@@ -1,5 +1,6 @@
-# Sourced by run.sh and cli.sh: publish_aot PROJECT OUTPUT_DIR [dotnet arguments] publishes with NativeAOT and fails on any trim/AOT
-# warning (IL2xxx/IL3xxx).
+# Sourced by run.sh and cli.sh: publish_aot PROJECT OUTPUT_DIR [dotnet arguments] publishes with NativeAOT for RID (default linux-x64)
+# and fails on any trim/AOT warning (IL2xxx/IL3xxx). On macOS, AOT_CODESIGN=ENTITLEMENTS.plist (or AOT_CODESIGN=none: no entitlements)
+# then signs the output ad hoc with the hardened runtime (codesign.sh).
 publish_aot() {
     local project="$1" output="$2" log warnings
     shift 2
@@ -14,5 +15,12 @@ publish_aot() {
         echo "$warnings"
         echo "aot-check: $(echo "$warnings" | wc -l) trim/AOT warning(s)" >&2
         return 1
+    fi
+    if [[ -n "${AOT_CODESIGN:-}" ]]; then
+        if [[ "$AOT_CODESIGN" == none ]]; then
+            "$(dirname "${BASH_SOURCE[0]}")/codesign.sh" "$output"
+        else
+            "$(dirname "${BASH_SOURCE[0]}")/codesign.sh" "$output" "$AOT_CODESIGN"
+        fi
     fi
 }
