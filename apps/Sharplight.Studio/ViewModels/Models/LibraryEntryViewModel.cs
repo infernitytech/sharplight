@@ -156,8 +156,10 @@ internal sealed partial class LibraryEntryViewModel : ObservableObject
         string what = files.Count == 1
             ? $"{System.IO.Path.GetFileName(first.Path)} lies in ~{first.EstimatedExtents:N0} pieces of {first.AverageExtentBytes / 1024.0:F0} KiB on the disk"
             : $"{files.Count} of its files lie in many small pieces on the disk ({System.IO.Path.GetFileName(first.Path)}: ~{first.EstimatedExtents:N0} pieces of {first.AverageExtentBytes / 1024.0:F0} KiB)";
-        return $"{what}, so it loads several times slower than the disk allows (files written while the disk was nearly full end up like that). "
-            + "Defragment (copy) rewrites it as one fresh copy.";
+        return $"{what}, so it loads up to a few times slower than the disk allows (files written while the disk was nearly full end up like that). "
+            + (files.Any(file => file.IsVolumeNearlyFull)
+                ? "The disk is nearly full now, so a copy would be fragmented too: free disk space first, then use Defragment (copy)."
+                : "Defragment (copy) rewrites it as one fresh copy.");
     }
 
 

@@ -138,7 +138,9 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   and wav2vec2-base-960h in `~/models/hf`.
 - Live transcription (#948, model-support section 13 "Live transcription"): `ISpeechRecognizer.TranscribeLiveAsync` is a default interface method
   (`LiveTranscription` re-decodes with local agreement, `LiveTranscriptionState` holds the logic; call it through the interface type), overridden by
-  recognizers that stream natively (`MoshiSpeechRecognizer.LiveStream`). A new wrapper of an `ISpeechRecognizer` must forward it, or it falls back to
+  recognizers that stream natively (`MoshiSpeechRecognizer.LiveStream`; Voxtral Realtime: `CausalAudioSpeechRecognizer.Live.cs`, #1043, graphs
+  `audio_encode_stem` / `audio_encode_stream` with per-layer K / V states, tiny model `tests/Sharplight.Speech.Tests/tools/make_tiny_voxtral_realtime.py` →
+  `~/models/hf/tiny-random-voxtral-realtime`, artifact `models/tiny-random-voxtral-realtime-issue-1043.tar.gz`, `VoxtralRealtimeLiveTests`). A new wrapper of an `ISpeechRecognizer` must forward it, or it falls back to
   re-decoding. Tests: `LiveTranscriptionTests` (Core.Tests, scripted recognizer, paced source), `LiveTranscriptionRealTests` (Speech.Tests, whisper.cpp
   files), `MoshiSttTests.Live_transcription_gives_the_recordings_words`. HTTP (#958): `LiveTranscriptionApi` (WebSocket on `GET /v1/audio/transcriptions`)
   and the conversation WebSocket share `RealtimeAudioSession` (receive loop, PCM input, events, close) and the per-model gate `ClientSlots<TClient>`;
@@ -147,7 +149,7 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   Nemotron ASR streaming streams natively (#961): graph `encode_stream` (`ConformerEncoder.BuildStream`: per-layer attention-input / depthwise caches as
   inputs and row outputs, kept by `ConformerStreamEncoder`), loop in `FrameSpeechRecognizer.Live.cs`; tests `NemotronAsrLiveTests` (tiny model: artifact
   `models/tiny-random-nemotron-3.5-asr-issue-961.tar.gz` into `~/models/hf`, `tools/make_tiny_nemotron_asr.py`). An offline row count includes a last row
-  completed by the subsampling's right padding (`CompleteRowsOf`). Voxtral Realtime: #1043.
+  completed by the subsampling's right padding (`CompleteRowsOf`).
   Hosted `speech-recognition` models get `slots` recognizer clients (#979, `TaskKindClients.ClientCount`, footprint activations per client); uploads run on
   the least busy one without taking it (`ClientSlots.Share`); tests `HostedSpeechRecognizerApiTests`, Hosting.Tests `TaskModelClientCountTests`.
   Studio's Transcribe page has a *Live* mode over it (#960, `TranscribePageViewModel.TranscribeLiveAsync`, docs/studio.md); tests `SpeechPageTests.TranscribeLive_*`
@@ -315,6 +317,10 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   graphs with weight schedule / low-rank / demuxed text, Mimi decoder) served by `MoshiSpeechSynthesizer` (`MoshiTtsMachine` = the package's state machine); voices are
   kyutai/tts-voices files under the release's `voices/` (attachments `voices/<name>.f32`). Tiny model `tools/make-tiny-moshi-tts.py` → `~/models/s2s/tiny-moshi-tts`
   (Mimi hard-linked from `stt-1b-en_fr`), reference `tools/make_moshi_tts_reference.py` → `tiny-moshi-tts-ref`; `MoshiTtsTests` (`SHARPLIGHT_MOSHI_TTS` / `_REF`).
+  Real CFG / audio-prefix voices / voice files by path (#1042, section 45.3.1, `MoshiTtsGuidanceTests`): models without a cross condition (tts-0.75b-en-public) get the Mimi
+  encoder and take a recording as prefix (`ReferenceAudio`, WAV path in `Voice`, `VoiceProfile` `codes`); without a `cfg` condition guidance is real CFG on a second compiled
+  temporal step. Tiny `tiny-moshi-tts-public` / `-nocfg` + refs: artifact `models/tiny-moshi-tts-guidance-issue-1042.tar.gz`; 9031898e6dc8 has the venv `~/venvs/moshi`
+  (torch CPU + moshi 0.2.13) and `~/models/s2s/tts-0.75b-en-public`. The reference script needs `n_q` = the model's (it passes config `n_q`).
   Studio's *Converse* page (#871, `ConversePageViewModel`): live mic streaming through `IAudioRecorder.StartStream` (`CaptureStream`), fakes
   `FakeSpeechConversation` / `FakeAudioStream`; `ConversePageRealTests` runs `~/models/s2s/tiny-moshi` (a stream ends up to one frame before `RespondAsync`'s reply).
 - 3D (`3d-generation`, #188): the task contract is `Sharplight.ThreeD.IMeshGenerator` → `Mesh3D` (triangles or a point cloud, vertex colours; `MeshFiles`
@@ -657,6 +663,10 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   and `AudioPrompts.WithAudio` keeps M-RoPE `PromptPositions` of an image request (shifts later rows). References `tests/Sharplight.Families.Tests/tools/qwen25_omni_reference.py`
   (Mac mini `~/venvs/diffusers`, fedora-blackwell `~/venvs/audioref` (needs Pillow + torchvision for the processor); `--bf16` runs the 3B in ~9 GB, the 7B in ~22 GB),
   checkpoints `~/models/hf/{Qwen2.5-Omni-3B,Qwen2.5-Omni-7B,tiny-random-qwen2_5-omni}` (both real ones on fedora-blackwell, #965; artifacts in section 7).
+  Video (#964): `VideoInput` (decoded frames + fps + optional audio track) → `VisionPreprocessor.ProcessVideo` (one slice per 2 frames) → `Qwen35Multimodal`
+  (vision keys `video.*`; `IMultimodalArchitecture.Assemble` with videos: `ImageIndex` counts images, then every video's slices); audio in video leaves
+  `<|AUDIO|>` rows that `AudioPrompts.WithVideoAudio` fills, and transformers' chunking can split a slice (`ImageMedia` sub-ranges). Reference
+  `qwen25_omni_reference.py ref ... --video-frames N [--audio-in-video]` (fedora-ws `~/venvs/ppocr`), artifact `models/tiny-random-qwen2_5-omni-issue-964.tar.gz`.
   Its token2wav (#870, section 45.2): open the release folder's `spk_dict.pt` (`Qwen25OmniToken2WavImporter`) → decode-only `IAudioCodec` `Qwen25OmniToken2Wav`
   (DiT flow + BigVGAN; voices from `spk_dict.pt`, whose `bos_token` ints the importer does not read yet). References `tests/Sharplight.TextToSpeech.Tests/tools/make_qwen25_omni_token2wav_reference.py`
   (`~/venvs/diffusers`; `make-tiny` writes `tiny-random-qwen2_5-omni-speech`), artifacts `models/tiny-random-qwen2_5-omni-speech-issue-870.tar.gz` / `refs/qwen25-omni-3b-token2wav-refs-issue-870.tar.gz`.
