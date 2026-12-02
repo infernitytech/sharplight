@@ -62,6 +62,7 @@ public sealed class TaskModelLoaderFactory : IHostedModelLoaderFactory
                 Auxiliary = new Dictionary<string, string>(settings.Auxiliary, StringComparer.Ordinal),
             };
             context.Options.ConfigureLoad?.Invoke(settings, options);
+            options.Log ??= HostedLoadWarnings.For(context);
             IReadOnlyList<IMemoryDomain> pools = [.. placement.Devices.Select(slot => new ComputeDeviceMemoryDomain(slot.Device))];
             return new TaskModelLoader(task, options, pools, context.Services, hostedKind: hostedKind, detectEmbedding: detect,
                 clients: TaskKindClients.ClientCount(task, settings));

@@ -49,7 +49,7 @@ public sealed class ModelHostManager : IModelHostManager, IDisposable
         _services = services;
         _resolver = _options.OnDemand ? services.GetService<IHostedModelResolver>() : null;
         var logger = services.GetService<ILoggerFactory>()?.CreateLogger<ModelHostManager>();
-        _log = _options.Log ?? (logger is null ? null : message => logger.LogInformation("{Message}", message));
+        _log = _options.Log ?? (logger is null ? null : message => LogLoadMessage(logger, message));
         Host = new ModelHost(new ModelHostOptions
         {
             ReserveBytes = _options.Reserve,
@@ -85,6 +85,19 @@ public sealed class ModelHostManager : IModelHostManager, IDisposable
     /// sticky error) is reported at once (<see cref="ModelHost.RestartRequired"/>), also when the idle sweep unloaded the model and no request
     /// reloads it; a device that opens is the one the reload uses.
     /// </summary>
+    /// <summary>A load / host log line for the logger: a fragmented model file (#938) as a warning, the rest as information.</summary>
+    private static void LogLoadMessage(ILogger logger, string message)
+    {
+        if (message.StartsWith(ModelFileFragmentation.WarningPrefix, StringComparison.Ordinal))
+        {
+            logger.LogWarning("{Message}", message);
+        }
+        else
+        {
+            logger.LogInformation("{Message}", message);
+        }
+    }
+
     private void RetireLostDevice(string model, DeviceLostException lost)
     {
         if (lost.ComputeDevice is not { } device || !Devices.Retire(device))
