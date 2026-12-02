@@ -6242,3 +6242,55 @@ largest logit; `predict_entities` at thresholds 0.5 / 0.3, flat and nested: the 
 | urchade/gliner_multi-v2.1 (mDeBERTa-v3-base) | 1.5e-5 |
 
 The GPU rows of the tests (Vulkan / `SHARPLIGHT_TEST_PROVIDER=cuda`) were not run (no GPU in the session); see the follow-up issue.
+
+## 45. Speech to speech: Moshi (2026-12-02, issue #21)
+
+New task kind `speech-to-speech` (`ModelKinds.SpeechToSpeech`): `Sharplight.Speech.ISpeechConversation` takes the user's audio and returns the model's spoken reply and
+its text. `RespondAsync(AudioBuffer)` runs a whole recording plus `SpeechConversationOptions.ListenAfter` (5 s) of silence and returns the model's audio on the input's timeline
+(`SpeechConversationResult`: audio, text, `SpeechConversationText` pieces with their times); `ConverseAsync(IAsyncEnumerable<AudioBuffer>)` takes the user's audio in buffers of
+any length (a microphone's) and yields `SpeechConversationUpdate`s of `ChunkFrames` (4) frames as they are produced. Hosting maps the kind to the client
+(`TaskKindClients`); Studio lists the kind but has no page for it yet.
+
+**Moshi** (Kyutai, CC-BY-4.0; `kyutai/moshiko-pytorch-bf16`, the moshi package's layout: `model.safetensors`, the Mimi codec `tokenizer-e351c8d8-checkpoint125.safetensors`,
+the SentencePiece unigram text tokenizer `tokenizer_spm_32k_3.model`, no `config.json`). `MoshiImporter` (Sharplight.Import.HuggingFace, registered by
+`AddHuggingFaceImporter`) opens the folder or its `model.safetensors` and checks the tensor shapes against the package's `loaders._lm_kwargs` (the hyper-parameters, which the
+release does not store): a 32-layer temporal transformer of width 4096 (32 heads of 128, gated SiLU MLP of 11264, RMS norms with eps 1e-8 on the `alpha` weights, rotary
+embedding over interleaved pairs, context 3000) over the sum of the embeddings of 17 delayed streams (text: 32000 tokens + the initial token; Moshi's 8 Mimi codebooks;
+the user's 8; 2048 codes + the initial code each; delays 0 for text and the semantic codebooks, 1 for the acoustic ones), the text head `text_linear`, and the depformer:
+6 layers of width 1024 (16 heads of 64, gated MLP of 2816, no positional embedding) with one weight set per step (`weights_per_step`: the fused projections hold the 8 steps'
+rows, `gating.{k}`), a per-step input projection of the temporal output (`depformer_in.{k}`), the previous token's embedding (`depformer_text_emb` at step 0,
+`depformer_emb.{k-1}`) and a head per codebook (`linears.{k}`). The temporal transformer maps to canonical decoder weights (q / k rows reordered to rotate-half order per
+head, `linear_in` split into gate and up, `text_linear` also standing in as the token embedding since the inputs are host-composed rows); the depformer keeps
+`depth.{k}.*` per step and shares `depth.layers.{i}.*_norm`; Kyutai's Mimi names map onto `MimiAdapter`'s (codebooks from the EMA sums, `rvq_first` semantic, `rvq_rest`
+acoustic). Conditioned or cross-attending variants on the same code (Kyutai TTS, Hibiki) are rejected; the delayed-streams STT models and `moshika` are not verified.
+
+`MoshiAdapter` (canonical `moshi`, kind `speech-to-speech`) builds the temporal transformer with `DecoderAdapter` (`decoder.embedding_input`), one depformer graph per step
+(`MoshiDepformerGraph`, `depth.step{k}`: inputs the temporal output row, the previous token, the key span and the frame's earlier keys / values per layer, which go in and
+out as tensors since only 8 rows exist; outputs the step's logits and its keys / values) and the Mimi encode and decode graphs. `MoshiConversation` follows `LMGen`: per
+frame the user's codes go into their streams at `offset + delay`, the 17 streams' tokens at `offset` (the initial tokens until a stream's delay has passed) are embedded and
+summed on the host, the temporal transformer gives the text logits and its output (after `out_norm`), the depformer the 8 codes one after the other (each step fed the
+previous token, the text token first), and Moshi's frame is read back undelayed one step later (the first step yields nothing). Sampling defaults are the package's
+(audio: temperature 0.8, top-k 250; text: 0.7, top-k 25; `SpeechConversationOptions.AudioSampling` / `TextSampling`). Text tokens 0 and 3 are padding and are not
+decoded. The codec graphs see windows, not streaming state: the user's audio is encoded with up to 128 frames of earlier audio (`EncodeContextFrames`; Mimi's encoder
+transformer looks 250 rows = 125 frames back; with 48 frames 4 of 60 streamed frames had other codes), Moshi's frames are decoded with 32 frames of context
+(`DecodeContextFrames`). A conversation stops with an error at the temporal transformer's 3000 frames (4 minutes); the package's ring cache slides instead (follow-up issue).
+
+References: `tests/Sharplight.TextToSpeech.Tests/tools/make_moshi_reference.py` (moshi 0.2.13, CPU, f32, greedy `LMGen` over 60 frames of jfk.wav: Mimi codes of the whole
+clip and of a frame-by-frame streaming encode (identical), the decoded audio, per step the 17 input tokens, the text logits, the temporal output, the depformer logits and
+`LMGen`'s outputs) on 68a2a82ba96a with torch from `~/venvs/diffusers-cuda` and `PYTHONPATH=~/venvs/moshi-pkgs` (`uv pip install --target ~/venvs/moshi-pkgs --no-deps moshi
+sphn einops sentencepiece`, `NO_TORCH_COMPILE=1`); `tools/make-tiny-moshi.py` writes a tiny random LM (2 x 256, depformer 2 x 128) in the release layout with the real Mimi and
+tokenizer. `MoshiTests` (Sharplight.TextToSpeech.Tests; `~/models/s2s/{moshiko-pytorch-bf16,moshiko-ref,tiny-moshi,tiny-moshi-ref}`):
+
+| check | CPU | CUDA (RTX PRO 4500) |
+|---|---|---|
+| Mimi codes, whole clip / streamed frame by frame (60 frames x 8) | 0 / 0 differ | 0 / 0 differ |
+| Mimi decode of the reference codes, relative RMS | 2.6e-6 | 2.1e-6 |
+| teacher forced over 60 steps: input tokens, text / depformer argmax disagreements | identical, 0 / 0 | identical, 0 / 0 |
+| worst top text / depformer logit error | 4.7e-3 / 8.3e-3 | 5.5e-3 / 1.4e-2 |
+| temporal transformer output, relative RMS | 2.1e-3 | 3.7e-3 |
+| tiny random model (40 steps): text / depformer logit error, output relative RMS | 6.8e-4 / 2.1e-3, 3.6e-4 | 6.8e-4 / 2.4e-3, 4.7e-4 |
+| greedy run (`RespondAsync`) vs the reference's frames | | 59 of 59 identical, text "Hey what's up?" |
+| streamed (`ConverseAsync`, 1000-sample input buffers, 3-frame chunks) vs `RespondAsync`, seeded sampling | | same text, audio relative RMS 9.8e-5 |
+| speed (`RespondAsync`, encode + steps + decode) | | 23.5 ms per 80 ms frame |
+
+The undelayed frames of the teacher-forced run equal `LMGen.step`'s outputs; the tiny model's `.slm` round trip gives the same conversation (text and audio).

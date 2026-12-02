@@ -6,6 +6,11 @@ Breaking changes per version (old → new, renamed packages, changed defaults) a
 
 ## 0.6 (in development)
 
+Speech to speech: Moshi (#21, docs/model-support.md section 45): new task kind `speech-to-speech` (`ModelKinds.SpeechToSpeech`) with the client
+  `ISpeechConversation` (`RespondAsync` over a recording, `ConverseAsync` over streamed input buffers; `SpeechConversationOptions`, `SpeechConversationResult`,
+  `SpeechConversationUpdate`, `SpeechConversationText`). Kyutai's `kyutai/moshiko-pytorch-bf16` folder (moshi package layout) imports as `moshi` (`MoshiImporter`):
+  full-duplex conversation, the model's audio and its text on the input's timeline; in the verified catalog (section 3.1 of compatible-models.md).
+
 Hunyuan3D-2mv and 2.1 (#457, docs/model-support.md section 43): the importer takes `DinoImageEncoderMV` (2mv: 1 to 4 views, front / left / back / right)
   and 2.1's `HunYuanDiTPlain` denoiser (skips, MoE layers) with its GELU DINOv2-large. New `ObjectSide`, `MeshGenerationRequest.Sides` and
   `ForegroundAlphas` (`ViewAlpha(index)`), `ShapeDiffusionGraphs.ViewsDimension` / `ViewCountKey`. Studio's 3D page sends further views of a multi-view

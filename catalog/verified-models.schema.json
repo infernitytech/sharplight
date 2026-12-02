@@ -67,6 +67,7 @@
               "text-generation",
               "speech-recognition",
               "speech-synthesis",
+              "speech-to-speech",
               "image-generation",
               "video-generation",
               "video-enhancement",
@@ -90,6 +91,7 @@
               "text-classification",
               "zero-shot-classification",
               "token-classification",
+              "entity-extraction",
               "3d-generation",
               "multi-vector-embedding"
             ]

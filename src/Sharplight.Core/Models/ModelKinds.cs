@@ -48,6 +48,11 @@ public static class ModelKinds
     /// <summary>Text in, audio out (<c>Sharplight.Speech.ISpeechSynthesizer</c>).</summary>
     public const string SpeechSynthesis = "speech-synthesis";
 
+    /// <summary>
+    /// Audio in, spoken reply out (<c>Sharplight.Speech.ISpeechConversation</c>: full-duplex conversation models such as Moshi, which listen and speak on one timeline).
+    /// </summary>
+    public const string SpeechToSpeech = "speech-to-speech";
+
     /// <summary>Text and optionally an image in, images out (<c>Sharplight.ImageGeneration.IImageGenerator</c>).</summary>
     public const string ImageGeneration = "image-generation";
 
