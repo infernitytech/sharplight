@@ -5,6 +5,11 @@ have no curated notes; their changes are the commit log.
 
 ## 0.5
 
+Packages stay readable when an artifact set cannot be decoded (#689, docs/model-format.md "Extending the format"): a set in a newer ARTS
+  format or with a damaged directory used to make the whole package fail to open; it is now skipped at load and listed in the new
+  `PackageInfo.UnreadableArtifactSets` (`UnreadableArtifactSetInfo`: id, reason, the provider / tier / kind its id names; printed by
+  `sharplight-convert info`). `Compact` / `AddArtifacts` keep it, `Strip` / `RemoveArtifactSets` can remove it, conversions leave it behind.
+
 `sharplight --save` stores Metal metallibs too (#670): new `IExecutionProvider.CompletePortableCodeAsync` (default member, returns the code
   unchanged) completes a load's recorded portable code like the portable stage would, and `CompilationArtifacts.CompletePortableCodeAsync(providers)`
   records the additions; Metal adds a metallib per kernel where the Metal toolchain is installed.

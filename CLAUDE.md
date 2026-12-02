@@ -561,6 +561,11 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   `CompiledModel.CanExecute` first. `WindowKvPrecompileTests` (Families; tiny Gemma 3 / 4 VL GGUFs of artifacts `models/tiny-siglip-vl-assets-issue-98`
   and `models/tiny-gemma4-vl-assets-issue-104`) precompiles window-cache sessions for Vulkan / CUDA / Metal profiles; a window-sized session needs
   few rows per pass (`BatchTokens` 64: the automatic 2048 rows make the ring too big at 4096 context, and no block table is set).
+- Package format and providers (#689, docs/model-format.md "Extending the format"): `Sharplight.Package` / `CompilationArtifacts` name no
+  provider; Vulkan / Metal / CUDA store code only through `ArtifactTargets` + their `IExecutionProvider` stages and never touch package
+  sections. Readers must never fail a package because of an artifact set (unknown provider / tier / kind, newer ARTS format, damaged
+  directory: `ArtifactSetCodec.TryReadDirectory`, `PackageInfo.UnreadableArtifactSets`); `ProviderIndependenceTests` (Package.Tests
+  references no GPU provider) checks open / load / edit with sets of absent providers.
 - Stale artifacts (#653, docs/model-format.md "Stale artifacts"): `ArtifactCompatibility.Check` / `ModelPackage.CheckArtifacts` (per set
   Usable / Stale / OtherDevice with `ArtifactKeyMismatch` reasons), `LlmModel` / `TaskModel.LoadStatistics` (recorded by the internal
   `LoadStatisticsRecorder`, the progress receiver of every load and compile of the model: pass it, not `Options.Progress`, into new

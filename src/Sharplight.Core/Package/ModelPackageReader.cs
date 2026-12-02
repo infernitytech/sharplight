@@ -67,10 +67,18 @@ public static class ModelPackageReader
             .Select(s => new PackageAttachmentInfo(s.Name, s.Offset, s.Length)).ToList();
 
         var artifactSets = new List<ArtifactSetInfo>();
+        var unreadableSets = new List<UnreadableArtifactSetInfo>();
         foreach (var s in sections.Where(s => s.IsArtifactSet))
         {
             fs.Seek(s.Offset, SeekOrigin.Begin);
-            artifactSets.Add(new ArtifactSetInfo(ArtifactSetCodec.ReadDirectory(reader, s)));
+            if (ArtifactSetCodec.TryReadDirectory(reader, s, out var directory, out var error))
+            {
+                artifactSets.Add(new ArtifactSetInfo(directory!));
+            }
+            else
+            {
+                unreadableSets.Add(new UnreadableArtifactSetInfo(s.Name, s.Offset, s.Length, ArtifactSetCodec.DescriptorFromId(s), error!));
+            }
         }
 
         Span<byte> header = stackalloc byte[ModelPackage.HeaderSize];
@@ -88,6 +96,7 @@ public static class ModelPackageReader
             codebookWeights,
             attachments,
             artifactSets,
+            unreadableSets,
             CompactedSize(sections),
             tableOffset,
             tableLength,

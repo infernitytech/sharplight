@@ -274,6 +274,34 @@ Appending artifact sets (`ModelPackage.AddArtifacts`) never rewrites weights; su
 weight offsets stay; live artifact sections are packed after it). `ModelPackage.Strip(path, provider?, tier?)` removes sets by
 provider/tier by rewriting only the table.
 
+### Extending the format: one framework for every provider
+
+The container knows no provider. Vulkan, Metal, CUDA (and any future provider) store their code through the same artifact sets and
+differ only in what they declare; nothing in `Sharplight.Package` or `CompilationArtifacts` names a provider, and no provider
+assembly reads or writes package sections itself (they only implement `IExecutionProvider`'s stages and `IComputeDevice.ArtifactTargets`):
+
+| | Vulkan | Metal | CUDA |
+|---|---|---|---|
+| code tier (kind, matched on) | `spirv`, `target` | `msl` (+ `metallib/<hash>` entries), `target` | `ptx`, `target` |
+| binary tiers (kind) | `pipeline-binary` / `pipeline-cache` | `binary-archive` | `cubin` (driver JIT), `cubin-arch` (offline, `IOfflineDeviceCodeCompiler`) |
+| entry keys claimed (`ArtifactTarget.KeyPrefixes`) | `kernel/`, `vulkan/pipeline_binary/`, `vulkan/pipeline_cache` | `kernel/`, `metallib/`, `metal/binary_archive` | `kernel/`, `cubin/`, `cubin-arch/` |
+
+A new provider needs no format change: it declares its targets (descriptor, significant match keys, key prefixes), returns
+`PortableCodeSet` / `DeviceCodeSet` from its stages, and validates its own entries before use (a hit is never trusted on the
+descriptor alone). A new kind of content that is not device code (beyond artifacts) is a new section kind, which older readers skip.
+
+**A package is readable without any provider.** Opening, inspecting (`ModelPackageReader`), loading on another device, converting,
+appending, stripping and compacting never need the provider a set is for, so a package with only Metal sets loads on a Linux CPU
+host, and a package with sets for a provider this version has never heard of loads everywhere (`ProviderIndependenceTests`, whose
+test project references no GPU provider):
+
+- Sets of providers, tiers or kinds no open device declares are kept in the file and offered to no device.
+- A set this version cannot decode (an ARTS format above 1, a damaged directory) is skipped, not fatal: loads ignore it,
+  `PackageInfo.UnreadableArtifactSets` lists it with the reason (`sharplight-convert info` prints it), `Compact` and `AddArtifacts`
+  keep its bytes, `Strip` / `RemoveArtifactSets` select it by the provider, tier and kind its id (`provider.tier.kind.hash`) names,
+  and `ReadArtifactSets` (convert, rebuild, quantize, optimize) leaves it behind.
+- Section kinds a reader does not know are skipped and kept by every edit (see "Compatibility promise").
+
 ## Device profiles (offline precompilation)
 
 Lowering depends only on `LoweringOptions` (target, subgroup size, shared memory, features, submission budget, compile options).

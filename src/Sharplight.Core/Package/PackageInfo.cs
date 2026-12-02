@@ -9,7 +9,7 @@ public sealed class PackageInfo
     private readonly Lazy<DefinitionInfo> _definition;
 
     internal PackageInfo(string path, long fileSize, int version, IReadOnlyList<PackageSectionInfo> sections, IReadOnlyList<PackageWeightInfo> weights,
-        IReadOnlyList<PackageCodebookWeightInfo> codebookWeights, IReadOnlyList<PackageAttachmentInfo> attachments, IReadOnlyList<ArtifactSetInfo> artifactSets, long compactedSize, long sectionTableOffset, long sectionTableLength, Func<DefinitionInfo> definition)
+        IReadOnlyList<PackageCodebookWeightInfo> codebookWeights, IReadOnlyList<PackageAttachmentInfo> attachments, IReadOnlyList<ArtifactSetInfo> artifactSets, IReadOnlyList<UnreadableArtifactSetInfo> unreadableArtifactSets, long compactedSize, long sectionTableOffset, long sectionTableLength, Func<DefinitionInfo> definition)
     {
         Path = path;
         FileSize = fileSize;
@@ -22,6 +22,7 @@ public sealed class PackageInfo
         ParameterCount = weights.Where(w => !companions.Contains(w.Name)).Sum(w => w.Shape.Elements()) + codebookWeights.Sum(w => w.Shape.Elements());
         Attachments = attachments;
         ArtifactSets = artifactSets;
+        UnreadableArtifactSets = unreadableArtifactSets;
         ReclaimableBytes = Math.Max(0, fileSize - compactedSize);
         SectionTableOffset = sectionTableOffset;
         SectionTableLength = sectionTableLength;
@@ -37,7 +38,7 @@ public sealed class PackageInfo
     /// <summary>File size in bytes.</summary>
     public long FileSize { get; }
 
-    /// <summary>Format version of the file (1 or 2, see <see cref="ModelPackage.Version"/>).</summary>
+    /// <summary>Format version of the file (1 to <see cref="ModelPackage.Version"/>).</summary>
     public int Version { get; }
 
     /// <summary>Bytes of the file header at offset 0 (magic, format version, section table location).</summary>
@@ -70,6 +71,12 @@ public sealed class PackageInfo
 
     /// <summary>Stored artifact sets in section-table order (oldest first).</summary>
     public IReadOnlyList<ArtifactSetInfo> ArtifactSets { get; }
+
+    /// <summary>
+    /// Artifact sections this version cannot decode (a newer ARTS format, a damaged directory), in section-table order. They are not in
+    /// <see cref="ArtifactSets"/>; loads skip them, so the package stays usable.
+    /// </summary>
+    public IReadOnlyList<UnreadableArtifactSetInfo> UnreadableArtifactSets { get; }
 
     /// <summary>Bytes <see cref="ModelPackage.Compact"/> would remove (superseded or stripped sets, old section tables).</summary>
     public long ReclaimableBytes { get; }
