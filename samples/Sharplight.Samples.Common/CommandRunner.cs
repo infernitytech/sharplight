@@ -49,7 +49,9 @@ public static class CommandRunner
     /// <summary>
     /// Wraps a command action so that a <see cref="SampleException"/> is reported as <c>error: message</c> with
     /// <see cref="SampleException.ExitCode"/>, a model the importers do not support (<see cref="NotSupportedException"/>) as
-    /// <c>error: message</c> with <see cref="ExitCodes.InvalidInput"/>, and cancellation (Ctrl+C) yields <see cref="ExitCodes.Cancelled"/>. Other exceptions
+    /// <c>error: message</c> with <see cref="ExitCodes.InvalidInput"/>, a kernel this process cannot compile (no Slang, as on Android:
+    /// <see cref="Shaders.KernelCompilerUnavailableException"/>, also inside the load's wrapping exceptions) as <c>error: message</c> with
+    /// <see cref="ExitCodes.RuntimeError"/>, and cancellation (Ctrl+C) yields <see cref="ExitCodes.Cancelled"/>. Other exceptions
     /// are unexpected and propagate with a stack trace.
     /// </summary>
     public static Func<ParseResult, CancellationToken, Task<int>> Guard(Func<ParseResult, CancellationToken, Task<int>> action)
@@ -76,6 +78,25 @@ public static class CommandRunner
                 await Console.Error.WriteLineAsync($"error: {error.Message}");
                 return ExitCodes.InvalidInput;
             }
+            catch (Exception error) when (MissingKernelCompiler(error) is { } missing)
+            {
+                // The message says which kernel is missing and how to precompile the model (#798, #848).
+                await Console.Error.WriteLineAsync($"error: {missing.Message}");
+                return ExitCodes.RuntimeError;
+            }
         };
+    }
+
+    private static Shaders.KernelCompilerUnavailableException? MissingKernelCompiler(Exception? error)
+    {
+        for (; error is not null; error = error is AggregateException { InnerExceptions.Count: > 0 } a ? a.InnerExceptions[0] : error.InnerException)
+        {
+            if (error is Shaders.KernelCompilerUnavailableException found)
+            {
+                return found;
+            }
+        }
+
+        return null;
     }
 }
