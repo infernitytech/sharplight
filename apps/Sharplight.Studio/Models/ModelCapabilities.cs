@@ -30,4 +30,10 @@ internal enum ModelCapabilities
     /// Vision page offers it in OCR mode and it serves <see cref="Sharplight.Vision.ITextRecognizer"/>.
     /// </summary>
     TextRecognition = 64,
+
+    /// <summary>
+    /// Has a chat audio tower the engine runs (MiniCPM-o's audio GGUF beside the text GGUF, the <c>audio</c> auxiliary source): recordings (WAV) can be
+    /// attached to chat messages.
+    /// </summary>
+    AudioInput = 128,
 }

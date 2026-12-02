@@ -13,7 +13,8 @@ namespace Sharplight.Extensions.AI;
 /// <see cref="IChatClient"/> over a Sharplight model. Messages are rendered with the model's chat template, tool
 /// definitions are passed to the template (when it supports <c>tools</c>) and tool calls in the output are parsed into
 /// <see cref="FunctionCallContent"/> (wrap with <c>UseFunctionInvocation()</c> to execute them). Images (as
-/// <see cref="DataContent"/>) are supported when the model has a vision tower.
+/// <see cref="DataContent"/>) are supported when the model has a vision tower; recordings (<c>audio/*</c> <see cref="DataContent"/>) need
+/// <see cref="ServingChatClient"/> over a <see cref="Sharplight.Llm.Serving.Chat.ModelService"/> with audio input.
 /// <para>
 /// Thread safety: instances may be shared; whether calls run concurrently is up to the <see cref="ITextGenerationBackend"/>
 /// (the default <see cref="SessionGenerationBackend"/> serializes them). Dispose the client to release the model when it owns it.

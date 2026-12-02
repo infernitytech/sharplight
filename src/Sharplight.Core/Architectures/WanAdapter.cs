@@ -268,11 +268,12 @@ public sealed class WanAdapter : IModelAdapter
                     Role = ModelComponentRoles.Vae,
                     Graphs = vaeGraphs,
                     WeightPrefixes = [VaePrefix],
-                    Config = new ComponentConfigBuilder()
-                        .Add(DiffusionConfigKeys.LatentChannels, vae.LatentChannels)
-                        .Add(DiffusionConfigKeys.Downscale, vae.SpatialDownscale)
-                        .Add(VideoConfigKeys.TemporalDownscale, vae.TemporalDownscale)
-                        .Build(),
+                    Config = VideoLatentRgbFactors.AddTo(
+                        new ComponentConfigBuilder()
+                            .Add(DiffusionConfigKeys.LatentChannels, vae.LatentChannels)
+                            .Add(DiffusionConfigKeys.Downscale, vae.SpatialDownscale)
+                            .Add(VideoConfigKeys.TemporalDownscale, vae.TemporalDownscale),
+                        src, Prefix + "vae.", vae.LatentChannels == 48 ? VideoLatentRgbFactors.Wan22 : VideoLatentRgbFactors.Wan21, vae.LatentChannels).Build(),
                 },
                 new ModelComponent
                 {

@@ -39,6 +39,12 @@ internal static class CompatibilityChecker
             return ModelCompatibility.Unknown("The GGUF header could not be read, so the architecture is not known.");
         }
 
+        if (IsChatAudioTower(architecture, metadata))
+        {
+            return new ModelCompatibility(CompatibilityState.Projector, architecture,
+                "A chat audio tower (MiniCPM-o's audio GGUF), not a model: it is loaded together with the language model beside it as its 'audio' companion.");
+        }
+
         if (GgufSupport.IsProjector(architecture))
         {
             return new ModelCompatibility(CompatibilityState.Projector, architecture,
@@ -95,6 +101,13 @@ internal static class CompatibilityChecker
             : new ModelCompatibility(CompatibilityState.Supported, architecture,
                 $"The GGUF architecture '{architecture}' is supported. {types}", tensors is not null);
     }
+
+    /// <summary>
+    /// openbmb's MiniCPM-o audio tower: GGUF architecture <c>whisper</c> (shared with whisper.cpp's speech models) with <c>audio_pool_step</c>, the same
+    /// test as the GGUF importer's companion search (<c>GgufImporter.FindCompanions</c>).
+    /// </summary>
+    internal static bool IsChatAudioTower(string architecture, IReadOnlyDictionary<string, object> metadata)
+        => architecture == "whisper" && metadata.ContainsKey("audio_pool_step");
 
     /// <summary>The verdict for a Hugging Face checkpoint's configuration.</summary>
     /// <param name="configJson">The text of <c>config.json</c>.</param>

@@ -11,7 +11,7 @@ internal static class ChatRequestMapper
     /// <summary>Requests from the app are charged to this tenant, which tells them apart from API requests in the statistics.</summary>
     public const string StudioTenant = "sharplight-studio";
 
-    /// <summary>The engine request for a conversation (a message's images come before its text).</summary>
+    /// <summary>The engine request for a conversation (a message's images come before its text, its recordings after it).</summary>
     public static ChatRequest ToChatRequest(ChatInput input, bool reasoningTemplate)
     {
         return new ChatRequest
@@ -39,15 +39,20 @@ internal static class ChatRequestMapper
         };
     }
 
-    /// <summary>A message as a chat turn: text only, or image parts followed by the text.</summary>
-    private static ChatTurn ToTurn(ChatInputMessage message)
+    /// <summary>
+    /// A message as a chat turn: text only, or image parts, then the text, then audio parts (<see cref="ChatPart.FromAudio"/>): MiniCPM-o's
+    /// <c>chat</c> layout of a question about a recording, which the engine was checked against (#777).
+    /// </summary>
+    internal static ChatTurn ToTurn(ChatInputMessage message)
     {
-        if (message.Images.Count == 0)
+        if (message.Images.Count == 0 && message.Audio.Count == 0)
         {
             return new ChatTurn(RoleName(message.Role), message.Text, Reasoning: message.Reasoning);
         }
 
-        var parts = message.Images.Select(image => ChatPart.FromImage(new ImageData(image.Data, image.MediaType, null))).Append(ChatPart.FromText(message.Text)).ToList();
+        var parts = message.Images.Select(image => ChatPart.FromImage(new ImageData(image.Data, image.MediaType, null)))
+            .Append(ChatPart.FromText(message.Text))
+            .Concat(message.Audio.Select(audio => ChatPart.FromAudio(new AudioData(audio.Data, audio.Format)))).ToList();
         return new ChatTurn(RoleName(message.Role), Parts: parts, Reasoning: message.Reasoning);
     }
 

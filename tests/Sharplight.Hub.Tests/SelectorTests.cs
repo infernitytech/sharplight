@@ -101,6 +101,47 @@ public sealed class SelectorTests
     }
 
     [Fact]
+    public void ChatAudioTowerIsNotAVariantAndIsPulledWithTheModel()
+    {
+        // openbmb/MiniCPM-o-4_5-gguf: the audio tower is F16 in an audio/ folder, next to the language model's quantizations.
+        var repository = Repository("MiniCPM-o-4_5-Q4_K_M.gguf", "MiniCPM-o-4_5-Q8_0.gguf", "MiniCPM-o-4_5-F16.gguf", "audio/MiniCPM-o-4_5-audio-F16.gguf",
+            "mmproj-MiniCPM-o-4_5-F16.gguf");
+
+        var variants = ModelFileSelector.ListVariants(repository.Files.Select(file => file.Path));
+        var selection = ModelFileSelector.Select(repository, null);
+
+        Assert.Equal(["F16", "Q4_K_M", "Q8_0"], variants.Order(StringComparer.Ordinal));
+        Assert.Equal("audio/MiniCPM-o-4_5-audio-F16.gguf", selection.AudioPath);
+        Assert.Equal("mmproj-MiniCPM-o-4_5-F16.gguf", selection.ProjectorPath);
+        Assert.Contains(selection.Files, file => file.Path == "audio/MiniCPM-o-4_5-audio-F16.gguf");
+        Assert.Equal("Q4_K_M", selection.Tag);
+    }
+
+    [Fact]
+    public void AudioNamedModelsAreModelsWhenTheRepositoryHasNoOthers()
+    {
+        var repository = Repository("Qwen2-Audio-7B-Q4_K_M.gguf", "Qwen2-Audio-7B-Q8_0.gguf");
+
+        var selection = ModelFileSelector.Select(repository, null);
+
+        Assert.Equal(["Q4_K_M", "Q8_0"], ModelFileSelector.ListVariants(repository.Files.Select(file => file.Path)).Order());
+        Assert.Null(selection.AudioPath);
+    }
+
+    [Fact]
+    public void AudioNamedFileBesideModelsIsAnAudioTower()
+    {
+        var repository = Repository("M-Q4_K_M.gguf", "M-audio-F16.gguf");
+
+        var selection = ModelFileSelector.Select(repository, null);
+
+        Assert.Equal(["Q4_K_M"], ModelFileSelector.ListVariants(repository.Files.Select(file => file.Path)));
+        Assert.Equal("M-audio-F16.gguf", selection.AudioPath);
+        Assert.True(GgufFileName.IsAudioTower("audio/x.gguf"));
+        Assert.False(GgufFileName.IsAudioTower("M-Q4_K_M.gguf"));
+    }
+
+    [Fact]
     public void DraftersAreNotVariants()
     {
         // unsloth's Gemma 4 layout: the MTP drafters share quantization labels with the model, which made "Q8_0" ambiguous.
