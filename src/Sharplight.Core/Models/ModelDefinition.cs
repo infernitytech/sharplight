@@ -43,6 +43,13 @@ public sealed class ModelDefinition
     /// </summary>
     public IReadOnlyDictionary<string, IWeightSource> Attachments { get; init; } = new Dictionary<string, IWeightSource>();
 
+    /// <summary>
+    /// What the definition was built from and with (sources, adapter options, builder revision), or <see langword="null"/> when unknown
+    /// (definitions built outside <see cref="ArchitectureCatalog"/>, packages written before it was stored). Lets a newer engine rebuild a
+    /// package's graphs (<see cref="PackageGraphs"/>).
+    /// </summary>
+    public ModelBuildRecord? BuildRecord { get; init; }
+
     /// <summary>Resources that must be disposed with the definition (memory maps, file handles).</summary>
     public IReadOnlyList<IDisposable> OwnedResources { get; init; } = [];
 

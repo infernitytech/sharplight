@@ -936,6 +936,12 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   (`MultiSequenceDecoder.BucketsStepShapes`), counts pad rows as prompt rows, caps host stalls at 1.25x a tile count's price, measures the
   small chunks on their own tile count (a few probe steps) before refusing them and has hysteresis; judge it per round with
   `bench/results/s290/regimes.py` (chunk regime and host stalls from step profiles), not by one server's ITL.
+- Package rebuilds (#654, docs/model-format.md "Rebuilding packages" and "Compatibility promise"): `ArchitectureCatalog.Build` records a
+  `ModelBuildRecord` on every adapter-built definition (sources' metadata, weight names by `WeightInfo` identity, adapter options, builder
+  revision; BILD section), and rebuilds a package from its stored weights per `AdapterOptions.PackageGraphs` (`Auto`: on an explicit non-f16
+  KV cache type, a context across `graph.context_threshold`, or an older builder revision; `sharplight-convert rebuild`). Raise
+  `ModelBuildRecord.CurrentBuilderRevision` when a graph correction must reach existing packages (a rebuild costs 0.05-0.2 s, benchmarks §291).
+  Definitions built outside the catalog or copied with `new ModelDefinition { ... }` must carry `BuildRecord` along (GraphOptimizer, quantizer do).
 - Token ids (#611): the embedding `Gather` kernels read their table unchecked on every provider, so ids are validated once per call at the
   boundaries instead (`TokenEmbeddingRows.Of(graph)`: the smallest weight table the token input gathers directly or through reshapes;
   `InferenceSession` / `MultiSequenceDecoder` / `PackedBatchRunner` check, the engine rejects prompts against `IBatchDecoder.EmbeddingRows`).

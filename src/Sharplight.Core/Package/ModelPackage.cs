@@ -16,7 +16,7 @@ namespace Sharplight.Package;
 /// <para>Layout (little endian):</para>
 /// <code>
 /// header   (64 B)  magic "SHARPLM\0", u32 version, u32 header size, u64 section-table offset, u32 section count
-/// sections         DEFN (Sharplight IR), DESC (model description JSON, optional), WIDX (weight index), WDAT (weight bytes),
+/// sections         DEFN (Sharplight IR), DESC (model description JSON, optional), BILD (build record, optional), WIDX (weight index), WDAT (weight bytes),
 ///                  WLAY / WACT / WCBK (facts and codebook forms of weights, optional), ATCH (one per attachment, optional), ARTS (one per artifact set; KSET in version 1)
 /// table            per section: u32 kind, u32 name length, u64 offset, u64 length, UTF-8 name
 /// </code>
@@ -75,6 +75,11 @@ public static class ModelPackage
                 description.Validate(definition);
                 sections.Add(PackageWriter.WriteSection(fs, PackageSectionKind.Description, DescriptionSectionName,
                     w => w.Write(Encoding.UTF8.GetBytes(description.ToJson()))));
+            }
+
+            if (definition.BuildRecord is { } buildRecord)
+            {
+                sections.Add(PackageWriter.WriteSection(fs, PackageSectionKind.BuildRecord, "", w => BuildRecordCodec.Write(w, buildRecord)));
             }
 
             // Every weight of the definition plus any the graphs reference beyond it (e.g. auxiliary files).

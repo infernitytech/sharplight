@@ -35,6 +35,10 @@ $C compact qwen3.slm
 $C optimize old.slm
 $C optimize old.slm -o optimized.slm
 
+# Rebuild a package's graphs with this Sharplight from its stored weights and metadata (graph corrections, another KV cache type)
+$C rebuild model.slm
+$C rebuild model.slm --kv-type q8_0 -o model-q8kv.slm
+
 # Re-quantize the weights (f16 / bf16 / q8_0 -> q4_k), keeping the embedding table at q6_k
 $C quantize model-f16.slm -t q4_k --tensor-type 'token_embedding=q6_k' -o model-q4_k.slm
 # llama.cpp's Q4_K_M mix, with an importance matrix from llama-imatrix
@@ -46,7 +50,8 @@ $C quantize model-f16.slm -t IQ2_M --imatrix imatrix.gguf -o model-iq2_m.slm   #
 
 | Command | Meaning |
 | --- | --- |
-| `convert <src> <dst>` | Builds the model and writes it. `--kv-type`, `--ctx` and `--mmproj` shape LLM graphs; `--shape` sets ONNX input shapes; `--no-optimize` skips the graph optimization. The artifact sets of an `.slm` source are kept unless `--drop-artifacts`. |
+| `convert <src> <dst>` | Builds the model and writes it. `--kv-type`, `--ctx` and `--mmproj` shape LLM graphs (a `.slm` source keeps its KV cache type unless `--kv-type` is given, which rebuilds its graphs); `--shape` sets ONNX input shapes; `--no-optimize` skips the graph optimization. The artifact sets of an `.slm` source are kept unless `--drop-artifacts`. |
+| `rebuild <slm>` | Rebuilds the stored graphs with this Sharplight's architecture adapters from the package's weights and metadata (no GGUF / Hugging Face source needed) and rewrites it, in place or into a new package (`-o`). `--kv-type` / `--ctx` change the KV cache type / context the graphs are built for (default: the recorded ones); weights and attachments are kept, artifact sets too unless `--drop-artifacts`. Packages translated from ONNX cannot be rebuilt. See docs/model-format.md "Rebuilding packages". |
 | `optimize <slm>` | Runs the device-independent graph optimization over a package's stored graphs and rewrites it, in place or into a new package (`-o`); weights, description, attachments and artifact sets are kept (`--drop-artifacts` drops the sets). A package that already carries the current pipeline id is left unchanged unless `--force`; `--passes` prints per-pass statistics. |
 | `quantize <slm> -t <type>` | Re-quantizes the product weights (MatMul / MatMulId) and embedding tables to f32, f16, bf16, q8_0, q6_k, q5_k, q5_1, q5_0, q4_k, q4_1, q4_0, q3_k, q2_k, iq4_nl, iq4_xs or f8e4m3_b32 with ggml's quantizers (byte-identical to `llama-quantize --pure`), in place or into `-o`. A llama.cpp mix name (`Q4_K_M`, `Q5_K_M`, `Q3_K_M`, `Q4_K_S`, `IQ4_XS`, ...; `--mix` for names that are also types, e.g. `-t q6_k --mix`) chooses per weight as `llama-quantize` without `--pure` (`--output-tensor-type`, `--token-embedding-type`); `--imatrix file` (llama-imatrix GGUF or `.dat`) uses ggml's importance-weighted quantizers; `--calibrate text.txt` computes the importance matrix first, as `imatrix` does. `--tensor-type REGEX=TYPE` / `--keep REGEX` choose per weight (first match wins, `--keep` first), `--no-embeddings` keeps tables, `--allow-upcast` converts weights that are already narrower; llama.cpp's per-architecture rules and exclusions (GLM-5-Next, Raon-1 mini, Muse Spark, ...) follow the package's source architecture (`--source-arch NAME` for packages converted before it was stored); `--dry-run --list` shows every decision. Artifact sets are dropped unless `--keep-artifacts` (precompile the result). |
 | `imatrix <slm> -f text.txt` | Computes an importance matrix as `llama-imatrix` does: the package's prompt pass on the CPU (or `--device cuda:0` / `vulkan:0`, summed on the GPU) over chunks of `--chunk` (512) tokens of the text (each a fresh context, the first token BOS where the tokenizer adds one; `--chunks N` limits them), summing per product weight and input column the squared activations (per expert for expert banks; the output head only with `--process-output`). Writes llama.cpp's GGUF imatrix format (`-o`, default `imatrix.gguf`), which `quantize --imatrix` and `llama-quantize` read. |
