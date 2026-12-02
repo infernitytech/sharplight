@@ -30126,6 +30126,7 @@ Process wall time (load, prompt, decode; s): 16 GB 21 → 15 (llama.cpp 51-54), 
 cache and predictions (30,878 reads, 29,748 used) are byte-identical; at 52 groups also this resident, this with the 6 GiB cache and main's. Qwen3.6-35B-A3B
 UD-Q4_K_M (45 groups): identical in all four combinations with the in-segment form, and disk on the final build. Vulkan (Flash-Next, `--gpu-mem 12`): resident
 (57 groups) and disk with predictions (58) identical. Tests: `MappedWeightTests`, `DiskExpertPredictionTests.ARouterBehindAStreamMixerIsPredictedOnTheLayersDevice`.
+The resident runs need `--batch 2048`: without it they take fewer automatic rows than the disk runs and the logits differ (§316, #911).
 
 ## 267. Residual Adds of two conv outputs fused into the project conv, Resize writes the scaled conv_cl input (#573): mobilenetv2 b1 stage launches 5 → 0 per pass, GPU 0.208 → 0.200 ms (-3.8 %), u2netp -2.1 %, yolov10n stages 2 + 3 → 2 + 1 per pass (-0.5 %), outputs identical (RTX PRO 4500 Blackwell, CUDA) (2026-12-01)
 
@@ -33271,7 +33272,36 @@ and the cooperative tensor assumed BQ · N / threads elements per thread and fai
 holds at least 8 elements per thread and rounds N up to 64 (`bench/results/s315/capacity.swift`, every N = 16-512 at BQ 32 / 64).
 Gemma 4 12B greedy summary of a 2404-token prompt: the same 80 tokens apart from one step at a near tie (gap 0.11 simdgroup / 0.04 tensor ops).
 
-## 316. Metal end to end of the lookahead `fm` (#881, follow-up of #718 / #867): Gemma 4 12B QAT with Google's `gemma4uv` mmproj describing a 912×672 image — prefill 757-760 → 608-610 ms (376 → 468 tok/s, -20 %), the same 64 tokens, decode unchanged (~19 tok/s); `Gemma4UnifiedVisionTests` pass on Metal (Apple M6, Metal) (2026-12-02)
+## 316. Experts on disk against resident experts (#911, follow-up of §266.5): the differing `--logits` came from different rows per pass (automatic 2048 on disk, 512 resident), not from the store — at equal `--batch` byte-identical again (RTX PRO 6000, Ryzen 9 9950X) (2026-12-02)
+
+While checking #583, Qwen3.8-Flash-Next UD-IQ1_S's last-token `--logits` of a disk run (`--gpu-mem 17.6 --experts-on-disk --expert-cache 6G`)
+differed from a resident run on the same placement (`--gpu-mem 16.4`, 67 GPU groups both): max 0.58, RMS 0.11, same argmax. Neither run passed
+`--batch`, and the automatic rows per pass are not the same: experts on disk always take 2048 ("the largest pass reads the experts least
+often"), a resident offloading placement sizes them by free VRAM ("Rows per forward pass: 512 (automatic, 16281 MiB available)"). The prompt
+then runs in different passes, and pass size changes the result (chunked attention / delta-rule state, GEMM tiles per row count). §266.5 passed
+`--batch 2048` to both runs.
+
+main c609a40c, CUDA, `-n 1 --logits`, `--ctx 4096 --cpu-offload`:
+
+| Prompt | Resident | Disk (6 GiB cache) | Logits |
+|---|---|---|---|
+| 4600 characters (`p2.txt`) | automatic (512 rows), 67 groups | automatic (2048 rows), 67 groups | max 0.58, RMS 0.11 (the report) |
+| same | `--batch 2048`, 66 groups | automatic (2048 rows), 67 groups | byte-identical (`3a9b2591…`) |
+| same | automatic (512 rows), 67 groups | `--batch 512`, 69 groups | byte-identical (`c474607a…`) |
+| 2628 tokens (`p.txt`, two passes) | `--batch 2048`, 66 groups | automatic (2048 rows), 67 groups | byte-identical (`2acf671f…`) |
+| 4600 characters | `--batch 2048` | `--expert-prefill cpu` | max 0.49, RMS 0.09 |
+| same | `--batch 2048` | resident `--batch 2048 --expert-prefill cpu` | byte-identical (the flag only affects disk layers) |
+
+- The store's contract holds: disk layers' prompt passes copy the cache's slots into the streamed bank (`CudaSegment.CopyDiskExperts`) and
+  compute exactly what the resident CPU experts' streamed GPU passes do, even across placements (66 / 67 / 69 GPU groups give the same file,
+  since every expert layer's prompt rows run on the GPU either way).
+- `--expert-prefill cpu` keeps the disk layers' prompt rows on the CPU while resident CPU experts still stream to the GPU, so those logits
+  differ by design (CPU vs GPU arithmetic in 32 layers).
+- Decode-sized passes (`--batch 8`) differ as the issue expected: resident CPU experts take the time-measured GPU split (§151.4), disk layers
+  the CPU alone (#473).
+- No code change: compare disk runs with a resident run at `--batch 2048` (CLAUDE.md, experts on disk, round 9).
+
+## 317. Metal end to end of the lookahead `fm` (#881, follow-up of #718 / #867): Gemma 4 12B QAT with Google's `gemma4uv` mmproj describing a 912×672 image — prefill 757-760 → 608-610 ms (376 → 468 tok/s, -20 %), the same 64 tokens, decode unchanged (~19 tok/s); `Gemma4UnifiedVisionTests` pass on Metal (Apple M6, Metal) (2026-12-02)
 
 Apple M6 (12 GPU cores, 16 GB, macOS 27.2), Mac mini of the fleet, GPU reserved for the session. Sharplight main `c609a40c` (#854's
 tensor-op `fm` included). Google's `gemma-4-12b-it-qat-q4_0.gguf` + `mmproj-gemma-4-12b-it-qat-q4_0.gguf` (`gemma4uv`, #867), llama.cpp's
@@ -33287,8 +33317,8 @@ image rows look ahead on the sliding layers (`bidirectional_sliding`).
 
 The near tie at step 10 ("The" / "a", #894) keeps libmtmd's "a" on both the Mac's CPU and Metal.
 
-**CLI** (`bench/results/s316/ab.sh`, `sharplight <gguf> --mmproj <mmproj> --image moon-912x672.png --chat -p "Describe this image."`, 64 new
-tokens, a warm-up pair, then six rounds with the order rotated; run twice; summary and logs in `bench/results/s316/`):
+**CLI** (`bench/results/s317-gemma4uv/ab.sh`, `sharplight <gguf> --mmproj <mmproj> --image moon-912x672.png --chat -p "Describe this image."`, 64 new
+tokens, a warm-up pair, then six rounds with the order rotated; run twice; summary and logs in `bench/results/s317-gemma4uv/`):
 
 | | prompt (285 rows) | prompt tok/s | decode tok/s | text |
 |---|---:|---:|---:|---|
