@@ -4014,8 +4014,9 @@ Design notes:
     tile size, frames unclamped, since diffusers blends before clamping; clamped tiles cost 40 dB against its tiled output). Tiles of one size run
     together and their graphs are released before the next size. By default the pipeline tiles only when the first chunk's estimate
     (`VideoConfigKeys.DecodeBytesPerPixel`, 26 GB / (720 · 480 · 3) from #19's measurement) exceeds the memory the device has left, so the
-    32 GB / 96 GB GPUs keep the untiled decode their references were made with. The tile graphs' peak on a real GPU is not measured yet
-    (no GPU in #767's session; diffusers' own estimate is 4.5 GB in fp16 against 17.8 GB untiled).
+    32 GB / 96 GB GPUs keep the untiled decode their references were made with; a 24 GB GPU tiles (#836: "needs about 24.2 GiB, 23.0 GiB
+    available", the denoiser's graphs are released before the decode). Measured on an RTX 4090 (#836, CUDA): the 240 × 360 tiles peak at
+    14.5 GiB (nvidia-smi, the whole process; the smaller edge tiles 3-6.7 GiB), against the untiled first chunk's 26 GB (#19); that is more than diffusers' own estimate (4.5 GB in fp16) but well inside 24 GB, so `DecodeBytesPerPixel` stays.
 - Tokenizer fix: Hugging Face templates that start with the sequence (T5 / umT5 `$A </s>`) no longer add a BOS token when the
   tokenizer configuration names one.
 
@@ -4095,6 +4096,25 @@ tools/make-cogvideox-references.py, tools/make-tiny-mochi.py, tools/make-mochi-r
   The CUDA gap is the trajectory's sensitivity, not a kernel: the providers' transformers agree within 1e-4 to 3.4e-4 at timesteps 999 /
   500 / 50 for both contexts, the VAE decoders within 4e-8, `MatrixPrecision.Full` changes nothing (29.1 dB), and scaling the initial
   noise by 1.001 moves Vulkan's own video by 29.6 dB (worst frame), as much as CUDA differs from Vulkan (29.1 dB).
+- #836, the #767 extras on real models (one RTX 4090, 24 GB, CUDA; `CogVideoXTests`): references with diffusers' `enable_tiling()`
+  (`make-cogvideox-references.py --tiling --states <untiled reference>`, which reuses the untiled reference's T5 states and noise so no
+  f32 T5-XXL is loaded; the 5B with `--gpu-gib 14`, its f32 transformer device-mapped, 14 GiB on the GPU and the rest on the CPU) in
+  `~/models/video/cogvideox-{2b,5b}-tiled-reference`. In diffusers itself tiling moves the video by 47.4 dB (2B) / 40.5 dB (5B) worst
+  frame against the untiled decode. Forced tiles (`TiledDecode = true`, `TiledDecodeMatchesDiffusers`) against the tiled references: 2B
+  worst frame 60.1 dB, mean 60.3 (178 s with compilation); 5B 28.2 dB, mean 31.7 (250 s): the untiled CUDA numbers above (59.5 / 29.2),
+  the 5B again the trajectory's sensitivity. Default runs (no option) tile on their own on the 24 GB card and reach 47.1 dB (2B) /
+  28.1 dB (5B) against the untiled references, the 2B at diffusers' own tiled-vs-untiled distance. Peak GPU memory (nvidia-smi, 200 ms
+  samples): denoising 9.7 GB (2B: T5 + transformer resident) / 13.7 GB (5B); before the decode everything is released (0.5 GB), and
+  the decode peaks at 14.5 GiB on the 240 × 360 tiles (2B and 5B alike; 6.7 / 6.7 / 3-5.7 GiB on the 240 × 144, 80 × 360 and 80 × 144
+  edge tiles). Previews (`PreviewColoursFollowTheDecodedFrames`: the last step's preview of each latent frame against the decoded
+  frame, box-filtered to 90 × 60): 5B worst 23.6 dB, channel means within 9.8 / 255 (panda, jacket, stool and bamboo recognizable in
+  the right colours); 2B 24.6 dB, 22.1 / 255: the 2B's f32 reference video (diffusers too) is a dark saturated green texture with
+  blue clipped at 0, whose green the linear fit lifts (hue and structure right), so the factors stay. Dynamic guidance (`sharplight-generate-video`
+  on Vulkan, the same GPU, 5B, `--sampler cogvideox-dpm --dynamic-cfg true --seed 42`, the model's 50 steps, 477 s): a clean, temporally
+  stable panda in a red jacket playing a guitar on a wooden stool (on a plain red background instead of the bamboo forest), no
+  over-saturation or collapse; the tiled decode peaks at 14.1 GiB on Vulkan too. Not run: the Vulkan cases of `CogVideoXTests` (on a
+  machine with two GPUs the test fixture's Vulkan device is the first one, not the session's) and #767's optional real single file
+  (Kijai's CogVideoX 1.5 bf16 file with the CogVideoX1.5-5B folder).
 - Tiny random Mochi pipeline (`~/models/video/tiny-random-mochi`, tools/make-tiny-mochi.py with genmo's tokenizer folder, `TinyMochiTests`):
   tokenizer ids, masked T5 states (2.7e-7), transformer with a 7-token and an empty prompt mask (2.8e-6), the VAE decode of 3 latent frames
   streamed one latent frame per call against diffusers' one-shot decode (1.2e-6 relative RMS), and 4-step text-to-video with guidance 4.5

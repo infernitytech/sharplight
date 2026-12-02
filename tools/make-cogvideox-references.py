@@ -12,10 +12,13 @@ conditions on the mean, so the pipeline's posterior sampling is replaced by the 
 
 --tiling decodes with diffusers' spatial tiles (pipe.vae.enable_tiling(), #836): the reference of the engine's forced tiled decode
 (VideoGenerationOptions.TiledDecode = true; index.json records "tiling": true). --sequential-offload streams the weights layer by layer
-(enable_sequential_cpu_offload) so the 5B's f32 transformer (22 GB) runs on a 24 GB GPU.
+(enable_sequential_cpu_offload). --states REFERENCE takes the prompt states and the noise from an earlier reference folder
+(OUT/reference of a run with the same settings) instead of running T5-XXL: no 19 GB f32 text encoder in host memory, so a tiled
+reference of a model whose untiled reference exists costs only the transformer. --gpu-gib N places the f32 transformer with
+accelerate (device_map, N GiB on the GPU, the rest of the layers on the CPU): the 5B's 22 GB on a 24 GB GPU with little host memory.
 
 Usage: make-cogvideox-references.py MODEL_FOLDER OUT [--frames N] [--height H] [--width W] [--steps 20] [--image START.png] [--tiling]
-       [--sequential-offload]
+       [--sequential-offload] [--states OTHER_OUT/reference] [--gpu-gib N]
 Defaults: the transformer's sample size and frames (49 at 720x480 for 1.0, 81 at 1360x768 for 1.5). CogVideoX-5b-I2V only runs at its
 sample size (learned positions). Requires torch (CUDA), diffusers, transformers, sentencepiece, pillow.
 """
@@ -53,6 +56,8 @@ def main():
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--tiling", action="store_true", help="decode in diffusers' spatial tiles (vae.enable_tiling())")
     parser.add_argument("--sequential-offload", action="store_true", help="enable_sequential_cpu_offload (GPUs with less than ~28 GB)")
+    parser.add_argument("--states", help="reuse text_hidden / negative_hidden / noise of this reference folder (no T5)")
+    parser.add_argument("--gpu-gib", type=float, help="load the transformer with device_map: this many GiB on the GPU, the rest on the CPU")
     args = parser.parse_args()
 
     from diffusers import CogVideoXImageToVideoPipeline, CogVideoXPipeline
@@ -66,25 +71,43 @@ def main():
     folder = os.path.join(args.out, "reference")
     os.makedirs(folder, exist_ok=True)
     index = {}
-    pipe = (CogVideoXImageToVideoPipeline if i2v else CogVideoXPipeline).from_pretrained(args.model, torch_dtype=torch.float32)
+    extra = {}
+    if args.states:
+        extra["text_encoder"] = None
+    if args.gpu_gib:
+        from diffusers import CogVideoXTransformer3DModel
+
+        extra["transformer"] = CogVideoXTransformer3DModel.from_pretrained(
+            args.model, subfolder="transformer", torch_dtype=torch.float32, device_map="auto",
+            max_memory={0: f"{args.gpu_gib}GiB", "cpu": "64GiB"})
+    pipe = (CogVideoXImageToVideoPipeline if i2v else CogVideoXPipeline).from_pretrained(args.model, torch_dtype=torch.float32, **extra)
     sequential = args.device == "cuda" and args.sequential_offload
+    placed = bool(args.gpu_gib)
     if sequential:
         pipe.enable_sequential_cpu_offload()
-    elif args.device == "cuda":
+    elif args.device == "cuda" and not placed:
         pipe.enable_model_cpu_offload()
     if args.tiling:
         pipe.vae.enable_tiling()
 
     def to(module, device):
-        # Sequential offload's hooks place every layer themselves.
-        return module if sequential else module.to(device)
+        # Sequential offload's hooks place every layer themselves, a device-mapped transformer stays where accelerate put it.
+        return module if sequential or (placed and module is pipe.transformer) else module.to(device)
 
     config = pipe.transformer.config
     args.height = args.height or config.sample_height * 8
     args.width = args.width or config.sample_width * 8
     args.frames = args.frames or config.sample_frames
     tokens = {p: pipe.tokenizer(p, add_special_tokens=True)["input_ids"] for p in (PROMPT, NEGATIVE)}
-    embeds, negative = pipe.encode_prompt(PROMPT, NEGATIVE, do_classifier_free_guidance=True, max_sequence_length=226)
+    def load(name):
+        with open(os.path.join(args.states, "index.json")) as f:
+            shape = json.load(f)["tensors"][name]
+        return torch.from_numpy(np.fromfile(os.path.join(args.states, name + ".f32"), dtype="<f4").reshape(shape))
+
+    if args.states:
+        embeds, negative = load("text_hidden")[None], load("negative_hidden")[None]
+    else:
+        embeds, negative = pipe.encode_prompt(PROMPT, NEGATIVE, do_classifier_free_guidance=True, max_sequence_length=226)
     save(folder, index, "text_hidden", embeds[0])
     save(folder, index, "negative_hidden", negative[0])
 
@@ -94,7 +117,7 @@ def main():
     latent_frames = (latent_frames + p_t - 1) // p_t * p_t
     lh, lw = args.height // 8, args.width // 8
     generator = torch.Generator().manual_seed(args.seed)
-    noise = torch.randn(z, latent_frames, lh, lw, generator=generator)
+    noise = load("noise") if args.states else torch.randn(z, latent_frames, lh, lw, generator=generator)
     save(folder, index, "noise", noise)
 
     transformer_input = noise
@@ -141,9 +164,18 @@ def main():
     if args.device == "cuda":
         torch.cuda.empty_cache()
     start = time.time()
-    video = pipe(prompt_embeds=embeds, negative_prompt_embeds=negative, height=args.height, width=args.width, num_frames=args.frames,
+    video = pipe(prompt_embeds=embeds.to(args.device), negative_prompt_embeds=negative.to(args.device), height=args.height, width=args.width, num_frames=args.frames,
                  num_inference_steps=args.steps, guidance_scale=args.guidance, latents=noise.permute(1, 0, 2, 3)[None].clone(),
-                 output_type="np", max_sequence_length=226, **image_args).frames[0]
+                 output_type="latent" if placed else "np", max_sequence_length=226, **image_args).frames
+    if placed:
+        # The device-mapped transformer stays on the GPU: decode only after it is gone (as the pipeline does: 1.5's padding frames off).
+        pipe.transformer = None
+        transformer = None
+        torch.cuda.empty_cache()
+        pipe.vae.to(args.device)
+        padding = noise.shape[1] - ((args.frames - 1) // 4 + 1)
+        video = pipe.video_processor.postprocess_video(video=pipe.decode_latents(video[:, padding:]), output_type="np")
+    video = video[0]
     elapsed = time.time() - start
     save(folder, index, "video", torch.from_numpy(np.ascontiguousarray(video)).permute(0, 3, 1, 2))
     with open(os.path.join(folder, "index.json"), "w") as f:
