@@ -25747,6 +25747,7 @@ by rounding (their K splits differ): logits RMS difference 0.008 after the promp
 Even without a decode function the driver-staged tiles lose 1.35x here, so neither form helps the expert GEMM on this driver.
 The Vulkan FP8 GEMM (§113.1) was not touched. A workgroup-scope E4M3 product was not measured, but the f16 one stays below the shipped
 FP8 kernel's 196 TFLOPS, which makes it a weak candidate.
+(Measured since in §305: 182-199 TFLOPS block-scaled, against the shipped kernel's 333-343. Not kept.)
 
 ### 209.6 Tests
 
@@ -32547,3 +32548,47 @@ coherent accesses and once without the memory-model macro (a local experiment). 
 default (slower, §61.4). Some of these processes segfaulted at exit, after the test summary, inside a Slang SPIR-V compile still running
 on a background thread. That also happened without the switches and is tracked separately.
 
+
+## 305. Vulkan FP8 prefill GEMM on workgroup-scope E4M3 cooperative matrices (#431, leftover of #8 / #202): measured, not kept — 182-199 TFLOPS against the shipped gemm_fp8's 333-343 (RTX PRO 6000 Blackwell Max-Q, Vulkan, driver 610.57) (2026-12-02)
+
+The last untested FP8 idea of §113.1 / §209.5: the gemm_fp8 product on VK_NV_cooperative_matrix2 matrices, tiles staged by the driver
+through tensor layouts, with the per-block scaling on the accumulator.
+
+**Driver support** (`bench/results/s431/coopmat2_shapes.c`, `coopmat2_shapes.txt`). Driver 610.57.04, the same as §209.5. Its
+flexible-dimension list does expose workgroup-scope E4M3 and E5M2 products (`e4m3*e4m3+f32->f32` at 32, 64, 128 and 256
+invocations), granularity 32 x 32 x 32 at 256 invocations (16 x 16 x 32 at 32 / 64, 32 x 16 x 32 at 128). The f16 and bf16 entries
+have K granularity 16.
+
+**Probe** (`bench/results/s431/not_kept_nv2_e4m3_probe.patch`, `SHARPLIGHT_GEMM_MACROS=F8_NV2=1`). The patch replaces the gemm_fp8 entry
+for the split `f8e4m3_b128r` launches without split K or DUAL, keeping the shipped 128 x 128 tile and grid:
+
+* activations from the quantized rows (`[K codes][K / 128 f32 scales]`) and weights from the split rows, both as E4M3 tensor layouts
+  with no decode function;
+* each 128-value K block accumulates in a fresh workgroup accumulator from `128 / F8N_BK` loads and MMAs;
+* the block is scaled per element by `MapElement`, reading the row and column block scales staged in shared memory, then added to
+  the running sum.
+
+All `Fp8GemmTests` / `Fp8BlockScaledTests` pass with it (`SHARPLIGHT_NATIVE_GEMM_MIN_ROWS=100000`). The exception is
+`DualMatchesSeparateBitwise(636)`, which compares bit for bit against the dual kernel, and the probe rounds differently.
+`F8N_NOSCALE=1` is a bound: one accumulator over all of K and no scaling (wrong values, only the time counts).
+
+`BenchTests.MatMulPrefill`, `f8e4m3_b128`, 2,048 rows, 300 launches, `SHARPLIGHT_NATIVE_GEMM_MIN_ROWS=100000`, TFLOPS
+(`bench/results/s431/sweep*.txt`):
+
+| | [4096 → 12288] | [4096 → 4096] | [12288 → 4096] |
+|---|---:|---:|---:|
+| shipped gemm_fp8 | 340 | 340-343 | 333-340 |
+| workgroup E4M3, block-scaled, K steps of 32 | 188 | 199 | 188 |
+| ... K steps of 64 / 128 | 180 / 185 | 192 / 194 | 178 / 184 |
+| ... 128 invocations (2 x 2 subgroups) | 145 | 144 | 134 |
+| no scaling (bound), K steps of 32 / 64 / 128 | 228 / 251 / 219 | 223 / 245 / 228 | 206 / 227 / 216 |
+| no scaling (bound), 128 invocations | 242 | 259 | 238 |
+
+**Not kept.** With block scaling the workgroup-scope product is 1.8x slower than the shipped kernel. Even the unscaled bound
+(one accumulator, no `MapElement`, no barriers) stays 25-35 % behind it. The per-block `MapElement` with its two barriers costs
+another 20-30 %.
+
+This matches §209.5: on this driver, driver-staged tiles cost more than the explicitly staged subgroup form (f16 1.35x, MXFP4 2x,
+E4M3 1.8x). The shipped gemm_fp8 measured 333-343 TFLOPS in the same hold, well above §113.1's 196 at [4096 → 12288], which
+leaves less room still. Re-measuring is only worth it with a driver whose f16 `gemm_nv2` (§209.5) closes on gemm_cm2. The
+probe patch then serves as the starting point.

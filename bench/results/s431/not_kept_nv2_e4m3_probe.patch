@@ -1,0 +1,78 @@
+diff --git a/src/Sharplight.Shaders/Kernels/gemm_fp8.slang b/src/Sharplight.Shaders/Kernels/gemm_fp8.slang
+index d59037c58..e784b16b8 100644
+--- a/src/Sharplight.Shaders/Kernels/gemm_fp8.slang
++++ b/src/Sharplight.Shaders/Kernels/gemm_fp8.slang
+@@ -502,6 +502,67 @@ void fp8_tile<let PAIR : bool>(uint3 gid, uint tid, Params p, int index[8])
+ #endif
+ }
+ 
++#if F8_NV2 && F8_SPLIT && !F8_GROUPED && !DUAL && SPLITK == 1 && WBLOCK == 128 && !SPLITK_FUSED && !(MULTI > 1)
++// PROBE (#431, not kept): the same product on workgroup-scope E4M3 cooperative matrices (VK_NV_cooperative_matrix2), tiles staged
++// by the driver through tensor layouts, each 128-value K block accumulated fresh and scaled per element (MapElement) by the
++// activation row's and weight row's block scales staged in shared memory. Split weight rows without DUAL / split K only;
++// other configurations keep the shipped kernel.
++#ifndef F8N_BK
++#define F8N_BK 32
++#endif
++typealias NvA8 = CoopMat<FloatE4M3, MemoryScope.Workgroup, F8_BM, F8N_BK, CoopMatMatrixUse.MatrixA>;
++typealias NvB8 = CoopMat<FloatE4M3, MemoryScope.Workgroup, F8N_BK, F8_BN, CoopMatMatrixUse.MatrixB>;
++typealias NvC8 = CoopMat<float, MemoryScope.Workgroup, F8_BM, F8_BN, CoopMatMatrixUse.MatrixAccumulator>;
++groupshared float nvRowScale[F8_BM];
++groupshared float nvColScale[F8_BN];
++struct NvBlockScale : IFunc<float, uint32_t, uint32_t, float>
++{
++    float operator()(uint32_t r, uint32_t c, float v) { return v * nvRowScale[r] * nvColScale[c]; }
++};
++
++[shader("compute")]
++[numthreads(F8_THREADS, 1, 1)]
++void gemm_fp8(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
++{
++    uint tid = ltid.x;
++    uint t0 = gid.x * F8_BM, n0 = gid.y * F8_BN;
++    var lx = TensorLayout<2, CoopMatClampMode.Constant>().Dimension(p.T, K).Stride(F8ROW, 1);
++    var lw = TensorLayout<2, CoopMatClampMode.Constant>().Dimension(N, K).Stride(uint(ROW_BYTES), 1);
++    var wT = TensorView<2, false, 1, 0>();
++    NvC8 acc = NvC8(0.0);
++#if F8N_NOSCALE
++    // Bound: one accumulator over all of K, no block scaling (wrong values, only the time counts).
++    for (uint k0 = 0; k0 < K; k0 += F8N_BK)
++    {
++        NvA8 a = NvA8.Load((FloatE4M3*)p.x, NvA8(FloatE4M3(0.0)), lx.Slice(t0, F8_BM, k0, F8N_BK));
++        NvB8 b = NvB8.Load((FloatE4M3*)p.w, NvB8(FloatE4M3(0.0)), lw.Slice(n0, F8_BN, k0, F8N_BK), wT);
++        acc = coopMatMulAdd<float, false>(a, b, acc);
++    }
++#else
++    for (uint kb = 0; kb < K / 128; kb++)
++    {
++        GroupMemoryBarrierWithGroupSync();
++        for (uint i = tid; i < F8_BM; i += F8_THREADS)
++            nvRowScale[i] = t0 + i < p.T ? *(float*)(p.x + uint64_t(t0 + i) * F8ROW + K + kb * 4) : 0.0;
++        for (uint i = tid; i < F8_BN; i += F8_THREADS)
++            nvColScale[i] = n0 + i < N ? *(float*)(p.w + uint64_t(n0 + i) * ROW_BYTES + K + kb * 4) : 0.0;
++        NvC8 blk = NvC8(0.0);
++        [ForceUnroll]
++        for (uint s = 0; s < 128 / F8N_BK; s++)
++        {
++            uint k0 = kb * 128 + s * F8N_BK;
++            NvA8 a = NvA8.Load((FloatE4M3*)p.x, NvA8(FloatE4M3(0.0)), lx.Slice(t0, F8_BM, k0, F8N_BK));
++            NvB8 b = NvB8.Load((FloatE4M3*)p.w, NvB8(FloatE4M3(0.0)), lw.Slice(n0, F8_BN, k0, F8N_BK), wT);
++            blk = coopMatMulAdd<float, false>(a, b, blk);
++        }
++        GroupMemoryBarrierWithGroupSync();
++        acc = acc + blk.MapElement(NvBlockScale());
++    }
++#endif
++    var ly = TensorLayout<2, CoopMatClampMode.Constant>().Dimension(p.T, N).Stride(Y_STRIDE, 1);
++    acc.Store(p.y, ly.Slice(t0, F8_BM, n0, F8_BN));
++}
++#else
+ [shader("compute")]
+ [numthreads(F8_THREADS, 1, 1)]
+ void gemm_fp8(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
+@@ -526,4 +587,5 @@ void gemm_fp8(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Par
+     else
+         fp8_tile<false>(gid, tid, p, index);
+ }
++#endif   // F8_NV2
+ #endif
