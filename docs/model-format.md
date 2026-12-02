@@ -277,6 +277,34 @@ Appending artifact sets (`ModelPackage.AddArtifacts`) never rewrites weights; su
 weight offsets stay; live artifact sections are packed after it). `ModelPackage.Strip(path, provider?, tier?)` removes sets by
 provider/tier by rewriting only the table.
 
+### Extending the format: one framework for every provider
+
+The container knows no provider. Vulkan, Metal, CUDA (and any future provider) store their code through the same artifact sets and
+differ only in what they declare; nothing in `Sharplight.Package` or `CompilationArtifacts` names a provider, and no provider
+assembly reads or writes package sections itself (they only implement `IExecutionProvider`'s stages and `IComputeDevice.ArtifactTargets`):
+
+| | Vulkan | Metal | CUDA |
+|---|---|---|---|
+| code tier (kind, matched on) | `spirv`, `target` | `msl` (+ `metallib/<hash>` entries), `target` | `ptx`, `target` |
+| binary tiers (kind) | `pipeline-binary` / `pipeline-cache` | `binary-archive` | `cubin` (driver JIT), `cubin-arch` (offline, `IOfflineDeviceCodeCompiler`) |
+| entry keys claimed (`ArtifactTarget.KeyPrefixes`) | `kernel/`, `vulkan/pipeline_binary/`, `vulkan/pipeline_cache` | `kernel/`, `metallib/`, `metal/binary_archive` | `kernel/`, `cubin/`, `cubin-arch/` |
+
+A new provider needs no format change: it declares its targets (descriptor, significant match keys, key prefixes), returns
+`PortableCodeSet` / `DeviceCodeSet` from its stages, and validates its own entries before use (a hit is never trusted on the
+descriptor alone). A new kind of content that is not device code (beyond artifacts) is a new section kind, which older readers skip.
+
+**A package is readable without any provider.** Opening, inspecting (`ModelPackageReader`), loading on another device, converting,
+appending, stripping and compacting never need the provider a set is for, so a package with only Metal sets loads on a Linux CPU
+host, and a package with sets for a provider this version has never heard of loads everywhere (`ProviderIndependenceTests`, whose
+test project references no GPU provider):
+
+- Sets of providers, tiers or kinds no open device declares are kept in the file and offered to no device.
+- A set this version cannot decode (an ARTS format above 1, a damaged directory) is skipped, not fatal: loads ignore it,
+  `PackageInfo.UnreadableArtifactSets` lists it with the reason (`sharplight-convert info` prints it), `Compact` and `AddArtifacts`
+  keep its bytes, `Strip` / `RemoveArtifactSets` select it by the provider, tier and kind its id (`provider.tier.kind.hash`) names,
+  and `ReadArtifactSets` (convert, rebuild, quantize, optimize) leaves it behind.
+- Section kinds a reader does not know are skipped and kept by every edit (see "Compatibility promise").
+
 ## Device profiles (offline precompilation)
 
 Lowering depends only on `LoweringOptions` (target, subgroup size, shared memory, features, submission budget, compile options).
@@ -314,9 +342,12 @@ id, options, out profile)`. `KnownDeviceOptions` describes the target machine: `
 `cuDeviceGetName` reports it, compute capability, SM count, memory): the profile comes from the same code as a live device's
 (`CudaDeviceProperties.FromKnown` → `ToDeviceInfo` → `CudaCodeGenerator.CreateProfile`), so its PTX is what a live device of that model
 and driver asks for (see [cuda.md](cuda.md#two-stage-precompilation)). Vulkan does not: its code depends on what the installed driver
-reports (subgroup sizes, cooperative-matrix shapes), so its profiles are exported from real devices. In `sharplight-convert`:
-`profile --list` lists the known models, `profile --known cuda:rtx-4090 [--driver 13.2] [--optional-features library_gemm]` prints one,
-and `precompile --profile cuda:rtx-4090` compiles for one with the default target machine.
+reports (subgroup sizes, cooperative-matrix shapes), so its profiles are exported from real devices. The Metal provider implements it
+for the Apple-silicon GPU families (#252, `MetalKnownFamilies`: `apple7` = M1 .. `apple10` = M5 / M6; `Driver` = the target's macOS
+version, default 13.0): Metal code generation depends only on SIMD width 32, 32 KB of threadgroup memory and the feature set, which
+are the same on every family, so one `metal:apple7` set serves every Apple-silicon Mac (see [macos.md](macos.md#precompiled-kernels-648)).
+In `sharplight-convert`: `profile --list` lists the known models, `profile --known cuda:rtx-4090 [--driver 13.2] [--optional-features
+library_gemm]` prints one, and `precompile --profile cuda:rtx-4090` (or `metal:apple7`) compiles for one with the default target machine.
 
 Because the code tier matches on `target` only and entries are content addressed, a package may carry code for several profiles;
 a device uses whichever entries its own lowering asks for (e.g. `nvidia-no-matrix` code serves the RTX PRO 6000 when it runs with
@@ -422,6 +453,9 @@ counts refused metallibs), `PipelineTime` (summed over threads) — and `ModelAr
 `IComputeDevice.CodeStatistics` is the same counter set per device since it was opened (default all zero: CPU, remote). The model counts
 what its devices' counters did while its segments compiled, so a concurrent load on the same device can add to it. This replaces
 reading the `[load]` lines of `SHARPLIGHT_LOAD_TIMING=1`, which stay as a diagnostic.
+Hosting reports it per loaded model in the status (`HostedModelStatus.LoadStatistics`, `LoadedModel.LoadStatistics`; in
+`HostStatus.ToJson()` and `GET /admin/status`), the C API through `sharplight_model_get_load_statistics` (docs/c-api.md), and Studio's
+package inspector checks a package's sets on the local devices and prunes stale ones (docs/studio.md, *Artifacts*; #686).
 
 **What to do with a stale package.** Loading never rewrites a package (the package stays read-only at load, see "The per-user
 artifact store"). The owner refreshes it explicitly:

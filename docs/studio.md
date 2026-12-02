@@ -335,7 +335,8 @@ the engine gains a kind, its card opens a page of its own, built from the shared
   portable stage) and then a summary with sizes, sharing and skipped providers; the entry's size and *Precompiled* badge, and an
   open inspector of the package, are read again afterwards; *Show artifacts* on the result opens the inspector's *Artifacts* tab.
   *Precompile for other devices…* (context menu) opens a side panel for GPUs that are not in this machine (#251): known device
-  models the providers can describe (the CUDA models of `CudaKnownGpus`, e.g. `cuda:rtx-4090`) with the target machine's driver
+  models the providers can describe (the CUDA models of `CudaKnownGpus`, e.g. `cuda:rtx-4090`, and the Apple GPU families of the
+  Metal provider, e.g. `metal:apple7`, #252) with the target machine's driver
   version (empty = the oldest the provider supports) and its optional components (cuBLASLt, which puts `library_gemm` into the
   profiles of the models that can have it), and device profile JSON files exported on other machines (`sharplight-convert profile`;
   Vulkan GPUs need one, their code depends on the driver; files no provider of this Studio compiles for are refused when added).
@@ -422,7 +423,15 @@ the engine gains a kind, its card opens a page of its own, built from the shared
   - *Weights*: name, type, shape, bits per element, size and offset, sortable and filterable, with totals per type.
   - *Artifacts*: the precompilation stages per provider (portable code per device profile, device code per device and driver),
     and every precompiled set with what it was built for (code target, features, limits, device name and identity, driver, kernel
-    ABI), its entries (key, content hash, size, offset) and where it sits in the file.
+    ABI), its entries (key, content hash, size, offset) and where it sits in the file. *Check on this machine* (#686) opens each
+    device of this machine that keeps precompiled code (the GPU providers) for a moment and compares the stored sets with it
+    (`ArtifactCompatibility.Check`, nothing compiled): per device how many sets it uses and whether a load would compile kernels or
+    device code (each target's outlook in the row's tooltip), per set *Used by …*, *Stale on …* (a warning badge; the selected set
+    lists every device with the differing descriptor keys: driver or OS build, kernel ABI, compiler) or *Not used on this machine*.
+    *Prune N stale sets* removes the sets that are stale on a checked device and used by none (`ArtifactCompatibility.StaleModelSets`
+    + `ModelPackage.RemoveArtifactSets`; sets for other GPUs are kept) and, with *Compact afterwards* (on by default), rewrites the
+    file without them; it is refused while the model is resident or being precompiled. The inspector then reads the package again
+    and checks it once more. Precompile again to replace what was pruned.
   - *Metadata*: the definition's properties and metadata, filterable, with the full value of the selected entry.
   - *Sections*: the whole file in offset order (header, every section, the section table and unused gaps). Sections of a kind
     this version does not know are listed raw with their size and offset; the other sections still open.

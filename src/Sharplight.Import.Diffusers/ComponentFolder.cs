@@ -9,7 +9,7 @@ namespace Sharplight.Import.Diffusers;
 /// </summary>
 internal static class ComponentFolder
 {
-    private static readonly string[] s_classes = ["AutoencoderTiny", "ControlNetModel"];
+    private static readonly string[] s_classes = ["AutoencoderTiny", "ControlNetModel", "FluxControlNetModel"];
 
     /// <summary>The weights file of a component folder, or null when <paramref name="path"/> is not one.</summary>
     /// <param name="path">A directory.</param>

@@ -212,6 +212,12 @@ internal static unsafe class Exports
         return Guard(error, info, "info", () => OnModel(model, (e, m) => *info = (nint)NativeResults.Info(m, e.Describe(m))));
     }
 
+    [UnmanagedCallersOnly(EntryPoint = "sharplight_model_get_load_statistics", CallConvs = [typeof(CallConvCdecl)])]
+    public static int ModelGetLoadStatistics(nint model, nint* statistics, byte** error)
+    {
+        return Guard(error, statistics, "statistics", () => OnModel(model, (e, m) => *statistics = (nint)NativeResults.LoadStatistics(e.LoadStatistics(m))));
+    }
+
     [UnmanagedCallersOnly(EntryPoint = "sharplight_model_destroy", CallConvs = [typeof(CallConvCdecl)])]
     public static int ModelDestroy(nint model, byte** error)
     {

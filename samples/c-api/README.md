@@ -3,7 +3,8 @@
 Hosts of Sharplight's C API ([docs/c-api.md](../../docs/c-api.md)) built against a C API package: a release asset
 `sharplight-c-<version>-<rid>` (`include/`, `lib/`), the `Sharplight.Native` NuGet package (`runtimes/<rid>/native/`,
 `build/native/include/`), or a local build (`dotnet publish src/Sharplight.Native -c Release -r linux-x64 -o out`, then
-`packaging/c-api/package.sh linux-x64 out 0.0.0-local dist`).
+`packaging/c-api/package.sh linux-x64 out 0.0.0-local dist`; on Linux see docs/c-api.md "Build and files" for the sysroot or
+`GLIBC_MAX`).
 
 `PKG` below is the package folder. Any small GGUF chat model works, e.g. SmolLM2-135M-Instruct Q8_0 (145 MB, what CI uses).
 `SHARPLIGHT_SAMPLE_STORAGE` is the engine's storage root (compiled kernels); required on Windows, `/tmp/...` elsewhere by default.

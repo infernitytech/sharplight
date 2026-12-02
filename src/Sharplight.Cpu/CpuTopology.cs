@@ -1,15 +1,43 @@
 namespace Sharplight.Cpu;
 
 /// <summary>
-/// What the CPU provider knows about the cache topology of the processors the process may run on. On Linux it reads the
-/// affinity list (<c>/proc/self/status</c>) and each allowed CPU's last-level cache (<c>/sys/devices/system/cpu/cpuN/cache</c>);
-/// elsewhere, or when those files are missing, nothing is known and the process counts as running on one last-level cache.
+/// What the CPU provider knows about the cache topology of the processors the process may run on. On Linux and Android it reads the
+/// affinity list (<c>/proc/self/status</c>), each allowed CPU's last-level cache (<c>/sys/devices/system/cpu/cpuN/cache</c>) and
+/// its capacity (<c>cpu_capacity</c>, big.LITTLE); elsewhere, or when those files are missing, nothing is known and the process counts as
+/// running on one last-level cache of equal cores.
 /// </summary>
 internal static class CpuTopology
 {
     private static readonly Lazy<long> s_lastLevelCacheBytes = new(DetectLastLevelCacheBytes);
     private static readonly Lazy<int[]?> s_cacheDomains = new(DetectCacheDomains);
     private static readonly Lazy<int> s_lastLevelCaches = new(() => s_cacheDomains.Value is { } map ? map.Max() + 1 : 1);
+    private static readonly Lazy<int[]?> s_performanceCpus = new(DetectPerformanceCpus);
+
+    /// <summary>
+    /// Whether the kernel's <c>/proc</c> and <c>/sys</c> files are there to read: Linux and Android (whose <see cref="OperatingSystem.IsLinux"/>
+    /// is false).
+    /// </summary>
+    internal static bool HasLinuxKernel => OperatingSystem.IsLinux() || OperatingSystem.IsAndroid();
+
+    /// <summary>
+    /// Capacity of a performance core relative to the fastest allowed core from which it counts as one: a phone's prime and big cores
+    /// (Cortex-X / A7xx: 0.7-1.0 of the fastest) are in, its little cores (A5xx: 0.2-0.45) are out.
+    /// </summary>
+    internal const double PerformanceCapacityShare = 0.5;
+
+    /// <summary>
+    /// The same share for highest frequencies (kernels without <c>cpu_capacity</c>): an in-order little core at 1.8 GHz is a fraction of
+    /// a 2.8 GHz big core's speed, so the clock ratio understates the gap (Snapdragon 865 / Tensor G1 little cores: 0.63-0.64 of the
+    /// fastest clock, their big cores 0.8-0.85).
+    /// </summary>
+    internal const double PerformanceFrequencyShare = 0.75;
+
+    /// <summary>
+    /// The allowed CPUs that are performance cores on a heterogeneous (big.LITTLE / DynamIQ) processor, by the kernel's
+    /// <c>cpu_capacity</c> (else <c>cpufreq/cpuinfo_max_freq</c>, <see cref="PerformanceFrequencyShare"/>): those with at least <see cref="PerformanceCapacityShare"/> of the
+    /// fastest one's. Null when every allowed CPU is alike, off Linux / Android, or when sysfs does not tell (#32).
+    /// </summary>
+    public static int[]? PerformanceCpus => s_performanceCpus.Value;
 
     /// <summary>Last-level cache size assumed when sysfs does not tell (16 MiB: a small desktop L3).</summary>
     public const long DefaultLastLevelCacheBytes = 16L << 20;
@@ -45,14 +73,14 @@ internal static class CpuTopology
     /// <summary>
     /// The allowed CPUs in the order <see cref="CpuAffinity"/> hands them to pool threads, with the index of each one's last-level
     /// cache: the first allowed hardware thread of every physical core (sysfs <c>topology/thread_siblings_list</c>), taken round
-    /// robin over the last-level caches (in order of first appearance), then the remaining SMT siblings in the same order. Null off Linux or when
+    /// robin over the last-level caches (in order of first appearance), then the remaining SMT siblings in the same order; on a big.LITTLE processor the <see cref="PerformanceCpus"/> first. Null off Linux / Android or when
     /// sysfs does not tell.
     /// </summary>
     public static (int Cpu, int Cache)[]? PinOrder()
     {
         try
         {
-            if (!OperatingSystem.IsLinux() || AllowedCpus() is not { } allowed)
+            if (!HasLinuxKernel || AllowedCpus() is not { } allowed)
             {
                 return null;
             }
@@ -60,6 +88,7 @@ internal static class CpuTopology
             int[] cpus = ParseList(allowed).ToArray();
             var allowedSet = cpus.ToHashSet();
             var cacheIds = new Dictionary<string, int>(StringComparer.Ordinal);
+            var performance = PerformanceCpus?.ToHashSet();
             var entries = new List<(int Cpu, int Cache, bool Sibling)>();
             foreach (int cpu in cpus)
             {
@@ -83,10 +112,10 @@ internal static class CpuTopology
 
             // Round robin over the caches (the k-th core of every cache before the (k+1)-th of any): fewer threads than cores
             // still use every CCD's L3 and memory link. Packing them by cache cost 4-10 % of TinyLlama's dense decode at 28
-            // threads on the EPYC 7663 (#622, benchmarks §285.1).
+            // threads on the EPYC 7663 (#622, benchmarks §285.1). On a big.LITTLE processor the performance cores come first (#32).
             return entries.GroupBy(e => (e.Sibling, e.Cache))
                 .SelectMany(g => g.OrderBy(e => e.Cpu).Select((e, rank) => (e.Cpu, e.Cache, e.Sibling, Rank: rank)))
-                .OrderBy(e => e.Sibling).ThenBy(e => e.Rank).ThenBy(e => e.Cache)
+                .OrderBy(e => performance is not null && !performance.Contains(e.Cpu)).ThenBy(e => e.Sibling).ThenBy(e => e.Rank).ThenBy(e => e.Cache)
                 .Select(e => (e.Cpu, e.Cache)).ToArray();
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or FormatException)
@@ -103,7 +132,7 @@ internal static class CpuTopology
     {
         try
         {
-            if (!OperatingSystem.IsLinux() || AllowedCpus() is not { } allowed)
+            if (!HasLinuxKernel || AllowedCpus() is not { } allowed)
             {
                 return null;
             }
@@ -145,7 +174,7 @@ internal static class CpuTopology
     {
         try
         {
-            if (!OperatingSystem.IsLinux() || AllowedCpus() is not { } allowed)
+            if (!HasLinuxKernel || AllowedCpus() is not { } allowed)
             {
                 return DefaultLastLevelCacheBytes;
             }
@@ -168,6 +197,60 @@ internal static class CpuTopology
         {
             return DefaultLastLevelCacheBytes;
         }
+    }
+
+    private static int[]? DetectPerformanceCpus()
+    {
+        try
+        {
+            if (!HasLinuxKernel || AllowedCpus() is not { } allowed)
+            {
+                return null;
+            }
+
+            int[] cpus = ParseList(allowed).ToArray();
+            var capacities = cpus.Select(cpu => (cpu, Read(cpu, "cpu_capacity"))).ToList();
+            if (capacities.All(c => c.Item2 > 0))
+            {
+                return SelectPerformanceCpus(capacities, PerformanceCapacityShare);
+            }
+
+            var frequencies = cpus.Select(cpu => (cpu, Read(cpu, "cpufreq/cpuinfo_max_freq"))).ToList();
+            return SelectPerformanceCpus(frequencies, PerformanceFrequencyShare);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or FormatException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// The CPUs of <paramref name="capacities"/> with at least <paramref name="share"/> of the largest capacity, in the given order;
+    /// null when the capacities are all equal or any is unknown (≤ 0), i.e. when there is nothing to prefer.
+    /// </summary>
+    internal static int[]? SelectPerformanceCpus(IReadOnlyList<(int Cpu, long Capacity)> capacities, double share)
+    {
+        if (capacities.Count < 2 || capacities.Any(c => c.Capacity <= 0))
+        {
+            return null;
+        }
+
+        long max = capacities.Max(c => c.Capacity);
+        if (capacities.All(c => c.Capacity == max))
+        {
+            return null;
+        }
+
+        return capacities.Where(c => c.Capacity >= max * share).Select(c => c.Cpu).ToArray();
+    }
+
+    /// <summary>A positive integer of <c>/sys/devices/system/cpu/cpuN/</c><paramref name="file"/>, else 0 (missing or unreadable).</summary>
+    private static long Read(int cpu, string file)
+    {
+        string path = $"/sys/devices/system/cpu/cpu{cpu}/{file}";
+        return File.Exists(path) && long.TryParse(File.ReadAllText(path).Trim(), System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out long value) && value > 0
+            ? value
+            : 0;
     }
 
     /// <summary>The <c>Cpus_allowed_list</c> of <c>/proc/self/status</c>, or null.</summary>

@@ -91,6 +91,11 @@ public sealed class LatentDiffusionAdapter : IModelAdapter
             [DiffusionGraphs.VaeEncode] = AutoencoderGraphBuilder.BuildEncoder(src.Weight, vae, height, width),
         };
         DiffusionAddOns.AddTinyAutoencoder(src, graphs, vae.LatentChannels, downscale, latentHeight, latentWidth);
+        if (FluxControlNetHyperParameters.IsPresent(src))
+        {
+            throw new NotSupportedException($"The ControlNet is a FLUX.1 ControlNet, not one for {src.Get(CanonicalKeys.Name, src.Architecture)} (a UNet model).");
+        }
+
         if (ControlNetHyperParameters.IsPresent(src))
         {
             var control = ControlNetHyperParameters.Read(src);

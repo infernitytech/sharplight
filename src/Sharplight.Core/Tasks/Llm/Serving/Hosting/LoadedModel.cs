@@ -24,6 +24,11 @@ public abstract class LoadedModel : IDisposable
     /// <see cref="ModelHost"/> unloads it and loads it again on a reopened device (<see cref="ModelHostOptions.DeviceLost"/>).
     /// </summary>
     public virtual Runtime.DeviceLostException? DeviceLost => null;
+    /// <summary>
+    /// How the model was loaded and compiled (<see cref="LlmModel.LoadStatistics"/>, <see cref="Tasks.TaskModel.LoadStatistics"/>): time per
+    /// load stage, kernels and pipelines per device; null when the instance does not know (wrapped engines, plain clients).
+    /// </summary>
+    public virtual Runtime.ModelLoadStatistics? LoadStatistics => null;
     /// <summary>Releases the device memory.</summary>
     public abstract void Dispose();
 }

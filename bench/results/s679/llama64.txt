@@ -1,0 +1,18 @@
+arm[]
+ 32 | 4.94 / 5.14, 4.92; mean 5.19 ± 0.19 
+ 64 | 8.41 / 8.59, 8.38; mean 8.73 ± 0.24 
+arm[--toggle SHARPLIGHT_ATTN_DECODE_FUSED_WIDTH=0]
+ 32 | 4.97 / 5.13, 4.94; mean 5.29 ± 0.38 
+ 64 | 9.27 / 9.59, 9.23; mean 9.71 ± 0.39 
+arm[]
+ 32 | 4.98 / 5.14, 4.94; mean 5.17 ± 0.15 
+ 64 | 8.41 / 8.89, 8.38; mean 8.96 ± 0.56 
+arm[--toggle SHARPLIGHT_ATTN_DECODE_FUSED_WIDTH=0]
+ 32 | 4.96 / 5.73, 4.92; mean 5.68 ± 0.35 
+ 64 | 8.58 / 10.00, 8.53; mean 9.90 ± 0.64 
+arm[]
+ 32 | 4.96 / 5.61, 4.92; mean 5.57 ± 0.38 
+ 64 | 8.44 / 9.46, 8.40; mean 9.48 ± 0.57 
+arm[--toggle SHARPLIGHT_ATTN_DECODE_FUSED_WIDTH=0]
+ 32 | 4.95 / 5.63, 4.91; mean 5.60 ± 0.44 
+ 64 | 8.56 / 9.86, 8.53; mean 9.74 ± 0.56 

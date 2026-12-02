@@ -2,14 +2,18 @@ name: C API
 
 # The C API library (src/Sharplight.Native, docs/c-api.md) for every runtime it ships for, each built and tested on its own runner:
 #
-#   build (linux-x64, osx-arm64, win-x64)  NativeAOT publish (fails on IL2xxx / IL3xxx), the release package of the runtime
-#                                          (packaging/c-api/package.sh: include/, lib/, licenses; checks of the files and binaries), then
+#   build (linux-x64, linux-arm64,         NativeAOT publish (fails on IL2xxx / IL3xxx; Linux against the glibc 2.27 sysroot of
+#          osx-arm64, win-x64, win-arm64)  tools/aot-check/sysroot.py with the runner's clang and lld, #697), the release package of the
+#                                          runtime (packaging/c-api/package.sh: include/, lib/, licenses; checks of the files and binaries:
+#                                          architecture, Linux at most GLIBC_MAX = 2.34, Slang's floor), then
 #                                          tools/c-api-check/run.sh against that package: smoke.c built with the header from another folder
 #                                          plans, prepares, loads (three threads), cancels, chats with a JSON schema, streams, warms up and
 #                                          unloads SmolLM2-135M-Instruct Q8_0 on every device of the runner (Linux: CPU and Vulkan on
-#                                          lavapipe; macOS: Metal and CPU, signed with the hardened runtime without allow-jit; Windows: CPU),
+#                                          lavapipe, x64 and arm64; macOS: Metal and CPU, signed with the hardened runtime without allow-jit;
+#                                          Windows x64 and arm64: CPU),
 #                                          and the Rust sample (samples/c-api/rust) answers with the package
-#   nuget                                  the NuGet package Sharplight.Native (runtimes/<rid>/native) from the three packages
+#   floor (almalinux:9, ubuntu:22.04)      the linux-x64 package's smoke test on the CPU in the oldest userlands it supports (#706)
+#   nuget                                  the NuGet package Sharplight.Native (runtimes/<rid>/native) from the five packages
 #   publish (release/* pushes)             the archives as assets of the GitHub release v<version>, the NuGet package to nuget.org
 #   prerelease (main pushes)               the NuGet package to the GitHub Packages feed of the owner (docs/releasing.md)
 #
@@ -44,8 +48,10 @@ jobs:
       matrix:
         include:
           - { rid: linux-x64, os: ubuntu-24.04, devices: 'cpu vulkan' }
+          - { rid: linux-arm64, os: ubuntu-24.04-arm, devices: 'cpu vulkan' }
           - { rid: osx-arm64, os: macos-15, devices: 'metal cpu' }
           - { rid: win-x64, os: windows-latest, devices: 'cpu' }
+          - { rid: win-arm64, os: windows-11-arm, devices: 'cpu' }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
     defaults:
@@ -70,14 +76,42 @@ jobs:
         with:
           setAllVars: true
 
-      # Vulkan without a GPU: Mesa's lavapipe, so the Linux run compiles kernels with Slang next to the library.
-      - name: Vulkan (lavapipe)
+      # Vulkan without a GPU: Mesa's lavapipe, so the Linux run compiles kernels with Slang next to the library. clang and lld link
+      # NativeAOT against the sysroot. The loader (libvulkan1) explicitly: the ubuntu-24.04-arm image has none (#706).
+      - name: Vulkan (lavapipe), clang, lld
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers
+        run: |
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends libvulkan1 mesa-vulkan-drivers clang lld
+          ldconfig -p | grep -q 'libvulkan.so.1 ' || echo "::error title=c-api $RID::no Vulkan loader (libvulkan.so.1)"
+          ls /usr/share/vulkan/icd.d/lvp_icd.*.json || echo "::error title=c-api $RID::no lavapipe ICD"
+
+      # The library runs on older distributions than the runner (RHEL 9, Ubuntu 22.04): linked against the glibc 2.27 sysroot .NET itself
+      # is built with (Ubuntu 18.04, from the .NET cross-build image), so only Slang sets the floor (GLIBC_2.34; docs/c-api.md).
+      - name: Sysroot (glibc 2.27)
+        if: runner.os == 'Linux'
+        run: echo "AOT_SYSROOT=$(python3 -I tools/aot-check/sysroot.py "$RID" "$RUNNER_TEMP/sysroot")" >> "$GITHUB_ENV"
 
       - name: LLVM on PATH
         if: runner.os == 'Windows'
-        run: echo "C:/Program Files/LLVM/bin" >> "$GITHUB_PATH"
+        run: |
+          echo "C:/Program Files/LLVM/bin" >> "$GITHUB_PATH"
+          export PATH="/c/Program Files/LLVM/bin:$PATH"
+          command -v clang || echo "::warning title=c-api $RID::no clang on this runner (the smoke test needs it)"
+
+      # The Rust sample: install a minimal toolchain where the runner image has none (the arm64 images may not).
+      - name: Rust
+        run: |
+          if command -v cargo > /dev/null; then cargo --version; exit 0; fi
+          case "$RID" in
+            win-*)
+              arch=$([[ "$RID" == *-arm64 ]] && echo aarch64 || echo x86_64)
+              curl -fsSL --retry 3 -o "$RUNNER_TEMP/rustup-init.exe" "https://static.rust-lang.org/rustup/dist/$arch-pc-windows-msvc/rustup-init.exe"
+              "$RUNNER_TEMP/rustup-init.exe" -y --profile minimal
+              echo "$(cygpath -u "$USERPROFILE")/.cargo/bin" >> "$GITHUB_PATH" ;;
+            *)
+              curl -fsSL --retry 3 https://sh.rustup.rs | sh -s -- -y --profile minimal
+              echo "$HOME/.cargo/bin" >> "$GITHUB_PATH" ;;
+          esac
 
       - name: Cache the smoke test model
         id: model-cache
@@ -98,6 +132,8 @@ jobs:
         run: tools/aot-check/ci-step.sh "$RID publish" bash -c 'source tools/aot-check/publish.sh && publish_aot src/Sharplight.Native "$RUNNER_TEMP/publish"'
 
       - name: Package
+        env:
+          GLIBC_MAX: '2.34' # Slang's floor (RHEL 9, Ubuntu 22.04); the library itself needs 2.27
         run: tools/aot-check/ci-step.sh "$RID package" packaging/c-api/package.sh "$RID" "$RUNNER_TEMP/publish" "$NBGV_NuGetPackageVersion" "$RUNNER_TEMP/dist"
 
       - name: Smoke test (C, from the package)
@@ -126,6 +162,54 @@ jobs:
             ${{ runner.temp }}/dist/*.tar.gz
             ${{ runner.temp }}/dist/*.zip
           if-no-files-found: error
+
+  # The glibc floor proven (#706): the linux-x64 package of the build job, untouched, runs the C smoke test on the CPU in the oldest
+  # userlands it promises (docs/c-api.md "Distribution"): AlmaLinux 9 (RHEL 9, glibc 2.34 = GLIBC_MAX) and Ubuntu 22.04 (glibc 2.35).
+  floor:
+    name: floor (${{ matrix.image }})
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ['almalinux:9', 'ubuntu:22.04']
+    runs-on: ubuntu-24.04
+    container: ${{ matrix.image }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    env:
+      RID: linux-x64
+    steps:
+      # The C compiler for the host, nm for the export check, python3 for ci-step.sh, tar for checkout.
+      - name: Tools
+        run: |
+          if command -v dnf > /dev/null; then
+            dnf install -y --setopt=install_weak_deps=False gcc binutils python3 findutils diffutils tar gzip
+            command -v curl > /dev/null || dnf install -y curl
+          else
+            apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends gcc libc6-dev binutils python3 curl ca-certificates
+          fi
+
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: c-api-linux-x64
+          path: dist
+
+      - name: Smoke test (C, linux-x64 package, CPU)
+        run: |
+          mkdir -p "$RUNNER_TEMP/model" "$RUNNER_TEMP/packages"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/model/model.gguf" "$AOT_MODEL_URL"
+          echo "$AOT_MODEL_SHA256  $RUNNER_TEMP/model/model.gguf" | sha256sum -c
+          for archive in dist/*.tar.gz; do
+            case "$archive" in *-symbols.*) ;; *) tar -xzf "$archive" -C "$RUNNER_TEMP/packages" ;; esac
+          done
+          export C_API_LIB="$(echo "$RUNNER_TEMP"/packages/sharplight-c-*-linux-x64/lib)"
+          export SHARPLIGHT_SMOKE_MODEL="$RUNNER_TEMP/model/model.gguf" SHARPLIGHT_SMOKE_DEVICES=cpu
+          tools/aot-check/ci-step.sh "linux-x64 floor ${{ matrix.image }}" bash -c \
+            'echo "c-api-check: userland $(. /etc/os-release && echo "$PRETTY_NAME"), $(ldd --version | head -1)"; tools/c-api-check/run.sh'
 
   nuget:
     needs: build
