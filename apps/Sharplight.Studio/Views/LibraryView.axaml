@@ -134,6 +134,8 @@
                                 Command="{Binding Library.ExportLeanCommand}" CommandParameter="{Binding}" />
                       <MenuItem Header="Remove precompiled artifacts" IsEnabled="{Binding IsPrecompiled}"
                                 Command="{Binding Library.StripPrecompiledCommand}" CommandParameter="{Binding}" />
+                      <MenuItem Header="Defragment (copy)…" IsVisible="{Binding IsFragmented}" IsEnabled="{Binding CanDefragment}"
+                                Command="{Binding Library.DefragmentCommand}" CommandParameter="{Binding}" />
                       <MenuItem Header="Open containing folder" Command="{Binding Library.OpenEntryFolderCommand}" CommandParameter="{Binding}" />
                     </ContextMenu>
                   </Border.ContextMenu>
@@ -208,6 +210,9 @@
                         <Border Classes="badge" IsVisible="{Binding IsLocalFile}">
                           <TextBlock Text="Local file" />
                         </Border>
+                        <Border x:Name="FragmentedBadge" Classes="badge warn" IsVisible="{Binding IsFragmented}" ToolTip.Tip="{Binding FragmentationTip}">
+                          <TextBlock Text="Fragmented: loads slowly" />
+                        </Border>
                         <TextBlock Classes="caption" Text="{Binding Added}" VerticalAlignment="Center" Margin="4,0,0,0" />
                       </StackPanel>
                       <StackPanel Orientation="Horizontal" Spacing="10">
@@ -216,6 +221,14 @@
                                 Command="{Binding $parent[ItemsControl].((mvm:LibraryViewModel)DataContext).ToggleBreakdownCommand}" CommandParameter="{Binding}"
                                 ToolTip.Tip="Where the bytes are: weights, attachments and the precompiled artifacts per provider and device" />
                       </StackPanel>
+                      <Border x:Name="FragmentationNotice" Classes="warn" IsVisible="{Binding IsFragmented}" Margin="0,6,0,0">
+                        <DockPanel>
+                          <Button DockPanel.Dock="Right" Classes="small" Content="Defragment (copy)…" Margin="12,0,0,0" VerticalAlignment="Center"
+                                  IsEnabled="{Binding CanDefragment}" ToolTip.Tip="{Binding DefragmentHint}" ToolTip.ShowOnDisabled="True"
+                                  Command="{Binding $parent[ItemsControl].((mvm:LibraryViewModel)DataContext).DefragmentCommand}" CommandParameter="{Binding}" />
+                          <TextBlock Classes="caption" Text="{Binding FragmentationText}" TextWrapping="Wrap" VerticalAlignment="Center" />
+                        </DockPanel>
+                      </Border>
                       <Border IsVisible="{Binding IsBreakdownOpen}" Background="{DynamicResource SurfaceAltBrush}" BorderBrush="{DynamicResource BorderSubtleBrush}"
                               BorderThickness="1" CornerRadius="8" Padding="10,8" Margin="0,6,0,0">
                         <StackPanel Spacing="4">

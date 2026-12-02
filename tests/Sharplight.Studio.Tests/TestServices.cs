@@ -28,7 +28,7 @@ internal sealed class TestServices : IDisposable
         Usage = new JsonModelUsageStore(_dir.File("model-usage.json"));
         Licenses = new LicenseGate(Settings);
         Memory = new Services.Fit.DeviceMemoryWatch(Runtime, Settings);
-        Maintenance = new ModelMaintenanceService(Settings, Storage, Runtime, Library, Usage, Precompiler);
+        Maintenance = new ModelMaintenanceService(Settings, Storage, Runtime, Library, Usage, Precompiler, Fragmentation);
         Services = new StudioServices(Settings, Runtime, Hub, Library, Conversations, Stats, Server, new DocumentExtractor(), Platform,
             Platform, dispatcher ?? Platform, Platform, Updates, Precompiler, new FilePageStorage(_dir.File("pages")), Audio, Audio, decoder ?? new WavAudioDecoder(), AudioDevices,
             Storage, Feed, Usage, Maintenance, Licenses, Memory);
@@ -57,6 +57,9 @@ internal sealed class TestServices : IDisposable
     }
 
     public LicenseGate Licenses { get; }
+
+    /// <summary>What the fragmentation check of <see cref="Maintenance"/> reports (nothing by default).</summary>
+    public FakeFragmentationProbe Fragmentation { get; } = new();
 
     /// <summary>The shared memory figures over the fake runtime.</summary>
     public Services.Fit.DeviceMemoryWatch Memory { get; }

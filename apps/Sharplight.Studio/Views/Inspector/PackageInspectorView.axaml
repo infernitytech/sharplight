@@ -58,6 +58,17 @@
       </StackPanel>
     </Border>
 
+    <!-- The package file lies in many small pieces on the disk (#946) -->
+    <Border x:Name="FragmentationNotice" DockPanel.Dock="Top" Classes="warn" IsVisible="{Binding HasFragmentationNotice}" Margin="0,10,0,0">
+      <DockPanel>
+        <Button DockPanel.Dock="Right" Classes="small" Content="Defragment (copy)…" IsVisible="{Binding CanDefragment}" Margin="12,0,0,0"
+                VerticalAlignment="Center" Command="{Binding DefragmentCommand}"
+                ToolTip.Tip="Back to the library, which asks before copying the file to a new one and replacing the original" />
+        <Path DockPanel.Dock="Left" Classes="icon" Data="{StaticResource IconWarning}" Stroke="{DynamicResource WarningBrush}" Margin="0,0,8,0" />
+        <TextBlock Text="{Binding FragmentationNotice}" TextWrapping="Wrap" VerticalAlignment="Center" />
+      </DockPanel>
+    </Border>
+
     <Panel IsVisible="{Binding IsLoaded}">
       <TabControl Classes="pills" Padding="0,12,0,0" DataContext="{Binding Package}" x:DataType="ivm:PackageInspection"
                   SelectedIndex="{Binding SelectedTab}">

@@ -180,6 +180,11 @@ public sealed class BlockResidualDecoderAdapter : IModelAdapter
             var draftStates = DflashDraftHead.States(drafter, options);
             states.AddRange(draftStates);
             graphs[WellKnown.DraftGraph] = DflashDraftHead.Build(drafter, weightLookup, hidden, 1, draftStates, "embedding_norm.weight");
+            if (DflashDraftHead.BuildContext(drafter, weightLookup, hidden, 1, draftStates) is { } context)
+            {
+                graphs[WellKnown.DraftContextGraph] = context;
+            }
+
             draftProperties = DflashDraftHead.Properties(drafter);
         }
 

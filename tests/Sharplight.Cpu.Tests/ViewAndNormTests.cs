@@ -145,6 +145,39 @@ public class ViewAndNormTests
         Kit.AssertClose(exp.ToArray(), Kit.Out(m, "y", p));
     }
 
+    /// <summary>
+    /// More operands than one Concat takes (64; Whisper small's 72 alignment heads, #952): the builder concatenates them in groups, then the
+    /// groups, and the result equals one concatenation.
+    /// </summary>
+    [Fact]
+    public void ConcatOfMoreThanSixtyFourOperands()
+    {
+        const int N = 150;
+        int T = 2;
+        var p = Kit.P(T);
+        var x = Kit.Rand(T * N, 3);
+        var tg = new TestGraph();
+        var xin = tg.InF("x", TestGraph.T, N);
+        var parts = Enumerable.Range(0, N).Select(i => tg.B.Slice(xin, 1, N - 1 - i, 1)).ToArray();
+        var y = tg.B.Concat(1, parts);
+        tg.B.Output("y", y);
+        var graph = tg.B.Build();
+        Assert.True(graph.Nodes.Where(n => n.Op.Name == "Concat").All(n => n.Inputs.Length <= 64));
+        using var m = Kit.Compile(graph);
+        Kit.Set(m, xin, x);
+        m.Run(p);
+        var exp = new float[T * N];
+        for (int t = 0; t < T; t++)
+        {
+            for (int i = 0; i < N; i++)
+            {
+                exp[t * N + i] = x[t * N + N - 1 - i];
+            }
+        }
+
+        Kit.AssertClose(exp, Kit.Out(m, "y", p));
+    }
+
     [Fact]
     public void Norms()
     {

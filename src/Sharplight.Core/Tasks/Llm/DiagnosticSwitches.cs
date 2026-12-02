@@ -105,6 +105,12 @@ internal static class DiagnosticSwitches
     /// </summary>
     public static bool? Fp8BlockScaled { get; } = FeatureToggles.Read("SHARPLIGHT_FP8_BLOCK_SCALED") is { Length: > 0 } v ? v != "0" : null;
 
+    /// <summary>
+    /// False when block drafters (DFlash / DSpark) feed context rows through their draft graph instead of the context pass
+    /// (<c>SHARPLIGHT_DRAFT_CONTEXT=0</c>, <see cref="Models.WellKnown.DraftContextGraph"/>; for A/B checks).
+    /// </summary>
+    public static bool DraftContextPass { get; } = FeatureToggles.Read("SHARPLIGHT_DRAFT_CONTEXT") != "0";
+
     /// <summary>The file of the serving step profile, or null.</summary>
     public static string? StepProfile { get; } = FeatureToggles.Read("SHARPLIGHT_STEP_PROFILE");
 

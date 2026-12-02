@@ -2,6 +2,7 @@ using Sharplight.Hub;
 using Sharplight.Package;
 using Sharplight.Runtime;
 using Sharplight.Storage;
+using Sharplight.Studio.Models;
 using Sharplight.Studio.Services.Library;
 using Sharplight.Studio.Services.Precompile;
 using Sharplight.Studio.Services.Runtime;
@@ -16,7 +17,10 @@ namespace Sharplight.Studio.Services.Maintenance;
 internal sealed class ModelMaintenanceService : IModelMaintenance
 {
     private const int CopyBuffer = 1 << 20;
-    private static readonly string[] s_partialSuffixes = [".partial", ".pending", ".part", ".tmp"];
+    private static readonly string[] s_partialSuffixes = [".partial", ".pending", ".part", ".tmp", DefragmentSuffix];
+
+    /// <summary>The copy a defragmentation writes beside the file before it replaces it.</summary>
+    public const string DefragmentSuffix = ".defrag-tmp";
     private static readonly string[] s_partialNames = [".pull.lock", ".commit"];
 
     private readonly ISettingsService _settings;
@@ -25,10 +29,12 @@ internal sealed class ModelMaintenanceService : IModelMaintenance
     private readonly IModelLibrary _library;
     private readonly IModelUsageStore _usage;
     private readonly IPrecompileService _precompiler;
+    private readonly IFragmentationProbe _fragmentation;
 
     public ModelMaintenanceService(ISettingsService settings, IStorageLocationService storage, IModelRuntime runtime, IModelLibrary library,
-        IModelUsageStore usage, IPrecompileService precompiler)
+        IModelUsageStore usage, IPrecompileService precompiler, IFragmentationProbe? fragmentation = null)
     {
+        _fragmentation = fragmentation ?? new FragmentationProbe();
         _settings = settings;
         _storage = storage;
         _runtime = runtime;
@@ -447,6 +453,153 @@ internal sealed class ModelMaintenanceService : IModelMaintenance
             done += read;
             progress?.Report(new MaintenanceProgress(message, done, total));
         }
+    }
+
+    /// <inheritdoc/>
+    public bool CanCheckFragmentation => _fragmentation.IsSupported;
+
+    /// <inheritdoc/>
+    public Task<IReadOnlyList<FileFragmentation>> FindFragmentedAsync(LibraryEntry entry, CancellationToken cancellationToken)
+    {
+        if (!_fragmentation.IsSupported)
+        {
+            return Task.FromResult<IReadOnlyList<FileFragmentation>>([]);
+        }
+
+        return Task.Run(() =>
+        {
+            try
+            {
+                return _fragmentation.FindFragmented(entry.Path);
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+            {
+                // A check that cannot look at the files says nothing.
+                return [];
+            }
+        }, cancellationToken);
+    }
+
+    /// <inheritdoc/>
+    public async Task<IReadOnlyList<DefragmentedFile>> DefragmentAsync(LibraryEntry entry, IReadOnlyList<FileFragmentation> files,
+        IProgress<MaintenanceProgress>? progress, CancellationToken cancellationToken)
+    {
+        if (WhyInUse(entry) is { } reason)
+        {
+            throw new ModelInUseException(reason);
+        }
+
+        var done = new List<DefragmentedFile>();
+        for (int i = 0; i < files.Count; i++)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            string message = files.Count == 1
+                ? $"Defragmenting {entry.DisplayName}"
+                : $"Defragmenting {entry.DisplayName} ({i + 1} of {files.Count}: {Path.GetFileName(files[i].Path)})";
+            done.Add(await Task.Run(() => DefragmentFileAsync(entry, files[i], message, progress, cancellationToken), cancellationToken).ConfigureAwait(false));
+        }
+
+        return done;
+    }
+
+    /// <summary>
+    /// Copies <paramref name="file"/> to <c>&lt;file&gt;.defrag-tmp</c> with plain stream reads and writes into a preallocated file (never
+    /// <see cref="File.Copy(string, string)"/>: on APFS .NET clones, and a clone shares the fragmented extents), flushes it to the disk, and
+    /// renames it over the original (atomic). Refused when the volume has less than the file's size free; the original is untouched until
+    /// the rename, and the copy is removed when anything fails or the operation is cancelled.
+    /// </summary>
+    private async Task<DefragmentedFile> DefragmentFileAsync(LibraryEntry entry, FileFragmentation file, string message,
+        IProgress<MaintenanceProgress>? progress, CancellationToken cancellationToken)
+    {
+        var info = new FileInfo(file.Path);
+        if (!info.Exists)
+        {
+            throw new FileNotFoundException($"{file.Path} is gone.", file.Path);
+        }
+
+        long length = info.Length;
+        string folder = info.DirectoryName!;
+        long free = _fragmentation.FreeBytes(folder);
+        if (free < length)
+        {
+            throw new IOException($"Defragmenting {info.Name} needs {ByteFormat.Format(length)} free on its volume for the copy, but only {ByteFormat.Format(free)} are free. "
+                + "Free some space (a file written to a nearly full disk fragments again) and try again.");
+        }
+
+        string temporary = info.FullName + DefragmentSuffix;
+        try
+        {
+            await CopyContiguousAsync(info.FullName, temporary, length, message, progress, cancellationToken).ConfigureAwait(false);
+            cancellationToken.ThrowIfCancellationRequested();
+            if (WhyInUse(entry) is { } reason)
+            {
+                throw new ModelInUseException(reason);
+            }
+
+            if (!OperatingSystem.IsWindows())
+            {
+                File.SetUnixFileMode(temporary, File.GetUnixFileMode(info.FullName));
+            }
+
+            File.Move(temporary, info.FullName, overwrite: true);
+        }
+        finally
+        {
+            TryDelete(temporary);
+        }
+
+        FileFragmentation? after = null;
+        try
+        {
+            after = _fragmentation.Measure(info.FullName);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            // The copy is in place; only its new layout is unknown.
+        }
+
+        return new DefragmentedFile(info.FullName, file, after);
+    }
+
+    /// <summary>A plain stream copy into a file preallocated at its full length (APFS then tends to give it few large extents), flushed to the disk.</summary>
+    private static async Task CopyContiguousAsync(string source, string destination, long length, string message,
+        IProgress<MaintenanceProgress>? progress, CancellationToken cancellationToken)
+    {
+        const int buffer = 8 << 20;
+        await using var input = new FileStream(source, new FileStreamOptions
+        {
+            Mode = FileMode.Open,
+            Access = FileAccess.Read,
+            Share = FileShare.ReadWrite | FileShare.Delete,
+            BufferSize = 0,
+            Options = FileOptions.Asynchronous | FileOptions.SequentialScan,
+        });
+        await using var output = new FileStream(destination, new FileStreamOptions
+        {
+            Mode = FileMode.Create,
+            Access = FileAccess.Write,
+            Share = FileShare.None,
+            BufferSize = 0,
+            Options = FileOptions.Asynchronous,
+            PreallocationSize = length,
+        });
+        var bytes = GC.AllocateUninitializedArray<byte>(buffer);
+        long done = 0;
+        int read;
+        progress?.Report(new MaintenanceProgress(message, 0, length));
+        while ((read = await input.ReadAsync(bytes, cancellationToken).ConfigureAwait(false)) > 0)
+        {
+            await output.WriteAsync(bytes.AsMemory(0, read), cancellationToken).ConfigureAwait(false);
+            done += read;
+            progress?.Report(new MaintenanceProgress(message, done, length));
+        }
+
+        if (done != length)
+        {
+            throw new IOException($"{Path.GetFileName(source)} changed while it was copied ({done:N0} of {length:N0} bytes); nothing was replaced.");
+        }
+
+        output.Flush(flushToDisk: true);
     }
 
     private static string Slug(string name)

@@ -208,7 +208,12 @@ internal sealed class EncoderDecoderSpeechRecognizer : ISpeechRecognizer
         network.Encode(window, encodedFrames);
         state.Language ??= DetectLanguage(network, state.Options);
 
-        bool timestamps = state.Options.Timestamps != TimestampGranularity.None && _protocol.HasTimestamps;
+        // Timestamps decide what is returned, not how windows advance (#942): a recording longer than one window is always decoded with
+        // timestamp tokens (as openai-whisper and transformers' long-form generation do), so each window continues after its last complete
+        // segment instead of jumping a whole window and losing the sentence cut at its end. Without requested timestamps the window's
+        // segments are then merged into one (MergeWindow); a single window keeps the plain decoding (transformers' short-form default).
+        bool longForm = state.ContentFrames > windowFrames;
+        bool timestamps = _protocol.HasTimestamps && (state.Options.Timestamps != TimestampGranularity.None || longForm);
         var decoding = DecodeWindow(network, state, timestamps, cancellationToken);
         double frameSeconds = (double)_features.HopLength / SampleRate;
         double offset = state.Seek * frameSeconds;
@@ -285,7 +290,26 @@ internal sealed class EncoderDecoderSpeechRecognizer : ISpeechRecognizer
             state.History.AddRange(tokens);
         }
 
-        return segments;
+        return timestamps && state.Options.Timestamps == TimestampGranularity.None
+            ? MergeWindow(segments, offset, state.Seek * frameSeconds, decoding, language)
+            : segments;
+    }
+
+    /// <summary>
+    /// The window's segments as one segment without timestamps (<see cref="TimestampGranularity.None"/> on a window decoded with them): its text
+    /// tokens, spanning the window from <paramref name="start"/> to where the next window starts.
+    /// </summary>
+    private List<TranscriptionSegment> MergeWindow(List<TranscriptionSegment> segments, double start, double end, WindowDecoding decoding, string? language)
+    {
+        if (segments.Count == 0)
+        {
+            return segments;
+        }
+
+        int[] text = [.. segments.SelectMany(s => s.Tokens).Where(t => t != _protocol.EndId && !(t >= _protocol.TimestampBeginId))];
+        var merged = new List<TranscriptionSegment>();
+        AddSegment(merged, text, start, Math.Max(end, segments[^1].End.TotalSeconds), decoding, language);
+        return merged;
     }
 
     /// <summary>

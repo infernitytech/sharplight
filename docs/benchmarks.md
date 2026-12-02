@@ -33902,7 +33902,67 @@ final Gemma run (2 rounds): 4 / 8 rows 62.9 / 65.7 vs 63.8 / 65.2 (same kernels)
 at 3-16 rows) and `MM_BLK=0`; `MatMulTests`, `RowInvarianceTests`, `DualGemmTests`, `FusionTests`, `QuantFormatTests`, `PlainMatvecRowsTests`
 1113 / 0 failed / 1 skipped; `Sharplight.Metal.Tests` 98 / 0 failed.
 
-## 325. Whisper large-v3-turbo on Metal 3.9-4.1x faster (#939): Conv1d as im2col + GEMM, few-row cross attention split over the keys, f16 encoder attention for non-f32 checkpoints — 30 s clip 3.31 → 0.84 s (Q8_0), JFK 11 s 1.63 → 0.40 s; transcribe.cpp 0.96 / 0.45 s on the same GGUF (Apple M6, Metal) (2026-12-02)
+## 325. DSpark / DFlash drafter context pass (#880, follow-up of #741): a 4096-token prompt with deepseek-ai/dspark_qwen3_8b_block7 ran every prompt row through the drafter's 5 layers (attention over the whole cache, MLP) only to keep each layer's context K / V — a context-only graph writes those, "prompt + 1 token" at depth 4096 629-727 → 405-447 ms against 371 ms plain (1.7-1.9x → 1.09-1.2x; llama.cpp HEAD 1.10x) (RTX PRO 6000 Blackwell Max-Q, CUDA) (2026-12-02)
+
+fedora-blackwell: RTX PRO 6000 Blackwell Max-Q (96 GB), GPU shared with other processes during the runs (hence the interleaved A/B).
+Sharplight `c5087b2c` (issue-880). Target Qwen3-8B Q8_0 (llama.cpp `convert_hf_to_gguf.py --outtype q8_0` of Qwen/Qwen3-8B), drafter
+deepseek-ai/dspark_qwen3_8b_block7 as Q8_0 GGUF (llama.cpp 15fcfc735 converter, `--target-model-dir ~/models/hf/Qwen3-0.6B`; 5 layers,
+hidden 4096, MLP 12288, taps of target layers 1 / 9 / 17 / 25 / 33).
+
+**Where the time went.** #741 measured on the RTX PRO 4500: "prompt + 1 token" at depth 4096 527 ms plain, 906 / 910 ms with k = 3 / 7.
+Reproduced here: 396 → 881 ms. Per 512-row prompt chunk (stopwatch around the engine's steps, the drafter's `LastStepPhases`):
+
+| per 512-row chunk | before | context pass |
+|---|---:|---:|
+| target step (with tap capture) | 42-50 ms | 44-45 ms |
+| read the taps back (512 × 5 × 4096 f32 = 42 MB) | 7-11 ms | 3 ms |
+| host copies (row buffer, drafter input rows, clear) | ~15 ms | 0 (straight from the read-back rows) |
+| upload the drafter input | 7-11 ms | ~3 ms |
+| drafter step, GPU | 24 → 53 ms (grows with the cache) | 0.77 ms |
+
+The drafter's graph serves context rows and block rows in one pass (`DflashDraftHead.Build`: every layer reads a = n + flag · (g − n), DSpark
+blends k / v of the layer's own context mix in by the context flag), so a step that only feeds context rows still ran q, the non-causal
+attention over the whole cache (which is why it grew with the depth), o, the MLP and the norms over every row and threw the results away;
+only the cache writes mattered. llama.cpp writes them with a separate injection pass.
+
+**The change.** `DflashDraftHead.BuildContext` builds `WellKnown.DraftContextGraph`: per layer rope(k_norm(wk · g)) and wv · g of the fused
+features (DFlash), or k_norm / rope of the layer's context projections of its own taps mix and the context value (DSpark), written to the same
+cache states; input the target features alone. `MultiSequenceDecoder.Create(contextGraph:)` compiles it in the draft model's state scope
+(`CompiledModel.StateScope`, honoured by `CompilePlaced`): the device providers then hand it the draft model's cache buffers (their shared-state
+table is keyed by scope and `StateDefinition`; plain KV states keep their objects through `MultiSequence.Transform`) and order its runs with
+the draft model's. Kept only when both models sit on one device. `StepContext` packs the step as usual (same paged block tables, which are
+uploaded to both) and runs the context model. `BlockDraftSpeculator` writes runs of more than `ContextFeedRows` = 32 observed rows through it, a
+prompt chunk straight from the read-back rows; verification steps' 1-8 kept rows still ride with the next block. Latent-attention (Mistral
+Large 4) and hyper-connection (DeepSeek-V4) drafters keep the old path (their context rows go through their stages). `SHARPLIGHT_DRAFT_CONTEXT=0`
+turns it off.
+
+**SpecBench** (`--provider cuda --drafts 0,3,7 --depths 46,4096 --reps 5`, two interleaved rounds each; "prompt + 1 token" median ms,
+acceptance unchanged: k = 3 0.51 / 0.53, k = 7 0.34 / 0.33; the k = 7 greedy text of 200 tokens identical to plain decoding in both modes):
+
+| | plain | k = 3 | k = 7 |
+|---|---:|---:|---:|
+| context pass, round 1 | 370 | 436 | 447 |
+| context pass, round 2 | 372 | 405 | 416 |
+| `SHARPLIGHT_DRAFT_CONTEXT=0`, round 1 | 434 | 727 | 630 |
+| `SHARPLIGHT_DRAFT_CONTEXT=0`, round 2 | 374 | 648 | 629 |
+
+Depth 46: 10-12 ms in every mode (the prompt is shorter than the cutoff). Generation at depth 4096 is no slower (k = 3 223-246 tok/s with the
+context pass, 192-217 without; plain 148-150).
+
+**llama.cpp HEAD** (15fcfc735, CUDA, `llama-speculative-simple --spec-type draft-dspark --spec-draft-n-max 7 --temp 0 -ngl 99 -ngld 99 -b 8192
+-ub 512 -fa on`, a 4141-token prompt): "encoded 4141 tokens in 0.412-0.414 s"; `llama-bench -p 4096 -ub 512 -fa 1`: 10933 tok/s = 375 ms
+plain, so its drafter adds ~1.10x, as ours now (1.09-1.2x).
+
+**What remains** (~35-75 ms per 4096 tokens): per chunk ~3 ms reading the taps back to the host and ~3 ms uploading them to the drafter;
+llama.cpp keeps them on the device. Device-to-device tap forwarding between the two compiled models: #950.
+
+**Tests.** `SpeculativeDecodingTests.DflashDrafter_ContextPass_Proposes_DraftGraphDrafts` (100-token prompts in 64-row chunks, three sequences:
+every proposal and the output equal those with `UsesContextPass` false; the mistral4 / dsv4 drafters have no context pass): CPU, Vulkan and
+CUDA pass (tiny DFlash / DFlash2 drafters not present on this host, skipped). `DflashDrafter_Proposes_ReferenceDrafts` and
+`DflashDrafter_GreedyOutput_Matches_NonSpeculativeDecoding` (all DSpark variants) pass on CPU, Vulkan and CUDA (`SHARPLIGHT_TEST_PROVIDER=cuda`);
+`SpeculativeDecodingTests` 112 / 0 failed (75 skipped: models not on this host).
+
+## 326. Whisper large-v3-turbo on Metal 3.9-4.1x faster (#939): Conv1d as im2col + GEMM, few-row cross attention split over the keys, f16 encoder attention for non-f32 checkpoints — 30 s clip 3.31 → 0.84 s (Q8_0), JFK 11 s 1.63 → 0.40 s; transcribe.cpp 0.96 / 0.45 s on the same GGUF (Apple M6, Metal) (2026-12-02)
 
 Apple M6 (12 GPU cores, 16 GB, macOS 27.2), Mac mini of the fleet, GPU reserved for the session. Sharplight main `f029ea42` (before) and
 issue-939 (after). Reference: transcribe.cpp `af4ea6d4` (0.5.2, handy-computer/transcribe.cpp, built on the Mac with cmake + Ninja, Release,

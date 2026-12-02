@@ -19,33 +19,51 @@ internal static class ClapGraph
     public static ComputeGraph BuildAudio(ClapParameters p, Func<string, WeightInfo?> weights)
     {
         var b = new GraphBuilder(AudioEmbedderGraphs.AudioGraph, weights);
-        var x = b.Input(AudioEmbedderGraphs.FeaturesInput, InputRole.Media, DataType.F32, new Shape(p.Frames, p.MelBins));
+        var x = p.Fusion
+            ? b.Input(AudioEmbedderGraphs.FeaturesInput, InputRole.Media, DataType.F32, new Shape(p.Views, p.Frames, p.MelBins))
+            : b.Input(AudioEmbedderGraphs.FeaturesInput, InputRole.Media, DataType.F32, new Shape(p.Frames, p.MelBins));
         long side = p.SpecSize;
         long ratio = p.FrequencyRatio;
         long width = side * ratio;
+        long patch = p.PatchSize;
+        long grid = side / patch;
         using (b.Group("audio.input"))
         {
             // The mel batch normalization (folded into a scale and a shift per mel bin), then the time axis stretched to side · ratio steps.
             x = b.Add(b.Mul(x, b.Weight("audio.batch_norm.scale")), b.Weight("audio.batch_norm.shift"));
+            if (p.Fusion)
+            {
+                // [views, time, mel] -> [time, views · mel]: one interpolation for all views.
+                x = b.Reshape(b.Permute(x, 1, 0, 2), p.Frames, p.Views * p.MelBins);
+            }
+
             if (p.Frames < width)
             {
                 x = b.Emit1("BatchMatMul", [Constant(b, "audio.interpolation", BicubicMatrix(p.Frames, (int)width), (int)width, p.Frames), x]);
             }
 
-            // [time, mel] as [ratio, side, mel] -> [ratio, mel, side] -> the image [ratio · mel, side].
-            x = b.Reshape(x, ratio, side, p.MelBins);
-            x = b.Permute(x, 0, 2, 1);
-            x = b.Reshape(x, side, side);
-            long patch = p.PatchSize;
-            long grid = side / patch;
-            x = b.Reshape(x, grid, patch, grid, patch);
-            x = b.Permute(x, 0, 2, 1, 3);
-            x = b.Reshape(x, grid * grid, patch * patch);
-            x = b.Linear(x, "audio.patch_embed.weight", "audio.patch_embed.bias");
+            if (p.Fusion)
+            {
+                x = b.Permute(b.Reshape(x, width, p.Views, p.MelBins), 1, 0, 2);
+                // [views, time, mel] as [views, ratio, side, mel] -> [views, ratio, mel, side] -> the images [views, ratio · mel, side].
+                var images = b.Reshape(b.Permute(b.Reshape(x, p.Views, ratio, side, p.MelBins), 0, 1, 3, 2), p.Views, side, side);
+                var global = PatchEmbed(b, b.Reshape(b.Slice(images, 0, 0, 1), side, side), patch, grid, "audio.patch_embed.weight", "audio.patch_embed.bias");
+                var local = LocalPatchEmbed(b, b.Slice(images, 0, 1, p.Views - 1), p.Views - 1, side, patch, grid, p.EmbedDim);
+                x = Fuse(b, global, local, grid * grid);
+            }
+            else
+            {
+                // [time, mel] as [ratio, side, mel] -> [ratio, mel, side] -> the image [ratio · mel, side].
+                x = b.Reshape(x, ratio, side, p.MelBins);
+                x = b.Permute(x, 0, 2, 1);
+                x = b.Reshape(x, side, side);
+                x = PatchEmbed(b, x, patch, grid, "audio.patch_embed.weight", "audio.patch_embed.bias");
+            }
+
             x = TowerBlocks.LayerNorm(b, x, "audio.patch_norm", p.AudioEps);
         }
 
-        long resolution = grid0(p);
+        long resolution = grid;
         int channels = p.EmbedDim;
         for (int stage = 0; stage < p.Depths.Length; stage++)
         {
@@ -81,8 +99,6 @@ internal static class ClapGraph
         }
 
         return b.Build();
-
-        static long grid0(ClapParameters q) => q.SpecSize / q.PatchSize;
     }
 
     /// <summary>Builds the text graph: <c>tokens</c> and <c>positions</c> [T] to the embedding.</summary>
@@ -128,6 +144,49 @@ internal static class ClapGraph
         }
 
         return b.Build();
+    }
+
+    // The patch convolution of an image [side, side] as a matrix product: [grid², patch²] patches (row-major over the grid) -> [grid², channels].
+    private static Value PatchEmbed(GraphBuilder b, Value image, long patch, long grid, string weight, string bias)
+    {
+        var x = b.Reshape(image, grid, patch, grid, patch);
+        x = b.Permute(x, 0, 2, 1, 3);
+        x = b.Reshape(x, grid * grid, patch * patch);
+        return b.Linear(x, weight, bias);
+    }
+
+    // The fusion model's local branch: mel_conv2d (kernel and stride patch × 3·patch) over each crop's image [crops, side, side], the crops' columns side by side
+    // ([grid rows, crops · columns]) and zero-padded to the grid's width, as tokens [grid², channels].
+    private static Value LocalPatchEmbed(GraphBuilder b, Value images, int crops, long side, long patch, long grid, int channels)
+    {
+        long stride = 3 * patch;
+        long columns = side / stride;
+        var x = b.Slice(images, 2, 0, columns * stride);
+        x = b.Reshape(x, crops, grid, patch, columns, stride);
+        x = b.Permute(x, 0, 1, 3, 2, 4);
+        x = b.Reshape(x, crops * grid * columns, patch * stride);
+        x = b.Linear(x, "audio.fusion.mel_conv.weight", "audio.fusion.mel_conv.bias");
+        x = b.Reshape(b.Permute(b.Reshape(x, crops, grid, columns, channels), 1, 0, 2, 3), grid, crops * columns, channels);
+        long pad = grid - (crops * columns);
+        if (pad > 0)
+        {
+            x = b.Concat(1, x, Constant(b, "audio.fusion.local_pad", new float[grid * pad * channels], grid, pad, channels));
+        }
+
+        return b.Reshape(x, grid * grid, channels);
+    }
+
+    // The attentional feature fusion (AFF, 1 × 1 convolutions with their batch norms folded): w = sigmoid(local_att(g + l) + global_att(mean of g + l)),
+    // out = 2 g w + 2 l (1 - w) = 2 (l + w (g - l)).
+    private static Value Fuse(GraphBuilder b, Value global, Value local, long tokens)
+    {
+        var sum = b.Add(global, local);
+        Value Branch(Value x, string n) => b.Linear(b.Unary("Relu", b.Linear(x, n + ".1.weight", n + ".1.bias")), n + ".2.weight", n + ".2.bias");
+        var ones = new float[tokens];
+        Array.Fill(ones, 1f);
+        var mean = b.Emit1("BatchMatMul", [Constant(b, "audio.fusion.pool", ones, 1, (int)tokens), sum], Attributes.From(("alpha", 1f / tokens)));
+        var weight = b.Unary("Sigmoid", b.Add(Branch(sum, "audio.fusion.local"), Branch(mean, "audio.fusion.global")));
+        return b.Scale(b.Add(local, b.Mul(weight, b.Sub(global, local))), 2f);
     }
 
     // One Swin block: pre-norm window attention (cyclically shifted for odd blocks, masked so that wrapped-around tokens do not attend to each other) and the MLP.

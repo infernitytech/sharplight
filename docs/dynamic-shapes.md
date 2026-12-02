@@ -140,7 +140,8 @@ symbol `image_pixels_*`, bounded by `MaxImagePixels`) and the op also publishes 
 shape uses: the translator marks the value (`TranslatedTensor.ImageSides`), lets only layout-independent consumers through
 (Identity, Cast, unary ops, binary ops with a scalar or 1-D constant) and gives a graph output an `OnnxOutputLayout` with
 `OuterSymbols`, whose `OnnxShape(irShape, run.Symbols)` restores `[h, w, c]`. The codecs are in `Sharplight.ImageCodecs`
-(a leaf project the CPU provider references), so the core only knows the format-neutral `ImageDecode` op.
+(a leaf project), so the core only knows the format-neutral `ImageDecode` op; the CPU provider decodes through the hook
+`ImageDecodeKernel.Decoder`, which `Sharplight.Import.Onnx` sets to the codecs (`OnnxImageDecoding.Register()`, #933).
 
 Detection post-processing often adds a leading unit dimension (`[1, nbox, 4]`). Because a symbolic dim must be
 outermost, the translator keeps such tensors as `[nbox, 4]` and records the leading unit dims (`TranslatedTensor`).
