@@ -11,9 +11,11 @@ namespace Sharplight.Tokenizers.Spm;
 /// </summary>
 internal sealed class RankedBpeTokenizer : ByteFallbackTokenizer
 {
+    // Names llama.cpp treats as end-of-generation tokens. Gemma 4 ends its turn after a tool call with <|tool_response> (#703).
     private static readonly string[] EogNames =
     [
         "<|eot_id|>", "<|eot|>", "<|im_end|>", "<|end|>", "<end_of_turn>", "<turn|>", "<|endoftext|>", "</s>", "<eos>", "<|end_of_text|>", "[EOS]",
+        "<|tool_response>",
     ];
 
     private readonly Dictionary<string, int> _toId = new(StringComparer.Ordinal);

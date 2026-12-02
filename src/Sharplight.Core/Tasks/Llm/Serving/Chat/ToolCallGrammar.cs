@@ -6,12 +6,13 @@ namespace Sharplight.Llm.Serving.Chat;
 /// <summary>
 /// Grammar for tool calls in a model family's syntax (<see cref="IToolCallFormat"/>): the call object
 /// <c>{"name": "&lt;tool&gt;", "arguments": {..}}</c> with the arguments constrained by the tool's parameter schema, wrapped
-/// the way the format writes it. Only the built-in formats are known; others are not constrained.
+/// the way the format writes it (Gemma 4: <c>call:NAME{..}</c> in its own value notation, <see cref="Gemma4ArgumentGrammar"/>). Only the built-in formats are known; others are not constrained.
 /// </summary>
 internal static class ToolCallGrammar
 {
     /// <summary>Marker texts that may be single special tokens in a vocabulary and must stay producible under a grammar.</summary>
-    public static IReadOnlyList<string> Markers { get; } = ["<tool_call>", "</tool_call>", "[TOOL_CALLS]", "<|python_tag|>", "<think>", "</think>"];
+    public static IReadOnlyList<string> Markers { get; } =
+        ["<tool_call>", "</tool_call>", "[TOOL_CALLS]", "<|python_tag|>", "<think>", "</think>", "<|tool_call>", "<tool_call|>", Gemma4Values.Quote];
 
     /// <summary>One or more calls in <paramref name="format"/>, or null when the format is not a built-in one.</summary>
     /// <param name="builder">Receives the rules.</param>
@@ -46,6 +47,16 @@ internal static class ToolCallGrammar
             {
                 var call = Call(builder, tools, "parameters");
                 return afterStartMarker ? GrammarExpr.Seq(ws, call) : GrammarExpr.Seq(GrammarExpr.Optional(lit("<|python_tag|>")), call);
+            }
+
+            case "gemma4":
+            {
+                // One block per call, written back to back: <|tool_call>call:NAME{args}<tool_call|>, arguments in Gemma 4 notation.
+                var arguments = new Gemma4ArgumentGrammar(builder);
+                var call = GrammarExpr.Choice(tools.Select(t => GrammarExpr.Seq(lit("call:" + t.Name), arguments.Arguments(t.ParametersJson))));
+                var rest = GrammarExpr.Seq(call, lit("<tool_call|>"));
+                var block = GrammarExpr.Seq(lit("<|tool_call>"), rest);
+                return GrammarExpr.Seq(afterStartMarker ? rest : block, GrammarExpr.Star(block));
             }
 
             default:

@@ -832,7 +832,10 @@ CUDA results that leave the context unusable: 46, 214, 700, 702, 714-719, 999). 
 (`device_lost` when the request was rejected).
 
 On top of the engine, `ModelService` is the chat layer: it renders messages and tools through the chat template, parses
-reasoning blocks and tool calls out of the output (`ToolCallFormats`) and returns typed events.
+reasoning blocks and tool calls out of the output (`ToolCallFormats`, picked from the chat template: Hermes / Qwen `<tool_call>`,
+Mistral `[TOOL_CALLS]`, Llama 3 `<|python_tag|>`, Gemma 4 `<|tool_call>call:name{...}<tool_call|>` with arguments in Gemma 4's
+own notation, converted to JSON by `Gemma4Values`) and returns typed events. Gemma 4 may start a call inside its open thought
+channel: the call's start marker then ends the reasoning (`ReasoningMarkers.EndsAtToolCall`).
 
 ```csharp
 var service = new ModelService(engine, model.ChatTemplate, new ModelServiceOptions { ModelName = "qwen3" });
@@ -873,7 +876,9 @@ The chat layer does this for you: `ChatRequest.ResponseFormat = OutputFormat.Jso
 to the model's tool-call syntax and each tool's parameter schema when the call is forced (`ToolChoiceMode.Required` /
 `Function`) or the tool is `Strict` (then the grammar starts at the call marker, plain answers stay free). Supported
 JSON-schema subset: see `JsonSchemaCompiler` (types, properties/required in order, enums/consts, anyOf/oneOf/allOf, local
-`$ref` incl. recursion, array bounds, string lengths, patterns, common formats).
+`$ref` incl. recursion, array bounds, string lengths, patterns, common formats). Gemma 4's arguments follow the same schema in its
+notation (`Gemma4ArgumentGrammar`: members sorted by lower-case name as its template writes them, required / optional, types, enums,
+anyOf / oneOf, local `$ref`, array items; bounds and patterns are not enforced).
 
 ### Speculative decoding
 
