@@ -46,6 +46,12 @@ internal static class ModelInspector
 
             string kind = KindOf(definition.Description.Kind, graphs, definition.Name, definition.Metadata.TryGetValue(CanonicalKeys.Name, out var general) ? general as string : null,
                 definition.Metadata.ContainsKey(CanonicalKeys.LateInteractionQueryMarker) || definition.Metadata.ContainsKey(CanonicalKeys.LateInteractionImagePrompt), ClassifierLabelsOf(definition));
+            if (kind == ModelKinds.TextGeneration && graphs.Contains(AudioEncodeGraph) && graphs.Contains(WellKnown.DecodeMultimodalGraph))
+            {
+                // A package built with a chat audio tower (MiniCPM-o's audio GGUF as the audio auxiliary): LlmModel.SupportsAudio.
+                capabilities |= ModelCapabilities.AudioInput;
+            }
+
             if (kind is ModelKindCatalog.Embeddings or ModelKinds.MultiVectorEmbedding or ModelKinds.SparseEmbedding)
             {
                 capabilities = (capabilities & ~ModelCapabilities.Chat) | ModelCapabilities.Embedding;
@@ -60,6 +66,9 @@ internal static class ModelInspector
             return new InspectedModel(ModelCapabilities.None, null, null, ModelKinds.TextGeneration, KindInferred: true, Precompiled: []);
         }
     }
+
+    /// <summary>The graph of a chat audio tower (the engine's internal <c>ChunkedAudioTowerGraph.AudioEncodeGraph</c>).</summary>
+    private const string AudioEncodeGraph = "audio_encode";
 
     /// <summary>The task names of <c>name=prompt</c> entries (<see cref="CanonicalKeys.RecognitionTasks"/>), in order.</summary>
     private static IReadOnlyList<string> TaskNames(IReadOnlyList<string> entries)

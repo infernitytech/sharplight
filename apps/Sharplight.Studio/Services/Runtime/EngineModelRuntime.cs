@@ -536,7 +536,7 @@ internal sealed class EngineModelRuntime : IModelRuntime
             DisabledFeatures = CompileDisabledFeatures(disabled, settings),
             BlockScaledFp8 = settings.BlockScaledFp8,
             AllowReducedPrecision = settings.AllowReducedPrecision,
-            Auxiliary = request.Projector is { } projector ? new Dictionary<string, string> { [AuxiliaryRoles.Mmproj] = projector } : [],
+            Auxiliary = ChatAuxiliary(request),
             Log = LoadLog(model.OnLoadMessage),
             Progress = new SynchronousProgress<LoadProgress>(model.OnLoadProgress),
             CancellationToken = model.Abandon.Token,
@@ -557,8 +557,26 @@ internal sealed class EngineModelRuntime : IModelRuntime
             Speculator = settings.NgramDraftTokens > 0 ? _ => new NgramSpeculator(settings.NgramDraftTokens) : null,
             MtpDraftTokens = settings.MtpDraftTokens,
             Service = new ModelServiceOptions { DefaultMaxTokens = 0, ImageDecoder = ChatRequestMapper.DecodeImage },
+            // A chat audio tower (the request's audio auxiliary, or the one the importer finds beside the GGUF) is loaded for audio parts.
+            AudioInput = true,
         };
         return new LlmChatModelLoader(_engine.Loader, id, request.Path, load, chat);
+    }
+
+    /// <summary>
+    /// The auxiliary files of a chat load by role: the request's own (<see cref="ModelLoadRequest.Auxiliary"/>, e.g. the MiniCPM-o
+    /// <see cref="AuxiliaryRoles.Audio"/> tower) and the vision projector (<see cref="ModelLoadRequest.Projector"/>). Roles left out are filled by the
+    /// engine with the companions the importer finds beside the model.
+    /// </summary>
+    internal static Dictionary<string, string> ChatAuxiliary(ModelLoadRequest request)
+    {
+        var auxiliary = (request.Auxiliary ?? []).ToDictionary(entry => entry.Role, entry => entry.Path, StringComparer.Ordinal);
+        if (request.Projector is { } projector)
+        {
+            auxiliary[AuxiliaryRoles.Mmproj] = projector;
+        }
+
+        return auxiliary;
     }
 
     /// <summary>

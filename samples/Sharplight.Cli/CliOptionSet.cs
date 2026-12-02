@@ -64,6 +64,21 @@ internal sealed class CliOptionSet(SampleRuntime sampleRuntime)
         DefaultValueFactory = _ => [],
     };
 
+    private readonly Option<string[]> _audio = new("--audio")
+    {
+        HelpName = "file",
+        Description = "Recording (WAV) to put in the user message after the prompt; repeatable. For models with chat audio input (MiniCPM-o 4.5, "
+            + "whose audio GGUF is found in audio/ beside the text GGUF or given with --audio-tower); runs through the serving engine with the chat template.",
+        AllowMultipleArgumentsPerToken = false,
+        DefaultValueFactory = _ => [],
+    };
+
+    private readonly Option<string?> _audioTower = new("--audio-tower")
+    {
+        HelpName = "file",
+        Description = "Chat audio tower file (the 'audio' auxiliary: MiniCPM-o's audio GGUF) when it is not found beside the model.",
+    };
+
     private readonly Option<int?> _imageMinTokens = OptionFactory.OptionalInteger("--image-min-tokens", "Minimum tokens per image; smaller images are upsized.", helpName: "tokens");
 
     private readonly Option<int?> _imageMaxTokens = OptionFactory.OptionalInteger("--image-max-tokens", "Maximum tokens per image; larger images are resized to fit.", helpName: "tokens");
@@ -159,6 +174,8 @@ internal sealed class CliOptionSet(SampleRuntime sampleRuntime)
         command.Options.Add(_mmproj);
         command.Options.Add(_draft);
         command.Options.Add(_images);
+        command.Options.Add(_audio);
+        command.Options.Add(_audioTower);
         command.Options.Add(_imageMinTokens);
         command.Options.Add(_imageMaxTokens);
         command.Options.Add(_save);
@@ -195,7 +212,12 @@ internal sealed class CliOptionSet(SampleRuntime sampleRuntime)
             result.AddError("--remote-only needs --workers.");
         }
 
-        if (HasAny(result, _bench, _logits, _trace, _save, _mmproj, _draft, _images) && result.GetValue(_model) is null)
+        if ((result.GetValue(_audio) ?? []).Length > 0 && HasAny(result, _bench, _logits, _trace))
+        {
+            result.AddError("--audio cannot be combined with --bench, --logits or --trace.");
+        }
+
+        if (HasAny(result, _bench, _logits, _trace, _save, _mmproj, _draft, _images, _audio, _audioTower) && result.GetValue(_model) is null)
         {
             result.AddError("A model is required for this command.");
         }
@@ -235,6 +257,8 @@ internal sealed class CliOptionSet(SampleRuntime sampleRuntime)
             parseResult.GetValue(_draft),
             parseResult.GetValue(_images) ?? [],
             imageTokens,
+            parseResult.GetValue(_audio) ?? [],
+            parseResult.GetValue(_audioTower),
             parseResult.GetValue(_save),
             parseResult.GetValue(_bench),
             parseResult.GetValue(_logits),

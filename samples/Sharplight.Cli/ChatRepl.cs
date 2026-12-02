@@ -19,15 +19,19 @@ internal sealed class ChatRepl(SampleRuntime sampleRuntime, RunSettings settings
     private const string UserPrompt = ">>> ";
     private const string ExitCommand = "/bye";
     private const string ClearCommand = "/clear";
+    private const string AudioCommand = "/audio ";
     private const string Dim = "\e[2m";
     private const string Normal = "\e[0m";
     private const int ChatSlots = 2;
 
     private readonly bool _interactiveOutput = !Console.IsOutputRedirected;
     private readonly List<ChatTurn> _history = [];
+    private readonly List<Audio.AudioBuffer> _pendingAudio = [];
 
     public async Task RunAsync(string modelPath, CancellationToken cancellationToken)
     {
+        // Recordings are read before the (slow) model load so a bad path fails fast.
+        _pendingAudio.AddRange(AudioChat.LoadRecordings(settings.AudioPaths));
         var runtime = settings.Runtime;
         var services = new ServiceCollection();
         sampleRuntime.AddSharedServices(services);
@@ -53,6 +57,7 @@ internal sealed class ChatRepl(SampleRuntime sampleRuntime, RunSettings settings
                 Slots = ChatSlots,
                 KvCacheTokens = runtime.ContextLength,
                 Lazy = true,
+                Auxiliary = settings.AudioTowerPath is { } tower ? new Dictionary<string, string> { [Vision.AuxiliaryRoles.Audio] = tower } : null,
             });
             options.Defaults.ReducedPrecision = runtime.ReducedPrecision;
             options.Defaults.MatrixPrecision = runtime.MatrixPrecision ?? options.Defaults.MatrixPrecision;
@@ -76,6 +81,11 @@ internal sealed class ChatRepl(SampleRuntime sampleRuntime, RunSettings settings
         if (!service.HasChatTemplate)
         {
             throw new SampleException("The model has no chat template; it cannot be used for chat.");
+        }
+
+        if (_pendingAudio.Count > 0 && !service.SupportsAudio)
+        {
+            throw new SampleException(NoAudioMessage);
         }
 
         StartConversation();
@@ -116,10 +126,39 @@ internal sealed class ChatRepl(SampleRuntime sampleRuntime, RunSettings settings
                 continue;
             }
 
+            if (line.StartsWith(AudioCommand, StringComparison.Ordinal))
+            {
+                AttachAudio(service, line[AudioCommand.Length..].Trim());
+                continue;
+            }
+
             if (line.Trim().Length > 0)
             {
                 await AnswerAsync(service, line, cancellationToken);
             }
+        }
+    }
+
+    private const string NoAudioMessage = "The model takes no audio input (for MiniCPM-o GGUFs put the audio GGUF in audio/ beside the text GGUF or pass --audio-tower).";
+
+    /// <summary>Reads a recording for the next message (<c>/audio FILE</c>); errors are reported and the chat goes on.</summary>
+    private void AttachAudio(ModelService service, string path)
+    {
+        if (!service.SupportsAudio)
+        {
+            Console.Error.WriteLine($"error: {NoAudioMessage}");
+            return;
+        }
+
+        try
+        {
+            var recording = AudioChat.LoadRecordings([path.Trim('"')])[0];
+            _pendingAudio.Add(recording);
+            Console.Error.WriteLine($"[{_pendingAudio.Count} recording(s) attached to the next message, this one {recording.Duration.TotalSeconds:F1} s]");
+        }
+        catch (SampleException error)
+        {
+            Console.Error.WriteLine($"error: {error.Message}");
         }
     }
 
@@ -134,7 +173,8 @@ internal sealed class ChatRepl(SampleRuntime sampleRuntime, RunSettings settings
 
     private async Task AnswerAsync(ModelService service, string message, CancellationToken cancellationToken)
     {
-        _history.Add(new ChatTurn("user", message));
+        _history.Add(_pendingAudio.Count > 0 ? AudioChat.UserTurn(message, [], _pendingAudio) : new ChatTurn("user", message));
+        _pendingAudio.Clear();
         var request = new ChatRequest
         {
             Messages = [.. _history],

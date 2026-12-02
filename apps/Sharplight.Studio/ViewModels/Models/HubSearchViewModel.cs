@@ -882,7 +882,7 @@ internal sealed partial class HubSearchViewModel : ObservableObject
                 return;
             }
 
-            // The header is the language model's; a vision projector downloaded with it counts as weights, as DownloadEstimate counts it.
+            // The header is the language model's; a vision projector or audio tower downloaded with it counts as weights, as DownloadEstimate counts it.
             footprint = footprint with { WeightBytes = footprint.WeightBytes + ProjectorBytes(details.Repository, variant.Info) };
             memory ??= await _advisor.GetMemoryAsync(cancellationToken);
             if (cancellationToken.IsCancellationRequested)
@@ -900,10 +900,12 @@ internal sealed partial class HubSearchViewModel : ObservableObject
         }
     }
 
-    /// <summary>The bytes of a variant's download beyond its model file(s): its vision projector, 0 without one or when sizes are missing.</summary>
+    /// <summary>
+    /// The bytes of a variant's download beyond its model file(s): its vision projector and chat audio tower, 0 without them or when sizes are missing.
+    /// </summary>
     private static long ProjectorBytes(HubRepository repository, VariantInfo variant)
     {
-        if (!variant.HasProjector)
+        if (!variant.HasProjector && !variant.HasAudioTower)
         {
             return 0;
         }

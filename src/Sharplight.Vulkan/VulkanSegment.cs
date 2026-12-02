@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using Sharplight.Graph;
+using Sharplight.Models;
 using Sharplight.Runtime;
 using Sharplight.Runtime.Experts;
 using Sharplight.Shaders.Lowering;
@@ -273,7 +274,7 @@ public sealed unsafe class VulkanSegment : IStreamedSegment, IPartialOutputSegme
                     banks ??= StreamedExpertBanks.Of(segment);
                     // Constants baked into the graph (InitialData, e.g. Engram's token map) have no WeightInfo.
                     if (b.Weight is { } streamed && banks.TryGetValue(streamed, out int experts) && b.Repack == WeightRepack.None && b.InitialData is null
-                        && streamed.Source.TryGetPointer() != 0 && b.Bytes == streamed.ByteSize && b.Bytes % experts == 0)
+                        && b.Bytes == streamed.ByteSize && b.Bytes % experts == 0 && WeightSourceMemory.HasPartPointers(streamed.Source, experts))
                     {
                         _streamedBanks[b] = experts;
                     }
@@ -431,11 +432,11 @@ public sealed unsafe class VulkanSegment : IStreamedSegment, IPartialOutputSegme
     /// the rows past the slots, which stay zero. Returns the bytes newly allocated (the banks' sources are imported
     /// before).
     /// </summary>
-    /// <exception cref="NotSupportedException">The weight is repacked or not memory-mapped.</exception>
+    /// <exception cref="NotSupportedException">The weight is repacked or its experts are not memory-mapped.</exception>
     private long AllocateSparseWeight(BufferDecl b, SparseExpertLayout sparse, object scope)
     {
-        nint source = b.Repack == WeightRepack.None && b.InitialData is null ? b.Weight!.Source.TryGetPointer() : 0;
-        if (source == 0 || b.Bytes % sparse.Experts != 0 || b.Bytes != b.Weight!.ByteSize)
+        if (b.Repack != WeightRepack.None || b.InitialData is not null || b.Bytes % sparse.Experts != 0 || b.Bytes != b.Weight!.ByteSize
+            || !WeightSourceMemory.HasPartPointers(b.Weight.Source, sparse.Experts))
         {
             throw new NotSupportedException($"Sparse expert streaming: {b.Name} is repacked or not memory-mapped.");
         }
@@ -459,17 +460,52 @@ public sealed unsafe class VulkanSegment : IStreamedSegment, IPartialOutputSegme
         return allocated ? (long)size : 0;
     }
 
-    /// <summary>Imports the mapped source of a weight stored as is (<see cref="VulkanDevice.HostImports"/>); false when it is not imported.</summary>
+    /// <summary>
+    /// Imports the mapped source of a weight stored as is (<see cref="VulkanDevice.HostImports"/>), for a piece of rows of every expert of a
+    /// split bank the bank it was cut from (<see cref="WeightSourceMemory.TryGetHostRange"/>: one import shared by its pieces); false when
+    /// it is not imported.
+    /// </summary>
     private bool TryImportSource(BufferDecl b)
     {
-        nint source = b.Repack == WeightRepack.None && b.InitialData is null ? b.Weight?.Source.TryGetPointer() ?? 0 : 0;
-        if (source == 0 || _dev.HostImports is not { } imports || !imports.TryImport((byte*)source, b.Bytes))
+        if (b.Repack != WeightRepack.None || b.InitialData is not null || b.Weight?.Source is not { } weightSource
+            || !WeightSourceMemory.TryGetHostRange(weightSource, out nint source, out long bytes))
+        {
+            return false;
+        }
+
+        if (weightSource.TryGetPointer() != 0)
+        {
+            bytes = b.Bytes;
+        }
+
+        if (_dev.HostImports is not { } imports || !imports.TryImport((byte*)source, bytes))
         {
             return false;
         }
 
         _imports.Add(source);
         return true;
+    }
+
+    /// <summary>
+    /// Queues the copy of experts [<paramref name="first"/>, + <paramref name="count"/>) of an expert bank of <paramref name="experts"/> experts
+    /// to <paramref name="destinationOffset"/> of <paramref name="destination"/>: one range of a mapped bank, or each expert's rows of a piece of
+    /// rows of every expert (#768, <see cref="WeightSourceMemory.PartPointer"/>) from where they lie in the bank.
+    /// </summary>
+    private static void UploadExperts(WeightUploader uploader, BufferDecl b, int experts, int first, int count, Allocation destination, ulong destinationOffset)
+    {
+        long expertBytes = b.Bytes / experts;
+        var source = b.Weight!.Source;
+        if (source.TryGetPointer() != 0)
+        {
+            uploader.UploadRange(b, first * expertBytes, count * expertBytes, destination, destinationOffset);
+            return;
+        }
+
+        for (int e = 0; e < count; e++)
+        {
+            uploader.UploadHost((byte*)WeightSourceMemory.PartPointer(source, first + e, experts), expertBytes, destination, destinationOffset + (ulong)(e * expertBytes));
+        }
     }
 
     /// <summary>
@@ -504,7 +540,7 @@ public sealed unsafe class VulkanSegment : IStreamedSegment, IPartialOutputSegme
                         run++;
                     }
 
-                    uploader.UploadRange(b, selected[slot] * expertBytes, run * expertBytes, _alloc[b], (ulong)(slot * expertBytes));
+                    UploadExperts(uploader, b, (int)(b.Bytes / expertBytes), selected[slot], run, _alloc[b], (ulong)(slot * expertBytes));
                     slot += run - 1;
                 }
             }
@@ -839,7 +875,7 @@ public sealed unsafe class VulkanSegment : IStreamedSegment, IPartialOutputSegme
                     continue;
                 }
 
-                if (usedExperts is null || !_streamedBanks.TryGetValue(buffer, out int experts))
+                if (!_streamedBanks.TryGetValue(buffer, out int experts) || usedExperts is null && buffer.Weight!.Source.TryGetPointer() != 0)
                 {
                     uploader.Upload(buffer, _alloc[buffer]);
                     total += buffer.Bytes;
@@ -847,6 +883,14 @@ public sealed unsafe class VulkanSegment : IStreamedSegment, IPartialOutputSegme
                 }
 
                 long expertBytes = buffer.Bytes / experts;
+                if (usedExperts is null)
+                {
+                    // A piece of rows of every expert (#768), read expert by expert from the mapped bank.
+                    UploadExperts(uploader, buffer, experts, 0, experts, _alloc[buffer], 0);
+                    total += buffer.Bytes;
+                    continue;
+                }
+
                 for (int e = 0; e < experts; e++)
                 {
                     int run = 0;
@@ -857,7 +901,7 @@ public sealed unsafe class VulkanSegment : IStreamedSegment, IPartialOutputSegme
 
                     if (run > 0)
                     {
-                        uploader.UploadRange(buffer, e * expertBytes, run * expertBytes, _alloc[buffer], (ulong)(e * expertBytes));
+                        UploadExperts(uploader, buffer, experts, e, run, _alloc[buffer], (ulong)(e * expertBytes));
                         total += run * expertBytes;
                         e += run;
                     }

@@ -44,7 +44,7 @@ public static class ModelFileSelector
     public static ModelFormat? DetectFormat(IEnumerable<string> paths)
     {
         var list = paths.ToList();
-        if (list.Any(IsGgufModel))
+        if (GgufModels(list).Count > 0)
         {
             return ModelFormat.Gguf;
         }
@@ -171,6 +171,25 @@ public static class ModelFileSelector
     private static bool IsGgufModel(string path)
         => GgufFileName.IsGguf(path) && !GgufFileName.IsProjector(path) && !GgufFileName.IsDraft(path) && !GgufFileName.IsImportanceMatrix(path);
 
+    /// <summary>The GGUF language models of a repository: <see cref="IsGgufModel"/> files that are not chat audio towers.</summary>
+    private static List<string> GgufModels(IReadOnlyList<string> paths)
+    {
+        var towers = AudioTowers(paths).ToHashSet(StringComparer.Ordinal);
+        return [.. paths.Where(path => IsGgufModel(path) && !towers.Contains(path))];
+    }
+
+    /// <summary>
+    /// The chat audio towers among a repository's GGUF files: those in an <c>audio/</c> directory, and those with "audio" in the name when the repository also has
+    /// other models (a repository of only audio-named files, such as Qwen2-Audio, holds models).
+    /// </summary>
+    private static List<string> AudioTowers(IReadOnlyList<string> paths)
+    {
+        var candidates = paths.Where(IsGgufModel).ToList();
+        var inFolder = candidates.Where(GgufFileName.InAudioDirectory).ToList();
+        var named = candidates.Where(path => !GgufFileName.InAudioDirectory(path) && GgufFileName.HasAudioName(path)).ToList();
+        return candidates.Count > inFolder.Count + named.Count ? [.. inFolder, .. named] : inFolder;
+    }
+
     private static bool IsCheckpoint(IReadOnlyList<string> paths)
     {
         var root = paths.Where(IsRootFile).ToList();
@@ -195,7 +214,13 @@ public static class ModelFileSelector
             files.Add(projector);
         }
 
-        return new ModelSelection(ModelFormat.Gguf, chosen.Label, files, primary, projector?.Path);
+        var audio = SelectAudioTower(repository);
+        if (audio is not null)
+        {
+            files.Add(audio);
+        }
+
+        return new ModelSelection(ModelFormat.Gguf, chosen.Label, files, primary, projector?.Path) { AudioPath = audio?.Path };
     }
 
     /// <summary>Returns the first shard after checking that every shard of a split model is present.</summary>
@@ -215,6 +240,13 @@ public static class ModelFileSelector
         }
 
         return shards.First(shard => shard.Shard?.Index == 1).Path;
+    }
+
+    /// <summary>The repository's chat audio tower (the first by path when there are several), or null.</summary>
+    private static HubFile? SelectAudioTower(HubRepository repository)
+    {
+        var towers = AudioTowers(repository.Files.Select(file => file.Path).ToList()).ToHashSet(StringComparer.Ordinal);
+        return repository.Files.Where(file => towers.Contains(file.Path)).OrderBy(file => file.Path, StringComparer.Ordinal).FirstOrDefault();
     }
 
     private static HubFile? SelectProjector(HubRepository repository, string modelPath)
@@ -280,7 +312,7 @@ public static class ModelFileSelector
     /// <summary>Groups GGUF model files (shards together) and labels each group with its quantization, falling back to file names when labels collide.</summary>
     private static List<GgufVariant> GgufVariants(IReadOnlyList<string> paths)
     {
-        var groups = paths.Where(IsGgufModel)
+        var groups = GgufModels(paths)
             .GroupBy(GgufFileName.ModelKey, StringComparer.Ordinal)
             .Select(group => (Key: group.Key, Paths: group.Order(StringComparer.Ordinal).ToList(), Label: GgufFileName.QuantLabel(group.First())))
             .ToList();
