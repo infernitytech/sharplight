@@ -1180,6 +1180,17 @@ var people = await gliner.ExtractAsync(["Tim Cook became CEO of Apple in 2011."]
 // people[0].Entities: person "Tim Cook" [0, 8), organization "Apple" [23, 28), date "2011" [32, 36)
 ```
 
+Bi-encoder GLiNER models (knowledgator/gliner-bi-*, `PrecomputesEntityTypes`) embed the entity types apart from the text, so the
+types can be prepared once and reused for any number of requests:
+
+```csharp
+var types = await gliner.PrepareEntityTypesAsync(["person", "organization", "date"]);
+foreach (var batch in documents.Chunk(32))
+{
+    var found = await gliner.ExtractAsync(batch, types);
+}
+```
+
 An NLI model is both an `ITextClassifier` (its own three labels on premise / hypothesis pairs, `ClassifyPairsAsync`) and an
 `IZeroShotTextClassifier`; rerankers (one-label cross-encoders) are text classifiers too.
 

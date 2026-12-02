@@ -286,7 +286,7 @@ public sealed class AqlmCodebookTests(ITestOutputHelper output)
             {
                 MaxTokens = 260,
                 ContextLength = 260,
-                DisabledFeatures = exactDense ? new HashSet<string> { DeviceFeatures.IntDot } : null,
+                DisabledFeatures = exactDense ? new HashSet<string> { DeviceFeatures.IntDot } : new HashSet<string>(),
             },
             ReservePerDevice = 0,
         });

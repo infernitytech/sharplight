@@ -76,7 +76,7 @@ internal static class HfFp4Weights
                 global = GlobalScale(tensors, stem, consumed);
             }
 
-            converted[stem + ".weight"] = nvfp4 ? Nvfp4(stem + ".weight", codes, scale, global) : Mxfp4(stem + ".weight", codes, scale);
+            converted[stem + ".weight"] = nvfp4 ? Nvfp4(stem + ".weight", codes, scale, global!) : Mxfp4(stem + ".weight", codes, scale);
         }
 
         if (converted.Count == 0)

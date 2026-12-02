@@ -67,7 +67,7 @@ internal sealed unsafe class HostMemoryImports : IDisposable
     /// <param name="bytes">Bytes of the range.</param>
     /// <param name="committed">
     /// The range is memory the process already committed (the expert cache's slots): pinning it adds no memory use, so only an explicit
-    /// <see cref="DeviceMemoryLimits.PinnedHostMemory"/> caps it. It is also written between the copies, so it is imported coherent.
+    /// <see cref="Sharplight.Runtime.DeviceMemoryLimits.PinnedHostMemory"/> caps it. It is also written between the copies, so it is imported coherent.
     /// </param>
     internal bool TryImport(byte* start, long bytes, bool committed = false)
     {

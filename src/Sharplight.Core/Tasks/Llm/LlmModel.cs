@@ -1186,7 +1186,7 @@ public sealed class LlmModel : IDisposable
     }
 
     /// <summary>
-    /// The footprint of a session compiled as <see cref="CreateSession(SessionKvLayout?, string, long?)"/> compiles it: passes of up to
+    /// The footprint of a session compiled as <see cref="CreateSession(SessionKvLayout?, string, long?, int?, bool)"/> compiles it: passes of up to
     /// <paramref name="batchTokens"/> rows, one logits row (InferenceSession binds R = 1; at a batch's rows the logits of a 262K vocabulary
     /// alone are 512 MiB, four times that in the activation bound), the encoder rows of an encoder-decoder model up to a context, and the
     /// one-slot paged caches of <paramref name="layout"/> when it is set.

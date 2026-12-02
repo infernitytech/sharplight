@@ -33,7 +33,7 @@ public sealed partial class GraphLowerer
            && _opt.MaxSharedMemory >= NativeFp4SharedBytes
            && k % 256 == 0 && k <= 65536 && xStride % 4 == 0 && yStride % 2 == 0 && n >= 8 && QuantizedActivationsAllowed(node);
 
-    /// <summary>True when <see cref="UseNativeFp4Gemm"/> holds for the planned matmul <paramref name="p"/>.</summary>
+    /// <summary>True when <see cref="UseNativeFp4Gemm(Node, DataType, long, long, long, long)"/> holds for the planned matmul <paramref name="p"/>.</summary>
     private bool UseNativeFp4Gemm(MatMulPlan p)
         => p.Macros.TryGetValue("Y_STRIDE", out var ys) && UseNativeFp4Gemm(p.Node, p.W.Type, p.N, p.K, p.XStride, long.Parse(ys, CultureInfo.InvariantCulture));
 
@@ -212,7 +212,7 @@ public sealed partial class GraphLowerer
     /// <summary>
     /// True when the expert product <paramref name="node"/> (a MatMulId over [E, <paramref name="n"/>, <paramref name="k"/>] expert stacks
     /// of <paramref name="type"/>, activation rows <paramref name="xStride"/> floats apart) runs on the grouped form of the FP4 GEMM for
-    /// every batch above the per-item matvecs: the conditions of <see cref="UseNativeFp4Gemm"/>.
+    /// every batch above the per-item matvecs: the conditions of <see cref="UseNativeFp4Gemm(Node, DataType, long, long, long, long)"/>.
     /// </summary>
     private bool UseNativeFp4Moe(Node node, DataType type, long n, long k, long xStride)
         => UseNativeFp4Gemm(node, type, n, k, xStride, n) && DiagnosticSwitches.NativeFp4Moe;

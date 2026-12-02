@@ -107,7 +107,7 @@ public class GotOcr2Tests
         var (maxAbs, maxRel, rms) = Env.Compare(actual, expected);
         double refRms = Math.Sqrt(expected.Average(v => (double)v * v));
         TestContext.Current.SendDiagnosticMessage($"{(gpu ? "GPU" : "CPU")}: max abs {maxAbs:g3}, max rel {maxRel:g3}, rms {rms:g3} (reference rms {refRms:g3})");
-        Assert.True(rms < (gpu ? 2e-2 : 1e-4) * refRms, $"rms {rms} vs reference rms {refRms}");
+        Assert.True(rms < (gpu ? 2e-3 : 1e-4) * refRms, $"rms {rms} vs reference rms {refRms}");
     }
 
     [Theory]

@@ -5,7 +5,7 @@ using Sharplight.Runtime;
 namespace Sharplight.Families.Tests;
 
 /// <summary>
-/// The footprint of a single-sequence session (<see cref="LlmModel.EstimateSessionFootprint"/>, what <see cref="LlmModel.EstimateFootprint"/>
+/// The footprint of a single-sequence session (<see cref="LlmModel.EstimateSessionFootprint"/>, what <see cref="M:Sharplight.Llm.LlmModel.EstimateFootprint(System.Int32,System.Nullable{System.Int32},System.Nullable{System.Int64},System.Int32,System.Boolean,System.Nullable{System.Int32},System.Nullable{System.Int32},System.Boolean,System.Nullable{System.Int32})"/>
 /// gives for one slot) on the tiny random Gemma 4 GGUF (<c>gguf/tiny-random-gemma4-vl-f32.gguf</c>, artifact
 /// <c>models/tiny-gemma4-vl-assets-issue-104.tar.gz</c>: 8-key windows on every other layer, a 262,144-token vocabulary): the window layers'
 /// caches are the session's rings, the activation bound counts one logits row (the session binds R = 1) instead of a prompt batch's, and a

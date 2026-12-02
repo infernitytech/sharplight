@@ -36,7 +36,7 @@ internal static class SlideSections
                 continue;
             }
 
-            string text = TextOf(slide.Slide);
+            string text = TextOf(slide.Slide!);
             if (slide.NotesSlidePart?.NotesSlide is { } notes && TextOf(notes) is { Length: > 0 } speaker)
             {
                 text += "\nNotes: " + speaker;

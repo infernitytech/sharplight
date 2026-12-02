@@ -66,7 +66,7 @@ internal sealed class LimiteHfMapping : HfDecoderFamilyMapping
     /// <inheritdoc/>
     protected override void AddHyperParameters(Dictionary<string, object> md, HfConfig c)
     {
-        Validate(c);
+        ValidateConventions(c);
         const string prefix = "decoder.";
         int layers = LayerCount(c);
         var global = IntArray(c, "global_layers") ?? [];
@@ -182,7 +182,7 @@ internal sealed class LimiteHfMapping : HfDecoderFamilyMapping
     }
 
     // The layouts and conventions llama.cpp's converter accepts; anything else would load into a different model.
-    private static void Validate(HfConfig c)
+    private static void ValidateConventions(HfConfig c)
     {
         (string Key, string Value)[] expected =
         [

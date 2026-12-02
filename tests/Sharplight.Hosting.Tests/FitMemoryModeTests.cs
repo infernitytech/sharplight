@@ -5,7 +5,7 @@ using Sharplight.Runtime;
 namespace Sharplight.Hosting.Tests;
 
 /// <summary>
-/// <see cref="IModelHostManager.PlanFit"/> against devices nobody opened yet: their live free memory comes from the provider
+/// <see cref="IModelHostManager.PlanFit(ModelFootprint, string?, bool, bool, FitMemoryMode?)"/> against devices nobody opened yet: their live free memory comes from the provider
 /// (<see cref="IExecutionProvider.QueryMemory"/>), and <see cref="FitMemoryMode.Available"/> counts only that, not the installed memory (#642).
 /// </summary>
 public sealed class FitMemoryModeTests

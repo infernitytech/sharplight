@@ -79,7 +79,7 @@ public sealed unsafe class MappedWeightTests
         var lonely = Weight("lonely", 8192 + 64 + (12 * MiB), 4096);
         var quant3 = Weight("quant3", 12288 + 64 + (12 * MiB), 2 * MiB, WeightRepack.Q8_0Split);
         // Another file: its own run.
-        var other = Weight("other", 0, 2 * MiB, mappingBase: (nint)(1L << 32));
+        var other = Weight("other", 0, 2 * MiB, mappingBase: unchecked((nint)(1L << 32)));
         var constant = new BufferDecl { Id = Interlocked.Increment(ref s_ids), Kind = BufferKind.Weight, Name = "const", Bytes = 64, InitialData = new byte[64] };
 
         var runs = MappedWeightRuns.Plan([dense1, norm0, quant, dense0, norm1, quant2, lonely, quant3, other, constant]);
@@ -90,7 +90,7 @@ public sealed unsafe class MappedWeightTests
         Assert.Equal(runs[norm0], runs[dense0]);
         Assert.Equal((file + (nint)(4096 + 64 + (6 * MiB)), 4096 + (4 * MiB)), runs[norm1]);
         Assert.Equal(runs[norm1], runs[dense1]);
-        Assert.Equal(((nint)(1L << 32), 2 * MiB), runs[other]);
+        Assert.Equal((unchecked((nint)(1L << 32)), 2 * MiB), runs[other]);
     }
 
     /// <summary>A wrapped run is one buffer: runs end before the device's largest buffer (#766), and a weight too large for one alone is copied.</summary>

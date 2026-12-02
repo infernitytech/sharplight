@@ -21,7 +21,7 @@ public sealed class ModelHostingOptions
     public long? Budget { get; set; }
 
     /// <summary>
-    /// Which memory <see cref="IModelHostManager.PlanFit"/> counts as usable when it is not given a mode: <c>installed</c> (default: the
+    /// Which memory <see cref="IModelHostManager.PlanFit(Sharplight.Runtime.ModelFootprint, string?, bool, bool, Fit.FitMemoryMode?)"/> counts as usable when it is not given a mode: <c>installed</c> (default: the
     /// devices' capacity, the whole RAM / VRAM where nothing else is known) or <c>available</c> (only what is free now; see
     /// <see cref="Fit.FitMemoryMode"/>).
     /// </summary>

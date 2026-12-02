@@ -15,6 +15,9 @@ name: Android
 #                                    the arm64 build is tried through the image's ARM translation, as information only; then the sample
 #                                    app's self-test (tools/android-check/sample-app.sh: mnist-12 on a drawn 7, SmolLM2 chat, tok/s)
 #
+# c-api.yml calls this workflow (workflow_call, packages-only: true: build and container only) so that the Android packages that passed
+# the container checks become its c-api-<rid> artifacts, which the release assets and the Sharplight.Native NuGet package take (#799).
+#
 # arm64 system images need an arm64 host with KVM, which GitHub's arm64 runners do not offer, hence the container on the arm64 runner.
 # Steps report as `aot-step <rid> <step>` and the comparisons as `android-check <name>` annotations, readable without a token:
 # bench/arm64/read_ci_results.py --workflow android.yml --aot.
@@ -42,12 +45,19 @@ on:
   schedule:
     - cron: '17 4 * * 1'
   workflow_dispatch:
+  # From c-api.yml (#799): the packages it ships, checked in the containers; the sample app and the emulator only in this workflow's own runs.
+  workflow_call:
+    inputs:
+      packages-only:
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 concurrency:
-  group: android-${{ github.ref }}
+  # github.workflow is the caller's name when c-api.yml calls this workflow, so its call never waits for (or cancels) this workflow's own run.
+  group: ${{ github.workflow }}-android-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
@@ -125,6 +135,13 @@ jobs:
             ${{ runner.temp }}/dist/android-check-*
           if-no-files-found: error
 
+      # The release package alone (+ symbols), named like c-api.yml's: its nuget / publish / prerelease jobs take every c-api-* artifact.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: c-api-${{ matrix.rid }}
+          path: ${{ runner.temp }}/dist/sharplight-c-*.tar.gz
+          if-no-files-found: error
+
   container:
     name: container (${{ matrix.rid }})
     needs: build
@@ -197,6 +214,7 @@ jobs:
 
   sample:
     name: sample app (APK)
+    if: ${{ !inputs.packages-only }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -237,7 +255,7 @@ jobs:
   emulator:
     name: emulator (x86_64)
     needs: [build, sample]
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && !inputs.packages-only }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
