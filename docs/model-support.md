@@ -2692,6 +2692,17 @@ the next partial) and `Final` (confirmed text, appended; texts carry their leadi
   frames with Mimi (128 frames of encoder context, as the conversation does) and steps them through the temporal transformer; a word is final when the next
   word's end-of-padding token arrives (or the audio ends), the word in progress is the partial text. Windows are cut like `TranscribeAsync`'s (the session's
   frames less the padding), so the words and their times equal the whole recording's.
+  Voxtral Realtime (`CausalAudioSpeechRecognizer`, #1043, section 13.3) runs its causal tower incrementally: each whole 80 ms step of new audio becomes
+  log-mel frames (centered frames with the fixed peak are local, so frames of a piece of the padded window equal the whole window's), the stem graph
+  `audio_encode_stem` (the two causal convolutions; four frames of left context, its first two rows dropped) and the stream graph `audio_encode_stream`
+  (each layer writes the new rows' rotated keys and values into f32 states of a window's 3000 rows and attends over them by the same row spans as the
+  one-pass graph; ~1.6 GB for the 4B), then the decoder steps once per new row (prompt = start token + 38 pads once 39 rows are in). Text trails the audio
+  by the delay (480 ms). A word starts with its `[STREAMING_WORD]` marker and is final once the next marker arrives; its time is the marker's step less the
+  delay, its end after its last text token's step (`TranscribeAsync`'s segments carry the same words since #1043). Windows are cut and padded like
+  `TranscribeAsync`'s (32 silent steps before, delay + 11 after), so live words, times and text equal the whole recording's: checked on jfk.wav and the
+  LibriSpeech clip with the real checkpoint on the CPU, and on three copies of the clip (two windows) with a tiny random checkpoint
+  (`tests/Sharplight.Speech.Tests/tools/make_tiny_voxtral_realtime.py`, `VoxtralRealtimeLiveTests`). The incremental rows differ from the one-pass rows
+  only by matrix-product blocking (≤ 1.5e-6 relative on the CPU). Packages written before #1043 lack the two graphs and re-decode (below).
   Nemotron 3.5 ASR streaming (#961, `FrameSpeechRecognizer.Live.cs`, `ConformerStreamEncoder`) runs NeMo's cache-aware streaming: the adapter adds the graph
   `encode_stream` (`ConformerEncoder.BuildStream`) next to `encode` for causal chunked encoders. Each run takes the feature frames of whole new attention chunks
   (the subsampling over a stretch from three rows before them, picked by a row index input), and every layer attends over its cached normed inputs of the last
@@ -2716,7 +2727,6 @@ the next partial) and `Final` (confirmed text, appended; texts carry their leadi
   confirmed words when the model gives word times); beyond `MaxPendingAudio` everything but its last segment is confirmed as it stands. A pass that takes
   longer than the interval makes the next one take all audio received meanwhile. With `ConditionOnPreviousText` each pass is prompted with the last 200
   characters of confirmed text; a detected language is kept for later passes. Segment-only recognizers spread a segment's time over its words by length.
-  Voxtral Realtime's causal tower still re-decodes here: its incremental encoder state is a follow-up (#1043).
   Over HTTP (#958): the `/v1/audio/transcriptions` WebSocket (`transcript.partial` / `transcript.final` / `transcript.done` events) and `stream=true` on
   the upload (OpenAI's `transcript.text.delta` / `.done`); docs/api-overview.md "Live transcription over HTTP".
   From C (#959): `sharplight_transcription_live_start` / `_push` / `_finish` with a callback per update; docs/c-api.md "Live transcription".
@@ -2818,8 +2828,8 @@ Mistral graph. `CausalAudioSpeechRecognizer` pads the recording as mistral-commo
 steps after; log-mel with the global peak `logPeak` 1.5), encodes it in one pass (one row per 80 ms step) and runs one decoder step per row:
 the prompt is the start token and 38 pad tokens, every later step feeds the previous token. The output interleaves pad and word-marker tokens
 with the words; the transcript is the decoded text. Recordings longer than the window (`window_frames` 6000, about 55 s of audio) are cut into
-consecutive windows, one segment each, without carrying the encoder state across (the encoder is causal, so a stateful form is possible, not
-done); the delay is fixed at the checkpoint's default (6 steps, 480 ms), and the importer ignores the `consolidated.safetensors` copy.
+consecutive windows, one segment each, without carrying the encoder state across; live transcription runs the causal tower incrementally (#1043,
+section 13 "Live transcription"); the delay is fixed at the checkpoint's default (6 steps, 480 ms), and the importer ignores the `consolidated.safetensors` copy.
 
 **Nemotron 3.5 ASR streaming 0.6B** (`nemotron3_5_asr`, `NemotronAsrHfMapping` onto `conformer_asr`): the Parakeet encoder with the streaming
 changes as keys of `ConformerEncoder`: causal subsampling (padding of kernel - 1 before and stride - 1 after on both axes, `SequenceConv2d`
@@ -6855,8 +6865,8 @@ max padding 8, the second stream two words ahead), `LMGen`'s stream delays and d
 (`final_padding`), and the Mimi decode from frame 16 with two frames dropped, cut at the end step. Sampling: `lm_gen_config` temperature 0.6 for text (top-k 25) and
 audio (top-k 250). `SpeechSynthesisOptions.GuidanceScale` picks the `cfg` value (default 2.0; others are rejected), `Voice` the voice (default
 `expresso/ex03-ex01_happy_001_channel1_334s.wav` when present). Texts longer than 200 words are spoken in several generations split at sentence ends; streaming yields
-every 25 frames (2 s). Not covered: the package's real CFG (models without the `cfg` condition, `cfg_coef` ≠ 1: the doubled batch, `cfg_is_no_text`,
-`cfg_is_masked_until`, the depformer's guided logits), audio-prefix voices (`kyutai/tts-0.75b-en-public`), multi-speaker scripts, multistream models and Hibiki.
+every 25 frames (2 s). Real CFG, audio-prefix voices (`kyutai/tts-0.75b-en-public`) and voice files by path: section 45.3.1. Not covered: multi-speaker
+scripts, multistream models and Hibiki.
 
 References: `tools/make-tiny-moshi-tts.py` (a tiny random model in the release's layout: widths 256 / 128, 2 layers each, context 24 so the window shows, the release's
 schedule, low rank 32, conditioners and second stream; Mimi from `stt-1b-en_fr`, the same checkpoint, and a random voice) and
@@ -6874,4 +6884,48 @@ audio). On the Mac mini: `~/models/s2s/tiny-moshi-tts` with `tiny-moshi-tts-ref`
 | streamed vs whole synthesis, `.slm` round trip | equal |
 
 Artifact `models/tiny-moshi-tts-and-ref-issue-930.tar.gz` (into `~/models/s2s`; add the Mimi file as its description says). The real `kyutai/tts-1.6b-en_fr`, the
-CUDA / Vulkan rows and the catalog entry: #1040; Metal: #1041; real CFG, audio-prefix voices (`tts-0.75b-en-public`) and voice files by path: #1042.
+CUDA / Vulkan rows and the catalog entry: #1040; Metal: #1041; real CFG, audio-prefix voices (`tts-0.75b-en-public`) and voice files by path: #1042 (section 45.3.1).
+
+### 45.3.1 Kyutai TTS: real CFG, audio-prefix voices, voice files by path (2026-12-02, issue #1042)
+
+**`kyutai/tts-0.75b-en-public`** (CC-BY-4.0; 24 layers of width 1024, 16 heads; depformer 4 × 1024 on the schedule `[0..7, 8 × 8]`, low rank 128, demuxed second
+text stream; English) differs from tts-1.6b-en_fr in its `config.json`: no conditioners and no cross-attention (`conditioners: {}`, empty fuser), 16 Mimi codebooks
+(delays `[0, 0, 2 × 15]`), and a text head of only the state machine's tokens (`text_card_out` 5; the input table keeps 8001 rows). `MoshiImporter` now takes
+`text_card_out` for TTS models (`moshi.text_card_out`) and TTS configs without a cross condition; `MoshiAdapter` routes on `model_type` `tts`, builds the temporal step
+without cross-attention (`MoshiTtsParameters.CrossAttention`) and adds the Mimi encoder (`codec-encoder`) for the voices:
+- audio-prefix voices (`TTSModel.get_prefix`, as `simple_generate` runs models without `speaker_wavs`): the recording at 24 kHz mono, padded to whole frames, Mimi-encoded
+  (windows with 128 frames of context; one window up to 10 s), its last two frames dropped, at most 250 frames (20 s). Its codes are forced into the audio streams
+  after the audio delay plus each stream's delay, the text stream is zero for the prefix's frames (the state machine waits; the depformer's first step embeds the zero
+  token as zeros: new graph input `token_scale`), and the kept audio starts after the prefix (frames from `delay + 2 + prefix` to `delay + 2 + end step`). The voice comes
+  from `SpeechSynthesisOptions.ReferenceAudio`, a WAV path in `Voice`, or a `VoiceProfile` (`IVoiceCloner.CreateVoiceAsync`: architecture `moshi-tts`, tensor `codes`
+  [frames, codebooks]); without one the model speaks unprompted. Script entries carry no speaker token (`multi_speaker` false).
+- real classifier-free guidance for models without the `cfg` condition (`TTSModel.cfg_coef` = `GuidanceScale`, default 2, 1 = off): the null branch runs on a second
+  compiled temporal step (its own KV cache) with every condition dropped (`dropout_all_conditions`: each LUT condition's padding, the voice slots all learnt padding plus
+  positions), the text stream zeroed past step 0 (`cfg_is_no_text`) and, with a prefix, every stream zeroed until the prefix and the audio delay have passed
+  (`cfg_is_masked_until`); the text token is sampled from the conditioned logits alone (no-text CFG leaves them unguided); each codebook runs the depformer for both
+  branches with the same input token and samples `null + (conditioned − null) · scale`. Distilled models (tts-1.6b-en_fr) keep the `cfg` condition.
+- voice files by path: `Voice` naming an existing kyutai/tts-voices `.safetensors` file (`speaker_wavs` [1, 512, frames], f32 / bf16 / f16; `MoshiVoiceFile`) works for
+  voice-embedding models besides the imported voices. Their voice encoder is not released, so those models offer no `IVoiceCloner` (`GetService` returns null) and
+  reject recordings and saved voices.
+
+References: `tools/make-tiny-moshi-tts.py` on 0.75b's config.json (`tiny-moshi-tts-public`) and on tiny-moshi-tts's with `--drop-condition cfg` (`tiny-moshi-tts-nocfg`:
+cross-attended voice, real CFG with dropped conditions), `make_moshi_tts_reference.py` (moshi 0.2.13, CPU, f32, seed 0, cfg 2; `--prefix voice.wav`, `--make-wav`
+writes the 2.4 s test recording; records both branches and the guided depformer logits). `MoshiTtsGuidanceTests` (CPU, EPYC 7543); the real 0.75b with jfk.wav as
+the voice (`SHARPLIGHT_MOSHI_TTS_PUBLIC` / `_REF`):
+
+| check | tiny public (prefix + CFG, 117 steps) | tiny nocfg (voice + CFG, 130 steps) | tts-0.75b-en-public (jfk.wav prefix, 206 steps) |
+|---|---|---|---|
+| prefix codes / dropped conditions and null voice rows | 0 of 448 differ | 0 / 1.9e-8 | 0 of 2176 differ |
+| teacher forced: input tokens of both branches, depformer inputs, frames, end step, transcript | identical | identical | identical |
+| text logits, conditioned / null branch (relative RMS) | 1.1e-3 / 1.4e-3 (5 entries) | 2.0e-4 / 2.2e-4 | 7.8e-5 / 3.1e-5 |
+| temporal output, conditioned / null | 5.0e-4 / 5.0e-4 | 2.0e-4 / 2.2e-4 | 2.9e-4 / 1.7e-4 |
+| guided depformer logits | 5.6e-4 | 3.7e-4 | 2.3e-4 |
+| Mimi decode of the frames vs the package's audio | 2.3e-6 | 1.5e-6 | 2.2e-2 (see below) |
+| voice by path = by recording / by name, saved voice = recording, `.slm` round trip | equal | equal | |
+
+The package decodes the whole stream (from the audio delay on) with Mimi's streaming state; the engine decodes windows with `DecodeContextFrames` of context, now 128
+(one window of the decoder transformer; 32 before). After a long prefix the kept audio starts 138 frames into the stream, and the decoder transformer's 8 stacked windows
+remember further back than any window: 0.14 relative RMS with 32 frames, 2.2e-2 with 128, 2.6e-3 with 200. A streaming Mimi (#955) would make it exact.
+
+Artifacts `models/tiny-moshi-tts-guidance-issue-1042.tar.gz` (into `~/models/s2s`; add the Mimi file as its description says) and `refs/moshi-tts-075b-ref-issue-1042.tar.gz`
+(the real model's references; the release's own files go beside them in `~/models/s2s/tts-0.75b-en-public`, `~/models/audio/jfk.wav` is whisper.cpp's sample).

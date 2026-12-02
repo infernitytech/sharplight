@@ -31,6 +31,12 @@ audio and video libraries) and register everything with `services.AddSharplight(
 dotnet add package Sharplight
 ```
 
+`main`'s newest state is on nuget.org as a daily prerelease (`0.6.0-alpha.<n>`; [docs/releasing.md](docs/releasing.md#prerelease-feed)):
+
+```sh
+dotnet add package Sharplight --prerelease
+```
+
 ```csharp
 using Microsoft.Extensions.DependencyInjection;
 using Sharplight.Llm;

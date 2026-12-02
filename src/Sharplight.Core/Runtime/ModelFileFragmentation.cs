@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using Microsoft.Win32.SafeHandles;
@@ -86,7 +87,28 @@ public static unsafe partial class ModelFileFragmentation
             long limit = Math.Min(length, Math.Max(0, maxBytes));
             long stopAt = Stopwatch.GetTimestamp() + (long)((budget ?? DefaultBudget).TotalSeconds * Stopwatch.Frequency);
             int fd = (int)file.DangerousGetHandle();
-            return OperatingSystem.IsMacOS() ? MeasureMac(path, fd, length, limit, stopAt) : MeasureLinux(path, fd, length, limit, stopAt);
+            var result = OperatingSystem.IsMacOS() ? MeasureMac(path, fd, length, limit, stopAt) : MeasureLinux(path, fd, length, limit, stopAt);
+            return result is null ? null : WithVolume(result);
+        }
+    }
+
+    /// <summary>Adds the free and total bytes of the file's volume (statfs), where they can be read.</summary>
+    private static FileFragmentation WithVolume(FileFragmentation result)
+    {
+        try
+        {
+            string? folder = Path.GetDirectoryName(Path.GetFullPath(result.Path));
+            if (string.IsNullOrEmpty(folder))
+            {
+                return result;
+            }
+
+            var drive = new DriveInfo(folder);
+            return result with { VolumeFreeBytes = drive.AvailableFreeSpace, VolumeTotalBytes = drive.TotalSize };
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            return result;
         }
     }
 
@@ -254,8 +276,14 @@ public static unsafe partial class ModelFileFragmentation
     }
 
     /// <summary>
-    /// Starts <see cref="FindFragmented"/> on a thread-pool thread and logs each fragmented file's warning; nothing where unsupported,
-    /// without a log or with <c>SHARPLIGHT_FRAGMENTATION_CHECK=0</c>. Never throws.
+    /// Fragmented files already warned about in this process, by path, with the length and write time they had then (#1053): a long-running
+    /// host or Studio warns once per file, and again only after the file was rewritten.
+    /// </summary>
+    private static readonly ConcurrentDictionary<string, (long Length, DateTime Written)> Warned = new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// Starts <see cref="FindFragmented"/> on a thread-pool thread and logs each fragmented file's warning, once per file and process (until
+    /// the file changes); nothing where unsupported, without a log or with <c>SHARPLIGHT_FRAGMENTATION_CHECK=0</c>. Never throws.
     /// </summary>
     internal static void StartCheck(string path, IEnumerable<KeyValuePair<string, string>>? auxiliary, Action<string>? log)
     {
@@ -272,6 +300,13 @@ public static unsafe partial class ModelFileFragmentation
             {
                 foreach (var result in FindFragmented(path, roles))
                 {
+                    var stamp = (result.FileBytes, File.GetLastWriteTimeUtc(result.Path));
+                    if (Warned.TryGetValue(result.Path, out var seen) && seen == stamp)
+                    {
+                        continue;
+                    }
+
+                    Warned[result.Path] = stamp;
                     log(result.Describe());
                 }
             }
