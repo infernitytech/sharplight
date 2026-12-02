@@ -237,6 +237,41 @@ var report = manager.PlanFit(new HostedModelOptions { Name = "m", Path = "m.gguf
 that ends within the header fails with `InvalidDataException`. Other model kinds are sized from the weights the header lists (as their loads are
 from the file sizes); other formats need their complete files.
 
+### Recommending a model for a machine
+
+`Sharplight.Hosting.Recommendation` (#662) decides before anything is downloaded which of several models suits a machine, e.g. a
+smaller model on a weaker Windows or Linux PC. It is what Studio's welcome flow uses and works on provider-neutral figures only:
+
+- `MachineProfile.Describe(devices, memory, freeDiskBytes)`: the GPU models would run on (a discrete one before a unified one, then the
+  most free memory), its usable and free memory, the system memory within the process's memory limit and the free disk space
+  (`MachineProfile.FreeDiskSpace(folder)`). Devices are `MachineDevice`s, one per physical device (`MachineDevice.From(HostDevice)` /
+  `From(id, DeviceInfo)`); `memory` is optional live `DeviceMemory` matched by id.
+- `ModelRecommender(RecommendationPreferences).Recommend(candidates, machine)`: candidates are `ModelCandidate`s (kind, tasks, family,
+  download and memory bytes, required dependencies) and qualify for a `RecommendationRole` by kind and task, never by id; `Prefer`
+  fragments rank families, then the largest that fits wins. The first role is sized to the GPU's free memory (`GpuMemoryFraction`) or the
+  CPU allowance (`CpuMemoryFraction`, `CpuMaxMiB`), whichever is larger, and must be filled; further roles share what it left. Roles with
+  `ContextHeadroom` add KV cache room to figures without a context part. The result lists the models with their device, memory, download
+  (dependencies counted once) and time, a reason text, or why nothing fits (`DiskTooSmall`).
+- `FootprintEstimate.Approximate(...)` turns a download size (and dimensions when known) into a conservative `ModelFootprint` for
+  `PlanFit(footprint, ...)`; `ContextSizer` searches the longest context that fits; `FitAdvice` reads expert offload and experts on disk
+  out of a `FitReport`.
+
+```csharp
+var devices = manager.Devices.Devices.Where(d => d.Provider.Name is "vulkan" or "cpu").Select(MachineDevice.From).ToList();
+var machine = MachineProfile.Describe(devices, freeDiskBytes: MachineProfile.FreeDiskSpace(modelFolder));
+var recommender = new ModelRecommender(new RecommendationPreferences
+{
+    Roles = [new RecommendationRole { Name = "chat", Kind = "text-generation", Prefer = ["qwen3"], ContextHeadroom = true }],
+});
+var pick = recommender.Recommend(
+[
+    new ModelCandidate("qwen3-8b", "text-generation") { DownloadBytes = 5_000_000_000 },
+    new ModelCandidate("qwen3-1.7b", "text-generation") { DownloadBytes = 1_800_000_000 },
+], machine);
+```
+
+Once a model is chosen and its file (or the start of it) is there, `PlanFit(HostedModelOptions)` gives the exact fit.
+
 ## Readiness
 
 `GET /health/ready` (Sharplight.AspNetCore) answers 200 `{"status":"ready"}` only while the server is not draining and a model is

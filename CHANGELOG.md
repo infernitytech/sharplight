@@ -4,6 +4,14 @@ Release notes per version are in [docs/release-notes](docs/release-notes). Prere
 have no curated notes; their changes are the commit log.
 Breaking changes per version (old → new, renamed packages, changed defaults) are in [docs/migration.md](docs/migration.md).
 
+## 0.6 (in development)
+
+Model recommendation in Sharplight.Hosting (#662, docs/hosting.md "Recommending a model for a machine"): the UI-independent part of
+  Studio's welcome flow and fit estimates is public in `Sharplight.Hosting.Recommendation` (`MachineDevice`, `MachineProfile.Describe` /
+  `FreeDiskSpace`, `ModelRecommender` with `RecommendationPreferences` / `RecommendationRole` / `ModelCandidate` → `ModelRecommendation` /
+  `RecommendedModel`) and `Sharplight.Hosting.Fit` (`FootprintEstimate`, `ContextSizer`, `FitAdvice`), on provider-neutral device figures;
+  Studio uses it.
+
 ## 0.5
 
 The first published version after 0.3.3 (0.4 was cut but never published): NativeAOT-capable libraries and CLI, the C API, a failed or
