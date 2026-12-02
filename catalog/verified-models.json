@@ -27923,12 +27923,170 @@
           "Sharplight.AudioModels.Tests.DemucsTests"
         ]
       },
-      "notes": "Four stems (drums, bass, other, vocals) at 44.1 kHz stereo, \u0060IAudioSeparator\u0060; 7.8 s segments with 25 % overlap and a triangular cross-fade. No Wiener filtering, no shifts, no fine-tuned bag (htdemucs_ft) or 6-stem models. KeighBee/demucs is a third-party safetensors conversion of Meta\u0027s htdemucs state dict (MIT) with the constructor arguments as config.json; the original .th pickle is not read.",
+      "notes": "Four stems (drums, bass, other, vocals) at 44.1 kHz stereo, \u0060IAudioSeparator\u0060; 7.8 s segments with 25 % overlap and a triangular cross-fade. No Wiener filtering, no shifts (htdemucs_ft and htdemucs_6s: their own entries). KeighBee/demucs is a third-party safetensors conversion of Meta\u0027s htdemucs state dict (MIT) with the constructor arguments as config.json; the original .th pickle is not read.",
       "doc": [
         {
           "section": "6",
           "cells": {
             "repositories": "KeighBee/demucs (htdemucs)",
+            "kind": "source separation"
+          }
+        }
+      ]
+    },
+    {
+      "id": "htdemucs-ft",
+      "name": "Demucs v4 fine-tuned (htdemucs_ft)",
+      "kind": "audio-separation",
+      "family": "Demucs",
+      "architecture": "demucs",
+      "level": "verified",
+      "license": "mit",
+      "gated": false,
+      "publisher": {
+        "name": "Meta",
+        "countryOfOrigin": "US",
+        "url": "https://github.com/facebookresearch/demucs"
+      },
+      "tags": [],
+      "variants": [
+        {
+          "id": "f16-safetensors",
+          "label": "F16 safetensors (demucs package Hub layout)",
+          "format": "safetensors",
+          "quantization": "F16",
+          "recommended": true,
+          "memoryBytes": 789170207,
+          "companions": [],
+          "repository": "adefossez/HTDemucs-ft",
+          "revision": "d74ac89c3a1e874fc78f152555cf4d8533f06cd4",
+          "include": [
+            "htdemucs_ft.yaml",
+            "f7e0c4bc.safetensors",
+            "d12395a8.safetensors",
+            "92cfc3b6.safetensors",
+            "04573f0d.safetensors"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "htdemucs_ft.yaml",
+              "size": 149,
+              "gitOid": "ba5c69c272770f5e5db3dd5fcda75b94ba523250"
+            },
+            {
+              "path": "f7e0c4bc.safetensors",
+              "size": 84025440,
+              "sha256": "2c85ab3c62dd6edd8e0b965e38b16fd1cdde357cc25de6b6bc9ce7c83f60925f"
+            },
+            {
+              "path": "d12395a8.safetensors",
+              "size": 84025440,
+              "sha256": "5b01a97567ae9a3178a6236fb520251045c03eb8834bc8c24a4eec11d6c8fb56"
+            },
+            {
+              "path": "92cfc3b6.safetensors",
+              "size": 84025440,
+              "sha256": "a241863551f30d01c42bd7b97da40839922ead3acb0f1fcab25682f55b4eeb59"
+            },
+            {
+              "path": "04573f0d.safetensors",
+              "size": 84025440,
+              "sha256": "68854b0d7c2b3274723b5761f6fd9f5aec5f1bcd3f0de7c1669546fdb7871b7c"
+            }
+          ]
+        }
+      ],
+      "companions": [],
+      "verification": {
+        "reference": "demucs",
+        "summary": "stems of a 10 s synthetic stereo music mix against the demucs package\u0027s apply_model on the bag (overlap 0.25, no shifts) with the same weights: SDR 84-99 dB (CPU) / 117-126 dB (Vulkan, CUDA) on every stem and channel",
+        "providers": [
+          "CPU",
+          "Vulkan",
+          "CUDA"
+        ],
+        "date": "2026-12-02",
+        "tests": [
+          "Sharplight.AudioModels.Tests.DemucsTests"
+        ]
+      },
+      "notes": "A bag of four HTDemucs models fine-tuned per stem (drums, bass, other, vocals), mixed with the bag\u0027s per-stem weights (each model gives its own stem): one graph runs all four, so a segment costs four times htdemucs. 44.1 kHz stereo, \u0060IAudioSeparator\u0060, 7.8 s segments with 25 % overlap. No Wiener filtering, no shifts. The demucs package\u0027s own Hub export (\u0060demucs.hf\u0060: bag yaml \u002B one safetensors per model, constructor arguments in the safetensors metadata, f16 values loaded as f32); the original .th pickles are not read.",
+      "doc": [
+        {
+          "section": "6",
+          "cells": {
+            "repositories": "adefossez/HTDemucs-ft (htdemucs_ft)",
+            "kind": "source separation"
+          }
+        }
+      ]
+    },
+    {
+      "id": "htdemucs-6s",
+      "name": "Demucs v4 six stems (htdemucs_6s)",
+      "kind": "audio-separation",
+      "family": "Demucs",
+      "architecture": "demucs",
+      "level": "verified",
+      "license": "mit",
+      "gated": false,
+      "publisher": {
+        "name": "Meta",
+        "countryOfOrigin": "US",
+        "url": "https://github.com/facebookresearch/demucs"
+      },
+      "tags": [],
+      "variants": [
+        {
+          "id": "f16-safetensors",
+          "label": "F16 safetensors (demucs package Hub layout)",
+          "format": "safetensors",
+          "quantization": "F16",
+          "recommended": true,
+          "memoryBytes": 465771789,
+          "companions": [],
+          "repository": "adefossez/HTDemucs-6s",
+          "revision": "3c5ee475be622df764938de97e4281a7b07ffa58",
+          "include": [
+            "htdemucs_6s.yaml",
+            "5c90dfd2.safetensors"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "htdemucs_6s.yaml",
+              "size": 21,
+              "gitOid": "651a0fa536038a3e6d650f7b2bcc0b50ff7a4be9"
+            },
+            {
+              "path": "5c90dfd2.safetensors",
+              "size": 54885744,
+              "sha256": "d2a1745f0744721f6b8ca5bf469b67c651ea5ed1b52998cab033b2158609d411"
+            }
+          ]
+        }
+      ],
+      "companions": [],
+      "verification": {
+        "reference": "demucs",
+        "summary": "stems of a 10 s synthetic stereo music mix (voice, drums, bass, plucked guitar, piano-like chords) against the demucs package\u0027s apply_model (overlap 0.25, no shifts) with the same weights: SDR 83-102 dB (CPU) / 103-126 dB (Vulkan, CUDA) on the drums, bass, vocals, guitar and piano stems; the nearly silent other stem 132-147 dB below the mixture",
+        "providers": [
+          "CPU",
+          "Vulkan",
+          "CUDA"
+        ],
+        "date": "2026-12-02",
+        "tests": [
+          "Sharplight.AudioModels.Tests.DemucsTests"
+        ]
+      },
+      "notes": "Six stems (drums, bass, other, vocals, guitar, piano) at 44.1 kHz stereo, \u0060IAudioSeparator\u0060; a transformer at the width of the last encoder layer (no bottom channels). 7.8 s segments with 25 % overlap, no Wiener filtering, no shifts. The demucs package\u0027s own Hub export (\u0060demucs.hf\u0060: yaml \u002B safetensors with the constructor arguments in its metadata, f16 values loaded as f32); the original .th pickle is not read. The authors call the piano stem experimental.",
+      "doc": [
+        {
+          "section": "6",
+          "cells": {
+            "repositories": "adefossez/HTDemucs-6s (htdemucs_6s)",
             "kind": "source separation"
           }
         }
@@ -35277,7 +35435,7 @@
           "cells": {
             "repositories": "Qwen/Qwen2.5-Omni-3B",
             "formats": "safetensors (BF16)",
-            "verification": "prompt, M-RoPE positions, audio rows and greedy answers identical to transformers on jfk.wav (11 s and 44 s); tiny Qwen2.5-Omni with an image + audio turn vs transformers",
+            "verification": "prompt, M-RoPE positions, audio rows and greedy answers identical to transformers on jfk.wav (11 s and 44 s); tiny Qwen2.5-Omni with an image \u002B audio turn vs transformers",
             "notes": "thinker only (audio and image input); speech output (talker / token2wav, #870) and video input are not supported"
           }
         }

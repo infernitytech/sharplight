@@ -178,6 +178,12 @@ internal static class ModelInspector
             return KyutaiKindOf(path);
         }
 
+        // Demucs in the demucs package's Hub layout (adefossez/HTDemucs-ft: a bag .yaml and one .safetensors per model, no config.json).
+        if (new Sharplight.Import.HuggingFace.DemucsImporter().CanOpen(path))
+        {
+            return ModelKinds.AudioSeparation;
+        }
+
         if (ImageModelProbe.KindOf(path) is { } imageKind)
         {
             return imageKind;
