@@ -194,11 +194,10 @@ public class WeightSplittingTests
     private static byte[] Raw<T>(T[] data) where T : unmanaged => MemoryMarshal.AsBytes(data.AsSpan()).ToArray();
 
     private const int Experts = 16;
-    private const int Inner = 32;
     private const int Slots = 3;
 
-    /// <summary>One routed MoE layer: gate / up over [Experts, Inner, K], their product, down over [Experts, K, Inner], the weighted slot sum.</summary>
-    private static ComputeGraph MoeGraph(out Value x, out Value ids, out Value slotWeights, out Value gate, out Value down)
+    /// <summary>One routed MoE layer: gate / up over [Experts, inner, K], their product, down over [Experts, K, inner], the weighted slot sum.</summary>
+    private static ComputeGraph MoeGraph(int inner, out Value x, out Value ids, out Value slotWeights, out Value gate, out Value down)
     {
         var tg = new TestGraph();
         x = tg.InF("x", TestGraph.T, K);
@@ -206,9 +205,9 @@ public class WeightSplittingTests
         slotWeights = tg.InF("slot_weights", TestGraph.T, Slots);
         using var _ = tg.B.Group("layers.0");
         var h = tg.B.MatMul(x, tg.WF("dense", Kit.Rand(K * K, 1, 0.2f), K, K));
-        gate = tg.WF("gate", Kit.Rand(Experts * Inner * K, 11, 0.2f), Experts, Inner, K);
-        var up = tg.WF("up", Kit.Rand(Experts * Inner * K, 12, 0.2f), Experts, Inner, K);
-        down = tg.WF("down", Kit.Rand(Experts * K * Inner, 13, 0.2f), Experts, K, Inner);
+        gate = tg.WF("gate", Kit.Rand(Experts * inner * K, 11, 0.2f), Experts, inner, K);
+        var up = tg.WF("up", Kit.Rand(Experts * inner * K, 12, 0.2f), Experts, inner, K);
+        down = tg.WF("down", Kit.Rand(Experts * K * inner, 13, 0.2f), Experts, K, inner);
         var g = tg.B.Emit1("MatMulId", [h, gate, ids]);
         var u = tg.B.Emit1("MatMulId", [h, up, ids]);
         var d = tg.B.Emit1("MatMulId", [tg.B.Mul(g, u), down, ids]);
@@ -218,31 +217,16 @@ public class WeightSplittingTests
         return tg.B.Build();
     }
 
-    [Fact]
-    public void ExpertBankPiecesGiveEachSlotItsExpert()
+    /// <summary>Every expert in both slot orders, the pieces' edges, one row alone.</summary>
+    private static void AssertSameMoeResults(ComputeGraph g, ComputeGraph split, Value x, Value ids, Value slotWeights)
     {
-        var g = MoeGraph(out var x, out var ids, out var slotWeights, out var gate, out _);
-        long limit = 5L * Inner * K * 4;   // 5 experts fit → 4 pieces of 4 experts
-
-        var split = WeightSplitting.Split(g, limit);
-
-        Assert.Equal([(0L, 4L), (4L, 4L), (8L, 4L), (12L, 4L)], WeightSplitting.Ranges(gate, limit));
-        Assert.Equal(3 * 4, Count(split, "MatMulId"));
-        Assert.Equal(3 * 3, Count(split, "Where"));
-        // gate, up and down share the pieces' ids (the dual gate / up form needs one ids input) and masks.
-        Assert.Equal(3, Count(split, "Sub"));
-        Assert.Equal(3, Count(split, "GreaterEqual"));
-        Assert.All(split.Weights, v => Assert.True(v.Weight!.ByteSize <= limit, $"{v} exceeds the limit"));
-        Assert.All(split.Nodes.Where(n => n.Op.Name == "MatMulId"), n => Assert.True(PlacementPlanner.IsRoutedExpertProduct(n)));
-        // Every expert of every piece and the pieces' edges.
         int[] picked = [0, 15, 7, 3, 4, 12, 11, 8, 1, 5, 9, 13, 2, 6, 10, 14, 15, 0];
-        var inputs = new Dictionary<Value, byte[]>
+        AssertSameResults(g, split, new Dictionary<Value, byte[]>
         {
             [x] = Bytes(Kit.Rand(6 * K, 3)),
             [ids] = Bytes(picked),
             [slotWeights] = Bytes(Kit.Rand(6 * Slots, 4)),
-        };
-        AssertSameResults(g, split, inputs, Kit.P(6));
+        }, Kit.P(6));
         AssertSameResults(g, split, new Dictionary<Value, byte[]>
         {
             [x] = Bytes(Kit.Rand(K, 5)),
@@ -252,17 +236,111 @@ public class WeightSplittingTests
     }
 
     [Fact]
+    public void ExpertBankRowPiecesKeepTheRoutersIds()
+    {
+        const int inner = 32;
+        var g = MoeGraph(inner, out var x, out var ids, out var slotWeights, out var gate, out var down);
+        long limit = 5L * inner * K * 4;   // 5 experts fit; rows of all 16: gate / up 10 of 32 → 4 pieces of 8, down 20 of 64 → 4 of 16
+
+        var split = WeightSplitting.Split(g, limit);
+
+        Assert.Equal([(0L, 8L), (8L, 8L), (16L, 8L), (24L, 8L)], WeightSplitting.ExpertRowRanges(gate.Weight!, limit, wholeBank: true));
+        Assert.Equal(4, WeightSplitting.ExpertRowRanges(down.Weight!, limit, wholeBank: true)!.Count);
+        Assert.Equal(3 * 4, Count(split, "MatMulId"));
+        Assert.Equal(3, Count(split, "Concat"));
+        Assert.Equal(0, Count(split, "Where"));
+        Assert.Equal(0, Count(split, "Sub"));
+        // Each piece computes only its rows, from the router's ids themselves (sparse expert compilations can take them).
+        Assert.All(split.Nodes.Where(n => n.Op.Name == "MatMulId"), n =>
+        {
+            Assert.Same(ids, n.Inputs[2]);
+            Assert.Equal(Experts, n.Inputs[1].Shape[0].Fixed);
+            Assert.True(PlacementPlanner.IsRoutedExpertProduct(n));
+        });
+        Assert.All(split.Weights, v => Assert.True(v.Weight!.ByteSize <= limit, $"{v} exceeds the limit"));
+        Assert.Equal(g.Weights.Sum(v => v.Weight!.ByteSize), split.Weights.Sum(v => v.Weight!.ByteSize));
+        AssertSameMoeResults(g, split, x, ids, slotWeights);
+    }
+
+    [Fact]
+    public void ExpertBankPiecesGiveEachSlotItsExpert()
+    {
+        // gate / up [16, 2, 64]: a row of all experts (4 KiB) exceeds the limit, 4 experts fit → expert ranges; down [16, 64, 2] by rows.
+        const int inner = 2;
+        var g = MoeGraph(inner, out var x, out var ids, out var slotWeights, out var gate, out var down);
+        long limit = 4L * inner * K * 4;
+
+        var split = WeightSplitting.Split(g, limit);
+
+        Assert.Null(WeightSplitting.ExpertRowRanges(gate.Weight!, limit, wholeBank: true));
+        var experts = WeightSplitting.Ranges(gate, limit)!;
+        var rows = WeightSplitting.ExpertRowRanges(down.Weight!, limit, wholeBank: true)!;
+        Assert.Equal([(0L, 4L), (4L, 4L), (8L, 4L), (12L, 4L)], experts);
+        Assert.Equal(2 * experts.Count + rows.Count, Count(split, "MatMulId"));
+        Assert.Equal(2 * (experts.Count - 1), Count(split, "Where"));
+        // gate and up share the pieces' ids (the dual gate / up form needs one ids input) and masks.
+        Assert.Equal(experts.Count - 1, Count(split, "Sub"));
+        Assert.Equal(experts.Count - 1, Count(split, "GreaterEqual"));
+        Assert.All(split.Weights, v => Assert.True(v.Weight!.ByteSize <= limit, $"{v} exceeds the limit"));
+        Assert.All(split.Nodes.Where(n => n.Op.Name == "MatMulId"), n => Assert.True(PlacementPlanner.IsRoutedExpertProduct(n)));
+        AssertSameMoeResults(g, split, x, ids, slotWeights);
+    }
+
+    [Theory]
+    [InlineData(32, 3000L, false)]   // an expert of 8 KiB: rows of all 4 experts fit 2 at a time → 16 pieces [4, 2, 64]
+    [InlineData(512, 4096L, false)]  // 128 such pieces would be needed: 32 pieces of 16 rows per expert, each split again by rows
+    [InlineData(64, 1100L, true)]    // Q8_0 (68 bytes a row): 4 experts' rows fit 4 at a time → 16 pieces
+    public void SingleExpertAboveTheLimitSplitsByRowsOfEveryExpert(int n, long limit, bool quantized)
+    {
+        const int experts = 4;
+        var tg = new TestGraph();
+        var x = tg.InF("x", TestGraph.T, K);
+        var ids = tg.In("ids", DataType.I32, TestGraph.T, 2);
+        var bank = quantized
+            ? tg.W("bank", DataType.Q8_0, new Shape(experts, n, K), Q8Rows(experts * n, K, 17))
+            : tg.WF("bank", Kit.Rand(experts * n * K, 17, 0.2f), experts, n, K);
+        tg.B.Output("y", tg.B.Emit1("MatMulId", [x, bank, ids]));
+        var g = tg.B.Build();
+        Assert.True(bank.Weight!.ByteSize / experts > limit);
+        Assert.Null(WeightSplitting.Ranges(bank, limit));
+
+        var split = WeightSplitting.Split(g, limit);
+
+        Assert.All(split.Weights, v => Assert.True(v.Weight!.ByteSize <= limit, $"{v} exceeds the limit"));
+        Assert.Equal(bank.Weight!.ByteSize, split.Weights.Sum(v => v.Weight!.ByteSize));
+        // Each piece computes only its rows, from the router's ids themselves.
+        Assert.All(split.Nodes.Where(m => m.Op.Name == "MatMulId"), m => Assert.Same(ids, m.Inputs[2]));
+        Assert.Equal(0, Count(split, "Where"));
+        if (WeightSplitting.ExpertRowRanges(bank.Weight!, limit, wholeBank: true) is { } rows)
+        {
+            Assert.Equal(rows.Count, Count(split, "MatMulId"));
+            Assert.Equal(1, Count(split, "Concat"));
+        }
+        else
+        {
+            // 32 pieces of 16 rows per expert, each split again into 4 pieces of 4 rows of all experts (nested concatenations).
+            Assert.Equal(32, WeightSplitting.ExpertRowRanges(bank.Weight!, limit, wholeBank: false)!.Count);
+            Assert.Equal(32 * 4, Count(split, "MatMulId"));
+            Assert.Equal(32 + 1, Count(split, "Concat"));
+        }
+
+        int[] picked = [0, 3, 2, 1, 1, 0, 3, 3, 2, 2];
+        AssertSameResults(g, split, new Dictionary<Value, byte[]> { [x] = Bytes(Kit.Rand(5 * K, 18)), [ids] = Bytes(picked) }, Kit.P(5));
+    }
+
+    [Fact]
     public void ExpertBankPiecesStayInTheRoutedExpertGroup()
     {
-        var g = MoeGraph(out var x, out var ids, out var slotWeights, out var gate, out _);
-        long limit = 5L * Inner * K * 4;
+        const int inner = 2;
+        var g = MoeGraph(inner, out var x, out var ids, out var slotWeights, out var gate, out var down);
+        long limit = 4L * inner * K * 4;
         using var device = new LargestBufferDevice(Kit.Device, limit);
         using var fallback = Kit.Provider.OpenDevice(Kit.Provider.GetDevices()[0]);
         long dense = K * K * 4;
         var placement = new PlacementOptions
         {
             // Room for the dense weight and the transfers, not for the experts: they go to the fallback.
-            Devices = [new DeviceSlot { Device = device, MemoryLimit = dense + 64 * 1024 }],
+            Devices = [new DeviceSlot { Device = device, MemoryLimit = dense + 12 * 1024 }],
             Fallback = new DeviceSlot { Device = fallback },
             Compile = new CompileOptions { MaxTokens = 4, ContextLength = 4, DisabledFeatures = new HashSet<string> { DeviceFeatures.IntDot } },
             ReservePerDevice = 0,
@@ -272,20 +350,23 @@ public class WeightSplittingTests
 
         using var model = CompiledModel.Compile(g, placement);
 
+        int experts = WeightSplitting.Ranges(gate, limit)!.Count;
+        int rows = WeightSplitting.ExpertRowRanges(down.Weight!, limit, wholeBank: true)!.Count;
         Assert.Equal(1, model.Plan.GroupDevice["layers.0" + PlacementPlanner.ExpertGroupSuffix]);
         Assert.Equal(0, model.Plan.GroupDevice["layers.0"]);
         var onFallback = model.Plan.Segments.Where(s => s.DeviceSlot == 1).SelectMany(s => s.Nodes).ToList();
-        Assert.Equal(12, onFallback.Count(n => n.Op.Name == "MatMulId"));
-        Assert.Equal(9, onFallback.Count(n => n.Op.Name == "Where"));
+        Assert.Equal(2 * experts + rows, onFallback.Count(n => n.Op.Name == "MatMulId"));
+        Assert.Equal(2 * (experts - 1), onFallback.Count(n => n.Op.Name == "Where"));
+        Assert.Equal(1, onFallback.Count(n => n.Op.Name == "Concat"));
         Assert.DoesNotContain(model.Plan.Segments.Where(s => s.DeviceSlot == 0).SelectMany(s => s.Nodes), n => n.Op.Name == "MatMulId");
 
         float[] input = Kit.Rand(2 * K, 8);
-        int[] rows = [0, 9, 15, 4, 3, 12];
+        int[] picked = [0, 9, 15, 4, 3, 12];
         float[] weights = [0.5f, 0.25f, 0.25f, 0.6f, 0.3f, 0.1f];
         float[] Run(CompiledModel m)
         {
             Kit.Set(m, m.Graph.Inputs.First(v => v.Name == "x"), input);
-            Kit.Set(m, m.Graph.Inputs.First(v => v.Name == "ids"), rows);
+            Kit.Set(m, m.Graph.Inputs.First(v => v.Name == "ids"), picked);
             Kit.Set(m, m.Graph.Inputs.First(v => v.Name == "slot_weights"), weights);
             m.Run(Kit.P(2));
             return Kit.Out(m, "y", Kit.P(2));
@@ -352,6 +433,140 @@ public class WeightSplittingTests
 
         Assert.Equal(3, Count(split, "Conv1d"));
         AssertSameResults(g, split, new Dictionary<Value, byte[]> { [x] = Bytes(Kit.Rand(10 * c, 43)) }, Kit.P(10));
+    }
+
+    /// <summary>
+    /// Compiles both graphs on the CPU and asserts that every output of <paramref name="optimized"/> is within <paramref name="tolerance"/>
+    /// (relative to the largest magnitude) of <paramref name="original"/>'s: for splits whose pieces another kernel computes (grouped
+    /// convolutions with fewer groups) or that sum in another order (transposed convolutions by input channels).
+    /// </summary>
+    private static void AssertCloseResults(ComputeGraph original, ComputeGraph optimized, IReadOnlyDictionary<Value, byte[]> inputs, RunParameters p, float tolerance = 1e-5f)
+    {
+        using var a = Kit.Compile(original);
+        using var b = Kit.Compile(optimized);
+        foreach (var (v, data) in inputs)
+        {
+            a.SetInput(v, data);
+            b.SetInput(v, data);
+        }
+
+        a.Run(p);
+        b.Run(p);
+        foreach (var name in original.Outputs.Keys)
+        {
+            var expected = Kit.Out(a, name, p);
+            var actual = Kit.Out(b, name, p);
+            float scale = expected.Max(MathF.Abs);
+            Assert.True(scale > 0);
+            for (int i = 0; i < expected.Length; i++)
+            {
+                Assert.True(MathF.Abs(expected[i] - actual[i]) <= tolerance * scale, $"output '{name}'[{i}]: {actual[i]} vs {expected[i]}");
+            }
+        }
+    }
+
+    [Theory]
+    [InlineData(4, true)]    // [64, 4, 3, 3]: 16 channels (2304 bytes) per group, one group per piece
+    [InlineData(4, false)]
+    [InlineData(64, true)]   // depthwise [64, 1, 3, 3] over 64 channels: 36 bytes a channel, 4 pieces of 16 groups
+    public void GroupedConvolutionPiecesTakeWholeGroups(int groups, bool bias)
+    {
+        const int o = 64, c = 16;
+        int cg = c * (groups == 64 ? 4 : 1) / groups;   // the depthwise case has 64 input channels
+        int inputs = cg * groups;
+        var tg = new TestGraph();
+        var x = tg.InF("x", TestGraph.T, inputs, 6, 6);
+        var w = tg.WF("w", Kit.Rand(o * cg * 9, 51, 0.2f), o, cg, 3, 3);
+        Value[] operands = bias ? [x, w, tg.WF("b", Kit.Rand(o, 52), o)] : [x, w];
+        tg.B.Output("y", tg.B.Emit1("Conv", operands, Attributes.From(("pads", new long[] { 1, 1, 1, 1 }), ("groups", (long)groups))));
+        var g = tg.B.Build();
+
+        long limit = groups == 64 ? 600 : 3000;
+        var split = WeightSplitting.Split(g, limit);
+
+        Assert.Equal(4, Count(split, "Conv"));
+        Assert.Equal(4, Count(split, "Slice"));
+        Assert.All(split.Nodes.Where(n => n.Op.Name == "Conv"), n => Assert.Equal(groups / 4, n.Attributes.Get("groups", 1L)));
+        Assert.All(split.Weights, v => Assert.True(v.Weight!.ByteSize <= limit, $"{v} exceeds the limit"));
+        AssertCloseResults(g, split, new Dictionary<Value, byte[]> { [x] = Bytes(Kit.Rand(2 * inputs * 36, 53)) }, Kit.P(2));
+    }
+
+    [Fact]
+    public void GroupedConv1dPiecesTakeWholeGroups()
+    {
+        const int o = 48, c = 16, groups = 4;
+        var tg = new TestGraph();
+        var x = tg.InF("x", TestGraph.T, c);
+        tg.B.Output("y", tg.B.Emit1("Conv1d", [x, tg.WF("w", Kit.Rand(o * (c / groups) * 3, 61, 0.2f), o, c / groups, 3), tg.WF("b", Kit.Rand(o, 62), o)],
+            Attributes.From(("pad_left", 2L), ("groups", (long)groups))));
+        var g = tg.B.Build();
+
+        var split = WeightSplitting.Split(g, 2 * 12 * 4 * 3 * 4);   // two groups of 12 channels
+
+        Assert.Equal(2, Count(split, "Conv1d"));
+        AssertCloseResults(g, split, new Dictionary<Value, byte[]> { [x] = Bytes(Kit.Rand(10 * c, 63)) }, Kit.P(10));
+    }
+
+    [Theory]
+    [InlineData(1)]   // by input channels, the partial outputs summed
+    [InlineData(4)]   // by whole groups, concatenated
+    public void ConvTransposePieces(int groups)
+    {
+        const int c = 32, og = 8;
+        var tg = new TestGraph();
+        var x = tg.InF("x", TestGraph.T, c, 5, 5);
+        var w = tg.WF("w", Kit.Rand(c * og * 9, 71, 0.2f), c, og, 3, 3);
+        tg.B.Output("y", tg.B.Emit1("ConvTranspose", [x, w, tg.WF("b", Kit.Rand(og * groups, 72), og * groups)],
+            Attributes.From(("strides", new long[] { 2, 2 }), ("pads", new long[] { 1, 1, 1, 1 }), ("groups", (long)groups))));
+        var g = tg.B.Build();
+
+        long limit = 8 * og * 9 * 4;   // 8 input channels
+        var split = WeightSplitting.Split(g, limit);
+
+        Assert.Equal(4, Count(split, "ConvTranspose"));
+        Assert.Equal(groups == 1 ? 3 : 0, Count(split, "Add"));
+        Assert.Equal(groups == 1 ? 0 : 1, Count(split, "Concat"));
+        Assert.All(split.Weights, v => Assert.True(v.Weight!.ByteSize <= limit, $"{v} exceeds the limit"));
+        AssertCloseResults(g, split, new Dictionary<Value, byte[]> { [x] = Bytes(Kit.Rand(2 * c * 25, 73)) }, Kit.P(2));
+    }
+
+    [Fact]
+    public void ConvTranspose1dPiecesSumTheirInputChannels()
+    {
+        const int c = 32, o = 12;
+        var tg = new TestGraph();
+        var x = tg.InF("x", TestGraph.T, c);
+        tg.B.Output("y", tg.B.Emit1("ConvTranspose1d", [x, tg.WF("w", Kit.Rand(c * o * 4, 81, 0.2f), c, o, 4), tg.WF("b", Kit.Rand(o, 82), o)],
+            Attributes.From(("stride", 2L), ("crop_left", 1L))));
+        var g = tg.B.Build();
+
+        var split = WeightSplitting.Split(g, 10 * o * 4 * 4);   // 10 input channels fit → 4 pieces of 8
+
+        Assert.Equal(4, Count(split, "ConvTranspose1d"));
+        AssertCloseResults(g, split, new Dictionary<Value, byte[]> { [x] = Bytes(Kit.Rand(7 * c, 83)) }, Kit.P(7));
+    }
+
+    [Fact]
+    public void DeformConvPiecesConcatenateTheirChannels()
+    {
+        const int o = 32, c = 4, n = 2;
+        var tg = new TestGraph();
+        var x = tg.InF("x", n, c, 6, 6);
+        var offset = tg.InF("offset", n, 2 * 9, 6, 6);
+        var mask = tg.InF("mask", n, 9, 6, 6);
+        tg.B.Output("y", tg.B.Emit1("DeformConv", [x, tg.WF("w", Kit.Rand(o * c * 9, 91, 0.2f), o, c, 3, 3), offset, tg.WF("b", Kit.Rand(o, 92), o), mask],
+            Attributes.From(("pads", new long[] { 1, 1, 1, 1 }))));
+        var g = tg.B.Build();
+
+        var split = WeightSplitting.Split(g, 9 * c * 9 * 4);   // 9 channels fit → 4 pieces of 8
+
+        Assert.Equal(4, Count(split, "DeformConv"));
+        AssertCloseResults(g, split, new Dictionary<Value, byte[]>
+        {
+            [x] = Bytes(Kit.Rand(n * c * 36, 93)),
+            [offset] = Bytes(Kit.Rand(n * 18 * 36, 94, 2f)),
+            [mask] = Bytes(Kit.Rand(n * 9 * 36, 95)),
+        }, Kit.P(1));
     }
 
     /// <summary>A device that runs as <paramref name="inner"/> and holds weights of at most <paramref name="largest"/> bytes per buffer.</summary>

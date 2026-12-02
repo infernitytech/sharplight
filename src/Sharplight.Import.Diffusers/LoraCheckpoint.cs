@@ -13,7 +13,9 @@ namespace Sharplight.Import.Diffusers;
 /// <see cref="Architecture"/> whose <see cref="ModelSource.FormatData"/> is the <see cref="IWeightPatch"/> (<see cref="DiffusionLoraPatch"/>)
 /// that merges it into the canonical weights of the model it is loaded with. LyCORIS' variants are read too: LoCon (convolution LoRAs, with
 /// the optional Tucker core <c>lora_mid</c>), LoHa (<c>hada_w1_a</c> ... <c>hada_t2</c>), LoKr (<c>lokr_w1</c> ... <c>lokr_t2</c>), full
-/// differences (<c>diff</c>) and DoRA's magnitudes (<c>dora_scale</c>, PEFT's <c>lora_magnitude_vector</c>).
+/// differences (<c>diff</c>) and DoRA's magnitudes (<c>dora_scale</c>, PEFT's <c>lora_magnitude_vector</c>). PEFT's adapter metadata
+/// (safetensors <c>__metadata__</c> <c>lora_adapter_metadata</c>: <c>lora_alpha</c>, <c>use_rslora</c>, <c>alpha_pattern</c>, ...) is ignored, as
+/// ComfyUI ignores it (#770): only <c>.alpha</c> tensors scale a module, so a PEFT file merges as strength · up · down.
 /// </summary>
 internal static class LoraCheckpoint
 {
