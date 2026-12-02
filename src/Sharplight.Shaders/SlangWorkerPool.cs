@@ -46,6 +46,12 @@ internal sealed class SlangWorkerPool
     /// <summary>Workers running (diagnostics and tests).</summary>
     public int Workers => Volatile.Read(ref _started);
 
+    /// <summary>Jobs waiting for a worker (diagnostics and tests).</summary>
+    public int Queued => _jobs.Count;
+
+    /// <summary>Jobs running now (diagnostics and tests).</summary>
+    public int Running => Volatile.Read(ref _running);
+
     /// <summary>Queues a job; it runs on a worker thread (where <see cref="Session"/> is that worker's), and any exception it throws goes to <paramref name="failed"/>.</summary>
     public void Enqueue(Action job, Action<Exception> failed)
     {

@@ -110,6 +110,11 @@ public sealed class InferenceEngine : IDisposable
     private long _nextId, _tick;
     private int _rr, _transit;
     private bool _stop, _draining;
+    /// <summary>
+    /// Set by <see cref="CancelAll"/>: the scheduler cancels every running sequence at its next <see cref="Reap"/>, including one that
+    /// <see cref="Admit"/> had taken from the queue but not yet made active when CancelAll ran (#692).
+    /// </summary>
+    private volatile bool _cancelAll;
     private int _disposed;
     /// <summary>Error of a failed slot reset outside <see cref="FailAll"/>: the device failed, so every running request does.</summary>
     private Exception? _resetFailure;
@@ -760,11 +765,9 @@ public sealed class InferenceEngine : IDisposable
         {
             queued = [.. _queue.Items];
             _queue.Clear();
-            foreach (var s in _active)
-            {
-                s.CancelRequested = true;
-            }
-
+            // The running sequences are cancelled by the scheduler thread itself (Reap): _active is its list, and a sequence that Admit
+            // is assigning a slot right now is in neither list here, so marking _active from this thread could miss it (#692).
+            _cancelAll = true;
             Monitor.PulseAll(_gate);
         }
         foreach (var s in queued)
@@ -975,6 +978,14 @@ public sealed class InferenceEngine : IDisposable
             foreach (var s in expired)
             {
                 Finalize(s, s.CancelRequested ? FinishReason.Cancelled : FinishReason.Timeout, s.CancelRequested ? null : "timed out waiting for a free slot", null);
+            }
+        }
+
+        if (_cancelAll)
+        {
+            foreach (var s in _active)
+            {
+                s.CancelRequested = true;
             }
         }
 

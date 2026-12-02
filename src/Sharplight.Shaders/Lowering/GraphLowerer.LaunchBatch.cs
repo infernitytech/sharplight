@@ -298,7 +298,7 @@ public sealed partial class GraphLowerer
         }
 
         sb.AppendLine("}");
-        var kernel = _compiler.Compile("gen.slang", sb.ToString(), "main", _opt.Target, Macros(), _opt.Cache);
+        var kernel = _compiler.Compile("gen.slang", sb.ToString(), "main", _opt.Target, Macros(), _opt.Cache, cancellationToken: _opt.Compile.CancellationToken);
         long Threads(Bindings b)
         {
             long total = 0;

@@ -316,7 +316,7 @@ public sealed partial class GraphLowerer
             m["EPI_K" + i] = epilogue.Kinds[i].ToString(CultureInfo.InvariantCulture);
         }
 
-        return _compiler.Compile(file.Replace(".slang", "_epi.slang", StringComparison.Ordinal), epilogue.Source + $"#include \"{file}\"\n", entry, _opt.Target, m, _opt.Cache);
+        return _compiler.Compile(file.Replace(".slang", "_epi.slang", StringComparison.Ordinal), epilogue.Source + $"#include \"{file}\"\n", entry, _opt.Target, m, _opt.Cache, cancellationToken: _opt.Compile.CancellationToken);
     }
 
     /// <summary>

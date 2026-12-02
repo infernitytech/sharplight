@@ -55,7 +55,8 @@ The Linux builds link against an older sysroot than the runner's (below, #697). 
   `c-api-<rid>`.
 - **NuGet package `Sharplight.Native`** (nuget.org from release branches, the GitHub Packages prerelease feed from `main`, docs/releasing.md):
   `runtimes/<rid>/native/` holds the library and Slang, `build/native/include/sharplight.h` the header, `build/native/lib/win-x64/` and
-  `build/native/lib/win-arm64/` the import libraries. Packed by `packaging/c-api/Sharplight.Native.Package.csproj` from the five packages.
+  `build/native/lib/win-arm64/` the import libraries (`Sharplight.Native.lib`: the linker writes it next to the DLL, the project's
+  `PublishImportLibrary` target copies it into the publish folder, #696). Packed by `packaging/c-api/Sharplight.Native.Package.csproj` from the five packages.
 
 `packaging/c-api/package.sh` builds a package from a publish folder and fails when the publish has a file it does not list (a new native
 dependency is added there on purpose), when MoltenVK comes along, when a binary is not built for the runtime's architecture, when a Linux
@@ -73,7 +74,7 @@ Requirements of the binaries:
   The library itself needs only glibc 2.27: CI links it against the sysroot .NET is built with (Ubuntu 18.04, the `/crossrootfs/<arch>`
   layer of `mcr.microsoft.com/dotnet-buildtools/prereqs:azurelinux-3.0-net11.0-cross-<amd64|arm64>`, fetched without Docker by
   `tools/aot-check/sysroot.py`, `AOT_SYSROOT` in `tools/aot-check/publish.sh`: `-p:SysRoot=... -p:LinkerFlavor=lld` with the runner's own
-  clang and lld). A build against the runner's glibc would need its version (2.39 on Ubuntu 24.04; 2.43 on Fedora 44, `coshf`). The package
+  clang and lld). A build against the runner's glibc would need 2.38 on ubuntu-24.04 (`fmod` / `fmodf`, #696) and 2.43 on Fedora 44 (`coshf`). The package
   step prints the newest symbol version the binaries need. Vulkan GPUs need the system's Vulkan loader and driver.
 - **Arm64 (linux-arm64, win-arm64):** compiled for ILC's default Arm64 instruction set (`Sharplight.Cpu.targets` sets none there).
   linux-arm64 is built on the native runner against the arm64 sysroot.
@@ -253,6 +254,13 @@ A load that fails leaves the model `FAILED` with the reason in `sharplight_model
 `sharplight_model_get_info` returns the state (unloaded, loading, loaded, unloading, failed), the device memory it holds and its estimate,
 the device, the time since its last use and running requests. Models are never unloaded by the engine: when to unload an idle model is
 the host's decision (an idle timeout is a timer and `sharplight_model_unload`).
+
+`sharplight_model_get_load_statistics` tells how a loaded model was loaded (`sharplight_load_statistics`, summed over its devices; Core's
+`ModelLoadStatistics`, docs/model-format.md "Stale artifacts"): the wall time of each phase (reading, building, placing, compiling,
+device compiling, uploading; phases overlap), the kernels it needed and how many came from stored code, the device programs created and
+how many from stored device code, stored device code that was refused (another driver or OS build) and the entries taken from the package's
+own artifact sets. A load that compiled what a prepare should have stored shows here. Later compilations of the model add to it; a model
+that is not loaded gives `SHARPLIGHT_ERROR_INVALID_STATE`.
 
 `sharplight_model_unload` cancels a load in progress, lets running requests finish for up to `drain_ms` and cuts them off then, and
 returns the model's device memory. When no model of the engine is loaded any more, the engine also closes its devices (driver context,

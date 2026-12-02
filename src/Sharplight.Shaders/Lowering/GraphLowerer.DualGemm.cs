@@ -72,7 +72,7 @@ public sealed partial class GraphLowerer
             macros["DUAL_Y16_RANGE"] = "1";
         }
 
-        var kernel = _compiler.Compile("matmul_dual.slang", epilogueSource, "gemm_cm2", _opt.Target, macros, _opt.Cache);
+        var kernel = _compiler.Compile("matmul_dual.slang", epilogueSource, "gemm_cm2", _opt.Target, macros, _opt.Cache, cancellationToken: _opt.Compile.CancellationToken);
         int outputs = Gemm2TileColumns / 2;
         Func<Bindings, long> rows = b => Rows(b, x) * rowsPerLead;
         Emit($"{label} gemm2", nodes,

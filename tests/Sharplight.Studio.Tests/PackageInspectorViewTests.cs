@@ -62,6 +62,17 @@ public sealed class PackageInspectorViewTests
                 await HeadlessApp.RenderAsync(window);
             }
 
+            // The artifacts tab after a check on this machine: a stale set highlighted, the prune action offered.
+            services.Precompiler.ArtifactCheck = p => InspectorArtifactCheckTests.Check(Sharplight.Package.ModelPackageReader.Open(p).ArtifactSets);
+            inspector.SelectedTab = (int)InspectorTab.Artifacts;
+            var artifacts = inspector.Package.Artifacts;
+            await artifacts.CheckDevicesCommand.ExecuteAsync(null);
+            artifacts.SelectedSet = artifacts.Sets.Single(s => s.IsStale);
+            await HeadlessApp.RenderAsync(window);
+            var prune = window.GetVisualDescendants().OfType<Button>().Single(b => b.Name == "PruneStale");
+            Assert.True(prune.IsEffectivelyVisible);
+            Assert.True(prune.IsEffectivelyEnabled);
+
             inspector.SelectedTab = (int)InspectorTab.Graphs;
             var graph = inspector.Package.Graphs.SelectedGraph!;
             graph.SelectedNodeId = graph.Nodes.First(n => n.Op == "MatMul").Id;

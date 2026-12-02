@@ -64,7 +64,7 @@ public sealed partial class GraphLowerer
             m["MM_EPI_K" + i] = code.Kinds[i].ToString(CultureInfo.InvariantCulture);
         }
 
-        return _compiler.Compile(file, code.Source, entry, _opt.Target, m, _opt.Cache);
+        return _compiler.Compile(file, code.Source, entry, _opt.Target, m, _opt.Cache, cancellationToken: _opt.Compile.CancellationToken);
     }
 
     /// <summary>The epilogue's tensor arguments, in the order of the kernel parameters <c>e0</c> .. <c>e2</c>.</summary>

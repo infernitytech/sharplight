@@ -375,6 +375,25 @@ internal sealed class NativeEngine : IDisposable
         }
     }
 
+    /// <summary>How the loaded model was loaded and compiled. A model that is not loaded is an error.</summary>
+    public ModelLoadStatistics LoadStatistics(NativeModel model)
+    {
+        lock (model.Gate)
+        {
+            var state = model.Registered ? Manager.Host.Get(model.Name)?.State : null;
+            var instance = state == ModelState.Loaded
+                ? Manager.Host.LoadedInstances().FirstOrDefault(entry => entry.Name == model.Name).Instance
+                : null;
+            if (instance is null)
+            {
+                throw new NativeApiException(NativeStatus.InvalidState,
+                    $"The model is not loaded ({(state ?? ModelState.Unloaded).ToString().ToLowerInvariant()}); load it with sharplight_model_load() first.");
+            }
+
+            return instance.LoadStatistics ?? ModelLoadStatistics.Empty;
+        }
+    }
+
     /// <summary>Cancels the loads and preparations in progress (the engine is being destroyed).</summary>
     public void BeginClose() => _closing.Cancel();
 

@@ -11,6 +11,11 @@ lost device never looks like an answer, cancellable loads, plan-fit and precompi
 of 0.4. Details, numbers, breaking changes since 0.3.3 and known issues: [docs/release-notes/v0.5.md](docs/release-notes/v0.5.md); every
 break old → new: [docs/migration.md](docs/migration.md) ("0.3 → 0.4" and "0.4 → 0.5"). The entries below list the API changes since 0.4.
 
+Stale artifacts and load statistics outside Core (#686): Studio's package inspector checks the stored artifact sets on this machine's
+  devices (*Artifacts* → *Check on this machine*: used / stale with the differing keys / other device, what a load compiles) and prunes
+  the stale ones (optionally compacting); hosting's model status has the loaded model's `LoadStatistics` (`HostedModelStatus.LoadStatistics`,
+  new virtual `LoadedModel.LoadStatistics`); the C API has `sharplight_model_get_load_statistics` / `sharplight_load_statistics`.
+
 NativeAOT (#628, #631, #633, #657, docs/native-aot.md): every library under `src/` (Sharplight.AspNetCore included) builds without trim
   or AOT warnings, so applications publish with `PublishAot=true` and serve models over the OpenAI and Anthropic endpoints; the `sharplight`
   CLI publishes with NativeAOT; the Sharplight.Cpu package sets `IlcInstructionSet=x86-64-v3` for every consumer (buildTransitive); CI

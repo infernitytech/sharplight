@@ -656,6 +656,32 @@ public class EngineTests
         Assert.Equal(FinishReason.Cancelled, (await queued.CompleteAsync()).Finish);
     }
 
+    /// <summary>
+    /// #692: Dispose while the scheduler is between taking a request from the queue and making it active (here: inside its constraint's
+    /// CreateMatcher) must cancel that request too, not let it run to its length limit.
+    /// </summary>
+    [Fact]
+    public async Task Dispose_CancelsARequestBeingAdmitted()
+    {
+        var d = new FakeBatchDecoder(1) { StepDelay = TimeSpan.FromMilliseconds(1) };
+        d.Script("a", loop: true);
+        var e = Engine(d);
+        using var constraint = new BlockingConstraint();
+        var run = e.Submit(Req("x", max: 100000) with { Constraint = constraint });
+        Assert.True(constraint.Entered.Wait(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken));
+        var dispose = Task.Run(e.Dispose, TestContext.Current.CancellationToken);
+        while (!e.IsDraining)
+        {
+            await Task.Delay(1, TestContext.Current.CancellationToken);
+        }
+
+        await Task.Delay(50, TestContext.Current.CancellationToken);   // CancelAll runs right after draining starts
+        constraint.Release.Set();
+        var r = await run.CompleteAsync(TestContext.Current.CancellationToken).WaitAsync(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken);
+        Assert.Equal(FinishReason.Cancelled, r.Finish);
+        await dispose;
+    }
+
     [Fact]
     public async Task Metrics_TrackLatencyAndCounts()
     {

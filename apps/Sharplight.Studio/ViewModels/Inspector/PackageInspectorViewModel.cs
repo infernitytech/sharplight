@@ -15,15 +15,18 @@ internal sealed partial class PackageInspectorViewModel : ObservableObject
 {
     private readonly ModelManifest? _manifest;
     private readonly Action _close;
+    private readonly PackageArtifactActions? _artifactActions;
 
     /// <param name="path">The package file.</param>
     /// <param name="manifest">The store record when opened from the library, else null.</param>
     /// <param name="close">Closes the inspector (back to the library).</param>
-    public PackageInspectorViewModel(string path, ModelManifest? manifest, Action close)
+    /// <param name="artifactActions">Checking and pruning the artifact sets on this machine, or null (the artifacts tab only lists them).</param>
+    public PackageInspectorViewModel(string path, ModelManifest? manifest, Action close, PackageArtifactActions? artifactActions = null)
     {
         Path = path;
         _manifest = manifest;
         _close = close;
+        _artifactActions = artifactActions;
         Title = manifest?.Name ?? System.IO.Path.GetFileName(path);
         Status = $"Reading {path}…";
     }
@@ -73,9 +76,40 @@ internal sealed partial class PackageInspectorViewModel : ObservableObject
         }
     }
 
-    /// <summary>Reads the package on a background thread and selects the first graph. Call on the UI thread.</summary>
+    /// <summary>
+    /// Reads the package on a background thread and selects the first graph. Call on the UI thread. When the package was read before and
+    /// its artifacts were checked on this machine (e.g. before a prune), they are checked again, keeping the last status line in front.
+    /// </summary>
     /// <returns>Whether the package was read.</returns>
     public async Task<bool> LoadAsync()
+    {
+        var previousPackage = Package;
+        var previous = previousPackage?.Artifacts;
+        bool read = await ReadAsync();
+        if (read && Package is { } package)
+        {
+            if (previousPackage is not null)
+            {
+                // Read again (after a precompile or prune): stay on the tab.
+                package.SelectedTab = previousPackage.SelectedTab;
+            }
+
+            package.Artifacts.Actions = _artifactActions;
+            if (previous is { HasChecked: true } && _artifactActions is not null)
+            {
+                string? before = previous.CheckStatus;
+                await package.Artifacts.CheckDevicesAsync();
+                if (before is not null)
+                {
+                    package.Artifacts.CheckStatus = before + " " + package.Artifacts.CheckStatus;
+                }
+            }
+        }
+
+        return read;
+    }
+
+    private async Task<bool> ReadAsync()
     {
         IsLoading = true;
         Error = null;

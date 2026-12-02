@@ -44,9 +44,10 @@ package="$out/$name"
 rm -rf "$package" "$out/$name-symbols"
 mkdir -p "$package/include" "$package/lib" "$package/licenses" "$out/$name-symbols"
 
+# Every problem with the file list at once: a CI round per missing or extra file is slow (#696).
+missing=()
 for file in "${runtime[@]}"; do
-    [[ -e "$publish/$file" ]] || { echo "package: $publish has no $file" >&2; exit 1; }
-    cp -R "$publish/$file" "$package/lib/"
+    if [[ -e "$publish/$file" ]]; then cp -R "$publish/$file" "$package/lib/"; else missing+=("$file"); fi
 done
 for file in "${symbols[@]}"; do
     if [[ -e "$publish/$file" ]]; then
@@ -60,8 +61,14 @@ unknown=()
 while IFS= read -r file; do
     if [[ "$known" != *" $file "* && ! "$file" =~ $ignored ]]; then unknown+=("$file"); fi
 done < <(ls -1 "$publish")
+if [[ ${#missing[@]} -gt 0 ]]; then
+    echo "package: $publish has no ${missing[*]}" >&2
+fi
 if [[ ${#unknown[@]} -gt 0 ]]; then
     echo "package: $publish has files the $rid package does not list: ${unknown[*]} (add them to packaging/c-api/package.sh on purpose)" >&2
+fi
+if [[ ${#missing[@]} -gt 0 || ${#unknown[@]} -gt 0 ]]; then
+    echo "package: $publish holds: $(ls -1 "$publish" | tr '\n' ' ')" >&2
     exit 1
 fi
 
@@ -91,7 +98,8 @@ case "$rid" in
         fi ;;
     osx-*)
         for file in "$package"/lib/*.dylib; do
-            file -b "$file" | grep -q 'Mach-O 64-bit dynamically linked shared library arm64' \
+            # Slang's glslang module is a bundle (MH_BUNDLE): Slang loads it with dlopen, nothing links against it.
+            file -b "$file" | grep -qE 'Mach-O 64-bit (dynamically linked shared library|bundle) arm64' \
                 || { echo "package: $file is not an arm64 Mach-O library: $(file -b "$file")" >&2; exit 1; }
             # Dependencies: the system, or the package's own folder (@rpath / @loader_path); never MoltenVK or Homebrew.
             if bad="$(otool -L "$file" | tail -n +2 | awk '{print $1}' | grep -vE '^(/usr/lib/|/System/Library/|@rpath/|@loader_path/)')"; then
@@ -137,4 +145,4 @@ else
 fi
 rm -rf "$name-symbols"
 echo "package: $out/$name ($(du -sh "$name" | cut -f1)):"
-find "$name" -type f | sort
+find "$name" -type f | sort | sed 's/^/package:   /'

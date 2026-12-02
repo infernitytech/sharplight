@@ -435,8 +435,8 @@ public sealed partial class GraphLowerer
 
             var kernel = !coop
                 ? _compiler.CompileCuda("gemm_kq_native.cu", prefix, "gemm_kq_native", NativeKQuantThreads, stages * NativeKQuantStageBytes(c.TileRows, blockBytes, k),
-                    _opt.Target, macros, _opt.Cache)
-                : dual ? _compiler.Compile("gemm_kq_dual.slang", prefix, "gemm_kq", _opt.Target, macros, _opt.Cache)
+                    _opt.Target, macros, _opt.Cache, null, _opt.Compile.CancellationToken)
+                : dual ? _compiler.Compile("gemm_kq_dual.slang", prefix, "gemm_kq", _opt.Target, macros, _opt.Cache, cancellationToken: _opt.Compile.CancellationToken)
                 : Lib("gemm_kq.slang", "gemm_kq", macros);
             Func<Bindings, bool> pick = b => decode(b) && NativeKQuantTileRows(rowsOf(b)) == c.TileRows && Split(rowsOf(b)) == c.Split;
             return new KernelVariant(pick, kernel, b => new Grid(Grid.Div(rowsOf(b), c.TileRows), (uint)columns, (uint)c.Split));
