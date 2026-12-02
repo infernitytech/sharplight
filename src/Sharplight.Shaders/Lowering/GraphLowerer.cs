@@ -79,8 +79,10 @@ public sealed partial class GraphLowerer
     private readonly ArenaPlacementRule _rule;
     private readonly ArenaPlacementRule[] _probeRules;
 
-    private GraphLowerer(GraphSegment seg, SlangCompiler compiler, LoweringOptions opt, ArenaPlacementRule rule, ArenaPlacementRule[] probeRules)
+    private GraphLowerer(GraphSegment seg, SlangCompiler compiler, LoweringOptions opt, ArenaPlacementRule rule, ArenaPlacementRule[] probeRules,
+        bool plainRows = false)
     {
+        _plainRows = plainRows;
         _seg = seg;
         _compiler = compiler;
         _opt = opt;
@@ -111,6 +113,17 @@ public sealed partial class GraphLowerer
             : [];
         var lowerer = new GraphLowerer(segment, compiler, options, rule, others);
         var program = lowerer.Run();
+        if (lowerer.InvariantRows > 0 && DiagnosticSwitches.RowInvariantSteps && program.ProducedSymbols.Count == 0 && program.InputStatistics.Count == 0)
+        {
+            // The plain form for the steps that are no speculative verification (#794): the same segment lowered as a compile without
+            // row-invariant rows, run over this program's buffers when the step binds WellKnown.RowInvariantStepSymbol to 0.
+            var plain = new GraphLowerer(segment, compiler, options, rule, [], plainRows: true);
+            if (RowInvariantSteps.Merge(program, lowerer._arena, plain.Run(), plain._arena) is { } merged)
+            {
+                return merged;
+            }
+        }
+
         // Not for stateful programs (decoders: steps of few independent launches) nor ones CUDA orders by batches.
         if (others.Length == 0 || program.Launches.Count > PlacementAlternatives.MaxLaunches
             || program.Buffers.Any(b => b.Kind == BufferKind.State))

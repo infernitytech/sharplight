@@ -255,7 +255,9 @@ public sealed class RowInvarianceTests
 
         if (againstPlain)
         {
-            var plain = Diff.RunVulkan(graph, steps[..rows], maxTokens: 16);
+            // Batched plain steps only for even widths: CUDA's plain K-quant kernels fault on [5120→1101] at 2-8 rows (#1032).
+            bool batchedPlain = (widths ?? [graph.Outputs.Values.Sum(v => (int)v.Shape[v.Shape.Rank - 1].Fixed)]).All(w => w % 2 == 0);
+            var plain = Diff.RunVulkan(graph, batchedPlain ? steps : steps[..rows], maxTokens: 16);
             for (int r = 0; r < rows; r++)
             {
                 for (int i = 0; i < plain[r].Length; i++)
@@ -265,6 +267,15 @@ public sealed class RowInvarianceTests
                         Assert.Fail($"row {r}, column {i}: {single[r][i]:R} in a row-invariant single-row step vs {plain[r][i]:R} in a plain one");
                     }
                 }
+            }
+
+            // Steps that bind the step kind to 0 (a speculative decoder's prompt chunks, #794) run the plain compile's kernels at every row count.
+            var plainSteps = Diff.RunVulkan(graph, [.. steps.Take(plain.Count).Select(s => s with { Symbols = new Dictionary<string, long> { [Models.WellKnown.RowInvariantStepSymbol] = 0 } })],
+                maxTokens: 16, rowInvariantRows: rows);
+            for (int s = 0; s < plain.Count; s++)
+            {
+                int at = MemoryMarshal.Cast<float, int>(plain[s]).CommonPrefixLength(MemoryMarshal.Cast<float, int>(plainSteps[s]));
+                Assert.True(at == plain[s].Length, $"step {s} ({steps[s].T} rows), value {at}: a plain step of the row-invariant compile differs from the plain compile");
             }
         }
 
