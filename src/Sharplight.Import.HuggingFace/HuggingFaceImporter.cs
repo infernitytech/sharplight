@@ -77,8 +77,8 @@ public sealed class HuggingFaceImporter(HuggingFaceImportOptions? options = null
 
     /// <summary>
     /// Whether <paramref name="path"/> names Mistral's native form of the checkpoint in <paramref name="dir"/> (<c>params.json</c> and
-    /// <c>consolidated*.safetensors</c>, read only for DSpark drafters, <see cref="MistralDsparkHfMapping"/>): the <c>params.json</c> file itself, or a
-    /// folder that has no <c>config.json</c>.
+    /// <c>consolidated*.safetensors</c>: DSpark drafters, <see cref="MistralDsparkHfMapping"/>, and Mistral Large 4 targets without one): the
+    /// <c>params.json</c> file itself, or a folder that has no <c>config.json</c>.
     /// </summary>
     private static bool IsMistralForm(string path, string dir)
         => File.Exists(Path.Combine(dir, HfConfig.MistralParamsFile)) && SafetensorsCheckpoint.HasConsolidated(dir)
@@ -87,7 +87,8 @@ public sealed class HuggingFaceImporter(HuggingFaceImportOptions? options = null
     /// <summary>Opens a Hugging Face checkpoint directory (or any <c>.safetensors</c> file inside one).</summary>
     /// <param name="path">
     /// The checkpoint directory, or a <c>.safetensors</c> file whose directory is the checkpoint. Mistral's native form (<c>params.json</c> +
-    /// <c>consolidated*.safetensors</c>) is read for DSpark drafters: give the <c>params.json</c> file, or a folder without <c>config.json</c>.
+    /// <c>consolidated*.safetensors</c>) is read for DSpark drafters and Mistral Large 4 targets: give the <c>params.json</c> file, or a folder without
+    /// <c>config.json</c>. A params.json with <c>mtp.dspark</c> opens as the drafter; its target then opens through config.json (the release has one).
     /// </param>
     /// <param name="options">Import options; null for <see cref="HuggingFaceImportOptions.Default"/>.</param>
     /// <returns>
@@ -104,15 +105,24 @@ public sealed class HuggingFaceImporter(HuggingFaceImportOptions? options = null
     {
         options ??= HuggingFaceImportOptions.Default;
         string dir = ResolveDirectory(path) ?? throw new FileNotFoundException($"'{path}' is neither a directory nor a .safetensors file.");
+        HfConfig? translated = null;
         if (IsMistralForm(path, dir))
         {
-            return OpenMistral(path, dir);
+            // Mistral's native form: the DSpark drafter when params.json describes one (mtp.dspark), else a Mistral Large 4 target translated to the
+            // transformers config its release's config.json holds (#928).
+            using var mistral = HfConfig.LoadMistral(dir);
+            if (!mistral.IsMistralLarge4Params || MistralDsparkHfMapping.IsDrafter(mistral))
+            {
+                return OpenMistral(path, dir, mistral);
+            }
+
+            translated = mistral.ToMistralLarge4Transformers();
         }
 
         // A Decision 2.0 package keeps the backbone checkpoint in a subdirectory and the span scoring head beside it.
-        var decision = HfDecisionPackage.Find(dir);
+        var decision = translated is null ? HfDecisionPackage.Find(dir) : null;
         string weightsDir = decision?.BackboneDirectory ?? dir;
-        using var config = HfConfig.Load(weightsDir);
+        using var config = translated ?? HfConfig.Load(weightsDir);
         var mapping = HfArchitectureMappings.Find(config)
             ?? throw new UnsupportedArchitectureException(config.ModelType ?? string.Join(", ", config.Architectures),
                 $"Hugging Face model_type '{config.ModelType}' ({string.Join(", ", config.Architectures)}) is not supported. " +
@@ -217,16 +227,15 @@ public sealed class HuggingFaceImporter(HuggingFaceImportOptions? options = null
     }
 
     /// <summary>
-    /// Opens Mistral's native form (<c>params.json</c>, <c>consolidated*.safetensors</c>): only DSpark drafters (<c>mtp.dspark</c>) are read from it,
-    /// with the shards that hold their <c>mtp_dspark.*</c> tensors.
+    /// Opens Mistral's native form (<c>params.json</c>, <c>consolidated*.safetensors</c>) of a DSpark drafter (<c>mtp.dspark</c>), with the shards that
+    /// hold its <c>mtp_dspark.*</c> tensors (Mistral Large 4 targets without a drafter go through the transformers path, see <see cref="Open"/>).
     /// </summary>
-    private static ModelSource OpenMistral(string path, string dir)
+    private static ModelSource OpenMistral(string path, string dir, HfConfig config)
     {
-        using var config = HfConfig.LoadMistral(dir);
         if (HfArchitectureMappings.Find(config) is not { } mapping)
         {
             throw new UnsupportedArchitectureException("mistral",
-                $"{dir}: Mistral's native format (params.json) is read only for DSpark drafters (mtp.dspark); open the transformers checkpoint (config.json) instead.");
+                $"{dir}: Mistral's native format (params.json) is read only for DSpark drafters (mtp.dspark) and Mistral Large 4 targets; open the transformers checkpoint (config.json) instead.");
         }
 
         if (mapping.Validate(config).ToList() is { Count: > 0 } problems)
