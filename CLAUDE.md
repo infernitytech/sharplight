@@ -267,6 +267,10 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   Tiny case `DSPARK_VARIANT=anchor tools/mk_tiny_dspark.py` (reuses the existing target), artifact `models/tiny-dspark-anchor-issue-558.tar.gz`.
   Real checkpoints on 68a2a82ba96a: `~/models/hf/dspark-real/` and their Q8_0 GGUFs in `~/models/gguf/dspark-real/` (convert with
   `--target-model-dir ~/models/hf/Qwen3-0.6B`), target `~/models/gguf/Qwen3-8B/Qwen3-8B-Q8_0.gguf`.
+  #740: Mistral Large 4's DSpark backbone (`dflash.mla.*`, stages on `LatentAttention` with `causal: false`); tiny case
+  `DSPARK_VARIANT=mistral4 tools/mk_tiny_dspark.py` (artifact `models/tiny-dspark-mistral4-issue-740.tar.gz`). Cross-check a numpy drafter
+  reference against llama.cpp without writing C: `llama-server -m <target> -md <drafter> --spec-type draft-dspark --spec-draft-n-max 3 -ngl 0
+  -ngld 0 --device none -devd none -v` logs every proposal's `draft candidate 0` per position (the Mac mini's b12774 build has it).
   Kolibri 1.1 (#192, docs/model-support.md section 37): the reference is transformers main's native `kolibri1_1` (venv `~/venvs/kolibri11` on
   68a2a82ba96a) and llama.cpp PR 32891 (CPU build in `~/scratch/llama.cpp-k11`). Run `llamacpp_greedy` with `LLAMA_GREEDY_FA=0`: CPU flash
   attention rounds the queries to f16, which the NVFP4 key / value rounding amplifies. The sparse layers' `IndexerTopK` rows are

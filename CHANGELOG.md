@@ -6,6 +6,15 @@ Breaking changes per version (old → new, renamed packages, changed defaults) a
 
 ## 0.6 (in development)
 
+C API, restart required after a device loss (#757, docs/c-api.md "Device loss"): `sharplight_engine_restart_required` →
+  `sharplight_restart_required` (`restart_required`, `device_id`, `reason`) tells a host after `SHARPLIGHT_ERROR_DEVICE_LOST` whether to load
+  the model again or restart the process (`ModelHost.RestartRequired`, #744). Additive: the status enum and ABI 1 are unchanged.
+
+DSpark drafters with Mistral Large 4's backbone (#740, docs/model-support.md `dflash` row): llama.cpp `dflash` GGUFs with
+  `attention.kv_lora_rank` (`conversion/mistral4.py --dspark`) load as the `draft` source: latent-attention stages (`LatentAttention`, absorbed,
+  one latent cache per layer, non-causal), interleaved rope with YaRN, the anchor-widened sliding window, the gated Markov head and the
+  soft cap before the Markov bias. DeepSeek-V4 / V4.1 drafters (`hyper_connection.count`) are still rejected (#813).
+
 Metal free memory without opening the GPU (#684): `MetalProvider.QueryMemory` reports the GPU's working set less this process's allocations,
   bounded by the Mac's free memory (`vm_stat`'s free + inactive + purgeable pages). So hosting's fit planning (`FitMemoryMode.Available`) and the
   C API's device list (`free_memory_is_exact`) see what other applications leave free instead of the installed memory.
