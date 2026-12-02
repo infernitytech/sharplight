@@ -6,6 +6,10 @@ Breaking changes per version (old → new, renamed packages, changed defaults) a
 
 ## 0.6 (in development)
 
+C API, restart required after a device loss (#757, docs/c-api.md "Device loss"): `sharplight_engine_restart_required` →
+  `sharplight_restart_required` (`restart_required`, `device_id`, `reason`) tells a host after `SHARPLIGHT_ERROR_DEVICE_LOST` whether to load
+  the model again or restart the process (`ModelHost.RestartRequired`, #744). Additive: the status enum and ABI 1 are unchanged.
+
 DSpark drafters with Mistral Large 4's backbone (#740, docs/model-support.md `dflash` row): llama.cpp `dflash` GGUFs with
   `attention.kv_lora_rank` (`conversion/mistral4.py --dspark`) load as the `draft` source: latent-attention stages (`LatentAttention`, absorbed,
   one latent cache per layer, non-causal), interleaved rope with YaRN, the anchor-widened sliding window, the gated Markov head and the
