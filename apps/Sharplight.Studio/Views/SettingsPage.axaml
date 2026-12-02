@@ -519,6 +519,73 @@
           </Grid>
         </ScrollViewer>
       </TabItem>
+      <TabItem Header="Coding tools">
+        <ScrollViewer>
+          <Grid Margin="0,16,0,24">
+          <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="*" MaxWidth="980" />
+          </Grid.ColumnDefinitions>
+          <StackPanel Spacing="16" x:DataType="setvm:CodingToolsSettingsViewModel" DataContext="{Binding CodingTools}">
+          <!-- Coding tools -->
+          <Border Classes="card">
+            <StackPanel Spacing="12">
+              <TextBlock Classes="h3" Text="Coding tools" />
+              <TextBlock Classes="caption" TextWrapping="Wrap"
+                         Text="Let command-line coding agents such as Claude Code, Codex CLI and OpenCode use a model running in Studio. Studio changes their settings files to point at its server; resetting puts their own values back." />
+              <Grid ColumnDefinitions="200,*">
+                <TextBlock Classes="label" Text="Model" VerticalAlignment="Center" />
+                <AutoCompleteBox x:Name="CodingToolsModel" Grid.Column="1" ItemsSource="{Binding Models}" Text="{Binding Model}"
+                                 FilterMode="Contains" MinimumPrefixLength="0" PlaceholderText="Model id (load a model on the Models page)" />
+              </Grid>
+              <TextBlock Classes="caption" TextWrapping="Wrap"
+                         Text="Coding agents send long prompts with many tools (Claude Code about 20,000 tokens): load the model with a context of at least 32,768 tokens, and prefer a model trained for tool calls." />
+              <TextBlock Classes="caption" TextWrapping="Wrap" Text="{Binding ServerText}" />
+              <ItemsControl ItemsSource="{Binding Tools}">
+                <ItemsControl.ItemsPanel>
+                  <ItemsPanelTemplate>
+                    <StackPanel Spacing="8" />
+                  </ItemsPanelTemplate>
+                </ItemsControl.ItemsPanel>
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate x:DataType="setvm:CodingToolRowViewModel">
+                    <Border BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="0,1,0,0" Padding="0,8,0,0">
+                      <Grid ColumnDefinitions="*,Auto">
+                        <StackPanel Spacing="2">
+                          <TextBlock FontWeight="SemiBold" Text="{Binding Title}" />
+                          <TextBlock Classes="caption" Text="{Binding StatusText}" TextWrapping="Wrap" />
+                          <TextBlock Classes="caption" TextWrapping="Wrap">
+                            <Run Text="{Binding ApiText, Mode=OneWay}" />
+                            <Run Text="·" />
+                            <Run Text="{Binding ConfigPath, Mode=OneWay}" />
+                          </TextBlock>
+                        </StackPanel>
+                        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center" Margin="12,0,0,0">
+                          <Button Classes="small accent" Content="{Binding ConnectText}"
+                                  Command="{Binding ConnectCommand}" />
+                          <Button Classes="small" Content="Reset" Command="{Binding ResetCommand}" IsEnabled="{Binding IsConnected}" />
+                        </StackPanel>
+                      </Grid>
+                    </Border>
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+              <Border Classes="divider" Margin="0,6" />
+              <ToggleSwitch Content="Reset the tools' settings when Studio closes" IsChecked="{Binding ResetOnExit}" />
+              <DockPanel>
+                <Button x:Name="ResetCodingToolsButton" DockPanel.Dock="Right" Classes="small danger" Content="Reset all now"
+                        Command="{Binding ResetAllCommand}" IsEnabled="{Binding AnyConnected}" />
+                <TextBlock Classes="caption" TextWrapping="Wrap" VerticalAlignment="Center"
+                           Text="Puts every tool's own settings back. Values you changed yourself since are kept; a copy of each file as it was is kept in Studio's data folder." />
+              </DockPanel>
+              <Border Classes="hint" IsVisible="{Binding Message, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
+                <TextBlock Text="{Binding Message}" TextWrapping="Wrap" />
+              </Border>
+            </StackPanel>
+          </Border>
+          </StackPanel>
+          </Grid>
+        </ScrollViewer>
+      </TabItem>
       <TabItem Header="Updates">
         <ScrollViewer>
           <Grid Margin="0,16,0,24">
