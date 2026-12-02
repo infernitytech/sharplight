@@ -587,7 +587,10 @@ await foreach (var update in generator.GenerateStreamingAsync(request, options))
   `ImageGenerationRequest.Controls` (a `ControlCondition` per ControlNet, each with its own `Scale` / `Mode`; with one ControlNet every
   condition runs it, e.g. a union ControlNet with a canny and a depth map), residuals summed.
   SD3 / SD3.5 take SD3 ControlNets (diffusers' `SD3ControlNetModel`: InstantX's, Stability's SD3.5 Large canny / depth / blur; #784) the same
-  way as FLUX.1's latent ControlNets, multi-ControlNet included.
+  way as FLUX.1's latent ControlNets, multi-ControlNet included. An SD3 inpainting ControlNet (alimama-creative/SD3-Controlnet-Inpainting,
+  `extra_conditioning_channels` 1; #842) takes `ImageGenerationRequest.Image` + `Mask` (white = regenerate) instead of a control image: the run
+  starts from noise and the ControlNet sees the masked image and the mask (diffusers' `StableDiffusion3ControlNetInpaintingPipeline`); a control
+  image with it is refused, and it runs alone (no multi-ControlNet).
   Both add-ons are stored in a `.slm` like the model's own components.
 
 ```csharp
@@ -1081,6 +1084,10 @@ JSON `responseFormatHint`, defaults or per model; on by default). In process: `C
 `ChatOptions.AdditionalProperties[ServingChatClient.ResponseFormatHintProperty]` (`"sharplight.response_format_hint"`, a bool).
 `SharplightChatClient` does not constrain decoding, so there the hint is the only thing asking for JSON. Both clients and the HTTP
 APIs use the same wording.
+Chat answers in a JSON format may come inside a Markdown code fence (`` ```json\n `` or `` ```\n `` before the value, `` ``` `` after it), as
+llama.cpp's chat parsers allow (#753): models such as Gemma 4 open JSON answers with one, and forcing `{` there puts the answer far off the
+model's distribution. The output parser drops the fence, so `content` is the JSON value either way. `/v1/completions` and the other formats
+(regex, grammar, choice) stay exact.
 
 ```csharp
 var builder = WebApplication.CreateBuilder(args);

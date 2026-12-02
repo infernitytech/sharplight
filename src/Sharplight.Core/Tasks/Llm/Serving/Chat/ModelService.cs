@@ -387,6 +387,8 @@ public sealed class ModelService
             ReasoningEnd = _reasoning.End,
             ToolCallsEndReasoning = _reasoning.EndsAtToolCall,
             Harmony = _harmony,
+            // The grammar lets a JSON answer come inside a Markdown fence (#753, OutputFormat.AddChatAnswerTo).
+            StripJsonFence = (r.ResponseFormat?.IsJson ?? false) || (r.ResponseFormat is null && r.JsonMode),
         };
         return Start(template, r.N, () => new ChatOutputParser(parserOptions), cancellationToken);
     }
@@ -578,8 +580,8 @@ public sealed class ModelService
         {
             var calls = callFormat is not null && (forced || strict) ? ToolCallGrammar.Calls(b, callFormat, tools, afterStartMarker: false) : null;
             var body = forced && calls is not null ? calls
-                : calls is not null ? GrammarExpr.Choice(format!.AddTo(b), calls)
-                : format!.AddTo(b);
+                : calls is not null ? GrammarExpr.Choice(format!.AddChatAnswerTo(b), calls)
+                : format!.AddChatAnswerTo(b);
             // Gemma 4 may start a call before it closes its thought channel (#703): the reasoning then ends at the end marker or at the
             // call's start marker, whichever comes first.
             GrammarExpr Reasoning(GrammarExpr afterEnd) =>
