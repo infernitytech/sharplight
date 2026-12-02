@@ -10,6 +10,7 @@ readable anonymously (job logs, step summaries and artifacts are not). Anonymous
 
 The NativeAOT job `aot` reports each step (model download and its SHA-256, the check on Metal + CPU, the CLI, the library
 validation diagnostics) as an "aot-step <name>" notice with its time or an error with the failure's lines (--aot, #685).
+android.yml's steps report the same way, and its comparisons with the desktop as "android-check <name>" (--workflow android.yml --aot, #708).
 
 usage: read_ci_results.py [--repo infernitytech/sharplight] [--runs 10] [--run RUN_ID] [--workflow macos.yml] [--tests | --velopack | --aot]
 """
@@ -23,7 +24,7 @@ API = "https://api.github.com"
 BENCH_TITLES = ("cpu-vs-llama.cpp", "cpu-profile", "int-tile", "int-pack", "int-gemm-sweep", "int-dot", "attention", "silu")
 TEST_TITLES = ("xunit-counts", "xunit-failures", "xunit-exit", "xunit-slow", "device-teardown", "kernel-cache", "vulkan-pipelines", "xunit-trace")
 VELOPACK_TITLES = ("velopack",)
-AOT_TITLES = ("aot-step",)
+AOT_TITLES = ("aot-step", "android-check")
 
 
 def get(path):

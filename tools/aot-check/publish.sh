@@ -2,12 +2,16 @@
 # and fails on any trim/AOT warning (IL2xxx/IL3xxx). On macOS, AOT_CODESIGN=ENTITLEMENTS.plist (or AOT_CODESIGN=none: no entitlements)
 # then signs the output ad hoc with the hardened runtime (codesign.sh). Linux: AOT_SYSROOT=<folder> links against that sysroot with lld
 # (-p:SysRoot -p:LinkerFlavor=lld), e.g. the glibc 2.27 one of sysroot.py, so the output runs on older distributions than the build machine.
+# Android (RID linux-bionic-arm64 / linux-bionic-x64, #708): the NDK's clang must be first on PATH
+# ($ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/bin); .NET marks the RID unsupported and has no ILCompiler package of its own
+# for it, hence DisableUnsupportedError and PublishAotUsingRuntimePack (docs/android.md "Build").
 publish_aot() {
     local project="$1" output="$2" log warnings
     shift 2
     local extra=("$@")
     if [[ -n "${CPP_LINKER:-}" ]]; then extra+=("-p:CppCompilerAndLinker=$CPP_LINKER"); fi
     if [[ -n "${AOT_SYSROOT:-}" ]]; then extra+=("-p:SysRoot=$AOT_SYSROOT" "-p:LinkerFlavor=lld"); fi
+    if [[ "${RID:-}" == linux-bionic-* ]]; then extra+=("-p:DisableUnsupportedError=true" "-p:PublishAotUsingRuntimePack=true"); fi
     mkdir -p "$output"
     log="$output.log"
     dotnet publish "$project" -c Release -r "${RID:-linux-x64}" -o "$output" "${extra[@]}" 2>&1 | tee "$log" || return 1

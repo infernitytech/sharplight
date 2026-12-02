@@ -348,7 +348,7 @@ public sealed class TaskModel : IDisposable
     {
         var stopwatch = Stopwatch.StartNew();
         var instrumented = ActivationRangeProbe.Instrument(ResolveComponentGraph(role, graph, dimensions));
-        string key = ActivationRangeKeyPrefix + Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(instrumented.Dump())), 0, 12);
+        string key = ActivationRangeKeyPrefix + Convert.ToHexString(Sha256.HashData(Encoding.UTF8.GetBytes(instrumented.Dump())), 0, 12);
         var cache = Options.Devices.Select(slot => Artifacts.For(slot.Device)).FirstOrDefault(c => c is not null);
         ActivationRange range;
         if (cache is not null && cache.TryGet(key, out var stored) && stored.Length == sizeof(float))

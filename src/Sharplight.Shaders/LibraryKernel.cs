@@ -1,6 +1,6 @@
 using System.Globalization;
-using System.Security.Cryptography;
 using System.Text;
+using Sharplight.Runtime;
 
 namespace Sharplight.Shaders;
 
@@ -20,7 +20,7 @@ public static class LibraryKernel
     public static CompiledKernel Gemm(ShaderTarget target, string type, long n, long k)
     {
         string text = string.Create(CultureInfo.InvariantCulture, $"{Header}gemm a={type} n={n} k={k}");
-        string key = "lib" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text + "|" + target)))[..29].ToLowerInvariant();
+        string key = "lib" + Convert.ToHexString(Sha256.HashData(Encoding.UTF8.GetBytes(text + "|" + target)))[..29].ToLowerInvariant();
         return new CompiledKernel("library", "gemm", target, Encoding.UTF8.GetBytes(text), key);
     }
 
