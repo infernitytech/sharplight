@@ -1,5 +1,6 @@
 using Sharplight.Graph;
 using Sharplight.Models;
+using Sharplight.Tensors;
 
 namespace Sharplight.Architectures;
 
@@ -33,7 +34,10 @@ namespace Sharplight.Architectures;
 /// <c>token_classifier.{weight,bias}</c> [labels, H] on every row. Optional <c>token_embedding_projection.weight</c> [H, E] (+ bias) maps
 /// narrower embeddings to the hidden size before <c>embedding_norm</c> (DeBERTa's embed_proj). Without a position table, ALiBi or relative
 /// embeddings the layers use rotary positions; <c>relative_embedding.weight</c> selects the disentangled attention
-/// (<see cref="DisentangledPositions"/>: keys <c>attention.relative.*</c>, scores scaled by 1 / √(head size · (1 + terms))).</para>
+/// (<see cref="DisentangledPositions"/>: keys <c>attention.relative.*</c>, scores scaled by 1 / √(head size · (1 + terms))). Optional
+/// <c>conv.weight</c> [H, H·K] (PyTorch's Conv1d weight [H, H, K] flattened), <c>conv.bias</c> and <c>conv_norm.{weight,bias}</c>: DeBERTa-v2
+/// xlarge / xxlarge's convolution layer after layer 0, LayerNorm(layer 0 output + act(conv1d of the embeddings within each sequence)), with
+/// <c>conv.kernel_size</c> K (odd) and <c>conv.activation</c> (default tanh).</para>
 /// <para>Sparse (SPLADE) models — <see cref="CanonicalKeys.SparseActivation"/> set and a masked-LM head <c>mlm_head.dense.{weight,bias}</c>,
 /// <c>mlm_head.norm.{weight,bias}</c>, optional <c>mlm_head.decoder.weight</c> [V, H] (else the tied <c>token_embedding.weight</c>) and
 /// <c>mlm_head.decoder.bias</c> — also get <see cref="WellKnown.SparseEmbedGraph"/> (<see cref="SparseHead"/>: dense,
@@ -159,6 +163,7 @@ public sealed class EncoderAdapter : IModelAdapter
             }
 
             var headIds = relative?.HeadIds(b, x);
+            var embeddingOutput = b.HasWeight("conv.weight") ? x : null;
             for (int il = 0; il < nLayer; il++)
             {
                 using var _ = b.Group($"layers.{il}");
@@ -196,6 +201,10 @@ public sealed class EncoderAdapter : IModelAdapter
                 }
 
                 x = LayerNorm(b, b.Add(x, h), p + "mlp_norm");
+                if (il == 0 && embeddingOutput is not null)
+                {
+                    x = ConvLayer(b, inp, embeddingOutput, x);
+                }
             }
             using (b.Group("output"))
             {
@@ -224,6 +233,41 @@ public sealed class EncoderAdapter : IModelAdapter
                 }
             }
             return b.Build();
+        }
+
+        // DeBERTa-v2 xlarge / xxlarge's ConvLayer after the first layer: LayerNorm(layer output + act(conv1d(embeddings))), the convolution
+        // confined to each packed sequence (zero padding at its ends). Taps are the embedding rows at offsets -pad .. K-1-pad, gathered
+        // within the row's sequence (rows outside it zeroed) and laid out [T, H, K] to match conv.weight [O, H·K] (PyTorch's [O, H, K]).
+        Value ConvLayer(GraphBuilder b, PackedSequenceInputs inp, Value embeddings, Value layerOutput)
+        {
+            using var _ = b.Group("conv");
+            int kernel = src.Arch<int>("conv.kernel_size");
+            int pad = (kernel - 1) / 2;
+            var position = b.Emit1("Cast", [inp.Positions], Attributes.From(("type", "f32")));                       // [T, 1]
+            var first = b.Emit1("Cast", [b.Slice(inp.RowSpans, 1, 0, 1)], Attributes.From(("type", "f32")));      // [T, 1]
+            var count = b.Emit1("Cast", [b.Slice(inp.RowSpans, 1, 1, 1)], Attributes.From(("type", "f32")));      // [T, 1]
+            var zero = b.Constant("conv.zero", DataType.F32, new Shape(1), BitConverter.GetBytes(0f));
+            var last = b.Scale(count, 1f, -1f);
+            var taps = new Value[kernel];
+            for (int k = 0; k < kernel; k++)
+            {
+                var shifted = b.Scale(position, 1f, k - pad);
+                if (k == pad)
+                {
+                    taps[k] = b.Reshape(embeddings, 0, nEmbd, 1);
+                    continue;
+                }
+
+                var inside = b.Mul(b.Binary("GreaterEqual", shifted, zero), b.Binary("Less", shifted, count));
+                var row = b.Emit1("Cast", [b.Add(first, b.Binary("Min", b.Binary("Max", shifted, zero), last))], Attributes.From(("type", "i32")));
+                taps[k] = b.Reshape(b.Mul(b.Gather(embeddings, b.Reshape(row, 0)), inside), 0, nEmbd, 1);
+            }
+
+            var columns = b.Reshape(b.Concat(2, taps), 0, (long)nEmbd * kernel);
+            var conv = b.Linear(columns, "conv.weight", "conv.bias", "conv_out");
+            string convAct = src.Arch("conv.activation", "tanh");
+            conv = convAct == "tanh" ? b.Unary("Tanh", conv) : TowerBlocks.Activation(b, conv, convAct);
+            return LayerNorm(b, b.Add(layerOutput, conv), "conv_norm");
         }
 
         Value LayerNorm(GraphBuilder b, Value v, string name)

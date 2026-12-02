@@ -376,7 +376,8 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   -displayName '*vulkan")'`; `SHARPLIGHT_VK_PROFILE=2` prints GPU times, use them on a loaded host). Token
   classifiers get the `classify_tokens` graph. References: `Fixtures/make_deberta_reference.py` (Embeddings.Tests; fedora-blackwell venv
   `~/venvs/llama4`, transformers 5.24), real models in `~/models/hf/{deberta-v3-base,deberta-v3-xsmall,DeBERTa-v3-base-mnli-fever-anli,EdgeCoder-31M}`,
-  tiny ones in artifact `models/tiny-deberta-v2-issue-196.tar.gz` (into `~/models/hf`).
+  tiny ones in artifact `models/tiny-deberta-v2-issue-196.tar.gz` (into `~/models/hf`); the conv-layer / split_by_punct tiny models and
+  deberta-v2-xlarge (safetensors) of #276 in `models/deberta-v2-conv-issue-276.tar.gz`.
 - Classification (#274, docs/model-support.md section 39): `ITextClassifier` / `IZeroShotTextClassifier` / `ITokenClassifier`
   (`Sharplight.Llm.Classification`) over `classify` / `classify_tokens`, scored and aggregated like the transformers pipelines; token offsets
   are found by matching decoded tokens in the text (`TokenOffsets`; the tokenizers have no offset mapping). References:

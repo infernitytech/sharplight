@@ -5490,8 +5490,18 @@ HF `deberta-v2` (DeBERTa-v2 / v3 and their fine-tunes) imports into the canonica
   `token_embedding_projection`.
 - **Tokenizer**: tokenizer.json Unigram with the `Strip` normalizer (`tokenizer.strip_whitespace`) and NFC (`tokenizer.unicode_normalization`).
   Checkpoints with only `spm.model` (microsoft/deberta-v3-base, -xsmall) get the tokenizer.json that transformers 5's DebertaV2Tokenizer
-  builds (`HfTokenizerTranslator.DebertaSpm.cs`). `split_by_punct` is rejected.
-- **Not supported**: the convolution layer of DeBERTa-v2 xlarge / xxlarge (`conv_kernel_size`), attention_head_size ≠ hidden / heads.
+  builds (`HfTokenizerTranslator.DebertaSpm.cs`). `split_by_punct` (#276) adds the `Punctuation` (isolated) pre-tokenizer before Metaspace;
+  the unigram tokenizer isolates ASCII punctuation and Unicode P* characters (`tokenizer.split_punctuation`), and with Metaspace's prepend
+  scheme "first" (`add_prefix_space` false) only a segment's first piece gets the ▁ (`tokenizer.space_prefix_scheme`). A tokenizer.json
+  with such a `Punctuation` step imports the same way.
+- **Convolution layer** (#276, DeBERTa-v2 xlarge / xxlarge and their fine-tunes): `encoder.conv` (Conv1d over the embedding output,
+  `conv_act`, residual with layer 0's output, LayerNorm) becomes `conv.weight` (the [H, H, K] weight read as [H, H·K]), `conv.bias`,
+  `conv_norm`, keys `encoder.conv.kernel_size` / `encoder.conv.activation`. The encoder builds it after layer 0 from K gathers of the
+  embedding rows at offsets −pad .. +pad within each packed sequence (rows outside it zeroed: the zero padding at a sequence's ends), one
+  [T, H·K] matmul. Odd kernels with `conv_groups` 1 only (every published checkpoint).
+- **Not supported**: attention_head_size ≠ hidden / heads; even `conv_kernel_size` or `conv_groups` > 1. GLiNER (span / token heads on
+  DeBERTa-v3 backbones) is #771. microsoft/deberta-v2-xlarge's legacy (non-zip) `pytorch_model.bin` of 1.7 GB trips the 1 GiB pickle
+  limit (#772): convert it to safetensors (`torch.load` + `safetensors.torch.save_file`) until then.
 
 Verification (`DebertaTests`, references from `tests/Sharplight.Embeddings.Tests/Fixtures/make_deberta_reference.py`, transformers 5.24.1;
 all sequences of a model packed into one pass). The GPU column runs on llvmpipe (#196), then on an RTX 4090 with NVIDIA Vulkan
@@ -5504,6 +5514,8 @@ all sequences of a model packed into one pass). The GPU column runs on llvmpipe 
 | knowledgator/EdgeCoder-31M (buckets 512, embed_proj) | as above (min cos on the GPUs 0.999996 / 0.999998) | 3.8e-6 | 3.1e-3 | 4.5e-3 | 2.8e-3 |
 | MoritzLaurer/DeBERTa-v3-base-mnli-fever-anli | NLI pair logits, max abs. error, same labels | 5.3e-6 | 9.3e-4 | 2.4e-3 | 1.8e-3 |
 | tiny random (v3 classifier, v2 token classifier with exact distances / pos_k / pos_q / position_biased_input, c2p only) | logits / rows | ≤ 1.5e-6 | ≤ 1e-3 | ≤ 9.6e-4 | ≤ 9.6e-4 |
+| microsoft/deberta-v2-xlarge (conv layer, kernel 3, gelu; safetensors converted from the .bin), #276 | as above | 2.8e-5 | 1.5e-5 | | |
+| tiny random conv (kernel 3 gelu with spm-only split_by_punct; kernel 5 tanh token classifier with a split_by_punct tokenizer.json, prepend "first"), #276 | rows / logits, tokens identical | ≤ 2.9e-6 | ≤ 2.7e-6 | | |
 
 No kernel or lowering errors were found on the NVIDIA GPUs: the `DIS_BIAS` path of the per-(head, query) kernel passes on SPIR-V and NVRTC
 with no changes, and the f16 GEMMs leave EdgeCoder well inside the limits (rows cos > 0.9999, rel. error < 1e-2; logits < 2e-2). The CPU rows
