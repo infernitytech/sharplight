@@ -124,6 +124,8 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   transformers' processor, including `compute_segments`' id reuse for fused classes); kind stays `image-segmentation-semantic` and `UniversalSegmenterFactory`
   (registered after `SemanticSegmenterFactory`; the provider searches factories last-first) also serves `ISemanticSegmenter` / `IObjectDetector` requests.
   References: `vision-reference.py` on the coco-instance / coco-panoptic folders with the ADE sample PNG (`UniversalSegmenterTests`).
+  ResNet backbones (#790, `mask2former.backbone.type` `resnet` → Core `ResNetBackbone`, batch norms folded at import): no public checkpoint, so `tools/make-tiny-mask2former-resnet.py`
+  writes random ones (artifact `models/tiny-mask2former-resnet-issue-790.tar.gz`, into `~/models/vision`). OneFormer: #970, DiNAT: #971.
   PaddleOCR PP-OCRv5 (#725): `pp_ocr_det` / `pp_ocr_rec` (`PpOcrAdapter`; a detector loads only with its recognizer: auxiliary `text-recognizer`, auto-found as the
   sibling folder with `_rec` for `_det`; `PpOcrPairAdapter` merges both into one source so `DefinitionFor` rebuilds per size work). Graphs are rebuilt per detector input size
   and recognizer width bucket (`PaddleOcrRecognizerClient`). References `tools/paddleocr-reference.py <det> <rec> ~/models/vision/ppocr-refs` (`~/venvs/internvl` + torchvision +
