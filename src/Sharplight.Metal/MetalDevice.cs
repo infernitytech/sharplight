@@ -136,6 +136,12 @@ internal sealed unsafe class MetalDevice : IComputeDevice
 
     public long AvailableMemory => GetMemoryInfo().Available;
 
+    /// <summary>
+    /// The largest buffer Metal creates (<c>maxBufferLength</c>, small on iOS devices) or <see cref="DeviceMemoryLimits.MaxAllocation"/>: larger
+    /// weights are split into row ranges at placement (#758).
+    /// </summary>
+    public long LargestWeightBuffer => DeviceMemoryLimits.Apply(Properties.MaxBufferBytes > 0 ? Properties.MaxBufferBytes : long.MaxValue, _limits.MaxAllocation);
+
     /// <inheritdoc />
     public bool SharesWeights => true;
 
@@ -731,7 +737,7 @@ internal sealed unsafe class MetalDevice : IComputeDevice
     internal MetalBuffer Allocate(long bytes, string? purpose = null)
     {
         long size = Math.Max(16, bytes);
-        long largest = DeviceMemoryLimits.Apply(Properties.MaxBufferBytes > 0 ? Properties.MaxBufferBytes : long.MaxValue, _limits.MaxAllocation);
+        long largest = LargestWeightBuffer;
         string details = $"Device: {Info.TotalMemory / 1048576} MiB, Sharplight {Interlocked.Read(ref _used) / 1048576} MiB, largest buffer {largest / 1048576} MiB."
             + (_limits.IsEmpty ? "" : $" Limits: {_limits}.");
         if (size > largest)

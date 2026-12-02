@@ -66,8 +66,20 @@ row set, the group's own launch, a materialized repeat).
   `WeightSplitting`, `IComputeDevice.LargestWeightBuffer`): a `MatMul` weight into ranges of output rows whose products are concatenated,
   a `Gather` table into row ranges with the ids moved and clamped per range and each id's rows picked by `Where`. Pieces are zero-copy row
   slices (quantized blocks stay whole), on multiples of 256 rows where they fit, at most 64 per weight; the planner places and counts
-  them like any weight. Other users of such a weight (`MatMulId` expert banks, convolutions) keep it whole. Lookups are bit for bit the
-  unsplit ones, products too on llvmpipe (other drivers may pick another GEMM for the narrower pieces).
+  them like any weight. Lookups are bit for bit the unsplit ones, products too on llvmpipe (other drivers may pick another GEMM for the
+  narrower pieces). #758 added the other large weight users:
+  - `MatMulId` expert banks [E, N, K] by expert ranges, like a lookup: every piece computes every slot with its ids clamped into the
+    piece, and `Where` gives each slot the piece its expert is in (bit for bit). A piece reads at most the selected experts plus its two
+    edge experts, but P pieces cost P times the expert arithmetic. The products of one layer share the pieces' ids and masks (the dual
+    gate / up form stays possible); those nodes carry `split_expert_ids`, so the planner keeps them in the layer's routed-expert group
+    with the pieces. Their ids are computed, so sparse expert compilations (`SHARPLIGHT_SPARSE_EXPERT_ROWS`) don't take split banks.
+    A single expert larger than the limit is not split.
+  - `CodebookMatMul` (AQLM) codes and scales by output groups (the codebooks whole in every piece), concatenated like `MatMul`.
+  - `Conv`, `SequenceConv2d` and `Conv1d` with one group: weight and bias by output channels, concatenated along the channel axis.
+  Grouped convolutions, `ConvTranspose` / `DeformConv` and other ops still keep such a weight whole.
+- Metal reports `maxBufferLength` (or `DeviceMemoryLimits.MaxAllocation` / `SHARPLIGHT_LIMIT_MAX_ALLOCATION`) as
+  `LargestWeightBuffer` (#758), so the same splits run on iOS-class devices; Metal profiles captured from a device use its
+  `max_buffer_bytes`, known-family profiles have no limit.
 - The weight upload's two staging buffers are sized to the need: at most 128 MB, no more than the model's weights, at most half the
   free budget of the staging heap, halved on every failed allocation down to 1 MB, and a single buffer when a second does not fit.
 
@@ -205,7 +217,7 @@ run with `VK_DRIVER_FILES=<folder>/lvp_icd.json` (only llvmpipe is then visible;
 binding and 8-lane subgroups). Missing features are simulated with `SHARPLIGHT_DISABLE_FEATURES`.
 
 Tests: `MemoryLimitsTests` (Vulkan kernel suite: no or a tiny BAR window, a 1 MB largest allocation with sparse buffers, a 2 MB
-device), `WeightSplittingTests` (Vulkan kernel suite: sparse binding disabled, a 1 MB largest allocation, split products and lookups;
+device), `WeightSplittingTests` (Vulkan kernel suite: sparse binding disabled, a 1 MB largest allocation, split products, lookups, expert banks and convolutions;
 Cpu.Tests: the graph rewrite bit for bit on the CPU), `CudaMemoryLimitsTests` (pageable and small pinned staging, a small device), and `HardwareLimitsRealTests` (Serving tests:
 SmolLM2-135M generates the same greedy tokens without a BAR window, with a 6 MB one, with an 8 MB largest allocation and without
 pinned memory; a 48 MB device refuses it clearly and a 96 MB one offloads layers to the CPU), on the GPU and on llvmpipe.

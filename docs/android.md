@@ -59,7 +59,8 @@ is the exact one (#749).
 
 Storage-buffer range: kernels address memory through buffer device addresses only, never through storage-buffer descriptors, so the
 baseline's 128 MiB `maxStorageBufferRange` bounds nothing. What does bound is `maxMemoryAllocationSize`: a larger buffer needs sparse
-binding, which phones lack. So `MatMul` / `Gather` weights above it are split into row ranges before placement (#747, `WeightSplitting`,
+binding, which phones lack. So `MatMul` / `Gather` / `MatMulId` / `CodebookMatMul` / convolution weights above it are split into row
+ranges before placement (#747, #758, `WeightSplitting`,
 docs/hardware.md); the profile devices split the same weights. The profiles record `max_storage_buffer_range`, `max_memory_allocation` and `sparse_binding`.
 
 `AndroidProfileTests` (Sharplight.Vulkan.Tests, no device: Slang only) lowers an LLM decoder layer and a small ONNX-style vision graph for

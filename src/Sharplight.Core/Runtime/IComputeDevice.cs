@@ -80,8 +80,9 @@ public interface IComputeDevice : IDisposable
 
     /// <summary>
     /// The largest weight tensor in bytes the device holds in one buffer (Vulkan without sparse binding: one allocation of at most
-    /// <c>maxMemoryAllocationSize</c> or <see cref="DeviceMemoryLimits.MaxAllocation"/>, as on phones). <see cref="CompiledModel"/> splits
-    /// larger <c>MatMul</c> and <c>Gather</c> weights into row ranges that fit (#747). <see cref="long.MaxValue"/> (the default): no limit.
+    /// <c>maxMemoryAllocationSize</c> or <see cref="DeviceMemoryLimits.MaxAllocation"/>, as on phones; Metal: <c>maxBufferLength</c>).
+    /// <see cref="CompiledModel"/> splits larger weights of products, lookups, expert banks and convolutions into row ranges that fit
+    /// (#747, #758; see <c>WeightSplitting</c>). <see cref="long.MaxValue"/> (the default): no limit.
     /// </summary>
     public long LargestWeightBuffer => long.MaxValue;
 
