@@ -549,7 +549,7 @@ internal sealed partial class AudioPageViewModel : InferencePageViewModel
                 WavFile.Write(stored, decoded);
                 files = new Dictionary<string, byte[]> { [AudioName] = stored.ToArray() };
                 var input = audio!.ToModelInput(lease.Client.SampleRate).Samples.Span;
-                var output = decoded.Samples.Span;
+                var output = decoded.ToMono().Samples.Span;
                 double error2 = 0;
                 double energy = 0;
                 for (int i = 0; i < Math.Min(input.Length, output.Length); i++)

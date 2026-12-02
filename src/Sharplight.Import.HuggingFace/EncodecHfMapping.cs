@@ -5,9 +5,11 @@ using Sharplight.Models;
 namespace Sharplight.Import.HuggingFace;
 
 /// <summary>
-/// Hugging Face EnCodec (<c>encodec</c>: EncodecModel, the causal 24 kHz codec with weight-normalized convolutions) → canonical <c>encodec</c> (documented on
-/// <c>EncodecAdapter</c>). Weight normalization is folded (<c>weight_g</c> and <c>weight_v</c> become <c>weight</c>), the two LSTM bias vectors of a layer are summed
-/// into <c>bias_l{n}</c>, and the codebooks are the <c>quantizer.layers.{i}.codebook.embed</c> weights (the EMA training buffers are dropped).
+/// Hugging Face EnCodec (<c>encodec</c>: EncodecModel; the causal mono 24 kHz codec with weight-normalized convolutions and the non-causal stereo 48 kHz codec
+/// with time group norms, 1 s chunks and per-chunk scales) → canonical <c>encodec</c> (documented on <c>EncodecAdapter</c>). Weight normalization is folded
+/// (<c>weight_g</c> and <c>weight_v</c> become <c>weight</c>; plain <c>.conv.weight</c> loses its <c>.conv</c>, group norms stay <c>.norm.weight</c> /
+/// <c>.norm.bias</c>), the two LSTM bias vectors of a layer are summed into <c>bias_l{n}</c>, and the codebooks are the <c>quantizer.layers.{i}.codebook.embed</c>
+/// weights (the EMA training buffers are dropped). Chunking follows the config's <c>chunk_length</c> / <c>chunk_stride</c> properties.
 /// </summary>
 internal sealed class EncodecHfMapping : IHfArchitectureMapping
 {
@@ -25,14 +27,9 @@ internal sealed class EncodecHfMapping : IHfArchitectureMapping
     /// <inheritdoc/>
     public IEnumerable<string> Validate(HfConfig c)
     {
-        if (c.GetBool("use_causal_conv") == false)
+        if ((c.GetString("norm_type") ?? "weight_norm") is not ("weight_norm" or "time_group_norm"))
         {
-            yield return "encodec: only the causal 24 kHz variant is supported (the 48 kHz model uses non-causal convolutions with group normalization and chunking).";
-        }
-
-        if ((c.GetString("norm_type") ?? "weight_norm") != "weight_norm")
-        {
-            yield return "encodec: only weight normalization is supported.";
+            yield return $"encodec: norm_type '{c.GetString("norm_type")}' is not supported (weight_norm or time_group_norm).";
         }
 
         if ((c.GetString("pad_mode") ?? "reflect") != "reflect")
@@ -40,9 +37,9 @@ internal sealed class EncodecHfMapping : IHfArchitectureMapping
             yield return "encodec: only reflect padding is supported.";
         }
 
-        if (c.GetInt("audio_channels") is > 1)
+        if (c.GetInt("audio_channels") is < 1 or > 2)
         {
-            yield return "encodec: only mono models are supported.";
+            yield return "encodec: only mono and stereo models are supported.";
         }
     }
 
@@ -58,6 +55,9 @@ internal sealed class EncodecHfMapping : IHfArchitectureMapping
         double[] bandwidths = c.Get("target_bandwidths") is { ValueKind: JsonValueKind.Array } list ? [.. list.EnumerateArray().Select(v => v.GetDouble())] : [];
         double bitsPerCodebook = Math.Log2(codebookSize) * frameRate;
         int count = bandwidths.Length == 0 ? 0 : (int)Math.Floor(bandwidths.Max() * 1000 / bitsPerCodebook);
+        // transformers' EncodecConfig.chunk_length / chunk_stride.
+        int chunk = c.Get("chunk_length_s") is { ValueKind: JsonValueKind.Number } seconds ? (int)(seconds.GetDouble() * sampleRate) : 0;
+        int stride = chunk > 0 && c.Get("overlap") is { ValueKind: JsonValueKind.Number } overlap ? Math.Max(1, (int)((1.0 - overlap.GetDouble()) * chunk)) : chunk;
         return new Dictionary<string, object>(StringComparer.Ordinal)
         {
             [a + "sample_rate"] = sampleRate,
@@ -76,6 +76,12 @@ internal sealed class EncodecHfMapping : IHfArchitectureMapping
             [a + "codebook_count"] = count,
             [a + "default_codebooks"] = (int)Math.Clamp(Math.Floor(6.0 * 1000 / bitsPerCodebook), 1, Math.Max(count, 1)),
             [a + "conv_shortcut"] = c.GetBool("use_conv_shortcut") ?? true,
+            [a + "causal"] = c.GetBool("use_causal_conv") ?? true,
+            [a + "audio_channels"] = c.GetInt("audio_channels") ?? 1,
+            [a + "time_group_norm"] = c.GetString("norm_type") == "time_group_norm",
+            [a + "chunk_length"] = chunk,
+            [a + "chunk_stride"] = stride,
+            [a + "normalize"] = c.GetBool("normalize") ?? false,
         };
     }
 
@@ -103,9 +109,13 @@ internal sealed class EncodecHfMapping : IHfArchitectureMapping
                 continue;
             }
 
-            if (name.EndsWith(".conv.bias", StringComparison.Ordinal))
+            if (name.EndsWith(".conv.bias", StringComparison.Ordinal) || name.EndsWith(".conv.weight", StringComparison.Ordinal))
             {
-                collector.Add(HfTransforms.Plain(tensor.ToWeightInfo(), name.Replace(".conv.bias", ".bias", StringComparison.Ordinal)));
+                collector.Add(HfTransforms.Plain(tensor.ToWeightInfo(), name.Replace(".conv.", ".", StringComparison.Ordinal)));
+            }
+            else if (name.EndsWith(".norm.weight", StringComparison.Ordinal) || name.EndsWith(".norm.bias", StringComparison.Ordinal))
+            {
+                collector.Add(HfTransforms.Plain(tensor.ToWeightInfo(), name));
             }
             else if (Regex.Match(name, @"^(.+\.lstm)\.bias_ih_l(\d+)$") is { Success: true } lstm)
             {
