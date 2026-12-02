@@ -109,7 +109,8 @@ internal sealed unsafe class CudaDevice : IComputeDevice
     /// On a real GPU (RTX PRO 6000, driver 610.57 / CUDA 13.3; #690) the reset does not bring the GPU back: after an illegal address (700) or
     /// a trap (719) every <c>cuDevicePrimaryCtxRetain</c> and <c>cuCtxCreate</c> of the process returns the sticky code again, with every retain
     /// released and after the reset, as NVIDIA documents for these errors ("the process must be terminated and relaunched"). The open then
-    /// fails with <see cref="DeviceLostException"/> saying so; a driver that does recover gets the fresh context.
+    /// fails with <see cref="DeviceLostException"/> saying so (<see cref="DeviceLostException.RequiresRestart"/>, #744); a driver that does
+    /// recover gets the fresh context.
     /// </para>
     /// </summary>
     private static (nint Context, nint Stream, int Generation) OpenPrimaryContext(int ordinal, DeviceInfo info)
@@ -151,7 +152,10 @@ internal sealed unsafe class CudaDevice : IComputeDevice
                     string message = $"CUDA {call} failed: {CudaApi.ErrorText(failed)}";
                     throw new DeviceLostException(info,
                         $"{message}. The driver keeps this error for the whole process, also after a primary context reset: restart the process to use the GPU again.",
-                        new CudaException(failed, message));
+                        new CudaException(failed, message))
+                    {
+                        RequiresRestart = true,
+                    };
                 }
 
                 CudaApi.Check(CudaApi.cuDevicePrimaryCtxReset(ordinal), "cuDevicePrimaryCtxReset");

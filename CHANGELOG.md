@@ -18,6 +18,11 @@ Android Vulkan profiles (#710, docs/android.md "Vulkan mobile profiles"): `Vulka
   16 KiB of shared memory no longer get the SIMT gemm tiles that don't fit. A per-driver workaround table (`SHARPLIGHT_VK_WORKAROUNDS=0` off),
   empty for now; devices list applied entries in the `driver_workarounds` capability.
 
+Restart signal after an unrecoverable device loss (#744, docs/hosting.md "Devices and placement"): `DeviceLostException.RequiresRestart`
+  (set by CUDA when the driver refuses the GPU for the rest of the process), `ModelHost.RestartRequired`, `HostStatus.RestartRequired` /
+  `RestartReason`, `DeviceStatus.RestartRequired`; `/health/live`, `/health/ready` and `/health` answer 503 `restart_required`, metric
+  `sharplight_restart_required`; optional exit `restartExitCode` / `serve --restart-exit-code`.
+
 ## 0.5
 
 The first published version after 0.3.3 (0.4 was cut but never published): NativeAOT-capable libraries and CLI, the C API, a failed or

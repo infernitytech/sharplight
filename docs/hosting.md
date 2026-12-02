@@ -110,6 +110,7 @@ trailing commas allowed, sizes as bytes or `"2G"`):
 | `idleTimeoutSeconds` | unload models idle this long (they reload on demand) |
 | `lazy` | models without their own `lazy` load on the first request instead of at startup |
 | `onDemand` | also serve the models of the registered `IHostedModelResolver` |
+| `restartExitCode` | exit the process with this code a few seconds (`restartExitDelaySeconds`, default 3) after a device loss that needs a process restart (CUDA sticky errors, below; default: keep serving) |
 | `disabledFeatures` | device features no model may use (fallback testing, broken drivers) |
 | `cpuThreads` | threads of the CPU kernels (`DeviceOptions.Threads` of the CPU device the host opens, shared by its models and CPU offload; default one per logical processor or `SHARPLIGHT_CPU_THREADS`) |
 | `defaults` | per-model settings for models that do not set their own: device, context, batch rows, slots, paged KV cache (`kvCacheTokens`), KV type, CPU offload, experts on disk (`expertsOnDisk`, `expertReadDepth`, `expertPredictionLayers`, below), matrix precision (`matrixPrecision`, below), package graphs (`packageGraphs`, below), reduced precision, block-scaled FP8 (`blockScaledFp8`, below), queue limit, prefill chunk, step tokens (`stepTokens`, `minStepTokens`, `stepFloor`, `stepRowsPerSequence`, below), KV admission when the paged cache runs short (`kvAdmission`: `queue` or `preempt`, below), step shape buckets (`stepShapeBuckets`, below), n-gram and MTP speculation, projector, chat template, JSON format hint (`responseFormatHint`, below) |
@@ -196,6 +197,19 @@ address 700, trap 719, ...) the driver refuses every new context on that GPU for
 `DeviceLostException` ("restart the process to use the GPU again"), so every later request of the models on that GPU gets 503 `device_lost`
 quickly and the model's status `error` says to restart; a supervisor should restart the server. Models on other devices and the CPU keep
 working, and the status / metrics leave the lost device's memory out. Other processes are not affected.
+
+Such a loss is machine-readable (#744): the exception has `DeviceLostException.RequiresRestart` set, and the host records it once per device
+(`ModelHost.RestartRequired` / `RestartRequiredLosses`, `ModelHostOptions.RestartRequired` callback). `ModelHostManager` opens a retired device
+again right after the loss, so the signal appears also when the idle sweep (not a request) unloaded the model. It shows in
+
+- `HostStatus.RestartRequired` / `RestartReason` and `DeviceStatus.RestartRequired` (JSON `restartRequired`, `restartReason`);
+- `GET /health/live`, `/health/ready` and `/health` of `sharplight serve` / `MapSharplightServer`: 503 with `"status": "restart_required"`,
+  the `device` (`cuda:0`) and the `error`. Liveness fails on purpose, so that Kubernetes restarts the pod;
+- the metric `sharplight_restart_required` (0 / 1).
+
+With `"restartExitCode": 75` (`ModelHostingOptions.RestartExitCode`, `serve --restart-exit-code 75`) the process exits with that code
+`restartExitDelaySeconds` (default 3) after the loss, so that systemd (`Restart=on-failure`) or another supervisor starts it again; the delay
+lets the requests that failed with the loss be answered first. Without it (default) the server keeps serving the models of other devices.
 
 The placement is decided each time a model loads, so `auto` follows the memory that is free at that moment. With `cpuOffload` a
 GPU placement gets the CPU as fallback for layers that do not fit. Chat models are sized exactly (`LlmModel.EstimateFootprint`);
@@ -284,7 +298,8 @@ Once a model is chosen and its file (or the start of it) is there, `PlanFit(Host
 `GET /health/ready` (Sharplight.AspNetCore) answers 200 `{"status":"ready"}` only while the server is not draining and a model is
 resident (state `loaded`). Lazy models (`Lazy`, or unloaded after their idle timeout) are not ready until a request or
 `POST /admin/models/{name}/load` loads them: requests still load them on demand, but a probe no longer promises that the next request
-is served without a load. Other answers are 503 with `status` `draining`, `loading` (a load is running) or `not_loaded`.
+is served without a load. Other answers are 503 with `status` `restart_required` (a device loss the driver keeps for the process, with
+`device` and `error`; see "Devices and placement"), `draining`, `loading` (a load is running) or `not_loaded`.
 
 The body lists every served model with `id`, `kind`, `state` (`unloaded`, `loading`, `loaded`, `unloading`, `failed`) and `resident`.
 On a server with several models, `GET /health/ready?model=a,b` (or `?model=a&model=b`) is ready only when all named models are
