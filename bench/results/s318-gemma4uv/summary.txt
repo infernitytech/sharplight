@@ -1,0 +1,22 @@
+# #881: Gemma 4 12B QAT + gemma4uv mmproj, moon-912x672.png, --chat -p "Describe this image." (Apple M6, Metal, main c609a40c)
+# Round 1 (ab.sh; old = SHARPLIGHT_ATTN_LOOKAHEAD_FLASH=0, new = default; r0 warm-up, order rotated per round)
+old r0: prompt: 285 tok in 758 ms (375.8 tok/s) | generated: 64 tok, 19.17 tok/s | text fab07870
+new r0: prompt: 285 tok in 610 ms (467.4 tok/s) | generated: 64 tok, 19.15 tok/s | text fab07870
+old r1: prompt: 285 tok in 757 ms (376.5 tok/s) | generated: 64 tok, 19.13 tok/s | text fab07870
+new r1: prompt: 285 tok in 608 ms (468.7 tok/s) | generated: 64 tok, 19.11 tok/s | text fab07870
+new r2: prompt: 285 tok in 609 ms (468.2 tok/s) | generated: 64 tok, 19.12 tok/s | text fab07870
+old r2: prompt: 285 tok in 757 ms (376.3 tok/s) | generated: 64 tok, 19.13 tok/s | text fab07870
+old r3: prompt: 285 tok in 758 ms (375.8 tok/s) | generated: 64 tok, 18.91 tok/s | text fab07870
+new r3: prompt: 285 tok in 608 ms (468.4 tok/s) | generated: 64 tok, 19.02 tok/s | text fab07870
+new r4: prompt: 285 tok in 608 ms (468.5 tok/s) | generated: 64 tok, 18.98 tok/s | text fab07870
+old r4: prompt: 285 tok in 758 ms (376.2 tok/s) | generated: 64 tok, 19.02 tok/s | text fab07870
+old r5: prompt: 285 tok in 757 ms (376.3 tok/s) | generated: 64 tok, 18.99 tok/s | text fab07870
+new r5: prompt: 285 tok in 609 ms (468.3 tok/s) | generated: 64 tok, 18.98 tok/s | text fab07870
+new r6: prompt: 285 tok in 608 ms (468.4 tok/s) | generated: 64 tok, 19.01 tok/s | text fab07870
+old r6: prompt: 285 tok in 757 ms (376.4 tok/s) | generated: 64 tok, 19.00 tok/s | text fab07870
+# Round 2 (ab.sh again; its per-run logs are the ones in logs/old-*.txt / new-*.txt)
+old: 757-760 ms (375.2-376.7 tok/s), decode 18.66-19.11 tok/s; new: 608-609 ms (468.0-468.6 tok/s), decode 18.95-19.08 tok/s; text fab07870 in all 14
+# tm.sh: lookahead on fm, SHARPLIGHT_ATTN_FM_TM=1 (default) / 0 (simdgroup fm), interleaved
+FM_TM=1 r1: 610 ms (466.9 tok/s)   FM_TM=0 r1: 624 ms (456.7 tok/s)
+FM_TM=1 r2: 608 ms (468.5 tok/s)   FM_TM=0 r2: 618 ms (461.0 tok/s)
+FM_TM=1 r3: 608 ms (468.5 tok/s)   FM_TM=0 r3: 617 ms (461.9 tok/s)   text fab07870 in all 6

@@ -1,0 +1,14 @@
+Graph optimization (sharplight-ir/1): decode 1344 -> 1336 nodes, decode_embeddings 1342 -> 1334 nodes, embed 1245 -> 1237 nodes, classify 1248 -> 1240 nodes, vision_encode 20 -> 19 nodes, decode_multimodal 1348 -> 1340 nodes [49 ms]
+Loaded Hf (decoder): 677 tensors, 7.13 GB, vocab 262144 [513 ms]
+Compiled 'vision_encode' (up to 280 image tokens) in 205 ms
+slot 0 Apple M6: 4 groups, 0.16 GiB weights+state
+1 segment(s): [0@0: 19 nodes]
+Rows per forward pass: 512 (automatic, 10790 MiB available).
+Compiling 120 / 120, 120 cached (Apple M6)
+Compiled 'decode_multimodal', window-sized caches of 1552 rows for the 1024-key window layers in 299 ms
+slot 0 Apple M6: 50 groups, 7.02 GiB weights+state
+1 segment(s): [0@0: 1341 nodes]
+Ready (decode_multimodal)
+A black and white photograph shows a front page of The New York Times from July 21, 1969. The headline reads "MEN WALK ON MOON" in large, bold letters. Below that, a subheadline says "ASTRONAUTS LAND ON PLAIN; COLLECT ROCKS,
+prompt: 285 tok in 609 ms (468.4 tok/s) | generated: 64 tok, 18.96 tok/s
+images: 1 preprocessed and encoded in 34 ms

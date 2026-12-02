@@ -799,7 +799,12 @@ branch `macos/metal-r1`, round 2 (split-K `gemm_sg`, 8x8 flash attention, `int_d
   one, so the M1's compiler takes the new tiles. But Qwen2.5-0.5B Q4_K_M `--bench 128` prefill fell 20-25 % against the two runs before
   it (`metal-async` best 1234-1316 tok/s, per-run means 1197-1296, against 1520-1729 / 1497-1678 in runs 46846970448 and 46856451392),
   with decode unchanged (benchmarks §310 "CI M1 VM"). The simdgroup form is what M1-M4 run by default (the M6 takes `GEMM_TM`), so #914
-  A/Bs the forms within one CI run and pins the old one for the families it loses on. The flash attention kernel `fa` has an 8x8 form (`FA_FRAG8`: each 16x16 tile of S and P·V as 2 x 2 fragments;
+  A/Bs the forms within one CI run and pins the old one for the families it loses on.
+  That A/B is in macos.yml's metal job (#914): "LLM benchmark, gemm_sg forms" runs Qwen2.5-0.5B `--bench 128` / `512` with the default,
+  `old` (the full old form) and its single knobs `tile` (`SG_TBM=64,SG_TBN=128`), `db0` (`SG_DB=0`), `layout0` (`SG_LAYOUT=0`) in three
+  rounds with the order rotated (`metal-sg <tokens>` notices, a line per run), and "gemm_sg throughput by form" runs `GemmThroughputTests`
+  with `SHARPLIGHT_GEMM_TM=0` per form in two rounds (`metal-sg-gemm <form>` notices with TFLOPS and checksums, which must agree across
+  forms). Reading the first run and pinning the winner for devices without `matrix_tensor_ops` is #915; until then every device keeps #788's form. The flash attention kernel `fa` has an 8x8 form (`FA_FRAG8`: each 16x16 tile of S and P·V as 2 x 2 fragments;
   `fe` is not used there). `int_dot` is reported too: Metal has no packed int8 dot instruction, so the integer-dot matvecs
   compile to unpacked integer multiply-adds (as MoltenVK emulates it), which still read fewer activation bytes than the f32
   matvecs. No `bf16` yet.
@@ -818,7 +823,8 @@ branch `macos/metal-r1`, round 2 (split-K `gemm_sg`, 8x8 flash attention, `int_d
   block's key range from its last / first row as in `fa`; before, they took `fa` up to head size 128 and the per-(head, query) kernel
   above). One lookahead pass at Gemma 4 12B's sliding-layer shape (16 / 8 heads, head size 256, window 1024, f16 cache, a 280-row image block)
   on the M6, wall time per pass including upload and readback: 1024 rows 22 → 6.5-11 ms, 2048 rows 58 → 15-31 ms; head size 512 (one KV head)
-  at 1024 rows 43 → 16-28 ms (`SHARPLIGHT_ATTN_LOOKAHEAD_FLASH=0` gives the old kernels). It serves head size 128 too (6 % faster than `fa` there). Its per-lane rescale needs MSL's
+  at 1024 rows 43 → 16-28 ms (`SHARPLIGHT_ATTN_LOOKAHEAD_FLASH=0` gives the old kernels). End to end (#881, benchmarks §318): Gemma 4
+  12B QAT with Google's `gemma4uv` mmproj describing a 912×672 image (285-row prompt) prefills in 608-610 ms instead of 757-758 ms (-20 %), same text. It serves head size 128 too (6 % faster than `fa` there). Its per-lane rescale needs MSL's
   `thread_elements()`, which Slang's `CoopMat` does not expose on Metal, so the kernel carries it in `__intrinsic_asm` helpers; on current
   Metal compilers `thread_elements()` returns the whole `storage_type` (vec<T, 64>), whose first two entries are the lane's elements. Gemma 4
   12B QAT on the M6: a 2048-token prefill's attention 7.1 s → 0.6 s, prefill 114 → 182 tok/s (llama.cpp without the tensor API: 193;

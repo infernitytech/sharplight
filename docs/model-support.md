@@ -701,7 +701,8 @@ a weightless RMS norm (the file's 1e-6) and `mm.input_projection` (bf16); merge 
 (`gemma4ua`, `mm.a.input_projection` on raw 640-sample frames) is not read. Verified on gemma-4-12b-it-qat-q4_0 (`Gemma4UnifiedVisionTests`,
 CPU): the tower vs a float64 numpy port on the mmproj's weights (`tests/Sharplight.Vision.Tests/tools/gemma4uv_reference.py`) at 1.1e-6 relative
 rms, vs libmtmd 1.2e-3 (libmtmd's bf16 projection; the numpy port is 1.2e-3 from it too), and 48 greedy tokens on the 912×672 moon image identical
-to `mtmd_greedy.c` (285 prompt rows on both); a tiny synthetic file in `Gemma4UnifiedTowerTests`. `idefics3` (SmolVLM / SmolVLM2): images are
+to `mtmd_greedy.c` (285 prompt rows on both); on Metal (Apple M6, #881) the tower is 1.5e-4 from the numpy port and 1.25e-3 from libmtmd,
+and the 48 greedy tokens are identical too (teacher-forced: no step prefers another token); a tiny synthetic file in `Gemma4UnifiedTowerTests`. `idefics3` (SmolVLM / SmolVLM2): images are
 resized (Lanczos) so the longer side is `clip.vision.preproc_image_size` (default 4 · image_size, transformers' `size.longest_edge`), then to
 whole tiles of `clip.vision.image_size`, cut into a tile grid plus an overview; every view is one attention window of the tower
 (`VisionParameters.TileSize`), pixel shuffle (`clip.vision.projector.scale_factor`) and the linear `mm.model.fc`; the prompt layout is the

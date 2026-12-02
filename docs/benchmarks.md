@@ -32975,7 +32975,10 @@ changed between these runs.
 First 512-token rows (`metal-bench`, run 46866546158; no earlier annotation): Metal prefill best 1379.2 tok/s, mean 1374.7, decode 44.0;
 MoltenVK 564.1 / 559.4, decode 35.5. The Metal suites are green and no `mtl-fallback` names `gemm_sg`, so the M1 compiles the new
 tiles. It is a speed loss, not a compile failure, and #900 pinned nothing. #914 adds an in-run A/B of the forms
-(`SHARPLIGHT_GEMM_SG_MACROS`) and then picks the form per device capability.
+(`SHARPLIGHT_GEMM_SG_MACROS`) and then picks the form per device capability. The A/B steps (#914) run the default, the old form and its single
+knobs (`tile` = `SG_TBM=64,SG_TBN=128`, `db0` = `SG_DB=0`, `layout0` = `SG_LAYOUT=0`) end to end (`--bench 128` / `512`, three rotated
+rounds, `metal-sg <tokens>` notices) and as kernels (`GemmThroughputTests` with `SHARPLIGHT_GEMM_TM=0`, two rotated rounds,
+`metal-sg-gemm <form>` notices); their first run's numbers and the pin follow in #915.
 
 ## 311. Stream-K on fewer blocks than SMs on the 82-SM RTX PRO 4500 (#898, follow-up of §309): the f16 rule holds unchanged (no cell slower, [3072 → 768] at 96-200 rows 55 → 21-25 µs); the FP8 tensor-copy GEMM takes it too with a fixup of 2 + 2 × blocks per tile — [4096 → 1024] / [4096 → 512] at 138-512 rows 26-28 → 21-23 µs, [3072 → 768] / [3072 → 1024] at 138-368 rows 22-23 → 19-21 µs (RTX PRO 4500 Blackwell, CUDA) (2026-12-02)
 
@@ -33395,3 +33398,33 @@ Two of about 55 cold runs at 16 GB had a 9.75 / 9.78 s prompt instead of 5.0 s. 
   3.2M file pages (file 11.8 → 2.9 GB).
 - So the likely cause: the table rows' `MADV_WILLNEED` pages, untouched on the inactive list, get reclaimed between the read-ahead and the gathers. The
   gathers then fault each row again with btrfs's 4 MiB read-around. Not confirmed (it was not reproducible on demand): #912.
+
+## 318. Metal end to end of the lookahead `fm` (#881, follow-up of #718 / #867): Gemma 4 12B QAT with Google's `gemma4uv` mmproj describing a 912×672 image — prefill 757-760 → 608-610 ms (376 → 468 tok/s, -20 %), the same 64 tokens, decode unchanged (~19 tok/s); `Gemma4UnifiedVisionTests` pass on Metal (Apple M6, Metal) (2026-12-02)
+
+Apple M6 (12 GPU cores, 16 GB, macOS 27.2), Mac mini of the fleet, GPU reserved for the session. Sharplight main `c609a40c` (#854's
+tensor-op `fm` included). Google's `gemma-4-12b-it-qat-q4_0.gguf` + `mmproj-gemma-4-12b-it-qat-q4_0.gguf` (`gemma4uv`, #867), llama.cpp's
+moon-landing image at 912×672 (artifact `models/gemma4-12b-qat-vision-refs-issue-867.tar.gz`), so 266 image rows in a 285-row prompt whose
+image rows look ahead on the sliding layers (`bidirectional_sliding`).
+
+**Tests.** `SHARPLIGHT_TEST_PROVIDER=metal` Sharplight.Vision.Tests `-class Sharplight.Vision.Tests.Gemma4UnifiedVisionTests`: 4 of 4 pass.
+
+| | relative rms vs numpy f64 | vs libmtmd | max \|diff\| vs libmtmd | 48 greedy tokens | teacher-forced on libmtmd's ids |
+|---|---:|---:|---:|---|---|
+| CPU (`neondot`) | 1.06e-6 | 1.23e-3 | 7.0e-2 | identical | 0 of 48 steps prefer another token |
+| Metal | 1.53e-4 (bound 5e-3) | 1.25e-3 (bound 6e-3) | 7.3e-2 | identical | 0 of 48 steps prefer another token |
+
+The near tie at step 10 ("The" / "a", #894) keeps libmtmd's "a" on both the Mac's CPU and Metal.
+
+**CLI** (`bench/results/s318-gemma4uv/ab.sh`, `sharplight <gguf> --mmproj <mmproj> --image moon-912x672.png --chat -p "Describe this image."`, 64 new
+tokens, a warm-up pair, then six rounds with the order rotated; run twice; summary and logs in `bench/results/s318-gemma4uv/`):
+
+| | prompt (285 rows) | prompt tok/s | decode tok/s | text |
+|---|---:|---:|---:|---|
+| `SHARPLIGHT_ATTN_LOOKAHEAD_FLASH=0` (lookahead passes on the per-(head, query) kernel, before #718) | 757-760 ms | 375-377 | 18.7-19.2 | same in all 14 runs (28 with the other row) |
+| default (lookahead on `fm`, #718) | **608-610 ms** | **467-469** | 18.9-19.2 | same in all 14 runs (28 with the other row) |
+| default with `SHARPLIGHT_ATTN_FM_TM=0` (simdgroup `fm`, `tm.sh`, 3 rounds) | 617-624 ms | 457-462 | 19.0-19.1 | same |
+
+The text ("A black and white photograph shows a front page of The New York Times from July 21, 1969. The headline reads "MEN WALK ON MOON"
+in large, bold letters. Below that, a subheadline says "ASTRONAUTS LAND ON PLAIN; COLLECT ROCKS,") is identical with either kernel; the
+prompt times barely move between runs (±2 ms), so one interleaved round would have sufficed here. The 150 ms saved are the lookahead
+passes of the sliding layers; the image encode itself is 32-40 ms in both.
