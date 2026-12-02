@@ -11,7 +11,7 @@ namespace Sharplight.Vision.Tests;
 /// <summary>
 /// The MiniCPM-V perceiver-resampler releases (mmproj projector type <c>resampler</c>, openbmb's GGUFs: the Q8_0 text model and the f16 mmproj of
 /// MiniCPM-V 4.5 (Qwen3-8B text), MiniCPM-V 2.6 (Qwen2-7B), MiniCPM-V 4.0 (MiniCPM4-3B, whose embedding scale also applies to the image rows) and
-/// MiniCPM-Llama3-V 2.5 (Llama 3 8B, minicpmv_version 2)) on llama.cpp's moon-landing image resized with Pillow bicubic (448×448: the overview
+/// MiniCPM-Llama3-V 2.5 (Llama 3 8B, minicpmv_version 2), and MiniCPM-o 2.6 (Qwen2-7B, minicpmv_version 4: Model-7.6B-Q8_0.gguf)) on llama.cpp's moon-landing image resized with Pillow bicubic (448×448: the overview
 /// alone, 64 rows; 896×448: an overview and a 2×1 slice grid; 700×448: resized overview and slices). Files in
 /// <c>~/models/gguf/minicpmv/&lt;release&gt;/</c> with the images in <c>~/models/gguf/minicpmv/</c> (docs/model-support.md section 7); each case
 /// skips without them.
@@ -53,9 +53,14 @@ public class MiniCpmVResamplerTests
             "The image is of a newspaper front page from \"The New York Times.\" The date on the newspaper is Monday, July 21, 1969.\n\nThe main headline reads \"MEN WALK ON MO"),
         // 2.5's tower reads its views as one row of patches (bucket_row), llama.cpp as a 2-D grid: compared with the remote code only.
         ["2.5"] = new("MiniCPM-Llama3-V-2_5", "ggml-model-Q8_0.gguf", null, null),
-        // MiniCPM-o 2.6 (`minicpmo`, #773): MiniCPM-V 2.6's tower and Qwen2 text plus speech parts the import skips; safetensors only (the GGUF
-        // cases skip without openbmb's MiniCPM-o-2_6-gguf files).
-        ["o2.6"] = new("MiniCPM-o-2_6", "Model-7.6B-Q8_0.gguf", null, null),
+        // MiniCPM-o 2.6 (openbmb/MiniCPM-o-2_6-gguf, minicpmv_version 4; #779): MiniCPM-V 2.6's tower layout with its own weights and a Qwen2 text
+        // GGUF that also lists the audio / TTS special tokens (the placeholder text and ids are V-2.6's; `minicpmo` safetensors #773 skip the
+        // speech parts). 448×448: " in" (engine) / " and" / " with" (llama.cpp, margin 0.003) lie within 0.04 logits after 25 tokens, every other
+        // step identical when forced; 896×448: 48 tokens identical.
+        ["o2.6"] = new("MiniCPM-o-2_6", "Model-7.6B-Q8_0.gguf",
+            " a subheading \"ASTRONAUTS LAND ON PLAIN; COLLECT ROCKS, PLANT FLAG\".",
+            "The image shows a front page of The New York Times newspaper from July 21, 1969. The headline reads \"MEN WALK ON MOON\" in large, bold letters. Below the headline, there are",
+            SingleForced: "The image shows a front page of The New York Times newspaper. The headline reads \"MEN WALK ON MOON\" with"),
     };
 
     public static TheoryData<string, string, bool> TowerCases()

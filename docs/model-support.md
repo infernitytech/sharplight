@@ -1184,7 +1184,13 @@ mmproj files) against the remote code in float32 on the mmproj's weights (`minic
 processor's placeholder; end to end (Q8_0 text, CPU) against llama.cpp HEAD's libmtmd on the same prompt text (`mtmd_greedy.c`, the image id
 written in front of the media marker): 48 greedy tokens identical for 4.5 and 4.0 on 448×448 and 896×448; 2.6 parts from llama.cpp at near-ties
 (0.14 and 0.03 logits; teacher forced, every other step agrees). llama.cpp's own embeddings are within 2e-3 (4.5, 2.6) to 5e-3 (4.0) of the
-remote code (f16 matmuls). Not done: MiniCPM-o's TTS (#781) and audio chat input (#777; the tower is below), MiniCPM-o 2.6's image path check (#779), video (4.5's temporal ids).
+remote code (f16 matmuls). MiniCPM-o 2.6 (#779; openbmb/MiniCPM-o-2_6-gguf `Model-7.6B-Q8_0.gguf` + `mmproj-model-f16.gguf`, minicpmv_version 4):
+the same path with its own tower weights (1.2 relative rms from V-2.6's embeddings) and a Qwen2 text GGUF that also lists the audio / TTS special
+tokens (`<|audio_start|>` … `<|vad_end|>`, ids 151685-151697); its placeholder text and ids equal V-2.6's. Checked on the Mac mini (CPU): tower 3e-5
+(448×448), 1.8e-4 (896×448), 1.5e-3 (700×448) against the MiniCPM-o-2_6 remote code, prompt layout equal to the processor's placeholder, and against
+libmtmd (llama.cpp b12774, CPU) 48 greedy tokens identical on 896×448; on 448×448 " in" / " and" / " with" lie within 0.04 logits at step 25
+(llama.cpp's margin 0.003), teacher forced every other step agrees. Vulkan on MoltenVK misses these towers (0.2 relative rms here, 4-5e-3 on the tiny
+resampler models; #843). Not done: MiniCPM-o's TTS (#781) and audio chat input (#777; the tower is below), video (4.5's temporal ids).
 
 **MiniCPM-o audio tower (#171, 2026-12-02).** openbmb's MiniCPM-o 4.5 audio GGUF (`MiniCPM-o-4_5-gguf/audio/MiniCPM-o-4_5-audio-F16.gguf`, written by
 their llama.cpp-omni fork: `general.architecture` `whisper` with unprefixed keys, the mel filter bank in `filters`, openai-whisper tensor names plus
