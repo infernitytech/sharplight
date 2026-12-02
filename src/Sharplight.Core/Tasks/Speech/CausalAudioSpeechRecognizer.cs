@@ -45,7 +45,7 @@ internal sealed class CausalAudioSpeechRecognizer : ISpeechRecognizer
     {
         _model = model;
         _services = services;
-        _features = AudioFeatureExtractors.Create(model);
+        _features = AudioFeatureExtractors.CreateRecognizerFrontEnd(model);
         var encoder = model.Description.Component(ModelComponentRoles.Encoder);
         _maxFrames = encoder.ConfigValue("maxFrames", 6000);
         _framesPerToken = encoder.ConfigValue("framesPerToken", 8);
@@ -185,6 +185,7 @@ internal sealed class CausalAudioSpeechRecognizer : ISpeechRecognizer
         _disposed = true;
         _session?.Dispose();
         _encoder?.Dispose();
+        (_features as IDisposable)?.Dispose();
         _gate.Dispose();
     }
 

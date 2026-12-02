@@ -4,7 +4,7 @@ using Sharplight.Studio.Services.Runtime;
 
 namespace Sharplight.Studio.ViewModels.Settings;
 
-/// <summary>One GPU on the Engine tab: its name and memory, the provider picker (Automatic, Vulkan, CUDA), the provider in use and a note.</summary>
+/// <summary>One GPU on the Engine tab: its name and memory, the provider picker (Automatic, Vulkan, CUDA; its closed box also names the provider in use) and a note.</summary>
 internal sealed partial class GpuProviderViewModel : ObservableObject
 {
     private readonly Action<GpuProviderViewModel, ProviderChoice> _chosen;
@@ -39,9 +39,12 @@ internal sealed partial class GpuProviderViewModel : ObservableObject
     [ObservableProperty]
     public partial ProviderChoiceItem? Selected { get; set; }
 
-    /// <summary>Which provider runs the GPU now, e.g. "Running on Vulkan".</summary>
+    /// <summary>
+    /// What the closed picker shows: the choice and, where it differs from it, the provider that runs ("Automatic (Vulkan)", "CUDA",
+    /// "CUDA (not available, using Vulkan)").
+    /// </summary>
     [ObservableProperty]
-    public partial string InUse { get; private set; } = "";
+    public partial string SelectionText { get; private set; } = "";
 
     /// <summary>Why CUDA is not used although it could be, or empty.</summary>
     [ObservableProperty]
@@ -65,7 +68,11 @@ internal sealed partial class GpuProviderViewModel : ObservableObject
         Choices = [ProviderChoiceItem.Automatic, .. gpu.Entries.Select(entry => ProviderChoiceItem.For(entry.Provider == ProviderTitles.Cuda ? ProviderChoice.Cuda : ProviderChoice.Vulkan))
             .Distinct().OrderBy(item => item.Value)];
         Selected = Choices.FirstOrDefault(item => item.Value == gpu.Choice) ?? ProviderChoiceItem.Automatic;
-        InUse = $"Runs on {ProviderTitles.Of(gpu.Effective.Provider)}" + (gpu.Choice == ProviderChoice.Automatic ? " (automatic)" : "");
+        string effective = ProviderTitles.Of(gpu.Effective.Provider);
+        string chosen = ProviderChoiceItem.For(gpu.Choice).Title;
+        SelectionText = gpu.Choice == ProviderChoice.Automatic ? $"Automatic ({effective})"
+            : chosen == effective ? chosen
+            : $"{chosen} (not available, using {effective})";
         Note = gpu.Note ?? "";
         OnPropertyChanged(nameof(HasNote));
         _refreshing = false;

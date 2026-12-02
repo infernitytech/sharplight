@@ -56,6 +56,12 @@ namespace Sharplight.Architectures;
 /// (<see cref="WellKnown.DraftConfidence"/>); a reduced draft vocabulary (<c>draft_to_target</c>, LM head and <c>markov.w2</c> over the draft
 /// tokens) chains through <see cref="MarkovDraftRowsWeight"/>.
 /// </para>
+/// <para>
+/// Mistral Large 4's DSpark backbone (#740, llama.cpp <c>graph_mistral_large4</c>): with <c>mla.kv_rank</c> (and <c>mla.key_dim</c>,
+/// <c>mla.value_dim</c>, <c>rope.style</c> "gptj") every stage runs multi-head latent attention (<see cref="LatentAttention"/>: weights
+/// <c>attention.{q,kv_down,kv_down_norm,k_up,v_up,o}.weight</c>, one latent cache per layer, non-causal) on a = n + flag·(g − n), so context rows
+/// cache the latent of g. Its soft cap applies to the logits before the Markov bias, which stays uncapped.
+/// </para>
 /// </remarks>
 public static class DflashDraftHead
 {
@@ -175,11 +181,20 @@ public static class DflashDraftHead
         return props;
     }
 
-    /// <summary>The drafter's states: a KV cache per layer.</summary>
+    /// <summary>The drafter's states: a KV cache per layer (a latent cache per layer with latent-attention stages).</summary>
     /// <param name="drafter">The drafter source.</param>
     /// <param name="options">Adapter options of the target (KV cache type).</param>
     public static IReadOnlyList<StateDefinition> States(ModelSource drafter, AdapterOptions options)
     {
+        if (drafter.Arch("mla.kv_rank", 0) is > 0 and var rank)
+        {
+            int ropeDims = drafter.Arch<int>("rope.dims");
+            int keyDims = drafter.Arch<int>("mla.key_dim");
+            var attention = new LatentAttention(new LatentAttentionParameters(drafter.Arch<int>("head_count"), 0, rank, keyDims - ropeDims, ropeDims,
+                drafter.Arch<int>("mla.value_dim"), 1f, 1f, 1e-6f));
+            return [.. Enumerable.Range(0, drafter.Arch<int>("layer_count")).Select(il => attention.CreateCache($"dflash.{il}", options.KvCacheType))];
+        }
+
         int kvHeads = drafter.Arch<int>("kv_head_count");
         int headDim = drafter.Arch<int>("head_dim");
         var shape = new Shape(Dim.Sym(WellKnown.ContextSymbol), kvHeads, headDim);
@@ -259,7 +274,8 @@ public static class DflashDraftHead
             }
         }
 
-        var rope = Attributes.From(("dims", (long)p.RopeDims), ("base", p.RopeBase), ("style", "neox"));
+        var rope = Attributes.From(("dims", (long)p.RopeDims), ("base", p.RopeBase), ("style", p.RopeStyle));
+        var rowRope = rope;   // the latent attention applies the magnitude itself
         if (p.RopeAttentionScale != 1f)
         {
             rope = rope.With("attn_factor", p.RopeAttentionScale);
@@ -267,6 +283,8 @@ public static class DflashDraftHead
 
         var factors = b.TryWeight(D("rope.freq_factors"));
         Value Rotate(Value t) => b.Emit1("Rope", factors is null ? [t, pos] : [t, pos, factors], rope);
+        Value RotateRows(Value t) => b.Emit1("Rope", factors is null ? [t, pos] : [t, pos, factors], rowRope);
+        Value? headIds = null;
         b.RuntimeScalar(WellKnown.PastScalar);
         for (int il = 0; il < p.Layers; il++)
         {
@@ -280,62 +298,76 @@ public static class DflashDraftHead
                 n = Convolve(b, p, n, attnCoefficients, D(l + "attention.conv.base"), 0, tapRows, tapValid);
             }
 
-            Value q, k, v;
-            if (g is not null)
+            Value o;
+            if (p.LatentRank > 0)
             {
-                // Context rows: the fused target features; block rows: the normalized (convolved) noise.
-                var a = b.Add(n, b.Mul(contextFlag, b.Binary("Sub", g, n)), $"dflash_attn_input_{il}");
-                q = Rotate(b.RmsNorm(b.Reshape(b.Linear(a, D(l + "attention.q.weight"), name: $"dflash_q_{il}"), 0, p.Heads, p.HeadDim),
-                    b.Weight(D(l + "attention.q_norm.weight")), p.Eps));
-                k = Rotate(b.RmsNorm(b.Reshape(b.Linear(a, D(l + "attention.k.weight"), name: $"dflash_k_{il}"), 0, p.KvHeads, p.HeadDim),
-                    b.Weight(D(l + "attention.k_norm.weight")), p.Eps));
-                v = b.Reshape(b.Linear(a, D(l + "attention.v.weight"), name: $"dflash_v_{il}"), 0, p.KvHeads, p.HeadDim);
+                // Mistral Large 4's DSpark stages (llama.cpp graph_mistral_large4): context rows cache the latent of g (no attention norm),
+                // block rows the one of their normalized input; the absorbed latent attention reads both.
+                var a = b.Add(n, b.Mul(contextFlag, b.Binary("Sub", g!, n)), $"dflash_attn_input_{il}");
+                var attention = new LatentAttention(new LatentAttentionParameters(p.Heads, 0, p.LatentRank, p.LatentKeyDims - p.RopeDims, p.RopeDims,
+                    p.LatentValueDims, p.AttentionScale, p.RopeAttentionScale, p.Eps, p.Window > 0 && p.SlidingLayers[il] ? p.AttentionWindow : 0));
+                headIds ??= LatentAttention.HeadIndices(b, pos, p.Heads, "_dflash");
+                o = attention.Build(b, a, D(l), states[il], headIds, RotateRows, causal: p.Causal);
             }
             else
             {
-                // Per-layer context (DSpark, Inkling 2): context rows store keys and values of this layer's own mix of the target features through
-                // projections of their own, block rows those of the normalized noise.
-                var c = b.RmsNorm(Mix(b, p, features, D(l + "context.mix")), b.Weight(D(l + "context.norm.weight")), p.Eps, $"dspark_context_{il}");
-                var kc = b.RmsNorm(b.Reshape(b.Linear(c, D(l + "attention.context_k.weight"), name: $"dspark_k_ctx_{il}"), 0, p.KvHeads, p.HeadDim),
-                    b.Weight(D(l + "attention.context_k_norm.weight")), p.Eps);
-                var vc = b.Reshape(b.Linear(c, D(l + "attention.context_v.weight"), name: $"dspark_v_ctx_{il}"), 0, p.KvHeads, p.HeadDim);
-                var kn = b.RmsNorm(b.Reshape(b.Linear(n, D(l + "attention.k.weight"), name: $"dflash_k_{il}"), 0, p.KvHeads, p.HeadDim),
-                    b.Weight(D(l + "attention.k_norm.weight")), p.Eps);
-                var vn = b.Reshape(b.Linear(n, D(l + "attention.v.weight"), name: $"dflash_v_{il}"), 0, p.KvHeads, p.HeadDim);
-                var flag = b.Reshape(contextFlag, 0, 1, 1);
-                k = Rotate(b.Add(kn, b.Mul(flag, b.Binary("Sub", kc, kn))));
-                v = b.Add(vn, b.Mul(flag, b.Binary("Sub", vc, vn)), $"dspark_v_{il}");
-                q = Rotate(b.RmsNorm(b.Reshape(b.Linear(n, D(l + "attention.q.weight"), name: $"dflash_q_{il}"), 0, p.Heads, p.HeadDim),
-                    b.Weight(D(l + "attention.q_norm.weight")), p.Eps));
-            }
+                Value q, k, v;
+                if (g is not null)
+                {
+                    // Context rows: the fused target features; block rows: the normalized (convolved) noise.
+                    var a = b.Add(n, b.Mul(contextFlag, b.Binary("Sub", g, n)), $"dflash_attn_input_{il}");
+                    q = Rotate(b.RmsNorm(b.Reshape(b.Linear(a, D(l + "attention.q.weight"), name: $"dflash_q_{il}"), 0, p.Heads, p.HeadDim),
+                        b.Weight(D(l + "attention.q_norm.weight")), p.Eps));
+                    k = Rotate(b.RmsNorm(b.Reshape(b.Linear(a, D(l + "attention.k.weight"), name: $"dflash_k_{il}"), 0, p.KvHeads, p.HeadDim),
+                        b.Weight(D(l + "attention.k_norm.weight")), p.Eps));
+                    v = b.Reshape(b.Linear(a, D(l + "attention.v.weight"), name: $"dflash_v_{il}"), 0, p.KvHeads, p.HeadDim);
+                }
+                else
+                {
+                    // Per-layer context (DSpark, Inkling 2): context rows store keys and values of this layer's own mix of the target features through
+                    // projections of their own, block rows those of the normalized noise.
+                    var c = b.RmsNorm(Mix(b, p, features, D(l + "context.mix")), b.Weight(D(l + "context.norm.weight")), p.Eps, $"dspark_context_{il}");
+                    var kc = b.RmsNorm(b.Reshape(b.Linear(c, D(l + "attention.context_k.weight"), name: $"dspark_k_ctx_{il}"), 0, p.KvHeads, p.HeadDim),
+                        b.Weight(D(l + "attention.context_k_norm.weight")), p.Eps);
+                    var vc = b.Reshape(b.Linear(c, D(l + "attention.context_v.weight"), name: $"dspark_v_ctx_{il}"), 0, p.KvHeads, p.HeadDim);
+                    var kn = b.RmsNorm(b.Reshape(b.Linear(n, D(l + "attention.k.weight"), name: $"dflash_k_{il}"), 0, p.KvHeads, p.HeadDim),
+                        b.Weight(D(l + "attention.k_norm.weight")), p.Eps);
+                    var vn = b.Reshape(b.Linear(n, D(l + "attention.v.weight"), name: $"dflash_v_{il}"), 0, p.KvHeads, p.HeadDim);
+                    var flag = b.Reshape(contextFlag, 0, 1, 1);
+                    k = Rotate(b.Add(kn, b.Mul(flag, b.Binary("Sub", kc, kn))));
+                    v = b.Add(vn, b.Mul(flag, b.Binary("Sub", vc, vn)), $"dspark_v_{il}");
+                    q = Rotate(b.RmsNorm(b.Reshape(b.Linear(n, D(l + "attention.q.weight"), name: $"dflash_q_{il}"), 0, p.Heads, p.HeadDim),
+                        b.Weight(D(l + "attention.q_norm.weight")), p.Eps));
+                }
 
-            var kState = b.State(states[2 * il]);
-            var vState = b.State(states[(2 * il) + 1]);
-            b.CacheWrite(kState, k);
-            b.CacheWrite(vState, v);
-            var attrs = Attributes.From(("scale", p.AttentionScale), ("offset", WellKnown.PastScalar), ("causal", p.Causal));
-            if (p.Window > 0 && p.SlidingLayers[il])
-            {
-                attrs = attrs.With("window", p.AttentionWindow);
-            }
+                var kState = b.State(states[2 * il]);
+                var vState = b.State(states[(2 * il) + 1]);
+                b.CacheWrite(kState, k);
+                b.CacheWrite(vState, v);
+                var attrs = Attributes.From(("scale", p.AttentionScale), ("offset", WellKnown.PastScalar), ("causal", p.Causal));
+                if (p.Window > 0 && p.SlidingLayers[il])
+                {
+                    attrs = attrs.With("window", p.AttentionWindow);
+                }
 
-            Value[] attnIn = [q, kState, vState];
-            if (b.TryWeight(D(l + "attention.sinks")) is { } sinks)
-            {
-                attnIn = [q, kState, vState, sinks];
-                attrs = attrs.With("sinks", true);
-            }
+                Value[] attnIn = [q, kState, vState];
+                if (b.TryWeight(D(l + "attention.sinks")) is { } sinks)
+                {
+                    attnIn = [q, kState, vState, sinks];
+                    attrs = attrs.With("sinks", true);
+                }
 
-            var attended = b.Emit1("CachedAttention", attnIn, attrs, $"dflash_attn_{il}");
-            var o = b.Linear(b.Reshape(attended, 0, (long)p.Heads * p.HeadDim), D(l + "attention.o.weight"), name: $"dflash_attn_out_{il}");
-            if (p.ValueScale != 0f)
-            {
-                o = b.Scale(o, p.ValueScale);
-            }
+                var attended = b.Emit1("CachedAttention", attnIn, attrs, $"dflash_attn_{il}");
+                o = b.Linear(b.Reshape(attended, 0, (long)p.Heads * p.HeadDim), D(l + "attention.o.weight"), name: $"dflash_attn_out_{il}");
+                if (p.ValueScale != 0f)
+                {
+                    o = b.Scale(o, p.ValueScale);
+                }
 
-            if (attnCoefficients is not null)
-            {
-                o = Convolve(b, p, o, attnCoefficients, D(l + "attention.conv.base"), 1, tapRows, tapValid);
+                if (attnCoefficients is not null)
+                {
+                    o = Convolve(b, p, o, attnCoefficients, D(l + "attention.conv.base"), 1, tapRows, tapValid);
+                }
             }
 
             if (b.TryWeight(D(l + "attention.post_norm.weight")) is { } attnPost)
@@ -389,6 +421,12 @@ public static class DflashDraftHead
                 {
                     // An LM head padded past the vocabulary (the target's): the Markov head's rows are the vocabulary.
                     logits = b.Slice(logits, 1, 0, p.MarkovVocab);
+                }
+
+                if (p.LatentRank > 0 && p.Softcap > 0f)
+                {
+                    // llama.cpp graph_mistral_large4 soft-caps the logits before the Markov bias, which stays uncapped.
+                    logits = b.Scale(b.Unary("Tanh", b.Scale(logits, 1f / p.Softcap)), p.Softcap);
                 }
 
                 b.Output(WellKnown.LogitsOutput, Markov(b, p, logits, rows, features, hiddenIn, outRows));

@@ -166,6 +166,12 @@ internal sealed class NativeEngine : IDisposable
         return (device, Manager.GetStatus().Devices.FirstOrDefault(status => status.Id == device.Id));
     }
 
+    /// <summary>
+    /// The device losses that need a process restart (<see cref="ModelHost.RestartRequiredLosses"/>, #744 / #757), one per device, in the order
+    /// they were reported. Opens nothing.
+    /// </summary>
+    public IReadOnlyList<DeviceLostException> RestartRequired() => Manager.Host.RestartRequiredLosses;
+
     /// <summary>Whether a model with <paramref name="options"/> fits the device it would load on (reads the start of the file only).</summary>
     public FitReport PlanFit(HostedModelOptions options) => _deviceUse.Run(() =>
     {

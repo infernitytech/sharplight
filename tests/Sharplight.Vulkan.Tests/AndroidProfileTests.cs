@@ -109,10 +109,7 @@ public sealed class AndroidProfileTests
             string kernel = device.KernelNames.GetValueOrDefault(key, key);
             foreach (uint capability in module.Capabilities.Where(forbidden.Contains))
             {
-                if (capability != CapabilityFloat16 || !KnownFloat16Kernels.Contains(kernel))
-                {
-                    problems.Add($"{kernel} ({key}): capability {capability}");
-                }
+                problems.Add($"{kernel} ({key}): capability {capability}");
             }
 
             if (module.WorkgroupThreads > maxThreads)
@@ -175,18 +172,6 @@ public sealed class AndroidProfileTests
             Assert.All(workaround.DisabledFeatures, f => Assert.Contains(f, DeviceFeatures.All));
         }
     }
-
-    /// <summary>
-    /// Kernels that declare the SPIR-V <c>Float16</c> capability (shaderFloat16) for f16 weights / caches although the device lacks
-    /// <see cref="DeviceFeatures.Float16"/>: Slang declares it for any 16-bit float type, where 16-bit storage alone allows loads,
-    /// stores and conversions. A device without shaderFloat16 would refuse these pipelines. Known gap, tracked in a follow-up of #710;
-    /// a kernel not listed here must not declare it.
-    /// </summary>
-    private static readonly HashSet<string> KnownFloat16Kernels = new(StringComparer.Ordinal)
-    {
-        "matmul.slang:gemm", "matmul.slang:matvec", "matmul_dual.slang:matvec", "rope.slang:rope_row", "attention.slang:main",
-        "attention.slang:decode", "data.slang:cache_write", "data.slang:gather",
-    };
 
     // SPIR-V capabilities (spirv.core.grammar.json).
     private const uint CapabilityFloat16 = 9;

@@ -10,6 +10,7 @@ namespace Sharplight.Vision.Tests;
 /// VGGT (<c>facebook/VGGT-1B</c> in <c>~/models/3d/VGGT-1B</c>) against the authors' code: <c>tools/vggt-reference.py</c> writes the preprocessed views, pose
 /// encodings, depth and point maps with their confidences into <c>sharplight-reference/&lt;case&gt;/</c> (kitchen2 / kitchen4: two and four kitchen views,
 /// crop mode, 518 x 350; fern3: three LLFF fern views, pad mode, 518 x 518), the input PNGs into <c>sharplight-reference/images/</c>. Skipped without them.
+/// The <c>-track</c> cases (#448) add the tracking head (<c>--queries</c>: 60 points on kitchen2, 5 on fern3, 3 on kitchen4).
 /// </summary>
 public class VggtTests
 {
@@ -215,6 +216,141 @@ public class VggtTests
         {
             Directory.Delete(dir, recursive: true);
         }
+    }
+
+    [Fact]
+    public async Task Tracks_MatchTheAuthorsTrackHead()
+    {
+        if (!Available || !File.Exists(Path.Combine(ReferenceDir, "kitchen2-track", "reference.json")))
+        {
+            return;
+        }
+
+        string[] cases = ["kitchen2-track", "fern3-track", "kitchen4-track"];
+        bool first = true;
+        foreach (var (backend, slot) in Backends())
+        {
+            using var model = TaskModel.Load(TestHost.Loader, new TaskLoadOptions { ModelPath = ModelDir, Devices = [slot] });
+            using var generator = new TaskClientProvider([.. Env.TaskFactories()]).Create<ISceneReconstructor>(model);
+            Assert.Equal(VggtTrackQueries, generator.Capabilities.MaxTrackQueries);
+            var client = Assert.IsType<MultiViewReconstructionClient>(generator);
+            foreach (string name in cases)
+            {
+                var c = Load(name);
+                var q = c.Floats("query_points");
+                var queries = Enumerable.Range(0, q.Length / 2).Select(i => new System.Numerics.Vector2(q[2 * i], q[(2 * i) + 1])).ToArray();
+                var (_, _, _, features) = client.Run(c.Views, c.Width, c.Height, tracking: true, TestContext.Current.CancellationToken);
+                var (_, _, featureRms) = Env.Compare(features!, c.Floats("track_features"));
+                var scene = client.Reconstruct(c.Views, c.Width, c.Height, ReconstructionPointSource.DepthAndCameras, 50f, queries, null,
+                    TestContext.Current.CancellationToken);
+                CheckTracks(backend, c, scene, queries.Length, featureRms);
+            }
+
+            if (first)
+            {
+                // Through the public API from the PNGs: queries in the first photo's pixels come back in each view's photo pixels.
+                first = false;
+                var c = Load("kitchen2-track");
+                var photos = c.Info.GetProperty("images").EnumerateArray().Select(f => PngCodec.Read(Path.Combine(ReferenceDir, "images", f.GetString()!))).ToArray();
+                var (_, _, _, frames) = MultiViewPreparation.PrepareWithFrames(photos, ViewFit.Crop, 518, 14);
+                var q = c.Floats("query_points");
+                var queries = Enumerable.Range(0, q.Length / 2).Select(i => frames[0].ToImage(new(q[2 * i], q[(2 * i) + 1]))).ToArray();
+                var request = new MeshGenerationRequest { Images = photos, TrackQueries = queries };
+                var scene = await generator.ReconstructAsync(request, null, null, TestContext.Current.CancellationToken);
+
+                // Again, compiled: the time of a reconstruction with tracks.
+                var stopwatch = System.Diagnostics.Stopwatch.StartNew();
+                await generator.ReconstructAsync(request, null, null, TestContext.Current.CancellationToken);
+                TestContext.Current.SendDiagnosticMessage($"VGGT {backend} kitchen2 photos with {queries.Length} tracks: {stopwatch.ElapsedMilliseconds} ms (compiled)");
+                Assert.NotNull(scene.Tracks);
+                Assert.Equal(photos.Length, scene.Tracks!.Count);
+                var track = c.Floats("track");
+                for (int i = 0; i < queries.Length; i++)
+                {
+                    var back = scene.Tracks[0].ImagePositions.Span[i];
+                    Assert.True((back - queries[i]).Length() < 1e-3f, $"query {i}: {queries[i]} came back as {back}");
+                }
+
+                float maxError = 0;
+                var conf = c.Floats("conf");
+                for (int v = 0; v < photos.Length; v++)
+                {
+                    for (int i = 0; i < queries.Length; i++)
+                    {
+                        var p = scene.Tracks[v].Positions.Span[i];
+                        var expected = new System.Numerics.Vector2(track[2 * ((v * queries.Length) + i)], track[(2 * ((v * queries.Length) + i)) + 1]);
+                        if (conf[(v * queries.Length) + i] > 0.3f)
+                        {
+                            maxError = Math.Max(maxError, (p - expected).Length());
+                        }
+
+                        var image = scene.Tracks[v].ImagePositions.Span[i];
+                        Assert.True((frames[v].ToPrepared(image) - p).Length() < 1e-2f);
+                    }
+                }
+
+                TestContext.Current.SendDiagnosticMessage($"VGGT {backend} tracks from photos: confident points max error {maxError:g3} px");
+                Assert.True(maxError < 1f, $"photos: confident track max error {maxError} px");
+            }
+        }
+    }
+
+    private const int VggtTrackQueries = Architectures.VggtAdapter.MaxTrackQueries;
+
+    private static void CheckTracks(string backend, Case c, SceneReconstruction scene, int queries, double featureRms)
+    {
+        int views = c.Views.Length;
+        var track = c.Floats("track");
+        var vis = c.Floats("vis");
+        var conf = c.Floats("conf");
+        Assert.NotNull(scene.Tracks);
+        Assert.Equal(views, scene.Tracks!.Count);
+        float maxConfidentError = 0;
+        float maxError = 0;
+        float maxVis = 0;
+        float maxConf = 0;
+        var errors = new List<float>();
+        for (int v = 0; v < views; v++)
+        {
+            var t = scene.Tracks[v];
+            for (int i = 0; i < queries; i++)
+            {
+                int k = (v * queries) + i;
+                float error = (t.Positions.Span[i] - new System.Numerics.Vector2(track[2 * k], track[(2 * k) + 1])).Length();
+                if (v > 0)
+                {
+                    errors.Add(error);
+                }
+
+                maxError = Math.Max(maxError, error);
+                if (conf[k] > 0.3f)
+                {
+                    maxConfidentError = Math.Max(maxConfidentError, error);
+                }
+
+                maxVis = Math.Max(maxVis, Math.Abs(t.Visibility.Span[i] - vis[k]));
+                maxConf = Math.Max(maxConf, Math.Abs(t.Confidence.Span[i] - conf[k]));
+            }
+        }
+
+        // The tracker is chaotic where its confidence is low: the authors' own code moves such tracks by up to 16 px between its GPU run (the reference)
+        // and a CPU run on the same feature maps, and by ~0.07 px at confidence 0.5. So confident tracks are bounded tightly, the others by the median.
+        errors.Sort();
+        float median = errors[errors.Count / 2];
+        TestContext.Current.SendDiagnosticMessage(
+            $"VGGT {backend} {c.Name} ({views} views, {queries} queries): track features rel rms {featureRms:g3}; later views' track error median {median:g3} px, " +
+            $"max {maxError:g3} px (confidence > 0.3: {maxConfidentError:g3} px); visibility max abs {maxVis:g3}, confidence max abs {maxConf:g3}");
+        Assert.True(featureRms < 5e-3, $"{backend} {c.Name}: track features rel rms {featureRms}");
+        Assert.True(median < 1f, $"{backend} {c.Name}: median track error {median} px");
+        Assert.True(maxConfidentError < 0.5f, $"{backend} {c.Name}: confident track max error {maxConfidentError} px");
+        for (int i = 0; i < queries; i++)
+        {
+            // The first view keeps the queries.
+            Assert.True((scene.Tracks[0].Positions.Span[i] - new System.Numerics.Vector2(track[2 * i], track[(2 * i) + 1])).Length() < 1e-3f);
+        }
+
+        Assert.True(maxVis < 0.05f, $"{backend} {c.Name}: visibility max abs {maxVis}");
+        Assert.True(maxConf < 0.05f, $"{backend} {c.Name}: confidence max abs {maxConf}");
     }
 
     private sealed class SyncProgress(Action<double> report) : IProgress<double>

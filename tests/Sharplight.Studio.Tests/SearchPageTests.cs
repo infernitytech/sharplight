@@ -445,7 +445,9 @@ public sealed class SearchPageTests
     {
         using var directory = new TempDir();
         int calls = 0;
-        using var watcher = new Sharplight.Studio.Services.Search.FolderWatcher(directory.Path, TimeSpan.FromMilliseconds(300), () => Interlocked.Increment(ref calls));
+        // The quiet period must be well above the file system's event latency: macOS (FSEvents) hands the first event of a burst
+        // over at once and coalesces the rest for up to 0.3 s, so a 300 ms quiet period fired twice now and then (#762).
+        using var watcher = new Sharplight.Studio.Services.Search.FolderWatcher(directory.Path, TimeSpan.FromMilliseconds(1500), () => Interlocked.Increment(ref calls));
         await Task.Delay(100, TestContext.Current.CancellationToken);
         for (int i = 0; i < 5; i++)
         {
@@ -453,12 +455,13 @@ public sealed class SearchPageTests
             await Task.Delay(30, TestContext.Current.CancellationToken);
         }
 
-        for (int wait = 0; wait < 100 && Volatile.Read(ref calls) == 0; wait++)
+        for (int wait = 0; wait < 200 && Volatile.Read(ref calls) == 0; wait++)
         {
             await Task.Delay(50, TestContext.Current.CancellationToken);
         }
 
-        await Task.Delay(500, TestContext.Current.CancellationToken);
+        // Longer than the quiet period, so a second (wrong) callback would have come by now.
+        await Task.Delay(2000, TestContext.Current.CancellationToken);
         Assert.Equal(1, Volatile.Read(ref calls));
     }
 }

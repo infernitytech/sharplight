@@ -139,6 +139,15 @@ internal static unsafe class Exports
         });
     }
 
+    [UnmanagedCallersOnly(EntryPoint = "sharplight_engine_restart_required", CallConvs = [typeof(CallConvCdecl)])]
+    public static int EngineRestartRequired(nint engine, nint* result, byte** error)
+    {
+        return Guard(error, result, "result", () =>
+        {
+            NativeHandles.Engines.Use(engine, e => *result = (nint)NativeResults.RestartRequired(e.RestartRequired()));
+        });
+    }
+
     [UnmanagedCallersOnly(EntryPoint = "sharplight_engine_plan_fit", CallConvs = [typeof(CallConvCdecl)])]
     public static int EnginePlanFit(nint engine, void* options, nint* fit, byte** error)
     {
