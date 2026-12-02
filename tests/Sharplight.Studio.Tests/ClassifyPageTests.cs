@@ -183,6 +183,58 @@ public sealed class ClassifyPageTests
     }
 
     [Fact]
+    public async Task EntityExtraction_FindsTheTypedEntityTypes_WithThresholdAndNesting_AndRestoresThem()
+    {
+        using var services = new TestServices();
+        var client = new FakeEntityExtractor();
+        Model(services, ModelKinds.EntityExtraction, (typeof(IEntityExtractor), client));
+        var page = new ClassifyPageViewModel(services.Services, new FakeNavigator());
+        await page.ActivateAsync();
+
+        Assert.Equal(ClassifyMode.Entities, page.Mode);
+        Assert.True(page.ShowEntityTypes);
+        Assert.False(page.ShowCandidates);
+        Assert.True(page.Panel.Parameters.Single(parameter => parameter.Key == "threshold").IsVisibleNow);
+        Assert.True(page.Panel.Parameters.Single(parameter => parameter.Key == "nested").IsVisibleNow);
+        Assert.False(page.Panel.Parameters.Single(parameter => parameter.Key == "aggregation").IsVisibleNow);
+        Assert.False(page.Panel.Parameters.Single(parameter => parameter.Key == "topk").IsVisibleNow);
+        Assert.Equal(ClassifyPageViewModel.DefaultEntityTypes, page.EntityTypes);
+
+        page.InputText = "Ada Lovelace moved to Paris in 1835.";
+        page.EntityTypes = " ";
+        Assert.False(page.RunCommand.CanExecute(null));
+        Assert.Contains("entity types", page.RunHint, StringComparison.Ordinal);
+        page.EntityTypes = "person, city\ndate, person";
+        Assert.True(page.RunCommand.CanExecute(null));
+        Assert.Equal("Find entities", page.RunText);
+        Set(page, "threshold", "0.3");
+        Set(page, "nested", "true");
+        Set(page, "multitype", "true");
+        await RunAsync(page);
+
+        Assert.Equal(RunStatus.Completed, page.Queue.Items[0].Status);
+        Assert.Equal(["person", "city", "date"], client.EntityTypes);
+        var options = client.Options!;
+        Assert.Equal(0.3f, options.Threshold, 3);
+        Assert.False(options.Flat);
+        Assert.True(options.MultiLabel);
+        Assert.True(page.ShowEntities);
+        Assert.Equal(["person", "city", "date"], page.Entities.Select(entity => entity.Label));
+        Assert.Equal(["Ada Lovelace", "Paris", "1835"], page.Entities.Select(entity => entity.Text));
+        Assert.Equal(["Ada Lovelace", " moved to ", "Paris", " in ", "1835", "."], page.Segments.Select(segment => segment.Text));
+        Assert.Contains("3 entities", page.ResultSummary, StringComparison.Ordinal);
+        Assert.Equal("person, city, date", page.History.Items[0].Record.Input["entity types"]);
+
+        page.InputText = "";
+        page.EntityTypes = "";
+        page.Entities.Clear();
+        page.History.RestoreCommand.Execute(page.History.Items[0]);
+        Assert.Equal("Ada Lovelace moved to Paris in 1835.", page.InputText);
+        Assert.Equal("person, city, date", page.EntityTypes);
+        Assert.Equal(3, page.Entities.Count);
+    }
+
+    [Fact]
     public void Segments_SkipOverlappingAndOutOfRangeEntities_AndKeepTheWholeText()
     {
         ClassificationEntityRecord[] entities =
@@ -251,6 +303,17 @@ public sealed class ClassifyPageTests
             await HeadlessApp.WaitForAsync(window, () => page.ShowEntities);
             await HeadlessApp.RenderAsync(window);
             Assert.Equal(4, page.Segments.Count);
+
+            var gliner = new FakeModel("gliner") { Kind = ModelKinds.EntityExtraction };
+            gliner.Clients[typeof(IEntityExtractor)] = new FakeEntityExtractor();
+            services.Runtime.Add(gliner);
+            page.SelectModel(gliner);
+            await HeadlessApp.RenderAsync(window);
+            Assert.True(page.ShowEntityTypes);
+            await RunAsync(page);
+            await HeadlessApp.WaitForAsync(window, () => page.ShowEntities && page.Entities.Count == 1);
+            await HeadlessApp.RenderAsync(window);
+            Assert.Equal("Paris", page.Entities[0].Text);
 
             var nli = new FakeModel("nli") { Kind = ModelKinds.ZeroShotClassification };
             services.Runtime.Add(nli);

@@ -76,6 +76,9 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   the silero-vad wheel); references from `tools/audio-reference/reference_*.py` (venv with transformers, torch CPU, demucs, onnxruntime,
   silero-vad; `~/venvs/audioref` on fedora-blackwell) or the artifact `refs/audio-models-refs-issue-17.tar.gz` (extract into
   `~/models/audio-models`). `SHARPLIGHT_PARITY_REPORT=<file>` collects the measured numbers per provider.
+  Demucs Hub layout (#863, `DemucsImporter`): `htdemucs_ft` / `htdemucs_6s` = adefossez/HTDemucs-ft / -6s as downloaded (bag yaml + `<sig>.safetensors`); a bag's
+  models live under `models.{i}.` and run in one graph (`DemucsGraph`, `demucs.bag.weights`). Refs `reference_demucs.py htdemucs_ft htdemucs_6s` (synthetic music mix
+  `demucs_mix_in.f32`, jfk alone leaves guitar / piano silent), artifact `refs/demucs-ft-6s-refs-issue-863.tar.gz` (into `~/models/audio-models/refs`).
   MusicGen large / stereo (#732): `musicgen-large` (sharded `pytorch_model-*.bin`), `musicgen-stereo-{small,medium}`; refs artifact
   `refs/musicgen-large-stereo-refs-issue-732.tar.gz`. Greedy MusicGen references flip at near-ties of the guided logits (stereo-small's default
   prompt: 4e-4 at frame 27); `reference_musicgen.py <model> "<prompt>"` writes `<model>_prompt.txt`, which `MusicGenTests` uses.
@@ -632,6 +635,10 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   the backbone tokenizer from a sibling folder / the HF cache) → `encoder` + `GlinerSpanHead` (`extract_entities`, one text per pass, 64 type rows)
   → `IEntityExtractor` / `POST /v1/classify/entities`. References `Fixtures/make_gliner_reference.py` (68a2a82ba96a venv `~/venvs/gliner`:
   gliner 0.2.30, torch CPU; `--tiny` writes the tiny models); models in `~/models/hf/gliner`, artifact `models/gliner-issue-771.tar.gz`.
+  #833: catalog entries for the four v2.1 releases install the backbone's config.json + spm.model as a `besideVariantFolder` companion (sibling folder
+  named like its repository; `ModelPuller`), Studio's Classify page has an *Entity extraction* mode, hosted `task` models without `task` detect
+  `entity-extraction` / `token-classification` by graph (`TaskKindClients.DetectTaskKind`). The Mac mini has gliner_medium / _large + backbones in
+  `~/models/hf/gliner` and gliner 0.2.30 in `~/venvs/gliner-pkgs` (`PYTHONPATH=~/venvs/gliner-pkgs ~/venvs/diffusers/bin/python make_gliner_reference.py ...`).
 - AQLM stays codebook-quantized (#186, benchmarks §243): `WeightInfo.Codebook` (codes / codebooks / scales) next to the dense fallback bytes;
   `GraphBuilder.MatMul` emits `CodebookMatMul` for such weights (CPU `CodebookMatMulOp`, GPU `codebook.slang`: one kernel per tile of 1-8 rows, no branch per row, rows byte-equal to single-row products, #518 §243.4; from 9 rows `codebook_decode` writes the dense f16 weight into arena scratch for the dense GEMMs (`MatMulPlan.GemmOnly`), CPU from 24 rows panels through `MatMulOp`'s `WeightRowDecoder`, #519 §243.5. Never round through `f16tof32(f32tof16(v))` in a kernel: RADV drops it, use `cb_round`). Views that change the shape,
   row slices, stacks and concatenations drop the form (dense products); a new `new WeightInfo { ... }` copy of an importer weight must carry
@@ -850,8 +857,9 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   up to 25 % between runs (after cold compiles, heavy runs): compare modes interleaved with the order rotated, never one run each. Any new CPU
   access of a Metal segment's shared-storage buffers must call `_pending.Wait()` first.
   `MetalProvider.QueryMemory` (#684) reads the system `MTLDevice` without opening it (working set less this process's `currentAllocatedSize`,
-  bounded by the host's free memory via `MacMemory`, linked as source from Sharplight.Cpu: no assembly reference); an opened device still reports
-  the working set (#801). `MetalDevice.CommandBufferFailure` (test hook) fails a real execution's command buffers; never fault the shared GPU in a test.
+  bounded by the host's free memory via `MacMemory`, linked as source from Sharplight.Cpu: no assembly reference). An opened device's `GetMemoryInfo()`
+  takes the same host bound (#801: Budget = usage + min(budget left, host free), exact), but its `AvailableMemory` (placement, hosting admission via
+  `IMemoryDomain.PlacementAvailable`, the fit planner's capacity) stays the working set: on unified memory a CPU fallback frees nothing. `MetalDevice.CommandBufferFailure` (test hook) fails a real execution's command buffers; never fault the shared GPU in a test.
 - Android (#32, docs/android.md): `OperatingSystem.IsLinux()` is false on Android; code reading `/proc` / `/sys` or calling Linux
   syscalls must test `CpuTopology.HasLinuxKernel` (or `IsLinux() || IsAndroid()`). On Arm64 big.LITTLE hosts the CPU default thread count is
   the performance cores (`CpuTopology.PerformanceCpus`, `CpuParallel.DefaultThreads`). No device run exists yet.
@@ -1221,6 +1229,10 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   forced. Not exact against the sequential pass (logits of granite-4.0-h-tiny move by ~0.16 RMS
   on a 4.5k prompt at equal CPU-oracle error), which is why 16-bit states and snapshot rows keep the sequential pass. The delta
   rule cannot segment this way: its state transition is a DK x DK matrix per chunk, not a scalar decay.
+  Metal (and MoltenVK) have no `matrix_f16` (only `matrix_f16_8x8`), so `ChunkedDeltaPlan` is null there and every SSD run, ChunkedSsdTests'
+  included, takes the token-by-token `ssm_scan`. That kernel applies the decay as `fma(S, ssm_expm1(dt' A), S)` (#783): with small dt' the decay is
+  within ~1e-5 of 1, where the Apple GPUs' `exp` is off by a consistent ulp, which the state summed to 24x the CPU's float64 distance. Check scan
+  precision against float64 (`ChunkedSsdTests.SequentialScanMatchesFloat64Reference`), not against the oracle alone.
 - MoE experts on disk (`ExpertStore`, `--experts-on-disk`): the slot cache evicts by frequency (#5, benchmarks §138;
   `SHARPLIGHT_EXPERT_CACHE_POLICY=slru` for round 6's policy). Tune policies offline: `SHARPLIGHT_EXPERT_TRACE=<file>` records each pass's
   experts, `bench/expert_cache_sim.py <file>` replays it (LRU / SLRU / frequency / Belady). Layers with experts

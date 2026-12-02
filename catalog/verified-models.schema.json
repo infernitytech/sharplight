@@ -343,6 +343,9 @@
                 "intoVariantFolder": {
                   "type": "boolean"
                 },
+                "besideVariantFolder": {
+                  "type": "boolean"
+                },
                 "label": {
                   "type": "string"
                 },

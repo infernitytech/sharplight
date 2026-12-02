@@ -61,7 +61,10 @@ one ColBERT file both as embedder and reranker, register it twice (an `embedding
 created itself. `task` models of kind `text-classification`, `zero-shot-classification` and `token-classification` (`ITextClassifier`,
 `IZeroShotTextClassifier`, `ITokenClassifier`) stay `Task` models and load with the same `TextEmbeddingLoadDefaults`; the server serves them on
 `/v1/classify`, `/v1/classify/zero-shot` and `/v1/classify/tokens` (a model hosts one kind: register an NLI checkpoint twice to use it for
-both `text-classification` and `zero-shot-classification`).
+both `text-classification` and `zero-shot-classification`); `entity-extraction` (GLiNER, `IEntityExtractor`) likewise on `/v1/classify/entities`.
+A `task` model without a `task` gets the kind its graphs prove (`TaskKindClients.DetectTaskKind`, #833): `entity-extraction` for a model with
+the `extract_entities` graph, `token-classification` for one with `classify_tokens`, with the encoder defaults; any other model fails its load
+and has to name its kind (text and zero-shot classifiers share the `classify` graph with rerankers and language models).
 
 ## Options and the JSON form
 

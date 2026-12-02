@@ -402,7 +402,7 @@ internal sealed class EngineModelRuntime : IModelRuntime
                     ModelKindCatalog.Reranker => CreateRetrievalLoader(request, device, task, Sharplight.Models.ModelKinds.TextReranking),
                     Sharplight.Models.ModelKinds.MultiVectorEmbedding or Sharplight.Models.ModelKinds.SparseEmbedding
                         or Sharplight.Models.ModelKinds.TextClassification or Sharplight.Models.ModelKinds.ZeroShotClassification
-                        or Sharplight.Models.ModelKinds.TokenClassification => CreateRetrievalLoader(request, device, task, request.Kind),
+                        or Sharplight.Models.ModelKinds.TokenClassification or Sharplight.Models.ModelKinds.EntityExtraction => CreateRetrievalLoader(request, device, task, request.Kind),
                     _ => CreateTaskLoader(request, device, task),
                 }, task.OnInstanceLoaded),
                 Pinned = pinned,
@@ -448,7 +448,8 @@ internal sealed class EngineModelRuntime : IModelRuntime
     /// <summary>
     /// The loader of a retrieval model with the embedding load defaults: dense embeddings and rerankers (their hosted kinds), ColBERT
     /// (<c>multi-vector-embedding</c>: its client is also the MaxSim reranker), SPLADE (<c>sparse-embedding</c>) and the encoder classifiers
-    /// (<c>text-classification</c>, <c>zero-shot-classification</c>, <c>token-classification</c>: packed encoder runs like the embedders). The encoders
+    /// (<c>text-classification</c>, <c>zero-shot-classification</c>, <c>token-classification</c>: packed encoder runs like the embedders) and
+    /// GLiNER (<c>entity-extraction</c>). The encoders
     /// import as text generation models; the engine's factories pick the client by the model's metadata and graphs.
     /// </summary>
     private TaskModelLoader CreateRetrievalLoader(ModelLoadRequest request, ComputeDeviceOption device, EngineTaskModel model, string taskKind)

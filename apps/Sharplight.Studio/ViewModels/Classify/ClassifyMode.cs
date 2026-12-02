@@ -14,4 +14,7 @@ internal enum ClassifyMode
 
     /// <summary>Token classification: the entities (names, places, ...) the text contains, highlighted in it.</summary>
     Token,
+
+    /// <summary>Entity extraction (GLiNER): the entities of the types the user names, highlighted in the text.</summary>
+    Entities,
 }

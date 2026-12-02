@@ -887,14 +887,17 @@ nearest 4x *Results* passages (at least 20) from the index (from the chosen mode
 (a cross-encoder reads both together; ColBERT scores by MaxSim, truncating each passage to its document length) and lists the best of
 them by the reranker's score; the run records the reranker in its metadata. The same model answers `/v1/rerank` (also `/v2/rerank`, `/rerank`) of the embedded server.
 
-**Classify** (kinds `text-classification`, `zero-shot-classification` and `token-classification`; `ITextClassifier`, `IZeroShotTextClassifier`,
-`ITokenClassifier`; *Text* → *Classify*). One page, the mode follows the loaded model's kind. The input is a text box. *Text classification*
+**Classify** (kinds `text-classification`, `zero-shot-classification`, `token-classification` and `entity-extraction`; `ITextClassifier`, `IZeroShotTextClassifier`,
+`ITokenClassifier`, `IEntityExtractor`; *Text* → *Classify*). One page, the mode follows the loaded model's kind. The input is a text box. *Text classification*
 (sentiment, topic, emotion models) lists the labels of the model's head, best first, as score bars (*Labels shown* and *Scoring*: Auto, Softmax,
 Sigmoid or None). An NLI model (*zero-shot*; a label starting with "entail") shows a box for candidate labels (comma or line separated) and the
 *Hypothesis template* (`{}` stands for the label) and *Multi-label* parameters; without candidates it classifies with the labels of its own head.
 *Token classification* (NER, part-of-speech) shows the text with its entities highlighted in the color of their label, a list of them (label,
-text, confidence, character range) and an *Aggregation* choice (None, Simple, First, Average, Max). Results are kept in the run history, copy to
-the clipboard and export as JSON.
+text, confidence, character range) and an *Aggregation* choice (None, Simple, First, Average, Max). *Entity extraction* (GLiNER, #833: the library
+recognizes a `gliner_config.json` folder or a package with the `extract_entities` graph; the verified catalog has gliner small / medium / large / multi v2.1)
+shows an *Entity types* box (any words, comma or line separated; "person, organization, location, date" at first) and the *Threshold*, *Nested entities*
+and *Several types per span* parameters, and highlights the entities like token classification (a nested entity inside another one is listed, not
+highlighted). Results are kept in the run history (with the entity types), copy to the clipboard and export as JSON.
 
 **Time series** (forecasting, `time-series`, `ITimeSeriesForecaster`; Chronos, Chronos-Bolt, TimesFM and Moirai). The input is a CSV, TSV or semicolon-separated file (choose, or drop it on the page). Its numeric
 columns are the series (empty or non-numeric cells are missing values); a leading column of dates is the time axis. *Column* picks the series to forecast (the first numeric column

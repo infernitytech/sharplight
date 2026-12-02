@@ -165,7 +165,14 @@ internal sealed unsafe class MetalDevice : IComputeDevice
 
     public ArtifactStore? ArtifactStore { get; }
 
-    public long AvailableMemory => GetMemoryInfo().Available;
+    /// <inheritdoc />
+    /// <remarks>
+    /// The working-set budget (or <see cref="DeviceOptions.MemoryBudget"/>) less this process's GPU allocations, without the host bound of
+    /// <see cref="GetMemoryInfo"/> (#801): the memory is unified, so the CPU fallback a smaller figure would move layers to draws on the same
+    /// RAM. Shrinking the placement to the host's free pages would free nothing and only slow the model; macOS makes room by compressing or
+    /// paging other processes' memory, as it did before the device was opened.
+    /// </remarks>
+    public long AvailableMemory => Math.Max(0, _budget - Usage());
 
     /// <summary>
     /// The largest buffer Metal creates (<c>maxBufferLength</c>, small on iOS devices) or <see cref="DeviceMemoryLimits.MaxAllocation"/>: larger
@@ -190,12 +197,37 @@ internal sealed unsafe class MetalDevice : IComputeDevice
     /// <summary>The submission budget in ms (0 = unlimited).</summary>
     public double SubmissionBudgetMs => Code.SubmissionBudgetMs;
 
-    /// <summary>The working-set recommendation of the GPU as the total, the device's own allocations as the usage.</summary>
+    /// <summary>
+    /// The working-set recommendation of the GPU as the total, the device's own allocations as the usage, and as available the smaller of the
+    /// budget left and the host's free, inactive and purgeable pages (<c>MacMemory</c>, as <see cref="MetalProvider.QueryMemory"/> reports
+    /// for a device that is not opened): other processes' memory is taken off, so the figures do not jump when the first model opens the
+    /// device (#801). Placement uses <see cref="AvailableMemory"/>, which leaves out the host bound.
+    /// </summary>
     public DeviceMemoryInfo GetMemoryInfo()
+        => Memory(DeviceMemoryLimits.Apply(Info.TotalMemory, _limits.DeviceMemory), _budget, Interlocked.Read(ref _used), Usage(), Cpu.MacMemory.Available());
+
+    /// <summary>What this process holds on the device: the larger of the device's own tally and Metal's <c>currentAllocatedSize</c>.</summary>
+    private long Usage() => Math.Max(Interlocked.Read(ref _used), (long)ObjCRuntime.SendUInt64(Properties.Handle, Selectors.CurrentAllocatedSize));
+
+    /// <summary>
+    /// The figures of <see cref="GetMemoryInfo"/>: available = min(<paramref name="budget"/> − <paramref name="usage"/>, <paramref name="hostAvailable"/>),
+    /// the budget set so that Budget − Usage gives it (as the CUDA device does with the driver's free memory). Exact when the host's figure is
+    /// known; without it (null) the budget stays as configured and the figures are an estimate.
+    /// </summary>
+    /// <param name="total">The working set (capped by the device memory limit).</param>
+    /// <param name="budget">The configured budget (<see cref="DeviceOptions.MemoryBudget"/>, else the capped working set).</param>
+    /// <param name="ours">The bytes this device instance allocated.</param>
+    /// <param name="usage">What this process holds on the device (at least <paramref name="ours"/>).</param>
+    /// <param name="hostAvailable">The host's free, inactive and purgeable memory; null when unknown.</param>
+    internal static DeviceMemoryInfo Memory(long total, long budget, long ours, long usage, long? hostAvailable)
     {
-        long ours = Interlocked.Read(ref _used);
-        long allocated = (long)ObjCRuntime.SendUInt64(Properties.Handle, Selectors.CurrentAllocatedSize);
-        return new DeviceMemoryInfo(DeviceMemoryLimits.Apply(Info.TotalMemory, _limits.DeviceMemory), _budget, Math.Max(ours, allocated), ours, false);
+        if (hostAvailable is not { } host)
+        {
+            return new DeviceMemoryInfo(total, budget, usage, ours, false);
+        }
+
+        long available = Math.Max(0, Math.Min(budget - usage, host));
+        return new DeviceMemoryInfo(total, usage + available, usage, ours, true);
     }
 
     public OpSupport Supports(Node node) => GraphLowerer.Supports(node);
