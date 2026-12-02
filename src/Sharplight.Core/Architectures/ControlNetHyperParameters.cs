@@ -17,6 +17,13 @@ internal sealed record ControlNetHyperParameters
     /// <summary>The canonical weight prefix.</summary>
     public const string WeightPrefix = "controlnet.";
 
+    /// <summary>
+    /// The weight and metadata prefix of ControlNet <paramref name="index"/> of a multi-ControlNet set: <c>controlnet.</c> for the first (role
+    /// <c>controlnet</c>), <c>controlnet{index + 1}.</c> for the others (roles <c>controlnet:2</c>, <c>controlnet:3</c>, ...).
+    /// </summary>
+    /// <param name="index">The ControlNet's index (0 = the first).</param>
+    public static string PrefixOf(int index) => index == 0 ? Prefix : string.Create(System.Globalization.CultureInfo.InvariantCulture, $"controlnet{index + 1}.");
+
     /// <summary>The copied UNet half.</summary>
     public required UNetHyperParameters UNet { get; init; }
 
