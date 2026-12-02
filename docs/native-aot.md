@@ -121,7 +121,10 @@ loads on armv8.0 cores without them (Cortex-A53 / A72, e.g. a Raspberry Pi 4), w
 measurable; a higher baseline would only cost those CPUs. `Sharplight.Cpu.targets` therefore sets nothing for `*-arm64` (osx-arm64 is
 `apple-m1` anyway). The CPU kernels use no SVE (it is not optimistic either). macos.yml's `linux-arm64` job checks this on the Neoverse N2
 runner: it publishes the CLI with the default and with `armv8.2-a,dotprod`, fails when the default build does not run `neondot`, and times
-`--cpu --bench 128` of both against the JIT (`bench/arm64/aot_isa_bench.sh`, "aot-isa <model>" notices).
+`--cpu --bench 128` of both against the JIT (`bench/arm64/aot_isa_bench.sh`, "aot-isa <model>" notices). The first main run
+(46820010803, f9296083) stopped at the second publish: MSBuild splits `-p:` values at commas (MSB1006 "Property is not valid.
+Switch: dotprod"), so the script passes `-p:IlcInstructionSet=armv8.2-a%2Cdotprod`; the numbers of the fixed step are still to come
+(#828).
 
 The Sharplight.Cpu package (`buildTransitive/Sharplight.Cpu.targets`; `Directory.Build.targets` imports it for the projects of this
 repository) therefore sets `IlcInstructionSet=x86-64-v3` for NativeAOT applications on linux and windows x64 that don't set it, the
