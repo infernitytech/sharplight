@@ -132,6 +132,10 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   not f32 (ggml / GGUF / f16 files) mark their self-attention `f16_products` (arch key `encoder.attention.f16_products`). Time transcriptions with
   `sharplight-transcribe --repeat N`; the Mac mini has transcribe.cpp (Metal) in `~/src/transcribe.cpp/build/bin` (cmake from `~/venvs/cmake`) and
   the handy-computer GGUFs in `~/models/whisper-gguf/handy-computer`.
+  NVIDIA (#951, benchmarks §327): `sharplight-transcribe --provider cuda|vulkan` (CUDA registered after Vulkan); fedora-blackwell has transcribe.cpp
+  `af4ea6d4` in `~/src/transcribe.cpp/build-{cuda,vk}/bin` (CUDA: nvcc `~/.local/cuda-13.2`, `-DCMAKE_CUDA_HOST_COMPILER=/usr/bin/g++-15`), the same
+  GGUFs, oxide-lab's files and the HF speech checkpoints. `BenchTests.Conv1dForms` (`SHARPLIGHT_BENCH=1`, twice: default and
+  `SHARPLIGHT_CONV1D_GEMM_MIN_ROWS=0`) times the GEMM and direct Conv1d forms on the speech / codec shapes.
 - Canary GGUF (#943, `CanaryGgufMapping`, `CanaryGgufParityTests`): transcribe.cpp's `canary` files share the FastConformer encoder / front-end mapping
   with `ParakeetGgufMapping` (its `internal static` helpers). The Mac mini has `~/models/speech-gguf/canary-{1b-v2-{F16,Q8_0},1b-flash-Q8_0,180m-flash-Q8_0}.gguf`
   and `~/models/audio/librispeech-1272-128104-0004.wav` (from hf-internal-testing/librispeech_asr_dummy); `transcribe-cli --backend cpu -l en` gives the reference

@@ -83,6 +83,8 @@ public sealed class WhisperCppParityTests
     [InlineData("ggml-tiny.en", "cpu")]
     [InlineData("ggml-small", "cpu")]
     [InlineData("ggml-small.en-q5_1", "cpu")]
+    [InlineData("ggml-tiny.en", "vulkan")]
+    [InlineData("ggml-small", "vulkan")]
     public async Task WordTimestampsCoverTheText(string name, string device)
     {
         using var model = Load(name, device);
