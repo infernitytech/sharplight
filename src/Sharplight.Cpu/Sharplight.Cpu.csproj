@@ -4,7 +4,6 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../Sharplight.Core/Sharplight.Core.csproj" />
-    <ProjectReference Include="../Sharplight.ImageCodecs/Sharplight.ImageCodecs.csproj" />
     <InternalsVisibleTo Include="Sharplight.Cpu.Tests" />
     <!-- The instruction set of NativeAOT applications; Directory.Build.targets imports the same file for project references. -->
     <None Include="buildTransitive/Sharplight.Cpu.targets" Pack="true" PackagePath="buildTransitive/" />
