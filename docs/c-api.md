@@ -32,7 +32,8 @@ tools/c-api-check/run.sh                                              # publish,
 
 Slang compiles the GPU kernels. It is looked up in the folder of the Sharplight library first, wherever the host's executable is
 (`dladdr` on Linux and macOS, `GetModuleHandleExW` on Windows); the engine logs that folder at debug level
-(`Sharplight library folder: ...; Slang next to it: yes`), which the smoke test checks. The library is the composition root: it
+(`Sharplight library folder: ...; Slang next to it: yes`), which the smoke test checks. Without Slang the GPU providers run only the kernels
+a package holds (`SHARPLIGHT_KERNEL_COMPILER=off` emulates it), and the engine logs "No kernel compiler: ..." at information level. The library is the composition root: it
 references the providers (Metal, Vulkan, CPU), the GGUF and `.slm` importers and `Sharplight.Hosting`, and holds no engine logic of its own.
 
 ## Distribution
@@ -46,13 +47,15 @@ Every runtime is built, packaged and tested on its own runner by `.github/workfl
 | `osx-arm64` | macos-15 | Metal, CPU (no MoltenVK, #661) | Metal, CPU; signed with the hardened runtime, no `allow-jit` |
 | `win-x64` | windows-latest | Vulkan, CPU | CPU |
 | `win-arm64` | windows-11-arm | Vulkan, CPU | CPU |
-| `linux-bionic-arm64` | ubuntu-24.04 (NDK), checked on ubuntu-24.04-arm | CPU (the library alone, no Slang: #798) | CPU, in Android's user space (termux-docker) |
+| `linux-bionic-arm64` | ubuntu-24.04 (NDK), checked on ubuntu-24.04-arm | CPU (the library alone, no Slang) | CPU, in Android's user space (termux-docker) |
 | `linux-bionic-x64` | ubuntu-24.04 (NDK) | CPU (x86-64-v2, no Slang) | CPU, in Android's user space (termux-docker) |
 
 The Android rows (#708, [android.md](android.md) "Build") come from `.github/workflows/android.yml`, which c-api.yml calls as its
 `android` job (`workflow_call` with `packages-only`: the NDK build, the package and the container checks; the sample app and the emulator run
 in android.yml's own runs) so that only packages that passed their checks ship (#799). `linux-bionic-x64` ships too: emulators, Chromebooks
-(ARC / ARCVM) and other x86_64 Android devices.
+(ARC / ARCVM) and other x86_64 Android devices. Without Slang, Vulkan there runs only models precompiled with
+`sharplight-convert precompile x.slm --profile vulkan:android-*` and fails other loads with a message saying so ([android.md](android.md)
+"Vulkan kernels on the device", #798).
 
 The Linux builds link against an older sysroot than the runner's (below, #697). Each build is shipped two ways, with the same files:
 

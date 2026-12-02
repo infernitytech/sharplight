@@ -147,6 +147,17 @@ internal static class OpenAiApi
         return new ImageData(null, null, url);
     }
 
+    /// <summary>An OpenAI <c>input_audio</c> part: <c>{"data": base64, "format": "wav" | "mp3" | ...}</c>.</summary>
+    internal static AudioData ParseInputAudio(JsonElement? part, int message)
+    {
+        if (part is not { ValueKind: JsonValueKind.Object } ia || ia.Str("data") is not { Length: > 0 } data)
+        {
+            throw ApiException.BadRequest("input_audio.data (base64) is required.", $"messages[{message}].content");
+        }
+
+        return new AudioData(Base64Payload.Decode(data), ia.Str("format"));
+    }
+
     private static ChatTurn ParseMessage(JsonElement m, int i)
     {
         string role = m.Str("role") ?? throw ApiException.BadRequest($"messages[{i}].role is required.", $"messages[{i}].role");
@@ -182,6 +193,9 @@ internal static class OpenAiApi
                             var iu = p.Get("image_url");
                             string? url = iu is { ValueKind: JsonValueKind.String } ? iu.Value.GetString() : iu?.Str("url");
                             parts.Add(ChatPart.FromImage(ParseImageUrl(url ?? throw ApiException.BadRequest("image_url.url is required.")) !));
+                            break;
+                        case "input_audio":
+                            parts.Add(ChatPart.FromAudio(ParseInputAudio(p.Get("input_audio"), i)));
                             break;
                         case var t:
                             throw ApiException.BadRequest($"Unsupported content part type '{t}'.", $"messages[{i}].content");

@@ -236,9 +236,17 @@ internal static class Env
     /// <summary>Loads a model as a task model on one device.</summary>
     public static TaskModel Load(string path, DeviceSlot slot) => TaskModel.Load(TestHost.Loader, new TaskLoadOptions { ModelPath = path, Devices = [slot], Log = Log });
 
-    /// <summary>Loads a model with auxiliary files by role (companions of a transformer-only checkpoint).</summary>
-    public static TaskModel Load(string path, DeviceSlot slot, IReadOnlyDictionary<string, string> auxiliary)
-        => TaskModel.Load(TestHost.Loader, new TaskLoadOptions { ModelPath = path, Devices = [slot], Auxiliary = new Dictionary<string, string>(auxiliary), Log = Log });
+    /// <summary>Loads a model with auxiliary files by role (companions of a transformer-only checkpoint);
+    /// <paramref name="exactSingleRows"/> sets <see cref="TaskLoadOptions.ExactSingleRowActivations"/> (null: the backend's choice).</summary>
+    public static TaskModel Load(string path, DeviceSlot slot, IReadOnlyDictionary<string, string> auxiliary, bool? exactSingleRows = null)
+        => TaskModel.Load(TestHost.Loader, new TaskLoadOptions
+        {
+            ModelPath = path,
+            Devices = [slot],
+            Auxiliary = new Dictionary<string, string>(auxiliary),
+            ExactSingleRowActivations = exactSingleRows,
+            Log = Log,
+        });
 
     /// <summary>Load and compile messages on stderr when <c>SHARPLIGHT_TEST_LOG</c> is set (diagnosing slow or stuck large-model tests).</summary>
     private static Action<string>? Log => Environment.GetEnvironmentVariable("SHARPLIGHT_TEST_LOG") is { Length: > 0 }
