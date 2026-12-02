@@ -673,7 +673,7 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   adds experiment macros to the 2-8-row buckets.
 - CUDA int8 prompt GEMMs (`native_gemm_int8`, set for compute capability 8.9 and 12.x; `gemm_mmq_native.cu`, `GraphLowerer.NativeMmq.cs`;
   #182 / #215, benchmarks §147 / §155): on Ada (`native_gemm_int8_preferred` too) Q4_K / Q5_K / Q6_K / Q8_0 products from 65 rows run on
-  int8 `mma.sync` with q8_1 activations; on Blackwell 12.x Q4_K / Q5_K from 65 rows too (256 before the raw ring, #388 §198; from 96 above 128 SMs, #390 §223; 65 re-checked at 66-96 tokens on 82 SMs and 129-192 rows in 64-row tiles up to 128 SMs, `NativeMmqTailRows`, #461 §282), Q8_0
+  int8 `mma.sync` with q8_1 activations; on Blackwell 12.x Q4_K / Q5_K from 65 rows too (256 before the raw ring, #388 §198; from 96 above 128 SMs, #390 §223; 65 re-checked at 66-96 tokens on 82 SMs, #461 §282), Q8_0
   (matmuls of at least 4096 x 4096) from 128, Q6_K from 1024 (#391 §199; `NativeMmqServes` / `NativeMmqMinRowsFor`) for N ≥ 4096 only
   (#394 §200, `NativeMmqMinColumnsFor`, `SHARPLIGHT_NATIVE_MMQ_Q6K_MIN_N`: narrower Q6_K weights such as attn_v [4096 → 1024] lower as with Q6_K off). Below a format's
   int8 threshold (`MmqMinRowsFor`) its matmuls must lower exactly as with the format off: the dual gate / up writes the down
@@ -699,6 +699,11 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   widest its own split, the others filling the SMs together), so it stays bit-identical to the members' own launches
   (`SHARPLIGHT_NATIVE_MMQ_MULTI=0`; `=own`: the members' own splits, as before #353). It gains little end to end: sibling launches
   already overlap on the concurrent lanes (`SHARPLIGHT_CUDA_CONCURRENT=0` shows the gap).
+  Part-filled token tiles (#612, §297): the last tile of a batch copies only its live activation rows and runs only the A fragments holding
+  them (`MQN_SKIP`; fragments interleave over the two warp rows, `MQN_FROW`; the step loop is instantiated per live fragment count, since a
+  run-time test per fragment cost 40 %), so batches above 64 rows take 128-row tiles throughout (bit-identical; Q4_K_M prefill +15 % at 144,
+  +23-33 % at 66-80 tokens); full tiles compile `MQN_SKIP=0` (`NativeMmqSkip`). gemm_cm2's own tail (Q6_K down projection at 129-256 rows)
+  did not improve with 32 / 64-row tiles (-40 %), deeper K splits (2-5 %) or Q6_K on the int8 GEMM (-9 %).
 - CUDA K-quant decode at 5-8 rows runs the skinny GEMM (`gemm_sk`), not the int-dot matvec (`IntDotMaxRows` 4 via
   `KQuantSkinnyFromFiveRows`, #209, benchmarks §148; `SHARPLIGHT_CUDA_KQ_SKINNY=0|1` forces; since #217 the matvec ties it there on Blackwell, §218.3),
   except on Ada (`native_gemm_int8_preferred`), where the matvec keeps all 8 rows (GPU time -23 to -29 % on 27-31B, #446, §218.4). Since #599 (§276)

@@ -12,9 +12,9 @@
 // accumulator and block that is three FFMAs (Q4_K / Q5_K), two (Q8_0R), or three FFMAs and an add (Q6_K: both halves exact).
 //
 // Block = 256 threads (8 warps) over a tile of MQN_BM tokens (64 or 128) x 128 weight rows; warp (wt, ww) takes MQN_TM tokens x 32 weight
-// rows (MQN_FM A fragments of 16 tokens, 4 B fragments of 8 rows). K steps of 128 values: the activation rows and their block scales
-// arrive by cp.async in a ring of two stages, the weights are loaded into registers during the previous step's MMAs and unpacked into
-// int8 rows (144-byte stride, conflict-free ldmatrix) plus per-block scale words.
+// rows (MQN_FM A fragments of 16 tokens, interleaved with the other warp row's: MQN_FROW; 4 B fragments of 8 rows). K steps of 128
+// values: the activation rows and their block scales arrive by cp.async in a ring of two stages, the weights are loaded into registers
+// during the previous step's MMAs and unpacked into int8 rows (144-byte stride, conflict-free ldmatrix) plus per-block scale words.
 // MQN_RAW (Q4_K / Q5_K / Q6_K; the lowering sets it where the ring fits the shared memory): no register staging — the raw weight
 // blocks arrive by cp.async in a 3-stage ring next to the activations (2 stages, MQN_RXN; Q6_K: its own layout, see its main loop),
 // B fragments are built from the code nibbles (Q5_K: plus the high bits, Q6_K: plus the qh bit pairs) and the block scales decoded
@@ -40,8 +40,13 @@
 // arrival in arrivals[tile]; the last block of a tile adds the slices in slice order (from zero, z = 0 first, so the result does not
 // depend on arrival order), stores and resets the counter.
 //
+// MQN_SKIP (default 1; #612): the last token tile of a batch copies only the activation rows below T and runs only the A fragments
+// that hold such rows (fragment i of warp row wt holds tile rows (i * MQN_WT + wt) * 16 ..+15, so the live ones spread over both warp
+// rows); the step loop is instantiated per live fragment count (MQN_DISPATCH), as a run-time test per fragment cost 40 % of a full
+// tile. Each output's sum is unchanged, so the output is bit-identical to MQN_SKIP 0, which full tiles take (no dispatch).
+//
 // Specialization macros: K (a multiple of 256; Q8_0R: 128), N (MQN_MULTI: all rows), Y_STRIDE, ROW_BYTES, MQN_FMT, MQN_BM, MQN_DUAL,
-// MQN_SPLIT, MQN_RAW, MQN_MULTI, MULTI_O1, MULTI_O2, MQN_S0, MQN_S1, MQN_S2.
+// MQN_SPLIT, MQN_RAW, MQN_MULTI, MULTI_O1, MULTI_O2, MQN_S0, MQN_S1, MQN_S2, MQN_SKIP.
 // Dynamic shared memory: MQN_SMEM_BYTES (NativeMmqSharedBytes in GraphLowerer.NativeMmq.cs).
 // Requires 16-byte aligned x and q8_1 rows (K % 64 == 0), weights 16-byte aligned (Q6_K: 2-byte aligned blocks). Grid: x = token
 // tiles, y = weight tiles (128 rows; the dual form 64 outputs), z = K splits.
@@ -81,6 +86,28 @@
 #define MQN_TN (MQN_BN / MQN_WW)
 #define MQN_FM (MQN_TM / 16)
 #define MQN_FN (MQN_TN / 8)
+// Tile row of fragment i of warp row wt: fragments interleave over the warp rows (i * MQN_WT + wt), so a tile only partly
+// filled with tokens (the last token tile) spreads its live fragments over both warp rows.
+#define MQN_FROW(i) (((i) * MQN_WT + wt) * 16)
+// MQN_SKIP (default 1): MMAs of fragments wholly past the last token are skipped (warp-uniform), so a part-filled token tile
+// costs less than a full one. Outputs are unchanged (rows are independent, rows past T are never stored).
+#ifndef MQN_SKIP
+#define MQN_SKIP 1
+#endif
+// The K loop of a step is instantiated per count of live fragments (mq_nf<NF>, NF <= MQN_FM; MQN_DISPATCH) so that every form
+// stays straight-line code: a run-time test per fragment in the unrolled loop cost 40 % of a full tile.
+template <int V> struct mq_nf { static constexpr int v = V; };
+#define MQN_NF_CLAMP(n) ((n) < MQN_FM ? (n) : MQN_FM)
+#if MQN_SKIP
+#define MQN_DISPATCH(body) \
+    if (nlive >= MQN_FM) body(mq_nf<MQN_FM>()); \
+    else if (nlive == 1) body(mq_nf<1>()); \
+    else if (MQN_FM > 2 && nlive == 2) body(mq_nf<MQN_NF_CLAMP(2)>()); \
+    else if (MQN_FM > 3 && nlive == 3) body(mq_nf<MQN_NF_CLAMP(3)>()); \
+    else body(mq_nf<0>());
+#else
+#define MQN_DISPATCH(body) body(mq_nf<MQN_FM>());
+#endif
 #if MQN_TM % 16 != 0
 #error "gemm_mmq_native: MQN_BM 64 or 128"
 #endif
@@ -467,6 +494,10 @@ extern "C" __global__ void __launch_bounds__(MQN_THREADS, 1) gemm_mmq_native(Mqn
     const mq_u32 wt = warp / MQN_WW, ww = warp % MQN_WW;
     const mq_u32 g = lane >> 2, t4 = lane & 3;
     const mq_u32 t0 = blockIdx.x * MQN_BM;
+    // Fragments of this warp with live token rows (MQN_FROW(i) < p.T - t0): all but in the last token tile.
+    const mq_u32 tlive = p.T - t0;
+    const int nlive = tlive >= MQN_BM ? MQN_FM : tlive <= wt * 16 ? 0 : (int)((tlive - wt * 16 + MQN_WT * 16 - 1) / (MQN_WT * 16));
+    (void)nlive;
     const mq_u32 base = (mq_u32)__cvta_generic_to_shared(smem);
     // The block's column tile (bc: of the concatenated rows, as in part's columns and the arrival counters), K split (bz of split),
     // its member's weights, output and output width.
@@ -548,7 +579,8 @@ extern "C" __global__ void __launch_bounds__(MQN_THREADS, 1) gemm_mmq_native(Mqn
         for (mq_u32 i = 0; i < (items + MQN_THREADS - 1) / MQN_THREADS; i++)
         {
             const mq_u32 u = tid + i * MQN_THREADS;
-            if (items % MQN_THREADS == 0 || u < items)
+            // MQN_SKIP: rows past the last token are not copied (their stale shared rows only reach outputs that are not stored).
+            if ((items % MQN_THREADS == 0 || u < items) && !(MQN_SKIP && t0 + (u < MQN_BM * 8 ? u >> 3 : (u - MQN_BM * 8) >> 1) >= p.T))
             {
                 if (u < MQN_BM * 8)
                 {
@@ -597,6 +629,7 @@ extern "C" __global__ void __launch_bounds__(MQN_THREADS, 1) gemm_mmq_native(Mqn
     static_assert(MQN_THREADS == 2 * MQN_BN, "r6scales: two blocks per thread");
     const unsigned char* rsrc[rper];
     mq_u32 rdst[rper];
+    mq_u32 xdead = 0;   // MQN_SKIP: activation items of rows past the last token (not copied)
 #pragma unroll
     for (mq_u32 i = 0; i < rper; i++)
     {
@@ -606,12 +639,14 @@ extern "C" __global__ void __launch_bounds__(MQN_THREADS, 1) gemm_mmq_native(Mqn
             const mq_u32 r = u >> 3, c = u & 7;
             rdst[i] = r * 128 + ((c ^ (r & 7)) << 4);
             rsrc[i] = p.x + (mq_u64)min(t0 + r, p.T - 1) * MQN_QROW + c * 16;
+            xdead |= (MQN_SKIP && t0 + r >= p.T ? 1u : 0u) << i;
         }
         else if (u < xitems)
         {
             const mq_u32 v = u - MQN_BM * 8, r = v >> 1, c = v & 1;
             rdst[i] = MQN_RXS + r * 32 + c * 16;
             rsrc[i] = p.x + (mq_u64)min(t0 + r, p.T - 1) * MQN_QROW + K + c * 16;
+            xdead |= (MQN_SKIP && t0 + r >= p.T ? 1u : 0u) << i;
         }
         else
         {
@@ -644,6 +679,10 @@ extern "C" __global__ void __launch_bounds__(MQN_THREADS, 1) gemm_mmq_native(Mqn
             }
             const bool isx = (i + 1) * MQN_THREADS <= xitems || (i * MQN_THREADS < xitems && u < xitems);
             const bool isc = (i + 1) * MQN_THREADS <= MQN_BM * 8 || (i * MQN_THREADS < MQN_BM * 8 && u < MQN_BM * 8);
+            if (isx && ((xdead >> i) & 1u))
+            {
+                continue;
+            }
             const unsigned char* src = isx ? rsrc[i] + (isc ? 128u : 32u) * s
                                            : (const unsigned char*)(((mq_u64)rsrc[i] + sbo) & ~15ull) + (s & 1) * 64;
             mq_cp16(base + so + rdst[i], src);
@@ -694,6 +733,8 @@ extern "C" __global__ void __launch_bounds__(MQN_THREADS, 1) gemm_mmq_native(Mqn
     __syncthreads();
     r6scales(s0, tbl);
 
+    auto sloop = [&](auto nf) {
+        constexpr int NF = decltype(nf)::v;
     for (mq_u32 s = s0; s < s1; s++)
     {
         const mq_u32 ix = (s - s0) & 1;
@@ -746,56 +787,58 @@ extern "C" __global__ void __launch_bounds__(MQN_THREADS, 1) gemm_mmq_native(Mqn
 #define MQN_R6KB_UNROLL 4
 #endif
 MQN_UNROLL(MQN_R6KB_UNROLL)
-        for (mq_u32 kb = 0; kb < 4; kb++)
-        {
-            mq_u32 a[MQN_FM][4];
-#pragma unroll
-            for (int i = 0; i < MQN_FM; i++)
+            for (mq_u32 kb = 0; kb < 4; kb++)
             {
-                const mq_u32 r = wt * MQN_TM + i * 16 + (lane & 15), c = kb * 2 + (lane >> 4);
-                mq_ldsm4(xs + r * 128 + ((c ^ (lane & 7)) << 4), a[i][0], a[i][1], a[i][2], a[i][3]);
-            }
-            float2 xsc[MQN_FM][2];
+                mq_u32 a[MQN_FM][4];
 #pragma unroll
-            for (int i = 0; i < MQN_FM; i++)
-            {
-#pragma unroll
-                for (int h = 0; h < 2; h++)
+                for (int i = 0; i < NF; i++)
                 {
-                    xsc[i][h] = *(const float2*)(xdp + (wt * MQN_TM + i * 16 + g + h * 8) * 8 + kb * 2);
+                    const mq_u32 r = MQN_FROW(i) + (lane & 15), c = kb * 2 + (lane >> 4);
+                    mq_ldsm4(xs + r * 128 + ((c ^ (lane & 7)) << 4), a[i][0], a[i][1], a[i][2], a[i][3]);
                 }
-            }
+                float2 xsc[MQN_FM][2];
 #pragma unroll
-            for (int j = 0; j < MQN_FN; j++)
-            {
-                mq_u32 b[2];
-#pragma unroll
-                for (int hb = 0; hb < 2; hb++)
+                for (int i = 0; i < NF; i++)
                 {
-                    const mq_u32 q = (wl[j][kb & 1][hb] >> ((kb >> 1) * 4)) & 0x0F0F0F0Fu, h = (wh[j][hb] >> (2 * kb)) & 0x03030303u;
-                    b[hb] = __vsub4(q | (h << 4), 0x20202020u);
-                }
-                // (d_lo, d_hi) of rows n and n + 1; -M * d is exact, as in the staged form's scale words.
-                const float4 w = tp[(kb * MQN_BN + ww * MQN_TN + j * 8 + t4 * 2) / 2];
-                const float ml0 = -MQN_MAGICF * w.x, mh0 = -MQN_MAGICF * w.y, ml1 = -MQN_MAGICF * w.z, mh1 = -MQN_MAGICF * w.w;
 #pragma unroll
-                for (int i = 0; i < MQN_FM; i++)
-                {
-                    int cl[4], ch[4];
-                    mq_mma16(cl, a[i][0], a[i][1], b[0]);
-                    mq_mma16(ch, a[i][2], a[i][3], b[1]);
-#pragma unroll
-                    for (int e = 0; e < 4; e++)
+                    for (int h = 0; h < 2; h++)
                     {
-                        const float2 xv = xsc[i][e >> 1];
-                        const float gsum = fmaf(__int_as_float(cl[e]), (e & 1) ? w.z : w.x, (e & 1) ? ml1 : ml0)
-                                           + fmaf(__int_as_float(ch[e]), (e & 1) ? w.w : w.y, (e & 1) ? mh1 : mh0);
-                        acc[i][j][e] = fmaf(gsum, xv.x, acc[i][j][e]);
+                        xsc[i][h] = *(const float2*)(xdp + (MQN_FROW(i) + g + h * 8) * 8 + kb * 2);
+                    }
+                }
+#pragma unroll
+                for (int j = 0; j < MQN_FN; j++)
+                {
+                    mq_u32 b[2];
+#pragma unroll
+                    for (int hb = 0; hb < 2; hb++)
+                    {
+                        const mq_u32 q = (wl[j][kb & 1][hb] >> ((kb >> 1) * 4)) & 0x0F0F0F0Fu, h = (wh[j][hb] >> (2 * kb)) & 0x03030303u;
+                        b[hb] = __vsub4(q | (h << 4), 0x20202020u);
+                    }
+                    // (d_lo, d_hi) of rows n and n + 1; -M * d is exact, as in the staged form's scale words.
+                    const float4 w = tp[(kb * MQN_BN + ww * MQN_TN + j * 8 + t4 * 2) / 2];
+                    const float ml0 = -MQN_MAGICF * w.x, mh0 = -MQN_MAGICF * w.y, ml1 = -MQN_MAGICF * w.z, mh1 = -MQN_MAGICF * w.w;
+#pragma unroll
+                    for (int i = 0; i < NF; i++)
+                    {
+                        int cl[4], ch[4];
+                        mq_mma16(cl, a[i][0], a[i][1], b[0]);
+                        mq_mma16(ch, a[i][2], a[i][3], b[1]);
+#pragma unroll
+                        for (int e = 0; e < 4; e++)
+                        {
+                            const float2 xv = xsc[i][e >> 1];
+                            const float gsum = fmaf(__int_as_float(cl[e]), (e & 1) ? w.z : w.x, (e & 1) ? ml1 : ml0)
+                                               + fmaf(__int_as_float(ch[e]), (e & 1) ? w.w : w.y, (e & 1) ? mh1 : mh0);
+                            acc[i][j][e] = fmaf(gsum, xv.x, acc[i][j][e]);
+                        }
                     }
                 }
             }
-        }
     }
+    };
+    MQN_DISPATCH(sloop)
 #elif MQN_RAW
     // Raw ring (MQN_RAW, Q4_K / Q5_K). The activation ring (MQN_RXN stages) holds the activation rows (MQN_BM x 128 codes; 16-byte
     // chunk c of row r at chunk c ^ (r & 7), conflict-free ldmatrix without padding) and their block scales; the weight ring (3 stages)
@@ -823,6 +866,7 @@ MQN_UNROLL(MQN_R6KB_UNROLL)
     constexpr mq_u32 ritems = hitems + MQN_BN, rper = (ritems + MQN_THREADS - 1) / MQN_THREADS;
     const unsigned char* rsrc[rper];
     mq_u32 rdst[rper], rab[rper];
+    mq_u32 xdead = 0;   // MQN_SKIP: activation items of rows past the last token (not copied)
 #pragma unroll
     for (mq_u32 i = 0; i < rper; i++)
     {
@@ -832,6 +876,7 @@ MQN_UNROLL(MQN_R6KB_UNROLL)
             const mq_u32 r = u >> 3, c = u & 7;
             rdst[i] = r * 128 + ((c ^ (r & 7)) << 4);
             rsrc[i] = p.x + (mq_u64)min(t0 + r, p.T - 1) * MQN_QROW + c * 16;
+            xdead |= (MQN_SKIP && t0 + r >= p.T ? 1u : 0u) << i;
             rab[i] = 128;
         }
         else if (u < xitems)
@@ -839,6 +884,7 @@ MQN_UNROLL(MQN_R6KB_UNROLL)
             const mq_u32 v = u - MQN_BM * 8, r = v >> 1, c = v & 1;
             rdst[i] = MQN_RXS + r * 32 + c * 16;
             rsrc[i] = p.x + (mq_u64)min(t0 + r, p.T - 1) * MQN_QROW + K + c * 16;
+            xdead |= (MQN_SKIP && t0 + r >= p.T ? 1u : 0u) << i;
             rab[i] = 32;
         }
         else if (u < citems)
@@ -878,7 +924,7 @@ MQN_UNROLL(MQN_R6KB_UNROLL)
             // The item's kind is known per unrolled slot except in the slots that straddle two kinds.
             const bool isx = (i + 1) * MQN_THREADS <= xitems || (i * MQN_THREADS < xitems && u < xitems);
             const bool isq = qitems != 0 && !isx && u >= citems && u < hitems;
-            if (isx ? !xs : (!ws || (isq && !qcopy)))
+            if (isx ? (!xs || ((xdead >> i) & 1u)) : (!ws || (isq && !qcopy)))
             {
                 continue;
             }
@@ -914,6 +960,8 @@ MQN_UNROLL(MQN_R6KB_UNROLL)
     __syncthreads();
     rscales(0, s0, tbl);
 
+    auto sloop = [&](auto nf) {
+        constexpr int NF = decltype(nf)::v;
     for (mq_u32 s = s0; s < s1; s++)
     {
         const mq_u32 i3 = (s - s0) % 3, ix = (s - s0) % MQN_RXN, tb = (s - s0) & 1;
@@ -942,78 +990,80 @@ MQN_UNROLL(MQN_R6KB_UNROLL)
 #define MQN_RKB_UNROLL 2
 #endif
 MQN_UNROLL(MQN_RKB_UNROLL)
-        for (mq_u32 kb = 0; kb < 4; kb++)
-        {
-            mq_u32 a[MQN_FM][4], wq[MQN_FN][2];
-#pragma unroll
-            for (int i = 0; i < MQN_FM; i++)
+            for (mq_u32 kb = 0; kb < 4; kb++)
             {
-                const mq_u32 r = wt * MQN_TM + i * 16 + (lane & 15), c = kb * 2 + (lane >> 4);
-                mq_ldsm4(xs + r * 128 + ((c ^ (lane & 7)) << 4), a[i][0], a[i][1], a[i][2], a[i][3]);
-            }
+                mq_u32 a[MQN_FM][4], wq[MQN_FN][2];
 #pragma unroll
-            for (int j = 0; j < MQN_FN; j++)
-            {
-                const mq_u32 r = ww * MQN_TN + j * 8 + g, sw = (r >> 1) & 3;
-#pragma unroll
-                for (int c = 0; c < 2; c++)
+                for (int i = 0; i < NF; i++)
                 {
-                    asm volatile("ld.shared.u32 %0, [%1];\n" : "=r"(wq[j][c]) : "r"(ws + r * 64 + ((((kb >> 1) * 2 + c) ^ sw) << 4) + t4 * 4));
+                    const mq_u32 r = MQN_FROW(i) + (lane & 15), c = kb * 2 + (lane >> 4);
+                    mq_ldsm4(xs + r * 128 + ((c ^ (lane & 7)) << 4), a[i][0], a[i][1], a[i][2], a[i][3]);
                 }
-#if MQN_FMT == 5
-                // The high bits of the same 4 bytes: bit 2 gi + (kb & 1) of byte l, gi = 2 half + kb / 2, i.e. bit 4 half + kb.
 #pragma unroll
-                for (int c = 0; c < 2; c++)
+                for (int j = 0; j < MQN_FN; j++)
                 {
-                    mq_u32 hq;
-                    asm volatile("ld.shared.u32 %0, [%1];\n" : "=r"(hq) : "r"(qs + r * 32 + ((c ^ ((r >> 2) & 1)) << 4) + t4 * 4));
-                    wq[j][c] = (((wq[j][c] >> ((kb & 1) * 4)) & 0x0F0F0F0Fu) | (((hq >> (qbit + kb)) & 0x01010101u) << 4));
-                }
-#endif
-            }
-            float2 xsc[MQN_FM][2];
+                    const mq_u32 r = ww * MQN_TN + j * 8 + g, sw = (r >> 1) & 3;
 #pragma unroll
-            for (int i = 0; i < MQN_FM; i++)
-            {
-#pragma unroll
-                for (int h = 0; h < 2; h++)
-                {
-                    xsc[i][h] = *(const float2*)(xdp + (wt * MQN_TM + i * 16 + g + h * 8) * 8 + kb * 2);
-                }
-            }
-#if MQN_FMT == 5
-            const mq_u32 sh = 0, bm = 0xFFFFFFFFu;
-#else
-            const mq_u32 sh = (kb & 1) * 4, bm = 0x0F0F0F0Fu;
-#endif
-#pragma unroll
-            for (int j = 0; j < MQN_FN; j++)
-            {
-                const mq_u32 b0 = (wq[j][0] >> sh) & bm, b1 = (wq[j][1] >> sh) & bm;
-                // (d_w, m_w) of rows n and n + 1; -M * d_w is exact, as in the staged form's scale words.
-                const float4 w = tp[(kb * MQN_BN + ww * MQN_TN + j * 8 + t4 * 2) / 2];
-                const float m0 = -MQN_MAGICF * w.x, m1 = -MQN_MAGICF * w.z;
-#pragma unroll
-                for (int i = 0; i < MQN_FM; i++)
-                {
-                    int c[4];
-                    mq_mma32(c, a[i], b0, b1);
-#pragma unroll
-                    for (int e = 0; e < 4; e++)
+                    for (int c = 0; c < 2; c++)
                     {
-#if MQN_DEBUG_NOEPI
-                        acc[i][j][e] += __int_as_float(c[e]);
-                        continue;
+                        asm volatile("ld.shared.u32 %0, [%1];\n" : "=r"(wq[j][c]) : "r"(ws + r * 64 + ((((kb >> 1) * 2 + c) ^ sw) << 4) + t4 * 4));
+                    }
+#if MQN_FMT == 5
+                    // The high bits of the same 4 bytes: bit 2 gi + (kb & 1) of byte l, gi = 2 half + kb / 2, i.e. bit 4 half + kb.
+#pragma unroll
+                    for (int c = 0; c < 2; c++)
+                    {
+                        mq_u32 hq;
+                        asm volatile("ld.shared.u32 %0, [%1];\n" : "=r"(hq) : "r"(qs + r * 32 + ((c ^ ((r >> 2) & 1)) << 4) + t4 * 4));
+                        wq[j][c] = (((wq[j][c] >> ((kb & 1) * 4)) & 0x0F0F0F0Fu) | (((hq >> (qbit + kb)) & 0x01010101u) << 4));
+                    }
 #endif
-                        const float2 xv = xsc[i][e >> 1];
-                        const float gsum = fmaf(__int_as_float(c[e]), (e & 1) ? w.z : w.x, (e & 1) ? m1 : m0);
-                        acc[i][j][e] = fmaf(gsum, xv.x, acc[i][j][e]);
-                        acc[i][j][e] = fmaf((e & 1) ? w.w : w.y, xv.y, acc[i][j][e]);
+                }
+                float2 xsc[MQN_FM][2];
+#pragma unroll
+                for (int i = 0; i < NF; i++)
+                {
+#pragma unroll
+                    for (int h = 0; h < 2; h++)
+                    {
+                        xsc[i][h] = *(const float2*)(xdp + (MQN_FROW(i) + g + h * 8) * 8 + kb * 2);
+                    }
+                }
+#if MQN_FMT == 5
+                const mq_u32 sh = 0, bm = 0xFFFFFFFFu;
+#else
+                const mq_u32 sh = (kb & 1) * 4, bm = 0x0F0F0F0Fu;
+#endif
+#pragma unroll
+                for (int j = 0; j < MQN_FN; j++)
+                {
+                    const mq_u32 b0 = (wq[j][0] >> sh) & bm, b1 = (wq[j][1] >> sh) & bm;
+                    // (d_w, m_w) of rows n and n + 1; -M * d_w is exact, as in the staged form's scale words.
+                    const float4 w = tp[(kb * MQN_BN + ww * MQN_TN + j * 8 + t4 * 2) / 2];
+                    const float m0 = -MQN_MAGICF * w.x, m1 = -MQN_MAGICF * w.z;
+#pragma unroll
+                    for (int i = 0; i < NF; i++)
+                    {
+                        int c[4];
+                        mq_mma32(c, a[i], b0, b1);
+#pragma unroll
+                        for (int e = 0; e < 4; e++)
+                        {
+#if MQN_DEBUG_NOEPI
+                            acc[i][j][e] += __int_as_float(c[e]);
+                            continue;
+#endif
+                            const float2 xv = xsc[i][e >> 1];
+                            const float gsum = fmaf(__int_as_float(c[e]), (e & 1) ? w.z : w.x, (e & 1) ? m1 : m0);
+                            acc[i][j][e] = fmaf(gsum, xv.x, acc[i][j][e]);
+                            acc[i][j][e] = fmaf((e & 1) ? w.w : w.y, xv.y, acc[i][j][e]);
+                        }
                     }
                 }
             }
-        }
     }
+    };
+    MQN_DISPATCH(sloop)
 #else
 #if MQN_FMT == 8
     // Q8_0R: the raw f16 scales of step s (8 bytes per row) into slot s & 1, issued two steps ahead; the scale words of step s from its
@@ -1061,6 +1111,8 @@ MQN_UNROLL(MQN_RKB_UNROLL)
     }
 #endif
 
+    auto sloop = [&](auto nf) {
+        constexpr int NF = decltype(nf)::v;
     for (mq_u32 s = s0; s < s1; s++)
     {
         const mq_u32 st = (s - s0) & 1;
@@ -1100,81 +1152,81 @@ MQN_UNROLL(MQN_RKB_UNROLL)
 #endif
 #endif
 MQN_UNROLL(MQN_KB_UNROLL)
-        for (mq_u32 kb = 0; kb < 4; kb++)
-        {
-            mq_u32 a[MQN_FM][4];
-#pragma unroll
-            for (int i = 0; i < MQN_FM; i++)
+            for (mq_u32 kb = 0; kb < 4; kb++)
             {
-                mq_ldsm4(xs + (wt * MQN_TM + i * 16 + (lane & 15)) * MQN_RS + kb * 32 + (lane >> 4) * 16, a[i][0], a[i][1], a[i][2], a[i][3]);
-            }
-            mq_u32 b[MQN_FN][2];
+                mq_u32 a[MQN_FM][4];
 #pragma unroll
-            for (int j = 0; j < MQN_FN; j += 2)
-            {
-                mq_ldsm4(ws + (ww * MQN_TN + j * 8 + (lane & 7) + 8 * (lane >> 4)) * MQN_RS + kb * 32 + ((lane >> 3) & 1) * 16,
-                    b[j][0], b[j][1], b[j + 1][0], b[j + 1][1]);
-            }
-            float2 xsc[MQN_FM][2];
-#pragma unroll
-            for (int i = 0; i < MQN_FM; i++)
-            {
-#pragma unroll
-                for (int h = 0; h < 2; h++)
+                for (int i = 0; i < NF; i++)
                 {
-                    xsc[i][h] = *(const float2*)(xdp + (wt * MQN_TM + i * 16 + g + h * 8) * 8 + kb * 2);
+                    mq_ldsm4(xs + (MQN_FROW(i) + (lane & 15)) * MQN_RS + kb * 32 + (lane >> 4) * 16, a[i][0], a[i][1], a[i][2], a[i][3]);
                 }
-            }
+                mq_u32 b[MQN_FN][2];
 #pragma unroll
-            for (int j = 0; j < MQN_FN; j++)
-            {
-                const mq_u32 n = ww * MQN_TN + j * 8 + t4 * 2;
-                const float4 w0 = wdp[kb * MQN_BN + n], w1 = wdp[kb * MQN_BN + n + 1];
-#pragma unroll
-                for (int i = 0; i < MQN_FM; i++)
+                for (int j = 0; j < MQN_FN; j += 2)
                 {
-#if MQN_FMT == 6
-                    int cl[4], ch[4];
-                    mq_mma16(cl, a[i][0], a[i][1], b[j][0]);
-                    mq_mma16(ch, a[i][2], a[i][3], b[j][1]);
+                    mq_ldsm4(ws + (ww * MQN_TN + j * 8 + (lane & 7) + 8 * (lane >> 4)) * MQN_RS + kb * 32 + ((lane >> 3) & 1) * 16,
+                        b[j][0], b[j][1], b[j + 1][0], b[j + 1][1]);
+                }
+                float2 xsc[MQN_FM][2];
 #pragma unroll
-                    for (int e = 0; e < 4; e++)
+                for (int i = 0; i < NF; i++)
+                {
+#pragma unroll
+                    for (int h = 0; h < 2; h++)
                     {
-                        const float4 wv = (e & 1) ? w1 : w0;
-                        const float2 xv = xsc[i][e >> 1];
-                        const float gsum = fmaf(__int_as_float(cl[e]), wv.x, wv.y) + fmaf(__int_as_float(ch[e]), wv.z, wv.w);
-                        acc[i][j][e] = fmaf(gsum, xv.x, acc[i][j][e]);
+                        xsc[i][h] = *(const float2*)(xdp + (MQN_FROW(i) + g + h * 8) * 8 + kb * 2);
                     }
+                }
+#pragma unroll
+                for (int j = 0; j < MQN_FN; j++)
+                {
+                    const mq_u32 n = ww * MQN_TN + j * 8 + t4 * 2;
+                    const float4 w0 = wdp[kb * MQN_BN + n], w1 = wdp[kb * MQN_BN + n + 1];
+#pragma unroll
+                    for (int i = 0; i < NF; i++)
+                    {
+#if MQN_FMT == 6
+                        int cl[4], ch[4];
+                        mq_mma16(cl, a[i][0], a[i][1], b[j][0]);
+                        mq_mma16(ch, a[i][2], a[i][3], b[j][1]);
+#pragma unroll
+                        for (int e = 0; e < 4; e++)
+                        {
+                            const float4 wv = (e & 1) ? w1 : w0;
+                            const float2 xv = xsc[i][e >> 1];
+                            const float gsum = fmaf(__int_as_float(cl[e]), wv.x, wv.y) + fmaf(__int_as_float(ch[e]), wv.z, wv.w);
+                            acc[i][j][e] = fmaf(gsum, xv.x, acc[i][j][e]);
+                        }
 #else
-                    int c[4];
+                        int c[4];
 #if MQN_DEBUG_NOMMA
-                    c[0] = (int)(a[i][0] ^ b[j][0]); c[1] = (int)(a[i][1] ^ b[j][1]); c[2] = (int)(a[i][2] ^ b[j][0]); c[3] = (int)(a[i][3] ^ b[j][1]);
+                        c[0] = (int)(a[i][0] ^ b[j][0]); c[1] = (int)(a[i][1] ^ b[j][1]); c[2] = (int)(a[i][2] ^ b[j][0]); c[3] = (int)(a[i][3] ^ b[j][1]);
 #else
-                    mq_mma32(c, a[i], b[j][0], b[j][1]);
+                        mq_mma32(c, a[i], b[j][0], b[j][1]);
 #endif
 #if MQN_DEBUG_NOEPI
 #pragma unroll
-                    for (int e = 0; e < 4; e++)
-                    {
-                        acc[i][j][e] += __int_as_float(c[e]);
-                    }
-                    if (0)
+                        for (int e = 0; e < 4; e++)
+                        {
+                            acc[i][j][e] += __int_as_float(c[e]);
+                        }
+                        if (0)
 #endif
 #pragma unroll
-                    for (int e = 0; e < 4; e++)
-                    {
-                        const float4 wv = (e & 1) ? w1 : w0;
-                        const float2 xv = xsc[i][e >> 1];
-                        const float gsum = fmaf(__int_as_float(c[e]), wv.x, wv.y);
-                        acc[i][j][e] = fmaf(gsum, xv.x, acc[i][j][e]);
+                        for (int e = 0; e < 4; e++)
+                        {
+                            const float4 wv = (e & 1) ? w1 : w0;
+                            const float2 xv = xsc[i][e >> 1];
+                            const float gsum = fmaf(__int_as_float(c[e]), wv.x, wv.y);
+                            acc[i][j][e] = fmaf(gsum, xv.x, acc[i][j][e]);
 #if MQN_FMT != 8
-                        acc[i][j][e] = fmaf(wv.z, xv.y, acc[i][j][e]);
+                            acc[i][j][e] = fmaf(wv.z, xv.y, acc[i][j][e]);
+#endif
+                        }
 #endif
                     }
-#endif
                 }
             }
-        }
 
 #if MQN_FMT == 8
         if (more)
@@ -1195,6 +1247,8 @@ MQN_UNROLL(MQN_KB_UNROLL)
 #endif
         (void)wd;
     }
+    };
+    MQN_DISPATCH(sloop)
 
 #endif
 
@@ -1209,7 +1263,7 @@ MQN_UNROLL(MQN_KB_UNROLL)
 #pragma unroll
             for (int h = 0; h < 2; h++)
             {
-                const mq_u32 t = t0 + wt * MQN_TM + i * 16 + g + h * 8;
+                const mq_u32 t = t0 + MQN_FROW(i) + g + h * 8;
                 if (t >= p.T)
                 {
                     continue;
@@ -1267,7 +1321,7 @@ MQN_UNROLL(MQN_KB_UNROLL)
 #pragma unroll
             for (int h = 0; h < 2; h++)
             {
-                const mq_u32 t = t0 + wt * MQN_TM + i * 16 + g + h * 8;
+                const mq_u32 t = t0 + MQN_FROW(i) + g + h * 8;
 #pragma unroll
                 for (int j = 0; j < MQN_FN; j++)
                 {
@@ -1392,7 +1446,7 @@ MQN_UNROLL(MQN_KB_UNROLL)
                     const mq_u32 from = __shfl_sync(0xFFFFFFFFu, packed[i][h], (lane & ~3u) | (mq_u32)l);
                     word |= ((from >> (8 * t4)) & 0xFFu) << (8 * l);
                 }
-                const mq_u32 r = i * 16 + h * 8 + g, t = t0 + wt * MQN_TM + r;
+                const mq_u32 r = i * 16 + h * 8 + g, t = t0 + MQN_FROW(i) + h * 8 + g;
                 if (t < p.T && o4 < (mq_u32)N)
                 {
                     unsigned char* row = p.y8 + (mq_u64)t * (N + N / 4);
@@ -1416,7 +1470,7 @@ MQN_UNROLL(MQN_KB_UNROLL)
 #pragma unroll
         for (int h = 0; h < 2; h++)
         {
-            const mq_u32 t = t0 + wt * MQN_TM + i * 16 + g + h * 8;
+            const mq_u32 t = t0 + MQN_FROW(i) + g + h * 8;
             if (t >= p.T)
             {
                 continue;
