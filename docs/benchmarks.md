@@ -34254,3 +34254,123 @@ Qwen3-8B-FP8 34.1 against 9.5 ms at 16 streams, Llama-3.1-8B 142.5 against 33.7 
 | #1025 | vLLM baseline on Ada (RTX 4090, fedora-ws): §234's tables plus Qwen3-30B-A3B | gpu, ada |
 
 Kernel issues are to come out of #1021 / #1025's profiles, named by kernel and shape rather than by model.
+
+## 330. Block-scaled activations of GELU outputs under fast matrix precision, written by the producing GEMM (#835, follow-up of §303): convnext-tiny b8 2.383 → 2.307 ms (-3.2 %), vit-base b8 4.426 → 4.332 ms (-2.1 %), error at TF32's level; strict convnext-tiny b8 3.892 → 3.845 ms (RTX 4090, CUDA) (2026-12-02)
+
+Issue #835. §303 removed the split pass of GELU outputs under strict precision on CUDA; fast matrix precision (`MatrixPrecision.Fast`,
+the single-product GEMM, `SPLIT_PARTS 1`) still ran `split_rows` / `split_rows_narrow` for them.
+
+What changed:
+
+- **Block-scaled rows** (`ActivationCode.ScaledF16Blocks`, common.slang `SCALED_BLOCK_ROW_BYTES`): §303's block-split form without the lo
+  halves (per row K hi halves, then K / 32 f32 inverse block scales padded to 16 bytes). The producing single-product gemm_cm2 store and
+  `splitk_reduce` write them (`Y_SPLIT` with `Y_SPLIT_PARTS 1`, the hi words only; same 32-value blocks as §303), `split_blocks` with
+  `SPLIT_PARTS 1` covers the other row counts.
+- **The reader** (`X_BLOCKS` with `SPLIT_PARTS 1`): the fast GEMM's 64-value, double-buffered K steps accumulate straight into the f32
+  accumulators, so each 32-value block's two 16-value slices now sum from zero in a slice accumulator `t`, which is added to the
+  accumulators times the rows' inverse block scales (`XB_ACC_ADD`, shared with the strict form). The scales are staged per buffer and
+  block (`gXS[GNBUF][GBK / 32][GBM]`) by the thread loading each block's first 8 values. Keeping one scale per row and only rescaling the
+  accumulators between blocks (no `t`) was rejected: a zero block's scale is 2^126, so the rescale overflows f32.
+- **Store cost, also for the strict form**: the register store (`Y_SPLIT`) reloaded the epilogue's bias for every row (the block stores in
+  between may alias it), 4 µs of a 45 µs [384→1536] GELU GEMM at 1568 rows; the bias columns are now loaded once (`ysa`). The split-K
+  reduction with `Y_SPLIT` takes four columns per thread (8 lanes per block, three exchanges, 8-byte stores): one column per thread cost
+  9.0 against 6.4 µs for the f32 reduction of [768→3072] at 392 rows.
+- Switches: `SHARPLIGHT_GEMM_SCALED_COPY=0` restores the pass under fast precision only, `SHARPLIGHT_GEMM_SPLIT_COPY=0` both.
+
+Accuracy: `GemmSplitCopyTests.FastChainErrorLikeTf32` (two chained f32-weight matmuls with a bias + ReLU epilogue against f64; store,
+split-K, 32- and 64-value reader steps, matvec rows, hidden rows spanning 2^±20): relative RMS 3.2-3.7e-4, equal to three digits to the
+chain with TF32-rounded inputs and hidden rows. OnnxBench fast-precision parity against ORT (rms): convnext-tiny b8 7.49e-4 → 8.26e-4,
+vit-base b8 4.83e-4 → 4.44e-4 (other rounding of the same 11 bits). Strict outputs are unchanged (convnext 3.354786e-6, vit 1.082826e-6
+before and after).
+
+### 330.1 Models
+
+`bench/results/s835/ab.sh 3` (OnnxBench CUDA, base = origin/main 6425b55f, 60 runs / 6 s, three alternated rounds; GPU-timestamp
+minima in ms; RTX 4090, shared with the desktop, so the clock moves between runs):
+
+| model | precision | base | #835 |
+|---|---|---|---|
+| convnext-tiny b8 | fast | 2.383-2.553 | 2.307-2.315 |
+| vit-base-patch16-224 b8 | fast | 4.426-4.648 | 4.332-4.335 |
+| convnext-tiny b8 | strict | 3.892-3.991 | 3.845-3.849 |
+| vit-base-patch16-224 b8 | strict | 9.404-9.460 | 9.421-9.423 |
+
+Per-kernel minima, convnext-tiny b8 fast (`onoff.sh` / `cmp.py`, `--profile` runs at a lower clock than the timing runs; µs, on → off =
+`SHARPLIGHT_GEMM_SCALED_COPY=0`, `bench/results/s835/profile-convnext-b8-on-off.txt`):
+
+| launch | on | off |
+|---|---|---|
+| producers [384→1536] / [96→384] / [192→768] + GELU | 46.1 / 63.2 / 49.4 | 45.1 / 61.4 / 47.1 |
+| [768→3072] + GELU split-k reduce | 7.1 | 6.1 |
+| readers [1536→384] / [384→96] / [768→192] / [3072→768] | 38.9 / 37.9 / 37.9 / 38.9 | 35.9 / 39.8 / 35.8 / 37.9 |
+| split passes [1536→384] / [384→96] / [768→192] / [3072→768] | — | 6.1 / 17.2 / 11.2 / 4.1 |
+
+The passes cost ~150 µs per batch-8 run; the readers' block scaling (a slice accumulator and one multiply-add per accumulator element
+per 32 values) gives back ~40 µs, the producers ~15 µs. One scale per 64 values (one multiply-add per K step) took 1 µs off the
+[1536→384] reader in a timing-only experiment; the producer would need a maximum across two warps for it, not done.
+
+### 330.2 Tests
+
+`GemmSplitCopyTests` (16 cases, CUDA and Vulkan), `GemmSplitCopyCodeTests` (NVRTC: the fast form writes and reads the block-scaled rows,
+SPIR-V keeps the pass); `SplitHalfGemmTests`, `MatMulEpilogueTests`, `NormSplitCopyTests`, `MatMulTests`, `FusionTests`, `SplitKVariantTests`,
+`RowOpTests` on CUDA: 620 / 1 failed / 27 skipped, the failure (`MatMulTests.FewRowsExactActivations` q6_k T = 8, |d| at its tolerance)
+fails the same way on origin/main (#1036). Raw data: `bench/results/s835/`.
+
+## 331. MoE experts on disk, round 18: spare VRAM as a second cache tier is bounded by the idle streamed bank (0.49 GB on Qwen3.6-35B-A3B) — a replay gives 22 % fewer reads at a 0.8 GiB host cache, 5 % at 4.2 GiB; GPUDirect Storage and DeepSeek-V3.1 not possible on any machine yet (RTX 4090, Ryzen 9 7950X, shared host) (2026-12-03)
+
+Issue #474, on top of round 17 (§230) and #471 (§233, the GPU segments' I/O buffers in one shared memory). Analysis and replay only: no engine
+code changed. Host: fedora-ws (RTX 4090 24 GB, 16 cores, 62 GB, NVMe, io_uring; other agents' builds and tests ran throughout, load
+average 17-36, so the absolute times below are not comparable with §230's). Logs, the 4G run's expert trace and the script are in
+[`bench/results/s331`](../bench/results/s331).
+
+### 331.1 Where spare VRAM is
+
+Qwen3.6-35B-A3B UD-Q4_K_M with experts on disk, the placement of §203 / §230 (`--provider cuda --cpu-offload --gpu-mem 6 --ctx 4096`,
+2048-row passes, `SHARPLIGHT_LOAD_TIMING=1`):
+
+- The GPU holds 45 groups (3.94 GiB: all 40 layers' attention / shared parts and three layers' experts); 37 expert layers (16.8 GiB) stay on
+  disk. The device holds 5596 MiB after compiling decode (nvidia-smi peak 6298 MiB), 80 MiB of it the values that cross segments (#471).
+- The disk layers' prompt passes stream from the expert cache into **one 0.49 GB bank** that all 37 streamed segments share
+  (`[stream] segment N: 0.49 GB queued ..., 3 banks from the expert cache`). Decode runs those layers on the CPU, so during decode that bank
+  is the only VRAM the placement leaves unused; everything else beyond `--gpu-mem` is what the user kept free.
+- Without a VRAM limit the planner fills the GPU with whole expert layers first (since #471 with I/O, activations and banks counted), so the
+  rest is below one expert layer (0.45 GiB here) plus the 512 MiB reserve.
+
+So a "second tier" is at most one expert layer's worth of slots, and it lives in memory that every prompt pass overwrites.
+
+### 331.2 What that tier could save
+
+The 4G run's trace (`SHARPLIGHT_EXPERT_TRACE`) replayed with `bench/expert_cache_sim.py --policies frequency --predict 5` (the store's
+policy and admission), the cache as the runs made it (0.8 GiB for `--expert-cache 0.6G`, 4.2 GiB for 4G, of 16.8 GiB) and grown by the
+bank's 0.46 GiB:
+
+| host cache | reads, cache alone | reads, + 0.46 GiB bank | Belady misses, alone / + bank |
+|---|---:|---:|---:|
+| 0.8 GiB (4.8 %) | 56.4 % of accesses | **44.1 % (-22 %)** | 32.5 / 22.0 % |
+| 4.2 GiB (25 %) | 20.1 % | 19.0 % (-5 %) | 8.0 / 6.7 % |
+
+Measured runs on the loaded host (one each, 1705-token prompt, 64 tokens):
+
+| cache | prompt | decode | hit rate | read | waited |
+|---|---:|---:|---:|---:|---:|
+| 0.6G (0.8 GiB) | 3.86 s | 11.1 tok/s | 25.4 % | 38.8 GB | 3.44 s |
+| 4G (4.2 GiB) | 3.53 s | 16.2 tok/s | 55.8 % | 23.0 GB | 1.51 s |
+
+- At a 4 GiB cache the tier is not worth building: 5 % fewer reads, and the waits are a tenth of the run.
+- At a sub-GiB cache (host memory scarce) it could cut a fifth of the reads, but the experts in the bank would have to be **computed on the
+  GPU** for the selected experts it holds, with the CPU computing the rest: the split decode that lost 5-12 % on every host (§230.2) and was
+  removed in #473, now without the host→device copies. Whether that wins at small caches, and how to refill the bank after the prompt
+  passes that overwrite it (serving interleaves them), is #1099 (backlog).
+
+### 331.3 Not possible here
+
+- **GPUDirect Storage:** fedora-ws has no `/dev/nvidia-fs` and no libcufile either (fedora-blackwell neither, §230). A human has to provision
+  a GDS host (nvidia-fs + cuFile, ext4 / xfs): #1101 (backlog).
+- **DeepSeek-V3.1 Q4_K_M (405 GB) on a read-bound host:** no machine has the file; the download waits for a human's decision: #1102 (backlog).
+
+### 331.4 Reproduce
+
+```bash
+bench/results/s331/tier.sh ~/models/gguf/Qwen3.6-35B-A3B/Qwen3.6-35B-A3B-UD-Q4_K_M.gguf bench/results/s144/prompt.txt
+zcat bench/results/s331/trace_4G.txt.gz > t.txt && python3 bench/expert_cache_sim.py t.txt --fractions 0.048,0.075,0.25,0.277 --policies frequency --predict 5
+```
