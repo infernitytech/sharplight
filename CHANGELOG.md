@@ -6,6 +6,10 @@ Breaking changes per version (old → new, renamed packages, changed defaults) a
 
 ## 0.6 (in development)
 
+The first published version since 0.3.3: 0.4 and 0.5 were cut but never published, and 0.6 includes all of their changes (sections
+"0.5" and "0.4" below). Every break since 0.3.3, old → new: [docs/migration.md](docs/migration.md) ("0.3 → 0.4", "0.4 → 0.5" and
+"0.5 → 0.6", in that order).
+
 Spoken chat answers (#998, docs/api-overview.md "Spoken chat answers"): `/v1/chat/completions` takes OpenAI's `modalities: ["text", "audio"]` and
   `audio` (`voice`, `format` wav / pcm16, extension `model`) and speaks the answer with a speech synthesis model (`SharplightServerOptions.ChatSpeechModel`
   or the default registered synthesizer): `message.audio`, or streamed `delta.audio` transcript and PCM chunks, sentence by sentence while the text is
@@ -158,9 +162,11 @@ Read-only buffers, second pass (#371, docs/code-style.md "Public API conventions
   empty instead of `null`), `VoiceTensor.Shape` and `HistogramSnapshot.UpperBounds` / `Counts` are `IReadOnlyList<T>`. Configuration
   records (`*HyperParameters`) and engine plumbing (`HostTensor`, `TensorRef`, ...) keep arrays.
 
-## 0.5
+## 0.5 (never published)
 
-The first published version after 0.3.3 (0.4 was cut but never published): NativeAOT-capable libraries and CLI, the C API, a failed or
+`release/v0.5` was cut (2026-12-02) but never published on nuget.org; its content ships in 0.6.
+
+NativeAOT-capable libraries and CLI, the C API, a failed or
 lost device never looks like an answer, cancellable loads, plan-fit and precompile APIs, packages that rebuild their graphs, and everything
 of 0.4. Details, numbers, breaking changes since 0.3.3 and known issues: [docs/release-notes/v0.5.md](docs/release-notes/v0.5.md); every
 break old → new: [docs/migration.md](docs/migration.md) ("0.3 → 0.4" and "0.4 → 0.5"). The entries below list the API changes since 0.4.
@@ -329,7 +335,7 @@ Default devices (#407):
 
 ## 0.4 (never published)
 
-`release/v0.4` was cut (2026-11-29) but never published on nuget.org; its content ships in 0.5.
+`release/v0.4` was cut (2026-11-29) but never published on nuget.org; its content ships in 0.6 (through 0.5, also never published).
 
 Metal and Arm64 CPU performance, CUDA int8 prompt GEMMs on Ada and Blackwell, many new model architectures and vision towers, time
 series, 3D, retrieval and classification task kinds, `sharplight-convert quantize` / `imatrix` / `optimize`, and an API consistency pass.

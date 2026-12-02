@@ -141,7 +141,7 @@ public static class TaskServiceCollectionExtensions
             return services;
         }
 
-        /// <summary>Adds a task client factory made of delegates (<see cref="TaskClientFactory{TClient}"/>).</summary>
+        /// <summary>Adds a task client factory made of delegates (a factory with a kind and a creation function).</summary>
         /// <typeparam name="TClient">The client interface produced.</typeparam>
         /// <param name="kind">The model kind served (<see cref="ModelKinds"/>; open-ended).</param>
         /// <param name="create">Creates a client for a model of that kind.</param>

@@ -4,7 +4,7 @@ namespace Sharplight.ThreeD;
 /// Names shared by multi-view reconstruction adapters (VGGT) and <see cref="MultiViewReconstructionClient"/>: one graph over all views, built for a fixed
 /// view count and image size (the adapter dimensions <see cref="ViewsDimension"/>, <see cref="HeightDimension"/>, <see cref="WidthDimension"/>).
 /// </summary>
-public static class ReconstructionGraphs
+internal static class ReconstructionGraphs
 {
     /// <summary>The graph: normalized patches of every view in, camera encodings and the dense heads' raw outputs out.</summary>
     public const string Reconstruct = "reconstruct";
