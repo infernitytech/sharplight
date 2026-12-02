@@ -12,6 +12,7 @@ tokenization and Unicode normalization give the same results as with ICU, docs/n
 | 3 (#664) | chat requests, usage, warm-up, request cancel, streaming | done |
 | 4 (#665) | distribution: release archives and the `Sharplight.Native` NuGet package per runtime, CI on each runtime, samples | done |
 | 5 (#959) | speech recognition models (`task`), live transcription: push audio, partial / final text by callback | done |
+| 6 (#982) | whole-recording transcription (`sharplight_model_transcribe`), speech in CI and in the Rust sample | done |
 
 ## Build and files
 
@@ -251,7 +252,7 @@ A model is created from `sharplight_model_options` and loaded and unloaded expli
 | `batch_tokens` | automatic | prompt tokens per step |
 | `cpu_offload` | 0 | 1 = layers that do not fit run on the CPU |
 | `projector` | found next to the model | vision projector (mmproj) |
-| `task` | `chat` | `speech-recognition`: a speech recognizer ("Live transcription"); another name is `INVALID_ARGUMENT` |
+| `task` | `chat` | `speech-recognition`: a speech recognizer ("Transcription", "Live transcription"); another name is `INVALID_ARGUMENT` |
 
 The engine keeps 1 GiB of every device free for other applications (the reserve) and plans against the memory that is **free now**,
 not the installed memory (`FitMemoryMode.Available`, #642).
@@ -511,11 +512,51 @@ the engine's message.
 Measured by the smoke test (Qwen3-0.6B Q8_0 on the CPU, Ryzen 9 9950X): the warm-up prefills 98 tokens in 60 ms, a second one finds 97 of
 them cached (17 ms); the following chat request (115 prompt tokens) takes 98 from the cache and prefills in 34 ms.
 
-## Live transcription
+## Transcription
 
 A speech recognition model (Whisper, Parakeet, Canary, Moonshine, ... as GGUF: transcribe.cpp's and whisper.cpp's files; or `.slm`) is a
 model created with `task = "speech-recognition"` and loaded like any other (`context_length`, `slots`, `kv_type` and `kv_tokens` do not
-apply). It answers no chat request (`MODEL_UNSUPPORTED`), and a chat model starts no live transcription.
+apply). It answers no chat request (`MODEL_UNSUPPORTED`), and a chat model transcribes nothing.
+
+`sharplight_model_transcribe` (#982) transcribes a whole recording and blocks until the text is complete (.NET's
+`ISpeechRecognizer.TranscribeAsync`, the same as `POST /v1/audio/transcriptions`):
+
+```c
+sharplight_transcription_options options = SHARPLIGHT_TRANSCRIPTION_OPTIONS_INIT; /* or NULL for the defaults */
+options.language = "en";                                                            /* NULL = detected */
+sharplight_transcription_result *result;
+sharplight_model_transcribe(model, samples, frames, 44100, 2, &options, &result, &error); /* interleaved floats, any rate */
+printf("%s\n", result->text);
+for (size_t i = 0; i < result->segment_count; i++) {
+    const sharplight_transcription_segment *segment = sharplight_transcription_segment_at(result, i);
+    printf("[%.0f-%.0f ms] %s\n", segment->start_ms, segment->end_ms, segment->text);
+}
+sharplight_free(result); /* one allocation with its segments and strings */
+```
+
+- **Audio**: `frames` frames of `channels` interleaved samples (-1..1) at `sample_rate` Hz (1000..768000, 1..64 channels; copied and
+  converted to the model's rate). An empty recording is `INVALID_ARGUMENT`. Recordings longer than the model's window are
+  windowed as in .NET (docs/model-support.md section 13).
+- **Options**: `language` (ISO 639-1; NULL = detected), `prompt` (words or spelling to prefer, models with prompts), the flag
+  `SHARPLIGHT_TRANSCRIBE_TRANSLATE` (into English, e.g. Whisper), `cancellation` (ends it soon with `CANCELLED`, no result).
+  Decoding is greedy with segment timestamps.
+- **Result**: `text` (the segment texts concatenated), `language` (given or detected first; NULL when unknown), `duration_ms` (the
+  recording's length), the segments in time order (`start_ms`, `end_ms`, `text` with its leading space, `language`, `speaker` for
+  models that tell speakers apart), `wait_ms` (time spent waiting for other transcriptions of the model) and `total_ms`. Segments lie
+  `segment_size` bytes apart: read them through `sharplight_transcription_segment_at`, so that a newer library may grow them.
+- **One at a time per model**: a recognizer runs one request at a time. Whole-recording transcriptions of one model from several threads
+  run one after the other (`wait_ms`); while a live transcription runs on the model the call fails with `INVALID_STATE` (it may run for
+  hours), and a live start while a whole-recording transcription runs fails with `INVALID_STATE` too. Load the model twice for parallel
+  work.
+- **Unload**: like chat requests, a running transcription holds the model; `sharplight_model_unload` waits up to `drain_ms` for it, then
+  cuts it off (`INVALID_STATE`).
+
+Measured by the smoke test on an EPYC 7543 (CPU): whisper-tiny.en Q8_0 transcribes jfk.wav (11 s) in 0.6 s, two segments; two threads
+at once take 0.47 s and 0.93 s (the second waited 0.47 s).
+
+## Live transcription
+
+A loaded speech recognition model (see "Transcription") also transcribes audio pushed as it arrives.
 
 ```c
 sharplight_live_transcription_options options = SHARPLIGHT_LIVE_TRANSCRIPTION_OPTIONS_INIT;
@@ -549,7 +590,8 @@ sharplight_transcription_live_finish(live, &error); /* the rest is transcribed, 
   `cancellation` was cancelled (no update comes after the cancel returned), `INVALID_STATE` when the model was unloaded meanwhile, a
   decoding error as for chat requests.
 - **One at a time per model**: a second start on the same model fails with `INVALID_STATE` until the first is finished (the HTTP server
-  queues such connections instead). Load the model twice (two handles) for two concurrent streams.
+  queues such connections instead), as does a start while `sharplight_model_transcribe` runs on the model, and that call fails while a
+  live transcription runs. Load the model twice (two handles) for two concurrent streams.
 - **Unload / destroy**: `sharplight_model_unload` gives a running live transcription its `drain_ms`, then stops it (its push and finish
   return `INVALID_STATE`). Destroying the engine stops and releases its live transcriptions; their handles become stale.
 

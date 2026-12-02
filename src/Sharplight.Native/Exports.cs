@@ -309,27 +309,7 @@ internal static unsafe class Exports
     {
         return Guard(error, () =>
         {
-            if (sampleRate is < MinSampleRate or > MaxSampleRate)
-            {
-                throw NativeApiException.InvalidArgument($"sample_rate {sampleRate} is not between {MinSampleRate} and {MaxSampleRate}.");
-            }
-
-            if (channels is < 1 or > MaxChannels)
-            {
-                throw NativeApiException.InvalidArgument($"channels {channels} is not between 1 and {MaxChannels}.");
-            }
-
-            if (frames > (nuint)(Array.MaxLength / (int)channels))
-            {
-                throw NativeApiException.InvalidArgument($"frames {frames} is too many for one push.");
-            }
-
-            if (samples == null && frames > 0)
-            {
-                throw NativeApiException.InvalidArgument("samples is NULL.");
-            }
-
-            var copy = new ReadOnlySpan<float>(samples, (int)frames * (int)channels).ToArray();
+            var copy = ReadAudio(samples, frames, sampleRate, channels);
             NativeHandles.LiveTranscriptions.Use(live, l => l.Push(copy, (int)sampleRate, (int)channels));
         });
     }
@@ -348,6 +328,41 @@ internal static unsafe class Exports
             var removed = NativeHandles.LiveTranscriptions.Remove(live);
             NativeHandles.Engines.TryGet(removed.Engine)?.ForgetLive(live);
             removed.Finish();
+        });
+    }
+
+    [UnmanagedCallersOnly(EntryPoint = "sharplight_model_transcribe", CallConvs = [typeof(CallConvCdecl)])]
+    public static int ModelTranscribe(nint model, float* samples, nuint frames, uint sampleRate, uint channels, void* options, nint* result, byte** error)
+    {
+        return Guard(error, result, "result", () =>
+        {
+            var started = System.Diagnostics.Stopwatch.GetTimestamp();
+            var audio = ReadAudio(samples, frames, sampleRate, channels);
+            if (audio.Length == 0)
+            {
+                throw NativeApiException.InvalidArgument("frames is 0: there is no recording to transcribe.");
+            }
+
+            var read = options == null ? default : ReadSized<NativeTranscriptionOptions>(options, *(uint*)options, "sharplight_transcription_options");
+            if ((read.Flags & ~TranscribeFlags) != 0)
+            {
+                throw NativeApiException.InvalidArgument($"options.flags 0x{read.Flags:x} has unknown flags.");
+            }
+
+            var language = Utf8.Read(read.Language, "options.language");
+            var prompt = Utf8.Read(read.Prompt, "options.prompt");
+            var speech = new Speech.SpeechRecognitionOptions
+            {
+                Language = string.IsNullOrWhiteSpace(language) ? null : language,
+                Prompt = string.IsNullOrWhiteSpace(prompt) ? null : prompt,
+                Translate = (read.Flags & TranscribeTranslate) != 0,
+            };
+            var cancellation = Cancellation(read.Cancellation);
+            OnModel(model, (e, m) =>
+            {
+                var (transcription, wait) = e.Transcribe(m, new Audio.AudioBuffer(audio, (int)sampleRate, (int)channels), speech, cancellation);
+                *result = (nint)NativeTranscriptionWriter.Write(transcription, wait, System.Diagnostics.Stopwatch.GetElapsedTime(started));
+            });
         });
     }
 
@@ -384,6 +399,38 @@ internal static unsafe class Exports
     private const uint MinSampleRate = 1000;
     private const uint MaxSampleRate = 768_000;
     private const uint MaxChannels = 64;
+
+    /// <summary>Flag <c>SHARPLIGHT_TRANSCRIBE_TRANSLATE</c> (#982).</summary>
+    private const uint TranscribeTranslate = 1;
+
+    /// <summary>The flags <c>SHARPLIGHT_TRANSCRIBE_*</c>.</summary>
+    private const uint TranscribeFlags = TranscribeTranslate;
+
+    /// <summary>Checks and copies <paramref name="frames"/> frames of interleaved samples (a push, a whole recording).</summary>
+    private static float[] ReadAudio(float* samples, nuint frames, uint sampleRate, uint channels)
+    {
+        if (sampleRate is < MinSampleRate or > MaxSampleRate)
+        {
+            throw NativeApiException.InvalidArgument($"sample_rate {sampleRate} is not between {MinSampleRate} and {MaxSampleRate}.");
+        }
+
+        if (channels is < 1 or > MaxChannels)
+        {
+            throw NativeApiException.InvalidArgument($"channels {channels} is not between 1 and {MaxChannels}.");
+        }
+
+        if (frames > (nuint)(Array.MaxLength / (int)channels))
+        {
+            throw NativeApiException.InvalidArgument($"frames {frames} is too many for one call.");
+        }
+
+        if (samples == null && frames > 0)
+        {
+            throw NativeApiException.InvalidArgument("samples is NULL.");
+        }
+
+        return new ReadOnlySpan<float>(samples, (int)frames * (int)channels).ToArray();
+    }
 
     /// <summary>The flags <c>SHARPLIGHT_LIVE_*</c>.</summary>
     private const uint LiveFlags = NativeLiveTranscription.NoPartials | NativeLiveTranscription.Translate;

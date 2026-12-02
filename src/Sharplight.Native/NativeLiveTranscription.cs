@@ -9,7 +9,7 @@ namespace Sharplight.Native;
 /// <summary>
 /// What a live transcription handle stands for (#959): <see cref="ISpeechRecognizer.TranscribeLiveAsync"/> of a loaded speech recognition model, reading the pushed
 /// audio from a channel on a task of its own and passing each update to the host's callback there (one at a time). It holds a lease on the model from the start to
-/// the end of the run, and is the model's only live transcription meanwhile (<see cref="NativeModel.Live"/>).
+/// the end of the run, and is the model's only live transcription meanwhile (<see cref="NativeModel.Live"/>), holding its <see cref="NativeModel.Recognizer"/>.
 /// </summary>
 internal sealed class NativeLiveTranscription
 {
@@ -59,6 +59,15 @@ internal sealed class NativeLiveTranscription
                 "A live transcription runs on this model already; finish it first (a speech model runs one at a time).");
         }
 
+        if (!model.Recognizer.Wait(0))
+        {
+            Interlocked.CompareExchange(ref model.Live, null, live);
+            lease.Dispose();
+            stop.Dispose();
+            throw new NativeApiException(NativeStatus.InvalidState,
+                "A transcription (sharplight_model_transcribe) runs on this model; start the live transcription when it has returned (a speech model runs one at a time).");
+        }
+
         live._run = Task.Run(() => live.RunAsync(recognizer, options), CancellationToken.None);
         return live;
     }
@@ -83,6 +92,7 @@ internal sealed class NativeLiveTranscription
         finally
         {
             _input.Writer.TryComplete();
+            _model.Recognizer.Release();
             _lease.Dispose();
             Interlocked.CompareExchange(ref _model.Live, null, this);
         }

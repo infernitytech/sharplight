@@ -21,7 +21,9 @@ namespace Sharplight.Architectures;
 /// <c>decoder.blank_id</c>, transducers: <c>decoder.layer_count</c> (LSTM layers), optional <c>decoder.durations</c> (TDT: the frame advances
 /// the joint's duration logits stand for), <c>decoder.max_symbols_per_step</c> (default 10), <c>joint.activation</c> (default "relu").
 /// Streaming models (Nemotron ASR streaming, <see cref="ConformerEncoder"/>'s causal keys) also have <c>encoder.attention.left_context</c> and
-/// <c>encoder.attention.lookahead</c> (rows; the attention chunks are <c>lookahead + 1</c> rows, each row sees its chunk and the chunks of the left context) and
+/// <c>encoder.attention.lookahead</c> (rows; the attention chunks are <c>lookahead + 1</c> rows, each row sees its chunk and the chunks of the left context; transducers
+/// with such an encoder also get <see cref="WellKnown.EncodeStreamGraph"/>, the cache-aware streaming form of the encoder and its head, see
+/// <c>ConformerEncoder.BuildStream</c>) and
 /// an optional language prompt: <c>prompt.count</c> (one-hot size), <c>prompt.default_id</c>, <c>prompt.dictionary</c> ("name=index" pairs separated by commas),
 /// <c>prompt.mix</c> (default false; true: a tag such as "ru-en" whose parts are all in the dictionary averages their slots; GigaAM's Zapformer takes the prompt itself) with
 /// the weights <c>prompt.linear_1.hidden.weight</c> [P, H] with <c>.bias</c>, <c>prompt.linear_1.prompt.weight</c> [P, count] and <c>prompt.linear_2.weight</c> [H, P] with
@@ -67,6 +69,12 @@ public sealed class ConformerAsrAdapter : IModelAdapter
         int lstmLayers = transducer ? src.Arch<int>("decoder.layer_count") : 0;
         int jointSize = transducer ? (int)src.Weight("joint.encoder.weight")!.Shape[0].Fixed : 0;
         var graphs = new Dictionary<string, ComputeGraph> { [WellKnown.EncodeGraph] = BuildEncode() };
+        var streaming = transducer && encoder is ConformerEncoder { CanStream: true } conformer ? conformer : null;
+        int streamCacheRows = src.Arch("encoder.attention.left_context", 0);
+        if (streaming is not null)
+        {
+            graphs[WellKnown.EncodeStreamGraph] = BuildEncodeStream();
+        }
         if (transducer)
         {
             graphs[WellKnown.TransducerPredictGraph] = BuildPredict();
@@ -96,6 +104,12 @@ public sealed class ConformerAsrAdapter : IModelAdapter
             encoderConfig["leftContext"] = src.Arch("encoder.attention.left_context", 0);
         }
 
+        if (streaming is not null)
+        {
+            encoderConfig["streamLayers"] = streaming.LayerCount;
+            encoderConfig["streamConvRows"] = streaming.ConvolutionCacheRows;
+        }
+
         if (hasPrompt || src.Arch("prompt.count", 0) > 0)
         {
             encoderConfig["promptMix"] = src.Arch("prompt.mix", false);
@@ -108,7 +122,7 @@ public sealed class ConformerAsrAdapter : IModelAdapter
         {
             Role = ModelComponentRoles.Encoder,
             Config = SpeechRecognitionDescription.JsonConfig(encoderConfig),
-            Graphs = [WellKnown.EncodeGraph],
+            Graphs = streaming is not null ? [WellKnown.EncodeGraph, WellKnown.EncodeStreamGraph] : [WellKnown.EncodeGraph],
             WeightPrefixes = ["encoder.", "ctc.", "joint.encoder.", "prompt."],
             SymbolBounds = new Dictionary<string, long>(StringComparer.Ordinal) { [WellKnown.AudioFrameSymbol] = maxFrames },
         };
@@ -144,7 +158,21 @@ public sealed class ConformerAsrAdapter : IModelAdapter
         ComputeGraph BuildEncode()
         {
             var b = new GraphBuilder(WellKnown.EncodeGraph, Lookup);
-            var x = encoder.Build(b);
+            Head(b, encoder.Build(b));
+            return b.Build();
+        }
+
+        // The streaming form of the encoder with the same head (Nemotron ASR streaming): the new rows of a chunk from the caches of the earlier ones.
+        ComputeGraph BuildEncodeStream()
+        {
+            var b = new GraphBuilder(WellKnown.EncodeStreamGraph, Lookup);
+            Head(b, streaming!.BuildStream(b, streamCacheRows));
+            return b.Build();
+        }
+
+        // The language prompt projector and the output projection (joint space or CTC logits) over the encoder rows.
+        void Head(GraphBuilder b, Value x)
+        {
             var fused = x;
             if (hasPrompt)
             {
@@ -167,8 +195,6 @@ public sealed class ConformerAsrAdapter : IModelAdapter
                     b.Output(WellKnown.LogitsOutput, Linear(b, x, "ctc", "logits"));
                 }
             }
-
-            return b.Build();
         }
 
         // One prediction step: the token's embedding through the LSTM layers (states in, advanced states out), then the projection.
