@@ -19,6 +19,8 @@ namespace Sharplight.Metal;
 /// launches) instead of committing its first 64 launches early.</item>
 /// <item><c>SHARPLIGHT_MTL_NO_COPY=0</c>: copy the weights into Metal buffers instead of wrapping each mapped model file once with
 /// <c>newBufferWithBytesNoCopy</c> (on the CI's Apple GPU, warm page cache: 56 ms against 301 ms for the 0.49 GB smoke model).</item>
+/// <item><c>SHARPLIGHT_MTL_PREFAULT_READ=0</c> (#932): bring a mapped model file in by touching its pages only (one small read-ahead cluster per
+/// fault, 1.0-1.4 GB/s on the Mac mini) instead of reading it piece by piece with file reads first (<see cref="MappedFilePrefault"/>).</item>
 /// <item><c>SHARPLIGHT_MTL_RESIDENCY_SET=0</c>: make each segment's buffers resident with <c>useResources</c> per command encoder
 /// instead of the device's <c>MTLResidencySet</c> (macOS 15+, see <see cref="MetalResidencySet"/>).</item>
 /// <item><c>SHARPLIGHT_MTL_METALLIB=0</c> (#648): neither build metallibs in the portable stage (with the Metal toolchain of Xcode) nor
@@ -33,6 +35,8 @@ namespace Sharplight.Metal;
 internal static class DiagnosticSwitches
 {
     public static bool NoCopyWeights { get; } = Read("SHARPLIGHT_MTL_NO_COPY") != "0";
+
+    public static bool PrefaultRead { get; } = Read("SHARPLIGHT_MTL_PREFAULT_READ") != "0";
 
     public static bool ResidencySet { get; } = Read("SHARPLIGHT_MTL_RESIDENCY_SET") != "0";
 

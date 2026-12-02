@@ -9,6 +9,9 @@ namespace Sharplight.Import.HuggingFace;
 /// whose decoder predicts the left and right codebooks interleaved and whose mono codec decodes each channel) → canonical <c>musicgen</c> (documented on
 /// <c>MusicGenAdapter</c>): the T5 text encoder, the projection into the decoder, the decoder with its codebook embeddings, sinusoidal position table and heads, and the
 /// decoder half of the 32 kHz EnCodec audio codec (weight normalization folded, as in <c>EncodecHfMapping</c>; the codec's encoder is not needed to generate and is dropped).
+/// The melody models (<c>musicgen_melody</c>: MusicgenMelodyForConditionalGeneration, facebook/musicgen-melody and the stereo melody models) have no cross-attention;
+/// their chroma projection (<c>audio_enc_to_dec_proj</c> → <c>chroma.projection</c>) and the chroma extractor's settings (<c>num_chroma</c>, <c>chroma_length</c>,
+/// <c>preprocessor_config.json</c>) map to the <c>musicgen.chroma.*</c> keys, which make the adapter prepend the conditioning to the decoder's sequence.
 /// </summary>
 internal sealed partial class MusicGenHfMapping : IHfArchitectureMapping
 {
@@ -16,7 +19,9 @@ internal sealed partial class MusicGenHfMapping : IHfArchitectureMapping
     public string Architecture => "musicgen";
 
     /// <inheritdoc/>
-    public IReadOnlyList<string> ModelTypes { get; } = ["musicgen"];
+    public IReadOnlyList<string> ModelTypes { get; } = ["musicgen", MelodyModelType];
+
+    private const string MelodyModelType = "musicgen_melody";
 
     /// <inheritdoc/>
     public IEnumerable<string> Validate(HfConfig c)
@@ -58,6 +63,11 @@ internal sealed partial class MusicGenHfMapping : IHfArchitectureMapping
         {
             yield return "musicgen: scaled embeddings are not supported.";
         }
+
+        if (c.ModelType == MelodyModelType && Num(c.Root, "num_chroma", 12) == Num(decoder, "hidden_size", 1024))
+        {
+            yield return "musicgen_melody: a chroma as wide as the decoder (no audio_enc_to_dec_proj) is not supported.";
+        }
     }
 
     /// <inheritdoc/>
@@ -71,7 +81,7 @@ internal sealed partial class MusicGenHfMapping : IHfArchitectureMapping
         int sampleRate = (int)Num(codec, "sampling_rate", 32000);
         int codebooks = (int)Num(decoder, "num_codebooks", 4);
         int channels = (int)Num(decoder, "audio_channels", 1);
-        return new Dictionary<string, object>(StringComparer.Ordinal)
+        var map = new Dictionary<string, object>(StringComparer.Ordinal)
         {
             [a + "layer_count"] = (int)Num(decoder, "num_hidden_layers", 24),
             [a + "hidden_size"] = (int)Num(decoder, "hidden_size", 1024),
@@ -108,6 +118,30 @@ internal sealed partial class MusicGenHfMapping : IHfArchitectureMapping
             [a + "codec.conv_shortcut"] = Bool(codec, "use_conv_shortcut", true),
             [a + "codec.causal"] = Bool(codec, "use_causal_conv", true),
         };
+        if (c.ModelType == MelodyModelType)
+        {
+            var features = FeatureConfig(c.Directory);
+            map[a + "chroma.bins"] = (int)Num(c.Root, "num_chroma", 12);
+            map[a + "chroma.rows"] = (int)Num(c.Root, "chroma_length", 235);
+            map[a + "chroma.sample_rate"] = (int)Num(features, "sampling_rate", sampleRate);
+            map[a + "chroma.fft_size"] = (int)Num(features, "n_fft", 16384);
+            map[a + "chroma.hop_length"] = (int)Num(features, "hop_length", 4096);
+            map[a + "chroma.max_samples"] = (int)Num(features, "n_samples", Num(features, "chunk_length", 30) * Num(features, "sampling_rate", sampleRate));
+        }
+
+        return map;
+    }
+
+    private static JsonElement FeatureConfig(string directory)
+    {
+        string path = Path.Combine(directory, "preprocessor_config.json");
+        if (!File.Exists(path))
+        {
+            return default;
+        }
+
+        using var doc = JsonDocument.Parse(File.ReadAllText(path));
+        return doc.RootElement.Clone();
     }
 
     /// <inheritdoc/>
@@ -202,6 +236,8 @@ internal sealed partial class MusicGenHfMapping : IHfArchitectureMapping
         {
             case "enc_to_dec_proj.weight" or "enc_to_dec_proj.bias":
                 return "text.projection." + name["enc_to_dec_proj.".Length..];
+            case "audio_enc_to_dec_proj.weight" or "audio_enc_to_dec_proj.bias":
+                return "chroma.projection." + name["audio_enc_to_dec_proj.".Length..];
             case "text_encoder.shared.weight":
                 return "text.token_embedding.weight";
             case "text_encoder.encoder.final_layer_norm.weight":

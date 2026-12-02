@@ -30058,7 +30058,8 @@ the 26.8 GiB n-gram table and nothing else). No host limit, experts resident (`c
   `SHARPLIGHT_TABLE_READ_AHEAD=0` off.
 - `MappedWeightWarmup`: from the start of the compilation, up to 8 threads read the mapped weights that CPU segments use in place (`MADV_WILLNEED` +
   `MADV_POPULATE_READ`, 8 MiB pieces, graph order), except tables and experts on disk. Only from 256 MiB on, and only when they, the CPU's copied
-  weights and its states fit the available memory with 4 GiB left. `SHARPLIGHT_WEIGHT_WARMUP=0` off. Both are Linux only.
+  weights and its states fit the available memory with 4 GiB left. `SHARPLIGHT_WEIGHT_WARMUP=0` off. Both were Linux only; since #937 the warm-up
+  reads each piece through the file on macOS instead (docs/macos.md "Cold loads of large packages").
 - Both together, same runs as above: 13.5 → 2.89 s without a limit, 13.0 → 2.90 s at 48 GB, 9.7 → 4.6 s at 24 GB (experts on disk). They were not
   measured separately.
 
@@ -33783,3 +33784,77 @@ double-buffered simdgroup form, which the fix does not touch; #914's `old` / `db
 **Tests on the M6.** `Sharplight.Metal.Tests` 98 / 0 failed / 2 skipped (`TensorOpsGemmMatchesTheSimdgroupMatrixGemm` included); the
 simdgroup forms `SHARPLIGHT_GEMM_TM=0` with `SHARPLIGHT_GEMM_SG_MACROS` unset, `SG_DB=0` and `SG_TBM=64,SG_TBN=128,SG_LAYOUT=0,SG_DB=0` build
 without a fallback (Qwen3-0.6B pp512 4231 / 4199 / 3965).
+
+## 323. Metal batched decode attention from 8 to 64 rows (#920, follow-up of §320): `decode` split-K at every row count, no variant switch at 9 rows; it grows linearly with the rows because every sequence reads its own f16 cache, at 117-129 GB/s at depth ~300 and 135-139 GB/s at depth ~1100 against the M6's 143-145 GB/s read peak; no other kernel, split or batch configuration wins consistently — defaults kept (Apple M6, Metal) (2026-12-02)
+
+Apple M6 (12 GPU cores, 16 GB, macOS 27.2), Mac mini of the fleet, GPU reserved for the session. Sharplight main `a79bc55a`.
+
+**Question.** After §320 the attention launches are the largest part of the step growth from 8 to 16 rows (#920: Qwen3-0.6B Q4_K_M,
+28 layers, 2.39 → 4.58 ms per step). Which kernel runs at 8 / 9 / 16 rows, is the jump at 9 a variant switch, and would another variant or
+split be faster for 9-64 rows?
+
+**Kernel choice.** Batched decode (multi-sequence, one row per run) always takes `decode` (split-K, `GraphLowerer.DecodeAttention`) up to
+`DecodeMaxSequenceRows` = 64 and its separate `decode_combine` (Metal has no `CrossWorkgroupFences`, so no fused combine). Flash attention
+never takes such steps: `FlashWhen` with a runs table needs 8 rows per run, and `FlashRowsFor` is 0 on the M6. The per-(head, query) `main`
+kernel only runs with `SHARPLIGHT_ATTN_DECODE=0`. What changes at 9 rows is only the split count: up to 8 rows the launch splits like a single
+row (`DEC_INVARIANT_ROWS` 8), so at depth 256 a row gets 3 key ranges (the few-workgroup rule), from 9 rows 2. The profile labels are
+`attention layers.N.attn` (decode) and `... attn combine`.
+
+**Per launch** (BatchBench `--slots 16 --ctx 1024 --depth 256 --modes greedy --profile N`, layer 5, per-launch minimum):
+
+| rows | decode µs | combine µs |
+|---:|---:|---:|
+| 8 | 78.6 | 4.7 |
+| 9 | 88.1 | 4.7 |
+| 16 | 159.2 | 7.5 |
+
+9 rows cost 9/8 of 8 rows, so there is no jump at 9: #920's "~145 µs at 9 rows" was a slip (its own 2.60 ms / 28 layers is 93 µs).
+The time is linear in the rows: every sequence has its own cache, so a step reads rows × keys × HKV × (D + DV) × 2 bytes (f16 cache, the default),
+4 KiB per key and layer for Qwen3-0.6B and Llama-3.1-8B.
+
+**Bandwidth.** `bench/results/s323/bw.swift` (`swiftc -O bw.swift -o bw && ./bw`: a float4 sum over a private buffer, best of 20) reads at
+143 GB/s from 16 MiB (one Qwen3 layer's 16-row cache is 16.8 MB) and 145 GB/s at 512 MiB. Decode attention summed over the layers:
+
+| model | depth (mean keys) | rows | ms per step | GB/s |
+|---|---:|---:|---:|---:|
+| Qwen3-0.6B | 292 | 8 | 2.29 | 117 |
+| Qwen3-0.6B | 341 | 16 | 4.92 | 127 |
+| Qwen3-0.6B | 340 | 32 | 9.66 | 129 |
+| Qwen3-0.6B | 339 | 64 | 19.30 | 129 |
+| Qwen3-0.6B | 1060 | 8 | 7.21 | 135 |
+| Qwen3-0.6B | 1109 | 16 | 14.68 | 139 |
+| Qwen3-0.6B | 1108 | 32 | 29.42 | 138 |
+| Llama-3.1-8B Q4_K_M (32 layers) | 1061 | 8 | 8.80 | 126 |
+| Llama-3.1-8B Q4_K_M (32 layers) | 1084 | 16 | 16.86 | 135 |
+
+(Means of the rotated A/B below; Llama one run. The depth is the mean key count of the profiled steps: BatchBench appends a token per
+step, 46 steps per batch size at `--reps 20`, to every slot the size reaches.) The cache type confirms it: Qwen3-0.6B at 16 rows, depth
+256, single runs, `--kv-type f32` 7.95 ms, f16 4.42, q8_0 3.08. At depth ~1100 the kernel is within 3-6 % of the read peak, at depth ~300
+within 10-20 %: a workgroup there has only ~150-170 keys (2 ranges of one row), so its ramp and the combine's 5-7 µs per layer show.
+
+**Variants at 16 rows, depth 256** (`bench/results/s323/prof.sh`, single runs, attention + combine ms per step): default 4.42;
+`SHARPLIGHT_ATTN_DECODE=0` (`main`) 6.19; `SHARPLIGHT_ATTN_DECODE_CFG=1024,128,64,2` (`DEC_R` 2) 4.38, `...,4` 4.32; one range per row
+(`1024,512,64`) 4.04; `4096,64,64` 4.35; `SHARPLIGHT_ATTN_FLASH_ROWS=9` 4.51 (no effect: the 8-rows-per-run rule still keeps flash off).
+
+**Rotated A/B** (`bench/results/s323/ab.sh`: four arms in rotated order, four rounds, attention + combine summed over the layers, ms per step,
+mean of the rounds; `sums-d256.txt` / `sums-d1024.txt`). `base` = the default `1024,128,64`, `r2` / `r4` = `DEC_R` 2 / 4, `min256` = 256 minimum
+keys per range:
+
+| depth | rows | base | r2 | r4 | min256 |
+|---:|---:|---:|---:|---:|---:|
+| 256 | 8 | 2.29 | 2.23 | 2.22 | 2.22 |
+| 256 | 9 | 2.77 | 2.75 | 2.90 | 2.78 |
+| 256 | 16 | 4.92 | 4.96 | 4.92 | **4.56** |
+| 256 | 32 | 9.66 | 9.83 | 9.89 | 9.90 |
+| 256 | 64 | 19.30 | 19.66 | 20.70 | 19.14 |
+| 1024 | 8 | **7.21** | 7.41 | 7.38 | 7.61 |
+| 1024 | 9 | **8.38** | 8.59 | 8.45 | 8.64 |
+| 1024 | 16 | **14.68** | 14.95 | 14.84 | 14.95 |
+| 1024 | 32 | **29.42** | 30.11 | 30.32 | 29.50 |
+
+Fewer, longer ranges (`min256`) gain 7 % at 16 rows / depth 256 only and lose 2-5 % at depth 1024; more key rows per batch never win. The
+default stays. What is left at short contexts is ≤ 15 % of the attention (~0.7 ms per step at 16 rows, depth ~340); the cache type
+(`--kv-type q8_0`: -30 % attention) is what moves it. The step growth from 8 to 16 rows on the matmul side is #921.
+
+**Commands.** `bench/results/s323/ab.sh 4 <out> 256` and `SLOTS=32 bench/results/s323/ab.sh 4 <out> 1024 8,9,16,32` (`ARMS="base r4"`,
+`MODEL=<gguf>` override); `bench/results/s323/prof.sh 16 <tag> [ENV=...]` for single-arm profiles (`BBX="--kv-type q8_0"` passes options).

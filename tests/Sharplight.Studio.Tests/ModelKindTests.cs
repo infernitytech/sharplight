@@ -102,6 +102,7 @@ public sealed class ModelKindTests
     [InlineData("mimi", ModelKinds.AudioCodec)]
     [InlineData("dac", ModelKinds.AudioCodec)]
     [InlineData("musicgen", ModelKinds.MusicGeneration)]
+    [InlineData("musicgen_melody", ModelKinds.MusicGeneration)]
     [InlineData("clap", ModelKinds.AudioEmbedding)]
     public void Inspector_RecognizesAudioCheckpointFolders_ByTheirModelType(string modelType, string kind)
     {

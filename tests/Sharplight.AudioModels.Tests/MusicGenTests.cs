@@ -2,7 +2,7 @@ using Sharplight.Audio;
 
 namespace Sharplight.AudioModels.Tests;
 
-/// <summary>MusicGen small (and medium, large and the stereo models, when present) against transformers' MusicgenForConditionalGeneration: greedy codes with guidance 3 token by token, the decoded audio, the streaming path.</summary>
+/// <summary>MusicGen small (and medium, large, the stereo models and melody, when present) against transformers' MusicgenForConditionalGeneration: greedy codes with guidance 3 token by token, the decoded audio, the streaming path.</summary>
 public class MusicGenTests
 {
     private const string Model = "musicgen-small";
@@ -25,6 +25,10 @@ public class MusicGenTests
     [InlineData(true, "musicgen-stereo-small")]
     [InlineData(false, "musicgen-stereo-medium")]
     [InlineData(true, "musicgen-stereo-medium")]
+    [InlineData(false, "musicgen-melody")]
+    [InlineData(true, "musicgen-melody")]
+    [InlineData(false, "musicgen-stereo-melody")]
+    [InlineData(true, "musicgen-stereo-melody")]
     public async Task Greedy_codes_and_audio_match_the_reference(bool gpu, string name)
     {
         // Stereo models predict 8 codebooks (left and right alternating) and decode two channels, interleaved in the reference audio.
@@ -37,7 +41,8 @@ public class MusicGenTests
         int frames = expected.Length / (4 * channels);
         // A reference may use its own prompt (<model>_prompt.txt): greedy codes flip at near-ties of the guided logits, so each reference avoids one.
         string prompt = File.Exists(AudioModels.Reference(ReferenceOf(name, "prompt.txt"))) ? File.ReadAllText(AudioModels.Reference(ReferenceOf(name, "prompt.txt"))) : Prompt;
-        var request = new MusicGenerationRequest { Prompt = prompt, Duration = TimeSpan.FromSeconds(frames / generator.FrameRate) };
+        var request = new MusicGenerationRequest { Prompt = prompt, Duration = TimeSpan.FromSeconds(frames / generator.FrameRate), Melody = MelodyOf(name) };
+        Assert.Equal(request.Melody is not null, generator.AcceptsMelody);
         var options = new MusicGenerationOptions { Greedy = true };
 
         var codes = await generator.GenerateCodesAsync(request, options);
@@ -62,6 +67,7 @@ public class MusicGenTests
     [Theory]
     [InlineData(Model)]
     [InlineData("musicgen-stereo-small")]
+    [InlineData("musicgen-melody")]
     public async Task Streaming_pieces_add_up_to_the_music(string name)
     {
         AudioModels.Require(AudioModels.Model(name), AudioModels.Reference(ReferenceOf(name, "codes.i32")), AudioModels.Reference(ReferenceOf(name, "audio.f32")));
@@ -75,6 +81,7 @@ public class MusicGenTests
         {
             Prompt = File.Exists(promptFile) ? File.ReadAllText(promptFile) : Prompt,
             Duration = TimeSpan.FromSeconds(frames / generator.FrameRate),
+            Melody = MelodyOf(name),
         };
         var samples = new List<float>();
         int pieces = 0;
@@ -99,6 +106,39 @@ public class MusicGenTests
         Assert.True(pieces >= 1);
         double error = AudioModels.RelativeRms(samples.ToArray(), reference);
         Assert.True(error < 0.2, $"relative RMS {error}");
+    }
+
+    /// <summary>The reference melody of a melody model (<c>&lt;model&gt;_melody.f32</c>, 32 kHz mono), or null for the other models.</summary>
+    private static AudioBuffer? MelodyOf(string model)
+    {
+        return model.Contains("melody", StringComparison.Ordinal) ? new AudioBuffer(AudioModels.Floats(ReferenceOf(model, "melody.f32")), 32000) : null;
+    }
+
+    [Fact]
+    public void Melody_chroma_matches_the_feature_extractor()
+    {
+        const string name = "musicgen-melody";
+        AudioModels.Require(AudioModels.Reference(ReferenceOf(name, "melody.f32")), AudioModels.Reference(ReferenceOf(name, "chroma.f32")));
+        var chroma = new MelodyChroma(new MelodyChromaSettings(32000, 16384, 4096, 12, 960000));
+        var expected = AudioModels.Floats(ReferenceOf(name, "chroma.f32"));
+        var actual = chroma.OneHot(AudioModels.Floats(ReferenceOf(name, "melody.f32")));
+        Assert.Equal(expected, actual);
+
+        // Shorter than one FFT: centered zero padding, then the frames of one FFT size; silence picks bin 0.
+        var silence = chroma.OneHot(new float[1000]);
+        Assert.Equal(5 * 12, silence.Length);
+        Assert.All(Enumerable.Range(0, 5), f => Assert.Equal(1f, silence[f * 12]));
+    }
+
+    [Fact]
+    public async Task Melody_is_rejected_by_models_without_melody_conditioning()
+    {
+        RequireAll();
+        using var model = AudioModels.Load(AudioModels.Open(gpu: false), AudioModels.Model(Model));
+        using var generator = AudioModels.Client<IMusicGenerator>(model);
+        Assert.False(generator.AcceptsMelody);
+        var request = new MusicGenerationRequest { Prompt = Prompt, Duration = TimeSpan.FromSeconds(0.1), Melody = new AudioBuffer(new float[32000], 32000) };
+        await Assert.ThrowsAsync<ArgumentException>(() => generator.GenerateCodesAsync(request));
     }
 
     [Fact]
