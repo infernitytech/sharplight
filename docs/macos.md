@@ -1126,9 +1126,9 @@ First run with the annotations: main run [46220253738](https://github.com/infern
 **Open items of the Metal track** (after round 5):
 - Metal 4 tensor operations (`MTLTensor`, `mpp::tensor_ops::matmul2d`) on M5-class GPUs, once Slang emits MSL 4 and a runner (or a
   real Mac) with macOS 26 is available; detected per device, with the simdgroup kernels as the fallback.
-- A benchmark on a real Mac against llama.cpp's Metal backend with an identical procedure (same GGUF files, `llama-bench -ngl 99
-  -fa 1 -p 512 -n 128 -r 5` against `sharplight --bench 512`, idle machine), before a Metal row goes into the website benchmark data.
-  It should also compare `SHARPLIGHT_MTL_RESIDENCY_SET=0` against the default on a large model.
+- ~~A benchmark on a real Mac against llama.cpp's Metal backend with an identical procedure~~ done on the fleet's Mac mini (M6, #262,
+  benchmarks §327, `bench/results/s262/`): prefill 0.85-0.93x of llama.cpp b12774's tensor-API run, decode 0.91-1.07x, Qwen2.5-0.5B
+  (mostly Q5_0) 0.75x / 0.82x (#1005); residency sets neutral for decode, prefill +2-10 % in five of six pairs, so they stay the default.
 - Smaller: the decode attention's fused combine needs device-scope fences Metal lacks within a dispatch; the split-f16 GEMM
   (`gemm_cm2` with `GEMM_SPLIT`) has no 8x8 form yet, so strict f32 matmuls with constant weights keep the SIMT GEMM on Metal.
 
