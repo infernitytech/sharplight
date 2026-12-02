@@ -62,6 +62,23 @@ validation refuses to map a library with no Team ID into a hardened process, and
 every library of the app carries its Team ID, so a notarized NativeAOT app needs no entitlement. Notarization itself needs an Apple
 Developer account and is not part of CI ([macos.md](macos.md#signing-and-notarization-to-do)).
 
+Whether the ad hoc check needs `disable-library-validation` at all is measured, not assumed: the job's step "NativeAOT check with
+library validation (diagnostics)" signs the check again without any entitlement (`AOT_CODESIGN=none`) and runs it on Metal with a new
+kernel cache, so Slang (`libslang-compiler.dylib`, signed ad hoc) is loaded. If that step passes, the entitlement goes.
+
+Every step of the job reports itself as a check-run annotation (`tools/aot-check/ci-step.sh`: title `aot-step <name>`, the time it took,
+or on failure its exit code, trim/AOT warnings, `aot-check:` lines, exceptions and last lines), since the mirror's job logs are not
+readable without a token: `bench/arm64/read_ci_results.py --aot [--run RUN_ID]`.
+
+Outcome of the first runs (#685):
+
+- No run had executed the job by the time #685 was done: main's macos.yml runs share one concurrency group, and each new push
+  replaced the pending run (46778531903 with #657, 46778722508, ... cancelled before starting). Reading the scripts showed that
+  the signing step could not pass: `codesign.sh` refused the entitlements file because it searched the whole file for
+  `allow-jit`, and the plist's comment names it. It now looks at `<key>` elements only.
+- Publish for osx-arm64 without IL warnings, the Metal + CPU checks, the CLI on Metal, the model's `shasum -a 256 -c`, the job's time
+  and the library validation result: #687 (run locally on the Mac mini, and the first annotated run).
+
 ## CPU instruction set
 
 ILC compiles for a fixed baseline (`IlcInstructionSet`; x86-64-v2 on x64 when it is not set), and only some instruction sets above it

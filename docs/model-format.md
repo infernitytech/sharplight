@@ -183,6 +183,9 @@ sets of that tier newest first, and records the portable code compilation used f
 stage stored for the device automatically: its binary when one matches (no driver compilation), else its portable code (no Slang
 compilation; the driver compiles), else it is compiled from source. Device code is not recorded while loading; produce it with
 `CompilationArtifacts.CompileDeviceCodeAsync(providers)` (the device stage of each device's provider, as `sharplight --save` does).
+What a provider's portable stage adds beyond the kernels compilation records (Metal: metallibs) comes from
+`CompilationArtifacts.CompletePortableCodeAsync(providers)` (`IExecutionProvider.CompletePortableCodeAsync`, default: nothing), which
+`sharplight --save` calls before the device stage (#670).
 
 Appending artifact sets (`ModelPackage.AddArtifacts`) never rewrites weights; superseded sets become dead space, and
 `ModelPackage.Compact` / `sharplight-convert compact` rewrites the file without it (the model part is copied byte for byte so
@@ -242,6 +245,7 @@ Every execution provider implements the same contract on `IExecutionProvider` (S
 |---|---|---|---|
 | `PortableCodeFormat` | `spirv_1_6` | null | `metal` (MSL, plus a metallib per kernel where the Metal toolchain is installed) |
 | `CompilePortableAsync(PortableCompilationRequest)` → `PortableCodeSet` (code tier) | SPIR-V for the request's `DeviceProfile`, by running its `CompilationWorkload` on a compile-only device; no driver | empty | MSL for the profile on any OS (`kernel/<hash>`); on a Mac with the Metal toolchain also each kernel's metallib (`metallib/<hash>`), from which loads create the library without compiling MSL (docs/macos.md, #648) |
+| `CompletePortableCodeAsync(device, portable, stored)` → `PortableCodeSet` (a load's recording completed like the portable stage) | unchanged (default) | unchanged (default) | adds the metallibs (stored ones, else built with the Metal toolchain) |
 | `CompileDeviceSpecificAsync(device, portable)` → `DeviceCodeSet` (binary tier) | pipeline binaries per kernel (VK_KHR_pipeline_binary) when `kernel_binaries` is enabled, else one dedicated pipeline cache | empty | an `MTLBinaryArchive` with a pipeline per kernel (libraries and pipelines compiled in parallel first), keyed by GPU architecture, OS version + build and kernel ABI |
 
 The code sets are opaque keyed entries plus a descriptor (`CodeSet.ToArtifactSet()` stores them as ARTS sections), so the package

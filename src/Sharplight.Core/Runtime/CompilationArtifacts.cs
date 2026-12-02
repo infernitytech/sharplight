@@ -93,6 +93,57 @@ public sealed class CompilationArtifacts(ICompilationCacheStore? stored = null)
     }
 
     /// <summary>
+    /// Completes the portable code every device recorded (<see cref="PortableCodeFor"/>) through its provider's
+    /// <see cref="IExecutionProvider.CompletePortableCodeAsync"/> and records what it adds into the device's code set, so that
+    /// <see cref="Export"/>, <see cref="PortableCodeFor"/> and <see cref="CompileDeviceCodeAsync"/> include it (Metal: metallibs next to
+    /// the MSL where the Metal toolchain is installed). Devices sharing a code set are completed once. Call it before
+    /// <see cref="CompileDeviceCodeAsync"/> so the device stage compiles from the completed code.
+    /// </summary>
+    /// <param name="providers">The providers of the devices; devices of other providers are skipped.</param>
+    /// <param name="cancellationToken">Cancels between kernels.</param>
+    /// <returns>The number of entries added across all sets.</returns>
+    public async Task<int> CompletePortableCodeAsync(IEnumerable<IExecutionProvider> providers, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(providers);
+        var byName = providers.GroupBy(p => p.Name, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal);
+        List<(IComputeDevice Device, CompilationCache Set)> work = [];
+        lock (_lock)
+        {
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var (device, cache) in _devices)
+            {
+                var code = device.ArtifactTargets.FirstOrDefault(t => t.Tier == ArtifactTiers.Code);
+                if (cache is not null && code is not null && _sets.TryGetValue(code.Id, out var set) && set.Entries.Count > 0 && seen.Add(code.Id))
+                {
+                    work.Add((device, set));
+                }
+            }
+        }
+
+        int added = 0;
+        foreach (var (device, set) in work)
+        {
+            if (!byName.TryGetValue(device.Info.Provider, out var provider))
+            {
+                continue;
+            }
+
+            var recorded = PortableCodeSet.FromArtifactSet(set);
+            var completed = await provider.CompletePortableCodeAsync(device, recorded, stored, cancellationToken).ConfigureAwait(false);
+            foreach (var (key, data) in completed.Entries)
+            {
+                if (!set.Entries.ContainsKey(key))
+                {
+                    set.Put(key, data);
+                    added++;
+                }
+            }
+        }
+
+        return added;
+    }
+
+    /// <summary>
     /// Runs the device-specific stage (<see cref="IExecutionProvider.CompileDeviceSpecificAsync"/>) for every device that compiled with
     /// these artifacts, on the portable code it used, through the provider among <paramref name="providers"/> it belongs to. Devices
     /// that would produce the same set (identical GPUs on the same driver) are compiled once.

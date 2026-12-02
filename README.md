@@ -202,8 +202,8 @@ Tests are xunit v3 / Microsoft.Testing.Platform executables: `dotnet run --proje
 
 The libraries under `src/` ship as NuGet packages: `Sharplight` (the entry package for most uses: `services.AddSharplight()` with
 everything wired up), `Sharplight.Core` (engine and task layer, including text generation, tokenizers, chat templates, the
-architecture adapters and the `.slm` package format), `Sharplight.Cpu`, `Sharplight.Vulkan` (with `Sharplight.Shaders` and, for
-macOS, `Sharplight.Vulkan.MoltenVK`), `Sharplight.Metal` (Apple GPUs, preview), `Sharplight.Cuda` + `Sharplight.Cuda.Runtime` (NVIDIA GPUs through the driver API, preview, optional cuBLASLt in
+architecture adapters and the `.slm` package format), `Sharplight.Cpu`, `Sharplight.Vulkan` (with `Sharplight.Shaders`; on
+macOS add the opt-in `Sharplight.Vulkan.MoltenVK`, docs/macos.md), `Sharplight.Metal` (Apple GPUs, preview), `Sharplight.Cuda` + `Sharplight.Cuda.Runtime` (NVIDIA GPUs through the driver API, preview, optional cuBLASLt in
 `Sharplight.Cuda.Blas.<rid>`, see docs/cuda.md; hardware requirements and fallbacks of every provider:
 [docs/hardware.md](docs/hardware.md)), `Sharplight.Audio` (native audio I/O),
 `Sharplight.Video` (video encoding and decoding with an LGPL FFmpeg build), `Sharplight.Hub`, `Sharplight.Hosting` (model hosting
