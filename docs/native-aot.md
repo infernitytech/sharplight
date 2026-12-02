@@ -256,6 +256,15 @@ First results (#812):
   (e6a1a84f, after #812), still had its macOS jobs queued 19 min after they were created (10:32:24 to 10:51 UTC), with one
   Packages run queued; the C API, macOS and ARM64 and Studio workflows share the account's macOS runners. The kernels and
   publish times are read by #901 once #899 is merged.
+- linux-x64, first annotation (#901): ci.yml 46870338833 (1338dc88, the first main run with #899 to complete, all jobs green):
+  `aot-check: CPU kernels x86-64-v3 build avx2, x86-64-v4 build (does not start here), sharplight runs avx2 (0/5 AVX-512 sets in
+  /proc/cpuinfo)`. That ubuntu-latest runner had no AVX-512, unlike windows-latest in #812, so `sharplight` correctly stayed on the
+  v3 build. With 0/5 sets, the run checks only the "no AVX-512" half of the rule (v4 exactly when 5/5). The hand-over itself still
+  runs only on win-x64 in CI (and on the 9950X locally). The publish with the companion took 221 s, of which the x86-64-v4 publish
+  79 s (36 %, the same share as win-x64's 73 of 203 s; 9950X 32 of 68 s). The whole "NativeAOT CLI" step took 3 min 44 s. The run
+  took 40 min 41 s from creation (11:21:08) to completion (12:01:49 UTC), with no runner waits: the macOS `native` jobs and the
+  osx-arm64 smoke job each started 3 s after they were created (11:25:01 and 11:32:11), and `build-test` ran from 11:34:35 to
+  12:01:49. The run before it (46857317863, e6a1a84f, without #899) waited about an hour in the queue for macOS runners.
 
 ## Rules for library code
 
