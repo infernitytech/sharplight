@@ -1013,6 +1013,9 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   `SHARPLIGHT_COMPILE_IDLE_MS` (5000; negative = never) releases its session, returns the freed heap to the OS (`NativeHeap.Trim`: glibc `malloc_trim`,
   macOS `malloc_zone_pressure_relief`, Windows `_heapmin`; on Linux without it ~1.1 of 1.5 GB stay resident) and ends (#640: 1.5 GB -> 43 MB
   anonymous on Linux after a load's compiles; a customer's M1 Pro kept ~1.8 GB "Malloc Small" before, the macOS path is unmeasured).
+  `malloc_trim` does not shrink glibc's per-thread arena tops, which stay resident below the dynamic trim threshold (up to 64 MiB): on NVIDIA Vulkan
+  ~450 MiB "free" stayed in 83 arenas after a C API prepare + unload. The C API engine fixes the threshold at 128 KiB (`NativeHeapPolicy`, #681,
+  docs/c-api.md "Native heap"; `SHARPLIGHT_MALLOC_TRIM_THRESHOLD`); Studio / the server don't. `mallinfo2` / `malloc_info` tell free from live.
 - Sharplight.Vulkan.Tests also runs on the CUDA provider with `SHARPLIGHT_TEST_PROVIDER=cuda` (same lowering, NVRTC).
   Speculative (MTP) output equals plain decoding only while row-invariant compiles reproduce the plain single-row
   arithmetic bit for bit. Driver contraction differs per kernel variant and per compiler (NVIDIA Vulkan, RADV and NVRTC
