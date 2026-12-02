@@ -130,11 +130,14 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   re-decoding. Tests: `LiveTranscriptionTests` (Core.Tests, scripted recognizer, paced source), `LiveTranscriptionRealTests` (Speech.Tests, whisper.cpp
   files), `MoshiSttTests.Live_transcription_gives_the_recordings_words`. HTTP (#958): `LiveTranscriptionApi` (WebSocket on `GET /v1/audio/transcriptions`)
   and the conversation WebSocket share `RealtimeAudioSession` (receive loop, PCM input, events, close) and the per-model gate `ClientSlots<TClient>`;
+  WebSocket routes are mapped for `GET` and `CONNECT` (HTTP/2 extended CONNECT; a `MapGet` route answers HTTP/2 WebSockets with 405, #929, `AudioWebSocketHttp2Tests`);
   `stream=true` SSE in `AudioApi.StreamAsync`. Tests: Serving.Tests `LiveTranscriptionApiTests`, `AudioApiTests.StreamTrue_*`.
   Nemotron ASR streaming streams natively (#961): graph `encode_stream` (`ConformerEncoder.BuildStream`: per-layer attention-input / depthwise caches as
   inputs and row outputs, kept by `ConformerStreamEncoder`), loop in `FrameSpeechRecognizer.Live.cs`; tests `NemotronAsrLiveTests` (tiny model: artifact
   `models/tiny-random-nemotron-3.5-asr-issue-961.tar.gz` into `~/models/hf`, `tools/make_tiny_nemotron_asr.py`). An offline row count includes a last row
   completed by the subsampling's right padding (`CompleteRowsOf`). Voxtral Realtime: #1043.
+  Hosted `speech-recognition` models get `slots` recognizer clients (#979, `TaskKindClients.ClientCount`, footprint activations per client); uploads run on
+  the least busy one without taking it (`ClientSlots.Share`); tests `HostedSpeechRecognizerApiTests`, Hosting.Tests `TaskModelClientCountTests`.
   Studio's Transcribe page has a *Live* mode over it (#960, `TranscribePageViewModel.TranscribeLiveAsync`, docs/studio.md); tests `SpeechPageTests.TranscribeLive_*`
   (fakes) and `StudioSpeechPagesRealTests.TranscribeLive_TranscribesJfkFromTheMicrophone` (Kyutai STT + whisper tiny, jfk.wav as the fake microphone).
 - Graph log-mel front end (#752, model-support section 13 "Host"): `TaskLoadOptions.AudioFeatureExtraction = Graph` (toggle `SHARPLIGHT_AUDIO_FEATURES`)
@@ -144,7 +147,8 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   Its power spectrum is one dense Mul of the [re, im] pairs into a mel MatMul over a column-doubled filter bank (#884, benchmarks §301.2).
   The GPU `Dft` (`GraphLowerer.Signal.cs`) is a direct f32 sum: keep its quadrant-reduced twiddle and Kahan sums, Metal misses Whisper's bound without either (#818, §301.3).
 - Whisper on GPUs (#939, benchmarks §326): dense Conv1d from 16 output rows lowers to an im2col copy + the matmul kernels (`LowerConv1dGemm`,
-  `SHARPLIGHT_CONV1D_GEMM_MIN_ROWS`; the direct kernel took 0.5 s of large-v3-turbo's encoder on the M6); bidirectional / cross attention of ≤ 4
+  `SHARPLIGHT_CONV1D_GEMM_MIN_ROWS`; the direct kernel took 0.5 s of large-v3-turbo's encoder on the M6); weights of ≥ 2^16 elements from 1 row
+  (#985, `Conv1dFewRowMinProduct`: ≤ 8 rows on the matmul's matvecs, then split-K; narrower convs keep the direct kernel below 16 rows); bidirectional / cross attention of ≤ 4
   query rows splits its keys like decode attention (`SplitFullAttention`, `SHARPLIGHT_ATTN_SPLIT_FULL=0`); audio encoders whose projections are
   not f32 (ggml / GGUF / f16 files) mark their self-attention `f16_products` (arch key `encoder.attention.f16_products`). Time transcriptions with
   `sharplight-transcribe --repeat N`; the Mac mini has transcribe.cpp (Metal) in `~/src/transcribe.cpp/build/bin` (cmake from `~/venvs/cmake`) and
@@ -188,7 +192,9 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   as greedy chat requests on their engine (`EngineChatTextRecognizer`, not the engine's own-session `LanguageModelTextRecognizerClient`); the Vision picker
   offers them in OCR mode (`ModelPickerViewModel.Offers`). 68a2a82ba96a has `~/models/vision/GOT-OCR-2.0-hf` with the #726 references (`VisionRealModelTests`).
   Before load (#858): `ModelInspector` marks HF folders by config.json `model_type` (`HfRecognitionTasks`, the importer's own task table) and the tasks travel
-  `InspectedModel` → `LibraryEntry` → `ModelLoadRequest.RecognitionTasks` → `EngineLoadedModel.RecognitionTasks`. GGUF GLM-OCR has no tasks yet (#969). The Mac mini
+  `InspectedModel` → `LibraryEntry` → `ModelLoadRequest.RecognitionTasks` → `EngineLoadedModel.RecognitionTasks`. GGUF GLM-OCR (#969, `GgufRecognitionTasks`): a `glm4` file with M-RoPE sections and "OCR" in
+  `general.name` / basename / finetune / its file name gets the tasks at import and its `glm4v` mmproj as companion (ggml-org's files have no name);
+  `ModelInspector` marks it when that mmproj is beside it. fedora-ws has `~/models/gguf/GLM-OCR-GGUF` (Q8_0 pair + the #858 refs; `GlmOcrTests.Gguf_pair_*`). The Mac mini
   has `~/models/vision-r10/glm-ocr` with references (artifact `refs/glm-ocr-refs-issue-858.tar.gz`, Georgia font: not the Linux refs' DejaVu image).
 - Time-series models (Sharplight.TimeSeries.Tests, #25): Hub downloads `amazon/chronos-bolt-*` / `amazon/chronos-t5-*` in
   `~/models/timeseries/<name>`, references from `tools/timeseries-reference/reference_chronos.py <name>...` (venv with torch CPU +
@@ -242,7 +248,8 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   I2V / 1.5 (#765): `--variant 5b-i2v|1.5|1.5-i2v` (artifact `models/cogvideox-tiny-i2v-15-issue-765.tar.gz`; `--tokenizer` = any copy of the
   spiece.model folder, e.g. the tiny 2b's). The references replace diffusers' posterior sampling of the start image by its mean (the engine's
   choice); `make-cogvideox-references.py --device cpu` dry-runs on tiny folders. Vulkan on the Mac mini: build the test project with
-  `-p:SharplightBundleMoltenVK=true` (the VAE decode graph check is flaky there, #827).
+  `-p:SharplightBundleMoltenVK=true`; `TinyCogVideoXTests` also has `metal` cases. Their flaky VAE decode (#827) was rows_split's GroupNorm reading
+  its workgroup sum after a barrier on both Apple paths (fixed by #967 and the Metal keep-locals option).
   #767: `tools/make-tiny-cogvideox-extras.py` (after make-tiny-cogvideox.py) adds the single files (diffusers / ComfyUI / SAT names, GGUF), a
   `tiled/` folder whose VAE sample size gives 48 × 40 tiles and the dynamic-guidance / tiled references (no artifact needed: it runs in seconds).
   Spatial decode tiles are rebuilt per tile size through the adapter dimension `VideoDiffusionGraphs.DecodeTileDimension` (VAE graphs only,
@@ -282,7 +289,11 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   tiny, refs) and the moshi package in `~/venvs/moshi-pkgs` (torch from `~/venvs/diffusers`). Streaming Mimi state: #955.
   Kyutai's delayed-streams STT (#875, section 45.1): folders with the package's `config.json` (`MoshiConfig`) import through `MoshiImporter`; `dep_q` 0 gives a
   `speech-recognition` model served by `MoshiSpeechRecognizer` (shared helpers in `MoshiStreams`). The Mac mini has `~/models/s2s/stt-1b-en_fr` + `stt-1b-en_fr-ref`
-  (`tools/make_moshi_stt_reference.py`, moshi package in `~/venvs/moshi-pkgs`, torch from `~/venvs/diffusers`) and `~/models/audio/jfk.wav`; `MoshiSttTests`; refs artifact `refs/moshi-stt-1b-ref-issue-875.tar.gz` (into `~/models/s2s`). TTS: #930.
+  (`tools/make_moshi_stt_reference.py`, moshi package in `~/venvs/moshi-pkgs`, torch from `~/venvs/diffusers`) and `~/models/audio/jfk.wav`; `MoshiSttTests`; refs artifact `refs/moshi-stt-1b-ref-issue-875.tar.gz` (into `~/models/s2s`).
+  Kyutai TTS (#930, section 45.3): `model_type` `tts` folders give a `speech-synthesis` model (`MoshiTtsGraph` temporal step with cross-attention states, the depformer
+  graphs with weight schedule / low-rank / demuxed text, Mimi decoder) served by `MoshiSpeechSynthesizer` (`MoshiTtsMachine` = the package's state machine); voices are
+  kyutai/tts-voices files under the release's `voices/` (attachments `voices/<name>.f32`). Tiny model `tools/make-tiny-moshi-tts.py` → `~/models/s2s/tiny-moshi-tts`
+  (Mimi hard-linked from `stt-1b-en_fr`), reference `tools/make_moshi_tts_reference.py` → `tiny-moshi-tts-ref`; `MoshiTtsTests` (`SHARPLIGHT_MOSHI_TTS` / `_REF`).
   Studio's *Converse* page (#871, `ConversePageViewModel`): live mic streaming through `IAudioRecorder.StartStream` (`CaptureStream`), fakes
   `FakeSpeechConversation` / `FakeAudioStream`; `ConversePageRealTests` runs `~/models/s2s/tiny-moshi` (a stream ends up to one frame before `RespondAsync`'s reply).
 - 3D (`3d-generation`, #188): the task contract is `Sharplight.ThreeD.IMeshGenerator` → `Mesh3D` (triangles or a point cloud, vertex colours; `MeshFiles`
@@ -434,7 +445,10 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   assets `tests/Sharplight.Families.Tests/tools/mk_tiny_mistral_large4_hf.py` (Mac mini `~/venvs/diffusers`, transformers 5.25; writes both forms, the
   transformers reference and llama.cpp's `--mistral-format` GGUF), artifact `models/tiny-mistral-large4-hf-issue-877.tar.gz` (into `~/models`).
   A folder without config.json (#928): params.json with `mtp.dspark` = the drafter, without it = the target (`HfConfig.ToMistralLarge4Transformers`
-  writes the transformers config from it, then the normal path runs). Tiny
+  writes the transformers config from it, then the normal path runs). Pixtral tower (#927): `Mistral3VisionHfMapping` with `nativeNames` (native q / k rows
+  are interleaved already); the script also writes images + `reference-<image>.{json,bin}` and llama.cpp's mmproj (fedora-ws: `~/venvs/ppocr` has
+  transformers 5.25 + torchvision, `~/scratch/llama.cpp-up`); the tiny vocabulary keeps tekken's special ids ([IMG] 10, [IMG_BREAK] 12, [IMG_END] 13);
+  `TinyMistralLarge4VisionTests` (Vision.Tests). Artifact `models/tiny-mistral-large4-hf-issue-927.tar.gz` (supersedes #877's). Tiny
   indexers need enough heads (16 there): with 4, ReLU'd scores tie at exactly 0 and torch's top-k breaks the ties differently from llama.cpp.
   #878: speculators' YaRN drafter for Mistral Small 4 (shanjiaz/dspark-mistral-small-119b: `DSparkDraftModel`, qwen3 layer config, 5 sliding
   layers, YaRN 128) goes through `DflashHfMapping`, which sets `rope.attention_scale` for YaRN as the GGUF path does; tiny copy + llama.cpp conversion
@@ -687,6 +701,8 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   `mk_tiny_inkling2_dspark.py` (mtp + bundled folders, llama.cpp's GGUF) and `inkling2_dspark_reference.py <llama.cpp b12774 bin>` (llama-server -v
   proposals); artifact `models/tiny-inkling2-dspark-issue-918.tar.gz` (into `~/models`). The wide target damps by sqrt(64/HIDDEN) and uses seed 3:
   undamped / other seeds it is chaotic and transformers, llama.cpp and the engine diverge.
+  `tiny-random-inkling2-small` has a 3.3e-5 greedy tie (5-token prompt of `InklingFamilyServingTests`, step 1: 470 / 953) that NEON flips between
+  batched and single runs (#984): that test stops comparing a sequence at a flip to the runner-up below 5e-3, like the GPU near-tie checks.
 - Marlin / AWQ exllama references (#184): `mk_tiny_quantized_formats3.py` / `hf_quant_reference_marlin.py` / `hf_quant_reference_exllama.py`
   need vLLM's CUDA ops; act-order Marlin only exists up to vLLM 0.11 (0.34 dropped `desc_act`). 68a2a82ba96a has `~/venvs/vllm-actorder`
   (vllm 0.11.0 + autoawq 0.2.9 `--no-deps`, works on sm_120) and `~/venvs/vllm` (0.34). The tiny checkpoints with references: artifact
@@ -867,7 +883,12 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   `--tests` prints the suites' counts and failed tests, which `tools/xunit-annotations.py` annotates in the "Failed tests" steps (#261); test steps run through `tools/xunit-run.py <name> <command>`, which annotates a non-zero exit with its code and console tail ("xunit-exit <name>", #392: xunit v3 exits 1 with 0 failed tests when its runner throws, and that is printed only to the log), also when the step timeout cancels it, and a green suite's `[Long Running Test]` lines as "xunit-slow <name>" notices (#393).
   M1 CPU micro-benchmark notices come from `macos-bench`, the MoltenVK suites from `macos-arm64` (core) and `macos-vulkan` (the rest); keep each job's step `timeout-minutes` below its job timeout: a job that times out can lose every annotation (#549). `xunit-run.py --timeout` stays 3-5 minutes below the step's box: a step timeout itself leaves no `xunit-exit` (#551). A green "Save the kernel cache" step can have failed: look for `cache-warning` in `--tests`. The next step looks the entry up and saves again under `-retry` (#572). xUnit's "Foreground threads were left running" (exit 1, 0 failed) only means that the process still lived 11 s after the runner returned: slow `ProcessExit` work (disposing a leaked Vulkan device, its pipeline cache save) triggers it too; `DeviceTeardown` (assembly fixture of Sharplight.Vulkan.Tests) disposes open devices before that (#576); its time over 1 s is a "device-teardown <name>" notice in `--tests` (#578; 5-67 s on MoltenVK with the stored driver cache, and no "Foreground threads" exit since, #579). MoltenVK compiles every library of a pipeline cache blob when it loads it, so the driver cache stays in memory there (`SHARPLIGHT_VK_PIPELINE_CACHE=store|memory|off`, #581; measured in #582: a 238 MB seed cost 9-10 of MMQ's 11 min, `off` is no faster than `memory`; the core and rest jobs delete the stale `vulkan/pipeline_cache` entry after restoring their kernel cache); "vulkan-pipelines <name>" notices have the creation times. Every `xunit-run.py` suite prints an "xunit-trace <name>" notice (#580): first failed tests in order (m:ss, first message line), the first line of each driver-error kind (`[mvk-error]`, `VK_ERROR_*`) with the 8 lines after it, and the test process RSS (peak, per 10 min with macOS swap). A GPU hang on MoltenVK (`kIOGPUCommandBufferCallbackErrorHang`) breaks Metal's compiler for the rest of the process (every later pipeline: "Error code 2"), so the Vulkan tests' `Gpu` reopens a lost device only on other drivers and fails later tests at once there (#588). The hang is not one kernel's: each hanging case passed in a fresh process, and core hung after ~6000 pipelines in whichever test ran there, so MoltenVK core runs in three processes (#594; the loss line prints the pipelines held then). Confirmed in 46597367975 (#596): all three green (1107 / 1106 / 0 / 1; 4800 / 1848 / 563 pipelines; 7:37 / 4:07 / 1:11). Live pipelines vs. another per-process resource is not separated, RSS is ruled out; keep every MoltenVK test process below ~5500 pipelines (split row invariance first). An int32 mismatch in `Diff.Check` appends " | rows: ..." (differing entries/rows, the whole failing row on both devices, the same row of the other int32 outputs); `xunit-annotations.py` keeps such messages to 900 characters, and its counts list xunit's "not run" (explicit tests, #591).
   MoltenVK-only wrong results (Metal provider fine) are usually SPIRV-Cross mistranslations: dump the MSL with `MVK_CONFIG_DEBUG=1` and the
-  kernel with `SHARPLIGHT_DUMP_KERNELS`, and work around them in `SpirvPortability` (docs/macos.md; #967: workgroup loads forwarded past barriers).
+  kernel with `SHARPLIGHT_DUMP_KERNELS`, and work around them in `SpirvPortability` (docs/macos.md; #967: workgroup loads forwarded past barriers, which also
+  broke the MiniCPM-V resampler's cross-attention, 0.2 relative rms, #843).
+  Slang's own MSL emitter folds a once-used local into its use past a barrier too (stores stop it, barriers and calls do not; CUDA C++ is fine), so
+  native Metal kernels are compiled with Slang debug information, which keeps named locals in place (#827, `DiagnosticSwitches.MetalKeepsLocals`,
+  `SHARPLIGHT_MTL_SLANG_KEEP_LOCALS=0` off; `MetalBarrierOrderCodeTests`). To find which op of a graph is nondeterministic, add temporary
+  `GraphBuilder.Output`s of the intermediate values and compare repeated runs (`SHARPLIGHT_MTL_SERIAL=1` rules out launch ordering).
   The CI's M1 VM can pass races the M6 shows: run the MoltenVK suites on the Mac mini too.
   The M1 VM's decode moves 20-40 % between runs of the same build (sd 8-9 % within a run): compare decode on the N2 (`linux-arm64`)
   or within one run (`cpu_vs_llama.py --ab-env` interleaves the variants' decode runs, #385); the anonymous API limit is per IP and shared by the swarm's machines (#329, benchmarks §170.2).
@@ -959,6 +980,10 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   To re-run them, take them from commit 5488dec4 (`read_ci_results.py` still knows their `metal-sg` notices).
   Rust (#695): rustup's stable toolchain is in `~/.cargo` on the Mac mini (`source ~/.cargo/env`; `samples/c-api/rust`). The osx-arm64 C API
   package (`packaging/c-api/package.sh`) and `tools/c-api-check/run.sh` pass there as written (docs/c-api.md "Distribution", macOS).
+  C API speech (#959, #982): `NativeModel.Recognizer` (a semaphore) is held by a live transcription for its run and by `sharplight_model_transcribe`
+  for its call (recognizers run one request at a time). Locally: `CPP_LINKER=gcc VK_DRIVER_FILES=/nonexistent.json SHARPLIGHT_SMOKE_SPEECH_MODEL=<whisper-tiny.en-Q8_0.gguf>
+  SHARPLIGHT_SMOKE_SPEECH_WAV=<jfk.wav> SHARPLIGHT_SMOKE_SPEECH_DEVICE=cpu tools/c-api-check/run.sh` (c-api.yml's pinned URLs: env `SPEECH_*`); a header `static inline`
+  helper must be added to run.sh's export-diff exclusion (`sharplight_device_at`, `sharplight_transcription_segment_at`).
 - Metal precompilation (#648, docs/macos.md "Precompiled kernels"): the code tier holds MSL (`kernel/<hash>`) and, when the portable stage ran on
   a Mac with Apple's Metal toolchain (`MetalToolchain`, `xcrun metal`), a metallib per kernel (`metallib/<hash>`, same set); loads then skip
   `newLibraryWithSource` (`MetalDevice.LibrariesFromMetallibs`). The archive is keyed on `MTLDevice.architecture` (GPU name before macOS 14) and

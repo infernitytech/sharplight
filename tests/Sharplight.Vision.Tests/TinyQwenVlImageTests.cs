@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Sharplight.Llm;
 using Sharplight.Models;
+using Sharplight.Tests;
 
 namespace Sharplight.Vision.Tests;
 
@@ -220,7 +221,7 @@ public class TinyQwenVlImageTests
         Assert.Equal(r.GetProperty("image_tokens").GetInt32(), image.TokenCount);
         var embeddings = vision.Encode(image);
         var (maxAbs, _, rms) = Env.Compare(embeddings, expected);
-        Console.Error.WriteLine($"{name} ({(gpu ? "Vulkan" : "CPU")}): embeddings max |diff| {maxAbs:E2}, relative rms {rms:E2}");
+        Console.Error.WriteLine($"{name} ({(gpu ? TestGpu.ProviderName : "CPU")}): embeddings max |diff| {maxAbs:E2}, relative rms {rms:E2}");
         // The GPU's reduced-precision accumulation leaves ~5e-4 relative rms on the GLM-4V and HunyuanVL towers (O(1) outputs after their norms).
         Assert.True(maxAbs < (gpu ? 3e-3f : 2e-4f), $"embeddings differ by {maxAbs}");
 
@@ -279,7 +280,7 @@ public class TinyQwenVlImageTests
             int k = Enumerable.Range(0, greedy.Length).FirstOrDefault(i => ids[i] != greedy[i], greedy.Length);
             if (k < greedy.Length && margins[k] < 2 * (gpu ? 5e-2f : 1e-2f) && ids[k] == runnerUp[k])
             {
-                Console.Error.WriteLine($"{name} ({(gpu ? "Vulkan" : "CPU")}): greedy step {k} takes the runner-up {ids[k]} of a near tie (margin {margins[k]})");
+                Console.Error.WriteLine($"{name} ({(gpu ? TestGpu.ProviderName : "CPU")}): greedy step {k} takes the runner-up {ids[k]} of a near tie (margin {margins[k]})");
                 compared = k;
             }
         }

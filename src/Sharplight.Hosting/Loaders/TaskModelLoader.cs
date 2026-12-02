@@ -24,7 +24,8 @@ namespace Sharplight.Hosting.Loaders;
 /// <param name="detectEmbedding">With task kind <see cref="ModelKinds.TextEmbedding"/>: create the client of the kind the loaded model is
 /// (<see cref="TaskKindClients.DetectEmbeddingTask"/>: multi-vector, sparse or dense).</param>
 /// <param name="clients">The clients to create over the loaded model (they share its weights; each runs one request at a time): more than one for the
-/// concurrent conversations of a speech-to-speech model (<see cref="TaskKindClients.ClientCount"/>).</param>
+/// concurrent conversations of a speech-to-speech model or the live transcriptions of a speech recognizer (<see cref="TaskKindClients.ClientCount(string, HostedModelSettings)"/>;
+/// the footprint counts activations and state once per client).</param>
 public sealed class TaskModelLoader(string? taskKind, TaskLoadOptions options, IReadOnlyList<IMemoryDomain> devices, IServiceProvider services,
     CancellationToken cancellation = default, ModelKind? hostedKind = null, bool detectEmbedding = false, int clients = 1) : IHostedModelLoader
 {
@@ -34,7 +35,7 @@ public sealed class TaskModelLoader(string? taskKind, TaskLoadOptions options, I
     /// <inheritdoc/>
     public IPreparedModel Prepare(CancellationToken cancellationToken = default)
     {
-        long bytes = FileFootprint.Estimate(options.ModelPath ?? "", options.Auxiliary.Values);
+        long bytes = FileFootprint.Estimate(options.ModelPath ?? "", options.Auxiliary.Values, clients);
         cancellationToken.ThrowIfCancellationRequested();
         return new FileSizedPreparedModel(FileSizedPreparedModel.Spread(bytes, devices), ct => Load(bytes, cancellationToken, ct));
     }

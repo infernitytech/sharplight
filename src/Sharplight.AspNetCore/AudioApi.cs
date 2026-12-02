@@ -32,6 +32,10 @@ namespace Sharplight.AspNetCore;
 /// </example>
 public static class AudioApi
 {
+    // A WebSocket opens with GET over HTTP/1.1 and with an extended CONNECT over HTTP/2 (RFC 8441; browsers use it when the server offers it, as Kestrel does over TLS).
+    // Routing matches the request's method as sent, so an endpoint mapped with GET only answers HTTP/2 WebSockets with 405.
+    private static readonly string[] WebSocketMethods = [HttpMethods.Get, HttpMethods.Connect];
+
     extension(IEndpointRouteBuilder routes)
     {
         /// <summary>
@@ -53,7 +57,7 @@ public static class AudioApi
             if (registered is null || registered.Recognizers.Count + registered.Lazy.Count > 0 || host)
             {
                 routes.MapPost("/v1/audio/transcriptions", http => Handle(http, translate: false));
-                routes.MapGet("/v1/audio/transcriptions", LiveTranscriptionApi.HandleWebSocketAsync);
+                routes.MapMethods("/v1/audio/transcriptions", WebSocketMethods, LiveTranscriptionApi.HandleWebSocketAsync);
                 routes.MapPost("/v1/audio/translations", http => Handle(http, translate: true));
             }
 
@@ -65,7 +69,7 @@ public static class AudioApi
             if (host || registered?.Conversations.Count > 0)
             {
                 routes.MapPost("/v1/audio/conversation", AudioConversationApi.HandlePostAsync);
-                routes.MapGet("/v1/audio/conversation", AudioConversationApi.HandleWebSocketAsync);
+                routes.MapMethods("/v1/audio/conversation", WebSocketMethods, AudioConversationApi.HandleWebSocketAsync);
             }
 
             return routes;
@@ -213,9 +217,11 @@ public static class AudioApi
             return new Leased<ISpeechRecognizer>(recognizer, null);
         }
 
-        if (await HostTaskModels.TryAcquireAsync<ISpeechRecognizer>(http, requested, "speech recognition") is { } hosted)
+        // A hosted model with several recognizers (slots) spreads uploads over them: the least busy one takes the file (ClientSlots.Share).
+        if (await HostTaskModels.TryAcquireAllAsync<ISpeechRecognizer>(http, requested, "speech recognition") is { } hosted)
         {
-            return new Leased<ISpeechRecognizer>(hosted.Client, hosted.Lease);
+            var shared = ClientSlots<ISpeechRecognizer>.For(hosted.Clients).Share();
+            return new Leased<ISpeechRecognizer>(shared.Client, new Releases(shared, hosted.Lease));
         }
 
         // A single model answers to any name (clients often hard-code "whisper-1").
@@ -304,6 +310,18 @@ public static class AudioApi
     private readonly record struct Leased<T>(T Client, IDisposable? Lease) : IDisposable
     {
         public void Dispose() => Lease?.Dispose();
+    }
+
+    /// <summary>Disposes its parts in order.</summary>
+    private sealed class Releases(params IDisposable[] parts) : IDisposable
+    {
+        public void Dispose()
+        {
+            foreach (var part in parts)
+            {
+                part.Dispose();
+            }
+        }
     }
 
     private static async Task Write(HttpContext http, Transcription result, string format, bool translate)

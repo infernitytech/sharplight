@@ -30,6 +30,11 @@ Fragmented model files (#938, docs/macos.md "Cold loads of large packages"): on 
   as a warning (also without a configured load log), Studio writes it to its log. New `ModelFileFragmentation` (`Measure`, `FindFragmented`) and
   `FileFragmentation`; `SHARPLIGHT_FRAGMENTATION_CHECK=0` turns the load's check off.
 
+Kyutai delayed-streams TTS (#930, docs/model-support.md section 45.3): `kyutai/tts-1.6b-en_fr` folders (moshi package layout, `model_type` `tts`) import through
+  `MoshiImporter` as `speech-synthesis` models (`ISpeechSynthesizer`): conditioners (the voice by cross-attention, the distilled CFG value and the control condition
+  summed into the input), the second text stream, the depformer's weight schedule and low-rank embeddings. Voices are kyutai/tts-voices' embeddings placed in the
+  release folder's `voices/`; `SpeechSynthesisOptions.GuidanceScale` picks the CFG value (1 to 4 in steps of 0.5, default 2).
+
 Kyutai delayed-streams STT (#875, docs/model-support.md section 45.1): `kyutai/stt-1b-en_fr` / `kyutai/stt-2.6b-en` folders (moshi package layout with its
   `config.json`) import through `MoshiImporter` as `speech-recognition` models: streaming-trained transcription with word timestamps (`ISpeechRecognizer`).
   `MoshiImporter` reads the package's `config.json` hyper-parameters where a release has one.
@@ -74,6 +79,11 @@ Gemma 4 tool calls in `SharplightChatClient` (#733, docs/extensions-ai.md): with
 C API, restart required after a device loss (#757, docs/c-api.md "Device loss"): `sharplight_engine_restart_required` →
   `sharplight_restart_required` (`restart_required`, `device_id`, `reason`) tells a host after `SHARPLIGHT_ERROR_DEVICE_LOST` whether to load
   the model again or restart the process (`ModelHost.RestartRequired`, #744). Additive: the status enum and ABI 1 are unchanged.
+
+Mistral Large 4 image input (#927, docs/model-support.md `mistral-large4` row): the release's Pixtral tower and projector (native `vision_encoder.*`,
+  `pre_mm_projector_norm`, `patch_merger`, `vision_language_adapter`, or transformers' `model.vision_tower.*` / `model.multi_modal_projector.*`) now
+  import onto the `latent_decoder` instead of being skipped (also from a params.json-only folder), the same tower as llama.cpp's `--mistral-format
+  --mmproj`; the GGUF target loads that mmproj too.
 
 Mistral Large 4 targets from Hugging Face (#877, docs/model-support.md `mistral-large4` row): the HF importer maps transformers' `mistral_large4`
   (`MistralLarge4ForConditionalGeneration`) onto the latent decoder, in transformers' tensor names and in the release's layout (config.json naming

@@ -62,7 +62,10 @@ public sealed record SpeechSynthesisOptions
     /// <summary>Denoising steps per frame of models whose acoustic features come from a diffusion head (VibeVoice), or <see langword="null"/> for the model's default; more steps cost more time.</summary>
     public int? DiffusionSteps { get; init; }
 
-    /// <summary>Classifier-free guidance scale of models with a diffusion head (VibeVoice), or <see langword="null"/> for the model's default; 1 turns guidance off.</summary>
+    /// <summary>
+    /// Classifier-free guidance scale of models with a diffusion head (VibeVoice) and of Kyutai TTS (its distilled <c>cfg</c> condition: 1 to 4 in steps of 0.5), or
+    /// <see langword="null"/> for the model's default; 1 turns guidance off.
+    /// </summary>
     public float? GuidanceScale { get; init; }
 
     /// <summary>The defaults.</summary>

@@ -13,14 +13,18 @@ internal static class ModelInspector
     /// Capabilities, trained context, kind and precompiled artifact sets of a <c>.slm</c> package (the kind its model description names, for packages without
     /// one the resolved default); for other files and unreadable packages no capabilities and the kind their file type suggests
     /// (<see cref="InspectedModel.KindInferred"/>), except that checkpoint folders of decoder-only OCR models (config.json <c>model_type</c> <c>glm_ocr</c>,
-    /// <c>got_ocr2</c>) read text from images (<see cref="ModelCapabilities.TextRecognition"/> with the tasks the importer writes, <see cref="HfRecognitionTasks"/>).
+    /// <c>got_ocr2</c>) read text from images (<see cref="ModelCapabilities.TextRecognition"/> with the tasks the importer writes, <see cref="HfRecognitionTasks"/>), and so
+    /// do GLM-OCR GGUF files with their <c>glm4v</c> mmproj beside them (<see cref="Sharplight.Import.Gguf.GgufRecognitionTasks"/>, #969).
     /// </summary>
     public static InspectedModel Inspect(string path)
     {
         if (!path.EndsWith(".slm", StringComparison.OrdinalIgnoreCase) || !File.Exists(path))
         {
             string kind = InferKind(path);
-            var tasks = kind == ModelKinds.TextGeneration && Directory.Exists(path) ? TaskNames(HfRecognitionTasks.ForFolder(path)) : [];
+            var tasks = kind != ModelKinds.TextGeneration ? []
+                : Directory.Exists(path) ? TaskNames(HfRecognitionTasks.ForFolder(path))
+                : path.EndsWith(".gguf", StringComparison.OrdinalIgnoreCase) ? TaskNames(Sharplight.Import.Gguf.GgufRecognitionTasks.ForFile(path))
+                : [];
             var capabilities = tasks.Count > 0 ? ModelCapabilities.Vision | ModelCapabilities.TextRecognition : ModelCapabilities.None;
             return new InspectedModel(capabilities, null, null, kind, KindInferred: true, Precompiled: [], tasks);
         }
