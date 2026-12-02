@@ -17,7 +17,7 @@ internal static class DiffusersFolder
     /// <param name="path">A directory.</param>
     public static bool IsFolder(string path)
         => Directory.Exists(path) && File.Exists(Path.Combine(path, "vae", "config.json"))
-           && (File.Exists(Path.Combine(path, "unet", "config.json")) || FluxFolder.IsFolder(path) || WanFolder.IsFolder(path) || LtxFolder.IsFolder(path) || HunyuanVideoFolder.IsFolder(path)
+           && (File.Exists(Path.Combine(path, "unet", "config.json")) || FluxFolder.IsFolder(path) || WanFolder.IsFolder(path) || LtxFolder.IsFolder(path) || HunyuanVideoFolder.IsFolder(path) || CogVideoXFolder.IsFolder(path)
                || Sd3Folder.IsFolder(path) || ChromaFolder.IsFolder(path) || ZImageFolder.IsFolder(path) || QwenImageFolder.IsFolder(path) || QwenImage21Folder.IsFolder(path) || Flux2Folder.IsFolder(path)
                || Krea2Folder.IsFolder(path) || StableAudioFolder.IsFolder(path));
 
@@ -84,6 +84,11 @@ internal static class DiffusersFolder
         if (HunyuanVideoFolder.IsFolder(path))
         {
             return HunyuanVideoFolder.Open(path);
+        }
+
+        if (CogVideoXFolder.IsFolder(path))
+        {
+            return CogVideoXFolder.Open(path);
         }
 
         // The SDXL refiner has only the second encoder (OpenCLIP bigG with its projection) and its tokenizer.
