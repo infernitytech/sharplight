@@ -101,9 +101,9 @@ public sealed class LatentDiffusionAdapter : IModelAdapter
             throw new NotSupportedException($"The ControlNet is an SD3 ControlNet, not one for {src.Get(CanonicalKeys.Name, src.Architecture)} (a UNet model).");
         }
 
-        if (ControlNetHyperParameters.IsPresent(src))
+        var controls = ControlNetHyperParameters.ReadAll(src);
+        foreach (var control in controls)
         {
-            var control = ControlNetHyperParameters.Read(src);
             if (control.UNet.ContextDim != unet.ContextDim || control.UNet.BlockChannels.Length != unet.BlockChannels.Length
                 || control.UNet.ClassEmbeddingInput != unet.ClassEmbeddingInput)
             {
@@ -111,8 +111,11 @@ public sealed class LatentDiffusionAdapter : IModelAdapter
                     + $"is not for {src.Get(CanonicalKeys.Name, src.Architecture)} ({unet.BlockChannels.Length} levels, {unet.ContextDim}-wide): SD 1.x ControlNets "
                     + "condition SD 1.x UNets, SDXL ControlNets SDXL UNets.");
             }
+        }
 
-            graphs[DiffusionGraphs.DenoiseControl] = UNetGraphBuilder.Build(src.Weight, unet, latentHeight, latentWidth, text.ContextLength, control);
+        if (controls.Count > 0)
+        {
+            graphs[DiffusionGraphs.DenoiseControl] = UNetGraphBuilder.Build(src.Weight, unet, latentHeight, latentWidth, text.ContextLength, controls);
         }
 
         if (secondText is not null)
@@ -137,7 +140,9 @@ public sealed class LatentDiffusionAdapter : IModelAdapter
             SourceMetadata = src.Metadata,
             OwnedResources = src.OwnedResources,
             Attachments = attachments,
-            Description = DiffusionAddOns.WithAddOns(Describe(src, unet, vae, text, secondText is not null, attachments.Count > 0), graphs),
+            // A multi-ControlNet set (diffusers' MultiControlNetModel) takes its K conditions per batch row; one ControlNet keeps the plain form.
+            Description = DiffusionAddOns.WithAddOns(Describe(src, unet, vae, text, secondText is not null, attachments.Count > 0), graphs,
+                controls.Count > 1 ? [.. controls.Select(c => (c.KeyPrefix, 0))] : [], perRow: true),
         };
     }
 

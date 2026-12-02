@@ -3056,7 +3056,7 @@ no new ops were needed), and Core's latent-diffusion pipeline runs them with hos
 | Qwen-Image 2.1 image editing, Lumina-Image-2.0, HiDream, AuraFlow, MiniMax-H3-Image | - | missing (recognized in GGUF and safetensors single files and rejected as "Not supported yet: ... (diffusion transformer)") | the graph contract (`DiffusionGraphs`), the description, the flow sampler and the companion-file loading are kind-generic |
 | LoRA | kohya-ss (SD 1.x diffusers names, SDXL SGM names, FLUX original names), diffusers / PEFT, ComfyUI `.safetensors`; LyCORIS (LoCon, LoHa, LoKr, Tucker cores, full diffs) and DoRA since 2026-11-26 | **supported** for SD 1.x / 2.x / XL, SD3 / SD3.5, FLUX.1, FLUX.2, Chroma, Qwen-Image, Z-Image, Krea 2 (merged at load, role `lora[@scale]`, several at once; SD3 / Z-Image / FLUX.2 since 2026-12-02, #18) | [below](#lora), [LyCORIS / DoRA](#lycoris) |
 | TAESD tiny autoencoders (madebyollin/taesd, taesdxl, taesd3, taef1) | diffusers `AutoencoderTiny` folder / file, the original `taesd*_decoder` / `_encoder` files | **supported since 2026-11-26** (role `tiny-vae`: full-size previews, optional fast decode / encode; SD 1.x / 2.x / XL, SD3, FLUX.1, Chroma, Z-Image) | [below](#taesd) |
-| ControlNet (SD 1.x / 2.x / XL; lllyasviel/control_v11p_sd15_canny, diffusers/controlnet-canny-sdxl-1.0) | diffusers `ControlNetModel` folder, the original `control_model.*` files (`.pth` / `.safetensors`) | **supported since 2026-11-26** (role `controlnet`: a control image with scale and start / end) | [below](#controlnet) |
+| ControlNet (SD 1.x / 2.x / XL; lllyasviel/control_v11p_sd15_canny, diffusers/controlnet-canny-sdxl-1.0) | diffusers `ControlNetModel` folder, the original `control_model.*` files (`.pth` / `.safetensors`) | **supported since 2026-11-26** (role `controlnet`: a control image with scale and start / end; multi-ControlNet since 2026-12-02, #841: roles `controlnet:2`, ..., tiny checks only) | [below](#controlnet) |
 | FLUX.1 ControlNet (InstantX layout, e.g. InstantX/FLUX.1-dev-Controlnet-Canny) | diffusers `FluxControlNetModel` folder or file | **supported since 2026-12-02** (role `controlnet` on FLUX.1 models) | [below](#flux-controlnet) |
 | FLUX.1 union ControlNet (InstantX/FLUX.1-dev-Controlnet-Union, Shakker-Labs Union-Pro), XLabs ControlNet (XLabs-AI/flux-controlnet-*-v3), multi-ControlNet | diffusers `FluxControlNetModel` folder or file; XLabs' original single files | **supported since 2026-12-02** (#721: `ImageGenerationOptions.ControlMode`, roles `controlnet:2`, ..., `ImageGenerationRequest.Controls`; tiny checks only) | [below](#flux-controlnet-kinds) |
 | SD3 / SD3.5 ControlNet (InstantX/SD3-Controlnet-Canny / -Pose / -Tile, stabilityai/stable-diffusion-3.5-large-controlnet-{canny,depth,blur}, alimama-creative/SD3-Controlnet-Inpainting), multi-ControlNet | diffusers `SD3ControlNetModel` folder or file | **supported since 2026-12-02** (#784: role `controlnet` on SD3 models, roles `controlnet:2`, ...; inpainting ControlNet #842; tiny checks only) | [below](#sd3-controlnet) |
@@ -3736,8 +3736,24 @@ Verification (tools/make-controlnet-references.py: diffusers' StableDiffusionCon
 (Vulkan, CUDA) relative RMS for control_v11p_sd15_canny with SD 1.5, 1.4e-6 / 7e-6 for diffusers/controlnet-canny-sdxl-1.0 (fp16 files) with
 SDXL base; whole images: SD 1.5 + Canny (512×768, guidance 7.5, scale 1) **82.8 dB** (Vulkan) / **83.1 dB** (CUDA), SDXL + Canny (768×1152,
 guidance 5, scale 0.5, the model card's) **60.6 dB** / **59.7 dB**. The original `control_v11p_sd15_canny.pth` maps to exactly the diffusers folder's weights and configuration. The
-`.slm` round trip keeps the ControlNet and rebuilds it for the control image's size. Not done: multi-ControlNet, guess mode, the union / XS
+`.slm` round trip keeps the ControlNet and rebuilds it for the control image's size. Not done: guess mode, the union / XS
 ControlNets (SD3 ControlNets: [below](#sd3-controlnet)), T2I adapters, a preprocessor (the control image is given).
+
+Multi-ControlNet (2026-12-02, #841; diffusers' `MultiControlNetModel` in `StableDiffusionControlNetPipeline` / `StableDiffusionXLControlNetPipeline`):
+further ControlNets by roles `controlnet:2`, `controlnet:3`, ... (renamed under `controlnet2.`, ... by `DiffusionAddOns.Merge`, as for FLUX.1;
+`ControlNetHyperParameters.ReadAll`). `denoise_control` then runs each ControlNet on its own control image with its own scale and sums the
+residuals: `control_image` is [N, 3·K, H, W] (each batch row's K images, channels concatenated) and `control_scale` [N, K]; one ControlNet keeps
+the old [N, 3, H, W] / [N] inputs, so older packages load unchanged. Component config `controlNets` = K with `controlPerRow` true (conditions per
+batch row, every row of a guided step sees all of them). `ImageGenerationRequest.Controls`: condition k runs ControlNet k, ControlNets without a
+condition idle at scale 0; more conditions than ControlNets, or several conditions for one UNet ControlNet, are refused. Each `ControlCondition`
+may carry its own `Start` / `End` (diffusers' per-net `control_guidance_start` / `_end`; FLUX.1 and SD3 take them too). The ControlNets of a set
+must embed their control images at the same resolution (true of every released SD ControlNet).
+
+Verification (tools/make-tiny-multi-controlnet-references.py: two random ControlNets `ControlNetModel.from_unet` + noise on the tiny SD 1.5
+pipeline, 128×64, Euler, 4 steps, guidance 6; `TinyMultiControlNetTests`): one `denoise_control` evaluation with both ControlNets (2 rows, per-row
+scales [0.8, 0.6] / [0.4, 1.2]) within 9.7e-7 (CPU) / 8.7e-7 (Vulkan llvmpipe) relative RMS; whole images against diffusers: the first ControlNet
+alone 92 / 89 dB, the pair (0.8 + 0.6) 89 / 89 dB, the pair with step ranges [0, 0.5] and [0.25, 1] 87 / 89 dB (CPU / llvmpipe); the other
+references are 22-36 dB away. The `.slm` round trip keeps both. NVIDIA GPUs (CUDA, Vulkan) and real SD 1.5 / SDXL ControlNet pairs: not run yet.
 
 <a id="flux-controlnet"></a>
 FLUX.1 ControlNets (2026-12-02, #18): diffusers' `FluxControlNetModel` (the InstantX layout: InstantX/FLUX.1-dev-Controlnet-Canny, ...; folder or
@@ -3794,7 +3810,7 @@ More FLUX.1 ControlNet kinds (2026-12-02, #721):
   a `.slm` keeps them. `ImageGenerationRequest.Controls` lists the conditions (image, own `Scale` / `Mode`); condition k runs ControlNet k
   (ControlNets without a condition idle at scale 0) or, with one ControlNet, each condition runs it (adapter dimension `controls`: the graph
   is rebuilt for that many passes). Residuals are summed over the conditions; start / end apply to all. Component config `controlNets`,
-  `controlModes`. A set may not mix XLabs and latent ControlNets (diffusers decides by the first net), several UNet ControlNets are refused.
+  `controlModes`. A set may not mix XLabs and latent ControlNets (diffusers decides by the first net). UNet sets: [above](#controlnet) (#841).
   diffusers quirk: with one net and several images, scalar `control_guidance_start` / `_end` give one keep entry per net and its `zip` drops
   every image after the first; the reference passes them per image (the engine always applies every condition).
 
