@@ -25553,15 +25553,18 @@
       "companions": [],
       "verification": {
         "reference": "transformers",
-        "summary": "codes token-exact at 6 kbps; decoder \u003C 1e-3 relative RMS",
+        "summary": "codes token-exact at 6 and 24 kbps (0 of 6000 / 24000 differ); decoder from the reference codes within 8e-7 relative RMS (CPU, Vulkan, CUDA)",
         "providers": [
           "CPU",
-          "Vulkan"
+          "Vulkan",
+          "CUDA"
         ],
-        "date": "2026-11-16",
-        "tests": []
+        "date": "2026-12-02",
+        "tests": [
+          "Sharplight.AudioModels.Tests.EncodecTests"
+        ]
       },
-      "notes": "48 kHz model rejected; at 24 kbps up to 0.1 % of codes differ (near ties)",
+      "notes": "48 kHz model rejected; at 24 kbps the test allows up to 0.1 % of the codes to differ (near ties between entries of the deep stages)",
       "doc": [
         {
           "section": "6",
@@ -25626,13 +25629,16 @@
       "companions": [],
       "verification": {
         "reference": "transformers",
-        "summary": "codes token-exact, decoded audio \u003C 1e-3",
+        "summary": "codes token-exact (3870 of 3870), decoded audio within 8e-7 relative RMS (CPU, Vulkan, CUDA)",
         "providers": [
           "CPU",
-          "Vulkan"
+          "Vulkan",
+          "CUDA"
         ],
-        "date": "2026-11-16",
-        "tests": []
+        "date": "2026-12-02",
+        "tests": [
+          "Sharplight.AudioModels.Tests.DacTests"
+        ]
       },
       "doc": [
         {
@@ -25698,13 +25704,16 @@
       "companions": [],
       "verification": {
         "reference": "transformers",
-        "summary": "codes token-exact for 8 and 32 stages",
+        "summary": "codes token-exact for 8 and 32 stages, decoded audio within 2e-6 relative RMS (CPU, Vulkan, CUDA)",
         "providers": [
           "CPU",
-          "Vulkan"
+          "Vulkan",
+          "CUDA"
         ],
-        "date": "2026-11-16",
-        "tests": []
+        "date": "2026-12-02",
+        "tests": [
+          "Sharplight.AudioModels.Tests.MimiTests"
+        ]
       },
       "doc": [
         {
@@ -25829,13 +25838,16 @@
       "companions": [],
       "verification": {
         "reference": "onnxruntime, silero-vad",
-        "summary": "probabilities within 1e-3 of onnxruntime, segments identical",
+        "summary": "frame probabilities within 4e-6 of onnxruntime, segments identical to get_speech_timestamps on two clips (CPU, Vulkan, CUDA)",
         "providers": [
           "CPU",
-          "Vulkan"
+          "Vulkan",
+          "CUDA"
         ],
-        "date": "2026-11-16",
-        "tests": []
+        "date": "2026-12-02",
+        "tests": [
+          "Sharplight.AudioModels.Tests.SileroVadTests"
+        ]
       },
       "notes": "8 kHz branch not imported; also used to pre-segment long speech recognition",
       "doc": [
@@ -25844,6 +25856,396 @@
           "cells": {
             "repositories": "snakers4/silero-vad (16 kHz ONNX)",
             "kind": "voice activity"
+          }
+        }
+      ]
+    },
+    {
+      "id": "clap-htsat-unfused",
+      "name": "CLAP HTS-AT unfused",
+      "kind": "audio-embedding",
+      "family": "CLAP",
+      "architecture": "clap",
+      "level": "verified",
+      "license": "apache-2.0",
+      "gated": false,
+      "publisher": {
+        "name": "LAION",
+        "countryOfOrigin": "DE",
+        "url": "https://laion.ai"
+      },
+      "tags": [],
+      "variants": [
+        {
+          "id": "f32-pt",
+          "label": "F32 PyTorch",
+          "format": "pytorch",
+          "quantization": "F32",
+          "recommended": true,
+          "memoryBytes": 1109357891,
+          "companions": [],
+          "repository": "laion/clap-htsat-unfused",
+          "revision": "8fa0f1c6d0433df6e97c127f64b2a1d6c0dcda8a",
+          "include": [
+            "config.json",
+            "pytorch_model.bin",
+            "preprocessor_config.json",
+            "merges.txt",
+            "vocab.json",
+            "tokenizer.json",
+            "tokenizer_config.json",
+            "special_tokens_map.json"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "config.json",
+              "size": 5390,
+              "gitOid": "70624c940dc3d35b36bc9de57ee5a958c86e032a"
+            },
+            {
+              "path": "pytorch_model.bin",
+              "size": 614525833,
+              "sha256": "1cd3c601bc4afe0fa87be3de4c13dd2cfadd249fac1e29acf74a9b296c3219bb"
+            },
+            {
+              "path": "preprocessor_config.json",
+              "size": 541,
+              "gitOid": "e8636819eeb1b19f1e5b6f572eca1a101144062e"
+            },
+            {
+              "path": "merges.txt",
+              "size": 456356,
+              "gitOid": "6636bda4a1fd7a63653dffb22683b8162c8de956"
+            },
+            {
+              "path": "vocab.json",
+              "size": 798293,
+              "gitOid": "4ebe4bb3f3114daf2e4cc349f24873a1175a35d7"
+            },
+            {
+              "path": "tokenizer.json",
+              "size": 2108746,
+              "gitOid": "99f518e1ee65361b4d772c6f805508dbf30cfd8b"
+            },
+            {
+              "path": "tokenizer_config.json",
+              "size": 384,
+              "gitOid": "058e2e071e2a76af9dc9a10940053477ce8329d3"
+            },
+            {
+              "path": "special_tokens_map.json",
+              "size": 280,
+              "gitOid": "d5698132694f4f1bcff08fa7d937b1701812598e"
+            }
+          ]
+        }
+      ],
+      "companions": [],
+      "verification": {
+        "reference": "transformers",
+        "summary": "audio embedding within 3e-6 and text embeddings within 3e-6 relative RMS of ClapModel, zero-shot logits within 1e-4 (10 s of jfk.wav at 48 kHz, five labels; CPU, Vulkan, CUDA)",
+        "providers": [
+          "CPU",
+          "Vulkan",
+          "CUDA"
+        ],
+        "date": "2026-12-02",
+        "tests": [
+          "Sharplight.AudioModels.Tests.ClapTests"
+        ]
+      },
+      "notes": "Audio and text embeddings (512 dimensions) and zero-shot audio classification, \u0060IAudioEmbedder\u0060. 10 s clips at 48 kHz: shorter audio is repeated and padded, longer audio is cut or averaged over clips. The fusion variants (laion/clap-htsat-fused, larger_clap_*) are rejected. The checkpoint\u0027s pytorch_model.bin is read directly (no pickled code runs).",
+      "doc": [
+        {
+          "section": "6",
+          "cells": {
+            "repositories": "laion/clap-htsat-unfused",
+            "kind": "audio embedding (zero-shot tagging)"
+          }
+        }
+      ]
+    },
+    {
+      "id": "musicgen-small",
+      "name": "MusicGen small",
+      "kind": "music-generation",
+      "family": "MusicGen",
+      "architecture": "musicgen",
+      "level": "verified",
+      "license": "cc-by-nc-4.0",
+      "gated": false,
+      "publisher": {
+        "name": "Meta",
+        "countryOfOrigin": "US",
+        "url": "https://ai.meta.com"
+      },
+      "tags": [],
+      "variants": [
+        {
+          "id": "f32-safetensors",
+          "label": "F32 safetensors",
+          "format": "safetensors",
+          "quantization": "F32",
+          "recommended": true,
+          "memoryBytes": 3121744565,
+          "companions": [],
+          "repository": "facebook/musicgen-small",
+          "revision": "4c8334b02c6ec4e8664a91979669a501ec497792",
+          "include": [
+            "config.json",
+            "generation_config.json",
+            "model.safetensors",
+            "preprocessor_config.json",
+            "special_tokens_map.json",
+            "spiece.model",
+            "tokenizer.json",
+            "tokenizer_config.json"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "config.json",
+              "size": 7866,
+              "gitOid": "9664ce3a7ca28d1084f10413971b54481198589a"
+            },
+            {
+              "path": "generation_config.json",
+              "size": 224,
+              "gitOid": "45e996eaadd56e1cdaab46cb5e97d295541d40a3"
+            },
+            {
+              "path": "model.safetensors",
+              "size": 2364427288,
+              "sha256": "1bdc99d43eb6c775967df24b65b0a9f847c0907e95664698d93b5a1c35f5090d"
+            },
+            {
+              "path": "preprocessor_config.json",
+              "size": 275,
+              "gitOid": "296a202be3a7ff052df56d1639995608e4f075f0"
+            },
+            {
+              "path": "special_tokens_map.json",
+              "size": 2201,
+              "gitOid": "2c19eb6e3b583f52d34b903b5978d3d30b6b7682"
+            },
+            {
+              "path": "spiece.model",
+              "size": 791656,
+              "sha256": "d60acb128cf7b7f2536e8f38a5b18a05535c9e14c7a355904270e15b0945ea86"
+            },
+            {
+              "path": "tokenizer.json",
+              "size": 2422095,
+              "gitOid": "698d7a6a181bc68bbeb97703edc841c911e39a0c"
+            },
+            {
+              "path": "tokenizer_config.json",
+              "size": 2366,
+              "gitOid": "7e32cb31870e521addd427d5f5198e43e03a0473"
+            }
+          ]
+        }
+      ],
+      "companions": [],
+      "verification": {
+        "reference": "transformers",
+        "summary": "greedy codes with classifier-free guidance 3 token-exact against MusicgenForConditionalGeneration.generate (57 frames, 228 codes), decoded 32 kHz audio within 2e-6 relative RMS (CPU, Vulkan, CUDA)",
+        "providers": [
+          "CPU",
+          "Vulkan",
+          "CUDA"
+        ],
+        "date": "2026-12-02",
+        "tests": [
+          "Sharplight.AudioModels.Tests.MusicGenTests"
+        ]
+      },
+      "notes": "Text to 32 kHz mono music up to 40 s, \u0060IMusicGenerator\u0060: prompt, duration, guidance (default 3), top-k sampling or greedy, seed; streams the audio in windows. medium (same mapping) is not run; stereo and melody models are not implemented.",
+      "licenseNotice": "CC BY-NC 4.0: the MusicGen weights are for non-commercial use only.",
+      "doc": [
+        {
+          "section": "6",
+          "cells": {
+            "repositories": "facebook/musicgen-small",
+            "kind": "music generation"
+          }
+        }
+      ]
+    },
+    {
+      "id": "musicgen-medium",
+      "name": "MusicGen medium",
+      "kind": "music-generation",
+      "family": "MusicGen",
+      "architecture": "musicgen",
+      "level": "verified",
+      "license": "cc-by-nc-4.0",
+      "gated": false,
+      "publisher": {
+        "name": "Meta",
+        "countryOfOrigin": "US",
+        "url": "https://ai.meta.com"
+      },
+      "tags": [],
+      "variants": [
+        {
+          "id": "f32-pt",
+          "label": "F32 PyTorch",
+          "format": "pytorch",
+          "quantization": "F32",
+          "recommended": true,
+          "memoryBytes": 9651357506,
+          "companions": [],
+          "repository": "facebook/musicgen-medium",
+          "revision": "d3bd7b00761b78ad7a8a05145ee31e7832e9916c",
+          "include": [
+            "config.json",
+            "generation_config.json",
+            "pytorch_model.bin",
+            "preprocessor_config.json",
+            "special_tokens_map.json",
+            "spiece.model",
+            "tokenizer.json",
+            "tokenizer_config.json"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "config.json",
+              "size": 7866,
+              "gitOid": "65613fa9c54665fae4c39811ece7720294ba236c"
+            },
+            {
+              "path": "generation_config.json",
+              "size": 224,
+              "gitOid": "45e996eaadd56e1cdaab46cb5e97d295541d40a3"
+            },
+            {
+              "path": "pytorch_model.bin",
+              "size": 8042351585,
+              "sha256": "b51b0ec25096748bb9a86bf37e41b487024ab2b7077d26cc9e007525f47cd189"
+            },
+            {
+              "path": "preprocessor_config.json",
+              "size": 275,
+              "gitOid": "296a202be3a7ff052df56d1639995608e4f075f0"
+            },
+            {
+              "path": "special_tokens_map.json",
+              "size": 2201,
+              "gitOid": "2c19eb6e3b583f52d34b903b5978d3d30b6b7682"
+            },
+            {
+              "path": "spiece.model",
+              "size": 791656,
+              "sha256": "d60acb128cf7b7f2536e8f38a5b18a05535c9e14c7a355904270e15b0945ea86"
+            },
+            {
+              "path": "tokenizer.json",
+              "size": 2422095,
+              "gitOid": "698d7a6a181bc68bbeb97703edc841c911e39a0c"
+            },
+            {
+              "path": "tokenizer_config.json",
+              "size": 2366,
+              "gitOid": "7e32cb31870e521addd427d5f5198e43e03a0473"
+            }
+          ]
+        }
+      ],
+      "companions": [],
+      "verification": {
+        "reference": "transformers",
+        "summary": "greedy codes with classifier-free guidance 3 token-exact against MusicgenForConditionalGeneration.generate (57 frames, 228 codes), decoded 32 kHz audio within 4e-6 relative RMS (CPU, Vulkan, CUDA)",
+        "providers": [
+          "CPU",
+          "Vulkan",
+          "CUDA"
+        ],
+        "date": "2026-12-02",
+        "tests": [
+          "Sharplight.AudioModels.Tests.MusicGenTests"
+        ]
+      },
+      "notes": "1.5 B decoder (48 layers, width 1536) over the same T5 encoder and EnCodec 32 kHz codec as small; text to 32 kHz mono music up to 40 s, \u0060IMusicGenerator\u0060. The checkpoint\u0027s pytorch_model.bin (8 GB, f32) is read directly (no pickled code runs); the audiocraft state_dict.bin files are not used.",
+      "licenseNotice": "CC BY-NC 4.0: the MusicGen weights are for non-commercial use only.",
+      "doc": [
+        {
+          "section": "6",
+          "cells": {
+            "repositories": "facebook/musicgen-medium",
+            "kind": "music generation"
+          }
+        }
+      ]
+    },
+    {
+      "id": "htdemucs",
+      "name": "Demucs v4 (htdemucs)",
+      "kind": "audio-separation",
+      "family": "Demucs",
+      "architecture": "demucs",
+      "level": "verified",
+      "license": "mit",
+      "gated": false,
+      "publisher": {
+        "name": "Meta",
+        "countryOfOrigin": "US",
+        "url": "https://github.com/facebookresearch/demucs"
+      },
+      "tags": [],
+      "variants": [
+        {
+          "id": "f32-safetensors",
+          "label": "F32 safetensors (conversion)",
+          "format": "safetensors",
+          "quantization": "F32",
+          "recommended": true,
+          "memoryBytes": 595845823,
+          "companions": [],
+          "repository": "KeighBee/demucs",
+          "revision": "61d79b20abf7d84d3480ebbb94db4c4c09ec45df",
+          "include": [
+            "config.json",
+            "model.safetensors"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "config.json",
+              "size": 1501,
+              "gitOid": "0b05c1850109f28918fdc46756e70bdb0ad3cb1a"
+            },
+            {
+              "path": "model.safetensors",
+              "size": 167993600,
+              "sha256": "35c75b75f04e59d382e338566948f4336fa07962cdeeb7e9314f016910478038"
+            }
+          ]
+        }
+      ],
+      "companions": [],
+      "verification": {
+        "reference": "demucs",
+        "summary": "stems of a 10 s stereo mix against the demucs package\u0027s apply_model (overlap 0.25, no shifts) with the same weights: SDR 81-128 dB (Vulkan, CUDA) / 49-109 dB (CPU) on every stem and channel",
+        "providers": [
+          "CPU",
+          "Vulkan",
+          "CUDA"
+        ],
+        "date": "2026-12-02",
+        "tests": [
+          "Sharplight.AudioModels.Tests.DemucsTests"
+        ]
+      },
+      "notes": "Four stems (drums, bass, other, vocals) at 44.1 kHz stereo, \u0060IAudioSeparator\u0060; 7.8 s segments with 25 % overlap and a triangular cross-fade. No Wiener filtering, no shifts, no fine-tuned bag (htdemucs_ft) or 6-stem models. KeighBee/demucs is a third-party safetensors conversion of Meta\u0027s htdemucs state dict (MIT) with the constructor arguments as config.json; the original .th pickle is not read.",
+      "doc": [
+        {
+          "section": "6",
+          "cells": {
+            "repositories": "KeighBee/demucs (htdemucs)",
+            "kind": "source separation"
           }
         }
       ]

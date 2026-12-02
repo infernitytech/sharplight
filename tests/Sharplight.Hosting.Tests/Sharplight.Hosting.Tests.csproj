@@ -13,5 +13,7 @@
     <ProjectReference Include="../../src/Sharplight/Sharplight.csproj" />
     <ProjectReference Include="../../samples/Sharplight.Samples.Common/Sharplight.Samples.Common.csproj" />
     <ProjectReference Include="../../src/Sharplight.Hosting/Sharplight.Hosting.csproj" />
+    <!-- CudaDeviceLossHostingTests (#690): a hosted model on a real CUDA GPU. -->
+    <ProjectReference Include="../../src/Sharplight.Cuda/Sharplight.Cuda.csproj" />
   </ItemGroup>
 </Project>

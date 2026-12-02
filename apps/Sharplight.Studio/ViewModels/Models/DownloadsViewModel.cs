@@ -109,6 +109,12 @@ internal sealed partial class DownloadsViewModel : ObservableObject
         Persist();
     }
 
+    /// <summary>Raised when the user asks to browse models from the empty queue (the page shows Discover).</summary>
+    public event EventHandler? DiscoverRequested;
+
+    [RelayCommand]
+    private void BrowseModels() => DiscoverRequested?.Invoke(this, EventArgs.Empty);
+
     [RelayCommand]
     private void ClearFinished()
     {

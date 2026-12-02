@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Sharplight.Architectures;
 using Sharplight.Models;
 
 namespace Sharplight.Import.HuggingFace;
@@ -12,6 +13,11 @@ namespace Sharplight.Import.HuggingFace;
 /// (<c>num_target_layers</c>, the target's final-norm output): those are kept as they are. DFlash2 adds the convolutions
 /// (<c>conv_kernel_size</c>, <c>conv_group_size</c>) and the selector (<c>selector_rank</c>, <c>selector_top_k</c>,
 /// <c>selector_softcap_mode</c>); <c>final_logit_softcapping</c> caps the selector's logits, or with <c>after_correction</c> its scores.
+/// DSpark drafters on the plain backbone (#558; <c>Qwen3DSparkModel</c> as deepseek-ai's <c>dspark_*_block7</c>, speculators'
+/// <c>DSparkDraftModel</c> with its <c>transformer_layer_config</c> and <c>aux_hidden_state_layer_ids</c>, which already are layer-input ids) add
+/// the vanilla Markov head (<c>markov_head.markov_w{1,2}</c>), the confidence head (<c>confidence_head.proj</c>) and a reduced vocabulary
+/// (<c>d2t</c> offsets, <c>draft_vocab_size</c>); <c>sample_from_anchor</c> defaults as llama.cpp's converter (true unless the config is a
+/// speculators / EAGLE-3-style export). As llama.cpp, a full-vocabulary drafter's own <c>lm_head</c> is dropped in favour of its target's.
 /// </summary>
 internal sealed class DflashHfMapping : IHfArchitectureMapping
 {
@@ -32,8 +38,23 @@ internal sealed class DflashHfMapping : IHfArchitectureMapping
 
     /// <summary>Whether <paramref name="c"/> describes a DFlash drafter (its class name, or a <c>dflash_config</c> block).</summary>
     internal static bool IsDrafter(HfConfig c)
-        => c.Architectures.Any(a => a is "DFlashDraftModel" or "DFlash2DraftModel")
+        => c.Architectures.Any(a => a is "DFlashDraftModel" or "DFlash2DraftModel") || IsDspark(c)
             || (c.Root.TryGetProperty("dflash_config", out var d) && d.ValueKind == JsonValueKind.Object);
+
+    /// <summary>Whether <paramref name="c"/> is a DSpark drafter on the plain (Qwen3-style) backbone (llama.cpp's <c>DSparkModel</c> classes).</summary>
+    internal static bool IsDspark(HfConfig c)
+        => c.Architectures.Any(a => a is "Qwen3DSparkModel" or "DSparkDraftModel" or "DSparkSpeculator" or "Lfm2DSparkDraftModel" or "LingDSparkModel")
+            || c.GetString("speculators_model_type") == "dspark";
+
+    /// <summary>The DSpark pending row is a prediction slot: the config's <c>sample_from_anchor</c>, else true except for speculators / EAGLE-3-style exports.</summary>
+    private static bool SampleFromAnchor(HfConfig c)
+        => c.Root.TryGetProperty("sample_from_anchor", out var s) && s.ValueKind is JsonValueKind.True or JsonValueKind.False
+            ? s.ValueKind == JsonValueKind.True
+            : !c.Root.TryGetProperty("transformer_layer_config", out _) && !c.Root.TryGetProperty("aux_hidden_state_layer_ids", out _);
+
+    // A reduced draft vocabulary: draft_vocab_size below vocab_size.
+    private static bool ReducedVocabulary(HfConfig c)
+        => c.GetInt("draft_vocab_size") is { } draft && c.GetInt("vocab_size") is { } vocab && draft < vocab;
 
     private static JsonElement? DflashConfig(HfConfig c)
         => c.Root.TryGetProperty("dflash_config", out var d) && d.ValueKind == JsonValueKind.Object ? d : null;
@@ -61,12 +82,23 @@ internal sealed class DflashHfMapping : IHfArchitectureMapping
         {
             yield return $"DFlash hidden activation '{act}' is not supported.";
         }
+
+        if (IsDspark(c) && c.GetString("markov_head_type") is { } markov && markov != "vanilla")
+        {
+            yield return $"DSpark Markov head type '{markov}' is not supported (only 'vanilla').";
+        }
     }
 
     // target_layer_ids from dflash_config, else the root.
     private static int[] TargetLayerIds(HfConfig c)
     {
         JsonElement? ids = DflashConfig(c) is { } d && d.TryGetProperty("target_layer_ids", out var nested) ? nested : c.Get("target_layer_ids");
+        if (ids is null && c.Get("aux_hidden_state_layer_ids") is { ValueKind: JsonValueKind.Array } aux)
+        {
+            // speculators: layer-input ids (llama.cpp's converter subtracts 1 and its DFlash base adds it back).
+            return [.. aux.EnumerateArray().Select(e => e.GetInt32() - 1)];
+        }
+
         return ids is { ValueKind: JsonValueKind.Array } array ? [.. array.EnumerateArray().Select(e => e.GetInt32())] : [];
     }
 
@@ -108,6 +140,11 @@ internal sealed class DflashHfMapping : IHfArchitectureMapping
         if ((HfMappingHelpers.OptionalNumber(d, "mask_token_id") ?? c.GetInt("mask_token_id")) is { } mask)
         {
             md[a + "mask_token_id"] = (int)mask;
+        }
+
+        if (IsDspark(c))
+        {
+            md[a + "sample_from_anchor"] = SampleFromAnchor(c);
         }
 
         // Sliding layers: layer_types with use_sliding_window, or every layer with dflash_config.use_swa (llama.cpp's converter).
@@ -171,6 +208,11 @@ internal sealed class DflashHfMapping : IHfArchitectureMapping
         ["candidate_selector.predecessor_codebook"] = "selector.predecessor.weight",
         ["candidate_selector.successor_codebook"] = "selector.successor.weight",
         ["candidate_selector.hidden_projection.weight"] = "selector.hidden.weight",
+        ["markov_head.markov_w1.weight"] = "markov.w1.weight",
+        ["markov_head.markov_w2.weight"] = "markov.w2.weight",
+        ["markov_head.markov_w2.bias"] = "markov.w2.bias",
+        ["confidence_head.proj.weight"] = "confidence.weight",
+        ["confidence_head.proj.bias"] = "confidence.bias",
     };
 
     private static readonly Dictionary<string, string> s_layer = new(StringComparer.Ordinal)
@@ -197,9 +239,21 @@ internal sealed class DflashHfMapping : IHfArchitectureMapping
     public IReadOnlyDictionary<string, WeightInfo> MapWeights(HfConfig c, IReadOnlyDictionary<string, SafetensorsTensor> tensors, HuggingFaceImportOptions options)
     {
         var weights = new Dictionary<string, WeightInfo>(StringComparer.Ordinal);
+        bool dspark = IsDspark(c);
         foreach (var (name, tensor) in tensors)
         {
             string local = name.StartsWith("model.", StringComparison.Ordinal) ? name["model.".Length..] : name;
+            if (dspark && local == "d2t")
+            {
+                weights["draft_to_target"] = Eagle3HfMapping.AbsoluteTargetIds(tensor.ToWeightInfo());
+                continue;
+            }
+
+            if (dspark && (local == "t2d" || (local == "lm_head.weight" && !ReducedVocabulary(c))))
+            {
+                continue;   // the inverse map; a full-vocabulary head is the target's (llama.cpp's converter drops it)
+            }
+
             string? canonical = s_global.GetValueOrDefault(local);
             if (canonical is null && local.StartsWith("layers.", StringComparison.Ordinal))
             {
@@ -219,6 +273,11 @@ internal sealed class DflashHfMapping : IHfArchitectureMapping
             var info = tensor.ToWeightInfo();
             weights[canonical] = info.Shape.Rank <= 1 || canonical.EndsWith(".conv.base", StringComparison.Ordinal)
                 ? HfTransforms.ToF32(info, canonical) : info.As(canonical);
+        }
+
+        if (weights.GetValueOrDefault("markov.w1.weight") is { } w1 && weights.GetValueOrDefault("draft_to_target") is { } map)
+        {
+            weights[DflashDraftHead.MarkovDraftRowsWeight] = DflashDraftHead.MarkovDraftRows(w1, map);
         }
 
         var ropeDim = DecoderHfMapping.RopeDim(c, c.GetInt("head_dim") ?? c.GetInt("hidden_size")!.Value / c.GetInt("num_attention_heads")!.Value);

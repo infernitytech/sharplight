@@ -1137,8 +1137,38 @@ two-stage contract ([model-format.md](model-format.md#two-stage-precompilation))
   from the pipelines it uses. Core, Hosting and the store know nothing of Metal: the device uses `ArtifactStore.EntriesFor` with
   its own target. `SHARPLIGHT_MTL_ARCHIVE_STORE=0` turns lookups and saves off; disabling `kernel_binaries` does too. CI checks it
   with `PipelinesCompiledAtLoadAreStoredForTheNextProcess` and `ADamagedStoredArchiveIsRejectedAndReplaced` (Metal unit tests).
-  The merge logic runs on any OS: `PipelineArchiveRecorderTests`. Load times on a real Mac are still to be measured, by the
-  customer.
+  The merge logic runs on any OS: `PipelineArchiveRecorderTests`. Checked on the Mac mini in #680 (below); the customer's M1 Pro
+  load times are still open.
+- **Archive in the artifact store, measured on the Mac mini (#680).** Apple M6, macOS 27.2.1 (26B131), no Metal toolchain.
+  `Sharplight.Metal.Tests` (cold `SHARPLIGHT_COMPILATION_CACHE`, as CI's first run, then warm): 55 tests, 0 failed, 2 skipped
+  (`ProviderIsUnavailableOffMacOS`, `PrecompiledMetallibsReplaceTheSourceCompileAtLoad`: no toolchain), exit 0, 31 s cold / 5 s
+  warm, no "Foreground threads were left running". `PipelinesCompiledAtLoadAreStoredForTheNextProcess`: "53 of 53 pipelines from
+  the stored archive (1632 KiB; 53 compiled by the first device)": every pipeline, so the archive add and the lookup agree on the
+  function identity on real hardware. `ADamagedStoredArchiveIsRejectedAndReplaced`
+  and `DeviceStageArchiveServesThePipelinesOfLaterLoads` pass; the suite leaves a `metal.binary.binary-archive.*` set in the cache dir.
+  The CI run was not read (the issue made it optional).
+  New host builds (the customer's case): `samples/Sharplight.Cli` published once, then each "new build" is a fresh copy whose apphost is
+  re-signed ad hoc with its own identifier (`codesign -f -s - -i <unique id>`; every unsigned .NET apphost is otherwise `apphost`),
+  `sharplight <gguf> --provider metal -p hi -n 1` with `SHARPLIGHT_LOAD_TIMING=1`, all copies sharing one artifact store:
+
+  | Run | Qwen3-0.6B Q8_0 (100 pipelines) | Gemma 4 12B QAT q4_0 GGUF (140 pipelines) |
+  |---|---|---|
+  | First copy, empty store (Slang + Metal compile) | `decode` 3.6 s, 100 Slang compiles | `decode` 19.9 s, 140 Slang compiles (19.6 s summed) |
+  | Same copy again | 0.33 s, 100 / 100 from the store | 0.55 s, 140 / 140 from the store |
+  | New re-signed copy, same store | 0.36 s, 100 / 100 from the store | 0.43-1.15 s typical, 140 / 140 from the store, in every one of 12 copies |
+  | New copy, `SHARPLIGHT_MTL_ARCHIVE_STORE=0` | 0.53 s (150 ms pipelines summed) | 1.13 s (876 ms pipelines summed) |
+
+  So a new build of the host makes no Slang compile and finds every pipeline in the stored archive; on this Mac `decode` is then
+  0.4-1.2 s and the process 1.3-2.3 s, inside the 1.3-4 s target. The "cold in program B" effect of the customer (above) did not show
+  here: with the store off, a new copy's pipelines took 0.15 / 0.9 s summed, so Metal's system cache was warm across programs (its
+  directory under `$(getconf DARWIN_USER_CACHE_DIR)com.apple.metal` is per user, not per program, on macOS 27). Whether the archive
+  alone gets an M1 Pro whose cache is cold per program to the target is open: with a cold front end the library compile
+  (`newLibraryWithSource`) still runs and was the whole cold cost in #669; only metallibs (#735) remove it.
+  Noise: the Mac mini was swapping (7-7.5 of 8 GB swap, other agents' jobs) and some runs of new *and* old copies took 3-21 s in
+  `decode`. The new `[load]` timings (`segment built in`, `stored archive opened in`, #680) put that time in the `MetalSegment`
+  constructor (allocation, reset launches, waiting for its kernels), not in opening the archive (9-43 ms) or in kernel
+  compiles, and a copy's first run was not slower than a later one in the last round. Re-measure on an idle Mac before reading
+  a single run.
 - **"Cold in program B once more, then warm for every program" (customer report, unexplained).** Kernels that program A compiled
   were cold again on the first load in a differently signed copy B (9-15 s). After that they were warm for every copy, even
   never-started ones, and the MSL handed to Metal was byte-identical. This fits a system shader cache whose entries are first

@@ -2220,14 +2220,15 @@ public sealed unsafe class CudaSegment : IStreamedSegment, IPartialOutputSegment
             }
         }
 
-        if (_streamDone != 0)
+        // A device whose primary context was reset after a loss (CudaDevice.ContextReset) took these events with it.
+        if (_streamDone != 0 && !_dev.IsDisposed)
         {
             // Copies queued by BeginStreaming without an execution may still be running.
             CudaApi.cuEventSynchronize(_streamDone);
             CudaApi.cuEventDestroy(_streamDone);
         }
 
-        if (_diskCopyDone != 0)
+        if (_diskCopyDone != 0 && !_dev.IsDisposed)
         {
             CudaApi.cuEventDestroy(_diskCopyDone);
         }

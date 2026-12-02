@@ -20,6 +20,7 @@ internal sealed class VulkanProfileDevice : IComputeDevice
     private readonly SpirvCodeGenerator _code;
     /// <summary>Records compilations that come without a model-level cache (graphs built in code) into the artifact store.</summary>
     private readonly CompilationArtifacts _ownArtifacts = new();
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, string> _kernelNames = new(StringComparer.Ordinal);
 
     public VulkanProfileDevice(DeviceProfile profile, DeviceOptions options)
     {
@@ -47,6 +48,12 @@ internal sealed class VulkanProfileDevice : IComputeDevice
         ArtifactTargets = [_code.CreateCodeTarget(Info.Provider)];
     }
 
+    /// <summary>
+    /// Every kernel the device lowered: code-tier entry key (<c>kernel/&lt;hash&gt;</c>) to <c>file:entry</c>, for diagnostics and tests
+    /// that inspect the generated code (#710).
+    /// </summary>
+    internal IReadOnlyDictionary<string, string> KernelNames => _kernelNames;
+
     /// <summary>The persistent artifact store this device's compilations consult and record into.</summary>
     public ArtifactStore? ArtifactStore { get; }
 
@@ -68,6 +75,15 @@ internal sealed class VulkanProfileDevice : IComputeDevice
 
     public long AvailableMemory => Info.TotalMemory;
 
+    /// <summary>
+    /// As on the profiled device: without sparse binding a weight buffer is one allocation of at most <c>max_memory_allocation</c> bytes
+    /// (#747), so precompiling splits the same weights the device's own loads split.
+    /// </summary>
+    public long LargestWeightBuffer
+        => Profile.Properties.GetValueOrDefault("sparse_binding") is "False"
+           && long.TryParse(Profile.Properties.GetValueOrDefault("max_memory_allocation"), System.Globalization.CultureInfo.InvariantCulture, out long max) && max > 0
+            ? max : long.MaxValue;
+
     public OpSupport Supports(Node node) => GraphLowerer.Supports(node);
 
     /// <summary>Lowers the segment and waits for all its kernels; a kernel Slang rejects fails the compilation.</summary>
@@ -76,6 +92,11 @@ internal sealed class VulkanProfileDevice : IComputeDevice
     {
         var cache = options.CacheFor?.Invoke(this) ?? _ownArtifacts.For(this);
         var program = _code.Lower(segment, this, options, cache, out var kernels);
+        foreach (var kernel in kernels)
+        {
+            _kernelNames.TryAdd(SlangCompiler.KernelKeyPrefix + kernel.CacheKey, $"{kernel.Name}:{kernel.EntryPoint}");
+        }
+
         var stopwatch = Stopwatch.StartNew();
         KernelWait.All(kernels, options, Info.Name);
 

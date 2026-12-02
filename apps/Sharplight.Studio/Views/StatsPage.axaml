@@ -76,16 +76,17 @@
       </Border>
 
       <!-- Tiles -->
-      <!-- Clipped: the uniform cells are rounded up to whole pixels, so the last cell (its empty right margin) can end a pixel or two outside the row. -->
-      <ItemsControl ItemsSource="{Binding Tiles}">
+      <!-- One row when wide, two rows of three when narrow (StatsPage.UpdateTileColumns), so no tile is cut off. Clipped: the uniform
+           cells are rounded up to whole pixels, so the last cell can end a pixel or two outside the row. -->
+      <ItemsControl x:Name="TileList" ItemsSource="{Binding Tiles}">
         <ItemsControl.ItemsPanel>
           <ItemsPanelTemplate>
-            <UniformGrid Rows="1" ClipToBounds="True" />
+            <UniformGrid Columns="6" ColumnSpacing="12" RowSpacing="12" ClipToBounds="True" />
           </ItemsPanelTemplate>
         </ItemsControl.ItemsPanel>
         <ItemsControl.ItemTemplate>
           <DataTemplate x:DataType="stvm:StatTile">
-            <Border Classes="card" Margin="0,0,12,0" ToolTip.Tip="{Binding Hint}">
+            <Border Classes="card" ToolTip.Tip="{Binding Hint}">
               <StackPanel Spacing="6">
                 <StackPanel Orientation="Horizontal" Spacing="8">
                   <Border Width="26" Height="26" CornerRadius="8" Background="{DynamicResource AccentSoftBrush}">
@@ -97,7 +98,7 @@
                   <TextBlock Classes="big" Text="{Binding Value}" />
                   <TextBlock Classes="caption" Text="{Binding Unit}" VerticalAlignment="Bottom" Margin="0,0,0,5" />
                 </StackPanel>
-                <TextBlock Classes="caption" Text="{Binding Hint}" TextTrimming="CharacterEllipsis" />
+                <TextBlock Classes="caption" Text="{Binding Hint}" TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis" />
               </StackPanel>
             </Border>
           </DataTemplate>

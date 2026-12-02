@@ -85,32 +85,91 @@ internal sealed unsafe class CudaDevice : IComputeDevice
         Limits = DeviceMemoryLimits.For(options);
         _budget = options.MemoryBudget ?? DeviceMemoryLimits.Apply(info.TotalMemory, Limits.DeviceMemory);
         _blas = new Lazy<CudaBlas?>(() => CudaBlas.TryCreate(this));
-        nint context;
-        CudaApi.Check(CudaApi.cuDevicePrimaryCtxRetain(&context, properties.Ordinal), "cuDevicePrimaryCtxRetain");
-        _context = context;
-        try
-        {
-            Enter();
-            nint stream;
-            int created = CudaApi.cuStreamCreate(&stream, CudaApi.StreamNonBlocking);
-            if (CudaApi.LeavesContextUnusable(created))
-            {
-                // The primary context is shared per process and keeps a sticky error until it is reset: a device reopened after a loss
-                // (DevicePool.Retire) starts from a fresh context. The device that lost it holds nothing usable any more.
-                CudaApi.Check(CudaApi.cuDevicePrimaryCtxReset(properties.Ordinal), "cuDevicePrimaryCtxReset");
-                Enter();
-                created = CudaApi.cuStreamCreate(&stream, CudaApi.StreamNonBlocking);
-            }
+        (_context, Stream, _resetGeneration) = OpenPrimaryContext(properties.Ordinal, info);
+    }
 
-            CudaApi.Check(created, "cuStreamCreate");
-            Stream = stream;
-        }
-        catch
+    /// <summary>
+    /// Primary context resets per CUDA ordinal (<see cref="OpenPrimaryContext"/>). A device opened before the last reset of its ordinal holds
+    /// handles (streams, modules, memory, events, graphs) of a context that no longer exists: <see cref="ContextReset"/>.
+    /// </summary>
+    private static readonly ConcurrentDictionary<int, int> s_contextResets = new();
+
+    private static readonly Lock s_resetLock = new();
+
+    /// <summary>The value of <see cref="s_contextResets"/> for this device's ordinal when it was opened.</summary>
+    private readonly int _resetGeneration;
+
+    /// <summary>
+    /// Retains the primary context and creates the upload stream in it. The primary context is shared per process and keeps a sticky error
+    /// (<see cref="CudaApi.LeavesContextUnusable"/>) until it is reset, so a device reopened after a loss (<see cref="DevicePool.Retire"/>)
+    /// resets it and retains it again (the reset destroys the old context's handle: a later <c>cuCtxSetCurrent</c> of it fails with
+    /// CUDA_ERROR_CONTEXT_IS_DESTROYED). The devices opened before (<see cref="ContextReset"/>) then hold nothing usable any more: they report
+    /// the loss on use and skip their handles when they are disposed.
+    /// <para>
+    /// On a real GPU (RTX PRO 6000, driver 610.57 / CUDA 13.3; #690) the reset does not bring the GPU back: after an illegal address (700) or
+    /// a trap (719) every <c>cuDevicePrimaryCtxRetain</c> and <c>cuCtxCreate</c> of the process returns the sticky code again, with every retain
+    /// released and after the reset, as NVIDIA documents for these errors ("the process must be terminated and relaunched"). The open then
+    /// fails with <see cref="DeviceLostException"/> saying so (<see cref="DeviceLostException.RequiresRestart"/>, #744); a driver that does
+    /// recover gets the fresh context.
+    /// </para>
+    /// </summary>
+    private static (nint Context, nint Stream, int Generation) OpenPrimaryContext(int ordinal, DeviceInfo info)
+    {
+        lock (s_resetLock)
         {
-            CudaApi.cuDevicePrimaryCtxRelease(properties.Ordinal);
-            throw;
+            bool reset = false;
+            while (true)
+            {
+                nint context;
+                int failed = CudaApi.cuDevicePrimaryCtxRetain(&context, ordinal);
+                string call = "cuDevicePrimaryCtxRetain";
+                if (failed == 0)
+                {
+                    nint stream = 0;
+                    call = "cuCtxSetCurrent";
+                    failed = CudaApi.cuCtxSetCurrent(context);
+                    if (failed == 0)
+                    {
+                        call = "cuStreamCreate";
+                        failed = CudaApi.cuStreamCreate(&stream, CudaApi.StreamNonBlocking);
+                    }
+
+                    if (failed == 0)
+                    {
+                        return (context, stream, s_contextResets.GetValueOrDefault(ordinal));
+                    }
+
+                    CudaApi.cuDevicePrimaryCtxRelease(ordinal);
+                }
+
+                if (!CudaApi.LeavesContextUnusable(failed))
+                {
+                    CudaApi.Check(failed, call);
+                }
+
+                if (reset)
+                {
+                    string message = $"CUDA {call} failed: {CudaApi.ErrorText(failed)}";
+                    throw new DeviceLostException(info,
+                        $"{message}. The driver keeps this error for the whole process, also after a primary context reset: restart the process to use the GPU again.",
+                        new CudaException(failed, message))
+                    {
+                        RequiresRestart = true,
+                    };
+                }
+
+                CudaApi.Check(CudaApi.cuDevicePrimaryCtxReset(ordinal), "cuDevicePrimaryCtxReset");
+                s_contextResets.AddOrUpdate(ordinal, 1, static (_, generation) => generation + 1);
+                reset = true;
+            }
         }
     }
+
+    /// <summary>
+    /// True once a device opened after a loss reset the primary context this device was opened in (<see cref="OpenPrimaryContext"/>): its
+    /// context, memory and driver objects are gone, so it reports <see cref="DeviceLostException"/> on use and frees nothing on dispose.
+    /// </summary>
+    internal bool ContextReset => s_contextResets.GetValueOrDefault(Properties.Ordinal) != _resetGeneration;
 
     internal CudaDeviceProperties Properties { get; }
 
@@ -164,13 +223,22 @@ internal sealed unsafe class CudaDevice : IComputeDevice
     /// <summary>The submission budget in ms (0 = unlimited).</summary>
     public double SubmissionBudgetMs => Code.SubmissionBudgetMs;
 
-    /// <summary>True once the device was disposed (its context and memory are gone).</summary>
-    internal bool IsDisposed => _disposed;
+    /// <summary>
+    /// True once the device was disposed or its primary context was reset after a loss (<see cref="ContextReset"/>): its context and memory
+    /// are gone, so the owners of its buffers and driver objects skip them.
+    /// </summary>
+    internal bool IsDisposed => _disposed || ContextReset;
 
     /// <summary>Makes the device's context current on the calling thread (every driver call needs it).</summary>
     internal void Enter()
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
+        if (ContextReset)
+        {
+            // The handle may name the new context by now: never make it current for this device's stale objects.
+            throw new DeviceLostException(this, "The CUDA primary context was reset after a device loss; reload the model on a new device.");
+        }
+
         CudaApi.Current = this;
         CudaApi.Check(CudaApi.cuCtxSetCurrent(_context), "cuCtxSetCurrent");
     }
@@ -285,6 +353,11 @@ internal sealed unsafe class CudaDevice : IComputeDevice
 
             _registered.Remove((nint)start);
             _registeredBytes -= entry.Bytes;
+            if (IsDisposed)
+            {
+                return;
+            }
+
             Enter();
             CudaApi.cuMemHostUnregister(start);
         }
@@ -765,7 +838,12 @@ internal sealed unsafe class CudaDevice : IComputeDevice
 
         if (pinned)
         {
-            CudaApi.cuMemFreeHost(memory);
+            // A reset context freed its page-locked memory with it.
+            if (!IsDisposed)
+            {
+                CudaApi.cuMemFreeHost(memory);
+            }
+
             Interlocked.Add(ref _pinnedUsed, -bytes);
         }
         else
@@ -834,7 +912,7 @@ internal sealed unsafe class CudaDevice : IComputeDevice
 
     internal void Free(CudaBuffer buffer)
     {
-        if (!buffer.Owned || buffer.Pointer == 0 || _disposed)
+        if (!buffer.Owned || buffer.Pointer == 0 || IsDisposed)
         {
             return;
         }
@@ -905,6 +983,10 @@ internal sealed unsafe class CudaDevice : IComputeDevice
         {
             _lanes.Add(lanes);
         }
+        else if (ContextReset)
+        {
+            ReleaseDriverMemory(LanesBytes);
+        }
         else
         {
             lanes.Dispose();
@@ -916,6 +998,17 @@ internal sealed unsafe class CudaDevice : IComputeDevice
     {
         if (_disposed)
         {
+            return;
+        }
+
+        if (ContextReset)
+        {
+            // The reset destroyed the context with every object in it (#690); the handles may name the new context's objects by now.
+            _lanes.Clear();
+            _kernels.Clear();
+            _streamUploader = null;
+            _disposed = true;
+            CudaApi.cuDevicePrimaryCtxRelease(Properties.Ordinal);
             return;
         }
 

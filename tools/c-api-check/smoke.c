@@ -180,6 +180,35 @@ static long resident_mib(void) {
 #endif
 }
 
+/* SHARPLIGHT_SMOKE_SMAPS=<prefix> (Linux): copies /proc/self/smaps to <prefix>-<label>.txt, to see what stays resident (#681). */
+static void dump_smaps(const char *label) {
+#if defined(__linux__)
+    const char *prefix = getenv("SHARPLIGHT_SMOKE_SMAPS");
+    if (prefix == NULL || prefix[0] == '\0') {
+        return;
+    }
+    char path[4096];
+    snprintf(path, sizeof(path), "%s-%s.txt", prefix, label);
+    FILE *in = fopen("/proc/self/smaps", "r");
+    FILE *out = fopen(path, "w");
+    if (in != NULL && out != NULL) {
+        char buffer[65536];
+        size_t n;
+        while ((n = fread(buffer, 1, sizeof(buffer), in)) > 0) {
+            fwrite(buffer, 1, n, out);
+        }
+    }
+    if (in != NULL) {
+        fclose(in);
+    }
+    if (out != NULL) {
+        fclose(out);
+    }
+#else
+    (void)label;
+#endif
+}
+
 typedef struct progress_log {
     int reports;
     int last_phase;
@@ -519,6 +548,21 @@ static void check_unload_during_chat(sharplight_model *model) {
     EXPECT(sharplight_model_chat(model, &job.request, &result, &error), SHARPLIGHT_ERROR_INVALID_STATE);
 }
 
+/* info->path is the absolute path the engine resolved: on Windows with backslashes, while run.sh passes D:/a/... (#700). */
+static int same_path(const char *a, const char *b) {
+#if defined(_WIN32)
+    for (;; a++, b++) {
+        char x = *a == '/' ? '\\' : *a, y = *b == '/' ? '\\' : *b;
+        if (x >= 'A' && x <= 'Z') x = (char)(x - 'A' + 'a');
+        if (y >= 'A' && y <= 'Z') y = (char)(y - 'A' + 'a');
+        if (x != y) return 0;
+        if (x == 0) return 1;
+    }
+#else
+    return strcmp(a, b) == 0;
+#endif
+}
+
 static void check_model(sharplight_engine *engine, const char *path, const char *device) {
     sharplight_model_options options = SHARPLIGHT_MODEL_OPTIONS_INIT;
     char *error;
@@ -529,6 +573,7 @@ static void check_model(sharplight_engine *engine, const char *path, const char 
     options.kv_tokens = 1024;
     options.kv_type = "q8_0";
     printf("resident before: %ld MiB\n", resident_mib());
+    dump_smaps("before");
 
     /* Prepare: cancelled before it starts, cancelled from the progress callback, then twice to the end. */
     sharplight_cancellation *cancellation;
@@ -582,6 +627,7 @@ static void check_model(sharplight_engine *engine, const char *path, const char 
             CHECK(result->device_programs_reused < 0 || (uint64_t)result->device_programs_reused == result->device_programs);
         }
         sharplight_free(result);
+        dump_smaps(run == 0 ? "prepared" : "prepared-again");
     }
 
     /* Load with progress, from three threads at once. */
@@ -619,7 +665,7 @@ static void check_model(sharplight_engine *engine, const char *path, const char 
     }
     EXPECT(sharplight_model_load(model, NULL, &error), SHARPLIGHT_OK); /* loaded: nothing to do */
     sharplight_model_info *info = get_info(model);
-    CHECK(info->resident_bytes > 0 && info->device_id != NULL && strcmp(info->path, path) == 0);
+    CHECK(info->resident_bytes > 0 && info->device_id != NULL && same_path(info->path, path));
     printf("loaded on %s: %llu MiB resident (estimated %llu), process resident %ld MiB\n", info->device_id,
            (unsigned long long)(info->resident_bytes >> 20), (unsigned long long)(info->estimated_bytes >> 20), resident_mib());
     sharplight_free(info);
@@ -660,6 +706,7 @@ static void check_model(sharplight_engine *engine, const char *path, const char 
     expect_state(model, SHARPLIGHT_MODEL_UNLOADED);
     EXPECT(sharplight_model_unload(model, 0, &error), SHARPLIGHT_OK);
     printf("unloaded: process resident %ld MiB\n", resident_mib());
+    dump_smaps("unloaded");
     EXPECT(sharplight_model_load(model, NULL, &error), SHARPLIGHT_OK);
     expect_state(model, SHARPLIGHT_MODEL_LOADED);
     /* The engine's destruction unloads and destroys it. */

@@ -42,7 +42,7 @@ Every runtime is built, packaged and tested on its own runner by `.github/workfl
 | Runtime | Runner | Providers | Smoke test devices |
 | --- | --- | --- | --- |
 | `linux-x64` | ubuntu-24.04 | Vulkan, CPU | CPU, Vulkan (lavapipe) |
-| `linux-arm64` | ubuntu-24.04-arm | Vulkan, CPU | CPU, Vulkan (lavapipe) |
+| `linux-arm64` | ubuntu-24.04-arm | Vulkan, CPU | CPU, Vulkan (lavapipe with `LP_NATIVE_VECTOR_WIDTH=256`: at its native 128 bits its subgroups are 4 lanes, the provider needs 8, #716) |
 | `osx-arm64` | macos-15 | Metal, CPU (no MoltenVK, #661) | Metal, CPU; signed with the hardened runtime, no `allow-jit` |
 | `win-x64` | windows-latest | Vulkan, CPU | CPU |
 | `win-arm64` | windows-11-arm | Vulkan, CPU | CPU |
@@ -75,8 +75,17 @@ Requirements of the binaries:
   layer of `mcr.microsoft.com/dotnet-buildtools/prereqs:azurelinux-3.0-net11.0-cross-<amd64|arm64>`, fetched without Docker by
   `tools/aot-check/sysroot.py`, `AOT_SYSROOT` in `tools/aot-check/publish.sh`: `-p:SysRoot=... -p:LinkerFlavor=lld` with the runner's own
   clang and lld). A build against the runner's glibc would need 2.38 on ubuntu-24.04 (`fmod` / `fmodf`, #696) and 2.43 on Fedora 44 (`coshf`). The package
-  step prints the newest glibc symbol version each binary needs and the package's (first run, 46788072143: `GLIBC_2.34` on linux-x64
-  and linux-arm64). The `floor` job of c-api.yml runs the linux-x64 package's C smoke test on the CPU in `almalinux:9` (RHEL 9, glibc 2.34)
+  step prints the newest glibc symbol version each binary needs and the package's; run 46801555985 (#716), the same on linux-x64 and
+  linux-arm64:
+
+  | Binary | Needs |
+  | --- | --- |
+  | `libSharplight.Native.so` | `GLIBC_2.27` |
+  | `libslang-compiler.so` | `GLIBC_2.34` |
+  | `libslang-glslang.so` | `GLIBC_2.29` |
+
+  Slang is not a link-time dependency: the library loads it from its own folder (`NativeLibraries`) when the Vulkan provider first
+  compiles kernels. The package's promise is 2.34 all the same; a CPU-only run on an older glibc is untested and unsupported. The `floor` job of c-api.yml runs the linux-x64 package's C smoke test on the CPU in `almalinux:9` (RHEL 9, glibc 2.34)
   and `ubuntu:22.04` containers (#706). Vulkan GPUs need the system's Vulkan loader and driver.
 - **Arm64 (linux-arm64, win-arm64):** compiled for ILC's default Arm64 instruction set (`Sharplight.Cpu.targets` sets none there).
   linux-arm64 is built on the native runner against the arm64 sysroot.
@@ -254,7 +263,8 @@ A load that fails leaves the model `FAILED` with the reason in `sharplight_model
 ### State, unload, idle
 
 `sharplight_model_get_info` returns the state (unloaded, loading, loaded, unloading, failed), the device memory it holds and its estimate,
-the device, the time since its last use and running requests. Models are never unloaded by the engine: when to unload an idle model is
+the device, the time since its last use and running requests. Its `path` is the model file as an absolute path, normalized by the system
+(Windows: `D:/models/a.gguf` comes back as `D:\models\a.gguf`; compare paths accordingly). Models are never unloaded by the engine: when to unload an idle model is
 the host's decision (an idle timeout is a timer and `sharplight_model_unload`).
 
 `sharplight_model_get_load_statistics` tells how a loaded model was loaded (`sharplight_load_statistics`, summed over its devices; Core's
@@ -279,9 +289,38 @@ Resident memory of the smoke test's process (`tools/c-api-check/run.sh` with Smo
 | loaded | 157 MiB | 700 MiB |
 | unloaded | 65 MiB | 179 MiB |
 
-What stays after an unload is mostly the loaded native libraries (llvmpipe's LLVM alone is 58 MiB) and the Vulkan instance. Before #663 a
-prepare left every Slang session alive (1.4 GB in this test) until their idle timeout. GPU drivers (Metal, NVIDIA) are still to be
-measured (follow-up issue).
+On a real GPU (#681: NVIDIA RTX PRO 6000 Blackwell, driver 610.57, `vulkan:0`, same options: context 512, 2 slots, 1024 KV tokens q8_0),
+process resident MiB; in brackets before #681's heap policy (below):
+
+| | SmolLM2-135M Q8_0 | Qwen3-0.6B Q8_0 | Gemma 3 1B Q8_0 (window KV) |
+| --- | --- | --- | --- |
+| engine created, devices listed | 155 | 155 | 155 |
+| after a cold prepare | 302 (597-637) | 302 (674) | 305 (686) |
+| loaded (model resident) | 572 (876-914), model 216 | 1051 (1433), model 815 | 1480 (1873), model 1314 |
+| unloaded | 327 (635-676) | 335 (720) | 347 (743) |
+| cold prepare: kernels compiled, time | 114 of 122, 3.5 s | 121 of 129, 3.8 s | 112 of 120, 4.0 s |
+| second prepare | 0 compiled, 122 of 122 device programs stored, 0.2 s | 0, 129 of 129, 0.26 s | 0, 120 of 120, 0.28 s |
+| load after prepare | 283 ms, 122 of 122 kernels cached, all pipelines from device code | 404 ms, 129 of 129 | 512 ms, 120 of 120 |
+| cold load (no prepare) | 3525 ms, process 2202 MiB while loaded | 3800 ms, 2692 MiB | 3881 ms, 3276 MiB |
+
+The few kernels a cold prepare does not compile were stored by the cancelled prepare before it. A cold load holds the compilers' Slang
+sessions until their idle timeout (5 s), hence its larger process; after an unload it ends where a prepared load does (315-340 MiB).
+
+What stays after an unload is mostly the loaded native libraries (llvmpipe's LLVM alone is 58 MiB; on NVIDIA ~80 MiB of clean code pages
+of the driver, Slang and LLVM, which the kernel can reclaim) and the Vulkan instance (process-wide, already there for the device list),
+plus ~90 MiB of anonymous memory on the NVIDIA driver. Before #663 a prepare left every Slang session alive (1.4 GB in this test) until
+their idle timeout.
+
+**Native heap (Linux, #681).** The driver's and Slang's compile threads allocate in dozens of glibc per-thread arenas (83 in this test).
+glibc raises its trim threshold up to 64 MiB whenever a large block it mapped by itself is freed, and an arena only shrinks its top past
+that threshold; `malloc_trim` does not shrink arena tops. So after a prepare ~450 MiB that malloc counted as free (`mallinfo2`: 35 MiB in
+use, 740 MiB free) stayed resident. The engine therefore fixes glibc's trim threshold at 128 KiB (glibc's default, `mallopt(M_TRIM_THRESHOLD)`)
+when the first engine of the process is created, unless the host chose its own thresholds (`MALLOC_TRIM_THRESHOLD_`, `MALLOC_MMAP_THRESHOLD_`,
+or `glibc.malloc.trim_threshold` / `mmap_threshold` in `GLIBC_TUNABLES`). `SHARPLIGHT_MALLOC_TRIM_THRESHOLD=<bytes>` sets another value,
+`=off` keeps glibc's dynamic threshold. Load and request times did not change measurably. This is process-wide, like the environment
+variables it defers to. The smoke test writes `/proc/self/smaps` at its steps with `SHARPLIGHT_SMOKE_SMAPS=<prefix>`.
+
+Metal (macOS) is still to be measured (#684).
 
 ## Chat requests
 

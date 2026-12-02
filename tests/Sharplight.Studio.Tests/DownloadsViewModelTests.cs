@@ -1,6 +1,7 @@
 using Sharplight.Hub;
 using Sharplight.Studio.Models;
 using Sharplight.Studio.Services.Hub;
+using Sharplight.Studio.ViewModels;
 using Sharplight.Studio.ViewModels.Models;
 
 namespace Sharplight.Studio.Tests;
@@ -103,4 +104,18 @@ public sealed class DownloadsViewModelTests
         services.Hub.Release();
         await WaitFor(() => first.Phase == PullPhase.Completed);
     }
+
+    [Fact]
+    public Task EmptyQueue_BrowseModels_ShowsDiscover() => HeadlessApp.RunAsync(() =>
+    {
+        using var services = new TestServices();
+        var models = new MainWindowViewModel(services.Services).Models;
+        models.SelectedTab = ModelsPageViewModel.DownloadsTab;
+        Assert.True(models.Downloads.IsEmpty);
+
+        models.Downloads.BrowseModelsCommand.Execute(null);
+
+        Assert.Equal(ModelsPageViewModel.DiscoverTab, models.SelectedTab);
+        return Task.CompletedTask;
+    });
 }

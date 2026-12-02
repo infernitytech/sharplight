@@ -140,7 +140,8 @@ internal static partial class Avx512Companion
             return false;
         }
 
-        var present = new HashSet<string>(flags.Split(' ', '\t', StringSplitOptions.RemoveEmptyEntries), StringComparer.Ordinal);
+        // A char[] separator: Split(' ', '\t', options) binds to Split(char, int count, options) and stops after 9 flags.
+        var present = new HashSet<string>(flags.Split([' ', '\t'], StringSplitOptions.RemoveEmptyEntries), StringComparer.Ordinal);
         return required.All(present.Contains);
     }
 

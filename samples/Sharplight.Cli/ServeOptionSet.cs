@@ -183,6 +183,10 @@ internal sealed class ServeOptionSet
         + "so pipeline stages on --workers work on several batches at once. Default 0, automatic: one lane per stage over --workers or several local GPUs "
         + "while each lane keeps at least 16 slots, else one.", minimum: 0, helpName: "count");
 
+    private readonly Option<int?> _restartExitCode = OptionFactory.OptionalInteger("--restart-exit-code",
+        "Exit with this code once a GPU was lost in a way the driver does not recover from within the process (CUDA after an illegal address), "
+        + "so that systemd or Kubernetes restarts the server. Default: keep serving, with /health/live reporting restart_required.", helpName: "code");
+
     /// <summary>Adds the serve arguments and options to <paramref name="command"/>; <paramref name="action"/> receives the validated settings.</summary>
     public void Configure(Command command, Func<ServeSettings, CancellationToken, Task<int>> action)
     {
@@ -221,6 +225,7 @@ internal sealed class ServeOptionSet
         command.Options.Add(_onDemand);
         command.Options.Add(_workers);
         command.Options.Add(_microBatches);
+        command.Options.Add(_restartExitCode);
         _pull.AddTo(command);
         command.Validators.Add(ValidateModelSource);
         command.SetAction(HubGuard.Guard((parseResult, cancellationToken) => action(Read(parseResult), cancellationToken)));
@@ -286,7 +291,8 @@ internal sealed class ServeOptionSet
             parseResult.GetValue(_noPrefixCache),
             parseResult.GetValue(_kvSnapshots),
             parseResult.GetValue(_workers) ?? [],
-            parseResult.GetValue(_microBatches));
+            parseResult.GetValue(_microBatches),
+            parseResult.GetValue(_restartExitCode));
     }
 
     private static StepFloorPolicy? ParseStepFloor(string? value)

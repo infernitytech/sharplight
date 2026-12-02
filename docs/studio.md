@@ -559,7 +559,9 @@ with a clear message and *Try again*. Without a saved listing the page explains 
 answers are slower. When no chat model fits the memory or the disk, the page says which.
 
 **The recommendation service.** `StarterRecommender` (`Services/FirstRun`) is pure: a listing, a `MachineProfile` (from the engine's devices by
-`MachineProfiler`) and the preferences give the same answer. It names no model id. A package qualifies for a role by the feed's metadata (`model.kind`,
+`MachineProfiler`) and the preferences give the same answer. Both are thin adapters over the public `Sharplight.Hosting.Recommendation` API
+(`MachineProfile.Describe`, `ModelRecommender`; docs/hosting.md "Recommending a model for a machine", #662): feed packages become `ModelCandidate`s,
+the chat role is the primary role, and Studio words the messages. It names no model id. A package qualifies for a role by the feed's metadata (`model.kind`,
 `model.tasks`, not yanked or deprecated, requirements met by this Studio and engine, required dependencies listed), must fit the memory budget (the
 feed's memory figure for one slot, else the file size; GPU memory times `gpuMemoryFraction`, or the CPU budget, whichever is larger), the free disk
 (minus a reserve) and the role's download limit. Candidates are ordered by the rank of the first `prefer` fragment found in the package's family, name,
@@ -581,7 +583,7 @@ predates the frame and keeps its conversation list; it uses the same `ModelPicke
 |---|---|
 | Model picker (`ModelPickerViewModel`) | The resident models of the page's kind; follows loads and unloads and keeps the choice while the model stays resident. No model: a hint with *Library* and *Find a model*. |
 | Parameter panel (`ParameterPanelViewModel<TOptions>`) | One control per field of the task's options type (choice, slider, switch, text), `Options` maps the values to the type (for example `SpeechRecognitionOptions`), and a page can hide parameters the chosen model does not use. Presets: built-in ones ship with the page, *Save* stores the values under a name; presets and the values of the last run are JSON (`presets.json` in the page's directory) and come back when the page opens. |
-| Run queue (`RunQueueViewModel`) | Runs one after the other per model (a second run on the same model waits, runs on different models overlap), with progress, status and a cancel button for queued and running runs. Finished runs stay listed until cleared. |
+| Run queue (`RunQueueViewModel`) | Runs one after the other per model (a second run on the same model waits, runs on different models overlap), with progress, status and a cancel button for queued and running runs. Finished runs stay listed until cleared. The *Runs* header folds the list (it scrolls beyond 150 px); it folds once by itself when the window is shorter than 760 px, so it does not cover the result (#715). |
 | History (`RunHistoryViewModel`) | Every completed or failed run of the page (up to 200), newest first, kept in `history.json`; *Show again* restores the result and the parameters, delete asks twice. Cancelled runs are not kept. |
 | Outputs gallery (`OutputGalleryViewModel`) | The completed runs with their files (`outputs/<run>/`), metadata chips (language, audio length, speed, voice), and *Open*, *Export* (a save dialog) and *Delete* for every item. |
 | Export (`Exporter`) | The save dialog and the write, shared by the page's own export buttons and the gallery. |

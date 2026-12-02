@@ -50,6 +50,11 @@ namespace Sharplight.Architectures;
 /// (<c>layers.N.context.mix</c> [taps], <c>context.norm.weight</c>, <c>attention.context_{k,v}.weight</c>, <c>attention.context_k_norm.weight</c>:
 /// context rows write those keys and values, block rows the ones of their noise) and the mask token with per-position mask embeddings
 /// (<c>mask_embedding.weight</c> [block − 1, H]; then the sliding window counts from the block's anchor, as llama.cpp's block-uniform mask).
+/// #558: <c>sample_from_anchor</c> (bool; SpecForge / DFlash-lineage exports such as deepseek-ai's <c>dspark_*_block7</c>) makes the pending
+/// token's row a prediction slot (the chain starts there, <see cref="WellKnown.DraftSampleFromAnchor"/>); a confidence head
+/// (<c>confidence.{weight,bias}</c> [1, H + rank]) adds a second logits column, sigmoid(w · [hidden, markov] + b)
+/// (<see cref="WellKnown.DraftConfidence"/>); a reduced draft vocabulary (<c>draft_to_target</c>, LM head and <c>markov.w2</c> over the draft
+/// tokens) chains through <see cref="MarkovDraftRowsWeight"/>.
 /// </para>
 /// </remarks>
 public static class DflashDraftHead
@@ -66,6 +71,50 @@ public static class DflashDraftHead
     /// pending token (f32). Block rows carry the target features of the last committed token in their feature columns.
     /// </summary>
     public const int MarkovColumns = 5;
+
+    /// <summary>
+    /// The rows of <c>markov.w1.weight</c> at the target tokens of a reduced draft vocabulary (<c>draft_to_target</c>), [draft vocabulary, rank]:
+    /// a Markov head over a reduced vocabulary chains its draft-vocabulary drafts through them. Importers add it (<see cref="MarkovDraftRows"/>).
+    /// </summary>
+    public const string MarkovDraftRowsWeight = "markov.w1_draft.weight";
+
+    /// <summary>
+    /// The <see cref="MarkovDraftRowsWeight"/> of a Markov head with token map <paramref name="draftToTarget"/> (i32 / i64 target ids), read lazily.
+    /// </summary>
+    /// <param name="w1">The Markov head's <c>markov.w1.weight</c> [target vocabulary, rank].</param>
+    /// <param name="draftToTarget">The drafter's <c>draft_to_target</c> map.</param>
+    /// <exception cref="ArgumentException">The map is not one-dimensional.</exception>
+    public static WeightInfo MarkovDraftRows(WeightInfo w1, WeightInfo draftToTarget)
+    {
+        if (draftToTarget.Shape.Rank != 1 || w1.Shape.Rank != 2)
+        {
+            throw new ArgumentException($"dflash: draft_to_target {draftToTarget.Shape} / markov.w1 {w1.Shape} do not describe a reduced vocabulary.");
+        }
+
+        long rows = draftToTarget.Shape[0].Fixed;
+        long targetRows = w1.Shape[0].Fixed;
+        long rowBytes = w1.Type.ByteSize(w1.Shape[1].Fixed);
+        return WeightInfo.Derived(MarkovDraftRowsWeight, w1.Type, new Shape(rows, w1.Shape[1]), () =>
+        {
+            var map = draftToTarget.ReadAll();
+            var table = w1.ReadAll();
+            var result = new byte[rows * rowBytes];
+            for (long i = 0; i < rows; i++)
+            {
+                long id = draftToTarget.Type == DataType.I64 ? BitConverter.ToInt64(map, (int)(i * 8))
+                    : draftToTarget.Type == DataType.I32 ? BitConverter.ToInt32(map, (int)(i * 4))
+                    : throw new InvalidDataException($"dflash: draft_to_target must be i32 or i64, not {draftToTarget.Type}.");
+                if ((ulong)id >= (ulong)targetRows)
+                {
+                    throw new InvalidDataException($"dflash: draft_to_target maps draft token {i} to {id}, outside the {targetRows} rows of markov.w1.");
+                }
+
+                Buffer.BlockCopy(table, (int)(id * rowBytes), result, (int)(i * rowBytes), (int)rowBytes);
+            }
+
+            return result;
+        });
+    }
 
     /// <summary>Whether <paramref name="drafter"/> has a DSpark Markov head (<see cref="WellKnown.DraftMarkovHead"/>).</summary>
     public static bool HasMarkovHead(ModelSource drafter) => drafter.Weight("markov.w1.weight") is not null;
@@ -107,6 +156,15 @@ public static class DflashDraftHead
         if (HasMarkovHead(drafter))
         {
             props[WellKnown.DraftMarkovHead] = true;
+            if (drafter.Arch("sample_from_anchor", false))
+            {
+                props[WellKnown.DraftSampleFromAnchor] = true;
+            }
+
+            if (drafter.Weight("confidence.weight") is not null)
+            {
+                props[WellKnown.DraftConfidence] = true;
+            }
         }
 
         if (Eagle3DraftHead.TokenMap(drafter) is { } map)
@@ -377,7 +435,8 @@ public static class DflashDraftHead
     /// <remarks>
     /// The chain runs over the logits rows of all blocks at once: each of the block length − 1 steps computes every row from the carried state
     /// and draft of its previous row (host-provided, <see cref="MarkovColumns"/>), so after step s the rows up to block position s are final.
-    /// Output: the draft of every row as one f32 column.
+    /// Output: the draft of every row as one f32 column, followed by the confidence column with a confidence head. With
+    /// <see cref="DflashParameters.SampleFromAnchor"/> the chain has one step more: its first position is the pending token's own row.
     /// </remarks>
     private static Value Markov(GraphBuilder b, DflashParameters p, Value logits, Value rows, Value features, Value hiddenIn, Value outRows)
     {
@@ -394,9 +453,12 @@ public static class DflashDraftHead
                 "dspark_markov_context");
         }
 
+        // Reduced vocabulary: the drafts are draft-vocabulary ids, so the chain reads w1 at their target tokens.
+        var draftW1 = p.MarkovDraftRows ? b.Weight(D(MarkovDraftRowsWeight)) : w1;
         Value? carry = null;
         Value draft = null!;
-        for (int step = 1; step < p.BlockSize; step++)
+        Value? confidence = null;
+        for (int step = 1; step <= p.MarkovSteps; step++)
         {
             Value state, prevW1;
             if (carry is null)
@@ -431,13 +493,20 @@ public static class DflashDraftHead
             }
 
             draft = b.Emit1("ArgMax", [column]);   // [R, 1] i32
-            if (step + 1 < p.BlockSize)
+            if (step < p.MarkovSteps)
             {
-                carry = b.Concat(1, state, b.Gather(w1, b.Reshape(draft, 0)));
+                carry = b.Concat(1, state, b.Gather(draftW1, b.Reshape(draft, 0)));
+            }
+            else if (p.Confidence)
+            {
+                // llama.cpp: conf = sigmoid(conf_proj · [hidden; markov] + b), the acceptance the head predicts for the row's draft.
+                confidence = b.Sigmoid(b.Linear(b.Concat(1, rows, markov), D("confidence.weight"), D("confidence.bias"), "dspark_confidence_proj"),
+                    "dspark_confidence");
             }
         }
 
-        return b.Emit1("Cast", [draft], Attributes.From(("type", "f32")), "dspark_greedy");
+        var greedy = b.Emit1("Cast", [draft], Attributes.From(("type", "f32")), "dspark_greedy");
+        return confidence is null ? greedy : b.Concat(1, greedy, confidence);
     }
 
     /// <summary>An i32 row index [T] from an f32 column [T, 1].</summary>

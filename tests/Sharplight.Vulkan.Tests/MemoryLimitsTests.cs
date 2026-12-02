@@ -126,16 +126,9 @@ public sealed unsafe class MemoryLimitsTests
             }
         }
 
-        // The 4 MiB weight is larger than one allocation: bound to several (sparse binding), or a clear error without it.
-        if (device.SparseBinding)
-        {
-            Assert.Equal(expected, Run(device));
-        }
-        else
-        {
-            var error = Assert.ThrowsAny<OutOfMemoryException>(() => Run(device));
-            Assert.Contains("largest allocation", error.Message);
-        }
+        // The 4 MiB weight is larger than one allocation: bound to several (sparse binding), or split into row ranges without it (#747).
+        Assert.True(device.SparseBinding || device.LargestWeightBuffer == 1L << 20, $"largest weight buffer {device.LargestWeightBuffer}");
+        Assert.Equal(expected, Run(device));
     }
 
     [Fact]

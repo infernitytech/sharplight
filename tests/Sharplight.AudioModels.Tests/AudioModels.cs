@@ -31,6 +31,9 @@ internal static class AudioModels
         }
     }
 
+    /// <summary>The provider a test runs on, for parity reports: <c>cpu</c> or the GPU provider under test.</summary>
+    public static string Provider(bool gpu) => gpu ? TestGpu.ProviderName : "cpu";
+
     /// <summary>Reads a raw f32 reference.</summary>
     public static float[] Floats(string name) => MemoryMarshal.Cast<byte, float>(File.ReadAllBytes(Reference(name))).ToArray();
 
