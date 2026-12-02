@@ -543,7 +543,7 @@ internal sealed unsafe class MetalDevice : IComputeDevice
         return (library, kernel);
     }
 
-    /// <summary>Compiles the MSL of a kernel (fast math off) and returns the retained library and kernel function.</summary>
+    /// <summary>Compiles the MSL of a kernel (fast math off; language version 4.0 for tensor operations) and returns the retained library and kernel function.</summary>
     /// <exception cref="KernelCompilationException">Metal rejected the source.</exception>
     private (nint Library, nint Function) CompileFunction(MetalKernelSource source, string what)
     {
@@ -552,6 +552,7 @@ internal sealed unsafe class MetalDevice : IComputeDevice
         try
         {
             ObjCRuntime.SendVoidBool(options, Selectors.SetFastMathEnabled, DiagnosticSwitches.FastMath ? (byte)1 : (byte)0);
+            MetalTensorOps.Configure(options, source.Source);
             nint error = 0;
             nint library = ObjCRuntime.Send(Properties.Handle, Selectors.NewLibraryWithSource, Foundation.String(source.Source), options, &error);
             if (library == 0)

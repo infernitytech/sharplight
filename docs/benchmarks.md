@@ -32449,3 +32449,36 @@ format A/B below with the same rule.
   rows take it and verification rows must round like them. They still hit the cliff (#816).
 - **Tests on the M6** (`SHARPLIGHT_TEST_PROVIDER=metal`): `MatMulTests`, `RowInvarianceTests`, `QuantFormatTests`, `DualGemmTests`,
   `PlainMatvecRowsTests` and `FusionTests` pass 1021 / 0 failed / 1 skipped; `Sharplight.Metal.Tests` passes 60 / 0 / 2.
+
+## 303. Metal 4 tensor operations for the prefill GEMM (#717): `gemm_sg` multiplies on `mpp::tensor_ops::matmul2d` on M5 / M6-class GPUs — Gemma 4 12B QAT q4_0 pp512 188 → 568 tok/s (llama.cpp tensor API 587), Llama-3.1-8B Q4_K_M 287 → 775 (840), Qwen3-0.6B Q8_0 3925 → 9117 (9456) (Apple M6, Metal) (2026-12-02)
+
+Mac mini (Apple M6, 12 GPU cores, macOS 27.2.1, Metal 4; the GPU reports `MTLGPUFamilyApple11`). Sharplight `sharplight <gguf> --provider metal
+--ctx 8192 --kv-type q8_0 --bench 512` and `--batch 512 --bench 2048` (prefill median of 5), `SHARPLIGHT_GEMM_TM=0|1` interleaved in one run
+each; llama.cpp b12774 `llama-bench -fa 1 -ctk q8_0 -ctv q8_0 -p 512,2048 -n 0 -r 3` with its tensor kernels (the default on this GPU).
+
+| prefill tok/s | `GEMM_TM=0` (simdgroup matrices) | `GEMM_TM=1` (matmul2d) | llama.cpp (tensor API) |
+|---|---:|---:|---:|
+| Gemma 4 12B QAT q4_0, 512 | 188.3 | 568.1 | 586.5 |
+| Gemma 4 12B QAT q4_0, 2048 | 181.6 | 427.7 | 564.8 |
+| Llama-3.1-8B Q4_K_M, 512 | 286.7 | 775.0 | 840.2 |
+| Llama-3.1-8B Q4_K_M, 2048 | 277.1 | 598.1 | 806.2 |
+| Qwen3-0.6B Q8_0, 512 | 3925 | 9117 | 9456 |
+| Qwen3-0.6B Q8_0, 2048 | 3312 | 6126 | 7469 |
+| Qwen3-0.6B Q4_K_M, 512 | 3828 | 8151 | 9326 |
+
+Decode is unchanged (matvecs). Two runs of each 512 row agree within 0.3 %.
+
+- **Kernel.** Standalone MSL (`newLibraryWithSource`, language 4.0), 512 x 4096 x 4096, f32 x converted and f16 W staged per K step of 32:
+  a cooperative tensor held across the K loop 7.3 TFLOPS (64 x 128 tile, 4 SIMD-groups); its elements carried in a thread array between
+  steps (a new destination cooperative tensor per step, the form Slang can express) 10.6; with 8 SIMD-groups 12.8; 128 x 128 / 8 SIMD-groups
+  11.6, 64 x 64 / 4 12.5, 64 x 256 / 8 11.2, K step 64 7.2. Shared-row padding (stride 32 / 36 / 40) and `relaxed_precision` change nothing.
+  `gemm_sg`'s simdgroup form is ~4.4. Sums are f32 (max error 3.9e-5 on random sums of 4096 products of magnitude ~20).
+- **End to end.** Gemma's 512-row pass does ~11 TFLOP of GEMMs in 0.90 s, so the GEMMs run near the tile's peak; Q4_0 / Q4_K / Q8_0
+  dequantization into the staged tile is hidden. The remaining pp2048 gap to llama.cpp is attention (`fm` on 8x8 simdgroup matrices, ~0.3 s
+  more per later 512-row pass; llama.cpp's `fa_tensor` uses matmul2d): #854. The MoE and other 8x8 kernels: #855.
+- **Accuracy.** Last-token logits of a ~700-token prompt, `GEMM_TM=1` vs `0`: Qwen3-0.6B Q8_0 rel. RMS 7e-4, Q4_K_M 3e-3, Llama-3.1-8B 2.5e-3,
+  Gemma 4 12B 1.6e-2 (same argmax everywhere). Against the CPU with f32 activations (`SHARPLIGHT_CPU_INT_DOT_EXCLUDE=. SHARPLIGHT_CPU_INT_GEMM=0`)
+  Gemma is 0.81 % (simdgroup) and 1.00 % (matmul2d) off: both read the same f16 copy of x, only the summation order differs.
+- **Tests on the M6.** `Sharplight.Metal.Tests` 67 / 0 failed / 2 skipped (new: `TensorOpsGemmMatchesTheSimdgroupMatrixGemm` with partial tiles
+  and split-K, the profile cases, `TensorOpsNeedMetal4AndAFamilyWithMatrixUnits`); `SHARPLIGHT_TEST_PROVIDER=metal` Sharplight.Vulkan.Tests
+  `MatMulTests`, `QuantFormatTests`, `DualGemmTests`, `RowInvarianceTests`, `FusionTests`, `SplitKVariantTests` 1083 / 0 / 1.
