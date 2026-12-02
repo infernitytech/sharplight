@@ -18,6 +18,9 @@ internal sealed class RecognitionState(SpeechRecognitionOptions options, int con
     /// <summary>The first feature frame of the next window.</summary>
     public int Seek { get; set; }
 
+    /// <summary>The end of the last speech with word timings, in seconds from the start of the recording.</summary>
+    public double LastSpeech { get; set; }
+
     /// <summary>The language token of the request, once given or detected; null for single-language models.</summary>
     public int? Language { get; set; }
 }

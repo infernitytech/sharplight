@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Globalization;
+using System.Numerics;
 using System.Runtime.InteropServices;
 using Sharplight.Graph;
 using Sharplight.Runtime;
@@ -138,6 +139,14 @@ internal sealed unsafe class VulkanDevice : IComputeDevice
     public int SharedSegmentIoCopies => 2;
 
     /// <summary>
+    /// Without sparse binding a buffer is one allocation: weights above <see cref="MemoryAllocator.MaxAllocation"/> are split into row
+    /// ranges (#747). With it only the device's largest buffer bounds them.
+    /// </summary>
+    public long LargestWeightBuffer => SparseBinding ? Bytes(Phys.MaxBufferSize) : Bytes(Math.Min(Memory.MaxAllocation, Phys.MaxBufferSize));
+
+    private static long Bytes(ulong bytes) => bytes > long.MaxValue ? long.MaxValue : (long)bytes;
+
+    /// <summary>
     /// Live memory figures of the largest device-local heap: VK_EXT_memory_budget when the driver has it (accounts for other
     /// processes), else our own tally against the configured budget. <see cref="DeviceMemoryLimits.DeviceMemory"/> caps the total.
     /// </summary>
@@ -185,11 +194,20 @@ internal sealed unsafe class VulkanDevice : IComputeDevice
     {
         Inst = inst;
         Phys = phys;
-        Info = info;
         Options = options;
         EnabledFeatures = DeviceFeatures.Effective(info.Features, options.DisabledFeatures);
+        SubgroupSize = ResolveSubgroupSize(phys, options, EnabledFeatures.Contains(DeviceFeatures.SubgroupSizeControl));
+        uint sharedMemory = ResolveSharedMemory(phys, options);
+        Info = SubgroupSize == phys.SubgroupSize && sharedMemory == phys.MaxSharedMemory ? info : info with
+        {
+            Capabilities = new Dictionary<string, string>(info.Capabilities)
+            {
+                ["subgroup_size"] = SubgroupSize.ToString(CultureInfo.InvariantCulture),
+                ["max_shared_memory"] = sharedMemory.ToString(CultureInfo.InvariantCulture),
+            },
+        };
         ArtifactStore = ArtifactStore.For(options);
-        Code = new SpirvCodeGenerator((int)phys.SubgroupSize, phys.MaxSharedMemory, EnabledFeatures,
+        Code = new SpirvCodeGenerator((int)SubgroupSize, sharedMemory, EnabledFeatures,
             options.ResolveSubmissionBudgetMs(info.SubmissionBudgetMs),
             options.ResolveConcurrentWorkgroups(info.ConcurrentWorkgroups),
             SpirvCodeGenerator.ComputeUnitsOf(info.Capabilities), SpirvCodeGenerator.CrossWorkgroupFencesOf(info.Capabilities),
@@ -202,7 +220,8 @@ internal sealed unsafe class VulkanDevice : IComputeDevice
         QueueFamily = SelectComputeQueueFamily(inst.Api, phys);
         var computeFamily = QueueFamilyProperties(inst.Api, phys)[QueueFamily];
         Timestamps = computeFamily.timestampValidBits > 0;
-        SparseBinding = phys.SparseBinding && (computeFamily.queueFlags & VkQueueFlags.SparseBinding) != 0;
+        SparseBinding = phys.SparseBinding && (computeFamily.queueFlags & VkQueueFlags.SparseBinding) != 0
+            && !DeviceFeatures.DisabledByEnvironment.Contains(DeviceFeatures.SparseBinding) && !options.DisabledFeatures.Contains(DeviceFeatures.SparseBinding);
         TransferFamily = SelectTransferQueueFamily(inst.Api, phys);
         SharingFamilies = TransferFamily >= 0 ? [QueueFamily, (uint)TransferFamily] : [];
         var device = CreateLogicalDevice(inst.Api, out _budgetExt, out _pipelineStats, out bool hostImport);
@@ -222,8 +241,8 @@ internal sealed unsafe class VulkanDevice : IComputeDevice
 
         PushConstantSize = Math.Min(MaxKernelPushConstantBytes, phys.MaxPushConstants);
         PipelineLayout = CreatePipelineLayout();
-        Pipelines = new PipelineBuilder(Api, PipelineLayout, Phys.SubgroupSize,
-            Has(DeviceFeatures.SubgroupSizeControl) && Phys.MinSubgroupSize != Phys.MaxSubgroupSize, Has(DeviceFeatures.SubgroupSizeControl),
+        Pipelines = new PipelineBuilder(Api, PipelineLayout, SubgroupSize,
+            Has(DeviceFeatures.SubgroupSizeControl) && (Phys.MinSubgroupSize != Phys.MaxSubgroupSize || SubgroupSize != Phys.SubgroupSize), Has(DeviceFeatures.SubgroupSizeControl),
             _pipelineStats ? VkPipelineCreateFlags.CaptureStatisticsKHR : 0,
             (Phys.PortabilitySubset && DiagnosticSwitches.PortabilityRewrite) || DiagnosticSwitches.PortabilityRewriteAll);
         ArtifactTargets = CreateArtifactTargets();
@@ -233,6 +252,49 @@ internal sealed unsafe class VulkanDevice : IComputeDevice
         _configuredBudget = options.MemoryBudget;
         _budget = options.MemoryBudget ?? (long)(DeviceMemoryLimits.Apply(phys.DeviceLocalBytes, Limits.DeviceMemory) * 0.92);
     }
+
+    /// <summary>
+    /// The subgroup size the kernels are specialized for and the pipelines pinned to: the driver's default, or the device setting
+    /// <c>subgroup_size</c> (a diagnostic, #748: run the kernels of another GPU class's subgroup size, e.g. 32 on RADV whose default is
+    /// 64), which needs <see cref="DeviceFeatures.SubgroupSizeControl"/> and a size within the device's range.
+    /// </summary>
+    /// <exception cref="ArgumentException">The setting is not a power of two within the device's subgroup size range, or the device
+    /// has no subgroup size control.</exception>
+    public uint SubgroupSize { get; }
+
+    private static uint ResolveSubgroupSize(PhysicalDeviceInfo phys, DeviceOptions options, bool sizeControl)
+    {
+        if (!options.Settings.TryGetValue("subgroup_size", out var text) || string.IsNullOrWhiteSpace(text))
+        {
+            return phys.SubgroupSize;
+        }
+
+        if (!uint.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out uint size) || !BitOperations.IsPow2(size))
+        {
+            throw new ArgumentException($"Device setting subgroup_size={text}: not a power of two.");
+        }
+
+        if (size == phys.SubgroupSize)
+        {
+            return size;
+        }
+
+        if (!sizeControl || size < phys.MinSubgroupSize || size > phys.MaxSubgroupSize)
+        {
+            throw new ArgumentException($"Device setting subgroup_size={size}: {phys.Name} runs subgroups of {phys.MinSubgroupSize}-{phys.MaxSubgroupSize}"
+                + (sizeControl ? "." : " but subgroup size control is not enabled."));
+        }
+
+        return size;
+    }
+
+    /// <summary>
+    /// The workgroup (shared) memory kernels may use: the device's limit, or less with the device setting <c>max_shared_memory</c>
+    /// (bytes; a diagnostic, #748: mirror a GPU class with less shared memory, e.g. 16384 for PowerVR).
+    /// </summary>
+    private static uint ResolveSharedMemory(PhysicalDeviceInfo phys, DeviceOptions options)
+        => options.Settings.TryGetValue("max_shared_memory", out var text) && uint.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out uint bytes) && bytes > 0
+            ? Math.Min(bytes, phys.MaxSharedMemory) : phys.MaxSharedMemory;
 
     /// <summary>Prefers a dedicated compute queue (async compute), else any queue with compute.</summary>
     /// <summary>

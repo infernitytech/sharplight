@@ -64,4 +64,10 @@ public static class SpeechKeys
     public const string ChunkEnergyWindow = "speech.chunk_energy_window";
     /// <summary>Languages (ISO 639-1, string[]) whose chunk texts join without a space (Cohere Transcribe: "ja", "zh"); other languages join with one.</summary>
     public const string UnspacedLanguages = "speech.unspaced_languages";
+    /// <summary>
+    /// The decoder's cross-attention heads that follow the spoken words (int[], flattened (layer, head) pairs; Whisper's <c>alignment_heads</c>
+    /// of <c>generation_config.json</c>), which word timestamps align the text with. Absent on models with timestamp tokens: every head of the
+    /// second half of the decoder layers, as in the original Whisper.
+    /// </summary>
+    public const string AlignmentHeads = "speech.alignment_heads";
 }

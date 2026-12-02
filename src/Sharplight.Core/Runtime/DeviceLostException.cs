@@ -44,14 +44,21 @@ public sealed class DeviceLostException(string device, string details, Exception
     public string Details { get; } = details;
 
     /// <summary>
-    /// A new exception for the same loss (same device, details and <see cref="ComputeDevice"/>) with this one inside, to throw it again from
+    /// True when the driver refuses the device for the rest of the process, so that no reopen can recover it and only a new process can use
+    /// the GPU again (#744: CUDA after a sticky error such as an illegal address, which a primary context reset does not clear). Hosts report it
+    /// (<c>ModelHost.RestartRequired</c>, the health endpoints) so that a supervisor restarts the process.
+    /// </summary>
+    public bool RequiresRestart { get; init; }
+
+    /// <summary>
+    /// A new exception for the same loss (same device, details, <see cref="ComputeDevice"/> and <see cref="RequiresRestart"/>) with this one inside, to throw it again from
     /// another call (an exception instance should be thrown by one caller only).
     /// </summary>
     public DeviceLostException Again()
     {
-        return ComputeDevice is { } opened ? new DeviceLostException(opened, Details, this)
-            : Info is { } info ? new DeviceLostException(info, Details, this)
-            : new DeviceLostException(Device, Details, this);
+        return ComputeDevice is { } opened ? new DeviceLostException(opened, Details, this) { RequiresRestart = RequiresRestart }
+            : Info is { } info ? new DeviceLostException(info, Details, this) { RequiresRestart = RequiresRestart }
+            : new DeviceLostException(Device, Details, this) { RequiresRestart = RequiresRestart };
     }
 
     /// <summary>

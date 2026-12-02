@@ -36,7 +36,14 @@ internal sealed class FakeSpeechRecognizer : ISpeechRecognizer
         LastAudio = audio;
         await Task.Yield();
         var half = audio.Duration / 2;
-        yield return new TranscriptionSegment { Start = TimeSpan.Zero, End = half, Text = " Hello", Tokens = [1, 2] };
+        yield return new TranscriptionSegment
+        {
+            Start = TimeSpan.Zero,
+            End = half,
+            Text = " Hello",
+            Tokens = [1, 2],
+            Words = options?.Timestamps == TimestampGranularity.Word ? [new WordTiming(" Hello", TimeSpan.FromSeconds(0.1), TimeSpan.FromSeconds(0.4))] : [],
+        };
         yield return new TranscriptionSegment
         {
             Start = half,

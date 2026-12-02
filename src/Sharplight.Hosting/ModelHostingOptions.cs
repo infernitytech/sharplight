@@ -68,6 +68,18 @@ public sealed class ModelHostingOptions
     /// <summary>The models, in registration order (the first chat model is the default one).</summary>
     public List<HostedModelOptions> Models { get; set; } = [];
 
+    /// <summary>
+    /// Exit the process with this code once a device loss needs a process restart (<see cref="ModelHost.RestartRequired"/>, #744: CUDA after a
+    /// sticky error), so that systemd (<c>Restart=on-failure</c>) or Kubernetes starts it again; null (default) keeps serving, with the models of
+    /// that device failing every request (HTTP 503 <c>device_lost</c>) and the health endpoints reporting <c>restart_required</c>. The exit
+    /// follows a few seconds after the loss (<see cref="RestartExitDelaySeconds"/>), so that the failing requests are answered first.
+    /// JSON / configuration: <c>"restartExitCode": 75</c>.
+    /// </summary>
+    public int? RestartExitCode { get; set; }
+
+    /// <summary>Seconds between a loss that needs a restart and the exit of <see cref="RestartExitCode"/> (default 3).</summary>
+    public double RestartExitDelaySeconds { get; set; } = 3;
+
     /// <summary>Receives load, unload and eviction messages (default: the <c>ILogger</c> of the manager when logging is registered).</summary>
     [JsonIgnore]
     public Action<string>? Log { get; set; }

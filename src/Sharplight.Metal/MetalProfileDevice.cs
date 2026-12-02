@@ -60,6 +60,14 @@ internal sealed class MetalProfileDevice : IComputeDevice
 
     public long AvailableMemory => Info.TotalMemory;
 
+    /// <summary>
+    /// As on the profiled device: its <c>maxBufferLength</c> (<c>max_buffer_bytes</c>, recorded by profiles of a live device), so precompiling
+    /// splits the same weights the device's own loads split (#758). Known-family profiles leave it out (one code tier for every device).
+    /// </summary>
+    public long LargestWeightBuffer
+        => long.TryParse(Profile.Properties.GetValueOrDefault("max_buffer_bytes"), System.Globalization.CultureInfo.InvariantCulture, out long max) && max > 0
+            ? max : long.MaxValue;
+
     public OpSupport Supports(Node node) => GraphLowerer.Supports(node);
 
     /// <summary>Lowers the segment and waits for all its kernels; a kernel Slang rejects fails the compilation.</summary>

@@ -195,6 +195,13 @@ public static class DeviceFeatures
     public const string HostMemoryImport = "host_memory_import";
 
     /// <summary>
+    /// The device binds one buffer to several memory allocations (Vulkan: sparseBinding on the compute queue), so a weight may be larger
+    /// than the largest allocation. Without it (phones) larger weights are split into row ranges (<see cref="IComputeDevice.LargestWeightBuffer"/>).
+    /// Disabling it simulates such a device; it does not change generated code.
+    /// </summary>
+    public const string SparseBinding = "sparse_binding";
+
+    /// <summary>
     /// The driver exports and imports the compiled form of individual kernels as validated, content-keyed binaries (Vulkan:
     /// VK_KHR_pipeline_binary; Metal: binary archives), used for the device code of precompiled models
     /// (<see cref="IExecutionProvider.CompileDeviceSpecificAsync"/>). Without it a provider falls back to a whole-device cache blob

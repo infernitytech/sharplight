@@ -1,6 +1,7 @@
 using Sharplight.Graph;
 using Sharplight.Models;
 using Sharplight.Tensors;
+using Sharplight.Tokenizers;
 
 namespace Sharplight.Architectures;
 
@@ -156,6 +157,13 @@ public sealed class EncoderDecoderAdapter : IModelAdapter
             graphs[WellKnown.DecodeGraph] = BuildDecode();
         }
 
+        // Word timestamps of fixed-window speech decoders (Whisper): the cross-attention scores of the alignment heads.
+        var alignmentHeads = audio && preNorm && stem is not null && !variableAudio && cachedCross && decoderLayers > 0 ? AlignmentHeads() : null;
+        if (alignmentHeads is not null)
+        {
+            graphs[WellKnown.AlignGraph] = BuildAlign(alignmentHeads);
+        }
+
         var props = new Dictionary<string, object>
         {
             [WellKnown.VocabSize] = (int)src.Weight("token_embedding.weight")!.Shape[0].Fixed,
@@ -168,7 +176,7 @@ public sealed class EncoderDecoderAdapter : IModelAdapter
             [WellKnown.DecoderStartToken] = src.Arch("decoder_start_token", 0),
             ["n_layer"] = encoderLayers + decoderLayers,
         };
-        var speech = audio && decoderLayers > 0 ? SpeechRecognitionDescription.Build(src, ctx, sourceRows, variableAudio ? audioFrames : 0) : default((ModelDescription Description, IReadOnlyDictionary<string, IWeightSource> Attachments, IReadOnlyDictionary<string, object> Metadata)?);
+        var speech = audio && decoderLayers > 0 ? SpeechRecognitionDescription.Build(src, ctx, sourceRows, variableAudio ? audioFrames : 0, alignmentHeads is not null) : default((ModelDescription Description, IReadOnlyDictionary<string, IWeightSource> Attachments, IReadOnlyDictionary<string, object> Metadata)?);
         var recognition = (image || imageText) && decoderLayers > 0 ? TextRecognitionDescription.Build(src, ctx, sourceRows) : default((ModelDescription Description, IReadOnlyDictionary<string, object> Metadata, IReadOnlyDictionary<string, IWeightSource> Attachments)?);
         var weights = extraWeights.Count == 0 ? src.Weights : new Dictionary<string, WeightInfo>(src.Weights.Concat(extraWeights), StringComparer.Ordinal);
 
@@ -406,6 +414,106 @@ public sealed class EncoderDecoderAdapter : IModelAdapter
                 string head = b.HasWeight("output.weight") ? "output.weight" : "token_embedding.weight";
                 b.Output(WellKnown.LogitsOutput, b.Linear(rows, head, b.HasWeight("output.bias") ? "output.bias" : null, "logits"));
                 b.Output(WellKnown.HiddenOutput, hidden);
+            }
+
+            return b.Build();
+        }
+
+        // The checkpoint's alignment heads, else (models with timestamp tokens) every head of the second half of the layers, as the original Whisper does;
+        // null for models without either (no word alignment).
+        (int Layer, int Head)[]? AlignmentHeads()
+        {
+            if (TokenizerMetadataReader.GetIntArray(src.Metadata, SpeechKeys.AlignmentHeads) is { Length: > 0 } pairs)
+            {
+                if (pairs.Length % 2 != 0)
+                {
+                    throw new InvalidDataException($"{SpeechKeys.AlignmentHeads}: {pairs.Length} values, expected (layer, head) pairs.");
+                }
+
+                var heads = new (int Layer, int Head)[pairs.Length / 2];
+                for (int i = 0; i < heads.Length; i++)
+                {
+                    heads[i] = (pairs[2 * i], pairs[(2 * i) + 1]);
+                    if ((uint)heads[i].Layer >= (uint)decoderLayers || (uint)heads[i].Head >= (uint)nHead)
+                    {
+                        throw new InvalidDataException($"{SpeechKeys.AlignmentHeads}: head ({heads[i].Layer}, {heads[i].Head}) is outside {decoderLayers} layers of {nHead} heads.");
+                    }
+                }
+
+                return heads;
+            }
+
+            if (!src.Metadata.ContainsKey(SpeechKeys.TimestampBeginId))
+            {
+                return null;
+            }
+
+            return [.. Enumerable.Range(decoderLayers / 2, decoderLayers - (decoderLayers / 2)).SelectMany(l => Enumerable.Range(0, nHead).Select(h => (l, h)))];
+        }
+
+        // The decoder without a KV cache over a whole token sequence, up to the last layer with an alignment head; per alignment head the scaled
+        // cross-attention products of its queries and the window's keys, [T, E] each, stacked along the rows.
+        ComputeGraph BuildAlign((int Layer, int Head)[] heads)
+        {
+            var b = new GraphBuilder(WellKnown.AlignGraph, Lookup);
+            var T = Dim.Sym(WellKnown.TokenSymbol);
+            Value x;
+            Value encoded;
+            Value spans;
+            Value? positions;
+            using (b.Group("input"))
+            {
+                var tokens = b.Input("tokens", InputRole.TokenIds, DataType.I32, new Shape(T));
+                positions = HasPositions("decoder") || ropeDims > 0 ? b.Input("positions", InputRole.Positions, DataType.I32, new Shape(T, 1)) : null;
+                // One sequence: every row's span is (0, T); the causal self-attention needs it on GPUs.
+                spans = b.Input("spans", InputRole.RowSpans, DataType.I32, new Shape(T, 2));
+                // Fixed windows only: the scores [T, E] need a fixed E.
+                encoded = b.Input(WellKnown.EncoderOutput, InputRole.EncoderOutput, DataType.F32, new Shape(sourceRows, crossWidth));
+                x = Embeddings(b, "decoder", tokens, HasPositions("decoder") ? positions : null);
+            }
+
+            int lastLayer = heads.Max(h => h.Layer);
+            var scores = new Value[heads.Length];
+            for (int il = 0; il <= lastLayer; il++)
+            {
+                using var _ = b.Group($"decoder.layers.{il}");
+                string p = $"decoder.layers.{il}.";
+                x = SubLayer(b, x, p + "attention_norm", h =>
+                {
+                    var q = Rotate(b, Heads(b, Linear(b, h, p + "attention.q")), positions);
+                    var k = Rotate(b, Heads(b, Linear(b, h, p + "attention.k")), positions);
+                    var attn = b.Emit1("Attention", [q, k, Heads(b, Linear(b, h, p + "attention.v")), spans],
+                        Attributes.From([("scale", scale), ("causal", true), .. BiasAttributes(decoderBias[il])]), $"{p}attn");
+                    return Linear(b, Merge(b, attn), p + "attention.o", $"{p}attn_out");
+                });
+
+                var normed = Norm(b, x, p + "cross_attention_norm");
+                var query = Heads(b, Linear(b, normed, p + "cross_attention.q"));
+                var keys = Heads(b, Linear(b, encoded, p + "cross_attention.k"));
+                for (int i = 0; i < heads.Length; i++)
+                {
+                    if (heads[i].Layer == il)
+                    {
+                        var qh = b.Reshape(b.Contiguous(b.Slice(query, 1, heads[i].Head, 1)), 0, headDim);
+                        var kh = b.Reshape(b.Contiguous(b.Slice(keys, 1, heads[i].Head, 1)), 0, headDim);
+                        scores[i] = b.Emit1("BatchMatMul", [qh, kh], Attributes.From(("trans_b", true), ("alpha", scale)), $"{p}alignment_{heads[i].Head}");
+                    }
+                }
+
+                if (il == lastLayer)
+                {
+                    break;
+                }
+
+                var values = Heads(b, Linear(b, encoded, p + "cross_attention.v"));
+                var cross = b.Emit1("Attention", [query, keys, values], Attributes.From(("scale", scale), ("causal", false)), $"{p}cross_attn");
+                x = b.Add(x, Linear(b, Merge(b, cross), p + "cross_attention.o", $"{p}cross_attn_out"));
+                x = SubLayer(b, x, p + "mlp_norm", h => FeedForward(b, h, p, decoderAct));
+            }
+
+            using (b.Group("output"))
+            {
+                b.Output(WellKnown.AlignmentScoresOutput, scores.Length == 1 ? scores[0] : b.Concat(0, scores));
             }
 
             return b.Build();

@@ -11,6 +11,9 @@ Model recommendation in Sharplight.Hosting (#662, docs/hosting.md "Recommending 
   `FreeDiskSpace`, `ModelRecommender` with `RecommendationPreferences` / `RecommendationRole` / `ModelCandidate` → `ModelRecommendation` /
   `RecommendedModel`) and `Sharplight.Hosting.Fit` (`FootprintEstimate`, `ContextSizer`, `FitAdvice`), on provider-neutral device figures;
   Studio uses it.
+  Fit suggestions (#742): `Sharplight.Hosting.Fit.FitSuggestions` (with `FitDevice`, `FitSettings`, `FitChange` / `FitChangeKind`,
+  `ContextFit`) finds the changes that make a model fit (CPU offload, experts on disk, shorter context, smaller KV cache, fewer slots, split
+  over the GPUs) and the longest contexts that fit, from a caller-supplied footprint estimator; Studio's `FitAdvisor` adapts it.
 
 Android Vulkan profiles (#710, docs/android.md "Vulkan mobile profiles"): `VulkanProvider` implements `IKnownDeviceCatalog` with Android GPU
   capability classes (`vulkan:android-adreno`, `-adreno-wave128`, `-mali`, `-xclipse`, `-powervr`; optional features fp16 / int_dot /
@@ -18,12 +21,25 @@ Android Vulkan profiles (#710, docs/android.md "Vulkan mobile profiles"): `Vulka
   16 KiB of shared memory no longer get the SIMT gemm tiles that don't fit. A per-driver workaround table (`SHARPLIGHT_VK_WORKAROUNDS=0` off),
   empty for now; devices list applied entries in the `driver_workarounds` capability.
 
+Restart signal after an unrecoverable device loss (#744, docs/hosting.md "Devices and placement"): `DeviceLostException.RequiresRestart`
+  (set by CUDA when the driver refuses the GPU for the rest of the process), `ModelHost.RestartRequired`, `HostStatus.RestartRequired` /
+  `RestartReason`, `DeviceStatus.RestartRequired`; `/health/live`, `/health/ready` and `/health` answer 503 `restart_required`, metric
+  `sharplight_restart_required`; optional exit `restartExitCode` / `serve --restart-exit-code`.
+
 ## 0.5
 
 The first published version after 0.3.3 (0.4 was cut but never published): NativeAOT-capable libraries and CLI, the C API, a failed or
 lost device never looks like an answer, cancellable loads, plan-fit and precompile APIs, packages that rebuild their graphs, and everything
 of 0.4. Details, numbers, breaking changes since 0.3.3 and known issues: [docs/release-notes/v0.5.md](docs/release-notes/v0.5.md); every
 break old → new: [docs/migration.md](docs/migration.md) ("0.3 → 0.4" and "0.4 → 0.5"). The entries below list the API changes since 0.4.
+
+Whisper word timestamps and temperature fallback (#14, docs/model-support.md section 13 "STT quality features"):
+  `TimestampGranularity.Word` fills `TranscriptionSegment.Words` for Whisper as the original Whisper does (cross-attention of the alignment
+  heads through the decoder component's new `align` graph, `WellKnown.AlignGraph` / `AlignmentScoresOutput`, `SpeechKeys.AlignmentHeads`;
+  dynamic time warping on the host), word times identical to openai-whisper's on the tested models; new
+  `SpeechRecognitionOptions.TemperatureFallback` (`TemperatureFallbackOptions`, off by default). Studio's Transcribe page has *Words*
+  timestamps, *Retry failed windows* and a *Subtitles* preset; its WebVTT export carries word times. Packages converted earlier have no `align`
+  graph (no words) until converted again or rebuilt.
 
 Known Apple GPU families (#252): `MetalProvider` implements `IKnownDeviceCatalog` (`metal:apple7` = M1 .. `metal:apple10` = M5 / M6,
   `KnownDeviceOptions.Driver` = macOS version), so `sharplight-convert precompile --profile metal:apple7` and Studio's *Precompile for other

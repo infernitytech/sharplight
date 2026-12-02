@@ -14,7 +14,8 @@ namespace Sharplight.AspNetCore;
 /// <summary>
 /// OpenAI-compatible audio endpoints: <c>POST /v1/audio/transcriptions</c> and <c>POST /v1/audio/translations</c> (multipart form with
 /// <c>file</c> (WAV), <c>model</c>, <c>language</c>, <c>prompt</c>, <c>response_format</c> = <c>json</c> (default), <c>text</c>, <c>srt</c>,
-/// <c>vtt</c> or <c>verbose_json</c>, and <c>temperature</c>). Recognizers are registered with <c>services.AddSharplightSpeechRecognizer(...)</c>;
+/// <c>vtt</c> or <c>verbose_json</c>, <c>temperature</c> (0, the default: greedy with the original Whisper's temperature fallback, as OpenAI
+/// documents it) and <c>timestamp_granularities[]</c> (<c>word</c>: <c>verbose_json</c> lists <c>words</c> with their times)). Recognizers are registered with <c>services.AddSharplightSpeechRecognizer(...)</c>;
 /// <c>MapSharplightServer</c> maps the endpoints when any is registered, or call <see cref="MapSharplightAudio"/>. Requests to one recognizer run
 /// one at a time (recognizers are not thread-safe; the recognizer queues them).
 /// </summary>
@@ -107,12 +108,16 @@ public static class AudioApi
         }
 
         float temperature = float.TryParse(form["temperature"].FirstOrDefault(), NumberStyles.Float, CultureInfo.InvariantCulture, out float t) ? t : 0f;
+        bool words = form["timestamp_granularities[]"].Concat(form["timestamp_granularities"]).Any(g => g == "word");
         var options = new SpeechRecognitionOptions
         {
             Language = translate ? null : NullIfEmpty(form["language"].FirstOrDefault()),
             Translate = translate,
             Prompt = NullIfEmpty(form["prompt"].FirstOrDefault()),
             Sampling = temperature > 0 ? new Llm.SamplingOptions { Temperature = temperature, TopK = 0, TopP = 1 } : Llm.SamplingOptions.Greedy,
+            // As OpenAI documents it: at temperature 0 the temperature rises automatically for windows whose text fails the log-probability checks.
+            TemperatureFallback = temperature > 0 ? null : TemperatureFallbackOptions.Default,
+            Timestamps = words ? TimestampGranularity.Word : TimestampGranularity.Segment,
         };
         var result = await recognizer.TranscribeAsync(audio, options, http.RequestAborted);
         await Write(http, result, format, translate);
@@ -275,6 +280,20 @@ public static class AudioApi
             }
 
             writer.WriteEndArray();
+            if (result.Segments.Any(segment => segment.Words.Count > 0))
+            {
+                writer.WriteStartArray("words");
+                foreach (var word in result.Segments.SelectMany(segment => segment.Words))
+                {
+                    writer.WriteStartObject();
+                    writer.WriteString("word", word.Text.Trim());
+                    writer.WriteNumber("start", word.Start.TotalSeconds);
+                    writer.WriteNumber("end", word.End.TotalSeconds);
+                    writer.WriteEndObject();
+                }
+
+                writer.WriteEndArray();
+            }
         }
 
         writer.WriteEndObject();

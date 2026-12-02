@@ -28,6 +28,7 @@ internal static class HostingOptionsBuilder
         options.Lazy |= settings.Lazy;
         options.IdleTimeoutSeconds = settings.IdleTimeoutSeconds ?? options.IdleTimeoutSeconds;
         options.OnDemand |= settings.OnDemand;
+        options.RestartExitCode = settings.RestartExitCode ?? options.RestartExitCode;
         options.CpuThreads = settings.Runtime.Threads ?? options.CpuThreads;
         foreach (var feature in settings.Runtime.DisabledFeatures.Where(feature => !options.DisabledFeatures.Contains(feature)))
         {
