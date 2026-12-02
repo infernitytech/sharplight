@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
 using Sharplight.Llm.Serving;
+using Sharplight.Runtime;
 
 namespace Sharplight.AspNetCore;
 
@@ -52,6 +53,10 @@ internal sealed class SharplightRequestPipeline(IServiceProvider services, Sharp
             await ApiErrors.WriteAsync(http, ex);
         }
         catch (EngineException ex)
+        {
+            await ApiErrors.WriteAsync(http, ex);
+        }
+        catch (DeviceLostException ex) when (!http.Response.HasStarted)
         {
             await ApiErrors.WriteAsync(http, ex);
         }

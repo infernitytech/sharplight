@@ -1731,6 +1731,8 @@ These are the activation-rounding differences of the q4_0 products (8-bit activa
 bug. The same pattern fits the customer report (4 of 5 answers word-identical on Metal, the fifth differing in one word and a line break). With
 thinking off, no answer contained a thought block, and the JSON answer parses on both providers. The model greedily emits `<image|>` (an image-end
 control token) in the middle of the German answer ("auf<image|>die Außenseite"); llama.cpp does the same, so it comes from the checkpoint.
+Serving, Studio and the Microsoft.Extensions.AI clients leave such control tokens out of the text since #677 (`skip_special_tokens`, as
+llama-server: "aufdie Außenseite"); the CLI still prints them (docs/api-overview.md "Control tokens in the text").
 `WindowKvParityTests` (and `SessionWindowKvTests`) now take `SHARPLIGHT_TEST_PROVIDER=metal`, and macos.yml's metal job runs them on the HF tiny
 Cohere2-MoE and Gemma 4 MoE checkpoints it generates. The 12B on a real Mac remains open (no Mac in the swarm).
 

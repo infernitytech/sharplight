@@ -1,5 +1,6 @@
 using Sharplight.Hosting.Fit;
 using Sharplight.Hub;
+using Sharplight.Runtime;
 using Sharplight.Studio.Models;
 using Sharplight.Studio.Services.Fit;
 using Sharplight.Studio.Services.Hub;
@@ -144,5 +145,84 @@ public sealed class DownloadFitTests
         Assert.Equal("Fits on 2 GPUs", q8.Text);
         Assert.True(q8.IsSplit);
         Assert.Equal("Fits", search.Variants.Single(variant => variant.Tag == "Q4_K_M").Fit!.Text);
+    }
+
+    [Fact]
+    public async Task Variants_WithAFetchedHeader_AreSizedByTheEngine_OthersKeepTheEstimate()
+    {
+        using var services = new TestServices();
+        services.Runtime.Memory = () =>
+        [
+            new DeviceMemory(FakeRuntime.Gpu.Id, FakeRuntime.Gpu.Name, true, 12 * GiB, 10 * GiB, true),
+            new DeviceMemory(FakeRuntime.Cpu.Id, FakeRuntime.Cpu.Name, false, 32 * GiB, 24 * GiB, true),
+        ];
+        // Only GGUF variants whose whole tensor table was read have a header; the engine's footprint of it differs from the download estimate.
+        ReadOnlyMemory<byte>[] header = [new byte[] { 1, 2, 3 }];
+        services.Hub.Header = tag => tag is "Q4_K_M" or "Q8_0" ? header : null;
+        var settingsSeen = new List<LoadSettings>();
+        services.Runtime.HeaderEstimator = (_, settings) =>
+        {
+            settingsSeen.Add(settings);
+            return new ModelFootprint(3 * GiB, GiB, GiB);
+        };
+        var search = await SearchAsync(services);
+
+        var recommended = search.Variants.Single(variant => variant.Tag == "Q4_K_M").Fit!;
+        Assert.True(recommended.FromHeader);
+        Assert.Equal(5 * GiB, recommended.Report.Footprint.Total);
+        Assert.Equal("Fits", recommended.Text);
+        Assert.Equal(FitText.Title(recommended.Report), recommended.Title);
+        Assert.DoesNotContain("approximate", recommended.ToolTip, StringComparison.Ordinal);
+        Assert.Contains("the model file's header and tensor table", recommended.Detail, StringComparison.Ordinal);
+        // The context is the default load's, capped at what the model was trained for (as DownloadEstimate assumes).
+        Assert.Equal(DownloadEstimate.Context(services.Hub.Shape, services.Settings.Current.DefaultLoad), Assert.Single(settingsSeen).ContextLength);
+
+        // A variant that was not probed keeps the approximation until it is selected; then its own header sizes it.
+        var q8 = search.Variants.Single(variant => variant.Tag == "Q8_0");
+        Assert.False(q8.Fit!.FromHeader);
+        Assert.Contains("approximate", q8.Fit.ToolTip, StringComparison.Ordinal);
+        Assert.False(search.Variants.Single(variant => variant.Tag == "Q5_K_M").Fit!.FromHeader);
+        search.SelectedVariant = q8;
+        await search.CompatibilityCheck;
+        Assert.True(q8.Fit!.FromHeader);
+        Assert.Same(q8.Fit, search.SelectedFit);
+        Assert.Equal(2, services.Runtime.HeaderEstimates.Count);
+    }
+
+    [Fact]
+    public async Task Variants_WhoseHeaderTheEngineCannotSize_KeepTheEstimate()
+    {
+        using var services = new TestServices();
+        services.Hub.Header = _ => [new byte[] { 1 }];
+        services.Runtime.HeaderEstimator = (_, _) => null;
+        var search = await SearchAsync(services);
+        Assert.All(search.Variants, variant => Assert.False(variant.Fit!.FromHeader));
+        Assert.Single(services.Runtime.HeaderEstimates);
+    }
+
+    [Fact]
+    public async Task HeaderSizing_CountsTheVisionProjectorAsWeights()
+    {
+        using var services = new TestServices();
+        const long Model = 4L << 30, Projector = 800L << 20;
+        services.Hub.Variants = _ => [new VariantInfo("Q4_K_M", Model + Projector, 2, true, true, "model-Q4_K_M.gguf")];
+        services.Hub.Details = repository => new RepositoryDetails(
+            new HubRepository(repository, "main", "abc", false, [new HubFile("model-Q4_K_M.gguf", Model, null, null), new HubFile("mmproj-f16.gguf", Projector, null, null)], "qwen3"),
+            ModelFormat.Gguf, services.Hub.Variants(repository));
+        services.Hub.Header = _ => [new byte[] { 1 }];
+        services.Runtime.HeaderEstimator = (_, _) => new ModelFootprint(Model, GiB, GiB);
+        services.Hub.Results.Add(new HubModelSummary("Qwen/Qwen3-8B-GGUF", 1, 1, false, "gguf", "text-generation", Model + Projector, [ModelFormat.Gguf], ["Q4_K_M"]));
+        var search = new HubSearchViewModel(services.Services, new DownloadsViewModel(services.Services), () => new HashSet<string>());
+        search.Query = "qwen3";
+        await search.SearchCommand.ExecuteAsync(null);
+        for (int i = 0; i < 200 && search.Variants.FirstOrDefault()?.Fit?.FromHeader != true; i++)
+        {
+            await Task.Delay(10, TestContext.Current.CancellationToken);
+            await search.FitEstimate;
+        }
+
+        var fit = Assert.Single(search.Variants).Fit!;
+        Assert.True(fit.FromHeader);
+        Assert.Equal(Model + Projector, fit.Report.Footprint.WeightBytes);
     }
 }

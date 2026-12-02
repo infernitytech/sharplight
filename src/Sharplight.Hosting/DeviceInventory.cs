@@ -84,6 +84,14 @@ public sealed class DeviceInventory : IDisposable
         return options;
     }
 
+    /// <summary>
+    /// Takes a lost device out of the inventory (<see cref="DevicePool.Retire"/>): the next <see cref="Open"/> of its physical device opens a new
+    /// one. A device opened again since is not affected. The model host calls it after unloading a model whose device was lost.
+    /// </summary>
+    /// <param name="device">The lost device (<see cref="DeviceLostException.ComputeDevice"/>).</param>
+    /// <returns>True when the device was retired now.</returns>
+    public bool Retire(IComputeDevice device) => _pool.Retire(device);
+
     /// <summary>The opened device of <paramref name="device"/>, or null when it was not opened yet.</summary>
     /// <param name="device">The device.</param>
     public IComputeDevice? FindOpened(HostDevice device)

@@ -2,6 +2,7 @@
 
 Release notes per version are in [docs/release-notes](docs/release-notes). Prereleases (`-alpha`) are built from `main` and
 have no curated notes; their changes are the commit log.
+Breaking changes per version (old → new, renamed packages, changed defaults) are in [docs/migration.md](docs/migration.md).
 
 ## 0.5
 
@@ -9,6 +10,11 @@ Packages stay readable when an artifact set cannot be decoded (#689, docs/model-
   format or with a damaged directory used to make the whole package fail to open; it is now skipped at load and listed in the new
   `PackageInfo.UnreadableArtifactSets` (`UnreadableArtifactSetInfo`: id, reason, the provider / tier / kind its id names; printed by
   `sharplight-convert info`). `Compact` / `AddArtifacts` keep it, `Strip` / `RemoveArtifactSets` can remove it, conversions leave it behind.
+
+API compatibility check (#658): `dotnet pack` validates every package against the last version on nuget.org (SDK package validation,
+  `api/ApiCompat.props`, parameter names included) and fails on a break that `api/suppressions/<PackageId>.xml` does not list; CI checks
+  that docs/migration.md describes each listed break (`tools/api-compat/check.py`). docs/migration.md lists the breaks of 0.3 → 0.4 and
+  0.4 → 0.5 from an API diff of the packages. Bug reports: GitHub issue form (`.github/ISSUE_TEMPLATE/bug_report.yml`).
 
 `sharplight --save` stores Metal metallibs too (#670): new `IExecutionProvider.CompletePortableCodeAsync` (default member, returns the code
   unchanged) completes a load's recorded portable code like the portable stage would, and `CompilationArtifacts.CompletePortableCodeAsync(providers)`
@@ -45,12 +51,26 @@ C API, chat requests (#664, docs/c-api.md "Chat requests"): `sharplight_model_ch
   cache without an answer (`ChatWarmUpResult`); `ChatChoice.Timings`. A JSON schema with a value of the wrong kind (`"type": 17`) is now an
   `invalid_request` instead of an internal error.
 
+C API, distribution (#665, docs/c-api.md "Distribution"): release assets `sharplight-c-<version>-<rid>` (`include/`, `lib/` with Slang,
+  licenses; symbols separately) and the NuGet package `Sharplight.Native` (`runtimes/<rid>/native/`) for linux-x64, osx-arm64 (Metal + CPU,
+  no MoltenVK, hardened runtime without `allow-jit`) and win-x64, each built and smoke-tested from C on its own runner (`c-api.yml`); a Rust
+  and a C sample in `samples/c-api`.
+
 A failed generation never looks like an answer (#660): logits without a finite value (NaN after a device failure) end the request with an error
   (`InvalidLogitsException`; the sampling kernel reports token -1) instead of a token chosen from the output constraint's forbidden ones, which could
   be an end token (an empty or short "stop" with HTTP 200). After a failed step the engine drops idle contexts and the published KV blocks
   (`IBatchDecoder.DropPublishedKv`); a failing admission ends its request. OpenAI streams and `ServingChatClient` report a generation cut by a shutdown
   as an error (was "stop"). New `DeviceExecutionException`; Metal checks every command buffer of an execution. Hosted chat models log failed,
   timed-out and empty requests.
+
+Lost devices (#668): `DeviceLostException` now also comes from Metal (device removed, GPU access revoked), CUDA (results that leave the context
+  unusable: 46, 214, 700, 702, 714-719, 999; was `CudaException`, which stays inside) and every Vulkan device call that can report
+  `VK_ERROR_DEVICE_LOST`. The engine ends running and waiting requests with it (new `GenerationChunk.Failure` / `GenerationResult.Failure` /
+  `ChatEvent.Failure` / `ChatChoice.Failure`), sets `InferenceEngine.DeviceLost` and rejects new requests with it; `ModelHost` unloads such a
+  model and reloads it on the next request after `ModelHostOptions.DeviceLost` (hosting: `DeviceInventory.Retire` → new `DevicePool.Retire`) has
+  retired the device. HTTP answers 503 for it (`device_lost`), `ServingChatClient` throws it.
+  `ModelService.WarmUpAsync` throws it too (was `EngineException` "engine_error", #691), so the C API's `sharplight_model_chat` and
+  `sharplight_model_warm_up` both return `SHARPLIGHT_ERROR_DEVICE_LOST` for a lost device.
 
 Token ids outside the embedding table are rejected (#611): `InferenceSession.Process`, `IBatchDecoder.Step` (multi-sequence decoder) and the
   packed embed / classify runner throw `ArgumentOutOfRangeException` (id and vocabulary size in the message) before anything runs; the engine

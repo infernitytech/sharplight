@@ -223,6 +223,22 @@ internal sealed class EngineModelRuntime : IModelRuntime
         => Task.Run(() => _estimator.Estimate(request, cancellationToken), cancellationToken);
 
     /// <inheritdoc/>
+    public Task<ModelFootprint?> EstimateHeaderFootprintAsync(IReadOnlyList<ReadOnlyMemory<byte>> header, LoadSettings settings, CancellationToken cancellationToken)
+        => Task.Run<ModelFootprint?>(() =>
+        {
+            try
+            {
+                return _estimator.EstimateHeader(header, settings, cancellationToken);
+            }
+            catch (Exception error) when (error is NotSupportedException or InvalidDataException or InvalidOperationException or ArgumentException)
+            {
+                // Not a model the header sizes (no adapter, not a language model, or a mapping that reads tensor data while importing).
+                _logger.LogDebug(error, "No footprint from the GGUF header");
+                return null;
+            }
+        }, cancellationToken);
+
+    /// <inheritdoc/>
     public Task<long> EstimateExpertBytesAsync(ModelLoadRequest request, CancellationToken cancellationToken)
         => Task.Run(() => _estimator.ExpertBytes(request, cancellationToken), cancellationToken);
 

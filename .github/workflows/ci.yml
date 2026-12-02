@@ -58,6 +58,11 @@ jobs:
           python3 tools/check-single-line-scopes.py
           python3 tools/check-feature-toggles.py
 
+      # Every API break listed in api/suppressions (which `dotnet pack` in packages.yml checks against the last published
+      # version) is described in docs/migration.md (#658, docs/releasing.md "API compatibility").
+      - name: API breaks are documented
+        run: python3 tools/api-compat/check.py
+
       # The verified-model catalog is consistent and docs/compatible-models.md's tables are the ones generated from it
       # (docs/verified-catalog.md); the JSON schema matches the catalog types.
       - name: Verified catalog
@@ -103,9 +108,7 @@ jobs:
       - name: NativeAOT CLI
         run: tools/aot-check/cli.sh "$RUNNER_TEMP/aot-model/model.gguf" --cpu
 
-      # The C API library publishes with NativeAOT without IL warnings, and a C program built with its header uses it (docs/c-api.md).
-      - name: C API
-        run: tools/c-api-check/run.sh
+      # The C API library is built, packaged and smoke-tested per runtime (with this model) in c-api.yml (docs/c-api.md "Distribution").
 
       # The Vulkan suite needs a GPU and the ONNX conformance runner needs downloaded models: neither runs on hosted runners.
       - name: Test

@@ -809,6 +809,16 @@ var snapshot = engine.GetMetrics();          // queue depth, slot use, TTFT / in
 Admission failures are exceptions with a machine-readable `Code` (`QueueFullException`, `PromptTooLongException`,
 `EngineStoppedException`, all deriving from `EngineException`). `DrainAsync` stops admission and waits for running requests.
 
+A request that fails ends with `FinishReason.Error`, the message in `Error` and, where the engine has it, the exception in
+`GenerationChunk.Failure` / `GenerationResult.Failure` (also `ChatEvent.Failure`, `ChatChoice.Failure`). Failed work on a device is a
+`DeviceExecutionException` (the device stays usable; the engine drops cached contexts and keeps serving) or a `DeviceLostException`
+(#668: Vulkan `VK_ERROR_DEVICE_LOST` from any device call, a Metal command buffer whose device was removed or whose GPU access was revoked,
+CUDA results that leave the context unusable: 46, 214, 700, 702, 714-719, 999). After a loss every running and waiting request ends with it,
+`InferenceEngine.DeviceLost` is set, `Submit` throws it, and the engine serves nothing any more: dispose the model, retire the device
+(`DevicePool.Retire(lost.ComputeDevice)`, so the next open creates a new one; a CUDA reopen resets the primary context) and load again.
+`ModelHost` does that by itself (see hosting.md, "Devices and placement"); `ServingChatClient` rethrows the loss, HTTP answers 503
+(`device_lost` when the request was rejected).
+
 On top of the engine, `ModelService` is the chat layer: it renders messages and tools through the chat template, parses
 reasoning blocks and tool calls out of the output (`ToolCallFormats`) and returns typed events.
 
@@ -944,6 +954,14 @@ WAV upload, `json`, `text`, `srt`, `vtt` and `verbose_json` responses),
 tenant; else the API key), `response_format` (`json_object`, `json_schema`), strict tools (`tools[].function.strict`), the
 vLLM guided-decoding fields (`guided_json`, `guided_regex`, `guided_grammar`, `guided_choice`, `structured_outputs`) and,
 on `/v1/messages`, `output_format` and `metadata.user_id`. A full queue answers 429 with `Retry-After`.
+
+Control tokens in the text (#677): like llama.cpp's server and vLLM, generated control / special tokens are left out of the text
+(`skip_special_tokens`, default true on `/v1/chat/completions` and `/v1/completions`; `ChatRequest` / `CompletionRequest.SkipSpecialTokens`;
+false renders them). A chat keeps the ones its chat template writes and the output parser's markers (turn, channel, reasoning and
+tool-call markers; `SpecialTokenSets.ReferencedBy`), and every request keeps those a stop string names. Token ids and logprobs report
+all tokens. Example: Gemma 4 12B QAT greedily emits the image-end token `<image|>` inside German answers ("auf<image|>die"); the
+text is now "aufdie", as in llama-server. The Microsoft.Extensions.AI clients (`SharplightChatClient`, `ServingChatClient`) and Studio
+do the same; the `sharplight` CLI and `Generator` render every token unless `TextGenerationOptions.SkipSpecialTokens` is set.
 
 JSON response formats and the prompt (#650): a grammar enforces `response_format` / `output_format` while the answer is sampled, and
 by default the JSON instruction `OutputFormat.PromptHint` ("Respond only with valid JSON that matches this JSON schema, and no other

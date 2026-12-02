@@ -106,7 +106,7 @@ public sealed class ChatRun
                     FinishReason.Timeout => ChatFinishReason.Timeout,
                     _ => ChatFinishReason.Error,
                 };
-                yield return new ChatEvent(index, Finish: reason, Usage: c.Usage, StopSequence: c.StopSequence, Error: c.Error, Timings: c.Timings);
+                yield return new ChatEvent(index, Finish: reason, Usage: c.Usage, StopSequence: c.StopSequence, Error: c.Error, Timings: c.Timings) { Failure = c.Failure };
             }
         }
     }
@@ -161,7 +161,7 @@ public sealed class ChatRun
                 choices[i] = new ChatChoice
                 {
                     Index = i, Content = content[i].ToString(), Reasoning = reasoning[i].Length > 0 ? reasoning[i].ToString() : null,
-                    ToolCalls = calls[i], Finish = f, StopSequence = e.StopSequence, Error = e.Error, Logprobs = lps[i], Usage = e.Usage ?? default,
+                    ToolCalls = calls[i], Finish = f, StopSequence = e.StopSequence, Error = e.Error, Failure = e.Failure, Logprobs = lps[i], Usage = e.Usage ?? default,
                     Timings = e.Timings,
                 };
             }

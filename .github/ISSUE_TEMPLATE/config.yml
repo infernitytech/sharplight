@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Breaking changes between versions
+    url: https://github.com/infernitytech/sharplight/blob/main/docs/migration.md
+    about: Old → new names and removed members per version, for upgrades.

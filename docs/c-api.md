@@ -9,13 +9,14 @@ tokenization and Unicode normalization give the same results as with ICU, docs/n
 | --- | --- | --- |
 | 1 (#649) | engine, devices, logging, errors, versions | done |
 | 2 (#663) | plan-fit, load with progress and cancel, prepare, state, unload | done |
-| 3 (#664) | chat requests, usage, warm-up, request cancel, streaming | planned |
-| 4 (#665) | distribution | planned |
+| 3 (#664) | chat requests, usage, warm-up, request cancel, streaming | done |
+| 4 (#665) | distribution: release archives and the `Sharplight.Native` NuGet package per runtime, CI on each runtime, samples | done |
 
 ## Build and files
 
 ```bash
-dotnet publish src/Sharplight.Native -c Release -r linux-x64 -o out   # osx-arm64, win-x64, ...; no clang: -p:CppCompilerAndLinker=gcc
+dotnet publish src/Sharplight.Native -c Release -r linux-x64 -o out   # osx-arm64, win-x64; no clang: -p:CppCompilerAndLinker=gcc
+packaging/c-api/package.sh linux-x64 out 0.0.0-local dist             # the release package of that runtime (below)
 tools/c-api-check/run.sh                                              # publish, fail on IL warnings, build and run smoke.c
 ```
 
@@ -25,11 +26,54 @@ tools/c-api-check/run.sh                                              # publish,
 | macOS | `libSharplight.Native.dylib` (install name `@rpath/...`) | `libslang-compiler.dylib`, `libslang-glslang.dylib` |
 | Windows | `Sharplight.Native.dll`, import library `Sharplight.Native.lib` | `slang-compiler.dll`, `slang-glslang.dll` |
 
-Slang compiles the GPU kernels. It is looked up in the folder of the Sharplight library first, wherever the host's executable is.
-The library is the composition root: it references the providers (Metal, Vulkan, CPU), the GGUF and `.slm` importers and
-`Sharplight.Hosting`, and holds no engine logic of its own. x64 builds need AVX2 ([native-aot.md](native-aot.md)).
+Slang compiles the GPU kernels. It is looked up in the folder of the Sharplight library first, wherever the host's executable is
+(`dladdr` on Linux and macOS, `GetModuleHandleExW` on Windows); the engine logs that folder at debug level
+(`Sharplight library folder: ...; Slang next to it: yes`), which the smoke test checks. The library is the composition root: it
+references the providers (Metal, Vulkan, CPU), the GGUF and `.slm` importers and `Sharplight.Hosting`, and holds no engine logic of its own.
 
-Only Linux x64 is built and run in CI so far.
+## Distribution
+
+Every runtime is built, packaged and tested on its own runner by `.github/workflows/c-api.yml`:
+
+| Runtime | Runner | Providers | Smoke test devices |
+| --- | --- | --- | --- |
+| `linux-x64` | ubuntu-24.04 | Vulkan, CPU | CPU, Vulkan (lavapipe) |
+| `osx-arm64` | macos-15 | Metal, CPU (no MoltenVK, #661) | Metal, CPU; signed with the hardened runtime, no `allow-jit` |
+| `win-x64` | windows-latest | Vulkan, CPU | CPU |
+
+`linux-arm64` and `win-arm64` come later. Each build is shipped two ways, with the same files:
+
+- **Release assets** (GitHub release `v<version>`, release branches only): `sharplight-c-<version>-<rid>.tar.gz` (`.zip` on Windows)
+  with `include/sharplight.h`, `lib/` (the table above), `LICENSE`, `THIRD-PARTY-NOTICES.md`, `licenses/` and a `README.md`; the debug
+  information (`.dbg`, `.dSYM`, `.pdb`) in `sharplight-c-<version>-<rid>-symbols.*`. Every pushed commit has them as workflow artifacts
+  `c-api-<rid>`.
+- **NuGet package `Sharplight.Native`** (nuget.org from release branches, the GitHub Packages prerelease feed from `main`, docs/releasing.md):
+  `runtimes/<rid>/native/` holds the library and Slang, `build/native/include/sharplight.h` the header, `build/native/lib/win-x64/` the
+  import library. Packed by `packaging/c-api/Sharplight.Native.Package.csproj` from the three packages.
+
+`packaging/c-api/package.sh` builds a package from a publish folder and fails when the publish has a file it does not list (a new native
+dependency is added there on purpose), when MoltenVK comes along, when a Linux binary needs a newer glibc than `GLIBC_MAX` (2.39), or when a
+macOS binary is not arm64 or links anything but the system and its own folder, or a Windows DLL needs the Visual C++ redistributable. The smoke test then runs against the package's `lib/`
+(`C_API_LIB`), not the publish folder, and the Rust sample (`samples/c-api/rust`) answers with it.
+
+Requirements of the binaries:
+
+- **No JIT, no .NET runtime, no ICU.** The library is NativeAOT-compiled with `InvariantGlobalization=true`; tokenization and
+  normalization give the same results as with ICU ([native-aot.md](native-aot.md) "Globalization (ICU)", #646).
+- **x86-64: AVX2** (`IlcInstructionSet=x86-64-v3`, set by `Sharplight.Cpu.targets`; [native-aot.md](native-aot.md) "CPU instruction
+  set"). A CPU without AVX2 cannot load the library; AVX-512 is not used (an `x86-64-v4` build would need a CPU with it).
+- **Linux:** glibc as on Ubuntu 24.04 or newer (the package step prints the newest symbol version the binaries need; Slang alone needs
+  2.34) and `libstdc++` (Slang). Vulkan GPUs need the system's Vulkan loader and driver.
+- **macOS:** Apple silicon; Metal comes with the system. The library and Slang are signed ad hoc as built. Signing and notarization are the
+  host's: sign every Mach-O file of `lib/` and the executable with a Developer ID and `codesign --options runtime` (hardened runtime);
+  none needs `com.apple.security.cs.allow-jit` or `allow-unsigned-executable-memory`. With a Developer ID no entitlement is needed;
+  the CI check signs ad hoc and therefore adds `disable-library-validation` (ad hoc signatures have no Team ID,
+  [native-aot.md](native-aot.md) "macOS: hardened runtime").
+- **Windows:** Windows 10 or newer. No Visual C++ redistributable: the package step fails when a DLL imports `vcruntime*` / `msvcp*`
+  (Slang imports only system DLLs; the Universal CRT is part of Windows 10).
+
+Samples: `samples/c-api/c/chat.c` (one question) and `samples/c-api/rust` (hand-written bindings without crates, a JSON-schema answer, a
+streamed answer cancelled from its callback), built against a package as in `samples/c-api/README.md`.
 
 ## Versions
 
@@ -256,6 +300,10 @@ The prefix is everything the template renders before the text of a following use
 grammar is compiled too. The result has `prompt_tokens` (prefilled), `cached_tokens` (found already) and `prefill_ms`; `text` is "".
 Sampling fields, `max_tokens` and `on_text` are ignored; `cancellation` and `timeout_ms` apply. This replaces the "Hi" request with
 `max_tokens` 1. The same is `ModelService.WarmUpAsync(ChatRequest)` in .NET.
+
+A chat request or warm-up that fails because the device was lost (or that is submitted after the loss) returns
+`SHARPLIGHT_ERROR_DEVICE_LOST` (#691; .NET: `DeviceLostException`); other generation failures return `SHARPLIGHT_ERROR_INTERNAL` with
+the engine's message.
 
 Measured by the smoke test (Qwen3-0.6B Q8_0 on the CPU, Ryzen 9 9950X): the warm-up prefills 98 tokens in 60 ms, a second one finds 97 of
 them cached (17 ms); the following chat request (115 prompt tokens) takes 98 from the cache and prefills in 34 ms.
