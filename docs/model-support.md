@@ -2614,6 +2614,7 @@ no new ops were needed), and Core's latent-diffusion pipeline runs them with hos
 | LoRA | kohya-ss (SD 1.x diffusers names, SDXL SGM names, FLUX original names), diffusers / PEFT, ComfyUI `.safetensors`; LyCORIS (LoCon, LoHa, LoKr, Tucker cores, full diffs) and DoRA since 2026-11-26 | **supported** for SD 1.x / 2.x / XL, SD3 / SD3.5, FLUX.1, FLUX.2, Chroma, Qwen-Image, Z-Image, Krea 2 (merged at load, role `lora[@scale]`, several at once; SD3 / Z-Image / FLUX.2 since 2026-12-02, #18) | [below](#lora), [LyCORIS / DoRA](#lycoris) |
 | TAESD tiny autoencoders (madebyollin/taesd, taesdxl, taesd3, taef1) | diffusers `AutoencoderTiny` folder / file, the original `taesd*_decoder` / `_encoder` files | **supported since 2026-11-26** (role `tiny-vae`: full-size previews, optional fast decode / encode; SD 1.x / 2.x / XL, SD3, FLUX.1, Chroma, Z-Image) | [below](#taesd) |
 | ControlNet (SD 1.x / 2.x / XL; lllyasviel/control_v11p_sd15_canny, diffusers/controlnet-canny-sdxl-1.0) | diffusers `ControlNetModel` folder, the original `control_model.*` files (`.pth` / `.safetensors`) | **supported since 2026-11-26** (role `controlnet`: a control image with scale and start / end) | [below](#controlnet) |
+| FLUX.1 ControlNet (InstantX layout, e.g. InstantX/FLUX.1-dev-Controlnet-Canny) | diffusers `FluxControlNetModel` folder or file | **supported since 2026-12-02** (role `controlnet` on FLUX.1 models; no union / XLabs ControlNets yet) | [below](#flux-controlnet) |
 
 Verification (tools/make-diffusion-references.py writes the diffusers references; tests in `tests/Sharplight.ImageGeneration.Tests`):
 
@@ -3263,7 +3264,30 @@ Verification (tools/make-controlnet-references.py: diffusers' StableDiffusionCon
 SDXL base; whole images: SD 1.5 + Canny (512×768, guidance 7.5, scale 1) **82.8 dB** (Vulkan) / **83.1 dB** (CUDA), SDXL + Canny (768×1152,
 guidance 5, scale 0.5, the model card's) **60.6 dB** / **59.7 dB**. The original `control_v11p_sd15_canny.pth` maps to exactly the diffusers folder's weights and configuration. The
 `.slm` round trip keeps the ControlNet and rebuilds it for the control image's size. Not done: multi-ControlNet, guess mode, the union / XS /
-FLUX / SD3 ControlNets, T2I adapters, a preprocessor (the control image is given).
+SD3 ControlNets, T2I adapters, a preprocessor (the control image is given).
+
+<a id="flux-controlnet"></a>
+FLUX.1 ControlNets (2026-12-02, #18): diffusers' `FluxControlNetModel` (the InstantX layout: InstantX/FLUX.1-dev-Controlnet-Canny, ...; folder or
+file) loads through the same role `controlnet` onto FLUX.1 models (diffusers folder, single files, GGUF with companions).
+
+- Import (`FluxControlNetCheckpoint`): the ControlNet's transformer copy (embedders, dual- and single-stream blocks in diffusers' names) maps through
+  `FluxNames` to the FLUX canonical names under `controlnet.` (`controlnet.img_in`, `controlnet.double.{i}.*`, `controlnet.single.{i}.*`, ...), plus
+  `controlnet.control_in` (`controlnet_x_embedder`) and the residual projections `controlnet.blocks.{i}` / `controlnet.single_blocks.{i}`; metadata
+  `controlnet.flux.double_layers` / `single_layers`. Union ControlNets (`controlnet_mode_embedder`) and XLabs-style ones with a pixel hint block
+  (`input_hint_block`) are rejected on load. A ControlNet of the other kind fails on load in either adapter.
+- Graph: `FluxTransformerGraphBuilder` builds `denoise_control` with inputs `control_latent` [1, 16, h, w] and `control_scale`: the ControlNet's own
+  conditioning vector (time, guidance when it has the embedder, pooled CLIP), image tokens of the noisy latents plus the projected control
+  latents, its blocks over the transformer's RoPE positions; each block's image-stream residual, times the scale, is added after transformer
+  block i at ⌊i / ⌈blocks / residuals⌉⌋ (dual and single stream separately, diffusers' `interval_control`). One graph per step.
+- Generator: the component's config `controlLatent` makes it encode the control image once per call with the VAE (Lanczos resize to the output
+  size, the encoder's mean, shifted and scaled like img2img latents; diffusers samples the latent distribution), sizes taken from the control
+  image round to multiples of 16. Scale, start and end as for the UNets.
+
+Verification (tools/make-flux-controlnet-references.py, `TinyFluxControlNetTests`): a random ControlNet (1 dual + 1 single block, so each covers
+two of the tiny transformer's blocks) on the tiny FLUX.1-dev pipeline against diffusers' `FluxControlNetPipeline` from the same noise (the
+reference with the VAE's mean as control latents): scale 0.7 on every step **82.3 dB** (CPU) / **81.8 dB** (CUDA), scale 1 on the first half
+(`control_guidance_end` 0.5) **83.8 / 82.3 dB**; the uncontrolled image is 17-23 dB away; the `.slm` round trip keeps it. Not checked yet: a real
+ControlNet with the 12B FLUX.1-dev (follow-up issue).
 
 ## 18. Video generation (2026-11-16)
 

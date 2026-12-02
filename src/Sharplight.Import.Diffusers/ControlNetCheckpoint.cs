@@ -14,7 +14,8 @@ namespace Sharplight.Import.Diffusers;
 /// zero convolutions (<c>controlnet.zero_convs.{i}</c>, <c>controlnet.mid_zero_conv</c>); metadata <c>controlnet.unet.*</c> (the UNet keys),
 /// <c>controlnet.condition_channels</c> and <c>controlnet.condition_embedding_channels</c>. Image generators load them as their
 /// <c>controlnet</c> auxiliary source. The original release files (lllyasviel's <c>control_v11p_sd15_canny.pth</c>, their <c>.safetensors</c>
-/// conversions: LDM names under <c>control_model.</c>) map to the same names, their configuration inferred from the shapes.
+/// conversions: LDM names under <c>control_model.</c>) map to the same names, their configuration inferred from the shapes. FLUX.1 ControlNets
+/// (diffusers' <c>FluxControlNetModel</c>) open through <see cref="FluxControlNetCheckpoint"/>.
 /// </summary>
 internal static partial class ControlNetCheckpoint
 {
@@ -30,7 +31,8 @@ internal static partial class ControlNetCheckpoint
     /// <param name="names">The tensor names.</param>
     public static bool IsControlNet(IReadOnlyCollection<string> names)
         => (names.Contains("controlnet_cond_embedding.conv_in.weight") && names.Contains("controlnet_mid_block.weight"))
-           || (names.Contains(OriginalPrefix + "input_hint_block.0.weight") && names.Contains(OriginalPrefix + "middle_block_out.0.weight"));
+           || (names.Contains(OriginalPrefix + "input_hint_block.0.weight") && names.Contains(OriginalPrefix + "middle_block_out.0.weight"))
+           || FluxControlNetCheckpoint.IsControlNet(names);
 
     /// <summary>Opens the file as a ControlNet source.</summary>
     /// <param name="path">The safetensors file (its <c>config.json</c> beside it).</param>
@@ -44,6 +46,11 @@ internal static partial class ControlNetCheckpoint
             if (!IsControlNet([.. tensors.Tensors.Keys]))
             {
                 throw new NotSupportedException($"'{path}' is not a ControlNet.");
+            }
+
+            if (FluxControlNetCheckpoint.IsControlNet([.. tensors.Tensors.Keys]))
+            {
+                return FluxControlNetCheckpoint.Open(path, tensors);
             }
 
             if (tensors.Tensors.ContainsKey(OriginalPrefix + "input_hint_block.0.weight"))
