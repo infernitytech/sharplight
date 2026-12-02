@@ -1531,6 +1531,9 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   `malloc_trim` does not shrink glibc's per-thread arena tops, which stay resident below the dynamic trim threshold (up to 64 MiB): on NVIDIA Vulkan
   ~450 MiB "free" stayed in 83 arenas after a C API prepare + unload. The C API engine fixes the threshold at 128 KiB (`NativeHeapPolicy`, #681,
   docs/c-api.md "Native heap"; `SHARPLIGHT_MALLOC_TRIM_THRESHOLD`); Studio / the server don't. `mallinfo2` / `malloc_info` tell free from live.
+  Compile workers are background threads: a Slang compile still running when the native library's static destructors run at exit
+  segfaults (exit 139 after every test passed, #853). `SlangWorkerPool.Shutdown` (ProcessExit hook of `Shared`; Vulkan tests' `DeviceTeardown`
+  calls it first) fails queued / later jobs with `OperationCanceledException`, releases no more sessions and waits (30 s) for running ones.
 - Sharplight.Vulkan.Tests also runs on the CUDA provider with `SHARPLIGHT_TEST_PROVIDER=cuda` (same lowering, NVRTC).
   Speculative (MTP) output equals plain decoding only while row-invariant compiles reproduce the plain single-row
   arithmetic bit for bit. Driver contraction differs per kernel variant and per compiler (NVIDIA Vulkan, RADV and NVRTC
