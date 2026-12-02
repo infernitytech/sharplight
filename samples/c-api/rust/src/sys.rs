@@ -8,6 +8,7 @@ pub const SHARPLIGHT_ABI_VERSION: u32 = 1;
 
 pub type sharplight_status = i32;
 pub const SHARPLIGHT_OK: sharplight_status = 0;
+pub const SHARPLIGHT_ERROR_INVALID_STATE: sharplight_status = 3;
 pub const SHARPLIGHT_ERROR_DEVICE_LOST: sharplight_status = 7;
 pub const SHARPLIGHT_ERROR_CANCELLED: sharplight_status = 8;
 
@@ -62,6 +63,8 @@ pub struct sharplight_model_options {
     pub batch_tokens: i32,
     pub cpu_offload: i32,
     pub reserved: u32,
+    /// NULL or "chat" = a chat model; "speech-recognition" = a speech recognizer (since 0.6).
+    pub task: *const c_char,
 }
 
 #[repr(C)]
@@ -140,6 +143,89 @@ pub struct sharplight_restart_required {
     pub reason: *const c_char,
 }
 
+#[repr(C)]
+pub struct sharplight_live_transcription {
+    _opaque: [u8; 0],
+}
+
+pub type sharplight_transcript_kind = i32;
+pub const SHARPLIGHT_TRANSCRIPT_PARTIAL: sharplight_transcript_kind = 0;
+pub const SHARPLIGHT_TRANSCRIPT_FINAL: sharplight_transcript_kind = 1;
+
+#[repr(C)]
+pub struct sharplight_transcript_update {
+    pub struct_size: u32,
+    pub kind: sharplight_transcript_kind,
+    pub start_ms: f64,
+    pub end_ms: f64,
+    pub received_ms: f64,
+    pub text: *const c_char,
+    pub language: *const c_char,
+}
+
+pub type sharplight_transcript_callback = Option<unsafe extern "C" fn(user_data: *mut c_void, update: *const sharplight_transcript_update)>;
+
+pub const SHARPLIGHT_LIVE_NO_PARTIALS: u32 = 1;
+pub const SHARPLIGHT_LIVE_TRANSLATE: u32 = 2;
+
+#[repr(C)]
+pub struct sharplight_live_transcription_options {
+    pub struct_size: u32,
+    pub flags: u32,
+    pub language: *const c_char,
+    pub prompt: *const c_char,
+    pub update_interval_ms: u32,
+    pub max_pending_audio_ms: u32,
+    pub agreement_passes: i32,
+    pub reserved: u32,
+    pub cancellation: *mut sharplight_cancellation,
+    pub on_update: sharplight_transcript_callback,
+    pub user_data: *mut c_void,
+}
+
+pub const SHARPLIGHT_TRANSCRIBE_TRANSLATE: u32 = 1;
+
+#[repr(C)]
+pub struct sharplight_transcription_options {
+    pub struct_size: u32,
+    pub flags: u32,
+    pub language: *const c_char,
+    pub prompt: *const c_char,
+    pub cancellation: *mut sharplight_cancellation,
+}
+
+#[repr(C)]
+pub struct sharplight_transcription_segment {
+    pub struct_size: u32,
+    pub reserved: u32,
+    pub start_ms: f64,
+    pub end_ms: f64,
+    pub text: *const c_char,
+    pub language: *const c_char,
+    pub speaker: *const c_char,
+}
+
+#[repr(C)]
+pub struct sharplight_transcription_result {
+    pub struct_size: u32,
+    pub segment_size: u32,
+    pub segment_count: usize,
+    pub duration_ms: f64,
+    pub wait_ms: f64,
+    pub total_ms: f64,
+    pub text: *const c_char,
+    pub language: *const c_char,
+    pub segments: *const sharplight_transcription_segment,
+}
+
+/// `sharplight_transcription_segment_at`: segments are `segment_size` bytes apart (newer libraries may make them longer).
+///
+/// # Safety
+/// `result` is a live result and `index < segment_count`.
+pub unsafe fn sharplight_transcription_segment_at(result: *const sharplight_transcription_result, index: usize) -> *const sharplight_transcription_segment {
+    (*result).segments.cast::<u8>().add(index * (*result).segment_size as usize).cast()
+}
+
 extern "C" {
     pub fn sharplight_abi_version() -> u32;
     pub fn sharplight_version() -> *const c_char;
@@ -178,4 +264,29 @@ extern "C" {
         result: *mut *mut sharplight_chat_result,
         error: *mut *mut c_char,
     ) -> sharplight_status;
+    pub fn sharplight_model_transcribe(
+        model: *mut sharplight_model,
+        samples: *const f32,
+        frames: usize,
+        sample_rate: u32,
+        channels: u32,
+        options: *const sharplight_transcription_options,
+        result: *mut *mut sharplight_transcription_result,
+        error: *mut *mut c_char,
+    ) -> sharplight_status;
+    pub fn sharplight_transcription_live_start(
+        model: *mut sharplight_model,
+        options: *const sharplight_live_transcription_options,
+        live: *mut *mut sharplight_live_transcription,
+        error: *mut *mut c_char,
+    ) -> sharplight_status;
+    pub fn sharplight_transcription_live_push(
+        live: *mut sharplight_live_transcription,
+        samples: *const f32,
+        frames: usize,
+        sample_rate: u32,
+        channels: u32,
+        error: *mut *mut c_char,
+    ) -> sharplight_status;
+    pub fn sharplight_transcription_live_finish(live: *mut sharplight_live_transcription, error: *mut *mut c_char) -> sharplight_status;
 }

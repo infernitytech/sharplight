@@ -966,6 +966,10 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   To re-run them, take them from commit 5488dec4 (`read_ci_results.py` still knows their `metal-sg` notices).
   Rust (#695): rustup's stable toolchain is in `~/.cargo` on the Mac mini (`source ~/.cargo/env`; `samples/c-api/rust`). The osx-arm64 C API
   package (`packaging/c-api/package.sh`) and `tools/c-api-check/run.sh` pass there as written (docs/c-api.md "Distribution", macOS).
+  C API speech (#959, #982): `NativeModel.Recognizer` (a semaphore) is held by a live transcription for its run and by `sharplight_model_transcribe`
+  for its call (recognizers run one request at a time). Locally: `CPP_LINKER=gcc VK_DRIVER_FILES=/nonexistent.json SHARPLIGHT_SMOKE_SPEECH_MODEL=<whisper-tiny.en-Q8_0.gguf>
+  SHARPLIGHT_SMOKE_SPEECH_WAV=<jfk.wav> SHARPLIGHT_SMOKE_SPEECH_DEVICE=cpu tools/c-api-check/run.sh` (c-api.yml's pinned URLs: env `SPEECH_*`); a header `static inline`
+  helper must be added to run.sh's export-diff exclusion (`sharplight_device_at`, `sharplight_transcription_segment_at`).
 - Metal precompilation (#648, docs/macos.md "Precompiled kernels"): the code tier holds MSL (`kernel/<hash>`) and, when the portable stage ran on
   a Mac with Apple's Metal toolchain (`MetalToolchain`, `xcrun metal`), a metallib per kernel (`metallib/<hash>`, same set); loads then skip
   `newLibraryWithSource` (`MetalDevice.LibrariesFromMetallibs`). The archive is keyed on `MTLDevice.architecture` (GPU name before macOS 14) and
