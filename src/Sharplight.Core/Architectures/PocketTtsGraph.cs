@@ -5,7 +5,8 @@ using Sharplight.Tensors;
 namespace Sharplight.Architectures;
 
 /// <summary>
-/// Emits Pocket TTS' flow language model as graphs of generic ops: the step graph (pre-norm transformer layers with layer norms, a fused query / key / value projection,
+/// Emits Pocket TTS' flow language model as graphs of generic ops: the step graph (pre-norm transformer layers with layer norms, a fused query / key / value projection
+/// (or three separate ones, as llama.cpp's GGUF stores them),
 /// rotary attention over adjacent pairs, causal attention over key-value caches and a tanh-GELU MLP; the output norm and the end-of-speech head) and the flow network
 /// (an MLP with adaptive layer norms conditioned on the transformer's output and the time embedding, Lagrangian self-distillation).
 /// </summary>
@@ -96,11 +97,22 @@ internal static class PocketTtsGraph
             b.CacheWrite(vc, b.Input(VoiceValuesInput(il), InputRole.Other, DataType.F32, new Shape(voiceRows, p.Heads, p.HeadDim)), WellKnown.SourcePastScalar);
 
             var h = TowerBlocks.LayerNorm(b, x, n + "norm1", PocketTtsParameters.Eps);
-            var qkv = b.Linear(h, n + "self_attn.in_proj.weight");
-            var q = b.Emit1("Rope", [Heads(b, qkv, 0, p), positions], rope);
-            var k = b.Emit1("Rope", [Heads(b, qkv, 1, p), positions], rope);
+            Value q, k, v;
+            if (weights(n + "self_attn.in_proj.weight") is not null)
+            {
+                var qkv = b.Linear(h, n + "self_attn.in_proj.weight");
+                (q, k, v) = (Heads(b, qkv, 0, p), Heads(b, qkv, 1, p), Heads(b, qkv, 2, p));
+            }
+            else
+            {
+                // llama.cpp's GGUF stores the fused projection as three matrices.
+                (q, k, v) = (Heads(b, h, n + "self_attn.q_proj.weight", p), Heads(b, h, n + "self_attn.k_proj.weight", p), Heads(b, h, n + "self_attn.v_proj.weight", p));
+            }
+
+            q = b.Emit1("Rope", [q, positions], rope);
+            k = b.Emit1("Rope", [k, positions], rope);
             b.CacheWrite(kc, k);
-            b.CacheWrite(vc, Heads(b, qkv, 2, p));
+            b.CacheWrite(vc, v);
             var attention = b.CachedAttention(q, kc, vc, 1f / MathF.Sqrt(p.HeadDim));
             x = b.Add(x, b.Linear(b.Reshape(attention, 0, p.Hidden), n + "self_attn.out_proj.weight"));
 
@@ -154,6 +166,9 @@ internal static class PocketTtsGraph
 
     // x · (1 + scale) + shift.
     private static Value Modulate(GraphBuilder b, Value x, Value shift, Value scale) => b.Add(b.Mul(x, b.Scale(scale, 1f, 1f)), shift);
+
+    // A separate projection as [T, heads, head width].
+    private static Value Heads(GraphBuilder b, Value h, string weight, PocketTtsParameters p) => b.Reshape(b.Linear(h, weight), 0, p.Heads, p.HeadDim);
 
     // Part `part` (0 = queries, 1 = keys, 2 = values) of the fused projection as [T, heads, head width].
     private static Value Heads(GraphBuilder b, Value qkv, int part, PocketTtsParameters p)

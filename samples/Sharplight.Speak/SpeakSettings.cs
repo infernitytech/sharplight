@@ -16,15 +16,18 @@ namespace Sharplight.Speak;
 /// <param name="ReferencePath">A WAV recording of the voice to speak with (F5-TTS), or <see langword="null"/>.</param>
 /// <param name="ReferenceText">The words of the reference recording, or <see langword="null"/>.</param>
 /// <param name="Instructions">An instruction on how to speak (CosyVoice 3), or <see langword="null"/>.</param>
+/// <param name="ProjectorPath">The gen projector (mmproj GGUF) that goes with a llama.cpp TTS text GGUF when it is not beside it, or <see langword="null"/>.</param>
 internal sealed record SpeakSettings(string ModelPath, string? VocoderPath, string Text, string OutputPath, string? Voice, bool UseCpu, int? DeviceIndex, long? Seed,
-    bool Greedy, string? Language, float Speed, bool Stream, string? ReferencePath = null, string? ReferenceText = null, string? Instructions = null)
+    bool Greedy, string? Language, float Speed, bool Stream, string? ReferencePath = null, string? ReferenceText = null, string? Instructions = null,
+    string? ProjectorPath = null)
 {
     /// <summary>The usage text.</summary>
     public const string Usage = """
-        usage: sharplight-speak --model <file> [--vocoder <file>] --text "<text>" [--out speech.wav] [--voice <name>] [--cpu] [--device <n>] [--seed <n>] [--greedy] [--language <code>] [--speed <x>] [--stream] [--reference <wav> --reference-text "<words>"] [--instructions "<how>"]
+        usage: sharplight-speak --model <file> [--vocoder <file>] [--mmproj <file>] --text "<text>" [--out speech.wav] [--voice <name>] [--cpu] [--device <n>] [--seed <n>] [--greedy] [--language <code>] [--speed <x>] [--stream] [--reference <wav> --reference-text "<words>"] [--instructions "<how>"]
 
           --model     speech-synthesis model: an .slm package, a checkpoint folder, or the language-model GGUF of a codec language model (OuteTTS)
           --vocoder   the codec decoder (WavTokenizer GGUF, SNAC or Vocos folder) for a model distributed without it
+          --mmproj    the gen projector of a llama.cpp TTS text GGUF (Pocket TTS); found automatically when it lies beside the text GGUF
           --reference a recording of the voice to speak with (F5-TTS, Chatterbox, XTTS, CosyVoice 3);  --reference-text  its words
           --instructions  how to speak, e.g. "Please speak as fast as possible." (CosyVoice 3)
           --text      the text to speak
@@ -56,6 +59,7 @@ internal sealed record SpeakSettings(string ModelPath, string? VocoderPath, stri
         string? reference = null;
         string? referenceText = null;
         string? instructions = null;
+        string? projector = null;
         for (int i = 0; i < args.Length; i++)
         {
             string value() => i + 1 < args.Length ? args[++i] : throw new ArgumentException($"{args[i]} needs a value.");
@@ -66,6 +70,9 @@ internal sealed record SpeakSettings(string ModelPath, string? VocoderPath, stri
                     break;
                 case "--vocoder":
                     vocoder = value();
+                    break;
+                case "--mmproj":
+                    projector = value();
                     break;
                 case "--text":
                     text = value();
@@ -116,6 +123,6 @@ internal sealed record SpeakSettings(string ModelPath, string? VocoderPath, stri
             return null;
         }
 
-        return new SpeakSettings(model, vocoder, text, output, voice, cpu, device, seed, greedy, language, speed, stream, reference, referenceText, instructions);
+        return new SpeakSettings(model, vocoder, text, output, voice, cpu, device, seed, greedy, language, speed, stream, reference, referenceText, instructions, projector);
     }
 }

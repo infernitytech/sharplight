@@ -6,6 +6,10 @@ Breaking changes per version (old → new, renamed packages, changed defaults) a
 
 ## 0.6 (in development)
 
+Pocket TTS from llama.cpp's GGUF pair (#737, docs/model-support.md 12.4): the `pockettts` text GGUF and its `pockettts_gen` mmproj load as one
+  speech-synthesis model (the projector is found beside the text GGUF, or passed as auxiliary `mmproj`; `sharplight-speak --mmproj`). The voices are
+  the converter's prompt frames (attachments `voice-frames/{name}.f32`), prompted before the text. Qwen3-TTS's GGUF pair follows in #821.
+
 Metal free memory without opening the GPU (#684): `MetalProvider.QueryMemory` reports the GPU's working set less this process's allocations,
   bounded by the Mac's free memory (`vm_stat`'s free + inactive + purgeable pages). So hosting's fit planning (`FitMemoryMode.Available`) and the
   C API's device list (`free_memory_is_exact`) see what other applications leave free instead of the installed memory.

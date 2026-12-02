@@ -486,8 +486,8 @@ Trait abbreviations: GQA/MQA/MHA, MLA (latent attention), SWA (sliding window), 
 
 | Arch | Models | llama.cpp blocks | Status | Missing in Sharplight | HF type | Test assets |
 |---|---|---|---|---|---|---|
-| `qwen3tts` | Qwen3-TTS | speech codec LM | **supported** from the Hugging Face checkpoints (CustomVoice, Base, VoiceDesign; section 12); no GGUF mapping | `TTS` | `qwen3_tts` | `~/models/tts/Qwen3-TTS-12Hz-*` |
-| `pockettts` | PocketTTS | TTS flow decoder | **supported** from kyutai's safetensors language folders (section 12.4); no GGUF mapping (#737) | `TTS` | - | `~/models/tts/pocket-tts` |
+| `qwen3tts` | Qwen3-TTS | speech codec LM | **supported** from the Hugging Face checkpoints (CustomVoice, Base, VoiceDesign; section 12); no GGUF mapping yet (#821) | `TTS` | `qwen3_tts` | `~/models/tts/Qwen3-TTS-12Hz-*` |
+| `pockettts` | PocketTTS | TTS flow decoder | **supported** from kyutai's safetensors language folders and from llama.cpp's GGUF pair (text GGUF + `pockettts_gen` mmproj, found beside it; section 12.4, #737) | `TTS` | - | `~/models/tts/pocket-tts`, `~/models/tts/pocket-tts-gguf` |
 | `wavtokenizer-dec` | WavTokenizer decoder | audio codec decoder | **supported** (as the `vocoder` of OuteTTS, see section 12) | `TTS` | `Sharplight.Import.Gguf` mapping, `WavTokenizerGraph` | `tests/Sharplight.TextToSpeech.Tests` |
 
 ### Added by llama.cpp after 8ca5a80 (outside the 172; section 26)
@@ -1944,7 +1944,7 @@ New generic Core ops of this round (CPU and Vulkan, time-major `[T, C]` with a s
 projections; on the device one workgroup walks the steps), `Atan2` (IEEE zero handling on both providers), reflect padding for `Conv1d`, and `CumSum` accumulating in double
 on the CPU and with compensated summation on the device. The angle of a complex number uses `Where` so the phase of an exactly-zero imaginary part (DC and Nyquist bins) does
 not depend on the sign of that zero. `Sharplight.Import.PyTorch` reads a file written by `torch.save(tensor)` and has the shared weight-norm helpers (`TorchWeightNorm`).
-Not done: the llama.cpp GGUF forms of qwen3tts and pockettts (#737; both run from their safetensors releases, Qwen3-TTS above and Pocket TTS in 12.4),
+Not done: the llama.cpp GGUF form of qwen3tts (#821; it runs from its safetensors releases, above; Pocket TTS's GGUF pair loads since #737, section 12.4),
 and OuteTTS 0.3.
 
 CSM loading: the checkpoint folder (`Sharplight.Import.HuggingFace`, `CsmHfMapping`, model type `csm`) maps the backbone and the depth decoder like Llama checkpoints (llama3 rope
@@ -2222,7 +2222,30 @@ decoder is causal, so decoding in slices equals one decode as long as each slice
 back, so an output depends on 32 earlier frames; slices get 40 (`PocketTtsAdapter.CodecContextFrames`; 25 frames gave 1 % differences). Streaming yields every 8 frames.
 `SpeechSynthesisOptions.Voice` is a predefined voice name (`alba` by default, as the reference); `Speed` and `Language` are ignored (one model per language folder).
 
-Not done: voice cloning (#739), the llama.cpp GGUF form (#737), Vulkan / Metal parity runs (#738; this container has no Vulkan driver), the other language folders and the
+**llama.cpp's GGUF pair (#737).** llama.cpp HEAD (bf062c6) converts a language folder into a libllama text model (`general.architecture` `pockettts`:
+the transformer, `token_embd` = the conditioner's 4001 rows followed by `<|bos_before_voice|>` and `<|audio_bos|>`, the latter `bos_emb` folded through `input_linear`;
+q / k / v as three matrices; tokenizer `t5` = SentencePiece unigram) and an mmproj (`clip` with `clip.gen.audio.projector_type` `pockettts_gen`: flow network, `out_eos`,
+`input_linear`, `emb_mean` / `emb_std`, the Mimi decoder with f16 convolutions, and the voices as `voice.{name}` [rows, 1024] — not caches but input frames the converter
+fits to the shipped caches (`_voice_prompt_embd`), to be prompted after `bos_before_voice`). `PocketTtsGgufMapping` maps the text GGUF onto the canonical names (text rows,
+`flow_lm.bos_before_voice`, `flow_lm.bos_row` = the start latent already projected, `self_attn.{q,k,v}_proj.weight`, which `pocket_step` takes instead of the fused
+`in_proj`); `ClipGgufMapping.ForLayout` hands the projector to `PocketTtsGenGgufMapping` (canonical `pockettts` too: names as the safetensors import, hyper-parameters from
+the tensor shapes, text settings from `clip.gen.audio.model_variant`, voices as attachments `voice-frames/{name}.f32`; f16 convolutions read as f32; the voice-cloning
+encoder of a cloning pack is skipped). The text GGUF finds its projector beside it (`GgufImporter.FindCompanions`: a `*mmproj*.gguf` whose projector type belongs to it), or
+takes it as auxiliary `mmproj` (`sharplight-speak --mmproj`, `TaskLoadOptions.Auxiliary`); `PocketTtsAdapter.Combine` merges both into one source, so a converted `.slm`
+holds the pair. The synthesizer prompts a frame voice (`bos_before_voice` + frames) before each chunk's text instead of writing caches.
+
+Checked (`PocketTtsGgufTests`, CPU; GGUFs converted `--outtype f32` into `~/models/tts/pocket-tts-gguf`): every canonical weight equals the safetensors import's (q / k / v
+concatenated = `in_proj`; `bos_row` = `input_linear · bos_emb` to 1e-6; the codec's convolutions equal the f16-rounded values), and so do all `pockettts.*` hyper-parameters
+and the 27 voice names; the tokenizer gives the reference's ids. With the pocket-tts package's noise the GGUF voices (frames, not the shipped caches) keep the latents
+within 2.8e-3 to 4.1e-3 relative RMS teacher forced (worst frame 1.8e-2) and free-running generation ends at the reference's frame (73, 95, 124 frames); the GGUF codec
+decodes the reference latents to the reference audio within 2.2e-6. Against llama.cpp's `llama-tts` at temperature 0 (no flow noise in either engine; f32 KV cache,
+`--temp 0 -ctk f32 -ctv f32 -fa off`, references and commands in `~/models/tts/pocket-tts-gguf/llamacpp-ref`): the same frame count (33 and 54 frames), the first four
+frames equal within 8e-3 (alba; marius' quiet start 7e-2, the WAV's 16-bit rounding) after the reference's 5 ms fade-in that llama.cpp leaves out, and the loudness per frame
+within 0.08 / 0.22 dB (worst 0.3 / 0.6 dB). Later samples drift apart (whole waveforms 0.29 / 0.14 relative RMS), as decoding at temperature 0 amplifies rounding: llama.cpp
+against itself with an f16 instead of an f32 KV cache gives 0.52. llama.cpp's own text preparation differs from the reference's (it turns every `;` into `,`, and picks the
+end-of-speech tail by token count), so it was compared on texts where both agree. Not compared: quantized GGUFs (the mapping reads any type; host-read rows are dequantized).
+
+Not done: voice cloning (#739), Vulkan / Metal parity runs (#738; this container has no Vulkan driver), the other language folders and the
 newer English variants of the gated repository (same architecture; the importer reads their shapes, but only the English release was compared).
 
 ## 13. Speech to text (task kind `speech-recognition`)
