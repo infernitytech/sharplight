@@ -12,7 +12,8 @@ namespace Sharplight.Families.Tests;
 /// <summary>
 /// Inkling 2's own DSpark drafter (#918) from the target's checkpoint: vLLM's <c>mtp.safetensors</c> form and the same tensors bundled at the top
 /// level of the shards (turboderp's EXL3 <c>sc_*</c> layout), both opened as <c>&lt;target&gt;/mtp.safetensors</c>, on the tiny looped Inkling 2
-/// target (<c>tools/mk_tiny_inkling2_dspark.py</c>, which also writes llama.cpp's <c>--dspark</c> GGUF of the drafter: the reference conversion).
+/// target (<c>tools/mk_tiny_inkling2_dspark.py</c>, which also writes llama.cpp's <c>--dspark</c> GGUF of the drafter: the reference conversion; artifact
+/// <c>models/tiny-inkling2-dspark-issue-918.tar.gz</c>, into <c>~/models</c>).
 /// </summary>
 public partial class SpeculativeDecodingTests
 {
