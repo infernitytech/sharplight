@@ -877,6 +877,8 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   the performance cores (`CpuTopology.PerformanceCpus`, `CpuParallel.DefaultThreads`). No device run exists yet.
   Android build (#708, docs/android.md "Build", `.github/workflows/android.yml`): the C API as NativeAOT `linux-bionic-arm64|x64`
   (`RID=linux-bionic-arm64` with tools/aot-check/publish.sh and the NDK's llvm bin on PATH; there `IsLinux()` is true, `IsAndroid()` false);
+  shipped (#799) as release assets and `Sharplight.Native`'s `runtimes/linux-bionic-*/native` through c-api.yml's `android` job, which calls android.yml
+  (`workflow_call`, `packages-only`: build + container only; its build job uploads `c-api-<rid>` for c-api.yml's nuget / publish jobs);
   .NET for Android apps use the net11.0 packages as is. Never call `SHA256` / `IncrementalHash` in engine libraries: bionic NativeAOT has no
   OpenSSL and the first hash aborts the process; use `Sharplight.Runtime.Sha256` (managed there). Locally, bionic programs run in Android's user
   space through `tools/android-check/bionic-run.sh` (termux-docker via podman; arm64 with `BIONIC_QEMU` / `BIONIC_ROOTFS`); fedora-blackwell has the
