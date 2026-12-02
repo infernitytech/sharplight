@@ -40,6 +40,9 @@ internal sealed partial class ServedModelViewModel : ObservableObject
         }
     }
 
+    /// <summary>Whether the engine serves this kind over HTTP at all.</summary>
+    public bool HasEndpoints => Endpoints.Count > 0;
+
     /// <summary>The endpoints as a line for the model list, or a note when the engine does not serve this kind over HTTP.</summary>
     public string EndpointsText => Endpoints.Count == 0 ? "not served over HTTP" : string.Join("  ", Endpoints);
 

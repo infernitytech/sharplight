@@ -27,7 +27,9 @@
       </DockPanel>
     </StackPanel>
     <!-- Save as preset -->
-    <StackPanel DockPanel.Dock="Bottom" Spacing="6" Margin="0,10,0,0">
+    <!-- The divider marks the end of the scrolling parameters, so a hint cut off above it reads as "scroll for more" -->
+    <StackPanel DockPanel.Dock="Bottom" Spacing="6" Margin="0,4,0,0">
+      <Border Classes="divider" Margin="0,0,0,6" />
       <TextBlock Classes="label" Text="Save these values as a preset" />
       <DockPanel>
         <Button DockPanel.Dock="Right" Classes="small" Content="Delete" Command="{Binding DeletePresetCommand}" Margin="6,0,0,0" ToolTip.Tip="Delete the selected preset" />

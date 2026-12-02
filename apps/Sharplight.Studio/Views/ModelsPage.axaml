@@ -51,12 +51,14 @@
         </TabItem.Header>
         <DockPanel DataContext="{Binding Downloads}" x:DataType="mvm:DownloadsViewModel" Margin="0,0,0,16">
           <DockPanel DockPanel.Dock="Top" Margin="0,0,0,10">
-            <Button HorizontalAlignment="Right" Classes="small" Content="Clear finished" Command="{Binding ClearFinishedCommand}" />
+            <Button HorizontalAlignment="Right" Classes="small" Content="Clear finished" Command="{Binding ClearFinishedCommand}" IsVisible="{Binding !IsEmpty}" />
           </DockPanel>
           <Panel>
             <StackPanel IsVisible="{Binding IsEmpty}" HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="10">
               <Path Classes="icon huge" Data="{StaticResource IconDownload}" HorizontalAlignment="Center" />
-              <TextBlock Classes="muted" Text="No downloads. Start one from Discover." />
+              <TextBlock Classes="muted" Text="No downloads. Start one from Discover." HorizontalAlignment="Center" />
+              <Button Classes="accent" Content="Browse models" HorizontalAlignment="Center"
+                      Command="{Binding BrowseModelsCommand}" />
             </StackPanel>
             <ScrollViewer>
               <ItemsControl ItemsSource="{Binding Items}">
