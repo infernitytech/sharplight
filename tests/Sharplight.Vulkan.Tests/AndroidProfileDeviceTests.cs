@@ -177,7 +177,7 @@ public sealed class AndroidProfileDeviceTests
         var values = new List<float>
         {
             0f, -0f, 1f, -1f, 65504f, -65504f, 65519.996f, 65520f, -65520f, 65536f, 1e5f, -1e5f, 3e38f, float.PositiveInfinity, float.NegativeInfinity,
-            float.NaN, BitConverter.UInt32BitsToSingle(0x7F800001), BitConverter.UInt32BitsToSingle(0xFFC00001), float.Epsilon, -float.Epsilon,
+            float.NaN, BitConverter.UInt32BitsToSingle(0x7F800001), BitConverter.UInt32BitsToSingle(0xFFC00001), BitConverter.UInt32BitsToSingle(0x7FFFFFFF), BitConverter.UInt32BitsToSingle(0xFFFFFFFF), BitConverter.UInt32BitsToSingle(0x7FFFF001), float.Epsilon, -float.Epsilon,
             1e-40f, 5.9604645e-8f, 2.9802322e-8f, 2.9802326e-8f, 8.940697e-8f, 6.097555e-5f, 6.1035156e-5f, 6.1005354e-5f,
         };
         var rnd = new Random(980);

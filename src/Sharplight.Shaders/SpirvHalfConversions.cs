@@ -93,7 +93,7 @@ internal static class SpirvHalfConversions
     private const ushort OpFMul = 133;
     private const ushort OpSelect = 169;
     private const ushort OpFOrdLessThan = 184;
-    private const ushort OpFOrdGreaterThanEqual = 190;
+    private const ushort OpFUnordGreaterThanEqual = 191;
     private const ushort OpShiftRightLogical = 194;
     private const ushort OpBitwiseAnd = 199;
     private const ushort OpNoLine = 317;
@@ -441,22 +441,23 @@ internal static class SpirvHalfConversions
                 Constant(globals, ref bound, f32, BitConverter.SingleToUInt32Bits(6.103515625e-5f)),
                 Constant(globals, ref bound, f32, BitConverter.SingleToUInt32Bits(16777216f)),
                 Constant(globals, ref bound, f32, BitConverter.SingleToUInt32Bits(1f / 16777216f)),
-                Constant(globals, ref bound, f32, BitConverter.SingleToUInt32Bits(65536f)),
+                Constant(globals, ref bound, f32, BitConverter.SingleToUInt32Bits(65520f)),
                 Constant(globals, ref bound, f32, BitConverter.SingleToUInt32Bits(float.PositiveInfinity)));
         }
     }
 
     /// <summary>
     /// Appends the instructions rounding the f32 <paramref name="value"/> to f16 precision, ties to even, and returns the result's id:
-    /// <c>|f| &lt; 2^-14 ? RoundEven(f * 2^24) * 2^-24 : (|n| &gt;= 65536 ? f * inf : n)</c> with
+    /// <c>|f| &lt; 2^-14 ? RoundEven(f * 2^24) * 2^-24 : (!(|f| &lt; 65520) ? f * inf : n)</c> with
     /// <c>n = asfloat((bits + 0xFFF + ((bits &gt;&gt; 13) &amp; 1)) &amp; 0xFFFFE000)</c>. Finite results are f16 values (subnormals included),
-    /// overflow gives the signed infinity, NaN stays NaN (also one whose payload sits in the low 13 bits: n is then inf, f * inf NaN).
+    /// overflow gives the signed infinity (65520 is the tie that rounds up to 2^16), NaN stays NaN (the unordered compare sends it to f * inf;
+    /// n would carry a high payload into the sign / zero bits).
     /// </summary>
     private static uint RoundToHalf(List<uint> code, ref uint bound, RoundingIds c, uint glsl, uint value)
     {
         uint bits = bound++, shifted = bound++, odd = bound++, biased = bound++, sum = bound++, masked = bound++, normal = bound++;
         uint magnitude = bound++, small = bound++, scaled = bound++, even = bound++, subnormal = bound++;
-        uint normalMagnitude = bound++, overflows = bound++, infinite = bound++, large = bound++, result = bound++;
+        uint overflows = bound++, infinite = bound++, large = bound++, result = bound++;
         code.AddRange(
         [
             Word(OpBitcast, 4), c.U32, bits, value,
@@ -471,8 +472,7 @@ internal static class SpirvHalfConversions
             Word(OpFMul, 5), c.F32, scaled, value, c.Scale,
             Word(OpExtInst, 6), c.F32, even, glsl, GlslRoundEven, scaled,
             Word(OpFMul, 5), c.F32, subnormal, even, c.InverseScale,
-            Word(OpExtInst, 6), c.F32, normalMagnitude, glsl, GlslFAbs, normal,
-            Word(OpFOrdGreaterThanEqual, 5), c.Bool, overflows, normalMagnitude, c.Overflow,
+            Word(OpFUnordGreaterThanEqual, 5), c.Bool, overflows, magnitude, c.Overflow,
             Word(OpFMul, 5), c.F32, infinite, value, c.Infinity,
             Word(OpSelect, 6), c.F32, large, overflows, infinite, normal,
             Word(OpSelect, 6), c.F32, result, small, subnormal, large,

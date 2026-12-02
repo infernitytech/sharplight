@@ -299,7 +299,7 @@ memory. Every weight format and the vision graph agree with the CPU (largest rel
 After #746 RADV's Q6_K prompt step missed the bound (8.7e-4 against 4.2e-4 on one logit, all RADV cases; #980): GLSL.std.450 leaves
 `PackHalf2x16`'s rounding to the driver, and RADV truncates (`v_cvt_pkrtz_f16_f32`; 10200 of the test's 20508 conversions differed from
 round-to-nearest-even, overflow gave 65504 instead of infinity), which biased the f16 KV cache. `SpirvHalfConversions` now rounds the value to
-f16 precision, ties to even, with integer operations before the pack (cache key `half-conversions-2`), so every driver gets `OpFConvert`'s
+f16 precision, ties to even, with integer operations before the pack (cache key `half-conversions-3`), so every driver gets `OpFConvert`'s
 result; `AndroidProfileDeviceTests.HalfConversionsRoundToNearestEven` checks it bit for bit, and Q6_K is back at 2.3e-4.
 
 Subgroup 16 (Mali, #761) runs on llvmpipe at 512 bits (`LP_NATIVE_VECTOR_WIDTH=512`), but only from Mesa 27: before it the NIR translator's
