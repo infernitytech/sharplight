@@ -27,7 +27,10 @@
 // Without SPLITK_FUSED, a MULTI GEMM writes the partial slices of the concatenation (its y) and splitk_reduce with MULTI stores them.
 
 #if SPLITK_FUSED
-groupshared uint gSplitLast;
+// 16 bytes, not a scalar uint: with a 4-byte flag beside gemm_fp8's staged tiles, the NVIDIA Vulkan driver (610.57) computed wrong
+// fp8 cooperative-matrix products in every fused gemm_fp8 launch (deterministically, with or without the coherent accesses; #540,
+// benchmarks.md section 302). A 16-byte flag keeps the workgroup layout 16-byte granular.
+groupshared uint4 gSplitLast;
 
 // Publishes this workgroup's partial sums and counts its arrival at the tile's counter; true in the last workgroup of the tile
 // (after acquiring the others' partials), which also resets the counter. Called by every thread of the workgroup.
@@ -45,10 +48,10 @@ bool splitk_arrive(uint* arrivals, uint tile, uint tid)
         {
             arrivals[tile] = 0;
         }
-        gSplitLast = last ? 1u : 0u;
+        gSplitLast.x = last ? 1u : 0u;
     }
     GroupMemoryBarrierWithGroupSync();
-    bool last = gSplitLast != 0;
+    bool last = gSplitLast.x != 0;
     if (last)
     {
         DeviceMemoryBarrier();

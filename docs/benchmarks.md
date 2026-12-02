@@ -8615,7 +8615,7 @@ of the launch, where the separate reduction spreads the same reads over the whol
 kernels (§58.3), so the saved launch is worth less than the tail. Whole steps at 64 sequences: gpt-oss-20b 17.80 → 18.26 ms, Qwen3-8B-FP8
 17.27 → 17.80 ms. `SHARPLIGHT_SPLITK_FUSED=1` (single GEMMs) and `SHARPLIGHT_MULTI_FUSED=1` (the multi-output GEMM) switch it on.
 On the NVIDIA Vulkan driver the fused fp8 GEMM returned a few wrong outputs in `FusionTests.SiblingProjections` (gemm_cm2's passed), so
-the fp8 form is used only on CUDA C++ targets; an atomic through a dereferenced pointer (`InterlockedAdd(*ptr, ...)`) also never counted
+the fp8 form was used only on CUDA C++ targets (lifted in #540, §302: a 4-byte groupshared flag, not memory ordering); an atomic through a dereferenced pointer (`InterlockedAdd(*ptr, ...)`) also never counted
 there, so the counters are indexed. Two related experiments, also opt-in and slower: a K split chosen by wave fill for one-token-row grids
 (`SHARPLIGHT_SPLIT_FILL=1`: gpt-oss o 39.2 → 49.3 µs; the 64-row gemm_cm2 tiles run two workgroups per SM, so the 82-tile wave it assumes
 is wrong) and a K-split dual fp8 gate / up GEMM at decode sizes (`SHARPLIGHT_FP8_DUAL_SPLIT=1`: Qwen3-8B-FP8 step 17.3 → 22.6 ms).
@@ -32399,3 +32399,32 @@ including padding, the host second pass and the copies). Whisper's front end app
 - Parity on the CPU (`GraphMatchesHost`, 3 s and 47 s recordings): max abs difference to the host extractor 4e-6 / 8e-6 (Whisper 80 / 128
   mels, values up to 1.4), 1e-5 (NeMo, up to 11), 4e-5 (GigaAM, up to 21), far inside the transformers parity bounds (2e-5 relative, 1e-3, 5e-3).
 - Host stays the default: the GPU rows (parity and time) are #817 (NVIDIA) and #818 (Metal); switch only where the graph wins with parity.
+
+## 302. Fused split-K gemm_fp8 on NVIDIA Vulkan (#540, follow-up of §61.4): the wrong outputs came from a 4-byte groupshared flag, not from stale L1 (RTX PRO 6000 Blackwell, Vulkan, driver 610.57) (2026-12-02)
+
+§61.4 kept the fused split-K form of the fp8 GEMM (`SHARPLIGHT_SPLITK_FUSED=1`, `SHARPLIGHT_FP8_DUAL_SPLIT=1`, `SHARPLIGHT_MULTI_FUSED=1`)
+on CUDA C++ targets because NVIDIA Vulkan returned wrong outputs. The suspicion was the stale-L1 hand-over of #433, fixed for the other
+cross-workgroup kernels by the coherent `XWG_LOAD` / `XWG_STORE` accesses of #445. Enabling it on SPIR-V with `AddCrossWorkgroupMacros`
+showed otherwise:
+
+* Every fused gemm_fp8 launch was wrong, not just a few elements: 28 to 30 failures in `Fp8GemmTests` / `Fp8BlockScaledTests` /
+  `FusionTests` (a single 17 x [1024 → 96] tile included). The results were identical from run to run, and the same with the Vulkan
+  memory model and coherent accesses as without it.
+* The reduction summed its slices correctly. The partial products themselves were wrong: for y[0], 0.4071 + 0.4177 instead of
+  0.6721 + 0.5845 (from the separate `splitk_reduce` path). The GEMM loop computed the right partial as soon as `splitk_arrive` was
+  compiled out. Removing its atomic or its device barriers, or using `AllMemoryBarrierWithGroupSync`, changed nothing. A write, barrier and
+  read of the scalar `groupshared uint gSplitLast` alone was enough to break it.
+* Declaring the flag as `uint4` (or `uint[16]`) fixes it. The likely cause is the workgroup layout of the fp8 cooperative-matrix loads
+  from `sA` / `sB` (16-byte granular), but this was not confirmed further. gemm_cm2 was never affected. CUDA C++ compiles the same source
+  (`native_gemm_fp8` disabled) and was correct before the change.
+
+Change: splitk.slang's flag is a `uint4`. The fp8 fused forms (single, dual decode split, multi-output) follow the same rule as gemm_cm2's:
+`SplitKFused && CrossWorkgroupFences`, with the Vulkan memory model macros on SPIR-V.
+
+Checked on the RTX PRO 6000 (Vulkan device 0): `FusionTests`, `Fp8GemmTests`, `Fp8BlockScaledTests`, `Fp8UniformScalesTests`,
+`DualGemmTests`, `MatMulTests` and `SplitKVariantTests` (528 tests). They were run with no switches, with `SPLITK_FUSED`,
+`SPLITK_FUSED` + `FP8_DUAL_SPLIT`, with `MULTI_FUSED`, and with all three. Each switched combination ran 3 times, once with the
+coherent accesses and once without the memory-model macro (a local experiment). Every run had 0 failures. The switches stay off by
+default (slower, §61.4). Some of these processes segfaulted at exit, after the test summary, inside a Slang SPIR-V compile still running
+on a background thread. That also happened without the switches and is tracked separately.
+
