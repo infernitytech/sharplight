@@ -102,6 +102,7 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   gives the speech recognizers `GraphLogMelSpectrogram` (`AudioFeatureExtractors.CreateRecognizerFrontEnd`; recognizers dispose it); other
   `AudioFeatureExtractors.Create` callers stay on the host. Whole-recording steps (Whisper clamp, per-channel norm) run on the host in
   `LogMelSpectrogram.Finish`; keep host and graph forms in step when adding log-mel options. Tests: `GraphLogMelSpectrogramTests` (no assets).
+  Its power spectrum is one dense Mul of the [re, im] pairs into a mel MatMul over a column-doubled filter bank (#884, benchmarks §301.2).
 - Vision task models (#20, docs/model-support.md section 14): references from `tools/vision-reference.py <dir> <image>` (68a2a82ba96a: venv `~/venvs/internvl`,
   transformers 5.24 + scipy; checkpoints in `~/models/vision`). Fixed-canvas models whose output is sensitive to input noise (Mask2Former: transformers itself
   moves 3-8 % under 8-bit-sized noise) are compared on an image already at the processor size, since the host resize rounds to 8 bits per pass.
@@ -335,6 +336,9 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   #814: the same drafter in Mistral's native form (`params.json` + `consolidated*.safetensors`, `MistralDsparkHfMapping`; the importer takes the
   `params.json` file or a folder without `config.json`); `tools/mk_tiny_dspark_mistral_format.py` writes it from the mistral4 GGUF and converts it with
   llama.cpp's own `--mistral-format --dspark` (no mistral_common needed: the script patches the tokenizer step); artifact `models/tiny-dspark-mistral4-native-issue-814.tar.gz`.
+  #878: speculators' YaRN drafter for Mistral Small 4 (shanjiaz/dspark-mistral-small-119b: `DSparkDraftModel`, qwen3 layer config, 5 sliding
+  layers, YaRN 128) goes through `DflashHfMapping`, which sets `rope.attention_scale` for YaRN as the GGUF path does; tiny copy + llama.cpp conversion
+  `tests/Sharplight.Families.Tests/tools/mk_tiny_dspark_speculators_yarn.py`, artifact `models/tiny-dspark-speculators-yarn-issue-878.tar.gz` (into `~/models`).
   Kolibri 1.1 (#192, docs/model-support.md section 37): the reference is transformers main's native `kolibri1_1` (venv `~/venvs/kolibri11` on
   68a2a82ba96a) and llama.cpp PR 32891 (CPU build in `~/scratch/llama.cpp-k11`). Run `llamacpp_greedy` with `LLAMA_GREEDY_FA=0`: CPU flash
   attention rounds the queries to f16, which the NVFP4 key / value rounding amplifies. The sparse layers' `IndexerTopK` rows are
@@ -377,6 +381,9 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   mapping from the projection width; #104) gives the lookahead to the sliding-window layers only, the full layers stay causal.
   `gemma4uv` (#867, Google's QAT GGUF mmproj) has no blocks: `PatchScale` 3 (48-pixel patches), `vision.patch_input_norm` on the raw patch rows;
   reference `tests/Sharplight.Vision.Tests/tools/gemma4uv_reference.py`, real-file test `Gemma4UnifiedVisionTests` (files in `~/models/gguf/gemma-4-12b-it-qat-q4_0` on 68a2a82ba96a, fedora-blackwell and the Mac mini; Metal: #881).
+  Its audio half `gemma4ua` (#882) is chat audio input from the same mmproj (no encoder: 640-sample frames, RMS norm, projection; tower `waveform-frames`):
+  `DecoderAdapter` takes a chat audio tower from the `mmproj` source too; `AudioPromptLayout` (keys `audio.chat.*`) gives its `<|audio>` rows `<audio|>` layout,
+  template-rendered `<|audio|>` markers and causal audio rows (explicit `PromptLookahead`); `Gemma4UnifiedAudioTests`, refs artifact `refs/gemma4ua-audio-reference-issue-882.tar.gz`.
   Its greedy text has sub-0.2 near ties (#894: step 10 "The" / "a" is -0.0016 on AVX-512 VNNI, +0.062 on the `avx512` tier, 0.12 on AVX2, 0.19 with f32
   activations; #897: bit-identical across processes, the "+0.06 in some runs" were `SHARPLIGHT_CPU_ISA=avx512`, which drops VNNI), so it checks
   libmtmd's ids teacher-forced (deficit ≤ 0.3) and the free-running text only up to a divergence at such a tie.
@@ -537,7 +544,10 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   (`X[.shard_i].trellis` + `head_bias` / `head_offsets`, exllamav3's own shard count) decode in `HfExl3Tables` (exllamav3 `ngram_codec.py`, bit-exact,
   references `tools/exl3-reference-tables.py <exllamav3 checkout> <dir>`, torch CPU); Hy4's Engram tensors come joined (`key_proj`, `norm_key` [S, H], ...).
   The n-gram tables are in `ngram_embedding.safetensors`, outside the index: `truncate-hf-remote.py --extra-file ngram_embedding.safetensors`. turboderp's
-  `sc_*` branches bundle a DSpark drafter (`markov_head.*`, top-level `layers.*`), which no mapping reads yet. Cuts: artifact `models/exl3-table-cuts-issue-763.tar.gz`.
+  `sc_*` branches bundle Inkling 2's DSpark drafter (vLLM's `mtp.safetensors` form, config `mtp_config`: top-level `fuse_weight`, `mask_embed`, `norm.weight`,
+  `markov_head.*` rnn_hidden head, `layers.N.*` with `k_proj_ctx` / `v_proj_ctx`; exllamav3 `inkling2_loop_mtp.py`); `Inkling2HfMapping` skips it (#822,
+  no canonical form yet), Hy4's `model.dfly_layers.*` were skipped already. Cuts: artifact `models/exl3-table-cuts-issue-763.tar.gz`; the Inkling 2 cut with
+  the drafter kept: `models/exl3-inkling2-sc-drafter-cut-issue-822.tar.gz`; the drafter itself: #918.
 - Marlin / AWQ exllama references (#184): `mk_tiny_quantized_formats3.py` / `hf_quant_reference_marlin.py` / `hf_quant_reference_exllama.py`
   need vLLM's CUDA ops; act-order Marlin only exists up to vLLM 0.11 (0.34 dropped `desc_act`). 68a2a82ba96a has `~/venvs/vllm-actorder`
   (vllm 0.11.0 + autoawq 0.2.9 `--no-deps`, works on sm_120) and `~/venvs/vllm` (0.34). The tiny checkpoints with references: artifact
@@ -603,6 +613,10 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   "capped by" note or `--trace`'s `devices` before calling a logit difference nondeterministic, #897); on these Zen hosts v128
   still has FMA3 and VEX encoding. To emulate a real pre-AVX x86 (unfused mul + add), run with `DOTNET_EnableAVX=0`.
   Run Sharplight.Cpu.Tests under `v128` and `scalar` too when changing CPU kernels.
+  Helpers called per element / vector from an `AggressiveOptimization` kernel need `AggressiveInlining` (no PGO there, so the inliner skips
+  mid-sized ones), else they are calls, into tier-0 code for a process's first few dozen runs (#884, §301.2). `System.Numerics.Complex` is
+  `Complex<double>` in .NET 11 and its `*` is never inlined: write the product out (`FftPlan.Mul`). `DOTNET_JitDisasmSummary=1
+  DOTNET_JitStdOutFile=f` lists what runs at tier 0; `DOTNET_TieredCompilation=0` shows whether a short benchmark is warm-up bound.
   `IFloatLanes.Max` is the IEEE form (`Vector256.Max`: NaN / signed-zero handling, several instructions); hot max loops use
   `MaxNative` (one `maxps`; channels-last pooling, #65 / benchmarks §153).
   Decode attention (T ≤ 2, #369 §194) splits by key range over all KV heads (`AttentionOp.Positions.cs`: contiguous `[hkv, d]` position
@@ -872,6 +886,13 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   `matvec_mma` instead of the f32 matvec (#825, benchmarks §314: 8x8 f32 simdgroup matrices, each weight dequantized once for all rows, llama.cpp
   b12774's `kernel_mul_mv_mma_gen` layout; `GraphLowerer.FewRowMma`, needs `MatrixF16Small` and K % 64 == 0; Llama-3.1-8B 8 rows 78 → 43 ms,
   8-chat serving 80 → 123 tok/s). `SHARPLIGHT_MV_MMA=0` off, `SHARPLIGHT_MV_MMA_MIN_ROWS`, `SHARPLIGHT_MV_MACROS=MM_NSG=n,MM_NT=n`.
+  Q4_0's 3-4 rows instead run the f32 split-K single-row kernel with 4 columns (the row-invariant buckets' kernel; #904, §319:
+  `GraphLowerer.MetalPlainMatvecRows`, Gemma 4 12B QAT 3 / 4 rows 59.7 / 62.0 → 54.7 / 59.6 ms); `SHARPLIGHT_METAL_MATVEC_ROWS=n` (0: off).
+  9-16 rows run `matvec_mma`'s two-tile form (`MM_RT` 2, #907, §320: its own launch beside the matmul's, `GraphLowerer.WideFewRowMmaRows`;
+  the GEMM launches, their f16 copy of x and the split-K reduction are gated off those rows through `_launchCondition`, gate / up pairs stay
+  one dual launch up to 16). `MatvecMaxRows` stays 8 for every target. `SHARPLIGHT_MV_MMA_MAX_ROWS=8` off, `SHARPLIGHT_MV_MMA2_MACROS` that form's macros.
+  Never carry an f32 simdgroup MMA accumulator across K chunks on Apple GPUs: on the M6 it loses ~1e-3 relative from the second chunk on. Start each chunk
+  from a zero tile and add its sums in f32 registers (`matvec_mma`, #907 §320; `FewRowsExactActivations` K = 8192 checks it).
 - CUDA int8 prompt GEMMs (`native_gemm_int8`, set for compute capability 8.9 and 12.x; `gemm_mmq_native.cu`, `GraphLowerer.NativeMmq.cs`;
   #182 / #215, benchmarks §147 / §155): on Ada (`native_gemm_int8_preferred` too) Q4_K / Q5_K / Q6_K / Q8_0 products from 65 rows run on
   int8 `mma.sync` with q8_1 activations; on Blackwell 12.x Q4_K / Q5_K from 65 rows too (256 before the raw ring, #388 §198; from 96 above 128 SMs, #390 §223; 65 re-checked at 66-96 tokens on 82 SMs, #461 §282), Q8_0

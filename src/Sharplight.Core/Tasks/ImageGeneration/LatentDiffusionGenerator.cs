@@ -316,7 +316,7 @@ internal sealed class LatentDiffusionGenerator : IImageGenerator
             }
             else if (start >= evaluations)
             {
-                reference.CopyTo(latents, 0);
+                reference!.CopyTo(latents, 0);
             }
             else
             {

@@ -327,6 +327,9 @@ internal sealed unsafe class BinaryOp : CpuOp
         }
     }
 
+    // Inlined into Apply (AggressiveOptimization, so no PGO to make the inliner take them): as calls they ran at tier 0 per vector /
+    // element for the first few dozen runs of a process (#884, benchmarks §301.2).
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static Vector128<float> Op(BinaryKind k, Vector128<float> a, Vector128<float> b) => k switch
     {
         BinaryKind.Add => a + b,
@@ -337,6 +340,7 @@ internal sealed unsafe class BinaryOp : CpuOp
         _ => Vector128.Min(a, b),
     };
 
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static Vector256<float> Op(BinaryKind k, Vector256<float> a, Vector256<float> b) => k switch
     {
         BinaryKind.Add => a + b,
@@ -347,6 +351,7 @@ internal sealed unsafe class BinaryOp : CpuOp
         _ => Vector256.Min(a, b),
     };
 
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static Vector512<float> Op(BinaryKind k, Vector512<float> a, Vector512<float> b) => k switch
     {
         BinaryKind.Add => a + b,
@@ -396,6 +401,7 @@ internal sealed unsafe class BinaryOp : CpuOp
         }
     }
 
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static float OpS(BinaryKind k, float a, float b) => k switch
     {
         BinaryKind.Add => a + b,

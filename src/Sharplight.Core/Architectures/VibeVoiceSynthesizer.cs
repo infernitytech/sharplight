@@ -235,9 +235,9 @@ internal sealed class VibeVoiceSynthesizer : ISpeechSynthesizer, IVoiceCloner
     public (int[] Tokens, List<int> VoiceFrames) PromptTokens(IReadOnlyList<VibeVoiceTurn> turns, IReadOnlyList<(string Speaker, int Frames)> voices)
     {
         var prompt = new StringBuilder(_systemPrompt);
-        string bos = _llm.Tokenizer.TokenString(_audioBos);
-        string eos = _llm.Tokenizer.TokenString(_audioEos);
-        string pad = _llm.Tokenizer.TokenString(_audioToken);
+        string bos = _llm.Tokenizer.TokenString(_audioBos)!;
+        string eos = _llm.Tokenizer.TokenString(_audioEos)!;
+        string pad = _llm.Tokenizer.TokenString(_audioToken)!;
         var frames = new List<int>();
         if (voices.Count > 0)
         {

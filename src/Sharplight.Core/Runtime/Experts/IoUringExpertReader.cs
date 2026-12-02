@@ -264,7 +264,7 @@ internal sealed unsafe class IoUringExpertReader : IExpertReader
             var file = (ExpertFileHandle)pending.Read.File;
             if (_latency != null)
             {
-                WriteEntry(tail, OpTimeout, -1, 0, (nint)_latency, 1, TimeoutUserData | (ulong)tag, SqeLink, TimeoutEtimeSuccess);
+                WriteEntry(tail, OpTimeout, -1, 0, (nint)_latency, 1, TimeoutUserData | (ulong)(uint)tag, SqeLink, TimeoutEtimeSuccess);
                 tail++;
                 added++;
             }

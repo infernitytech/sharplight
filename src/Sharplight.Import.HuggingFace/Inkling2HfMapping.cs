@@ -23,7 +23,7 @@ namespace Sharplight.Import.HuggingFace;
 /// tap projections (<c>weight_proj</c>, [heads·K, hidden], distance-major per head) are reordered the same way. The two message-query tensors
 /// of the loop ([2·loop layers, hidden] each: query and MLP queries, key and value queries) are kept as [loop layers, 2, hidden] views. The
 /// vision tower (<c>model.visual.*</c>) maps through <see cref="Inkling2VisionHfMapping"/>; the multi-token-prediction layers (<c>mtp.safetensors</c>) are
-/// not mapped.
+/// not mapped, nor is the same drafter where an EXL3 <c>sc_*</c> branch bundles it at the top level (<see cref="IsBundledDrafterTensor"/>).
 /// </remarks>
 internal sealed partial class Inkling2HfMapping : IHfArchitectureMapping
 {
@@ -141,6 +141,17 @@ internal sealed partial class Inkling2HfMapping : IHfArchitectureMapping
         return [.. Enumerable.Range(0, layers).Select(i => (i + 1) % 6 != 0)];
     }
 
+    /// <summary>
+    /// Whether <paramref name="name"/> belongs to the DSpark drafter (vLLM's <c>mtp.safetensors</c>, config <c>mtp_config</c>) that turboderp's
+    /// EXL3 <c>sc_*</c> branches bundle at the top level of the target's checkpoint (#822; exllamav3 <c>inkling2_loop_mtp.py</c>):
+    /// <c>fuse_weight</c>, <c>mask_embed</c>, <c>norm.weight</c>, <c>markov_head.*</c> and the draft layers <c>layers.N.*</c>. The target's own
+    /// tensors are all below <c>model.</c>.
+    /// </summary>
+    internal static bool IsBundledDrafterTensor(string name) => BundledDrafterName().IsMatch(name);
+
+    [GeneratedRegex(@"^(fuse_weight|mask_embed|norm\.weight|markov_head\..+|layers\.\d+\..+)$")]
+    private static partial Regex BundledDrafterName();
+
     [GeneratedRegex(@"^model\.llm\.layers\.(\d+)\.(.+)$")]
     private static partial Regex LayerName();
 
@@ -156,7 +167,7 @@ internal sealed partial class Inkling2HfMapping : IHfArchitectureMapping
         int kernel = c.GetInt("sconv_kernel_size", "conv_kernel_size") ?? 4;
         foreach (var (name, tensor) in tensors.OrderBy(p => p.Key, StringComparer.Ordinal))
         {
-            if (name.StartsWith("model.mtp.", StringComparison.Ordinal) || name.StartsWith("mtp.", StringComparison.Ordinal))
+            if (name.StartsWith("model.mtp.", StringComparison.Ordinal) || name.StartsWith("mtp.", StringComparison.Ordinal) || IsBundledDrafterTensor(name))
             {
                 continue;
             }

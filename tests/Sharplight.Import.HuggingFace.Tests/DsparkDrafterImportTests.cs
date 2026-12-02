@@ -153,6 +153,34 @@ public sealed class DsparkDrafterImportTests : IDisposable
         }
     }
 
+    /// <summary>
+    /// Speculators' YaRN drafter (shanjiaz/dspark-mistral-small-119b, #878): the layer config's YaRN gives the frequency factors and, as llama.cpp's
+    /// GGUF, the default cos / sin magnitude 0.1 ln(factor) + 1; its sliding layers come from the layer config too.
+    /// </summary>
+    [Fact]
+    public void SpeculatorsYarnDrafter_SetsRopeAttentionScaleAndWindow()
+    {
+        string config = SpeculatorsConfig
+            .Replace("\"rope_theta\": 1000000", "\"rope_parameters\": { \"rope_type\": \"yarn\", \"rope_theta\": 10000.0, \"factor\": 128.0, \"original_max_position_embeddings\": 8192, \"beta_fast\": 32.0, \"beta_slow\": 1.0 }", StringComparison.Ordinal)
+            .Replace("[\"full_attention\"]", "[\"sliding_attention\"], \"sliding_window\": 2048, \"use_sliding_window\": true", StringComparison.Ordinal);
+        Write(config, reduced: true);
+        var src = HuggingFaceImporter.Open(_dir);
+        Assert.Equal((0.1f * MathF.Log(128f)) + 1f, src.Arch<float>("rope.attention_scale"), 5);
+        Assert.Equal([(long)(HeadDim / 2)], src.Weight("rope.freq_factors")!.Shape.Dims.Select(d => d.Fixed));
+        Assert.Equal(2048, src.Arch<int>("sliding_window"));
+        Assert.Equal([1], src.Arch<int[]>("sliding_layers"));
+    }
+
+    /// <summary>Without rope scaling there is no magnitude key (and no frequency factors).</summary>
+    [Fact]
+    public void SpeculatorsDrafter_WithoutScaling_HasNoRopeAttentionScale()
+    {
+        Write(SpeculatorsConfig, reduced: true);
+        var src = HuggingFaceImporter.Open(_dir);
+        Assert.False(src.Metadata.ContainsKey("dflash.rope.attention_scale"));
+        Assert.Null(src.Weight("rope.freq_factors"));
+    }
+
     private static int[] TargetIds(Models.WeightInfo map)
     {
         var bytes = map.ReadAll();

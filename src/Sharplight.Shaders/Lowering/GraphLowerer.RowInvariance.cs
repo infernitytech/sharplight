@@ -48,8 +48,27 @@ public sealed partial class GraphLowerer
     /// <summary>
     /// True when the f32 matvec of [.., <paramref name="k"/>] weights of <paramref name="type"/> has a bucket of its own for up to
     /// <paramref name="columns"/> rows (the single-row kernel with more columns): row-invariant rows, or plain rows the skinny GEMM
-    /// leaves to the matvec (<see cref="PlainMatvecRows"/>).
+    /// leaves to the matvec (<see cref="PlainMatvecRows"/>), or plain rows Metal serves in the single-row layout (<see cref="MetalPlainMatvecRows"/>).
     /// </summary>
     private bool MatvecBucket(long columns, DataType type, long k, bool dual)
-        => InvariantBucket(columns) || (columns > 1 && columns / 2 < PlainMatvecRows(type, k, dual));
+        => InvariantBucket(columns) || (columns > 1 && columns / 2 < PlainMatvecRows(type, k, dual))
+           || (columns > 2 && columns / 2 < MetalPlainMatvecRows(type, k));
+
+    /// <summary>
+    /// Rows up to which plain Metal steps of [.., <paramref name="k"/>] weights of <paramref name="type"/> run the f32 split-K single-row
+    /// kernel with more columns (<see cref="MatvecBucket"/>, the row-invariant buckets' kernel, #904) ahead of the multi-column f32 matvec
+    /// and the few-row MMA kernel (<see cref="FewRowMma"/>); 0 for none. Q4_0 up to 4 rows (from 3: 2-row steps stay on the int-dot matvec,
+    /// <see cref="MetalIntDotMaxRows"/>, so there is no 2-column bucket): Gemma 4 12B QAT steps of 3 / 4 rows 59.7 / 62.0 → 54.7 / 59.6 ms on the M6 (benchmarks §319).
+    /// The K-quants keep the MMA kernel (Llama-3.1-8B Q4_K_M 4 rows 40.7 there, 44.1 in this layout; Qwen3-0.6B 5.03 against 6.12 ms).
+    /// <c>SHARPLIGHT_METAL_MATVEC_ROWS=n</c> forces n for every format (0: none).
+    /// </summary>
+    private long MetalPlainMatvecRows(DataType type, long k)
+    {
+        if (_opt.Target != ShaderTarget.Metal || k < 1024 || k % 8 != 0)
+        {
+            return 0;
+        }
+
+        return Math.Clamp(DiagnosticSwitches.MetalPlainMatvecRows ?? (type == DataType.Q4_0 ? 4 : 0), 0L, MatvecMaxRows);
+    }
 }
