@@ -6568,7 +6568,11 @@ GLiNER models (the `gliner` package's span models: urchade/gliner_small-v2.1, -m
   are code points); sigmoid scores; `greedy_search` (flat: no overlap; nested: overlap only by nesting; `MultiLabel`). Texts longer than
   `max_len` words (384) or the token limit are read in consecutive word windows (GLiNER truncates).
 - **HTTP**: `POST /v1/classify/entities` (`model`, `input`, `labels`, `threshold`, `flat_ner`, `multi_label` → `entities`
-  `[{"label", "score", "text", "start", "end"}]`); hosted models need `task: entity-extraction`.
+  `[{"label", "score", "text", "start", "end"}]`); a hosted `task` model without a `task` is detected as `entity-extraction` by its graph (#833).
+- **Catalog and Studio** (#833): urchade/gliner_small-v2.1, -medium, -large and gliner_multi-v2.1 are verified catalog entries; the released
+  repositories have no tokenizer, so each installs its backbone's `config.json` and `spm.model` as a companion folder beside the model folder,
+  named like the backbone repository (`besideVariantFolder`, docs/verified-catalog.md). Studio's library maps a model with the `extract_entities`
+  graph to `entity-extraction` and its *Classify* page has an *Entity extraction* mode (entity types typed by the user, threshold, nested, multi-label).
 - **Not supported yet**: token-level models (knowledgator gliner-multitask-*, `span_mode` `token_level`), bi-encoders (`labels_encoder`),
   `fuse_layers`, post-fusion layers, other subtoken poolings and word splitters, more than one LSTM layer.
 
@@ -6583,6 +6587,8 @@ largest logit; `predict_entities` at thresholds 0.5 / 0.3, flat and nested: the 
 | tiny random (`embed_ent_token` false, no LSTM, no projection) | 4.1e-6 |
 | urchade/gliner_small-v2.1 | 1.2e-6 |
 | urchade/gliner_multi-v2.1 (mDeBERTa-v3-base) | 1.5e-5 |
+| urchade/gliner_medium-v2.1 (DeBERTa-v3-base; #833, gliner 0.2.30 on transformers 5.25) | 2.0e-6 |
+| urchade/gliner_large-v2.1 (DeBERTa-v3-large; #833) | 1.7e-6 |
 
 The GPU rows of the tests (Vulkan / `SHARPLIGHT_TEST_PROVIDER=cuda`) were not run (no GPU in the session); see the follow-up issue.
 

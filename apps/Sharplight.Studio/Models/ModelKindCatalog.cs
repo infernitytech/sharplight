@@ -64,6 +64,8 @@ internal static class ModelKindCatalog
         new(ModelKinds.TextClassification, "Text classification", "IconTag", [], Runnable: true),
         new(ModelKinds.ZeroShotClassification, "Zero-shot classification", "IconTag", [], Runnable: true),
         new(ModelKinds.TokenClassification, "Token classification", "IconTag", [], Runnable: true),
+        // GLiNER (zero-shot entity extraction: the user names the entity types): the Classify page runs it.
+        new(ModelKinds.EntityExtraction, "Entity extraction", "IconTag", [], Runnable: true),
         new(ModelKinds.TimeSeriesForecasting, "Time series", "IconStats", [ModelTask.TimeSeries], Runnable: true),
         // 3D runs image-to-mesh models (TripoSR, #27).
         new(ModelKinds.ThreeDGeneration, "3D", "IconCube", [ModelTask.ThreeD], Runnable: true),
