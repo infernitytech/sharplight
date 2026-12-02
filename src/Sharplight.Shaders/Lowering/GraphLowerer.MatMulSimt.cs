@@ -64,8 +64,32 @@ public sealed partial class GraphLowerer
         => rows >= (SimtWorkgroupTarget <= SimtSmallDeviceWorkgroups ? SimtWideMinRowsSmallDevice : SimtWideMinRows) && n >= SimtWideMinColumns
            && DiagnosticSwitches.WideSimtGemm && SimtWideFits;
 
+    /// <summary>Workgroup memory of <c>gemm</c> with <paramref name="tileRows"/>-token tiles: padded BK x (BM + 4) and BK x (BN + 4) f32 tiles.</summary>
+    private static long SimtSharedBytes(long tileRows) => SimtTileK * (tileRows + 4 + SimtTileColumns + 4) * 4;
+
+    /// <summary>
+    /// True when <c>gemm</c>'s 64-token tile (17 KB) fits the device's workgroup memory; on 16 KB devices (the Vulkan minimum, phone
+    /// GPU classes of #710) only the 16-token tile (11 KB) runs.
+    /// </summary>
+    private bool SimtLargeTileFits => SimtSharedBytes(64) <= _opt.MaxSharedMemory;
+
     /// <summary>Token rows per SIMT gemm tile for <paramref name="rows"/> activation rows of an <paramref name="n"/>-wide output.</summary>
-    private long SimtTileRows(long rows, long n) => SimtWide(rows, n) ? SimtWideTile : rows <= SimtSmallTileMaxRows ? 16 : 64;
+    private long SimtTileRows(long rows, long n) => SimtWide(rows, n) ? SimtWideTile : rows <= SimtSmallTileMaxRows || !SimtLargeTileFits ? 16 : 64;
+
+    /// <summary>The tile heights <see cref="SimtTileRows"/> can pick on this device: kernels of the others would never run, and may not even fit.</summary>
+    private IEnumerable<long> SimtTileHeights()
+    {
+        if (DiagnosticSwitches.WideSimtGemm && SimtWideFits)
+        {
+            yield return SimtWideTile;
+        }
+
+        yield return 16;
+        if (SimtLargeTileFits)
+        {
+            yield return 64;
+        }
+    }
 
     private Dictionary<string, string> SimtMacros(MatMulPlan p, long tileRows, int split) => new(p.Macros)
     {
@@ -88,7 +112,7 @@ public sealed partial class GraphLowerer
     /// <summary>The unsplit SIMT gemm for every tile height (rows beyond the matvecs).</summary>
     private List<KernelVariant> SimtGemmVariants(MatMulPlan p) =>
     [
-        .. new long[] { SimtWideTile, 16, 64 }.Select(tileRows => new KernelVariant(
+        .. SimtTileHeights().Select(tileRows => new KernelVariant(
             b => SimtTileRows(p.RowCount(b), p.N) == tileRows && p.Split(b) == 1, SimtKernel(p, tileRows, 1), b => SimtGrid(p, b, 1))),
     ];
 

@@ -12,7 +12,8 @@ What exists, and what has been checked where:
 | CPU kernels | NEON / `sdot` paths exist for every hot kernel (macOS track #31, #64, #241, #293, #302, #328, ...); checked on Apple M1 / M6 and Neoverse N2 (`linux-arm64` CI), not on a phone core (Cortex-A7xx / X, A5xx). |
 | Kernel files | `CpuTopology` (affinity list, caches, capacities), `CpuAffinity` (`SHARPLIGHT_CPU_PIN`), `MappedMemory` (`madvise`) take Android like Linux (`CpuTopology.HasLinuxKernel`: `OperatingSystem.IsLinux()` is false on Android). |
 | big.LITTLE | `CpuTopology.PerformanceCpus`: the allowed CPUs with ≥ 0.5 of the fastest one's `cpu_capacity` (≥ 0.75 of its `cpuinfo_max_freq` where the kernel has no capacities). On Arm64 the default thread count is their number (`CpuParallel.DefaultThreads`), the pin order puts them first, and the CPU device reports `performance_cores`. Unit-tested on recorded sysfs values, not measured on a phone. |
-| Vulkan loader | `VulkanLibrary.Resolve` loads `libvulkan.so` on Android (`SHARPLIGHT_VULKAN_LIBRARY` overrides). No mobile capability profile yet. |
+| Vulkan loader | `VulkanLibrary.Resolve` loads `libvulkan.so` on Android (`SHARPLIGHT_VULKAN_LIBRARY` overrides). |
+| Vulkan mobile profiles | `vulkan:android-adreno` / `-adreno-wave128` / `-mali` / `-xclipse` / `-powervr` (#710, see "Vulkan mobile profiles" below): compile-only, checked without a phone. |
 | Build | Not built for Android yet: no `android-arm64` / `linux-bionic-arm64` target in the solution, packaging or CI. |
 | Sample app | None yet. |
 | NPU | Not started. |
@@ -32,7 +33,47 @@ The follow-up issues of #32 carry the details; in order:
 3. **Sample app** (#709, .NET for Android) running an ONNX model and a small LLM on the CPU.
 4. **Phones** (#711, needs hardware or a device farm: at least one Adreno and one Mali device): CPU numbers against onnxruntime + XNNPACK and
    llama.cpp, then `i8mm` / SME2 kernels and the thread-count rule above re-checked.
-5. **Vulkan mobile profile** (#710): no cooperative matrix (shader-math GEMMs), subgroup sizes 16-128, small storage-buffer ranges (weights
-   split over bindings), f16 / int8 arithmetic; per-driver workaround list (Adreno, Mali, Xclipse, PowerVR). The emulator's Vulkan is not
-   representative.
+5. **Vulkan mobile profile** (#710, done as far as possible without a phone; below): profiles and workaround table exist. Open: kernels
+   that declare `Float16` without shaderFloat16 (#746), weights above `maxMemoryAllocationSize` without sparse binding (#747), running the
+   kernels on llvmpipe / RADV with mobile limits (#748), real phones (#749). The emulator's Vulkan is not representative.
 6. **NPU** (#712, later): QNN / Hexagon, NeuroPilot, LiteRT for fixed-shape graphs.
+
+## Vulkan mobile profiles
+
+`VulkanProvider` implements `IKnownDeviceCatalog` with Android GPU capability classes (`VulkanMobileProfiles`, #710), so
+`sharplight-convert precompile x.slm --profile vulkan:android-mali` and Studio's *Precompile for other devices…* compile for them without
+a phone, as for `cuda:<model>` / `metal:<family>`:
+
+| Id | Subgroup | Shared memory | Workgroup threads |
+| --- | --- | --- | --- |
+| `android-adreno` | 64 (64-128) | 32 KiB | 1024 |
+| `android-adreno-wave128` | 128 | 32 KiB | 1024 |
+| `android-mali` | 16 | 32 KiB | 512 |
+| `android-xclipse` | 32 (32-64) | 32 KiB | 1024 |
+| `android-powervr` | 32 | 16 KiB (the Vulkan minimum; a guess until checked) | 512 |
+
+Every class has no matrix units (so GEMMs are shader math), and no cross-workgroup hand-offs (`cross_workgroup_fences` false). Its only
+base feature is `subgroup_ops`. `fp16`, `int_dot` and `subgroup_size_control` are optional features (`KnownDeviceOptions.OptionalFeatures`):
+the Android profiles do not require them. The figures are typical reports of each class, not one phone's. A real device's exported profile
+is the exact one (#749).
+
+Storage-buffer range: kernels address memory through buffer device addresses only, never through storage-buffer descriptors, so the
+baseline's 128 MiB `maxStorageBufferRange` bounds nothing. What does bound is `maxMemoryAllocationSize`: a larger buffer needs sparse
+binding, which phones lack (#747). The profiles record `max_storage_buffer_range`, `max_memory_allocation` and `sparse_binding`.
+
+`AndroidProfileTests` (Sharplight.Vulkan.Tests, no device: Slang only) lowers an LLM decoder layer and a small ONNX-style vision graph for
+each class, with and without the optional features. It checks the SPIR-V of every kernel:
+- no cooperative-matrix capability;
+- no integer-dot capability without `int_dot`;
+- no `Float16` without `fp16`, apart from the kernels listed in `KnownFloat16Kernels` (#746);
+- workgroups within `max_workgroup_threads`;
+- shared memory within the class's limit.
+
+The test found that the SIMT `gemm` 64-row tile (17 KB) and `gemm_wide` (32 KB) were compiled on 16 KiB devices. Now only the tiles that fit
+are compiled (`GraphLowerer.SimtTileHeights`).
+
+Driver bugs go into `VulkanDriverWorkarounds.All`: one entry per bug, keyed on vendor id (Qualcomm 0x5143, ARM 0x13B5, Samsung 0x144D,
+Imagination 0x1010), `VkDriverId`, a raw `driverVersion` range and a device-name substring. An entry can disable features, cap workgroup
+threads or shared memory, or turn cross-workgroup hand-offs off. `PhysicalDeviceInfo` applies the entries before the code generator sees the
+device, and lists them in the `driver_workarounds` capability. `SHARPLIGHT_VK_WORKAROUNDS=0` ignores the table. The table is empty until a
+phone shows a bug.
