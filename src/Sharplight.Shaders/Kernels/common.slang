@@ -975,6 +975,12 @@ uint16_t split_h1(float a, out uint16_t lo)
     return uint16_t(f32tof16(ha));
 }
 
+// Block-split rows (#429): the split-f16 form with one power-of-two scale per 32-value block of a row instead of one per row,
+// written by the producing GEMM's store (gemm_cm2 / splitk_reduce with Y_SPLIT) or split_blocks and read by gemm_cm2 with
+// X_BLOCKS. Per row of K values (K % 32 == 0): K hi halves, K lo halves, then K / 32 f32 inverse block scales (1 / split_scale of
+// the block's largest magnitude), padded to 16 bytes.
+#define SPLIT_BLOCK_ROW_BYTES(k) (4 * uint64_t(k) + ((uint64_t(k) / 8 + 15) / 16) * 16)
+
 // 8 values times s as packed hi parts (returned) and lo parts.
 uint4 split8_scaled(float v[8], float s, out uint4 lo)
 {

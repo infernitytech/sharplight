@@ -637,6 +637,13 @@ internal static class DiagnosticSwitches
     /// </summary>
     public static bool SplitRowsNarrow { get; } = IsNotZero("SHARPLIGHT_SPLIT_ROWS_NARROW");
 
+    /// <summary>
+    /// Let split-f16 GEMMs (store or split-K reduction, after a fused epilogue such as GELU) whose output feeds another split-f16 GEMM write
+    /// it as block-split rows, one scale per 32 values, which that GEMM reads with per-block scales (no split pass; #429, CUDA C++);
+    /// <c>SHARPLIGHT_GEMM_SPLIT_COPY=0</c> keeps the f32 output and the split pass.
+    /// </summary>
+    public static bool GemmSplitCopy { get; } = IsNotZero("SHARPLIGHT_GEMM_SPLIT_COPY");
+
     /// <summary>False (<c>SHARPLIGHT_F16_RANGE=0</c>) when f16 activation copies are plain f16 rows even for values no norm bounds.</summary>
     public static bool F16RangeGuard { get; } = IsNotZero("SHARPLIGHT_F16_RANGE");
 
