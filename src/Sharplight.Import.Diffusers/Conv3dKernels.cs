@@ -50,6 +50,75 @@ internal static class Conv3dKernels
         });
     }
 
+    /// <summary>
+    /// A causal 3-D convolution kernel [O, C, kt, kh, kw] as the 2-D kernel [O, C, kh, kw] it is on a single frame whose kt − 1 padding
+    /// frames repeat it (pad mode "first"): the time taps summed, in f32.
+    /// </summary>
+    public static WeightInfo SumTimeTaps(string name, WeightInfo stored)
+    {
+        long outputs = stored.Shape[0].Fixed;
+        long channels = stored.Shape[1].Fixed;
+        long taps = stored.Shape[2].Fixed;
+        long kh = stored.Shape[3].Fixed;
+        long kw = stored.Shape[4].Fixed;
+        var shape = new Shape(outputs, channels, kh, kw);
+        if (taps == 1)
+        {
+            return stored.As(name, shape);
+        }
+
+        return WeightInfo.Derived(name, DataType.F32, shape, () =>
+        {
+            float[] source = Floats(stored);
+            long block = kh * kw;
+            var summed = new float[outputs * channels * block];
+            for (long oc = 0; oc < outputs * channels; oc++)
+            {
+                for (long t = 0; t < taps; t++)
+                {
+                    for (long i = 0; i < block; i++)
+                    {
+                        summed[oc * block + i] += source[(oc * taps + t) * block + i];
+                    }
+                }
+            }
+
+            var bytes = new byte[summed.Length * sizeof(float)];
+            Buffer.BlockCopy(summed, 0, bytes, 0, bytes.Length);
+            return bytes;
+        });
+    }
+
+    private static float[] Floats(WeightInfo stored)
+    {
+        byte[] bytes = stored.ReadAll();
+        if (stored.Type.IsQuantized)
+        {
+            return GgmlBlockDecoder.Decode(stored.Type, bytes);
+        }
+
+        if (stored.Type == DataType.F32)
+        {
+            var floats = new float[bytes.Length / sizeof(float)];
+            Buffer.BlockCopy(bytes, 0, floats, 0, bytes.Length);
+            return floats;
+        }
+
+        if (stored.Type != DataType.F16 && stored.Type != DataType.BF16)
+        {
+            throw new NotSupportedException($"{stored.Name}: {stored.Type} convolution kernels are not supported.");
+        }
+
+        var values = new float[bytes.Length / 2];
+        for (int i = 0; i < values.Length; i++)
+        {
+            ushort bits = BitConverter.ToUInt16(bytes, 2 * i);
+            values[i] = stored.Type == DataType.F16 ? (float)BitConverter.UInt16BitsToHalf(bits) : BitConverter.Int32BitsToSingle(bits << 16);
+        }
+
+        return values;
+    }
+
     private static byte[] F32Bytes(WeightInfo stored)
     {
         var values = GgmlBlockDecoder.Decode(stored.Type, stored.ReadAll());

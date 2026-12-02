@@ -82,32 +82,75 @@ internal static class TorchCheckpointReader
     private static Dictionary<string, TorchTensorEntry> ReadLegacy(FileView file, TorchCheckpointOptions options)
     {
         // The legacy stream: magic number, protocol version, system info, the object, the list of storage keys, then each storage
-        // as an int64 element count followed by its raw elements.
-        if (file.Length > int.MaxValue)
+        // as an int64 element count followed by its raw elements. Only the five pickles count against MaxPickleBytes: they are read
+        // from a window of the file's start that grows (up to that limit) until they fit; the storages are located through the view.
+        long limit = Math.Min(Math.Min(file.Length, options.MaxPickleBytes), Array.MaxLength);
+        int window = (int)Math.Min(limit, Math.Max(options.LegacyInitialWindowBytes, 1));
+        while (true)
         {
-            throw new NotSupportedException("Legacy (non-zip) PyTorch checkpoints larger than 2 GB are not supported; re-save with a recent torch.");
-        }
+            byte[] head = file.Slice(0, window).ToArray();
+            if (TryReadLegacyPickles(head, options, out var pickles))
+            {
+                return ReadLegacyStorages(file, options, pickles.Root, pickles.Keys, pickles.End);
+            }
 
-        byte[] all = file.Slice(0, (int)file.Length).ToArray();
+            if (window < limit)
+            {
+                window = (int)Math.Min(limit, (long)window * 4);
+                continue;
+            }
+
+            // The pickles run past the window and the window is all the limit allows.
+            if (window < file.Length)
+            {
+                throw new UnsafePickleException($"The pickle stream is more than the limit of {options.MaxPickleBytes} bytes.");
+            }
+
+            throw new UnsafePickleException("Malformed pickle: the stream is truncated.");
+        }
+    }
+
+    // False when a pickle runs past the end of head (the file may hold more of it).
+    private static bool TryReadLegacyPickles(byte[] head, TorchCheckpointOptions options, out (object? Root, List<object?> Keys, long End) pickles)
+    {
+        pickles = default;
         int position = 0;
-        object? magic = Next(all, ref position, options);
-        if (magic is not BigInteger number || number != s_legacyMagic)
+        var values = new object?[5];
+        for (int i = 0; i < values.Length; i++)
         {
-            throw new InvalidDataException("Not a PyTorch legacy checkpoint (bad magic number).");
+            var unpickler = new RestrictedUnpickler(head, position, options);
+            try
+            {
+                values[i] = unpickler.Load();
+            }
+            catch (UnsafePickleException) when (unpickler.RanPastEnd)
+            {
+                return false;
+            }
+
+            position = unpickler.Position;
+            if (i == 0 && (values[0] is not BigInteger number || number != s_legacyMagic))
+            {
+                throw new InvalidDataException("Not a PyTorch legacy checkpoint (bad magic number).");
+            }
+
+            if (i == 1 && (values[1] is not long protocol || protocol != 1001))
+            {
+                throw new NotSupportedException("Unsupported PyTorch legacy protocol version.");
+            }
         }
 
-        if (Next(all, ref position, options) is not long protocol || protocol != 1001)
-        {
-            throw new NotSupportedException("Unsupported PyTorch legacy protocol version.");
-        }
-
-        Next(all, ref position, options);
-        object? root = Next(all, ref position, options);
-        if (Next(all, ref position, options) is not List<object?> keyList)
+        if (values[4] is not List<object?> keyList)
         {
             throw new InvalidDataException("The legacy checkpoint has no storage key list.");
         }
 
+        pickles = (values[3], keyList, position);
+        return true;
+    }
+
+    private static Dictionary<string, TorchTensorEntry> ReadLegacyStorages(FileView file, TorchCheckpointOptions options, object? root, List<object?> keyList, long position)
+    {
         var dtypes = new Dictionary<string, TorchDType>(StringComparer.Ordinal);
         CollectStorages(root, dtypes, 0);
         var blobs = new Dictionary<string, (long Offset, long Bytes)>(StringComparer.Ordinal);
@@ -121,7 +164,7 @@ internal static class TorchCheckpointReader
 
             long count = file.I64(cursor);
             long bytes = checked(count * dtype.ElementSize);
-            if (cursor + 8 + bytes > file.Length)
+            if (bytes > file.Length - cursor - 8)
             {
                 throw new InvalidDataException($"Storage '{key}' lies outside the file.");
             }
@@ -133,14 +176,6 @@ internal static class TorchCheckpointReader
         return Resolve(root, options, storage => blobs.TryGetValue(storage.Key, out var blob)
             ? blob
             : throw new InvalidDataException($"Storage '{storage.Key}' is missing from the file."));
-    }
-
-    private static object? Next(byte[] data, ref int position, TorchCheckpointOptions options)
-    {
-        var unpickler = new RestrictedUnpickler(data, position, options);
-        object? value = unpickler.Load();
-        position = unpickler.Position;
-        return value;
     }
 
     private static void CollectStorages(object? node, Dictionary<string, TorchDType> dtypes, int depth)

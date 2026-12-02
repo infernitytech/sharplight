@@ -83,6 +83,11 @@ internal sealed class PocketTtsSynthesizer : ISpeechSynthesizer
         _positionsPerFrame = codec.ConfigValue(AudioCodecGraphs.PositionsNumeratorKey, 16);
         _voices = text.Attachments.Keys.Where(k => k.StartsWith(PocketTtsAdapter.VoicePrefix, StringComparison.Ordinal) && k.EndsWith("/0.f32", StringComparison.Ordinal))
             .ToDictionary(k => k[PocketTtsAdapter.VoicePrefix.Length..^"/0.f32".Length], k => k[..^"0.f32".Length], StringComparer.Ordinal);
+        foreach (string key in text.Attachments.Keys.Where(k => k.StartsWith(PocketTtsAdapter.VoiceFramesPrefix, StringComparison.Ordinal) && k.EndsWith(".f32", StringComparison.Ordinal)))
+        {
+            _voices.TryAdd(key[PocketTtsAdapter.VoiceFramesPrefix.Length..^".f32".Length], key);
+        }
+
         Voices = [.. _voices.Keys.Order(StringComparer.Ordinal)];
         DefaultVoice = _voices.ContainsKey("alba") ? "alba" : Voices.FirstOrDefault() ?? "";
         _tables = new Lazy<Tables>(() => new Tables(model.Definition, _hidden, _latent, _flowWidth, _timeConditions, _decodeSteps));
@@ -237,7 +242,17 @@ internal sealed class PocketTtsSynthesizer : ISpeechSynthesizer
         }
 
         int position = 0;
-        Run(step, rows, ids.Length, ref position, cache);
+        if (cache.Prompt is { } prompt)
+        {
+            // A voice given as input rows (llama.cpp's GGUF): prompted before the text, as the GGUF's reference does.
+            rows = [.. prompt, .. rows];
+            Run(step, rows, cache.Rows + ids.Length, ref position, null);
+        }
+        else
+        {
+            Run(step, rows, ids.Length, ref position, cache);
+        }
+
         _ = noise();
         var input = tables.BosRow;
         int? eosStep = null;
@@ -460,6 +475,22 @@ internal sealed class PocketTtsSynthesizer : ISpeechSynthesizer
             throw new ArgumentException($"Pocket TTS has no voice '{name}'; the voices are {string.Join(", ", Voices)}.", nameof(name));
         }
 
+        if (prefix.StartsWith(PocketTtsAdapter.VoiceFramesPrefix, StringComparison.Ordinal))
+        {
+            var frames = MemoryMarshal.Cast<byte, float>(_model.ReadAttachment(PocketTtsAdapter.TextModelRole, prefix));
+            var start = _tables.Value.BosBeforeVoice ?? [];
+            float[] prompt = [.. start, .. frames];
+            int promptRows = prompt.Length / _hidden;
+            if (prompt.Length % _hidden != 0 || promptRows + 1 > _contextLength)
+            {
+                throw new NotSupportedException($"The voice '{name}' has {frames.Length} values, not whole rows of {_hidden} that fit the model's context.");
+            }
+
+            var framed = new Voice(promptRows, [], [], prompt);
+            _voiceCache[name] = framed;
+            return framed;
+        }
+
         var keys = new float[_layers][];
         var values = new float[_layers][];
         int rows = 0;
@@ -499,8 +530,11 @@ internal sealed class PocketTtsSynthesizer : ISpeechSynthesizer
         _gate.Dispose();
     }
 
-    /// <summary>A voice: the transformer's keys and values per layer ([rows, heads, head width] each).</summary>
-    private sealed record Voice(int Rows, float[][] Keys, float[][] Values);
+    /// <summary>
+    /// A voice: the transformer's keys and values per layer ([rows, heads, head width] each), or the input rows that give them (<paramref name="Prompt"/>,
+    /// [rows, hidden]: <c>bos_before_voice</c> and the frames of llama.cpp's GGUF), prompted before the text.
+    /// </summary>
+    private sealed record Voice(int Rows, float[][] Keys, float[][] Values, float[]? Prompt = null);
 
     /// <summary>
     /// The host-side tables: text embedding rows (read on demand), the latent input projection, the start latent, the latent statistics and the flow network's time conditioning of
@@ -523,7 +557,9 @@ internal sealed class PocketTtsSynthesizer : ISpeechSynthesizer
             _inputLinear = WeightConversions.ReadFloats(w[Prefix + "input_linear.weight"]);
             Mean = WeightConversions.ReadFloats(w[Prefix + "emb_mean"]);
             Std = WeightConversions.ReadFloats(w[Prefix + "emb_std"]);
-            BosRow = Project(WeightConversions.ReadFloats(w[Prefix + "bos_emb"]));
+            // llama.cpp's GGUF keeps the start latent only through input_linear (bos_row).
+            BosRow = w.TryGetValue(Prefix + "bos_emb", out var bos) ? Project(WeightConversions.ReadFloats(bos)) : WeightConversions.ReadFloats(w[Prefix + "bos_row"]);
+            BosBeforeVoice = w.TryGetValue(Prefix + "bos_before_voice", out var before) ? WeightConversions.ReadFloats(before) : null;
             Time = new float[steps][];
             for (int i = 0; i < steps; i++)
             {
@@ -552,6 +588,9 @@ internal sealed class PocketTtsSynthesizer : ISpeechSynthesizer
         public float[] Std { get; }
 
         public float[] BosRow { get; }
+
+        // The learned row before a voice's frames, or null when the model has none.
+        public float[]? BosBeforeVoice { get; }
 
         public float[][] Time { get; }
 

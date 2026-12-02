@@ -44,6 +44,61 @@ public sealed class GgufImporter : IModelImporter
 
     ModelSource IModelImporter.Open(string path) => Open(path);
 
+    /// <inheritdoc/>
+    /// <remarks>
+    /// A speech model llama.cpp splits into a text model and a gen projector (<c>pockettts</c>) finds its projector beside it: the first <c>*mmproj*.gguf</c> in the
+    /// folder whose <c>clip.gen.audio.projector_type</c> belongs to the text model's architecture becomes the <see cref="Vision.AuxiliaryRoles.Mmproj"/> source.
+    /// </remarks>
+    public IReadOnlyDictionary<string, string> FindCompanions(string path)
+    {
+        var companions = new Dictionary<string, string>(StringComparer.Ordinal);
+        try
+        {
+            if (!File.Exists(path) || ReadArchitecture(path, "general.architecture") is not { } architecture
+                || !s_genProjectors.TryGetValue(architecture, out var projectorType) || Path.GetDirectoryName(Path.GetFullPath(path)) is not { } folder)
+            {
+                return companions;
+            }
+
+            foreach (string candidate in Directory.EnumerateFiles(folder, "*.gguf").Order(StringComparer.Ordinal))
+            {
+                if (Path.GetFileName(candidate).Contains("mmproj", StringComparison.OrdinalIgnoreCase)
+                    && ReadArchitecture(candidate, "clip.gen.audio.projector_type") == projectorType)
+                {
+                    companions[Vision.AuxiliaryRoles.Mmproj] = candidate;
+                    break;
+                }
+            }
+        }
+        catch (IOException)
+        {
+        }
+        catch (UnauthorizedAccessException)
+        {
+        }
+
+        return companions;
+    }
+
+    // The gen projector type of each text architecture whose speech stages llama.cpp writes into an mmproj.
+    private static readonly Dictionary<string, string> s_genProjectors = new(StringComparer.Ordinal)
+    {
+        ["pockettts"] = PocketTtsGenGgufMapping.ProjectorType,
+    };
+
+    // A string metadata value from the first 64 KiB of a GGUF file (the general and clip keys come before the tokenizer's), or null.
+    private static string? ReadArchitecture(string path, string key)
+    {
+        var prefix = new byte[64 * 1024];
+        int read;
+        using (var file = File.OpenRead(path))
+        {
+            read = file.ReadAtLeast(prefix, prefix.Length, throwOnEndOfStream: false);
+        }
+
+        return GgufHeaderProbe.ReadMetadata(prefix.AsSpan(0, read)).GetValueOrDefault(key) as string;
+    }
+
     ModelSource IModelImporter.OpenHeader(string path) => OpenHeader(path);
 
     /// <summary>Opens a GGUF model (single file or first shard of a split model).</summary>

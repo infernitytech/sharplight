@@ -29,6 +29,20 @@ public static class VideoConfigKeys
     public const string FirstFrameConditioning = "firstFrameConditioning";
 
     /// <summary>
+    /// Model: image-to-video by appending to every transformer input the encoded start image (<see cref="VideoDiffusionGraphs.VaeEncode"/>)
+    /// as latent frame 0 followed by zero frames, as extra channels (CogVideoX I2V: the transformer takes twice the VAE's latent channels).
+    /// Needs the VAE encoder; generation then requires a start image.
+    /// </summary>
+    public const string ImageLatentConcat = "imageLatentConcat";
+
+    /// <summary>
+    /// Transformer: latent frames per token (CogVideoX 1.5: 2). The pipeline denoises the latent frames rounded up to a multiple of it,
+    /// the extra frames leading (noise like the rest; with <see cref="ImageLatentConcat"/> the start image is on the first of them), and
+    /// drops them before decoding, as diffusers does.
+    /// </summary>
+    public const string TemporalPatchSize = "temporalPatchSize";
+
+    /// <summary>
     /// Model: the video is conditioned on a last frame as well (<see cref="VideoGenerationRequest.LastImage"/>; Wan 2.1 FLF2V), which
     /// image-to-video by channel concatenation then requires.
     /// </summary>
