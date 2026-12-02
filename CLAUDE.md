@@ -696,6 +696,8 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   `mk_tiny_inkling2_dspark.py` (mtp + bundled folders, llama.cpp's GGUF) and `inkling2_dspark_reference.py <llama.cpp b12774 bin>` (llama-server -v
   proposals); artifact `models/tiny-inkling2-dspark-issue-918.tar.gz` (into `~/models`). The wide target damps by sqrt(64/HIDDEN) and uses seed 3:
   undamped / other seeds it is chaotic and transformers, llama.cpp and the engine diverge.
+  `tiny-random-inkling2-small` has a 3.3e-5 greedy tie (5-token prompt of `InklingFamilyServingTests`, step 1: 470 / 953) that NEON flips between
+  batched and single runs (#984): that test stops comparing a sequence at a flip to the runner-up below 5e-3, like the GPU near-tie checks.
 - Marlin / AWQ exllama references (#184): `mk_tiny_quantized_formats3.py` / `hf_quant_reference_marlin.py` / `hf_quant_reference_exllama.py`
   need vLLM's CUDA ops; act-order Marlin only exists up to vLLM 0.11 (0.34 dropped `desc_act`). 68a2a82ba96a has `~/venvs/vllm-actorder`
   (vllm 0.11.0 + autoawq 0.2.9 `--no-deps`, works on sm_120) and `~/venvs/vllm` (0.34). The tiny checkpoints with references: artifact
