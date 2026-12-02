@@ -132,6 +132,29 @@ public static class CanonicalKeys
     /// <summary>Joint layers (questions attending to each other and to the prompt) of a "joint_schema" span scoring head (int).</summary>
     public const string SpanHeadLayerCount = "span_head.layer_count";
 
+    /// <summary>
+    /// Span representation of a GLiNER entity extraction head (string; see <see cref="WellKnown.ExtractEntitiesGraph"/>): "markerV0" (an MLP
+    /// each on the first and last word, concatenated, ReLU, an output MLP). Its weights are below <c>gliner.</c>.
+    /// </summary>
+    public const string GlinerSpanMode = "gliner.span_mode";
+    /// <summary>Longest entity span in words of a GLiNER head (int, GLiNER's <c>max_width</c>).</summary>
+    public const string GlinerMaxWidth = "gliner.max_width";
+    /// <summary>Longest text in words a GLiNER head reads at once (int, GLiNER's <c>max_len</c>; longer texts are read in windows).</summary>
+    public const string GlinerMaxWords = "gliner.max_words";
+    /// <summary>Token id of the entity type marker (<c>&lt;&lt;ENT&gt;&gt;</c>, int).</summary>
+    public const string GlinerEntityTokenId = "gliner.entity_token_id";
+    /// <summary>Token id of the separator between the entity types and the text (<c>&lt;&lt;SEP&gt;&gt;</c>, int).</summary>
+    public const string GlinerSeparatorTokenId = "gliner.separator_token_id";
+    /// <summary>
+    /// Whether an entity type is embedded by its marker token (bool, default true, GLiNER's <c>embed_ent_token</c>); false: by the type's
+    /// first token after the marker.
+    /// </summary>
+    public const string GlinerEmbedEntityToken = "gliner.embed_entity_token";
+    /// <summary>
+    /// How a GLiNER model splits text into words (string): "whitespace" (the regex <c>\w+(?:[-_]\w+)*|\S</c>, GLiNER's WhitespaceTokenSplitter).
+    /// </summary>
+    public const string GlinerWordSplitter = "gliner.word_splitter";
+
     /// <summary>Pooling an embedding model was trained with: "mean", "cls", "last" or "none" (string).</summary>
     public const string EmbeddingPooling = "embedding.pooling";
     /// <summary>Whether the embedding model's output is L2-normalized (bool).</summary>
