@@ -9,6 +9,7 @@ using Sharplight.Llm.Serving;
 using Sharplight.Llm.Serving.Chat;
 using Sharplight.Llm.Serving.Hosting;
 using Sharplight.Llm.Structured;
+using Sharplight.Runtime;
 
 namespace Sharplight.AspNetCore;
 
@@ -316,7 +317,8 @@ internal static class OpenAiApi
             IgnoreEos = b.Bool("ignore_eos") ?? false, MinTokens = ParseMinTokens(b),
             StopStrings = ParseStop(b), N = ParseN(b, ctx.Options),
             Priority = b.Int("priority") ?? 0, Timeout = ctx.RequestTimeout(http),
-            EnableThinking = thinking, ReasoningEffort = b.Str("reasoning_effort"), ResponseFormat = ParseOutputFormat(b), Tenant = SharplightServerContext.TenantOf(http, b.Str("user")),
+            EnableThinking = thinking, ReasoningEffort = b.Str("reasoning_effort"), ResponseFormat = ParseOutputFormat(b),
+            ResponseFormatHint = ctx.ResponseFormatHint(http, b.Bool("response_format_hint")), Tenant = SharplightServerContext.TenantOf(http, b.Str("user")),
             CachePartition = SharplightServerContext.CachePartition(http), CacheSalt = ctx.CacheSalt(http, b.Str("cache_salt")),
             Logprobs = b.Bool("logprobs") ?? false, TopLogprobs = Math.Clamp(top, 0, 20),
             TemplateContext = kwargs,
@@ -515,6 +517,12 @@ internal static class OpenAiApi
             if (c.Finish == ChatFinishReason.Timeout)
             {
                 return (504, "timeout", c.Error ?? "The request timed out.");
+            }
+
+            if (c.Finish == ChatFinishReason.Error && c.Failure is DeviceLostException)
+            {
+                // The model is reloaded on a reopened device by the next request: worth a retry, unlike a failed generation.
+                return (503, "server_error", c.Error ?? "The model's device was lost.");
             }
 
             if (c.Finish == ChatFinishReason.Error)

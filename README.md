@@ -202,8 +202,8 @@ Tests are xunit v3 / Microsoft.Testing.Platform executables: `dotnet run --proje
 
 The libraries under `src/` ship as NuGet packages: `Sharplight` (the entry package for most uses: `services.AddSharplight()` with
 everything wired up), `Sharplight.Core` (engine and task layer, including text generation, tokenizers, chat templates, the
-architecture adapters and the `.slm` package format), `Sharplight.Cpu`, `Sharplight.Vulkan` (with `Sharplight.Shaders` and, for
-macOS, `Sharplight.Vulkan.MoltenVK`), `Sharplight.Metal` (Apple GPUs, preview), `Sharplight.Cuda` + `Sharplight.Cuda.Runtime` (NVIDIA GPUs through the driver API, preview, optional cuBLASLt in
+architecture adapters and the `.slm` package format), `Sharplight.Cpu`, `Sharplight.Vulkan` (with `Sharplight.Shaders`; on
+macOS add the opt-in `Sharplight.Vulkan.MoltenVK`, docs/macos.md), `Sharplight.Metal` (Apple GPUs, preview), `Sharplight.Cuda` + `Sharplight.Cuda.Runtime` (NVIDIA GPUs through the driver API, preview, optional cuBLASLt in
 `Sharplight.Cuda.Blas.<rid>`, see docs/cuda.md; hardware requirements and fallbacks of every provider:
 [docs/hardware.md](docs/hardware.md)), `Sharplight.Audio` (native audio I/O),
 `Sharplight.Video` (video encoding and decoding with an LGPL FFmpeg build), `Sharplight.Hub`, `Sharplight.Hosting` (model hosting
@@ -217,6 +217,11 @@ one package per source format: `Sharplight.Import.Gguf`, `.HuggingFace`, `.Onnx`
 `Sharplight.Core` (same namespaces). The format importers were published as `Sharplight.Gguf`, `Sharplight.HuggingFace` and
 `Sharplight.Onnx` before, and the conversion API as `Sharplight.Package.Import`. Their namespaces moved with them
 (`Sharplight.Import.Gguf`, ...; the conversion types are in `Sharplight.Package` now); there are no forwarding packages.
+
+**Versions and breaking changes.** Sharplight is on 0.x: a minor version (0.4, 0.5) may break the API, patch versions of a release
+never do. Every break is listed per version, old → new, in [docs/migration.md](docs/migration.md) (with renamed packages and changed
+defaults); CI checks each package against the last published version and fails on a break that is not listed there. Release notes
+per version: [docs/release-notes](docs/release-notes), [CHANGELOG.md](CHANGELOG.md).
 
 ## Samples
 
@@ -264,6 +269,14 @@ packaging/linux/build-appimage.sh <version>   # builds the AppImage into artifac
 ![Sharplight Studio](docs/images/studio/studio-chat.png)
 
 Details and screenshots: [docs/studio.md](docs/studio.md).
+
+## Reporting bugs
+
+Open an issue on GitHub: [github.com/infernitytech/sharplight/issues](https://github.com/infernitytech/sharplight/issues/new?template=bug_report.yml).
+The bug report form asks for the Sharplight version (NuGet package version, Studio version or commit), the OS, the device and
+execution provider (with the driver version), the model (id and file or quantization, and the load options you changed) and the log
+of the failing run. After an upgrade, check [docs/migration.md](docs/migration.md) first. Leave API keys, tokens and private paths
+out of pasted logs.
 
 ## Roadmap
 

@@ -12,6 +12,37 @@
       <ResolvedFileToPublish Remove="@(_SharplightForeignNative)" />
     </ItemGroup>
   </Target>
+  <!--
+    MoltenVK opt-in (#661, docs/macos.md): Sharplight.Vulkan does not bring MoltenVK along, so macOS builds of the CLI, Studio and
+    samples ship Metal + CPU only. An executable built with SharplightBundleMoltenVK=true (a project property, or -p: for a whole
+    build, e.g. to run the Vulkan provider on a Mac or to cross-publish for osx-arm64) gets libMoltenVK.dylib next to it, as NuGet
+    consumers get it from the Sharplight.Vulkan.MoltenVK package.
+  -->
+  <ItemGroup Condition="'$(SharplightBundleMoltenVK)' == 'true' And ('$(OutputType)' == 'Exe' Or '$(OutputType)' == 'WinExe') And '$(MSBuildProjectName)' != 'Sharplight.Vulkan.MoltenVK'">
+    <ProjectReference Include="$(MSBuildThisFileDirectory)src/Sharplight.Vulkan.MoltenVK/Sharplight.Vulkan.MoltenVK.csproj" ReferenceOutputAssembly="false" PrivateAssets="all" />
+  </ItemGroup>
   <!-- NuGet consumers get this file from the Sharplight.Cpu package; project references don't import it. -->
   <Import Project="$(MSBuildThisFileDirectory)src/Sharplight.Cpu/buildTransitive/Sharplight.Cpu.targets" />
+  <!--
+    API compatibility against the last published version (#658, api/ApiCompat.props, docs/releasing.md "API compatibility"):
+    `dotnet pack` fails on a break that api/suppressions/<PackageId>.xml does not list. Parameter renames count too (they break
+    callers that pass arguments by name).
+  -->
+  <Import Project="$(MSBuildThisFileDirectory)api/ApiCompat.props" />
+  <PropertyGroup>
+    <_SharplightApiBaseline>;$([System.Text.RegularExpressions.Regex]::Replace('$(SharplightApiBaselinePackages)', '\s', ''));</_SharplightApiBaseline>
+    <!-- NuGet's PackageId default (the project name) is set after this file. -->
+    <_SharplightPackageId>$(PackageId)</_SharplightPackageId>
+    <_SharplightPackageId Condition="'$(_SharplightPackageId)' == ''">$(MSBuildProjectName)</_SharplightPackageId>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(IsPackable)' == 'true' And '$(SharplightApiCompat)' != 'false' And $(_SharplightApiBaseline.Contains(';$(_SharplightPackageId);'))">
+    <EnablePackageValidation>true</EnablePackageValidation>
+    <PackageValidationBaselineVersion>$(SharplightApiBaselineVersion)</PackageValidationBaselineVersion>
+    <ApiCompatEnableRuleCannotChangeParameterName>true</ApiCompatEnableRuleCannotChangeParameterName>
+    <ApiCompatSuppressionOutputFile>$(MSBuildThisFileDirectory)api/suppressions/$(_SharplightPackageId).xml</ApiCompatSuppressionOutputFile>
+  </PropertyGroup>
+  <!-- The SDK reads suppression files as items (its default is CompatibilitySuppressions.xml next to the project, unused here). -->
+  <ItemGroup Condition="'$(EnablePackageValidation)' == 'true' And Exists('$(ApiCompatSuppressionOutputFile)')">
+    <ApiCompatSuppressionFile Include="$(ApiCompatSuppressionOutputFile)" />
+  </ItemGroup>
 </Project>

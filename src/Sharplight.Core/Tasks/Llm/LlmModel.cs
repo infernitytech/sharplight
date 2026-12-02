@@ -81,11 +81,20 @@ public sealed class LlmModel : IDisposable
     private readonly CompilationArtifacts _artifacts;
     private readonly bool _ownsDefinition;
     private readonly LinkedCancellation _cancellation;
+    private readonly LoadStatisticsRecorder _statistics;
+
+    /// <summary>
+    /// How the model was loaded and compiled so far: time per load stage, and per device the kernels compiled or taken from caches, the
+    /// pipelines created or taken from stored device code and the stored device code rejected. Every later compilation of the model
+    /// (sessions, batch decoders, encoders) adds to it; a view of a <see cref="TaskModel"/> shares the task model's statistics.
+    /// </summary>
+    public ModelLoadStatistics LoadStatistics => _statistics.Snapshot(_artifacts);
 
     private LlmModel(ModelDefinition def, ModelSource source, ITokenizer tok, LlmLoadOptions options, bool ownsDefinition, SharedWeights? sharedWeights,
-        ArchitectureCatalog architectures, LinkedCancellation cancellation, TaskModel? taskModel = null)
+        ArchitectureCatalog architectures, LinkedCancellation cancellation, TaskModel? taskModel = null, LoadStatisticsRecorder? statistics = null)
     {
         _cancellation = cancellation;
+        _statistics = taskModel?.Statistics ?? statistics ?? new LoadStatisticsRecorder(options.Progress);
         _ownsDiskExperts = taskModel is null;
         _diskExperts = taskModel is null
             ? new Lazy<Runtime.Experts.ExpertStore?>(() => Runtime.Experts.ExpertStore.ForLoad(options))
@@ -188,7 +197,7 @@ public sealed class LlmModel : IDisposable
         ArgumentNullException.ThrowIfNull(loader);
         ArgumentException.ThrowIfNullOrEmpty(path);
         ArgumentNullException.ThrowIfNull(options);
-        return Load(loader, options, (adapter, token) => loader.Load(path, options.Auxiliary, adapter, options.Progress, options.Log, token), cancellationToken);
+        return Load(loader, options, (adapter, progress, token) => loader.Load(path, options.Auxiliary, adapter, progress, options.Log, token), cancellationToken);
     }
 
     /// <summary>
@@ -206,7 +215,7 @@ public sealed class LlmModel : IDisposable
         ArgumentNullException.ThrowIfNull(loader);
         ArgumentNullException.ThrowIfNull(sources);
         ArgumentNullException.ThrowIfNull(options);
-        return Load(loader, options, (adapter, token) => loader.Load(sources, adapter, options.Progress, options.Log, token), cancellationToken);
+        return Load(loader, options, (adapter, progress, token) => loader.Load(sources, adapter, progress, options.Log, token), cancellationToken);
     }
 
     /// <summary>
@@ -227,22 +236,24 @@ public sealed class LlmModel : IDisposable
         ArgumentException.ThrowIfNullOrEmpty(path);
         ArgumentNullException.ThrowIfNull(options);
         return Load(loader, options,
-            (adapter, token) => loader.Load(loader.OpenHeader(path, options.Auxiliary), adapter, options.Progress, options.Log, token), cancellationToken);
+            (adapter, progress, token) => loader.Load(loader.OpenHeader(path, options.Auxiliary), adapter, progress, options.Log, token), cancellationToken);
     }
 
     private static LlmModel Load(ModelLoader loader, LlmLoadOptions options,
-        Func<AdapterOptions, CancellationToken, (ModelDefinition Definition, ModelSource Source)> load, CancellationToken cancellationToken)
+        Func<AdapterOptions, IProgress<LoadProgress>?, CancellationToken, (ModelDefinition Definition, ModelSource Source)> load, CancellationToken cancellationToken)
     {
         FeatureToggles.Apply(options.FeatureToggles);
         var sw = Stopwatch.StartNew();
         var cancellation = LinkedCancellation.Of(options.CancellationToken, cancellationToken);
+        var statistics = new LoadStatisticsRecorder(options.Progress);
         var adapter = options.Adapter.With(options.KvCacheType ?? options.Adapter.KvCacheType,
             options.Adapter.ContextLength > 0 ? options.Adapter.ContextLength : options.ContextLength, RecurrentStateType(options));
+        adapter.RequireKvCacheType |= options.KvCacheType is not null;
         ModelDefinition def;
         ModelSource source;
         try
         {
-            (def, source) = load(adapter, cancellation.Token);
+            (def, source) = load(adapter, statistics, cancellation.Token);
         }
         catch
         {
@@ -259,7 +270,7 @@ public sealed class LlmModel : IDisposable
 
         var tok = TokenizerFactory.Create(TokenizerData.FromMetadata(def.SourceMetadata));
         options.Log?.Invoke($"Loaded {def.Name} ({def.Architecture}): {def.Weights.Count} tensors, {def.WeightBytes / 1e9:F2} GB, vocab {tok.VocabSize} [{sw.ElapsedMilliseconds} ms]");
-        return new LlmModel(def, source, tok, options, ownsDefinition: true, sharedWeights: null, loader.Architectures, cancellation);
+        return new LlmModel(def, source, tok, options, ownsDefinition: true, sharedWeights: null, loader.Architectures, cancellation, statistics: statistics);
     }
 
     /// <summary>The recurrent state type of <see cref="LlmLoadOptions.RecurrentStateType"/>, after the diagnostic override.</summary>
@@ -932,7 +943,7 @@ public sealed class LlmModel : IDisposable
             SegmentTiming = _options.SegmentTiming,
             ExactSingleRowActivations = _options.ExactSingleRowActivations,
             CacheFor = CacheFor,
-            Progress = _options.Progress,
+            Progress = _statistics,
             CancellationToken = _cancellation.Token,
             SharedWeights = _sharedWeights,
             DiskExperts = DiskExperts,
@@ -942,7 +953,7 @@ public sealed class LlmModel : IDisposable
     /// <summary>Longest source sequence of an encoder-decoder model: a context's length, at least a batch.</summary>
     private int MaxSourceTokens(int contextLength) => Math.Max(BatchTokens, contextLength);
 
-    private void ReportReady(string graph) => new LoadProgressCounter(_options.Progress, LoadStage.Ready, 1, graph).Complete();
+    private void ReportReady(string graph) => new LoadProgressCounter(_statistics, LoadStage.Ready, 1, graph).Complete();
 
     /// <summary>
     /// Caps the first (primary) device's share of the model at <paramref name="memoryLimit"/> bytes (layers beyond it go to

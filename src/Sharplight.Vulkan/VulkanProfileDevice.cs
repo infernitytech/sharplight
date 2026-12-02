@@ -77,14 +77,7 @@ internal sealed class VulkanProfileDevice : IComputeDevice
         var cache = options.CacheFor?.Invoke(this) ?? _ownArtifacts.For(this);
         var program = _code.Lower(segment, this, options, cache, out var kernels);
         var stopwatch = Stopwatch.StartNew();
-        try
-        {
-            Task.WaitAll([.. kernels.Select(k => k.CodeTask)]);
-        }
-        catch (AggregateException e)
-        {
-            System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(e.InnerExceptions[0]).Throw();
-        }
+        KernelWait.All(kernels, options, Info.Name);
 
         if (DiagnosticSwitches.LoadTiming)
         {

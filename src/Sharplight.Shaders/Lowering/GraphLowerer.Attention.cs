@@ -1053,7 +1053,7 @@ public sealed partial class GraphLowerer
     /// tile, so a few rows take as long as a tile of them and most of a large GPU idles; split-K decoding spreads the keys, and its time
     /// grows with rows x (heads, and key / value heads: each reads K / V once). Both grow with the context, so the row count at which they
     /// meet hardly depends on it (from about 1000 keys; at 256 keys decode costs 0 to 9 % of a step, 0.1-0.3 ms). Measured on 188 SMs in
-    /// rows (benchmarks.md §290): Vulkan 24 at 32 heads / 8 KV heads, 40 at 28 / 4, 38 at 16 / 8, beyond 64 at 4 / 1; CUDA 20-30, 46, -, beyond 64.
+    /// rows (benchmarks.md §292): Vulkan 24 at 32 heads / 8 KV heads, 40 at 28 / 4, 38 at 16 / 8, beyond 64 at 4 / 1; CUDA 20-30, 46, -, beyond 64.
     /// The rule stays at or below these and follows the compute units (below 8 rows or without a count: the general rule). On CUDA only
     /// the hand-written decode kernel gains beyond 8 rows; <c>decode</c> with the fused combine (2 x 128 heads per workgroup and narrower) does not.
     /// </summary>

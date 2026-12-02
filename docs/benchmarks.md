@@ -31763,7 +31763,99 @@ regime (median 618 prompt rows per step, 24-25 of 35-36 prompt steps padded in b
 77.2 ms, with one disturbed round in each arm. Padding priced or always makes no difference to CUDA serving here. (This flag caps one
 sequence's rows, not the step's, so it is no remedy for the tail.)
 
-## 290. Plain causal steps below `FlashRowsFor`'s rows stay on split-K decoding (#546): prompt runs of 8-24 rows on cached prefixes -10 to -75 % at 1-16K keys (Vulkan), -7 to -49 % (CUDA, hand-written decode kernel); 0 to +3 % at 256 keys (RTX PRO 6000 Blackwell Max-Q, Vulkan + CUDA) (2026-12-02)
+## 290. The priced chunk rule made robust (#674): small chunks measured on their own tiles, recordings out of the prices, host stalls capped, hysteresis — every server runs round 2 of Qwen3-8B Q8_0 in small chunks (main: 4 of 5 in large ones), ITL p99 91 → 35 ms, TTFT p50 164 → 103 ms; a MoE keeps its large chunks (RTX PRO 4500 Blackwell, CUDA) (2026-12-01)
+
+Follow-up of §289.3: on Qwen3-8B Q8_0 at 16 streams the chunk rule of §113.2 (`TileStepCost.PrefersSmallChunks`) chose the 768-row chunks
+or the 256-row ones by a few milliseconds in warm-up steps. Build: branch `issue-674` (commit 44aa3cd plus the stall cap, before the merge of
+main) against main at `ffa9cb40` (#651, without #671's profile columns), Release CLIs, GPU 1 of 68a2a82ba96a (82 SMs). §114 / §289 procedure:
+`bench/s16_serve.sh`, 16 slots of 512 tokens, 64 requests of ~250 + 128 tokens, two rounds per server start, text check after them (all
+clean). Arms interleaved server by server, 5 servers each (`bench/results/s290/ab.sh`), step profiles for each. The host was shared with
+other agents (load average 25-66 at server starts, `*.load0`). Raw output in [`bench/results/s290/`](../bench/results/s290): `summarize.py`
+(loadgen tables), `regimes.py` (per round: decoding prompt steps of at most 320 rows (small) or more (large), and host stalls, i.e. steps
+whose decoder time exceeds their GPU time by more than 5 ms).
+
+### 290.1 Why the rule was bistable
+
+Replaying the rule's prices over §289's step profiles: a server in large chunks sees few steps of the small chunks' tile count (2 tiles of
+128 rows). Their price came from the neighbouring tile counts, mostly a wave's last, partly filled 3-tile step (13 decode + 250 prompt + 58
+pad rows in 53 ms, recorded: 0.16 ms per counted row against 0.075 for a 256-row step in serving). Recordings (4-8 ms on a 32 ms step) and
+uncounted pad rows inflated it further. The 768-row chunks' price was ~0.100 ms per row, the small chunks' estimate 0.09-0.13, and the
+rule needs 10 % less. Once in large chunks, nothing measured the small ones on their own shape. In the other direction, a single step that
+waited for the host (67 ms wall time for a 32 ms GPU step, seen in this round's first try) went into the small chunks' price at full weight.
+
+### 290.2 Changes
+
+1. `TileStepCost.PrefersSmallChunks`: once the large chunks are priced, it answers true while fewer than 2 steps of the small chunks' own
+   tile count were seen (probe steps), so the small chunks are measured on their own shape before they are refused.
+2. Hysteresis: chosen at 10 % below the large chunks' price per row, kept while 5 % below.
+3. The engine passes each step's time without its recording where the decoder runs shape buckets (`MultiSequenceDecoder.BucketsStepShapes`;
+   without buckets most prompt steps are new shapes, so the recording stays a cost of the rows, §113.2) and its pad rows, which the prices count
+   as prompt rows (held-row steps are still classified by their prompt rows).
+4. A prompt-bearing step counts at most 1.25x its tile count's price per row (as decode-only steps already did).
+
+Tests: `TileStepCostTests` (probe, hysteresis, pad rows, stall cap); `Sharplight.Serving.Tests` green.
+
+### 290.3 Qwen3-8B Q8_0, 16 streams
+
+Median over 5 servers per arm (`summarize.py serve qwen3-8b-q8`); tok/s, TTFT p50 / p95, ITL mean / p95 / p99 / max (ms):
+
+| arm | round | tok/s | TTFT p50 | p95 | ITL mean | p95 | p99 | max |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| main | r1 | 949 | 166 | 420 | 15.22 | 17.4 | 88.2 | 100.4 |
+| fix | r1 | 935 | 139 | 431 | 15.59 | 33.2 | 61.1 | 95.4 |
+| main | r2 | 959 | 164 | 402 | 15.12 | 17.1 | **90.9** | 96.9 |
+| fix | r2 | 964 | **103** | 446 | 15.28 | 33.2 | **35.8** | 48.8 |
+
+Regimes (`regimes.py`): main ran round 1 in large chunks on every server (23 large of 29 decoding prompt steps) and round 2 too on 4 of 5
+(server 5 mixed). The fix ran round 2 in small chunks on all 5 (1 large step of 70-71; server 4: 5 large steps of 384 rows, the budget's
+"finish the oldest prompt" floor, not the rule). Its first round already runs small chunks after the probe (3-5 large steps of 65).
+Undisturbed fix servers 1-3, round 2: 964-966 tok/s, TTFT p50 103 ms, ITL p99 34.8-35.8 ms, max 48-49 ms. Servers 4 and 5 started at load
+average 40-66: 45-133 host-stalled steps per round (fix 1-3: 3-19, main 2-70), 643-849 tok/s and ITL p99 67-71 ms, from the host, in small
+chunks. ITL p95 rises from 17 to 33 ms, as in §289's small-chunk servers: about half of the decode steps carry a 256-row chunk (~33 ms)
+instead of a sixth carrying a 768-row one (70-90 ms). Round 2 tok/s is the same.
+
+### 290.4 A mixture of experts keeps large chunks
+
+Qwen3.6-35B-A3B UD-Q4_K_M (hybrid MoE; no shape buckets: recurrent state), 2 servers per arm (`summarize.py serve qwen36-35b-a3b`). Both
+arms run large chunks in both rounds; the fix's first round has 4-5 more small steps (the probe). Server 2 (undisturbed), round 2:
+fix 825 tok/s, TTFT p50 198 ms, ITL p99 91.6 ms; main 808, 190, 89.8. Fix server 1 was disturbed (58-70 host stalls per round, 669-745 tok/s).
+
+## 291. Rebuilding package graphs at load (#654): 2-46 ms of graph building plus the optimization phase (45-150 ms) on 8B-35B packages, the same kernels as the stored graphs — so `PackageGraphs.Auto` rebuilds packages of an older builder revision by default (RTX PRO 4500 Blackwell, CUDA) (2026-12-02)
+
+Question (#654): can a load rebuild a package's graphs from its stored weights and metadata by default when the builder changed, or is
+that too slow? Packages converted with this branch's `sharplight-convert convert` (Q4_K_M GGUFs, no artifact sets), on 68a2a82ba96a
+(EPYC 7663, shared host).
+
+### 291.1 `sharplight-convert rebuild` (graph build + optimization, no device)
+
+`bench/results/s291/rebuild.sh`: convert once, then `rebuild -o` three times; "build" is the conversion's adapter build (includes the
+optimization phase), "rebuild" the rebuild of the stored definition (adapter + optimization phase):
+
+| model | graphs | build (ms) | rebuild (ms), 3 runs | of which optimization (ms) |
+|---|---:|---:|---|---:|
+| Qwen3-8B Q4_K_M | 4 | 182 | 161 / 162 / 161 | 44-45 |
+| Gemma 4 31B-it Q4_K_M | 4 | 286 | 259 / 247 / 290 | 146 |
+| Qwen3.6-35B-A3B UD-Q4_K_M | 2 | 266 | 132 / 118 / 116 | 54 |
+
+### 291.2 Load on CUDA, stored vs rebuilt graphs
+
+`bench/results/s291/loadbench.cs` (`dotnet run -c Release loadbench.cs -- <slm> stored rebuild ...`; one process, the modes in the given
+order): `LlmModel.Load` on one GPU with 4096 context ("load"), then a session and one 4-token pass. The first run of a process compiles
+the kernels (cold: Qwen3-8B 27.2 s, Gemma 4 31B 52.9 s); after it both modes take the kernel cache's entries — the rebuilt graphs equal
+the stored ones, so no kernel is compiled again.
+
+| model | mode | load (ms) | load + session + pass (ms) | graph rebuild (ms, logged) |
+|---|---|---:|---:|---:|
+| Qwen3-8B Q4_K_M | stored | 340 / 121 | 1506 / 1204 | |
+| | rebuild | 334 / 316 / 148 | 1857 / 1584 / 1185 | 41 / 3 / 2 |
+| Gemma 4 31B-it Q4_K_M | stored | 495 / 386 | 2979 / 2592 | |
+| | rebuild | 703 / 465 | 2946 / 2610 | 46 / 30 |
+
+A rebuild costs the adapter's graph building (a few ms warm, ~40 ms in the process's first build) plus the optimization phase
+(45-150 ms), i.e. 0.05-0.2 s on a warm load of 1.2-3 s and nothing measurable against a cold one. Decision: `PackageGraphs.Auto` rebuilds
+a package whose recorded builder revision (`ModelBuildRecord.CurrentBuilderRevision`) is older than the engine's, when it can be rebuilt;
+the stored graphs stay the default otherwise (the rebuild would only repeat the same graphs). docs/model-format.md "Rebuilding packages".
+## 292. Plain causal steps below `FlashRowsFor`'s rows stay on split-K decoding (#546): prompt runs of 8-24 rows on cached prefixes -10 to -75 % at 1-16K keys (Vulkan), -7 to -49 % (CUDA, hand-written decode kernel); 0 to +3 % at 256 keys (RTX PRO 6000 Blackwell Max-Q, Vulkan + CUDA) (2026-12-02)
 
 #450 kept 8-row verification steps on the decode kernel; plain compiles still took flash attention from 8 rows per run. Flash attention gives
 each head's whole key range to one workgroup per run and 32/64-row query tile, so a step of 8-32 rows costs about as much as one of 64 and

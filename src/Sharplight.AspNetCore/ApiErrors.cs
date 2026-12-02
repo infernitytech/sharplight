@@ -1,6 +1,7 @@
 using System.Text.Json.Nodes;
 using Microsoft.AspNetCore.Http;
 using Sharplight.Llm.Serving;
+using Sharplight.Runtime;
 
 namespace Sharplight.AspNetCore;
 
@@ -24,6 +25,10 @@ internal static class ApiErrors
             _ => WriteAsync(http, 400, "invalid_request_error", ex.Message, ex.Code),
         };
     }
+
+    /// <summary>A lost device: the host reloads the model on a reopened device for a later request, so it is worth a retry.</summary>
+    public static Task WriteAsync(HttpContext http, DeviceLostException ex)
+        => WriteAsync(http, 503, IsAnthropic(http) ? "api_error" : "server_error", ex.Message, "device_lost", retryAfter: 2);
 
     public static Task WriteAsync(HttpContext http, ApiException ex)
         => WriteAsync(http, ex.Status, ex.Type, ex.Message, ex.Code, ex.Param, ex.RetryAfterSeconds);

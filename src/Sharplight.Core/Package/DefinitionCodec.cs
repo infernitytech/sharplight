@@ -51,8 +51,9 @@ internal static class DefinitionCodec
     /// <param name="sectionName">The DEFN section name, which selects the layout.</param>
     /// <param name="description">The model description of the package's DESC section, if it has one.</param>
     /// <param name="attachments">The attachments of the package's ATCH sections, or <see langword="null"/> for none.</param>
+    /// <param name="buildRecord">The build record of the package's BILD section, if it has one.</param>
     public static ModelDefinition Read(BinaryReader r, IReadOnlyDictionary<string, WeightInfo> weights, IReadOnlyList<IDisposable> owned, string sectionName,
-        ModelDescription? description = null, IReadOnlyDictionary<string, IWeightSource>? attachments = null)
+        ModelDescription? description = null, IReadOnlyDictionary<string, IWeightSource>? attachments = null, ModelBuildRecord? buildRecord = null)
     {
         int layout = sectionName == SectionName ? 2 : sectionName.Length == 0 ? 1 : throw new InvalidDataException($"Unknown package definition layout '{sectionName}'.");
         string arch = MetadataCodec.ReadString(r);
@@ -86,6 +87,7 @@ internal static class DefinitionCodec
             Description = description,
             Attachments = attachments ?? new Dictionary<string, IWeightSource>(),
             OwnedResources = owned,
+            BuildRecord = buildRecord,
         };
     }
 

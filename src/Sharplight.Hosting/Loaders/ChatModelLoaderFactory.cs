@@ -41,6 +41,20 @@ public sealed class ChatModelLoaderFactory : IHostedModelLoaderFactory
         return LlmChatModelLoader.EstimateFootprint(model, CreateChatOptions(context), load.ContextLength);
     }
 
+    /// <inheritdoc/>
+    public void Compile(HostedModelLoadContext context, DevicePlacement placement, CompilationArtifacts artifacts, IProgress<LoadProgress>? progress,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        ArgumentNullException.ThrowIfNull(placement);
+        ArgumentNullException.ThrowIfNull(artifacts);
+        var load = CreateLoadOptions(context, placement);
+        load.Artifacts = artifacts;
+        load.Progress = progress;
+        var loader = context.Services.GetRequiredService<ModelLoader>();
+        new LlmChatModelLoader(loader, context.Settings.Name, context.Settings.Path, load, CreateChatOptions(context)).Compile(cancellationToken);
+    }
+
     private static LlmLoadOptions CreateLoadOptions(HostedModelLoadContext context, DevicePlacement placement)
     {
         var settings = context.Settings;
@@ -98,7 +112,11 @@ public sealed class ChatModelLoaderFactory : IHostedModelLoaderFactory
             },
             Speculator = settings.NgramDraftTokens > 0 ? _ => new NgramSpeculator(settings.NgramDraftTokens) : null,
             MtpDraftTokens = settings.MtpDraftTokens,
-            Service = new ModelServiceOptions { ChatTemplate = settings.ChatTemplate is { } path ? ReadTemplate(path) : null, ImageDecoder = ChatImageDecoder.Decode },
+            Service = new ModelServiceOptions
+            {
+                ChatTemplate = settings.ChatTemplate is { } path ? ReadTemplate(path) : null, ImageDecoder = ChatImageDecoder.Decode,
+                ResponseFormatHint = settings.ResponseFormatHint ?? true,
+            },
         };
         context.Options.ConfigureChat?.Invoke(settings, chat);
         return chat;

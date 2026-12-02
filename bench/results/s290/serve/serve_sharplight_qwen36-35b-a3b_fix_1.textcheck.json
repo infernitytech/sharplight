@@ -1,0 +1,155 @@
+{
+ "url": "http://127.0.0.1:18090",
+ "max_tokens": 48,
+ "prompts": 8,
+ "waves": [
+  {
+   "requests": 16,
+   "identical": 12,
+   "early": 0,
+   "garbage": 0,
+   "ok": true,
+   "rows": [
+    {
+     "i": 0,
+     "prompt": 0,
+     "same_words": 43,
+     "identical": true,
+     "flags": [],
+     "text": "\n\n<think>\nHere's a thinking thinking sequence\n\n1.  **Deconstruct the prompt:**\n    *   Topic: Role of water and power in modern history.\n    *   Requirements: Detailed essay, explain history, give concrete"
+    },
+    {
+     "i": 1,
+     "prompt": 1,
+     "same_words": 53,
+     "identical": true,
+     "flags": [],
+     "text": "\n\n<think>\nHere's a thinking process:\n\n1.  **Understand User Request:**\n   - **Topic:** How a teacher could help a student solve a homework problem\n   - **Requirements:** Step-by-step, specific,"
+    },
+    {
+     "i": 2,
+     "prompt": 2,
+     "same_words": 33,
+     "identical": false,
+     "flags": [],
+     "text": "\n\n<think>\nHere's a thinking thinking sequence\n\n1.  **Deconstruct the prompt:**\n    *   Topic: A girl finds a book in the forest.\n    *   Length: Long story.\n    *   Requirements"
+    },
+    {
+     "i": 3,
+     "prompt": 3,
+     "same_words": 50,
+     "identical": true,
+     "flags": [],
+     "text": "\n\n<think>\n\n</think>\n\nAs a physician, my perspective on urban versus rural living is shaped not just by lifestyle preferences, but by clinical outcomes, public health metrics, and the practical realities of patient care. Here is a comparative analysis from a"
+    },
+    {
+     "i": 4,
+     "prompt": 4,
+     "same_words": 7,
+     "identical": false,
+     "flags": [],
+     "text": " the 15th century when Johannes Gutenberg invented movable type printing. This invention revolutionized the way information was disseminated, making it possible to produce books and other printed materials on a much larger scale than before. The printing press played a"
+    },
+    {
+     "i": 5,
+     "prompt": 5,
+     "same_words": 43,
+     "identical": true,
+     "flags": [],
+     "text": "\n\n1. Plants absorb sunlight.\n2. Plants absorb water from the soil.\n3. Plants absorb carbon dioxide from the air.\n4. Plants use sunlight, water, and carbon dioxide to make glucose (sugar) and"
+    },
+    {
+     "i": 6,
+     "prompt": 6,
+     "same_words": 49,
+     "identical": true,
+     "flags": [],
+     "text": "\n\n<think>\n\n</think>\n\nHere are three compelling reasons to learn a second language:\n\n1. **Enhanced Career Opportunities**: In an increasingly globalized economy, bilingualism is a highly valued skill. It can open doors to international job markets"
+    },
+    {
+     "i": 7,
+     "prompt": 7,
+     "same_words": 50,
+     "identical": true,
+     "flags": [],
+     "text": "\n\n<think>\n\n</think>\n\nDear Alex,\n\nI hope this letter finds you warm and cozy! I\u2019m writing to you from a small cabin nestled deep in the Rockies, where the air is crisp, the silence is profound, and the snow"
+    },
+    {
+     "i": 8,
+     "prompt": 0,
+     "same_words": 43,
+     "identical": true,
+     "flags": [],
+     "text": "\n\n<think>\nHere's a thinking thinking sequence\n\n1.  **Deconstruct the prompt:**\n    *   Topic: Role of water and power in modern history.\n    *   Requirements: Detailed essay, explain history, give concrete"
+    },
+    {
+     "i": 9,
+     "prompt": 1,
+     "same_words": 53,
+     "identical": true,
+     "flags": [],
+     "text": "\n\n<think>\nHere's a thinking process:\n\n1.  **Understand User Request:**\n   - **Topic:** How a teacher could help a student solve a homework problem\n   - **Requirements:** Step-by-step, specific,"
+    },
+    {
+     "i": 10,
+     "prompt": 2,
+     "same_words": 33,
+     "identical": false,
+     "flags": [],
+     "text": "\n\n<think>\nHere's a thinking thinking sequence\n\n1.  **Deconstruct the prompt:**\n    *   Topic: A girl finds a book in the forest.\n    *   Length: Long story.\n    *   Requirements"
+    },
+    {
+     "i": 11,
+     "prompt": 3,
+     "same_words": 50,
+     "identical": true,
+     "flags": [],
+     "text": "\n\n<think>\n\n</think>\n\nAs a physician, my perspective on urban versus rural living is shaped not just by lifestyle preferences, but by clinical outcomes, public health metrics, and the practical realities of patient care. Here is a comparative analysis from a"
+    },
+    {
+     "i": 12,
+     "prompt": 4,
+     "same_words": 7,
+     "identical": false,
+     "flags": [],
+     "text": " the 15th century when Johannes Gutenberg invented movable type printing. This invention revolutionized the way information was disseminated, making it possible to produce books and other printed materials on a much larger scale than before. The printing press played a"
+    },
+    {
+     "i": 13,
+     "prompt": 5,
+     "same_words": 43,
+     "identical": true,
+     "flags": [],
+     "text": "\n\n1. Plants absorb sunlight.\n2. Plants absorb water from the soil.\n3. Plants absorb carbon dioxide from the air.\n4. Plants use sunlight, water, and carbon dioxide to make glucose (sugar) and"
+    },
+    {
+     "i": 14,
+     "prompt": 6,
+     "same_words": 49,
+     "identical": true,
+     "flags": [],
+     "text": "\n\n<think>\n\n</think>\n\nHere are three compelling reasons to learn a second language:\n\n1. **Enhanced Career Opportunities**: In an increasingly globalized economy, bilingualism is a highly valued skill. It can open doors to international job markets"
+    },
+    {
+     "i": 15,
+     "prompt": 7,
+     "same_words": 50,
+     "identical": true,
+     "flags": [],
+     "text": "\n\n<think>\n\n</think>\n\nDear Alex,\n\nI hope this letter finds you warm and cozy! I\u2019m writing to you from a small cabin nestled deep in the Rockies, where the air is crisp, the silence is profound, and the snow"
+    }
+   ]
+  }
+ ],
+ "ok": true,
+ "references": [
+  "\n\n<think>\nHere's a thinking thinking sequence\n\n1.  **Deconstruct the prompt:**\n    *   Topic: Role of water and power in modern history.\n    *   Requirements: Detailed essay, explain history, give concrete",
+  "\n\n<think>\nHere's a thinking process:\n\n1.  **Understand User Request:**\n   - **Topic:** How a teacher could help a student solve a homework problem\n   - **Requirements:** Step-by-step, specific,",
+  "\n\n<think>\nHere's a thinking thinking sequence\n\n1.  **Deconstruct the prompt:**\n    *   Topic: A girl finds a book in the forest.\n    *   Requirements: Long story, detailed character description, detailed",
+  "\n\n<think>\n\n</think>\n\nAs a physician, my perspective on urban versus rural living is shaped not just by lifestyle preferences, but by clinical outcomes, public health metrics, and the practical realities of patient care. Here is a comparative analysis from a",
+  " the 15th century when Johannes Gutenberg invented the movable type printing press. This invention revolutionized the way information was disseminated, making it possible to produce books and other printed materials on a much larger scale. The first book to be",
+  "\n\n1. Plants absorb sunlight.\n2. Plants absorb water from the soil.\n3. Plants absorb carbon dioxide from the air.\n4. Plants use sunlight, water, and carbon dioxide to make glucose (sugar) and",
+  "\n\n<think>\n\n</think>\n\nHere are three compelling reasons to learn a second language:\n\n1. **Enhanced Career Opportunities**: In an increasingly globalized economy, bilingualism is a highly valued skill. It can open doors to international job markets",
+  "\n\n<think>\n\n</think>\n\nDear Alex,\n\nI hope this letter finds you warm and cozy! I\u2019m writing to you from a small cabin nestled deep in the Rockies, where the air is crisp, the silence is profound, and the snow"
+ ]
+}

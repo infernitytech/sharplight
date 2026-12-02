@@ -13,6 +13,11 @@ on:
 permissions:
   contents: read
 
+env:
+  # The chat model of the NativeAOT checks (ci.yml, macos.yml): small enough to load on a hosted runner's CPU in seconds.
+  AOT_MODEL_URL: https://huggingface.co/bartowski/SmolLM2-135M-Instruct-GGUF/resolve/main/SmolLM2-135M-Instruct-Q8_0.gguf
+  AOT_MODEL_SHA256: 5a1395716f7913741cc51d98581b9b1228d80987a9f7d3664106742eb06bba83
+
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
@@ -53,6 +58,11 @@ jobs:
           python3 tools/check-single-line-scopes.py
           python3 tools/check-feature-toggles.py
 
+      # Every API break listed in api/suppressions (which `dotnet pack` in packages.yml checks against the last published
+      # version) is described in docs/migration.md (#658, docs/releasing.md "API compatibility").
+      - name: API breaks are documented
+        run: python3 tools/api-compat/check.py
+
       # The verified-model catalog is consistent and docs/compatible-models.md's tables are the ones generated from it
       # (docs/verified-catalog.md); the JSON schema matches the catalog types.
       - name: Verified catalog
@@ -72,14 +82,31 @@ jobs:
       - name: Build
         run: dotnet build Sharplight.slnx -c Release --no-restore
 
-      # Every library under src/ stays trimming and NativeAOT clean: tools/aot-check publishes an executable rooting all of them
-      # (ILC's whole-program analysis), fails on any IL2xxx/IL3xxx warning and smoke-tests the HTTP endpoints (docs/native-aot.md).
-      - name: NativeAOT check
-        run: tools/aot-check/run.sh
+      # The NativeAOT checks load a small chat model on the CPU (SmolLM2-135M-Instruct Q8_0, 145 MB), cached across runs.
+      - name: Cache the NativeAOT check model
+        id: aot-model-cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/aot-model
+          key: aot-model-${{ env.AOT_MODEL_SHA256 }}
 
-      # The sharplight CLI publishes with NativeAOT without IL warnings and starts (docs/native-aot.md).
+      - name: NativeAOT check model
+        if: steps.aot-model-cache.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p "$RUNNER_TEMP/aot-model"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/aot-model/model.gguf" "$AOT_MODEL_URL"
+          echo "$AOT_MODEL_SHA256  $RUNNER_TEMP/aot-model/model.gguf" | sha256sum -c -
+
+      # Every library under src/ stays trimming and NativeAOT clean: tools/aot-check publishes an executable rooting all of them
+      # (ILC's whole-program analysis), fails on any IL2xxx/IL3xxx warning, loads the model on the CPU and checks the HTTP endpoints:
+      # health, models, metrics, chat (plain, streamed, logprobs, json_schema, json_object), completions, Anthropic messages
+      # (docs/native-aot.md).
+      - name: NativeAOT check
+        run: tools/aot-check/run.sh "$RUNNER_TEMP/aot-model/model.gguf" cpu
+
+      # The sharplight CLI publishes with NativeAOT without IL warnings, traces a completion and serves the model (docs/native-aot.md).
       - name: NativeAOT CLI
-        run: tools/aot-check/cli.sh
+        run: tools/aot-check/cli.sh "$RUNNER_TEMP/aot-model/model.gguf" --cpu
 
       # The C API library publishes with NativeAOT without IL warnings, and a C program built with its header uses it (docs/c-api.md).
       - name: C API
@@ -106,6 +133,17 @@ jobs:
             echo "::endgroup::"
           done
           exit $failed
+
+      # Hosts and the C API library run with InvariantGlobalization (no ICU), where string.Normalize does nothing (#646): the
+      # tokenizer and normalization tests must pass without ICU too (docs/native-aot.md "Globalization (ICU)").
+      - name: Tokenizers without ICU
+        if: success() || failure()
+        env:
+          DOTNET_SYSTEM_GLOBALIZATION_INVARIANT: "1"
+        run: >-
+          python3 tools/xunit-run.py Sharplight.Core.Tests.Invariant dotnet run --project tests/Sharplight.Core.Tests -c Release --no-build --
+          -namespace Sharplight.Text.Tests -namespace Sharplight.Tokenizers.Tests -namespace Sharplight.Core.Tests.Speech
+          -result-xml "$RUNNER_TEMP/test-results/Sharplight.Core.Tests.Invariant.xml"
 
       # Counts and failed tests of every suite as check-run annotations, which are readable without a GitHub token (job logs are
       # not): bench/arm64/read_ci_results.py --tests reads them (#380: main's CI failed for days with only "exit code 1" visible).

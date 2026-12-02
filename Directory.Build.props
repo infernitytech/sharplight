@@ -38,6 +38,8 @@
   <ItemGroup Condition="($(MSBuildProjectDirectory.Contains('/src/')) Or $(MSBuildProjectDirectory.Contains('\src\')))">
     <None Include="$(MSBuildThisFileDirectory)README.md" Pack="true" PackagePath="/" Visible="false" />
     <None Include="$(MSBuildThisFileDirectory)apps/Sharplight.Studio/Assets/Icons/sharplight-studio-128.png" Pack="true" PackagePath="/icon.png" Visible="false" />
+    <!-- Trimming / NativeAOT analyzer warnings (IL2xxx, IL3xxx) are errors in the shipped libraries (#657, docs/native-aot.md). -->
+    <GlobalAnalyzerConfigFiles Include="$(MSBuildThisFileDirectory)trimming.globalconfig" />
   </ItemGroup>
   <!--
     Methods with loops (the CPU kernels) are compiled fully optimized on first use instead of starting as tier-0 code with

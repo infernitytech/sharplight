@@ -1,0 +1,4 @@
+gpu util,memused,power,smclk,memclk,temp,pstate: 9 %, 280 MiB, 80.70 W, 2835 MHz, 13365 MHz, 34, P1
+gpu util,memused,power,smclk,memclk,temp,pstate: 0 %, 10620 MiB, 46.61 W, 2805 MHz, 13365 MHz, 51, P1
+2971168, /home/bglueck/.dotnet/dotnet, 270 MiB
+2971192, /home/bglueck/.multiclaude/workspaces/sharplight~multi/slot-2/sharplight/bench/results/s290/../../../

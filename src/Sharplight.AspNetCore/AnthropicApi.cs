@@ -8,6 +8,7 @@ using Sharplight.Llm.Serving;
 using Sharplight.Llm.Serving.Chat;
 using Sharplight.Llm.Serving.Hosting;
 using Sharplight.Llm.Structured;
+using Sharplight.Runtime;
 
 namespace Sharplight.AspNetCore;
 
@@ -212,7 +213,7 @@ internal static class AnthropicApi
         {
             Messages = SharplightServerContext.WithSystemPrompt(http, turns), Tools = tools, ToolChoice = mode, ToolChoiceFunction = fname, Sampling = sampling, MaxTokens = maxTokens,
             StopStrings = [.. b.Arr("stop_sequences").Select(s => s.GetString() ?? "")], EnableThinking = thinking, Timeout = ctx.RequestTimeout(http),
-            ResponseFormat = ParseOutputFormat(b), Tenant = SharplightServerContext.TenantOf(http, b.Obj("metadata")?.Str("user_id")),
+            ResponseFormat = ParseOutputFormat(b), ResponseFormatHint = ctx.ResponseFormatHint(http, b.Bool("response_format_hint")), Tenant = SharplightServerContext.TenantOf(http, b.Obj("metadata")?.Str("user_id")),
             CachePartition = SharplightServerContext.CachePartition(http), CacheSalt = ctx.CacheSalt(http, b.Str("cache_salt")),
         };
     }
@@ -295,6 +296,7 @@ internal static class AnthropicApi
     private static (int Status, string Type, string Message)? FailureOf(ChatChoice choice) => choice.Finish switch
     {
         ChatFinishReason.Timeout => (504, "api_error", choice.Error ?? "The request timed out."),
+        ChatFinishReason.Error when choice.Failure is DeviceLostException => (503, "api_error", choice.Error ?? "The model's device was lost."),
         ChatFinishReason.Error => (500, "api_error", choice.Error ?? "Generation failed."),
         ChatFinishReason.Cancelled => (529, "overloaded_error", "The request was cancelled because the server is shutting down."),
         _ => null,

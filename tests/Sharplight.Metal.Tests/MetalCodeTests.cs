@@ -20,9 +20,14 @@ public sealed class MetalCodeTests
     [InlineData(5ul, 11ul, true)]   // device removed
     public void FailedCommandBuffersMapToProviderNeutralExceptions(ulong status, ulong code, bool lost)
     {
-        var failure = MetalPendingWork.Failure("M1", status, code, "text");
+        var device = new DeviceInfo { Provider = "metal", Index = 0, Name = "M1", Kind = DeviceKind.IntegratedGpu };
+        var failure = MetalPendingWork.Failure(device, status, code, "text");
         Assert.Contains("text", failure.Message);
         Assert.Equal(lost ? typeof(DeviceLostException) : typeof(DeviceExecutionException), failure.GetType());
+        if (failure is DeviceLostException deviceLost)
+        {
+            Assert.Same(device, deviceLost.Info);
+        }
     }
 
     [Fact]
@@ -244,6 +249,27 @@ public sealed class MetalCodeTests
     }
 
     [Fact]
+    public async Task CompletingALoadsRecordingGivesThePortableStagesCode()
+    {
+        // sharplight --save (#670): the MSL a load recorded, completed through the provider-neutral hook, holds what the portable stage
+        // stores (metallibs where the Metal toolchain is installed, the MSL alone elsewhere).
+        var provider = new MetalProvider();
+        var expected = await provider.CompilePortableAsync(new PortableCompilationRequest(Profile(true), Workload), TestContext.Current.CancellationToken);
+        using var device = new MetalProfileDevice(Profile(true), new DeviceOptions());
+        var artifacts = new CompilationArtifacts();
+        Workload(device, artifacts, TestContext.Current.CancellationToken);
+        int recorded = artifacts.PortableCodeFor(device).Entries.Count;
+
+        int added = await artifacts.CompletePortableCodeAsync([provider], TestContext.Current.CancellationToken);
+
+        var completed = artifacts.PortableCodeFor(device);
+        Assert.Equal(recorded + added, completed.Entries.Count);
+        Assert.Equal(expected.Entries.Keys.Order(StringComparer.Ordinal), completed.Entries.Keys.Order(StringComparer.Ordinal));
+        Assert.Equal(expected.Id, completed.Id);
+        Assert.Equal(MetalToolchain.Default is null ? 0 : added, completed.Entries.Keys.Count(key => key.StartsWith(MetalLibraries.KeyPrefix, StringComparison.Ordinal)));
+    }
+
+    [Fact]
     public void CodeTierHoldsTheMetallibs()
     {
         using var device = new MetalProfileDevice(Profile(false), new DeviceOptions());
@@ -333,6 +359,76 @@ public sealed class MetalCodeTests
         {
             Assert.Equal(0, loaded.RejectedMetallibs);
             Assert.True(loaded.LibrariesFromMetallibs > 0, $"{loaded.LibrariesFromMetallibs} of {loaded.PipelinesCreated} libraries from metallibs");
+        }
+    }
+
+    [Fact]
+    public void PipelinesCompiledAtLoadAreStoredForTheNextProcess()
+    {
+        Assert.SkipUnless(OperatingSystem.IsMacOS(), "Needs macOS.");
+        var provider = new MetalProvider();
+        Assert.SkipUnless(provider.CheckAvailability().IsAvailable, "No usable Metal device.");
+        var info = provider.GetDevices()[0];
+        string directory = Path.Combine(Path.GetTempPath(), $"sharplight-archive-{Guid.NewGuid():N}");
+        try
+        {
+            var options = new DeviceOptions { KernelCacheDirectory = directory };
+            // A model without a package (GGUF, graph built in code): the first device compiles, its disposal stores the archive.
+            int compiled;
+            FileCompilationCache store;
+            using (var first = (MetalDevice)provider.OpenDevice(info, options))
+            {
+                store = first.ArtifactStore!.EntriesFor(first.ArtifactTargets.Single(t => t.Kind == MetalDevice.BinaryArchiveKind));
+                Workload(first, new CompilationArtifacts(), TestContext.Current.CancellationToken);
+                compiled = first.PipelinesCreated;
+                Assert.Equal(0, first.PipelinesFromStoredArchive);
+            }
+
+            Assert.True(store.TryGet(MetalDevice.BinaryArchiveKey, out var stored) && !stored.IsEmpty, "no archive in the artifact store");
+
+            using var second = (MetalDevice)provider.OpenDevice(info, options);
+            Workload(second, new CompilationArtifacts(), TestContext.Current.CancellationToken);
+            Assert.Equal(0, second.RejectedDeviceCode);
+            string counts = $"{second.PipelinesFromStoredArchive} of {second.PipelinesCreated} pipelines from the stored archive ({stored.Length / 1024} KiB; {compiled} compiled by the first device)";
+            TestContext.Current.SendDiagnosticMessage(counts);
+            Assert.True(second.PipelinesFromStoredArchive > 0, counts);
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void ADamagedStoredArchiveIsRejectedAndReplaced()
+    {
+        Assert.SkipUnless(OperatingSystem.IsMacOS(), "Needs macOS.");
+        var provider = new MetalProvider();
+        Assert.SkipUnless(provider.CheckAvailability().IsAvailable, "No usable Metal device.");
+        var info = provider.GetDevices()[0];
+        string directory = Path.Combine(Path.GetTempPath(), $"sharplight-archive-{Guid.NewGuid():N}");
+        try
+        {
+            var options = new DeviceOptions { KernelCacheDirectory = directory };
+            using (var device = (MetalDevice)provider.OpenDevice(info, options))
+            {
+                var store = device.ArtifactStore!.EntriesFor(device.ArtifactTargets.Single(t => t.Kind == MetalDevice.BinaryArchiveKind));
+                store.Put(MetalDevice.BinaryArchiveKey, new byte[] { 1, 2, 3, 4, 5, 6, 7, 8 });
+                Workload(device, new CompilationArtifacts(), TestContext.Current.CancellationToken);
+                Assert.Equal(1, device.RejectedDeviceCode);
+                Assert.Equal(0, device.PipelinesFromStoredArchive);
+                device.FlushStoredArchive();
+                Assert.True(device.StoredArchiveSaves > 0, "the archive was not written again");
+            }
+
+            using var next = (MetalDevice)provider.OpenDevice(info, options);
+            Workload(next, new CompilationArtifacts(), TestContext.Current.CancellationToken);
+            Assert.Equal(0, next.RejectedDeviceCode);
+            Assert.True(next.PipelinesFromStoredArchive > 0, $"{next.PipelinesFromStoredArchive} of {next.PipelinesCreated} pipelines from the stored archive");
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
         }
     }
 

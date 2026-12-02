@@ -28,6 +28,11 @@ public class UnigramTests
         Assert.Equal([6, 7, 12, 15], t.Encode("hello  world!", addSpecial: false));
     }
 
+    // NFKC (#646): full-width letters fold to ASCII also without ICU (InvariantGlobalization).
+    [Fact]
+    public void CompatibilityFormsAreNormalized()
+        => Assert.Equal([6, 7, 12, 15], Make().Encode("ｈｅｌｌｏ ｗｏｒｌｄ！", addSpecial: false));
+
     [Fact]
     public void UncoveredCharactersFuseIntoOneUnknown()
         => Assert.Equal([6, 7, 4, 3], Make().Encode("hello ×÷", addSpecial: false));
