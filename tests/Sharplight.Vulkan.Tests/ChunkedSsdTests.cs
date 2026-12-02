@@ -243,6 +243,73 @@ public sealed class ChunkedSsdTests
     }
 
     /// <summary>
+    /// The token-by-token scan against a float64 scan of the same inputs, next to the CPU oracle's own distance from it (#783). Small dt'
+    /// put the decay exp(dt' A) within ~1e-5 of 1, where the Apple GPUs' exp was off by a consistent ulp or so: the state, which then hardly
+    /// decays, summed that over the rows (relative RMS 4e-5 after 4700 rows, 24x the CPU's), which the CPU tolerances above caught as
+    /// outputs 5-20 % past their bound. The kernel now applies the decay as fma(S, expm1(dt' A), S).
+    /// </summary>
+    [Theory]
+    [InlineData(8, 0.02f, 0f, 0.5f)]
+    [InlineData(8, 1f, -10f, 40f)]
+    public void SequentialScanMatchesFloat64Reference(int h, float aScale, float dtOffset, float amp)
+    {
+        Gpu.Require();
+        const int P = 64, N = 128, Groups = 2;
+        float dtMin = dtOffset < 0 ? 0f : 0.001f;
+        var (g, inputs) = Build(h, P, N, Groups, sliced: true, aScale, DataType.F32, dtMin);
+        int[] chunks = [1500, 1, 600];
+        var steps = chunks.Select((c, i) => new Step(c, 0, Inputs(inputs, c, h, P, N, Groups, true, 100 * i, dtOffset, amp))).ToList();
+        var gpu = Diff.RunVulkan(g, steps, maxTokens: chunks.Max(), disabledFeatures: new HashSet<string> { DeviceFeatures.MatrixF16 });
+        var cpu = Diff.RunCpu(g, steps, maxTokens: chunks.Max());
+        // Build's weights in RandW order (seeds from 1000): dt bias, A, D.
+        float[] dtb = Rnd.F(h, 1000, 1f), a = Rnd.F(h, 1001, 1f), d = Rnd.F(h, 1002, 1f);
+        int width = h * P + 2 * Groups * N;
+        var state = new double[h * P * N];
+        for (int si = 0; si < steps.Count; si++)
+        {
+            int rows = chunks[si];
+            var x = (float[])steps[si].Inputs[0].Data;
+            var dt = (float[])steps[si].Inputs[1].Data;
+            var reference = new double[rows * h * P];
+            Parallel.For(0, h, head =>
+            {
+                int group = head / (h / Groups);
+                double decayRate = -aScale * (Math.Abs(a[head]) + 0.1);
+                for (int t = 0; t < rows; t++)
+                {
+                    double v = dt[t * h + head] + (double)dtb[head];
+                    double s = Math.Max(v > 20 ? v : Math.Log(1 + Math.Exp(v)), dtMin);
+                    double decay = Math.Exp(s * decayRate);
+                    int row = t * width, bo = row + h * P + group * N, co = row + h * P + (Groups + group) * N;
+                    for (int p = 0; p < P; p++)
+                    {
+                        double xp = x[row + head * P + p], sum = 0;
+                        int so = (head * P + p) * N;
+                        for (int k = 0; k < N; k++)
+                        {
+                            state[so + k] = state[so + k] * decay + x[bo + k] * s * xp;
+                            sum += state[so + k] * x[co + k];
+                        }
+
+                        reference[(t * h + head) * P + p] = sum + d[head] * xp;
+                    }
+                }
+            });
+            double gpuErr = 0, cpuErr = 0, norm = 0;
+            for (int i = 0; i < reference.Length; i++)
+            {
+                gpuErr += (gpu[si][i] - reference[i]) * (gpu[si][i] - reference[i]);
+                cpuErr += (cpu[si][i] - reference[i]) * (cpu[si][i] - reference[i]);
+                norm += reference[i] * reference[i];
+            }
+
+            double gpuRms = Math.Sqrt(gpuErr / norm), cpuRms = Math.Sqrt(cpuErr / norm);
+            Assert.True(cpuRms < 1e-5, $"step {si}: CPU oracle relative RMS {cpuRms:E2} against float64");
+            Assert.True(gpuRms <= 2 * cpuRms + 1e-7, $"step {si}: GPU relative RMS {gpuRms:E2} against float64, CPU {cpuRms:E2}");
+        }
+    }
+
+    /// <summary>
     /// The chunked form's precision (two-part f16 products, about f32) or the 16-bit state rounding, whichever is wider. The SSM state
     /// is not normalized (unlike the delta rule's unit keys), so bf16 rounded every 64 rows instead of every row moves outputs that
     /// cancel to ~0.1 by up to 3e-2.

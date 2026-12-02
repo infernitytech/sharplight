@@ -1218,6 +1218,10 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   forced. Not exact against the sequential pass (logits of granite-4.0-h-tiny move by ~0.16 RMS
   on a 4.5k prompt at equal CPU-oracle error), which is why 16-bit states and snapshot rows keep the sequential pass. The delta
   rule cannot segment this way: its state transition is a DK x DK matrix per chunk, not a scalar decay.
+  Metal (and MoltenVK) have no `matrix_f16` (only `matrix_f16_8x8`), so `ChunkedDeltaPlan` is null there and every SSD run, ChunkedSsdTests'
+  included, takes the token-by-token `ssm_scan`. That kernel applies the decay as `fma(S, ssm_expm1(dt' A), S)` (#783): with small dt' the decay is
+  within ~1e-5 of 1, where the Apple GPUs' `exp` is off by a consistent ulp, which the state summed to 24x the CPU's float64 distance. Check scan
+  precision against float64 (`ChunkedSsdTests.SequentialScanMatchesFloat64Reference`), not against the oracle alone.
 - MoE experts on disk (`ExpertStore`, `--experts-on-disk`): the slot cache evicts by frequency (#5, benchmarks §138;
   `SHARPLIGHT_EXPERT_CACHE_POLICY=slru` for round 6's policy). Tune policies offline: `SHARPLIGHT_EXPERT_TRACE=<file>` records each pass's
   experts, `bench/expert_cache_sim.py <file>` replays it (LRU / SLRU / frequency / Belady). Layers with experts
