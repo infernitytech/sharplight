@@ -5,7 +5,7 @@ using Microsoft.AspNetCore.TestHost;
 
 namespace Sharplight.Serving.Tests;
 
-/// <summary>A client of the <c>/v1/audio/conversation</c> WebSocket for tests: sends PCM and events, collects what the server sends until it closes.</summary>
+/// <summary>A client of the realtime audio WebSockets (<c>/v1/audio/conversation</c>, live <c>/v1/audio/transcriptions</c>) for tests: sends PCM and events, collects what the server sends until it closes.</summary>
 internal sealed class ConversationSocket(WebSocket socket) : IDisposable
 {
     public WebSocket Socket => socket;
@@ -16,7 +16,10 @@ internal sealed class ConversationSocket(WebSocket socket) : IDisposable
     /// <summary>The binary messages received so far, in order.</summary>
     public List<byte[]> Binary { get; } = [];
 
-    public static async Task<ConversationSocket> ConnectAsync(TestServer server, string query, string? apiKey = null, params string[] protocols)
+    public static Task<ConversationSocket> ConnectAsync(TestServer server, string query, string? apiKey = null, params string[] protocols)
+        => ConnectToAsync(server, "/v1/audio/conversation" + query, apiKey, protocols);
+
+    public static async Task<ConversationSocket> ConnectToAsync(TestServer server, string pathAndQuery, string? apiKey = null, params string[] protocols)
     {
         var client = server.CreateWebSocketClient();
         client.ConfigureRequest = request =>
@@ -31,7 +34,7 @@ internal sealed class ConversationSocket(WebSocket socket) : IDisposable
             client.SubProtocols.Add(protocol);
         }
 
-        var socket = await client.ConnectAsync(new Uri("ws://localhost/v1/audio/conversation" + query), TestContext.Current.CancellationToken);
+        var socket = await client.ConnectAsync(new Uri("ws://localhost" + pathAndQuery), TestContext.Current.CancellationToken);
         return new ConversationSocket(socket);
     }
 

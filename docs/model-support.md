@@ -2605,6 +2605,8 @@ the next partial) and `Final` (confirmed text, appended; texts carry their leadi
   characters of confirmed text; a detected language is kept for later passes. Segment-only recognizers spread a segment's time over its words by length.
   Streaming-trained encoders (Nemotron 3.5 ASR's cache-aware FastConformer, Voxtral Realtime's causal tower) still re-decode here: incremental encoder
   states are a follow-up.
+  Over HTTP (#958): the `/v1/audio/transcriptions` WebSocket (`transcript.partial` / `transcript.final` / `transcript.done` events) and `stream=true` on
+  the upload (OpenAI's `transcript.text.delta` / `.done`); docs/api-overview.md "Live transcription over HTTP".
 
 | Check | Result |
 |---|---|

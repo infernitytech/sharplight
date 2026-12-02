@@ -2,9 +2,7 @@ using System.Buffers.Binary;
 using System.Globalization;
 using System.Net.WebSockets;
 using System.Text;
-using System.Text.Json;
 using System.Text.Json.Nodes;
-using System.Threading.Channels;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.Extensions.DependencyInjection;
@@ -33,12 +31,6 @@ internal static class AudioConversationApi
 {
     /// <summary>The WebSocket subprotocol the server selects when the client offers it (browsers need one selected when they offer any).</summary>
     public const string Subprotocol = "sharplight-realtime";
-
-    // Input buffers queued between the socket and the model: beyond them the server stops reading the socket (TCP back-pressure).
-    private const int QueuedInputBuffers = 32;
-
-    // Largest client message (a JSON event with base64 audio, or a binary PCM message): 16 MiB.
-    private const int MaxMessageBytes = 16 * 1024 * 1024;
 
     public static async Task HandlePostAsync(HttpContext http)
     {
@@ -183,7 +175,7 @@ internal static class AudioConversationApi
         }
     }
 
-    private static async Task<(ConversationSlots.Slot Slot, IDisposable? Lease)> AcquireAsync(HttpContext http, AudioModels models, string? requested)
+    private static async Task<(ClientSlots<ISpeechConversation>.Slot Slot, IDisposable? Lease)> AcquireAsync(HttpContext http, AudioModels models, string? requested)
     {
         IReadOnlyList<ISpeechConversation> clients;
         IDisposable? lease = null;
@@ -212,7 +204,7 @@ internal static class AudioConversationApi
 
         try
         {
-            return (await ConversationSlots.For(clients).TryAcquireAsync(models.ConversationQueueTimeout, http.RequestAborted)
+            return (await ClientSlots<ISpeechConversation>.For(clients).TryAcquireAsync(models.ConversationQueueTimeout, http.RequestAborted)
                 ?? throw new ApiException(429, "rate_limit_error", $"Every conversation of the model '{name}' is in use ({clients.Count}); retry later.", "model_busy")
                 {
                     RetryAfterSeconds = 1,
@@ -268,17 +260,17 @@ internal static class AudioConversationApi
             : new SamplingOptions { Temperature = temperature ?? 1f, TopK = topK ?? 0, TopP = 1f, MinP = 0f, Seed = seed };
     }
 
-    private static float? Float(string? text, string param)
+    internal static float? Float(string? text, string param)
         => string.IsNullOrEmpty(text) ? null
             : float.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out float value) && float.IsFinite(value) ? value
             : throw ApiException.BadRequest($"'{param}' must be a number.", param);
 
-    private static int? Int(string? text, string param)
+    internal static int? Int(string? text, string param)
         => string.IsNullOrEmpty(text) ? null
             : int.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out int value) ? value
             : throw ApiException.BadRequest($"'{param}' must be an integer.", param);
 
-    private static PcmFormat Format(string? text, string param) => text switch
+    internal static PcmFormat Format(string? text, string param) => text switch
     {
         null or "" or "pcm16" => PcmFormat.Pcm16,
         "float32" => PcmFormat.Float32,
@@ -318,300 +310,37 @@ internal static class AudioConversationApi
         return bytes;
     }
 
-    /// <summary>One live conversation over a WebSocket: a receive loop feeding the model's input and the model's updates sent back as events.</summary>
+    /// <summary>One live conversation over a WebSocket: the client's audio into <see cref="ISpeechConversation.ConverseAsync"/>, the model's audio and words back as events.</summary>
     private sealed class LiveConversation(WebSocket socket, ISpeechConversation client, SpeechConversationOptions options, PcmFormat inputFormat, PcmFormat outputFormat,
         int inputRate, bool binaryAudio, TimeSpan? maxDuration, CancellationToken aborted)
+        : RealtimeAudioSession(socket, inputFormat, inputRate, maxDuration, aborted)
     {
-        private readonly SemaphoreSlim _send = new(1, 1);
-        private readonly Channel<AudioBuffer> _input = Channel.CreateBounded<AudioBuffer>(new BoundedChannelOptions(QueuedInputBuffers)
+        protected override async Task RunCoreAsync(CancellationToken cancellationToken)
         {
-            SingleReader = true,
-            SingleWriter = true,
-            FullMode = BoundedChannelFullMode.Wait,
-        });
-
-        // Bytes of a sample split across two messages.
-        private readonly byte[] _partial = new byte[4];
-        private int _partialCount;
-        private int _inputEnded;
-
-        public async Task RunAsync(JsonObject session)
-        {
-            using var stop = CancellationTokenSource.CreateLinkedTokenSource(aborted);
-            using var limit = maxDuration is { } duration ? new Timer(_ => EndInput(), null, duration, Timeout.InfiniteTimeSpan) : null;
-            var receiving = ReceiveAsync(stop);
-            try
+            var text = new StringBuilder();
+            var end = TimeSpan.Zero;
+            await foreach (var update in client.ConverseAsync(Input.ReadAllAsync(cancellationToken), options, cancellationToken))
             {
-                await SendAsync(new JsonObject { ["type"] = "session.created", ["session"] = session }, stop.Token);
-                var text = new StringBuilder();
-                var end = TimeSpan.Zero;
-                await foreach (var update in client.ConverseAsync(_input.Reader.ReadAllAsync(stop.Token), options, stop.Token))
+                var audio = Encode(update.Audio.ToMono().Samples.Span, outputFormat);
+                if (binaryAudio)
                 {
-                    var audio = Encode(update.Audio.ToMono().Samples.Span, outputFormat);
-                    if (binaryAudio)
-                    {
-                        await SendBinaryAsync(audio, stop.Token);
-                    }
-                    else
-                    {
-                        await SendAsync(new JsonObject { ["type"] = "response.audio.delta", ["delta"] = Convert.ToBase64String(audio), ["time"] = update.Time.TotalSeconds }, stop.Token);
-                    }
-
-                    foreach (var word in update.Words)
-                    {
-                        text.Append(word.Text);
-                        await SendAsync(new JsonObject { ["type"] = "response.audio_transcript.delta", ["delta"] = word.Text, ["time"] = word.Time.TotalSeconds }, stop.Token);
-                    }
-
-                    end = update.Time + update.Audio.Duration;
+                    await SendBinaryAsync(audio, cancellationToken);
+                }
+                else
+                {
+                    await SendAsync(new JsonObject { ["type"] = "response.audio.delta", ["delta"] = Convert.ToBase64String(audio), ["time"] = update.Time.TotalSeconds }, cancellationToken);
                 }
 
-                await SendAsync(new JsonObject { ["type"] = "response.done", ["text"] = text.ToString().Trim(), ["duration"] = end.TotalSeconds }, stop.Token);
-                await CloseAsync(WebSocketCloseStatus.NormalClosure, "done");
-            }
-            catch (OperationCanceledException) when (stop.IsCancellationRequested)
-            {
-                // The client closed the socket or went away: answer its close.
-                await CloseAsync(WebSocketCloseStatus.NormalClosure, "closed");
-            }
-            catch (WebSocketException)
-            {
-                // The connection broke; nobody to tell.
-            }
-            catch (Exception ex)
-            {
-                await TrySendErrorAsync(ex is ApiException api ? api.Type : ex is ArgumentException or NotSupportedException ? "invalid_request_error" : "server_error",
-                    ex.Message, (ex as ApiException)?.Code);
-                await CloseAsync(WebSocketCloseStatus.InternalServerError, "error");
-            }
-            finally
-            {
-                // Let the receive loop see the client's close reply, then stop it.
-                if (!receiving.IsCompleted)
+                foreach (var word in update.Words)
                 {
-                    await Task.WhenAny(receiving, Task.Delay(TimeSpan.FromSeconds(5), CancellationToken.None));
+                    text.Append(word.Text);
+                    await SendAsync(new JsonObject { ["type"] = "response.audio_transcript.delta", ["delta"] = word.Text, ["time"] = word.Time.TotalSeconds }, cancellationToken);
                 }
 
-                await stop.CancelAsync();
-                try
-                {
-                    await receiving;
-                }
-                catch (Exception)
-                {
-                    // Already handled or irrelevant once the conversation is over.
-                }
-            }
-        }
-
-        private void EndInput()
-        {
-            if (Interlocked.Exchange(ref _inputEnded, 1) == 0)
-            {
-                _input.Writer.TryComplete();
-            }
-        }
-
-        private async Task ReceiveAsync(CancellationTokenSource stop)
-        {
-            var buffer = new byte[64 * 1024];
-            using var message = new MemoryStream();
-            try
-            {
-                while (true)
-                {
-                    message.SetLength(0);
-                    WebSocketReceiveResult received;
-                    do
-                    {
-                        received = await socket.ReceiveAsync(buffer, stop.Token);
-                        if (received.MessageType == WebSocketMessageType.Close)
-                        {
-                            // A close before the input ended abandons the conversation; after it, it is the reply to the server's close (or an early goodbye).
-                            if (Volatile.Read(ref _inputEnded) == 0 || socket.State == WebSocketState.CloseReceived)
-                            {
-                                await stop.CancelAsync();
-                            }
-
-                            EndInput();
-                            return;
-                        }
-
-                        message.Write(buffer, 0, received.Count);
-                        if (message.Length > MaxMessageBytes)
-                        {
-                            await TrySendErrorAsync("invalid_request_error", $"A message is larger than {MaxMessageBytes} bytes.", "message_too_large");
-                            await CloseAsync(WebSocketCloseStatus.MessageTooBig, "message too large");
-                            await stop.CancelAsync();
-                            return;
-                        }
-                    }
-                    while (!received.EndOfMessage);
-
-                    if (received.MessageType == WebSocketMessageType.Binary)
-                    {
-                        await AppendAsync(message.GetBuffer().AsSpan(0, (int)message.Length).ToArray(), stop.Token);
-                    }
-                    else
-                    {
-                        await HandleEventAsync(message.GetBuffer().AsMemory(0, (int)message.Length), stop.Token);
-                    }
-                }
-            }
-            catch (OperationCanceledException)
-            {
-            }
-            catch (WebSocketException)
-            {
-                await stop.CancelAsync();
-            }
-            finally
-            {
-                EndInput();
-            }
-        }
-
-        private async Task HandleEventAsync(ReadOnlyMemory<byte> json, CancellationToken cancellationToken)
-        {
-            string? type = null;
-            try
-            {
-                using var document = JsonDocument.Parse(json);
-                var root = document.RootElement;
-                type = root.ValueKind == JsonValueKind.Object && root.TryGetProperty("type", out var t) && t.ValueKind == JsonValueKind.String ? t.GetString() : null;
-                switch (type)
-                {
-                    case "input_audio_buffer.append":
-                        if (!root.TryGetProperty("audio", out var audio) || audio.ValueKind != JsonValueKind.String)
-                        {
-                            await TrySendErrorAsync("invalid_request_error", "'input_audio_buffer.append' needs 'audio' (base64 PCM).", "missing_audio");
-                            return;
-                        }
-
-                        await AppendAsync(audio.GetBytesFromBase64(), cancellationToken);
-                        return;
-                    case "input_audio_buffer.end":
-                        EndInput();
-                        return;
-                    default:
-                        await TrySendErrorAsync("invalid_request_error", $"Unknown event type '{type}' (expected input_audio_buffer.append or input_audio_buffer.end).", "unknown_event");
-                        return;
-                }
-            }
-            catch (Exception ex) when (ex is JsonException or FormatException or InvalidOperationException)
-            {
-                await TrySendErrorAsync("invalid_request_error", $"Invalid event{(type is null ? "" : $" '{type}'")}: {ex.Message}", "invalid_event");
-            }
-        }
-
-        private async Task AppendAsync(byte[] bytes, CancellationToken cancellationToken)
-        {
-            if (Volatile.Read(ref _inputEnded) != 0)
-            {
-                await TrySendErrorAsync("invalid_request_error", "The input already ended; audio after input_audio_buffer.end is ignored.", "input_ended");
-                return;
+                end = update.Time + update.Audio.Duration;
             }
 
-            int width = inputFormat == PcmFormat.Pcm16 ? 2 : 4;
-            var data = bytes.AsSpan();
-            var samples = new List<float>((data.Length + _partialCount) / width);
-            if (_partialCount > 0)
-            {
-                int take = Math.Min(width - _partialCount, data.Length);
-                data[..take].CopyTo(_partial.AsSpan(_partialCount));
-                _partialCount += take;
-                data = data[take..];
-                if (_partialCount == width)
-                {
-                    samples.Add(Sample(_partial));
-                    _partialCount = 0;
-                }
-            }
-
-            int whole = data.Length / width * width;
-            for (int i = 0; i < whole; i += width)
-            {
-                samples.Add(Sample(data[i..]));
-            }
-
-            data[whole..].CopyTo(_partial.AsSpan(_partialCount));
-            _partialCount += data.Length - whole;
-            if (samples.Count > 0)
-            {
-                try
-                {
-                    await _input.Writer.WriteAsync(new AudioBuffer(samples.ToArray(), inputRate), cancellationToken);
-                }
-                catch (ChannelClosedException)
-                {
-                    // The input ended meanwhile (conversation length limit).
-                }
-            }
-        }
-
-        private float Sample(ReadOnlySpan<byte> bytes)
-            => inputFormat == PcmFormat.Pcm16 ? BinaryPrimitives.ReadInt16LittleEndian(bytes) / 32768f : BinaryPrimitives.ReadSingleLittleEndian(bytes);
-
-        private async Task SendAsync(JsonObject message, CancellationToken cancellationToken)
-            => await SendRawAsync(Encoding.UTF8.GetBytes(HttpJson.ToJson(message)), WebSocketMessageType.Text, cancellationToken);
-
-        private async Task SendBinaryAsync(byte[] bytes, CancellationToken cancellationToken) => await SendRawAsync(bytes, WebSocketMessageType.Binary, cancellationToken);
-
-        private async Task SendRawAsync(byte[] bytes, WebSocketMessageType type, CancellationToken cancellationToken)
-        {
-            await _send.WaitAsync(cancellationToken);
-            try
-            {
-                await socket.SendAsync(bytes, type, endOfMessage: true, cancellationToken);
-            }
-            finally
-            {
-                _send.Release();
-            }
-        }
-
-        private async Task TrySendErrorAsync(string type, string message, string? code)
-        {
-            if (socket.State is not (WebSocketState.Open or WebSocketState.CloseReceived))
-            {
-                return;
-            }
-
-            try
-            {
-                var error = new JsonObject { ["type"] = type, ["message"] = message };
-                if (code is not null)
-                {
-                    error["code"] = code;
-                }
-
-                await SendAsync(new JsonObject { ["type"] = "error", ["error"] = error }, aborted);
-            }
-            catch (Exception ex) when (ex is WebSocketException or OperationCanceledException or ObjectDisposedException)
-            {
-                // The connection is gone.
-            }
-        }
-
-        private async Task CloseAsync(WebSocketCloseStatus status, string description)
-        {
-            if (socket.State is not (WebSocketState.Open or WebSocketState.CloseReceived))
-            {
-                return;
-            }
-
-            await _send.WaitAsync(CancellationToken.None);
-            try
-            {
-                await socket.CloseOutputAsync(status, description, aborted);
-            }
-            catch (Exception ex) when (ex is WebSocketException or OperationCanceledException or ObjectDisposedException)
-            {
-            }
-            finally
-            {
-                _send.Release();
-            }
+            await SendAsync(new JsonObject { ["type"] = "response.done", ["text"] = text.ToString().Trim(), ["duration"] = end.TotalSeconds }, cancellationToken);
         }
     }
 }
