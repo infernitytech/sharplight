@@ -18,6 +18,8 @@ namespace Sharplight.Architectures;
 /// relative_bias.weight, layers.{i}.attention.{q,k,v,o}.weight, attention_norm.weight, mlp_norm.weight, mlp.{up,down}.weight, output_norm.weight, projection.{weight,bias}), the
 /// decoder as <c>decoder.*</c> (embedding.{q}.weight, position_table.weight, layers.{i}.{self_attention, cross_attention}.{q,k,v,o}.weight, self_norm, cross_norm, mlp_norm
 /// {weight,bias}, mlp.{up,down}.weight, output_norm, lm_head.{q}.weight) and the codec decoder as <c>codec.decoder.*</c> and <c>codec.quantizer.*</c>.
+/// Melody models (MusicGen melody) add <c>chroma.{bins, rows, sample_rate, fft_size, hop_length, max_samples}</c> and the weights <c>chroma.projection.{weight,bias}</c>;
+/// their decoder has no cross-attention and takes the conditioning rows as a prefix pass of its step graphs (see <see cref="MusicGenerationGraphs"/>).
 /// </remarks>
 public sealed class MusicGenAdapter : IModelAdapter
 {
@@ -52,10 +54,10 @@ public sealed class MusicGenAdapter : IModelAdapter
                 new ModelComponent
                 {
                     Role = ModelComponentRoles.TextEncoder,
-                    Graphs = [MusicGenerationGraphs.TextGraph],
-                    WeightPrefixes = ["text."],
-                    Config = ComponentConfig.Of((MusicGenerationGraphs.MaxTokensKey, p.TextMaxTokens), (MusicGenerationGraphs.ConditionWidthKey, p.Hidden)),
-                    SymbolBounds = new Dictionary<string, long> { [WellKnown.TokenSymbol] = p.TextMaxTokens },
+                    Graphs = p.Prepended ? [MusicGenerationGraphs.TextGraph, MusicGenerationGraphs.ChromaGraph] : [MusicGenerationGraphs.TextGraph],
+                    WeightPrefixes = p.Prepended ? ["text.", "chroma."] : ["text."],
+                    Config = p.Prepended ? ChromaConfig(p, MusicGenParameters.Chroma(src)) : ComponentConfig.Of((MusicGenerationGraphs.MaxTokensKey, p.TextMaxTokens), (MusicGenerationGraphs.ConditionWidthKey, p.Hidden)),
+                    SymbolBounds = new Dictionary<string, long> { [WellKnown.TokenSymbol] = Math.Max(p.TextMaxTokens, p.ChromaRows) },
                 },
                 new ModelComponent
                 {
@@ -69,13 +71,16 @@ public sealed class MusicGenAdapter : IModelAdapter
                     WeightPrefixes = ["decoder."],
                     Config = ComponentConfig.Of((MusicGenerationGraphs.CodebooksKey, p.Codebooks), (MusicGenerationGraphs.VocabularyKey, p.Vocabulary),
                         (MusicGenerationGraphs.MaxStepsKey, p.MaxSteps), (MusicGenerationGraphs.GuidanceKey, (double)p.Guidance),
-                        (MusicGenerationGraphs.SampleRateKey, codec.SampleRate), (MusicGenerationGraphs.FrameRateKey, p.FrameRate), (MusicGenerationGraphs.ChannelsKey, p.Channels)),
-                    SymbolBounds = new Dictionary<string, long>
-                    {
-                        [WellKnown.TokenSymbol] = 1,
-                        [WellKnown.ContextSymbol] = p.MaxSteps,
-                        [WellKnown.EncoderSymbol] = p.TextMaxTokens,
-                    },
+                        (MusicGenerationGraphs.SampleRateKey, codec.SampleRate), (MusicGenerationGraphs.FrameRateKey, p.FrameRate), (MusicGenerationGraphs.ChannelsKey, p.Channels),
+                        (MusicGenerationGraphs.ConditioningKey, p.Prepended ? MusicGenerationGraphs.PrependedConditioning : "cross-attention")),
+                    SymbolBounds = p.Prepended
+                        ? new Dictionary<string, long> { [WellKnown.TokenSymbol] = p.ConditionRows, [WellKnown.ContextSymbol] = p.MaxSteps }
+                        : new Dictionary<string, long>
+                        {
+                            [WellKnown.TokenSymbol] = 1,
+                            [WellKnown.ContextSymbol] = p.MaxSteps,
+                            [WellKnown.EncoderSymbol] = p.TextMaxTokens,
+                        },
                 },
                 new ModelComponent
                 {
@@ -88,18 +93,24 @@ public sealed class MusicGenAdapter : IModelAdapter
                 },
             ],
         };
+        var graphs = new Dictionary<string, ComputeGraph>(StringComparer.Ordinal)
+        {
+            [MusicGenerationGraphs.TextGraph] = MusicGenGraph.BuildText(p, src.Weight),
+            [MusicGenerationGraphs.StepGraph] = MusicGenGraph.BuildStep(p, src.Weight, states, conditioned: true),
+            [MusicGenerationGraphs.UnconditionalStepGraph] = MusicGenGraph.BuildStep(p, src.Weight, states, conditioned: false),
+            [AudioCodecGraphs.DecodeGraph] = EncodecGraph.BuildDecoder(codec, codecWeights),
+        };
+        if (p.Prepended)
+        {
+            graphs[MusicGenerationGraphs.ChromaGraph] = MusicGenGraph.BuildChroma(p, src.Weight);
+        }
+
         return new ModelDefinition
         {
             Architecture = src.Architecture,
             Name = src.Get(CanonicalKeys.Name, src.Architecture),
             Weights = src.Weights,
-            Graphs = new Dictionary<string, ComputeGraph>(StringComparer.Ordinal)
-            {
-                [MusicGenerationGraphs.TextGraph] = MusicGenGraph.BuildText(p, src.Weight),
-                [MusicGenerationGraphs.StepGraph] = MusicGenGraph.BuildStep(p, src.Weight, states, conditioned: true),
-                [MusicGenerationGraphs.UnconditionalStepGraph] = MusicGenGraph.BuildStep(p, src.Weight, states, conditioned: false),
-                [AudioCodecGraphs.DecodeGraph] = EncodecGraph.BuildDecoder(codec, codecWeights),
-            },
+            Graphs = graphs,
             States = [.. states],
             Attachments = attachments,
             SourceMetadata = metadata,
@@ -107,4 +118,9 @@ public sealed class MusicGenAdapter : IModelAdapter
             Description = description,
         };
     }
+
+    private static IReadOnlyDictionary<string, System.Text.Json.JsonElement> ChromaConfig(MusicGenParameters p, MelodyChromaSettings chroma) => ComponentConfig.Of(
+        (MusicGenerationGraphs.MaxTokensKey, p.TextMaxTokens), (MusicGenerationGraphs.ConditionWidthKey, p.Hidden), (MusicGenerationGraphs.ChromaBinsKey, p.ChromaBins),
+        (MusicGenerationGraphs.ChromaRowsKey, p.ChromaRows), (MusicGenerationGraphs.ChromaSampleRateKey, chroma.SampleRate), (MusicGenerationGraphs.ChromaFftSizeKey, chroma.FftSize),
+        (MusicGenerationGraphs.ChromaHopKey, chroma.HopLength), (MusicGenerationGraphs.ChromaMaxSamplesKey, chroma.MaxSamples));
 }

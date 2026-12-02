@@ -21,6 +21,9 @@ public interface IMusicGenerator : ITaskClient
     /// <summary>The longest music the model generates in one request.</summary>
     public TimeSpan MaxDuration { get; }
 
+    /// <summary>True when the model is conditioned on a reference melody too (<see cref="MusicGenerationRequest.Melody"/>; MusicGen melody).</summary>
+    public bool AcceptsMelody => false;
+
     /// <summary>
     /// Generates the codec codes of the music (the codebook streams of the model's audio codec, the delay pattern removed). Stereo models return their
     /// codebooks in the decoder's order, left and right alternating (<c>L0, R0, L1, R1, ...</c>).

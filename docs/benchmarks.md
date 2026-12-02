@@ -30058,7 +30058,8 @@ the 26.8 GiB n-gram table and nothing else). No host limit, experts resident (`c
   `SHARPLIGHT_TABLE_READ_AHEAD=0` off.
 - `MappedWeightWarmup`: from the start of the compilation, up to 8 threads read the mapped weights that CPU segments use in place (`MADV_WILLNEED` +
   `MADV_POPULATE_READ`, 8 MiB pieces, graph order), except tables and experts on disk. Only from 256 MiB on, and only when they, the CPU's copied
-  weights and its states fit the available memory with 4 GiB left. `SHARPLIGHT_WEIGHT_WARMUP=0` off. Both are Linux only.
+  weights and its states fit the available memory with 4 GiB left. `SHARPLIGHT_WEIGHT_WARMUP=0` off. Both were Linux only; since #937 the warm-up
+  reads each piece through the file on macOS instead (docs/macos.md "Cold loads of large packages").
 - Both together, same runs as above: 13.5 → 2.89 s without a limit, 13.0 → 2.90 s at 48 GB, 9.7 → 4.6 s at 24 GB (experts on disk). They were not
   measured separately.
 

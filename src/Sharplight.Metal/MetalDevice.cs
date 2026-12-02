@@ -897,10 +897,16 @@ internal sealed unsafe class MetalDevice : IComputeDevice
     /// <summary>
     /// A view of <paramref name="bytes"/> at <paramref name="pointer"/> inside the file mapping [<paramref name="mappingBase"/>,
     /// + <paramref name="mappingLength"/>): the whole mapping is wrapped once per device (one <c>newBufferWithBytesNoCopy</c>, its
-    /// pages touched in parallel first so that wrapping does not fault them in one by one) and shared by every weight in it,
-    /// reference counted. Returns null when Metal refuses the memory (the caller copies instead).
+    /// pages brought in first by <see cref="MappedFilePrefault"/> so that wrapping does not fault them in one by one) and shared by every
+    /// weight in it, reference counted. Returns null when Metal refuses the memory (the caller copies instead).
     /// </summary>
-    internal MetalBuffer? TryWrapMapping(nint pointer, long bytes, nint mappingBase, long mappingLength)
+    /// <param name="pointer">The weight's first byte.</param>
+    /// <param name="bytes">The weight's size.</param>
+    /// <param name="mappingBase">The mapping's first byte.</param>
+    /// <param name="mappingLength">The mapping's size.</param>
+    /// <param name="path">The mapped file, when known: the prefault then reads it with large file reads (#932).</param>
+    /// <param name="mappingFileOffset">Offset of <paramref name="mappingBase"/> in <paramref name="path"/>.</param>
+    internal MetalBuffer? TryWrapMapping(nint pointer, long bytes, nint mappingBase, long mappingLength, string? path = null, long mappingFileOffset = 0)
     {
         lock (_mappings)
         {
@@ -909,8 +915,16 @@ internal sealed unsafe class MetalDevice : IComputeDevice
                 long page = Environment.SystemPageSize;
                 long start = mappingBase & ~(page - 1);
                 long end = (mappingBase + mappingLength + page - 1) & ~(page - 1);
-                Prefault((byte*)mappingBase, mappingLength, page);
+                var timer = Stopwatch.StartNew();
+                bool read = MappedFilePrefault.Run((byte*)mappingBase, mappingLength, path, mappingFileOffset, page);
+                double prefaultMs = timer.Elapsed.TotalMilliseconds;
                 nint handle = ObjCRuntime.Send(Properties.Handle, Selectors.NewBufferWithBytesNoCopy, (void*)start, (nuint)(end - start), MetalConstants.SharedUntracked, 0);
+                if (DiagnosticSwitches.LoadTiming)
+                {
+                    Console.Error.WriteLine($"[load] mapping wrapped: {mappingLength / 1e9:F2} GB, prefault {prefaultMs:F0} ms ({(read ? "file reads" : "page touches")}, "
+                        + $"{mappingLength / 1e3 / Math.Max(prefaultMs, 1e-3):F0} MB/s), wrap {timer.Elapsed.TotalMilliseconds - prefaultMs:F0} ms");
+                }
+
                 if (handle == 0)
                 {
                     return null;
@@ -924,25 +938,6 @@ internal sealed unsafe class MetalDevice : IComputeDevice
             entry.References++;
             return new MetalBuffer(entry.Handle, bytes, pointer - entry.Start, wrapsHostMemory: true, mapping: mappingBase);
         }
-    }
-
-    /// <summary>Reads one byte per page of [<paramref name="data"/>, + <paramref name="length"/>) on several threads.</summary>
-    private static void Prefault(byte* data, long length, long page)
-    {
-        const long PagesPerTask = 1024;
-        nint start = (nint)data;
-        long pages = (length + page - 1) / page;
-        Parallel.For(0, (pages + PagesPerTask - 1) / PagesPerTask, LoadThreads.Options, task =>
-        {
-            long sum = 0;
-            long last = Math.Min(pages, (task + 1) * PagesPerTask);
-            for (long p = task * PagesPerTask; p < last; p++)
-            {
-                sum += ((byte*)start)[p * page];
-            }
-
-            GC.KeepAlive(sum);
-        });
     }
 
     internal void Free(MetalBuffer buffer)
