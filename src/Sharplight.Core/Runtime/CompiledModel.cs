@@ -47,6 +47,13 @@ public sealed class CompiledModel : IDisposable
     /// <summary>Per segment, whether the current run copies its selected experts (<see cref="SelectsExperts"/>, decided when the run starts).</summary>
     private readonly bool[] _selectingNow;
     /// <summary>
+    /// Segments that hold only next-layer expert predictions (<see cref="PlacementPlanner.PredictionNodes"/>): what a pass skips when the
+    /// expert store says it need not predict (<see cref="Experts.ExpertStore.PredictsPass"/>). Nothing else reads their outputs.
+    /// </summary>
+    private readonly bool[] _predictionOnly;
+    /// <summary>A value [T, ...] the prediction segments read, whose rows are the pass's; null without prediction segments (or a store).</summary>
+    private readonly Value? _predictionRows;
+    /// <summary>
     /// Per CPU segment of routed experts: its GPU compilation that copies in only the experts a pass selects
     /// (<see cref="CompileOptions.SparseExpertSlots"/>), or null. Small passes (decode) run the slots of every row partly there and partly on the
     /// CPU at the same time (<see cref="RunSplit"/>).
@@ -166,6 +173,7 @@ public sealed class CompiledModel : IDisposable
 
         _selectedExpertIds = new Value?[segments.Length];
         _selectingNow = new bool[segments.Length];
+        (_predictionOnly, _predictionRows) = PredictionSegments(graph, segments, options);
         for (int i = 0; i < streamed.Length; i++)
         {
             if (streamed[i] is IStreamedSegment { StreamsSelectedExperts: true } && !_residentIn.Contains(i))
@@ -173,6 +181,39 @@ public sealed class CompiledModel : IDisposable
                 _selectedExpertIds[i] = SparseExpertIds(segments[i].Segment);
             }
         }
+    }
+
+    /// <summary>
+    /// The segments that hold only next-layer expert predictions, and a value the first of them reads whose leading dimension is the pass's rows
+    /// (null when there is none or no expert store to ask). A segment counts only when no later segment that is not one of them reads its outputs.
+    /// </summary>
+    private static (bool[] Only, Value? Rows) PredictionSegments(ComputeGraph graph, ICompiledSegment[] segments, CompileOptions options)
+    {
+        var only = new bool[segments.Length];
+        if (options.DiskExperts is null || !graph.Nodes.Any(n => n.Op == StandardOps.ExpertPrefetch))
+        {
+            return (only, null);
+        }
+
+        var prediction = PlacementPlanner.PredictionNodes(graph);
+        for (int i = 0; i < segments.Length; i++)
+        {
+            var nodes = segments[i].Segment.Nodes;
+            only[i] = nodes.Count > 0 && nodes.All(prediction.Contains);
+        }
+
+        for (int i = 0; i < segments.Length; i++)
+        {
+            if (only[i] && (segments[i].Segment.Outputs.Any(graph.Outputs.Values.Contains)
+                || Enumerable.Range(i + 1, segments.Length - i - 1).Any(j => !only[j] && segments[j].Segment.Inputs.Intersect(segments[i].Segment.Outputs).Any())))
+            {
+                only[i] = false;
+            }
+        }
+
+        int first = Array.IndexOf(only, true);
+        var rows = first < 0 ? null : segments[first].Segment.Inputs.FirstOrDefault(v => v.Kind == ValueKind.Intermediate && v.Shape.Rank > 0);
+        return (only, rows);
     }
 
     /// <summary>Starts the copy of streamed segment <paramref name="i"/>'s weights into its memory, unless the memory still holds them.</summary>
@@ -1045,8 +1086,17 @@ public sealed class CompiledModel : IDisposable
             _selectingNow[i] = SelectsExperts(i, parameters);
         }
 
+        // Decode passes skip the next-layer predictions while the expert cache holds what they select (results do not depend on them).
+        bool skipPredictions = _predictionRows is { } predictionRows && Options.DiskExperts is { } store
+            && !store.PredictsPass(predictionRows.Shape.Resolve(parameters.Symbols)[0]);
         for (int i = 0; i < _segments.Length; i++)
         {
+            if (skipPredictions && _predictionOnly[i])
+            {
+                BeginStreamingAhead(i, parameters);
+                continue;
+            }
+
             long started = _segmentTimes is null ? 0 : Stopwatch.GetTimestamp();
             if (RunSplit(i, parameters))
             {

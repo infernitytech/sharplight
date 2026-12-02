@@ -1084,6 +1084,11 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   `~/models/gguf/Qwen3.8-Flash-Next-UD-IQ1_S/`. Compare VRAM by nvidia-smi.
   Round 18 (#472, §266): a router behind a stream mixer (hyper-connections) is predicted from the streams through the next layer's mixer; those copies
   run in a GPU segment of their own (`ExpertPrediction.OnLayerDeviceAttribute`) — inside the layer's segment they grew the activation arena.
+  Round 19 (#583, §317): `CompiledModel.Run` asks `ExpertStore.PredictsPass(rows)` once per pass and skips the prediction-only segments
+  (`PlacementPlanner.PredictionNodes`) on "no". `PredictionGateState`: passes > 16 rows always predict; decode passes skip while the decayed mean of
+  the experts they read (misses + read ahead used) is ≤ 1, else ABBA trials of 32 + 32 passes pick the mode with the shorter median time between
+  passes (predicting must win by 2 %) for the next 128 passes that read. Trace lines `G` (rows, reads, decision, reason, ms) and `T` (trial medians); `SHARPLIGHT_EXPERT_PREDICT_GATE=0`
+  (and `_ROWS`, `_READS`, `_DECAY`, `_TRIAL`, `_RUN`, `_MARGIN`); tests that count predictions set `ExpertStore.Gate = PredictionGate.Always`.
 - Mapped weights (#472, §266; Linux, `MappedMemory` = madvise): `TableReadAhead` queues the rows gathered from a mapped table ≥ 64 MiB
   (a fault reads around itself: 25 GB for 2.5 MB of n-gram rows on btrfs; `SHARPLIGHT_TABLE_READ_AHEAD=0`), `MappedWeightWarmup` reads the CPU segments'
   mapped weights in the background from the start of the compilation when they fit (`SHARPLIGHT_WEIGHT_WARMUP=0`). To time cold runs, drop the files
