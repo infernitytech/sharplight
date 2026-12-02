@@ -750,7 +750,8 @@ public sealed class ModelHost : IDisposable
             cancellation?.Dispose();
             SetState(e, canceled ? ModelState.Unloaded : ModelState.Failed);
         }
-        _opt.Log?.Invoke(canceled ? $"Model '{e.Reg.Name}': the load was cancelled." : $"Model '{e.Reg.Name}' failed to load: {ex.Message}");        if (!canceled)
+        _opt.Log?.Invoke(canceled ? $"Model '{e.Reg.Name}': the load was cancelled." : $"Model '{e.Reg.Name}' failed to load: {ex.Message}");
+        if (!canceled)
         {
             ReportIfRestartRequired(ex);
         }
