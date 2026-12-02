@@ -309,6 +309,7 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   Tiny case `DSPARK_VARIANT=anchor tools/mk_tiny_dspark.py` (reuses the existing target), artifact `models/tiny-dspark-anchor-issue-558.tar.gz`.
   Real checkpoints on 68a2a82ba96a: `~/models/hf/dspark-real/` and their Q8_0 GGUFs in `~/models/gguf/dspark-real/` (convert with
   `--target-model-dir ~/models/hf/Qwen3-0.6B`), target `~/models/gguf/Qwen3-8B/Qwen3-8B-Q8_0.gguf`.
+  A CUDA build of that llama.cpp HEAD (bf062c6, `llama-speculative-simple`) is in `~/scratch/llama.cpp-head/build-cuda` (#741).
   #740: Mistral Large 4's DSpark backbone (`dflash.mla.*`, stages on `LatentAttention` with `causal: false`); tiny case
   `DSPARK_VARIANT=mistral4 tools/mk_tiny_dspark.py` (artifact `models/tiny-dspark-mistral4-issue-740.tar.gz`). Cross-check a numpy drafter
   reference against llama.cpp without writing C: `llama-server -m <target> -md <drafter> --spec-type draft-dspark --spec-draft-n-max 3 -ngl 0
