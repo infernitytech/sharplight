@@ -42,6 +42,7 @@ public sealed class PageScreenshotTests
         }),
         ("transcribe", (model, _) => model.NavigateAsync(model.Transcribe)),
         ("speak", (model, _) => model.NavigateAsync(model.Speak)),
+        ("converse", (model, _) => model.NavigateAsync(model.Converse)),
         ("search", (model, _) => model.NavigateAsync(model.Search)),
         ("audio", (model, _) => model.NavigateAsync(model.Audio)),
         ("image", (model, _) => model.NavigateAsync(model.Image)),
@@ -380,7 +381,8 @@ public sealed class PageScreenshotTests
         Assert.True(sink.Messages.Count == 0, string.Join("\n", sink.Messages.Distinct()));
     });
 
-    private static readonly string[] s_audioModelStates = ["audio-music-ace-step", "speak-vibevoice-script", "speak-csm-script", "speak-omnivoice-design", "transcribe-speakers", "speak-license-notice"];
+    private static readonly string[] s_audioModelStates = ["audio-music-ace-step", "speak-vibevoice-script", "speak-csm-script", "speak-omnivoice-design", "transcribe-speakers", "speak-license-notice", "converse-live",
+        "converse-reply"];
 
     public static TheoryData<string, string, int> AudioModelCases
     {
@@ -402,7 +404,10 @@ public sealed class PageScreenshotTests
         }
     }
 
-    /// <summary>The pages of the audio models of 2026-11-19: ACE-Step music with lyrics, VibeVoice and CSM scripts with a voice per speaker, OmniVoice languages and voice design, diarized transcripts and the licence notice.</summary>
+    /// <summary>
+    /// The pages of the audio models of 2026-11-19: ACE-Step music with lyrics, VibeVoice and CSM scripts with a voice per speaker, OmniVoice languages and voice design, diarized
+    /// transcripts and the licence notice; and the Converse page (#871) in a live conversation and with a reply that fell behind real time.
+    /// </summary>
     [Theory]
     [MemberData(nameof(AudioModelCases))]
     public Task AudioModelPage_RendersWithoutBindingErrorsOrClippedControls(string state, string theme, int width) => HeadlessApp.RunAsync(async () =>
@@ -489,6 +494,42 @@ public sealed class PageScreenshotTests
                     break;
                 }
 
+                case "converse-live":
+                {
+                    // Mid-conversation: the microphone open, the model's first words shown, its next update held back.
+                    var conversation = new Fakes.FakeSpeechConversation("moshiko") { Hold = new TaskCompletionSource() };
+                    var model = new Fakes.FakeModel("moshiko") { Kind = ModelKinds.SpeechToSpeech };
+                    model.Clients[typeof(Sharplight.Speech.ISpeechConversation)] = conversation;
+                    rig.Services.Runtime.Add(model);
+                    viewModel.OpenKind(ModelKinds.SpeechToSpeech, model);
+                    await HeadlessApp.RenderAsync(window);
+                    viewModel.Converse.RunCommand.Execute(null);
+                    await HeadlessApp.WaitForAsync(window, () => rig.Services.Audio.LastStream is not null && viewModel.Converse.IsTalking);
+                    rig.Services.Audio.LastStream!.Speak(1.0);
+                    await HeadlessApp.WaitForAsync(window, () => viewModel.Converse.HasText);
+                    Assert.True(viewModel.Converse.IsTalking);
+                    break;
+                }
+
+                case "converse-reply":
+                {
+                    // A clip answered on a device slower than real time: the reply, its text and the warning.
+                    var conversation = new Fakes.FakeSpeechConversation("moshiko") { UpdateDelay = TimeSpan.FromSeconds(0.6) };
+                    var model = new Fakes.FakeModel("moshiko") { Kind = ModelKinds.SpeechToSpeech };
+                    model.Clients[typeof(Sharplight.Speech.ISpeechConversation)] = conversation;
+                    rig.Services.Runtime.Add(model);
+                    viewModel.OpenKind(ModelKinds.SpeechToSpeech, model);
+                    string clip = rig.Services.Directory + "/hello.wav";
+                    Sharplight.Audio.WavFile.Write(clip, new Sharplight.Audio.AudioBuffer(new float[3200], 16000));
+                    await viewModel.Converse.SetAudioAsync(clip);
+                    viewModel.Converse.Panel.Apply(new Dictionary<string, string> { ["listen"] = "0" });
+                    viewModel.Converse.RunCommand.Execute(null);
+                    await viewModel.Converse.Queue.Items.Single().Completion;
+                    await HeadlessApp.WaitForAsync(window, () => viewModel.Converse.HasResult && viewModel.Converse.IsFallingBehind);
+                    Assert.True(viewModel.Converse.IsFallingBehind);
+                    break;
+                }
+
                 case "transcribe-speakers":
                 {
                     var recognizer = new Fakes.FakeRecognizer();
@@ -520,6 +561,7 @@ public sealed class PageScreenshotTests
         }
         finally
         {
+            viewModel.Converse.CancelCommand.Execute(null);
             window.Close();
             Dispatcher.UIThread.RunJobs();
             Logger.Sink = null;
@@ -528,8 +570,12 @@ public sealed class PageScreenshotTests
         Assert.True(sink.Messages.Count == 0, string.Join("\n", sink.Messages.Distinct()));
     });
 
-    /// <summary>Everything except sliders (their template overlaps the row's caption by design) and bare text (its line boxes overlap by a pixel or two).</summary>
-    private static bool IsChecked(Avalonia.Visual visual) => visual is not (Avalonia.Controls.Slider or Avalonia.Controls.TextBlock);
+    /// <summary>
+    /// Everything except sliders (their template overlaps the row's caption by design), bare text (its line boxes overlap by a pixel or two) and the sliding
+    /// indicators of an indeterminate progress bar (animated across and out of the track while a run is live: the Converse page's live conversation).
+    /// </summary>
+    private static bool IsChecked(Avalonia.Visual visual) => visual is not (Avalonia.Controls.Slider or Avalonia.Controls.TextBlock)
+        && !(visual is Avalonia.Controls.Control { Name: { } name } && name.StartsWith("IndeterminateProgressBarIndicator", StringComparison.Ordinal));
 
     private static async Task ShowDiscoverAsync(MainWindowViewModel model, MainWindow window, Action<HubSearchViewModel> choose)
     {

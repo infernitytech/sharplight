@@ -349,8 +349,27 @@ public sealed class GraphBuilder
     /// <param name="after">The value whose computation must come first; its contents are not read.</param>
     public Value After(Value x, Value after) => Emit1("After", [x, after]);
 
-    /// <summary>Concatenates the operands along <paramref name="axis"/>.</summary>
-    public Value Concat(int axis, params Value[] xs) => Emit1("Concat", xs, Attributes.From(("axis", axis)));
+    /// <summary>
+    /// Concatenates the operands along <paramref name="axis"/>. More operands than one Concat takes (<see cref="OpSchema.MaxInputs"/> of
+    /// <see cref="StandardOps.Concat"/>, 64) are concatenated in consecutive groups first, then the groups' results.
+    /// </summary>
+    public Value Concat(int axis, params Value[] xs)
+    {
+        int max = StandardOps.Concat.MaxInputs;
+        while (xs.Length > max)
+        {
+            var grouped = new Value[(xs.Length + max - 1) / max];
+            for (int g = 0; g < grouped.Length; g++)
+            {
+                var part = xs.AsSpan(g * max, Math.Min(max, xs.Length - (g * max)));
+                grouped[g] = part.Length == 1 ? part[0] : Emit1("Concat", part.ToArray(), Attributes.From(("axis", axis)));
+            }
+
+            xs = grouped;
+        }
+
+        return Emit1("Concat", xs, Attributes.From(("axis", axis)));
+    }
     /// <summary>Selects rows of <paramref name="table"/> by integer <paramref name="indices"/> (embedding lookup).</summary>
     public Value Gather(Value table, Value indices, string? name = null) => Emit1("Gather", [table, indices], null, name);
 

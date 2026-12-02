@@ -33,6 +33,8 @@ public sealed class ModelTaskTests
     [InlineData("robotics", null, null, ModelTask.Robotics)]
     [InlineData(null, "diffusers", null, ModelTask.ImageGeneration)]
     [InlineData(null, "whisper.cpp", null, ModelTask.SpeechToText)]
+    [InlineData(null, "moshi", "kyutai/moshiko-pytorch-bf16", ModelTask.SpeechToSpeech)]
+    [InlineData("automatic-speech-recognition", "moshi", "kyutai/stt-1b-en_fr", ModelTask.SpeechToText)]
     [InlineData(null, "gguf", null, ModelTask.Other)]
     [InlineData("tabular-classification", null, null, ModelTask.Other)]
     [InlineData(null, null, null, ModelTask.Other)]
@@ -56,6 +58,10 @@ public sealed class ModelTaskTests
 
         Assert.Equal(ModelTasks.All.Count, Enum.GetValues<ModelTask>().Length);
         Assert.Empty(ModelTasks.PipelineTags(ModelTask.Other));
+        Assert.Equal(ModelTasks.All.Count, ModelTasks.All.Distinct().Count());
+        // Declared last (enum values stay), listed with the other speech tasks.
+        Assert.Equal(ModelTasks.All.ToList().IndexOf(ModelTask.TextToSpeech) + 1, ModelTasks.All.ToList().IndexOf(ModelTask.SpeechToSpeech));
+        Assert.Equal("moshi", ModelTasks.SearchHint(ModelTask.SpeechToSpeech));
     }
 
     [Fact]

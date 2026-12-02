@@ -24,11 +24,28 @@ internal sealed class EngineAudioRecorder(IAudioDeviceProvider devices, IAudioEn
             throw new NotSupportedException(Description);
         }
 
+        return new CaptureRecording(Open(SampleRate, TimeSpan.FromSeconds(2)), encoder, path);
+    }
+
+    /// <inheritdoc/>
+    public IAudioStream StartStream(int sampleRate)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(sampleRate);
+        if (!IsAvailable)
+        {
+            throw new NotSupportedException(Description);
+        }
+
+        return new CaptureStream(Open(sampleRate, TimeSpan.FromSeconds(1)));
+    }
+
+    private IAudioInput Open(int sampleRate, TimeSpan buffer)
+    {
         var options = new AudioStreamOptions
         {
-            SampleRate = SampleRate,
+            SampleRate = sampleRate,
             Channels = 1,
-            BufferDuration = TimeSpan.FromSeconds(2),
+            BufferDuration = buffer,
             DeviceName = AudioDeviceChoice.Resolve(devices, AudioDeviceKind.Capture, settings.Current.AudioInputDevice),
         };
         IAudioInput input = devices.OpenInput(options);
@@ -42,6 +59,6 @@ internal sealed class EngineAudioRecorder(IAudioDeviceProvider devices, IAudioEn
             throw;
         }
 
-        return new CaptureRecording(input, encoder, path);
+        return input;
     }
 }

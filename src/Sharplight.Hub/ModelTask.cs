@@ -59,4 +59,10 @@ public enum ModelTask
 
     /// <summary>Other tasks (tabular, reinforcement learning, classic NLP tasks) and repositories without a task.</summary>
     Other,
+
+    /// <summary>
+    /// Spoken conversation, speech in and speech out (Kyutai's Moshi: the <c>moshi</c> library without a pipeline tag). Declared last so the values of the
+    /// earlier members stay; <see cref="ModelTasks.All"/> lists it after <see cref="TextToSpeech"/>.
+    /// </summary>
+    SpeechToSpeech,
 }

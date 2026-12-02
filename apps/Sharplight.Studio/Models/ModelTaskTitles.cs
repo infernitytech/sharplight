@@ -13,6 +13,7 @@ internal static class ModelTaskTitles
         ModelTask.VisionLanguage => "Vision-language",
         ModelTask.SpeechToText => "Speech to text",
         ModelTask.TextToSpeech => "Text to speech",
+        ModelTask.SpeechToSpeech => "Speech to speech",
         ModelTask.ImageGeneration => "Image generation",
         ModelTask.VideoGeneration => "Video generation",
         ModelTask.ImageClassification => "Image classification",

@@ -21,6 +21,11 @@ Speech to speech: Moshi (#21, docs/model-support.md section 45): new task kind `
   `SpeechConversationUpdate`, `SpeechConversationText`). Kyutai's `kyutai/moshiko-pytorch-bf16` folder (moshi package layout) imports as `moshi` (`MoshiImporter`):
   full-duplex conversation, the model's audio and its text on the input's timeline; in the verified catalog (section 3.1 of compatible-models.md).
 
+Studio: Converse page (#871, docs/studio.md "Converse"): *Audio* → *Converse* talks to a speech-to-speech model (Moshi) live from the microphone (its audio
+  played and its words shown as they arrive, a warning when the device falls behind real time) or answers a clip; the reply saves as WAV with its text.
+  Discover lists `moshi`-library repositories under the new `ModelTask.SpeechToSpeech` (Sharplight.Hub; declared after `Other`, `ModelTasks.All` lists it
+  after `TextToSpeech`).
+
 Hunyuan3D-2mv and 2.1 (#457, docs/model-support.md section 43): the importer takes `DinoImageEncoderMV` (2mv: 1 to 4 views, front / left / back / right)
   and 2.1's `HunYuanDiTPlain` denoiser (skips, MoE layers) with its GELU DINOv2-large. New `ObjectSide`, `MeshGenerationRequest.Sides` and
   `ForegroundAlphas` (`ViewAlpha(index)`), `ShapeDiffusionGraphs.ViewsDimension` / `ViewCountKey`. Studio's 3D page sends further views of a multi-view

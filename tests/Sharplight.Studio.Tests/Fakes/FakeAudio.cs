@@ -50,6 +50,20 @@ internal sealed class FakeAudio : IAudioPlayer, IAudioRecorder
 
     public IRecording Start(string path) => new FakeRecording(() => OnRecorded?.Invoke(path));
 
+    /// <summary>The last stream <see cref="StartStream"/> started (a test writes the "microphone" audio into it).</summary>
+    public FakeAudioStream? LastStream { get; private set; }
+
+    /// <summary>Raised when a live stream starts.</summary>
+    public event Action<FakeAudioStream>? StreamStarted;
+
+    public IAudioStream StartStream(int sampleRate)
+    {
+        var stream = new FakeAudioStream(sampleRate);
+        LastStream = stream;
+        StreamStarted?.Invoke(stream);
+        return stream;
+    }
+
     private sealed class FakeRecording(Action stopped) : IRecording
     {
         public Task StopAsync()

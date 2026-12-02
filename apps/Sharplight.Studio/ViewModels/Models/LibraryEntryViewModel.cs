@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using Sharplight.Package;
+using Sharplight.Runtime;
 using Sharplight.Studio.Models;
 using Sharplight.Studio.Services.Library;
 using Sharplight.Studio.Services.Maintenance;
@@ -110,8 +111,54 @@ internal sealed partial class LibraryEntryViewModel : ObservableObject
 
     /// <summary>Loaded right now (registered with the runtime, which maps the file).</summary>
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(CanPrecompile), nameof(PrecompileHint))]
+    [NotifyPropertyChangedFor(nameof(CanPrecompile), nameof(PrecompileHint), nameof(CanDefragment), nameof(DefragmentHint))]
     public partial bool IsLoaded { get; set; }
+
+    /// <summary>The model's files whose bytes lie in many small pieces on the disk (#946), once checked; empty when none are.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsFragmented), nameof(FragmentationText), nameof(FragmentationTip), nameof(CanDefragment), nameof(DefragmentHint))]
+    public partial IReadOnlyList<FileFragmentation> Fragmented { get; set; } = [];
+
+    /// <summary>A file of the model is fragmented, so it loads several times slower than the disk allows.</summary>
+    public bool IsFragmented => Fragmented.Count > 0;
+
+    /// <summary>The notice of the card: what the fragmentation costs and what to do.</summary>
+    public string FragmentationText => DescribeFragmentation(Fragmented);
+
+    /// <summary>The badge's tooltip: the file(s), their pieces and the fix.</summary>
+    public string FragmentationTip => Fragmented.Count == 0 ? ""
+        : string.Join("\n", Fragmented.Select(file => $"{System.IO.Path.GetFileName(file.Path)}: ~{file.EstimatedExtents:N0} pieces of {file.AverageExtentBytes / 1024.0:F0} KiB on average"))
+            + "\nDefragment (copy) writes a fresh copy beside the file and replaces it.";
+
+    /// <summary>Its files are being rewritten right now.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanDefragment), nameof(DefragmentHint))]
+    public partial bool IsDefragmenting { get; set; }
+
+    /// <summary>Defragment (copy) is available: a fragmented model that is not resident, precompiled or already being copied.</summary>
+    public bool CanDefragment => IsFragmented && !IsLoaded && !IsPrecompiling && !IsDefragmenting;
+
+    /// <summary>What Defragment (copy) does, or why it is unavailable.</summary>
+    public string DefragmentHint => IsDefragmenting ? "Defragmenting…"
+        : IsLoaded ? "Unload the model to defragment it: its file is mapped while the model is resident."
+        : IsPrecompiling ? "The model is being precompiled."
+        : $"Copy the fragmented file{(Fragmented.Count == 1 ? "" : "s")} to a new file beside it ({ByteFormat.Format(Fragmented.Sum(file => file.FileBytes))} must be free) and replace the original, so the model loads at the disk's speed.";
+
+    /// <summary><c>model.gguf lies in ~511,000 pieces of 9 KiB, so it loads several times slower than the disk allows. …</c></summary>
+    public static string DescribeFragmentation(IReadOnlyList<FileFragmentation> files)
+    {
+        if (files.Count == 0)
+        {
+            return "";
+        }
+
+        var first = files[0];
+        string what = files.Count == 1
+            ? $"{System.IO.Path.GetFileName(first.Path)} lies in ~{first.EstimatedExtents:N0} pieces of {first.AverageExtentBytes / 1024.0:F0} KiB on the disk"
+            : $"{files.Count} of its files lie in many small pieces on the disk ({System.IO.Path.GetFileName(first.Path)}: ~{first.EstimatedExtents:N0} pieces of {first.AverageExtentBytes / 1024.0:F0} KiB)";
+        return $"{what}, so it loads several times slower than the disk allows (files written while the disk was nearly full end up like that). "
+            + "Defragment (copy) rewrites it as one fresh copy.";
+    }
 
 
     /// <summary>Chosen in the selection mode for a bulk action.</summary>
@@ -189,7 +236,7 @@ internal sealed partial class LibraryEntryViewModel : ObservableObject
 
     /// <summary>Being precompiled right now.</summary>
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(CanPrecompile), nameof(PrecompileHint), nameof(HasPrecompileDetails))]
+    [NotifyPropertyChangedFor(nameof(CanPrecompile), nameof(PrecompileHint), nameof(HasPrecompileDetails), nameof(CanDefragment), nameof(DefragmentHint))]
     public partial bool IsPrecompiling { get; set; }
 
     /// <summary>The last precompile's summary or error, or null.</summary>
