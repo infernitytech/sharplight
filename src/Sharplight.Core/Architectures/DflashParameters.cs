@@ -88,6 +88,7 @@ internal sealed class DflashParameters
         // rows (full blocks; a speculator with shorter blocks shortens it, WellKnown.DraftBlockWindowRows).
         AttentionWindow = Window > 0 && DflashDraftHead.BlockUniformWindow(drafter) ? Window + BlockSize - 1 : Window;
         HyperConnections = StreamHyperConnectionOptions.Read(drafter, Eps);
+        RowWindow = !Causal && DflashDraftHead.RowWindow(drafter);
         if (HyperConnections is not null)
         {
             ReadHyperConnectionStages(drafter);
@@ -153,6 +154,8 @@ internal sealed class DflashParameters
         }
     }
 
+    /// <summary>The non-causal windows count from each row's own position (<see cref="DflashDraftHead.RowWindow"/>, DeepSeek-V4's stages).</summary>
+    public bool RowWindow { get; }
     /// <summary>DSpark's DeepSeek-V4 / V4.1 stages: the residual streams (<c>hyper_connections.*</c>); null for the other backbones.</summary>
     public StreamHyperConnectionOptions? HyperConnections { get; }
     /// <summary>The routed experts of the hyper-connection stages (<c>moe.*</c>).</summary>

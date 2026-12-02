@@ -37,8 +37,8 @@ row `attn_kv` + `attn_kv_a_norm`, NORM rope on the last 16 dims, sinks, de-rotat
 `attn_output_b`) and sqrt-softplus MoE (8 experts, 2 used, FFN 32, one shared expert, selection bias, weights normalized and scaled 1.5, SwiGLU
 clamp 1.5); the noise block is the raw token embeddings [pending, mask, mask]; vanilla Markov head (rank 8), confidence head, `sample_from_anchor`
 (dsv41 writes it true, dsv4 leaves it out: llama.cpp's default true), mask token 151662. dsv4: per-head query norm, the `output_hc_*` head,
-YaRN keys and a compressed rope base the drafter ignores (plain rope at rope.freq_base on ratio-0 stages), sliding window 64 (longer than the
-test contexts: llama.cpp's DSV4 block rows each count their own window, the engine counts it from the anchor), confidence bias. dsv41
+YaRN keys and a compressed rope base the drafter ignores (plain rope at rope.freq_base on ratio-0 stages), sliding window 10 (#888: shorter
+than the test contexts; llama.cpp's DSV4 block rows each count their own window, the engine's `row_window` attention too), confidence bias. dsv41
 (`hyper_connection.single_pass`): no query norm, single-pass mHC (the first stage reads stream 0, every collapse uses the previous module's
 pre weights, the last FFN's collapses the output, no head), sliding window 10 (llama.cpp: + 1, block-uniform from the anchor), so the test
 contexts run past it.
@@ -80,7 +80,7 @@ ML4_SOFTCAP = 8.0
 V4_LAYERS, HC, V4_HD, V4_ROPE, QRANK, OGROUPS, ORANK = 3, 4, 32, 16, 32, 2, 16
 EXPERTS, USED, FFE, SHARED, CLAMP, W_SCALE = 8, 2, 32, 1, 1.5, 1.5
 HC_ITERS, HC_EPS = 20, 1e-6
-V4_WINDOW = 10 if DSV41 else 64
+V4_WINDOW = 10   # shorter than the test contexts (dsv4: per-row windows, dsv41: the anchor's, #888)
 T_HIDDEN, T_LAYERS, T_HEADS, T_KV, T_HD, T_FFN, VOCAB = 64, 6, 4, 2, 16, 128, 151936
 HIDDEN, LAYERS, HEADS, KV, HD, FFN, RANK = 64, 2, 4, 2, 16, 128, 8
 TAPS = [1, 3, 5]

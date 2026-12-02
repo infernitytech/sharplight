@@ -144,10 +144,21 @@ public static class DflashDraftHead
 
     /// <summary>
     /// Whether every block row of the drafter sees its anchor's sliding window (llama.cpp's block-uniform DSpark mask: mask embeddings or
-    /// hyper-connection stages), so the window of the draft graph is widened by the block's other rows (<see cref="WellKnown.DraftBlockWindowRows"/>).
+    /// DeepSeek-V4.1's single-pass hyper-connection stages), so the window of the draft graph is widened by the block's other rows
+    /// (<see cref="WellKnown.DraftBlockWindowRows"/>). DeepSeek-V4's stages (llama.cpp <c>graph_dsv4</c>) use the standard per-row mask instead
+    /// (<see cref="RowWindow"/>).
     /// </summary>
     public static bool BlockUniformWindow(ModelSource drafter)
-        => drafter.Weight("mask_embedding.weight") is not null || drafter.Arch("hyper_connections.streams", 0) > 0;
+        => drafter.Weight("mask_embedding.weight") is not null
+           || (drafter.Arch("hyper_connections.streams", 0) > 0 && drafter.Arch("hyper_connections.lagged_collapse", false));
+
+    /// <summary>
+    /// Whether the drafter's sliding windows count from each block row's own position (llama.cpp's standard sliding-window mask of a non-causal
+    /// batch: row p sees context key k when p − k &lt; window, and every later block row): DeepSeek-V4's hyper-connection stages without the
+    /// single-pass collapse (<see cref="StandardOps.RowWindowAttribute"/>).
+    /// </summary>
+    public static bool RowWindow(ModelSource drafter)
+        => drafter.Arch("sliding_window", 0) > 0 && drafter.Arch("hyper_connections.streams", 0) > 0 && !drafter.Arch("hyper_connections.lagged_collapse", false);
 
     /// <summary>Candidates per row of the drafter's selector lattice (0 without one).</summary>
     public static int LatticeCandidates(ModelSource drafter) => drafter.Arch("selector.top_k", 0);
@@ -511,7 +522,7 @@ public static class DflashDraftHead
             var n = b.RmsNorm(input, b.Weight(l + "input_norm.weight"), p.Eps, $"dflash_noise_norm_{il}");
             var a = b.Add(n, b.Mul(contextFlag, b.Binary("Sub", g, n)), $"dflash_attn_input_{il}");
             var o = attention.Build(b, a, l, il, new CompressedKvLayerStates(states[il], null, null, null, null), pos, groupIds, Rotate, shared,
-                causal: p.Causal);
+                causal: p.Causal, rowWindow: p.RowWindow);
             x = StreamHyperConnections.Merge(b, x, o, post, mixing, hc, hidden, $"dflash_attn_residual_{il}");
 
             (var mlpPre, post, mixing) = StreamHyperConnections.Weigh(b, x, l + "mlp_hc.", hc);
