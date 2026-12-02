@@ -7,4 +7,6 @@ namespace Sharplight.Studio.ViewModels.Classify;
 /// <param name="ZeroShot">Options of zero-shot classification.</param>
 /// <param name="Token">Options of token classification.</param>
 /// <param name="TopK">How many labels the result lists (0: all).</param>
-internal sealed record ClassifyOptions(TextClassificationOptions Text, ZeroShotClassificationOptions ZeroShot, TokenClassificationOptions Token, int TopK);
+/// <param name="Entities">Options of entity extraction.</param>
+internal sealed record ClassifyOptions(TextClassificationOptions Text, ZeroShotClassificationOptions ZeroShot, TokenClassificationOptions Token, int TopK,
+    EntityExtractionOptions Entities);

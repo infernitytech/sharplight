@@ -53,6 +53,8 @@ JSON, schema version 1. The JSON schema is `catalog/verified-models.schema.json`
       "companions": [
         { "id": "t5xxl", "role": "text-encoder-2", "label": "T5-XXL encoder (Q8_0)", "repository": "city96/t5-v1_1-xxl-encoder-gguf",
           "revision": "...", "include": ["t5-v1_1-xxl-encoder-Q8_0.gguf"], "primary": "...", "files": [ ... ] }
+        // "intoVariantFolder": true puts a companion's files into the variant's folder instead of passing them in the role,
+        // "besideVariantFolder": true into a sibling folder named like the companion's repository (GLiNER's backbone tokenizer)
       ],
       "referencePrecision": "BF16",   // optional: what the variants' quality is relative to (BF16, or the release format: MXFP4)
       "verification": { "reference": "diffusers", "summary": "...", "providers": ["CPU", "Vulkan"], "date": "2026-11-15", "tests": [] },
@@ -134,6 +136,8 @@ conversion was not run through the installer (the Wan 2.1 umT5 files were not av
   a sha256 or git oid each) and a primary path that is a listed file or a directory of one;
 - formats and roles known, companion ids unique, every companion used by a variant and every variant's companions defined; a companion
   that goes into the variant's folder has no file of the same path as the variant's;
+  a companion beside the variant's folder (`besideVariantFolder`: a sibling folder named like the companion's repository, for importers that
+  look for a companion there, GLiNER's backbone tokenizer) is not also `intoVariantFolder` and its folder name differs from the variant's;
 - a variant `level` is verified or partial and not above the entry's; a partial variant of a verified entry has a `verification` note;
   `quality` is a known tier.
 - (catalog tool `validate` only) `updated` is not older than the latest verification date: set it to the day of every change, since

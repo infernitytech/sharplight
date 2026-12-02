@@ -123,8 +123,8 @@ public sealed class ModelHostManagerTests
     {
         using var services = TestServices.Create(new FakeLoaderFactory(new FakePool("gpu:0", GiB)), _ => { });
         var manager = services.GetRequiredService<IModelHostManager>();
-        // The built-in task factory needs a task kind.
-        Assert.Throws<ArgumentException>(() => manager.Register(new HostedModelOptions { Name = "t", Path = "/m.slm", Kind = ModelKind.Task }));
+        // A task model without a task kind registers: the built-in task factory detects the kind from the loaded graphs (#833).
+        manager.Register(new HostedModelOptions { Name = "t", Path = "/m.slm", Kind = ModelKind.Task });
         Assert.Throws<ArgumentException>(() => manager.Register(new HostedModelOptions { Name = "", Path = "/m.slm" }));
     }
 

@@ -38,6 +38,7 @@ public sealed class NavigationTests
         { ModelKinds.TextClassification, "text", "Classify" },
         { ModelKinds.ZeroShotClassification, "text", "Classify" },
         { ModelKinds.TokenClassification, "text", "Classify" },
+        { ModelKinds.EntityExtraction, "text", "Classify" },
         { ModelKinds.ImageGeneration, "images", "Generate" },
         { ModelKinds.ImageClassification, "images", "Vision" },
         { ModelKinds.ImageEmbedding, "images", "Vision" },
