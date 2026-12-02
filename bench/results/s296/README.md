@@ -11,3 +11,4 @@ Commands (Mac mini, Apple M6, 16 GB):
     MODES="dict long" ./serve_and_request.sh $SL s1 18729 --slots 1
     MODES=dict ./serve_and_request.sh $SL s4 18729 --slots 4                 # and --slots 4 --kv-tokens 16K
     MODES=long ROUNDS=1 ./serve_and_request.sh $SL sess 18729 --slots 1 --no-prefix-cache   # SessionBatchDecoder (decode A/B)
+    MODES=long ./serve_and_request.sh $SL s1 18755 --slots 1               # #755: kept window of #745 (log: "166 blocks, 2 full windows")
