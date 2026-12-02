@@ -14,6 +14,8 @@ namespace Sharplight.Architectures;
 /// heads,head_dim,norm_eps,sliding_window,rope_base,quantizers,semantic_quantizers,upsample_rates,upsampling_ratios}</c> for the decoder. Weights: the Mimi encoder's canonical names
 /// (<c>encoder.layers.{n}</c>, <c>encoder_transformer</c>, <c>downsample.weight</c>, <c>quantizer.{semantic,acoustic}</c>) and the decoder's <c>decoder.quantizer.{first,rest}.{input_proj,output_proj}.weight</c>,
 /// <c>decoder.quantizer.{first,rest}.layers.{q}.embed</c>, <c>decoder.pre_conv</c>, <c>decoder.pre_transformer</c>, <c>decoder.upsample.{i}.{0,1}</c> and <c>decoder.decoder.{n}</c>.
+/// A snake's parameters are <c>.alpha</c> / <c>.beta</c> (logarithms, the checkpoint's) or <c>.alpha_exp</c> / <c>.beta_inverse</c> (e^alpha and 1 / (e^beta + 1e-9), as llama.cpp's
+/// GGUF converter folds them; <c>Qwen3TtsGenGgufMapping</c>).
 /// </remarks>
 public sealed class Qwen3TtsCodecAdapter : IModelAdapter
 {

@@ -192,7 +192,13 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   llama.cpp's GGUF pair (#737, `PocketTtsGgufTests`): `~/models/tts/pocket-tts-gguf` (HEAD bf062c6 `convert_hf_to_gguf.py --outtype f32 [--mmproj]` in `~/venvs/diffusers`,
   `PYTHONPATH=gguf-py`) with `llamacpp-ref/` (`llama-tts --temp 0 -ctk f32 -ctv f32 -fa off`; an f16 KV cache alone moves temperature-0 audio by 0.5 relative RMS, so
   compare frame counts, first frames and loudness, not whole waveforms); artifact `models/pocket-tts-gguf-issue-737.tar.gz` (into `~/models/tts`). Speech gen projectors share `clip` with vision mmprojs: `ClipGgufMapping.ForLayout` routes them,
-  `GgufImporter.FindCompanions` finds them beside the text GGUF (`s_genProjectors`).
+  `GgufImporter.FindCompanions` finds them beside the text GGUF (`s_genProjectors`; of several pairs in one folder, the projector name sharing the longest prefix).
+- Qwen3-TTS GGUF pair (#821, `Qwen3TtsGgufTests`, docs/model-support.md 12): `~/models/tts/qwen3-tts-gguf` (0.6B CustomVoice + Base, b12774 `convert_hf_to_gguf.py
+  --outtype f32 [--mmproj]`; the CustomVoice mmproj needs `tools/qwen3-tts-gguf/convert_qwen3tts_mmproj.py`, llama.cpp's converter expects a speaker encoder) with
+  `llamacpp-ref/` (README there: llama-tts codes logged by a local patch); artifact `models/qwen3-tts-gguf-issue-821.tar.gz` (into `~/models/tts`). llama-tts's qwen3tts
+  code predictor ignores `--temp` (samples at 1 from the top k): only `--top-k 1` is deterministic. Greedy 0.6B Qwen3-TTS without a built-in speaker settles into
+  near silence in both engines — compare codes, not audio. The text GGUF's text rows are already projected (`qwen3_tts.text_rows.weight`); the mmproj's `codec.*`
+  weights are split off into the codec source by `Qwen3TtsAdapter.Combine`.
 - Moshi / speech-to-speech (#21, docs/model-support.md section 45): kind `speech-to-speech`, `ISpeechConversation` (`MoshiImporter` → `MoshiAdapter` →
   `MoshiConversation`). On 68a2a82ba96a: `~/models/s2s/moshiko-pytorch-bf16` (15 GB), `tiny-moshi` (`tools/make-tiny-moshi.py`) and their references
   `moshiko-ref` / `tiny-moshi-ref` (`tests/Sharplight.TextToSpeech.Tests/tools/make_moshi_reference.py`; torch from `~/venvs/diffusers-cuda` with
@@ -330,6 +336,11 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   #814: the same drafter in Mistral's native form (`params.json` + `consolidated*.safetensors`, `MistralDsparkHfMapping`; the importer takes the
   `params.json` file or a folder without `config.json`); `tools/mk_tiny_dspark_mistral_format.py` writes it from the mistral4 GGUF and converts it with
   llama.cpp's own `--mistral-format --dspark` (no mistral_common needed: the script patches the tokenizer step); artifact `models/tiny-dspark-mistral4-native-issue-814.tar.gz`.
+  #877: the target from HF (`LatentDecoderHfMapping.MistralLarge4.cs`): the release ships only native consolidated shards, which its config.json names
+  (`transformers_weights`), so the mapping reads native names (`layers.N.attention.wq`, `experts.E.w1`, `lerope.alpha`) like transformers' ones. Tiny
+  assets `tests/Sharplight.Families.Tests/tools/mk_tiny_mistral_large4_hf.py` (Mac mini `~/venvs/diffusers`, transformers 5.25; writes both forms, the
+  transformers reference and llama.cpp's `--mistral-format` GGUF), artifact `models/tiny-mistral-large4-hf-issue-877.tar.gz` (into `~/models`). Tiny
+  indexers need enough heads (16 there): with 4, ReLU'd scores tie at exactly 0 and torch's top-k breaks the ties differently from llama.cpp.
   #878: speculators' YaRN drafter for Mistral Small 4 (shanjiaz/dspark-mistral-small-119b: `DSparkDraftModel`, qwen3 layer config, 5 sliding
   layers, YaRN 128) goes through `DflashHfMapping`, which sets `rope.attention_scale` for YaRN as the GGUF path does; tiny copy + llama.cpp conversion
   `tests/Sharplight.Families.Tests/tools/mk_tiny_dspark_speculators_yarn.py`, artifact `models/tiny-dspark-speculators-yarn-issue-878.tar.gz` (into `~/models`).
@@ -779,8 +790,8 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   `bench/results/s310/gemm.sh` (`GemmThroughputTests`, explicit). Run benchmarks with `-parallel none` (the bench filters stderr: a pipeline
   that fails to build falls back to the SIMT kernels with an `[mtl] fallback` line, seen as other checksums at ~2.9 TFLOPS).
   The single-buffer K loop (`GEMM_TM`, `SG_DB=0`) loads and stores each group in turn (`sg_load_stage`): fetching the whole step into registers
-  first (`sg_fetch` + `sg_stage`, the double-buffered form's order) cost the M6's `GEMM_TM` launches ~20 % (#909, benchmarks §321).
-  Bisect Metal prefill with one worktree per commit (`bench/results/s321/ab.sh`); worktrees under `/tmp` fail to build the CLI (`Sharplight.Hub` not found), use `~`.
+  first (`sg_fetch` + `sg_stage`, the double-buffered form's order) cost the M6's `GEMM_TM` launches ~20 % (#909, benchmarks §322).
+  Bisect Metal prefill with one worktree per commit (`bench/results/s322/ab.sh`); worktrees under `/tmp` fail to build the CLI (`Sharplight.Hub` not found), use `~`.
   On CI (#893) `read_ci_results.py --tests` shows such lines as `mtl-fallback <suite>` warnings (metal-unit-tests always has one, its
   deliberate gemm_sg failure) and the metal job's prefill as `metal-bench` / `metal-async` notices (the `metal-bench` job runs on `macos/metal-*` only).
   The first CI run with #788 (#900) was green but had 20-25 % less Qwen2.5-0.5B prefill on the M1 VM than the runs before (decode unchanged).
@@ -1330,7 +1341,7 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   `RowInvariantRows` that fused-bias launch uses `MV_FMA_CHAIN` like the buckets (`RowInvarianceTests.SharedInputBiasMatMul`).
   CUDA C++ split-K matvecs (`matvec_sk`, `matvec_sk_multi` members) sum all of a thread's accumulators in one transposed xor butterfly
   (`mv_wave_sums`, `MV_XSUM`, #77, benchmarks §238): bit-identical to Slang's CUDA `WaveActiveSum` per value, 4-row verification steps
-  9-12 % faster on Qwen3-8B (27B on the RTX PRO 6000: 6-8 %, still 11 % behind the skinny GEMM for FP8 at 4 rows, #508 §277, #604); `SHARPLIGHT_MV_XSUM=0` off. A new reduction there must keep each value's pairwise tree (offsets 16 .. 1).
+  9-12 % faster on Qwen3-8B (27B on the RTX PRO 6000: 6-8 %, #508 §277); `SHARPLIGHT_MV_XSUM=0` off. Their 2-8-row buckets then take 4 output rows per workgroup (dual pairs 2; `InvariantSplitKMatvecRows`, #604 §321): x is re-read per workgroup and no longer fits in L1 at K = 17408 (27B FP8 4-row step -12 %, level with the skinny GEMM; `SHARPLIGHT_CUDA_MV_INVARIANT_ROWS=0` off). What is left of the gap is launch overlap: the plain compile gains 1.25 ms from concurrent launches, the buckets 0.5. A new reduction there must keep each value's pairwise tree (offsets 16 .. 1).
   Vulkan on NVIDIA Blackwell does the same (feature `subgroup_sum_tree`, #510, benchmarks §283: MTP k = 3 on the 27B +9-10 %) with offsets 1 .. 16, the tree
   NVIDIA and RADV give `WaveActiveSum`, and the explicit `dot8_dual` sum for gate / up pairs (code next to the butterfly changes how the compiler contracts
   the plain one). Byte-identical to `SHARPLIGHT_MV_XSUM=0`; `RowInvarianceTests` checks it per case. Ada / RADV stay off (unchecked).

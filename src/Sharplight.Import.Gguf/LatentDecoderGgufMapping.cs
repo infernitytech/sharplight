@@ -180,8 +180,9 @@ internal sealed partial class LatentDecoderGgufMapping : IGgufArchitectureMappin
         int groups = g.Int("expert_group_count", defaultGroups);
         md[a + "moe.group_count"] = groups;
         md[a + "moe.group_used_count"] = g.Int("expert_group_used_count", g.Has("expert_group_count") || defaultGroups == 1 ? groups : DeepSeekV3GroupsUsed);
-        // Mistral 4 scores its groups by the two best softmax scores as llama.cpp does; DeepSeek-V2's softmax groups use their best score.
-        md[a + "moe.group_score"] = sigmoid || g.GgufArchitecture == "mistral4" ? "top2_sum" : "max";
+        // Mistral 4 / Large 4 score their groups by the two best softmax scores (transformers' Mistral4TopkRouter, as llama.cpp does for Mistral 4);
+        // DeepSeek-V2's softmax groups use their best score.
+        md[a + "moe.group_score"] = sigmoid || g.GgufArchitecture is "mistral4" or "mistral-large4" ? "top2_sum" : "max";
     }
 
     // DeepSeek-V3's group-limited routing (HF config n_group / topk_group of DeepSeek-V3, R1, V3.1).
