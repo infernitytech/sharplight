@@ -3,6 +3,7 @@ using Sharplight.Cuda;
 using Sharplight.Llm.Serving;
 using Sharplight.Llm;
 using Sharplight.Runtime;
+using Sharplight.Tasks;
 using Sharplight.Vulkan;
 
 namespace Sharplight.Families.Tests;
@@ -35,14 +36,15 @@ public sealed class SpeculativeRowInvarianceTests
         var cpu = new CpuProvider();
         using var cpuDevice = cpu.OpenDevice(cpu.GetDevices()[0]);
         using var gpu = onGpu ? OpenGpu() : null;
-        using var model = LlmModel.Load(TestHost.Loader, path, new LlmLoadOptions
+        using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions
         {
+            ModelPath = path,
             Devices = [new DeviceSlot { Device = gpu ?? cpuDevice }],
             Fallback = gpu is null ? null : new DeviceSlot { Device = cpuDevice },
             ContextLength = 256,
             MaxBatchTokens = 64,
             DeviceSampling = false,
-        });
+        }));
         var decoder = model.CreateBatchDecoder(1, maxLogitsRows: Rows, draftTokens: Rows - 1);
         int[] prompt = [11, 22, 33, 44, 55, 66, 77, 88, 99, 111, 222, 333];
         int[] tokens = [1234, 2345, 3456, 4567];

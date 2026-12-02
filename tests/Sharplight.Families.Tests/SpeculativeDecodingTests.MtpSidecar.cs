@@ -4,6 +4,7 @@ using Sharplight.Llm;
 using Sharplight.Models;
 using Sharplight.Llm.Serving;
 using Sharplight.Runtime;
+using Sharplight.Tasks;
 using Sharplight.Vision;
 
 namespace Sharplight.Families.Tests;
@@ -28,7 +29,7 @@ public partial class SpeculativeDecodingTests
         try
         {
             Split(ModelPath, trunk, sidecar, name => !name.StartsWith("mtp.", StringComparison.Ordinal));
-            var error = Assert.Throws<NotSupportedException>(() => LlmModel.Load(TestHost.Loader, sidecar, new LlmLoadOptions { Devices = [] }));
+            var error = Assert.Throws<NotSupportedException>(() => new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions { ModelPath = sidecar, Devices = [] })));
             Assert.Contains($"'{AuxiliaryRoles.Draft}' auxiliary source", error.Message, StringComparison.Ordinal);
 
             var whole = await DraftProposals(ModelPath, vulkan, new Dictionary<string, string>());
@@ -51,10 +52,11 @@ public partial class SpeculativeDecodingTests
     private static async Task<List<string>> DraftProposals(string modelPath, bool vulkan, IReadOnlyDictionary<string, string> auxiliary)
     {
         using var device = OpenDevice(vulkan);
-        using var model = LlmModel.Load(TestHost.Loader, modelPath, new LlmLoadOptions
+        using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions
         {
+            ModelPath = modelPath,
             Devices = [new DeviceSlot { Device = device }], ContextLength = 512, MaxBatchTokens = 64, DeviceSampling = false, Auxiliary = new Dictionary<string, string>(auxiliary),
-        });
+        }));
         var decoder = model.CreateBatchDecoder(Slots, maxLogitsRows: Slots * (Drafts + 1), draftTokens: Drafts);
         var recorder = new RecordingSpeculator(model.CreateMtpSpeculator(Slots, Drafts));
         int[][] prompts = [[11, 22, 33, 44, 55, 66], [101, 202, 303, 404], [7, 8, 9, 7, 8, 9, 7, 8]];

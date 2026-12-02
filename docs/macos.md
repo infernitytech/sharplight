@@ -1353,7 +1353,7 @@ large reads; each file was evicted from the page cache with `msync(MS_INVALIDATE
   (APFS's delayed allocation gives 8 MB extents), so our sequential downloaders (`FileTransfer`, `PackageDownloader`) are not
   suspected. A model file that loads far below the disk's speed with `SHARPLIGHT_LOAD_TIMING`'s `file reads` may be fragmented. Copying it
   to a new file on a volume with free space fixes it.
-- **Fragmentation warning (#938, Linux #947).** Every model load from a path (`ModelLoader.Load`, so `LlmModel.Load` / `TaskModel.Load`, the
+- **Fragmentation warning (#938, Linux #947).** Every model load from a path (`TaskModel.Load`, the
   CLI, hosting, Studio) starts `ModelFileFragmentation.StartCheck` on a thread-pool thread: the model's files of at least 1 GB (a folder's
   largest 16, two levels deep, links followed; auxiliary files too) get their extents counted over the first GiB (physically contiguous
   neighbours count as one, at most 250 ms per file). Pieces averaging under 128 KiB (`FileFragmentation.MinAverageExtentBytes`; 1 MiB before

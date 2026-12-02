@@ -5,6 +5,7 @@ using Sharplight.Models;
 using Sharplight.Package;
 using Sharplight.Runtime;
 using Sharplight.Shaders;
+using Sharplight.Tasks;
 using Sharplight.Vulkan;
 
 namespace Sharplight.Families.Tests;
@@ -77,12 +78,13 @@ public sealed class WindowKvPrecompileTests : IDisposable
         // The offline PTX serves a load on the live GPU: nothing is compiled (the user kernel cache is off).
         using var opened = cuda.OpenDevice(device.Info, new DeviceOptions { UseCompilationCache = false });
         int before = SlangCompiler.Statistics.Compiled;
-        using var model = LlmModel.Load(TestHost.Loader, package, new LlmLoadOptions
+        using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions
         {
+            ModelPath = package,
             Devices = [new DeviceSlot { Device = opened }],
             ContextLength = PrecompileOptions.DefaultContextLength,
             MaxBatchTokens = BatchTokens,
-        });
+        }));
         using var session = model.CreateSession();
         Assert.Equal(0, SlangCompiler.Statistics.Compiled - before);
         Assert.NotNull(session.Compiled.Graph.TryInput(InputRole.KvWindowBlockTable));

@@ -3,6 +3,7 @@ using Sharplight.Cuda;
 using Sharplight.Llm;
 using Sharplight.Models;
 using Sharplight.Runtime;
+using Sharplight.Tasks;
 using Sharplight.Vulkan;
 
 namespace Sharplight.Families.Tests;
@@ -169,11 +170,12 @@ public class LogprobReferenceTests
         var slot = new DeviceSlot { Device = provider.OpenDevice(info) };
         // The test owns the device (models do not): disposed after the model, so no device outlives the test.
         using var device = slot.Device;
-        using var model = LlmModel.Load(TestHost.Loader, path, new LlmLoadOptions
+        using var model = new LlmModel(TaskModel.Load(TestHost.Loader, new LlmLoadOptions
         {
+            ModelPath = path,
             Devices = [slot], ContextLength = 256, MaxBatchTokens = 64,
             DisabledFeatures = kind == Device.Cuda && c.CudaDisabled is { } disabled ? new HashSet<string>(disabled) : new HashSet<string>(),
-        });
+        }));
         using var session = model.CreateSession(WellKnown.DecodeGraph);
         var logits = session.Process(model.Tokenizer.Encode(c.Prompt, addSpecial: true, parseSpecial: false));
         double max = logits.Max();
