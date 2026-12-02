@@ -136,6 +136,7 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   `AudioFeatureExtractors.Create` callers stay on the host. Whole-recording steps (Whisper clamp, per-channel norm) run on the host in
   `LogMelSpectrogram.Finish`; keep host and graph forms in step when adding log-mel options. Tests: `GraphLogMelSpectrogramTests` (no assets).
   Its power spectrum is one dense Mul of the [re, im] pairs into a mel MatMul over a column-doubled filter bank (#884, benchmarks §301.2).
+  The GPU `Dft` (`GraphLowerer.Signal.cs`) is a direct f32 sum: keep its quadrant-reduced twiddle and Kahan sums, Metal misses Whisper's bound without either (#818, §301.3).
 - Whisper on GPUs (#939, benchmarks §326): dense Conv1d from 16 output rows lowers to an im2col copy + the matmul kernels (`LowerConv1dGemm`,
   `SHARPLIGHT_CONV1D_GEMM_MIN_ROWS`; the direct kernel took 0.5 s of large-v3-turbo's encoder on the M6); bidirectional / cross attention of ≤ 4
   query rows splits its keys like decode attention (`SplitFullAttention`, `SHARPLIGHT_ATTN_SPLIT_FULL=0`); audio encoders whose projections are
@@ -166,7 +167,7 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   opencv-python-headless); `PaddleOcrTests`, `TextDetectionPostProcessingTests` (fixtures from `tests/Sharplight.Vision.Tests/tools/make_text_detection_fixtures.py`).
   Server detector (#804): `pp_ocr_det.backbone` `hgnet_v2` → LKPAN + PFHead in `PpOcrAdapter.DetectorBuilder`; the Mac mini has both server checkpoints in `~/models/vision` (`~/venvs/diffusers` has transformers 5.25 with `pp_ocrv5_server_det`).
   PP-OCRv6 recognizers (#859): `pp_ocrv6_{tiny,small}_rec` → `pp_ocr_rec` on `PpLcNetV4Backbone` (heads `svtr_v6` / `conv` by metadata `pp_ocr_rec.head`); weights and refs
-  on the Mac mini (`~/models/vision/PP-OCRv6_*_rec_safetensors`, `tools/paddleocr-reference.py` with `~/venvs/diffusers` reuses the existing PNGs; artifact `refs/ppocr-v6-rec-refs-issue-859.tar.gz`, into `~/models/vision`). PP-OCRv6 detectors (#860 / #861) reuse the backbone.
+  on the Mac mini (`~/models/vision/PP-OCRv6_*_rec_safetensors`, `tools/paddleocr-reference.py` with `~/venvs/diffusers` reuses the existing PNGs; artifact `refs/ppocr-v6-rec-refs-issue-859.tar.gz`, into `~/models/vision`). PP-OCRv6 small / tiny detectors (#860): `pp_ocrv6_small_det` → `pp_ocr_det` with `backbone` `pp_lcnet_v4` and `neck` `rse_fpn_dw` (`PpOcrHfWeights.LcNetV4Metadata` / `ValidateLcNetV4` are shared with the recognizer); their checkpoints and refs are on the Mac mini too (artifact `refs/ppocr-v6-det-refs-issue-860.tar.gz`); medium: #861.
   Text-line orientation (#806): `pp_lcnet` → `pp_lcnet_cls` (`PpLcNetClassifierAdapter`, weights `cls.*`), merged by `PpOcrPairAdapter` as auxiliary `text-line-orientation`
   (auto-found: a sibling `*textline_ori*` folder / HF cache repo); references `tools/paddleocr-textline-ori-reference.py` (Mac mini venv `~/venvs/diffusers` + torchvision).
   DPT variants (#724): `dpt-hybrid-midas` / `dpt-dinov2-small-nyu` ship only `pytorch_model.bin` on main; use the Hub bot's safetensors (catalog revisions).
@@ -639,6 +640,10 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   named like its repository; `ModelPuller`), Studio's Classify page has an *Entity extraction* mode, hosted `task` models without `task` detect
   `entity-extraction` / `token-classification` by graph (`TaskKindClients.DetectTaskKind`). The Mac mini has gliner_medium / _large + backbones in
   `~/models/hf/gliner` and gliner 0.2.30 in `~/venvs/gliner-pkgs` (`PYTHONPATH=~/venvs/gliner-pkgs ~/venvs/diffusers/bin/python make_gliner_reference.py ...`).
+  Bi-encoders (#832, section 44.1): label encoder in the checkpoint → `gliner.labels.*` weights + metadata, graph `encode_entity_types`,
+  `extract_entities` takes `type_embeddings` [64, D]; no LSTM for bi-encoders (gliner never runs it); `IEntityExtractor.PrepareEntityTypesAsync`
+  caches type embeddings. fedora-blackwell has the venv `~/venvs/gliner` too; run the reference script from `~/models/hf/gliner` (the tiny
+  bi-encoder names its label encoder by folder); gliner-bi-small-v1.0 needs `all-MiniLM-L6-v2` as a sibling folder.
 - AQLM stays codebook-quantized (#186, benchmarks §243): `WeightInfo.Codebook` (codes / codebooks / scales) next to the dense fallback bytes;
   `GraphBuilder.MatMul` emits `CodebookMatMul` for such weights (CPU `CodebookMatMulOp`, GPU `codebook.slang`: one kernel per tile of 1-8 rows, no branch per row, rows byte-equal to single-row products, #518 §243.4; from 9 rows `codebook_decode` writes the dense f16 weight into arena scratch for the dense GEMMs (`MatMulPlan.GemmOnly`), CPU from 24 rows panels through `MatMulOp`'s `WeightRowDecoder`, #519 §243.5. Never round through `f16tof32(f32tof16(v))` in a kernel: RADV drops it, use `cb_round`). Views that change the shape,
   row slices, stacks and concatenations drop the form (dense products); a new `new WeightInfo { ... }` copy of an importer weight must carry
@@ -964,6 +969,9 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   `GetMemoryInfo().Usage` (`currentAllocatedSize`), not `phys_footprint`, which leaves out wired file pages.
   Studio (#946) badges such library models and offers *Defragment (copy)* (`IModelMaintenance.DefragmentAsync`): never `File.Copy` for it, .NET clones on APFS
   and the clone keeps every extent; tests fake the measurement through `IFragmentationProbe`.
+- Against vLLM (#1020, benchmarks §329 = current gap table and open follow-ups): vLLM 0.33 is in `~/.venvs/vllm` on fedora-blackwell only.
+  `bench/s234_gate.sh gap|serve <out>` runs `s42_gap.sh` / `s16_serve.sh` for both engines gated on foreign SM use of the measured GPU
+  (`MODELS` = table names or `name=checkpoint-dir` pairs, `VLLM_ARGS` / `VLLM_SERVE_ARGS` / `SL_SERVE_ARGS`, `CONCS`, `PMON_GPU`); compare within one gated hold, never across days.
 - CUDA f16 prompt GEMM (`gemm_f16_native.cu`, #500, benchmarks §270): tensor copies (`H_TMA`, from 9.0; `SHARPLIGHT_NATIVE_F16_TMA=0` for
   `cp.async`) with a stage released and refilled right after the last `ldmatrix` of its K step (tensor copies alone -4.5 %, with the early release
   -8 % in the prototype), bit-identical to `cp.async` per tile configuration. The tile choice uses its own speeds (`s_nativeF16TmaSpeed`, fitted on the RTX

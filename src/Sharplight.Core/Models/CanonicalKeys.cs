@@ -154,6 +154,13 @@ public static class CanonicalKeys
     /// How a GLiNER model splits text into words (string): "whitespace" (the regex <c>\w+(?:[-_]\w+)*|\S</c>, GLiNER's WhitespaceTokenSplitter).
     /// </summary>
     public const string GlinerWordSplitter = "gliner.word_splitter";
+    /// <summary>
+    /// Prefix of the label encoder of a GLiNER bi-encoder (gliner's <c>labels_encoder</c>, e.g. a MiniLM sentence encoder): its canonical
+    /// <c>encoder.*</c> hyper-parameters and <c>tokenizer.*</c> keys are stored below this prefix, its weights too (<c>gliner.labels.token_embedding.weight</c>,
+    /// <c>gliner.labels.layers.0.…</c>). A model with these keys reads entity types through the label encoder instead of the <c>&lt;&lt;ENT&gt;&gt;</c>
+    /// prompt (see <see cref="WellKnown.EncodeEntityTypesGraph"/>).
+    /// </summary>
+    public const string GlinerLabelsPrefix = "gliner.labels.";
 
     /// <summary>Pooling an embedding model was trained with: "mean", "cls", "last" or "none" (string).</summary>
     public const string EmbeddingPooling = "embedding.pooling";

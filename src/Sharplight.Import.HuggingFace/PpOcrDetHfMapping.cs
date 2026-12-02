@@ -10,8 +10,9 @@ namespace Sharplight.Import.HuggingFace;
 /// <summary>
 /// Hugging Face PP-OCRv5 text detectors (PaddlePaddle's <c>*_safetensors</c> repositories) → canonical <c>pp_ocr_det</c> (documented on
 /// <see cref="PpOcrAdapter"/>), weights under <c>det.</c>: <c>pp_ocrv5_mobile_det</c> (#725; PP-LCNetV3 + RSE-FPN + DB head, the PP-LCNetV3 layers folded into one
-/// convolution each by <see cref="PpOcrHfWeights"/>) and <c>pp_ocrv5_server_det</c> (#804; HGNetV2 + LKPAN with intraclass blocks + PFHead, the three
-/// parallel convolutions of each intraclass stage summed into one). The stem's input channels are reversed, because transformers' processor hands the model
+/// convolution each by <see cref="PpOcrHfWeights"/>), <c>pp_ocrv5_server_det</c> (#804; HGNetV2 + LKPAN with intraclass blocks + PFHead, the three
+/// parallel convolutions of each intraclass stage summed into one) and <c>pp_ocrv6_small_det</c> (#860; PP-OCRv6 small and tiny: PP-LCNetV4 + the RSE-FPN
+/// whose input convolutions are depthwise k x k (<c>dilated_kernel_size</c>, no dilation) + pointwise to a quarter of the channels + residual SE, the mobile DB head). The stem's input channels are reversed, because transformers' processor hands the model
 /// BGR planes while the graph takes RGB. The recognizer is found as companion: the sibling folder whose name has <c>_rec</c> for <c>_det</c> (also across
 /// Hugging Face cache folders).
 /// </summary>
@@ -21,7 +22,7 @@ internal sealed partial class PpOcrDetHfMapping : IHfArchitectureMapping
     public string Architecture => PpOcrAdapter.DetectorArchitecture;
 
     /// <inheritdoc/>
-    public IReadOnlyList<string> ModelTypes { get; } = ["pp_ocrv5_mobile_det", "pp_ocrv5_server_det"];
+    public IReadOnlyList<string> ModelTypes { get; } = ["pp_ocrv5_mobile_det", "pp_ocrv5_server_det", "pp_ocrv6_small_det"];
 
     /// <inheritdoc/>
     public bool NeedsTokenizer => false;
@@ -32,6 +33,13 @@ internal sealed partial class PpOcrDetHfMapping : IHfArchitectureMapping
         if (c.ModelType == "pp_ocrv5_server_det")
         {
             foreach (var problem in ValidateServer(c))
+            {
+                yield return problem;
+            }
+        }
+        else if (c.ModelType == "pp_ocrv6_small_det")
+        {
+            foreach (var problem in ValidateV6(c))
             {
                 yield return problem;
             }
@@ -50,6 +58,43 @@ internal sealed partial class PpOcrDetHfMapping : IHfArchitectureMapping
     private static readonly string[] s_intraclassDirections = ["symmetric_conv_long", "vertical_long_to_small_conv", "horizontal_small_to_long_conv"];
 
     private static readonly string[] s_intraclassRatios = ["longratio", "midratio", "shortratio"];
+
+    private static IEnumerable<string> ValidateV6(HfConfig c)
+    {
+        string? t = c.ModelType;
+        if (PpOcrHfWeights.Backbone(c) is not { } backbone || backbone.GetProperty("model_type").GetString() != "pp_lcnet_v4")
+        {
+            yield return $"{t}: only the PP-LCNetV4 backbone is supported.";
+            yield break;
+        }
+
+        foreach (var problem in PpOcrHfWeights.ValidateLcNetV4(t, backbone))
+        {
+            yield return problem;
+        }
+
+        int levels = backbone.TryGetProperty("out_indices", out var indices) ? indices.GetArrayLength() : 4;
+        if (levels != 4)
+        {
+            yield return $"{t}: the RSE-FPN neck takes four backbone blocks, not {levels}.";
+        }
+
+        if ((c.GetInt("dilated_kernel_size") ?? 7) % 2 != 1)
+        {
+            yield return $"{t}: the neck's dilated_kernel_size must be odd.";
+        }
+
+        if (c.Root.TryGetProperty("kernel_list", out var kernels) && (kernels.GetArrayLength() != 3 || kernels[0].GetInt32() % 2 != 1 || kernels[1].GetInt32() != 2 || kernels[2].GetInt32() != 2))
+        {
+            yield return $"{t}: the head's kernel_list must be [odd, 2, 2].";
+        }
+
+        string mode = Interpolation(c);
+        if (mode != "nearest")
+        {
+            yield return $"{t}: only nearest upsampling is supported, not '{mode}'.";
+        }
+    }
 
     private static IEnumerable<string> ValidateServer(HfConfig c)
     {
@@ -158,8 +203,17 @@ internal sealed partial class PpOcrDetHfMapping : IHfArchitectureMapping
             return md;
         }
 
-        md[a + "backbone"] = "pp_lcnet_v3";
-        md[a + "backbone.layers"] = PpOcrHfWeights.LcNetLayout(backbone);
+        if (c.ModelType == "pp_ocrv6_small_det")
+        {
+            PpOcrHfWeights.LcNetV4Metadata(backbone, a, md);
+            md[a + "neck"] = "rse_fpn_dw";
+        }
+        else
+        {
+            md[a + "backbone"] = "pp_lcnet_v3";
+            md[a + "backbone.layers"] = PpOcrHfWeights.LcNetLayout(backbone);
+        }
+
         md[a + "backbone.feature_blocks"] = backbone.TryGetProperty("out_indices", out var indices)
             ? string.Join(',', indices.EnumerateArray().Select(i => (i.GetInt32() - 1).ToString(CultureInfo.InvariantCulture)))
             : "1,2,3,4";
@@ -171,7 +225,14 @@ internal sealed partial class PpOcrDetHfMapping : IHfArchitectureMapping
     public IReadOnlyDictionary<string, WeightInfo> MapWeights(HfConfig c, IReadOnlyDictionary<string, SafetensorsTensor> tensors, HuggingFaceImportOptions options)
     {
         var weights = new PpOcrHfWeights(tensors, (float)(c.GetDouble("batch_norm_eps") ?? 1e-5));
-        weights.LcNet("model.backbone.encoder.", "det.backbone.", reverseStemChannels: true);
+        if (c.ModelType == "pp_ocrv6_small_det")
+        {
+            weights.LcNetV4("model.backbone.encoder.", "det.backbone.", reverseStemChannels: true);
+        }
+        else
+        {
+            weights.LcNet("model.backbone.encoder.", "det.backbone.", reverseStemChannels: true);
+        }
         if (c.ModelType == "pp_ocrv5_server_det")
         {
             MapServer(weights, tensors);
@@ -193,8 +254,11 @@ internal sealed partial class PpOcrDetHfMapping : IHfArchitectureMapping
             {
                 string target = $"det.neck.{neck.Groups[1].Value}.{neck.Groups[2].Value}";
                 string rest = neck.Groups[3].Value;
+                // v5: in_conv + squeeze_excitation_block; v6 input convolutions: depthwise_convolution, pointwise_convolution + squeeze_excitation_module.
                 weights.Plain(name, rest == "in_conv.weight" ? target + ".weight"
-                    : target + rest.Replace("squeeze_excitation_block.conv", ".se.", StringComparison.Ordinal));
+                    : rest.StartsWith("depthwise_convolution.", StringComparison.Ordinal) ? target + ".dw." + rest["depthwise_convolution.".Length..]
+                    : rest == "pointwise_convolution.weight" ? target + ".pw.weight"
+                    : target + rest.Replace("squeeze_excitation_block.conv", ".se.", StringComparison.Ordinal).Replace("squeeze_excitation_module.conv", ".se.", StringComparison.Ordinal));
             }
             else if (name == "head.conv_down.convolution.weight")
             {

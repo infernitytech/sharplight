@@ -34,26 +34,9 @@ internal sealed partial class PpOcrRecHfMapping : IHfArchitectureMapping
         }
         else if (type == "pp_lcnet_v4")
         {
-            var backbone = PpOcrHfWeights.Backbone(c)!.Value;
-            string stem = backbone.TryGetProperty("stem_type", out var st) ? st.GetString() ?? "large" : "large";
-            if (stem is not ("large" or "small"))
+            foreach (var problem in PpOcrHfWeights.ValidateLcNetV4(c.ModelType, PpOcrHfWeights.Backbone(c)!.Value))
             {
-                yield return $"{c.ModelType}: PP-LCNetV4 stem '{stem}' is not supported.";
-            }
-
-            if (stem == "large" && backbone.TryGetProperty("hidden_act", out var act) && act.GetString() != "relu")
-            {
-                yield return $"{c.ModelType}: a PP-LCNetV4 large stem with activation '{act.GetString()}' is not supported (ReLU).";
-            }
-
-            if (backbone.TryGetProperty("use_learnable_affine_block", out var lab) && lab.ValueKind == JsonValueKind.True)
-            {
-                yield return $"{c.ModelType}: learnable affine blocks in a PP-LCNetV4 backbone are not supported.";
-            }
-
-            if (!backbone.TryGetProperty("block_configs", out var blocks) || blocks.ValueKind != JsonValueKind.Array)
-            {
-                yield return $"{c.ModelType}: the PP-LCNetV4 backbone lists no block_configs.";
+                yield return problem;
             }
         }
         else if (type == "hgnet_v2" && PpOcrHfWeights.Backbone(c)!.Value.TryGetProperty("use_learnable_affine_block", out var lab) && lab.ValueKind == JsonValueKind.True)
@@ -98,10 +81,7 @@ internal sealed partial class PpOcrRecHfMapping : IHfArchitectureMapping
         }
         else if (backboneType == "pp_lcnet_v4")
         {
-            md[a + "backbone"] = "pp_lcnet_v4";
-            md[a + "backbone.stem"] = backbone.TryGetProperty("stem_type", out var stem) ? stem.GetString() ?? "large" : "large";
-            md[a + "backbone.stem_strides"] = PpOcrHfWeights.Strides(backbone, "stem_strides", "2,1,1,2,1");
-            md[a + "backbone.layers"] = PpOcrHfWeights.LcNetV4Layout(backbone);
+            PpOcrHfWeights.LcNetV4Metadata(backbone, a, md);
         }
         else
         {
