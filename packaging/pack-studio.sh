@@ -12,8 +12,9 @@
 #   STUDIO_UPDATE_URL        update feed URL baked into the app (see docs/studio.md, "Installing and updating")
 #   STUDIO_WORK              scratch directory for the publish output (default: a temporary directory, removed at the end)
 #   VPK_SIGN_TEMPLATE        Windows code signing command template for vpk (Authenticode), unused until a certificate exists
-#   MACOS_SIGN_APP_IDENTITY, MACOS_SIGN_INSTALL_IDENTITY, MACOS_NOTARY_PROFILE
-#                            Developer ID identities and notarytool keychain profile, unused until the certificates exist
+#   MACOS_SIGN_APP_IDENTITY  Developer ID Application identity for the .app; unset = ad-hoc seal ("-", #838), "none" = no codesign run
+#   MACOS_SIGN_INSTALL_IDENTITY, MACOS_NOTARY_PROFILE
+#                            Developer ID Installer identity and notarytool keychain profile, unused until the certificates exist
 set -euo pipefail
 
 rid="${1:?runtime identifier required}"
@@ -104,11 +105,17 @@ case "$rid" in
             cp "$repo/apps/Sharplight.Studio/Assets/Icons/sharplight-studio-$size.png" "$iconset/icon_${size}x${size}.png"
         done
         iconutil -c icns "$iconset" -o "$work/sharplight-studio.icns"
-        mac=(--mainExe sharplight-studio --icon "$work/sharplight-studio.icns" --bundleId com.infernitytech.sharplight.studio)
-        # Developer ID signing and notarization hooks: unused (the bundle stays unsigned or ad-hoc signed) until the user provides
-        # the certificates as secrets. Check the flag names with `vpk [osx] pack -H` on the macOS runner before enabling them.
-        if [ -n "${MACOS_SIGN_APP_IDENTITY:-}" ]; then
-            mac+=(--signAppIdentity "$MACOS_SIGN_APP_IDENTITY")
+        app_opts=(--mainExe sharplight-studio --icon "$work/sharplight-studio.icns" --bundleId com.infernitytech.sharplight.studio)
+        mac=("${app_opts[@]}")
+        # Signing: without a Developer ID identity (MACOS_SIGN_APP_IDENTITY) the bundle is sealed ad hoc ("-", #838): vpk then runs its own
+        # `codesign --force --deep --options runtime --entitlements <vpk's .NET defaults> --sign -` on the .app before it builds the
+        # portable zip, the .nupkg and the .pkg. Without any identity vpk skips codesign and ships the apphost's linker signature, which
+        # claims resources the bundle does not seal: `codesign --verify --deep --strict` fails and Gatekeeper calls a downloaded copy
+        # "damaged" instead of offering Open Anyway. MACOS_SIGN_APP_IDENTITY=none keeps that old unsealed state (diagnostics only).
+        # The installer (.pkg) itself stays unsigned without MACOS_SIGN_INSTALL_IDENTITY (productsign has no ad-hoc form).
+        app_identity="${MACOS_SIGN_APP_IDENTITY:--}"
+        if [ "$app_identity" != none ]; then
+            mac+=(--signAppIdentity "$app_identity")
         fi
         if [ -n "${MACOS_SIGN_INSTALL_IDENTITY:-}" ]; then
             mac+=(--signInstallIdentity "$MACOS_SIGN_INSTALL_IDENTITY")
@@ -116,7 +123,31 @@ case "$rid" in
         if [ -n "${MACOS_NOTARY_PROFILE:-}" ]; then
             mac+=(--notaryProfile "$MACOS_NOTARY_PROFILE")
         fi
-        "$vpk" pack "${args[@]}" "${mac[@]}"
+        # Layout (#844): `vpk bundle` builds the .app, relocate-bundle-data.sh moves every non-Mach-O file of Contents/MacOS (managed
+        # .dll, .json, assets, notices) to Contents/Resources/app behind symlinks, and `vpk pack` signs and packs that bundle as it is.
+        # codesign keeps the signatures of non-Mach-O files in Contents/MacOS in xattrs, which the .nupkg (System.IO.Compression) drops:
+        # a bundle installed or updated from it failed `codesign --verify --deep --strict`. Resources are sealed by hash and symlinks as
+        # symlinks, which the .nupkg keeps ("<name>.__symlink" entries the updater turns back into links). See packaging/macos/.
+        bundle_args=(--packId SharplightStudio --packVersion "$version" --packDir "$publish" --runtime "$rid" --channel "$channel"
+            --outputDir "$work/bundle" --packTitle "Sharplight Studio" --packAuthors "Sharplight contributors" "${app_opts[@]}")
+        rm -rf "$work/bundle"
+        "$vpk" bundle "${bundle_args[@]}"
+        app=("$work/bundle"/*.app)
+        if [ ! -d "${app[0]}" ]; then
+            echo "vpk bundle made no .app in $work/bundle" >&2
+            exit 1
+        fi
+        "$repo/packaging/macos/relocate-bundle-data.sh" "${app[0]}"
+        args_app=()
+        for ((i = 0; i < ${#args[@]}; i++)); do
+            if [ "${args[$i]}" = --packDir ]; then
+                args_app+=(--packDir "${app[0]}")
+                i=$((i + 1))
+            else
+                args_app+=("${args[$i]}")
+            fi
+        done
+        "$vpk" pack "${args_app[@]}" "${mac[@]}"
         ;;
     *)
         echo "Unsupported runtime identifier: $rid" >&2

@@ -32400,7 +32400,57 @@ including padding, the host second pass and the copies). Whisper's front end app
   mels, values up to 1.4), 1e-5 (NeMo, up to 11), 4e-5 (GigaAM, up to 21), far inside the transformers parity bounds (2e-5 relative, 1e-3, 5e-3).
 - Host stays the default: the GPU rows (parity and time) are #817 (NVIDIA) and #818 (Metal); switch only where the graph wins with parity.
 
-## 302. Split-f16 activations of GELU outputs written by the producing GEMM as block-split rows (strict: vit-base b8 9.30 → 8.99 ms, b1 2.22 → 2.18 ms, convnext-tiny b8 4.07 → 3.88 ms; error at the split GEMM's level) (RTX PRO 4500 Blackwell, CUDA) (2026-12-02)
+## 302. Metal K-quant decode steps of 3-8 rows (#800): the int-dot matvec stops at 2 rows (Q8_0: 4), the f32 matvec takes 3-8 — Llama-3.1-8B Q4_K_M 3 / 4 / 5 / 8 rows 432 / 438 / 1060 / 1038 → 42.5 / 48.0 / 54.6 / 77.3 ms, 8 concurrent chats 7.3 → 59.4 completion tok/s (llama.cpp server 113-118) (Apple M6, Metal) (2026-12-02)
+
+Apple M6 (12 GPU cores, 16 GB, macOS 27.2), Mac mini of the fleet. Sharplight main `f9296083` + #800.
+`BatchBench <model> --provider metal --slots 8 --ctx 1024 --depth 256 --sizes 1,2,3,4,5,8 --modes greedy --feedback --warmup 3 --reps 5`,
+wall ms min per step, new default against the old rule restored by toggles (`SHARPLIGHT_MMVQ_METAL_MAX_ROWS=8 SHARPLIGHT_MMVQ_METAL_Q8_MAX_ROWS=16
+SHARPLIGHT_MMVQ_METAL_ROWS=0`), two interleaved rounds each (the better round shown; the rounds agree within 1 % except where noted).
+
+| Model | rows 1 | 2 | 3 | 4 | 5 | 8 |
+|---|---:|---:|---:|---:|---:|---:|
+| Qwen3-0.6B Q4_K_M, old | 3.82 | 4.64 | 32.73 | 32.97 | 100.72 | 101.60 |
+| Qwen3-0.6B Q4_K_M, new | 3.84 | 4.68 | 6.12 | 6.77 | 7.44 | 9.69 |
+| Qwen3-0.6B Q8_0, old | 5.32 | 5.76 | 6.07 | 6.35 | 9.27 | 10.16 |
+| Qwen3-0.6B Q8_0, new | 5.35 | 5.78 | 6.05 | 6.34 | 7.47 | 9.37 |
+| Llama-3.1-8B Q4_K_M, old | 34.35 | 35.78 | 432.23 | 437.68 | 1059.76 | 1037.17 |
+| Llama-3.1-8B Q4_K_M, new | 34.34 | 35.73 | 42.49 | 47.93 | 54.59 | 77.30 |
+| Gemma 4 12B QAT q4_0, old | 53.15 | 53.75 | 240.71 | 243.38 | 894.74 | 943.89 |
+| Gemma 4 12B QAT q4_0, new (clean earlier round) | 52.36 | 53.74 | 59.75 | 66.77 | 76.50 | 116.73 |
+
+Gemma's final rounds ran with other load on the Mac (new 58-64 / 57-60 / 63-65 / 69-71 / 82-85 / 127-129 ms); the clean round is from the
+format A/B below with the same rule.
+
+- **Cause.** `BatchBench --profile` (Metal segments are listed now) put 73-79 % of a 3-8-row Qwen3 step in the int-dot matvec's Q6_K logits
+  head [1024 → 151936]: 0.89 ms at 2 rows, 26.4 ms at 3-4, 74.5 ms at 5-8. The Q6_K ffn_down [3072 → 1024] grew from 13 µs to 45 and 400 µs
+  with one weight row per workgroup. Apple GPUs have no packed int8 dot product, so `dot4add_i8packed` becomes byte extraction plus integer
+  multiplies. From 4 activation columns Apple's compiler makes these kernels 10-30x slower per column. The thread limit stays at 1024, so
+  it is not a register spill that the pipeline reports. The 2-4 weight rows per workgroup of the shared layout make it worse for every format:
+  Gemma's Q4_0 gate / up at 4 rows took 2.2 ms against 0.56 ms with one row.
+  Ruled out: delaying the column loads (`MQ_XDEP` experiment, 8 rows 102 → 84 ms), forced layouts (`SHARPLIGHT_MMVQ_LAYOUT=1,1|1,4|1,8`:
+  Q4_K_M 8 rows 44-90 ms), and a `char4` reinterpret for dot4 (`int4(as_type<char4>(x))`: 4 / 8 rows 10 / 18 ms, but the 2-row Q6_K head
+  0.89 → 1.65 ms, and still behind the f32 matvec).
+- **Rule.** The f32 matvec (`matvec`) is nearly flat in rows on Metal (Gemma's gate / up 25.1 ms at 4 rows against 23.4 ms on the int-dot at 2),
+  so Metal compiles stop the int-dot matvec at 2 rows for every format except Q8_0 (`MetalIntDotMaxRows`). Format A/B (`SHARPLIGHT_MMVQ_MAX_ROWS` /
+  `SHARPLIGHT_MMVQ_METAL_MAX_ROWS` / `_Q8_MAX_ROWS`):
+  - Llama-3.1-8B Q4_K_M: the int-dot matvec at 3-4 rows with its best layout (`SHARPLIGHT_MMVQ_LAYOUT=1,4`) takes 57.5 / 58.4 ms, against
+    42.5 / 47.9 ms on the f32 matvec.
+  - Gemma Q4_0: a cap of 4 rows gives 72.3 / 73.9 ms at 3 / 4 rows, a cap of 2 gives 59.8 / 66.8 ms. A cap of 8 rows takes 194 ms at 5 rows.
+  - Qwen3-0.6B Q8_0: the int-dot matvec at 3-4 rows is 6-8 % faster than the f32 matvec (6.06 / 6.36 against 6.58 / 7.04 ms), so Q8_0 keeps 4
+    rows. At 5-8 rows the int-dot matvec loses (cap 8: 8.9 / 10.8 ms against 7.5 / 9.4 ms).
+  - Single rows: the int-dot matvec beats the f32 matvec at 2 rows (Qwen3 Q4_K_M 4.69 against 5.58 ms), so 1-2 rows stay on it.
+  From 4 columns the matvec takes one weight row per workgroup (the Q8_0 rows and row-invariant buckets).
+- **Serving** (`BatchBench ... --engine 8 --gen 128`, 8 chats of 256 prompt + 128 generated tokens): Llama-3.1-8B 7.3 → 59.3-59.4 completion tok/s,
+  Qwen3-0.6B Q4_K_M 73.9 → 544 tok/s. llama.cpp b12774 `llama-server -ngl 99 -fa on -np 8 -c 8192` with 8 concurrent `/completion` requests of
+  the same shape (253 prompt tokens, 128 generated, `ignore_eos`, no prompt cache), wall time of the 8: Llama-3.1-8B 112.9-118.4 tok/s
+  (20.9 tok/s per slot, ~48 ms per 8-row step, against 77 ms here), Qwen3-0.6B 749-786 tok/s. `llama-batched-bench` is not built on the Mac
+  (no cmake). The remaining gap is a follow-up (#825).
+- **Not covered:** speculative verification rows (row-invariant compiles, k = 3 / 7) of K-quant models stay on the int-dot matvec, because single
+  rows take it and verification rows must round like them. They still hit the cliff (#816).
+- **Tests on the M6** (`SHARPLIGHT_TEST_PROVIDER=metal`): `MatMulTests`, `RowInvarianceTests`, `QuantFormatTests`, `DualGemmTests`,
+  `PlainMatvecRowsTests` and `FusionTests` pass 1021 / 0 failed / 1 skipped; `Sharplight.Metal.Tests` passes 60 / 0 / 2.
+
+## 303. Split-f16 activations of GELU outputs written by the producing GEMM as block-split rows (strict: vit-base b8 9.30 → 8.99 ms, b1 2.22 → 2.18 ms, convnext-tiny b8 4.07 → 3.88 ms; error at the split GEMM's level) (RTX PRO 4500 Blackwell, CUDA) (2026-12-02)
 
 Issue #429 (follow-up of #69 / §211). Since §211 LayerNorms write the split-f16 GEMM's activations; the splits of GELU outputs still ran
 as a pass (`split_rows` / `split_rows_narrow`), because the GELU is fused into the previous split-f16 GEMM's store or split-K reduction,

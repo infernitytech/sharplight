@@ -35,16 +35,17 @@ internal sealed partial class ControlNetPickerViewModel : ObservableObject
     public bool HasControlNet => Path.Length > 0;
 
     /// <summary>The file or folder name shown (the folder's name for a diffusers weights file).</summary>
-    public string Name
+    public string Name => NameOf(Path);
+
+    /// <summary>The name shown for a ControlNet file or folder (the folder's name for a diffusers weights file).</summary>
+    /// <param name="path">The ControlNet file or folder.</param>
+    public static string NameOf(string path)
     {
-        get
-        {
-            string trimmed = System.IO.Path.TrimEndingDirectorySeparator(Path);
-            string name = System.IO.Path.GetFileName(trimmed);
-            return name.StartsWith("diffusion_pytorch_model", StringComparison.OrdinalIgnoreCase)
-                ? System.IO.Path.GetFileName(System.IO.Path.GetDirectoryName(trimmed)) ?? name
-                : name;
-        }
+        string trimmed = System.IO.Path.TrimEndingDirectorySeparator(path);
+        string name = System.IO.Path.GetFileName(trimmed);
+        return name.StartsWith("diffusion_pytorch_model", StringComparison.OrdinalIgnoreCase)
+            ? System.IO.Path.GetFileName(System.IO.Path.GetDirectoryName(trimmed)) ?? name
+            : name;
     }
 
     /// <summary>The ControlNets of the library other than the chosen one.</summary>

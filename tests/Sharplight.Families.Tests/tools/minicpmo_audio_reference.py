@@ -1,4 +1,4 @@
-"""MiniCPM-o (2.6 / 4.5) audio tower reference on openbmb's audio GGUF weights.
+"""MiniCPM-o (2.6 / 4.5) audio tower reference on openbmb's audio GGUF weights or a MiniCPM-o checkpoint's safetensors (apm.* + audio_projection_layer.*).
 
 Mirrors openbmb's remote code (modeling_minicpmo.py get_audio_embedding with chunk_length = config.audio_chunk_length = 1.0,
 processing_minicpmo.py process_audio_batch / get_audio_placeholder): Whisper log-mel features of the recording (30 s chunks, trimmed
@@ -6,14 +6,15 @@ to the real frames), Whisper encoder over the real frames with the 1-s block-cau
 chunk, all left chunks; a recording longer than 30 s is one batch of 30-s windows zero-padded to 3000 frames whose keys are masked from
 the window's mel frame count on, as get_audio_embedding's padding_mask does), final LayerNorm, projector linear1 -> ReLU -> linear2, AvgPool1d(pool_step) over rows.
 
-usage: python minicpmo_audio_reference.py <audio.gguf> <recording.wav> <out-dir> [--full-attention]
+usage: python minicpmo_audio_reference.py <audio.gguf | hf-dir> <recording.wav> <out-dir> [--full-attention]
+An hf-dir holds config.json (audio_config, audio_pool_step) and safetensors with the apm.* / audio_projection_layer.* tensors (MiniCPM-o 2.6,
+whose audio openbmb ships in no GGUF; #780); its HF WhisperEncoder names are renamed to the GGUF's openai-whisper names.
 writes <out-dir>/<name>.mel.f32 ([frames, 80] row-major), <name>.audio.f32 ([rows, hidden]) and <name>.json (shapes, placeholder layout).
 """
 import json, math, os, sys
 import numpy as np
 import torch
 import torch.nn.functional as F
-import gguf
 import soundfile as sf
 from transformers import WhisperFeatureExtractor
 
@@ -21,15 +22,40 @@ gguf_path, wav_path, out_dir = sys.argv[1], sys.argv[2], sys.argv[3]
 full_attention = "--full-attention" in sys.argv
 torch.set_grad_enabled(False)
 
-r = gguf.GGUFReader(gguf_path)
-def kv(name):
-    f = r.fields[name]
-    return f.parts[f.data[0]].tolist()[0] if len(f.data) == 1 else [f.parts[i].tolist()[0] for i in f.data]
 W = {}
-for t in r.tensors:
-    a = np.array(t.data).astype(np.float32)
-    W[t.name] = torch.from_numpy(a.reshape([int(x) for x in reversed(t.shape.tolist())]) if a.ndim == 1 and len(t.shape) > 1 else a)
-heads = kv("encoder_attention_heads"); layers = kv("encoder_layers"); d = kv("d_model"); pool = kv("audio_pool_step")
+if os.path.isdir(gguf_path):
+    import glob
+    from safetensors.torch import safe_open
+    cfg = json.load(open(os.path.join(gguf_path, "config.json")))
+    ac = cfg["audio_config"]
+    heads = ac["encoder_attention_heads"]; layers = ac["encoder_layers"]; d = ac["d_model"]; pool = cfg.get("audio_pool_step", 2)
+    assert cfg.get("audio_chunk_length", 1.0) == 1.0, "the chunk mask below is 50 rows (1 s)"
+    names = {"conv1": "conv1", "conv2": "conv2", "embed_positions": "positional_embedding", "layer_norm": "ln_post",
+             "self_attn_layer_norm": "attn_ln", "final_layer_norm": "mlp_ln", "fc1": "mlp.0", "fc2": "mlp.2",
+             "self_attn.q_proj": "attn.query", "self_attn.k_proj": "attn.key", "self_attn.v_proj": "attn.value", "self_attn.out_proj": "attn.out"}
+    for path in sorted(glob.glob(os.path.join(gguf_path, "*.safetensors"))):
+        with safe_open(path, "pt") as f:
+            for k in f.keys():
+                if k.startswith("audio_projection_layer."):
+                    W["audio_projector." + k[len("audio_projection_layer."):]] = f.get_tensor(k).float()
+                elif k.startswith("apm."):
+                    parts = k[4:].split(".")
+                    if parts[0] == "layers":
+                        name = f"encoder.blocks.{parts[1]}.{names['.'.join(parts[2:-1])]}.{parts[-1]}"
+                    else:
+                        module = names[".".join(parts[:-1])]
+                        name = "encoder." + module if module == "positional_embedding" else f"encoder.{module}.{parts[-1]}"
+                    W[name] = f.get_tensor(k).float()
+else:
+    import gguf
+    r = gguf.GGUFReader(gguf_path)
+    def kv(name):
+        f = r.fields[name]
+        return f.parts[f.data[0]].tolist()[0] if len(f.data) == 1 else [f.parts[i].tolist()[0] for i in f.data]
+    for t in r.tensors:
+        a = np.array(t.data).astype(np.float32)
+        W[t.name] = torch.from_numpy(a.reshape([int(x) for x in reversed(t.shape.tolist())]) if a.ndim == 1 and len(t.shape) > 1 else a)
+    heads = kv("encoder_attention_heads"); layers = kv("encoder_layers"); d = kv("d_model"); pool = kv("audio_pool_step")
 
 wav, sr = sf.read(wav_path, dtype="float32")
 if wav.ndim > 1:

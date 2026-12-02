@@ -63,9 +63,14 @@ validation refuses to map a library with no Team ID into a hardened process, and
 every library of the app carries its Team ID, so a notarized NativeAOT app needs no entitlement. Notarization itself needs an Apple
 Developer account and is not part of CI ([macos.md](macos.md#signing-and-notarization-to-do)).
 
-Whether the ad hoc check needs `disable-library-validation` at all is measured, not assumed: the job's step "NativeAOT check with
-library validation (diagnostics)" signs the check again without any entitlement (`AOT_CODESIGN=none`) and runs it on Metal with a new
-kernel cache, so Slang (`libslang-compiler.dylib`, signed ad hoc) is loaded. If that step passes, the entitlement goes.
+The ad hoc check does need `disable-library-validation` (measured on the Mac mini, #687): without any entitlement (`AOT_CODESIGN=none`)
+and with a new kernel cache, the first Metal kernel compile loads Slang and `dlopen` refuses it: "code signature in <…>
+'…/libslang-compiler.dylib' not valid for use in process: mapping process and mapped file (non-platform) have different Team IDs"
+(`DllNotFoundException` from `SlangGlobalSession.Create`, the check aborts). The executable is ad hoc too, so "different Team IDs" means
+"none on either side". With a warm kernel cache the same build passes on Metal and the CPU, since no kernel is compiled, but
+`libMoltenVK.dylib` is refused just as quietly (no Vulkan device is listed). So an ad hoc hardened build works only while
+nothing needs Slang or MoltenVK. The job's step "NativeAOT check with library validation (diagnostics)" (`continue-on-error`) keeps
+measuring this on the runner's macOS; it is expected to fail with that message.
 
 Every step of the job reports itself as a check-run annotation (`tools/aot-check/ci-step.sh`: title `aot-step <name>`, the time it took,
 or on failure its exit code, trim/AOT warnings, `aot-check:` lines, exceptions and last lines), since the mirror's job logs are not
@@ -77,8 +82,27 @@ Outcome of the first runs (#685):
   replaced the pending run (46778531903 with #657, 46778722508, ... cancelled before starting). Reading the scripts showed that
   the signing step could not pass: `codesign.sh` refused the entitlements file because it searched the whole file for
   `allow-jit`, and the plist's comment names it. It now looks at `<key>` elements only.
-- Publish for osx-arm64 without IL warnings, the Metal + CPU checks, the CLI on Metal, the model's `shasum -a 256 -c`, the job's time
-  and the library validation result: #687 (run locally on the Mac mini, and the first annotated run).
+- First annotated run on main, 46820010803 (#687): steps "check" and "library-validation" failed after 0 s with
+  `publish.sh: line 17: extra[@]: unbound variable`. macOS's bash 3.2 treats an empty array as unset under `set -u`, and `run.sh`
+  passes no extra `dotnet publish` arguments. On the runner the scripts then went on: `codesign.sh` reported "signed 0 Mach-O
+  file(s)" for a folder that did not exist, and the missing executable ended the step. "cli" passed (4 min 45 s): `cli.sh` passes
+  `-p:PublishAot=true`, so its array is not empty. The model came from the actions cache, so no model step ran. Fixed in #687:
+  `${extra[@]+"${extra[@]}"}` (and in `tools/c-api-check/run.sh`'s `entitlements`); `publish_aot` fails when `dotnet publish`
+  wrote nothing, and `codesign.sh` fails on a missing folder or when it signed no Mach-O file.
+- Mac mini (Apple M6, macOS 27.2, .NET 11.0.100, bash 3.2; #687), SmolLM2-135M-Instruct Q8_0 (`shasum -a 256 -c` OK):
+  - `RID=osx-arm64 AOT_CODESIGN=…/hardened-runtime.entitlements tools/aot-check/run.sh model.gguf metal cpu`: passes, no IL2xxx /
+    IL3xxx warning (ILC prints only `xcodebuild requires Xcode` from `xcode-select` and linker debug-map warnings, both harmless).
+    `codesign.sh` signs `libslang-glslang.dylib`, `libslang-compiler.dylib`, `libMoltenVK.dylib` and `Sharplight.AotCheck` (4 files;
+    the CLI: the two Slang libraries and `sharplight`, 3 files). `find -perm -u+x` picks exactly these: `.pdb` / `.xml` / `include/` /
+    `licenses/` are not executable, and `Sharplight.AotCheck.dSYM/Contents/Resources/DWARF/…` is skipped by its path. The
+    `codesign --verify --strict` and runtime-flag checks pass. Every HTTP check passes on Metal (MoltenVK lists the GPU too) and on the CPU.
+  - `AOT_CODESIGN=none` with a new `SHARPLIGHT_COMPILATION_CACHE` on Metal: fails, library validation refuses Slang (above). The
+    entitlement stays.
+  - `tools/aot-check/cli.sh model.gguf --provider metal` with the entitlements: passes (trace on the CPU, serve on Metal, plain,
+    streamed and json_schema completions).
+  - Times (host shared with other agents, load average ~7.5, build outputs already up to date): publish + sign 53-58 s for the check
+    and for the CLI. The check alone takes 4 s on Metal with a cold kernel cache, under 1 s warm, and 1 s on the CPU. `run.sh … metal cpu`
+    takes 35-63 s end to end, `cli.sh` 90 s. The runner's "cli" step took 4 min 45 s, about 3x the M6 (3-core VM, cold NuGet and build).
 
 ## CPU instruction set
 
@@ -121,7 +145,10 @@ loads on armv8.0 cores without them (Cortex-A53 / A72, e.g. a Raspberry Pi 4), w
 measurable; a higher baseline would only cost those CPUs. `Sharplight.Cpu.targets` therefore sets nothing for `*-arm64` (osx-arm64 is
 `apple-m1` anyway). The CPU kernels use no SVE (it is not optimistic either). macos.yml's `linux-arm64` job checks this on the Neoverse N2
 runner: it publishes the CLI with the default and with `armv8.2-a,dotprod`, fails when the default build does not run `neondot`, and times
-`--cpu --bench 128` of both against the JIT (`bench/arm64/aot_isa_bench.sh`, "aot-isa <model>" notices).
+`--cpu --bench 128` of both against the JIT (`bench/arm64/aot_isa_bench.sh`, "aot-isa <model>" notices). The first main run
+(46820010803, f9296083) stopped at the second publish: MSBuild splits `-p:` values at commas (MSB1006 "Property is not valid.
+Switch: dotprod"), so the script passes `-p:IlcInstructionSet=armv8.2-a%2Cdotprod`; the numbers of the fixed step are still to come
+(#828).
 
 The Sharplight.Cpu package (`buildTransitive/Sharplight.Cpu.targets`; `Directory.Build.targets` imports it for the projects of this
 repository) therefore sets `IlcInstructionSet=x86-64-v3` for NativeAOT applications on linux and windows x64 that don't set it, the

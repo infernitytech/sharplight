@@ -214,7 +214,8 @@ Unsigned packages work but trigger SmartScreen (Windows) and Gatekeeper (macOS) 
 secrets exist:
 
 - Windows Authenticode: secret `WINDOWS_SIGN_TEMPLATE`, a `vpk --signTemplate` command (Azure Trusted Signing or signtool).
-- macOS Developer ID and notarization: secrets `MACOS_SIGN_APP_IDENTITY`, `MACOS_SIGN_INSTALL_IDENTITY`, `MACOS_NOTARY_PROFILE`; add a
+- macOS Developer ID and notarization: secrets `MACOS_SIGN_APP_IDENTITY`, `MACOS_SIGN_INSTALL_IDENTITY`, `MACOS_NOTARY_PROFILE` (while
+  `MACOS_SIGN_APP_IDENTITY` is unset the `.app` is sealed ad hoc, #838); add a
   workflow step that imports the certificate into a temporary keychain and stores the notarytool profile first. Confirm the flag
   names with `vpk [osx] pack -H` on the runner; they are passed by `packaging/pack-studio.sh`.
 

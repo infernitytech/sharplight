@@ -167,7 +167,11 @@ if grep -q -- '--pdf-check' <<< "$help"; then
     ${runner[@]+"${runner[@]}"} "${studio[@]}" --pdf-check > "$out/pdf-check.txt" 2>&1 || pdf_status=$?
     cat "$out/pdf-check.txt"
     summary "- $(head -n 1 "$out/pdf-check.txt")"
-    [ "$pdf_status" -eq 0 ] || fail "--pdf-check failed (exit $pdf_status): $(head -c 600 "$out/pdf-check.txt")"
+    if [ "$pdf_status" -eq 0 ]; then
+        echo "::notice title=Studio smoke ($rid)::--pdf-check: $(head -n 1 "$out/pdf-check.txt")"
+    else
+        fail "--pdf-check failed (exit $pdf_status): $(head -c 600 "$out/pdf-check.txt")"
+    fi
 else
     echo "::notice title=Studio smoke ($rid)::$version has no --pdf-check (built before #720); PDFium not checked"
 fi

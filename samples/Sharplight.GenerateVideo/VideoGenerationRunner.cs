@@ -106,6 +106,8 @@ internal sealed class VideoGenerationRunner(GenerateVideoSettings settings)
         Steps = settings.Steps,
         GuidanceScale = settings.Guidance,
         GuidanceScale2 = settings.Guidance2,
+        DynamicGuidance = settings.DynamicGuidance,
+        TiledDecode = settings.TiledDecode,
         Seed = settings.Seed,
         Scheduler = settings.Sampler,
         InitialNoise = settings.Noise is null ? null : ReadFloats(settings.Noise),
