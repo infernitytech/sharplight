@@ -35419,6 +35419,231 @@
       ]
     },
     {
+      "id": "pp-ocrv6-tiny-rec",
+      "name": "PP-OCRv6 tiny recognizer",
+      "kind": "ocr",
+      "family": "PP-OCR",
+      "architecture": "pp_ocr_rec",
+      "level": "verified",
+      "license": "apache-2.0",
+      "gated": false,
+      "publisher": {
+        "name": "Baidu (PaddlePaddle)",
+        "countryOfOrigin": "CN",
+        "url": "https://github.com/PaddlePaddle/PaddleOCR"
+      },
+      "tags": [
+        "vision",
+        "ocr"
+      ],
+      "variants": [
+        {
+          "id": "f32-safetensors",
+          "label": "F32 safetensors",
+          "format": "safetensors",
+          "quantization": "F32",
+          "recommended": true,
+          "memoryBytes": 407798587,
+          "companions": [],
+          "repository": "PaddlePaddle/PP-OCRv6_tiny_rec_safetensors",
+          "revision": "6f2d2d51b4b4226d7a2329a02f416f4994106f3a",
+          "include": [
+            "config.json",
+            "model.safetensors",
+            "preprocessor_config.json"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "config.json",
+              "size": 788,
+              "gitOid": "afb0acc075db16df02623b18e3d54f43c0885869"
+            },
+            {
+              "path": "model.safetensors",
+              "size": 4474264,
+              "sha256": "cc3892aba0fbd89afbf6a76d8b7817bb58802668be7a1384ca761ce65612f3f7"
+            },
+            {
+              "path": "preprocessor_config.json",
+              "size": 75758,
+              "gitOid": "ac1cf7c97fbe6da48defaad1b2e9c67914f42fb1"
+            }
+          ]
+        }
+      ],
+      "companions": [],
+      "verification": {
+        "reference": "transformers",
+        "summary": "CTC ids equal and probabilities within 1e-5 of transformers on 320 and 640 px lines; page texts of transformers\u0027 pipeline as the PP-OCRv5 mobile detector\u0027s recognizer (CPU; one near-tie space aside)",
+        "providers": [
+          "CPU"
+        ],
+        "date": "2026-12-02",
+        "tests": []
+      },
+      "notes": "text-line recognizer (PP-LCNetV4 small-stem backbone \u002B convolution head, CTC over 6905 characters); reads one line per image; also the recognizer of a page OCR pair when given as \u0060text-recognizer\u0060 auxiliary beside a PP-OCRv5 detector",
+      "doc": [
+        {
+          "section": "5",
+          "cells": {
+            "repositories": "PaddlePaddle/PP-OCRv6_tiny_rec_safetensors",
+            "task": "text-line recognition"
+          }
+        }
+      ]
+    },
+    {
+      "id": "pp-ocrv6-small-rec",
+      "name": "PP-OCRv6 small recognizer",
+      "kind": "ocr",
+      "family": "PP-OCR",
+      "architecture": "pp_ocr_rec",
+      "level": "verified",
+      "license": "apache-2.0",
+      "gated": false,
+      "publisher": {
+        "name": "Baidu (PaddlePaddle)",
+        "countryOfOrigin": "CN",
+        "url": "https://github.com/PaddlePaddle/PaddleOCR"
+      },
+      "tags": [
+        "vision",
+        "ocr"
+      ],
+      "variants": [
+        {
+          "id": "f32-safetensors",
+          "label": "F32 safetensors",
+          "format": "safetensors",
+          "quantization": "F32",
+          "recommended": true,
+          "memoryBytes": 427038630,
+          "companions": [],
+          "repository": "PaddlePaddle/PP-OCRv6_small_rec_safetensors",
+          "revision": "fe049fb103f57443fe8840c54ed06b702f3c1de5",
+          "include": [
+            "config.json",
+            "model.safetensors",
+            "preprocessor_config.json"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "config.json",
+              "size": 1083,
+              "gitOid": "d9944f064a9057dc10667d8127a6ff148cea0b71"
+            },
+            {
+              "path": "model.safetensors",
+              "size": 21204736,
+              "sha256": "f65a332afe5aa663f0b9d5706f4ae8457b5b4058a842d5c1eb22df505c27d642"
+            },
+            {
+              "path": "preprocessor_config.json",
+              "size": 206177,
+              "gitOid": "3ee26c2de9e6c48ad1dbc139c58d13c5aecdf0a3"
+            }
+          ]
+        }
+      ],
+      "companions": [],
+      "verification": {
+        "reference": "transformers",
+        "summary": "CTC ids equal and probabilities within 1e-5 of transformers on 320 and 640 px lines; page texts of transformers\u0027 pipeline as the PP-OCRv5 mobile detector\u0027s recognizer (CPU)",
+        "providers": [
+          "CPU"
+        ],
+        "date": "2026-12-02",
+        "tests": []
+      },
+      "notes": "text-line recognizer (PP-LCNetV4 \u002B SVTR, CTC over 18709 characters); reads one line per image; also the recognizer of a page OCR pair when given as \u0060text-recognizer\u0060 auxiliary beside a PP-OCRv5 detector",
+      "doc": [
+        {
+          "section": "5",
+          "cells": {
+            "repositories": "PaddlePaddle/PP-OCRv6_small_rec_safetensors",
+            "task": "text-line recognition"
+          }
+        }
+      ]
+    },
+    {
+      "id": "pp-ocrv6-medium-rec",
+      "name": "PP-OCRv6 medium recognizer",
+      "kind": "ocr",
+      "family": "PP-OCR",
+      "architecture": "pp_ocr_rec",
+      "level": "verified",
+      "license": "apache-2.0",
+      "gated": false,
+      "publisher": {
+        "name": "Baidu (PaddlePaddle)",
+        "countryOfOrigin": "CN",
+        "url": "https://github.com/PaddlePaddle/PaddleOCR"
+      },
+      "tags": [
+        "vision",
+        "ocr"
+      ],
+      "variants": [
+        {
+          "id": "f32-safetensors",
+          "label": "F32 safetensors",
+          "format": "safetensors",
+          "quantization": "F32",
+          "recommended": true,
+          "memoryBytes": 490906162,
+          "companions": [],
+          "repository": "PaddlePaddle/PP-OCRv6_medium_rec_safetensors",
+          "revision": "024cad6a831de75c2c3c26e711ba8c4a82ccd24b",
+          "include": [
+            "config.json",
+            "model.safetensors",
+            "preprocessor_config.json"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "config.json",
+              "size": 1131,
+              "gitOid": "0ab20491d9741f2a6df83eef3f150641ba854ebe"
+            },
+            {
+              "path": "model.safetensors",
+              "size": 76741720,
+              "sha256": "5f43c16f2a684b1d2284662178bdb604febd3d6bfdb5ca73828d08d0f7c0c3e9"
+            },
+            {
+              "path": "preprocessor_config.json",
+              "size": 206177,
+              "gitOid": "3ee26c2de9e6c48ad1dbc139c58d13c5aecdf0a3"
+            }
+          ]
+        }
+      ],
+      "companions": [],
+      "verification": {
+        "reference": "transformers",
+        "summary": "CTC ids equal and probabilities within 1e-5 of transformers on 320 and 640 px lines; page texts of transformers\u0027 pipeline as the PP-OCRv5 mobile detector\u0027s recognizer (CPU)",
+        "providers": [
+          "CPU"
+        ],
+        "date": "2026-12-02",
+        "tests": []
+      },
+      "notes": "text-line recognizer (PP-LCNetV4 \u002B SVTR, wider than small, CTC over 18709 characters); reads one line per image; also the recognizer of a page OCR pair when given as \u0060text-recognizer\u0060 auxiliary beside a PP-OCRv5 detector",
+      "doc": [
+        {
+          "section": "5",
+          "cells": {
+            "repositories": "PaddlePaddle/PP-OCRv6_medium_rec_safetensors",
+            "task": "text-line recognition"
+          }
+        }
+      ]
+    },
+    {
       "id": "pp-lcnet-textline-ori",
       "name": "PP-LCNet text-line orientation classifier",
       "kind": "image-classification",
