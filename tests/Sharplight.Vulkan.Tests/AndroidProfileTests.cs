@@ -201,7 +201,7 @@ public sealed class AndroidProfileTests
     });
 
     /// <summary>A decoder layer with every weight in <paramref name="type"/>: embedding, norms, rotary q / k, cached attention, SwiGLU, head.</summary>
-    private static ComputeGraph DecoderLayer(DataType type)
+    internal static ComputeGraph DecoderLayer(DataType type)
     {
         const int H = 256, F = 512, Hq = 4, Hkv = 2, D = 64, V = 1024;
         var tg = new TG("android-" + type.Name);
@@ -229,7 +229,7 @@ public sealed class AndroidProfileTests
     }
 
     /// <summary>An ONNX-style image classifier: convolutions (dense, depthwise), pooling, resize, layer norm and an f32 head.</summary>
-    private static ComputeGraph VisionGraph()
+    internal static ComputeGraph VisionGraph()
     {
         var tg = new TG("android-vision");
         var x = tg.InF("image", 1, 3, 32, 32);

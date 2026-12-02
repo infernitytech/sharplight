@@ -574,6 +574,8 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   Vulkan mobile (#710, docs/android.md "Vulkan mobile profiles"): `vulkan:android-*` known profiles (`VulkanMobileProfiles`), `AndroidProfileTests`
   checks every kernel's SPIR-V against them without a device; a new kernel must fit 16 KiB of shared memory / 512 threads where the profile says so
   and declare no `Float16` without the fp16 feature (allowlist `KnownFloat16Kernels`, #746). Driver bugs go into `VulkanDriverWorkarounds.All`, not into lowering vendor checks.
+  `AndroidProfileDeviceTests` (#748) runs them live on llvmpipe / RADV with mobile limits; Vulkan device settings `subgroup_size` / `max_shared_memory`
+  pin another subgroup size of the driver's range / cap shared memory (diagnostics). llvmpipe at `LP_NATIVE_VECTOR_WIDTH=512` aborts in Mesa's `lp_build_pack` on the SIMT gemm.
 - Metal causal prompt attention (#656, docs/macos.md "Causal flash attention on 8x8 fragments", benchmarks §295): `fm` in attention.slang
   (`GraphLowerer.Frag8Flash`, 8x8 simdgroup matrices within 32 KiB, head sizes up to 512); `fa` needs 48 KiB from head size 256. MSL constructs
   Slang's `CoopMat` lacks (element access) go through `__intrinsic_asm` helpers in a `__target_switch { case metal: }`; `thread_elements()`
@@ -590,7 +592,8 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   `IExecutionProvider.CompletePortableCodeAsync`): anything a portable stage adds beyond the recorded kernels belongs in that hook, not the host.
   Models without a package (#655): each device also keeps that archive in the artifact store (`ArtifactStore.EntriesFor` of its binary
   target): it looks pipelines up there and merges the ones it compiled into it in the background (`PipelineArchiveRecorder`, `ArchiveSaveSchedule`
-  with #552's pacing; last save at device disposal). `SHARPLIGHT_MTL_ARCHIVE_STORE=0` off.
+  with #552's pacing; last save at device disposal). `SHARPLIGHT_MTL_ARCHIVE_STORE=0` off. On the Mac mini (#680) every pipeline of a new re-signed host
+  build came from it; `SHARPLIGHT_LOAD_TIMING` also prints `segment built in` / `stored archive opened in` (docs/macos.md).
 - CUDA f16 prompt GEMM (`gemm_f16_native.cu`, #500, benchmarks §270): tensor copies (`H_TMA`, from 9.0; `SHARPLIGHT_NATIVE_F16_TMA=0` for
   `cp.async`) with a stage released and refilled right after the last `ldmatrix` of its K step (tensor copies alone -4.5 %, with the early release
   -8 % in the prototype), bit-identical to `cp.async` per tile configuration. The tile choice uses its own speeds (`s_nativeF16TmaSpeed`, fitted on the RTX
