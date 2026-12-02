@@ -279,9 +279,38 @@ Resident memory of the smoke test's process (`tools/c-api-check/run.sh` with Smo
 | loaded | 157 MiB | 700 MiB |
 | unloaded | 65 MiB | 179 MiB |
 
-What stays after an unload is mostly the loaded native libraries (llvmpipe's LLVM alone is 58 MiB) and the Vulkan instance. Before #663 a
-prepare left every Slang session alive (1.4 GB in this test) until their idle timeout. GPU drivers (Metal, NVIDIA) are still to be
-measured (follow-up issue).
+On a real GPU (#681: NVIDIA RTX PRO 6000 Blackwell, driver 610.57, `vulkan:0`, same options: context 512, 2 slots, 1024 KV tokens q8_0),
+process resident MiB; in brackets before #681's heap policy (below):
+
+| | SmolLM2-135M Q8_0 | Qwen3-0.6B Q8_0 | Gemma 3 1B Q8_0 (window KV) |
+| --- | --- | --- | --- |
+| engine created, devices listed | 155 | 155 | 155 |
+| after a cold prepare | 302 (597-637) | 302 (674) | 305 (686) |
+| loaded (model resident) | 572 (876-914), model 216 | 1051 (1433), model 815 | 1480 (1873), model 1314 |
+| unloaded | 327 (635-676) | 335 (720) | 347 (743) |
+| cold prepare: kernels compiled, time | 114 of 122, 3.5 s | 121 of 129, 3.8 s | 112 of 120, 4.0 s |
+| second prepare | 0 compiled, 122 of 122 device programs stored, 0.2 s | 0, 129 of 129, 0.26 s | 0, 120 of 120, 0.28 s |
+| load after prepare | 283 ms, 122 of 122 kernels cached, all pipelines from device code | 404 ms, 129 of 129 | 512 ms, 120 of 120 |
+| cold load (no prepare) | 3525 ms, process 2202 MiB while loaded | 3800 ms, 2692 MiB | 3881 ms, 3276 MiB |
+
+The few kernels a cold prepare does not compile were stored by the cancelled prepare before it. A cold load holds the compilers' Slang
+sessions until their idle timeout (5 s), hence its larger process; after an unload it ends where a prepared load does (315-340 MiB).
+
+What stays after an unload is mostly the loaded native libraries (llvmpipe's LLVM alone is 58 MiB; on NVIDIA ~80 MiB of clean code pages
+of the driver, Slang and LLVM, which the kernel can reclaim) and the Vulkan instance (process-wide, already there for the device list),
+plus ~90 MiB of anonymous memory on the NVIDIA driver. Before #663 a prepare left every Slang session alive (1.4 GB in this test) until
+their idle timeout.
+
+**Native heap (Linux, #681).** The driver's and Slang's compile threads allocate in dozens of glibc per-thread arenas (83 in this test).
+glibc raises its trim threshold up to 64 MiB whenever a large block it mapped by itself is freed, and an arena only shrinks its top past
+that threshold; `malloc_trim` does not shrink arena tops. So after a prepare ~450 MiB that malloc counted as free (`mallinfo2`: 35 MiB in
+use, 740 MiB free) stayed resident. The engine therefore fixes glibc's trim threshold at 128 KiB (glibc's default, `mallopt(M_TRIM_THRESHOLD)`)
+when the first engine of the process is created, unless the host chose its own thresholds (`MALLOC_TRIM_THRESHOLD_`, `MALLOC_MMAP_THRESHOLD_`,
+or `glibc.malloc.trim_threshold` / `mmap_threshold` in `GLIBC_TUNABLES`). `SHARPLIGHT_MALLOC_TRIM_THRESHOLD=<bytes>` sets another value,
+`=off` keeps glibc's dynamic threshold. Load and request times did not change measurably. This is process-wide, like the environment
+variables it defers to. The smoke test writes `/proc/self/smaps` at its steps with `SHARPLIGHT_SMOKE_SMAPS=<prefix>`.
+
+Metal (macOS) is still to be measured (#684).
 
 ## Chat requests
 

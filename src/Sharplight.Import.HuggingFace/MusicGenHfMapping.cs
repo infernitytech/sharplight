@@ -111,6 +111,13 @@ internal sealed partial class MusicGenHfMapping : IHfArchitectureMapping
                 continue;
             }
 
+            // T5 ties its encoder's token embedding to `shared`: safetensors exports drop the copy, pickled checkpoints (musicgen-medium's
+            // pytorch_model.bin) keep it.
+            if (name == "text_encoder.encoder.embed_tokens.weight")
+            {
+                continue;
+            }
+
             string? mapped = Map(name);
             if (mapped is null)
             {
@@ -183,8 +190,6 @@ internal sealed partial class MusicGenHfMapping : IHfArchitectureMapping
                 return "text.projection." + name["enc_to_dec_proj.".Length..];
             case "text_encoder.shared.weight":
                 return "text.token_embedding.weight";
-            case "text_encoder.encoder.embed_tokens.weight":
-                return null;
             case "text_encoder.encoder.final_layer_norm.weight":
                 return "text.output_norm.weight";
             case "decoder.model.decoder.embed_positions.weights":

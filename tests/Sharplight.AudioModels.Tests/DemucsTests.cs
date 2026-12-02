@@ -57,6 +57,7 @@ public class DemucsTests
                 }
 
                 double sdr = Sdr(estimate, expected.AsSpan(((s * 2) + c) * length, length));
+                ParityReport.Write($"demucs {AudioModels.Provider(gpu)} {stems[s].Name} channel {c}: SDR {sdr:F1} dB");
                 Assert.True(sdr > 35, $"{stems[s].Name} channel {c}: SDR against the reference {sdr:0.0} dB");
             }
         }
