@@ -35198,9 +35198,10 @@
       "companions": [],
       "verification": {
         "reference": "transformers",
-        "summary": "greedy plain-OCR and format (markdown / LaTeX) text of a synthetic document page identical to transformers, token for token, also through ITextRecognizer and from an .slm; projected image rows within 5e-6 relative RMS",
+        "summary": "greedy plain-OCR and format (markdown / LaTeX) text of a synthetic document page identical to transformers, token for token, also through ITextRecognizer and from an .slm; projected image rows within 5e-6 relative RMS (CPU), 5e-4 (Metal, Apple M6)",
         "providers": [
-          "CPU"
+          "CPU",
+          "Metal"
         ],
         "date": "2026-12-02",
         "tests": []
@@ -35212,7 +35213,7 @@
           "cells": {
             "repositories": "stepfun-ai/GOT-OCR-2.0-hf",
             "formats": "safetensors",
-            "verification": "greedy text of plain OCR and format identical to transformers (CPU, .slm), ITextRecognizer",
+            "verification": "greedy text of plain OCR and format identical to transformers (CPU, Metal, .slm), ITextRecognizer",
             "notes": "SAM ViT-B tower \u002B Qwen2 decoder; OCR queries \u0022OCR:\u0022 and \u0022OCR with format:\u0022; single 1024 px view, no crop_to_patches"
           }
         }
