@@ -87,6 +87,23 @@ public class RealModelStructuredTests
             Assert.True(doc.RootElement.GetProperty("population").GetInt64() >= 0);
         }
 
+        // Without the prompt hint (#650) the prompt equals the plain one and the grammar alone keeps the answer in the schema.
+        var plainRequest = new ChatRequest { Messages = [new ChatTurn("user", "Describe Paris as JSON.")], EnableThinking = false };
+        var noHint = new ChatRequest
+        {
+            Messages = plainRequest.Messages, Sampling = SamplingParams.GreedyDefault, MaxTokens = 200,
+            EnableThinking = false, ResponseFormat = OutputFormat.JsonSchema(Schema), ResponseFormatHint = false,
+        };
+        Assert.Equal(svc.CountTokens(plainRequest), svc.CountTokens(noHint));
+        Assert.True(svc.CountTokens(noHint) < r.Usage.PromptTokens);
+        var unhinted = await svc.StartChat(noHint).CompleteAsync();
+        log.WriteLine($"json answer without hint ({unhinted.Usage.PromptTokens} vs {r.Usage.PromptTokens} prompt tokens): {unhinted.Choices[0].Content}");
+        using (var doc = JsonDocument.Parse(unhinted.Choices[0].Content))
+        {
+            Assert.Equal(4, doc.RootElement.EnumerateObject().Count());
+            Assert.True(doc.RootElement.GetProperty("population").GetInt64() >= 0);
+        }
+
         var tool = new ToolSpec("get_weather", "Get the current weather for a city",
             """{"type":"object","properties":{"city":{"type":"string"},"unit":{"enum":["celsius","fahrenheit"]}},"required":["city","unit"]}""");
         var t = await svc.StartChat(new ChatRequest

@@ -107,6 +107,17 @@ jobs:
           done
           exit $failed
 
+      # Hosts and the C API library run with InvariantGlobalization (no ICU), where string.Normalize does nothing (#646): the
+      # tokenizer and normalization tests must pass without ICU too (docs/native-aot.md "Globalization (ICU)").
+      - name: Tokenizers without ICU
+        if: success() || failure()
+        env:
+          DOTNET_SYSTEM_GLOBALIZATION_INVARIANT: "1"
+        run: >-
+          python3 tools/xunit-run.py Sharplight.Core.Tests.Invariant dotnet run --project tests/Sharplight.Core.Tests -c Release --no-build --
+          -namespace Sharplight.Text.Tests -namespace Sharplight.Tokenizers.Tests -namespace Sharplight.Core.Tests.Speech
+          -result-xml "$RUNNER_TEMP/test-results/Sharplight.Core.Tests.Invariant.xml"
+
       # Counts and failed tests of every suite as check-run annotations, which are readable without a GitHub token (job logs are
       # not): bench/arm64/read_ci_results.py --tests reads them (#380: main's CI failed for days with only "exit code 1" visible).
       - name: Failed tests

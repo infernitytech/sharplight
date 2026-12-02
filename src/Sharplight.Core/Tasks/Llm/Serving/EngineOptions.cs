@@ -55,7 +55,9 @@ public sealed class EngineOptions
     /// on this engine cost less per row in smaller chunks (their price over the decode-only step grows with the chunk, as where prompt
     /// rows ride the decode rows' weight reads), the budget is <see cref="SmallChunkRowsPerSequence"/> rows per slot instead of
     /// <see cref="BatchTokensPerSequence"/>; where larger chunks are as cheap or cheaper per row (expert GEMMs that read more experts as
-    /// rows grow), it stays <see cref="BatchTokensPerSequence"/>. Needs <see cref="TileAwarePrompts"/> (its step prices).
+    /// rows grow), it stays <see cref="BatchTokensPerSequence"/>. Needs <see cref="TileAwarePrompts"/> (its step prices). Once the larger
+    /// chunks are measured, a few steps of the smaller ones run to measure them too, and the switch back needs a clearer difference than
+    /// the switch to them (benchmarks.md §290).
     /// </summary>
     public bool PricedPromptChunks { get; set; } = true;
     /// <summary>

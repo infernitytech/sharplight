@@ -1,0 +1,17 @@
+Graph optimization (sharplight-ir/1): decode 2074 -> 2074 nodes, decode_embeddings 2073 -> 2073 nodes [79 ms]
+Loaded Qwen3.6-35B-A3B (qwen3_5): 733 tensors, 22.12 GB, vocab 248320 [767 ms]
+Rows per forward pass: 2048 (automatic, 30839 MiB available).
+[load] lower segment 0: 981 ms (4184 launches, 1118 buffers)
+Compiling 249 / 249, 249 cached (NVIDIA RTX PRO 4500 Blackwell)
+Uploading weights 22.22 / 22.22 GB (NVIDIA RTX PRO 4500 Blackwell)
+[load] upload segment 0: 1434 ms, 22.22 GB; Runtime 0.0 MiB, Activations 628.8 MiB, Input 0.1 MiB, State 1667.5 MiB, Output 31.2 MiB
+[load] kernels segment 0: waited 0 ms for 249 kernels; slang CompileStatistics { Compiled = 0, CompileTime = 00:00:00 }; nvrtc 0 kernels 0 ms; 249 linked, 0 cubins cached, 15144 ms summed
+[load] NVIDIA RTX PRO 4500 Blackwell after compiling 'decode': 8021 MiB available, 23522 MiB held, 1 segments, 0 streamed, 0 sparse, 1024 MiB reserved, 0 MiB shared by values that cross segments
+Compiled 'decode' for 16 sequences x 512 tokens, paged KV cache of 8192 tokens with 8 recurrent-state snapshots in 3171 ms
+slot 0 NVIDIA RTX PRO 4500 Blackwell: 42 groups, 22.23 GiB weights+state
+1 segment(s): [0@0: 2075 nodes]
+Ready (decode)
+Model 'Qwen3.6-35B-A3B-UD-Q4_K_M' loaded in 4617 ms (estimated 24418 MiB, resident 23522 MiB).
+Serving 'Qwen3.6-35B-A3B-UD-Q4_K_M' (both API, VRAM reserve 1 GiB) on http://127.0.0.1:18090
+  Qwen3.6-35B-A3B-UD-Q4_K_M [Chat] Loaded 23521 MiB
+  NVIDIA RTX PRO 4500 Blackwell: total 32126 MiB, budget 32126 MiB, used 24105 MiB (ours 23522 MiB), available 8021 MiB

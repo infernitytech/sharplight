@@ -31,7 +31,7 @@ internal static partial class XttsTextNormalizer
         text = Number().Replace(text, m => Num2Words(m.Value));
         foreach (var (abbreviation, word) in s_abbreviations)
         {
-            text = Regex.Replace(text, $@"\b{abbreviation}\.", word, RegexOptions.IgnoreCase);
+            text = Regex.Replace(text, $@"\b{abbreviation}\.", word, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
         }
 
         foreach (var (symbol, word) in s_symbols)

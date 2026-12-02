@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text;
+using Sharplight.Text;
 
 namespace Sharplight.Tokenizers.WordPiece;
 
@@ -189,7 +190,7 @@ internal sealed class WordPieceTokenizer : ITokenizer
         string s = sb.ToString();
         if (_stripAccents)
         {
-            s = s.Normalize(NormalizationForm.FormD);
+            s = UnicodeNormalizer.Normalize(s, NormalizationForm.FormD);
             var nb = new StringBuilder(s.Length);
             foreach (var r in s.EnumerateRunes())
             {

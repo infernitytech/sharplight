@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text;
+using Sharplight.Text;
 
 namespace Sharplight.Architectures;
 
@@ -57,7 +58,7 @@ internal sealed class KokoroPhonemizer
     {
         var builder = new StringBuilder();
         int i = 0;
-        string normalized = text.Normalize(NormalizationForm.FormC).Replace('’', '\'').Replace('‘', '\'');
+        string normalized = UnicodeNormalizer.Normalize(text, NormalizationForm.FormC).Replace('’', '\'').Replace('‘', '\'');
         while (i < normalized.Length)
         {
             char c = normalized[i];

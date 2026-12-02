@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.RegularExpressions;
+using Sharplight.Text;
 
 namespace Sharplight.Tokenizers.Unigram;
 
@@ -224,7 +225,7 @@ internal sealed partial class UnigramTokenizer : ITokenizer
     private static string Normalize(string text, NormalizationForm? form)
     {
         var sb = new StringBuilder(text.Length);
-        foreach (var r in (form is { } f ? text.Normalize(f) : text).EnumerateRunes())
+        foreach (var r in (form is { } f ? UnicodeNormalizer.Normalize(text, f) : text).EnumerateRunes())
         {
             if (r.Value is '\t' or '\n' or '\r' || Rune.IsWhiteSpace(r))
             {

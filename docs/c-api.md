@@ -2,7 +2,8 @@
 
 `src/Sharplight.Native` publishes Sharplight as a NativeAOT shared library with a C header,
 [`sharplight.h`](../src/Sharplight.Native/include/sharplight.h), for hosts written in Rust, C, C++ or anything that calls C. No .NET
-runtime, JIT, HTTP server or ICU is needed on the target machine. This document is the contract; the header has the functions.
+runtime, JIT, HTTP server or ICU is needed on the target machine (the library is built with `InvariantGlobalization=true`;
+tokenization and Unicode normalization give the same results as with ICU, docs/native-aot.md "Globalization (ICU)"). This document is the contract; the header has the functions.
 
 | Part | Contents | State |
 | --- | --- | --- |
