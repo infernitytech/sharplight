@@ -50,6 +50,10 @@ namespace Sharplight.Architectures;
 /// queries and keys of the audio encoder's and the decoder's self-attention are rotated by their row positions
 /// (<see cref="InputRole.Positions"/> inputs of both graphs). Per-stack activations: <c>encoder.mlp.activation</c>,
 /// <c>decoder.mlp.activation</c> (default <c>mlp.activation</c>). LayerNorms may lack biases.</para>
+/// <para>Audio encoders' self-attention allows f16 products (<see cref="StandardOps.F16ProductsAttribute"/>) when the checkpoint's encoder
+/// projections are not f32 (f16, bf16 or quantized files, whose products already take f16 activations: whisper.cpp / transcribe.cpp
+/// files), as whisper.cpp computes it; f32 checkpoints keep f32-accurate attention. <c>encoder.attention.f16_products</c> overrides it (#939:
+/// on Apple GPUs, which have no f32-accurate matrix form of it, Whisper large-v3-turbo's 32 layers took 15.5 ms each instead of 3.4 ms).</para>
 /// <para>Cached cross-attention (<c>cross_attention.cached</c>, for sources of a fixed length <c>encoder.rows</c>): the decoder projects the
 /// cross-attention keys and values once per source into f32 states [rows, heads, head_dim] instead of on every step. The decode graph's
 /// <see cref="InputRole.EncoderOutput"/> input then carries the source on the first pass of a context (E = rows) and no rows afterwards
@@ -261,8 +265,10 @@ public sealed class EncoderDecoderAdapter : IModelAdapter
                 x = Embeddings(b, "encoder", tokens, positions);
             }
 
+            bool f16Products = audio && src.Arch("encoder.attention.f16_products", src.Weight("encoder.layers.0.attention.q.weight") is { } q0 && q0.Type != DataType.F32);
+            (string, object)[] precision = f16Products ? [(StandardOps.F16ProductsAttribute, true)] : [];
             x = EncoderLayers(b, x, encoderPositions, (q, k, v, il, name) => b.Emit1("Attention", keyBias is null ? [q, k, v] : [q, k, v, keyBias],
-                Attributes.From([("scale", scale), ("causal", false), .. BiasAttributes(encoderBias[il])]), name));
+                Attributes.From([("scale", scale), ("causal", false), .. BiasAttributes(encoderBias[il]), .. precision]), name));
             using (b.Group("output"))
             {
                 b.Output(WellKnown.EncoderOutput, FinalNorm(b, x, "encoder.output_norm", "encoder_output"));

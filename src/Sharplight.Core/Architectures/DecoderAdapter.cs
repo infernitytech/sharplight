@@ -242,6 +242,16 @@ public sealed class DecoderAdapter : IModelAdapter
             {
                 tower = WaveformFramesAudioTowerGraph.Build(chatAudio, merged.GetValueOrDefault);
             }
+            else if (chatAudio.Tower == AudioTowerParameters.ChunkedWhisper)
+            {
+                // Qwen2.5-Omni (#869): 2-s chunks encoded independently, pooled in pairs.
+                foreach (var w in ChunkedWhisperAudioTowerGraph.DerivedWeights(chatAudio, merged.GetValueOrDefault).ToList())
+                {
+                    merged[w.Name] = w;
+                }
+
+                tower = ChunkedWhisperAudioTowerGraph.Build(chatAudio, merged.GetValueOrDefault);
+            }
             else
             {
                 foreach (var w in PooledWhisperAudioTowerGraph.DerivedWeights(chatAudio, merged.GetValueOrDefault).ToList())

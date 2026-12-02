@@ -101,8 +101,8 @@ internal sealed unsafe class MetalDevice : IComputeDevice
         Volatile.Read(ref PipelinesFromArchive), Volatile.Read(ref RejectedDeviceCode) + Volatile.Read(ref RejectedMetallibs),
         TimeSpan.FromSeconds((double)Interlocked.Read(ref PipelineTicks) / Stopwatch.Frequency));
 
-    /// <summary>Wrapped file mappings by start address (see <see cref="TryWrapMapping"/>).</summary>
-    private readonly Dictionary<nint, MappingEntry> _mappings = [];
+    /// <summary>The wrapped ranges of each file mapping, by the mapping's start address (see <see cref="TryWrapMapping"/>).</summary>
+    private readonly Dictionary<nint, List<MappingEntry>> _mappings = [];
     private readonly long _budget;
     /// <summary>The caps of <see cref="DeviceOptions.MemoryLimits"/> and the environment (Metal memory is unified: no BAR window, no pinned staging).</summary>
     private readonly DeviceMemoryLimits _limits;
@@ -896,47 +896,81 @@ internal sealed unsafe class MetalDevice : IComputeDevice
 
     /// <summary>
     /// A view of <paramref name="bytes"/> at <paramref name="pointer"/> inside the file mapping [<paramref name="mappingBase"/>,
-    /// + <paramref name="mappingLength"/>): the whole mapping is wrapped once per device (one <c>newBufferWithBytesNoCopy</c>, its
-    /// pages brought in first by <see cref="MappedFilePrefault"/> so that wrapping does not fault them in one by one) and shared by every
-    /// weight in it, reference counted. Returns null when Metal refuses the memory (the caller copies instead).
+    /// + <paramref name="mappingLength"/>), in a wrapped range of the mapping (one <c>newBufferWithBytesNoCopy</c> per range, shared by
+    /// every weight in it, reference counted): an existing range that holds the weight, else the pages of <paramref name="rangeStart"/>,
+    /// + <paramref name="rangeBytes"/> (the run of in-place weights the weight belongs to, <see cref="MappedWeightRuns"/>). Only the ranges
+    /// kernels read are wrapped, since a wrapped range is wired while resident (#940). The first wrap of a mapping brings the whole mapping
+    /// in first (<see cref="MappedFilePrefault"/>; the copies of its other weights read it too), so that wrapping does not fault pages in one
+    /// by one. Returns null when Metal refuses the memory (the caller copies instead).
     /// </summary>
     /// <param name="pointer">The weight's first byte.</param>
     /// <param name="bytes">The weight's size.</param>
     /// <param name="mappingBase">The mapping's first byte.</param>
     /// <param name="mappingLength">The mapping's size.</param>
+    /// <param name="rangeStart">The first byte of the range to wrap when no wrapped range holds the weight.</param>
+    /// <param name="rangeBytes">The size of that range.</param>
     /// <param name="path">The mapped file, when known: the prefault then reads it with large file reads (#932).</param>
     /// <param name="mappingFileOffset">Offset of <paramref name="mappingBase"/> in <paramref name="path"/>.</param>
-    internal MetalBuffer? TryWrapMapping(nint pointer, long bytes, nint mappingBase, long mappingLength, string? path = null, long mappingFileOffset = 0)
+    internal MetalBuffer? TryWrapMapping(nint pointer, long bytes, nint mappingBase, long mappingLength, nint rangeStart, long rangeBytes,
+        string? path = null, long mappingFileOffset = 0)
     {
         lock (_mappings)
         {
-            if (!_mappings.TryGetValue(mappingBase, out var entry))
+            var timer = Stopwatch.StartNew();
+            double prefaultMs = 0;
+            bool read = false;
+            if (!_mappings.TryGetValue(mappingBase, out var ranges))
+            {
+                read = MappedFilePrefault.Run((byte*)mappingBase, mappingLength, path, mappingFileOffset, Environment.SystemPageSize);
+                prefaultMs = timer.Elapsed.TotalMilliseconds;
+                _mappings[mappingBase] = ranges = [];
+            }
+
+            var entry = ranges.Find(r => r.Start <= pointer && pointer + bytes <= r.End);
+            if (entry is null)
             {
                 long page = Environment.SystemPageSize;
-                long start = mappingBase & ~(page - 1);
-                long end = (mappingBase + mappingLength + page - 1) & ~(page - 1);
-                var timer = Stopwatch.StartNew();
-                bool read = MappedFilePrefault.Run((byte*)mappingBase, mappingLength, path, mappingFileOffset, page);
-                double prefaultMs = timer.Elapsed.TotalMilliseconds;
+                long mappingEnd = (mappingBase + mappingLength + page - 1) & ~(page - 1);
+                long start = Math.Max(Math.Min(rangeStart, pointer), mappingBase) & ~(page - 1);
+                long end = Math.Min((Math.Max(rangeStart + rangeBytes, pointer + bytes) + page - 1) & ~(page - 1), mappingEnd);
                 nint handle = ObjCRuntime.Send(Properties.Handle, Selectors.NewBufferWithBytesNoCopy, (void*)start, (nuint)(end - start), MetalConstants.SharedUntracked, 0);
                 if (DiagnosticSwitches.LoadTiming)
                 {
-                    Console.Error.WriteLine($"[load] mapping wrapped: {mappingLength / 1e9:F2} GB, prefault {prefaultMs:F0} ms ({(read ? "file reads" : "page touches")}, "
-                        + $"{mappingLength / 1e3 / Math.Max(prefaultMs, 1e-3):F0} MB/s), wrap {timer.Elapsed.TotalMilliseconds - prefaultMs:F0} ms");
+                    string prefault = ranges.Count > 0 || prefaultMs == 0 ? "" : $", prefault {prefaultMs:F0} ms ({(read ? "file reads" : "page touches")}, "
+                        + $"{mappingLength / 1e3 / Math.Max(prefaultMs, 1e-3):F0} MB/s)";
+                    Console.Error.WriteLine($"[load] mapping range wrapped: {(end - start) / 1e6:F1} MB at {start - mappingBase} of {mappingLength / 1e9:F2} GB{prefault}, "
+                        + $"wrap {timer.Elapsed.TotalMilliseconds - prefaultMs:F1} ms");
                 }
 
                 if (handle == 0)
                 {
+                    if (ranges.Count == 0)
+                    {
+                        _mappings.Remove(mappingBase);
+                    }
+
                     return null;
                 }
 
                 Residency?.Add(handle);
-                entry = new MappingEntry(handle, (nint)start);
-                _mappings[mappingBase] = entry;
+                entry = new MappingEntry(handle, (nint)start, (nint)end);
+                ranges.Add(entry);
             }
 
             entry.References++;
             return new MetalBuffer(entry.Handle, bytes, pointer - entry.Start, wrapsHostMemory: true, mapping: mappingBase);
+        }
+    }
+
+    /// <summary>Bytes of the model file mappings wrapped by this device now (<see cref="TryWrapMapping"/>), as their pages are wired while resident.</summary>
+    internal long WrappedMappingBytes
+    {
+        get
+        {
+            lock (_mappings)
+            {
+                return _mappings.Values.Sum(ranges => ranges.Sum(r => (long)(r.End - r.Start)));
+            }
         }
     }
 
@@ -951,12 +985,17 @@ internal sealed unsafe class MetalDevice : IComputeDevice
         {
             lock (_mappings)
             {
-                var entry = _mappings[buffer.Mapping];
+                var ranges = _mappings[buffer.Mapping];
+                var entry = ranges.Find(r => r.Handle == buffer.Handle)!;
                 if (--entry.References == 0)
                 {
                     Residency?.Remove(entry.Handle);
                     Foundation.Release(entry.Handle);
-                    _mappings.Remove(buffer.Mapping);
+                    ranges.Remove(entry);
+                    if (ranges.Count == 0)
+                    {
+                        _mappings.Remove(buffer.Mapping);
+                    }
                 }
             }
 
@@ -1001,10 +1040,10 @@ internal sealed unsafe class MetalDevice : IComputeDevice
             int mappings;
             lock (_mappings)
             {
-                mappings = _mappings.Count;
+                mappings = _mappings.Values.Sum(ranges => ranges.Count);
             }
 
-            Console.Error.WriteLine($"[mtl] device closed: {Interlocked.Read(ref _used) >> 20} MiB of buffers not freed, {mappings} mappings, "
+            Console.Error.WriteLine($"[mtl] device closed: {Interlocked.Read(ref _used) >> 20} MiB of buffers not freed, {mappings} wrapped mapping ranges, "
                 + $"currentAllocatedSize {(long)ObjCRuntime.SendUInt64(Properties.Handle, Selectors.CurrentAllocatedSize) >> 20} MiB");
         }
     }

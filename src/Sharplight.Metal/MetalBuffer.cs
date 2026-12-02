@@ -19,8 +19,8 @@ internal sealed unsafe class MetalBuffer
     }
 
     /// <summary>
-    /// For a weight addressed inside a wrapped file mapping (<see cref="MetalDevice.TryWrapMapping"/>): the start of that mapping, whose
-    /// one buffer this view shares (the device releases it with the last view); 0 otherwise.
+    /// For a weight addressed inside a wrapped file mapping (<see cref="MetalDevice.TryWrapMapping"/>): the start of that mapping, one of
+    /// whose wrapped ranges (<see cref="Handle"/>) this view shares (the device releases it with the last view); 0 otherwise.
     /// </summary>
     public nint Mapping { get; }
 

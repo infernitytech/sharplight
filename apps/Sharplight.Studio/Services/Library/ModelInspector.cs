@@ -1,3 +1,4 @@
+using Sharplight.Import.HuggingFace;
 using Sharplight.Models;
 using Sharplight.Package;
 using Sharplight.Studio.Models;
@@ -11,13 +12,17 @@ internal static class ModelInspector
     /// <summary>
     /// Capabilities, trained context, kind and precompiled artifact sets of a <c>.slm</c> package (the kind its model description names, for packages without
     /// one the resolved default); for other files and unreadable packages no capabilities and the kind their file type suggests
-    /// (<see cref="InspectedModel.KindInferred"/>).
+    /// (<see cref="InspectedModel.KindInferred"/>), except that checkpoint folders of decoder-only OCR models (config.json <c>model_type</c> <c>glm_ocr</c>,
+    /// <c>got_ocr2</c>) read text from images (<see cref="ModelCapabilities.TextRecognition"/> with the tasks the importer writes, <see cref="HfRecognitionTasks"/>).
     /// </summary>
     public static InspectedModel Inspect(string path)
     {
         if (!path.EndsWith(".slm", StringComparison.OrdinalIgnoreCase) || !File.Exists(path))
         {
-            return new InspectedModel(ModelCapabilities.None, null, null, InferKind(path), KindInferred: true, Precompiled: []);
+            string kind = InferKind(path);
+            var tasks = kind == ModelKinds.TextGeneration && Directory.Exists(path) ? TaskNames(HfRecognitionTasks.ForFolder(path)) : [];
+            var capabilities = tasks.Count > 0 ? ModelCapabilities.Vision | ModelCapabilities.TextRecognition : ModelCapabilities.None;
+            return new InspectedModel(capabilities, null, null, kind, KindInferred: true, Precompiled: [], tasks);
         }
 
         try
@@ -32,9 +37,11 @@ internal static class ModelInspector
                 capabilities |= ModelCapabilities.Vision;
             }
 
+            IReadOnlyList<string> tasks = [];
             if (RecognitionTasks.Recognizes(graphs, definition.Metadata))
             {
                 capabilities |= ModelCapabilities.TextRecognition;
+                tasks = [.. RecognitionTasks.Read(definition.Metadata).Select(task => task.Key)];
             }
 
             string kind = KindOf(definition.Description.Kind, graphs, definition.Name, definition.Metadata.TryGetValue(CanonicalKeys.Name, out var general) ? general as string : null,
@@ -46,13 +53,17 @@ internal static class ModelInspector
 
             int? context = definition.Properties.TryGetValue(WellKnown.ContextLength, out var raw) ? ToInt(raw) : null;
             var precompiled = package.ArtifactSets.Select(set => set.ToString()).ToList();
-            return new InspectedModel(capabilities, context, definition.Architecture, kind, KindInferred: false, precompiled);
+            return new InspectedModel(capabilities, context, definition.Architecture, kind, KindInferred: false, precompiled, tasks);
         }
         catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException)
         {
             return new InspectedModel(ModelCapabilities.None, null, null, ModelKinds.TextGeneration, KindInferred: true, Precompiled: []);
         }
     }
+
+    /// <summary>The task names of <c>name=prompt</c> entries (<see cref="CanonicalKeys.RecognitionTasks"/>), in order.</summary>
+    private static IReadOnlyList<string> TaskNames(IReadOnlyList<string> entries)
+        => [.. RecognitionTasks.Read(new Dictionary<string, object> { [CanonicalKeys.RecognitionTasks] = entries }).Select(task => task.Key)];
 
     /// <summary>
     /// The kind of a package. A declared kind other than text generation (which is also what a package without a description resolves to) wins.
@@ -125,7 +136,8 @@ internal static class ModelInspector
 
     /// <summary>
     /// The kind a model file that is not a package probably has: whisper.cpp model files (by their ggml magic number, whatever their
-    /// extension: some repositories ship them as <c>.gguf</c>), GGUF files of the <c>whisper</c> architecture and checkpoint folders of
+    /// extension: some repositories ship them as <c>.gguf</c>), GGUF files of the <c>whisper</c>, <c>parakeet</c>, <c>canary</c> and <c>qwen3_asr</c>
+    /// architectures (transcribe.cpp) and checkpoint folders of
     /// the speech-recognition families (<see cref="s_speechRecognitionModelTypes"/>) recognize speech, a GGUF named like OuteTTS speaks,
     /// Kokoro and Orpheus folders speak (see <see cref="KindOfConfig"/>), Pocket TTS folders speak, Stable Diffusion checkpoints and the vision checkpoints are recognized by <see cref="ImageModelProbe"/>, TripoSR and Hunyuan3D folders are 3D models, other GGUF files and
     /// checkpoint folders are language models.
@@ -176,7 +188,8 @@ internal static class ModelInspector
         if (path.EndsWith(".gguf", StringComparison.OrdinalIgnoreCase))
         {
             string? architecture = GgufArchitecture(path);
-            if (architecture is "whisper")
+            // whisper.cpp / transcribe.cpp speech files (transcribe.cpp also writes parakeet, canary and qwen3_asr files).
+            if (architecture is "whisper" or "parakeet" or "canary" or "qwen3_asr")
             {
                 return ModelKinds.SpeechRecognition;
             }

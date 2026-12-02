@@ -17,8 +17,9 @@ public sealed class VisionRealModelTests
 {
     private static readonly string s_home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
 
-    // Models of the first vision rounds live in models/vision, those of the popularity sweep in models/vision-sweep.
-    private static string FolderOf(string name) => Path.Combine(s_home, Directory.Exists(Path.Combine(s_home, "models/vision", name)) ? "models/vision" : "models/vision-sweep", name);
+    // Models of the first vision rounds live in models/vision, round 10's (GLM-OCR) in models/vision-r10, those of the popularity sweep in models/vision-sweep.
+    private static string FolderOf(string name)
+        => Path.Combine(s_home, new[] { "models/vision", "models/vision-r10" }.FirstOrDefault(root => Directory.Exists(Path.Combine(s_home, root, name))) ?? "models/vision-sweep", name);
 
     [Fact]
     public Task Segmentation_RunsWithARealSam2Model() => RunAsync("sam2.1-hiera-tiny", "model.safetensors", ModelKinds.ImageSegmentation, VisionMode.Segment, page =>
@@ -52,6 +53,29 @@ public sealed class VisionRealModelTests
         Assert.Equal(tasks.GetProperty("format").GetProperty("text").GetString()!.Trim(), page.ResultText);
     }, maxTokens: 160);
 
+    /// <summary>
+    /// GLM-OCR (#858) the same way: the library marks the checkpoint folder before it loads (its tasks come from config.json), and the text, formula
+    /// and table tasks read the sample as transformers does (<c>tools/glm-ocr-reference.py</c>, <c>sharplight-reference.json</c>; 64 tokens, as there).
+    /// </summary>
+    [Fact]
+    public Task Ocr_RunsWithARealGlmOcrChatModel() => RunAsync("glm-ocr", "model.safetensors", ModelKinds.TextGeneration, VisionMode.Ocr, async page =>
+    {
+        using var reference = System.Text.Json.JsonDocument.Parse(File.ReadAllBytes(Path.Combine(FolderOf("glm-ocr"), "sharplight-reference.json")));
+        Assert.Equal(reference.RootElement.GetProperty("text").GetString()!.Trim(), page.ResultText);
+        var choice = page.Panel.Parameters.OfType<ViewModels.Inference.Parameters.ChoiceParameterViewModel>().Single(parameter => parameter.Key == "ocrtask");
+        Assert.True(choice.IsVisibleNow);
+        Assert.Equal(["", "text", "formula", "table"], choice.Choices.Select(c => c.Value));
+        foreach (string task in new[] { "formula", "table" })
+        {
+            choice.Deserialize(task);
+            page.RunCommand.Execute(null);
+            var item = page.Queue.Items[^1];
+            await item.Completion.WaitAsync(TimeSpan.FromMinutes(5), TestContext.Current.CancellationToken);
+            Assert.True(item.Status == RunStatus.Completed, item.Detail);
+            Assert.Equal(reference.RootElement.GetProperty("tasks").GetProperty(task).GetString()!.Trim(), page.ResultText);
+        }
+    }, maxTokens: 64, recognitionTasks: ["text", "formula", "table"]);
+
     [Fact]
     public Task Upscaling_RunsWithARealRealEsrganModel() => RunAsync("realesrgan-x4plus", "RealESRGAN_x4plus.pth", ModelKinds.ImageUpscaling, VisionMode.Upscale, page =>
     {
@@ -83,7 +107,9 @@ public sealed class VisionRealModelTests
             return Task.CompletedTask;
         });
 
-    private static async Task RunAsync(string name, string weights, string kind, VisionMode mode, Func<VisionPageViewModel, Task> check, int? maxTokens = null)
+    // recognitionTasks: for a chat model that reads text from images, the tasks the library must know before the model loads.
+    private static async Task RunAsync(string name, string weights, string kind, VisionMode mode, Func<VisionPageViewModel, Task> check, int? maxTokens = null,
+        string[]? recognitionTasks = null)
     {
         string folder = FolderOf(name);
         string sample = Path.Combine(folder, "sharplight-sample.png");
@@ -96,8 +122,15 @@ public sealed class VisionRealModelTests
 
         var inspected = ModelInspector.Inspect(folder);
         Assert.Equal(kind, inspected.Kind);
+        if (recognitionTasks is not null)
+        {
+            Assert.True(inspected.Capabilities.HasFlag(ModelCapabilities.TextRecognition));
+            Assert.Equal(recognitionTasks, inspected.RecognitionTasks);
+        }
+
         var settings = new LoadSettings { DeviceId = runtime.Devices[0].Id, ContextLength = 2048, BatchTokens = 256 };
-        await runtime.LoadAsync(new ModelLoadRequest(name, folder, settings, [], Kind: inspected.Kind), new SynchronousProgress<LoadStatus>(_ => { }), ct);
+        await runtime.LoadAsync(new ModelLoadRequest(name, folder, settings, [], Kind: inspected.Kind, Capabilities: inspected.Capabilities,
+            RecognitionTasks: inspected.RecognitionTasks), new SynchronousProgress<LoadStatus>(_ => { }), ct);
 
         var page = new VisionPageViewModel(services, new Fakes.FakeNavigator());
         await page.ActivateAsync();

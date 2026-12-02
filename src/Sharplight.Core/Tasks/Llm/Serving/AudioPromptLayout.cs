@@ -10,7 +10,7 @@ namespace Sharplight.Llm.Serving;
 /// <param name="Begin">The token that opens a group.</param>
 /// <param name="Row">The placeholder of one embedding row.</param>
 /// <param name="End">The token that closes a group.</param>
-/// <param name="Marker">The single token the chat template writes per recording; null: the empty group, written by flattening the turn.</param>
+/// <param name="Marker">What the chat template writes per recording, one or several special tokens (Gemma 4: <c>&lt;|audio|&gt;</c>; Qwen2.5-Omni: the whole group of one row); null: the empty group, written by flattening the turn.</param>
 /// <param name="Causal">Whether the audio rows stay causal on a decoder with bidirectional media rows.</param>
 /// <param name="StopToken">A token that also ends an answer to a prompt with audio, when the vocabulary has it.</param>
 /// <param name="TemplateContext">Chat-template variables of a prompt with audio.</param>
