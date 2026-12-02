@@ -1,0 +1,10 @@
+[package]
+name = "sharplight-chat"
+version = "0.1.0"
+edition = "2021"
+description = "Sample: Sharplight's C API from Rust (docs/c-api.md)"
+license = "MIT"
+publish = false
+
+# No dependencies: the bindings in src/sys.rs are written by hand from include/sharplight.h.
+[dependencies]

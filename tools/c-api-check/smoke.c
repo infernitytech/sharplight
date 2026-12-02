@@ -3,14 +3,28 @@
  * HEADER_GGUF is a GGUF file without tensor data (plan-fit reads only the description; a load fails). With MODEL, a small GGUF chat
  * model, it is prepared, loaded, cancelled, asked (chat, warm-up, streaming, concurrent requests) and unloaded on DEVICE (default "auto"); needs no GPU.
  */
+#if defined(__APPLE__)
+#define _DARWIN_C_SOURCE
+#elif !defined(_WIN32)
 #define _POSIX_C_SOURCE 200809L
-#include <pthread.h>
+#endif
 #include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#if defined(_WIN32)
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#include <psapi.h>
+#include <shellapi.h>
+#else
+#include <pthread.h>
 #include <unistd.h>
+#endif
+#if defined(__APPLE__)
+#include <mach/mach.h>
+#endif
 
 #include "sharplight.h"
 
@@ -21,6 +35,49 @@
             exit(1);                                                                \
         }                                                                           \
     } while (0)
+
+/* Threads, sleeping and resident memory on Linux, macOS and Windows. */
+typedef void *(*thread_body)(void *);
+#if defined(_WIN32)
+typedef struct thread {
+    HANDLE handle;
+    thread_body body;
+    void *argument;
+} thread;
+
+static DWORD WINAPI thread_main(LPVOID self) {
+    thread *t = (thread *)self;
+    t->body(t->argument);
+    return 0;
+}
+
+static void thread_start(thread *t, thread_body body, void *argument) {
+    t->body = body;
+    t->argument = argument;
+    t->handle = CreateThread(NULL, 0, thread_main, t, 0, NULL);
+    CHECK(t->handle != NULL);
+}
+
+static void thread_join(thread *t) {
+    CHECK(WaitForSingleObject(t->handle, INFINITE) == WAIT_OBJECT_0);
+    CloseHandle(t->handle);
+}
+
+static void sleep_ms(unsigned ms) { Sleep(ms); }
+#else
+typedef struct thread {
+    pthread_t handle;
+} thread;
+
+static void thread_start(thread *t, thread_body body, void *argument) { CHECK(pthread_create(&t->handle, NULL, body, argument) == 0); }
+
+static void thread_join(thread *t) { CHECK(pthread_join(t->handle, NULL) == 0); }
+
+static void sleep_ms(unsigned ms) {
+    struct timespec pause = {(time_t)(ms / 1000), (long)(ms % 1000) * 1000 * 1000};
+    nanosleep(&pause, NULL);
+}
+#endif
 
 static atomic_int messages;
 static atomic_int destroyed;
@@ -94,8 +151,22 @@ static void *list_devices(void *engine) {
     return NULL;
 }
 
-/* Resident memory of the process in MiB (Linux), or -1. */
+/* Resident memory of the process in MiB, or -1. */
 static long resident_mib(void) {
+#if defined(_WIN32)
+    PROCESS_MEMORY_COUNTERS counters;
+    if (!K32GetProcessMemoryInfo(GetCurrentProcess(), &counters, sizeof(counters))) {
+        return -1;
+    }
+    return (long)(counters.WorkingSetSize / (1024 * 1024));
+#elif defined(__APPLE__)
+    mach_task_basic_info_data_t info;
+    mach_msg_type_number_t count = MACH_TASK_BASIC_INFO_COUNT;
+    if (task_info(mach_task_self(), MACH_TASK_BASIC_INFO, (task_info_t)&info, &count) != KERN_SUCCESS) {
+        return -1;
+    }
+    return (long)(info.resident_size / (1024 * 1024));
+#else
     FILE *f = fopen("/proc/self/statm", "r");
     long pages = -1, resident = -1;
     if (f == NULL) {
@@ -106,6 +177,7 @@ static long resident_mib(void) {
     }
     fclose(f);
     return resident < 0 ? -1 : resident * sysconf(_SC_PAGESIZE) / (1024 * 1024);
+#endif
 }
 
 typedef struct progress_log {
@@ -409,15 +481,15 @@ static void check_chat(sharplight_model *model) {
 
     /* Concurrent requests from threads .NET does not know (more than the model's 2 slots: the rest queue). */
     enum { jobs_count = 5 };
-    pthread_t threads[jobs_count];
+    thread threads[jobs_count];
     chat_job jobs[jobs_count];
     for (int i = 0; i < jobs_count; i++) {
         jobs[i] = (chat_job){model, question(messages, 2), -1, NULL};
         jobs[i].request.max_tokens = 16;
-        CHECK(pthread_create(&threads[i], NULL, run_chat, &jobs[i]) == 0);
+        thread_start(&threads[i], run_chat, &jobs[i]);
     }
     for (int i = 0; i < jobs_count; i++) {
-        CHECK(pthread_join(threads[i], NULL) == 0);
+        thread_join(&threads[i]);
         CHECK(jobs[i].status == SHARPLIGHT_OK && jobs[i].result->generated_tokens > 0);
         print_result("concurrent", jobs[i].result);
         sharplight_free(jobs[i].result);
@@ -431,12 +503,11 @@ static void check_unload_during_chat(sharplight_model *model) {
     chat_job job = {model, question(messages, 1), -1, NULL};
     job.request.max_tokens = 400;
     job.request.json_schema = "{\"type\":\"array\",\"items\":{\"type\":\"integer\"},\"minItems\":300}"; /* cannot end early */
-    pthread_t thread;
-    CHECK(pthread_create(&thread, NULL, run_chat, &job) == 0);
-    struct timespec pause = {0, 200 * 1000 * 1000};
-    nanosleep(&pause, NULL);
+    thread runner;
+    thread_start(&runner, run_chat, &job);
+    sleep_ms(200);
     EXPECT(sharplight_model_unload(model, 0, &error), SHARPLIGHT_OK);
-    CHECK(pthread_join(thread, NULL) == 0);
+    thread_join(&runner);
     printf("chat during unload: %s\n", sharplight_status_name(job.status));
     if (job.result != NULL) {
         print_result("chat during unload", job.result);
@@ -526,14 +597,14 @@ static void check_model(sharplight_engine *engine, const char *path, const char 
     sharplight_load_options load = SHARPLIGHT_LOAD_OPTIONS_INIT;
     load.progress = on_progress;
     load.progress_user_data = &loading;
-    pthread_t threads[2];
+    thread threads[2];
     load_job jobs[2] = {{model, -1}, {model, -1}};
     for (int i = 0; i < 2; i++) {
-        CHECK(pthread_create(&threads[i], NULL, load_model, &jobs[i]) == 0);
+        thread_start(&threads[i], load_model, &jobs[i]);
     }
     EXPECT(sharplight_model_load(model, &load, &error), SHARPLIGHT_OK);
     for (int i = 0; i < 2; i++) {
-        CHECK(pthread_join(threads[i], NULL) == 0);
+        thread_join(&threads[i]);
         CHECK(jobs[i].status == SHARPLIGHT_OK);
     }
     expect_state(model, SHARPLIGHT_MODEL_LOADED);
@@ -579,7 +650,29 @@ static void check_model(sharplight_engine *engine, const char *path, const char 
     /* The engine's destruction unloads and destroys it. */
 }
 
+#if defined(_WIN32)
+/* The arguments as UTF-8 (main's are in the ANSI code page): the C API takes UTF-8 paths on every system. */
+static char **utf8_arguments(int *argc) {
+    wchar_t **wide = CommandLineToArgvW(GetCommandLineW(), argc);
+    CHECK(wide != NULL);
+    char **argv = calloc((size_t)*argc + 1, sizeof(char *));
+    CHECK(argv != NULL);
+    for (int i = 0; i < *argc; i++) {
+        int size = WideCharToMultiByte(CP_UTF8, 0, wide[i], -1, NULL, 0, NULL, NULL);
+        CHECK(size > 0);
+        argv[i] = malloc((size_t)size);
+        CHECK(argv[i] != NULL);
+        CHECK(WideCharToMultiByte(CP_UTF8, 0, wide[i], -1, argv[i], size, NULL, NULL) == size);
+    }
+    LocalFree(wide);
+    return argv;
+}
+#endif
+
 int main(int argc, char **argv) {
+#if defined(_WIN32)
+    argv = utf8_arguments(&argc);
+#endif
     CHECK(argc >= 3 && argc <= 5);
     CHECK(sharplight_abi_version() == SHARPLIGHT_ABI_VERSION);
     CHECK(strchr(sharplight_version(), '+') != NULL);
@@ -597,7 +690,9 @@ int main(int argc, char **argv) {
     expect_create(&options, SHARPLIGHT_ERROR_INVALID_ARGUMENT);
     options.storage_root = "/\xff\xfe";
     expect_create(&options, SHARPLIGHT_ERROR_INVALID_ARGUMENT);
-    options.storage_root = "/dev/null/sharplight";
+    char under_a_file[4096]; /* a folder inside a file cannot be created */
+    CHECK(snprintf(under_a_file, sizeof(under_a_file), "%s/sharplight", argv[2]) < (int)sizeof(under_a_file));
+    options.storage_root = under_a_file;
     expect_create(&options, SHARPLIGHT_ERROR_FILE);
     options.storage_root = argv[1];
     options.abi_version = SHARPLIGHT_ABI_VERSION + 1;
@@ -665,12 +760,12 @@ int main(int argc, char **argv) {
     EXPECT(sharplight_engine_devices(engine, NULL, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
 
     /* Threads .NET does not know. */
-    pthread_t threads[4];
+    thread threads[4];
     for (int i = 0; i < 4; i++) {
-        CHECK(pthread_create(&threads[i], NULL, list_devices, engine) == 0);
+        thread_start(&threads[i], list_devices, engine);
     }
     for (int i = 0; i < 4; i++) {
-        CHECK(pthread_join(threads[i], NULL) == 0);
+        thread_join(&threads[i]);
     }
 
     check_plan_fit(engine, argv[2], argv[0]);
