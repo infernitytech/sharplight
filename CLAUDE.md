@@ -592,7 +592,8 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   `IExecutionProvider.CompletePortableCodeAsync`): anything a portable stage adds beyond the recorded kernels belongs in that hook, not the host.
   Models without a package (#655): each device also keeps that archive in the artifact store (`ArtifactStore.EntriesFor` of its binary
   target): it looks pipelines up there and merges the ones it compiled into it in the background (`PipelineArchiveRecorder`, `ArchiveSaveSchedule`
-  with #552's pacing; last save at device disposal). `SHARPLIGHT_MTL_ARCHIVE_STORE=0` off.
+  with #552's pacing; last save at device disposal). `SHARPLIGHT_MTL_ARCHIVE_STORE=0` off. On the Mac mini (#680) every pipeline of a new re-signed host
+  build came from it; `SHARPLIGHT_LOAD_TIMING` also prints `segment built in` / `stored archive opened in` (docs/macos.md).
 - CUDA f16 prompt GEMM (`gemm_f16_native.cu`, #500, benchmarks §270): tensor copies (`H_TMA`, from 9.0; `SHARPLIGHT_NATIVE_F16_TMA=0` for
   `cp.async`) with a stage released and refilled right after the last `ldmatrix` of its K step (tensor copies alone -4.5 %, with the early release
   -8 % in the prototype), bit-identical to `cp.async` per tile configuration. The tile choice uses its own speeds (`s_nativeF16TmaSpeed`, fitted on the RTX
