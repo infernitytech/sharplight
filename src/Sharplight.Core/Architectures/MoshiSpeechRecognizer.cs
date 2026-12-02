@@ -177,6 +177,283 @@ internal sealed class MoshiSpeechRecognizer : ISpeechRecognizer
         }
     }
 
+    /// <summary>
+    /// Transcribes live audio frame by frame, as the model was trained to run: each <see cref="LiveTranscriptionOptions.UpdateInterval"/> of new audio is encoded (with
+    /// the encoder's context of earlier frames) and stepped through the temporal transformer, whose text trails the audio by the model's delay
+    /// (<see cref="DelayFrames"/>). A word is final once the next one starts (or the audio ends); the word being spoken is the partial text. Windows are cut as in
+    /// <see cref="TranscribeStreamingAsync"/> (the session's frames less the padding), so the text equals the whole recording's.
+    /// </summary>
+    /// <param name="audio">The audio, in order (any rate and channel count).</param>
+    /// <param name="options">Request settings, or <see langword="null"/> for the defaults.</param>
+    /// <param name="cancellationToken">Stops between steps; the enumeration ends.</param>
+    public IAsyncEnumerable<SpeechRecognitionUpdate> TranscribeLiveAsync(IAsyncEnumerable<AudioBuffer> audio, SpeechRecognitionOptions? options = null,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(audio);
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        options ??= SpeechRecognitionOptions.Default;
+        if (options.Translate)
+        {
+            throw new NotSupportedException("This model transcribes only; it does not translate.");
+        }
+
+        return BackgroundCompute.StreamAsync(token => LiveCoreAsync(audio, options, token), cancellationToken);
+    }
+
+    private async IAsyncEnumerable<SpeechRecognitionUpdate> LiveCoreAsync(IAsyncEnumerable<AudioBuffer> audio, SpeechRecognitionOptions options,
+        [EnumeratorCancellation] CancellationToken cancellationToken)
+    {
+        var settings = options.Live ?? LiveTranscriptionOptions.Default;
+        long chunk = Math.Max(1, (int)Math.Round(settings.UpdateInterval.TotalSeconds * _frameRate)) * (long)FrameSamples;
+        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            var session = await Task.Run(Session, cancellationToken).ConfigureAwait(false);
+            int capacity = session.ContextLength - _prefixFrames - _delayFrames;
+            if (capacity <= 0)
+            {
+                throw new InvalidOperationException($"Moshi STT: the session's {session.ContextLength} frames do not cover the {_prefixFrames + _delayFrames} frames of padding.");
+            }
+
+            using var stop = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            var (reader, reading) = LiveTranscription.Read(audio, SampleRate, stop.Token);
+            try
+            {
+                var stream = new LiveStream(this, session, options, capacity);
+                long stepped = 0;
+                bool running = true;
+                while (running)
+                {
+                    running = await LiveTranscription.WaitForAsync(reader, stream.Append, () => stream.Received, stepped, chunk, cancellationToken).ConfigureAwait(false);
+                    stepped = stream.Received;
+                    bool end = !running;
+                    var updates = await Task.Run(() => stream.Advance(end, cancellationToken), cancellationToken).ConfigureAwait(false);
+                    foreach (var update in updates)
+                    {
+                        yield return update;
+                    }
+                }
+            }
+            finally
+            {
+                await stop.CancelAsync().ConfigureAwait(false);
+                await reading.ConfigureAwait(false);
+            }
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    /// <summary>
+    /// A live transcription: the received audio not yet in a window and the current window (its padded audio from the encoder's context on, its stepper and how many
+    /// of its words were yielded).
+    /// </summary>
+    private sealed class LiveStream
+    {
+        private readonly MoshiSpeechRecognizer _owner;
+        private readonly InferenceSession _session;
+        private readonly SpeechRecognitionOptions _options;
+        private readonly bool _partials;
+        private readonly int _capacity;
+        private readonly List<float> _received = [];
+        private readonly List<float> _window = [];
+        private Stepper? _stepper;
+        private int _windowBase;
+        private int _audioFrames;
+        private int _closed;
+        private long _windowStart;
+        private bool _anyFinal;
+        private string _partial = "";
+
+        public LiveStream(MoshiSpeechRecognizer owner, InferenceSession session, SpeechRecognitionOptions options, int capacity)
+        {
+            _owner = owner;
+            _session = session;
+            _options = options;
+            _partials = (options.Live ?? LiveTranscriptionOptions.Default).PartialResults;
+            _capacity = capacity;
+        }
+
+        /// <summary>Samples received so far.</summary>
+        public long Received { get; private set; }
+
+        public void Append(float[] samples)
+        {
+            _received.AddRange(samples);
+            Received += samples.Length;
+        }
+
+        /// <summary>Steps every whole frame received (all of them, the last one zero-padded, when <paramref name="end"/>) and returns the updates.</summary>
+        public List<SpeechRecognitionUpdate> Advance(bool end, CancellationToken cancellationToken)
+        {
+            int frameSamples = _owner.FrameSamples;
+            var updates = new List<SpeechRecognitionUpdate>();
+            if (end && _received.Count % frameSamples != 0)
+            {
+                _received.AddRange(new float[frameSamples - (_received.Count % frameSamples)]);
+            }
+
+            while (_received.Count >= frameSamples)
+            {
+                if (_stepper is null)
+                {
+                    Open();
+                }
+
+                int take = Math.Min(_received.Count / frameSamples, _capacity - _audioFrames);
+                _window.AddRange(System.Runtime.InteropServices.CollectionsMarshal.AsSpan(_received)[..(take * frameSamples)]);
+                _received.RemoveRange(0, take * frameSamples);
+                _audioFrames += take;
+                Step(cancellationToken);
+                if (_audioFrames == _capacity)
+                {
+                    Close(updates, cancellationToken);
+                }
+                else
+                {
+                    Collect(updates, last: false);
+                }
+            }
+
+            if (end && _stepper is not null)
+            {
+                Close(updates, cancellationToken);
+            }
+
+            return updates;
+        }
+
+        // Starts a window at the received audio: a fresh session state and the silent prefix.
+        private void Open()
+        {
+            _stepper = new Stepper(_owner, _session, _options.Sampling);
+            _window.Clear();
+            _window.AddRange(new float[_owner._prefixFrames * _owner.FrameSamples]);
+            _windowBase = 0;
+            _audioFrames = 0;
+            _closed = 0;
+        }
+
+        // Steps the window's silent delay and yields the rest of its words.
+        private void Close(List<SpeechRecognitionUpdate> updates, CancellationToken cancellationToken)
+        {
+            _window.AddRange(new float[_owner._delayFrames * _owner.FrameSamples]);
+            Step(cancellationToken);
+            Collect(updates, last: true);
+            _windowStart += (long)_audioFrames * _owner.FrameSamples;
+            _stepper = null;
+        }
+
+        // Encodes and steps the window's frames not stepped yet (with up to the encoder's context of earlier frames), then drops the audio no context needs.
+        private void Step(CancellationToken cancellationToken)
+        {
+            int frameSamples = _owner.FrameSamples;
+            int first = _stepper!.Steps - _windowBase;
+            int count = (_window.Count / frameSamples) - first;
+            if (count <= 0)
+            {
+                return;
+            }
+
+            int context = Math.Min(MoshiStreams.EncodeContextFrames, first);
+            var samples = _window.GetRange((first - context) * frameSamples, (context + count) * frameSamples).ToArray();
+            foreach (var frame in MoshiStreams.Encode(_owner._model, ref _owner._encoder, samples, context, count, _owner._audioStreams, cancellationToken))
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                _stepper.Step(frame);
+            }
+
+            int drop = _stepper.Steps - _windowBase - MoshiStreams.EncodeContextFrames;
+            if (drop > 0)
+            {
+                _window.RemoveRange(0, drop * frameSamples);
+                _windowBase += drop;
+            }
+        }
+
+        // Yields the words completed since the last call (all of them when the window ends) and the word in progress.
+        private void Collect(List<SpeechRecognitionUpdate> updates, bool last)
+        {
+            var tokens = _stepper!.Output;
+            var bounds = new List<int>();
+            for (int i = 0; i < tokens.Count; i++)
+            {
+                if (tokens[i] == _owner._endOfTextPadding)
+                {
+                    bounds.Add(i);
+                }
+            }
+
+            var words = new List<WordTiming>();
+            for (; _closed + 1 < bounds.Count; _closed++)
+            {
+                _owner.Segment(tokens, bounds[_closed] + 1, bounds[_closed + 1], words);
+            }
+
+            if (last && _closed < bounds.Count)
+            {
+                int start = bounds[_closed] + 1;
+                _owner.Segment(tokens, start, _owner.LastWordEnd(tokens, start), words);
+                _closed = bounds.Count;
+            }
+
+            var offset = Time(_windowStart);
+            var received = Time(Received);
+            if (words.Count > 0)
+            {
+                var shifted = words.Select(w => w with { Start = w.Start + offset, End = w.End + offset }).ToList();
+                string text = (_anyFinal ? " " : "") + string.Join(" ", shifted.Select(w => w.Text));
+                _anyFinal = true;
+                updates.Add(new SpeechRecognitionUpdate
+                {
+                    Kind = SpeechRecognitionUpdateKind.Final,
+                    Text = text,
+                    Start = shifted[0].Start,
+                    End = shifted[^1].End,
+                    Words = shifted,
+                    Language = _options.Language,
+                    Received = received,
+                });
+            }
+
+            if (!_partials)
+            {
+                return;
+            }
+
+            string partial = "";
+            var at = Time(_windowStart + ((long)_audioFrames * _owner.FrameSamples));
+            var from = at;
+            if (!last && _closed < bounds.Count)
+            {
+                partial = _owner.Decode(tokens.Skip(bounds[_closed] + 1));
+                from = TimeSpan.FromTicks(Math.Min(at.Ticks, (_owner.Timing(partial, bounds[_closed] + 1, tokens.Count).Start + offset).Ticks));
+                if (partial.Length > 0 && _anyFinal)
+                {
+                    partial = " " + partial;
+                }
+            }
+
+            if (partial != _partial || words.Count > 0)
+            {
+                _partial = partial;
+                updates.Add(new SpeechRecognitionUpdate
+                {
+                    Kind = SpeechRecognitionUpdateKind.Partial,
+                    Text = partial,
+                    Start = from,
+                    End = at,
+                    Language = _options.Language,
+                    Received = received,
+                });
+            }
+        }
+
+        private TimeSpan Time(long samples) => TimeSpan.FromTicks(samples * TimeSpan.TicksPerSecond / _owner.SampleRate);
+    }
+
     /// <summary>The recording as the model sees it: the silent prefix, the audio rounded up to whole frames and the silent delay.</summary>
     /// <param name="samples">The recording at <see cref="SampleRate"/>.</param>
     public float[] Pad(ReadOnlySpan<float> samples)
@@ -209,52 +486,14 @@ internal sealed class MoshiSpeechRecognizer : ISpeechRecognizer
     {
         ArgumentNullException.ThrowIfNull(codes);
         var session = Session();
-        session.Reset();
-        session.CaptureHidden = observe is not null;
-        var sampler = new Sampler(sampling ?? SamplingOptions.Greedy);
-        var tables = _tables.Value;
-        var streams = Enumerable.Range(0, _audioStreams + 1).Select(_ => new List<int>()).ToArray();
-        var output = new List<int>(codes.Count);
+        var stepper = new Stepper(this, session, sampling, observe is not null);
         for (int offset = 0; offset < codes.Count; offset++)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            for (int q = 0; q < _audioStreams; q++)
-            {
-                Write(streams[1 + q], offset + _delays[1 + q], codes[offset][q]);
-            }
-
-            var input = new int[_audioStreams + 1];
-            for (int s = 0; s < input.Length; s++)
-            {
-                input[s] = offset <= _delays[s] ? (s == 0 ? _textCard : _card) : Read(streams[s], offset);
-            }
-
-            if (session.RopePosition >= session.ContextLength)
-            {
-                throw new InvalidOperationException($"Moshi STT: the recording reached the session's {session.ContextLength} frames.");
-            }
-
-            var logits = MoshiStreams.Process(session, MoshiStreams.Compose(tables, input));
-            observe?.Invoke(input, logits, session.LastHidden[^tables.Hidden..].ToArray());
-            int token;
-            if (force is not null)
-            {
-                token = force[offset];
-            }
-            else
-            {
-                token = sampler.Sample(logits);
-                sampler.Accept(token);
-            }
-
-            Write(streams[0], offset + 1, token);
-            if (offset + 1 > _maxDelay)
-            {
-                output.Add(Read(streams[0], offset + 1 - _maxDelay + _delays[0]));
-            }
+            stepper.Step(codes[offset], observe, force);
         }
 
-        return output;
+        return stepper.Output;
     }
 
     /// <summary>
@@ -279,19 +518,24 @@ internal sealed class MoshiSpeechRecognizer : ISpeechRecognizer
         }
 
         int last = bounds[^1] + 1;
+        Segment(tokens, last, LastWordEnd(tokens, last), words);
+        return words;
+    }
+
+    // The end of the last word (starting at token <paramref name="last"/>): the end-of-sequence token or one second after its start.
+    private int LastWordEnd(IReadOnlyList<int> tokens, int last)
+    {
         int? eos = _tokenizer.TokenId("</s>");
         int end = (int)Math.Min(tokens.Count, last + _frameRate);
         for (int i = last; eos is not null && i < tokens.Count; i++)
         {
             if (tokens[i] == eos)
             {
-                end = i;
-                break;
+                return i;
             }
         }
 
-        Segment(tokens, last, end, words);
-        return words;
+        return end;
     }
 
     /// <summary>The text of a run's tokens (padding and the special tokens below it dropped).</summary>
@@ -369,6 +613,82 @@ internal sealed class MoshiSpeechRecognizer : ISpeechRecognizer
         }
 
         values[position] = token;
+    }
+
+    /// <summary>
+    /// The temporal transformer's run over one window, a frame at a time (<c>LMGen.step</c>): the delayed token streams, the text sampler and the text tokens returned
+    /// so far (from step <c>max delay</c> on).
+    /// </summary>
+    private sealed class Stepper
+    {
+        private readonly MoshiSpeechRecognizer _owner;
+        private readonly InferenceSession _session;
+        private readonly Sampler _sampler;
+        private readonly MoshiStreams.Tables _tables;
+        private readonly List<int>[] _streams;
+        private int _offset;
+
+        /// <summary>Resets <paramref name="session"/> and starts a window.</summary>
+        public Stepper(MoshiSpeechRecognizer owner, InferenceSession session, SamplingOptions? sampling, bool captureHidden = false)
+        {
+            _owner = owner;
+            _session = session;
+            session.Reset();
+            session.CaptureHidden = captureHidden;
+            _sampler = new Sampler(sampling ?? SamplingOptions.Greedy);
+            _tables = owner._tables.Value;
+            _streams = [.. Enumerable.Range(0, owner._audioStreams + 1).Select(_ => new List<int>())];
+        }
+
+        /// <summary>The text token of every step returned so far.</summary>
+        public List<int> Output { get; } = [];
+
+        /// <summary>Steps stepped so far.</summary>
+        public int Steps => _offset;
+
+        /// <summary>Steps one frame.</summary>
+        /// <param name="codes">The frame's codes of the audio streams.</param>
+        /// <param name="observe">Receives the step's input tokens, text logits and transformer output, or <see langword="null"/>.</param>
+        /// <param name="force">The text token of each step instead of sampling it, or <see langword="null"/>.</param>
+        public void Step(int[] codes, Action<int[], float[], float[]>? observe = null, IReadOnlyList<int>? force = null)
+        {
+            int offset = _offset++;
+            var delays = _owner._delays;
+            for (int q = 0; q < _owner._audioStreams; q++)
+            {
+                Write(_streams[1 + q], offset + delays[1 + q], codes[q]);
+            }
+
+            var input = new int[_owner._audioStreams + 1];
+            for (int s = 0; s < input.Length; s++)
+            {
+                input[s] = offset <= delays[s] ? (s == 0 ? _owner._textCard : _owner._card) : Read(_streams[s], offset);
+            }
+
+            if (_session.RopePosition >= _session.ContextLength)
+            {
+                throw new InvalidOperationException($"Moshi STT: the recording reached the session's {_session.ContextLength} frames.");
+            }
+
+            var logits = MoshiStreams.Process(_session, MoshiStreams.Compose(_tables, input));
+            observe?.Invoke(input, logits, _session.LastHidden[^_tables.Hidden..].ToArray());
+            int token;
+            if (force is not null)
+            {
+                token = force[offset];
+            }
+            else
+            {
+                token = _sampler.Sample(logits);
+                _sampler.Accept(token);
+            }
+
+            Write(_streams[0], offset + 1, token);
+            if (offset + 1 > _owner._maxDelay)
+            {
+                Output.Add(Read(_streams[0], offset + 1 - _owner._maxDelay + delays[0]));
+            }
+        }
     }
 
     /// <inheritdoc/>
