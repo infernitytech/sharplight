@@ -11,7 +11,7 @@ Written to OUT:
 
   control.png / control              the Canny map of --image (centre crop, --size; cv2.Canny 100/200), [3, H, W] in [0, 1]
   noise                              unit Gaussian initial latents [1, 16, size/8, size/8] (seed 42)
-  image / image_base                 the image ([3, H, W] in [0, 1]) with the ControlNet at --scale, and without the ControlNet
+  image / image_base                 the image ([3, H, W] in [0, 1]) with the ControlNet at --scale, and at scale 0 (the plain transformer)
   graph_*                            one ControlNet + transformer evaluation at --graph-size on seeded random inputs: graph_latent,
                                      graph_context, graph_pooled, graph_timestep (σ·1000), graph_guidance, graph_control_latent (the control
                                      image at --graph-size through the VAE encoder, model space), graph_scale, graph_out and graph_plain_out
@@ -19,6 +19,7 @@ Written to OUT:
 
 Usage: make-flux-controlnet-real-references.py FOLDER OUT --transformer-gguf FILE --t5-gguf FILE --clip-file FILE --vae-file FILE
        --controlnet DIR --image PHOTO [--size 768] [--steps 20] [--guidance 3.5] [--scale 0.6] [--graph-size 512] [--threads 48]
+       [--device cpu --dequantize | --device cuda --offload] [--skip graph base image]
 """
 
 import argparse
@@ -42,6 +43,25 @@ def flux_references():
     return module
 
 
+def dequantize(model, dtype):
+    """Replaces the GGUF parameters by their dequantized values once (diffusers otherwise dequantizes every weight on every call: ~6 min per
+    12B step on the CPU instead of ~1)."""
+    from diffusers.quantizers.gguf.utils import dequantize_gguf_tensor
+
+    for parent in list(model.modules()):
+        for child_name, child in list(parent.named_children()):
+            if isinstance(child, torch.nn.Linear) and hasattr(child.weight, "quant_type"):
+                linear = torch.nn.Linear(child.in_features, child.out_features, bias=child.bias is not None, dtype=dtype)
+                linear.weight = torch.nn.Parameter(dequantize_gguf_tensor(child.weight).to(dtype), requires_grad=False)
+                if child.bias is not None:
+                    bias = dequantize_gguf_tensor(child.bias) if hasattr(child.bias, "quant_type") else child.bias.data
+                    linear.bias = torch.nn.Parameter(bias.to(dtype), requires_grad=False)
+                setattr(parent, child_name, linear)
+        for name, parameter in list(parent.named_parameters(recurse=False)):
+            if hasattr(parameter, "quant_type"):
+                setattr(parent, name, torch.nn.Parameter(dequantize_gguf_tensor(parameter).to(dtype), requires_grad=False))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("folder")
@@ -59,10 +79,15 @@ def main():
     parser.add_argument("--graph-size", type=int, default=512)
     parser.add_argument("--device", default="cpu")
     parser.add_argument("--threads", type=int, default=48)
+    parser.add_argument("--dequantize", action="store_true", help="dequantize the GGUF transformer once (f32, ~48 GB of RAM; faster on the CPU)")
+    parser.add_argument("--offload", action="store_true", help="CUDA with diffusers' model CPU offload (the GGUF stays quantized on the GPU)")
     parser.add_argument("--skip", nargs="*", default=[], help="parts to skip: graph base image")
     args = parser.parse_args()
     torch.set_num_threads(args.threads)
     torch.set_grad_enabled(False)
+    # Plain f32 products on CUDA (no TF32 in matmuls or convolutions).
+    torch.backends.cuda.matmul.allow_tf32 = False
+    torch.backends.cudnn.allow_tf32 = False
 
     import cv2
     import PIL.Image
@@ -82,6 +107,8 @@ def main():
     transformer = FluxTransformer2DModel.from_single_file(args.transformer_gguf, quantization_config=GGUFQuantizationConfig(compute_dtype=dtype),
                                                           torch_dtype=dtype, config=config_dir, subfolder="transformer")
     shutil.rmtree(config_dir)
+    if args.dequantize:
+        dequantize(transformer, dtype)
     vae = AutoencoderKL.from_single_file(args.vae_file, config=args.folder, subfolder="vae", torch_dtype=dtype)
     scheduler = FlowMatchEulerDiscreteScheduler.from_pretrained(args.folder, subfolder="scheduler")
     controlnet = FluxControlNetModel.from_pretrained(args.controlnet, torch_dtype=dtype)
@@ -91,7 +118,10 @@ def main():
              for k, v in load_file(args.clip_file).items()}
     missing = pipe.text_encoder.load_state_dict(state, strict=False)
     assert not [k for k in missing.missing_keys if "position_ids" not in k], missing.missing_keys
-    pipe.to(device)
+    if args.offload:
+        pipe.enable_model_cpu_offload(device=device)
+    else:
+        pipe.to(device)
     pipe.set_progress_bar_config(disable=False)
 
     size = args.size
@@ -148,9 +178,8 @@ def main():
         reference.add("image", image)
         reference.save({"timesteps": [float(t) for t in pipe.scheduler.timesteps]})
     if "base" not in args.skip:
-        base = FluxPipeline(scheduler=pipe.scheduler, vae=pipe.vae, text_encoder=pipe.text_encoder, tokenizer=pipe.tokenizer,
-                            text_encoder_2=pipe.text_encoder_2, tokenizer_2=pipe.tokenizer_2, transformer=pipe.transformer)
-        reference.add("image_base", base(PROMPT, latents=packed.clone(), **kwargs).images[0])
+        # Scale 0: the transformer plus zero residuals, i.e. FluxPipeline's image (and the pipeline keeps its offload hooks).
+        reference.add("image_base", pipe(PROMPT, control_image=control, controlnet_conditioning_scale=0.0, latents=packed.clone(), **kwargs).images[0])
     print("written to", args.out)
 
 
