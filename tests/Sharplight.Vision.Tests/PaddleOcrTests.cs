@@ -11,6 +11,8 @@ namespace Sharplight.Vision.Tests;
 /// (68a2a82ba96a: venv <c>~/venvs/internvl</c>, transformers 5.24 + torchvision + opencv) writes the synthetic page (640 x 448, so the detector's resize is the
 /// identity), two text lines at the recognizer's sizes, the detector's probability map and boxes, the recognizer's CTC ids per step and the model card's
 /// pipeline result (mobile and server pairs). Checkpoints in <c>~/models/vision/PP-OCRv5_{mobile,server}_{det,rec}_safetensors</c>; skipped when absent.
+/// PP-OCRv6 recognizers (#859, <c>PP-OCRv6_{tiny,small,medium}_rec_safetensors</c>) have references from the Mac mini's <c>~/venvs/diffusers</c> (transformers 5.25),
+/// which reuses the existing PNGs, paired with the PP-OCRv5 mobile detector.
 /// </summary>
 public class PaddleOcrTests
 {
@@ -49,6 +51,21 @@ public class PaddleOcrTests
         Assert.InRange(score, 0.98f, 1f);
     }
 
+    /// <summary>
+    /// The PP-OCRv6 recognizers' resize (#859, torchvision <c>antialias=False</c>): halving a row takes the mean of each pixel pair, where the antialiased
+    /// bilinear filter widens its kernel over four pixels.
+    /// </summary>
+    [Fact]
+    public void BilinearWithoutAntialiasKeepsTheKernelWidth()
+    {
+        byte[] row = [0, 0, 0, 40, 40, 40, 200, 200, 200, 100, 100, 100, 10, 10, 10, 250, 250, 250, 30, 30, 30, 90, 90, 90];
+        var plain = VisionPreprocessor.Resize(row, 8, 1, 4, 1, ImageResampleFilter.BilinearNoAntialias);
+        Assert.Equal(new byte[] { 20, 20, 20, 150, 150, 150, 130, 130, 130, 60, 60, 60 }, plain);
+        var antialiased = VisionPreprocessor.Resize(row, 8, 1, 4, 1, ImageResampleFilter.Bilinear);
+        Assert.NotEqual(plain, antialiased);
+        Assert.Equal(ImageResampleFilter.BilinearNoAntialias, ImageProcessorConfig.FromJson(JsonDocument.Parse(new ImageProcessorConfig { Filter = ImageResampleFilter.BilinearNoAntialias }.ToJson().ToJsonString()).RootElement).Filter);
+    }
+
     [Fact]
     public void SizesFollowPaddleOcr()
     {
@@ -68,6 +85,9 @@ public class PaddleOcrTests
     [Theory]
     [InlineData("PP-OCRv5_mobile_rec_safetensors")]
     [InlineData("PP-OCRv5_server_rec_safetensors")]
+    [InlineData("PP-OCRv6_tiny_rec_safetensors")]
+    [InlineData("PP-OCRv6_small_rec_safetensors")]
+    [InlineData("PP-OCRv6_medium_rec_safetensors")]
     public async Task RecognizerMatchesTransformers(string name)
     {
         if (!Available(name))
@@ -137,13 +157,21 @@ public class PaddleOcrTests
         }
     }
 
-    /// <summary>The page through a detector and its recognizer: mobile (#725) and server (#804: HGNetV2 + LKPAN + PFHead).</summary>
+    /// <summary>
+    /// The page through a detector and its recognizer: mobile (#725), server (#804: HGNetV2 + LKPAN + PFHead) and the PP-OCRv6 recognizers (#859) given as the
+    /// mobile detector's <c>text-recognizer</c> auxiliary.
+    /// </summary>
     [Theory]
     [InlineData("PP-OCRv5_mobile_det_safetensors", "PP-OCRv5_mobile_rec_safetensors")]
     [InlineData("PP-OCRv5_server_det_safetensors", "PP-OCRv5_server_rec_safetensors")]
-    public async Task PageMatchesTransformers(string det, string rec)
+    // The tiny recognizer reads the space of "Invoice No. 2026" at 0.63 (blank 0.37; the step before 0.53 / 0.47 the other way) in transformers itself,
+    // which a crop 1 px off flips: that pair compares the texts without spaces.
+    [InlineData("PP-OCRv5_mobile_det_safetensors", "PP-OCRv6_tiny_rec_safetensors", true)]
+    [InlineData("PP-OCRv5_mobile_det_safetensors", "PP-OCRv6_small_rec_safetensors")]
+    [InlineData("PP-OCRv5_mobile_det_safetensors", "PP-OCRv6_medium_rec_safetensors")]
+    public async Task PageMatchesTransformers(string det, string rec, bool ignoreSpaces = false)
     {
-        if (!Available(det) || !File.Exists(Path.Combine(Refs, $"{det}+{rec}.json")))
+        if (!Available(det) || !Directory.Exists(Model(rec)) || !File.Exists(Path.Combine(Refs, $"{det}+{rec}.json")))
         {
             return;
         }
@@ -153,8 +181,14 @@ public class PaddleOcrTests
         var page = PngCodec.Read(Path.Combine(Refs, "sharplight-ocr-page.png"));
         foreach (var (backend, slot) in Backends())
         {
-            // The recognizer is found beside the detector (the folder name with _rec for _det).
-            using var model = TaskModel.Load(TestHost.Loader, new TaskLoadOptions { ModelPath = Model(det), Devices = [slot] });
+            // The recognizer is found beside the detector (the folder name with _rec for _det) unless it is another release's.
+            var options = new TaskLoadOptions { ModelPath = Model(det), Devices = [slot] };
+            if (det.Replace("_det", "_rec", StringComparison.Ordinal) != rec)
+            {
+                options.Auxiliary[AuxiliaryRoles.TextRecognizer] = Model(rec);
+            }
+
+            using var model = TaskModel.Load(TestHost.Loader, options);
             var dimensions = new Dictionary<string, long> { [PpOcrAdapter.DetectHeightDimension] = page.Height, [PpOcrAdapter.DetectWidthDimension] = page.Width };
             using (var compiled = model.CompileComponent(PpOcrAdapter.DetectorRole, PpOcrAdapter.DetectGraph, null, dimensions))
             {
@@ -192,8 +226,9 @@ public class PaddleOcrTests
 
             using var client = new TaskClientProvider([.. Env.TaskFactories()]).Create<ITextRecognizer>(model);
             var result = await client.RecognizeAsync(page, cancellationToken: TestContext.Current.CancellationToken);
-            var texts = pipeline.GetProperty("texts").EnumerateArray().Select(t => t.GetString()!).ToList();
-            Assert.Equal(texts.Order(StringComparer.Ordinal), result.Regions.Select(r => r.Text).Order(StringComparer.Ordinal));
+            string Text(string t) => ignoreSpaces ? t.Replace(" ", "", StringComparison.Ordinal) : t;
+            var texts = pipeline.GetProperty("texts").EnumerateArray().Select(t => Text(t.GetString()!)).ToList();
+            Assert.Equal(texts.Order(StringComparer.Ordinal), result.Regions.Select(r => Text(r.Text)).Order(StringComparer.Ordinal));
             // Reading order: top to bottom.
             Assert.Equal("Sharplight reads text", result.Regions[0].Text);
             Assert.Equal("Rotated 42 line", result.Regions[^1].Text);
@@ -224,6 +259,38 @@ public class PaddleOcrTests
             var result = await client.RecognizeAsync(page, cancellationToken: TestContext.Current.CancellationToken);
             var texts = Reference($"{det}+{rec}").GetProperty("texts").EnumerateArray().Select(t => t.GetString()!);
             Assert.Equal(texts.Order(StringComparer.Ordinal), result.Regions.Select(r => r.Text).Order(StringComparer.Ordinal));
+        }
+        finally
+        {
+            Directory.Delete(scratch, recursive: true);
+        }
+    }
+
+    /// <summary>A PP-OCRv6 recognizer (#859) saved as a <c>.slm</c> reads both lines as transformers does (backbone layout, head and processor from the package).</summary>
+    [Theory]
+    [InlineData("PP-OCRv6_tiny_rec_safetensors")]
+    [InlineData("PP-OCRv6_small_rec_safetensors")]
+    public async Task RecognizerFromPackage(string name)
+    {
+        if (!Available(name))
+        {
+            return;
+        }
+
+        string scratch = Path.Combine(Path.GetTempPath(), "sl-ppocr-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(scratch);
+        try
+        {
+            string path = Path.Combine(scratch, "model.slm");
+            TestHost.Converter.Convert(Model(name), path);
+            using var model = TaskModel.Load(TestHost.Loader, new TaskLoadOptions { ModelPath = path, Devices = [Env.Cpu()] });
+            using var client = new TaskClientProvider([.. Env.TaskFactories()]).Create<ITextRecognizer>(model);
+            foreach (var line in Reference(name).EnumerateObject())
+            {
+                var image = PngCodec.Read(Path.Combine(Refs, $"sharplight-line-{line.Name}.png"));
+                var result = await client.RecognizeAsync(image, cancellationToken: TestContext.Current.CancellationToken);
+                Assert.Equal(line.Value.GetProperty("text").GetString(), result.Text);
+            }
         }
         finally
         {

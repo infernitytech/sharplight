@@ -32,4 +32,28 @@ public sealed class Conv1dTests
         var steps = new[] { 1, 17, 64 }.Select((t, i) => new Step(t, 0, (x, Rnd.F((long)t * channels, 30 + i)))).ToList();
         Diff.Check("Conv1d", tg.B.Build(), steps, 2e-4, 1e-4, maxTokens: 64, what: $"{channels}->{outputs} k{taps} g{groups} {wtype}{(reflect ? " reflect" : "")}");
     }
+
+    /// <summary>
+    /// Dense convolutions wide enough for the GEMMs (#939): from 16 output rows an im2col copy and the matmul kernels of the weight's type,
+    /// fewer rows on the direct kernel. f16 kernels take f16 activations there, as matmuls on f16 weights do.
+    /// </summary>
+    [Theory]
+    [InlineData(64, 96, 3, 1, 1, 1, "zeros", "f32", 2e-4)]
+    [InlineData(64, 96, 3, 2, 1, 1, "zeros", "f32", 2e-4)]
+    [InlineData(32, 64, 4, 2, 1, 2, "zeros", "f32", 2e-4)]
+    [InlineData(48, 64, 2, 1, 2, 1, "reflect", "f32", 2e-4)]
+    [InlineData(64, 96, 3, 2, 1, 1, "zeros", "f16", 3e-3)]
+    public void GemmFormMatchesTheCpu(int channels, int outputs, int taps, int stride, int dilation, int pad, string padMode, string wtype, double tolerance)
+    {
+        Gpu.Require();
+        var tg = new TG();
+        var x = tg.InF("x", TG.T, channels);
+        Value[] inputs = [x, tg.RandW("w", DataType.Get(wtype), 0.2f, outputs, channels, taps), tg.RandW("b", DataType.F32, 1f, outputs)];
+        var attributes = Attributes.From(("stride", (long)stride), ("pad_left", (long)pad), ("pad_right", (long)pad), ("dilation", (long)dilation),
+            ("pad_mode", padMode));
+        tg.B.Output("y", tg.B.Emit1("Conv1d", inputs, attributes));
+        var steps = new[] { 3, 40, 128 }.Select((t, i) => new Step(t, 0, (x, Rnd.F((long)t * channels, 50 + i)))).ToList();
+        Diff.Check("Conv1d.gemm", tg.B.Build(), steps, tolerance, tolerance, maxTokens: 128,
+            what: $"{channels}->{outputs} k{taps} s{stride} d{dilation} {padMode} {wtype}");
+    }
 }

@@ -18,14 +18,7 @@ internal static class HgNetV2Backbone
     /// <param name="o">The stage tables.</param>
     public static Value[] Build(GraphBuilder b, Value image, string prefix, HgNetV2Options o)
     {
-        var stem = o.StemStrides ?? [(2, 2), (1, 1), (1, 1), (2, 2), (1, 1)];
-        var embedding = Conv(b, image, prefix + "stem.stem1", stem[0], 3, 1, true);
-        embedding = PadEnd(b, embedding);
-        var half = Conv(b, embedding, prefix + "stem.stem2a", stem[1], 2, 1, true);
-        half = Conv(b, PadEnd(b, half), prefix + "stem.stem2b", stem[2], 2, 1, true);
-        var pooled = b.Emit1("Pool", [embedding], Attributes.From(("mode", "max"), ("kernel", new long[] { 2, 2 }), ("strides", new long[] { 1, 1 })));
-        var x = Conv(b, b.Concat(1, pooled, half), prefix + "stem.stem3", stem[3], 3, 1, true);
-        x = Conv(b, x, prefix + "stem.stem4", stem[4], 1, 1, true);
+        var x = Stem(b, image, prefix + "stem.", o.StemStrides);
         var outputs = new Value[o.InChannels.Length];
         for (int s = 0; s < outputs.Length; s++)
         {
@@ -44,6 +37,25 @@ internal static class HgNetV2Backbone
         }
 
         return outputs;
+    }
+
+    /// <summary>
+    /// The HGNetV2 stem <c>{prefix}{stem1,stem2a,stem2b,stem3,stem4}</c> with ReLU after every convolution (also PP-LCNetV4's <c>large</c> stem, #859).
+    /// </summary>
+    /// <param name="b">The graph builder.</param>
+    /// <param name="image">The input [1, C, H, W].</param>
+    /// <param name="prefix">Weight name prefix of the stem.</param>
+    /// <param name="strides">The five convolutions' strides; null for (2, 1, 1, 2, 1).</param>
+    internal static Value Stem(GraphBuilder b, Value image, string prefix, (int H, int W)[]? strides)
+    {
+        var stem = strides ?? [(2, 2), (1, 1), (1, 1), (2, 2), (1, 1)];
+        var embedding = Conv(b, image, prefix + "stem1", stem[0], 3, 1, true);
+        embedding = PadEnd(b, embedding);
+        var half = Conv(b, embedding, prefix + "stem2a", stem[1], 2, 1, true);
+        half = Conv(b, PadEnd(b, half), prefix + "stem2b", stem[2], 2, 1, true);
+        var pooled = b.Emit1("Pool", [embedding], Attributes.From(("mode", "max"), ("kernel", new long[] { 2, 2 }), ("strides", new long[] { 1, 1 })));
+        var x = Conv(b, b.Concat(1, pooled, half), prefix + "stem3", stem[3], 3, 1, true);
+        return Conv(b, x, prefix + "stem4", stem[4], 1, 1, true);
     }
 
     private static Value Block(GraphBuilder b, Value x, string name, HgNetV2Options o, int stage, int block)

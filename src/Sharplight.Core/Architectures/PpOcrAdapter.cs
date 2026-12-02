@@ -31,7 +31,11 @@ namespace Sharplight.Architectures;
 /// <see cref="HgNetV2Options"/> tables as <c>backbone.*</c> comma lists, <c>backbone.stem_strides</c> / <c>backbone.downsample_strides</c> as <c>HxW</c> lists)
 /// backbone, average pooling by <c>pool</c> (3 x 2), the SVTR neck (<c>rec.svtr.conv.{0..4}</c> with SiLU, <c>svtr.depth</c> pre-norm blocks
 /// <c>rec.svtr.blocks.{d}.{norm1,qkv,proj,norm2,fc1,fc2}</c>, <c>rec.svtr.norm</c>) and the CTC head <c>rec.head</c>. Graph <see cref="RecognizeGraph"/> takes
-/// <c>pixels</c> [1, 3, height, W] (dimension <c>rec_width</c>) and returns <see cref="LogitsOutput"/> [W / 8, characters].</para>
+/// <c>pixels</c> [1, 3, height, W] (dimension <c>rec_width</c>) and returns <see cref="LogitsOutput"/> [W / 8, characters].
+/// PP-OCRv6 (#859): backbone <c>pp_lcnet_v4</c> (<see cref="PpLcNetV4Backbone"/>; <c>backbone.stem</c> <c>large</c> / <c>small</c>, <c>backbone.stem_strides</c>,
+/// <c>backbone.layers</c>) with <c>head</c> <c>svtr_v6</c> (<c>rec.svtr.conv.0</c> residual and <c>.conv.1</c> main 1 x 1 branches, the depthwise <c>.conv.2</c> added to the
+/// main one, the SVTR blocks and norm, plus the residual, then <c>rec.head</c>) or <c>conv</c> (<c>rec.head.conv1</c> depthwise 1 x 5 and <c>rec.head.conv2</c> 1 x 1,
+/// each with hard-swish, then <c>rec.head.fc1</c>, <c>rec.head.fc2</c>); the pooled map must be one row high there. The default <c>head</c> is v5's <c>svtr</c>.</para>
 /// <para>Text-line orientation (optional, #806; weights <c>cls.*</c>, metadata <c>pp_lcnet_cls.*</c>): a detector merged with a PP-LCNet classifier
 /// (<see cref="PpLcNetClassifierAdapter"/>, the <see cref="AuxiliaryRoles.TextLineOrientation"/> source) gets the component <see cref="OrientationRole"/>; graph
 /// <see cref="OrientGraph"/> takes <c>pixels</c> [1, 3, 80, 160] and returns <see cref="OrientationLogitsOutput"/> [1, classes] (class 1: 180 degrees).</para>
@@ -366,23 +370,75 @@ public sealed class PpOcrAdapter : IModelAdapter
             {
                 "pp_lcnet_v3" => PpLcNetV3Backbone.Build(b, pixels, "rec.backbone.", PpLcNetV3Backbone.Parse(src.Get<string>(A + "backbone.layers")))[^1],
                 "hgnet_v2" => HgNetV2Backbone.Build(b, pixels, "rec.backbone.", HgNetTables(src, A))[^1],
+                "pp_lcnet_v4" => PpLcNetV4Backbone.Build(b, pixels, "rec.backbone.", src.Get(A + "backbone.stem", "large"), StemStrides(),
+                    PpLcNetV4Backbone.Parse(src.Get<string>(A + "backbone.layers")))[^1],
                 var other => throw new NotSupportedException($"PP-OCR recognizer backbone '{other}' is not supported."),
             };
             int[] pool = Ints(src.Get(A + "pool", "3,2"));
             var x = b.Emit1("Pool", [features], Attributes.From(("mode", "avg"), ("kernel", new long[] { pool[0], pool[1] }), ("strides", new long[] { pool[0], pool[1] })));
-            var tokens = Svtr(x);
-            b.Output(LogitsOutput, b.Linear(tokens, "rec.head.weight", "rec.head.bias"));
+            switch (src.Get(A + "head", "svtr"))
+            {
+                case "svtr":
+                    b.Output(LogitsOutput, b.Linear(Svtr(x), "rec.head.weight", "rec.head.bias"));
+                    break;
+                case "svtr_v6":
+                    b.Output(LogitsOutput, b.Linear(SvtrV6(x), "rec.head.weight", "rec.head.bias"));
+                    break;
+                case "conv":
+                    b.Output(LogitsOutput, ConvHead(x));
+                    break;
+                case var other:
+                    throw new NotSupportedException($"PP-OCR recognizer head '{other}' is not supported.");
+            }
+
             return b.Build();
+        }
+
+        // The large PP-LCNetV4 stem's strides (HxW list), null for HGNetV2's default.
+        private (int, int)[]? StemStrides()
+            => src.Has(A + "backbone.stem_strides")
+                ? [.. src.Get<string>(A + "backbone.stem_strides").Split(',').Select(s => s.Split('x')).Select(p => (int.Parse(p[0], CultureInfo.InvariantCulture), int.Parse(p[1], CultureInfo.InvariantCulture)))]
+                : null;
+
+        // [1, C, 1, w] as the step rows [w, C]; the pooled map must be one row high.
+        private Value Rows(Value x)
+        {
+            if (x.Shape[2].Fixed != 1)
+            {
+                throw new NotSupportedException($"The PP-OCR recognizer's pooled feature map must be one row high, not {x.Shape[2].Fixed} (input height {height}).");
+            }
+
+            return _b.Contiguous(_b.Permute(_b.Reshape(x, x.Shape[1].Fixed, x.Shape[3].Fixed), 1, 0));
+        }
+
+        // The PP-OCRv6 tiny head (#859): depthwise 1 x 5 and 1 x 1 convolutions (batch norms folded) each with hard-swish, then fc1 and fc2 to the CTC logits
+        // (transformers' final softmax is left to the client).
+        private Value ConvHead(Value x)
+        {
+            var b = _b;
+            var y = b.Unary("HardSwish", Conv(b, x, "rec.head.conv1", groups: (int)x.Shape[1].Fixed));
+            y = b.Unary("HardSwish", Conv(b, y, "rec.head.conv2"));
+            var t = b.Linear(Rows(y), "rec.head.fc1.weight", "rec.head.fc1.bias");
+            return b.Linear(t, "rec.head.fc2.weight", "rec.head.fc2.bias");
+        }
+
+        // The PP-OCRv6 small / medium SVTR neck (#859) over [1, C, 1, w]: r = conv.0(x), y = conv.1(x), y + conv.2(y) (depthwise), the SVTR blocks and norm,
+        // plus r; every convolution followed by the SVTR activation (SiLU). Returns the step rows [w, hidden].
+        private Value SvtrV6(Value x)
+        {
+            var b = _b;
+            string act = src.Get(A + "svtr.activation", "silu");
+            var residual = TowerBlocks.Activation(b, Conv(b, x, "rec.svtr.conv.0"), act);
+            var y = TowerBlocks.Activation(b, Conv(b, x, "rec.svtr.conv.1"), act);
+            y = b.Add(y, TowerBlocks.Activation(b, Conv(b, y, "rec.svtr.conv.2", groups: (int)y.Shape[1].Fixed), act));
+            var t = SvtrBlocks(Rows(y));
+            return b.Add(t, Rows(residual));
         }
 
         // The SVTR neck over [1, C, h, w]; returns the h·w step rows [h·w, hidden] after the last convolutions.
         private Value Svtr(Value x)
         {
             var b = _b;
-            int heads = src.Get(A + "svtr.heads", 8);
-            int depth = src.Get(A + "svtr.depth", 2);
-            float eps = src.Get(A + "svtr.eps", 1e-6f);
-            string act = src.Get(A + "svtr.activation", "silu");
             long h = x.Shape[2].Fixed;
             long w = x.Shape[3].Fixed;
             var residual = x;
@@ -390,8 +446,26 @@ public sealed class PpOcrAdapter : IModelAdapter
             y = b.Silu(Conv(b, y, "rec.svtr.conv.1"));
             long hidden = y.Shape[1].Fixed;
             long rows = h * w;
+            var t = SvtrBlocks(b.Contiguous(b.Permute(b.Reshape(y, hidden, rows), 1, 0)));
+            y = b.Reshape(b.Contiguous(b.Permute(t, 1, 0)), 1, hidden, h, w);
+            y = b.Silu(Conv(b, y, "rec.svtr.conv.2"));
+            y = b.Silu(Conv(b, b.Concat(1, residual, y), "rec.svtr.conv.3"));
+            y = b.Silu(Conv(b, y, "rec.svtr.conv.4"));
+            long channels = y.Shape[1].Fixed;
+            return b.Contiguous(b.Permute(b.Reshape(y, channels, rows), 1, 0));
+        }
+
+        // The SVTR pre-norm blocks and the final norm over the rows [n, hidden].
+        private Value SvtrBlocks(Value t)
+        {
+            var b = _b;
+            int heads = src.Get(A + "svtr.heads", 8);
+            int depth = src.Get(A + "svtr.depth", 2);
+            float eps = src.Get(A + "svtr.eps", 1e-6f);
+            string act = src.Get(A + "svtr.activation", "silu");
+            long rows = t.Shape[0].Fixed;
+            long hidden = t.Shape[1].Fixed;
             long headSize = hidden / heads;
-            var t = b.Contiguous(b.Permute(b.Reshape(y, hidden, rows), 1, 0));
             for (int d = 0; d < depth; d++)
             {
                 string p = $"rec.svtr.blocks.{d}.";
@@ -404,13 +478,7 @@ public sealed class PpOcrAdapter : IModelAdapter
                 t = b.Add(t, b.Linear(mlp, p + "fc2.weight", p + "fc2.bias"));
             }
 
-            t = TowerBlocks.LayerNorm(b, t, "rec.svtr.norm", eps);
-            y = b.Reshape(b.Contiguous(b.Permute(t, 1, 0)), 1, hidden, h, w);
-            y = b.Silu(Conv(b, y, "rec.svtr.conv.2"));
-            y = b.Silu(Conv(b, b.Concat(1, residual, y), "rec.svtr.conv.3"));
-            y = b.Silu(Conv(b, y, "rec.svtr.conv.4"));
-            long channels = y.Shape[1].Fixed;
-            return b.Contiguous(b.Permute(b.Reshape(y, channels, rows), 1, 0));
+            return TowerBlocks.LayerNorm(b, t, "rec.svtr.norm", eps);
         }
 
     }

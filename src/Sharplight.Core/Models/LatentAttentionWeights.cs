@@ -11,6 +11,25 @@ namespace Sharplight.Models;
 /// </summary>
 public static class LatentAttentionWeights
 {
+    /// <summary>
+    /// Splits a combined key/value up-projection into the canonical per-head key and value up-projections, the key part in f16
+    /// (the 0.3 signature; same as <see cref="SplitKeyValueUp(WeightInfo, int, int, int, string, string, Func{WeightInfo, float[]}, bool)"/>
+    /// with <c>keepKeyType: false</c>).
+    /// </summary>
+    /// <param name="kvUp">The combined up-projection [H·(nope + v), kv_lora] in any storage type.</param>
+    /// <param name="heads">Attention heads H.</param>
+    /// <param name="nopeDims">Non-rotary key dimensions per head.</param>
+    /// <param name="valueDims">Value dimensions per head.</param>
+    /// <param name="keyName">Name of the key up-projection.</param>
+    /// <param name="valueName">Name of the value up-projection.</param>
+    /// <param name="decode">Decodes the whole <paramref name="kvUp"/> to f32 (row-major [H·(nope + v), kv_lora]); only called for the key part.</param>
+    /// <returns>The key up-projection (f16, transposed per head, decoded lazily) and the value up-projection (the value rows in the
+    /// original storage type, gathered lazily).</returns>
+    /// <exception cref="ArgumentException">The shape of <paramref name="kvUp"/> does not match the head layout.</exception>
+    public static (WeightInfo KeyUp, WeightInfo ValueUp) SplitKeyValueUp(
+        WeightInfo kvUp, int heads, int nopeDims, int valueDims, string keyName, string valueName, Func<WeightInfo, float[]> decode) =>
+        SplitKeyValueUp(kvUp, heads, nopeDims, valueDims, keyName, valueName, decode, keepKeyType: false);
+
     /// <summary>Splits a combined key/value up-projection into the canonical per-head key and value up-projections.</summary>
     /// <param name="kvUp">The combined up-projection [H·(nope + v), kv_lora] in any storage type.</param>
     /// <param name="heads">Attention heads H.</param>
@@ -27,7 +46,7 @@ public static class LatentAttentionWeights
     /// up-projection (the value rows in the original storage type, gathered lazily).</returns>
     /// <exception cref="ArgumentException">The shape of <paramref name="kvUp"/> does not match the head layout.</exception>
     public static (WeightInfo KeyUp, WeightInfo ValueUp) SplitKeyValueUp(
-        WeightInfo kvUp, int heads, int nopeDims, int valueDims, string keyName, string valueName, Func<WeightInfo, float[]> decode, bool keepKeyType = false)
+        WeightInfo kvUp, int heads, int nopeDims, int valueDims, string keyName, string valueName, Func<WeightInfo, float[]> decode, bool keepKeyType)
     {
         if (kvUp.Shape.Rank != 2 || kvUp.Shape[0].Fixed != (long)heads * (nopeDims + valueDims))
         {
