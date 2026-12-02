@@ -94,6 +94,7 @@ internal sealed partial class LoadOptionsViewModel : ObservableObject
         SelectedDevice = Devices.FirstOrDefault(device => device.Id == defaults.DeviceId) ?? Devices.FirstOrDefault();
         ModelId = UniqueId(entry.Id);
         Loras = new Image.LoraListViewModel(services.Platform, _library);
+        ControlNet = new Image.ControlNetPickerViewModel(services.Platform, _library);
         NeedsCompanions = entry.Entry.Kind == Sharplight.Models.ModelKinds.ImageGeneration && File.Exists(entry.Entry.Path)
             && ImageModelProbe.NeedsCompanions(entry.Entry.Path);
         if (NeedsCompanions)
@@ -169,6 +170,9 @@ internal sealed partial class LoadOptionsViewModel : ObservableObject
 
     /// <summary>The LoRAs to merge into the model at load (<see cref="SupportsLoras"/>).</summary>
     public Image.LoraListViewModel Loras { get; }
+
+    /// <summary>The ControlNet to load beside the model (role <c>controlnet</c>; <see cref="SupportsLoras"/>: image generation models).</summary>
+    public Image.ControlNetPickerViewModel ControlNet { get; }
 
     /// <summary>The companion files of a transformer-only image model (<see cref="NeedsCompanions"/>), in presentation order.</summary>
     public IReadOnlyList<CompanionFileViewModel> Companions { get; } = [];
@@ -442,6 +446,7 @@ internal sealed partial class LoadOptionsViewModel : ObservableObject
         if (SupportsLoras)
         {
             auxiliary.AddRange(LoraRoles.ToAuxiliary(Loras.Adapters));
+            auxiliary.AddRange(ControlNetRoles.ToAuxiliary(ControlNet.Path));
         }
 
         return new ModelLoadRequest(ModelId.Trim(), Entry.Entry.Path, settings, _services.Settings.Current.DisabledFeatures,

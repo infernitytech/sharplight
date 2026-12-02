@@ -72,11 +72,16 @@ internal sealed partial class ImagePageViewModel : InferencePageViewModel
             "Optional: a second picture the instruction can refer to (Picture 2).", OnSourceChanged);
         EditImage3 = new ImageInputViewModel(services.Platform, text => Notice = text, "Third image",
             "Optional: a third picture the instruction can refer to (Picture 3).", OnSourceChanged);
+        ControlImage = new ImageInputViewModel(services.Platform, text => Notice = text, "Control image",
+            "The ControlNet's guide: an edge map, depth map or pose skeleton, as the ControlNet was trained on (or a photo, then Canny edges). Drop a file here or choose one.",
+            OnSourceChanged);
         OnSourceChanged();
         _store = new ImageGalleryStore(services.Pages.GenerationsDirectory("images"));
         Generations = new ImageGalleryViewModel(_store, services.Platform, services.Dispatcher, OpenStored, ReuseStored);
         Loras = new LoraListViewModel(services.Platform, () => _library);
-        Loras.Changed += (_, _) => OnLorasEdited();
+        Loras.Changed += (_, _) => OnAddOnsEdited();
+        ControlNet = new ControlNetPickerViewModel(services.Platform, () => _library);
+        ControlNet.Changed += (_, _) => OnAddOnsEdited();
         Picker.Models.CollectionChanged += (_, _) => RefreshRefiners();
         RefreshRefiners();
     }
@@ -122,38 +127,56 @@ internal sealed partial class ImagePageViewModel : InferencePageViewModel
     /// <summary>The slots differ from the LoRAs the chosen model is loaded with.</summary>
     public bool LorasPending => SelectedModel is { } model && Loras.Differs(LoraRoles.Adapters(model.Auxiliary));
 
-    /// <summary>The model is being reloaded with other LoRAs.</summary>
+    /// <summary>The ControlNet of the chosen model: choose another (or none), then apply (the model reloads with it).</summary>
+    public ControlNetPickerViewModel ControlNet { get; }
+
+    /// <summary>The chosen ControlNet differs from the one the chosen model is loaded with.</summary>
+    public bool ControlNetPending => SelectedModel is { } model && ControlNet.Differs(ControlNetRoles.Of(model.Auxiliary));
+
+    /// <summary>The LoRAs or the ControlNet differ from what the chosen model is loaded with (<see cref="ApplyAddOnsCommand"/> reloads it).</summary>
+    public bool AddOnsPending => LorasPending || ControlNetPending;
+
+    /// <summary>The model is being reloaded with other LoRAs or another ControlNet.</summary>
     [ObservableProperty]
-    [NotifyCanExecuteChangedFor(nameof(ApplyLorasCommand))]
+    [NotifyCanExecuteChangedFor(nameof(ApplyAddOnsCommand))]
     public partial bool IsReloading { get; set; }
 
-    private void OnLorasEdited()
+    private void OnAddOnsEdited()
     {
         if (_settingLoras)
         {
             return;
         }
 
-        OnPropertyChanged(nameof(LorasPending));
-        ApplyLorasCommand.NotifyCanExecuteChanged();
+        NotifyAddOnsPending();
     }
 
-    private bool CanApplyLoras() => LorasPending && !IsReloading && !Queue.IsBusy;
+    private void NotifyAddOnsPending()
+    {
+        OnPropertyChanged(nameof(LorasPending));
+        OnPropertyChanged(nameof(ControlNetPending));
+        OnPropertyChanged(nameof(AddOnsPending));
+        ApplyAddOnsCommand.NotifyCanExecuteChanged();
+    }
 
-    /// <summary>Reloads the chosen model with the LoRAs of the slots.</summary>
-    [RelayCommand(CanExecute = nameof(CanApplyLoras))]
-    private async Task ApplyLorasAsync()
+    private bool CanApplyAddOns() => AddOnsPending && !IsReloading && !Queue.IsBusy;
+
+    /// <summary>Reloads the chosen model with the LoRAs of the slots and the chosen ControlNet (the engine merges and attaches them at load).</summary>
+    [RelayCommand(CanExecute = nameof(CanApplyAddOns))]
+    private async Task ApplyAddOnsAsync()
     {
         if (SelectedModel is not { } model)
         {
             return;
         }
 
+        var kept = ControlNetRoles.Without(LoraRoles.WithoutAdapters(model.Auxiliary));
         var request = new ModelLoadRequest(model.Id, model.Path, model.Settings, Services.Settings.Current.DisabledFeatures,
             Capabilities: model.Capabilities, Kind: model.Kind,
-            Auxiliary: [.. LoraRoles.WithoutAdapters(model.Auxiliary), .. LoraRoles.ToAuxiliary(Loras.Adapters)]);
+            Auxiliary: [.. kept, .. LoraRoles.ToAuxiliary(Loras.Adapters), .. ControlNetRoles.ToAuxiliary(ControlNet.Path)]);
         IsReloading = true;
-        Notice = "Reloading the model with the LoRAs";
+        Notice = LorasPending && ControlNetPending ? "Reloading the model with the LoRAs and the ControlNet"
+            : ControlNetPending ? "Reloading the model with the ControlNet" : "Reloading the model with the LoRAs";
         try
         {
             await Services.Runtime.UnloadAsync(model.Id).ConfigureAwait(false);
@@ -163,14 +186,14 @@ internal sealed partial class ImagePageViewModel : InferencePageViewModel
         catch (Exception error) when (error is not OutOfMemoryException)
         {
             string message = error.GetBaseException().Message;
-            Services.Dispatcher.Post(() => Notice = "The model could not be loaded with these LoRAs: " + message);
+            Services.Dispatcher.Post(() => Notice = "The model could not be loaded with these add-ons: " + message);
         }
         finally
         {
             Services.Dispatcher.Post(() =>
             {
                 IsReloading = false;
-                OnPropertyChanged(nameof(LorasPending));
+                NotifyAddOnsPending();
             });
         }
     }
@@ -208,6 +231,7 @@ internal sealed partial class ImagePageViewModel : InferencePageViewModel
             {
                 _library = entries;
                 Loras.RefreshAvailable();
+                ControlNet.RefreshAvailable();
             });
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
@@ -282,7 +306,7 @@ internal sealed partial class ImagePageViewModel : InferencePageViewModel
         ReuseLoras(entry);
     }
 
-    /// <summary>Shows a stored image's LoRAs in the slots; when the chosen model has other ones, they apply after the reload (<see cref="ApplyLorasCommand"/>).</summary>
+    /// <summary>Shows a stored image's LoRAs in the slots; when the chosen model has other ones, they apply after the reload (<see cref="ApplyAddOnsCommand"/>).</summary>
     private void ReuseLoras(GalleryEntry entry)
     {
         var wanted = new List<ModelLora>();
@@ -311,7 +335,7 @@ internal sealed partial class ImagePageViewModel : InferencePageViewModel
         }
         else if (LorasPending)
         {
-            Notice = "This image used other LoRAs: press Apply LoRAs to reload the model with them.";
+            Notice = "This image used other LoRAs: press Apply to reload the model with them.";
         }
     }
 
@@ -341,6 +365,47 @@ internal sealed partial class ImagePageViewModel : InferencePageViewModel
 
     /// <summary>A third reference image of an editing model that takes several.</summary>
     public ImageInputViewModel EditImage3 { get; }
+
+    /// <summary>The control image of a model loaded with a ControlNet (<see cref="ImageGenerationRequest.ControlImage"/>).</summary>
+    public ImageInputViewModel ControlImage { get; }
+
+    /// <summary>The chosen model has a ControlNet (<see cref="ImageGenerationDefaults.ControlNet"/>): the control image and its parameters are shown.</summary>
+    [ObservableProperty]
+    public partial bool SupportsControlNet { get; set; }
+
+    /// <summary>The Canny edge map of the control image is being computed.</summary>
+    [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(CannyCommand))]
+    public partial bool IsDetectingEdges { get; set; }
+
+    partial void OnSupportsControlNetChanged(bool value) => OnSourceChanged();
+
+    private bool CanCanny() => ControlImage.HasImage && !IsDetectingEdges;
+
+    /// <summary>
+    /// Replaces the control image with its Canny edge map (OpenCV's <c>Canny(image, 100, 200)</c>, as the Canny ControlNets were trained on), so
+    /// a photo can steer a Canny ControlNet without an external tool.
+    /// </summary>
+    [RelayCommand(CanExecute = nameof(CanCanny))]
+    private async Task CannyAsync()
+    {
+        if (ControlImage.Image is not { } image)
+        {
+            return;
+        }
+
+        string name = Path.GetFileNameWithoutExtension(ControlImage.Name);
+        IsDetectingEdges = true;
+        try
+        {
+            var edges = await Task.Run(() => CannyEdges.Detect(image)).ConfigureAwait(true);
+            ControlImage.Set(edges, $"canny-{(name.Length > 0 ? name : "image")}.png");
+        }
+        finally
+        {
+            IsDetectingEdges = false;
+        }
+    }
 
     /// <summary>The chosen model takes several reference images: the further edit inputs are shown.</summary>
     [ObservableProperty]
@@ -424,6 +489,9 @@ internal sealed partial class ImagePageViewModel : InferencePageViewModel
     /// <summary>The selected image's seed can be taken over.</summary>
     public bool CanReuseSeed => SelectedImage is not null;
 
+    /// <summary>The run is steered by the ControlNet (the model has one and a control image is chosen).</summary>
+    public bool UsesControlImage => SupportsControlNet && ControlImage.HasImage;
+
     /// <summary>The run is image to image or inpainting (an input image is chosen).</summary>
     public bool UsesInputImage => Source.HasImage;
 
@@ -439,6 +507,7 @@ internal sealed partial class ImagePageViewModel : InferencePageViewModel
             SupportsEditing = false;
             SupportsSeveralEditImages = false;
             SupportsImageGuidance = false;
+            SupportsControlNet = false;
         }
 
         OnPropertyChanged(nameof(RunHint));
@@ -450,14 +519,14 @@ internal sealed partial class ImagePageViewModel : InferencePageViewModel
             try
             {
                 Loras.Set(LoraRoles.Adapters(model.Auxiliary));
+                ControlNet.Path = ControlNetRoles.Of(model.Auxiliary) ?? "";
             }
             finally
             {
                 _settingLoras = false;
             }
 
-            OnPropertyChanged(nameof(LorasPending));
-            ApplyLorasCommand.NotifyCanExecuteChanged();
+            NotifyAddOnsPending();
         }
 
         _defaultsReadFrom = null;
@@ -510,6 +579,7 @@ internal sealed partial class ImagePageViewModel : InferencePageViewModel
             SupportsEditing = defaults.ReferenceImages > 0 || defaults.ImageGuidanceScale > 0;
             SupportsSeveralEditImages = defaults.ReferenceImages > 1;
             SupportsImageGuidance = defaults.ImageGuidanceScale > 0;
+            SupportsControlNet = defaults.ControlNet;
             Panel.SetVisible("imageGuidance", SupportsImageGuidance);
             if (SupportsImageGuidance)
             {
@@ -551,7 +621,7 @@ internal sealed partial class ImagePageViewModel : InferencePageViewModel
         OnPropertyChanged(nameof(ShowPreview));
         OnPropertyChanged(nameof(ShowPlaceholder));
         RunCommand.NotifyCanExecuteChanged();
-        ApplyLorasCommand.NotifyCanExecuteChanged();
+        ApplyAddOnsCommand.NotifyCanExecuteChanged();
     }
 
     /// <inheritdoc/>
@@ -594,6 +664,12 @@ internal sealed partial class ImagePageViewModel : InferencePageViewModel
     {
         Panel.SetVisible("strength", Source.HasImage && !IsEditing);
         Panel.SetVisible("imageGuidance", SupportsImageGuidance);
+        bool controlled = UsesControlImage;
+        Panel.SetVisible("controlScale", controlled);
+        Panel.SetVisible("controlStart", controlled);
+        Panel.SetVisible("controlEnd", controlled);
+        CannyCommand.NotifyCanExecuteChanged();
+        OnPropertyChanged(nameof(UsesControlImage));
         OnPropertyChanged(nameof(UsesInputImage));
         OnPropertyChanged(nameof(IsEditing));
         OnPropertyChanged(nameof(ShowImageToImage));
@@ -616,6 +692,20 @@ internal sealed partial class ImagePageViewModel : InferencePageViewModel
         var options = Panel.Options;
         var values = Panel.Snapshot();
         bool editing = IsEditing;
+        var control = UsesControlImage ? ControlImage.Image : null;
+        if (control is null)
+        {
+            options = options with { ControlScale = null, ControlStart = null, ControlEnd = null };
+            values.Remove("controlScale");
+            values.Remove("controlStart");
+            values.Remove("controlEnd");
+        }
+        else if (options.ControlStart >= options.ControlEnd)
+        {
+            Notice = "The ControlNet's start must come before its end.";
+            return;
+        }
+
         if (editing)
         {
             // An edit keeps the picture's size (rounded to what the model takes).
@@ -625,7 +715,7 @@ internal sealed partial class ImagePageViewModel : InferencePageViewModel
         var plan = new GenerationPlan(Prompt.Trim(), NegativePrompt.Trim(), options, seed, editing ? null : Source.Image,
             !editing && Source.Image is not null ? Mask.Image : null, (float)Panel.GetNumber("strength"), values, Panel.GetBool("preview"),
             editing ? EditImage.Image : null, editing && SupportsSeveralEditImages ? [EditImage2.Image, EditImage3.Image] : [], SupportsImageGuidance,
-            editing ? null : SelectedRefiner.Model);
+            editing ? null : SelectedRefiner.Model, control, control is null ? null : ControlNet.Name);
         if (plan.Refiner is { } refiner)
         {
             values["refiner"] = refiner.Id;
@@ -663,6 +753,7 @@ internal sealed partial class ImagePageViewModel : InferencePageViewModel
                 Strength = plan.Strength,
                 Mask = plan.Mask,
                 ReferenceImages = plan.Edit is null || plan.InstructEdit ? null : [plan.Edit, .. plan.MoreEdits?.OfType<ImageInput>() ?? []],
+                ControlImage = plan.Control,
             };
             var options = plan.Options with
             {
@@ -772,6 +863,15 @@ internal sealed partial class ImagePageViewModel : InferencePageViewModel
             metadata["loras"] = string.Join(", ", loras.Select(lora => $"{lora.Name} @ {lora.Scale.ToString("0.##", CultureInfo.InvariantCulture)}"));
         }
 
+        if (plan.Control is not null)
+        {
+            string scale = (plan.Options.ControlScale ?? 1f).ToString("0.##", CultureInfo.InvariantCulture);
+            string range = (plan.Options.ControlStart ?? 0f) > 0f || (plan.Options.ControlEnd ?? 1f) < 1f
+                ? $" from {(plan.Options.ControlStart ?? 0f).ToString("0.##", CultureInfo.InvariantCulture)} to {(plan.Options.ControlEnd ?? 1f).ToString("0.##", CultureInfo.InvariantCulture)}"
+                : "";
+            metadata["controlnet"] = $"{plan.ControlNetName} @ {scale}{range}";
+        }
+
         if (plan.Refiner is { } usedRefiner)
         {
             metadata["refiner"] = $"{usedRefiner.Id} from {(plan.Options.RefinerStart ?? ImageGenerationOptions.DefaultRefinerStart).ToString("0.##", CultureInfo.InvariantCulture)}";
@@ -847,6 +947,11 @@ internal sealed partial class ImagePageViewModel : InferencePageViewModel
         if (plan.Image is not null)
         {
             input["input image"] = $"{plan.Image.Width} × {plan.Image.Height}";
+        }
+
+        if (plan.Control is not null)
+        {
+            input["control image"] = $"{plan.Control.Width} × {plan.Control.Height}";
         }
 
         return new RunRecord
@@ -981,6 +1086,9 @@ internal sealed partial class ImagePageViewModel : InferencePageViewModel
             new NumberParameterViewModel("strength", "Strength", "Image to image: how much of the input image is replaced (1 ignores it).", 0.05, 1, 0.05, 0.75),
             new NumberParameterViewModel("refinerStart", "Refiner switch", "With a refiner: the share of the noise schedule the model runs before the refiner takes over (0.8: the last fifth is refined).",
                 0.5, 0.95, 0.05, ImageGenerationOptions.DefaultRefinerStart),
+            new NumberParameterViewModel("controlScale", "Control scale", "With a ControlNet: how strongly the control image steers the picture (1 as trained, 0 not at all).", 0, 2, 0.05, 1),
+            new NumberParameterViewModel("controlStart", "Control start", "With a ControlNet: the share of the steps after which the control image starts to apply (0: from the first step).", 0, 0.95, 0.05, 0),
+            new NumberParameterViewModel("controlEnd", "Control end", "With a ControlNet: the share of the steps after which the control image stops applying (1: to the last step; lower values leave the details free).", 0.05, 1, 0.05, 1),
             new TextParameterViewModel("seed", "Seed", "Empty picks a random seed; a number repeats the picture.", "Random"),
             new NumberParameterViewModel("count", "Images", "How many pictures to make (seeds follow each other).", 1, 8, 1, 1),
             new BoolParameterViewModel("preview", "Live preview", "Show the picture taking shape while it is generated.", defaultValue: true),
@@ -1011,6 +1119,9 @@ internal sealed partial class ImagePageViewModel : InferencePageViewModel
                 Scheduler = panel.GetChoice("sampler") is { Length: > 0 } sampler ? sampler : null,
                 Count = panel.GetInt("count"),
                 RefinerStart = (float)panel.GetNumber("refinerStart"),
+                ControlScale = (float)panel.GetNumber("controlScale"),
+                ControlStart = (float)panel.GetNumber("controlStart"),
+                ControlEnd = (float)panel.GetNumber("controlEnd"),
             };
         }, presets);
     }
@@ -1018,5 +1129,5 @@ internal sealed partial class ImagePageViewModel : InferencePageViewModel
     /// <summary>Everything one run needs, read from the page when it starts.</summary>
     private sealed record GenerationPlan(string Prompt, string NegativePrompt, ImageGenerationOptions Options, long? Seed, ImageInput? Image, ImageInput? Mask, float Strength,
         Dictionary<string, string> Values, bool Preview, ImageInput? Edit = null, IReadOnlyList<ImageInput?>? MoreEdits = null, bool InstructEdit = false,
-        ILoadedModel? Refiner = null);
+        ILoadedModel? Refiner = null, ImageInput? Control = null, string? ControlNetName = null);
 }
