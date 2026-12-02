@@ -141,6 +141,10 @@ jobs:
       RID: ${{ matrix.rid }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          # The desktop check builds Sharplight.AndroidCheck (dotnet run), and Nerdbank.GitVersioning needs the history: the shallow
+          # default failed every desktop check with "Shallow clone lacks the objects required to calculate version height" (#1004).
+          fetch-depth: 0
 
       - uses: actions/setup-dotnet@v4
         with:
@@ -238,6 +242,8 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # the desktop check's dotnet run: Nerdbank.GitVersioning needs the history (#1004)
 
       - uses: actions/setup-dotnet@v4
         with:
@@ -316,7 +322,8 @@ jobs:
         run: |
           [[ -f "$RUNNER_TEMP/out/android.json" ]] || { echo "::error title=android-check emulator::no result of the emulator run"; exit 1; }
           source tools/android-check/desktop-tier.sh "$RUNNER_TEMP/out/android.json"
-          # Through ci-step.sh: run 46948769959 failed here with nothing but "exit code 1" readable (#851).
+          # Through ci-step.sh: run 46948769959 failed here with nothing but "exit code 1" readable (#851); run
+          # 46953187409 showed the cause: Nerdbank.GitVersioning on the shallow checkout (#1004).
           tools/aot-check/ci-step.sh "emulator check (desktop)" \
             dotnet run --project tools/android-check/Sharplight.AndroidCheck -c Release -- "$RUNNER_TEMP/out/desktop.json" \
             --llm "$RUNNER_TEMP/models/model.gguf" --onnx "$RUNNER_TEMP/models/mnist-12.onnx" --onnx "$RUNNER_TEMP/models/squeezenet1.1-7.onnx"

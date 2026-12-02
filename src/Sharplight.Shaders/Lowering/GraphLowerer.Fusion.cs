@@ -945,6 +945,8 @@ public sealed partial class GraphLowerer
         // past that layer's own attention (they would then follow the later query projection), so only caches with one reader fuse.
         var readers = units.Where(u => u.Node is { Op.Name: "CachedAttention" }).SelectMany(u => u.Node!.Inputs.Skip(1).Take(2))
             .Where(v => v.State is not null).GroupBy(v => v.State!).ToDictionary(g => g.Key, g => g.Count());
+        // The merged key-write unit to move behind the unit (absorbed, removed later) that stood last of its three.
+        var moves = new Dictionary<LoweringUnit, LoweringUnit>();
         foreach (var unit in units)
         {
             if (unit.Node is not { Op.Name: "CachedAttention" } attention || attention.Inputs.Length < 3)
@@ -994,7 +996,39 @@ public sealed partial class GraphLowerer
             absorbed.Add(queryRope);
             absorbed.Add(valueWrite);
             _ropeQkv[keyWrite] = (queryRope, valueWrite);
+            // The merged launch reads the q / k / v projections, so it must run where the last of its three units stood: Schedule only
+            // orders a unit after producers listed before it, and a layer may project its keys before its values and queries (Moonshine's
+            // decoder writes the key cache first; #981: CUDA read the q / v rows before they were computed).
+            var last = new[] { queryUnit, valueUnit }.MaxBy(units.IndexOf)!;
+            if (units.IndexOf(last) > units.IndexOf(keyUnit))
+            {
+                moves[last] = keyUnit;
+            }
         }
+
+        if (moves.Count == 0)
+        {
+            return;
+        }
+
+        var moved = moves.Values.ToHashSet();
+        var ordered = new List<LoweringUnit>(units.Count);
+        foreach (var unit in units)
+        {
+            if (moved.Contains(unit))
+            {
+                continue;
+            }
+
+            ordered.Add(unit);
+            if (moves.TryGetValue(unit, out var merged))
+            {
+                ordered.Add(merged);
+            }
+        }
+
+        units.Clear();
+        units.AddRange(ordered);
     }
 
     /// <summary>

@@ -44,10 +44,15 @@ internal static class MappedWeightRuns
     /// <summary>
     /// Groups the in-place weights of <paramref name="buffers"/> into runs per mapping (sorted by address, joined across gaps of at most
     /// <see cref="MaxGapBytes"/>) and returns the run of each weight whose run holds at least <see cref="MinRunBytes"/>; the others are
-    /// copied.
+    /// copied. A run ends before it would exceed <paramref name="maxRunBytes"/> less two pages (the wrap rounds both ends to pages): a wrapped
+    /// range is one buffer, at most the device's largest (<c>maxBufferLength</c>, <see cref="Runtime.DeviceMemoryLimits.MaxAllocation"/>;
+    /// #766). A weight that does not fit such a run alone is copied (weights above the largest buffer are split at placement).
     /// </summary>
-    internal static Dictionary<BufferDecl, (nint Start, long Bytes)> Plan(IEnumerable<BufferDecl> buffers)
+    /// <param name="buffers">The segment's buffers.</param>
+    /// <param name="maxRunBytes">The largest buffer the device creates (<see cref="MetalDevice.LargestWeightBuffer"/>).</param>
+    internal static Dictionary<BufferDecl, (nint Start, long Bytes)> Plan(IEnumerable<BufferDecl> buffers, long maxRunBytes = long.MaxValue)
     {
+        long budget = maxRunBytes == long.MaxValue ? long.MaxValue : maxRunBytes - 2L * Environment.SystemPageSize;
         var result = new Dictionary<BufferDecl, (nint Start, long Bytes)>();
         var weights = new List<(BufferDecl Buffer, InPlaceWeight Place)>();
         foreach (var b in buffers)
@@ -67,13 +72,14 @@ internal static class MappedWeightRuns
                 nint start = sorted[first].Place.Pointer;
                 nint end = start + (nint)sorted[first].Buffer.Bytes;
                 int next = first + 1;
-                while (next < sorted.Count && sorted[next].Place.Pointer - end <= MaxGapBytes)
+                while (next < sorted.Count && sorted[next].Place.Pointer - end <= MaxGapBytes
+                    && Math.Max(end, sorted[next].Place.Pointer + (nint)sorted[next].Buffer.Bytes) - start <= budget)
                 {
                     end = Math.Max(end, sorted[next].Place.Pointer + (nint)sorted[next].Buffer.Bytes);
                     next++;
                 }
 
-                if (end - start >= MinRunBytes)
+                if (end - start >= MinRunBytes && end - start <= budget)
                 {
                     for (int i = first; i < next; i++)
                     {
