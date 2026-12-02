@@ -107,6 +107,8 @@ public sealed class ModelConverter(ModelLoader loader)
                 KvCacheType = options.KvCacheType,
                 ContextLength = options.ContextLength,
                 OptimizeGraphs = options.OptimizeGraphs,
+                RequireKvCacheType = options.KvCacheTypeSet,
+                PackageGraphs = options.PackageGraphs,
             };
             return loader.Build(sources, adapterOptions, options.Log);
         }

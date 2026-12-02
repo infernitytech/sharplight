@@ -22,10 +22,10 @@ internal sealed class ConvertCommand
         Description = "Store the graphs as built, without the device-independent graph optimization.",
     };
 
-    private readonly Option<string> _kvType = new("--kv-type")
+    private readonly Option<string?> _kvType = new("--kv-type")
     {
-        Description = "KV cache element type built into LLM graphs: f16, f32, q8_0 or q4_0.",
-        DefaultValueFactory = _ => "f16",
+        Description = "KV cache element type built into LLM graphs: f16 (default), f32, q8_0 or q4_0. A package source keeps its own type unless this "
+            + "is given; its graphs are then rebuilt from its stored weights and metadata.",
         HelpName = "type",
     };
 
@@ -99,7 +99,7 @@ internal sealed class ConvertCommand
             parseResult.GetValue(_source)!,
             parseResult.GetValue(_destination)!,
             !parseResult.GetValue(_noOptimize),
-            DataType.Get(parseResult.GetValue(_kvType)!),
+            parseResult.GetValue(_kvType) is { } kvType ? DataType.Get(kvType) : null,
             parseResult.GetValue(_context),
             parseResult.GetValue(_mmproj),
             shapes,

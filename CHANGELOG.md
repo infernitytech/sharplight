@@ -2,8 +2,14 @@
 
 Release notes per version are in [docs/release-notes](docs/release-notes). Prereleases (`-alpha`) are built from `main` and
 have no curated notes; their changes are the commit log.
+Breaking changes per version (old → new, renamed packages, changed defaults) are in [docs/migration.md](docs/migration.md).
 
 ## 0.5
+
+API compatibility check (#658): `dotnet pack` validates every package against the last version on nuget.org (SDK package validation,
+  `api/ApiCompat.props`, parameter names included) and fails on a break that `api/suppressions/<PackageId>.xml` does not list; CI checks
+  that docs/migration.md describes each listed break (`tools/api-compat/check.py`). docs/migration.md lists the breaks of 0.3 → 0.4 and
+  0.4 → 0.5 from an API diff of the packages. Bug reports: GitHub issue form (`.github/ISSUE_TEMPLATE/bug_report.yml`).
 
 `sharplight --save` stores Metal metallibs too (#670): new `IExecutionProvider.CompletePortableCodeAsync` (default member, returns the code
   unchanged) completes a load's recorded portable code like the portable stage would, and `CompilationArtifacts.CompletePortableCodeAsync(providers)`
@@ -20,10 +26,25 @@ MoltenVK is an opt-in on macOS (#661, packaging change): `Sharplight.Vulkan` no 
   unknown names). An orchestrator that routes only to ready instances never triggers a lazy load: load the model (`/admin/models/{name}/load`,
   not lazy) or set the new `SharplightServerOptions.ReadyWhenModelsLoadable` for the old rule.
 
+Packages rebuild their graphs from their stored weights and metadata (#654, docs/model-format.md "Rebuilding packages", "Compatibility
+  promise"): packages now store a build record (new optional BILD section; older readers skip it). `LlmLoadOptions.KvCacheType` is honoured
+  for packages (it used to be ignored silently): a type other than the package's (f16 excepted) rebuilds the graphs, and the load fails with
+  the reason when the package cannot be rebuilt. New `AdapterOptions.PackageGraphs` (`Auto` / `Stored` / `Rebuild`), `RequireKvCacheType`,
+  `ArchitectureCatalog.Rebuild`, `ModelDefinition.BuildRecord`, `DefinitionInfo.BuildRecord`, `PackageRebuilder` and
+  `sharplight-convert rebuild [--kv-type] [--ctx]`. Packages of an older builder revision are rebuilt at load (0.05-0.2 s, benchmarks §291).
+  `sharplight-convert convert x.slm` keeps the source package's KV cache type unless `--kv-type` is given.
+
 C API, foundation (#649, docs/c-api.md): `src/Sharplight.Native`, a NativeAOT shared library with `sharplight.h` (engine, devices, logging, errors,
   ABI number). New `DeviceOptions.Storage`: devices opened by `DeviceInventory` keep their caches in the layout registered with
   `AddSharplightStorage`, and a layout made with `StorageLayout.Create` is not relocated by `SHARPLIGHT_COMPILATION_CACHE`. New
   `DeviceInventory.ChooseAuto` and `DeviceLostException` (Vulkan submissions and waits; was `VkException`).
+
+C API, chat requests (#664, docs/c-api.md "Chat requests"): `sharplight_model_chat` (messages through the chat template, `json_schema` by
+  grammar with a switchable prompt hint, reasoning off, explicit sampling with documented defaults, usage with cached tokens and engine
+  timings, per-request cancellation, streaming text callback; concurrent calls batch on the model's slots) and `sharplight_model_warm_up`.
+  New in .NET: `ModelService.WarmUpAsync(ChatRequest)` prefills the shared prompt prefix (system message + schema hint) into the prefix
+  cache without an answer (`ChatWarmUpResult`); `ChatChoice.Timings`. A JSON schema with a value of the wrong kind (`"type": 17`) is now an
+  `invalid_request` instead of an internal error.
 
 A failed generation never looks like an answer (#660): logits without a finite value (NaN after a device failure) end the request with an error
   (`InvalidLogitsException`; the sampling kernel reports token -1) instead of a token chosen from the output constraint's forbidden ones, which could
@@ -31,6 +52,13 @@ A failed generation never looks like an answer (#660): logits without a finite v
   (`IBatchDecoder.DropPublishedKv`); a failing admission ends its request. OpenAI streams and `ServingChatClient` report a generation cut by a shutdown
   as an error (was "stop"). New `DeviceExecutionException`; Metal checks every command buffer of an execution. Hosted chat models log failed,
   timed-out and empty requests.
+
+Lost devices (#668): `DeviceLostException` now also comes from Metal (device removed, GPU access revoked), CUDA (results that leave the context
+  unusable: 46, 214, 700, 702, 714-719, 999; was `CudaException`, which stays inside) and every Vulkan device call that can report
+  `VK_ERROR_DEVICE_LOST`. The engine ends running and waiting requests with it (new `GenerationChunk.Failure` / `GenerationResult.Failure` /
+  `ChatEvent.Failure` / `ChatChoice.Failure`), sets `InferenceEngine.DeviceLost` and rejects new requests with it; `ModelHost` unloads such a
+  model and reloads it on the next request after `ModelHostOptions.DeviceLost` (hosting: `DeviceInventory.Retire` → new `DevicePool.Retire`) has
+  retired the device. HTTP answers 503 for it (`device_lost`), `ServingChatClient` throws it.
 
 Token ids outside the embedding table are rejected (#611): `InferenceSession.Process`, `IBatchDecoder.Step` (multi-sequence decoder) and the
   packed embed / classify runner throw `ArgumentOutOfRangeException` (id and vocabulary size in the message) before anything runs; the engine

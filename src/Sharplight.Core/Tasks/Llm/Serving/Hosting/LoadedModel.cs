@@ -19,6 +19,11 @@ public abstract class LoadedModel : IDisposable
     /// off, or the experts fit memory). Its <see cref="Runtime.Experts.ExpertStore.Statistics"/> has the cache's hit rate and the bytes read.
     /// </summary>
     public virtual Runtime.Experts.ExpertStore? DiskExperts => null;
+    /// <summary>
+    /// The loss of the model's device, once its work reported one (null while it works): the model serves nothing any more, and
+    /// <see cref="ModelHost"/> unloads it and loads it again on a reopened device (<see cref="ModelHostOptions.DeviceLost"/>).
+    /// </summary>
+    public virtual Runtime.DeviceLostException? DeviceLost => null;
     /// <summary>Releases the device memory.</summary>
     public abstract void Dispose();
 }

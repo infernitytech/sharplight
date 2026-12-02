@@ -65,6 +65,9 @@ jobs:
       - name: Build
         run: dotnet build Sharplight.slnx -c Release --no-restore -p:SharplightRequireFfmpeg=true
 
+      # Package validation (api/ApiCompat.props, #658): every package is compared with the last version on nuget.org, and a
+      # break that api/suppressions/<PackageId>.xml does not list fails this step; ci.yml checks that docs/migration.md describes the
+      # listed ones (docs/releasing.md "API compatibility").
       - name: Pack
         run: dotnet pack Sharplight.slnx -c Release --no-build -o artifacts/packages
 

@@ -29,4 +29,9 @@ internal enum PackageSectionKind : uint
     /// when no weight has one.
     /// </summary>
     WeightCodebooks = 10,
+    /// <summary>
+    /// BILD: what the definition was built from and with (<see cref="Models.ModelBuildRecord"/>), so a newer engine can rebuild its graphs;
+    /// absent in packages written before it existed and for definitions built outside the architecture catalog.
+    /// </summary>
+    BuildRecord = 11,
 }

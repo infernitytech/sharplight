@@ -1,0 +1,23 @@
+<Project>
+  <!--
+    API compatibility check (#658, docs/releasing.md "API compatibility"). `dotnet pack` validates every package against the last
+    version published on nuget.org (SDK package validation / ApiCompat) and fails on a break that is not listed. Breaks are allowed
+    on 0.x when listed: in api/suppressions/<PackageId>.xml (machine-readable) and in docs/migration.md (old → new, checked by
+    tools/api-compat/check.py). Regenerate the suppressions after an intended break with tools/api-compat/suppress.sh.
+    Turn the check off for a local pack with -p:SharplightApiCompat=false.
+  -->
+  <PropertyGroup>
+    <!-- The last version published on nuget.org. Move it after each stable release (docs/releasing.md, step 3). -->
+    <SharplightApiBaselineVersion>0.3.3</SharplightApiBaselineVersion>
+    <!-- The packages published in that version (packages added since have nothing to compare with). -->
+    <SharplightApiBaselinePackages>
+      Sharplight;Sharplight.Architectures.VideoEnhancement;Sharplight.AspNetCore;Sharplight.Audio;Sharplight.Core;Sharplight.Cpu;
+      Sharplight.Cuda;Sharplight.Cuda.Runtime;Sharplight.DesignTokens;Sharplight.Distributed;Sharplight.Extensions.AI;Sharplight.Hosting;
+      Sharplight.Hub;Sharplight.Import.AceStep;Sharplight.Import.Chatterbox;Sharplight.Import.CosyVoice;Sharplight.Import.Diffusers;
+      Sharplight.Import.F5Tts;Sharplight.Import.Gguf;Sharplight.Import.HuggingFace;Sharplight.Import.Kokoro;Sharplight.Import.Onnx;
+      Sharplight.Import.PyTorch;Sharplight.Import.SeedVr;Sharplight.Import.SileroVad;Sharplight.Import.Snac;Sharplight.Import.StableAudio;
+      Sharplight.Import.Ultralytics;Sharplight.Import.VoxCpm;Sharplight.Import.WhisperCpp;Sharplight.Import.Xtts;Sharplight.Metal;
+      Sharplight.ModelFeed;Sharplight.Shaders;Sharplight.Video;Sharplight.Vulkan;Sharplight.Vulkan.MoltenVK
+    </SharplightApiBaselinePackages>
+  </PropertyGroup>
+</Project>

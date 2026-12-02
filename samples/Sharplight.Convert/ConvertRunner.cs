@@ -20,11 +20,15 @@ internal sealed class ConvertRunner(SampleRuntime runtime, TextWriter output)
         var options = new ConversionOptions
         {
             OptimizeGraphs = settings.Optimize,
-            KvCacheType = settings.KvCacheType,
             ContextLength = settings.ContextLength,
             KeepArtifacts = settings.KeepArtifacts,
             Log = output.WriteLine,
         };
+        if (settings.KvCacheType is { } kvCacheType)
+        {
+            options.KvCacheType = kvCacheType;
+        }
+
         try
         {
             var result = runtime.Converter.Convert(Open(settings), settings.DestinationPath, options);

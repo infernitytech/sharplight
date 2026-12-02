@@ -50,6 +50,14 @@ internal sealed partial class LatentDecoderGraphBuilder
     private Value? _steeringRows;   // while a graph is built: the per-row steering factors [T, 1] (InputRole.SteeringScale), null without
     private Value? _perLayer;   // while a graph is built: the per-layer inputs [T, L·P] (Raon-1 nano's PLE), null without them
 
+    /// <summary>
+    /// The context length above which the graphs take the long RoPE frequency factors (the original context), or 0 when the model has none.
+    /// </summary>
+    public int LongRopeThreshold { get; }
+
+    /// <summary>Whether the graphs take the long RoPE frequency factors.</summary>
+    public bool LongRope => _longRope;
+
     /// <summary>Creates the builder and the latent cache state of every layer.</summary>
     public LatentDecoderGraphBuilder(ModelSource source, AdapterOptions options, LatentDecoderHyperParameters hyperParameters)
     {
@@ -64,6 +72,7 @@ internal sealed partial class LatentDecoderGraphBuilder
         int originalContext = _src.Arch("rope.original_context_length", 0);
         int runtimeContext = options.ContextLength > 0 ? options.ContextLength : _hp.ContextLength;
         _longRope = originalContext > 0 && runtimeContext > originalContext;
+        LongRopeThreshold = originalContext > 0 && _src.Weight("rope.freq_factors_long") is not null ? originalContext : 0;
         // Delta-attention layers (Kimi-Linear, Ling 3) keep a convolution window and a recurrent state instead of a latent cache.
         _delta = new ChannelDeltaAttention(_src);
         _residuals = AttentionResiduals.Read(_src, _hp.Eps);

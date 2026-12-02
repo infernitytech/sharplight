@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using Sharplight.Runtime;
 
 namespace Sharplight.Cuda.Interop;
 
@@ -41,6 +42,9 @@ internal static unsafe partial class CudaApi
 
     [LibraryImport(CudaLibraries.Driver, EntryPoint = "cuDevicePrimaryCtxRelease_v2")]
     public static partial int cuDevicePrimaryCtxRelease(int device);
+
+    [LibraryImport(CudaLibraries.Driver, EntryPoint = "cuDevicePrimaryCtxReset_v2")]
+    public static partial int cuDevicePrimaryCtxReset(int device);
 
     [LibraryImport(CudaLibraries.Driver)]
     public static partial int cuCtxSetCurrent(nint context);
@@ -237,14 +241,60 @@ internal static unsafe partial class CudaApi
     /// <summary><c>CU_MEMHOSTREGISTER_READ_ONLY</c>: the device only reads the registered memory (allows read-only file mappings).</summary>
     public const uint MemHostRegisterReadOnly = 8;
 
-    /// <summary>Throws a <see cref="CudaException"/> for a failed call.</summary>
+    /// <summary>The device whose context the calling thread made current last (<see cref="CudaDevice.Enter"/>), for <see cref="Failure"/>.</summary>
+    [ThreadStatic]
+    private static CudaDevice? t_current;
+
+    /// <summary>The device whose context is current on the calling thread, as far as <see cref="CudaDevice.Enter"/> set it.</summary>
+    internal static CudaDevice? Current
+    {
+        get => t_current;
+        set => t_current = value;
+    }
+
+    /// <summary>
+    /// Whether a <c>CUresult</c> leaves the context unusable: every later call in it fails the same way until the process (or the primary
+    /// context's reset) ends it. 46 device unavailable, 214 uncorrectable ECC error, 700 illegal address, 702 launch timeout, 714 hardware
+    /// stack error, 715 illegal instruction, 716 misaligned address, 717 invalid address space, 718 invalid program counter, 719 launch
+    /// failed, 999 unknown.
+    /// </summary>
+    /// <param name="result">The <c>CUresult</c>.</param>
+    public static bool LeavesContextUnusable(int result)
+        => result is 46 or 214 or 700 or 702 or 714 or 715 or 716 or 717 or 718 or 719 or 999;
+
+    /// <summary>
+    /// The exception of a failed call: <see cref="DeviceLostException"/> (with the <see cref="CudaException"/> inside) when the result leaves the
+    /// context unusable (every later call in the context then fails with it too, so each model on the device sees the loss), else a
+    /// <see cref="CudaException"/>.
+    /// </summary>
+    /// <param name="result">The <c>CUresult</c> of the call.</param>
+    /// <param name="message">What failed, with the driver's description of the code.</param>
+    /// <param name="device">The device the call ran on, or null for the thread's current one.</param>
+    public static Exception Failure(int result, string message, CudaDevice? device = null)
+    {
+        var error = new CudaException(result, message);
+        if (!LeavesContextUnusable(result))
+        {
+            return error;
+        }
+
+        device ??= Current;
+        if (device is null)
+        {
+            return new DeviceLostException("CUDA device", message, error);
+        }
+
+        return new DeviceLostException(device, message, error);
+    }
+
+    /// <summary>Throws for a failed call (<see cref="Failure"/>: <see cref="DeviceLostException"/> or <see cref="CudaException"/>).</summary>
     /// <param name="result">The <c>CUresult</c> of the call.</param>
     /// <param name="what">The call, for the message.</param>
     public static void Check(int result, string what)
     {
         if (result != (int)CuResult.Success)
         {
-            throw new CudaException(result, $"CUDA {what} failed: {ErrorText(result)}");
+            throw Failure(result, $"CUDA {what} failed: {ErrorText(result)}");
         }
     }
 

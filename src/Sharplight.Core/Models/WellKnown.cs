@@ -228,6 +228,13 @@ public static class WellKnown
     public const string VocabSize = "vocab_size";
     /// <summary>Property: maximum context length the model supports (int).</summary>
     public const string ContextLength = "context_length";
+    /// <summary>
+    /// Property: the graphs depend on whether the runtime context exceeds this many tokens (int; e.g. long RoPE frequency factors beyond the
+    /// original context). Absent when the graphs do not depend on the context length. See <see cref="GraphLongContext"/>.
+    /// </summary>
+    public const string GraphContextThreshold = "graph.context_threshold";
+    /// <summary>Property: whether the graphs were built for a context above <see cref="GraphContextThreshold"/> (bool).</summary>
+    public const string GraphLongContext = "graph.long_context";
     /// <summary>Property: hidden size of the model (int).</summary>
     public const string EmbeddingLength = "embedding_length";
     /// <summary>

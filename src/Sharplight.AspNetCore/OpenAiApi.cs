@@ -9,6 +9,7 @@ using Sharplight.Llm.Serving;
 using Sharplight.Llm.Serving.Chat;
 using Sharplight.Llm.Serving.Hosting;
 using Sharplight.Llm.Structured;
+using Sharplight.Runtime;
 
 namespace Sharplight.AspNetCore;
 
@@ -516,6 +517,12 @@ internal static class OpenAiApi
             if (c.Finish == ChatFinishReason.Timeout)
             {
                 return (504, "timeout", c.Error ?? "The request timed out.");
+            }
+
+            if (c.Finish == ChatFinishReason.Error && c.Failure is DeviceLostException)
+            {
+                // The model is reloaded on a reopened device by the next request: worth a retry, unlike a failed generation.
+                return (503, "server_error", c.Error ?? "The model's device was lost.");
             }
 
             if (c.Finish == ChatFinishReason.Error)
