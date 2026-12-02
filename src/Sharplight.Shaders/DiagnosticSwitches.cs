@@ -114,6 +114,9 @@ namespace Sharplight.Shaders;
 /// instead of <c>fe</c>.</item>
 /// <item><c>SHARPLIGHT_ATTN_FM=0</c>: causal prompt rows on Metal (8x8 fragments) without <c>fm</c> (#656): <c>fa</c> where its tiles fit,
 /// else the per-(head, query) kernel. <c>SHARPLIGHT_ATTN_FM_CFG=bk,qreg</c>: its keys per tile and query fragments in registers.</item>
+/// <item><c>SHARPLIGHT_ATTN_FM_TM=0</c>: devices with Metal 4 tensor operations run <c>fm</c>'s products on simdgroup matrices instead of
+/// <c>matmul2d</c> (#854). <c>SHARPLIGHT_ATTN_FM_TM_CFG=queries,keys[,qdev]</c>: the tensor form's tile;
+/// <c>SHARPLIGHT_ATTN_FM_TM_PF=0</c>: its K / V tiles without register prefetch.</item>
 /// <item><c>SHARPLIGHT_MV_ROWS=n</c>: output rows per workgroup of the single-row split-K matvec (default 2 for single matrices
 /// with at least 1024 rows, else 1; 1 restores one row per workgroup). <c>SHARPLIGHT_MV_INVARIANT_ROWS=single[,dual]</c>: the same
 /// for the row-invariant 2-8-row buckets (SPIR-V default 8 for single matrices and 2 for dual pairs from 1024 rows, else the single-row count).</item>
@@ -776,6 +779,16 @@ internal static class DiagnosticSwitches
     public static IReadOnlyList<string>? AlignedLoads { get; } = Read("SHARPLIGHT_ALIGNED_LOADS")?
         .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Where(f => f != "0").Select(f => f.ToUpperInvariant()).ToArray();
 
+    /// <summary><c>SHARPLIGHT_MV_MMA=0</c>: Metal steps of 3-8 rows keep the f32 matvec instead of the few-row MMA kernel <c>matvec_mma</c> (#825).</summary>
+    public static bool FewRowMma { get; } = IsNotZero("SHARPLIGHT_MV_MMA");
+
+    /// <summary>Fewest rows of x of the few-row MMA kernel on Metal (<c>SHARPLIGHT_MV_MMA_MIN_ROWS</c>, default 3; #825), or null for the default.</summary>
+    public static long? FewRowMmaMinRows { get; } = Read("SHARPLIGHT_MV_MMA_MIN_ROWS") is { } v ? long.Parse(v, CultureInfo.InvariantCulture) : null;
+
+    /// <summary>Extra macros for the few-row MMA kernel <c>matvec_mma</c> (<c>SHARPLIGHT_MV_MACROS=NAME=value,...</c>, e.g. <c>MM_NSG=16,MM_NT=1</c>), for kernel experiments.</summary>
+    public static IReadOnlyDictionary<string, string> MatvecExtraMacros { get; } = (Read("SHARPLIGHT_MV_MACROS") ?? "")
+        .Split(',', StringSplitOptions.RemoveEmptyEntries).Select(kv => kv.Split('=')).ToDictionary(kv => kv[0], kv => kv.Length > 1 ? kv[1] : "1");
+
     /// <summary>Extra macros for the integer-dot matvec at 2-8 rows (<c>SHARPLIGHT_MMVQ_MACROS=NAME=value,...</c>), for kernel experiments.</summary>
     public static IReadOnlyDictionary<string, string> IntDotExtraMacros { get; } = (Read("SHARPLIGHT_MMVQ_MACROS") ?? "")
         .Split(',', StringSplitOptions.RemoveEmptyEntries).Select(kv => kv.Split('=')).ToDictionary(kv => kv[0], kv => kv.Length > 1 ? kv[1] : "1");
@@ -886,6 +899,22 @@ internal static class DiagnosticSwitches
     /// lowering's choice (see <c>GraphLowerer.Frag8FlashKeys</c>).
     /// </summary>
     public static int[]? AttentionFrag8FlashConfig { get; } = Read("SHARPLIGHT_ATTN_FM_CFG")?.Split(',').Select(x => int.Parse(x, CultureInfo.InvariantCulture)).ToArray();
+
+    /// <summary>False (<c>SHARPLIGHT_ATTN_FM_TM=0</c>) when <c>fm</c> keeps its simdgroup-matrix products on devices with tensor operations (#854).</summary>
+    public static bool AttentionFrag8FlashTensorOps { get; } = Read("SHARPLIGHT_ATTN_FM_TM") != "0";
+
+    /// <summary>
+    /// Queries, keys per tile and device-memory queries of <c>fm</c>'s tensor form (<c>SHARPLIGHT_ATTN_FM_TM_CFG=bq,bk[,qdev]</c>, e.g. <c>32,16,1</c>);
+    /// default:
+    /// the lowering's choice (see <c>GraphLowerer.Frag8FlashTensorTile</c>).
+    /// </summary>
+    public static int[]? AttentionFrag8FlashTensorConfig { get; } = Read("SHARPLIGHT_ATTN_FM_TM_CFG")?.Split(',').Select(x => int.Parse(x, CultureInfo.InvariantCulture)).ToArray();
+
+    /// <summary>
+    /// False (<c>SHARPLIGHT_ATTN_FM_TM_PF=0</c>) when <c>fm</c>'s tensor form loads each K / V tile after the preceding tensor operation instead of
+    /// fetching it into registers before it (staged after it).
+    /// </summary>
+    public static bool AttentionFrag8FlashTensorPrefetch { get; } = Read("SHARPLIGHT_ATTN_FM_TM_PF") != "0";
 
     /// <summary>False keeps bidirectional attention on devices without the tensor-core flash kernels off the f32 encoder flash kernel (fes).</summary>
     public static bool AttentionSimtFlash { get; } = IsNotZero("SHARPLIGHT_ATTN_FES");
@@ -1269,8 +1298,17 @@ internal static class DiagnosticSwitches
     /// <summary><c>SHARPLIGHT_STREAM_K_COST=x</c>: the cost in K steps of a block's stream-K fixup that the estimate assumes (tuning), or null for the default.</summary>
     public static double? StreamKCost { get; } = Read("SHARPLIGHT_STREAM_K_COST") is { } v ? double.Parse(v, CultureInfo.InvariantCulture) : null;
 
-    /// <summary><c>SHARPLIGHT_STREAM_K_FEWER=0</c>: the f16 GEMM's stream-K launches run on the SMs' blocks only, as before #559 (comparisons).</summary>
+    /// <summary>
+    /// <c>SHARPLIGHT_STREAM_K_FEWER=0</c>: the f16 GEMM's (and the FP8 tensor-copy GEMM's) stream-K launches run on the SMs' blocks only, as before
+    /// #559 / #898 (comparisons).
+    /// </summary>
     public static bool StreamKFewerBlocks { get; } = Read("SHARPLIGHT_STREAM_K_FEWER") != "0";
+
+    /// <summary>
+    /// <c>SHARPLIGHT_STREAM_K_FEWER_FP8=0</c>: the FP8 tensor-copy GEMM's stream-K launches run on the SMs' blocks only, as before #898, while the
+    /// f16 GEMM keeps fewer blocks (default: on unless <c>SHARPLIGHT_STREAM_K_FEWER=0</c>).
+    /// </summary>
+    public static bool? StreamKFewerBlocksFp8 { get; } = Read("SHARPLIGHT_STREAM_K_FEWER_FP8") is { } v ? v != "0" : null;
 
     /// <summary>
     /// <c>SHARPLIGHT_NATIVE_F16_TMA=0</c> keeps the prompt tiles of the hand-written f16 GEMM on asynchronous copies where the device has
@@ -1410,6 +1448,20 @@ internal static class DiagnosticSwitches
     /// on every target, <c>=0</c> nowhere (conv_cm's scaled form with f32 activations).
     /// </summary>
     public static bool? ConvChannelsLastScaled { get; } = FeatureToggles.Read("SHARPLIGHT_CONV_CL_SCALED") is { } scaled ? scaled != "0" : null;
+
+    /// <summary>
+    /// Whether the channels-last 16-bit input of reduced precision's plain conv_cl convolutions is written once per value (#575,
+    /// benchmarks §313): by the value's producer (conv_cl / conv_cm store or split-K reduce, conv_dw, pool, resize: <c>YS_PLAIN</c>),
+    /// else by the first reader's stage, shared by the value's other readers. <c>SHARPLIGHT_CONV_CL_SHARED=0</c>: every conv stages its
+    /// own input (as before); <c>=stage</c>: shared stagings only; <c>=both</c>: producers store the f32 output too.
+    /// </summary>
+    public static bool ConvChannelsLastShared { get; } = IsNotZero("SHARPLIGHT_CONV_CL_SHARED");
+
+    /// <summary>Whether producers write their plain conv_cl readers' input (see <see cref="ConvChannelsLastShared"/>).</summary>
+    public static bool ConvChannelsLastProducers { get; } = Read("SHARPLIGHT_CONV_CL_SHARED") is not ("0" or "stage");
+
+    /// <summary>Whether a producer whose output only plain conv_cl convolutions read stores the 16-bit form alone (see <see cref="ConvChannelsLastShared"/>).</summary>
+    public static bool ConvChannelsLastSkipF32 { get; } = Read("SHARPLIGHT_CONV_CL_SHARED") is not "both";
 
     /// <summary>
     /// Whether the scaled channels-last input of conv_cl's scaled form is written once per value (#542, benchmarks §260): by the

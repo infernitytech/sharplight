@@ -176,8 +176,9 @@ public sealed partial class GraphLowerer
     /// <summary>
     /// True when the unit producing <paramref name="v"/> is one that stores a scaled channels-last output (<see cref="ScaledOutputFor"/>):
     /// a scaled conv_cl convolution, a conv_cm convolution (#587), a float depthwise convolution (conv_dw), a pool or a 2-D Resize (#573). Decided on the graph alone (planning only).
+    /// With <paramref name="plain"/> the plain form's producers (#575): a plain conv_cl convolution instead of a scaled one.
     /// </summary>
-    private bool WritesScaledOutput(Value v, Dictionary<Value, LoweringUnit> unitOf)
+    private bool WritesScaledOutput(Value v, Dictionary<Value, LoweringUnit> unitOf, bool plain = false)
     {
         if (!unitOf.TryGetValue(v, out var unit))
         {
@@ -194,7 +195,7 @@ public sealed partial class GraphLowerer
         {
             "Pool" => true,
             "Resize" => node.Inputs[0].Rank == 4 && node.Inputs[0].Type == DataType.F32,
-            "Conv" => ChooseConvChannelsLast(node) is { Scaled: true } || LowersOnConvMatrix(node)
+            "Conv" => ChooseConvChannelsLast(node) is { } form && form.Scaled != plain || LowersOnConvMatrix(node)
                       || (node.Inputs[1].Rank == 4 && !node.Inputs[0].Shape[1].IsSymbolic && node.Attributes.Get("groups", 1L) == node.Inputs[0].Shape[1].Fixed && node.Inputs[1].Shape[1].Fixed == 1
                           && !node.Inputs[1].Type.IsQuantized),
             _ => false,

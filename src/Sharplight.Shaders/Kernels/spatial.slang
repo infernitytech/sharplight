@@ -21,7 +21,7 @@ struct PoolParams
     float* y;
 #if YS
     uint4* ys;
-    uint8_t* ye;
+    YS_FIELD_E
 #endif
     uint total;
 };
@@ -91,7 +91,7 @@ void pool(uint3 dtid : SV_DispatchThreadID, uniform PoolParams p)
 #endif
         sYs[t / YS_PX][t % YS_PX] = v;
     }
-    ys_pack(t, tile, HO * WO, batch, p.ys, p.ye);
+    ys_pack(t, tile, HO * WO, batch, p.ys YS_ARG_E);
 #else
     uint idx = dtid.x;
     if (idx >= p.total) return;
@@ -179,7 +179,7 @@ struct ResizeParams
     float* y;
 #if YS
     uint4* ys;
-    uint8_t* ye;
+    YS_FIELD_E
 #endif
     uint total;
 };
@@ -275,7 +275,7 @@ void resize(uint3 dtid : SV_DispatchThreadID, uniform ResizeParams p)
 #endif
         sYs[t / YS_PX][t % YS_PX] = v;
     }
-    ys_pack(t, tile, OH * OW, batch, p.ys, p.ye);
+    ys_pack(t, tile, OH * OW, batch, p.ys YS_ARG_E);
 #else
     uint idx = dtid.x;
     if (idx >= p.total) return;

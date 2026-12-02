@@ -96,6 +96,38 @@ public sealed class MatMulTests
         Diff.Check("MatMul.exact8." + fmt, tg.B.Build(), new Step(t, 0, (x, Rnd.ExactInt8((long)t * K, 5))), atol: 2e-3, rtol: 1e-3, what: $"T={t}");
     }
 
+    public static IEnumerable<object[]> FewRowCases()
+        => from c in new (string Fmt, int N, int K, bool Dual)[]
+            {
+                ("q4_k", 200, 1024, false), ("q4_k", 200, 1024, true), ("q6_k", 2056, 2048, false), ("q5_k", 72, 512, false),
+                ("q8_0", 136, 1024, true), ("q4_0", 8200, 256, false), ("f16", 96, 576, false), ("f32", 40, 64, true),
+            }
+           from t in new[] { 3, 4, 5, 8 }
+           select new object[] { c.Fmt, c.N, c.K, c.Dual, t };
+
+    /// <summary>
+    /// 3-8 rows with activations every path represents exactly (Metal: the few-row MMA kernel <c>matvec_mma</c>, #825; elsewhere the
+    /// matvecs / skinny GEMMs): f32-tight against the CPU. Weight rows that fill no whole 8-row tile or workgroup (N = 200, 2056, 8200),
+    /// pairs (gate / up with SiLU), K of one to a few 64-weight chunks per SIMD-group.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(FewRowCases))]
+    public void FewRowsExactActivations(string fmt, int n, int k, bool dual, int t)
+    {
+        Gpu.Require();
+        var tg = new TG();
+        var x = tg.InF("x", TG.T, k);
+        var y = tg.B.MatMul(x, tg.RandW("w", DataType.Get(fmt), 1f, n, k));
+        if (dual)
+        {
+            y = tg.B.Mul(tg.B.Silu(y), tg.B.MatMul(x, tg.RandW("w2", DataType.Get(fmt), 1f, n, k)));
+        }
+
+        tg.B.Output("y", y);
+        Diff.Check($"MatMul.fewrows.{fmt}{(dual ? ".dual" : "")}", tg.B.Build(), new Step(t, 0, (x, Rnd.ExactInt8((long)t * k, 11))), atol: 2e-3, rtol: 1e-3,
+            what: $"N={n} K={k} T={t}");
+    }
+
     public static IEnumerable<object[]> UnalignedRowCases()
         => from fmt in new[] { "q8_0", "q4_0", "q5_0", "iq4_nl", "mxfp4", "q4z_g32", "q8z_g32" } from k in new[] { 32, 96, 160 } from t in new[] { 1, 2, 3, 5, 8 } select new object[] { fmt, k, t };
 

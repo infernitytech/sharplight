@@ -40,7 +40,7 @@ YsTile ys_tile(uint wg, uint hw)
 }
 
 // Call from every thread of the workgroup after it stored its value at sYs[t / YS_PX][t % YS_PX] (batch: the launch's batch items).
-void ys_pack(uint t, YsTile tile, uint hw, uint batch, uint4* ys, uint8_t* ye)
+void ys_pack(uint t, YsTile tile, uint hw, uint batch, uint4* ys YS_PARAM_E)
 {
     GroupMemoryBarrierWithGroupSync();
     if (t < YS_PX * YS_C / 8)
@@ -60,7 +60,8 @@ void ys_pack(uint t, YsTile tile, uint hw, uint batch, uint4* ys, uint8_t* ye)
             uint e = conv_scaled_item(v, packed);
             uint o8 = tile.cg * (YS_C / 8) + h;
             STORE16A(ys + (uint64_t(tile.n) * hw + r) * YS_PS + o8, packed);
-#ifdef YS_EN
+#if YS_PLAIN
+#elif defined(YS_EN)
             ye[uint64_t(tile.n) * YS_EN + uint64_t(o8) * hw + r] = uint8_t(e);
 #else
             ye[(uint64_t(tile.n) * (YS_O / 8) + o8) * hw + r] = uint8_t(e);

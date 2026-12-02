@@ -5561,7 +5561,7 @@ are read on the host (1e-5). Max error (MaxSim for ColBERT, weights for sparse; 
 | answerai-colbert-small-v1 | 0.0004 (1.000000) | 0.0003 (1.000000) |
 | GTE-ModernColBERT-v1 | 0.0003 (1.000000) | 0.0003 (1.000000) |
 
-### 35.2 Visual late interaction: ColPali, ColQwen2, ColQwen2.5, ColModernVBERT and ColQwen3 (2026-11-30, issues #221, #529, #560, #561, #571)
+### 35.2 Visual late interaction: ColPali, ColQwen2, ColQwen2.5, ColModernVBERT and ColQwen3 (2026-11-30, issues #221, #529, #560, #561, #571, #577)
 
 Document pages as images: `IVisualDocumentEmbedder : IMultiVectorEmbedder` adds `EmbedImagesAsync(images)`; queries and scoring as for ColBERT.
 
@@ -5637,8 +5637,16 @@ into it, transformers loads the result strictly). Other `modernvbert` folders (t
 | colmodernvbert-merged | CPU, `.slm` | 1.000000 | 1.000000 | 0.0001 |
 | colmodernvbert-hf | CPU | 1.000000 | 1.000000 | 0.0001 |
 | colmodernvbert-merged | GPU lowering, Vulkan on llvmpipe (F32 products) | 1.000000 | 1.000000 | 0.0001 |
+| colmodernvbert-merged | Vulkan / CUDA, F32 products | 1.000000 | 1.000000 | 0.0001 |
+| colmodernvbert-merged | Vulkan / CUDA, `.slm` (default) | 1.000000 | 1.000000 | 0.0001 |
+| colmodernvbert-merged | Vulkan, default (F16 products) | 0.999984 | 0.999921 (mean 0.999998) | 0.0163 |
+| colmodernvbert-merged | CUDA, default (F16 products) | 0.999989 | 0.999923 (mean 0.999998) | 0.0148 |
 
-Token ids of queries, text documents and pages are identical. The GPUs were not run (no GPU in that session; follow-up #564, with the catalog entry).
+Token ids of queries, text documents and pages are identical. GPU rows (#564): NVIDIA RTX PRO 6000 (fedora-blackwell), Vulkan and
+`SHARPLIGHT_TEST_PROVIDER=cuda`; every query ranks its own page first, the page without resize and one page embedded alone are at cosine ≥ 0.99998. The
+release stores f32 weights, so the `.slm` package keeps them and computes like the F32-product runs; the HF folder's default F16 products
+move no sampled page row below 0.9999 (unlike ColQwen2's), and the MaxSim error of ~0.015 is 0.1 % of the scores (11.7-17.9). Catalog
+entry `colmodernvbert` (MIT, the release's files, f32 safetensors).
 
 ColQwen3 (#561): TomoroAI/tomoro-colqwen3-embed-4b (Apache-2.0, base Qwen3-VL-4B-Instruct; the 8b has the same layout) is `colqwen3` with
 remote code (`modeling_colqwen3.py`, `processing_colqwen3.py`), read without running it. `VisualRetrievalHfMapping` builds the `qwen3_vl` config
@@ -5658,13 +5666,13 @@ the remote code builds from the top-level `text_config` / `vision_config` and ma
 | tomoro-colqwen3-embed-4b | CPU | 1.000000 | 0.999988 / 1.000000 | 1.000000 | 0.0005 |
 | tomoro-colqwen3-embed-4b | CUDA, F32 products | 1.000000 | 0.999987 / 1.000000 | 1.000000 | 0.0005 |
 | tomoro-colqwen3-embed-4b | CUDA, default (HF folder and `.slm`) | 0.999996 | 0.999445 / 0.999981 | 0.999995 | 0.0026 |
+| tomoro-colqwen3-embed-4b | Vulkan, F32 products | 1.000000 | 0.999987 / 1.000000 | 1.000000 | 0.0005 |
+| tomoro-colqwen3-embed-4b | Vulkan, default (F16 products; HF folder and `.slm`) | 0.999996 | 0.999410 / 0.999978 | 0.999987 | 0.0026 |
 
-RTX PRO 4500 (68a2a82ba96a, CUDA; Vulkan not run there). Token ids are identical and every query ranks its own page first (MaxSim 11.8-13.9 against
+CUDA rows: RTX PRO 4500 (68a2a82ba96a); Vulkan rows: RTX PRO 6000 (fedora-blackwell, #577). Token ids are identical and every query ranks its own page first (MaxSim 11.8-13.9 against
 3.5-5.6). Unlike ColQwen2, the default F16 products move no page row noticeably.
 
-Not done (follow-up issues): ColQwen2.5 on Vulkan (#562).
-
-#### 35.2.1 `qwen3_vl`-typed ColQwen3 retrievers (2026-12-01, issue #571)
+#### 35.2.1 `qwen3_vl`-typed ColQwen3 retrievers (2026-12-01, issues #571, #577)
 
 Three retrievers declare `model_type: qwen3_vl`, so they used to import as a Qwen3-VL *chat* model. `HfArchitectureMappings.Find(HfConfig)` now
 sends a `qwen3_vl` folder to `VisualRetrievalHfMapping` when `VisualRetrievalHfMapping.IsQwen3VlRetriever` holds: `modules.json` lists a
@@ -5695,15 +5703,24 @@ as they are; `lm_head.weight` is dropped.
 | colqwen3-v0.2 | CPU | 1.000000 | 0.999999 / 1.000000 | 1.000000 | 0.0002 |
 | colqwen3-v0.2 | CUDA, F32 products | 1.000000 | 0.999999 / 1.000000 | 1.000000 | 0.0002 |
 | colqwen3-v0.2 | CUDA, default (HF folder and `.slm`) | 0.999999 | 0.999914 / 0.999998 | 0.999999 | 0.0010 |
+| colqwen3-v0.2 | Vulkan, F32 products | 1.000000 | 0.999999 / 1.000000 | 1.000000 | 0.0002 |
+| colqwen3-v0.2 | Vulkan, default (F16 products; HF folder and `.slm`) | 0.999999 | 0.999920 / 0.999997 | 0.999999 | 0.0009 |
 | SauerkrautLM-ColQwen3-2b-v0.1 | CPU | 1.000000 | 0.999256 / 0.999992 | 1.000000 | 0.0006 |
 | SauerkrautLM-ColQwen3-2b-v0.1 | CUDA, F32 products (and `.slm` default: f32 weights) | 1.000000 | 0.999231 / 0.999992 | 1.000000 | 0.0005 |
 | SauerkrautLM-ColQwen3-2b-v0.1 | CUDA, default (HF folder) | 0.999920 | 0.995105 / 0.999872 | 0.999997 | 0.0079 |
+| SauerkrautLM-ColQwen3-2b-v0.1 | Vulkan, F32 products | 1.000000 | 0.999240 / 0.999992 | 1.000000 | 0.0005 |
+| SauerkrautLM-ColQwen3-2b-v0.1 | Vulkan, `.slm` default (f32 weights) | 1.000000 | 0.999247 / 0.999992 | 1.000000 | 0.0005 |
+| SauerkrautLM-ColQwen3-2b-v0.1 | Vulkan, default (F16 products; HF folder) | 0.999995 | 0.995649 / 0.999889 | 0.999969 | 0.0160 |
 | ColQwen3-VL-Embedding-2B-vdr | CPU | 1.000000 | 0.999974 / 1.000000 | 1.000000 | 0.0009 |
 | ColQwen3-VL-Embedding-2B-vdr | CUDA, F32 products | 1.000000 | 0.999974 / 1.000000 | 1.000000 | 0.0009 |
 | ColQwen3-VL-Embedding-2B-vdr | CUDA, default (HF folder and `.slm`) | 0.999997 | 0.997524 / 0.999964 | 0.997524 | 0.0049 |
+| ColQwen3-VL-Embedding-2B-vdr | Vulkan, F32 products | 1.000000 | 0.999973 / 1.000000 | 1.000000 | 0.0009 |
+| ColQwen3-VL-Embedding-2B-vdr | Vulkan, default (F16 products; HF folder and `.slm`) | 0.999997 | 0.999144 / 0.999979 | 0.999144 | 0.0036 |
 
-RTX PRO 4500 (68a2a82ba96a, CUDA; its Vulkan ICD does not initialize, so Vulkan is not run: follow-up issue). Token ids of queries and pages are
-identical and every query ranks its own page first. The catalog has tomoro-colqwen3-embed-4b and SauerkrautLM-ColQwen3-2b-v0.1 (CPU, CUDA).
+CUDA rows: RTX PRO 4500 (68a2a82ba96a); Vulkan rows: RTX PRO 6000 (fedora-blackwell, #577; `SHARPLIGHT_VK_DEVICES=0`). Token ids of queries and
+pages are identical and every query ranks its own page first. On Vulkan the default F16 products of SauerkrautLM's f32 HF folder give a MaxSim error
+of 0.016 (CUDA 0.008), still 0.1 % of its scores; its `.slm` keeps the f32 weights and matches the F32-product run. The catalog has
+tomoro-colqwen3-embed-4b and SauerkrautLM-ColQwen3-2b-v0.1 (CPU, CUDA, Vulkan).
 
 ## 36. 3D: TripoSR (2026-11-28, issue #27)
 

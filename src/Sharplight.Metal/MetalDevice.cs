@@ -1000,5 +1000,17 @@ internal sealed unsafe class MetalDevice : IComputeDevice
         _archive?.Dispose();
         Residency?.Dispose();
         Foundation.Release(Queue);
+        if (DiagnosticSwitches.LoadTiming)
+        {
+            // What a closed device still holds (#809): Metal frees released buffers' memory asynchronously, so the process footprint lags.
+            int mappings;
+            lock (_mappings)
+            {
+                mappings = _mappings.Count;
+            }
+
+            Console.Error.WriteLine($"[mtl] device closed: {Interlocked.Read(ref _used) >> 20} MiB of buffers not freed, {mappings} mappings, "
+                + $"currentAllocatedSize {(long)ObjCRuntime.SendUInt64(Properties.Handle, Selectors.CurrentAllocatedSize) >> 20} MiB");
+        }
     }
 }

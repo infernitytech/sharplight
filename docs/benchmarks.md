@@ -30126,6 +30126,7 @@ Process wall time (load, prompt, decode; s): 16 GB 21 → 15 (llama.cpp 51-54), 
 cache and predictions (30,878 reads, 29,748 used) are byte-identical; at 52 groups also this resident, this with the 6 GiB cache and main's. Qwen3.6-35B-A3B
 UD-Q4_K_M (45 groups): identical in all four combinations with the in-segment form, and disk on the final build. Vulkan (Flash-Next, `--gpu-mem 12`): resident
 (57 groups) and disk with predictions (58) identical. Tests: `MappedWeightTests`, `DiskExpertPredictionTests.ARouterBehindAStreamMixerIsPredictedOnTheLayersDevice`.
+The resident runs need `--batch 2048`: without it they take fewer automatic rows than the disk runs and the logits differ (§316, #911).
 
 ## 267. Residual Adds of two conv outputs fused into the project conv, Resize writes the scaled conv_cl input (#573): mobilenetv2 b1 stage launches 5 → 0 per pass, GPU 0.208 → 0.200 ms (-3.8 %), u2netp -2.1 %, yolov10n stages 2 + 3 → 2 + 1 per pass (-0.5 %), outputs identical (RTX PRO 4500 Blackwell, CUDA) (2026-12-01)
 
@@ -32975,3 +32976,343 @@ First 512-token rows (`metal-bench`, run 46866546158; no earlier annotation): Me
 MoltenVK 564.1 / 559.4, decode 35.5. The Metal suites are green and no `mtl-fallback` names `gemm_sg`, so the M1 compiles the new
 tiles. It is a speed loss, not a compile failure, and #900 pinned nothing. #914 adds an in-run A/B of the forms
 (`SHARPLIGHT_GEMM_SG_MACROS`) and then picks the form per device capability.
+
+## 311. Stream-K on fewer blocks than SMs on the 82-SM RTX PRO 4500 (#898, follow-up of §309): the f16 rule holds unchanged (no cell slower, [3072 → 768] at 96-200 rows 55 → 21-25 µs); the FP8 tensor-copy GEMM takes it too with a fixup of 2 + 2 × blocks per tile — [4096 → 1024] / [4096 → 512] at 138-512 rows 26-28 → 21-23 µs, [3072 → 768] / [3072 → 1024] at 138-368 rows 22-23 → 19-21 µs (RTX PRO 4500 Blackwell, CUDA) (2026-12-02)
+
+§309 fitted the f16 GEMM's fewer-block stream-K (about √(K steps) blocks per tile where the SMs' blocks would get < 8 shared K steps,
+fixup 2 + blocks per tile) on the 188-SM RTX PRO 6000 only. On 82 SMs it applies below 656 shared steps. Host: 68a2a82ba96a, RTX PRO 4500
+Blackwell (82 SMs), CUDA. Raw data, scripts and the FP8 decision replay: [`bench/results/s898`](../bench/results/s898). µs are GPU times
+(`BenchTests.MatMulPrefill`, sum of per-launch minima of 100 runs, min over passes, computed from the TFLOP/s column).
+
+**f16** (`f16_p1/p2.txt`: 12 shapes × 7 rows, two passes of old = `SHARPLIGHT_STREAM_K_FEWER=0`, new = main, cm2 = `SHARPLIGHT_LIBRARY_GEMM_MIN_ROWS=100000`):
+
+| K → N | rows | old | new | gemm_cm2 |
+|---|---|---|---|---|
+| 3072 → 768 | 96 / 138 / 200 | 56 / 54 / 55 | 21 / 23 / 25 | 18 / 24 / 26 |
+| | 275-735 | 24-38 | same | 26-41 |
+| 4096 → 1024 | 96 | 71 | 23 | 21 |
+| 2048 → 2048 | 96 | 40 | 20 | 21 |
+| 1024 → 1536 | 96 / 138-368 | 23 / 22-24 | 15 / 18-20 | 15 / 19-22 |
+| 1024 → 4096 | 96 | 23 | 18 | 20 |
+| 768 → 768 | 96-735 | 18-21 | 15-18 | 15-20 |
+| 768 → 3072, 384 → 768, 512 → 1024 | 96-735 | 12-28 | 0.85-1.0x | |
+| 4096 → 4096, 4096 → 14336, 14336 → 4096 | 96-735 | | same (±1 %) | 1.1-1.7x slower |
+
+Cells that looked 2-4 % slower in the first table (1 µs at the ms column's resolution) were rerun interleaved in both orders, 3 passes each
+(`f16_check.txt`): all within ±3 % (unchanged wide shapes move as much), no cell slower beyond that. Unlike on 188 SMs, the rule also gains at
+more rows (narrow shapes up to 368-735 rows), because 82 blocks reach the 8-step bound later. `FewerBlocksFixup` stays as fitted on 188 SMs.
+
+**FP8** (`gemm_fp8_tma.cu` `F8N_SK`): `NativeFp8TmaVariant`'s grid, `NativeFp8StreamK` and the 64- vs 128-row tile comparison
+(`NativeFp8TileRows`) now pass `fewerBlocks` (`NativeFp8FewerStreamKBlocks`, `SHARPLIGHT_STREAM_K_FEWER_FP8=0` off; `SHARPLIGHT_STREAM_K_FEWER=0`
+turns off both). The kernel already splits any `gridDim.x`, so nothing else changed. In every cell it changes, the launch switches from
+64-row tiles (`gemm_fp8_native.cu`, walked whole) to 128-row tiles stream-K on 32-82 blocks (`fp8model.py 82` lists them).
+
+With the f16 fixup (2 + blocks per tile; `fp8.txt`, `fp8_edge.txt`) the long-K cells won 10-21 %. Short-K ones (16 K steps of 128: [2048 → 512],
+[2048 → 768]) lost 2-9 % where the 64-row tiles fit one wave (at 600-896 / 384-735 rows), and won 5-9 % on [2048 → 512] below 512 rows. A per-cell
+fit of the fixup over the ten measured changed cells gives 6-13 steps, rising with the blocks per tile (2.7 → 5.8) about twice as steeply as f16's.
+So the FP8 cost is now 2 + 2 × blocks per tile (`StreamKCost.FewerFixupPerBlock`: f16 1, FP8 2). This drops every losing cell and the small
+[2048 → 512] wins, and keeps every gain of 8 % or more. A plausible reason for the steeper slope: an FP8 K step (128 × 128 × 128 E4M3) is short
+next to reading another block's 64 KiB f32 partial tile.
+
+Kept rule (`fp8_final.txt`, 3 interleaved passes in each order; old = `SHARPLIGHT_STREAM_K_FEWER_FP8=0`):
+
+| K → N | rows | old | new |
+|---|---|---|---|
+| 4096 → 1024 | 138 / 200 / 256 | 25.9 / 26.3 / 26.6 | 21.4 / 21.2 / 21.5 |
+| 4096 → 512 | 138 / 200 / 256 / 275 / 368 / 512 | 25.7 / 26.1 / 26.6 / 26.3 / 27.6 / 28.4 | 21.1 / 21.7 / 21.8 / 22.5 / 23.3 / 22.2 |
+| 3072 → 768 | 138 / 200 / 256 / 275 / 368 / 512 | 21.6 / 21.7 / 22.1 / 22.1 / 23.2 / 23.5 | 19.2 / 19.0 / 19.5 / 18.8 / 20.5 / 21.9 |
+| 3072 → 1024 | 138 / 200 / 256 / 275 / 368 | 21.5 / 21.7 / 21.8 / 22.0 / 23.2 | 19.6 / 19.4 / 19.9 / 20.5 / 20.7 |
+| unchanged: 2048 → 512, 2048 → 768, 1024 → 4096, 2048 → 2048, 4096 → 4096, and the rows above 256-512 | 138-735 | | ±4 % (same launches) |
+
+Tests: `Fp8GemmTests.StreamKTiles` gains [3072 → 768] at 200 rows (58 blocks) and [4096 → 512] at 368 rows (69 blocks), fewer-block launches on both 82 and
+188 SMs, against the CPU oracle. All 54 `Fp8GemmTests` pass on CUDA. The stream-K cases (`Fp8GemmTests.StreamKTiles`, `StreamKMatchesTileWalkBitwise`,
+`MatMulTests.StreamKTiles`) passed 10 repeated runs.
+
+**Not measured:** the 188-SM RTX PRO 6000, where the rule changes many more FP8 cells (up to 1024 rows of [3072 → 768] / [4096 → 512], and
+[8192 → 1024] / [12288 → 768] at 138-256; `fp8model.py 188`): #903. Dual gate / up FP8 pairs take their single GEMM's tile height. A pair of
+an affected narrow long-K shape would now run 128-row tiles without stream-K, but gate / up products are wide, so none of the measured shapes is one.
+
+## 312. Metal speculative verification rows of K-quant models leave the int-dot matvec (#816, follow-up of §302): single rows of every format take the f32 matvec, so row-invariant buckets do too — Llama-3.1-8B Q4_K_M 8 / 4 verification rows 278 / 59.8 → 79 / 44.1 ms, Qwen3-0.6B Q4_K_M 91 / 10.6 → 9.7 / 6.1 ms; plain decode 1.5-2.4 % slower (Apple M6, Metal) (2026-12-02)
+
+Apple M6 (12 GPU cores, 16 GB, macOS 27.2), Mac mini of the fleet, GPU reserved for the session. Sharplight main `ab0196bb` + #816.
+
+**Problem.** §302 (#800) stopped the integer-dot matvec at 2 rows on Metal for every format but Q8_0, because Apple's compiler makes the
+K-quant kernels 10-30x slower per column from 4 activation columns. Compiles with row-invariant rows (`CompileOptions.RowInvariantRows`
+= k + 1, speculative decoding) kept them on it anyway: K-quant single rows took the int-dot matvec (`IntDotMinRows` = 1), and
+verification rows must round like single rows, so `IntDotMaxRows` was raised to the invariant rows. MTP / draft verification with
+k = 3 ran the 4-column bucket, k = 7 the 8-column one.
+
+**Fix (option 1 of the issue).** On Metal, single rows of every int-dot format take the f32 matvec in every compile, the way
+`ExactSingleRows` already kept Q8_0's there (`GraphLowerer.IntDotMinRows`; `ExactSingleRowActivations = false` restores the old form,
+SpecBench / BatchBench `--exact-q8 0`). Row-invariant buckets then run the f32 matvec's single-row layout, plain compiles keep 2-row
+steps on the int-dot matvec. Every compile, not only speculative ones, so greedy speculative output still equals plain decoding from any
+compile. Option 2 (a kernel form Apple's compiler keeps fast at 4-8 columns) was not pursued: #800's best form (`char4` reinterpret)
+still lost to the f32 matvec and halved the 2-column Q6_K logits' speed.
+
+**Method.** `bench/results/s312/ab.sh` (BatchBench `--slots 8 --sizes 1,2,4,8 --reps 40 --modes greedy`, wall ms min / median over
+40 steps; six forms in rotated order, three rounds for Qwen3-0.6B, two for Llama-3.1-8B; logs `batchbench-{qwen,llama}.log`). Forms:
+plain / `SHARPLIGHT_ROW_INVARIANT=4|8`, each with the int-dot single rows of before and with every row on the f32 matvec
+(`SHARPLIGHT_MMVQ_MAX_ROWS=0`, which is what #816 gives for the row-invariant compiles). The #816 build without switches reproduced the
+f32 column (Qwen3-0.6B: 3.98 / 4.75 / 6.90 / 10.15 plain, 3.98 / 4.62 / 6.13 / 9.72 at `ROW_INVARIANT=8`).
+
+Step wall ms (median; range over the rounds where it moved):
+
+| model, compile | rows | int-dot single rows (before) | f32 single rows (#816) |
+|---|---:|---:|---:|
+| Qwen3-0.6B Q4_K_M, plain | 1 | 3.87-3.90 | 3.97-3.98 |
+| | 2 | 4.75-4.76 | 4.75 (int-dot, unchanged) |
+| Qwen3-0.6B, `ROW_INVARIANT=4` | 2 | 4.91-4.92 | 4.61-4.63 |
+| | 4 | 10.57-10.61 | 6.12-6.14 |
+| Qwen3-0.6B, `ROW_INVARIANT=8` | 4 | 10.60-10.68 | 6.10-6.12 |
+| | 8 | 91.2-91.3 | 9.71-9.74 |
+| Llama-3.1-8B Q4_K_M, plain | 1 | 34.40-34.49 | 34.69-34.91 |
+| | 2 | 36.04-36.06 | 36.05 (int-dot, unchanged) |
+| Llama-3.1-8B, `ROW_INVARIANT=4` | 2 | 34.92-35.16 | 36.28-36.41 |
+| | 4 | 59.73-59.84 | 44.17-47.90 |
+| Llama-3.1-8B, `ROW_INVARIANT=8` | 4 | 59.80-59.86 | 44.13-47.18 |
+| | 8 | 278.4-278.6 | 79.3-85.5 |
+
+(The second Llama round of every form ran 5-10 % slower at 4 and 8 rows: thermal / clock drift, as in §297.)
+
+**End to end** (`bench/results/s312/specbench.log`: SpecBench `--method ngram --drafts 0,3,7 --depths 16 --reps 3`, tg tok/s median,
+two interleaved rounds; `--exact-q8 0` = before). The greedy text differs between the forms (exact vs 8-bit single-row activations), so
+the n-gram acceptance differs too; the k = 7 rows are where the verification step dominates:
+
+| model | k = 0 (plain) | k = 3 | k = 7 |
+|---|---:|---:|---:|
+| Qwen3-0.6B Q4_K_M before | 264.4-265.7 | 242.6-242.9 (acc. 0.33) | 96.5-96.7 (acc. 0.46) |
+| Qwen3-0.6B Q4_K_M #816 | 255.1-255.7 | 438.9-440.5 (acc. 0.80) | 259.5-260.9 (acc. 0.41) |
+| Llama-3.1-8B Q4_K_M before | 29.2-29.3 | 29.1 (acc. 0.22) | 18.2 (acc. 0.10) |
+| Llama-3.1-8B Q4_K_M #816 | 28.8 | 29.8-30.1 (acc. 0.26) | 26.5-27.2 (acc. 0.10) |
+
+Cost: plain decode 1.5 % (Llama) to 2.4-3.6 % (Qwen3-0.6B, step / tg) slower, the price of exact single rows the issue estimated.
+Side observation: the f32 matvec's single-row layout with more columns (the row-invariant buckets) beats the plain forms at 3-4 rows —
+Llama 4 rows 44.1 against 48.1 ms of the plain multi-column f32 matvec, Qwen3-0.6B 6.1 against 6.9 — follow-up #904.
+
+Checks: `RowInvarianceTests` on Metal (`SHARPLIGHT_TEST_PROVIDER=metal`, 396 cases) green; `MetalCodeTests.RowInvariantKQuantRowsLeaveTheIntDotMatvec`
+counts the `mmvq` kernels of Q4_K / Q6_K compiles on a Metal profile (plain 1, row-invariant 0, `ExactSingleRowActivations = false` 4).
+
+## 313. Reduced precision's conv_cl inputs written by their producers (#575, follow-up of §265): no per-conv staging launch — Vulkan resnet50 b1 0.535 → 0.440 ms (fast precision 0.452), b8 1.08 → 0.97 (1.28), mobilenetv2 b1 0.368 → 0.304 (0.265), yolov10n 0.866 → 0.641 (0.637); CUDA -8 to -18 %; outputs identical (RTX PRO 6000 Blackwell, Vulkan and CUDA) (2026-12-02)
+
+Host fedora-blackwell, RTX PRO 6000 Blackwell Max-Q, driver 610.57.04. `bench/results/s468/ab.sh` (OnnxBench, 60 runs, min ms, two rounds,
+`PREC=--reduced-precision`) → [`bench/results/s575`](../bench/results/s575) (`ab-final.txt`; profiles `prof-*.txt`, OnnxBench `--profile`).
+
+**Why reduced precision was slower on Vulkan.** Not the conv_cl launches themselves: in the resnet50 b1 profile the conv_cl and split-K
+reduce launches add up to about what fast precision's conv_cm launches take (1.58 against 1.68 ms per 3 passes). The difference was
+`conv_cl_stage`. Every plain conv_cl staged its f32 input into a channels-last f16 copy: 52 launches per resnet50 pass at ≥ 4.1 µs each,
+29 % of the profiled GPU time. yolov10n also staged its C2f / SPPF concatenations: each source got a channels-last copy, then the parts
+were staged again into one tensor because their strides differed (the Split halves have the source's pixel stride), 34 launches
+per pass. The scaled form has had producer writes since #542 / #567, the plain form had none.
+
+**What changed** (`SHARPLIGHT_CONV_CL_SHARED`, default on; `=0` old behaviour, `=stage` shared stagings only, `=both` producers also store the f32 output when they need not):
+- A value read by plain conv_cl convolutions (`_plainConvInputs`) gets its channels-last 16-bit form from its producer: conv_cl's store or
+  split-K reduce, a conv_cm stem, conv_dw, pool or Resize. These are the kernels that already write the scaled form (`YS`); the new
+  `YS_PLAIN` (+ `YS_BF16`) writes f16 / bf16 items without exponent bytes, rounded as `conv_cl_stage`'s `pack16`, so the readers see
+  the same bits. The producer stores y only when something else reads it (" +cl out", else " cl out only"). Values without such a
+  producer are staged once for all their readers.
+- Concatenations staged range by range: the parts' producers write their channel range, including a C2f Split source that writes the
+  ranges of both halves, and readers of a part read its range (strided by the concatenation's channels; the concatenation lives until
+  they ran). Concatenations of 2-4 same-shape parts were read in place (`X_PARTS`). When producers can write every part
+  (`ProducersWriteAllParts`) they now take this form instead, which copies nothing.
+
+**Results**, Vulkan, min ms (round 1 / 2; outputs identical: same rms against ORT in every arm):
+
+| | reduced, `_SHARED=0` (= main) | reduced, #575 | fast (conv_cm scaled, default) | fast, scaled conv_cl |
+|---|---|---|---|---|
+| resnet50 b8 | 1.083 / 1.095 | 0.969 / 0.970 | 1.297 / 1.283 | 1.220 / 1.211 |
+| resnet50 b1 | 0.536 / 0.534 | 0.440 / 0.440 | 0.452 / 0.452 | 0.546 / 0.547 |
+| mobilenetv2 b8 | 0.516 / 0.514 | 0.466 / 0.465 | 0.402 / 0.401 | 0.527 / 0.526 |
+| mobilenetv2 b1 | 0.369 / 0.368 | 0.304 / 0.304 | 0.265 / 0.264 | 0.351 / 0.353 |
+| yolov10n b1 | 0.867 / 0.865 | 0.640 / 0.642 | 0.636 / 0.637 | 0.776 / 0.772 |
+| convnext-tiny b8 | 2.719 / 2.690 | 2.703 / 2.711 | 1.986 / 1.961 | 1.968 / 1.962 |
+| convnext-tiny b1 | 1.186 / 1.177 | 1.177 / 1.177 | 0.942 / 0.940 | 0.950 / 0.953 |
+
+CUDA, reduced precision, `_SHARED=0` → #575: resnet50 b8 1.072 → 0.988, b1 0.380 → 0.321, mobilenetv2 b8 0.392 → 0.356, b1 0.240 → 0.204,
+yolov10n 0.621 → 0.509, convnext-tiny unchanged (2.26, 0.956).
+
+What is left on Vulkan:
+- **convnext-tiny** is not a conv case. Its 7x7 convs are depthwise (conv_dw in both precisions). Reduced precision's matmuls run the SIMT `gemm`
+  with split-K, fast precision's run gemm_cm2 (e.g. [384 → 1536] 16.2 against 12.1 µs, [1536 → 384] 16.2 against 10.1 µs).
+- **mobilenetv2** has no stagings left. Its short 1x1 conv_cl launches are slower than conv_cm's scaled form: [160 → 960] 8.2 against 6.1 µs,
+  [384 → 64] 10.2 against 6.1 µs (b1 profiles; the timer's resolution is ~2 µs).
+- The **scaled conv_cl** form stays off by default on Vulkan (`ChooseConvChannelsLast`): still 0.55 against 0.45 ms at resnet50 b1.
+
+**`LOAD16A` in conv_cm's weight loads** (the issue's other question; `convcm-load16a.txt`). The split weights are buffers of their own and
+rows of 2 / 4 bytes x K with K % 8 == 0 (`A_VEC`), so those loads are 16-byte aligned. But the aligned load is slower on Vulkan: fast
+precision resnet50 b1 0.452 → 0.484, b8 1.277 → 1.311, mobilenetv2 b1 0.265 → 0.279, yolov10n 0.637 → 0.666; strict precision resnet50 b1 0.568
+→ 0.611. Not kept.
+
+Tests (Vulkan.Tests; the new `ConvChannelsLastSharedTests` (22 cases: producers conv_cl / split-K reduce / conv_dw / pools / Resize / conv_cm stem, readers
+one / two / Add / segment output / graph input, bf16, C2f / SPPF / mixed / split-K concatenations; exact staging counts) and
+ConvChannelsLast{,Scaled,Code}Tests, ConvMatrixTests, ConcatSliceConvTests, ConvTests, ConvEpilogueTests, ConvConcatInput{,Code}Tests,
+ActivationPrecisionTests, Conv1dTests: 199 cases): pass on Vulkan by default, with `SHARPLIGHT_CONV_CL_SCALED=1`, with `SHARPLIGHT_CONV_CL_SHARED=0`
+and on CUDA (`SHARPLIGHT_TEST_PROVIDER=cuda`).
+
+## 314. Metal decode steps of 3-8 rows on 8x8 f32 simdgroup matrices (#825, follow-up of §302): the few-row MMA kernel `matvec_mma` replaces the f32 matvec there — Llama-3.1-8B Q4_K_M 3 / 4 / 5 / 8 rows 42.5 / 48.1 / 54.8 / 78.1 → 40.3 / 40.7 / 41.2 / 43.0 ms (llama.cpp server ~48 at 8), 8 concurrent chats 77-81 → 123 completion tok/s (llama-server 113-118), Qwen3-0.6B Q4_K_M 641 → 890 (749-786) (Apple M6, Metal) (2026-12-02)
+
+Apple M6 (12 GPU cores, 16 GB, macOS 27.2), Mac mini of the fleet, GPU reserved for the session. Sharplight main `18f02bd9` + #825.
+
+**Problem.** Since §302 (#800) Metal steps of 3-8 rows ran the f32 matvec (`matvec`, one SIMD-group per weight row, up to 8 columns),
+which loads two `float4` of x per column for every 8 weights it decodes: at 8 rows it was ALU- and load-bound (Llama-3.1-8B gate / up pair
+[4096 → 14336] x2 at 928 µs, ~71 GB/s, against ~140 GB/s for a single row; the 8-row step cost 2.25x a single row). llama.cpp b12774 no longer
+serves such batches with `kernel_mul_mv_ext` (what the issue assumed) but with a few-row MMA kernel (`kernel_mul_mv_mma_gen`,
+`ggml-metal/kernels/mul_mv_mma.metal`) for 2-3 to 16 rows: 8x8 f32 simdgroup matrices, each weight dequantized once for all rows.
+A first try within the matvec (each lane applying its x loads to 2 / 4 weight rows, `MV_WR`) took the 8-row step to 64.5 / 67.0 ms and was dropped.
+
+**Kernel** (`matmul.slang` `matvec_mma`, `GraphLowerer.FewRowMma`). A workgroup of `MM_NSG` SIMD-groups computes 8 `MM_NT` weight rows for
+all (up to 8) rows of x; the SIMD-groups split K into 64-weight chunks and add their partial 8x8 tiles through threadgroup memory. Per chunk
+a lane dequantizes 16 consecutive weights of one weight row per tile (`load8` twice, any weight format) and loads 8 values of two x rows;
+MMA step s multiplies A (weight rows x K) by B (K x x rows), K index j standing for chunk value 16 (j / 2) + 8 (j % 2) + s (llama.cpp's
+layout). Weights, x and products stay f32. Pairs (gate / up, `DUAL`) share the B fragments, `epi2` combines the sums. Metal only
+(`MatrixF16Small`, K % 64 == 0); from 3 rows (Q4_0 from 4), up to 8; 2-row steps stay on the int-dot matvec, single rows on the f32
+matvec. `SHARPLIGHT_MV_MMA=0` turns it off, `SHARPLIGHT_MV_MMA_MIN_ROWS=n`, `SHARPLIGHT_MV_MACROS=MM_NSG=n,MM_NT=n` for experiments.
+
+**Tiles.** SIMD-groups as llama.cpp: 8 above 6144 weight rows, 16 below (llama.cpp's 32 for ≤ 64 rows is capped at 16 here). Weight tiles
+per workgroup, Llama-3.1-8B 8-row step (wall ms, forced for every shape; GPU ms per step of the pair / Q6_K ffn_out / Q4_K ffn_out / logits):
+
+| MM_NSG, MM_NT | step | pair (32) | ffn_out q6_k (16) | ffn_out q4_k (16) | logits |
+|---|---:|---:|---:|---:|---:|
+| 8, 4 (llama.cpp's choice) | 45.5 | 20.0 | 5.96 | 4.97 | 3.10 |
+| 4, 4 | 47.8 | 20.9 | 6.21 | 5.57 | 3.14 |
+| 8, 8 | 50.0 | 21.5 | 7.19 | 5.60 | 3.16 |
+| 8, 2 | 42.9-43.5 | 19.0-19.1 | 5.88-5.91 | 4.73-4.76 | 3.07-3.09 |
+| 16, 2 | 42.4 | 18.3 | 5.86 | 4.75 | 3.05 |
+| 8, 1 | 43.8 | 18.0 | 6.60 | 5.72 | 3.21 |
+| 16, 1 | 44.4 | 17.8 | 6.80 | 6.32 | 3.21 |
+
+So single matrices take 2 tiles, pairs (two matrices already) 1 (`GraphLowerer.FewRowMma`).
+
+**Steps** (`bench/results/s314/ab.sh`: BatchBench `--slots 8 --ctx 1024 --depth 256 --reps 30 --modes greedy --feedback`, MMA against
+`SHARPLIGHT_MV_MMA=0` in rotated order, three rounds for Qwen3-0.6B, two for the others; wall ms min, range over the rounds):
+
+| model | | 1 | 2 | 3 | 4 | 5 | 8 |
+|---|---|---:|---:|---:|---:|---:|---:|
+| Llama-3.1-8B Q4_K_M | f32 matvec | 34.9-35.1 | 35.8-35.9 | 42.5 | 48.0-48.2 | 54.8-56.4 | 78.1-82.8 |
+| | MMA | 35.1-35.2 | 35.9-36.0 | **40.3** | **40.7** | **41.2** | **43.0** |
+| Qwen3-0.6B Q4_K_M | f32 matvec | 3.91-3.94 | 4.64-4.70 | 6.18-6.20 | 6.87-6.89 | 7.66-7.67 | 10.02-10.03 |
+| | MMA | 3.91-3.93 | 4.66-4.72 | **4.66-4.70** | **5.01-5.05** | **5.39-5.43** | **6.31-6.39** |
+| Qwen3-0.6B Q8_0 | f32 matvec (int-dot ≤ 4) | 5.31-5.34 | 5.75-5.81 | 6.06-6.15 | 6.41-6.46 | 7.66-7.70 | 9.72-9.75 |
+| | MMA (int-dot ≤ 4) | 5.32-5.34 | 5.78-5.81 | 6.09-6.12 | 6.42-6.47 | **6.71-6.76** | **7.57-7.69** |
+| Gemma 4 12B QAT q4_0 | f32 matvec | 52.0-52.1 | | 59.7-59.8 | 67.2-71.1 | 77.5-85.1 | 122.0-128.8 |
+| | MMA | 52.0 | | 60.8-60.9 | **61.9** | **63.0-63.1** | **65.8-66.0** |
+
+(The f32 matvec's second Llama / Gemma round ran 3-10 % slower at 4-8 rows, the M6's drift of §297; the MMA rounds agree within 0.5 %.)
+Q4_0 keeps 3 rows on the f32 matvec (59.6 ms with the rule against 60.9). Two-row steps on the MMA kernel (`SHARPLIGHT_MMVQ_METAL_MAX_ROWS=1
+SHARPLIGHT_MV_MMA_MIN_ROWS=2`): Qwen3-0.6B Q4_K_M 4.70 → 4.42 ms, but Llama-3.1-8B 35.9 → 39.7 ms, so they stay on the int-dot matvec; Q8_0 at
+3-4 rows on the MMA kernel ties the int-dot matvec (6.03 / 6.39 against 6.11 / 6.43 ms), so its cap stays at 4.
+
+Llama-3.1-8B GPU ms per step by kernel (`--profile`, minimum per launch summed): 8 rows on the f32 matvec 77.2, on the MMA kernel 42.0, one
+row 31.6. Gate / up pairs 29.7 → 18.0 (one row 15.6), ffn_out Q6_K 12.0 → 5.9 (5.4), ffn_out Q4_K 11.2 → 4.8 (4.0), logits 6.1 → 3.1 (3.0),
+attn_out / q 5.9 / 5.8 → 2.7 / 2.6 (2.3, q / k / v one multi launch). The 8-row step now costs 1.23x a single row in wall time (43.0 against
+35.1 ms; attention takes 3.0 of the 42 GPU ms at 8 × 256 positions).
+
+**Serving** (`BatchBench ... --engine 8 --gen 128`, 8 chats of 256 prompt + 128 generated tokens, `bench/results/s314/serving.log`, two rounds):
+Llama-3.1-8B 76.8-80.6 → 122.8-123.0 completion tok/s (12.7-13.3 → 8.3 s wall), Qwen3-0.6B Q4_K_M 640.9-641.1 → 889.3-892.2 tok/s. llama.cpp
+b12774 `llama-server -np 8` with the same shape (§302): 112.9-118.4 and 749-786 tok/s. (§302 measured 59.4 tok/s for Llama on the f32 matvec;
+#816's single rows and main since then gave 77-81 before this change.) The greedy ids of the 8 Llama chats (`--text`) are identical with and
+without the MMA kernel over all 128 tokens (`engine-llama-{mma,matvec}.ids`).
+
+**Not covered:** 9-16 rows still leave the matvec range (`MatvecMaxRows` 8) for the split-K GEMM path (Qwen3-0.6B 9 rows 12.1 ms against
+6.0 at 8, 819 against 369 dispatches; the attention kernel changes there too). Follow-up issues for that, q / k / v as one launch at 3-8 rows,
+and wider weight loads in the kernel's dequantization.
+
+**Tests on the M6** (`SHARPLIGHT_TEST_PROVIDER=metal`): `MatMulTests` (with the new `FewRowsExactActivations`: 3-8 rows, partial tiles and
+workgroups, pairs, Q4_K / Q6_K / Q5_K / Q8_0 / Q4_0 / f16 / f32 against the CPU at f32 tolerance; a deliberately wrong kernel fails 30 of its 32
+cases, the other two being Q8_0 at 3-4 rows on the int-dot matvec), `RowInvarianceTests`, `QuantFormatTests`, `DualGemmTests`,
+`PlainMatvecRowsTests` and `FusionTests` pass 1056 / 0 failed / 1 skipped; `Sharplight.Metal.Tests` 88 / 0 / 2 (`MetalCodeTests.FewRowStepsRunTheMmaKernel`
+checks where the kernel is compiled).
+
+## 315. Metal causal flash attention on tensor operations (#854, follow-up of §305 / §295): `fm` `FM_TM` runs S = Q·Kᵀ and P·V as `matmul2d` — profiled pp2048 attention Gemma 4 12B 605 → 393 ms, Llama-3.1-8B 288 → 220, Qwen3-0.6B 133 → 102; prefill Gemma pp2048 446-455 → 466-467 tok/s (llama.cpp fa_tensor 564), Qwen3-0.6B Q8_0 6.07k → 6.67k (7.57k) (Apple M6, Metal) (2026-12-02)
+
+Apple M6 (12 GPU cores, 16 GB, macOS 27.2), Mac mini of the fleet, GPU reserved for the session. Sharplight main `8a5eaa5c` + #854,
+llama.cpp b12774 (`llama-bench -fa 1 -ctk q8_0 -ctv q8_0 -p 512,2048 -n 0`). All runs `--ctx 8192 --kv-type q8_0 --batch 512`.
+
+**Kernel** (attention.slang `fm` with `FM_TM`, `GraphLowerer.Frag8FlashTensorTile`, docs/macos.md "Causal flash attention on tensor
+operations"). A workgroup of 8 SIMD-groups and BQ queries of one head; per tile of 16 keys: K staged as f16 (from registers fetched before
+the previous tensor operation), S = Q·Kᵀ as one `matmul2d` (f32 into threadgroup memory), the online softmax there (16 lanes per row),
+P as f16 and the row factors, V staged into K's buffer, then the output cooperative tensor (a thread array between tiles) rescaled per row
+and O += P·V as one `matmul2d`. Four barriers per tile, as the simdgroup form. Same features as `fm` (every KV format, windows, paged
+multi-sequence runs, sinks, lookahead); the arithmetic is the simdgroup form's (Q·SCALE rounded to f16, P f16, f32 sums) in another order.
+
+**Tiles** (`bench/results/s315/attn.sh`, `SHARPLIGHT_ATTN_FM_TM_CFG`; profiled ms per layer over the 4 passes of a pp2048 prefill, so
+shares, not wall time; queries x keys, 8 SIMD-groups unless noted):
+
+| | Gemma 4 12B head size 256 (sliding) | Gemma head size 512 (global) | Llama-3.1-8B attention total (head size 128) |
+|---|---:|---:|---:|
+| simdgroup form (`SHARPLIGHT_ATTN_FM_TM=0`) | 9.0 | 30.6 | 288 |
+| 32 x 16, 4 SIMD-groups | 6.3 | — | — |
+| 32 x 32, 4 SIMD-groups | 9.0 | — | 406 |
+| 16 x 32, 4 SIMD-groups | 7.8 | — | — |
+| 16 x 16, 4 SIMD-groups | 6.6 | — | — |
+| 8 x 16 staged (largest staged tile at 512) | — | 36.8 | — |
+| 32 x 32 | — | — | 325 |
+| 32 x 16 | **5.4** (5.1-5.2 with register prefetch) | — | 239 |
+| 32 x 16, 16 SIMD-groups | 6.4 | — | — |
+| 64 x 16 | (does not fit) | — | **220** |
+| 64 x 32 | — | — | 289 |
+| 32 x 16, queries from device memory (`FM_TQD`) | 8.8 | **22.9-23.2** | — |
+| 32 x 32, queries from device memory | 7.8 | (does not fit) | — |
+| 32 x 16 device queries, 16 SIMD-groups | 9.6 | 23.8 | — |
+| 32 x 16 device queries, 4 SIMD-groups | — | 112.6 (accumulators spill) | — |
+
+Chosen: 64 x 16 staged up to padded head size 128, 32 x 16 staged up to 256, 32 x 16 with device queries above. `relaxed_precision` in
+the descriptors gained nothing (head size 512 25.0 ms). Head size 256 broken down (32 x 16, without prefetch, 5.46 ms): without the score
+product 3.64, without P·V 4.07, without both 1.24, without the K / V staging 3.53, so the products cost about 3.5 ms (close to their FLOPs at
+the 12.8 TFLOPS `matmul2d` reaches in a GEMM) and the staging adds 1.6-1.9 ms it cannot hide behind them; an f16 cache instead of q8_0 costs
+5.0 instead of 5.5 ms. Register prefetch of the next tile before each tensor operation: 5.40 → 5.12 ms (`SHARPLIGHT_ATTN_FM_TM_PF=0` off).
+Profiled attention per model: Gemma 605 → 393 ms of 4464 → 4257 ms GPU time, Llama-3.1-8B 288 → 220 of 3009 → 2943, Qwen3-0.6B Q8_0
+133 → 102 of 347 → 316.
+
+**Prefill** (unprofiled, median of 5, `bench/results/s315/ab.sh`, two interleaved rounds, `SHARPLIGHT_ATTN_FM_TM=1 / 0`; logs in
+`bench/results/s315/`):
+
+| tok/s | simdgroup `fm` | `fm` on tensor ops | llama.cpp b12774 (fa_tensor) |
+|---|---:|---:|---:|
+| Gemma 4 12B QAT q4_0 pp512 | 507.9 | **518.1** | 589 |
+| Gemma 4 12B QAT q4_0 pp2048 | 446.1-455.2 | **466.0-466.9** | 564 |
+| Llama-3.1-8B Q4_K_M pp512 | 735.5-736.7 | **741.6-741.8** | 840 |
+| Llama-3.1-8B Q4_K_M pp2048 | 646.1-662.8 | 663.2-668.4 | 802 |
+| Qwen3-0.6B Q8_0 pp512 | 8379-8385 | **8580-8603** | 9613 |
+| Qwen3-0.6B Q8_0 pp2048 | 6073-6074 | **6659-6677** | 7574 |
+
+The remaining gap is mostly outside attention: at pp512, where attention is small, Sharplight is 5-12 % behind llama.cpp and 5-11 % behind
+#717's own numbers (568 / 775 / 9117), which llama.cpp still reproduces on this machine (bisect: #909). Head size 512 and the K / V staging
+are #910.
+
+**Checks.** `SHARPLIGHT_TEST_PROVIDER=metal` Sharplight.Vulkan.Tests StatefulTests, PagedAttentionTests, LookaheadAttentionTests,
+RowWindowAttentionTests, PackedSequenceTests, StateHandoffTests (201 tests: 64 `fm` tensor-form variants, head sizes 16-512, f16 / q8_0 /
+q4_0 / fp8 caches, windows, sinks, paged multi-sequence, lookahead) and RowInvarianceTests, FusionTests, SubmissionBudgetTests,
+FullAttentionTests, CompressedKvTests (564) pass without `[mtl] fallback`; Sharplight.Metal.Tests 91 pass
+(`CausalPromptAttentionTakesTheFragmentFlashKernel` with tensor-op profiles). The first version of the copies between the thread array
+and the cooperative tensor assumed BQ · N / threads elements per thread and failed 7 tests at head sizes 16 / 32: the destination tensor
+holds at least 8 elements per thread and rounds N up to 64 (`bench/results/s315/capacity.swift`, every N = 16-512 at BQ 32 / 64).
+Gemma 4 12B greedy summary of a 2404-token prompt: the same 80 tokens apart from one step at a near tie (gap 0.11 simdgroup / 0.04 tensor ops).
+
+## 316. Experts on disk against resident experts (#911, follow-up of §266.5): the differing `--logits` came from different rows per pass (automatic 2048 on disk, 512 resident), not from the store — at equal `--batch` byte-identical again (RTX PRO 6000, Ryzen 9 9950X) (2026-12-02)
+
+While checking #583, Qwen3.8-Flash-Next UD-IQ1_S's last-token `--logits` of a disk run (`--gpu-mem 17.6 --experts-on-disk --expert-cache 6G`)
+differed from a resident run on the same placement (`--gpu-mem 16.4`, 67 GPU groups both): max 0.58, RMS 0.11, same argmax. Neither run passed
+`--batch`, and the automatic rows per pass are not the same: experts on disk always take 2048 ("the largest pass reads the experts least
+often"), a resident offloading placement sizes them by free VRAM ("Rows per forward pass: 512 (automatic, 16281 MiB available)"). The prompt
+then runs in different passes, and pass size changes the result (chunked attention / delta-rule state, GEMM tiles per row count). §266.5 passed
+`--batch 2048` to both runs.
+
+main c609a40c, CUDA, `-n 1 --logits`, `--ctx 4096 --cpu-offload`:
+
+| Prompt | Resident | Disk (6 GiB cache) | Logits |
+|---|---|---|---|
+| 4600 characters (`p2.txt`) | automatic (512 rows), 67 groups | automatic (2048 rows), 67 groups | max 0.58, RMS 0.11 (the report) |
+| same | `--batch 2048`, 66 groups | automatic (2048 rows), 67 groups | byte-identical (`3a9b2591…`) |
+| same | automatic (512 rows), 67 groups | `--batch 512`, 69 groups | byte-identical (`c474607a…`) |
+| 2628 tokens (`p.txt`, two passes) | `--batch 2048`, 66 groups | automatic (2048 rows), 67 groups | byte-identical (`2acf671f…`) |
+| 4600 characters | `--batch 2048` | `--expert-prefill cpu` | max 0.49, RMS 0.09 |
+| same | `--batch 2048` | resident `--batch 2048 --expert-prefill cpu` | byte-identical (the flag only affects disk layers) |
+
+- The store's contract holds: disk layers' prompt passes copy the cache's slots into the streamed bank (`CudaSegment.CopyDiskExperts`) and
+  compute exactly what the resident CPU experts' streamed GPU passes do, even across placements (66 / 67 / 69 GPU groups give the same file,
+  since every expert layer's prompt rows run on the GPU either way).
+- `--expert-prefill cpu` keeps the disk layers' prompt rows on the CPU while resident CPU experts still stream to the GPU, so those logits
+  differ by design (CPU vs GPU arithmetic in 32 layers).
+- Decode-sized passes (`--batch 8`) differ as the issue expected: resident CPU experts take the time-measured GPU split (§151.4), disk layers
+  the CPU alone (#473).
+- No code change: compare disk runs with a resident run at `--batch 2048` (CLAUDE.md, experts on disk, round 9).

@@ -244,7 +244,28 @@ First results (#812):
   `build-test`'s "Verified catalog" step (#856, fixed after that commit) before "NativeAOT CLI". The next one (46841657898, 13ae2767)
   had its macOS `native` jobs still queued after 2 h. packages.yml now groups main runs like ci.yml. The ci.yml queue itself is
   bounded: one running run and one pending run, which each push replaces (48 of 51 main runs since #750 ended as "cancelled" that
-  way, none of them while running). The linux-x64 kernels and publish times are still to be read: #895.
+  way, none of them while running). The linux-x64 kernels and publish times are still to be read.
+- linux-x64, second look (#895, 2026-12-02 ~10:45 UTC): still no `aot-step cli` annotation. 46841657898 (13ae2767) was the first
+  ci.yml main run with #750 to reach `build-test`, and it failed there after 21 s in "Style checks"
+  (`tools/check-one-type-per-file.py`: three files from #810 and #21 with more than one type, #899). "Style checks" is
+  `build-test`'s first step, so Build, NativeAOT check, NativeAOT CLI and Test were all skipped. Every main run fails the same
+  way until #899 is merged. The run took 2 h 4 min from creation (08:28:54) to completion (10:32:23 UTC): the macOS `native`
+  jobs waited 82 min for a runner (created 08:40:51, started 10:02:45) and its osx-arm64 smoke job another 21 min (10:07:46 to
+  10:29:17); the Linux and Windows jobs started within seconds. The Packages queue had drained by 10:35 UTC (35 runs queued at
+  09:53, 1 at 10:35, with packages.yml grouped since #812). The macOS waits are not gone, though: the next run, 46857317863
+  (e6a1a84f, after #812), still had its macOS jobs queued 19 min after they were created (10:32:24 to 10:51 UTC), with one
+  Packages run queued; the C API, macOS and ARM64 and Studio workflows share the account's macOS runners. The kernels and
+  publish times are read by #901 once #899 is merged.
+- linux-x64, first annotation (#901): ci.yml 46870338833 (1338dc88, the first main run with #899 to complete, all jobs green):
+  `aot-check: CPU kernels x86-64-v3 build avx2, x86-64-v4 build (does not start here), sharplight runs avx2 (0/5 AVX-512 sets in
+  /proc/cpuinfo)`. That ubuntu-latest runner had no AVX-512, unlike windows-latest in #812, so `sharplight` correctly stayed on the
+  v3 build. With 0/5 sets, the run checks only the "no AVX-512" half of the rule (v4 exactly when 5/5). The hand-over itself still
+  runs only on win-x64 in CI (and on the 9950X locally). The publish with the companion took 221 s, of which the x86-64-v4 publish
+  79 s (36 %, the same share as win-x64's 73 of 203 s; 9950X 32 of 68 s). The whole "NativeAOT CLI" step took 3 min 44 s. The run
+  took 40 min 41 s from creation (11:21:08) to completion (12:01:49 UTC), with no runner waits: the macOS `native` jobs and the
+  osx-arm64 smoke job each started 3 s after they were created (11:25:01 and 11:32:11), and `build-test` ran from 11:34:35 to
+  12:01:49. The run before it (46857317863, e6a1a84f, without #899) waited 21-22 min for macOS runners (created 10:32:24,
+  started 10:53:24 / 10:54:08) and failed in "Style checks" at 11:01:12, so the macOS wait had dropped from 82 to ~21 to 0 min.
 
 ## Rules for library code
 

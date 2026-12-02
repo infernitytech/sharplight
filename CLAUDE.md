@@ -739,6 +739,10 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   to `UnpackHalf2x16` / `PackHalf2x16`, `SpirvHalfConversions`, #746), `half` arithmetic, loads or vectors only behind `DeviceFeatures.Float16`. Driver bugs go into `VulkanDriverWorkarounds.All`, not into lowering vendor checks.
   `AndroidProfileDeviceTests` (#748) runs them live on llvmpipe / RADV with mobile limits; Vulkan device settings `subgroup_size` / `max_shared_memory`
   pin another subgroup size of the driver's range / cap shared memory (diagnostics). llvmpipe at `LP_NATIVE_VECTOR_WIDTH=512` aborts in Mesa's `lp_build_pack` on the SIMT gemm.
+- macOS native heap (#809, docs/c-api.md "Native heap (macOS, #809)"): macOS 27's xzone malloc ignores `malloc_zone_pressure_relief` (`NativeHeap.Trim`
+  is a no-op there) and keeps freed memory in the footprint until system pressure; only `MallocSpaceEfficient=1` in the process environment at start
+  returns it (prepare footprint 550 → 25 MiB). Metal frees unloaded GPU memory asynchronously (seconds): measure idle footprints after a settle
+  (`SHARPLIGHT_SMOKE_SETTLE_MS`; `SHARPLIGHT_SMOKE_SMAPS` dumps zones / VM tags on macOS, `vmmap` hangs for the agent account).
 - Metal causal prompt attention (#656, docs/macos.md "Causal flash attention on 8x8 fragments", benchmarks §295): `fm` in attention.slang
   (`GraphLowerer.Frag8Flash`, 8x8 simdgroup matrices within 32 KiB, head sizes up to 512); `fa` needs 48 KiB from head size 256. MSL constructs
   Slang's `CoopMat` lacks (element access) go through `__intrinsic_asm` helpers in a `__target_switch { case metal: }`; `thread_elements()`
@@ -750,6 +754,11 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   array between K steps (as fast as a held cooperative tensor). Sources naming MetalPerformancePrimitives compile at language 4.0. Pass
   groupshared arrays to such helpers as parameters (`&(*($0))[0]`), never by name. `SHARPLIGHT_GEMM_TM=0` / `SHARPLIGHT_MTL_TENSOR_OPS=0|1`.
   The M6 reports `MTLGPUFamilyApple11`.
+  `fm` on tensor operations (#854, docs/macos.md "Causal flash attention on tensor operations", benchmarks §315): `FM_TM` (8 SIMD-groups,
+  16-key tiles, scores / softmax in threadgroup memory, above head size 256 f32 queries from device memory, `FM_TQD`); `SHARPLIGHT_ATTN_FM_TM=0`,
+  `_CFG=bq,bk[,qdev]`. Prelude templates deduce sizes from Slang's emitted array types (`array<array<T, B>, A>`; Slang spells a `T[A][B]`
+  parameter `T[B][A]`); `$G` generic splicing crashes slangc. Size thread arrays for a destination cooperative tensor's real capacity
+  (`bench/results/s315/capacity.swift`), not M·N / threads.
   `gemm_sg`'s simdgroup form (#788, benchmarks §310; what M1-M4 run, `SHARPLIGHT_GEMM_TM=0` on the M6): 128 x 32 tiles (64 x 64 where they pad
   fewer rows, `SmallMatrixTileFor`), contiguous 8x8 staging, double-buffered; tile / layout / buffering only reorder work, never sums, so outputs
   stay bit-identical across them. Kernel experiments: `SHARPLIGHT_GEMM_SG_MACROS` (e.g. `SG_TBM=64,SG_TBN=128,SG_LAYOUT=0,SG_DB=0` = the old form) and
@@ -783,7 +792,10 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   Its stream-K launches may run on fewer blocks than SMs (#559, §309: about √(K / 64) blocks per tile where the SMs' blocks would get < 8 K steps;
   fixup estimated as 2 + blocks per tile steps; `SHARPLIGHT_STREAM_K_FEWER=0` off). Such a split can sum in gemm_cm2's split-K order, so "native vs
   generated outputs differ" is no proof the native GEMM ran: check the CUDA segment's profile labels (`CudaCodeTests.NativeF16GemmMatchesTheCpu`).
-  Per-shape A/B: `BenchTests.MatMulPrefill` with `SHARPLIGHT_TEST_PROVIDER=cuda SHARPLIGHT_BENCH_SHAPES=K,N;...` (`bench/results/s559/sweep.sh`).
+  Per-shape A/B: `BenchTests.MatMulPrefill` with `SHARPLIGHT_TEST_PROVIDER=cuda SHARPLIGHT_BENCH_SHAPES=K,N;...` (`bench/results/s898/sweep.sh`,
+  `TYPES=f8e4m3_b128` for FP8; `tab2.py` reads µs from the TFLOP/s column). Checked on 82 SMs (#898, §311): no f16 cell slower. The FP8 tensor-copy
+  GEMM (`F8N_SK`) takes the same rule with a fixup of 2 + 2 × blocks per tile (`StreamKCost.FewerFixupPerBlock`; `SHARPLIGHT_STREAM_K_FEWER_FP8=0` off,
+  fitted on 82 SMs only, 188 SMs: #903); there it moves narrow long-K products from 64-row tiles to 128-row stream-K tiles (`bench/results/s898/fp8model.py <sms>`).
 - CUDA C++ kernels (`.cu`): no `#if` between `extern "C"` and the entry's `{`, and no mention (comments included) of the dependent-launch wait
   instruction unless the kernel issues it: `NvrtcTranslator.WaitForPrevious` inserts the wait textually and a kernel without it races the previous
   launch (#500; intermittent, so repeat new CUDA tests ~10 times).
@@ -847,8 +859,13 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   Metal (#800, benchmarks §302): Apple GPUs have no packed int8 dot, and from 4 columns Apple's compiler makes the K-quant kernels 10-30x
   slower per column (Q6_K even with one weight row per workgroup), so Metal compiles stop the matvec at 2 rows for every format except
   Q8_0 (4; `MetalIntDotMaxRows`, `SHARPLIGHT_MMVQ_METAL_MAX_ROWS` / `_Q8_MAX_ROWS`) and the f32 matvec (nearly flat in rows there) takes
-  3-8; from 4 columns one weight row per workgroup (`SHARPLIGHT_MMVQ_METAL_ROWS=0` shares). Row-invariant rows still stay on the matvec.
-  `BatchBench --profile` lists Metal kernels too.
+  3-8; from 4 columns one weight row per workgroup (`SHARPLIGHT_MMVQ_METAL_ROWS=0` shares). Single rows of every format take the f32 matvec on Metal
+  (`ExactSingleRows` as for Q8_0, #816 §312: plain decode 1.5-2.4 % slower), so row-invariant (verification) rows leave the int-dot matvec too
+  (Llama-3.1-8B 8 verification rows 278 → 79 ms); `ExactSingleRowActivations = false` / SpecBench `--exact-q8 0` brings back the old form.
+  `BatchBench --profile` lists Metal kernels too. Plain (not row-invariant) Metal steps of 3-8 rows (Q4_0: 4-8; Q8_0's int-dot keeps 3-4) run
+  `matvec_mma` instead of the f32 matvec (#825, benchmarks §314: 8x8 f32 simdgroup matrices, each weight dequantized once for all rows, llama.cpp
+  b12774's `kernel_mul_mv_mma_gen` layout; `GraphLowerer.FewRowMma`, needs `MatrixF16Small` and K % 64 == 0; Llama-3.1-8B 8 rows 78 → 43 ms,
+  8-chat serving 80 → 123 tok/s). `SHARPLIGHT_MV_MMA=0` off, `SHARPLIGHT_MV_MMA_MIN_ROWS`, `SHARPLIGHT_MV_MACROS=MM_NSG=n,MM_NT=n`.
 - CUDA int8 prompt GEMMs (`native_gemm_int8`, set for compute capability 8.9 and 12.x; `gemm_mmq_native.cu`, `GraphLowerer.NativeMmq.cs`;
   #182 / #215, benchmarks §147 / §155): on Ada (`native_gemm_int8_preferred` too) Q4_K / Q5_K / Q6_K / Q8_0 products from 65 rows run on
   int8 `mma.sync` with q8_1 activations; on Blackwell 12.x Q4_K / Q5_K from 65 rows too (256 before the raw ring, #388 §198; from 96 above 128 SMs, #390 §223; 65 re-checked at 66-96 tokens on 82 SMs, #461 §282), Q8_0
@@ -938,7 +955,8 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   compiler then splits it into 4-byte loads (CUDA C++ assumes 16). In GEMM fetch paths use `LOAD16A(p)` (common.slang,
   `loadAligned<16>`) or `LOAD_U4_ALIGNED` for addresses that are 16-byte aligned (#160, benchmarks §139: Q4_K gemm_cm2 up to
   -14 % on Vulkan). The effect varies by kernel and format (gemm_cm2's `GEMM_X_ALIGN` / `GEMM_W_ALIGN`), so measure. Stores too:
-  `STORE16A(p, v)` (conv_cl's 16-byte items: reduced-precision resnet50 b8 -23 % on Vulkan, #468 §265). Tools:
+  `STORE16A(p, v)` (conv_cl's 16-byte items: reduced-precision resnet50 b8 -23 % on Vulkan, #468 §265). Not everywhere: conv_cm's weight loads
+  with `LOAD16A` were 3-8 % slower on Vulkan (#575 §313). Tools:
   `SHARPLIGHT_DUMP_KERNELS=dir` also writes each kernel's `.spv` (`spirv-dis`); `SHARPLIGHT_CUDA_TRACE=1` prints CUDA register
   counts; `BenchTests.MatMulPrefill` runs on both providers (`bench/results/s139/mb.sh`).
   Outside the GEMM fetch paths (#189) the matvecs (`MV`), gemm_kq (`KQ`), the skinny GEMM (`SK`), mmvq (`MQ`) and attention K / V loads
@@ -949,6 +967,11 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   (common.slang lists what guarantees each): a wrong declaration gives wrong results on NVIDIA Vulkan. CUDA reading the address as a vector is not enough,
   check for lowering gates on `AlignedVectorAccess` (int-dot matvecs at K % 64 != 0 run on Vulkan only, `MQ_X4`).
   Vulkan device indices are not stable (fedora-blackwell's NVIDIA card was index 0 in #517, the RADV iGPU 1): pin with `VK_DRIVER_FILES`, check the `device:` line.
+- conv_cl inputs (#575, benchmarks §313): a value read by conv_cl gets its channels-last 16-bit form (plain `YS_PLAIN`, or the scaled
+  form's `YS` + exponents) from its producer's store (conv_cl / conv_cm / conv_dw / pool / Resize, `ScaledOutputFor`), and concatenation parts
+  are written into their channel ranges. A staging launch (`conv_cl_stage`) per conv cost reduced precision ~20 % on NVIDIA Vulkan. A new
+  producer kernel of such inputs takes the `YS` macros (conv_epilogue.slang / conv_ys.slang); `SHARPLIGHT_CONV_CL_SHARED=0` /
+  `SHARPLIGHT_CONV_CL_SCALED_SHARED=0` stage per conv for A/B.
 - Grouped MoE gemm_cm2 (Vulkan, #66, benchmarks §142): the dual gate / up launch stores the down projection's expert-sorted f16 rows
   itself (`MOE_Y16`, as CUDA's `NM_Y16`; `MoeSortedStore.Producer` covers gemm_cm2 and the native GEMM, `SHARPLIGHT_MOE_SORTED_STORE_CM2=0`
   for the old f32 store + gather). Its 128-row tile is at 255 registers: check `SHARPLIGHT_VK_PIPELINE_STATS=1` (local memory = spill)
@@ -1024,7 +1047,9 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   submitted, or a later `Take` in the same loop picks it again (the frequency policy prefers newcomers) and two reads fill one slot. With
   experts on disk on an offloading placement the automatic rows per pass are 2048 (each prompt pass reads nearly every expert). `P` trace
   lines carry normalized router scores; `SHARPLIGHT_EXPERT_PREDICT_MASS` / replay `m0.8`, `w0.1` admit by score, measured no better than
-  a rank count. To check outputs, compare `--logits` files with a resident-experts run at the same `--batch` (texts of 64 tokens hid the race).
+  a rank count. To check outputs, compare `--logits` files with a resident-experts run at the same `--batch` (texts of 64 tokens hid the race):
+  the automatic rows differ (disk 2048, resident by free VRAM, e.g. 512 at `--gpu-mem 16.4`), and different pass sizes move Flash-Next's
+  logits by ~0.1 RMS (#911, §316), so pass `--batch 2048` to the resident run. `--expert-prefill cpu` differs by design (disk layers' prompt rows on the CPU).
   Round 10 (#213, §151): `ExpertPredictionLayers = 2` / `SHARPLIGHT_EXPERT_PREDICT_AHEAD=2` (opt-in, `_RANKS2`) also predicts the routed layer after the next; it does
   not pay off where reads are bandwidth-bound. Emulate slow drives with `SHARPLIGHT_EXPERT_READ_LIMIT_MBPS` / `SHARPLIGHT_EXPERT_READ_LATENCY_US`
   (thread reader) and replay with time (`expert_cache_sim.py --read-time T --read-latency L`, admission `A+B`).

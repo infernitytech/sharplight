@@ -872,19 +872,89 @@ public sealed partial class GraphLowerer
         return halves * 2 + exchange;
     }
 
+    /// <summary>
+    /// Tile of <c>fm</c>'s tensor form (<c>FM_TM</c>, 8 SIMD-groups): queries per workgroup, keys per tile, and whether the queries are read as
+    /// f32 from device memory by the score product (<c>FM_TQD</c>) instead of being staged as f16 in threadgroup memory.
+    /// </summary>
+    private readonly record struct Frag8TensorTile(int Queries, int Keys, bool DeviceQueries);
+
+    /// <summary>
+    /// The tile of <c>fm</c>'s tensor form (<c>FM_TM</c>, #854: S = Q·Kᵀ and O += P·V as Metal 4 <c>matmul2d</c> over threadgroup tiles, the
+    /// softmax on the scores in threadgroup memory) on devices with <see cref="DeviceFeatures.MatrixTensorOps"/> unless
+    /// <c>SHARPLIGHT_ATTN_FM_TM=0</c>, or null for the simdgroup-matrix form. 8 SIMD-groups and 16 keys per tile; 64 or 32 queries staged as f16 where
+    /// they fit the threadgroup memory beside the tile, else (padded head sizes above 256) 32 queries read from device memory
+    /// (<c>SHARPLIGHT_ATTN_FM_TM_CFG</c> fixes one). Apple M6, q8_0 caches, pp2048, profiled attention per model: Gemma 4 12B QAT q4_0 605 → 393 ms
+    /// (head size 256, 32 x 16 staged: 9.0 → 5.1 ms per layer; 512, 32 x 16 from device memory: 30.6 → 23.1 ms; staged at 512 the largest tile that
+    /// fits, 8 x 16, took 36.8 ms, device queries at 256 8.8 ms), Llama-3.1-8B (head size 128, 64 x 16) 288 → 220 ms; 32-key tiles, 4 or 16
+    /// SIMD-groups were slower everywhere (the kernel's accumulator count assumes 8).
+    /// </summary>
+    private Frag8TensorTile? Frag8FlashTensorTile(AttentionPlan plan)
+    {
+        if (!DiagnosticSwitches.AttentionFrag8FlashTensorOps || !_opt.Has(DeviceFeatures.MatrixTensorOps))
+        {
+            return null;
+        }
+
+        if (DiagnosticSwitches.AttentionFrag8FlashTensorConfig is { Length: >= 2 } c)
+        {
+            var fixedTile = new Frag8TensorTile(c[0], c[1], c.Length > 2 && c[2] != 0);
+            return Frag8TensorTileValid(fixedTile) && Frag8FlashTensorSharedBytes(plan, fixedTile) <= _opt.MaxSharedMemory ? fixedTile : null;
+        }
+
+        foreach (var tile in (ReadOnlySpan<Frag8TensorTile>)[new(64, 16, false), new(32, 16, false), new(32, 16, true)])
+        {
+            if (Frag8TensorTileValid(tile) && Frag8FlashTensorSharedBytes(plan, tile) <= _opt.MaxSharedMemory)
+            {
+                return tile;
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>Whether each SIMD-group of the tile owns whole passes of score rows (attention.slang <c>FMT_IT</c>) and the keys are a multiple of 16 (<c>matmul2d</c>'s K).</summary>
+    private static bool Frag8TensorTileValid(Frag8TensorTile t)
+    {
+        int lanesPerRow = Math.Min(32, t.Keys), rowsPerPass = 32 / lanesPerRow, rowsPerGroup = t.Queries / 8;
+        return t.Queries % 8 == 0 && rowsPerGroup >= rowsPerPass && rowsPerGroup % rowsPerPass == 0 && t.Keys % 16 == 0;
+    }
+
+    /// <summary>Threadgroup memory of <c>fm</c>'s tensor form (attention.slang <c>fmQ</c>, <c>fmKV</c>, <c>fmS</c>, <c>fmP</c>, <c>fmR</c>).</summary>
+    private static long Frag8FlashTensorSharedBytes(AttentionPlan plan, Frag8TensorTile t)
+    {
+        long paddedD = (plan.D + 15) / 16 * 16;
+        long paddedKv = Math.Max(paddedD, (plan.DV + 15) / 16 * 16);
+        long queries = t.DeviceQueries ? 0 : 2L * t.Queries * (paddedD + 8);
+        return queries + 2L * t.Keys * (paddedKv + 8) + 6L * t.Queries * t.Keys + 4L * t.Queries;
+    }
+
+    /// <summary>Queries per <c>fm</c> workgroup in either form.</summary>
+    private int Frag8FlashWorkgroupRows(AttentionPlan plan) => Frag8FlashTensorTile(plan) is { } t ? t.Queries : Frag8FlashRows(plan);
+
     /// <summary>The <c>fm</c> variant (see <see cref="Frag8Flash"/>) for <paramref name="when"/>: grid (heads, query blocks, runs).</summary>
     private KernelVariant Frag8FlashVariant(AttentionPlan plan, Func<Bindings, bool> when, Dictionary<string, string> baseMacros)
     {
         var q = plan.Q;
         var runs = plan.Runs;
-        var macros = new Dictionary<string, string>(baseMacros)
+        var macros = new Dictionary<string, string>(baseMacros);
+        if (Frag8FlashTensorTile(plan) is { } tile)
         {
-            ["FM_DS"] = Frag8FlashSplit(plan).ToString(CultureInfo.InvariantCulture),
-            ["FM_BK"] = Frag8FlashKeys(plan).ToString(CultureInfo.InvariantCulture),
-            ["FM_QREG"] = Frag8FlashQueryRegisters ? "1" : "0",
-        };
+            macros["FM_TM"] = "1";
+            macros["FM_TQ"] = tile.Queries.ToString(CultureInfo.InvariantCulture);
+            macros["FM_BK"] = tile.Keys.ToString(CultureInfo.InvariantCulture);
+            macros["FM_TQD"] = tile.DeviceQueries ? "1" : "0";
+            macros["FMT_PF"] = DiagnosticSwitches.AttentionFrag8FlashTensorPrefetch ? "1" : "0";
+        }
+
+        else
+        {
+            macros["FM_DS"] = Frag8FlashSplit(plan).ToString(CultureInfo.InvariantCulture);
+            macros["FM_BK"] = Frag8FlashKeys(plan).ToString(CultureInfo.InvariantCulture);
+            macros["FM_QREG"] = Frag8FlashQueryRegisters ? "1" : "0";
+        }
+
         var kernel = Lib("attention.slang", "fm", macros);
-        uint rows = (uint)Frag8FlashRows(plan);
+        uint rows = (uint)Frag8FlashWorkgroupRows(plan);
         return new KernelVariant(when, kernel, b => new Grid((uint)plan.HQ, Grid.Div(Rows(b, q), rows), runs is null ? 1u : (uint)Rows(b, runs)));
     }
 

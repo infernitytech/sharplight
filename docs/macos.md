@@ -803,6 +803,12 @@ branch `macos/metal-r1`, round 2 (split-K `gemm_sg`, 8x8 flash attention, `int_d
   `fe` is not used there). `int_dot` is reported too: Metal has no packed int8 dot instruction, so the integer-dot matvecs
   compile to unpacked integer multiply-adds (as MoltenVK emulates it), which still read fewer activation bytes than the f32
   matvecs. No `bf16` yet.
+- **Batched decode steps (#800, #816, #825; benchmarks §302, §312, §314).** Single rows run the f32 matvec, 2-row steps the
+  integer-dot matvec (Q8_0 up to 4), and 3-8 rows (Q4_0 from 4) the few-row MMA kernel `matvec_mma`: 8x8 f32 simdgroup matrices over
+  8-row weight tiles, each weight dequantized once for all rows of x (llama.cpp b12774's `kernel_mul_mv_mma_gen` layout), the SIMD-groups
+  of a workgroup splitting K. Llama-3.1-8B Q4_K_M on the M6: 8-row step 78 → 43 ms (1.23x a single row; llama.cpp server ~48 ms), 8
+  concurrent chats 80 → 123 completion tok/s against llama-server's 113-118. `SHARPLIGHT_MV_MMA=0` brings back the f32 matvec. Steps of
+  9-16 rows still take the prompt GEMM path.
 - **Causal flash attention on 8x8 fragments (`fm`, #656).** `fa`'s 32-query tiles need 48 KiB of threadgroup memory at head size 256
   (Metal has 32 KiB), so before #656 causal prompt rows with head sizes above 128 (Gemma 4's 256 sliding / 512 global layers, Gemma 3,
   Qwen3.5) ran the per-(head, query) kernel on Metal. `fm` (attention.slang, `GraphLowerer.Frag8Flash`) keeps scores, probabilities and
@@ -831,8 +837,24 @@ branch `macos/metal-r1`, round 2 (split-K `gemm_sg`, 8x8 flash attention, `int_d
   known profiles assume it for `apple10` from `--driver 26` on (a code tier of their own). `SHARPLIGHT_MTL_TENSOR_OPS=0` drops the feature,
   `=1` offers it on any Metal 4 GPU (llama.cpp measured no gain on Apple7-9; unmeasured here), `SHARPLIGHT_GEMM_TM=0` keeps the simdgroup
   products. Prefill on the M6 (benchmarks.md §305): Gemma 4 12B QAT q4_0 pp512 188 → 568 tok/s (llama.cpp with its tensor kernels 587),
-  Llama-3.1-8B Q4_K_M 287 → 775 (840), Qwen3-0.6B Q8_0 3.9k → 9.1k (9.5k). Attention (`fm`), the 8x8 MoE GEMM and the other 8x8
-  kernels still run on simdgroup matrices (#854, #855).
+  Llama-3.1-8B Q4_K_M 287 → 775 (840), Qwen3-0.6B Q8_0 3.9k → 9.1k (9.5k). The 8x8 MoE GEMM and the other 8x8 kernels still run on
+  simdgroup matrices (#855); attention moved in #854 (next item).
+- **Causal flash attention on tensor operations (`fm` `FM_TM`, #854).** With `matrix_tensor_ops` `fm` runs S = Q·Kᵀ and O += P·V as
+  `matmul2d` over threadgroup tiles executed by 8 SIMD-groups (the shape of llama.cpp's `fa_tensor`): per tile of 16 keys K is staged as f16
+  (any KV format, paged caches, windows, multi-sequence runs, sinks and lookahead as before), the scores go to threadgroup memory as f32, the
+  online softmax runs there (each row owned by 16 lanes of one SIMD-group, which keep its maximum and sum), P is written as f16 next to the
+  row factors, V is staged into K's buffer, and the output cooperative tensor (carried in a thread array between tiles, as `GEMM_TM`) is
+  rescaled per row and accumulated. The next tile's K / V loads go into registers before each tensor operation and are staged after it
+  (`SHARPLIGHT_ATTN_FM_TM_PF=0` off). Tiles: 64 queries for padded head sizes up to 128, 32 up to 256 (staged f16 queries), and above 256
+  32 queries read as f32 straight from device memory by the score product (`FM_TQD`; 32 staged rows of 512 leave no room for a K / V tile in
+  32 KiB). Slang cannot splice macros into `__intrinsic_asm` text, so the prelude templates take every tile size from the array types Slang
+  emits (`array<array<half, QS>, BQ>&` and so on). A destination cooperative tensor holds more elements per thread than its share
+  for narrow tiles (at least 8, and N rounded up to 64: `bench/results/s315/capacity.swift`), which the thread array must cover.
+  `matmul2d`'s K must be a multiple of 16, a float × half product needs a cooperative destination (stored to threadgroup memory after
+  it), and `const device` operands are rejected. Profiled attention of a pp2048 prefill, q8_0 cache (benchmarks.md §315): Gemma 4 12B
+  605 → 393 ms (head size 256 per layer and pass 9.0 → 5.2 ms, 512 30.6 → 23.2), Llama-3.1-8B 288 → 220, Qwen3-0.6B 133 → 102;
+  prefill Gemma pp512 +2 %, pp2048 +2.4-4.7 %, Qwen3-0.6B Q8_0 6.07k → 6.67k tok/s (+10 %), Llama-3.1-8B within its noise. `SHARPLIGHT_ATTN_FM_TM=0`
+  keeps the simdgroup form, `SHARPLIGHT_ATTN_FM_TM_CFG=queries,keys[,qdev]` fixes a tile.
 - **Registration.** `services.AddMetalProvider(o => ...)`; `AddSharplightProviders()` registers Metal, Vulkan, CPU in that order,
   so discovery, the CLI and Studio prefer Metal on Apple silicon; MoltenVK is the fallback only where an app bundles it (#661). Off macOS, or without a
   suitable GPU, the provider reports itself unavailable. Studio lists both devices of the same GPU but splits a model only over

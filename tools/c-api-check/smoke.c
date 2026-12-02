@@ -4,6 +4,9 @@
  * model, it is prepared, loaded, cancelled, asked (chat, warm-up, streaming, concurrent requests) and unloaded on DEVICE (default "auto"); needs no GPU.
  * The model's options are context 512, 2 slots, 1024 KV tokens q8_0; SHARPLIGHT_SMOKE_CONTEXT / SHARPLIGHT_SMOKE_KV_TOKENS change the first and
  * the last (a customer's configuration, #684), SHARPLIGHT_SMOKE_NO_PREPARE=1 skips the prepares that complete, so the load is cold.
+ * SHARPLIGHT_SMOKE_SMAPS=<prefix> writes the process memory at each step (Linux: /proc/self/smaps; macOS: footprint parts, malloc zones,
+ * dirty pages per VM region tag, #809), SHARPLIGHT_SMOKE_SETTLE_MS=<ms> measures the unloaded process again after that long (Metal frees
+ * an unloaded model's GPU memory asynchronously, within a few seconds).
  */
 #if defined(__APPLE__)
 #define _DARWIN_C_SOURCE
@@ -26,6 +29,8 @@
 #endif
 #if defined(__APPLE__)
 #include <mach/mach.h>
+#include <mach/mach_vm.h>
+#include <malloc/malloc.h>
 #endif
 
 #include "sharplight.h"
@@ -240,6 +245,80 @@ static void dump_smaps(const char *label) {
     }
     if (out != NULL) {
         fclose(out);
+    }
+#elif defined(__APPLE__)
+    /* macOS (#809): the footprint's parts, the malloc zones and the dirty / swapped pages of each VM region tag. */
+    const char *prefix = getenv("SHARPLIGHT_SMOKE_SMAPS");
+    if (prefix == NULL || prefix[0] == '\0') {
+        return;
+    }
+    char path[4096];
+    snprintf(path, sizeof(path), "%s-%s.txt", prefix, label);
+    FILE *out = fopen(path, "w");
+    if (out == NULL) {
+        return;
+    }
+    task_vm_info_data_t info;
+    mach_msg_type_number_t count = TASK_VM_INFO_COUNT;
+    if (task_info(mach_task_self(), TASK_VM_INFO, (task_info_t)&info, &count) == KERN_SUCCESS) {
+        fprintf(out, "phys_footprint %llu MiB, internal %llu, compressed %llu, external %llu, reusable %llu, purgeable volatile %llu, "
+                     "ledger graphics %llu (compressed %llu), media %llu, neural %llu, page size %d\n",
+                (unsigned long long)(info.phys_footprint >> 20), (unsigned long long)(info.internal >> 20), (unsigned long long)(info.compressed >> 20),
+                (unsigned long long)(info.external >> 20), (unsigned long long)(info.reusable >> 20),
+                (unsigned long long)(info.purgeable_volatile_resident >> 20), (unsigned long long)(info.ledger_tag_graphics_footprint >> 20),
+                (unsigned long long)(info.ledger_tag_graphics_footprint_compressed >> 20), (unsigned long long)(info.ledger_tag_media_footprint >> 20),
+                (unsigned long long)(info.ledger_tag_neural_footprint >> 20), info.page_size);
+    }
+    vm_address_t *zones;
+    unsigned zone_count;
+    if (malloc_get_all_zones(mach_task_self(), NULL, &zones, &zone_count) == KERN_SUCCESS) {
+        for (unsigned i = 0; i < zone_count; i++) {
+            malloc_zone_t *zone = (malloc_zone_t *)zones[i];
+            malloc_statistics_t stats;
+            malloc_zone_statistics(zone, &stats);
+            fprintf(out, "zone %s: %u blocks, in use %zu MiB, allocated %zu MiB, max %zu MiB\n", zone->zone_name ? zone->zone_name : "?",
+                    stats.blocks_in_use, stats.size_in_use >> 20, stats.size_allocated >> 20, stats.max_size_in_use >> 20);
+        }
+    }
+    /* Dirty + swapped pages per user tag (vmmap's region types; 1-12 malloc, 30 IOKit, 82 IOAccelerator, ...). */
+    uint64_t dirty[256] = {0}, swapped[256] = {0}, resident[256] = {0};
+    mach_vm_address_t address = 0;
+    for (;;) {
+        mach_vm_size_t size = 0;
+        natural_t depth = 1;
+        vm_region_submap_info_data_64_t region;
+        mach_msg_type_number_t region_count = VM_REGION_SUBMAP_INFO_COUNT_64;
+        if (mach_vm_region_recurse(mach_task_self(), &address, &size, &depth, (vm_region_recurse_info_t)&region, &region_count) != KERN_SUCCESS) {
+            break;
+        }
+        if (region.is_submap) {
+            address += size;
+            continue;
+        }
+        unsigned tag = region.user_tag & 255;
+        dirty[tag] += (uint64_t)region.pages_dirtied * (uint64_t)vm_page_size;
+        swapped[tag] += (uint64_t)region.pages_swapped_out * (uint64_t)vm_page_size;
+        resident[tag] += (uint64_t)region.pages_resident * (uint64_t)vm_page_size;
+        address += size;
+    }
+    for (int tag = 0; tag < 256; tag++) {
+        if (dirty[tag] + swapped[tag] >= (1u << 20)) {
+            fprintf(out, "tag %d: dirty %llu MiB, swapped %llu MiB, resident %llu MiB\n", tag, (unsigned long long)(dirty[tag] >> 20),
+                    (unsigned long long)(swapped[tag] >> 20), (unsigned long long)(resident[tag] >> 20));
+        }
+    }
+    fclose(out);
+    /* SHARPLIGHT_SMOKE_PAUSE=<label>: wait here for a debugger / heap(1) until the file <prefix>-go exists. */
+    const char *pause = getenv("SHARPLIGHT_SMOKE_PAUSE");
+    if (pause != NULL && strcmp(pause, label) == 0) {
+        snprintf(path, sizeof(path), "%s-go", prefix);
+        fprintf(stdout, "paused at %s (pid %d): touch %s\n", label, (int)getpid(), path);
+        fflush(stdout);
+        FILE *go;
+        while ((go = fopen(path, "r")) == NULL) {
+            sleep_ms(200);
+        }
+        fclose(go);
     }
 #else
     (void)label;
@@ -711,6 +790,7 @@ static void check_model(sharplight_engine *engine, const char *path, const char 
     printf("loaded on %s: %llu MiB resident (estimated %llu), process resident %ld MiB%s\n", info->device_id,
            (unsigned long long)(info->resident_bytes >> 20), (unsigned long long)(info->estimated_bytes >> 20), resident_mib(), footprint_text());
     sharplight_free(info);
+    dump_smaps("loaded");
     sharplight_load_statistics *statistics;
     EXPECT(sharplight_model_get_load_statistics(model, NULL, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
     EXPECT(sharplight_model_get_load_statistics(model, &statistics, &error), SHARPLIGHT_OK);
@@ -749,6 +829,11 @@ static void check_model(sharplight_engine *engine, const char *path, const char 
     EXPECT(sharplight_model_unload(model, 0, &error), SHARPLIGHT_OK);
     printf("unloaded: process resident %ld MiB%s\n", resident_mib(), footprint_text());
     dump_smaps("unloaded");
+    if (env_int("SHARPLIGHT_SMOKE_SETTLE_MS", 0) > 0) {
+        sleep_ms((unsigned)env_int("SHARPLIGHT_SMOKE_SETTLE_MS", 0));
+        printf("unloaded, %d ms later: process resident %ld MiB%s\n", env_int("SHARPLIGHT_SMOKE_SETTLE_MS", 0), resident_mib(), footprint_text());
+        dump_smaps("unloaded-settled");
+    }
     EXPECT(sharplight_model_load(model, NULL, &error), SHARPLIGHT_OK);
     expect_state(model, SHARPLIGHT_MODEL_LOADED);
     /* The engine's destruction unloads and destroys it. */

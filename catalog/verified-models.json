@@ -32274,6 +32274,162 @@
       ]
     },
     {
+      "id": "colmodernvbert",
+      "name": "ColModernVBERT",
+      "kind": "multi-vector-embedding",
+      "family": "ColPali",
+      "architecture": "modernvbert",
+      "level": "verified",
+      "license": "mit",
+      "gated": false,
+      "publisher": {
+        "name": "ModernVBERT",
+        "countryOfOrigin": "FR",
+        "url": "https://huggingface.co/ModernVBERT"
+      },
+      "tags": [
+        "vision"
+      ],
+      "variants": [
+        {
+          "id": "f32-safetensors",
+          "label": "F32 safetensors",
+          "format": "safetensors",
+          "quantization": "F32",
+          "recommended": true,
+          "memoryBytes": 1562820656,
+          "companions": [],
+          "repository": "ModernVBERT/colmodernvbert-merged",
+          "revision": "a8b921f15ec3c8ba4264d40e1dbd7d77ea1336f0",
+          "include": [
+            "config.json",
+            "model.safetensors",
+            "1_Dense/*",
+            "2_Normalize/*",
+            "3_MultiVectorMask/*",
+            "modules.json",
+            "config_sentence_transformers.json",
+            "preprocessor_config.json",
+            "processor_config.json",
+            "sentence_bert_config.json",
+            "special_tokens_map.json",
+            "tokenizer.json",
+            "tokenizer_config.json",
+            "chat_template.jinja",
+            "additional_chat_templates/*"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "config.json",
+              "size": 2633,
+              "gitOid": "076e5064413280e66afc2003d8fcea574665db01"
+            },
+            {
+              "path": "model.safetensors",
+              "size": 1008447392,
+              "sha256": "fb3658a092dd13eef3561612a31794041c9fa9162246c8e5b957fcd082f469d5"
+            },
+            {
+              "path": "1_Dense/config.json",
+              "size": 251,
+              "gitOid": "1357c8a8ba97eed91b0eefd05dca64c85de6c56b"
+            },
+            {
+              "path": "1_Dense/model.safetensors",
+              "size": 393888,
+              "sha256": "e7ec5433ad5f7366368a1fdecb0245e9948f2b7ab4a60ceefe20413d8fddb6ce"
+            },
+            {
+              "path": "2_Normalize/config.json",
+              "size": 94,
+              "gitOid": "128866345ee114a2bff71c4cceaafd5429b24ef6"
+            },
+            {
+              "path": "3_MultiVectorMask/config.json",
+              "size": 29,
+              "gitOid": "563f8ecfcaabd72b805310fcc757c992a3de6ff8"
+            },
+            {
+              "path": "modules.json",
+              "size": 580,
+              "gitOid": "a036f5b804e5ab3cae4fcdcc624c42ca85026535"
+            },
+            {
+              "path": "config_sentence_transformers.json",
+              "size": 245,
+              "gitOid": "7f98bdaa4b1a4ea2d8445837d36f58378a8079d1"
+            },
+            {
+              "path": "preprocessor_config.json",
+              "size": 486,
+              "gitOid": "893236748032d4bf033823d6a4a0d62b78b6bc0e"
+            },
+            {
+              "path": "processor_config.json",
+              "size": 68,
+              "gitOid": "b3b1deadd0e6e18c2070fdb0c29074892ea58ffe"
+            },
+            {
+              "path": "sentence_bert_config.json",
+              "size": 757,
+              "gitOid": "6144a4db87a5da9c19eb5709ec6d8159012b0b19"
+            },
+            {
+              "path": "special_tokens_map.json",
+              "size": 1183,
+              "gitOid": "02ab167d19fa8687bcdd1249a5ac23f091294ac6"
+            },
+            {
+              "path": "tokenizer.json",
+              "size": 3590798,
+              "gitOid": "54f95e225a0669036e2a1fea620feee5935fbcb1"
+            },
+            {
+              "path": "tokenizer_config.json",
+              "size": 28256,
+              "gitOid": "80e3dbb2dc280b69300fdc970c55e3b1dc071cc1"
+            },
+            {
+              "path": "chat_template.jinja",
+              "size": 408,
+              "gitOid": "4fc552e724fa879e093e8848ed32f6c294cb24eb"
+            },
+            {
+              "path": "additional_chat_templates/sentence_transformers.jinja",
+              "size": 987,
+              "gitOid": "169ed9371bfef65bb89690c073b3a915620fd89f"
+            }
+          ]
+        }
+      ],
+      "companions": [],
+      "verification": {
+        "reference": "transformers",
+        "summary": "4 pages x 4 queries \u002B text documents: token ids identical to transformers (colmodernvbert, f32), query and page vectors min cosine 1.000000 (CPU, GPU F32 products, .slm) / 0.99992 (GPU default F16 products, mean 0.999998), MaxSim within 0.017, each query ranks its own page first (CPU, Vulkan, CUDA, .slm)",
+        "providers": [
+          "CPU",
+          "Vulkan",
+          "CUDA"
+        ],
+        "date": "2026-12-02",
+        "tests": [
+          "Sharplight.Embeddings.Tests.VisualRetrievalTests"
+        ]
+      },
+      "notes": "Late interaction over page images on a 250M ModernBERT \u002B SigLIP model (pages resized to 2048 px, up to 17 Idefics3 tiles of 64 vectors of 128 floats, about 1150 per page). Studio\u0027s Search page and /v1/embeddings, /v1/multi-vector.",
+      "doc": [
+        {
+          "section": "1.5",
+          "cells": {
+            "model": "ColModernVBERT (page images)",
+            "repositories": "ModernVBERT/colmodernvbert-merged",
+            "formats": "safetensors"
+          }
+        }
+      ]
+    },
+    {
       "id": "tomoro-colqwen3-embed-4b",
       "name": "Tomoro ColQwen3 Embed 4B",
       "kind": "multi-vector-embedding",
@@ -32382,17 +32538,18 @@
       "companions": [],
       "verification": {
         "reference": "transformers",
-        "summary": "4 pages x 4 queries: token ids identical to the remote code rebuilt on transformers\u0027 Qwen3VLModel (f32, M-RoPE), query vectors cosine 1.000000, page vectors mean cosine 1.000000 (CPU, F32 products) / 0.999981 (CUDA default), MaxSim within 0.003, each query ranks its own page first (CPU, CUDA, .slm)",
+        "summary": "4 pages x 4 queries: token ids identical to the remote code rebuilt on transformers\u0027 Qwen3VLModel (f32, M-RoPE), query vectors cosine 1.000000, page vectors mean cosine 1.000000 (CPU, F32 products) / 0.999981 (CUDA default) / 0.999978 (Vulkan default), MaxSim within 0.003, each query ranks its own page first (CPU, CUDA, Vulkan, .slm)",
         "providers": [
           "CPU",
-          "CUDA"
+          "CUDA",
+          "Vulkan"
         ],
-        "date": "2026-12-01",
+        "date": "2026-12-02",
         "tests": [
           "Sharplight.Embeddings.Tests.VisualRetrievalTests"
         ]
       },
-      "notes": "Late interaction over page images (up to 1280 vectors of 320 floats per page) on Qwen3-VL 4B with its DeepStack tower; remote-code colqwen3 read without running it. Vulkan not yet checked. Studio\u0027s Search page and /v1/embeddings, /v1/multi-vector.",
+      "notes": "Late interaction over page images (up to 1280 vectors of 320 floats per page) on Qwen3-VL 4B with its DeepStack tower; remote-code colqwen3 read without running it. Studio\u0027s Search page and /v1/embeddings, /v1/multi-vector.",
       "doc": [
         {
           "section": "1.5",
@@ -32544,12 +32701,13 @@
       "companions": [],
       "verification": {
         "reference": "sentence-transformers",
-        "summary": "4 pages x 4 queries: token ids identical to sentence-transformers 6.3 (MultiVectorEncoder, f32), query vectors cosine 1.000000, page vectors mean cosine 0.999992 (CPU, F32 products) / 0.999872 (CUDA default), MaxSim within 0.008, each query ranks its own page first (CPU, CUDA, .slm)",
+        "summary": "4 pages x 4 queries: token ids identical to sentence-transformers 6.3 (MultiVectorEncoder, f32), query vectors cosine 1.000000, page vectors mean cosine 0.999992 (CPU, F32 products) / 0.999872 (CUDA default) / 0.999889 (Vulkan default), MaxSim within 0.016, each query ranks its own page first (CPU, CUDA, Vulkan, .slm)",
         "providers": [
           "CPU",
-          "CUDA"
+          "CUDA",
+          "Vulkan"
         ],
-        "date": "2026-12-01",
+        "date": "2026-12-02",
         "tests": [
           "Sharplight.Embeddings.Tests.VisualRetrievalTests"
         ]

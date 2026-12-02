@@ -142,7 +142,64 @@ public sealed partial class GraphLowerer
         variants.Add(N <= 2048 && K >= 1024
             ? new KernelVariant(b => rows(b) <= MatvecMaxRows, lib("matvec_sk", m), b => new Grid((uint)N))
             : new KernelVariant(b => rows(b) <= MatvecMaxRows, lib("matvec", m), b => new Grid(Grid.Div(N, 4))));
+        if (UseFewRowMma(K))
+        {
+            variants.Insert(variants.Count - 1, FewRowMma(lib, m, N, K, rows, dual, type));
+        }
+
         return variants;
+    }
+
+    /// <summary>
+    /// Metal steps of <see cref="FewRowMmaMinRows"/> to 8 rows of x run <c>matvec_mma</c> (#825): 8x8 f32 simdgroup matrices over 8 x 8-row tiles,
+    /// which dequantize each weight once for every row of x instead of the f32 matvec's per-row loads. Needs simdgroup matrices
+    /// (<see cref="DeviceFeatures.MatrixF16Small"/>, which every Apple GPU with them also has in f32) and K % 64 == 0.
+    /// <c>SHARPLIGHT_MV_MMA=0</c> keeps the f32 matvec.
+    /// </summary>
+    private bool UseFewRowMma(long k)
+        => _opt.Target == ShaderTarget.Metal && _opt.Has(DeviceFeatures.MatrixF16Small) && k % 64 == 0 && DiagnosticSwitches.FewRowMma;
+
+    /// <summary>
+    /// Fewest rows of x that <c>matvec_mma</c> serves (<c>SHARPLIGHT_MV_MMA_MIN_ROWS</c>): 3, but 4 for Q4_0, whose f32 matvec is still 2 %
+    /// faster at 3 rows (Gemma 4 12B QAT step 59.8 against 60.9 ms on the M6; Q4_K: 42.5 against 40.3 ms). Two rows stay on the integer-dot matvec
+    /// (Llama-3.1-8B Q4_K_M: 35.9 ms there, 39.7 ms here; Qwen3-0.6B would gain 4.70 → 4.42 ms).
+    /// </summary>
+    private static long FewRowMmaMinRows(DataType type) => DiagnosticSwitches.FewRowMmaMinRows ?? (type == DataType.Q4_0 ? 4 : 3);
+
+    /// <summary>
+    /// The few-row MMA variant: SIMD-groups per workgroup (K split) as llama.cpp's <c>kernel_mul_mv_mma</c> picks them: 8 above 6144 weight
+    /// rows, 16 up to it (llama.cpp: 32 up to 64 rows, when the pipeline allows 1024 threads; here at most 512), never more than the K chunks. 8-row weight tiles per workgroup: 2 for single matrices, 1 for pairs
+    /// (two matrices), fewer while the tiles would leave fewer than 128 workgroups (llama.cpp takes up to 4; on the M6, Llama-3.1-8B Q4_K_M at
+    /// 8 rows, 4 tiles: 45.5 ms per step, these: 42.4 ms; <c>SHARPLIGHT_MV_MACROS=MM_NSG=n,MM_NT=n</c> overrides both).
+    /// </summary>
+    private KernelVariant FewRowMma(Func<string, Dictionary<string, string>, CompiledKernel> lib, Dictionary<string, string> m, long N, long K,
+        Func<Bindings, long> rows, bool dual, DataType type)
+    {
+        int nsg = N <= 6144 ? 16 : 8;
+        while (nsg > 1 && nsg > K / 64)
+        {
+            nsg /= 2;
+        }
+
+        long ntLimit = Math.Min(16384 / (nsg * 256), N / (128 * 8));
+        int nt = dual ? 1 : 2;
+        while (nt > 1 && nt > ntLimit)
+        {
+            nt /= 2;
+        }
+
+        var macros = new Dictionary<string, string>(m)
+        {
+            ["MM_NSG"] = nsg.ToString(CultureInfo.InvariantCulture), ["MM_NT"] = nt.ToString(CultureInfo.InvariantCulture), ["KERNEL_MATVEC_MMA"] = "1",
+        };
+        foreach (var (key, value) in DiagnosticSwitches.MatvecExtraMacros)
+        {
+            macros[key] = value;
+        }
+
+        long perGroup = 8 * long.Parse(macros["MM_NT"], CultureInfo.InvariantCulture);
+        long minRows = FewRowMmaMinRows(type);
+        return new KernelVariant(b => rows(b) >= minRows && rows(b) <= MatvecMaxRows, lib("matvec_mma", macros), b => new Grid(Grid.Div(N, perGroup)));
     }
 
     /// <summary>Subgroups per output row of the single-row split-K matvec (<c>MV_SK_SG</c> in <c>matvec_sk</c>).</summary>

@@ -148,8 +148,9 @@ public class TaskLoadOptions
     internal long? PlacementReservePerSegment() => PlacementOptions.ReservePerSegmentOverride() ?? ReservePerSegment;
 
     /// <summary>
-    /// Whether single-row products on Q8_0 weights keep f32 activations (true) or take the integer-dot matvec on 8-bit activations
-    /// (false); null (default) leaves it to the backend: int-dot on Vulkan, f32 on CUDA (see <see cref="CompileOptions.ExactSingleRowActivations"/>).
+    /// Whether single-row products on Q8_0 weights (on Metal: on every integer-dot format) keep f32 activations (true) or take the integer-dot
+    /// matvec on 8-bit activations (false); null (default) leaves it to the backend: int-dot on Vulkan, f32 on CUDA and Metal (see
+    /// <see cref="CompileOptions.ExactSingleRowActivations"/>).
     /// </summary>
     public bool? ExactSingleRowActivations { get; set; }
 

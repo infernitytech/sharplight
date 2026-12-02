@@ -9,6 +9,13 @@ namespace Sharplight.Native;
 /// <c>malloc_trim</c> does not shrink them. The NVIDIA Vulkan driver's and Slang's compile threads leave such tops in dozens of arenas,
 /// so after a prepare and an unload about 450 MiB that malloc counts as free stayed resident. A fixed threshold keeps them trimmed.
 /// </summary>
+/// <remarks>
+/// macOS (#809): the default allocator of current releases (xzone malloc) hands freed spans to the kernel's deferred-reclaim ring
+/// and keeps them in the process footprint until the system runs short of memory; <c>malloc_zone_pressure_relief</c> returns nothing
+/// there and no other call flushes it. After a Metal prepare that is ~530 MiB of freed Slang and compiler memory. Only the process
+/// environment changes it, read when the process starts: <c>MallocSpaceEfficient=1</c> (or <c>MallocLargeCache=0</c>). The library
+/// cannot set it for its host, so it reports which policy is in effect.
+/// </remarks>
 internal static partial class NativeHeapPolicy
 {
     /// <summary>The trim threshold the engine sets: glibc's own default, which the dynamic threshold would otherwise raise.</summary>
@@ -27,6 +34,11 @@ internal static partial class NativeHeapPolicy
 
     private static string Decide()
     {
+        if (OperatingSystem.IsMacOS() || OperatingSystem.IsMacCatalyst())
+        {
+            return DescribeMacOS(Environment.GetEnvironmentVariable);
+        }
+
         if (!OperatingSystem.IsLinux())
         {
             return "native heap: the system's policy";
@@ -62,6 +74,26 @@ internal static partial class NativeHeapPolicy
             return "native heap: no mallopt";
         }
     }
+
+    /// <summary>The macOS log line: whether the process environment lets malloc return freed memory (#809).</summary>
+    /// <param name="variable">Reads an environment variable.</param>
+    internal static string DescribeMacOS(Func<string, string?> variable)
+    {
+        if (IsOne(variable("MallocSpaceEfficient")))
+        {
+            return "native heap: MallocSpaceEfficient=1 (freed memory goes back to macOS)";
+        }
+
+        if (variable("MallocLargeCache")?.Trim() == "0")
+        {
+            return "native heap: MallocLargeCache=0 (freed memory goes back to macOS)";
+        }
+
+        return "native heap: macOS malloc keeps freed memory until the system needs it (after a Metal prepare ~500 MiB of the footprint); "
+            + "start the process with MallocSpaceEfficient=1 to return it";
+    }
+
+    private static bool IsOne(string? value) => value?.Trim() == "1";
 
     private static bool HostChoseThreshold()
     {

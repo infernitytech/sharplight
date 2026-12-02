@@ -175,7 +175,7 @@ public sealed partial class GraphLowerer
         }
         var scaledOut = ScaledOutputFor(output, y, w.Shape[0], OG);
         string label = $"{name} {form.Parts switch { 4 => hiOnly ? "scaled-f16" : "split-f16", 3 => "bf16x6", 2 => "bf16x3", _ => "f16" }} cm{(second is null ? "" : " parts")}"
-                       + (scaledOut is null ? "" : scaledOut.Value.Only ? " scaled out only" : " +scaled out");
+                       + ChannelsLastOutputLabel(scaledOut);
         EmitConvMatrix(label, nodes, "conv_cm.slang", "conv_cm", macros, epilogue, x, weightArgs, scaleArgs, scaleReads, bias, y, G, OG, HW, K, bound,
             tileRows, form.TileColumns, form.TileK, scaledOut: scaledOut is { } so ? (so.X, so.Exponents) : null, scaledOnly: scaledOut is { Only: true });
         return true;
@@ -194,7 +194,7 @@ public sealed partial class GraphLowerer
     private void EmitConvMatrix(string label, Node[] nodes, string file, string entry, List<(string, object)> macros, ConvEpilogueCode? epilogue,
         TensorRef x, TensorRef w, KernelArg[] extraArgs, TensorRef[] extraReads, TensorRef? bias, TensorRef y, long G, long OG, long HW, long K, long bound,
         long tileRows, long tileColumns, long tileK = ConvMatrixTileK, bool linearTiles = false, long smallSplitOutputs = 0,
-        (TensorRef X, TensorRef Exponents)? scaledOut = null, bool scaledOnly = false)
+        (TensorRef X, TensorRef? Exponents)? scaledOut = null, bool scaledOnly = false)
     {
         long O = G * OG;
         Func<long, (int Split, long Kps)> choose = batch => ChooseConvMatrixSplit(batch, OG, G, HW, K, tileRows, tileColumns, tileK, smallSplitOutputs);
@@ -205,9 +205,9 @@ public sealed partial class GraphLowerer
         // A batch-strided concatenation slice (PlanConcatSlices): only the kernel that stores y adds the gap (the workspace is dense).
         (string, object)[] gap = ConvOutputGap(y) is var yGap and > 0 ? [("Y_GAP", yGap)] : [];
         var kernelMacros = macros.Append(("HAS_BIAS", bias is not null && !useWorkspace)).Concat(useWorkspace ? [] : gap).ToList();
-        (string, object)[] scaledMacro = scaledOut is { } layout ? [("YS", true), ("YS_ONLY", scaledOnly), .. ScaledOutputLayout(layout.X, layout.Exponents, O)] : [];
-        KernelArg[] scaledArgs = scaledOut is { } so ? [Pointer(so.X), Pointer(so.Exponents)] : [];
-        TensorRef[] scaledWrites = scaledOut is { } sw ? [sw.X, sw.Exponents] : [];
+        (string, object)[] scaledMacro = scaledOut is { } layout ? ChannelsLastOutputMacros((layout.X, layout.Exponents, scaledOnly), O) : [];
+        TensorRef[] scaledWrites = scaledOut is { } sw ? ChannelsLastOutputTensors(sw.X, sw.Exponents) : [];
+        KernelArg[] scaledArgs = [.. scaledWrites.Select(t => (KernelArg)Pointer(t))];
         if (!useWorkspace)
         {
             kernelMacros.AddRange(scaledMacro);
