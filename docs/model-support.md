@@ -3536,7 +3536,8 @@ host, decoding latent frame by latent frame with the causal caches carried betwe
 | LTX-Video 13B (0.9.7 / 0.9.8, dev and distilled) as single files | transformer GGUF (QuantStack) or original-name safetensors, the stand-alone VAE file (`AuxiliaryRoles.Vae`), T5 from an LTX-Video diffusers folder (`AuxiliaryRoles.TextEncoder`) | **supported** (original names mapped as diffusers' single-file conversion; Lightricks' causal RoPE frame coordinates and masked T5, as diffusers' condition pipeline; distilled files (by name): the 8-step distilled schedule without guidance) | 0.9.8 distilled Q4_K_M below |
 | CogVideoX 2B, 5B (text-to-video) | diffusers folder (THUDM/CogVideoX-2b, -5b; the T5 tokenizer as a bare `spiece.model`) | **supported** (expert AdaLN over the 226 T5 rows and the 2×2 video patches, 2B sinusoidal 3-D positions, 5B 3-D RoPE; the causal VAE decoded in diffusers' batches of 2 latent frames; CogVideoX DDIM (default) and DPM-Solver on the SNR-shifted zero-terminal-SNR v-prediction schedule; multiples of 16, frames 1 + 4k) | tiny 2b / 5b pipelines; 2B and 5B below |
 | Mochi 1 preview (10B, text-to-video) | diffusers folder (genmo/mochi-1-preview; plain f32 or the `bf16` variant files, the plain ones preferred when both are present) | **supported** (asymmetric joint-attention DiT over the masked T5-XXL rows (256) and 2×2 video patches with learned per-head RoPE, attention-pooled prompt conditioning; the strictly causal VAE decoded latent frame by latent frame; Euler on the linear-quadratic levels with inverted σ; multiples of 16, frames 1 + 6k) | tiny pipeline (CPU); real model pending (#824) |
-| HunyuanVideo image-to-video, HunyuanVideo 1.5, LTX-Video 0.9.1 (noise-injecting decoder), LTX-Video image / video conditioning and the latent upsamplers, CogVideoX image-to-video and 1.5 (#765) | - | missing (LTX 0.9.1's decoder, CogVideoX 1.5 and image-to-video are rejected by name) | |
+| CogVideoX-5b-I2V, CogVideoX 1.5 (5B text-to-video and I2V) (#765) | diffusers folder (THUDM/CogVideoX-5b-I2V, THUDM/CogVideoX1.5-5B, -5B-I2V) | **supported** (I2V: the start image's VAE latents (posterior mean) as latent frame 0 of 16 extra input channels, zeros after it; 5b-I2V's learned position table at 720×480 / 49 frames, the sinusoidal table at other frame counts, other sizes refused as in diffusers; 1.5: patches of 2 latent frames, odd latent frame counts denoised with one leading frame that is dropped before decoding, RoPE on the integer grid, 81 frames at 16 fps, 1360×768 by default; 1.5 I2V: the offset embedding of ofs 2, start-image latents divided by the scaling factor) | tiny 5b-i2v / 1.5 / 1.5-i2v pipelines; real checkpoints: #826 |
+| HunyuanVideo image-to-video, HunyuanVideo 1.5, LTX-Video 0.9.1 (noise-injecting decoder), LTX-Video image / video conditioning and the latent upsamplers | - | missing (LTX 0.9.1's decoder is rejected by name) | |
 
 Design notes:
 
@@ -3585,6 +3586,17 @@ Design notes:
   float64 ᾱ with the SNR shift `ᾱ / (s + (1 − s) ᾱ)` (`NoiseSchedule.SnrShiftScale`, 3 for the 2B) before the zero-terminal-SNR rescale;
   the generic DDIM's ε form is undefined at the zero-SNR first timestep. The releases ship the T5 tokenizer as `spiece.model` only:
   `HfTokenizerTranslator` converts it as transformers' `T5Converter` does (unigram vocabulary plus 100 `<extra_id_*>` tokens).
+- CogVideoX image-to-video and 1.5 (#765): image-to-video folders (transformer `in_channels` = 2 × `out_channels`) also import
+  `vae.encoder.*`, each causal kernel with its time taps summed (`Conv3dKernels.SumTimeTaps`: on one frame every tap sees that frame), so
+  the `vae_encode` graph (`CogVideoXVaeGraphBuilder.BuildEncoder`) is a 2-D network returning the scaled posterior mean (divided by the
+  scaling factor with `invert_scale_latents`, CogVideoX 1.5). The pipeline appends it as latent frame 0 of the condition channels, zeros
+  after it (`VideoConfigKeys.ImageLatentConcat`); diffusers samples the posterior with the pipeline's generator, the engine takes the mean.
+  The learned position table (`patch_embed.pos_embedding`, f64 in diffusers' own saves, converted to f32) covers text and video rows;
+  diffusers recomputes the sinusoidal table at other frame counts and refuses other sizes, and so does the adapter. CogVideoX 1.5's
+  temporal patches: the transformer's Linear patch embedding over (C, 2, 2, 2) and the matching unpatchify are two rank-6 / rank-4
+  transposes each; `VideoConfigKeys.TemporalPatchSize` makes the pipeline denoise ⌈T / 2⌉ · 2 latent frames (the frames dimension stays
+  T, the video's latent frames) and drop the leading extra frame before decoding, as diffusers does. In the 1.5 I2V pipeline that
+  leading frame is the one carrying the start image (diffusers' padding order), so the image conditions through attention only.
 - Mochi 1 (#764): `MochiFolder` → `MochiAdapter`. The transformer (`MochiTransformerGraphBuilder`) keeps a 3072-wide video stream and a
   1536-wide caption stream (the T5 states projected by `caption_proj`); each block modulates both from SiLU(timestep embedding + attention
   pool of the prompt's T5 states) with RMS norms scaled by 1 + s, RMS-normalizes the attention and feed-forward outputs before the tanh gates,
@@ -3660,6 +3672,12 @@ tools/make-cogvideox-references.py, tools/make-tiny-mochi.py, tools/make-mochi-r
 - Tiny random CogVideoX pipelines (`~/models/video/tiny-random-cogvideox/{2b,5b}`, tools/make-tiny-cogvideox.py, `TinyCogVideoXTests`):
   tokenizer ids (spiece.model only), T5 states, transformer and the streamed VAE decode of 5 (3 + 2) and 4 (2 + 2) latent frames within
   1e-4 relative RMS of diffusers, 4-step DDIM text-to-video with guidance 6 and a negative prompt above 40 dB in every frame, CPU and Vulkan.
+- #765 variants (`--variant 5b-i2v|1.5|1.5-i2v`, artifact `models/cogvideox-tiny-i2v-15-issue-765.tar.gz`): the same checks plus the
+  learned table at the sample frame count and the sinusoidal one at 4 latent frames (5b-i2v), the single-image VAE encode, and
+  image-to-video / 1.5 runs (5 latent frames denoised as 6) above 40 dB per frame; CPU (all pass) and Vulkan on the Mac mini's MoltenVK
+  (transformer, encode and every video run pass; the VAE decode graph check misses 1e-4 nondeterministically on MoltenVK for the old 2b / 5b
+  variants too, 1.1e-4 to 1.8e-3: #827). `CogVideoXTests` takes the real 5b-I2V / 1.5 / 1.5-I2V folders and their references; dry-run on
+  the tiny folders (MoltenVK Vulkan): graphs 2e-7 to 3e-6, videos ≥ 52 dB.
 - CogVideoX-2B (fp16 files) against diffusers f32 on CUDA (TF32 off; tools/make-cogvideox-references.py, `CogVideoXTests`), 720×480,
   49 frames, 20 DDIM steps, guidance 6, the same initial latents: token ids equal; T5 states 1.6e-5 (Vulkan) / 6.8e-3 (CUDA: its native
   f16 prompt GEMM rounds T5-XXL's large activations; 2.0e-5 with `MatrixPrecision.Full`), transformer 1.5e-4 / 1.8e-4 relative RMS;

@@ -3,6 +3,7 @@ using Sharplight.Architectures;
 using Sharplight.Imaging;
 using Sharplight.Models;
 using Sharplight.Tasks;
+using Sharplight.Vision;
 using Sharplight.VideoGeneration;
 
 namespace Sharplight.ImageGeneration.Tests;
@@ -11,7 +12,9 @@ namespace Sharplight.ImageGeneration.Tests;
 /// The tiny random CogVideoX pipelines (tools/make-tiny-cogvideox.py): the spiece.model-only T5 tokenizer, the unmasked T5 conditioning,
 /// the transformer (variant "2b": sinusoidal 3-D positions; "5b": 3-D RoPE on the crop region of the base grid), the causal VAE decoder
 /// streamed in batches of two latent frames (odd and even frame counts) and a whole text-to-video run (CogVideoX DDIM) against diffusers,
-/// on the CPU and on Vulkan.
+/// on the CPU and on Vulkan. Variant "5b-i2v" (CogVideoX-5b-I2V: learned positions, the sinusoidal table at another frame count, the
+/// start image's latents concatenated) adds the single-image VAE encoder and an image-to-video run; "1.5" (temporal patches: 5 latent
+/// frames denoised as 6, the leading one dropped) and "1.5-i2v" (plus the offset embedding and the inverted latent scale) likewise.
 /// </summary>
 public sealed class TinyCogVideoXTests
 {
@@ -32,8 +35,10 @@ public sealed class TinyCogVideoXTests
         var data = new TheoryData<string, string>();
         foreach (string device in new[] { "cpu", "vulkan" })
         {
-            data.Add(device, "2b");
-            data.Add(device, "5b");
+            foreach (string variant in (string[])["2b", "5b", "5b-i2v", "1.5", "1.5-i2v"])
+            {
+                data.Add(device, variant);
+            }
         }
 
         return data;
@@ -78,6 +83,25 @@ public sealed class TinyCogVideoXTests
             (VideoDiffusionGraphs.Context, Tensor(variant, "transformer_context")));
         var (transformerMax, transformerRms) = Env.Compare(prediction, Tensor(variant, "transformer_out"));
         Assert.True(transformerRms < 1e-4, $"transformer: max {transformerMax}, relative RMS {transformerRms}");
+        if (index.TryGetProperty("short_frames", out var shortFrames))
+        {
+            // Learned positions apply at the sample frame count only; other counts take the sinusoidal table.
+            var shortPrediction = GraphRunner.Run(model, ModelComponentRoles.Transformer, VideoDiffusionGraphs.Denoise, VideoDiffusionGraphs.Prediction, 0,
+                Dimensions(index, shortFrames.GetInt32()),
+                (VideoDiffusionGraphs.Latent, Tensor(variant, "transformer_short_latent")),
+                (VideoDiffusionGraphs.Timestep, Tensor(variant, "transformer_timestep")),
+                (VideoDiffusionGraphs.Context, Tensor(variant, "transformer_context")));
+            var (shortMax, shortRms) = Env.Compare(shortPrediction, Tensor(variant, "transformer_short_out"));
+            Assert.True(shortRms < 1e-4, $"transformer at {shortFrames} latent frames: max {shortMax}, relative RMS {shortRms}");
+        }
+
+        if (ImageToVideo(variant))
+        {
+            var encoded = GraphRunner.Run(model, ModelComponentRoles.Vae, VideoDiffusionGraphs.VaeEncode, VideoDiffusionGraphs.Latent, 0, dims,
+                (VideoDiffusionGraphs.Image, ImagePlanes(variant, index)));
+            var (encodeMax, encodeRms) = Env.Compare(encoded, Tensor(variant, "image_latent"));
+            Assert.True(encodeRms < 1e-4, $"VAE encode: max {encodeMax}, relative RMS {encodeRms}");
+        }
 
         foreach (string name in (string[])["vae", "vae_even"])
         {
@@ -102,7 +126,13 @@ public sealed class TinyCogVideoXTests
         int width = index.GetProperty("width").GetInt32();
         int height = index.GetProperty("height").GetInt32();
         int frames = index.GetProperty("frames").GetInt32();
-        var request = new VideoGenerationRequest { Prompt = index.GetProperty("prompt").GetString()!, NegativePrompt = index.GetProperty("negative_prompt").GetString() };
+        var request = new VideoGenerationRequest
+        {
+            Prompt = index.GetProperty("prompt").GetString()!,
+            NegativePrompt = index.GetProperty("negative_prompt").GetString(),
+            Image = ImageToVideo(variant) ? new ImageInput(width, height, File.ReadAllBytes(Path.Combine(Root(variant), "reference", "image.rgb"))) : null,
+        };
+        Assert.Equal(ImageToVideo(variant), generator.Defaults.RequiresImage);
         var options = new VideoGenerationOptions
         {
             Width = width,
@@ -122,6 +152,26 @@ public sealed class TinyCogVideoXTests
             double psnr = Env.Psnr(result.Frames[f].Rgb.AsArray(), reference.Rgb.AsArray());
             Assert.True(psnr > 40, $"CogVideoX {variant} on {device}: frame {f} PSNR {psnr:F1} dB");
         }
+    }
+
+    private static bool ImageToVideo(string variant) => variant.EndsWith("-i2v", StringComparison.Ordinal);
+
+    /// <summary>The start image (raw RGB bytes) as planes [3, H, W] in [0, 1].</summary>
+    private static float[] ImagePlanes(string variant, JsonElement index)
+    {
+        int width = index.GetProperty("width").GetInt32();
+        int height = index.GetProperty("height").GetInt32();
+        byte[] rgb = File.ReadAllBytes(Path.Combine(Root(variant), "reference", "image.rgb"));
+        var planes = new float[3 * width * height];
+        for (int i = 0; i < width * height; i++)
+        {
+            for (int c = 0; c < 3; c++)
+            {
+                planes[c * width * height + i] = rgb[3 * i + c] / 255f;
+            }
+        }
+
+        return planes;
     }
 
     /// <summary>Decodes a latent video [C, T, h, w] in CogVideoX's frame batches (2 + T % 2 first, then 2); returns frames [F, 3, H, W].</summary>

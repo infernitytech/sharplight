@@ -3,14 +3,16 @@ using System.Text.Json;
 using Sharplight.Imaging;
 using Sharplight.Models;
 using Sharplight.VideoGeneration;
+using Sharplight.Vision;
 
 namespace Sharplight.ImageGeneration.Tests;
 
 /// <summary>
-/// CogVideoX 2B and 5B (THUDM diffusers folders in ~/models/video/CogVideoX-2b / -5b) on a GPU against diffusers references
-/// (tools/make-cogvideox-references.py: f32 on CUDA, 49 frames at 720×480, 20 DDIM steps, guidance 6, the same initial latents) in
-/// ~/models/video/cogvideox-2b-reference / cogvideox-5b-reference: the tokenizer, the T5 conditioning, one transformer evaluation and
-/// the whole text-to-video run. Skips when the model, the references or the GPU are missing (CUDA cases need SHARPLIGHT_TEST_CUDA=1).
+/// CogVideoX 2B, 5B, 5B-I2V, 1.5-5B and 1.5-5B-I2V (THUDM diffusers folders in ~/models/video/CogVideoX-2b, -5b, -5b-I2V, CogVideoX1.5-5B,
+/// CogVideoX1.5-5B-I2V) on a GPU against diffusers references (tools/make-cogvideox-references.py: f32 on CUDA, 20 DDIM steps, guidance 6,
+/// the same initial latents; 1.0 at 49 frames 720×480, 1.5 at the size the references were written for) in
+/// ~/models/video/cogvideox-{variant}-reference: the tokenizer, the T5 conditioning, one transformer evaluation, the start image's VAE
+/// latents (image-to-video) and the whole run. Skips when the model, the references or the GPU are missing (CUDA cases need SHARPLIGHT_TEST_CUDA=1).
 /// </summary>
 [Collection(LargeModelCollection.Name)]
 public sealed class CogVideoXTests
@@ -18,7 +20,7 @@ public sealed class CogVideoXTests
     public static TheoryData<string, string> Cases()
     {
         var data = new TheoryData<string, string>();
-        foreach (string variant in new[] { "2b", "5b" })
+        foreach (string variant in new[] { "2b", "5b", "5b-i2v", "1.5-5b", "1.5-5b-i2v" })
         {
             data.Add(variant, "vulkan");
             data.Add(variant, "cuda");
@@ -27,7 +29,22 @@ public sealed class CogVideoXTests
         return data;
     }
 
-    private static string ModelPath(string variant) => Path.Combine(Env.VideoRoot, variant == "2b" ? "CogVideoX-2b" : "CogVideoX-5b");
+    private static string ModelPath(string variant) => Path.Combine(Env.VideoRoot, variant switch
+    {
+        "2b" => "CogVideoX-2b",
+        "5b" => "CogVideoX-5b",
+        "5b-i2v" => "CogVideoX-5b-I2V",
+        "1.5-5b" => "CogVideoX1.5-5B",
+        _ => "CogVideoX1.5-5B-I2V",
+    });
+
+    private static bool ImageToVideo(string variant) => variant.EndsWith("-i2v", StringComparison.Ordinal);
+
+    /// <summary>The transformer input of the references: the noise, for image-to-video with the start image's latents (older 2b / 5b references: the noise).</summary>
+    private static float[] TransformerInput(string variant)
+        => File.Exists(Path.Combine(Reference(variant), "transformer_latent.f32")) ? Tensor(variant, "transformer_latent") : Tensor(variant, "noise");
+
+    private static byte[] StartImage(string variant) => File.ReadAllBytes(Path.Combine(Reference(variant), "image.rgb"));
 
     private static string Reference(string variant) => Path.Combine(Env.VideoRoot, $"cogvideox-{variant}-reference", "reference");
 
@@ -74,8 +91,28 @@ public sealed class CogVideoXTests
             Assert.True(rms < bound, $"T5 {name}: max {maxAbs}, relative RMS {rms}");
         }
 
+        if (ImageToVideo(variant))
+        {
+            byte[] rgb = StartImage(variant);
+            int pixels = rgb.Length / 3;
+            var planes = new float[rgb.Length];
+            for (int i = 0; i < pixels; i++)
+            {
+                for (int c = 0; c < 3; c++)
+                {
+                    planes[c * pixels + i] = rgb[3 * i + c] / 255f;
+                }
+            }
+
+            var encoded = GraphRunner.Run(model, ModelComponentRoles.Vae, VideoDiffusionGraphs.VaeEncode, VideoDiffusionGraphs.Latent, 0, Dimensions(index),
+                (VideoDiffusionGraphs.Image, planes));
+            var (encodeMax, encodeRms) = Env.Compare(encoded, Tensor(variant, "image_latent"));
+            TestContext.Current.SendDiagnosticMessage($"CogVideoX-{variant} {device} VAE encode: relative RMS {encodeRms:E2}");
+            Assert.True(encodeRms < 5e-3, $"VAE encode: max {encodeMax}, relative RMS {encodeRms}");
+        }
+
         var prediction = GraphRunner.Run(model, ModelComponentRoles.Transformer, VideoDiffusionGraphs.Denoise, VideoDiffusionGraphs.Prediction, 0, Dimensions(index),
-            (VideoDiffusionGraphs.Latent, Tensor(variant, "noise")),
+            (VideoDiffusionGraphs.Latent, TransformerInput(variant)),
             (VideoDiffusionGraphs.Timestep, new[] { index.GetProperty("transformer_timestep").GetSingle() }),
             (VideoDiffusionGraphs.Context, Tensor(variant, "text_hidden")));
         var (transformerMax, transformerRms) = Env.Compare(prediction, Tensor(variant, "transformer_out"));
@@ -94,7 +131,12 @@ public sealed class CogVideoXTests
         var index = Index(variant);
         int width = index.GetProperty("width").GetInt32();
         int height = index.GetProperty("height").GetInt32();
-        var request = new VideoGenerationRequest { Prompt = index.GetProperty("prompt").GetString()!, NegativePrompt = index.GetProperty("negative_prompt").GetString() };
+        var request = new VideoGenerationRequest
+        {
+            Prompt = index.GetProperty("prompt").GetString()!,
+            NegativePrompt = index.GetProperty("negative_prompt").GetString(),
+            Image = ImageToVideo(variant) ? new ImageInput(width, height, StartImage(variant)) : null,
+        };
         var options = new VideoGenerationOptions
         {
             Width = width,
