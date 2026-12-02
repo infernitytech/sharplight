@@ -9,6 +9,16 @@ public sealed class AdapterOptions
     /// </summary>
     public Tensors.DataType KvCacheType { get; set; } = Tensors.DataType.F16;
 
+    /// <summary>
+    /// Whether a prebuilt definition (package) must use <see cref="KvCacheType"/> (default false: a package keeps the KV cache type it was
+    /// built with). Set by <c>LlmModel</c> when <c>LlmLoadOptions.KvCacheType</c> is given; a package built with another type is then rebuilt
+    /// (see <see cref="PackageGraphs"/>).
+    /// </summary>
+    public bool RequireKvCacheType { get; set; }
+
+    /// <summary>What loading a package does with its stored graphs (default <see cref="Models.PackageGraphs.Auto"/>).</summary>
+    public PackageGraphs PackageGraphs { get; set; } = PackageGraphs.Auto;
+
     /// <summary>Emit auxiliary graphs (multi-token prediction heads, embedding-input decode, ...).</summary>
     public bool IncludeAuxiliaryGraphs { get; set; } = true;
 
@@ -73,7 +83,7 @@ public sealed class AdapterOptions
     {
         KvCacheType = kvCacheType, IncludeAuxiliaryGraphs = IncludeAuxiliaryGraphs, ContextLength = contextLength,
         EmbeddingPooling = EmbeddingPooling, EmbeddingNormalize = EmbeddingNormalize, OptimizeGraphs = OptimizeGraphs,
-        RecurrentStateType = recurrentStateType, Dimensions = Dimensions,
+        RecurrentStateType = recurrentStateType, Dimensions = Dimensions, RequireKvCacheType = RequireKvCacheType, PackageGraphs = PackageGraphs,
     };
 
     /// <summary>Returns a copy of these options with other <see cref="Dimensions"/>.</summary>
@@ -82,6 +92,6 @@ public sealed class AdapterOptions
     {
         KvCacheType = KvCacheType, IncludeAuxiliaryGraphs = IncludeAuxiliaryGraphs, ContextLength = ContextLength,
         EmbeddingPooling = EmbeddingPooling, EmbeddingNormalize = EmbeddingNormalize, OptimizeGraphs = OptimizeGraphs,
-        RecurrentStateType = RecurrentStateType, Dimensions = dimensions,
+        RecurrentStateType = RecurrentStateType, Dimensions = dimensions, RequireKvCacheType = RequireKvCacheType, PackageGraphs = PackageGraphs,
     };
 }

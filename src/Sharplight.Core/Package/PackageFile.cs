@@ -78,7 +78,8 @@ internal sealed unsafe class PackageFile : IDisposable, ICompilationCacheStore
             attachments[s.Name] = new MappedSource(this, s.Offset, s.Length);
         }
 
-        Definition = DefinitionCodec.Read(Reader(def), Weights, [this], def.Name, description, attachments);
+        var buildRecord = sections.Where(s => s.Kind == PackageSectionKind.BuildRecord).Select(s => BuildRecordCodec.Read(Reader(s))).LastOrDefault();
+        Definition = DefinitionCodec.Read(Reader(def), Weights, [this], def.Name, description, attachments, buildRecord);
         var sets = new List<StoredArtifactSet>();
         foreach (var s in sections.Where(s => s.IsArtifactSet).Reverse())
         {

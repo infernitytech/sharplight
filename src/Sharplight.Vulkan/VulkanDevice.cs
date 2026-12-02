@@ -493,7 +493,7 @@ internal sealed unsafe class VulkanDevice : IComputeDevice
         var range = new VkPushConstantRange { stageFlags = VkShaderStageFlags.Compute, offset = 0, size = PushConstantSize };
         var createInfo = new VkPipelineLayoutCreateInfo { pushConstantRangeCount = 1, pPushConstantRanges = &range };
         VkPipelineLayout layout;
-        Api.vkCreatePipelineLayout(&createInfo, null, &layout).CheckResult();
+        CheckDevice(Api.vkCreatePipelineLayout(&createInfo, null, &layout));
         return layout;
     }
 
@@ -1160,7 +1160,7 @@ internal sealed unsafe class VulkanDevice : IComputeDevice
         var parts = new List<string>();
         fixed (VkPipelineExecutableStatisticKHR* p = stats)
         {
-            Api.vkGetPipelineExecutableStatisticsKHR(&info, &count, p).CheckResult();
+            CheckDevice(Api.vkGetPipelineExecutableStatisticsKHR(&info, &count, p));
             for (int i = 0; i < count; i++)
             {
                 var name = System.Runtime.InteropServices.Marshal.PtrToStringUTF8((nint)p[i].name) ?? "?";
@@ -1183,7 +1183,7 @@ internal sealed unsafe class VulkanDevice : IComputeDevice
     {
         if (result == VkResult.ErrorDeviceLost)
         {
-            throw new DeviceLostException(Info.Name, "The driver reported VK_ERROR_DEVICE_LOST.");
+            throw new DeviceLostException(this, "The driver reported VK_ERROR_DEVICE_LOST.");
         }
 
         result.CheckResult();
@@ -1194,7 +1194,7 @@ internal sealed unsafe class VulkanDevice : IComputeDevice
     {
         var fci = new VkFenceCreateInfo();
         VkFence fence;
-        Api.vkCreateFence(&fci, null, &fence).CheckResult();
+        CheckDevice(Api.vkCreateFence(&fci, null, &fence));
         try
         {
             var si = new VkSubmitInfo { commandBufferCount = 1, pCommandBuffers = &cb };
@@ -1216,7 +1216,7 @@ internal sealed unsafe class VulkanDevice : IComputeDevice
     {
         var fci = new VkFenceCreateInfo();
         VkFence fence;
-        Api.vkCreateFence(&fci, null, &fence).CheckResult();
+        CheckDevice(Api.vkCreateFence(&fci, null, &fence));
         try
         {
             lock (_queueLock)
@@ -1236,7 +1236,7 @@ internal sealed unsafe class VulkanDevice : IComputeDevice
     {
         var cpci = new VkCommandPoolCreateInfo { queueFamilyIndex = QueueFamily, flags = VkCommandPoolCreateFlags.ResetCommandBuffer };
         VkCommandPool pool;
-        Api.vkCreateCommandPool(&cpci, null, &pool).CheckResult();
+        CheckDevice(Api.vkCreateCommandPool(&cpci, null, &pool));
         return pool;
     }
 
@@ -1286,11 +1286,11 @@ internal sealed unsafe class VulkanDevice : IComputeDevice
         lock (_poolLock)
         {
             var ai = new VkCommandBufferAllocateInfo { commandPool = CommandPool, level = VkCommandBufferLevel.Primary, commandBufferCount = 1 };
-            Api.vkAllocateCommandBuffers(&ai, &cb).CheckResult();
+            CheckDevice(Api.vkAllocateCommandBuffers(&ai, &cb));
             var bi = new VkCommandBufferBeginInfo { flags = VkCommandBufferUsageFlags.OneTimeSubmit };
-            Api.vkBeginCommandBuffer(cb, &bi).CheckResult();
+            CheckDevice(Api.vkBeginCommandBuffer(cb, &bi));
             record(cb);
-            Api.vkEndCommandBuffer(cb).CheckResult();
+            CheckDevice(Api.vkEndCommandBuffer(cb));
         }
         try
         {

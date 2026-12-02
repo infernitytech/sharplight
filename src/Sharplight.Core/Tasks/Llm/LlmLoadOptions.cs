@@ -23,7 +23,10 @@ public sealed class LlmLoadOptions : TaskLoadOptions
     /// <summary>
     /// Element type of the attention KV caches, overriding <see cref="AdapterOptions.KvCacheType"/> of <see cref="TaskLoadOptions.Adapter"/>: f16,
     /// f32, or the block-quantized q8_0 (about half the memory of f16) / q4_0 (about a quarter). Caches whose rows per head are not
-    /// whole 32-value blocks stay f16. Null keeps the adapter setting (default f16).
+    /// whole 32-value blocks stay f16. Null keeps the adapter setting (default f16). A package (<c>.slm</c>) keeps the type it was built with when
+    /// this is null; another type is honoured by rebuilding its graphs from the stored weights and metadata, and the load fails when the package
+    /// cannot be rebuilt (see <see cref="PackageGraphs"/>; f16 keeps a package's smaller caches unless <see cref="AdapterOptions.PackageGraphs"/>
+    /// is <see cref="PackageGraphs.Rebuild"/>).
     /// </summary>
     public DataType? KvCacheType { get; set; }
 
@@ -39,7 +42,8 @@ public sealed class LlmLoadOptions : TaskLoadOptions
     /// recurrences), overriding
     /// <see cref="AdapterOptions.RecurrentStateType"/> of <see cref="TaskLoadOptions.Adapter"/>: f32, bf16 or f16. Null: bf16 when
     /// <see cref="TaskLoadOptions.AllowReducedPrecision"/> is set, otherwise the adapter setting (default f32). The environment variable
-    /// <c>SHARPLIGHT_RECURRENT_STATE</c> (f32, bf16, f16) overrides both. Has no effect on prebuilt packages.
+    /// <c>SHARPLIGHT_RECURRENT_STATE</c> (f32, bf16, f16) overrides both. A package keeps the type it was built with unless its graphs are rebuilt
+    /// (<see cref="AdapterOptions.PackageGraphs"/> = <see cref="PackageGraphs.Rebuild"/> uses the recorded type; <c>sharplight-convert rebuild</c>).
     /// </summary>
     public DataType? RecurrentStateType { get; set; }
 

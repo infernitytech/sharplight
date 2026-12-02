@@ -92,7 +92,17 @@ internal sealed unsafe class CudaDevice : IComputeDevice
         {
             Enter();
             nint stream;
-            CudaApi.Check(CudaApi.cuStreamCreate(&stream, CudaApi.StreamNonBlocking), "cuStreamCreate");
+            int created = CudaApi.cuStreamCreate(&stream, CudaApi.StreamNonBlocking);
+            if (CudaApi.LeavesContextUnusable(created))
+            {
+                // The primary context is shared per process and keeps a sticky error until it is reset: a device reopened after a loss
+                // (DevicePool.Retire) starts from a fresh context. The device that lost it holds nothing usable any more.
+                CudaApi.Check(CudaApi.cuDevicePrimaryCtxReset(properties.Ordinal), "cuDevicePrimaryCtxReset");
+                Enter();
+                created = CudaApi.cuStreamCreate(&stream, CudaApi.StreamNonBlocking);
+            }
+
+            CudaApi.Check(created, "cuStreamCreate");
             Stream = stream;
         }
         catch
@@ -161,6 +171,7 @@ internal sealed unsafe class CudaDevice : IComputeDevice
     internal void Enter()
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
+        CudaApi.Current = this;
         CudaApi.Check(CudaApi.cuCtxSetCurrent(_context), "cuCtxSetCurrent");
     }
 
