@@ -10,7 +10,7 @@ namespace Sharplight.Imaging;
 /// <param name="ScaleY">Model pixels per source pixel along y (before any crop).</param>
 /// <param name="OffsetX">Left edge of the model input in the scaled image: the crop offset (negative when the image was padded).</param>
 /// <param name="OffsetY">Top edge of the model input in the scaled image: the crop offset (negative when the image was padded).</param>
-public sealed record ProcessedImage(float[] Planes, int Width, int Height, int SourceWidth, int SourceHeight, float ScaleX, float ScaleY, int OffsetX, int OffsetY)
+public sealed record ProcessedImage(ReadOnlyMemory<float> Planes, int Width, int Height, int SourceWidth, int SourceHeight, float ScaleX, float ScaleY, int OffsetX, int OffsetY)
 {
     /// <summary>
     /// Cuts the image into square patches in raster order (patch rows top to bottom, left to right), each flattened channel-major then
@@ -41,7 +41,7 @@ public sealed record ProcessedImage(float[] Planes, int Width, int Height, int S
                 {
                     for (int y = 0; y < patchSize; y++)
                     {
-                        Planes.AsSpan(c * plane + (gy * patchSize + y) * Width + gx * patchSize, patchSize)
+                        Planes.Span.Slice(c * plane + (gy * patchSize + y) * Width + gx * patchSize, patchSize)
                             .CopyTo(patches.AsSpan(o + (c * patchSize + y) * patchSize, patchSize));
                     }
                 }

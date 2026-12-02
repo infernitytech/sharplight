@@ -15,7 +15,7 @@ namespace Sharplight.Architectures;
 /// Keys under <c>{arch}.audio.</c>: <c>tower</c> ("chunked-conv2d" or "whisper"; the presence of the tower), <c>layer_count</c>,
 /// <c>hidden_size</c>, <c>head_count</c>, optional <c>norm_eps</c> (default 1e-5), <c>activation</c> (default "gelu"), <c>mel_bins</c>;
 /// chunked: <c>chunk_frames</c> (default 100), <c>window_frames</c> (default 800); whisper: <c>window_frames</c> (default 3000),
-/// <c>downsample</c> (default 4); plus the feature-extractor keys of <see cref="SpeechRecognitionDescription"/> and the prompt keys of
+/// <c>downsample</c> (default 4); whisper-pooled: <c>window_frames</c> (default 3000), <c>pool_step</c>, <c>attention_chunk_rows</c>; plus the feature-extractor keys of <see cref="SpeechRecognitionDescription"/> and the prompt keys of
 /// <see cref="AudioPromptSettings"/>.
 /// Weights (prefix <c>audio.</c>): chunked: <c>conv.{i}.weight</c> [O, C, 3 (mel), 3 (frames)] as torch's Conv2d stores them and
 /// <c>conv.{i}.bias</c>, <c>conv_out.weight</c> [hidden, O · mel bins after the convolutions] (channel-major flattening, no bias); whisper:
@@ -38,11 +38,25 @@ internal sealed record AudioTowerParameters
     /// </summary>
     public const string Causal = "causal";
 
-    /// <summary>The tower type (<see cref="ChunkedConv2d"/>, <see cref="Whisper"/> or <see cref="Causal"/>).</summary>
+    /// <summary>
+    /// The value of <c>audio.tower</c> for MiniCPM-o's tower (<see cref="PooledWhisperAudioTowerGraph"/>): Whisper's encoder over the real frames of a window of at
+    /// most <see cref="WindowFrames"/> frames (variable length), its attention block-causal in chunks of <see cref="AttentionChunkRows"/> rows (every row sees
+    /// its own and all earlier chunks), the output LayerNorm, then <c>projector.1</c>, the activation, an average pool over every <see cref="PoolStep"/>
+    /// rows and <c>projector.2</c>.
+    /// </summary>
+    public const string PooledWhisper = "whisper-pooled";
+
+    /// <summary>The tower type (<see cref="ChunkedConv2d"/>, <see cref="Whisper"/>, <see cref="Causal"/> or <see cref="PooledWhisper"/>).</summary>
     public required string Tower { get; init; }
 
     /// <summary>Consecutive rows concatenated into one before the projector (1 for none).</summary>
     public int Downsample { get; init; } = 1;
+
+    /// <summary>Rows averaged into one between the two projector layers of <see cref="PooledWhisper"/> (<c>audio.pool_step</c>).</summary>
+    public int PoolStep { get; init; } = 1;
+
+    /// <summary>Rows per block of <see cref="PooledWhisper"/>'s block-causal attention (<c>audio.attention_chunk_rows</c>; 0: full attention).</summary>
+    public int AttentionChunkRows { get; init; }
 
     /// <summary>The prefix of the tower's weights.</summary>
     public const string WeightPrefix = "audio.";
@@ -106,7 +120,7 @@ internal sealed record AudioTowerParameters
             return null;
         }
 
-        if (tower is not (ChunkedConv2d or Whisper or Causal))
+        if (tower is not (ChunkedConv2d or Whisper or Causal or PooledWhisper))
         {
             throw new NotSupportedException($"{src.Architecture}: unknown audio tower '{tower}'.");
         }
@@ -122,12 +136,15 @@ internal sealed record AudioTowerParameters
             throw new NotSupportedException($"{src.Architecture}: the audio tower has no convolution weights ('{WeightPrefix}conv.0.weight').");
         }
 
-        bool whisper = tower is Whisper or Causal;
+        bool pooled = tower == PooledWhisper;
+        bool whisper = tower is Whisper or Causal or PooledWhisper;
         int windowFrames = src.Arch("audio.window_frames", whisper ? src.Arch("audio.chunk_samples", 480000) / src.Arch("audio.hop_length", 160) : 800);
         var p = new AudioTowerParameters
         {
             Tower = tower,
-            Downsample = whisper ? src.Arch("audio.downsample", 4) : 1,
+            Downsample = pooled ? 1 : whisper ? src.Arch("audio.downsample", 4) : 1,
+            PoolStep = pooled ? src.Arch("audio.pool_step", 1) : 1,
+            AttentionChunkRows = pooled ? src.Arch("audio.attention_chunk_rows", 0) : 0,
             HeadSize = src.Arch("audio.head_size", src.Arch<int>("audio.hidden_size") / src.Arch<int>("audio.head_count")),
             SlidingWindow = src.Arch("audio.sliding_window", 0),
             RopeBase = src.Arch("audio.rope.base", 10000f),
@@ -145,6 +162,11 @@ internal sealed record AudioTowerParameters
             MelBins = src.Arch<int>("audio.mel_bins"),
             ConvCount = convs,
         };
+        if (p.PoolStep < 1 || p.AttentionChunkRows < 0)
+        {
+            throw new InvalidDataException($"{src.Architecture}: audio.pool_step must be positive and audio.attention_chunk_rows not negative.");
+        }
+
         if (p.WindowFrames % p.ChunkFrames != 0 || (tower != Causal && p.Hidden % p.Heads != 0))
         {
             throw new InvalidDataException($"{src.Architecture}: audio.window_frames must be a multiple of audio.chunk_frames and audio.hidden_size of audio.head_count.");
@@ -167,5 +189,7 @@ internal sealed record AudioTowerParameters
         ["leftPadTokens"] = LeftPadTokens,
         ["delayTokens"] = DelayTokens,
         ["rightPadTokens"] = RightPadTokens,
+        ["poolStep"] = PoolStep,
+        ["attentionChunkRows"] = AttentionChunkRows,
     };
 }

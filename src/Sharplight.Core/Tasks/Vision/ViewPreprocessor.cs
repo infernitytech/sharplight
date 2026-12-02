@@ -22,7 +22,7 @@ internal static class ViewPreprocessor
             (columns, rows) = TileGrid(image.Width, image.Height, T, sam.MinTiles, sam.MaxTiles);
             int cw = columns * T;
             int ch = rows * T;
-            var canvas = image.Width == cw && image.Height == ch ? image.Rgb : VisionPreprocessor.ResizeBicubic(image.Rgb, image.Width, image.Height, cw, ch);
+            var canvas = image.Width == cw && image.Height == ch ? image.Rgb.AsArray() : VisionPreprocessor.ResizeBicubic(image.Rgb.AsArray(), image.Width, image.Height, cw, ch);
             for (int r = 0; r < rows; r++)
             {
                 for (int c = 0; c < columns; c++)
@@ -35,7 +35,7 @@ internal static class ViewPreprocessor
         double scale = (double)G / Math.Max(image.Width, image.Height);
         int nw = (int)Math.Round(image.Width * scale, MidpointRounding.ToEven);
         int nh = (int)Math.Round(image.Height * scale, MidpointRounding.ToEven);
-        var resized = image.Width == nw && image.Height == nh ? image.Rgb : VisionPreprocessor.ResizeBicubic(image.Rgb, image.Width, image.Height, nw, nh);
+        var resized = image.Width == nw && image.Height == nh ? image.Rgb.AsArray() : VisionPreprocessor.ResizeBicubic(image.Rgb.AsArray(), image.Width, image.Height, nw, nh);
         var square = new byte[3 * G * G];
         Array.Fill(square, (byte)sam.PadValue);
         int left = (G - nw) / 2;

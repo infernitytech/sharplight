@@ -46,7 +46,7 @@ public class PngCodecTests
     public void DecodesEveryRowFilter(byte filter)
     {
         var image = RandomImage(9, 6, seed: filter);
-        var png = TestPng.Build(image.Width, image.Height, colorType: 2, image.Rgb, filter);
+        var png = TestPng.Build(image.Width, image.Height, colorType: 2, image.Rgb.AsArray(), filter);
         Assert.Equal(image.Rgb, PngCodec.Decode(png).Rgb);
     }
 
@@ -93,7 +93,7 @@ public class PngCodecTests
         Assert.Equal(new byte[] { 255, 0 }, alpha);
 
         // The round trip of EncodeRgba.
-        var rgb = new ImageInput(2, 1, [10, 20, 30, 40, 50, 60]);
+        var rgb = new ImageInput(2, 1, new byte[] { 10, 20, 30, 40, 50, 60 });
         image = PngCodec.Decode(PngCodec.EncodeRgba(rgb, [0, 200]), out alpha);
         Assert.Equal(rgb.Rgb, image.Rgb);
         Assert.Equal(new byte[] { 0, 200 }, alpha);

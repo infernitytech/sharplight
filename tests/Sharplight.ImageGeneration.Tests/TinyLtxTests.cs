@@ -116,7 +116,7 @@ public sealed class TinyLtxTests
         for (int f = 0; f < frames; f++)
         {
             var reference = PlanarImage.FromPlanar(expected.AsSpan(f * frameValues, frameValues), width, height, 0f, 1f);
-            double psnr = Env.Psnr(result.Frames[f].Rgb, reference.Rgb);
+            double psnr = Env.Psnr(result.Frames[f].Rgb.AsArray(), reference.Rgb.AsArray());
             Assert.True(psnr > 40, $"LTX on {device}: frame {f} PSNR {psnr:F1} dB");
         }
     }

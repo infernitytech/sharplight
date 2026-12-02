@@ -101,8 +101,27 @@ it exists: an application that wants both ships two builds. A binary whose basel
 runtime's own check, not tried here). `--devices` shows which sets a build uses.
 
 An `avx` baseline looks like the answer for AVX2 but isn't: prefill drops to 53 tok/s, 10x slower than ILC's default, most likely
-(not profiled) because `Vector256` is not accelerated there and its operations in the AVX2 kernels become software fallbacks. On Arm64
-`dotprod` is in ILC's optimistic list (read from the source, not measured), so the NEON dot product kernels should need no setting.
+(not profiled) because `Vector256` is not accelerated there and its operations in the AVX2 kernels become software fallbacks.
+
+On Arm64 nothing needs to be set (#707). ILC 11.0.0's code for each check, read from its own disassembly (`--codegenopt:JitDisasm`, the
+`IsSupported` checks the CPU kernels use, compiled for each RID without `IlcInstructionSet` and with some baselines):
+
+| Target (`IlcInstructionSet`) | `AdvSimd.Arm64` | `Dp` (`sdot`, `neondot` tier) | `Rdm` | `Sve` |
+| --- | --- | --- | --- | --- |
+| linux-arm64, win-arm64 (not set: armv8.0) | yes | run time | run time | no |
+| osx-arm64 (not set: `apple-m1`) | yes | yes | yes | no |
+| `armv8.2-a` | yes | run time | yes | no |
+| `armv8.2-a,dotprod`, `armv8.4-a`, `apple-m1` | yes | yes | yes | no |
+
+`dotprod` and `rdma` are in ILC's optimistic sets on Arm64, so at the default baseline `Dp.IsSupported` is a test of the flag read at
+startup and the `sdot` code behind it is compiled (also in the CLI's own linux-arm64 publish: `CpuIsa.IsSupported(NeonDot)` is the
+`neon` constant and a test of that flag): the `neondot` kernels run wherever the CPU has dot products, and the library still
+loads on armv8.0 cores without them (Cortex-A53 / A72, e.g. a Raspberry Pi 4), which then run the `neon` tier. The kernels test
+`Dp.IsSupported` once per matmul dispatch next to a static field (`CpuIsa.UseNeonDot`), so a compile-time true would save nothing
+measurable; a higher baseline would only cost those CPUs. `Sharplight.Cpu.targets` therefore sets nothing for `*-arm64` (osx-arm64 is
+`apple-m1` anyway). The CPU kernels use no SVE (it is not optimistic either). macos.yml's `linux-arm64` job checks this on the Neoverse N2
+runner: it publishes the CLI with the default and with `armv8.2-a,dotprod`, fails when the default build does not run `neondot`, and times
+`--cpu --bench 128` of both against the JIT (`bench/arm64/aot_isa_bench.sh`, "aot-isa <model>" notices).
 
 The Sharplight.Cpu package (`buildTransitive/Sharplight.Cpu.targets`; `Directory.Build.targets` imports it for the projects of this
 repository) therefore sets `IlcInstructionSet=x86-64-v3` for NativeAOT applications on linux and windows x64 that don't set it, the

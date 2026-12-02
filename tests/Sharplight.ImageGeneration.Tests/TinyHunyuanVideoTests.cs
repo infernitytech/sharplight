@@ -69,7 +69,7 @@ public sealed class TinyHunyuanVideoTests
         for (int f = 0; f < result.Frames.Count; f++)
         {
             var reference = PlanarImage.FromPlanar(expected.AsSpan(f * frameValues, frameValues), width, height, 0f, 1f);
-            double psnr = Env.Psnr(result.Frames[f].Rgb, reference.Rgb);
+            double psnr = Env.Psnr(result.Frames[f].Rgb.AsArray(), reference.Rgb.AsArray());
             Assert.True(psnr > 40, $"frame {f}: PSNR {psnr:F1} dB on {device}");
         }
     }

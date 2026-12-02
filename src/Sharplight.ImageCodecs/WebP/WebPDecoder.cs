@@ -119,7 +119,7 @@ internal static class WebPDecoder
             byte[] canvas = new byte[canvasWidth * canvasHeight * 3];
             for (int y = 0; y < frameHeight; y++)
             {
-                frame.Pixels.AsSpan(y * frameWidth * 3, frameWidth * 3)
+                frame.Pixels.Span.Slice(y * frameWidth * 3, frameWidth * 3)
                     .CopyTo(canvas.AsSpan(((frameY + y) * canvasWidth + frameX) * 3));
             }
 

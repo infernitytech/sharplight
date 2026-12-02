@@ -166,7 +166,7 @@ public sealed class Krea2Tests
             File.WriteAllBytes(Path.Combine(output, $"{variant}-{size}-diffusers.png"), PngCodec.Encode(expected));
         }
 
-        double psnr = Env.Psnr(result.Images[0].Rgb, expected.Rgb);
+        double psnr = Env.Psnr(result.Images[0].Rgb.AsArray(), expected.Rgb.AsArray());
         TestContext.Current.SendDiagnosticMessage($"{variant} {size}: PSNR {psnr:F1} dB; load {load:F1} s, first run (compiling) {first:F1} s, second run {second:F1} s");
         Assert.True(psnr > 25, $"{size}: PSNR {psnr:F1} dB");
     }
@@ -209,8 +209,8 @@ public sealed class Krea2Tests
             File.WriteAllBytes(Path.Combine(output, $"krea2-lora-{size}-diffusers.png"), PngCodec.Encode(expected));
         }
 
-        double psnr = Env.Psnr(result.Images[0].Rgb, expected.Rgb);
-        double unadapted = Env.Psnr(result.Images[0].Rgb, plain.Rgb);
+        double psnr = Env.Psnr(result.Images[0].Rgb.AsArray(), expected.Rgb.AsArray());
+        double unadapted = Env.Psnr(result.Images[0].Rgb.AsArray(), plain.Rgb.AsArray());
         TestContext.Current.SendDiagnosticMessage($"krea2 LoRA {size}: PSNR {psnr:F1} dB (the image without the LoRA {unadapted:F1} dB)");
         // Visually the same picture; the brush style's fine texture keeps the PSNR near 23 dB (without the LoRA: 8 dB).
         Assert.True(psnr > 21 && unadapted < 15, $"{size}: PSNR {psnr:F1} dB, {unadapted:F1} dB from the image without the LoRA");

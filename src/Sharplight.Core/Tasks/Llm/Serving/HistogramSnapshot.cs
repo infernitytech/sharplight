@@ -5,7 +5,7 @@ namespace Sharplight.Llm.Serving;
 /// <param name="Counts">Observations per bucket; one more entry than <paramref name="UpperBounds"/> (the overflow bucket).</param>
 /// <param name="Sum">Sum of all observed values.</param>
 /// <param name="Count">Number of observations.</param>
-public sealed record HistogramSnapshot(double[] UpperBounds, long[] Counts, double Sum, long Count)
+public sealed record HistogramSnapshot(IReadOnlyList<double> UpperBounds, IReadOnlyList<long> Counts, double Sum, long Count)
 {
     /// <summary>Average observed value (0 when empty).</summary>
     public double Mean => Count == 0 ? 0 : Sum / Count;
@@ -20,9 +20,9 @@ public sealed record HistogramSnapshot(double[] UpperBounds, long[] Counts, doub
         double target = q * Count;
         double acc = 0;
         double lower = 0;
-        for (int i = 0; i < Counts.Length; i++)
+        for (int i = 0; i < Counts.Count; i++)
         {
-            double upper = i < UpperBounds.Length ? UpperBounds[i] : UpperBounds[^1] * 2;
+            double upper = i < UpperBounds.Count ? UpperBounds[i] : UpperBounds[UpperBounds.Count - 1] * 2;
             if (acc + Counts[i] >= target && Counts[i] > 0)
             {
                 return lower + (upper - lower) * (target - acc) / Counts[i];

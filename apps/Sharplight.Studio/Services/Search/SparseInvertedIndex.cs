@@ -19,14 +19,16 @@ internal sealed class SparseInvertedIndex
                 continue;
             }
 
-            for (int i = 0; i < vector.Count; i++)
+            var indices = vector.Indices.Span;
+            var values = vector.Values.Span;
+            for (int i = 0; i < indices.Length; i++)
             {
-                if (!_postings.TryGetValue(vector.Indices[i], out var list))
+                if (!_postings.TryGetValue(indices[i], out var list))
                 {
-                    _postings[vector.Indices[i]] = list = [];
+                    _postings[indices[i]] = list = [];
                 }
 
-                list.Add((d, vector.Values[i]));
+                list.Add((d, values[i]));
             }
         }
     }
@@ -38,11 +40,13 @@ internal sealed class SparseInvertedIndex
     {
         var scores = new float[_count];
         var touched = new bool[_count];
-        for (int i = 0; i < query.Count; i++)
+        var queryIndices = query.Indices.Span;
+        var queryValues = query.Values.Span;
+        for (int i = 0; i < queryIndices.Length; i++)
         {
-            if (_postings.TryGetValue(query.Indices[i], out var list))
+            if (_postings.TryGetValue(queryIndices[i], out var list))
             {
-                float weight = query.Values[i];
+                float weight = queryValues[i];
                 foreach (var (document, value) in list)
                 {
                     scores[document] += weight * value;

@@ -16,7 +16,7 @@ internal sealed class EngineSequence
         Id = id;
         Request = request;
         Writer = writer;
-        Prompt = request.PromptTokens;
+        Prompt = request.PromptTokens.AsArray();
         MaxTokens = maxTokens;
         SubmitTicks = submitTicks;
         Layout = layout;

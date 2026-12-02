@@ -27,8 +27,9 @@ The follow-up issues of #32 carry the details; in order:
 
 1. **Build** (CPU, #708): NativeAOT `linux-bionic-arm64` shared library (the C API, `src/Sharplight.Native`) and the managed libraries for
    `net11.0-android`, in CI (GitHub's Ubuntu runners have the Android SDK / NDK). ILC compiles Arm64 for armv8.0 unless told otherwise,
-   so `Dp.IsSupported` (the `sdot` tier) and `Rdm` would be false in an AOT build: pick an `IlcInstructionSet` (e.g. armv8.2-a with
-   dotprod, like `Sharplight.Cpu.targets` does for x64) or a run-time dispatch.
+   but `Dp.IsSupported` (the `sdot` tier) and `Rdm` stay run-time checks there (ILC's optimistic sets; measured for linux-arm64 /
+   win-arm64 in #707, [native-aot.md](native-aot.md) "CPU instruction set"), so no `IlcInstructionSet` should be needed; check
+   `--devices` (`isa=neondot`) of the first `linux-bionic-arm64` build.
 2. **Smoke test** (#708) on the emulator (arm64 system image, CPU only): load a small ONNX model and SmolLM2-135M, compare with the desktop output.
 3. **Sample app** (#709, .NET for Android) running an ONNX model and a small LLM on the CPU.
 4. **Phones** (#711, needs hardware or a device farm: at least one Adreno and one Mali device): CPU numbers against onnxruntime + XNNPACK and

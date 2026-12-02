@@ -181,7 +181,7 @@ public sealed class Sd35MediumTests
             File.WriteAllBytes(Path.Combine(output, $"sd35-medium-{source}-{size}-diffusers.png"), PngCodec.Encode(expected));
         }
 
-        double psnr = Env.Psnr(result.Images[0].Rgb, expected.Rgb);
+        double psnr = Env.Psnr(result.Images[0].Rgb.AsArray(), expected.Rgb.AsArray());
         TestContext.Current.SendDiagnosticMessage($"{source} {size}: PSNR {psnr:F1} dB; load {load:F1} s, first run (compiling) {first:F1} s, second run {second:F1} s");
         // The GGUF's Q8_0 products quantize the activations (diffusers multiplies the dequantized weights in f32): 42.5 dB at 512, the
         // 28-step 1024 trajectory drifts to 29.4 dB, visually identical. The f32 diffusers files reach 38.4 dB at 1024; the trajectory

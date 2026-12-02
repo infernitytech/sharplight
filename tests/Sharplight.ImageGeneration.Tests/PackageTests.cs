@@ -39,7 +39,7 @@ public sealed class PackageTests
             using (var folder = Env.Load(diffusers, Env.Cpu()))
             using (var generator = Env.Clients.Create<IImageGenerator>(folder))
             {
-                expected = (await generator.GenerateAsync(request, options, ct)).Images[0].Rgb;
+                expected = (await generator.GenerateAsync(request, options, ct)).Images[0].Rgb.AsArray();
             }
 
             using var package = Env.Load(path, Env.Cpu());
