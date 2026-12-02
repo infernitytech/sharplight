@@ -239,11 +239,12 @@ First results (#812):
 - linux-x64 (ci.yml): main runs are no longer cancelled while running. The run of 89365d95 (46821506895, created 06:02 UTC, before
   #750's workflow change, which governs the runs after it) completed after 61 min. Its "NativeAOT CLI" step passed, but it predates
   #750 and has no annotation; its Test step failed (#829, #868). The first run with #750 (46828620969, 58c3b6bd, created 06:56 UTC)
-  had all of `native` done but its osx-arm64 smoke job, which `build-test` needs, still waiting for a macOS runner after more than
-  an hour (2026-12-02 ~08:40 UTC): 44 queued Packages runs (packages.yml had no concurrency group, so every merge queued native.yml's
-  macOS jobs) held the account's macOS runners. packages.yml now groups main runs like ci.yml. The ci.yml queue itself is bounded:
-  one running run and one pending run, which each push replaces (48 of 51 main runs since #750 ended as "cancelled" that way, none
-  of them while running).
+  waited 1 h for a macOS runner for its osx-arm64 smoke job, which `build-test` needs (44 queued Packages runs: packages.yml had no
+  concurrency group, so every merge queued native.yml's macOS jobs and held the account's macOS runners), and then failed in
+  `build-test`'s "Verified catalog" step (#856, fixed after that commit) before "NativeAOT CLI". The next one (46841657898, 13ae2767)
+  had its macOS `native` jobs still queued after 2 h. packages.yml now groups main runs like ci.yml. The ci.yml queue itself is
+  bounded: one running run and one pending run, which each push replaces (48 of 51 main runs since #750 ended as "cancelled" that
+  way, none of them while running). The linux-x64 kernels and publish times are still to be read: #895.
 
 ## Rules for library code
 
