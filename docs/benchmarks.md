@@ -32959,3 +32959,63 @@ range needs them). The K split counts workgroups of either tile alike. Counting 
 
 Not done: a dual gate / up launch (one x tile for both). x staging is a plain copy, the cheap part of the staging, and the gate
 alone now runs at 4.44 of the ~4.54 TFLOPS that products plus fragment loads allow.
+
+## 311. Metal speculative verification rows of K-quant models leave the int-dot matvec (#816, follow-up of §302): single rows of every format take the f32 matvec, so row-invariant buckets do too — Llama-3.1-8B Q4_K_M 8 / 4 verification rows 278 / 59.8 → 79 / 44.1 ms, Qwen3-0.6B Q4_K_M 91 / 10.6 → 9.7 / 6.1 ms; plain decode 1.5-2.4 % slower (Apple M6, Metal) (2026-12-02)
+
+Apple M6 (12 GPU cores, 16 GB, macOS 27.2), Mac mini of the fleet, GPU reserved for the session. Sharplight main `ab0196bb` + #816.
+
+**Problem.** §302 (#800) stopped the integer-dot matvec at 2 rows on Metal for every format but Q8_0, because Apple's compiler makes the
+K-quant kernels 10-30x slower per column from 4 activation columns. Compiles with row-invariant rows (`CompileOptions.RowInvariantRows`
+= k + 1, speculative decoding) kept them on it anyway: K-quant single rows took the int-dot matvec (`IntDotMinRows` = 1), and
+verification rows must round like single rows, so `IntDotMaxRows` was raised to the invariant rows. MTP / draft verification with
+k = 3 ran the 4-column bucket, k = 7 the 8-column one.
+
+**Fix (option 1 of the issue).** On Metal, single rows of every int-dot format take the f32 matvec in every compile, the way
+`ExactSingleRows` already kept Q8_0's there (`GraphLowerer.IntDotMinRows`; `ExactSingleRowActivations = false` restores the old form,
+SpecBench / BatchBench `--exact-q8 0`). Row-invariant buckets then run the f32 matvec's single-row layout, plain compiles keep 2-row
+steps on the int-dot matvec. Every compile, not only speculative ones, so greedy speculative output still equals plain decoding from any
+compile. Option 2 (a kernel form Apple's compiler keeps fast at 4-8 columns) was not pursued: #800's best form (`char4` reinterpret)
+still lost to the f32 matvec and halved the 2-column Q6_K logits' speed.
+
+**Method.** `bench/results/s311/ab.sh` (BatchBench `--slots 8 --sizes 1,2,4,8 --reps 40 --modes greedy`, wall ms min / median over
+40 steps; six forms in rotated order, three rounds for Qwen3-0.6B, two for Llama-3.1-8B; logs `batchbench-{qwen,llama}.log`). Forms:
+plain / `SHARPLIGHT_ROW_INVARIANT=4|8`, each with the int-dot single rows of before and with every row on the f32 matvec
+(`SHARPLIGHT_MMVQ_MAX_ROWS=0`, which is what #816 gives for the row-invariant compiles). The #816 build without switches reproduced the
+f32 column (Qwen3-0.6B: 3.98 / 4.75 / 6.90 / 10.15 plain, 3.98 / 4.62 / 6.13 / 9.72 at `ROW_INVARIANT=8`).
+
+Step wall ms (median; range over the rounds where it moved):
+
+| model, compile | rows | int-dot single rows (before) | f32 single rows (#816) |
+|---|---:|---:|---:|
+| Qwen3-0.6B Q4_K_M, plain | 1 | 3.87-3.90 | 3.97-3.98 |
+| | 2 | 4.75-4.76 | 4.75 (int-dot, unchanged) |
+| Qwen3-0.6B, `ROW_INVARIANT=4` | 2 | 4.91-4.92 | 4.61-4.63 |
+| | 4 | 10.57-10.61 | 6.12-6.14 |
+| Qwen3-0.6B, `ROW_INVARIANT=8` | 4 | 10.60-10.68 | 6.10-6.12 |
+| | 8 | 91.2-91.3 | 9.71-9.74 |
+| Llama-3.1-8B Q4_K_M, plain | 1 | 34.40-34.49 | 34.69-34.91 |
+| | 2 | 36.04-36.06 | 36.05 (int-dot, unchanged) |
+| Llama-3.1-8B, `ROW_INVARIANT=4` | 2 | 34.92-35.16 | 36.28-36.41 |
+| | 4 | 59.73-59.84 | 44.17-47.90 |
+| Llama-3.1-8B, `ROW_INVARIANT=8` | 4 | 59.80-59.86 | 44.13-47.18 |
+| | 8 | 278.4-278.6 | 79.3-85.5 |
+
+(The second Llama round of every form ran 5-10 % slower at 4 and 8 rows: thermal / clock drift, as in §297.)
+
+**End to end** (`bench/results/s311/specbench.log`: SpecBench `--method ngram --drafts 0,3,7 --depths 16 --reps 3`, tg tok/s median,
+two interleaved rounds; `--exact-q8 0` = before). The greedy text differs between the forms (exact vs 8-bit single-row activations), so
+the n-gram acceptance differs too; the k = 7 rows are where the verification step dominates:
+
+| model | k = 0 (plain) | k = 3 | k = 7 |
+|---|---:|---:|---:|
+| Qwen3-0.6B Q4_K_M before | 264.4-265.7 | 242.6-242.9 (acc. 0.33) | 96.5-96.7 (acc. 0.46) |
+| Qwen3-0.6B Q4_K_M #816 | 255.1-255.7 | 438.9-440.5 (acc. 0.80) | 259.5-260.9 (acc. 0.41) |
+| Llama-3.1-8B Q4_K_M before | 29.2-29.3 | 29.1 (acc. 0.22) | 18.2 (acc. 0.10) |
+| Llama-3.1-8B Q4_K_M #816 | 28.8 | 29.8-30.1 (acc. 0.26) | 26.5-27.2 (acc. 0.10) |
+
+Cost: plain decode 1.5 % (Llama) to 2.4-3.6 % (Qwen3-0.6B, step / tg) slower, the price of exact single rows the issue estimated.
+Side observation: the f32 matvec's single-row layout with more columns (the row-invariant buckets) beats the plain forms at 3-4 rows —
+Llama 4 rows 44.1 against 48.1 ms of the plain multi-column f32 matvec, Qwen3-0.6B 6.1 against 6.9 — follow-up #904.
+
+Checks: `RowInvarianceTests` on Metal (`SHARPLIGHT_TEST_PROVIDER=metal`, 396 cases) green; `MetalCodeTests.RowInvariantKQuantRowsLeaveTheIntDotMatvec`
+counts the `mmvq` kernels of Q4_K / Q6_K compiles on a Metal profile (plain 1, row-invariant 0, `ExactSingleRowActivations = false` 4).

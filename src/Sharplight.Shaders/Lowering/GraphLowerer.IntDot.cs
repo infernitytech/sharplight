@@ -45,7 +45,8 @@ public sealed partial class GraphLowerer
     /// nearly flat in the rows there, serves 3-8 rows at 42-77 ms and also beats the int-dot matvec's best layout for Q4_K and Q4_0
     /// (Gemma 4 12B QAT at 4 rows: 67 against 74 ms). So every format stops at 2 rows (<c>SHARPLIGHT_MMVQ_METAL_MAX_ROWS</c>) except Q8_0,
     /// whose 3-4 rows stay on the int-dot matvec (6-8 % faster on Qwen3-0.6B; <c>SHARPLIGHT_MMVQ_METAL_Q8_MAX_ROWS</c>), with one weight
-    /// row per workgroup there (<see cref="IntDotLayout"/>). Row-invariant rows stay on the matvec where single rows take it (<see cref="IntDotMaxRows"/>).
+    /// row per workgroup there (<see cref="IntDotLayout"/>). Row-invariant rows stay on the matvec where single rows take it (<see cref="IntDotMaxRows"/>),
+    /// which on Metal by default no format does (<see cref="IntDotMinRows"/>, #816).
     /// </summary>
     private static long MetalIntDotMaxRows(DataType type)
         => type == ShaderTypes.Q8_0R || type == DataType.Q8_0
@@ -178,15 +179,24 @@ public sealed partial class GraphLowerer
     ];
 
     /// <summary>
-    /// Rows (inclusive) from which the int-dot path serves a matmul: 1, except for Q8_0 where the compile keeps single rows exact in the
-    /// activations (<see cref="ExactSingleRows"/>: f32 matvec, int-dot from 2 rows).
+    /// Rows (inclusive) from which the int-dot path serves a matmul: 1, except where the compile keeps single rows exact in the
+    /// activations (<see cref="ExactSingleRows"/>: f32 matvec, int-dot from 2 rows): Q8_0, and on Metal every format (#816).
     /// </summary>
-    private long IntDotMinRows(DataType type) => (type == ShaderTypes.Q8_0R || type == DataType.Q8_0) && ExactSingleRows ? 2 : 1;
+    /// <remarks>
+    /// On Metal, single rows on the int-dot matvec would keep row-invariant (speculative verification) rows on it too, and from 4
+    /// columns Apple's compiler makes the K-quant kernels 10-30x slower (<see cref="MetalIntDotMaxRows"/>): Llama-3.1-8B Q4_K_M steps
+    /// of 8 verification rows took 278 ms there against 79 ms on the f32 matvec, 4 rows 59.8 against 44.1 ms (Qwen3-0.6B: 91 against
+    /// 9.7 ms, 10.6 against 6.1 ms). Single rows on the f32 matvec cost 1.5 % (Llama 34.4 → 34.9 ms) to 2.4 % (Qwen3-0.6B 3.88 → 3.97 ms)
+    /// of a plain decode step; benchmarks §311.
+    /// </remarks>
+    private long IntDotMinRows(DataType type)
+        => ExactSingleRows && (type == ShaderTypes.Q8_0R || type == DataType.Q8_0 || _opt.Target == ShaderTarget.Metal) ? 2 : 1;
 
     /// <summary>
-    /// Whether Q8_0 single rows stay on the f32 matvec (<see cref="Runtime.CompileOptions.ExactSingleRowActivations"/>); by default only
-    /// SPIR-V compiles take the int-dot matvec for them (#157: NVIDIA's Vulkan driver runs the f32 split-K matvec of row-invariant
-    /// verification rows slowly, while on CUDA it is the faster single-row kernel; benchmarks §158).
+    /// Whether single rows stay on the f32 matvec (<see cref="Runtime.CompileOptions.ExactSingleRowActivations"/>): those of Q8_0 weights,
+    /// on Metal those of every format (<see cref="IntDotMinRows"/>). By default only SPIR-V compiles take the int-dot matvec for them (#157:
+    /// NVIDIA's Vulkan driver runs the f32 split-K matvec of row-invariant verification rows slowly, while on CUDA it is the faster
+    /// single-row kernel; benchmarks §158).
     /// </summary>
     private bool ExactSingleRows => _opt.Compile.ExactSingleRowActivations ?? _opt.Target != ShaderTarget.SpirV;
 

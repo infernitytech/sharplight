@@ -4,8 +4,8 @@
 // EAGLE-3 or DFlash drafter) as the draft source; --gpus N places the model over the first N GPUs; --cpu-offload adds the CPU for what
 // does not fit. --dump DIR writes the greedy text of 200 new tokens after the plain essay prompt per draft count (DIR/k{k}.txt), for
 // checking that speculative output equals plain decoding through the same engine.
-// --exact-q8 1|0: single-row Q8_0 products on the f32 matvec / the int-dot matvec (LlmLoadOptions.ExactSingleRowActivations; default:
-// the backend's choice, int-dot on Vulkan, f32 on CUDA, #157). --provider picks the GPU provider (default: the first available one).
+// --exact-q8 1|0: single-row Q8_0 products (on Metal: of every int-dot format, #816) on the f32 matvec / the int-dot matvec
+// (LlmLoadOptions.ExactSingleRowActivations; default: the backend's choice, int-dot on Vulkan, f32 on CUDA and Metal, #157). --provider picks the GPU provider (default: the first available one).
 // Single-stream speculative decoding through the InferenceEngine (one slot), mirroring bench/vllm_single.py --text-prompt:
 // greedy decoding after a natural-language prompt (padded with random tokens to the depth), end-of-generation ignored;
 // tg = 128 / (t(129 new tokens) - t(1 new token)), median / min / max over --reps pairs. Per draft count it also reports the

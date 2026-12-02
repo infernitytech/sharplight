@@ -191,6 +191,42 @@ public sealed class MetalCodeTests
     }
 
     /// <summary>
+    /// K-quant matmuls on Metal (#816): single rows take the f32 matvec like Q8_0's (exact single-row activations), so row-invariant
+    /// (speculative verification) rows of 4-8-row steps leave the integer-dot matvec, which Apple's compiler makes 10-30x slower from 4
+    /// columns. Plain compiles keep 2-row steps on it (one <c>mmvq</c> bucket); <c>ExactSingleRowActivations = false</c> brings back
+    /// single rows on it and with them every row-invariant bucket (1, 2, 4 and 8 columns).
+    /// </summary>
+    [Theory]
+    [InlineData("q4_k", 0, null, 1)]
+    [InlineData("q6_k", 0, null, 1)]
+    [InlineData("q4_k", 4, null, 0)]
+    [InlineData("q4_k", 8, null, 0)]
+    [InlineData("q6_k", 8, null, 0)]
+    [InlineData("q4_k", 8, false, 4)]
+    public async Task RowInvariantKQuantRowsLeaveTheIntDotMatvec(string format, int invariantRows, bool? exactSingleRows, int intDotKernels)
+    {
+        var provider = new MetalProvider();
+        var portable = await provider.CompilePortableAsync(new PortableCompilationRequest(Profile(simdgroupMatrix: true), (device, artifacts, _) =>
+        {
+            var tg = new TG();
+            var x = tg.InF("x", TG.T, 4096);
+            tg.B.Output("y", tg.B.MatMul(x, tg.RandW("w", DataType.Get(format), 0.1f, 4096, 4096)));
+            using var model = CompiledModel.Compile(tg.B.Build(), new PlacementOptions
+            {
+                Devices = [new DeviceSlot { Device = device }],
+                Compile = new CompileOptions
+                {
+                    MaxTokens = 8, ContextLength = 16, CacheFor = artifacts.For, RowInvariantRows = invariantRows, ExactSingleRowActivations = exactSingleRows,
+                },
+                ReservePerDevice = 0,
+            });
+        }), TestContext.Current.CancellationToken);
+
+        var sources = portable.Entries.Where(e => e.Key.StartsWith(SlangCompiler.KernelKeyPrefix, StringComparison.Ordinal)).Select(e => System.Text.Encoding.UTF8.GetString(e.Value.Span));
+        Assert.Equal(intDotKernels, sources.Count(source => System.Text.RegularExpressions.Regex.IsMatch(source, @"\bmmvq\(")));
+    }
+
+    /// <summary>
     /// Long rows on Metal (#569): <c>topk_rows_sg</c> keeps its threadgroups at 256 threads, below the pipeline limits the M1 reported for its
     /// 1024-thread form (576, 448 at k = 513); k beyond that takes the portable <c>topk_rows</c>.
     /// </summary>
