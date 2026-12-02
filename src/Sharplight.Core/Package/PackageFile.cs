@@ -21,6 +21,8 @@ internal sealed unsafe class PackageFile : IDisposable, ICompilationCacheStore
     public ModelDefinition Definition { get; }
     /// <summary>Stored artifact sets (ARTS and legacy KSET sections), newest first.</summary>
     public IReadOnlyList<StoredArtifactSet> ArtifactSets { get; }
+    /// <summary>Artifact sections this reader cannot decode (id and reason), skipped by <see cref="ArtifactSets"/>.</summary>
+    public IReadOnlyList<(string Id, string Reason)> UnreadableArtifactSets { get; }
 
     public PackageFile(string path)
     {
@@ -81,12 +83,22 @@ internal sealed unsafe class PackageFile : IDisposable, ICompilationCacheStore
         var buildRecord = sections.Where(s => s.Kind == PackageSectionKind.BuildRecord).Select(s => BuildRecordCodec.Read(Reader(s))).LastOrDefault();
         Definition = DefinitionCodec.Read(Reader(def), Weights, [this], def.Name, description, attachments, buildRecord);
         var sets = new List<StoredArtifactSet>();
+        var unreadable = new List<(string Id, string Reason)>();
         foreach (var s in sections.Where(s => s.IsArtifactSet).Reverse())
         {
-            var directory = ArtifactSetCodec.ReadDirectory(Reader(s), s);
-            sets.Add(new StoredArtifactSet(directory.Descriptor, new MappedArtifactSet(this, directory)));
+            // Artifact sets are optional caches: one this reader cannot decode (a newer ARTS format, a damaged directory) is skipped,
+            // like the sets of providers, tiers and kinds no device here asks for, and the model loads without it.
+            if (ArtifactSetCodec.TryReadDirectory(Reader(s), s, out var directory, out var error))
+            {
+                sets.Add(new StoredArtifactSet(directory!.Descriptor, new MappedArtifactSet(this, directory)));
+            }
+            else
+            {
+                unreadable.Add((s.Name, error!));
+            }
         }
         ArtifactSets = sets;
+        UnreadableArtifactSets = unreadable;
     }
 
     private ModelDescription ReadDescription(PackageSection s)

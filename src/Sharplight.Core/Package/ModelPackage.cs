@@ -225,7 +225,8 @@ public static class ModelPackage
 
     /// <summary>
     /// Reads every artifact set of a package (including version 1 kernel sets, with their synthesized <see cref="ArtifactTiers.Mixed"/>
-    /// descriptor) into memory, oldest first, e.g. to store them again with a converted model (<see cref="Save"/>).
+    /// descriptor) into memory, oldest first, e.g. to store them again with a converted model (<see cref="Save"/>). Sets this version
+    /// cannot decode (<see cref="PackageInfo.UnreadableArtifactSets"/>) are left out.
     /// </summary>
     /// <param name="path">The existing package.</param>
     /// <exception cref="InvalidDataException">The file is not a supported package.</exception>
@@ -238,9 +239,14 @@ public static class ModelPackage
         foreach (var section in sections.Where(s => s.IsArtifactSet))
         {
             fs.Seek(section.Offset, SeekOrigin.Begin);
-            var directory = ArtifactSetCodec.ReadDirectory(reader, section);
+            // A set this version cannot decode cannot be stored again either: it is left behind, as loads skip it.
+            if (!ArtifactSetCodec.TryReadDirectory(reader, section, out var directory, out _))
+            {
+                continue;
+            }
+
             var set = new CompilationCache(directory.Descriptor);
-            foreach (var (key, offset, length) in directory.Entries)
+            foreach (var (key, offset, length) in directory!.Entries)
             {
                 var bytes = new byte[length];
                 fs.Seek(offset, SeekOrigin.Begin);
@@ -272,7 +278,8 @@ public static class ModelPackage
     /// stale sets of <see cref="ArtifactCompatibility.StaleModelSets"/> (<c>sharplight-convert prune</c>).
     /// </summary>
     /// <param name="path">The existing package.</param>
-    /// <param name="remove">Gets a set's id (section name, <see cref="ArtifactSetInfo.Id"/>) and descriptor; true removes it.</param>
+    /// <param name="remove">Gets a set's id (section name, <see cref="ArtifactSetInfo.Id"/>) and descriptor (for a set this version cannot decode,
+    /// what its id names: <see cref="UnreadableArtifactSetInfo.Descriptor"/>); true removes it.</param>
     /// <returns>The number of sets removed.</returns>
     /// <exception cref="InvalidDataException">The file is not a supported package.</exception>
     public static int RemoveArtifactSets(string path, Func<string, IReadOnlyDictionary<string, string>, bool> remove)
@@ -285,7 +292,10 @@ public static class ModelPackage
         foreach (var section in sections.Where(s => s.IsArtifactSet))
         {
             fs.Seek(section.Offset, SeekOrigin.Begin);
-            var descriptor = ArtifactSetCodec.ReadDirectory(reader, section).Descriptor;
+            // Sets this version cannot decode are selected by what their id names (provider, tier, kind).
+            var descriptor = ArtifactSetCodec.TryReadDirectory(reader, section, out var directory, out _)
+                ? directory!.Descriptor
+                : ArtifactSetCodec.DescriptorFromId(section);
             if (remove(section.Name, descriptor))
             {
                 removed.Add(section);

@@ -15,7 +15,7 @@ public class TokenIdRangeTests
     [Theory]
     [InlineData(-1)]
     [InlineData(200)]   // the embedding rows
-    [InlineData(260)]   // the vocabulary (logits width)
+    [InlineData(262)]   // the vocabulary (logits width)
     [InlineData(int.MaxValue)]
     public void Engine_RejectsIdsOutsideTheEmbeddingTable(int id)
     {
@@ -40,7 +40,7 @@ public class TokenIdRangeTests
 
     [Theory]
     [InlineData("[104,-1]")]
-    [InlineData("[104,260]")]
+    [InlineData("[104,262]")]
     [InlineData("[104,99999]")]
     public async Task Completions_WithTokenIdsOutsideTheVocabulary_Return400(string prompt)
     {

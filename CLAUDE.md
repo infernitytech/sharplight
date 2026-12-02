@@ -564,6 +564,11 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   `CompiledModel.CanExecute` first. `WindowKvPrecompileTests` (Families; tiny Gemma 3 / 4 VL GGUFs of artifacts `models/tiny-siglip-vl-assets-issue-98`
   and `models/tiny-gemma4-vl-assets-issue-104`) precompiles window-cache sessions for Vulkan / CUDA / Metal profiles; a window-sized session needs
   few rows per pass (`BatchTokens` 64: the automatic 2048 rows make the ring too big at 4096 context, and no block table is set).
+- Package format and providers (#689, docs/model-format.md "Extending the format"): `Sharplight.Package` / `CompilationArtifacts` name no
+  provider; Vulkan / Metal / CUDA store code only through `ArtifactTargets` + their `IExecutionProvider` stages and never touch package
+  sections. Readers must never fail a package because of an artifact set (unknown provider / tier / kind, newer ARTS format, damaged
+  directory: `ArtifactSetCodec.TryReadDirectory`, `PackageInfo.UnreadableArtifactSets`); `ProviderIndependenceTests` (Package.Tests
+  references no GPU provider) checks open / load / edit with sets of absent providers.
 - Stale artifacts (#653, docs/model-format.md "Stale artifacts"): `ArtifactCompatibility.Check` / `ModelPackage.CheckArtifacts` (per set
   Usable / Stale / OtherDevice with `ArtifactKeyMismatch` reasons), `LlmModel` / `TaskModel.LoadStatistics` (recorded by the internal
   `LoadStatisticsRecorder`, the progress receiver of every load and compile of the model: pass it, not `Options.Progress`, into new
@@ -1013,7 +1018,7 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   the latter); add a new format to `RowInvarianceTests.IntDotCases`. Causal attention keeps up to `InvariantRows`
   rows on the single-row kernel (`SplitRows` / `FlashWhen`, #450, benchmarks §251); flash attention rounds differently.
   Plain causal steps (all runs together) below `FlashRowsFor`'s rows stay on split-K decoding too (#546, §292: 16 x compute units / (3 (2 HKV + HQ)),
-  above 8 only; on CUDA only where the hand-written decode kernel runs, not the fused-combine `decode`); `SHARPLIGHT_ATTN_FLASH_ROWS=n` (0 = 8 rows per run, as before)
+  above 8 only; on CUDA only where the hand-written decode kernel runs — since #679 (§294) it also takes the narrow groups the fused-combine `decode` had, `SHARPLIGHT_ATTN_DECODE_FUSED_NATIVE=1` restores that); `SHARPLIGHT_ATTN_FLASH_ROWS=n` (0 = 8 rows per run, as before)
   for A/Bs; `bench/VerifyStep ... plain <runs>` + `bench/results/s546/run.sh` time such steps.
   The same holds between a kernel's single-sequence, multi-sequence and rollback compiles: NVRTC contracted `conv1d_tokens`' plain tap sum
   differently in each (#438: session vs decoder prompt logits of the 27B), so recurrent kernels' sums of products need explicit `fma`;

@@ -84,6 +84,11 @@ internal static class ArtifactSetCodec
             }
 
             int pairs = r.ReadInt32();
+            if (pairs < 0 || pairs > section.Length / 8)
+            {
+                throw new InvalidDataException($"Artifact set '{section.Name}' has an invalid descriptor size {pairs}.");
+            }
+
             var d = new Dictionary<string, string>(pairs, StringComparer.Ordinal);
             for (int i = 0; i < pairs; i++)
             {
@@ -94,9 +99,9 @@ internal static class ArtifactSetCodec
         }
 
         int count = r.ReadInt32();
-        if (count < 0)
+        if (count < 0 || count > section.Length / 20)
         {
-            throw new InvalidDataException($"Artifact set '{section.Name}' has a negative entry count.");
+            throw new InvalidDataException($"Artifact set '{section.Name}' has an invalid entry count {count}.");
         }
 
         var entries = new List<(string, long, int)>(count);
@@ -113,6 +118,54 @@ internal static class ArtifactSetCodec
             entries.Add((key, section.Offset + offset, (int)length));
         }
         return new ArtifactSetDirectory(section, descriptor, entries);
+    }
+
+    /// <summary>
+    /// Reads an artifact section's directory like <see cref="ReadDirectory"/>, but reports a section this reader cannot decode (a newer
+    /// ARTS format, a damaged directory) instead of throwing: artifact sets are optional caches, so such a set is skipped and the
+    /// package stays readable.
+    /// </summary>
+    /// <param name="r">Positioned at the section's start.</param>
+    /// <param name="section">The ARTS or KSET section.</param>
+    /// <param name="directory">The directory, or <see langword="null"/> when the section cannot be read.</param>
+    /// <param name="error">Why the section cannot be read, or <see langword="null"/>.</param>
+    public static bool TryReadDirectory(BinaryReader r, PackageSection section, out ArtifactSetDirectory? directory, out string? error)
+    {
+        try
+        {
+            directory = ReadDirectory(r, section);
+            error = null;
+            return true;
+        }
+        catch (Exception e) when (e is InvalidDataException or EndOfStreamException or IOException or ArgumentException or OverflowException)
+        {
+            directory = null;
+            error = e.Message;
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// The provider, tier and kind an ARTS section name (<see cref="ArtifactDescriptor.Id"/>: <c>provider.tier.kind.hash</c>) carries,
+    /// for sets whose descriptor cannot be read; keys the name does not give are left out.
+    /// </summary>
+    public static IReadOnlyDictionary<string, string> DescriptorFromId(PackageSection section)
+    {
+        if (section.Kind == PackageSectionKind.KernelSet)
+        {
+            return LegacyDescriptor(section.Name);
+        }
+
+        var descriptor = new Dictionary<string, string>(StringComparer.Ordinal);
+        var parts = section.Name.Split('.');
+        if (parts.Length == 4)
+        {
+            descriptor[ArtifactDescriptorKeys.Provider] = parts[0];
+            descriptor[ArtifactDescriptorKeys.Tier] = parts[1];
+            descriptor[ArtifactDescriptorKeys.Kind] = parts[2];
+        }
+
+        return descriptor;
     }
 
     /// <summary>
