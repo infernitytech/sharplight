@@ -871,9 +871,11 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   never write a segment input. `IComputeDevice.SharedSegmentIoCopies` = copies of the plan a device keeps (0 = none, Vulkan 2 with staging).
   `PlacementPlanner` counts I/O, activations (`SegmentMemoryEstimator`, live bytes x 2.5) and streamed banks against `--gpu-mem`; the driver's
   context and kernel code (0.8-1.1 GiB on CUDA) come on top.
-- Weight splitting (#747): devices without sparse binding report `IComputeDevice.LargestWeightBuffer` (Vulkan: the largest allocation;
-  profiles: `max_memory_allocation` when `sparse_binding` is False), and `CompiledModel` rewrites larger `MatMul` / `Gather` weights into
-  row pieces before planning (`WeightSplitting`, `GraphRewriter.InsertBefore`). Simulate a phone with `DeviceMemoryLimits.MaxAllocation` +
+- Weight splitting (#747, #758): devices without sparse binding report `IComputeDevice.LargestWeightBuffer` (Vulkan: the largest allocation;
+  profiles: `max_memory_allocation` when `sparse_binding` is False; Metal: `maxBufferLength`), and `CompiledModel` rewrites larger `MatMul` /
+  `Gather` / `MatMulId` (by experts) / `CodebookMatMul` / one-group convolution weights into row pieces before planning (`WeightSplitting`,
+  `GraphRewriter.InsertBefore`; docs/hardware.md). Split expert banks' id / mask nodes carry `split_expert_ids` (the planner's expert region takes them).
+  The activation arena is one allocation too: keep test activations well below the simulated limit. Simulate a phone with `DeviceMemoryLimits.MaxAllocation` +
   disabled feature `sparse_binding`; 68a2a82ba96a has no llvmpipe installed: extract `apt-get download mesa-vulkan-drivers` and point
   `VK_DRIVER_FILES` at its `lvp_icd.json` with an absolute `library_path`.
 - NVIDIA Vulkan (610.57): after a refused host-memory import the next large `vkAllocateMemory` calls fail although memory is free, until a small one

@@ -236,6 +236,8 @@ public static class PlacementPlanner
         }
 
         var groups = region.Select(n => n.Group).ToHashSet();
+        // The ids and slot masks of an expert bank split over several buffers (Graph.Optimization.WeightSplitting, #758) join the pieces.
+        region.UnionWith(graph.Nodes.Where(n => groups.Contains(n.Group) && n.Attributes.Get(Graph.Optimization.WeightSplitting.ExpertIdsAttribute, false)));
         var boundary = new HashSet<Value>(region.SelectMany(n => n.Inputs).Where(v => v.Weight is null && (v.Producer is null || !region.Contains(v.Producer))));
         var consumers = new Dictionary<Value, List<Node>>();
         foreach (var n in graph.Nodes)
