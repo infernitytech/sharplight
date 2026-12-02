@@ -38,7 +38,7 @@ public sealed partial class GraphLowerer
     }
 
     /// <summary>
-    /// Largest row count of the integer-dot matvec on Metal for weights of <paramref name="type"/> (#800, benchmarks §301). Apple's GPUs
+    /// Largest row count of the integer-dot matvec on Metal for weights of <paramref name="type"/> (#800, benchmarks §302). Apple's GPUs
     /// have no packed int8 dot product (the quad products are byte extractions and integer multiplies), and from 4 activation columns
     /// Apple's compiler turns the K-quant kernels into code that runs 10-30x slower per column (Q6_K even with one weight row per
     /// workgroup): Llama-3.1-8B Q4_K_M decode steps of 3-4 rows took 436 ms, of 5-8 rows ~1030 ms, against 36 ms at 2. The f32 matvec,

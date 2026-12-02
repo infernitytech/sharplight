@@ -42,7 +42,7 @@ enum {
     SHARPLIGHT_ERROR_FILE = 4,              /* a file or folder is missing, unreadable or not writable */
     SHARPLIGHT_ERROR_MODEL_UNSUPPORTED = 5, /* the model's format, architecture or weights are not supported, or its file is damaged */
     SHARPLIGHT_ERROR_OUT_OF_MEMORY = 6,     /* the model does not fit, or the device or host is out of memory */
-    SHARPLIGHT_ERROR_DEVICE_LOST = 7,       /* the driver lost the device; destroy the engine and create a new one */
+    SHARPLIGHT_ERROR_DEVICE_LOST = 7,       /* the driver lost the device; see sharplight_engine_restart_required() for what to do */
     SHARPLIGHT_ERROR_CANCELLED = 8,
     SHARPLIGHT_ERROR_INTERNAL = 9           /* anything else; the message names the cause */
 };
@@ -160,6 +160,26 @@ SHARPLIGHT_API sharplight_status SHARPLIGHT_CALL sharplight_engine_devices(sharp
  */
 SHARPLIGHT_API sharplight_status SHARPLIGHT_CALL sharplight_engine_select_device(sharplight_engine *engine, const char *selection,
                                                                                  sharplight_device **device, char **error);
+
+/* The result of sharplight_engine_restart_required(). Read only fields below struct_size. */
+typedef struct sharplight_restart_required {
+    uint32_t struct_size;
+    /* 1 = a device was lost in a way its driver does not recover from within this process (CUDA after a sticky error): its models fail
+       every request until the process is restarted, and a new engine in this process cannot use it either. 0 = no such loss: after
+       SHARPLIGHT_ERROR_DEVICE_LOST, unload and load the model again (or destroy the engine and create a new one). */
+    int32_t restart_required;
+    uint32_t device_count;  /* devices with such a loss */
+    uint32_t reserved;
+    const char *device_id;  /* the first such device, e.g. "cuda:0" (as in sharplight_device.id); NULL when restart_required is 0 */
+    const char *reason;     /* the driver's message of that loss; NULL when restart_required is 0 */
+} sharplight_restart_required;
+
+/*
+ * Whether the engine saw a device loss that needs a process restart. Once set it stays set for the engine. Cheap and opens nothing:
+ * call it after SHARPLIGHT_ERROR_DEVICE_LOST to choose between reloading the model and restarting the process (docs/c-api.md, "Device loss").
+ */
+SHARPLIGHT_API sharplight_status SHARPLIGHT_CALL sharplight_engine_restart_required(sharplight_engine *engine,
+                                                                                    sharplight_restart_required **result, char **error);
 
 /* ---- Models (docs/c-api.md, "Models") ---------------------------------------------------------------------------------------- */
 

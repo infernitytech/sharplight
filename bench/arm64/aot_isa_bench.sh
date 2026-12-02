@@ -19,10 +19,15 @@ out="$(mktemp -d)"
 trap 'rm -rf "$out"' EXIT
 
 for build in default v82dot; do
-    extra=(); [[ $build == v82dot ]] && extra=(-p:IlcInstructionSet=armv8.2-a,dotprod)
+    # MSBuild splits -p: values at commas (MSB1006 "Property is not valid. Switch: dotprod", the first main run 46820010803): %2C.
+    extra=(); [[ $build == v82dot ]] && extra=(-p:IlcInstructionSet=armv8.2-a%2Cdotprod)
     if ! publish_aot samples/Sharplight.Cli "$out/$build" -p:PublishAot=true "${extra[@]}" > /dev/null; then
         tail -20 "$out/$build.log"
-        echo "::error title=aot-isa $suffix::NativeAOT publish ($build) failed"
+        # Job logs aren't readable anonymously: the annotation carries the log's error lines (or its tail).
+        errors=$(grep -E 'error|warning IL' "$out/$build.log" | sort -u | tail -8)
+        [[ -z "$errors" ]] && errors=$(tail -8 "$out/$build.log")
+        errors=$(cut -c1-400 <<< "$errors" | sed -e 's/%/%25/g' | sed -e ':a;N;$!ba;s/\n/%0A/g')
+        echo "::error title=aot-isa $suffix::NativeAOT publish ($build) failed%0A$errors"
         exit 1
     fi
 done

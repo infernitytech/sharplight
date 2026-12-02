@@ -145,9 +145,7 @@ public sealed class SharplightChatClient : IChatClient
     /// <summary>The shared output parser's settings for a request: the template's reasoning style, the offered tools and the stop strings.</summary>
     private ChatOutputParserOptions CreateParserOptions(PreparedRequest request)
     {
-        var formats = request.HasTools
-            ? new IToolCallFormat[] { new ToolCallParserFormat(_options.ToolCallStart, _options.ToolCallEnd, _options.ToolCallParsers, request.Tools) }
-            : [];
+        var formats = request.HasTools ? new IToolCallFormat[] { CreateToolCallFormat(request.Tools) } : [];
         var reasoning = ReasoningMarkers.ForTemplate(_backend.ChatTemplate);
         return new ChatOutputParserOptions
         {
@@ -156,9 +154,27 @@ public sealed class SharplightChatClient : IChatClient
             StartsInReasoning = request.StartsInReasoning,
             ReasoningStart = reasoning.Start,
             ReasoningEnd = reasoning.End,
+            // Gemma 4 may start a call inside its open thought channel (#703, #733).
+            ToolCallsEndReasoning = reasoning.EndsAtToolCall,
             Harmony = ChatOutputParser.IsHarmonyTemplate(_backend.ChatTemplate),
             StopStrings = request.Options.StopStrings,
         };
+    }
+
+    /// <summary>
+    /// The configured markers and parsers; with a Gemma 4 template (<see cref="ToolCallFormats.ForTemplate"/>) and the default (Hermes) markers,
+    /// Gemma 4's markers and <see cref="Gemma4ToolCallParser"/> ahead of the configured parsers (#733).
+    /// </summary>
+    private ToolCallParserFormat CreateToolCallFormat(ToolSchemas tools)
+    {
+        if (_options.ToolCallStart == SharplightChatClientOptions.DefaultToolCallStart && _options.ToolCallEnd == SharplightChatClientOptions.DefaultToolCallEnd
+            && ToolCallFormats.ForTemplate(_backend.ChatTemplate) is [var only] && only == ToolCallFormats.Gemma4)
+        {
+            return new ToolCallParserFormat(Gemma4ToolCallParser.StartMarker, Gemma4ToolCallParser.EndMarker,
+                [new Gemma4ToolCallParser(), .. _options.ToolCallParsers], tools);
+        }
+
+        return new ToolCallParserFormat(_options.ToolCallStart, _options.ToolCallEnd, _options.ToolCallParsers, tools);
     }
 
     private ChatTemplate CreateTemplate()

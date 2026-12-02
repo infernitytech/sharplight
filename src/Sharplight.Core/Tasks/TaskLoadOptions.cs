@@ -126,6 +126,21 @@ public class TaskLoadOptions
     /// </summary>
     public bool SegmentTiming { get; set; }
 
+    /// <summary>
+    /// Where speech recognizers with a log-mel front end compute their features: <see cref="Tasks.AudioFeatureExtraction.Host"/> (default)
+    /// or <see cref="Tasks.AudioFeatureExtraction.Graph"/> (on the model's devices; docs/model-support.md section 13). The feature toggle
+    /// <c>SHARPLIGHT_AUDIO_FEATURES=host|graph</c> overrides it.
+    /// </summary>
+    public AudioFeatureExtraction AudioFeatureExtraction { get; set; }
+
+    /// <summary>The front end speech recognizers of this load use: <see cref="AudioFeatureExtraction"/> unless <c>SHARPLIGHT_AUDIO_FEATURES</c> overrides it.</summary>
+    internal AudioFeatureExtraction EffectiveAudioFeatureExtraction() => Runtime.FeatureToggles.Read("SHARPLIGHT_AUDIO_FEATURES")?.Trim().ToLowerInvariant() switch
+    {
+        "graph" => AudioFeatureExtraction.Graph,
+        "host" => AudioFeatureExtraction.Host,
+        _ => AudioFeatureExtraction,
+    };
+
     /// <summary>The matrix precision compilations of this load use: <see cref="MatrixPrecision"/> unless <c>SHARPLIGHT_MATRIX_PRECISION</c> overrides it.</summary>
     internal MatrixPrecision CompileMatrixPrecision() => CompileOptions.MatrixPrecisionOverride() ?? MatrixPrecision;
 

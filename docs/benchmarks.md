@@ -32379,7 +32379,28 @@ The minima agree within 0.1 ms (0.5 % at 8 rows of Llama). Engine runs: Qwen3 52
 4.63, 33.1, –, 100.7, 101.7. Qwen3-0.6B Q8_0 takes 10.4 ms at 8 rows. Batched serving and speculative verification of K-quant models on Metal
 are hit; single-row decode (§297) is not.
 
-## 301. Metal K-quant decode steps of 3-8 rows (#800): the int-dot matvec stops at 2 rows (Q8_0: 4), the f32 matvec takes 3-8 — Llama-3.1-8B Q4_K_M 3 / 4 / 5 / 8 rows 432 / 438 / 1060 / 1038 → 42.5 / 48.0 / 54.6 / 77.3 ms, 8 concurrent chats 7.3 → 59.4 completion tok/s (llama.cpp server 113-118) (Apple M6, Metal) (2026-12-02)
+## 301. Speech log-mel front end as a graph (#752): host vs graph feature time on the CPU, 30 s and 10 min recordings; NeMo graph 1.75-3.1x faster, Whisper graph 0.62-0.77x (Apple M6, CPU) (2026-12-02)
+
+`GraphLogMelSpectrogram` (`TaskLoadOptions.AudioFeatureExtraction = Graph`, model-support section 13) against the host `LogMelSpectrogram`, both
+on the Mac mini's CPU (12 cores, other agents' jobs running: load average 6-8), `GraphLogMelSpectrogramTests.FeatureTime`
+(`-method "*FeatureTime" -explicit only -showLiveOutput`; synthetic speech-like recording, best of 5 after a warm-up, wall ms of `Extract`
+including padding, the host second pass and the copies). Whisper's front end appends 30 s of silence, so its "30 s" is 60 s of frames.
+
+| Front end | Recording | Host ms | Graph ms | Graph speed-up |
+|---|---|---|---|---|
+| Whisper (n_fft 400, hop 160, 80 mels) | 30 s | 18.2 | 29.4 | 0.62x |
+| Whisper | 10 min | 288.9 | 373.5 | 0.77x |
+| NeMo (n_fft 512, window 400, 128 mels, pre-emphasis, per-channel norm) | 30 s | 26.7 | 15.3 | 1.75x |
+| NeMo | 10 min | 525.9 | 169.4 | 3.10x |
+
+- The CPU `Dft` op is an f64 FFT per row (now parallel over rows, 16 per task; it was single-threaded before #752). Its 400-point length takes
+  Bluestein (three 1024-point radix-2 transforms), while the host's own transform handles 400 directly, so Whisper loses; NeMo's 512 is radix-2,
+  and the graph's mel MatMul runs on the CPU GEMM where the host sums the filter bank in scalar f64 loops.
+- Parity on the CPU (`GraphMatchesHost`, 3 s and 47 s recordings): max abs difference to the host extractor 4e-6 / 8e-6 (Whisper 80 / 128
+  mels, values up to 1.4), 1e-5 (NeMo, up to 11), 4e-5 (GigaAM, up to 21), far inside the transformers parity bounds (2e-5 relative, 1e-3, 5e-3).
+- Host stays the default: the GPU rows (parity and time) are #817 (NVIDIA) and #818 (Metal); switch only where the graph wins with parity.
+
+## 302. Metal K-quant decode steps of 3-8 rows (#800): the int-dot matvec stops at 2 rows (Q8_0: 4), the f32 matvec takes 3-8 — Llama-3.1-8B Q4_K_M 3 / 4 / 5 / 8 rows 432 / 438 / 1060 / 1038 → 42.5 / 48.0 / 54.6 / 77.3 ms, 8 concurrent chats 7.3 → 59.4 completion tok/s (llama.cpp server 113-118) (Apple M6, Metal) (2026-12-02)
 
 Apple M6 (12 GPU cores, 16 GB, macOS 27.2), Mac mini of the fleet. Sharplight main `f9296083` + #800.
 `BatchBench <model> --provider metal --slots 8 --ctx 1024 --depth 256 --sizes 1,2,3,4,5,8 --modes greedy --feedback --warmup 3 --reps 5`,
