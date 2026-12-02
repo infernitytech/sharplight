@@ -1517,7 +1517,11 @@ Since #827 Metal kernels are compiled with Slang's standard debug information (`
 then emits every named local where the kernel assigns it. This is the generic fix: the text scan for `x = shared[..]; barrier`
 patterns found more than a dozen such sites (attention, sample, radix_select, nonzero, rope, spatial). Metal's own compiler still
 optimizes the code. The kernel cache key has a `metal-keep-locals-1` component, so stored MSL compiled without it is not reused.
-`SHARPLIGHT_MTL_SLANG_KEEP_LOCALS=0` compiles without it (diagnostics only). `MetalBarrierOrderCodeTests` (Sharplight.Vulkan.Tests, no
+`SHARPLIGHT_MTL_SLANG_KEEP_LOCALS=0` compiles without it (diagnostics only). Measured on the Mac mini (M6, Qwen3-0.6B Q8_0, `--bench 512`,
+three interleaved runs per mode), the fix costs nothing: prefill medians were 9109-9219 tok/s with it and 9192-9210 without, decode
+178.2-178.9 and 178.0-178.6 tok/s, and the `decode` compile took 328-344 ms and 326-330 ms. With it, the GPU kernel suite on Metal
+(`Sharplight.Vulkan.Tests`, `SHARPLIGHT_TEST_PROVIDER=metal`) passes: 3217 tests, 0 failed. So does `Sharplight.Metal.Tests` (129 tests).
+`TinyCogVideoXTests` passed 5 runs in a row on the CPU, MoltenVK and Metal. `MetalBarrierOrderCodeTests` (Sharplight.Vulkan.Tests, no
 device) checks the order in the Metal code of `wg_sum`.
 
 Repro (`slangc t.slang -target metal -entry k -stage compute`, with and without `-g`):
