@@ -33971,7 +33971,8 @@
           "recommended": true,
           "memoryBytes": 454959195,
           "companions": [
-            "recognizer"
+            "recognizer",
+            "orientation"
           ],
           "repository": "PaddlePaddle/PP-OCRv5_mobile_det_safetensors",
           "revision": "c5041d225cf951ff06900ab81a3c7d543c45e2ad",
@@ -34032,6 +34033,38 @@
               "gitOid": "991eeccbed6db294f038dfb5edb8003c112828f4"
             }
           ]
+        },
+        {
+          "id": "orientation",
+          "role": "text-line-orientation",
+          "additionalRoles": [],
+          "intoVariantFolder": false,
+          "label": "PP-LCNet x1.0 text-line orientation classifier",
+          "repository": "PaddlePaddle/PP-LCNet_x1_0_textline_ori_safetensors",
+          "revision": "9f1b0e272ba4e5d89aef7cf52998c6646862c5a7",
+          "include": [
+            "config.json",
+            "model.safetensors",
+            "preprocessor_config.json"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "config.json",
+              "size": 652,
+              "gitOid": "e2a1b55186be391cd68670e7c915f375f4c6ae0c"
+            },
+            {
+              "path": "model.safetensors",
+              "size": 6759480,
+              "sha256": "e7d580a52aeeff4ee4f03f2ccfe897194e2fc9c8b18ff65ab0d4e46f868a5373"
+            },
+            {
+              "path": "preprocessor_config.json",
+              "size": 783,
+              "gitOid": "c014f5749d7aba44b6d04cc79194e10d19dfaccf"
+            }
+          ]
         }
       ],
       "verification": {
@@ -34043,7 +34076,7 @@
         "date": "2026-12-02",
         "tests": []
       },
-      "notes": "page OCR: DB text detection (boxes per line, reading order) and the SVTR / CTC recognizer (18383 characters: Chinese, English, Japanese, digits, symbols) through ITextRecognizer (TextRecognition.Regions with boxes and confidence); the recognizer alone reads one text line",
+      "notes": "page OCR: DB text detection (boxes per line, reading order) and the SVTR / CTC recognizer (18383 characters: Chinese, English, Japanese, digits, symbols) through ITextRecognizer (TextRecognition.Regions with boxes and confidence); the recognizer alone reads one text line; lines the PP-LCNet text-line orientation companion scores as upside down are turned before they are read (PaddleOCR\u0027s use_textline_orientation)",
       "doc": [
         {
           "section": "5",
@@ -34125,6 +34158,115 @@
           "cells": {
             "repositories": "PaddlePaddle/PP-OCRv5_server_rec_safetensors",
             "task": "text-line recognition"
+          }
+        }
+      ]
+    },
+    {
+      "id": "pp-lcnet-textline-ori",
+      "name": "PP-LCNet text-line orientation classifier",
+      "kind": "image-classification",
+      "family": "PP-OCR",
+      "architecture": "pp_lcnet_cls",
+      "level": "verified",
+      "license": "apache-2.0",
+      "gated": false,
+      "publisher": {
+        "name": "Baidu (PaddlePaddle)",
+        "countryOfOrigin": "CN",
+        "url": "https://github.com/PaddlePaddle/PaddleOCR"
+      },
+      "tags": [
+        "vision",
+        "ocr"
+      ],
+      "variants": [
+        {
+          "id": "x1.0",
+          "label": "PP-LCNet x1.0",
+          "format": "safetensors",
+          "quantization": "F32",
+          "recommended": true,
+          "memoryBytes": 410426585,
+          "companions": [],
+          "repository": "PaddlePaddle/PP-LCNet_x1_0_textline_ori_safetensors",
+          "revision": "9f1b0e272ba4e5d89aef7cf52998c6646862c5a7",
+          "include": [
+            "config.json",
+            "model.safetensors",
+            "preprocessor_config.json"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "config.json",
+              "size": 652,
+              "gitOid": "e2a1b55186be391cd68670e7c915f375f4c6ae0c"
+            },
+            {
+              "path": "model.safetensors",
+              "size": 6759480,
+              "sha256": "e7d580a52aeeff4ee4f03f2ccfe897194e2fc9c8b18ff65ab0d4e46f868a5373"
+            },
+            {
+              "path": "preprocessor_config.json",
+              "size": 783,
+              "gitOid": "c014f5749d7aba44b6d04cc79194e10d19dfaccf"
+            }
+          ]
+        },
+        {
+          "id": "x0.25",
+          "label": "PP-LCNet x0.25",
+          "format": "safetensors",
+          "quantization": "F32",
+          "recommended": false,
+          "memoryBytes": 403804297,
+          "companions": [],
+          "repository": "PaddlePaddle/PP-LCNet_x0_25_textline_ori_safetensors",
+          "revision": "1e6737131dedda1e87f7c01de171c20e81789c49",
+          "include": [
+            "config.json",
+            "model.safetensors",
+            "preprocessor_config.json"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "config.json",
+              "size": 653,
+              "gitOid": "3c0d7f826d6a5e670e86995889cd9a2b66dbb19b"
+            },
+            {
+              "path": "model.safetensors",
+              "size": 1000968,
+              "sha256": "a8c88d333e4dce56fb34dff926040d73757d75fe6c794e1a327ce56adccf8984"
+            },
+            {
+              "path": "preprocessor_config.json",
+              "size": 783,
+              "gitOid": "c014f5749d7aba44b6d04cc79194e10d19dfaccf"
+            }
+          ]
+        }
+      ],
+      "companions": [],
+      "verification": {
+        "reference": "transformers",
+        "summary": "labels equal and logits within 7e-6 (relative to the largest) of transformers on upright and upside-down text lines (CPU)",
+        "providers": [
+          "CPU"
+        ],
+        "date": "2026-12-02",
+        "tests": []
+      },
+      "notes": "0 / 180 degree classifier for cropped text lines (80 x 160 input); as an image classifier on its own, or the text-line-orientation companion of a PP-OCR page model",
+      "doc": [
+        {
+          "section": "5",
+          "cells": {
+            "repositories": "PaddlePaddle/PP-LCNet_x1_0_textline_ori_safetensors, PP-LCNet_x0_25_textline_ori_safetensors",
+            "task": "text-line orientation (0 / 180 degrees)"
           }
         }
       ]

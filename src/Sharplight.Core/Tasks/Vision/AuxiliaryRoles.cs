@@ -64,4 +64,10 @@ public static class AuxiliaryRoles
     /// recognizer together are a page OCR model.
     /// </summary>
     public const string TextRecognizer = "text-recognizer";
+
+    /// <summary>
+    /// The text-line orientation classifier of a page OCR model (PaddleOCR's <c>use_textline_orientation</c>: PP-LCNet_x1_0_textline_ori beside a PP-OCR detector,
+    /// #806): every cropped line it scores as upside down is turned by 180 degrees before it is read.
+    /// </summary>
+    public const string TextLineOrientation = "text-line-orientation";
 }
