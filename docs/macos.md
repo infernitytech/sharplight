@@ -1060,8 +1060,12 @@ two-stage contract ([model-format.md](model-format.md#two-stage-precompilation))
 - **`sharplight-convert`** registers the Metal provider: `AddSharplight()` adds Metal, Vulkan, then CPU, and the tool adds CUDA.
   `--device metal:0` and `--all-devices` run both stages on a Mac, and `--profile <metal profile>` writes MSL anywhere, plus
   metallibs on a Mac with the toolchain. The old docs listed only Vulkan, CUDA and the CPU.
-- **`sharplight --save`** (`PackageSaver`) stores the MSL a load used plus the archive, but no metallibs: it exports the load's
-  recording instead of running the portable stage. Use `sharplight-convert precompile` on the saved file to add them.
+- **`sharplight --save`** (`PackageSaver`) stores the MSL a load used, the metallibs and the archive (#670). It exports the load's
+  recording instead of running the portable stage again, and completes it first through the provider-neutral
+  `IExecutionProvider.CompletePortableCodeAsync` (via `CompilationArtifacts.CompletePortableCodeAsync`), which Metal implements with the
+  same `MetalLibraries.AddTo` as its portable stage: metallibs stored with the model are reused, the others are built where the Metal
+  toolchain is installed. The archive is then compiled from the metallibs, as at load. Without the toolchain the file holds the MSL
+  and the archive, as before; `sharplight-convert precompile` on a Mac with the toolchain adds the metallibs later.
 - **Archive in the artifact store (#655).** Models without a `.slm` (GGUF files, graphs built in code) have no device stage of
   their own, so before #655 their GPU code came from macOS's Metal cache, which is cold after every new build of the host program
   (Gemma 4 12B on an M1 Pro: 9-15 s instead of 1.3-4 s). Now each device also keeps an archive in the artifact store, in the set

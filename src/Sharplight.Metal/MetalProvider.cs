@@ -137,17 +137,41 @@ public sealed class MetalProvider(MetalProviderOptions? options = null) : IExecu
             using var device = new MetalProfileDevice(profile, request.DeviceOptions ?? new DeviceOptions());
             var artifacts = new CompilationArtifacts(request.Stored);
             request.Workload(device, artifacts, cancellationToken);
-            var portable = artifacts.PortableCodeFor(device);
-            var codeTarget = device.ArtifactTargets.Single(t => t.Tier == ArtifactTiers.Code);
-            var stored = request.Stored is { } store ? CompilationArtifacts.Matching(store, device, codeTarget) : [];
-            var toolchain = MetalToolchain.Default;
-            if (toolchain is null && DiagnosticSwitches.LoadTiming)
-            {
-                Console.Error.WriteLine($"[mtl] portable stage without metallibs: {MetalToolchain.MissingReason}");
-            }
-
-            return MetalLibraries.AddTo(portable, key => Lookup(stored, key), toolchain is null ? null : toolchain.Compile, Console.Error.WriteLine, cancellationToken);
+            return AddMetallibs(device, artifacts.PortableCodeFor(device), request.Stored, cancellationToken);
         }, cancellationToken, TaskCreationOptions.LongRunning | TaskCreationOptions.DenyChildAttach, TaskScheduler.Default);
+    }
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// Adds a metallib per kernel (<c>metallib/&lt;content hash&gt;</c>) to the MSL a load recorded, as <see cref="CompilePortableAsync"/> does:
+    /// those stored with the model are reused, the others are built where Apple's Metal toolchain is installed (in parallel). Without the
+    /// toolchain only stored metallibs are added. Metallibs are GPU-independent, so <paramref name="device"/> only selects the stored sets.
+    /// </remarks>
+    public Task<PortableCodeSet> CompletePortableCodeAsync(IComputeDevice device, PortableCodeSet portable, ICompilationCacheStore? stored = null,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(device);
+        ArgumentNullException.ThrowIfNull(portable);
+        if (portable.IsEmpty || portable.Provider != Name)
+        {
+            return Task.FromResult(portable);
+        }
+
+        return Task.Factory.StartNew(() => AddMetallibs(device, portable, stored, cancellationToken), cancellationToken,
+            TaskCreationOptions.LongRunning | TaskCreationOptions.DenyChildAttach, TaskScheduler.Default);
+    }
+
+    private static PortableCodeSet AddMetallibs(IComputeDevice device, PortableCodeSet portable, ICompilationCacheStore? store, CancellationToken cancellationToken)
+    {
+        var codeTarget = device.ArtifactTargets.FirstOrDefault(t => t.Tier == ArtifactTiers.Code);
+        var stored = store is not null && codeTarget is not null ? CompilationArtifacts.Matching(store, device, codeTarget) : [];
+        var toolchain = MetalToolchain.Default;
+        if (toolchain is null && DiagnosticSwitches.LoadTiming)
+        {
+            Console.Error.WriteLine($"[mtl] portable stage without metallibs: {MetalToolchain.MissingReason}");
+        }
+
+        return MetalLibraries.AddTo(portable, key => Lookup(stored, key), toolchain is null ? null : toolchain.Compile, Console.Error.WriteLine, cancellationToken);
     }
 
     private static ReadOnlyMemory<byte>? Lookup(IReadOnlyList<StoredArtifactSet> sets, string key)

@@ -6,8 +6,9 @@ using Sharplight.Runtime;
 namespace Sharplight.Cli;
 
 /// <summary>
-/// Stores the built model plus this device's precompiled code in one <c>.slm</c> package: the portable code its graphs compiled with
-/// and the device code the provider's device-specific stage produces from it (pipeline binaries or a pipeline cache for Vulkan).
+/// Stores the built model plus this device's precompiled code in one <c>.slm</c> package: the portable code its graphs compiled with,
+/// completed by the provider's portable stage (<see cref="CompilationArtifacts.CompletePortableCodeAsync"/>: Metal metallibs where the
+/// Metal toolchain is installed), and the device code the provider's device-specific stage produces from it (pipeline binaries or a pipeline cache for Vulkan).
 /// </summary>
 internal static class PackageSaver
 {
@@ -21,6 +22,9 @@ internal static class PackageSaver
     {
         var stopwatch = Stopwatch.StartNew();
         var providers = providerCatalog.Discover().Select(p => p.Provider).ToList();
+        // The load recorded the kernels' portable code; the providers' portable stage may add more (Metal: metallibs with the toolchain),
+        // which the device stage then compiles from too.
+        await model.Artifacts.CompletePortableCodeAsync(providers, cancellationToken);
         var deviceCode = await model.Artifacts.CompileDeviceCodeAsync(providers, cancellationToken);
         var artifacts = model.ExportCompilation().Concat(deviceCode.Select(set => set.ToArtifactSet())).ToList();
         if (IsSamePackage(model, savePath))

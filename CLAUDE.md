@@ -543,6 +543,8 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   a Mac with Apple's Metal toolchain (`MetalToolchain`, `xcrun metal`), a metallib per kernel (`metallib/<hash>`, same set); loads then skip
   `newLibraryWithSource` (`MetalDevice.LibrariesFromMetallibs`). The archive is keyed on `MTLDevice.architecture` (GPU name before macOS 14) and
   OS version + build (`DeviceInfo.Driver`). `SHARPLIGHT_MTL_METALLIB=0` off. Unmeasured on a real Mac; the macOS CI's Metal unit tests cover it.
+  Hosts that store a load's recording (`sharplight --save`) call `CompilationArtifacts.CompletePortableCodeAsync` first (#670,
+  `IExecutionProvider.CompletePortableCodeAsync`): anything a portable stage adds beyond the recorded kernels belongs in that hook, not the host.
   Models without a package (#655): each device also keeps that archive in the artifact store (`ArtifactStore.EntriesFor` of its binary
   target): it looks pipelines up there and merges the ones it compiled into it in the background (`PipelineArchiveRecorder`, `ArchiveSaveSchedule`
   with #552's pacing; last save at device disposal). `SHARPLIGHT_MTL_ARCHIVE_STORE=0` off.

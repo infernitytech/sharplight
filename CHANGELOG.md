@@ -5,6 +5,10 @@ have no curated notes; their changes are the commit log.
 
 ## 0.5
 
+`sharplight --save` stores Metal metallibs too (#670): new `IExecutionProvider.CompletePortableCodeAsync` (default member, returns the code
+  unchanged) completes a load's recorded portable code like the portable stage would, and `CompilationArtifacts.CompletePortableCodeAsync(providers)`
+  records the additions; Metal adds a metallib per kernel where the Metal toolchain is installed.
+
 MoltenVK is an opt-in on macOS (#661, packaging change): `Sharplight.Vulkan` no longer brings `Sharplight.Vulkan.MoltenVK` into in-repo builds,
   so the CLI, Studio (`.app`, Velopack package) and samples ship Metal + CPU without the 11 MB `libMoltenVK.dylib`. Mac apps that use the Vulkan
   provider add the `Sharplight.Vulkan.MoltenVK` package (in this repository: `SharplightBundleMoltenVK=true`, docs/macos.md). Without it the
