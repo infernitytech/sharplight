@@ -174,7 +174,7 @@ internal static partial class ControlNetCheckpoint
     }
 
     /// <summary>The canonical name (after <c>controlnet.condition_embedding.</c>) of hint block convolution <paramref name="index"/> (0, 2, ..., 14).</summary>
-    private static string HintName(int index, string part)
+    internal static string HintName(int index, string part)
     {
         int last = 14;
         string conv = index == 0 ? "input_conv" : index == last ? "output_conv" : string.Create(CultureInfo.InvariantCulture, $"blocks.{index / 2 - 1}");

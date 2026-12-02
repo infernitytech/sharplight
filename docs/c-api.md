@@ -42,7 +42,7 @@ Every runtime is built, packaged and tested on its own runner by `.github/workfl
 | Runtime | Runner | Providers | Smoke test devices |
 | --- | --- | --- | --- |
 | `linux-x64` | ubuntu-24.04 | Vulkan, CPU | CPU, Vulkan (lavapipe) |
-| `linux-arm64` | ubuntu-24.04-arm | Vulkan, CPU | CPU, Vulkan (lavapipe with `LP_NATIVE_VECTOR_WIDTH=256`: at its native 128 bits its subgroups are 4 lanes, the provider needs 8, #716) |
+| `linux-arm64` | ubuntu-24.04-arm | Vulkan, CPU | CPU, Vulkan (lavapipe with `LP_NATIVE_VECTOR_WIDTH=256`: at its native 128 bits its subgroups are 4 lanes, the provider needs 8, #716; both runs green since run 46802884534, #754) |
 | `osx-arm64` | macos-15 | Metal, CPU (no MoltenVK, #661) | Metal, CPU; signed with the hardened runtime, no `allow-jit` |
 | `win-x64` | windows-latest | Vulkan, CPU | CPU |
 | `win-arm64` | windows-11-arm | Vulkan, CPU | CPU |
@@ -56,7 +56,7 @@ The Linux builds link against an older sysroot than the runner's (below, #697). 
 - **NuGet package `Sharplight.Native`** (nuget.org from release branches, the GitHub Packages prerelease feed from `main`, docs/releasing.md):
   `runtimes/<rid>/native/` holds the library and Slang, `build/native/include/sharplight.h` the header, `build/native/lib/win-x64/` and
   `build/native/lib/win-arm64/` the import libraries (`Sharplight.Native.lib`: the linker writes it next to the DLL, the project's
-  `PublishImportLibrary` target copies it into the publish folder, #696). Packed by `packaging/c-api/Sharplight.Native.Package.csproj` from the five packages.
+  `PublishImportLibrary` target copies it into the publish folder, #696). Packed by `packaging/c-api/Sharplight.Native.Package.csproj` from the five packages; the `nuget` job fails when a runtime's `native/` folder, an import library or the header is missing and lists the package's files in an "aot-step nuget" notice (#754). CI results without a token: `bench/arm64/read_ci_results.py --workflow c-api.yml --aot` (step notices, the lavapipe device and subgroup size per Linux runtime as "c-api <rid>" notices).
 
 `packaging/c-api/package.sh` builds a package from a publish folder and fails when the publish has a file it does not list (a new native
 dependency is added there on purpose), when MoltenVK comes along, when a binary is not built for the runtime's architecture, when a Linux
@@ -86,7 +86,7 @@ Requirements of the binaries:
 
   Slang is not a link-time dependency: the library loads it from its own folder (`NativeLibraries`) when the Vulkan provider first
   compiles kernels. The package's promise is 2.34 all the same; a CPU-only run on an older glibc is untested and unsupported. The `floor` job of c-api.yml runs the linux-x64 package's C smoke test on the CPU in `almalinux:9` (RHEL 9, glibc 2.34)
-  and `ubuntu:22.04` containers (#706). Vulkan GPUs need the system's Vulkan loader and driver.
+  and `ubuntu:22.04` containers (#706); first green in run 46802884534 (#754: AlmaLinux 9.9 with glibc 2.34, Ubuntu 22.04.5 with glibc 2.35, no extra library needed). Vulkan GPUs need the system's Vulkan loader and driver.
 - **Arm64 (linux-arm64, win-arm64): ARMv8.0** with Advanced SIMD, ILC's default Arm64 instruction set (`Sharplight.Cpu.targets` sets none
   there). The `sdot` dot-product kernels (`neondot` tier) are a run-time check in that build, not compiled out: CPUs with dot products
   (ARMv8.2+ with dotprod: Neoverse, Snapdragon X, Cortex-A55 / A76 and later) use them, older cores (Cortex-A53 / A72) run the `neon` tier

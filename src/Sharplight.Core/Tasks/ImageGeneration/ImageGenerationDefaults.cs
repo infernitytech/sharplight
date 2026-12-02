@@ -32,4 +32,17 @@ namespace Sharplight.ImageGeneration;
 /// </param>
 /// <param name="ControlNet">Whether the model has a ControlNet, which takes <see cref="ImageGenerationRequest.ControlImage"/>.</param>
 public sealed record ImageGenerationDefaults(int Width, int Height, int Steps, float GuidanceScale, string Sampler, bool ClassifierFreeGuidance = true,
-    int ReferenceImages = 0, float ImageGuidanceScale = 0f, float AestheticScore = 0f, bool TinyAutoencoder = false, bool ControlNet = false);
+    int ReferenceImages = 0, float ImageGuidanceScale = 0f, float AestheticScore = 0f, bool TinyAutoencoder = false, bool ControlNet = false)
+{
+    /// <summary>
+    /// How many ControlNets the model has loaded (roles <c>controlnet</c>, <c>controlnet:2</c>, ...): condition k of
+    /// <see cref="ImageGenerationRequest.Controls"/> runs ControlNet k; 0 without a ControlNet.
+    /// </summary>
+    public int ControlNets { get; init; }
+
+    /// <summary>
+    /// The control modes of each loaded ControlNet (<see cref="ImageGenerationOptions.ControlMode"/>; 0 for single-mode ControlNets), empty
+    /// without FLUX ControlNets.
+    /// </summary>
+    public IReadOnlyList<int> ControlModes { get; init; } = [];
+}

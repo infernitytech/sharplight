@@ -54,6 +54,22 @@ internal sealed class ComponentConfigBuilder
         return this;
     }
 
+    /// <summary>Adds an array of integers.</summary>
+    public ComponentConfigBuilder Add(string key, IReadOnlyList<int> values)
+    {
+        _entries.Add((key, w =>
+        {
+            w.WriteStartArray(key);
+            foreach (int value in values)
+            {
+                w.WriteNumberValue(value);
+            }
+
+            w.WriteEndArray();
+        }));
+        return this;
+    }
+
     /// <summary>The configuration as JSON values by key.</summary>
     public IReadOnlyDictionary<string, JsonElement> Build()
     {

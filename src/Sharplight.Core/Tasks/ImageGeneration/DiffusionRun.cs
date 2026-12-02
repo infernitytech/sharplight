@@ -66,6 +66,12 @@ internal sealed record DiffusionRun
     /// <summary>The scale of the ControlNet's residuals.</summary>
     public float ControlScale { get; init; } = 1f;
 
+    /// <summary>
+    /// The control conditions of the run with their scales and modes resolved (empty without control): one for UNet ControlNets; for FLUX
+    /// ControlNets one per pass of the graph (several ControlNets: one per ControlNet, idle ones at scale 0 with no image).
+    /// </summary>
+    public IReadOnlyList<ResolvedControl> Controls { get; init; } = [];
+
     /// <summary>The fraction of the steps before which the ControlNet does not apply.</summary>
     public float ControlStart { get; init; }
 
@@ -78,3 +84,6 @@ internal sealed record DiffusionRun
     /// <summary>Values of one latent image.</summary>
     public int LatentSize => LatentChannels * LatentHeight * LatentWidth;
 }
+
+/// <summary>A control condition of a run: its image (null for an idle ControlNet of a set), residual scale and control mode (0 for single-mode ControlNets).</summary>
+internal sealed record ResolvedControl(Sharplight.Vision.ImageInput? Image, float Scale, int Mode);
