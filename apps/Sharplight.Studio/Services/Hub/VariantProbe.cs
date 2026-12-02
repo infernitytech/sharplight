@@ -26,7 +26,8 @@ internal static class VariantProbe
     /// The dimensions and compatibility of a GGUF file from its first bytes: more are read only while the dimensions (or, with
     /// <paramref name="readWeightFormats"/>, the tensor table) lie beyond them, up to <see cref="MaxGgufPrefixBytes"/>. With the weight
     /// formats the whole tensor table of every shard is read and checked against the importer (<see cref="CompatibilityChecker.FromGguf"/>);
-    /// when any of it lies beyond what is read, the verdict is unknown rather than supported.
+    /// when any of it lies beyond what is read, the verdict is unknown rather than supported. When all of it was read, the bytes read are
+    /// returned too (<see cref="ModelProbe.Header"/>) for an exact footprint.
     /// </summary>
     /// <param name="read">Reads up to <c>count</c> bytes of the file starting at <c>offset</c> (fewer at its end).</param>
     /// <param name="readWeightFormats">Also read the tensor table for the tensor types and names.</param>
@@ -58,6 +59,7 @@ internal static class VariantProbe
         }
 
         var all = new List<GgufTensorEntry>(tensors);
+        var header = new List<ReadOnlyMemory<byte>> { first.Prefix };
         var shards = otherShards ?? [];
         for (int i = 0; i < shards.Count; i++)
         {
@@ -68,13 +70,14 @@ internal static class VariantProbe
             }
 
             all.AddRange(shardTensors);
+            header.Add(shard.Prefix);
         }
 
-        return new ModelProbe(shape, CompatibilityChecker.FromGguf(metadata, all), architecture);
+        return new ModelProbe(shape, CompatibilityChecker.FromGguf(metadata, all), architecture, header);
     }
 
-    /// <summary>The metadata and, when asked for, the tensor table of one GGUF file, read in growing steps.</summary>
-    private static async Task<(IReadOnlyDictionary<string, object> Metadata, IReadOnlyList<GgufTensorEntry>? Tensors, bool BigEndian)> ReadHeaderAsync(
+    /// <summary>The metadata and, when asked for, the tensor table of one GGUF file, read in growing steps, with the bytes read.</summary>
+    private static async Task<(IReadOnlyDictionary<string, object> Metadata, IReadOnlyList<GgufTensorEntry>? Tensors, bool BigEndian, byte[] Prefix)> ReadHeaderAsync(
         Func<long, int, CancellationToken, Task<byte[]>> read, bool readWeightFormats, bool wantShape, CancellationToken cancellationToken)
     {
         byte[] prefix = [];
@@ -86,7 +89,7 @@ internal static class VariantProbe
             prefix = [.. prefix, .. more];
             if (GgufHeaderProbe.IsBigEndian(prefix))
             {
-                return (metadata, null, true);
+                return (metadata, null, true, prefix);
             }
 
             metadata = GgufHeaderProbe.ReadMetadata(prefix);
@@ -100,7 +103,7 @@ internal static class VariantProbe
             }
         }
 
-        return (metadata, tensors, false);
+        return (metadata, tensors, false, prefix);
     }
 
     /// <summary>The verdict when part of a tensor table lies beyond the bytes read: unknown, as nothing proves that it imports.</summary>
