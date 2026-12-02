@@ -1,6 +1,9 @@
+using System.Collections.Concurrent;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Sharplight.Hosting;
+using Sharplight.Hosting.Fit;
+using Sharplight.Llm.Serving.Hosting;
 using Sharplight.Runtime;
 using Sharplight.Storage;
 
@@ -20,7 +23,15 @@ internal sealed class NativeEngine : IDisposable
 
     private readonly ServiceProvider _services;
     private readonly LogSink _log;
+    /// <summary>The progress receiver of each model's load in progress, by name (<see cref="ModelHostingOptions.ConfigureLoad"/>).</summary>
+    private readonly ConcurrentDictionary<string, ProgressSink> _progress = new(StringComparer.Ordinal);
+    /// <summary>The handles of the engine's models.</summary>
+    private readonly ConcurrentDictionary<nint, bool> _models = new();
+    /// <summary>Cancels every load and preparation when the engine is destroyed.</summary>
+    private readonly CancellationTokenSource _closing = new();
+    private readonly DeviceUse _deviceUse;
     private int _providersLogged;
+    private int _nextModel;
 
     /// <summary>Creates the engine.</summary>
     /// <param name="storageRoot">The folder of everything the engine writes.</param>
@@ -48,7 +59,18 @@ internal sealed class NativeEngine : IDisposable
         var services = new ServiceCollection();
         services.AddSharplightStorage(StorageLayout.Create(StorageMode.Custom, storageRoot, StorageEnvironment.Process));
         services.AddSingleton<ILoggerFactory>(new CallbackLoggerFactory(log));
-        services.AddBuiltinArchitectures().AddGgufImporter().AddPackageImporter().AddSharplightTasks().AddSharplightHosting();
+        services.AddBuiltinArchitectures().AddGgufImporter().AddPackageImporter().AddSharplightTasks().AddSharplightHosting(options =>
+        {
+            // A worker process shares the machine: plan with the memory that is free, not the installed memory.
+            options.FitMemory = FitMemoryMode.Available;
+            options.ConfigureLoad = (settings, load) =>
+            {
+                if (_progress.TryGetValue(settings.Name, out var sink))
+                {
+                    load.Progress = sink;
+                }
+            };
+        });
 
         // In the table's order, which is the order of preference.
         foreach (var (name, register) in s_providers)
@@ -60,6 +82,7 @@ internal sealed class NativeEngine : IDisposable
         }
 
         _services = services.BuildServiceProvider();
+        _deviceUse = new DeviceUse(CloseDevices);
         if (log.HasCallback)
         {
             DiagnosticOutput.Attach(log);
@@ -87,13 +110,28 @@ internal sealed class NativeEngine : IDisposable
     public IReadOnlyList<(HostDevice Device, DeviceStatus? Status)> Devices()
     {
         LogUnavailableProviders();
+        _deviceUse.Enter();
+        try
+        {
+            return ListDevices();
+        }
+        finally
+        {
+            _deviceUse.Exit();
+        }
+    }
+
+    private IReadOnlyList<(HostDevice Device, DeviceStatus? Status)> ListDevices()
+    {
         var status = Manager.GetStatus().Devices.ToDictionary(device => device.Id, StringComparer.Ordinal);
         return [.. Manager.Devices.Devices.Select(device => (device, status.GetValueOrDefault(device.Id)))];
     }
 
     /// <summary>The device a selection names.</summary>
     /// <param name="selection">One device specification (<see cref="DeviceSpecifications"/>).</param>
-    public (HostDevice Device, DeviceStatus? Status) Select(string selection)
+    public (HostDevice Device, DeviceStatus? Status) Select(string selection) => _deviceUse.Run(() => SelectDevice(selection));
+
+    private (HostDevice Device, DeviceStatus? Status) SelectDevice(string selection)
     {
         IReadOnlyList<HostDevice?> resolved;
         try
@@ -110,14 +148,237 @@ internal sealed class NativeEngine : IDisposable
             throw NativeApiException.InvalidArgument($"The selection '{selection}' names {resolved.Count} devices, not one.");
         }
 
-        var device = resolved[0] ?? Manager.Devices.ChooseAuto();
+        HostDevice device;
+        try
+        {
+            device = resolved[0] ?? Manager.Devices.ChooseAuto();
+        }
+        catch (InvalidOperationException error)
+        {
+            // No device at all (every provider unavailable).
+            throw NativeApiException.InvalidArgument(error.Message);
+        }
+
         _log.Write(LogLevel.Information, Category, $"Selected device {device.Id} ({device.Name}) for '{selection}'");
         return (device, Manager.GetStatus().Devices.FirstOrDefault(status => status.Id == device.Id));
     }
 
-    /// <summary>Unloads everything, closes the devices and ends the callbacks.</summary>
+    /// <summary>Whether a model with <paramref name="options"/> fits the device it would load on (reads the start of the file only).</summary>
+    public FitReport PlanFit(HostedModelOptions options) => _deviceUse.Run(() =>
+    {
+        Check(options);
+        return Manager.PlanFit(options, _closing.Token);
+    });
+
+    /// <summary>Refuses a model whose device names no device of the engine, whose file is missing or of an unknown format.</summary>
+    private void Check(HostedModelOptions options)
+    {
+        if (!File.Exists(options.Path) && !Directory.Exists(options.Path))
+        {
+            throw new FileNotFoundException($"The model '{options.Path}' does not exist.", options.Path);
+        }
+
+        if (!_services.GetRequiredService<Models.ModelLoader>().Importers.TryFind(options.Path, out _))
+        {
+            throw new NotSupportedException($"No registered importer can open '{options.Path}' (formats: GGUF, .slm).");
+        }
+
+        try
+        {
+            Manager.Devices.Resolve(options.Device ?? DeviceSpecifications.Auto);
+        }
+        catch (InvalidOperationException error)
+        {
+            throw NativeApiException.InvalidArgument(error.Message);
+        }
+    }
+
+    /// <summary>Precompiles a model for its device; devices opened for it close afterwards when no model is loaded.</summary>
+    public ModelPrecompileResult Prepare(HostedModelOptions options, bool intoPackage, ProgressSink? progress, CancellationToken cancellationToken)
+    {
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _closing.Token);
+        linked.Token.ThrowIfCancellationRequested();
+        Check(options);
+        _deviceUse.Enter();
+        try
+        {
+            var result = Manager.PrecompileAsync(options, new ModelPrecompileOptions { Progress = progress, StoreInPackage = intoPackage }, linked.Token)
+                .GetAwaiter().GetResult();
+            _log.Write(LogLevel.Information, Category, $"Prepared {options.Path}: {result.Kernels} kernels ({result.KernelsCompiled} compiled), "
+                + $"{result.DevicePrograms} device programs ({(result.DeviceProgramsReused is { } reused ? reused.ToString(System.Globalization.CultureInfo.InvariantCulture) : "?")} stored already) in {result.Duration.TotalMilliseconds:F0} ms");
+            return result;
+        }
+        finally
+        {
+            _deviceUse.Exit(closeDevices: true);
+        }
+    }
+
+    /// <summary>A new model of this engine (nothing is read or loaded).</summary>
+    public NativeModel CreateModel(nint engine, HostedModelOptions options)
+    {
+        var name = $"model-{Interlocked.Increment(ref _nextModel)}";
+        options.Name = name;
+        options.Pinned = true;
+        options.Lazy = true;
+        // An unknown device, a missing file or an unknown format fails here, not at the load.
+        Check(options);
+
+        return new NativeModel(engine, name, options);
+    }
+
+    /// <summary>Remembers a model handle, which the engine's disposal destroys.</summary>
+    public void Track(nint model) => _models[model] = true;
+
+    /// <summary>Forgets a destroyed model handle.</summary>
+    public void Forget(nint model) => _models.TryRemove(model, out _);
+
+    /// <summary>Loads <paramref name="model"/> (no-op when loaded; joins a load in progress).</summary>
+    public void Load(NativeModel model, ProgressSink? progress, CancellationToken cancellationToken)
+    {
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _closing.Token);
+        bool ownsProgress = false;
+        lock (model.Gate)
+        {
+            if (!model.Registered)
+            {
+                model.LastError = null;
+                _deviceUse.Enter();
+                try
+                {
+                    Manager.Register(model.Options);
+                }
+                catch
+                {
+                    _deviceUse.Exit(closeDevices: true);
+                    throw;
+                }
+
+                model.Registered = true;
+            }
+
+            if (progress is not null && Manager.Host.Get(model.Name)?.State != ModelState.Loaded)
+            {
+                ownsProgress = _progress.TryAdd(model.Name, progress);
+            }
+        }
+
+        try
+        {
+            using (linked.Token.Register(() => Manager.CancelLoad(model.Name)))
+            {
+                if (linked.IsCancellationRequested)
+                {
+                    throw new OperationCanceledException(linked.Token);
+                }
+
+                Manager.LoadAsync(model.Name, CancellationToken.None).GetAwaiter().GetResult();
+            }
+
+            if (ownsProgress)
+            {
+                progress!.Ready();
+            }
+        }
+        catch (Exception error)
+        {
+            bool canceled = error is OperationCanceledException or ModelLoadCanceledException;
+            lock (model.Gate)
+            {
+                model.LastError = canceled ? null : error.Message;
+            }
+
+            Release(model, TimeSpan.Zero);
+            throw;
+        }
+        finally
+        {
+            if (ownsProgress)
+            {
+                _progress.TryRemove(model.Name, out _);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Unloads <paramref name="model"/> (cancelling a load in progress, cutting requests off after <paramref name="drain"/>) and removes its
+    /// registration; when no model is left, the devices close.
+    /// </summary>
+    public void Release(NativeModel model, TimeSpan drain)
+    {
+        lock (model.Gate)
+        {
+            if (!model.Registered)
+            {
+                return;
+            }
+
+            if (Manager.Host.Get(model.Name)?.Devices is [var device, ..])
+            {
+                model.LastDevice = device;
+            }
+
+            try
+            {
+                Manager.RemoveAsync(model.Name, drain, force: true).GetAwaiter().GetResult();
+            }
+            finally
+            {
+                model.Registered = false;
+                _deviceUse.Exit(closeDevices: true);
+            }
+        }
+    }
+
+    /// <summary>The model's state, from the host while it is registered.</summary>
+    public (ModelState State, ModelInfo? Info, string? Error, string? Device) Describe(NativeModel model)
+    {
+        lock (model.Gate)
+        {
+            var info = model.Registered ? Manager.Host.Get(model.Name) : null;
+            var state = info?.State ?? (model.LastError is null ? ModelState.Unloaded : ModelState.Failed);
+            string? device = info?.Devices is [var first, ..] ? first : model.LastDevice;
+            return (state, info, info?.Error ?? model.LastError, device);
+        }
+    }
+
+    /// <summary>Cancels the loads and preparations in progress (the engine is being destroyed).</summary>
+    public void BeginClose() => _closing.Cancel();
+
+    /// <summary>
+    /// Closes every opened device (no model is loaded and no call uses one), lets the providers release their compilers' sessions and
+    /// returns freed memory to the system.
+    /// </summary>
+    private void CloseDevices()
+    {
+        var manager = Manager;
+        manager.Devices.CloseDevices();
+        foreach (var provider in _services.GetRequiredService<ExecutionProviderCatalog>().Providers)
+        {
+            provider.TrimCompilers();
+        }
+
+        GC.Collect(GC.MaxGeneration, GCCollectionMode.Aggressive, blocking: true, compacting: true);
+        GC.WaitForPendingFinalizers();
+        var heap = GC.GetGCMemoryInfo();
+        _log.Write(LogLevel.Debug, Category, $"No model is loaded: closed the devices (managed heap {heap.HeapSizeBytes >> 20} MiB, committed {heap.TotalCommittedBytes >> 20} MiB)");
+    }
+
+    /// <summary>Destroys the models, unloads everything, closes the devices and ends the callbacks.</summary>
     public void Dispose()
     {
+        foreach (var handle in _models.Keys)
+        {
+            try
+            {
+                NativeHandles.Models.Remove(handle);
+            }
+            catch (NativeApiException)
+            {
+                // Destroyed meanwhile.
+            }
+        }
+
         try
         {
             _services.DisposeAsync().AsTask().GetAwaiter().GetResult();

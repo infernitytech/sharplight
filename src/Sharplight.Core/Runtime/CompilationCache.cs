@@ -30,6 +30,10 @@ public sealed class CompilationCache(IReadOnlyDictionary<string, string> descrip
     /// </summary>
     public int FallbackHits => _fromFallbacks.Count;
 
+    /// <summary>Number of entries whose bytes came from the persistent set (the artifact store) and were not replaced by <see cref="Put"/> since.</summary>
+    public int SharedHits => _fromShared.Count;
+
+    private readonly ConcurrentDictionary<string, bool> _fromShared = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, bool> _fromFallbacks = new(StringComparer.Ordinal);
 
     /// <summary>Looks the key up here first, then in <see cref="Fallbacks"/> (recording a hit).</summary>
@@ -55,7 +59,11 @@ public sealed class CompilationCache(IReadOnlyDictionary<string, string> descrip
 
         if (shared is not null && shared.TryGet(key, out data))
         {
-            _entries.TryAdd(key, data);
+            if (_entries.TryAdd(key, data))
+            {
+                _fromShared[key] = true;
+            }
+
             return true;
         }
 
@@ -67,6 +75,7 @@ public sealed class CompilationCache(IReadOnlyDictionary<string, string> descrip
     {
         _entries[key] = data;
         _fromFallbacks.TryRemove(key, out _);
+        _fromShared.TryRemove(key, out _);
         shared?.Put(key, data);
     }
 }

@@ -8,7 +8,7 @@ tokenization and Unicode normalization give the same results as with ICU, docs/n
 | Part | Contents | State |
 | --- | --- | --- |
 | 1 (#649) | engine, devices, logging, errors, versions | done |
-| 2 (#663) | plan-fit, load with progress and cancel, prepare, state, unload | planned |
+| 2 (#663) | plan-fit, load with progress and cancel, prepare, state, unload | done |
 | 3 (#664) | chat requests, usage, warm-up, request cancel, streaming | planned |
 | 4 (#665) | distribution | planned |
 
@@ -56,7 +56,8 @@ Only Linux x64 is built and run in CI so far.
 - Every result (error messages, lists, structs) is **one** allocation, released with one `sharplight_free`. The strings and arrays in it
   belong to it. Results do not depend on the engine and may outlive it. Engines are released with `sharplight_engine_destroy`.
 - The results of `sharplight_version` and `sharplight_status_name` are static: never free them.
-- Engine handles are opaque numbers that are never reused: a stale handle fails with an invalid argument, it does not crash.
+- Handles (engines, models, cancellations) are opaque numbers that are never reused, also across kinds: a stale or foreign handle fails
+  with an invalid argument, it does not crash.
 
 ## Errors
 
@@ -88,7 +89,9 @@ worker process. In the code an export is a body in `Exports.Guard`; `NativeError
 - The log callback comes on any thread: the caller's, or one of the engine's. Several may run at once. After
   `sharplight_engine_destroy` has returned it is not called again.
 - A callback must return quickly, must not wait for another thread that uses the API, must not unwind into the library (in Rust:
-  `catch_unwind`), and may only call `sharplight_free` and the three functions without an engine. Others fail with `INVALID_STATE`.
+  `catch_unwind`), and may only call `sharplight_free`, the three functions without an engine and `sharplight_cancellation_cancel`.
+  Others fail with `INVALID_STATE`.
+- Progress callbacks come one at a time per call, on the engine's threads, and never after the function they were passed to returned.
 - The library cannot be unloaded: NativeAOT does not support `dlclose` / `FreeLibrary`. It installs handlers for hardware faults
   (SIGSEGV, SIGFPE) that pass on faults outside its own code to the handlers installed before.
 - Several engines may exist at once; GPU devices are not shared between them, the CPU kernels' threads and the feature toggles
@@ -121,6 +124,96 @@ A software Vulkan device (llvmpipe) has the kind CPU, and is not the CPU provide
 index or an id. `auto` prefers discrete over integrated GPUs, then the most free memory, and falls back to the CPU; for that it opens the
 GPUs it compares. It does not know a model: loading with `auto` may choose differently when the model does not fit.
 The chosen device is logged.
+
+## Models
+
+A model is created from `sharplight_model_options` and loaded and unloaded explicitly; between those it is a handle that holds nothing.
+
+| Option | Default (0 / NULL) | |
+| --- | --- | --- |
+| `path` | required | `.gguf` or `.slm`; plan-fit also takes the start of a file |
+| `device` | `auto` | the syntax of `sharplight_engine_select_device` |
+| `context_length` | 4096 | tokens per sequence |
+| `slots` | 4 | sequences served at once, fixed at load |
+| `kv_tokens` | every slot's full context | the KV pool the slots share, fixed at load |
+| `kv_type` | the model's (f16) | `f16`, `bf16`, `q8_0`, ...; an unknown name is `INVALID_ARGUMENT` |
+| `batch_tokens` | automatic | prompt tokens per step |
+| `cpu_offload` | 0 | 1 = layers that do not fit run on the CPU |
+| `projector` | found next to the model | vision projector (mmproj) |
+
+The engine keeps 1 GiB of every device free for other applications (the reserve) and plans against the memory that is **free now**,
+not the installed memory (`FitMemoryMode.Available`, #642).
+
+### Plan-fit
+
+`sharplight_engine_plan_fit` answers whether a model with these options fits, without opening a device or loading anything. It reads
+only the description at the start of the file, so the first megabytes of a download are enough (#641). The result has the verdict
+(fits, fits after unloading other models of the engine, needs CPU offload, does not fit), whether a load with these options succeeds,
+the bytes the model needs on the device (weights, KV cache, activations), the device's free and total memory and the reserve, and the
+device it would load on (`auto` resolved).
+
+### Prepare
+
+`sharplight_engine_prepare` compiles a model for the device it would load on, with exactly these options (context, slots, KV pool and
+type change the kernels), and stores both stages where a later load finds them:
+
+1. Kernels (portable code: SPIR-V, MSL, PTX), compiled by Slang on a compile-only device of the device's profile.
+2. Device programs: Vulkan pipeline binaries per kernel (or the driver's pipeline cache), a Metal binary archive, CUDA cubins.
+
+By default into the engine's artifact store (`cache/artifacts` under the storage root), which works for GGUF files too; with
+`SHARPLIGHT_PREPARE_INTO_PACKAGE` into the model's `.slm` package. No weights are uploaded. Devices it had to open, the Slang sessions
+(about 190 MB each) and the freed native heap are released before it returns, so a worker process that only prepares stays small. The
+result counts kernels (compiled now / stored already), device programs (stored already; -1 where the driver's own cache does not tell)
+and the time of each stage. A second prepare of the same model and options compiles nothing. On the CPU there is nothing to prepare
+(0 kernels). On Metal the pipelines are merged into the device's archive in the artifact store (#655), next to those of other models.
+
+### Load, progress, cancellation
+
+`sharplight_model_load` blocks until the model is loaded; it is a no-op when it is, and a second caller during a load waits for it.
+Slots and the KV pool are allocated now. The progress callback (in `sharplight_load_options`, also for prepare) gets phases that
+overlap and each rise to their total:
+
+| Phase | Numbers |
+| --- | --- |
+| `READING`, `BUILDING`, `PLACING` | steps |
+| `KERNELS` | kernels of a graph segment, `cached` of them found stored (all of them after a prepare) |
+| `DEVICE_STAGE` | device programs (pipelines) created |
+| `WEIGHTS` | bytes read and copied to the device |
+| `READY` | once, last |
+
+A `sharplight_cancellation` passed in the options cancels the call: the load stops at its next check (between kernels, segments,
+weight chunks, also while kernels compile), releases what it allocated and returns `CANCELLED`; the model is unloaded again. A
+cancellation may be cancelled from any thread, also from the progress callback, and serves any number of calls. Kernels Slang has
+already started finish in the background (they are kept in the store).
+
+A load that fails leaves the model `FAILED` with the reason in `sharplight_model_get_info`'s `error`; a new load may be tried. Statuses:
+`FILE` (missing file), `MODEL_UNSUPPORTED` (no importer, architecture or weight format; a damaged or truncated file),
+`OUT_OF_MEMORY` (does not fit), `CANCELLED`.
+
+### State, unload, idle
+
+`sharplight_model_get_info` returns the state (unloaded, loading, loaded, unloading, failed), the device memory it holds and its estimate,
+the device, the time since its last use and running requests. Models are never unloaded by the engine: when to unload an idle model is
+the host's decision (an idle timeout is a timer and `sharplight_model_unload`).
+
+`sharplight_model_unload` cancels a load in progress, lets running requests finish for up to `drain_ms` and cuts them off then, and
+returns the model's device memory. When no model of the engine is loaded any more, the engine also closes its devices (driver context,
+pipelines, memory pools), releases the compilers' sessions and returns freed memory to the system: an idle engine holds about what a
+new one does. `sharplight_model_destroy` unloads and releases the handle; destroying the engine cancels its loads and destroys its
+models.
+
+Resident memory of the smoke test's process (`tools/c-api-check/run.sh` with SmolLM2-135M Q8_0, Linux x64, 2 slots, 1024 KV tokens):
+
+| | CPU | Vulkan (llvmpipe) |
+| --- | --- | --- |
+| engine created, devices listed | 59 MiB | 59 MiB |
+| after a cold prepare | 60 MiB (nothing to compile) | 142 MiB |
+| loaded | 157 MiB | 700 MiB |
+| unloaded | 65 MiB | 179 MiB |
+
+What stays after an unload is mostly the loaded native libraries (llvmpipe's LLVM alone is 58 MiB) and the Vulkan instance. Before #663 a
+prepare left every Slang session alive (1.4 GB in this test) until their idle timeout. GPU drivers (Metal, NVIDIA) are still to be
+measured (follow-up issue).
 
 ## Adding to the API
 

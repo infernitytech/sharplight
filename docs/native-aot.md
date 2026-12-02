@@ -12,13 +12,22 @@ and host models over the OpenAI and Anthropic endpoints without reflection-based
 ```bash
 tools/aot-check/run.sh                          # publish, fail on any IL2xxx / IL3xxx warning, HTTP smoke test without models
 tools/aot-check/run.sh model.gguf [cpu|cuda:0]  # also load a chat model and query it through the server
+tools/aot-check/run.sh model.gguf metal cpu     # one publish, the model checks once per device
 CPP_LINKER=gcc tools/aot-check/run.sh           # hosts without clang (NativeAOT links with clang by default)
+RID=osx-arm64 tools/aot-check/run.sh ...        # another target (default linux-x64)
 ```
 
 The executable starts `Sharplight.AspNetCore` on Kestrel (`WebApplication.CreateSlimBuilder`, `AddSharplight`,
 `AddCudaProvider`, `AddSharplightHosting`, `AddSharplightServer`) and checks `/health`, `/health/ready`, `/v1/models`,
-`/admin/status` and an invalid request. With a model it also posts chat completions (with logprobs, and streamed),
-completions with logprobs and an Anthropic message. CI (`ci.yml`, step "NativeAOT check") runs it without a model.
+`/admin/status`, `/metrics` and an invalid request. With a model it also checks `/v1/models/model`, posts chat completions (with
+logprobs, streamed, with a `json_schema` and a `json_object` response format, whose answers must parse and match), completions with
+logprobs and Anthropic messages (plain and streamed), and checks that `/metrics` counts the requests. Constrained decoding makes even a
+tiny model's structured answers valid, so the check needs no capable model.
+
+CI runs both checks with SmolLM2-135M-Instruct Q8_0 (145 MB, `AOT_MODEL_URL` / `AOT_MODEL_SHA256` in the workflows, kept in the
+Actions cache) on the CPU: `ci.yml` steps "NativeAOT check" and "NativeAOT CLI" (linux-x64, about 2.5 minutes each on a 112-core
+host, mostly ILC), and the `aot` job of `macos.yml` (osx-arm64, the model on Metal and on the CPU, signed with the hardened runtime,
+see below).
 
 ## The `sharplight` CLI
 
@@ -31,13 +40,44 @@ out/sharplight serve model.gguf
 
 The executable is called `sharplight` (46 MB), next to the native libraries (Slang, the CUDA runtime compiler). The `.dbg` and
 `.pdb` files are debug information and need not be shipped. `tools/aot-check/cli.sh [model.gguf [serve arguments]]` publishes it,
-fails on any IL2xxx / IL3xxx warning and starts it; with a model it also runs `--trace` on the CPU, then `serve` with a plain and a
-streamed chat completion. CI (step "NativeAOT CLI") runs it without a model.
+fails on any IL2xxx / IL3xxx warning and starts it; with a model it also runs `--trace` on the CPU, then `serve` (further arguments go
+to it, e.g. `--cpu` or `--provider metal`) with `/health`, `/metrics` and a plain, a streamed and a `json_schema` chat completion.
 
 ## The C API library
 
 `src/Sharplight.Native` publishes a shared library with a C header ([c-api.md](c-api.md)); `tools/c-api-check/run.sh` publishes it, fails
 on any IL2xxx / IL3xxx warning and runs a C program against it (CI step "C API").
+
+## macOS: hardened runtime
+
+Notarization requires the hardened runtime (`codesign --options runtime`). A JIT app needs the entitlement
+`com.apple.security.cs.allow-jit` under it; a NativeAOT build does not, since it generates no code at run time (Metal shaders are compiled
+by the Metal driver, which is not executable memory of the process). The `aot` job of `macos.yml` checks this: `tools/aot-check/codesign.sh`
+(`AOT_CODESIGN` in `publish.sh`) signs every Mach-O of the published check and CLI ad hoc with `--options runtime` and
+`tools/aot-check/hardened-runtime.entitlements`, verifies the signature, the runtime flag and the absence of `allow-jit` /
+`allow-unsigned-executable-memory`, and then runs the model checks on Metal and the CPU.
+
+The entitlements file holds only `com.apple.security.cs.disable-library-validation`. It stands in for the Developer ID: library
+validation refuses to map a library with no Team ID into a hardened process, and ad hoc signatures have none. With a Developer ID
+every library of the app carries its Team ID, so a notarized NativeAOT app needs no entitlement. Notarization itself needs an Apple
+Developer account and is not part of CI ([macos.md](macos.md#signing-and-notarization-to-do)).
+
+Whether the ad hoc check needs `disable-library-validation` at all is measured, not assumed: the job's step "NativeAOT check with
+library validation (diagnostics)" signs the check again without any entitlement (`AOT_CODESIGN=none`) and runs it on Metal with a new
+kernel cache, so Slang (`libslang-compiler.dylib`, signed ad hoc) is loaded. If that step passes, the entitlement goes.
+
+Every step of the job reports itself as a check-run annotation (`tools/aot-check/ci-step.sh`: title `aot-step <name>`, the time it took,
+or on failure its exit code, trim/AOT warnings, `aot-check:` lines, exceptions and last lines), since the mirror's job logs are not
+readable without a token: `bench/arm64/read_ci_results.py --aot [--run RUN_ID]`.
+
+Outcome of the first runs (#685):
+
+- No run had executed the job by the time #685 was done: main's macos.yml runs share one concurrency group, and each new push
+  replaced the pending run (46778531903 with #657, 46778722508, ... cancelled before starting). Reading the scripts showed that
+  the signing step could not pass: `codesign.sh` refused the entitlements file because it searched the whole file for
+  `allow-jit`, and the plist's comment names it. It now looks at `<key>` elements only.
+- Publish for osx-arm64 without IL warnings, the Metal + CPU checks, the CLI on Metal, the model's `shasum -a 256 -c`, the job's time
+  and the library validation result: #687 (run locally on the Mac mini, and the first annotated run).
 
 ## CPU instruction set
 
@@ -83,8 +123,11 @@ changed nothing (#631).
 
 ## Rules for library code
 
-The analyzers (IL2026 / IL3050 and friends) report most problems at build time; keep the build free of them. They also run on
-the samples and tools: `Directory.Build.props` is read before a project sets `OutputType`, and the CLI depends on it (#631).
+The analyzers (IL2026 / IL3050 and friends) report most problems at build time. In the libraries under `src/` they are errors
+(#657): `Directory.Build.props` adds `trimming.globalconfig`, which raises the analyzer categories Trimming (IL2xxx), AOT and
+SingleFile (IL3xxx) to errors, so a violation fails `dotnet build`, not only the NativeAOT publish. The analyzers also run on the
+samples and tools as warnings: `Directory.Build.props` is read before a project sets `OutputType`, and the CLI depends on it (#631);
+the publish of `tools/aot-check` fails on them there.
 
 - JSON: no `JsonSerializer` calls with `JsonSerializerOptions` alone. Use a source-generated `JsonSerializerContext`
   (`ModelDescriptionJsonContext`, `ComponentConfigJsonContext`, ...) and pass its `JsonTypeInfo`, or write JSON with

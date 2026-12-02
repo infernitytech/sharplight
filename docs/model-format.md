@@ -1,7 +1,7 @@
 # Model format v2: portable graphs with tiered, optional precompiled artifacts
 
 Status: container v3 (v2 plus control-flow subgraphs and data-dependent symbols in the IR), artifact tiers, inspection API,
-device profiles, the two-stage provider precompilation contract, `sharplight-convert` (convert, info, optimize, quantize, profile, precompile --all-devices/--device/--profile, strip, compact), the graph
+device profiles, the two-stage provider precompilation contract, `sharplight-convert` (convert, info, optimize, quantize, profile, precompile --all-devices/--device/--profile, artifacts, prune, strip, compact), the graph
 optimization phase (run by `convert` unless `--no-optimize`, re-runnable on existing packages with `optimize`) and the
 package inspector in Sharplight Studio are implemented. Since 2026-11-15 a package can describe any model kind
 (DESC: kind and components, ATCH: attachments), and precompilation covers every component graph.
@@ -183,6 +183,9 @@ sets of that tier newest first, and records the portable code compilation used f
 stage stored for the device automatically: its binary when one matches (no driver compilation), else its portable code (no Slang
 compilation; the driver compiles), else it is compiled from source. Device code is not recorded while loading; produce it with
 `CompilationArtifacts.CompileDeviceCodeAsync(providers)` (the device stage of each device's provider, as `sharplight --save` does).
+What a provider's portable stage adds beyond the kernels compilation records (Metal: metallibs) comes from
+`CompilationArtifacts.CompletePortableCodeAsync(providers)` (`IExecutionProvider.CompletePortableCodeAsync`, default: nothing), which
+`sharplight --save` calls before the device stage (#670).
 
 Appending artifact sets (`ModelPackage.AddArtifacts`) never rewrites weights; superseded sets become dead space, and
 `ModelPackage.Compact` / `sharplight-convert compact` rewrites the file without it (the model part is copied byte for byte so
@@ -242,6 +245,7 @@ Every execution provider implements the same contract on `IExecutionProvider` (S
 |---|---|---|---|
 | `PortableCodeFormat` | `spirv_1_6` | null | `metal` (MSL, plus a metallib per kernel where the Metal toolchain is installed) |
 | `CompilePortableAsync(PortableCompilationRequest)` → `PortableCodeSet` (code tier) | SPIR-V for the request's `DeviceProfile`, by running its `CompilationWorkload` on a compile-only device; no driver | empty | MSL for the profile on any OS (`kernel/<hash>`); on a Mac with the Metal toolchain also each kernel's metallib (`metallib/<hash>`), from which loads create the library without compiling MSL (docs/macos.md, #648) |
+| `CompletePortableCodeAsync(device, portable, stored)` → `PortableCodeSet` (a load's recording completed like the portable stage) | unchanged (default) | unchanged (default) | adds the metallibs (stored ones, else built with the Metal toolchain) |
 | `CompileDeviceSpecificAsync(device, portable)` → `DeviceCodeSet` (binary tier) | pipeline binaries per kernel (VK_KHR_pipeline_binary) when `kernel_binaries` is enabled, else one dedicated pipeline cache | empty | an `MTLBinaryArchive` with a pipeline per kernel (libraries and pipelines compiled in parallel first), keyed by GPU architecture, OS version + build and kernel ABI |
 
 The code sets are opaque keyed entries plus a descriptor (`CodeSet.ToArtifactSet()` stores them as ARTS sections), so the package
@@ -297,6 +301,64 @@ directory per device, and `DeviceOptions.UseCompilationCache = false` turns the 
 `PackagePrecompiler` compile into a fresh temporary store unless `--use-kernel-cache` / `PrecompileOptions.UseUserKernelCache`
 says otherwise; either way the stored sets hold exactly the model's kernels).
 
+## Stale artifacts: compatibility query, load statistics, prune
+
+Artifact sets age: a driver update, a new macOS build, a Sharplight version with another kernel ABI or kernel compiler gives devices
+new descriptors (see "Matching" above). A load then skips the old sets silently and compiles; what it compiles goes to the
+artifact store, never into the package, so the old sets stay in the file as dead weight. Three public, provider-neutral parts make
+that visible and fixable (Sharplight.Core; providers only declare their `ArtifactTargets` and fill counters):
+
+**Which stored sets match this device, and what a load would compile.** `ArtifactCompatibility.Check(device, modelSets)` (descriptors,
+e.g. `PackageInfo.ArtifactSets[i].Descriptor`, or a `ModelSource.CompilationCaches`; null for a GGUF / Hugging Face / ONNX model) and
+`ModelPackage.CheckArtifacts(path, device)` compare descriptors only (no entry is read, nothing is compiled) and return an
+`ArtifactCompatibilityReport`:
+
+- `Sets`: per set (`ArtifactSetCompatibility`: `Source` model or store, `Id` = section name, descriptor, compared `Target`) a status
+  and the differing keys (`ArtifactKeyMismatch`: key, stored value, device value, `Reason`):
+  - `Usable`: the device consults the set (model sets: `ArtifactTarget.Matches`, plus the compiler for targets that record one;
+    store sets: the device's exact descriptor, the only one it reads from the store).
+  - `Stale`: same provider, kind, GPU and code target, but every difference is a *version*: `Driver` (driver build, Vulkan
+    pipelineCacheUUID / pipeline binary key; on Metal the OS version and build), `KernelAbi`, or `Compiler` (code-tier entry keys include
+    the compiler version, so nothing would hit). The device never takes anything from such a set.
+  - `OtherDevice`: another GPU (`Gpu`: vendor / device model or Metal GPU architecture), code target (`CodeTarget`: target, and for
+    store sets subgroup / shared memory / features) or provider: possibly right for another machine, never stale.
+  - `NotApplicable`: a tier or kind the device does not use (Vulkan kernel binaries on a device using the pipeline cache).
+- `Targets` (`ArtifactTargetOutlook` per device target): the usable model sets and whether the store holds the exact set, i.e.
+  where its entries come from; `CompilesKernels` (no stored portable code: the kernel compiler runs) and `CompilesDeviceCode` (no
+  stored device code of any binary tier: the driver compiles from portable code). Stored sets cover the kernels they were built for
+  (context length, batch, slots); a kernel they lack is compiled at load whatever the status.
+
+**What a load did.** `LlmModel.LoadStatistics` / `TaskModel.LoadStatistics` (`ModelLoadStatistics`, a snapshot that later compilations
+of the model add to): `StageTimes` per `LoadStage` (wall time with unfinished work in that stage; stages overlap), per device
+(`DeviceLoadStatistics`) a `DeviceCodeStatistics` — `Kernels`, `KernelsFromCache` (portable code from the model's sets, the store or
+the process), `KernelsCompiled`, `Pipelines` (CUDA: kernel modules), `PipelinesFromDeviceCode` (Vulkan kernel binaries, CUDA cubins,
+Metal binary archive), `PipelinesCompiled`, `RejectedDeviceCode` (present but refused: damaged, other driver / OS build / ABI; Metal also
+counts refused metallibs), `PipelineTime` (summed over threads) — and `ModelArtifactEntries` (entries taken from the model's own sets).
+`IComputeDevice.CodeStatistics` is the same counter set per device since it was opened (default all zero: CPU, remote). The model counts
+what its devices' counters did while its segments compiled, so a concurrent load on the same device can add to it. This replaces
+reading the `[load]` lines of `SHARPLIGHT_LOAD_TIMING=1`, which stay as a diagnostic.
+
+**What to do with a stale package.** Loading never rewrites a package (the package stays read-only at load, see "The per-user
+artifact store"). The owner refreshes it explicitly:
+
+1. `sharplight-convert precompile x.slm --device <provider:index>` (or `--all-devices` / `--profile`) appends sets for the current
+   driver, OS and Sharplight (crash-safe append; identical descriptors replace their old section);
+2. `sharplight-convert prune x.slm [--device ...] [--dry-run] [--compact]` removes the sets that are `Stale` on at least one device
+   checked and `Usable` on none (`ArtifactCompatibility.StaleModelSets` + `ModelPackage.RemoveArtifactSets`, which rewrites only the
+   section table); sets for GPUs or providers that were not checked are never removed;
+3. `--compact` (or `compact`) gives the bytes back.
+
+`sharplight-convert artifacts <model> [--device ...] [--no-store]` prints the report for a package, or for any other model file the
+artifact store's sets of the device's provider. The store needs no pruning: a new driver gives new descriptors, and old sets age out
+through its size cap (least recently used first).
+
+**Compatibility statement.** Artifacts are optional caches, never required for correctness: a package whose sets are all stale or
+foreign loads and runs exactly like one without sets, only slower to load. Device code is never trusted on descriptor match alone
+(per-entry checksums and keys, pipeline cache headers), so a mislabeled set is rejected, counted in `RejectedDeviceCode`, and compiled
+around. A Sharplight version that changes how kernels receive their arguments raises the provider's kernel ABI, which makes older
+device code `Stale`; a new kernel compiler makes older portable code `Stale` (its keys no longer occur). Readers skip providers, tiers
+and kinds they do not know, so packages with sets for newer providers stay loadable by older versions.
+
 ## Public inspection API (Sharplight.Package)
 
 `ModelPackageReader.Open(path)` → `PackageInfo` (a snapshot; the file is closed again; no weight or artifact entry bytes are read):
@@ -334,6 +396,8 @@ kind, shown raw); `ArtifactEntryInfo.Offset` is an entry's absolute file offset;
     speculator). By default into a fresh temporary artifact store instead of the per-user one. `--all-devices` precompiles for every device of every available
     provider (as Sharplight Studio does; the tool registers Metal, Vulkan, CUDA and the CPU). Sets the package already holds completely are not stored again.
   - `strip <slm> [--provider] [--tier] [--compact]`, `compact <slm>`.
+  - `artifacts <model> [--device <provider:index>] [--no-store]`, `prune <slm> [--device <provider:index>] [--dry-run] [--compact]`: see
+    "Stale artifacts" above (default: every device of every available provider).
   - `optimize <slm> [-o dst.slm] [--force] [--drop-artifacts] [--passes]` (`PackageOptimizer` in Sharplight.Core): runs the
     graph optimization phase over the stored definition of an existing package — for packages converted by an older pipeline or
     with `--no-optimize` — and rewrites it, in place (the input is replaced only after the new package was written completely) or

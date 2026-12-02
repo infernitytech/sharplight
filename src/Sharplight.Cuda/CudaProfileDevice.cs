@@ -92,14 +92,7 @@ internal sealed class CudaProfileDevice : IComputeDevice
 
         var program = _code.Lower(segment, this, options, cache, out var kernels);
         var stopwatch = Stopwatch.StartNew();
-        try
-        {
-            Task.WaitAll([.. kernels.Select(k => k.CodeTask)]);
-        }
-        catch (AggregateException e)
-        {
-            System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(e.InnerExceptions[0]).Throw();
-        }
+        KernelWait.All(kernels, options, Info.Name);
 
         if (ArchCubinTarget is not null && cache is not null)
         {

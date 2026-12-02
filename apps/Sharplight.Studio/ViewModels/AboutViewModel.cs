@@ -33,7 +33,7 @@ internal sealed partial class AboutViewModel : ObservableObject
     public string Description => "Find, download, convert, run and serve local AI models, on the Sharplight inference engine for .NET.";
 
     /// <summary>The license.</summary>
-    public string License => "MIT License. MoltenVK (macOS): Apache License 2.0.";
+    public string License => "MIT License.";
 
     /// <summary>The copyright line.</summary>
     public string Copyright => "Copyright (c) Sharplight contributors.";

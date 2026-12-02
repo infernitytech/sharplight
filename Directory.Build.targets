@@ -12,6 +12,15 @@
       <ResolvedFileToPublish Remove="@(_SharplightForeignNative)" />
     </ItemGroup>
   </Target>
+  <!--
+    MoltenVK opt-in (#661, docs/macos.md): Sharplight.Vulkan does not bring MoltenVK along, so macOS builds of the CLI, Studio and
+    samples ship Metal + CPU only. An executable built with SharplightBundleMoltenVK=true (a project property, or -p: for a whole
+    build, e.g. to run the Vulkan provider on a Mac or to cross-publish for osx-arm64) gets libMoltenVK.dylib next to it, as NuGet
+    consumers get it from the Sharplight.Vulkan.MoltenVK package.
+  -->
+  <ItemGroup Condition="'$(SharplightBundleMoltenVK)' == 'true' And ('$(OutputType)' == 'Exe' Or '$(OutputType)' == 'WinExe') And '$(MSBuildProjectName)' != 'Sharplight.Vulkan.MoltenVK'">
+    <ProjectReference Include="$(MSBuildThisFileDirectory)src/Sharplight.Vulkan.MoltenVK/Sharplight.Vulkan.MoltenVK.csproj" ReferenceOutputAssembly="false" PrivateAssets="all" />
+  </ItemGroup>
   <!-- NuGet consumers get this file from the Sharplight.Cpu package; project references don't import it. -->
   <Import Project="$(MSBuildThisFileDirectory)src/Sharplight.Cpu/buildTransitive/Sharplight.Cpu.targets" />
   <!--
