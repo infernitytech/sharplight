@@ -424,13 +424,6 @@ public sealed class Qwen35Multimodal : IMultimodalArchitecture
     }
 
     /// <summary>
-    /// The MiniCPM-V layout (MiniCPMV4_6Processor / MiniCPMVImageProcessor with image ids): <c>&lt;image_id&gt;i&lt;/image_id&gt;</c> (the image's ordinal in
-    /// the prompt; without <see cref="VisionParameters.ImageId"/> none), <c>&lt;image&gt;</c>, the overview's rows, <c>&lt;/image&gt;</c>, then per slice
-    /// <c>&lt;slice&gt;</c>, its rows and <c>&lt;/slice&gt;</c>, a newline between slice rows. MiniCPM-Llama3-V 2.5 (<see cref="VisionParameters.ImageSliceFrame"/>)
-    /// frames the slices as <c>&lt;slice&gt;</c>, per slice <c>&lt;image&gt;</c> rows <c>&lt;/image&gt;</c> (newlines between slice rows), <c>&lt;/slice&gt;</c>.
-    /// The overview is the first view (its rows: the resampler's queries, else its attention window's patches over the merge unit).
-    /// </summary>
-    /// <summary>
     /// A plain-text piece of the MiniCPM-V layout (an image-id digit, the newline between slice rows): its single token where the tokenizer has
     /// one, else the text as the tokenizer encodes it. MiniCPM-V 4.0's HF tokenizer (legacy SentencePiece) prepends <c>▁</c> to every text segment
     /// after a special token, so its processor's prompt holds <c>▁ 0</c> and <c>▁ \n</c> there; its GGUF (<c>add_space_prefix</c> false) has single tokens.
@@ -454,6 +447,13 @@ public sealed class Qwen35Multimodal : IMultimodalArchitecture
         }
     }
 
+    /// <summary>
+    /// The MiniCPM-V layout (MiniCPMV4_6Processor / MiniCPMVImageProcessor with image ids): <c>&lt;image_id&gt;i&lt;/image_id&gt;</c> (the image's ordinal in
+    /// the prompt; without <see cref="VisionParameters.ImageId"/> none), <c>&lt;image&gt;</c>, the overview's rows, <c>&lt;/image&gt;</c>, then per slice
+    /// <c>&lt;slice&gt;</c>, its rows and <c>&lt;/slice&gt;</c>, a newline between slice rows. MiniCPM-Llama3-V 2.5 (<see cref="VisionParameters.ImageSliceFrame"/>)
+    /// frames the slices as <c>&lt;slice&gt;</c>, per slice <c>&lt;image&gt;</c> rows <c>&lt;/image&gt;</c> (newlines between slice rows), <c>&lt;/slice&gt;</c>.
+    /// The overview is the first view (its rows: the resampler's queries, else its attention window's patches over the merge unit).
+    /// </summary>
     private static void MiniCpmVLayout(VisionParameters vision, MultimodalContext context, PreprocessedImage image, int img, Action<int> text,
         Action<int, int, int> rows)
     {
