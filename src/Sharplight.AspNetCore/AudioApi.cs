@@ -32,6 +32,10 @@ namespace Sharplight.AspNetCore;
 /// </example>
 public static class AudioApi
 {
+    // A WebSocket opens with GET over HTTP/1.1 and with an extended CONNECT over HTTP/2 (RFC 8441; browsers use it when the server offers it, as Kestrel does over TLS).
+    // Routing matches the request's method as sent, so an endpoint mapped with GET only answers HTTP/2 WebSockets with 405.
+    private static readonly string[] WebSocketMethods = [HttpMethods.Get, HttpMethods.Connect];
+
     extension(IEndpointRouteBuilder routes)
     {
         /// <summary>
@@ -53,7 +57,7 @@ public static class AudioApi
             if (registered is null || registered.Recognizers.Count + registered.Lazy.Count > 0 || host)
             {
                 routes.MapPost("/v1/audio/transcriptions", http => Handle(http, translate: false));
-                routes.MapGet("/v1/audio/transcriptions", LiveTranscriptionApi.HandleWebSocketAsync);
+                routes.MapMethods("/v1/audio/transcriptions", WebSocketMethods, LiveTranscriptionApi.HandleWebSocketAsync);
                 routes.MapPost("/v1/audio/translations", http => Handle(http, translate: true));
             }
 
@@ -65,7 +69,7 @@ public static class AudioApi
             if (host || registered?.Conversations.Count > 0)
             {
                 routes.MapPost("/v1/audio/conversation", AudioConversationApi.HandlePostAsync);
-                routes.MapGet("/v1/audio/conversation", AudioConversationApi.HandleWebSocketAsync);
+                routes.MapMethods("/v1/audio/conversation", WebSocketMethods, AudioConversationApi.HandleWebSocketAsync);
             }
 
             return routes;

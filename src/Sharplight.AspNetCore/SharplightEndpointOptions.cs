@@ -16,8 +16,17 @@ public sealed class SharplightEndpointOptions
     /// <summary>Map the embedding and rerank endpoints (when embedding or rerank models are registered).</summary>
     public bool Retrieval { get; set; } = true;
 
-    /// <summary>Map the audio and image endpoints (when such models are registered).</summary>
+    /// <summary>Map the audio and image endpoints (when such models are registered); <see cref="Audio"/> and <see cref="Images"/> decide each on its own.</summary>
     public bool Media { get; set; } = true;
+
+    /// <summary>
+    /// Map the audio endpoints <c>/v1/audio/transcriptions</c>, <c>/v1/audio/translations</c>, <c>/v1/audio/speech</c> and <c>/v1/audio/conversation</c> (when
+    /// speech models are registered or the host's models are served); null = <see cref="Media"/>.
+    /// </summary>
+    public bool? Audio { get; set; }
+
+    /// <summary>Map the image endpoints (<c>/v1/images/...</c>, when image models are registered); null = <see cref="Media"/>.</summary>
+    public bool? Images { get; set; }
 
     /// <summary>Map the time-series forecasting endpoint <c>/v1/timeseries/forecast</c> (when forecasters are registered or the host's models are served).</summary>
     public bool TimeSeries { get; set; } = true;
