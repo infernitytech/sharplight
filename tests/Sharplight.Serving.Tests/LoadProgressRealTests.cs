@@ -43,7 +43,7 @@ public class LoadProgressRealTests
 
         var stages = log.Stages;
         LoadStage[] expected = expectUpload
-            ? [LoadStage.Reading, LoadStage.Building, LoadStage.Placing, LoadStage.Compiling, LoadStage.Uploading, LoadStage.Ready]
+            ? [LoadStage.Reading, LoadStage.Building, LoadStage.Placing, LoadStage.Compiling, LoadStage.DeviceCompiling, LoadStage.Uploading, LoadStage.Ready]
             : [LoadStage.Reading, LoadStage.Building, LoadStage.Placing, LoadStage.Compiling, LoadStage.Ready];
         Assert.Equal(expected, stages);
         Assert.Equal(LoadStage.Ready, log.Reports[^1].Stage);

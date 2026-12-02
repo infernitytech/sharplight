@@ -4,7 +4,7 @@ using System.Runtime.InteropServices;
 namespace Sharplight.Native;
 
 /// <summary>
-/// The exported functions of <c>include/sharplight.h</c>. Every fallible one runs in <see cref="Guard(byte**, Action)"/>: no exception leaves the library.
+/// The exported functions of <c>include/sharplight.h</c>. Every fallible one runs in <see cref="Guard(byte**, Action, bool)"/>: no exception leaves the library.
 /// </summary>
 internal static unsafe class Exports
 {
@@ -78,9 +78,17 @@ internal static unsafe class Exports
                 throw NativeApiException.InvalidArgument("options.reserved is not 0.");
             }
 
-            var providers = new string[read.Providers == null && read.ProviderCount > 0
-                ? throw NativeApiException.InvalidArgument("options.providers is NULL but provider_count is not 0.")
-                : checked((int)read.ProviderCount)];
+            if (read.Providers == null && read.ProviderCount > 0)
+            {
+                throw NativeApiException.InvalidArgument("options.providers is NULL but provider_count is not 0.");
+            }
+
+            if (read.ProviderCount > MaxProviders)
+            {
+                throw NativeApiException.InvalidArgument($"options.provider_count {read.ProviderCount} is more than there are providers.");
+            }
+
+            var providers = new string[(int)read.ProviderCount];
             for (int i = 0; i < providers.Length; i++)
             {
                 providers[i] = Utf8.Read(read.Providers[i], "options.providers") ?? throw NativeApiException.InvalidArgument($"options.providers[{i}] is NULL.");
@@ -93,7 +101,7 @@ internal static unsafe class Exports
             }
 
             var log = new LogSink(read.LogCallback, read.LogUserData, LogSink.LevelOf(read.LogLevel));
-            *engine = EngineHandles.Add(new NativeEngine(root, providers, log));
+            *engine = NativeHandles.Engines.Add(new NativeEngine(root, providers, log));
         });
     }
 
@@ -104,7 +112,7 @@ internal static unsafe class Exports
         {
             if (engine != 0)
             {
-                EngineHandles.Remove(engine).Dispose();
+                NativeHandles.Engines.Remove(engine, e => e.BeginClose()).Dispose();
             }
         });
     }
@@ -114,7 +122,7 @@ internal static unsafe class Exports
     {
         return Guard(error, devices, "devices", () =>
         {
-            EngineHandles.Use(engine, e => *devices = (nint)NativeDeviceWriter.WriteList(e.Devices()));
+            NativeHandles.Engines.Use(engine, e => *devices = (nint)NativeDeviceWriter.WriteList(e.Devices()));
         });
     }
 
@@ -123,7 +131,7 @@ internal static unsafe class Exports
     {
         return Guard(error, device, "device", () =>
         {
-            EngineHandles.Use(engine, e =>
+            NativeHandles.Engines.Use(engine, e =>
             {
                 var (selected, status) = e.Select(Utf8.Read(selection, "selection") ?? "auto");
                 *device = (nint)NativeDeviceWriter.Write(selected, status);
@@ -131,7 +139,217 @@ internal static unsafe class Exports
         });
     }
 
-    /// <summary>Like <see cref="Guard(byte**, Action)"/> for a function with a result, which is cleared first and required.</summary>
+    [UnmanagedCallersOnly(EntryPoint = "sharplight_engine_plan_fit", CallConvs = [typeof(CallConvCdecl)])]
+    public static int EnginePlanFit(nint engine, void* options, nint* fit, byte** error)
+    {
+        return Guard(error, fit, "fit", () =>
+        {
+            var model = ReadModelOptions(options);
+            NativeHandles.Engines.Use(engine, e => *fit = (nint)NativeResults.Fit(e.PlanFit(model)));
+        });
+    }
+
+    [UnmanagedCallersOnly(EntryPoint = "sharplight_engine_prepare", CallConvs = [typeof(CallConvCdecl)])]
+    public static int EnginePrepare(nint engine, void* model, void* options, nint* result, byte** error)
+    {
+        return Guard(error, result, "result", () =>
+        {
+            var hosted = ReadModelOptions(model);
+            var call = ReadCallOptions(options, "sharplight_prepare_options");
+            if ((call.Flags & ~PrepareIntoPackage) != 0)
+            {
+                throw NativeApiException.InvalidArgument($"options.flags 0x{call.Flags:x} has unknown flags.");
+            }
+
+            var cancellation = Cancellation(call.Cancellation);
+            NativeHandles.Engines.Use(engine, e => Run(call, sink =>
+            {
+                *result = (nint)NativeResults.Prepare(e.Prepare(hosted, (call.Flags & PrepareIntoPackage) != 0, sink, cancellation));
+            }));
+        });
+    }
+
+    [UnmanagedCallersOnly(EntryPoint = "sharplight_model_create", CallConvs = [typeof(CallConvCdecl)])]
+    public static int ModelCreate(nint engine, void* options, nint* model, byte** error)
+    {
+        return Guard(error, model, "model", () =>
+        {
+            var hosted = ReadModelOptions(options);
+            NativeHandles.Engines.Use(engine, e =>
+            {
+                var handle = NativeHandles.Models.Add(e.CreateModel(engine, hosted));
+                e.Track(handle);
+                *model = handle;
+            });
+        });
+    }
+
+    [UnmanagedCallersOnly(EntryPoint = "sharplight_model_load", CallConvs = [typeof(CallConvCdecl)])]
+    public static int ModelLoad(nint model, void* options, byte** error)
+    {
+        return Guard(error, () =>
+        {
+            var call = ReadCallOptions(options, "sharplight_load_options");
+            if (call.Flags != 0)
+            {
+                throw NativeApiException.InvalidArgument("options.reserved is not 0.");
+            }
+
+            var cancellation = Cancellation(call.Cancellation);
+            OnModel(model, (e, m) => Run(call, sink => e.Load(m, sink, cancellation)));
+        });
+    }
+
+    [UnmanagedCallersOnly(EntryPoint = "sharplight_model_unload", CallConvs = [typeof(CallConvCdecl)])]
+    public static int ModelUnload(nint model, uint drainMs, byte** error)
+    {
+        return Guard(error, () => OnModel(model, (e, m) => e.Release(m, TimeSpan.FromMilliseconds(drainMs))));
+    }
+
+    [UnmanagedCallersOnly(EntryPoint = "sharplight_model_get_info", CallConvs = [typeof(CallConvCdecl)])]
+    public static int ModelGetInfo(nint model, nint* info, byte** error)
+    {
+        return Guard(error, info, "info", () => OnModel(model, (e, m) => *info = (nint)NativeResults.Info(m, e.Describe(m))));
+    }
+
+    [UnmanagedCallersOnly(EntryPoint = "sharplight_model_destroy", CallConvs = [typeof(CallConvCdecl)])]
+    public static int ModelDestroy(nint model, byte** error)
+    {
+        return Guard(error, () =>
+        {
+            if (model == 0)
+            {
+                return;
+            }
+
+            var removed = NativeHandles.Models.Remove(model);
+            if (NativeHandles.Engines.TryGet(removed.Engine) is not null)
+            {
+                try
+                {
+                    NativeHandles.Engines.Use(removed.Engine, e =>
+                    {
+                        e.Forget(model);
+                        e.Release(removed, TimeSpan.Zero);
+                    });
+                }
+                catch (NativeApiException)
+                {
+                    // The engine is being destroyed; it unloads the model.
+                }
+            }
+        });
+    }
+
+    [UnmanagedCallersOnly(EntryPoint = "sharplight_cancellation_create", CallConvs = [typeof(CallConvCdecl)])]
+    public static int CancellationCreate(nint* cancellation, byte** error)
+    {
+        return Guard(error, cancellation, "cancellation", () => *cancellation = NativeHandles.Cancellations.Add(new CancellationTokenSource()));
+    }
+
+    [UnmanagedCallersOnly(EntryPoint = "sharplight_cancellation_cancel", CallConvs = [typeof(CallConvCdecl)])]
+    public static int CancellationCancel(nint cancellation, byte** error)
+    {
+        // Allowed from callbacks: the cancellation's callbacks run on other threads, never in the caller's.
+        return Guard(error, () => NativeHandles.Cancellations.Use(cancellation, source => source.CancelAsync()), fromCallback: true);
+    }
+
+    [UnmanagedCallersOnly(EntryPoint = "sharplight_cancellation_destroy", CallConvs = [typeof(CallConvCdecl)])]
+    public static int CancellationDestroy(nint cancellation, byte** error)
+    {
+        return Guard(error, () =>
+        {
+            if (cancellation != 0)
+            {
+                // Not disposed: calls that took its token may still be observing it.
+                NativeHandles.Cancellations.Remove(cancellation);
+            }
+        });
+    }
+
+    /// <summary>Flag <c>SHARPLIGHT_PREPARE_INTO_PACKAGE</c>.</summary>
+    private const uint PrepareIntoPackage = 1;
+
+    /// <summary>More providers than the library has can only be a garbage count.</summary>
+    private const nuint MaxProviders = 64;
+
+    /// <summary>Runs <paramref name="call"/> with the model and its engine, holding both.</summary>
+    private static void OnModel(nint model, Action<NativeEngine, NativeModel> call)
+        => NativeHandles.Models.Use(model, m => NativeHandles.Engines.Use(m.Engine, e => call(e, m)));
+
+    /// <summary>Runs <paramref name="body"/> with the call's progress sink, which is closed before the call returns.</summary>
+    private static void Run(NativeCallOptions call, Action<ProgressSink?> body)
+    {
+        var sink = call.Progress == null ? null : new ProgressSink(call.Progress, call.ProgressUserData);
+        try
+        {
+            body(sink);
+        }
+        finally
+        {
+            sink?.Close();
+        }
+    }
+
+    /// <summary>The token of a cancellation handle (none for 0).</summary>
+    private static CancellationToken Cancellation(nint handle)
+        => handle == 0 ? CancellationToken.None : NativeHandles.Cancellations.Use(handle, source => source.Token);
+
+    private static NativeCallOptions ReadCallOptions(void* options, string name)
+        => options == null ? default : ReadSized<NativeCallOptions>(options, *(uint*)options, name);
+
+    /// <summary>Reads <c>sharplight_model_options</c> into hosting options; every value is checked here.</summary>
+    private static Hosting.HostedModelOptions ReadModelOptions(void* options)
+    {
+        if (options == null)
+        {
+            throw NativeApiException.InvalidArgument("The model options are NULL.");
+        }
+
+        var read = ReadSized<NativeModelOptions>(options, *(uint*)options, "sharplight_model_options");
+        if (read.Reserved != 0)
+        {
+            throw NativeApiException.InvalidArgument("options.reserved is not 0.");
+        }
+
+        var path = Utf8.Read(read.Path, "options.path");
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            throw NativeApiException.InvalidArgument("options.path is required.");
+        }
+
+        if (read.ContextLength < 0 || read.Slots < 0 || read.KvTokens < 0 || read.BatchTokens < 0)
+        {
+            throw NativeApiException.InvalidArgument("options.context_length, slots, kv_tokens and batch_tokens must not be negative.");
+        }
+
+        if (read.CpuOffload is not (0 or 1))
+        {
+            throw NativeApiException.InvalidArgument("options.cpu_offload is neither 0 nor 1.");
+        }
+
+        var kvType = Utf8.Read(read.KvType, "options.kv_type");
+        if (kvType is not null && Tensors.DataType.TryGet(kvType) is null)
+        {
+            throw NativeApiException.InvalidArgument($"options.kv_type '{kvType}' is not a data type (e.g. f16, bf16, q8_0).");
+        }
+
+        return new Hosting.HostedModelOptions
+        {
+            Name = "model",
+            Path = Path.GetFullPath(path),
+            Device = Utf8.Read(read.Device, "options.device"),
+            ContextLength = read.ContextLength > 0 ? read.ContextLength : null,
+            Slots = read.Slots > 0 ? read.Slots : null,
+            KvCacheTokens = read.KvTokens > 0 ? read.KvTokens : null,
+            KvCacheType = kvType,
+            BatchTokens = read.BatchTokens > 0 ? read.BatchTokens : null,
+            CpuOffload = read.CpuOffload == 1,
+            Projector = Utf8.Read(read.Projector, "options.projector"),
+        };
+    }
+
+    /// <summary>Like <see cref="Guard(byte**, Action, bool)"/> for a function with a result, which is cleared first and required.</summary>
     private static int Guard(byte** error, nint* result, string name, Action body)
     {
         if (result == null)
@@ -144,7 +362,7 @@ internal static unsafe class Exports
     }
 
     /// <summary>Runs an export: refuses calls from callbacks and turns every exception into a status and a message.</summary>
-    private static int Guard(byte** error, Action body)
+    private static int Guard(byte** error, Action body, bool fromCallback = false)
     {
         if (error != null)
         {
@@ -153,7 +371,7 @@ internal static unsafe class Exports
 
         try
         {
-            if (LogSink.InCallback)
+            if (NativeCallbacks.InCallback && !fromCallback)
             {
                 throw new NativeApiException(NativeStatus.InvalidState, "The API cannot be called from a callback.");
             }
