@@ -127,6 +127,18 @@ public sealed class ImageDecoderRuntimeTests
     }
 
     [Fact]
+    public void TheImporterRegistersTheDecoder_TheCpuProviderDoesNotCarryTheCodecs()
+    {
+        // #933: the CPU provider runs ImageDecode through ImageDecodeKernel; Sharplight.ImageCodecs is plugged in by the ONNX importer.
+        var model = new TestModel().Opset(20).Input(TestModel.ValueInfo("bytes", UInt8, "n")).Output(TestModel.ValueInfo("y", UInt8, "h", "w", 3))
+            .Node("ImageDecoder", ["bytes"], ["y"]);
+        model.Build(new OnnxImportOptions());
+        Assert.NotNull(ImageDecodeKernel.Decoder);
+        Assert.Null(ImageDecodeKernel.MissingDecoderReason);
+        Assert.DoesNotContain(typeof(Cpu.CpuProvider).Assembly.GetReferencedAssemblies(), a => a.Name == "Sharplight.ImageCodecs");
+    }
+
+    [Fact]
     public void UnknownSize_LargerThanTheBound_Fails()
     {
         var model = new TestModel().Opset(20).Input(TestModel.ValueInfo("bytes", UInt8, "n")).Output(TestModel.ValueInfo("y", UInt8, "h", "w", 3))
