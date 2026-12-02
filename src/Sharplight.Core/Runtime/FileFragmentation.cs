@@ -38,7 +38,9 @@ public sealed record FileFragmentation(string Path, long FileBytes, long Scanned
         string size = string.Create(CultureInfo.InvariantCulture, $"{FileBytes / 1e9:F1} GB");
         string pieces = string.Create(CultureInfo.InvariantCulture, $"~{EstimatedExtents:N0} pieces of {AverageExtentBytes / 1024.0:F0} KiB");
         return $"{ModelFileFragmentation.WarningPrefix}: {Path} ({size}) lies in {pieces} on average, so it loads several times slower than "
-            + "the disk allows. Copying it to a new file on a volume with free space fixes that: `cp model model.new && mv model.new model` "
-            + "(not a Finder duplicate, which shares the pieces).";
+            + "the disk allows. Copying it to a new file on a volume with free space fixes that: "
+            + (OperatingSystem.IsMacOS()
+                ? "`cp model model.new && mv model.new model` (not a Finder duplicate, which shares the pieces)."
+                : "`cp --reflink=never model model.new && mv model.new model` (a reflink copy shares the pieces).");
     }
 }

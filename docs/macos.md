@@ -1305,15 +1305,23 @@ large reads; each file was evicted from the page cache with `msync(MS_INVALIDATE
   (APFS's delayed allocation gives 8 MB extents), so our sequential downloaders (`FileTransfer`, `PackageDownloader`) are not
   suspected. A model file that loads far below the disk's speed with `SHARPLIGHT_LOAD_TIMING`'s `file reads` may be fragmented. Copying it
   to a new file on a volume with free space fixes it.
-- **Fragmentation warning (#938).** Every model load from a path (`ModelLoader.Load`, so `LlmModel.Load` / `TaskModel.Load`, the CLI, hosting,
-  Studio) starts `ModelFileFragmentation.StartCheck` on a thread-pool thread: the model's files of at least 1 GB (a folder's largest 16, two
-  levels deep, links followed; auxiliary files too) get their extents counted over the first GiB with `F_LOG2PHYS_EXT` (physically contiguous
+- **Fragmentation warning (#938, Linux #947).** Every model load from a path (`ModelLoader.Load`, so `LlmModel.Load` / `TaskModel.Load`, the
+  CLI, hosting, Studio) starts `ModelFileFragmentation.StartCheck` on a thread-pool thread: the model's files of at least 1 GB (a folder's
+  largest 16, two levels deep, links followed; auxiliary files too) get their extents counted over the first GiB (physically contiguous
   neighbours count as one, at most 250 ms per file). Pieces averaging under 1 MiB give the load log a line starting "Model file is fragmented:"
-  with the estimated piece count and the fix. The Llama file above: ~511k pieces of 9 KiB, 41 ms for its first GiB. The CLI prints it on stderr,
-  hosting logs it as a warning (`HostedLoadWarnings` when no load log is configured), Studio writes it to its log. `SHARPLIGHT_FRAGMENTATION_CHECK=0`
-  turns it off; `ModelFileFragmentation.Measure(path)` / `FindFragmented(path)` are public for tools. `fcntl` is variadic: on Apple arm64 its
-  third argument goes on the stack, so the P/Invoke passes the pointer as every argument (registers and the first stack slot). Linux (`FIEMAP`)
-  is not done.
+  with the estimated piece count and the fix (`cp`, on Linux `cp --reflink=never`: a reflink copy shares the pieces). The Llama file above:
+  ~511k pieces of 9 KiB, 41 ms for its first GiB. The CLI prints it on stderr, hosting logs it as a warning (`HostedLoadWarnings` when no load
+  log is configured), Studio writes it to its log. `SHARPLIGHT_FRAGMENTATION_CHECK=0` turns it off; `ModelFileFragmentation.Measure(path)` /
+  `FindFragmented(path)` are public for tools.
+  - macOS: `fcntl(F_LOG2PHYS_EXT)`, one call per extent. `fcntl` is variadic: on Apple arm64 its third argument goes on the stack, so the
+    P/Invoke passes the pointer as every argument (registers and the first stack slot).
+  - Linux (and Android): `ioctl(FS_IOC_FIEMAP)`, 512 extents per call (x86-64 / arm64 pass variadic arguments in registers). Extents without
+    a place yet (`UNKNOWN` / `DELALLOC`) and inline data are not counted; tmpfs and filesystems without FIEMAP give null. Compressed extents
+    (`ENCODED`, btrfs `compress=`, Fedora's default) are not counted either, and a file whose first GiB is at least 1/8 compressed gives
+    null: the uncompressed stretches between compressed 128 KiB extents are small pieces whatever the disk's state (a bf16 safetensors
+    shard: 269 pieces of 807 KiB), and a copy is compressed the same way. On fedora-blackwell's btrfs (zstd) none of 165 model files of
+    ≥ 1 GB was reported (77 measured, 88 mostly compressed), 0-4 ms each; a file written in 64 KiB blocks interleaved with another file
+    (each block synced) counts 256 pieces, as `filefrag` does.
 - Not done yet: the prefault runs after lowering and the kernel loads (0.7 s for Gemma) instead of beside them.
 - **CPU provider (#937).** `MappedWeightWarmup` (from the start of the compilation, on background threads) does the same on macOS: each
   8 MiB piece of the CPU segments' mapped weights is read through its file (`IWeightSource.TryGetFileRange`; ranges that continue each

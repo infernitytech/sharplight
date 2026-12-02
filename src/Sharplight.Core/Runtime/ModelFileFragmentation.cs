@@ -11,7 +11,8 @@ namespace Sharplight.Runtime;
 /// look at their large files in the background and log <see cref="FileFragmentation.Describe"/> for a fragmented one.
 /// </summary>
 /// <remarks>
-/// macOS only (<c>fcntl(F_LOG2PHYS_EXT)</c>, one call per extent); elsewhere <see cref="IsSupported"/> is false and nothing is measured. The scan
+/// macOS (<c>fcntl(F_LOG2PHYS_EXT)</c>, one call per extent) and Linux (<c>ioctl(FS_IOC_FIEMAP)</c>, #947); elsewhere <see cref="IsSupported"/>
+/// is false and nothing is measured. The scan
 /// covers the first <see cref="DefaultScanBytes"/> of a file and stops after <see cref="DefaultBudget"/> (the 4.9 GB file above takes 0.45 s
 /// in full, ~0.1 s for its first GiB), and the load's check runs on a thread-pool thread, off the load path. <c>SHARPLIGHT_FRAGMENTATION_CHECK=0</c>
 /// turns the load's check off.
@@ -29,15 +30,34 @@ public static unsafe partial class ModelFileFragmentation
 
     private const int FLog2PhysExt = 65;
 
+    /// <summary><c>FS_IOC_FIEMAP</c> = <c>_IOWR('f', 11, struct fiemap)</c> (32-byte struct, generic encoding).</summary>
+    private const nuint FsIocFiemap = 0xC020660B;
+
+    /// <summary>Extents asked for per FIEMAP call.</summary>
+    private const int FiemapBatch = 512;
+
+    private const uint FiemapExtentLast = 0x1;
+    private const uint FiemapExtentUnknown = 0x2;
+    private const uint FiemapExtentDelalloc = 0x4;
+    private const uint FiemapExtentEncoded = 0x8;
+    private const uint FiemapExtentDataInline = 0x200;
+    private const uint FiemapExtentDataTail = 0x400;
+
     /// <summary>Time a scan of one file may take by default; it then reports the bytes counted so far.</summary>
     public static TimeSpan DefaultBudget { get; } = TimeSpan.FromMilliseconds(250);
 
-    /// <summary>Whether extents can be counted on this OS.</summary>
-    public static bool IsSupported => OperatingSystem.IsMacOS();
+    /// <summary>
+    /// Whether extents can be counted on this OS: macOS, and Linux kernels (Android too) on architectures with the generic ioctl number
+    /// encoding.
+    /// </summary>
+    public static bool IsSupported { get; } = OperatingSystem.IsMacOS()
+        || ((OperatingSystem.IsLinux() || OperatingSystem.IsAndroid())
+            && RuntimeInformation.OSArchitecture is Architecture.X64 or Architecture.Arm64 or Architecture.X86 or Architecture.Arm
+                or Architecture.RiscV64 or Architecture.LoongArch64);
 
     /// <summary>
-    /// Counts the extents of the first <paramref name="maxBytes"/> of <paramref name="path"/>, or returns null where that is not supported or
-    /// the file cannot be opened or queried (e.g. a network volume).
+    /// Counts the extents of the first <paramref name="maxBytes"/> of <paramref name="path"/>, or returns null where that is not supported,
+    /// the file cannot be opened or queried (e.g. a network volume or tmpfs) or its layout says nothing (Linux: a mostly compressed file).
     /// </summary>
     /// <param name="path">The file.</param>
     /// <param name="maxBytes">Bytes from the file's start to look at.</param>
@@ -66,16 +86,80 @@ public static unsafe partial class ModelFileFragmentation
             long limit = Math.Min(length, Math.Max(0, maxBytes));
             long stopAt = Stopwatch.GetTimestamp() + (long)((budget ?? DefaultBudget).TotalSeconds * Stopwatch.Frequency);
             int fd = (int)file.DangerousGetHandle();
+            return OperatingSystem.IsMacOS() ? MeasureMac(path, fd, length, limit, stopAt) : MeasureLinux(path, fd, length, limit, stopAt);
+        }
+    }
+
+    /// <summary>macOS: <c>fcntl(F_LOG2PHYS_EXT)</c>, one call per extent.</summary>
+    private static FileFragmentation? MeasureMac(string path, int fd, long length, long limit, long stopAt)
+    {
+        long offset = 0;
+        long extents = 0;
+        long lastEnd = -1;
+        int calls = 0;
+        while (offset < limit)
+        {
+            var query = new Log2Phys { ContigBytes = limit - offset, DevOffset = offset };
+            if (Fcntl(fd, FLog2PhysExt, &query, &query, &query, &query, &query, &query, &query) < 0)
+            {
+                if (extents == 0)
+                {
+                    return null;
+                }
+
+                break;
+            }
+
+            if (query.ContigBytes <= 0)
+            {
+                break;
+            }
+
+            if (query.DevOffset != lastEnd)
+            {
+                extents++;
+            }
+
+            lastEnd = query.DevOffset + query.ContigBytes;
+            offset += query.ContigBytes;
+            if (++calls % 1024 == 0 && Stopwatch.GetTimestamp() > stopAt)
+            {
+                break;
+            }
+        }
+
+        return new FileFragmentation(path, length, Math.Min(offset, limit), extents);
+    }
+
+    /// <summary>
+    /// Linux: <c>ioctl(FS_IOC_FIEMAP)</c>, <see cref="FiemapBatch"/> extents per call. Extents whose place on the disk says nothing about the
+    /// read speed are left out of the scanned bytes and the count: not yet written ones (<c>UNKNOWN</c> / <c>DELALLOC</c>, no place yet),
+    /// compressed ones (<c>ENCODED</c>: btrfs with <c>compress=</c> stores 128 KiB per extent) and data stored in metadata
+    /// (<c>DATA_INLINE</c> / <c>DATA_TAIL</c>). Holes are not counted either. A file whose looked-at bytes are at least 1/8 compressed gives
+    /// null: the uncompressed stretches between compressed extents are small pieces whatever the disk's state (a bf16 safetensors shard on
+    /// Fedora's default btrfs: 269 pieces of 807 KiB on average), and a copy is compressed the same way. Filesystems without FIEMAP (tmpfs,
+    /// most network filesystems) give null too.
+    /// </summary>
+    private static FileFragmentation? MeasureLinux(string path, int fd, long length, long limit, long stopAt)
+    {
+        const uint skipped = FiemapExtentUnknown | FiemapExtentDelalloc | FiemapExtentDataInline | FiemapExtentDataTail;
+        int size = sizeof(Fiemap) + FiemapBatch * sizeof(FiemapExtent);
+        var map = (Fiemap*)NativeMemory.AllocZeroed((nuint)size);
+        try
+        {
+            var found = (FiemapExtent*)(map + 1);
             long offset = 0;
+            long scanned = 0;
+            long compressed = 0;
             long extents = 0;
             long lastEnd = -1;
-            int calls = 0;
+            bool first = true;
             while (offset < limit)
             {
-                var query = new Log2Phys { ContigBytes = limit - offset, DevOffset = offset };
-                if (Fcntl(fd, FLog2PhysExt, &query, &query, &query, &query, &query, &query, &query) < 0)
+                *map = new Fiemap { Start = (ulong)offset, Length = (ulong)(limit - offset), ExtentCount = FiemapBatch };
+                if (Ioctl(fd, FsIocFiemap, map) < 0)
                 {
-                    if (extents == 0)
+                    if (first)
                     {
                         return null;
                     }
@@ -83,25 +167,64 @@ public static unsafe partial class ModelFileFragmentation
                     break;
                 }
 
-                if (query.ContigBytes <= 0)
+                first = false;
+                uint mapped = Math.Min(map->MappedExtents, FiemapBatch);
+                bool last = mapped < FiemapBatch;
+                long before = offset;
+                for (int i = 0; i < mapped; i++)
                 {
-                    break;
+                    ref readonly FiemapExtent e = ref found[i];
+                    long logical = (long)e.Logical;
+                    long end = Math.Min(logical + (long)e.Length, limit);
+                    last |= (e.Flags & FiemapExtentLast) != 0;
+                    long start = Math.Max(logical, offset);
+                    if (end <= start)
+                    {
+                        continue;
+                    }
+
+                    offset = end;
+                    if ((e.Flags & FiemapExtentEncoded) != 0)
+                    {
+                        compressed += end - start;
+                        lastEnd = -1;
+                        continue;
+                    }
+
+                    if ((e.Flags & skipped) != 0)
+                    {
+                        lastEnd = -1;
+                        continue;
+                    }
+
+                    long physical = (long)e.Physical + (start - logical);
+                    if (physical != lastEnd)
+                    {
+                        extents++;
+                    }
+
+                    lastEnd = physical + (end - start);
+                    scanned += end - start;
                 }
 
-                if (query.DevOffset != lastEnd)
-                {
-                    extents++;
-                }
-
-                lastEnd = query.DevOffset + query.ContigBytes;
-                offset += query.ContigBytes;
-                if (++calls % 1024 == 0 && Stopwatch.GetTimestamp() > stopAt)
+                if (last || offset == before || Stopwatch.GetTimestamp() > stopAt)
                 {
                     break;
                 }
             }
 
-            return new FileFragmentation(path, length, Math.Min(offset, limit), extents);
+            // Mostly compressed: the uncompressed stretches between compressed extents are small pieces whatever the disk's state, and a
+            // copy is compressed the same way, so there is nothing to judge.
+            if (compressed > 0 && compressed * 8 >= compressed + scanned)
+            {
+                return null;
+            }
+
+            return new FileFragmentation(path, length, scanned, extents);
+        }
+        finally
+        {
+            NativeMemory.Free(map);
         }
     }
 
@@ -214,6 +337,34 @@ public static unsafe partial class ModelFileFragmentation
     [LibraryImport("libc", EntryPoint = "fcntl", SetLastError = true)]
     private static partial int Fcntl(int fd, int command, Log2Phys* x2, Log2Phys* x3, Log2Phys* x4, Log2Phys* x5, Log2Phys* x6, Log2Phys* x7,
         Log2Phys* stack);
+
+    // ioctl is variadic too; x86-64 and Linux arm64 pass variadic arguments in registers like fixed ones.
+    [LibraryImport("libc", EntryPoint = "ioctl", SetLastError = true)]
+    private static partial int Ioctl(int fd, nuint request, Fiemap* map);
+
+    /// <summary><c>struct fiemap</c> of linux/fiemap.h without its trailing extents (32 bytes).</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    private struct Fiemap
+    {
+        public ulong Start;
+        public ulong Length;
+        public uint Flags;
+        public uint MappedExtents;
+        public uint ExtentCount;
+        public uint Reserved;
+    }
+
+    /// <summary><c>struct fiemap_extent</c> of linux/fiemap.h (56 bytes).</summary>
+    [StructLayout(LayoutKind.Sequential, Size = 56)]
+    private struct FiemapExtent
+    {
+        public ulong Logical;
+        public ulong Physical;
+        public ulong Length;
+        public ulong Reserved0;
+        public ulong Reserved1;
+        public uint Flags;
+    }
 
     /// <summary><c>struct log2phys</c> of sys/fcntl.h (<c>#pragma pack(4)</c>: 20 bytes).</summary>
     [StructLayout(LayoutKind.Sequential, Pack = 4)]
