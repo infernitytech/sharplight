@@ -116,6 +116,7 @@ internal sealed partial class LatentDecoderHfMapping : IHfArchitectureMapping
         else if (IsMistralLarge4(c))
         {
             AddMistralLarge4HyperParameters(md, a, c);
+            AddMistralLarge4Vision(c, md, Architecture, hidden);
         }
         else if (HasIndexer(c) && !IsGlm5Next(c))
         {
@@ -377,7 +378,26 @@ internal sealed partial class LatentDecoderHfMapping : IHfArchitectureMapping
                 continue;
             }
 
-            // Kimi K3: the text model below language_model; Mistral Large 4: native names translated, tower and drafter skipped.
+            if (IsMistralLarge4(c) && Mistral3VisionHfMapping.IsVisionTensor(fullName, nativeNames: true))
+            {
+                // Mistral Large 4's Pixtral tower and projector, in transformers' or the release's native names; without a pixtral
+                // vision_config it is not imported.
+                if (Mistral3VisionHfMapping.HasTower(c))
+                {
+                    if (Mistral3VisionHfMapping.MapVisionTensor(c, fullName, w) is { } mapped)
+                    {
+                        collector.Add(mapped);
+                    }
+                    else
+                    {
+                        collector.AddUnmapped(fullName);
+                    }
+                }
+
+                continue;
+            }
+
+            // Kimi K3: the text model below language_model; Mistral Large 4: native names translated, drafter skipped.
             if ((IsKimiK3(c) ? KimiK3TextName(fullName) : IsMistralLarge4(c) ? MistralLarge4TextName(fullName) : fullName) is not { } name)
             {
                 continue;
@@ -488,6 +508,7 @@ internal sealed partial class LatentDecoderHfMapping : IHfArchitectureMapping
         if (IsMistralLarge4(c))
         {
             AddMistralLarge4RopeFactors(c, lerope, collector);
+            AddMistralLarge4RowSeparator(c, collector);
         }
         else
         {
