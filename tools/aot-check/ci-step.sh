@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # ci-step.sh NAME COMMAND [ARGS...] runs one step of the macos.yml `aot` job (#685) or of c-api.yml (#665) and reports it as a check-run annotation, since
 # job logs of the public mirror are not readable without a token but annotations are (bench/arm64/read_ci_results.py --aot):
-# ::notice title=aot-step NAME with the time it took (and the step's "package:" / "c-api-check:" report lines), or on failure ::error title=aot-step NAME with the exit code, the time and the
+# ::notice title=aot-step NAME with the time it took (and the step's "package:" / "c-api-check:" / "aot-check:" report lines), or on failure ::error title=aot-step NAME with the exit code, the time and the
 # output's trim/AOT warnings, "aot-check:" lines, exceptions and last lines. The command's output still goes to the log.
 set -uo pipefail
 name="$1"
@@ -25,8 +25,8 @@ def escape(text):
     return text.replace("%", "%25").replace("\r", "").replace("\n", "%0A")
 summary = f"{name}: {'passed' if code == 0 else f'exit code {code}'} after {seconds // 60} min {seconds % 60} s"
 if code == 0:
-    # A passing step's own report (package.sh: glibc floor, DLL imports, the package's files; #696) goes along.
-    report = [line[:300] for line in lines if line.startswith(("package: ", "package:   ", "c-api-check: "))][:60]
+    # A passing step's own report (package.sh: glibc floor, DLL imports, the package's files; #696; cli.sh: the AVX-512 companion, #750) goes along.
+    report = [line[:300] for line in lines if line.startswith(("package: ", "package:   ", "c-api-check: ", "aot-check: "))][:60]
     print(f"::notice title=aot-step {name}::{escape(chr(10).join([summary, *report])[:12000])}")
     raise SystemExit
 pattern = re.compile(r"warning IL\d+|error |aot-check:|c-api-check:|^package:|check failed|expected |Exception|FAIL|code signature|Library not loaded|not valid for use|is not available", re.I)

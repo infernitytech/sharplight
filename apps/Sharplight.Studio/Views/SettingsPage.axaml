@@ -24,7 +24,7 @@
         <TextBlock Text="{Binding Message}" TextWrapping="Wrap" />
       </Border>
     </Grid>
-    <TabControl Margin="0,12,0,0" SelectedIndex="{Binding SelectedTabIndex}">
+    <TabControl Classes="pills" Margin="0,12,0,0" SelectedIndex="{Binding SelectedTabIndex}">
       <TabItem Header="General">
         <ScrollViewer>
           <Grid Margin="0,16,0,24">
@@ -175,11 +175,15 @@
                   <TextBox Text="{Binding CustomRoot}" PlaceholderText="Folder for everything Sharplight writes" />
                 </DockPanel>
               </StackPanel>
-              <ItemsControl ItemsSource="{Binding Paths}">
+              <ItemsControl ItemsSource="{Binding Paths}" Grid.IsSharedSizeScope="True">
                 <ItemsControl.ItemTemplate>
                   <DataTemplate x:DataType="setvm:StoragePathRow">
-                    <Grid ColumnDefinitions="200,*" Margin="0,2">
-                      <TextBlock Classes="label" Text="{Binding Name}" />
+                    <Grid Margin="0,2">
+                      <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" SharedSizeGroup="StoragePathName" />
+                        <ColumnDefinition Width="*" />
+                      </Grid.ColumnDefinitions>
+                      <TextBlock Classes="label" Text="{Binding Name}" Margin="0,0,16,0" />
                       <StackPanel Grid.Column="1">
                         <SelectableTextBlock Classes="caption" Text="{Binding Current}" TextWrapping="Wrap" />
                         <SelectableTextBlock Classes="caption" Text="{Binding Next, StringFormat='→ {0}'}" TextWrapping="Wrap" FontWeight="Medium"
@@ -237,12 +241,12 @@
             <ColumnDefinition Width="*" MaxWidth="980" />
           </Grid.ColumnDefinitions>
           <StackPanel Spacing="16">
-          <!-- Models -->
+          <!-- Model store -->
           <Border Classes="card">
             <StackPanel Spacing="12">
-              <TextBlock Classes="h3" Text="Models" />
+              <TextBlock Classes="h3" Text="Model store" />
               <StackPanel Spacing="6">
-                <TextBlock Classes="label" Text="Where downloaded and converted models are stored" />
+                <TextBlock Classes="caption" TextWrapping="Wrap" Text="Where downloaded and converted models are stored." />
                 <DockPanel>
                   <Button DockPanel.Dock="Right" Classes="small" Content="Open folder" Command="{Binding OpenModelsDirectoryCommand}" Margin="6,0,0,0" />
                   <Button DockPanel.Dock="Right" Classes="small" Content="Default" Command="{Binding ResetModelsDirectoryCommand}" Margin="6,0,0,0" />
@@ -267,11 +271,17 @@
                 <TextBlock Classes="caption" TextWrapping="Wrap"
                            Text="A folder given when Sharplight is started takes precedence over this setting." />
               </StackPanel>
+            </StackPanel>
+          </Border>
+          <!-- Sources -->
+          <Border Classes="card">
+            <StackPanel Spacing="12">
+              <TextBlock Classes="h3" Text="Sources" />
               <StackPanel>
-                <TextBlock Classes="label" Text="Hugging Face token (for gated models and higher rate limits)" />
+                <TextBlock Classes="label" Text="Hugging Face token" />
                 <TextBox Text="{Binding HuggingFaceToken}" PasswordChar="•" PlaceholderText="hf_… (falls back to HF_TOKEN)" />
                 <TextBlock Classes="caption" TextWrapping="Wrap" Margin="0,4,0,0"
-                           Text="Optional, for gated repositories (accept their terms on huggingface.co first). It is sent only to huggingface.co, never to other hosts. Studio does not use the operating system's keyring yet, so the token is kept in the settings file as plain text." />
+                           Text="Optional, for gated repositories (accept their terms on huggingface.co first) and higher rate limits. It is sent only to huggingface.co, never to other hosts. Studio does not use the operating system's keyring yet, so the token is kept in the settings file as plain text." />
               </StackPanel>
               <StackPanel Spacing="6">
                 <TextBlock Classes="label" Text="Sharplight model feed" />
@@ -286,11 +296,28 @@
                 <TextBlock Classes="caption" TextWrapping="Wrap"
                            Text="Signed, preconverted .slm packages (Discover, Sharplight feed). Unstable lists new packages before they are promoted to stable. The address can be another feed or a local folder; its signatures are always checked against Sharplight's key." />
               </StackPanel>
-              <ToggleSwitch x:Name="CheckModelUpdatesSwitch" Content="Check the feed for newer versions of installed models every day (a badge on Models shows how many)" IsChecked="{Binding CheckModelUpdates}" />
-              <ToggleSwitch Content="Precompile after downloading for every GPU and execution provider on this machine (faster first load)" IsChecked="{Binding PrecompileAfterDownload}" />
-              <ToggleSwitch Content="Keep the downloaded source files after converting" IsChecked="{Binding KeepSourceFiles}" />
-              <ToggleSwitch Content="Keep compiled kernels in the compilation cache of the storage location (models that are not precompiled load faster the second time)"
-                            IsChecked="{Binding UseCompilationCache}" />
+              <StackPanel Spacing="2">
+                <ToggleSwitch x:Name="CheckModelUpdatesSwitch" Content="Check for model updates daily" IsChecked="{Binding CheckModelUpdates}" />
+                <TextBlock Classes="caption" TextWrapping="Wrap" Text="Looks in the feed for newer versions of installed models once a day; a badge on Models shows how many." />
+              </StackPanel>
+            </StackPanel>
+          </Border>
+          <!-- Downloads and compilation -->
+          <Border Classes="card">
+            <StackPanel Spacing="12">
+              <TextBlock Classes="h3" Text="Downloads and compilation" />
+              <StackPanel Spacing="2">
+                <ToggleSwitch Content="Precompile after downloading" IsChecked="{Binding PrecompileAfterDownload}" />
+                <TextBlock Classes="caption" TextWrapping="Wrap" Text="Compiles for every GPU and execution provider on this machine, so the first load is faster." />
+              </StackPanel>
+              <StackPanel Spacing="2">
+                <ToggleSwitch Content="Keep source files after converting" IsChecked="{Binding KeepSourceFiles}" />
+                <TextBlock Classes="caption" TextWrapping="Wrap" Text="The downloaded files a package was converted from stay in the store." />
+              </StackPanel>
+              <StackPanel Spacing="2">
+                <ToggleSwitch Content="Cache compiled kernels" IsChecked="{Binding UseCompilationCache}" />
+                <TextBlock Classes="caption" TextWrapping="Wrap" Text="Keeps them in the compilation cache of the storage location, so models that are not precompiled load faster the second time." />
+              </StackPanel>
             </StackPanel>
           </Border>
           </StackPanel>
@@ -319,17 +346,20 @@
                           <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
                           <TextBlock Classes="caption" Text="{Binding MemoryText}" />
                         </StackPanel>
-                        <TextBlock Grid.Column="2" Text="{Binding InUse}" Classes="caption" VerticalAlignment="Center" IsVisible="{Binding !HasChoice}" />
-                        <ComboBox Grid.Column="2" ItemsSource="{Binding Choices}" SelectedItem="{Binding Selected}" MinWidth="160" IsVisible="{Binding HasChoice}"
-                                  AutomationProperties.Name="Provider">
+                        <ComboBox x:Name="ProviderBox" Grid.Column="2" ItemsSource="{Binding Choices}" SelectedItem="{Binding Selected}" MinWidth="160"
+                                  IsEnabled="{Binding HasChoice}" VerticalAlignment="Center" AutomationProperties.Name="Provider">
                           <ComboBox.ItemTemplate>
                             <DataTemplate x:DataType="setvm:ProviderChoiceItem">
                               <TextBlock Text="{Binding Title}" />
                             </DataTemplate>
                           </ComboBox.ItemTemplate>
+                          <ComboBox.SelectionBoxItemTemplate>
+                            <DataTemplate x:DataType="setvm:ProviderChoiceItem">
+                              <TextBlock Text="{Binding $parent[ComboBox].((setvm:GpuProviderViewModel)DataContext).SelectionText, FallbackValue=''}" />
+                            </DataTemplate>
+                          </ComboBox.SelectionBoxItemTemplate>
                         </ComboBox>
                       </Grid>
-                      <TextBlock Classes="caption" Text="{Binding InUse}" IsVisible="{Binding HasChoice}" />
                       <TextBlock Classes="caption" Foreground="{DynamicResource WarningBrush}" TextWrapping="Wrap" Text="{Binding Note}" IsVisible="{Binding HasNote}" />
                     </StackPanel>
                   </DataTemplate>
@@ -406,10 +436,15 @@
                   <NumericUpDown Value="{Binding IdleUnloadMinutes}" Minimum="0" Maximum="10080" Increment="5" FormatString="0" />
                 </StackPanel>
               </Grid>
-              <ToggleSwitch Content="Pin models loaded by hand (never evicted or unloaded for idleness)" IsChecked="{Binding PinManualLoads}" />
+              <StackPanel Spacing="2">
+                <ToggleSwitch Content="Pin models loaded by hand" IsChecked="{Binding PinManualLoads}" />
+                <TextBlock Classes="caption" TextWrapping="Wrap" Text="They are never evicted or unloaded for idleness." />
+              </StackPanel>
               <ToggleSwitch Content="Load library models on demand for API requests" IsChecked="{Binding LoadOnDemand}" />
-              <ToggleSwitch Content="Fit estimates count only free memory (not the installed RAM / VRAM)" IsChecked="{Binding FitAvailableMemoryOnly}" />
-              <TextBlock Classes="caption" TextWrapping="Wrap" Text="Off: a model fits when the machine has the memory once Studio's own models are unloaded, whatever other applications use. On: only the memory that is free right now counts." />
+              <StackPanel Spacing="2">
+                <ToggleSwitch Content="Fit estimates count only free memory" IsChecked="{Binding FitAvailableMemoryOnly}" />
+                <TextBlock Classes="caption" TextWrapping="Wrap" Text="Off: a model fits when the machine has the memory once Studio's own models are unloaded, whatever other applications use. On: only the memory that is free right now counts, not the installed RAM / VRAM." />
+              </StackPanel>
             </StackPanel>
           </Border>
           <!-- Engine -->
@@ -495,13 +530,14 @@
           <Border Classes="card">
             <StackPanel Spacing="10" x:DataType="upvm:UpdatesViewModel" DataContext="{Binding Updates}">
               <TextBlock Classes="h3" Text="Updates" />
-              <Grid ColumnDefinitions="200,*" RowDefinitions="Auto,Auto,Auto,Auto" RowSpacing="6">
-                <TextBlock Classes="label" Text="Version" />
-                <TextBlock Grid.Column="1" Text="{Binding CurrentVersion}" />
-                <TextBlock Grid.Row="1" Classes="label" Text="Installed channel" />
-                <TextBlock Grid.Row="1" Grid.Column="1" Text="{Binding InstalledChannelText}" />
-                <TextBlock Grid.Row="2" Classes="label" Text="Update channel" VerticalAlignment="Center" />
-                <ComboBox Grid.Row="2" Grid.Column="1" ItemsSource="{Binding Channels}" SelectedItem="{Binding SelectedChannel}"
+              <Grid ColumnDefinitions="Auto,*" RowDefinitions="Auto,Auto,Auto" RowSpacing="8" ColumnSpacing="24">
+                <TextBlock Classes="label" Text="Version" VerticalAlignment="Center" />
+                <TextBlock Grid.Column="1" TextWrapping="Wrap" VerticalAlignment="Center">
+                  <Run Text="{Binding CurrentVersion, Mode=OneWay}" />
+                  <Run Foreground="{DynamicResource TextSecondaryBrush}" Text="{Binding InstalledFromText, Mode=OneWay}" />
+                </TextBlock>
+                <TextBlock Grid.Row="1" Classes="label" Text="Update channel" VerticalAlignment="Center" />
+                <ComboBox Grid.Row="1" Grid.Column="1" ItemsSource="{Binding Channels}" SelectedItem="{Binding SelectedChannel}"
                           IsEnabled="{Binding CanSwitchChannel}" MinWidth="200" HorizontalAlignment="Left">
                   <ComboBox.ItemTemplate>
                     <DataTemplate x:DataType="upvm:UpdateChannelChoice">
@@ -509,8 +545,11 @@
                     </DataTemplate>
                   </ComboBox.ItemTemplate>
                 </ComboBox>
-                <TextBlock Grid.Row="3" Classes="label" Text="Last checked" />
-                <TextBlock Grid.Row="3" Grid.Column="1" Text="{Binding LastCheckedText}" />
+                <TextBlock Grid.Row="2" Classes="label" Text="Last checked" VerticalAlignment="Center" />
+                <StackPanel Grid.Row="2" Grid.Column="1" Orientation="Horizontal" Spacing="12">
+                  <TextBlock Text="{Binding LastCheckedText}" VerticalAlignment="Center" />
+                  <Button x:Name="CheckNowButton" Classes="small" Content="Check now" Command="{Binding CheckNowCommand}" IsVisible="{Binding IsSupported}" />
+                </StackPanel>
               </Grid>
               <TextBlock Classes="caption" TextWrapping="Wrap"
                          Text="Preview builds come from the development branch and may be unstable. Switching channels checks that channel's feed right away." />
@@ -530,11 +569,8 @@
                 <TextBlock Text="{Binding UnavailableReason}" TextWrapping="Wrap" />
               </Border>
               <ToggleSwitch Content="Check for updates automatically" IsChecked="{Binding AutoCheck}" IsEnabled="{Binding IsSupported}" />
-              <StackPanel Orientation="Horizontal" Spacing="8" IsVisible="{Binding IsSupported}">
-                <Button Classes="small" Content="Check for updates now" Command="{Binding CheckNowCommand}" />
-                <Button x:Name="ShowUpdateButton" Classes="small accent" Content="{Binding ShowOfferText}" Command="{Binding ShowOfferCommand}"
-                        IsVisible="{Binding HasOffer}" />
-              </StackPanel>
+              <Button x:Name="ShowUpdateButton" Classes="small accent" Content="{Binding ShowOfferText}" Command="{Binding ShowOfferCommand}"
+                      IsVisible="{Binding HasOffer}" HorizontalAlignment="Left" />
               <TextBlock Classes="caption" Text="{Binding StatusText}" TextWrapping="Wrap"
                          IsVisible="{Binding StatusText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
             </StackPanel>

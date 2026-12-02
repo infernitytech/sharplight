@@ -18,6 +18,29 @@ public sealed class StorageViewModelTests
     }
 
     [Fact]
+    public async Task DiskFigures_AreLabelledAndShownOncePerDisk()
+    {
+        using var fixture = new MaintenanceFixture();
+        var (storage, _, _, _) = await OpenAsync(fixture);
+
+        // Every location of the test lives under one temporary folder: the first card shows the disk, the others name it.
+        var first = storage.Locations[0];
+        Assert.True(first.ShowsDisk);
+        Assert.StartsWith("Disk: ", first.VolumeText, StringComparison.Ordinal);
+        Assert.StartsWith("Studio uses ", first.UsedText, StringComparison.Ordinal);
+        foreach (var later in storage.Locations.Skip(1).Where(location => location.Volume == first.Volume))
+        {
+            Assert.False(later.ShowsDisk);
+            Assert.Equal($"On the same disk as {first.Title}", later.SameDiskText);
+        }
+
+        // Unknown volumes keep their own figures.
+        var unknown = new StorageLocationViewModel(new Services.Maintenance.StorageLocationUsage("Logs", "/x", 0, 0, []));
+        Assert.True(unknown.ShowsDisk);
+        Assert.Equal("Disk size unknown", unknown.VolumeText);
+    }
+
+    [Fact]
     public async Task TheOverview_ShowsEveryLocationWithItsSlices_AndTheBiggestModels()
     {
         using var fixture = new MaintenanceFixture();

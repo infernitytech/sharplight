@@ -6,8 +6,8 @@ namespace Sharplight.Import.HuggingFace;
 /// <summary>
 /// VGGT (<c>facebook/VGGT-1B</c>, <c>facebook/VGGT-1B-Commercial</c>; the repositories carry the authors' <c>PyTorchModelHubMixin</c> configuration, a
 /// <c>config.json</c> with only <c>img_size</c> / <c>patch_size</c> / <c>embed_dim</c>, no <c>model_type</c>) → canonical <c>vggt</c> (documented on
-/// <c>VggtAdapter</c>). The aggregator, the camera head and the depth and point heads are mapped; the tracking head (<c>track_head.*</c>, query-point
-/// tracks) and DINOv2's unused mask token are not read.
+/// <c>VggtAdapter</c>). The aggregator, the camera head, the depth and point heads and the tracking head (<c>track_head.*</c>, query-point tracks; its
+/// <c>nn.MultiheadAttention</c> projections split into q / k / v) are mapped; DINOv2's unused mask token is not read.
 /// </summary>
 internal sealed class VggtHfMapping : IHfArchitectureMapping
 {
@@ -76,13 +76,14 @@ internal sealed class VggtHfMapping : IHfArchitectureMapping
         var collector = new HfWeightCollector();
         foreach (var (name, tensor) in tensors)
         {
-            if (name.StartsWith("track_head.", StringComparison.Ordinal) || name == "aggregator.patch_embed.mask_token")
+            if (name == "aggregator.patch_embed.mask_token")
             {
                 continue;
             }
 
             if (!name.StartsWith("aggregator.", StringComparison.Ordinal) && !name.StartsWith("camera_head.", StringComparison.Ordinal)
-                && !name.StartsWith("depth_head.", StringComparison.Ordinal) && !name.StartsWith("point_head.", StringComparison.Ordinal))
+                && !name.StartsWith("depth_head.", StringComparison.Ordinal) && !name.StartsWith("point_head.", StringComparison.Ordinal)
+                && !name.StartsWith("track_head.", StringComparison.Ordinal))
             {
                 collector.AddUnmapped(name);
                 continue;
@@ -106,6 +107,28 @@ internal sealed class VggtHfMapping : IHfArchitectureMapping
                 case "camera_head.empty_pose_tokens":
                     collector.Add(HfTransforms.ToF32(info, name, new Shape(1, elements)));
                     continue;
+                case "track_head.tracker.query_ref_token":
+                    collector.Add(HfTransforms.ToF32(info, name, new Shape(2, elements / 2)));
+                    continue;
+                case "track_head.tracker.updateformer.virual_tracks":
+                    collector.Add(HfTransforms.ToF32(info, name, new Shape(info.Shape[1].Fixed, info.Shape[3].Fixed)));
+                    continue;
+            }
+
+            if (name.EndsWith(".in_proj_weight", StringComparison.Ordinal) || name.EndsWith(".in_proj_bias", StringComparison.Ordinal))
+            {
+                // nn.MultiheadAttention's packed q / k / v rows.
+                bool bias = name.EndsWith("_bias", StringComparison.Ordinal);
+                string module = name[..name.LastIndexOf('.')];
+                long width = info.Shape[0].Fixed / 3;
+                var packed = bias ? HfTransforms.ToF32(info, name) : info;
+                string[] parts = ["q_proj", "k_proj", "v_proj"];
+                for (int i = 0; i < 3; i++)
+                {
+                    collector.Add(packed.RowSlice($"{module}.{parts[i]}.{(bias ? "bias" : "weight")}", i * width, width));
+                }
+
+                continue;
             }
 
             collector.Add(info.Shape.Rank == 1 ? HfTransforms.Plain(info, name) : info.As(name));

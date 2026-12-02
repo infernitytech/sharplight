@@ -95,6 +95,8 @@
             <TextBlock Text="Search" />
           </StackPanel>
         </Button>
+        <CheckBox DockPanel.Dock="Right" x:Name="FitsFilter" Content="Fits this machine" IsChecked="{Binding Filters.FitsThisMachine}" Margin="12,0,0,0"
+                  ToolTip.Tip="Hide models whose smallest download is likely larger than this machine's memory (approximate)" />
         <CheckBox DockPanel.Dock="Right" x:Name="ShowOnlySupported" Content="Supported only" IsChecked="{Binding ShowOnlySupported}" Margin="12,0,0,0"
                   ToolTip.Tip="Hide models and quantizations that Sharplight cannot run" />
         <TextBox x:Name="QueryBox" Text="{Binding Query}" PlaceholderText="Search Hugging Face, e.g. qwen3 gguf, gemma, whisper, flux">
@@ -104,57 +106,65 @@
         </TextBox>
       </DockPanel>
       <WrapPanel x:Name="FilterBar" Orientation="Horizontal" ItemSpacing="8" LineSpacing="8">
-        <ComboBox x:Name="TaskFilter" ItemsSource="{Binding Filters.Tasks}" SelectedItem="{Binding Filters.SelectedTask}" MinWidth="190" ToolTip.Tip="Model type">
+        <ComboBox x:Name="TaskFilter" ItemsSource="{Binding Filters.Tasks}" SelectedItem="{Binding Filters.SelectedTask}" MinWidth="170" ToolTip.Tip="Model type">
           <ComboBox.ItemTemplate>
             <DataTemplate x:DataType="mvm:FilterOption">
               <TextBlock Text="{Binding Name}" />
             </DataTemplate>
           </ComboBox.ItemTemplate>
         </ComboBox>
-        <ComboBox x:Name="FormatFilter" ItemsSource="{Binding Filters.Formats}" SelectedItem="{Binding Filters.SelectedFormat}" MinWidth="140" ToolTip.Tip="Format the repository provides">
+        <ComboBox x:Name="FormatFilter" ItemsSource="{Binding Filters.Formats}" SelectedItem="{Binding Filters.SelectedFormat}" MinWidth="130" ToolTip.Tip="Format the repository provides">
           <ComboBox.ItemTemplate>
             <DataTemplate x:DataType="mvm:FilterOption">
               <TextBlock Text="{Binding Name}" />
             </DataTemplate>
           </ComboBox.ItemTemplate>
         </ComboBox>
-        <ComboBox x:Name="QuantizationFilter" ItemsSource="{Binding Filters.Quantizations}" SelectedItem="{Binding Filters.SelectedQuantization}" MinWidth="160" ToolTip.Tip="Quantization family">
+        <ComboBox x:Name="QuantizationFilter" ItemsSource="{Binding Filters.Quantizations}" SelectedItem="{Binding Filters.SelectedQuantization}" MinWidth="150" ToolTip.Tip="Quantization family">
           <ComboBox.ItemTemplate>
             <DataTemplate x:DataType="mvm:FilterOption">
               <TextBlock Text="{Binding Name}" />
             </DataTemplate>
           </ComboBox.ItemTemplate>
         </ComboBox>
-        <ComboBox x:Name="SizeFilter" ItemsSource="{Binding Filters.Sizes}" SelectedItem="{Binding Filters.SelectedSize}" MinWidth="150" ToolTip.Tip="Parameter count (models without a reported count always pass)">
+        <ComboBox x:Name="SizeFilter" ItemsSource="{Binding Filters.Sizes}" SelectedItem="{Binding Filters.SelectedSize}" MinWidth="120" ToolTip.Tip="Parameter count (models without a reported count always pass)">
           <ComboBox.ItemTemplate>
             <DataTemplate x:DataType="mvm:FilterOption">
               <TextBlock Text="{Binding Name}" />
             </DataTemplate>
           </ComboBox.ItemTemplate>
         </ComboBox>
-        <ComboBox x:Name="LicenseFilter" ItemsSource="{Binding Filters.Licenses}" SelectedItem="{Binding Filters.SelectedLicense}" MinWidth="140" ToolTip.Tip="License">
+        <ComboBox x:Name="LicenseFilter" ItemsSource="{Binding Filters.Licenses}" SelectedItem="{Binding Filters.SelectedLicense}" MinWidth="130" ToolTip.Tip="License of the repository">
+          <ComboBox.SelectionBoxItemTemplate>
+            <DataTemplate x:DataType="mvm:FilterOption">
+              <TextBlock><Run Text="License:" Foreground="{DynamicResource TextSecondaryBrush}" /> <Run Text="{Binding Name}" /></TextBlock>
+            </DataTemplate>
+          </ComboBox.SelectionBoxItemTemplate>
           <ComboBox.ItemTemplate>
             <DataTemplate x:DataType="mvm:FilterOption">
               <TextBlock Text="{Binding Name}" />
             </DataTemplate>
           </ComboBox.ItemTemplate>
         </ComboBox>
-        <ComboBox x:Name="GatedFilter" ItemsSource="{Binding Filters.GatedChoices}" SelectedItem="{Binding Filters.SelectedGated}" MinWidth="140" ToolTip.Tip="Gated models need accepting terms and a token">
+        <ComboBox x:Name="GatedFilter" ItemsSource="{Binding Filters.GatedChoices}" SelectedItem="{Binding Filters.SelectedGated}" MinWidth="130" ToolTip.Tip="Access: gated models need accepting their terms on Hugging Face and a token">
+          <ComboBox.SelectionBoxItemTemplate>
+            <DataTemplate x:DataType="mvm:FilterOption">
+              <TextBlock><Run Text="Access:" Foreground="{DynamicResource TextSecondaryBrush}" /> <Run Text="{Binding Name}" /></TextBlock>
+            </DataTemplate>
+          </ComboBox.SelectionBoxItemTemplate>
           <ComboBox.ItemTemplate>
             <DataTemplate x:DataType="mvm:FilterOption">
               <TextBlock Text="{Binding Name}" />
             </DataTemplate>
           </ComboBox.ItemTemplate>
         </ComboBox>
-        <ComboBox x:Name="SortFilter" ItemsSource="{Binding Filters.Sorts}" SelectedItem="{Binding Filters.SelectedSort}" MinWidth="160" ToolTip.Tip="Sort order">
+        <ComboBox x:Name="SortFilter" ItemsSource="{Binding Filters.Sorts}" SelectedItem="{Binding Filters.SelectedSort}" MinWidth="150" ToolTip.Tip="Sort order">
           <ComboBox.ItemTemplate>
             <DataTemplate x:DataType="mvm:FilterOption">
               <TextBlock Text="{Binding Name}" />
             </DataTemplate>
           </ComboBox.ItemTemplate>
         </ComboBox>
-        <CheckBox x:Name="FitsFilter" Content="Fits this machine" IsChecked="{Binding Filters.FitsThisMachine}" VerticalAlignment="Center"
-                  ToolTip.Tip="Hide models whose smallest download is likely larger than this machine's memory (approximate)" />
         <Button Classes="ghost small" Content="Reset filters" Command="{Binding Filters.ResetCommand}" IsVisible="{Binding Filters.HasActiveFilters}" VerticalAlignment="Center" />
       </WrapPanel>
     </StackPanel>
