@@ -11,7 +11,8 @@ namespace Sharplight.Families.Tests;
 /// <summary>
 /// DFlash block drafters (llama.cpp <c>dflash</c> GGUF, loaded as the <see cref="AuxiliaryRoles.Draft"/> source of the tiny Llama target of the
 /// EAGLE-3 tests; <c>tools/mk_tiny_dflash.py</c>): a plain drafter and a DFlash2 drafter (convolution, selector lattice, sinks, post norms); a DSpark
-/// drafter (Inkling 2's form: per-layer context K / V, mask embeddings, gated Markov head; <c>tools/mk_tiny_dspark.py</c>, with its own tiny Qwen3 target).
+/// drafter (Inkling 2's form: per-layer context K / V, mask embeddings, gated Markov head; <c>tools/mk_tiny_dspark.py</c>, with its own tiny Qwen3 target),
+/// its anchor-sampling form (#558) and Mistral Large 4's DSpark backbone (#740: latent-attention stages, YaRN, <c>DSPARK_VARIANT=mistral4</c>).
 /// </summary>
 public partial class SpeculativeDecodingTests
 {
@@ -25,6 +26,8 @@ public partial class SpeculativeDecodingTests
     [InlineData("tiny-random-dspark-f32.gguf", true)]
     [InlineData("tiny-random-dspark-anchor-f32.gguf", false)]
     [InlineData("tiny-random-dspark-anchor-f32.gguf", true)]
+    [InlineData("tiny-random-dspark-mistral4-f32.gguf", false)]
+    [InlineData("tiny-random-dspark-mistral4-f32.gguf", true)]
     public async Task DflashDrafter_GreedyOutput_Matches_NonSpeculativeDecoding(string drafterFile, bool vulkan)
     {
         var (target, drafter) = DflashPaths(drafterFile);
@@ -54,6 +57,8 @@ public partial class SpeculativeDecodingTests
     [InlineData("tiny-random-dspark-anchor-f32.gguf", true, 0f)]
     [InlineData("tiny-random-dspark-anchor-f32.gguf", false, 0.5f)]
     [InlineData("tiny-random-dspark-anchor-f32.gguf", true, 0.5f)]
+    [InlineData("tiny-random-dspark-mistral4-f32.gguf", false, 0f)]
+    [InlineData("tiny-random-dspark-mistral4-f32.gguf", true, 0f)]
     public async Task DflashDrafter_Proposes_ReferenceDrafts(string drafterFile, bool vulkan, float minConfidence)
     {
         var (target, drafter) = DflashPaths(drafterFile);
