@@ -625,6 +625,8 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   That reopen failure carries `DeviceLostException.RequiresRestart` (#744): `ModelHost.RestartRequired` → `HostStatus.RestartRequired`, 503
   `restart_required` on `/health/live|ready`, `sharplight_restart_required`, optional exit (`restartExitCode`); a new provider whose driver
   cannot recover in-process sets the flag on its open failure.
+  End to end on a real GPU (#756): `tools/cuda-poison-hook` (a `DOTNET_STARTUP_HOOKS` assembly) poisons a running `sharplight serve`'s primary context
+  when a trigger file appears; README there has the commands and the expected 503s / exit code.
 - Compile-only segments (#652): profile devices return segments with `ICompiledSegment.CanExecute` false; `CompiledModel.SetInput` skips them,
   so client constructors may set inputs, but anything else a constructor runs (Execute, GetOutput, state copies) breaks precompilation: check
   `CompiledModel.CanExecute` first. `WindowKvPrecompileTests` (Families; tiny Gemma 3 / 4 VL GGUFs of artifacts `models/tiny-siglip-vl-assets-issue-98`

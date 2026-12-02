@@ -397,7 +397,7 @@ internal static class OpenAiApi
         SharplightRequestFeature.Of(http)?.AddUsage(res.Usage);
         if (FailureOf(res.Choices) is { } fail)
         {
-            await ApiErrors.WriteAsync(http, fail.Status, fail.Type, fail.Message);
+            await ApiErrors.WriteAsync(http, fail.Status, fail.Type, fail.Message, fail.Code, retryAfter: fail.RetryAfter);
             return;
         }
 
@@ -510,29 +510,30 @@ internal static class OpenAiApi
             message ?? (reason == ChatFinishReason.Cancelled ? CancelledMessage : "generation failed")));
     }
 
-    private static (int Status, string Type, string Message)? FailureOf(IReadOnlyList<ChatChoice> choices)
+    private static (int Status, string Type, string Message, string? Code, int? RetryAfter)? FailureOf(IReadOnlyList<ChatChoice> choices)
     {
         foreach (var c in choices)
         {
             if (c.Finish == ChatFinishReason.Timeout)
             {
-                return (504, "timeout", c.Error ?? "The request timed out.");
+                return (504, "timeout", c.Error ?? "The request timed out.", null, null);
             }
 
             if (c.Finish == ChatFinishReason.Error && c.Failure is DeviceLostException)
             {
-                // The model is reloaded on a reopened device by the next request: worth a retry, unlike a failed generation.
-                return (503, "server_error", c.Error ?? "The model's device was lost.");
+                // The model is reloaded on a reopened device by the next request: worth a retry, unlike a failed generation. Same code and
+                // Retry-After as a loss raised before the generation (ApiErrors.WriteAsync(DeviceLostException), #756).
+                return (503, "server_error", c.Error ?? "The model's device was lost.", "device_lost", 2);
             }
 
             if (c.Finish == ChatFinishReason.Error)
             {
-                return (500, "server_error", c.Error ?? "Generation failed.");
+                return (500, "server_error", c.Error ?? "Generation failed.", null, null);
             }
 
             if (c.Finish == ChatFinishReason.Cancelled)
             {
-                return (503, "server_error", c.Error ?? CancelledMessage);
+                return (503, "server_error", c.Error ?? CancelledMessage, null, null);
             }
         }
         return null;
@@ -624,7 +625,7 @@ internal static class OpenAiApi
             SharplightRequestFeature.Of(http)?.AddUsage(res.Usage);
             if (FailureOf(res.Choices) is { } fail)
             {
-                await ApiErrors.WriteAsync(http, fail.Status, fail.Type, fail.Message);
+                await ApiErrors.WriteAsync(http, fail.Status, fail.Type, fail.Message, fail.Code, retryAfter: fail.RetryAfter);
                 return;
             }
             var choices = new JsonArray(res.Choices.Select(c => (JsonNode)new JsonObject
