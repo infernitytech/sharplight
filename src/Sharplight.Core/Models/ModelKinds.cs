@@ -36,6 +36,12 @@ public static class ModelKinds
     /// <summary>Texts in, labelled tokens or entities with character offsets out (<c>Sharplight.Llm.Classification.ITokenClassifier</c>: NER, POS tagging).</summary>
     public const string TokenClassification = "token-classification";
 
+    /// <summary>
+    /// Texts and entity types (free-form labels) in, entities with character offsets out (<c>Sharplight.Llm.Classification.IEntityExtractor</c>:
+    /// zero-shot NER, GLiNER).
+    /// </summary>
+    public const string EntityExtraction = "entity-extraction";
+
     /// <summary>Audio in, text with timestamps out (<c>Sharplight.Speech.ISpeechRecognizer</c>).</summary>
     public const string SpeechRecognition = "speech-recognition";
 

@@ -361,4 +361,25 @@ public static class WellKnown
     /// the last token of its question) or "joint_schema" (pooled spans read by cross-attention layers, all questions decided jointly).
     /// </summary>
     public const string SpanHeadType = "span_head_type";
+    /// <summary>
+    /// Zero-shot entity extraction (GLiNER): the packed-sequence inputs of <see cref="EmbedGraph"/> for one sequence (the prompt
+    /// <c>&lt;&lt;ENT&gt;&gt; type1 &lt;&lt;ENT&gt;&gt; type2 … &lt;&lt;SEP&gt;&gt; word1 word2 …</c> between the tokenizer's specials) plus three row tables
+    /// (<see cref="InputRole.Other"/>, by name): <see cref="EntityWordRowsInput"/> i32 [<see cref="EntityWordSymbol"/>] (the row of each text
+    /// word's first token), <see cref="EntityTypeRowsInput"/> i32 [C] (the row embedding each entity type; C is fixed by the graph, unused entries
+    /// name any row and their columns are ignored) and
+    /// <see cref="EntitySpansInput"/> i32 [<see cref="EntitySpanSymbol"/>, 2] (first and last word of each candidate span). Output
+    /// <see cref="LogitsOutput"/> [<see cref="EntitySpanSymbol"/>, C]: the logit of every span being an entity
+    /// of every type (a sigmoid gives the probability).
+    /// </summary>
+    public const string ExtractEntitiesGraph = "extract_entities";
+    /// <summary>Name of the word row input of <see cref="ExtractEntitiesGraph"/>.</summary>
+    public const string EntityWordRowsInput = "word_rows";
+    /// <summary>Name of the entity type row input of <see cref="ExtractEntitiesGraph"/>.</summary>
+    public const string EntityTypeRowsInput = "type_rows";
+    /// <summary>Name of the candidate span input of <see cref="ExtractEntitiesGraph"/>.</summary>
+    public const string EntitySpansInput = "spans";
+    /// <summary>Symbol of the word count of <see cref="ExtractEntitiesGraph"/>.</summary>
+    public const string EntityWordSymbol = "W";
+    /// <summary>Symbol of the candidate span count of <see cref="ExtractEntitiesGraph"/>.</summary>
+    public const string EntitySpanSymbol = "N";
 }

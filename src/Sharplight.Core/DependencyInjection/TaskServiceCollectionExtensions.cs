@@ -113,6 +113,8 @@ public static class TaskServiceCollectionExtensions
 
                 services.AddSingleton<ITaskClientFactory>(new TokenClassifierFactory(ModelKinds.TextGeneration));
                 services.AddSingleton<ITaskClientFactory>(new TokenClassifierFactory(ModelKinds.TokenClassification));
+                services.AddSingleton<ITaskClientFactory>(new EntityExtractorFactory(ModelKinds.TextGeneration));
+                services.AddSingleton<ITaskClientFactory>(new EntityExtractorFactory(ModelKinds.EntityExtraction));
             }
 
             return services;
@@ -780,6 +782,36 @@ public static class TaskServiceCollectionExtensions
         {
             ArgumentNullException.ThrowIfNull(configure);
             return services.AddTaskClient<ITokenClassifier>((options, provider) =>
+            {
+                TextEmbeddingLoadDefaults.Apply(options);
+                configure(options, provider);
+            }, serviceKey);
+        }
+
+        /// <summary>
+        /// Adds an <see cref="IEntityExtractor"/> (zero-shot entity extraction, GLiNER) for one model (see <c>AddTaskClient&lt;TClient&gt;(configure, serviceKey)</c>).
+        /// The options start from the text-embedding load defaults (<see cref="TextEmbeddingLoadDefaults"/>) before <paramref name="configure"/> runs.
+        /// </summary>
+        /// <param name="configure">Configures the model path, devices and compile settings.</param>
+        /// <param name="serviceKey">The service key, or <see langword="null"/> for an unkeyed client.</param>
+        /// <returns>The service collection.</returns>
+        public IServiceCollection AddEntityExtractor(Action<TaskLoadOptions> configure, object? serviceKey = null)
+        {
+            ArgumentNullException.ThrowIfNull(configure);
+            return services.AddEntityExtractor((options, _) => configure(options), serviceKey);
+        }
+
+        /// <summary>
+        /// Adds an <see cref="IEntityExtractor"/> (zero-shot entity extraction, GLiNER) for one model, configured with access to the container (see
+        /// <c>AddEntityExtractor(configure, serviceKey)</c>).
+        /// </summary>
+        /// <param name="configure">Configures the model path, devices and compile settings from the container's services.</param>
+        /// <param name="serviceKey">The service key, or <see langword="null"/> for an unkeyed client.</param>
+        /// <returns>The service collection.</returns>
+        public IServiceCollection AddEntityExtractor(Action<TaskLoadOptions, IServiceProvider> configure, object? serviceKey = null)
+        {
+            ArgumentNullException.ThrowIfNull(configure);
+            return services.AddTaskClient<IEntityExtractor>((options, provider) =>
             {
                 TextEmbeddingLoadDefaults.Apply(options);
                 configure(options, provider);

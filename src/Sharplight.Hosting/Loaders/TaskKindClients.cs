@@ -47,6 +47,7 @@ public static class TaskKindClients
         [ModelKinds.TextClassification] = typeof(ITextClassifier),
         [ModelKinds.ZeroShotClassification] = typeof(IZeroShotTextClassifier),
         [ModelKinds.TokenClassification] = typeof(ITokenClassifier),
+        [ModelKinds.EntityExtraction] = typeof(IEntityExtractor),
         [ModelKinds.TimeSeriesForecasting] = typeof(ITimeSeriesForecaster),
         [ModelKinds.ThreeDGeneration] = typeof(IMeshGenerator),
     }.ToFrozenDictionary(StringComparer.Ordinal);
@@ -97,11 +98,11 @@ public static class TaskKindClients
 
     /// <summary>
     /// Whether models of task kind <paramref name="kind"/> are encoders that load with <see cref="TextEmbeddingLoadDefaults"/> (batched packed
-    /// sequences, F16 matrices on GPUs): the retrieval kinds and the text, zero-shot and token classification kinds.
+    /// sequences, F16 matrices on GPUs): the retrieval kinds, the text, zero-shot and token classification kinds and entity extraction.
     /// </summary>
     /// <param name="kind">The task kind (<see cref="ModelKinds"/>).</param>
     public static bool UsesEncoderDefaults(string kind) => HostedKind(kind) != ModelKind.Task
-        || kind is ModelKinds.TextClassification or ModelKinds.ZeroShotClassification or ModelKinds.TokenClassification;
+        || kind is ModelKinds.TextClassification or ModelKinds.ZeroShotClassification or ModelKinds.TokenClassification or ModelKinds.EntityExtraction;
 
     /// <summary>Whether models of <paramref name="kind"/> run through the task layer (the others are language models).</summary>
     /// <param name="kind">The model kind.</param>
