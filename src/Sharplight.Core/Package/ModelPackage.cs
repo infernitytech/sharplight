@@ -230,13 +230,19 @@ public static class ModelPackage
     /// </summary>
     /// <param name="path">The existing package.</param>
     /// <exception cref="InvalidDataException">The file is not a supported package.</exception>
-    public static IReadOnlyList<CompilationCache> ReadArtifactSets(string path)
+    public static IReadOnlyList<CompilationCache> ReadArtifactSets(string path) => ReadArtifactSets(path, null);
+
+    /// <summary>
+    /// Reads the artifact sets whose id (section name) <paramref name="include"/> selects, or every set when it is null, into memory,
+    /// oldest first (<see cref="ReadArtifactSets(string)"/>).
+    /// </summary>
+    internal static IReadOnlyList<CompilationCache> ReadArtifactSets(string path, Func<string, bool>? include)
     {
         using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
         var (_, sections) = ReadHeader(fs);
         var reader = new BinaryReader(fs, Encoding.UTF8, leaveOpen: true);
         var sets = new List<CompilationCache>();
-        foreach (var section in sections.Where(s => s.IsArtifactSet))
+        foreach (var section in sections.Where(s => s.IsArtifactSet && (include is null || include(s.Name))))
         {
             fs.Seek(section.Offset, SeekOrigin.Begin);
             // A set this version cannot decode cannot be stored again either: it is left behind, as loads skip it.
@@ -245,7 +251,7 @@ public static class ModelPackage
                 continue;
             }
 
-            var set = new CompilationCache(directory.Descriptor);
+            var set = new CompilationCache(directory!.Descriptor);
             foreach (var (key, offset, length) in directory!.Entries)
             {
                 var bytes = new byte[length];

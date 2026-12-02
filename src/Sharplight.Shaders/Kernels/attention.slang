@@ -31,6 +31,20 @@
 #ifndef VRS
 #define VRS DV
 #endif
+// ROW_WINDOW (MULTI_SEQ bidirectional runs with WINDOW, `main` / `decode` / `decode_combine` / `fa_mqa`; the seq table holds each row's run end):
+// the window counts back from the row's own position (its run's first position + row - the run's first row, from the runs table), not
+// from the run end, and the later rows of its run stay visible: llama.cpp's standard sliding-window mask of a non-causal batch.
+#ifndef ROW_WINDOW
+#define ROW_WINDOW 0
+#endif
+#if ROW_WINDOW
+uint row_window_lo(uint t, int* seq, int* runs)
+{
+    int* run = runs + seq[t * 4 + 3] * 4;
+    uint own = uint(run[3]) + t - uint(run[1]);
+    return own + 1 > WINDOW ? own + 1 - WINDOW : 0;
+}
+#endif
 // CROSS_ATTN (FULL_ATTN only, without SPANS, WINDOW or CAUSAL): the keys are a separate sequence of S rows (parameter S), every
 // query sees all of them (encoder-decoder cross-attention).
 #ifndef CROSS_ATTN
@@ -41,7 +55,7 @@
 #ifndef SPANS
 #define SPANS 0
 #endif
-// LOOKAHEAD (`main`, `fa` and `fe` with FE_CAUSAL; cached attention without CHUNK, SELECTED or COMP_ATTN): query row t also sees the
+// LOOKAHEAD (`main`, `fa`, `fm` and `fe` with FE_CAUSAL; cached attention without CHUNK, SELECTED or COMP_ATTN): query row t also sees the
 // look[t] keys after its own position (rows of the same pass and sequence), e.g. the rest of its image (Gemma 3); a window counts back from
 // the own position (transformers' window AND (causal OR block), Gemma 3 / 4), with LOOK_BLOCK the row also sees the earlier rows of its block
 // beyond the window (transformers' (causal AND window) OR block, PaliGemma 2's prefix; `look_back`). The
@@ -426,7 +440,7 @@ uint decode_split_keys(uint span, uint T)
 }
 
 // Key range [jLo, L) of query row t and the cache base of its sequence (see kv_base).
-void decode_range(uint t, uint* rt, int* seq, out uint jLo, out uint L, out uint64_t kvRow)
+void decode_range(uint t, uint* rt, int* seq, int* runs, out uint jLo, out uint L, out uint64_t kvRow)
 {
     kvRow = 0;
 #if MULTI_SEQ
@@ -435,7 +449,9 @@ void decode_range(uint t, uint* rt, int* seq, out uint jLo, out uint L, out uint
 #else
     L = rt[RT_N_PAST] + t + 1;
 #endif
-#if WINDOW
+#if ROW_WINDOW
+    jLo = row_window_lo(t, seq, runs);
+#elif WINDOW
     jLo = L > WINDOW ? L - WINDOW : 0;
 #else
     jLo = 0;
@@ -569,6 +585,9 @@ struct DecodeCombineParams
 #if MULTI_SEQ
     int* seq;
 #endif
+#if ROW_WINDOW
+    int* runs;
+#endif
     uint T;
 };
 
@@ -586,10 +605,12 @@ void decode_combine(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, unifo
 #endif
     uint jLo, L;
     uint64_t kvRow;
-#if MULTI_SEQ
-    decode_range(t, p.rt, p.seq, jLo, L, kvRow);
+#if MULTI_SEQ && ROW_WINDOW
+    decode_range(t, p.rt, p.seq, p.runs, jLo, L, kvRow);
+#elif MULTI_SEQ
+    decode_range(t, p.rt, p.seq, nullptr, jLo, L, kvRow);
 #else
-    decode_range(t, p.rt, nullptr, jLo, L, kvRow);
+    decode_range(t, p.rt, nullptr, nullptr, jLo, L, kvRow);
 #endif
     uint span = L - jLo;
     uint per = decode_split_keys(span, p.T);
@@ -830,7 +851,9 @@ void main(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params 
 #else
     uint qPos = L - 1;   // the query sits at the last visible key
 #endif
-#if WINDOW && !FULL_ATTN
+#if ROW_WINDOW && !FULL_ATTN
+    uint jLo = row_window_lo(t, p.seq, p.runs);
+#elif WINDOW && !FULL_ATTN
     uint jLo = L > WINDOW ? L - WINDOW : 0;
 #elif FULL_ATTN && SPANS
     uint jLo = spBeg;
@@ -1508,7 +1531,8 @@ void fa(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
 // in registers with FM_QREG), the online softmax on each lane's two elements (simdgroup_matrix::thread_elements, Apple's fixed
 // 8x8 element layout: one row per lane, the row's four lanes are lane ^ 1 and lane ^ 8), the accumulators rescaled per lane, and
 // O += P·V with P converted to f16 in registers. K and V tiles take turns in one buffer (any KV_FMT, converted to f16).
-// Causal (n_past + t sees keys [0, n_past + t]), WINDOW, MULTI_SEQ runs (MIX_RUN), PAGED, HAS_SINKS (per head).
+// Causal (n_past + t sees keys [0, n_past + t]), WINDOW, MULTI_SEQ runs (MIX_RUN), PAGED, HAS_SINKS (per head), LOOKAHEAD (with WINDOW also
+// LOOK_BLOCK; per-lane row limits, the block's key range from its last / first row as in `fa`, #718).
 #define FM_NSG 4
 #define FM_T (FM_NSG * 32)
 #ifndef FM_DS
@@ -1651,6 +1675,18 @@ void fm(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
     uint jFirst = nPast + t0 + 1 > WINDOW ? (nPast + t0 + 1 - WINDOW) / FM_BK * FM_BK : 0;
 #else
     uint rowBeg = 0, jFirst = 0;
+#endif
+#if LOOKAHEAD
+    // Rows that see later rows of the pass (per lane: one row each): the limits never decrease within a run, so the block's last row
+    // has the largest key range; the window still counts back from the own position.
+    uint tl = min(tq, qT - 1);
+    rowEnd += uint(p.look[qRow0 + tl]);
+    L += uint(p.look[qRow0 + min(qT, t0 + FM_BQ) - 1]);
+#if WINDOW && LOOK_BLOCK
+    // The earlier rows of a row's block stay visible beyond the window; block starts never decrease, so the first row's is the lowest.
+    rowBeg = min(rowBeg, nPast + tl - look_back(p.look, qRow0 + tl));
+    jFirst = min(jFirst, (nPast + t0 - look_back(p.look, qRow0 + t0)) / FM_BK * FM_BK);
+#endif
 #endif
 
     float m = -1e30, l = 0;
@@ -3313,9 +3349,9 @@ void fa_mqa(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Param
     uint jLo, L;
     uint64_t kvRow;
 #if MULTI_SEQ
-    decode_range(t, p.rt, p.seq, jLo, L, kvRow);
+    decode_range(t, p.rt, p.seq, p.runs, jLo, L, kvRow);
 #else
-    decode_range(t, p.rt, nullptr, jLo, L, kvRow);
+    decode_range(t, p.rt, nullptr, nullptr, jLo, L, kvRow);
 #endif
     uint span = L - jLo;
     uint per = decode_split_keys(span, p.T);
@@ -3588,9 +3624,9 @@ void decode(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Param
     uint jLo, L;
     uint64_t kvRow;
 #if MULTI_SEQ
-    decode_range(t, p.rt, p.seq, jLo, L, kvRow);
+    decode_range(t, p.rt, p.seq, p.runs, jLo, L, kvRow);
 #else
-    decode_range(t, p.rt, nullptr, jLo, L, kvRow);
+    decode_range(t, p.rt, nullptr, nullptr, jLo, L, kvRow);
 #endif
     uint span = L - jLo;
     uint per = decode_split_keys(span, p.T);

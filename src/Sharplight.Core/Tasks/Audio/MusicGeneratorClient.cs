@@ -28,6 +28,8 @@ internal sealed class MusicGeneratorClient : IMusicGenerator
     private readonly Graph.Value _codecMask;
     private readonly Graph.Value[] _codecCodes;
     private readonly int _codebooks;
+    private readonly int _channels;
+    private readonly int _depth;
     private readonly int _vocabulary;
     private readonly int _maxSteps;
     private readonly int _maxTokens;
@@ -45,6 +47,8 @@ internal sealed class MusicGeneratorClient : IMusicGenerator
         var text = model.Description.Component(ModelComponentRoles.TextEncoder);
         var codec = model.Description.Component(ModelComponentRoles.Vocoder);
         _codebooks = decoder.ConfigValue(MusicGenerationGraphs.CodebooksKey, 0);
+        _channels = decoder.ConfigValue(MusicGenerationGraphs.ChannelsKey, 1);
+        _depth = _codebooks / _channels;
         _vocabulary = decoder.ConfigValue(MusicGenerationGraphs.VocabularyKey, 0);
         _maxSteps = decoder.ConfigValue(MusicGenerationGraphs.MaxStepsKey, 0);
         Defaults = new MusicGenerationDefaults((float)decoder.ConfigValue(MusicGenerationGraphs.GuidanceKey, 3.0), Temperature: 1f, TopK: 250, TopP: 1f);
@@ -79,7 +83,7 @@ internal sealed class MusicGeneratorClient : IMusicGenerator
 
     public double FrameRate { get; }
 
-    public TimeSpan MaxDuration => TimeSpan.FromSeconds((_maxSteps - _codebooks) / FrameRate);
+    public TimeSpan MaxDuration => TimeSpan.FromSeconds((_maxSteps - _depth) / FrameRate);
 
     public object? GetService(Type serviceType, object? serviceKey = null)
         => serviceKey is null && serviceType.IsInstanceOfType(_model) ? _model : null;
@@ -144,9 +148,9 @@ internal sealed class MusicGeneratorClient : IMusicGenerator
                 {
                     int from = Math.Max(0, emitted - StreamContextFrames);
                     var audio = Decode(session.Codes(from, target - from), token);
-                    int skip = (emitted - from) * _samplesPerFrame;
-                    int count = (end - emitted) * _samplesPerFrame;
-                    piece = new AudioBuffer(audio.Samples.Span.Slice(skip, count).ToArray(), SampleRate);
+                    int skip = (emitted - from) * _samplesPerFrame * _channels;
+                    int count = (end - emitted) * _samplesPerFrame * _channels;
+                    piece = new AudioBuffer(audio.Samples.Span.Slice(skip, count).ToArray(), SampleRate, _channels);
                 }
 
                 emit(new AudioGenerationUpdate(end, session.Frames, Audio: piece));
@@ -157,31 +161,44 @@ internal sealed class MusicGeneratorClient : IMusicGenerator
         }, cancellationToken);
     }
 
+    /// <summary>
+    /// Decodes codes with the codec, one channel at a time: with stereo models the even codebooks are the left channel's, the odd ones the right channel's, and
+    /// the channels are interleaved into the buffer.
+    /// </summary>
     private AudioBuffer Decode(CodecCodes codes, CancellationToken cancellationToken)
     {
+        int perChannel = codes.Codebooks / _channels;
         var mask = new float[_codecCodebooks];
-        mask.AsSpan(0, Math.Min(codes.Codebooks, _codecCodebooks)).Fill(1f);
-        var audio = new float[codes.Frames * _samplesPerFrame];
-        for (int start = 0; start < codes.Frames; start += _codecFrames)
+        mask.AsSpan(0, Math.Min(perChannel, _codecCodebooks)).Fill(1f);
+        var audio = new float[codes.Frames * _samplesPerFrame * _channels];
+        var part = new float[Math.Min(_codecFrames, codes.Frames) * _samplesPerFrame];
+        for (int channel = 0; channel < _channels; channel++)
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            int count = Math.Min(_codecFrames, codes.Frames - start);
-            _codec.SetInput<float>(_codecMask, mask);
-            var zero = new int[count];
-            for (int q = 0; q < _codecCodebooks; q++)
+            for (int start = 0; start < codes.Frames; start += _codecFrames)
             {
-                _codec.SetInput<int>(_codecCodes[q], q < codes.Codebooks ? codes.Codebook(q).Slice(start, count).ToArray() : zero);
-            }
+                cancellationToken.ThrowIfCancellationRequested();
+                int count = Math.Min(_codecFrames, codes.Frames - start);
+                _codec.SetInput<float>(_codecMask, mask);
+                var zero = new int[count];
+                for (int q = 0; q < _codecCodebooks; q++)
+                {
+                    _codec.SetInput<int>(_codecCodes[q], q < perChannel ? codes.Codebook((q * _channels) + channel).Slice(start, count).ToArray() : zero);
+                }
 
-            var parameters = new RunParameters();
-            parameters.Symbols[WellKnown.TokenSymbol] = count;
-            _codec.Run(parameters);
-            var part = new float[count * _samplesPerFrame];
-            _codec.GetOutput<float>(AudioCodecGraphs.AudioOutput, part);
-            part.CopyTo(audio.AsSpan(start * _samplesPerFrame));
+                var parameters = new RunParameters();
+                parameters.Symbols[WellKnown.TokenSymbol] = count;
+                _codec.Run(parameters);
+                var samples = part.AsSpan(0, count * _samplesPerFrame);
+                _codec.GetOutput<float>(AudioCodecGraphs.AudioOutput, samples);
+                int offset = start * _samplesPerFrame;
+                for (int i = 0; i < samples.Length; i++)
+                {
+                    audio[((offset + i) * _channels) + channel] = samples[i];
+                }
+            }
         }
 
-        return new AudioBuffer(audio, SampleRate);
+        return new AudioBuffer(audio, SampleRate, _channels);
     }
 
     /// <summary>The state of one generation: the delayed code streams and the step the decoders are at.</summary>
@@ -197,7 +214,7 @@ internal sealed class MusicGeneratorClient : IMusicGenerator
         private readonly int[][] _delayed;
         private readonly Random _random;
         private readonly float _guidance;
-            private readonly int _conditionRows;
+        private readonly int _conditionRows;
         private float[] _condition = [];
         private readonly float[] _guided;
         private readonly float[] _conditionalLogits;
@@ -212,12 +229,12 @@ internal sealed class MusicGeneratorClient : IMusicGenerator
             _cancellationToken = cancellationToken;
             int k = client._codebooks;
             Frames = (int)Math.Round(request.Duration.TotalSeconds * client.FrameRate);
-            if (Frames < 1 || Frames + k > client._maxSteps)
+            if (Frames < 1 || Frames + client._depth > client._maxSteps)
             {
                 throw new ArgumentOutOfRangeException(nameof(request), $"The duration must be between one frame and {client.MaxDuration.TotalSeconds:0.##} s.");
             }
 
-            _length = Frames + k;
+            _length = Frames + client._depth;
             _random = Seeds.CreateRandom(seed);
             _guidance = options.GuidanceScale ?? client.Defaults.GuidanceScale;
             _greedy = options.Greedy;
@@ -242,8 +259,7 @@ internal sealed class MusicGeneratorClient : IMusicGenerator
         /// <summary>Runs decoder steps until the first <paramref name="frames"/> frames of every codebook are complete.</summary>
         public void StepUntil(int frames)
         {
-            int k = _client._codebooks;
-            int steps = Math.Min(_length - 1, frames + k - 1);
+            int steps = Math.Min(_length - 1, frames + _client._depth - 1);
             while (_step < steps)
             {
                 _cancellationToken.ThrowIfCancellationRequested();
@@ -258,7 +274,7 @@ internal sealed class MusicGeneratorClient : IMusicGenerator
             var values = new int[k * count];
             for (int q = 0; q < k; q++)
             {
-                _delayed[q].AsSpan(start + q + 1, count).CopyTo(values.AsSpan(q * count, count));
+                _delayed[q].AsSpan(start + (q / _client._channels) + 1, count).CopyTo(values.AsSpan(q * count, count));
             }
 
             return new CodecCodes(k, count, values);
@@ -318,10 +334,13 @@ internal sealed class MusicGeneratorClient : IMusicGenerator
             }
 
             int next = t + 1;
+            int depth = _client._depth;
             for (int q = 0; q < k; q++)
             {
-                // The delay pattern: the first codebook.Index + 1 positions and the trailing positions are padding.
-                if (next <= q || next >= _length - k + 1 + q)
+                // The delay pattern: the first delay + 1 positions and the trailing positions are padding; the delay is the codebook's index within its
+                // channel (stereo models alternate left and right codebooks).
+                int delay = q / _client._channels;
+                if (next <= delay || next >= _length - depth + 1 + delay)
                 {
                     _delayed[q][next] = vocabulary;
                     continue;

@@ -88,8 +88,12 @@ internal sealed class CompressedKvAttention(CompressedKvAttentionOptions options
     /// <param name="groupIds">Group indices [T, G] (<see cref="LatentAttention.HeadIndices"/> with G groups).</param>
     /// <param name="rotate">The layer's rotary embedding of a [T, n, rope] tensor at the given positions [T, 1].</param>
     /// <param name="shared">The selections and candidate blocks of the earlier layers of the graph (this layer adds its own).</param>
+    /// <param name="causal">False: the rows of a step attend each other both ways (DSpark's DeepSeek-V4 drafter stages; the window then counts
+    /// from the step's last row).</param>
+    /// <param name="rowWindow">With <paramref name="causal"/> false and a window: the window counts from each row's own position instead
+    /// (<see cref="StandardOps.RowWindowAttribute"/>; DeepSeek-V4's drafter stages).</param>
     public Value Build(GraphBuilder b, Value h, string prefix, int il, CompressedKvLayerStates states, Value positions, Value groupIds,
-        Func<Value, Value, Value> rotate, CompressedKvShared shared)
+        Func<Value, Value, Value> rotate, CompressedKvShared shared, bool causal = true, bool rowWindow = false)
     {
         int dims = (int)states.Keys.Shape[2].Fixed;
         int ratio = options.Ratios[il];
@@ -108,6 +112,15 @@ internal sealed class CompressedKvAttention(CompressedKvAttentionOptions options
 
         b.RuntimeScalar(WellKnown.PastScalar);
         var attributes = Attributes.From(("scale", 1f / MathF.Sqrt(dims)), ("offset", WellKnown.PastScalar), ("window", (long)options.Window), ("sinks", true));
+        if (!causal)
+        {
+            attributes = attributes.With("causal", false);
+            if (rowWindow && options.Window > 0)
+            {
+                attributes = attributes.With(StandardOps.RowWindowAttribute, true);
+            }
+        }
+
         var inputs = new List<Value> { q, keys, keys, b.Weight(prefix + "attention.sinks") };
         if (ratio > 0)
         {

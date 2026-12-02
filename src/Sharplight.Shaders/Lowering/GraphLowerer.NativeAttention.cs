@@ -318,7 +318,8 @@ public sealed partial class GraphLowerer
                       && plan.V.Shape[2] % 8 == 0 && plan.Q.Strides[0] % 2 == 0 && plan.Q.Strides[1] % 2 == 0 && plan.Q.ByteOffset % 8 == 0
                       && (!wide || (DiagnosticSwitches.NativeWideDecodeAttention && NativeWideDecodeStages(q8) >= 2));
         bool form = !plan.Full && !plan.Cross && plan.Spans is null && plan.Mask is null && plan.Selection is null && plan.Compressed is null
-                    && plan.RelativeBias is null && a.Get<float[]?>("alibi_slopes", null) is null && a.Get<float[]?>("position_bias", null) is null;
+                    && plan.RelativeBias is null && a.Get<float[]?>("alibi_slopes", null) is null && a.Get<float[]?>("position_bias", null) is null
+                    && !plan.Macros.ContainsKey("ROW_WINDOW");   // per-row windows: attention.slang's decode
         return DiagnosticSwitches.NativeDecodeAttention && DiagnosticSwitches.NativeAttention > 0 && _opt.Has(DeviceFeatures.NativeAttention)
                && _compiler.CompilesCuda(_opt.Target) && shapes && form;
     }

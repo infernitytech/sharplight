@@ -7,7 +7,8 @@ namespace Sharplight.Shaders.Lowering;
 /// Weight matmuls on 8x8 subgroup matrices (<see cref="Runtime.DeviceFeatures.MatrixF16Small"/>, Metal simdgroup_matrix): the
 /// <c>gemm_sg</c> tile of 64 tokens x 128 rows, split over K when the grid would leave most of the GPU idle (partials into the split-K
 /// scratch, then <c>splitk_reduce</c>). It reads the shared f16 copy of x the tensor-core GEMMs read (row-ranged unless
-/// <c>SHARPLIGHT_F16_RANGE=0</c>, so activations beyond f16's range stay finite; #312).
+/// <c>SHARPLIGHT_F16_RANGE=0</c>, so activations beyond f16's range stay finite; #312). With tensor operations
+/// (<see cref="Runtime.DeviceFeatures.MatrixTensorOps"/>) the same tile multiplies on Metal 4 <c>matmul2d</c> (<c>GEMM_TM</c>).
 /// </summary>
 public sealed partial class GraphLowerer
 {
@@ -21,7 +22,22 @@ public sealed partial class GraphLowerer
     private const long SmallMatrixMinSteps = 4;
 
     private CompiledKernel SmallMatrixKernel(MatMulPlan p, int split)
-        => Lib("matmul.slang", "gemm_sg", new Dictionary<string, string>(p.Macros) { ["GEMM_SPLITK"] = split.ToString(CultureInfo.InvariantCulture) });
+    {
+        var macros = new Dictionary<string, string>(p.Macros) { ["GEMM_SPLITK"] = split.ToString(CultureInfo.InvariantCulture) };
+        if (TensorOpsGemm)
+        {
+            macros["GEMM_TM"] = "1";
+        }
+
+        return Lib("matmul.slang", "gemm_sg", macros);
+    }
+
+    /// <summary>
+    /// True when <c>gemm_sg</c> runs each K step's product as one tensor operation over the staged tiles (<c>GEMM_TM</c>,
+    /// <see cref="Runtime.DeviceFeatures.MatrixTensorOps"/>: Metal 4 <c>matmul2d</c> on the matrix units of Apple GPU family 10, ~3x the
+    /// simdgroup-matrix products there, #717); <c>SHARPLIGHT_GEMM_TM=0</c> keeps the simdgroup matrices.
+    /// </summary>
+    private bool TensorOpsGemm => DiagnosticSwitches.TensorOpsGemm && _opt.Has(Runtime.DeviceFeatures.MatrixTensorOps);
 
     private static Grid SmallMatrixGrid(MatMulPlan p, Bindings b, uint split)
         => new(Grid.Div(p.N, SmallMatrixTileColumns), Grid.Div(p.RowCount(b), SmallMatrixTileRows), split);

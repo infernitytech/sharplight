@@ -121,7 +121,7 @@ public sealed partial class GraphLowerer
         }
 
         var q = plan.Q;
-        long window = long.Parse(plan.Macros.GetValueOrDefault("WINDOW", "0"), CultureInfo.InvariantCulture);
+        long window = SplitWindow(plan);
         return new DecodeAttentionPlan
         {
             Macros = macros,

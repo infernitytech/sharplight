@@ -32,6 +32,11 @@ internal static class ModelInspector
                 capabilities |= ModelCapabilities.Vision;
             }
 
+            if (RecognitionTasks.Recognizes(graphs, definition.Metadata))
+            {
+                capabilities |= ModelCapabilities.TextRecognition;
+            }
+
             string kind = KindOf(definition.Description.Kind, graphs, definition.Name, definition.Metadata.TryGetValue(CanonicalKeys.Name, out var general) ? general as string : null,
                 definition.Metadata.ContainsKey(CanonicalKeys.LateInteractionQueryMarker) || definition.Metadata.ContainsKey(CanonicalKeys.LateInteractionImagePrompt), ClassifierLabelsOf(definition));
             if (kind is ModelKindCatalog.Embeddings or ModelKinds.MultiVectorEmbedding or ModelKinds.SparseEmbedding)

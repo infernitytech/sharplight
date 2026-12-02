@@ -874,6 +874,16 @@ hint under *Generate* says when there are too many). The first image is the firs
 out of the point cloud, default 50 %), *Points from* (*Depth + cameras*, VGGT's more accurate branch, or the *Point map*) and *Fit views* (*Crop* to the
 model's width, or *Pad* to a square with white) apply. The run sends `MeshGenerationRequest.Images`, records `views` and every file name as its input,
 and shows and keeps the coloured point cloud like a mesh (`mesh.ply` / `mesh.glb`).
+Point tracks (#810): models with a tracking head (VGGT, `MeshGeneratorCapabilities.MaxTrackQueries` > 0; VGGT-1B tracks up to 4096 points, packages
+imported before #448 have no `track_head.*` weights and say 0) show *Track points* under the views: the first view at a larger size, where a click adds a
+point to follow and a right-click (or Ctrl+click) removes the nearest one; *Place grid* replaces them by an even 3 × 3 to 16 × 16 grid, *Clear points*
+removes them, and a new first image drops them. With points and at least one further view, *Generate* runs `ISceneReconstructor.ReconstructAsync`
+with `MeshGenerationRequest.TrackQueries` (pixels of the first image) and the result card gains *Tracks*: every view with each point drawn where the model
+followed it (`TrackedPoints.ImagePositions`), one colour per point in all views, faded where its visibility is below 0.5 (hidden or out of frame there)
+and as a dashed ring where its confidence is below 0.3 (the tracker is chaotic there, docs/model-support.md section 42 "Tracking"); the caption counts
+the visible and unsure points per view. The viewer marks the points in the scene: their first-view position unprojected with that view's depth and camera
+(or read from its point map with *Points from: Point map*). The run records `track points` (input) and `tracked` (per-view counts); the tracks are not
+kept in the history, a restored run shows the point cloud alone.
 Multi-view shape models (Hunyuan3D-2mv, #457; the model line says *1 to 4 views of an object to mesh*) take the same *Add views…* blocks, but as the object's
 other sides: the main image is the front and the further views are labelled *Left*, *Back*, *Right* in that order (the object turned a quarter further each
 time; the request's `MeshGenerationRequest.Sides`). They keep the mesh and diffusion settings; with *Remove background* on, each view file's own transparency
@@ -902,7 +912,12 @@ JPEG, WebP, BMP and GIF through the platform's decoders).
   *Output* option also offers *Instances* (objects with their masks and boxes, shown like a detection with the *Score threshold* slider) and
   *Panoptic* (every object and region its own segment, colored per segment with dark borders; the legend lists the segments by image share and score).
   Other models give classes only (a notice says so).
-- *OCR* (TrOCR, text recognition of a line of text) shows the recognized text, which can be selected and copied.
+- *OCR* (TrOCR, text recognition of a line of text) shows the recognized text, which can be selected and copied. Decoder-only OCR models
+  (GLM-OCR, GOT-OCR 2.0) are chat models that also read text (`recognition.tasks` in their metadata, `ModelCapabilities.TextRecognition`): once loaded
+  they appear in the Vision picker as well as in Chat, and the *Task* option lists their tasks (GLM-OCR: text / formula / table, GOT-OCR: text / format;
+  a sleeping model's list fills on its first run). A recognition is a greedy chat request (the image, then the task's prompt) on the model's batching
+  engine (`EngineLoadedModel.AcquireClientAsync<ITextRecognizer>` → `EngineChatTextRecognizer`), so it needs no second session or vision encoder
+  and runs beside chats; raise *Most tokens* (up to 8192) for whole pages (#803).
 - *Upscaling* (Real-ESRGAN) shows the original and the enlarged image with a comparison slider (original left of the divider,
   upscaled right of it). Large images are cut into overlapping tiles that are blended; the *Tile size* and *Tile padding* options
   trade memory against seams, and the run reports the progress per tile. *Export PNG* writes the upscaled image.

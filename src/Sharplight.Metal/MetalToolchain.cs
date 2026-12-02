@@ -92,7 +92,11 @@ internal sealed class MetalToolchain
             string air = Path.Combine(directory, "kernel.air");
             string library = Path.Combine(directory, "kernel.metallib");
             File.WriteAllText(metal, source);
-            var (exit, _, errors) = Run(_metal, ["-c", "-fno-fast-math", $"-mmacosx-version-min={DeploymentTarget}", "-w", "-o", air, metal], directory, cancellationToken);
+            // Kernels on Metal 4 tensor operations need language version 4.0 (and macOS 26) like at run time (MetalTensorOps.Configure).
+            string[] arguments = MetalTensorOps.Uses(source)
+                ? ["-c", "-fno-fast-math", "-std=metal4.0", "-mmacosx-version-min=26.0", "-w", "-o", air, metal]
+                : ["-c", "-fno-fast-math", $"-mmacosx-version-min={DeploymentTarget}", "-w", "-o", air, metal];
+            var (exit, _, errors) = Run(_metal, arguments, directory, cancellationToken);
             if (exit == 0)
             {
                 (exit, _, errors) = Run(_metallib, ["-o", library, air], directory, cancellationToken);

@@ -254,6 +254,11 @@ public sealed partial class GraphLowerer
             return OpSupport.No("CachedAttention: the lookahead must be i32 [A] (symbolic) on causal attention without compression, selection or chunks");
         }
 
+        if (StandardOps.RowWindowConflict(node.Attributes) is { } rowWindow)
+        {
+            return OpSupport.No(rowWindow);
+        }
+
         // Head sizes that are not a multiple of 8 run on the per-head kernel, which then reads one key element per load.
         if (node.Inputs[1].Type != node.Inputs[2].Type)
         {

@@ -182,6 +182,52 @@ public sealed class PackagePrecompilerTests
         Assert.Equal(2, again.UnchangedSets.Count);
     }
 
+    /// <summary>
+    /// Precompiling a package again for other load sizes (another <c>--ctx</c> / <c>--slots</c>: kernels whose macros depend on them)
+    /// adds the new kernels to the stored code-tier set with the same descriptor instead of replacing it, so one package serves both sizes
+    /// without a kernel compiler (#857). Device code keeps the replace semantics (#736).
+    /// </summary>
+    [Fact]
+    public async Task APortableSetForOtherSizesIsMergedIntoTheStoredSet()
+    {
+        using var tmp = new TempDir();
+        var path = Package(tmp);
+        var provider = new FakeCodeProvider(s_cpu.Value, ["1"]) { SizeDependentKernels = true };
+        var small = Options with { ContextLength = 512 };
+        var large = Options with { ContextLength = 4096 };
+        await PackagePrecompiler.PrecompileAsync(path, [provider], small, cancellationToken: TestContext.Current.CancellationToken);
+        var (smallKeys, smallBinary) = StoredKeys(path);
+        Assert.Contains(smallKeys, k => k.EndsWith("/C512", StringComparison.Ordinal));
+
+        var log = new List<string>();
+        var second = await PackagePrecompiler.PrecompileAsync(path, [provider], large with { Log = log.Add },
+            cancellationToken: TestContext.Current.CancellationToken);
+        Assert.Contains(second.StoredSets, s => s.Contains("tier=code", StringComparison.Ordinal));
+        Assert.Contains(log, line => line.StartsWith("Stored", StringComparison.Ordinal) && line.Contains("entries of the stored set kept", StringComparison.Ordinal));
+        var (keys, binary) = StoredKeys(path);
+        // Union: every kernel of the first size is still there, with the second size's.
+        Assert.Superset(smallKeys.ToHashSet(), keys.ToHashSet());
+        Assert.Contains(keys, k => k.EndsWith("/C4096", StringComparison.Ordinal));
+        Assert.Equal(smallKeys.Count + smallKeys.Count(k => k.EndsWith("/C512", StringComparison.Ordinal)), keys.Count);
+        // The device set of the second run replaced the first one.
+        Assert.DoesNotContain(binary, k => k.EndsWith("/C512", StringComparison.Ordinal));
+        Assert.NotEqual(smallBinary, binary);
+
+        // Both sizes are now served by the stored code: the first size again stores no code.
+        var third = await PackagePrecompiler.PrecompileAsync(path, [provider], small, cancellationToken: TestContext.Current.CancellationToken);
+        Assert.DoesNotContain(third.StoredSets, s => s.Contains("tier=code", StringComparison.Ordinal));
+        Assert.Contains(third.UnchangedSets, s => s.Contains("tier=code", StringComparison.Ordinal));
+        Assert.Equal(keys, StoredKeys(path).Code);
+
+        static (List<string> Code, List<string> Binary) StoredKeys(string path)
+        {
+            var sets = ModelPackage.ReadArtifactSets(path);
+            var code = Assert.Single(sets, s => ArtifactDescriptor.Get(s.Descriptor, ArtifactDescriptorKeys.Tier) == ArtifactTiers.Code);
+            var binary = Assert.Single(sets, s => ArtifactDescriptor.Get(s.Descriptor, ArtifactDescriptorKeys.Tier) == ArtifactTiers.Binary);
+            return ([.. code.Entries.Keys.Order(StringComparer.Ordinal)], [.. binary.Entries.Keys.Order(StringComparer.Ordinal)]);
+        }
+    }
+
     [Fact]
     public async Task CpuStagesAreEmptyAndUnavailableOrFailingProvidersAreSkipped()
     {
