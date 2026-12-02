@@ -556,6 +556,79 @@ public sealed class MetalCodeTests
         }
     }
 
+    [Theory]
+    [InlineData(5ul, 2ul, false)]   // MTLCommandBufferStatusError, timeout
+    [InlineData(5ul, 4ul, true)]    // access revoked
+    public void FailedCommandBufferOfARealExecutionSurfacesAsADeviceException(ulong status, ulong code, bool lost)
+    {
+        Assert.SkipUnless(OperatingSystem.IsMacOS(), "Needs macOS.");
+        var provider = new MetalProvider();
+        Assert.SkipUnless(provider.CheckAvailability().IsAvailable, "No usable Metal device.");
+        using var device = (MetalDevice)provider.OpenDevice(provider.GetDevices()[0]);
+        var graph = BuildBlock();
+        using var model = CompiledModel.Compile(graph, new PlacementOptions
+        {
+            Devices = [new DeviceSlot { Device = device }],
+            Compile = new CompileOptions { MaxTokens = 64, ContextLength = 256 },
+            ReservePerDevice = 0,
+        });
+        const int Rows = 4;
+        var input = new float[Rows * 256];
+        input.AsSpan().Fill(0.25f);
+        var parameters = new RunParameters();
+        parameters.Symbols["T"] = Rows;
+        var output = new float[Rows * 256];
+        void Run()
+        {
+            model.SetInput(graph.Inputs.Single(), System.Runtime.InteropServices.MemoryMarshal.AsBytes(input.AsSpan()));
+            model.Run(parameters);
+            model.GetOutput<float>("y", output);
+        }
+
+        Run();
+        // Asynchronous submission returns once committed: the failure surfaces at the next wait (the output read here).
+        device.CommandBufferFailure = () => (status, code);
+        var failure = Record.Exception(Run);
+        Assert.NotNull(failure);
+        Assert.Equal(lost ? typeof(DeviceLostException) : typeof(DeviceExecutionException), failure.GetType());
+        Assert.Contains($"status {status}, error {code}", failure.Message);
+        device.CommandBufferFailure = null;
+        if (!lost)
+        {
+            // An execution failure leaves the device usable: the next execution runs.
+            Run();
+            Assert.All(output, value => Assert.True(float.IsFinite(value)));
+        }
+    }
+
+    [Fact]
+    public void QueryMemoryTakesTheSmallerOfTheWorkingSetLeftAndTheHostsFreeMemory()
+    {
+        const long WorkingSet = 12L << 30;
+        Assert.Equal(new DeviceMemoryInfo(WorkingSet, WorkingSet, 2L << 30, 0, true), MetalProvider.Memory(WorkingSet, 2L << 30, 20L << 30));
+        Assert.Equal((5L << 30), MetalProvider.Memory(WorkingSet, 2L << 30, 5L << 30).Available);
+        Assert.Equal(0, MetalProvider.Memory(WorkingSet, 13L << 30, 5L << 30).Available);
+        Assert.Equal(WorkingSet, MetalProvider.Memory(WorkingSet, 0, 64L << 30).Capacity);
+    }
+
+    [Fact]
+    public void QueryMemoryReadsTheSystemDeviceWithoutOpeningIt()
+    {
+        Assert.SkipUnless(OperatingSystem.IsMacOS(), "Needs macOS.");
+        var provider = new MetalProvider();
+        Assert.SkipUnless(provider.CheckAvailability().IsAvailable, "No usable Metal device.");
+        var info = provider.GetDevices()[0];
+        var memory = Assert.NotNull(provider.QueryMemory(info));
+        Assert.Equal(info.TotalMemory, memory.Total);
+        Assert.Equal(0, memory.UsedByUs);
+        Assert.True(memory.IsExact);
+        Assert.InRange(memory.Available, 1, memory.Total);
+        Assert.Null(provider.QueryMemory(info with { Provider = "cpu" }));
+        using var device = provider.OpenDevice(info);
+        Assert.Equal(device.GetMemoryInfo().Total, memory.Total);
+        TestContext.Current.SendDiagnosticMessage($"QueryMemory: {memory}; opened device: {device.GetMemoryInfo()}");
+    }
+
     /// <summary>Runs the MLP block on 16 rows and returns its softmax output and the device's pipeline fallbacks.</summary>
     private static float[] RunBlock(MetalDevice device, Func<CompiledKernel, bool>? invalidSource, out int fallbacks, CompilationArtifacts? artifacts = null)
     {

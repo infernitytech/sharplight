@@ -2,6 +2,8 @@
  * Smoke test of the C API (src/Sharplight.Native). Usage: smoke STORAGE_ROOT HEADER_GGUF [MODEL [DEVICE]]
  * HEADER_GGUF is a GGUF file without tensor data (plan-fit reads only the description; a load fails). With MODEL, a small GGUF chat
  * model, it is prepared, loaded, cancelled, asked (chat, warm-up, streaming, concurrent requests) and unloaded on DEVICE (default "auto"); needs no GPU.
+ * The model's options are context 512, 2 slots, 1024 KV tokens q8_0; SHARPLIGHT_SMOKE_CONTEXT / SHARPLIGHT_SMOKE_KV_TOKENS change the first and
+ * the last (a customer's configuration, #684), SHARPLIGHT_SMOKE_NO_PREPARE=1 skips the prepares that complete, so the load is cold.
  */
 #if defined(__APPLE__)
 #define _DARWIN_C_SOURCE
@@ -149,6 +151,41 @@ static void *list_devices(void *engine) {
         sharplight_free(list);
     }
     return NULL;
+}
+
+/* Milliseconds of a monotonic clock. */
+static double now_ms(void) {
+#if defined(_WIN32)
+    LARGE_INTEGER counter, frequency;
+    QueryPerformanceCounter(&counter);
+    QueryPerformanceFrequency(&frequency);
+    return (double)counter.QuadPart * 1000.0 / (double)frequency.QuadPart;
+#else
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (double)t.tv_sec * 1000.0 + (double)t.tv_nsec / 1e6;
+#endif
+}
+
+/* macOS: ", footprint N MiB" (phys_footprint, what Activity Monitor shows: includes the GPU's memory of the process, which
+   resident_size counts only where the CPU touched it); "" elsewhere. */
+static const char *footprint_text(void) {
+    static char text[64];
+    text[0] = 0;
+#if defined(__APPLE__)
+    task_vm_info_data_t info;
+    mach_msg_type_number_t count = TASK_VM_INFO_COUNT;
+    if (task_info(mach_task_self(), TASK_VM_INFO, (task_info_t)&info, &count) == KERN_SUCCESS) {
+        snprintf(text, sizeof(text), ", footprint %llu MiB", (unsigned long long)(info.phys_footprint / (1024 * 1024)));
+    }
+#endif
+    return text;
+}
+
+/* A positive integer from the environment, or `fallback`. */
+static int env_int(const char *name, int fallback) {
+    const char *value = getenv(name);
+    return value != NULL && atoi(value) > 0 ? atoi(value) : fallback;
 }
 
 /* Resident memory of the process in MiB, or -1. */
@@ -568,11 +605,14 @@ static void check_model(sharplight_engine *engine, const char *path, const char 
     char *error;
     options.path = path;
     options.device = device;
-    options.context_length = 512;
+    options.context_length = env_int("SHARPLIGHT_SMOKE_CONTEXT", 512);
     options.slots = 2;
-    options.kv_tokens = 1024;
+    options.kv_tokens = env_int("SHARPLIGHT_SMOKE_KV_TOKENS", 1024);
     options.kv_type = "q8_0";
-    printf("resident before: %ld MiB\n", resident_mib());
+    int no_prepare = env_int("SHARPLIGHT_SMOKE_NO_PREPARE", 0) != 0;
+    printf("model options: context %d, %d slots, %lld KV tokens %s%s\n", (int)options.context_length, (int)options.slots, (long long)options.kv_tokens, options.kv_type,
+           no_prepare ? ", no prepare" : "");
+    printf("resident before: %ld MiB%s\n", resident_mib(), footprint_text());
     dump_smaps("before");
 
     /* Prepare: cancelled before it starts, cancelled from the progress callback, then twice to the end. */
@@ -608,18 +648,18 @@ static void check_model(sharplight_engine *engine, const char *path, const char 
     EXPECT(sharplight_cancellation_destroy(log.cancel_at_kernels, &error), SHARPLIGHT_OK);
 
     uint64_t prepared_kernels = 0;
-    for (int run = 0; run < 2; run++) {
+    for (int run = 0; run < (no_prepare ? 0 : 2); run++) {
         progress_log prepared = {0};
         prepare.progress_user_data = &prepared;
         prepare.cancellation = NULL;
         EXPECT(sharplight_engine_prepare(engine, &options, &prepare, &result, &error), SHARPLIGHT_OK);
         CHECK(result->struct_size >= sizeof(sharplight_prepare_result) && result->device_count == 1);
         printf("prepare %d on %s: %llu kernels (%llu compiled), %llu device programs (%lld stored already, %llu bytes), %llu ms (kernels %llu, device stage %llu), "
-               "%d progress reports, resident %ld MiB\n",
+               "%d progress reports, resident %ld MiB%s\n",
                run, result->device_id, (unsigned long long)result->kernels, (unsigned long long)result->kernels_compiled,
                (unsigned long long)result->device_programs, (long long)result->device_programs_reused,
                (unsigned long long)result->device_code_bytes, (unsigned long long)result->duration_ms,
-               (unsigned long long)result->kernels_ms, (unsigned long long)result->device_stage_ms, prepared.reports, resident_mib());
+               (unsigned long long)result->kernels_ms, (unsigned long long)result->device_stage_ms, prepared.reports, resident_mib(), footprint_text());
         CHECK(prepared.weight_reports == 0); /* no weights are uploaded */
         prepared_kernels = result->kernels;
         if (run == 1) {
@@ -645,10 +685,12 @@ static void check_model(sharplight_engine *engine, const char *path, const char 
     load.progress_user_data = &loading;
     thread threads[2];
     load_job jobs[2] = {{model, -1}, {model, -1}};
+    double load_started = now_ms();
     for (int i = 0; i < 2; i++) {
         thread_start(&threads[i], load_model, &jobs[i]);
     }
     EXPECT(sharplight_model_load(model, &load, &error), SHARPLIGHT_OK);
+    double load_ms = now_ms() - load_started;
     for (int i = 0; i < 2; i++) {
         thread_join(&threads[i]);
         CHECK(jobs[i].status == SHARPLIGHT_OK);
@@ -658,16 +700,16 @@ static void check_model(sharplight_engine *engine, const char *path, const char 
         /* This thread's load ran (the others joined it): its progress ended with READY. */
         CHECK(loading.ready && loading.last_phase == SHARPLIGHT_PHASE_READY);
         /* Everything was prepared (the CPU has no kernels to prepare: its "kernels" are lowered operations). */
-        CHECK(prepared_kernels == 0 || loading.kernels_cached == loading.kernels_total);
-        printf("load: %d progress reports, %llu kernels, %llu cached, %d device stage reports, %d weight reports\n", loading.reports,
+        CHECK(no_prepare || prepared_kernels == 0 || loading.kernels_cached == loading.kernels_total);
+        printf("load: %.0f ms, %d progress reports, %llu kernels, %llu cached, %d device stage reports, %d weight reports\n", load_ms, loading.reports,
                (unsigned long long)loading.kernels_total, (unsigned long long)loading.kernels_cached, loading.device_stage_reports,
                loading.weight_reports);
     }
     EXPECT(sharplight_model_load(model, NULL, &error), SHARPLIGHT_OK); /* loaded: nothing to do */
     sharplight_model_info *info = get_info(model);
     CHECK(info->resident_bytes > 0 && info->device_id != NULL && same_path(info->path, path));
-    printf("loaded on %s: %llu MiB resident (estimated %llu), process resident %ld MiB\n", info->device_id,
-           (unsigned long long)(info->resident_bytes >> 20), (unsigned long long)(info->estimated_bytes >> 20), resident_mib());
+    printf("loaded on %s: %llu MiB resident (estimated %llu), process resident %ld MiB%s\n", info->device_id,
+           (unsigned long long)(info->resident_bytes >> 20), (unsigned long long)(info->estimated_bytes >> 20), resident_mib(), footprint_text());
     sharplight_free(info);
     sharplight_load_statistics *statistics;
     EXPECT(sharplight_model_get_load_statistics(model, NULL, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
@@ -705,7 +747,7 @@ static void check_model(sharplight_engine *engine, const char *path, const char 
     EXPECT(sharplight_model_unload(model, 1000, &error), SHARPLIGHT_OK);
     expect_state(model, SHARPLIGHT_MODEL_UNLOADED);
     EXPECT(sharplight_model_unload(model, 0, &error), SHARPLIGHT_OK);
-    printf("unloaded: process resident %ld MiB\n", resident_mib());
+    printf("unloaded: process resident %ld MiB%s\n", resident_mib(), footprint_text());
     dump_smaps("unloaded");
     EXPECT(sharplight_model_load(model, NULL, &error), SHARPLIGHT_OK);
     expect_state(model, SHARPLIGHT_MODEL_LOADED);

@@ -9,6 +9,8 @@
 #   SHARPLIGHT_SMOKE_MODEL=<small GGUF chat model>   also prepare, load, cancel, chat and unload it, once per device of
 #   SHARPLIGHT_SMOKE_DEVICES="cpu vulkan"            (or SHARPLIGHT_SMOKE_DEVICE=<one>; default auto)
 #   SHARPLIGHT_SMOKE_SMAPS=<prefix>                  Linux: /proc/self/smaps at each step, <prefix>-{before,prepared,...}.txt (#681)
+#   SHARPLIGHT_SMOKE_CONTEXT=8192 SHARPLIGHT_SMOKE_KV_TOKENS=8192   the model's context / KV pool (default 512 / 1024; 2 slots, q8_0)
+#   SHARPLIGHT_SMOKE_NO_PREPARE=1                    skip the prepares that complete: the load compiles (cold load time, #684)
 #   AOT_CODESIGN=<entitlements.plist>|none           macOS: sign the library and the host with the hardened runtime (codesign.sh) first
 #
 # Linux needs gcc (CC), clang (or CPP_LINKER=gcc) and zlib; macOS and Windows clang (CC).
