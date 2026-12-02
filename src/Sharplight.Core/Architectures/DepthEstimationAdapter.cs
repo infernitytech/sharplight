@@ -15,7 +15,9 @@ namespace Sharplight.Architectures;
 /// </summary>
 /// <remarks>
 /// Hyper-parameters (<c>dpt_depth.*</c>): the backbone as <see cref="ImageEncoderAdapter"/> under <c>backbone.</c> (<c>layer_count</c>, <c>hidden_size</c>, ..., <c>patch_size</c>,
-/// <c>image_size</c>), <c>tap_layers</c> ("3,6,9,12": 1-based layers), <c>neck.hidden_sizes</c> ("48,96,192,384"), <c>neck.factors</c> ("4,2,1,0.5": the scale of
+/// <c>image_size</c>), <c>tap_layers</c> ("3,6,9,12": 1-based layers), <c>tap_norm</c> (default true: the taps pass the backbone's final norm, as in Depth Anything;
+/// false for DPT), <c>neck.readout</c> (<c>ignore</c>, the default: the class row is dropped; <c>project</c>: DPT's readout, each patch row concatenated with the
+/// class row through <c>neck.readout.{i}</c> (a [hidden, 2 hidden] linear layer) and a GELU), <c>neck.hidden_sizes</c> ("48,96,192,384"), <c>neck.factors</c> ("4,2,1,0.5": the scale of
 /// each map relative to the patch grid), <c>fusion_hidden_size</c>, <c>head.hidden_size</c>. Weights: the backbone's under <c>backbone.</c>;
 /// <c>neck.reassemble.{i}.{proj,resize}</c>, <c>neck.convs.{i}.weight</c> (no bias), <c>neck.fusion.{i}.{proj,res1.conv1,res1.conv2,res2.conv1,res2.conv2}</c>,
 /// <c>head.{conv1,conv2,conv3}</c> (convolution weights [O, I, KH, KW], <c>resize</c> a transposed convolution for factors above 1).
@@ -77,6 +79,13 @@ public sealed class DepthEstimationAdapter : IModelAdapter
         int[] taps = [.. src.Arch<string>("tap_layers").Split(',').Select(int.Parse)];
         int[] hidden = [.. src.Arch<string>("neck.hidden_sizes").Split(',').Select(int.Parse)];
         double[] factors = [.. src.Arch<string>("neck.factors").Split(',').Select(v => double.Parse(v, System.Globalization.CultureInfo.InvariantCulture))];
+        bool tapNorm = src.Arch("tap_norm", true);
+        string readout = src.Arch("neck.readout", "ignore");
+        if (readout is not ("ignore" or "project"))
+        {
+            throw new NotSupportedException($"dpt_depth: readout '{readout}' is not supported.");
+        }
+
         int grid = size / patch;
         var b = new GraphBuilder(WellKnown.DepthGraph, src.Weight);
         var patches = b.Input("patches", InputRole.Media, DataType.F32, new Shape(grid * grid, 3 * patch * patch));
@@ -89,8 +98,15 @@ public sealed class DepthEstimationAdapter : IModelAdapter
         for (int i = 0; i < taps.Length; i++)
         {
             using var _ = b.Group($"neck.reassemble.{i}");
-            var normed = TowerBlocks.LayerNorm(b, tapped[i], "backbone.output_norm", tower.Eps);
-            var map = b.Reshape(b.Contiguous(b.Permute(b.Slice(normed, 0, rows - grid * grid, grid * grid), 1, 0)), 1, tower.Hidden, grid, grid);
+            var normed = tapNorm ? TowerBlocks.LayerNorm(b, tapped[i], "backbone.output_norm", tower.Eps) : tapped[i];
+            var patchRows = b.Slice(normed, 0, rows - grid * grid, grid * grid);
+            if (readout == "project")
+            {
+                var cls = b.Emit1("Expand", [b.Slice(normed, 0, 0, 1)], Attributes.From(("shape", new long[] { grid * grid, tower.Hidden })));
+                patchRows = b.Unary("Gelu", b.Linear(b.Concat(1, patchRows, cls), $"neck.readout.{i}.weight", $"neck.readout.{i}.bias"));
+            }
+
+            var map = b.Reshape(b.Contiguous(b.Permute(patchRows, 1, 0)), 1, tower.Hidden, grid, grid);
             map = Conv(b, map, $"neck.reassemble.{i}.proj", 1, 0);
             double f = factors[i];
             if (f > 1)

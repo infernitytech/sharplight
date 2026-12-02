@@ -38,4 +38,22 @@
   <Target Name="RenameNativeSharplightCommand" AfterTargets="Publish" Condition="'$(PublishAot)' == 'true' And Exists('$(PublishDir)$(AssemblyName)$(_NativeExecutableExtension)')">
     <Move SourceFiles="$(PublishDir)$(AssemblyName)$(_NativeExecutableExtension)" DestinationFiles="$(PublishDir)sharplight$(_NativeExecutableExtension)" />
   </Target>
+  <!--
+    AVX-512 companion (docs/native-aot.md): -p:SharplightAvx512Companion=true also compiles the CLI for x86-64-v4 and puts it next to the
+    x86-64-v3 `sharplight` as `sharplight-avx512`, which `sharplight` starts on hosts with AVX-512 (Avx512Companion.cs). The second
+    ILC run gets intermediate and output folders of its own, so it can't replace the v3 image; the native libraries are shared.
+    SharplightAvx512CompanionAnyOs=true allows other x64 targets (osx-x64: tests of the hand-over under Rosetta).
+  -->
+  <Target Name="PublishSharplightAvx512Companion" AfterTargets="RenameNativeSharplightCommand"
+          Condition="'$(PublishAot)' == 'true' And '$(SharplightAvx512Companion)' == 'true' And $(RuntimeIdentifier.EndsWith('-x64')) And ('$(SharplightAvx512CompanionAnyOs)' == 'true' Or $(RuntimeIdentifier.StartsWith('linux')) Or $(RuntimeIdentifier.StartsWith('win')))">
+    <Error Condition="'$(IlcInstructionSet)' != '' And '$(IlcInstructionSet)' != 'x86-64-v3'"
+           Text="SharplightAvx512Companion needs the x86-64-v3 build as the main executable, not IlcInstructionSet=$(IlcInstructionSet)." />
+    <PropertyGroup>
+      <_SharplightAvx512Dir>$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(IntermediateOutputPath)', 'avx512'))</_SharplightAvx512Dir>
+    </PropertyGroup>
+    <MSBuild Projects="$(MSBuildProjectFullPath)" Targets="Publish"
+             Properties="Configuration=$(Configuration);RuntimeIdentifier=$(RuntimeIdentifier);PublishAot=true;_IsPublishing=true;IlcInstructionSet=x86-64-v4;SharplightAvx512Companion=false;NativeIntermediateOutputPath=$(_SharplightAvx512Dir)native/;NativeOutputPath=$(_SharplightAvx512Dir)bin/;PublishDir=$(_SharplightAvx512Dir)publish/" />
+    <Copy SourceFiles="$(_SharplightAvx512Dir)publish/sharplight$(_NativeExecutableExtension)" DestinationFiles="$(PublishDir)sharplight-avx512$(_NativeExecutableExtension)" />
+    <Message Importance="high" Text="Sharplight.Cli: $(PublishDir)sharplight-avx512$(_NativeExecutableExtension) (x86-64-v4) starts in place of sharplight on AVX-512 hosts" />
+  </Target>
 </Project>

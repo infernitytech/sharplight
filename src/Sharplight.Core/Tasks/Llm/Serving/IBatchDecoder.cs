@@ -218,6 +218,15 @@ public interface IBatchDecoder : IDisposable
     public void DropPublishedKv()
     {
     }
+    /// <summary>
+    /// Window-sized caches (<see cref="KvWindowSlotBlocks"/> &gt; 0): the window blocks that a later prompt continuing the slot's context at a
+    /// block boundary between <paramref name="from"/> and <paramref name="to"/> tokens reads stay cached longest once the slot's window
+    /// leaves them (evicted after every other cached window block), so a prompt end or a shared prefix stays attachable after a long
+    /// continuation. Only published blocks the slot holds are marked.
+    /// </summary>
+    public void KeepKvWindow(int slot, int from, int to)
+    {
+    }
     /// <summary>Free blocks that still hold published content (counted in <see cref="KvBlocksFree"/>).</summary>
     public int KvBlocksCached => 0;
     /// <summary>Cached blocks whose content was dropped to reuse their memory.</summary>

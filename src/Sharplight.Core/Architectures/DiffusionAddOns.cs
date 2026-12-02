@@ -32,7 +32,7 @@ internal static class DiffusionAddOns
 
     /// <summary>The primary source with the set's add-on sources merged in (the primary itself when there is none).</summary>
     /// <param name="sources">The sources.</param>
-    /// <param name="acceptsControlNet">Whether the model takes a ControlNet (the UNet models).</param>
+    /// <param name="acceptsControlNet">Whether the model takes a ControlNet (the UNet models, FLUX.1).</param>
     /// <exception cref="NotSupportedException">An add-on role holds a source of another kind, or a ControlNet for a model without one.</exception>
     public static ModelSource Merge(ModelSourceSet sources, bool acceptsControlNet)
     {
@@ -67,7 +67,7 @@ internal static class DiffusionAddOns
             if (role == AuxiliaryRoles.ControlNet && !acceptsControlNet)
             {
                 throw new NotSupportedException($"Not supported yet: ControlNets for {primary.Get(CanonicalKeys.Name, primary.Architecture)} ({primary.Architecture}); "
-                    + "ControlNets condition the SD 1.x / 2.x / XL UNets.");
+                    + "ControlNets condition the SD 1.x / 2.x / XL UNets and FLUX.1.");
             }
 
             foreach (string name in weights.Keys.Where(n => n.StartsWith(weightPrefix, StringComparison.Ordinal)).ToList())
@@ -160,12 +160,14 @@ internal static class DiffusionAddOns
     {
         if (graphs.ContainsKey(DiffusionGraphs.DenoiseControl))
         {
-            // The UNet's weights as well as the ControlNet's; as many rows per run as the plain denoiser.
+            // The denoiser's weights as well as the ControlNet's; as many rows per run as the plain denoiser.
+            bool latent = graphs[DiffusionGraphs.DenoiseControl].Inputs.Any(input => input.Name == DiffusionGraphs.ControlLatent);
             yield return new ModelComponent
             {
                 Role = DiffusionGraphs.ControlNetRole,
                 Graphs = [DiffusionGraphs.DenoiseControl],
                 WeightPrefixes = [ControlNetHyperParameters.WeightPrefix],
+                Config = latent ? ComponentConfig.Of((DiffusionGraphs.ControlLatentConfigKey, true)) : ComponentConfig.Of(),
                 SymbolBounds = denoiser?.SymbolBounds ?? new Dictionary<string, long> { [DiffusionGraphs.BatchSymbol] = 2 },
             };
         }

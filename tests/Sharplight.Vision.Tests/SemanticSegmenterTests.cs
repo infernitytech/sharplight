@@ -126,4 +126,79 @@ public class SemanticSegmenterTests
             Assert.True(agreement > 0.995, $"{backend}: label agreement {agreement}");
         }
     }
+
+    /// <summary>
+    /// Mask2Former as a semantic segmenter: the scores (transformers' semantic post-processing before its resize, compared on every 101st value) and the label map
+    /// at the image size, on the CPU and the test GPU, from the checkpoint folder and (tiny) from an <c>.slm</c> package. The reference image is 384 x 384, the
+    /// processor's size, so both sides see the same pixels: after the host's 8-bit resize of a 640 x 480 photo the scores differ by 0.6 % (tiny) / 3 % (large)
+    /// relative rms, as much as transformers' own scores move under noise of that size (2.6 % / 8 %).
+    /// </summary>
+    [Theory]
+    [InlineData("mask2former-swin-tiny-ade-semantic", false)]
+    [InlineData("mask2former-swin-large-ade-semantic", false)]
+    [InlineData("mask2former-swin-tiny-ade-semantic", true)]
+    public async Task Mask2FormerMatchesTransformers(string name, bool package)
+    {
+        if (!Available(name))
+        {
+            return;
+        }
+
+        string dir = Path.Combine(Path.GetTempPath(), "sl-slm-" + Guid.NewGuid().ToString("N"));
+        string path = Model(name);
+        if (package)
+        {
+            Directory.CreateDirectory(dir);
+            path = Path.Combine(dir, "model.slm");
+            TestHost.Converter.Convert(Model(name), path);
+        }
+
+        try
+        {
+            await CheckMask2Former(name, path);
+        }
+        finally
+        {
+            if (Directory.Exists(dir))
+            {
+                Directory.Delete(dir, recursive: true);
+            }
+        }
+    }
+
+    private static async Task CheckMask2Former(string name, string path)
+    {
+        var reference = JsonDocument.Parse(File.ReadAllText(Path.Combine(Model(name), "sharplight-reference.json"))).RootElement;
+        var expectedScores = reference.GetProperty("scores_sample").EnumerateArray().Select(v => v.GetSingle()).ToArray();
+        int stride = reference.GetProperty("scores_stride").GetInt32();
+        var expectedLabels = reference.GetProperty("label_map").EnumerateArray().Select(v => v.GetInt32()).ToArray();
+        var image = PngCodec.Read(Path.Combine(Model(name), "sharplight-sample.png"));
+        var backends = new List<(string, DeviceSlot)> { ("cpu", Env.Cpu()) };
+        if (Env.Vulkan() is { } gpu)
+        {
+            backends.Add(("gpu", gpu));
+        }
+
+        foreach (var (backend, slot) in backends)
+        {
+            using var model = TaskModel.Load(TestHost.Loader, new TaskLoadOptions { ModelPath = path, Devices = [slot] });
+            Assert.Equal("image-segmentation-semantic", model.Description.Kind);
+            using var segmenter = new TaskClientProvider([.. Env.TaskFactories()]).Create<ISemanticSegmenter>(model);
+            var result = await segmenter.SegmentAsync(image, new SemanticSegmentationOptions { IncludeLogits = true }, TestContext.Current.CancellationToken);
+            var logits = result.Logits;
+            var scores = Enumerable.Range(0, expectedScores.Length).Select(i => logits.Span[i * stride]).ToArray();
+            var (maxAbs, _, rms) = Env.Compare(scores, expectedScores);
+            int agree = 0;
+            for (int i = 0; i < expectedLabels.Length; i++)
+            {
+                agree += result.Labels.Span[i] == expectedLabels[i] ? 1 : 0;
+            }
+
+            double agreement = (double)agree / expectedLabels.Length;
+            TestContext.Current.SendDiagnosticMessage($"{name} {Path.GetExtension(path)} {backend}: scores relative rms {rms:e2}, max abs {maxAbs:e2}, label agreement {agreement:p3}, top classes {string.Join(", ", result.Classes.Take(3).Select(c => c.Name))}");
+            Assert.Equal(image.Width * image.Height, result.Labels.Length);
+            Assert.True(rms < 1e-3, $"{backend}: scores relative rms {rms}, max abs {maxAbs}");
+            Assert.True(agreement > 0.999, $"{backend}: label agreement {agreement}");
+        }
+    }
 }

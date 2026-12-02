@@ -2,6 +2,8 @@ using Sharplight.Imaging;
 using Sharplight.Llm.Embeddings;
 using Sharplight.Models;
 using Sharplight.Studio.Models;
+using Sharplight.Studio.Services.Documents;
+using Sharplight.Studio.Services.Imaging;
 using Sharplight.Studio.Services.Library;
 using Sharplight.Studio.Services.Search;
 using Sharplight.Studio.Tests.Fakes;
@@ -332,6 +334,90 @@ public sealed class SearchRetrievalModelTests
         var loaded = SearchIndexStore.Load(file)!;
         Assert.Equal(IndexVectors.Dense, loaded.Vectors);
         Assert.Equal([0.6f, 0.8f], loaded.Chunks[0].Vector);
+    }
+
+    [Fact]
+    public void PdfPageRenderer_RendersPagesOnWhite_AtThePageSize()
+    {
+        Assert.SkipUnless(PdfPageRenderer.IsAvailable, "PDFium is not available");
+        using var services = new TestServices();
+        string pdf = Path.Combine(services.Directory, "two.pdf");
+        DocumentFixtures.Pdf(pdf, "Volcano eruptions", "Tax returns");
+        using (var document = PdfPageRenderer.Open(pdf))
+        {
+            Assert.Equal(2, document.PageCount);
+            var page = document.Render(0);
+
+            // A4 (595 x 842 points) at 150 dpi.
+            Assert.Equal((1240, 1754), (page.Width, page.Height));
+            Assert.Equal([255, 255, 255], page.Rgb[..3]);
+            Assert.Contains(page.Rgb, value => value < 128);   // the text
+            var small = document.Render(1, maxPixels: 100);
+            Assert.Equal(100, small.Height);
+        }
+
+        Assert.Null(PdfPageRenderer.TryRender(pdf, 3));
+        File.WriteAllText(Path.Combine(services.Directory, "broken.pdf"), "no pdf");
+        Assert.Null(PdfPageRenderer.TryRender(Path.Combine(services.Directory, "broken.pdf"), 1));
+        Assert.Throws<InvalidDataException>(() => PdfPageRenderer.Open(Path.Combine(services.Directory, "broken.pdf")));
+    }
+
+    [Fact]
+    public async Task AVisualModel_IndexesPdfPagesAsImages_WithTheirTextAndAThumbnail()
+    {
+        Assert.SkipUnless(PdfPageRenderer.IsAvailable, "PDFium is not available");
+        using var services = new TestServices();
+        var colpali = new FakeVisualDocumentEmbedder();
+        services.Runtime.Add(new FakeModel("fake-colpali") { Kind = ModelKinds.MultiVectorEmbedding, Clients = { [typeof(IMultiVectorEmbedder)] = colpali } });
+        string folder = Path.Combine(services.Directory, "docs");
+        Directory.CreateDirectory(folder);
+        File.WriteAllText(Path.Combine(folder, "pets.md"), "The cat sleeps. The dog barks.");
+        string pdf = Path.Combine(folder, "report.pdf");
+        DocumentFixtures.Pdf(pdf, "Volcano eruptions", "Tax returns", "");
+        var page = new SearchPageViewModel(services.Services, new FakeNavigator());
+        await page.ActivateAsync();
+        page.SetFolder(folder);
+        await RunAsync(page, page.IndexCommand);
+        Assert.Equal("2 documents, 4 passages, fake-colpali (token vectors)", page.IndexSummary);
+        Assert.Equal(3, colpali.Images);
+
+        string store = SearchIndexStore.PathFor(services.Services.Pages.DirectoryFor("search"), folder);
+        var stored = SearchIndexStore.Load(store)!;
+        var pages = stored.Chunks.Where(chunk => chunk.IsPageImage).ToList();
+        Assert.Equal([1, 2, 3], pages.Select(chunk => chunk.Page));
+        Assert.Equal(["Volcano eruptions", "Tax returns", "report.pdf"], pages.Select(chunk => chunk.Text));
+        Assert.All(pages, chunk => Assert.True(chunk.IsImage));
+        Assert.Equal(FakeVisualDocumentEmbedder.Rows * colpali.Dimensions, pages[0].Tokens!.Length);
+
+        // The page's text is found by keyword; the hit is an image with the page as its place and a rendered thumbnail.
+        page.Panel.Apply(new Dictionary<string, string> { ["mode"] = SearchMode.Keyword });
+        page.Query = "volcano";
+        await RunAsync(page, page.SearchCommand);
+        var hit = Assert.Single(page.Results);
+        Assert.True(hit.IsImage);
+        Assert.True(hit.Hit.PageImage);
+        Assert.Equal("page 1", hit.Location);
+        await hit.LoadThumbnailAsync(action => action());
+        var thumbnail = ImageFiles.Decode(hit.Thumbnail!);
+        Assert.Equal(2 * SearchResultViewModel.ThumbnailWidth, thumbnail.Height);
+
+        // Unchanged pages are kept.
+        await RunAsync(page, page.IndexCommand);
+        Assert.Equal(3, colpali.Images);
+
+        // An index that holds the PDF as text (written before version 3, or without PDFium) renders it on the next update.
+        var asText = stored with
+        {
+            Chunks = [.. stored.Chunks.Where(chunk => !chunk.IsPageImage), new IndexedChunk(pdf, 0, "Volcano eruptions", [], 1) { Tokens = pages[0].Tokens }],
+        };
+        SearchIndexStore.Save(store, asText);
+        var reopened = new SearchPageViewModel(services.Services, new FakeNavigator());
+        await reopened.ActivateAsync();
+        reopened.SetFolder(folder);
+        await reopened.StoredIndexLoad;
+        await RunAsync(reopened, reopened.IndexCommand);
+        Assert.Equal(6, colpali.Images);
+        Assert.Equal(3, SearchIndexStore.Load(store)!.Chunks.Count(chunk => chunk.IsPageImage));
     }
 
     [Fact]

@@ -27,7 +27,7 @@ public sealed record PrecompileOptions
 
     /// <summary>
     /// Sequences of the serving batch decoder to compile (as the server's <c>--slots</c>), so a served model finds its batch
-    /// decoder's kernels; 1 (the default) skips it.
+    /// decoder's kernels; 1 (the default) compiles the one-slot multi-sequence decoder hosts serve a single slot on (#714).
     /// </summary>
     public int Slots { get; init; } = 1;
 

@@ -48,7 +48,7 @@ public sealed class FluxAdapter : IModelAdapter
     {
         ArgumentNullException.ThrowIfNull(sources);
         ArgumentNullException.ThrowIfNull(options);
-        var src = DiffusionAddOns.Merge(sources, acceptsControlNet: false);
+        var src = DiffusionAddOns.Merge(sources, acceptsControlNet: true);
         RequireComponents(src);
         var transformer = FluxHyperParameters.Read(src, Prefix);
         var vae = AutoencoderHyperParameters.Read(src, Prefix);
@@ -75,6 +75,17 @@ public sealed class FluxAdapter : IModelAdapter
             [DiffusionGraphs.VaeEncode] = AutoencoderGraphBuilder.BuildEncoder(src.Weight, vae, height, width),
         };
         DiffusionAddOns.AddTinyAutoencoder(src, graphs, vae.LatentChannels, downscale, latentHeight, latentWidth);
+        if (ControlNetHyperParameters.IsPresent(src))
+        {
+            throw new NotSupportedException($"The ControlNet conditions SD 1.x / 2.x / XL UNets, not {src.Get(CanonicalKeys.Name, src.Architecture)} (FLUX.1); "
+                + "FLUX.1 takes FLUX ControlNets (diffusers' FluxControlNetModel).");
+        }
+
+        if (FluxControlNetHyperParameters.IsPresent(src))
+        {
+            graphs[DiffusionGraphs.DenoiseControl] = FluxTransformerGraphBuilder.Build(src.Weight, transformer, latentHeight, latentWidth, t5.ContextLength,
+                control: FluxControlNetHyperParameters.Read(src));
+        }
 
         var attachments = new Dictionary<string, IWeightSource>(StringComparer.Ordinal);
         bool schedulerAttachment = FlowSchedulerComponent.AddAttachment(src, Prefix, attachments);

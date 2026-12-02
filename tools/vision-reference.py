@@ -15,7 +15,7 @@ import os
 import numpy as np
 import torch
 from PIL import Image
-from transformers import AutoModelForDepthEstimation, AutoModelForSemanticSegmentation, AutoConfig, AutoImageProcessor, AutoModel, AutoModelForImageClassification, AutoModelForObjectDetection, AutoTokenizer
+from transformers import AutoModelForUniversalSegmentation, AutoModelForDepthEstimation, AutoModelForSemanticSegmentation, AutoConfig, AutoImageProcessor, AutoModel, AutoModelForImageClassification, AutoModelForObjectDetection, AutoTokenizer
 
 
 def main() -> None:
@@ -71,6 +71,20 @@ def main() -> None:
             result["logits"] = logits.flatten().tolist()
             up = torch.nn.functional.interpolate(logits[None], size=(image.height, image.width), mode="bilinear", align_corners=False)[0]
             result["label_map"] = up.argmax(0).flatten().tolist()
+            result["labels"] = [model.config.id2label[i] for i in range(len(model.config.id2label))]
+        elif getattr(config, "architectures", None) and "ForUniversalSegmentation" in config.architectures[0]:
+            # Mask2Former: the semantic scores of post_process_semantic_segmentation before its final resize (masks at 384 px), sampled every 101st value
+            # (the whole [K, 384, 384] tensor is too big for JSON), and the label map at the image size.
+            model = AutoModelForUniversalSegmentation.from_pretrained(args.model_dir).eval()
+            outputs = model(pixel_values=pixels)
+            masks = torch.nn.functional.interpolate(outputs.masks_queries_logits, size=(384, 384), mode="bilinear", align_corners=False)
+            scores = torch.einsum("bqc, bqhw -> bchw", outputs.class_queries_logits.softmax(dim=-1)[..., :-1], masks.sigmoid())[0]
+            result["scores_shape"] = list(scores.shape)
+            result["scores_stride"] = 101
+            result["scores_sample"] = scores.flatten()[::101].tolist()
+            found = processor.post_process_semantic_segmentation(outputs, target_sizes=[(image.height, image.width)])[0]
+            label_map = found if isinstance(found, torch.Tensor) else found["segmentation"]
+            result["label_map"] = label_map.flatten().tolist()
             result["labels"] = [model.config.id2label[i] for i in range(len(model.config.id2label))]
         elif getattr(config, "architectures", None) and "ForDepthEstimation" in config.architectures[0]:
             model = AutoModelForDepthEstimation.from_pretrained(args.model_dir).eval()

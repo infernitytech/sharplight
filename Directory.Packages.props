@@ -27,6 +27,9 @@
     <!-- Bindings for Sharplight's own FFmpeg build (native/ffmpeg): the version must match the FFmpeg release built there (9.0.x: avcodec 63, avformat 63, avutil 61). MIT. -->
     <PackageVersion Include="FFmpeg.AutoGen" Version="9.0.1.1" />
     <PackageVersion Include="PdfPig" Version="0.1.16" />
+    <PackageVersion Include="bblanchon.PDFium.Linux" Version="160.0.8193" />
+    <PackageVersion Include="bblanchon.PDFium.macOS" Version="160.0.8193" />
+    <PackageVersion Include="bblanchon.PDFium.Win32" Version="160.0.8193" />
     <PackageVersion Include="DocumentFormat.OpenXml" Version="3.5.1" />
     <PackageVersion Include="Microsoft.Data.Sqlite" Version="11.0.0" />
   </ItemGroup>

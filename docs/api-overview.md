@@ -559,8 +559,9 @@ await foreach (var update in generator.GenerateStreamingAsync(request, options))
   the strength, e.g. `lora@0.8`). Their importer turns them into an `IWeightPatch` (`ModelSource.FormatData`) that `WeightPatches.Merge`
   applies to the primary's canonical weights before the adapter builds the model (W + s · α / r · up · down, computed when the weight
   is read; quantized weights become f16). The diffusers importer reads kohya-ss files (SD 1.x diffusers names, SDXL's SGM names,
-  FLUX's original names with fused q/k/v), diffusers / PEFT files (`lora_A` / `lora_B`, also with fused targets split into row blocks)
-  and ComfyUI's, for SD 1.x / 2.x / XL, FLUX, Chroma and Qwen-Image. LyCORIS files merge the same way (LoCon with its Tucker core, LoHa,
+  FLUX's original names with fused q/k/v, SD3's MMDiT names, Z-Image's and FLUX.2's original names), diffusers / PEFT files (`lora_A` /
+  `lora_B`, also with fused targets split into row blocks) and ComfyUI's, for SD 1.x / 2.x / XL, SD3 / SD3.5, FLUX.1, FLUX.2, Chroma,
+  Qwen-Image, Z-Image and Krea 2. LyCORIS files merge the same way (LoCon with its Tucker core, LoHa,
   LoKr, full `diff` modules) and DoRA modules (`dora_scale`, PEFT's `lora_magnitude_vector`) renormalize the merged weight to their
   magnitude as PEFT does (the strength scales the difference inside the norm). A package saved with `sharplight-convert` keeps the
   merged weights.
@@ -569,11 +570,13 @@ await foreach (var update in generator.GenerateStreamingAsync(request, options))
   SD 1.x / 2.x / XL, SD3, FLUX.1, Chroma and Z-Image; a tiny autoencoder for another latent space fails on load. Previews
   (`PreviewInterval`) then come from it at the full size, and `ImageGenerationOptions.TinyAutoencoder` decodes (and encodes) the request's
   images with it instead of the VAE; `ImageGenerationDefaults.TinyAutoencoder` tells front ends that it is there.
-- ControlNet (SD 1.x / 2.x / XL): the auxiliary role `AuxiliaryRoles.ControlNet` (`controlnet`; diffusers' `ControlNetModel` folders or
+- ControlNet (SD 1.x / 2.x / XL, FLUX.1): the auxiliary role `AuxiliaryRoles.ControlNet` (`controlnet`; diffusers' `ControlNetModel` folders or
   the original `control_model.*` files) adds the `controlnet` component with the graph `DiffusionGraphs.DenoiseControl` (the UNet with
   the ControlNet's residuals, inputs `control_image` and `control_scale`). `ImageGenerationRequest.ControlImage` (an edge map, depth
   map, ...; resized to the output size, which defaults to its size) turns it on; `ControlScale` (default 1), `ControlStart` / `ControlEnd`
   (fractions of the steps, diffusers' `control_guidance_start` / `_end`) shape it. Both rows of a guided step see the control image.
+  FLUX.1 takes FLUX ControlNets (diffusers' `FluxControlNetModel`, InstantX layout) through the same role: their `denoise_control` takes the
+  control image's VAE latents (`control_latent`, encoded once per call; the component's config `controlLatent` says so) instead of its pixels.
   Both add-ons are stored in a `.slm` like the model's own components.
 
 ```csharp
@@ -832,7 +835,10 @@ CUDA results that leave the context unusable: 46, 214, 700, 702, 714-719, 999). 
 (`device_lost` when the request was rejected).
 
 On top of the engine, `ModelService` is the chat layer: it renders messages and tools through the chat template, parses
-reasoning blocks and tool calls out of the output (`ToolCallFormats`) and returns typed events.
+reasoning blocks and tool calls out of the output (`ToolCallFormats`, picked from the chat template: Hermes / Qwen `<tool_call>`,
+Mistral `[TOOL_CALLS]`, Llama 3 `<|python_tag|>`, Gemma 4 `<|tool_call>call:name{...}<tool_call|>` with arguments in Gemma 4's
+own notation, converted to JSON by `Gemma4Values`) and returns typed events. Gemma 4 may start a call inside its open thought
+channel: the call's start marker then ends the reasoning (`ReasoningMarkers.EndsAtToolCall`).
 
 ```csharp
 var service = new ModelService(engine, model.ChatTemplate, new ModelServiceOptions { ModelName = "qwen3" });
@@ -873,7 +879,9 @@ The chat layer does this for you: `ChatRequest.ResponseFormat = OutputFormat.Jso
 to the model's tool-call syntax and each tool's parameter schema when the call is forced (`ToolChoiceMode.Required` /
 `Function`) or the tool is `Strict` (then the grammar starts at the call marker, plain answers stay free). Supported
 JSON-schema subset: see `JsonSchemaCompiler` (types, properties/required in order, enums/consts, anyOf/oneOf/allOf, local
-`$ref` incl. recursion, array bounds, string lengths, patterns, common formats).
+`$ref` incl. recursion, array bounds, string lengths, patterns, common formats). Gemma 4's arguments follow the same schema in its
+notation (`Gemma4ArgumentGrammar`: members sorted by lower-case name as its template writes them, required / optional, types, enums,
+anyOf / oneOf, local `$ref`, array items; bounds and patterns are not enforced).
 
 ### Speculative decoding
 

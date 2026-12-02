@@ -269,6 +269,35 @@ internal sealed class KvWindowBlocks
         TableDirty = true;
     }
 
+    /// <summary>
+    /// Marks the slot's held window blocks that a continuation at any block boundary in [<paramref name="from"/>, <paramref name="to"/>]
+    /// reads (<see cref="KvBlockPool.Keep"/>): once trimmed they stay cached after every other cached window block, so a later prompt that
+    /// shares the context up to such a boundary still finds its window (<see cref="Reaches"/>) when its own context went on far beyond it.
+    /// </summary>
+    public void Keep(int slot, long from, long to)
+    {
+        long first = (Math.Max(0, from) + BlockSize - 1) / BlockSize;
+        long last = Math.Max(0, to) / BlockSize;
+        if (first < 1)
+        {
+            first = 1;
+        }
+
+        if (first > last)
+        {
+            return;
+        }
+
+        var list = _blocks[slot];
+        for (int j = FirstRead(first * BlockSize), end = (int)Math.Min(last, list.Count); j < end; j++)
+        {
+            if (list[j] != None)
+            {
+                _pool.Keep(list[j]);
+            }
+        }
+    }
+
     /// <summary>Forgets all published content (see <see cref="KvBlockCache.DropPublished"/>).</summary>
     public void DropPublished() => _pool.UnpublishAll();
 

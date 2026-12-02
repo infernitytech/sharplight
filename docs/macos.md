@@ -794,6 +794,17 @@ branch `macos/metal-r1`, round 2 (split-K `gemm_sg`, 8x8 flash attention, `int_d
   `fe` is not used there). `int_dot` is reported too: Metal has no packed int8 dot instruction, so the integer-dot matvecs
   compile to unpacked integer multiply-adds (as MoltenVK emulates it), which still read fewer activation bytes than the f32
   matvecs. No `bf16` yet.
+- **Causal flash attention on 8x8 fragments (`fm`, #656).** `fa`'s 32-query tiles need 48 KiB of threadgroup memory at head size 256
+  (Metal has 32 KiB), so before #656 causal prompt rows with head sizes above 128 (Gemma 4's 256 sliding / 512 global layers, Gemma 3,
+  Qwen3.5) ran the per-(head, query) kernel on Metal. `fm` (attention.slang, `GraphLowerer.Frag8Flash`) keeps scores, probabilities and
+  output accumulators in `simdgroup_matrix` fragments within 32 KiB for padded head sizes up to 512 (subgroup pairs split the head
+  dimensions above 256), over any KV format, with windows, multi-sequence runs, paged caches and per-head sinks; lookahead passes (image
+  prompts) still take the older kernels (#718). It serves head size 128 too (6 % faster than `fa` there). Its per-lane rescale needs MSL's
+  `thread_elements()`, which Slang's `CoopMat` does not expose on Metal, so the kernel carries it in `__intrinsic_asm` helpers; on current
+  Metal compilers `thread_elements()` returns the whole `storage_type` (vec<T, 64>), whose first two entries are the lane's elements. Gemma 4
+  12B QAT on the M6: a 2048-token prefill's attention 7.1 s → 0.6 s, prefill 114 → 182 tok/s (llama.cpp without the tensor API: 193;
+  benchmarks.md §295). `SHARPLIGHT_ATTN_FM=0` off, `SHARPLIGHT_ATTN_FM_CFG=bk,qreg` for tile experiments. The same `__intrinsic_asm`
+  route can carry Metal 4 tensor operations before Slang emits them (#717).
 - **Registration.** `services.AddMetalProvider(o => ...)`; `AddSharplightProviders()` registers Metal, Vulkan, CPU in that order,
   so discovery, the CLI and Studio prefer Metal on Apple silicon; MoltenVK is the fallback only where an app bundles it (#661). Off macOS, or without a
   suitable GPU, the provider reports itself unavailable. Studio lists both devices of the same GPU but splits a model only over
@@ -901,7 +912,8 @@ Round 5 (issue #243):
   `useResources`; older systems use it anyway.
 - **8x8 causal `fe`: not needed as a separate kernel.** An 8x8 `fe` would have to keep its output accumulators out of the fragments
   for the same reason as the convolution, and with SIMT accumulators rescaled per key tile it is the `fa` kernel's `FA_FRAG8` form,
-  which already serves causal prefill on Metal.
+  which already serves causal prefill on Metal. (Superseded by `fm`, #656: `fa`'s tiles did not fit 32 KiB above head size 128, and
+  `fm` keeps the accumulators in fragments, rescaled per lane through `thread_elements()`.)
 
 **Round 5 on the runner** (#261). The first `metal` run with round 5 is main run
 [46211857518](https://github.com/infernitytech/sharplight/actions/runs/46211857518) (commit 2168169a, 2026-11-29). Only step
@@ -1035,8 +1047,9 @@ two-stage contract ([model-format.md](model-format.md#two-stage-precompilation))
   `newLibraryWithData` instead of `newLibraryWithSource`, then looks the pipeline up in the archive. Before #648 every load compiled
   the MSL first, and the archive only saved the back end: a customer measured 15.3 s for a Gemma 4 12B `.slm` in a new program
   even though all 148 pipelines came from the archive. A refused metallib (counted in `RejectedMetallibs`; e.g. an OS that cannot
-  read the AIR) falls back to the MSL. `SHARPLIGHT_LOAD_TIMING=1` prints `libraries from metallibs`. Not measured on a real Mac
-  yet (no Mac in the swarm); `PrecompiledMetallibsReplaceTheSourceCompileAtLoad` checks the path on the macOS CI runner.
+  read the AIR) falls back to the MSL. `SHARPLIGHT_LOAD_TIMING=1` prints `libraries from metallibs`. The metallib path itself is still unmeasured: the Mac
+  mini has no Metal toolchain (see "Measured on the Mac mini" below); `PrecompiledMetallibsReplaceTheSourceCompileAtLoad` checks it
+  where one is installed and skips with "No metallibs: ..." elsewhere.
 - **Where metallibs come from.** Only Apple's offline compiler (`xcrun metal` + `metallib`) writes AIR. It comes with Xcode, or
   with `xcodebuild -downloadComponent MetalToolchain` (Xcode 26 ships the toolchain separately), and is not installed on
   end users' Macs. Metal itself cannot serialize an executable library (only `MTLDynamicLibrary`, which cannot hold kernels), so a
@@ -1056,7 +1069,40 @@ two-stage contract ([model-format.md](model-format.md#two-stage-precompilation))
   serial loop (125 kernels of Qwen3 took 32.3 s cold). It now creates every library and pipeline on all cores (`LoadThreads`,
   cancellable between kernels), which fills Metal's compiler cache, then adds the functions to the archive serially, since the
   archive is not documented as thread-safe. Those adds find the pipelines in the cache, as after a normal load (0.3-0.5 s for the
-  same model in the customer's measurement). Not yet measured on a Mac.
+  same model in the customer's measurement). Measured on the Mac mini (#669, below): about 3x faster than serial.
+- **Measured on the Mac mini (#669).** Apple M6 (12 cores, `applegpu_g18g`), macOS 27.2.1 (26B131), Command Line Tools 27.2 only:
+  no Xcode, so no `xcrun metal` and no metallibs (installing Xcode 26 + `xcodebuild -downloadComponent MetalToolchain` needs an
+  admin; deferred). `Sharplight.Metal.Tests`: 55 tests, 0 failed, 2 skipped (`ProviderIsUnavailableOffMacOS`;
+  `PrecompiledMetallibsReplaceTheSourceCompileAtLoad` with "No metallibs: no Metal toolchain (xcrun: ... unable to find utility
+  "metal" ...)"). `DeviceStageArchiveServesThePipelinesOfLaterLoads` and both `ProfileDeviceCompilesEveryKernelOfATransformerBlock`
+  cases pass. The run found one bug: the device stage passed an *empty* metallib for every kernel without one. In
+  `found ? stored : null`, the `null` becomes an empty `ReadOnlyMemory<byte>` (implicit conversion from `byte[]`). Metal refused
+  each of those (`[mtl] stored metallib of kernel/... refused` on every Mac without the toolchain), and `RejectedMetallibs` counted
+  them in `CodeStatistics.RejectedDeviceCode`. Fixed with `MetalLibraries.Find`.
+  Timings (`sharplight-convert precompile --device metal:0 --tier binary`, device stage only, 3-4 runs each). Metal's on-disk
+  compiler cache (`$(getconf DARWIN_USER_CACHE_DIR)/com.apple.metal`) is shared with the other agents on the Mac, so it was not
+  wiped. Instead, cold runs prefixed every MSL with a unique unused declaration (a local, uncommitted change), which misses Metal's
+  library cache. Whether that also misses its back-end cache is not certain. "Serial" is `DOTNET_PROCESSOR_COUNT=1` (one thread in
+  `LoadThreads.ForEachAsync`), close to the loop before #648:
+
+  | Model (kernels) | Parallel, cold | Serial, cold | Parallel / serial, warm Metal cache |
+  |---|---|---|---|
+  | Qwen3-0.6B Q8_0 (159) | 0.68-0.85 s | 2.30-2.41 s | 0.20 / 0.24 s |
+  | Gemma 4 12B QAT q4_0 (196) | 0.79-0.97 s | 2.48-3.49 s | 0.23-0.32 / 0.24-0.28 s |
+
+  Cold loads (`sharplight <model.slm> --provider metal`, empty `SHARPLIGHT_COMPILATION_CACHE`, `SHARPLIGHT_LOAD_TIMING=1`;
+  MSL from the package, so no Slang compile; time to compile `decode`):
+
+  | Model (pipelines) | Archive hit, Metal cache warm | Archive hit, front end cold | Archive missed, cold |
+  |---|---|---|---|
+  | Qwen3-0.6B (100) | 0.33 s (0.2 s summed) | 0.70-0.72 s (4.1-4.2 s summed) | 0.67-0.75 s (3.9-4.3 s summed) |
+  | Gemma 4 12B (140) | 0.44 s (0.2 s summed) | 0.85-1.0 s (6.1-6.3 s summed) | 0.82-0.85 s (6.0 s summed) |
+
+  On this machine the front end (`newLibraryWithSource`) is the whole cold cost: 4-6 s of CPU per load, 0.4-0.6 s wall time on
+  12 cores. That is what metallibs would remove. With a cold front end, archive hits saved nothing measurable here. On a Mac with
+  fewer cores (the customer's M1 Pro: 15.3 s) the same work takes longer. Metallib loads are measured in #735 (waits for the toolchain).
+  Pitfall: `sharplight-convert precompile` does not replace a binary set whose descriptor is already stored, even when its single
+  archive entry differs (other `--slots` / `--ctx`, more kernels): it logs "Already stored". `strip --tier binary` first (#736).
 - **`sharplight-convert`** registers the Metal provider: `AddSharplight()` adds Metal, Vulkan, then CPU, and the tool adds CUDA.
   `--device metal:0` and `--all-devices` run both stages on a Mac, and `--profile <metal profile>` writes MSL anywhere, plus
   metallibs on a Mac with the toolchain. The old docs listed only Vulkan, CUDA and the CPU.
@@ -1138,7 +1184,8 @@ a component-wise multiply) is emitted as `a * b` on two `simdgroup_matrix` value
 and `conv_cm` (single-product form) only load, multiply-accumulate and store fragments. The causal `fe` kernel
 keeps its output accumulators in fragments and rescales them per row with exactly such a product (`o[i] * cm`) on every key
 tile; a diagonal-matrix product would need the accumulator as a B operand, which Slang's `CoopMat` cannot convert to, so `fe`
-has no Metal form and causal prefill runs `fa` (`FA_FRAG8`) there.
+has no Metal form and causal prefill ran `fa` (`FA_FRAG8`) there. Since #656 `fm` does that rescale on each lane's elements through an
+`__intrinsic_asm` helper on `thread_elements()` instead of a fragment product (see "Causal flash attention on 8x8 fragments").
 
 Issue text for upstream (not posted):
 

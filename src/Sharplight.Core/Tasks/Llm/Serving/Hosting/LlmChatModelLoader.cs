@@ -84,8 +84,17 @@ public sealed class LlmChatModelLoader(ModelLoader loader, string name, string p
         int drafts = UsesDraftHead(model, chat) ? chat.MtpDraftTokens : 0;
         int? rows = drafts > 0 ? chat.Slots + Math.Min(chat.Slots, chat.Engine.SpeculationMaxBatch) * drafts : null;
         return model.EstimateFootprint(chat.Slots, contextLength, chat.KvCacheTokens, drafts, draftHead, rows, chat.KvStateSnapshots,
-            TakesMedia(model, chat), chat.KvWindowSlots);
+            TakesMedia(model, chat), chat.KvWindowSlots, SingleSlotSession(chat, drafts));
     }
+
+    /// <summary>
+    /// Whether a one-slot engine runs on a single-sequence session (<see cref="LlmModel.CreateBatchDecoder(int, int?, long?, int?, long?, int, int?, bool, int?)"/>'s
+    /// default) rather than a one-slot multi-sequence decoder: only without prefix caching. The session can only continue its whole context,
+    /// so every prompt that does not extend the previous request's prompt and reply (a shared system prompt, the same prompt again, a chat
+    /// template that drops the previous turn's thinking) was computed from scratch; the one-slot decoder truncates and attaches cached
+    /// blocks like more slots do (#714). With drafts a one-slot decoder is multi-sequence anyway.
+    /// </summary>
+    private static bool SingleSlotSession(ChatModelOptions chat, int drafts) => drafts > 0 || !chat.Engine.PrefixCache;
 
     private static bool UsesDraftHead(LlmModel model, ChatModelOptions chat) => chat.MtpDraftTokens > 0 && model.HasDraftHead;
 
@@ -257,8 +266,9 @@ public sealed class LlmChatModelLoader(ModelLoader loader, string name, string p
                     int slots = chat.Slots / lanes + (i < chat.Slots % lanes ? 1 : 0);
                     long? laneKv = lanes == 1 || kvTokens is not > 0 ? kvTokens : Math.Max(1, kvTokens.Value * slots / chat.Slots);
                     int? windowSlots = lanes == 1 || chat.KvWindowSlots is not { } w ? chat.KvWindowSlots : Math.Max(1, (w * slots + chat.Slots - 1) / chat.Slots);
+                    int drafts = options.Speculator?.MaxDraftTokens ?? 0;
                     decoders.Add(model.CreateBatchDecoder(slots, owner.Load.ContextLength, limit, logitsRows, laneKv,
-                        options.Speculator?.MaxDraftTokens ?? 0, chat.KvStateSnapshots, media, windowSlots));
+                        drafts, chat.KvStateSnapshots, media, SingleSlotSession(chat, drafts), windowSlots));
                 }
             }
             catch
