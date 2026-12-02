@@ -823,6 +823,10 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   last save at device disposal). Never go back to one archive shared by all models: Metal's open / extend cost grows with all an archive
   holds (169 MiB: 5-34 s per open, GBs of RSS, ~2 GB of `com.apple.gpuarchiver` work files leaked per merge, a full disk; docs/macos.md). `SHARPLIGHT_MTL_ARCHIVE_STORE=0` off. On the Mac mini (#680) every pipeline of a new re-signed host
   build came from it; `SHARPLIGHT_LOAD_TIMING` also prints `segment built in` / `stored archive opened in` (docs/macos.md).
+  Cold loads (#932, docs/macos.md "Cold loads of large packages"): before wrapping a mapped model file, `MappedFilePrefault` reads each 8 MiB
+  piece with `pread` (≤ 4 in flight), then touches it (disk speed, 3.3 GB/s; touching alone faults at 1-1.5 GB/s); `SHARPLIGHT_MTL_PREFAULT_READ=0` off.
+  Evict a file from the page cache without sudo with `msync(MS_INVALIDATE)` on a mapping of it. Files written while a disk was nearly full can
+  be 8 KiB-extent fragmented and read at 0.8 GB/s whatever the reader (`F_LOG2PHYS_EXT`); a plain copy fixes them.
 - CUDA f16 prompt GEMM (`gemm_f16_native.cu`, #500, benchmarks §270): tensor copies (`H_TMA`, from 9.0; `SHARPLIGHT_NATIVE_F16_TMA=0` for
   `cp.async`) with a stage released and refilled right after the last `ldmatrix` of its K step (tensor copies alone -4.5 %, with the early release
   -8 % in the prototype), bit-identical to `cp.async` per tile configuration. The tile choice uses its own speeds (`s_nativeF16TmaSpeed`, fitted on the RTX
