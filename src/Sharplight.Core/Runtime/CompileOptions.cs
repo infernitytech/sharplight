@@ -41,8 +41,8 @@ public sealed record CompileOptions
 
     /// <summary>
     /// Precision of the products in f32-weight matmuls, convolutions and attention (default: <see cref="MatrixPrecision.Strict"/>,
-    /// or the value of the environment variable <c>SHARPLIGHT_MATRIX_PRECISION</c> = <c>strict</c> | <c>fast</c> | <c>full</c>, see
-    /// <see cref="MatrixPrecisionFromEnvironment"/>). <see cref="MatrixPrecision.Fast"/> is an opt-in that trades accuracy for
+    /// or the value of the environment variable <c>SHARPLIGHT_MATRIX_PRECISION</c> = <c>strict</c> | <c>fast</c> | <c>full</c>,
+    /// case-insensitive). <see cref="MatrixPrecision.Fast"/> is an opt-in that trades accuracy for
     /// speed like TF32; <see cref="MatrixPrecision.Full"/> keeps f32-accurate activations for f16 / bf16 weights too.
     /// <see cref="AllowReducedPrecision"/>, where set, takes precedence for the kernels it covers.
     /// </summary>
@@ -52,14 +52,14 @@ public sealed record CompileOptions
     /// The matrix precision selected by the feature toggle <c>SHARPLIGHT_MATRIX_PRECISION</c> (<c>fast</c>, <c>full</c> or
     /// <c>strict</c>, case-insensitive); <see cref="MatrixPrecision.Strict"/> when it is unset or holds another value.
     /// </summary>
-    public static MatrixPrecision MatrixPrecisionFromEnvironment() => MatrixPrecisionOverride() ?? MatrixPrecision.Strict;
+    internal static MatrixPrecision MatrixPrecisionFromEnvironment() => MatrixPrecisionOverride() ?? MatrixPrecision.Strict;
 
     /// <summary>
     /// The matrix precision forced for the process by the feature toggle <c>SHARPLIGHT_MATRIX_PRECISION</c> (<c>fast</c>, <c>full</c> or
     /// <c>strict</c>, case-insensitive), or null when it is unset or holds another value. Loads (<see cref="Tasks.TaskLoadOptions.MatrixPrecision"/>)
     /// take it as a measurement override of their setting.
     /// </summary>
-    public static MatrixPrecision? MatrixPrecisionOverride()
+    internal static MatrixPrecision? MatrixPrecisionOverride()
         => FeatureToggles.Read("SHARPLIGHT_MATRIX_PRECISION")?.ToLowerInvariant() switch
         {
             "fast" => MatrixPrecision.Fast,
@@ -198,13 +198,14 @@ public sealed record CompileOptions
         _ when SymbolBounds.TryGetValue(symbol, out var v) => v,
         Models.WellKnown.LookaheadSymbol => MaxTokens,
         Models.WellKnown.RowInvariantStepSymbol => 1,
+        Models.WellKnown.EmptyRunsStepSymbol => 1,
         _ when !Tensors.SymbolicExpression.IsSymbolName(symbol) => Tensors.SymbolicExpression.Parse(symbol).UpperBound(Bound),
         _ => throw new InvalidOperationException($"No bound for symbol '{symbol}'."),
     };
 
     /// <summary>Whether <see cref="Bound"/> knows a bound for the symbol or for every symbol of the expression.</summary>
     public bool HasBound(string symbol) => symbol is Models.WellKnown.TokenSymbol or Models.WellKnown.ContextSymbol or Models.WellKnown.LookaheadSymbol
-                                                 or Models.WellKnown.RowInvariantStepSymbol || SymbolBounds.ContainsKey(symbol)
+                                                 or Models.WellKnown.RowInvariantStepSymbol or Models.WellKnown.EmptyRunsStepSymbol || SymbolBounds.ContainsKey(symbol)
         || (!Tensors.SymbolicExpression.IsSymbolName(symbol) && Tensors.SymbolicExpression.Parse(symbol).Atoms().All(HasBound));
 
     /// <summary>A copy with additional symbol bounds (existing bounds of the same symbols are replaced).</summary>

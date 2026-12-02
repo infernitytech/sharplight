@@ -9,7 +9,7 @@ name: Prerelease feed
 #   workflow_dispatch the same as the schedule, from main only, when `publish-nuget-org` is ticked; otherwise a dry run that packs
 #                     the nuget.org packages as an artifact and publishes nothing
 #
-# nuget.org versions are permanent and listed, hence one publication a day at most and a version that sorts above 0.5.x / 0.3.x and
+# nuget.org versions are permanent and listed, hence one publication a day at most and a version that sorts above 0.3.x and
 # below 0.6.0 (tools/prerelease-target.sh). nuget.org trusted publishing needs a policy for this workflow file (prerelease.yml,
 # environment nuget) next to packages.yml's. Never from forks, pull requests, other branches or release/* (release branches publish
 # their releases from packages.yml).

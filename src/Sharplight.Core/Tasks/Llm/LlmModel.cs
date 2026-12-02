@@ -461,12 +461,12 @@ public sealed class LlmModel : IDisposable
     /// Paged KV cache: one pool of this many tokens (in blocks of <see cref="Serving.MultiSequenceDecoder.DefaultKvBlockSize"/>)
     /// shared by all slots, each slot growing up to <paramref name="contextLength"/> as its sequence needs, so many short
     /// sequences fit in the memory of a few long ones, with prefix caching by block content. Null: the default,
-    /// <see cref="DefaultKvCacheTokens"/> (paged with every slot's full context where the devices run the paged kernels). 0: every
+    /// <c>DefaultKvCacheTokens</c> (paged with every slot's full context where the devices run the paged kernels). 0: every
     /// slot owns <paramref name="contextLength"/> cache rows (contiguous cache, prefix reuse only within a slot).
     /// </param>
     /// <param name="stateSnapshots">
     /// Paged cache of a model with recurrent state (gated delta nets, Mamba, RWKV, conv): snapshots of that state kept for prefix
-    /// caching, each the size of one slot's recurrent state (null: <see cref="DefaultStateSnapshots"/>; 0: no prefix caching for such models).
+    /// caching, each the size of one slot's recurrent state (null: <c>DefaultStateSnapshots</c>; 0: no prefix caching for such models).
     /// </param>
     /// <param name="draftTokens">
     /// Speculative decoding: the most draft tokens per sequence and step the decoder must verify and roll back (0: none). Models
@@ -570,13 +570,13 @@ public sealed class LlmModel : IDisposable
     }
 
     /// <summary>Fewest rows per step <see cref="FitDecoder"/> lowers a batch decoder to.</summary>
-    public const int MinDecoderStepRows = 128;
+    internal const int MinDecoderStepRows = 128;
 
     /// <summary>
     /// Rows per step and paged cache rows of a multi-sequence decoder (<see cref="M:Sharplight.Llm.LlmModel.CreateBatchDecoder(System.Int32,System.Nullable{System.Int32},System.Nullable{System.Int64},System.Nullable{System.Int32},System.Nullable{System.Int64},System.Int32,System.Nullable{System.Int32},System.Boolean,System.Nullable{System.Int32})"/>): <see cref="BatchTokens"/> and
     /// <paramref name="paged"/>, or, when the decoder would not fit the devices with them and there is no fallback device to place layers on,
     /// a default-sized pool (<paramref name="shrinkPool"/>) shrunk to what fits (at least one full context and a block per slot, as the hosting
-    /// loader shrinks it), and where even that does not fit, the largest halving of the rows (at least <see cref="MinDecoderStepRows"/>, the slots'
+    /// loader shrinks it), and where even that does not fit, the largest halving of the rows (at least <c>MinDecoderStepRows</c>, the slots'
     /// decode rows and <see cref="PrefixPassRows"/>) that does. The rows of a step size the window-sized KV pool (it holds a step's new rows
     /// next to every slot's window: 2048 rows of Gemma 4 31B's window layers are 1.5 GiB) and the activations, so a long context or many slots
     /// load with shorter prompt passes instead of being refused (#210). Fits means weights, state and the rows-dependent part of the
@@ -656,7 +656,7 @@ public sealed class LlmModel : IDisposable
     /// </summary>
     /// <param name="slots">Sequences decoded together.</param>
     /// <param name="contextLength">Context per sequence (default <see cref="TaskLoadOptions.ContextLength"/>).</param>
-    public long DefaultKvCacheTokens(int slots, int? contextLength = null)
+    internal long DefaultKvCacheTokens(int slots, int? contextLength = null)
     {
         if (slots <= 1 || IsPagedKvDisabled)
         {
@@ -668,12 +668,12 @@ public sealed class LlmModel : IDisposable
 
     /// <summary>
     /// Recurrent-state snapshots a paged decoder keeps for prefix caching by default (each costs one slot's recurrent state,
-    /// <see cref="RecurrentStateBytesPerSlot"/>): as many as fit in half the KV pool's memory or 512 MiB, whichever is more,
+    /// <c>RecurrentStateBytesPerSlot</c>): as many as fit in half the KV pool's memory or 512 MiB, whichever is more,
     /// at least 2 and at most two per slot (a shared prefix and a conversation's last prompt per sequence); 0 for attention-only models.
     /// </summary>
     /// <param name="slots">Sequences decoded together.</param>
     /// <param name="kvCacheTokens">Tokens of the paged KV cache.</param>
-    public int DefaultStateSnapshots(int slots, long kvCacheTokens)
+    internal int DefaultStateSnapshots(int slots, long kvCacheTokens)
     {
         long state = RecurrentStateBytesPerSlot;
         if (state <= 0)
@@ -686,7 +686,7 @@ public sealed class LlmModel : IDisposable
     }
 
     /// <summary>Bytes of recurrent state (everything but KV caches) one sequence of the decode graph holds; 0 for attention-only models.</summary>
-    public long RecurrentStateBytesPerSlot => Definition.Graph(WellKnown.DecodeGraph).States.Select(v => v.State!)
+    internal long RecurrentStateBytesPerSlot => Definition.Graph(WellKnown.DecodeGraph).States.Select(v => v.State!)
         .Where(s => !Graph.MultiSequence.IsKvState(s) && s.Shape.IsStatic).Sum(s => s.Type.ByteSize(s.Shape.Elements()));
 
     /// <summary>
@@ -778,7 +778,7 @@ public sealed class LlmModel : IDisposable
     /// <param name="slots">Slots of the target decoder.</param>
     /// <param name="draftTokens">Drafts proposed per sequence and step (1 to 4 are typical).</param>
     /// <param name="contextLength">Context per sequence (default <see cref="TaskLoadOptions.ContextLength"/>).</param>
-    /// <param name="kvCacheTokens">The target decoder's paged KV cache size (null: <see cref="DefaultKvCacheTokens"/>; 0: contiguous).</param>
+    /// <param name="kvCacheTokens">The target decoder's paged KV cache size (null: <c>DefaultKvCacheTokens</c>; 0: contiguous).</param>
     /// <param name="mediaInput">
     /// The target decoder takes media rows (<see cref="M:Sharplight.Llm.LlmModel.CreateBatchDecoder(System.Int32,System.Nullable{System.Int32},System.Nullable{System.Int64},System.Nullable{System.Int32},System.Nullable{System.Int64},System.Int32,System.Nullable{System.Int32},System.Boolean,System.Nullable{System.Int32})"/> with media input): the head is compiled from
     /// <see cref="WellKnown.DraftMultimodalGraph"/> where the model has it, so rows before an image or audio row see that row's embedding.
@@ -871,25 +871,25 @@ public sealed class LlmModel : IDisposable
     private long DefaultReserve => DiagnosticSwitches.DeviceReserve ?? (_options.Fallback is null ? 1L << 30 : 512L << 20);
 
     /// <summary>Largest rows per forward pass chosen automatically (<see cref="TaskLoadOptions.MaxBatchTokens"/> 0).</summary>
-    public const int AutomaticMaxBatchTokens = 2048;
+    internal const int AutomaticMaxBatchTokens = 2048;
 
     /// <summary>
     /// Smallest rows per forward pass chosen automatically, and the choice on CPU-only placements (512, the fixed default before
     /// the automatic choice).
     /// </summary>
-    public const int AutomaticMinBatchTokens = 512;
+    internal const int AutomaticMinBatchTokens = 512;
 
     private int? _batchTokens;
 
     /// <summary>
     /// Rows per forward pass of this model's sessions and batch decoders (prompts are prefilled in chunks of this many tokens):
     /// <see cref="TaskLoadOptions.MaxBatchTokens"/>, or when that is 0 (the default of <see cref="LlmLoadOptions"/>) the largest of
-    /// <see cref="AutomaticMaxBatchTokens"/>, 1024 and <see cref="AutomaticMinBatchTokens"/> (at most the context length times
+    /// <c>AutomaticMaxBatchTokens</c>, 1024 and <c>AutomaticMinBatchTokens</c> (at most the context length times
     /// <see cref="LlmLoadOptions.Sequences"/>) whose
     /// estimated footprint (<see cref="PlacementPlanner.Estimate"/>: weights, one sequence's state, activations) fits the devices'
     /// available memory and whose activations fit the devices' largest buffer (<see cref="IComputeDevice.LargestWeightBuffer"/>: the activation
     /// arena is one buffer). With routed experts that may stay on disk (<see cref="DiskExperts"/>) on a placement that offloads anyway (CPU only,
-    /// or the footprint at the smallest choice exceeds the devices), the largest (<see cref="AutomaticMaxBatchTokens"/>): every prompt pass
+    /// or the footprint at the smallest choice exceeds the devices), the largest (<c>AutomaticMaxBatchTokens</c>): every prompt pass
     /// reads nearly every expert. Fixed by the first compilation of the model, so every session and decoder agrees. A prefix language model
     /// (<see cref="VisionParameters.PrefixImageAttention"/>, PaliGemma) gets at least <see cref="PrefixPassRows"/>, also over a smaller
     /// <see cref="TaskLoadOptions.MaxBatchTokens"/>: its image + prompt prefix is one bidirectional block, whose rows must be in one pass.
@@ -1070,7 +1070,7 @@ public sealed class LlmModel : IDisposable
     /// <param name="maxLogitsRows">Logits rows per step (default <paramref name="slots"/> · (<paramref name="draftTokens"/> + 1)).</param>
     /// <param name="mediaInput">
     /// Served with image input (<see cref="M:Sharplight.Llm.LlmModel.CreateBatchDecoder(System.Int32,System.Nullable{System.Int32},System.Nullable{System.Int64},System.Nullable{System.Int32},System.Nullable{System.Int64},System.Int32,System.Nullable{System.Int32},System.Boolean,System.Nullable{System.Int32})"/>'s <c>mediaInput</c>): the multimodal decode graph's activations plus the vision
-    /// encoder (<see cref="EstimateVisionFootprint"/>).
+    /// encoder (<c>EstimateVisionFootprint</c>).
     /// </param>
     /// <param name="windowSlots">Slots the window-sized caches' pool is sized for (see <see cref="M:Sharplight.Llm.LlmModel.CreateBatchDecoder(System.Int32,System.Nullable{System.Int32},System.Nullable{System.Int64},System.Nullable{System.Int32},System.Nullable{System.Int64},System.Int32,System.Nullable{System.Int32},System.Boolean,System.Nullable{System.Int32})"/>; null: all).</param>
     public ModelFootprint EstimateFootprint(int slots = 1, int? contextLength = null, long? kvCacheTokens = null, int draftTokens = 0, bool draftHead = false,
@@ -1219,7 +1219,7 @@ public sealed class LlmModel : IDisposable
     /// Device memory of the vision encoder (<see cref="CreateVisionEncoder"/>) for images of up to the load option's image tokens: its weights and
     /// activations; zero when the model has no vision tower.
     /// </summary>
-    public ModelFootprint EstimateVisionFootprint()
+    internal ModelFootprint EstimateVisionFootprint()
     {
         if (!SupportsImages || VisionParameters.Of(Definition) is not { } p)
         {
@@ -1279,7 +1279,7 @@ public sealed class LlmModel : IDisposable
         && Definition.Graphs.ContainsKey(WellKnown.DecodeMultimodalGraph);
 
     /// <summary>Device memory of the audio tower (<see cref="CreateAudioPrompts"/>): its weights and activations; zero when the model takes no audio.</summary>
-    public ModelFootprint EstimateAudioFootprint()
+    internal ModelFootprint EstimateAudioFootprint()
     {
         if (!SupportsAudio || AudioTowerParameters.From(DefinitionSource()) is not { } p)
         {
