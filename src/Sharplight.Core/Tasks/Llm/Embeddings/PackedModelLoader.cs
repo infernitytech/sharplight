@@ -8,7 +8,8 @@ namespace Sharplight.Llm.Embeddings;
 internal static class PackedModelLoader
 {
     /// <summary>Opens the model files at <paramref name="path"/>, builds its definition and creates its tokenizer.</summary>
-    internal static (ModelDefinition Def, ModelSource Source, ITokenizer Tokenizer) Open(ModelLoader loader, string path, PackedModelLoadOptions o, AdapterOptions adapter)
+    internal static (ModelDefinition Def, ModelSource Source, ITokenizer Tokenizer) Open(ModelLoader loader, string path, PackedModelLoadOptions o, AdapterOptions adapter,
+        CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(loader);
         ArgumentNullException.ThrowIfNull(o);
@@ -18,8 +19,9 @@ internal static class PackedModelLoader
         }
 
         var sw = Stopwatch.StartNew();
-        bool halve = HalfPrecisionMatrices.Enabled(o.HalfPrecisionMatrices, o.Devices);
-        var (def, source) = loader.Load(path, [], adapter, progress: null, o.Log, o.CancellationToken, halve ? HalfPrecisionMatrices.Transform : null);
+        bool halve = HalfPrecisionMatrices.Enabled(o.WeightStorage, o.Devices);
+        var (def, source) = loader.Load(path, [], adapter, progress: null, o.Log, cancellationToken, halve ? HalfPrecisionMatrices.Transform : null,
+            o.EffectiveFragmentationCheck());
         var tok = TokenizerFactory.Create(TokenizerData.FromMetadata(def.SourceMetadata));
         o.Log?.Invoke($"Loaded {def.Name} ({def.Architecture}): {def.Weights.Count} tensors, {def.WeightBytes / 1e9:F2} GB, vocab {tok.VocabSize} [{sw.ElapsedMilliseconds} ms]");
         return (def, source, tok);

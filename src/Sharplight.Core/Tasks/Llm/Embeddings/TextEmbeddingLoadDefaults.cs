@@ -5,7 +5,7 @@ namespace Sharplight.Llm.Embeddings;
 /// <summary>
 /// The load settings text embedders and rerankers start from (<c>AddTextEmbedder</c>, <c>AddTextReranker</c>, the hosting loader,
 /// package precompilation): batches of up to <see cref="MaxBatchTokens"/> tokens, which also bounds the longest input, and F32 matrices
-/// stored as F16 on GPUs (<see cref="TaskLoadOptions.HalfPrecisionMatrices"/> = null).
+/// stored as F16 on GPUs (<see cref="TaskLoadOptions.WeightStorage"/> = <see cref="WeightStorage.HalfOnGpu"/>).
 /// </summary>
 public static class TextEmbeddingLoadDefaults
 {
@@ -18,6 +18,6 @@ public static class TextEmbeddingLoadDefaults
     {
         ArgumentNullException.ThrowIfNull(options);
         options.MaxBatchTokens = MaxBatchTokens;
-        options.HalfPrecisionMatrices = null;
+        options.WeightStorage = WeightStorage.HalfOnGpu;
     }
 }

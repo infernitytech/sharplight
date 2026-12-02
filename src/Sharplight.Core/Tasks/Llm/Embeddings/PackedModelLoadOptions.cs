@@ -14,7 +14,7 @@ public class PackedModelLoadOptions : TaskLoadOptions
     public PackedModelLoadOptions()
     {
         MaxBatchTokens = 8192;
-        HalfPrecisionMatrices = null;
+        WeightStorage = WeightStorage.HalfOnGpu;
     }
 
     /// <summary>Most sequences per forward pass.</summary>

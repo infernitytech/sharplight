@@ -8,7 +8,7 @@ internal static class CompileOptionsCodec
     public static void Write(PayloadWriter w, CompileOptions options)
     {
         w.Int64(options.MaxTokens).Int64(options.ContextLength).Map(options.SymbolBounds).Strings([.. options.DisabledFeatures]);
-        w.Bool(options.AllowReducedPrecision).Bool(options.SplitHalfMatMul).Int32((int)options.MatrixPrecision).Int64(options.RowInvariantRows);
+        w.Bool(options.SplitHalfMatMul).Int32((int)options.MatrixPrecision).Int64(options.RowInvariantRows);
         w.Int32((int)options.ActivationPrecision).Int32(Tristate(options.ExactSingleRowActivations));
         var kernels = options.MatMulKernels;
         w.Bool(kernels is not null);
@@ -28,7 +28,6 @@ internal static class CompileOptionsCodec
         var bounds = new Dictionary<string, long>(StringComparer.Ordinal);
         r.Map(bounds);
         var disabled = r.Strings().ToHashSet(StringComparer.Ordinal);
-        bool allowReduced = r.Bool();
         bool splitHalf = r.Bool();
         var matrixPrecision = (MatrixPrecision)r.Int32();
         long rowInvariant = r.Int64();
@@ -48,7 +47,6 @@ internal static class CompileOptionsCodec
             ContextLength = context,
             SymbolBounds = bounds,
             DisabledFeatures = disabled,
-            AllowReducedPrecision = allowReduced,
             SplitHalfMatMul = splitHalf,
             MatrixPrecision = matrixPrecision,
             RowInvariantRows = rowInvariant,

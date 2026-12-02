@@ -58,7 +58,7 @@ internal static class DiagnosticSwitches
 
     public static string? DumpSourceDirectory { get; } = Read("SHARPLIGHT_MTL_DUMP_SOURCE");
 
-    public static bool LoadTiming { get; } = IsSet("SHARPLIGHT_LOAD_TIMING");
+    public static bool LoadTiming { get; } = FeatureToggles.ReadBool("SHARPLIGHT_LOAD_TIMING") == true;
 
     private static string? Read(string name) => FeatureToggles.Read(name);
 

@@ -5,7 +5,6 @@ using Sharplight.Llm.Embeddings;
 using Sharplight.Models;
 using Sharplight.Runtime;
 using Sharplight.Tasks;
-using Sharplight.Tensors;
 using Sharplight.Tokenizers;
 using Sharplight.Vision;
 
@@ -70,7 +69,7 @@ public sealed class LlmModel : IDisposable
     public ModelDescription Description => ModelDescription.Resolve(Definition);
 
     /// <summary>
-    /// The routed experts left on disk (<see cref="TaskLoadOptions.ExpertsOnDisk"/>), shared by every session and decoder of the model, or null
+    /// The routed experts left on disk (<see cref="TaskLoadOptions.Experts"/>), shared by every session and decoder of the model, or null
     /// when the option is off. <see cref="Runtime.Experts.ExpertStore.Statistics"/> has the cache's hit rate and the bytes read.
     /// </summary>
     public Runtime.Experts.ExpertStore? DiskExperts => _diskExperts.Value;
@@ -124,25 +123,25 @@ public sealed class LlmModel : IDisposable
         {
             Devices = [.. load.Devices],
             Fallback = load.Fallback,
-            ReservePerDevice = load.ReservePerDevice,
+            DeviceReserveBytes = load.DeviceReserveBytes,
             ContextLength = load.ContextLength > 0 ? load.ContextLength : Math.Min(8192, model.Definition.Property(WellKnown.ContextLength, 8192)),
             MaxBatchTokens = load.MaxBatchTokens,
             Adapter = load.Adapter,
             DisabledFeatures = new HashSet<string>(load.DisabledFeatures, StringComparer.Ordinal),
-            BlockScaledFp8 = load.BlockScaledFp8,
-            AllowReducedPrecision = load.AllowReducedPrecision,
             MatrixPrecision = load.MatrixPrecision,
+            KvCacheType = load.KvCacheType,
+            RecurrentStateType = load.RecurrentStateType,
+            WeightStorage = load.WeightStorage,
+            LoadTiming = load.LoadTiming,
+            WeightWarmup = load.WeightWarmup,
+            FragmentationCheck = load.FragmentationCheck,
             SegmentTiming = load.SegmentTiming,
-            ReservePerSegment = load.ReservePerSegment,
+            SegmentReserveBytes = load.SegmentReserveBytes,
             ExactSingleRowActivations = load.ExactSingleRowActivations,
             Log = load.Log,
             Progress = load.Progress,
             Artifacts = model.Artifacts,
-            ExpertsOnDisk = load.ExpertsOnDisk,
-            ExpertCacheBytes = load.ExpertCacheBytes,
-            ExpertPrefillOnDevices = load.ExpertPrefillOnDevices,
-            ExpertReadDepth = load.ExpertReadDepth,
-            ExpertPredictionLayers = load.ExpertPredictionLayers,
+            Experts = load.Experts,
         };
         var tokenizer = model.CreateTokenizer();
         // The task model's token already holds its options' token: the view's compilations are cancelled with the task model's.
@@ -163,7 +162,7 @@ public sealed class LlmModel : IDisposable
     /// </summary>
     /// <param name="loader">The model loader (from the service container: <c>services.AddSharplight()</c>).</param>
     /// <param name="options">Model path, devices and compile settings; also kept for later session / decoder creation.</param>
-    /// <param name="cancellationToken">Abandons the model, like <see cref="TaskLoadOptions.CancellationToken"/>: cancels the load and every
+    /// <param name="cancellationToken">Abandons the model (its lifetime token): cancels the load and every
     /// later compilation of the model (sessions, batch decoders, encoders).</param>
     /// <returns>The loaded model; the caller disposes it.</returns>
     /// <exception cref="ArgumentException">No model path is configured.</exception>
@@ -189,7 +188,7 @@ public sealed class LlmModel : IDisposable
     /// <param name="options">Devices and compile settings; also kept for later session / decoder creation.</param>
     /// <returns>The loaded model; the caller disposes it. Nothing is compiled yet, so <see cref="TaskLoadOptions.Devices"/> may still be empty
     /// for a model that is only inspected.</returns>
-    /// <param name="cancellationToken">Abandons the model, like <see cref="TaskLoadOptions.CancellationToken"/>: cancels the load and every
+    /// <param name="cancellationToken">Abandons the model (its lifetime token): cancels the load and every
     /// later compilation of the model (sessions, batch decoders, encoders, draft heads).</param>
     /// <exception cref="NotSupportedException">No registered importer or architecture adapter handles the model.</exception>
     /// <exception cref="OperationCanceledException">The load was cancelled; what it opened is released.</exception>
@@ -198,7 +197,8 @@ public sealed class LlmModel : IDisposable
         ArgumentNullException.ThrowIfNull(loader);
         ArgumentException.ThrowIfNullOrEmpty(path);
         ArgumentNullException.ThrowIfNull(options);
-        return Load(loader, options, (adapter, progress, token) => loader.Load(path, options.Auxiliary, adapter, progress, options.Log, token), cancellationToken);
+        return Load(loader, options, (adapter, progress, token) => loader.Load(path, options.Auxiliary, adapter, progress, options.Log, token,
+            fragmentationCheck: options.EffectiveFragmentationCheck()), cancellationToken);
     }
 
     /// <summary>
@@ -243,13 +243,10 @@ public sealed class LlmModel : IDisposable
     private static LlmModel Load(ModelLoader loader, LlmLoadOptions options,
         Func<AdapterOptions, IProgress<LoadProgress>?, CancellationToken, (ModelDefinition Definition, ModelSource Source)> load, CancellationToken cancellationToken)
     {
-        FeatureToggles.Apply(options.FeatureToggles);
         var sw = Stopwatch.StartNew();
-        var cancellation = LinkedCancellation.Of(options.CancellationToken, cancellationToken);
+        var adapter = options.LoadAdapter();
+        var cancellation = LinkedCancellation.Of(cancellationToken, CancellationToken.None);
         var statistics = new LoadStatisticsRecorder(options.Progress);
-        var adapter = options.Adapter.With(options.KvCacheType ?? options.Adapter.KvCacheType,
-            options.Adapter.ContextLength > 0 ? options.Adapter.ContextLength : options.ContextLength, RecurrentStateType(options));
-        adapter.RequireKvCacheType |= options.KvCacheType is not null;
         ModelDefinition def;
         ModelSource source;
         try
@@ -273,11 +270,6 @@ public sealed class LlmModel : IDisposable
         options.Log?.Invoke($"Loaded {def.Name} ({def.Architecture}): {def.Weights.Count} tensors, {def.WeightBytes / 1e9:F2} GB, vocab {tok.VocabSize} [{sw.ElapsedMilliseconds} ms]");
         return new LlmModel(def, source, tok, options, ownsDefinition: true, sharedWeights: null, loader.Architectures, cancellation, statistics: statistics);
     }
-
-    /// <summary>The recurrent state type of <see cref="LlmLoadOptions.RecurrentStateType"/>, after the diagnostic override.</summary>
-    private static DataType RecurrentStateType(LlmLoadOptions options)
-        => DiagnosticSwitches.RecurrentState ?? options.RecurrentStateType
-           ?? (options.AllowReducedPrecision ? DataType.BF16 : options.Adapter.RecurrentStateType);
 
     /// <summary>
     /// Compiles the decoder onto the configured devices and returns a fresh single-sequence session. The session owns device
@@ -593,7 +585,7 @@ public sealed class LlmModel : IDisposable
             return (rows, paged);
         }
 
-        long reserve = _options.ReservePerDevice ?? (memoryLimit is null ? DefaultReserve : 0);
+        long reserve = _options.DeviceReserveBytes ?? (memoryLimit is null ? DefaultReserve : 0);
         long capacity = devices.Sum(slot => Math.Max(0, (slot.MemoryLimit ?? slot.Device.AvailableMemory) - reserve));
         long Need(int r, long pool) => DecoderNeed(graph, slots, ctx, rowBound, r, pool, stateSnapshots, draftTokens, windowSlots);
         long need = Need(rows, paged);
@@ -862,7 +854,7 @@ public sealed class LlmModel : IDisposable
     }
 
     /// <summary>
-    /// Device memory a placement keeps free when <see cref="TaskLoadOptions.ReservePerDevice"/> is not set: 1 GiB, or 512 MiB with a fallback
+    /// Device memory a placement keeps free when <see cref="TaskLoadOptions.DeviceReserveBytes"/> is not set: 1 GiB, or 512 MiB with a fallback
     /// device (CPU offload), where every 640 MiB is another layer of routed experts on the GPU and a compilation that runs out of memory is
     /// placed again with the shortfall kept free (<see cref="CompiledModel.Compile"/>). Measured on Qwen3.5-122B-A10B (CUDA, 512 rows per
     /// pass): the activation arena, library workspaces and driver allocations the plan does not count leave ~60-570 MiB of the reserve unused
@@ -920,7 +912,7 @@ public sealed class LlmModel : IDisposable
         // Rows of one step may come from every sequence decoded together (serving slots), each up to its context.
         long stepRows = (long)context * Math.Max(1, _options.Sequences);
         int rows = (int)Math.Max(floor, Math.Min(AutomaticMaxBatchTokens, stepRows));
-        long reserve = _options.ReservePerDevice ?? DefaultReserve;
+        long reserve = _options.DeviceReserveBytes ?? DefaultReserve;
         long capacity = devices.Sum(slot => Math.Max(0, (slot.MemoryLimit ?? slot.Device.AvailableMemory) - reserve));
         if (DiskExperts is not null && Definition.Graphs.TryGetValue(WellKnown.DecodeGraph, out var decode)
             && decode.Nodes.Any(PlacementPlanner.IsRoutedExpertProduct)
@@ -1008,8 +1000,9 @@ public sealed class LlmModel : IDisposable
     {
         Devices = DevicesWithLimit(memoryLimit),
         Fallback = _options.Fallback,
-        ReservePerDevice = _options.ReservePerDevice ?? (memoryLimit is null ? DefaultReserve : 0),
-        ReservePerSegment = _options.PlacementReservePerSegment(),
+        DeviceReserveBytes = _options.DeviceReserveBytes ?? (memoryLimit is null ? DefaultReserve : 0),
+        SegmentReserveBytes = _options.PlacementSegmentReserveBytes(),
+        SplitExperts = _options.PlacementSplitExperts(),
         Compile = new CompileOptions
         {
             MaxTokens = maxTokens ?? BatchTokens,
@@ -1018,9 +1011,10 @@ public sealed class LlmModel : IDisposable
                 ? new Dictionary<string, long> { ["R"] = rowBound, [WellKnown.EncoderSymbol] = MaxSourceTokens(contextLength), [WellKnown.RunSymbol] = runBound }
                 : new Dictionary<string, long> { ["R"] = rowBound, [WellKnown.EncoderSymbol] = MaxSourceTokens(contextLength) },
             DisabledFeatures = _options.CompileDisabledFeatures(),
-            AllowReducedPrecision = _options.AllowReducedPrecision,
             MatrixPrecision = _options.CompileMatrixPrecision(),
             SegmentTiming = _options.SegmentTiming,
+            TimingLog = _options.CompileTimingLog(),
+            WeightWarmup = _options.EffectiveWeightWarmup(),
             ExactSingleRowActivations = _options.ExactSingleRowActivations,
             CacheFor = CacheFor,
             Progress = _statistics,

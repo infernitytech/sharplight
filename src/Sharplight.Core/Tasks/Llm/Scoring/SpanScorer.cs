@@ -59,10 +59,7 @@ public sealed class SpanScorer : IDisposable
     /// <returns>The loaded model; the caller disposes it.</returns>
     public static SpanScorer Load(ModelLoader loader, string path, SpanScorerLoadOptions options)
     {
-        var (def, source, tok) = PackedModelLoader.Open(loader, path, options, new AdapterOptions
-        {
-            KvCacheType = options.Adapter.KvCacheType, ContextLength = options.Adapter.ContextLength,
-        });
+        var (def, source, tok) = PackedModelLoader.Open(loader, path, options, options.LoadAdapter(), CancellationToken.None);
         try
         {
             if (!def.Graphs.ContainsKey(WellKnown.ScoreSpansGraph))

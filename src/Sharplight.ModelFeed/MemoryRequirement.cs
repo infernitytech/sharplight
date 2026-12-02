@@ -31,7 +31,7 @@ public sealed record MemoryRequirement
     /// <summary>
     /// Bytes of <see cref="Weights"/> that are routed experts of a mixture-of-experts model (expert banks of which a token selects only a few), or
     /// <see langword="null"/> when unknown or the model has none. These are the weights the engine can leave on disk and read on demand
-    /// (<c>TaskLoadOptions.ExpertsOnDisk</c>) when the model is larger than the memory of the host; the rest (<see cref="Weights"/> minus these)
+    /// (<c>TaskLoadOptions.Experts</c>) when the model is larger than the memory of the host; the rest (<see cref="Weights"/> minus these)
     /// must fit memory.
     /// </summary>
     public long? ExpertWeights { get; init; }

@@ -49,7 +49,7 @@ public static class PlacementPlanner
             throw new ArgumentException("No devices given.");
         }
 
-        bool splitExperts = fallbackSlot >= 0 && options.SplitExperts && FeatureToggles.Read("SHARPLIGHT_SPLIT_EXPERTS") is not ("0" or "false");
+        bool splitExperts = fallbackSlot >= 0 && (ProcessOverrides.SplitExperts ?? options.SplitExperts);
         var groupOf = GroupKeys(graph, fallbackSlot >= 0, splitExperts);
         var (groupOrder, groupBytes, mappedBytes) = MeasureGroups(graph, options.Compile, groupOf);
         var transfers = splitExperts ? MeasureExpertTransfers(graph, options.Compile, groupOf) : [];
@@ -109,7 +109,7 @@ public static class PlacementPlanner
             }
 
             available[i] = d.Device.AvailableMemory;
-            headroom[i] = Math.Max(0, (d.MemoryLimit ?? available[i]) - options.ReservePerDevice - overhead - used[i]);
+            headroom[i] = Math.Max(0, (d.MemoryLimit ?? available[i]) - options.DeviceReserveBytes - overhead - used[i]);
         }
 
         return headroom;
@@ -550,7 +550,7 @@ public static class PlacementPlanner
         return bytes;
     }
 
-    /// <summary>The part of a device's reserve (<see cref="PlacementOptions.ReservePerDevice"/>) that covers activations: only what they need beyond it is kept free in addition.</summary>
+    /// <summary>The part of a device's reserve (<see cref="PlacementOptions.DeviceReserveBytes"/>) that covers activations: only what they need beyond it is kept free in addition.</summary>
     private const long ActivationsInReserve = 256L << 20;
 
     /// <summary>
@@ -640,7 +640,7 @@ public static class PlacementPlanner
             var groups = groupDevice.Where(kv => kv.Value == i && !diskGroups.Contains(kv.Key)).Select(kv => kv.Key).ToList();
             long mapped = groups.Sum(g => mappedBytes.GetValueOrDefault(g));
             long other = groups.Sum(g => groupBytes[g]) - mapped;
-            long beyond = mapped - Math.Max(0, d.Device.AvailableMemory - options.ReservePerDevice - other);
+            long beyond = mapped - Math.Max(0, d.Device.AvailableMemory - options.DeviceReserveBytes - other);
             if (beyond > 0)
             {
                 paged[i] = beyond;
@@ -716,9 +716,9 @@ public static class PlacementPlanner
         for (int i = 0; i < nPipe; i++)
         {
             var d = options.Devices[i];
-            capacity[i] = Math.Max(0, (d.MemoryLimit ?? d.Device.AvailableMemory) - options.ReservePerDevice - overhead);
+            capacity[i] = Math.Max(0, (d.MemoryLimit ?? d.Device.AvailableMemory) - options.DeviceReserveBytes - overhead);
             inPlace[i] = d.MemoryLimit is null && d.Device.UsesMappedWeightsInPlace;
-            physical[i] = inPlace[i] ? Math.Max(capacity[i], d.Device.Info.TotalMemory - options.ReservePerDevice - overhead) : capacity[i];
+            physical[i] = inPlace[i] ? Math.Max(capacity[i], d.Device.Info.TotalMemory - options.DeviceReserveBytes - overhead) : capacity[i];
             share[i] = d.Weight ?? capacity[i];
         }
 
