@@ -1289,8 +1289,23 @@ attended each on its own; the host lays up to 15 chunks per pass into 204-frame 
 each chunk's real rows after the pool. Rows: mean of every two, `ln_post`, `proj`. Prompt: the chat template writes `<|audio_bos|><|AUDIO|><|audio_eos|>`
 per audio part (`audio.chat.marker`, several tokens now), `AudioPrompts.WithAudio` expands it to `<|audio_bos|>` + `<|AUDIO|>` × rows + `<|audio_eos|>`.
 TMRoPE without video is Qwen2.5-VL's M-RoPE with every audio row on the next text position: `WithAudio` keeps an image request's `PromptPositions`,
-giving the group's rows the marker's text positions onwards and moving every later row (and `NextPosition`) by the rows it adds. Not done: video and
-`use_audio_in_video` (the interleaved 2-s audio / video chunks of `get_rope_index`), the talker / conversation (#1028, #1029; token2wav: section 45.2), GPU runs.
+giving the group's rows the marker's text positions onwards and moving every later row (and `NextPosition`) by the rows it adds.
+Video (#964): a `VideoInput` (frames as sampled for the model, their rate, optionally the audio track) in a `ChatPart.FromVideo` part; the template
+writes `<|vision_bos|><|VIDEO|><|vision_eos|>` (vision key `video.token`). `VisionPreprocessor.ProcessVideo` is the Qwen2-VL video processor: every frame
+smart-resized within 128 · 28² … 768 · 28² pixels (`video.min_pixels` / `video.max_pixels`), the last frame repeated to an even count, and every two frames
+one slice, encoded like an image whose patches hold both frames (the tower attends within a slice, so per-slice encoding equals transformers' whole-video
+pass). `Qwen35Multimodal` lays slice t's rows at time position ⌊t · (2 / fps) · 25⌋ (`video.positions_per_second` = `position_id_per_seconds`, float32
+as transformers). With the track (`use_audio_in_video`; `ModelService` hears it when the model has `video.audio.chunk_seconds`, else drops it) the
+placeholder becomes `<|audio_bos|>` + interleaved chunks + `<|audio_eos|>`: video and audio rows are cut into 2-s chunks (50 positions) by
+`get_chunked_index`, which opens at most one new chunk per row, so at under 1 frame per second a slice's first row lands in the next chunk and the slice
+is split (`ImageMedia` sub-ranges, the slice encoded once for its parts); `<|audio_bos|>` shares `<|vision_bos|>`'s position, the end tokens take the
+last chunk's largest position + 1. `ImagePrompts.WithImages(…, videos, videoAudioRows)` leaves `<|AUDIO|>` rows for the track, `AudioPrompts.WithVideoAudio`
+fills them. Checked by `Qwen25OmniAudioChatTests.Chat_with_video_matches_transformers` (tiny model; `qwen25_omni_reference.py ref ... --video-frames`):
+a 4-s clip alone, with a 5-s track, and 5 frames at 0.5 fps with a 7-s track (split slices): prompt ids, positions and `NextPosition` identical, video
+rows 9e-7 and audio rows 2e-7 relative RMS, greedy ids identical (log-probabilities 4e-5). The resize is the shared image resize (float), which differs
+from the video processor's fixed-point uint8 torchvision resize by ≤ 2 levels in ~1 % of the bytes on 3.5x upscaled frames; the test checks that
+separately and runs the rest on the processor's resized frames. Not done: decoding video files and sampling frames in the front ends (#1067),
+Qwen2-VL / Qwen2.5-VL video (#1068), the talker / conversation (#1028, #1029; token2wav: section 45.2), GPU runs.
 Checked (`Qwen25OmniAudioChatTests`, CPU, Mac mini) against `tests/Sharplight.Families.Tests/tools/qwen25_omni_reference.py` (transformers 5.25
 `Qwen2_5OmniThinkerForConditionalGeneration`, float32 activations; the 3B with `--bf16`: bf16 weights upcast per module call): rendered prompt text,
 prompt ids, `get_rope_index` positions, audio rows, greedy ids and every step's top-5 log-probabilities. Qwen2.5-Omni-3B ("What does the speaker say in
@@ -1302,8 +1317,8 @@ you, ask what you can do for your country.""), top-5 log-probabilities within 7.
 at 16.6 GB): audio rows 1.9e-5 / 1.9e-5, all 32 greedy tokens identical on both ("The speaker says:\n\n"And so my fellow Americans, ask not what your
 country can do for you; ask what you can do for your country."\n\nThis is a" / "The transcription of the recording is: ..."), top-5 log-probabilities
 within 1.6e-2 / 9.5e-3; the 3B passes there too (rows 2.4e-5 / 4.3e-5, log-probabilities 6.1e-3 / 7.2e-3). Both are catalog entries (section 1.3 of
-docs/compatible-models.md; the 3B under the Qwen Research licence, the 7B Apache-2.0). Assets: artifacts `models/tiny-random-qwen2_5-omni-issue-869.tar.gz`
-(into `~/models/hf`), `refs/qwen25-omni-3b-refs-issue-869.tar.gz` (into `~/models/hf/Qwen2.5-Omni-3B`) and `refs/qwen25-omni-7b-refs-issue-965.tar.gz`
+docs/compatible-models.md; the 3B under the Qwen Research licence, the 7B Apache-2.0). Assets: artifacts `models/tiny-random-qwen2_5-omni-issue-964.tar.gz`
+(into `~/models/hf`; with the #964 video references, supersedes `-issue-869`), `refs/qwen25-omni-3b-refs-issue-869.tar.gz` (into `~/models/hf/Qwen2.5-Omni-3B`) and `refs/qwen25-omni-7b-refs-issue-965.tar.gz`
 (into `~/models/hf/Qwen2.5-Omni-7B`; `SHARPLIGHT_QWEN25_OMNI_7B_DIR` points the test elsewhere).
 
 **MiniCPM-V resampler safetensors (#172).** openbmb's remote-code releases (`model_type` `minicpmv`, class `MiniCPMV`: `vpm.*` tower, `resampler.*`,

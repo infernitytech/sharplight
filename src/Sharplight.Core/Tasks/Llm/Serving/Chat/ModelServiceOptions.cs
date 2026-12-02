@@ -22,6 +22,11 @@ public sealed class ModelServiceOptions
     /// </summary>
     public Func<AudioData, Audio.AudioBuffer>? AudioDecoder { get; set; }
     /// <summary>
+    /// Decodes the encoded files of video parts (<see cref="VideoData.Bytes"/>, e.g. MP4) into frames sampled for the model (and the audio track) for a model
+    /// served with video input; null: only parts with decoded <see cref="VideoData.Frames"/> are accepted.
+    /// </summary>
+    public Func<VideoData, Vision.VideoInput>? VideoDecoder { get; set; }
+    /// <summary>
     /// Default of <see cref="ChatRequest.ResponseFormatHint"/>: requests with a JSON response format append its instruction
     /// (<see cref="Structured.OutputFormat.PromptHint"/>) to the system prompt (default true; the grammar enforces the format either way).
     /// </summary>

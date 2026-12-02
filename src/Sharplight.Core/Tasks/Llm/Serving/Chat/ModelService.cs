@@ -56,6 +56,13 @@ public sealed class ModelService
     public bool SupportsImages => _images is not null;
     /// <summary>Whether audio parts are accepted: the engine's decoder takes media rows and an audio prompt builder was given.</summary>
     public bool SupportsAudio => _audio is not null;
+    /// <summary>Whether video parts are accepted: image input is (<see cref="SupportsImages"/>) and the vision tower takes video (<see cref="Vision.VisionParameters.TakesVideo"/>).</summary>
+    public bool SupportsVideo => _images?.Encoder.Parameters.TakesVideo == true;
+    /// <summary>
+    /// Whether the audio tracks of video parts are heard (Qwen2.5-Omni's audio in video): video and audio input are accepted and the model interleaves a track
+    /// with the frames' rows; otherwise tracks are ignored.
+    /// </summary>
+    public bool SupportsAudioInVideo => SupportsVideo && _audio is not null && _images!.Encoder.Parameters.TakesAudioInVideo;
     /// <summary>False when the model has no chat template and a plain <c>Role: text</c> transcript is used.</summary>
     public bool HasChatTemplate => _template is not null;
 
@@ -116,6 +123,12 @@ public sealed class ModelService
         if (recordings.Count > 0 && _audio is null)
         {
             throw new EngineException("Audio inputs are not supported by this serving configuration.", "invalid_request");
+        }
+
+        var videos = r.Messages.SelectMany(m => m.Parts ?? []).Where(p => p.Type == "video").ToList();
+        if (videos.Count > 0 && (!SupportsVideo || _template?.TakesImageParts != true))
+        {
+            throw new EngineException("Video inputs are not supported by this serving configuration.", "invalid_request");
         }
 
         bool useTools = r.Tools.Count > 0 && r.ToolChoice != ToolChoiceMode.None;
@@ -184,7 +197,43 @@ public sealed class ModelService
         {
             Images = [.. images.Select(p => DecodeImage(p.Image))],
             Audio = [.. recordings.Select(p => DecodeAudio(p.Audio))],
+            Videos = [.. videos.Select(p => DecodeVideo(p.Video))],
         };
+    }
+
+    /// <summary>
+    /// The frames of a video part, its audio track at the audio tower's rate when the model hears it (<see cref="SupportsAudioInVideo"/>), else without it.
+    /// </summary>
+    /// <exception cref="EngineException">The part has no frames and no decoder takes its file, or decoding fails (code <c>invalid_request</c>).</exception>
+    private Vision.VideoInput DecodeVideo(VideoData? video)
+    {
+        Vision.VideoInput frames;
+        if (video?.Frames is { } given)
+        {
+            frames = given;
+        }
+        else if (video?.Bytes is not { Length: > 0 })
+        {
+            throw new EngineException("Video parts must carry the video inline (decoded frames or file bytes).", "invalid_request");
+        }
+        else if (Options.VideoDecoder is not { } decode)
+        {
+            throw new EngineException("Video files are not decoded by this serving configuration; send decoded frames.", "invalid_request");
+        }
+        else
+        {
+            try
+            {
+                frames = decode(video);
+            }
+            catch (Exception e) when (e is not EngineException and not OutOfMemoryException)
+            {
+                throw new EngineException($"The video could not be decoded ({video.MediaType ?? "unknown type"}): {e.Message}", "invalid_request");
+            }
+        }
+
+        var track = SupportsAudioInVideo && frames.Audio is { FrameCount: > 0 } audio ? audio.ToModelInput(_audio!.SampleRate) : null;
+        return ReferenceEquals(track, frames.Audio) ? frames : new Vision.VideoInput(frames.Frames, frames.FramesPerSecond) { Audio = track };
     }
 
     /// <summary>
@@ -197,6 +246,7 @@ public sealed class ModelService
         {
             "text" => p.Text ?? "",
             "audio" => _audio!.Marker,
+            "video" => _images!.Encoder.Parameters.VideoToken,
             _ => _images!.Encoder.Parameters.ImageToken,
         });
         return t with { Content = string.Join(_audio!.FlattensTurns ? "\n" : "", pieces), Parts = null };
@@ -241,7 +291,7 @@ public sealed class ModelService
     /// <exception cref="EngineException">The template rendered a different number of audio markers than there are recordings.</exception>
     private GenerationRequest WithAudio(GenerationRequest request, ChatPrompt prompt)
     {
-        if (prompt.Audio.Count == 0)
+        if (prompt.Audio.Count == 0 && !prompt.Videos.Any(v => v.Audio is not null))
         {
             return request;
         }
@@ -249,6 +299,7 @@ public sealed class ModelService
         try
         {
             request = _audio!.WithAudio(request, prompt.Audio);
+            request = _audio.WithVideoAudio(request, [.. prompt.Videos.Where(v => v.Audio is not null).Select(v => v.Audio!)]);
         }
         catch (ArgumentException e)
         {
@@ -288,14 +339,15 @@ public sealed class ModelService
     /// <exception cref="EngineException">The template rendered a different number of image placeholders than there are images.</exception>
     private GenerationRequest WithImages(GenerationRequest request, ChatPrompt prompt)
     {
-        if (prompt.Images.Count == 0)
+        if (prompt.Images.Count == 0 && prompt.Videos.Count == 0)
         {
             return request;
         }
 
         try
         {
-            return _images!.WithImages(request, prompt.Images);
+            var audioRows = prompt.Videos.Select(v => v.Audio is { } track ? _audio!.RowsFor(track) : 0).ToList();
+            return _images!.WithImages(request, prompt.Images, prompt.Videos, audioRows);
         }
         catch (ArgumentException e)
         {
@@ -350,6 +402,7 @@ public sealed class ModelService
                 {
                     "text" => Templating.ChatContentPart.FromText(p.Text ?? ""),
                     "audio" => Templating.ChatContentPart.Audio(),
+                    "video" => Templating.ChatContentPart.Video(),
                     _ => Templating.ChatContentPart.Image(),
                 })];
             }
@@ -442,9 +495,9 @@ public sealed class ModelService
             EnableThinking = prefix.EnableThinking, ReasoningEffort = prefix.ReasoningEffort, TemplateContext = prefix.TemplateContext,
         };
         var full = BuildPrompt(probe);
-        if (full.Images.Count > 0 || full.Audio.Count > 0)
+        if (full.Images.Count > 0 || full.Audio.Count > 0 || full.Videos.Count > 0)
         {
-            throw new EngineException("A warm-up prefix cannot contain images or audio.", "invalid_request");
+            throw new EngineException("A warm-up prefix cannot contain images, audio or video.", "invalid_request");
         }
 
         int end = full.Text.IndexOf(PrefixEndMarker, StringComparison.Ordinal);
