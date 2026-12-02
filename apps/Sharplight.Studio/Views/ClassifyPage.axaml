@@ -19,6 +19,10 @@
               <TextBlock Classes="label" Text="Candidate labels (optional)" />
               <TextBox Text="{Binding Candidates}" TextWrapping="Wrap" AcceptsReturn="True" MaxHeight="80" PlaceholderText="travel, cooking, politics  (empty: the model's own labels)" />
             </StackPanel>
+            <StackPanel Spacing="4" IsVisible="{Binding ShowEntityTypes}">
+              <TextBlock Classes="label" Text="Entity types" />
+              <TextBox Text="{Binding EntityTypes}" TextWrapping="Wrap" AcceptsReturn="True" MaxHeight="80" PlaceholderText="person, organization, medication, date of birth" />
+            </StackPanel>
             <!-- Docked so the hint wraps next to the buttons instead of running out of the card -->
             <DockPanel>
               <Button DockPanel.Dock="Left" Classes="accent" Content="{Binding RunText}" Command="{Binding RunCommand}" />

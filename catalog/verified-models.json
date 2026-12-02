@@ -3507,6 +3507,7 @@
           "role": "mmproj",
           "additionalRoles": [],
           "intoVariantFolder": false,
+          "besideVariantFolder": false,
           "label": "Vision projector (F16)",
           "repository": "ggml-org/gemma-3-4b-it-GGUF",
           "revision": "d0976223747697cb51e056d85c532013931fe52e",
@@ -3596,6 +3597,7 @@
           "role": "mmproj",
           "additionalRoles": [],
           "intoVariantFolder": false,
+          "besideVariantFolder": false,
           "label": "Vision projector (Q8_0)",
           "repository": "ggml-org/SmolVLM-256M-Instruct-GGUF",
           "revision": "b9e4379657e1450d04d02eec8e345667265b0a00",
@@ -3708,6 +3710,7 @@
           "role": "mmproj",
           "additionalRoles": [],
           "intoVariantFolder": false,
+          "besideVariantFolder": false,
           "label": "Vision projector (F16)",
           "repository": "LiquidAI/LFM2-VL-450M-GGUF",
           "revision": "7cf9679aa137039135e342aa77014f7b5f2bef73",
@@ -3821,6 +3824,7 @@
           "role": "mmproj",
           "additionalRoles": [],
           "intoVariantFolder": false,
+          "besideVariantFolder": false,
           "label": "Vision projector (F16)",
           "repository": "LiquidAI/LFM3-VL-2B-GGUF",
           "revision": "1add221a5ea6c047fcf1eaaf2d247939d7cf8849",
@@ -3911,6 +3915,7 @@
           "role": "mmproj",
           "additionalRoles": [],
           "intoVariantFolder": false,
+          "besideVariantFolder": false,
           "label": "Vision projector (F16)",
           "repository": "ggml-org/Kimi-VL-A3B-Thinking-2506-GGUF",
           "revision": "e7dcd093335f922a057772febc7ab27eda985b40",
@@ -4000,6 +4005,7 @@
           "role": "mmproj",
           "additionalRoles": [],
           "intoVariantFolder": false,
+          "besideVariantFolder": false,
           "label": "Vision projector (F16)",
           "repository": "ggml-org/InternVL3-1B-Instruct-GGUF",
           "revision": "c622c04f3b46dc8ef733ca64ffb25a800c4041cc",
@@ -4117,6 +4123,7 @@
           "role": "mmproj",
           "additionalRoles": [],
           "intoVariantFolder": false,
+          "besideVariantFolder": false,
           "label": "Vision projector (F16)",
           "repository": "unsloth/InternVL3-38B-Instruct-GGUF",
           "revision": "e9279cbbc087b1d1fb1a68ad0d138f12316bc16a",
@@ -4206,6 +4213,7 @@
           "role": "mmproj",
           "additionalRoles": [],
           "intoVariantFolder": false,
+          "besideVariantFolder": false,
           "label": "Vision projector (F16)",
           "repository": "unsloth/InternVL3-78B-Instruct-GGUF",
           "revision": "492a19cbeddfc431b754baf4243709029058de3a",
@@ -4302,6 +4310,7 @@
           "role": "mmproj",
           "additionalRoles": [],
           "intoVariantFolder": false,
+          "besideVariantFolder": false,
           "label": "Vision projector (F16)",
           "repository": "ggml-org/Llama-4-Scout-17B-16E-Instruct-GGUF",
           "revision": "42675345da11ade9203a5187595da7b74d4ff2ac",
@@ -4393,6 +4402,7 @@
           "role": "mmproj",
           "additionalRoles": [],
           "intoVariantFolder": false,
+          "besideVariantFolder": false,
           "label": "Vision projector (BF16)",
           "repository": "bartowski/OpenGVLab_InternVL3_5-1B-GGUF",
           "revision": "71d4c57364341da8c1768fcad62f581e52e47c9e",
@@ -4482,6 +4492,7 @@
           "role": "mmproj",
           "additionalRoles": [],
           "intoVariantFolder": false,
+          "besideVariantFolder": false,
           "label": "Vision projector (BF16)",
           "repository": "bartowski/OpenGVLab_InternVL3_5-2B-GGUF",
           "revision": "09023986543a68f5caaa389f64b0e0256fe22565",
@@ -4571,6 +4582,7 @@
           "role": "mmproj",
           "additionalRoles": [],
           "intoVariantFolder": false,
+          "besideVariantFolder": false,
           "label": "Vision projector (F16)",
           "repository": "ggml-org/InternVL2_5-1B-GGUF",
           "revision": "d77253530c9a27486a28800afaf6ff5576c0bf17",
@@ -4660,6 +4672,7 @@
           "role": "mmproj",
           "additionalRoles": [],
           "intoVariantFolder": false,
+          "besideVariantFolder": false,
           "label": "Vision projector (F16)",
           "repository": "ggml-org/InternVL2_5-4B-GGUF",
           "revision": "07fad7cf9d2e4c23875862e82a96cb23aa00fd19",
@@ -4807,6 +4820,7 @@
           "role": "mmproj",
           "additionalRoles": [],
           "intoVariantFolder": false,
+          "besideVariantFolder": false,
           "label": "Vision projector (F16)",
           "repository": "openbmb/MiniCPM-V-4.6-gguf",
           "revision": "ac0c3e0252360919973176bf63a2dbffdc67d6bd",
@@ -4953,6 +4967,7 @@
           "role": "mmproj",
           "additionalRoles": [],
           "intoVariantFolder": false,
+          "besideVariantFolder": false,
           "label": "Vision projector (BF16)",
           "repository": "openbmb/MiniCPM-V-4.7-1B-gguf",
           "revision": "e81247fa2eac0d99e43aeac55da199221959af15",
@@ -10665,6 +10680,7 @@
           "role": "mmproj",
           "additionalRoles": [],
           "intoVariantFolder": false,
+          "besideVariantFolder": false,
           "label": "Vision projector (BF16)",
           "repository": "mistralai/Ministral-3-3B-Instruct-2512-GGUF",
           "revision": "eb599d408350ea2bb60452cb86be7c7b2fc28227",
@@ -10753,6 +10769,7 @@
           "role": "mmproj",
           "additionalRoles": [],
           "intoVariantFolder": false,
+          "besideVariantFolder": false,
           "label": "Vision projector (F16)",
           "repository": "ggml-org/pixtral-12b-GGUF",
           "revision": "cba1ea4420bc2b4f15f50fdec59e30769880a63c",
@@ -15965,6 +15982,7 @@
           "role": "vocoder",
           "additionalRoles": [],
           "intoVariantFolder": false,
+          "besideVariantFolder": false,
           "label": "Descript Audio Codec 44.1 kHz",
           "repository": "descript/dac_44khz",
           "revision": "c1bc521685adf9cfe247bc39a5ca58917eda1ac4",
@@ -16522,6 +16540,7 @@
           "role": "vocoder",
           "additionalRoles": [],
           "intoVariantFolder": false,
+          "besideVariantFolder": false,
           "label": "SNAC 24 kHz codec",
           "repository": "hubertsiuzdak/snac_24khz",
           "revision": "d73ad176a12188fcf4f360ba3bf2c2fbbe8f58ec",
@@ -16635,6 +16654,7 @@
           "role": "vocoder",
           "additionalRoles": [],
           "intoVariantFolder": false,
+          "besideVariantFolder": false,
           "label": "WavTokenizer-Large-75 (F16)",
           "repository": "ggml-org/WavTokenizer",
           "revision": "0c97fdc098158ec9bf4e703cd5f81a5aa20520e6",
@@ -16812,6 +16832,7 @@
           "role": "vocoder",
           "additionalRoles": [],
           "intoVariantFolder": false,
+          "besideVariantFolder": false,
           "label": "Vocos mel 24 kHz",
           "repository": "charactr/vocos-mel-24khz",
           "revision": "0feb3fdd929bcd6649e0e7c5a688cf7dd012ef21",
@@ -17319,6 +17340,7 @@
           "role": "tiny-vae",
           "additionalRoles": [],
           "intoVariantFolder": false,
+          "besideVariantFolder": false,
           "label": "TAESD tiny autoencoder (previews, fast decode)",
           "repository": "madebyollin/taesd",
           "revision": "614f76814bbe30edbe2e627ace1c2234c81a2c0e",
@@ -17873,6 +17895,7 @@
           "role": "tiny-vae",
           "additionalRoles": [],
           "intoVariantFolder": false,
+          "besideVariantFolder": false,
           "label": "TAESDXL tiny autoencoder (previews, fast decode)",
           "repository": "madebyollin/taesdxl",
           "revision": "b20258aaef75ef61e659c1e0f14f251cf0ad153e",
@@ -18477,6 +18500,7 @@
           "role": "text-encoder",
           "additionalRoles": [],
           "intoVariantFolder": false,
+          "besideVariantFolder": false,
           "label": "CLIP-L text encoder",
           "repository": "comfyanonymous/flux_text_encoders",
           "revision": "6af2a98e3f615bdfa612fbd85da93d1ed5f69ef5",
@@ -18497,6 +18521,7 @@
           "role": "text-encoder-2",
           "additionalRoles": [],
           "intoVariantFolder": false,
+          "besideVariantFolder": false,
           "label": "T5-XXL encoder (Q8_0)",
           "repository": "city96/t5-v1_1-xxl-encoder-gguf",
           "revision": "005a6ea51a7d0b84d677b3e633bb52a8c85a83d9",
@@ -18517,6 +18542,7 @@
           "role": "vae",
           "additionalRoles": [],
           "intoVariantFolder": false,
+          "besideVariantFolder": false,
           "label": "FLUX VAE",
           "repository": "black-forest-labs/FLUX.1-schnell",
           "revision": "741f7c3ce8b383c54771c7003378a50191e9efe9",
@@ -18537,6 +18563,7 @@
           "role": "tiny-vae",
           "additionalRoles": [],
           "intoVariantFolder": false,
+          "besideVariantFolder": false,
           "label": "TAEF1 tiny autoencoder (previews, fast decode)",
           "repository": "madebyollin/taef1",
           "revision": "b1b2d00e9e440cfbf3dedb34266864da86016ceb",
@@ -18629,6 +18656,7 @@
           "role": "text-encoder",
           "additionalRoles": [],
           "intoVariantFolder": false,
+          "besideVariantFolder": false,
           "label": "CLIP-L text encoder",
           "repository": "comfyanonymous/flux_text_encoders",
           "revision": "6af2a98e3f615bdfa612fbd85da93d1ed5f69ef5",
@@ -18649,6 +18677,7 @@
           "role": "text-encoder-2",
           "additionalRoles": [],
           "intoVariantFolder": false,
+          "besideVariantFolder": false,
           "label": "T5-XXL encoder (Q8_0)",
           "repository": "city96/t5-v1_1-xxl-encoder-gguf",
           "revision": "005a6ea51a7d0b84d677b3e633bb52a8c85a83d9",
@@ -18669,6 +18698,7 @@
           "role": "vae",
           "additionalRoles": [],
           "intoVariantFolder": false,
+          "besideVariantFolder": false,
           "label": "FLUX VAE (from FLUX.1-schnell)",
           "repository": "black-forest-labs/FLUX.1-schnell",
           "revision": "741f7c3ce8b383c54771c7003378a50191e9efe9",
@@ -18758,6 +18788,7 @@
           "role": "text-encoder",
           "additionalRoles": [],
           "intoVariantFolder": false,
+          "besideVariantFolder": false,
           "label": "CLIP-L text encoder",
           "repository": "comfyanonymous/flux_text_encoders",
           "revision": "6af2a98e3f615bdfa612fbd85da93d1ed5f69ef5",
@@ -18778,6 +18809,7 @@
           "role": "text-encoder-2",
           "additionalRoles": [],
           "intoVariantFolder": false,
+          "besideVariantFolder": false,
           "label": "T5-XXL encoder (Q8_0)",
           "repository": "city96/t5-v1_1-xxl-encoder-gguf",
           "revision": "005a6ea51a7d0b84d677b3e633bb52a8c85a83d9",
@@ -18798,6 +18830,7 @@
           "role": "vae",
           "additionalRoles": [],
           "intoVariantFolder": false,
+          "besideVariantFolder": false,
           "label": "FLUX VAE (from FLUX.1-schnell)",
           "repository": "black-forest-labs/FLUX.1-schnell",
           "revision": "741f7c3ce8b383c54771c7003378a50191e9efe9",
@@ -18818,6 +18851,7 @@
           "role": "controlnet",
           "additionalRoles": [],
           "intoVariantFolder": false,
+          "besideVariantFolder": false,
           "label": "FLUX.1-dev ControlNet Canny (InstantX/FLUX.1-dev-Controlnet-Canny)",
           "repository": "InstantX/FLUX.1-dev-Controlnet-Canny",
           "revision": "e7cee4b2afa335bf8f913f2b044764b1a1b01881",
@@ -18913,6 +18947,7 @@
           "role": "text-encoder",
           "additionalRoles": [],
           "intoVariantFolder": false,
+          "besideVariantFolder": false,
           "label": "CLIP-L text encoder",
           "repository": "comfyanonymous/flux_text_encoders",
           "revision": "6af2a98e3f615bdfa612fbd85da93d1ed5f69ef5",
@@ -18933,6 +18968,7 @@
           "role": "text-encoder-2",
           "additionalRoles": [],
           "intoVariantFolder": false,
+          "besideVariantFolder": false,
           "label": "T5-XXL encoder (Q8_0)",
           "repository": "city96/t5-v1_1-xxl-encoder-gguf",
           "revision": "005a6ea51a7d0b84d677b3e633bb52a8c85a83d9",
@@ -18953,6 +18989,7 @@
           "role": "vae",
           "additionalRoles": [],
           "intoVariantFolder": false,
+          "besideVariantFolder": false,
           "label": "FLUX VAE (from FLUX.1-schnell)",
           "repository": "black-forest-labs/FLUX.1-schnell",
           "revision": "741f7c3ce8b383c54771c7003378a50191e9efe9",
@@ -19366,6 +19403,7 @@
           "role": "text-encoder",
           "additionalRoles": [],
           "intoVariantFolder": false,
+          "besideVariantFolder": false,
           "label": "CLIP-L text encoder",
           "repository": "adamo1139/stable-diffusion-3.5-medium-ungated",
           "revision": "1cb9becf522803da9d25c2713d1a82b41bc6198d",
@@ -19419,6 +19457,7 @@
           "role": "text-encoder-2",
           "additionalRoles": [],
           "intoVariantFolder": false,
+          "besideVariantFolder": false,
           "label": "CLIP-G text encoder",
           "repository": "adamo1139/stable-diffusion-3.5-medium-ungated",
           "revision": "1cb9becf522803da9d25c2713d1a82b41bc6198d",
@@ -19472,6 +19511,7 @@
           "role": "text-encoder-3",
           "additionalRoles": [],
           "intoVariantFolder": false,
+          "besideVariantFolder": false,
           "label": "T5-XXL encoder",
           "repository": "adamo1139/stable-diffusion-3.5-medium-ungated",
           "revision": "1cb9becf522803da9d25c2713d1a82b41bc6198d",
@@ -19536,6 +19576,7 @@
           "role": "vae",
           "additionalRoles": [],
           "intoVariantFolder": false,
+          "besideVariantFolder": false,
           "label": "SD3 VAE",
           "repository": "adamo1139/stable-diffusion-3.5-medium-ungated",
           "revision": "1cb9becf522803da9d25c2713d1a82b41bc6198d",
@@ -19567,6 +19608,7 @@
           "role": "tiny-vae",
           "additionalRoles": [],
           "intoVariantFolder": false,
+          "besideVariantFolder": false,
           "label": "TAESD3 tiny autoencoder (previews, fast decode)",
           "repository": "madebyollin/taesd3",
           "revision": "d58dcaccd2b36fcb7a6b9e93c1cc507acab5a778",
@@ -19658,6 +19700,7 @@
           "role": "text-encoder",
           "additionalRoles": [],
           "intoVariantFolder": false,
+          "besideVariantFolder": false,
           "label": "T5-XXL encoder (from FLUX.1-schnell)",
           "repository": "black-forest-labs/FLUX.1-schnell",
           "revision": "741f7c3ce8b383c54771c7003378a50191e9efe9",
@@ -19720,6 +19763,7 @@
           "role": "vae",
           "additionalRoles": [],
           "intoVariantFolder": false,
+          "besideVariantFolder": false,
           "label": "FLUX VAE",
           "repository": "black-forest-labs/FLUX.1-schnell",
           "revision": "741f7c3ce8b383c54771c7003378a50191e9efe9",
@@ -19816,6 +19860,7 @@
           "role": "text-encoder",
           "additionalRoles": [],
           "intoVariantFolder": false,
+          "besideVariantFolder": false,
           "label": "Qwen2.5-VL-7B text encoder (BF16)",
           "repository": "Qwen/Qwen-Image",
           "revision": "75e0b4be04f60ec59a75f475837eced720f823b6",
@@ -19903,6 +19948,7 @@
           "role": "vae",
           "additionalRoles": [],
           "intoVariantFolder": false,
+          "besideVariantFolder": false,
           "label": "Qwen-Image VAE",
           "repository": "Qwen/Qwen-Image",
           "revision": "75e0b4be04f60ec59a75f475837eced720f823b6",
@@ -20109,6 +20155,7 @@
           "role": "text-encoder",
           "additionalRoles": [],
           "intoVariantFolder": false,
+          "besideVariantFolder": false,
           "label": "Qwen3-4B text encoder (BF16)",
           "repository": "Tongyi-MAI/Z-Image-Turbo",
           "revision": "f332072aa78be7aecdf3ee76d5c247082da564a6",
@@ -20181,6 +20228,7 @@
           "role": "vae",
           "additionalRoles": [],
           "intoVariantFolder": false,
+          "besideVariantFolder": false,
           "label": "FLUX VAE",
           "repository": "Tongyi-MAI/Z-Image-Turbo",
           "revision": "f332072aa78be7aecdf3ee76d5c247082da564a6",
@@ -20277,6 +20325,7 @@
           "role": "text-encoder",
           "additionalRoles": [],
           "intoVariantFolder": false,
+          "besideVariantFolder": false,
           "label": "Qwen3-4B text encoder (BF16)",
           "repository": "Tongyi-MAI/Z-Image",
           "revision": "04cc4abb7c5069926f75c9bfde9ef43d49423021",
@@ -20349,6 +20398,7 @@
           "role": "vae",
           "additionalRoles": [],
           "intoVariantFolder": false,
+          "besideVariantFolder": false,
           "label": "VAE",
           "repository": "Tongyi-MAI/Z-Image",
           "revision": "04cc4abb7c5069926f75c9bfde9ef43d49423021",
@@ -20445,6 +20495,7 @@
           "role": "text-encoder",
           "additionalRoles": [],
           "intoVariantFolder": false,
+          "besideVariantFolder": false,
           "label": "Text encoder (Mistral Small 3.2 24B, Q8_0 GGUF)",
           "repository": "unsloth/Mistral-Small-3.2-24B-Instruct-2506-GGUF",
           "revision": "b750ec2299225e492f1bd27cab88a0a595fa848f",
@@ -20465,6 +20516,7 @@
           "role": "vae",
           "additionalRoles": [],
           "intoVariantFolder": false,
+          "besideVariantFolder": false,
           "label": "VAE",
           "repository": "black-forest-labs/FLUX.2-dev",
           "revision": "26afe3a78bb242c0a8bb181dcc8937bb16e5c66c",
@@ -20565,6 +20617,7 @@
           "role": "text-encoder",
           "additionalRoles": [],
           "intoVariantFolder": false,
+          "besideVariantFolder": false,
           "label": "Text encoder (pipeline folder, BF16)",
           "repository": "black-forest-labs/FLUX.2-klein-4B",
           "revision": "e7b7dc27f91deacad38e78976d1f2b499d76a294",
@@ -20647,6 +20700,7 @@
           "role": "vae",
           "additionalRoles": [],
           "intoVariantFolder": false,
+          "besideVariantFolder": false,
           "label": "VAE",
           "repository": "black-forest-labs/FLUX.2-klein-4B",
           "revision": "e7b7dc27f91deacad38e78976d1f2b499d76a294",
@@ -20743,6 +20797,7 @@
           "role": "text-encoder",
           "additionalRoles": [],
           "intoVariantFolder": false,
+          "besideVariantFolder": false,
           "label": "Qwen3-8B text encoder (pipeline folder, BF16)",
           "repository": "unsloth/FLUX.2-klein-9B",
           "revision": "455f1273c2f08f1fc93d725c2e6f1d7fc681cd94",
@@ -20835,6 +20890,7 @@
           "role": "vae",
           "additionalRoles": [],
           "intoVariantFolder": false,
+          "besideVariantFolder": false,
           "label": "VAE",
           "repository": "unsloth/FLUX.2-klein-9B",
           "revision": "455f1273c2f08f1fc93d725c2e6f1d7fc681cd94",
@@ -20932,6 +20988,7 @@
           "role": "text-encoder",
           "additionalRoles": [],
           "intoVariantFolder": false,
+          "besideVariantFolder": false,
           "label": "Text encoder (pipeline folder, BF16)",
           "repository": "black-forest-labs/FLUX.2-klein-4B",
           "revision": "e7b7dc27f91deacad38e78976d1f2b499d76a294",
@@ -21014,6 +21071,7 @@
           "role": "vae",
           "additionalRoles": [],
           "intoVariantFolder": false,
+          "besideVariantFolder": false,
           "label": "VAE",
           "repository": "black-forest-labs/FLUX.2-klein-4B",
           "revision": "e7b7dc27f91deacad38e78976d1f2b499d76a294",
@@ -21110,6 +21168,7 @@
           "role": "text-encoder",
           "additionalRoles": [],
           "intoVariantFolder": false,
+          "besideVariantFolder": false,
           "label": "Text encoder (pipeline folder, BF16)",
           "repository": "Qwen/Qwen-Image-2.1",
           "revision": "d26bb61231c349cf6b7896fa83353113880e1ba3",
@@ -21212,6 +21271,7 @@
           "role": "vae",
           "additionalRoles": [],
           "intoVariantFolder": false,
+          "besideVariantFolder": false,
           "label": "VAE",
           "repository": "Qwen/Qwen-Image-2.1",
           "revision": "d26bb61231c349cf6b7896fa83353113880e1ba3",
@@ -21309,6 +21369,7 @@
           "role": "text-encoder",
           "additionalRoles": [],
           "intoVariantFolder": false,
+          "besideVariantFolder": false,
           "label": "Text encoder (pipeline folder, BF16)",
           "repository": "Qwen/Qwen-Image-2.1",
           "revision": "d26bb61231c349cf6b7896fa83353113880e1ba3",
@@ -21411,6 +21472,7 @@
           "role": "vae",
           "additionalRoles": [],
           "intoVariantFolder": false,
+          "besideVariantFolder": false,
           "label": "VAE",
           "repository": "Qwen/Qwen-Image-2.1",
           "revision": "d26bb61231c349cf6b7896fa83353113880e1ba3",
@@ -21508,6 +21570,7 @@
           "role": "text-encoder",
           "additionalRoles": [],
           "intoVariantFolder": false,
+          "besideVariantFolder": false,
           "label": "Qwen3-VL-4B text encoder (pipeline folder)",
           "repository": "unsloth/Krea-2-Turbo",
           "revision": "2489d0f4cb200616c0b5410f96f64d8fdc611b06",
@@ -21555,6 +21618,7 @@
           "role": "vae",
           "additionalRoles": [],
           "intoVariantFolder": false,
+          "besideVariantFolder": false,
           "label": "Qwen-Image VAE",
           "repository": "unsloth/Krea-2-Turbo",
           "revision": "2489d0f4cb200616c0b5410f96f64d8fdc611b06",
@@ -22254,6 +22318,7 @@
           "role": "text-encoder",
           "additionalRoles": [],
           "intoVariantFolder": false,
+          "besideVariantFolder": false,
           "label": "Qwen2.5-VL-7B text encoder (BF16)",
           "repository": "Qwen/Qwen-Image",
           "revision": "75e0b4be04f60ec59a75f475837eced720f823b6",
@@ -22341,6 +22406,7 @@
           "role": "vae",
           "additionalRoles": [],
           "intoVariantFolder": false,
+          "besideVariantFolder": false,
           "label": "Qwen-Image VAE",
           "repository": "Qwen/Qwen-Image",
           "revision": "75e0b4be04f60ec59a75f475837eced720f823b6",
@@ -28615,6 +28681,7 @@
           "role": "vae",
           "additionalRoles": [],
           "intoVariantFolder": false,
+          "besideVariantFolder": false,
           "label": "LTX-Video 0.9.8 VAE (stand-alone file)",
           "repository": "QuantStack/LTXV-13B-0.9.8-distilled-GGUF",
           "revision": "78b86e5a8fb04a3867296a35b83bf1d5c62927c4",
@@ -28635,6 +28702,7 @@
           "role": "text-encoder",
           "additionalRoles": [],
           "intoVariantFolder": false,
+          "besideVariantFolder": false,
           "label": "T5-XXL encoder and tokenizer (LTX-Video pipeline folder subset)",
           "repository": "Lightricks/LTX-Video",
           "revision": "8984fa25007f376c1a299016d0957a37a2f797bb",
@@ -28794,6 +28862,7 @@
             "vae"
           ],
           "intoVariantFolder": false,
+          "besideVariantFolder": false,
           "label": "Wan 2.2 umT5 text encoder and VAE (pipeline folder)",
           "repository": "Wan-AI/Wan2.2-TI2V-5B-Diffusers",
           "revision": "b8fff7315c768468a5333511427288870b2e9635",
@@ -28947,6 +29016,7 @@
           "role": "transformer-2",
           "additionalRoles": [],
           "intoVariantFolder": false,
+          "besideVariantFolder": false,
           "label": "Low-noise expert (Q4_K_M)",
           "repository": "QuantStack/Wan2.2-T2V-A14B-GGUF",
           "revision": "73eafba53a1a8f29254e4c77f92e74ea27d7cd6f",
@@ -28969,6 +29039,7 @@
             "vae"
           ],
           "intoVariantFolder": false,
+          "besideVariantFolder": false,
           "label": "Wan 2.1 umT5 text encoder and VAE (pipeline folder)",
           "repository": "Wan-AI/Wan2.1-T2V-1.3B-Diffusers",
           "revision": "0fad780a534b6463e45facd96134c9f345acfa5b",
@@ -29134,6 +29205,7 @@
             "vae"
           ],
           "intoVariantFolder": false,
+          "besideVariantFolder": false,
           "label": "Wan 2.1 umT5 text encoder and VAE (pipeline folder)",
           "repository": "Wan-AI/Wan2.1-T2V-1.3B-Diffusers",
           "revision": "0fad780a534b6463e45facd96134c9f345acfa5b",
@@ -29234,6 +29306,7 @@
           "role": "image-encoder",
           "additionalRoles": [],
           "intoVariantFolder": false,
+          "besideVariantFolder": false,
           "label": "CLIP-H image encoder (pipeline folder)",
           "repository": "Wan-AI/Wan2.1-I2V-14B-480P-Diffusers",
           "revision": "b184e23a8a16b20f108f727c902e769e873ffc73",
@@ -29361,6 +29434,7 @@
             "vae"
           ],
           "intoVariantFolder": false,
+          "besideVariantFolder": false,
           "label": "Wan 2.1 umT5 text encoder and VAE (pipeline folder)",
           "repository": "Wan-AI/Wan2.1-T2V-1.3B-Diffusers",
           "revision": "0fad780a534b6463e45facd96134c9f345acfa5b",
@@ -29461,6 +29535,7 @@
           "role": "image-encoder",
           "additionalRoles": [],
           "intoVariantFolder": false,
+          "besideVariantFolder": false,
           "label": "CLIP-H image encoder (pipeline folder)",
           "repository": "Wan-AI/Wan2.1-FLF2V-14B-720P-diffusers",
           "revision": "17c30769b1e0b5dcaa1799b117bf20a9c31f59d7",
@@ -29616,6 +29691,7 @@
           "role": "transformer-2",
           "additionalRoles": [],
           "intoVariantFolder": false,
+          "besideVariantFolder": false,
           "label": "Low-noise expert (Q4_K_M)",
           "repository": "QuantStack/Wan2.2-I2V-A14B-GGUF",
           "revision": "6c6717459277b9cd1f72579d78a0fd62a79e57dc",
@@ -29638,6 +29714,7 @@
             "vae"
           ],
           "intoVariantFolder": false,
+          "besideVariantFolder": false,
           "label": "Wan 2.1 umT5 text encoder and VAE (pipeline folder)",
           "repository": "Wan-AI/Wan2.1-T2V-1.3B-Diffusers",
           "revision": "0fad780a534b6463e45facd96134c9f345acfa5b",
@@ -29804,6 +29881,7 @@
             "vae"
           ],
           "intoVariantFolder": false,
+          "besideVariantFolder": false,
           "label": "Llama and CLIP text encoders and VAE (pipeline folder without its transformer)",
           "repository": "hunyuanvideo-community/HunyuanVideo",
           "revision": "e8c2aaa66fe3742a32c11a6766aecbf07c56e773",
@@ -31095,6 +31173,7 @@
           "role": "mmproj",
           "additionalRoles": [],
           "intoVariantFolder": false,
+          "besideVariantFolder": false,
           "label": "Vision projector (F16)",
           "repository": "unsloth/Qwen3.5-4B-GGUF",
           "revision": "e87f176479d0855a907a41277aca2f8ee7a09523",
@@ -31182,6 +31261,7 @@
           "role": "mmproj",
           "additionalRoles": [],
           "intoVariantFolder": false,
+          "besideVariantFolder": false,
           "label": "Vision projector (F16)",
           "repository": "unsloth/Qwen3.5-9B-GGUF",
           "revision": "3885219b6810b007914f3a7950a8d1b469d598a5",
@@ -32025,6 +32105,7 @@
           "role": "mmproj",
           "additionalRoles": [],
           "intoVariantFolder": false,
+          "besideVariantFolder": false,
           "label": "Vision projector (F16)",
           "repository": "unsloth/Qwen3.5-122B-A10B-GGUF",
           "revision": "51eab4d59d53f573fb9206cb3ce613f1d0aa392b",
@@ -32116,6 +32197,7 @@
           "role": "mmproj",
           "additionalRoles": [],
           "intoVariantFolder": false,
+          "besideVariantFolder": false,
           "label": "Vision projector (F16)",
           "repository": "bartowski/NousResearch_Arete-27B-GGUF",
           "revision": "9762c8502a79bd2b8634735d75f426b9febe092c",
@@ -32316,6 +32398,7 @@
           "role": "mmproj",
           "additionalRoles": [],
           "intoVariantFolder": false,
+          "besideVariantFolder": false,
           "label": "Vision projector (F16)",
           "repository": "unsloth/gemma-4-31B-it-GGUF",
           "revision": "c1ac76e99d5513b141e8adde7288b85c3f9c32ec",
@@ -34651,6 +34734,7 @@
           "role": "text-encoder",
           "additionalRoles": [],
           "intoVariantFolder": false,
+          "besideVariantFolder": false,
           "label": "Qwen2.5-VL-7B text encoder with its vision tower (BF16)",
           "repository": "Qwen/Qwen-Image-Edit-2511",
           "revision": "6f3ccc0b56e431dc6a0c2b2039706d7d26f22cb9",
@@ -34738,6 +34822,7 @@
           "role": "vae",
           "additionalRoles": [],
           "intoVariantFolder": false,
+          "besideVariantFolder": false,
           "label": "Qwen-Image VAE",
           "repository": "Qwen/Qwen-Image-Edit-2511",
           "revision": "6f3ccc0b56e431dc6a0c2b2039706d7d26f22cb9",
@@ -35277,7 +35362,7 @@
           "cells": {
             "repositories": "Qwen/Qwen2.5-Omni-3B",
             "formats": "safetensors (BF16)",
-            "verification": "prompt, M-RoPE positions, audio rows and greedy answers identical to transformers on jfk.wav (11 s and 44 s); tiny Qwen2.5-Omni with an image + audio turn vs transformers",
+            "verification": "prompt, M-RoPE positions, audio rows and greedy answers identical to transformers on jfk.wav (11 s and 44 s); tiny Qwen2.5-Omni with an image \u002B audio turn vs transformers",
             "notes": "thinker only (audio and image input); speech output (talker / token2wav, #870) and video input are not supported"
           }
         }
@@ -35656,6 +35741,7 @@
           "role": "text-recognizer",
           "additionalRoles": [],
           "intoVariantFolder": false,
+          "besideVariantFolder": false,
           "label": "PP-OCRv5 mobile recognizer",
           "repository": "PaddlePaddle/PP-OCRv5_mobile_rec_safetensors",
           "revision": "485a9a9781535ad477de3b1eea5f96a2e7300d8d",
@@ -35688,6 +35774,7 @@
           "role": "text-line-orientation",
           "additionalRoles": [],
           "intoVariantFolder": false,
+          "besideVariantFolder": false,
           "label": "PP-LCNet x1.0 text-line orientation classifier",
           "repository": "PaddlePaddle/PP-LCNet_x1_0_textline_ori_safetensors",
           "revision": "9f1b0e272ba4e5d89aef7cf52998c6646862c5a7",
@@ -36207,6 +36294,7 @@
           "role": "text-recognizer",
           "additionalRoles": [],
           "intoVariantFolder": false,
+          "besideVariantFolder": false,
           "label": "PP-OCRv5 server recognizer",
           "repository": "PaddlePaddle/PP-OCRv5_server_rec_safetensors",
           "revision": "542979d7cc3791732bb12af35313a6840952d79f",
@@ -36442,6 +36530,7 @@
           "role": "vocoder",
           "additionalRoles": [],
           "intoVariantFolder": true,
+          "besideVariantFolder": false,
           "label": "Audio tokenizer (Higgs Audio v2, from k2-fsa/OmniVoice)",
           "repository": "k2-fsa/OmniVoice",
           "revision": "c5fdb5ccb189668d56333f77ba2629f4cd7535f4",
@@ -36574,6 +36663,7 @@
           "role": "vocoder",
           "additionalRoles": [],
           "intoVariantFolder": true,
+          "besideVariantFolder": false,
           "label": "Audio tokenizer (Higgs Audio v2, from k2-fsa/OmniVoice)",
           "repository": "k2-fsa/OmniVoice",
           "revision": "c5fdb5ccb189668d56333f77ba2629f4cd7535f4",
@@ -37739,6 +37829,7 @@
           "role": "text-encoder",
           "additionalRoles": [],
           "intoVariantFolder": true,
+          "besideVariantFolder": false,
           "label": "SeedVR2 text embeddings (official, from the 3B repository)",
           "repository": "ByteDance-Seed/SeedVR2-3B",
           "revision": "37255ff8cccfb01071b87f635a5948ca8d53117c",
@@ -37960,6 +38051,7 @@
           "role": "controlnet",
           "additionalRoles": [],
           "intoVariantFolder": false,
+          "besideVariantFolder": false,
           "label": "ControlNet v1.1 Canny (lllyasviel/control_v11p_sd15_canny)",
           "repository": "lllyasviel/control_v11p_sd15_canny",
           "revision": "115a470d547982438f70198e353a921996e2e819",
@@ -38175,6 +38267,7 @@
           "role": "controlnet",
           "additionalRoles": [],
           "intoVariantFolder": false,
+          "besideVariantFolder": false,
           "label": "ControlNet Canny SDXL 1.0 (fp16)",
           "repository": "diffusers/controlnet-canny-sdxl-1.0",
           "revision": "eb115a19a10d14909256db740ed109532ab1483c",
@@ -43299,6 +43392,406 @@
             "model": "WikiNEuRal multilingual NER",
             "repositories": "Babelscape/wikineural-multilingual-ner",
             "task": "token classification (NER: PER, ORG, LOC, MISC)"
+          }
+        }
+      ]
+    },
+    {
+      "id": "gliner-small-v2.1",
+      "name": "GLiNER small v2.1",
+      "kind": "entity-extraction",
+      "family": "GLiNER",
+      "architecture": "gliner",
+      "level": "verified",
+      "license": "apache-2.0",
+      "gated": false,
+      "publisher": {
+        "name": "Urchade Zaratiana",
+        "countryOfOrigin": "FR",
+        "url": "https://huggingface.co/urchade"
+      },
+      "tags": [],
+      "variants": [
+        {
+          "id": "f32-pytorch",
+          "label": "F32 PyTorch",
+          "format": "pytorch",
+          "quantization": "F32",
+          "recommended": true,
+          "memoryBytes": 1104903253,
+          "companions": [
+            "deberta-v3-small"
+          ],
+          "repository": "urchade/gliner_small-v2.1",
+          "revision": "4e091416cf7c3481db542c2a3d26156916f3a47f",
+          "include": [
+            "gliner_config.json",
+            "pytorch_model.bin"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "gliner_config.json",
+              "size": 477,
+              "gitOid": "73604af13aafe5722fb9d9edda94b8e9cd417d81"
+            },
+            {
+              "path": "pytorch_model.bin",
+              "size": 610652234,
+              "sha256": "1d4e83e4e4ae4ae0a4fbc81a32ee6de480fb341650d73e808088bb2800312de4"
+            }
+          ]
+        }
+      ],
+      "companions": [
+        {
+          "id": "deberta-v3-small",
+          "role": "text-encoder",
+          "additionalRoles": [],
+          "intoVariantFolder": false,
+          "besideVariantFolder": true,
+          "label": "deberta-v3-small config and tokenizer (the backbone\u0027s; the release has none)",
+          "repository": "microsoft/deberta-v3-small",
+          "revision": "a36c739020e01763fe789b4b85e2df55d6180012",
+          "include": [
+            "config.json",
+            "spm.model"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "config.json",
+              "size": 578,
+              "gitOid": "2d87b358d3c6430b530c793f80aaf091c6dac170"
+            },
+            {
+              "path": "spm.model",
+              "size": 2464616,
+              "sha256": "c679fbf93643d19aab7ee10c0b99e460bdbc02fedf34b92b05af343b4af586fd"
+            }
+          ]
+        }
+      ],
+      "verification": {
+        "reference": "gliner",
+        "summary": "6 texts (English, German, an empty result) x 1-5 entity types: prompt ids and word rows identical, span logits within 1.2e-6 of the largest on the CPU; predict_entities at thresholds 0.5 / 0.3, flat and nested: the same spans and labels, scores within 1e-4",
+        "providers": [
+          "CPU"
+        ],
+        "date": "2026-12-02",
+        "tests": [
+          "GlinerTests.Prompt_tokens_and_span_logits_match_gliner",
+          "GlinerTests.Entities_match_predict_entities"
+        ]
+      },
+      "notes": "Zero-shot entity extraction (span mode markerV0 on a deberta-v3-small backbone): the caller names the entity types (IEntityExtractor, /v1/classify/entities, Studio\u0027s Classify page). The backbone\u0027s config.json and spm.model install as a folder beside the model, where the importer looks for them.",
+      "doc": [
+        {
+          "section": "1.6",
+          "cells": {
+            "model": "GLiNER small v2.1",
+            "repositories": "urchade/gliner_small-v2.1",
+            "task": "zero-shot entity extraction (any entity types)"
+          }
+        }
+      ]
+    },
+    {
+      "id": "gliner-medium-v2.1",
+      "name": "GLiNER medium v2.1",
+      "kind": "entity-extraction",
+      "family": "GLiNER",
+      "architecture": "gliner",
+      "level": "verified",
+      "license": "apache-2.0",
+      "gated": false,
+      "publisher": {
+        "name": "Urchade Zaratiana",
+        "countryOfOrigin": "FR",
+        "url": "https://huggingface.co/urchade"
+      },
+      "tags": [],
+      "variants": [
+        {
+          "id": "f32-safetensors",
+          "label": "F32 safetensors",
+          "format": "safetensors",
+          "quantization": "F32",
+          "recommended": true,
+          "memoryBytes": 1300499234,
+          "companions": [
+            "deberta-v3-base"
+          ],
+          "repository": "urchade/gliner_medium-v2.1",
+          "revision": "40ec419335d09393f298636f471328b722c6da9e",
+          "include": [
+            "gliner_config.json",
+            "model.safetensors"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "gliner_config.json",
+              "size": 476,
+              "gitOid": "e79565cc6e4eaaafe0dc4ab020d5eb37c324b8e8"
+            },
+            {
+              "path": "model.safetensors",
+              "size": 780735696,
+              "sha256": "922214c0c60f7835bb5c00f52ad1769d38518d5183f85de7bc03893a8403c023"
+            }
+          ]
+        }
+      ],
+      "companions": [
+        {
+          "id": "deberta-v3-base",
+          "role": "text-encoder",
+          "additionalRoles": [],
+          "intoVariantFolder": false,
+          "besideVariantFolder": true,
+          "label": "deberta-v3-base config and tokenizer (the backbone\u0027s; the release has none)",
+          "repository": "microsoft/deberta-v3-base",
+          "revision": "8ccc9b6f36199bec6961081d44eb72fb3f7353f3",
+          "include": [
+            "config.json",
+            "spm.model"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "config.json",
+              "size": 579,
+              "gitOid": "904b7ba900060d5ff61289fb29bee393189716c7"
+            },
+            {
+              "path": "spm.model",
+              "size": 2464616,
+              "sha256": "c679fbf93643d19aab7ee10c0b99e460bdbc02fedf34b92b05af343b4af586fd"
+            }
+          ]
+        }
+      ],
+      "verification": {
+        "reference": "gliner",
+        "summary": "6 texts (English, German, an empty result) x 1-5 entity types: prompt ids and word rows identical, span logits within 2.0e-6 of the largest on the CPU; predict_entities at thresholds 0.5 / 0.3, flat and nested: the same spans and labels, scores within 1e-4",
+        "providers": [
+          "CPU"
+        ],
+        "date": "2026-12-02",
+        "tests": [
+          "GlinerTests.Prompt_tokens_and_span_logits_match_gliner",
+          "GlinerTests.Entities_match_predict_entities"
+        ]
+      },
+      "notes": "Zero-shot entity extraction (span mode markerV0 on a deberta-v3-base backbone): the caller names the entity types (IEntityExtractor, /v1/classify/entities, Studio\u0027s Classify page). The backbone\u0027s config.json and spm.model install as a folder beside the model, where the importer looks for them.",
+      "doc": [
+        {
+          "section": "1.6",
+          "cells": {
+            "model": "GLiNER medium v2.1",
+            "repositories": "urchade/gliner_medium-v2.1",
+            "task": "zero-shot entity extraction (any entity types)"
+          }
+        }
+      ]
+    },
+    {
+      "id": "gliner-large-v2.1",
+      "name": "GLiNER large v2.1",
+      "kind": "entity-extraction",
+      "family": "GLiNER",
+      "architecture": "gliner",
+      "level": "verified",
+      "license": "apache-2.0",
+      "gated": false,
+      "publisher": {
+        "name": "Urchade Zaratiana",
+        "countryOfOrigin": "FR",
+        "url": "https://huggingface.co/urchade"
+      },
+      "tags": [],
+      "variants": [
+        {
+          "id": "f32-pytorch",
+          "label": "F32 PyTorch",
+          "format": "pytorch",
+          "quantization": "F32",
+          "recommended": true,
+          "memoryBytes": 2452004421,
+          "companions": [
+            "deberta-v3-large"
+          ],
+          "repository": "urchade/gliner_large-v2.1",
+          "revision": "abd49a1f1ebc12af1be84d06f6848221cf96dcad",
+          "include": [
+            "gliner_config.json",
+            "pytorch_model.bin"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "gliner_config.json",
+              "size": 477,
+              "gitOid": "31d725ce8864f8c45f71f955f3fce0c18e66eaef"
+            },
+            {
+              "path": "pytorch_model.bin",
+              "size": 1782044554,
+              "sha256": "1bf014f5849eb38bcb7b1c95c539b2b0289beff96920b65c2cbfe6db5e9330aa"
+            }
+          ]
+        }
+      ],
+      "companions": [
+        {
+          "id": "deberta-v3-large",
+          "role": "text-encoder",
+          "additionalRoles": [],
+          "intoVariantFolder": false,
+          "besideVariantFolder": true,
+          "label": "deberta-v3-large config and tokenizer (the backbone\u0027s; the release has none)",
+          "repository": "microsoft/deberta-v3-large",
+          "revision": "64a8c8eab3e352a784c658aef62be1662607476f",
+          "include": [
+            "config.json",
+            "spm.model"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "config.json",
+              "size": 580,
+              "gitOid": "9d95ab0632a030f501c2e15336123041c556b8a7"
+            },
+            {
+              "path": "spm.model",
+              "size": 2464616,
+              "sha256": "c679fbf93643d19aab7ee10c0b99e460bdbc02fedf34b92b05af343b4af586fd"
+            }
+          ]
+        }
+      ],
+      "verification": {
+        "reference": "gliner",
+        "summary": "6 texts (English, German, an empty result) x 1-5 entity types: prompt ids and word rows identical, span logits within 1.7e-6 of the largest on the CPU; predict_entities at thresholds 0.5 / 0.3, flat and nested: the same spans and labels, scores within 1e-4",
+        "providers": [
+          "CPU"
+        ],
+        "date": "2026-12-02",
+        "tests": [
+          "GlinerTests.Prompt_tokens_and_span_logits_match_gliner",
+          "GlinerTests.Entities_match_predict_entities"
+        ]
+      },
+      "notes": "Zero-shot entity extraction (span mode markerV0 on a deberta-v3-large backbone): the caller names the entity types (IEntityExtractor, /v1/classify/entities, Studio\u0027s Classify page). The backbone\u0027s config.json and spm.model install as a folder beside the model, where the importer looks for them.",
+      "doc": [
+        {
+          "section": "1.6",
+          "cells": {
+            "model": "GLiNER large v2.1",
+            "repositories": "urchade/gliner_large-v2.1",
+            "task": "zero-shot entity extraction (any entity types)"
+          }
+        }
+      ]
+    },
+    {
+      "id": "gliner-multi-v2.1",
+      "name": "GLiNER multi v2.1",
+      "kind": "entity-extraction",
+      "family": "GLiNER",
+      "architecture": "gliner",
+      "level": "verified",
+      "license": "apache-2.0",
+      "gated": false,
+      "publisher": {
+        "name": "Urchade Zaratiana",
+        "countryOfOrigin": "FR",
+        "url": "https://huggingface.co/urchade"
+      },
+      "tags": [],
+      "variants": [
+        {
+          "id": "f32-safetensors",
+          "label": "F32 safetensors",
+          "format": "safetensors",
+          "quantization": "F32",
+          "recommended": true,
+          "memoryBytes": 1731857812,
+          "companions": [
+            "mdeberta-v3-base"
+          ],
+          "repository": "urchade/gliner_multi-v2.1",
+          "revision": "443d26d654e0324125a96bebd8e796c14ff2efe6",
+          "include": [
+            "gliner_config.json",
+            "model.safetensors"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "gliner_config.json",
+              "size": 477,
+              "gitOid": "14208dbcb18a70d9e1c65b251b08fc6df0408931"
+            },
+            {
+              "path": "model.safetensors",
+              "size": 1155830112,
+              "sha256": "2100142f31627531497850659dcb3821c99d5e71c08a8e01a98e4b11ef32a199"
+            }
+          ]
+        }
+      ],
+      "companions": [
+        {
+          "id": "mdeberta-v3-base",
+          "role": "text-encoder",
+          "additionalRoles": [],
+          "intoVariantFolder": false,
+          "besideVariantFolder": true,
+          "label": "mdeberta-v3-base config and tokenizer (the backbone\u0027s; the release has none)",
+          "repository": "microsoft/mdeberta-v3-base",
+          "revision": "a0484667b22365f84929a935b5e50a51f71f159d",
+          "include": [
+            "config.json",
+            "spm.model"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "config.json",
+              "size": 579,
+              "gitOid": "27b905d788d20826414d27ce9fa9765623e38ea7"
+            },
+            {
+              "path": "spm.model",
+              "size": 4305025,
+              "sha256": "13c8d666d62a7bc4ac8f040aab68e942c861f93303156cc28f5c7e885d86d6e3"
+            }
+          ]
+        }
+      ],
+      "verification": {
+        "reference": "gliner",
+        "summary": "6 texts (English, German, an empty result) x 1-5 entity types: prompt ids and word rows identical, span logits within 1.5e-5 of the largest on the CPU; predict_entities at thresholds 0.5 / 0.3, flat and nested: the same spans and labels, scores within 1e-4",
+        "providers": [
+          "CPU"
+        ],
+        "date": "2026-12-02",
+        "tests": [
+          "GlinerTests.Prompt_tokens_and_span_logits_match_gliner",
+          "GlinerTests.Entities_match_predict_entities"
+        ]
+      },
+      "notes": "Zero-shot entity extraction (span mode markerV0 on a mdeberta-v3-base backbone): the caller names the entity types (IEntityExtractor, /v1/classify/entities, Studio\u0027s Classify page). The backbone\u0027s config.json and spm.model install as a folder beside the model, where the importer looks for them. Multilingual (mDeBERTa-v3).",
+      "doc": [
+        {
+          "section": "1.6",
+          "cells": {
+            "model": "GLiNER multi v2.1",
+            "repositories": "urchade/gliner_multi-v2.1",
+            "task": "zero-shot entity extraction (any entity types, multilingual)"
           }
         }
       ]

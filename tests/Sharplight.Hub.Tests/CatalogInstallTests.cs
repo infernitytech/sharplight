@@ -157,6 +157,61 @@ public sealed class CatalogInstallTests : IDisposable
             result.Manifest.SourceFiles.Select(file => file.Path).Order(StringComparer.Ordinal));
     }
 
+    /// <summary>
+    /// A GLiNER variant (no tokenizer of its own) with its backbone's config and tokenizer as a companion beside its folder: both land in
+    /// sibling folders named like their repositories (where <c>GlinerImporter</c> looks for the backbone) and nothing is passed in a role.
+    /// </summary>
+    [Fact]
+    public async Task CompanionBesideTheVariantFolder_IsASiblingFolderNamedLikeItsRepository()
+    {
+        _hub.Add("urchade/gliner_small-v2.1").With("gliner_config.json", "{}").WithSize("pytorch_model.bin", 6_000).With("README.md", "readme");
+        _hub.Add("microsoft/deberta-v3-small", commit: VaeCommit).With("config.json", "{}").WithSize("spm.model", 2_000).WithSize("pytorch_model.bin", 9_000);
+        var variant = new CatalogVariant
+        {
+            Id = "f32-pytorch", Label = "F32 PyTorch", Format = CatalogFormats.PyTorch, Repository = "urchade/gliner_small-v2.1",
+            Include = ["gliner_config.json", "pytorch_model.bin"], Companions = ["backbone"],
+        };
+        var companion = new CatalogCompanion
+        {
+            Id = "backbone", Role = "text-encoder", Label = "DeBERTa-v3 tokenizer", Repository = "microsoft/deberta-v3-small",
+            Include = ["config.json", "spm.model"], BesideVariantFolder = true,
+        };
+        var catalog = CatalogSamples.Catalog(CatalogSamples.Entry("gliner-small", variant) with { Kind = "entity-extraction", Companions = [companion] });
+        var entry = (await new CatalogResolver(new HubClient(_http, _hub.Options()), _ => { }).ResolveAsync(catalog, ResolveMode.Missing, null, TestContext.Current.CancellationToken)).Entries[0];
+        Assert.Empty(CatalogValidator.Validate(CatalogSamples.Catalog(entry)));
+        string? primary = null;
+        string[]? sibling = null;
+        IReadOnlyList<KeyValuePair<string, string>>? roles = null;
+        var options = _hub.Options();
+        var puller = new ModelPuller(new HubClient(_http, options), new FileDownloader(_http, options), _store, TestHost.Converter)
+        {
+            FreeSpace = _ => 1L << 40,
+            CompositeConverter = (path, auxiliary, destination, _) =>
+            {
+                primary = path;
+                roles = auxiliary;
+                string backbone = Path.Combine(Path.GetDirectoryName(path)!, "deberta-v3-small");
+                sibling = Directory.Exists(backbone) ? [.. Directory.GetFiles(backbone).Select(file => Path.GetFileName(file)).Order(StringComparer.Ordinal)] : [];
+                File.WriteAllText(destination, "package");
+                return new ConversionResult(destination, "gliner_small-v2.1", "gliner", "gliner", 4, 1, 7, TimeSpan.Zero, TimeSpan.Zero, 0, 0, "gliner");
+            },
+        };
+
+        var result = await puller.InstallAsync(CatalogInstallPlan.For(entry, entry.Variants[0]), cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.Empty(roles!);
+        Assert.Equal("gliner_small-v2.1", Path.GetFileName(primary));
+        Assert.Equal(["config.json", "spm.model"], sibling);
+        Assert.Equal(["deberta-v3-small/config.json", "deberta-v3-small/spm.model", "gliner_small-v2.1/gliner_config.json", "gliner_small-v2.1/pytorch_model.bin"],
+            result.Manifest.SourceFiles.Select(file => file.Path).Order(StringComparer.Ordinal));
+
+        // Both placements at once, or a sibling folder with the variant folder's name, are refused.
+        Assert.Contains(CatalogValidator.Validate(CatalogSamples.Catalog(entry with { Companions = [entry.Companions[0] with { IntoVariantFolder = true }] })),
+            problem => problem.Contains("exclude each other", StringComparison.Ordinal));
+        Assert.Contains(CatalogValidator.Validate(CatalogSamples.Catalog(entry with { Companions = [entry.Companions[0] with { Repository = "other/gliner_small-v2.1" }] })),
+            problem => problem.Contains("variant folder's name", StringComparison.Ordinal));
+    }
+
     [Fact]
     public void StoreTagFollowsThePullNaming()
     {

@@ -65,4 +65,30 @@ public sealed class RealCatalogInstallTests
         Assert.Equal(architecture, definition.Architecture);
         Assert.NotEmpty(definition.Graphs);
     }
+
+    /// <summary>
+    /// GLiNER small (#833; about 613 MB): the release has no tokenizer, so its entry installs microsoft/deberta-v3-small's config.json and
+    /// spm.model beside the model folder (<c>besideVariantFolder</c>), where the importer finds the backbone; the package has the
+    /// <c>extract_entities</c> graph. Without the companion (and no copy in the Hugging Face cache) the conversion fails.
+    /// </summary>
+    [Fact]
+    public async Task InstallsGlinerWithItsBackboneTokenizerBesideIt()
+    {
+        Assert.SkipUnless(Environment.GetEnvironmentVariable(EnableVariable) == "1", $"set {EnableVariable}=1 to run network tests");
+        var root = CatalogPaths.FindRepositoryRoot(AppContext.BaseDirectory);
+        var catalog = VerifiedCatalogSerializer.Parse(File.ReadAllText(Path.Combine(root, CatalogPaths.Catalog)));
+        var entry = catalog.Find("gliner-small-v2.1")!;
+        var plan = CatalogInstallPlan.For(entry, entry.Variants.Single(variant => variant.Recommended));
+        using var directory = new TempDirectory();
+        using var http = HubClientOptions.CreateHttpClient();
+        var options = HubClientOptions.FromEnvironment();
+        var puller = new ModelPuller(new HubClient(http, options), new FileDownloader(http, options), new ModelStore(directory.Path), TestHost.Converter);
+
+        var result = await puller.InstallAsync(plan, cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.Equal(plan.Variant.Revision, result.Manifest.Commit);
+        Assert.Contains(result.Manifest.SourceFiles, file => file.Path == "deberta-v3-small/spm.model");
+        var definition = ModelPackageReader.Open(result.Manifest.PackagePath).Definition;
+        Assert.Contains(definition.Graphs, graph => graph.Name == Sharplight.Models.WellKnown.ExtractEntitiesGraph);
+    }
 }
