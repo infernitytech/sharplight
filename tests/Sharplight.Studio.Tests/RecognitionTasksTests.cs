@@ -1,4 +1,7 @@
+using Sharplight.Llm.Serving.Hosting;
 using Sharplight.Models;
+using Sharplight.Studio.Models;
+using Sharplight.Studio.Services.Library;
 using Sharplight.Studio.Services.Runtime;
 using Sharplight.Tasks;
 using Sharplight.Vision;
@@ -52,5 +55,49 @@ public sealed class RecognitionTasksTests
 
         Assert.Equal("Table Recognition:", recognizer.ToChatRequest(image, new TextRecognitionOptions { Task = "table" }).Messages[0].Parts![1].Text);
         Assert.Throws<ArgumentException>(() => recognizer.ToChatRequest(image, new TextRecognitionOptions { Task = "caption" }));
+    }
+
+    /// <summary>
+    /// #858: checkpoint folders of GLM-OCR and GOT-OCR 2.0 read text from images before they are loaded (by their config.json model type), with the
+    /// tasks the importer writes; other folders don't.
+    /// </summary>
+    [Theory]
+    [InlineData("glm_ocr", new[] { "text", "formula", "table" })]
+    [InlineData("got_ocr2", new[] { "text", "format" })]
+    [InlineData("glm4v", new string[0])]
+    [InlineData("glm_ocr_text", new string[0])]
+    public void Inspect_MarksOcrCheckpointFoldersBeforeLoad(string modelType, string[] tasks)
+    {
+        string folder = Path.Combine(Path.GetTempPath(), "sl-ocr-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(folder);
+        try
+        {
+            File.WriteAllText(Path.Combine(folder, "config.json"), $$"""{"model_type": "{{modelType}}", "architectures": ["X"]}""");
+            var inspected = ModelInspector.Inspect(folder);
+            Assert.Equal(ModelKinds.TextGeneration, inspected.Kind);
+            Assert.Equal(tasks, inspected.RecognitionTasks);
+            Assert.Equal(tasks.Length > 0, inspected.Capabilities.HasFlag(ModelCapabilities.TextRecognition));
+            Assert.Equal(tasks.Length > 0, inspected.Capabilities.HasFlag(ModelCapabilities.Vision));
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
+    /// <summary>#858: a registered (sleeping) chat model knows the library's tasks before its first load; only with the text recognition flag.</summary>
+    [Fact]
+    public void EngineModel_KnowsTheLibrarysTasksBeforeLoad()
+    {
+        using var host = new ModelHost(new ModelHostOptions { ReserveBytes = 0 });
+        var device = new ComputeDeviceOption("cpu", "CPU", "CPU", false, 0, []);
+        var request = new ModelLoadRequest("glm-ocr", "/models/glm-ocr", new LoadSettings(), [], Capabilities: ModelCapabilities.Vision | ModelCapabilities.TextRecognition,
+            RecognitionTasks: ["text", "formula", "table"]);
+        var model = new EngineLoadedModel(request, device, host, pinned: false, request.Capabilities, () => { });
+        Assert.Equal(["text", "formula", "table"], model.RecognitionTasks);
+        Assert.True(model.Capabilities.HasFlag(ModelCapabilities.TextRecognition));
+
+        var plain = new EngineLoadedModel(request with { Capabilities = ModelCapabilities.None }, device, host, pinned: false, ModelCapabilities.None, () => { });
+        Assert.Empty(plain.RecognitionTasks);
     }
 }

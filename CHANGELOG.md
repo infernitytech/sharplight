@@ -6,6 +6,9 @@ Breaking changes per version (old → new, renamed packages, changed defaults) a
 
 ## 0.6 (in development)
 
+Mask2Former on ResNet backbones (#790, docs/model-support.md section 14): checkpoints whose `backbone_config` is transformers' ResNet (basic or
+  bottleneck blocks) import with their batch norms folded and get the semantic, instance and panoptic outputs of the Swin models.
+
 Fragmented model files (#938, docs/macos.md "Cold loads of large packages"): on macOS, model loads count the extents of the model's files of 1 GB
   and more in the background (`fcntl(F_LOG2PHYS_EXT)`, first GiB, at most 250 ms per file) and log "Model file is fragmented: …" with the fix
   (copy it to a new file) when the pieces average under 1 MiB: such files read at a fraction of the disk's speed. The CLI prints it, hosting logs it
