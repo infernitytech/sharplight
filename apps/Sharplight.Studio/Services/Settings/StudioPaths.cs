@@ -35,6 +35,9 @@ internal sealed record StudioPaths(string ConfigDirectory, string DataDirectory)
     /// <summary>When each model was last loaded.</summary>
     public string ModelUsageFile => Path.Combine(DataDirectory, "model-usage.json");
 
+    /// <summary>The coding tools Studio pointed at its server, with their original settings (see <see cref="CodingTools.CodingToolsService"/>).</summary>
+    public string CodingToolsFile => Path.Combine(DataDirectory, "coding-tools.json");
+
     /// <summary>The conversation and statistics database.</summary>
     public string DatabaseFile => Path.Combine(DataDirectory, "studio.db");
 

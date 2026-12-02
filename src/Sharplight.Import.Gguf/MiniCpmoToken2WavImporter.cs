@@ -38,7 +38,11 @@ public sealed class MiniCpmoToken2WavImporter : IModelImporter
     ];
 
     /// <inheritdoc/>
-    public string Format => "gguf";
+    /// <remarks>
+    /// Not "gguf": <see cref="ModelImporterCatalog"/> keeps one importer per format, so sharing the name dropped the plain GGUF importer
+    /// from every host (#851).
+    /// </remarks>
+    public string Format => "minicpmo-token2wav-gguf";
 
     /// <inheritdoc/>
     /// <remarks>Above the plain GGUF importer, which cannot open these files alone.</remarks>

@@ -19,7 +19,7 @@ public sealed class SettingsTabsTests
     private static readonly string[] s_cards =
     [
         "Appearance", "Audio", "Storage", "Model store", "Sources", "Downloads and compilation",
-        "Load defaults", "Residency", "New chat defaults", "Engine features", "Engine toggles (advanced)", "Updates", "Data", "About",
+        "Load defaults", "Residency", "New chat defaults", "Engine features", "Engine toggles (advanced)", "Coding tools", "Updates", "Data", "About",
     ];
 
     private static readonly Dictionary<string, SettingsTab> s_expected = new(StringComparer.Ordinal)
@@ -35,6 +35,7 @@ public sealed class SettingsTabsTests
         ["Residency"] = SettingsTab.Engine,
         ["Engine features"] = SettingsTab.Engine,
         ["Engine toggles (advanced)"] = SettingsTab.Engine,
+        ["Coding tools"] = SettingsTab.CodingTools,
         ["Updates"] = SettingsTab.Updates,
         ["Data"] = SettingsTab.DataAndAbout,
         ["About"] = SettingsTab.DataAndAbout,

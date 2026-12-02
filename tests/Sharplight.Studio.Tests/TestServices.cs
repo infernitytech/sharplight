@@ -28,10 +28,12 @@ internal sealed class TestServices : IDisposable
         Usage = new JsonModelUsageStore(_dir.File("model-usage.json"));
         Licenses = new LicenseGate(Settings);
         Memory = new Services.Fit.DeviceMemoryWatch(Runtime, Settings);
+        // Never the real home: the coding tools' settings files of the test user stay untouched.
+        CodingTools = new Services.CodingTools.CodingToolsService(_dir.File("coding-tools.json"), _dir.File("home"), _ => null, _ => false);
         Maintenance = new ModelMaintenanceService(Settings, Storage, Runtime, Library, Usage, Precompiler, Fragmentation);
         Services = new StudioServices(Settings, Runtime, Hub, Library, Conversations, Stats, Server, new DocumentExtractor(), Platform,
             Platform, dispatcher ?? Platform, Platform, Updates, Precompiler, new FilePageStorage(_dir.File("pages")), Audio, Audio, decoder ?? new WavAudioDecoder(), AudioDevices,
-            Storage, Feed, Usage, Maintenance, Licenses, Memory);
+            Storage, Feed, Usage, Maintenance, Licenses, Memory, CodingTools);
     }
 
     /// <summary>A custom storage layout in <paramref name="root"/>, for services that need one.</summary>
@@ -57,6 +59,9 @@ internal sealed class TestServices : IDisposable
     }
 
     public LicenseGate Licenses { get; }
+
+    /// <summary>Coding tools whose settings live in the temporary home.</summary>
+    public Services.CodingTools.CodingToolsService CodingTools { get; }
 
     /// <summary>What the fragmentation check of <see cref="Maintenance"/> reports (nothing by default).</summary>
     public FakeFragmentationProbe Fragmentation { get; } = new();

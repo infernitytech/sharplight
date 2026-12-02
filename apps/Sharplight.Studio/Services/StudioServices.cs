@@ -43,4 +43,5 @@ internal sealed record StudioServices(
     IModelUsageStore Usage,
     IModelMaintenance Maintenance,
     ILicenseGate Licenses,
-    Fit.DeviceMemoryWatch Memory);
+    Fit.DeviceMemoryWatch Memory,
+    CodingTools.ICodingToolsService CodingTools);
