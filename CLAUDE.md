@@ -204,6 +204,8 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   `moshiko-ref` / `tiny-moshi-ref` (`tests/Sharplight.TextToSpeech.Tests/tools/make_moshi_reference.py`; torch from `~/venvs/diffusers-cuda` with
   `PYTHONPATH=~/venvs/moshi-pkgs NO_TORCH_COMPILE=1`, the moshi package installed there `--no-deps`); `MoshiTests` in Sharplight.TextToSpeech.Tests.
   Mimi's encoder transformer looks 125 frames back: encode windows need ≥ 128 frames of context to give the streaming encoder's codes.
+  Studio's *Converse* page (#871, `ConversePageViewModel`): live mic streaming through `IAudioRecorder.StartStream` (`CaptureStream`), fakes
+  `FakeSpeechConversation` / `FakeAudioStream`; `ConversePageRealTests` runs `~/models/s2s/tiny-moshi` (a stream ends up to one frame before `RespondAsync`'s reply).
 - 3D (`3d-generation`, #188): the task contract is `Sharplight.ThreeD.IMeshGenerator` → `Mesh3D` (triangles or a point cloud, vertex colours; `MeshFiles`
   writes PLY / OBJ / GLB and reads PLY), and Studio's 3D page (*Images* → *3D*, `ThreeDPageViewModel`, software `MeshViewer`) is done. TripoSR (#27,
   model-support section 36): `TripoSrImporter` (Import.PyTorch, `config.yaml` + `model.ckpt` in `~/models/3d/TripoSR`), `TripoSrAdapter` (graphs `triplane`,

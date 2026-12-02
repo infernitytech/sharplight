@@ -17,6 +17,7 @@ public static class ModelTasks
         (ModelTask.VisionLanguage, ["image-text-to-text", "visual-question-answering", "video-text-to-text", "any-to-any"]),
         (ModelTask.SpeechToText, ["automatic-speech-recognition"]),
         (ModelTask.TextToSpeech, ["text-to-speech", "text-to-audio"]),
+        (ModelTask.SpeechToSpeech, []),
         (ModelTask.ImageGeneration, ["text-to-image", "image-to-image", "unconditional-image-generation"]),
         (ModelTask.VideoGeneration, ["text-to-video", "image-to-video", "video-to-video"]),
         (ModelTask.ImageClassification, ["image-classification", "video-classification", "zero-shot-image-classification"]),
@@ -51,10 +52,11 @@ public static class ModelTasks
         ["chronos"] = ModelTask.TimeSeries,
         ["lerobot"] = ModelTask.Robotics,
         ["biopython"] = ModelTask.Bio,
+        ["moshi"] = ModelTask.SpeechToSpeech,
     }.ToFrozenDictionary(StringComparer.OrdinalIgnoreCase);
 
-    /// <summary>Every task, in the order Discover lists them.</summary>
-    public static IReadOnlyList<ModelTask> All { get; } = Enum.GetValues<ModelTask>();
+    /// <summary>Every task, in the order Discover lists them (the declaration order, with tasks declared later placed by their area).</summary>
+    public static IReadOnlyList<ModelTask> All { get; } = [.. s_pipelines.Select(entry => entry.Task), ModelTask.Other];
 
     /// <summary>The task of a repository.</summary>
     /// <param name="pipeline">The pipeline tag (<c>text-generation</c>), or <see langword="null"/>.</param>
@@ -79,7 +81,10 @@ public static class ModelTasks
         };
     }
 
-    /// <summary>The pipeline tags the Hub knows for a task; empty for tasks the Hub has no tag for (<see cref="ModelTask.Upscaling"/>, <see cref="ModelTask.Bio"/>, <see cref="ModelTask.Other"/>).</summary>
+    /// <summary>
+    /// The pipeline tags the Hub knows for a task; empty for tasks the Hub has no tag for (<see cref="ModelTask.Upscaling"/>, <see cref="ModelTask.Bio"/>,
+    /// <see cref="ModelTask.SpeechToSpeech"/>, <see cref="ModelTask.Other"/>).
+    /// </summary>
     /// <param name="task">The task.</param>
     public static IReadOnlyList<string> PipelineTags(ModelTask task)
     {
@@ -104,14 +109,17 @@ public static class ModelTasks
     /// <summary>True for tasks whose repositories are told apart by name, so a search asks for more repositories than it returns.</summary>
     /// <param name="task">The task.</param>
     public static bool IsRefinedByName(ModelTask task) => task is ModelTask.Upscaling or ModelTask.ImageGeneration or ModelTask.Ocr or ModelTask.VisionLanguage
-        or ModelTask.Bio or ModelTask.Embeddings or ModelTask.Other;
+        or ModelTask.Bio or ModelTask.Embeddings or ModelTask.SpeechToSpeech or ModelTask.Other;
 
-    /// <summary>The search text that finds the models of a task whose pipeline tags are too coarse (upscalers, OCR, biology), or empty.</summary>
+    /// <summary>
+    /// The search text that finds the models of a task whose pipeline tags are too coarse or missing (upscalers, biology, speech to speech), or empty.
+    /// </summary>
     /// <param name="task">The task.</param>
     public static string SearchHint(ModelTask task) => task switch
     {
         ModelTask.Upscaling => "upscale",
         ModelTask.Bio => "protein",
+        ModelTask.SpeechToSpeech => "moshi",
         _ => "",
     };
 

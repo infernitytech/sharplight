@@ -35,7 +35,7 @@ entries; where a page is ambiguous it goes with its output:
 | **Text** | Chat; Search; Classify | text generation (also vision-language chat with images); embeddings, SPLADE (sparse) and ColBERT (multi-vector) models, rerankers; text, zero-shot and token classification |
 | **Images** | Generate (Image: generation and editing); Vision | image generation; classification, image embedding, detection, segmentation, depth, OCR, upscaling |
 | **Video** | Generate (Video); Enhance | video generation; video enhancement (SeedVR2, also enlarges images) |
-| **Audio** | Transcribe; Speak; Music & tools (Audio) | speech recognition; speech synthesis; music and audio generation, source separation, audio tagging, codecs, voice activity |
+| **Audio** | Transcribe; Speak; Converse; Music & tools (Audio) | speech recognition; speech synthesis; speech to speech (Moshi); music and audio generation, source separation, audio tagging, codecs, voice activity |
 | **Data** | Time series | time series forecasting (Chronos, Chronos-Bolt, TimesFM, Moirai) |
 | **Models** | Library, Discover, Downloads, Loaded, Storage (the tabs of the Models page); Tasks | |
 
@@ -97,10 +97,10 @@ is chosen when it loads).
 resident text embedding model (the index is stored and updated incrementally), then search by meaning, keywords or both, and *Ask* a
 chat model to answer from the passages with citations. Reads PDF, Word, PowerPoint, Excel, Markdown, HTML, text and source files.
 
-**Tasks.** One card per model kind (text generation, speech to text, text to speech, image generation, video generation, image
+**Tasks.** One card per model kind (text generation, speech to text, text to speech, speech to speech, image generation, video generation, image
 classification, object detection, segmentation, depth estimation, OCR, upscaling, audio, embeddings, time series, 3D, bio,
 robotics) with the number of library and resident models of that kind. The engine runs text generation (the chat page), speech to
-text (Transcribe), text to speech (Speak), image generation (Image), the image models (classification, embedding, object detection,
+text (Transcribe), text to speech (Speak), speech to speech (Converse), image generation (Image), the image models (classification, embedding, object detection,
 depth estimation, segmentation, OCR, upscaling: Vision), time series forecasting (Time series), 3D (image to mesh with TripoSR or Hunyuan3D, multi-view reconstruction with VGGT; *Images* →
 *3D*) and embeddings today. The cards of the runnable kinds open their page; the other kinds say
 *Not yet supported* and their buttons lead to the library filtered to that kind and to Discover filtered to that model type. When
@@ -637,6 +637,24 @@ What the page offers follows what the chosen model's client says it can do (`Spe
   (`SpeechModelTraits.SpeakerTags`). It has no separate voice per speaker: one *Reference recording* with its words (written with the same tags) gives the voices of both speakers.
 
 ![Speak](images/studio/studio-speak.png)
+
+**Converse** (speech to speech, `ISpeechConversation`, #871). A spoken conversation with a full-duplex model (Kyutai's Moshi, `kyutai/moshiko-pytorch-bf16`; Discover
+lists such repositories under *Speech to speech*: the `moshi` library without a pipeline tag, `ModelTask.SpeechToSpeech`). Two modes:
+
+- *Live*: *Start talking* opens the microphone at the model's rate (`IAudioRecorder.StartStream` → `IAudioStream`, the input device of the settings) and streams
+  it into `ConverseAsync`; the model's audio plays as it arrives (one output stream, `IAudioPlayer.PlayStreamAsync`) and its words appear as a running
+  transcript. *Stop talking* ends the input; the model then listens to *Listen after* seconds of silence for its reply, and the run ends. Use headphones:
+  the model otherwise hears itself.
+- *Recording*: choose, drop or record a clip; *Respond* sends it to `RespondAsync` and shows the whole reply.
+
+The reply plays in the page's player, saves as WAV (*Save as WAV*) and its text with the time of every piece (*Save text*); a run keeps `reply.wav`,
+`transcript.txt` and the user's audio `input.wav` in the outputs. Parameters: the model's own sampling (Moshi: audio temperature 0.8 / top-k 250, text 0.7 / 25)
+or audio / text temperature and top-k of your own (top-p 1), a seed (repeatable replies to a clip), *Listen after* and *Frames per update* (`ChunkFrames`,
+80 ms each: fewer means less delay before you hear the reply and more decoder runs; presets *Balanced* 4, *Low latency* 1, *Less overhead* 10).
+
+The page says when the device cannot keep up: live, an update that arrives more than one update's audio plus 1 s after the end of the audio it holds
+(`ConversePageViewModel.IsBehind`) shows a warning with the worst lag; a clip whose reply took longer to compute than it lasts does too (its run lists
+`behind`). Moshi needs about 17 GB of GPU memory (bf16) and runs ~24 ms per 80 ms frame on an RTX PRO 4500 (CUDA); on the CPU it is far from real time.
 
 **Transcribe and speakers.** A model that tells speakers apart (VibeVoice-ASR) returns segments with `TranscriptionSegment.Speaker`. The page then
 shows a coloured speaker badge on every segment (one colour per speaker, in the order they first speak), a line "2 speakers: Speaker 0, Speaker 1"
@@ -1236,7 +1254,9 @@ versions kept them.
   generated corpus in seven formats;
 - the shared inference blocks (presets saved as JSON and restored, the run queue's one-run-per-model order and cancellation, history and
   gallery persistence with open, export and delete) and the Transcribe and Speak pages over fake task clients (streamed segments, `.txt` /
-  `.srt` / `.vtt` export, cancel and failure, microphone, voices, streaming playback, no-player fallback);
+  `.srt` / `.vtt` export, cancel and failure, microphone, voices, streaming playback, no-player fallback); the Converse page (`ConversePageTests`, over
+  `Fakes/FakeSpeechConversation` and the fake microphone stream `Fakes/FakeAudioStream`: live streaming and playback, stop talking, the kept files,
+  the lag warning of a slow device, a clip with own sampling restored from the history, failures and a missing microphone);
 - a headless render of every page that fails on binding errors;
 - `NavigationTests`: every runnable kind opens its page under the expected group and expands it, every page is listed once, the Models tabs
   follow the tab strip, collapsed groups and the folded rail are remembered, and the headless window shows the groups (wide) or the rail

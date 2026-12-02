@@ -31,7 +31,8 @@ internal static class ModelKindCatalog
         new(ModelKinds.TextGeneration, "Text generation", "IconChat", [ModelTask.TextGeneration, ModelTask.VisionLanguage], Runnable: true),
         new(ModelKinds.SpeechRecognition, "Speech to text", "IconMic", [ModelTask.SpeechToText], Runnable: true),
         new(ModelKinds.SpeechSynthesis, "Text to speech", "IconSpeaker", [ModelTask.TextToSpeech], Runnable: true),
-        new(ModelKinds.SpeechToSpeech, "Speech to speech", "IconMic", [], Runnable: false),
+        // Spoken conversation (Moshi): the Converse page.
+        new(ModelKinds.SpeechToSpeech, "Speech to speech", "IconMic", [ModelTask.SpeechToSpeech], Runnable: true),
         new(ModelKinds.ImageGeneration, "Image generation", "IconImage", [ModelTask.ImageGeneration], Runnable: true),
         new(Lora, "LoRA", "IconImage", [], Runnable: false),
         new(ControlNet, "ControlNet", "IconImage", [], Runnable: false),

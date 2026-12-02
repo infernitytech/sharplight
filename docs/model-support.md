@@ -6408,4 +6408,4 @@ tokenizer. `MoshiTests` (Sharplight.TextToSpeech.Tests; `~/models/s2s/{moshiko-p
 
 The undelayed frames of the teacher-forced run equal `LMGen.step`'s outputs; the tiny model's `.slm` round trip gives the same conversation (text and audio).
 Tiny model and references: artifact `models/moshi-tiny-and-refs-issue-21.tar.gz` (extract into `~/models/s2s`). Served over HTTP on `/v1/audio/conversation`
-(#876: a WAV by POST, live over a WebSocket; docs/api-overview.md "Spoken conversation over HTTP"). Follow-ups: Vulkan (#873), Studio page (#871), Kyutai's delayed-streams STT / TTS on the same code (#875), Qwen2.5-Omni thinker audio input (#869) and talker / token2wav (#870).
+(#876: a WAV by POST, live over a WebSocket; docs/api-overview.md "Spoken conversation over HTTP"). Studio's *Audio* → *Converse* page talks to it live from the microphone or answers a clip (#871, docs/studio.md "Converse"). Follow-ups: Vulkan (#873), Kyutai's delayed-streams STT / TTS on the same code (#875), Qwen2.5-Omni thinker audio input (#869) and talker / token2wav (#870).

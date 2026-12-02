@@ -150,6 +150,12 @@ internal static class ModelInspector
             return ModelKinds.SpeechSynthesis;
         }
 
+        // Moshi (kyutai/moshiko-pytorch-bf16): model.safetensors, a Mimi tokenizer-*.safetensors and the SentencePiece model, no config.json.
+        if (new Sharplight.Import.HuggingFace.MoshiImporter().CanOpen(path))
+        {
+            return ModelKinds.SpeechToSpeech;
+        }
+
         if (ImageModelProbe.KindOf(path) is { } imageKind)
         {
             return imageKind;
