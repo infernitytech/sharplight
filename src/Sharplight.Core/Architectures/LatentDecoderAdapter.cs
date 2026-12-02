@@ -124,7 +124,10 @@ public sealed class LatentDecoderAdapter : IModelAdapter
             vision = null;
         }
 
-        if (vision is not null && !string.Equals(visionSrc.Architecture, src.Architecture, StringComparison.OrdinalIgnoreCase))
+        // An mmproj file of a projector llama.cpp shares with plain decoders (pixtral: Mistral Large 4's tower, #927) resolves to "decoder"; its
+        // tower is described by the canonical keys alone, so it is taken as well (the checks below still apply).
+        bool sharedProjector = !ReferenceEquals(visionSrc, src) && string.Equals(visionSrc.Architecture, "decoder", StringComparison.OrdinalIgnoreCase);
+        if (vision is not null && !sharedProjector && !string.Equals(visionSrc.Architecture, src.Architecture, StringComparison.OrdinalIgnoreCase))
         {
             throw new NotSupportedException($"The vision tower source '{visionSrc.Path}' belongs to architecture '{visionSrc.Architecture}', not '{src.Architecture}'.");
         }
