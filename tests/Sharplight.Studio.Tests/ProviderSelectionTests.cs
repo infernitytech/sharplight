@@ -154,14 +154,14 @@ public sealed class ProviderSelectionTests
         var row = Assert.Single(page.GpuProviders);
         Assert.Equal([ProviderChoice.Automatic, ProviderChoice.Vulkan, ProviderChoice.Cuda], row.Choices.Select(item => item.Value));
         Assert.Equal(ProviderChoice.Automatic, row.Selected?.Value);
-        Assert.Equal("Runs on Vulkan (automatic)", row.InUse);
+        Assert.Equal("Automatic (Vulkan)", row.SelectionText);
         Assert.Equal("vulkan:0", page.DefaultDevice?.Id);
 
         row.Selected = ProviderChoiceItem.Cuda;
 
         Assert.Equal(ProviderChoice.Cuda, Assert.Single(services.Settings.Current.DeviceProviders).Value);
         Assert.Equal(row.Key, Assert.Single(services.Settings.Current.DeviceProviders).Key);
-        Assert.Equal("Runs on CUDA", row.InUse);
+        Assert.Equal("CUDA", row.SelectionText);
         Assert.Equal("cuda:0", page.DefaultDevice?.Id);
         Assert.Equal("cuda:0", services.Settings.Current.DefaultLoad.DeviceId);
         Assert.Equal("cuda:0", runtime.Devices[0].Id);
@@ -170,7 +170,7 @@ public sealed class ProviderSelectionTests
 
         Assert.Empty(services.Settings.Current.DeviceProviders);
         Assert.Equal("vulkan:0", services.Settings.Current.DefaultLoad.DeviceId);
-        Assert.Equal("Runs on Vulkan (automatic)", row.InUse);
+        Assert.Equal("Automatic (Vulkan)", row.SelectionText);
     }
 
     [Fact]
@@ -186,7 +186,7 @@ public sealed class ProviderSelectionTests
     }
 
     [Fact]
-    public void ACudaNote_ShowsOnTheGpuRow_AndHidesThePicker_WhenThereIsNothingToPick()
+    public void ACudaNote_ShowsOnTheGpuRow_AndDisablesThePicker_WhenThereIsNothingToPick()
     {
         using var services = Settings(out _, Discover(cudaAvailability: ProviderAvailability.Unavailable("no NVIDIA driver"), cudaListed: false));
         var page = new SettingsPageViewModel(services.Services);
@@ -195,7 +195,7 @@ public sealed class ProviderSelectionTests
         Assert.False(row.HasChoice);
         Assert.True(row.HasNote);
         Assert.Contains("no NVIDIA driver", row.Note);
-        Assert.Equal("Runs on Vulkan (automatic)", row.InUse);
+        Assert.Equal("Automatic (Vulkan)", row.SelectionText);
     }
 
     [Fact]

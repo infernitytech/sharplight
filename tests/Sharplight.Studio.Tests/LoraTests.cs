@@ -93,8 +93,8 @@ public sealed class LoraTests
         // Changing a strength makes the model reload with the new role.
         page.Loras.Slots[0].Scale = 0.4;
         Assert.True(page.LorasPending);
-        Assert.True(page.ApplyLorasCommand.CanExecute(null));
-        await page.ApplyLorasCommand.ExecuteAsync(null);
+        Assert.True(page.ApplyAddOnsCommand.CanExecute(null));
+        await page.ApplyAddOnsCommand.ExecuteAsync(null);
         Assert.Equal("lora@0.4", services.Runtime.Requests.Last().Auxiliary!.Single().Role);
         Assert.Equal(0.4, page.Loras.Slots[0].Scale, 3);
         Assert.False(page.LorasPending);

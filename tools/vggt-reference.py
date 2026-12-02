@@ -14,7 +14,14 @@ pad: the longer side 518, white padding to a 518 square). Writes into OUT_DIR:
   world_points.f32 / world_points_conf.f32 [S, H, W, 3] / [S, H, W]
   reference.json         shapes, settings and the image file names
 
-Usage: vggt-reference.py SRC MODEL_DIR OUT_DIR MODE IMAGE...
+With --queries "x,y x,y ..." (pixels of the first preprocessed view, pixel centres at integers) the tracking head runs too
+(model(images, query_points=...)) and also writes:
+  query_points.f32       the query points [N, 2]
+  track_features.f32     the track head's feature maps after the tracker's fmap_norm [S, H/2, W/2, 128] (channels last)
+  track.f32              the tracks of the last iteration [S, N, 2] in pixels of each preprocessed view
+  vis.f32 / conf.f32     visibility and confidence after the sigmoid [S, N]
+
+Usage: vggt-reference.py SRC MODEL_DIR OUT_DIR MODE [--queries "x,y x,y ..."] IMAGE...
 """
 import json
 import os
@@ -30,6 +37,10 @@ def main() -> None:
         sys.exit(2)
     src, model_dir, out, mode = sys.argv[1:5]
     paths = sys.argv[5:]
+    queries = None
+    if paths and paths[0] == "--queries":
+        queries = [[float(v) for v in q.split(",")] for q in paths[1].split()]
+        paths = paths[2:]
     sys.path.insert(0, src)
     from vggt.models.vggt import VGGT
     from vggt.utils.load_fn import load_and_preprocess_images
@@ -39,11 +50,11 @@ def main() -> None:
     torch.backends.cuda.matmul.allow_tf32 = False
     torch.backends.cudnn.allow_tf32 = False
     device = "cuda" if torch.cuda.is_available() else "cpu"
-    model = VGGT(enable_track=False)
+    model = VGGT(enable_track=queries is not None)
     weights = os.path.join(model_dir, "model.safetensors")
     state = load_file(weights) if os.path.exists(weights) else torch.load(os.path.join(model_dir, "model.pt"), map_location="cpu")
     missing, unexpected = model.load_state_dict(state, strict=False)
-    missing = [m for m in missing if not m.startswith("track_head.")]
+    missing = [m for m in missing if queries is not None or not m.startswith("track_head.")]
     if missing:
         raise SystemExit(f"missing weights: {missing[:5]}")
     model = model.to(device).eval()
@@ -53,7 +64,13 @@ def main() -> None:
     with torch.no_grad():
         normalized = (images - model.aggregator._resnet_mean[0]) / model.aggregator._resnet_std[0]
         patch_tokens = model.aggregator.patch_embed(normalized)["x_norm_patchtokens"]
-        predictions = model(images)
+        captured = {}
+        if queries is not None:
+            query_points = torch.tensor(queries, dtype=torch.float32, device=device)
+            model.track_head.feature_extractor.register_forward_hook(lambda m, i, o: captured.__setitem__("fmaps", o))
+            predictions = model(images, query_points=query_points)
+        else:
+            predictions = model(images)
         extrinsic, intrinsic = pose_encoding_to_extri_intri(predictions["pose_enc"], (H, W))
 
     os.makedirs(out, exist_ok=True)
@@ -74,6 +91,13 @@ def main() -> None:
         "world_points": save("world_points", predictions["world_points"][0]),
         "world_points_conf": save("world_points_conf", predictions["world_points_conf"][0]),
     }
+    if queries is not None:
+        fmaps = model.track_head.tracker.fmap_norm(captured["fmaps"][0].permute(0, 2, 3, 1))
+        shapes["query_points"] = save("query_points", query_points)
+        shapes["track_features"] = save("track_features", fmaps)
+        shapes["track"] = save("track", predictions["track"][0])
+        shapes["vis"] = save("vis", predictions["vis"][0])
+        shapes["conf"] = save("conf", predictions["conf"][0])
     info = {
         "mode": mode,
         "images": [os.path.basename(p) for p in paths],
@@ -87,6 +111,10 @@ def main() -> None:
         "depth_mean": float(predictions["depth"].mean()),
         "world_points_abs_mean": float(predictions["world_points"].abs().mean()),
     }
+    if queries is not None:
+        info["queries"] = queries
+        info["track"] = predictions["track"][0].cpu().tolist()
+        info["vis"] = predictions["vis"][0].cpu().tolist()
     with open(os.path.join(out, "reference.json"), "w") as f:
         json.dump(info, f, indent=1)
     print(json.dumps({k: info[k] for k in ("views", "height", "width", "pose_enc", "depth_mean", "world_points_abs_mean")}, indent=1))

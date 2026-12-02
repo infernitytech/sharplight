@@ -24,5 +24,7 @@
     <!-- Header-only GGUF fixtures (metadata and tensor table, no data), shared with the importer tests. -->
     <Content Include="../Sharplight.Embeddings.Tests/Fixtures/visual-page-*.png" Link="Fixtures/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="../Sharplight.Import.Gguf.Tests/Fixtures/*.gguf" Link="Fixtures/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <!-- OpenCV's Canny of a test image (Fixtures/make_canny_reference.py), for CannyEdges. -->
+    <Content Include="Fixtures/canny-*.png" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

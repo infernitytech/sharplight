@@ -244,6 +244,12 @@ internal sealed partial class LibraryViewModel : ObservableObject
             return;
         }
 
+        if (entry.Entry.Kind == ModelKindCatalog.ControlNet)
+        {
+            Status = $"{entry.Name} is a ControlNet: choose it in the load panel of an image model.";
+            return;
+        }
+
         if (!entry.IsRunnable)
         {
             Status = $"{entry.Name} is a {entry.KindTitle.ToLowerInvariant()} model: Sharplight cannot run models of this kind yet.";
@@ -527,5 +533,6 @@ internal sealed partial class LibraryViewModel : ObservableObject
         }
 
         RefreshUnused();
+        OnPropertyChanged(nameof(DeleteSelectedText));
     }
 }

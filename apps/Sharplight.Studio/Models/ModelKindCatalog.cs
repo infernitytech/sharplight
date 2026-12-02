@@ -19,6 +19,9 @@ internal static class ModelKindCatalog
     /// <summary>The kind of LoRA adapter files: not models of their own, they attach to image models in the load panel.</summary>
     public const string Lora = "lora";
 
+    /// <summary>The kind of ControlNet files and folders: not models of their own, they attach to image models in the load panel (role <c>controlnet</c>).</summary>
+    public const string ControlNet = "controlnet";
+
     /// <summary>The kind of models that fit no other.</summary>
     public const string Other = "other";
 
@@ -30,6 +33,7 @@ internal static class ModelKindCatalog
         new(ModelKinds.SpeechSynthesis, "Text to speech", "IconSpeaker", [ModelTask.TextToSpeech], Runnable: true),
         new(ModelKinds.ImageGeneration, "Image generation", "IconImage", [ModelTask.ImageGeneration], Runnable: true),
         new(Lora, "LoRA", "IconImage", [], Runnable: false),
+        new(ControlNet, "ControlNet", "IconImage", [], Runnable: false),
         new(ModelKinds.VideoGeneration, "Video generation", "IconVideo", [ModelTask.VideoGeneration], Runnable: true),
         new(ModelKinds.VideoEnhancement, "Video enhancement", "IconUpscale", [], Runnable: true),
         new(ModelKinds.ImageClassification, "Image classification", "IconTag", [ModelTask.ImageClassification], Runnable: true),

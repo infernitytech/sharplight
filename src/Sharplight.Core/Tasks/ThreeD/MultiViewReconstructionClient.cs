@@ -1,3 +1,4 @@
+using System.Numerics;
 using Sharplight.Models;
 using Sharplight.Runtime;
 using Sharplight.Tasks;
@@ -8,7 +9,9 @@ namespace Sharplight.ThreeD;
 /// Multi-view reconstruction (VGGT): prepares the views (<see cref="MultiViewPreparation"/>), runs <see cref="ReconstructionGraphs.Reconstruct"/> built for the
 /// request's view count and size (rebuilt through the adapter dimensions when they differ from the stored graph, the last one kept compiled), applies the heads'
 /// activations and the camera decoding on the host, and builds the coloured point cloud from the depth maps and cameras (or the point map), leaving out the
-/// least confident share of the pixels.
+/// least confident share of the pixels. Requests with <see cref="MeshGenerationRequest.TrackQueries"/> also take the track head's feature maps from the graph
+/// (adapter dimension <see cref="ReconstructionGraphs.TrackingDimension"/>) and run the tracker (<see cref="MultiViewTracking"/> with
+/// <see cref="ReconstructionGraphs.TrackUpdate"/>, built per view and query count, the last one kept compiled).
 /// </summary>
 internal sealed class MultiViewReconstructionClient : ISceneReconstructor
 {
@@ -22,7 +25,10 @@ internal sealed class MultiViewReconstructionClient : ISceneReconstructor
     private readonly int _builtWidth;
     private readonly int _maxViews;
     private readonly SemaphoreSlim _gate = new(1, 1);
-    private ((int Views, int Height, int Width) Key, CompiledModel Compiled)? _compiled;
+    private readonly MultiViewTracking? _tracking;
+    private readonly int _maxTrackQueries;
+    private ((int Views, int Height, int Width, bool Tracking) Key, CompiledModel Compiled)? _compiled;
+    private ((int Views, int Queries) Key, CompiledModel Compiled)? _trackCompiled;
 
     public MultiViewReconstructionClient(TaskModel model)
     {
@@ -35,7 +41,19 @@ internal sealed class MultiViewReconstructionClient : ISceneReconstructor
         _builtHeight = encoder.Config[ReconstructionGraphs.HeightKey].GetInt32();
         _builtWidth = encoder.Config[ReconstructionGraphs.WidthKey].GetInt32();
         _maxViews = encoder.Config[ReconstructionGraphs.MaxViewsKey].GetInt32();
-        Capabilities = new(AcceptsImage: true, AcceptsPrompt: false, MeshOutputKind.PointCloud, HasColors: true, Denoises: false, MaxImages: _maxViews);
+        if (encoder.Config.TryGetValue(ReconstructionGraphs.TrackIterationsKey, out var iterations) && iterations.GetInt32() > 0
+            && encoder.Graphs.Contains(ReconstructionGraphs.TrackUpdate))
+        {
+            _tracking = new MultiViewTracking(iterations.GetInt32(), encoder.Config[ReconstructionGraphs.TrackStrideKey].GetInt32(),
+                encoder.Config[ReconstructionGraphs.TrackChannelsKey].GetInt32(), encoder.Config[ReconstructionGraphs.TrackLevelsKey].GetInt32(),
+                encoder.Config[ReconstructionGraphs.TrackRadiusKey].GetInt32());
+            _maxTrackQueries = encoder.Config[ReconstructionGraphs.MaxTrackQueriesKey].GetInt32();
+        }
+
+        Capabilities = new(AcceptsImage: true, AcceptsPrompt: false, MeshOutputKind.PointCloud, HasColors: true, Denoises: false, MaxImages: _maxViews)
+        {
+            MaxTrackQueries = _maxTrackQueries,
+        };
         Metadata = TaskClientMetadata.For(model.Definition);
     }
 
@@ -76,15 +94,35 @@ internal sealed class MultiViewReconstructionClient : ISceneReconstructor
             throw new ArgumentOutOfRangeException(nameof(options), $"The confidence percentile must be in [0, 100), got {percentile}.");
         }
 
+        var queries = request.TrackQueries is { Count: > 0 } q ? q : null;
+        if (queries is not null)
+        {
+            if (_tracking is null)
+            {
+                throw new ArgumentException("This model has no tracking head; the request's track queries cannot be followed.", nameof(request));
+            }
+
+            if (queries.Count > _maxTrackQueries)
+            {
+                throw new ArgumentException($"VGGT tracks at most {_maxTrackQueries} query points per request, got {queries.Count}.", nameof(request));
+            }
+
+            if (queries.Any(p => !float.IsFinite(p.X) || !float.IsFinite(p.Y)))
+            {
+                throw new ArgumentException("A track query is not a finite position.", nameof(request));
+            }
+        }
+
         var source = options?.PointSource ?? ReconstructionPointSource.DepthAndCameras;
         var fit = options?.ViewFit ?? ViewFit.Crop;
         cancellationToken.ThrowIfCancellationRequested();
         return BackgroundCompute.RunAsync(_gate, () =>
         {
-            var (rgb, width, height) = MultiViewPreparation.Prepare(views, fit, _side, _patch);
+            var (rgb, width, height, frames) = MultiViewPreparation.PrepareWithFrames(views, fit, _side, _patch);
             progress?.Report(0.05);
             cancellationToken.ThrowIfCancellationRequested();
-            var result = Reconstruct(rgb, width, height, source, percentile, cancellationToken);
+            var prepared = queries?.Select(p => frames[0].ToPrepared(p)).ToArray();
+            var result = Reconstruct(rgb, width, height, source, percentile, prepared, frames, cancellationToken);
             progress?.Report(1.0);
             return result;
         }, cancellationToken);
@@ -93,7 +131,15 @@ internal sealed class MultiViewReconstructionClient : ISceneReconstructor
     /// <summary>The raw graph outputs for prepared views: pose encodings [S, 9] and the depth [S, 2, H, W] and point [S, 4, H, W] heads before activation.</summary>
     internal (float[] Pose, float[] Depth, float[] Points) Run(byte[][] views, int width, int height, CancellationToken cancellationToken = default)
     {
-        var compiled = Graph(views.Length, height, width, cancellationToken);
+        var (pose, depth, points, _) = Run(views, width, height, tracking: false, cancellationToken);
+        return (pose, depth, points);
+    }
+
+    /// <summary>Like <see cref="Run(byte[][], int, int, CancellationToken)"/>, with the track feature maps [S, (H/2)·(W/2), C] when <paramref name="tracking"/> is set.</summary>
+    internal (float[] Pose, float[] Depth, float[] Points, float[]? TrackFeatures) Run(byte[][] views, int width, int height, bool tracking,
+        CancellationToken cancellationToken = default)
+    {
+        var compiled = Graph(views.Length, height, width, tracking, cancellationToken);
         var input = compiled.Graph.Inputs.First(v => v.Input!.Name == ReconstructionGraphs.PatchesInput);
         compiled.SetInput<float>(input, MultiViewPreparation.Patches(views, width, height, _patch));
         compiled.Run(new RunParameters());
@@ -104,14 +150,32 @@ internal sealed class MultiViewReconstructionClient : ISceneReconstructor
         compiled.GetOutput<float>(ReconstructionGraphs.PoseOutput, pose);
         compiled.GetOutput<float>(ReconstructionGraphs.DepthOutput, depth);
         compiled.GetOutput<float>(ReconstructionGraphs.PointsOutput, points);
-        return (pose, depth, points);
+        float[]? trackFeatures = null;
+        if (tracking)
+        {
+            trackFeatures = new float[(long)views.Length * (height / 2) * (width / 2) * _tracking!.Channels];
+            compiled.GetOutput<float>(ReconstructionGraphs.TrackFeaturesOutput, trackFeatures);
+        }
+
+        return (pose, depth, points, trackFeatures);
     }
 
     /// <summary>Runs the network on prepared views and decodes the result.</summary>
     internal SceneReconstruction Reconstruct(byte[][] views, int width, int height, ReconstructionPointSource source, float percentile,
         CancellationToken cancellationToken = default)
+        => Reconstruct(views, width, height, source, percentile, null, null, cancellationToken);
+
+    /// <summary>Runs the network on prepared views and decodes the result, tracking <paramref name="queries"/> (pixels of the first prepared view) when given.</summary>
+    internal SceneReconstruction Reconstruct(byte[][] views, int width, int height, ReconstructionPointSource source, float percentile,
+        IReadOnlyList<Vector2>? queries, ViewFrame[]? frames, CancellationToken cancellationToken = default)
     {
-        var (pose, depthRaw, pointsRaw) = Run(views, width, height, cancellationToken);
+        bool tracking = queries is { Count: > 0 };
+        if (tracking && _tracking is null)
+        {
+            throw new InvalidOperationException("This model has no tracking head.");
+        }
+
+        var (pose, depthRaw, pointsRaw, trackFeatures) = Run(views, width, height, tracking, cancellationToken);
         int pixels = width * height;
         var result = new ReconstructedView[views.Length];
         Parallel.For(0, views.Length, v =>
@@ -138,7 +202,67 @@ internal sealed class MultiViewReconstructionClient : ISceneReconstructor
             result[v] = new ReconstructedView(width, height, views[v], depth, depthConfidence, world, pointConfidence,
                 DecodeCamera(pose.AsSpan(9 * v, 9), width, height));
         });
-        return new SceneReconstruction(result, PointCloud(result, source, percentile));
+        IReadOnlyList<TrackedPoints>? tracks = null;
+        if (tracking)
+        {
+            tracks = Track(trackFeatures!, views.Length, height / 2, width / 2, queries!, frames, cancellationToken);
+        }
+
+        return new SceneReconstruction(result, PointCloud(result, source, percentile)) { Tracks = tracks };
+    }
+
+    // The tracker over the track feature maps; positions in prepared pixels, mapped back into each view's input image through its frame.
+    private TrackedPoints[] Track(float[] features, int views, int height, int width, IReadOnlyList<Vector2> queries, ViewFrame[]? frames,
+        CancellationToken cancellationToken)
+    {
+        var compiled = TrackGraph(views, queries.Count, cancellationToken);
+        var inputs = compiled.Graph.Inputs.ToDictionary(v => v.Input!.Name, v => v);
+        int rows = views * queries.Count;
+        var (positions, visibility, confidence) = _tracking!.Track(features, views, height, width, queries, (correlations, flows, state, embeddings) =>
+        {
+            compiled.SetInput<float>(inputs[ReconstructionGraphs.TrackCorrelationsInput], correlations);
+            compiled.SetInput<float>(inputs[ReconstructionGraphs.TrackFlowsInput], flows);
+            compiled.SetInput<float>(inputs[ReconstructionGraphs.TrackStateInput], state);
+            compiled.SetInput<float>(inputs[ReconstructionGraphs.TrackPositionsInput], embeddings);
+            compiled.Run(new RunParameters());
+            var delta = new float[2 * rows];
+            var next = new float[(long)rows * _tracking.Channels];
+            var vis = new float[rows];
+            var conf = new float[rows];
+            compiled.GetOutput<float>(ReconstructionGraphs.TrackDeltaOutput, delta);
+            compiled.GetOutput<float>(ReconstructionGraphs.TrackStateOutput, next);
+            compiled.GetOutput<float>(ReconstructionGraphs.TrackVisibilityOutput, vis);
+            compiled.GetOutput<float>(ReconstructionGraphs.TrackConfidenceOutput, conf);
+            return (delta, next, vis, conf);
+        }, cancellationToken);
+        var tracks = new TrackedPoints[views];
+        for (int v = 0; v < views; v++)
+        {
+            var frame = frames?[v] ?? ViewFrame.Identity;
+            tracks[v] = new TrackedPoints(positions[v], positions[v].Select(frame.ToImage).ToArray(), visibility[v], confidence[v]);
+        }
+
+        return tracks;
+    }
+
+    private CompiledModel TrackGraph(int views, int queries, CancellationToken cancellationToken)
+    {
+        var key = (views, queries);
+        if (_trackCompiled is { } cached && cached.Key == key)
+        {
+            return cached.Compiled;
+        }
+
+        _trackCompiled?.Compiled.Dispose();
+        _trackCompiled = null;
+        var compiled = _model.CompileComponent(ModelComponentRoles.VisionEncoder, ReconstructionGraphs.TrackUpdate, symbolBounds: null,
+            new Dictionary<string, long>
+            {
+                [ReconstructionGraphs.ViewsDimension] = views,
+                [ReconstructionGraphs.QueriesDimension] = queries,
+            }, cancellationToken);
+        _trackCompiled = (key, compiled);
+        return compiled;
     }
 
     /// <summary>VGGT's absT_quaR_FoV encoding as a camera: R from the quaternion (x, y, z, w), t, focal lengths from the fields of view (ReLU), centred principal point.</summary>
@@ -227,9 +351,9 @@ internal sealed class MultiViewReconstructionClient : ISceneReconstructor
         return (float)(values[lower] + ((values[upper] - (double)values[lower]) * fraction));
     }
 
-    private CompiledModel Graph(int views, int height, int width, CancellationToken cancellationToken)
+    private CompiledModel Graph(int views, int height, int width, bool tracking, CancellationToken cancellationToken)
     {
-        var key = (views, height, width);
+        var key = (views, height, width, tracking);
         if (_compiled is { } cached && cached.Key == key)
         {
             return cached.Compiled;
@@ -237,15 +361,20 @@ internal sealed class MultiViewReconstructionClient : ISceneReconstructor
 
         _compiled?.Compiled.Dispose();
         _compiled = null;
-        var compiled = key == (_builtViews, _builtHeight, _builtWidth)
+        var dimensions = new Dictionary<string, long>
+        {
+            [ReconstructionGraphs.ViewsDimension] = views,
+            [ReconstructionGraphs.HeightDimension] = height,
+            [ReconstructionGraphs.WidthDimension] = width,
+        };
+        if (tracking)
+        {
+            dimensions[ReconstructionGraphs.TrackingDimension] = 1;
+        }
+
+        var compiled = key == (_builtViews, _builtHeight, _builtWidth, false)
             ? _model.CompileComponent(ModelComponentRoles.VisionEncoder, ReconstructionGraphs.Reconstruct, null, cancellationToken)
-            : _model.CompileComponent(ModelComponentRoles.VisionEncoder, ReconstructionGraphs.Reconstruct, symbolBounds: null,
-                new Dictionary<string, long>
-                {
-                    [ReconstructionGraphs.ViewsDimension] = views,
-                    [ReconstructionGraphs.HeightDimension] = height,
-                    [ReconstructionGraphs.WidthDimension] = width,
-                }, cancellationToken);
+            : _model.CompileComponent(ModelComponentRoles.VisionEncoder, ReconstructionGraphs.Reconstruct, symbolBounds: null, dimensions, cancellationToken);
         _compiled = (key, compiled);
         return compiled;
     }
@@ -253,6 +382,7 @@ internal sealed class MultiViewReconstructionClient : ISceneReconstructor
     public void Dispose()
     {
         _compiled?.Compiled.Dispose();
+        _trackCompiled?.Compiled.Dispose();
         _gate.Dispose();
     }
 }

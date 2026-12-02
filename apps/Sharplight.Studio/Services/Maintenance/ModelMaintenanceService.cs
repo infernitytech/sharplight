@@ -487,6 +487,7 @@ internal sealed class ModelMaintenanceService : IModelMaintenance
     {
         long total = 0;
         long free = 0;
+        string? volume = null;
         try
         {
             var probe = Path.GetFullPath(path);
@@ -498,13 +499,14 @@ internal sealed class ModelMaintenanceService : IModelMaintenance
             var drive = new DriveInfo(probe);
             total = drive.TotalSize;
             free = drive.AvailableFreeSpace;
+            volume = drive.RootDirectory.FullName;
         }
         catch (Exception error) when (error is IOException or ArgumentException or UnauthorizedAccessException)
         {
             // Unknown volume figures are shown as such.
         }
 
-        return new StorageLocationUsage(title, path, total, free, items);
+        return new StorageLocationUsage(title, path, total, free, items, volume);
     }
 
     private static List<(string Folder, IReadOnlyCollection<string>? Keep)> CacheFolders(StorageLayout layout, CacheKinds kinds)

@@ -44,6 +44,9 @@ internal sealed partial class UpdatesViewModel : ObservableObject, IDisposable
     /// <summary>The installed channel for display ("Stable", "Preview (unstable)", or a note when not installed).</summary>
     public string InstalledChannelText => _services.Updates.Channel is null ? "none (not installed)" : UpdateChannelChoice.For(InstalledKind).Title;
 
+    /// <summary>Where the running version came from, shown after it ("· Stable channel", "· not installed").</summary>
+    public string InstalledFromText => _services.Updates.Channel is null ? "· not installed" : $"· {InstalledChannelText} channel";
+
     /// <summary>The channels to pick from.</summary>
     public IReadOnlyList<UpdateChannelChoice> Channels => UpdateChannelChoice.All;
 
@@ -97,8 +100,10 @@ internal sealed partial class UpdatesViewModel : ObservableObject, IDisposable
     [NotifyPropertyChangedFor(nameof(LastCheckedText))]
     public partial DateTimeOffset? LastChecked { get; set; }
 
-    /// <summary>The last check time for display ("never", "5 min ago").</summary>
-    public string LastCheckedText => LastChecked is { } at ? RelativeTime.Format(at, _time.GetUtcNow()) : "never";
+    /// <summary>The last check time for display, capitalised like the other values ("Never", "Just now", "5 min ago").</summary>
+    public string LastCheckedText => Capitalize(LastChecked is { } at ? RelativeTime.Format(at, _time.GetUtcNow()) : "never");
+
+    private static string Capitalize(string text) => text.Length > 0 && char.IsLower(text[0]) ? char.ToUpperInvariant(text[0]) + text[1..] : text;
 
     /// <summary>Result of the last check or action, shown under the buttons.</summary>
     [ObservableProperty]
