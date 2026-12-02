@@ -6273,7 +6273,7 @@ previous token, the text token first), and Moshi's frame is read back undelayed 
 (audio: temperature 0.8, top-k 250; text: 0.7, top-k 25; `SpeechConversationOptions.AudioSampling` / `TextSampling`). Text tokens 0 and 3 are padding and are not
 decoded. The codec graphs see windows, not streaming state: the user's audio is encoded with up to 128 frames of earlier audio (`EncodeContextFrames`; Mimi's encoder
 transformer looks 250 rows = 125 frames back; with 48 frames 4 of 60 streamed frames had other codes), Moshi's frames are decoded with 32 frames of context
-(`DecodeContextFrames`). A conversation stops with an error at the temporal transformer's 3000 frames (4 minutes); the package's ring cache slides instead (follow-up issue).
+(`DecodeContextFrames`). A conversation stops with an error at the temporal transformer's 3000 frames (4 minutes); the package's ring cache slides instead (#872, which also covers streaming Mimi state).
 
 References: `tests/Sharplight.TextToSpeech.Tests/tools/make_moshi_reference.py` (moshi 0.2.13, CPU, f32, greedy `LMGen` over 60 frames of jfk.wav: Mimi codes of the whole
 clip and of a frame-by-frame streaming encode (identical), the decoded audio, per step the 17 input tokens, the text logits, the temporal output, the depformer logits and
@@ -6294,3 +6294,5 @@ tokenizer. `MoshiTests` (Sharplight.TextToSpeech.Tests; `~/models/s2s/{moshiko-p
 | speed (`RespondAsync`, encode + steps + decode) | | 23.5 ms per 80 ms frame |
 
 The undelayed frames of the teacher-forced run equal `LMGen.step`'s outputs; the tiny model's `.slm` round trip gives the same conversation (text and audio).
+Tiny model and references: artifact `models/moshi-tiny-and-refs-issue-21.tar.gz` (extract into `~/models/s2s`). Follow-ups: Vulkan (#873), Studio page (#871),
+serving endpoint (#876), Kyutai's delayed-streams STT / TTS on the same code (#875), Qwen2.5-Omni thinker audio input (#869) and talker / token2wav (#870).
