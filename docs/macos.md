@@ -912,7 +912,12 @@ Round 4 (branch `macos/metal-r4`):
   those features, so the portable SIMT kernels replace the failing ones instead of failing the model
   (`CompileOptions.WithDisabledFeatures`, `MetalDevice.PipelineFallbacks`). `FailingPipelineFallsBackToThePortableKernels`
   checks it on the CI GPU with deliberately invalid MSL for `gemm_sg`. Every fallback is written to stderr
-  (`[mtl] fallback n, segment s: ...`), so CI logs show which kernels did not take their Metal form.
+  (`[mtl] fallback n, segment s: ...`), so CI logs show which kernels did not take their Metal form. Since #893 these lines are
+  readable without a token too: `tools/xunit-run.py` repeats a suite's fallback lines as one `mtl-fallback <suite>` warning, and the
+  `metal` job's LLM benchmark steps keep them in their `metal-bench <provider> <tokens>` / `metal-async <mode> round <n>` notices (with
+  the prefill and decode lines; `bench/arm64/read_ci_results.py --tests` prints all three). `metal-unit-tests` always has one: the
+  deliberate `gemm_sg` failure of the test above; a fallback in the kernel suites (`metal-core` / `-attention` / `-quant` / `-other` /
+  `-async`) or the benchmarks is a real one.
 - **MoE GEMM on 8x8 fragments** again, on 32-row tiles only (16 accumulators per SIMD-group, as `gemm_sg`), behind the guard.
 - Not done, and why (see the open items below): a strict-precision (split-f16) convolution form for Metal needs per-block rescaling of the accumulators
   (`acc + t * r`), element-wise fragment arithmetic that the MSL hazard above turns into matrix products, so strict f32

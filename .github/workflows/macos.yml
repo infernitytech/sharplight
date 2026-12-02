@@ -115,6 +115,8 @@ jobs:
             SHARPLIGHT_MTL_NO_COPY=$mode dotnet samples/Sharplight.Cli/bin/Release/net11.0/Sharplight.Cli.dll "${{ steps.model.outputs.path }}" --provider metal -p "$SMOKE_PROMPT" -n 32 2>&1 | grep -E 'upload|Paris' || true
           done
 
+      # Each run's lines are also a "metal-bench" notice and Metal's pipeline fallbacks ("[mtl] fallback ...": a kernel Metal would not
+      # build, replaced by the SIMT kernels) are kept, so prefill and fallbacks are readable without a token (read_ci_results.py --tests, #893).
       - name: LLM benchmark (Metal against MoltenVK)
         if: (success() || failure()) && steps.model.outcome == 'success'
         continue-on-error: true
@@ -123,8 +125,10 @@ jobs:
           cli=samples/Sharplight.Cli/bin/Release/net11.0/Sharplight.Cli.dll
           for provider in metal vulkan; do
             for tokens in 128 512; do
+              out=$(dotnet $cli "${{ steps.model.outputs.path }}" --provider $provider --bench $tokens 2>&1 | grep -E 'dispatches|prefill [0-9]+ tok|\[mtl\] fallback' || echo "(failed)")
               echo "=== $provider --bench $tokens"
-              dotnet $cli "${{ steps.model.outputs.path }}" --provider $provider --bench $tokens 2>&1 | grep -E 'dispatches|prefill [0-9]+ tok' || echo "(failed)"
+              echo "$out"
+              echo "::notice title=metal-bench $provider $tokens::$(echo "$out" | tr '\n' ' ' | cut -c1-900)"
             done
           done
 
@@ -144,7 +148,7 @@ jobs:
                 async) vars="SHARPLIGHT_MTL_ASYNC=1" ;;
                 async-single) vars="SHARPLIGHT_MTL_ASYNC=1 SHARPLIGHT_MTL_SINGLE_COMMAND_BUFFER=1" ;;
               esac
-              out=$(env $vars dotnet $cli "${{ steps.model.outputs.path }}" --provider metal --bench 128 2>&1 | grep -E 'dispatches|prefill [0-9]+ tok|GPU ms' || echo "(failed)")
+              out=$(env $vars dotnet $cli "${{ steps.model.outputs.path }}" --provider metal --bench 128 2>&1 | grep -E 'dispatches|prefill [0-9]+ tok|GPU ms|\[mtl\] fallback' || echo "(failed)")
               echo "=== $mode round $round"
               echo "$out"
               echo "::notice title=metal-async $mode round $round::$(echo "$out" | tr '\n' ' ' | cut -c1-900)"
