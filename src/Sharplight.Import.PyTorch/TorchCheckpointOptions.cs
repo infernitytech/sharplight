@@ -19,7 +19,10 @@ public sealed class TorchCheckpointOptions
     /// </summary>
     public string? StateDictKey { get; set; } = "state_dict";
 
-    /// <summary>Upper bound on the size of the pickle stream in bytes; larger streams are refused.</summary>
+    /// <summary>
+    /// Upper bound on the size of the pickle stream in bytes; larger streams are refused. In the legacy (non-zip) format it bounds the
+    /// pickles at the start of the file, not the raw storages after them.
+    /// </summary>
     public long MaxPickleBytes { get; set; } = 1L << 30;
 
     /// <summary>Upper bound on the number of stack and memo entries; guards against pickles built to exhaust memory.</summary>
@@ -30,4 +33,7 @@ public sealed class TorchCheckpointOptions
     /// <see cref="TorchTensorEntry.Permutation"/>. Off by default: readers that ignore the permutation would read the axes in the wrong order.
     /// </summary>
     public bool AllowPermuted { get; set; }
+
+    /// <summary>The first window of a legacy file read for its pickles (grown fourfold up to <see cref="MaxPickleBytes"/>); tests make it small.</summary>
+    internal int LegacyInitialWindowBytes { get; set; } = 1 << 20;
 }
