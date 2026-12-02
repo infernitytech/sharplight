@@ -178,7 +178,7 @@ of an `.slm` package) into a `TaskModel`. What an application calls is a **task 
 | `image-segmentation` | `IImageSegmenter` | `EncodeImageAsync(ImageInput)` once per image, then `SegmentAsync(SegmentationImage, SegmentationPrompt)` per prompt (or `SegmentAsync(ImageInput, SegmentationPrompt)`) | - | `ImageSegmentationOptions` (all candidate masks or the best one) | `ImageSegmentation` (`SegmentMask`: per-pixel mask at the image size, predicted IoU, area; object score) |
 | `ocr` | `ITextRecognizer` | `RecognizeAsync(ImageInput)` | - | `TextRecognitionOptions` (max tokens, `Task`, `Input`) | `TextRecognition` (text, `TextRegion`s with optional boxes); also implemented by decoder-only vision-language recognizers (GLM-OCR: tasks `text`, `formula`, `table`; GOT-OCR 2.0: `text`, `format`). `DocumentReader(IObjectDetector layout, ITextRecognizer recognizer).ReadAsync(page)` runs layout, then OCR per region in reading order, and returns a `DocumentPage` of `DocumentRegion`s |
 | `image-upscaling` | `IImageUpscaler` | `UpscaleAsync(ImageInput)` | - (`IProgress<double>` reports finished tiles) | `ImageUpscalingOptions` (tile size, tile padding) | `ImageInput` at `Scale` times the size |
-| `audio-codec` | `IAudioCodec` | `EncodeAsync(AudioBuffer)` → codes, `DecodeAsync(CodecCodes)` → `AudioBuffer` | - | `AudioCodecOptions` (number of codebooks) | `CodecCodes` (codebook-major i32 codes) |
+| `audio-codec` | `IAudioCodec` | `EncodeAsync(AudioBuffer)` → codes, `DecodeAsync(CodecCodes)` → `AudioBuffer` | - | `AudioCodecOptions` (number of codebooks) | `CodecCodes` (codebook-major i32 codes, per-chunk `Scales` of normalizing codecs) |
 | `voice-activity` | `IVoiceActivityDetector` | `DetectAsync(AudioBuffer)` → segments, `ComputeProbabilitiesAsync` | - | `VoiceActivityDetectionOptions` (thresholds, minimum speech and silence, padding, maximum segment) | `SpeechSegment` (start and end sample, `Start`, `End`) |
 | `image-segmentation-semantic` | `ISemanticSegmenter` | `SegmentAsync(ImageInput)` | - | `SemanticSegmentationOptions` (resize to the input, logits) | `SemanticSegmentation` (label map, `ClassNames`, `Mask(classId)`, `Alpha` for matting models) |
 | `audio-embedding` | `IAudioEmbedder` | `EmbedAudioAsync(AudioBuffer)`, `EmbedTextAsync`, `ClassifyZeroShotAsync` | - | `AudioEmbeddingOptions`, `AudioClassificationOptions` | `ReadOnlyMemory<float>`, `AudioClassification` |
@@ -378,11 +378,12 @@ interfaces, options, results, the description and the host-side plumbing they pl
 
 ### Audio codecs and voice activity
 
-`audio-codec` models (EnCodec 24 kHz, DAC 44 kHz, Mimi; architectures `encodec`, `dac`, `mimi` in `Sharplight.Core/Architectures`, imported from Hugging Face
-checkpoints by `Sharplight.Import.HuggingFace`) have an `encoder` component with the graph `audio_encode` (mono samples in, the code of every residual quantizer
+`audio-codec` models (EnCodec 24 / 48 kHz, DAC 44 kHz, Mimi; architectures `encodec`, `dac`, `mimi` in `Sharplight.Core/Architectures`, imported from Hugging Face
+checkpoints by `Sharplight.Import.HuggingFace`) have an `encoder` component with the graph `audio_encode` (time-major samples of `IAudioCodec.Channels` channels in, the code of every residual quantizer
 stage out) and a `decoder` component with `audio_decode` (the codes of every stage and a codebook mask in, audio out); `AudioCodecGraphs` documents the
-contract, so another codec is an adapter that emits the same graphs. `IAudioCodec.EncodeAsync` converts the audio to mono at the codec's rate, pads it to a whole number of
-frames and runs it in segments of at most the component's frame bound; `AudioCodecOptions.Codebooks` keeps the first stages (the bit rate); `DecodeAsync` takes any
+contract, so another codec is an adapter that emits the same graphs. `IAudioCodec.EncodeAsync` converts the audio to the codec's rate and channels, pads it to a whole number of
+frames and runs it in segments of at most the component's frame bound (chunked codecs such as EnCodec 48 kHz: 1 s chunks with overlap, each divided by
+its RMS, whose scales `CodecCodes.Scales` carries to `DecodeAsync`, which overlap-adds the chunks); `AudioCodecOptions.Codebooks` keeps the first stages (the bit rate); `DecodeAsync` takes any
 number of stages up to `CodebookCount` (the others are masked out). Time-domain graphs are built from `Conv1d` (causal reflect or zero padding, dilation, strides),
 `ConvTranspose1d`, `Lstm`, the snake and ELU activations, residual quantization as `MatMul` + `ArgMax` + `Gather`, and Mimi's transformers (`Rope`, `Attention` with
 a causal sliding window).

@@ -25,3 +25,32 @@ with torch.no_grad():
         dec = m.decode(out.audio_codes, out.audio_scales)[0][0, 0]
         dec.numpy().astype('<f4').tofile(f'{REFS}/encodec_dec_{int(bw)}.f32')
         print(dec.shape, dec.abs().max())
+
+# EnCodec 48 kHz (#864): stereo, 1 s chunks with 1 % overlap, per-chunk RMS scales. A synthetic stereo clip from jfk.wav (left: the speech; right: the
+# speech 7 ms later and quieter plus a 440 Hz tone) of 5 strides + 40 frames, so the last chunk is a whole number of frames (12800 samples) and no
+# convolution needs extra padding. Files: encodec48_in.f32 (interleaved [T, 2]), encodec48_codes_{bw}.i32 ([Q, frames] codebook-major, the chunks'
+# frames concatenated, the last chunk's padding dropped), encodec48_scales_{bw}.f32 (one per chunk), encodec48_dec_{bw}.f32 (interleaved [T, 2]).
+m48 = EncodecModel.from_pretrained(ROOT + '/encodec_48khz').eval()
+stride48 = m48.config.chunk_stride
+n48 = 5 * stride48 + 40 * 320
+left = resample_poly(a, 48000 // __import__('math').gcd(48000, sr), sr // __import__('math').gcd(48000, sr)).astype('float32')
+assert left.shape[0] >= n48 + 336
+t = np.arange(n48) / 48000.0
+stereo = np.stack([left[:n48], 0.6 * left[:n48][np.maximum(np.arange(n48) - 336, 0)] * (np.arange(n48) >= 336) + 0.05 * np.sin(2 * np.pi * 440 * t)], 1).astype('float32')
+stereo.astype('<f4').tofile(REFS + '/encodec48_in.f32')
+x48 = torch.from_numpy(stereo.T.copy())[None]  # [1, 2, T]
+with torch.no_grad():
+    for bw in (3.0, 6.0, 24.0):
+        out = m48.encode(x48, bandwidth=bw)
+        pad = out.last_frame_pad_length
+        frames = [out.audio_codes[i, 0] for i in range(out.audio_codes.shape[0])]  # [Q, 150] each
+        if pad > 0:
+            frames[-1] = frames[-1][:, :-pad]
+        codes = torch.cat(frames, 1)
+        print('48k', bw, codes.shape, 'chunks', len(frames), 'pad', pad)
+        codes.numpy().astype('<i4').tofile(f'{REFS}/encodec48_codes_{int(bw)}.i32')
+        scales = torch.stack([s.reshape(()) for s in out.audio_scales]).numpy().astype('<f4')
+        scales.tofile(f'{REFS}/encodec48_scales_{int(bw)}.f32')
+        dec = m48.decode(out.audio_codes, out.audio_scales, last_frame_pad_length=pad)[0][0]  # [2, T]
+        print(dec.shape, dec.abs().max(), scales)
+        dec.numpy().T.astype('<f4').tofile(f'{REFS}/encodec48_dec_{int(bw)}.f32')

@@ -26174,12 +26174,88 @@
           "Sharplight.AudioModels.Tests.EncodecTests"
         ]
       },
-      "notes": "48 kHz model rejected; at 24 kbps the test allows up to 0.1 % of the codes to differ (near ties between entries of the deep stages)",
+      "notes": "at 24 kbps the test allows up to 0.1 % of the codes to differ (near ties between entries of the deep stages)",
       "doc": [
         {
           "section": "6",
           "cells": {
             "repositories": "facebook/encodec_24khz",
+            "kind": "codec"
+          }
+        }
+      ]
+    },
+    {
+      "id": "encodec-48khz",
+      "name": "EnCodec 48 kHz",
+      "kind": "audio-codec",
+      "family": "EnCodec",
+      "architecture": "encodec",
+      "level": "verified",
+      "license": "mit",
+      "gated": false,
+      "publisher": {
+        "name": "Meta",
+        "countryOfOrigin": "US",
+        "url": "https://ai.meta.com"
+      },
+      "tags": [],
+      "variants": [
+        {
+          "id": "f32-safetensors",
+          "label": "F32 safetensors",
+          "format": "safetensors",
+          "quantization": "F32",
+          "recommended": true,
+          "memoryBytes": 490388008,
+          "companions": [],
+          "repository": "facebook/encodec_48khz",
+          "revision": "c3def8e7185ac8c8efdce6eb8c4a651e487a503e",
+          "include": [
+            "config.json",
+            "model.safetensors",
+            "preprocessor_config.json"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "config.json",
+              "size": 803,
+              "gitOid": "d4860156335914079d5c200b4ad5f7b849671b10"
+            },
+            {
+              "path": "model.safetensors",
+              "size": 76291152,
+              "sha256": "47a15ffbaf7bb76176d0833e10590de0a8988a7848748608cefc36a1c88adfdc"
+            },
+            {
+              "path": "preprocessor_config.json",
+              "size": 231,
+              "gitOid": "d35ba2819aac7c5f2a90b028a7d4bb8c714391a2"
+            }
+          ]
+        }
+      ],
+      "companions": [],
+      "verification": {
+        "reference": "transformers",
+        "summary": "stereo clip of six 1 s chunks: codes token-exact at 3, 6 and 24 kbps on Vulkan and CUDA (CPU: 2 of 12640 differ at 24 kbps), per-chunk scales within 1e-5; decoder from the reference codes and scales within 5e-5 (CPU) / 1.3e-6 (Vulkan, CUDA) relative RMS",
+        "providers": [
+          "CPU",
+          "Vulkan",
+          "CUDA"
+        ],
+        "date": "2026-12-02",
+        "tests": [
+          "Sharplight.AudioModels.Tests.Encodec48kTests"
+        ]
+      },
+      "notes": "48 kHz stereo; encodes 1 s chunks with 1 % overlap, each normalized by its RMS (CodecCodes.Scales), decoded chunks overlap-added; at 24 kbps the test allows up to 0.2 % of the codes to differ (near ties between entries of the deep stages)",
+      "doc": [
+        {
+          "section": "6",
+          "cells": {
+            "repositories": "facebook/encodec_48khz",
             "kind": "codec"
           }
         }
