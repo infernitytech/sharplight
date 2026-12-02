@@ -4,7 +4,7 @@
 #   MODEL=<gpt-oss-20b HF dir> bench/s118_logits_sweep.sh [offset ...]
 SL=samples/Sharplight.Cli/bin/Release/net11.0/sharplight
 MODEL=${MODEL:?set MODEL}
-OUT=${OUT:-/tmp/s118_logits}
+OUT=${OUT:-${SHARPLIGHT_SCRATCH:-/tmp/sharplight}/s118_logits}
 mkdir -p "$OUT"
 S="$(tr '\n' ' ' < docs/benchmarks.md | tr -d "\"'")"
 offsets=("$@"); [ ${#offsets[@]} -eq 0 ] && offsets=(0 5000 10000 20000 40000 60000 80000 100000)

@@ -134,6 +134,24 @@ internal sealed class SpeechEncoder : IDisposable
             : throw new NotSupportedException($"The model has no language prompt for '{language}'.");
     }
 
+    /// <summary>The language prompt input of the selected language (<see cref="SelectLanguage"/>; the array is reused), or <see langword="null"/> without a prompt.</summary>
+    public float[]? PromptVector()
+    {
+        if (_prompt is null)
+        {
+            return null;
+        }
+
+        _promptValues ??= new float[PromptCount];
+        Array.Clear(_promptValues);
+        foreach (int slot in _promptMixture)
+        {
+            _promptValues[slot] += 1f / _promptMixture.Length;
+        }
+
+        return _promptValues;
+    }
+
     /// <summary>Feature channels per frame.</summary>
     public int Channels { get; }
 
@@ -196,14 +214,7 @@ internal sealed class SpeechEncoder : IDisposable
 
             if (_prompt is not null)
             {
-                _promptValues ??= new float[PromptCount];
-                Array.Clear(_promptValues);
-                foreach (int slot in _promptMixture)
-                {
-                    _promptValues[slot] += 1f / _promptMixture.Length;
-                }
-
-                _encoder.SetInput<float>(_prompt, _promptValues);
+                _encoder.SetInput<float>(_prompt, PromptVector()!);
             }
         }
         else

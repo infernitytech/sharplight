@@ -17,13 +17,30 @@ internal static class TransducerDecoding
     /// <param name="cancellationToken">Stops between steps.</param>
     public static List<AlignedToken> Greedy(TransducerNetwork network, FrameDecodingSettings settings, ReadOnlySpan<float> rows, CancellationToken cancellationToken)
     {
+        network.Reset(settings.Blank);
+        int skip = 0;
+        return Continue(network, settings, rows, 0, ref skip, cancellationToken);
+    }
+
+    /// <summary>
+    /// Decodes the next rows of a stream, continuing from the prediction network's state after the previous rows (after <see cref="TransducerNetwork.Reset"/>
+    /// for the first ones): the same tokens as <see cref="Greedy"/> over all rows at once, since a row's decoding never looks at later rows.
+    /// </summary>
+    /// <param name="network">The prediction and joint networks, in the state the previous rows left.</param>
+    /// <param name="settings">The decoding settings.</param>
+    /// <param name="rows">The new projected encoder rows, row-major [count, <see cref="TransducerNetwork.Width"/>].</param>
+    /// <param name="firstRow">The stream row of the first new row (the tokens' <see cref="AlignedToken.Row"/> count from the stream's start).</param>
+    /// <param name="skip">Rows a TDT duration jumped past the previous rows (0 at the start); updated for the next call.</param>
+    /// <param name="cancellationToken">Stops between steps.</param>
+    public static List<AlignedToken> Continue(TransducerNetwork network, FrameDecodingSettings settings, ReadOnlySpan<float> rows, int firstRow, ref int skip,
+        CancellationToken cancellationToken)
+    {
         int width = network.Width;
         int count = rows.Length / width;
         int durations = settings.Decoding == "tdt" ? settings.Durations.Length : 0;
         int vocabulary = network.Outputs - durations;
         var tokens = new List<AlignedToken>();
-        network.Reset(settings.Blank);
-        int row = 0;
+        int row = skip;
         int symbols = 0;
         while (row < count)
         {
@@ -47,7 +64,7 @@ internal static class TransducerDecoding
 
             if (token != settings.Blank)
             {
-                tokens.Add(new AlignedToken(token, row, Math.Max(advance, 1), (float)LogProbabilities.Of(tokenLogits, token)));
+                tokens.Add(new AlignedToken(token, firstRow + row, Math.Max(advance, 1), (float)LogProbabilities.Of(tokenLogits, token)));
                 network.Predict(token);
             }
 
@@ -62,6 +79,7 @@ internal static class TransducerDecoding
             row += advance;
         }
 
+        skip = row - count;
         return tokens;
     }
 

@@ -102,7 +102,7 @@ public class InklingFamilyServingTests
     {
         string hf = Path.Combine(Models, "hf/tiny-random-inkling2");
         Assert.SkipUnless(Directory.Exists(hf), "tiny Inkling 2 checkpoint not present");
-        string folder = Path.Combine(Environment.GetEnvironmentVariable("SHARPLIGHT_WORK") ?? Path.GetTempPath(), "families-tests");
+        string folder = Path.Combine(Path.GetTempPath(), "families-tests");
         Directory.CreateDirectory(folder);
         string package = Path.Combine(folder, $"inkling2-{Guid.NewGuid():N}.slm");
         try

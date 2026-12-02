@@ -163,13 +163,13 @@ public sealed class VibeVoiceAsrParityTests
         Console.WriteLine($"VibeVoice-ASR {clip} {device}: {result.Segments.Count} segments, speakers {string.Join(",", result.Segments.Select(s => s.Speaker).Distinct())}: {result.Text}");
     }
 
-    /// <summary>The model converted to a <c>.slm</c> package and loaded again generates the same tokens and segments (the package is written below <c>SHARPLIGHT_WORK</c> and deleted).</summary>
+    /// <summary>The model converted to a <c>.slm</c> package and loaded again generates the same tokens and segments (the package is written below the test temp folder and deleted).</summary>
     [Fact]
     public async Task Package_round_trip_transcribes_the_same()
     {
         const string Clip = "asr_jfk";
         Assert.SkipUnless(Present(Model) && File.Exists(Reference(Clip, "info.json")), "the model is not present");
-        string folder = Path.Combine(Environment.GetEnvironmentVariable("SHARPLIGHT_WORK") ?? Path.GetTempPath(), "speech-tests");
+        string folder = Path.Combine(Path.GetTempPath(), "speech-tests");
         Directory.CreateDirectory(folder);
         string path = Path.Combine(folder, $"vibevoice-asr-{Guid.NewGuid():N}.slm");
         try
