@@ -86,4 +86,10 @@ internal sealed class AttentionPlan
 
     /// <summary>Kernel macros shared by every attention kernel.</summary>
     public required Dictionary<string, string> Macros { get; init; }
+
+    /// <summary>
+    /// Causal attention with split-K decoding: rows of a step from which flash attention takes the launch (<c>GraphLowerer.FlashRowsFor</c>);
+    /// 0 = its general rule (<c>GraphLowerer.FlashWhen</c>).
+    /// </summary>
+    public long FlashRows { get; set; }
 }

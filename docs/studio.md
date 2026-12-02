@@ -286,6 +286,11 @@ the engine gains a kind, its card opens a page of its own, built from the shared
   download). The estimate takes the download size as weights and sizes the KV cache for the default load settings from the
   model's dimensions: the start of a GGUF file (a range request) or the checkpoint's `config.json`. Without them it assumes a
   generous share of the weights.
+  A GGUF variant whose header and tensor table (of every shard) were fetched, i.e. the recommended one and any variant selected
+  afterwards, is then sized by the engine itself from those bytes (`IModelRuntime.EstimateHeaderFootprintAsync`: `GgufImporter.OpenHeader`
+  + `LlmModel.Load`, off the UI thread, ~0.2 s and ~50 MB for Gemma 4 12B, one at a time), exactly as the downloaded file would be (#666);
+  its badge is then not marked approximate and a vision projector counts as weights by its file size. Other variants, and models the
+  engine cannot size from the header, keep the estimate above.
 - Discover also says whether a model is likely to import and run, from the same metadata reads (nothing extra is downloaded). The
   verdicts are *Supported*, *Partially supported*, *Unsupported architecture &lt;name&gt;*, *Unsupported weight format &lt;type&gt;*,
   *Projector* (an mmproj file, loaded with its language model), *Checked at import* (ONNX) and *Unknown* (the metadata could not be
@@ -1195,8 +1200,8 @@ packages in both themes.
 - **Fit estimates.** The load panel's estimate is the engine's own, but free memory can change before the load (other
   applications; the figures are read again every 5 seconds while the panel is open). Its activation figure is the engine's upper bound
   for the prompt batch (one logits row for a single-sequence session, 1.1 GiB for Gemma 4 31B at 512 rows, of which a load holds 0.3 GiB on CUDA (#187) and 0.4 GiB on Vulkan (#441); a row per slot and draft
-  token with several slots). Download badges are approximate: they know the file sizes and, where readable, the attention dimensions, not
-  the exact graph. The feed's memory figures are the single-sequence session's (window rings for sliding-window layers) in packages built
+  token with several slots). Download badges are approximate (the file sizes and, where readable, the attention dimensions, not
+  the exact graph), except for GGUF variants sized from their fetched header (#666), which get the engine's figures. The feed's memory figures are the single-sequence session's (window rings for sliding-window layers) in packages built
   after #30; older packages carry the plain graph's (a row per position in every cache), which overstates sliding-window models (Gemma 4,
   gpt-oss). With several slots the window layers share a pool sized per slot like the session's rings, so the per-slot figure is close but not exact.
 - **KV cache types.** F16, Q8_0, Q4_0 and F32 are offered on every device; quantized caches have kernels on the CPU, Vulkan and CUDA

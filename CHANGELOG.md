@@ -56,6 +56,11 @@ C API, chat requests (#664, docs/c-api.md "Chat requests"): `sharplight_model_ch
   cache without an answer (`ChatWarmUpResult`); `ChatChoice.Timings`. A JSON schema with a value of the wrong kind (`"type": 17`) is now an
   `invalid_request` instead of an internal error.
 
+C API, distribution (#665, docs/c-api.md "Distribution"): release assets `sharplight-c-<version>-<rid>` (`include/`, `lib/` with Slang,
+  licenses; symbols separately) and the NuGet package `Sharplight.Native` (`runtimes/<rid>/native/`) for linux-x64, osx-arm64 (Metal + CPU,
+  no MoltenVK, hardened runtime without `allow-jit`) and win-x64, each built and smoke-tested from C on its own runner (`c-api.yml`); a Rust
+  and a C sample in `samples/c-api`.
+
 A failed generation never looks like an answer (#660): logits without a finite value (NaN after a device failure) end the request with an error
   (`InvalidLogitsException`; the sampling kernel reports token -1) instead of a token chosen from the output constraint's forbidden ones, which could
   be an end token (an empty or short "stop" with HTTP 200). After a failed step the engine drops idle contexts and the published KV blocks
