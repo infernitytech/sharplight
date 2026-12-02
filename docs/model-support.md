@@ -5637,8 +5637,16 @@ into it, transformers loads the result strictly). Other `modernvbert` folders (t
 | colmodernvbert-merged | CPU, `.slm` | 1.000000 | 1.000000 | 0.0001 |
 | colmodernvbert-hf | CPU | 1.000000 | 1.000000 | 0.0001 |
 | colmodernvbert-merged | GPU lowering, Vulkan on llvmpipe (F32 products) | 1.000000 | 1.000000 | 0.0001 |
+| colmodernvbert-merged | Vulkan / CUDA, F32 products | 1.000000 | 1.000000 | 0.0001 |
+| colmodernvbert-merged | Vulkan / CUDA, `.slm` (default) | 1.000000 | 1.000000 | 0.0001 |
+| colmodernvbert-merged | Vulkan, default (F16 products) | 0.999984 | 0.999921 (mean 0.999998) | 0.0163 |
+| colmodernvbert-merged | CUDA, default (F16 products) | 0.999989 | 0.999923 (mean 0.999998) | 0.0148 |
 
-Token ids of queries, text documents and pages are identical. The GPUs were not run (no GPU in that session; follow-up #564, with the catalog entry).
+Token ids of queries, text documents and pages are identical. GPU rows (#564): NVIDIA RTX PRO 6000 (fedora-blackwell), Vulkan and
+`SHARPLIGHT_TEST_PROVIDER=cuda`; every query ranks its own page first, the page without resize and one page embedded alone are at cosine ≥ 0.99998. The
+release stores f32 weights, so the `.slm` package keeps them and computes like the F32-product runs; the HF folder's default F16 products
+move no sampled page row below 0.9999 (unlike ColQwen2's), and the MaxSim error of ~0.015 is 0.1 % of the scores (11.7-17.9). Catalog
+entry `colmodernvbert` (MIT, the release's files, f32 safetensors).
 
 ColQwen3 (#561): TomoroAI/tomoro-colqwen3-embed-4b (Apache-2.0, base Qwen3-VL-4B-Instruct; the 8b has the same layout) is `colqwen3` with
 remote code (`modeling_colqwen3.py`, `processing_colqwen3.py`), read without running it. `VisualRetrievalHfMapping` builds the `qwen3_vl` config
