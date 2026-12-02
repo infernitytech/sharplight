@@ -39,7 +39,7 @@ internal sealed class TextGenerator
         var generator = new Generator(_loaded.Session, _loaded.Model.Tokenizer, vision);
         var options = CreateOptions();
 
-        foreach (var token in StartGeneration(generator, images, options, output))
+        foreach (var token in StartGeneration(generator, vision, images, options, output))
         {
             cancellationToken.ThrowIfCancellationRequested();
             output.Write(token.Text);
@@ -126,11 +126,11 @@ internal sealed class TextGenerator
         };
     }
 
-    private IEnumerable<GeneratedToken> StartGeneration(Generator generator, IReadOnlyList<ImageInput> images, TextGenerationOptions options, TextWriter output)
+    private IEnumerable<GeneratedToken> StartGeneration(Generator generator, VisionEncoder? vision, IReadOnlyList<ImageInput> images, TextGenerationOptions options, TextWriter output)
     {
         if (images.Count > 0)
         {
-            return generator.Generate(RenderImagePrompt(images.Count), images, options);
+            return generator.Generate(RenderImageChat(_loaded, _settings, images.Count, vision!.Parameters.ImageToken), images, options);
         }
 
         if (_settings.UseChatTemplate)
@@ -143,10 +143,12 @@ internal sealed class TextGenerator
         return generator.Generate(_settings.Prompt, options);
     }
 
-    private string RenderImagePrompt(int imageCount) => RenderImageChat(_loaded, _settings, imageCount);
-
-    /// <summary>The model's chat template applied to one user message with images and the prompt, with the generation prompt.</summary>
-    internal static string RenderImageChat(LoadedModel loaded, GenerationSettings settings, int imageCount)
+    /// <summary>
+    /// The model's chat template applied to one user message with images and the prompt, with the generation prompt. A template that takes
+    /// string content only (Qwen2 chatml of MiniCPM-o 2.6 / MiniCPM-V 2.6, InternVL3) gets <paramref name="imageToken"/> in the text where the
+    /// image parts were, as the serving path does (#136, #779).
+    /// </summary>
+    internal static string RenderImageChat(LoadedModel loaded, GenerationSettings settings, int imageCount, string imageToken)
     {
         // The template turns each image part into the model's placeholder tokens.
         var template = new ChatTemplate(RequireChatTemplate(loaded), bosToken: "", eosToken: "");
@@ -155,7 +157,8 @@ internal sealed class TextGenerator
             .Append(ChatContentPart.FromText(settings.Prompt))
             .ToList();
         var context = new Dictionary<string, object?> { ["enable_thinking"] = settings.EnableThinking };
-        return template.Render([new ChatMessage("user", Parts: parts)], addGenerationPrompt: true, context);
+        var message = new ChatMessage("user", Parts: parts);
+        return template.Render([template.TakesImageParts ? message : message.FlattenParts(imageToken)], addGenerationPrompt: true, context);
     }
 
     private int[] RenderChatPrompt(TextWriter output)

@@ -444,7 +444,8 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   `bucket_row`, llama.cpp uses 2-D buckets), so compare end to end with `mtmd_greedy.c` (raw prompt text with the image id before `<__media__>`),
   not llama-mtmd-cli. MiniCPM-V 4.0's image rows are scaled by the text embedding scale (`embeddings.text_scaled`). openbmb's remote code runs in
   `~/venvs/minicpmv` on fedora-blackwell (torch 2.6 CPU, transformers 4.51), sandboxed (`env -i … HF_HUB_OFFLINE=1`); MiniCPM-V-2_6 is gated, the
-  MiniCPM-o-2_6 code has the same processor and tower (but other token ids: compare placeholder text, not ids).
+  MiniCPM-o-2_6 code has the same processor and tower code (its placeholder ids equal V-2.6's). The Mac mini has the o-2.6 GGUF pair, its references, the remote
+  code (`~/scratch/minicpmv-stage/MiniCPM-o-2_6`) and the venv too (#779); the CLI's `--trace` with `--image` needs `--mmproj` for openbmb's `mmproj-model-f16.gguf`.
   Their safetensors (`minicpmv`, #172, `MiniCpmVResamplerHfMapping`): text model by config `version`, image rows unscaled (`text_scaled` false, unlike
   the GGUF); `MappingTests` checks the tiny ones against the mmproj bit for bit (artifact `models/tiny-minicpmv-resampler-assets-issue-172.tar.gz`).
   Real-checkpoint references: `minicpmv_resampler_hf_reference.py ... --cache` (68a2a82ba96a venv `~/venvs/minicpmv`: torch 2.6 CPU, transformers 4.51, + soundfile /
@@ -453,7 +454,10 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   Whisper tower (#780, `MiniCpmVResamplerHfMapping.Audio.cs`; tower-only test assets: artifact `models/minicpmo26-audio-tower-issue-780.tar.gz` into `~/models/hf`).
   MiniCPM-o audio (#171, model-support section 7 "MiniCPM-o audio tower"): openbmb's audio GGUF shares `general.architecture` `whisper` with whisper.cpp
   files; `IGgufArchitectureMapping.ForLayout` lets `WhisperGgufMapping` hand it to `MiniCpmoAudioGgufMapping` (use the same hook for other shared names).
-  The tower (`whisper-pooled`) runs on its own (`Sharplight.Speech.PooledWhisperAudioEncoder`); `DecoderAdapter` ignores it until chat audio input exists (#777).
+  Chat audio input (#777, model-support section 7 "MiniCPM-o audio chat"): the audio GGUF is the `audio` auxiliary source (`AuxiliaryRoles.Audio`, auto-found by
+  `GgufImporter.FindCompanions` in `audio/` or as `*audio*.gguf` beside the text GGUF); `DecoderAdapter` merges its keys / filter bank / `audio.*` weights and adds the
+  `audio_encode` graph, `LlmModel.CreateAudioPrompts` → `AudioPrompts` (an `IMediaEncoder`), `ChatPart.FromAudio` / OpenAI `input_audio`. openbmb's `chat(do_sample=False)` is
+  3-beam search with repetition penalty 1.2: greedy references need `num_beams=1, repetition_penalty=1.0` (`minicpmo_audio_chat_reference.py`).
   `AudioTowerLayers` applies `p.Activation` to the encoder MLP: towers whose projector activation differs (MiniCPM-o: ReLU) pass `p with { Activation = "gelu" }`.
   openbmb's remote code pieces run without loading the model (`tests/Sharplight.Families.Tests/tools/minicpmo_audio_remote_check.py` execs the classes).
 - DeBERTa-v2 / v3 (#196, docs/model-support.md section 38): disentangled attention is an optional last `Attention` input (f32 [T, H, 2W] c2p | p2c

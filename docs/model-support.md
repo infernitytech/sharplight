@@ -1184,7 +1184,13 @@ mmproj files) against the remote code in float32 on the mmproj's weights (`minic
 processor's placeholder; end to end (Q8_0 text, CPU) against llama.cpp HEAD's libmtmd on the same prompt text (`mtmd_greedy.c`, the image id
 written in front of the media marker): 48 greedy tokens identical for 4.5 and 4.0 on 448×448 and 896×448; 2.6 parts from llama.cpp at near-ties
 (0.14 and 0.03 logits; teacher forced, every other step agrees). llama.cpp's own embeddings are within 2e-3 (4.5, 2.6) to 5e-3 (4.0) of the
-remote code (f16 matmuls). Not done: MiniCPM-o's TTS (#781) and audio chat input (#777; the tower is below), MiniCPM-o 2.6's image path check (#779), video (4.5's temporal ids).
+remote code (f16 matmuls). MiniCPM-o 2.6 (#779; openbmb/MiniCPM-o-2_6-gguf `Model-7.6B-Q8_0.gguf` + `mmproj-model-f16.gguf`, minicpmv_version 4):
+the same path with its own tower weights (1.2 relative rms from V-2.6's embeddings) and a Qwen2 text GGUF that also lists the audio / TTS special
+tokens (`<|audio_start|>` … `<|vad_end|>`, ids 151685-151697); its placeholder text and ids equal V-2.6's. Checked on the Mac mini (CPU): tower 3e-5
+(448×448), 1.8e-4 (896×448), 1.5e-3 (700×448) against the MiniCPM-o-2_6 remote code, prompt layout equal to the processor's placeholder, and against
+libmtmd (llama.cpp b12774, CPU) 48 greedy tokens identical on 896×448; on 448×448 " in" / " and" / " with" lie within 0.04 logits at step 25
+(llama.cpp's margin 0.003), teacher forced every other step agrees. Vulkan on MoltenVK misses these towers (0.2 relative rms here, 4-5e-3 on the tiny
+resampler models; #843). Not done: MiniCPM-o's TTS (#781) and audio chat input (#777; the tower is below), video (4.5's temporal ids).
 
 **MiniCPM-o audio tower (#171, 2026-12-02).** openbmb's MiniCPM-o 4.5 audio GGUF (`MiniCPM-o-4_5-gguf/audio/MiniCPM-o-4_5-audio-F16.gguf`, written by
 their llama.cpp-omni fork: `general.architecture` `whisper` with unprefixed keys, the mel filter bank in `filters`, openai-whisper tensor names plus
@@ -1199,8 +1205,8 @@ computed from padding; the layout's `batched` mode mirrors that. Checked tower-o
 `tests/Sharplight.Families.Tests/tools/minicpmo_audio_reference.py` (float32 on the GGUF's weights), which `minicpmo_audio_remote_check.py` checks
 against openbmb's own `MiniCPMWhisperEncoder` / `get_audio_embedding` / `MiniCPMAAudioProcessor` code (1.8e-5 of 7 on a 3-s clip, 4.3e-5 of 15 on a
 32-s concatenation): the engine is 5.4e-5 / 1.2e-4 from the reference, log-mel features to 1e-4. Assets: artifact
-`models/minicpmo45-audio-tower-issue-171.tar.gz` (into `~/models/gguf/`). GPU cases: #778. Not done: loading it next to the text model and chatting
-with audio (#777).
+`models/minicpmo45-audio-tower-issue-171.tar.gz` (into `~/models/gguf/`). GPU cases: #778. Chat with audio: #777 (below); MiniCPM-o 2.6's tower
+from the safetensors: #780 (below).
 
 **MiniCPM-o 2.6 audio tower from the safetensors (#780).** openbmb ships no audio GGUF for 2.6; its tower is in `openbmb/MiniCPM-o-2_6`'s
 safetensors: `apm.*` (`MiniCPMWhisperEncoder` = HF `WhisperEncoder` names, Whisper-medium, bf16) and `audio_projection_layer.linear{1,2}`.
@@ -1214,6 +1220,25 @@ weights), which `minicpmo_audio_remote_check.py` checks against 2.6's own remote
 concatenation): the engine is 2.9e-5 of 10.5, 5.5e-4 of 30 and 2.6e-4 of 29.5 (the 29-s `indian-accent` clip) from it. Assets: artifact
 `models/minicpmo26-audio-tower-issue-780.tar.gz` (into `~/models/hf/`: config.json and a model.safetensors holding only the audio tensors, fetched
 by byte ranges of shard 4, plus the wavs and references). GPU cases: #778's run covers them too.
+
+**MiniCPM-o audio chat (#777, 2026-12-02).** The audio GGUF loads as the `audio` auxiliary source (`AuxiliaryRoles.Audio`; hosted `auxiliary: {audio: …}`,
+`LlmLoadOptions.Auxiliary`), and `GgufImporter.FindCompanions` finds it beside a text GGUF on its own: the first `whisper` GGUF with `audio_pool_step` in
+the folder's `audio/` subfolder (the Hub repo's layout) or named `*audio*` in the folder. `DecoderAdapter` merges its `decoder.audio.*` keys, mel filter
+bank attachment and `audio.*` weights into the definition (so a package saved from the pair needs no companion), adds the tower as graph `audio_encode`
+and the multimodal decode graph; `LlmModel.SupportsAudio` / `CreateAudioPrompts` / `EstimateAudioFootprint`. API: `AudioPrompts` (public
+`IMediaEncoder` over `PooledWhisperAudioEncoder`: `WithAudio(request, AudioBuffer[])` expands each `<|audio_start|><|audio_end|>` marker into the rows'
+placeholders, `AudioMedia` contents per placeholder group), `ChatPart.FromAudio(AudioData)` (WAV bytes, or decoded samples; other formats through
+`ModelServiceOptions.AudioDecoder`), `ModelService(engine, template, options, images, audio)`, OpenAI `input_audio` parts on `/v1/chat/completions`,
+`ChatModelOptions.AudioInput` (hosting loads the tower beside the decoder, default on). Prompt layout = openbmb's `MiniCPMO.chat` (not the streaming
+paths): a message with audio is its parts joined by `\n`, each recording one group `<|audio_start|>` + `<unk>` × rows + `<|audio_end|>`
+(`AudioPrompts.ChunkedPlaceholders` gives the processor's `chunk_input` layout, one group per second, instead), rendered with `use_tts_template`
+(generation prompt ends in `<|tts_bos|>`) and stopped at `<|tts_eos|>` as `chat` cuts its answer there. Several recordings in one message are encoded
+one by one, whereas `chat` concatenates them first (`merge_audio_from_same_content`). Checked end to end (`MiniCpmoAudioChatTests`, CPU, Q8_0 text
+GGUF + F16 audio GGUF) against `tests/Sharplight.Families.Tests/tools/minicpmo_audio_chat_reference.py` (openbmb/MiniCPM-o-4_5 remote code, float32, the
+README's ASR question): prompt ids equal on an 11-s clip (138 ids) and a 40-s two-window recording (432 ids), audio rows 5.6e-5 of 12.5 from the remote
+code, greedy answers equal with f32 CPU activations; with the default 8-bit activations the 40-s answer flips one comma near tie and keeps the words.
+`chat(do_sample=False)` is 3-beam search with repetition penalty 1.2 (`prepare_generation_config`): compare with `num_beams=1, repetition_penalty=1.0`.
+References: artifact `refs/minicpmo45-audio-chat-issue-777.tar.gz` (into `~/models/gguf/MiniCPM-o-4_5/`; the GGUFs come from the Hub).
 
 **MiniCPM-V resampler safetensors (#172).** openbmb's remote-code releases (`model_type` `minicpmv`, class `MiniCPMV`: `vpm.*` tower, `resampler.*`,
 `llm.*` text model) import through `MiniCpmVResamplerHfMapping` into the same canonical `decoder` + `vision.resampler.*` model as the GGUF pair. The
