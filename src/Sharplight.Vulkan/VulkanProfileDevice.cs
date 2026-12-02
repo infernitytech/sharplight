@@ -75,6 +75,15 @@ internal sealed class VulkanProfileDevice : IComputeDevice
 
     public long AvailableMemory => Info.TotalMemory;
 
+    /// <summary>
+    /// As on the profiled device: without sparse binding a weight buffer is one allocation of at most <c>max_memory_allocation</c> bytes
+    /// (#747), so precompiling splits the same weights the device's own loads split.
+    /// </summary>
+    public long LargestWeightBuffer
+        => Profile.Properties.GetValueOrDefault("sparse_binding") is "False"
+           && long.TryParse(Profile.Properties.GetValueOrDefault("max_memory_allocation"), System.Globalization.CultureInfo.InvariantCulture, out long max) && max > 0
+            ? max : long.MaxValue;
+
     public OpSupport Supports(Node node) => GraphLowerer.Supports(node);
 
     /// <summary>Lowers the segment and waits for all its kernels; a kernel Slang rejects fails the compilation.</summary>

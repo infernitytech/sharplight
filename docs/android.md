@@ -34,7 +34,7 @@ The follow-up issues of #32 carry the details; in order:
 4. **Phones** (#711, needs hardware or a device farm: at least one Adreno and one Mali device): CPU numbers against onnxruntime + XNNPACK and
    llama.cpp, then `i8mm` / SME2 kernels and the thread-count rule above re-checked.
 5. **Vulkan mobile profile** (#710, done as far as possible without a phone; below): profiles and workaround table exist. Open: kernels
-   that declare `Float16` without shaderFloat16 (#746), weights above `maxMemoryAllocationSize` without sparse binding (#747), running the
+   that declare `Float16` without shaderFloat16 (#746), running the
    kernels on llvmpipe / RADV with mobile limits (#748), real phones (#749). The emulator's Vulkan is not representative.
 6. **NPU** (#712, later): QNN / Hexagon, NeuroPilot, LiteRT for fixed-shape graphs.
 
@@ -59,7 +59,8 @@ is the exact one (#749).
 
 Storage-buffer range: kernels address memory through buffer device addresses only, never through storage-buffer descriptors, so the
 baseline's 128 MiB `maxStorageBufferRange` bounds nothing. What does bound is `maxMemoryAllocationSize`: a larger buffer needs sparse
-binding, which phones lack (#747). The profiles record `max_storage_buffer_range`, `max_memory_allocation` and `sparse_binding`.
+binding, which phones lack. So `MatMul` / `Gather` weights above it are split into row ranges before placement (#747, `WeightSplitting`,
+docs/hardware.md); the profile devices split the same weights. The profiles record `max_storage_buffer_range`, `max_memory_allocation` and `sparse_binding`.
 
 `AndroidProfileTests` (Sharplight.Vulkan.Tests, no device: Slang only) lowers an LLM decoder layer and a small ONNX-style vision graph for
 each class, with and without the optional features. It checks the SPIR-V of every kernel:

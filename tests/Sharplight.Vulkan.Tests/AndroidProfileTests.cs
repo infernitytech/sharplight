@@ -42,6 +42,12 @@ public sealed class AndroidProfileTests
             Assert.Equal(known.Name, profile.Name);
             Assert.Equal([DeviceFeatures.SubgroupOps], profile.Features);
             Assert.Equal("False", profile.Properties["cross_workgroup_fences"]);
+            // No sparse binding: weights above the baseline's largest allocation are split at placement (#747).
+            using (var device = new VulkanProfileDevice(profile, new DeviceOptions()))
+            {
+                Assert.Equal(VulkanMobileProfiles.BaselineMaxAllocation, ((IComputeDevice)device).LargestWeightBuffer);
+            }
+
             Assert.Equal(DeviceProfile.FromJson(profile.ToJson()).ToJson(), profile.ToJson());
         }
 
