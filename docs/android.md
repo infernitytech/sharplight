@@ -32,7 +32,8 @@ The follow-up issues of #32 carry the details; in order:
 3. **Sample app** (#709, .NET for Android) running an ONNX model and a small LLM on the CPU.
 4. **Phones** (#711, needs hardware or a device farm: at least one Adreno and one Mali device): CPU numbers against onnxruntime + XNNPACK and
    llama.cpp, then `i8mm` / SME2 kernels and the thread-count rule above re-checked.
-5. **Vulkan mobile profile** (#710): no cooperative matrix (shader-math GEMMs), subgroup sizes 16-128, small storage-buffer ranges (weights
-   split over bindings), f16 / int8 arithmetic; per-driver workaround list (Adreno, Mali, Xclipse, PowerVR). The emulator's Vulkan is not
+5. **Vulkan mobile profile** (#710): no cooperative matrix (shader-math GEMMs), subgroup sizes 16-128, small storage-buffer ranges (no
+   limit: kernels use buffer device addresses), weights above `maxMemoryAllocationSize` split into row ranges without sparse binding
+   (#747, docs/hardware.md), f16 / int8 arithmetic; per-driver workaround list (Adreno, Mali, Xclipse, PowerVR). The emulator's Vulkan is not
    representative.
 6. **NPU** (#712, later): QNN / Hexagon, NeuroPilot, LiteRT for fixed-shape graphs.
