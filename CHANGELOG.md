@@ -6,6 +6,11 @@ Breaking changes per version (old → new, renamed packages, changed defaults) a
 
 ## 0.6 (in development)
 
+GLiNER bi-encoders (#832, docs/model-support.md section 44.1): knowledgator/gliner-bi-small-v1.0 and other `labels_encoder` GLiNER models import
+  (text through the DeBERTa backbone, entity types through their own label encoder). `IEntityExtractor.PrepareEntityTypesAsync` computes the types'
+  embeddings once for many requests (`PreparedEntityTypes`, new `ExtractAsync` overload, `PrecomputesEntityTypes`); bi-encoder extractors also keep
+  the embeddings of recently used types. New members have default implementations (no change needed in existing implementations).
+
 Live speech recognition (#948, docs/model-support.md section 13 "Live transcription"): `ISpeechRecognizer.TranscribeLiveAsync` takes audio as it arrives
   (`IAsyncEnumerable<AudioBuffer>`) and yields `SpeechRecognitionUpdate`s (`SpeechRecognitionUpdateKind.Partial` / `Final`) while the audio runs; settings in the
   new `SpeechRecognitionOptions.Live` (`LiveTranscriptionOptions`). Kyutai STT steps its frames natively; every other recognizer gets a default interface

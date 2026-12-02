@@ -39,7 +39,9 @@ namespace Sharplight.Architectures;
 /// xlarge / xxlarge's convolution layer after layer 0, LayerNorm(layer 0 output + act(conv1d of the embeddings within each sequence)), with
 /// <c>conv.kernel_size</c> K (odd) and <c>conv.activation</c> (default tanh).</para>
 /// <para>GLiNER entity extraction models (<see cref="CanonicalKeys.GlinerSpanMode"/> set, weights below <c>gliner.</c>) also get
-/// <see cref="WellKnown.ExtractEntitiesGraph"/> (<see cref="GlinerSpanHead"/> on the final hidden states).</para>
+/// <see cref="WellKnown.ExtractEntitiesGraph"/> (<see cref="GlinerSpanHead"/> on the final hidden states); bi-encoders also get
+/// <see cref="WellKnown.EncodeEntityTypesGraph"/>, their label encoder (<see cref="CanonicalKeys.GlinerLabelsPrefix"/>) built as an encoder of
+/// its own.</para>
 /// <para>Sparse (SPLADE) models — <see cref="CanonicalKeys.SparseActivation"/> set and a masked-LM head <c>mlm_head.dense.{weight,bias}</c>,
 /// <c>mlm_head.norm.{weight,bias}</c>, optional <c>mlm_head.decoder.weight</c> [V, H] (else the tied <c>token_embedding.weight</c>) and
 /// <c>mlm_head.decoder.bias</c> — also get <see cref="WellKnown.SparseEmbedGraph"/> (<see cref="SparseHead"/>: dense,
@@ -95,6 +97,19 @@ public sealed class EncoderAdapter : IModelAdapter
         string headActivation = src.Get(CanonicalKeys.ClassifierHeadActivation, "tanh");
         int labels = hasClassifier ? (int)src.Weight("classifier.out.weight")!.Shape[0].Fixed : 0;
 
+        if (GlinerSpanHead.IsLabelEncoderPart(src))
+        {
+            return new ModelDefinition
+            {
+                Architecture = src.Architecture,
+                Name = src.Get(CanonicalKeys.Name, src.Architecture),
+                Weights = weights,
+                Graphs = new Dictionary<string, ComputeGraph> { [WellKnown.EncodeEntityTypesGraph] = BuildGraph(WellKnown.EncodeEntityTypesGraph, classify: false) },
+                SourceMetadata = src.Metadata,
+                Properties = new Dictionary<string, object> { [WellKnown.ContextLength] = ctx },
+            };
+        }
+
         var graphs = new Dictionary<string, ComputeGraph> { [WellKnown.EmbedGraph] = BuildGraph(WellKnown.EmbedGraph, classify: false) };
         if (hasClassifier)
         {
@@ -109,6 +124,12 @@ public sealed class EncoderAdapter : IModelAdapter
         if (GlinerSpanHead.IsPresent(src))
         {
             graphs[WellKnown.ExtractEntitiesGraph] = BuildGraph(WellKnown.ExtractEntitiesGraph, classify: false);
+            if (GlinerSpanHead.IsBiEncoder(src))
+            {
+                // The label encoder's weights are the model's own (graphs bind weights by their prefixed WeightInfo names).
+                var labelEncoder = Build(new ModelSourceSet { Primary = GlinerSpanHead.LabelEncoderSource(src) }, options);
+                graphs[WellKnown.EncodeEntityTypesGraph] = labelEncoder.Graphs[WellKnown.EncodeEntityTypesGraph];
+            }
         }
 
         if (sparse is not null)
@@ -218,6 +239,10 @@ public sealed class EncoderAdapter : IModelAdapter
                 if (name == WellKnown.SparseEmbedGraph)
                 {
                     SparseHead.Output(b, src, x, inp.SequenceSpans, act, (v, n) => LayerNorm(b, v, n));
+                }
+                else if (name == WellKnown.EncodeEntityTypesGraph)
+                {
+                    GlinerSpanHead.LabelOutput(b, x, inp.SequenceSpans);
                 }
                 else if (name == WellKnown.ExtractEntitiesGraph)
                 {

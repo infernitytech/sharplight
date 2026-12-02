@@ -10,7 +10,8 @@ public sealed partial class GraphLowerer
 
     /// <summary>
     /// Dft (see <c>StandardOps.Dft</c>) as a direct transform: one thread per (row, output bin) sums the L input terms with the twiddle
-    /// angle 2π·(k·n mod L)/L (exact index arithmetic, f32 sums; the CPU provider runs an FFT in f64). The inverse of a one-sided
+    /// angle 2π·(k·n mod L)/L (exact index arithmetic, quadrant-reduced angle, compensated f32 sums; the CPU provider runs an FFT in f64; #818:
+    /// the unreduced angle and plain sums missed Whisper's log-mel bound on Metal in quiet low bins). The inverse of a one-sided
     /// spectrum (<c>real_output</c>) reads the Hermitian extension of the input bins on the fly, as numpy's irfft does.
     /// </summary>
     private void LowerDft(Node n)
@@ -26,7 +27,6 @@ public sealed partial class GraphLowerer
         long inComponents = x.Shape[^1];
         long outComponents = realOutput ? 1 : 2;
         long used = Math.Min(inLength, realOutput ? (length / 2) + 1 : length);
-        string sign = inverse ? "" : "-";
         string scale = inverse ? F(1f / length) : "1.0";
         string load = inComponents == 2
             ? "float re = p.in0[xb + m * 2u], im = p.in0[xb + m * 2u + 1u];"
@@ -49,13 +49,25 @@ public sealed partial class GraphLowerer
         string body = $$"""
               uint row = idx / {{outBins}}u, k = idx % {{outBins}}u;
               uint xb = row * {{inLength * inComponents}}u;
-              float sr = 0.0, si = 0.0;
+              float sr = 0.0, si = 0.0, cr = 0.0, ci = 0.0;
               for (uint m = 0u; m < {{length}}u; m++) {
             {{term}}
-                float angle = {{sign}}6.283185307179586 * float((k * m) % {{length}}u) / {{length}}.0;
-                float c = cos(angle), s = sin(angle);
-                sr += re * c - im * s;
-                si += re * s + im * c;
+                // Twiddle e^(±2πi·r/L) from the quadrant q = round(4r / L) and φ = π·(4r − qL) / (2L), |φ| ≤ π/4: the integer part is exact
+                // and the f32 angle error is a quarter of the unreduced one's (quiet bins of long frames resolve to ~1e-7).
+                uint r4 = ((k * m) % {{length}}u) * 4u;
+                uint q = (r4 + {{length / 2}}u) / {{length}}u;
+                float phi = float(int(r4) - int(q * {{length}}u)) * {{F((float)(Math.PI / (2.0 * length)))}};
+                float cp = cos(phi), sp = sin(phi);
+                float c = cp, s = sp;
+                if ((q & 3u) == 1u) { c = -sp; s = cp; }
+                else if ((q & 3u) == 2u) { c = -cp; s = -sp; }
+                else if ((q & 3u) == 3u) { c = sp; s = -cp; }
+                {{(inverse ? "" : "s = -s;")}}
+                // Compensated (Kahan) sums: quiet bins are a small remainder of large cancelling terms.
+                float tr = re * c - im * s - cr, ti = re * s + im * c - ci;
+                float nr = sr + tr, ni = si + ti;
+                cr = (nr - sr) - tr; ci = (ni - si) - ti;
+                sr = nr; si = ni;
               }
               uint ob = idx * {{outComponents}}u;
               p.out0[ob] = sr * {{scale}};

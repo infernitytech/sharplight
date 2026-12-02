@@ -161,6 +161,36 @@ Third round (#1004; run 46953187409 of main `f54ed5d6`, the first one with #851)
   check on the desktop at other tiers gives the same ONNX argmaxes and leading values (Apple M6 at `neondot`: mnist 5 = 1.52219,
   squeezenet 418 = 7.279; text "Paris is a city known for its historical landmarks ...", as expected at another tier).
 
+Fourth round (#1014; run 46963805889 of main `68340393`, the first one with #1004): every job ran its comparison; build, sample app, the
+arm64 container and the emulator are green, the x64 container's comparison failed.
+
+- **build / sample app:** green (library publish 2:13 min arm64, 2:23 min x64; APK publish 2:33 min; emulator self-test 22 s, `isa=v128`,
+  digit 7 p=0.9999, "The capital of France is Paris." with 1228 ms to the first token, 10.3 tok/s).
+- **the desktop checks** build and run now (`... check (desktop)` 1:37-2:05 min with the build): the full checkout fixed them.
+- **container arm64** (`android-check linux-bionic-arm64 container`): `isa=neondot`, dotprod / rdm true, 4 threads on both sides; SmolLM2's
+  32 greedy ids equal ("The capital of France is Paris. Paris is the largest city in France and the capital of the French department of the
+  Espace de Paris. Paris is known for its iconic landmarks such as"; 0.2 s in the container, 1.0 s on the desktop), mnist-12 and
+  squeezenet1.1-7 bit-identical (argmax 5 = 1.52219, 418 = 7.279). Passed.
+- **emulator x86_64** (`android-check emulator x86_64`): `isa=v128`, `fma=false` on both sides (desktop `SHARPLIGHT_CPU_ISA=v128
+  DOTNET_EnableAVX=0`), 32 ids equal ("... of the northern part of the country. Paris is known for its historical landmarks,", the same
+  text as #1004's emulator run; 2.6 s on the emulator, 1.7 s on the desktop), both ONNX outputs bit-identical. Passed.
+  **emulator arm64 (translated):** `isa=neon` against the desktop's `v128`, so the loose comparison: ids part at step 17 ("... department of
+  department FRANCE. It is located in the northern part of the country"; 42.6 s through the native bridge), ONNX within 4e-7 of the largest
+  value, same argmaxes. A warning, as intended.
+- **container x64** (`android-check linux-bionic-x64 container`, EPYC 9V74, 4 threads): the same tier as the desktop (`isa=v128`,
+  `fma=false`, `DOTNET_EnableAVX=0` there), ONNX bit-identical, but the greedy ids part at step 18: the container says "... the French
+  department of the Espace de Paris. Paris is known for its iconic landmarks such as" (the arm64 runs' text), the desktop "... of the
+  northern part of the country ...". The same linux-bionic-x64 build agreed with the same desktop setup on the emulator, so neither the
+  build (NativeAOT x86-64-v2 against the JIT without AVX) nor the tier explains it; the container and the emulator differ in their C
+  library. A NativeAOT program calls the C library's libm for `MathF.Exp` / `Math.Sin` / ...: termux-docker's bionic is older than the
+  emulator's Android 15 one, whose results evidently agree with glibc's here (both may use Arm's optimized routines for `expf` / `exp`
+  / `log` / `pow`; the older x86_64 bionic had other implementations of some of them). At the `v128` tier the
+  CPU kernels call the scalar `MathF.Exp` for the last n % 4 scores of each softmax row (decode attention, `Simd.ExpShifted`), and RoPE tables come
+  from `Math.Pow` / `Math.Sin` / `Math.Cos`, so a different libm moves the attention by an ulp here and there, enough to flip a near tie. Not
+  proven yet: the check now writes the bit patterns of those functions' results for 4096 fixed inputs each (`libm` in the JSON), and
+  compare.py reports which differ ("libm differs: MathF.Exp n of 4096 (max k ulp)" / "libm equal") and names them in the error of
+  differing ids. The next run settles it (#1014's follow-up); if libm is the cause, the kernels' scalar tails should stop calling it.
+
 ## Sample app
 
 `samples/android/Sharplight.AndroidSample` (#709) is a one-screen .NET for Android app (`net11.0-android`, min API 24, CoreCLR + JIT,

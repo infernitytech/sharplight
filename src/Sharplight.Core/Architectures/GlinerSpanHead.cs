@@ -18,14 +18,74 @@ namespace Sharplight.Architectures;
 /// (start, end, inside). The first output layer [4D, 3D] is stored as its three column blocks (<c>gliner.scorer.in.token</c>, <c>.label</c>,
 /// <c>.pair</c> [4D, D] each, bias with the token block; <c>gliner.scorer.out</c> [3, 4D]), so the token and type blocks run once per word / type
 /// and only the pair block per (word, type). Output [W, 3 · <see cref="TypeCapacity"/>]: type-major, then start / end / inside.</para>
+/// <para>Bi-encoders (<see cref="CanonicalKeys.GlinerLabelsPrefix"/> keys, gliner's <c>BiEncoderSpanModel</c>) read the text alone and take the
+/// type representations as the input <see cref="WellKnown.EntityTypeEmbeddingsInput"/>, computed by <see cref="WellKnown.EncodeEntityTypesGraph"/>:
+/// the label encoder (canonical <c>encoder</c> weights below <c>gliner.labels.</c>) over each type, the mean of its rows, the optional
+/// <c>gliner.label_projection.{weight,bias}</c> [D, H_labels] (gliner applies it before the mean; it is affine, so the result is the same) and
+/// <c>prompt</c>. Like gliner, bi-encoders run no LSTM over the words (gliner builds it, its weights are in the checkpoints, but
+/// <c>BaseBiEncoderModel</c> never calls it).</para>
 /// </summary>
 internal static class GlinerSpanHead
 {
     /// <summary>Entity types per pass (the fixed length of the type row input; a request with fewer types pads it).</summary>
     public const int TypeCapacity = 64;
 
+    /// <summary>Marks the source <see cref="LabelEncoderSource"/> builds: <see cref="EncoderAdapter"/> builds only <see cref="WellKnown.EncodeEntityTypesGraph"/>.</summary>
+    internal const string LabelEncoderMarker = "gliner.label_encoder_part";
+
     /// <summary>Whether the model has a GLiNER head.</summary>
     public static bool IsPresent(ModelSource src) => src.Has(CanonicalKeys.GlinerSpanMode);
+
+    /// <summary>Whether the model is a GLiNER bi-encoder (a label encoder below <see cref="CanonicalKeys.GlinerLabelsPrefix"/>).</summary>
+    public static bool IsBiEncoder(ModelSource src) => IsPresent(src) && src.Has(CanonicalKeys.GlinerLabelsPrefix + "encoder.layer_count");
+
+    /// <summary>Whether <paramref name="src"/> is the label encoder part <see cref="LabelEncoderSource"/> made.</summary>
+    public static bool IsLabelEncoderPart(ModelSource src) => src.Get(LabelEncoderMarker, false);
+
+    /// <summary>
+    /// The label encoder of a bi-encoder as an <c>encoder</c> source of its own: the metadata below <see cref="CanonicalKeys.GlinerLabelsPrefix"/>
+    /// unprefixed, the weights below <c>gliner.labels.</c> under their canonical names (keeping their prefixed <see cref="WeightInfo.Name"/>),
+    /// plus the head weights the type graph ends with (<c>gliner.label_projection.*</c>, <c>gliner.prompt.*</c>).
+    /// </summary>
+    public static ModelSource LabelEncoderSource(ModelSource src)
+    {
+        string prefix = CanonicalKeys.GlinerLabelsPrefix;
+        var metadata = src.Metadata.Where(kv => kv.Key.StartsWith(prefix, StringComparison.Ordinal))
+            .ToDictionary(kv => kv.Key[prefix.Length..], kv => kv.Value, StringComparer.Ordinal);
+        metadata[CanonicalKeys.Architecture] = "encoder";
+        metadata[CanonicalKeys.Name] = src.Get(CanonicalKeys.Name, "gliner") + " (labels)";
+        metadata[LabelEncoderMarker] = true;
+        var weights = new Dictionary<string, WeightInfo>(StringComparer.Ordinal);
+        foreach (var (name, weight) in src.Weights)
+        {
+            if (name.StartsWith(prefix, StringComparison.Ordinal))
+            {
+                weights[name[prefix.Length..]] = weight;
+            }
+            else if (name.StartsWith("gliner.label_projection.", StringComparison.Ordinal) || name.StartsWith("gliner.prompt.", StringComparison.Ordinal))
+            {
+                weights[name] = weight;
+            }
+        }
+
+        return new ModelSource { Format = src.Format, Architecture = "encoder", Metadata = metadata, Weights = weights, Path = src.Path };
+    }
+
+    /// <summary>
+    /// Emits <see cref="WellKnown.EmbeddingsOutput"/> of <see cref="WellKnown.EncodeEntityTypesGraph"/> from the label encoder's final hidden
+    /// states <paramref name="hidden"/> [T, H_labels]: per sequence the mean row, the label projection and the prompt MLP.
+    /// </summary>
+    public static void LabelOutput(GraphBuilder b, Value hidden, Value sequenceSpans)
+    {
+        using var _ = b.Group("gliner");
+        var pooled = PackedSequences.Pool(b, hidden, sequenceSpans, "mean", "type_mean");                                    // [S, H_labels]
+        if (b.HasWeight("gliner.label_projection.weight"))
+        {
+            pooled = b.Linear(pooled, "gliner.label_projection.weight", "gliner.label_projection.bias", "type_proj");         // [S, D]
+        }
+
+        b.Output(WellKnown.EmbeddingsOutput, Mlp(b, pooled, "gliner.prompt"));
+    }
 
     /// <summary>Declares the row tables and emits <see cref="WellKnown.LogitsOutput"/> [N, C] from the final hidden states <paramref name="hidden"/> [T, H].</summary>
     /// <exception cref="NotSupportedException">The span mode is not "markerV0" or "token_level".</exception>
@@ -38,19 +98,26 @@ internal static class GlinerSpanHead
         }
 
         using var _ = b.Group("gliner");
+        bool bi = IsBiEncoder(src);
         var words = b.Input(WellKnown.EntityWordRowsInput, InputRole.Other, DataType.I32, new Shape(Dim.Sym(WellKnown.EntityWordSymbol)));
-        var types = b.Input(WellKnown.EntityTypeRowsInput, InputRole.Other, DataType.I32, new Shape(TypeCapacity));
+        if (bi && mode == TokenLevel)
+        {
+            throw new NotSupportedException("GLiNER bi-encoders with span mode 'token_level' are not supported.");
+        }
+
+        var types = bi
+            ? b.Input(WellKnown.EntityTypeEmbeddingsInput, InputRole.Other, DataType.F32, new Shape(TypeCapacity, b.Weight("gliner.prompt.out.weight").Shape[0].Fixed))
+            : b.Input(WellKnown.EntityTypeRowsInput, InputRole.Other, DataType.I32, new Shape(TypeCapacity));
         var h = b.HasWeight("gliner.projection.weight") ? b.Linear(hidden, "gliner.projection.weight", "gliner.projection.bias", "gliner_proj") : hidden;
         var w = b.Gather(h, words, "word_rows");                                                                               // [W, D]
-        var t = b.Gather(h, types, "type_rows");                                                                               // [C, D]
-        if (b.HasWeight("gliner.rnn.weight_ih"))
+        if (!bi && b.HasWeight("gliner.rnn.weight_ih"))
         {
             w = b.Concat(1, Lstm(b, w, "gliner.rnn.", "", reverse: false), Lstm(b, w, "gliner.rnn.", "_reverse", reverse: true));
         }
 
         if (mode == TokenLevel)
         {
-            b.Output(WellKnown.LogitsOutput, TokenScores(b, w, t));
+            b.Output(WellKnown.LogitsOutput, TokenScores(b, w, b.Gather(h, types, "type_rows")));
             return;
         }
 
@@ -60,7 +127,7 @@ internal static class GlinerSpanHead
         var start = b.Gather(Mlp(b, w, "gliner.span.start"), first, "span_start");                                            // [N, D]
         var end = b.Gather(Mlp(b, w, "gliner.span.end"), last, "span_end");                                                   // [N, D]
         var span = Mlp(b, b.Unary("Relu", b.Concat(1, start, end)), "gliner.span.out");                                       // [N, D]
-        var prompt = Mlp(b, t, "gliner.prompt");                                                                               // [C, D]
+        var prompt = bi ? types : Mlp(b, b.Gather(h, types, "type_rows"), "gliner.prompt");                                   // [C, D]
         b.Output(WellKnown.LogitsOutput, b.Emit1("BatchMatMul", [span, prompt], Attributes.From(("trans_b", true)), "entity_logits"));
     }
 

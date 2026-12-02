@@ -15,6 +15,9 @@ namespace Sharplight.Llm.Classification;
 /// the rows of the words' first tokens, of the types and every candidate span, and decodes the sigmoid scores greedily (<c>gliner</c>'s
 /// <c>SpanDecoder</c> with <c>greedy_search</c>). Token-level models (span mode "token_level") score every word as start / end / inside of each
 /// type instead, and spans are assembled on the host (<c>TokenDecoder</c>, <see cref="DecodeTokens"/>).
+/// <para>Bi-encoders (<see cref="WellKnown.EncodeEntityTypesGraph"/>): the sequence is <c>[CLS] word1 … [SEP]</c>; the types go through the label
+/// encoder graph (its own tokenizer, <see cref="CanonicalKeys.GlinerLabelsPrefix"/>), packed up to the type capacity per run, and their embeddings are the extract graph's <see cref="WellKnown.EntityTypeEmbeddingsInput"/>. Embeddings of recently used types are
+/// kept (<see cref="TypeCacheSize"/>), so repeated types are encoded once.</para>
 /// </summary>
 internal sealed class EntityExtractorClient : IEntityExtractor
 {
@@ -24,6 +27,22 @@ internal sealed class EntityExtractorClient : IEntityExtractor
     private readonly CompiledModel _compiled;
     private readonly Value _tokens, _positions, _rowSpans, _seqSpans, _wordRows, _typeRows;
     private readonly Value? _types, _spans;
+    private readonly bool _bi;
+    private readonly int _typeWidth, _labelContext;
+    private readonly ITokenizer? _labelTokenizer;
+    private readonly EncoderInputLayout? _labelLayout;
+    private readonly CompiledModel? _labels;
+    private readonly Value? _labelTokens, _labelPositions, _labelRowSpans, _labelSeqSpans, _labelTypes;
+    private readonly int _labelAxes;
+    private readonly RunParameters _labelRun = new();
+    private readonly Dictionary<string, float[]> _typeCache = new(StringComparer.Ordinal);
+    private readonly Queue<string> _typeCacheOrder = new();
+
+    /// <summary>Type embeddings kept by a bi-encoder extractor (the oldest are dropped first).</summary>
+    internal const int TypeCacheSize = 4096;
+
+    /// <summary>Most label encoder tokens per run (the label graph's row bound).</summary>
+    private const int LabelTokensPerRun = 2048;
     private readonly int _axes, _embeddingRows, _entityToken, _separatorToken, _typeCapacity;
     private readonly bool _embedEntityToken;
     private readonly RunParameters _run = new();
@@ -76,11 +95,31 @@ internal sealed class EntityExtractorClient : IEntityExtractor
         _seqSpans = g.Input(InputRole.SequenceSpans);
         _types = g.TryInput(InputRole.TokenTypes);
         _wordRows = Named(g, WellKnown.EntityWordRowsInput);
-        _typeRows = Named(g, WellKnown.EntityTypeRowsInput);
+        _bi = def.Graphs.ContainsKey(WellKnown.EncodeEntityTypesGraph);
+        _typeRows = Named(g, _bi ? WellKnown.EntityTypeEmbeddingsInput : WellKnown.EntityTypeRowsInput);
         _spans = TokenLevel ? null : Named(g, WellKnown.EntitySpansInput);
         _axes = (int)_positions.Shape[-1].Fixed;
         _typeCapacity = (int)_typeRows.Shape[0].Fixed;
         _embeddingRows = TokenEmbeddingRows.Of(g);
+        if (_bi)
+        {
+            _typeWidth = (int)_typeRows.Shape[1].Fixed;
+            var labelMetadata = md.Where(kv => kv.Key.StartsWith(CanonicalKeys.GlinerLabelsPrefix, StringComparison.Ordinal))
+                .ToDictionary(kv => kv.Key[CanonicalKeys.GlinerLabelsPrefix.Length..], kv => kv.Value, StringComparer.Ordinal);
+            _labelTokenizer = TokenizerFactory.Create(TokenizerData.FromMetadata(labelMetadata));
+            _labelLayout = new EncoderInputLayout(labelMetadata, _labelTokenizer);
+            _labelContext = Math.Min(LabelTokensPerRun, labelMetadata.TryGetValue("encoder.context_length", out var lc) ? Convert.ToInt32(lc, CultureInfo.InvariantCulture) : 512);
+            _labels = model.Compile(def.Graph(WellKnown.EncodeEntityTypesGraph), new Dictionary<string, long> { [WellKnown.SequenceSymbol] = _typeCapacity },
+                LabelTokensPerRun, contextLength: 1);
+            var lg = _labels.Graph;
+            _labelTokens = lg.Input(InputRole.TokenIds);
+            _labelPositions = lg.Input(InputRole.Positions);
+            _labelRowSpans = lg.Input(InputRole.RowSpans);
+            _labelSeqSpans = lg.Input(InputRole.SequenceSpans);
+            _labelTypes = lg.TryInput(InputRole.TokenTypes);
+            _labelAxes = (int)_labelPositions.Shape[-1].Fixed;
+        }
+
         Metadata = new TaskClientMetadata(ModelKinds.EntityExtraction, def.Name, def.Architecture);
     }
 
@@ -103,11 +142,39 @@ internal sealed class EntityExtractorClient : IEntityExtractor
 
     public int MaxSequenceLength { get; }
 
+    public bool PrecomputesEntityTypes => _bi;
+
+    public Task<PreparedEntityTypes> PrepareEntityTypesAsync(IReadOnlyList<string> entityTypes, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(entityTypes);
+        cancellationToken.ThrowIfCancellationRequested();
+        Prompt(entityTypes);
+        string[] names = [.. entityTypes];
+        if (!_bi)
+        {
+            return Task.FromResult(new PreparedEntityTypes(names, this));
+        }
+
+        return BackgroundCompute.RunAsync(_gate, () => new PreparedEntityTypes(names, this, TypeEmbeddings(names), _typeWidth), cancellationToken);
+    }
+
+    public Task<IReadOnlyList<EntityExtraction>> ExtractAsync(IReadOnlyList<string> texts, PreparedEntityTypes entityTypes,
+        EntityExtractionOptions? options = null, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(entityTypes);
+        var embeddings = ReferenceEquals(entityTypes.Owner, this) && entityTypes.Width == _typeWidth ? entityTypes.Embeddings : null;
+        return Extract(texts, entityTypes.Names, embeddings, options, cancellationToken);
+    }
+
     public object? GetService(Type serviceType, object? serviceKey = null)
         => serviceKey is null && serviceType.IsInstanceOfType(_model) ? _model : serviceKey is null && serviceType.IsInstanceOfType(_tokenizer) ? _tokenizer : null;
 
     public Task<IReadOnlyList<EntityExtraction>> ExtractAsync(IReadOnlyList<string> texts, IReadOnlyList<string> entityTypes,
         EntityExtractionOptions? options = null, CancellationToken cancellationToken = default)
+        => Extract(texts, entityTypes, null, options, cancellationToken);
+
+    private Task<IReadOnlyList<EntityExtraction>> Extract(IReadOnlyList<string> texts, IReadOnlyList<string> entityTypes, float[]? embeddings,
+        EntityExtractionOptions? options, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(texts);
         ArgumentNullException.ThrowIfNull(entityTypes);
@@ -119,11 +186,18 @@ internal sealed class EntityExtractorClient : IEntityExtractor
             ArgumentNullException.ThrowIfNull(text, nameof(texts));
         }
 
-        return BackgroundCompute.RunAsync<IReadOnlyList<EntityExtraction>>(_gate,
-            () => [.. texts.Select(t => Extract(t, entityTypes, prompt, options))], cancellationToken);
+        string[] names = [.. entityTypes];
+        return BackgroundCompute.RunAsync<IReadOnlyList<EntityExtraction>>(_gate, () =>
+        {
+            var types = _bi ? embeddings ?? TypeEmbeddings(names) : null;
+            return [.. texts.Select(t => Extract(t, names, prompt, types, options))];
+        }, cancellationToken);
     }
 
-    /// <summary>The prompt tokens of the entity types and the row (counted after the leading special token) embedding each type.</summary>
+    /// <summary>
+    /// The prompt tokens of the entity types and the row (counted after the leading special token) embedding each type; a bi-encoder has no
+    /// prompt (the types are only checked).
+    /// </summary>
     private (int[] Tokens, int[] TypeRows) Prompt(IReadOnlyList<string> entityTypes)
     {
         if (entityTypes.Count == 0)
@@ -145,9 +219,19 @@ internal sealed class EntityExtractorClient : IEntityExtractor
                 throw new ArgumentException("Entity types must not be empty.", nameof(entityTypes));
             }
 
+            if (_bi)
+            {
+                continue;
+            }
+
             rows[i] = tokens.Count + (_embedEntityToken ? 0 : 1);
             tokens.Add(_entityToken);
             tokens.AddRange(_tokenizer.Encode(entityTypes[i], addSpecial: false, parseSpecial: false));
+        }
+
+        if (_bi)
+        {
+            return ([], rows);
         }
 
         tokens.Add(_separatorToken);
@@ -159,7 +243,8 @@ internal sealed class EntityExtractorClient : IEntityExtractor
         return ([.. tokens], rows);
     }
 
-    private EntityExtraction Extract(string text, IReadOnlyList<string> entityTypes, (int[] Tokens, int[] TypeRows) prompt, EntityExtractionOptions options)
+    private EntityExtraction Extract(string text, IReadOnlyList<string> entityTypes, (int[] Tokens, int[] TypeRows) prompt, float[]? types,
+        EntityExtractionOptions options)
     {
         var words = SplitWords(text);
         var wordTokens = words.Select(w => _tokenizer.Encode(text.Substring(w.Start, w.End - w.Start), addSpecial: false, parseSpecial: false)).ToList();
@@ -185,7 +270,7 @@ internal sealed class EntityExtractorClient : IEntityExtractor
                 window[0] = window[0][..room];
             }
 
-            var scored = Run(prompt, window, out var sequence, out _);
+            var scored = Run(prompt, types, window, out var sequence, out _);
             tokenCount += sequence.Length;
             for (int i = 0; i < scored.Length; i++)
             {
@@ -215,21 +300,129 @@ internal sealed class EntityExtractorClient : IEntityExtractor
     internal (int[] Tokens, int[] WordRows, float[] Logits) Logits(string text, IReadOnlyList<string> entityTypes)
     {
         var prompt = Prompt(entityTypes);
+        var types = _bi ? TypeEmbeddings(entityTypes) : null;
         var words = SplitWords(text).Select(w => _tokenizer.Encode(text.Substring(w.Start, w.End - w.Start), addSpecial: false, parseSpecial: false)).ToList();
         if (words.Count > MaxWords || prompt.Tokens.Length + words.Sum(w => w.Length) + _layout.SingleSpecials > MaxSequenceLength)
         {
             throw new ArgumentException("The text does not fit one window.", nameof(text));
         }
 
-        var logits = Run(prompt, words, out var tokens, out var wordRows);
+        var logits = Run(prompt, types, words, out var tokens, out var wordRows);
         return (tokens, wordRows, logits);
+    }
+
+    /// <summary>The label encoder's tokens of an entity type (<c>[CLS] type [SEP]</c>, truncated to its context) of a bi-encoder.</summary>
+    internal int[] LabelTokens(string entityType)
+    {
+        var tokens = _labelTokenizer!.Encode(entityType, addSpecial: false, parseSpecial: false);
+        return _labelLayout!.Single(tokens.AsSpan(0, Math.Min(tokens.Length, _labelContext - _labelLayout.SingleSpecials))).Tokens;
+    }
+
+    /// <summary>
+    /// The type representations [types, D] of a bi-encoder (label encoder, mean, projection, prompt MLP): from the cache, the others encoded
+    /// in packed runs of up to the type capacity and <see cref="LabelTokensPerRun"/> tokens.
+    /// </summary>
+    internal float[] TypeEmbeddings(IReadOnlyList<string> entityTypes)
+    {
+        var missing = entityTypes.Distinct(StringComparer.Ordinal).Where(t => !_typeCache.ContainsKey(t)).ToList();
+        var fresh = new Dictionary<string, float[]>(StringComparer.Ordinal);
+        for (int first = 0; first < missing.Count;)
+        {
+            var batch = new List<(string Name, int[] Tokens)>();
+            int rows = 0;
+            while (first < missing.Count && batch.Count < _typeCapacity)
+            {
+                var tokens = LabelTokens(missing[first]);
+                if (batch.Count > 0 && rows + tokens.Length > LabelTokensPerRun)
+                {
+                    break;
+                }
+
+                batch.Add((missing[first], tokens));
+                rows += tokens.Length;
+                first++;
+            }
+
+            var output = EncodeLabels(batch.Select(b => b.Tokens).ToList(), rows);
+            for (int i = 0; i < batch.Count; i++)
+            {
+                fresh[batch[i].Name] = output.AsSpan(i * _typeWidth, _typeWidth).ToArray();
+            }
+        }
+
+        var result = new float[entityTypes.Count * _typeWidth];
+        for (int i = 0; i < entityTypes.Count; i++)
+        {
+            (fresh.TryGetValue(entityTypes[i], out var e) ? e : _typeCache[entityTypes[i]]).CopyTo(result.AsSpan(i * _typeWidth));
+        }
+
+        foreach (var (name, embedding) in fresh)
+        {
+            _typeCache[name] = embedding;
+            _typeCacheOrder.Enqueue(name);
+            while (_typeCache.Count > TypeCacheSize)
+            {
+                _typeCache.Remove(_typeCacheOrder.Dequeue());
+            }
+        }
+
+        return result;
+    }
+
+    /// <summary>Drops the kept type embeddings.</summary>
+    internal void ClearTypeCache()
+    {
+        _typeCache.Clear();
+        _typeCacheOrder.Clear();
+    }
+
+    // One packed run of the label encoder graph: [sequences, D].
+    private float[] EncodeLabels(List<int[]> sequences, int rows)
+    {
+        var tokens = new int[rows];
+        var positions = new int[rows * _labelAxes];
+        var spans = new int[rows * 2];
+        var seqSpans = new int[sequences.Count * 2];
+        int r = 0;
+        for (int s = 0; s < sequences.Count; s++)
+        {
+            var seq = sequences[s];
+            seqSpans[s * 2] = r;
+            seqSpans[s * 2 + 1] = seq.Length;
+            for (int t = 0; t < seq.Length; t++)
+            {
+                tokens[r + t] = seq[t];
+                positions.AsSpan((r + t) * _labelAxes, Math.Min(_labelAxes, 3)).Fill(t);
+                spans[(r + t) * 2] = r;
+                spans[(r + t) * 2 + 1] = seq.Length;
+            }
+
+            r += seq.Length;
+        }
+
+        var labels = _labels!;
+        labels.SetInput<int>(_labelTokens!, tokens);
+        labels.SetInput<int>(_labelPositions!, positions);
+        if (_labelTypes is not null)
+        {
+            labels.SetInput<int>(_labelTypes, new int[rows]);
+        }
+
+        labels.SetInput<int>(_labelRowSpans!, spans);
+        labels.SetInput<int>(_labelSeqSpans!, seqSpans);
+        _labelRun.Symbols[WellKnown.TokenSymbol] = rows;
+        _labelRun.Symbols[WellKnown.SequenceSymbol] = sequences.Count;
+        labels.Run(_labelRun);
+        var output = new float[sequences.Count * _typeWidth];
+        labels.GetOutput<float>(WellKnown.EmbeddingsOutput, output);
+        return output;
     }
 
     /// <summary>
     /// Runs one window: the logit of every candidate span (in start, width order) for every type; token-level models: the start, end and inside
     /// logits of every word and type ([words, types, 3]).
     /// </summary>
-    private float[] Run((int[] Tokens, int[] TypeRows) prompt, List<int[]> words, out int[] tokens, out int[] rowsOfWords)
+    private float[] Run((int[] Tokens, int[] TypeRows) prompt, float[]? typeEmbeddings, List<int[]> words, out int[] tokens, out int[] rowsOfWords)
     {
         var body = new List<int>(prompt.Tokens);
         var wordRows = new int[Math.Max(1, words.Count)];
@@ -284,13 +477,23 @@ internal sealed class EntityExtractorClient : IEntityExtractor
         _compiled.SetInput<int>(_rowSpans, rows);
         _compiled.SetInput<int>(_seqSpans, [0, n]);
         _compiled.SetInput<int>(_wordRows, wordRows);
-        var typeRows = new int[_typeCapacity];
-        for (int t = 0; t < prompt.TypeRows.Length; t++)
+        if (typeEmbeddings is not null)
         {
-            typeRows[t] = prompt.TypeRows[t] + 1;
+            var embeddings = new float[_typeCapacity * _typeWidth];
+            typeEmbeddings.CopyTo(embeddings, 0);
+            _compiled.SetInput<float>(_typeRows, embeddings);
+        }
+        else
+        {
+            var typeRows = new int[_typeCapacity];
+            for (int t = 0; t < prompt.TypeRows.Length; t++)
+            {
+                typeRows[t] = prompt.TypeRows[t] + 1;
+            }
+
+            _compiled.SetInput<int>(_typeRows, typeRows);
         }
 
-        _compiled.SetInput<int>(_typeRows, typeRows);
         int count = TokenLevel ? words.Count : spans.Count / 2;
         int types = prompt.TypeRows.Length;
         _run.Symbols[WellKnown.TokenSymbol] = n;
@@ -502,6 +705,7 @@ internal sealed class EntityExtractorClient : IEntityExtractor
     public void Dispose()
     {
         _compiled.Dispose();
+        _labels?.Dispose();
         _gate.Dispose();
     }
 }
