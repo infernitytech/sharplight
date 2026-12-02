@@ -9,16 +9,17 @@ namespace Sharplight.Architectures;
 /// Emits the EnCodec encoder (SEANet convolutions with causal reflect padding, residual units, a two-layer LSTM bottleneck, then the residual vector quantizer
 /// searching the nearest codebook entry per stage) and decoder (the mirror with transposed convolutions) as graphs of generic ops over time-major signals with a
 /// symbolic length <c>T</c>. The audio length must be a multiple of the samples per frame (the client pads), so no strided convolution needs extra padding.
+/// With <see cref="EncodecParameters.TimeGroupNorm"/> (the 48 kHz codec) every convolution is followed by a group norm with one group over the whole signal.
 /// </summary>
 internal static class EncodecGraph
 {
-    /// <summary>Builds the encoder graph: <c>audio</c> [T, 1] to the per-codebook codes.</summary>
+    /// <summary>Builds the encoder graph: <c>audio</c> [T, channels] to the per-codebook codes.</summary>
     /// <param name="p">The hyper-parameters.</param>
     /// <param name="weights">Finds a weight by name.</param>
     public static ComputeGraph BuildEncoder(EncodecParameters p, Func<string, WeightInfo?> weights)
     {
         var b = new GraphBuilder(AudioCodecGraphs.EncodeGraph, weights);
-        var x = b.Input(AudioCodecGraphs.AudioInput, InputRole.Media, DataType.F32, new Shape(Dim.Sym(WellKnown.TokenSymbol), 1));
+        var x = b.Input(AudioCodecGraphs.AudioInput, InputRole.Media, DataType.F32, new Shape(Dim.Sym(WellKnown.TokenSymbol), p.Channels));
         int layer = 0;
         x = Conv(b, p, x, $"encoder.layers.{layer++}", p.KernelSize);
         long scale = 1;
@@ -58,7 +59,7 @@ internal static class EncodecGraph
         return b.Build();
     }
 
-    /// <summary>Builds the decoder graph: the codes of the codebooks (each masked in or out) to <c>audio</c> [T · samples per frame, 1].</summary>
+    /// <summary>Builds the decoder graph: the codes of the codebooks (each masked in or out) to <c>audio</c> [T · samples per frame, channels].</summary>
     /// <param name="p">The hyper-parameters.</param>
     /// <param name="weights">Finds a weight by name.</param>
     public static ComputeGraph BuildDecoder(EncodecParameters p, Func<string, WeightInfo?> weights)
@@ -80,8 +81,7 @@ internal static class EncodecGraph
         foreach (long ratio in p.Ratios)
         {
             x = b.Unary("Elu", x);
-            x = b.Emit1("ConvTranspose1d", [x, b.Weight($"decoder.layers.{layer + 1}.weight"), b.Weight($"decoder.layers.{layer + 1}.bias")],
-                Attributes.From(("stride", ratio), ("crop_left", p.Causal ? 0L : ratio - (ratio / 2)), ("crop_right", p.Causal ? ratio : ratio / 2)));
+            x = ConvTranspose(b, p, x, $"decoder.layers.{layer + 1}", ratio);
             layer += 2;
             for (int j = 0; j < p.ResidualLayers; j++)
             {
@@ -101,13 +101,37 @@ internal static class EncodecGraph
         return b.Add(p.ConvShortcut ? Conv(b, p, x, name + ".shortcut", 1) : x, y);
     }
 
-    // The causal convolution with reflect padding: padding_total = (kernel - 1) · dilation + 1 - stride on the left, none on the right.
+    // The convolution with reflect padding: padding_total = (kernel - 1) · dilation + 1 - stride, all on the left when causal, else split (the larger half on the left).
     private static Value Conv(GraphBuilder b, EncodecParameters p, Value x, string name, int kernel, long stride = 1, long dilation = 1)
     {
         long total = (((kernel - 1) * dilation) + 1) - stride;
         long right = p.Causal ? 0 : total / 2;
         var attributes = Attributes.From(("stride", stride), ("dilation", dilation), ("pad_left", total - right), ("pad_right", right), ("pad_mode", total > 0 ? "reflect" : "zeros"));
-        return b.Emit1("Conv1d", [x, b.Weight(name + ".weight"), b.Weight(name + ".bias")], attributes);
+        var y = b.Emit1("Conv1d", [x, b.Weight(name + ".weight"), b.Weight(name + ".bias")], attributes);
+        return p.TimeGroupNorm ? TimeGroupNorm(b, y, y, name + ".norm") : y;
+    }
+
+    // The upsampling convolution (kernel 2 · ratio) with the padding cropped from its output: causal ones crop all of it on the right, non-causal ones
+    // split it (the larger half on the left). The time group norm sees the uncropped output, so its statistics come from a second, uncropped convolution.
+    private static Value ConvTranspose(GraphBuilder b, EncodecParameters p, Value x, string name, long ratio)
+    {
+        Value Emit(long left, long right) => b.Emit1("ConvTranspose1d", [x, b.Weight(name + ".weight"), b.Weight(name + ".bias")],
+            Attributes.From(("stride", ratio), ("crop_left", left), ("crop_right", right)));
+
+        long cropRight = p.Causal ? ratio : ratio / 2;
+        var y = Emit(ratio - cropRight, cropRight);
+        return p.TimeGroupNorm ? TimeGroupNorm(b, Emit(0, 0), y, name + ".norm") : y;
+    }
+
+    // PyTorch's GroupNorm(1, C) over a time-major signal [T, C]: mean and (biased) variance over every value of stats, applied to x, then a scale and
+    // shift per channel.
+    private static Value TimeGroupNorm(GraphBuilder b, Value stats, Value x, string name)
+    {
+        var all = Attributes.From(("mode", "mean"), ("axes", new long[] { 0, 1 }), ("keepdims", true));
+        var mean = b.Emit1("Reduce", [stats], all);
+        var variance = b.Emit1("Reduce", [b.Unary("Square", b.Sub(stats, mean))], all);
+        var normed = b.Mul(b.Sub(x, mean), b.Unary("Rsqrt", b.Scale(variance, 1f, EncodecParameters.NormEpsilon)));
+        return b.Add(b.Mul(normed, b.Weight(name + ".weight")), b.Weight(name + ".bias"));
     }
 
     // The recurrent bottleneck with a residual connection around all LSTM layers.

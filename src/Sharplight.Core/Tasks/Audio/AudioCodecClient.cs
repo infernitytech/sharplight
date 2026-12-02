@@ -5,7 +5,12 @@ using Sharplight.Tasks;
 
 namespace Sharplight.Audio;
 
-/// <summary>The built-in <see cref="IAudioCodec"/> over the <see cref="AudioCodecGraphs"/> contract.</summary>
+/// <summary>
+/// The built-in <see cref="IAudioCodec"/> over the <see cref="AudioCodecGraphs"/> contract. Chunked codecs (<see cref="AudioCodecGraphs.ChunkLengthKey"/>) follow
+/// transformers' <c>EncodecModel.encode</c> / <c>decode</c>: chunks start every stride samples until one reaches the end of the audio (the last one shorter,
+/// zero-padded to whole frames; transformers would add a chunk lying wholly in the previous one's overlap, which its own stacking rejects when that chunk is short), each is encoded on its own (divided by its RMS scale when the codec normalizes), and the decoded chunks are overlap-added with triangular weights
+/// (<c>_linear_overlap_add</c>).
+/// </summary>
 internal sealed class AudioCodecClient : IAudioCodec
 {
     private readonly TaskModel _model;
@@ -15,6 +20,9 @@ internal sealed class AudioCodecClient : IAudioCodec
     private readonly Value[] _decoderCodes;
     private readonly Value _mask;
     private readonly int _maxFrames;
+    private readonly int _chunkLength;
+    private readonly int _chunkStride;
+    private readonly bool _normalize;
     private readonly Value? _encoderPositions;
     private readonly Value? _decoderPositions;
     private readonly Value? _encoderSpans;
@@ -34,6 +42,15 @@ internal sealed class AudioCodecClient : IAudioCodec
         CodebookCount = encoder.Config[AudioCodecGraphs.CodebooksKey].GetInt32();
         DefaultCodebooks = encoder.Config[AudioCodecGraphs.DefaultCodebooksKey].GetInt32();
         CodebookSize = encoder.Config[AudioCodecGraphs.CodebookSizeKey].GetInt32();
+        Channels = encoder.Config.TryGetValue(AudioCodecGraphs.ChannelsKey, out var channels) ? channels.GetInt32() : 1;
+        _chunkLength = encoder.Config.TryGetValue(AudioCodecGraphs.ChunkLengthKey, out var chunk) ? chunk.GetInt32() : 0;
+        _chunkStride = encoder.Config.TryGetValue(AudioCodecGraphs.ChunkStrideKey, out var stride) && stride.GetInt32() > 0 ? stride.GetInt32() : _chunkLength;
+        _normalize = encoder.Config.TryGetValue(AudioCodecGraphs.NormalizeKey, out var normalize) && normalize.ValueKind == System.Text.Json.JsonValueKind.True;
+        if (_chunkLength > 0 && _chunkLength % SamplesPerFrame != 0)
+        {
+            throw new InvalidOperationException($"The chunk length {_chunkLength} is not a whole number of {SamplesPerFrame}-sample frames.");
+        }
+
         _maxFrames = (int)decoder.SymbolBounds.GetValueOrDefault(WellKnown.TokenSymbol, 1024);
         _encoder = model.CompileComponent(ModelComponentRoles.Encoder, AudioCodecGraphs.EncodeGraph);
         _decoder = model.CompileComponent(ModelComponentRoles.Decoder, AudioCodecGraphs.DecodeGraph);
@@ -84,6 +101,8 @@ internal sealed class AudioCodecClient : IAudioCodec
 
     public int SampleRate { get; }
 
+    public int Channels { get; }
+
     public int SamplesPerFrame { get; }
 
     public double FrameRate => (double)SampleRate / SamplesPerFrame;
@@ -102,7 +121,7 @@ internal sealed class AudioCodecClient : IAudioCodec
         ArgumentNullException.ThrowIfNull(audio);
         ObjectDisposedException.ThrowIf(_disposed, this);
         int codebooks = Math.Clamp(options?.Codebooks ?? DefaultCodebooks, 1, CodebookCount);
-        return BackgroundCompute.RunAsync(_gate, () => Encode(audio.ToModelInput(SampleRate).Samples.AsArray(), codebooks, cancellationToken), cancellationToken);
+        return BackgroundCompute.RunAsync(_gate, () => Encode(Input(audio), codebooks, cancellationToken), cancellationToken);
     }
 
     public Task<AudioBuffer> DecodeAsync(CodecCodes codes, CancellationToken cancellationToken = default)
@@ -114,8 +133,37 @@ internal sealed class AudioCodecClient : IAudioCodec
             throw new ArgumentException($"The codec has {CodebookCount} codebooks; the codes have {codes.Codebooks}.", nameof(codes));
         }
 
+        int chunks = ChunkCount(codes.Frames);
+        if (!codes.Scales.IsEmpty && codes.Scales.Length != chunks)
+        {
+            throw new ArgumentException($"{codes.Frames} frames are {chunks} chunks of this codec; the codes have {codes.Scales.Length} scales.", nameof(codes));
+        }
+
         return BackgroundCompute.RunAsync(_gate, () => Decode(codes, cancellationToken), cancellationToken);
     }
+
+    // The audio at the codec's rate and channel count, interleaved.
+    private float[] Input(AudioBuffer audio)
+    {
+        if (Channels == 1 || audio.Channels == Channels)
+        {
+            return (Channels == 1 ? audio.ToModelInput(SampleRate) : audio.Resample(SampleRate)).Samples.AsArray();
+        }
+
+        var mono = audio.ToModelInput(SampleRate).Samples.Span;
+        var result = new float[mono.Length * Channels];
+        for (int i = 0; i < mono.Length; i++)
+        {
+            result.AsSpan(i * Channels, Channels).Fill(mono[i]);
+        }
+
+        return result;
+    }
+
+    private int ChunkFrames => _chunkLength / SamplesPerFrame;
+
+    // The chunks of a chunked codec's code frames: all full but the last.
+    private int ChunkCount(int frames) => _chunkLength > 0 ? Math.Max(1, (frames + ChunkFrames - 1) / ChunkFrames) : 1;
 
     public void Dispose()
     {
@@ -132,56 +180,201 @@ internal sealed class AudioCodecClient : IAudioCodec
 
     private CodecCodes Encode(float[] samples, int codebooks, CancellationToken cancellationToken)
     {
-        int frames = (samples.Length + SamplesPerFrame - 1) / SamplesPerFrame;
-        var result = new int[codebooks * frames];
-        for (int start = 0; start < frames; start += _maxFrames)
+        int length = samples.Length / Channels;
+        var pieces = new List<(int Start, int Length)>();
+        if (_chunkLength > 0)
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            int count = Math.Min(_maxFrames, frames - start);
-            var segment = new float[count * SamplesPerFrame];
-            int from = start * SamplesPerFrame;
-            samples.AsSpan(from, Math.Min(segment.Length, samples.Length - from)).CopyTo(segment);
-            _encoder.SetInput<float>(_audio, segment);
-            SetPositions(_encoder, _encoderPositions, _encoderSpans, _encoderRows, segment.Length);
-            var parameters = new RunParameters();
-            parameters.Symbols[WellKnown.TokenSymbol] = segment.Length;
-            _encoder.Run(parameters);
-            var part = new int[count];
-            for (int q = 0; q < codebooks; q++)
+            // Stop at the chunk that reaches the end: every chunk but the last is then whole, so the frame count alone gives the layout back.
+            for (int offset = 0; offset < length; offset += _chunkStride)
             {
-                _encoder.GetOutput<int>(AudioCodecGraphs.CodesName(q), part);
-                part.CopyTo(result.AsSpan((q * frames) + start, count));
+                pieces.Add((offset, Math.Min(_chunkLength, length - offset)));
+                if (offset + _chunkLength >= length)
+                {
+                    break;
+                }
             }
         }
 
-        return new CodecCodes(codebooks, frames, result);
+        if (pieces.Count == 0)
+        {
+            pieces.Add((0, length));
+        }
+
+        int frames = pieces.Sum(c => (c.Length + SamplesPerFrame - 1) / SamplesPerFrame);
+        var result = new int[codebooks * frames];
+        var scales = _normalize ? new float[pieces.Count] : null;
+        int first = 0;
+        for (int c = 0; c < pieces.Count; c++)
+        {
+            var piece = samples.AsSpan(pieces[c].Start * Channels, pieces[c].Length * Channels);
+            if (scales is not null)
+            {
+                scales[c] = Scale(piece);
+                var scaled = new float[piece.Length];
+                for (int i = 0; i < scaled.Length; i++)
+                {
+                    scaled[i] = piece[i] / scales[c];
+                }
+
+                piece = scaled;
+            }
+
+            first += EncodePiece(piece, codebooks, result, frames, first, cancellationToken);
+        }
+
+        return new CodecCodes(codebooks, frames, result, scales ?? ReadOnlyMemory<float>.Empty);
+    }
+
+    // transformers' scale of a chunk: the RMS of the channel mean, plus 1e-8 (in f32 as torch computes it).
+    private float Scale(ReadOnlySpan<float> piece)
+    {
+        int length = piece.Length / Channels;
+        double sum = 0;
+        for (int t = 0; t < length; t++)
+        {
+            float mono = 0;
+            for (int ch = 0; ch < Channels; ch++)
+            {
+                mono += piece[(t * Channels) + ch];
+            }
+
+            mono /= Channels;
+            sum += (double)mono * mono;
+        }
+
+        return (float)Math.Sqrt(sum / Math.Max(length, 1)) + 1e-8f;
+    }
+
+    // Encodes one piece (a chunk, or the whole signal) in segments of at most the frame bound into the codes at frame first; returns its frame count.
+    private int EncodePiece(ReadOnlySpan<float> samples, int codebooks, int[] result, int frames, int first, CancellationToken cancellationToken)
+    {
+        int length = samples.Length / Channels;
+        int count = (length + SamplesPerFrame - 1) / SamplesPerFrame;
+        for (int start = 0; start < count; start += _maxFrames)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            int segmentFrames = Math.Min(_maxFrames, count - start);
+            var segment = new float[segmentFrames * SamplesPerFrame * Channels];
+            int from = start * SamplesPerFrame * Channels;
+            samples.Slice(from, Math.Min(segment.Length, samples.Length - from)).CopyTo(segment);
+            int rows = segmentFrames * SamplesPerFrame;
+            _encoder.SetInput<float>(_audio, segment);
+            SetPositions(_encoder, _encoderPositions, _encoderSpans, _encoderRows, rows);
+            var parameters = new RunParameters();
+            parameters.Symbols[WellKnown.TokenSymbol] = rows;
+            _encoder.Run(parameters);
+            var part = new int[segmentFrames];
+            for (int q = 0; q < codebooks; q++)
+            {
+                _encoder.GetOutput<int>(AudioCodecGraphs.CodesName(q), part);
+                part.CopyTo(result.AsSpan((q * frames) + first + start, segmentFrames));
+            }
+        }
+
+        return count;
     }
 
     private AudioBuffer Decode(CodecCodes codes, CancellationToken cancellationToken)
     {
+        if (_chunkLength <= 0)
+        {
+            var audio = DecodePiece(codes, 0, codes.Frames, cancellationToken);
+            if (!codes.Scales.IsEmpty)
+            {
+                Multiply(audio, codes.Scales.Span[0]);
+            }
+
+            return new AudioBuffer(audio, SampleRate, Channels);
+        }
+
+        // transformers' _linear_overlap_add: triangular weights over the first chunk's length, normalized by their sum per sample.
+        int chunks = ChunkCount(codes.Frames);
+        int chunkFrames = ChunkFrames;
+        int lastFrames = codes.Frames - ((chunks - 1) * chunkFrames);
+        int firstLength = Math.Min(chunkFrames, codes.Frames) * SamplesPerFrame;
+
+        // The end of the last chunk (transformers' total_size), or of an earlier one reaching past it.
+        int total = 0;
+        for (int c = 0; c < chunks; c++)
+        {
+            total = Math.Max(total, (c * _chunkStride) + ((c == chunks - 1 ? lastFrames : chunkFrames) * SamplesPerFrame));
+        }
+        var weight = new float[firstLength];
+        for (int i = 0; i < weight.Length; i++)
+        {
+            float time = (float)(i + 1) / (firstLength + 1);
+            weight[i] = 0.5f - Math.Abs(time - 0.5f);
+        }
+
+        var sum = new float[(long)total * Channels];
+        var weights = new float[total];
+        for (int c = 0; c < chunks; c++)
+        {
+            int frames = c == chunks - 1 ? lastFrames : chunkFrames;
+            var piece = DecodePiece(codes, c * chunkFrames, frames, cancellationToken);
+            if (!codes.Scales.IsEmpty)
+            {
+                Multiply(piece, codes.Scales.Span[c]);
+            }
+
+            int offset = c * _chunkStride;
+            int length = frames * SamplesPerFrame;
+            for (int t = 0; t < length; t++)
+            {
+                float w = weight[t];
+                weights[offset + t] += w;
+                for (int ch = 0; ch < Channels; ch++)
+                {
+                    sum[((long)(offset + t) * Channels) + ch] += w * piece[(t * Channels) + ch];
+                }
+            }
+        }
+
+        for (int t = 0; t < total; t++)
+        {
+            for (int ch = 0; ch < Channels; ch++)
+            {
+                sum[((long)t * Channels) + ch] /= weights[t];
+            }
+        }
+
+        return new AudioBuffer(sum, SampleRate, Channels);
+    }
+
+    private static void Multiply(float[] audio, float scale)
+    {
+        for (int i = 0; i < audio.Length; i++)
+        {
+            audio[i] *= scale;
+        }
+    }
+
+    // Decodes frames [first, first + count) of the codes (interleaved samples), in segments of at most the frame bound.
+    private float[] DecodePiece(CodecCodes codes, int first, int count, CancellationToken cancellationToken)
+    {
         var mask = new float[CodebookCount];
         mask.AsSpan(0, codes.Codebooks).Fill(1f);
-        var audio = new float[codes.Frames * SamplesPerFrame];
-        for (int start = 0; start < codes.Frames; start += _maxFrames)
+        var audio = new float[count * SamplesPerFrame * Channels];
+        for (int start = 0; start < count; start += _maxFrames)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            int count = Math.Min(_maxFrames, codes.Frames - start);
+            int segmentFrames = Math.Min(_maxFrames, count - start);
             _decoder.SetInput<float>(_mask, mask);
-            SetPositions(_decoder, _decoderPositions, _decoderSpans, _decoderRows, count);
-            var zero = new int[count];
+            SetPositions(_decoder, _decoderPositions, _decoderSpans, _decoderRows, segmentFrames);
+            var zero = new int[segmentFrames];
             for (int q = 0; q < CodebookCount; q++)
             {
-                _decoder.SetInput<int>(_decoderCodes[q], q < codes.Codebooks ? codes.Codebook(q).Slice(start, count).ToArray() : zero);
+                _decoder.SetInput<int>(_decoderCodes[q], q < codes.Codebooks ? codes.Codebook(q).Slice(first + start, segmentFrames).ToArray() : zero);
             }
 
             var parameters = new RunParameters();
-            parameters.Symbols[WellKnown.TokenSymbol] = count;
+            parameters.Symbols[WellKnown.TokenSymbol] = segmentFrames;
             _decoder.Run(parameters);
-            var part = new float[count * SamplesPerFrame];
+            var part = new float[segmentFrames * SamplesPerFrame * Channels];
             _decoder.GetOutput<float>(AudioCodecGraphs.AudioOutput, part);
-            part.CopyTo(audio.AsSpan(start * SamplesPerFrame));
+            part.CopyTo(audio.AsSpan(start * SamplesPerFrame * Channels));
         }
 
-        return new AudioBuffer(audio, SampleRate);
+        return audio;
     }
 }
