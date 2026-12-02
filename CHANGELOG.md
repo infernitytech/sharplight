@@ -12,6 +12,11 @@ Model recommendation in Sharplight.Hosting (#662, docs/hosting.md "Recommending 
   `RecommendedModel`) and `Sharplight.Hosting.Fit` (`FootprintEstimate`, `ContextSizer`, `FitAdvice`), on provider-neutral device figures;
   Studio uses it.
 
+CogVideoX text-to-video (#19, docs/model-support.md section 18): CogVideoX 2B / 5B diffusers folders load as `video-generation` models
+  (architecture `cogvideox`); new sampler names `Samplers.CogVideoXDdim` / `CogVideoXDpm` (`Samplers.CogVideoX`), config keys
+  `DiffusionConfigKeys.SnrShiftScale` and `VideoConfigKeys.DecodeChunkFrames`; T5 tokenizers shipped as a bare `spiece.model` load
+  without a tokenizer.json.
+
 Android Vulkan profiles (#710, docs/android.md "Vulkan mobile profiles"): `VulkanProvider` implements `IKnownDeviceCatalog` with Android GPU
   capability classes (`vulkan:android-adreno`, `-adreno-wave128`, `-mali`, `-xclipse`, `-powervr`; optional features fp16 / int_dot /
   subgroup_size_control), so `sharplight-convert precompile --profile vulkan:android-mali` builds SPIR-V for them without a phone. Devices with
