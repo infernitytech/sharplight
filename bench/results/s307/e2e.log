@@ -1,0 +1,28 @@
+##### L8
+llama:         303.58 ± 1.07 
+sl[base]: prefill 512 tok: best 1612 ms = 317.7 tok/s | median 1612.6 ms = 317.5 tok/s
+sl[SG_TBM=64,SG_TBN=128,SG_LAYOUT=0,SG_DB=0]: prefill 512 tok: best 1806 ms = 283.5 tok/s | median 1807.0 ms = 283.3 tok/s
+llama:         309.03 ± 0.08 
+sl[base]: prefill 512 tok: best 1611 ms = 317.7 tok/s | median 1612.2 ms = 317.6 tok/s
+sl[SG_TBM=64,SG_TBN=128,SG_LAYOUT=0,SG_DB=0]: prefill 512 tok: best 1806 ms = 283.5 tok/s | median 1806.2 ms = 283.5 tok/s
+##### Q8
+llama:        4230.31 ± 0.84 
+sl[base]: prefill 512 tok: best 121 ms = 4231.8 tok/s | median 121.1 ms = 4229.2 tok/s
+sl[SG_TBM=64,SG_TBN=128,SG_LAYOUT=0,SG_DB=0]: prefill 512 tok: best 132 ms = 3881.9 tok/s | median 132.1 ms = 3876.6 tok/s
+llama:        4229.91 ± 0.99 
+sl[base]: prefill 512 tok: best 121 ms = 4235.3 tok/s | median 121.1 ms = 4228.6 tok/s
+sl[SG_TBM=64,SG_TBN=128,SG_LAYOUT=0,SG_DB=0]: prefill 512 tok: best 132 ms = 3882.9 tok/s | median 132.1 ms = 3876.2 tok/s
+##### Q4
+llama:        4079.99 ± 2.41 
+sl[base]: prefill 512 tok: best 122 ms = 4196.1 tok/s | median 122.0 ms = 4195.2 tok/s
+sl[SG_TBM=64,SG_TBN=128,SG_LAYOUT=0,SG_DB=0]: prefill 512 tok: best 135 ms = 3794.9 tok/s | median 135.3 ms = 3785.0 tok/s
+llama:        4083.62 ± 3.21 
+sl[base]: prefill 512 tok: best 122 ms = 4198.9 tok/s | median 122.0 ms = 4196.5 tok/s
+sl[SG_TBM=64,SG_TBN=128,SG_LAYOUT=0,SG_DB=0]: prefill 512 tok: best 135 ms = 3787.2 tok/s | median 135.2 ms = 3786.6 tok/s
+##### G12
+llama:         200.44 ± 0.10 
+sl[base]: prefill 512 tok: best 2541 ms = 201.5 tok/s | median 2541.2 ms = 201.5 tok/s
+sl[SG_TBM=64,SG_TBN=128,SG_LAYOUT=0,SG_DB=0]: prefill 512 tok: best 2755 ms = 185.8 tok/s | median 2760.3 ms = 185.5 tok/s
+llama:         200.37 ± 0.05 
+sl[base]: prefill 512 tok: best 2540 ms = 201.6 tok/s | median 2542.2 ms = 201.4 tok/s
+sl[SG_TBM=64,SG_TBN=128,SG_LAYOUT=0,SG_DB=0]: prefill 512 tok: best 2754 ms = 185.9 tok/s | median 2759.2 ms = 185.6 tok/s
