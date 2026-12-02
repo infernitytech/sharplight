@@ -6,8 +6,10 @@ namespace Sharplight.Shaders;
 /// SPIR-V rewrite for Vulkan devices without <c>shaderFloat16</c> (#746): Slang compiles <c>f16tof32</c> / <c>f32tof16</c> through the
 /// 16-bit float type (<c>OpBitcast</c> of the 16-bit integer to <c>half</c>, then <c>OpFConvert</c>; or the reverse), and any
 /// <c>OpTypeFloat 16</c> makes it declare the <c>Float16</c> capability, which such a device refuses. When every 16-bit float value of
-/// a module is only such a conversion, the pairs become GLSL.std.450 <c>UnpackHalf2x16</c> / <c>PackHalf2x16</c> on 32-bit integers
-/// (exact / correctly rounded, as <c>OpFConvert</c>), and the <c>half</c> type and the capability go. A module with any other use of a
+/// a module is only such a conversion, the pairs become GLSL.std.450 <c>UnpackHalf2x16</c> / <c>PackHalf2x16</c> on 32-bit integers,
+/// and the <c>half</c> type and the capability go. <c>UnpackHalf2x16</c> is exact; <c>PackHalf2x16</c> leaves the rounding to the driver
+/// (RADV truncates: <c>v_cvt_pkrtz_f16_f32</c>, #980), so the value is first rounded to f16 precision, ties to even, by its bits
+/// (<see cref="RoundToHalf"/>), and the pack only ever sees values it represents exactly: the result is <c>OpFConvert</c>'s. A module with any other use of a
 /// 16-bit float (f16 arithmetic, loads, vectors) is returned unchanged: the lowering only emits those where the device has
 /// <c>DeviceFeatures.Float16</c>.
 /// </summary>
@@ -19,6 +21,8 @@ internal static class SpirvHalfConversions
     private const uint CapabilityFloat16 = 9;
     private const uint GlslUnpackHalf2x16 = 62;
     private const uint GlslPackHalf2x16 = 58;
+    private const uint GlslRoundEven = 2;
+    private const uint GlslFAbs = 4;
 
     private const ushort OpName = 5;
     private const ushort OpMemberName = 6;
@@ -84,6 +88,14 @@ internal static class SpirvHalfConversions
     private const ushort OpUConvert = 113;
     private const ushort OpSConvert = 114;
     private const ushort OpBitcast = 124;
+    private const ushort OpTypeBool = 20;
+    private const ushort OpIAdd = 128;
+    private const ushort OpFMul = 133;
+    private const ushort OpSelect = 169;
+    private const ushort OpFOrdLessThan = 184;
+    private const ushort OpFOrdGreaterThanEqual = 190;
+    private const ushort OpShiftRightLogical = 194;
+    private const ushort OpBitwiseAnd = 199;
     private const ushort OpNoLine = 317;
 
     /// <summary>
@@ -148,7 +160,7 @@ internal static class SpirvHalfConversions
         }
 
         // Types: the scalar half, 16-bit integers, 32-bit float / uint / float2, the GLSL.std.450 import.
-        uint half = 0, f32 = 0, u32 = 0, float2 = 0, glsl = 0;
+        uint half = 0, f32 = 0, u32 = 0, float2 = 0, glsl = 0, boolType = 0;
         bool f64 = false;
         var ints16 = new Dictionary<uint, bool>();
         foreach (int at in instructions)
@@ -175,6 +187,9 @@ internal static class SpirvHalfConversions
                     break;
                 case OpTypeInt when words[at + 2] == 32 && words[at + 3] == 0:
                     u32 = words[at + 1];
+                    break;
+                case OpTypeBool:
+                    boolType = words[at + 1];
                     break;
                 case OpExtInstImport when DecodeString(words, at + 2, at + (int)(words[at] >> 16)) == "GLSL.std.450":
                     glsl = words[at + 1];
@@ -298,6 +313,7 @@ internal static class SpirvHalfConversions
             newGlobals.AddRange([Word(OpTypeVector, 4), float2, f32, 2]);
         }
 
+        RoundingIds? rounding = null;
         uint[]? import = null;
         if (glsl == 0)
         {
@@ -328,13 +344,28 @@ internal static class SpirvHalfConversions
             }
             else if (producerOp == OpFConvert && consumerOp == OpBitcast && ints16.TryGetValue(words[consumer + 1], out bool signed))
             {
-                // half h = fconvert(float f); u16 x = bitcast(h)  ->  uint h = PackHalf2x16(float2(f, f)); x = uconvert(h)
+                // half h = fconvert(float f); u16 x = bitcast(h)  ->  float r = RoundToHalf(f); uint h = PackHalf2x16(float2(r, r));
+                // x = uconvert(h)
+                if (rounding is null)
+                {
+                    if (boolType == 0)
+                    {
+                        boolType = bound++;
+                        newGlobals.AddRange([Word(OpTypeBool, 2), boolType]);
+                    }
+
+                    rounding = RoundingIds.Declare(newGlobals, ref bound, u32, f32, boolType);
+                }
+
+                var code = new List<uint>();
+                uint rounded = RoundToHalf(code, ref bound, rounding, glsl, words[producer + 3]);
                 uint pair = bound++;
-                rewrites[producer] =
+                code.AddRange(
                 [
-                    Word(OpCompositeConstruct, 5), float2, pair, words[producer + 3], words[producer + 3],
+                    Word(OpCompositeConstruct, 5), float2, pair, rounded, rounded,
                     Word(OpExtInst, 6), u32, value, glsl, GlslPackHalf2x16, pair,
-                ];
+                ]);
+                rewrites[producer] = [.. code];
                 rewrites[consumer] = [Word(signed ? OpSConvert : OpUConvert, 4), words[consumer + 1], words[consumer + 2], value];
             }
             else
@@ -387,6 +418,66 @@ internal static class SpirvHalfConversions
 
         body[BoundWord] = bound;
         return [.. body];
+    }
+
+    /// <summary>The types and constants <see cref="RoundToHalf"/> uses, declared once per module.</summary>
+    private sealed record RoundingIds(uint U32, uint F32, uint Bool, uint Thirteen, uint One, uint Bias, uint Mask, uint MinNormal, uint Scale,
+        uint InverseScale, uint Overflow, uint Infinity)
+    {
+        public static RoundingIds Declare(List<uint> globals, ref uint bound, uint u32, uint f32, uint boolType)
+        {
+            uint Constant(List<uint> g, ref uint b, uint type, uint bits)
+            {
+                uint id = b++;
+                g.AddRange([Word(OpConstant, 4), type, id, bits]);
+                return id;
+            }
+
+            return new RoundingIds(u32, f32, boolType,
+                Constant(globals, ref bound, u32, 13),
+                Constant(globals, ref bound, u32, 1),
+                Constant(globals, ref bound, u32, 0x0FFF),
+                Constant(globals, ref bound, u32, 0xFFFFE000),
+                Constant(globals, ref bound, f32, BitConverter.SingleToUInt32Bits(6.103515625e-5f)),
+                Constant(globals, ref bound, f32, BitConverter.SingleToUInt32Bits(16777216f)),
+                Constant(globals, ref bound, f32, BitConverter.SingleToUInt32Bits(1f / 16777216f)),
+                Constant(globals, ref bound, f32, BitConverter.SingleToUInt32Bits(65536f)),
+                Constant(globals, ref bound, f32, BitConverter.SingleToUInt32Bits(float.PositiveInfinity)));
+        }
+    }
+
+    /// <summary>
+    /// Appends the instructions rounding the f32 <paramref name="value"/> to f16 precision, ties to even, and returns the result's id:
+    /// <c>|f| &lt; 2^-14 ? RoundEven(f * 2^24) * 2^-24 : (|n| &gt;= 65536 ? f * inf : n)</c> with
+    /// <c>n = asfloat((bits + 0xFFF + ((bits &gt;&gt; 13) &amp; 1)) &amp; 0xFFFFE000)</c>. Finite results are f16 values (subnormals included),
+    /// overflow gives the signed infinity, NaN stays NaN (also one whose payload sits in the low 13 bits: n is then inf, f * inf NaN).
+    /// </summary>
+    private static uint RoundToHalf(List<uint> code, ref uint bound, RoundingIds c, uint glsl, uint value)
+    {
+        uint bits = bound++, shifted = bound++, odd = bound++, biased = bound++, sum = bound++, masked = bound++, normal = bound++;
+        uint magnitude = bound++, small = bound++, scaled = bound++, even = bound++, subnormal = bound++;
+        uint normalMagnitude = bound++, overflows = bound++, infinite = bound++, large = bound++, result = bound++;
+        code.AddRange(
+        [
+            Word(OpBitcast, 4), c.U32, bits, value,
+            Word(OpShiftRightLogical, 5), c.U32, shifted, bits, c.Thirteen,
+            Word(OpBitwiseAnd, 5), c.U32, odd, shifted, c.One,
+            Word(OpIAdd, 5), c.U32, biased, bits, c.Bias,
+            Word(OpIAdd, 5), c.U32, sum, biased, odd,
+            Word(OpBitwiseAnd, 5), c.U32, masked, sum, c.Mask,
+            Word(OpBitcast, 4), c.F32, normal, masked,
+            Word(OpExtInst, 6), c.F32, magnitude, glsl, GlslFAbs, value,
+            Word(OpFOrdLessThan, 5), c.Bool, small, magnitude, c.MinNormal,
+            Word(OpFMul, 5), c.F32, scaled, value, c.Scale,
+            Word(OpExtInst, 6), c.F32, even, glsl, GlslRoundEven, scaled,
+            Word(OpFMul, 5), c.F32, subnormal, even, c.InverseScale,
+            Word(OpExtInst, 6), c.F32, normalMagnitude, glsl, GlslFAbs, normal,
+            Word(OpFOrdGreaterThanEqual, 5), c.Bool, overflows, normalMagnitude, c.Overflow,
+            Word(OpFMul, 5), c.F32, infinite, value, c.Infinity,
+            Word(OpSelect, 6), c.F32, large, overflows, infinite, normal,
+            Word(OpSelect, 6), c.F32, result, small, subnormal, large,
+        ]);
+        return result;
     }
 
     private static bool IsTypeDeclaration(ushort op) => op is >= OpTypeVoid and <= OpTypeForwardPointer or OpTypeCooperativeMatrixKHR or OpTypeCooperativeMatrixNV;

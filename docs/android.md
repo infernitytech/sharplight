@@ -275,7 +275,11 @@ the llvmpipe (lavapipe) and RADV devices, opened with every matrix feature, `fp1
 
 Run on fedora-blackwell (Mesa 26, Ryzen 9950X iGPU): subgroups 8 (llvmpipe, 256 bits), 32 and 64 (RADV), each also with 16 KiB of shared
 memory. Every weight format and the vision graph agree with the CPU (largest relative RMS 2.3e-4, Q6_K on RADV; the others ≤ 7e-6).
-On main of 2026-12-02 RADV's Q6_K prompt step misses the bound (8.7e-4 against 4.2e-4 on one logit, all RADV cases): #980.
+After #746 RADV's Q6_K prompt step missed the bound (8.7e-4 against 4.2e-4 on one logit, all RADV cases; #980): GLSL.std.450 leaves
+`PackHalf2x16`'s rounding to the driver, and RADV truncates (`v_cvt_pkrtz_f16_f32`; 10200 of the test's 20508 conversions differed from
+round-to-nearest-even, overflow gave 65504 instead of infinity), which biased the f16 KV cache. `SpirvHalfConversions` now rounds the value to
+f16 precision, ties to even, with integer operations before the pack (cache key `half-conversions-2`), so every driver gets `OpFConvert`'s
+result; `AndroidProfileDeviceTests.HalfConversionsRoundToNearestEven` checks it bit for bit, and Q6_K is back at 2.3e-4.
 
 Subgroup 16 (Mali, #761) runs on llvmpipe at 512 bits (`LP_NATIVE_VECTOR_WIDTH=512`), but only from Mesa 27: before it the NIR translator's
 `lp_build_pack` (`lp_bld_nir_soa.c`, packing two 32-bit halves into 64-bit values) writes 2 × 16 shuffle indices into a 16-entry stack array,
