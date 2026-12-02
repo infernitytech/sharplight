@@ -1062,9 +1062,26 @@ before it builds the zip, the `.nupkg` and the `.pkg`, so no hook of our own is 
 zip's `.app` and the `.pkg`'s payload pass `codesign --verify --deep --strict` (`Signature=adhoc`, 455 sealed files), `--pdf-check` renders from
 inside the bundle under the hardened runtime, `spctl -a -vv` says `rejected` (expected without a Developer ID), and `syspolicy_check distribution`
 lists only "Adhoc Signed App" / "Notary Ticket Missing", where the unsealed bundle had the fatal "Codesign Error" behind the "damaged" dialog. The
-PDFium check now fails when either bundle does not verify. Known gap: the `.dll` files in `Contents/MacOS` are not Mach-O, so codesign keeps their
-signatures in extended attributes, which the `.nupkg` (a plain zip) drops: an app installed by the in-app updater from it does not verify as a
-whole (it runs, and updates are not quarantined); #844.
+PDFium check now fails when either bundle does not verify.
+
+The `.nupkg` (#844): codesign keeps the signature of every non-Mach-O file in `Contents/MacOS` (the managed `.dll`s, `.json`, assets, notices)
+in extended attributes (`com.apple.cs.*`), and vpk writes the `.nupkg` with System.IO.Compression, which keeps none. Velopack's macOS updater
+(`UpdateMac`: extract to a temp folder, chmod 755, atomic swap of the `.app`) neither re-signs nor verifies, so before #844 a bundle installed
+or updated from the package failed `codesign --verify --deep --strict` ("code object is not signed at all ... Contents/MacOS/<x>.dll"); it still
+ran. Velopack has the same problem with its own `sq.version` and keeps that file in `Contents/Resources` behind a symlink, since symlinks are sealed as
+symlinks and travel in the `.nupkg` as `<name>.__symlink` entries that the updater turns back into links. `pack-studio.sh` now does that for the whole
+app: `vpk bundle` builds the `.app`, `packaging/macos/relocate-bundle-data.sh` moves every non-Mach-O file of `Contents/MacOS` to
+`Contents/Resources/app` (same relative path) behind a relative symlink and links every Mach-O file back from there, and `vpk pack --packDir <the .app>`
+signs and packs it. Both folders thus show the complete app: the .NET host resolves the symlinked `sharplight-studio.dll` / `runtimeconfig.json` to
+`Contents/Resources/app` and loads `libhostpolicy` / `libcoreclr` and every other native library from there (a one-way layout, without the links back,
+fails with "libhostpolicy.dylib ... not found"). So `AppContext.BaseDirectory` is `Contents/Resources/app/` in the packaged app, while
+`Environment.ProcessPath` stays `Contents/MacOS/sharplight-studio`; Velopack's locator (by the process path), `PackageLocation` (walks up to the `.app`)
+and the libraries found next to the assemblies (PDFium, FFmpeg, audio, Slang) all work through the links. The Mach-O files stay in `Contents/MacOS`, where
+`codesign --deep` signs each in place (what notarization will want). Checked on the Mac mini (vpk 1.2.161): a test app installed from the portable zip
+and updated through `UpdateManager` + `UpdateMac` from a local feed verifies after the update (the old layout fails as above); a full Studio pack
+passes the PDFium check, whose osx part now also extracts the `.nupkg`'s `lib/app` the way the updater does (no xattrs, `.__symlink` entries to
+links), verifies it and runs `--pdf-check` from it, and fails when a bundle's `Contents/MacOS` holds a file that is neither Mach-O nor a symlink; the
+published-build smoke (`--smoke`) passes from the relocated bundle.
 
 ## CUDA and the provider per GPU
 
