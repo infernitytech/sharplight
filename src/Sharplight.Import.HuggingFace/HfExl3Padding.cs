@@ -24,6 +24,7 @@ internal sealed class HfExl3Padding
     private readonly HashSet<long> _vocabulary = [];
     private readonly HashSet<long> _feedForward = [];
     private readonly HashSet<long> _attention = [];
+    private readonly HashSet<long> _outputGroups = [];
     private readonly HashSet<long> _all = [];
 
     /// <summary>Collects the widths <paramref name="config"/> declares.</summary>
@@ -33,6 +34,7 @@ internal sealed class HfExl3Padding
         AddKeys(_vocabulary, config, s_vocabKeys);
         AddFeedForward(config);
         AddAttention(config);
+        AddOutputGroups(config);
         _all.UnionWith([.. _hidden, .. _vocabulary, .. _feedForward, .. _attention]);
     }
 
@@ -44,6 +46,7 @@ internal sealed class HfExl3Padding
         Vocabulary,
         FeedForward,
         Attention,
+        OutputGroup,
     }
 
     /// <summary>
@@ -83,6 +86,13 @@ internal sealed class HfExl3Padding
     /// <exception cref="NotSupportedException">The module's sliced axis is unknown, or the slices do not share the other axis.</exception>
     public (bool Rows, (long Outputs, long Inputs)[] Slices) TrimSlices(string module, IReadOnlyList<(long Outputs, long Inputs)> stored)
     {
+        if (module.EndsWith(".wo_a", StringComparison.Ordinal))
+        {
+            // DeepSeek-V4's grouped output projection: slice g holds output rows [g r, (g + 1) r) of the low rank r = o_lora_rank and reads the
+            // g-th group of heads (exllamav3 modules/dsv4.py: frange_dim 0); each slice is a module of its own, padded on its own.
+            return (true, [.. stored.Select(s => (Real(module, s.Outputs, Role.OutputGroup), Real(module, s.Inputs, Role.OutputGroup)))]);
+        }
+
         var (output, input) = Roles(module);
         bool rows = output == Role.FeedForward;
         if (!rows && input != Role.FeedForward)
@@ -122,6 +132,23 @@ internal sealed class HfExl3Padding
         return widths;
     }
 
+    /// <summary>
+    /// The real width of a quantized token embedding stored <paramref name="stored"/> wide (exllamav3 pads it to its groups of
+    /// <paramref name="group"/>): the declared hidden width that pads to it, else the stored width.
+    /// </summary>
+    /// <exception cref="NotSupportedException">Several declared hidden widths pad to it.</exception>
+    public long EmbeddingWidth(long stored, int group)
+    {
+        var padded = _hidden.Where(width => (width + group - 1) / group * group == stored).Order().ToList();
+        return padded.Count switch
+        {
+            0 => stored,
+            1 => padded[0],
+            _ => throw new NotSupportedException(
+                $"EXL3 quantized embedding padded to {stored}, but the config declares several hidden widths that pad to it ({string.Join(", ", padded)})."),
+        };
+    }
+
     private static (Role Output, Role Input) Roles(string module)
     {
         string leaf = module[(module.LastIndexOf('.') + 1)..];
@@ -157,6 +184,7 @@ internal sealed class HfExl3Padding
             Role.Vocabulary => _vocabulary,
             Role.FeedForward => _feedForward,
             Role.Attention => _attention,
+            Role.OutputGroup => _outputGroups,
             _ => _all,
         };
         return Match(module, stored, declared) ?? Match(module, stored, _all) ?? stored;
@@ -233,6 +261,27 @@ internal sealed class HfExl3Padding
         }
 
         AddKeys(_attention, config, ["q_lora_rank", "kv_lora_rank"]);
+    }
+
+    /// <summary>DeepSeek-V4's grouped output projection: the low rank and the width of one group of heads.</summary>
+    private void AddOutputGroups(HfConfig config)
+    {
+        if (config.GetInt("o_groups") is not { } groups || groups <= 0)
+        {
+            return;
+        }
+
+        AddKeys(_outputGroups, config, ["o_lora_rank"]);
+        foreach (long count in Values(config, ["num_attention_heads", "n_heads"]))
+        {
+            foreach (long dim in Values(config, ["head_dim"]))
+            {
+                if (count * dim % groups == 0)
+                {
+                    Add(_outputGroups, count * dim / groups);
+                }
+            }
+        }
     }
 
     private static void AddKeys(HashSet<long> widths, HfConfig config, string[] keys)
