@@ -293,6 +293,12 @@ internal static class DiagnosticSwitches
     public static bool ConcatInPlace { get; } = !IsSet("SHARPLIGHT_NO_CONCAT_IN_PLACE");
 
     /// <summary>
+    /// The products of a split <c>MatMul</c> weight (#747, concatenations marked <c>split_products</c>) store their columns in place into the
+    /// concatenation, row stride the full width (#759; off with <c>SHARPLIGHT_NO_SPLIT_PRODUCTS_IN_PLACE=1</c>: the concatenation copies them).
+    /// </summary>
+    public static bool SplitProductsInPlace { get; } = ConcatInPlace && !IsSet("SHARPLIGHT_NO_SPLIT_PRODUCTS_IN_PLACE");
+
+    /// <summary>
     /// The activation arena avoids bytes freed within this many dependency levels where other free memory fits (<c>ActivationAllocator</c>,
     /// #589: fewer write-after-read hazards between independent launches, so larger launch batches; default 2,
     /// <c>SHARPLIGHT_ARENA_FRESH_LEVELS=0</c> = plain first fit).

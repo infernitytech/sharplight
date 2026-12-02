@@ -12,7 +12,8 @@ namespace Sharplight.Graph.Optimization;
 /// <list type="bullet">
 /// <item><c>MatMul</c> (y = x · Wᵀ, W [N, K]): one product per range of output rows, concatenated along the last axis. Each output
 /// column is computed from the same row of W and the same x as before, so the result is the unsplit one (up to a kernel the narrower
-/// product may pick).</item>
+/// product may pick). The concatenation carries <see cref="ProductsAttribute"/>: the GPU lowering stores the pieces' columns in place
+/// (#759).</item>
 /// <item><c>Gather</c> (table [V, ...]): one gather per range of table rows with the ids moved into the range and clamped, then the rows of
 /// the range each id falls in picked by <c>Where</c>: bit for bit the unsplit rows.</item>
 /// <item><c>MatMulId</c> (bank [E, N, K]): by output rows of every expert where pieces [E, rows, K] of at most <see cref="MaxPieces"/> fit
@@ -51,6 +52,12 @@ internal static class WeightSplitting
     /// with the layer's routed experts, so the pieces and the selection between them form one expert group.
     /// </summary>
     public const string ExpertIdsAttribute = "split_expert_ids";
+
+    /// <summary>
+    /// Attribute of the <c>Concat</c> joining the products of a split <c>MatMul</c> weight (#759): the GPU lowering lets each piece's matvec /
+    /// GEMM store its columns in place into the concatenation (row stride the full width), so the concatenation copies nothing.
+    /// </summary>
+    public const string ProductsAttribute = "split_products";
 
     /// <summary>The most pieces one weight is split into (the operand limit of <c>Concat</c>); larger splits are left alone.</summary>
     public const int MaxPieces = 64;
@@ -110,7 +117,7 @@ internal static class WeightSplitting
             {
                 var w = n.Inputs[1].Weight!;
                 var outputs = products.Select(r => rewriter.InsertBefore(n, n.Op, n.Attributes, [n.Inputs[0], Piece(w, r.First, r.Rows)], n.Group)[0]).ToList();
-                Concatenate(rewriter, n, w, outputs, -1);
+                Concatenate(rewriter, n, w, outputs, -1, products: true);
             }
             else if (n.Op.Name == "Gather" && n.Inputs.Length == 2 && n.Inputs[1].Type == DataType.I32 && n.Inputs[1].Rank == 1
                      && Ranges(n.Inputs[0], largestBuffer) is { } tables)
@@ -156,9 +163,10 @@ internal static class WeightSplitting
         return rewriter.Build();
     }
 
-    private static void Concatenate(GraphRewriter rewriter, Node n, WeightInfo w, List<Value> outputs, int axis)
+    private static void Concatenate(GraphRewriter rewriter, Node n, WeightInfo w, List<Value> outputs, int axis, bool products = false)
     {
-        if (!rewriter.TryRewrite(n, StandardOps.Concat, Attributes.From(("axis", axis)), outputs))
+        var attributes = products ? Attributes.From(("axis", axis), (ProductsAttribute, 1L)) : Attributes.From(("axis", axis));
+        if (!rewriter.TryRewrite(n, StandardOps.Concat, attributes, outputs))
         {
             throw new InvalidOperationException($"Splitting {w}: the concatenation of its pieces does not give {n.Output}.");
         }
