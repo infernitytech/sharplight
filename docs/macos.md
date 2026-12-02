@@ -890,7 +890,7 @@ branch `macos/metal-r1`, round 2 (split-K `gemm_sg`, 8x8 flash attention, `int_d
 - **Diagnostics** (`DiagnosticSwitches`): `SHARPLIGHT_MTL_SERIAL=1` (serial dispatches instead of concurrent ones with
   barriers), `SHARPLIGHT_MTL_FAST_MATH=1`, `SHARPLIGHT_MTL_TRACE=1`, `SHARPLIGHT_MTL_PROFILE=1` (one command buffer per launch,
   per-kernel GPU times in `--bench`), `SHARPLIGHT_MTL_DUMP_SOURCE=dir`, `SHARPLIGHT_MTL_ARCHIVE_STORE=0` (#655: no binary archive
-  in the artifact store).
+  in the artifact store), `SHARPLIGHT_MTL_SLANG_KEEP_LOCALS=0` (#827: Slang may then fold groupshared loads past barriers).
 - **Asynchronous submission (#624; the default since #683, `SHARPLIGHT_MTL_ASYNC=0` turns it off).** On the Mac mini (M6) both modes
   decode at the same speed in warm, interleaved runs (Llama-3.1-8B Q4_K_M 28.2-28.5 vs 27.4-28.6 tok/s, Gemma 4 12B and Qwen3-0.6B within
   1 %; benchmarks.md §297): the M6's host gap is 0.2-0.4 ms per step. It is the default because it costs nothing there, hides the host
@@ -1493,6 +1493,50 @@ Issue text for upstream (not posted):
 > `simdgroup_load` from `threadgroup half*`), and the vector-array form compiles for SPIR-V. Expected: the Metal backend
 > reinterprets the vector array as its scalar element type (as for SPIR-V), or reports an unsupported-feature diagnostic.
 > Repro: (the kernel above). Slang 2026.22 (via SlangShaderSharp), `-target metal -profile metal`.
+
+### Slang: groupshared loads folded past barriers on Metal (#827)
+
+Slang's MSL emitter (SlangShaderSharp / slangc 2026.22) folds a local variable that is used once into its use, and it does so
+across `GroupMemoryBarrierWithGroupSync` (and across function calls); only a store in between stops it. Its CUDA C++ emitter keeps
+the order. The workgroup reductions of `rows_split.slang` end with
+
+```slang
+float r = sRed[0];
+GroupMemoryBarrierWithGroupSync();
+return r;
+```
+
+and came out as `threadgroup_barrier(mem_flags::mem_threadgroup); return (*_S2)[int(0)];`. The read of the total thus happens
+after the barrier that lets thread 0 start the next reduction and overwrite `sRed[0]` with its own partial value. Some threads then
+used a wrong mean / variance. CogVideoX's VAE decode (`TinyCogVideoXTests.GraphsMatchDiffusers`, GroupNorms of 2 × 27 648 elements
+per group on the split kernels) failed in 1-2 of 5 variants per run at 1e-4 to 2e-3 relative RMS, on native Metal as on MoltenVK. In
+repeated runs, the first output that differed was always a GroupNorm whose input was the same, also with `SHARPLIGHT_MTL_SERIAL=1`.
+MoltenVK showed the same race through SPIRV-Cross, which #967 fixed in `SpirvPortability`.
+
+Since #827 Metal kernels are compiled with Slang's standard debug information (`CompilerOptionName.DebugInformation`), and Slang
+then emits every named local where the kernel assigns it. This is the generic fix: the text scan for `x = shared[..]; barrier`
+patterns found more than a dozen such sites (attention, sample, radix_select, nonzero, rope, spatial). Metal's own compiler still
+optimizes the code. The kernel cache key has a `metal-keep-locals-1` component, so stored MSL compiled without it is not reused.
+`SHARPLIGHT_MTL_SLANG_KEEP_LOCALS=0` compiles without it (diagnostics only). `MetalBarrierOrderCodeTests` (Sharplight.Vulkan.Tests, no
+device) checks the order in the Metal code of `wg_sum`.
+
+Repro (`slangc t.slang -target metal -entry k -stage compute`, with and without `-g`):
+
+```slang
+groupshared float sRed[256];
+float wg_sum(float v, uint tid)
+{
+    sRed[tid] = v;
+    GroupMemoryBarrierWithGroupSync();
+    for (uint s = 128; s > 0; s >>= 1) { if (tid < s) sRed[tid] += sRed[tid + s]; GroupMemoryBarrierWithGroupSync(); }
+    float r = sRed[0];
+    GroupMemoryBarrierWithGroupSync();
+    return r;
+}
+RWStructuredBuffer<float> o;
+[shader("compute")][numthreads(256,1,1)]
+void k(uint3 t : SV_GroupThreadID) { float a = wg_sum(float(t.x), t.x); o[t.x] = wg_sum(a * 2, t.x); }
+```
 
 ## Native Metal provider plan (original design notes)
 

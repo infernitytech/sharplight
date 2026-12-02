@@ -12,7 +12,7 @@ namespace Sharplight.ImageGeneration.Tests;
 /// The tiny random CogVideoX pipelines (tools/make-tiny-cogvideox.py): the spiece.model-only T5 tokenizer, the unmasked T5 conditioning,
 /// the transformer (variant "2b": sinusoidal 3-D positions; "5b": 3-D RoPE on the crop region of the base grid), the causal VAE decoder
 /// streamed in batches of two latent frames (odd and even frame counts) and a whole text-to-video run (CogVideoX DDIM) against diffusers,
-/// on the CPU and on Vulkan. Variant "5b-i2v" (CogVideoX-5b-I2V: learned positions, the sinusoidal table at another frame count, the
+/// on the CPU, Vulkan and Metal (#827). Variant "5b-i2v" (CogVideoX-5b-I2V: learned positions, the sinusoidal table at another frame count, the
 /// start image's latents concatenated) adds the single-image VAE encoder and an image-to-video run; "1.5" (temporal patches: 5 latent
 /// frames denoised as 6, the leading one dropped) and "1.5-i2v" (plus the offset embedding and the inverted latent scale) likewise.
 /// </summary>
@@ -33,7 +33,7 @@ public sealed class TinyCogVideoXTests
     public static TheoryData<string, string> Cases()
     {
         var data = new TheoryData<string, string>();
-        foreach (string device in new[] { "cpu", "vulkan" })
+        foreach (string device in new[] { "cpu", "vulkan", "metal" })
         {
             foreach (string variant in (string[])["2b", "5b", "5b-i2v", "1.5", "1.5-i2v"])
             {
@@ -57,7 +57,7 @@ public sealed class TinyCogVideoXTests
     {
         Assert.SkipUnless(Present(variant), $"tiny-random-cogvideox {variant} missing");
         var slot = Env.Device(device);
-        Assert.SkipWhen(slot is null, "no Vulkan device");
+        Assert.SkipWhen(slot is null, $"no {device} device");
         using var model = Env.Load(Path.Combine(Root(variant), "diffusers"), slot!);
         var index = Index(variant);
         var dims = Dimensions(index);
@@ -151,7 +151,7 @@ public sealed class TinyCogVideoXTests
         string single = Path.Combine(Root(variant), "single");
         Assert.SkipUnless(Directory.Exists(single), $"tiny-random-cogvideox {variant} single files missing");
         var slot = Env.Device(device);
-        Assert.SkipWhen(slot is null, "no Vulkan device");
+        Assert.SkipWhen(slot is null, $"no {device} device");
         string folder = Path.Combine(Root(variant), "diffusers");
         var index = Index(variant);
         using var schedulerConfig = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(folder, "scheduler", "scheduler_config.json")));
@@ -188,7 +188,7 @@ public sealed class TinyCogVideoXTests
         Assert.SkipUnless(Present(variant), $"tiny-random-cogvideox {variant} missing");
         Assert.SkipUnless(File.Exists(Path.Combine(Root(variant), "reference", reference + ".f32")), $"tiny-random-cogvideox {variant} {reference} missing");
         var slot = Env.Device(device);
-        Assert.SkipWhen(slot is null, "no Vulkan device");
+        Assert.SkipWhen(slot is null, $"no {device} device");
         using var model = Env.Load(Path.Combine(Root(variant), folder), slot!);
         using var generator = Env.Clients.Create<IVideoGenerator>(model);
         var index = Index(variant);

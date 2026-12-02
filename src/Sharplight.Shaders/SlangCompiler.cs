@@ -417,7 +417,8 @@ public sealed class SlangCompiler : IDisposable
         try
         {
             using var session = new SlangKernelSession(gs, Format(target), Profile(target), _libraryDir, [.. macros, .. TargetMacros(target)],
-                target == ShaderTarget.SpirV && macros.ContainsKey(VulkanMemoryModelMacro) ? "vk_mem_model" : null);
+                target == ShaderTarget.SpirV && macros.ContainsKey(VulkanMemoryModelMacro) ? "vk_mem_model" : null,
+                keepLocals: target == ShaderTarget.Metal && DiagnosticSwitches.MetalKeepsLocals);
             session.Link(Path.GetFileNameWithoutExtension(name) + "_" + entryPoint, Path.Combine(_libraryDir, name), source, entryPoint);
             var code = session.GenerateCode();
             if (target is not ShaderTarget.Metal and not ShaderTarget.CudaSource)
@@ -478,6 +479,11 @@ public sealed class SlangCompiler : IDisposable
         if (halfConversions)
         {
             sb.Append("half-conversions-3\n");
+        }
+
+        if (target == ShaderTarget.Metal && DiagnosticSwitches.MetalKeepsLocals)
+        {
+            sb.Append("metal-keep-locals-1\n");
         }
 
         foreach (var kv in macros.OrderBy(k => k.Key, StringComparer.Ordinal))
