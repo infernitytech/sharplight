@@ -35,13 +35,15 @@ public sealed class Conv1dTests
 
     /// <summary>
     /// Dense convolutions wide enough for the GEMMs (#939): from 16 output rows an im2col copy and the matmul kernels of the weight's type,
-    /// fewer rows on the direct kernel. f16 kernels take f16 activations there, as matmuls on f16 weights do.
+    /// fewer rows on the direct kernel. f16 kernels take f16 activations there, as matmuls on f16 weights do. With
+    /// <c>SHARPLIGHT_CONV1D_GEMM_MIN_ROWS=1</c> the 3-row step of the k7 reflect case checks the im2col form of a signal not longer than the padding.
     /// </summary>
     [Theory]
     [InlineData(64, 96, 3, 1, 1, 1, "zeros", "f32", 2e-4)]
     [InlineData(64, 96, 3, 2, 1, 1, "zeros", "f32", 2e-4)]
     [InlineData(32, 64, 4, 2, 1, 2, "zeros", "f32", 2e-4)]
     [InlineData(48, 64, 2, 1, 2, 1, "reflect", "f32", 2e-4)]
+    [InlineData(32, 64, 7, 1, 1, 3, "reflect", "f32", 2e-4)]
     [InlineData(64, 96, 3, 2, 1, 1, "zeros", "f16", 3e-3)]
     public void GemmFormMatchesTheCpu(int channels, int outputs, int taps, int stride, int dilation, int pad, string padMode, string wtype, double tolerance)
     {

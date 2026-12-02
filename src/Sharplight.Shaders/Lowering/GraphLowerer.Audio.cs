@@ -111,8 +111,10 @@ public sealed partial class GraphLowerer
         var outer = _launchCondition;
         _launchCondition = b => (outer?.Invoke(b) ?? true) && Rows(b, y) >= minRows;
         var columns = Temp(DataType.F32, [y.Shape[0], k], y.Symbol);
+        // Reflect padding as the direct kernel's (transformers' _pad1d when the signal is not longer than the padding).
+        long reflectLength = Math.Max(padLeft, a.Get("pad_right", 0L)) + 1;
         string edge = reflect
-            ? "if (ti < 0) { ti = -ti; } else if (ti >= int(p.tin)) { ti = 2 * (int(p.tin) - 1) - ti; }"
+            ? $"int tl = max(int(p.tin), {reflectLength}); if (ti < 0) {{ ti = -ti; }} else if (ti >= tl) {{ ti = 2 * (tl - 1) - ti; }} if (ti >= int(p.tin)) {{ v = 0.0; }} else"
             : "if (ti < 0 || ti >= int(p.tin)) { v = 0.0; } else";
         // One thread per (row, channel): reads of x are coalesced over the channels, each writes the channel's taps.
         string body = $$"""
