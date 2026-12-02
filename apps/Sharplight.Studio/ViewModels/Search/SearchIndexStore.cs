@@ -7,13 +7,15 @@ namespace Sharplight.Studio.ViewModels.Search;
 /// <summary>
 /// The index of a folder as a compact binary file in the page's directory: header (model, passage settings, what the passages store), the
 /// file fingerprints, then every passage with its position and its encoding in 16-bit floats: the embedding (dense), the (index, weight)
-/// pairs (sparse) or the token vectors (late interaction). Version 1 files (dense, written before sparse and late-interaction indexes) still load. Written to a temporary file and moved into place, so an
+/// pairs (sparse) or the token vectors (late interaction). Version 3 adds a flags byte per passage (1: a rendered PDF page,
+/// <see cref="IndexedChunk.IsPageImage"/>); version 2 files (without it) and version 1 files (dense, written before sparse and late-interaction indexes) still load. Written to a temporary file and moved into place, so an
 /// interrupted write never damages the last good index.
 /// </summary>
 internal static class SearchIndexStore
 {
     private const int Magic = 0x58534C53;   // "SLSX"
-    private const int Version = 2;
+    private const int Version = 3;
+    private const byte PageImageFlag = 1;
 
     /// <summary>Where the index of <paramref name="folder"/> lives in <paramref name="directory"/>.</summary>
     /// <param name="directory">The page's directory.</param>
@@ -71,6 +73,7 @@ internal static class SearchIndexStore
                 writer.Write(chunk.Line);
                 writer.Write(chunk.Heading);
                 writer.Write(chunk.Text);
+                writer.Write(chunk.IsPageImage ? PageImageFlag : (byte)0);
                 WriteVectors(writer, index.Vectors, chunk, dimensions);
             }
         }
@@ -97,7 +100,7 @@ internal static class SearchIndexStore
             }
 
             int version = reader.ReadInt32();
-            if (version is not (1 or Version))
+            if (version is not (1 or 2 or Version))
             {
                 return null;
             }
@@ -130,7 +133,8 @@ internal static class SearchIndexStore
                 int line = reader.ReadInt32();
                 string heading = reader.ReadString();
                 string text = reader.ReadString();
-                var chunk = ReadVectors(reader, vectors, dimensions, new IndexedChunk("", start, text, [], page, line, heading));
+                byte flags = version >= 3 ? reader.ReadByte() : (byte)0;
+                var chunk = ReadVectors(reader, vectors, dimensions, new IndexedChunk("", start, text, [], page, line, heading) { IsPageImage = (flags & PageImageFlag) != 0 });
                 if (file < 0 || file >= files.Count)
                 {
                     return null;

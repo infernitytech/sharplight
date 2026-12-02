@@ -6,6 +6,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Sharplight.Studio.Models;
 using Sharplight.Studio.Services;
+using Sharplight.Studio.Services.Documents;
 using Sharplight.Studio.Services.Imaging;
 using Sharplight.Studio.Services.Pages;
 using Sharplight.Studio.Services.Runtime;
@@ -630,14 +631,14 @@ internal sealed partial class SearchPageViewModel : InferencePageViewModel
         if (reranker is not null && hits.Count > 0)
         {
             // Rerankers read text: page images keep their places among the candidates, the text passages take the others in the reranker's order.
-            var texts = hits.Where(hit => !ImageFiles.IsImage(hit.File)).ToList();
+            var texts = hits.Where(hit => !hit.IsImage).ToList();
             if (texts.Count > 0)
             {
                 context.Report(0.75, $"Reranking {texts.Count} passages");
                 using var rerankLease = await reranker.AcquireRerankerAsync(context.CancellationToken).ConfigureAwait(false);
                 var scored = await rerankLease.Reranker.RerankAsync(query, [.. texts.Select(hit => hit.Text)], cancellationToken: context.CancellationToken).ConfigureAwait(false);
                 var reordered = new Queue<SearchHitRecord>(texts.Select((hit, i) => hit with { Score = scored.Scores[i] }).OrderByDescending(hit => hit.Score));
-                hits = [.. hits.Select(hit => ImageFiles.IsImage(hit.File) ? hit : reordered.Dequeue())];
+                hits = [.. hits.Select(hit => hit.IsImage ? hit : reordered.Dequeue())];
             }
 
             hits = [.. hits.Take(top)];
@@ -663,6 +664,7 @@ internal sealed partial class SearchPageViewModel : InferencePageViewModel
         Page = chunk.Page,
         Line = chunk.Line,
         Heading = chunk.Heading,
+        PageImage = chunk.IsPageImage,
     };
 
     /// <summary>The hits as passages for the chat model; when it takes images, the best page images come with theirs.</summary>
@@ -674,10 +676,10 @@ internal sealed partial class SearchPageViewModel : InferencePageViewModel
         foreach (var hit in hits)
         {
             string place = LocationLabel.For(hit.File, hit.Page, hit.Line, hit.Heading);
-            bool isImage = ImageFiles.IsImage(hit.File);
+            bool isImage = hit.IsImage;
             var passage = new AnswerPassage(Path.GetFileName(hit.File) + (place.Length > 0 ? ", " + place : ""), isImage ? AnswerPrompt.ImagePlaceholder : hit.Text);
             if (isImage && takesImages && images < AnswerPrompt.MaxImages
-                && await Task.Run(() => ReadPage(hit.File), context.CancellationToken).ConfigureAwait(false) is { } image)
+                && await Task.Run(() => ReadPage(hit), context.CancellationToken).ConfigureAwait(false) is { } image)
             {
                 if (await asker.CountImageTokensAsync(image, context.CancellationToken).ConfigureAwait(false) is { } tokens)
                 {
@@ -697,9 +699,15 @@ internal sealed partial class SearchPageViewModel : InferencePageViewModel
         return passages;
     }
 
-    /// <summary>A page image as PNG (the chat's decoder reads fewer formats than the index), or null when the file is gone or unreadable.</summary>
-    private static ImageContent? ReadPage(string path)
+    /// <summary>A page image as PNG (the chat's decoder reads fewer formats than the index; PDF pages rendered again), or null when the file is gone or unreadable.</summary>
+    private static ImageContent? ReadPage(SearchHitRecord hit)
     {
+        string path = hit.File;
+        if (hit.PageImage)
+        {
+            return PdfPageRenderer.TryRender(path, hit.Page) is { } rendered ? new ImageContent(ImageFiles.ToPng(rendered), "image/png") : null;
+        }
+
         try
         {
             var file = new FileInfo(path);

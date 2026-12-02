@@ -30,8 +30,8 @@ internal sealed class JsonSchemaCompiler
     private const string Array = "json-array";
     private const string String = "json-string";
     private const string Char = "json-char";
-    private const string Number = "json-number";
-    private const string Integer = "json-integer";
+    private const string NumberRule = "json-number";
+    private const string IntegerRule = "json-integer";
 
     private static readonly JsonWriterOptions CompactWriter = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
 
@@ -61,6 +61,12 @@ internal sealed class JsonSchemaCompiler
     /// <summary>Any JSON object.</summary>
     public static GrammarExpr AnyObject() => GrammarExpr.Ref(Object);
 
+    /// <summary>A JSON number.</summary>
+    public static GrammarExpr Number() => GrammarExpr.Ref(NumberRule);
+
+    /// <summary>A JSON integer (optional minus sign, no fraction or exponent).</summary>
+    public static GrammarExpr Integer() => GrammarExpr.Ref(IntegerRule);
+
     /// <summary>Defines the shared JSON rules (value, object, array, string, number, whitespace) once per builder.</summary>
     public static void DefineCommonRules(GrammarBuilder builder)
     {
@@ -72,7 +78,7 @@ internal sealed class JsonSchemaCompiler
         var ws = GrammarExpr.Ref(Ws);
         builder.Add(Ws, GrammarExpr.Repeat(GrammarExpr.Bytes(ByteSet.Of((byte)' ').Union(ByteSet.Of((byte)'\t')).Union(ByteSet.Of((byte)'\n')).Union(ByteSet.Of((byte)'\r'))), 0, MaxWhitespace));
         builder.Add(Value, GrammarExpr.Choice(
-            GrammarExpr.Ref(Object), GrammarExpr.Ref(Array), GrammarExpr.Ref(String), GrammarExpr.Ref(Number),
+            GrammarExpr.Ref(Object), GrammarExpr.Ref(Array), GrammarExpr.Ref(String), GrammarExpr.Ref(NumberRule),
             GrammarExpr.Literal("true"), GrammarExpr.Literal("false"), GrammarExpr.Literal("null")));
         builder.Add(Object, ObjectOf(GrammarExpr.Ref(Value)));
         builder.Add(Array, GrammarExpr.Seq(
@@ -90,10 +96,10 @@ internal sealed class JsonSchemaCompiler
         builder.Add(String, Quoted(GrammarExpr.Star(GrammarExpr.Ref(Char))));
         var digit = GrammarExpr.Bytes(ByteSet.Range('0', '9'));
         var natural = GrammarExpr.Choice(GrammarExpr.Literal("0"), GrammarExpr.Seq(GrammarExpr.Bytes(ByteSet.Range('1', '9')), GrammarExpr.Repeat(digit, 0, 15)));
-        builder.Add(Integer, GrammarExpr.Seq(GrammarExpr.Optional(GrammarExpr.Literal("-")), natural));
+        builder.Add(IntegerRule, GrammarExpr.Seq(GrammarExpr.Optional(GrammarExpr.Literal("-")), natural));
         builder.Add("json-natural", natural);
-        builder.Add(Number, GrammarExpr.Seq(
-            GrammarExpr.Ref(Integer),
+        builder.Add(NumberRule, GrammarExpr.Seq(
+            GrammarExpr.Ref(IntegerRule),
             GrammarExpr.Optional(GrammarExpr.Seq(GrammarExpr.Literal("."), GrammarExpr.Repeat(digit, 1, 16))),
             GrammarExpr.Optional(GrammarExpr.Seq(GrammarExpr.Bytes(Set("eE")), GrammarExpr.Optional(GrammarExpr.Bytes(Set("+-"))), GrammarExpr.Repeat(digit, 1, 3)))));
     }
@@ -218,8 +224,8 @@ internal sealed class JsonSchemaCompiler
         "object" => CompileObject(schema),
         "array" => CompileArray(schema),
         "string" => CompileString(schema),
-        "integer" => NonNegative(schema) ? GrammarExpr.Ref("json-natural") : GrammarExpr.Ref(Integer),
-        "number" => GrammarExpr.Ref(Number),
+        "integer" => NonNegative(schema) ? GrammarExpr.Ref("json-natural") : GrammarExpr.Ref(IntegerRule),
+        "number" => GrammarExpr.Ref(NumberRule),
         "boolean" => GrammarExpr.Choice(GrammarExpr.Literal("true"), GrammarExpr.Literal("false")),
         "null" => GrammarExpr.Literal("null"),
         _ => throw new NotSupportedException($"Unknown JSON schema type '{type}'."),

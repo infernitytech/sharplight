@@ -1,4 +1,5 @@
 using Sharplight.Graph;
+using Sharplight.Models;
 using Sharplight.Runtime;
 using Sharplight.Shaders;
 using Sharplight.Tensors;
@@ -108,6 +109,46 @@ public sealed class MetalCodeTests
         var conv = Assert.Single(sources, source => source.Contains("conv_cm", StringComparison.Ordinal));
         Assert.Contains("simdgroup_multiply_accumulate", conv);
         Assert.Contains("simdgroup_barrier", conv);
+    }
+
+    /// <summary>
+    /// Causal prompt rows over a KV cache (#656): head sizes up to 512 (Gemma 4's 256 sliding / 512 global layers) take <c>fm</c>, the flash
+    /// kernel on 8x8 simdgroup matrices that fits Metal's 32 KiB of threadgroup memory (<c>fa</c>'s tiles need 48 KiB at head size 256, so
+    /// such heads ran the per-(head, query) kernel before); profiles without simdgroup matrices keep the per-(head, query) kernel.
+    /// </summary>
+    [Theory]
+    [InlineData(128, "f16", true)]
+    [InlineData(256, "q8_0", true)]
+    [InlineData(512, "q8_0", true)]
+    [InlineData(512, "f16", true)]
+    [InlineData(256, "q8_0", false)]
+    public async Task CausalPromptAttentionTakesTheFragmentFlashKernel(int headSize, string cacheType, bool simdgroupMatrix)
+    {
+        var provider = new MetalProvider();
+        var portable = await provider.CompilePortableAsync(new PortableCompilationRequest(Profile(simdgroupMatrix), (device, artifacts, _) =>
+        {
+            var tg = new TG("metal-cached-attention");
+            var q = tg.InF("q", TG.T, 8, headSize);
+            var k = tg.InF("k", TG.T, 4, headSize);
+            var v = tg.InF("v", TG.T, 4, headSize);
+            var kc = tg.State("kc", DataType.Get(cacheType), StateKind.KeyCache, Dim.Sym("ctx"), 4, headSize);
+            var vc = tg.State("vc", DataType.Get(cacheType), StateKind.ValueCache, Dim.Sym("ctx"), 4, headSize);
+            tg.B.CacheWrite(kc, k);
+            tg.B.CacheWrite(vc, v);
+            tg.B.RuntimeScalar("n_past");
+            tg.B.Output("o", tg.B.Emit1("CachedAttention", [q, kc, vc], Attributes.From(("scale", 1f / MathF.Sqrt(headSize)), ("offset", "n_past"), ("window", 1024))));
+            using var model = CompiledModel.Compile(tg.B.Build(), new PlacementOptions
+            {
+                Devices = [new DeviceSlot { Device = device }],
+                Compile = new CompileOptions { MaxTokens = 512, ContextLength = 4096, CacheFor = artifacts.For },
+                ReservePerDevice = 0,
+            });
+        }), TestContext.Current.CancellationToken);
+
+        var sources = portable.Entries.Values.Select(code => System.Text.Encoding.UTF8.GetString(code.Span)).ToList();
+        var flash = sources.Where(source => source.Contains("thread_elements", StringComparison.Ordinal)).ToList();
+        Assert.Equal(simdgroupMatrix, flash.Count > 0);
+        Assert.All(flash, source => Assert.Contains("simdgroup_multiply_accumulate", source));
     }
 
     /// <summary>
@@ -246,6 +287,11 @@ public sealed class MetalCodeTests
         // Without a toolchain only the stored metallibs join the set.
         var storedOnly = MetalLibraries.AddTo(portable, key => stored.TryGetValue(key, out var data) ? data : (ReadOnlyMemory<byte>?)null, null, null, TestContext.Current.CancellationToken);
         Assert.Equal(["kernel/a", "kernel/b", "kernel/c", "metallib/a"], storedOnly.Entries.Keys.Order(StringComparer.Ordinal));
+
+        // The device stage looks metallibs up per kernel: none for a kernel without one (#669: an empty one was passed to Metal).
+        Assert.Null(MetalLibraries.Find(storedOnly, "kernel/b"));
+        Assert.Null(MetalLibraries.Find(portable, "kernel/a"));
+        Assert.Equal([1], MetalLibraries.Find(storedOnly, "kernel/a")?.ToArray());
     }
 
     [Fact]
@@ -345,6 +391,8 @@ public sealed class MetalCodeTests
         {
             portable = await provider.CompilePortableAsync(new PortableCompilationRequest(device.CreateProfile(), Workload), TestContext.Current.CancellationToken);
             deviceCode = await provider.CompileDeviceSpecificAsync(device, portable, TestContext.Current.CancellationToken);
+            // Kernels without a metallib compile their MSL; they are not refused metallibs (#669: an empty one was passed to Metal).
+            Assert.Equal(0, ((MetalDevice)device).RejectedMetallibs);
         }
 
         Assert.False(deviceCode.IsEmpty);
