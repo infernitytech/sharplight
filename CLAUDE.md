@@ -131,6 +131,10 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   files), `MoshiSttTests.Live_transcription_gives_the_recordings_words`. HTTP (#958): `LiveTranscriptionApi` (WebSocket on `GET /v1/audio/transcriptions`)
   and the conversation WebSocket share `RealtimeAudioSession` (receive loop, PCM input, events, close) and the per-model gate `ClientSlots<TClient>`;
   `stream=true` SSE in `AudioApi.StreamAsync`. Tests: Serving.Tests `LiveTranscriptionApiTests`, `AudioApiTests.StreamTrue_*`.
+  Nemotron ASR streaming streams natively (#961): graph `encode_stream` (`ConformerEncoder.BuildStream`: per-layer attention-input / depthwise caches as
+  inputs and row outputs, kept by `ConformerStreamEncoder`), loop in `FrameSpeechRecognizer.Live.cs`; tests `NemotronAsrLiveTests` (tiny model: artifact
+  `models/tiny-random-nemotron-3.5-asr-issue-961.tar.gz` into `~/models/hf`, `tools/make_tiny_nemotron_asr.py`). An offline row count includes a last row
+  completed by the subsampling's right padding (`CompleteRowsOf`). Voxtral Realtime: #1043.
   Studio's Transcribe page has a *Live* mode over it (#960, `TranscribePageViewModel.TranscribeLiveAsync`, docs/studio.md); tests `SpeechPageTests.TranscribeLive_*`
   (fakes) and `StudioSpeechPagesRealTests.TranscribeLive_TranscribesJfkFromTheMicrophone` (Kyutai STT + whisper tiny, jfk.wav as the fake microphone).
 - Graph log-mel front end (#752, model-support section 13 "Host"): `TaskLoadOptions.AudioFeatureExtraction = Graph` (toggle `SHARPLIGHT_AUDIO_FEATURES`)

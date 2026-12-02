@@ -31,7 +31,7 @@ public interface ISpeechRecognizer : ITaskClient
     /// Transcribes live audio as it arrives (a microphone, a call): the audio comes in buffers of any length, rate and channel count, and the text comes back while
     /// the audio is still running, as <see cref="SpeechRecognitionUpdateKind.Partial"/> updates (text that may still change) and
     /// <see cref="SpeechRecognitionUpdateKind.Final"/> updates (confirmed text). When <paramref name="audio"/> ends, the rest is confirmed and the enumeration ends.
-    /// Streaming models step through the audio frame by frame (Kyutai STT). Every other recognizer gets the default implementation: it re-decodes the audio after the
+    /// Streaming models step through the audio frame by frame (Kyutai STT) or chunk by chunk (Nemotron ASR streaming's cache-aware encoder). Every other recognizer gets the default implementation: it re-decodes the audio after the
     /// last confirmed segment every <see cref="LiveTranscriptionOptions.UpdateInterval"/> and confirms the words that <see cref="LiveTranscriptionOptions.AgreementPasses"/>
     /// consecutive passes agree on (whisper_streaming's local agreement). Settings: <see cref="SpeechRecognitionOptions.Live"/>.
     /// </summary>
