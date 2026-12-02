@@ -2579,7 +2579,14 @@ Round 2 (2026-11-16): the other speech families on the same engine and task clie
   the template is the transformers one (transcribe.cpp prepends a `▁` for single-vocabulary files, as NeMo's prompt formatter renders the
   empty decoder context). The decoder position table is the file's own `dec.embed.pos_enc`, NeMo's `FixedPositionalEncoding` buffer with sin
   and cos interleaved; transformers' Canary computes [sin | cos] concatenated (same frequencies), and the Hugging Face import follows it. Both
-  give the same greedy ids on jfk and LibriSpeech (follow-up: compare with NeMo itself).
+  are right for their weights (#974): transformers' conversion stores the decoder with its hidden channels permuted to [even | odd] (the
+  checkpoint's channel j is NeMo's 2j, C/2 + j is NeMo's 2j + 1; on nvidia/canary-1b-v2 the token embedding and every norm equal NeMo's
+  exactly under that permutation), and in that order NeMo's interleaved buffer is [sin | cos]. Checked against NeMo 3.0 itself (`.nemo`,
+  CPU, greedy) on its encoder output: transformers' decoder with its own table gives NeMo's log-probabilities within 5e-5 (single positions
+  up to 0.24 on the German and 0.75 on the 70 s clip, every argmax equal, greedy ids identical) on jfk, LibriSpeech, German, Russian, en→de translation and a 70 s English
+  clip with 201 output tokens, while the interleaved table in the checkpoint's order misses them by up to 85 and changes the greedy ids
+  after 2-39 tokens (`CanaryPositionTableTests` pins the layout). transformers' prompt lacks the "▁" that NeMo's prompt formatter puts first
+  (#1100).
 - Recordings longer than a window (30 s): the frame recognizers (Parakeet, GigaAM, Nemotron ASR, wav2vec2 CTC) cut at quiet points (#941,
   `FrameWindowing`): each cut lies at the quietest 0.1 s of the 4 s before the window end less 3 s; a window encodes 3 s past its cut (so
   no sentence end is forced at its edge and a word across the cut stays whole) and the next window starts at the cut, in the pause.
