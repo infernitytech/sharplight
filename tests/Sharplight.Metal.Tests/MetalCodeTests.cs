@@ -287,6 +287,11 @@ public sealed class MetalCodeTests
         // Without a toolchain only the stored metallibs join the set.
         var storedOnly = MetalLibraries.AddTo(portable, key => stored.TryGetValue(key, out var data) ? data : (ReadOnlyMemory<byte>?)null, null, null, TestContext.Current.CancellationToken);
         Assert.Equal(["kernel/a", "kernel/b", "kernel/c", "metallib/a"], storedOnly.Entries.Keys.Order(StringComparer.Ordinal));
+
+        // The device stage looks metallibs up per kernel: none for a kernel without one (#669: an empty one was passed to Metal).
+        Assert.Null(MetalLibraries.Find(storedOnly, "kernel/b"));
+        Assert.Null(MetalLibraries.Find(portable, "kernel/a"));
+        Assert.Equal([1], MetalLibraries.Find(storedOnly, "kernel/a")?.ToArray());
     }
 
     [Fact]
@@ -386,6 +391,8 @@ public sealed class MetalCodeTests
         {
             portable = await provider.CompilePortableAsync(new PortableCompilationRequest(device.CreateProfile(), Workload), TestContext.Current.CancellationToken);
             deviceCode = await provider.CompileDeviceSpecificAsync(device, portable, TestContext.Current.CancellationToken);
+            // Kernels without a metallib compile their MSL; they are not refused metallibs (#669: an empty one was passed to Metal).
+            Assert.Equal(0, ((MetalDevice)device).RejectedMetallibs);
         }
 
         Assert.False(deviceCode.IsEmpty);
