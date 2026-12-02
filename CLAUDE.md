@@ -192,7 +192,13 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   llama.cpp's GGUF pair (#737, `PocketTtsGgufTests`): `~/models/tts/pocket-tts-gguf` (HEAD bf062c6 `convert_hf_to_gguf.py --outtype f32 [--mmproj]` in `~/venvs/diffusers`,
   `PYTHONPATH=gguf-py`) with `llamacpp-ref/` (`llama-tts --temp 0 -ctk f32 -ctv f32 -fa off`; an f16 KV cache alone moves temperature-0 audio by 0.5 relative RMS, so
   compare frame counts, first frames and loudness, not whole waveforms); artifact `models/pocket-tts-gguf-issue-737.tar.gz` (into `~/models/tts`). Speech gen projectors share `clip` with vision mmprojs: `ClipGgufMapping.ForLayout` routes them,
-  `GgufImporter.FindCompanions` finds them beside the text GGUF (`s_genProjectors`).
+  `GgufImporter.FindCompanions` finds them beside the text GGUF (`s_genProjectors`; of several pairs in one folder, the projector name sharing the longest prefix).
+- Qwen3-TTS GGUF pair (#821, `Qwen3TtsGgufTests`, docs/model-support.md 12): `~/models/tts/qwen3-tts-gguf` (0.6B CustomVoice + Base, b12774 `convert_hf_to_gguf.py
+  --outtype f32 [--mmproj]`; the CustomVoice mmproj needs `tools/qwen3-tts-gguf/convert_qwen3tts_mmproj.py`, llama.cpp's converter expects a speaker encoder) with
+  `llamacpp-ref/` (README there: llama-tts codes logged by a local patch); artifact `models/qwen3-tts-gguf-issue-821.tar.gz` (into `~/models/tts`). llama-tts's qwen3tts
+  code predictor ignores `--temp` (samples at 1 from the top k): only `--top-k 1` is deterministic. Greedy 0.6B Qwen3-TTS without a built-in speaker settles into
+  near silence in both engines — compare codes, not audio. The text GGUF's text rows are already projected (`qwen3_tts.text_rows.weight`); the mmproj's `codec.*`
+  weights are split off into the codec source by `Qwen3TtsAdapter.Combine`.
 - Moshi / speech-to-speech (#21, docs/model-support.md section 45): kind `speech-to-speech`, `ISpeechConversation` (`MoshiImporter` → `MoshiAdapter` →
   `MoshiConversation`). On 68a2a82ba96a: `~/models/s2s/moshiko-pytorch-bf16` (15 GB), `tiny-moshi` (`tools/make-tiny-moshi.py`) and their references
   `moshiko-ref` / `tiny-moshi-ref` (`tests/Sharplight.TextToSpeech.Tests/tools/make_moshi_reference.py`; torch from `~/venvs/diffusers-cuda` with

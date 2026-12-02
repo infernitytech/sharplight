@@ -18,7 +18,8 @@ public class GgufSupportTests
     [InlineData("QWEN35", SupportLevel.Supported)]
     [InlineData("qwen4exp", SupportLevel.Supported)]
     [InlineData("hrm_text", SupportLevel.Supported)]
-    [InlineData("qwen3tts", SupportLevel.Unsupported)]
+    [InlineData("qwen3tts", SupportLevel.Supported)]
+    [InlineData("no_such_architecture", SupportLevel.Unsupported)]
     [InlineData("", SupportLevel.Unsupported)]
     [InlineData(null, SupportLevel.Unsupported)]
     public void ArchitectureSupport_FollowsTheMappings(string? architecture, SupportLevel expected)
@@ -34,6 +35,7 @@ public class GgufSupportTests
         Assert.Contains("clip", GgufSupport.Architectures);
         Assert.True(GgufSupport.IsProjector("clip"));
         Assert.False(GgufSupport.IsProjector("llama"));
+        Assert.Contains("qwen3tts", GgufSupport.Architectures);
         Assert.False(GgufSupport.IsProjector("qwen3tts"));
     }
 
@@ -110,11 +112,11 @@ public class GgufSupportTests
     public void Import_UnknownArchitecture_NamesIt()
     {
         string path = Path.Combine(Path.GetTempPath(), $"sl-unknown-arch-{Guid.NewGuid():N}.gguf");
-        new GgufWriter().AddMetadata("general.architecture", "qwen3tts").Write(path);
+        new GgufWriter().AddMetadata("general.architecture", "no_such_architecture").Write(path);
         try
         {
             var error = Assert.Throws<UnsupportedArchitectureException>(() => GgufImporter.Open(path));
-            Assert.Equal("qwen3tts", error.Architecture);
+            Assert.Equal("no_such_architecture", error.Architecture);
         }
         finally
         {
