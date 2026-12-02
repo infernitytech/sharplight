@@ -64,19 +64,29 @@ SHA-256 when the runtime was built for `linux-bionic` (`SHARPLIGHT_MANAGED_SHA25
 **CPU instruction set.** ILC's default Arm64 target (armv8.0) keeps `Dp.IsSupported` / `Rdm.IsSupported` as run-time checks with the
 `sdot` code compiled (#707, [native-aot.md](native-aot.md) "CPU instruction set"), so the library runs the `neondot` tier on phones that have dotprod and still loads on armv8.0 cores
 (Cortex-A53 / A73). `Sharplight.Cpu.targets` sets no Arm64 instruction set; a host can pass `IlcInstructionSet` itself. The check below
-reports `isa=neondot`, `dotprod=true`, `rdm=true` for the arm64 build. `linux-bionic-x64` gets the desktop's x86-64-v3 (AVX2).
+reports `isa=neondot`, `dotprod=true`, `rdm=true` for the arm64 build. `linux-bionic-x64` stays at ILC's x86-64-v2 too (#797), the
+Android x86_64 ABI's baseline (SSE4.2, POPCNT), not the desktop's x86-64-v3: the emulator's virtual CPU on GitHub's runners lacks the v3
+sets (both x64 programs aborted with "The current CPU is missing one or more of the required instruction sets"), and its other users
+(Chromebooks with Atom / Celeron cores) often lack AVX2 as well. It runs the `v128` tier (no FMA): about the speed of the desktop's
+`SHARPLIGHT_CPU_ISA=v128`; an app that targets AVX2 machines only can publish with `-p:IlcInstructionSet=x86-64-v3`.
 
 **Checks** (`.github/workflows/android.yml`; results as annotations: `bench/arm64/read_ci_results.py --workflow android.yml --aot`):
 
 - `tools/android-check/bionic-run.sh PROGRAM ...` runs a bionic program in Android's user space without an emulator: the
   `termux/termux-docker:<arch>` image holds Android's `/system` (bionic's linker, libc, ...) and runs on the host's kernel and CPU (docker or
   podman; `BIONIC_QEMU` + `BIONIC_ROOTFS` run it through qemu user mode instead, e.g. arm64 on an x86-64 host). It mounts the working
-  folder, `/tmp`, `$RUNNER_TEMP` and `BIONIC_MOUNTS`, and passes `HOME`, `TMPDIR`, `LD_LIBRARY_PATH` and `SHARPLIGHT_*`.
+  folder, `/tmp`, `$RUNNER_TEMP` and `BIONIC_MOUNTS`, and passes `HOME`, `TMPDIR`, `LD_LIBRARY_PATH` and `SHARPLIGHT_*`. The image's rootfs
+  belongs to its user 1000 (`/system` links to `$PREFIX/opt/aosp`), readable by that user only, so as any other uid bionic's linker
+  cannot load `/system/bin/sh` (`library "libc++.so" not found`; the runners are uid 1001, #797): the script runs programs in a local copy
+  `localhost/sharplight-bionic:<arch>-<base image id>` whose `/system` tree everyone may read, made once per base image.
 - `tools/c-api-check/run.sh` takes `RID=linux-bionic-*` with `CC` = the NDK's clang (or `C_API_HOST` = a smoke host built elsewhere: the
   NDK has no arm64 Linux host tools) and `C_API_EXEC=tools/android-check/bionic-run.sh`.
 - `tools/android-check/Sharplight.AndroidCheck` (NativeAOT, the same RID) writes the CPU device's capabilities, the greedy continuation of
   a fixed prompt and the first output of each ONNX model for a seeded input; `tools/android-check/compare.py` compares it with the same
-  program on the desktop runtime at the Android run's tier (`SHARPLIGHT_CPU_ISA`): equal ids and ONNX outputs within 1e-4 required.
+  program on the desktop runtime at the Android run's tier (`tools/android-check/desktop-tier.sh`: `SHARPLIGHT_CPU_ISA`, and
+  `DOTNET_EnableAVX=0` for the x86-64-v2 x64 build, since the JIT's `v128` tier still fuses multiply-adds: with the tier alone the
+  greedy ids part at step 4, with both they and the ONNX outputs are bit-identical to a NativeAOT x86-64-v2 build, checked locally on
+  linux-x64): equal ids and ONNX outputs within 1e-4 required.
 - The emulator job (x86_64, API 35, KVM) runs both through adb as the shell user (`tools/android-check/emulator.sh`): Android's kernel, sysfs
   view and SELinux policy.
 
@@ -88,7 +98,25 @@ Measured on fedora-blackwell (Ryzen 9 9950X; the local emulator 37.1 segfaults o
 | linux-bionic-arm64, termux rootfs under qemu-aarch64 7.2 `-cpu max` | neondot | equal to the desktop (x64) | 1.3e-7 / 0 of the largest value | passed (14 s) |
 
 The x64 desktop runs bit-identical outputs at the same tier, so a difference on the arm64 runner (N2, the same `neondot` kernels on both
-sides) is a bug, not rounding.
+sides) is a bug, not rounding. (The x64 row is from before #797, when linux-bionic-x64 was compiled for x86-64-v3.)
+
+First CI runs (#797; runs 46830241643 and 46831253133 of main, GitHub's ubuntu-24.04 / ubuntu-24.04-arm, NDK of the runner image):
+
+- **build:** NativeAOT publish of the library 2:00-2:56 min per RID, the AndroidCheck publish 18-28 s; the package is 25 MB, its library
+  needs `libdl.so libz.so libm.so libc.so` only; the smoke host builds with the NDK's `<arch>-linux-android24-clang`. Nothing to fix.
+- **container:** docker exists on the arm64 image and pulls `termux/termux-docker:aarch64`; both smoke tests failed at once because the
+  image's files are readable only by its uid 1000 (above), fixed by the prepared copy. The arm64 CPU comparison has not run yet.
+- **emulator** (`sdk_gphone64_x86_64`, Android 15 / API 35, kernel 6.6.50-android15, 2 CPUs, ABIs x86_64 + arm64-v8a with native bridge
+  `libndk_translation.so`): as the shell user `/sys/devices/system/cpu/cpu0/cpu_capacity` does not exist (no SELinux denial; the
+  emulator's CPUs have no capacities, so `CpuTopology` sees one cluster), `cpufreq/cpuinfo_max_freq` reads ("2") and
+  `cache/index3/size` reads (16384K). The x64 AndroidCheck and the C smoke test aborted on the missing x86-64-v3 sets (fixed above); in
+  the earlier run the x64 AndroidCheck got past that check (the smoke test of the same run did not) and its load failed with "Model does not fit: needs 0.31 GiB"
+  on the image's default 2 GB, so the job now asks for 4 GB (`ram-size`) and the check prints the memory the planner sees.
+  Unlike expected, the arm64 build *runs* through the native bridge from adb shell: `isa=neon` (the translation hides dotprod and rdm),
+  SmolLM2's 32 greedy ids in 53.1 s ("The capital of France is Paris. Paris is the largest city in France ..."), mnist-12 33 ms,
+  squeezenet1.1-7 1143 ms (argmaxes 5 and 418, as the desktop's).
+- **sample app:** the APK publish failed: its global `-warnaserror` turned the engine libraries' nullable / cref warnings into errors.
+  The sample's csproj now sets `TreatWarningsAsErrors` for its own code instead.
 
 ## Sample app
 
