@@ -1159,6 +1159,8 @@ int main(int argc, char **argv) {
     newer.options.struct_size = sizeof(newer);
     newer.options.providers = cpu;
     newer.options.provider_count = 1;
+    /* No callback: Information lines go to stderr, which run.sh keeps for driver messages (Android's "No kernel compiler", #851). */
+    newer.options.log_level = SHARPLIGHT_LOG_WARNING;
     sharplight_engine *engine;
     char *error;
     newer.future = 1;
