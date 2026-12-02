@@ -287,7 +287,8 @@ internal sealed partial class TranscribePageViewModel : InferencePageViewModel
             double total = Math.Max(0.001, audio.Duration.TotalSeconds);
             await foreach (var segment in lease.Client.TranscribeStreamingAsync(audio, options, context.CancellationToken).ConfigureAwait(false))
             {
-                var record = new TranscriptSegmentRecord(segment.Start.TotalSeconds, segment.End.TotalSeconds, segment.Text, segment.Speaker);
+                var record = new TranscriptSegmentRecord(segment.Start.TotalSeconds, segment.End.TotalSeconds, segment.Text, segment.Speaker,
+                    segment.Words.Count == 0 ? null : [.. segment.Words.Select(w => new TranscriptWordRecord(w.Text, w.Start.TotalSeconds, w.End.TotalSeconds))]);
                 segments.Add(record);
                 language ??= segment.Language;
                 Services.Dispatcher.Post(() => AddSegment(record));
@@ -435,23 +436,31 @@ internal sealed partial class TranscribePageViewModel : InferencePageViewModel
             new ChoiceParameterViewModel("language", "Language", "Detected from the audio when not set.", s_languages),
             new ChoiceParameterViewModel("task", "Task", "Translate writes English whatever the language spoken.",
                 [new("transcribe", "Transcribe"), new("translate", "Translate to English")]),
-            new ChoiceParameterViewModel("timestamps", "Timestamps", "Segments carry start and end times; without them the model decodes one segment per 30 s window.",
-                [new("segment", "Segments"), new("none", "None")]),
+            new ChoiceParameterViewModel("timestamps", "Timestamps", "Segments carry start and end times, Words also time every word (subtitles); without them the model decodes one segment per 30 s window.",
+                [new("segment", "Segments"), new("word", "Words"), new("none", "None")]),
             new NumberParameterViewModel("beam", "Beam size", "1 is greedy decoding; more beams are slower and usually more accurate.", 1, 8, 1, 1),
             new BoolParameterViewModel("condition", "Condition on previous text", "Prompt each 30 s window with the text so far (long recordings)."),
+            new BoolParameterViewModel("fallback", "Retry failed windows", "Decode a window again at rising temperatures when its text repeats itself or is unlikely (Whisper)."),
             new TextParameterViewModel("prompt", "Prompt", "Names and terms that should be spelled right.", "Optional initial prompt"),
         ];
         ParameterPreset[] presets =
         [
             new("Fast", new() { ["beam"] = "1", ["timestamps"] = "segment" }, BuiltIn: true),
             new("Accurate", new() { ["beam"] = "5", ["timestamps"] = "segment" }, BuiltIn: true),
-            new("Long recording", new() { ["beam"] = "1", ["condition"] = "true", ["timestamps"] = "segment" }, BuiltIn: true),
+            new("Long recording", new() { ["beam"] = "1", ["condition"] = "true", ["fallback"] = "true", ["timestamps"] = "segment" }, BuiltIn: true),
+            new("Subtitles", new() { ["beam"] = "1", ["fallback"] = "true", ["timestamps"] = "word" }, BuiltIn: true),
         ];
         return new ParameterPanelViewModel<SpeechRecognitionOptions>(services.Pages, "transcribe", parameters, panel => new SpeechRecognitionOptions
         {
             Language = panel.GetChoice("language") is { Length: > 0 } language ? language : null,
             Translate = panel.GetChoice("task") == "translate",
-            Timestamps = panel.GetChoice("timestamps") == "none" ? TimestampGranularity.None : TimestampGranularity.Segment,
+            Timestamps = panel.GetChoice("timestamps") switch
+            {
+                "none" => TimestampGranularity.None,
+                "word" => TimestampGranularity.Word,
+                _ => TimestampGranularity.Segment,
+            },
+            TemperatureFallback = panel.GetBool("fallback") ? TemperatureFallbackOptions.Default : null,
             BeamSize = panel.GetInt("beam"),
             ConditionOnPreviousText = panel.GetBool("condition"),
             Prompt = panel.GetText("prompt") is { Length: > 0 } prompt ? prompt : null,

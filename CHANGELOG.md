@@ -11,6 +11,14 @@ lost device never looks like an answer, cancellable loads, plan-fit and precompi
 of 0.4. Details, numbers, breaking changes since 0.3.3 and known issues: [docs/release-notes/v0.5.md](docs/release-notes/v0.5.md); every
 break old → new: [docs/migration.md](docs/migration.md) ("0.3 → 0.4" and "0.4 → 0.5"). The entries below list the API changes since 0.4.
 
+Whisper word timestamps and temperature fallback (#14, docs/model-support.md section 13 "STT quality features"):
+  `TimestampGranularity.Word` fills `TranscriptionSegment.Words` for Whisper as the original Whisper does (cross-attention of the alignment
+  heads through the decoder component's new `align` graph, `WellKnown.AlignGraph` / `AlignmentScoresOutput`, `SpeechKeys.AlignmentHeads`;
+  dynamic time warping on the host), word times identical to openai-whisper's on the tested models; new
+  `SpeechRecognitionOptions.TemperatureFallback` (`TemperatureFallbackOptions`, off by default). Studio's Transcribe page has *Words*
+  timestamps, *Retry failed windows* and a *Subtitles* preset; its WebVTT export carries word times. Packages converted earlier have no `align`
+  graph (no words) until converted again or rebuilt.
+
 Known Apple GPU families (#252): `MetalProvider` implements `IKnownDeviceCatalog` (`metal:apple7` = M1 .. `metal:apple10` = M5 / M6,
   `KnownDeviceOptions.Driver` = macOS version), so `sharplight-convert precompile --profile metal:apple7` and Studio's *Precompile for other
   devices…* build Metal code without an exported profile or a Mac; one set serves every Apple-silicon Mac (the families share one code tier).

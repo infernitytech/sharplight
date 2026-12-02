@@ -2182,8 +2182,8 @@ How it is built (2026-11-15):
   transcribe / translate, greedy, sampled or beam-search decoding with the timestamp rules (`SpeechRecognitionOptions.BeamSize`;
   `SpeechBeamSearch` follows transformers' `num_beams` selection and length normalization, and evaluates the beams on the single KV
   cache by rewinding it to each beam's shared prefix), no-speech detection, and long-form transcription that advances window by window
-  to the last complete timestamp segment (optionally conditioned on the previous text). Not yet: temperature fallback, word timestamps
-  (cross-attention alignment heads).
+  to the last complete timestamp segment (optionally conditioned on the previous text). Temperature fallback and word timestamps: see
+  "STT quality features" below.
 - GGUF (2026-11-15): `WhisperGgufMapping` in `Sharplight.Import.Gguf` reads transcribe.cpp's self-describing layout (the
   `whisper-*-gguf` repositories with the most Whisper downloads on the Hub): hyper-parameters from `stt.whisper.*`, the log-mel
   settings from `stt.frontend.*`, the filter bank tensor `frontend.mel_filterbank` as the `feature-extractor/mel-filters` attachment
@@ -2246,7 +2246,37 @@ Parity on jfk.wav (11 s):
 | whisper.cpp f16 files (6 models): segments with timestamps and `-nt` text | identical to whisper.cpp's CPU build, CPU and Vulkan |
 | whisper.cpp q5_1 files (6 models) | same words; 3 of 24 runs differ in one punctuation mark. ggml multiplies quantized weights with activations quantized to 8 bits, Sharplight with the dequantized weights; whisper.cpp's own CPU and CUDA builds disagree on the same commas (e.g. small.en-q5_1) |
 
+STT quality features (2026-12-02, issue #14):
+
+- **Word timestamps** (`TimestampGranularity.Word`) for Whisper: the original Whisper's `timing.py` (`WordAlignment`). The adapter adds an
+  `align` graph to the decoder component of fixed-window, pre-norm speech decoders (`EncoderDecoderAdapter`, `WellKnown.AlignGraph`): the
+  decoder without a KV cache over prompt, no-timestamps token, text and end token, up to the last alignment layer, with the scaled
+  cross-attention products of each alignment head as output ([A · T, 1500]). The heads come from `generation_config.json`'s
+  `alignment_heads` (`speech.alignment_heads`); files without them (whisper.cpp, GGUF) use every head of the second half of the decoder
+  layers, the original Whisper's default. On the host: softmax over the window's content rows, standardization per row, a 7-wide median
+  filter, the mean over the heads, dynamic time warping (f32 costs as `dtw_cpu`), word splits as `split_to_word_tokens`, and
+  `add_word_timestamps`' corrections (median durations, punctuation merging, segment start / end moved to the words); a window that does not
+  end with a lone timestamp continues at its last word's end. The word probability is the token's probability among the text tokens while
+  decoding (the reference reads it from the alignment pass). Packages converted before #14 have no `align` graph and give no words; convert
+  them again (or `sharplight-convert rebuild`).
+- **Temperature fallback** (`SpeechRecognitionOptions.TemperatureFallback`, off by default as in transformers): the original Whisper's
+  `decode_with_fallback` (compression ratio of the zlib-compressed UTF-8 text > 2.4 or mean log probability < -1 → sample again at 0.2, 0.4,
+  ... 1.0, best of 5 by summed log probability over length; probably silent windows are not retried; text sampled above 0.5 is dropped from
+  the next window's prompt). .NET's zlib-ng compresses a few bytes differently from zlib, so ratios can differ by ~1 %.
+- **Long recordings with VAD**: `UseVoiceActivityDetection` (Silero VAD, done before #14) for every recognizer.
+
+| Check (fixtures from `tools/make_whisper_word_fixtures.py`: transformers' greedy tokens, openai-whisper 20250625's `add_word_timestamps` on the features of the audio padded to 30 s) | Result |
+|---|---|
+| word texts, word times, segment times: whisper-tiny, whisper-tiny.en (jfk.wav and the first window of LibriSpeech 1272-128104-0004) | identical (69 / 81 words, every time equal to the 10 ms), CPU and CUDA |
+| the same, whisper-base, whisper-small | WORDS_BASE_SMALL |
+| two-window recording (jfk + LibriSpeech, 40 s) | words in order, the second window continues at the first window's last word |
+| DTW path, compression ratios | identical to `dtw_cpu`; ratios within 5 % of `zlib.compress` |
+
+openai-whisper itself pads the window's log-mel with zeros (not the audio), which moves its attention a little: its own `transcribe` differs
+from these references by up to a few rows; its decoding rules also differ slightly from transformers' (which the engine follows token for token).
+
 Tests: `tests/Sharplight.Speech.Tests` (`MoonshineParityTests`, `ParakeetParityTests`, `CanaryParityTests`, `CtcDecodingTests`,
+`WhisperWordTimestampTests`,
 `WhisperTransformersParityTests`, `WhisperCppParityTests`, `WhisperGgufParityTests`, `WhisperCppVocabularyTests`,
 `SpeechPackageTests`: conversion to `.slm`, loading through the DI task API with identical tokens, per-component precompilation;
 `FourierTransformTests`), fixtures from `tests/Sharplight.Speech.Tests/tools/make_whisper_fixtures.py`; the audio endpoints in
