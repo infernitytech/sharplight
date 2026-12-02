@@ -403,7 +403,8 @@ at speech, with segment and word times on the recording's timeline.
 `audio-embedding` models (CLAP, `laion/clap-htsat-unfused`; architecture `clap`) have an `encoder` component with the graph `audio_embed` (the log-mel features of a 10 s clip in, the projected
 embedding out), a `text-encoder` component with `text_embed`, a tokenizer and a log-mel feature extractor (`AudioEmbedderGraphs` documents the contract). `IAudioEmbedder` embeds audio and text
 into one space and scores audio against candidate texts (zero-shot tagging); audio shorter than a clip is repeated and padded, longer audio uses its first clip or the average of its clips
-(`LongAudioMode`).
+(`LongAudioMode`). Fusion models (`laion/clap-htsat-fused`, encoder config `views` 4) take four mel views per clip; with `LongAudioMode.Fusion` a longer recording goes through
+the model's feature fusion in one pass (the whole mel resized to a clip plus three clip-long crops, at the middle start of each third of the recording).
 
 ```csharp
 using var embedder = provider.GetRequiredService<TaskClientProvider>().Create<IAudioEmbedder>(model);
