@@ -487,7 +487,7 @@ Trait abbreviations: GQA/MQA/MHA, MLA (latent attention), SWA (sliding window), 
 | Arch | Models | llama.cpp blocks | Status | Missing in Sharplight | HF type | Test assets |
 |---|---|---|---|---|---|---|
 | `qwen3tts` | Qwen3-TTS | speech codec LM | **supported** from the Hugging Face checkpoints (CustomVoice, Base, VoiceDesign; section 12); no GGUF mapping | `TTS` | `qwen3_tts` | `~/models/tts/Qwen3-TTS-12Hz-*` |
-| `pockettts` | PocketTTS | TTS flow decoder | **missing** | `TTS` | - | - |
+| `pockettts` | PocketTTS | TTS flow decoder | **supported** from kyutai's safetensors language folders (section 12.4); no GGUF mapping (#737) | `TTS` | - | `~/models/tts/pocket-tts` |
 | `wavtokenizer-dec` | WavTokenizer decoder | audio codec decoder | **supported** (as the `vocoder` of OuteTTS, see section 12) | `TTS` | `Sharplight.Import.Gguf` mapping, `WavTokenizerGraph` | `tests/Sharplight.TextToSpeech.Tests` |
 
 ### Added by llama.cpp after 8ca5a80 (outside the 172; section 26)
@@ -1806,7 +1806,7 @@ codecs and vocoders are graphs of generic Core ops; the host runs only the token
 | Dia-1.6B (Nari Labs; Apache 2.0; encoder-decoder transformer over the bytes of `[S1]`/`[S2]` dialogue text and nine delayed 44.1 kHz DAC codebooks: 12 encoder layers of width 1024, 18 decoder layers of width 2048 with grouped-query self-attention and cross-attention, one head over all codebooks; the DAC codec as the vocoder companion), dialogue with two speakers and non-verbal sounds, voices from an audio prompt with its transcript | supported, CPU and Vulkan | transformers 5.23 `DiaForConditionalGeneration` and `DiaProcessor` (CPU, float32, the original checkpoint renamed to its layout; `tools/make_dia_reference.py`; greedy with classifier-free guidance 3.0 and top-k 50; one case without and one with a 5.5 s audio prompt) | text ids and the delay table identical; teacher forced over 160 steps (no prompt) and 100 steps (audio prompt), conditional and unconditional logits of all nine codebooks: 0 argmax disagreements beyond a 0.05 margin, worst logits relative RMS 1.9e-4 (CPU) / 2.0e-4 (Vulkan) without and 2.2e-4 (CPU) with the prompt; greedy sequences identical to the reference (161 rows CPU and Vulkan, 575 rows with the prompt on the CPU), including the end tokens forced by the delay pattern; audio prompt codes 0 of 4266 differ; DAC decode of the reference frames relative RMS 3.8e-5 (CPU) / 5.9e-5 (Vulkan), 8.6e-7 with the prompt's frames; `.slm` round trip generates the same rows and audio |
 | VoxCPM2 (OpenBMB; Apache 2.0; tokenizer-free diffusion autoregressive TTS, 2.3 B: MiniCPM-4 text-semantic language model (28 layers, width 2048, LongRoPE) and 8-layer residual acoustic language model, 12-layer local feature encoder and 12-layer local diffusion transformer over 4-frame patches of 64-wide latents at 6.25 patches per second, scalar quantizer, stop head; AudioVAE V2 16 kHz in, 48 kHz out), 30 languages, voice design (a parenthesized description), cloning from a reference recording, continuation of a recording with its transcript, streaming | supported, CPU, Vulkan and CUDA | the official `voxcpm` package 2.0.3 `VoxCPM2Model` (CPU, float32; `tools/make_voxcpm2_reference.py`; seeded diffusion noise, 10 Euler steps, guidance 2.0; cases zero-shot, cloning from 6 s of jfk.wav, and that recording also as a continuation prompt with its transcript) | section 12.3: prompt tokens identical; AudioVAE encoder patches 5e-6 (CPU) / 8e-6 (Vulkan) relative RMS, decoder 1.6e-6 (115.8 dB SNR) / 2.1e-6; teacher forced along the reference's patches with its noise (19-24 patches): stop decisions identical, both language models' states 1e-4 to 1e-2 (the scalar quantizer's rounding flips a level at a few half-step values), diffusion patches 3.6e-4 to 5.6e-3 (CPU) / 5.8e-3 to 1.1e-2 (Vulkan), audio 113-116 dB SNR; free running with the reference's noise: the reference's patch count, 33.7 dB (zero-shot) / 52.3 dB (cloning) audio SNR on the CPU; tiny random model (`tools/make-tiny-voxcpm2.py`) states, patches and audio within 1e-4 (CPU) / 7e-5 (Vulkan, CUDA); `.slm` round trip identical |
 | Qwen3-TTS 12Hz 1.7B Base and 0.6B Base (voice cloning: ECAPA-TDNN speaker encoder over a 128-bin log-mel, the reference's 12 Hz codes as an in-context prompt with its transcript, or the speaker embedding alone), 1.7B VoiceDesign (a voice described by an instruction), 10 languages | supported, CPU, Vulkan and CUDA (2026-11-26) | official `qwen_tts` 0.1.1 on transformers 4.57.3 (CPU, f32; greedy talker and code predictor with the wrapper's default text mode, frames capped at 120; README reference recording `clone.wav`; `tests/Sharplight.TextToSpeech.Tests/tools/make_qwen3_tts_variant_reference.py`) | text, reference and instruction ids identical; prompt and interleaved text rows relative RMS 6e-8 to 1.5e-7; speaker log-mel worst absolute error 1.6e-4, speaker embedding relative RMS 1.2e-6 (0.6B) / 6e-7 (1.7B) on CPU, Vulkan and CUDA, reference codes 1616 of 1616 identical, prompt from the recording itself 3e-7 to 1e-6; teacher forced (0.6B in-context 119 frames, 0.6B speaker embedding only 43, 1.7B in-context 49, VoiceDesign 119): 0 talker and 0 code-predictor argmax disagreements on every case and provider, worst top-logit error 0.020-0.042 (CPU), 0.017-0.048 (Vulkan), 0.020-0.046 (CUDA); greedy frames identical up to the reference's first near tie everywhere (CPU: all 119 of the 0.6B in-context and VoiceDesign frames); decoded audio (reference frames cut as the wrapper) relative RMS 1e-6 to 4e-6; saved voice and `.slm` round trip identical. Greedy in-context cloning tends not to stop (also in the reference; the 0.6B continuation is near silence) |
-| pockettts | not started | - | - |
+| Pocket TTS (Kyutai; CC-BY-4.0; `kyutai/pocket-tts-without-voice-cloning`, English folder: 6-layer causal transformer of width 1024 over SentencePiece text embeddings and the previous 32-wide latent, a 6-block flow MLP with adaptive layer norms decoding each latent from Gaussian noise in one Lagrangian self-distillation step, an end-of-speech head, and Kyutai's Mimi decoder at 12.5 frames per second), the 27 predefined voices (shipped key-value caches) | supported, CPU and CUDA (2026-12-02; section 12.4) | the `pocket-tts` package 4.0.1 (CPU, f32; `tests/Sharplight.TextToSpeech.Tests/tools/make_pocket_tts_reference.py`, the reference's noise recorded per step; voices alba (one chunk) and marius (two chunks: a decimal number, a sentence sub-split at a comma)) | chunks and token ids identical; teacher forced over 73 / 95 + 124 frames: hidden state relative RMS ≤ 2.7e-6 (CPU) / 3.2e-4 (CUDA), latents ≤ 5.7e-6 / 3.8e-4, end-of-speech logit within 2.2e-5 / 9.4e-4; free running with the reference's noise ends on the reference's frame in every chunk, latents within 4.7e-5 (CPU) / 3.5e-3 (CUDA); Mimi decode of the reference latents (fresh state and 5 ms fade-in per chunk) 6.1e-6 / 5.7e-6 against the package's audio; streamed audio equals the one-shot audio; `.slm` round trip identical |
 
 OuteTTS loading: the language model is the primary file and the WavTokenizer GGUF its `vocoder` auxiliary (`TaskLoadOptions.Auxiliary = [("vocoder", path)]`, `--vocoder` of
 `samples/Sharplight.Speak`). `OuteTtsAdapter` is a composite adapter (`ICompositeModelAdapter`, `services.AddCompositeModelAdapter<T>()`): it builds the language model with the adapter of its
@@ -1890,8 +1890,8 @@ New generic Core ops of this round (CPU and Vulkan, time-major `[T, C]` with a s
 projections; on the device one workgroup walks the steps), `Atan2` (IEEE zero handling on both providers), reflect padding for `Conv1d`, and `CumSum` accumulating in double
 on the CPU and with compensated summation on the device. The angle of a complex number uses `Where` so the phase of an exactly-zero imaginary part (DC and Nyquist bins) does
 not depend on the sign of that zero. `Sharplight.Import.PyTorch` reads a file written by `torch.save(tensor)` and has the shared weight-norm helpers (`TorchWeightNorm`).
-Not done: qwen3tts and pockettts
-(no GGUFs were looked for), and OuteTTS 0.3.
+Not done: the llama.cpp GGUF forms of qwen3tts and pockettts (#737; both run from their safetensors releases, Qwen3-TTS above and Pocket TTS in 12.4),
+and OuteTTS 0.3.
 
 CSM loading: the checkpoint folder (`Sharplight.Import.HuggingFace`, `CsmHfMapping`, model type `csm`) maps the backbone and the depth decoder like Llama checkpoints (llama3 rope
 scalings become `rope.freq_factors`; the decoders take host-composed embedding rows, with the first codebook head as stand-in output), keeps the text embedding, the codebook
@@ -2138,6 +2138,38 @@ AudioVAE latents, four 25 Hz frames (one patch, 160 ms of 48 kHz audio) per step
   streaming against the whole synthesis, and the `.slm` round trip.
 - Not done: the package's optional ZipEnhancer denoiser of reference audio and its text normalizer (wetext), the bad-case retry (regenerating when the audio is over six patches per token),
   LoRA adapters, and VoxCPM 1 / 1.5 (`"architecture": "voxcpm"`: another local diffusion transformer and the AudioVAE V1; not inspected further).
+
+### 12.4 Pocket TTS (2026-12-02, #16)
+
+Kyutai's Pocket TTS (`kyutai/pocket-tts-without-voice-cloning`, CC-BY-4.0; ~110 M parameters, made to run on CPUs) is a continuous audio language model. The release has no
+`config.json`: a language folder (`languages/english`, `french`, ...) holds `model.safetensors` (the flow language model under `flow_lm.`, the Mimi codec under `mimi.`),
+`tokenizer.json` (SentencePiece unigram, 4000 pieces) and the predefined voices `embeddings/*.safetensors`. `PocketTtsImporter` (Sharplight.Import.HuggingFace, registered by
+`AddHuggingFaceImporter`) opens the language folder, its `model.safetensors` or the repository folder (then `languages/english`), reads the hyper-parameters from the tensor
+shapes and the reference package's per-language text settings (character replacements, semicolons), maps the Mimi decoder onto `MimiAdapter`'s canonical names under `codec.`
+(the fused `in_proj` split into q / k / v, converted to f32) and stores each voice's key-value cache per layer as the attachment `voices/{name}/{layer}.f32` ([2, 1, rows, 16, 64]:
+keys then values, already rotated; 74-155 rows including the `bos_before_voice` row). The Mimi encoder (all zeros in this release) and `speaker_proj_weight` are not imported:
+cloning needs the gated `kyutai/pocket-tts` (#739).
+
+`PocketTtsAdapter` (canonical `pockettts`) builds three graphs. `pocket_step`: pre-norm transformer layers (layer norms with bias, fused projection, rotary embedding over adjacent
+pairs, `CachedAttention` over f32 caches, tanh-GELU MLP), the output norm and the end-of-speech head; it also takes the voice's keys and values as inputs (symbol `E`, 0 rows except
+on a chunk's first pass) and writes them into the caches from row 0 before the text rows, since a compiled graph owns its states. `pocket_flow`: the flow MLP (`SimpleMLPAdaLN`:
+conditioning projection plus the time conditioning, six residual blocks with shift / scale / gate modulation, the final adaptive layer). The time conditioning of the two
+`TimestepEmbedder`s (cosine / sine features, two linear layers, an RMS norm over the unbiased variance) depends only on the decoding step, so the host computes it once.
+`codec decode`: `MimiGraph.BuildLatentDecoder` (the quantizer's pointwise output projection 32 → 512, then Mimi's decoder; `MimiParameters.RopeStyle` "normal" for Kyutai's
+original rotary layout).
+
+`PocketTtsSynthesizer` follows `generate_audio`: the text is prepared and split as `text_chunking.py` does (`PocketTtsText`: replacements, capitalization, sentence-final
+punctuation, chunks of whole sentences up to 50 tokens, sentences over the budget sub-split at `,;:`, no split after a decimal period); each chunk starts from the voice's caches,
+runs the text embeddings (`conditioner.embed`, read on the host), then per frame feeds the previous latent through `input_linear` (the learned `bos_emb` first), draws noise with
+variance = temperature (0.3; `SamplingOptions.Temperature` and `Seed`, Box-Muller from a seeded `Random`, so seeded runs are reproducible but not torch's draws), one LSD step
+`x = noise + v(h, s=0, t=1, noise)`, and stops when the end-of-speech logit passed -4 (not in the first 6 frames) plus 3 frames (texts of up to 4 words: 5). A chunk can generate
+`(tokens / 3 + 2) · 12.5` frames. Latents are denormalized (`emb_std`, `emb_mean`) and decoded with a fresh decoder per chunk and the reference's 5 ms fade-in. The Mimi
+decoder is causal, so decoding in slices equals one decode as long as each slice sees enough context: the two decoder transformer layers each look 250 rows (at 16 rows per frame)
+back, so an output depends on 32 earlier frames; slices get 40 (`PocketTtsAdapter.CodecContextFrames`; 25 frames gave 1 % differences). Streaming yields every 8 frames.
+`SpeechSynthesisOptions.Voice` is a predefined voice name (`alba` by default, as the reference); `Speed` and `Language` are ignored (one model per language folder).
+
+Not done: voice cloning (#739), the llama.cpp GGUF form (#737), Vulkan / Metal parity runs (#738; this container has no Vulkan driver), the other language folders and the
+newer English variants of the gated repository (same architecture; the importer reads their shapes, but only the English release was compared).
 
 ## 13. Speech to text (task kind `speech-recognition`)
 
