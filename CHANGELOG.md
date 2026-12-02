@@ -6,6 +6,10 @@ Breaking changes per version (old → new, renamed packages, changed defaults) a
 
 ## 0.6 (in development)
 
+Kyutai delayed-streams STT (#875, docs/model-support.md section 45.1): `kyutai/stt-1b-en_fr` / `kyutai/stt-2.6b-en` folders (moshi package layout with its
+  `config.json`) import through `MoshiImporter` as `speech-recognition` models: streaming-trained transcription with word timestamps (`ISpeechRecognizer`).
+  `MoshiImporter` reads the package's `config.json` hyper-parameters where a release has one.
+
 Speech to speech: Moshi (#21, docs/model-support.md section 45): new task kind `speech-to-speech` (`ModelKinds.SpeechToSpeech`) with the client
   `ISpeechConversation` (`RespondAsync` over a recording, `ConverseAsync` over streamed input buffers; `SpeechConversationOptions`, `SpeechConversationResult`,
   `SpeechConversationUpdate`, `SpeechConversationText`). Kyutai's `kyutai/moshiko-pytorch-bf16` folder (moshi package layout) imports as `moshi` (`MoshiImporter`):

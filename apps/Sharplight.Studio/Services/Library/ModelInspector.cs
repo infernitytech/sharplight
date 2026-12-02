@@ -150,10 +150,11 @@ internal static class ModelInspector
             return ModelKinds.SpeechSynthesis;
         }
 
-        // Moshi (kyutai/moshiko-pytorch-bf16): model.safetensors, a Mimi tokenizer-*.safetensors and the SentencePiece model, no config.json.
+        // Moshi (kyutai/moshiko-pytorch-bf16: model.safetensors, a Mimi codec and the SentencePiece model, no config.json) and Kyutai's releases with the package's
+        // config.json: the delayed-streams STT models have no depformer (dep_q 0), the TTS models say model_type "tts".
         if (new Sharplight.Import.HuggingFace.MoshiImporter().CanOpen(path))
         {
-            return ModelKinds.SpeechToSpeech;
+            return KyutaiKindOf(path);
         }
 
         if (ImageModelProbe.KindOf(path) is { } imageKind)
@@ -214,6 +215,30 @@ internal static class ModelInspector
         }
 
         return ModelKindCatalog.Other;
+    }
+
+    /// <summary>The kind of a folder (or its model.safetensors) the Moshi importer opens: speech to speech unless its package config.json says STT or TTS.</summary>
+    private static string KyutaiKindOf(string path)
+    {
+        string folder = Directory.Exists(path) ? path : System.IO.Path.GetDirectoryName(System.IO.Path.GetFullPath(path)) ?? path;
+        string config = System.IO.Path.Combine(folder, "config.json");
+        if (!File.Exists(config))
+        {
+            return ModelKinds.SpeechToSpeech;
+        }
+
+        try
+        {
+            using var document = System.Text.Json.JsonDocument.Parse(File.ReadAllText(config));
+            var root = document.RootElement;
+            string? modelType = root.TryGetProperty("model_type", out var type) && type.ValueKind == System.Text.Json.JsonValueKind.String ? type.GetString() : null;
+            bool noDepformer = root.TryGetProperty("dep_q", out var depQ) && depQ.ValueKind == System.Text.Json.JsonValueKind.Number && depQ.GetInt32() == 0;
+            return modelType == "tts" ? ModelKinds.SpeechSynthesis : noDepformer || modelType == "stt" ? ModelKinds.SpeechRecognition : ModelKinds.SpeechToSpeech;
+        }
+        catch (Exception error) when (error is IOException or System.Text.Json.JsonException or UnauthorizedAccessException or InvalidOperationException or FormatException)
+        {
+            return ModelKinds.SpeechToSpeech;
+        }
     }
 
     /// <summary>

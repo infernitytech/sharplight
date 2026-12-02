@@ -54,6 +54,14 @@ public sealed class ConversePageRealTests
     }
 
     [Fact]
+    public void Inspector_TellsKyutaiSttFoldersFromMoshi()
+    {
+        Assert.Equal(ModelKinds.SpeechToSpeech, ModelInspector.Inspect(RealStudioSession.Require(TinyMoshi)).Kind);
+        // #875: the same importer opens the delayed-streams STT releases (the package's config.json, dep_q 0).
+        Assert.Equal(ModelKinds.SpeechRecognition, ModelInspector.Inspect(RealStudioSession.Require("s2s/stt-1b-en_fr")).Kind);
+    }
+
+    [Fact]
     public async Task Recording_AnswersAClip_WithTinyMoshi_TheSameForTheSameSeed()
     {
         string path = RealStudioSession.Require(TinyMoshi);

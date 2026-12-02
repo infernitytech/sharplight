@@ -93,6 +93,19 @@ public sealed class MetalCodeTests
         Assert.All(gemms, source => Assert.Equal(tensorOps, MetalTensorOps.Uses(source)));
         Assert.All(gemms, source => Assert.Equal(!tensorOps, source.Contains("simdgroup_multiply_accumulate", StringComparison.Ordinal)));
         Assert.Equal(tensorOps, sources.Any(MetalTensorOps.Uses));
+        if (!tensorOps)
+        {
+            // Without tensor operations the simdgroup form stages through one buffer (SG_DB=0, #915): 128 x 32 tiles stage 4096 + 1024
+            // halves per K step, 64 x 64 tiles 2048 + 2048 (two buffers would double both).
+            Assert.All(gemms, source => Assert.Contains(StagingSizes(source), new[] { (4096, 1024), (2048, 2048) }));
+        }
+    }
+
+    private static (int A, int B) StagingSizes(string source)
+    {
+        static int Size(string source, string name)
+            => int.Parse(System.Text.RegularExpressions.Regex.Match(source, $@"threadgroup array<half, int\((\d+)\)> {name}_").Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture);
+        return (Size(source, "sgA"), Size(source, "sgB"));
     }
 
     [Theory]

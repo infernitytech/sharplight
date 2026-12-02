@@ -33052,7 +33052,42 @@ tiles. It is a speed loss, not a compile failure, and #900 pinned nothing. #914 
 (`SHARPLIGHT_GEMM_SG_MACROS`) and then picks the form per device capability. The A/B steps (#914) run the default, the old form and its single
 knobs (`tile` = `SG_TBM=64,SG_TBN=128`, `db0` = `SG_DB=0`, `layout0` = `SG_LAYOUT=0`) end to end (`--bench 128` / `512`, three rotated
 rounds, `metal-sg <tokens>` notices) and as kernels (`GemmThroughputTests` with `SHARPLIGHT_GEMM_TM=0`, two rotated rounds,
-`metal-sg-gemm <form>` notices); their first run's numbers and the pin follow in #915.
+`metal-sg-gemm <form>` notices).
+
+**In-run A/B** (#915; run 46888945328, `33f2f848`, the same M1 VM). Prefill per form, tok/s, the three rounds' per-run means (best in
+brackets for the range of bests). Decode means are 44-48 (512) / 52-62 (128) for every form:
+
+| form | macros | pp128 per-run means | pp512 per-run means | pp512 bests |
+|---|---|---:|---:|---:|
+| default (#788) | — | 1237 / 1289 / 1297 | 1382 / 1386 / 1393 | 1393-1400 |
+| `old` | `SG_TBM=64,SG_TBN=128,SG_LAYOUT=0,SG_DB=0` | 1599 / 1610 / 1621 | 1698 / 1703 / 1709 | 1717-1729 |
+| `tile` | `SG_TBM=64,SG_TBN=128` | 1510 / 1522 / 1523 | 1610 / 1653 / 1653 | 1633-1659 |
+| `db0` | `SG_DB=0` | **1651 / 1669 / 1675** | **1803 / 1815 / 1816** | **1816-1828** |
+| `layout0` | `SG_LAYOUT=0` | 1276 / 1300 / 1305 | 1405 / 1413 / 1413 | 1412-1420 |
+
+Kernels (`GemmThroughputTests`, Llama-3.1-8B shapes, TFLOPS of the best of 10, both rounds):
+
+| shape | default | `old` | `tile` | `db0` | `layout0` |
+|---|---:|---:|---:|---:|---:|
+| Q4_K [4096 → 14336] 512 rows | 1.09 / 1.09 | 1.42 / 1.38 | 1.36 / 1.33 | 1.47 / 1.45 | 1.10 / 1.10 |
+| Q4_K [14336 → 4096] 512 | 1.06 / 1.07 | 1.41 / 1.39 | 1.35 / 1.36 | 1.49 / 1.49 | 1.10 / 1.09 |
+| Q6_K [14336 → 4096] 512 | 1.13 / 1.11 | 1.37 / 1.41 | 1.35 / 1.38 | 1.53 / 1.52 | 1.13 / 1.15 |
+| Q4_K [4096 → 4096] 512 | 1.06 / 1.06 | 1.31 / 1.31 | 1.27 / 1.29 | 1.42 / 1.42 | 1.06 / 1.06 |
+| Q8_0 [4096 → 4096] 512 | 1.09 / 1.10 | 1.34 / 1.42 | 1.39 / 1.38 | 1.44 / 1.45 | 1.11 / 1.10 |
+| Q4_0 [3840 → 15360] 512 | 1.17 / 1.13 | 1.48 / 1.51 | 1.46 / 1.45 | 1.58 / 1.54 | 1.15 / 1.19 |
+| Q4_K [4096 → 14336] 72 | 0.61 / 0.61 | 0.77 / 0.77 | 0.74 / 0.74 | 0.82 / 0.82 | 0.62 / 0.62 |
+| Q4_K [4096 → 14336] 160 | 1.06 / 1.07 | 1.15 / 1.17 | 1.12 / 1.11 | 1.19 / 1.20 | 0.86 / 0.87 |
+| Q4_K [4096 → 4096] 200 | 0.78 / 0.79 | 0.96 / 0.86 | 0.88 / 0.81 | 1.00 / 0.85 | 0.79 / 0.80 |
+| Q4_K [4096 → 14336] 2048 | 1.15 / 1.13 | 1.40 / 1.44 | 1.41 / 1.38 | 1.52 / 1.52 | 1.16 / 1.13 |
+
+The checksums are identical across the five forms for every shape, so the outputs are bit-identical. The second staging buffer (`SG_DB`) is the
+M1's loss: dropping it alone gains ~30 % pp512 (and ~35 % kernel throughput at 512 rows) and beats the old form by ~6 % (pp512) / ~3 %
+(pp128). Neither the old 64 x 128 tile nor the row-major staging alone helps. A plausible reason is the doubled threadgroup memory
+(128 x 32: 11 → 21 KB with the 1 KB output buffer), which halves the workgroups an M1 core keeps resident. It was not profiled. #915 therefore sets `SG_DB=0` on every device without
+`matrix_tensor_ops` (`GraphLowerer.SmallMatrixDoubleBuffer`, a device capability rather than a name). The M6 keeps double buffering
+for its `SHARPLIGHT_GEMM_TM=0` form, where #788 measured it 9-12 % faster. M2-M4 (Apple families 8-9) are unmeasured and assumed to
+behave like the M1. `SHARPLIGHT_GEMM_SG_MACROS=SG_DB=1` overrides the pin. The A/B steps (~16 minutes of the metal job) were removed again.
+From now on the `metal-bench metal 128` / `metal-async` prefill lines show whether the pin holds (expected ~1650 tok/s at 128 tokens instead of ~1260).
 
 ## 311. Stream-K on fewer blocks than SMs on the 82-SM RTX PRO 4500 (#898, follow-up of §309): the f16 rule holds unchanged (no cell slower, [3072 → 768] at 96-200 rows 55 → 21-25 µs); the FP8 tensor-copy GEMM takes it too with a fixup of 2 + 2 × blocks per tile — [4096 → 1024] / [4096 → 512] at 138-512 rows 26-28 → 21-23 µs, [3072 → 768] / [3072 → 1024] at 138-368 rows 22-23 → 19-21 µs (RTX PRO 4500 Blackwell, CUDA) (2026-12-02)
 

@@ -111,6 +111,16 @@ internal static class TtsModels
     /// <summary>A tiny random Moshi LM with the real Mimi codec (<c>tools/make-tiny-moshi.py</c>, in <c>~/models/s2s</c>).</summary>
     public static string TinyMoshi => Path.Combine(Path.GetDirectoryName(s_root)!, "s2s", "tiny-moshi");
 
+    /// <summary>
+    /// A Kyutai delayed-streams STT model (<c>kyutai/stt-1b-en_fr</c> in <c>~/models/s2s</c>; <c>SHARPLIGHT_MOSHI_STT</c> names another, e.g. <c>stt-2.6b-en</c>, with its
+    /// references in <c>SHARPLIGHT_MOSHI_STT_REF</c>).
+    /// </summary>
+    public static string MoshiStt => Environment.GetEnvironmentVariable("SHARPLIGHT_MOSHI_STT") ?? Path.Combine(Path.GetDirectoryName(s_root)!, "s2s", "stt-1b-en_fr");
+
+    /// <summary>The moshi package's reference arrays of <see cref="MoshiStt"/> (<c>tools/make_moshi_stt_reference.py</c>).</summary>
+    public static string MoshiSttReference
+        => Environment.GetEnvironmentVariable("SHARPLIGHT_MOSHI_STT_REF") ?? Path.Combine(Path.GetDirectoryName(s_root)!, "s2s", "stt-1b-en_fr-ref");
+
     /// <summary>The moshi package's reference arrays of <see cref="TinyMoshi"/>.</summary>
     public static string TinyMoshiReference => Path.Combine(Path.GetDirectoryName(s_root)!, "s2s", "tiny-moshi-ref");
 
@@ -188,6 +198,10 @@ internal static class TtsModels
     /// <summary>The speech-to-speech client of a loaded model, from the container's factories.</summary>
     public static ISpeechConversation Conversation(TaskModel model)
         => Services.GetRequiredService<TaskClientProvider>().Create<ISpeechConversation>(model);
+
+    /// <summary>The speech recognizer of a loaded model, from the container's factories.</summary>
+    public static ISpeechRecognizer Recognizer(TaskModel model)
+        => Services.GetRequiredService<TaskClientProvider>().Create<ISpeechRecognizer>(model);
 
     /// <summary>The speech synthesizer of a loaded model, from the container's factories.</summary>
     public static ISpeechSynthesizer Synthesizer(TaskModel model)
