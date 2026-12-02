@@ -22,7 +22,11 @@ public class Qwen3TtsVariantTests
 {
     private const float NearTie = 0.01f;
 
-    private static readonly string[] s_cases = ["base-0.6b-clone", "base-0.6b-xvector", "design-1.7b", "base-1.7b-clone"];
+    // A "-gguf" case runs its reference on llama.cpp's GGUF pair of the model (b12774 convert_hf_to_gguf.py --outtype f32 [--mmproj] in
+    // ~/models/tts/qwen3-tts-gguf; the VoiceDesign mmproj through tools/qwen3-tts-gguf/convert_qwen3tts_mmproj.py; #926).
+    private static readonly string[] s_cases = ["base-0.6b-clone", "base-0.6b-xvector", "design-1.7b", "base-1.7b-clone", "design-1.7b-gguf", "base-1.7b-clone-gguf"];
+
+    private const string GgufSuffix = "-gguf";
 
     /// <summary>The reference cases (folders under <see cref="TtsModels.Qwen3TtsVariantReference"/>).</summary>
     public static TheoryData<string> Cases => [.. s_cases];
@@ -38,14 +42,26 @@ public class Qwen3TtsVariantTests
 
     private static string Provider(bool gpu) => gpu ? TestGpu.ProviderName : "cpu";
 
-    private static string Folder(string name) => Path.Combine(TtsModels.Qwen3TtsVariantReference, name);
+    private static bool IsGguf(string name) => name.EndsWith(GgufSuffix, StringComparison.Ordinal);
 
-    private static string ModelOf(string name) => name switch
+    // The reference case: a GGUF case shares its model's reference.
+    private static string ReferenceCase(string name) => IsGguf(name) ? name[..^GgufSuffix.Length] : name;
+
+    private static string Folder(string name) => Path.Combine(TtsModels.Qwen3TtsVariantReference, ReferenceCase(name));
+
+    // The safetensors folder, or for a GGUF case the text GGUF (its projector is found beside it).
+    private static string ModelOf(string name) => (name, IsGguf(name)) switch
     {
-        "design-1.7b" => TtsModels.Qwen3TtsVoiceDesign,
-        "base-1.7b-clone" => TtsModels.Qwen3TtsBaseLarge,
+        (_, true) => GgufText(name),
+        ("design-1.7b", _) => TtsModels.Qwen3TtsVoiceDesign,
+        ("base-1.7b-clone", _) => TtsModels.Qwen3TtsBaseLarge,
         _ => TtsModels.Qwen3TtsBase,
     };
+
+    private static string GgufText(string name) => Path.Combine(Path.GetDirectoryName(TtsModels.Qwen3TtsVariantReference)!, "qwen3-tts-gguf",
+        $"qwen3-tts-1.7b-{(name.StartsWith("design", StringComparison.Ordinal) ? "voicedesign" : "base")}-f32.gguf");
+
+    private static string GgufProjector(string name) => Path.Combine(Path.GetDirectoryName(GgufText(name))!, "mmproj-" + Path.GetFileName(GgufText(name)));
 
     private static int[] Ints(string name, string file) => MemoryMarshal.Cast<byte, int>(File.ReadAllBytes(Path.Combine(Folder(name), file + ".bin"))).ToArray();
 
@@ -54,8 +70,17 @@ public class Qwen3TtsVariantTests
     private static JsonElement Info(string name) => JsonDocument.Parse(File.ReadAllText(Path.Combine(Folder(name), "info.json"))).RootElement;
 
     private static void RequireFiles(string name)
-        => TtsModels.Require(Path.Combine(ModelOf(name), "model.safetensors"), Path.Combine(ModelOf(name), "speech_tokenizer", "model.safetensors"),
-            Path.Combine(Folder(name), "codes.bin"));
+    {
+        if (IsGguf(name))
+        {
+            TtsModels.Require(GgufText(name), GgufProjector(name), Path.Combine(Folder(name), "codes.bin"));
+        }
+        else
+        {
+            TtsModels.Require(Path.Combine(ModelOf(name), "model.safetensors"), Path.Combine(ModelOf(name), "speech_tokenizer", "model.safetensors"),
+                Path.Combine(Folder(name), "codes.bin"));
+        }
+    }
 
     private static List<int[]> Frames(int[] codes) => [.. Enumerable.Range(0, codes.Length / 16).Select(f => codes.AsSpan(f * 16, 16).ToArray())];
 
@@ -251,7 +276,8 @@ public class Qwen3TtsVariantTests
         double rms = Math.Sqrt(expected.Average(v => (double)v * v));
         double floored = error * rms / Math.Max(rms, 1e-2);
         ParityReport.Write($"Qwen3-TTS {name} decoded audio: relative RMS {error:E2} (signal RMS {rms:E2})");
-        Assert.True(floored < 1e-4, $"relative RMS {error:E2} (signal RMS {rms:E2})");
+        // The GGUF codec's convolutions are f16 (the converter's), which moves the audio by ~2e-4.
+        Assert.True(floored < (IsGguf(name) ? 1e-3 : 1e-4), $"relative RMS {error:E2} (signal RMS {rms:E2})");
     }
 
     /// <summary>Cloning from the recording itself (the speaker encoder and the codec encoder run) builds the reference's prompt.</summary>
