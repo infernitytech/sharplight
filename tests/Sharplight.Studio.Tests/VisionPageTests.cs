@@ -207,6 +207,40 @@ public sealed class VisionPageTests
     }
 
     [Fact]
+    public async Task Semantic_OfAMask2FormerModel_ShowsInstancesWithMasks_AndPanopticSegments()
+    {
+        using var services = new TestServices();
+        Vision(services, ModelKinds.SemanticSegmentation, typeof(ISemanticSegmenter), out var client);
+        var page = await OpenAsync(services);
+        var output = page.Panel.Parameters.OfType<ChoiceParameterViewModel>().Single(parameter => parameter.Key == "segout");
+        Assert.True(output.IsVisibleNow);
+        Assert.False(page.Panel.Parameters.Single(parameter => parameter.Key == "threshold").IsVisibleNow);
+
+        output.Deserialize("instances");
+        Assert.True(page.Panel.Parameters.Single(parameter => parameter.Key == "threshold").IsVisibleNow);
+        await RunAsync(page);
+        Assert.Equal("detection", page.ResultMode);
+        Assert.Equal(["cat", "dog"], page.Rows.Select(row => row.Label));
+        Assert.IsType<ObjectDetectionOptions>(client.Options[^1]);
+        // The cat's mask tints the inside of its box (the gradient pixel there changes), the box outline is drawn on top.
+        var plain = FakeImageGenerator.Gradient(80, 64, 2);
+        var annotated = PngCodec.Decode(page.MainPng!);
+        int inside = 3 * (20 * 80 + 20);
+        Assert.NotEqual(plain.Rgb[inside..(inside + 3)], annotated.Rgb[inside..(inside + 3)]);
+        int outside = 3 * (62 * 80 + 2);
+        Assert.Equal(plain.Rgb[outside..(outside + 3)], annotated.Rgb[outside..(outside + 3)]);
+
+        output.Deserialize("panoptic");
+        await RunAsync(page);
+        Assert.Equal("panoptic", page.ResultMode);
+        Assert.Equal(["sky", "road"], page.Rows.Select(row => row.Label));
+        Assert.All(page.Rows, row => Assert.True(row.HasColor));
+        Assert.Equal(0.5f, page.Rows[0].Score, 2);
+        Assert.IsType<PanopticSegmentationOptions>(client.Options[^1]);
+        Assert.NotNull(page.MainPng);
+    }
+
+    [Fact]
     public async Task Semantic_OfAMattingModel_CutsTheSubjectOutWithAnAlphaChannel()
     {
         using var services = new TestServices();
