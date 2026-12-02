@@ -48,6 +48,8 @@ public sealed class GgufImporter : IModelImporter
     /// <remarks>
     /// A speech model llama.cpp splits into a text model and a gen projector (<c>pockettts</c>) finds its projector beside it: the first <c>*mmproj*.gguf</c> in the
     /// folder whose <c>clip.gen.audio.projector_type</c> belongs to the text model's architecture becomes the <see cref="Vision.AuxiliaryRoles.Mmproj"/> source.
+    /// A text model finds openbmb's MiniCPM-o audio tower (<c>whisper</c> with <c>audio_pool_step</c>) as the <see cref="Vision.AuxiliaryRoles.Audio"/> source:
+    /// the first such <c>.gguf</c> in the folder's <c>audio/</c> subfolder (the Hub repo's layout), else in the folder with "audio" in its name.
     /// </remarks>
     public IReadOnlyDictionary<string, string> FindCompanions(string path)
     {
@@ -55,19 +57,27 @@ public sealed class GgufImporter : IModelImporter
         try
         {
             if (!File.Exists(path) || ReadArchitecture(path, "general.architecture") is not { } architecture
-                || !s_genProjectors.TryGetValue(architecture, out var projectorType) || Path.GetDirectoryName(Path.GetFullPath(path)) is not { } folder)
+                || Path.GetDirectoryName(Path.GetFullPath(path)) is not { } folder)
             {
                 return companions;
             }
 
-            foreach (string candidate in Directory.EnumerateFiles(folder, "*.gguf").Order(StringComparer.Ordinal))
+            if (s_genProjectors.TryGetValue(architecture, out var projectorType))
             {
-                if (Path.GetFileName(candidate).Contains("mmproj", StringComparison.OrdinalIgnoreCase)
-                    && ReadArchitecture(candidate, "clip.gen.audio.projector_type") == projectorType)
+                foreach (string candidate in Directory.EnumerateFiles(folder, "*.gguf").Order(StringComparer.Ordinal))
                 {
-                    companions[Vision.AuxiliaryRoles.Mmproj] = candidate;
-                    break;
+                    if (Path.GetFileName(candidate).Contains("mmproj", StringComparison.OrdinalIgnoreCase)
+                        && ReadArchitecture(candidate, "clip.gen.audio.projector_type") == projectorType)
+                    {
+                        companions[Vision.AuxiliaryRoles.Mmproj] = candidate;
+                        break;
+                    }
                 }
+            }
+
+            if (architecture is not ("clip" or "whisper") && FindChatAudioTower(folder, path) is { } audio)
+            {
+                companions[Vision.AuxiliaryRoles.Audio] = audio;
             }
         }
         catch (IOException)
@@ -80,6 +90,31 @@ public sealed class GgufImporter : IModelImporter
         return companions;
     }
 
+    /// <summary>The MiniCPM-o audio tower beside a text GGUF in <paramref name="folder"/> (see <see cref="FindCompanions"/>), or null.</summary>
+    private static string? FindChatAudioTower(string folder, string primary)
+    {
+        string audioFolder = Path.Combine(folder, "audio");
+        var candidates = (Directory.Exists(audioFolder) ? Directory.EnumerateFiles(audioFolder, "*.gguf").Order(StringComparer.Ordinal) : Enumerable.Empty<string>())
+            .Concat(Directory.EnumerateFiles(folder, "*.gguf").Order(StringComparer.Ordinal)
+                .Where(f => Path.GetFileName(f).Contains("audio", StringComparison.OrdinalIgnoreCase)));
+        foreach (string candidate in candidates)
+        {
+            if (!string.Equals(Path.GetFullPath(candidate), Path.GetFullPath(primary), StringComparison.Ordinal) && IsChatAudioTower(candidate))
+            {
+                return candidate;
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>Whether a GGUF file is openbmb's MiniCPM-o audio tower (<see cref="MiniCpmoAudioGgufMapping"/>), from the start of its metadata.</summary>
+    private static bool IsChatAudioTower(string path)
+    {
+        var metadata = ReadMetadataPrefix(path);
+        return metadata.GetValueOrDefault("general.architecture") as string == "whisper" && metadata.ContainsKey("audio_pool_step");
+    }
+
     // The gen projector type of each text architecture whose speech stages llama.cpp writes into an mmproj.
     private static readonly Dictionary<string, string> s_genProjectors = new(StringComparer.Ordinal)
     {
@@ -87,7 +122,10 @@ public sealed class GgufImporter : IModelImporter
     };
 
     // A string metadata value from the first 64 KiB of a GGUF file (the general and clip keys come before the tokenizer's), or null.
-    private static string? ReadArchitecture(string path, string key)
+    private static string? ReadArchitecture(string path, string key) => ReadMetadataPrefix(path).GetValueOrDefault(key) as string;
+
+    // The metadata values within the first 64 KiB of a GGUF file.
+    private static IReadOnlyDictionary<string, object> ReadMetadataPrefix(string path)
     {
         var prefix = new byte[64 * 1024];
         int read;
@@ -96,7 +134,7 @@ public sealed class GgufImporter : IModelImporter
             read = file.ReadAtLeast(prefix, prefix.Length, throwOnEndOfStream: false);
         }
 
-        return GgufHeaderProbe.ReadMetadata(prefix.AsSpan(0, read)).GetValueOrDefault(key) as string;
+        return GgufHeaderProbe.ReadMetadata(prefix.AsSpan(0, read));
     }
 
     ModelSource IModelImporter.OpenHeader(string path) => OpenHeader(path);

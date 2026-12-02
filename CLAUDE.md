@@ -453,7 +453,10 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   Whisper tower (#780, `MiniCpmVResamplerHfMapping.Audio.cs`; tower-only test assets: artifact `models/minicpmo26-audio-tower-issue-780.tar.gz` into `~/models/hf`).
   MiniCPM-o audio (#171, model-support section 7 "MiniCPM-o audio tower"): openbmb's audio GGUF shares `general.architecture` `whisper` with whisper.cpp
   files; `IGgufArchitectureMapping.ForLayout` lets `WhisperGgufMapping` hand it to `MiniCpmoAudioGgufMapping` (use the same hook for other shared names).
-  The tower (`whisper-pooled`) runs on its own (`Sharplight.Speech.PooledWhisperAudioEncoder`); `DecoderAdapter` ignores it until chat audio input exists (#777).
+  Chat audio input (#777, model-support section 7 "MiniCPM-o audio chat"): the audio GGUF is the `audio` auxiliary source (`AuxiliaryRoles.Audio`, auto-found by
+  `GgufImporter.FindCompanions` in `audio/` or as `*audio*.gguf` beside the text GGUF); `DecoderAdapter` merges its keys / filter bank / `audio.*` weights and adds the
+  `audio_encode` graph, `LlmModel.CreateAudioPrompts` → `AudioPrompts` (an `IMediaEncoder`), `ChatPart.FromAudio` / OpenAI `input_audio`. openbmb's `chat(do_sample=False)` is
+  3-beam search with repetition penalty 1.2: greedy references need `num_beams=1, repetition_penalty=1.0` (`minicpmo_audio_chat_reference.py`).
   `AudioTowerLayers` applies `p.Activation` to the encoder MLP: towers whose projector activation differs (MiniCPM-o: ReLU) pass `p with { Activation = "gelu" }`.
   openbmb's remote code pieces run without loading the model (`tests/Sharplight.Families.Tests/tools/minicpmo_audio_remote_check.py` execs the classes).
 - DeBERTa-v2 / v3 (#196, docs/model-support.md section 38): disentangled attention is an optional last `Attention` input (f32 [T, H, 2W] c2p | p2c

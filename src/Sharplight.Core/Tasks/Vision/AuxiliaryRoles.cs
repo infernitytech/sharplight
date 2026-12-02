@@ -6,6 +6,12 @@ public static class AuxiliaryRoles
     /// <summary>A separate vision tower file (llama.cpp's "mmproj").</summary>
     public const string Mmproj = "mmproj";
 
+    /// <summary>
+    /// A separate audio tower file for chat audio input (openbmb's MiniCPM-o audio GGUF, <c>audio/*-audio-F16.gguf</c> beside the text GGUF): its
+    /// <c>decoder.audio.*</c> keys, mel filter bank and <c>audio.*</c> weights join the language model's (<c>LlmModel.SupportsAudio</c>).
+    /// </summary>
+    public const string Audio = "audio";
+
     /// <summary>A speculative-decoding drafter trained for the primary model (an EAGLE-3 checkpoint); it becomes the model's draft graph.</summary>
     public const string Draft = "draft";
 

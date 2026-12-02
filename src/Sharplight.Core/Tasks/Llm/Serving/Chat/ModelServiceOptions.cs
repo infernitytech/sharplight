@@ -17,6 +17,11 @@ public sealed class ModelServiceOptions
     /// </summary>
     public Func<ImageData, Vision.ImageInput>? ImageDecoder { get; set; }
     /// <summary>
+    /// Decodes the encoded files of audio parts (<see cref="AudioData.Bytes"/>, e.g. MP3) for a model served with audio input; null: WAV only
+    /// (<see cref="Audio.WavFile"/>). Parts with decoded <see cref="AudioData.Samples"/> need no decoder.
+    /// </summary>
+    public Func<AudioData, Audio.AudioBuffer>? AudioDecoder { get; set; }
+    /// <summary>
     /// Default of <see cref="ChatRequest.ResponseFormatHint"/>: requests with a JSON response format append its instruction
     /// (<see cref="Structured.OutputFormat.PromptHint"/>) to the system prompt (default true; the grammar enforces the format either way).
     /// </summary>
