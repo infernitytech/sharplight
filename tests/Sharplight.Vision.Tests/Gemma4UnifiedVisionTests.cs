@@ -15,7 +15,8 @@ namespace Sharplight.Vision.Tests;
 /// this image.&lt;turn|&gt;\n&lt;|turn&gt;model\n&lt;|channel&gt;thought\n&lt;channel|&gt;</c>, 285 prompt rows on both). Skipped without the files in
 /// models/gguf/gemma-4-12b-it-qat-q4_0 (see docs/model-support.md section 8.3).
 /// The greedy text has near ties (#894): step 10 ("The" / "a") is 0.19 logits apart with f32 activations, 0.12 with the AVX2 int-dot rows and
-/// -0.002 to +0.06 with the AVX-512 VNNI ones (between processes on the Ryzen 9950X; at -0.002 the text goes on with "a newspaper"); steps 7, 14, 28,
+/// -0.0016 with the AVX-512 VNNI ones on the Ryzen 9950X (the text goes on with "a newspaper"; bit-identical in every process, #897) and +0.062 on
+/// the AVX-512 tier without VNNI (<c>SHARPLIGHT_CPU_ISA=avx512</c>, which earlier runs mistook for process-to-process drift); steps 7, 14, 28,
 /// 40 and 43 are 0.02-0.2 apart too. So the text is checked
 /// teacher-forced on libmtmd's ids (each step's reference token within <see cref="TieBound"/> of the best logit), and the free-running greedy
 /// text only up to its first divergence, which must be such a step.
@@ -83,7 +84,7 @@ public class Gemma4UnifiedVisionTests
     public void Gemma4_12b_qat_describes_the_test_image_like_llama_cpp(bool gpu)
     {
         Assert.SkipUnless(File.Exists(Gguf) && File.Exists(Mmproj) && File.Exists(Png), "gemma-4-12b-it-qat-q4_0 GGUF, mmproj or moon-912x672.png not available");
-        using var model = Load(gpu);
+        using var model = Load(gpu, out var device);
         using var vision = model.CreateVisionEncoder();
         using var session = model.CreateSession(WellKnown.DecodeMultimodalGraph);
         Assert.Equal(Expected, model.Tokenizer.Decode(ExpectedIds));
@@ -96,7 +97,9 @@ public class Gemma4UnifiedVisionTests
         var gen = new Generator(session, model.Tokenizer, vision);
         var ids = gen.Generate(prompt, [image], new TextGenerationOptions { MaxNewTokens = 48, Sampling = SamplingOptions.Greedy }).Select(t => t.Id).ToArray();
         string text = model.Tokenizer.Decode(ids);
-        Console.Error.WriteLine($"Gemma 4 12B QAT ({(gpu ? "GPU" : "CPU")}): {text.ReplaceLineEndings(" ")}");
+        // The CPU tier decides the near ties (#897): name it, since SHARPLIGHT_CPU_ISA may cap it below the host's.
+        string tier = device.Capabilities.TryGetValue("isa", out var isa) ? $", isa {isa}" : "";
+        Console.Error.WriteLine($"Gemma 4 12B QAT ({(gpu ? "GPU" : "CPU")}{tier}): {text.ReplaceLineEndings(" ")}");
         int diverge = 0;
         while (diverge < ids.Length && diverge < ExpectedIds.Length && ids[diverge] == ExpectedIds[diverge])
         {
@@ -162,10 +165,13 @@ public class Gemma4UnifiedVisionTests
         return best;
     }
 
-    private static LlmModel Load(bool gpu)
+    private static LlmModel Load(bool gpu) => Load(gpu, out _);
+
+    private static LlmModel Load(bool gpu, out Runtime.DeviceInfo device)
     {
         var slot = gpu ? Env.Vulkan() : Env.Cpu();
         Assert.SkipWhen(slot is null, "no Vulkan device");
+        device = slot!.Device.Info;
         return LlmModel.Load(TestHost.Loader, Gguf, new LlmLoadOptions
         {
             Devices = [slot!], ContextLength = 1024, Auxiliary = { [AuxiliaryRoles.Mmproj] = Mmproj },
