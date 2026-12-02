@@ -24,4 +24,10 @@ internal enum ModelCapabilities
 
     /// <summary>Has a multi-token-prediction draft head for self-speculative decoding.</summary>
     DraftHead = 32,
+
+    /// <summary>
+    /// A vision chat model that reads text from images: its metadata lists recognition tasks (<c>recognition.tasks</c>: GLM-OCR, GOT-OCR 2.0), so the
+    /// Vision page offers it in OCR mode and it serves <see cref="Sharplight.Vision.ITextRecognizer"/>.
+    /// </summary>
+    TextRecognition = 64,
 }

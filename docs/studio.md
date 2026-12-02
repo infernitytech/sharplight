@@ -902,7 +902,12 @@ JPEG, WebP, BMP and GIF through the platform's decoders).
   *Output* option also offers *Instances* (objects with their masks and boxes, shown like a detection with the *Score threshold* slider) and
   *Panoptic* (every object and region its own segment, colored per segment with dark borders; the legend lists the segments by image share and score).
   Other models give classes only (a notice says so).
-- *OCR* (TrOCR, text recognition of a line of text) shows the recognized text, which can be selected and copied.
+- *OCR* (TrOCR, text recognition of a line of text) shows the recognized text, which can be selected and copied. Decoder-only OCR models
+  (GLM-OCR, GOT-OCR 2.0) are chat models that also read text (`recognition.tasks` in their metadata, `ModelCapabilities.TextRecognition`): once loaded
+  they appear in the Vision picker as well as in Chat, and the *Task* option lists their tasks (GLM-OCR: text / formula / table, GOT-OCR: text / format;
+  a sleeping model's list fills on its first run). A recognition is a greedy chat request (the image, then the task's prompt) on the model's batching
+  engine (`EngineLoadedModel.AcquireClientAsync<ITextRecognizer>` → `EngineChatTextRecognizer`), so it needs no second session or vision encoder
+  and runs beside chats; raise *Most tokens* (up to 8192) for whole pages (#803).
 - *Upscaling* (Real-ESRGAN) shows the original and the enlarged image with a comparison slider (original left of the divider,
   upscaled right of it). Large images are cut into overlapping tiles that are blended; the *Tile size* and *Tile padding* options
   trade memory against seams, and the run reports the progress per tile. *Export PNG* writes the upscaled image.
