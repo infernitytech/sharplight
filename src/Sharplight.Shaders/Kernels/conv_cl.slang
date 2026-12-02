@@ -238,7 +238,7 @@ struct ConvParams
 #endif
 #if YS
     uint4* ys;     // y's scaled channels-last form (conv_epilogue.slang)
-    uint8_t* ye;
+    YS_FIELD_E
 #endif
     uint N;
 };
@@ -708,7 +708,7 @@ void conv_cl(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Conv
                     uint4 packed;
                     uint ex = conv_scaled_item(iv, packed);
                     STORE16A(p.ys + (uint64_t(n) * HW + r) * YS_PS + o8, packed);
-                    p.ye[uint64_t(n) * YS_EN + uint64_t(o8) * HW + r] = uint8_t(ex);
+                    YS_STORE_E(uint64_t(n) * YS_EN + uint64_t(o8) * HW + r, ex);
                 }
             }
         }
@@ -745,7 +745,7 @@ void conv_cl(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Conv
                 uint4 packed;
                 uint ex = conv_scaled_item(iv, packed);
                 STORE16A(p.ys + (uint64_t(n) * HW + r) * YS_PS + o8, packed);
-                p.ye[uint64_t(n) * YS_EN + uint64_t(o8) * HW + r] = uint8_t(ex);
+                YS_STORE_E(uint64_t(n) * YS_EN + uint64_t(o8) * HW + r, ex);
             }
         }
 #endif

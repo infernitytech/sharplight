@@ -8,8 +8,8 @@ namespace Sharplight.Shaders.Lowering;
 
 /// <summary>
 /// Reduced-precision convolutions over channels-last 16-bit activations (conv_cl.slang): f16 where the device has f16 matrices,
-/// else (or with <see cref="ActivationPrecision.BFloat16"/>) bf16 where it has bf16 ones, f32 accumulation. The activations are staged once into the channels-last layout
-/// (conv_cl_stage), so the implicit GEMM loads 8 channels of an input pixel with one 16-byte load and one bounds check instead
+/// else (or with <see cref="ActivationPrecision.BFloat16"/>) bf16 where it has bf16 ones, f32 accumulation. The activations are in the channels-last layout,
+/// written by their producer (<see cref="ScaledOutputFor"/>'s plain form, #575) or else staged once (conv_cl_stage), so the implicit GEMM loads 8 channels of an input pixel with one 16-byte load and one bounds check instead
 /// of converting and addressing every value (conv_cm); the constant weights are converted and reordered tap-major on the host.
 /// A channel concatenation read only by such a convolution (the stacked frame windows of a causal 3-D convolution, the skip
 /// connections of a UNet) is not materialized: each part is staged straight into its channel range of the convolution's input
@@ -90,6 +90,35 @@ public sealed partial class GraphLowerer
     /// lives (#542): by the conv_cl convolution producing it (<see cref="ScaledOutputFor"/>), else by the first reader's stage.
     /// </summary>
     private readonly Dictionary<Value, (TensorRef X, TensorRef Exponents)> _scaledStaged = [];
+
+    /// <summary>
+    /// Values that plain conv_cl convolutions (reduced precision) read as their whole input, with the 16-bit type all of them read
+    /// (#575); values whose readers disagree on the type are left out.
+    /// </summary>
+    private readonly Dictionary<Value, (DataType Type, List<Node> Readers)> _plainConvInputs = [];
+
+    /// <summary>Those of <see cref="_plainConvInputs"/> that nothing else reads (nor the segment's outputs): their f32 form is not needed.</summary>
+    private readonly HashSet<Value> _plainConvInputsOnly = [];
+
+    /// <summary>
+    /// The plain channels-last 16-bit forms of <see cref="_plainConvInputs"/>, written once per value while it lives (#575): by its
+    /// producer (<see cref="ScaledOutputFor"/>'s plain form: conv_cl, conv_cm, conv_dw, pool, resize), else by the first reader's stage.
+    /// </summary>
+    private readonly Dictionary<Value, TensorRef> _plainStaged = [];
+
+    /// <summary>
+    /// Values whose producer may write their channel range of a concatenation staged range by range (<see cref="_channelsLastConcats"/>,
+    /// not read in place; #575, <see cref="ScaledOutputFor"/>), with the range's slot and the parts it covers: a part the concatenation
+    /// reads once, or the value whose channel slices consecutive parts are (C2f's Split). The covered parts' plain conv_cl readers of the
+    /// same type then read their range as their input (C2f's bottleneck inputs).
+    /// </summary>
+    private readonly Dictionary<Value, (ChannelsLastSlot Slot, Value[] Parts)> _plainConcatParts = [];
+
+    /// <summary>Those of <see cref="_plainConcatParts"/> read only through the concatenation and by plain conv_cl convolutions: y is not needed.</summary>
+    private readonly HashSet<Value> _plainConcatPartsOnly = [];
+
+    /// <summary>Parts covered by a range their producer (or their source's) wrote: the concatenation does not stage them.</summary>
+    private readonly HashSet<Value> _plainConcatWritten = [];
 
     /// <summary>The channels-last 16-bit weights [O, KH·KW·CG] (tap-major) of each constant conv weight, by weight and type.</summary>
     private readonly Dictionary<(Value Weight, DataType Type), TensorRef> _channelsLastWeights = [];
@@ -262,6 +291,15 @@ public sealed partial class GraphLowerer
             }
         }
 
+        var unitOf = new Dictionary<Value, LoweringUnit>();
+        foreach (var unit in units)
+        {
+            foreach (var output in unit.Nodes.SelectMany(node => node.Outputs))
+            {
+                unitOf[output] = unit;
+            }
+        }
+
         var coverage = new Dictionary<Value, long>();
         foreach (var concat in concats)
         {
@@ -276,7 +314,8 @@ public sealed partial class GraphLowerer
 
             var first = concat.Inputs[0].Shape;
             bool inPlace = concat.Inputs.Length is >= 2 and <= ConvChannelsLastMaxParts && uses[0].Node.Attributes.Get("groups", 1L) == 1
-                           && concat.Inputs.All(i => i.Shape.Dims.SequenceEqual(first.Dims));
+                           && concat.Inputs.All(i => i.Shape.Dims.SequenceEqual(first.Dims))
+                           && !(DiagnosticSwitches.ConvChannelsLastProducers && ProducersWriteAllParts(concat, readers, producers, unitOf));
             _channelsLastConcats[y] = (form.Type, inPlace);
             long channel = 0;
             foreach (var part in concat.Inputs)
@@ -291,6 +330,11 @@ public sealed partial class GraphLowerer
 
                 channel += part.Shape[1].Fixed;
             }
+
+            if (!inPlace && DiagnosticSwitches.ConvChannelsLastProducers)
+            {
+                PlanPlainConcatParts(concat, form.Type, readers, producers);
+            }
         }
 
         foreach (var (source, elements) in coverage)
@@ -300,6 +344,53 @@ public sealed partial class GraphLowerer
             {
                 _channelsLastSources.Add(source);
             }
+        }
+    }
+
+    /// <summary>
+    /// True when the producers of all of <paramref name="concat"/>'s parts (or of the values whose channel slices they are) store a
+    /// plain channels-last output (<see cref="PlanPlainConcatParts"/>), so staging the parts into the concatenation's channel ranges
+    /// copies nothing; read in place, the parts would be copied (and staged again where their strides differ: a C2f block's Split
+    /// halves have the source's pixel stride). Planning only (#575).
+    /// </summary>
+    private bool ProducersWriteAllParts(Node concat, Dictionary<Value, List<(Node Node, int Index)>> readers, Dictionary<Value, Node> producers,
+        Dictionary<Value, LoweringUnit> unitOf)
+    {
+        long channels = 0;
+        foreach (var (target, channel, covered) in ScaledConcatTargets(concat, producers))
+        {
+            bool whole = covered is [var single] && single == target
+                         || covered.Sum(p => p.Shape[1].Fixed) == target.Shape[1].Fixed && covered.All(p => p != target);
+            if (!whole || channel % 8 != 0 || target.Shape[1].IsSymbolic || target.Shape[1].Fixed % 8 != 0
+                || covered.Any(p => readers[p].Count(u => u.Node == concat) != 1) || !WritesScaledOutput(target, unitOf, plain: true))
+            {
+                return false;
+            }
+
+            channels += target.Shape[1].Fixed;
+        }
+
+        return channels == concat.Output.Shape[1].Fixed;
+    }
+
+    /// <summary>
+    /// Plans the values whose producers write their channel range of <paramref name="concat"/>'s channels-last form
+    /// (<see cref="_plainConcatParts"/>, #575): each part the concatenation reads once and nothing stages in place, or the value whose
+    /// channel slices consecutive such parts are when they cover all its channels (<see cref="ScaledConcatTargets"/>, without #574's overlap).
+    /// </summary>
+    private void PlanPlainConcatParts(Node concat, DataType type, Dictionary<Value, List<(Node Node, int Index)>> readers, Dictionary<Value, Node> producers)
+    {
+        foreach (var (target, channel, covered) in ScaledConcatTargets(concat, producers))
+        {
+            bool whole = covered is [var single] && single == target
+                         || covered.Sum(p => p.Shape[1].Fixed) == target.Shape[1].Fixed && covered.All(p => p != target);
+            if (!whole || channel % 8 != 0 || target.Shape[1].IsSymbolic || target.Shape[1].Fixed % 8 != 0 || _plainConcatParts.ContainsKey(target)
+                || covered.Any(p => _channelsLastParts.ContainsKey(p) || readers[p].Count(u => u.Node == concat) != 1))
+            {
+                continue;
+            }
+
+            _plainConcatParts[target] = (new ChannelsLastSlot(concat.Output, concat.Output, type, channel, 0), covered);
         }
     }
 
@@ -316,10 +407,24 @@ public sealed partial class GraphLowerer
 
     /// <summary>
     /// Keeps the values whose channels-last copies the planned concatenations read (<see cref="_channelsLastSources"/>) alive until
-    /// the last convolution reading them (the copy is released with its value, see <see cref="ReleaseRootScratch"/>).
+    /// the last convolution reading them (the copy is released with its value, see <see cref="ReleaseRootScratch"/>), and the
+    /// concatenations whose channel ranges plain conv_cl convolutions read as their parts' input until those (#575).
     /// </summary>
     private void ExtendChannelsLastSources()
     {
+        // Concatenation parts whose plain conv_cl readers may read the part's channel range of the concatenation (#575).
+        foreach (var (slot, parts) in _plainConcatParts.Values)
+        {
+            var root = RootOf(slot.Concat);
+            foreach (var part in parts)
+            {
+                if (_plainConvInputs.ContainsKey(part) && _lastUse.TryGetValue(RootOf(part), out int last) && _lastUse.TryGetValue(root, out int current) && last > current)
+                {
+                    _lastUse[root] = last;
+                }
+            }
+        }
+
         foreach (var (source, concat) in _channelsLastViewReads)
         {
             var root = RootOf(source);
@@ -337,6 +442,7 @@ public sealed partial class GraphLowerer
     /// </summary>
     private void PlanScaledConvInputs(List<LoweringUnit> units)
     {
+        PlanPlainConvInputs(units);
         if (!DiagnosticSwitches.ConvChannelsLastScaledShared)
         {
             return;
@@ -372,16 +478,131 @@ public sealed partial class GraphLowerer
     }
 
     /// <summary>
+    /// Counts the plain conv_cl readers of each value (<see cref="_plainConvInputs"/>, reduced precision, #575), so that the value's
+    /// channels-last 16-bit form is written once: by its producer where that stores one (<see cref="ScaledOutputFor"/>), else staged by
+    /// its first reader for the others. Concatenations planned for conv_cl (<see cref="_channelsLastConcats"/>, <see cref="_convConcats"/>)
+    /// keep their own staging.
+    /// </summary>
+    private void PlanPlainConvInputs(List<LoweringUnit> units)
+    {
+        if (!DiagnosticSwitches.ConvChannelsLastShared || !_opt.Compile.AllowReducedPrecision)
+        {
+            return;
+        }
+
+        var reads = new Dictionary<Value, int>();
+        var mixed = new HashSet<Value>();
+        foreach (var node in units.SelectMany(u => u.Nodes))
+        {
+            foreach (var input in node.Inputs)
+            {
+                reads[input] = reads.GetValueOrDefault(input) + 1;
+            }
+
+            var x = node.Inputs.Length > 0 ? node.Inputs[0] : null;
+            if (node.Op.Name != "Conv" || x is null || _convConcats.ContainsKey(x) || _channelsLastConcats.ContainsKey(x) || node.Inputs.Skip(1).Contains(x)
+                || ChooseConvChannelsLast(node) is not { Scaled: false } form)
+            {
+                continue;
+            }
+
+            if (!_plainConvInputs.TryGetValue(x, out var entry))
+            {
+                _plainConvInputs[x] = entry = (form.Type, []);
+            }
+            else if (entry.Type != form.Type)
+            {
+                mixed.Add(x);
+            }
+
+            entry.Readers.Add(node);
+        }
+
+        foreach (var value in mixed)
+        {
+            _plainConvInputs.Remove(value);
+        }
+
+        foreach (var (value, entry) in _plainConvInputs)
+        {
+            if (reads[value] == entry.Readers.Count && !_segmentOutputs.Contains(value))
+            {
+                _plainConvInputsOnly.Add(value);
+            }
+        }
+
+        foreach (var (target, (slot, parts)) in _plainConcatParts)
+        {
+            // Each part read once by the concatenation and else by plain conv_cl readers of its type; a source only by the parts' Slices.
+            bool PartOnly(Value part) => reads.GetValueOrDefault(part)
+                                         == 1 + (_plainConvInputs.TryGetValue(part, out var entry) && entry.Type == slot.Type ? entry.Readers.Count : 0);
+            if (parts.All(PartOnly) && !_segmentOutputs.Contains(target) && !parts.Any(_segmentOutputs.Contains)
+                && (parts is [var single] && single == target || reads.GetValueOrDefault(target) == parts.Length))
+            {
+                _plainConcatPartsOnly.Add(target);
+            }
+        }
+    }
+
+    /// <summary>
     /// The scaled channels-last form a conv_cl convolution (or, #566, a conv_dw / pool launch, called with OG = O) writing
     /// <paramref name="output"/> (f32 <paramref name="y"/>, O output channels in groups of OG) also stores for the value's scaled
     /// readers (<c>YS</c>), registered in <see cref="_scaledStaged"/>;
     /// null when no scaled conv reads the value or the channels do not form whole 8-channel items per group. <c>Only</c>: the
     /// value's readers are all scaled conv_cl convolutions that take this form (their weights split), so y itself is not stored.
+    /// With reduced precision the plain form instead (#575, null <c>Exponents</c>, <c>YS_PLAIN</c>): the channels-last 16-bit
+    /// input of the value's plain conv_cl readers (<see cref="_plainConvInputs"/>), registered in <see cref="_plainStaged"/>.
     /// </summary>
-    private (TensorRef X, TensorRef Exponents, bool Only)? ScaledOutputFor(Value output, TensorRef y, long O, long OG)
+    private (TensorRef X, TensorRef? Exponents, bool Only)? ScaledOutputFor(Value output, TensorRef y, long O, long OG)
     {
-        if (!DiagnosticSwitches.ConvChannelsLastScaledProducers || y.Type != DataType.F32 || y.Rank != 4 || O % 8 != 0 || OG % 8 != 0
-            || output.Shape.Dims.Skip(1).Any(d => d.IsSymbolic))
+        if (y.Type != DataType.F32 || y.Rank != 4 || O % 8 != 0 || OG % 8 != 0 || output.Shape.Dims.Skip(1).Any(d => d.IsSymbolic))
+        {
+            return null;
+        }
+
+        if (_plainConcatParts.TryGetValue(output, out var target))
+        {
+            // Its channel range of a channels-last concatenation that only plain conv_cl convolutions read (#575).
+            var (slot, parts) = target;
+            if (parts.Any(_plainConcatWritten.Contains))
+            {
+                return null;
+            }
+
+            var whole = ChannelsLastTarget(slot);
+            var range = whole with { ByteOffset = whole.ByteOffset + slot.Channel * whole.Type.ElementSize, Shape = (long[])y.Shape.Clone(), Symbol = y.Symbol };
+            long channel = slot.Channel;
+            foreach (var part in parts)
+            {
+                _plainConcatWritten.Add(part);
+                if (_plainConvInputs.TryGetValue(part, out var partReaders) && partReaders.Type == slot.Type)
+                {
+                    // Its plain conv_cl readers read its range (strided by the concatenation's channels; kept alive, ExtendChannelsLastSources).
+                    _plainStaged[part] = whole with
+                    {
+                        ByteOffset = whole.ByteOffset + channel * whole.Type.ElementSize, Shape = [y.Shape[0], .. BoundShape(part.Shape)[1..]], Symbol = y.Symbol,
+                    };
+                }
+
+                channel += part.Shape[1].Fixed;
+            }
+
+            return (range, null, DiagnosticSwitches.ConvChannelsLastSkipF32 && _plainConcatPartsOnly.Contains(output) && RootOf(output) == output);
+        }
+
+        if (_plainConvInputs.TryGetValue(output, out var plain))
+        {
+            if (!DiagnosticSwitches.ConvChannelsLastProducers || _plainStaged.ContainsKey(output))
+            {
+                return null;
+            }
+
+            var cl = ChannelsLastScratch(output.Shape, plain.Type, output) with { Shape = (long[])y.Shape.Clone(), Symbol = y.Symbol };
+            _plainStaged[output] = cl;
+            return (cl, null, DiagnosticSwitches.ConvChannelsLastSkipF32 && _plainConvInputsOnly.Contains(output) && RootOf(output) == output);
+        }
+
+        if (!DiagnosticSwitches.ConvChannelsLastScaledProducers)
         {
             return null;
         }
@@ -411,6 +632,22 @@ public sealed partial class GraphLowerer
     /// </summary>
     private static (string, object)[] ScaledOutputLayout(TensorRef x, TensorRef exponents, long channels)
         => x.Strides[3] == channels ? [] : [("YS_PS", x.Strides[3] / 8), ("YS_EN", exponents.Strides[0])];
+
+    /// <summary>
+    /// The macros of a kernel storing <paramref name="output"/> (<see cref="ScaledOutputFor"/>) beside or instead of y: <c>YS</c>,
+    /// <c>YS_ONLY</c> and the scaled form's layout, or the plain form's <c>YS_PLAIN</c> / <c>YS_BF16</c>.
+    /// </summary>
+    private static (string, object)[] ChannelsLastOutputMacros((TensorRef X, TensorRef? Exponents, bool Only) output, long channels)
+        => [("YS", true), ("YS_ONLY", output.Only),
+            .. output.Exponents is { } e ? ScaledOutputLayout(output.X, e, channels)
+                : [("YS_PLAIN", true), ("YS_BF16", output.X.Type == DataType.BF16), .. output.X.Strides[3] == channels ? [] : new (string, object)[] { ("YS_PS", output.X.Strides[3] / 8) }]];
+
+    /// <summary>The tensors such a kernel writes besides y, in parameter order: the items and, for the scaled form, the exponent bytes.</summary>
+    private static TensorRef[] ChannelsLastOutputTensors(TensorRef x, TensorRef? exponents) => exponents is { } e ? [x, e] : [x];
+
+    /// <summary>The label suffix of a kernel storing such an output.</summary>
+    private static string ChannelsLastOutputLabel((TensorRef X, TensorRef? Exponents, bool Only)? output)
+        => output is not { } o ? "" : o.Only ? $" {(o.Exponents is null ? "cl" : "scaled")} out only" : $" +{(o.Exponents is null ? "cl" : "scaled")} out";
 
     /// <summary>
     /// The tensors of <paramref name="value"/>'s shared scaled channels-last form (<see cref="_scaledStaged"/>; items of
@@ -547,7 +784,7 @@ public sealed partial class GraphLowerer
             long offset = 0;
             foreach (var input in n.Inputs)
             {
-                if (!_channelsLastParts.ContainsKey(input))
+                if (!_channelsLastParts.ContainsKey(input) && !_plainConcatWritten.Contains(input))
                 {
                     StageChannelsLast(Ref(input), ChannelsLastTarget(new ChannelsLastSlot(n.Output, n.Output, type, offset, 0)), offset, [n], $"concat {n.Output.Name} channels-last");
                 }
@@ -751,6 +988,14 @@ public sealed partial class GraphLowerer
             (x, var e) = StageScaledShared(n.Inputs[0], shape, symbol);
             exponents = e;
         }
+        else if (concat is null && !scaled && _plainConvInputs.TryGetValue(n.Inputs[0], out var plainReaders) && plainReaders.Readers.Count > 1
+                 && DiagnosticSwitches.ConvChannelsLastShared)
+        {
+            // Staged once for every plain reader of the value (#575).
+            x = ChannelsLastScratch(n.Inputs[0].Shape, type, n.Inputs[0]) with { Shape = shape, Symbol = symbol };
+            _plainStaged[n.Inputs[0]] = x;
+            exponents = null;
+        }
         else if (concat is null)
         {
             x = Temp(type, shape, symbol) with { Strides = ChannelsLastStrides(shape) };
@@ -812,6 +1057,11 @@ public sealed partial class GraphLowerer
         {
             x = parts[0];
         }
+        else if (concat is null && _plainStaged.TryGetValue(n.Inputs[0], out var plainShared))
+        {
+            // Written by the input's producer or by an earlier reader's stage (#575).
+            x = plainShared;
+        }
         else if (concat is not null || !IsChannelsLast(Ref(n.Inputs[0]), form.Type))
         {
             x = StageConvInputChannelsLast(n, form.Type, concat, $"conv {n.Output.Name} stage channels-last", scaled: false, out _);
@@ -856,7 +1106,7 @@ public sealed partial class GraphLowerer
         macros.AddRange(DiagnosticSwitches.ConvChannelsLastExtraMacros.Select(m => (m.Key, (object)m.Value)));
         string type = form.Scaled ? "scaled-f16" : form.Type.Name;
         string name = $"conv {n.Output.Name} [{channelsTotal}→{O} {KH}x{KW} s{st[0]} g{G}]{fusedLabel} {type} channels-last{(parts.Count > 0 ? $" {parts.Count} parts" : "")}"
-                      + (scaledOut is null ? "" : scaledOut.Value.Only ? " scaled out only" : " +scaled out");
+                      + ChannelsLastOutputLabel(scaledOut);
         TensorRef[] extra = split is { } scales && exponents is { } e ? [scales.Scales, e] : [.. parts.Skip(1)];
         EmitConvMatrix(name, nodes, "conv_cl.slang", "conv_cl", macros, epilogue, x, w, [.. extra.Select(p => (KernelArg)Pointer(p))], extra, bias, y, G, OG, HW, K, bound,
             form.TileRows, form.TileColumns, form.TileK, linearTiles: true,

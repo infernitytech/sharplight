@@ -32959,3 +32959,59 @@ range needs them). The K split counts workgroups of either tile alike. Counting 
 
 Not done: a dual gate / up launch (one x tile for both). x staging is a plain copy, the cheap part of the staging, and the gate
 alone now runs at 4.44 of the ~4.54 TFLOPS that products plus fragment loads allow.
+
+## 311. Reduced precision's conv_cl inputs written by their producers (#575, follow-up of §265): no per-conv staging launch — Vulkan resnet50 b1 0.535 → 0.440 ms (fast precision 0.452), b8 1.08 → 0.97 (1.28), mobilenetv2 b1 0.368 → 0.304 (0.265), yolov10n 0.866 → 0.641 (0.637); CUDA -8 to -18 %; outputs identical (RTX PRO 6000 Blackwell, Vulkan and CUDA) (2026-12-02)
+
+Host fedora-blackwell, RTX PRO 6000 Blackwell Max-Q, driver 610.57.04. `bench/results/s468/ab.sh` (OnnxBench, 60 runs, min ms, two rounds,
+`PREC=--reduced-precision`) → [`bench/results/s575`](../bench/results/s575) (`ab-final.txt`; profiles `prof-*.txt`, OnnxBench `--profile`).
+
+**Why reduced precision was slower on Vulkan.** Not the conv_cl launches themselves: in the resnet50 b1 profile the conv_cl and split-K
+reduce launches add up to about what fast precision's conv_cm launches take (1.58 against 1.68 ms per 3 passes). The difference was
+`conv_cl_stage`. Every plain conv_cl staged its f32 input into a channels-last f16 copy: 52 launches per resnet50 pass at ≥ 4.1 µs each,
+29 % of the profiled GPU time. yolov10n also staged its C2f / SPPF concatenations: each source got a channels-last copy, then the parts
+were staged again into one tensor because their strides differed (the Split halves have the source's pixel stride), 34 launches
+per pass. The scaled form has had producer writes since #542 / #567, the plain form had none.
+
+**What changed** (`SHARPLIGHT_CONV_CL_SHARED`, default on; `=0` old behaviour, `=stage` shared stagings only, `=both` producers also store the f32 output when they need not):
+- A value read by plain conv_cl convolutions (`_plainConvInputs`) gets its channels-last 16-bit form from its producer: conv_cl's store or
+  split-K reduce, a conv_cm stem, conv_dw, pool or Resize. These are the kernels that already write the scaled form (`YS`); the new
+  `YS_PLAIN` (+ `YS_BF16`) writes f16 / bf16 items without exponent bytes, rounded as `conv_cl_stage`'s `pack16`, so the readers see
+  the same bits. The producer stores y only when something else reads it (" +cl out", else " cl out only"). Values without such a
+  producer are staged once for all their readers.
+- Concatenations staged range by range: the parts' producers write their channel range, including a C2f Split source that writes the
+  ranges of both halves, and readers of a part read its range (strided by the concatenation's channels; the concatenation lives until
+  they ran). Concatenations of 2-4 same-shape parts were read in place (`X_PARTS`). When producers can write every part
+  (`ProducersWriteAllParts`) they now take this form instead, which copies nothing.
+
+**Results**, Vulkan, min ms (round 1 / 2; outputs identical: same rms against ORT in every arm):
+
+| | reduced, `_SHARED=0` (= main) | reduced, #575 | fast (conv_cm scaled, default) | fast, scaled conv_cl |
+|---|---|---|---|---|
+| resnet50 b8 | 1.083 / 1.095 | 0.969 / 0.970 | 1.297 / 1.283 | 1.220 / 1.211 |
+| resnet50 b1 | 0.536 / 0.534 | 0.440 / 0.440 | 0.452 / 0.452 | 0.546 / 0.547 |
+| mobilenetv2 b8 | 0.516 / 0.514 | 0.466 / 0.465 | 0.402 / 0.401 | 0.527 / 0.526 |
+| mobilenetv2 b1 | 0.369 / 0.368 | 0.304 / 0.304 | 0.265 / 0.264 | 0.351 / 0.353 |
+| yolov10n b1 | 0.867 / 0.865 | 0.640 / 0.642 | 0.636 / 0.637 | 0.776 / 0.772 |
+| convnext-tiny b8 | 2.719 / 2.690 | 2.703 / 2.711 | 1.986 / 1.961 | 1.968 / 1.962 |
+| convnext-tiny b1 | 1.186 / 1.177 | 1.177 / 1.177 | 0.942 / 0.940 | 0.950 / 0.953 |
+
+CUDA, reduced precision, `_SHARED=0` → #575: resnet50 b8 1.072 → 0.988, b1 0.380 → 0.321, mobilenetv2 b8 0.392 → 0.356, b1 0.240 → 0.204,
+yolov10n 0.621 → 0.509, convnext-tiny unchanged (2.26, 0.956).
+
+What is left on Vulkan:
+- **convnext-tiny** is not a conv case. Its 7x7 convs are depthwise (conv_dw in both precisions). Reduced precision's matmuls run the SIMT `gemm`
+  with split-K, fast precision's run gemm_cm2 (e.g. [384 → 1536] 16.2 against 12.1 µs, [1536 → 384] 16.2 against 10.1 µs).
+- **mobilenetv2** has no stagings left. Its short 1x1 conv_cl launches are slower than conv_cm's scaled form: [160 → 960] 8.2 against 6.1 µs,
+  [384 → 64] 10.2 against 6.1 µs (b1 profiles; the timer's resolution is ~2 µs).
+- The **scaled conv_cl** form stays off by default on Vulkan (`ChooseConvChannelsLast`): still 0.55 against 0.45 ms at resnet50 b1.
+
+**`LOAD16A` in conv_cm's weight loads** (the issue's other question; `convcm-load16a.txt`). The split weights are buffers of their own and
+rows of 2 / 4 bytes x K with K % 8 == 0 (`A_VEC`), so those loads are 16-byte aligned. But the aligned load is slower on Vulkan: fast
+precision resnet50 b1 0.452 → 0.484, b8 1.277 → 1.311, mobilenetv2 b1 0.265 → 0.279, yolov10n 0.637 → 0.666; strict precision resnet50 b1 0.568
+→ 0.611. Not kept.
+
+Tests (Vulkan.Tests; the new `ConvChannelsLastSharedTests` (22 cases: producers conv_cl / split-K reduce / conv_dw / pools / Resize / conv_cm stem, readers
+one / two / Add / segment output / graph input, bf16, C2f / SPPF / mixed / split-K concatenations; exact staging counts) and
+ConvChannelsLast{,Scaled,Code}Tests, ConvMatrixTests, ConcatSliceConvTests, ConvTests, ConvEpilogueTests, ConvConcatInput{,Code}Tests,
+ActivationPrecisionTests, Conv1dTests: 199 cases): pass on Vulkan by default, with `SHARPLIGHT_CONV_CL_SCALED=1`, with `SHARPLIGHT_CONV_CL_SHARED=0`
+and on CUDA (`SHARPLIGHT_TEST_PROVIDER=cuda`).

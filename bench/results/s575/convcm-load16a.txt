@@ -1,0 +1,50 @@
+# Vulkan fast precision (conv_cm scaled default): before vs LOAD16A weight loads
+## before
+r1 resnet50-v1-12.json b8 - min 1.278 gpu 1.244 rms 0.0008298774304229666 vulkan:0 NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition (DiscreteGpu, 97887 MiB)
+r1 resnet50-v1-12.json b1 - min 0.451 gpu 0.423 rms 0.0007330677718111439 vulkan:0 NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition (DiscreteGpu, 97887 MiB)
+r1 mobilenetv2-12.json b8 - min 0.401 gpu 0.372 rms 0.0026018229821613706 vulkan:0 NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition (DiscreteGpu, 97887 MiB)
+r1 mobilenetv2-12.json b1 - min 0.266 gpu 0.238 rms 0.0026018215959540767 vulkan:0 NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition (DiscreteGpu, 97887 MiB)
+r1 yolov10n.json b1 - min 0.637 gpu 0.609 rms 0.011890403323446746 vulkan:0 NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition (DiscreteGpu, 97887 MiB)
+r1 zoo/convnext-tiny.json b8 - min 1.976 gpu 1.928 rms 0.0007651815341141556 vulkan:0 NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition (DiscreteGpu, 97887 MiB)
+r1 zoo/convnext-tiny.json b1 - min 0.942 gpu 0.913 rms 0.0007696557465823209 vulkan:0 NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition (DiscreteGpu, 97887 MiB)
+## LOAD16A
+r1 resnet50-v1-12.json b8 - min 1.311 gpu 1.275 rms 0.0008298774304229666 vulkan:0 NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition (DiscreteGpu, 97887 MiB)
+r1 resnet50-v1-12.json b1 - min 0.485 gpu 0.456 rms 0.0007330677718111439 vulkan:0 NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition (DiscreteGpu, 97887 MiB)
+r1 mobilenetv2-12.json b8 - min 0.416 gpu 0.388 rms 0.0026018229821613706 vulkan:0 NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition (DiscreteGpu, 97887 MiB)
+r1 mobilenetv2-12.json b1 - min 0.279 gpu 0.251 rms 0.0026018215959540767 vulkan:0 NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition (DiscreteGpu, 97887 MiB)
+r1 yolov10n.json b1 - min 0.665 gpu 0.636 rms 0.011890403323446746 vulkan:0 NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition (DiscreteGpu, 97887 MiB)
+r1 zoo/convnext-tiny.json b8 - min 1.968 gpu 1.928 rms 0.0007651815341141556 vulkan:0 NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition (DiscreteGpu, 97887 MiB)
+r1 zoo/convnext-tiny.json b1 - min 0.945 gpu 0.917 rms 0.0007696557465823209 vulkan:0 NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition (DiscreteGpu, 97887 MiB)
+## before
+r2 resnet50-v1-12.json b8 - min 1.276 gpu 1.247 rms 0.0008298774304229666 vulkan:0 NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition (DiscreteGpu, 97887 MiB)
+r2 resnet50-v1-12.json b1 - min 0.453 gpu 0.423 rms 0.0007330677718111439 vulkan:0 NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition (DiscreteGpu, 97887 MiB)
+r2 mobilenetv2-12.json b8 - min 0.401 gpu 0.374 rms 0.0026018229821613706 vulkan:0 NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition (DiscreteGpu, 97887 MiB)
+r2 mobilenetv2-12.json b1 - min 0.265 gpu 0.238 rms 0.0026018215959540767 vulkan:0 NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition (DiscreteGpu, 97887 MiB)
+r2 yolov10n.json b1 - min 0.637 gpu 0.609 rms 0.011890403323446746 vulkan:0 NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition (DiscreteGpu, 97887 MiB)
+r2 zoo/convnext-tiny.json b8 - min 1.962 gpu 1.928 rms 0.0007651815341141556 vulkan:0 NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition (DiscreteGpu, 97887 MiB)
+r2 zoo/convnext-tiny.json b1 - min 0.943 gpu 0.913 rms 0.0007696557465823209 vulkan:0 NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition (DiscreteGpu, 97887 MiB)
+## LOAD16A
+r2 resnet50-v1-12.json b8 - min 1.312 gpu 1.276 rms 0.0008298774304229666 vulkan:0 NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition (DiscreteGpu, 97887 MiB)
+r2 resnet50-v1-12.json b1 - min 0.483 gpu 0.456 rms 0.0007330677718111439 vulkan:0 NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition (DiscreteGpu, 97887 MiB)
+r2 mobilenetv2-12.json b8 - min 0.416 gpu 0.388 rms 0.0026018229821613706 vulkan:0 NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition (DiscreteGpu, 97887 MiB)
+r2 mobilenetv2-12.json b1 - min 0.279 gpu 0.251 rms 0.0026018215959540767 vulkan:0 NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition (DiscreteGpu, 97887 MiB)
+r2 yolov10n.json b1 - min 0.667 gpu 0.638 rms 0.011890403323446746 vulkan:0 NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition (DiscreteGpu, 97887 MiB)
+r2 zoo/convnext-tiny.json b8 - min 1.986 gpu 1.929 rms 0.0007651815341141556 vulkan:0 NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition (DiscreteGpu, 97887 MiB)
+r2 zoo/convnext-tiny.json b1 - min 0.946 gpu 0.916 rms 0.0007696557465823209 vulkan:0 NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition (DiscreteGpu, 97887 MiB)
+# Vulkan strict precision (split-f16 conv_cm)
+## before
+r1 resnet50-v1-12.json b8 - min 1.881 gpu 1.841 rms 1.054264731630793e-06 vulkan:0 NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition (DiscreteGpu, 97887 MiB)
+r1 resnet50-v1-12.json b1 - min 0.566 gpu 0.538 rms 1.0197265520164218e-06 vulkan:0 NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition (DiscreteGpu, 97887 MiB)
+r1 yolov10n.json b1 - min 0.755 gpu 0.724 rms 1.769682951821278e-05 vulkan:0 NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition (DiscreteGpu, 97887 MiB)
+## LOAD16A
+r1 resnet50-v1-12.json b8 - min 1.893 gpu 1.851 rms 1.054264731630793e-06 vulkan:0 NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition (DiscreteGpu, 97887 MiB)
+r1 resnet50-v1-12.json b1 - min 0.611 gpu 0.583 rms 1.0197265520164218e-06 vulkan:0 NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition (DiscreteGpu, 97887 MiB)
+r1 yolov10n.json b1 - min 0.784 gpu 0.753 rms 1.769682951821278e-05 vulkan:0 NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition (DiscreteGpu, 97887 MiB)
+## before
+r2 resnet50-v1-12.json b8 - min 1.898 gpu 1.85 rms 1.054264731630793e-06 vulkan:0 NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition (DiscreteGpu, 97887 MiB)
+r2 resnet50-v1-12.json b1 - min 0.57 gpu 0.542 rms 1.0197265520164218e-06 vulkan:0 NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition (DiscreteGpu, 97887 MiB)
+r2 yolov10n.json b1 - min 0.755 gpu 0.725 rms 1.769682951821278e-05 vulkan:0 NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition (DiscreteGpu, 97887 MiB)
+## LOAD16A
+r2 resnet50-v1-12.json b8 - min 1.903 gpu 1.861 rms 1.054264731630793e-06 vulkan:0 NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition (DiscreteGpu, 97887 MiB)
+r2 resnet50-v1-12.json b1 - min 0.612 gpu 0.585 rms 1.0197265520164218e-06 vulkan:0 NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition (DiscreteGpu, 97887 MiB)
+r2 yolov10n.json b1 - min 0.782 gpu 0.753 rms 1.769682951821278e-05 vulkan:0 NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition (DiscreteGpu, 97887 MiB)

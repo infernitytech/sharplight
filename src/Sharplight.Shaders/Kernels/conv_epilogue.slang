@@ -16,6 +16,8 @@
 // YS_PS / YS_EN (#567): the items per pixel of ys and the exponent bytes per batch item of ye (defaults O / 8 and O / 8 * HO * WO).
 //        Larger when y's scaled form is a channel range of a concatenation's scaled form (read by scaled conv_cl convolutions): ys
 //        and ye then point at the range's first item and item plane.
+// YS_PLAIN = 1 (with YS, #575): the plain channels-last 16-bit form instead (reduced precision's plain conv_cl readers): items of 8
+//        output channels as f16 (YS_BF16 = 1: bf16), rounded as conv_cl_stage's pack16, without exponent bytes (no `ye` param; YS_EN unused).
 // Call sites: CONV_EPI_AT(v, r, o) is conv_epi of value v, residual element r and output channel o (in scope: the params p).
 #ifndef Y_GAP
 #define Y_GAP 0
@@ -60,7 +62,43 @@
 #ifndef YS_ONLY
 #define YS_ONLY 0
 #endif
-#if YS
+#ifndef YS_PLAIN
+#define YS_PLAIN 0
+#endif
+#ifndef YS_BF16
+#define YS_BF16 0
+#endif
+// YS_FIELD_E: the `ye` params field; YS_ARG_E / YS_PARAM_E: ys_pack's exponent argument / parameter; YS_STORE_E(index, e): one exponent byte.
+#if YS && !YS_PLAIN
+#define YS_FIELD_E uint8_t* ye;
+#define YS_ARG_E , p.ye
+#define YS_PARAM_E , uint8_t* ye
+#define YS_STORE_E(index, e) p.ye[index] = uint8_t(e)
+#else
+#define YS_FIELD_E
+#define YS_ARG_E
+#define YS_PARAM_E
+#define YS_STORE_E(index, e)
+#endif
+#if YS && YS_PLAIN
+// The plain form of one item (conv_cl_stage's pack16 rounding, bit for bit); returns 0 (no exponent).
+uint conv_scaled_item(float v[8], out uint4 packed)
+{
+    uint h[8];
+    [ForceUnroll]
+    for (uint j = 0; j < 8; j++)
+    {
+#if YS_BF16
+        uint u = asuint(v[j]);
+        h[j] = (u + 0x7FFFu + ((u >> 16) & 1u)) >> 16;
+#else
+        h[j] = f32tof16(v[j]);
+#endif
+    }
+    packed = uint4(h[0] | (h[1] << 16), h[2] | (h[3] << 16), h[4] | (h[5] << 16), h[6] | (h[7] << 16));
+    return 0;
+}
+#elif YS
 // Scales the 8 channels of one item by split_scale of their largest magnitude and packs them as f16 (conv_cl_stage's SCALED
 // arithmetic, bit for bit); returns the exponent byte.
 uint conv_scaled_item(float v[8], out uint4 packed)

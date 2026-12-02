@@ -1412,6 +1412,20 @@ internal static class DiagnosticSwitches
     public static bool? ConvChannelsLastScaled { get; } = FeatureToggles.Read("SHARPLIGHT_CONV_CL_SCALED") is { } scaled ? scaled != "0" : null;
 
     /// <summary>
+    /// Whether the channels-last 16-bit input of reduced precision's plain conv_cl convolutions is written once per value (#575,
+    /// benchmarks §311): by the value's producer (conv_cl / conv_cm store or split-K reduce, conv_dw, pool, resize: <c>YS_PLAIN</c>),
+    /// else by the first reader's stage, shared by the value's other readers. <c>SHARPLIGHT_CONV_CL_SHARED=0</c>: every conv stages its
+    /// own input (as before); <c>=stage</c>: shared stagings only; <c>=both</c>: producers store the f32 output too.
+    /// </summary>
+    public static bool ConvChannelsLastShared { get; } = IsNotZero("SHARPLIGHT_CONV_CL_SHARED");
+
+    /// <summary>Whether producers write their plain conv_cl readers' input (see <see cref="ConvChannelsLastShared"/>).</summary>
+    public static bool ConvChannelsLastProducers { get; } = Read("SHARPLIGHT_CONV_CL_SHARED") is not ("0" or "stage");
+
+    /// <summary>Whether a producer whose output only plain conv_cl convolutions read stores the 16-bit form alone (see <see cref="ConvChannelsLastShared"/>).</summary>
+    public static bool ConvChannelsLastSkipF32 { get; } = Read("SHARPLIGHT_CONV_CL_SHARED") is not "both";
+
+    /// <summary>
     /// Whether the scaled channels-last input of conv_cl's scaled form is written once per value (#542, benchmarks §260): by the
     /// conv_cl convolution producing it (its store or split-K reduce, <c>YS</c>), else by the first scaled reader's stage, shared by
     /// the value's other scaled readers. <c>SHARPLIGHT_CONV_CL_SCALED_SHARED=0</c>: every scaled conv stages its own input (as before);
