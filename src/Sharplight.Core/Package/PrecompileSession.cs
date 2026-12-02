@@ -308,8 +308,10 @@ internal sealed class PrecompileSession : IDisposable
     }
 
     /// <summary>
-    /// Whether the package already holds <paramref name="set"/>: everything was served from the stored sets, or a stored set with the same
-    /// descriptor has every entry (portable code is content addressed; device code is regenerated only when entries are missing).
+    /// Whether the package already holds <paramref name="set"/>: everything was served from the stored sets, or the newest stored set
+    /// with the same descriptor has every entry with the same bytes. Keys alone are not enough: portable code is content addressed
+    /// (<c>kernel/&lt;hash&gt;</c>), but device code such as Metal's binary archive or Vulkan's pipeline cache keeps one key whose content
+    /// changes with the session's options, graphs and kernels (#736). Writing a set replaces the stored set with its descriptor id.
     /// </summary>
     private static bool IsStored(CodeSet set, ICompilationCacheStore? stored)
     {
@@ -319,7 +321,8 @@ internal sealed class PrecompileSession : IDisposable
         }
 
         var match = stored?.ArtifactSets.FirstOrDefault(s => ArtifactDescriptor.Id(s.Descriptor) == set.Id);
-        return match is not null && set.Entries.Keys.All(key => match.Entries.TryGet(key, out _));
+        return match is not null
+            && set.Entries.All(entry => match.Entries.TryGet(entry.Key, out var data) && data.Span.SequenceEqual(entry.Value.Span));
     }
 
     private DeviceOptions DeviceOptions(bool includeCache)
