@@ -313,7 +313,7 @@ internal static class OpenAiApi
             Messages = SharplightServerContext.WithSystemPrompt(http, msgs), Tools = tools, ToolChoice = mode, ToolChoiceFunction = fname,
             Sampling = ParseSampling(b, ctx.DefaultSampling(http)),
             MaxTokens = SharplightServerContext.MaxTokens(http, b.Int("max_completion_tokens") ?? b.Int("max_tokens"), 0),
-            IgnoreEos = b.Bool("ignore_eos") ?? false, MinTokens = ParseMinTokens(b),
+            IgnoreEos = b.Bool("ignore_eos") ?? false, SkipSpecialTokens = b.Bool("skip_special_tokens") ?? true, MinTokens = ParseMinTokens(b),
             StopStrings = ParseStop(b), N = ParseN(b, ctx.Options),
             Priority = b.Int("priority") ?? 0, Timeout = ctx.RequestTimeout(http),
             EnableThinking = thinking, ReasoningEffort = b.Str("reasoning_effort"), ResponseFormat = ParseOutputFormat(b),
@@ -596,7 +596,7 @@ internal static class OpenAiApi
         {
             Prompt = prompt, PromptTokens = tokens, Sampling = ParseSampling(b, ctx.DefaultSampling(http)),
             MaxTokens = SharplightServerContext.MaxTokens(http, b.Int("max_tokens"), 16), StopStrings = ParseStop(b), N = ParseN(b, ctx.Options),
-            IgnoreEos = b.Bool("ignore_eos") ?? false, MinTokens = ParseMinTokens(b),
+            IgnoreEos = b.Bool("ignore_eos") ?? false, SkipSpecialTokens = b.Bool("skip_special_tokens") ?? true, MinTokens = ParseMinTokens(b),
             Priority = b.Int("priority") ?? 0, Timeout = ctx.RequestTimeout(http),
             Logprobs = lpCount is > 0, TopLogprobs = Math.Clamp(lpCount ?? 0, 0, 20), ResponseFormat = ParseOutputFormat(b),
             Tenant = SharplightServerContext.TenantOf(http, b.Str("user")), CachePartition = SharplightServerContext.CachePartition(http),

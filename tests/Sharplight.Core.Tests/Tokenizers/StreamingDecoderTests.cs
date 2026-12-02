@@ -50,6 +50,19 @@ public class StreamingDecoderTests
         Assert.Equal("hello", dec.Push(t.Encode("hello")));
     }
 
+    [Fact]
+    public void SkipSpecialRendersTheKeptControlTokens()
+    {
+        var t = TokenizerFactory.Create(TestData.Tiny());
+        int eos = t.TokenId("</s>")!.Value;
+        var keep = SpecialTokenSets.ReferencedBy(t, ["{{ message }}</s>", null, ""]);
+        Assert.Contains(eos, keep);
+        Assert.All(keep, id => Assert.True(t.IsSpecial(id)));
+        Assert.Equal("</s>", new StreamingDecoder(t, skipSpecial: true, keepSpecial: keep).Push(eos));
+        Assert.Equal("", new StreamingDecoder(t, skipSpecial: true, keepSpecial: new HashSet<int>()).Push(eos));
+        Assert.Empty(SpecialTokenSets.ReferencedBy(t, ["no markers here"]));
+    }
+
     /// <summary>
     /// A ▁-vocabulary with a dummy space prefix (TinyLlama's tokenizer.json: Prepend ▁, decoder Strip(' ', start 1)): streamed token by
     /// token the text equals the decode at once apart from the very first space, which the continuation of a prompt keeps (#524).

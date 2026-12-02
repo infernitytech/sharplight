@@ -35,6 +35,11 @@ public sealed class ModelService
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, GrammarConstraint> _constraints = new(StringComparer.Ordinal);
     private const int MaxCachedConstraints = 64;
     private readonly ImagePrompts? _images;
+    private readonly string? _templateSource;
+    /// <summary>Every special token of the vocabulary with its text (built on first use).</summary>
+    private (int Id, string Text)[]? _specialTokens;
+    /// <summary>Special tokens chat outputs keep with <see cref="ChatRequest.SkipSpecialTokens"/> (built on first use).</summary>
+    private IReadOnlySet<int>? _chatProtocolTokens;
 
     /// <summary>The engine requests are submitted to.</summary>
     public InferenceEngine Engine { get; }
@@ -70,6 +75,7 @@ public sealed class ModelService
             _template = new ChatTemplate(src, _bos, Tok(engine.Tokenizer.EosId));
         }
 
+        _templateSource = src;
         _harmony = ChatOutputParser.IsHarmonyTemplate(src);
         _formats = Options.ToolFormats ?? (_harmony ? [ToolCallFormats.Hermes] : ToolCallFormats.ForTemplate(src));
         _reasoningTemplate = src?.Contains("<think>", StringComparison.Ordinal) == true;
@@ -246,6 +252,7 @@ public sealed class ModelService
             StopStrings = r.StopStrings, StopTokenIds = r.StopTokenIds, Priority = r.Priority, Tenant = r.Tenant, CachePartition = r.CachePartition, CacheSalt = r.CacheSalt, Timeout = r.Timeout,
             Logprobs = r.Logprobs, TopLogprobs = r.TopLogprobs, Constraint = BuildConstraint(r, prompt), Diffusion = r.Diffusion,
             ReasoningEffort = ReasoningEffort(r),
+            SkipSpecialTokens = r.SkipSpecialTokens, KeepSpecialTokens = r.SkipSpecialTokens ? KeptSpecialTokens(ChatProtocolTokens, r.StopStrings) : null,
         };
         template = WithImages(template, prompt);
         var parserOptions = new ChatOutputParserOptions
@@ -280,10 +287,31 @@ public sealed class ModelService
             PromptTokens = tokens, Sampling = r.Sampling, MaxTokens = r.MaxTokens, MinTokens = r.MinTokens, StopAtEog = !r.IgnoreEos,
             StopStrings = r.StopStrings, StopTokenIds = r.StopTokenIds, Priority = r.Priority, Tenant = r.Tenant, CachePartition = r.CachePartition, CacheSalt = r.CacheSalt, Timeout = r.Timeout,
             Logprobs = r.Logprobs, TopLogprobs = r.TopLogprobs, Diffusion = r.Diffusion,
+            SkipSpecialTokens = r.SkipSpecialTokens, KeepSpecialTokens = r.SkipSpecialTokens ? KeptSpecialTokens(null, r.StopStrings) : null,
             Constraint = r.ResponseFormat is { } format ? Compile("completion|" + format.CacheKey, b => format.AddTo(b), null) : null,
         };
         return Start(template, r.N, null, cancellationToken);
     }
+
+    // ---- special tokens ---------------------------------------------------------------------------------------------
+
+    /// <summary>
+    /// The control tokens a chat output keeps when it hides special tokens: those the chat template writes (turn, channel and tool-call
+    /// markers, harmony headers) and the output parser's own markers, so <see cref="ChatOutputParser"/> still sees them. A control token
+    /// the template never writes (Gemma 4's image-end <c>&lt;image|&gt;</c>, which only the image processor inserts) is hidden (#677).
+    /// </summary>
+    internal IReadOnlySet<int> ChatProtocolTokens => _chatProtocolTokens ??= ProtocolTokens();
+
+    private IReadOnlySet<int> ProtocolTokens()
+    {
+        var texts = new List<string?> { _templateSource, ChatOutputParserOptions.DefaultReasoningStart, ChatOutputParserOptions.DefaultReasoningEnd };
+        texts.AddRange(_formats.SelectMany(f => new[] { f.StartMarker, f.EndMarker }));
+        return KeptSpecialTokens(null, texts) ?? new HashSet<int>();
+    }
+
+    /// <summary><paramref name="baseSet"/> plus the special tokens whose text occurs in one of <paramref name="texts"/> (e.g. stop strings).</summary>
+    private IReadOnlySet<int>? KeptSpecialTokens(IReadOnlySet<int>? baseSet, IReadOnlyList<string?> texts)
+        => texts.All(string.IsNullOrEmpty) ? baseSet : SpecialTokenSets.Referenced(_specialTokens ??= SpecialTokenSets.Of(Tokenizer), baseSet, texts);
 
     // ---- structured output ------------------------------------------------------------------------------------------
 

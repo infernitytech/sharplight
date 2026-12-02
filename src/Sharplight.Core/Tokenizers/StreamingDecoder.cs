@@ -11,23 +11,29 @@ public sealed class StreamingDecoder
 {
     private readonly ITokenizer _tokenizer;
     private readonly bool _skipSpecial;
+    private readonly IReadOnlySet<int>? _keepSpecial;
     private readonly Decoder _decoder = new UTF8Encoding(false, false).GetDecoder();
     private char[] _chars = new char[64];
 
     /// <summary>Creates a decoder for one generation stream.</summary>
     /// <param name="tokenizer">Supplies the bytes of each token.</param>
     /// <param name="skipSpecial">Drop control and unknown tokens instead of rendering their text.</param>
+    /// <param name="keepSpecial">
+    /// With <paramref name="skipSpecial"/>: special tokens that are rendered anyway, e.g. the reasoning and tool-call markers an output parser
+    /// reads (<see cref="SpecialTokenSets.ReferencedBy"/>). Null keeps none.
+    /// </param>
     /// <exception cref="ArgumentNullException"><paramref name="tokenizer"/> is null.</exception>
-    public StreamingDecoder(ITokenizer tokenizer, bool skipSpecial = false)
+    public StreamingDecoder(ITokenizer tokenizer, bool skipSpecial = false, IReadOnlySet<int>? keepSpecial = null)
     {
         _tokenizer = tokenizer ?? throw new ArgumentNullException(nameof(tokenizer));
         _skipSpecial = skipSpecial;
+        _keepSpecial = keepSpecial;
     }
 
     /// <summary>Adds a token and returns any newly completed text (possibly empty).</summary>
     public string Push(int id)
     {
-        if (_skipSpecial && _tokenizer.IsSpecial(id))
+        if (_skipSpecial && _tokenizer.IsSpecial(id) && _keepSpecial?.Contains(id) != true)
         {
             return "";
         }

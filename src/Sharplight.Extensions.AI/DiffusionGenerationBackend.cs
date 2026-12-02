@@ -1,5 +1,6 @@
 using System.Runtime.CompilerServices;
 using Sharplight.Llm;
+using Sharplight.Tokenizers;
 
 namespace Sharplight.Extensions.AI;
 
@@ -16,6 +17,7 @@ public sealed class DiffusionGenerationBackend : ITextGenerationBackend
     private readonly bool _ownsModel;
     private readonly SemaphoreSlim _gate = new(1, 1);
     private DiffusionGenerator? _generator;
+    private ChatSpecialTokens? _specialTokens;
     private int _disposed;
 
     /// <summary>Wraps <paramref name="model"/>; <paramref name="ownsModel"/> disposes it with the backend.</summary>
@@ -87,14 +89,15 @@ public sealed class DiffusionGenerationBackend : ITextGenerationBackend
             throw new InvalidOperationException($"The prompt ({prompt.Length} tokens) does not fit the context ({generator.ContextLength}).");
         }
 
-        var options = request.Options with { MaxNewTokens = Math.Min(request.Options.MaxNewTokens, generator.ContextLength - prompt.Length) };
+        var options = (_specialTokens ??= new ChatSpecialTokens(tokenizer, _model.ChatTemplate)).Apply(request.Options) with { MaxNewTokens = Math.Min(request.Options.MaxNewTokens, generator.ContextLength - prompt.Length) };
         var ids = generator.Generate(prompt, options, _ => ct.ThrowIfCancellationRequested());
         bool cut = ids.Length < options.MaxNewTokens;
         result.PromptTokens = prompt.Length;
         // A span cut at an end-of-generation token counts that token, as the autoregressive backend does.
         result.GeneratedTokens = ids.Length + (cut ? 1 : 0);
         result.ReachedTokenLimit = !cut;
-        return tokenizer.Decode(ids);
+        var decoder = new StreamingDecoder(tokenizer, options.SkipSpecialTokens, options.KeepSpecialTokens);
+        return decoder.Push(ids) + decoder.Flush();
     }
 
     /// <summary>Disposes the generator (and the model when owned); waits for a running generation to finish.</summary>
