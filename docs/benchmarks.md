@@ -34254,3 +34254,64 @@ Qwen3-8B-FP8 34.1 against 9.5 ms at 16 streams, Llama-3.1-8B 142.5 against 33.7 
 | #1025 | vLLM baseline on Ada (RTX 4090, fedora-ws): §234's tables plus Qwen3-30B-A3B | gpu, ada |
 
 Kernel issues are to come out of #1021 / #1025's profiles, named by kernel and shape rather than by model.
+
+## 330. Block-scaled activations of GELU outputs under fast matrix precision, written by the producing GEMM (#835, follow-up of §303): convnext-tiny b8 2.383 → 2.307 ms (-3.2 %), vit-base b8 4.426 → 4.332 ms (-2.1 %), error at TF32's level; strict convnext-tiny b8 3.892 → 3.845 ms (RTX 4090, CUDA) (2026-12-02)
+
+Issue #835. §303 removed the split pass of GELU outputs under strict precision on CUDA; fast matrix precision (`MatrixPrecision.Fast`,
+the single-product GEMM, `SPLIT_PARTS 1`) still ran `split_rows` / `split_rows_narrow` for them.
+
+What changed:
+
+- **Block-scaled rows** (`ActivationCode.ScaledF16Blocks`, common.slang `SCALED_BLOCK_ROW_BYTES`): §303's block-split form without the lo
+  halves (per row K hi halves, then K / 32 f32 inverse block scales padded to 16 bytes). The producing single-product gemm_cm2 store and
+  `splitk_reduce` write them (`Y_SPLIT` with `Y_SPLIT_PARTS 1`, the hi words only; same 32-value blocks as §303), `split_blocks` with
+  `SPLIT_PARTS 1` covers the other row counts.
+- **The reader** (`X_BLOCKS` with `SPLIT_PARTS 1`): the fast GEMM's 64-value, double-buffered K steps accumulate straight into the f32
+  accumulators, so each 32-value block's two 16-value slices now sum from zero in a slice accumulator `t`, which is added to the
+  accumulators times the rows' inverse block scales (`XB_ACC_ADD`, shared with the strict form). The scales are staged per buffer and
+  block (`gXS[GNBUF][GBK / 32][GBM]`) by the thread loading each block's first 8 values. Keeping one scale per row and only rescaling the
+  accumulators between blocks (no `t`) was rejected: a zero block's scale is 2^126, so the rescale overflows f32.
+- **Store cost, also for the strict form**: the register store (`Y_SPLIT`) reloaded the epilogue's bias for every row (the block stores in
+  between may alias it), 4 µs of a 45 µs [384→1536] GELU GEMM at 1568 rows; the bias columns are now loaded once (`ysa`). The split-K
+  reduction with `Y_SPLIT` takes four columns per thread (8 lanes per block, three exchanges, 8-byte stores): one column per thread cost
+  9.0 against 6.4 µs for the f32 reduction of [768→3072] at 392 rows.
+- Switches: `SHARPLIGHT_GEMM_SCALED_COPY=0` restores the pass under fast precision only, `SHARPLIGHT_GEMM_SPLIT_COPY=0` both.
+
+Accuracy: `GemmSplitCopyTests.FastChainErrorLikeTf32` (two chained f32-weight matmuls with a bias + ReLU epilogue against f64; store,
+split-K, 32- and 64-value reader steps, matvec rows, hidden rows spanning 2^±20): relative RMS 3.2-3.7e-4, equal to three digits to the
+chain with TF32-rounded inputs and hidden rows. OnnxBench fast-precision parity against ORT (rms): convnext-tiny b8 7.49e-4 → 8.26e-4,
+vit-base b8 4.83e-4 → 4.44e-4 (other rounding of the same 11 bits). Strict outputs are unchanged (convnext 3.354786e-6, vit 1.082826e-6
+before and after).
+
+### 330.1 Models
+
+`bench/results/s835/ab.sh 3` (OnnxBench CUDA, base = origin/main 6425b55f, 60 runs / 6 s, three alternated rounds; GPU-timestamp
+minima in ms; RTX 4090, shared with the desktop, so the clock moves between runs):
+
+| model | precision | base | #835 |
+|---|---|---|---|
+| convnext-tiny b8 | fast | 2.383-2.553 | 2.307-2.315 |
+| vit-base-patch16-224 b8 | fast | 4.426-4.648 | 4.332-4.335 |
+| convnext-tiny b8 | strict | 3.892-3.991 | 3.845-3.849 |
+| vit-base-patch16-224 b8 | strict | 9.404-9.460 | 9.421-9.423 |
+
+Per-kernel minima, convnext-tiny b8 fast (`onoff.sh` / `cmp.py`, `--profile` runs at a lower clock than the timing runs; µs, on → off =
+`SHARPLIGHT_GEMM_SCALED_COPY=0`, `bench/results/s835/profile-convnext-b8-on-off.txt`):
+
+| launch | on | off |
+|---|---|---|
+| producers [384→1536] / [96→384] / [192→768] + GELU | 46.1 / 63.2 / 49.4 | 45.1 / 61.4 / 47.1 |
+| [768→3072] + GELU split-k reduce | 7.1 | 6.1 |
+| readers [1536→384] / [384→96] / [768→192] / [3072→768] | 38.9 / 37.9 / 37.9 / 38.9 | 35.9 / 39.8 / 35.8 / 37.9 |
+| split passes [1536→384] / [384→96] / [768→192] / [3072→768] | — | 6.1 / 17.2 / 11.2 / 4.1 |
+
+The passes cost ~150 µs per batch-8 run; the readers' block scaling (a slice accumulator and one multiply-add per accumulator element
+per 32 values) gives back ~40 µs, the producers ~15 µs. One scale per 64 values (one multiply-add per K step) took 1 µs off the
+[1536→384] reader in a timing-only experiment; the producer would need a maximum across two warps for it, not done.
+
+### 330.2 Tests
+
+`GemmSplitCopyTests` (16 cases, CUDA and Vulkan), `GemmSplitCopyCodeTests` (NVRTC: the fast form writes and reads the block-scaled rows,
+SPIR-V keeps the pass); `SplitHalfGemmTests`, `MatMulEpilogueTests`, `NormSplitCopyTests`, `MatMulTests`, `FusionTests`, `SplitKVariantTests`,
+`RowOpTests` on CUDA: 620 / 1 failed / 27 skipped, the failure (`MatMulTests.FewRowsExactActivations` q6_k T = 8, |d| at its tolerance)
+fails the same way on origin/main (#1036). Raw data: `bench/results/s835/`.

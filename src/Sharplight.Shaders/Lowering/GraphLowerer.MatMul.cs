@@ -1025,10 +1025,11 @@ public sealed partial class GraphLowerer
         }
 
         // x written as block-split rows by its producing split-f16 GEMM (#429): read with per-block scales (also by the split-K partials).
-        var code = p.Macros.ContainsKey("SPLIT_PARTS") ? ActivationCode.ScaledF16 : ActivationCode.SplitF16;
-        if (code == ActivationCode.SplitF16 && ReadsBlockSplit(p))
+        bool fast = p.Macros.ContainsKey("SPLIT_PARTS");
+        var code = fast ? ActivationCode.ScaledF16 : ActivationCode.SplitF16;
+        if (ReadsBlockSplit(p))
         {
-            code = ActivationCode.SplitF16Blocks;
+            code = BlockCodeOf(fast);
             p.Macros["X_BLOCKS"] = "1";
         }
 
@@ -1044,8 +1045,8 @@ public sealed partial class GraphLowerer
         List<KernelVariant> variants;
         if (blockStore is { } store)
         {
-            variants = [.. Gemm2Variants(p, BlockSplitStore.With(p.Macros, 1), b => gemmRows(b) && !store.SplitOnly(), compile),
-                        .. Gemm2Variants(p, BlockSplitStore.With(p.Macros, 2), b => gemmRows(b) && store.SplitOnly(), compile)];
+            variants = [.. Gemm2Variants(p, store.With(p.Macros, 1), b => gemmRows(b) && !store.SplitOnly(), compile),
+                        .. Gemm2Variants(p, store.With(p.Macros, 2), b => gemmRows(b) && store.SplitOnly(), compile)];
         }
         else
         {
@@ -1581,11 +1582,11 @@ public sealed partial class GraphLowerer
         var reduceVariants = blockStore is { } store
             ? splits.SelectMany(split => new[]
             {
-                // The reduction also writes the output's block-split rows (#429; Y_SPLIT 2: those only).
+                // The reduction also writes the output's block-split rows (#429; Y_SPLIT 2: those only), four columns per thread.
                 new KernelVariant(b => p.RowCount(b) > MatvecMaxRows && p.Split(b) == split && notMulti(b) && !store.SplitOnly(),
-                    Reduce(BlockSplitStore.With(splitMacros(split), 1)), b => new Grid(Grid.Div(p.RowCount(b) * N, 256))),
+                    Reduce(store.With(splitMacros(split), 1)), b => new Grid(Grid.Div(p.RowCount(b) * N / 4, 256))),
                 new KernelVariant(b => p.RowCount(b) > MatvecMaxRows && p.Split(b) == split && notMulti(b) && store.SplitOnly(),
-                    Reduce(BlockSplitStore.With(splitMacros(split), 2)), b => new Grid(Grid.Div(p.RowCount(b) * N, 256))),
+                    Reduce(store.With(splitMacros(split), 2)), b => new Grid(Grid.Div(p.RowCount(b) * N / 4, 256))),
             })
             : splits.Select(split => new KernelVariant(b => p.RowCount(b) > MatvecMaxRows && p.Split(b) == split && notMulti(b),
                 Reduce(splitMacros(split)), b => new Grid(Grid.Div(p.RowCount(b) * N, 256))));
