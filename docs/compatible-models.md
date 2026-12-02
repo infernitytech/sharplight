@@ -231,6 +231,7 @@ In all, 1,080 of 1,138 GGUF files across 88 repositories and 49 of 72 Hub checkp
 | PaliGemma 3B mix 224 | fal/paligemma-3b-mix-224 (ungated copy of google/paligemma-3b-mix-224) | safetensors (F32) | CPU, Vulkan, CUDA | greedy tokens identical to transformers with token_type_ids on the test image, caption and VQA prompts (f32 on the CPU; a bf16 copy on CPU, Vulkan and CUDA); tiny PaliGemma vs transformers | f32 files plus the split embedding do not fit a 24 GB GPU next to a desktop (a bf16 copy does); PaliGemma 2 (#148) and google/paligemma-3b-pt-224 (loads, section 1.2) have no entry | 2026-11-27 |
 | PaddleOCR-VL 1.6, Unlimited-OCR | PaddlePaddle/PaddleOCR-VL-1.6, baidu/Unlimited-OCR | safetensors | CPU | Loads | | 2026-11-15 |
 | GLM-OCR | zai-org/GLM-OCR | safetensors | CPU, Vulkan | greedy text and the formula and table tasks identical to transformers (CPU, Vulkan, .slm), ITextRecognizer | OCR prompts "Text Recognition:", "Formula Recognition:", "Table Recognition:"; no multi-token prediction | 2026-11-18 |
+| GOT-OCR 2.0 | stepfun-ai/GOT-OCR-2.0-hf | safetensors | CPU | greedy text of plain OCR and format identical to transformers (CPU, .slm), ITextRecognizer | SAM ViT-B tower + Qwen2 decoder; OCR queries "OCR:" and "OCR with format:"; single 1024 px view, no crop_to_patches | 2026-12-02 |
 <!-- verified-catalog:end -->
 
 ### 1.4 Diffusion language models
