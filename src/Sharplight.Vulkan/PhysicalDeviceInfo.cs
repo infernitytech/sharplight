@@ -366,7 +366,7 @@ internal sealed unsafe class PhysicalDeviceInfo
             feats.Add(DeviceFeatures.SubgroupSumTree);
             // Measured there only too (#517, benchmarks §287).
             feats.Add(DeviceFeatures.AlignedVectorLoads);
-            // And the register split of 16-column chunked scan state plans (#556, benchmarks §307).
+            // And the register split of 16-column chunked scan state plans (#556, benchmarks §308).
             feats.Add(DeviceFeatures.NarrowStateRegisterSplit);
         }
 

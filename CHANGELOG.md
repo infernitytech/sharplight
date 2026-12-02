@@ -50,7 +50,17 @@ Mistral Large 4's DSpark drafter in Mistral's own form (#814, docs/model-support
 DSpark drafters with Mistral Large 4's backbone (#740, docs/model-support.md `dflash` row): llama.cpp `dflash` GGUFs with
   `attention.kv_lora_rank` (`conversion/mistral4.py --dspark`) load as the `draft` source: latent-attention stages (`LatentAttention`, absorbed,
   one latent cache per layer, non-causal), interleaved rope with YaRN, the anchor-widened sliding window, the gated Markov head and the
-  soft cap before the Markov bias. DeepSeek-V4 / V4.1 drafters (`hyper_connection.count`) are still rejected (#813).
+  soft cap before the Markov bias.
+
+DSpark drafters with DeepSeek-V4 / V4.1 backbones (#813, docs/model-support.md `dflash` row): llama.cpp `dflash` GGUFs with
+  `hyper_connection.count` (`conversion/deepseek41.py`, `DeepseekV4DSparkModel`) load as the `draft` source: hyper-connection streams
+  (Sinkhorn mixing; V4.1 single-pass), DeepSeek-V4 attention with one K = V cache row per position, sinks and grouped output, routed experts
+  with a shared expert and clamped SwiGLU, the plain Markov head and the confidence head. Block drafters with DSpark's block-uniform window
+  now keep the anchor's window when they draft fewer rows than the trained block (`WellKnown.DraftBlockWindowRows`).
+
+Per-row sliding windows for DSpark's DeepSeek-V4 drafter (#888): bidirectional `CachedAttention` takes `row_window` (the window counts back
+  from each row's own position, later rows of its run stay visible: llama.cpp's standard sliding-window mask of a non-causal batch) on the CPU,
+  CUDA, Vulkan and Metal; V4 drafters use it instead of the anchor's block-uniform window, which V4.1 keeps.
 
 Metal free memory without opening the GPU (#684): `MetalProvider.QueryMemory` reports the GPU's working set less this process's allocations,
   bounded by the Mac's free memory (`vm_stat`'s free + inactive + purgeable pages). So hosting's fit planning (`FitMemoryMode.Available`) and the

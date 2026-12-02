@@ -30,7 +30,7 @@ public sealed partial class GraphLowerer
     /// share units better) wins. RTX 4090, T = 2048, CUDA state pass µs at 16 x 8 / 32 x 8 / 32 x 4: 140 / 212 / 256 (granite-4.0-h-350m,
     /// 96 / 48 workgroups), 220 / 199 / 245 (granite-4.0-h-tiny, 192 / 96), 203 / 272 / 331 (Qwen3.5-0.8B; benchmarks §229; one part 16 x 8 over 32 x 8 -20 ... -38 %).
     /// RTX PRO 4500 (82 SMs, benchmarks §256), T = 2048: 350m 261 / 180 / 212 (32 x 8 fits), Qwen3.5-0.8B 302 / 285 / 350.
-    /// RTX PRO 6000 (188 SMs, benchmarks §307), T = 2048, CUDA: 350m 159 / 217 / 254, tiny 320 / 218 / 256 (32 x 8 fits), Qwen3.5-0.8B 236 / 270 / 362,
+    /// RTX PRO 6000 (188 SMs, benchmarks §308), T = 2048, CUDA: 350m 159 / 217 / 254, tiny 320 / 218 / 256 (32 x 8 fits), Qwen3.5-0.8B 236 / 270 / 362,
     /// Qwen3.6-35B-A3B 379 / 286 / 370; Vulkan picks the same plans.
     /// </summary>
     private static readonly int[] s_deltaChunkFitColumns = [16, 32];
@@ -310,7 +310,7 @@ public sealed partial class GraphLowerer
     /// Vulkan devices whose fragments have the MMA layout (verified by the kernel), for two parts from 32 columns (state pass -7 ... -15 %; with 16
     /// columns the SSD pass is 5-35 % slower than with the staged form on the RTX 4090, one part is equal or slower, benchmarks §229), and with
     /// 16 columns on devices with <see cref="DeviceFeatures.NarrowStateRegisterSplit"/> (RTX PRO 6000 Blackwell: SSD -10 ... -15 %, delta rule
-    /// -4 ... -6 %, benchmarks §307).
+    /// -4 ... -6 %, benchmarks §308).
     /// </summary>
     private bool VulkanStateRegisterSplit(int parts, int columns)
         => _opt.Target == ShaderTarget.SpirV && _opt.Has(DeviceFeatures.MatrixMmaLayout) && parts == 2
@@ -362,7 +362,7 @@ public sealed partial class GraphLowerer
         // RTX PRO 4500 (82 units, benchmarks §224): granite-4.0-h-350m (48 x 1 workgroups) and -tiny (48 x 2) 3 segments of 32 x 4;
         // RTX 4090 (128 units, §229; Vulkan the same, §224.1): 350m two segments of 32 x 8, tiny unsegmented 32 x 8. RTX PRO 4500 measured in §256: the
         // 3 x 32 x 4 choice is the best of S = 1..4 x (32 x 4, 32 x 8, 16 x 8) for both models at T = 2048 and 8192.
-        // RTX PRO 6000 (188 units, §307, CUDA and Vulkan): 350m 3 x 32 x 8, tiny 3 x 32 x 4, again the best of the twelve at T = 2048 and 8192.
+        // RTX PRO 6000 (188 units, §308, CUDA and Vulkan): 350m 3 x 32 x 8, tiny 3 x 32 x 4, again the best of the twelve at T = 2048 and 8192.
         long units = _opt.ComputeUnits;
         double Pass(int cols, int thr, int segs)
         {
@@ -400,7 +400,7 @@ public sealed partial class GraphLowerer
     /// Workgroups of the SSD form's <c>delta_chunk_prep</c> below which it takes fewer heads per workgroup: about the compute units
     /// (three fifths: 64 workgroups beat 128 on the 82 units of the RTX PRO 4500 and lose on the RTX 4090's 128, benchmarks §229;
     /// RTX PRO 4500: 12 heads at T = 1024 and 24 at 2048 are the best of 6-48, §256; RTX PRO 6000, 188 units: 128 workgroups of 12 heads beat
-    /// 256 of 6 at T = 2048 by 13-15 % on CUDA and tie on Vulkan, §307, which three quarters (141) had refused).
+    /// 256 of 6 at T = 2048 by 13-15 % on CUDA and tie on Vulkan, §308, which three quarters (141) had refused).
     /// </summary>
     private long SsdPrepMinWorkgroups => _opt.ComputeUnits > 0 ? _opt.ComputeUnits * 3L / 5 : 64;
 

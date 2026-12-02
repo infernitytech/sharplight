@@ -103,6 +103,12 @@ internal static class VisionTowerGraph
                 layout = b.Input(VisionParameters.LayoutInput, InputRole.Other, DataType.I32, new Shape(Dim.Sym(VisionParameters.OutputSymbol)));
             }
 
+            if (b.HasWeight("vision.patch_input_norm.weight"))
+            {
+                // Gemma 4 unified (gemma4uv): a norm of the flattened pixel patches before the patch embedding.
+                patches = Norm(b, p, patches, "vision.patch_input_norm");
+            }
+
             x = b.Linear(patches, "vision.patch_embed.weight", "vision.patch_embed.bias", "patch_embed");
             if (b.HasWeight("vision.patch_norm.weight"))
             {
@@ -254,7 +260,7 @@ internal static class VisionTowerGraph
     /// <summary>
     /// Gemma 4's output: the m×m patches of every merge unit averaged and scaled by √hidden, standardized (<c>vision.std_bias</c>, <c>vision.std_scale</c>),
     /// RMS-normed without weight and projected (<c>vision.merger.out.weight</c>, no bias). Gemma 3's: the plain average, RMS-normed with
-    /// <c>vision.merger.pool_norm.weight</c> and projected.
+    /// <c>vision.merger.pool_norm.weight</c> and projected. Gemma 4 unified's (merge size 1, plain mean): every patch row RMS-normed without weight and projected.
     /// </summary>
     private static Value PooledOutput(GraphBuilder b, VisionParameters p, Value x)
     {
@@ -267,7 +273,8 @@ internal static class VisionTowerGraph
         }
 
         float scale = p.PoolScale == VisionParameters.MeanPoolScale ? 1f / p.MergeUnit : MathF.Sqrt(H) / p.MergeUnit;
-        var pooled = b.Scale(sum, scale, 0f, "pooled");
+        // One patch per unit and the plain mean (Gemma 4 unified, merge size 1): the rows as they are.
+        var pooled = scale == 1f ? sum : b.Scale(sum, scale, 0f, "pooled");
         if (p.Standardize)
         {
             pooled = b.Mul(b.Sub(pooled, b.Weight("vision.std_bias")), b.Weight("vision.std_scale"), "standardized");

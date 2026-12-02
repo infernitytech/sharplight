@@ -14,8 +14,8 @@ namespace Sharplight.Vision.Tests;
 /// <c>process_audio_batch</c> — by <c>minicpmo_audio_remote_check.py</c>: 1.8e-5 / 4.3e-5 of 7 / 15). Assets in <c>~/models/gguf/MiniCPM-o-4_5/</c>:
 /// the GGUF, 16 kHz float wavs and <c>reference/&lt;name&gt;.{audio.f32,mel.f32,json}</c> (docs/model-support.md section 7). The 3-s clip is one window;
 /// the 32-s concatenation is two (a full window and 235 frames: odd, so the zero padding the reference batches with reaches the last second's rows).
-/// Measured on the CPU (#171): 5.4e-5 of 7 and 1.2e-4 of 15 (the CPU case allows 1e-4 of the peak); the GPU case (1e-2, f16 GEMMs over 24 layers) is
-/// unmeasured so far.
+/// Measured on the CPU (#171): 5.4e-5 of 7 and 1.2e-4 of 15 (the CPU case allows 1e-4 of the peak). The GPU case (1e-2, f16 GEMMs over 24 layers) on
+/// CUDA (RTX PRO 4500 Blackwell, #778): 8.8e-3 of 7 and 2.2e-2 of 15 (rms 5.7e-4 / 4.9e-4); Vulkan: #886, Metal: #887.
 /// </summary>
 public class MiniCpmoAudioTowerTests
 {
@@ -115,7 +115,8 @@ public class MiniCpmoAudioTowerTests
     /// <c>MiniCpmVResamplerHfMapping</c> maps onto the same tower. <c>~/models/hf/MiniCPM-o-2_6-audio</c>: config.json, a model.safetensors holding just
     /// those tensors (byte ranges of the release's shard 4, ~650 MB), the 4.5 test wavs and <c>reference/</c> from <c>minicpmo_audio_reference.py</c> on that
     /// folder (itself 8.6e-6 of 10.5 / 7.8e-5 of 30 from openbmb's remote code, <c>minicpmo_audio_remote_check.py</c>). The tower is built from the mapping's
-    /// audio part alone, as the full checkpoint is 17 GB.
+    /// audio part alone, as the full checkpoint is 17 GB. GPU on CUDA (RTX PRO 4500 Blackwell, #778): 7.8e-3 of 10.5 and 5.5e-2 of 30 (rms 4.8e-4 /
+    /// 9.5e-4).
     /// </summary>
     [Theory]
     [InlineData("assistant_male_voice-16k", false)]
