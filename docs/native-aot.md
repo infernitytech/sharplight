@@ -114,7 +114,8 @@ On Arm64 nothing needs to be set (#707). ILC 11.0.0's code for each check, read 
 | `armv8.2-a,dotprod`, `armv8.4-a`, `apple-m1` | yes | yes | yes | no |
 
 `dotprod` and `rdma` are in ILC's optimistic sets on Arm64, so at the default baseline `Dp.IsSupported` is a test of the flag read at
-startup and the `sdot` code behind it is compiled: the `neondot` kernels run wherever the CPU has dot products, and the library still
+startup and the `sdot` code behind it is compiled (also in the CLI's own linux-arm64 publish: `CpuIsa.IsSupported(NeonDot)` is the
+`neon` constant and a test of that flag): the `neondot` kernels run wherever the CPU has dot products, and the library still
 loads on armv8.0 cores without them (Cortex-A53 / A72, e.g. a Raspberry Pi 4), which then run the `neon` tier. The kernels test
 `Dp.IsSupported` once per matmul dispatch next to a static field (`CpuIsa.UseNeonDot`), so a compile-time true would save nothing
 measurable; a higher baseline would only cost those CPUs. `Sharplight.Cpu.targets` therefore sets nothing for `*-arm64` (osx-arm64 is
