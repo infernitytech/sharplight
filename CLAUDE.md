@@ -1038,6 +1038,8 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   on those OSes, `C_API_LIB=<package>/lib` tests a package instead of publishing). Distribution (#665, c-api.md "Distribution"): `c-api.yml`
   builds each RID on its runner, `packaging/c-api/package.sh` lays out `sharplight-c-<version>-<rid>` and refuses unlisted publish files (add a
   new native dependency there), `packaging/c-api/Sharplight.Native.Package.csproj` packs the NuGet `Sharplight.Native` (not in the solution);
+  first CI run (#696): Linux floor glibc 2.38 (`fmod` / `fmodf`; `GLIBC_MAX`, set it higher for a local Fedora package), Windows' import library comes
+  from `bin/.../native/` via the csproj's `PublishImportLibrary`, Slang's `libslang-glslang.dylib` is a Mach-O bundle; passing package steps put their report into the `aot-step` notice;
   samples in `samples/c-api` (C, Rust without crates);
   on fedora-blackwell set `VK_DRIVER_FILES=.../lvp_icd.x86_64.json` unless the session has the GPU (Vulkan sees it regardless of CUDA's mask).
   No ICU (#646, docs/native-aot.md "Globalization (ICU)"): `string.Normalize` is a silent no-op under `InvariantGlobalization`; normalize
