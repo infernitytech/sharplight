@@ -96,6 +96,11 @@ public sealed class LatentDiffusionAdapter : IModelAdapter
             throw new NotSupportedException($"The ControlNet is a FLUX.1 ControlNet, not one for {src.Get(CanonicalKeys.Name, src.Architecture)} (a UNet model).");
         }
 
+        if (Sd3ControlNetHyperParameters.IsPresent(src))
+        {
+            throw new NotSupportedException($"The ControlNet is an SD3 ControlNet, not one for {src.Get(CanonicalKeys.Name, src.Architecture)} (a UNet model).");
+        }
+
         if (ControlNetHyperParameters.IsPresent(src))
         {
             var control = ControlNetHyperParameters.Read(src);
