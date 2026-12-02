@@ -23063,6 +23063,222 @@
       ]
     },
     {
+      "id": "dpt-swinv2-tiny-256",
+      "name": "DPT Swin-v2-Tiny 256 (MiDaS 3.1)",
+      "kind": "depth-estimation",
+      "family": "DPT",
+      "architecture": "dpt_depth",
+      "level": "verified",
+      "license": "mit",
+      "gated": false,
+      "publisher": {
+        "name": "Intel Labs (DPT / MiDaS)",
+        "countryOfOrigin": "US",
+        "url": "https://github.com/isl-org/DPT"
+      },
+      "tags": [],
+      "variants": [
+        {
+          "id": "f32-safetensors",
+          "label": "F32 safetensors",
+          "format": "safetensors",
+          "quantization": "F32",
+          "recommended": true,
+          "memoryBytes": 590978191,
+          "companions": [],
+          "repository": "Intel/dpt-swinv2-tiny-256",
+          "revision": "f7f350e1a10a5ea58671b68ab5f49dc18ec00483",
+          "include": [
+            "config.json",
+            "model.safetensors",
+            "preprocessor_config.json"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "config.json",
+              "size": 3723,
+              "gitOid": "7e29ae06a1212bca54ab6f10a6ffab1dc3de3e6a"
+            },
+            {
+              "path": "model.safetensors",
+              "size": 163760876,
+              "sha256": "b11e8b50dee40e953a1c38c9d9330e3bf5512247389b87b74d0c47c263b64983"
+            },
+            {
+              "path": "preprocessor_config.json",
+              "size": 425,
+              "gitOid": "ce58f4a5f0165c26a0970a486b868200f87f4f13"
+            }
+          ]
+        }
+      ],
+      "companions": [],
+      "verification": {
+        "reference": "transformers",
+        "summary": "depth map 2.4e-4 (CPU)",
+        "providers": [
+          "CPU"
+        ],
+        "date": "2026-12-02",
+        "tests": []
+      },
+      "notes": "Swin-v2-T backbone (no reassemble stage); fixed 256 px canvas; relative inverse depth",
+      "doc": [
+        {
+          "section": "5",
+          "cells": {
+            "repositories": "Intel/dpt-swinv2-tiny-256",
+            "task": "depth"
+          }
+        }
+      ]
+    },
+    {
+      "id": "dpt-swinv2-base-384",
+      "name": "DPT Swin-v2-Base 384 (MiDaS 3.1)",
+      "kind": "depth-estimation",
+      "family": "DPT",
+      "architecture": "dpt_depth",
+      "level": "verified",
+      "license": "mit",
+      "gated": false,
+      "publisher": {
+        "name": "Intel Labs (DPT / MiDaS)",
+        "countryOfOrigin": "US",
+        "url": "https://github.com/isl-org/DPT"
+      },
+      "tags": [],
+      "variants": [
+        {
+          "id": "f32-safetensors",
+          "label": "F32 safetensors",
+          "format": "safetensors",
+          "quantization": "F32",
+          "recommended": true,
+          "memoryBytes": 868950882,
+          "companions": [],
+          "repository": "Intel/dpt-swinv2-base-384",
+          "revision": "eeea6391bff1ac346bf260290c26cc9e0cd04b50",
+          "include": [
+            "config.json",
+            "model.safetensors",
+            "preprocessor_config.json"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "config.json",
+              "size": 3731,
+              "gitOid": "b0fee96148b8e6ab76c9858055d272318d907c44"
+            },
+            {
+              "path": "model.safetensors",
+              "size": 405476260,
+              "sha256": "368ec4d87b8be9fb6664d6d5f16ecfd6df65870319a86d631b197bee148f0361"
+            },
+            {
+              "path": "preprocessor_config.json",
+              "size": 425,
+              "gitOid": "79a11ba0a794c93e4c9c94508b51cb3275652cc7"
+            }
+          ]
+        }
+      ],
+      "companions": [],
+      "verification": {
+        "reference": "transformers",
+        "summary": "depth map 4.5e-4 (CPU)",
+        "providers": [
+          "CPU"
+        ],
+        "date": "2026-12-02",
+        "tests": []
+      },
+      "notes": "Swin-v2-B backbone (no reassemble stage); fixed 384 px canvas; relative inverse depth",
+      "doc": [
+        {
+          "section": "5",
+          "cells": {
+            "repositories": "Intel/dpt-swinv2-base-384",
+            "task": "depth"
+          }
+        }
+      ]
+    },
+    {
+      "id": "dpt-swinv2-large-384",
+      "name": "DPT Swin-v2-Large 384 (MiDaS 3.1)",
+      "kind": "depth-estimation",
+      "family": "DPT",
+      "architecture": "dpt_depth",
+      "level": "verified",
+      "license": "mit",
+      "gated": false,
+      "publisher": {
+        "name": "Intel Labs (DPT / MiDaS)",
+        "countryOfOrigin": "US",
+        "url": "https://github.com/isl-org/DPT"
+      },
+      "tags": [],
+      "variants": [
+        {
+          "id": "f32-safetensors",
+          "label": "F32 safetensors",
+          "format": "safetensors",
+          "quantization": "F32",
+          "recommended": true,
+          "memoryBytes": 1377342846,
+          "companions": [],
+          "repository": "Intel/dpt-swinv2-large-384",
+          "revision": "568425bad5cb99c91ac933ff987583148373c535",
+          "include": [
+            "config.json",
+            "model.safetensors",
+            "preprocessor_config.json"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "config.json",
+              "size": 3732,
+              "gitOid": "a700dd4eb83940cc6e9022115cc50ebf8c6401ac"
+            },
+            {
+              "path": "model.safetensors",
+              "size": 847556228,
+              "sha256": "cacd7f27eadd9d17a9ea0d4bc5d545d6259aac3f07977722cac1cef1207197b4"
+            },
+            {
+              "path": "preprocessor_config.json",
+              "size": 425,
+              "gitOid": "79a11ba0a794c93e4c9c94508b51cb3275652cc7"
+            }
+          ]
+        }
+      ],
+      "companions": [],
+      "verification": {
+        "reference": "transformers",
+        "summary": "depth map 1.5e-4 (CPU)",
+        "providers": [
+          "CPU"
+        ],
+        "date": "2026-12-02",
+        "tests": []
+      },
+      "notes": "Swin-v2-L backbone (no reassemble stage); fixed 384 px canvas; relative inverse depth",
+      "doc": [
+        {
+          "section": "5",
+          "cells": {
+            "repositories": "Intel/dpt-swinv2-large-384",
+            "task": "depth"
+          }
+        }
+      ]
+    },
+    {
       "id": "dpt-dinov2-small-nyu",
       "name": "DPT DINOv2-Small NYU",
       "kind": "depth-estimation",

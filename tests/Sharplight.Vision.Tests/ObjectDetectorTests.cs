@@ -102,6 +102,9 @@ public class ObjectDetectorTests
     [InlineData("dpt-dinov2-small-nyu")]
     [InlineData("dpt-dinov2-small-kitti")]
     [InlineData("tiny-dpt-batchnorm")]
+    [InlineData("dpt-swinv2-tiny-256")]
+    [InlineData("dpt-swinv2-base-384")]
+    [InlineData("dpt-swinv2-large-384")]
     public async Task DepthEstimatorMatchesTransformers(string name)
     {
         string Name = name;
