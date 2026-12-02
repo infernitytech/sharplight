@@ -12,6 +12,9 @@ name: C API
 #   nuget                                  the NuGet package Sharplight.Native (runtimes/<rid>/native) from the three packages
 #   publish (release/* pushes)             the archives as assets of the GitHub release v<version>, the NuGet package to nuget.org
 #   prerelease (main pushes)               the NuGet package to the GitHub Packages feed of the owner (docs/releasing.md)
+#
+# The build steps report themselves as `aot-step <rid> <step>` annotations (tools/aot-check/ci-step.sh), readable without a token:
+# bench/arm64/read_ci_results.py --workflow c-api.yml --aot.
 
 on:
   push:
@@ -92,12 +95,10 @@ jobs:
           if command -v sha256sum > /dev/null; then sha256sum -c "$RUNNER_TEMP/aot-model.sha256"; else shasum -a 256 -c "$RUNNER_TEMP/aot-model.sha256"; fi
 
       - name: Publish (NativeAOT)
-        run: |
-          source tools/aot-check/publish.sh
-          publish_aot src/Sharplight.Native "$RUNNER_TEMP/publish"
+        run: tools/aot-check/ci-step.sh "$RID publish" bash -c 'source tools/aot-check/publish.sh && publish_aot src/Sharplight.Native "$RUNNER_TEMP/publish"'
 
       - name: Package
-        run: packaging/c-api/package.sh "$RID" "$RUNNER_TEMP/publish" "$NBGV_NuGetPackageVersion" "$RUNNER_TEMP/dist"
+        run: tools/aot-check/ci-step.sh "$RID package" packaging/c-api/package.sh "$RID" "$RUNNER_TEMP/publish" "$NBGV_NuGetPackageVersion" "$RUNNER_TEMP/dist"
 
       - name: Smoke test (C, from the package)
         timeout-minutes: 45
@@ -106,17 +107,17 @@ jobs:
           # macOS: the library and the host signed ad hoc with the hardened runtime, without allow-jit (tools/aot-check/codesign.sh).
           AOT_CODESIGN: ${{ runner.os == 'macOS' && format('{0}/tools/aot-check/hardened-runtime.entitlements', github.workspace) || '' }}
         run: |
-          C_API_LIB="$RUNNER_TEMP/dist/sharplight-c-$NBGV_NuGetPackageVersion-$RID/lib" \
-          SHARPLIGHT_SMOKE_MODEL="$RUNNER_TEMP/aot-model/model.gguf" tools/c-api-check/run.sh
+          export C_API_LIB="$RUNNER_TEMP/dist/sharplight-c-$NBGV_NuGetPackageVersion-$RID/lib"
+          export SHARPLIGHT_SMOKE_MODEL="$RUNNER_TEMP/aot-model/model.gguf"
+          tools/aot-check/ci-step.sh "$RID smoke" tools/c-api-check/run.sh
 
       - name: Rust sample
         timeout-minutes: 20
         run: |
           lib="$RUNNER_TEMP/dist/sharplight-c-$NBGV_NuGetPackageVersion-$RID/lib"
           if [[ "$RID" == win-* ]]; then export PATH="$(cygpath -u "$lib"):$PATH"; fi
-          cd samples/c-api/rust
-          SHARPLIGHT_LIB_DIR="$lib" SHARPLIGHT_SAMPLE_STORAGE="$RUNNER_TEMP/rust-sample" \
-            cargo run --release -- "$RUNNER_TEMP/aot-model/model.gguf" cpu
+          export SHARPLIGHT_LIB_DIR="$lib" SHARPLIGHT_SAMPLE_STORAGE="$RUNNER_TEMP/rust-sample"
+          tools/aot-check/ci-step.sh "$RID rust" cargo run --release --manifest-path samples/c-api/rust/Cargo.toml -- "$RUNNER_TEMP/aot-model/model.gguf" cpu
 
       - uses: actions/upload-artifact@v4
         with:

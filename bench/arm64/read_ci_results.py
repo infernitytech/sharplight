@@ -11,7 +11,7 @@ readable anonymously (job logs, step summaries and artifacts are not). Anonymous
 The NativeAOT job `aot` reports each step (model download and its SHA-256, the check on Metal + CPU, the CLI, the library
 validation diagnostics) as an "aot-step <name>" notice with its time or an error with the failure's lines (--aot, #685).
 
-usage: read_ci_results.py [--repo infernitytech/sharplight] [--runs 10] [--run RUN_ID] [--tests | --velopack | --aot]
+usage: read_ci_results.py [--repo infernitytech/sharplight] [--runs 10] [--run RUN_ID] [--workflow macos.yml] [--tests | --velopack | --aot]
 """
 
 import argparse
@@ -56,6 +56,7 @@ def main():
     parser.add_argument("--repo", default="infernitytech/sharplight")
     parser.add_argument("--runs", type=int, default=10, help="newest runs to search for the first one with results")
     parser.add_argument("--run", type=int, help="a specific run id")
+    parser.add_argument("--workflow", default="macos.yml", help="the workflow whose main runs are searched (c-api.yml: its steps with --aot)")
     parser.add_argument("--tests", action="store_true", help="test counts and failed tests instead of the CPU benchmark")
     parser.add_argument("--velopack", action="store_true", help="the Studio job's Velopack packaging errors instead of the CPU benchmark")
     parser.add_argument("--aot", action="store_true", help="the NativeAOT job's step annotations (aot-step) instead of the CPU benchmark")
@@ -63,7 +64,7 @@ def main():
     if args.run:
         runs = [get(f"/repos/{args.repo}/actions/runs/{args.run}")]
     else:
-        runs = get(f"/repos/{args.repo}/actions/workflows/macos.yml/runs?branch=main&per_page={args.runs}")["workflow_runs"]
+        runs = get(f"/repos/{args.repo}/actions/workflows/{args.workflow}/runs?branch=main&per_page={args.runs}")["workflow_runs"]
     titles = TEST_TITLES if args.tests else VELOPACK_TITLES if args.velopack else AOT_TITLES if args.aot else BENCH_TITLES
     for run in runs:
         notes = notes_of_run(args.repo, run, titles)
