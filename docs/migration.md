@@ -34,6 +34,12 @@ Report problems with an upgrade as a [GitHub issue](https://github.com/infernity
   also cancels the load when no other caller still waits for it (before, it only ended the wait and the load ran on). This applies to
   `POST /admin/models/{name}/load` too, which passes the connection's abort token. A request's own token (`AcquireAsync`) still only ends
   its wait. A load cancelled just as it finishes is discarded instead of being published with a cancelled token.
+- **`Sharplight.Cpu` no longer depends on `Sharplight.ImageCodecs`** (#933): the CPU provider runs the IR `ImageDecode` op (an ONNX
+  `ImageDecoder` of runtime bytes) through `Sharplight.Runtime.ImageDecodeKernel`, and `Sharplight.Import.Onnx` plugs the codecs in
+  (when it emits the op and in `AddOnnxImporter()`), so a CPU-only app no longer ships the codecs and StbImageSharp. Code that used
+  `Sharplight.ImageCodecs` only through `Sharplight.Cpu` references the package itself; a graph with `ImageDecode` run without the ONNX
+  importer (hand-built, or saved and reloaded in a process that never imported ONNX) calls `OnnxImageDecoding.Register()` or sets
+  `ImageDecodeKernel.Decoder` first, else the CPU provider rejects the op.
 
 ### API (old → new)
 
