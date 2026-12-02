@@ -5,6 +5,15 @@ public static class WellKnown
 {
     /// <summary>Name of the autoregressive decoder graph: token ids in, logits out, advancing the KV cache.</summary>
     public const string DecodeGraph = "decode";
+    /// <summary>
+    /// Word alignment of an encoder-decoder speech model (Whisper): the inputs of <see cref="DecodeGraph"/> without a KV cache (tokens [T] and
+    /// positions [T, 1] of the whole prompt and text, spans [T, 2] = (0, T) per row, the window's <see cref="InputRole.EncoderOutput"/> [E, width] with a fixed E, the rows of a full window) in; <see cref="AlignmentScoresOutput"/>
+    /// f32 [A · T, E] out: the scaled query-key products of the cross-attention of the <c>speech.alignment_heads</c> (A heads, in their order,
+    /// T rows each, before the softmax).
+    /// </summary>
+    public const string AlignGraph = "align";
+    /// <summary>Name of the cross-attention score output of <see cref="AlignGraph"/>.</summary>
+    public const string AlignmentScoresOutput = "alignment_scores";
     /// <summary>Name of the graph that turns preprocessed image patches into embeddings for the decoder.</summary>
     public const string VisionEncodeGraph = "vision_encode";
     /// <summary>

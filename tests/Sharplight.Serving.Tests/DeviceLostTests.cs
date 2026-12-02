@@ -161,6 +161,9 @@ public sealed class DeviceLostTests
         Assert.Equal(HttpStatusCode.ServiceUnavailable, status);
         Assert.Contains("VK_ERROR_DEVICE_LOST", json.GetProperty("error").GetProperty("message").GetString());
 
+        // A loss during the generation carries the same code as one raised before it (#756: it was null on a real CUDA loss).
+        Assert.Equal("device_lost", json.GetProperty("error").GetProperty("code").GetString());
+
         // The engine rejects later requests at once.
         (status, json) = await h.PostJson("/v1/chat/completions", body);
         Assert.Equal(HttpStatusCode.ServiceUnavailable, status);

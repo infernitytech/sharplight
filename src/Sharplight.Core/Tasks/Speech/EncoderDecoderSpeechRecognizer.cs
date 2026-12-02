@@ -182,6 +182,7 @@ internal sealed class EncoderDecoderSpeechRecognizer : ISpeechRecognizer
                         Start = segment.Start + offset,
                         End = segment.End + offset,
                         Text = first ? text : chunking.Separator(segment.Language) + text,
+                        Words = [.. segment.Words.Select(w => w with { Start = w.Start + offset, End = w.End + offset })],
                     };
                     first = false;
                 }
@@ -249,7 +250,15 @@ internal sealed class EncoderDecoderSpeechRecognizer : ISpeechRecognizer
 
             // Continue after the last complete segment; a window that ended in silence (a lone timestamp) is consumed whole.
             int advance = singleTimestampEnding ? segmentFrames : (tokens[last - 1] - begin) * framesPerRow;
-            state.Seek += advance > 0 ? advance : segmentFrames;
+            int seek = state.Seek + (advance > 0 ? advance : segmentFrames);
+            if (AddWords(network, state, segments, decoding, segmentFrames, offset, cancellationToken) is double lastWordEnd && !singleTimestampEnding
+                && lastWordEnd > offset)
+            {
+                // The reference continues at the last word's end instead.
+                seek = (int)Math.Round(lastWordEnd / frameSeconds, MidpointRounding.ToEven);
+            }
+
+            state.Seek = seek;
         }
         else
         {
@@ -261,15 +270,82 @@ internal sealed class EncoderDecoderSpeechRecognizer : ISpeechRecognizer
             }
 
             AddSegment(segments, tokens, offset, offset + duration, decoding, language);
+            AddWords(network, state, segments, decoding, segmentFrames, offset, cancellationToken);
             state.Seek += segmentFrames;
         }
 
-        if (state.Options.ConditionOnPreviousText)
+        if (decoding.Temperature > 0.5f)
+        {
+            // As in the reference: text sampled at a high temperature does not prompt later windows, nor does anything before it.
+            state.History.Clear();
+        }
+        else if (state.Options.ConditionOnPreviousText)
         {
             state.History.AddRange(tokens);
         }
 
         return segments;
+    }
+
+    /// <summary>
+    /// Word timings of the window's segments (<see cref="TimestampGranularity.Word"/> on a model with an alignment graph): the segments are
+    /// replaced by copies with words, and the end of the last word (seconds) is returned; null when nothing was aligned.
+    /// </summary>
+    private double? AddWords(SpeechEncoderDecoder network, RecognitionState state, List<TranscriptionSegment> segments, WindowDecoding decoding,
+        int segmentFrames, double offset, CancellationToken cancellationToken)
+    {
+        if (state.Options.Timestamps != TimestampGranularity.Word || !network.CanAlign || segments.Count == 0)
+        {
+            return null;
+        }
+
+        var text = new List<int>();
+        var probabilities = decoding.TokenProbabilities is null ? null : new List<float>();
+        foreach (var segment in segments)
+        {
+            text.AddRange(segment.Tokens.Where(t => t < _protocol.EndId));
+        }
+
+        if (probabilities is not null)
+        {
+            // The probabilities of the window's text tokens, in order (timestamp tokens left out).
+            for (int i = 0; i < decoding.Tokens.Count; i++)
+            {
+                if (decoding.Tokens[i] < _protocol.EndId)
+                {
+                    probabilities.Add(decoding.TokenProbabilities![i]);
+                }
+            }
+
+            if (probabilities.Count != text.Count)
+            {
+                probabilities = null;
+            }
+        }
+
+        if (text.Count == 0)
+        {
+            return null;
+        }
+
+        var prompt = _protocol.StartSequence(state.Language, state.Options.Translate, timestamps: false);
+        int[] sequence = [.. prompt, .. text, _protocol.EndId];
+        var scores = network.Align(sequence, out int heads, cancellationToken);
+        int framesPerRow = network.FeatureFrames / network.MaxSourceRows;
+        double rowSeconds = (double)framesPerRow * _features.HopLength / SampleRate;
+        string? language = state.Language is int languageToken ? _protocol.LanguageCode(languageToken) : null;
+        var words = WordAlignment.Find(scores, heads, network.SourceRows, segmentFrames / framesPerRow, prompt.Count - 1, text, probabilities, rowSeconds,
+            ids => _tokenizer.Decode([.. ids], skipSpecial: false), _protocol.EndId, language);
+        if (words.Count == 0)
+        {
+            return null;
+        }
+
+        double lastSpeech = state.LastSpeech;
+        WordAlignment.Apply(segments, words, offset, _protocol.EndId, ref lastSpeech);
+        state.LastSpeech = lastSpeech;
+        var withWords = segments.LastOrDefault(s => s.Words.Count > 0);
+        return withWords is null ? segments[^1].End.TotalSeconds : withWords.Words[^1].End.TotalSeconds;
     }
 
     private void AddSegment(List<TranscriptionSegment> segments, IReadOnlyList<int> tokens, double start, double end, WindowDecoding decoding, string? language)
@@ -329,7 +405,10 @@ internal sealed class EncoderDecoderSpeechRecognizer : ISpeechRecognizer
         return best;
     }
 
-    /// <summary>Runs the decoder over the window's prompt and generates until the end token or the window's text limit.</summary>
+    /// <summary>
+    /// Runs the decoder over the window's prompt and generates until the end token or the window's text limit; with
+    /// <see cref="SpeechRecognitionOptions.TemperatureFallback"/> a failed result is decoded again at rising temperatures.
+    /// </summary>
     private WindowDecoding DecodeWindow(SpeechEncoderDecoder network, RecognitionState state, bool timestamps, CancellationToken cancellationToken)
     {
         var start = _protocol.StartSequence(state.Language, state.Options.Translate, timestamps);
@@ -350,20 +429,116 @@ internal sealed class EncoderDecoderSpeechRecognizer : ISpeechRecognizer
             logits = network.Decode(start.Skip(1).ToArray());
         }
 
-        var filter = new SpeechLogitFilter(_protocol, timestamps);
         int limit = Math.Min(_protocol.MaxTextTokens, network.ContextLength - network.Position);
-        if (state.Options.BeamSize > 1)
+        bool probabilities = state.Options.Timestamps == TimestampGranularity.Word;
+        var fallback = state.Options.TemperatureFallback;
+        if (fallback is null)
         {
-            var best = new SpeechBeamSearch(network, filter, _protocol.EndId, state.Options.BeamSize).Run(logits, limit, cancellationToken);
+            return DecodeAttempt(network, state.Options, logits, limit, timestamps, noSpeech, probabilities, 0, null, cancellationToken);
+        }
+
+        ArgumentOutOfRangeException.ThrowIfLessThan(fallback.Candidates, 1, nameof(state.Options));
+        int promptEnd = network.Position;
+        float[] first = [.. logits];
+        var result = DecodeAttempt(network, state.Options, first.AsSpan(), limit, timestamps, noSpeech, probabilities, 0, null, cancellationToken);
+        int attempt = 0;
+        foreach (float temperature in fallback.Temperatures)
+        {
+            if (!NeedsFallback(result, fallback))
+            {
+                break;
+            }
+
+            WindowDecoding? best = null;
+            double bestScore = double.NegativeInfinity;
+            for (int candidate = 0; candidate < fallback.Candidates; candidate++)
+            {
+                network.Rewind(promptEnd);
+                long? seed = state.Options.Sampling.Seed is long s ? s + (++attempt) : null;
+                var sampling = new SamplingOptions { Temperature = temperature, TopK = 0, TopP = 1, Seed = seed };
+                var sample = DecodeAttempt(network, state.Options, first.AsSpan(), limit, timestamps, noSpeech, probabilities, temperature, sampling, cancellationToken);
+                // The reference ranks samples by their summed log probability over their length.
+                double score = sample.AverageLogProbability * (sample.Tokens.Count + 1) / Math.Max(sample.Tokens.Count, 1);
+                if (best is null || score > bestScore)
+                {
+                    (best, bestScore) = (sample, score);
+                }
+            }
+
+            result = best!;
+        }
+
+        return result;
+    }
+
+    /// <summary>
+    /// True when a result fails the fallback's checks: repetitive text or a low mean log probability, unless the window is probably silent.
+    /// </summary>
+    private bool NeedsFallback(WindowDecoding decoding, TemperatureFallbackOptions fallback)
+    {
+        bool lowProbability = fallback.LogProbabilityThreshold is double threshold && decoding.AverageLogProbability < threshold;
+        if (lowProbability && decoding.NoSpeechProbability > NoSpeechThreshold)
+        {
+            return false;
+        }
+
+        if (lowProbability)
+        {
+            return true;
+        }
+
+        if (fallback.CompressionRatioThreshold is not double ratioThreshold)
+        {
+            return false;
+        }
+
+        string text = _tokenizer.Decode([.. decoding.Tokens.Where(t => t < _protocol.EndId)], skipSpecial: true).Trim();
+        return CompressionRatio(text) > ratioThreshold;
+    }
+
+    /// <summary>The UTF-8 bytes of <paramref name="text"/> over their zlib-compressed size (the reference's <c>get_compression_ratio</c>).</summary>
+    internal static double CompressionRatio(string text)
+    {
+        byte[] bytes = System.Text.Encoding.UTF8.GetBytes(text);
+        if (bytes.Length == 0)
+        {
+            return 0;
+        }
+
+        using var compressed = new MemoryStream();
+        using (var zlib = new System.IO.Compression.ZLibStream(compressed, System.IO.Compression.CompressionLevel.Optimal, leaveOpen: true))
+        {
+            zlib.Write(bytes);
+        }
+
+        return (double)bytes.Length / compressed.Length;
+    }
+
+    /// <summary>
+    /// One decoding of the window from the logits after the prompt: beam search (<see cref="SpeechRecognitionOptions.BeamSize"/>) or token by
+    /// token with <paramref name="sampling"/> (null: the request's).
+    /// </summary>
+    private WindowDecoding DecodeAttempt(SpeechEncoderDecoder network, SpeechRecognitionOptions options, ReadOnlySpan<float> promptLogits, int limit, bool timestamps,
+        double? noSpeech, bool probabilities, float temperature, SamplingOptions? sampling, CancellationToken cancellationToken)
+    {
+        var filter = new SpeechLogitFilter(_protocol, timestamps);
+        float[] logits = new float[promptLogits.Length];
+        promptLogits.CopyTo(logits);
+        if (sampling is null && options.BeamSize > 1)
+        {
+            var best = new SpeechBeamSearch(network, filter, _protocol.EndId, options.BeamSize).Run(logits, limit, cancellationToken);
             return new WindowDecoding(best.Tokens, best.LogProbability / (best.Tokens.Length + 1), noSpeech);
         }
 
-        var sampler = new Sampler(state.Options.Sampling);
+        var sampler = new Sampler(sampling ?? options.Sampling);
         var generated = new List<int>();
+        var tokenProbabilities = probabilities ? new List<float>() : null;
         double sumLogProbability = 0;
         for (int step = 0; step < limit; step++)
         {
             cancellationToken.ThrowIfCancellationRequested();
+            // Copied: the filter changes the logits, and the next step overwrites the decoder's buffer.
+            var raw = tokenProbabilities is null ? null : (float[])logits.Clone();
             filter.Apply(logits, generated);
             int token = sampler.Sample(logits);
             sumLogProbability += LogProbabilities.Of(logits, token);
@@ -373,13 +548,14 @@ internal sealed class EncoderDecoderSpeechRecognizer : ISpeechRecognizer
             }
 
             generated.Add(token);
+            tokenProbabilities?.Add(token < _protocol.EndId ? (float)Math.Exp(LogProbabilities.Of(raw.AsSpan(0, _protocol.EndId), token)) : 0f);
             if (step + 1 < limit)
             {
-                logits = network.Decode([token]);
+                network.Decode([token]).CopyTo(logits, 0);
             }
         }
 
-        return new WindowDecoding(generated, sumLogProbability / (generated.Count + 1), noSpeech);
+        return new WindowDecoding(generated, sumLogProbability / (generated.Count + 1), noSpeech, temperature, tokenProbabilities);
     }
 
     private static double Softmax(ReadOnlySpan<float> logits, int index) => Math.Exp(LogProbabilities.Of(logits, index));

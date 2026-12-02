@@ -381,4 +381,15 @@ public sealed class SpeechPageTests
         Assert.Equal("WEBVTT\n\n00:00:00.000 --> 00:00:01.234\nHello\n\n01:01:01.500 --> 01:01:02.000\nWorld\n\n", file.ToVtt());
         Assert.Equal("Only text", new TranscriptFile { Text = " Only text " }.ToText());
     }
+
+    [Fact]
+    public void TranscriptFile_VttCarriesWordTimes()
+    {
+        var file = new TranscriptFile
+        {
+            Segments = [new(0.5, 2, " Ask not what", Words: [new(" Ask", 0.5, 0.9), new(" not", 0.9, 1.2), new(" what", 1.25, 2)])],
+        };
+        Assert.Equal("WEBVTT\n\n00:00:00.500 --> 00:00:02.000\nAsk <00:00:00.900>not <00:00:01.250>what\n\n", file.ToVtt());
+        Assert.Equal("1\n00:00:00,500 --> 00:00:02,000\nAsk not what\n\n", file.ToSrt());
+    }
 }
