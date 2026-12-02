@@ -12,4 +12,8 @@ namespace Sharplight.Transcribe;
 /// <param name="Verbose">Print load and compile messages to standard error.</param>
 /// <param name="Repeat">How often the file is transcribed (timing; only the last transcript is written).</param>
 public sealed record TranscribeSettings(string ModelPath, string AudioPath, bool UseCpu, int? DeviceIndex, SpeechRecognitionOptions Recognition,
-    TranscriptFormat Format, bool Verbose, int Repeat = 1);
+    TranscriptFormat Format, bool Verbose, int Repeat = 1)
+{
+    /// <summary>The GPU provider to run on (<c>--provider</c>), or <see langword="null"/> for the first available GPU provider.</summary>
+    public string? ProviderName { get; init; }
+}
