@@ -1017,7 +1017,7 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   the latter); add a new format to `RowInvarianceTests.IntDotCases`. Causal attention keeps up to `InvariantRows`
   rows on the single-row kernel (`SplitRows` / `FlashWhen`, #450, benchmarks §251); flash attention rounds differently.
   Plain causal steps (all runs together) below `FlashRowsFor`'s rows stay on split-K decoding too (#546, §292: 16 x compute units / (3 (2 HKV + HQ)),
-  above 8 only; on CUDA only where the hand-written decode kernel runs, not the fused-combine `decode`); `SHARPLIGHT_ATTN_FLASH_ROWS=n` (0 = 8 rows per run, as before)
+  above 8 only; on CUDA only where the hand-written decode kernel runs — since #679 (§294) it also takes the narrow groups the fused-combine `decode` had, `SHARPLIGHT_ATTN_DECODE_FUSED_NATIVE=1` restores that); `SHARPLIGHT_ATTN_FLASH_ROWS=n` (0 = 8 rows per run, as before)
   for A/Bs; `bench/VerifyStep ... plain <runs>` + `bench/results/s546/run.sh` time such steps.
   The same holds between a kernel's single-sequence, multi-sequence and rollback compiles: NVRTC contracted `conv1d_tokens`' plain tap sum
   differently in each (#438: session vs decoder prompt logits of the 27B), so recurrent kernels' sums of products need explicit `fma`;
