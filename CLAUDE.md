@@ -326,6 +326,8 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   (the chain reads `markov.w1_draft.weight` = w1 at the draft tokens, added by both importers via `DflashDraftHead.MarkovDraftRows`);
   HF `Qwen3DSparkModel` / speculators `DSparkDraftModel` load through `DflashHfMapping` (`transformer_layer_config` is flattened by `HfConfig`).
   Tiny case `DSPARK_VARIANT=anchor tools/mk_tiny_dspark.py` (reuses the existing target), artifact `models/tiny-dspark-anchor-issue-558.tar.gz`.
+  The tiny Qwen3 target's greedy text has sub-0.01 ties (one prompt's step 26: 1e-4), which GPU verification passes may flip (#879, RTX PRO 4500 CUDA):
+  `Matches_NonSpeculativeDecoding` on a GPU compares a sequence only up to a flip to the plain run's runner-up below `GpuNearTie` (0.01); the CPU stays exact.
   Real checkpoints on 68a2a82ba96a: `~/models/hf/dspark-real/` and their Q8_0 GGUFs in `~/models/gguf/dspark-real/` (convert with
   `--target-model-dir ~/models/hf/Qwen3-0.6B`), target `~/models/gguf/Qwen3-8B/Qwen3-8B-Q8_0.gguf`.
   A CUDA build of that llama.cpp HEAD (bf062c6, `llama-speculative-simple`) is in `~/scratch/llama.cpp-head/build-cuda` (#741).

@@ -249,7 +249,7 @@ public partial class SpeculativeDecodingTests
         var ct = TestContext.Current.CancellationToken;
         var expected = await Generate(model, model.CreateBatchDecoder(1), null, [prompt], SamplingParams.GreedyDefault, ct);
         var decoder = model.CreateBatchDecoder(1, maxLogitsRows: drafts + 1, draftTokens: drafts);
-        var (actual, metrics) = await GenerateWithMetrics(model, decoder, model.CreateMtpSpeculator(1, drafts), [prompt], SamplingParams.GreedyDefault, ct);
+        var (actual, metrics, _) = await GenerateWithMetrics(model, decoder, model.CreateMtpSpeculator(1, drafts), [prompt], SamplingParams.GreedyDefault, ct);
         TestContext.Current.SendDiagnosticMessage(
             $"dflash: {metrics.AcceptedDraftTokens} of {metrics.DraftTokens} drafts accepted ({metrics.DraftAcceptanceRate:P1}); prompt {string.Join(',', prompt)}; output {string.Join(',', actual[0])}");
         Assert.Equal(expected[0], actual[0]);
