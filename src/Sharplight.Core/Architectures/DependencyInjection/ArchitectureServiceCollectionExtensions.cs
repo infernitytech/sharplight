@@ -89,6 +89,7 @@ public static class ArchitectureServiceCollectionExtensions
                 .AddTaskClientFactory<CsmSynthesizerFactory>()
                 .AddModelAdapter<MoshiAdapter>()
                 .AddTaskClientFactory<MoshiConversationFactory>()
+                .AddTaskClientFactory<MoshiSpeechRecognizerFactory>()
                 .AddModelAdapter<PocketTtsAdapter>()
                 .AddTaskClientFactory<PocketTtsSynthesizerFactory>()
                 .AddModelAdapter<VibeVoiceAdapter>()

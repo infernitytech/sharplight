@@ -1,13 +1,11 @@
 using System.Runtime.CompilerServices;
 using Sharplight.Audio;
-using Sharplight.Graph;
 using Sharplight.Llm;
 using Sharplight.Models;
 using Sharplight.Runtime;
 using Sharplight.Speech;
 using Sharplight.Tasks;
 using Sharplight.Tokenizers;
-using Sharplight.Vision;
 
 namespace Sharplight.Architectures;
 
@@ -22,7 +20,7 @@ namespace Sharplight.Architectures;
 internal sealed class MoshiConversation : ISpeechConversation
 {
     /// <summary>Frames of earlier audio the encoder sees before the frames it encodes.</summary>
-    public const int EncodeContextFrames = 128;
+    public const int EncodeContextFrames = MoshiStreams.EncodeContextFrames;
 
     /// <summary>Frames of earlier codes the decoder sees before the frames it decodes (their audio is dropped).</summary>
     public const int DecodeContextFrames = 32;
@@ -40,7 +38,7 @@ internal sealed class MoshiConversation : ISpeechConversation
     private readonly SamplingOptions _audioDefaults;
     private readonly SamplingOptions _textDefaults;
     private readonly SemaphoreSlim _gate = new(1, 1);
-    private readonly Lazy<Tables> _tables;
+    private readonly Lazy<MoshiStreams.Tables> _tables;
     private InferenceSession? _temporal;
     private CompiledModel[]? _depth;
     private CompiledModel? _encoder;
@@ -79,7 +77,7 @@ internal sealed class MoshiConversation : ISpeechConversation
         var codec = model.Description.Component(MoshiAdapter.CodecDecoderRole);
         SampleRate = codec.ConfigValue(AudioCodecGraphs.SampleRateKey, 24000);
         FrameSamples = codec.ConfigValue(AudioCodecGraphs.SamplesPerFrameKey, 1920);
-        _tables = new Lazy<Tables>(() => new Tables(model.Definition, _audioStreams));
+        _tables = new Lazy<MoshiStreams.Tables>(() => new MoshiStreams.Tables(model.Definition, _audioStreams));
         Metadata = TaskClientMetadata.For(model.Definition);
     }
 
@@ -257,43 +255,7 @@ internal sealed class MoshiConversation : ISpeechConversation
     /// <param name="cancellationToken">Stops between encoder runs.</param>
     /// <returns>Per frame, the codes of the model's codebooks.</returns>
     public int[][] Encode(float[] samples, int context, int count, CancellationToken cancellationToken = default)
-    {
-        _encoder ??= _model.CompileComponent(MoshiAdapter.CodecEncoderRole, AudioCodecGraphs.EncodeGraph, null, cancellationToken);
-        var result = new int[count][];
-        int maxNew = MoshiAdapter.CodecMaxFrames - EncodeContextFrames;
-        for (int done = 0; done < count; done += maxNew)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            int first = context + done;
-            int n = Math.Min(maxNew, count - done);
-            int lead = Math.Min(EncodeContextFrames, first);
-            int frames = lead + n;
-            var segment = samples.AsSpan((first - lead) * FrameSamples, frames * FrameSamples).ToArray();
-            _encoder.SetInput<float>(Input(_encoder, AudioCodecGraphs.AudioInput), segment);
-            var encoder = _model.Description.Component(MoshiAdapter.CodecEncoderRole);
-            int rows = segment.Length / encoder.ConfigValue(AudioCodecGraphs.PositionsDenominatorKey, 960);
-            SetPositions(_encoder, rows);
-            var parameters = new RunParameters();
-            parameters.Symbols[WellKnown.TokenSymbol] = segment.Length;
-            _encoder.Run(parameters);
-            var codes = new int[frames];
-            for (int f = 0; f < n; f++)
-            {
-                result[done + f] = new int[_steps];
-            }
-
-            for (int q = 0; q < _steps; q++)
-            {
-                _encoder.GetOutput<int>(AudioCodecGraphs.CodesName(q), codes);
-                for (int f = 0; f < n; f++)
-                {
-                    result[done + f][q] = codes[lead + f];
-                }
-            }
-        }
-
-        return result;
-    }
+        => MoshiStreams.Encode(_model, ref _encoder, samples, context, count, _steps, cancellationToken);
 
     /// <summary>Decodes Moshi's frames <c>[first, end)</c> (with up to <see cref="DecodeContextFrames"/> frames of context before them) to audio.</summary>
     /// <param name="frames">Moshi's frames (codes of its codebooks).</param>
@@ -310,7 +272,7 @@ internal sealed class MoshiConversation : ISpeechConversation
         int count = end - start;
         var mask = new float[codebooks];
         mask.AsSpan(0, _steps).Fill(1f);
-        _decoder.SetInput<float>(Input(_decoder, AudioCodecGraphs.MaskInput), mask);
+        _decoder.SetInput<float>(MoshiStreams.Input(_decoder, AudioCodecGraphs.MaskInput), mask);
         for (int q = 0; q < codebooks; q++)
         {
             var codes = new int[count];
@@ -322,10 +284,10 @@ internal sealed class MoshiConversation : ISpeechConversation
                 }
             }
 
-            _decoder.SetInput<int>(Input(_decoder, AudioCodecGraphs.CodesName(q)), codes);
+            _decoder.SetInput<int>(MoshiStreams.Input(_decoder, AudioCodecGraphs.CodesName(q)), codes);
         }
 
-        SetPositions(_decoder, count * component.ConfigValue(AudioCodecGraphs.PositionsNumeratorKey, 2));
+        MoshiStreams.SetPositions(_decoder, count * component.ConfigValue(AudioCodecGraphs.PositionsNumeratorKey, 2));
         var parameters = new RunParameters();
         parameters.Symbols[WellKnown.TokenSymbol] = count;
         _decoder.Run(parameters);
@@ -333,23 +295,6 @@ internal sealed class MoshiConversation : ISpeechConversation
         _decoder.GetOutput<float>(AudioCodecGraphs.AudioOutput, samples);
         return samples[(context * FrameSamples)..];
     }
-
-    // The row positions and the single-sequence attention spans of the codec's transformer.
-    private static void SetPositions(CompiledModel compiled, int rows)
-    {
-        var positions = new int[rows];
-        var spans = new int[2 * rows];
-        for (int i = 0; i < rows; i++)
-        {
-            positions[i] = i;
-            spans[(2 * i) + 1] = rows;
-        }
-
-        compiled.SetInput<int>(Input(compiled, AudioCodecGraphs.PositionsInput), positions);
-        compiled.SetInput<int>(Input(compiled, AudioCodecGraphs.SpansInput), spans);
-    }
-
-    private static Value Input(CompiledModel compiled, string name) => compiled.Graph.Inputs.First(i => i.Input!.Name == name);
 
     private InferenceSession CreateSession()
     {
@@ -459,19 +404,14 @@ internal sealed class MoshiConversation : ISpeechConversation
             LastInput = input;
             var tables = o._tables.Value;
             int h = tables.Hidden;
-            var row = new float[h];
-            Add(row, tables.TextRow(input[0]));
-            for (int s = 1; s < input.Length; s++)
-            {
-                Add(row, tables.AudioRow(s - 1, input[s]));
-            }
+            var row = MoshiStreams.Compose(tables, input);
 
             if (o._temporal!.RopePosition >= o._temporal.ContextLength)
             {
                 throw new InvalidOperationException($"Moshi: the conversation reached the model's context of {o._temporal.ContextLength} frames.");
             }
 
-            var textLogits = Process(o._temporal, row);
+            var textLogits = MoshiStreams.Process(o._temporal, row);
             var hidden = o._temporal.LastHidden[^h..].ToArray();
             var forced = Force;
             Force = null;
@@ -527,16 +467,16 @@ internal sealed class MoshiConversation : ISpeechConversation
         {
             var o = _owner;
             var graph = o._depth![k];
-            graph.SetInput<float>(Input(graph, MoshiDepformerGraph.HiddenInput), hidden);
-            graph.SetInput<int>(Input(graph, MoshiDepformerGraph.TokenInput), [previous]);
-            graph.SetInput<int>(Input(graph, MoshiDepformerGraph.SpansInput), [0, k + 1]);
+            graph.SetInput<float>(MoshiStreams.Input(graph, MoshiDepformerGraph.HiddenInput), hidden);
+            graph.SetInput<int>(MoshiStreams.Input(graph, MoshiDepformerGraph.TokenInput), [previous]);
+            graph.SetInput<int>(MoshiStreams.Input(graph, MoshiDepformerGraph.SpansInput), [0, k + 1]);
             for (int il = 0; il < past.Length; il++)
             {
                 past[il] ??= new float[2][];
                 if (k > 0)
                 {
-                    graph.SetInput<float>(Input(graph, MoshiDepformerGraph.PastKeys(il)), past[il][0]);
-                    graph.SetInput<float>(Input(graph, MoshiDepformerGraph.PastValues(il)), past[il][1]);
+                    graph.SetInput<float>(MoshiStreams.Input(graph, MoshiDepformerGraph.PastKeys(il)), past[il][0]);
+                    graph.SetInput<float>(MoshiStreams.Input(graph, MoshiDepformerGraph.PastValues(il)), past[il][1]);
                 }
             }
 
@@ -580,49 +520,5 @@ internal sealed class MoshiConversation : ISpeechConversation
 
             values[position] = token;
         }
-
-        private static float[] Process(InferenceSession session, float[] row)
-        {
-            var prompt = new MultimodalPrompt
-            {
-                Tokens = new int[1],
-                ImageIndex = new int[1],
-                ImageRow = [0],
-                Positions = [session.RopePosition],
-                PositionAxes = 1,
-                NextPosition = session.RopePosition + 1,
-            };
-            return session.Process(prompt, [row]);
-        }
-
-        private static void Add(Span<float> target, ReadOnlySpan<float> values)
-        {
-            for (int i = 0; i < target.Length; i++)
-            {
-                target[i] += values[i];
-            }
-        }
-    }
-
-    /// <summary>The host-side embedding tables (rows read on demand from the model's weights).</summary>
-    private sealed class Tables
-    {
-        private const string Prefix = MoshiAdapter.Architecture + ".";
-        private readonly WeightInfo _text;
-        private readonly WeightInfo[] _audio;
-
-        public Tables(ModelDefinition definition, int streams)
-        {
-            var w = definition.Weights;
-            _text = w[Prefix + "text_embedding.weight"];
-            _audio = [.. Enumerable.Range(0, streams).Select(s => w[$"{Prefix}audio_embedding.{s}.weight"])];
-            Hidden = (int)_text.Shape[1].Fixed;
-        }
-
-        public int Hidden { get; }
-
-        public float[] TextRow(int token) => WeightConversions.ReadFloats(_text, (long)token * Hidden, Hidden);
-
-        public float[] AudioRow(int stream, int token) => WeightConversions.ReadFloats(_audio[stream], (long)token * Hidden, Hidden);
     }
 }

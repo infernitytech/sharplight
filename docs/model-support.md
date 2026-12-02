@@ -4011,7 +4011,7 @@ column says what is missing), **community only**, **not run** (selected, not rea
 | 13 | ai-sage/GigaAM-v3 | Sber | 2025-11-19 | 342k / 210 | `pytorch_model.bin` (`gigaam`, MIT) | **verified** (CPU, Vulkan, CUDA) in section 41 (#279): all four revisions (e2e / raw, RNN-T / CTC) |
 | 14 | nvidia/parakeet-ctc-1.1b | NVIDIA | 2023-12-28 | 47k / 67 | HF `parakeet_ctc`, NVIDIA's own `q8_0.gguf` | not run (maps like the verified parakeet-ctc-0.6b) |
 | 15 | moonshine-ai/moonshine-streaming-medium | Moonshine AI | 2026-01-06 | 44k / 35 | HF `moonshine_streaming` | needs arch: sliding-window streaming encoder |
-| 16 | kyutai/stt-2.6b-en | Kyutai | 2025-06-06 | 0 / 128 | safetensors (moshi) | needs arch: Mimi-token delayed-stream LM (the Mimi codec is supported) |
+| 16 | kyutai/stt-2.6b-en | Kyutai | 2025-06-06 | 0 / 128 | safetensors (moshi) | **supported** (section 45.1, #875): `MoshiImporter` + `MoshiSpeechRecognizer`; verified on kyutai/stt-1b-en_fr (CPU), the 2.6b itself is #931 |
 | 17 | facebook/omniASR-LLM-7B | Meta | 2025-11-27 | 0 / 49 | fairseq2 checkpoint | needs arch: wav2vec2 encoder + LLM decoder in fairseq2 layout |
 | 18 | nvidia/canary-qwen-2.5b | NVIDIA | 2025-06-26 | 25k / 474 | `.nemo` | needs a `.nemo` (tar of NeMo checkpoint) reader plus the FastConformer + Qwen3 SALM wrapper |
 | 19 | openai/whisper-small | OpenAI | 2022-09 | 4.5M / 657 | HF, whisper.cpp | verified |
@@ -6375,7 +6375,8 @@ rows, `gating.{k}`), a per-step input projection of the temporal output (`depfor
 `depformer_emb.{k-1}`) and a head per codebook (`linears.{k}`). The temporal transformer maps to canonical decoder weights (q / k rows reordered to rotate-half order per
 head, `linear_in` split into gate and up, `text_linear` also standing in as the token embedding since the inputs are host-composed rows); the depformer keeps
 `depth.{k}.*` per step and shares `depth.layers.{i}.*_norm`; Kyutai's Mimi names map onto `MimiAdapter`'s (codebooks from the EMA sums, `rvq_first` semantic, `rvq_rest`
-acoustic). Conditioned or cross-attending variants on the same code (Kyutai TTS, Hibiki) are rejected; the delayed-streams STT models and `moshika` are not verified.
+acoustic). Conditioned or cross-attending variants on the same code (Kyutai TTS, #930; Hibiki) are rejected; `moshika` is not verified. Releases with the package's
+`config.json` (the delayed-streams models) are read from it: section 45.1.
 
 `MoshiAdapter` (canonical `moshi`, kind `speech-to-speech`) builds the temporal transformer with `DecoderAdapter` (`decoder.embedding_input`), one depformer graph per step
 (`MoshiDepformerGraph`, `depth.step{k}`: inputs the temporal output row, the previous token, the key span and the frame's earlier keys / values per layer, which go in and
@@ -6408,4 +6409,41 @@ tokenizer. `MoshiTests` (Sharplight.TextToSpeech.Tests; `~/models/s2s/{moshiko-p
 
 The undelayed frames of the teacher-forced run equal `LMGen.step`'s outputs; the tiny model's `.slm` round trip gives the same conversation (text and audio).
 Tiny model and references: artifact `models/moshi-tiny-and-refs-issue-21.tar.gz` (extract into `~/models/s2s`). Follow-ups: Vulkan (#873), Studio page (#871),
-serving endpoint (#876), Kyutai's delayed-streams STT / TTS on the same code (#875), Qwen2.5-Omni thinker audio input (#869) and talker / token2wav (#870).
+serving endpoint (#876), Kyutai's delayed-streams STT on the same code (#875, section 45.1) and TTS (#930), Qwen2.5-Omni thinker audio input (#869) and talker / token2wav (#870).
+
+### 45.1 Kyutai delayed-streams STT (2026-12-02, issue #875)
+
+**Kyutai STT** (CC-BY-4.0; `kyutai/stt-1b-en_fr`: 16 layers of width 2048 (16 heads of 128), English and French, 0.5 s delay; `kyutai/stt-2.6b-en`: 48 layers of
+width 2048 (32 heads of 64), English, 2.5 s delay and 1 s of silence before the audio) runs on the moshi package's `LMModel` without a depformer (`dep_q` 0): 33 streams
+(text and the user's 32 Mimi codebooks, all delays 0), one text token per 80 ms frame. The releases carry the package's `config.json`: `lm_kwargs` plus `moshi_name` /
+`mimi_name` / `tokenizer_name`, `model_type` `stt`, `lm_gen_config` (greedy) and `stt_config` (`audio_delay_seconds`, `audio_silence_prefix_seconds`), as
+`loaders.CheckpointInfo.from_hf_repo` reads it. `MoshiImporter` now reads it where present (`MoshiConfig`; a transformers `config.json` with `architectures`, such as the
+`-trfs` ports, is left to the HF importer): width, heads, layers, `context`, `max_period` (rotary base 100000 for STT), `norm`, `delays`, `existing_text_padding_id`, the
+sampling defaults and the STT settings, checked against the tensor shapes; options the code does not run (layer scale, biases, a second text stream, depformer step schedules,
+low-rank embeddings, extra heads, conditioners, cross-attention) are rejected. moshiko's release has no `config.json` and keeps the package's `_lm_kwargs`. The package's
+attention `context` is a sliding window (keys up to `context - 1` frames back: 750 frames for the 1b, 375 for the 2.6b); it becomes `decoder.attention.sliding_window`, and
+sessions hold 3000 frames.
+
+`MoshiAdapter` without a depformer gives a `speech-recognition` model (text model, tokenizer, Mimi encoder; no depformer or codec decoder), served by `MoshiSpeechRecognizer`
+(`ISpeechRecognizer`), as delayed-streams-modeling's `scripts/stt_from_file_pytorch.py` runs the package. The recording gets the prefix silence before it and the delay's
+silence after it, Mimi encodes it (32 codebooks, windows with 128 frames of context), and `LMGen`'s stream logic runs one step per frame (all streams read their initial
+token at step 0). Text: tokens above the padding id 3; word timestamps (`TimestampGranularity.Word`) follow the script's `tokens_to_timestamped_text`: end-of-padding
+tokens (0) bound words, times are frames / 12.5 less (whole seconds of the prefix + the delay), several words between two bounds share the frames by their token counts,
+and the last word ends at `</s>` or one second after its start. Recordings longer than the session (3000 frames less the padding, ~4 min) are cut into consecutive windows,
+one segment each. `UseVoiceActivityDetection` presegments as for the other recognizers. The package's VAD extra heads (`extra_heads`, `-candle` releases only) are not
+read.
+
+References: `tests/Sharplight.TextToSpeech.Tests/tools/make_moshi_stt_reference.py` (moshi 0.2.13, CPU, f32, jfk.wav: the padded recording, the whole and streaming
+32-codebook codes, per step the 33 input tokens, the text logits, the temporal output and the greedy token, and the script's words with times). On the Mac mini:
+`~/models/s2s/stt-1b-en_fr` with `stt-1b-en_fr-ref`, torch from `~/venvs/diffusers`. `MoshiSttTests` (Sharplight.TextToSpeech.Tests; `SHARPLIGHT_MOSHI_STT` /
+`SHARPLIGHT_MOSHI_STT_REF` for another model):
+
+| check (stt-1b-en_fr, jfk.wav, 145 frames) | CPU (Apple M6) |
+|---|---|
+| Mimi codes of the padded recording (32 codebooks) vs the package's whole encode / streaming encode | 0 / 3 frames differ (the package's own two encodes differ in the same 3, deep acoustic codebooks) |
+| teacher forced: input tokens, text argmax disagreements | identical, 0 |
+| worst top text logit error, temporal output relative RMS | 1.8e-3, 3.8e-4 |
+| `TranscribeAsync` (greedy, word timestamps) | the reference's text and all 22 word times |
+| speed (first run, compiles included) | 135 ms per 80 ms frame |
+
+The reference's smallest top-2 text margin is 0.012. `kyutai/stt-2.6b-en` and the GPU rows are #931.
