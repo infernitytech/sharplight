@@ -15,7 +15,7 @@ import os
 import numpy as np
 import torch
 from PIL import Image
-from transformers import AutoModelForUniversalSegmentation, AutoModelForDepthEstimation, AutoModelForSemanticSegmentation, AutoConfig, AutoImageProcessor, AutoModel, AutoModelForImageClassification, AutoModelForObjectDetection, AutoTokenizer
+from transformers import AutoModelForUniversalSegmentation, AutoModelForDepthEstimation, AutoModelForSemanticSegmentation, AutoConfig, AutoImageProcessor, AutoProcessor, AutoModel, AutoModelForImageClassification, AutoModelForObjectDetection, AutoTokenizer
 
 
 def main() -> None:
@@ -74,6 +74,50 @@ def main() -> None:
             up = torch.nn.functional.interpolate(logits[None], size=(image.height, image.width), mode="bilinear", align_corners=False)[0]
             result["label_map"] = up.argmax(0).flatten().tolist()
             result["labels"] = [model.config.id2label[i] for i in range(len(model.config.id2label))]
+        elif config.model_type == "oneformer":
+            # OneFormer (#970): one run per task token. The semantic scores at the mask resolution (OneFormer's processor resizes them only to the target
+            # size), sampled every 101st value, and the label map; per task the token ids (task_inputs), the class logits, every 7th mask logit; the instance
+            # (non-overlapping segments, task "instance") and panoptic post-processing at the image size.
+            full = AutoProcessor.from_pretrained(args.model_dir)
+            model = AutoModelForUniversalSegmentation.from_pretrained(args.model_dir).eval()
+            size = [(image.height, image.width)]
+            result["labels"] = [model.config.id2label[i] for i in range(len(model.config.id2label))]
+            for task in ("semantic", "instance", "panoptic"):
+                inputs = full(images=image, task_inputs=[task], return_tensors="pt")
+                outputs = model(pixel_values=inputs["pixel_values"], task_inputs=inputs["task_inputs"])
+                entry = {
+                    "task_inputs": inputs["task_inputs"][0].int().tolist(),
+                    "class_logits_shape": list(outputs.class_queries_logits[0].shape),
+                    "class_logits": outputs.class_queries_logits[0].flatten().tolist(),
+                    "mask_logits_shape": list(outputs.masks_queries_logits[0].shape),
+                    "mask_logits_stride": 7,
+                    "mask_logits_sample": outputs.masks_queries_logits[0].flatten()[::7].tolist(),
+                }
+                if task == "semantic":
+                    result["pixel_sample"] = inputs["pixel_values"].flatten()[:16].tolist()
+                    scores = torch.einsum("bqc, bqhw -> bchw", outputs.class_queries_logits.softmax(dim=-1)[..., :-1], outputs.masks_queries_logits.sigmoid())[0]
+                    result["scores_shape"] = list(scores.shape)
+                    result["scores_stride"] = 101
+                    result["scores_sample"] = scores.flatten()[::101].tolist()
+                    found = full.post_process_semantic_segmentation(outputs, target_sizes=size)[0]
+                    result["label_map"] = (found if isinstance(found, torch.Tensor) else found["segmentation"]).flatten().tolist()
+                elif task == "instance":
+                    found = full.post_process_instance_segmentation(outputs, task_type="instance", target_sizes=size)[0]
+                    seg = found["segmentation"]
+                    result["instances"] = [
+                        {"id": s["id"], "label_id": s["label_id"], "score": float(s["score"]), "area": int((seg == s["id"]).sum())}
+                        for s in found["segments_info"]
+                    ]
+                    result["instance_segmentation"] = seg.flatten().int().tolist()
+                else:
+                    for name, fuse in (("panoptic", set()), ("panoptic_fused", set(range(len(model.config.id2label) // 2, len(model.config.id2label))))):
+                        found = full.post_process_panoptic_segmentation(outputs, label_ids_to_fuse=fuse, target_sizes=size)[0]
+                        result[name] = {
+                            "segmentation": found["segmentation"].flatten().int().tolist(),
+                            "segments": [{k: (float(v) if k == "score" else v) for k, v in s.items()} for s in found["segments_info"]],
+                            "fuse": sorted(fuse),
+                        }
+                result.setdefault("tasks", {})[task] = entry
         elif getattr(config, "architectures", None) and "ForUniversalSegmentation" in config.architectures[0]:
             # Mask2Former: the semantic scores of post_process_semantic_segmentation before its final resize (masks at 384 px), sampled every 101st value
             # (the whole [K, 384, 384] tensor is too big for JSON), and the label map at the image size.

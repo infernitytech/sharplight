@@ -186,7 +186,12 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   (registered after `SemanticSegmenterFactory`; the provider searches factories last-first) also serves `ISemanticSegmenter` / `IObjectDetector` requests.
   References: `vision-reference.py` on the coco-instance / coco-panoptic folders with the ADE sample PNG (`UniversalSegmenterTests`).
   ResNet backbones (#790, `mask2former.backbone.type` `resnet` → Core `ResNetBackbone`, batch norms folded at import): no public checkpoint, so `tools/make-tiny-mask2former-resnet.py`
-  writes random ones (artifact `models/tiny-mask2former-resnet-issue-790.tar.gz`, into `~/models/vision`). OneFormer: #970, DiNAT: #971.
+  writes random ones (artifact `models/tiny-mask2former-resnet-issue-790.tar.gz`, into `~/models/vision`). DiNAT: #971.
+  OneFormer (#970, `OneFormerHfMapping` → canonical `oneformer`, built by `Mask2FormerAdapter`): the task token's 77 CLIP ids are tokenized at import (needs the repo's
+  `vocab.json` + `merges.txt`); `segment_semantic` bakes in the semantic token, `segment_queries` takes input `task` (ids per task in the encoder's component config
+  `taskInputs`, set by `UniversalSegmenterClient`). Its processor post-processes from the mask resolution (no resample to the input size) and its instances are
+  `compute_segments` segments (`QueryOutputs.Direct`, `OneFormerInstances`). The Mac mini has `~/models/vision/oneformer-ade20k-swin-tiny` with the reference
+  (`vision-reference.py` with `~/venvs/diffusers` on a 512 px image; artifact `refs/oneformer-swin-tiny-ref-issue-970.tar.gz`).
   PaddleOCR PP-OCRv5 (#725): `pp_ocr_det` / `pp_ocr_rec` (`PpOcrAdapter`; a detector loads only with its recognizer: auxiliary `text-recognizer`, auto-found as the
   sibling folder with `_rec` for `_det`; `PpOcrPairAdapter` merges both into one source so `DefinitionFor` rebuilds per size work). Graphs are rebuilt per detector input size
   and recognizer width bucket (`PaddleOcrRecognizerClient`). References `tools/paddleocr-reference.py <det> <rec> ~/models/vision/ppocr-refs` (`~/venvs/internvl` + torchvision +
@@ -1048,6 +1053,9 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
 - CUDA C++ kernels (`.cu`): no `#if` between `extern "C"` and the entry's `{`, and no mention (comments included) of the dependent-launch wait
   instruction unless the kernel issues it: `NvrtcTranslator.WaitForPrevious` inserts the wait textually and a kernel without it races the previous
   launch (#500; intermittent, so repeat new CUDA tests ~10 times).
+  Kernel stores through `float2` / `float4` must check the address (rows of an odd width start at odd floats every other row; `gemm_kq_native.cu`'s
+  `kq_aligned8`, #1032). Ada's lowering differs from Blackwell's mainly by `native_gemm_int8_preferred` (K-quant 5-8 rows on the int-dot matvec
+  instead of `gemm_kq_native` / `gemm_sk`): `SHARPLIGHT_DISABLE_FEATURES=native_gemm_int8_preferred` runs Blackwell's choices on an RTX 4090.
 - CUDA-only fusions (`_compiler.CompilesCuda`: `rope_qkv` = query rope + key / value cache writes, `GroupLayerRopes`) make a CUDA-only wrong result
   that Vulkan does not show; `SHARPLIGHT_NO_ROPE_QKV=1` turns that one off. `Schedule` orders a unit only after producers listed *before* it, so a
   merged unit must stand where the last of its members stood (#981: Moonshine projects k before v and q; `FusionTests.KeysWrittenBeforeValuesAndQueries`).
