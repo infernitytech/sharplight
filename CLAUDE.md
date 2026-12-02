@@ -1283,6 +1283,8 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   The activation arena is one allocation too: keep test activations well below the simulated limit. Simulate a phone with `DeviceMemoryLimits.MaxAllocation` +
   disabled feature `sparse_binding`; 68a2a82ba96a has no llvmpipe installed: extract `apt-get download mesa-vulkan-drivers` and point
   `VK_DRIVER_FILES` at its `lvp_icd.json` with an absolute `library_path`.
+  Vulkan `WeightSplittingTests` (expert-row banks, expert ranges at K=16384, grouped / transposed convolutions with a strided input `Slice`)
+  pass on llvmpipe in ~30 s: `VK_DRIVER_FILES=/usr/share/vulkan/icd.d/lvp_icd.x86_64.json dotnet run --project tests/Sharplight.Vulkan.Tests -c Release -- -class Sharplight.Vulkan.Tests.WeightSplittingTests` (#989).
 - NVIDIA Vulkan (610.57): after a refused host-memory import the next large `vkAllocateMemory` calls fail although memory is free, until a small one
   succeeds (#488, `MemoryAllocator.ClearRefusedImport`, `HostMemoryImportTests`). File mappings on btrfs are refused on fedora-blackwell, so an
   out-of-memory right after a load starts streaming is not necessarily the planner: read the heap figures in the exception.
