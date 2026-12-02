@@ -93,7 +93,7 @@ internal sealed class FftPlan
         for (int k = 0; k < _length; k++)
         {
             var v = inverse ? Complex.Conjugate(data[k]) : data[k];
-            a[k] = v * chirp[k];
+            a[k] = Mul(v, chirp[k]);
         }
 
         a[_length..].Clear();
@@ -103,16 +103,25 @@ internal sealed class FftPlan
         var spectrum = _chirpSpectrum!;
         for (int k = 0; k < _size; k++)
         {
-            a[k] = Complex.Conjugate(a[k] * spectrum[k]);
+            a[k] = Complex.Conjugate(Mul(a[k], spectrum[k]));
         }
 
         _blue.Forward(a, work);
         for (int k = 0; k < _length; k++)
         {
-            var v = Complex.Conjugate(a[k]) * chirp[k];
+            var v = Mul(Complex.Conjugate(a[k]), chirp[k]);
             data[k] = inverse ? Complex.Conjugate(v) : v;
         }
     }
+
+    /// <summary>
+    /// The plain complex product (ac − bd, ad + bc). <see cref="Complex"/>'s operator is a generic method in .NET 11 (<c>Complex&lt;double&gt;</c>,
+    /// with infinity / NaN recovery) that the kernels never inline: every twiddle product was a call, into tier-0 code for the first few
+    /// dozen transforms of a process (#884, benchmarks §301.2: Whisper's 30 s graph log-mel 29 → 13 ms). Twiddles are finite.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static Complex Mul(Complex a, Complex b)
+        => new((a.Real * b.Real) - (a.Imaginary * b.Imaginary), (a.Real * b.Imaginary) + (a.Imaginary * b.Real));
 
     private static void Conjugate(Span<Complex> data)
     {
@@ -218,7 +227,7 @@ internal sealed class FftPlan
                     var a = x[i0 + k];
                     var b = x[i0 + (s * m) + k];
                     y[o0 + k] = a + b;
-                    y[o0 + s + k] = (a - b) * w1;
+                    y[o0 + s + k] = Mul(a - b, w1);
                 }
             }
         }
@@ -244,8 +253,8 @@ internal sealed class FftPlan
                     var u = a0 + (c * t1);
                     var v = new Complex(-d * t2.Imaginary, d * t2.Real); // i · d · t2
                     y[o0 + k] = a0 + t1;
-                    y[o0 + s + k] = (u + v) * w1;
-                    y[o0 + (2 * s) + k] = (u - v) * w2;
+                    y[o0 + s + k] = Mul(u + v, w1);
+                    y[o0 + (2 * s) + k] = Mul(u - v, w2);
                 }
             }
         }
@@ -272,9 +281,9 @@ internal sealed class FftPlan
                     var d = a1 - a3;
                     var t3 = new Complex(d.Imaginary, -d.Real); // -i · (a1 - a3)
                     y[o0 + k] = t0 + t2;
-                    y[o0 + s + k] = (t1 + t3) * w1;
-                    y[o0 + (2 * s) + k] = (t0 - t2) * w2;
-                    y[o0 + (3 * s) + k] = (t1 - t3) * w3;
+                    y[o0 + s + k] = Mul(t1 + t3, w1);
+                    y[o0 + (2 * s) + k] = Mul(t0 - t2, w2);
+                    y[o0 + (3 * s) + k] = Mul(t1 - t3, w3);
                 }
             }
         }
@@ -314,10 +323,10 @@ internal sealed class FftPlan
                     var v1 = new Complex(e1.Imaginary, -e1.Real); // -i · e1
                     var v2 = new Complex(e2.Imaginary, -e2.Real); // -i · e2
                     y[o0 + k] = a0 + b1 + b2;
-                    y[o0 + s + k] = (u1 + v1) * w1;
-                    y[o0 + (2 * s) + k] = (u2 + v2) * w2;
-                    y[o0 + (3 * s) + k] = (u2 - v2) * w3;
-                    y[o0 + (4 * s) + k] = (u1 - v1) * w4;
+                    y[o0 + s + k] = Mul(u1 + v1, w1);
+                    y[o0 + (2 * s) + k] = Mul(u2 + v2, w2);
+                    y[o0 + (3 * s) + k] = Mul(u2 - v2, w3);
+                    y[o0 + (4 * s) + k] = Mul(u1 - v1, w4);
                 }
             }
         }
@@ -344,10 +353,10 @@ internal sealed class FftPlan
                         var sum = a[0];
                         for (int j = 1; j < p; j++)
                         {
-                            sum += a[j] * _w[j * r % p * pStep];
+                            sum += Mul(a[j], _w[j * r % p * pStep]);
                         }
 
-                        y[o0 + (r * s) + k] = r == 0 ? sum : sum * _w[q * r * step];
+                        y[o0 + (r * s) + k] = r == 0 ? sum : Mul(sum, _w[q * r * step]);
                     }
                 }
             }

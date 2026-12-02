@@ -32468,9 +32468,48 @@ only for larger primes. Same test, same Mac mini (load average 4.7-6.5), old and
 - Whisper's long recording gains 3.1-3.3x in the graph; per 2048-frame chunk the `Dft` op is now ~1.0-1.2 ms (`SHARPLIGHT_CPU_PROFILE=min`), below
   the complex Mul / Add of the power spectrum (1.5 + 0.8 ms). NeMo's 512 points now take two radix-4 passes plus one radix-2 instead of nine
   radix-2 passes with a bit reversal: 4-8 % less.
-- Whisper at 30 s stays 0.63-0.66x: its graph work is ~10 ms by the 10 min rate, the rest is fixed per-call cost outside the FFT (#884).
+- Whisper at 30 s stays 0.63-0.66x: its graph work is ~10 ms by the 10 min rate, the rest is fixed per-call cost outside the FFT (#884: tier-0 JIT code, §301.2).
 - Accuracy: `SignalTests.FftPlan_IsDoublePrecise` checks both paths against a direct f64 DFT (error < 1e-11 · √L); `GraphMatchesHost` (CPU rows)
   gives the same maxima as before (Whisper 4e-6 / 8e-6, NeMo 1e-5, GigaAM 4e-5).
+
+### 301.2 The Whisper 30 s "fixed cost" was tier-0 JIT code (#884) (2026-12-02)
+
+The ~20 ms per call of §301.1 was no per-call work: per pass the 30 s case cost 3x what the 10 min case's passes did, uniformly (silent passes
+no slower), and with `DOTNET_TieredCompilation=0` the same build gave 11.9 ms instead of 29.3. After 60+ calls a process runs it in 10.7 ms
+(`Extract` interleaved after a long warm-up). The test's "best of 5 after one warm-up" measures the first dozen `Extract`s of the process,
+when the CPU kernels' hot helpers still run as tier-0 code (`DOTNET_JitDisasmSummary=1`: they reach tier 1 only after 30 calls plus the
+background delay, the 10 min case's 31 passes per call get there in its warm-up). Every user's first recordings run there too. Three causes:
+
+- `FftPlan`: `System.Numerics.Complex` is `Complex<double>` in .NET 11; its `op_Multiply` (IL 160, infinity / NaN recovery) is never inlined into
+  the `AggressiveOptimization` radix kernels, so every twiddle product was a call, into tier-0 code at first. `FftPlan.Mul` is the plain
+  (ac − bd, ad + bc) product, inlined.
+- `BinaryOp.Op` / `OpS` (the per-vector / per-element switch helpers of the `AggressiveOptimization` `Apply`) were calls as well; now
+  `AggressiveInlining`. Affects every model's binary ops in a process's first runs.
+- The graph's power spectrum: re² + im² from two strided slices, two strided Muls (the scalar gather path) and an Add was larger than the
+  `Dft` itself. It is now one dense Mul of the interleaved [re, im] spectrum and a mel MatMul over 2 × bins columns with every filter bank
+  column twice (the magnitude front ends keep the old form, they need the square root before the MatMul).
+
+Same test and Mac mini (load average 7-10), main `4226d002` (B) and #884 (N) interleaved, three rounds each:
+
+| Front end | Recording | Host ms | Graph ms before (3 rounds) | Graph ms after (3 rounds) | Graph speed-up after |
+|---|---|---|---|---|---|
+| Whisper | 30 s | 18-32 | 29.2 / 31.2 / 43.0 | 13.0 / 12.9 / 14.6 | **1.5-1.6x** (was 0.60-0.75x) |
+| Whisper | 10 min | 191-294 | 96.2 / 108.6 / 140.5 | 60.0 / 96.4 / 96.5 | 2.2-3.6x |
+| NeMo | 30 s | 18-24 | 8.8 / 9.3 / 10.8 | 5.0 / 7.7 / 6.7 | 2.5-3.7x |
+| NeMo | 10 min | 387-483 | 148.2 / 144.4 / 176.4 | 87.6 / 123.8 / 98.9 | 3.9-4.6x |
+
+Warm (60 rounds of all cases first, then 30 interleaved rounds; min / median ms, two runs each; w60 / w90 = 60 s / 90 s recordings):
+
+| Case | Before | After |
+|---|---|---|
+| Whisper 30 s graph | 10.7 / 17.0, 10.6 / 17.7 | 7.4 / 10.2, 8.5 / 14.6 |
+| Whisper 90 s graph | 19.0 / 30.5, 21.8 / 38.2 | 13.8 / 18.3, 16.0 / 26.4 |
+| NeMo 30 s graph | 7.0 / 11.8, 8.8 / 14.1 | 4.9 / 7.3, 6.0 / 10.1 |
+| Whisper 30 s host | 20.5 / 28.1, 20.1 / 31.4 | 20.2 / 27.1, 25.7 / 33.2 |
+
+- The graph's cost is linear in passes now (~3-4 ms per 2048 frames warm). The first calls still cost more than warm ones (13 vs 7.4-8.5 ms):
+  the remaining tier-0 helpers (`ConcatOp.Copy`, `Gemm.Tile`, `OutputEpilogue.Apply`, `UnaryOp.Run`) are per chunk / tile, not per element.
+- Parity unchanged (`GraphMatchesHost` CPU rows: Whisper 4e-6 / 8e-6, NeMo 1e-5, GigaAM 4e-5); `SignalTests` (FFT against a direct f64 DFT) pass.
 
 ## 302. Metal K-quant decode steps of 3-8 rows (#800): the int-dot matvec stops at 2 rows (Q8_0: 4), the f32 matvec takes 3-8 — Llama-3.1-8B Q4_K_M 3 / 4 / 5 / 8 rows 432 / 438 / 1060 / 1038 → 42.5 / 48.0 / 54.6 / 77.3 ms, 8 concurrent chats 7.3 → 59.4 completion tok/s (llama.cpp server 113-118) (Apple M6, Metal) (2026-12-02)
 
