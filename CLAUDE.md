@@ -230,6 +230,9 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   chunk (`PdfPageRenderer`: own `LibraryImport`s of PDFium from the bblanchon.PDFium.<OS> package picked by `StudioPdfium`, one process-wide lock;
   `IndexedChunk.IsPageImage` / `SearchHitRecord.PageImage`, `.slsx` version 3 adds a flags byte per chunk; thumbnails and *Ask* render the page again). `sharplight-studio --pdf-check`
   (#720) checks the library next to the executable; studio.yml runs `packaging/smoke/studio-pdfium-check.sh` on every RID's publish output and packages. fedora-ws has colqwen2-v1.0-hf too.
+  The packaged macOS Studio (#844, docs/studio.md "PDFium check") keeps only Mach-O files in `Contents/MacOS`: everything else lives in
+  `Contents/Resources/app` behind symlinks (and links back to the Mach-O files), so `AppContext.BaseDirectory` there is `Contents/Resources/app/`, not the
+  executable's folder: find files beside the app through it (never `Path.GetDirectoryName(Environment.ProcessPath)`) and never write into the bundle.
   *Ask* attaches page images to vision chat models (#533: `AnswerPrompt.Build`, `ILoadedModel.CountImageTokensAsync` loads the model and counts exactly).
   HTTP (#222): both on `/v1/embeddings` (sparse `{indices, values}`, ColBERT per-token arrays; `RetrievalApi`), ColBERT also on Jina's
   `/v1/multi-vector` and as a `reranker`; hosted `embedding` models without `task` auto-detect the kind. `RetrievalKindsApiTests` (fakes),
