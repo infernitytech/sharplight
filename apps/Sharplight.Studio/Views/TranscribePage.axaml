@@ -13,7 +13,20 @@
         <!-- Input -->
         <Border x:Name="InputCard" Classes="card" DragDrop.AllowDrop="True">
           <StackPanel Spacing="12">
-            <TextBlock Classes="h2" Text="Audio" />
+            <DockPanel>
+              <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="6" Margin="12,0,0,0">
+                <ToggleButton x:Name="FileTab" Classes="small" Content="File" IsChecked="{Binding IsFileMode}" IsEnabled="{Binding !IsTranscribing}" ToolTip.Tip="Transcribe a file or a recording as a whole" />
+                <ToggleButton x:Name="LiveTab" Classes="small" Content="Live" IsChecked="{Binding IsLiveMode}" IsEnabled="{Binding !IsTranscribing}" ToolTip.Tip="Transcribe the microphone while you talk" />
+              </StackPanel>
+              <TextBlock Classes="h2" Text="Audio" VerticalAlignment="Center" />
+            </DockPanel>
+            <!-- Live -->
+            <StackPanel Spacing="8" IsVisible="{Binding IsLiveMode}">
+              <TextBlock Classes="muted" TextWrapping="Wrap" Text="Start listening, then talk: confirmed text appears below as you speak, followed by the words the model may still change (greyed). Stop ends the input and confirms the rest." />
+              <TextBlock Classes="caption" Text="{Binding RecordHint}" IsVisible="{Binding !CanRecord}" TextWrapping="Wrap" />
+            </StackPanel>
+            <!-- File -->
+            <StackPanel Spacing="12" IsVisible="{Binding IsFileMode}">
             <DockPanel>
               <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="8" Margin="12,0,0,0">
                 <Button Classes="small" Content="Choose file" Command="{Binding ChooseFileCommand}" />
@@ -38,12 +51,15 @@
               <views:AudioPlayerView DataContext="{Binding Player}" />
             </Panel>
             <TextBlock Classes="caption" Text="{Binding RecordHint}" IsVisible="{Binding !CanRecord}" TextWrapping="Wrap" />
+            </StackPanel>
             <!-- Docked so the hint wraps next to the buttons instead of running out of the card -->
             <DockPanel>
-              <Button DockPanel.Dock="Left" Classes="accent" Content="Transcribe" Command="{Binding RunCommand}" />
+              <Button DockPanel.Dock="Left" Classes="accent" Content="{Binding RunText}" Command="{Binding RunCommand}" />
+              <Button x:Name="StopListeningButton" DockPanel.Dock="Left" Margin="10,0,0,0" Content="Stop" Command="{Binding StopListeningCommand}" IsVisible="{Binding IsListening}" ToolTip.Tip="End the input: the model confirms the rest of the text" />
               <Button DockPanel.Dock="Left" Margin="10,0,0,0" Content="Cancel" Command="{Binding CancelCommand}" IsVisible="{Binding IsTranscribing}" />
               <TextBlock Classes="caption" Text="{Binding RunHint}" VerticalAlignment="Center" TextWrapping="Wrap" Margin="10,0,0,0" />
             </DockPanel>
+            <TextBlock x:Name="LiveStatusText" Classes="caption" Text="{Binding LiveStatus}" IsVisible="{Binding IsLive}" TextWrapping="Wrap" />
           </StackPanel>
         </Border>
         <!-- Result -->
@@ -64,11 +80,16 @@
               </WrapPanel>
             </Grid>
             <Panel Grid.Row="1" MinHeight="200" ClipToBounds="True">
-              <StackPanel IsVisible="{Binding !HasResult}" HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="10">
+              <StackPanel IsVisible="{Binding ShowsPlaceholder}" HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="10">
                 <Path Classes="icon huge" Data="{StaticResource IconDocument}" HorizontalAlignment="Center" />
                 <TextBlock Classes="muted" Text="The transcript appears here, segment by segment." HorizontalAlignment="Center" />
               </StackPanel>
-              <ScrollViewer IsVisible="{Binding HasResult}">
+              <!-- Live: the confirmed text, then the unconfirmed tail greyed -->
+              <ScrollViewer x:Name="LiveTranscript" IsVisible="{Binding IsLive}">
+                <!-- The runs on one line: whitespace between them would add a space -->
+                <SelectableTextBlock TextWrapping="Wrap"><Run Text="{Binding LiveConfirmedText}" /><Run Text="{Binding LivePartialText}" Foreground="{DynamicResource TextMutedBrush}" /></SelectableTextBlock>
+              </ScrollViewer>
+              <ScrollViewer IsVisible="{Binding ShowsSegments}">
                 <ItemsControl ItemsSource="{Binding Segments}">
                   <ItemsControl.ItemTemplate>
                     <DataTemplate x:DataType="sp:TranscriptSegmentViewModel">
