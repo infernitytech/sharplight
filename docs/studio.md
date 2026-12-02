@@ -980,7 +980,7 @@ JPEG, WebP, BMP and GIF through the platform's decoders).
   object, right button or Ctrl-click excludes a region), or choose the *Box* tool and drag a box; every prompt re-runs only the cheap
   mask stage on the already encoded image. The best mask is overlaid in color and every candidate mask is listed with its score; the
   *Mask* option shows another candidate instead. *Clear prompt* starts over.
-- *Semantic segmentation* colors every pixel by class with a legend (background-removal models cut the subject out). For Mask2Former models the
+- *Semantic segmentation* colors every pixel by class with a legend (background-removal models cut the subject out). For Mask2Former and OneFormer models the
   *Output* option also offers *Instances* (objects with their masks and boxes, shown like a detection with the *Score threshold* slider) and
   *Panoptic* (every object and region its own segment, colored per segment with dark borders; the legend lists the segments by image share and score).
   Other models give classes only (a notice says so).
