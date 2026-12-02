@@ -184,7 +184,27 @@ public sealed class Exl3TableTests : IDisposable
         var expert = Read(resolved["model.llm.layers.0.mlp.experts.2.up_proj.weight"].ToWeightInfo());
         var bank = Read(model.Weights["layers.0.mlp.experts.up.weight"]);
         Assert.True(bank.AsSpan(2 * expert.Length, expert.Length).SequenceEqual(expert));
+
+        // The sc_* branch bundles the DSpark drafter at the top level (#822): the cut keeps it, the target mapping leaves it out.
+        Assert.Contains("fuse_weight", checkpoint.Tensors.Keys);
+        Assert.Contains("markov_head.markov_w1.weight", checkpoint.Tensors.Keys);
+        Assert.Contains(resolved.Keys, name => name.StartsWith("layers.0.self_attn.k_proj_ctx.", StringComparison.Ordinal));
+        Assert.DoesNotContain(model.Weights.Keys, name => name.Contains("markov", StringComparison.Ordinal) || name.Contains("_ctx", StringComparison.Ordinal));
     }
+
+    /// <summary>Only the top-level drafter names of an EXL3 <c>sc_*</c> branch are skipped; the target's tensors are all below <c>model.</c>.</summary>
+    [Theory]
+    [InlineData("fuse_weight", true)]
+    [InlineData("mask_embed", true)]
+    [InlineData("norm.weight", true)]
+    [InlineData("markov_head.rnn_proj.weight", true)]
+    [InlineData("layers.2.self_attn.k_proj_ctx.weight", true)]
+    [InlineData("layers.0.dflare_norm.weight", true)]
+    [InlineData("model.llm.norm.weight", false)]
+    [InlineData("model.llm.layers.0.self_attn.q_proj.weight", false)]
+    [InlineData("model.llm.embed.weight", false)]
+    public void Inkling2BundledDrafterNames(string name, bool drafter)
+        => Assert.Equal(drafter, Inkling2HfMapping.IsBundledDrafterTensor(name));
 
     /// <summary>
     /// turboderp/Qwen3.8-Flash-Next-exl3 1.66bpw_h4_ng3: the decoded PLE shards join into the n-gram table whatever their count (exllamav3 re-shards

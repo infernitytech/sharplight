@@ -531,7 +531,10 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   (`X[.shard_i].trellis` + `head_bias` / `head_offsets`, exllamav3's own shard count) decode in `HfExl3Tables` (exllamav3 `ngram_codec.py`, bit-exact,
   references `tools/exl3-reference-tables.py <exllamav3 checkout> <dir>`, torch CPU); Hy4's Engram tensors come joined (`key_proj`, `norm_key` [S, H], ...).
   The n-gram tables are in `ngram_embedding.safetensors`, outside the index: `truncate-hf-remote.py --extra-file ngram_embedding.safetensors`. turboderp's
-  `sc_*` branches bundle a DSpark drafter (`markov_head.*`, top-level `layers.*`), which no mapping reads yet. Cuts: artifact `models/exl3-table-cuts-issue-763.tar.gz`.
+  `sc_*` branches bundle Inkling 2's DSpark drafter (vLLM's `mtp.safetensors` form, config `mtp_config`: top-level `fuse_weight`, `mask_embed`, `norm.weight`,
+  `markov_head.*` rnn_hidden head, `layers.N.*` with `k_proj_ctx` / `v_proj_ctx`; exllamav3 `inkling2_loop_mtp.py`); `Inkling2HfMapping` skips it (#822,
+  no canonical form yet), Hy4's `model.dfly_layers.*` were skipped already. Cuts: artifact `models/exl3-table-cuts-issue-763.tar.gz`; the Inkling 2 cut with
+  the drafter kept: `models/exl3-inkling2-sc-drafter-cut-issue-822.tar.gz`; the drafter itself: #918.
 - Marlin / AWQ exllama references (#184): `mk_tiny_quantized_formats3.py` / `hf_quant_reference_marlin.py` / `hf_quant_reference_exllama.py`
   need vLLM's CUDA ops; act-order Marlin only exists up to vLLM 0.11 (0.34 dropped `desc_act`). 68a2a82ba96a has `~/venvs/vllm-actorder`
   (vllm 0.11.0 + autoawq 0.2.9 `--no-deps`, works on sm_120) and `~/venvs/vllm` (0.34). The tiny checkpoints with references: artifact
@@ -905,7 +908,7 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   `KQuantSkinnyFromFiveRows`, #209, benchmarks §148; `SHARPLIGHT_CUDA_KQ_SKINNY=0|1` forces; since #217 the matvec ties it there on Blackwell, §218.3),
   except on Ada (`native_gemm_int8_preferred`), where the matvec keeps all 8 rows (GPU time -23 to -29 % on 27-31B, #446, §218.4). Since #599 (§276)
   `gemm_kq_native` takes those 5-8 rows from the skinny GEMM (`NativeKQuantSkinnyRange`: single matmuls as their own launch, gate / up as the dual
-  form from 5 to 64 rows; q / k / v stay separate launches below 9 rows); `SHARPLIGHT_NATIVE_KQ_MIN_ROWS=9` restores the skinny GEMM. Vulkan keeps the matvec to 8
+  form from 5 to 64 rows; q / k / v stay separate launches below 9 rows); `SHARPLIGHT_NATIVE_KQ_MIN_ROWS=9` restores the skinny GEMM; also the winner on 188 SMs (#600, §276.1: no SM-count gate). Vulkan keeps the matvec to 8
   rows: tight per-output test bounds there need `Rnd.ExactInt8` activations (random ones: an RMS bound; #620, §276). Its dual gate / up form takes the K split of one member's own launch (not of
   its 2 n-row grid), so it stays bit-identical to the separate launches (#387, `DualGemmTests`).
 - Batch decoders fit themselves to the device (#210, benchmarks §154, docs/kv-cache.md "Defaults and sizing"): without a fallback,
@@ -1100,6 +1103,11 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   never write a segment input. `IComputeDevice.SharedSegmentIoCopies` = copies of the plan a device keeps (0 = none, Vulkan 2 with staging).
   `PlacementPlanner` counts I/O, activations (`SegmentMemoryEstimator`, live bytes x 2.5) and streamed banks against `--gpu-mem`; the driver's
   context and kernel code (0.8-1.1 GiB on CUDA) come on top.
+  Out-of-memory retries (#585, `CompiledModel.Compile`): the next placement keeps free the failed plan's `PlacementPlan.HeadroomPerSlot` (room it
+  thought it left, less the available-memory drop still visible after freeing the attempt) plus what the rest lacked (`MemoryShortfall`, which
+  skips weights the compiled segments or other models already hold). Keeping only the lack free re-placed the same groups (Hy4-flash CUDA: 744 MiB
+  headroom, ~0.66 GiB of kernel code growth, three identical failures); counting a shared 34 GiB weight twice put 32 of 79 GiB on Vulkan.
+  `PlacementRetryTests` simulate it with byte-counting devices; `SHARPLIGHT_LOAD_TIMING=1` prints lack, headroom and the new reserve.
 - Weight splitting (#747, #758): devices without sparse binding report `IComputeDevice.LargestWeightBuffer` (Vulkan: the largest allocation;
   profiles: `max_memory_allocation` when `sparse_binding` is False; Metal: `maxBufferLength`), and `CompiledModel` rewrites larger `MatMul` /
   `Gather` / `MatMulId` (by experts) / `CodebookMatMul` / one-group convolution weights into row pieces before planning (`WeightSplitting`,

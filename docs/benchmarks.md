@@ -30858,7 +30858,42 @@ Gemma 4 31B Q4_K_M (round 1 all forms, round 2 the first two; `bench/results/s59
   exactly the matvec agrees with the CPU to 1.3e-7 - 6.5e-7 relative RMS (the f16 GEMMs: 2.5e-4 - 3.6e-4), so all of its error on random ones (0.29-0.50 % per
   product, 0.54-0.59 % per gated pair, the same on both providers; 0.03-0.05 % on the f16 GEMMs) is the rounding of the activations. The
   tests now use such exact activations at these rows under the unchanged bounds, and bound the relative RMS error of random ones.
-- Not measured: the RTX PRO 6000 (188 SMs, #600) and Ada, where the matvec keeps 5-8 rows (#446) and nothing changes (#601).
+- Not measured here: the RTX PRO 6000 (188 SMs, §276.1) and Ada, where the matvec keeps 5-8 rows (#446) and nothing changes (#601).
+
+### 276.1 The RTX PRO 6000 (188 SMs): gemm_kq_native keeps 5-8 rows, no SM-count gate (#600)
+
+The question was whether the 16-row tile's grid, small against 188 SMs, loses at 5-8 rows there. It does not. fedora-blackwell, RTX PRO 6000
+Blackwell Max-Q (188 SMs, 300 W cap), main at fe53114e, `bench/results/s600/rows.sh` (a copy of `s599/rows.sh` with this host's
+`dotnet`), same arms and settings as above; ranges of the per-round medians, ms per step (`bench/results/s600/table.py <out>`).
+
+Qwen3-8B Q4_K_M (3 rounds; `bench/results/s600/q8b-q4km.txt`):
+
+| rows | 2 | 4 | 5 | 6 | 7 | 8 | 9 | 12 | 16 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| gemm_kq_native at 5-8 (default) | 4.19-4.29 | 5.11-5.23 | **6.36-6.56** | **6.29-6.46** | **6.22-6.40** | **6.27-6.44** | 6.08-6.23 | 5.92-6.08 | 5.81-5.97 |
+| skinny GEMM (`NATIVE_KQ_MIN_ROWS=9`) | 4.24-4.33 | 5.14-5.25 | 6.83-6.98 | 6.93-7.08 | 7.05-7.20 | 7.19-7.34 | 6.09-6.24 | 5.93-6.07 | 5.82-5.98 |
+| int-dot matvec (`CUDA_KQ_SKINNY=0`) | 4.27-4.32 | 5.16-5.26 | 7.08-7.24 | 7.25-7.41 | 7.41-7.59 | 7.59-7.76 | 6.13-6.25 | 5.96-6.08 | 5.86-5.99 |
+
+Gemma 4 31B Q4_K_M (3 rounds in two processes; `gemma31b-q4km.txt`, `gemma31b-q4km-r3.txt`). The card sat at 80 °C and its power cap during these
+runs, and whole rounds moved by up to 15 % (round 2's skinny-GEMM arm: 9 rows 25.4 ms against 21.8-22.5 in the others). The 9-row step runs
+the same kernels in every arm, so the table gives each arm's 5- and 8-row step relative to its own 9-row step (per round), plus round 1's
+absolute ms:
+
+| arm | 5 / 9 rows | 8 / 9 rows | round 1: 5 / 8 / 9 rows, ms |
+|---|---:|---:|---|
+| gemm_kq_native at 5-8 (default) | **1.042-1.047** | **1.025-1.027** | **22.81 / 22.37** / 21.82 |
+| skinny GEMM (`NATIVE_KQ_MIN_ROWS=9`) | 1.059-1.133 | 1.130-1.208 | 24.84 / 26.47 / 21.92 |
+| int-dot matvec (`CUDA_KQ_SKINNY=0`) | 1.155-1.379 | 1.254-1.259 | 25.63 / 27.82 / 22.19 |
+
+- The hand-written GEMM wins at every row count of 5-8 on both models: Qwen3-8B 8 rows 7.19 → 6.27 ms (-13 %) against the skinny GEMM
+  (-17 % against the matvec), 5 rows -7 %; Gemma 4 31B 8 rows -15 % (round 1: 26.47 → 22.37 ms), 5 rows -2 to -8 %. On 82 SMs the gains were
+  -17 to -21 %. 188 SMs lose a little of them but nothing more, so `NativeKQuantSkinnyRange` stays ungated by SM count. Rows 2-4 and 9+ are unchanged.
+- Unlike on 82 SMs, a 5-8-row step costs 3-5 % more than a 9-row step here (Qwen3-8B 6.27 against 6.08 ms at 8 rows). A CUDA profile
+  (`BatchBench --provider cuda --slots 16 --ctx 2048 --modes logits --sizes 5,8,9 --profile 5,8,9`, `profile-q8b-5-9.txt`, 20 steps) puts the gap on
+  q / k / v. Below 9 rows they are three launches (q [4096 → 4096] 11.9 µs, k / v [4096 → 1024] 6.6 µs each, Q6_K v 7.6 µs). From 9 rows they are
+  one multi-output launch (`[4096→4096+1024+1024]` 18.2 µs, `[4096→4096+1024]` 13.9 µs): GPU time per step 6.93 ms at 8 rows against 6.33 ms at
+  9 (profiled launches do not overlap; the wall-time gap is 0.2 ms). Most likely the k / v grids (16 tiles of 64 weight rows) leave the 188 SMs idle, not the 16-row
+  token tile. Follow-up: the multi-output q / k / v form at 5-8 rows (#917).
 
 ## 277. MTP verification on the 27B with the transposed matvec sums (#508): k = 3 +6.9 % (FP8 86.9 → 92.9 tok/s) and +6.6 % (Q8_0 f32 93.1 → 99.3), k = 1 +3 %, k = 0 +1.3 to +1.7 %, outputs identical; the 27B FP8's 4-row step is still 11 % behind the skinny GEMM, unlike §238's 8B (RTX PRO 6000 Blackwell Max-Q, CUDA) (2026-12-01)
 
