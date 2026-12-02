@@ -1,7 +1,7 @@
 /*
  * Smoke test of the C API (src/Sharplight.Native). Usage: smoke STORAGE_ROOT HEADER_GGUF [MODEL [DEVICE]]
  * HEADER_GGUF is a GGUF file without tensor data (plan-fit reads only the description; a load fails). With MODEL, a small GGUF chat
- * model, it is prepared, loaded, cancelled and unloaded on DEVICE (default "auto"); needs no GPU.
+ * model, it is prepared, loaded, cancelled, asked (chat, warm-up, streaming, concurrent requests) and unloaded on DEVICE (default "auto"); needs no GPU.
  */
 #define _POSIX_C_SOURCE 200809L
 #include <pthread.h>
@@ -9,6 +9,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include <unistd.h>
 
 #include "sharplight.h"
@@ -247,6 +248,206 @@ static void *load_model(void *argument) {
     return NULL;
 }
 
+/* ---- Chat requests ---- */
+
+static const char *const schema = "{\"type\":\"object\",\"properties\":{\"answer\":{\"type\":\"string\"},\"confidence\":{\"type\":\"integer\"}},"
+                                  "\"required\":[\"answer\",\"confidence\"]}";
+static const sharplight_chat_message prefix_messages[] = {
+    {"system", "You are a terse assistant of a hardware store. Answer every question in one short sentence. Prices are in euros. "
+               "The store opens at eight and closes at six, Monday to Saturday. It sells tools, paint, garden supplies and wood."},
+};
+
+typedef struct text_log {
+    char text[8192];
+    size_t length;
+    int pieces;
+    sharplight_cancellation *cancel_at_first; /* cancelled from the callback */
+    sharplight_model *model;                  /* the API is refused from the callback */
+    sharplight_status reentry_status;
+} text_log;
+
+static void SHARPLIGHT_CALL on_text(void *user_data, const char *text) {
+    text_log *log = (text_log *)user_data;
+    size_t length = strlen(text);
+    CHECK(length > 0 && log->length + length < sizeof(log->text));
+    memcpy(log->text + log->length, text, length + 1);
+    log->length += length;
+    log->pieces++;
+    if (log->model != NULL) {
+        sharplight_model_info *info = (sharplight_model_info *)1;
+        log->reentry_status = sharplight_model_get_info(log->model, &info, NULL);
+        CHECK(info == NULL);
+    }
+    if (log->cancel_at_first != NULL) {
+        CHECK(sharplight_cancellation_cancel(log->cancel_at_first, NULL) == SHARPLIGHT_OK);
+    }
+}
+
+static sharplight_chat_request question(const sharplight_chat_message *messages, size_t count) {
+    sharplight_chat_request request = SHARPLIGHT_CHAT_REQUEST_INIT;
+    request.messages = messages;
+    request.message_count = count;
+    request.temperature = 0; /* greedy */
+    request.max_tokens = 48;
+    return request;
+}
+
+static void print_result(const char *what, const sharplight_chat_result *result) {
+    printf("%s: finish %d, prompt %u (cached %u), generated %u, queue %.1f ms, prefill %.1f ms, decode %.1f ms, total %.1f ms: %s\n", what,
+           (int)result->finish_reason, result->prompt_tokens, result->cached_tokens, result->generated_tokens, result->queue_ms,
+           result->prefill_ms, result->decode_ms, result->total_ms, result->text);
+}
+
+typedef struct chat_job {
+    sharplight_model *model;
+    sharplight_chat_request request;
+    sharplight_status status;
+    sharplight_chat_result *result;
+} chat_job;
+
+static void *run_chat(void *argument) {
+    chat_job *job = (chat_job *)argument;
+    job->status = sharplight_model_chat(job->model, &job->request, &job->result, NULL);
+    return NULL;
+}
+
+static void check_chat(sharplight_model *model) {
+    char *error;
+    sharplight_chat_result *result;
+    const sharplight_chat_message messages[] = {prefix_messages[0], {"user", "When does the store open on Saturday?"}};
+
+    /* Refused requests. */
+    EXPECT(sharplight_model_chat(model, NULL, &result, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    CHECK(result == NULL);
+    sharplight_chat_request request = question(messages, 0);
+    EXPECT(sharplight_model_chat(model, &request, &result, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    request = question(messages, 2);
+    request.temperature = -1;
+    EXPECT(sharplight_model_chat(model, &request, &result, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    request = question(messages, 2);
+    request.flags = 1u << 9;
+    EXPECT(sharplight_model_chat(model, &request, &result, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    request = question(messages, 2);
+    request.json_schema = "{\"type\": 17}";
+    EXPECT(sharplight_model_chat(model, &request, &result, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    const sharplight_chat_message no_role[] = {{NULL, "Hi"}};
+    request = question(no_role, 1);
+    EXPECT(sharplight_model_chat(model, &request, &result, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+
+    /* Warm-up of the system message with the schema: nothing generated; a second one finds it cached. */
+    sharplight_chat_request prefix = question(prefix_messages, 1);
+    prefix.json_schema = schema;
+    EXPECT(sharplight_model_warm_up(model, &prefix, &result, &error), SHARPLIGHT_OK);
+    print_result("warm-up", result);
+    CHECK(result->struct_size >= sizeof(sharplight_chat_result) && result->prompt_tokens > 20 && result->generated_tokens == 0);
+    CHECK(strcmp(result->text, "") == 0 && result->reasoning == NULL);
+    uint32_t prefix_tokens = result->prompt_tokens;
+    sharplight_free(result);
+    EXPECT(sharplight_model_warm_up(model, &prefix, &result, &error), SHARPLIGHT_OK);
+    print_result("warm-up again", result);
+    CHECK(result->prompt_tokens == prefix_tokens && result->cached_tokens > 0);
+    sharplight_free(result);
+
+    /* A schema answer, streamed; the prefix comes from the cache. */
+    text_log streamed = {0};
+    request = question(messages, 2);
+    request.json_schema = schema;
+    request.on_text = on_text;
+    request.user_data = &streamed;
+    streamed.model = model;
+    EXPECT(sharplight_model_chat(model, &request, &result, &error), SHARPLIGHT_OK);
+    print_result("chat", result);
+    CHECK(result->finish_reason == SHARPLIGHT_FINISH_STOP || result->finish_reason == SHARPLIGHT_FINISH_LENGTH);
+    CHECK(result->generated_tokens > 0 && result->prompt_tokens > prefix_tokens && result->cached_tokens > 0);
+    CHECK(result->text[0] == '{' && strcmp(result->text, streamed.text) == 0 && streamed.pieces > 0);
+    CHECK(streamed.reentry_status == SHARPLIGHT_ERROR_INVALID_STATE);
+    CHECK(result->prefill_ms > 0 && result->total_ms >= result->prefill_ms);
+    char first[8192];
+    snprintf(first, sizeof(first), "%s", result->text);
+    sharplight_free(result);
+
+    /* Again (its whole prompt may come from the cache now, whose other row counts may flip a near tie, so the text can differ); without the
+       schema hint the answer still matches the schema (the grammar enforces it). */
+    request.on_text = NULL;
+    EXPECT(sharplight_model_chat(model, &request, &result, &error), SHARPLIGHT_OK);
+    print_result("chat again", result);
+    CHECK(result->text[0] == '{' && result->cached_tokens >= prefix_tokens);
+    printf("same text as the first: %s\n", strcmp(result->text, first) == 0 ? "yes" : "no");
+    sharplight_free(result);
+    request.flags = SHARPLIGHT_CHAT_NO_SCHEMA_HINT;
+    EXPECT(sharplight_model_chat(model, &request, &result, &error), SHARPLIGHT_OK);
+    print_result("chat without the hint", result);
+    CHECK(result->text[0] == '{');
+    sharplight_free(result);
+
+    /* max_tokens ends it; sampled with a seed. */
+    request = question(messages, 2);
+    request.max_tokens = 3;
+    request.temperature = 0.8f;
+    request.top_p = 0.9f;
+    request.top_k = 40;
+    request.flags = SHARPLIGHT_CHAT_SEED;
+    request.seed = 42;
+    EXPECT(sharplight_model_chat(model, &request, &result, &error), SHARPLIGHT_OK);
+    CHECK(result->finish_reason == SHARPLIGHT_FINISH_LENGTH && result->generated_tokens == 3);
+    sharplight_free(result);
+
+    /* Cancelled from the text callback, and before it starts. */
+    text_log cancelled = {0};
+    EXPECT(sharplight_cancellation_create(&cancelled.cancel_at_first, &error), SHARPLIGHT_OK);
+    request = question(messages, 2);
+    request.max_tokens = 200;
+    request.on_text = on_text;
+    request.user_data = &cancelled;
+    request.cancellation = cancelled.cancel_at_first;
+    EXPECT(sharplight_model_chat(model, &request, &result, &error), SHARPLIGHT_ERROR_CANCELLED);
+    CHECK(result == NULL && cancelled.pieces >= 1 && cancelled.pieces < 200);
+    request.on_text = NULL;
+    EXPECT(sharplight_model_chat(model, &request, &result, &error), SHARPLIGHT_ERROR_CANCELLED);
+    EXPECT(sharplight_model_warm_up(model, &request, &result, &error), SHARPLIGHT_ERROR_CANCELLED);
+    EXPECT(sharplight_cancellation_destroy(cancelled.cancel_at_first, &error), SHARPLIGHT_OK);
+
+    /* Concurrent requests from threads .NET does not know (more than the model's 2 slots: the rest queue). */
+    enum { jobs_count = 5 };
+    pthread_t threads[jobs_count];
+    chat_job jobs[jobs_count];
+    for (int i = 0; i < jobs_count; i++) {
+        jobs[i] = (chat_job){model, question(messages, 2), -1, NULL};
+        jobs[i].request.max_tokens = 16;
+        CHECK(pthread_create(&threads[i], NULL, run_chat, &jobs[i]) == 0);
+    }
+    for (int i = 0; i < jobs_count; i++) {
+        CHECK(pthread_join(threads[i], NULL) == 0);
+        CHECK(jobs[i].status == SHARPLIGHT_OK && jobs[i].result->generated_tokens > 0);
+        print_result("concurrent", jobs[i].result);
+        sharplight_free(jobs[i].result);
+    }
+}
+
+/* A request running while the model is unloaded is cut off after the drain time. */
+static void check_unload_during_chat(sharplight_model *model) {
+    char *error;
+    const sharplight_chat_message messages[] = {{"user", "Count from one to two hundred, in words."}};
+    chat_job job = {model, question(messages, 1), -1, NULL};
+    job.request.max_tokens = 400;
+    job.request.json_schema = "{\"type\":\"array\",\"items\":{\"type\":\"integer\"},\"minItems\":300}"; /* cannot end early */
+    pthread_t thread;
+    CHECK(pthread_create(&thread, NULL, run_chat, &job) == 0);
+    struct timespec pause = {0, 200 * 1000 * 1000};
+    nanosleep(&pause, NULL);
+    EXPECT(sharplight_model_unload(model, 0, &error), SHARPLIGHT_OK);
+    CHECK(pthread_join(thread, NULL) == 0);
+    printf("chat during unload: %s\n", sharplight_status_name(job.status));
+    if (job.result != NULL) {
+        print_result("chat during unload", job.result);
+    }
+    CHECK(job.status == SHARPLIGHT_ERROR_INVALID_STATE && job.result == NULL);
+    sharplight_free(job.result);
+    sharplight_chat_result *result;
+    job.request.max_tokens = 4;
+    EXPECT(sharplight_model_chat(model, &job.request, &result, &error), SHARPLIGHT_ERROR_INVALID_STATE);
+}
+
 static void check_model(sharplight_engine *engine, const char *path, const char *device) {
     sharplight_model_options options = SHARPLIGHT_MODEL_OPTIONS_INIT;
     char *error;
@@ -316,6 +517,11 @@ static void check_model(sharplight_engine *engine, const char *path, const char 
     sharplight_model *model;
     EXPECT(sharplight_model_create(engine, &options, &model, &error), SHARPLIGHT_OK);
     expect_state(model, SHARPLIGHT_MODEL_UNLOADED);
+    const sharplight_chat_message hello[] = {{"user", "Hi"}};
+    sharplight_chat_request hi = question(hello, 1);
+    sharplight_chat_result *answer;
+    EXPECT(sharplight_model_chat(model, &hi, &answer, &error), SHARPLIGHT_ERROR_INVALID_STATE); /* not loaded: no lazy load */
+    expect_state(model, SHARPLIGHT_MODEL_UNLOADED);
     progress_log loading = {0};
     sharplight_load_options load = SHARPLIGHT_LOAD_OPTIONS_INIT;
     load.progress = on_progress;
@@ -358,6 +564,10 @@ static void check_model(sharplight_engine *engine, const char *path, const char 
     expect_state(other, SHARPLIGHT_MODEL_UNLOADED);
     EXPECT(sharplight_cancellation_destroy(cancellation, &error), SHARPLIGHT_OK);
     EXPECT(sharplight_model_destroy(other, &error), SHARPLIGHT_OK);
+
+    check_chat(model);
+    check_unload_during_chat(model);
+    EXPECT(sharplight_model_load(model, NULL, &error), SHARPLIGHT_OK);
 
     /* Unload: the memory goes back; the model may load again. */
     EXPECT(sharplight_model_unload(model, 1000, &error), SHARPLIGHT_OK);

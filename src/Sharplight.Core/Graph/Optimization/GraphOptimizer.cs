@@ -119,6 +119,7 @@ public sealed class GraphOptimizer
             Description = definition.Description,
             Attachments = definition.Attachments,
             OwnedResources = definition.OwnedResources,
+            BuildRecord = definition.BuildRecord,
         };
         return new ModelOptimizationResult(optimizedDefinition, statistics, before, after, watch.Elapsed);
     }

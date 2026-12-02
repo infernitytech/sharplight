@@ -17,7 +17,14 @@ public sealed class DefinitionInfo
         Metadata = definition.SourceMetadata;
         Description = ModelDescription.Resolve(definition);
         HasDescription = definition.Description is not null;
+        BuildRecord = definition.BuildRecord;
     }
+
+    /// <summary>
+    /// What the stored definition was built from and with (BILD section): sources, adapter options, engine version and builder revision; whether
+    /// a newer engine can rebuild its graphs (<see cref="ModelBuildRecord.IsRebuildable"/>). <see langword="null"/> for packages without one.
+    /// </summary>
+    public ModelBuildRecord? BuildRecord { get; }
 
     /// <summary>
     /// The model description: kind and components (<see cref="ModelDescription"/>). For packages without a DESC section the resolved

@@ -248,6 +248,7 @@ public sealed class LlmModel : IDisposable
         var statistics = new LoadStatisticsRecorder(options.Progress);
         var adapter = options.Adapter.With(options.KvCacheType ?? options.Adapter.KvCacheType,
             options.Adapter.ContextLength > 0 ? options.Adapter.ContextLength : options.ContextLength, RecurrentStateType(options));
+        adapter.RequireKvCacheType |= options.KvCacheType is not null;
         ModelDefinition def;
         ModelSource source;
         try

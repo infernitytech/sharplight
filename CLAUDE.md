@@ -543,6 +543,8 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   a Mac with Apple's Metal toolchain (`MetalToolchain`, `xcrun metal`), a metallib per kernel (`metallib/<hash>`, same set); loads then skip
   `newLibraryWithSource` (`MetalDevice.LibrariesFromMetallibs`). The archive is keyed on `MTLDevice.architecture` (GPU name before macOS 14) and
   OS version + build (`DeviceInfo.Driver`). `SHARPLIGHT_MTL_METALLIB=0` off. Unmeasured on a real Mac; the macOS CI's Metal unit tests cover it.
+  Hosts that store a load's recording (`sharplight --save`) call `CompilationArtifacts.CompletePortableCodeAsync` first (#670,
+  `IExecutionProvider.CompletePortableCodeAsync`): anything a portable stage adds beyond the recorded kernels belongs in that hook, not the host.
   Models without a package (#655): each device also keeps that archive in the artifact store (`ArtifactStore.EntriesFor` of its binary
   target): it looks pipelines up there and merges the ones it compiled into it in the background (`PipelineArchiveRecorder`, `ArchiveSaveSchedule`
   with #552's pacing; last save at device disposal). `SHARPLIGHT_MTL_ARCHIVE_STORE=0` off.
@@ -941,6 +943,12 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   (`MultiSequenceDecoder.BucketsStepShapes`), counts pad rows as prompt rows, caps host stalls at 1.25x a tile count's price, measures the
   small chunks on their own tile count (a few probe steps) before refusing them and has hysteresis; judge it per round with
   `bench/results/s290/regimes.py` (chunk regime and host stalls from step profiles), not by one server's ITL.
+- Package rebuilds (#654, docs/model-format.md "Rebuilding packages" and "Compatibility promise"): `ArchitectureCatalog.Build` records a
+  `ModelBuildRecord` on every adapter-built definition (sources' metadata, weight names by `WeightInfo` identity, adapter options, builder
+  revision; BILD section), and rebuilds a package from its stored weights per `AdapterOptions.PackageGraphs` (`Auto`: on an explicit non-f16
+  KV cache type, a context across `graph.context_threshold`, or an older builder revision; `sharplight-convert rebuild`). Raise
+  `ModelBuildRecord.CurrentBuilderRevision` when a graph correction must reach existing packages (a rebuild costs 0.05-0.2 s, benchmarks §291).
+  Definitions built outside the catalog or copied with `new ModelDefinition { ... }` must carry `BuildRecord` along (GraphOptimizer, quantizer do).
 - Token ids (#611): the embedding `Gather` kernels read their table unchecked on every provider, so ids are validated once per call at the
   boundaries instead (`TokenEmbeddingRows.Of(graph)`: the smallest weight table the token input gathers directly or through reshapes;
   `InferenceSession` / `MultiSequenceDecoder` / `PackedBatchRunner` check, the engine rejects prompts against `IBatchDecoder.EmbeddingRows`).
@@ -1021,7 +1029,9 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   `IModelHostManager` (models registered pinned under unique names only while loaded), prepare through `IModelHostManager.PrecompileAsync`
   (`ModelPrecompilation`: portable stage on a profile device, device stage via `IExecutionProvider.StoreDeviceCodeAsync`, then
   `TrimCompilers`); `DeviceUse` closes the devices (`DeviceInventory.CloseDevices`) when no model is loaded. Callbacks run inside
-  `NativeCallbacks.Enter/Exit`. `SHARPLIGHT_SMOKE_MODEL=<gguf> [SHARPLIGHT_SMOKE_DEVICE=vulkan] tools/c-api-check/run.sh` also loads a model;
+  `NativeCallbacks.Enter/Exit`. Chat requests (#664): `NativeEngine.OnChat` leases a loaded model (no lazy load) and runs
+  `ModelService.StartChat` / `WarmUpAsync` (prefix-only prefill, Core) on the calling thread (`NativeChat`; text callbacks come there).
+  `SHARPLIGHT_SMOKE_MODEL=<gguf> [SHARPLIGHT_SMOKE_DEVICE=vulkan] tools/c-api-check/run.sh` also loads a model;
   on fedora-blackwell set `VK_DRIVER_FILES=.../lvp_icd.x86_64.json` unless the session has the GPU (Vulkan sees it regardless of CUDA's mask).
   No ICU (#646, docs/native-aot.md "Globalization (ICU)"): `string.Normalize` is a silent no-op under `InvariantGlobalization`; normalize
   model input with `Sharplight.Text.UnicodeNormalizer` (UAX #15, Unicode 15.1 tables from `tools/unicode/gen-normalization-data.py`) and
@@ -1058,6 +1068,15 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
 - The enterprise server lives in the private sibling repository `sharplight-server` (same workspace); it consumes the
   engine as NuGet packages and can build against this checkout with `-p:SharplightSource=local`. Keep engine API
   changes and their server callers in the same issue.
+- Public API breaks (#658, docs/releasing.md "API compatibility"): `dotnet pack` compares every package with the last nuget.org version
+  (`api/ApiCompat.props`) and fails on an unlisted break, including renamed parameters and added parameters with defaults (binary
+  breaks). For an intended break run `tools/api-compat/suppress.sh` (rewrites `api/suppressions/*.xml`) and add old → new to the newest
+  section of docs/migration.md (`tools/api-compat/check.py` must pass); changed defaults / behavior go there by hand. Prefer a new overload
+  or a default interface member over a break.
 - Failures of a generation must surface as errors (#660): providers throw `DeviceExecutionException` / `DeviceLostException` for failed work, samplers throw
   `InvalidLogitsException` for rows without a finite value (device sampling returns token -1), `InferenceEngine.FailAll` drops idle contexts and published
   KV blocks. Inject them in tests with `FakeBatchDecoder.Fault` / `Corrupt` / `ResetFault` (`FailedGenerationTests`).
+  Device losses (#668, `DeviceLostTests`): build `DeviceLostException` with the opened `IComputeDevice` (`DevicePool.Retire` matches that instance, so a late
+  report never retires a reopened device); Vulkan device calls go through `VulkanDevice.CheckDevice`, CUDA failures through `CudaApi.Check` / `CudaApi.Failure`
+  (sticky codes → loss), Metal command buffers through `MetalPendingWork.Failure`. After a loss the engine fails everything and serves nothing; `ModelHost`
+  unloads and reloads (not adopted models).

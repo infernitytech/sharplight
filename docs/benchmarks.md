@@ -31819,3 +31819,39 @@ instead of a sixth carrying a 768-row one (70-90 ms). Round 2 tok/s is the same.
 Qwen3.6-35B-A3B UD-Q4_K_M (hybrid MoE; no shape buckets: recurrent state), 2 servers per arm (`summarize.py serve qwen36-35b-a3b`). Both
 arms run large chunks in both rounds; the fix's first round has 4-5 more small steps (the probe). Server 2 (undisturbed), round 2:
 fix 825 tok/s, TTFT p50 198 ms, ITL p99 91.6 ms; main 808, 190, 89.8. Fix server 1 was disturbed (58-70 host stalls per round, 669-745 tok/s).
+
+## 291. Rebuilding package graphs at load (#654): 2-46 ms of graph building plus the optimization phase (45-150 ms) on 8B-35B packages, the same kernels as the stored graphs — so `PackageGraphs.Auto` rebuilds packages of an older builder revision by default (RTX PRO 4500 Blackwell, CUDA) (2026-12-02)
+
+Question (#654): can a load rebuild a package's graphs from its stored weights and metadata by default when the builder changed, or is
+that too slow? Packages converted with this branch's `sharplight-convert convert` (Q4_K_M GGUFs, no artifact sets), on 68a2a82ba96a
+(EPYC 7663, shared host).
+
+### 291.1 `sharplight-convert rebuild` (graph build + optimization, no device)
+
+`bench/results/s291/rebuild.sh`: convert once, then `rebuild -o` three times; "build" is the conversion's adapter build (includes the
+optimization phase), "rebuild" the rebuild of the stored definition (adapter + optimization phase):
+
+| model | graphs | build (ms) | rebuild (ms), 3 runs | of which optimization (ms) |
+|---|---:|---:|---|---:|
+| Qwen3-8B Q4_K_M | 4 | 182 | 161 / 162 / 161 | 44-45 |
+| Gemma 4 31B-it Q4_K_M | 4 | 286 | 259 / 247 / 290 | 146 |
+| Qwen3.6-35B-A3B UD-Q4_K_M | 2 | 266 | 132 / 118 / 116 | 54 |
+
+### 291.2 Load on CUDA, stored vs rebuilt graphs
+
+`bench/results/s291/loadbench.cs` (`dotnet run -c Release loadbench.cs -- <slm> stored rebuild ...`; one process, the modes in the given
+order): `LlmModel.Load` on one GPU with 4096 context ("load"), then a session and one 4-token pass. The first run of a process compiles
+the kernels (cold: Qwen3-8B 27.2 s, Gemma 4 31B 52.9 s); after it both modes take the kernel cache's entries — the rebuilt graphs equal
+the stored ones, so no kernel is compiled again.
+
+| model | mode | load (ms) | load + session + pass (ms) | graph rebuild (ms, logged) |
+|---|---|---:|---:|---:|
+| Qwen3-8B Q4_K_M | stored | 340 / 121 | 1506 / 1204 | |
+| | rebuild | 334 / 316 / 148 | 1857 / 1584 / 1185 | 41 / 3 / 2 |
+| Gemma 4 31B-it Q4_K_M | stored | 495 / 386 | 2979 / 2592 | |
+| | rebuild | 703 / 465 | 2946 / 2610 | 46 / 30 |
+
+A rebuild costs the adapter's graph building (a few ms warm, ~40 ms in the process's first build) plus the optimization phase
+(45-150 ms), i.e. 0.05-0.2 s on a warm load of 1.2-3 s and nothing measurable against a cold one. Decision: `PackageGraphs.Auto` rebuilds
+a package whose recorded builder revision (`ModelBuildRecord.CurrentBuilderRevision`) is older than the engine's, when it can be rebuilt;
+the stored graphs stay the default otherwise (the rebuild would only repeat the same graphs). docs/model-format.md "Rebuilding packages".

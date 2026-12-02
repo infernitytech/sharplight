@@ -170,6 +170,9 @@ public sealed unsafe class MetalSegment : IStreamedSegment, IPartialOutputSegmen
     /// <summary>The name of the device the segment runs on (in errors).</summary>
     internal string DeviceName => _dev.Info.Name;
 
+    /// <summary>The device the segment runs on.</summary>
+    internal IComputeDevice Device => _dev;
+
     /// <inheritdoc />
     public long DeviceMemoryBytes { get; }
 

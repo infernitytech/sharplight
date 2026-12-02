@@ -183,7 +183,7 @@ public sealed unsafe class CudaSegment : IStreamedSegment, IPartialOutputSegment
             {
                 throw created == CudaApi.ErrorOutOfMemory
                     ? dev.OutOfMemory(CudaDevice.StreamBytes, $"the stream of segment {segment.Index}", "cuStreamCreate: out of memory.")
-                    : new CudaException(created, $"CUDA cuStreamCreate failed: {CudaApi.ErrorText(created)}");
+                    : CudaApi.Failure(created, $"CUDA cuStreamCreate failed: {CudaApi.ErrorText(created)}", dev);
             }
 
             _stream = stream;
@@ -2093,7 +2093,7 @@ public sealed unsafe class CudaSegment : IStreamedSegment, IPartialOutputSegment
                     (uint)kernel.SharedBytes, stream, &parameter, null);
             if (result != 0)
             {
-                throw new CudaException(result, $"CUDA launch of {launch.Name} (grid {launch.GridX}x{launch.GridY}x{launch.GridZ}) failed: {CudaApi.ErrorText(result)}");
+                throw CudaApi.Failure(result, $"CUDA launch of {launch.Name} (grid {launch.GridX}x{launch.GridY}x{launch.GridZ}) failed: {CudaApi.ErrorText(result)}", _dev);
             }
         }
 
@@ -2141,7 +2141,7 @@ public sealed unsafe class CudaSegment : IStreamedSegment, IPartialOutputSegment
         int result = CudaApi.cuStreamSynchronize(_stream);
         if (result != 0)
         {
-            throw new CudaException(result, $"CUDA execution of {what} failed: {CudaApi.ErrorText(result)}");
+            throw CudaApi.Failure(result, $"CUDA execution of {what} failed: {CudaApi.ErrorText(result)}", _dev);
         }
     }
 
@@ -2195,7 +2195,7 @@ public sealed unsafe class CudaSegment : IStreamedSegment, IPartialOutputSegment
             {
                 WaitForCompletion();
             }
-            catch (CudaException)
+            catch (Exception e) when (e is CudaException or DeviceLostException)
             {
                 // The failure was the execution's; the buffers are freed regardless.
             }
@@ -2210,7 +2210,7 @@ public sealed unsafe class CudaSegment : IStreamedSegment, IPartialOutputSegment
                     FlushInputStatisticsNow();
                 }
             }
-            catch (CudaException)
+            catch (Exception e) when (e is CudaException or DeviceLostException)
             {
                 // The sums since the last flush are lost with the failed execution.
             }

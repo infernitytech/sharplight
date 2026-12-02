@@ -349,6 +349,12 @@ public sealed class DecoderAdapter : IModelAdapter
         }
 
         vision?.WriteProperties(props);
+        if (graphBuilder.LongRopeThreshold > 0)
+        {
+            props[WellKnown.GraphContextThreshold] = graphBuilder.LongRopeThreshold;
+            props[WellKnown.GraphLongContext] = graphBuilder.LongRope;
+        }
+
         return new ModelDefinition
         {
             Architecture = src.Architecture,

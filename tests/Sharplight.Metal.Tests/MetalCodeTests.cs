@@ -20,9 +20,14 @@ public sealed class MetalCodeTests
     [InlineData(5ul, 11ul, true)]   // device removed
     public void FailedCommandBuffersMapToProviderNeutralExceptions(ulong status, ulong code, bool lost)
     {
-        var failure = MetalPendingWork.Failure("M1", status, code, "text");
+        var device = new DeviceInfo { Provider = "metal", Index = 0, Name = "M1", Kind = DeviceKind.IntegratedGpu };
+        var failure = MetalPendingWork.Failure(device, status, code, "text");
         Assert.Contains("text", failure.Message);
         Assert.Equal(lost ? typeof(DeviceLostException) : typeof(DeviceExecutionException), failure.GetType());
+        if (failure is DeviceLostException deviceLost)
+        {
+            Assert.Same(device, deviceLost.Info);
+        }
     }
 
     [Fact]
@@ -241,6 +246,27 @@ public sealed class MetalCodeTests
         // Without a toolchain only the stored metallibs join the set.
         var storedOnly = MetalLibraries.AddTo(portable, key => stored.TryGetValue(key, out var data) ? data : (ReadOnlyMemory<byte>?)null, null, null, TestContext.Current.CancellationToken);
         Assert.Equal(["kernel/a", "kernel/b", "kernel/c", "metallib/a"], storedOnly.Entries.Keys.Order(StringComparer.Ordinal));
+    }
+
+    [Fact]
+    public async Task CompletingALoadsRecordingGivesThePortableStagesCode()
+    {
+        // sharplight --save (#670): the MSL a load recorded, completed through the provider-neutral hook, holds what the portable stage
+        // stores (metallibs where the Metal toolchain is installed, the MSL alone elsewhere).
+        var provider = new MetalProvider();
+        var expected = await provider.CompilePortableAsync(new PortableCompilationRequest(Profile(true), Workload), TestContext.Current.CancellationToken);
+        using var device = new MetalProfileDevice(Profile(true), new DeviceOptions());
+        var artifacts = new CompilationArtifacts();
+        Workload(device, artifacts, TestContext.Current.CancellationToken);
+        int recorded = artifacts.PortableCodeFor(device).Entries.Count;
+
+        int added = await artifacts.CompletePortableCodeAsync([provider], TestContext.Current.CancellationToken);
+
+        var completed = artifacts.PortableCodeFor(device);
+        Assert.Equal(recorded + added, completed.Entries.Count);
+        Assert.Equal(expected.Entries.Keys.Order(StringComparer.Ordinal), completed.Entries.Keys.Order(StringComparer.Ordinal));
+        Assert.Equal(expected.Id, completed.Id);
+        Assert.Equal(MetalToolchain.Default is null ? 0 : added, completed.Entries.Keys.Count(key => key.StartsWith(MetalLibraries.KeyPrefix, StringComparison.Ordinal)));
     }
 
     [Fact]

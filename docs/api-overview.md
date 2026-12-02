@@ -821,6 +821,16 @@ var snapshot = engine.GetMetrics();          // queue depth, slot use, TTFT / in
 Admission failures are exceptions with a machine-readable `Code` (`QueueFullException`, `PromptTooLongException`,
 `EngineStoppedException`, all deriving from `EngineException`). `DrainAsync` stops admission and waits for running requests.
 
+A request that fails ends with `FinishReason.Error`, the message in `Error` and, where the engine has it, the exception in
+`GenerationChunk.Failure` / `GenerationResult.Failure` (also `ChatEvent.Failure`, `ChatChoice.Failure`). Failed work on a device is a
+`DeviceExecutionException` (the device stays usable; the engine drops cached contexts and keeps serving) or a `DeviceLostException`
+(#668: Vulkan `VK_ERROR_DEVICE_LOST` from any device call, a Metal command buffer whose device was removed or whose GPU access was revoked,
+CUDA results that leave the context unusable: 46, 214, 700, 702, 714-719, 999). After a loss every running and waiting request ends with it,
+`InferenceEngine.DeviceLost` is set, `Submit` throws it, and the engine serves nothing any more: dispose the model, retire the device
+(`DevicePool.Retire(lost.ComputeDevice)`, so the next open creates a new one; a CUDA reopen resets the primary context) and load again.
+`ModelHost` does that by itself (see hosting.md, "Devices and placement"); `ServingChatClient` rethrows the loss, HTTP answers 503
+(`device_lost` when the request was rejected).
+
 On top of the engine, `ModelService` is the chat layer: it renders messages and tools through the chat template, parses
 reasoning blocks and tool calls out of the output (`ToolCallFormats`) and returns typed events.
 

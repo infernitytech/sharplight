@@ -92,6 +92,7 @@ worker process. In the code an export is a body in `Exports.Guard`; `NativeError
   `catch_unwind`), and may only call `sharplight_free`, the three functions without an engine and `sharplight_cancellation_cancel`.
   Others fail with `INVALID_STATE`.
 - Progress callbacks come one at a time per call, on the engine's threads, and never after the function they were passed to returned.
+  Text callbacks (`on_text` of a chat request) come on the thread that called `sharplight_model_chat`, one at a time.
 - The library cannot be unloaded: NativeAOT does not support `dlclose` / `FreeLibrary`. It installs handlers for hardware faults
   (SIGSEGV, SIGFPE) that pass on faults outside its own code to the handlers installed before.
 - Several engines may exist at once; GPU devices are not shared between them, the CPU kernels' threads and the feature toggles
@@ -214,6 +215,50 @@ Resident memory of the smoke test's process (`tools/c-api-check/run.sh` with Smo
 What stays after an unload is mostly the loaded native libraries (llvmpipe's LLVM alone is 58 MiB) and the Vulkan instance. Before #663 a
 prepare left every Slang session alive (1.4 GB in this test) until their idle timeout. GPU drivers (Metal, NVIDIA) are still to be
 measured (follow-up issue).
+
+## Chat requests
+
+`sharplight_model_chat(model, request, &result, &error)` answers a `sharplight_chat_request` on a loaded model and blocks until the
+answer is complete. A model that is not loaded fails with `INVALID_STATE`: the call never loads it (loading, and when to do it, is the
+host's decision). Requests run on the serving engine (`ModelService` over `InferenceEngine`), the same path as the HTTP server: any
+number of threads may call it at once, the model batches them over its slots, queues the rest (`queue_ms` in the result) and reuses the
+KV of prompt prefixes it computed before (`cached_tokens`).
+
+- **Messages** (`role`, `content`) are rendered with the model's chat template.
+- **JSON schema**: `json_schema` is enforced by constrained decoding (a grammar compiled once per schema and cached). By default the
+  schema's instruction is also appended to the system message, as `serve` does (#650); `SHARPLIGHT_CHAT_NO_SCHEMA_HINT` leaves the prompt
+  unchanged (the grammar still enforces the format). `SHARPLIGHT_CHAT_JSON_OBJECT` asks for any JSON object instead. An invalid schema is
+  `INVALID_ARGUMENT`. An answer that ends with `SHARPLIGHT_FINISH_LENGTH` is cut off and its JSON is incomplete: give schema requests
+  enough `max_tokens`.
+- **Reasoning is off** unless `SHARPLIGHT_CHAT_THINKING` is set (the template's `enable_thinking`, and effort `none` for models that steer
+  by it). With it, the reasoning comes back in `reasoning`, never in `text`.
+- **Defaults** (`SHARPLIGHT_CHAT_REQUEST_INIT`): `max_tokens` 0 = 1024 tokens (never more than fit into the context; earlier releases'
+  library default of "until the context is full" does not apply here), `temperature` 1.0 (the model's distribution, as the HTTP API
+  and OpenAI default; 0 = greedy), `top_p` 1, `top_k` 0, `min_p` 0, `repetition_penalty` 1 (all off). The library's `ITextGenerator`
+  samples with 0.7 / top-k 40 / top-p 0.95 by default; the C API does not use it. Set the values you want explicitly. A struct zeroed
+  by hand (`struct_size` set) samples greedily.
+- **Result** (`sharplight_chat_result`, one `sharplight_free`): `text`, `finish_reason` (`STOP`, `LENGTH`, `TIMEOUT` with the text so
+  far), `prompt_tokens`, `cached_tokens` (of the prompt, from the prefix cache), `generated_tokens`, and the engine's timings
+  `queue_ms`, `prefill_ms` (from getting a slot to the first token), `decode_ms`, `total_ms`.
+- **Failures are errors** (#660): a generation the device or the sampler fails returns `INTERNAL` with the engine's message, never an
+  empty answer. A request cut off by `sharplight_model_unload` (after its `drain_ms`) returns `INVALID_STATE`.
+- **Cancel**: a `sharplight_cancellation` in the request ends it at the engine's next step and frees its slot; the call returns
+  `CANCELLED` without a result. It may be cancelled from any thread, also from `on_text`.
+- **Streaming**: `on_text(user_data, piece)` gets the answer's text as it is generated (the pieces add up to `text`), on the calling
+  thread, one call at a time, never after the call returned.
+
+### Warm-up
+
+`sharplight_model_warm_up(model, prefix, &result, &error)` prefills the prompt prefix that requests starting with `prefix`'s messages
+share into the prefix cache, without an answer: typically the system message, with the schema's instruction when `json_schema` is set.
+The prefix is everything the template renders before the text of a following user message (its turn header included), so later
+`sharplight_model_chat` calls with the same leading messages, `json_schema` and flags find it cached (`cached_tokens`). The schema's
+grammar is compiled too. The result has `prompt_tokens` (prefilled), `cached_tokens` (found already) and `prefill_ms`; `text` is "".
+Sampling fields, `max_tokens` and `on_text` are ignored; `cancellation` and `timeout_ms` apply. This replaces the "Hi" request with
+`max_tokens` 1. The same is `ModelService.WarmUpAsync(ChatRequest)` in .NET.
+
+Measured by the smoke test (Qwen3-0.6B Q8_0 on the CPU, Ryzen 9 9950X): the warm-up prefills 98 tokens in 60 ms, a second one finds 97 of
+them cached (17 ms); the following chat request (115 prompt tokens) takes 98 from the cache and prefills in 34 ms.
 
 ## Adding to the API
 

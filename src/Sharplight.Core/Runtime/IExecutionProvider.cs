@@ -71,6 +71,26 @@ public interface IExecutionProvider : IDisposable
     public Task<PortableCodeSet> CompilePortableAsync(PortableCompilationRequest request, CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// Completes portable code a device recorded while a model compiled (<see cref="CompilationArtifacts.PortableCodeFor"/>) with what
+    /// the provider's portable stage adds on top of the kernels compilation itself produces, so a host that stores a load's recording
+    /// (e.g. saving a package after loading) stores the same portable code as <see cref="CompilePortableAsync"/> would, without compiling
+    /// the model's graphs again. Metal: a metallib per kernel where Apple's Metal toolchain is installed. Entries already in
+    /// <paramref name="portable"/> or in <paramref name="stored"/> are reused. The default returns <paramref name="portable"/> unchanged.
+    /// </summary>
+    /// <param name="device">The device that recorded the code (an opened device or a profile's compile-only device of this provider).</param>
+    /// <param name="portable">The recorded portable code of <paramref name="device"/>.</param>
+    /// <param name="stored">Artifact sets stored with the model, or <see langword="null"/>.</param>
+    /// <param name="cancellationToken">Cancels between kernels.</param>
+    /// <returns><paramref name="portable"/> with the added entries (the same instance when nothing was added).</returns>
+    public Task<PortableCodeSet> CompletePortableCodeAsync(IComputeDevice device, PortableCodeSet portable, ICompilationCacheStore? stored = null,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(device);
+        ArgumentNullException.ThrowIfNull(portable);
+        return Task.FromResult(portable);
+    }
+
+    /// <summary>
     /// Stage two: has the driver of <paramref name="device"/> compile <paramref name="portable"/> into its hardware-specific form for
     /// exactly that device model and driver build. Needs only the portable code, not the model. Every device with the same device
     /// identity and driver can use the result.

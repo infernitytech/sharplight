@@ -166,7 +166,7 @@ SHARPLIGHT_API sharplight_status SHARPLIGHT_CALL sharplight_engine_select_device
 /* A model of an engine: its file and load settings, loaded or not. Opaque. */
 typedef struct sharplight_model sharplight_model;
 
-/* Cancels loads and preparations it is passed to. Opaque; any thread, also from callbacks. */
+/* Cancels the loads, preparations and requests it is passed to. Opaque; any thread, also from callbacks. */
 typedef struct sharplight_cancellation sharplight_cancellation;
 
 /* What a model is loaded with; also the input of plan-fit and prepare. Initialize with SHARPLIGHT_MODEL_OPTIONS_INIT; 0 / NULL = the default. */
@@ -358,6 +358,98 @@ SHARPLIGHT_API sharplight_status SHARPLIGHT_CALL sharplight_cancellation_cancel(
 
 /* Releases a cancellation; calls using it are not cancelled by that. NULL is allowed. */
 SHARPLIGHT_API sharplight_status SHARPLIGHT_CALL sharplight_cancellation_destroy(sharplight_cancellation *cancellation, char **error);
+
+/* ---- Chat requests (docs/c-api.md, "Chat requests") ------------------------------------------------------------------------ */
+
+/* One message of a conversation. */
+typedef struct sharplight_chat_message {
+    const char *role;    /* "system", "user", "assistant" */
+    const char *content;
+} sharplight_chat_message;
+
+/* Flags of sharplight_chat_request. */
+enum {
+    SHARPLIGHT_CHAT_SEED = 1u,           /* `seed` is set: sampling is reproducible */
+    SHARPLIGHT_CHAT_JSON_OBJECT = 2u,    /* without json_schema: the answer is any JSON object */
+    SHARPLIGHT_CHAT_NO_SCHEMA_HINT = 4u, /* do not append the JSON instruction to the system prompt (the grammar enforces the format anyway) */
+    SHARPLIGHT_CHAT_THINKING = 8u        /* let a reasoning model think; its reasoning goes to the result's `reasoning`, never into `text` */
+};
+
+/*
+ * Receives a piece of the answer's text as it is generated (the concatenation equals the result's `text`). Called on the thread that
+ * called sharplight_model_chat(), one call at a time, never after it returned; the string is valid during the call only. It may call
+ * sharplight_cancellation_cancel() and the functions callbacks may call (see the top of this header).
+ */
+typedef void(SHARPLIGHT_CALL *sharplight_text_callback)(void *user_data, const char *text);
+
+/*
+ * A chat request. Initialize with SHARPLIGHT_CHAT_REQUEST_INIT, which holds the defaults below; a zeroed struct (with struct_size set)
+ * samples greedily. The messages are rendered with the model's chat template.
+ */
+typedef struct sharplight_chat_request {
+    uint32_t struct_size; /* sizeof(sharplight_chat_request) */
+    uint32_t flags;       /* SHARPLIGHT_CHAT_* */
+    const sharplight_chat_message *messages;
+    size_t message_count;
+    /* A JSON schema the answer must match, enforced by constrained decoding; NULL = free text (or SHARPLIGHT_CHAT_JSON_OBJECT). */
+    const char *json_schema;
+    int32_t max_tokens;       /* generated tokens at most; 0 = 1024; never more than fit into the context */
+    float temperature;        /* 0 = greedy; default 1.0 (the model's distribution) */
+    float top_p;              /* nucleus; 0 or 1 = off (default) */
+    int32_t top_k;            /* 0 = off (default) */
+    float min_p;              /* 0 = off (default) */
+    float repetition_penalty; /* 0 or 1 = off (default) */
+    uint32_t timeout_ms;      /* queue wait plus generation; 0 = no limit. The answer so far comes back with SHARPLIGHT_FINISH_TIMEOUT. */
+    uint32_t reserved;        /* 0 */
+    uint64_t seed;            /* with SHARPLIGHT_CHAT_SEED */
+    sharplight_cancellation *cancellation; /* NULL = not cancellable */
+    sharplight_text_callback on_text;      /* NULL = no streaming */
+    void *user_data;                       /* passed to on_text */
+} sharplight_chat_request;
+
+#define SHARPLIGHT_CHAT_REQUEST_INIT \
+    { (uint32_t)sizeof(sharplight_chat_request), 0, NULL, 0, NULL, 0, 1.0f, 1.0f, 0, 0.0f, 1.0f, 0, 0, 0, NULL, NULL, NULL }
+
+typedef int32_t sharplight_finish_reason;
+enum {
+    SHARPLIGHT_FINISH_STOP = 0,   /* the model ended its answer */
+    SHARPLIGHT_FINISH_LENGTH = 1, /* max_tokens or the context was reached */
+    SHARPLIGHT_FINISH_TIMEOUT = 2 /* timeout_ms ran out */
+};
+
+/* The result of sharplight_model_chat() and sharplight_model_warm_up(). Read only fields below struct_size. */
+typedef struct sharplight_chat_result {
+    uint32_t struct_size;
+    sharplight_finish_reason finish_reason;
+    uint32_t prompt_tokens;    /* the rendered prompt (warm-up: the prefilled prefix) */
+    uint32_t cached_tokens;    /* of the prompt, served from the prefix cache instead of being computed */
+    uint32_t generated_tokens;
+    uint32_t reserved;
+    double queue_ms;   /* waiting for a free slot */
+    double prefill_ms; /* from getting a slot to the first generated token (prompt processing) */
+    double decode_ms;  /* from the first generated token to the end */
+    double total_ms;
+    const char *text;      /* the answer (warm-up: ""); with json_schema a JSON value matching it */
+    const char *reasoning; /* the reasoning (SHARPLIGHT_CHAT_THINKING), else NULL */
+} sharplight_chat_result;
+
+/*
+ * Answers a chat request on a loaded model (SHARPLIGHT_ERROR_INVALID_STATE when it is not loaded: this call does not load it). Blocks
+ * until the answer is complete. Any number of threads may call it at once: the model batches the requests over its slots, queues the
+ * rest, and reuses the KV of prompt prefixes it has computed before. Cancelling ends the request at once and frees its slot
+ * (SHARPLIGHT_ERROR_CANCELLED, no result). A generation that fails (device error, invalid numbers) is an error, never an empty answer.
+ */
+SHARPLIGHT_API sharplight_status SHARPLIGHT_CALL sharplight_model_chat(sharplight_model *model, const sharplight_chat_request *request,
+                                                                       sharplight_chat_result **result, char **error);
+
+/*
+ * Prefills the prompt prefix that requests starting with these messages share (e.g. the system message, with the schema's instruction)
+ * into the prefix cache, without an answer. Later sharplight_model_chat() calls whose messages start with the same ones, with the same
+ * json_schema and flags, reuse it (their cached_tokens). The messages are those before the first user message (or ending with an
+ * assistant message); sampling fields, max_tokens and on_text are ignored. The schema's grammar is compiled too.
+ */
+SHARPLIGHT_API sharplight_status SHARPLIGHT_CALL sharplight_model_warm_up(sharplight_model *model, const sharplight_chat_request *prefix,
+                                                                          sharplight_chat_result **result, char **error);
 
 #ifdef __cplusplus
 }
