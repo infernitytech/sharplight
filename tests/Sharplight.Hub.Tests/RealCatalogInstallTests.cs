@@ -33,4 +33,36 @@ public sealed class RealCatalogInstallTests
         Assert.NotEmpty(ModelPackageReader.Open(result.Manifest.PackagePath).Definition.Graphs);
         Assert.True(again.UpToDate);
     }
+
+    /// <summary>
+    /// The audio entries of #17 (CLAP, MusicGen small and medium, htdemucs; about 11 GB): pinned download, conversion of pickled
+    /// <c>pytorch_model.bin</c> files (CLAP, MusicGen medium), a composite T5 + decoder + codec checkpoint (MusicGen) and a third-party
+    /// conversion (Demucs).
+    /// </summary>
+    /// <param name="entryId">The catalog entry.</param>
+    /// <param name="architecture">The architecture of the converted package.</param>
+    [Theory]
+    [InlineData("clap-htsat-unfused", "clap")]
+    [InlineData("musicgen-small", "musicgen")]
+    [InlineData("musicgen-medium", "musicgen")]
+    [InlineData("htdemucs", "demucs")]
+    public async Task InstallsTheAudioEntriesFromTheCatalog(string entryId, string architecture)
+    {
+        Assert.SkipUnless(Environment.GetEnvironmentVariable(EnableVariable) == "1", $"set {EnableVariable}=1 to run network tests");
+        var root = CatalogPaths.FindRepositoryRoot(AppContext.BaseDirectory);
+        var catalog = VerifiedCatalogSerializer.Parse(File.ReadAllText(Path.Combine(root, CatalogPaths.Catalog)));
+        var entry = catalog.Find(entryId)!;
+        var plan = CatalogInstallPlan.For(entry, entry.Variants.Single(variant => variant.Recommended));
+        using var directory = new TempDirectory();
+        using var http = HubClientOptions.CreateHttpClient();
+        var options = HubClientOptions.FromEnvironment();
+        var puller = new ModelPuller(new HubClient(http, options), new FileDownloader(http, options), new ModelStore(directory.Path), TestHost.Converter);
+
+        var result = await puller.InstallAsync(plan, cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.Equal(plan.Variant.Revision, result.Manifest.Commit);
+        var definition = ModelPackageReader.Open(result.Manifest.PackagePath).Definition;
+        Assert.Equal(architecture, definition.Architecture);
+        Assert.NotEmpty(definition.Graphs);
+    }
 }

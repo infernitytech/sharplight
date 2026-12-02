@@ -63,6 +63,12 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   their companion and report `ok <arch> (<kind>)`; a composite adapter's `ICompositeModelAdapter.DescribeMissingSources` gives the loader's error
   when the companion is missing (#194). OmniVoice fine-tunes without `audio_tokenizer/` take k2-fsa/OmniVoice's from the HF cache or the
   catalog companion; `SHARPLIGHT_OMNIVOICE` / `SHARPLIGHT_OMNIVOICE_REF` point `OmniVoiceTests` at another checkpoint and its references.
+- Audio models beyond speech (#17, model-support section 16, `tests/Sharplight.AudioModels.Tests`): checkpoints in `~/models/audio-models/<name>`
+  as downloaded from the Hub (`encodec_24khz`, `dac_44khz`, `mimi`, `clap-htsat-unfused` with its `pytorch_model.bin`, `musicgen-small`,
+  `musicgen-medium` (`pytorch_model.bin`), `htdemucs` = KeighBee/demucs, `silero-vad/silero_vad_16k_op15.onnx` + `silero-vad/silero_vad` from
+  the silero-vad wheel); references from `tools/audio-reference/reference_*.py` (venv with transformers, torch CPU, demucs, onnxruntime,
+  silero-vad; `~/venvs/audioref` on fedora-blackwell) or the artifact `refs/audio-models-refs-issue-17.tar.gz` (extract into
+  `~/models/audio-models`). `SHARPLIGHT_PARITY_REPORT=<file>` collects the measured numbers per provider.
 - GigaAM-v4 (#195, model-support section 40): `GigaAmHfMapping` reads ai-sage's remote-code layout without running it → `conformer_asr` with
   `encoder.type` "zapformer" (`ZapformerEncoder`; `ConformerAsrAdapter` picks encoders through `ISpeechEncoderGraph`). Checkpoints in
   `~/models/hf/GigaAM-v4` (main = RNN-T) and `~/models/hf/GigaAM-v4-ctc` (the `ctc` branch); references

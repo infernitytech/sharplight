@@ -28,6 +28,7 @@ public class EncodecTests
 
         // Deep residual stages choose between entries whose distances differ by less than the float rounding of the matrix product: allow 0.1 % of the codes there.
         int allowed = codebooks > 8 ? expected.Length / 1000 : 0;
+        ParityReport.Write($"encodec {AudioModels.Provider(gpu)} {codebooks} codebooks: {wrong} of {expected.Length} codes differ");
         Assert.True(wrong <= allowed, $"{wrong} of {expected.Length} codes differ");
 
         // The decoder alone, from the reference codes.
@@ -35,6 +36,7 @@ public class EncodecTests
         var fromReference = await codec.DecodeAsync(new CodecCodes(codebooks, expected.Length / codebooks, expected));
         Assert.Equal(reference.Length, fromReference.Samples.Length);
         double error = AudioModels.RelativeRms(fromReference.Samples.Span, reference);
+        ParityReport.Write($"encodec {AudioModels.Provider(gpu)} {codebooks} codebooks: decoded audio relative RMS {error:E2}");
         Assert.True(error < 1e-3, $"relative RMS {error}");
     }
 
