@@ -527,7 +527,10 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   a verbs adapter with an active port whose `ibv_create_qp` fails (EOPNOTSUPP), and the handshake treats that as no device (#384). Headers/libs without
   root: `apt-get download libibverbs-dev libibverbs1 libnl-3-200 libnl-route-3-200` + `dpkg-deb -x` (then `LD_LIBRARY_PATH`).
 - macOS / Arm64 (docs/macos.md): no Mac or Arm64 machine in the swarm; `.github/workflows/macos.yml` runs on GitHub's `macos-15` and
-  `ubuntu-24.04-arm` runners for main pushes touching `src/Sharplight.{Metal,Vulkan.MoltenVK,Cpu}` and weekly (#31). NEON code paths can
+  `ubuntu-24.04-arm` runners for main pushes touching `src/Sharplight.{Metal,Vulkan.MoltenVK,Cpu}` and weekly (#31). MoltenVK is opt-in (#661):
+  `Sharplight.Vulkan` does not reference it; an executable gets `libMoltenVK.dylib` only with `SharplightBundleMoltenVK=true`
+  (`Directory.Build.targets`; Sharplight.Vulkan.Tests sets it on macOS, macos.yml's CLI builds pass `-p:`), so plain CLI / Studio
+  builds on a Mac list Vulkan as unavailable (`VulkanLibrary.MissingOnMacOS`). NEON code paths can
   only be exercised there; locally, `SHARPLIGHT_CPU_ISA=v128` runs the same `Vector128` code where a kernel gates it on `Use128`.
   CPU against llama.cpp CPU on both runners (#242, docs/macos.md "CPU against llama.cpp"): `bench/arm64/cpu_vs_llama.py`; the local `gh`
   token is expired, so read results with `bench/arm64/read_ci_results.py` (anonymous check-run annotations of the public mirror);

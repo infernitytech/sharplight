@@ -3,7 +3,8 @@
 Status of the macOS track. Rounds 1 and 2 (MoltenVK, NEON CPU kernels, Studio `.app`) and Metal rounds 1-4 are all merged
 into `main`; the `macos/*` branches were deleted after the branch audit of 2026-11-26 (#36). Sharplight runs on Apple
 Silicon Macs with the CPU provider (NEON kernels), with the native Metal provider ([`Sharplight.Metal`](#native-metal-provider))
-and with the Vulkan provider through a bundled MoltenVK. The `macos/round-N` / `macos/metal-rN` branch names below are
+and, opt-in, with the Vulkan provider through MoltenVK (the `Sharplight.Vulkan.MoltenVK` package; since #661 the CLI, Studio and
+samples ship Metal + CPU only, see [Vulkan through MoltenVK](#vulkan-through-moltenvk)). The `macos/round-N` / `macos/metal-rN` branch names below are
 historical.
 
 Nothing here changes Linux or Windows: the MoltenVK loading, the portability-subset handling and the Arm64 kernels are
@@ -19,11 +20,11 @@ only active on macOS or Arm64 hosts. The x64 kernels, their greedy outputs and t
 | LLM smoke test, Qwen2.5-0.5B-Instruct Q4_K_M, CPU | ✓ | ✓ |
 | LLM smoke test, Vulkan via MoltenVK | ✓ (same text as the CPU) | — |
 | `Sharplight Studio.app` (unsigned, ad-hoc signed zip artifact) | ✓ | — |
-| Studio Velopack package (`studio.yml`, `osx-arm64`) with MoltenVK | ✓ (`pack-studio.sh` requires `libMoltenVK.dylib`) | — |
+| Studio Velopack package (`studio.yml`, `osx-arm64`), Metal + CPU | ✓ (`pack-studio.sh` and the CI check refuse MoltenVK, #661) | — |
 
 The workflow is [`.github/workflows/macos.yml`](../.github/workflows/macos.yml). Since the macOS branches are merged
 (#31) it runs on the GitHub mirror's `main` for pushes that touch `src/Sharplight.Metal`, `src/Sharplight.Vulkan.MoltenVK`,
-`src/Sharplight.Cpu` or the workflow itself, every Sunday (kernel library and lowering changes reach Metal and MoltenVK
+`src/Sharplight.Cpu`, `Directory.Build.targets` or the workflow itself, every Sunday (kernel library and lowering changes reach Metal and MoltenVK
 through that run), and on manual dispatch. Runs of one ref queue instead of cancelling each other (they take hours). Round 1's last full run: 43736304439 (all three jobs green). The MoltenVK LLM benchmark
 runs in its own job (`macos-bench`, in parallel with the suites): the defaults and a set of switches at 128 and 512 prompt
 tokens, then the prefill's kernel list.
@@ -399,10 +400,18 @@ Shading Language with SPIRV-Cross). Sharplight ships it in a separate NuGet pack
   `f95765a6229cb7b915990a2890ce12ebe36a730b021545d3d52ae69ce4c4024e`), plus its Apache 2.0 license and a notice. The binary is
   not committed: the project downloads the release and checks the checksum the first time it builds on macOS (or with
   `-p:SharplightBundleMoltenVK=true`) or packs. To update it, change `MoltenVKVersion` and `MoltenVKSha256` together.
-- In this repository, `Sharplight.Vulkan` references the package project only when building on macOS (or with
-  `SharplightBundleMoltenVK=true`, for cross-publishing), so every app and test project built on a Mac gets the dylib next to
-  its executable. The published `Sharplight.Vulkan` package does not depend on it; Mac applications add
-  `Sharplight.Vulkan.MoltenVK` themselves.
+- **MoltenVK is an explicit opt-in (#661).** Neither the `Sharplight.Vulkan` package nor the project brings it along (before
+  #661 every in-repo build on a Mac copied the 11 MB dylib next to every executable, also the AOT CLI, although Metal is the
+  provider there). Mac applications that want the Vulkan provider add the `Sharplight.Vulkan.MoltenVK` package. In this
+  repository an executable opts in with the MSBuild property `SharplightBundleMoltenVK=true` (`Directory.Build.targets` adds
+  the project reference to every `Exe` / `WinExe` project then): as a project property (`Sharplight.Vulkan.Tests` sets it on
+  macOS for the MoltenVK suites), or as `-p:SharplightBundleMoltenVK=true` for a whole build (the CLI builds in `macos.yml`, or
+  a cross-publish for `osx-arm64`). The CLI, Studio (`build-app.sh`, `pack-studio.sh`) and the samples ship without it and run
+  Metal + CPU; `AddSharplightProviders()` still registers Vulkan.
+- **Without MoltenVK** the Vulkan provider reports itself unavailable with the reason (`sharplight --devices`: `vulkan:
+  unavailable — Vulkan loader/driver not available: no Vulkan library on macOS. ... add the Sharplight.Vulkan.MoltenVK package
+  ...`, `VulkanLibrary.MissingOnMacOS`), and calls that need the instance throw `InvalidOperationException` with that text; it
+  does not crash. A Vulkan SDK install that Vortice.Vulkan's default probing finds still works.
 - Loading (`VulkanLibrary`): on macOS the provider tries, in order, `SHARPLIGHT_VULKAN_LIBRARY` (e.g. the Vulkan SDK's
   `libvulkan.1.dylib` to use the loader and validation layers), `libMoltenVK.dylib` next to the app, in
   `runtimes/osx-arm64/native/`, in `../Frameworks` (app bundles) and in the host's native search directories, and then
@@ -699,8 +708,8 @@ faster than the default offset table on both, #342).
 `packaging/macos/build-app.sh <version> [output directory]` (run on macOS) builds `Sharplight Studio.app`:
 
 - a self-contained, ReadyToRun `osx-arm64` publish in `Contents/MacOS`;
-- `libMoltenVK.dylib` in `Contents/Frameworks` (the provider finds it as `../Frameworks`), with the MIT, MoltenVK and
-  third-party license files in `Contents/Resources`;
+- the MIT license in `Contents/Resources`; no MoltenVK (#661: the app runs Metal + CPU, and the CI's "Check the bundle" step
+  fails if anything named MoltenVK is in it). The Vulkan provider would still find a `libMoltenVK.dylib` in `Contents/Frameworks`;
 - `Info.plist` from `packaging/macos/Info.plist` (bundle id `io.github.infernitytech.sharplight.studio`, macOS 14+);
 - `sharplight-studio.icns`, made with `sips` and `iconutil` from `packaging/linux/sharplight-studio.png` (256 px, so the
   icon set stops at 256 px; a 1024 px source is needed for a full set);
@@ -712,9 +721,9 @@ osx-arm64 audio library and FFmpeg built in the job, as native.yml does); a fail
 annotation (`bench/arm64/read_ci_results.py --velopack`).
 
 Releases use Velopack instead (`.github/workflows/studio.yml`, `osx-arm64` on `macos-15`, through
-`packaging/pack-studio.sh`): the publish on macOS brings `libMoltenVK.dylib` along next to the executable, where the
-Vulkan provider finds it, and the script copies the MoltenVK license and notice into the package. It fails if the dylib is
-missing, so a macOS Studio package always has the Vulkan provider.
+`packaging/pack-studio.sh`): Metal + CPU only. Since #661 the publish carries no `libMoltenVK.dylib` (11 MB less), and the
+script fails if it finds one (a publish with `-p:SharplightBundleMoltenVK=true`); the CI's Velopack step checks the portable zip
+the same way.
 
 ### Opening the unsigned app
 
@@ -784,7 +793,7 @@ branch `macos/metal-r1`, round 2 (split-K `gemm_sg`, 8x8 flash attention, `int_d
   compile to unpacked integer multiply-adds (as MoltenVK emulates it), which still read fewer activation bytes than the f32
   matvecs. No `bf16` yet.
 - **Registration.** `services.AddMetalProvider(o => ...)`; `AddSharplightProviders()` registers Metal, Vulkan, CPU in that order,
-  so discovery, the CLI and Studio prefer Metal on Apple silicon and keep MoltenVK as the fallback. Off macOS, or without a
+  so discovery, the CLI and Studio prefer Metal on Apple silicon; MoltenVK is the fallback only where an app bundles it (#661). Off macOS, or without a
   suitable GPU, the provider reports itself unavailable. Studio lists both devices of the same GPU but splits a model only over
   GPUs of one provider. The CLI's `--provider metal|vulkan` picks one explicitly.
 - **Offline compilation.** `MetalProvider.CompilePortableAsync` runs on any OS (a compile-only `MetalProfileDevice`), so MSL

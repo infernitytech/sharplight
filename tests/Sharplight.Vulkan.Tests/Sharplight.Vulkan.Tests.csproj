@@ -2,6 +2,8 @@
   <PropertyGroup>
     <IsPackable>false</IsPackable>
     <OutputType>Exe</OutputType>
+    <!-- The MoltenVK suites (macos.yml) run the Vulkan provider on macOS: reference Sharplight.Vulkan.MoltenVK there (#661). -->
+    <SharplightBundleMoltenVK Condition="'$(SharplightBundleMoltenVK)' == '' And $([MSBuild]::IsOSPlatform('OSX'))">true</SharplightBundleMoltenVK>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="xunit.v3" />

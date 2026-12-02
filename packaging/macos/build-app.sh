@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Builds "Sharplight Studio.app" for Apple Silicon: a self-contained osx-arm64 publish in Contents/MacOS, the bundled
-# MoltenVK in Contents/Frameworks, Info.plist and an .icns icon, ad-hoc signed and zipped.
+# Builds "Sharplight Studio.app" for Apple Silicon: a self-contained osx-arm64 publish in Contents/MacOS, Info.plist and an
+# .icns icon, ad-hoc signed and zipped. The app runs Metal + CPU; MoltenVK is not bundled (#661, docs/macos.md).
 # Usage (on macOS): packaging/macos/build-app.sh <version> [output directory]
 #
 # The bundle is not signed with a Developer ID nor notarized yet: Gatekeeper asks users to approve it once (docs/macos.md).
@@ -20,17 +20,13 @@ fi
 
 app="$work/Sharplight Studio.app"
 contents="$app/Contents"
-mkdir -p "$contents/MacOS" "$contents/Resources" "$contents/Frameworks"
+mkdir -p "$contents/MacOS" "$contents/Resources"
 
-# Self-contained publish; on macOS the Vulkan provider brings libMoltenVK.dylib along (Sharplight.Vulkan.MoltenVK).
+# Self-contained publish (no libMoltenVK.dylib: Sharplight.Vulkan does not bring it along, #661).
 dotnet publish "$repo/apps/Sharplight.Studio/Sharplight.Studio.csproj" -c Release -r osx-arm64 --self-contained \
     -p:PublishReadyToRun=true -p:UseAppHost=true -o "$contents/MacOS"
 
-# MoltenVK goes to Contents/Frameworks, where the Vulkan provider looks for it (../Frameworks next to the executable).
-mv "$contents/MacOS/libMoltenVK.dylib" "$contents/Frameworks/libMoltenVK.dylib"
 cp "$repo/LICENSE" "$contents/Resources/LICENSE.txt"
-cp "$repo/src/Sharplight.Vulkan.MoltenVK/THIRD-PARTY-NOTICES.md" "$contents/Resources/THIRD-PARTY-NOTICES.md"
-cp "$repo"/src/Sharplight.Vulkan.MoltenVK/obj/moltenvk/*/LICENSE-MoltenVK.txt "$contents/Resources/LICENSE-MoltenVK.txt"
 
 # Bundle version: CFBundleShortVersionString must be numeric (major.minor.patch).
 short_version="$(echo "$version" | sed -E 's/^([0-9]+\.[0-9]+\.[0-9]+).*/\1/')"
