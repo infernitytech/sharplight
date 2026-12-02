@@ -1,0 +1,28 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:img="using:Sharplight.Studio.ViewModels.Image"
+             xmlns:lib="using:Sharplight.Studio.Services.Library"
+             x:Class="Sharplight.Studio.Views.ControlNetPickerView"
+             x:DataType="img:ControlNetPickerViewModel">
+  <StackPanel Spacing="6">
+    <DockPanel IsVisible="{Binding HasControlNet}">
+      <Button DockPanel.Dock="Right" Classes="ghost icon" Command="{Binding RemoveCommand}" ToolTip.Tip="Load without a ControlNet">
+        <Path Classes="icon" Data="{StaticResource IconClose}" />
+      </Button>
+      <TextBlock Classes="label" VerticalAlignment="Center" Text="{Binding Name}" ToolTip.Tip="{Binding Path}" TextTrimming="CharacterEllipsis" />
+    </DockPanel>
+    <ItemsControl ItemsSource="{Binding Available}">
+      <ItemsControl.ItemTemplate>
+        <DataTemplate x:DataType="lib:LibraryEntry">
+          <Button Classes="small" HorizontalAlignment="Left" Margin="0,0,0,2" Content="{Binding DisplayName, StringFormat='Use {0}'}"
+                  Command="{Binding $parent[ItemsControl].((img:ControlNetPickerViewModel)DataContext).UseLibraryCommand}" CommandParameter="{Binding}" />
+        </DataTemplate>
+      </ItemsControl.ItemTemplate>
+    </ItemsControl>
+    <StackPanel Orientation="Horizontal" Spacing="6">
+      <Button Classes="small" Content="Choose a ControlNet file" Command="{Binding ChooseFileCommand}" />
+      <Button Classes="small" Content="Choose a folder" Command="{Binding ChooseFolderCommand}"
+              ToolTip.Tip="A diffusers ControlNetModel / FluxControlNetModel folder with config.json" />
+    </StackPanel>
+  </StackPanel>
+</UserControl>

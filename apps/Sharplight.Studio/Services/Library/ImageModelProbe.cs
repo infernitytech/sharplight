@@ -42,6 +42,11 @@ internal static class ImageModelProbe
     {
         if (Directory.Exists(path))
         {
+            if (IsControlNetFolder(path))
+            {
+                return ModelKindCatalog.ControlNet;
+            }
+
             if (IsDiffusersFolder(path))
             {
                 return IsAudioDiffusersFolder(path) ? ModelKinds.AudioGeneration : IsVideoDiffusersFolder(path) ? ModelKinds.VideoGeneration : ModelKinds.ImageGeneration;
@@ -58,6 +63,12 @@ internal static class ImageModelProbe
 
         if (path.EndsWith(".safetensors", StringComparison.OrdinalIgnoreCase))
         {
+            // Before the transformers: a FLUX ControlNet holds a (short) FLUX transformer in diffusers' names.
+            if (IsControlNet(path))
+            {
+                return ModelKindCatalog.ControlNet;
+            }
+
             if (IsLora(path))
             {
                 return ModelKindCatalog.Lora;
@@ -74,10 +85,15 @@ internal static class ImageModelProbe
             return s_upscalerTensors.Any(tensor => SafetensorsHeaderContains(path, tensor)) ? ModelKinds.ImageUpscaling : null;
         }
 
-        // Real-ESRGAN and SwinIR are distributed as pickled .pth files, which the name recognizes.
+        // Real-ESRGAN and SwinIR are distributed as pickled .pth files, which the name recognizes; so are lllyasviel's ControlNets (control_v11p_sd15_canny.pth).
         if (path.EndsWith(".pth", StringComparison.OrdinalIgnoreCase))
         {
             string name = Path.GetFileName(path);
+            if (name.StartsWith("control_", StringComparison.OrdinalIgnoreCase) || name.Contains("controlnet", StringComparison.OrdinalIgnoreCase))
+            {
+                return ModelKindCatalog.ControlNet;
+            }
+
             return s_upscalerNameHints.Any(hint => name.Contains(hint, StringComparison.OrdinalIgnoreCase)) ? ModelKinds.ImageUpscaling : null;
         }
 
@@ -104,6 +120,37 @@ internal static class ImageModelProbe
     public static bool IsLora(string path)
         => SafetensorsHeaderContains(path, ".lora_down.weight") || SafetensorsHeaderContains(path, ".lora_A.weight")
            || SafetensorsHeaderContains(path, ".lora_A.default.weight") || SafetensorsHeaderContains(path, ".lora.down.weight");
+
+    /// <summary>
+    /// Whether a <c>.safetensors</c> file is a ControlNet, an add-on of an image model rather than a model: diffusers' <c>ControlNetModel</c>
+    /// (<c>controlnet_cond_embedding.*</c> + <c>controlnet_mid_block.*</c>), the original release layout (<c>control_model.input_hint_block.*</c>)
+    /// or a FLUX ControlNet (<c>controlnet_x_embedder.weight</c> + <c>controlnet_blocks.0.weight</c>), as the engine's importer tells them apart.
+    /// </summary>
+    /// <param name="path">A <c>.safetensors</c> file.</param>
+    public static bool IsControlNet(string path)
+        => SafetensorsHeaderContains(path, "\"controlnet_cond_embedding.conv_in.weight\"") && SafetensorsHeaderContains(path, "\"controlnet_mid_block.weight\"")
+           || SafetensorsHeaderContains(path, "\"control_model.input_hint_block.0.weight\"")
+           || SafetensorsHeaderContains(path, "\"controlnet_x_embedder.weight\"") && SafetensorsHeaderContains(path, "\"controlnet_blocks.0.weight\"");
+
+    /// <summary>
+    /// A diffusers ControlNet folder: its <c>config.json</c> names a ControlNet class (<c>ControlNetModel</c>, <c>FluxControlNetModel</c>, ...),
+    /// or it has no class name but its weights file is a ControlNet.
+    /// </summary>
+    private static bool IsControlNetFolder(string path)
+    {
+        string config = Path.Combine(path, "config.json");
+        if (!File.Exists(config) || File.Exists(Path.Combine(path, "model_index.json")))
+        {
+            return false;
+        }
+
+        if (ClassNameOf(config) is { } name)
+        {
+            return name.Contains("ControlNet", StringComparison.Ordinal);
+        }
+
+        return Directory.EnumerateFiles(path, "*.safetensors").Any(IsControlNet);
+    }
 
     /// <summary>
     /// Whether an image model file holds only a FLUX, Chroma, SD3, Z-Image or Qwen-Image transformer (original tensor names, as city96 / stable-diffusion.cpp GGUF files

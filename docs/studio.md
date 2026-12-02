@@ -687,6 +687,21 @@ without its second text encoder, fails on load naming what is missing; a `.slm` 
 
 ![Image](images/studio/studio-image.png)
 
+*ControlNet* (#722). SD 1.x / 2.x / XL and FLUX.1 models take a ControlNet, which steers the picture by a control image (an edge map,
+depth map, pose skeleton, ... as the ControlNet was trained on). The library recognizes ControlNets as add-ons (kind `controlnet`, not
+runnable on their own, like LoRAs): diffusers `ControlNetModel` / `FluxControlNetModel` folders (`config.json` naming a ControlNet class),
+`.safetensors` files by their tensor names (diffusers `controlnet_cond_embedding.*` + `controlnet_mid_block.*`, the original
+`control_model.input_hint_block.*`, FLUX `controlnet_x_embedder.weight` + `controlnet_blocks.0.weight`) and `.pth` release files by name
+(`control_*.pth`). The load panel of an image model has a *ControlNet* picker under its LoRAs (the library's ControlNets, a file or a
+folder); the choice is loaded as the `controlnet` auxiliary source (`ControlNetRoles`). On the Image page the *ControlNet* expander
+shows the model's ControlNet and lets you choose another one or none; *Apply* reloads the model with it (together with edited LoRAs:
+`ApplyAddOnsCommand`). When the loaded model has one (`ImageGenerationDefaults.ControlNet`), a *Control image* input appears below the
+prompt, and with an image chosen the parameter panel shows *Control scale* (`ControlScale`, 1 = as trained), *Control start* and
+*Control end* (`ControlStart` / `ControlEnd`, fractions of the steps; start must come before end). Without a control image the
+ControlNet is not run. *Canny edges* replaces the control image with its edge map (`CannyEdges`: OpenCV's `cv2.Canny(rgb, 100, 200)`
+as the Canny ControlNets' annotator calls it, bit for bit; `tests/Sharplight.Studio.Tests/Fixtures/make_canny_reference.py`), so a photo
+can steer a Canny ControlNet without an external tool. The result summary and the run record name the ControlNet, its scale and range.
+
 *Viewer.* The result is shown in a zoom and pan viewer (`ImageViewer`, shared control `ZoomPanView`): the mouse wheel and a pinch
 zoom around the pointer, dragging pans, a double click toggles fit and 100 %, the buttons give zoom out, zoom in, Fit and 100 %,
 and with the viewer focused `+`, `-`, `0` (fit), `1` (100 %) and the arrow keys work. The bitmap is decoded on a worker thread
