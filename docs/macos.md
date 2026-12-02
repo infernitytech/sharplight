@@ -1305,8 +1305,23 @@ large reads; each file was evicted from the page cache with `msync(MS_INVALIDATE
   (APFS's delayed allocation gives 8 MB extents), so our sequential downloaders (`FileTransfer`, `PackageDownloader`) are not
   suspected. A model file that loads far below the disk's speed with `SHARPLIGHT_LOAD_TIMING`'s `file reads` may be fragmented. Copying it
   to a new file on a volume with free space fixes it.
-- Not done yet: the prefault runs after lowering and the kernel loads (0.7 s for Gemma) instead of beside them. The CPU provider's
-  mapped weights on macOS have no warm-up at all (`MappedWeightWarmup` is Linux-only) and fault in during the first pass.
+- Not done yet: the prefault runs after lowering and the kernel loads (0.7 s for Gemma) instead of beside them.
+- **CPU provider (#937).** `MappedWeightWarmup` (from the start of the compilation, on background threads) does the same on macOS: each
+  8 MiB piece of the CPU segments' mapped weights is read through its file (`IWeightSource.TryGetFileRange`; ranges that continue each
+  other are joined) and then touched, cached pieces only touched, four threads. The shared steps are `Runtime/MappedFileReads.cs` in
+  Core, compiled into Sharplight.Metal as linked source. The Linux rule stays: it runs only from 256 MiB on and when the weights, the
+  CPU's copies and states fit the available memory (free + inactive + purgeable pages) with 4 GiB left. `SHARPLIGHT_LOAD_TIMING=1` prints
+  `[load] weight warm-up: N MB in T ms (file reads, MB/s)`, or why it was skipped; `SHARPLIGHT_WEIGHT_WARMUP=0` turns it off.
+  Cold runs (`sharplight <model> --provider cpu -p hi -n 1`, file evicted first, other agents' processes on the machine):
+
+  | Model (cold, CPU) | Warm-up off: total / prompt | Warm-up on: total / prompt | Warm-up |
+  |---|---|---|---|
+  | Qwen3-0.6B Q8_0 GGUF (604 MB in place) | 0.90-1.29 s / 413-646 ms | 0.62-0.68 s / 123-139 ms | (not timed) |
+  | Llama-3.1-8B Q4_K_M `.slm` (4.4 GB in place) | 3.3-7.9 s / 2.8-6.9 s | 1.92-2.29 s / 1.30-1.60 s | 1.4-1.7 s, 2.7-3.2 GB/s |
+
+  The Llama rows ran with the reserve lowered to 1 GiB (a local build): the other agents left 1.8-5 GB available, and at that the
+  rule skips the warm-up, also for Qwen3-0.6B later on (2.2-2.5 GB available). Without the warm-up the first pass faults the weights
+  in at 0.6-1.6 GB/s.
 
 ### Slang: 8x8 fragment loads from `uint4` shared arrays on Metal
 

@@ -50,7 +50,7 @@ public sealed unsafe class MappedWeightTests : IDisposable
     }
 
     private WeightInfo Mapped(string name, long offset, params long[] dims)
-        => new() { Name = name, Type = DataType.F32, Shape = new Shape([.. dims.Select(d => (Dim)d)]), Source = new MappedSource((nint)_base, _length, offset, dims.Aggregate(4L, (a, d) => a * d)) };
+        => new() { Name = name, Type = DataType.F32, Shape = new Shape([.. dims.Select(d => (Dim)d)]), Source = new MappedSource((nint)_base, _length, offset, dims.Aggregate(4L, (a, d) => a * d), _path) };
 
     private ComputeGraph BuildGraph(out Value ids)
     {
@@ -101,7 +101,7 @@ public sealed unsafe class MappedWeightTests : IDisposable
     {
         using var model = Kit.Compile(BuildGraph(out _));
         var ranges = MappedWeightWarmup.Ranges(model.Graph, model.Plan, new CompileOptions { MaxTokens = 1, ContextLength = 1 }, out long copied, out long available);
-        Assert.Equal([((nint)(_base + s_dense), (long)Width * Width * sizeof(float))], ranges);
+        Assert.Equal([new MappedWeightWarmup.WarmupRange((nint)(_base + s_dense), (long)Width * Width * sizeof(float), _path, s_dense)], ranges);
         Assert.Equal(0, copied);
         Assert.True(available > 0);
     }
@@ -109,18 +109,67 @@ public sealed unsafe class MappedWeightTests : IDisposable
     [Fact]
     public void WarmUpReadsARangeAndStopsOnDispose()
     {
-        using (var all = new MappedWeightWarmup([((nint)_base + 96, _length - 96)]))
+        using (var all = new MappedWeightWarmup([new((nint)_base + 96, _length - 96)]))
         {
             all.Wait();
             Assert.True(all.IsComplete);
         }
 
         // Stopping in the middle joins the threads (the mapping goes away afterwards).
-        new MappedWeightWarmup([((nint)_base, _length)]).Dispose();
+        new MappedWeightWarmup([new((nint)_base, _length)]).Dispose();
     }
 
-    private sealed class MappedSource(nint start, long length, long offset, long bytes) : IWeightSource
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void WarmUpThroughFileReadsReadsEveryPiece(bool withFile)
     {
+        // The macOS form (#937), which also runs elsewhere: file reads of the pieces, then a touch; without a file only the touch.
+        // Unaligned starts and a missing file leave nothing behind.
+        long mid = 4096 + 100;
+        using (var all = new MappedWeightWarmup(
+            [new((nint)_base + 96, mid - 96, withFile ? _path : null, 96), new((nint)_base + (nint)mid, _length - mid, withFile ? _path : null, mid)],
+            readFiles: true))
+        {
+            all.Wait();
+            Assert.True(all.IsComplete);
+        }
+
+        using (var missing = new MappedWeightWarmup([new((nint)_base, _length, _path + ".missing", 0)], readFiles: true))
+        {
+            missing.Wait();
+            Assert.True(missing.IsComplete);
+        }
+
+        Assert.Equal(1f, ((float*)(_base + s_dense))[0]);
+    }
+
+    [Fact]
+    public void AdjacentRangesOfTheSameFileAreMerged()
+    {
+        nint b = (nint)_base;
+        var merged = MappedWeightWarmup.Merge(
+        [
+            new(b, 100, "f", 0), new(b + 100, 50, "f", 100), // continue each other
+            new(b + 150, 10, "f", 500),                      // adjacent in memory, not in the file
+            new(b + 160, 10, "g", 510),                      // another file
+            new(b + 170, 0),                                 // empty
+            new(b + 300, 8), new(b + 308, 8),                // no file, adjacent
+        ]);
+        Assert.Equal(
+        [
+            new MappedWeightWarmup.WarmupRange(b, 150, "f", 0), new(b + 150, 10, "f", 500), new(b + 160, 10, "g", 510), new(b + 300, 16),
+        ], merged);
+    }
+
+    private sealed class MappedSource(nint start, long length, long offset, long bytes, string path) : IWeightSource
+    {
+        public bool TryGetFileRange(out string filePath, out long fileOffset)
+        {
+            (filePath, fileOffset) = (path, offset);
+            return true;
+        }
+
         public long ByteLength => bytes;
 
         public void Read(long off, Span<byte> destination) => new ReadOnlySpan<byte>((byte*)start + offset + off, destination.Length).CopyTo(destination);
