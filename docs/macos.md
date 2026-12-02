@@ -745,7 +745,9 @@ Distributing without these steps needs:
 - Signing every Mach-O inside out (`libMoltenVK.dylib`, the .NET native libraries, `createdump`, then the app) with
   `codesign --options runtime --timestamp --sign "Developer ID Application: ..."` and an entitlements file for the hardened
   runtime. .NET needs `com.apple.security.cs.allow-jit` (the JIT) and `com.apple.security.cs.allow-unsigned-executable-memory`
-  is not required with ReadyToRun; MoltenVK needs none.
+  is not required with ReadyToRun; MoltenVK needs none. A NativeAOT build (the `sharplight` CLI, an app published with
+  `PublishAot=true`) needs no JIT entitlement: the `aot` job of `macos.yml` signs it ad hoc with `--options runtime` and without
+  `allow-jit` and runs a model on Metal and the CPU ([native-aot.md](native-aot.md#macos-hardened-runtime), #657).
 - **Notarization** with `xcrun notarytool submit --wait` using an App Store Connect API key (secrets `APPLE_API_KEY_ID`,
   `APPLE_API_ISSUER_ID`, `APPLE_API_KEY_P8`) or an app-specific password with the team id, then
   `xcrun stapler staple "Sharplight Studio.app"` so the ticket works offline.

@@ -20,6 +20,7 @@ on:
       - 'src/Sharplight.Cpu/**'
       - 'tests/Sharplight.Families.Tests/WindowKvParityTests.cs'
       - '.github/workflows/macos.yml'
+      - 'tools/aot-check/**'
   schedule:
     - cron: '17 3 * * 0'
   workflow_dispatch:
@@ -254,6 +255,54 @@ jobs:
           name: macos-metal-test-results
           path: ${{ runner.temp }}/*.xml
           if-no-files-found: ignore
+
+  # NativeAOT on osx-arm64 (docs/native-aot.md, #657): tools/aot-check publishes the executable rooting every library under src/ and the
+  # sharplight CLI for osx-arm64, fails on any IL2xxx / IL3xxx warning, signs them ad hoc with the hardened runtime and without
+  # com.apple.security.cs.allow-jit (tools/aot-check/codesign.sh), then loads a small chat model on Metal and on the CPU and checks the
+  # HTTP endpoints (health, models, metrics, chat plain / streamed / json_schema, Anthropic messages). Runs in parallel with the
+  # other jobs.
+  aot:
+    name: macOS arm64 NativeAOT (Metal, CPU, hardened runtime)
+    runs-on: macos-15
+    timeout-minutes: 90
+    env:
+      RID: osx-arm64
+      AOT_CODESIGN: ${{ github.workspace }}/tools/aot-check/hardened-runtime.entitlements
+      AOT_MODEL_URL: https://huggingface.co/bartowski/SmolLM2-135M-Instruct-GGUF/resolve/main/SmolLM2-135M-Instruct-Q8_0.gguf
+      AOT_MODEL_SHA256: 5a1395716f7913741cc51d98581b9b1228d80987a9f7d3664106742eb06bba83
+      SHARPLIGHT_COMPILATION_CACHE: ${{ github.workspace }}/.aot-kernel-cache
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '11.0.x'
+
+      - name: Cache the NativeAOT check model
+        id: aot-model-cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/aot-model
+          key: aot-model-${{ env.AOT_MODEL_SHA256 }}
+
+      - name: NativeAOT check model
+        if: steps.aot-model-cache.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p "$RUNNER_TEMP/aot-model"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/aot-model/model.gguf" "$AOT_MODEL_URL"
+          echo "$AOT_MODEL_SHA256  $RUNNER_TEMP/aot-model/model.gguf" | shasum -a 256 -c -
+
+      - name: NativeAOT check (Metal, CPU)
+        timeout-minutes: 40
+        run: tools/aot-check/run.sh "$RUNNER_TEMP/aot-model/model.gguf" metal cpu
+
+      # The CLI traces a completion on the CPU and serves the model on Metal.
+      - name: NativeAOT CLI (Metal)
+        if: success() || failure()
+        timeout-minutes: 40
+        run: tools/aot-check/cli.sh "$RUNNER_TEMP/aot-model/model.gguf" --provider metal
 
   # Metal against MoltenVK against llama.cpp's Metal backend (built here at a pinned release) on the models of docs/benchmarks.md:
   # prefill of 512 tokens and decode (llama-bench pp512 / tg128). Runs in parallel with the metal job.

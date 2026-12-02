@@ -11,6 +11,9 @@ internal sealed class SegmentProgress(IProgress<LoadProgress> target) : IProgres
     private readonly Dictionary<LoadStage, LoadProgress> _done = [];
     private readonly Dictionary<LoadStage, LoadProgress> _current = [];
 
+    /// <summary>The receiver of the combined reports.</summary>
+    public IProgress<LoadProgress> Target => target;
+
     /// <inheritdoc/>
     public void Report(LoadProgress value)
     {
