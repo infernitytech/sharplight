@@ -162,6 +162,7 @@ public sealed class ChatRun
                 {
                     Index = i, Content = content[i].ToString(), Reasoning = reasoning[i].Length > 0 ? reasoning[i].ToString() : null,
                     ToolCalls = calls[i], Finish = f, StopSequence = e.StopSequence, Error = e.Error, Failure = e.Failure, Logprobs = lps[i], Usage = e.Usage ?? default,
+                    Timings = e.Timings,
                 };
             }
         }

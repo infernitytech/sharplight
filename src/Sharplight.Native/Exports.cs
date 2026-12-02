@@ -241,6 +241,31 @@ internal static unsafe class Exports
         });
     }
 
+    [UnmanagedCallersOnly(EntryPoint = "sharplight_model_chat", CallConvs = [typeof(CallConvCdecl)])]
+    public static int ModelChat(nint model, void* request, nint* result, byte** error)
+    {
+        return Guard(error, result, "result", () =>
+        {
+            var read = ReadChatRequest(request);
+            var chat = NativeChat.Build(read, warmUp: false);
+            var sink = read.OnText == null ? null : new TextSink(read.OnText, read.UserData);
+            var cancellation = Cancellation(read.Cancellation);
+            OnModel(model, (e, m) => *result = e.OnChat(m, cancellation, (service, token) => NativeChat.Run(service, chat, sink, token)));
+        });
+    }
+
+    [UnmanagedCallersOnly(EntryPoint = "sharplight_model_warm_up", CallConvs = [typeof(CallConvCdecl)])]
+    public static int ModelWarmUp(nint model, void* prefix, nint* result, byte** error)
+    {
+        return Guard(error, result, "result", () =>
+        {
+            var read = ReadChatRequest(prefix);
+            var chat = NativeChat.Build(read, warmUp: true);
+            var cancellation = Cancellation(read.Cancellation);
+            OnModel(model, (e, m) => *result = e.OnChat(m, cancellation, (service, token) => NativeChat.WarmUp(service, chat, token)));
+        });
+    }
+
     [UnmanagedCallersOnly(EntryPoint = "sharplight_cancellation_create", CallConvs = [typeof(CallConvCdecl)])]
     public static int CancellationCreate(nint* cancellation, byte** error)
     {
@@ -294,6 +319,11 @@ internal static unsafe class Exports
     /// <summary>The token of a cancellation handle (none for 0).</summary>
     private static CancellationToken Cancellation(nint handle)
         => handle == 0 ? CancellationToken.None : NativeHandles.Cancellations.Use(handle, source => source.Token);
+
+    private static NativeChatRequest ReadChatRequest(void* request)
+        => request == null
+            ? throw NativeApiException.InvalidArgument("The request is NULL.")
+            : ReadSized<NativeChatRequest>(request, *(uint*)request, "sharplight_chat_request");
 
     private static NativeCallOptions ReadCallOptions(void* options, string name)
         => options == null ? default : ReadSized<NativeCallOptions>(options, *(uint*)options, name);

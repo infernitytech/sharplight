@@ -25,6 +25,13 @@ C API, foundation (#649, docs/c-api.md): `src/Sharplight.Native`, a NativeAOT sh
   `AddSharplightStorage`, and a layout made with `StorageLayout.Create` is not relocated by `SHARPLIGHT_COMPILATION_CACHE`. New
   `DeviceInventory.ChooseAuto` and `DeviceLostException` (Vulkan submissions and waits; was `VkException`).
 
+C API, chat requests (#664, docs/c-api.md "Chat requests"): `sharplight_model_chat` (messages through the chat template, `json_schema` by
+  grammar with a switchable prompt hint, reasoning off, explicit sampling with documented defaults, usage with cached tokens and engine
+  timings, per-request cancellation, streaming text callback; concurrent calls batch on the model's slots) and `sharplight_model_warm_up`.
+  New in .NET: `ModelService.WarmUpAsync(ChatRequest)` prefills the shared prompt prefix (system message + schema hint) into the prefix
+  cache without an answer (`ChatWarmUpResult`); `ChatChoice.Timings`. A JSON schema with a value of the wrong kind (`"type": 17`) is now an
+  `invalid_request` instead of an internal error.
+
 A failed generation never looks like an answer (#660): logits without a finite value (NaN after a device failure) end the request with an error
   (`InvalidLogitsException`; the sampling kernel reports token -1) instead of a token chosen from the output constraint's forbidden ones, which could
   be an end token (an empty or short "stop" with HTTP 200). After a failed step the engine drops idle contexts and the published KV blocks
