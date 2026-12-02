@@ -137,6 +137,7 @@ internal sealed partial class ServerPageViewModel : PageViewModel
             list.Add(new("POST", "/v1/audio/transcriptions", "OpenAI speech to text (multipart WAV upload)", ModelsAt("/v1/audio/transcriptions")));
             list.Add(new("POST", "/v1/audio/translations", "Speech to English text", ModelsAt("/v1/audio/translations")));
             list.Add(new("POST", "/v1/audio/speech", "OpenAI text to speech (wav, or streamed pcm)", ModelsAt("/v1/audio/speech")));
+            list.Add(new("POST", "/v1/audio/conversation", "Spoken conversation: a WAV in, the reply out (GET: live over a WebSocket)", ModelsAt("/v1/audio/conversation")));
             list.Add(new("POST", "/v1/images/generations", "OpenAI image generation (base64 PNG)", ModelsAt("/v1/images/generations")));
 
             list.Add(new("GET", "/v1/models", "Served models"));

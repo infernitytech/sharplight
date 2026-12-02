@@ -25,6 +25,11 @@ public sealed class TaskClientInstance(IReadOnlyList<ITaskClient> clients, long 
         => clients.OfType<TClient>().FirstOrDefault();
 
     /// <inheritdoc/>
+    public IReadOnlyList<TClient> FindClients<TClient>()
+        where TClient : class, ITaskClient
+        => [.. clients.OfType<TClient>()];
+
+    /// <inheritdoc/>
     public override void Dispose()
     {
         if (ownsClients)

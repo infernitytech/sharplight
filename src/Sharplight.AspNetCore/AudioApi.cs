@@ -33,7 +33,9 @@ public static class AudioApi
     {
         /// <summary>
         /// Maps <c>/v1/audio/transcriptions</c> and <c>/v1/audio/translations</c> (when a recognizer is registered or the server serves the host's models) and
-        /// <c>/v1/audio/speech</c> (when a synthesizer is registered or the server serves the host's models, <see cref="SharplightServerOptions.ServeHostModels"/>).
+        /// <c>/v1/audio/speech</c> (when a synthesizer is registered or the server serves the host's models, <see cref="SharplightServerOptions.ServeHostModels"/>) and
+        /// <c>/v1/audio/conversation</c> (<c>POST</c> a recording, or a WebSocket for a live conversation; when a speech-to-speech model is registered or the host's
+        /// models are served; see <see cref="AudioConversationApi"/>, the WebSocket needs <c>app.UseWebSockets()</c>, which <c>UseSharplightServer</c> adds).
         /// </summary>
         public IEndpointRouteBuilder MapSharplightAudio()
         {
@@ -53,6 +55,12 @@ public static class AudioApi
             if (host || registered?.Synthesizers.Count > 0)
             {
                 routes.MapPost("/v1/audio/speech", http => HandleSpeech(http));
+            }
+
+            if (host || registered?.Conversations.Count > 0)
+            {
+                routes.MapPost("/v1/audio/conversation", AudioConversationApi.HandlePostAsync);
+                routes.MapGet("/v1/audio/conversation", AudioConversationApi.HandleWebSocketAsync);
             }
 
             return routes;

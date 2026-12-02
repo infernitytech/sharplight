@@ -6408,8 +6408,8 @@ tokenizer. `MoshiTests` (Sharplight.TextToSpeech.Tests; `~/models/s2s/{moshiko-p
 | speed (`RespondAsync`, encode + steps + decode) | | 23.5 ms per 80 ms frame |
 
 The undelayed frames of the teacher-forced run equal `LMGen.step`'s outputs; the tiny model's `.slm` round trip gives the same conversation (text and audio).
-Tiny model and references: artifact `models/moshi-tiny-and-refs-issue-21.tar.gz` (extract into `~/models/s2s`). Follow-ups: Vulkan (#873), Studio page (#871),
-serving endpoint (#876), Kyutai's delayed-streams STT on the same code (#875, section 45.1) and TTS (#930), Qwen2.5-Omni thinker audio input (#869) and talker / token2wav (#870).
+Tiny model and references: artifact `models/moshi-tiny-and-refs-issue-21.tar.gz` (extract into `~/models/s2s`). Served over HTTP on `/v1/audio/conversation`
+(#876: a WAV by POST, live over a WebSocket; docs/api-overview.md "Spoken conversation over HTTP"). Follow-ups: Vulkan (#873), Studio page (#871), Kyutai's delayed-streams STT on the same code (#875, section 45.1) and TTS (#930), Qwen2.5-Omni thinker audio input (#869) and talker / token2wav (#870).
 
 ### 45.1 Kyutai delayed-streams STT (2026-12-02, issue #875)
 

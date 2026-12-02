@@ -33710,3 +33710,41 @@ ROUNDS=2 bench/results/s508/plain.sh bench/results/s604 "fp8:<...>:" "q8:<...>:-
 Note: `BatchBench` without `SHARPLIGHT_ROW_INVARIANT=4` runs the plain compile.
 
 Follow-up: plain FP8 3-row steps on the buckets on > 128 SMs (#924).
+
+## 322. Metal prefill regression after §305 (#909): #788's fetch-then-stage K step cost `gemm_sg`'s tensor-op form (`GEMM_TM`) ~20 % per launch — single-buffer loop back to the inline load / store of #717; Qwen3-0.6B Q8_0 pp512 8170-8540 → 8890-9020 (pre-#788 8910-9130), Llama-3.1-8B Q4_K_M 658-670 → 688-765 (pre-#788 688-766), Gemma 4 12B QAT q4_0 485-490 → 517-521 (#717's merge 514-521) (Apple M6, Metal) (2026-12-02)
+
+Apple M6 (12 GPU cores, 16 GB, macOS 27.2), Mac mini of the fleet, GPU reserved for the session; another agent's CPU test suite (~12 cores) ran
+during most rounds, so wall numbers move by up to 20 % between rounds (llama.cpp b12774 too: Gemma pp512 454-585 in the same rotation).
+`sharplight <gguf> --provider metal --ctx 8192 --kv-type q8_0 --batch 512 --bench 512` (prefill median of 5), builds interleaved per round
+(`bench/results/s322/ab.sh`: one worktree per commit).
+
+**Bisection.** Worktrees at #717's merge (`4165c332`), before #788 (`6dc60bb3`), #788 (`e49190b1`), before #907 (`ee283ea2`) and main
+(`374da10e`). Qwen3-0.6B Q8_0, three rounds: #717 8953 / 9074 / 9127, pre-#788 8875 / 9074 / 9132, **#788 8169 / 8274 / 8331**, pre-#907
+8458 / 8527 / 8541, main 8485 / 8526 / 8556. Llama-3.1-8B Q4_K_M: pre-#788 761 / 663, #788 683 / 623, main 664 / 625. One step, at #788; the
+later commits (#816 / #825 / #854 / #904 / #907 / #914) move prefill by nothing measurable.
+
+**Kernel.** Per-kernel profile (`SHARPLIGHT_MTL_PROFILE=1`, `agg.py`, `qwen3-0.6b-profile-pre788-vs-788.txt`): every `gemm_sg` launch is
+~20 % slower at #788 (ffn_out [3072 → 1024] 24.1 → 29.0 ms over 28 layers, attn_out 16.3 → 19.4, each [1024 → 3072] 0.78 → 0.94 ms),
+attention and the elementwise launches unchanged. On a device with tensor operations #788 changed neither tile (64 x 128) nor split, but its
+single-buffer K loop (the `GEMM_TM` form, and every `SG_DB=0` experiment form) became `sg_fetch` (the whole step's x and W groups into an
+`SgRegs` struct) followed by `sg_stage`, where #717's loop loaded and stored each 8-value group in turn. Holding the step's values beside
+`GEMM_TM`'s accumulator thread array costs the M6 the 20 %. The single-buffer loop now calls `sg_load_stage` (the #717 order, same values:
+outputs bit-identical); the double-buffered simdgroup form (`SG_DB` 1, the default without tensor ops) keeps `sg_fetch` / `sg_stage`.
+
+**After the fix** (main + fix vs. the builds before it, interleaved):
+
+| model | pre-#788 | main (unfixed) | main + fix |
+|---|---:|---:|---:|
+| Qwen3-0.6B Q8_0 | 9024 / 8568 / 8914 | 8548 / 8236 / 8297 | **9022 / 8495 / 8895** |
+| Llama-3.1-8B Q4_K_M | 766 / 705 / 688 | 663 / 670 / 658 | **765 / 712 / 688** |
+| Gemma 4 12B QAT q4_0 (quiet rounds, #717's merge instead of pre-#788) | 521 / 514 | 490 / 486 | **521 / 518** |
+
+Gemma 4 12B's profiled GPU time equals #717's merge (`gemma-profile-717-vs-fix.txt`: 915 vs 912 ms summed per-launch times; attention -19 ms
+with #854, the gate / up GEMMs +15 ms, within the profile's own drift: the same #717 build gave 988 and 915 ms in two runs). §305's 568 was
+measured without `--batch 512`; at the default batch one quiet round gave #717's merge 567 and main + fix 525, later rounds 408-564 for both
+in no consistent order (`gemma-nobatch.txt`), so no further Gemma difference is established. #900's M1 prefill loss is not this: the M1 runs the
+double-buffered simdgroup form, which the fix does not touch; #914's `old` / `db0` / `layout0` forms now run #717's single-buffer loop.
+
+**Tests on the M6.** `Sharplight.Metal.Tests` 98 / 0 failed / 2 skipped (`TensorOpsGemmMatchesTheSimdgroupMatrixGemm` included); the
+simdgroup forms `SHARPLIGHT_GEMM_TM=0` with `SHARPLIGHT_GEMM_SG_MACROS` unset, `SG_DB=0` and `SG_TBM=64,SG_TBN=128,SG_LAYOUT=0,SG_DB=0` build
+without a fallback (Qwen3-0.6B pp512 4231 / 4199 / 3965).

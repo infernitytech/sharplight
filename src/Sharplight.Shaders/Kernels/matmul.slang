@@ -1354,6 +1354,44 @@ void sg_stage(uint tid, SgRegs f, uint buf = 0)
     }
 }
 
+// One K step's tiles loaded and staged group by group, nothing held across the groups: the single-buffer form (GEMM_TM, SG_DB 0).
+// Same values as sg_fetch + sg_stage; fetching the whole step into SgRegs first cost the GEMM_TM launches ~20 % on the M6 (#909).
+void sg_load_stage(Params p, uint t0, uint n0, uint k0, uint tid)
+{
+    [ForceUnroll]
+    for (uint i = 0; i < SG_XG; i++)
+    {
+        uint g = tid + i * SG_THREADS;
+        uint r = g / 4, q = g % 4;
+        uint t = t0 + r;
+#if X_F16
+        uint4 v = 0;
+        if (t < p.T) v = *(uint4*)(uint64_t(p.x) + (uint64_t(t) * X_STRIDE + k0 + q * 8) * 2);
+        uint pw[4] = { v.x, v.y, v.z, v.w };
+        [ForceUnroll] for (uint pe = 0; pe < 4; pe++) { sgA[SG_AIDX(r, q * 8 + 2 * pe)] = half(f16tof32(pw[pe] & 0xFFFFu)); sgA[SG_AIDX(r, q * 8 + 2 * pe + 1)] = half(f16tof32(pw[pe] >> 16)); }
+#else
+        float4 a = 0, b = 0;
+        if (t < p.T)
+        {
+            float4* xp = (float4*)(p.x + uint64_t(t) * X_STRIDE + k0 + q * 8);
+            a = xp[0]; b = xp[1];
+        }
+        float xs[8] = { a.x, a.y, a.z, a.w, b.x, b.y, b.z, b.w };
+        [ForceUnroll] for (int e = 0; e < 8; e++) sgA[SG_AIDX(r, q * 8 + e)] = half(xs[e]);
+#endif
+    }
+    [ForceUnroll]
+    for (uint it = 0; it < SG_WG; it++)
+    {
+        uint g = tid + it * SG_THREADS;
+        uint rr = g / 4, qq = g % 4;
+        float w[8];
+        if (N % SBN == 0 || n0 + rr < N) load8(p.w, ROW_BYTES, n0 + rr, k0 / 8 + qq, w);
+        else { [ForceUnroll] for (int i = 0; i < 8; i++) w[i] = 0; }
+        [ForceUnroll] for (int i = 0; i < 8; i++) sgB[SG_AIDX(rr, qq * 8 + i)] = half(w[i]);
+    }
+}
+
 [shader("compute")]
 [numthreads(SG_THREADS, 1, 1)]
 void gemm_sg(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
@@ -1387,9 +1425,9 @@ void gemm_sg(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Para
     float* yb = p.y;
     const uint yStride = Y_STRIDE;
 #endif
+#if SG_DB
     SgRegs f;
     if (kBegin < kEnd) sg_fetch(p, t0, n0, kBegin, tid, f);
-#if SG_DB
     // Double-buffered staging: the next step's tiles go into the other buffer after this step's products, one barrier per step.
     if (kBegin < kEnd) sg_stage(tid, f, 0);
     GroupMemoryBarrierWithGroupSync();
@@ -1414,8 +1452,7 @@ void gemm_sg(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Para
 #else
     for (uint k0 = kBegin; k0 < kEnd; k0 += SBK)
     {
-        if (k0 != kBegin) sg_fetch(p, t0, n0, k0, tid, f);
-        sg_stage(tid, f);
+        sg_load_stage(p, t0, n0, k0, tid);
         GroupMemoryBarrierWithGroupSync();
 
 #if GEMM_TM
