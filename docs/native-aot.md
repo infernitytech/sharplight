@@ -224,8 +224,27 @@ times its second publish). Both steps that run it report those lines as `aot-ste
 No ci.yml run on main had reached "NativeAOT CLI" since #636 when #750 was done. ci.yml cancelled the running main run on every
 push (`cancel-in-progress: true`), and with a run taking 30-45 min and merges every few minutes, all 369 main runs from
 46749950620 (742f81f4, 2026-12-01 21:32 UTC, before #734) to 46821204726 were cancelled, none of them past `build-test`'s first
-steps. Main pushes no longer cancel a running run, as in c-api.yml (pull requests still do). The first completed runs with both
-annotations: #812.
+steps. Main pushes no longer cancel a running run, as in c-api.yml (pull requests still do).
+
+First results (#812):
+
+- win-x64, c-api.yml 46823731248 (9fabb1b9, 2026-12-02), the first main run with #750: `aot-check: CPU kernels x86-64-v3 build
+  avx2, x86-64-v4 build avx512vnni, sharplight runs avx512vnni (5/5 AVX-512 sets in /proc/cpuinfo)`. The windows-latest runner has
+  AVX-512 (VNNI), Cygwin's /proc/cpuinfo lists all five sets, `SHARPLIGHT_AOT_COMPANION=0 sharplight` stays on avx2, and plain
+  `sharplight` hands over to `sharplight-avx512.exe` (the child process of `Avx512Companion.RunChild`) and reports its kernels. The
+  publish with the companion took 203 s, of which the x86-64-v4 publish 73 s (36 %; 9950X: 32 of 68 s, 47 %: the hosted runner's
+  first publish also restores and builds). The step was green in all ten win-x64 runs up to 7f7217bc (2.5-4.3 min), so the MSYS
+  path handling of cli.sh needs no fix. It keeps `continue-on-error`: it is the only check of the Windows hand-over, but a CLI
+  failure there should not hold back the C API's NuGet / release jobs (it still shows as a failed step and an error annotation).
+- linux-x64 (ci.yml): main runs are no longer cancelled while running. The run of 89365d95 (46821506895, created 06:02 UTC, before
+  #750's workflow change, which governs the runs after it) completed after 61 min. Its "NativeAOT CLI" step passed, but it predates
+  #750 and has no annotation; its Test step failed (#829, #868). The first run with #750 (46828620969, 58c3b6bd, created 06:56 UTC)
+  waited 1 h for a macOS runner for its osx-arm64 smoke job, which `build-test` needs (44 queued Packages runs: packages.yml had no
+  concurrency group, so every merge queued native.yml's macOS jobs and held the account's macOS runners), and then failed in
+  `build-test`'s "Verified catalog" step (#856, fixed after that commit) before "NativeAOT CLI". The next one (46841657898, 13ae2767)
+  had its macOS `native` jobs still queued after 2 h. packages.yml now groups main runs like ci.yml. The ci.yml queue itself is
+  bounded: one running run and one pending run, which each push replaces (48 of 51 main runs since #750 ended as "cancelled" that
+  way, none of them while running). The linux-x64 kernels and publish times are still to be read: #895.
 
 ## Rules for library code
 
