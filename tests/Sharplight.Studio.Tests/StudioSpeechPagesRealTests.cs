@@ -108,6 +108,38 @@ public sealed partial class StudioSpeechPagesRealTests
         Assert.Contains(Quote, page.TranscriptText, StringComparison.OrdinalIgnoreCase);
     }
 
+    // #960: Live mode with jfk.wav as the microphone. Kyutai STT streams natively (MoshiSpeechRecognizer.TranscribeLiveAsync, 24 kHz capture),
+    // Whisper takes the re-decoding default (16 kHz capture). Stop ends the input, the recognizer confirms the rest.
+    [Theory]
+    [InlineData("s2s/stt-1b-en_fr", "kyutai-stt", 24000)]
+    [InlineData("whisper.cpp/ggml-tiny.en.bin", "whisper-tiny", 16000)]
+    public async Task TranscribeLive_TranscribesJfkFromTheMicrophone(string relative, string id, int rate)
+    {
+        string path = RealStudioSession.Require(relative);
+        string jfk = RealStudioSession.Require("audio/jfk.wav");
+        using var session = new RealStudioSession();
+        await session.LoadAsync(id, path, ModelKinds.SpeechRecognition, TestContext.Current.CancellationToken);
+        var clip = WavFile.Read(jfk).ToModelInput(rate);
+        session.Audio.Microphone = clip.Samples.ToArray();
+
+        var page = new TranscribePageViewModel(session.Services, new Fakes.FakeNavigator()) { IsLiveMode = true };
+        await page.ActivateAsync();
+        page.RunCommand.Execute(null);
+        await RealStudioSession.WaitFor(() => page.IsListening);
+        // The fake microphone delivers the clip at once: wait until the model heard all of it, then end the input.
+        string heard = $"{clip.Duration.TotalSeconds:0.0} s heard";
+        await RealStudioSession.WaitFor(() => page.LiveStatus.Contains(heard, StringComparison.Ordinal), 300);
+        page.StopListeningCommand.Execute(null);
+        var item = await RealStudioSession.FinishAsync(page);
+        Assert.Equal(Sharplight.Studio.ViewModels.Inference.RunStatus.Completed, item.Status);
+
+        Assert.Contains(Quote, page.TranscriptText, StringComparison.OrdinalIgnoreCase);
+        Assert.NotEmpty(page.Segments);
+        Assert.Contains("mode: live", page.ResultSummary, StringComparison.Ordinal);
+        Assert.Contains("latency: ", page.ResultSummary, StringComparison.Ordinal);
+        Assert.Equal("Live transcription", Assert.Single(page.History.Items).Title);
+    }
+
     [Theory]
     [InlineData("tts/kokoro", "kokoro", "af_heart", 24000)]
     [InlineData("tts/Qwen3-TTS-12Hz-0.6B-CustomVoice", "qwen3-tts", "", 24000)]

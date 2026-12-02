@@ -19,6 +19,13 @@ namespace Sharplight.Vulkan;
 /// <item>A subgroup operation (<c>OpGroupNonUniform*</c>) whose only use is in a later, divergent block is forwarded into that
 /// block (<c>if (lane == 0) y[row] = simd_sum(acc);</c>), where only the active lanes take part. Each one gets an extra
 /// <c>OpCopyObject</c> use, which makes SPIRV-Cross evaluate it into a temporary where the kernel computes it.</item>
+/// <item>A load from workgroup (<c>groupshared</c>) memory is forwarded past a later <c>OpControlBarrier</c> into its use: SPIRV-Cross
+/// invalidates forwarded loads of function variables at a barrier, not of workgroup variables. The reductions of attention's <c>main</c>
+/// (write <c>sRed</c>, barrier, read <c>sRed</c>, barrier, return) then read <c>sRed</c> after the second barrier, while faster threads
+/// already overwrite it in the next reduction (#967: wrong attention rows that changed from run to run). In modules with a control barrier
+/// every such load gets a fresh result id and its uses read an <c>OpCopyObject</c> of it under the old id, which SPIRV-Cross evaluates into
+/// a temporary where the kernel loads it (a second use of the load alone is not enough: the copy becomes a temporary, the uses still read
+/// the forwarded load).</item>
 /// </list>
 /// </summary>
 internal static class SpirvPortability
@@ -28,6 +35,7 @@ internal static class SpirvPortability
     private const int BoundWord = 3;
     private const uint StorageClassPhysicalStorageBuffer = 5349;
     private const uint DecorationArrayStride = 6;
+    private const uint StorageClassWorkgroup = 4;
 
     private const ushort OpTypeInt = 21;
     private const ushort OpTypeStruct = 30;
@@ -35,7 +43,9 @@ internal static class SpirvPortability
     private const ushort OpConstant = 43;
     private const ushort OpFunction = 54;
     private const ushort OpFunctionCall = 57;
+    private const ushort OpLoad = 61;
     private const ushort OpStore = 62;
+    private const ushort OpControlBarrier = 224;
     private const ushort OpSelect = 169;
     private const ushort OpPhi = 245;
     private const ushort OpReturnValue = 254;
@@ -83,6 +93,9 @@ internal static class SpirvPortability
         private readonly Dictionary<uint, uint[]> _structs = [];
         private readonly Dictionary<uint, (uint Width, bool Signed)> _ints = [];
         private readonly HashSet<uint> _bufferPointers = [];
+        private readonly HashSet<uint> _workgroupPointerTypes = [];
+        private readonly HashSet<uint> _workgroupPointers = [];
+        private bool _hasControlBarrier;
         private readonly Dictionary<uint, uint> _arrayStrides = [];
         private readonly Dictionary<uint, uint> _typeOf = [];
         private readonly HashSet<uint> _pointerValues = [];
@@ -125,6 +138,17 @@ internal static class SpirvPortability
                     continue;
                 }
 
+                if (op == OpLoad && count >= 4 && _hasControlBarrier && _workgroupPointers.Contains(_words[at + 3]))
+                {
+                    // The load gets a fresh id and its uses read a copy of it, which SPIRV-Cross evaluates where the load is (see the summary).
+                    uint loaded = _bound++;
+                    body.AddRange(_words.AsSpan(at, count));
+                    body[^(count - 2)] = loaded;
+                    body.AddRange([Word(OpCopyObject, 4), _words[at + 1], _words[at + 2], loaded]);
+                    changed = true;
+                    continue;
+                }
+
                 body.AddRange(_words.AsSpan(at, count));
                 if (IsGroupOperation(op) && count >= 4)
                 {
@@ -132,6 +156,7 @@ internal static class SpirvPortability
                     body.AddRange([Word(OpCopyObject, 4), _words[at + 1], _bound++, _words[at + 2]]);
                     changed = true;
                 }
+
             }
 
             if (!changed)
@@ -174,6 +199,12 @@ internal static class SpirvPortability
                         break;
                     case OpTypePointer when _words[at + 2] == StorageClassPhysicalStorageBuffer:
                         _bufferPointers.Add(_words[at + 1]);
+                        break;
+                    case OpTypePointer when _words[at + 2] == StorageClassWorkgroup:
+                        _workgroupPointerTypes.Add(_words[at + 1]);
+                        break;
+                    case OpControlBarrier:
+                        _hasControlBarrier = true;
                         break;
                     case OpDecorate when count == 4 && _words[at + 2] == DecorationArrayStride:
                         _arrayStrides[_words[at + 1]] = _words[at + 3];
@@ -234,6 +265,12 @@ internal static class SpirvPortability
                 if (hasResultType && (_words[i] >> 16) >= 3 && types.Contains(_words[i + 1]))
                 {
                     _typeOf[_words[i + 2]] = _words[i + 1];
+                }
+
+                // Workgroup variables, access chains into them and function parameters of their pointer types.
+                if (hasResultType && (_words[i] >> 16) >= 3 && _workgroupPointerTypes.Contains(_words[i + 1]))
+                {
+                    _workgroupPointers.Add(_words[i + 2]);
                 }
             }
         }

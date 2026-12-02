@@ -422,7 +422,7 @@ Shading Language with SPIRV-Cross). Sharplight ships it in a separate NuGet pack
   unsupported members are listed in the device capabilities (`portability_restrictions`). The compute kernels use none of the
   restricted features (events, image views, samplers, tessellation, triangle fans, vertex input...); barriers and timeline
   semaphores are all the provider synchronizes with.
-- **SPIR-V rewrite for SPIRV-Cross** (`SpirvPortability`). MoltenVK's SPIRV-Cross mistranslates two constructs the Slang
+- **SPIR-V rewrite for SPIRV-Cross** (`SpirvPortability`). MoltenVK's SPIRV-Cross mistranslates constructs the Slang
   kernels use, so the MSL fails to compile (the first CI run failed about 780 Vulkan tests this way) or computes wrong
   results:
   - `OpCopyLogical` of the push-constant parameter struct to its logical twin is emitted as a dereference of every pointer
@@ -436,13 +436,21 @@ Shading Language with SPIRV-Cross). Sharplight ships it in a separate NuGet pack
     (`if (lane == 0) y[row] = simd_sum(acc);`), where only the active lanes take part: every subgroup reduction of the
     matvecs and attention came out wrong (the smoke test produced garbage tokens). Each `OpGroupNonUniform*` result gets a
     second, unused `OpCopyObject` use, which makes SPIRV-Cross evaluate it into a temporary where the kernel computes it.
+  - A load of workgroup (`groupshared`) memory is forwarded past a later `OpControlBarrier` into its use: at a barrier
+    SPIRV-Cross invalidates forwarded loads of function variables, not of workgroup variables (#967). Attention's `main`
+    reduces through `sRed` (write, barrier, read, barrier) and came out as `barrier; barrier; return max(sRed[0], ...)`, so
+    fast threads overwrote `sRed` in the next reduction before slow ones read it: on the M6 the windowed / position-bias /
+    few-row cross attention tests of `FullAttentionTests` failed at changing rows (the CI's M1 VM happened to pass). In
+    modules with a control barrier every workgroup load gets a fresh result id and an `OpCopyObject` of it takes the old
+    id, so all its uses read a temporary evaluated where the load is (a second use of the load alone does not help: only the
+    copy becomes a temporary). `SpirvPortabilityTests` checks the form on the compiled kernel, without a device.
 
   The rewrite runs in `PipelineBuilder.CreateModule`, so every path that creates a shader module (pipelines on demand,
   stored pipeline binaries, precompilation captures for `VK_KHR_pipeline_binary` and the pipeline cache) gets the rewritten
   kernels; only on devices that report `VK_KHR_portability_subset`.
   `SHARPLIGHT_VK_SPIRV_PORTABILITY=0` turns it off; `=all` applies it on every device, which is how it is checked on a native
   driver: the full Vulkan suite (1454 tests) passes with it on an x64 GPU, and all 600 cached kernels still pass `spirv-val` and translate
-  to MSL without any of the patterns. All three are upstream SPIRV-Cross bugs (the access-chain and subgroup ones are still
+  to MSL without any of the patterns. All four are upstream SPIRV-Cross bugs (the access-chain and subgroup ones are still
   in its current main); once a MoltenVK release fixes them, the rewrite can go.
 - **Metal fast math off.** MoltenVK compiles its MSL with Metal fast math by default, which may reassociate sums (the
   row-invariant kernels then differ between batch sizes) and assume finite values (masked softmax scores are `-inf`). On
