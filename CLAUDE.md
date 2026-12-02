@@ -12,7 +12,7 @@ workflow (memory restore via restore.sh, the `wip/*` queue, "push only when aske
 toolchain and model-asset notes are still accurate.
 
 Branches: `main` is the unstable integration branch (`0.X-alpha`; its pushes publish the unstable Studio channel, the
-prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` carries each stable line. The old
+prerelease NuGet feed (GitHub Packages; daily `0.X.0-alpha.<height>` on nuget.org, #1061), the verified catalog and the model feed); `release/vX.Y` carries each stable line. The old
 `develop` branch was merged into `main` and retired (#47) — never target it.
 
 ## Build and test
