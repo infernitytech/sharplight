@@ -987,9 +987,9 @@ catches up. Portable and other builds that cannot update disable the selector.
 
 **Updates.** Studio checks for a new version at startup and every six hours (*Settings > Updates > Check for updates automatically*).
 When one is found, a dialog shows the version and its release notes (Markdown), then *Download and install* (with progress; Velopack
-downloads a delta package when it can) and *Restart to update*, or *Later*. *Check for updates now* opens the same dialog, and while an
-update is offered a button in Settings reopens it (*Download and install…*, *Show download…*, *Restart to update…*). The Settings section shows the current version,
-the installed and the selected channel, the automatic check switch, *Check for updates now* and the time of the last check. Builds that were not installed with
+downloads a delta package when it can) and *Restart to update*, or *Later*. *Check now* opens the same dialog, and while an
+update is offered a button in Settings reopens it (*Download and install…*, *Show download…*, *Restart to update…*). The Settings section shows the current version with its installed channel,
+the selected channel, the automatic check switch and the time of the last check with a *Check now* button. Builds that were not installed with
 Velopack (`dotnet run`, a plain build) show "updates unavailable for this build" and never check.
 
 **Update feed.** The packages are served from a public URL (Cloudflare R2 on a custom domain, see `docs/releasing.md`). The URL is
