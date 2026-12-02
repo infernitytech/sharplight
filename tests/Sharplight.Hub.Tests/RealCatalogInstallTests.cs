@@ -37,7 +37,7 @@ public sealed class RealCatalogInstallTests
     /// <summary>
     /// The audio entries of #17 (CLAP, MusicGen small and medium, htdemucs; about 11 GB): pinned download, conversion of pickled
     /// <c>pytorch_model.bin</c> files (CLAP, MusicGen medium), a composite T5 + decoder + codec checkpoint (MusicGen) and a third-party
-    /// conversion (Demucs).
+    /// conversion (Demucs) and the demucs package's own Hub layout (htdemucs_ft bag, htdemucs_6s; #863).
     /// </summary>
     /// <param name="entryId">The catalog entry.</param>
     /// <param name="architecture">The architecture of the converted package.</param>
@@ -46,6 +46,8 @@ public sealed class RealCatalogInstallTests
     [InlineData("musicgen-small", "musicgen")]
     [InlineData("musicgen-medium", "musicgen")]
     [InlineData("htdemucs", "demucs")]
+    [InlineData("htdemucs-ft", "demucs")]
+    [InlineData("htdemucs-6s", "demucs")]
     public async Task InstallsTheAudioEntriesFromTheCatalog(string entryId, string architecture)
     {
         Assert.SkipUnless(Environment.GetEnvironmentVariable(EnableVariable) == "1", $"set {EnableVariable}=1 to run network tests");
