@@ -5464,6 +5464,13 @@ by ai-sage's own converter; llama.cpp 115deee has no such architecture), and the
   kv_down projections of the latent layers shared one f16 activation copy (their first GEMM rows all became 9; 5 / 5 / 9 in the session),
   which formed a multi-output K-quant GEMM with another K split. Prompts of 9-700 tokens with 1, 3 and 7 drafts are now bit-identical to the
   session. Vulkan was not available on the RTX PRO 4500 machine: #555.
+  NVIDIA Vulkan (#555, RTX PRO 6000 Blackwell Max-Q, driver 610.57, `SHARPLIGHT_VK_DEVICES=0`): `VerificationRowInvarianceTests` 17 passed
+  (6 large-model cases skipped), all GigaChat4 cases among them: tiny f32 40 / 3, the cut Q4_K_M at 40 / 3, 40 / 7, 64 / 7 and 700 / 3, so
+  `fa_mqa`'s split rows and the plain-keyed f16 activation copies agree between session and speculative decoder there too, nothing to profile.
+  `SpeculativeDecodingTests.GigaChat4MtpHead_*` 8 / 0 failed (HF and GGUF, CPU and Vulkan); Sharplight.Vulkan.Tests `RowInvarianceTests` 396,
+  `StatefulTests` 99 and `PagedAttentionTests` 23, all passed. On this machine index 1 is the RADV iGPU (the test takes the first discrete
+  device, so `SHARPLIGHT_VK_DEVICES=1` runs it on RADV): there the GigaChat4 cases pass as well, but 8 Qwen3-0.6B cases differ (session vs
+  plain decoder, up to 0.46 at every position; also at the #517 commit, so not a regression of later changes): #885.
 - Catalog: `gigachat4-37b-a4b` (Q4_K_M, non-commercial licence notice).
 
 ## 35. Retrieval: late interaction (ColBERT) and sparse (SPLADE) (2026-11-28, issue #26)
