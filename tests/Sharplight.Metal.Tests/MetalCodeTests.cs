@@ -153,18 +153,23 @@ public sealed class MetalCodeTests
     /// <summary>
     /// Causal prompt rows over a KV cache (#656): head sizes up to 512 (Gemma 4's 256 sliding / 512 global layers) take <c>fm</c>, the flash
     /// kernel on 8x8 simdgroup matrices that fits Metal's 32 KiB of threadgroup memory (<c>fa</c>'s tiles need 48 KiB at head size 256, so
-    /// such heads ran the per-(head, query) kernel before); profiles without simdgroup matrices keep the per-(head, query) kernel.
+    /// such heads ran the per-(head, query) kernel before); profiles without simdgroup matrices keep the per-(head, query) kernel. With Metal 4
+    /// tensor operations (#854) <c>fm</c> multiplies on <c>matmul2d</c> instead (no per-lane fragment access), above head size 256 with the
+    /// queries read from device memory.
     /// </summary>
     [Theory]
-    [InlineData(128, "f16", true)]
-    [InlineData(256, "q8_0", true)]
-    [InlineData(512, "q8_0", true)]
-    [InlineData(512, "f16", true)]
-    [InlineData(256, "q8_0", false)]
-    public async Task CausalPromptAttentionTakesTheFragmentFlashKernel(int headSize, string cacheType, bool simdgroupMatrix)
+    [InlineData(128, "f16", true, false)]
+    [InlineData(256, "q8_0", true, false)]
+    [InlineData(512, "q8_0", true, false)]
+    [InlineData(512, "f16", true, false)]
+    [InlineData(256, "q8_0", false, false)]
+    [InlineData(128, "f16", true, true)]
+    [InlineData(256, "q8_0", true, true)]
+    [InlineData(512, "q8_0", true, true)]
+    public async Task CausalPromptAttentionTakesTheFragmentFlashKernel(int headSize, string cacheType, bool simdgroupMatrix, bool tensorOps)
     {
         var provider = new MetalProvider();
-        var portable = await provider.CompilePortableAsync(new PortableCompilationRequest(Profile(simdgroupMatrix), (device, artifacts, _) =>
+        var portable = await provider.CompilePortableAsync(new PortableCompilationRequest(Profile(simdgroupMatrix, tensorOps), (device, artifacts, _) =>
         {
             var tg = new TG("metal-cached-attention");
             var q = tg.InF("q", TG.T, 8, headSize);
@@ -186,8 +191,12 @@ public sealed class MetalCodeTests
 
         var sources = portable.Entries.Values.Select(code => System.Text.Encoding.UTF8.GetString(code.Span)).ToList();
         var flash = sources.Where(source => source.Contains("thread_elements", StringComparison.Ordinal)).ToList();
-        Assert.Equal(simdgroupMatrix, flash.Count > 0);
+        var tensor = sources.Where(source => source.Contains("sl_fmt_pv(", StringComparison.Ordinal)).ToList();
+        Assert.Equal(simdgroupMatrix && !tensorOps, flash.Count > 0);
         Assert.All(flash, source => Assert.Contains("simdgroup_multiply_accumulate", source));
+        Assert.Equal(tensorOps, tensor.Count > 0);
+        // The prelude defines both score products; the call of the staged one passes the staged query array.
+        Assert.All(tensor, source => Assert.Equal(headSize <= 256, source.Contains("sl_fmt_qk(*(", StringComparison.Ordinal)));
     }
 
     /// <summary>

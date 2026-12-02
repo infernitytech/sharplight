@@ -33204,3 +33204,69 @@ workgroups, pairs, Q4_K / Q6_K / Q5_K / Q8_0 / Q4_0 / f16 / f32 against the CPU 
 cases, the other two being Q8_0 at 3-4 rows on the int-dot matvec), `RowInvarianceTests`, `QuantFormatTests`, `DualGemmTests`,
 `PlainMatvecRowsTests` and `FusionTests` pass 1056 / 0 failed / 1 skipped; `Sharplight.Metal.Tests` 88 / 0 / 2 (`MetalCodeTests.FewRowStepsRunTheMmaKernel`
 checks where the kernel is compiled).
+
+## 315. Metal causal flash attention on tensor operations (#854, follow-up of §305 / §295): `fm` `FM_TM` runs S = Q·Kᵀ and P·V as `matmul2d` — profiled pp2048 attention Gemma 4 12B 605 → 393 ms, Llama-3.1-8B 288 → 220, Qwen3-0.6B 133 → 102; prefill Gemma pp2048 446-455 → 466-467 tok/s (llama.cpp fa_tensor 564), Qwen3-0.6B Q8_0 6.07k → 6.67k (7.57k) (Apple M6, Metal) (2026-12-02)
+
+Apple M6 (12 GPU cores, 16 GB, macOS 27.2), Mac mini of the fleet, GPU reserved for the session. Sharplight main `8a5eaa5c` + #854,
+llama.cpp b12774 (`llama-bench -fa 1 -ctk q8_0 -ctv q8_0 -p 512,2048 -n 0`). All runs `--ctx 8192 --kv-type q8_0 --batch 512`.
+
+**Kernel** (attention.slang `fm` with `FM_TM`, `GraphLowerer.Frag8FlashTensorTile`, docs/macos.md "Causal flash attention on tensor
+operations"). A workgroup of 8 SIMD-groups and BQ queries of one head; per tile of 16 keys: K staged as f16 (from registers fetched before
+the previous tensor operation), S = Q·Kᵀ as one `matmul2d` (f32 into threadgroup memory), the online softmax there (16 lanes per row),
+P as f16 and the row factors, V staged into K's buffer, then the output cooperative tensor (a thread array between tiles) rescaled per row
+and O += P·V as one `matmul2d`. Four barriers per tile, as the simdgroup form. Same features as `fm` (every KV format, windows, paged
+multi-sequence runs, sinks, lookahead); the arithmetic is the simdgroup form's (Q·SCALE rounded to f16, P f16, f32 sums) in another order.
+
+**Tiles** (`bench/results/s315/attn.sh`, `SHARPLIGHT_ATTN_FM_TM_CFG`; profiled ms per layer over the 4 passes of a pp2048 prefill, so
+shares, not wall time; queries x keys, 8 SIMD-groups unless noted):
+
+| | Gemma 4 12B head size 256 (sliding) | Gemma head size 512 (global) | Llama-3.1-8B attention total (head size 128) |
+|---|---:|---:|---:|
+| simdgroup form (`SHARPLIGHT_ATTN_FM_TM=0`) | 9.0 | 30.6 | 288 |
+| 32 x 16, 4 SIMD-groups | 6.3 | — | — |
+| 32 x 32, 4 SIMD-groups | 9.0 | — | 406 |
+| 16 x 32, 4 SIMD-groups | 7.8 | — | — |
+| 16 x 16, 4 SIMD-groups | 6.6 | — | — |
+| 8 x 16 staged (largest staged tile at 512) | — | 36.8 | — |
+| 32 x 32 | — | — | 325 |
+| 32 x 16 | **5.4** (5.1-5.2 with register prefetch) | — | 239 |
+| 32 x 16, 16 SIMD-groups | 6.4 | — | — |
+| 64 x 16 | (does not fit) | — | **220** |
+| 64 x 32 | — | — | 289 |
+| 32 x 16, queries from device memory (`FM_TQD`) | 8.8 | **22.9-23.2** | — |
+| 32 x 32, queries from device memory | 7.8 | (does not fit) | — |
+| 32 x 16 device queries, 16 SIMD-groups | 9.6 | 23.8 | — |
+| 32 x 16 device queries, 4 SIMD-groups | — | 112.6 (accumulators spill) | — |
+
+Chosen: 64 x 16 staged up to padded head size 128, 32 x 16 staged up to 256, 32 x 16 with device queries above. `relaxed_precision` in
+the descriptors gained nothing (head size 512 25.0 ms). Head size 256 broken down (32 x 16, without prefetch, 5.46 ms): without the score
+product 3.64, without P·V 4.07, without both 1.24, without the K / V staging 3.53, so the products cost about 3.5 ms (close to their FLOPs at
+the 12.8 TFLOPS `matmul2d` reaches in a GEMM) and the staging adds 1.6-1.9 ms it cannot hide behind them; an f16 cache instead of q8_0 costs
+5.0 instead of 5.5 ms. Register prefetch of the next tile before each tensor operation: 5.40 → 5.12 ms (`SHARPLIGHT_ATTN_FM_TM_PF=0` off).
+Profiled attention per model: Gemma 605 → 393 ms of 4464 → 4257 ms GPU time, Llama-3.1-8B 288 → 220 of 3009 → 2943, Qwen3-0.6B Q8_0
+133 → 102 of 347 → 316.
+
+**Prefill** (unprofiled, median of 5, `bench/results/s315/ab.sh`, two interleaved rounds, `SHARPLIGHT_ATTN_FM_TM=1 / 0`; logs in
+`bench/results/s315/`):
+
+| tok/s | simdgroup `fm` | `fm` on tensor ops | llama.cpp b12774 (fa_tensor) |
+|---|---:|---:|---:|
+| Gemma 4 12B QAT q4_0 pp512 | 507.9 | **518.1** | 589 |
+| Gemma 4 12B QAT q4_0 pp2048 | 446.1-455.2 | **466.0-466.9** | 564 |
+| Llama-3.1-8B Q4_K_M pp512 | 735.5-736.7 | **741.6-741.8** | 840 |
+| Llama-3.1-8B Q4_K_M pp2048 | 646.1-662.8 | 663.2-668.4 | 802 |
+| Qwen3-0.6B Q8_0 pp512 | 8379-8385 | **8580-8603** | 9613 |
+| Qwen3-0.6B Q8_0 pp2048 | 6073-6074 | **6659-6677** | 7574 |
+
+The remaining gap is mostly outside attention: at pp512, where attention is small, Sharplight is 5-12 % behind llama.cpp and 5-11 % behind
+#717's own numbers (568 / 775 / 9117), which llama.cpp still reproduces on this machine (bisect: #909). Head size 512 and the K / V staging
+are #910.
+
+**Checks.** `SHARPLIGHT_TEST_PROVIDER=metal` Sharplight.Vulkan.Tests StatefulTests, PagedAttentionTests, LookaheadAttentionTests,
+RowWindowAttentionTests, PackedSequenceTests, StateHandoffTests (201 tests: 64 `fm` tensor-form variants, head sizes 16-512, f16 / q8_0 /
+q4_0 / fp8 caches, windows, sinks, paged multi-sequence, lookahead) and RowInvarianceTests, FusionTests, SubmissionBudgetTests,
+FullAttentionTests, CompressedKvTests (564) pass without `[mtl] fallback`; Sharplight.Metal.Tests 91 pass
+(`CausalPromptAttentionTakesTheFragmentFlashKernel` with tensor-op profiles). The first version of the copies between the thread array
+and the cooperative tensor assumed BQ · N / threads elements per thread and failed 7 tests at head sizes 16 / 32: the destination tensor
+holds at least 8 elements per thread and rounds N up to 64 (`bench/results/s315/capacity.swift`, every N = 16-512 at BQ 32 / 64).
+Gemma 4 12B greedy summary of a 2404-token prompt: the same 80 tokens apart from one step at a near tie (gap 0.11 simdgroup / 0.04 tensor ops).
