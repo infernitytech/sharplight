@@ -15,7 +15,7 @@ internal sealed unsafe class VulkanInstance
 
     public VulkanInstance(bool validation)
     {
-        // null everywhere but macOS, where the bundled MoltenVK (or SHARPLIGHT_VULKAN_LIBRARY) is tried first.
+        // null everywhere but macOS, where the bundled MoltenVK (or SHARPLIGHT_VULKAN_LIBRARY) is tried first, and Android (libvulkan.so).
         string? library = VulkanLibrary.Resolve();
         VkResult loaded;
         try

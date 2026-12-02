@@ -4,13 +4,16 @@ namespace Sharplight.Vulkan;
 /// Locates the Vulkan library to load. On macOS there is no system Vulkan loader, so a MoltenVK library shipped with the
 /// application (the <c>Sharplight.Vulkan.MoltenVK</c> package, or <c>Contents/Frameworks</c> of an app bundle) is
 /// preferred; <c>SHARPLIGHT_VULKAN_LIBRARY</c> names another library (e.g. the Vulkan SDK's <c>libvulkan.1.dylib</c>).
-/// Other platforms always use the system loader. MoltenVK is an explicit opt-in (#661): without it the provider reports
+/// Android's system loader is <see cref="AndroidLoader"/> (no <c>.so.1</c> soname there, #32). Other platforms always use the system loader. MoltenVK is an explicit opt-in (#661): without it the provider reports
 /// <see cref="MissingOnMacOS"/> as its unavailability.
 /// </summary>
 internal static class VulkanLibrary
 {
-    /// <summary>Environment variable naming the Vulkan library to load on macOS.</summary>
+    /// <summary>Environment variable naming the Vulkan library to load on macOS and Android.</summary>
     public const string EnvironmentVariable = "SHARPLIGHT_VULKAN_LIBRARY";
+
+    /// <summary>The Vulkan loader of Android (in <c>/system/lib64</c>, part of every device since API level 24).</summary>
+    public const string AndroidLoader = "libvulkan.so";
 
     /// <summary>File name of the bundled MoltenVK library.</summary>
     public const string MoltenVKFileName = "libMoltenVK.dylib";
@@ -25,10 +28,12 @@ internal static class VulkanLibrary
     /// <summary>
     /// The library to try before the default probing of Vortice.Vulkan (which falls back to <c>libvulkan.dylib</c>,
     /// <c>libMoltenVK.dylib</c> and the frameworks on the dynamic linker's search path), or null to use the defaults only.
+    /// Android: <see cref="EnvironmentVariable"/> or <see cref="AndroidLoader"/>.
     /// </summary>
     public static string? Resolve()
     {
-        if (!OperatingSystem.IsMacOS())
+        bool android = OperatingSystem.IsAndroid();
+        if (!OperatingSystem.IsMacOS() && !android)
         {
             return null;
         }
@@ -37,6 +42,11 @@ internal static class VulkanLibrary
         if (!string.IsNullOrWhiteSpace(configured))
         {
             return configured;
+        }
+
+        if (android)
+        {
+            return AndroidLoader;
         }
 
         return Candidates().FirstOrDefault(File.Exists);

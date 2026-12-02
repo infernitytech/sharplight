@@ -80,6 +80,11 @@ internal sealed class CpuDevice : IComputeDevice
             ["isa"] = CpuIsa.Name(CpuIsa.Level),
             ["vector_bits"] = Vector512.IsHardwareAccelerated ? "512" : Vector256.IsHardwareAccelerated ? "256" : "128",
         };
+        if (CpuTopology.PerformanceCpus is { } performanceCpus)
+        {
+            capabilities["performance_cores"] = performanceCpus.Length.ToString();
+        }
+
         if (AdvSimd.Arm64.IsSupported)
         {
             capabilities["neon"] = Flag(true);

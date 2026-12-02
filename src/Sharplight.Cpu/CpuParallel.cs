@@ -1,4 +1,5 @@
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using Sharplight.Runtime;
 namespace Sharplight.Cpu;
 
@@ -8,8 +9,7 @@ namespace Sharplight.Cpu;
 /// body) falls back to <see cref="Parallel.For(int, int, ParallelOptions, Action{int})"/>.
 /// </summary>
 /// <remarks>
-/// Diagnostic environment switches: <c>SHARPLIGHT_CPU_THREADS</c> (initial degree of parallelism, default: logical
-/// processors) and <c>SHARPLIGHT_CPU_SPIN_US</c> (how long idle workers spin before blocking, default 200 µs).
+/// Diagnostic environment switches: <c>SHARPLIGHT_CPU_THREADS</c> (initial degree of parallelism, default: <see cref="DefaultThreads"/>) and <c>SHARPLIGHT_CPU_SPIN_US</c> (how long idle workers spin before blocking, default 200 µs).
 /// </remarks>
 internal static class CpuParallel
 {
@@ -86,7 +86,18 @@ internal static class CpuParallel
     }
 
     private static int InitialThreads() =>
-        int.TryParse(FeatureToggles.Read("SHARPLIGHT_CPU_THREADS"), out var t) && t > 0 ? t : Math.Max(1, Environment.ProcessorCount);
+        int.TryParse(FeatureToggles.Read("SHARPLIGHT_CPU_THREADS"), out var t) && t > 0 ? t : DefaultThreads(RuntimeInformation.ProcessArchitecture, Environment.ProcessorCount, CpuTopology.PerformanceCpus);
+
+    /// <summary>
+    /// The degree of parallelism without <c>SHARPLIGHT_CPU_THREADS</c> or <see cref="DeviceOptions.Threads"/>: the logical processors, except
+    /// on an Arm64 big.LITTLE processor (phones, Linux / Android, #32), where it is the number of performance cores: a loop split evenly over
+    /// all cores waits for its slices on the little cores, which run at a third of a big core's speed or less. x86 hybrids keep every core
+    /// (unmeasured).
+    /// </summary>
+    internal static int DefaultThreads(Architecture architecture, int processors, int[]? performanceCpus) =>
+        architecture == Architecture.Arm64 && performanceCpus is { Length: > 0 } big && big.Length < processors
+            ? big.Length
+            : Math.Max(1, processors);
 
     private static CpuThreadPool CreatePool()
     {

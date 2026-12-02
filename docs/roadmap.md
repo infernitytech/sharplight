@@ -526,7 +526,8 @@ time; decode of a single sequence is unchanged. Open: expert products run the f3
 
 Target: Sharplight as an on-device runtime on Android (arm64), first for ONNX models on the CPU, where the desktop CPU provider
 already runs at 0.62-1.53x onnxruntime's time (§98), then small LLMs. The competitor there is onnxruntime Mobile with XNNPACK and
-llama.cpp's ARM CPU and Adreno OpenCL backends. Not started.
+llama.cpp's ARM CPU and Adreno OpenCL backends. Status and open steps: [android.md](android.md) (#32: the CPU and Vulkan providers
+read Android's kernel files and loader, big.LITTLE-aware default threads; no Android build, sample or device run yet).
 
 - **Runtime**: Core, importers and the CPU and Vulkan providers built for `android-arm64` (.NET for Android, NativeAOT for size and
   startup); a small sample app.
