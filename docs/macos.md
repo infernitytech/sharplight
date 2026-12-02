@@ -788,9 +788,12 @@ branch `macos/metal-r1`, round 2 (split-K `gemm_sg`, 8x8 flash attention, `int_d
 - **Device features** (neutral names): `fp16` and `subgroup_ops` on every listed GPU; `matrix_f16_8x8`
   (`DeviceFeatures.MatrixF16Small`) on Apple7 (M1) and later and the Mac2 family: `simdgroup_matrix` has only 8x8 fragments, so
   the kernels written for the 16x16 fragments of `matrix_f16` (Vulkan cooperative matrices) keep their SIMT fallbacks, and a
-  dedicated 8x8 GEMM, `gemm_sg` (64 x 128 tiles, 4 x 4 accumulators per SIMD-group, f16 inputs staged in threadgroup memory, f32
+  dedicated 8x8 GEMM, `gemm_sg` (4 x 4 accumulators per SIMD-group, f16 inputs staged in threadgroup memory, f32
   accumulation; it reads the row-ranged f16 copy of x like the tensor-core GEMMs, #312), takes the prefill matmuls, split over K when its grid would leave the GPU idle (`SHARPLIGHT_GEMM_SG=0` keeps
-  the SIMT GEMM). The flash attention kernel `fa` has an 8x8 form (`FA_FRAG8`: each 16x16 tile of S and P·V as 2 x 2 fragments;
+  the SIMT GEMM). Since #788 (benchmarks §310) its simdgroup form runs 128 x 32 tiles of 4 SIMD-groups (64 x 64 where those pad
+  fewer rows), each 8x8 fragment staged contiguously and two staging buffers with one barrier per K step: 4.0 → 4.4 TFLOPS on the
+  M6, prefill at 1.00-1.05x of llama.cpp's simdgroup path, outputs bit-identical to the old 64 x 128 form.
+  `SHARPLIGHT_GEMM_SG_MACROS=SG_TBM=64,SG_TBN=128,SG_LAYOUT=0,SG_DB=0` gives the old form; the tensor-op form (`GEMM_TM`) keeps 64 x 128. The flash attention kernel `fa` has an 8x8 form (`FA_FRAG8`: each 16x16 tile of S and P·V as 2 x 2 fragments;
   `fe` is not used there). `int_dot` is reported too: Metal has no packed int8 dot instruction, so the integer-dot matvecs
   compile to unpacked integer multiply-adds (as MoltenVK emulates it), which still read fewer activation bytes than the f32
   matvecs. No `bf16` yet.
@@ -909,7 +912,12 @@ Round 4 (branch `macos/metal-r4`):
   those features, so the portable SIMT kernels replace the failing ones instead of failing the model
   (`CompileOptions.WithDisabledFeatures`, `MetalDevice.PipelineFallbacks`). `FailingPipelineFallsBackToThePortableKernels`
   checks it on the CI GPU with deliberately invalid MSL for `gemm_sg`. Every fallback is written to stderr
-  (`[mtl] fallback n, segment s: ...`), so CI logs show which kernels did not take their Metal form.
+  (`[mtl] fallback n, segment s: ...`), so CI logs show which kernels did not take their Metal form. Since #893 these lines are
+  readable without a token too: `tools/xunit-run.py` repeats a suite's fallback lines as one `mtl-fallback <suite>` warning, and the
+  `metal` job's LLM benchmark steps keep them in their `metal-bench <provider> <tokens>` / `metal-async <mode> round <n>` notices (with
+  the prefill and decode lines; `bench/arm64/read_ci_results.py --tests` prints all three). `metal-unit-tests` always has one: the
+  deliberate `gemm_sg` failure of the test above; a fallback in the kernel suites (`metal-core` / `-attention` / `-quant` / `-other` /
+  `-async`) or the benchmarks is a real one.
 - **MoE GEMM on 8x8 fragments** again, on 32-row tiles only (16 accumulators per SIMD-group, as `gemm_sg`), behind the guard.
 - Not done, and why (see the open items below): a strict-precision (split-f16) convolution form for Metal needs per-block rescaling of the accumulators
   (`acc + t * r`), element-wise fragment arithmetic that the MSL hazard above turns into matrix products, so strict f32
