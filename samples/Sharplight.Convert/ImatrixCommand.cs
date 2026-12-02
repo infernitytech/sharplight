@@ -49,21 +49,21 @@ internal sealed class ImatrixCommand(SampleRuntime runtime)
         command.Options.Add(_processOutput);
         command.Options.Add(_threads);
         command.Options.Add(_device);
-        command.SetAction(CommandRunner.Guard((parseResult, _) =>
+        command.SetAction(CommandRunner.Guard((parseResult, cancellationToken) =>
         {
-            Run(parseResult, Console.Out);
+            Run(parseResult, Console.Out, cancellationToken);
             return Task.FromResult(ExitCodes.Success);
         }));
         return command;
     }
 
-    private void Run(ParseResult parseResult, TextWriter output)
+    private void Run(ParseResult parseResult, TextWriter output, CancellationToken cancellationToken)
     {
         var path = PackageArgument.Require(parseResult.GetValue(_package)!);
         string text = parseResult.GetValue(_file)!;
         int chunk = parseResult.GetValue(_chunk);
         var (statistics, chunks) = ImportanceCalibration.Collect(runtime, path, text, chunk, parseResult.GetValue(_chunks),
-            parseResult.GetValue(_processOutput), parseResult.GetValue(_threads), CalibrationOptions.DeviceOf(parseResult, _device), output);
+            parseResult.GetValue(_processOutput), parseResult.GetValue(_threads), CalibrationOptions.DeviceOf(parseResult, _device), output, cancellationToken);
         string target = parseResult.GetValue(_output)!;
         var info = ModelPackageReader.Open(path);
         int written = ImportanceMatrixFile.Save(target, statistics.Entries.Values, [Path.GetFileName(text)], chunks, chunk, PackageArgument.SourceArchitecture(info),

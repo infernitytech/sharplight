@@ -93,6 +93,13 @@ public sealed class ArchitectureCatalog
     /// <returns>The built definition; it takes over the weights of <paramref name="sources"/>.</returns>
     /// <exception cref="NotSupportedException">No adapter handles the architecture, or auxiliary sources were given with an already built definition.</exception>
     public ModelDefinition Build(ModelSourceSet sources, AdapterOptions? options = null, Action<string>? log = null)
+        => Build(sources, options, log, CancellationToken.None);
+
+    /// <summary>
+    /// <see cref="Build(ModelSourceSet, AdapterOptions?, Action{string}?)"/> that checks <paramref name="cancellationToken"/> between the
+    /// adapter's build and the graph optimization (a load's slow stages: building can transform weights, optimizing rewrites every graph).
+    /// </summary>
+    internal ModelDefinition Build(ModelSourceSet sources, AdapterOptions? options, Action<string>? log, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(sources);
         options ??= new AdapterOptions();
@@ -104,12 +111,15 @@ public sealed class ArchitectureCatalog
                 throw new NotSupportedException($"'{sources.Primary.Path}' already contains a built model; auxiliary files ({string.Join(", ", sources.Auxiliary.Keys)}) must be added before it is saved.");
             }
 
+            cancellationToken.ThrowIfCancellationRequested();
             return GraphOptimizer.PrepareForLoad(prebuilt, options.OptimizeGraphs, log);
         }
 
         if (sources.Auxiliary.Count > 0 && _composites.FirstOrDefault(c => c.CanLoad(sources)) is { } composite)
         {
-            return GraphOptimizer.PrepareForLoad(composite.Build(sources, options, this), options.OptimizeGraphs, log);
+            var built = composite.Build(sources, options, this);
+            cancellationToken.ThrowIfCancellationRequested();
+            return GraphOptimizer.PrepareForLoad(built, options.OptimizeGraphs, log);
         }
 
         if (!TryFindAdapter(sources.Primary, out var adapter))
@@ -122,7 +132,9 @@ public sealed class ArchitectureCatalog
             throw NoAdapter(sources.Primary);
         }
 
-        return GraphOptimizer.PrepareForLoad(adapter.Build(sources, options), options.OptimizeGraphs, log);
+        var definition = adapter.Build(sources, options);
+        cancellationToken.ThrowIfCancellationRequested();
+        return GraphOptimizer.PrepareForLoad(definition, options.OptimizeGraphs, log);
     }
 
     private NotSupportedException NoAdapter(ModelSource source)

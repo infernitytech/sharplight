@@ -121,7 +121,7 @@ internal sealed class TriplaneMeshGeneratorClient : IMeshGenerator
     /// </summary>
     internal float[] DensityGrid(float[] planes, int resolution, IProgress<double>? progress = null, CancellationToken cancellationToken = default)
     {
-        var compiled = DensityGraph(resolution);
+        var compiled = DensityGraph(resolution, cancellationToken);
         var inputs = compiled.Graph.Inputs.ToDictionary(v => v.Input!.Name, StringComparer.Ordinal);
         int slices = (int)inputs[TriplaneGraphs.XyInput].Shape[0].Fixed;
         var coordinates = TriplaneSampler.GridCoordinates(resolution, _radius);
@@ -224,7 +224,7 @@ internal sealed class TriplaneMeshGeneratorClient : IMeshGenerator
         return colors;
     }
 
-    private CompiledModel DensityGraph(int resolution)
+    private CompiledModel DensityGraph(int resolution, CancellationToken cancellationToken)
     {
         if (_density is { } cached && cached.Resolution == resolution)
         {
@@ -234,9 +234,9 @@ internal sealed class TriplaneMeshGeneratorClient : IMeshGenerator
         _density?.Compiled.Dispose();
         _density = null;
         var compiled = resolution == _builtResolution
-            ? _model.CompileComponent(ModelComponentRoles.Decoder, TriplaneGraphs.Density)
+            ? _model.CompileComponent(ModelComponentRoles.Decoder, TriplaneGraphs.Density, null, cancellationToken)
             : _model.CompileComponent(ModelComponentRoles.Decoder, TriplaneGraphs.Density, symbolBounds: null,
-                new Dictionary<string, long> { [TriplaneGraphs.ResolutionDimension] = resolution });
+                new Dictionary<string, long> { [TriplaneGraphs.ResolutionDimension] = resolution }, cancellationToken);
         _density = (resolution, compiled);
         return compiled;
     }

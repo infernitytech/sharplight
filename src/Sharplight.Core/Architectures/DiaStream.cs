@@ -28,9 +28,10 @@ internal sealed class DiaStream : IDisposable
     /// <param name="channels">Codebooks.</param>
     /// <param name="vocabulary">Entries per codebook head.</param>
     /// <param name="width">The width of the conditioning rows.</param>
-    public DiaStream(TaskModel model, int channels, int vocabulary, int width)
+    /// <param name="cancellationToken">Cancels the compilation of the decoder step graph.</param>
+    public DiaStream(TaskModel model, int channels, int vocabulary, int width, CancellationToken cancellationToken = default)
     {
-        _decoder = model.CompileComponent(DiaGraphs.DecoderRole, DiaGraphs.StepGraph);
+        _decoder = model.CompileComponent(DiaGraphs.DecoderRole, DiaGraphs.StepGraph, null, cancellationToken);
         _channels = channels;
         _vocabulary = vocabulary;
         _width = width;

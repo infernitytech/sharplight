@@ -151,6 +151,29 @@ public sealed class MultiModelApiTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Admin_CancelLoad_StopsALoadInProgress()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var gate = new ManualResetEventSlim();
+        _a.LoadGate = gate;
+        var request = _host.AcquireAsync("model-a", cancellationToken: ct);
+        Assert.True(_a.LoadStarted.Wait(TimeSpan.FromSeconds(10), ct));
+
+        var (s, b) = await Post("/admin/models/model-a/cancel-load", "");
+        Assert.Equal(HttpStatusCode.OK, s);
+        Assert.True(b.GetProperty("canceled").GetBoolean());
+        await Assert.ThrowsAsync<ModelLoadCanceledException>(() => request);
+        Assert.Equal(1, _a.CanceledLoads);
+
+        var (s2, b2) = await Post("/admin/models/model-a/cancel-load", "");
+        Assert.Equal(HttpStatusCode.OK, s2);
+        Assert.False(b2.GetProperty("canceled").GetBoolean());
+        Assert.Equal("unloaded", b2.GetProperty("state").GetString());
+        var (s3, _) = await Post("/admin/models/missing/cancel-load", "");
+        Assert.Equal(HttpStatusCode.NotFound, s3);
+    }
+
+    [Fact]
     public async Task Admin_NeedsTheApiKey()
     {
         await DisposeAsync();

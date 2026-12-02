@@ -208,18 +208,19 @@ internal sealed class Qwen3TtsSynthesizer : ISpeechSynthesizer, IVoiceCloner, IS
             throw new ArgumentException("The reference recording is shorter than one codec frame.", nameof(recording));
         }
 
-        var speaker = SpeakerEmbedding(samples);
+        var speaker = SpeakerEmbedding(samples, cancellationToken);
         cancellationToken.ThrowIfCancellationRequested();
         return string.IsNullOrEmpty(text) ? new Qwen3TtsReference(speaker, null, null) : new Qwen3TtsReference(speaker, ReferenceFrames(samples, cancellationToken), text);
     }
 
     /// <summary>The speaker encoder's embedding of a recording at the model's rate.</summary>
     /// <param name="samples">Mono samples at <see cref="SampleRate"/>.</param>
-    public float[] SpeakerEmbedding(ReadOnlySpan<float> samples)
+    /// <param name="cancellationToken">Cancels the lazy compilation of the speaker encoder on the first call.</param>
+    public float[] SpeakerEmbedding(ReadOnlySpan<float> samples, CancellationToken cancellationToken = default)
     {
         RequireCloning();
         var features = _speakerFeatures!.Value.Extract(samples);
-        var encoder = _speakerEncoder ??= _model.CompileComponent(Qwen3TtsAdapter.SpeakerEncoderRole, EcapaTdnnGraph.GraphName);
+        var encoder = _speakerEncoder ??= _model.CompileComponent(Qwen3TtsAdapter.SpeakerEncoderRole, EcapaTdnnGraph.GraphName, null, cancellationToken);
         encoder.SetInput<float>(encoder.Graph.Inputs.First(v => v.Input!.Name == EcapaTdnnGraph.FeaturesInput), S3SpeechEncoders.TimeMajor(features));
         var run = new RunParameters();
         run.Symbols[WellKnown.TokenSymbol] = features.Frames;
@@ -235,7 +236,7 @@ internal sealed class Qwen3TtsSynthesizer : ISpeechSynthesizer, IVoiceCloner, IS
     public IReadOnlyList<int[]> ReferenceFrames(ReadOnlySpan<float> samples, CancellationToken cancellationToken = default)
     {
         RequireCloning();
-        var encoder = _codecEncoder ??= _model.CompileComponent(Qwen3TtsAdapter.CodecEncoderRole, AudioCodecGraphs.EncodeGraph);
+        var encoder = _codecEncoder ??= _model.CompileComponent(Qwen3TtsAdapter.CodecEncoderRole, AudioCodecGraphs.EncodeGraph, null, cancellationToken);
         var component = _model.Description.Component(Qwen3TtsAdapter.CodecEncoderRole);
         int rowsPerSample = component.ConfigValue(AudioCodecGraphs.PositionsDenominatorKey, 1);
         int frames = (samples.Length + _frameSamples - 1) / _frameSamples;
@@ -298,14 +299,14 @@ internal sealed class Qwen3TtsSynthesizer : ISpeechSynthesizer, IVoiceCloner, IS
                 if (frames.Count - decoded >= StreamFrames)
                 {
                     int end = frames.Count;
-                    yield return await Task.Run(() => DecodeSlice(frames, decoded, end, Math.Min(Qwen3TtsAdapter.CodecContextFrames, decoded)), cancellationToken).ConfigureAwait(false);
+                    yield return await Task.Run(() => DecodeSlice(frames, decoded, end, Math.Min(Qwen3TtsAdapter.CodecContextFrames, decoded), cancellationToken), cancellationToken).ConfigureAwait(false);
                     decoded = end;
                 }
             }
 
             if (frames.Count > decoded)
             {
-                yield return await Task.Run(() => DecodeSlice(frames, decoded, frames.Count, Math.Min(Qwen3TtsAdapter.CodecContextFrames, decoded)), cancellationToken).ConfigureAwait(false);
+                yield return await Task.Run(() => DecodeSlice(frames, decoded, frames.Count, Math.Min(Qwen3TtsAdapter.CodecContextFrames, decoded), cancellationToken), cancellationToken).ConfigureAwait(false);
             }
         }
         finally
@@ -638,7 +639,7 @@ internal sealed class Qwen3TtsSynthesizer : ISpeechSynthesizer, IVoiceCloner, IS
         {
             cancellationToken.ThrowIfCancellationRequested();
             int end = Math.Min(frames.Count, start + Qwen3TtsAdapter.CodecChunkFrames);
-            samples.AddRange(DecodeSlice(frames, start, end, Math.Min(Qwen3TtsAdapter.CodecContextFrames, start)).Samples.Span);
+            samples.AddRange(DecodeSlice(frames, start, end, Math.Min(Qwen3TtsAdapter.CodecContextFrames, start), cancellationToken).Samples.Span);
         }
 
         return new AudioBuffer(samples.ToArray(), SampleRate);
@@ -664,7 +665,7 @@ internal sealed class Qwen3TtsSynthesizer : ISpeechSynthesizer, IVoiceCloner, IS
     }
 
     /// <summary>Decodes frames <c>[first, end)</c> with <paramref name="context"/> frames before them whose audio is dropped.</summary>
-    private AudioBuffer DecodeSlice(IReadOnlyList<int[]> frames, int first, int end, int context)
+    private AudioBuffer DecodeSlice(IReadOnlyList<int[]> frames, int first, int end, int context, CancellationToken cancellationToken)
     {
         int start = first - context;
         int count = end - start;
@@ -673,7 +674,7 @@ internal sealed class Qwen3TtsSynthesizer : ISpeechSynthesizer, IVoiceCloner, IS
             return new AudioBuffer(ReadOnlyMemory<float>.Empty, SampleRate);
         }
 
-        _codec ??= _model.CompileComponent(Qwen3TtsAdapter.CodecRole, AudioCodecGraphs.DecodeGraph);
+        _codec ??= _model.CompileComponent(Qwen3TtsAdapter.CodecRole, AudioCodecGraphs.DecodeGraph, null, cancellationToken);
         var mask = new float[_groups];
         mask.AsSpan().Fill(1f);
         _codec.SetInput<float>(Input(AudioCodecGraphs.MaskInput), mask);

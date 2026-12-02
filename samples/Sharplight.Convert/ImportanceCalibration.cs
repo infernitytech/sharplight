@@ -15,9 +15,10 @@ namespace Sharplight.Convert;
 /// </summary>
 internal static class ImportanceCalibration
 {
-    /// <summary>The statistics, with the number of chunks they were collected over.</summary>
+    /// <summary>The statistics, with the number of chunks they were collected over. <paramref name="cancellationToken"/> (Ctrl+C) cancels the
+    /// model's load and compilations and stops between chunks.</summary>
     public static (MatMulInputStatistics Statistics, int Chunks) Collect(SampleRuntime runtime, string package, string textFile, int chunk, int maxChunks,
-        bool processOutput, int threads, DeviceSpec deviceSpec, TextWriter output)
+        bool processOutput, int threads, DeviceSpec deviceSpec, TextWriter output, CancellationToken cancellationToken)
     {
         if (!File.Exists(textFile))
         {
@@ -47,6 +48,7 @@ internal static class ImportanceCalibration
             Devices = [new DeviceSlot { Device = device }],
             ContextLength = chunk,
             MaxBatchTokens = chunk,
+            CancellationToken = cancellationToken,
         });
         var tokenizer = model.Tokenizer;
         var tokens = tokenizer.Encode(File.ReadAllText(textFile), addSpecial: true, parseSpecial: false);
@@ -65,6 +67,7 @@ internal static class ImportanceCalibration
         var clock = Stopwatch.StartNew();
         for (int c = 0; c < chunks; c++)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             var ids = tokens.AsSpan(c * chunk, chunk).ToArray();
             if (tokenizer.AddBos && tokenizer.BosId is { } bos)
             {

@@ -345,7 +345,7 @@ internal sealed class QuantileDecoderForecasterClient : ITimeSeriesForecaster
         int length = (context * variates) + (filled * fedVariates);
         int rows = sequences * length;
         int reads = sequences * m.Targets;
-        var compiled = MultivariateCompiled(m.Columns, rows, reads);
+        var compiled = MultivariateCompiled(m.Columns, rows, reads, cancellationToken);
         var patches = new float[rows * width];
         var positions = new int[rows];
         var spans = new int[rows * 2];
@@ -462,7 +462,7 @@ internal sealed class QuantileDecoderForecasterClient : ITimeSeriesForecaster
 
     // The multivariate graph of a variate column count, compiled for at least `rows` patch rows (recompiled, with the bound doubled, when a request needs
     // more).
-    private CompiledModel MultivariateCompiled(int columns, int rows, int reads)
+    private CompiledModel MultivariateCompiled(int columns, int rows, int reads, CancellationToken cancellationToken)
     {
         long bound = Math.Max(rows, reads);
         if (_multivariate.TryGetValue(columns, out var entry))
@@ -479,7 +479,7 @@ internal sealed class QuantileDecoderForecasterClient : ITimeSeriesForecaster
         bound = Math.Max(bound, 256);
         var bounds = new Dictionary<string, long> { [TimeSeriesGraphs.PatchSymbol] = bound, [TimeSeriesGraphs.ReadSymbol] = bound };
         var compiled = _model.CompileComponent(ModelComponentRoles.Decoder, TimeSeriesGraphs.QuantileDecoderGraph, bounds,
-            new Dictionary<string, long> { [TimeSeriesGraphs.VariateColumnsDimension] = columns });
+            new Dictionary<string, long> { [TimeSeriesGraphs.VariateColumnsDimension] = columns }, cancellationToken);
         _multivariate[columns] = (compiled, bound);
         return compiled;
     }

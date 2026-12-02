@@ -41,6 +41,14 @@ public sealed class ModelHost : IDisposable
         /// <summary>Cancels the load in progress (<see cref="CancelLoad"/>, an unload, the host's disposal); kept with the loaded instance, whose
         /// model holds its token, and disposed when the instance is unloaded or the load fails.</summary>
         public CancellationTokenSource? LoadCancellation;
+        /// <summary>
+        /// Set (under the gate) when the load in progress was cancelled; <see cref="DoLoad"/> reads it under the gate before it publishes the
+        /// instance, so a cancel that saw <see cref="ModelState.Loading"/> never lands on a loaded model's token (it discards the instance instead).
+        /// </summary>
+        public bool LoadCancelRequested;
+        /// <summary>Callers of <see cref="AcquireAsync"/> waiting for the load in progress (a <see cref="LoadAsync"/> caller cancels the load when it
+        /// gives up as the last one).</summary>
+        public int LoadWaiters;
         public string? Error;
         public TaskCompletionSource Changed = new(TaskCreationOptions.RunContinuationsAsynchronously);
     }
@@ -224,7 +232,17 @@ public sealed class ModelHost : IDisposable
     /// Returns a lease on the model, loading it first when needed (waiting for a load already in progress). Throws
     /// <see cref="ModelNotFoundException"/> for an unknown name and <see cref="ModelDoesNotFitException"/> when it cannot be made to fit.
     /// </summary>
-    public async Task<ModelLease> AcquireAsync(string name, ModelKind? kind = null, CancellationToken cancellationToken = default)
+    public Task<ModelLease> AcquireAsync(string name, ModelKind? kind = null, CancellationToken cancellationToken = default)
+        => AcquireAsync(name, kind, cancelLoadWhenLast: false, cancellationToken);
+
+    /// <summary>Returns a lease like <see cref="AcquireAsync(string, ModelKind?, CancellationToken)"/>.</summary>
+    /// <param name="name">The registered name.</param>
+    /// <param name="kind">The expected kind, or <see langword="null"/>.</param>
+    /// <param name="cancelLoadWhenLast">When <paramref name="cancellationToken"/> ends the wait for a load in progress and no other caller waits for
+    /// it any more, cancel that load too (<see cref="LoadAsync"/>); requests only stop waiting, so a client that gives up does not throw away a load
+    /// the next request would need again.</param>
+    /// <param name="cancellationToken">Ends the wait.</param>
+    private async Task<ModelLease> AcquireAsync(string name, ModelKind? kind, bool cancelLoadWhenLast, CancellationToken cancellationToken)
     {
         Entry e;
         lock (_gate)
@@ -242,6 +260,7 @@ public sealed class ModelHost : IDisposable
         {
             cancellationToken.ThrowIfCancellationRequested();
             Task wait;
+            bool waitsForLoad = false;
             lock (_gate)
             {
                 ObjectDisposedException.ThrowIf(_disposed, this);
@@ -254,22 +273,82 @@ public sealed class ModelHost : IDisposable
                 if (e.State == ModelState.Loading)
                 {
                     wait = e.LoadTask!;
+                    waitsForLoad = true;
+                    e.LoadWaiters++;
                 }
                 else if (e.State is ModelState.Unloaded or ModelState.Failed)
                 {
                     SetState(e, ModelState.Loading);
                     e.Error = null;
+                    e.LoadCancelRequested = false;
+                    e.LoadWaiters = 0;
                     var cancellation = e.LoadCancellation = new CancellationTokenSource();
                     // A load compiles and uploads for seconds to minutes: a thread of its own, not one of the host's pool (#386).
                     wait = e.LoadTask = Task.Factory.StartNew(() => DoLoad(e, cancellation.Token), CancellationToken.None, TaskCreationOptions.LongRunning | TaskCreationOptions.DenyChildAttach, TaskScheduler.Default);
+                    waitsForLoad = true;
+                    e.LoadWaiters++;
                 }
                 else
                 {
                     wait = e.Changed.Task;   // loaded but draining, or unloading: wait, then retry (which reloads)
                 }
             }
-            await wait.WaitAsync(cancellationToken).ConfigureAwait(false);
+            if (!waitsForLoad)
+            {
+                await wait.WaitAsync(cancellationToken).ConfigureAwait(false);
+                continue;
+            }
+
+            try
+            {
+                await wait.WaitAsync(cancellationToken).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested && !wait.IsCompleted)
+            {
+                CancellationTokenSource? cancel = null;
+                lock (_gate)
+                {
+                    if (--e.LoadWaiters == 0 && cancelLoadWhenLast && e.LoadTask == wait && e.State == ModelState.Loading)
+                    {
+                        cancel = RequestCancelLoad(e);
+                    }
+                }
+
+                if (cancel is not null)
+                {
+                    Cancel(cancel);
+                }
+
+                throw;
+            }
+            catch
+            {
+                lock (_gate)
+                {
+                    e.LoadWaiters--;
+                }
+
+                throw;
+            }
+
+            lock (_gate)
+            {
+                e.LoadWaiters--;
+            }
         }
+    }
+
+    // caller holds _gate
+    /// <summary>Marks the load in progress cancelled (<see cref="Entry.LoadCancelRequested"/>) and returns its source to cancel outside the gate.</summary>
+    private static CancellationTokenSource? RequestCancelLoad(Entry e)
+    {
+        if (e.LoadCancellation is null)
+        {
+            return null;
+        }
+
+        e.LoadCancelRequested = true;
+        return e.LoadCancellation;
     }
 
     /// <summary>Registers <paramref name="name"/> through <see cref="ModelHostOptions.Resolve"/>; null when it cannot be resolved.</summary>
@@ -362,9 +441,14 @@ public sealed class ModelHost : IDisposable
     // ---- loading ----------------------------------------------------------------------------------------------------
 
     /// <summary>Loads a model now (no-op when loaded).</summary>
+    /// <remarks>
+    /// <paramref name="cancellationToken"/> ends the wait; when no other caller (a request, another <see cref="LoadAsync"/>) waits for the load in
+    /// progress any more, it also cancels that load like <see cref="CancelLoad"/>. A request's own token (<see cref="AcquireAsync(string, ModelKind?, CancellationToken)"/>)
+    /// only ends its wait.
+    /// </remarks>
     public async Task LoadAsync(string name, CancellationToken cancellationToken = default)
     {
-        using var lease = await AcquireAsync(name, null, cancellationToken).ConfigureAwait(false);
+        using var lease = await AcquireAsync(name, null, cancelLoadWhenLast: true, cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>Loads every model registered with <see cref="ModelRegistration.LoadAtStartup"/>, one after another; throws on the first that cannot load.</summary>
@@ -394,7 +478,7 @@ public sealed class ModelHost : IDisposable
         CancellationTokenSource? cancellation;
         lock (_gate)
         {
-            cancellation = _entries.TryGetValue(name, out var e) && e.State == ModelState.Loading ? e.LoadCancellation : null;
+            cancellation = _entries.TryGetValue(name, out var e) && e.State == ModelState.Loading ? RequestCancelLoad(e) : null;
         }
 
         return cancellation is not null && Cancel(cancellation);
@@ -435,15 +519,34 @@ public sealed class ModelHost : IDisposable
             cancellationToken.ThrowIfCancellationRequested();
             long? limit = Admit(e, prepared);
             var instance = prepared.Load(limit, cancellationToken);
+            bool canceled;
             lock (_gate)
             {
-                e.Instance = instance;
-                e.Requirements = prepared.Requirements;
-                e.Estimated = prepared.Requirements.Sum(r => r.Bytes);
-                e.LoadedAt = e.LastUsed = _opt.Time.GetUtcNow();
-                SetState(e, ModelState.Loaded);
+                // A cancel that saw the load in progress (CancelLoad, an unload, LoadAsync's token) but whose Cancel() has not run yet:
+                // drop the instance instead of publishing one whose token is about to be cancelled.
+                canceled = e.LoadCancelRequested;
+                if (!canceled)
+                {
+                    e.Instance = instance;
+                    e.Requirements = prepared.Requirements;
+                    e.Estimated = prepared.Requirements.Sum(r => r.Bytes);
+                    e.LoadedAt = e.LastUsed = _opt.Time.GetUtcNow();
+                    SetState(e, ModelState.Loaded);
+                }
             }
+
+            if (canceled)
+            {
+                instance.Dispose();
+                throw new ModelLoadCanceledException(e.Reg.Name);
+            }
+
             _opt.Log?.Invoke($"Model '{e.Reg.Name}' loaded in {sw.ElapsedMilliseconds} ms (estimated {e.Estimated / 1048576.0:F0} MiB, resident {instance.ResidentBytes / 1048576.0:F0} MiB{(limit is null ? "" : ", fitted to the free memory")}).");
+        }
+        catch (ModelLoadCanceledException canceled)
+        {
+            FailLoad(e, prepared, canceled);
+            throw;
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -674,7 +777,7 @@ public sealed class ModelHost : IDisposable
         lock (_gate)
         {
             loading = e.State == ModelState.Loading ? e.LoadTask : null;
-            cancel = loading is not null && (force || !e.Reg.Pinned) ? e.LoadCancellation : null;
+            cancel = loading is not null && (force || !e.Reg.Pinned) ? RequestCancelLoad(e) : null;
         }
 
         if (cancel is not null)
@@ -850,7 +953,7 @@ public sealed class ModelHost : IDisposable
             }
 
             _disposed = true;
-            loads = [.. _entries.Values.Where(e => e.State == ModelState.Loading && e.LoadCancellation is not null).Select(e => e.LoadCancellation!)];
+            loads = [.. _entries.Values.Where(e => e.State == ModelState.Loading && e.LoadCancellation is not null).Select(e => RequestCancelLoad(e)!)];
         }
         _timer?.Dispose();
         foreach (var cancellation in loads)
