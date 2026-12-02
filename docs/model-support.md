@@ -486,7 +486,7 @@ Trait abbreviations: GQA/MQA/MHA, MLA (latent attention), SWA (sliding window), 
 
 | Arch | Models | llama.cpp blocks | Status | Missing in Sharplight | HF type | Test assets |
 |---|---|---|---|---|---|---|
-| `qwen3tts` | Qwen3-TTS | speech codec LM | **supported** from the Hugging Face checkpoints (CustomVoice, Base, VoiceDesign; section 12); no GGUF mapping yet (#821) | `TTS` | `qwen3_tts` | `~/models/tts/Qwen3-TTS-12Hz-*` |
+| `qwen3tts` | Qwen3-TTS | speech codec LM | **supported** from the Hugging Face checkpoints (CustomVoice, Base, VoiceDesign; section 12) and from llama.cpp's GGUF pair (text GGUF + `qwen3tts_gen` mmproj, found beside it; section 12, #821) | `TTS` | `qwen3_tts` | `~/models/tts/Qwen3-TTS-12Hz-*`, `~/models/tts/qwen3-tts-gguf` |
 | `pockettts` | PocketTTS | TTS flow decoder | **supported** from kyutai's safetensors language folders and from llama.cpp's GGUF pair (text GGUF + `pockettts_gen` mmproj, found beside it; section 12.4, #737) | `TTS` | - | `~/models/tts/pocket-tts`, `~/models/tts/pocket-tts-gguf` |
 | `wavtokenizer-dec` | WavTokenizer decoder | audio codec decoder | **supported** (as the `vocoder` of OuteTTS, see section 12) | `TTS` | `Sharplight.Import.Gguf` mapping, `WavTokenizerGraph` | `tests/Sharplight.TextToSpeech.Tests` |
 
@@ -1976,6 +1976,33 @@ speaker embedding alone (`x_vector_only_mode`); a saved voice keeps the embeddin
 audio is cut, as the wrapper does. VoiceDesign takes the voice description from `SpeechSynthesisOptions.Instructions` (`<|im_start|>user\n…<|im_end|>\n` rows before the
 prompt); it has no speakers and no cloning. Greedy in-context cloning tends not to stop (the reference's voice runs on, also in the reference); the models' sampling defaults stop.
 
+**Qwen3-TTS from llama.cpp's GGUF pair (#821).** llama.cpp b12774 converts a Qwen3-TTS checkpoint into a libllama text model (`general.architecture` `qwen3tts`: the talker
+as a Qwen3 decoder with interleaved M-RoPE sections, which every text / codec position makes plain rope; `token_embd` = the 151936 text rows already through the text
+projection MLP, followed by the 3072 codec rows, each named — `<|codec_N|>`, `<|codec_bos|>`, `<|codec_language_english|>`, `<|spk_ryan|>`, ...; `output` = the codec head;
+`general.sampling.*` the defaults) and an mmproj (`clip` with `clip.gen.audio.projector_type` `qwen3tts_gen`: the code predictor `a.gen.code.*` with its 15 codebook embeddings
+and heads stacked, the 12 Hz codec's decoder `a.gen.wav.*` with f16 convolutions and the snake parameters folded to exp(α) and 1 / (exp(β) + 1e-9), its Mimi encoder
+`a.seanet.*` / `a.downsample.*` / `a.gen.enc.*` with the 16 codebooks the frames use, and for the Base models the ECAPA-TDNN speaker encoder `a.conv1d.0` / `a.blk.N` /
+`a.asp_*` / `mm.a.fc`). `Qwen3TtsGgufMapping` maps the text GGUF: the codec rows become the talker's `token_embedding`, the text rows `qwen3_tts.text_rows.weight`, which
+`Qwen3TtsSynthesizer` reads instead of `text_embedding` + `text_projection`; the control ids, languages and speakers come from the token names. `ClipGgufMapping.ForLayout`
+hands the projector to `Qwen3TtsGenGgufMapping` (stacks split into the safetensors import's names, hyper-parameters from the shapes, the speaker encoder's mel filter bank as
+an attachment; folded snakes are read as `.alpha_exp` / `.beta_inverse` by `Qwen3TtsCodecGraph`). The text GGUF finds its projector beside it (`GgufImporter.FindCompanions`;
+of several pairs in one folder the projector whose name shares the longest prefix with the text model's) or takes it as auxiliary `mmproj`; `Qwen3TtsAdapter.Combine` merges
+the pair and splits the `codec.` weights back off into the codec source, so a converted `.slm` holds the pair. Not in the file: the speakers' dialects (`spk_is_dialect`; Eric
+and Dylan speak plain Chinese from the GGUF), and the 0.6B models' instruction flag, which the mapping infers from the talker width. llama.cpp's converter fails on the
+CustomVoice / VoiceDesign mmproj ("vision_config / audio_config not found": it expects a speaker encoder); `tools/qwen3-tts-gguf/convert_qwen3tts_mmproj.py` runs it without one.
+
+Checked (`Qwen3TtsGgufTests`, CPU; 0.6B CustomVoice and Base converted `--outtype f32` into `~/models/tts/qwen3-tts-gguf`): every canonical weight equals the safetensors
+import's (797 CustomVoice, 873 Base; the 77 f16 tensors equal the f16-rounded values, the folded snakes to 1e-6), the text rows are the import's projected text embedding
+within 1.2e-6 relative RMS, and so are all `qwen3_tts.*`, `decoder.*` and codec hyper-parameters but the dialects; missing are only the folded text embedding and projection,
+the Mimi encoder's codebooks 16-31 and its quantizers' output projections. Against the qwen_tts references of `Qwen3TtsTests`: the prompt rows, teacher-forced talker and
+code-predictor choices (no disagreement, worst top logit 1.6e-2), greedy frames up to the reference's first near tie, and the codec's decode of the reference frames
+(2.3e-4, the f16 convolutions). Against llama.cpp's `llama-tts` (b12774, CPU, `--temp 0 --top-k 1 --repeat-penalty 1 -ctk f32 -ctv f32 -fa off -n 64`, codes logged by a
+local build; `~/models/tts/qwen3-tts-gguf/llamacpp-ref`): llama.cpp's code predictor ignores `--temp` and samples at temperature 1 from the top k, so only `--top-k 1` is
+deterministic. CustomVoice without a speaker (llama.cpp has no built-in voices for qwen3tts) gives the same 64 frames; Base cloning a recording with its transcript (the text
+prefilled whole, llama.cpp's form: `Qwen3TtsSynthesizer.InterleavedText` off) the same first codes for all 64 frames and the same full frames for 17, then one code-predictor
+code differs on a 0.0016 top-two margin. Greedy decoding of these 0.6B models settles into near silence in both engines (with and without the 1.05 repetition penalty), so the
+audio was compared only for length.
+
 OmniVoice loading: the model folder is enough; the Hugging Face importer reports its `audio_tokenizer/` folder (the Higgs Audio v2 tokenizer, section 16) as the `vocoder`
 companion (fine-tunes that ship only `model.safetensors`, such as tokenaii/Replica-Harf-EG / -SA, use the base model's tokenizer as the omnivoice package does: the
 importer then takes k2-fsa/OmniVoice's `audio_tokenizer/` (pinned revision first) or eustlb/higgs-audio-v2-tokenizer from the Hugging Face cache, Studio's catalog installs
@@ -2007,8 +2034,7 @@ New generic Core ops of this round (CPU and Vulkan, time-major `[T, C]` with a s
 projections; on the device one workgroup walks the steps), `Atan2` (IEEE zero handling on both providers), reflect padding for `Conv1d`, and `CumSum` accumulating in double
 on the CPU and with compensated summation on the device. The angle of a complex number uses `Where` so the phase of an exactly-zero imaginary part (DC and Nyquist bins) does
 not depend on the sign of that zero. `Sharplight.Import.PyTorch` reads a file written by `torch.save(tensor)` and has the shared weight-norm helpers (`TorchWeightNorm`).
-Not done: the llama.cpp GGUF form of qwen3tts (#821; it runs from its safetensors releases, above; Pocket TTS's GGUF pair loads since #737, section 12.4),
-and OuteTTS 0.3.
+Not done: OuteTTS 0.3. (The llama.cpp GGUF pairs of Qwen3-TTS load since #821, above, and Pocket TTS's since #737, section 12.4.)
 
 CSM loading: the checkpoint folder (`Sharplight.Import.HuggingFace`, `CsmHfMapping`, model type `csm`) maps the backbone and the depth decoder like Llama checkpoints (llama3 rope
 scalings become `rope.freq_factors`; the decoders take host-composed embedding rows, with the first codebook head as stand-in output), keeps the text embedding, the codebook
