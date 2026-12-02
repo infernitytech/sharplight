@@ -44,7 +44,8 @@ internal sealed class ModelCompilation(string packagePath, ModelDefinition defin
             CompileComponents(device, artifacts, description, cancellationToken);
         }
         else if (definition.Graphs.ContainsKey(WellKnown.DecodeGraph) || definition.Graphs.ContainsKey(WellKnown.EmbedGraph)
-            || definition.Graphs.ContainsKey(WellKnown.ClassifyGraph) || definition.Graphs.ContainsKey(WellKnown.TokenClassifyGraph))
+            || definition.Graphs.ContainsKey(WellKnown.ClassifyGraph) || definition.Graphs.ContainsKey(WellKnown.TokenClassifyGraph)
+            || definition.Graphs.ContainsKey(WellKnown.ExtractEntitiesGraph))
         {
             CompileLanguageModel(device, artifacts);
         }
@@ -93,7 +94,8 @@ internal sealed class ModelCompilation(string packagePath, ModelDefinition defin
         }
 
         if (definition.Graphs.ContainsKey(WellKnown.EmbedGraph) || definition.Graphs.ContainsKey(WellKnown.ClassifyGraph)
-            || definition.Graphs.ContainsKey(WellKnown.SparseEmbedGraph) || definition.Graphs.ContainsKey(WellKnown.TokenClassifyGraph))
+            || definition.Graphs.ContainsKey(WellKnown.SparseEmbedGraph) || definition.Graphs.ContainsKey(WellKnown.TokenClassifyGraph)
+            || definition.Graphs.ContainsKey(WellKnown.ExtractEntitiesGraph))
         {
             var load = new TaskLoadOptions { ModelPath = packagePath, Devices = devices, Log = options.Log, Artifacts = artifacts };
             TextEmbeddingLoadDefaults.Apply(load);
@@ -121,6 +123,11 @@ internal sealed class ModelCompilation(string packagePath, ModelDefinition defin
             if (definition.Graphs.ContainsKey(WellKnown.TokenClassifyGraph))
             {
                 Optional(WellKnown.TokenClassifyGraph, () => new Llm.Classification.TokenClassifierClient(model));
+            }
+
+            if (definition.Graphs.ContainsKey(WellKnown.ExtractEntitiesGraph))
+            {
+                Optional(WellKnown.ExtractEntitiesGraph, () => new Llm.Classification.EntityExtractorClient(model));
             }
         }
     }

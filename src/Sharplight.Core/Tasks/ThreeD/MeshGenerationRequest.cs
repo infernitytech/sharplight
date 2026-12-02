@@ -19,6 +19,20 @@ public sealed record MeshGenerationRequest
     /// </summary>
     public IReadOnlyList<ImageInput>? Images { get; init; }
 
+    /// <summary>
+    /// The side of the object each entry of <see cref="Views"/> shows, for multi-view shape models (Hunyuan3D-2mv); one entry per view, each side at most
+    /// once. <see langword="null"/> takes the views as <see cref="ObjectSide.Front"/>, <see cref="ObjectSide.Left"/>, <see cref="ObjectSide.Back"/>,
+    /// <see cref="ObjectSide.Right"/> in order. Reconstruction models (VGGT) and single-image models ignore it.
+    /// </summary>
+    public IReadOnlyList<ObjectSide>? Sides { get; init; }
+
+    /// <summary>
+    /// Cut-outs of the entries of <see cref="Images"/>, as <see cref="ForegroundAlpha"/> is of <see cref="Image"/>: one entry per view, <see langword="null"/>
+    /// entries for views without one. <see langword="null"/> uses <see cref="ForegroundAlpha"/> for the first view and none for the others. Multi-view shape
+    /// models (Hunyuan3D-2mv) use it; reconstruction models (VGGT) ignore it.
+    /// </summary>
+    public IReadOnlyList<byte[]?>? ForegroundAlphas { get; init; }
+
     /// <summary>A description of the object; <see langword="null"/> or empty for an image-only request.</summary>
     public string? Prompt { get; init; }
 
@@ -41,4 +55,8 @@ public sealed record MeshGenerationRequest
 
     /// <summary>The views of this request: <see cref="Images"/> when it has any, else <see cref="Image"/> alone, else none.</summary>
     public IReadOnlyList<ImageInput> Views => Images is { Count: > 0 } images ? images : Image is { } image ? [image] : [];
+
+    /// <summary>The cut-out of view <paramref name="index"/> of <see cref="Views"/>: its entry of <see cref="ForegroundAlphas"/>, else <see cref="ForegroundAlpha"/> for the first view.</summary>
+    /// <param name="index">The view.</param>
+    public byte[]? ViewAlpha(int index) => ForegroundAlphas is { } alphas ? (index < alphas.Count ? alphas[index] : null) : index == 0 ? ForegroundAlpha : null;
 }

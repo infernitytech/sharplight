@@ -75,7 +75,11 @@ public sealed unsafe class VulkanProvider(VulkanProviderOptions? options = null)
                     string.Join("; ", inst.PhysicalDevices.Select(p => $"{p.Name}: missing {string.Join(", ", p.MissingFeatures)}")));
             }
 
-            return ProviderAvailability.Available($"Vulkan {inst.ApiVersion}, {usable.Count} usable device(s)");
+            // Still available without Slang (Android, #798): precompiled packages run, anything else fails with a clear error per kernel.
+            string compiler = KernelCompiler.UnavailableReason is { } reason
+                ? $"; no kernel compiler ({reason}): runs precompiled kernels only (sharplight-convert precompile --profile vulkan:android-*)"
+                : "";
+            return ProviderAvailability.Available($"Vulkan {inst.ApiVersion}, {usable.Count} usable device(s){compiler}");
         }
         catch (Exception e)
         {

@@ -339,7 +339,9 @@ the engine gains a kind, its card opens a page of its own, built from the shared
   open inspector of the package, are read again afterwards; *Show artifacts* on the result opens the inspector's *Artifacts* tab.
   *Precompile for other devices…* (context menu) opens a side panel for GPUs that are not in this machine (#251): known device
   models the providers can describe (the CUDA models of `CudaKnownGpus`, e.g. `cuda:rtx-4090`, and the Apple GPU families of the
-  Metal provider, e.g. `metal:apple7`, #252) with the target machine's driver
+  Metal provider, e.g. `metal:apple7`, #252, and the Android GPU classes of the Vulkan provider, e.g. `vulkan:android-mali`, #710: phones
+  have no kernel compiler, so a package used there by the Vulkan provider must hold these kernels, docs/android.md "Vulkan kernels on the
+  device", #798) with the target machine's driver
   version (empty = the oldest the provider supports) and its optional components (cuBLASLt, which puts `library_gemm` into the
   profiles of the models that can have it), and device profile JSON files exported on other machines (`sharplight-convert profile`;
   Vulkan GPUs need one, their code depends on the driver; files no provider of this Studio compiles for are refused when added).
@@ -706,6 +708,11 @@ prompt, and with an image chosen the parameter panel shows *Control scale* (`Con
 ControlNet is not run. *Canny edges* replaces the control image with its edge map (`CannyEdges`: OpenCV's `cv2.Canny(rgb, 100, 200)`
 as the Canny ControlNets' annotator calls it, bit for bit; `tests/Sharplight.Studio.Tests/Fixtures/make_canny_reference.py`), so a photo
 can steer a Canny ControlNet without an external tool. The result summary and the run record name the ControlNet, its scale and range.
+A steered image's gallery sidecar records the ControlNet (`GalleryEntry.ControlNet` / `ControlNetName`) and a copy of the control image
+(`<id>.control.png` next to the PNG, `ControlImage` / `ControlImageName`; #787), and its PNG `parameters` text carries an A1111-style unit
+(`ControlNet 0: "Model: canny, Weight: 0.7, Guidance Start: 0, Guidance End: 0.5"`). *Reuse settings* chooses that ControlNet again
+(*Apply* reloads when the model has another one) and puts the stored control image back; a missing ControlNet or control image is named
+in the notice, and an image made without a control image clears it.
 
 *Viewer.* The result is shown in a zoom and pan viewer (`ImageViewer`, shared control `ZoomPanView`): the mouse wheel and a pinch
 zoom around the pointer, dragging pans, a double click toggles fit and 100 %, the buttons give zoom out, zoom in, Fit and 100 %,
@@ -713,7 +720,7 @@ and with the viewer focused `+`, `-`, `0` (fit), `1` (100 %) and the arrow keys 
 beforehand, so drawing is one transformed blit; far zoom shows single pixels.
 
 *Gallery.* Every generated image is kept: the PNG (with the prompt and parameters as text metadata) and a JSON sidecar (prompt,
-negative prompt, model, seed, steps, guidance, size, sampler, LoRAs, seconds, the parameter panel's values) go to
+negative prompt, model, seed, steps, guidance, size, sampler, LoRAs, ControlNet and control image, seconds, the parameter panel's values) go to
 `<data folder>/generations/images/yyyy-MM-dd/<id>.png` and `<id>.json`, in the data folder of the storage mode in use
 (portable, system or custom; see Settings). The sidecars are the index, so files copied in or removed by hand are picked up at the
 next start. Below the result a strip shows all images, newest first (virtualized, thumbnails decoded lazily on worker threads, two
@@ -835,8 +842,8 @@ number of rows unless set, a longer horizon pads the future with unknown values 
 
 **3D** (`3d-generation`, `IMeshGenerator`; under *Images*). The page for image-to-3D and reconstruction models. The engine runs TripoSR
 (`stabilityai/TripoSR`: add the downloaded folder, or its `model.ckpt`, to the library; the library recognizes it by its checkpoint, it has no
-`config.json`) and VGGT (`facebook/VGGT-1B`: the downloaded folder with `config.json` and `model.safetensors`) and Hunyuan3D 2.0 / 2mini
-(`tencent/Hunyuan3D-2`, `-2mini`: add a downloaded `hunyuan3d-dit-*` folder with its `config.yaml` and checkpoint; uncoloured meshes; its license does not
+`config.json`) and VGGT (`facebook/VGGT-1B`: the downloaded folder with `config.json` and `model.safetensors`) and Hunyuan3D 2.0 / 2mini / 2mv / 2.1
+(`tencent/Hunyuan3D-2`, `-2mini`, `-2mv`, `-2.1`: add a downloaded `hunyuan3d-dit-*` folder with its `config.yaml` and checkpoint; uncoloured meshes; its license does not
 cover the EU, the UK and South Korea, so it is not in the catalog); TRELLIS is planned. The page runs any model whose task client is an `IMeshGenerator`. The input is an image (choose, or drop it on the page), and for models that take one (`MeshGeneratorCapabilities.AcceptsPrompt`)
 a prompt; a text-only model hides the image. The options are *Detail* (the marching-cubes grid: 128, 256, 384 or 512 cells per side), *Remove background* (see below),
 *Object size* (the share of the image the object fills after cropping) and, for models that denoise (`Denoises`: Hunyuan3D, TRELLIS), *Steps*, *Guidance*
@@ -867,6 +874,10 @@ hint under *Generate* says when there are too many). The first image is the firs
 out of the point cloud, default 50 %), *Points from* (*Depth + cameras*, VGGT's more accurate branch, or the *Point map*) and *Fit views* (*Crop* to the
 model's width, or *Pad* to a square with white) apply. The run sends `MeshGenerationRequest.Images`, records `views` and every file name as its input,
 and shows and keeps the coloured point cloud like a mesh (`mesh.ply` / `mesh.glb`).
+Multi-view shape models (Hunyuan3D-2mv, #457; the model line says *1 to 4 views of an object to mesh*) take the same *Add views…* blocks, but as the object's
+other sides: the main image is the front and the further views are labelled *Left*, *Back*, *Right* in that order (the object turned a quarter further each
+time; the request's `MeshGenerationRequest.Sides`). They keep the mesh and diffusion settings; with *Remove background* on, each view file's own transparency
+is its cut-out (`ForegroundAlphas`), else the generator's heuristic applies (the background model is for single-image runs).
 
 ![3D](images/studio/studio-3d.png)
 
@@ -972,7 +983,8 @@ needed), as [Velopack](https://velopack.io) packages:
 | Linux | `SharplightStudio-<rid>-<channel>.AppImage` (updates itself in place) | `sharplight-studio-<version>-<rid>.tar.gz` |
 | macOS | `.pkg` installer (the `.app` bundle) | zip |
 
-The macOS and Windows packages are not signed yet (Windows SmartScreen and macOS Gatekeeper warn on first start); signing hooks are in
+The macOS and Windows packages are not signed with a publisher certificate yet (Windows SmartScreen and macOS Gatekeeper warn on first start; the
+macOS `.app` carries an ad-hoc seal, so Gatekeeper offers *Open Anyway* instead of calling it damaged, #838); signing hooks are in
 `packaging/pack-studio.sh` and `.github/workflows/studio.yml`. On macOS the app runs the Metal and CPU providers; MoltenVK
 (which the Vulkan provider needs there) is not part of the package (#661, docs/macos.md).
 
@@ -1046,6 +1058,41 @@ notice and is skipped there (`SMOKE_CUDA=1` makes a missing GPU a failure, `0` s
 200 × 100 point PDF with a black rectangle at the expected size and pixels. It prints one line (`pdfium: ok, …` or `pdfium: FAILED, …`) and
 exits 0 or 1. The `Studio` workflow runs it on every runtime's publish output and packages (`packaging/smoke/studio-pdfium-check.sh`, see
 [releasing.md](releasing.md#studio-update-channels-and-cloudflare-r2)), the published-build smoke on the downloaded builds.
+Both report each `--pdf-check` line as a notice (titles `PDFium (<rid>)` / `Studio smoke (<rid>)`), and a command that ends the check script
+early as an error with its line: `bench/arm64/read_ci_results.py --workflow studio.yml --studio` reads them without a token.
+First main runs (#782, 46817805908 and 46820699211): win-x64, win-arm64 and osx-arm64 passed (the Windows GUI-subsystem exe's exit code
+is what bash sees); linux-x64 / linux-arm64 failed with exit 127 because the script ran the AppImage by its checkout-relative path from a
+scratch directory (fixed: the script makes its paths absolute). The vpk-packed osx-arm64 `.app` fails `codesign --verify --deep --strict`
+("code has no resources but signature indicates they must be present": no bundle seal without a signing identity), yet `libpdfium.dylib`
+loads and renders from inside it.
+
+Since #838 `pack-studio.sh` seals the `.app` ad hoc when `MACOS_SIGN_APP_IDENTITY` is unset (`vpk pack --signAppIdentity -`: vpk's own
+`codesign --force --deep --options runtime` with its default .NET entitlements: allow-jit, allow-unsigned-executable-memory,
+allow-dyld-environment-variables, disable-library-validation, apple-events; `MACOS_SIGN_APP_IDENTITY=none` restores the unsealed bundle). vpk signs
+before it builds the zip, the `.nupkg` and the `.pkg`, so no hook of our own is needed. Checked on the Mac mini (vpk 1.2.161, macOS 27): the portable
+zip's `.app` and the `.pkg`'s payload pass `codesign --verify --deep --strict` (`Signature=adhoc`, 455 sealed files), `--pdf-check` renders from
+inside the bundle under the hardened runtime, `spctl -a -vv` says `rejected` (expected without a Developer ID), and `syspolicy_check distribution`
+lists only "Adhoc Signed App" / "Notary Ticket Missing", where the unsealed bundle had the fatal "Codesign Error" behind the "damaged" dialog. The
+PDFium check now fails when either bundle does not verify.
+
+The `.nupkg` (#844): codesign keeps the signature of every non-Mach-O file in `Contents/MacOS` (the managed `.dll`s, `.json`, assets, notices)
+in extended attributes (`com.apple.cs.*`), and vpk writes the `.nupkg` with System.IO.Compression, which keeps none. Velopack's macOS updater
+(`UpdateMac`: extract to a temp folder, chmod 755, atomic swap of the `.app`) neither re-signs nor verifies, so before #844 a bundle installed
+or updated from the package failed `codesign --verify --deep --strict` ("code object is not signed at all ... Contents/MacOS/<x>.dll"); it still
+ran. Velopack has the same problem with its own `sq.version` and keeps that file in `Contents/Resources` behind a symlink, since symlinks are sealed as
+symlinks and travel in the `.nupkg` as `<name>.__symlink` entries that the updater turns back into links. `pack-studio.sh` now does that for the whole
+app: `vpk bundle` builds the `.app`, `packaging/macos/relocate-bundle-data.sh` moves every non-Mach-O file of `Contents/MacOS` to
+`Contents/Resources/app` (same relative path) behind a relative symlink and links every Mach-O file back from there, and `vpk pack --packDir <the .app>`
+signs and packs it. Both folders thus show the complete app: the .NET host resolves the symlinked `sharplight-studio.dll` / `runtimeconfig.json` to
+`Contents/Resources/app` and loads `libhostpolicy` / `libcoreclr` and every other native library from there (a one-way layout, without the links back,
+fails with "libhostpolicy.dylib ... not found"). So `AppContext.BaseDirectory` is `Contents/Resources/app/` in the packaged app, while
+`Environment.ProcessPath` stays `Contents/MacOS/sharplight-studio`; Velopack's locator (by the process path), `PackageLocation` (walks up to the `.app`)
+and the libraries found next to the assemblies (PDFium, FFmpeg, audio, Slang) all work through the links. The Mach-O files stay in `Contents/MacOS`, where
+`codesign --deep` signs each in place (what notarization will want). Checked on the Mac mini (vpk 1.2.161): a test app installed from the portable zip
+and updated through `UpdateManager` + `UpdateMac` from a local feed verifies after the update (the old layout fails as above); a full Studio pack
+passes the PDFium check, whose osx part now also extracts the `.nupkg`'s `lib/app` the way the updater does (no xattrs, `.__symlink` entries to
+links), verifies it and runs `--pdf-check` from it, and fails when a bundle's `Contents/MacOS` holds a file that is neither Mach-O nor a symlink; the
+published-build smoke (`--smoke`) passes from the relocated bundle.
 
 ## CUDA and the provider per GPU
 

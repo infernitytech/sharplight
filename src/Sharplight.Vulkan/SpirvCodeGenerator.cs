@@ -30,8 +30,21 @@ internal sealed class SpirvCodeGenerator
         EnabledFeatures = enabledFeatures;
         SubmissionBudgetMs = submissionBudgetMs;
         // Without shaderFloat16 the half <-> float conversions must not declare the Float16 capability (#746).
-        Compiler = new SlangCompiler(null, storage) { SpirvWithoutFloat16 = !enabledFeatures.Contains(DeviceFeatures.Float16) };
+        Compiler = new SlangCompiler(null, storage)
+        {
+            SpirvWithoutFloat16 = !enabledFeatures.Contains(DeviceFeatures.Float16),
+            MissingCompilerHint = MissingCompilerHint,
+        };
     }
+
+    /// <summary>
+    /// What to do about a kernel that is missing where there is no kernel compiler (Android, #798): precompile the model for the device's
+    /// class (<see cref="VulkanMobileProfiles"/>) or on such a device.
+    /// </summary>
+    internal static string MissingCompilerHint { get; } =
+        "Without a kernel compiler the Vulkan provider runs only precompiled kernels: precompile the model for this GPU's class, e.g. " +
+        $"`sharplight-convert precompile <model>.slm --profile vulkan:{string.Join("|", VulkanMobileProfiles.All.Select(c => c.Id))}` " +
+        "(or a profile exported from the device), and load the .slm; GGUF, ONNX and Hugging Face files need the compiler.";
 
     /// <summary>The Slang profile of every kernel (<c>spirv_1_6</c>).</summary>
     public static string CodeTarget => SlangCompiler.TargetProfile(ShaderTarget.SpirV);

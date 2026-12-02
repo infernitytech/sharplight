@@ -107,7 +107,7 @@ public sealed partial class GraphLowerer
     /// fences (<see cref="LoweringOptions.CrossWorkgroupFences"/>; on SPIR-V the Vulkan memory model, <see cref="AddCrossWorkgroupMacros"/>).
     /// The wrong outputs of the fused gemm_fp8 on NVIDIA Vulkan (benchmarks.md section 61) were not the stale-L1 hand-over of #433: a
     /// 4-byte groupshared flag beside the fp8 tiles made the driver compute wrong products in every fused launch, plain or coherent;
-    /// splitk.slang's flag is 16 bytes since #540 (benchmarks.md section 302).
+    /// splitk.slang's flag is 16 bytes since #540 (benchmarks.md section 304).
     /// </summary>
     private bool Fp8FusedSplitK => DiagnosticSwitches.SplitKFused && _opt.CrossWorkgroupFences;
 

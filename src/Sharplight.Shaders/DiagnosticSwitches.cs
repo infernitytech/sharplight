@@ -60,6 +60,9 @@ namespace Sharplight.Shaders;
 /// skinny GEMM takes 5-8 rows).</item>
 /// <item><c>SHARPLIGHT_CUDA_KQ_SKINNY=0|1</c>: CUDA K-quant matmuls keep the integer-dot matvec up to 8 rows (0) or take the skinny GEMM from 5
 /// rows (1); default 0 on Ada (compute capability 8.9), 1 elsewhere.</item>
+/// <item><c>SHARPLIGHT_MMVQ_METAL_MAX_ROWS=n</c> / <c>SHARPLIGHT_MMVQ_METAL_Q8_MAX_ROWS=n</c>: largest activation row count of the integer-dot matvec
+/// on Metal for every format but Q8_0 (default 2) / for Q8_0 (default 4); <c>SHARPLIGHT_MMVQ_METAL_ROWS=0</c>: several weight rows per workgroup
+/// from 4 rows there (default one; #800).</item>
 /// <item><c>SHARPLIGHT_MMVQ_LAYOUT=rows,subgroups</c>: force the integer-dot matvec's weight rows and subgroups per workgroup.</item>
 /// <item><c>SHARPLIGHT_MMVQ_CUDA_ROWS_TABLE=4:1,8:2,d8:1</c>: weight rows per workgroup of the CUDA integer-dot matvec by bucket
 /// (<c>d</c> = dual gate / up), replacing the default rule for the listed buckets.</item>
@@ -177,6 +180,12 @@ internal static class DiagnosticSwitches
 
     /// <summary>Idle time after which a compile worker releases its Slang global session; negative = never (#640).</summary>
     public static int CompileIdleMilliseconds { get; } = int.Parse(Read("SHARPLIGHT_COMPILE_IDLE_MS") ?? "5000", CultureInfo.InvariantCulture);
+
+    /// <summary>
+    /// True (<c>SHARPLIGHT_KERNEL_COMPILER=off</c>) when the process acts as if Slang were missing (Android, #798): only stored kernels run
+    /// (<see cref="KernelCompiler"/>).
+    /// </summary>
+    public static bool NoKernelCompiler { get; } = Read("SHARPLIGHT_KERNEL_COMPILER") is "off" or "0";
 
     /// <summary>Degree of parallelism of kernel compilation.</summary>
     public static int CompileThreads { get; } = int.Parse(Read("SHARPLIGHT_COMPILE_THREADS") ?? Math.Clamp(Environment.ProcessorCount / 2, 2, 8).ToString(CultureInfo.InvariantCulture), CultureInfo.InvariantCulture);
@@ -372,6 +381,18 @@ internal static class DiagnosticSwitches
 
     /// <summary>Forced largest activation row count served by the integer-dot matvec, or null for the per-format default.</summary>
     public static long? IntDotMaxRows { get; } = Read("SHARPLIGHT_MMVQ_MAX_ROWS") is { } v ? long.Parse(v, CultureInfo.InvariantCulture) : null;
+
+    /// <summary>Largest activation row count of the integer-dot matvec for Q8_0 on Metal (<c>SHARPLIGHT_MMVQ_METAL_Q8_MAX_ROWS</c>, default 4; #800).</summary>
+    public static long? MetalQ8IntDotMaxRows { get; } = Read("SHARPLIGHT_MMVQ_METAL_Q8_MAX_ROWS") is { } v ? long.Parse(v, CultureInfo.InvariantCulture) : null;
+
+    /// <summary>Largest activation row count of the integer-dot matvec for the formats other than Q8_0 on Metal (<c>SHARPLIGHT_MMVQ_METAL_MAX_ROWS</c>, default 2; #800).</summary>
+    public static long? MetalIntDotMaxRows { get; } = Read("SHARPLIGHT_MMVQ_METAL_MAX_ROWS") is { } v ? long.Parse(v, CultureInfo.InvariantCulture) : null;
+
+    /// <summary>
+    /// <c>SHARPLIGHT_MMVQ_METAL_ROWS=0</c> gives Metal compiles of the integer-dot matvec several weight rows per workgroup from 4 activation
+    /// rows, as on SPIR-V (default: one, #800).
+    /// </summary>
+    public static bool MetalIntDotSingleRow { get; } = IsNotZero("SHARPLIGHT_MMVQ_METAL_ROWS");
 
     /// <summary>
     /// <c>SHARPLIGHT_MMVQ_CUDA_ROWS=0</c> gives CUDA C++ compiles of the integer-dot matvec several weight rows per workgroup at 2-8
@@ -621,6 +642,13 @@ internal static class DiagnosticSwitches
     /// workgroup per row (#69); <c>SHARPLIGHT_SPLIT_ROWS_NARROW=0</c> keeps <c>split_rows</c>.
     /// </summary>
     public static bool SplitRowsNarrow { get; } = IsNotZero("SHARPLIGHT_SPLIT_ROWS_NARROW");
+
+    /// <summary>
+    /// Let split-f16 GEMMs (store or split-K reduction, after a fused epilogue such as GELU) whose output feeds another split-f16 GEMM write
+    /// it as block-split rows, one scale per 32 values, which that GEMM reads with per-block scales (no split pass; #429, CUDA C++);
+    /// <c>SHARPLIGHT_GEMM_SPLIT_COPY=0</c> keeps the f32 output and the split pass.
+    /// </summary>
+    public static bool GemmSplitCopy { get; } = IsNotZero("SHARPLIGHT_GEMM_SPLIT_COPY");
 
     /// <summary>False (<c>SHARPLIGHT_F16_RANGE=0</c>) when f16 activation copies are plain f16 rows even for values no norm bounds.</summary>
     public static bool F16RangeGuard { get; } = IsNotZero("SHARPLIGHT_F16_RANGE");

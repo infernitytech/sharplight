@@ -34,7 +34,10 @@ public static class DiffusionConfigKeys
     /// <summary>VAE: pixels per latent along each axis (8 for the SD VAEs).</summary>
     public const string Downscale = "downscale";
 
-    /// <summary>VAE: optional [latent channels × 3] row-major map from model latents to RGB in [-1, 1], for step previews.</summary>
+    /// <summary>
+    /// VAE: optional [latent channels × 3] row-major map from model latents to RGB in [-1, 1], for step previews; [latent channels + 1, 3]
+    /// with a last row of biases.
+    /// </summary>
     public const string LatentRgbFactors = "latentRgbFactors";
 
     /// <summary>Text encoder and tokenizer: tokens per prompt, including the start and end tokens (77 for CLIP).</summary>

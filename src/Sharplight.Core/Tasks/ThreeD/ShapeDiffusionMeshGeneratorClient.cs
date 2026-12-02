@@ -10,7 +10,8 @@ namespace Sharplight.ThreeD;
 /// denoises the shape latents with <see cref="ShapeDiffusionGraphs.Denoise"/> (classifier-free guidance against a zero context, or the guidance embedding of
 /// distilled models), decodes them with <see cref="ShapeDiffusionGraphs.Decode"/>, samples the field coarse to fine on a grid with
 /// <see cref="ShapeDiffusionGraphs.Query"/> and extracts its zero surface (positive inside). The mesh is in the model's frame: +Y up, the front facing +Z,
-/// inside a cube of half side 1.01.
+/// inside a cube of half side 1.01. Multi-view models (Hunyuan3D-2mv) encode every view on its own, add its side's sin-cos view embedding to its tokens and
+/// denoise under the views' tokens in side order, with the denoiser built for that view count (the last one kept compiled).
 /// </summary>
 internal sealed class ShapeDiffusionMeshGeneratorClient : IMeshGenerator
 {
@@ -22,6 +23,7 @@ internal sealed class ShapeDiffusionMeshGeneratorClient : IMeshGenerator
     private readonly TaskModel _model;
     private readonly CompiledModel _condition;
     private readonly CompiledModel _denoise;
+    private (int Views, CompiledModel Compiled)? _viewsDenoise;
     private readonly CompiledModel _decode;
     private readonly CompiledModel _query;
     private readonly ShapeSchedule _schedule;
@@ -34,6 +36,9 @@ internal sealed class ShapeDiffusionMeshGeneratorClient : IMeshGenerator
     private readonly int _defaultResolution;
     private readonly float _bounds;
     private readonly bool _guidanceEmbedded;
+    private readonly int _viewCount;
+    private readonly int _tokensPerView;
+    private readonly int _contextWidth;
     private readonly SemaphoreSlim _gate = new(1, 1);
 
     public ShapeDiffusionMeshGeneratorClient(TaskModel model)
@@ -44,6 +49,7 @@ internal sealed class ShapeDiffusionMeshGeneratorClient : IMeshGenerator
         _patchSize = extractor[ShapeDiffusionGraphs.PatchSizeKey].GetInt32();
         _preparedSize = extractor[ShapeDiffusionGraphs.PreparedSizeKey].GetInt32();
         _foregroundRatio = extractor[ShapeDiffusionGraphs.ForegroundRatioKey].GetSingle();
+        _viewCount = extractor.TryGetValue(ShapeDiffusionGraphs.ViewCountKey, out var viewCount) ? viewCount.GetInt32() : 1;
         var scheduler = model.Description.Component(ModelComponentRoles.Scheduler);
         _schedule = ShapeSchedule.From(scheduler);
         _defaultSteps = scheduler.Config[ShapeDiffusionGraphs.StepsKey].GetInt32();
@@ -70,9 +76,12 @@ internal sealed class ShapeDiffusionMeshGeneratorClient : IMeshGenerator
         }
 
         _guidanceEmbedded = _denoise.Graph.Inputs.Any(v => v.Input!.Name == ShapeDiffusionGraphs.Guidance);
+        var tokens = _condition.Graph.Outputs[ShapeDiffusionGraphs.Context].Shape;
+        _tokensPerView = (int)tokens[0].Fixed;
+        _contextWidth = (int)tokens[1].Fixed;
         Metadata = TaskClientMetadata.For(model.Definition);
         Capabilities = new MeshGeneratorCapabilities(AcceptsImage: true, AcceptsPrompt: false, MeshOutputKind.TriangleMesh, HasColors: false, Denoises: true,
-            DefaultSteps: _defaultSteps, DefaultGuidanceScale: _defaultGuidance, DefaultResolution: _defaultResolution);
+            MaxImages: _viewCount, DefaultSteps: _defaultSteps, DefaultGuidanceScale: _defaultGuidance, DefaultResolution: _defaultResolution);
     }
 
     public TaskClientMetadata Metadata { get; }
@@ -86,8 +95,7 @@ internal sealed class ShapeDiffusionMeshGeneratorClient : IMeshGenerator
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(request);
-        var image = request.Views.Count > 0 ? request.Views[0] : throw new ArgumentException("Hunyuan3D builds an object from an image; the request has none.", nameof(request));
-        image.Validate();
+        var views = Views(request);
         int resolution = options?.Resolution ?? _defaultResolution;
         if (resolution is < MinResolution or > MaxResolution)
         {
@@ -112,24 +120,63 @@ internal sealed class ShapeDiffusionMeshGeneratorClient : IMeshGenerator
             throw new ArgumentOutOfRangeException(nameof(options), $"The foreground ratio must be in (0, 1], got {ratio}.");
         }
 
-        var alpha = request.ForegroundAlpha;
-        if (alpha is not null && alpha.Length != image.Width * image.Height)
-        {
-            throw new ArgumentException($"The foreground alpha has {alpha.Length} entries; the {image.Width}x{image.Height} image needs {image.Width * image.Height}.",
-                nameof(request));
-        }
-
         bool removeBackground = options?.RemoveBackground ?? true;
         long seed = options?.Seed ?? Random.Shared.NextInt64();
         cancellationToken.ThrowIfCancellationRequested();
         return BackgroundCompute.RunAsync(_gate, () =>
         {
-            var prepared = ShapeImagePreparation.Prepare(image, alpha, removeBackground, ratio, _preparedSize);
-            var context = Encode(prepared);
+            var context = _viewCount == 1
+                ? Encode(ShapeImagePreparation.Prepare(views[0].Image, views[0].Alpha, removeBackground, ratio, _preparedSize))
+                : EncodeViews([.. views.Select(v => (v.Side, ShapeImagePreparation.Prepare(v.Image, v.Alpha, removeBackground, ratio, _preparedSize)))]);
             progress?.Report(0.05);
             var latents = Denoise(context, LatentNoise.Draw(seed, 0, LatentLength), steps, guidance, Span(progress, 0.05, 0.75), cancellationToken);
             return Extract(latents, resolution, dense: false, Span(progress, 0.75, 0.97), cancellationToken, progress);
         }, cancellationToken);
+    }
+
+    // The views a request carries with their sides and cut-outs, checked; single-view models take the first.
+    private List<(ObjectSide Side, Vision.ImageInput Image, byte[]? Alpha)> Views(MeshGenerationRequest request)
+    {
+        var images = request.Views;
+        if (images.Count == 0)
+        {
+            throw new ArgumentException("Hunyuan3D builds an object from an image; the request has none.", nameof(request));
+        }
+
+        int count = _viewCount == 1 ? 1 : images.Count;
+        if (count > _viewCount)
+        {
+            throw new ArgumentException($"The model takes at most {_viewCount} views (front, left, back, right), got {images.Count}.", nameof(request));
+        }
+
+        var sides = request.Sides;
+        if (_viewCount > 1 && sides is not null && sides.Count != images.Count)
+        {
+            throw new ArgumentException($"The request names {sides.Count} sides for {images.Count} views.", nameof(request));
+        }
+
+        var views = new List<(ObjectSide, Vision.ImageInput, byte[]?)>();
+        for (int i = 0; i < count; i++)
+        {
+            var side = _viewCount > 1 && sides is not null ? sides[i] : (ObjectSide)i;
+            if (!Enum.IsDefined(side) || (int)side >= _viewCount || views.Any(v => v.Item1 == side))
+            {
+                throw new ArgumentException($"View {i}: the side {side} is unknown or taken by another view.", nameof(request));
+            }
+
+            var image = images[i];
+            image.Validate();
+            var alpha = request.ViewAlpha(i);
+            if (alpha is not null && alpha.Length != image.Width * image.Height)
+            {
+                throw new ArgumentException($"The foreground alpha of view {i} has {alpha.Length} entries; the {image.Width}x{image.Height} image needs {image.Width * image.Height}.",
+                    nameof(request));
+            }
+
+            views.Add((side, image, alpha));
+        }
+
+        return views;
     }
 
     /// <summary>Values in a latent (tokens · channels).</summary>
@@ -140,9 +187,50 @@ internal sealed class ShapeDiffusionMeshGeneratorClient : IMeshGenerator
     {
         _condition.SetInput<float>(Input(_condition, ShapeDiffusionGraphs.PatchesInput), TriplaneImagePreparation.Patches(prepared, _imageSize, _patchSize));
         _condition.Run(new RunParameters());
-        var context = new float[Length(Input(_denoise, ShapeDiffusionGraphs.Context))];
+        var context = new float[_tokensPerView * _contextWidth];
         _condition.GetOutput<float>(ShapeDiffusionGraphs.Context, context);
         return context;
+    }
+
+    /// <summary>
+    /// The tokens of a multi-view model for prepared views: each view's tokens plus its side's view embedding, the views in side order (as the authors'
+    /// processor sorts them).
+    /// </summary>
+    internal float[] EncodeViews(IReadOnlyList<(ObjectSide Side, Vision.ImageInput Prepared)> views)
+    {
+        int length = _tokensPerView * _contextWidth;
+        var context = new float[views.Count * length];
+        int slot = 0;
+        foreach (var (side, prepared) in views.OrderBy(v => v.Side))
+        {
+            var tokens = Encode(prepared);
+            var embedding = ViewEmbedding((int)side, _contextWidth);
+            var target = context.AsSpan(slot++ * length, length);
+            for (int i = 0; i < length; i++)
+            {
+                target[i] = tokens[i] + embedding[i % _contextWidth];
+            }
+        }
+
+        return context;
+    }
+
+    /// <summary>
+    /// The 1-D sin-cos embedding of view <paramref name="index"/> (MAE's <c>get_1d_sincos_pos_embed_from_grid</c>): sin(index · ω) then cos(index · ω) with
+    /// ω = 10000^(−i / (width / 2)), computed in double and rounded to f32 as the authors' table.
+    /// </summary>
+    internal static float[] ViewEmbedding(int index, int width)
+    {
+        int half = width / 2;
+        var embedding = new float[width];
+        for (int i = 0; i < half; i++)
+        {
+            double angle = index / Math.Pow(10000, i / (double)half);
+            embedding[i] = (float)Math.Sin(angle);
+            embedding[half + i] = (float)Math.Cos(angle);
+        }
+
+        return embedding;
     }
 
     /// <summary>Denoises <paramref name="noise"/> under <paramref name="context"/> (tests pass the reference's noise).</summary>
@@ -157,7 +245,7 @@ internal sealed class ShapeDiffusionMeshGeneratorClient : IMeshGenerator
             float delta = sigmas[step + 1] - sigmas[step];
             if (delta != 0f)
             {
-                var velocity = Velocity(context, latents, sigmas[step], guidance);
+                var velocity = Velocity(context, latents, sigmas[step], guidance, cancellationToken);
                 for (int i = 0; i < latents.Length; i++)
                 {
                     latents[i] += delta * velocity[i];
@@ -174,19 +262,14 @@ internal sealed class ShapeDiffusionMeshGeneratorClient : IMeshGenerator
     /// The guided velocity at <paramref name="sigma"/>: classifier-free guidance against a zero context, or the guidance input of distilled models; guidance 1
     /// is the conditional prediction itself.
     /// </summary>
-    internal float[] Velocity(float[] context, float[] latents, float sigma, float guidance)
+    internal float[] Velocity(float[] context, float[] latents, float sigma, float guidance, CancellationToken cancellationToken = default)
     {
         var velocity = new float[latents.Length];
-        if (_guidanceEmbedded)
-        {
-            _denoise.SetInput<float>(Input(_denoise, ShapeDiffusionGraphs.Guidance), [guidance * ModelTimeScale]);
-        }
-
-        Predict(latents, sigma, context, velocity);
+        Predict(latents, sigma, context, velocity, _guidanceEmbedded ? guidance : null, cancellationToken);
         if (!_guidanceEmbedded && guidance != 1f)
         {
             var unconditional = new float[latents.Length];
-            Predict(latents, sigma, new float[context.Length], unconditional);
+            Predict(latents, sigma, new float[context.Length], unconditional, null, cancellationToken);
             for (int i = 0; i < velocity.Length; i++)
             {
                 velocity[i] = unconditional[i] + (guidance * (velocity[i] - unconditional[i]));
@@ -237,13 +320,46 @@ internal sealed class ShapeDiffusionMeshGeneratorClient : IMeshGenerator
         return new Mesh3D(positions, indices).WithNormals();
     }
 
-    private void Predict(float[] latents, float sigma, float[] context, float[] velocity)
+    private void Predict(float[] latents, float sigma, float[] context, float[] velocity, float? guidance, CancellationToken cancellationToken)
     {
-        _denoise.SetInput<float>(Input(_denoise, ShapeDiffusionGraphs.Latent), latents);
-        _denoise.SetInput<float>(Input(_denoise, ShapeDiffusionGraphs.Timestep), [sigma * ModelTimeScale]);
-        _denoise.SetInput<float>(Input(_denoise, ShapeDiffusionGraphs.Context), context);
-        _denoise.Run(new RunParameters());
-        _denoise.GetOutput<float>(ShapeDiffusionGraphs.Velocity, velocity);
+        var denoise = DenoiserFor(context.Length, cancellationToken);
+        if (guidance is { } g)
+        {
+            denoise.SetInput<float>(Input(denoise, ShapeDiffusionGraphs.Guidance), [g * ModelTimeScale]);
+        }
+
+        denoise.SetInput<float>(Input(denoise, ShapeDiffusionGraphs.Latent), latents);
+        denoise.SetInput<float>(Input(denoise, ShapeDiffusionGraphs.Timestep), [sigma * ModelTimeScale]);
+        denoise.SetInput<float>(Input(denoise, ShapeDiffusionGraphs.Context), context);
+        denoise.Run(new RunParameters());
+        denoise.GetOutput<float>(ShapeDiffusionGraphs.Velocity, velocity);
+    }
+
+    // The stored one-view denoiser, or the one built for the views a context holds.
+    private CompiledModel DenoiserFor(int contextLength, CancellationToken cancellationToken)
+    {
+        int views = contextLength / (_tokensPerView * _contextWidth);
+        if (views * _tokensPerView * _contextWidth != contextLength || views < 1 || views > _viewCount)
+        {
+            throw new ArgumentException($"A context of {contextLength} values is not 1 to {_viewCount} views of {_tokensPerView} tokens of {_contextWidth}.");
+        }
+
+        if (views == 1)
+        {
+            return _denoise;
+        }
+
+        if (_viewsDenoise is { } cached && cached.Views == views)
+        {
+            return cached.Compiled;
+        }
+
+        _viewsDenoise?.Compiled.Dispose();
+        _viewsDenoise = null;
+        var compiled = _model.CompileComponent(ModelComponentRoles.Denoiser, ShapeDiffusionGraphs.Denoise, symbolBounds: null,
+            new Dictionary<string, long> { [ShapeDiffusionGraphs.ViewsDimension] = views }, cancellationToken);
+        _viewsDenoise = (views, compiled);
+        return compiled;
     }
 
     private static IProgress<double>? Span(IProgress<double>? progress, double from, double to)
@@ -257,6 +373,7 @@ internal sealed class ShapeDiffusionMeshGeneratorClient : IMeshGenerator
     {
         _condition.Dispose();
         _denoise.Dispose();
+        _viewsDenoise?.Compiled.Dispose();
         _decode.Dispose();
         _query.Dispose();
         _gate.Dispose();

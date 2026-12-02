@@ -8,7 +8,8 @@ namespace Sharplight.Import.HuggingFace.Tests;
 
 /// <summary>
 /// Hunyuan3D checkpoints in miniature (random weights, the released tensor names and layouts): the paths the importer opens, what it maps, and that the
-/// adapter builds every graph from it, the turbo models' narrow geometry decoder and guidance embedding included.
+/// adapter builds every graph from it, the turbo models' narrow geometry decoder and guidance embedding, the multi-view encoder (2mv) and 2.1's denoiser
+/// (HunYuanDiTPlain with skips and MoE layers, a GELU DINOv2) included.
 /// </summary>
 public sealed class Hunyuan3DImportTests : IDisposable
 {
@@ -44,10 +45,88 @@ public sealed class Hunyuan3DImportTests : IDisposable
     public void LeavesOtherModelsAlone()
     {
         var importer = new Hunyuan3DImporter();
-        Assert.False(importer.CanOpen(Write("plain", Config(turbo: false).Replace("Hunyuan3DDiT", "HunYuanDiTPlain", StringComparison.Ordinal), turbo: false)));
-        string views = Write("views", Config(turbo: false).Replace("DinoImageEncoder", "DinoImageEncoderMV", StringComparison.Ordinal), turbo: false);
-        Assert.Throws<NotSupportedException>(() => importer.Open(views));
+        Assert.False(importer.CanOpen(Write("other", Config(turbo: false).Replace("Hunyuan3DDiT", "OtherDiT", StringComparison.Ordinal), turbo: false)));
+        string clip = Write("clip", Config(turbo: false).Replace("DinoImageEncoder", "CLIPImageEncoder", StringComparison.Ordinal), turbo: false);
+        Assert.Throws<NotSupportedException>(() => importer.Open(clip));
+        // A 2.1 configuration over a 2.0 checkpoint has no denoiser blocks.
+        string mixed = Write("mixed", PlainConfig().Replace("use_attention_pooling: false", "", StringComparison.Ordinal), turbo: false);
+        Assert.Throws<NotSupportedException>(() => importer.Open(mixed));
     }
+
+    [Fact]
+    public void MultiViewModels_TakeUpToFourViews_AndTheDenoiserIsBuiltPerViewCount()
+    {
+        string folder = Write("hunyuan3d-dit-v2-mv", Config(turbo: false).Replace("type: DinoImageEncoder", "type: DinoImageEncoderMV", StringComparison.Ordinal), turbo: false);
+        using var file = Opened(new Hunyuan3DImporter().Open(folder));
+        Assert.Equal(4, file.Source.Arch<int>("view_count"));
+        var adapter = new Hunyuan3DAdapter();
+        var sources = new ModelSourceSet { Primary = file.Source };
+        var one = adapter.Build(sources, new AdapterOptions());
+        Assert.Equal(4, one.Description!.Component(ModelComponentRoles.FeatureExtractor).Config[ShapeDiffusionGraphs.ViewCountKey].GetInt32());
+        Assert.Equal(new Shape(5, Image), one.Graphs[ShapeDiffusionGraphs.Condition].Outputs[ShapeDiffusionGraphs.Context].Shape);
+        Assert.Equal(new Shape(5, Image), Context(one));
+        var three = adapter.Build(sources, new AdapterOptions { Dimensions = new Dictionary<string, long> { [ShapeDiffusionGraphs.ViewsDimension] = 3 } });
+        Assert.Equal(new Shape(15, Image), Context(three));
+        Assert.Throws<ArgumentOutOfRangeException>(() => adapter.Build(sources, new AdapterOptions { Dimensions = new Dictionary<string, long> { [ShapeDiffusionGraphs.ViewsDimension] = 5 } }));
+
+        // Single-image models take one view.
+        using var single = Opened(new Hunyuan3DImporter().Open(Write("single", Config(turbo: false), turbo: false)));
+        Assert.Equal(1, single.Source.Arch<int>("view_count"));
+        Assert.Throws<ArgumentOutOfRangeException>(() => adapter.Build(new ModelSourceSet { Primary = single.Source },
+            new AdapterOptions { Dimensions = new Dictionary<string, long> { [ShapeDiffusionGraphs.ViewsDimension] = 2 } }));
+    }
+
+    [Fact]
+    public void Plain21_FusesTheProjections_StacksTheExperts_AndBuildsTheGraphs()
+    {
+        string folder = WritePlain("hunyuan3d-dit-v2-1");
+        using var file = Opened(new Hunyuan3DImporter().Open(folder));
+        var source = file.Source;
+        Assert.Equal("plain", source.Arch<string>("dit.type"));
+        Assert.Equal(5, source.Arch<int>("dit.layer_count"));
+        Assert.Equal(4, source.Arch<int>("dit.expert_count"));
+        Assert.Equal(2, source.Arch<int>("dit.experts_used"));
+        Assert.Equal("gelu", source.Arch<string>("image.mlp"));
+        // The YAML alias *num_latents resolves to the anchored value.
+        Assert.Equal(Latents, source.Arch<int>("vae.latent_count"));
+        Assert.Equal(new Shape(3 * Dit, Dit), source.Weights["dit.blocks.0.attn1.qkv.weight"].Shape);
+        Assert.Equal(new Shape(2 * Dit, Image), source.Weights["dit.blocks.0.attn2.kv.weight"].Shape);
+        Assert.Equal(new Shape(Dit, Dit), source.Weights["dit.blocks.0.attn2.to_q.weight"].Shape);
+        Assert.Equal(new Shape(4, 4 * Dit, Dit), source.Weights["dit.blocks.3.moe.experts.up.weight"].Shape);
+        Assert.Equal(new Shape(4, Dit, 4 * Dit), source.Weights["dit.blocks.4.moe.experts.down.weight"].Shape);
+        Assert.Equal(new Shape(4, 4 * Dit), source.Weights["dit.blocks.4.moe.experts.up.bias"].Shape);
+        Assert.Equal(new Shape(4, Dit), source.Weights["dit.blocks.4.moe.router.weight"].Shape);
+        Assert.True(source.Weights.ContainsKey("dit.blocks.3.moe.shared_mlp.fc2.bias"));
+        Assert.DoesNotContain(source.Weights.Keys, k => k.Contains(".to_k.", StringComparison.Ordinal) || k.Contains("experts.0", StringComparison.Ordinal));
+        Assert.True(source.Weights.ContainsKey("image.layers.0.mlp.in.weight"));
+
+        // The fused rows are the parts in order: q, k, v.
+        var raw = SafetensorsFile.Open(Path.Combine(folder, "model.fp16.safetensors"));
+        using (raw)
+        {
+            var qkv = source.Weights["dit.blocks.1.attn1.qkv.weight"].ReadAll();
+            int part = Dit * Dit * 2;
+            foreach (var (name, index) in new[] { ("to_q", 0), ("to_k", 1), ("to_v", 2) })
+            {
+                var expected = raw.Tensors[$"model.blocks.1.attn1.{name}.weight"].ToWeightInfo().ReadAll();
+                Assert.True(qkv.AsSpan(index * part, part).SequenceEqual(expected), name);
+            }
+
+            var up = source.Weights["dit.blocks.4.moe.experts.up.weight"].ReadAll();
+            var third = raw.Tensors["model.blocks.4.moe.experts.2.net.0.proj.weight"].ToWeightInfo().ReadAll();
+            Assert.True(up.AsSpan(2 * third.Length, third.Length).SequenceEqual(third));
+        }
+
+        var definition = new Hunyuan3DAdapter().Build(new ModelSourceSet { Primary = source }, new AdapterOptions());
+        var denoise = definition.Graphs[ShapeDiffusionGraphs.Denoise];
+        Assert.Equal(new Shape(Latents, 8), denoise.Outputs[ShapeDiffusionGraphs.Velocity].Shape);
+        Assert.Equal(new Shape(5, Image), Context(definition));
+        Assert.DoesNotContain(denoise.Inputs, v => v.Input!.Name == ShapeDiffusionGraphs.Guidance);
+        Assert.Contains(denoise.Nodes, n => n.Op.Name == "MatMulId");
+    }
+
+    private static Shape Context(ModelDefinition definition)
+        => definition.Graphs[ShapeDiffusionGraphs.Denoise].Inputs.First(v => v.Input!.Name == ShapeDiffusionGraphs.Context).Shape;
 
     [Theory]
     [InlineData(false)]
@@ -109,33 +188,100 @@ public sealed class Hunyuan3DImportTests : IDisposable
 
     private static OpenedSource Opened(ModelSource source) => new(source);
 
+    // A 2.1 checkpoint in miniature: 5 blocks (skips into blocks 3 and 4, MoE in blocks 3 and 4 with 4 experts), no biases on q / k / v, a GELU DINOv2.
+    private string WritePlain(string name)
+    {
+        string folder = Path.Combine(_root, name);
+        Directory.CreateDirectory(folder);
+        File.WriteAllText(Path.Combine(folder, "config.yaml"), PlainConfig());
+        var writer = new SafetensorsWriter();
+        var random = new Random(2);
+        var (add, linear, norm) = Writers(writer, random);
+        linear("model.x_embedder", Dit, 8, true);
+        linear("model.t_embedder.mlp.0", 4 * Dit, Dit, true);
+        linear("model.t_embedder.mlp.2", Dit, 4 * Dit, true);
+        for (int i = 0; i < 5; i++)
+        {
+            string p = $"model.blocks.{i}.";
+            norm(p + "norm1", Dit);
+            norm(p + "norm2", Dit);
+            norm(p + "norm3", Dit);
+            foreach (string part in new[] { "to_q", "to_k", "to_v" })
+            {
+                linear(p + "attn1." + part, Dit, Dit, false);
+                linear(p + "attn2." + part, Dit, part == "to_q" ? Dit : Image, false);
+            }
+
+            foreach (string attention in new[] { "attn1", "attn2" })
+            {
+                add(p + attention + ".q_norm.weight", [Dit / 2]);
+                add(p + attention + ".k_norm.weight", [Dit / 2]);
+                linear(p + attention + ".out_proj", Dit, Dit, true);
+            }
+
+            if (i > 2)
+            {
+                norm(p + "skip_norm", Dit);
+                linear(p + "skip_linear", Dit, 2 * Dit, true);
+                add(p + "moe.gate.weight", [4, Dit]);
+                for (int e = 0; e < 4; e++)
+                {
+                    linear($"{p}moe.experts.{e}.net.0.proj", 4 * Dit, Dit, true);
+                    linear($"{p}moe.experts.{e}.net.2", Dit, 4 * Dit, true);
+                }
+
+                linear(p + "moe.shared_experts.net.0.proj", 4 * Dit, Dit, true);
+                linear(p + "moe.shared_experts.net.2", Dit, 4 * Dit, true);
+            }
+            else
+            {
+                linear(p + "mlp.fc1", 4 * Dit, Dit, true);
+                linear(p + "mlp.fc2", Dit, 4 * Dit, true);
+            }
+        }
+
+        norm("model.final_layer.norm_final", Dit);
+        linear("model.final_layer.linear", 8, Dit, true);
+        AddVaeAndImageEncoder(add, linear, norm, turbo: false, swiglu: false);
+        writer.Write(Path.Combine(folder, "model.fp16.safetensors"));
+        return folder;
+    }
+
+    private static (Action<string, long[]> Add, Action<string, long, long, bool> Linear, Action<string, long> Norm) Writers(SafetensorsWriter writer, Random random)
+    {
+        void Add(string key, long[] shape)
+        {
+            long count = shape.Aggregate(1L, (a, b) => a * b);
+            writer.Add(key, "F16", shape, [.. Enumerable.Range(0, (int)count).SelectMany(_ => BitConverter.GetBytes((Half)(random.NextSingle() - 0.5f)))]);
+        }
+
+        void Linear(string key, long outputs, long inputs, bool bias)
+        {
+            Add(key + ".weight", [outputs, inputs]);
+            if (bias)
+            {
+                Add(key + ".bias", [outputs]);
+            }
+        }
+
+        void Norm(string key, long width)
+        {
+            Add(key + ".weight", [width]);
+            Add(key + ".bias", [width]);
+        }
+
+        return (Add, Linear, Norm);
+    }
+
     private string Write(string name, string config, bool turbo)
     {
         string folder = Path.Combine(_root, name);
         Directory.CreateDirectory(folder);
         File.WriteAllText(Path.Combine(folder, "config.yaml"), config);
         var writer = new SafetensorsWriter();
-        var random = new Random(1);
-        void Add(string key, params long[] shape)
-        {
-            long count = shape.Aggregate(1L, (a, b) => a * b);
-            writer.Add(key, "F16", shape, [.. Enumerable.Range(0, (int)count).SelectMany(_ => BitConverter.GetBytes((Half)(random.NextSingle() - 0.5f)))]);
-        }
-
-        void Linear(string key, long outputs, long inputs, bool bias = true)
-        {
-            Add(key + ".weight", outputs, inputs);
-            if (bias)
-            {
-                Add(key + ".bias", outputs);
-            }
-        }
-
-        void Norm(string key, long width)
-        {
-            Add(key + ".weight", width);
-            Add(key + ".bias", width);
-        }
+        var (add, linear, norm) = Writers(writer, new Random(1));
+        void Add(string key, params long[] shape) => add(key, shape);
+        void Linear(string key, long outputs, long inputs, bool bias = true) => linear(key, outputs, inputs, bias);
 
         Linear("model.latent_in", Dit, 8);
         Linear("model.cond_in", Dit, Image);
@@ -169,6 +315,16 @@ public sealed class Hunyuan3DImportTests : IDisposable
 
         Linear("model.final_layer.linear", 8, Dit);
         Linear("model.final_layer.adaLN_modulation.1", 2 * Dit, Dit);
+        AddVaeAndImageEncoder(add, linear, norm, turbo, swiglu: true);
+        writer.Write(Path.Combine(folder, "model.fp16.safetensors"));
+        return folder;
+    }
+
+    private static void AddVaeAndImageEncoder(Action<string, long[]> add, Action<string, long, long, bool> linear, Action<string, long> norm, bool turbo, bool swiglu)
+    {
+        void Add(string key, params long[] shape) => add(key, shape);
+        void Linear(string key, long outputs, long inputs, bool bias = true) => linear(key, outputs, inputs, bias);
+        void Norm(string key, long width) => norm(key, width);
 
         Linear("vae.pre_kl", 16, Vae);
         Linear("vae.encoder.input_proj", Vae, 54);
@@ -225,12 +381,79 @@ public sealed class Hunyuan3DImportTests : IDisposable
 
         Add(L + "layer_scale1.lambda1", Image);
         Add(L + "layer_scale2.lambda1", Image);
-        Linear(L + "mlp.weights_in", 128, Image);
-        Linear(L + "mlp.weights_out", Image, 64);
+        if (swiglu)
+        {
+            Linear(L + "mlp.weights_in", 128, Image);
+            Linear(L + "mlp.weights_out", Image, 64);
+        }
+        else
+        {
+            Linear(L + "mlp.fc1", 4 * Image, Image);
+            Linear(L + "mlp.fc2", Image, 4 * Image);
+        }
+
         Norm(C + "layernorm", Image);
-        writer.Write(Path.Combine(folder, "model.fp16.safetensors"));
-        return folder;
     }
+
+    // 2.1's configuration (anchors and aliases as released).
+    private static string PlainConfig() => $"""
+        model:
+          target: hy3dshape.models.denoisers.hunyuandit.HunYuanDiTPlain
+          params:
+            input_size: &num_latents {Latents}
+            in_channels: 8
+            hidden_size: {Dit}
+            context_dim: {Image}
+            depth: 5
+            num_heads: 2
+            qk_norm: true
+            text_len: 5
+            with_decoupled_ca: false
+            use_attention_pooling: false
+            qk_norm_type: 'rms'
+            qkv_bias: false
+            use_pos_emb: false
+            num_moe_layers: 2
+            num_experts: 4
+            moe_top_k: 2
+
+        vae:
+          target: hy3dshape.models.autoencoders.ShapeVAE
+          params:
+            num_latents: *num_latents
+            embed_dim: 8
+            num_freqs: 8
+            include_pi: false
+            heads: 4
+            scale_factor: 1.0039506158752403
+            geo_decoder_ln_post: true
+
+        conditioner:
+          target: hy3dshape.models.conditioner.SingleImageEncoder
+          params:
+            main_image_encoder:
+                type: DinoImageEncoder # dino large
+                kwargs:
+                    config:
+                      hidden_act: gelu
+                      image_size: 28
+                      layer_norm_eps: 1.e-6
+                      num_attention_heads: 2
+                      use_swiglu_ffn: false
+                    image_size: 28
+                    use_cls_token: true
+
+        scheduler:
+          target: hy3dshape.schedulers.FlowMatchEulerDiscreteScheduler
+          params:
+            num_train_timesteps: 1000
+
+        image_processor:
+          target: hy3dshape.preprocessors.ImageProcessorV2
+          params:
+            size: 512
+            border_ratio: 0.15
+        """;
 
     private static string Config(bool turbo) => $"""
         model:

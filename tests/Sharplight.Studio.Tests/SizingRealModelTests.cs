@@ -6,8 +6,11 @@ namespace Sharplight.Studio.Tests;
 
 /// <summary>
 /// The load panel's footprints from the engine on real models, read without a device (no GPU context). Gemma 4 31B Q4_K_M
-/// (<c>gguf/gemma-4-31B-it-Q4_K_M.gguf</c> under the test models) with one slot takes the session path with window-sized caches: weights
-/// and state are about 21 GiB at 32K and 28 GiB at 128K (benchmarks.md section 77), a q8_0 cache less; the total adds the activation bound
+/// (<c>gguf/gemma-4-31B-it-Q4_K_M.gguf</c> under the test models) with one slot is served by the one-slot multi-sequence decoder (#714):
+/// weights (17.05 GiB) and state are about 21.6 GiB at 32K and 29.1 GiB at 128K, a q8_0 cache less. The 50 sliding-window layers hold a
+/// window pool of two windows (the live one and the kept one of #745) plus one batch, 2 x (1024 / 16 + 3) + 512 / 16 = 166 blocks
+/// = 2656 rows, 2.03 GiB at f16; the session path this test pinned before (benchmarks.md section 77: 21 / 28 GiB) had a 97-block ring
+/// (1.2 GiB, #786). The 10 global layers take 1 GiB per 13.1K tokens at f16. The total adds the activation bound
 /// of a 512-row prompt batch with one logits row (1.1 GiB; loaded, the model holds 0.8 GiB less than the estimate on CUDA, #187,
 /// and 0.7 GiB less on Vulkan, #441).
 /// </summary>
@@ -34,7 +37,7 @@ public sealed class SizingRealModelTests
         }
 
         Assert.InRange(Resident(at32), 20, 22);
-        Assert.InRange(Resident(at128), 27, 29);
+        Assert.InRange(Resident(at128), 28, 30);
         Assert.InRange(Resident(at128Q8), 22, Resident(at128) - 4);
         Assert.InRange(at32.ActivationBytes / GiB, 0.5, 4);
         Assert.Equal(0, estimator.ExpertBytes(new ModelLoadRequest("gemma", path, new LoadSettings(), []), ct));

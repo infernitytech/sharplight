@@ -185,6 +185,8 @@ var segments = dec.Compiled.Segments.OfType<VulkanSegment>()
     .Select(v => new SegmentView(() => v.LastGpuMs, on => v.Profile = on, v.ResetProfile, v.ProfileReport, v.Stats, () => v.LastRunTimings))
     .Concat(dec.Compiled.Segments.OfType<CudaSegment>()
         .Select(c => new SegmentView(() => c.LastGpuMs, on => c.Profile = on, c.ResetProfile, c.ProfileReport, c.Stats, () => c.LastRunTimings)))
+    .Concat(dec.Compiled.Segments.OfType<Sharplight.Metal.MetalSegment>()
+        .Select(m => new SegmentView(() => m.LastGpuMs, on => m.Profile = on, m.ResetProfile, m.ProfileReport, m.Stats, () => m.LastRunTimings)))
     .ToList();
 var tokens = new int[slots];
 var logprobs = new float[slots];

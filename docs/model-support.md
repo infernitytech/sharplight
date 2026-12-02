@@ -1200,12 +1200,25 @@ computed from padding; the layout's `batched` mode mirrors that. Checked tower-o
 against openbmb's own `MiniCPMWhisperEncoder` / `get_audio_embedding` / `MiniCPMAAudioProcessor` code (1.8e-5 of 7 on a 3-s clip, 4.3e-5 of 15 on a
 32-s concatenation): the engine is 5.4e-5 / 1.2e-4 from the reference, log-mel features to 1e-4. Assets: artifact
 `models/minicpmo45-audio-tower-issue-171.tar.gz` (into `~/models/gguf/`). GPU cases: #778. Not done: loading it next to the text model and chatting
-with audio (#777), MiniCPM-o 2.6's audio (no audio GGUF; HF safetensors, pool step 2: #780).
+with audio (#777).
+
+**MiniCPM-o 2.6 audio tower from the safetensors (#780).** openbmb ships no audio GGUF for 2.6; its tower is in `openbmb/MiniCPM-o-2_6`'s
+safetensors: `apm.*` (`MiniCPMWhisperEncoder` = HF `WhisperEncoder` names, Whisper-medium, bf16) and `audio_projection_layer.linear{1,2}`.
+`MiniCpmVResamplerHfMapping` (`MiniCpmVResamplerHfMapping.Audio.cs`) maps them, for `minicpmo` configs with an `audio_config` (and `init_audio` not
+false), onto the same `whisper-pooled` tower next to the vision + text model: `pool_step` = `audio_pool_step` (2), `attention_chunk_rows` from
+`audio_chunk_length` (1 s = 50 rows), the projector activation ReLU, `WhisperFeatureExtractor`'s front end (80 Slaney bins as the `mel-filters`
+attachment, n_fft 400, hop 160, 30-s windows). The 2.6 code path is the same as 4.5's (the processor's `audio_feature_extract` instead of
+`process_audio_batch`, same features and lengths). Checked tower-only (`MiniCpmoAudioTowerTests.Minicpmo26_*`, CPU; the test builds the source from the
+mapping's audio part, the full checkpoint being 17 GB) against `minicpmo_audio_reference.py` given the checkpoint folder (float32 on the bf16
+weights), which `minicpmo_audio_remote_check.py` checks against 2.6's own remote code (8.6e-6 of 10.5 on the 3-s clip, 7.8e-5 of 30 on the 32-s
+concatenation): the engine is 2.9e-5 of 10.5, 5.5e-4 of 30 and 2.6e-4 of 29.5 (the 29-s `indian-accent` clip) from it. Assets: artifact
+`models/minicpmo26-audio-tower-issue-780.tar.gz` (into `~/models/hf/`: config.json and a model.safetensors holding only the audio tensors, fetched
+by byte ranges of shard 4, plus the wavs and references). GPU cases: #778's run covers them too.
 
 **MiniCPM-V resampler safetensors (#172).** openbmb's remote-code releases (`model_type` `minicpmv`, class `MiniCPMV`: `vpm.*` tower, `resampler.*`,
 `llm.*` text model) import through `MiniCpmVResamplerHfMapping` into the same canonical `decoder` + `vision.resampler.*` model as the GGUF pair. The
 text model is chosen by config.json's `version`: 2.5 Llama 3, 2.6 Qwen2, 4.0 Llama with longrope (openbmb's MiniCPM-V-4 ships a plain
-`LlamaForCausalLM`, no `scale_emb`), 4.5 Qwen3; other versions (2.0) are refused. MiniCPM-o 2.6 (`model_type` `minicpmo`, class `MiniCPMO`, version 2.6, #773) goes through the same mapping: its `apm.*` (Whisper audio encoder), `audio_projection_layer.*` and `tts.*` tensors are skipped (as the GGUF path, whose mmproj holds the vision part only), so it imports as MiniCPM-V 2.6's tower + Qwen2 text model; audio input and TTS are not imported. The fused `attn.in_proj_weight` / `_bias`
+`LlamaForCausalLM`, no `scale_emb`), 4.5 Qwen3; other versions (2.0) are refused. MiniCPM-o 2.6 (`model_type` `minicpmo`, class `MiniCPMO`, version 2.6, #773) goes through the same mapping: MiniCPM-V 2.6's tower + Qwen2 text model, plus (#780) its `apm.*` (Whisper audio encoder) and `audio_projection_layer.*` tensors as the pooled Whisper audio tower (section 7, "MiniCPM-o 2.6 audio tower"); `tts.*` is skipped, and the chat path does not use the audio tower yet (#777). The fused `attn.in_proj_weight` / `_bias`
 split into q / k / v rows, `proj` (applied as x · proj) is transposed, `drop_vision_last_layer` drops the last tower layer, slicing settings come
 from preprocessor_config.json (`scale_resolution`, `max_slice_nums`, `slice_mode`, `norm_mean` / `norm_std`), then `slice_config`. The image rows
 enter unscaled (`embeddings.text_scaled` false): the remote code scales only token embeddings, and only when the text config has a `scale_emb`
@@ -2631,12 +2644,13 @@ preprocessing is the neutral `ImageProcessorConfig` stored with the model. Refer
 | GOT-OCR 2.0 (`stepfun-ai/GOT-OCR-2.0-hf`: SAM ViT-B / ViTDet tower of 12 blocks (14x14 windows, global attention in blocks 2 / 5 / 8 / 11, decomposed relative positions) with its convolution neck, two stride-2 convolutions and a linear projector to 256 rows; Qwen2 decoder of 24 layers, width 1024) | HF `got_ocr2` through `GotOcr2HfMapping` (the tower is the DeepSeek-OCR SAM stage of `SamTowerGraph` with second stage `linear`: no CLIP / query encoder, no newline or separator rows; the image is stretched to the 1024 px square, `sam.global_view` `stretch`, never tiled: `crop_to_patches`, multi-page and the box / color prompts are not modelled; the checkpoint ships no chat template, so the importer writes GotOcr2Processor's prompt as one, and `<|im_end|>` ends the turn) | image-to-text through the chat / generator path and `ITextRecognizer.RecognizeAsync` (`LanguageModelTextRecognizerClient`, tasks `text` = the query " OCR: " and `format` = " OCR with format: " (markdown / LaTeX), from `recognition.tasks`; greedy, page-level text) | supported (CPU verified; GPU checks and Studio's OCR mode are follow-ups) | prompt ids equal to GotOcr2Processor's, the 256 projected image rows within 5e-6 relative RMS of transformers (float32 on the bf16 weights), and the greedy plain-OCR and format text of a synthetic five-line page identical to transformers, token for token, also from an `.slm` (`tools/got-ocr2-reference.py`, `GotOcr2Tests`) |
 | RF-DETR (`Roboflow/rf-detr-large`: DINOv2 backbone with 2x2 windows (a class token per window, window and global layers), C2f projector over four layers, two-stage top-k query selection, 4 decoder layers with single-level deformable cross-attention and one box refinement; first of 13 query groups) | HF `rf_detr` (`RfDetrHfMapping`: the repository keeps the authors' tensor names and a fused `in_proj`), canonical `rf_detr` (`RfDetrAdapter`) | object-detection | supported on the fixed 704 px canvas; the instance-segmentation models and several feature levels are not supported | same five detections as transformers, boxes within 0.28 px, scores within 3.3e-3, CPU = Vulkan, also from an `.slm` |
 | PP-DocLayoutV3 (`PaddlePaddle/PP-DocLayoutV3_safetensors`: HGNetV2-L backbone (stem with 2x2 convolutions and a max-pooled branch, light blocks with depthwise 5x5 in stages 3 and 4), RT-DETR hybrid encoder (AIFI on the last level, CSP-RepVGG FPN/PAN) plus a mask-feature pyramid merged with the stride-4 backbone features (32 prototypes), top-300 query selection whose initial boxes are the enclosing boxes of the thresholded query masks, 6 decoder layers with box heads shared across layers, a global-pointer reading-order head on the last layer's queries, per-query mask embeddings) | HF `pp_doclayout_v3` (`PpDocLayoutHfMapping`, `PpDocLayoutAdapter`, `HgNetV2Backbone`; the adapter reuses the RT-DETR builder blocks) | object-detection (`IObjectDetector`: `DetectedObject.ReadingOrder`, `DetectedObject.Mask`; objects returned in reading order; `ObjectDetectionOptions.IncludeMasks`) | supported on the fixed 800 px canvas | same ten detections in the same reading order as transformers on a synthetic page (`tools/layout-reference.py`, `LayoutDetectorTests`), boxes within 1 px, scores within 0.02, masks present; CPU, Vulkan, `.slm` |
-| DPT-Large (`Intel/dpt-large`: ViT-L/16 at 384 px, layers 6 / 12 / 18 / 24 tapped without the final norm, the class token joined to every patch row through the `project` readout (linear + GELU), DPT reassemble and fusion neck, convolutional head) | HF `dpt` (`DptHfMapping`: the ViT through `VitHfMapping`), canonical `dpt_depth` (`DepthEstimationAdapter` with `tap_norm` false and `neck.readout` `project`) | depth-estimation | supported (relative inverse depth on the fixed 384 px canvas); not supported: DPT on a Swin-v2 `backbone_config`, the `add` readout, the segmentation head | depth map 4.0e-4 of transformers on a 640x480 photo, CPU = CUDA |
+| DPT-Large (`Intel/dpt-large`: ViT-L/16 at 384 px, layers 6 / 12 / 18 / 24 tapped without the final norm, the class token joined to every patch row through the `project` readout (linear + GELU), DPT reassemble and fusion neck, convolutional head) | HF `dpt` (`DptHfMapping`: the ViT through `VitHfMapping`), canonical `dpt_depth` (`DepthEstimationAdapter` with `tap_norm` false and `neck.readout` `project`) | depth-estimation | supported (relative inverse depth on the fixed 384 px canvas); not supported: the `add` readout, the segmentation head | depth map 4.0e-4 of transformers on a 640x480 photo, CPU = CUDA |
 | Mask2Former (`facebook/mask2former-swin-tiny-ade-semantic`, `-swin-large-ade-semantic`: Swin backbone (always partitioned and shifted, as transformers' `SwinBackbone`), pixel decoder with a 6-layer multi-scale deformable-attention encoder (`GridSample`) and one FPN level, 9 masked-attention decoder layers over 100 queries, mask head after every layer) | HF `mask2former` (`Mask2FormerHfMapping`; the cross-attention's `in_proj` split into q / k / v rows; `pytorch_model.bin` for the tiny model), canonical `mask2former` (`Mask2FormerAdapter`, `SwinBackbone`) | image-segmentation-semantic | supported: `ISemanticSegmenter.SegmentAsync`; the graph's scores are transformers' `post_process_semantic_segmentation` before its resize (last mask logits at 384 px, sigmoid, weighted by the class probabilities without the null class). Instance and panoptic outputs (#723, `facebook/mask2former-swin-*-coco-instance`, `-coco-panoptic`, `-cityscapes-*`): graph `segment_queries` (class logits [Q, K + 1], mask logits [Q, 96, 96]) and `IUniversalSegmenter` (`SegmentInstancesAsync`, also `IObjectDetector.DetectAsync`: transformers' `post_process_instance_segmentation`, objects with masks and the box around each mask; `SegmentPanopticAsync`: `post_process_panoptic_segmentation` with its overlap rule and `label_ids_to_fuse` = `FuseClasses`, segment map + segments), post-processed on the host (`Mask2FormerPostProcessing`). A checkpoint does not record which task it was trained for (cityscapes semantic and panoptic configs are identical), so every model offers all three; ResNet / DiNAT backbones and OneFormer are not supported | on a 384 px image: scores 7.1e-6 / 7.2e-7 (tiny, CPU / CUDA), 2.3e-5 / 2.0e-6 (large), label maps identical, also from an `.slm`; tiny coco-instance / coco-panoptic on the CPU: class logits 5e-7, mask logits 1e-6 relative, instances (labels, scores, mask areas) and panoptic segments (plain and fused) identical, segment maps 100 % equal (`UniversalSegmenterTests`); on a 640x480 photo the host's 8-bit resize moves the scores by 0.6 % / 3 % (transformers itself moves 2.6 % / 8 % under noise of that size), labels 99.7 % / 99.9 % |
 | PaddleOCR PP-OCRv5 (#725: `PaddlePaddle/PP-OCRv5_mobile_det_safetensors` + `PP-OCRv5_mobile_rec_safetensors`, `PP-OCRv5_server_rec_safetensors`: DB text detector on PP-LCNetV3 (re-parameterizable layers folded into one convolution each at import) with the RSE-FPN neck and a transposed-convolution head; SVTR recognizer on PP-LCNetV3 (mobile) or HGNetV2 with per-axis strides (server), CTC head over 18383 characters) | HF `pp_ocrv5_mobile_det` → `pp_ocr_det` (`PpOcrDetHfMapping`; the stem's input channels reversed, since transformers' processor feeds BGR), `pp_ocrv5_mobile_rec` / `pp_ocrv5_server_rec` → `pp_ocr_rec` (`PpOcrRecHfMapping`); a detector needs its recognizer as auxiliary `text-recognizer` (found beside it: the folder name with `_rec` for `_det`), `PpOcrPairAdapter` merges both into one source; `PpOcrAdapter` | ocr (`ITextRecognizer`: `PaddleOcrRecognizerClient`; with a detector `Regions` are the lines in reading order with boxes and `TextRegion.Confidence`; a recognizer alone reads one line) | supported: detector graphs per input size (PaddleOCR's side limits: short side ≥ 64, long side ≤ 4000, multiples of 32; adapter dimensions `det_height` / `det_width`), host DB post-processing (`TextDetectionPostProcessing`: components, min-area rectangles, transformers' unclip, box scores) and quad crops (perspective warp, bicubic), recognizer graphs per width bucket (`rec_width`: 320, then multiples of 160; transformers pads one line to 320 and keeps longer ones at their own width, so lines between buckets see up to 159 px more padding). Not supported: the server detector (LKPAN neck, PFHead), the text-line orientation classifier, PP-OCRv6 | on transformers' references (`tools/paddleocr-reference.py`, `PaddleOcrTests`): recognizer CTC ids equal, best-class probabilities within 5e-5 (mobile and server, CPU); detector probability map within 2e-4, boxes within 1 px, page texts identical to the model card's pipeline (CPU; GPUs not run yet) |
 | DPT-Hybrid (`Intel/dpt-hybrid-midas`: a BiT ResNet-50-style stem (three bottleneck stages 3 / 4 / 9, weight-standardized convolutions, group norm 32, TF "SAME" padding) whose stages 1 / 2 are the first two neck inputs without reassemble and whose stage 3 map (1024 x 24 x 24) enters a ViT-B/16 through a 1x1 projection; ViT layers 9 / 12 tapped) | HF `dpt` with `is_hybrid` (`DptHfMapping`: BiT weights under `stem.`, standardized at import), canonical `dpt_depth` with `stem` "bit" (`DepthEstimationAdapter`: the graph reads the whole 384 px image as one "patch") | depth-estimation | supported (relative inverse depth, fixed 384 px canvas); the release has only `pytorch_model.bin` on main, the catalog pins the Hub conversion bot's safetensors (refs/pr/8) | depth map 5.4e-4 of transformers (640x480 photo), CPU (#724) |
 | DPT on BEiT (`Intel/dpt-beit-large-384`; `-512` and `-base-384` map the same, not run: BEiT-L/16 with a relative position bias table per layer, LayerScale, no absolute positions, no key bias; layers 6 / 12 / 18 / 24 tapped without a norm) | HF `dpt` with a `beit` `backbone_config` (`DptHfMapping`: BEiT read as a ViT by `VitHfMapping`, `lambda_1/2` → `layer_scale_1/2`, tables → `attention.relative_bias_table`), canonical `dpt_depth` | depth-estimation | supported (relative inverse depth, fixed canvas of the processor; the table must fit that grid: no resampling); not supported: a shared relative bias, BEiT's FPN | depth map 3.9e-4 of transformers, CPU (#724) |
 | DPT on DINOv2 (`facebook/dpt-dinov2-small-nyu`, `-small-kitti`; the base / large / giant heads map the same, not run (giant: SwiGLU, rejected): DINOv2 layers 3 / 6 / 9 / 12 tapped without the final norm (`apply_layernorm` false), bias-free fusion convolutions, the 3x3 head projection (`add_projection`)) | HF `dpt` with a `dinov2` `backbone_config`, canonical `dpt_depth` (`head.proj`, optional fusion biases, `neck.fusion_doubling`: every fusion stage doubles, the next map is resized to it, as in transformers; this differs from Depth Anything on odd grids) | depth-estimation | supported: metric depth (NYUv2 indoor / KITTI outdoor) on a fixed 518 px square; transformers runs these heads on the unresized image padded to a multiple of 14, so results on non-square photos differ from it by the resize | depth map 6.5e-5 (NYU) / 1.0e-4 (KITTI) of transformers on the same 518 px square, CPU (#724) |
+| DPT on Swin-v2 (MiDaS 3.1: `Intel/dpt-swinv2-tiny-256`, `-base-384`, `-large-384`: a hierarchical Swin-v2 backbone (4 x 4 patches, four stages of window attention with scaled cosine attention, a learned per-head logit scale clamped at ln 100, a continuous position bias MLP over log-spaced relative coordinates (16 · sigmoid), post-norm residuals, patch merging that reduces before its norm; windows 16 / 24, `pretrained_window_sizes` 12 / 12 / 12 / 6 for base and large); the four stage maps (before patch merging, no extra norm) go straight into `neck.convs`: transformers' DPTNeck has no reassemble stage for Swin-v2) | HF `dpt` with a `swinv2` `backbone_config` (`DptHfMapping`), canonical `dpt_depth` with `backbone.type` "swinv2" (`DepthEstimationAdapter` → `Swinv2Backbone`; the graph reads the whole image as one "patch") | depth-estimation | supported (relative inverse depth on the fixed 256 / 384 px canvas of the processor, `ensure_multiple_of` 1, `keep_aspect_ratio` false); the processor size must equal the backbone's `image_size`, since Swin-v2 clamps its windows by the configured grid (stages whose grid is not larger than the window use the grid as window and do not shift); not supported: absolute position embeddings | depth map 2.4e-4 (tiny) / 4.5e-4 (base) / 1.5e-4 (large) of transformers on a 640x480 photo, CPU (#793) |
 | DPT with batch norm in the fusion units (`use_batch_norm_in_fusion_residual`) | `DptHfMapping` folds each norm into the convolution before it | depth-estimation | supported; no released depth checkpoint uses it, checked on a tiny random model (`tools/make-tiny-dpt-batchnorm.py`) | depth map 1e-6 of transformers, CPU (#724) |
 
 ### Vision popularity sweep (2026-11-16)
@@ -2691,7 +2705,7 @@ Not covered, with what is missing:
 - **Detection**: DETR checkpoints without the timm backbone, Ultralytics YOLO `.pt` files and the pose / oriented-box / classification heads (the detection and segmentation ONNX exports are done, see the table), RT-DETR v2 variants listed above. Studio's Detect mode draws the boxes and, for instance segmentation models, their masks under them (#723).
 - **Classification**: timm / HF families other than ResNet, ConvNeXt V1, MobileNetV3 and EfficientNet B0-B4 / V2-S (EfficientNetV2 M / L and the b5+ / `tf_` variants with other stage tables, MobileNetV2 / V4, ConvNeXt V2, RepVGG, EfficientViT, Swin / SwinV2, EVA02 `timm_wrapper`, `SiglipForImageClassification`
   such as prithivMLmods' classifiers), and `open_clip`-only repositories (timm/ViT-B-16-SigLIP, Marqo fashion models).
-- **Depth / pose / features**: DPT on Swin-v2 (DPT-Large, -Hybrid, BEiT and DINOv2 heads are done, see the table), DepthPro, Depth Anything 3, ZoeDepth, ViTPose, SuperPoint / LightGlue, SigLIP 2 NaFlex (DINOv3 embeddings are done, see the table; the dense-feature / backbone outputs are not exposed).
+- **Depth / pose / features**: DepthPro, Depth Anything 3, ZoeDepth, ViTPose, SuperPoint / LightGlue, SigLIP 2 NaFlex (DINOv3 embeddings are done, see the table; the dense-feature / backbone outputs are not exposed).
 
 The residual 1e-3 of the image towers is the resize (Pillow rounds to 8 bits per pass; the sample's pixel difference is not yet bit-exact), identical on both backends. Text towers match to float rounding.
 
@@ -2781,6 +2795,7 @@ no new ops were needed), and Core's latent-diffusion pipeline runs them with hos
 | ControlNet (SD 1.x / 2.x / XL; lllyasviel/control_v11p_sd15_canny, diffusers/controlnet-canny-sdxl-1.0) | diffusers `ControlNetModel` folder, the original `control_model.*` files (`.pth` / `.safetensors`) | **supported since 2026-11-26** (role `controlnet`: a control image with scale and start / end) | [below](#controlnet) |
 | FLUX.1 ControlNet (InstantX layout, e.g. InstantX/FLUX.1-dev-Controlnet-Canny) | diffusers `FluxControlNetModel` folder or file | **supported since 2026-12-02** (role `controlnet` on FLUX.1 models) | [below](#flux-controlnet) |
 | FLUX.1 union ControlNet (InstantX/FLUX.1-dev-Controlnet-Union, Shakker-Labs Union-Pro), XLabs ControlNet (XLabs-AI/flux-controlnet-*-v3), multi-ControlNet | diffusers `FluxControlNetModel` folder or file; XLabs' original single files | **supported since 2026-12-02** (#721: `ImageGenerationOptions.ControlMode`, roles `controlnet:2`, ..., `ImageGenerationRequest.Controls`; tiny checks only) | [below](#flux-controlnet-kinds) |
+| SD3 / SD3.5 ControlNet (InstantX/SD3-Controlnet-Canny / -Pose / -Tile, stabilityai/stable-diffusion-3.5-large-controlnet-{canny,depth,blur}), multi-ControlNet | diffusers `SD3ControlNetModel` folder or file | **supported since 2026-12-02** (#784: role `controlnet` on SD3 models, roles `controlnet:2`, ...; tiny checks only) | [below](#sd3-controlnet) |
 
 Verification (tools/make-diffusion-references.py writes the diffusers references; tests in `tests/Sharplight.ImageGeneration.Tests`):
 
@@ -3448,8 +3463,8 @@ Verification (tools/make-controlnet-references.py: diffusers' StableDiffusionCon
 (Vulkan, CUDA) relative RMS for control_v11p_sd15_canny with SD 1.5, 1.4e-6 / 7e-6 for diffusers/controlnet-canny-sdxl-1.0 (fp16 files) with
 SDXL base; whole images: SD 1.5 + Canny (512×768, guidance 7.5, scale 1) **82.8 dB** (Vulkan) / **83.1 dB** (CUDA), SDXL + Canny (768×1152,
 guidance 5, scale 0.5, the model card's) **60.6 dB** / **59.7 dB**. The original `control_v11p_sd15_canny.pth` maps to exactly the diffusers folder's weights and configuration. The
-`.slm` round trip keeps the ControlNet and rebuilds it for the control image's size. Not done: multi-ControlNet, guess mode, the union / XS /
-SD3 ControlNets, T2I adapters, a preprocessor (the control image is given).
+`.slm` round trip keeps the ControlNet and rebuilds it for the control image's size. Not done: multi-ControlNet, guess mode, the union / XS
+ControlNets (SD3 ControlNets: [below](#sd3-controlnet)), T2I adapters, a preprocessor (the control image is given).
 
 <a id="flux-controlnet"></a>
 FLUX.1 ControlNets (2026-12-02, #18): diffusers' `FluxControlNetModel` (the InstantX layout: InstantX/FLUX.1-dev-Controlnet-Canny, ...; folder or
@@ -3517,6 +3532,35 @@ control latents), CPU on the Mac mini: union ControlNet (num_mode 4, 1 + 1 block
 **81.8 dB** (also from a `.slm`), one union ControlNet for two images (modes 0 / 3 at 0.6 / 0.8) **81.2 dB**; the uncontrolled images are
 12-22 dB away. GPU runs and real checkpoints: follow-up issues.
 
+<a id="sd3-controlnet"></a>
+SD3 / SD3.5 ControlNets (2026-12-02, #784): diffusers' `SD3ControlNetModel` (folder or file) loads through the role `controlnet` (further ones by
+`controlnet:2`, ...) onto SD3 models (diffusers folders, single files, GGUF with companions), following diffusers' `StableDiffusion3ControlNetPipeline`.
+
+- Import (`Sd3ControlNetCheckpoint`, detected by `pos_embed_input` + `controlnet_blocks` + `transformer_blocks`, before the transformers): the
+  transformer copy maps through `Sd3Names.AddDiffusers` (without the last-block `norm1_context` swap: all its blocks update the text stream) to
+  the SD3 canonical names under `controlnet.` (`controlnet.patch_embed`, `.pos_embed`, `.txt_in`, `.time_in|vector_in.*`, `.joint.{i}.*`), plus
+  `controlnet.control_in` (`pos_embed_input`, as a [D, C·p²] linear) and `controlnet.blocks.{i}`; metadata `controlnet.sd3.{layers, hidden_size,
+  head_count, joint, position_grid, dual_attention_layers, zero_pooled}` (`zero_pooled` = config `force_zeros_for_pooled_projection`, diffusers'
+  default true when absent as in InstantX's configs). Two layouts: InstantX's joint-attention blocks with their own patch / position embedding
+  and text projection, and SD3.5 Large's image-only `SD3SingleTransformerBlock`s (`img_mod`, `img_attn`, `img_mlp` only) without patch
+  embedding (`use_pos_embed` false: the pipeline lends them the transformer's) or text projection (`joint_attention_dim` null). Inpainting
+  ControlNets (`extra_conditioning_channels`, alimama-creative) are refused.
+- Graph: `Sd3TransformerGraphBuilder` builds `denoise_control` (inputs `control_latent` [K, 16, h, w], `control_scale` [K]): per condition the
+  ControlNet's conditioning vector (timestep + pooled text, or zeros with `zero_pooled`), its image tokens (own embedding or the transformer's)
+  plus the projected control latents, its blocks, and each block's image stream through `blocks.{i}` times the scale; residuals are summed over
+  the conditions and added after transformer block i (not the last) by `int(i / (blocks / residuals))` (diffusers' float `interval_control`).
+  The VAE encoder gives (mean − shift) · scale; ControlNets with `zero_pooled` get mean · scale (the graph adds shift · scale back), as the
+  pipeline encodes for them ("instantx sd3 controlnet does not apply shift factor").
+- Generation: the FLUX per-condition path of #721 (component config `controlNets` / `controlLatent`, `ImageGenerationRequest.Controls`, one
+  ControlNet for several images through the adapter dimension `controls`). A ControlNet narrower or wider than the transformer is refused
+  (InstantX's are for SD3 Medium, Stability's for SD3.5 Large), as are UNet / FLUX ControlNets on SD3 and SD3 ControlNets on the others.
+
+Verification (tools/make-sd3-controlnet-references.py, `TinySd3ControlNetTests`; diffusers 0.43, torch CPU, the VAE's mean as control latents),
+fedora-blackwell, CPU / Vulkan on llvmpipe: InstantX-layout ControlNet (2 joint blocks) on the tiny SD3 pipeline at 0.7 **87.8 / 90.8 dB**, 1.0 on
+the first half **83.8 / 83.0 dB**; SD3.5 Large-layout ControlNet (2 image-only blocks) on the tiny SD3.5 pipeline **86.0 / 90.8 dB**, first half
+**84.8 / 86.0 dB**; two SD3.5 Large-layout ControlNets (2 and 3 blocks, 0.7 / 0.5) **87.8 / 84.8 dB** (also from a `.slm`); the uncontrolled
+images are 12-20 dB away. Real checkpoints and NVIDIA GPU runs: follow-up issues.
+
 ## 18. Video generation (2026-11-16)
 
 Video generators are models of kind `video-generation` (see [api-overview.md](api-overview.md) "Video generation"): the importer
@@ -3537,7 +3581,7 @@ host, decoding latent frame by latent frame with the causal caches carried betwe
 | HunyuanVideo (13B, text-to-video) | diffusers folder (hunyuanvideo-community/HunyuanVideo); transformer-only GGUF (city96, any ggml type) / original-name safetensors with a HunyuanVideo folder as companion (`AuxiliaryRoles.TextEncoder` for the Llama and CLIP encoders, `AuxiliaryRoles.Vae`) | **supported** (LLaVA-Llama-3 states two layers before the last over the templated prompt, the template's 95 tokens cropped; CLIP-L pooled; guidance embedded (no classifier-free pass); flow Euler, shift 7; the causal 3-D VAE decoded in diffusers' temporal and spatial tiles; frames 1 + 4k, multiples of 16) | tiny pipeline; Q4_K_M below |
 | LTX-Video 0.9.5 and later (2B) | diffusers folder | **supported** (the timestep-conditioned decoder at decode timestep 0 (diffusers' default), residual upsamplers that halve the channels, static shift 1 without the terminal stretch) | tiny 0.9.5 pipeline; 0.9.5 below |
 | LTX-Video 13B (0.9.7 / 0.9.8, dev and distilled) as single files | transformer GGUF (QuantStack) or original-name safetensors, the stand-alone VAE file (`AuxiliaryRoles.Vae`), T5 from an LTX-Video diffusers folder (`AuxiliaryRoles.TextEncoder`) | **supported** (original names mapped as diffusers' single-file conversion; Lightricks' causal RoPE frame coordinates and masked T5, as diffusers' condition pipeline; distilled files (by name): the 8-step distilled schedule without guidance) | 0.9.8 distilled Q4_K_M below |
-| CogVideoX 2B, 5B (text-to-video) | diffusers folder (THUDM/CogVideoX-2b, -5b; the T5 tokenizer as a bare `spiece.model`) | **supported** (expert AdaLN over the 226 T5 rows and the 2×2 video patches, 2B sinusoidal 3-D positions, 5B 3-D RoPE; the causal VAE decoded in diffusers' batches of 2 latent frames; CogVideoX DDIM (default) and DPM-Solver on the SNR-shifted zero-terminal-SNR v-prediction schedule; multiples of 16, frames 1 + 4k) | tiny 2b / 5b pipelines; 2B and 5B below |
+| CogVideoX 2B, 5B (text-to-video) | diffusers folder (THUDM/CogVideoX-2b, -5b; the T5 tokenizer as a bare `spiece.model`); transformer-only single safetensors / GGUF in diffusers (Kijai's CogVideoX-comfy), ComfyUI-native or original SAT names with a CogVideoX folder as companion (`AuxiliaryRoles.TextEncoder` / `Vae`, #767; also for the I2V / 1.5 models below) | **supported** (expert AdaLN over the 226 T5 rows and the 2×2 video patches, 2B sinusoidal 3-D positions, 5B 3-D RoPE; the causal VAE decoded in diffusers' batches of 2 latent frames, in diffusers' spatial tiles when the full frame does not fit; CogVideoX DDIM (default) and DPM-Solver on the SNR-shifted zero-terminal-SNR v-prediction schedule; dynamic guidance; latent RGB previews; multiples of 16, frames 1 + 4k) | tiny 2b / 5b pipelines (also single files, tiles, dynamic guidance); 2B and 5B below |
 | Mochi 1 preview (10B, text-to-video) | diffusers folder (genmo/mochi-1-preview; plain f32 or the `bf16` variant files, the plain ones preferred when both are present) | **supported** (asymmetric joint-attention DiT over the masked T5-XXL rows (256) and 2×2 video patches with learned per-head RoPE, attention-pooled prompt conditioning; the strictly causal VAE decoded latent frame by latent frame; Euler on the linear-quadratic levels with inverted σ; multiples of 16, frames 1 + 6k) | tiny pipeline (CPU); real model pending (#824) |
 | CogVideoX-5b-I2V, CogVideoX 1.5 (5B text-to-video and I2V) (#765) | diffusers folder (THUDM/CogVideoX-5b-I2V, THUDM/CogVideoX1.5-5B, -5B-I2V) | **supported** (I2V: the start image's VAE latents (posterior mean) as latent frame 0 of 16 extra input channels, zeros after it; 5b-I2V's learned position table at 720×480 / 49 frames, the sinusoidal table at other frame counts, other sizes refused as in diffusers; 1.5: patches of 2 latent frames, odd latent frame counts denoised with one leading frame that is dropped before decoding, RoPE on the integer grid, 81 frames at 16 fps, 1360×768 by default; 1.5 I2V: the offset embedding of ofs 2, start-image latents divided by the scaling factor) | tiny 5b-i2v / 1.5 / 1.5-i2v pipelines; real checkpoints: #826 |
 | HunyuanVideo image-to-video, HunyuanVideo 1.5, LTX-Video 0.9.1 (noise-injecting decoder), LTX-Video image / video conditioning and the latent upsamplers | - | missing (LTX 0.9.1's decoder is rejected by name) | |
@@ -3612,6 +3656,34 @@ Design notes:
   space and time, up blocks as a per-frame linear and depth-to-space (time ×3, ×2, ×1; space ×2) — so `vae_decode_first` / `vae_decode_next`
   over one latent frame each equal diffusers' one-shot decode; both undo the latent normalization (z · std / scaling + mean) and the first
   drops the first 5 decoded frames (T latent frames give 6T − 5 frames).
+- CogVideoX extras (#767):
+  - Transformer-only files (`CogVideoXCheckpoint`): diffusers names (Kijai's CogVideoX-comfy single files; no prefix), ComfyUI's native
+    names (`blocks.N.q` / `attn_out` / `ff_proj`, `time_embedding_linear_1`) and the original SAT names (`transformer.layers.N.attention.query_key_value`
+    split in thirds, `mixins.adaln_layer.adaLN_modulations.N` regrouped from 12 chunks as diffusers' `convert_cogvideox_to_diffusers.py` does), each
+    also under `model.diffusion_model.`, as safetensors or GGUF (any ggml type), for every variant #765 added: the shapes give the width,
+    layers, channels (image-to-video: twice the output channels in), temporal patches (1.5: a Linear patch embedding), the offset embedding
+    and learned positions (a stored table, made f32; SAT stores the 2B's frozen sinusoidal table under the same name, kept only for
+    image-to-video). Heads, positions (2B sinusoidal / RoPE), the sample grid, scheduler (SNR shift 3 / 1) and defaults come from a companion
+    folder whose transformer has the same layout (`CogVideoXCompanionAdapter`), else from the release configs (1.0: 90 × 60 × 49, 1.5:
+    170 × 96 × 81 at 16 fps). Image-to-video files need an image-to-video folder's VAE (the encoder). There are no real CogVideoX GGUFs on the
+    Hub (2026-12): Kijai's `CogVideoX_GGUF` repository holds safetensors files with a custom Q4_0 packing (`*.Q4_0_qweight`, F8_E4M3 elsewhere),
+    which is not read; his CogVideoX-comfy bf16 single files (1.0 I2V, 1.5 T2V / I2V) are diffusers-named and load.
+  - Dynamic guidance (`VideoGenerationOptions.DynamicGuidance`, model default `VideoConfigKeys.DynamicGuidance`, off as in diffusers; CLI
+    `--dynamic-cfg`): the original (SAT) ramp 1 + s (1 − cos(π ((n − i) / n)^5)) / 2 over the step index i. diffusers' `use_dynamic_cfg` evaluates the
+    formula at the timestep t instead of i (`num_inference_steps - t.item()`), which makes the scale jump between 1 and 1 + s from step to step;
+    Sharplight does not reproduce that.
+  - Previews: [17, 3] latent RGB factors (16 channel rows and a bias row; `LatentPreview` takes an optional bias row) fitted by least squares on
+    the release VAE's encodings of 8 photos and 8 colour fields (tools/fit-cogvideox-latent-rgb.py; 0.083 RMS error on targets of 0.53 RMS in
+    [−1, 1]), divided by the VAE's scaling factor (2B 1.15258426, 5B 0.7). Before, no video model described latent colours, so Studio showed no
+    previews for any of them.
+  - Spatial decode tiles (`VideoGenerationOptions.TiledDecode`, CLI `--tiled-decode`): diffusers' `enable_tiling()` for the streamed decoder: tiles
+    of half the VAE's sample size (30 × 45 latent pixels at 720 × 480, strides 25 / 36, blends 40 / 72 pixels), each streamed over all chunks with
+    its own caches and graphs rebuilt per tile size (adapter dimension `VideoDiffusionGraphs.DecodeTileDimension`: only the VAE graphs at the
+    tile size, frames unclamped, since diffusers blends before clamping; clamped tiles cost 40 dB against its tiled output). Tiles of one size run
+    together and their graphs are released before the next size. By default the pipeline tiles only when the first chunk's estimate
+    (`VideoConfigKeys.DecodeBytesPerPixel`, 26 GB / (720 · 480 · 3) from #19's measurement) exceeds the memory the device has left, so the
+    32 GB / 96 GB GPUs keep the untiled decode their references were made with. The tile graphs' peak on a real GPU is not measured yet
+    (no GPU in #767's session; diffusers' own estimate is 4.5 GB in fp16 against 17.8 GB untiled).
 - Tokenizer fix: Hugging Face templates that start with the sequence (T5 / umT5 `$A </s>`) no longer add a BOS token when the
   tokenizer configuration names one.
 
@@ -3696,7 +3768,12 @@ tools/make-cogvideox-references.py, tools/make-tiny-mochi.py, tools/make-mochi-r
   streamed one latent frame per call against diffusers' one-shot decode (1.2e-6 relative RMS), and 4-step text-to-video with guidance 4.5
   and the empty negative prompt (every frame above 40 dB, frame 0 at 84.8 dB) on the CPU (Mac mini). Vulkan and the real 10B checkpoint are #824.
 - Decoder memory: the first 720×480 batch (3 latent frames → 9 frames) holds 26 GB of activations, a 1-frame batch 8.4 GB (CUDA); the
-  2-frame batches decode 8 frames. Spatial tiling for 24 GB GPUs is #767.
+  2-frame batches decode 8 frames. Spatial tiling (#767) decodes 30 × 45-latent tiles instead when that does not fit (see the design notes).
+- #767 on the tiny pipelines (tools/make-tiny-cogvideox-extras.py, `TinyCogVideoXTests`, CPU): the transformer from all four single files
+  (diffusers / ComfyUI / SAT safetensors, SAT F16 GGUF) of all five variants (2b, 5b, 5b-i2v, 1.5, 1.5-i2v) with the folder as companion
+  within 1e-4 (GGUF 3e-3) of diffusers; dynamic guidance
+  against the pipeline's DDIM loop with the SAT ramp and the tiled decode against `enable_tiling()` (48 × 40-pixel tiles: 2 × 3 per frame)
+  both 84-91 dB in every frame (the same as the untiled run); without the option the same folder decodes untiled on the CPU.
 - Speed and memory on the 32 GB GPU (Vulkan, `sharplight-generate-video`, 832×480, 33 frames = 9 latent frames, 20 UniPC steps
   with guidance, each run a new process: the conditioning time includes loading and compiling the umT5 encoder from the kernel
   cache): Wan 2.1 1.3B (f32 transformer) 4.2 s per step (both guidance passes), decode 19 s, peak 16.3 GB; Wan 2.2 TI2V-5B (f32
@@ -5209,7 +5286,7 @@ are on the CUDA provider; the llama.cpp reference is upstream HEAD 115deee (2026
 | 7 | LiquidAI/LFM3-Audio-2B-GGUF | any-to-any | 360k / 50 | GGUF `lfm3` | imports as text (the audio parts are not implemented, as LFM3-Omni in 23.2) |
 | 8 | incoai/Inkling-2-Mini-DFlash2 | drafter | 9k / 39 | HF `DFlash2DraftModel` (`qwen3`) | **fixed + verified** (#193): imports as a `dflash` draft model (`DflashHfMapping`), the `draft` source of Inkling-2-Mini (IQ4_NL, CUDA): greedy output with speculation equals the output without, 78.0 % of the drafts accepted |
 | 9 | eltokh7/inkling-2-mini-decision | decision | 511 / 111 | `inkling2_loop_text` | rejected: 693 `attn_res.*` tensors unmapped (a text-only Inkling export with another layout); not inspected further |
-| 10 | gustavecortal/PhiloLM, internlm/Sage-Interaction | text, omni | 1.5k, 435 | `philolm`, `minicpmo` | rejected: model_type not supported (MiniCPM-o: audio tower from the GGUF done in #171, its safetensors #780; vision + text safetensors import #773) |
+| 10 | gustavecortal/PhiloLM, internlm/Sage-Interaction | text, omni | 1.5k, 435 | `philolm`, `minicpmo` | rejected: model_type not supported (MiniCPM-o: audio tower from the GGUF done in #171, from its safetensors in #780; vision + text safetensors import #773) |
 | 11 | ai-sage/GigaAM-v4, GigaAM-Multilingual-v2 | speech to text | 1.8k / 50 | `gigaam` | GigaAM-v4 **verified** (CPU, Vulkan, CUDA) in section 40 (#195); Multilingual-v2 **verified** (CPU, Vulkan, CUDA) in section 40.1 (#270) |
 | 12 | tokenaii/Replica-Harf-EG / -SA | text to speech | 166k, 103k | `omnivoice` fine-tunes without `audio_tokenizer/`, TokenAI custom non-commercial licence | **fixed + verified** (EG; SA loads): the codec folder was missing (the omnivoice package takes the base model's); section 33.3. #194 |
 | 13 | Ekam/Libra-TTS, n4ze3m/tiny-voca, Zyphra/ZONOS3-Mini, KittenML/kitten-tts-2 | text to speech | | `libra-tts`, own formats, ONNX | rejected / not checked (as section 23.4) |
@@ -5740,8 +5817,8 @@ HF `deberta-v2` (DeBERTa-v2 / v3 and their fine-tunes) imports into the canonica
   `conv_norm`, keys `encoder.conv.kernel_size` / `encoder.conv.activation`. The encoder builds it after layer 0 from K gathers of the
   embedding rows at offsets −pad .. +pad within each packed sequence (rows outside it zeroed: the zero padding at a sequence's ends), one
   [T, H·K] matmul. Odd kernels with `conv_groups` 1 only (every published checkpoint).
-- **Not supported**: attention_head_size ≠ hidden / heads; even `conv_kernel_size` or `conv_groups` > 1. GLiNER (span / token heads on
-  DeBERTa-v3 backbones) is #771. microsoft/deberta-v2-xlarge's legacy (non-zip) `pytorch_model.bin` of 1.7 GB trips the 1 GiB pickle
+- **Not supported**: attention_head_size ≠ hidden / heads; even `conv_kernel_size` or `conv_groups` > 1. GLiNER (span heads on
+  DeBERTa-v3 backbones) is section 44. microsoft/deberta-v2-xlarge's legacy (non-zip) `pytorch_model.bin` of 1.7 GB trips the 1 GiB pickle
   limit (#772): convert it to safetensors (`torch.load` + `safetensors.torch.save_file`) until then.
 
 Verification (`DebertaTests`, references from `tests/Sharplight.Embeddings.Tests/Fixtures/make_deberta_reference.py`, transformers 5.24.1;
@@ -6045,22 +6122,36 @@ layout, so the mapping takes it too, untested here) as downloaded: `config.json`
   `models/vggt-track-reference-issue-448.tar.gz`, into `~/models/3d/VGGT-1B`).
 - **Open**: bundle adjustment / COLMAP export, the catalog entry (#230), Vulkan on an RTX 4090, tracking on Vulkan and in Studio's 3D page.
 
-## 43. 3D: Hunyuan3D 2.0 / 2mini shape generation (2026-11-30, issue #228)
+## 43. 3D: Hunyuan3D 2.0 / 2mini / 2mv / 2.1 shape generation (2026-11-30, issues #228, #457)
 
-`tencent/Hunyuan3D-2` and `tencent/Hunyuan3D-2mini` (image to uncoloured mesh; texture painting is out of scope) as released: a `hunyuan3d-dit-*`
-folder with `config.yaml` and one checkpoint holding the DiT, the ShapeVAE and the DINOv2 conditioner (`model.fp16.safetensors` or the pickle
-`model.fp16.ckpt`). **License**: the Tencent Hunyuan 3D 2.0 Community License does not apply in the European Union, the United Kingdom and South
+`tencent/Hunyuan3D-2`, `tencent/Hunyuan3D-2mini`, `tencent/Hunyuan3D-2mv` and `tencent/Hunyuan3D-2.1` (image to uncoloured mesh; texture painting is out
+of scope) as released: a `hunyuan3d-dit-*` folder with `config.yaml` and one checkpoint holding the DiT, the ShapeVAE and the DINOv2 conditioner
+(`model.fp16.safetensors` or the pickle `model.fp16.ckpt`; 2.1 ships only the pickle, and its `hunyuan3d-vae-v2-1` folder is not needed). **License**: the Tencent Hunyuan 3D 2.0 Community License does not apply in the European Union, the United Kingdom and South
 Korea; there is no catalog entry, and neither weights nor the authors' code are in this repository or the artifact store.
 
 | Model | Importer / adapter | Kind | Status | Verified |
 |---|---|---|---|---|
 | Hunyuan3D 2mini (0.6B), 2mini-turbo, 2.0 (1.1B) (DINOv2 ViT-g/14 with SwiGLU at 518 px, turbo at 1022 px → image tokens; a FLUX-style flow-matching DiT without positions over 512 / 3072 latent tokens (8 or 16 double, 16 or 32 single blocks); the ShapeVAE's 16-layer decoder; a cross-attention block that evaluates the occupancy logit at Fourier-embedded points) | `Hunyuan3DImporter` (Import.HuggingFace: the folder, its checkpoint, or a repository folder with one such folder), canonical `hunyuan3d` (`Hunyuan3DAdapter`) | 3d-generation | supported: `IMeshGenerator` (`ShapeDiffusionMeshGeneratorClient`, `Denoises = true`); options `Steps` (default 50, consistency-distilled models 5), `GuidanceScale` (5), `Seed`, `Resolution` (256, 8-768), `RemoveBackground`, `ForegroundRatio` (0.85); `.slm` round trip | per step, field and mesh against the authors' code (below); CUDA, Vulkan and CPU |
+| Hunyuan3D-2mv (1.1B; the 2.0 DiT and VAE, `DinoImageEncoderMV`: 1 to 4 views, front / left / back / right) | same; `MeshGeneratorCapabilities.MaxImages` 4, the views in `MeshGenerationRequest.Images` with `Sides` (`ObjectSide`) and per-view cut-outs `ForegroundAlphas`; the denoiser is built per view count (adapter dimension `views`) | 3d-generation | supported, as 2.0; `.slm` round trip (the package rebuilds the denoiser per view count) | as 2.0, on 3 views (#457; CUDA on an RTX PRO 4500) |
+| Hunyuan3D 2.1 (3.3B `HunYuanDiTPlain`: 21 blocks of self-attention, cross-attention and MLP, U-Net skips, top-2-of-8 MoE plus a shared expert in the last 6; DINOv2 ViT-L/14 with GELU MLPs at 518 px; 4096 latent tokens; the 2.0 ShapeVAE decoder) | same (`dit.type` `plain`) | 3d-generation | supported, as 2.0 | per step, field and mesh against the authors' hy3dshape code (#457; CUDA on an RTX PRO 4500) |
 
 - **Graphs.** `shape_condition` (patches → tokens), `shape_denoise` (velocity; run twice per step for classifier-free guidance, the unconditional run
   with a zero context; guidance-distilled models take `guidance` instead), `shape_decode` (latents → the point cross-attention's keys and values) and
   `shape_query` (32768 points per pass).
 - **A quirk the weights depend on**: the authors call `timestep_embedding(t, 256, self.time_factor)`, whose third parameter is `max_period`, so the
-  time and guidance frequencies run over a period of 1000 (not 10000), on t · 1000.
+  time and guidance frequencies run over a period of 1000 (not 10000), on t · 1000. 2.1 is different (#457): diffusers-style `Timesteps(2048)` with
+  max_period 10000, sin before cos, on t in [0, 1] itself (the pipeline divides by the training steps and nothing scales it back), then
+  Linear → GELU → Linear; the result is an extra first token beside the latents (dropped after the final norm), not a modulation.
+- **2mv** (#457): every view runs through the DINOv2 encoder on its own (1370 tokens), gets its side's 1-D sin-cos view embedding (MAE's
+  `get_1d_sincos_pos_embed_from_grid` over the hidden size, sin half first; front 0, left 1, back 2, right 3) added, and the views are concatenated
+  in side order (the authors' processor sorts them), so the denoiser's context is views · 1370 rows; the unconditional context is zeros of the same
+  length. Requests name each view's side (`MeshGenerationRequest.Sides`; null = front, left, back, right in order); a single-image request is the
+  front alone. The authors' tags "left" / "right" are the front turned 90 / 270 degrees clockwise.
+- **2.1** (#457): q / k / v (self-attention) and k / v (cross-attention) are concatenated and split per head (`view(1, -1, heads, 3 · head dim)`),
+  so head h takes the h-th group of 3 · 128 (2 · 128) columns of the concatenation, not the h-th head of each projection; the importer fuses the
+  projections (`attn1.qkv`, `attn2.kv`) and the graph splits like the ShapeVAE's `c_qkv`. Queries and keys are RMS-normed per head (eps 1e-6).
+  Blocks 11-20 first take `skip_norm(skip_linear([skip, x]))` with the outputs of blocks 9 … 0 (block 10 neither gives nor takes one). The MoE
+  gate is a softmax over 8 experts, top 2, weights not renormalized, plus a shared expert; it runs on the decoders' `MoeBlock` (MatMulId).
 - **Schedules.** σ runs from 0 (noise) to 1 (data). `FlowMatchEulerDiscreteScheduler` takes linspace(0, 1, steps), so its last step has length 0
   (skipped here); `ConsistencyFlowMatchEulerDiscreteScheduler` (turbo) takes every (`pcm_timesteps` / steps)-th distilled timestep.
 - **Turbo configuration**: `image_size` occurs twice (518 in the nested DINOv2 configuration, 1022 for the encoder; the outer one counts); the 37²
@@ -6086,15 +6177,69 @@ Korea; there is no catalog entry, and neither weights nor the authors' code are 
   | 2.0, 5 | CPU | 8.6e-5 | 1.4e-4 | 0.037 (0.075) | 2.1e-6 | |
   | 2.0, 5 | CUDA f32 | 4.4e-5 | 1.7e-4 | 0.045 (0.075) | 2.3e-6 | 11574 / 23196 (reference 11591 / 23282) |
   | 2.0, 5 | CUDA | 1.5e-3 | 3.7e-2 | 0.253 (0.075) | 2.9e-4 | 11574 / 23196 |
+  | 2mv, 3 views, 10 | CUDA f32 | 6.1e-6 | 4.2e-4 | 0.159 (0.167) | 5.7e-7 | 34836 / 69680 (reference 34838 / 69684) |
+  | 2mv, 3 views, 10 | CUDA | 2.9e-4 | 4.6e-2 | 0.246 (0.167) | 4.5e-5 | 34836 / 69680 |
+  | 2.1, 10 | CUDA f32 | 5.8e-6 | 3.7e-4 | 0.024 (0.035) | 5.5e-7 | 37302 / 74604 (reference 37302 / 74632) |
+  | 2.1, 10 | CUDA | 7.2e-4 | 1.6e-2 | 0.091 (0.035) | 3.9e-5 | 37304 / 74608 |
+
+  2mv and 2.1 (#457) were measured on an RTX PRO 4500 (Blackwell) with the authors' code in f32 on the same GPU (no TF32) as the reference; the 2mv
+  case is `assets/example_mv_images/1` (front, left, back) of the authors' repository, 2.1 `assets/demo.png`. 2mv on three views drifts as much under
+  1e-5 noise as the engine does, so its free-running bound is twice (default kernels three times) the authors' drift; the end-to-end meshes still
+  agree (chamfer 0.0016 / 0.0024 at a cell of 0.016, volume within 0.2 %; 2.1: 0.0004 / 0.0014).
 
   The sampler amplifies rounding by three to four orders of magnitude over a few guided steps (the authors' own f32 code drifts by the bracketed amount
   when the noise changes in the sixth digit), so free-running latents agree loosely with the default f16 kernels; the object is the same (2mini end to end:
   38498 vertices against 38638, chamfer 0.0017 at a cell of 0.016). Vertex counts differ in the last per mille where Lewiner's tables (scikit-image) and
   the classic ones resolve ambiguous cells differently.
-- **Timing** (RTX 4090, CUDA, 2mini, image to 256-cell mesh at 50 steps after loading): 3.5 s (Vulkan 3.6 s).
+- **Timing** (RTX 4090, CUDA, 2mini, image to 256-cell mesh at 50 steps after loading): 3.5 s (Vulkan 3.6 s). RTX PRO 4500, CUDA, 10 guided steps
+  (20 denoiser passes): 2.1 3.7 s, 2mv on three views 5.4 s (#457).
 - **References**: `tools/hunyuan3d-reference.py SRC MODEL_DIR IMAGE [OUT] [STEPS] [GUIDANCE] [RES]` (a checkout of github.com/Tencent-Hunyuan/Hunyuan3D-2; torch,
   transformers 4.46, diffusers, einops, opencv, scikit-image, trimesh) writes `sharplight-reference/` into the model folder; tests read
-  `~/models/3d/Hunyuan3D-2mini/hunyuan3d-dit-v2-mini[-turbo|-fast]` and `~/models/3d/Hunyuan3D-2/hunyuan3d-dit-v2-0`. `SHARPLIGHT_TEST_HUNYUAN3D_CPU=0` skips the CPU,
+  `~/models/3d/Hunyuan3D-2mini/hunyuan3d-dit-v2-mini[-turbo|-fast]`, `~/models/3d/Hunyuan3D-2/hunyuan3d-dit-v2-0`,
+  `~/models/3d/Hunyuan3D-2mv/hunyuan3d-dit-v2-mv` and `~/models/3d/Hunyuan3D-2.1/hunyuan3d-dit-v2-1`. For 2mv, IMAGE is `front=a.png,left=b.png,...`;
+  for 2.1, SRC is a checkout of github.com/Tencent-Hunyuan/Hunyuan3D-2.1 (its `hy3dshape`; also needs timm). 68a2a82ba96a has the venv
+  `~/venvs/hunyuan3d` (torch 2.14 cu130, transformers 4.49, diffusers 0.35; `HUNYUAN3D_CUDA=1` runs it in f32 on the GPU) and both checkouts in `~/src`. `SHARPLIGHT_TEST_HUNYUAN3D_CPU=0` skips the CPU,
   `=1` runs it for every model.
-- **Open**: Hunyuan3D-2mv and 2.1 (#457), the 2mini-fast / 2.0-turbo / 2.0-fast folders (same code, not run), the stand-alone turbo VAEs and FlashVDM's
-  top-k decoding, texture painting.
+- **Open**: the 2mini-fast / 2.0-turbo / 2.0-fast and 2mv-fast / 2mv-turbo folders (same code, not run), the stand-alone turbo VAEs and FlashVDM's
+  top-k decoding, texture painting (2.1's PBR paint model included).
+
+## 44. GLiNER zero-shot entity extraction (2026-12-02, issue #771)
+
+GLiNER models (the `gliner` package's span models: urchade/gliner_small-v2.1, -medium, -large, gliner_multi-v2.1 and fine-tunes with span mode
+`markerV0`) import with `GlinerImporter` (Import.HuggingFace, registered by `AddHuggingFaceImporter`): a folder with `gliner_config.json` and
+`pytorch_model.bin` / `model.safetensors` and no `config.json`. They become the canonical `encoder` with a head below `gliner.`
+(`GlinerSpanHead`) and the new `extract_entities` graph; the task is `IEntityExtractor` (kind `entity-extraction`, section 39's namespace).
+
+- **Backbone**: `token_rep_layer.bert_layer.model.*` goes through `DebertaV2HfMapping` (section 38) with `encoder_config` from
+  gliner_config.json (newer releases; its `architectures` / `id2label` are dropped) or the backbone's own config.json. The tokenizer is the
+  backbone's (`model_name`, e.g. microsoft/deberta-v3-small, spm.model only) unless the model folder has tokenizer files: the importer looks in
+  the model folder, `model_name` as a local path, a sibling folder named like the repository (`deberta-v3-small` or `microsoft--deberta-v3-small`)
+  and the Hugging Face hub cache. GLiNER's added tokens (`[FLERT]`, `<<ENT>>`, `<<SEP>>`) follow the vocabulary; their ids come from the
+  tokenizer when it has them, else `class_token_index` (+1), else the last two embedding rows (`gliner.entity_token_id`, `gliner.separator_token_id`).
+- **Graph** (`extract_entities`, one sequence per pass): the encoder's final rows, the optional projection to the head width, the rows of every
+  word's first token and of every type (`word_rows` [W], `type_rows` [64], fixed capacity, `WellKnown.ExtractEntitiesGraph`), the optional
+  bidirectional LSTM over the words (two `Lstm` ops, `bias_hh` added to the gates), the markerV0 span representation
+  `out(relu(start(w[i]) ‖ end(w[j])))` of every candidate span (`spans` [N, 2], N = W x max_width less those past the end), the prompt MLP on
+  the types and the dot products → logits [N, 64].
+- **Host** (`EntityExtractorClient`): GLiNER's prompt `[CLS] <<ENT>> type ... <<SEP>> words [SEP]`, every type and word tokenized on its own;
+  words from the whitespace splitter `\w+(?:[-_]\w+)*|\S` with Python's `\w` (letters, numbers, `_`; offsets are UTF-16 indices, GLiNER's
+  are code points); sigmoid scores; `greedy_search` (flat: no overlap; nested: overlap only by nesting; `MultiLabel`). Texts longer than
+  `max_len` words (384) or the token limit are read in consecutive word windows (GLiNER truncates).
+- **HTTP**: `POST /v1/classify/entities` (`model`, `input`, `labels`, `threshold`, `flat_ner`, `multi_label` → `entities`
+  `[{"label", "score", "text", "start", "end"}]`); hosted models need `task: entity-extraction`.
+- **Not supported yet**: token-level models (knowledgator gliner-multitask-*, `span_mode` `token_level`), bi-encoders (`labels_encoder`),
+  `fuse_layers`, post-fusion layers, other subtoken poolings and word splitters, more than one LSTM layer.
+
+Verification (`GlinerTests`, references from `tests/Sharplight.Embeddings.Tests/Fixtures/make_gliner_reference.py`, gliner 0.2.30 on
+transformers 5.22.2; models in `~/models/hf/gliner` with the backbone folders `deberta-v3-small` / `mdeberta-v3-base` beside them). Six
+cases (English, German, an empty result), prompt ids and word rows identical; logits of every candidate span and type, max error relative to the
+largest logit; `predict_entities` at thresholds 0.5 / 0.3, flat and nested: the same spans and labels, scores within 1e-4.
+
+| Model | CPU logits |
+|---|---|
+| tiny random (LSTM, projection 32 → 24, max_width 4; also as `.slm`) | 1.3e-6 |
+| tiny random (`embed_ent_token` false, no LSTM, no projection) | 4.1e-6 |
+| urchade/gliner_small-v2.1 | 1.2e-6 |
+| urchade/gliner_multi-v2.1 (mDeBERTa-v3-base) | 1.5e-5 |
+
+The GPU rows of the tests (Vulkan / `SHARPLIGHT_TEST_PROVIDER=cuda`) were not run (no GPU in the session); see the follow-up issue.

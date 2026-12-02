@@ -917,7 +917,7 @@ internal sealed class LatentDiffusionGenerator : IImageGenerator
 
         if (_controlNets == 0 && conditions.Count > 1)
         {
-            throw new NotSupportedException($"{_model.Definition.Name}'s ControlNet takes one control image; several conditions (multi-ControlNet) condition FLUX.1.");
+            throw new NotSupportedException($"{_model.Definition.Name}'s ControlNet takes one control image; several conditions (multi-ControlNet) condition FLUX.1 and SD3.");
         }
 
         if (_controlNets > 1 && conditions.Count > _controlNets)

@@ -175,6 +175,57 @@ public sealed class TwoStagePrecompilationTests
         }
     }
 
+    /// <summary>
+    /// Android has no Slang (#798): a load whose kernels a package holds (the binary-free SPIR-V code tier of a profile precompile) runs
+    /// without the compiler, and one without them fails with an error that says how to precompile.
+    /// </summary>
+    [Fact]
+    public async Task WithoutAKernelCompilerOnlyPrecompiledKernelsRun()
+    {
+        Gpu.RequireVulkan();
+        var (provider, info) = Device();
+        var portable = await PortableAsync(provider);
+        var expected = Run(provider.OpenDevice(info), new CompilationArtifacts(), out _);
+        var directory = Directory.CreateTempSubdirectory("sharplight-store-nokc-").FullName;
+        try
+        {
+            // An empty artifact store: nothing but the package may serve a kernel.
+            var options = new DeviceOptions { KernelCacheDirectory = directory };
+            Shaders.KernelCompiler.Override = false;
+            int before = Shaders.SlangCompiler.Statistics.Compiled;
+            var actual = Run(provider.OpenDevice(info, options), new CompilationArtifacts(Store(portable)), out _);
+            Assert.Equal(expected, actual);
+            Assert.Equal(0, Shaders.SlangCompiler.Statistics.Compiled - before);
+            Assert.Contains("no kernel compiler", provider.CheckAvailability().Reason, StringComparison.Ordinal);
+
+            var error = Assert.ThrowsAny<Exception>(() => Run(provider.OpenDevice(info, options), new CompilationArtifacts(), out _));
+            var missing = Innermost<Shaders.KernelCompilerUnavailableException>(error);
+            Assert.NotNull(missing);
+            Assert.Contains("--profile vulkan:android-", missing.Message, StringComparison.Ordinal);
+        }
+        finally
+        {
+            Shaders.KernelCompiler.Override = null;
+            Directory.Delete(directory, recursive: true);
+        }
+
+        Assert.DoesNotContain("kernel compiler", provider.CheckAvailability().Reason, StringComparison.Ordinal);
+    }
+
+    private static T? Innermost<T>(Exception? error)
+        where T : Exception
+    {
+        for (; error is not null; error = error is AggregateException a ? a.InnerExceptions[0] : error.InnerException)
+        {
+            if (error is T found)
+            {
+                return found;
+            }
+        }
+
+        return null;
+    }
+
     private static (VulkanProvider Provider, DeviceInfo Info) Device()
     {
         var provider = new VulkanProvider();

@@ -404,6 +404,47 @@ void split_rows_narrow(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, un
 #endif
 #endif
 
+#ifdef KERNEL_SPLIT_BLOCKS
+// Rows of f32 (row stride X_STRIDE elements) -> block-split rows (common.slang, SPLIT_BLOCK_ROW_BYTES; #429), for the steps whose
+// rows no producing GEMM wrote in that form. One thread per 8 values, the 4 threads of a 32-value block in consecutive lanes
+// (K % 32 == 0). Values and rounding equal the producers' (split_h1 per value, split_scale of the block's largest magnitude).
+struct SplitBlocksParams
+{
+    float* x;
+    uint8_t* y;
+    uint T;
+};
+
+[shader("compute")]
+[numthreads(256, 1, 1)]
+void split_blocks(uint3 dtid : SV_DispatchThreadID, uniform SplitBlocksParams p)
+{
+    uint lane = WaveGetLaneIndex();
+    uint64_t i = dtid.x;
+    uint64_t row = i / (K / 8), c = (i % (K / 8)) * 8;
+    bool live = row < p.T;
+    float v[8] = { 0, 0, 0, 0, 0, 0, 0, 0 };
+    if (live)
+    {
+        float* xr = p.x + row * X_STRIDE + c;
+        float4 a = ((float4*)xr)[0], b = ((float4*)xr)[1];
+        v[0] = a.x; v[1] = a.y; v[2] = a.z; v[3] = a.w; v[4] = b.x; v[5] = b.y; v[6] = b.z; v[7] = b.w;
+    }
+    float m = 0;
+    [ForceUnroll] for (uint e = 0; e < 8; e++) m = max(m, abs(v[e]));
+    m = max(m, WaveReadLaneAt(m, lane ^ 1));
+    m = max(m, WaveReadLaneAt(m, lane ^ 2));
+    if (!live) return;
+    float s = split_scale(m);
+    uint4 lo;
+    uint4 hi = split8_scaled(v, s, lo);
+    uint64_t yr = uint64_t(p.y) + row * SPLIT_BLOCK_ROW_BYTES(K);
+    *(uint4*)(yr + c * 2) = hi;
+    *(uint4*)(yr + (uint64_t(K) + c) * 2) = lo;
+    if (c % 32 == 0) *(float*)(yr + 4 * uint64_t(K) + (c / 32) * 4) = 1.0 / s;
+}
+#endif
+
 #ifdef KERNEL_SPLIT_STRIDED
 // A strided f32 matrix of R rows x K values (value (r, k) at x + r * SR + k * SKS) -> split f16 rows, the operands of the split-f16
 // GEMM for products of two activations (bmm, #464): with SPLIT_X the activation layout of split_rows (per row 2 * SPLIT_HALVES * K
