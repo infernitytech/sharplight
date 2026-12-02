@@ -5,7 +5,8 @@ namespace Sharplight.Runtime;
 /// compute units, shared memory, driver version), so they can build the <see cref="DeviceProfile"/> of a device that is not present.
 /// The profile is the same a live device of that model and driver exports with <see cref="IComputeDevice.CreateProfile"/>, so code
 /// precompiled for it (<see cref="IExecutionProvider.CompilePortableAsync"/>) is what that device's loads ask for. Providers whose code
-/// depends on the installed driver's own reports (Vulkan) do not implement it; export their profiles from a real device.
+/// depends on the installed driver's own reports describe only device classes where they can (Vulkan: the Android GPU classes);
+/// export the profiles of other devices from a real device.
 /// </summary>
 public interface IKnownDeviceCatalog
 {

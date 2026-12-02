@@ -64,8 +64,8 @@
             <WrapPanel Orientation="Horizontal" ItemSpacing="10" LineSpacing="6">
               <Button Classes="accent" Content="Generate" Command="{Binding RunCommand}" />
               <Button Content="Cancel" Command="{Binding CancelCommand}" IsVisible="{Binding IsGenerating}" />
-              <TextBlock Classes="caption" Text="{Binding RunHint}" VerticalAlignment="Center" />
-              <TextBlock Classes="caption" Text="{Binding ModelInfo}" VerticalAlignment="Center" />
+              <TextBlock Classes="caption" Text="{Binding RunHint}" VerticalAlignment="Center" TextWrapping="Wrap" />
+              <TextBlock Classes="caption" Text="{Binding ModelInfo}" VerticalAlignment="Center" TextWrapping="Wrap" />
             </WrapPanel>
           </StackPanel>
         </Border>

@@ -16,6 +16,9 @@ internal static class MimiGraph
     private const string PositionsInput = AudioCodecGraphs.PositionsInput;
     private const string SpansInput = AudioCodecGraphs.SpansInput;
 
+    /// <summary>The latent input of <see cref="BuildLatentDecoder"/>.</summary>
+    public const string LatentInput = "latent";
+
     /// <summary>Builds the encoder graph: <c>audio</c> [T, 1] to the per-codebook codes.</summary>
     /// <param name="p">The hyper-parameters.</param>
     /// <param name="weights">Finds a weight by name.</param>
@@ -107,6 +110,28 @@ internal static class MimiGraph
         }
 
         var latent = b.Add(Conv1x1(b, semantic!, "quantizer.semantic.output_proj.weight"), Conv1x1(b, acoustic!, "quantizer.acoustic.output_proj.weight"));
+        b.Output(AudioCodecGraphs.AudioOutput, DecodeLatent(b, p, latent));
+        return b.Build();
+    }
+
+    /// <summary>
+    /// Builds a decoder graph over continuous latents (Pocket TTS' Mimi, whose quantizer is only an output projection): <see cref="LatentInput"/> [T, latent width] through the
+    /// pointwise <c>quantizer.output_proj.weight</c> and the decoder of <see cref="BuildDecoder"/> to <c>audio</c> [T · samples per frame, 1].
+    /// </summary>
+    /// <param name="p">The hyper-parameters.</param>
+    /// <param name="latentWidth">The width of a latent frame.</param>
+    /// <param name="weights">Finds a weight by name.</param>
+    public static ComputeGraph BuildLatentDecoder(MimiParameters p, int latentWidth, Func<string, WeightInfo?> weights)
+    {
+        var b = new GraphBuilder(AudioCodecGraphs.DecodeGraph, weights);
+        var latent = b.Input(LatentInput, InputRole.Other, DataType.F32, new Shape(Dim.Sym(WellKnown.TokenSymbol), latentWidth));
+        b.Output(AudioCodecGraphs.AudioOutput, DecodeLatent(b, p, Conv1x1(b, latent, "quantizer.output_proj.weight")));
+        return b.Build();
+    }
+
+    // The decoder from the latent at the frame rate (width = the transformers'): upsampling, decoder transformer, SEANet decoder.
+    private static Value DecodeLatent(GraphBuilder b, MimiParameters p, Value latent)
+    {
         long stride = p.LatentStride;
         var x = b.Emit1("ConvTranspose1d", [latent, b.Weight("upsample.weight")],
             Attributes.From(("stride", stride), ("crop_left", 0L), ("crop_right", stride), ("groups", (long)p.Hidden)));
@@ -128,14 +153,12 @@ internal static class MimiGraph
             }
         }
 
-        x = Conv(b, b.Unary("Elu", x), $"decoder.layers.{layer + 1}", p.LastKernelSize);
-        b.Output(AudioCodecGraphs.AudioOutput, x);
-        return b.Build();
+        return Conv(b, b.Unary("Elu", x), $"decoder.layers.{layer + 1}", p.LastKernelSize);
     }
 
     private static Value Transformer(GraphBuilder b, MimiParameters p, Value x, string prefix, Value positions, Value spans)
     {
-        var rope = Attributes.From(("dims", (long)p.HeadDim), ("base", p.RopeBase), ("style", "neox"));
+        var rope = Attributes.From(("dims", (long)p.HeadDim), ("base", p.RopeBase), ("style", p.RopeStyle));
         var attention = Attributes.From(("scale", 1f / MathF.Sqrt(p.HeadDim)), ("causal", true), ("window", (long)p.Window));
         for (int il = 0; il < p.Layers; il++)
         {

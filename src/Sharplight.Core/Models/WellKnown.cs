@@ -230,6 +230,18 @@ public static class WellKnown
     /// target features of the last committed position.
     /// </summary>
     public const string DraftMarkovHead = "draft_markov_head";
+    /// <summary>
+    /// A DSpark block drafter whose pending-token row is itself a prediction slot (bool property; absent: false; llama.cpp
+    /// <c>sample_from_anchor</c>, SpecForge / DFlash-lineage exports): a block of n rows (the pending token and n − 1 mask rows) drafts n tokens,
+    /// row i the token after row i's position, and the Markov chain starts at the pending row. Without it row 0 only carries the pending token
+    /// and row i ≥ 1 drafts the token at its own position.
+    /// </summary>
+    public const string DraftSampleFromAnchor = "draft_sample_from_anchor";
+    /// <summary>
+    /// A DSpark block drafter with a confidence head (bool property; absent: false): its logits rows carry a second column, the predicted
+    /// probability that the row's draft is accepted, which <see cref="Llm.Serving.Speculative.BlockDraftSpeculator.MinConfidence"/> cuts drafts at.
+    /// </summary>
+    public const string DraftConfidence = "draft_confidence";
     /// <summary>Symbol of the sequence count of a packed-sequence graph (rows of <see cref="InputRole.SequenceSpans"/>).</summary>
     public const string SequenceSymbol = "B";
 

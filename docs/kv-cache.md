@@ -166,7 +166,8 @@ Host side:
 
 - `KvBlockPool` (free stack + reference counts) inside `MultiSequenceDecoder`. A step grows each slot's block list to cover
   its new rows; `Reset` releases a slot's blocks; `Truncate` releases whole blocks past the cut (a cut inside a block still
-  shared with another slot rounds down to the block start, and the engine re-feeds the difference).
+  shared with another slot rounds down to the block start, and the engine re-feeds the difference; since #743 it keeps the block and
+  copies it on the next write where the device copies rows, see 2.6).
 - `IBatchDecoder` gains `KvBlockSize`, `KvBlocksTotal`, `KvBlocksFree`, `KvBlocksNeeded(slot, tokens)`,
   `KvBlocksReleasable(slot)` and `ShareKvPrefix(slot, source, tokens)`; defaults keep non-paged decoders unchanged.
 - `InferenceEngine`:
@@ -296,8 +297,12 @@ Block pool (`KvBlockPool`, `KvBlockCache`):
   content kept) in the order they were released. A sequence releases its blocks last first, so its tail is evicted before its prefix,
   and a system prompt shared by many sequences is released last. `Allocate` takes the head and, for a cached block, drops its hash
   (an eviction). Attaching a cached block takes it out of the queue.
-- A block is published (named) only when it is full; a published or shared block is never written again (a truncation into one drops
-  the whole block, as for shared blocks in 2.5). A duplicate (the same content computed twice) stays private.
+- A block is published (named) only when it is full; a published or shared block is never written again. A truncation into one keeps
+  it where the device copies KV rows (`KvBlockCache.CanCopyTail`): the slot's next write first copies the kept rows into a private block
+  (`Unshare`, the copy-on-write of forks; `Needed` / `WindowNeeded` count that block), and the published block stays cached. So the same
+  prompt sent again after its reply reuses all but its last token from the slot, also when its end lies inside a full block (#743:
+  Gemma 3 1B with a 112-token prompt reused 96 tokens before, 111 now). Without row copies the whole block is dropped. A duplicate (the
+  same content computed twice) stays private.
 - Idle slots keep their contexts as before; evicting one (for blocks) now only moves its blocks to the cached end of the queue.
 
 Engine (`InferenceEngine`):
@@ -538,7 +543,21 @@ used (only the table and the cache's row count differ), so CPU, Vulkan, CUDA and
   crossed the window (183 preemptions for 8 × (512 + 1024), 60.6 tok/s); now n run at a time, 0 preemptions, 80.1 tok/s like a 2-slot
   decoder. The window-pool branch of `EnsureKvBlocksForDecode` stays as a safety net (forks, speculative drafts).
 - `DeviceFeatures.WindowKv` = `window_kv` (`LlmLoadOptions.DisabledFeatures`, `SHARPLIGHT_DISABLE_FEATURES=window_kv`) turns it off.
-- Single-sequence sessions (`LlmModel.CreateSession`: the CLI, Studio, one-slot serving): when the decode graph has window-sized caches,
+- One-slot serving (#714): hosts (`LlmChatModelLoader`: `serve --slots 1`, Studio, the CLI's chat REPL, the C API) run a one-slot engine on a
+  one-slot multi-sequence decoder (`CreateBatchDecoder(..., singleSlotSession: false)`, paged pool of one context; `EstimateFootprint`'s
+  internal overload with the same flag), not on a `SessionBatchDecoder`, unless prefix caching is off (`EngineOptions.PrefixCache`) — the
+  session can only continue its whole context (prompt and reply), so a shared system prompt, the same prompt again or a template that drops
+  the last turn's thinking was prefilled from scratch every time (Gemma 4 12B on an M6: 15-16 s TTFT for every request). `PrecompileOptions.Slots`
+  = 1 compiles that decoder too. Library callers of the public `CreateBatchDecoder(1)` still get the session (tests use it as the reference).
+- Kept windows (#714): the window pool evicts plain cached blocks least recently released first, so the window blocks before a shared
+  prefix's end, which leave a slot's window early, were gone after a reply longer than the window plus the pool's spare step rows. The
+  engine marks the window blocks of block boundaries a later prompt is likely to continue from (`IBatchDecoder.KeepKvWindow`): the end of
+  the prefix a prompt shares with known contexts (`SharedBlocks`), the end of the prefix it reused or attached, and its own last two full
+  blocks (a conversation's next turn), once the slot reaches them (`EngineSequence.WindowKeeps`). Marked blocks wait in a second free queue
+  of the window pool (`KvBlockPool.Keep`) that is evicted only when the first is empty, so they cost no memory and change no gauge. The first
+  request that diverges after a long reply still recomputes the shared prefix (nothing marked it yet); the following ones attach it
+  (`WindowKvCacheTests.OneSlot_SharedPrefix_*`).
+- Single-sequence sessions (`LlmModel.CreateSession`: the CLI's one-shot runs; hosts with prefix caching off): when the decode graph has window-sized caches,
   the session compiles the one-slot paged form of the graph (`SessionKvLayout`) with fixed block tables: the full caches map position p to
   row p (identity table over the context's blocks), the window caches map block b to block b mod R of a ring of R blocks,
   R = ceil((window + rows per pass − 1) / block) + 1, every position one pass reads or writes (the window before its first row and its

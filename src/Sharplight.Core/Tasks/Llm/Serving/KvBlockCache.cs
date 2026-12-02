@@ -150,7 +150,7 @@ internal sealed class KvBlockCache
 
     /// <summary>
     /// Copy-on-write: before a slot of <paramref name="length"/> tokens appends to its partly filled last block while another slot
-    /// holds that block too, the block's rows are copied into a free block that replaces it in this slot. Returns false when the
+    /// holds that block too, or while the block is published (a truncation kept it, see <see cref="Truncate"/>), the block's rows are copied into a free block that replaces it in this slot. Returns false when the
     /// copy failed (the device cannot copy), leaving the slot as it was.
     /// </summary>
     /// <exception cref="InvalidOperationException">The pool has no free block.</exception>
@@ -183,13 +183,26 @@ internal sealed class KvBlockCache
         return true;
     }
 
-    /// <summary>Whether the slot's context ends inside a block that another slot also holds.</summary>
+    /// <summary>
+    /// Whether the slot's context ends inside a block that another slot also holds or that is published (kept by a truncation into it,
+    /// <see cref="Truncate"/>): the slot's next write copies it first.
+    /// </summary>
     private bool SharesTail(int slot, int length)
     {
         var list = _blocks[slot];
         int k = length / BlockSize;
-        return length % BlockSize != 0 && k < list.Count && _pool.RefCount(list[k]) > 1;
+        return length % BlockSize != 0 && k < list.Count && (_pool.RefCount(list[k]) > 1 || _pool.IsPublished(list[k]));
     }
+
+    /// <summary>Whether the slot's logical block <paramref name="index"/> is held by it alone and unpublished (its rows may be written).</summary>
+    public bool IsPrivate(int slot, int index)
+    {
+        int b = _blocks[slot][index];
+        return _pool.RefCount(b) == 1 && !_pool.IsPublished(b);
+    }
+
+    /// <summary>Whether a truncation inside a shared or published block keeps it (copy-on-write): the device copies rows of every pool.</summary>
+    public bool CanCopyTail => _copyKv is not null && _window is not { CanCopy: false };
 
     /// <summary>Blocks that become free when the slot is reset (those no other slot holds).</summary>
     public int Releasable(int slot)
@@ -238,14 +251,17 @@ internal sealed class KvBlockCache
     }
 
     /// <summary>
-    /// Truncates a slot to <paramref name="length"/> tokens and returns the length kept: a cut inside a block that another slot
-    /// holds or that is published (its rows are shared content) drops that whole block, so shared rows are never rewritten.
+    /// Truncates a slot to <paramref name="length"/> tokens and returns the length kept. A cut inside a block that another slot holds
+    /// or that is published (its rows are shared content) keeps that block when the device copies rows (<see cref="CanCopyTail"/>): the
+    /// slot's next write copies the kept rows into a private block first (<see cref="Unshare"/>), so shared rows are never rewritten and a
+    /// repeated prompt whose end lies inside a published block reuses all but its last token (#743). Without row copies the whole
+    /// block is dropped (the context ends at its start).
     /// </summary>
     public int Truncate(int slot, int length)
     {
         var list = _blocks[slot];
         int keep = BlocksFor(length);
-        if (length % BlockSize != 0 && keep <= list.Count)
+        if (length % BlockSize != 0 && keep <= list.Count && !CanCopyTail)
         {
             int b = list[keep - 1];
             if (_pool.RefCount(b) > 1 || _pool.IsPublished(b))
@@ -379,6 +395,12 @@ internal sealed class KvBlockCache
 
         _window?.Publish(slot, first, hashes);
     }
+
+    /// <summary>
+    /// Keeps the window blocks a continuation of the slot at a block boundary in [<paramref name="from"/>, <paramref name="to"/>] reads cached
+    /// longest (<see cref="KvWindowBlocks.Keep"/>; no-op without window-sized caches).
+    /// </summary>
+    public void KeepWindow(int slot, long from, long to) => _window?.Keep(slot, from, to);
 
     /// <summary>Forgets all published content: no block is found by its hash any more and no state snapshot is restored.</summary>
     public void DropPublished()

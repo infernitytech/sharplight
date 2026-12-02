@@ -22,6 +22,7 @@ public sealed class SpeechRealModelTests
     private static readonly string s_vocoder = Path.Combine(s_home, "models/tts/wavtokenizer/WavTokenizer-Large-75-F16.gguf");
 
     private static readonly string s_kokoro = Path.Combine(s_home, "models/tts/kokoro");
+    private static readonly string s_pocketTts = Path.Combine(s_home, "models/tts/pocket-tts");
 
     private static LoadSettings Settings(EngineModelRuntime runtime) => new() { DeviceId = runtime.Devices[0].Id, ContextLength = 2048, BatchTokens = 256 };
 
@@ -154,6 +155,38 @@ public sealed class SpeechRealModelTests
         Assert.True(audio.Duration.TotalSeconds > 2, $"{audio.Duration.TotalSeconds:0.0} s of audio");
         Assert.Contains(audio.Samples.ToArray(), sample => MathF.Abs(sample) > 0.05f);
         await runtime.UnloadAsync("kokoro");
+    }
+
+    [Fact]
+    public async Task SpeakPage_RunsARealPocketTtsModel_WithAPredefinedVoice()
+    {
+        Assert.SkipUnless(File.Exists(Path.Combine(s_pocketTts, "languages", "english", "model.safetensors")), "Pocket TTS (kyutai/pocket-tts-without-voice-cloning) not found");
+        using var fakes = new TestServices();
+        using var runtime = new EngineModelRuntime(EngineServices.From(TestHost.Services), () => new ResidencySettings());
+        Assert.SkipWhen(runtime.Devices.Count == 0, "no compute device");
+        var services = fakes.Services with { Runtime = runtime };
+        var ct = TestContext.Current.CancellationToken;
+
+        Assert.Equal(ModelKinds.SpeechSynthesis, ModelInspector.Inspect(s_pocketTts).Kind);
+        var model = await runtime.LoadAsync(new ModelLoadRequest("pocket-tts", s_pocketTts, Settings(runtime), [], Kind: ModelKinds.SpeechSynthesis), null, ct);
+        Assert.Equal(ModelKinds.SpeechSynthesis, model.Kind);
+
+        var page = new SpeakPageViewModel(services, new Fakes.FakeNavigator());
+        await page.ActivateAsync();
+        await page.RefreshVoicesAsync(model);
+        page.Panel.Apply(new Dictionary<string, string> { ["voice"] = "marius" });
+        page.InputText = "Hello world. This is Sharplight speaking.";
+        page.RunCommand.Execute(null);
+        var item = page.Queue.Items.Single();
+        await item.Completion.WaitAsync(TimeSpan.FromMinutes(5), ct);
+
+        Assert.True(item.Status == RunStatus.Completed, item.StatusText);
+        var output = Assert.Single(page.Gallery.Items);
+        var audio = WavFile.Read(output.Files[0].Path);
+        Assert.Equal(24000, audio.SampleRate);
+        Assert.True(audio.Duration.TotalSeconds > 1.5, $"{audio.Duration.TotalSeconds:0.0} s of audio");
+        Assert.Contains(audio.Samples.ToArray(), sample => MathF.Abs(sample) > 0.05f);
+        await runtime.UnloadAsync("pocket-tts");
     }
 
     [Fact]

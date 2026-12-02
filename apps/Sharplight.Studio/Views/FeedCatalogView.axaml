@@ -21,7 +21,7 @@
             </DataTemplate>
           </ComboBox.ItemTemplate>
         </ComboBox>
-        <TextBox x:Name="FeedQuery" Text="{Binding Query}" PlaceholderText="Filter feed packages, e.g. qwen, whisper, vad">
+        <TextBox x:Name="FeedQuery" Text="{Binding Query}" PlaceholderText="Filter, e.g. qwen, whisper" ToolTip.Tip="Filter the feed packages by name, for example qwen, whisper or vad">
           <TextBox.InnerLeftContent>
             <Path Classes="icon" Data="{StaticResource IconSearch}" Width="14" Height="14" Margin="10,0,0,0" />
           </TextBox.InnerLeftContent>

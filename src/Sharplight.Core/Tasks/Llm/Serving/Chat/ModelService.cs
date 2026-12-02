@@ -270,6 +270,7 @@ public sealed class ModelService
             StartsInReasoning = prompt.StartsInReasoning,
             ReasoningStart = _reasoning.Start,
             ReasoningEnd = _reasoning.End,
+            ToolCallsEndReasoning = _reasoning.EndsAtToolCall,
             Harmony = _harmony,
         };
         return Start(template, r.N, () => new ChatOutputParser(parserOptions), cancellationToken);
@@ -464,15 +465,21 @@ public sealed class ModelService
             var body = forced && calls is not null ? calls
                 : calls is not null ? GrammarExpr.Choice(format!.AddTo(b), calls)
                 : format!.AddTo(b);
+            // Gemma 4 may start a call before it closes its thought channel (#703): the reasoning then ends at the end marker or at the
+            // call's start marker, whichever comes first.
+            GrammarExpr Reasoning(GrammarExpr afterEnd) =>
+                calls is not null && _reasoning.EndsAtToolCall && callFormat!.StartMarker is { } start && start != _reasoning.End
+                    ? b.UntilAny([(_reasoning.End, afterEnd), (start, ToolCallGrammar.Calls(b, callFormat, tools, afterStartMarker: true)!)])
+                    : GrammarExpr.Seq(b.Until(_reasoning.End), afterEnd);
+            var afterReasoning = GrammarExpr.Seq(JsonSchemaCompiler.Whitespace(), body);
             if (prompt.StartsInReasoning)
             {
-                return GrammarExpr.Seq(b.Until(_reasoning.End), JsonSchemaCompiler.Whitespace(), body);
+                return Reasoning(afterReasoning);
             }
 
             if (_reasoningTemplate)
             {
-                var think = GrammarExpr.Seq(GrammarExpr.Literal(_reasoning.Start), b.Until(_reasoning.End), JsonSchemaCompiler.Whitespace());
-                return GrammarExpr.Seq(GrammarExpr.Optional(think), body);
+                return GrammarExpr.Choice(body, GrammarExpr.Seq(GrammarExpr.Literal(_reasoning.Start), Reasoning(afterReasoning)));
             }
 
             return body;

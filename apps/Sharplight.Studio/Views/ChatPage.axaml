@@ -382,18 +382,20 @@
               </ComboBox.ItemTemplate>
             </ComboBox>
           </StackPanel>
-          <views:SliderRow Label="Temperature" Minimum="0" Maximum="2" SmallChange="0.05" Value="{Binding Temperature}" Format="0.00" />
-          <views:SliderRow Label="Top P" Minimum="0" Maximum="1" SmallChange="0.01" Value="{Binding TopP}" Format="0.00" />
-          <views:SliderRow Label="Top K" Minimum="0" Maximum="200" SmallChange="1" Value="{Binding TopK}" Format="0" />
-          <views:SliderRow Label="Min P" Minimum="0" Maximum="1" SmallChange="0.01" Value="{Binding MinP}" Format="0.00" />
-          <views:SliderRow Label="Repetition penalty" Minimum="1" Maximum="2" SmallChange="0.01" Value="{Binding RepetitionPenalty}" Format="0.00" />
+          <views:SliderRow Label="Temperature" ToolTip.Tip="Higher values give more varied answers, lower values more predictable ones; 0 always picks the most likely word" Minimum="0" Maximum="2" SmallChange="0.05" Value="{Binding Temperature}" Format="0.00" />
+          <views:SliderRow Label="Top P" ToolTip.Tip="Samples only from the most likely words whose probabilities add up to this share; 1 turns it off" Minimum="0" Maximum="1" SmallChange="0.01" Value="{Binding TopP}" Format="0.00" />
+          <views:SliderRow Label="Top K" ToolTip.Tip="Samples only from this many of the most likely words; 0 turns it off" Minimum="0" Maximum="200" SmallChange="1" Value="{Binding TopK}" Format="0" />
+          <views:SliderRow Label="Min P" ToolTip.Tip="Drops words less likely than this share of the most likely one; 0 turns it off" Minimum="0" Maximum="1" SmallChange="0.01" Value="{Binding MinP}" Format="0.00" />
+          <views:SliderRow Label="Repetition penalty" ToolTip.Tip="Makes words that already appeared less likely; 1 turns it off" Minimum="1" Maximum="2" SmallChange="0.01" Value="{Binding RepetitionPenalty}" Format="0.00" />
           <StackPanel>
-            <TextBlock Classes="label" Text="Max answer tokens (0 = until the context is full)" />
-            <NumericUpDown Value="{Binding MaxTokens}" Minimum="0" Maximum="131072" Increment="256" FormatString="0" />
+            <TextBlock Classes="label" Text="Max answer tokens" />
+            <NumericUpDown Value="{Binding MaxTokens}" Minimum="0" Maximum="131072" Increment="256" FormatString="0"
+                           ToolTip.Tip="0 lets the answer run until the context is full" />
+            <TextBlock Classes="caption" Text="0 = until the context is full" TextWrapping="Wrap" Margin="0,4,0,0" />
           </StackPanel>
           <StackPanel>
-            <TextBlock Classes="label" Text="Seed (empty = random)" />
-            <TextBox Text="{Binding SeedText}" />
+            <TextBlock Classes="label" Text="Seed" />
+            <TextBox Text="{Binding SeedText}" PlaceholderText="Random" ToolTip.Tip="A fixed seed repeats the same answer for the same question; leave empty for a new one each time" />
           </StackPanel>
           <ToggleSwitch Content="Thinking" IsChecked="{Binding EnableThinking}" IsVisible="{Binding SupportsThinking}" />
           <Border Classes="divider" />

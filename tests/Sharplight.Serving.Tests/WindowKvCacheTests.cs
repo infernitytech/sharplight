@@ -295,6 +295,78 @@ public sealed class WindowKvCacheTests
     }
 
     [Fact]
+    public async Task OneSlot_SharedPrefix_StaysAttachableAfterLongReplies()
+    {
+        // #714 (Gemma 4, --slots 1): requests sharing a system prompt longer than the window, each with a user part and reply far longer than
+        // the window. The window blocks at the end of the shared prefix leave the slot's window early and plain LRU evicts them before the
+        // next request; the engine keeps the window blocks of a prefix it saw shared (and of prompt ends) cached longest.
+        int pool = PoolFor(1, 64, margin: 0);
+        var d = new FakeBatchDecoder(1, kvBlockSize: BlockSize, kvBlocks: 512, maxBatchTokens: 64, kvWindow: Window, windowMargin: 0, windowPoolBlocks: pool);
+        d.Script(Loop, loop: true);
+        using var e = new InferenceEngine(d, new FakeTokenizer(), new EngineOptions { PrefillChunk = 16 });
+        string system = new('s', 64);
+        var first = await e.Submit(Req(system + new string('a', 40), max: 40)).CompleteAsync();
+        var second = await e.Submit(Req(system + new string('b', 40), max: 40)).CompleteAsync();
+        var third = await e.Submit(Req(system + new string('c', 40), max: 40)).CompleteAsync();
+        var repeat = await e.Submit(Req(system + new string('c', 40), max: 40)).CompleteAsync();
+        Assert.All(new[] { first, second, third, repeat }, r => Assert.Equal(Looped(40), r.Text));
+        Assert.Equal(pool, d.KvWindowBlocksTotal);
+        Assert.True(d.PeakWindowBlocksHeld <= pool, $"window blocks held: {d.PeakWindowBlocksHeld} of {pool}");
+        // The second request learns that the system prompt is shared (the slot's context had it); from the third on it is attached.
+        Assert.True(third.Usage.CachedTokens >= 64, $"third: cached {third.Usage.CachedTokens}");
+        // The same prompt again attaches up to its end (its last two full blocks are kept).
+        Assert.True(repeat.Usage.CachedTokens >= 64 + 40 - 2 * BlockSize, $"repeat: cached {repeat.Usage.CachedTokens}");
+    }
+
+    [Fact]
+    public async Task OneSlot_SharedPrefix_ReusedWhileTheWindowIsHeld()
+    {
+        // The repro of #714 with short replies: the slot itself still holds the window at the end of the shared prefix, so every later
+        // request reuses it by truncation.
+        var d = new FakeBatchDecoder(1, kvBlockSize: BlockSize, kvBlocks: 512, maxBatchTokens: 64, kvWindow: Window, windowMargin: 0,
+            windowPoolBlocks: PoolFor(1, 64, margin: 0));
+        d.Script("0");
+        using var e = new InferenceEngine(d, new FakeTokenizer());
+        string system = new('s', 64);
+        var rs = new List<GenerationResult>();
+        foreach (char c in "abcabc")
+        {
+            rs.Add(await e.Submit(Req(system + c, max: 1)).CompleteAsync());
+        }
+
+        Assert.All(rs, r => Assert.Equal("0", r.Text));
+        Assert.All(rs.Skip(1), r => Assert.True(r.Usage.CachedTokens >= 64, $"cached {r.Usage.CachedTokens}"));
+    }
+
+    [Fact]
+    public void KeptBlocks_AreEvictedAfterOtherCachedBlocks()
+    {
+        var pool = new KvBlockPool(4);
+        int[] b = [pool.Allocate(), pool.Allocate(), pool.Allocate(), pool.Allocate()];
+        for (int i = 0; i < 4; i++)
+        {
+            pool.Publish(b[i], (UInt128)(100 + i));
+        }
+
+        pool.Keep(b[0]);
+        foreach (int x in b)
+        {
+            pool.Release(x);                       // b0 released first, but kept
+        }
+
+        pool.Keep(b[1]);                           // marked while free: moves behind the unmarked ones
+        Assert.Equal(4, pool.Cached);
+        Assert.Equal(b[2], pool.Allocate());
+        Assert.Equal(b[3], pool.Allocate());
+        Assert.Equal(b[0], pool.Allocate());       // kept ones last, least recently released first
+        Assert.True(pool.TryFind(101, out int found) && found == b[1] && pool.IsKept(b[1]));
+        pool.Retain(b[1]);
+        pool.Release(b[1]);
+        Assert.Equal(b[1], pool.Allocate());
+        Assert.False(pool.IsKept(b[1]));           // its content (and mark) went with the eviction
+    }
+
+    [Fact]
     public void Gauges_CountTheTrimAndCopyOnWrite()
     {
         var window = new KvWindowBlocks(2, 4, 16, 16, window: 6, margin: 0, copyKv: (_, _, _) => true);
@@ -336,5 +408,52 @@ public sealed class WindowKvCacheTests
         kv.Release(0, 0);
         window.Grow(1, 64);                              // takes every free window block, evicting the cached ones
         Assert.Equal(0, kv.Find([10, 11, 12, 13, 14, 15], out _));
+    }
+
+    [Fact]
+    public void Truncation_IntoAPublishedBlock_KeepsItAndCopiesOnWrite()
+    {
+        int copies = 0;
+        var window = new KvWindowBlocks(1, 4, 16, 16, window: 64, margin: 0, copyKv: (_, _, n) => { copies += n; return true; });
+        var kv = new KvBlockCache(1, 4, 16, 16, copyKv: (_, _, n) => { copies += n; return true; }, window: window);
+        kv.Grow(0, 30);
+        kv.Publish(0, 0, [10, 11, 12, 13, 14, 15, 16]);
+        Assert.Equal(23, kv.Truncate(0, 23));           // inside the published block 5: kept (#743)
+        int published = kv.Blocks(0)[5];
+        Assert.False(kv.IsPrivate(0, 5));
+        Assert.Equal(1, kv.Needed(0, 23, 1));           // its copy
+        Assert.Equal(1, kv.WindowNeeded(0, 23, 1));
+        Assert.True(kv.Unshare(0, 23));
+        Assert.Equal(6, copies);                        // 3 rows of each pool
+        Assert.NotEqual(published, kv.Blocks(0)[5]);
+        Assert.True(kv.IsPrivate(0, 5));
+        Assert.Equal(6, kv.Find([10, 11, 12, 13, 14, 15], out _));   // the published block stays cached
+
+        // A device that cannot copy drops the block, as before.
+        var plain = new KvBlockCache(1, 4, 16, 16);
+        plain.Grow(0, 30);
+        plain.Publish(0, 0, [10, 11, 12, 13, 14, 15, 16]);
+        Assert.Equal(20, plain.Truncate(0, 23));
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(64)]
+    public async Task RepeatedPrompt_EndingInsideAPublishedBlock_ReusesAllButItsLastToken(int window)
+    {
+        // #743: a prompt of a whole number of blocks, sent again after its reply, reuses its first n - 1 tokens from the slot, not only
+        // the whole blocks before them (Gemma 3 1B in the C API smoke test: 96 instead of 111 of 112).
+        var d = new FakeBatchDecoder(2, kvBlockSize: BlockSize, kvBlocks: 64, kvWindow: window);
+        d.Script("0123456789");
+        using var e = new InferenceEngine(d, new FakeTokenizer());
+        string prompt = new('p', 31);   // 32 tokens with the marker
+        var first = await e.Submit(Req(prompt)).CompleteAsync();
+        Assert.Equal(0, first.Usage.PromptTokens % BlockSize);
+        var again = await e.Submit(Req(prompt)).CompleteAsync();
+        Assert.Equal(first.Text, again.Text);
+        Assert.Equal(first.Usage.PromptTokens - 1, again.Usage.CachedTokens);
+        var third = await e.Submit(Req(prompt)).CompleteAsync();
+        Assert.Equal(first.Text, third.Text);
+        Assert.Equal(first.Usage.PromptTokens - 1, third.Usage.CachedTokens);
     }
 }

@@ -21,8 +21,10 @@
                   <Button Classes="accent small" Content="Index" Command="{Binding IndexCommand}" />
                   <Button Classes="small" Content="Cancel" Command="{Binding CancelCommand}" IsVisible="{Binding IsWorking}" />
                 </StackPanel>
-                <TextBox Text="{Binding FolderPath}" PlaceholderText="Folder with PDF, Word, PowerPoint, Excel, Markdown, HTML, text and source files (page images with a visual model)" />
+                <TextBox Text="{Binding FolderPath}" PlaceholderText="Folder to search" />
               </DockPanel>
+              <TextBlock Classes="caption" TextWrapping="Wrap" IsVisible="{Binding !HasIndex}"
+                         Text="Reads PDF, Word, PowerPoint, Excel, Markdown, HTML, text and source files; with a visual retrieval model also page images." />
               <CheckBox IsChecked="{Binding WatchFolder}" Content="Keep the index up to date while this page is open"
                         ToolTip.Tip="Watches the folder and re-embeds only the files that changed, were added or removed." />
               <TextBlock Classes="caption" Text="{Binding IndexSummary}" TextWrapping="Wrap" IsVisible="{Binding HasIndex}" />

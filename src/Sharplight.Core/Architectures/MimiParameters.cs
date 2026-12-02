@@ -26,9 +26,10 @@ namespace Sharplight.Architectures;
 /// <param name="Window">The sliding attention window.</param>
 /// <param name="Activation">The MLP activation.</param>
 /// <param name="RopeBase">The rotary base.</param>
+/// <param name="RopeStyle">The rotary pairing: <c>neox</c> (halves, transformers' layout) or <c>normal</c> (adjacent pairs, Kyutai's original layout).</param>
 internal sealed record MimiParameters(int SampleRate, double FrameRate, int Hidden, int Filters, int KernelSize, int LastKernelSize, int ResidualKernelSize, int DilationGrowth,
     int ResidualLayers, int Compress, long[] Ratios, int CodebookSize, int CodebookDim, int SemanticCodebooks, int Codebooks, int DefaultCodebooks, int Layers, int Heads,
-    int HeadDim, float Eps, int Window, string Activation, float RopeBase)
+    int HeadDim, float Eps, int Window, string Activation, float RopeBase, string RopeStyle = "neox")
 {
     /// <summary>The canonical architecture id.</summary>
     public const string Architecture = "mimi";
@@ -50,5 +51,6 @@ internal sealed record MimiParameters(int SampleRate, double FrameRate, int Hidd
         source.Arch<int>("compress"), source.Arch<long[]>("upsampling_ratios"), source.Arch<int>("codebook_size"), source.Arch<int>("codebook_dim"),
         source.Arch<int>("semantic_codebooks"), source.Arch<int>("codebook_count"), source.Arch<int>("default_codebooks"), source.Arch<int>("transformer.layers"),
         source.Arch<int>("transformer.heads"), source.Arch<int>("transformer.head_dim"), source.Arch<float>("transformer.norm_eps"), source.Arch<int>("transformer.sliding_window"),
-        source.Arch<string>("transformer.activation"), source.Arch<float>("transformer.rope_base"));
+        source.Arch<string>("transformer.activation"), source.Arch<float>("transformer.rope_base"),
+        source.Has(Architecture + ".transformer.rope_style") ? source.Arch<string>("transformer.rope_style") : "neox");
 }

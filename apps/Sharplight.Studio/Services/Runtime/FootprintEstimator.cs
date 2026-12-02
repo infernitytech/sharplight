@@ -1,7 +1,7 @@
 using Sharplight.Import.Gguf;
 using Sharplight.Llm;
 using Sharplight.Models;
-using Sharplight.Llm.Serving;
+using Sharplight.Llm.Serving.Hosting;
 using Sharplight.Runtime;
 using Sharplight.Studio.Models;
 using Sharplight.Tensors;
@@ -163,11 +163,9 @@ internal sealed class FootprintEstimator(ModelLoader loader) : IDisposable
     /// <summary>The footprint of <paramref name="model"/> as the chat model loader sizes a load with <paramref name="settings"/>.</summary>
     private static ModelFootprint Footprint(LlmModel model, LoadSettings settings)
     {
-        int slots = Math.Max(1, settings.Slots);
-        bool mtp = settings.MtpDraftTokens > 0 && model.HasDraftHead;
-        int drafts = mtp ? settings.MtpDraftTokens : 0;
-        int? rows = drafts > 0 ? slots + (Math.Min(slots, new EngineOptions().SpeculationMaxBatch) * drafts) : null;
-        return model.EstimateFootprint(slots, Math.Max(256, settings.ContextLength), null, drafts, mtp, rows);
+        // The loader's own estimate (one slot is a one-slot multi-sequence decoder there, #714), without the image input.
+        var chat = new ChatModelOptions { Slots = Math.Max(1, settings.Slots), MtpDraftTokens = settings.MtpDraftTokens, ImageInput = false };
+        return LlmChatModelLoader.EstimateFootprint(model, chat, Math.Max(256, settings.ContextLength));
     }
 
     /// <summary>Options that read a model without a device, with the settings that change its graph.</summary>

@@ -125,7 +125,7 @@ internal sealed partial class LoadedModelViewModel : ObservableObject
         var parts = new List<string>
         {
             $"{ByteFormat.Count(Model.ContextLength)} ctx",
-            $"{settings.Slots.ToString(CultureInfo.InvariantCulture)} slots",
+            settings.Slots == 1 ? "1 slot" : $"{settings.Slots.ToString(CultureInfo.InvariantCulture)} slots",
             $"KV {settings.KvCacheType}",
         };
         if (settings.NgramDraftTokens > 0)

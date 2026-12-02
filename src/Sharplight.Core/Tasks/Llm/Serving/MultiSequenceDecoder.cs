@@ -637,6 +637,16 @@ public sealed class MultiSequenceDecoder : IBatchDecoder, IDeviceSamplingDecoder
     }
 
     /// <inheritdoc/>
+    public void KeepKvWindow(int slot, int from, int to)
+    {
+        Check(slot);
+        if (_pool is { CachesBlocks: true })
+        {
+            _pool.KeepWindow(slot, from, Math.Min(to, _length[slot]));
+        }
+    }
+
+    /// <inheritdoc/>
     public bool SaveKvStateSnapshot(int slot, UInt128 hash, bool speculative = false)
     {
         Check(slot);
@@ -775,7 +785,8 @@ public sealed class MultiSequenceDecoder : IBatchDecoder, IDeviceSamplingDecoder
 
         if (_pool is not null)
         {
-            // Never write into a shared or published block: a cut inside one drops the whole block (the context ends at its start).
+            // Never write into a shared or published block: a cut inside one keeps it for copy-on-write where the device copies rows,
+            // else drops the whole block (the context ends at its start; #743).
             length = _pool.Truncate(slot, length);
         }
 

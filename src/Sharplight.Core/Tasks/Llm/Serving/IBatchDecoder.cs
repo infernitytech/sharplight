@@ -36,8 +36,9 @@ public interface IBatchDecoder : IDisposable
     public bool CanTruncate { get; }
     /// <summary>
     /// Shortens a slot's context to its first <paramref name="length"/> tokens (prefix reuse). A paged cache keeps less when
-    /// <paramref name="length"/> falls inside a block shared with another slot (it never writes into shared blocks): the
-    /// context then ends at that block's start; read <see cref="Length"/> afterwards.
+    /// <paramref name="length"/> falls inside a block shared with another slot or published and the device cannot copy KV rows (it
+    /// never writes into shared blocks; with row copies it keeps the block and copies it on the next write): the context then ends at
+    /// that block's start; read <see cref="Length"/> afterwards.
     /// </summary>
     public void Truncate(int slot, int length);
     /// <summary>
@@ -216,6 +217,15 @@ public interface IBatchDecoder : IDisposable
     /// undefined: nothing computed before is attached again. Blocks slots hold stay theirs.
     /// </summary>
     public void DropPublishedKv()
+    {
+    }
+    /// <summary>
+    /// Window-sized caches (<see cref="KvWindowSlotBlocks"/> &gt; 0): the window blocks that a later prompt continuing the slot's context at a
+    /// block boundary between <paramref name="from"/> and <paramref name="to"/> tokens reads stay cached longest once the slot's window
+    /// leaves them (evicted after every other cached window block), so a prompt end or a shared prefix stays attachable after a long
+    /// continuation. Only published blocks the slot holds are marked.
+    /// </summary>
+    public void KeepKvWindow(int slot, int from, int to)
     {
     }
     /// <summary>Free blocks that still hold published content (counted in <see cref="KvBlocksFree"/>).</summary>

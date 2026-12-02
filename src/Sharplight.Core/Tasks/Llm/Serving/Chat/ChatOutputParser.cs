@@ -23,6 +23,8 @@ public sealed class ChatOutputParser
     private readonly string _reasoningEnd;
     private readonly string[] _stops;
     private readonly List<string> _contentMarkers;
+    /// <summary>Markers that end a reasoning block: the end marker, then (with <see cref="ChatOutputParserOptions.ToolCallsEndReasoning"/>) the tool-call start markers.</summary>
+    private readonly List<string> _reasoningMarkers;
     private readonly IToolCallFormat? _bare;
     private readonly StringBuilder _stopBuffer = new();
     private readonly StringBuilder _buffer = new();
@@ -45,6 +47,7 @@ public sealed class ChatOutputParser
         _reasoningEnd = options.ReasoningEnd;
         _stops = [.. options.StopStrings.Where(stop => stop.Length > 0)];
         _contentMarkers = [options.ReasoningStart, .. _formats.Where(f => f.StartMarker is not null).Select(f => f.StartMarker!)];
+        _reasoningMarkers = options.ToolCallsEndReasoning ? [_reasoningEnd, .. _contentMarkers.Skip(1)] : [_reasoningEnd];
         _bare = _formats.FirstOrDefault(f => f.AllowLeadingJson);
         _mode = options.StartsInReasoning ? Mode.Reasoning : Mode.Content;
     }
@@ -210,20 +213,31 @@ public sealed class ChatOutputParser
         return false;
     }
 
-    /// <summary>Reasoning mode: emits text up to the reasoning end marker.</summary>
+    /// <summary>Reasoning mode: emits text up to the reasoning end marker (or, where it ends reasoning, a tool-call start marker).</summary>
     private bool DrainReasoning(bool final, List<ChatOutputPiece> output)
     {
         string s = _buffer.ToString();
-        int index = s.IndexOf(_reasoningEnd, StringComparison.Ordinal);
+        var markers = HasTools ? _reasoningMarkers : _reasoningMarkers.GetRange(0, 1);
+        var (index, marker) = MarkerScanner.FindFirst(s, markers);
         if (index >= 0)
         {
             Emit(ChatOutputPieceKind.Reasoning, s[..index], blockEnds: true, output);
-            _buffer.Clear().Append(s, index + _reasoningEnd.Length, s.Length - index - _reasoningEnd.Length);
-            Enter(Mode.Content);
+            _buffer.Clear().Append(s, index + markers[marker].Length, s.Length - index - markers[marker].Length);
+            if (marker == 0)
+            {
+                Enter(Mode.Content);
+            }
+            else
+            {
+                Enter(Mode.Tool);
+                _current = _formats.First(f => f.StartMarker == markers[marker]);
+                _currentBare = false;
+            }
+
             return true;
         }
 
-        int hold = final ? 0 : MarkerScanner.PartialSuffix(s, [_reasoningEnd]);
+        int hold = final ? 0 : MarkerScanner.PartialSuffix(s, markers);
         Emit(ChatOutputPieceKind.Reasoning, s[..(s.Length - hold)], blockEnds: final, output);
         _buffer.Clear().Append(s, s.Length - hold, hold);
         return false;

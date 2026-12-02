@@ -773,7 +773,8 @@ public sealed class LlmModel : IDisposable
     private Serving.Speculative.BlockDraftSpeculator CreateBlockDraftSpeculator(Graph.ComputeGraph graph, int slots, int draftTokens, int blockSize, int ctx,
         long? kvCacheTokens, Stopwatch sw)
     {
-        int blockRows = Math.Min(draftTokens, blockSize - 1) + 1;
+        bool anchor = Definition.Property(WellKnown.DraftSampleFromAnchor, false);
+        int blockRows = anchor ? Math.Min(draftTokens, blockSize) : Math.Min(draftTokens, blockSize - 1) + 1;
         var placement = PlacementFor(null, ctx, rowBound: (long)slots * blockRows, maxTokens: Math.Max(BatchTokens, slots * blockRows));
         // The block runs past the target's rows; its rows are cut after every pass.
         long paged = kvCacheTokens is > 0 ? PagedRows(kvCacheTokens.Value + (long)slots * (blockRows + Serving.MultiSequenceDecoder.DefaultKvBlockSize)) : 0;
@@ -784,7 +785,7 @@ public sealed class LlmModel : IDisposable
         var tokenMap = Definition.Properties.TryGetValue(WellKnown.DraftTokenMap, out var map) ? map as int[] : null;
         return new Serving.Speculative.BlockDraftSpeculator(dec, draftTokens, blockSize, Definition.Property(WellKnown.DraftMaskToken, 0),
             Definition.Property(WellKnown.DraftConvTaps, 0), Definition.Property(WellKnown.DraftLatticeCandidates, 0), tokenMap,
-            Definition.Property(WellKnown.DraftMarkovHead, false));
+            Definition.Property(WellKnown.DraftMarkovHead, false), anchor, Definition.Property(WellKnown.DraftConfidence, false));
     }
 
     /// <summary>
@@ -995,10 +996,20 @@ public sealed class LlmModel : IDisposable
     /// <param name="windowSlots">Slots the window-sized caches' pool is sized for (see <see cref="CreateBatchDecoder"/>; null: all).</param>
     public ModelFootprint EstimateFootprint(int slots = 1, int? contextLength = null, long? kvCacheTokens = null, int draftTokens = 0, bool draftHead = false,
         int? maxLogitsRows = null, int? stateSnapshots = null, bool mediaInput = false, int? windowSlots = null)
+        => EstimateFootprint(slots, contextLength, kvCacheTokens, draftTokens, draftHead, maxLogitsRows, stateSnapshots, mediaInput, windowSlots, singleSlotSession: true);
+
+    /// <summary>
+    /// <see cref="EstimateFootprint(int, int?, long?, int, bool, int?, int?, bool, int?)"/> of the decoder
+    /// <see cref="CreateBatchDecoder(int, int?, long?, int?, long?, int, int?, bool, bool, int?)"/> creates with the same
+    /// <paramref name="singleSlotSession"/>: false counts one slot without drafts as a one-slot multi-sequence decoder with a paged pool of one
+    /// context (the hosts' serving decoder, #714).
+    /// </summary>
+    internal ModelFootprint EstimateFootprint(int slots, int? contextLength, long? kvCacheTokens, int draftTokens, bool draftHead,
+        int? maxLogitsRows, int? stateSnapshots, bool mediaInput, int? windowSlots, bool singleSlotSession)
     {
         if (mediaInput && SupportsMediaInput && !IsDiffusion)
         {
-            var text = EstimateFootprint(slots, contextLength, kvCacheTokens, draftTokens, draftHead, maxLogitsRows, stateSnapshots, windowSlots: windowSlots);
+            var text = EstimateFootprint(slots, contextLength, kvCacheTokens, draftTokens, draftHead, maxLogitsRows, stateSnapshots, false, windowSlots, singleSlotSession);
             var vision = EstimateVisionFootprint();
             // The embedding rows of a step: [batch tokens, width] f32 (the multimodal graph's one extra activation of note).
             long width = Definition.Graph(WellKnown.DecodeMultimodalGraph).Inputs.FirstOrDefault(v => v.Input?.Role == InputRole.Embeddings)?.Shape[-1].Fixed ?? 0;
@@ -1018,9 +1029,10 @@ public sealed class LlmModel : IDisposable
 
         int ctx = contextLength ?? _options.ContextLength;
         var graph = Definition.Graph(WellKnown.DecodeGraph);
-        // As CreateBatchDecoder: one slot without speculation, an encoder-decoder model or a graph without a multi-sequence form is a session.
-        bool multi = (slots > 1 || draftTokens > 0) && !IsEncoderDecoder && Graph.MultiSequence.IsSupported(graph, out _);
-        kvCacheTokens ??= DefaultKvCacheTokens(slots, ctx);
+        // As CreateBatchDecoder: one slot without speculation (unless singleSlotSession is false), an encoder-decoder model or a graph without
+        // a multi-sequence form is a session.
+        bool multi = (slots > 1 || draftTokens > 0 || !singleSlotSession) && !IsEncoderDecoder && Graph.MultiSequence.IsSupported(graph, out _);
+        kvCacheTokens ??= singleSlotSession || IsPagedKvDisabled ? DefaultKvCacheTokens(slots, ctx) : (long)Math.Max(1, slots) * ctx;
         long paged = multi && kvCacheTokens is > 0 ? PagedRows(kvCacheTokens.Value) : 0;
         long rows = maxLogitsRows ?? (long)slots * (Math.Max(0, draftTokens) + 1);
         long windowRows = paged > 0 && !IsWindowKvDisabled

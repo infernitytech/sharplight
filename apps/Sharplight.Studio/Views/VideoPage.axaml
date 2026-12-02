@@ -32,11 +32,12 @@
             <Panel IsVisible="{Binding SupportsLastImage}">
               <iv:ImageInputView DataContext="{Binding LastSource}" />
             </Panel>
-            <StackPanel Orientation="Horizontal" Spacing="10">
-              <Button Classes="accent" Content="Generate" Command="{Binding RunCommand}" />
-              <Button Content="Cancel" Command="{Binding CancelCommand}" IsVisible="{Binding IsGenerating}" />
-              <TextBlock Classes="caption" Text="{Binding RunHint}" VerticalAlignment="Center" />
-            </StackPanel>
+            <!-- Docked so the hint wraps next to the buttons instead of running out of the card -->
+            <DockPanel>
+              <Button DockPanel.Dock="Left" Classes="accent" Content="Generate" Command="{Binding RunCommand}" />
+              <Button DockPanel.Dock="Left" Margin="10,0,0,0" Content="Cancel" Command="{Binding CancelCommand}" IsVisible="{Binding IsGenerating}" />
+              <TextBlock Classes="caption" Text="{Binding RunHint}" VerticalAlignment="Center" TextWrapping="Wrap" Margin="10,0,0,0" />
+            </DockPanel>
           </StackPanel>
         </Border>
         <!-- Result -->

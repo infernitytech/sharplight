@@ -132,6 +132,9 @@ public sealed record HostedModelSettings
     /// <summary>Multi-token-prediction draft length (0 = off).</summary>
     public int MtpDraftTokens { get; init; }
 
+    /// <summary>Smallest confidence of a draft from a block drafter with a confidence head (0 = off).</summary>
+    public float DraftMinConfidence { get; init; }
+
     /// <summary>Speculate only while at most this many sequences decode.</summary>
     public int SpeculationMaxBatch { get; init; }
 
@@ -206,6 +209,7 @@ public sealed record HostedModelSettings
             StepShapeBuckets = defaults.StepShapeBuckets,
             NgramDraftTokens = defaults.NgramDraftTokens,
             MtpDraftTokens = defaults.MtpDraftTokens,
+            DraftMinConfidence = defaults.DraftMinConfidence,
             SpeculationMaxBatch = defaults.SpeculationMaxBatch,
             Description = model.Description ?? model.Path,
         };

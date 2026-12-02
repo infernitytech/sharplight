@@ -419,7 +419,7 @@ internal sealed unsafe class MetalDevice : IComputeDevice
     /// <exception cref="KernelCompilationException">Metal rejected the source.</exception>
     private (nint Library, nint Function) Function(MetalKernelSource source, ReadOnlyMemory<byte>? metallib, string what)
     {
-        if (metallib is { } data)
+        if (metallib is { IsEmpty: false } data)
         {
             if (LoadMetallib(data.Span, source.Function) is { } loaded)
             {
@@ -615,7 +615,7 @@ internal sealed unsafe class MetalDevice : IComputeDevice
         {
             var (key, code) = kernels[i];
             var kernel = new CompiledKernel(key, "main", ShaderTarget.Metal, code.ToArray(), key[SlangCompiler.KernelKeyPrefix.Length..]);
-            ReadOnlyMemory<byte>? metallib = MetalLibraries.UsedAtLoad && portable.Entries.TryGetValue(MetalLibraries.KeyOfEntry(key), out var stored) ? stored : null;
+            ReadOnlyMemory<byte>? metallib = MetalLibraries.Find(portable, key);
             using var pool = AutoreleasePool.Push();
             var (library, function) = Function(MetalKernelSource.Parse(kernel), metallib, key);
             nint error = 0;
@@ -659,7 +659,7 @@ internal sealed unsafe class MetalDevice : IComputeDevice
             {
                 var (key, code) = kernels[i];
                 var kernel = new CompiledKernel(key, "main", ShaderTarget.Metal, code.ToArray(), key[SlangCompiler.KernelKeyPrefix.Length..]);
-                ReadOnlyMemory<byte>? metallib = MetalLibraries.UsedAtLoad && portable.Entries.TryGetValue(MetalLibraries.KeyOfEntry(key), out var stored) ? stored : null;
+                ReadOnlyMemory<byte>? metallib = MetalLibraries.Find(portable, key);
                 using var pool = AutoreleasePool.Push();
                 functions[i] = Function(MetalKernelSource.Parse(kernel), metallib, key);
                 // The pipeline itself is thrown away: creating it fills Metal's compiler cache, from which the archive below takes it.

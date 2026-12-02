@@ -96,6 +96,12 @@ internal static class TtsModels
     /// <summary>Reference prompts, states, patches and audio of the official voxcpm package (raw arrays, see <c>VoxCpm2Tests</c>).</summary>
     public static string VoxCpm2Reference => Path.Combine(s_root, "voxcpm2-ref");
 
+    /// <summary>Pocket TTS (a copy of kyutai/pocket-tts-without-voice-cloning; the importer takes its <c>languages/english</c> folder).</summary>
+    public static string PocketTts => Path.Combine(s_root, "pocket-tts");
+
+    /// <summary>Reference noise, states, latents and audio of the pocket-tts package (raw arrays, see <c>PocketTtsTests</c>; one folder per case).</summary>
+    public static string PocketTtsReference => Path.Combine(s_root, "pocket-tts-ref");
+
     /// <summary>A fixture file next to the test assembly.</summary>
     public static string Fixture(string name) => Path.Combine(AppContext.BaseDirectory, "Fixtures", name);
 

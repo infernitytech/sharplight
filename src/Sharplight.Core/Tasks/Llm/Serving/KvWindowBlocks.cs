@@ -81,12 +81,15 @@ internal sealed class KvWindowBlocks
     public int Needed(int slot, long length, int tokens)
         => Math.Max(0, BlocksFor(length + tokens) - _blocks[slot].Count) + (tokens > 0 && SharesTail(slot, length) ? 1 : 0);
 
-    /// <summary>Whether the slot's context ends inside a held window block that another slot also holds.</summary>
+    /// <summary>
+    /// Whether the slot's context ends inside a held window block that another slot also holds or that is published (kept by a truncation
+    /// into it, <see cref="KvBlockCache.Truncate"/>): the slot's next write copies it first.
+    /// </summary>
     private bool SharesTail(int slot, long length)
     {
         var list = _blocks[slot];
         long k = length / BlockSize;
-        return length % BlockSize != 0 && k < list.Count && list[(int)k] != None && _pool.RefCount(list[(int)k]) > 1;
+        return length % BlockSize != 0 && k < list.Count && list[(int)k] != None && (_pool.RefCount(list[(int)k]) > 1 || _pool.IsPublished(list[(int)k]));
     }
 
     /// <summary>Window blocks that become free when the slot is reset (those it holds that no other slot holds).</summary>
@@ -206,7 +209,7 @@ internal sealed class KvWindowBlocks
     {
         var list = _blocks[slot];
         int k = length / BlockSize;
-        if (length % BlockSize == 0 || k >= list.Count || list[k] == None || _pool.RefCount(list[k]) <= 1)
+        if (!SharesTail(slot, length))
         {
             return true;
         }
@@ -267,6 +270,35 @@ internal sealed class KvWindowBlocks
         }
 
         TableDirty = true;
+    }
+
+    /// <summary>
+    /// Marks the slot's held window blocks that a continuation at any block boundary in [<paramref name="from"/>, <paramref name="to"/>]
+    /// reads (<see cref="KvBlockPool.Keep"/>): once trimmed they stay cached after every other cached window block, so a later prompt that
+    /// shares the context up to such a boundary still finds its window (<see cref="Reaches"/>) when its own context went on far beyond it.
+    /// </summary>
+    public void Keep(int slot, long from, long to)
+    {
+        long first = (Math.Max(0, from) + BlockSize - 1) / BlockSize;
+        long last = Math.Max(0, to) / BlockSize;
+        if (first < 1)
+        {
+            first = 1;
+        }
+
+        if (first > last)
+        {
+            return;
+        }
+
+        var list = _blocks[slot];
+        for (int j = FirstRead(first * BlockSize), end = (int)Math.Min(last, list.Count); j < end; j++)
+        {
+            if (list[j] != None)
+            {
+                _pool.Keep(list[j]);
+            }
+        }
     }
 
     /// <summary>Forgets all published content (see <see cref="KvBlockCache.DropPublished"/>).</summary>

@@ -23,6 +23,8 @@ public partial class SpeculativeDecodingTests
     [InlineData("tiny-random-dflash2-f32.gguf", true)]
     [InlineData("tiny-random-dspark-f32.gguf", false)]
     [InlineData("tiny-random-dspark-f32.gguf", true)]
+    [InlineData("tiny-random-dspark-anchor-f32.gguf", false)]
+    [InlineData("tiny-random-dspark-anchor-f32.gguf", true)]
     public async Task DflashDrafter_GreedyOutput_Matches_NonSpeculativeDecoding(string drafterFile, bool vulkan)
     {
         var (target, drafter) = DflashPaths(drafterFile);
@@ -37,16 +39,22 @@ public partial class SpeculativeDecodingTests
     /// <summary>
     /// The block drafter's proposals are the reference's (a float64 numpy forward of llama.cpp's dflash graph over transformers' layer inputs of
     /// the target, greedy verification, 24 generated tokens): two prompts drafted in one batch match the reference's single sequences, for every
-    /// proposal whose smallest top-2 gap leaves room for f32 rounding; the first proposal always.
+    /// proposal whose smallest top-2 gap leaves room for f32 rounding; the first proposal always. The anchor-sampling DSpark drafter (#558:
+    /// pending row drafting, vanilla Markov head over a reduced vocabulary, confidence head) also runs with a confidence cutoff: proposals end
+    /// before the reference's first draft below it (proposals with a confidence within 0.02 of the cutoff are not compared).
     /// </summary>
     [Theory]
-    [InlineData("tiny-random-dflash-f32.gguf", false)]
-    [InlineData("tiny-random-dflash-f32.gguf", true)]
-    [InlineData("tiny-random-dflash2-f32.gguf", false)]
-    [InlineData("tiny-random-dflash2-f32.gguf", true)]
-    [InlineData("tiny-random-dspark-f32.gguf", false)]
-    [InlineData("tiny-random-dspark-f32.gguf", true)]
-    public async Task DflashDrafter_Proposes_ReferenceDrafts(string drafterFile, bool vulkan)
+    [InlineData("tiny-random-dflash-f32.gguf", false, 0f)]
+    [InlineData("tiny-random-dflash-f32.gguf", true, 0f)]
+    [InlineData("tiny-random-dflash2-f32.gguf", false, 0f)]
+    [InlineData("tiny-random-dflash2-f32.gguf", true, 0f)]
+    [InlineData("tiny-random-dspark-f32.gguf", false, 0f)]
+    [InlineData("tiny-random-dspark-f32.gguf", true, 0f)]
+    [InlineData("tiny-random-dspark-anchor-f32.gguf", false, 0f)]
+    [InlineData("tiny-random-dspark-anchor-f32.gguf", true, 0f)]
+    [InlineData("tiny-random-dspark-anchor-f32.gguf", false, 0.5f)]
+    [InlineData("tiny-random-dspark-anchor-f32.gguf", true, 0.5f)]
+    public async Task DflashDrafter_Proposes_ReferenceDrafts(string drafterFile, bool vulkan, float minConfidence)
     {
         var (target, drafter) = DflashPaths(drafterFile);
         string referencePath = drafter + ".reference.json";
@@ -66,11 +74,21 @@ public partial class SpeculativeDecodingTests
             return (Prompt: prompt, Sequence: (int[])[.. prompt, .. output],
                 Proposals: engine.GetProperty("proposals").EnumerateArray().Select(p => p.EnumerateArray().Select(t => t.GetInt32()).ToArray()).ToArray(),
                 Gaps: engine.GetProperty("gaps").EnumerateArray().Select(g => g.GetDouble()).ToArray(),
-                Lengths: engine.GetProperty("context_lengths").EnumerateArray().Select(l => l.GetInt32()).ToArray());
+                Lengths: engine.GetProperty("context_lengths").EnumerateArray().Select(l => l.GetInt32()).ToArray(),
+                Confidences: engine.TryGetProperty("confidences", out var conf)
+                    ? conf.EnumerateArray().Select(p => p.EnumerateArray().Select(t => t.GetDouble()).ToArray()).ToArray() : null);
         }).ToList();
 
         var decoder = model.CreateBatchDecoder(Slots, maxLogitsRows: Slots * (Drafts + 1), draftTokens: Drafts);
-        var recorder = new RecordingSpeculator(model.CreateMtpSpeculator(Slots, Drafts));
+        var speculator = model.CreateMtpSpeculator(Slots, Drafts);
+        if (minConfidence > 0f)
+        {
+            var block = Assert.IsType<Llm.Serving.Speculative.BlockDraftSpeculator>(speculator);
+            Assert.True(block.HasConfidence);
+            block.MinConfidence = minConfidence;
+        }
+
+        var recorder = new RecordingSpeculator(speculator);
         var outputs = await Generate(model, decoder, recorder, [.. cases.Select(c => c.Prompt)], SamplingParams.GreedyDefault, TestContext.Current.CancellationToken);
         int compared = 0;
         foreach (var c in cases)
@@ -80,6 +98,25 @@ public partial class SpeculativeDecodingTests
             {
                 var context = c.Sequence[..c.Lengths[j]];
                 var proposal = recorder.Proposals.FirstOrDefault(p => p.Context.SequenceEqual(context));
+                var expected = c.Proposals[j];
+                if (minConfidence > 0f)
+                {
+                    var confidences = c.Confidences![j];
+                    int keep = Array.FindIndex(confidences, x => x < minConfidence) is >= 0 and var cut ? cut : confidences.Length;
+                    if (confidences.Take(keep + 1).Any(x => Math.Abs(x - minConfidence) < 0.02) || c.Gaps[j] < 5e-3)
+                    {
+                        continue;
+                    }
+
+                    expected = expected[..keep];
+                    if (keep == 0)
+                    {
+                        Assert.Null(proposal.Drafts);
+                        compared++;
+                        continue;
+                    }
+                }
+
                 if (j == 0)
                 {
                     Assert.NotNull(proposal.Drafts);
@@ -90,7 +127,7 @@ public partial class SpeculativeDecodingTests
                     continue;
                 }
 
-                Assert.Equal(c.Proposals[j], proposal.Drafts);
+                Assert.Equal(expected, proposal.Drafts);
                 compared++;
             }
         }

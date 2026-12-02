@@ -1,5 +1,6 @@
 using System.Globalization;
 using Avalonia;
+using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Data;
 
@@ -77,6 +78,7 @@ internal sealed partial class SliderRow : UserControl
         }
 
         LabelText.Text = Label;
+        AutomationProperties.SetName(Slider, Label);
         Slider.Minimum = Minimum;
         Slider.Maximum = Maximum;
         Slider.SmallChange = SmallChange;

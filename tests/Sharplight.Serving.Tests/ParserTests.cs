@@ -243,7 +243,8 @@ public class ParserTests
         Assert.Same(ToolCallFormats.Hermes, Assert.Single(ToolCallFormats.ForTemplate("... <tool_call> ...")));
         Assert.Same(ToolCallFormats.Mistral, Assert.Single(ToolCallFormats.ForTemplate("[TOOL_CALLS]")));
         Assert.Same(ToolCallFormats.Llama3, Assert.Single(ToolCallFormats.ForTemplate("Environment: ipython")));
-        Assert.Equal(3, ToolCallFormats.ForTemplate("nothing").Count);
+        Assert.Same(ToolCallFormats.Gemma4, Assert.Single(ToolCallFormats.ForTemplate("{{ '<|tool_call>call:' + name }}")));
+        Assert.Equal(ToolCallFormats.All, ToolCallFormats.ForTemplate("nothing"));
     }
 
     [Fact]
