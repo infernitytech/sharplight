@@ -155,6 +155,75 @@ public partial class SpeculativeDecodingTests
     }
 
     /// <summary>
+    /// The drafter's context pass (#880, <see cref="WellKnown.DraftContextGraph"/>): with prompts longer than
+    /// <see cref="Llm.Serving.Speculative.BlockDraftSpeculator.ContextFeedRows"/> (prefilled in chunks of 64 rows) the prompt rows reach the
+    /// drafter's cache through it, and the proposals of every sequence equal those with the prompt rows run through the draft graph as context
+    /// rows (<see cref="Llm.Serving.Speculative.BlockDraftSpeculator.UsesContextPass"/> false), several sequences in flight. Drafters whose context
+    /// rows run through their stages (latent attention, hyper-connections) have no context pass.
+    /// </summary>
+    [Theory]
+    [InlineData("tiny-random-dflash-f32.gguf", false, true)]
+    [InlineData("tiny-random-dflash-f32.gguf", true, true)]
+    [InlineData("tiny-random-dflash2-f32.gguf", false, true)]
+    [InlineData("tiny-random-dflash2-f32.gguf", true, true)]
+    [InlineData("tiny-random-dspark-f32.gguf", false, true)]
+    [InlineData("tiny-random-dspark-f32.gguf", true, true)]
+    [InlineData("tiny-random-dspark-anchor-f32.gguf", false, true)]
+    [InlineData("tiny-random-dspark-anchor-f32.gguf", true, true)]
+    [InlineData("tiny-random-dspark-mistral4-f32.gguf", false, false)]
+    [InlineData("tiny-random-dspark-dsv4-f32.gguf", false, false)]
+    public async Task DflashDrafter_ContextPass_Proposes_DraftGraphDrafts(string drafterFile, bool vulkan, bool contextPass)
+    {
+        var (target, drafter, referencePath) = DflashPaths(drafterFile);
+        Assert.SkipUnless(File.Exists(drafter) && File.Exists(referencePath), $"{drafter} or its reference not present");
+        using var reference = JsonDocument.Parse(File.ReadAllText(referencePath));
+        using var device = OpenDevice(vulkan);
+        using var model = LlmModel.Load(TestHost.Loader, target, new LlmLoadOptions
+        {
+            Devices = [new DeviceSlot { Device = device }], ContextLength = 512, MaxBatchTokens = 64, DeviceSampling = vulkan,
+            Auxiliary = { [AuxiliaryRoles.Draft] = drafter },
+        });
+        Assert.Equal(contextPass, model.Definition.Graphs.ContainsKey(WellKnown.DraftContextGraph));
+        if (!contextPass)
+        {
+            return;
+        }
+
+        // The reference cases' prompts and outputs, repeated to 100 tokens (64 + 36 prompt rows, both chunks above the cutoff).
+        int[][] prompts = [.. reference.RootElement.EnumerateArray().Select(e =>
+        {
+            int[] tokens = [.. e.GetProperty("prompt").EnumerateArray().Concat(e.GetProperty("engine").GetProperty("output").EnumerateArray()).Select(t => t.GetInt32())];
+            return Enumerable.Range(0, 100).Select(i => tokens[i % tokens.Length]).ToArray();
+        })];
+        var ct = TestContext.Current.CancellationToken;
+        async Task<(int[][] Outputs, List<(int[] Context, int[] Drafts)> Proposals)> Run(bool usesContextPass)
+        {
+            var decoder = model.CreateBatchDecoder(Slots, maxLogitsRows: Slots * (Drafts + 1), draftTokens: Drafts);
+            var speculator = Assert.IsType<Llm.Serving.Speculative.BlockDraftSpeculator>(model.CreateMtpSpeculator(Slots, Drafts));
+            Assert.True(speculator.UsesContextPass);
+            speculator.UsesContextPass = usesContextPass;
+            var recorder = new RecordingSpeculator(speculator);
+            var outputs = await Generate(model, decoder, recorder, prompts, SamplingParams.GreedyDefault, ct);
+            return (outputs, recorder.Proposals);
+        }
+
+        var (outputs, proposals) = await Run(true);
+        var (expectedOutputs, expectedProposals) = await Run(false);
+        Assert.Equal(expectedOutputs, outputs);
+        int compared = 0;
+        foreach (var (context, drafts) in expectedProposals)
+        {
+            var proposal = proposals.FirstOrDefault(p => p.Context.SequenceEqual(context));
+            Assert.NotNull(proposal.Drafts);
+            Assert.Equal(drafts, proposal.Drafts);
+            compared++;
+        }
+
+        TestContext.Current.SendDiagnosticMessage($"{drafterFile}: {compared} proposals compared");
+        Assert.True(compared >= prompts.Length * 4, $"only {compared} proposals compared");
+    }
+
+    /// <summary>
     /// A released target and its DFlash drafter (opt-in: <c>SHARPLIGHT_TEST_DFLASH_TARGET</c> and <c>SHARPLIGHT_TEST_DFLASH_DRAFTER</c>, a GGUF
     /// file or an HF checkpoint folder, optionally <c>SHARPLIGHT_TEST_DFLASH_DRAFTS</c>; on the GPU, CUDA with <c>SHARPLIGHT_TEST_PROVIDER=cuda</c>): greedy
     /// output of a raw text prompt with speculation equals the output without, and the acceptance rate is reported (to compare with

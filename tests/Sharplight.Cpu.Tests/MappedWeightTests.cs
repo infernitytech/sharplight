@@ -100,10 +100,59 @@ public sealed unsafe class MappedWeightTests : IDisposable
     public void OnlyWeightsOtherThanTablesAreWarmedUp()
     {
         using var model = Kit.Compile(BuildGraph(out _));
-        var ranges = MappedWeightWarmup.Ranges(model.Graph, model.Plan, new CompileOptions { MaxTokens = 1, ContextLength = 1 }, out long copied, out long available);
+        var ranges = MappedWeightWarmup.Ranges(model.Graph, model.Plan, new CompileOptions { MaxTokens = 1, ContextLength = 1 }, out long copied, out long available, out long total);
         Assert.Equal([new MappedWeightWarmup.WarmupRange((nint)(_base + s_dense), (long)Width * Width * sizeof(float), _path, s_dense)], ranges);
         Assert.Equal(0, copied);
         Assert.True(available > 0);
+        Assert.True(total > 0);
+    }
+
+    [Fact]
+    public void ReserveIsAnEighthOfTheMacUpTo4GiB()
+    {
+        // #945: 4 GiB on Linux whatever the machine; on macOS total / 8, at most 4 GiB.
+        Assert.Equal(4L << 30, MappedWeightWarmup.ReserveBytes(16L << 30, macOS: false));
+        Assert.Equal(2L << 30, MappedWeightWarmup.ReserveBytes(16L << 30, macOS: true));
+        Assert.Equal(1L << 30, MappedWeightWarmup.ReserveBytes(8L << 30, macOS: true));
+        Assert.Equal(4L << 30, MappedWeightWarmup.ReserveBytes(64L << 30, macOS: true));
+        Assert.Equal(4L << 30, MappedWeightWarmup.ReserveBytes(0, macOS: true));
+    }
+
+    [Fact]
+    public void FitKeepsTheRangesInOrderThatFitAndCutsTheNextToWholePieces()
+    {
+        const long M = 1L << 20;
+        nint b = 0x10000000;
+        MappedWeightWarmup.WarmupRange[] ranges = [new(b, 100 * M, "f", 0), new(b + (nint)(100 * M), 100 * M, "f", 100 * M), new(b + (nint)(200 * M), 100 * M, "f", 200 * M)];
+
+        // Everything fits.
+        Assert.Equal(ranges, MappedWeightWarmup.Fit(ranges, 300 * M, r => r.Bytes, out long needed));
+        Assert.Equal(300 * M, needed);
+
+        // 150 MB: the first range and 48 MB (whole 8 MiB pieces) of the second; the third is left out.
+        var fit = MappedWeightWarmup.Fit(ranges, 150 * M, r => r.Bytes, out needed);
+        Assert.Equal([ranges[0], ranges[1] with { Bytes = 48 * M }], fit);
+        Assert.Equal(300 * M, needed);
+
+        // Ranges already in memory need nothing: the first is cached, so the next two fit 200 MB.
+        Assert.Equal(ranges, MappedWeightWarmup.Fit(ranges, 200 * M, r => r.Start == b ? 0 : r.Bytes, out needed));
+        Assert.Equal(200 * M, needed);
+
+        // Half of the second range cached: it needs 50 MB for 100 MB of range; 30 MB left gives 60 MB → 56 MB.
+        fit = MappedWeightWarmup.Fit(ranges, 130 * M, r => r == ranges[1] ? 50 * M : r.Bytes, out _);
+        Assert.Equal([ranges[0], ranges[1] with { Bytes = 56 * M }], fit);
+
+        // No room at all.
+        Assert.Empty(MappedWeightWarmup.Fit(ranges, -5 * M, r => r.Bytes, out _));
+    }
+
+    [Fact]
+    public void ResidentBytesCountsTheTouchedPages()
+    {
+        long page = Environment.SystemPageSize;
+        MappedFileReads.Touch(_base, _length, page);
+        Assert.Equal(_length - 96, MappedFileReads.ResidentBytes(_base + 96, _length - 96, page));
+        Assert.Equal(0, MappedFileReads.ResidentBytes(_base, 0, page));
     }
 
     [Fact]

@@ -77,6 +77,41 @@ internal static unsafe partial class MappedFileReads
         return true;
     }
 
+    /// <summary>The bytes of [<paramref name="data"/>, + <paramref name="length"/>) whose pages are in memory (<c>mincore</c>; 0 where it fails).</summary>
+    public static long ResidentBytes(byte* data, long length, long page)
+    {
+        const int MaxPages = 4096;
+        if (length <= 0)
+        {
+            return 0;
+        }
+
+        nint first = (nint)data & ~(nint)(page - 1);
+        long end = (nint)data + length;
+        byte* vector = stackalloc byte[MaxPages];
+        long resident = 0;
+        for (nint at = first; at < end; at += (nint)(MaxPages * page))
+        {
+            long span = Math.Min(MaxPages * page, end - at);
+            if (MinCore(at, (nuint)span, vector) != 0)
+            {
+                continue;
+            }
+
+            long pages = (span + page - 1) / page;
+            for (long p = 0; p < pages; p++)
+            {
+                if ((vector[p] & 1) != 0)
+                {
+                    long from = Math.Max(at + p * page, (nint)data), to = Math.Min(at + (p + 1) * page, end);
+                    resident += to - from;
+                }
+            }
+        }
+
+        return resident;
+    }
+
     /// <summary>Reads a piece into the scratch buffer (only to fill the page cache); a short or failed read leaves the rest to the page faults.</summary>
     public static void ReadPiece(SafeFileHandle file, long offset, Span<byte> scratch)
     {

@@ -110,6 +110,14 @@ public sealed class CompiledModel : IDisposable
     public ComputeGraph Graph { get; }
     /// <summary>How the graph was distributed over devices.</summary>
     public PlacementPlan Plan { get; }
+
+    /// <summary>
+    /// The state scope of this model's segments (<see cref="CompileOptions.StateScope"/>). A model compiled with it in its options holds no
+    /// state buffers of its own for the states the two graphs share (the same <see cref="Models.StateDefinition"/> objects) on a device: it
+    /// reads and writes this model's, and its runs are ordered with this model's on the device (e.g. a draft head's context pass,
+    /// <see cref="Llm.Serving.MultiSequenceDecoder"/>).
+    /// </summary>
+    internal object? StateScope { get; private init; }
     /// <summary>The options the graph was compiled with.</summary>
     public CompileOptions Options { get; }
     /// <summary>The compiled segments in execution order.</summary>
@@ -538,7 +546,9 @@ public sealed class CompiledModel : IDisposable
         placing.Complete();
         // Segments report through one combined count per stage.
         var progress = placement.Compile.Progress is { } target ? new SegmentProgress(target) : null;
-        var segmentOptions = (progress is null ? placement.Compile : placement.Compile.WithProgress(progress)).WithStateScope(new object());
+        // A scope given by the caller is another compiled model's (StateScope): this one then shares its states.
+        var scope = placement.Compile.StateScope ?? new object();
+        var segmentOptions = (progress is null ? placement.Compile : placement.Compile.WithProgress(progress)).WithStateScope(scope);
         var compiled = new ICompiledSegment[plan.Segments.Count];
         int buffers = Math.Clamp(placement.StreamBuffers, 1, 2);
         var streamed = new ICompiledSegment?[plan.Segments.Count];
@@ -613,7 +623,11 @@ public sealed class CompiledModel : IDisposable
             }
         }
 
-        return new CompiledModel(graph, plan, placement.Compile, compiled, streamed, placement.StreamExpertsMinRows, buffers, streamBufferOf, sparse) { _warmup = warmup };
+        return new CompiledModel(graph, plan, placement.Compile, compiled, streamed, placement.StreamExpertsMinRows, buffers, streamBufferOf, sparse)
+        {
+            _warmup = warmup,
+            StateScope = scope,
+        };
     }
 
     /// <summary>The smallest <see cref="IComputeDevice.LargestWeightBuffer"/> of the placement's devices (the fallback included).</summary>

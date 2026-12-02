@@ -179,6 +179,13 @@ public static class WellKnown
     /// that row's embedding, not its placeholder token's, with the target's hidden state.
     /// </summary>
     public const string DraftMultimodalGraph = "mtp_draft_multimodal";
+    /// <summary>
+    /// The context pass of a block drafter's <see cref="DraftGraph"/> (DFlash / DSpark): inputs the target features [T, F] alone
+    /// (<see cref="InputRole.HiddenStates"/>), positions and output rows; writes the drafter's cache rows of context rows (each layer's keys and
+    /// values of the target features) and nothing else, where the draft graph runs all of its layers over them. Its output is a placeholder.
+    /// Compiled in the draft graph's state scope (shared caches) for the steps that only feed context rows.
+    /// </summary>
+    public const string DraftContextGraph = "mtp_draft_context";
     /// <summary>Number of draft (MTP / NextN) layers a model ships (int; 0 or absent: no <see cref="DraftGraph"/>).</summary>
     public const string DraftLayers = "draft_layers";
     /// <summary>

@@ -1326,9 +1326,8 @@ large reads; each file was evicted from the page cache with `msync(MS_INVALIDATE
 - **CPU provider (#937).** `MappedWeightWarmup` (from the start of the compilation, on background threads) does the same on macOS: each
   8 MiB piece of the CPU segments' mapped weights is read through its file (`IWeightSource.TryGetFileRange`; ranges that continue each
   other are joined) and then touched, cached pieces only touched, four threads. The shared steps are `Runtime/MappedFileReads.cs` in
-  Core, compiled into Sharplight.Metal as linked source. The Linux rule stays: it runs only from 256 MiB on and when the weights, the
-  CPU's copies and states fit the available memory (free + inactive + purgeable pages) with 4 GiB left. `SHARPLIGHT_LOAD_TIMING=1` prints
-  `[load] weight warm-up: N MB in T ms (file reads, MB/s)`, or why it was skipped; `SHARPLIGHT_WEIGHT_WARMUP=0` turns it off.
+  Core, compiled into Sharplight.Metal as linked source. It runs from 256 MiB on. `SHARPLIGHT_LOAD_TIMING=1` prints
+  `[load] weight warm-up: N MB in T ms (file reads, MB/s)`, or why it was skipped or cut; `SHARPLIGHT_WEIGHT_WARMUP=0` turns it off.
   Cold runs (`sharplight <model> --provider cpu -p hi -n 1`, file evicted first, other agents' processes on the machine):
 
   | Model (cold, CPU) | Warm-up off: total / prompt | Warm-up on: total / prompt | Warm-up |
@@ -1336,9 +1335,26 @@ large reads; each file was evicted from the page cache with `msync(MS_INVALIDATE
   | Qwen3-0.6B Q8_0 GGUF (604 MB in place) | 0.90-1.29 s / 413-646 ms | 0.62-0.68 s / 123-139 ms | (not timed) |
   | Llama-3.1-8B Q4_K_M `.slm` (4.4 GB in place) | 3.3-7.9 s / 2.8-6.9 s | 1.92-2.29 s / 1.30-1.60 s | 1.4-1.7 s, 2.7-3.2 GB/s |
 
-  The Llama rows ran with the reserve lowered to 1 GiB (a local build): the other agents left 1.8-5 GB available, and at that the
-  rule skips the warm-up, also for Qwen3-0.6B later on (2.2-2.5 GB available). Without the warm-up the first pass faults the weights
-  in at 0.6-1.6 GB/s.
+  The Llama rows ran with the reserve lowered to 1 GiB (a local build): the other agents left 1.8-5 GB available, and #937's rule
+  (all weights + copies + 4 GiB within the available memory, or nothing) skipped the warm-up, also for Qwen3-0.6B later on (2.2-2.5 GB
+  available). Without the warm-up the first pass faults the weights in at 0.6-1.6 GB/s.
+- **Fit rule on macOS (#945).** The first pass faults all these pages in anyway; reading them earlier only loses when they are evicted
+  before the pass reaches them. So on macOS the warm-up reads the longest prefix in graph order whose pages not yet in memory (`mincore`,
+  `MappedFileReads.ResidentBytes`) fit the available memory less the CPU's copies / states and a reserve of an eighth of the installed
+  memory, at most 4 GiB (2 GiB on the 16 GB Mac mini; `MappedWeightWarmup.ReserveBytes` / `Fit`; the range crossing the budget is cut
+  to whole 8 MiB pieces). Linux keeps the all-or-nothing rule with 4 GiB (not measured there). Llama-3.1-8B Q4_K_M `.slm`, cold, CPU,
+  interleaved pairs with the order rotated (anonymous random data held by another process for memory pressure):
+
+  | Available (engine) | Warm-up | Off: total / prompt | On: total / prompt |
+  |---|---|---|---|
+  | 6.8-9 GB (no extra pressure) | 4.2-4.4 GB | 3.22-3.76 s / 2.74-3.09 s | 1.91-2.05 s / 1.32-1.37 s |
+  | 3.6-6.7 GB (7 GB held) | 1.0-4.4 GB prefix | 3.35-5.96 s / 2.80-5.38 s | 1.99-4.89 s / 1.32-3.89 s, 6 of 6 pairs faster |
+  | 5.1-5.9 GB (9 GB held) | 2.5-3.3 GB prefix | 3.17-5.68 s / 2.77-5.02 s | 2.31-2.85 s / 1.84-2.27 s, 6 of 6 pairs faster |
+
+  #937's rule skipped every one of these runs (4.4 GB + 0.5 GB copies + 4 GiB > available). Qwen3-0.6B Q8_0 under the same pressure:
+  0.70-0.78 s / 115-122 ms on, 1.00-1.07 s / 454-462 ms off. Two pairs in the first seconds after the holder had started (others' memory
+  still going into the compressor) were slower with the warm-up (359 MB prefix: 6.35 vs 3.73 s; 2.2 GB: 5.06 vs 3.83 s); no settled run was.
+  Below ~1 GB available the planner refuses the 8B model on the CPU anyway ("Model does not fit").
 
 ### Slang: 8x8 fragment loads from `uint4` shared arrays on Metal
 

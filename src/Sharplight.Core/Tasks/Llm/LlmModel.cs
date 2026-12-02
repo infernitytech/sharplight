@@ -785,8 +785,10 @@ public sealed class LlmModel : IDisposable
         var placement = PlacementFor(null, ctx, rowBound: (long)slots * blockRows, maxTokens: Math.Max(BatchTokens, slots * blockRows));
         // The block runs past the target's rows; its rows are cut after every pass.
         long paged = kvCacheTokens is > 0 ? PagedRows(kvCacheTokens.Value + (long)slots * (blockRows + Serving.MultiSequenceDecoder.DefaultKvBlockSize)) : 0;
+        // The context pass (DFlash / DSpark): steps that only feed context rows write the drafter's caches without running its layers.
+        var context = DiagnosticSwitches.DraftContextPass && Definition.Graphs.TryGetValue(WellKnown.DraftContextGraph, out var c) ? c : null;
         var dec = Serving.MultiSequenceDecoder.Create(graph, slots, ctx, (int)placement.Compile.MaxTokens, placement, deviceSampling: false, paged,
-            textPositionAxes: TextPositionAxes);
+            textPositionAxes: TextPositionAxes, contextGraph: context);
         _options.Log?.Invoke($"Compiled '{WellKnown.DraftGraph}' (block drafter) for {slots} sequences, {draftTokens} drafts, in {sw.ElapsedMilliseconds} ms\n{dec.Compiled.Plan.Describe()}");
         ReportReady(WellKnown.DraftGraph);
         var tokenMap = Definition.Properties.TryGetValue(WellKnown.DraftTokenMap, out var map) ? map as int[] : null;
