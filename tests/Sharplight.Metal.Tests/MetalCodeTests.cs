@@ -164,6 +164,115 @@ public sealed class MetalCodeTests
     }
 
     /// <summary>
+    /// f32 matmuls with constant weights on Apple GPUs (#263): fast matrix precision takes gemm_cm2's split-f16 form on 8x8 simdgroup
+    /// matrices (<c>GEMM_FRAG8</c>, one f16 product per multiply-add; 1.2-1.4x the f32 SIMT GEMM on the M6), whose step sums each lane
+    /// reads from its fragment elements into f32 registers, in every variant (32- and 64-token tiles, split-K partials) within Metal's
+    /// 32 KiB of threadgroup memory. Strict precision (three products) and f16 weights under full precision (two) keep the f32 SIMT GEMM
+    /// by default, which is faster there (<c>SHARPLIGHT_GEMM_SPLIT_FRAG8=1</c> takes them too; their kernels:
+    /// <see cref="SplitHalfGemmFormsCompileOnSimdgroupMatrices"/>).
+    /// </summary>
+    [Theory]
+    [InlineData(MatrixPrecision.Fast, "f32", true)]
+    [InlineData(MatrixPrecision.Strict, "f32", false)]
+    [InlineData(MatrixPrecision.Full, "f16", false)]
+    public async Task FastMatMulTakesTheSplitHalfFormOnSimdgroupMatrices(MatrixPrecision precision, string weightType, bool splitForm)
+    {
+        Assert.SkipWhen(Environment.GetEnvironmentVariable("SHARPLIGHT_GEMM_SPLIT_FRAG8") is not null, "SHARPLIGHT_GEMM_SPLIT_FRAG8 changes the default forms.");
+        var provider = new MetalProvider();
+        var portable = await provider.CompilePortableAsync(new PortableCompilationRequest(Profile(simdgroupMatrix: true), (device, artifacts, _) =>
+        {
+            var tg = new TG("metal-split-gemm");
+            var x = tg.InF("x", TG.T, 1024);
+            // A wide output and a long K (split-K partials and their reduction); grids too small for the GEMM (SmallCoopGrid) would keep the SIMT GEMM.
+            var y = tg.B.MatMul(x, tg.RandW("w", DataType.Get(weightType), 0.03f, 2048, 1024));
+            tg.B.Output("y", y);
+            tg.B.Output("z", tg.B.MatMul(y, tg.RandW("u", DataType.Get(weightType), 0.03f, 1024, 2048)));
+            using var model = CompiledModel.Compile(tg.B.Build(), new PlacementOptions
+            {
+                Devices = [new DeviceSlot { Device = device }],
+                Compile = new CompileOptions { MaxTokens = 512, ContextLength = 512, CacheFor = artifacts.For, MatrixPrecision = precision },
+                ReservePerDevice = 0,
+            });
+        }), TestContext.Current.CancellationToken);
+
+        var sources = portable.Entries.Where(e => e.Key.StartsWith(SlangCompiler.KernelKeyPrefix, StringComparison.Ordinal)).Select(e => System.Text.Encoding.UTF8.GetString(e.Value.Span)).ToList();
+        var gemms = sources.Where(source => source.Contains("gemm_cm2", StringComparison.Ordinal)).ToList();
+        Assert.Equal(splitForm, gemms.Count > 0);
+        Assert.All(gemms, AssertFragmentSplitGemm);
+        // The f32 SIMT GEMM serves the products the split form does not (only the matvec rows and the split-K reduction run outside gemm_cm2).
+        bool simt = sources.Any(source => System.Text.RegularExpressions.Regex.IsMatch(source, @"\bvoid (gemm|gemm_wide|gemm_sg)\b"));
+        Assert.Equal(!splitForm, simt);
+    }
+
+    /// <summary>
+    /// Every form of gemm_cm2's split-f16 GEMM on 8x8 fragments (#263) as the lowering builds it: three products on split f32 weights,
+    /// two on whole f16 / bf16 weights (full precision), one (fast precision, 64-value K blocks); 32- and 64-token tiles, split-K partials.
+    /// </summary>
+    [Theory]
+    [InlineData("strict", 64, 1)]
+    [InlineData("strict", 32, 1)]
+    [InlineData("strict", 64, 3)]
+    [InlineData("f16", 64, 1)]
+    [InlineData("bf16", 32, 2)]
+    [InlineData("fast", 64, 1)]
+    [InlineData("fast", 32, 4)]
+    public void SplitHalfGemmFormsCompileOnSimdgroupMatrices(string form, int tileRows, int splitK)
+    {
+        const int K = 1024;
+        const int N = 2048;
+        bool fast = form == "fast";
+        bool whole = form is "f16" or "bf16";
+        // Gemm2Macros' layouts (warps M, warps N, fragments M, fragments N): 32-value K blocks except for the single product.
+        int[] layout = (tileRows, fast) switch { (64, _) => [2, 4, 2, 2], (32, false) => [1, 4, 2, 2], _ => [2, 4, 1, 2] };
+        var macros = new Dictionary<string, string>
+        {
+            ["WFMT"] = form == "f16" ? "1" : form == "bf16" ? "2" : "0",
+            ["K"] = $"{K}", ["N"] = $"{N}", ["X_STRIDE"] = $"{K}", ["Y_STRIDE"] = $"{N}", ["ROW_BYTES"] = $"{(whole ? 2 : 4) * K}ull",
+            ["GEMM_SPLIT"] = "1", ["GEMM_FRAG8"] = "1",
+            ["WARPS_M"] = $"{layout[0]}", ["WARPS_N"] = $"{layout[1]}", ["FRAG_M"] = $"{layout[2]}", ["FRAG_N"] = $"{layout[3]}", ["GBK"] = fast ? "64" : "32",
+        };
+        if (whole)
+        {
+            macros["SPLIT_W16"] = "1";
+        }
+
+        if (fast)
+        {
+            macros["SPLIT_PARTS"] = "1";
+        }
+
+        if (splitK > 1)
+        {
+            macros["SPLITK"] = $"{splitK}";
+        }
+
+        var source = MetalKernelSource.Parse(new SlangCompiler().CompileLibrary("matmul.slang", "gemm_cm2", ShaderTarget.Metal, macros));
+        Assert.Equal((uint)(layout[0] * layout[1] * 32), source.Threads);
+        AssertFragmentSplitGemm(source.Source);
+    }
+
+    /// <summary>The products of an MSL gemm_cm2 kernel run on 8x8 simdgroup matrices read per lane, within 32 KiB of threadgroup memory.</summary>
+    private static void AssertFragmentSplitGemm(string source)
+    {
+        Assert.Contains("simdgroup_multiply_accumulate", source);
+        Assert.Contains("thread_elements", source);
+        Assert.InRange(ThreadgroupBytes(source), 8192, 32768);
+    }
+
+    /// <summary>Threadgroup memory an MSL kernel declares (its <c>threadgroup array&lt;T, int(n)&gt;</c> variables).</summary>
+    private static int ThreadgroupBytes(string source)
+    {
+        int bytes = 0;
+        foreach (System.Text.RegularExpressions.Match m in System.Text.RegularExpressions.Regex.Matches(source, @"threadgroup array<(\w+), int\((\d+)\)>"))
+        {
+            int size = m.Groups[1].Value switch { "half" or "short" or "ushort" => 2, "uint4" or "float4" or "int4" => 16, "uint2" or "float2" => 8, "uchar" or "char" => 1, _ => 4 };
+            bytes += size * int.Parse(m.Groups[2].Value, System.Globalization.CultureInfo.InvariantCulture);
+        }
+
+        return bytes;
+    }
+
+    /// <summary>
     /// Causal prompt rows over a KV cache (#656): head sizes up to 512 (Gemma 4's 256 sliding / 512 global layers) take <c>fm</c>, the flash
     /// kernel on 8x8 simdgroup matrices that fits Metal's 32 KiB of threadgroup memory (<c>fa</c>'s tiles need 48 KiB at head size 256, so
     /// such heads ran the per-(head, query) kernel before); profiles without simdgroup matrices keep the per-(head, query) kernel. With Metal 4

@@ -1872,18 +1872,62 @@ typealias Acc2 = CoopMat<float, MemoryScope.Subgroup, 16, 16, CoopMatMatrixUse.M
 typealias AccH2 = CoopMat<half, MemoryScope.Subgroup, 16, 16, CoopMatMatrixUse.MatrixAccumulator>;
 #endif
 
+// GEMM_FRAG8 (with GEMM_SPLIT; DeviceFeatures.MatrixF16Small without MatrixF16: Metal simdgroup_matrix, #263): the split-f16 GEMM on
+// 8x8 fragments. Each 16x16 tile of a subgroup is 2 x 2 fragments over K slices of 8; the tiles are staged as half arrays (Slang's
+// Metal target cannot load fragments from packed uint4 arrays, see conv_cm's CONV_FRAG8). A K step's products (lo·hi, hi·lo, then
+// hi·hi; SPLIT_W16 lo·w, hi·w; SPLIT_PARTS 1 hi·hi) sum from zero in the fragments, and each lane adds its two elements of every
+// fragment (simdgroup_matrix::thread_elements, as fm does) to f32 accumulators in its own registers: element-wise fragment arithmetic
+// (acc + t) becomes the matrix product on Slang's Metal target, and an f32 simdgroup accumulator carried across K chunks loses ~1e-3
+// on the M6 (docs/macos.md). No gC staging, so the 64-token tiles (the largest the lowering gives this form) stay within Metal's
+// 32 KiB of threadgroup memory (three-product form: 30 KiB at 64 x 128 with GBK 32).
+#ifndef GEMM_FRAG8
+#define GEMM_FRAG8 0
+#endif
+#if GEMM_FRAG8 && (!GEMM_SPLIT || MOE || DUAL || Y_SPLIT || X_BLOCKS || MULTI > 1)
+#error "GEMM_FRAG8 is the split-f16 form (GEMM_SPLIT) without experts, dual, multi-output, block-split rows or Y_SPLIT"
+#endif
 #ifdef KERNEL_GEMM_CM2
+#if GEMM_FRAG8
+// Tiles of halves (offsets in halves; the staging macros take uint4 indices and write the 8 halves of one).
+groupshared half gA[GNBUF * GBM * GAS];
+groupshared half gB[GNBUF * GBN * GAS];
+#define GSTORE8(arr, i, v) { uint4 gsv = (v); uint gsw[4] = { gsv.x, gsv.y, gsv.z, gsv.w };                \
+    [ForceUnroll] for (uint gse = 0; gse < 4; gse++) { half2 gsh = bit_cast<half2>(gsw[gse]); arr[(i) * 8 + 2 * gse] = gsh.x; arr[(i) * 8 + 2 * gse + 1] = gsh.y; } }
+#else
 // Tiles hold packed halves, 8 per uint4, so staging is one 16-byte store per 8 values (offsets/strides in uint4s).
 groupshared uint4 gA[GNBUF * GBM * GAS / 8];
 groupshared uint4 gB[GNBUF * GBN * GAS / 8];
+#define GSTORE8(arr, i, v) { arr[i] = (v); }
+#endif
 #if X_BLOCKS
 groupshared float gXS[GBM];   // the staged step's inverse block scales of the tile's rows (X_BLOCKS)
 #endif
-#if SPLIT_LO
+#if SPLIT_LO && GEMM_FRAG8
+groupshared half gAl[GBM * GAS];
+#if !SPLIT_W16
+groupshared half gBl[GBN * GAS];
+#endif
+#elif SPLIT_LO
 groupshared uint4 gAl[GBM * GAS / 8];
 #if !SPLIT_W16
 groupshared uint4 gBl[GBN * GAS / 8];
 #endif
+#endif
+#if GEMM_FRAG8
+typealias G8A = CoopMat<half, MemoryScope.Subgroup, 8, 8, CoopMatMatrixUse.MatrixA>;
+typealias G8B = CoopMat<half, MemoryScope.Subgroup, 8, 8, CoopMatMatrixUse.MatrixB>;
+typealias G8C = CoopMat<float, MemoryScope.Subgroup, 8, 8, CoopMatMatrixUse.MatrixAccumulator>;
+// The two elements lane l holds of an 8x8 simdgroup matrix: row g8_row(l), columns g8_col(l) and g8_col(l) + 1 (attention.slang fm_row / fm_col).
+uint g8_row(uint l) { return ((l >> 2) & 4) + ((l >> 1) & 3); }
+uint g8_col(uint l) { return ((l >> 2) & 2) * 2 + (l & 1) * 2; }
+// thread_elements() returns the matrix's whole storage type (vec<T, 64>) on current Metal compilers; its first two entries are the lane's elements.
+float2 g8_get(G8C m)
+{
+    __target_switch
+    {
+    case metal: __intrinsic_asm "float2(*reinterpret_cast<thread float2*>(&($0).thread_elements()))";
+    }
+}
 #endif
 #endif
 
@@ -2121,7 +2165,9 @@ void wdecode(uint raw[GW_RAW], out uint4 o[4])
 #endif
 
 #ifdef KERNEL_GEMM_CM2
+#if !GEMM_FRAG8
 groupshared float gC[WARPS_M * WARPS_N * 256];
+#endif
 #if MOE
 groupshared uint gItem[GBM];
 #endif
@@ -2219,8 +2265,14 @@ void gemm_cm2(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Par
     float* yb = p.y;
 #endif
 
+#if GEMM_FRAG8
+    // Element 2 f + c of 16x16 tile (i, j): fragment (f / 2, f % 2), row g8_row(lane), column g8_col(lane) + c of it.
+    float acc8[FRAG_M][FRAG_N][8];
+    [ForceUnroll] for (int i = 0; i < FRAG_M; i++) [ForceUnroll] for (int j = 0; j < FRAG_N; j++) [ForceUnroll] for (int e = 0; e < 8; e++) acc8[i][j][e] = 0.0;
+#else
     Acc2 acc[FRAG_M][FRAG_N];
     [ForceUnroll] for (int i = 0; i < FRAG_M; i++) [ForceUnroll] for (int j = 0; j < FRAG_N; j++) acc[i][j] = Acc2(0.0);
+#endif
 
     // GPF register sets of prefetched operands: with 2 (single-buffered tiles with raw weight fetches), the loads of step s + 2 are
     // issued before the MMAs of step s and staged after those of step s + 1, so they have two steps to arrive.
@@ -2330,7 +2382,7 @@ void gemm_cm2(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Par
           if (N % GBN == 0 || (row) < N)                                                                \
           { uint4* hp = (uint4*)(uint64_t(wbase) + uint64_t(row) * 2 * uint64_t(K) + uint64_t(g) * 32);  \
             ws[set][it][0] = GW_LOAD16(hp); ws[set][it][1] = GW_LOAD16(hp + 1); } }
-    #define WSTAGE(set, it, ob, row) { gB[ob] = ws[set][it][0]; gB[(ob) + 1] = ws[set][it][1]; }
+    #define WSTAGE(set, it, ob, row) { GSTORE8(gB, ob, ws[set][it][0]) GSTORE8(gB, (ob) + 1, ws[set][it][1]) }
 #elif GEMM_SPLIT && !SPLIT_W16
     #define WLOAD(set, it, row, g)                                                                      \
         { ws[set][it][0] = 0; ws[set][it][1] = 0; wsl[set][it][0] = 0; wsl[set][it][1] = 0;             \
@@ -2339,7 +2391,7 @@ void gemm_cm2(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Par
             uint4* lp = (uint4*)(uint64_t(hp) + 2 * uint64_t(K));                                       \
             ws[set][it][0] = GW_LOAD16(hp); ws[set][it][1] = GW_LOAD16(hp + 1); wsl[set][it][0] = GW_LOAD16(lp); wsl[set][it][1] = GW_LOAD16(lp + 1); } }
     #define WSTAGE(set, it, ob, row)                                                                    \
-        { gB[ob] = ws[set][it][0]; gB[(ob) + 1] = ws[set][it][1]; gBl[ob] = wsl[set][it][0]; gBl[(ob) + 1] = wsl[set][it][1]; }
+        { GSTORE8(gB, ob, ws[set][it][0]) GSTORE8(gB, (ob) + 1, ws[set][it][1]) GSTORE8(gBl, ob, wsl[set][it][0]) GSTORE8(gBl, (ob) + 1, wsl[set][it][1]) }
 #elif WFMT == FMT_BF16 || WFMT == FMT_F16
     // 16-bit weights: the 16 raw values stay in the prefetch registers (as many as the decoded halves) and bf16 is converted
     // to halves when staged, after the MMAs, so the loads stay in flight during them (converted at the fetch, the warp waited
@@ -2379,9 +2431,9 @@ void gemm_cm2(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Par
             ws[set][it][0] = GW_LOAD16(hp); ws[set][it][1] = GW_LOAD16(hp + 1); } }
 #endif
 #if WFMT == FMT_BF16
-    #define WSTAGE(set, it, ob, row) { gB[ob] = bf16x8_h(ws[set][it][0]); gB[(ob) + 1] = bf16x8_h(ws[set][it][1]); }
+    #define WSTAGE(set, it, ob, row) { GSTORE8(gB, ob, bf16x8_h(ws[set][it][0])) GSTORE8(gB, (ob) + 1, bf16x8_h(ws[set][it][1])) }
 #else
-    #define WSTAGE(set, it, ob, row) { gB[ob] = ws[set][it][0]; gB[(ob) + 1] = ws[set][it][1]; }
+    #define WSTAGE(set, it, ob, row) { GSTORE8(gB, ob, ws[set][it][0]) GSTORE8(gB, (ob) + 1, ws[set][it][1]) }
 #endif
 #elif DUAL
     // B tile row r: row n0 + (r / 32) * 16 + r % 16 of w (fragments 2i) or of w2 (fragments 2i + 1); `row` is the tile row.
@@ -2404,7 +2456,7 @@ void gemm_cm2(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Par
 #endif
 #if SPLIT_LO
     #define XS_LO(set, it) xsl[set][it]
-    #define STAGE_LO_A(set, it, ia) gAl[ia] = xsl[set][it];
+    #define STAGE_LO_A(set, it, ia) GSTORE8(gAl, ia, xsl[set][it])
 #else
     #define XS_LO(set, it) 0
     #define STAGE_LO_A(set, it, ia)
@@ -2432,7 +2484,7 @@ void gemm_cm2(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Par
     {                                                                                                   \
         uint idx = tid + it * GTHREADS, r = idx / GQ, q = idx % GQ;                                       \
         uint ia = ((buf) * GBM * GAS + r * GAS + q * 8) / 8;                                            \
-        gA[ia] = xs[set][it];                                                                           \
+        GSTORE8(gA, ia, xs[set][it])                                                                    \
         STAGE_LO_A(set, it, ia)                                                                         \
         XB_STAGE(set, it, q, r)                                                                         \
     }                                                                                                   \
@@ -2442,7 +2494,57 @@ void gemm_cm2(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Par
         uint ob = ((buf) * GBN * GAS + r * GAS + q * GW_UNIT) / 8;                                      \
         WSTAGE(set, it, ob, n0 + r)                                                                     \
     }
-#if SPLIT_LO && SPLIT_W16
+#if GEMM_FRAG8
+#if SPLIT_LO && !SPLIT_W16
+    #define G8_LO_B_DECL G8B bl[2 * FRAG_N];
+    #define G8_LO_B_LOAD(j) bl[j] = G8B.Load<CoopMatMatrixLayout.ColumnMajor>(gBl, (wn + (j) * 8) * GAS + kk, GAS);
+    #define G8_LO_PRODUCTS(i)                                                                           \
+        { G8A al = G8A.Load<CoopMatMatrixLayout.RowMajor>(gAl, (wm + (i) * 8) * GAS + kk, GAS);         \
+          [ForceUnroll] for (int j = 0; j < 2 * FRAG_N; j++)                                            \
+          { t8[i][j] = coopMatMulAdd<float, false>(al, b[j], t8[i][j]); t8[i][j] = coopMatMulAdd<float, false>(a, bl[j], t8[i][j]); } }
+#elif SPLIT_LO
+    #define G8_LO_B_DECL
+    #define G8_LO_B_LOAD(j)
+    #define G8_LO_PRODUCTS(i)                                                                           \
+        { G8A al = G8A.Load<CoopMatMatrixLayout.RowMajor>(gAl, (wm + (i) * 8) * GAS + kk, GAS);         \
+          [ForceUnroll] for (int j = 0; j < 2 * FRAG_N; j++) t8[i][j] = coopMatMulAdd<float, false>(al, b[j], t8[i][j]); }
+#else
+    #define G8_LO_B_DECL
+    #define G8_LO_B_LOAD(j)
+    #define G8_LO_PRODUCTS(i)
+#endif
+    // A step's products from zero in the 8x8 fragments (small terms first), then each lane adds its elements to its f32 registers.
+    #define COMPUTE(buf)                                                                                \
+    {                                                                                                   \
+        uint ba = (buf) * GBM * GAS, bb = (buf) * GBN * GAS;                                            \
+        G8C t8[2 * FRAG_M][2 * FRAG_N];                                                                 \
+        [ForceUnroll] for (int i = 0; i < 2 * FRAG_M; i++) [ForceUnroll] for (int j = 0; j < 2 * FRAG_N; j++) t8[i][j] = G8C(0.0); \
+        [ForceUnroll]                                                                                   \
+        for (uint kk = 0; kk < GBK; kk += 8)                                                            \
+        {                                                                                               \
+            G8B b[2 * FRAG_N];                                                                          \
+            G8_LO_B_DECL                                                                                \
+            [ForceUnroll] for (int j = 0; j < 2 * FRAG_N; j++)                                          \
+            {                                                                                           \
+                b[j] = G8B.Load<CoopMatMatrixLayout.ColumnMajor>(gB, bb + (wn + j * 8) * GAS + kk, GAS); \
+                G8_LO_B_LOAD(j)                                                                         \
+            }                                                                                           \
+            [ForceUnroll]                                                                               \
+            for (int i = 0; i < 2 * FRAG_M; i++)                                                        \
+            {                                                                                           \
+                G8A a = G8A.Load<CoopMatMatrixLayout.RowMajor>(gA, ba + (wm + i * 8) * GAS + kk, GAS);  \
+                G8_LO_PRODUCTS(i)                                                                       \
+                [ForceUnroll] for (int j = 0; j < 2 * FRAG_N; j++) t8[i][j] = coopMatMulAdd<float, false>(a, b[j], t8[i][j]); \
+            }                                                                                           \
+        }                                                                                               \
+        [ForceUnroll] for (int i = 0; i < FRAG_M; i++) [ForceUnroll] for (int j = 0; j < FRAG_N; j++) [ForceUnroll] for (int f = 0; f < 4; f++) \
+        {                                                                                               \
+            float2 tv = g8_get(t8[2 * i + f / 2][2 * j + f % 2]);                                       \
+            acc8[i][j][2 * f] += tv.x;                                                                  \
+            acc8[i][j][2 * f + 1] += tv.y;                                                              \
+        }                                                                                               \
+    }
+#elif SPLIT_LO && SPLIT_W16
     // The two products of a 16-value K slice (lo·w, then hi·w) accumulate on the tensor cores from zero, and the sum of two
     // slices (32 values) is added to the f32 accumulator with an IEEE add, as below.
     #define COMPUTE(buf)                                                                                \
@@ -2679,6 +2781,11 @@ void gemm_cm2(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Par
     #undef XB_STAGE
     #undef ROW_OF
     #undef ROWS_LIVE
+#if GEMM_FRAG8
+    #undef G8_LO_B_DECL
+    #undef G8_LO_B_LOAD
+    #undef G8_LO_PRODUCTS
+#endif
 
 #if GEMM_SPLIT
 #if Y_SPLIT
@@ -2772,6 +2879,44 @@ void gemm_cm2(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Par
             }
         }
     }
+#elif GEMM_FRAG8
+    // Undo the row scales of x and W on the lane's own accumulator elements (two adjacent columns of 8 rows per 16x16 tile).
+    uint fr = g8_row(lane), fc = g8_col(lane);
+    [ForceUnroll]
+    for (int i = 0; i < FRAG_M; i++)
+    {
+        float xr[2];
+        [ForceUnroll]
+        for (uint ii = 0; ii < 2; ii++)
+        {
+            uint t = t0 + wm + i * 16 + ii * 8 + fr;
+            xr[ii] = t < p.T ? *(float*)(uint64_t(p.x) + uint64_t(t) * SPLIT_ROW_BYTES + 2 * SPLIT_HALVES * uint64_t(K)) : 0.0;
+        }
+        [ForceUnroll]
+        for (int j = 0; j < FRAG_N; j++)
+        {
+            [ForceUnroll]
+            for (uint jj = 0; jj < 2; jj++)
+            {
+                [ForceUnroll]
+                for (uint c = 0; c < 2; c++)
+                {
+                    uint n = n0 + wn + j * 16 + jj * 8 + fc + c;
+#if SPLIT_W16
+                    const float wr = 1.0;
+#else
+                    float wr = n < N ? 1.0 / p.ws[n] : 0.0;
+#endif
+                    [ForceUnroll]
+                    for (uint ii = 0; ii < 2; ii++)
+                    {
+                        uint t = t0 + wm + i * 16 + ii * 8 + fr;
+                        if (t < p.T && n < N) yb[uint64_t(t) * Y_STRIDE + n] = MM_STORE(acc8[i][j][2 * (2 * ii + jj) + c] * xr[ii] * wr, t, n);
+                    }
+                }
+            }
+        }
+    }
 #else
     // Undo the row scales of x (and W; X_BLOCKS: the GEMM undid x's block scales): each subgroup stages its accumulators through
     // its own shared slice.
@@ -2814,6 +2959,7 @@ void gemm_cm2(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Par
     #undef SPLIT_ROW_BYTES
     return;
 #endif
+#if !GEMM_FRAG8   // (GEMM_FRAG8 returned above; the forms below keep 16x16 accumulators)
 #if DUAL && MOE
     // Expert-grouped: fragments j and j + 1 hold the products of w and w2 for the same 16 outputs, columns n0 + (wn + j * 16) / 2,
     // of the tile's rows (items gItem). Both pass through the subgroup's shared slice, so each lane knows the row and column of
@@ -3057,6 +3203,7 @@ void gemm_cm2(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Par
     #undef GEMM_PART_STRIDE
     #undef GEMM_PART_STORE
     #undef GEMM_PART_STORE_MATRIX
+#endif   // !GEMM_FRAG8
 }
 #endif   // KERNEL_GEMM_CM2 entry
 #include "matmul_skinny.slang"

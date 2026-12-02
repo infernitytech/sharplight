@@ -40,7 +40,7 @@ public sealed partial class GraphLowerer
 
             long n = weight.Shape.Dims[0].Fixed;
             if (!CoopUsable(node, type, k) && SplitHalfGemmUsable(node, type, k)
-                && (FastMatrixProducts || !SmallCoopGrid(n, k, rowsBound, splitHalf: true)))
+                && (FastMatrixProducts || !SmallCoopGrid(n, k, rowsBound, splitHalf: true, SplitHalfFrag8)))
             {
                 any = true;
             }

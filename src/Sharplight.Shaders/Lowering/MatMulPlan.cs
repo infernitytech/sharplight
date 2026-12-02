@@ -46,6 +46,9 @@ internal sealed class MatMulPlan
     /// </summary>
     public bool SplitHalf => WeightScales is not null || SplitActivationsOnly;
 
+    /// <summary>True when the split-f16 GEMM runs on 8x8 fragments (<c>GEMM_FRAG8</c>: Apple GPUs, at most 64-token tiles; #263).</summary>
+    public bool Frag8 => SplitHalf && Macros.ContainsKey("GEMM_FRAG8");
+
     /// <summary>
     /// True when the split-f16 GEMM reads <see cref="W"/> itself, plain f16 / bf16 rows (SPLIT_W16: two products per multiply-add,
     /// <see cref="Runtime.MatrixPrecision.Full"/>), instead of <see cref="WeightParts"/>.

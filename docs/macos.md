@@ -995,6 +995,27 @@ Round 5 (issue #243):
   which already serves causal prefill on Metal. (Superseded by `fm`, #656: `fa`'s tiles did not fit 32 KiB above head size 128, and
   `fm` keeps the accumulators in fragments, rescaled per lane through `thread_elements()`.)
 
+Round 6 (issue #263): **the split-f16 GEMM on 8x8 fragments.** gemm_cm2's split-f16 form (`GEMM_SPLIT`) has an 8x8 form
+(`GEMM_FRAG8`, devices with `matrix_f16_8x8` only, MSL): tiles staged as half arrays, each step's products (lo·hi, hi·lo, hi·hi;
+`SPLIT_W16` lo·w, hi·w; `SPLIT_PARTS 1` hi·hi) summed from zero in 2 x 2 fragments per 16x16 tile, and every lane adding its two
+elements of each fragment (`thread_elements()`, as `fm` does) to f32 registers. No `sC` staging and no `simdgroup_barrier`, unlike
+`conv_cm`'s form; the store undoes the row scales on those registers. Tiles end at 64 tokens (64 x 128: 30 KiB for the three-product
+form, 128-token tiles would need 40 KiB), with 32-value K blocks except for the single product. Measured on the M6 (GPU times per
+kernel, `SplitHalfGemmTests` shapes and [2048 x 2048] → 2048):
+
+| Form | f32 SIMT GEMM | `GEMM_FRAG8` |
+|---|---|---|
+| Strict, f32 weights (3 products) | 2.6-3.0 TFLOPS | 1.35-1.5 TFLOPS (0.5x) |
+| Full, f16 weights (`SPLIT_W16`, 2 products) | 3.0 | 2.3 (0.75x) |
+| Fast (`SPLIT_PARTS 1`, 1 product) | 2.3-3.0 (0.6-0.8 at 64-197 rows) | 2.9-4.2 (0.8-1.0), 1.2-1.4x |
+
+Three f16 simdgroup products cannot beat Apple's f32 FMA rate (gemm_sg's single product peaks at ~4.4 TFLOPS), so by default only fast
+matrix precision takes the form; strict and full precision keep the f32 SIMT GEMM, which is f32-accurate already.
+`SHARPLIGHT_GEMM_SPLIT_FRAG8=1` takes every form (1.1-2.1e-7 relative RMS against the SIMT GEMM's 2-10e-7), `=0` none. A split form
+on Metal 4 tensor operations (`matmul2d`, 12.8 TFLOPS f16 on the M6) could make strict products faster than SIMT on M5 / M6: #999 (split bmm: #1000).
+Checked by `FastMatMulTakesTheSplitHalfFormOnSimdgroupMatrices` / `SplitHalfGemmFormsCompileOnSimdgroupMatrices` (MSL, every form within
+32 KiB) and on the M6 by `SplitHalfGemmTests`, `MatMulTests`, `FusionTests`, `NormTests` with and without the switch.
+
 **Round 5 on the runner** (#261). The first `metal` run with round 5 is main run
 [46211857518](https://github.com/infernitytech/sharplight/actions/runs/46211857518) (commit 2168169a, 2026-11-29). Only step
 results were readable then (job logs need a GitHub token, and the swarm's had expired):

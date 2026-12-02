@@ -207,7 +207,7 @@ public sealed partial class GraphLowerer
     /// <paramref name="epilogueArgs"/> are the tensors a store epilogue reads (<c>e0</c> .. <c>e2</c>).
     /// </summary>
     private void EmitIntDotMatvec(string label, Node[] nodes, Value source, TensorRef x, long xStride, long rowsPerLead, TensorRef[] weights, TensorRef y,
-        long n, long k, Func<Dictionary<string, string>, CompiledKernel> compile, TensorRef[]? epilogueArgs = null)
+        long n, long k, Func<Dictionary<string, string>, CompiledKernel> compile, TensorRef[]? epilogueArgs = null, long? yStride = null)
     {
         epilogueArgs ??= [];
         var w = weights[0];
@@ -229,7 +229,7 @@ public sealed partial class GraphLowerer
 
             // Buckets with row-invariant rows keep the single-row layout (same K split per row).
             var layout = IntDotLayout(InvariantBucket(columns) ? 1 : columns, n, chunks, w.Type, weights.Length > 1);
-            var macros = Macros(("WFMT", format), ("K", k), ("N", n), ("Y_STRIDE", n), ("ROW_BYTES", w.Type.ByteSize(k) + "ull"),
+            var macros = Macros(("WFMT", format), ("K", k), ("N", n), ("Y_STRIDE", yStride ?? n), ("ROW_BYTES", w.Type.ByteSize(k) + "ull"),
                 ("MQ_COLS", columns), ("MQ_ROWS", layout.Rows), ("MQ_SG", layout.Subgroups), ("MQ_LPR", layout.LanesPerRow),
                 ("DUAL", weights.Length - 1), ("KERNEL_MMVQ", 1));
             // SPIR-V compiles of formats whose single rows take this kernel: explicit sums (mmvq.slang), which the Vulkan drivers
