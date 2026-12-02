@@ -9,6 +9,9 @@
     <WarningLevel>9999</WarningLevel>
     <!-- Style rules from docs/code-style.md are build errors (see .editorconfig). -->
     <WarningsAsErrors>$(WarningsAsErrors);IDE0005;IDE0011;IDE0040;IDE0051;IDE0052;IDE0060;IDE0161;CS0169;CS1573;CS1591;CS9113</WarningsAsErrors>
+    <!-- Compiler warnings the solution was cleaned of (#852, #919): unresolved / ambiguous crefs and doc tags, hidden members,
+         sign-extended bitwise operands, nullable conversions, stackalloc in loops. -->
+    <WarningsAsErrors>$(WarningsAsErrors);CS0108;CS0114;CS0419;CS0675;CS1574;CS1580;CS1734;CS8600;CS8601;CS8602;CS8603;CS8604;CS8778;CA2014</WarningsAsErrors>
     <EnforceCodeStyleInBuild>true</EnforceCodeStyleInBuild>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
     <IsAotCompatible Condition="'$(OutputType)' != 'Exe'">true</IsAotCompatible>

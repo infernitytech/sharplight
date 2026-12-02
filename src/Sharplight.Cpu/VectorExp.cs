@@ -37,6 +37,15 @@ internal static class VectorExp
     /// <summary>1.5 * 2^23 + 127: adding it rounds x log2(e) to the integer n and leaves n + 127 in the low mantissa bits.</summary>
     private const float Shifter = 12583039f;
 
+    /// <summary>
+    /// e^x of one value: lane 0 of <see cref="Exp(Vector128{float})"/>. The CPU kernels' scalar softmax / activation paths call this
+    /// instead of <c>MathF.Exp</c>, which a NativeAOT build takes from the C library's libm: glibc, Android 15's bionic and termux-docker's
+    /// older bionic round some inputs differently, which moved an x64 Android run's greedy ids at the same tier (#1014, #1019). Within
+    /// 2 ulp like the vector form, the same bits on every OS of an instruction set (fused multiply-adds with FMA3 / NEON, separate on SSE).
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static float Exp(float x) => Exp(Vector128.CreateScalar(x)).ToScalar();
+
     /// <summary>e^x of eight lanes.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static Vector256<float> Exp(Vector256<float> x)

@@ -23,6 +23,8 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   `~/.local/share/dotnetup/dotnet` to PATH and set `DOTNET_ROOT` to it) before building. The eval itself exits
   nonzero (a harmless trailing `hash -d`), so don't chain it with `&&`.
 - Build: `dotnet build Sharplight.slnx -c Release`. Keep builds niced on shared machines (`nice -n 10`).
+  The solution builds without compiler warnings (#852, #919): Directory.Build.props makes those kinds errors (ambiguous / unresolved crefs:
+  write the overload's signature or the `M:` form; nullable CS860x: `!` where non-null is known). xUnit analyzer warnings remain (#1031).
   The bench tools (`bench/BatchBench`, `bench/SpecBench`, ...) are not in the solution: build them on their own
   (`dotnet build bench/BatchBench -c Release`) or they run stale engine DLLs.
 - Tests are xunit v3 executables: `dotnet run --project tests/<Suite> -c Release --no-build` (or `dotnet test`).
@@ -136,6 +138,7 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   `AudioFeatureExtractors.Create` callers stay on the host. Whole-recording steps (Whisper clamp, per-channel norm) run on the host in
   `LogMelSpectrogram.Finish`; keep host and graph forms in step when adding log-mel options. Tests: `GraphLogMelSpectrogramTests` (no assets).
   Its power spectrum is one dense Mul of the [re, im] pairs into a mel MatMul over a column-doubled filter bank (#884, benchmarks §301.2).
+  The GPU `Dft` (`GraphLowerer.Signal.cs`) is a direct f32 sum: keep its quadrant-reduced twiddle and Kahan sums, Metal misses Whisper's bound without either (#818, §301.3).
 - Whisper on GPUs (#939, benchmarks §326): dense Conv1d from 16 output rows lowers to an im2col copy + the matmul kernels (`LowerConv1dGemm`,
   `SHARPLIGHT_CONV1D_GEMM_MIN_ROWS`; the direct kernel took 0.5 s of large-v3-turbo's encoder on the M6); bidirectional / cross attention of ≤ 4
   query rows splits its keys like decode attention (`SplitFullAttention`, `SHARPLIGHT_ATTN_SPLIT_FULL=0`); audio encoders whose projections are
@@ -166,7 +169,8 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   opencv-python-headless); `PaddleOcrTests`, `TextDetectionPostProcessingTests` (fixtures from `tests/Sharplight.Vision.Tests/tools/make_text_detection_fixtures.py`).
   Server detector (#804): `pp_ocr_det.backbone` `hgnet_v2` → LKPAN + PFHead in `PpOcrAdapter.DetectorBuilder`; the Mac mini has both server checkpoints in `~/models/vision` (`~/venvs/diffusers` has transformers 5.25 with `pp_ocrv5_server_det`).
   PP-OCRv6 recognizers (#859): `pp_ocrv6_{tiny,small}_rec` → `pp_ocr_rec` on `PpLcNetV4Backbone` (heads `svtr_v6` / `conv` by metadata `pp_ocr_rec.head`); weights and refs
-  on the Mac mini (`~/models/vision/PP-OCRv6_*_rec_safetensors`, `tools/paddleocr-reference.py` with `~/venvs/diffusers` reuses the existing PNGs; artifact `refs/ppocr-v6-rec-refs-issue-859.tar.gz`, into `~/models/vision`). PP-OCRv6 detectors (#860 / #861) reuse the backbone.
+  on the Mac mini (`~/models/vision/PP-OCRv6_*_rec_safetensors`, `tools/paddleocr-reference.py` with `~/venvs/diffusers` reuses the existing PNGs; artifact `refs/ppocr-v6-rec-refs-issue-859.tar.gz`, into `~/models/vision`). PP-OCRv6 small / tiny detectors (#860): `pp_ocrv6_small_det` → `pp_ocr_det` with `backbone` `pp_lcnet_v4` and `neck` `rse_fpn_dw` (`PpOcrHfWeights.LcNetV4Metadata` / `ValidateLcNetV4` are shared with the recognizer); their checkpoints and refs are on the Mac mini too (artifact `refs/ppocr-v6-det-refs-issue-860.tar.gz`). Medium (#861): `pp_ocrv6_medium_det` → `backbone` `pp_lcnet_v4` + `neck` `lkpan` (`PpOcrDetHfMapping.MapLkpan`, shared with the server)
+  + `head` `db`; fedora-ws has the checkpoints and refs in `~/models/vision` (venv `~/venvs/ppocr`: transformers 5.25 + torchvision + opencv; artifact `refs/ppocr-v6-medium-det-refs-issue-861.tar.gz`).
   Text-line orientation (#806): `pp_lcnet` → `pp_lcnet_cls` (`PpLcNetClassifierAdapter`, weights `cls.*`), merged by `PpOcrPairAdapter` as auxiliary `text-line-orientation`
   (auto-found: a sibling `*textline_ori*` folder / HF cache repo); references `tools/paddleocr-textline-ori-reference.py` (Mac mini venv `~/venvs/diffusers` + torchvision).
   DPT variants (#724): `dpt-hybrid-midas` / `dpt-dinov2-small-nyu` ship only `pytorch_model.bin` on main; use the Hub bot's safetensors (catalog revisions).
@@ -614,6 +618,9 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   and `AudioPrompts.WithAudio` keeps M-RoPE `PromptPositions` of an image request (shifts later rows). References `tests/Sharplight.Families.Tests/tools/qwen25_omni_reference.py`
   (Mac mini `~/venvs/diffusers`, fedora-blackwell `~/venvs/audioref` (needs Pillow + torchvision for the processor); `--bf16` runs the 3B in ~9 GB, the 7B in ~22 GB),
   checkpoints `~/models/hf/{Qwen2.5-Omni-3B,Qwen2.5-Omni-7B,tiny-random-qwen2_5-omni}` (both real ones on fedora-blackwell, #965; artifacts in section 7).
+  Its token2wav (#870, section 45.2): open the release folder's `spk_dict.pt` (`Qwen25OmniToken2WavImporter`) → decode-only `IAudioCodec` `Qwen25OmniToken2Wav`
+  (DiT flow + BigVGAN; voices from `spk_dict.pt`, whose `bos_token` ints the importer does not read yet). References `tests/Sharplight.TextToSpeech.Tests/tools/make_qwen25_omni_token2wav_reference.py`
+  (`~/venvs/diffusers`; `make-tiny` writes `tiny-random-qwen2_5-omni-speech`), artifacts `models/tiny-random-qwen2_5-omni-speech-issue-870.tar.gz` / `refs/qwen25-omni-3b-token2wav-refs-issue-870.tar.gz`.
   openbmb's remote code pieces run without loading the model (`tests/Sharplight.Families.Tests/tools/minicpmo_audio_remote_check.py` execs the classes).
 - DeBERTa-v2 / v3 (#196, docs/model-support.md section 38): disentangled attention is an optional last `Attention` input (f32 [T, H, 2W] c2p | p2c
   rows plus the `disentangled_index` attribute, `DisentangledAttention`; checked on RTX 4090 Vulkan + CUDA, #273). It runs on the CPU's tiled attention, which
@@ -639,6 +646,10 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   named like its repository; `ModelPuller`), Studio's Classify page has an *Entity extraction* mode, hosted `task` models without `task` detect
   `entity-extraction` / `token-classification` by graph (`TaskKindClients.DetectTaskKind`). The Mac mini has gliner_medium / _large + backbones in
   `~/models/hf/gliner` and gliner 0.2.30 in `~/venvs/gliner-pkgs` (`PYTHONPATH=~/venvs/gliner-pkgs ~/venvs/diffusers/bin/python make_gliner_reference.py ...`).
+  Token-level models (#831, `span_mode` `token_level`, knowledgator gliner-multitask-*): `GlinerSpanHead.TokenScores` (output [W, 3·64]) and the
+  host `TokenDecoder` port `EntityExtractorClient.DecodeTokens`; the Mac mini has `gliner-multitask-large-v0.5` and `tiny-random-gliner-token`
+  (`make_gliner_reference.py --tiny-token <tiny-random-deberta-v2-v3>`) in `~/models/hf/gliner`, artifact `models/gliner-token-issue-831.tar.gz`;
+  fedora-ws has both too (the full Hub snapshot with `model.{bf16,fp16}.safetensors` beside `pytorch_model.bin`: `GlinerImporter.CheckpointFile` picks one file).
   Bi-encoders (#832, section 44.1): label encoder in the checkpoint → `gliner.labels.*` weights + metadata, graph `encode_entity_types`,
   `extract_entities` takes `type_embeddings` [64, D]; no LSTM for bi-encoders (gliner never runs it); `IEntityExtractor.PrepareEntityTypesAsync`
   caches type embeddings. fedora-blackwell has the venv `~/venvs/gliner` too; run the reference script from `~/models/hf/gliner` (the tiny
@@ -869,6 +880,8 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   the performance cores (`CpuTopology.PerformanceCpus`, `CpuParallel.DefaultThreads`). No device run exists yet.
   Android build (#708, docs/android.md "Build", `.github/workflows/android.yml`): the C API as NativeAOT `linux-bionic-arm64|x64`
   (`RID=linux-bionic-arm64` with tools/aot-check/publish.sh and the NDK's llvm bin on PATH; there `IsLinux()` is true, `IsAndroid()` false);
+  shipped (#799) as release assets and `Sharplight.Native`'s `runtimes/linux-bionic-*/native` through c-api.yml's `android` job, which calls android.yml
+  (`workflow_call`, `packages-only`: build + container only; its build job uploads `c-api-<rid>` for c-api.yml's nuget / publish jobs);
   .NET for Android apps use the net11.0 packages as is. Never call `SHA256` / `IncrementalHash` in engine libraries: bionic NativeAOT has no
   OpenSSL and the first hash aborts the process; use `Sharplight.Runtime.Sha256` (managed there). Locally, bionic programs run in Android's user
   space through `tools/android-check/bionic-run.sh` (termux-docker via podman; arm64 with `BIONIC_QEMU` / `BIONIC_ROOTFS`); fedora-blackwell has the
@@ -880,7 +893,8 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   Every CI job that builds a project (also `dotnet run`) needs `fetch-depth: 0`: Nerdbank.GitVersioning fails on a shallow checkout (#1004).
   NativeAOT programs take `MathF.Exp` / `Math.Sin` / ... from the C library's libm, so bionic versions and glibc may round them differently: the
   x64 container's greedy ids parted from the desktop's at the same tier, the emulator's did not (#1014). AndroidCheck writes a `libm`
-  fingerprint and compare.py reports its differences.
+  fingerprint and compare.py reports its differences (termux-docker's bionic: `expf` 1 ulp off glibc for ~10 % of inputs, #1019). So CPU
+  kernels call `VectorExp.Exp(float)` / `VectorActivations.Tanh(float)`, never `MathF.Exp` / `MathF.Tanh` (`PlatformMathTests` scans for them).
   Sample app (#709, docs/android.md "Sample app"): `samples/android/Sharplight.AndroidSample` (net11.0-android, not in the slnx: needs the android
   workload); android.yml builds the APK and runs its logcat self-test on the emulator (`tools/android-check/sample-app.sh`). bartowski's SmolLM2-135M-Instruct
   GGUF (the C API smoke model) is no chat model (repeats ChatML prompts, in llama.cpp too): chat samples use unsloth's file.
@@ -967,6 +981,9 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   `GetMemoryInfo().Usage` (`currentAllocatedSize`), not `phys_footprint`, which leaves out wired file pages.
   Studio (#946) badges such library models and offers *Defragment (copy)* (`IModelMaintenance.DefragmentAsync`): never `File.Copy` for it, .NET clones on APFS
   and the clone keeps every extent; tests fake the measurement through `IFragmentationProbe`.
+- Against vLLM (#1020, benchmarks §329 = current gap table and open follow-ups): vLLM 0.33 is in `~/.venvs/vllm` on fedora-blackwell only.
+  `bench/s234_gate.sh gap|serve <out>` runs `s42_gap.sh` / `s16_serve.sh` for both engines gated on foreign SM use of the measured GPU
+  (`MODELS` = table names or `name=checkpoint-dir` pairs, `VLLM_ARGS` / `VLLM_SERVE_ARGS` / `SL_SERVE_ARGS`, `CONCS`, `PMON_GPU`); compare within one gated hold, never across days.
 - CUDA f16 prompt GEMM (`gemm_f16_native.cu`, #500, benchmarks §270): tensor copies (`H_TMA`, from 9.0; `SHARPLIGHT_NATIVE_F16_TMA=0` for
   `cp.async`) with a stage released and refilled right after the last `ldmatrix` of its K step (tensor copies alone -4.5 %, with the early release
   -8 % in the prototype), bit-identical to `cp.async` per tile configuration. The tile choice uses its own speeds (`s_nativeF16TmaSpeed`, fitted on the RTX
@@ -1370,7 +1387,7 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   Split-f16 GEMMs feeding another split-f16 GEMM (GELU MLPs, #429, benchmarks §303; CUDA C++) write block-split rows (one scale per
   32 values, `ActivationCode.SplitF16Blocks`) from their store / split-K reduction (`Y_SPLIT`, straight from the mma accumulator registers), read with
   `X_BLOCKS` (per-step scales, staged with the x tile); other row counts run `split_blocks`. `SHARPLIGHT_GEMM_SPLIT_COPY=0` off.
-  Fast precision (#835, §329) does the same with block-scaled hi parts (`ActivationCode.ScaledF16Blocks`, `Y_SPLIT_PARTS 1`; the reader sums
+  Fast precision (#835, §330) does the same with block-scaled hi parts (`ActivationCode.ScaledF16Blocks`, `Y_SPLIT_PARTS 1`; the reader sums
   each 32-value block from zero and multiplies it by the block scales, `XB_ACC_ADD`); `SHARPLIGHT_GEMM_SCALED_COPY=0` off for fast only.
 - ONNX decode attention (#71, benchmarks §212): the fused Attention takes additive masks with a head extent of 1; GenAI exports
   `Tile` the bias over heads, which `HeadInvariantSource` (OnnxTranslator.AttentionPattern.cs) looks through. Split-K matvecs

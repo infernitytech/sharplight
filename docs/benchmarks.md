@@ -32524,6 +32524,42 @@ Warm (60 rounds of all cases first, then 30 interleaved rounds; min / median ms,
   the remaining tier-0 helpers (`ConcatOp.Copy`, `Gemm.Tile`, `OutputEpilogue.Apply`, `UnaryOp.Run`) are per chunk / tile, not per element.
 - Parity unchanged (`GraphMatchesHost` CPU rows: Whisper 4e-6 / 8e-6, NeMo 1e-5, GigaAM 4e-5); `SignalTests` (FFT against a direct f64 DFT) pass.
 
+### 301.3 Metal: parity after a precise direct `Dft`, host vs graph time (#818) (2026-12-02)
+
+Same tests on the Mac mini's GPU (`SHARPLIGHT_TEST_PROVIDER=metal`: the "vulkan" rows are Metal). As lowered in #752, the GPU's direct f32 `Dft`
+missed Whisper's bound (3 s recording: 2.78e-5 / 2.96e-5 for 80 / 128 mels, bound 2.66e-5 / 2.76e-5); the largest errors sit in the lowest mel band
+of voiced frames, a small remainder of large cancelling terms. `GraphLowerer.Signal.cs` now forms the twiddle from the quadrant q = round(4r / L)
+and φ = π (4r − qL) / (2L), |φ| ≤ π/4 (exact quadrant swaps, a quarter of the old f32 angle error), and sums with Kahan compensation. Each alone
+is not enough (folding to [−π, π] + Kahan: 47 s Whisper 4.85e-5; quadrant without Kahan: 5.95e-5 / 7.42e-5). The lowering is shared, so Vulkan /
+CUDA get the same kernel (their rows: #817).
+
+`GraphMatchesHost`, Metal rows, max abs error to the host extractor (deterministic over runs):
+
+| Front end | 3 s | 47 s | Bound |
+|---|---|---|---|
+| Whisper 80 mels | 6.0e-6 | 1.76e-5 | 2.66e-5 |
+| Whisper 128 mels | 1.41e-5 | 1.98e-5 | 2.76e-5 |
+| NeMo | 7.9e-6 | 1.57e-5 | 1e-3 |
+| GigaAM | 2.7e-5 | 2.2e-4 | 5e-3 |
+
+`WhisperTransformersParityTests.GraphFeaturesMatchTransformers` (jfk.wav): whisper-tiny / whisper-small 2.1e-6 on Metal (CPU graph 2.9e-6).
+`DeviceExtendedOpsTests.LongRealDft_MatchesCpu` (1500 points) passes on Metal.
+
+`FeatureTime` (best of 5 after a warm-up, load average 4-6.5, three runs; CPU rows of the same runs for reference):
+
+| Front end | Recording | Host ms | CPU graph ms | Metal graph ms | Metal graph speed-up |
+|---|---|---|---|---|---|
+| Whisper | 30 s | 20.0-24.6 | 10.9-18.8 | 16.2-21.6 | 1.1-1.4x |
+| Whisper | 10 min | 210-271 | 62-91 | 166.7-167.6 | 1.25-1.6x |
+| NeMo | 30 s | 19.4-24.3 | 4.2-4.4 | 16.2-16.8 | 1.2-1.5x |
+| NeMo | 10 min | 393-492 | 87-144 | 245.6-265.9 | 1.5-2.0x |
+
+- Metal beats the host but not the CPU graph: ~5.5 ms per 2048-frame pass for Whisper, ~8.3 ms for NeMo, dominated by the direct O(L²) `Dft`
+  (2048 × 201 bins × 400 terms with a sin / cos each; NeMo 2048 × 257 × 512). The #752 kernel was 0-15 % faster (two interleaved runs: Whisper 10 min
+  161-200 ms, NeMo 224 ms). An FFT form of the GPU `Dft` (radix stages or a twiddle table instead of per-term sin / cos) is what would make the GPU win.
+- For Whisper on Metal (#939) the front end is negligible: 16-22 ms (host 20-25 ms) per 30 s window against the 7.9 s of the model.
+- Host stays the default on Metal.
+
 ## 302. Metal K-quant decode steps of 3-8 rows (#800): the int-dot matvec stops at 2 rows (Q8_0: 4), the f32 matvec takes 3-8 — Llama-3.1-8B Q4_K_M 3 / 4 / 5 / 8 rows 432 / 438 / 1060 / 1038 → 42.5 / 48.0 / 54.6 / 77.3 ms, 8 concurrent chats 7.3 → 59.4 completion tok/s (llama.cpp server 113-118) (Apple M6, Metal) (2026-12-02)
 
 Apple M6 (12 GPU cores, 16 GB, macOS 27.2), Mac mini of the fleet. Sharplight main `f9296083` + #800.
@@ -34166,7 +34202,60 @@ CPU too), parakeet-ultra's GPU encoder misses its 1e-3 relative bound on jfk (1.
 moonshine-tiny / moonshine-base greedy decoding diverges from transformers (the encoder matches; #981).
 `WhisperCppParityTests` + `WhisperGgufParityTests` again after merging main `9f1cb54b` (with #940 / #943 / #948): 66 / 66 on Vulkan and on CUDA.
 
-## 329. Block-scaled activations of GELU outputs under fast matrix precision, written by the producing GEMM (#835, follow-up of §303): convnext-tiny b8 2.383 → 2.307 ms (-3.2 %), vit-base b8 4.426 → 4.332 ms (-2.1 %), error at TF32's level; strict convnext-tiny b8 3.892 → 3.845 ms (RTX 4090, CUDA) (2026-12-02)
+## 329. Remaining gaps to vLLM: where Sharplight stands on record, what is stale, and the follow-ups (#1020; survey, no new measurements) (2026-12-02)
+
+Issue #1020. A desk survey of every vLLM comparison in this file, made without a GPU (the session had none; fedora-ws has no vLLM
+install, the vLLM 0.33 venv is on fedora-blackwell in `~/.venvs/vllm`). No engine code changed; `bench/s234_gate.sh` now takes
+`name=checkpoint-dir` pairs in `MODELS` (models outside its three-model table) and gates / monitors only the measured GPU
+(`PMON_GPU`, default the first of `CUDA_VISIBLE_DEVICES`, which it no longer overrides) and passes `VLLM_SERVE_ARGS` / `SL_SERVE_ARGS`
+to the serving runs, so the follow-ups can run it on other checkpoints, with other server settings and on the two-GPU fedora-ws.
+
+### 329.1 Latest ratio per point (Sharplight / vLLM, > 1 = Sharplight faster)
+
+| model (CUDA, RTX PRO 6000 unless noted) | prefill pp512 / 2048 / 8192 | decode | serving tok/s at 16 / 64 streams | source, age |
+|---|---|---|---|---|
+| Qwen3-8B-FP8 | 1.09 / 1.15 / 0.99 (pp32768 1.05-1.09, §143) | 1.08-1.13 | 0.95 / 1.02 | §234, 2026-11-30 |
+| Llama-3.1-8B bf16 | 1.16 / 1.02 / 1.01 | 1.13 | 1.03 / 0.97 (before #270's prompt GEMM) | §270, §234 |
+| gpt-oss-20b (MXFP4 MoE) | 1.23 / 1.09 / 0.97 | 1.26-1.28 | 1.03 / 0.96 | §234 |
+| Qwen3-8B NVFP4, ModelOpt (vLLM: FP8 KV) / RedHat (both 16-bit KV) | | 1.07 at 1 stream | 0.93 / **0.75**, 0.97 / **0.85** | §106.6, 2026-11-24 |
+| Qwen3-30B-A3B NVFP4 (MoE) | | 1.58 at 1 stream | 1.01 / **0.82** | §106.6 |
+| Qwen3.8-27B-FP8 (hybrid, delta rule) | 0.83 / 0.72 (Vulkan, §22.2) | | **0.69 / 0.77** (1 / 4 streams 0.81 / 0.82) | §28.6, 2026-11-14 |
+| saturation 128-256 streams, Qwen3-8B-FP8 / Llama / gpt-oss | | | 0.97-1.05 fixed load, 1.04-1.22 length mix | §105.2 |
+| gpt-oss-20b 4 x 128K decode | | 0.95 | | §78, §58.8 |
+
+Latency at 16 / 64 streams (§234.2): TTFT p50 0.31-0.42x of vLLM's (better), ITL p99 2.4-4.2x / 1.6-4.2x of vLLM's (worse; e.g.
+Qwen3-8B-FP8 34.1 against 9.5 ms at 16 streams, Llama-3.1-8B 142.5 against 33.7 ms at 64).
+
+### 329.2 Reading
+
+* **The dense and MXFP4 8B-20B models are at parity or ahead** on every throughput point; the residual deficits (Qwen3-8B-FP8 serving at 16
+  streams 0.95x, gpt-oss-20b pp8192 0.97x / serving at 64 0.96x) sit inside the two-run ranges of §234 (0.93-0.99, 0.96-0.98,
+  0.92-0.99) and were measured before #270 (+8 % bf16 prompt GEMMs, which also feed the mixed serving steps). They need a re-measurement,
+  not a kernel hunt.
+* **The real gaps are older points nobody re-measured**: NVFP4 at 64 streams (0.75-0.85x dense, 0.82x MoE) and the hybrid 27B FP8
+  (0.69-0.82x). The 27B number predates most of the CUDA provider (rounds 12-50, the native FP8 / f16 GEMMs, the native prompt attention,
+  step shape buckets), so its current ratio is unknown. §106.6 already named NVFP4's 64-stream costs: decode attention reading an f16 cache
+  (26 % of the step, while vLLM's ModelOpt server reads FP8 because the checkpoint asks for it), mixed-step prompt rows dearer per row, and
+  for the MoE expert GEMMs with tiles of a few items over 128 experts.
+* **The ITL tail is a scheduling trade, not a kernel gap**: prompts ride decode steps (one prompt-bearing step per arriving request) where
+  vLLM forms prompt waves (§100.1, §114.7). That buys a third of vLLM's TTFT and costs the p99. A server product needs the other point of
+  the trade to be reachable and documented.
+* **Coverage**: every comparison since round 8 ran on Blackwell (sm_120). Ada (sm_89, the GeForce cards Studio users have) runs other
+  code paths (no tensor copies, no block-scaled MMA) and was never compared with vLLM. Not compared at all: bf16 / FP8 MoE beyond gpt-oss
+  (Qwen3-30B-A3B), Gemma-class models, the FP8 KV cache in serving (§109.4 left it pending).
+
+### 329.3 Follow-ups
+
+| issue | what | requires |
+|---|---|---|
+| #1021 | re-baseline the stale points on current main (NVFP4 dense / MoE, hybrid 27B FP8, 8B serving after #270), per-kernel split of every point below 0.95x | gpu, blackwell |
+| #1023 | FP8 KV cache like vLLM: take a checkpoint's FP8 KV setting (ModelOpt `kv_cache_quant_algo`, compressed-tensors `kv_cache_scheme`), serve with `f8e4m3_b32` against `--kv-cache-dtype fp8` | gpu, blackwell |
+| #1024 | ITL tail: TTFT / ITL Pareto of the existing step-budget knobs, a latency-bounded scheduling option if none reaches vLLM's p99 | gpu, blackwell |
+| #1025 | vLLM baseline on Ada (RTX 4090, fedora-ws): §234's tables plus Qwen3-30B-A3B | gpu, ada |
+
+Kernel issues are to come out of #1021 / #1025's profiles, named by kernel and shape rather than by model.
+
+## 330. Block-scaled activations of GELU outputs under fast matrix precision, written by the producing GEMM (#835, follow-up of §303): convnext-tiny b8 2.383 → 2.307 ms (-3.2 %), vit-base b8 4.426 → 4.332 ms (-2.1 %), error at TF32's level; strict convnext-tiny b8 3.892 → 3.845 ms (RTX 4090, CUDA) (2026-12-02)
 
 Issue #835. §303 removed the split pass of GELU outputs under strict precision on CUDA; fast matrix precision (`MatrixPrecision.Fast`,
 the single-product GEMM, `SPLIT_PARTS 1`) still ran `split_rows` / `split_rows_narrow` for them.
@@ -34194,7 +34283,7 @@ chain with TF32-rounded inputs and hidden rows. OnnxBench fast-precision parity 
 vit-base b8 4.83e-4 → 4.44e-4 (other rounding of the same 11 bits). Strict outputs are unchanged (convnext 3.354786e-6, vit 1.082826e-6
 before and after).
 
-### 329.1 Models
+### 330.1 Models
 
 `bench/results/s835/ab.sh 3` (OnnxBench CUDA, base = origin/main 6425b55f, 60 runs / 6 s, three alternated rounds; GPU-timestamp
 minima in ms; RTX 4090, shared with the desktop, so the clock moves between runs):
@@ -34220,7 +34309,7 @@ The passes cost ~150 µs per batch-8 run; the readers' block scaling (a slice ac
 per 32 values) gives back ~40 µs, the producers ~15 µs. One scale per 64 values (one multiply-add per K step) took 1 µs off the
 [1536→384] reader in a timing-only experiment; the producer would need a maximum across two warps for it, not done.
 
-### 329.2 Tests
+### 330.2 Tests
 
 `GemmSplitCopyTests` (16 cases, CUDA and Vulkan), `GemmSplitCopyCodeTests` (NVRTC: the fast form writes and reads the block-scaled rows,
 SPIR-V keeps the pass); `SplitHalfGemmTests`, `MatMulEpilogueTests`, `NormSplitCopyTests`, `MatMulTests`, `FusionTests`, `SplitKVariantTests`,

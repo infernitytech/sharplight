@@ -375,7 +375,7 @@ public sealed partial class GraphLowerer
     /// coordinate along <paramref name="axis"/> and copies the element bit for bit. One copy launch per input made a
     /// concatenation of small maps (recurrent refinement steps, feature pyramids) cost a launch and a barrier slot per input;
     /// <c>SHARPLIGHT_NO_FUSED_CONCAT=1</c> restores those launches. Inputs flagged in <paramref name="computed"/> were written
-    /// into their slices by their producers (<see cref="PlanConcatSlices"/>) and are skipped.
+    /// into their slices by their producers (<see cref="PlanConcatSlices(List{LoweringUnit})"/>) and are skipped.
     /// </summary>
     private void LowerConcatFused(Node n, TensorRef y, int axis, List<TensorRef> sources, bool[]? computed)
     {

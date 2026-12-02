@@ -26,7 +26,8 @@ thread reader works anywhere); `NativeHeap.Trim` calls glibc's `malloc_trim` onl
 The follow-up issues of #32 carry the details; in order:
 
 1. **Build** (CPU, #708, done; below): the C API for `linux-bionic-arm64` / `-x64` in CI, the managed libraries checked for `net11.0-android`.
-   First CI runs: #797; release assets and NuGet: #799.
+   First CI runs: #797; release assets and NuGet (#799, done): `sharplight-c-<version>-linux-bionic-arm64|x64.tar.gz` and
+   `Sharplight.Native`'s `runtimes/linux-bionic-*/native`.
 2. **Smoke test** (#708, done; below): the C API smoke test and SmolLM2-135M / mnist / squeezenet against the desktop, in Android's user
    space (arm64, x64) and on the x86_64 emulator. GitHub has no arm64 runner with KVM, so there is no arm64 *emulator* run.
 3. **Sample app** (#709, done; below): .NET for Android, an ONNX model and a small LLM on the CPU.
@@ -50,6 +51,11 @@ Two routes, both checked in #708:
   `packaging/c-api/package.sh linux-bionic-arm64 ...` packages it without Slang (the publish brings linux-arm64's glibc Slang through the RID
   fallback, which cannot load on Android; Vulkan therefore has no kernel compiler on the device, see "Vulkan kernels on the device"), and checks the NEEDED list, the
   SONAME and that no glibc symbol version is referenced. In this build `OperatingSystem.IsLinux()` is true and `IsAndroid()` false.
+  **Shipped** (#799) like the desktop runtimes ([c-api.md](c-api.md) "Distribution"): the release `v<version>` has
+  `sharplight-c-<version>-linux-bionic-arm64.tar.gz` and `-linux-bionic-x64.tar.gz` (+ `-symbols.tar.gz`; `include/`, `lib/libSharplight.Native.so`,
+  licenses), and the NuGet package `Sharplight.Native` has `runtimes/linux-bionic-arm64/native/libSharplight.Native.so` (and `-x64`), which
+  `android-arm64` / `android-x64` resolve to through the RID graph. c-api.yml calls android.yml (`packages-only`: build + container checks)
+  and ships its `c-api-linux-bionic-*` artifacts; in an app, put the library into `jniLibs/arm64-v8a/` (Gradle) or let NuGet copy it.
 - **.NET for Android apps (`net11.0-android`):** reference the `net11.0` packages as they are; no Android target framework of their own is
   needed. A `dotnet new android` app (min API 24) referencing Core, Cpu, Vulkan and the GGUF / ONNX importers builds an android-arm64 APK in
   Release without warnings (android workload 37.2, .NET 11 SDK): CoreCLR with its JIT, Android's crypto. There `IsAndroid()` is true and
@@ -190,6 +196,29 @@ arm64 container and the emulator are green, the x64 container's comparison faile
   proven yet: the check now writes the bit patterns of those functions' results for 4096 fixed inputs each (`libm` in the JSON), and
   compare.py reports which differ ("libm differs: MathF.Exp n of 4096 (max k ulp)" / "libm equal") and names them in the error of
   differing ids. The next run settles it (#1014's follow-up); if libm is the cause, the kernels' scalar tails should stop calling it.
+
+Fifth round (#1019; run 46966952888 of main `d5fe130`, the first one with #1014's libm fingerprint): libm is the cause.
+
+- **libm fingerprint:** both containers' C library (termux-docker's bionic) rounds the float functions differently from the desktops'
+  glibc, the same inputs on arm64 and x64: `MathF.Exp` 415 of 4096 (max 1 ulp), `MathF.Exp+` 427, `MathF.Log` 142, `MathF.Tanh` 5-7,
+  `MathF.Sin` 43, `MathF.Cos` 53. The double functions differ too, rarely on x64 (`Math.Exp` 9, `Math.Sin` 2, `Math.Cos` 7, `Math.Pow` 6 of
+  4096) and often on arm64 (`Math.Exp` 367, `Math.Pow` 394, `Math.Sin` 124), all by at most 1 ulp.
+- **container arm64:** 32 ids equal again despite that: at `neondot` only the last n % 4 values of a softmax / SiLU row call libm.
+- **container x64** (Xeon 6973P-C): ids part at step 18 as before (Android "... Espace de Paris ...", desktop "... northern part of the
+  country ..."), ONNX bit-identical. At the x86 `v128` tier the softmax (`Simd.ExpShifted`), SiLU, sigmoid and exp loops have no vector
+  form (theirs are gated on NEON or AVX2), so every value went through libm's `expf`: a tenth of them 1 ulp off is plenty to flip a near tie.
+- **emulator x86_64:** no result: the job ended after 53 s with nothing but the emulator action's "`/usr/bin/sh` failed with exit code 1"
+  and no annotation from its script's steps (the sample app step reports first), so the emulator itself did not come up; the job log needs
+  a signed-in reader. #1014's run 46963805889 had a result; watch the next run before suspecting the workflow.
+
+The fix (#1019): the CPU kernels no longer call libm's `MathF.Exp` / `MathF.Tanh`. `VectorExp.Exp(float)` is lane 0 of the
+four-lane Cephes exp (within 2 ulp; multiply-adds fused with FMA3 / NEON, separate on SSE, so the same bits on every OS of an instruction
+set) and `VectorActivations.Tanh(float)` the scalar form of the lane tanh. They replace the scalar softmax / SiLU / sigmoid / exp / ELU /
+tanh / GELU-tanh paths, the attention softmaxes and soft-cap, the log-sum-exp / log-softmax rows, the selective scan, gated delta rule,
+linear / relative attention, sparse indexer, window pooling, expert prefetch and LSTM. `PlatformMathTests.CpuKernelsDoNotCallLibmExpOrTanh`
+keeps them out. Left on libm, with reasons: `MathF.Log` (log-softmax / log-sum-exp subtract the same value from a whole row, so argmaxes
+don't move), the unary `Sin` / `Cos` / `Log` / `Pow` ops and the double-precision functions (RoPE tables, erf, softplus): a 1-ulp double
+difference changes the rounded float about once in 2^29 values. The x64 container's ids are checked on the next android.yml run of main.
 
 ## Sample app
 

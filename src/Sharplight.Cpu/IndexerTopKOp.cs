@@ -445,13 +445,13 @@ internal sealed unsafe class IndexerTopKOp : CpuOp
                 float logit = CacheValue(row, _dims + d) + offsets[i * _poolGate.Strides[0] + d];
                 if (logit > max[d])
                 {
-                    float rescale = MathF.Exp(max[d] - logit);
+                    float rescale = VectorExp.Exp(max[d] - logit);
                     sum[d] *= rescale;
                     acc[d] *= rescale;
                     max[d] = logit;
                 }
 
-                float e = MathF.Exp(logit - max[d]);
+                float e = VectorExp.Exp(logit - max[d]);
                 sum[d] += e;
                 acc[d] += e * key;
             }

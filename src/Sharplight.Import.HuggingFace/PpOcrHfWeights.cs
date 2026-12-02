@@ -429,6 +429,45 @@ internal sealed class PpOcrHfWeights(IReadOnlyDictionary<string, SafetensorsTens
     }
 
     /// <summary>
+    /// A PP-LCNetV4 backbone configuration as <c>{prefix}backbone.*</c> metadata read by <see cref="PpOcrAdapter"/>: <c>backbone</c> <c>pp_lcnet_v4</c>, <c>.stem</c>,
+    /// <c>.stem_strides</c> (transformers' default 2, 1, 1, 2, 1) and <c>.layers</c>.
+    /// </summary>
+    public static void LcNetV4Metadata(JsonElement backbone, string prefix, IDictionary<string, object> md)
+    {
+        md[prefix + "backbone"] = "pp_lcnet_v4";
+        md[prefix + "backbone.stem"] = backbone.TryGetProperty("stem_type", out var stem) ? stem.GetString() ?? "large" : "large";
+        md[prefix + "backbone.stem_strides"] = Strides(backbone, "stem_strides", "2,1,1,2,1");
+        md[prefix + "backbone.layers"] = LcNetV4Layout(backbone);
+    }
+
+    /// <summary>What a PP-LCNetV4 backbone configuration (#859) has that <see cref="PpLcNetV4Backbone"/> does not support.</summary>
+    /// <param name="modelType">The checkpoint's model type, for the messages.</param>
+    /// <param name="backbone">The backbone configuration.</param>
+    public static IEnumerable<string> ValidateLcNetV4(string? modelType, JsonElement backbone)
+    {
+        string stem = backbone.TryGetProperty("stem_type", out var st) ? st.GetString() ?? "large" : "large";
+        if (stem is not ("large" or "small"))
+        {
+            yield return $"{modelType}: PP-LCNetV4 stem '{stem}' is not supported.";
+        }
+
+        if (stem == "large" && backbone.TryGetProperty("hidden_act", out var act) && act.GetString() != "relu")
+        {
+            yield return $"{modelType}: a PP-LCNetV4 large stem with activation '{act.GetString()}' is not supported (ReLU).";
+        }
+
+        if (backbone.TryGetProperty("use_learnable_affine_block", out var lab) && lab.ValueKind == JsonValueKind.True)
+        {
+            yield return $"{modelType}: learnable affine blocks in a PP-LCNetV4 backbone are not supported.";
+        }
+
+        if (!backbone.TryGetProperty("block_configs", out var blocks) || blocks.ValueKind != JsonValueKind.Array)
+        {
+            yield return $"{modelType}: the PP-LCNetV4 backbone lists no block_configs.";
+        }
+    }
+
+    /// <summary>
     /// The PP-LCNetV4 layout (<see cref="PpLcNetV4Backbone.Format"/>) of a backbone configuration's <c>block_configs</c> (kernel, in, out, stride, SE): residual
     /// where the channels stay and the stride is the integer 1, as transformers' <c>PPLCNetV4DepthwiseSeparableConvLayer</c>.
     /// </summary>
