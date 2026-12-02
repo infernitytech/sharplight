@@ -1,6 +1,7 @@
 using System.Text;
 using System.Text.Json;
 using Sharplight.Llm.Structured;
+using Sharplight.Runtime;
 using Sharplight.Templating;
 using Sharplight.Tokenizers;
 
@@ -294,6 +295,10 @@ public sealed class ModelService
     /// <param name="cancellationToken">Cancels the warm-up.</param>
     /// <returns>The prefilled tokens, how many of them were cached already, and the time it took.</returns>
     /// <exception cref="EngineException">The prefix cannot be rendered or was not admitted, or the engine failed while prefilling it.</exception>
+    /// <exception cref="DeviceLostException">
+    /// The model's device was lost, before or while prefilling (#668): the model must be reloaded before it serves again (a new exception
+    /// whose inner exception is the engine's <see cref="GenerationChunk.Failure"/>).
+    /// </exception>
     /// <exception cref="OperationCanceledException">The warm-up was cancelled.</exception>
     public async Task<ChatWarmUpResult> WarmUpAsync(ChatRequest prefix, CancellationToken cancellationToken = default)
     {
@@ -354,6 +359,9 @@ public sealed class ModelService
                     throw new EngineException("The warm-up was cut off: the model was unloaded or its engine stopped.", "shutting_down");
                 case FinishReason.Timeout:
                     throw new EngineException("The warm-up ran out of time.", "timeout");
+                case FinishReason.Error when DeviceLostException.Find(chunk.Failure) is { } lost:
+                    // Kept as a device loss (#691) so hosts (the C API's SHARPLIGHT_ERROR_DEVICE_LOST) know to reload the model.
+                    throw lost.Again();
                 case FinishReason.Error:
                     throw new EngineException("The warm-up failed: " + (chunk.Error ?? "unknown error"), "engine_error");
                 default:

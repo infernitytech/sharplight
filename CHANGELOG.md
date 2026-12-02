@@ -53,6 +53,8 @@ Lost devices (#668): `DeviceLostException` now also comes from Metal (device rem
   `ChatEvent.Failure` / `ChatChoice.Failure`), sets `InferenceEngine.DeviceLost` and rejects new requests with it; `ModelHost` unloads such a
   model and reloads it on the next request after `ModelHostOptions.DeviceLost` (hosting: `DeviceInventory.Retire` → new `DevicePool.Retire`) has
   retired the device. HTTP answers 503 for it (`device_lost`), `ServingChatClient` throws it.
+  `ModelService.WarmUpAsync` throws it too (was `EngineException` "engine_error", #691), so the C API's `sharplight_model_chat` and
+  `sharplight_model_warm_up` both return `SHARPLIGHT_ERROR_DEVICE_LOST` for a lost device.
 
 Token ids outside the embedding table are rejected (#611): `InferenceSession.Process`, `IBatchDecoder.Step` (multi-sequence decoder) and the
   packed embed / classify runner throw `ArgumentOutOfRangeException` (id and vocabulary size in the message) before anything runs; the engine
