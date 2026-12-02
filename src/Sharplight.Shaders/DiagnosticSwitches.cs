@@ -779,11 +779,21 @@ internal static class DiagnosticSwitches
     public static IReadOnlyList<string>? AlignedLoads { get; } = Read("SHARPLIGHT_ALIGNED_LOADS")?
         .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Where(f => f != "0").Select(f => f.ToUpperInvariant()).ToArray();
 
-    /// <summary><c>SHARPLIGHT_MV_MMA=0</c>: Metal steps of 3-8 rows keep the f32 matvec instead of the few-row MMA kernel <c>matvec_mma</c> (#825).</summary>
+    /// <summary><c>SHARPLIGHT_MV_MMA=0</c>: Metal steps of 3-8 rows keep the f32 matvec instead of the few-row MMA kernel <c>matvec_mma</c> (#825), and 9-16 rows the GEMM path (#907).</summary>
     public static bool FewRowMma { get; } = IsNotZero("SHARPLIGHT_MV_MMA");
 
     /// <summary>Fewest rows of x of the few-row MMA kernel on Metal (<c>SHARPLIGHT_MV_MMA_MIN_ROWS</c>, default 3; #825), or null for the default.</summary>
     public static long? FewRowMmaMinRows { get; } = Read("SHARPLIGHT_MV_MMA_MIN_ROWS") is { } v ? long.Parse(v, CultureInfo.InvariantCulture) : null;
+
+    /// <summary>
+    /// Most rows of x of the few-row MMA kernel on Metal (<c>SHARPLIGHT_MV_MMA_MAX_ROWS</c>, default 16: two 8-row x tiles from 9 rows, #907;
+    /// 8 sends 9+ rows to the GEMM path again), or null for the default.
+    /// </summary>
+    public static long? FewRowMmaMaxRows { get; } = Read("SHARPLIGHT_MV_MMA_MAX_ROWS") is { } v ? long.Parse(v, CultureInfo.InvariantCulture) : null;
+
+    /// <summary>Extra macros for the two-tile (9-16-row) form of <c>matvec_mma</c> only (<c>SHARPLIGHT_MV_MMA2_MACROS=NAME=value,...</c>; #907), applied after <see cref="MatvecExtraMacros"/>.</summary>
+    public static IReadOnlyDictionary<string, string> WideMatvecExtraMacros { get; } = (Read("SHARPLIGHT_MV_MMA2_MACROS") ?? "")
+        .Split(',', StringSplitOptions.RemoveEmptyEntries).Select(kv => kv.Split('=')).ToDictionary(kv => kv[0], kv => kv.Length > 1 ? kv[1] : "1");
 
     /// <summary>
     /// Rows up to which plain Metal steps run the f32 split-K single-row kernel with more columns (<c>SHARPLIGHT_METAL_MATVEC_ROWS=n</c>, every
