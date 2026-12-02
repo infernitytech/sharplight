@@ -989,9 +989,11 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
 - docs/code-style.md is binding: one type per file, braces always, no single-line scopes, C# 14 extension blocks,
   file-scoped namespaces, XML docs on public members. The mechanical rules are build errors; before committing run
   `python3 tools/check-one-type-per-file.py && python3 tools/check-single-line-scopes.py` (CI runs them too).
-- NativeAOT (#628, docs/native-aot.md): every `src/` library is `IsAotCompatible` and must build without IL2xxx / IL3xxx warnings
-  (source-generated JSON contexts, `(JsonNode)` casts in `JsonArray.Add`, no anonymous types in JSON). `tools/aot-check/run.sh [model]`
-  publishes an AOT executable rooting all of them (CI step "NativeAOT check"); without clang use `CPP_LINKER=gcc` (68a2a82ba96a).
+- NativeAOT (#628, docs/native-aot.md): every `src/` library is `IsAotCompatible`; IL2xxx / IL3xxx are build errors there (#657,
+  `trimming.globalconfig` via Directory.Build.props) (source-generated JSON contexts, `(JsonNode)` casts in `JsonArray.Add`, no anonymous
+  types in JSON). `tools/aot-check/run.sh [model [device...]]` publishes an AOT executable rooting all of them (CI step "NativeAOT check",
+  with SmolLM2-135M-Instruct Q8_0 on the CPU: chat, stream, json_schema, health, metrics; macos.yml job `aot` on Metal + CPU, hardened
+  runtime without allow-jit); without clang use `CPP_LINKER=gcc` (68a2a82ba96a).
   C API (#649, docs/c-api.md): `src/Sharplight.Native` (NativeAOT shared library, the composition root of its providers; `include/sharplight.h`),
   checked by `tools/c-api-check/run.sh`; exports go through `Exports.Guard`, structs grow at the end only, `AppContext.BaseDirectory` is the
   host's folder there. Storage is explicit: `DeviceOptions.Storage` (from `AddSharplightStorage(layout)` through `DeviceInventory`,

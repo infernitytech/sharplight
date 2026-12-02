@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Entitlements of the hardened-runtime check in macos.yml (tools/aot-check/codesign.sh). Deliberately without
+  com.apple.security.cs.allow-jit and allow-unsigned-executable-memory: a NativeAOT build needs neither. The one entitlement is
+  disable-library-validation, because an ad hoc signature has no Team ID and library validation refuses to map ad hoc signed
+  libraries (Slang, MoltenVK, ...) into a hardened process; under a Developer ID every library carries the app's Team ID and passes,
+  so a notarized build needs no entitlement at all.
+-->
+<plist version="1.0">
+<dict>
+  <key>com.apple.security.cs.disable-library-validation</key>
+  <true/>
+</dict>
+</plist>
