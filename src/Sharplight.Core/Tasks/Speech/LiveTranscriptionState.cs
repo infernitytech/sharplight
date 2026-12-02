@@ -4,14 +4,27 @@ namespace Sharplight.Speech;
 
 /// <summary>
 /// The bookkeeping of a re-decoded live transcription (<see cref="LiveTranscription"/>): the pending audio (everything after the last cut), the hypotheses of
-/// the last passes and how many of their leading words are confirmed. Each pass's transcription of the pending audio goes through <see cref="Accept"/>, which
-/// confirms the words the last <see cref="LiveTranscriptionOptions.AgreementPasses"/> hypotheses agree on (compared without case and punctuation) and cuts the
-/// pending audio at the end of fully confirmed segments (or confirmed words, where the recognizer gives word times) once it grows long, so passes stay short.
+/// the last passes and where the confirmed text ends. Each pass's transcription of the pending audio goes through <see cref="Accept"/>, which confirms the words
+/// the last <see cref="LiveTranscriptionOptions.AgreementPasses"/> hypotheses agree on (compared without case and punctuation) and cuts the pending audio at the
+/// end of fully confirmed segments (or confirmed words, where the recognizer gives word times) once it grows long, so passes stay short.
+/// <para>
+/// Pending audio still holds confirmed speech until it is cut, and a pass may hear that speech with another word count than the pass that confirmed it ("don't"
+/// vs "do not", a split or merged token). So a hypothesis is aligned with the confirmed text by time, not by word index: its words centred at or before the end of
+/// the last confirmed word count as confirmed, and a few words just after it that repeat the tail of the confirmed text are dropped too (as whisper_streaming
+/// does). Agreement, partials and cuts only look at the unconfirmed rest.
+/// </para>
 /// </summary>
 internal sealed class LiveTranscriptionState
 {
     // Pending audio is only cut once it is this share of MaxPendingAudio long: more context gives the model better hypotheses.
     private const double TrimShare = 0.5;
+
+    // Longest repeat of the confirmed tail that is dropped (whisper_streaming's n-gram limit).
+    private const int MaxOverlapWords = 5;
+
+    // Aligning a hypothesis with the confirmed text: how many confirmed words it looks for, and how far (in words) from the time boundary.
+    private const int MaxTailMatch = 3;
+    private const int MaxShift = 2;
 
     // Audio without any recognized word is dropped beyond this much, keeping the newest seconds in case a word is starting.
     private static readonly TimeSpan s_silenceKeep = TimeSpan.FromSeconds(2);
@@ -20,13 +33,24 @@ internal sealed class LiveTranscriptionState
     // Words this close to the end of the pending audio are not confirmed before the stream ends: the next pass may still change or extend them.
     private static readonly TimeSpan s_tailGuard = TimeSpan.FromSeconds(1);
 
+    // Words of an unconfirmed tail that repeat the tail of the confirmed text are dropped if they start this close after the confirmed end.
+    private static readonly TimeSpan s_overlapWindow = TimeSpan.FromSeconds(1);
+
+    // How far from the time boundary a hypothesis may repeat several confirmed words to be aligned there (times estimated from text length drift this much).
+    private static readonly TimeSpan s_alignWindow = TimeSpan.FromSeconds(3);
+
     private readonly LiveTranscriptionOptions _options;
     private readonly int _sampleRate;
     private readonly List<float> _pending = [];
-    private readonly List<List<string>> _previous = [];
+
+    // The words of the last passes, stream-absolute times (aligned with the confirmed text again whenever they are compared).
+    private readonly List<List<WordTiming>> _previous = [];
+    private readonly List<string> _confirmedKeys = [];
     private readonly StringBuilder _confirmedText = new();
     private long _pendingStart;
-    private int _confirmed;
+
+    // Stream-absolute end of the last confirmed word (null: nothing confirmed yet).
+    private TimeSpan? _confirmedEnd;
     private bool _anyFinal;
     private string _partial = "";
     private List<WordTiming> _lastWords = [];
@@ -70,12 +94,12 @@ internal sealed class LiveTranscriptionState
         ArgumentNullException.ThrowIfNull(hypothesis);
         Language ??= hypothesis.Language;
         var words = Words(hypothesis, out var segmentEnds, out bool timed);
-        var keys = words.Select(w => Key(w.Text)).ToList();
         var updates = new List<SpeechRecognitionUpdate>();
         var duration = Time(pendingSamples);
+        int confirmed = Align(words);
 
-        // Confirm the words all of the last passes agree on.
-        int agreed = keys.Count;
+        // Confirm the words all of the last passes agree on, comparing only what follows the confirmed text in each.
+        int agreed = words.Count - confirmed;
         if (!last)
         {
             int needed = Math.Max(1, _options.AgreementPasses) - 1;
@@ -86,17 +110,17 @@ internal sealed class LiveTranscriptionState
 
             foreach (var earlier in _previous.TakeLast(needed))
             {
-                agreed = Math.Min(agreed, CommonPrefix(earlier, keys));
+                agreed = Math.Min(agreed, CommonPrefix(earlier, Align(earlier), words, confirmed));
             }
 
             // Words at the very end of the audio have no right context yet: passes often agree on a misheard word there.
-            while (agreed > 0 && Relative(words[agreed - 1].End) > duration - s_tailGuard)
+            while (agreed > 0 && Relative(words[confirmed + agreed - 1].End) > duration - s_tailGuard)
             {
                 agreed--;
             }
         }
 
-        Confirm(words, Math.Max(_confirmed, agreed), hypothesis.Language, updates);
+        confirmed = Confirm(words, confirmed, confirmed + agreed, hypothesis.Language, updates);
 
         // Cut the pending audio where confirmed text ends, once it is long.
         if (!last)
@@ -112,26 +136,32 @@ internal sealed class LiveTranscriptionState
             }
             else if (duration > _options.MaxPendingAudio * TrimShare)
             {
-                (cutWords, cut) = ConfirmedBoundary(words, segmentEnds, timed, duration);
+                (cutWords, cut) = ConfirmedBoundary(words, confirmed, segmentEnds, timed, duration);
                 if (cutWords == 0 && duration > _options.MaxPendingAudio)
                 {
                     // Too long without a confirmed boundary: confirm all but the last segment (or the words that end well before the end), as they stand.
                     (cutWords, cut) = ForcedBoundary(words, segmentEnds, timed, duration);
-                    Confirm(words, Math.Max(_confirmed, cutWords), hypothesis.Language, updates);
+                    confirmed = Confirm(words, confirmed, cutWords, hypothesis.Language, updates);
                 }
             }
 
-            Cut(cut, cutWords, pendingSamples);
+            if (Cut(cut, pendingSamples) && cutWords >= confirmed)
+            {
+                // Nothing confirmed is left in the pending audio: later passes are aligned at the cut (estimated word times may reach past it).
+                _confirmedEnd = Time(_pendingStart);
+                _confirmedKeys.Clear();
+            }
+
             if (cutWords > 0)
             {
                 words.RemoveRange(0, cutWords);
-                keys.RemoveRange(0, cutWords);
+                confirmed = Math.Max(0, confirmed - cutWords);
             }
         }
 
         _lastWords = words;
         _lastLanguage = hypothesis.Language;
-        _previous.Add(keys);
+        _previous.Add(words);
         if (_previous.Count > Math.Max(1, _options.AgreementPasses))
         {
             _previous.RemoveAt(0);
@@ -139,7 +169,7 @@ internal sealed class LiveTranscriptionState
 
         if (_options.PartialResults)
         {
-            var rest = last ? [] : words.Skip(_confirmed).ToList();
+            var rest = last ? [] : words.Skip(confirmed).ToList();
             string text = Join(rest, !_anyFinal);
             if (text != _partial || updates.Count > 0)
             {
@@ -164,7 +194,7 @@ internal sealed class LiveTranscriptionState
     public List<SpeechRecognitionUpdate> Finish()
     {
         var updates = new List<SpeechRecognitionUpdate>();
-        Confirm(_lastWords, _lastWords.Count, _lastLanguage, updates);
+        Confirm(_lastWords, Align(_lastWords), _lastWords.Count, _lastLanguage, updates);
         if (_options.PartialResults && (_partial.Length > 0 || updates.Count > 0))
         {
             _partial = "";
@@ -183,21 +213,105 @@ internal sealed class LiveTranscriptionState
         return updates;
     }
 
-    // Confirms words [_confirmed, upTo) of the hypothesis.
-    private void Confirm(List<WordTiming> words, int upTo, string? language, List<SpeechRecognitionUpdate> updates)
+    // How many leading words of a hypothesis (stream-absolute times) are confirmed text already. By time, the words centred at or before the confirmed end; that
+    // boundary is then moved to where the hypothesis ends with the tail of the confirmed text, longest match and nearest position first, if that is near
+    // (Near) — times estimated from text length drift when a pass hears a word differently. Without such a match, words right after the
+    // time boundary that repeat the confirmed tail are skipped as well (a boundary word heard as two).
+    private int Align(List<WordTiming> words)
     {
-        upTo = Math.Min(upTo, words.Count);
-        if (upTo <= _confirmed)
+        if (_confirmedEnd is not { } end)
         {
-            return;
+            return 0;
         }
 
-        var confirmed = words.GetRange(_confirmed, upTo - _confirmed);
-        _confirmed = upTo;
+        int count = 0;
+        while (count < words.Count && Center(words[count]) <= end)
+        {
+            count++;
+        }
+
+        for (int n = Math.Min(MaxTailMatch, _confirmedKeys.Count); n > 0; n--)
+        {
+            for (int shift = 0; shift <= words.Count; shift++)
+            {
+                foreach (int at in shift == 0 ? [count] : (int[])[count - shift, count + shift])
+                {
+                    if (at >= n && at <= words.Count && Near(words, at, shift, n, end) && EndsWithConfirmedTail(words, at, n, similar: true))
+                    {
+                        return at;
+                    }
+                }
+            }
+        }
+
+        for (int n = Math.Min(MaxOverlapWords, Math.Min(_confirmedKeys.Count, words.Count - count)); n > 0; n--)
+        {
+            if (words[count + n - 1].Start <= end + s_overlapWindow && EndsWithConfirmedTail(words, count + n, n, similar: false))
+            {
+                return count + n;
+            }
+        }
+
+        return count;
+    }
+
+    // Whether a tail match ending before word `at` is close enough to the time boundary (`shift` words away) to be trusted: a match of several words within
+    // MaxShift words or the align window, a single word within MaxShift words and the overlap window.
+    private static bool Near(List<WordTiming> words, int at, int shift, int n, TimeSpan end)
+    {
+        var distance = (Center(words[at - 1]) - end).Duration();
+        return n > 1 ? shift <= MaxShift || distance <= s_alignWindow : shift <= MaxShift && distance <= s_overlapWindow;
+    }
+
+    // Whether words [at - n, at) are the last n confirmed words (or, if `similar`, forms of them: a pass may hear "asked" where an earlier one confirmed "ask").
+    private bool EndsWithConfirmedTail(List<WordTiming> words, int at, int n, bool similar)
+    {
+        for (int i = 0; i < n; i++)
+        {
+            string key = Key(words[at - n + i].Text);
+            string confirmed = _confirmedKeys[_confirmedKeys.Count - n + i];
+            if (key != confirmed && !(similar && Similar(key, confirmed)))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    // Two forms of a word: they share a stem of at least three characters that misses at most one character of the shorter.
+    private static bool Similar(string a, string b)
+    {
+        int prefix = 0;
+        while (prefix < a.Length && prefix < b.Length && a[prefix] == b[prefix])
+        {
+            prefix++;
+        }
+
+        return prefix >= Math.Max(3, Math.Min(a.Length, b.Length) - 1);
+    }
+
+    // Confirms words [from, upTo) of the hypothesis; returns the new count of its confirmed words.
+    private int Confirm(List<WordTiming> words, int from, int upTo, string? language, List<SpeechRecognitionUpdate> updates)
+    {
+        upTo = Math.Min(upTo, words.Count);
+        if (upTo <= from)
+        {
+            return from;
+        }
+
+        var confirmed = words.GetRange(from, upTo - from);
+        _confirmedEnd = _confirmedEnd is { } end && end > confirmed[^1].End ? end : confirmed[^1].End;
+        _confirmedKeys.AddRange(confirmed.Select(w => Key(w.Text)));
+        if (_confirmedKeys.Count > MaxOverlapWords)
+        {
+            _confirmedKeys.RemoveRange(0, _confirmedKeys.Count - MaxOverlapWords);
+        }
+
         string text = Join(confirmed, !_anyFinal);
         if (text.Length == 0)
         {
-            return;
+            return upTo;
         }
 
         _anyFinal = true;
@@ -212,26 +326,27 @@ internal sealed class LiveTranscriptionState
             Language = language ?? Language,
             Received = Time(Received),
         });
+        return upTo;
     }
 
-    // The last cut point at or before which every word is confirmed: the end of a fully confirmed segment that is followed by more audio, or with word times the
-    // gap after the last confirmed word. Returns the words before it and its time (pending-relative).
-    private (int Words, TimeSpan Time) ConfirmedBoundary(List<WordTiming> words, List<(int Words, TimeSpan End)> segmentEnds, bool timed, TimeSpan duration)
+    // The last cut point at or before which every word is confirmed (the first `confirmed` words): the end of a fully confirmed segment that is followed by more
+    // audio, or with word times the gap after the last confirmed word. Returns the words before it and its time (pending-relative).
+    private (int Words, TimeSpan Time) ConfirmedBoundary(List<WordTiming> words, int confirmed, List<(int Words, TimeSpan End)> segmentEnds, bool timed, TimeSpan duration)
     {
-        if (_confirmed == 0)
+        if (confirmed == 0)
         {
             return (0, TimeSpan.Zero);
         }
 
-        if (timed && _confirmed < words.Count)
+        if (timed && confirmed < words.Count)
         {
-            return (_confirmed, Relative(Midpoint(words[_confirmed - 1].End, words[_confirmed].Start)));
+            return (confirmed, Relative(Midpoint(words[confirmed - 1].End, words[confirmed].Start)));
         }
 
         for (int s = segmentEnds.Count - 1; s >= 0; s--)
         {
             var (count, end) = segmentEnds[s];
-            if (count <= _confirmed && count > 0 && Relative(end) < duration - s_tailGuard)
+            if (count <= confirmed && count > 0 && Relative(end) < duration - s_tailGuard)
             {
                 return (count, Relative(end));
             }
@@ -265,21 +380,13 @@ internal sealed class LiveTranscriptionState
         return (words.Count, duration);
     }
 
-    private void Cut(TimeSpan cut, int cutWords, int pendingSamples)
+    // Drops the pending audio before the cut; returns whether any was dropped.
+    private bool Cut(TimeSpan cut, int pendingSamples)
     {
         int samples = Math.Clamp((int)Math.Round(cut.TotalSeconds * _sampleRate), 0, pendingSamples);
-        if (samples == 0 && cutWords == 0)
-        {
-            return;
-        }
-
         _pending.RemoveRange(0, samples);
         _pendingStart += samples;
-        _confirmed -= cutWords;
-        foreach (var earlier in _previous)
-        {
-            earlier.RemoveRange(0, Math.Min(cutWords, earlier.Count));
-        }
+        return samples > 0;
     }
 
     // The words of a transcription with stream-absolute times; segments without word times spread their time over their words by length.
@@ -328,10 +435,13 @@ internal sealed class LiveTranscriptionState
         return first ? text.TrimStart() : text;
     }
 
-    private static int CommonPrefix(List<string> a, List<string> b)
+    private static TimeSpan Center(WordTiming word) => word.Start + ((word.End - word.Start) / 2);
+
+    // The common prefix of a[aFrom..] and b[bFrom..], compared by key.
+    private static int CommonPrefix(List<WordTiming> a, int aFrom, List<WordTiming> b, int bFrom)
     {
         int n = 0;
-        while (n < a.Count && n < b.Count && a[n] == b[n])
+        while (aFrom + n < a.Count && bFrom + n < b.Count && Key(a[aFrom + n].Text) == Key(b[bFrom + n].Text))
         {
             n++;
         }

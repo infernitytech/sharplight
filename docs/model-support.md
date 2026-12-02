@@ -2536,7 +2536,12 @@ the next partial) and `Final` (confirmed text, appended; texts carry their leadi
   (`LiveTranscription`, `LiveTranscriptionState`): the input is read on its own task, and every `UpdateInterval` of new audio one `TranscribeAsync` pass decodes
   the pending audio (everything after the last cut); the words that the last `AgreementPasses` hypotheses agree on (compared without case and punctuation)
   are confirmed, except words in the last second of the pending audio (passes often agree on a misheard word there; on whisper-tiny.en "And so am I fellow"
-  without this guard). Once the pending audio is longer than half of `MaxPendingAudio`, it is cut at the end of the last fully confirmed segment (or between
+  without this guard). Confirmed speech stays in the pending audio until it is cut, and a later pass may hear it with another word count ("don't" / "do not",
+  a split or merged token), so each hypothesis is aligned with the confirmed text before comparing: by time (its words centred at or before the end of the
+  last confirmed word), moved to where the hypothesis repeats the last confirmed words (up to three, a single word also as another form like "asked" for
+  "ask"; nearest first, within two words or 3 s, since times estimated from text length drift), and words just after the boundary that repeat the confirmed
+  tail are skipped (as whisper_streaming). Agreement, the partial text and cuts only use the unconfirmed rest; once a cut removes all confirmed words, the
+  cut is the boundary. Once the pending audio is longer than half of `MaxPendingAudio`, it is cut at the end of the last fully confirmed segment (or between
   confirmed words when the model gives word times); beyond `MaxPendingAudio` everything but its last segment is confirmed as it stands. A pass that takes
   longer than the interval makes the next one take all audio received meanwhile. With `ConditionOnPreviousText` each pass is prompted with the last 200
   characters of confirmed text; a detected language is kept for later passes. Segment-only recognizers spread a segment's time over its words by length.
@@ -2545,9 +2550,9 @@ the next partial) and `Final` (confirmed text, appended; texts carry their leadi
 
 | Check | Result |
 |---|---|
-| `LiveTranscriptionTests` (Core.Tests, a scripted recognizer: segmented speech with and without word times, 60 s without pauses, one agreement pass, conversion, source failure) | transcript = the script's words, each once; passes stay ≤ 24.5 s; most text confirmed while the audio runs |
+| `LiveTranscriptionTests` (Core.Tests, a scripted recognizer: segmented speech with and without word times, 60 s without pauses, one agreement pass, conversion, source failure; confirmed words heard later split in two or merged with a neighbour, at the start and right behind the confirmed text, with and without word times) | transcript = the script's words, each once; passes stay ≤ 24.5 s; most text confirmed while the audio runs |
 | whisper.cpp tiny.en / base.en, jfk.wav in 250 ms buffers at 4x real time, CPU (`LiveTranscriptionRealTests`) | the whole recording's words; latency (confirmed − spoken) 1-2 s typical, up to 4 s |
-| base.en, three jfk copies with 1 s of silence between them (35 s, beyond one Whisper window) | the three copies' words, most final updates before the audio ended |
+| base.en, three jfk copies with 1 s of silence between them (35 s, beyond one Whisper window) | the three copies' words, most final updates before the audio ended; at most one word per copy may differ (under machine load passes fall elsewhere, and two of them sometimes agree on "asked" for "ask") |
 | Kyutai stt-1b-en_fr, jfk.wav (24 kHz) in 250 ms buffers, 240 ms steps, CPU (`MoshiSttTests.Live_transcription_gives_the_recordings_words`) | the whole recording's words with identical times (1e-6 s); the first words final at 3 s of audio |
 
 Whisper can hear a word in trailing silence of a short pass ("Yeah." after the last copy when the stream ended with 1 s of silence): use

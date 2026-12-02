@@ -82,6 +82,41 @@ public sealed class LiveTranscriptionTests
         Assert.Equal(Expected(script), Transcript(updates));
     }
 
+    /// <summary>
+    /// After a word is confirmed, later passes still re-decode it (it stays in the pending audio) and may hear it with another word count — split in two or merged
+    /// with its neighbour. The confirmed text is aligned with each pass by time, so every word is still in the transcript exactly once.
+    /// </summary>
+    [Theory]
+    [InlineData(true, "split")]
+    [InlineData(false, "split")]
+    [InlineData(true, "merge")]
+    [InlineData(false, "merge")]
+    [InlineData(true, "split-late")]
+    [InlineData(false, "merge-late")]
+    public async Task Confirmed_words_heard_differently_later_are_not_repeated_or_lost(bool wordTimes, string variant)
+    {
+        var script = Script(sentences: 1, words: 24);
+        Func<int, int, string[]?> hear = variant switch
+        {
+            // From the fifth pass on, w1 (confirmed by then) is heard as " w" + " 1".
+            "split" => (id, pass) => pass >= 4 && id == 1 ? [" w", " 1"] : null,
+
+            // From the fifth pass on, w1 and w2 are heard as one word.
+            "merge" => (id, pass) => pass >= 4 && id <= 2 ? id == 1 ? [" w1w2"] : [] : null,
+
+            // The same right behind the confirmed text: w8 / w8 w9 change once they are confirmed (from the eighth pass on).
+            "split-late" => (id, pass) => pass >= 7 && id == 8 ? [" w", " 8"] : null,
+            _ => (id, pass) => pass >= 7 && id is 8 or 9 ? id == 8 ? [" w8w9"] : [] : null,
+        };
+        using var recognizer = new ScriptedRecognizer(wordTimes, hear);
+        var updates = await Collect(((ISpeechRecognizer)recognizer).TranscribeLiveAsync(Chunks(script, Rate / 4, recognizer), cancellationToken: TestContext.Current.CancellationToken));
+
+        Assert.True(recognizer.Passes >= 9, $"{recognizer.Passes} passes");
+        Assert.Equal(Expected(script), Transcript(updates));
+        var finals = updates.Where(u => u.Kind == SpeechRecognitionUpdateKind.Final).ToList();
+        Assert.Contains(finals, f => f.Received < TimeSpan.FromSeconds(script.Length * 0.5));
+    }
+
     /// <summary>Failures of the audio source reach the consumer.</summary>
     [Fact]
     public async Task Source_failure_surfaces()
@@ -183,7 +218,10 @@ public sealed class LiveTranscriptionTests
     }
 
     /// <summary>Hears the scripted words: a whole block is <c>w{id}</c>, a block cut off by the end of the audio <c>x{id}</c>; silent blocks end segments.</summary>
-    private sealed class ScriptedRecognizer(bool wordTimes) : ISpeechRecognizer
+    /// <remarks>
+    /// <c>hear</c> (word id, pass index from 0) can replace a whole word with other pieces (sharing its block's time evenly; none: the word is not heard).
+    /// </remarks>
+    private sealed class ScriptedRecognizer(bool wordTimes, Func<int, int, string[]?>? hear = null) : ISpeechRecognizer
     {
         public TimeSpan LongestPass { get; private set; }
 
@@ -219,7 +257,12 @@ public sealed class LiveTranscriptionTests
                 }
 
                 var start = TimeSpan.FromSeconds(b * 0.5);
-                words.Add(new WordTiming((length == Block ? " w" : " x") + id, start, start + TimeSpan.FromSeconds((double)length / Rate)));
+                var span = TimeSpan.FromSeconds((double)length / Rate);
+                var pieces = length == Block ? hear?.Invoke(id, _passes) ?? [" w" + id] : [" x" + id];
+                for (int p = 0; p < pieces.Length; p++)
+                {
+                    words.Add(new WordTiming(pieces[p], start + (span * p / pieces.Length), start + (span * (p + 1) / pieces.Length)));
+                }
             }
 
             Flush();

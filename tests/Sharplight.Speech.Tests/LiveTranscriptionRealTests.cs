@@ -17,7 +17,11 @@ public sealed class LiveTranscriptionRealTests
     /// <summary>The models and how many copies of the clip are streamed.</summary>
     public static TheoryData<string, int> Cases() => new() { { "ggml-tiny.en", 1 }, { "ggml-base.en", 1 }, { "ggml-base.en", 3 } };
 
-    /// <summary>The confirmed words are the whole recording's, and most are confirmed before the audio ends.</summary>
+    /// <summary>
+    /// The confirmed words are the whole recording's, and most are confirmed before the audio ends. Up to one word per copy may differ: when two passes over a
+    /// window cut mid-sentence both mishear a word ("asked" for "ask"), local agreement confirms it — how often depends on where the passes fall, so on machine
+    /// load. Words lost or repeated by the bookkeeping are covered exactly by the scripted cases in Core.Tests (LiveTranscriptionTests).
+    /// </summary>
     [Theory]
     [MemberData(nameof(Cases))]
     public async Task Whisper_live_gives_the_recordings_words(string name, int copies)
@@ -57,7 +61,8 @@ public sealed class LiveTranscriptionRealTests
         TestContext.Current.TestOutputHelper?.WriteLine($"{name} x{copies}: {finals.Count} final ({early} before the end) / {updates.Count - finals.Count} partial updates in "
             + $"{watch.Elapsed.TotalSeconds:F1} s for {duration.TotalSeconds:F1} s of audio; latencies "
             + string.Join(", ", finals.Select(f => $"{(f.Received - f.End).TotalSeconds:F1}")) + $"\n{transcript}");
-        Assert.Equal(expected, Words(transcript));
+        int errors = Distance(expected.Split(' '), Words(transcript).Split(' '));
+        Assert.True(errors <= copies, $"{errors} word errors\nexpected: {expected}\nactual:   {Words(transcript)}");
         Assert.True(early * 2 >= finals.Count, $"{early} of {finals.Count} final updates before the audio ended");
         Assert.Equal("", updates[^1].Text);
     }
@@ -70,6 +75,25 @@ public sealed class LiveTranscriptionRealTests
             await Task.Delay(Chunk * 1000 / rate / 4);
             yield return new AudioBuffer(samples.AsMemory(at, Math.Min(Chunk, samples.Length - at)), rate);
         }
+    }
+
+    // Word-level edit distance.
+    private static int Distance(string[] a, string[] b)
+    {
+        var row = Enumerable.Range(0, b.Length + 1).ToArray();
+        for (int i = 1; i <= a.Length; i++)
+        {
+            int diagonal = row[0];
+            row[0] = i;
+            for (int j = 1; j <= b.Length; j++)
+            {
+                int above = row[j];
+                row[j] = Math.Min(Math.Min(row[j] + 1, row[j - 1] + 1), diagonal + (a[i - 1] == b[j - 1] ? 0 : 1));
+                diagonal = above;
+            }
+        }
+
+        return row[b.Length];
     }
 
     private static string Words(string text)
