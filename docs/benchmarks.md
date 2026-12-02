@@ -32960,7 +32960,62 @@ range needs them). The K split counts workgroups of either tile alike. Counting 
 Not done: a dual gate / up launch (one x tile for both). x staging is a plain copy, the cheap part of the staging, and the gate
 alone now runs at 4.44 of the ~4.54 TFLOPS that products plus fragment loads allow.
 
-## 311. Metal speculative verification rows of K-quant models leave the int-dot matvec (#816, follow-up of §302): single rows of every format take the f32 matvec, so row-invariant buckets do too — Llama-3.1-8B Q4_K_M 8 / 4 verification rows 278 / 59.8 → 79 / 44.1 ms, Qwen3-0.6B Q4_K_M 91 / 10.6 → 9.7 / 6.1 ms; plain decode 1.5-2.4 % slower (Apple M6, Metal) (2026-12-02)
+## 311. Stream-K on fewer blocks than SMs on the 82-SM RTX PRO 4500 (#898, follow-up of §309): the f16 rule holds unchanged (no cell slower, [3072 → 768] at 96-200 rows 55 → 21-25 µs); the FP8 tensor-copy GEMM takes it too with a fixup of 2 + 2 × blocks per tile — [4096 → 1024] / [4096 → 512] at 138-512 rows 26-28 → 21-23 µs, [3072 → 768] / [3072 → 1024] at 138-368 rows 22-23 → 19-21 µs (RTX PRO 4500 Blackwell, CUDA) (2026-12-02)
+
+§309 fitted the f16 GEMM's fewer-block stream-K (about √(K steps) blocks per tile where the SMs' blocks would get < 8 shared K steps,
+fixup 2 + blocks per tile) on the 188-SM RTX PRO 6000 only. On 82 SMs it applies below 656 shared steps. Host: 68a2a82ba96a, RTX PRO 4500
+Blackwell (82 SMs), CUDA. Raw data, scripts and the FP8 decision replay: [`bench/results/s898`](../bench/results/s898). µs are GPU times
+(`BenchTests.MatMulPrefill`, sum of per-launch minima of 100 runs, min over passes, computed from the TFLOP/s column).
+
+**f16** (`f16_p1/p2.txt`: 12 shapes × 7 rows, two passes of old = `SHARPLIGHT_STREAM_K_FEWER=0`, new = main, cm2 = `SHARPLIGHT_LIBRARY_GEMM_MIN_ROWS=100000`):
+
+| K → N | rows | old | new | gemm_cm2 |
+|---|---|---|---|---|
+| 3072 → 768 | 96 / 138 / 200 | 56 / 54 / 55 | 21 / 23 / 25 | 18 / 24 / 26 |
+| | 275-735 | 24-38 | same | 26-41 |
+| 4096 → 1024 | 96 | 71 | 23 | 21 |
+| 2048 → 2048 | 96 | 40 | 20 | 21 |
+| 1024 → 1536 | 96 / 138-368 | 23 / 22-24 | 15 / 18-20 | 15 / 19-22 |
+| 1024 → 4096 | 96 | 23 | 18 | 20 |
+| 768 → 768 | 96-735 | 18-21 | 15-18 | 15-20 |
+| 768 → 3072, 384 → 768, 512 → 1024 | 96-735 | 12-28 | 0.85-1.0x | |
+| 4096 → 4096, 4096 → 14336, 14336 → 4096 | 96-735 | | same (±1 %) | 1.1-1.7x slower |
+
+Cells that looked 2-4 % slower in the first table (1 µs at the ms column's resolution) were rerun interleaved in both orders, 3 passes each
+(`f16_check.txt`): all within ±3 % (unchanged wide shapes move as much), no cell slower beyond that. Unlike on 188 SMs, the rule also gains at
+more rows (narrow shapes up to 368-735 rows), because 82 blocks reach the 8-step bound later. `FewerBlocksFixup` stays as fitted on 188 SMs.
+
+**FP8** (`gemm_fp8_tma.cu` `F8N_SK`): `NativeFp8TmaVariant`'s grid, `NativeFp8StreamK` and the 64- vs 128-row tile comparison
+(`NativeFp8TileRows`) now pass `fewerBlocks` (`NativeFp8FewerStreamKBlocks`, `SHARPLIGHT_STREAM_K_FEWER_FP8=0` off; `SHARPLIGHT_STREAM_K_FEWER=0`
+turns off both). The kernel already splits any `gridDim.x`, so nothing else changed. In every cell it changes, the launch switches from
+64-row tiles (`gemm_fp8_native.cu`, walked whole) to 128-row tiles stream-K on 32-82 blocks (`fp8model.py 82` lists them).
+
+With the f16 fixup (2 + blocks per tile; `fp8.txt`, `fp8_edge.txt`) the long-K cells won 10-21 %. Short-K ones (16 K steps of 128: [2048 → 512],
+[2048 → 768]) lost 2-9 % where the 64-row tiles fit one wave (at 600-896 / 384-735 rows), and won 5-9 % on [2048 → 512] below 512 rows. A per-cell
+fit of the fixup over the ten measured changed cells gives 6-13 steps, rising with the blocks per tile (2.7 → 5.8) about twice as steeply as f16's.
+So the FP8 cost is now 2 + 2 × blocks per tile (`StreamKCost.FewerFixupPerBlock`: f16 1, FP8 2). This drops every losing cell and the small
+[2048 → 512] wins, and keeps every gain of 8 % or more. A plausible reason for the steeper slope: an FP8 K step (128 × 128 × 128 E4M3) is short
+next to reading another block's 64 KiB f32 partial tile.
+
+Kept rule (`fp8_final.txt`, 3 interleaved passes in each order; old = `SHARPLIGHT_STREAM_K_FEWER_FP8=0`):
+
+| K → N | rows | old | new |
+|---|---|---|---|
+| 4096 → 1024 | 138 / 200 / 256 | 25.9 / 26.3 / 26.6 | 21.4 / 21.2 / 21.5 |
+| 4096 → 512 | 138 / 200 / 256 / 275 / 368 / 512 | 25.7 / 26.1 / 26.6 / 26.3 / 27.6 / 28.4 | 21.1 / 21.7 / 21.8 / 22.5 / 23.3 / 22.2 |
+| 3072 → 768 | 138 / 200 / 256 / 275 / 368 / 512 | 21.6 / 21.7 / 22.1 / 22.1 / 23.2 / 23.5 | 19.2 / 19.0 / 19.5 / 18.8 / 20.5 / 21.9 |
+| 3072 → 1024 | 138 / 200 / 256 / 275 / 368 | 21.5 / 21.7 / 21.8 / 22.0 / 23.2 | 19.6 / 19.4 / 19.9 / 20.5 / 20.7 |
+| unchanged: 2048 → 512, 2048 → 768, 1024 → 4096, 2048 → 2048, 4096 → 4096, and the rows above 256-512 | 138-735 | | ±4 % (same launches) |
+
+Tests: `Fp8GemmTests.StreamKTiles` gains [3072 → 768] at 200 rows (58 blocks) and [4096 → 512] at 368 rows (69 blocks), fewer-block launches on both 82 and
+188 SMs, against the CPU oracle. All 54 `Fp8GemmTests` pass on CUDA. The stream-K cases (`Fp8GemmTests.StreamKTiles`, `StreamKMatchesTileWalkBitwise`,
+`MatMulTests.StreamKTiles`) passed 10 repeated runs.
+
+**Not measured:** the 188-SM RTX PRO 6000, where the rule changes many more FP8 cells (up to 1024 rows of [3072 → 768] / [4096 → 512], and
+[8192 → 1024] / [12288 → 768] at 138-256; `fp8model.py 188`): #903. Dual gate / up FP8 pairs take their single GEMM's tile height. A pair of
+an affected narrow long-K shape would now run 128-row tiles without stream-K, but gate / up products are wide, so none of the measured shapes is one.
+
+## 312. Metal speculative verification rows of K-quant models leave the int-dot matvec (#816, follow-up of §302): single rows of every format take the f32 matvec, so row-invariant buckets do too — Llama-3.1-8B Q4_K_M 8 / 4 verification rows 278 / 59.8 → 79 / 44.1 ms, Qwen3-0.6B Q4_K_M 91 / 10.6 → 9.7 / 6.1 ms; plain decode 1.5-2.4 % slower (Apple M6, Metal) (2026-12-02)
 
 Apple M6 (12 GPU cores, 16 GB, macOS 27.2), Mac mini of the fleet, GPU reserved for the session. Sharplight main `ab0196bb` + #816.
 
@@ -32977,7 +33032,7 @@ steps on the int-dot matvec. Every compile, not only speculative ones, so greedy
 compile. Option 2 (a kernel form Apple's compiler keeps fast at 4-8 columns) was not pursued: #800's best form (`char4` reinterpret)
 still lost to the f32 matvec and halved the 2-column Q6_K logits' speed.
 
-**Method.** `bench/results/s311/ab.sh` (BatchBench `--slots 8 --sizes 1,2,4,8 --reps 40 --modes greedy`, wall ms min / median over
+**Method.** `bench/results/s312/ab.sh` (BatchBench `--slots 8 --sizes 1,2,4,8 --reps 40 --modes greedy`, wall ms min / median over
 40 steps; six forms in rotated order, three rounds for Qwen3-0.6B, two for Llama-3.1-8B; logs `batchbench-{qwen,llama}.log`). Forms:
 plain / `SHARPLIGHT_ROW_INVARIANT=4|8`, each with the int-dot single rows of before and with every row on the f32 matvec
 (`SHARPLIGHT_MMVQ_MAX_ROWS=0`, which is what #816 gives for the row-invariant compiles). The #816 build without switches reproduced the
@@ -33002,7 +33057,7 @@ Step wall ms (median; range over the rounds where it moved):
 
 (The second Llama round of every form ran 5-10 % slower at 4 and 8 rows: thermal / clock drift, as in §297.)
 
-**End to end** (`bench/results/s311/specbench.log`: SpecBench `--method ngram --drafts 0,3,7 --depths 16 --reps 3`, tg tok/s median,
+**End to end** (`bench/results/s312/specbench.log`: SpecBench `--method ngram --drafts 0,3,7 --depths 16 --reps 3`, tg tok/s median,
 two interleaved rounds; `--exact-q8 0` = before). The greedy text differs between the forms (exact vs 8-bit single-row activations), so
 the n-gram acceptance differs too; the k = 7 rows are where the verification step dominates:
 

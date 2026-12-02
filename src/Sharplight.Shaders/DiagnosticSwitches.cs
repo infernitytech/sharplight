@@ -1269,8 +1269,17 @@ internal static class DiagnosticSwitches
     /// <summary><c>SHARPLIGHT_STREAM_K_COST=x</c>: the cost in K steps of a block's stream-K fixup that the estimate assumes (tuning), or null for the default.</summary>
     public static double? StreamKCost { get; } = Read("SHARPLIGHT_STREAM_K_COST") is { } v ? double.Parse(v, CultureInfo.InvariantCulture) : null;
 
-    /// <summary><c>SHARPLIGHT_STREAM_K_FEWER=0</c>: the f16 GEMM's stream-K launches run on the SMs' blocks only, as before #559 (comparisons).</summary>
+    /// <summary>
+    /// <c>SHARPLIGHT_STREAM_K_FEWER=0</c>: the f16 GEMM's (and the FP8 tensor-copy GEMM's) stream-K launches run on the SMs' blocks only, as before
+    /// #559 / #898 (comparisons).
+    /// </summary>
     public static bool StreamKFewerBlocks { get; } = Read("SHARPLIGHT_STREAM_K_FEWER") != "0";
+
+    /// <summary>
+    /// <c>SHARPLIGHT_STREAM_K_FEWER_FP8=0</c>: the FP8 tensor-copy GEMM's stream-K launches run on the SMs' blocks only, as before #898, while the
+    /// f16 GEMM keeps fewer blocks (default: on unless <c>SHARPLIGHT_STREAM_K_FEWER=0</c>).
+    /// </summary>
+    public static bool? StreamKFewerBlocksFp8 { get; } = Read("SHARPLIGHT_STREAM_K_FEWER_FP8") is { } v ? v != "0" : null;
 
     /// <summary>
     /// <c>SHARPLIGHT_NATIVE_F16_TMA=0</c> keeps the prompt tiles of the hand-written f16 GEMM on asynchronous copies where the device has

@@ -148,7 +148,7 @@ public sealed partial class GraphLowerer
         double wide = (Grid.Div(rows, 64) * columns + sms - 1) / sms;
         long tallTiles = Grid.Div(rows, NativeFp8Tile) * columns;
         double tall = NativeFp8TensorCopies && !dual
-            ? BestTileWalkSteps(tallTiles, Grid.Div(rows, NativeFp8Tile), k / NativeFp8Tile, s_fp8StreamKCost) / (k / NativeFp8Tile) : (tallTiles + sms - 1) / sms;
+            ? BestTileWalkSteps(tallTiles, Grid.Div(rows, NativeFp8Tile), k / NativeFp8Tile, s_fp8StreamKCost, NativeFp8FewerStreamKBlocks) / (k / NativeFp8Tile) : (tallTiles + sms - 1) / sms;
         return wide <= tall * tallCost ? 64 : 128;
     }
 
@@ -157,7 +157,15 @@ public sealed partial class GraphLowerer
     /// weights on the 128-row tensor-copy tiles runs stream-K (gemm_fp8_tma.cu <c>F8N_SK</c>, <see cref="UseStreamK"/>).
     /// </summary>
     private bool NativeFp8StreamK(long rows, long n, long k)
-        => UseStreamK(Grid.Div(rows, NativeFp8Tile) * Grid.Div(n, NativeFp8Tile), Grid.Div(rows, NativeFp8Tile), k / NativeFp8Tile, s_fp8StreamKCost);
+        => UseStreamK(Grid.Div(rows, NativeFp8Tile) * Grid.Div(n, NativeFp8Tile), Grid.Div(rows, NativeFp8Tile), k / NativeFp8Tile, s_fp8StreamKCost,
+            NativeFp8FewerStreamKBlocks);
+
+    /// <summary>
+    /// True when the FP8 tensor-copy GEMM's stream-K launches may run on fewer blocks than SMs (<see cref="StreamKBlocks(long, long, long, bool)"/>,
+    /// #898: on the RTX PRO 4500's 82 SMs [4096 → 1024] / [4096 → 512] at 138-512 rows 25-28 → 20-24 µs, [3072 → 768] 21-24 → 19-21 µs
+    /// on 128-row tiles instead of 64-row ones; benchmarks.md section 311); <c>SHARPLIGHT_STREAM_K_FEWER_FP8=0</c> off.
+    /// </summary>
+    private static bool NativeFp8FewerStreamKBlocks => DiagnosticSwitches.StreamKFewerBlocksFp8 ?? true;
 
     /// <summary>
     /// True when some batch of <paramref name="minRows"/> to <paramref name="maxRows"/> rows runs the 128-row tiles of a single (or multi-output)
@@ -536,7 +544,8 @@ public sealed partial class GraphLowerer
         // QOUT walks pairs of 64-output tiles.
         long columns = Grid.Div(n, dual && qcap == 0 ? NativeFp8Tile / 2 : NativeFp8Tile);
         // Stream-K: StreamKBlocks blocks share the K steps (NativeFp8StreamK only selects launches with enough of them).
-        return new KernelVariant(serves, kernel, b => new Grid((uint)(streamK ? StreamKBlocks(Grid.Div(rows(b), NativeFp8Tile))
+        return new KernelVariant(serves, kernel, b => new Grid((uint)(streamK
+                ? StreamKBlocks(Grid.Div(rows(b), NativeFp8Tile) * Grid.Div(n, NativeFp8Tile), Grid.Div(rows(b), NativeFp8Tile), k / NativeFp8Tile, NativeFp8FewerStreamKBlocks)
             : Math.Min(sms, (long)Grid.Div(rows(b), NativeFp8Tile) * columns))));
     }
 

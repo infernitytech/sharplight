@@ -187,7 +187,7 @@ public sealed partial class GraphLowerer
     /// columns Apple's compiler makes the K-quant kernels 10-30x slower (<see cref="MetalIntDotMaxRows"/>): Llama-3.1-8B Q4_K_M steps
     /// of 8 verification rows took 278 ms there against 79 ms on the f32 matvec, 4 rows 59.8 against 44.1 ms (Qwen3-0.6B: 91 against
     /// 9.7 ms, 10.6 against 6.1 ms). Single rows on the f32 matvec cost 1.5 % (Llama 34.4 → 34.9 ms) to 2.4 % (Qwen3-0.6B 3.88 → 3.97 ms)
-    /// of a plain decode step; benchmarks §311.
+    /// of a plain decode step; benchmarks §312.
     /// </remarks>
     private long IntDotMinRows(DataType type)
         => ExactSingleRows && (type == ShaderTypes.Q8_0R || type == DataType.Q8_0 || _opt.Target == ShaderTarget.Metal) ? 2 : 1;

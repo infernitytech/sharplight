@@ -1,5 +1,5 @@
 #!/bin/zsh
-# usage: ab.sh <model> <rounds> <outdir>  (#816, benchmarks §311: rotated A/B of plain / row-invariant compiles, int-dot vs f32 single rows)
+# usage: ab.sh <model> <rounds> <outdir>  (#816, benchmarks §312: rotated A/B of plain / row-invariant compiles, int-dot vs f32 single rows)
 M=$1; R=$2; O=$3; mkdir -p $O
 B=${BATCHBENCH:-bench/BatchBench/bin/Release/net11.0/BatchBench.dll}   # run from the repository root
 typeset -A E
