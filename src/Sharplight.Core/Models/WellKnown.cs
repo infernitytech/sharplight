@@ -250,6 +250,13 @@ public static class WellKnown
     /// probability that the row's draft is accepted, which <see cref="Llm.Serving.Speculative.BlockDraftSpeculator.MinConfidence"/> cuts drafts at.
     /// </summary>
     public const string DraftConfidence = "draft_confidence";
+    /// <summary>
+    /// The block rows the sliding windows of a block drafter's draft graph were sized for (int property; absent: none). Its non-causal windowed
+    /// attention counts the window from a block's last row, so the windows are its anchor's window plus this many rows − 1 (DSpark's
+    /// block-uniform mask, where every block row sees the anchor's window). A speculator that runs blocks of fewer rows shortens them by the
+    /// difference.
+    /// </summary>
+    public const string DraftBlockWindowRows = "draft_block_window_rows";
     /// <summary>Symbol of the sequence count of a packed-sequence graph (rows of <see cref="InputRole.SequenceSpans"/>).</summary>
     public const string SequenceSymbol = "B";
 
