@@ -435,7 +435,8 @@ internal sealed class DflashGgufMapping : IGgufArchitectureMapping
     /// <inheritdoc/>
     public IEnumerable<WeightInfo> SyntheticWeights(GgufMetadataView g, IReadOnlyDictionary<string, WeightInfo> weights)
     {
-        foreach (var w in DecoderGgufMapping.RopeFrequencyFactors(g, weights))
+        // DeepSeek-V4 DSpark stages rotate at the plain base: the file's YaRN keys give no factors (they would be an unread weight).
+        foreach (var w in IsHyperConnected(g) ? [] : DecoderGgufMapping.RopeFrequencyFactors(g, weights))
         {
             yield return w;
         }
