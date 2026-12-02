@@ -2794,6 +2794,7 @@ no new ops were needed), and Core's latent-diffusion pipeline runs them with hos
 | ControlNet (SD 1.x / 2.x / XL; lllyasviel/control_v11p_sd15_canny, diffusers/controlnet-canny-sdxl-1.0) | diffusers `ControlNetModel` folder, the original `control_model.*` files (`.pth` / `.safetensors`) | **supported since 2026-11-26** (role `controlnet`: a control image with scale and start / end) | [below](#controlnet) |
 | FLUX.1 ControlNet (InstantX layout, e.g. InstantX/FLUX.1-dev-Controlnet-Canny) | diffusers `FluxControlNetModel` folder or file | **supported since 2026-12-02** (role `controlnet` on FLUX.1 models) | [below](#flux-controlnet) |
 | FLUX.1 union ControlNet (InstantX/FLUX.1-dev-Controlnet-Union, Shakker-Labs Union-Pro), XLabs ControlNet (XLabs-AI/flux-controlnet-*-v3), multi-ControlNet | diffusers `FluxControlNetModel` folder or file; XLabs' original single files | **supported since 2026-12-02** (#721: `ImageGenerationOptions.ControlMode`, roles `controlnet:2`, ..., `ImageGenerationRequest.Controls`; tiny checks only) | [below](#flux-controlnet-kinds) |
+| SD3 / SD3.5 ControlNet (InstantX/SD3-Controlnet-Canny / -Pose / -Tile, stabilityai/stable-diffusion-3.5-large-controlnet-{canny,depth,blur}), multi-ControlNet | diffusers `SD3ControlNetModel` folder or file | **supported since 2026-12-02** (#784: role `controlnet` on SD3 models, roles `controlnet:2`, ...; tiny checks only) | [below](#sd3-controlnet) |
 
 Verification (tools/make-diffusion-references.py writes the diffusers references; tests in `tests/Sharplight.ImageGeneration.Tests`):
 
@@ -3461,8 +3462,8 @@ Verification (tools/make-controlnet-references.py: diffusers' StableDiffusionCon
 (Vulkan, CUDA) relative RMS for control_v11p_sd15_canny with SD 1.5, 1.4e-6 / 7e-6 for diffusers/controlnet-canny-sdxl-1.0 (fp16 files) with
 SDXL base; whole images: SD 1.5 + Canny (512×768, guidance 7.5, scale 1) **82.8 dB** (Vulkan) / **83.1 dB** (CUDA), SDXL + Canny (768×1152,
 guidance 5, scale 0.5, the model card's) **60.6 dB** / **59.7 dB**. The original `control_v11p_sd15_canny.pth` maps to exactly the diffusers folder's weights and configuration. The
-`.slm` round trip keeps the ControlNet and rebuilds it for the control image's size. Not done: multi-ControlNet, guess mode, the union / XS /
-SD3 ControlNets, T2I adapters, a preprocessor (the control image is given).
+`.slm` round trip keeps the ControlNet and rebuilds it for the control image's size. Not done: multi-ControlNet, guess mode, the union / XS
+ControlNets (SD3 ControlNets: [below](#sd3-controlnet)), T2I adapters, a preprocessor (the control image is given).
 
 <a id="flux-controlnet"></a>
 FLUX.1 ControlNets (2026-12-02, #18): diffusers' `FluxControlNetModel` (the InstantX layout: InstantX/FLUX.1-dev-Controlnet-Canny, ...; folder or
@@ -3529,6 +3530,35 @@ control latents), CPU on the Mac mini: union ControlNet (num_mode 4, 1 + 1 block
 ⌊i / 2⌋ differ) at 0.7 **86.0 dB**, first half **87.8 dB**, identical from XLabs' original names; plain + union ControlNets (0.7 / 0.5, mode 1)
 **81.8 dB** (also from a `.slm`), one union ControlNet for two images (modes 0 / 3 at 0.6 / 0.8) **81.2 dB**; the uncontrolled images are
 12-22 dB away. GPU runs and real checkpoints: follow-up issues.
+
+<a id="sd3-controlnet"></a>
+SD3 / SD3.5 ControlNets (2026-12-02, #784): diffusers' `SD3ControlNetModel` (folder or file) loads through the role `controlnet` (further ones by
+`controlnet:2`, ...) onto SD3 models (diffusers folders, single files, GGUF with companions), following diffusers' `StableDiffusion3ControlNetPipeline`.
+
+- Import (`Sd3ControlNetCheckpoint`, detected by `pos_embed_input` + `controlnet_blocks` + `transformer_blocks`, before the transformers): the
+  transformer copy maps through `Sd3Names.AddDiffusers` (without the last-block `norm1_context` swap: all its blocks update the text stream) to
+  the SD3 canonical names under `controlnet.` (`controlnet.patch_embed`, `.pos_embed`, `.txt_in`, `.time_in|vector_in.*`, `.joint.{i}.*`), plus
+  `controlnet.control_in` (`pos_embed_input`, as a [D, C·p²] linear) and `controlnet.blocks.{i}`; metadata `controlnet.sd3.{layers, hidden_size,
+  head_count, joint, position_grid, dual_attention_layers, zero_pooled}` (`zero_pooled` = config `force_zeros_for_pooled_projection`, diffusers'
+  default true when absent as in InstantX's configs). Two layouts: InstantX's joint-attention blocks with their own patch / position embedding
+  and text projection, and SD3.5 Large's image-only `SD3SingleTransformerBlock`s (`img_mod`, `img_attn`, `img_mlp` only) without patch
+  embedding (`use_pos_embed` false: the pipeline lends them the transformer's) or text projection (`joint_attention_dim` null). Inpainting
+  ControlNets (`extra_conditioning_channels`, alimama-creative) are refused.
+- Graph: `Sd3TransformerGraphBuilder` builds `denoise_control` (inputs `control_latent` [K, 16, h, w], `control_scale` [K]): per condition the
+  ControlNet's conditioning vector (timestep + pooled text, or zeros with `zero_pooled`), its image tokens (own embedding or the transformer's)
+  plus the projected control latents, its blocks, and each block's image stream through `blocks.{i}` times the scale; residuals are summed over
+  the conditions and added after transformer block i (not the last) by `int(i / (blocks / residuals))` (diffusers' float `interval_control`).
+  The VAE encoder gives (mean − shift) · scale; ControlNets with `zero_pooled` get mean · scale (the graph adds shift · scale back), as the
+  pipeline encodes for them ("instantx sd3 controlnet does not apply shift factor").
+- Generation: the FLUX per-condition path of #721 (component config `controlNets` / `controlLatent`, `ImageGenerationRequest.Controls`, one
+  ControlNet for several images through the adapter dimension `controls`). A ControlNet narrower or wider than the transformer is refused
+  (InstantX's are for SD3 Medium, Stability's for SD3.5 Large), as are UNet / FLUX ControlNets on SD3 and SD3 ControlNets on the others.
+
+Verification (tools/make-sd3-controlnet-references.py, `TinySd3ControlNetTests`; diffusers 0.43, torch CPU, the VAE's mean as control latents),
+fedora-blackwell, CPU / Vulkan on llvmpipe: InstantX-layout ControlNet (2 joint blocks) on the tiny SD3 pipeline at 0.7 **87.8 / 90.8 dB**, 1.0 on
+the first half **83.8 / 83.0 dB**; SD3.5 Large-layout ControlNet (2 image-only blocks) on the tiny SD3.5 pipeline **86.0 / 90.8 dB**, first half
+**84.8 / 86.0 dB**; two SD3.5 Large-layout ControlNets (2 and 3 blocks, 0.7 / 0.5) **87.8 / 84.8 dB** (also from a `.slm`); the uncontrolled
+images are 12-20 dB away. Real checkpoints and NVIDIA GPU runs: follow-up issues.
 
 ## 18. Video generation (2026-11-16)
 

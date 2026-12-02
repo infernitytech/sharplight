@@ -570,7 +570,7 @@ await foreach (var update in generator.GenerateStreamingAsync(request, options))
   SD 1.x / 2.x / XL, SD3, FLUX.1, Chroma and Z-Image; a tiny autoencoder for another latent space fails on load. Previews
   (`PreviewInterval`) then come from it at the full size, and `ImageGenerationOptions.TinyAutoencoder` decodes (and encodes) the request's
   images with it instead of the VAE; `ImageGenerationDefaults.TinyAutoencoder` tells front ends that it is there.
-- ControlNet (SD 1.x / 2.x / XL, FLUX.1): the auxiliary role `AuxiliaryRoles.ControlNet` (`controlnet`; diffusers' `ControlNetModel` folders or
+- ControlNet (SD 1.x / 2.x / XL, FLUX.1, SD3): the auxiliary role `AuxiliaryRoles.ControlNet` (`controlnet`; diffusers' `ControlNetModel` folders or
   the original `control_model.*` files) adds the `controlnet` component with the graph `DiffusionGraphs.DenoiseControl` (the UNet with
   the ControlNet's residuals, inputs `control_image` and `control_scale`). `ImageGenerationRequest.ControlImage` (an edge map, depth
   map, ...; resized to the output size, which defaults to its size) turns it on; `ControlScale` (default 1), `ControlStart` / `ControlEnd`
@@ -581,6 +581,8 @@ await foreach (var update in generator.GenerateStreamingAsync(request, options))
   Multi-ControlNet (FLUX.1, #721): more ControlNets by roles `controlnet:2`, `controlnet:3`, ... (`ImageGenerationDefaults.ControlNets`) and
   `ImageGenerationRequest.Controls` (a `ControlCondition` per ControlNet, each with its own `Scale` / `Mode`; with one ControlNet every
   condition runs it, e.g. a union ControlNet with a canny and a depth map), residuals summed.
+  SD3 / SD3.5 take SD3 ControlNets (diffusers' `SD3ControlNetModel`: InstantX's, Stability's SD3.5 Large canny / depth / blur; #784) the same
+  way as FLUX.1's latent ControlNets, multi-ControlNet included.
   Both add-ons are stored in a `.slm` like the model's own components.
 
 ```csharp
