@@ -261,6 +261,13 @@ public class OpenAiApiTests
         var (s3, b3) = await h.PostJson("/v1/chat/completions", """{"messages":[{"role":"user","content":[{"type":"image_url","image_url":{"url":"data:image/png;base64,AAAA"}}]}]}""");
         Assert.Equal(HttpStatusCode.BadRequest, s3);
         Assert.Contains("Image", b3.GetProperty("error").GetProperty("message").GetString());
+        // input_audio parts (#777) parse, and a model without audio input rejects them.
+        var (s4, b4) = await h.PostJson("/v1/chat/completions", """{"messages":[{"role":"user","content":[{"type":"text","text":"Transcribe."},{"type":"input_audio","input_audio":{"data":"UklGRg==","format":"wav"}}]}]}""");
+        Assert.Equal(HttpStatusCode.BadRequest, s4);
+        Assert.Contains("Audio inputs are not supported", b4.GetProperty("error").GetProperty("message").GetString());
+        var (s5, b5) = await h.PostJson("/v1/chat/completions", """{"messages":[{"role":"user","content":[{"type":"input_audio","input_audio":{"format":"wav"}}]}]}""");
+        Assert.Equal(HttpStatusCode.BadRequest, s5);
+        Assert.Contains("input_audio.data", b5.GetProperty("error").GetProperty("message").GetString());
     }
 
     [Fact]

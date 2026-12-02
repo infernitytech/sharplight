@@ -38,6 +38,14 @@ internal sealed class PpOcrHfWeights(IReadOnlyDictionary<string, SafetensorsTens
         _consumed.Add(name);
     }
 
+    /// <summary>A tensor under a new name, as F32, multiplied by <paramref name="factor"/>.</summary>
+    public void Scaled(string name, string canonical, float factor)
+    {
+        var shape = tensors[name].ToWeightInfo().Shape;
+        Use(name);
+        _collector.Add(WeightInfo.Derived(canonical, DataType.F32, shape, () => HfTransforms.EncodeF32([.. Decode(name).Select(v => v * factor)])));
+    }
+
     /// <summary>A convolution (<c>{conv}.weight</c>, optional <c>{conv}.bias</c>) with its batch norm folded in, as <c>{canonical}.weight</c> / <c>.bias</c>.</summary>
     public void FoldConv(string conv, string norm, string canonical, bool reverseInputChannels = false)
     {
@@ -124,6 +132,102 @@ internal sealed class PpOcrHfWeights(IReadOnlyDictionary<string, SafetensorsTens
                 Plain(name, $"{target}blocks.{se.Groups[1].Value}.{se.Groups[2].Value}.se.{(se.Groups[3].Value == "0" ? 0 : 1)}.{se.Groups[4].Value}");
             }
         }
+    }
+
+    /// <summary>
+    /// A transformers HGNetV2 backbone under <c>model.backbone.</c> (<c>embedder.stem*</c>, <c>encoder.stages.{s}</c>) as <see cref="HgNetV2Backbone"/> reads it,
+    /// every convolution with its batch norm folded; the first stem convolution's input channels reversed when <paramref name="reverseStemChannels"/>.
+    /// </summary>
+    public void HgNet(string target, bool reverseStemChannels)
+    {
+        foreach (var name in tensors.Keys.ToList())
+        {
+            if (!name.EndsWith(".convolution.weight", StringComparison.Ordinal) || HgNetCanonical(name) is not { } canonical)
+            {
+                continue;
+            }
+
+            string conv = name[..^".weight".Length];
+            FoldConv(conv, conv[..^".convolution".Length] + ".normalization", target + canonical, reverseStemChannels && canonical == "stem.stem1");
+        }
+    }
+
+    // The canonical name (below the backbone prefix) of an HGNetV2 convolution weight of transformers' backbone.
+    private static string? HgNetCanonical(string name)
+    {
+        if (Regex.Match(name, @"^model\.backbone\.embedder\.(stem\w+)\.convolution\.weight$") is { Success: true } stem)
+        {
+            return "stem." + stem.Groups[1].Value;
+        }
+
+        if (Regex.Match(name, @"^model\.backbone\.encoder\.stages\.(\d+)\.downsample\.convolution\.weight$") is { Success: true } down)
+        {
+            return $"stages.{down.Groups[1].Value}.down";
+        }
+
+        if (Regex.Match(name, @"^model\.backbone\.encoder\.stages\.(\d+)\.blocks\.(\d+)\.layers\.(\d+)(\.conv[12])?\.convolution\.weight$") is { Success: true } layer)
+        {
+            return $"stages.{layer.Groups[1].Value}.{layer.Groups[2].Value}.layers.{layer.Groups[3].Value}{layer.Groups[4].Value}";
+        }
+
+        if (Regex.Match(name, @"^model\.backbone\.encoder\.stages\.(\d+)\.blocks\.(\d+)\.aggregation\.(\d+)\.convolution\.weight$") is { Success: true } agg)
+        {
+            return $"stages.{agg.Groups[1].Value}.{agg.Groups[2].Value}.agg.{agg.Groups[3].Value}";
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// Several same-sized convolutions over one input whose outputs are summed (stride 1, centred padding), as one convolution of the largest kernel:
+    /// each kernel added at the centre, the biases summed.
+    /// </summary>
+    public void SumConvs(IReadOnlyList<string> convs, string canonical)
+    {
+        var shapes = convs.Select(c => tensors[c + ".weight"].ToWeightInfo().Shape).ToList();
+        long kh = shapes.Max(s => s[2].Fixed);
+        long kw = shapes.Max(s => s[3].Fixed);
+        var shape = new Shape(shapes[0][0].Fixed, shapes[0][1].Fixed, kh, kw);
+        foreach (var conv in convs)
+        {
+            Use(conv + ".weight", conv + ".bias");
+        }
+
+        Add(canonical, shape, shape[0].Fixed, () =>
+        {
+            int outputs = (int)shape[0].Fixed;
+            int inputs = (int)shape[1].Fixed;
+            var weight = new float[outputs * inputs * kh * kw];
+            var bias = new float[outputs];
+            for (int c = 0; c < convs.Count; c++)
+            {
+                var w = Decode(convs[c] + ".weight");
+                int bh = (int)shapes[c][2].Fixed;
+                int bw = (int)shapes[c][3].Fixed;
+                int dy = ((int)kh - bh) / 2;
+                int dx = ((int)kw - bw) / 2;
+                for (int oi = 0; oi < outputs * inputs; oi++)
+                {
+                    for (int y = 0; y < bh; y++)
+                    {
+                        for (int x = 0; x < bw; x++)
+                        {
+                            weight[((oi * kh) + y + dy) * kw + x + dx] += w[((oi * bh) + y) * bw + x];
+                        }
+                    }
+                }
+
+                if (TryDecode(convs[c] + ".bias") is { } b)
+                {
+                    for (int o = 0; o < outputs; o++)
+                    {
+                        bias[o] += b[o];
+                    }
+                }
+            }
+
+            return (weight, bias);
+        });
     }
 
     // A learnable rep layer: (Σ k x k branches + the 1 x 1 branch centred + the identity's norm on the diagonal) · lab.scale + lab.bias, each branch's norm
@@ -281,6 +385,37 @@ internal sealed class PpOcrHfWeights(IReadOnlyDictionary<string, SafetensorsTens
             ? new PpLcNetV3Backbone.Layer(stride[0].GetInt32(), stride[1].GetInt32(), true)
             : new PpLcNetV3Backbone.Layer(stride.GetInt32(), stride.GetInt32(), stride.GetInt32() != 2);
 
+    private static readonly (string Key, string Property)[] s_hgNetTables =
+    [
+        ("stem_channels", "stem_channels"), ("stage_in_channels", "stage_in_channels"), ("stage_mid_channels", "stage_mid_channels"),
+        ("stage_out_channels", "stage_out_channels"), ("stage_blocks", "stage_num_blocks"), ("stage_layers", "stage_numb_of_layers"),
+        ("stage_downsample", "stage_downsample"), ("stage_light", "stage_light_block"), ("stage_kernels", "stage_kernel_size"),
+    ];
+
+    /// <summary>
+    /// The HGNetV2 tables of a backbone configuration as <c>{prefix}backbone.*</c> metadata (comma lists, strides as <c>HxW</c> lists), read by
+    /// <see cref="PpOcrAdapter"/>; <c>{prefix}backbone</c> = <c>hgnet_v2</c>.
+    /// </summary>
+    public static void HgNetMetadata(JsonElement backbone, string prefix, IDictionary<string, object> md)
+    {
+        md[prefix + "backbone"] = "hgnet_v2";
+        foreach (var (key, property) in s_hgNetTables)
+        {
+            if (backbone.TryGetProperty(property, out var values))
+            {
+                md[prefix + "backbone." + key] = string.Join(',', values.EnumerateArray().Select(v => v.ValueKind switch
+                {
+                    JsonValueKind.True => "1",
+                    JsonValueKind.False => "0",
+                    _ => v.GetInt32().ToString(CultureInfo.InvariantCulture),
+                }));
+            }
+        }
+
+        md[prefix + "backbone.stem_strides"] = Strides(backbone, "stem_strides", "2,1,1,2,1");
+        md[prefix + "backbone.downsample_strides"] = Strides(backbone, "stage_downsample_strides", "2,2,2,2");
+    }
+
     /// <summary>A stride list of the HGNetV2 configuration as <c>HxW</c> items.</summary>
     public static string Strides(JsonElement backbone, string property, string fallback)
     {
@@ -334,6 +469,44 @@ internal sealed class PpOcrHfWeights(IReadOnlyDictionary<string, SafetensorsTens
             ["std"] = new JsonArray([.. Values("image_std", std).Select(v => (JsonNode?)JsonValue.Create(v))]),
         };
         return json.ToJsonString();
+    }
+
+    /// <summary>
+    /// A text-line orientation classifier beside a detector folder (#806): a sibling folder whose name contains <c>textline_ori</c> (in a Hugging Face cache a
+    /// snapshot of such a repository), PP-LCNet_x1_0 before x0_25.
+    /// </summary>
+    public static string? OrientationClassifier(string directory)
+    {
+        var full = Path.GetFullPath(directory).TrimEnd(Path.DirectorySeparatorChar);
+        var parent = Path.GetDirectoryName(full);
+        // In a Hugging Face cache (hub/models--org--name/snapshots/hash) the siblings are the hub's repository folders.
+        if (Path.GetFileName(Path.GetDirectoryName(full) ?? "") == "snapshots")
+        {
+            parent = Path.GetDirectoryName(Path.GetDirectoryName(Path.GetDirectoryName(full)));
+        }
+
+        if (parent is null || !Directory.Exists(parent))
+        {
+            return null;
+        }
+
+        foreach (var candidate in Directory.EnumerateDirectories(parent).Where(d => Path.GetFileName(d).Contains("textline_ori", StringComparison.OrdinalIgnoreCase))
+                     .Where(d => !Path.GetFileName(d).EndsWith("_onnx", StringComparison.OrdinalIgnoreCase)).OrderDescending(StringComparer.Ordinal))
+        {
+            if (File.Exists(Path.Combine(candidate, "config.json")))
+            {
+                return candidate;
+            }
+
+            string snapshots = Path.Combine(candidate, "snapshots");
+            if (Directory.Exists(snapshots)
+                && Directory.EnumerateDirectories(snapshots).Order(StringComparer.Ordinal).FirstOrDefault(d => File.Exists(Path.Combine(d, "config.json"))) is { } snapshot)
+            {
+                return snapshot;
+            }
+        }
+
+        return null;
     }
 
     /// <summary>

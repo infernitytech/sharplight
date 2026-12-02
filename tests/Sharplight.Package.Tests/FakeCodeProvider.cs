@@ -25,6 +25,9 @@ public sealed class FakeCodeProvider(IComputeDevice cpu, IReadOnlyList<string> d
     /// </summary>
     public byte[]? Archive { get; set; }
 
+    /// <summary>Records size-dependent kernels too (<see cref="RecordingArtifactDevice"/>'s <c>sizeDependent</c>).</summary>
+    public bool SizeDependentKernels { get; init; }
+
     /// <summary>Fails the device stage of devices with this driver (a driver error), or null.</summary>
     public string? FailingDriver { get; init; }
 
@@ -38,7 +41,7 @@ public sealed class FakeCodeProvider(IComputeDevice cpu, IReadOnlyList<string> d
     public IComputeDevice OpenDevice(DeviceInfo device, DeviceOptions? options = null)
     {
         Options.Add(options);
-        return new RecordingArtifactDevice(cpu, device.Driver, device.Index);
+        return new RecordingArtifactDevice(cpu, device.Driver, device.Index, SizeDependentKernels);
     }
 
     public bool CanCompileFor(DeviceProfile profile) => profile.Provider == Name;
@@ -47,7 +50,7 @@ public sealed class FakeCodeProvider(IComputeDevice cpu, IReadOnlyList<string> d
     {
         PortableCalls++;
         Options.Add(request.DeviceOptions);
-        var device = new RecordingArtifactDevice(cpu);
+        var device = new RecordingArtifactDevice(cpu, sizeDependent: SizeDependentKernels);
         var artifacts = new CompilationArtifacts(request.Stored);
         request.Workload(device, artifacts, cancellationToken);
         return Task.FromResult(artifacts.PortableCodeFor(device));

@@ -53,6 +53,17 @@ public sealed class SlangCompiler : IDisposable
     /// </summary>
     internal bool SpirvWithoutFloat16 { get; init; }
 
+    /// <summary>
+    /// What to do when a kernel is missing and there is no kernel compiler (<see cref="KernelCompiler"/>), appended to the
+    /// <see cref="KernelCompilerUnavailableException"/>'s message; null for <see cref="DefaultMissingCompilerHint"/>. Providers name their
+    /// precompile profiles here.
+    /// </summary>
+    internal string? MissingCompilerHint { get; init; }
+
+    /// <summary>The provider-neutral <see cref="MissingCompilerHint"/>.</summary>
+    internal const string DefaultMissingCompilerHint =
+        "Load a package precompiled for this device (sharplight-convert precompile <model>.slm --profile <provider>:<device>), or ship Slang's library with the application.";
+
     /// <summary>Process-wide totals of the kernels this process compiled with Slang (diagnostics).</summary>
     public static CompileStatistics Statistics
         => new(Volatile.Read(ref s_compiled), TimeSpan.FromSeconds((double)Volatile.Read(ref s_compileTicks) / Stopwatch.Frequency));
@@ -289,6 +300,16 @@ public sealed class SlangCompiler : IDisposable
         if (cache is not null && cache.TryGet(modelCacheKey, out var stored))
         {
             kernel.CompleteFromCache(stored.ToArray());
+            return;
+        }
+
+        if (KernelCompiler.UnavailableReason is { } reason)
+        {
+            // Not cached as failed: a later load with a package that holds the kernel gets it.
+            _memCache.TryRemove(new KeyValuePair<string, CompiledKernel>(kernel.CacheKey, kernel));
+            kernel.Fail(new KernelCompilerUnavailableException(
+                $"Kernel {kernel.Name}:{kernel.EntryPoint} ({kernel.Target}) is not among the model's precompiled kernels, and this process cannot " +
+                $"compile kernels: {reason}. {MissingCompilerHint ?? DefaultMissingCompilerHint}"));
             return;
         }
 

@@ -40,6 +40,7 @@ public static class ArchitectureServiceCollectionExtensions
                 .AddModelAdapter<PpDocLayoutAdapter>()
                 .AddModelAdapter<PpOcrAdapter>()
                 .AddCompositeModelAdapter<PpOcrPairAdapter>()
+                .AddModelAdapter<PpLcNetClassifierAdapter>()
                 .AddTaskClientFactory<PaddleOcrRecognizerFactory>()
                 .AddModelAdapter<YolosAdapter>()
                 .AddModelAdapter<DepthEstimationAdapter>()

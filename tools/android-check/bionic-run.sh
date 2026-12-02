@@ -28,11 +28,35 @@ case "$arch" in
     x86_64 | amd64) arch=x86_64 ;;
     *) echo "bionic-run: no Android image for $arch" >&2; exit 2 ;;
 esac
-image="docker.io/termux/termux-docker:$arch"
-engine="${CONTAINER_ENGINE:-$(command -v docker > /dev/null && echo docker || echo podman)}"
+base="docker.io/termux/termux-docker:$arch"
+engine_command="${CONTAINER_ENGINE:-$(command -v docker > /dev/null && echo docker || echo podman)}"
+# The engine runs with the user's own home: rootless podman keeps its images there, and callers (tools/c-api-check/run.sh) point HOME at
+# a folder they check.
+engine_home="$(getent passwd "$(id -u)" | cut -d: -f6)"
+engine() { HOME="$engine_home" "$engine_command" "$@"; }
+
+# The image's whole rootfs belongs to its system user 1000:1000 (/system is a link to $PREFIX/opt/aosp), with files only that
+# user may read: as any other uid bionic's linker cannot read /system/etc/ld.config.txt nor load libc++.so for /system/bin/sh
+# (android.yml's first runs: the runner is uid 1001; locally podman's keep-id with uid 1000 hid it, #797). So the program runs in a copy
+# of the image whose /system tree everyone may read, made once per base image (tagged by its id) as root.
+engine image inspect "$base" > /dev/null 2>&1 || engine pull -q "$base" > /dev/null
+base_id="$(engine image inspect -f '{{.Id}}' "$base")"
+base_id="${base_id#sha256:}"
+image="localhost/sharplight-bionic:$arch-${base_id:0:12}"
+if ! engine image inspect "$image" > /dev/null 2>&1; then
+    prep="sharplight-bionic-prep-$$"
+    # Readable /system tree, and every folder above its target searchable (/data and /data/data are 771 as on a device).
+    engine run --name "$prep" --user 0 --network none --entrypoint /system/bin/sh "$base" -c \
+        'set -e; chmod a+rx /entrypoint.sh; d=$(readlink -f /system); chmod -R a+rX "$d"; while [ "${d%/*}" != "" ]; do d=${d%/*}; chmod a+x "$d"; done' >&2 \
+        || { engine rm -f "$prep" > /dev/null 2>&1; echo "bionic-run: could not prepare $base" >&2; exit 1; }
+    engine commit --change 'ENTRYPOINT ["/entrypoint.sh"]' --change 'CMD ["login"]' "$prep" "$image" > /dev/null
+    engine rm "$prep" > /dev/null
+fi
 
 args=(run --rm -i --network none --user "$(id -u):$(id -g)" -w "$PWD")
-if [[ "$engine" == podman ]]; then args+=(--userns=keep-id --security-opt label=disable); fi
+if [[ "$engine_command" == podman ]]; then args+=(--userns=keep-id --security-opt label=disable); fi
+# termux-docker: Arm containers may need the personality() calls docker's default seccomp profile refuses (its README).
+if [[ "$arch" == aarch64 ]]; then args+=(--security-opt seccomp=unconfined); fi
 read -r -a extra_mounts <<< "${BIONIC_MOUNTS:-}"
 declare -A mounted=()
 for folder in "$PWD" /tmp "${RUNNER_TEMP:-}" "${extra_mounts[@]}"; do
@@ -44,6 +68,5 @@ done
 for name in HOME TMPDIR LD_LIBRARY_PATH $(compgen -e | grep '^SHARPLIGHT_' || true); do
     if [[ -n "${!name+set}" ]]; then args+=(-e "$name=${!name}"); fi
 done
-# The image's entry point runs a non-root user's command as is (Android's /system/bin is on its PATH). The engine itself runs with the
-# user's own home: rootless podman keeps its images there, and callers (tools/c-api-check/run.sh) point HOME at a folder they check.
-HOME="$(getent passwd "$(id -u)" | cut -d: -f6)" exec "$engine" "${args[@]}" "$image" "$@"
+# The image's entry point runs a non-root user's command as is (Android's /system/bin is on its PATH).
+HOME="$engine_home" exec "$engine_command" "${args[@]}" "$image" "$@"

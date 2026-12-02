@@ -152,7 +152,7 @@ Switch: dotprod"), so the script passes `-p:IlcInstructionSet=armv8.2-a%2Cdotpro
 
 The Sharplight.Cpu package (`buildTransitive/Sharplight.Cpu.targets`; `Directory.Build.targets` imports it for the projects of this
 repository) therefore sets `IlcInstructionSet=x86-64-v3` for NativeAOT applications on linux and windows x64 that don't set it, the
-CLI included. Such an application needs a CPU with AVX2. Set `-p:IlcInstructionSet=x86-64-v2` for older CPUs, `x86-64-v4` for AVX-512
+CLI included. Android x64 (`linux-bionic-x64`) is left at x86-64-v2, its ABI's baseline (#797, [android.md](android.md) "Build"). Such an application needs a CPU with AVX2. Set `-p:IlcInstructionSet=x86-64-v2` for older CPUs, `x86-64-v4` for AVX-512
 hosts or `native` for the build host. The CLI can also ship both builds (below).
 
 Qwen3-0.6B Q8_0 on a Ryzen 9 9950X, `--cpu --threads 8 --bench 256`, range over 2 rounds on a host with other load (#633):

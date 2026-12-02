@@ -13,7 +13,9 @@ namespace Sharplight.Vision;
 /// <c>sorted_boxes</c>; each quad is cropped upright and read by the CTC recognizer, at the recognizer's height and the crop's width (as transformers'
 /// processor: at least the configured width, the rest padded). Recognizer graphs are compiled per width bucket (multiples of 160 above the configured 320),
 /// detector graphs per input size (the last few kept); both are rebuilds of the model at other adapter dimensions (<see cref="TaskModel.DefinitionFor"/>).
-/// Without a detector component the whole image is one line.
+/// Without a detector component the whole image is one line. With a <see cref="PpOcrAdapter.OrientationRole"/> component (#806) every crop is classified first
+/// (resized to the classifier's 80 x 160) and turned by 180 degrees when its most likely class is the second (<c>180_degree</c>), as PaddleOCR's
+/// <c>use_textline_orientation</c> does.
 /// </summary>
 internal sealed class PaddleOcrRecognizerClient : ITextRecognizer
 {
@@ -32,6 +34,8 @@ internal sealed class PaddleOcrRecognizerClient : ITextRecognizer
     private readonly string[] _characters;
     private readonly Dictionary<int, CompiledModel> _recognizers = [];
     private readonly LinkedList<((int H, int W) Size, CompiledModel Graph)> _detectors = new();
+    private readonly ImageProcessorConfig? _orientationProcessor;
+    private CompiledModel? _orientation;
     private readonly object _gate = new();
     private bool _disposed;
 
@@ -50,6 +54,16 @@ internal sealed class PaddleOcrRecognizerClient : ITextRecognizer
             _limitSide = detector.Config["limitSideLength"].GetInt32();
             _limitType = detector.Config["limitType"].GetString() ?? "min";
             _maxSide = detector.Config["maxSideLimit"].GetInt32();
+        }
+
+        if (model.Description.TryGetComponent(PpOcrAdapter.OrientationRole, out var orientation))
+        {
+            _orientationProcessor = ImageProcessorConfig.FromJson(orientation.Config[ImageProcessor.ComponentKey]) with
+            {
+                ResizeMode = ImageResizeMode.Exact,
+                Width = orientation.Config["width"].GetInt32(),
+                Height = orientation.Config["height"].GetInt32(),
+            };
         }
 
         Metadata = TaskClientMetadata.For(model.Definition);
@@ -94,6 +108,8 @@ internal sealed class PaddleOcrRecognizerClient : ITextRecognizer
             {
                 compiled.Dispose();
             }
+
+            _orientation?.Dispose();
         }
     }
 
@@ -111,7 +127,13 @@ internal sealed class PaddleOcrRecognizerClient : ITextRecognizer
         {
             cancellationToken.ThrowIfCancellationRequested();
             var (rgb, width, height) = TextDetectionPostProcessing.Crop(image, quad);
-            var (text, score) = ReadLine(new ImageInput(width, height, rgb), cancellationToken);
+            var line = new ImageInput(width, height, rgb);
+            if (_orientationProcessor is not null && IsUpsideDown(line, cancellationToken))
+            {
+                line = new ImageInput(width, height, Turn(rgb));
+            }
+
+            var (text, score) = ReadLine(line, cancellationToken);
             if (text.Length == 0)
             {
                 continue;
@@ -264,6 +286,36 @@ internal sealed class PaddleOcrRecognizerClient : ITextRecognizer
         }
 
         return sorted;
+    }
+
+    /// <summary>Whether the orientation classifier's most likely class for a line is the second (180 degrees).</summary>
+    private bool IsUpsideDown(ImageInput line, CancellationToken cancellationToken)
+    {
+        _orientation ??= _model.CompileComponent(PpOcrAdapter.OrientationRole, PpOcrAdapter.OrientGraph, null, null, cancellationToken);
+        _orientation.SetInput<float>(Pixels(_orientation), new ImageProcessor(_orientationProcessor!).Process(line).Planes.Span);
+        _orientation.Run(new RunParameters());
+        var logits = new float[(int)_orientation.Graph.Outputs[PpOcrAdapter.OrientationLogitsOutput].Shape[1].Fixed];
+        _orientation.GetOutput<float>(PpOcrAdapter.OrientationLogitsOutput, logits);
+        int best = 0;
+        for (int i = 1; i < logits.Length; i++)
+        {
+            best = logits[i] > logits[best] ? i : best;
+        }
+
+        return best == 1;
+    }
+
+    /// <summary>RGB pixels turned by 180 degrees (the pixel order reversed).</summary>
+    internal static byte[] Turn(ReadOnlySpan<byte> rgb)
+    {
+        var turned = new byte[rgb.Length];
+        int pixels = rgb.Length / 3;
+        for (int i = 0; i < pixels; i++)
+        {
+            rgb.Slice(i * 3, 3).CopyTo(turned.AsSpan((pixels - 1 - i) * 3, 3));
+        }
+
+        return turned;
     }
 
     private static Value Pixels(CompiledModel compiled) => compiled.Graph.Inputs.First(v => v.Input!.Name == "pixels");
