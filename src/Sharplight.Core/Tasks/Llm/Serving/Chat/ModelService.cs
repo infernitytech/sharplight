@@ -410,7 +410,7 @@ public sealed class ModelService
 
     private IReadOnlySet<int> ProtocolTokens()
     {
-        var texts = new List<string?> { _templateSource, ChatOutputParserOptions.DefaultReasoningStart, ChatOutputParserOptions.DefaultReasoningEnd };
+        var texts = new List<string?> { _templateSource, ChatOutputParserOptions.DefaultReasoningStart, ChatOutputParserOptions.DefaultReasoningEnd, _reasoning.Start, _reasoning.End };
         texts.AddRange(_formats.SelectMany(f => new[] { f.StartMarker, f.EndMarker }));
         return KeptSpecialTokens(null, texts) ?? new HashSet<int>();
     }

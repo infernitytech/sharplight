@@ -55,6 +55,21 @@ public class SpecialTokenTextTests
     }
 
     [Fact]
+    public async Task Chat_SplitsGemma4ThoughtChannelOfControlTokens()
+    {
+        // Gemma 4 (#693): <|channel> and <channel|> are control tokens the template writes; with the default skip_special_tokens they stay
+        // visible to the parser, which turns the thought channel into reasoning_content.
+        const string template = "{% for m in messages %}<|turn>{{ m.role }}\n{{ m.content }}<turn|>\n{% endfor %}" +
+            "{% if add_generation_prompt %}<|turn>model\n\u0001{% endif %}{# '<|channel>thought\\n' + t + '\\n<channel|>' #}";
+        await using var h = await ApiHost.Create(template: template);
+        h.Decoder.ScriptTokens(Reply(FakeTokenizer.ChannelStart, "thought\nThe result is 51.", FakeTokenizer.ChannelEnd, "17 * 3 = 51", FakeTokenizer.ImageEnd));
+        var (_, b) = await h.PostJson("/v1/chat/completions", Hi + "}");
+        var msg = b.GetProperty("choices")[0].GetProperty("message");
+        Assert.Equal("17 * 3 = 51", msg.GetProperty("content").GetString());
+        Assert.Equal("The result is 51.", msg.GetProperty("reasoning_content").GetString());
+    }
+
+    [Fact]
     public async Task Chat_KeepsControlTokensTheTemplateWrites()
     {
         // A template that writes <image|> itself makes it a protocol token: it stays in the text.
