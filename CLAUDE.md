@@ -1285,6 +1285,9 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   `VK_DRIVER_FILES` at its `lvp_icd.json` with an absolute `library_path`.
   Vulkan `WeightSplittingTests` (expert-row banks, expert ranges at K=16384, grouped / transposed convolutions with a strided input `Slice`)
   pass on llvmpipe in ~30 s: `VK_DRIVER_FILES=/usr/share/vulkan/icd.d/lvp_icd.x86_64.json dotnet run --project tests/Sharplight.Vulkan.Tests -c Release -- -class Sharplight.Vulkan.Tests.WeightSplittingTests` (#989).
+  Row-split banks stream on Vulkan (#991): a piece's experts are read from the mapped bank it was cut from (`WeightSourceMemory.PartPointer` /
+  `TryGetHostRange`: one host import per bank), so CPU expert layers keep sparse / selected-expert streamed compilations
+  (`StreamedExpertsTests.RowSplitExpertBanksStreamSelectedExperts`); CUDA / Metal still copy such pieces whole or skip sparse (#1009).
 - NVIDIA Vulkan (610.57): after a refused host-memory import the next large `vkAllocateMemory` calls fail although memory is free, until a small one
   succeeds (#488, `MemoryAllocator.ClearRefusedImport`, `HostMemoryImportTests`). File mappings on btrfs are refused on fedora-blackwell, so an
   out-of-memory right after a load starts streaming is not necessarily the planner: read the heap figures in the exception.

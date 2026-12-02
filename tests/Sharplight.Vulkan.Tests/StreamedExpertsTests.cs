@@ -153,6 +153,101 @@ public sealed class StreamedExpertsTests
     }
 
     /// <summary>
+    /// Expert banks larger than the device's largest allocation are split by output rows of every expert (#768: each piece stacks its rows of
+    /// every expert, [E, rows, K], a source without one pointer); the pieces still read the router's ids, so the CPU layers get sparse
+    /// compilations for small passes and streamed ones that copy only the selected experts for large passes (#991). Both copy each selected
+    /// expert's rows from the mapped bank, and every pass matches the CPU-only compilation.
+    /// </summary>
+    [Theory]
+    [InlineData(1)]
+    [InlineData(3)]
+    [InlineData(20)]
+    public void RowSplitExpertBanksStreamSelectedExperts(int rows)
+    {
+        Gpu.Require();
+        RequireStreamedWeights();
+        if (!Gpu.Device!.StreamsSelectedExperts)
+        {
+            Assert.Skip("The device copies no selected experts (no imported host memory).");
+        }
+
+        var mapped = new List<NativeSource>();
+        try
+        {
+            const int experts = 32;
+            const long bankBytes = (long)experts * Inner * Hidden * sizeof(float);
+            const long limit = bankBytes / 2;
+            const long expertBytes = 2 * bankBytes;
+            var graph = BuildRoutedGraph(out var x, mapped, experts);
+            using var device = OpenWithLargestAllocation(limit);
+            if (device.LargestWeightBuffer != limit)
+            {
+                Assert.Skip("The device does not limit its weight buffers to the largest allocation.");
+            }
+
+            var split = new PlacementOptions
+            {
+                Devices = [new DeviceSlot { Device = device, MemoryLimit = Layers * DenseBytes + expertBytes + expertBytes / 2 + (128 << 10) }],
+                Fallback = new DeviceSlot { Device = Gpu.Cpu },
+                Compile = Compile,
+                ReservePerDevice = 0,
+                ReservePerSegment = 0,
+                StreamExpertsMinRows = MinRows,
+            };
+            using var model = CompiledModel.Compile(graph, split);
+
+            // Every bank is two pieces of half its rows of every expert, and the CPU layers have streamed and sparse compilations.
+            var products = model.Plan.Segments.SelectMany(s => s.Nodes).Where(n => n.Op.Name == "MatMulId").ToList();
+            Assert.Equal(2 * 2 * Layers, products.Count);
+            Assert.All(products, n => Assert.Equal(new Shape(experts, n.Inputs[1].Shape[1].Fixed, n.Inputs[1].Shape[2].Fixed), n.Inputs[1].Shape));
+            Assert.All(products, n => Assert.Equal(limit, n.Inputs[1].Weight!.ByteSize));
+            Assert.Empty(model.Graph.Nodes.Where(n => n.Op.Name == "Where"));
+            Assert.True(model.StreamedSegmentCount > 0, $"{model.StreamedSegmentCount} streamed segments");
+            Assert.Equal(model.StreamedSegmentCount, model.SparseSegmentCount);
+
+            using var cpu = CompiledModel.Compile(graph, new PlacementOptions { Devices = [new DeviceSlot { Device = Gpu.Cpu }], Compile = Compile });
+            float[] Run(CompiledModel m, float[] input)
+            {
+                m.SetInput(x, System.Runtime.InteropServices.MemoryMarshal.AsBytes(input.AsSpan()));
+                var p = new RunParameters();
+                p.Symbols["T"] = rows;
+                m.Run(p);
+                var y = new float[rows * Hidden];
+                m.GetOutput<float>("y", y);
+                return y;
+            }
+
+            // Several passes with other inputs: other experts are selected, and each pass copies its experts over the previous ones.
+            for (int pass = 0; pass < 4; pass++)
+            {
+                var input = Rnd.F(rows * Hidden, 3 + pass);
+                var expected = Run(cpu, input);
+                var actual = Run(model, input);
+                for (int i = 0; i < actual.Length; i++)
+                {
+                    Assert.True(Math.Abs(expected[i] - actual[i]) <= 1e-3 + 1e-3 * Math.Abs(expected[i]), $"pass {pass} [{i}]: {actual[i]} vs the CPU's {expected[i]}");
+                }
+            }
+        }
+        finally
+        {
+            foreach (var source in mapped)
+            {
+                source.Dispose();
+            }
+        }
+    }
+
+    /// <summary>The device under test again, with sparse binding off and <paramref name="largest"/> bytes as its largest allocation.</summary>
+    private static IComputeDevice OpenWithLargestAllocation(long largest)
+    {
+        var options = new DeviceOptions { UseCompilationCache = false };
+        options.MemoryLimits.MaxAllocation = largest;
+        options.DisabledFeatures.Add(DeviceFeatures.SparseBinding);
+        return Gpu.Open(options);
+    }
+
+    /// <summary>
     /// Large passes over routed CPU layers copy only the experts they select into the streaming memory (the rest of the memory keeps the
     /// experts of earlier layers and passes) and match the GPU-only compilation, pass after pass with different routings. The first pass
     /// also covers the resident segment's copy at load, which the layers streamed before it overwrite: it must be copied again.
