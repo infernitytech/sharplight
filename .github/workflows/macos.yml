@@ -289,18 +289,33 @@ jobs:
         if: steps.aot-model-cache.outputs.cache-hit != 'true'
         run: |
           mkdir -p "$RUNNER_TEMP/aot-model"
-          curl -fsSL --retry 3 -o "$RUNNER_TEMP/aot-model/model.gguf" "$AOT_MODEL_URL"
-          echo "$AOT_MODEL_SHA256  $RUNNER_TEMP/aot-model/model.gguf" | shasum -a 256 -c -
+          tools/aot-check/ci-step.sh model curl -fsSL --retry 3 -o "$RUNNER_TEMP/aot-model/model.gguf" "$AOT_MODEL_URL"
+          echo "$AOT_MODEL_SHA256  $RUNNER_TEMP/aot-model/model.gguf" > "$RUNNER_TEMP/aot-model.sha256"
+          tools/aot-check/ci-step.sh model-sha256 shasum -a 256 -c "$RUNNER_TEMP/aot-model.sha256"
 
+      # Every step reports itself as an `aot-step` annotation (time, or the failure's lines), readable without a token:
+      # bench/arm64/read_ci_results.py --aot (#685).
       - name: NativeAOT check (Metal, CPU)
         timeout-minutes: 40
-        run: tools/aot-check/run.sh "$RUNNER_TEMP/aot-model/model.gguf" metal cpu
+        run: tools/aot-check/ci-step.sh check tools/aot-check/run.sh "$RUNNER_TEMP/aot-model/model.gguf" metal cpu
 
       # The CLI traces a completion on the CPU and serves the model on Metal.
       - name: NativeAOT CLI (Metal)
         if: success() || failure()
         timeout-minutes: 40
-        run: tools/aot-check/cli.sh "$RUNNER_TEMP/aot-model/model.gguf" --provider metal
+        run: tools/aot-check/ci-step.sh cli tools/aot-check/cli.sh "$RUNNER_TEMP/aot-model/model.gguf" --provider metal
+
+      # Diagnostics (#685): the hardened runtime without any entitlement (AOT_CODESIGN=none), i.e. with library validation. The kernel
+      # cache is new here, so Metal compiles its kernels with Slang (libslang-compiler.dylib, signed ad hoc). If this passes, the
+      # check needs no disable-library-validation; if it fails with "code signature ... not valid for use in process", it does.
+      - name: NativeAOT check with library validation (diagnostics)
+        if: success() || failure()
+        continue-on-error: true
+        timeout-minutes: 30
+        env:
+          AOT_CODESIGN: none
+          SHARPLIGHT_COMPILATION_CACHE: ${{ runner.temp }}/aot-kernel-cache-lv
+        run: tools/aot-check/ci-step.sh library-validation tools/aot-check/run.sh "$RUNNER_TEMP/aot-model/model.gguf" metal
 
   # Metal against MoltenVK against llama.cpp's Metal backend (built here at a pinned release) on the models of docs/benchmarks.md:
   # prefill of 512 tokens and decode (llama-bench pp512 / tg128). Runs in parallel with the metal job.
