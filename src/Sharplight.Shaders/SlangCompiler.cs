@@ -2,8 +2,8 @@ using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Globalization;
 using System.Reflection;
-using System.Security.Cryptography;
 using System.Text;
+using Sharplight.Runtime;
 using Sharplight.Storage;
 using SlangShaderSharp;
 
@@ -445,7 +445,7 @@ public sealed class SlangCompiler : IDisposable
             sb.Append(kv.Key).Append('=').Append(kv.Value).Append(';');
         }
 
-        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(sb.ToString())))[..32].ToLowerInvariant();
+        return Convert.ToHexString(Sha256.HashData(Encoding.UTF8.GetBytes(sb.ToString())))[..32].ToLowerInvariant();
     }
 
     /// <summary>Does nothing: compiled kernels are plain data and the Slang session is process-wide.</summary>

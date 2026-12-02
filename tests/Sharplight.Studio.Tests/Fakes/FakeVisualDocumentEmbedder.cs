@@ -54,7 +54,7 @@ internal sealed class FakeVisualDocumentEmbedder : IVisualDocumentEmbedder
         var values = new float[Rows * Dimensions];
         for (int row = 0; row < Rows; row++)
         {
-            values[(row * Dimensions) + (image.Rgb[0] % Dimensions)] = 1;
+            values[(row * Dimensions) + (image.Rgb.Span[0] % Dimensions)] = 1;
         }
 
         return new MultiVectorEmbedding(values, Dimensions);

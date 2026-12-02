@@ -129,18 +129,18 @@ jobs:
           done
 
       # #624: an execution returns once its command buffers are committed and a step's first 64 launches are committed early
-      # (SHARPLIGHT_MTL_ASYNC=1, opt-in until measured): smoke test, then sync / async decode and prefill interleaved, twice.
+      # (the default since #683; SHARPLIGHT_MTL_ASYNC=0 waits): smoke test, then sync / async decode and prefill interleaved, twice.
       - name: LLM smoke test and benchmark, async submission (#624)
         if: (success() || failure()) && steps.model.outcome == 'success'
         timeout-minutes: 20
         run: |
           cli=samples/Sharplight.Cli/bin/Release/net11.0/Sharplight.Cli.dll
-          SHARPLIGHT_MTL_ASYNC=1 dotnet $cli "${{ steps.model.outputs.path }}" --provider metal -p "$SMOKE_PROMPT" -n 32 | tee "$RUNNER_TEMP/smoke-metal-async.txt"
+          SHARPLIGHT_MTL_ASYNC=0 dotnet $cli "${{ steps.model.outputs.path }}" --provider metal -p "$SMOKE_PROMPT" -n 32 | tee "$RUNNER_TEMP/smoke-metal-async.txt"
           grep -q Paris "$RUNNER_TEMP/smoke-metal-async.txt"
           for round in 1 2; do
             for mode in sync async async-single; do
               case $mode in
-                sync) vars="" ;;
+                sync) vars="SHARPLIGHT_MTL_ASYNC=0" ;;
                 async) vars="SHARPLIGHT_MTL_ASYNC=1" ;;
                 async-single) vars="SHARPLIGHT_MTL_ASYNC=1 SHARPLIGHT_MTL_SINGLE_COMMAND_BUFFER=1" ;;
               esac
@@ -179,13 +179,15 @@ jobs:
           SHARPLIGHT_TEST_PROVIDER: metal
         run: python3 tools/xunit-run.py --timeout 40 metal-other-tests dotnet tests/Sharplight.Vulkan.Tests/bin/Release/net11.0/Sharplight.Vulkan.Tests.dll -maxThreads 2 -longRunning 300 -result-xml "$RUNNER_TEMP/metal-other-tests.xml" $(echo "${{ env.VULKAN_CORE }} ${{ env.VULKAN_MMQ }} ${{ env.VULKAN_QUANT }} ${{ env.METAL_ATTENTION }}" | sed 's/-class /-class- /g')
 
-      # #624: the whole suite again with async submission (SHARPLIGHT_MTL_ASYNC=1): compare its failed tests with the four steps above.
-      - name: Metal kernel suite, async submission (#624)
+      # #624: the whole suite again with the other submission mode: the four steps above run async submission (the default since
+      # #683), this one waits for every execution (SHARPLIGHT_MTL_ASYNC=0); compare its failed tests with theirs. The step keeps its
+      # result name (metal-async-tests).
+      - name: Metal kernel suite, synchronous submission (#624, #683)
         if: success() || failure()
         timeout-minutes: 80
         env:
           SHARPLIGHT_TEST_PROVIDER: metal
-          SHARPLIGHT_MTL_ASYNC: 1
+          SHARPLIGHT_MTL_ASYNC: 0
         run: python3 tools/xunit-run.py --timeout 75 metal-async-tests dotnet tests/Sharplight.Vulkan.Tests/bin/Release/net11.0/Sharplight.Vulkan.Tests.dll -maxThreads 2 -longRunning 300 -result-xml "$RUNNER_TEMP/metal-async-tests.xml"
 
       # #645: window-sized KV caches (Gemma 4 / Cohere2 sliding layers) against full caches on real model graphs, on the Metal device.
@@ -380,9 +382,9 @@ jobs:
               dotnet $cli "$model" --provider $provider --bench 512 2>&1 | grep -E 'prefill [0-9]+ tok' || echo "(failed)"
             done
             # Metal with the f32 matvecs instead of the (emulated) integer-dot ones, and with weights copied instead of mapped.
-            # #624: async submission (opt-in).
-            echo "=== $name sharplight metal, SHARPLIGHT_MTL_ASYNC=1"
-            SHARPLIGHT_MTL_ASYNC=1 dotnet $cli "$model" --provider metal --bench 512 2>&1 | grep -E 'prefill [0-9]+ tok' || echo "(failed)"
+            # #624: synchronous submission (async is the default since #683).
+            echo "=== $name sharplight metal, SHARPLIGHT_MTL_ASYNC=0"
+            SHARPLIGHT_MTL_ASYNC=0 dotnet $cli "$model" --provider metal --bench 512 2>&1 | grep -E 'prefill [0-9]+ tok' || echo "(failed)"
             echo "=== $name sharplight metal, int_dot off"
             dotnet $cli "$model" --provider metal --disable-features int_dot --bench 512 2>&1 | grep -E 'prefill [0-9]+ tok' || echo "(failed)"
             if [ -x "$bench" ]; then
@@ -1092,6 +1094,18 @@ jobs:
             --cli samples/Sharplight.Cli/bin/Release/net11.0/Sharplight.Cli.dll \
             --llama-bench "$RUNNER_TEMP/llama.cpp/build/bin/llama-bench" --out "$RUNNER_TEMP/cpu-bench" \
             --ab-env SHARPLIGHT_CPU_INT_DOT_ROW_PAIRS=0 --ab-env SHARPLIGHT_CPU_ATTENTION_BY_HEAD=1 $models
+
+      # NativeAOT CPU kernels by IlcInstructionSet (#707): the CLI published with ILC's default Arm64 set (what Sharplight.Cpu.targets
+      # leaves linux-arm64 / win-arm64 at; dotprod is a run-time check there) and with armv8.2-a,dotprod, against the JIT. Fails when the
+      # default build does not run neondot; one "aot-isa <model>" ::notice per model (bench/arm64/read_ci_results.py).
+      - name: NativeAOT instruction set (CPU prefill)
+        if: (success() || failure()) && steps.model.outcome == 'success'
+        continue-on-error: true
+        timeout-minutes: 45
+        run: |
+          models="${{ steps.model.outputs.path }}"
+          [ -f "$RUNNER_TEMP/models/qwen3-0.6b-q8_0.gguf" ] && models="$models $RUNNER_TEMP/models/qwen3-0.6b-q8_0.gguf"
+          bench/arm64/aot_isa_bench.sh samples/Sharplight.Cli/bin/Release/net11.0/Sharplight.Cli.dll "${{ runner.os }} ${{ runner.arch }}" $models
 
       - uses: actions/upload-artifact@v4
         if: success() || failure()

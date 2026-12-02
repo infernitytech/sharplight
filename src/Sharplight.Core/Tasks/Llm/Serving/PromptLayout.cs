@@ -1,5 +1,5 @@
 using System.Runtime.InteropServices;
-using System.Security.Cryptography;
+using Sharplight.Runtime;
 
 namespace Sharplight.Llm.Serving;
 
@@ -28,9 +28,9 @@ public sealed class PromptLayout
     internal PromptLayout(GenerationRequest request, int axes, int textAxes)
     {
         PromptLength = request.PromptTokens.Length;
-        _positions = request.PromptPositions;
-        _mediaWeights = request.PromptMediaWeights;
-        _lookahead = request.PromptLookahead;
+        _positions = request.PromptPositions.IsEmpty ? null : request.PromptPositions.AsArray();
+        _mediaWeights = request.PromptMediaWeights.IsEmpty ? null : request.PromptMediaWeights.AsArray();
+        _lookahead = request.PromptLookahead.IsEmpty ? null : request.PromptLookahead.AsArray();
         _axes = Math.Max(1, axes);
         _textAxes = textAxes;
         _media = [.. request.PromptMedia.OrderBy(m => m.Start)];
@@ -221,8 +221,8 @@ public sealed class PromptLayout
     /// <summary>128 bits of SHA-256 over a block's tokens and the hashes of the media and content keys inside it.</summary>
     private static UInt128 BlockHash(GenerationRequest request, PromptMedia[] media, int start, int end)
     {
-        using var sha = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-        sha.AppendData(MemoryMarshal.AsBytes(request.PromptTokens.AsSpan(start, end - start)));
+        using var sha = Sha256.Create();
+        sha.AppendData(MemoryMarshal.AsBytes(request.PromptTokens.Span.Slice(start, end - start)));
         foreach (var m in media)
         {
             if (m.Start < end && m.End > start)

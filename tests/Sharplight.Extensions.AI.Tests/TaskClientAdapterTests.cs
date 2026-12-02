@@ -77,7 +77,7 @@ public class TaskClientAdapterTests
     {
         var generator = new FakeImageGenerator();
         using var adapter = new SharplightImageGenerator(generator);
-        var original = new ImageInput(2, 2, [.. Enumerable.Range(0, 12).Select(i => (byte)(i * 20))]);
+        var original = new ImageInput(2, 2, Enumerable.Range(0, 12).Select(i => (byte)(i * 20)).ToArray());
         var request = new MeaiImageGenerationRequest("a red fox", [new DataContent(PngCodec.Encode(original), "image/png")]);
         var options = new MeaiImageGenerationOptions
         {
@@ -90,7 +90,7 @@ public class TaskClientAdapterTests
         Assert.Equal(2, response.Contents.Count);
         var second = PngCodec.Decode(Assert.IsType<DataContent>(response.Contents[1]).Data.Span);
         Assert.Equal((16, 12), (second.Width, second.Height));
-        Assert.All(second.Rgb, b => Assert.Equal(41, b));
+        Assert.All(second.Rgb.ToArray(), b => Assert.Equal(41, b));
 
         var seen = generator.LastRequest!;
         Assert.Equal(("a red fox", "blurry"), (seen.Prompt, seen.NegativePrompt));

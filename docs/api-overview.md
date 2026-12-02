@@ -175,7 +175,7 @@ of an `.slm` package) into a `TaskModel`. What an application calls is a **task 
 | `depth-estimation` | `IDepthEstimator` | `EstimateAsync(ImageInput)` | - | `DepthEstimationOptions` | `DepthMap` (per-pixel values, `ToGrayscale()`) |
 | `object-detection` | `IObjectDetector` | `DetectAsync(ImageInput)` | - | `ObjectDetectionOptions` (score threshold, max detections, optional NMS) | `ObjectDetection` (`DetectedObject`: class, label, score, `BoundingBox` in pixels, `Mask` for instance segmentation models, `ReadingOrder` for document layout models: the objects then come back in reading order; `ObjectDetectionOptions.IncludeMasks`) |
 | `image-segmentation` | `IImageSegmenter` | `EncodeImageAsync(ImageInput)` once per image, then `SegmentAsync(SegmentationImage, SegmentationPrompt)` per prompt (or `SegmentAsync(ImageInput, SegmentationPrompt)`) | - | `ImageSegmentationOptions` (all candidate masks or the best one) | `ImageSegmentation` (`SegmentMask`: per-pixel mask at the image size, predicted IoU, area; object score) |
-| `ocr` | `ITextRecognizer` | `RecognizeAsync(ImageInput)` | - | `TextRecognitionOptions` (max tokens, `Task`, `Input`) | `TextRecognition` (text, `TextRegion`s with optional boxes); also implemented by decoder-only vision-language recognizers (GLM-OCR: tasks `text`, `formula`, `table`). `DocumentReader(IObjectDetector layout, ITextRecognizer recognizer).ReadAsync(page)` runs layout, then OCR per region in reading order, and returns a `DocumentPage` of `DocumentRegion`s |
+| `ocr` | `ITextRecognizer` | `RecognizeAsync(ImageInput)` | - | `TextRecognitionOptions` (max tokens, `Task`, `Input`) | `TextRecognition` (text, `TextRegion`s with optional boxes); also implemented by decoder-only vision-language recognizers (GLM-OCR: tasks `text`, `formula`, `table`; GOT-OCR 2.0: `text`, `format`). `DocumentReader(IObjectDetector layout, ITextRecognizer recognizer).ReadAsync(page)` runs layout, then OCR per region in reading order, and returns a `DocumentPage` of `DocumentRegion`s |
 | `image-upscaling` | `IImageUpscaler` | `UpscaleAsync(ImageInput)` | - (`IProgress<double>` reports finished tiles) | `ImageUpscalingOptions` (tile size, tile padding) | `ImageInput` at `Scale` times the size |
 | `audio-codec` | `IAudioCodec` | `EncodeAsync(AudioBuffer)` → codes, `DecodeAsync(CodecCodes)` → `AudioBuffer` | - | `AudioCodecOptions` (number of codebooks) | `CodecCodes` (codebook-major i32 codes) |
 | `voice-activity` | `IVoiceActivityDetector` | `DetectAsync(AudioBuffer)` → segments, `ComputeProbabilitiesAsync` | - | `VoiceActivityDetectionOptions` (thresholds, minimum speech and silence, padding, maximum segment) | `SpeechSegment` (start and end sample, `Start`, `End`) |
@@ -577,6 +577,10 @@ await foreach (var update in generator.GenerateStreamingAsync(request, options))
   (fractions of the steps, diffusers' `control_guidance_start` / `_end`) shape it. Both rows of a guided step see the control image.
   FLUX.1 takes FLUX ControlNets (diffusers' `FluxControlNetModel`, InstantX layout) through the same role: their `denoise_control` takes the
   control image's VAE latents (`control_latent`, encoded once per call; the component's config `controlLatent` says so) instead of its pixels.
+  Union ControlNets need `ImageGenerationOptions.ControlMode` (`ImageGenerationDefaults.ControlModes`); XLabs ControlNets take the pixels.
+  Multi-ControlNet (FLUX.1, #721): more ControlNets by roles `controlnet:2`, `controlnet:3`, ... (`ImageGenerationDefaults.ControlNets`) and
+  `ImageGenerationRequest.Controls` (a `ControlCondition` per ControlNet, each with its own `Scale` / `Mode`; with one ControlNet every
+  condition runs it, e.g. a union ControlNet with a canny and a depth map), residuals summed.
   Both add-ons are stored in a `.slm` like the model's own components.
 
 ```csharp

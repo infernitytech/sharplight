@@ -310,7 +310,8 @@ public sealed class VisionEncoder : IDisposable
     /// <summary>
     /// Two-stage towers: encodes the global view and each tile, then lays the rows out (see <see cref="SamParameters"/>): the tiles stitched
     /// into one grid with a newline after each row, the global grid with a newline after each row, the view separator; without newlines
-    /// (<see cref="SamParameters.Newlines"/>) the tiles' rows one tile after the other, the global view's, the separator.
+    /// (<see cref="SamParameters.Newlines"/>) the tiles' rows one tile after the other, the global view's, the separator (if
+    /// <see cref="SamParameters.Separator"/>).
     /// </summary>
     private float[] EncodeViews(PreprocessedImage image)
     {
@@ -374,7 +375,11 @@ public sealed class VisionEncoder : IDisposable
             }
         }
 
-        separator.CopyTo(result.AsSpan(row++ * width));
+        if (sam.Separator)
+        {
+            separator.CopyTo(result.AsSpan(row++ * width));
+        }
+
         return result;
     }
 
@@ -390,7 +395,11 @@ public sealed class VisionEncoder : IDisposable
             model.GetOutput<float>(SamParameters.NewlineOutput, newline);
         }
 
-        model.GetOutput<float>(SamParameters.SeparatorOutput, separator);
+        if (Parameters.Sam!.Separator)
+        {
+            model.GetOutput<float>(SamParameters.SeparatorOutput, separator);
+        }
+
         return embeddings;
     }
 

@@ -40,6 +40,10 @@ internal sealed partial class VideoPageViewModel : InferencePageViewModel
 
     private static readonly ParameterChoice[] s_samplers = [new("", "Model default"), new(Samplers.UniPc, "UniPC"), new(Samplers.Euler, "Euler")];
 
+    /// <summary>CogVideoX's own schedulers (its shifted zero-terminal-SNR schedule takes no other).</summary>
+    private static readonly ParameterChoice[] s_cogVideoXSamplers =
+        [new("", "Model default"), new(Samplers.CogVideoXDdim, "DDIM"), new(Samplers.CogVideoXDpm, "DPM-Solver (stochastic)")];
+
     private readonly VideoEncoderCatalog _encoders;
     private readonly VideoDecoderCatalog _decoders;
     private VideoGenerationDefaults? _defaults;
@@ -346,6 +350,9 @@ internal sealed partial class VideoPageViewModel : InferencePageViewModel
             }
 
             _defaults = defaults;
+            bool cogVideoX = Samplers.CogVideoX.Contains(defaults.Sampler);
+            Panel.Parameters.OfType<ChoiceParameterViewModel>().First(candidate => candidate.Key == "sampler")
+                .SetChoices(cogVideoX ? s_cogVideoXSamplers : s_samplers);
             Panel.Apply(new Dictionary<string, string>
             {
                 ["width"] = defaults.Width.ToString(CultureInfo.InvariantCulture),
@@ -354,7 +361,7 @@ internal sealed partial class VideoPageViewModel : InferencePageViewModel
                 ["fps"] = defaults.FramesPerSecond.ToString(CultureInfo.InvariantCulture),
                 ["steps"] = defaults.Steps.ToString(CultureInfo.InvariantCulture),
                 ["guidance"] = defaults.GuidanceScale.ToString(CultureInfo.InvariantCulture),
-                ["sampler"] = Samplers.Flow.Contains(defaults.Sampler) ? defaults.Sampler : "",
+                ["sampler"] = Samplers.Flow.Contains(defaults.Sampler) || cogVideoX ? defaults.Sampler : "",
             });
             SupportsImage = defaults.SupportsImage;
             if (!defaults.SupportsImage)

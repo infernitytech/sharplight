@@ -53,7 +53,7 @@ public class SpanScoringTests
                 s.GetProperty("role").GetString() switch { "question" => PromptSegmentRole.Question, "option" => PromptSegmentRole.Option, _ => PromptSegmentRole.Text },
                 s.TryGetProperty("kind", out var k) ? (SpanQuestionKind)k.GetInt32() : SpanQuestionKind.Choice)).ToList();
             var prompt = scorer.Encode(segments);
-            Assert.Equal(p.GetProperty("token_ids").EnumerateArray().Select(e => e.GetInt32()), prompt.Tokens);
+            Assert.Equal(p.GetProperty("token_ids").EnumerateArray().Select(e => e.GetInt32()), prompt.Tokens.ToArray());
 
             var expected = p.GetProperty("scores").EnumerateArray().Select(e => e.GetSingle()).ToArray();
             var result = scorer.Score(prompt);

@@ -87,8 +87,8 @@ public sealed class TinyLycorisTests
         }, TestContext.Current.CancellationToken);
         var expected = PlanarImage.FromPlanar(Tensor("image_" + variant.Split('-')[0]), size, size, 0f, 1f);
         var unadapted = PlanarImage.FromPlanar(Tensor("image_base"), size, size, 0f, 1f);
-        double psnr = Env.Psnr(result.Images[0].Rgb, expected.Rgb);
-        double fromBase = Env.Psnr(result.Images[0].Rgb, unadapted.Rgb);
+        double psnr = Env.Psnr(result.Images[0].Rgb.AsArray(), expected.Rgb.AsArray());
+        double fromBase = Env.Psnr(result.Images[0].Rgb.AsArray(), unadapted.Rgb.AsArray());
         TestContext.Current.SendDiagnosticMessage($"{variant} on {device}: {psnr:F1} dB from PEFT's merge, {fromBase:F1} dB from the image without it");
         Assert.True(psnr > 40, $"{variant} on {device}: PSNR {psnr:F1} dB");
         Assert.True(fromBase < psnr - 10, $"{variant}: the adapter barely changes the image ({fromBase:F1} dB from the unadapted one)");

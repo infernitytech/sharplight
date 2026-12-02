@@ -50,9 +50,11 @@ internal sealed class SparseSearchEncoder(ISparseEmbedder embedder) : ISearchEnc
         var merged = new SortedDictionary<int, float>();
         foreach (var vector in vectors)
         {
-            for (int i = 0; i < vector.Count; i++)
+            var indices = vector.Indices.Span;
+            var values = vector.Values.Span;
+            for (int i = 0; i < indices.Length; i++)
             {
-                merged[vector.Indices[i]] = merged.TryGetValue(vector.Indices[i], out float value) ? MathF.Max(value, vector.Values[i]) : vector.Values[i];
+                merged[indices[i]] = merged.TryGetValue(indices[i], out float value) ? MathF.Max(value, values[i]) : values[i];
             }
         }
 

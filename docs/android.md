@@ -14,7 +14,7 @@ What exists, and what has been checked where:
 | big.LITTLE | `CpuTopology.PerformanceCpus`: the allowed CPUs with ≥ 0.5 of the fastest one's `cpu_capacity` (≥ 0.75 of its `cpuinfo_max_freq` where the kernel has no capacities). On Arm64 the default thread count is their number (`CpuParallel.DefaultThreads`), the pin order puts them first, and the CPU device reports `performance_cores`. Unit-tested on recorded sysfs values, not measured on a phone. |
 | Vulkan loader | `VulkanLibrary.Resolve` loads `libvulkan.so` on Android (`SHARPLIGHT_VULKAN_LIBRARY` overrides). |
 | Vulkan mobile profiles | `vulkan:android-adreno` / `-adreno-wave128` / `-mali` / `-xclipse` / `-powervr` (#710, see "Vulkan mobile profiles" below): compile-only, checked without a phone. |
-| Build | Not built for Android yet: no `android-arm64` / `linux-bionic-arm64` target in the solution, packaging or CI. |
+| Build | C API as a NativeAOT `linux-bionic-arm64` / `linux-bionic-x64` library, packaged and checked in CI (`.github/workflows/android.yml`, #708, "Build" below): CPU smoke test and LLM / ONNX outputs equal to the desktop's, in Android's user space on arm64 and x64 and on an x86_64 emulator. .NET for Android apps reference the `net11.0` packages as they are. No Vulkan kernel compiler on the device (#798). |
 | Sample app | None yet. |
 | NPU | Not started. |
 
@@ -25,11 +25,10 @@ thread reader works anywhere); `NativeHeap.Trim` calls glibc's `malloc_trim` onl
 
 The follow-up issues of #32 carry the details; in order:
 
-1. **Build** (CPU, #708): NativeAOT `linux-bionic-arm64` shared library (the C API, `src/Sharplight.Native`) and the managed libraries for
-   `net11.0-android`, in CI (GitHub's Ubuntu runners have the Android SDK / NDK). ILC compiles Arm64 for armv8.0 unless told otherwise,
-   so `Dp.IsSupported` (the `sdot` tier) and `Rdm` would be false in an AOT build: pick an `IlcInstructionSet` (e.g. armv8.2-a with
-   dotprod, like `Sharplight.Cpu.targets` does for x64) or a run-time dispatch.
-2. **Smoke test** (#708) on the emulator (arm64 system image, CPU only): load a small ONNX model and SmolLM2-135M, compare with the desktop output.
+1. **Build** (CPU, #708, done; below): the C API for `linux-bionic-arm64` / `-x64` in CI, the managed libraries checked for `net11.0-android`.
+   First CI runs: #797; release assets and NuGet: #799.
+2. **Smoke test** (#708, done; below): the C API smoke test and SmolLM2-135M / mnist / squeezenet against the desktop, in Android's user
+   space (arm64, x64) and on the x86_64 emulator. GitHub has no arm64 runner with KVM, so there is no arm64 *emulator* run.
 3. **Sample app** (#709, .NET for Android) running an ONNX model and a small LLM on the CPU.
 4. **Phones** (#711, needs hardware or a device farm: at least one Adreno and one Mali device): CPU numbers against onnxruntime + XNNPACK and
    llama.cpp, then `i8mm` / SME2 kernels and the thread-count rule above re-checked.
@@ -37,6 +36,59 @@ The follow-up issues of #32 carry the details; in order:
    that declare `Float16` without shaderFloat16 (#746), subgroups of 16 and 128 on a live driver (#748 ran 8 / 32 / 64, below),
    real phones (#749). The emulator's Vulkan is not representative.
 6. **NPU** (#712, later): QNN / Hexagon, NeuroPilot, LiteRT for fixed-shape graphs.
+
+## Build
+
+Two routes, both checked in #708:
+
+- **Native apps (C / C++ / Kotlin through JNI, Rust, ...): the C API** as a NativeAOT shared library for the RID `linux-bionic-arm64`
+  (and `linux-bionic-x64` for emulators / Chromebooks): `RID=linux-bionic-arm64` with `tools/aot-check/publish.sh` (adds
+  `-p:DisableUnsupportedError=true -p:PublishAotUsingRuntimePack=true`; .NET calls the RID unsupported, it works) and the NDK's llvm
+  `bin/` first on `PATH` (ILC links with its `clang`). The library needs only `libc.so`, `libm.so`, `libdl.so` and `libz.so`, is built for
+  API 24 (Android 7.0) and names itself (`-soname libSharplight.Native.so`, `Sharplight.Native.csproj`): bionic's linker resolves the
+  exports' version `V1.0` by the SONAME, and ILC writes none ("cannot find libSharplight.Native.so from verneed[0]" without it).
+  `packaging/c-api/package.sh linux-bionic-arm64 ...` packages it without Slang (the publish brings linux-arm64's glibc Slang through the RID
+  fallback, which cannot load on Android; Vulkan therefore has no kernel compiler on the device, #798), and checks the NEEDED list, the
+  SONAME and that no glibc symbol version is referenced. In this build `OperatingSystem.IsLinux()` is true and `IsAndroid()` false.
+- **.NET for Android apps (`net11.0-android`):** reference the `net11.0` packages as they are; no Android target framework of their own is
+  needed. A `dotnet new android` app (min API 24) referencing Core, Cpu, Vulkan and the GGUF / ONNX importers builds an android-arm64 APK in
+  Release without warnings (android workload 37.2, .NET 11 SDK): CoreCLR with its JIT, Android's crypto. There `IsAndroid()` is true and
+  `IsLinux()` false (`CpuTopology.HasLinuxKernel`). The sample app is #709.
+
+**Crypto.** In the NativeAOT bionic build .NET's `System.Security.Cryptography` loads OpenSSL, which Android does not have: the first
+`SHA256.HashData` aborts the process ("No usable version of libssl was found"), it does not throw. The engine's content hashes (prefix-cache
+blocks, compilation cache keys, kernel keys, copy checks) therefore go through `Sharplight.Runtime.Sha256` (Core), which runs a managed
+SHA-256 when the runtime was built for `linux-bionic` (`SHARPLIGHT_MANAGED_SHA256=1` forces it elsewhere). Use it instead of `SHA256` /
+`IncrementalHash` in every library the C API loads. `HttpClient` / TLS (Hub downloads) would abort the same way and is not part of the C API.
+
+**CPU instruction set.** ILC's default Arm64 target (armv8.0) keeps `Dp.IsSupported` / `Rdm.IsSupported` as run-time checks with the
+`sdot` code compiled (#707, [native-aot.md](native-aot.md) "CPU instruction set"), so the library runs the `neondot` tier on phones that have dotprod and still loads on armv8.0 cores
+(Cortex-A53 / A73). `Sharplight.Cpu.targets` sets no Arm64 instruction set; a host can pass `IlcInstructionSet` itself. The check below
+reports `isa=neondot`, `dotprod=true`, `rdm=true` for the arm64 build. `linux-bionic-x64` gets the desktop's x86-64-v3 (AVX2).
+
+**Checks** (`.github/workflows/android.yml`; results as annotations: `bench/arm64/read_ci_results.py --workflow android.yml --aot`):
+
+- `tools/android-check/bionic-run.sh PROGRAM ...` runs a bionic program in Android's user space without an emulator: the
+  `termux/termux-docker:<arch>` image holds Android's `/system` (bionic's linker, libc, ...) and runs on the host's kernel and CPU (docker or
+  podman; `BIONIC_QEMU` + `BIONIC_ROOTFS` run it through qemu user mode instead, e.g. arm64 on an x86-64 host). It mounts the working
+  folder, `/tmp`, `$RUNNER_TEMP` and `BIONIC_MOUNTS`, and passes `HOME`, `TMPDIR`, `LD_LIBRARY_PATH` and `SHARPLIGHT_*`.
+- `tools/c-api-check/run.sh` takes `RID=linux-bionic-*` with `CC` = the NDK's clang (or `C_API_HOST` = a smoke host built elsewhere: the
+  NDK has no arm64 Linux host tools) and `C_API_EXEC=tools/android-check/bionic-run.sh`.
+- `tools/android-check/Sharplight.AndroidCheck` (NativeAOT, the same RID) writes the CPU device's capabilities, the greedy continuation of
+  a fixed prompt and the first output of each ONNX model for a seeded input; `tools/android-check/compare.py` compares it with the same
+  program on the desktop runtime at the Android run's tier (`SHARPLIGHT_CPU_ISA`): equal ids and ONNX outputs within 1e-4 required.
+- The emulator job (x86_64, API 35, KVM) runs both through adb as the shell user (`tools/android-check/emulator.sh`): Android's kernel, sysfs
+  view and SELinux policy.
+
+Measured on fedora-blackwell (Ryzen 9 9950X; the local emulator 37.1 segfaults on its 7.1 kernel, so container / qemu runs only):
+
+| Run | isa | SmolLM2-135M Q8_0, 32 greedy ids | mnist-12 / squeezenet1.1-7 | C API smoke test |
+| --- | --- | --- | --- | --- |
+| linux-bionic-x64, termux-docker | avxvnni | equal to the desktop at avxvnni | bit-identical | passed |
+| linux-bionic-arm64, termux rootfs under qemu-aarch64 7.2 `-cpu max` | neondot | equal to the desktop (x64) | 1.3e-7 / 0 of the largest value | passed (14 s) |
+
+The x64 desktop runs bit-identical outputs at the same tier, so a difference on the arm64 runner (N2, the same `neondot` kernels on both
+sides) is a bug, not rounding.
 
 ## Vulkan mobile profiles
 

@@ -10,7 +10,8 @@ resampler with 8 learned queries over each view, d_head 128. Slices of 112 pixel
 so the resampler has 2 heads) or Llama 3 (2.5; width 128, one head), 2 layers.
 Besides the checkpoint, <out_dir> gets what llama.cpp's legacy MiniCPM-V converters read (minicpmv-surgery.py's outputs): minicpmv.clip and
 minicpmv.projector (tools/mtmd/legacy-models/minicpmv-convert-image-encoder-to-gguf.py) and llm/ (the text model for convert_hf_to_gguf.py).
-Weights are drawn wider than the default init so the greedy continuation depends on the input. minicpmv_resampler_reference.py writes the reference.
+Weights are drawn wider than the default init so the greedy continuation depends on the input; the patch-embedding kernel holds f16 values
+(the converter's storage type), so the HF import and the GGUF pair give the same canonical model (MappingTests, #172). minicpmv_resampler_reference.py writes the reference.
 """
 import json
 import os
@@ -61,6 +62,10 @@ with torch.no_grad():
             p.normal_(0, 0.05)
         else:
             p.normal_(0, 0.08)
+    # llama.cpp's legacy converter stores the patch-embedding kernel in f16 whatever the output type: keep f16 values in the checkpoint too, so
+    # the safetensors and the mmproj hold the same weights and one reference serves both imports (#172).
+    patch = model.vpm.embeddings.patch_embedding.weight
+    patch.copy_(patch.half().float())
 
 model.save_pretrained(out, safe_serialization=True)
 # AutoModel's save drops the remote code's auto_map when the config came from a dict; keep the release's.

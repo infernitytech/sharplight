@@ -23,7 +23,7 @@ internal static class FrameBitmaps
             : new WriteableBitmap(size, new Vector(96, 96), PixelFormat.Bgra8888, AlphaFormat.Opaque);
         using var buffer = bitmap.Lock();
         var row = new byte[frame.Width * BytesPerPixel];
-        byte[] rgb = frame.Rgb;
+        var rgb = frame.Rgb.Span;
         for (int y = 0; y < frame.Height; y++)
         {
             int source = y * frame.Width * 3;

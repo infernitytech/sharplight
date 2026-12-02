@@ -19,9 +19,12 @@ public class DebertaTests
     {
         { "tiny-random-deberta-v2-v2", "cpu" }, { "tiny-random-deberta-v2-v2", "vulkan" },
         { "tiny-random-deberta-v2-c2p", "cpu" }, { "tiny-random-deberta-v2-c2p", "vulkan" },
+        { "tiny-random-deberta-v2-conv", "cpu" }, { "tiny-random-deberta-v2-conv", "vulkan" },
+        { "tiny-random-deberta-v2-conv5", "cpu" }, { "tiny-random-deberta-v2-conv5", "vulkan" },
         { "deberta-v3-base", "cpu" }, { "deberta-v3-base", "vulkan" },
         { "deberta-v3-xsmall", "cpu" }, { "deberta-v3-xsmall", "vulkan" },
         { "EdgeCoder-31M", "cpu" }, { "EdgeCoder-31M", "vulkan" },
+        { "deberta-v2-xlarge", "cpu" }, { "deberta-v2-xlarge", "vulkan" },
     };
 
     public static TheoryData<string, string> PairModels => new()

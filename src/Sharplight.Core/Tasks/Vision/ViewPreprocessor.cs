@@ -4,7 +4,8 @@ namespace Sharplight.Vision;
 /// Image preprocessing of two-stage towers of fixed-size views (<see cref="SamParameters"/>): an image larger than a tile is also cut into a grid
 /// of tiles (the grid of <see cref="SamParameters.MinTiles"/> to <see cref="SamParameters.MaxTiles"/> tiles whose aspect ratio is closest to the
 /// image's, the image resized to fill it); the global view is the image resized to fit <see cref="SamParameters.GlobalSize"/> and padded to a
-/// square with <see cref="SamParameters.PadValue"/>. Resizing is antialiased bicubic on 8-bit pixels, then the views are normalized.
+/// square with <see cref="SamParameters.PadValue"/> (or, with <see cref="SamParameters.GlobalView"/> <c>stretch</c>, resized to the square; towers
+/// without <see cref="SamParameters.Tiles"/> are never tiled). Resizing is antialiased bicubic on 8-bit pixels, then the views are normalized.
 /// </summary>
 internal static class ViewPreprocessor
 {
@@ -17,12 +18,12 @@ internal static class ViewPreprocessor
         var tiles = new List<float[]>();
         int columns = 0;
         int rows = 0;
-        if (Math.Max(image.Width, image.Height) > T)
+        if (sam.Tiles && Math.Max(image.Width, image.Height) > T)
         {
             (columns, rows) = TileGrid(image.Width, image.Height, T, sam.MinTiles, sam.MaxTiles);
             int cw = columns * T;
             int ch = rows * T;
-            var canvas = image.Width == cw && image.Height == ch ? image.Rgb : VisionPreprocessor.ResizeBicubic(image.Rgb, image.Width, image.Height, cw, ch);
+            var canvas = image.Width == cw && image.Height == ch ? image.Rgb.AsArray() : VisionPreprocessor.ResizeBicubic(image.Rgb.AsArray(), image.Width, image.Height, cw, ch);
             for (int r = 0; r < rows; r++)
             {
                 for (int c = 0; c < columns; c++)
@@ -32,10 +33,16 @@ internal static class ViewPreprocessor
             }
         }
 
+        if (sam.GlobalView == "stretch")
+        {
+            var stretched = image.Width == G && image.Height == G ? image.Rgb.AsArray() : VisionPreprocessor.ResizeBicubic(image.Rgb.AsArray(), image.Width, image.Height, G, G);
+            return Views(p, Normalize(p, stretched, G, 0, 0, G), tiles, columns, rows);
+        }
+
         double scale = (double)G / Math.Max(image.Width, image.Height);
         int nw = (int)Math.Round(image.Width * scale, MidpointRounding.ToEven);
         int nh = (int)Math.Round(image.Height * scale, MidpointRounding.ToEven);
-        var resized = image.Width == nw && image.Height == nh ? image.Rgb : VisionPreprocessor.ResizeBicubic(image.Rgb, image.Width, image.Height, nw, nh);
+        var resized = image.Width == nw && image.Height == nh ? image.Rgb.AsArray() : VisionPreprocessor.ResizeBicubic(image.Rgb.AsArray(), image.Width, image.Height, nw, nh);
         var square = new byte[3 * G * G];
         Array.Fill(square, (byte)sam.PadValue);
         int left = (G - nw) / 2;
@@ -64,7 +71,7 @@ internal static class ViewPreprocessor
 
         int f = sam.FeatureSide(G, p.PatchSize);
         int nl = sam.Newlines ? 1 : 0;
-        int tokens = f * (f + nl) + 1;
+        int tokens = f * (f + nl) + (sam.Separator ? 1 : 0);
         if (tiles.Count > 0)
         {
             int ft = sam.FeatureSide(T, p.PatchSize);

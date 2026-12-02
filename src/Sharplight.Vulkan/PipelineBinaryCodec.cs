@@ -1,5 +1,5 @@
 using System.Buffers.Binary;
-using System.Security.Cryptography;
+using Sharplight.Runtime;
 
 namespace Sharplight.Vulkan;
 
@@ -41,7 +41,7 @@ internal static class PipelineBinaryCodec
             position += WriteKey(span[position..], key);
             BinaryPrimitives.WriteUInt64LittleEndian(span[position..], (ulong)data.Length);
             position += sizeof(ulong);
-            SHA256.HashData(data, span.Slice(position, HashSize));
+            Sha256.HashData(data, span.Slice(position, HashSize));
             position += HashSize;
             data.CopyTo(span[position..]);
             position += data.Length;
@@ -95,7 +95,7 @@ internal static class PipelineBinaryCodec
 
             var bytes = data.Slice(position, (int)size);
             position += (int)size;
-            SHA256.HashData(bytes, actual);
+            Sha256.HashData(bytes, actual);
             if (!actual.SequenceEqual(hash))
             {
                 return false;

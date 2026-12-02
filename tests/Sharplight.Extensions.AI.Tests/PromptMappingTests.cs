@@ -69,7 +69,7 @@ public class PromptMappingTests
     [Fact]
     public void ImagesBecomePartsInOrder()
     {
-        var o = new SharplightChatClientOptions { ImageDecoder = _ => new(1, 1, [1, 2, 3]) };
+        var o = new SharplightChatClientOptions { ImageDecoder = _ => new(1, 1, new byte[] { 1, 2, 3 }) };
         var images = new List<Sharplight.Vision.ImageInput>();
         var msgs = PromptBuilder.MapMessages([new(ChatRole.User, [new DataContent(new byte[] { 0 }, "image/png"), new TextContent("what?")])], null, o, true, images);
         Assert.Single(images);

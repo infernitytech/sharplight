@@ -176,7 +176,7 @@ public sealed class DecoderAdapter : IModelAdapter
             {
                 // Fixed-size views: the global view and, when it differs, the local tile each get their own static graph.
                 graphs[WellKnown.VisionEncodeGraph] = SamTowerGraph.Build(vision, visionSrc.Weight, WellKnown.VisionEncodeGraph, sam.GlobalSize);
-                if (sam.TileSize != sam.GlobalSize)
+                if (sam.Tiles && sam.TileSize != sam.GlobalSize)
                 {
                     graphs[SamParameters.TileGraph] = SamTowerGraph.Build(vision, visionSrc.Weight, SamParameters.TileGraph, sam.TileSize);
                 }
@@ -207,7 +207,8 @@ public sealed class DecoderAdapter : IModelAdapter
 
         // Audio tower (audio language models such as Qwen3-ASR): its rows replace the audio placeholders through the multimodal graph.
         ModelDescription? audioDescription = null;
-        if (AudioTowerParameters.From(src) is { } audio)
+        // MiniCPM-o's pooled Whisper tower is chat audio input, not a speech recognizer: PooledWhisperAudioEncoder runs it on its own (chat wiring: #777).
+        if (AudioTowerParameters.From(src) is { Tower: not AudioTowerParameters.PooledWhisper } audio)
         {
             var prompt = AudioPromptSettings.From(src)
                 ?? throw new NotSupportedException($"{src.Architecture}: an audio tower needs the audio prompt keys (audio.prompt.template).");

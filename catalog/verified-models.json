@@ -22919,6 +22919,294 @@
       ]
     },
     {
+      "id": "dpt-hybrid-midas",
+      "name": "DPT-Hybrid (MiDaS 3.0)",
+      "kind": "depth-estimation",
+      "family": "DPT",
+      "architecture": "dpt_depth",
+      "level": "verified",
+      "license": "apache-2.0",
+      "gated": false,
+      "publisher": {
+        "name": "Intel Labs (DPT / MiDaS)",
+        "countryOfOrigin": "US",
+        "url": "https://github.com/isl-org/DPT"
+      },
+      "tags": [],
+      "variants": [
+        {
+          "id": "f32-safetensors",
+          "label": "F32 safetensors",
+          "format": "safetensors",
+          "quantization": "F32",
+          "recommended": true,
+          "memoryBytes": 965651163,
+          "companions": [],
+          "repository": "Intel/dpt-hybrid-midas",
+          "revision": "17fb43d4437eb62c260a593400db13c22b04511a",
+          "include": [
+            "config.json",
+            "model.safetensors",
+            "preprocessor_config.json"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "config.json",
+              "size": 9876,
+              "gitOid": "05c1754ed8edfb44d5ee0081f46744b81a01d318"
+            },
+            {
+              "path": "model.safetensors",
+              "size": 489563460,
+              "sha256": "9599793d3ce64d7ebc85657360831596c1df9abc61f6820fe623fe7efb2e29c5"
+            },
+            {
+              "path": "preprocessor_config.json",
+              "size": 382,
+              "gitOid": "ec702c4d20933ed7c1c05f61b5be8a8213217201"
+            }
+          ]
+        }
+      ],
+      "companions": [],
+      "verification": {
+        "reference": "transformers",
+        "summary": "depth map 5.4e-4 (CPU)",
+        "providers": [
+          "CPU"
+        ],
+        "date": "2026-12-02",
+        "tests": []
+      },
+      "notes": "BiT ResNet stem \u002B ViT-B/16; fixed 384 px canvas; relative inverse depth; safetensors from the Hub conversion bot (refs/pr/8)",
+      "doc": [
+        {
+          "section": "5",
+          "cells": {
+            "repositories": "Intel/dpt-hybrid-midas",
+            "task": "depth"
+          }
+        }
+      ]
+    },
+    {
+      "id": "dpt-beit-large-384",
+      "name": "DPT BEiT-Large 384 (MiDaS 3.1)",
+      "kind": "depth-estimation",
+      "family": "DPT",
+      "architecture": "dpt_depth",
+      "level": "verified",
+      "license": "apache-2.0",
+      "gated": false,
+      "publisher": {
+        "name": "Intel Labs (DPT / MiDaS)",
+        "countryOfOrigin": "US",
+        "url": "https://github.com/isl-org/DPT"
+      },
+      "tags": [],
+      "variants": [
+        {
+          "id": "f32-safetensors",
+          "label": "F32 safetensors",
+          "format": "safetensors",
+          "quantization": "F32",
+          "recommended": true,
+          "memoryBytes": 1981958952,
+          "companions": [],
+          "repository": "Intel/dpt-beit-large-384",
+          "revision": "2f1cf99842f19a286657ec1eb8dc6120fa79ef69",
+          "include": [
+            "config.json",
+            "model.safetensors",
+            "preprocessor_config.json"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "config.json",
+              "size": 4366,
+              "gitOid": "1e721c004752df35bdfc68ab9a69546faca1652e"
+            },
+            {
+              "path": "model.safetensors",
+              "size": 1373309364,
+              "sha256": "0d353badaf2cb08a05ab343cc70d1895c769ff1da34da4e2962c08dce8d4d1a1"
+            },
+            {
+              "path": "preprocessor_config.json",
+              "size": 426,
+              "gitOid": "3853286dd790e7a1f89f4a55a99905f36c7b27ca"
+            }
+          ]
+        }
+      ],
+      "companions": [],
+      "verification": {
+        "reference": "transformers",
+        "summary": "depth map 3.9e-4 (CPU)",
+        "providers": [
+          "CPU"
+        ],
+        "date": "2026-12-02",
+        "tests": []
+      },
+      "notes": "BEiT-L/16 backbone with relative position bias; fixed 384 px canvas; relative inverse depth",
+      "doc": [
+        {
+          "section": "5",
+          "cells": {
+            "repositories": "Intel/dpt-beit-large-384",
+            "task": "depth"
+          }
+        }
+      ]
+    },
+    {
+      "id": "dpt-dinov2-small-nyu",
+      "name": "DPT DINOv2-Small NYU",
+      "kind": "depth-estimation",
+      "family": "DPT",
+      "architecture": "dpt_depth",
+      "level": "verified",
+      "license": "apache-2.0",
+      "gated": false,
+      "publisher": {
+        "name": "Meta AI (DINOv2)",
+        "countryOfOrigin": "US",
+        "url": "https://github.com/facebookresearch/dinov2"
+      },
+      "tags": [],
+      "variants": [
+        {
+          "id": "f32-safetensors",
+          "label": "F32 safetensors",
+          "format": "safetensors",
+          "quantization": "F32",
+          "recommended": true,
+          "memoryBytes": 573799574,
+          "companions": [],
+          "repository": "facebook/dpt-dinov2-small-nyu",
+          "revision": "173591f8487ee6a9878a64baf7bda27f319855ef",
+          "include": [
+            "config.json",
+            "model.safetensors",
+            "preprocessor_config.json"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "config.json",
+              "size": 3740,
+              "gitOid": "bd2fc58a8bdd4d7ac0d7a3a5a8f35d4a0bbae61c"
+            },
+            {
+              "path": "model.safetensors",
+              "size": 148822948,
+              "sha256": "191d405f0c52b63ba37be7393fbb3527dafc3ae9c63e7c72f7d8e553c13e6976"
+            },
+            {
+              "path": "preprocessor_config.json",
+              "size": 442,
+              "gitOid": "60f6bbcadf88c54f83623db404f0adacf31468af"
+            }
+          ]
+        }
+      ],
+      "companions": [],
+      "verification": {
+        "reference": "transformers",
+        "summary": "depth map 6.5e-5 (CPU)",
+        "providers": [
+          "CPU"
+        ],
+        "date": "2026-12-02",
+        "tests": []
+      },
+      "notes": "metric indoor depth (NYUv2); run on a fixed 518 px square (transformers pads the unresized image); safetensors from the Hub conversion bot (refs/pr/2)",
+      "doc": [
+        {
+          "section": "5",
+          "cells": {
+            "repositories": "facebook/dpt-dinov2-small-nyu",
+            "task": "depth"
+          }
+        }
+      ]
+    },
+    {
+      "id": "dpt-dinov2-small-kitti",
+      "name": "DPT DINOv2-Small KITTI",
+      "kind": "depth-estimation",
+      "family": "DPT",
+      "architecture": "dpt_depth",
+      "level": "verified",
+      "license": "apache-2.0",
+      "gated": false,
+      "publisher": {
+        "name": "Meta AI (DINOv2)",
+        "countryOfOrigin": "US",
+        "url": "https://github.com/facebookresearch/dinov2"
+      },
+      "tags": [],
+      "variants": [
+        {
+          "id": "f32-safetensors",
+          "label": "F32 safetensors",
+          "format": "safetensors",
+          "quantization": "F32",
+          "recommended": true,
+          "memoryBytes": 573799574,
+          "companions": [],
+          "repository": "facebook/dpt-dinov2-small-kitti",
+          "revision": "ae22d4d5332a62d4c6a24bf75ba8e77391c4238b",
+          "include": [
+            "config.json",
+            "model.safetensors",
+            "preprocessor_config.json"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "config.json",
+              "size": 3740,
+              "gitOid": "bd2fc58a8bdd4d7ac0d7a3a5a8f35d4a0bbae61c"
+            },
+            {
+              "path": "model.safetensors",
+              "size": 148822948,
+              "sha256": "69537572e57e231623d33bf7f62aae7e3cc741c824b21b818793fbc1870244d5"
+            },
+            {
+              "path": "preprocessor_config.json",
+              "size": 442,
+              "gitOid": "60f6bbcadf88c54f83623db404f0adacf31468af"
+            }
+          ]
+        }
+      ],
+      "companions": [],
+      "verification": {
+        "reference": "transformers",
+        "summary": "depth map 1.0e-4 (CPU)",
+        "providers": [
+          "CPU"
+        ],
+        "date": "2026-12-02",
+        "tests": []
+      },
+      "notes": "metric outdoor depth (KITTI); run on a fixed 518 px square (transformers pads the unresized image)",
+      "doc": [
+        {
+          "section": "5",
+          "cells": {
+            "repositories": "facebook/dpt-dinov2-small-kitti",
+            "task": "depth"
+          }
+        }
+      ]
+    },
+    {
       "id": "sam2.1-hiera-tiny",
       "name": "SAM 2.1 Hiera tiny",
       "kind": "image-segmentation",
@@ -26611,6 +26899,274 @@
             "repositories": "Lightricks/LTX-Video-0.9.5 (diffusers folder; T5-XXL as in 0.9.0)",
             "formats": "diffusers folder",
             "notes": "0.75 s per step at 768\u00D7512\u00D797 frames, 10.0 GB"
+          }
+        }
+      ]
+    },
+    {
+      "id": "cogvideox-2b",
+      "name": "CogVideoX 2B",
+      "kind": "video-generation",
+      "family": "CogVideoX",
+      "architecture": "cogvideox",
+      "level": "verified",
+      "license": "apache-2.0",
+      "gated": false,
+      "publisher": {
+        "name": "Zhipu AI / Tsinghua KEG (THUDM)",
+        "countryOfOrigin": "CN",
+        "url": "https://github.com/THUDM/CogVideo"
+      },
+      "tags": [],
+      "variants": [
+        {
+          "id": "diffusers",
+          "label": "Diffusers folder",
+          "format": "diffusers",
+          "recommended": true,
+          "memoryBytes": 16243543477,
+          "companions": [],
+          "repository": "zai-org/CogVideoX-2b",
+          "revision": "1137dacfc2c9c012bed6a0793f4ecf2ca8e7ba01",
+          "include": [],
+          "primary": "",
+          "files": [
+            {
+              "path": "model_index.json",
+              "size": 411,
+              "gitOid": "fb567b55facec3424156baa3ae3e1968cc4526b9"
+            },
+            {
+              "path": "scheduler/scheduler_config.json",
+              "size": 482,
+              "gitOid": "1cd0fa68fef783c8cdf693df52963325916c08e8"
+            },
+            {
+              "path": "text_encoder/config.json",
+              "size": 783,
+              "gitOid": "9bb422ed546933cdd114d6f86f08008317aa51ae"
+            },
+            {
+              "path": "text_encoder/model-00001-of-00002.safetensors",
+              "size": 4994582104,
+              "sha256": "4f2751ceeb2a96edd693e539dc5d6bba0b8d3814f49a9b3798403a0cec4b2e3d"
+            },
+            {
+              "path": "text_encoder/model-00002-of-00002.safetensors",
+              "size": 4530066248,
+              "sha256": "f63154532130422309532ff56f11945fbea8266c958e3133e8e5aef85c6293c7"
+            },
+            {
+              "path": "text_encoder/model.safetensors.index.json",
+              "size": 19885,
+              "gitOid": "c8728bc3dca59d2616a2a594cbac3ddb9eb77d5b"
+            },
+            {
+              "path": "tokenizer/added_tokens.json",
+              "size": 2593,
+              "gitOid": "3f5132007c4fcf42b75b65c8b6aa49c7098bcdf4"
+            },
+            {
+              "path": "tokenizer/special_tokens_map.json",
+              "size": 2543,
+              "gitOid": "17ade346a1042cbe0c1436f5bedcbd85c099d582"
+            },
+            {
+              "path": "tokenizer/spiece.model",
+              "size": 791656,
+              "sha256": "d60acb128cf7b7f2536e8f38a5b18a05535c9e14c7a355904270e15b0945ea86"
+            },
+            {
+              "path": "tokenizer/tokenizer_config.json",
+              "size": 20617,
+              "gitOid": "161715af5ee99558c9fcce7b31d3d547a72c349b"
+            },
+            {
+              "path": "transformer/config.json",
+              "size": 758,
+              "gitOid": "d60c8d31d51203a80c264afdf873c20f1cf2c0cb"
+            },
+            {
+              "path": "transformer/diffusion_pytorch_model.safetensors",
+              "size": 3387650264,
+              "sha256": "8fbb6a5e67c70885a8ed8e33df144ac61253e45977be5035fa18cfdf77d386c7"
+            },
+            {
+              "path": "vae/config.json",
+              "size": 879,
+              "gitOid": "c402176986b75b2f31dd0837ea8a412f52a57eca"
+            },
+            {
+              "path": "vae/diffusion_pytorch_model.safetensors",
+              "size": 862388596,
+              "sha256": "a410e48d988c8224cef392b68db0654485cfd41f345f4a3a81d3e6b765bb995e"
+            }
+          ]
+        }
+      ],
+      "companions": [],
+      "verification": {
+        "reference": "diffusers",
+        "summary": "text-to-video worst frame 62.8 dB (Vulkan) / 59.5 dB (CUDA), transformer 1.5e-4 relative RMS (720\u00D7480, 49 frames, 20 DDIM steps)",
+        "providers": [
+          "Vulkan",
+          "CUDA"
+        ],
+        "date": "2026-12-02",
+        "tests": [
+          "CogVideoXTests"
+        ]
+      },
+      "notes": "64-70 s for 49 frames at 720\u00D7480 with 20 steps (RTX PRO 6000, incl. compilation); VAE decode needs ~26 GB",
+      "doc": [
+        {
+          "section": "8",
+          "cells": {
+            "repositories": "THUDM/CogVideoX-2b (diffusers folder)",
+            "formats": "diffusers folder",
+            "notes": "64-70 s for 49 frames at 720\u00D7480 with 20 steps (RTX PRO 6000, incl. compilation); VAE decode needs ~26 GB"
+          }
+        }
+      ]
+    },
+    {
+      "id": "cogvideox-5b",
+      "name": "CogVideoX 5B",
+      "kind": "video-generation",
+      "family": "CogVideoX",
+      "architecture": "cogvideox",
+      "level": "verified",
+      "license": "other",
+      "gated": false,
+      "publisher": {
+        "name": "Zhipu AI / Tsinghua KEG (THUDM)",
+        "countryOfOrigin": "CN",
+        "url": "https://github.com/THUDM/CogVideo"
+      },
+      "tags": [],
+      "variants": [
+        {
+          "id": "diffusers",
+          "label": "Diffusers folder",
+          "format": "diffusers",
+          "recommended": true,
+          "memoryBytes": 25159530921,
+          "companions": [],
+          "repository": "zai-org/CogVideoX-5b",
+          "revision": "8fc5b281006c82b82d34fd2543d2f0ebb4e7e321",
+          "include": [],
+          "primary": "",
+          "files": [
+            {
+              "path": "configuration.json",
+              "size": 56,
+              "gitOid": "edfade116796660135c78181dad54487d8ff2ce3"
+            },
+            {
+              "path": "model_index.json",
+              "size": 411,
+              "gitOid": "4a41f43529aa4898eed1dcaea458b7200b06171f"
+            },
+            {
+              "path": "scheduler/scheduler_config.json",
+              "size": 482,
+              "gitOid": "806684e0f0ccd0fa4eeb90a5ba867fbe67b29877"
+            },
+            {
+              "path": "text_encoder/config.json",
+              "size": 809,
+              "gitOid": "d567cb594064ddfdf051542bbaf62a64bfcab02c"
+            },
+            {
+              "path": "text_encoder/model-00001-of-00002.safetensors",
+              "size": 4994582224,
+              "sha256": "9162b8ae9152e7a8e3bbebc535c8692783f50aec8cd3bb8ef6a751c432dd6392"
+            },
+            {
+              "path": "text_encoder/model-00002-of-00002.safetensors",
+              "size": 4530066360,
+              "sha256": "d3edef29693d52402b1cc7c362f031e052f2e9482ed0c765c6351950434349b0"
+            },
+            {
+              "path": "text_encoder/model.safetensors.index.json",
+              "size": 19885,
+              "gitOid": "c8728bc3dca59d2616a2a594cbac3ddb9eb77d5b"
+            },
+            {
+              "path": "tokenizer/added_tokens.json",
+              "size": 2593,
+              "gitOid": "3f5132007c4fcf42b75b65c8b6aa49c7098bcdf4"
+            },
+            {
+              "path": "tokenizer/special_tokens_map.json",
+              "size": 2543,
+              "gitOid": "17ade346a1042cbe0c1436f5bedcbd85c099d582"
+            },
+            {
+              "path": "tokenizer/spiece.model",
+              "size": 791656,
+              "sha256": "d60acb128cf7b7f2536e8f38a5b18a05535c9e14c7a355904270e15b0945ea86"
+            },
+            {
+              "path": "tokenizer/tokenizer_config.json",
+              "size": 20617,
+              "gitOid": "161715af5ee99558c9fcce7b31d3d547a72c349b"
+            },
+            {
+              "path": "transformer/config.json",
+              "size": 757,
+              "gitOid": "7298d569fb645c249614fa3763c56046e0a34e90"
+            },
+            {
+              "path": "transformer/diffusion_pytorch_model-00001-of-00002.safetensors",
+              "size": 9925342208,
+              "sha256": "b7101be7e75631130cdf4a63ad798452bdce29716aaa47829e882dd384c398bf"
+            },
+            {
+              "path": "transformer/diffusion_pytorch_model-00002-of-00002.safetensors",
+              "size": 1215340384,
+              "sha256": "ebe6c0e34a52c89f8ea8032a3a8a278a9ff1880dc70e1e6f3b840bcfd0396647"
+            },
+            {
+              "path": "transformer/diffusion_pytorch_model.safetensors.index.json",
+              "size": 103074,
+              "gitOid": "d41c26fe26e4ab7adc941550d534ff27a17e7bea"
+            },
+            {
+              "path": "vae/config.json",
+              "size": 872,
+              "gitOid": "8f2badea95227e1c8ce0df5c11920a930ae09829"
+            },
+            {
+              "path": "vae/diffusion_pytorch_model.safetensors",
+              "size": 862388596,
+              "sha256": "a410e48d988c8224cef392b68db0654485cfd41f345f4a3a81d3e6b765bb995e"
+            }
+          ]
+        }
+      ],
+      "companions": [],
+      "verification": {
+        "reference": "diffusers",
+        "summary": "text-to-video worst frame 42.3 dB (Vulkan) / 29.2 dB (CUDA; the run moves as much under a 1e-3 noise change), transformer 1.1e-4 relative RMS (720\u00D7480, 49 frames, 20 DDIM steps)",
+        "providers": [
+          "Vulkan",
+          "CUDA"
+        ],
+        "date": "2026-12-02",
+        "tests": [
+          "CogVideoXTests"
+        ]
+      },
+      "notes": "132-146 s for 49 frames at 720\u00D7480 with 20 steps (RTX PRO 6000, incl. compilation); VAE decode needs ~26 GB",
+      "licenseNotice": "CogVideoX licence: free for academic research; commercial use requires registering for THUDM\u0027s basic commercial licence (free up to 1 million visits per month).",
+      "doc": [
+        {
+          "section": "8",
+          "cells": {
+            "repositories": "THUDM/CogVideoX-5b (diffusers folder)",
+            "formats": "diffusers folder",
+            "notes": "132-146 s for 49 frames at 720\u00D7480 with 20 steps (RTX PRO 6000, incl. compilation); VAE decode needs ~26 GB"
           }
         }
       ]
@@ -32918,6 +33474,107 @@
             "formats": "safetensors",
             "verification": "greedy text and the formula and table tasks identical to transformers (CPU, Vulkan, .slm), ITextRecognizer",
             "notes": "OCR prompts \u0022Text Recognition:\u0022, \u0022Formula Recognition:\u0022, \u0022Table Recognition:\u0022; no multi-token prediction"
+          }
+        }
+      ]
+    },
+    {
+      "id": "got-ocr-2.0",
+      "name": "GOT-OCR 2.0",
+      "kind": "text-generation",
+      "family": "GOT-OCR",
+      "architecture": "qwen2",
+      "level": "verified",
+      "license": "apache-2.0",
+      "gated": false,
+      "publisher": {
+        "name": "StepFun",
+        "countryOfOrigin": "CN",
+        "url": "https://www.stepfun.com"
+      },
+      "tags": [
+        "vision",
+        "ocr"
+      ],
+      "variants": [
+        {
+          "id": "bf16-safetensors",
+          "label": "BF16 safetensors",
+          "format": "safetensors",
+          "quantization": "BF16",
+          "recommended": true,
+          "memoryBytes": 1691934845,
+          "companions": [],
+          "repository": "stepfun-ai/GOT-OCR-2.0-hf",
+          "revision": "d3017ef2c2c1395888c8d635c5e0508bcb0ac78d",
+          "include": [
+            "config.json",
+            "generation_config.json",
+            "model.safetensors",
+            "preprocessor_config.json",
+            "special_tokens_map.json",
+            "tokenizer.json",
+            "tokenizer_config.json"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "config.json",
+              "size": 608,
+              "gitOid": "7ef8853e38fd8f079d1c3fdb876811aafc889db4"
+            },
+            {
+              "path": "generation_config.json",
+              "size": 74,
+              "gitOid": "ad351c881ba0f8894f365a3585560e9e27c237a3"
+            },
+            {
+              "path": "model.safetensors",
+              "size": 1121114488,
+              "sha256": "6175ac7868a4e75735f5d59f78c465081ad3427eb4f312d072a0f1d16b333ba4"
+            },
+            {
+              "path": "preprocessor_config.json",
+              "size": 439,
+              "gitOid": "e8a43aa873e54e03b1d24ab2dd9fb7a7ae5963a8"
+            },
+            {
+              "path": "special_tokens_map.json",
+              "size": 213,
+              "gitOid": "83d5f7dc41b50e3755784ddf2a748d5d07eac7da"
+            },
+            {
+              "path": "tokenizer.json",
+              "size": 18702549,
+              "sha256": "36b382a3c48c9a143c30139dac6c8230ddfb0b46a3dc43082af6052abe99d9de"
+            },
+            {
+              "path": "tokenizer_config.json",
+              "size": 39228,
+              "gitOid": "646ebbd36ef2eb39a0b3ffbe279b6e3d8b88b9a7"
+            }
+          ]
+        }
+      ],
+      "companions": [],
+      "verification": {
+        "reference": "transformers",
+        "summary": "greedy plain-OCR and format (markdown / LaTeX) text of a synthetic document page identical to transformers, token for token, also through ITextRecognizer and from an .slm; projected image rows within 5e-6 relative RMS",
+        "providers": [
+          "CPU"
+        ],
+        "date": "2026-12-02",
+        "tests": []
+      },
+      "notes": "image-to-text through the chat and generator path and, as ITextRecognizer (tasks text and format), through the task layer; one 1024 px view (the image is stretched to the square), 256 image rows; crop_to_patches, multi-page and box / color prompts are not modelled; the checkpoint ships no chat template, the importer writes GotOcr2Processor\u0027s prompt as one",
+      "doc": [
+        {
+          "section": "1.3",
+          "cells": {
+            "repositories": "stepfun-ai/GOT-OCR-2.0-hf",
+            "formats": "safetensors",
+            "verification": "greedy text of plain OCR and format identical to transformers (CPU, .slm), ITextRecognizer",
+            "notes": "SAM ViT-B tower \u002B Qwen2 decoder; OCR queries \u0022OCR:\u0022 and \u0022OCR with format:\u0022; single 1024 px view, no crop_to_patches"
           }
         }
       ]

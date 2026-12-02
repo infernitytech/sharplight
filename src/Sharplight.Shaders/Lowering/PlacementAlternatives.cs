@@ -57,11 +57,44 @@ internal static class PlacementAlternatives
         }
 
         var launches = new KernelLaunch[program.Launches.Count];
+        Dictionary<KernelLaunch, int>? alternativeIndex = null;
+        Dictionary<KernelLaunch, int>? programIndex = null;
         for (int i = 0; i < launches.Length; i++)
         {
             if (Rebind(alternative.Launches[i], program.Launches[i], buffers, arena) is not { } launch)
             {
                 return null;
+            }
+
+            var after = alternative.Launches[i].StartsAfter;
+            if (after.Count != program.Launches[i].StartsAfter.Count)
+            {
+                return null;
+            }
+
+            if (after.Count > 0)
+            {
+                // The ordering hints point at the alternative's own launches: take the rebound ones at the same places, which must also be
+                // the places of the counterpart's hints.
+                alternativeIndex ??= IndexOf(alternative.Launches);
+                programIndex ??= IndexOf(program.Launches);
+                var mapped = new KernelLaunch[after.Count];
+                for (int a = 0; a < after.Count; a++)
+                {
+                    if (!alternativeIndex.TryGetValue(after[a], out int at) || at >= i
+                        || !programIndex.TryGetValue(program.Launches[i].StartsAfter[a], out int mineAt) || mineAt != at)
+                    {
+                        return null;
+                    }
+
+                    mapped[a] = launches[at];
+                }
+
+                launch = new KernelLaunch
+                {
+                    Name = launch.Name, Variants = launch.Variants, Args = launch.Args, Reads = launch.Reads, Writes = launch.Writes,
+                    WriteGroup = launch.WriteGroup, Nodes = launch.Nodes, StartsAfter = mapped, Detached = launch.Detached,
+                };
             }
 
             launches[i] = launch;
@@ -165,6 +198,7 @@ internal static class PlacementAlternatives
             Writes = writes,
             WriteGroup = launch.WriteGroup,
             Nodes = counterpart.Nodes,
+            Detached = launch.Detached,
         };
     }
 
@@ -195,6 +229,17 @@ internal static class PlacementAlternatives
         }
 
         return true;
+    }
+
+    private static Dictionary<KernelLaunch, int> IndexOf(IReadOnlyList<KernelLaunch> launches)
+    {
+        var index = new Dictionary<KernelLaunch, int>(launches.Count, ReferenceEqualityComparer.Instance);
+        for (int i = 0; i < launches.Count; i++)
+        {
+            index[launches[i]] = i;
+        }
+
+        return index;
     }
 
     private static bool SameLaunch(KernelLaunch a, KernelLaunch b)

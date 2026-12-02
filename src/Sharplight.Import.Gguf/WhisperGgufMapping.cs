@@ -35,6 +35,9 @@ internal sealed partial class WhisperGgufMapping : IGgufArchitectureMapping
     public string Architecture => "encoder_decoder";
 
     /// <inheritdoc/>
+    public IGgufArchitectureMapping ForLayout(GgufMetadataView gguf) => MiniCpmoAudioGgufMapping.Matches(gguf) ? MiniCpmoAudioGgufMapping.Instance : this;
+
+    /// <inheritdoc/>
     public IEnumerable<string> Validate(GgufMetadataView g)
     {
         if (g.Tensor("enc.conv.0.weight") is null)

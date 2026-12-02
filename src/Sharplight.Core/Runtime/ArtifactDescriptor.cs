@@ -1,4 +1,3 @@
-using System.Security.Cryptography;
 using System.Text;
 
 namespace Sharplight.Runtime;
@@ -29,7 +28,7 @@ public static class ArtifactDescriptor
             canonical.Append(key).Append('=').Append(descriptor[key]).Append('\n');
         }
 
-        var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(canonical.ToString())))[..16].ToLowerInvariant();
+        var hash = Convert.ToHexString(Sha256.HashData(Encoding.UTF8.GetBytes(canonical.ToString())))[..16].ToLowerInvariant();
         return $"{Get(descriptor, ArtifactDescriptorKeys.Provider)}.{Get(descriptor, ArtifactDescriptorKeys.Tier)}.{Get(descriptor, ArtifactDescriptorKeys.Kind)}.{hash}";
     }
 }

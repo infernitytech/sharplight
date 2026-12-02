@@ -858,7 +858,7 @@ JPEG, WebP, BMP and GIF through the platform's decoders).
 - *Embedding* models with a text tower (CLIP, SigLIP) score *candidate labels* zero-shot (comma or line separated, put into a
   *label template* such as `a photo of {}`); without labels, or for a model without a text tower, the page shows the image's vector
   (length and first values, normalized or not).
-- *Detection* draws the boxes with labels and scores. The model is asked with a score floor of 0.05, so the *Score threshold* slider
+- *Detection* draws the boxes with labels and scores (instance segmentation models: each object's mask tinted under its box). The model is asked with a score floor of 0.05, so the *Score threshold* slider
   shows more or fewer objects afterwards without a new run; *Export PNG* and *Export JSON* follow the threshold.
 - *Depth* shows the depth map beside the image, in grayscale or with the turbo, viridis or inferno color map (changed without a new
   run, optionally inverted).
@@ -867,6 +867,10 @@ JPEG, WebP, BMP and GIF through the platform's decoders).
   object, right button or Ctrl-click excludes a region), or choose the *Box* tool and drag a box; every prompt re-runs only the cheap
   mask stage on the already encoded image. The best mask is overlaid in color and every candidate mask is listed with its score; the
   *Mask* option shows another candidate instead. *Clear prompt* starts over.
+- *Semantic segmentation* colors every pixel by class with a legend (background-removal models cut the subject out). For Mask2Former models the
+  *Output* option also offers *Instances* (objects with their masks and boxes, shown like a detection with the *Score threshold* slider) and
+  *Panoptic* (every object and region its own segment, colored per segment with dark borders; the legend lists the segments by image share and score).
+  Other models give classes only (a notice says so).
 - *OCR* (TrOCR, text recognition of a line of text) shows the recognized text, which can be selected and copied.
 - *Upscaling* (Real-ESRGAN) shows the original and the enlarged image with a comparison slider (original left of the divider,
   upscaled right of it). Large images are cut into overlapping tiles that are blended; the *Tile size* and *Tile padding* options
@@ -1016,6 +1020,12 @@ means passed, 1 failed; a run is limited to ten minutes. CI runs it against the 
 ([releasing.md](releasing.md#published-build-smoke-test)); `SmokeRunnerTests` runs the runner over fakes. The published-build smoke script repeats the run with
 `--smoke-provider cuda` where `nvidia-smi` finds a GPU (the Linux x64 and Windows x64 builds); the GitHub-hosted runners have none, so the step prints a
 notice and is skipped there (`SMOKE_CUDA=1` makes a missing GPU a failure, `0` skips the step).
+
+`sharplight-studio --pdf-check` (#720, `Services/Documents/PdfCheckCommand`) checks PDFium without services or storage: the library
+(`pdfium.dll` / `libpdfium.so` / `libpdfium.dylib`) must sit next to the executable (a system copy does not count) and render page 1 of a generated
+200 × 100 point PDF with a black rectangle at the expected size and pixels. It prints one line (`pdfium: ok, …` or `pdfium: FAILED, …`) and
+exits 0 or 1. The `Studio` workflow runs it on every runtime's publish output and packages (`packaging/smoke/studio-pdfium-check.sh`, see
+[releasing.md](releasing.md#studio-update-channels-and-cloudflare-r2)), the published-build smoke on the downloaded builds.
 
 ## CUDA and the provider per GPU
 

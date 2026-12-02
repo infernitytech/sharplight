@@ -38,7 +38,7 @@ internal sealed class FakeVideoDecoder(IReadOnlyList<ImageInput> frames, double 
                 Width = frame.Width,
                 Height = frame.Height,
                 Format = VideoFrameFormat.Rgb24,
-                Data = frame.Rgb,
+                Data = frame.Rgb.ToArray(),
             };
             await Task.Yield();
         }

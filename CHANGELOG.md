@@ -6,6 +6,12 @@ Breaking changes per version (old → new, renamed packages, changed defaults) a
 
 ## 0.6 (in development)
 
+Mask2Former instance and panoptic segmentation (#723, docs/model-support.md section 14): `IUniversalSegmenter` (an `ISemanticSegmenter` and
+  `IObjectDetector`) with `SegmentInstancesAsync` (objects with masks, as transformers' `post_process_instance_segmentation`) and
+  `SegmentPanopticAsync` → `PanopticSegmentation` / `PanopticSegment` (`PanopticSegmentationOptions`, as `post_process_panoptic_segmentation`);
+  graph `segment_queries` (`WellKnown.SegmentQueriesGraph`, `MaskLogitsOutput`). Studio's Vision page: *Output* (classes / instances / panoptic)
+  for such models, and Detect mode draws instance masks.
+
 Model recommendation in Sharplight.Hosting (#662, docs/hosting.md "Recommending a model for a machine"): the UI-independent part of
   Studio's welcome flow and fit estimates is public in `Sharplight.Hosting.Recommendation` (`MachineDevice`, `MachineProfile.Describe` /
   `FreeDiskSpace`, `ModelRecommender` with `RecommendationPreferences` / `RecommendationRole` / `ModelCandidate` → `ModelRecommendation` /
@@ -14,6 +20,11 @@ Model recommendation in Sharplight.Hosting (#662, docs/hosting.md "Recommending 
   Fit suggestions (#742): `Sharplight.Hosting.Fit.FitSuggestions` (with `FitDevice`, `FitSettings`, `FitChange` / `FitChangeKind`,
   `ContextFit`) finds the changes that make a model fit (CPU offload, experts on disk, shorter context, smaller KV cache, fewer slots, split
   over the GPUs) and the longest contexts that fit, from a caller-supplied footprint estimator; Studio's `FitAdvisor` adapts it.
+
+CogVideoX text-to-video (#19, docs/model-support.md section 18): CogVideoX 2B / 5B diffusers folders load as `video-generation` models
+  (architecture `cogvideox`); new sampler names `Samplers.CogVideoXDdim` / `CogVideoXDpm` (`Samplers.CogVideoX`), config keys
+  `DiffusionConfigKeys.SnrShiftScale` and `VideoConfigKeys.DecodeChunkFrames`; T5 tokenizers shipped as a bare `spiece.model` load
+  without a tokenizer.json.
 
 Android Vulkan profiles (#710, docs/android.md "Vulkan mobile profiles"): `VulkanProvider` implements `IKnownDeviceCatalog` with Android GPU
   capability classes (`vulkan:android-adreno`, `-adreno-wave128`, `-mali`, `-xclipse`, `-powervr`; optional features fp16 / int_dot /
@@ -25,6 +36,14 @@ Restart signal after an unrecoverable device loss (#744, docs/hosting.md "Device
   (set by CUDA when the driver refuses the GPU for the rest of the process), `ModelHost.RestartRequired`, `HostStatus.RestartRequired` /
   `RestartReason`, `DeviceStatus.RestartRequired`; `/health/live`, `/health/ready` and `/health` answer 503 `restart_required`, metric
   `sharplight_restart_required`; optional exit `restartExitCode` / `serve --restart-exit-code`.
+
+Read-only buffers, second pass (#371, docs/code-style.md "Public API conventions", breaking; old → new in docs/migration.md "0.5 → 0.6"):
+  the remaining public arrays on requests and results are read-only: `ImageInput.Rgb`, `ProcessedImage.Planes`, `ImageData.Bytes`,
+  `DecodedImage.Pixels`, `TimeSeriesColumn.Values`, `AudioLatents.Values`, `EncodedMedia.Embeddings`, `SparseVector.Indices` / `Values`,
+  `SpanPrompt.Tokens`, `GenerationRequest.PromptTokens` / `PromptPositions` / `PromptLookahead` / `PromptMediaWeights`,
+  `CompletionRequest.PromptTokens` and `VoiceTensor.Data` are `ReadOnlyMemory<T>` (arrays still convert without a copy; optional ones are
+  empty instead of `null`), `VoiceTensor.Shape` and `HistogramSnapshot.UpperBounds` / `Counts` are `IReadOnlyList<T>`. Configuration
+  records (`*HyperParameters`) and engine plumbing (`HostTensor`, `TensorRef`, ...) keep arrays.
 
 ## 0.5
 
