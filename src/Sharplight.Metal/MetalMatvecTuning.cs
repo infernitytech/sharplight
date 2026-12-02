@@ -3,7 +3,7 @@ using Sharplight.Shaders.Lowering;
 namespace Sharplight.Metal;
 
 /// <summary>
-/// The single-row matvec choices (decode steps; #1051, benchmarks §330) per Apple GPU family, then the <c>SHARPLIGHT_MTL_MV_*</c> switches
+/// The single-row matvec choices (decode steps; #1051, benchmarks §332) per Apple GPU family, then the <c>SHARPLIGHT_MTL_MV_*</c> switches
 /// (<see cref="DiagnosticSwitches"/>) on top. Defaults come only from measurements on that family:
 /// <list type="bullet">
 /// <item>Apple10 (M5 / M6; measured on the M6): Q4_0 half-block steps and 8 SIMD-groups per row of <c>matvec_sk</c> from K = 2048 (Gemma 4

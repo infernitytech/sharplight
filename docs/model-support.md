@@ -2594,7 +2594,14 @@ Round 2 (2026-11-16): the other speech families on the same engine and task clie
   the template is the transformers one (transcribe.cpp prepends a `▁` for single-vocabulary files, as NeMo's prompt formatter renders the
   empty decoder context). The decoder position table is the file's own `dec.embed.pos_enc`, NeMo's `FixedPositionalEncoding` buffer with sin
   and cos interleaved; transformers' Canary computes [sin | cos] concatenated (same frequencies), and the Hugging Face import follows it. Both
-  give the same greedy ids on jfk and LibriSpeech (follow-up: compare with NeMo itself).
+  are right for their weights (#974): transformers' conversion stores the decoder with its hidden channels permuted to [even | odd] (the
+  checkpoint's channel j is NeMo's 2j, C/2 + j is NeMo's 2j + 1; on nvidia/canary-1b-v2 the token embedding and every norm equal NeMo's
+  exactly under that permutation), and in that order NeMo's interleaved buffer is [sin | cos]. Checked against NeMo 3.0 itself (`.nemo`,
+  CPU, greedy) on its encoder output: transformers' decoder with its own table gives NeMo's log-probabilities within 5e-5 (single positions
+  up to 0.24 on the German and 0.75 on the 70 s clip, every argmax equal, greedy ids identical) on jfk, LibriSpeech, German, Russian, en→de translation and a 70 s English
+  clip with 201 output tokens, while the interleaved table in the checkpoint's order misses them by up to 85 and changes the greedy ids
+  after 2-39 tokens (`CanaryPositionTableTests` pins the layout). transformers' prompt lacks the "▁" that NeMo's prompt formatter puts first
+  (#1100).
 - Recordings longer than a window (30 s): the frame recognizers (Parakeet, GigaAM, Nemotron ASR, wav2vec2 CTC) cut at quiet points (#941,
   `FrameWindowing`): each cut lies at the quietest 0.1 s of the 4 s before the window end less 3 s; a window encodes 3 s past its cut (so
   no sentence end is forced at its edge and a word across the cut stays whole) and the next window starts at the cut, in the pause.
@@ -4051,8 +4058,9 @@ Design notes:
     tile size, frames unclamped, since diffusers blends before clamping; clamped tiles cost 40 dB against its tiled output). Tiles of one size run
     together and their graphs are released before the next size. By default the pipeline tiles only when the first chunk's estimate
     (`VideoConfigKeys.DecodeBytesPerPixel`, 26 GB / (720 · 480 · 3) from #19's measurement) exceeds the memory the device has left, so the
-    32 GB / 96 GB GPUs keep the untiled decode their references were made with. The tile graphs' peak on a real GPU is not measured yet
-    (no GPU in #767's session; diffusers' own estimate is 4.5 GB in fp16 against 17.8 GB untiled).
+    32 GB / 96 GB GPUs keep the untiled decode their references were made with; a 24 GB GPU tiles (#836: "needs about 24.2 GiB, 23.0 GiB
+    available", the denoiser's graphs are released before the decode). Measured on an RTX 4090 (#836, CUDA): the 240 × 360 tiles peak at
+    14.5 GiB (nvidia-smi, the whole process; the smaller edge tiles 3-6.7 GiB), against the untiled first chunk's 26 GB (#19); that is more than diffusers' own estimate (4.5 GB in fp16) but well inside 24 GB, so `DecodeBytesPerPixel` stays.
 - Tokenizer fix: Hugging Face templates that start with the sequence (T5 / umT5 `$A </s>`) no longer add a BOS token when the
   tokenizer configuration names one.
 
@@ -4132,6 +4140,25 @@ tools/make-cogvideox-references.py, tools/make-tiny-mochi.py, tools/make-mochi-r
   The CUDA gap is the trajectory's sensitivity, not a kernel: the providers' transformers agree within 1e-4 to 3.4e-4 at timesteps 999 /
   500 / 50 for both contexts, the VAE decoders within 4e-8, `MatrixPrecision.Full` changes nothing (29.1 dB), and scaling the initial
   noise by 1.001 moves Vulkan's own video by 29.6 dB (worst frame), as much as CUDA differs from Vulkan (29.1 dB).
+- #836, the #767 extras on real models (one RTX 4090, 24 GB, CUDA; `CogVideoXTests`): references with diffusers' `enable_tiling()`
+  (`make-cogvideox-references.py --tiling --states <untiled reference>`, which reuses the untiled reference's T5 states and noise so no
+  f32 T5-XXL is loaded; the 5B with `--gpu-gib 14`, its f32 transformer device-mapped, 14 GiB on the GPU and the rest on the CPU) in
+  `~/models/video/cogvideox-{2b,5b}-tiled-reference`. In diffusers itself tiling moves the video by 47.4 dB (2B) / 40.5 dB (5B) worst
+  frame against the untiled decode. Forced tiles (`TiledDecode = true`, `TiledDecodeMatchesDiffusers`) against the tiled references: 2B
+  worst frame 60.1 dB, mean 60.3 (178 s with compilation); 5B 28.2 dB, mean 31.7 (250 s): the untiled CUDA numbers above (59.5 / 29.2),
+  the 5B again the trajectory's sensitivity. Default runs (no option) tile on their own on the 24 GB card and reach 47.1 dB (2B) /
+  28.1 dB (5B) against the untiled references, the 2B at diffusers' own tiled-vs-untiled distance. Peak GPU memory (nvidia-smi, 200 ms
+  samples): denoising 9.7 GB (2B: T5 + transformer resident) / 13.7 GB (5B); before the decode everything is released (0.5 GB), and
+  the decode peaks at 14.5 GiB on the 240 × 360 tiles (2B and 5B alike; 6.7 / 6.7 / 3-5.7 GiB on the 240 × 144, 80 × 360 and 80 × 144
+  edge tiles). Previews (`PreviewColoursFollowTheDecodedFrames`: the last step's preview of each latent frame against the decoded
+  frame, box-filtered to 90 × 60): 5B worst 23.6 dB, channel means within 9.8 / 255 (panda, jacket, stool and bamboo recognizable in
+  the right colours); 2B 24.6 dB, 22.1 / 255: the 2B's f32 reference video (diffusers too) is a dark saturated green texture with
+  blue clipped at 0, whose green the linear fit lifts (hue and structure right), so the factors stay. Dynamic guidance (`sharplight-generate-video`
+  on Vulkan, the same GPU, 5B, `--sampler cogvideox-dpm --dynamic-cfg true --seed 42`, the model's 50 steps, 477 s): a clean, temporally
+  stable panda in a red jacket playing a guitar on a wooden stool (on a plain red background instead of the bamboo forest), no
+  over-saturation or collapse; the tiled decode peaks at 14.1 GiB on Vulkan too. Not run: the Vulkan cases of `CogVideoXTests` (on a
+  machine with two GPUs the test fixture's Vulkan device is the first one, not the session's) and #767's optional real single file
+  (Kijai's CogVideoX 1.5 bf16 file with the CogVideoX1.5-5B folder).
 - Tiny random Mochi pipeline (`~/models/video/tiny-random-mochi`, tools/make-tiny-mochi.py with genmo's tokenizer folder, `TinyMochiTests`):
   tokenizer ids, masked T5 states (2.7e-7), transformer with a 7-token and an empty prompt mask (2.8e-6), the VAE decode of 3 latent frames
   streamed one latent frame per call against diffusers' one-shot decode (1.2e-6 relative RMS), and 4-step text-to-video with guidance 4.5
@@ -5285,7 +5312,9 @@ transposed relative bias, the de-interleaved gate/up rows, NVFP4 codes times `.s
   activation paths, as for Mini).
 - unsloth/Inkling-2-Small-GGUF Q8_0 (42593c6; NVFP4 experts with per-expert `.scale` in layers 0-39, Q8_0 elsewhere) cut the same way
   (`tools/truncate-gguf-remote.py` with the new `--select-layers` / `--experts`): against transformers in float32 on exactly the file's weights
-  (`tools/inkling2-gguf-to-hf.py`) within 0.003 on Vulkan, 0.015 on CUDA and 0.076 on the CPU (8-bit activations of the Q8_0 matmuls). The
+  (`tools/inkling2-gguf-to-hf.py`) within 0.003 on Vulkan, 0.015 on CUDA and 0.002 on the CPU with f32 activations; the CPU's 8-bit activations
+  (`DeviceFeatures.IntDot`) move it 0.08-0.22 depending on the tier and the int-dot kernels' summation (0.076 at #85, 0.15 on avx512vnni
+  at #1079), so the test turns them off for this case. The
   file's quantization moves it about 0.2 from the safetensors case; llama.cpp HEAD on a copy with its key names (`tools/inkling2-gguf-rekey.py`)
   is another 0.3 off on one of the five tokens.
 - Not run: the whole model (390 GB safetensors, 170-530 GB GGUFs).

@@ -8,15 +8,16 @@
 - Releases are cut from `release/vX.Y` branches with [Nerdbank.GitVersioning](https://github.com/dotnet/Nerdbank.GitVersioning)
   (`version.json` has `release.branchName = release/v{version}`).
 - Versions: builds of `release/v*` are public releases (`0.1.7`); builds of `main` and everything else are prereleases with the
-  commit id (`0.2.3-alpha.g1a2b3c4`; the published-build smoke test relies on the commit id in the unstable versions).
+  commit id (`0.2.3-alpha.g1a2b3c4`; the published-build smoke test relies on the commit id in the unstable versions). The daily
+  nuget.org prerelease of `main` is the exception: `0.2.0-alpha.<height>` ([Prerelease feed](#prerelease-feed)).
 
 ## What CI does
 
 | Workflow | Trigger | Does |
 |---|---|---|
 | `ci.yml` | push to `main`, `release/**`; pull requests | restore, build, run every test suite that works on a hosted runner (not the Vulkan and ONNX conformance suites); check that every listed API break is described in docs/migration.md ([API compatibility](#api-compatibility)) |
-| `packages.yml` | push to `release/**`; pull requests | pack the NuGet libraries (artifact); the pack fails on an API break against the last published version that is not listed ([API compatibility](#api-compatibility)). **Publishes to nuget.org only on `release/**` pushes** (trusted publishing, environment `nuget`, variable `NUGET_USER`); never from `main` or a pull request. `main` is not packed here (since #891) |
-| `prerelease.yml` | after every `CI` run on `main` | when the run is a successful `main` push run: packs that run's commit with the native libraries the run built and publishes the prerelease packages to the GitHub Packages feed ([Prerelease feed](#prerelease-feed)); the pack fails on an unlisted API break as in `packages.yml` |
+| `packages.yml` | push to `release/**`; pull requests | pack the NuGet libraries (artifact); the pack fails on an API break against the last published version that is not listed ([API compatibility](#api-compatibility)). **Publishes to nuget.org only on `release/**` pushes** (trusted publishing, environment `nuget`, variable `NUGET_USER`); never from `main` or a pull request. `main` is not packed here (since #891); its nuget.org prereleases come from `prerelease.yml` |
+| `prerelease.yml` | after every `CI` run on `main`; daily 03:17 UTC; manual | after a successful `main` push run: packs that run's commit with the native libraries the run built and publishes it to the GitHub Packages feed. Daily (and manually from `main` with *publish-nuget-org*): the newest green `main` commit to nuget.org as `0.X.0-alpha.<height>` (trusted publishing, environment `nuget`). A manual run without the box is a dry run ([Prerelease feed](#prerelease-feed)); the pack fails on an unlisted API break as in `packages.yml` |
 | `studio.yml` | same (not for documentation-only changes) | Studio packages for 5 runtimes on native runners. `main` push: upload to R2, channels `<rid>-unstable`. `release/**` push: upload to R2, channels `<rid>-stable`, and attach the installers to the GitHub release `v<version>`. Pull requests and other branches: build only. Job `catalog`: validates `catalog/verified-models.json` and, on `main` pushes, uploads it to R2 as `catalog/verified-models.json` (docs/verified-catalog.md) |
 | `c-api.yml` | same (not for documentation-only changes) | the C API library ([c-api.md](c-api.md#distribution)) for linux-x64, linux-arm64, osx-arm64, win-x64 and win-arm64 on native runners (Linux linked against a glibc 2.27 sysroot), and through its `android` job (a call of `android.yml`, #799) for linux-bionic-arm64 / -x64: NativeAOT publish, release package (`packaging/c-api/package.sh`), C smoke test and Rust sample against that package (Android: C smoke test and CPU check in Android's user space), NuGet package `Sharplight.Native`. `release/**` push: the archives `sharplight-c-<version>-<rid>.*` go to the GitHub release `v<version>` and `Sharplight.Native` to nuget.org (environment `nuget`); `main` push: `Sharplight.Native` to the prerelease feed. Other branches and pull requests: workflow artifacts `c-api-<rid>`, `c-api-nuget` |
 | `studio-published-smoke.yml` | after every successful `Studio` run on `main`, nightly, manual | Tests the packages users get ([Published-build smoke test](#published-build-smoke-test)): downloads the newest unstable package of Linux x64, Windows x64 and macOS ARM64 from the update feed, starts it headless and runs `--smoke` |
@@ -62,7 +63,7 @@ the API, but only when the break is listed in [migration.md](migration.md) (old 
 packages and changed defaults).
 
 - **Baseline**: `api/ApiCompat.props` names the last version published on nuget.org (`SharplightApiBaselineVersion`, now 0.3.3;
-  0.4 was never published) and its packages. For those packages `dotnet pack` runs the SDK's package validation (ApiCompat,
+  0.4 and 0.5 were never published) and its packages. For those packages `dotnet pack` runs the SDK's package validation (ApiCompat,
   `Directory.Build.targets`): it downloads the baseline package at restore time and compares the assemblies, parameter names
   included. Packages added since the baseline are not compared. `-p:SharplightApiCompat=false` turns the check off for a local
   pack.
@@ -82,19 +83,61 @@ An intended break:
 Changed defaults and behavior (an endpoint that answers differently, a different default device or option value) are not visible
 to ApiCompat: add them to the version's "Changed behavior and defaults" in migration.md by hand, in the same change.
 
+### Breaking changes until 1.0
+
+Decision of 2026-12-02 (#1062): until 1.0 the API is still being made final, so the right API wins over compatibility.
+
+- Remove legacy overloads, compatibility shims, `[Obsolete]` forwarders, duplicate entry points and old option / JSON / configuration names
+  instead of keeping them next to the new ones. Don't add new forwarders "for old callers".
+- Every break still goes through the mechanism above (`tools/api-compat/suppress.sh` + an old → new entry in migration.md), so customers
+  see it before they upgrade. No silent breaks: a removed configuration key or changed default is listed under "Changed behavior and
+  defaults" by hand.
+- From 0.6 on, a minor version (0.7, 0.8, ...) may still break, and every break is listed. Patch versions never break. After 1.0 there
+  are no breaks outside major versions.
+- The open API work before 0.6 is tracked in [api-review-0.6.md](api-review-0.6.md).
+
 ## Prerelease feed
 
-Every successful CI run (`ci.yml`) of a push to `main` publishes all packable projects (the libraries under `src/`) to the
-GitHub Packages NuGet feed of the repository owner, with the Nerdbank.GitVersioning prerelease version of that run's commit
-(`0.2.3-alpha.g1a2b3c4`). `prerelease.yml` runs on the CI run's completion (`workflow_run`), checks out its head commit, downloads the
-run's `native-audio-*` / `native-ffmpeg-*` artifacts (so it needs no macOS runner), builds, packs (artifact `packages-<version>`) and
-pushes with the workflow's `GITHUB_TOKEN` (`packages: write`, `--skip-duplicate`). Forks, pull requests, other branches, failed and
-cancelled runs never publish; nuget.org behaviour is unchanged: only `release/**` pushes go there (`packages.yml`).
+`main`'s prerelease packages go to two feeds (#1061):
+
+| Feed | When | Version | Restore |
+|---|---|---|---|
+| nuget.org | once a day (03:17 UTC) the newest green `main` commit, skipped when `main` has not moved; on demand with *Run workflow* → *publish-nuget-org* (from `main` only) | `0.6.0-alpha.<height>` | anonymous: `dotnet add package Sharplight --prerelease` |
+| GitHub Packages | every green CI push run of `main` | `0.6.<height>-alpha.g<commit>` | needs a login (below) |
+
+`<height>` is Nerdbank.GitVersioning's version height (`main`'s commits since `version.json`'s version changed), so the nuget.org
+versions are ordered and unique on `main`: they sort above every 0.3.x and below 0.6.0 and the release branch's later
+0.6.N. nbgv's own `0.6.<height>-alpha.g<commit>` would sort above 0.6.N for N < height, so it never goes to nuget.org: the pack
+step passes `-p:SharplightPackageVersion=0.6.0-alpha.<height>` (`Directory.Build.targets` sets `PackageVersion` after nbgv's
+`GetBuildVersion`; package dependencies on the other Sharplight packages take the same version, assembly versions stay nbgv's).
+After `nbgv prepare-release` moves `main` to the next minor, the alphas continue as `0.7.0-alpha.<height>`. nuget.org versions
+are permanent and listed, hence the daily rate; old alphas may be unlisted by hand on nuget.org (*Manage package* → *Listing*).
+Package validation compares the alphas with the API baseline (`api/ApiCompat.props`, 0.3.3) like any other pack.
+
+`prerelease.yml` (job `pack`) picks the CI run — the triggering one for `workflow_run`, the newest green push run of `main`
+(`gh run list`) for the schedule and manual runs —, checks out its head commit, downloads the run's `native-audio-*` /
+`native-ffmpeg-*` artifacts (so it needs no macOS runner), lets `tools/prerelease-target.sh` choose feed and version (and look the
+version up on nuget.org), builds, packs (artifact `packages-<version>`) and pushes GitHub Packages builds with the workflow's
+`GITHUB_TOKEN` (`packages: write`, `--skip-duplicate`). Job `publish-nuget-org` (environment `nuget`, `id-token: write`) logs in with
+trusted publishing and pushes to nuget.org like `packages.yml` (packages above nuget.org's 250 MB, i.e. `Sharplight.Cuda.Blas`,
+are skipped with a warning). A manual run without the box is a dry run: it packs the nuget.org version as an artifact and publishes
+nothing. Dry-run the version logic locally with
+`EVENT_NAME=schedule MAJOR_MINOR=0.6 HEIGHT=323 PRERELEASE=-alpha NBGV_VERSION=x tools/prerelease-target.sh` (prints
+`feed=nuget.org`, `version=0.6.0-alpha.323`, `skip=...`). Forks, pull requests, other branches, failed and cancelled CI runs never
+publish; release versions go to nuget.org from `packages.yml` only.
 `ci.yml` runs one main commit at a time with one pending run that newer pushes replace (#750), so intermediate commits are not
-published; every green CI run is. Publications run one at a time (group `prerelease-feed`, a newer one replaces the pending one).
-Before #891 job `prerelease` of `packages.yml` published a commit only when `packages.yml` and `ci.yml` had both picked it: on
-2026-12-02 (07:45-18:00 UTC, 100 main pushes) 4 CI runs were green and none was published. `workflow_run` takes the workflow file of
-`main`, so a change to `prerelease.yml` takes effect once merged; it cannot be run by hand.
+published to GitHub Packages; every green CI run is. Publications run one at a time per feed (groups `prerelease-feed-github` /
+`prerelease-feed-nuget-org`, a newer one replaces the pending one). Before #891 job `prerelease` of `packages.yml` published a
+commit only when `packages.yml` and `ci.yml` had both picked it: on 2026-12-02 (07:45-18:00 UTC, 100 main pushes) 4 CI runs were
+green and none was published. `workflow_run` and `schedule` take the workflow file of `main`, so a change to `prerelease.yml` takes
+effect once merged.
+
+**nuget.org setup** (one-time, by a package owner on nuget.org): trusted publishing policies are bound to a workflow file, so
+`prerelease.yml` needs a policy of its own next to `packages.yml`'s (and `c-api.yml`'s): *Account* → *Trusted Publishing* →
+*Create*, owner = the account that owns the Sharplight packages (the one in the repository variable `NUGET_USER`), repository
+owner `infernitytech`, repository `sharplight`, workflow file `prerelease.yml`, environment `nuget`. No API key is stored anywhere.
+
+### GitHub Packages
 
 Feed URL: `https://nuget.pkg.github.com/infernitytech/index.json`. GitHub Packages requires authentication for every restore, also
 for packages of a public repository.
@@ -199,7 +242,7 @@ One-time setup on GitHub:
 | environment `studio-release` (restrict it to `main` and `release/*`) | secret `R2_ACCOUNT_ID` | Cloudflare account id (endpoint `https://<id>.r2.cloudflarestorage.com`, region `auto`) |
 | same environment | secrets `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` | R2 API token with Object Read and Write on the bucket |
 | same environment | secret `R2_BUCKET` | bucket name |
-| environment `nuget` | (already exists) | trusted publisher for `packages.yml` |
+| environment `nuget` | (already exists) | trusted publisher for `packages.yml`, `c-api.yml` and `prerelease.yml` (nuget.org policy per workflow file, see [Prerelease feed](#prerelease-feed)) |
 
 Only the uploading pushes (main, release/*) enter the `studio-release` environment; pull requests and other branches build
 without any secret.

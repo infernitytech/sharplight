@@ -1,0 +1,152 @@
+# Speech and audio models
+
+Agent notes moved from CLAUDE.md (#1065). Speech recognition (Whisper, Canary, GigaAM, frame recognizers, live transcription), TTS (Pocket TTS, Qwen3-TTS, Kyutai), speech-to-speech (Moshi), spoken chat answers, audio models beyond speech. Coverage: docs/model-support.md sections 12, 13, 16, 40, 45.
+Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks.md.
+
+- Audio models beyond speech (#17, model-support section 16, `tests/Sharplight.AudioModels.Tests`): checkpoints in `~/models/audio-models/<name>`
+  as downloaded from the Hub (`encodec_24khz`, `dac_44khz`, `mimi`, `clap-htsat-unfused` with its `pytorch_model.bin`, `musicgen-small`,
+  `musicgen-medium` (`pytorch_model.bin`), `htdemucs` = KeighBee/demucs, `silero-vad/silero_vad_16k_op15.onnx` + `silero-vad/silero_vad` from
+  the silero-vad wheel); references from `tools/audio-reference/reference_*.py` (venv with transformers, torch CPU, demucs, onnxruntime,
+  silero-vad; `~/venvs/audioref` on fedora-blackwell) or the artifact `refs/audio-models-refs-issue-17.tar.gz` (extract into
+  `~/models/audio-models`). `SHARPLIGHT_PARITY_REPORT=<file>` collects the measured numbers per provider.
+  Demucs Hub layout (#863, `DemucsImporter`): `htdemucs_ft` / `htdemucs_6s` = adefossez/HTDemucs-ft / -6s as downloaded (bag yaml + `<sig>.safetensors`); a bag's
+  models live under `models.{i}.` and run in one graph (`DemucsGraph`, `demucs.bag.weights`). Refs `reference_demucs.py htdemucs_ft htdemucs_6s` (synthetic music mix
+  `demucs_mix_in.f32`, jfk alone leaves guitar / piano silent), artifact `refs/demucs-ft-6s-refs-issue-863.tar.gz` (into `~/models/audio-models/refs`).
+  MusicGen large / stereo (#732): `musicgen-large` (sharded `pytorch_model-*.bin`), `musicgen-stereo-{small,medium}`; refs artifact
+  `refs/musicgen-large-stereo-refs-issue-732.tar.gz`. Greedy MusicGen references flip at near-ties of the guided logits (stereo-small's default
+  prompt: 4e-4 at frame 27); `reference_musicgen.py <model> "<prompt>"` writes `<model>_prompt.txt`, which `MusicGenTests` uses.
+  CLAP fusion / larger_clap (#865): `clap-htsat-fused` (keeps both model.safetensors and pytorch_model.bin), `larger_clap_{general,music,music_and_speech}`
+  (unfused) in `~/models/audio-models`; refs `reference_clap_fused.py` (deterministic crops: patches `np.random.choice` to the middle start of each third, which
+  `AudioEmbedderClient.CropStarts` mirrors; a single input is always `is_longer` in transformers), artifact `refs/clap-fused-refs-issue-865.tar.gz`.
+  EnCodec 48 kHz (#864): `encodec_48khz` in `~/models/audio-models` (fedora-blackwell); refs from `reference_encodec.py` (`encodec48_*`, a synthetic stereo
+  clip whose last chunk is whole frames: transformers reflect-pads a partial chunk inside every conv, the client zero-pads it). Chunking / RMS scales /
+  overlap-add live in `AudioCodecClient` (chunks stop at the one reaching the end: all whole but the last) (component config `chunkLength` / `chunkStride` / `normalize` / `channels`), the scales in `CodecCodes.Scales`.
+  Artifact `refs/encodec48-refs-issue-864.tar.gz` (into `~/models/audio-models/refs`).
+  MusicGen melody (#862): `musicgen-melody`, `musicgen-stereo-melody` (canonical `musicgen` + `musicgen.chroma.*`: conditioning rows prefilled into the step
+  graphs' KV caches, host chroma `MelodyChroma`); refs artifact `refs/musicgen-melody-refs-issue-862.tar.gz`. The reference script prints the smallest guided
+  top-2 margins: pick a prompt whose smallest is ≳ 7e-3 (CUDA flipped a 4e-3 one). torchaudio has no build for torch 2.15, so the script spells out the
+  feature extractor's spectrogram with `torch.stft`.
+
+- GigaAM-v4 (#195, model-support section 40): `GigaAmHfMapping` reads ai-sage's remote-code layout without running it → `conformer_asr` with
+  `encoder.type` "zapformer" (`ZapformerEncoder`; `ConformerAsrAdapter` picks encoders through `ISpeechEncoderGraph`). Checkpoints in
+  `~/models/hf/GigaAM-v4` (main = RNN-T) and `~/models/hf/GigaAM-v4-ctc` (the `ctc` branch); references
+  `tests/Sharplight.Speech.Tests/tools/make_gigaam_fixtures.py` (fedora-ws venv `~/venvs/gigaam`). The Vulkan device of the speech tests
+  sees every GPU regardless of `CUDA_VISIBLE_DEVICES`: without an assigned GPU, run with `VK_DRIVER_FILES=/nonexistent.json` so its cases skip;
+  under memory pressure run the suites with `-parallel none` (otherwise CPU placement fails with "group 'input' has no room").
+  On NVIDIA GPUs (#271) the f16 GEMMs' activations move the ctc revision's encoder by up to 3 % (ids / text exact, f32 products ≤ 1.1e-4).
+  Kept by decision (#455): marking costs up to 45 % of the encoder pass and changes no CER; `MatrixPrecision.Full` gives ≤ 1e-4 on both providers.
+  GigaAM-Multilingual-v2 (#270, section 40.1, `~/models/hf/GigaAM-Multilingual-v2`): the language is the encoder's `prompt` input (slot
+  vector, `SpeechRecognitionOptions.Language`, mixes "ru-en"); fixture keys are `clip@language` (`make_gigaam_fixtures.py ... jfk.wav@en`).
+  GigaAM-v3 (#279, section 41): the conformer checkpoints (`pytorch_model.bin`, `cfg.model.cfg`) map to `ConformerEncoder` with
+  `encoder.subsampling.type` "conv1d" and `encoder.attention.position` "rotary" (`GigaAmHfMapping.Conformer.cs`); their stored window and
+  filter bank are bf16-rounded, so the mapping rounds them too (`feature-extractor/window` attachment). Checkpoints `~/models/hf/GigaAM-v3-{e2e-rnnt,e2e-ctc,rnnt,ctc}`
+  on 68a2a82ba96a and fedora-blackwell, references `tools/make_gigaam_v3_fixtures.py` (venv `~/venvs/gigaam` there; the remote code's import check needs a `pyannote` stub package).
+  GPU checks (#278 CUDA, #489 Vulkan): every GigaAM checkpoint is token-exact; the default-precision GPU encoder bound is 5e-3 relative (5e-2 for v4-ctc),
+  `GpuEncoderMatchesReferenceWithF32Products` (both classes) checks 1e-4 with `matrix_f16` disabled. `hf download --include config.json a b`
+  skipped config.json there — fetch it with a separate `hf download <repo> config.json`.
+
+- Whisper word timestamps / temperature fallback (#14, model-support section 13 "STT quality features"): `WordAlignment` ports openai-whisper's
+  `timing.py` over the `align` graph (cross-attention scores of the alignment heads, fixed 1500 rows: only fixed-window pre-norm decoders get it).
+  References `tests/Sharplight.Speech.Tests/tools/make_whisper_word_fixtures.py` (68a2a82ba96a venv `~/venvs/whisper`: torch CPU, transformers,
+  openai-whisper; ~10 min per model on the CPU). Compare against transformers' tokens with openai's alignment on audio-padded features, not
+  openai's own `transcribe` (other decoding rules, zero-padded log-mel).
+
+- Frame recognizers on recordings over 30 s (#941, model-support section 13 "Recordings longer than a window"): `FrameWindowing` (quiet cuts,
+  3 s context after each cut, next window starts at the cut, per-window features), words merged by start time in `FrameSpeechRecognizer.KeepWords`.
+  Measure changes with `FrameWindowingTests.LongRecordingWer` (`SHARPLIGHT_LONG_SPEECH` = joined LibriSpeech chapters from
+  `tests/Sharplight.Speech.Tests/tools/make_long_librispeech.py`; `_OUT` dumps the transcripts, `_FILES=n` takes the first n). parakeet-tdt-0.6b-v3
+  skips whole sentences of windows that start mid-speech (transformers too): check a suspicious window against transformers' `ParakeetForTDT`
+  (`~/venvs/audioref` on fedora-blackwell) before calling it an engine bug. fedora-blackwell has nemotron-3.5-asr-streaming-0.6b, parakeet-tdt-0.6b-v3
+  and wav2vec2-base-960h in `~/models/hf`.
+
+- Live transcription (#948, model-support section 13 "Live transcription"): `ISpeechRecognizer.TranscribeLiveAsync` is a default interface method
+  (`LiveTranscription` re-decodes with local agreement, `LiveTranscriptionState` holds the logic; call it through the interface type), overridden by
+  recognizers that stream natively (`MoshiSpeechRecognizer.LiveStream`; Voxtral Realtime: `CausalAudioSpeechRecognizer.Live.cs`, #1043, graphs
+  `audio_encode_stem` / `audio_encode_stream` with per-layer K / V states, tiny model `tests/Sharplight.Speech.Tests/tools/make_tiny_voxtral_realtime.py` →
+  `~/models/hf/tiny-random-voxtral-realtime`, artifact `models/tiny-random-voxtral-realtime-issue-1043.tar.gz`, `VoxtralRealtimeLiveTests`). A new wrapper of an `ISpeechRecognizer` must forward it, or it falls back to
+  re-decoding. Tests: `LiveTranscriptionTests` (Core.Tests, scripted recognizer, paced source), `LiveTranscriptionRealTests` (Speech.Tests, whisper.cpp
+  files), `MoshiSttTests.Live_transcription_gives_the_recordings_words`. HTTP (#958): `LiveTranscriptionApi` (WebSocket on `GET /v1/audio/transcriptions`)
+  and the conversation WebSocket share `RealtimeAudioSession` (receive loop, PCM input, events, close) and the per-model gate `ClientSlots<TClient>`;
+  WebSocket routes are mapped for `GET` and `CONNECT` (HTTP/2 extended CONNECT; a `MapGet` route answers HTTP/2 WebSockets with 405, #929, `AudioWebSocketHttp2Tests`);
+  `stream=true` SSE in `AudioApi.StreamAsync`. Tests: Serving.Tests `LiveTranscriptionApiTests`, `AudioApiTests.StreamTrue_*`.
+  Nemotron ASR streaming streams natively (#961): graph `encode_stream` (`ConformerEncoder.BuildStream`: per-layer attention-input / depthwise caches as
+  inputs and row outputs, kept by `ConformerStreamEncoder`), loop in `FrameSpeechRecognizer.Live.cs`; tests `NemotronAsrLiveTests` (tiny model: artifact
+  `models/tiny-random-nemotron-3.5-asr-issue-961.tar.gz` into `~/models/hf`, `tools/make_tiny_nemotron_asr.py`). An offline row count includes a last row
+  completed by the subsampling's right padding (`CompleteRowsOf`).
+  Hosted `speech-recognition` models get `slots` recognizer clients (#979, `TaskKindClients.ClientCount`, footprint activations per client); uploads run on
+  the least busy one without taking it (`ClientSlots.Share`); tests `HostedSpeechRecognizerApiTests`, Hosting.Tests `TaskModelClientCountTests`.
+  Studio's Transcribe page has a *Live* mode over it (#960, `TranscribePageViewModel.TranscribeLiveAsync`, docs/studio.md); tests `SpeechPageTests.TranscribeLive_*`
+  (fakes) and `StudioSpeechPagesRealTests.TranscribeLive_TranscribesJfkFromTheMicrophone` (Kyutai STT + whisper tiny, jfk.wav as the fake microphone).
+
+- Spoken chat answers (#998, docs/api-overview.md "Spoken chat answers"): `ChatAudioOutput` (AspNetCore) speaks `/v1/chat/completions` answers with a synthesizer
+  (`audio.model` → `ChatSpeechModel` → default; lookup shared with `/v1/audio/speech` via `AudioApi.AcquireSynthesizerAsync`); streamed, `InterleaveAsync` merges
+  chat events and per-sentence PCM chunks (`SpeakableSentences`, Core) and holds the finish event until the speech is done. Tests: Serving.Tests
+  `ChatAudioOutputTests` (`FakeSpeechSynthesizer`, `ApiHost.Create(services:)`), Core.Tests `SpeakableSentencesTests`. MiniCPM-o's native voice is not wired in (#992).
+
+- Graph log-mel front end (#752, model-support section 13 "Host"): `TaskLoadOptions.AudioFeatureExtraction = Graph` (toggle `SHARPLIGHT_AUDIO_FEATURES`)
+  gives the speech recognizers `GraphLogMelSpectrogram` (`AudioFeatureExtractors.CreateRecognizerFrontEnd`; recognizers dispose it); other
+  `AudioFeatureExtractors.Create` callers stay on the host. Whole-recording steps (Whisper clamp, per-channel norm) run on the host in
+  `LogMelSpectrogram.Finish`; keep host and graph forms in step when adding log-mel options. Tests: `GraphLogMelSpectrogramTests` (no assets).
+  Its power spectrum is one dense Mul of the [re, im] pairs into a mel MatMul over a column-doubled filter bank (#884, benchmarks §301.2).
+  The GPU `Dft` (`GraphLowerer.Signal.cs`) is a direct f32 sum: keep its quadrant-reduced twiddle and Kahan sums, Metal misses Whisper's bound without either (#818, §301.3).
+
+- Whisper on GPUs (#939, benchmarks §326): dense Conv1d from 16 output rows lowers to an im2col copy + the matmul kernels (`LowerConv1dGemm`,
+  `SHARPLIGHT_CONV1D_GEMM_MIN_ROWS`; the direct kernel took 0.5 s of large-v3-turbo's encoder on the M6); weights of ≥ 2^16 elements from 1 row
+  (#985, `Conv1dFewRowMinProduct`: ≤ 8 rows on the matmul's matvecs, then split-K; narrower convs keep the direct kernel below 16 rows); bidirectional / cross attention of ≤ 4
+  query rows splits its keys like decode attention (`SplitFullAttention`, `SHARPLIGHT_ATTN_SPLIT_FULL=0`); audio encoders whose projections are
+  not f32 (ggml / GGUF / f16 files) mark their self-attention `f16_products` (arch key `encoder.attention.f16_products`). Time transcriptions with
+  `sharplight-transcribe --repeat N`; the Mac mini has transcribe.cpp (Metal) in `~/src/transcribe.cpp/build/bin` (cmake from `~/venvs/cmake`) and
+  the handy-computer GGUFs in `~/models/whisper-gguf/handy-computer`.
+  NVIDIA (#951, benchmarks §328): `sharplight-transcribe --provider cuda|vulkan` (CUDA registered after Vulkan); fedora-blackwell has transcribe.cpp
+  `af4ea6d4` in `~/src/transcribe.cpp/build-{cuda,vk}/bin` (CUDA: nvcc `~/.local/cuda-13.2`, `-DCMAKE_CUDA_HOST_COMPILER=/usr/bin/g++-15`), the same
+  GGUFs, oxide-lab's files and the HF speech checkpoints. `BenchTests.Conv1dForms` (`SHARPLIGHT_BENCH=1`, twice: default and
+  `SHARPLIGHT_CONV1D_GEMM_MIN_ROWS=0`) times the GEMM and direct Conv1d forms on the speech / codec shapes.
+
+- Canary GGUF (#943, `CanaryGgufMapping`, `CanaryGgufParityTests`): transcribe.cpp's `canary` files share the FastConformer encoder / front-end mapping
+  with `ParakeetGgufMapping` (its `internal static` helpers). The Mac mini has `~/models/speech-gguf/canary-{1b-v2-{F16,Q8_0},1b-flash-Q8_0,180m-flash-Q8_0}.gguf`
+  and `~/models/audio/librispeech-1272-128104-0004.wav` (from hf-internal-testing/librispeech_asr_dummy); `transcribe-cli --backend cpu -l en` gives the reference
+  text. NeMo's decoder position table (the GGUF's) interleaves sin / cos, transformers' concatenates them: both right, transformers' conversion permutes
+  the decoder's hidden channels to [even | odd] (#974). Never mix the two layouts. NeMo reference: venv `~/venvs/nemo` on fedora-ws (nemo_toolkit 3.0, torch CPU),
+  `~/models/nemo/canary-1b-v2.nemo`; call `model.eval()` again after `transcribe()`, which leaves the modules in training mode (dropout).
+
+- Pocket TTS (#16, docs/model-support.md 12.4): `kyutai/pocket-tts-without-voice-cloning` (public; the gated `kyutai/pocket-tts` 403s for our token) in
+  `~/models/tts/pocket-tts` on 68a2a82ba96a, references `tools/make_pocket_tts_reference.py` (TextToSpeech.Tests; venv `~/venvs/pockettts`: pocket-tts 4.0.1 + torch CPU,
+  run with `HF_HUB_DISABLE_IMPLICIT_TOKEN=1`), artifact `models/pocket-tts-ref-issue-16.tar.gz` (into `~/models/tts`). Voices are KV caches written into the step graph's
+  states through its `voice_k/v.{layer}` inputs (states belong to one compiled graph). A Mimi decoder slice needs ≥ 32 frames of context to equal a whole decode.
+  llama.cpp's GGUF pair (#737, `PocketTtsGgufTests`): `~/models/tts/pocket-tts-gguf` (HEAD bf062c6 `convert_hf_to_gguf.py --outtype f32 [--mmproj]` in `~/venvs/diffusers`,
+  `PYTHONPATH=gguf-py`) with `llamacpp-ref/` (`llama-tts --temp 0 -ctk f32 -ctv f32 -fa off`; an f16 KV cache alone moves temperature-0 audio by 0.5 relative RMS, so
+  compare frame counts, first frames and loudness, not whole waveforms); artifact `models/pocket-tts-gguf-issue-737.tar.gz` (into `~/models/tts`). Speech gen projectors share `clip` with vision mmprojs: `ClipGgufMapping.ForLayout` routes them,
+  `GgufImporter.FindCompanions` finds them beside the text GGUF (`s_genProjectors`; of several pairs in one folder, the projector name sharing the longest prefix).
+
+- Qwen3-TTS GGUF pair (#821, `Qwen3TtsGgufTests`, docs/model-support.md 12): `~/models/tts/qwen3-tts-gguf` (0.6B CustomVoice + Base, b12774 `convert_hf_to_gguf.py
+  --outtype f32 [--mmproj]`; the CustomVoice mmproj needs `tools/qwen3-tts-gguf/convert_qwen3tts_mmproj.py`, llama.cpp's converter expects a speaker encoder) with
+  `llamacpp-ref/` (README there: llama-tts codes logged by a local patch); artifact `models/qwen3-tts-gguf-issue-821.tar.gz` (into `~/models/tts`). llama-tts's qwen3tts
+  code predictor ignores `--temp` (samples at 1 from the top k): only `--top-k 1` is deterministic. Greedy 0.6B Qwen3-TTS without a built-in speaker settles into
+  near silence in both engines — compare codes, not audio. The text GGUF's text rows are already projected (`qwen3_tts.text_rows.weight`); the mmproj's `codec.*`
+  weights are split off into the codec source by `Qwen3TtsAdapter.Combine`.
+  The 1.7B pairs (#926, `qwen3-tts-1.7b-{customvoice,base,voicedesign}-f32.gguf` + `mmproj-…`, not in the artifact store: converting one takes ~1 min from the HF
+  release) are checked by `Qwen3TtsGgufTests` and `Qwen3TtsVariantTests`' `*-gguf` cases; references (qwen_tts 0.1.1 venv `~/venvs/qwentts` on fedora-blackwell):
+  artifact `refs/qwen3-tts-1.7b-refs-issue-926.tar.gz` (`qwen3-tts-ref-1.7b-customvoice`, `qwen3-tts-variants-ref/{design-1.7b,base-1.7b-clone}`; into `~/models/tts`).
+
+- Moshi / speech-to-speech (#21, docs/model-support.md section 45): kind `speech-to-speech`, `ISpeechConversation` (`MoshiImporter` → `MoshiAdapter` →
+  `MoshiConversation`). On 68a2a82ba96a: `~/models/s2s/moshiko-pytorch-bf16` (15 GB), `tiny-moshi` (`tools/make-tiny-moshi.py`) and their references
+  `moshiko-ref` / `tiny-moshi-ref` (`tests/Sharplight.TextToSpeech.Tests/tools/make_moshi_reference.py`; torch from `~/venvs/diffusers-cuda` with
+  `PYTHONPATH=~/venvs/moshi-pkgs NO_TORCH_COMPILE=1`, the moshi package installed there `--no-deps`); `MoshiTests` in Sharplight.TextToSpeech.Tests.
+  Mimi's encoder transformer looks 125 frames back: encode windows need ≥ 128 frames of context to give the streaming encoder's codes.
+  Conversations have no frame limit (#872): `decoder.attention.sliding_window` 3000 + `LlmModel.CreateUnboundedSession` (window-only ring layout; the session's
+  cache positions move back by one ring at the block table's end, `InferenceSession.WrapsCachePositions`, rotary positions go on). Long reference:
+  `tools/make_moshi_long_reference.py` (artifact `refs/tiny-moshi-long-ref-issue-872.tar.gz`, into `~/models/s2s`). fedora-blackwell has `~/models/s2s/` (moshiko,
+  tiny, refs) and the moshi package in `~/venvs/moshi-pkgs` (torch from `~/venvs/diffusers`). Streaming Mimi state: #955.
+  Kyutai's delayed-streams STT (#875, section 45.1): folders with the package's `config.json` (`MoshiConfig`) import through `MoshiImporter`; `dep_q` 0 gives a
+  `speech-recognition` model served by `MoshiSpeechRecognizer` (shared helpers in `MoshiStreams`). The Mac mini has `~/models/s2s/stt-1b-en_fr` + `stt-1b-en_fr-ref`
+  (`tools/make_moshi_stt_reference.py`, moshi package in `~/venvs/moshi-pkgs`, torch from `~/venvs/diffusers`) and `~/models/audio/jfk.wav`; `MoshiSttTests`; refs artifact `refs/moshi-stt-1b-ref-issue-875.tar.gz` (into `~/models/s2s`).
+  Kyutai TTS (#930, section 45.3): `model_type` `tts` folders give a `speech-synthesis` model (`MoshiTtsGraph` temporal step with cross-attention states, the depformer
+  graphs with weight schedule / low-rank / demuxed text, Mimi decoder) served by `MoshiSpeechSynthesizer` (`MoshiTtsMachine` = the package's state machine); voices are
+  kyutai/tts-voices files under the release's `voices/` (attachments `voices/<name>.f32`). Tiny model `tools/make-tiny-moshi-tts.py` → `~/models/s2s/tiny-moshi-tts`
+  (Mimi hard-linked from `stt-1b-en_fr`), reference `tools/make_moshi_tts_reference.py` → `tiny-moshi-tts-ref`; `MoshiTtsTests` (`SHARPLIGHT_MOSHI_TTS` / `_REF`).
+  Real CFG / audio-prefix voices / voice files by path (#1042, section 45.3.1, `MoshiTtsGuidanceTests`): models without a cross condition (tts-0.75b-en-public) get the Mimi
+  encoder and take a recording as prefix (`ReferenceAudio`, WAV path in `Voice`, `VoiceProfile` `codes`); without a `cfg` condition guidance is real CFG on a second compiled
+  temporal step. Tiny `tiny-moshi-tts-public` / `-nocfg` + refs: artifact `models/tiny-moshi-tts-guidance-issue-1042.tar.gz`; 9031898e6dc8 has the venv `~/venvs/moshi`
+  (torch CPU + moshi 0.2.13) and `~/models/s2s/tts-0.75b-en-public`. The reference script needs `n_q` = the model's (it passes config `n_q`).
+  Studio's *Converse* page (#871, `ConversePageViewModel`): live mic streaming through `IAudioRecorder.StartStream` (`CaptureStream`), fakes
+  `FakeSpeechConversation` / `FakeAudioStream`; `ConversePageRealTests` runs `~/models/s2s/tiny-moshi` (a stream ends up to one frame before `RespondAsync`'s reply).

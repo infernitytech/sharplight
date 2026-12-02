@@ -390,6 +390,24 @@ the next step then is an A/B of `SHARPLIGHT_VK_PIPELINE_CACHE=store` against `me
   - **Headroom:** the row-invariance part is the one near the limit (4800). Before it grows past about 5500 pipelines ("vulkan-pipelines"
     notice), split it by test method.
 
+## Disk space on the fleet Mac (#1048)
+
+The fleet's Mac mini has a 228 GB data volume shared by every workspace slot, and it filled up twice in one day: once with
+117 GB of Metal `com.apple.gpuarchiver` work dirs (fixed for the CLI in #683), once with 28 GB of them left by test processes,
+plus ~10 GB of issue scratch in `/tmp` and 11 GB of `.slm` copies in `~/scratch`. `tools/infra/disk-guard.sh` keeps it in check:
+
+| When | What it deletes (only entries no process holds open, owned by the user) |
+|---|---|
+| every run (20 min) | `$(getconf DARWIN_USER_CACHE_DIR)[<bundle id>/]com.apple.gpuarchiver/*`, `archive-*.metallib` in the Sharplight cache, test temp entries in `$TMPDIR` and `/tmp` (`sl-*`, `sharplight-*`, `studio-*`, `*-tests`, `*.slm`, `*.gguf`, GUID names, ...), all older than 2 h; issue scratch (`i123`, `rv123-x`, `*-issue-N.tar.gz` in `~/scratch` and `/tmp`) older than 24 h |
+| below 40 GB free | bin/obj (beside a project file) older than a day in workspace slots without a running process; issue scratch older than 6 h; then whole model entries of `~/models/<category>/` and `~/.cache/huggingface/hub/models--*`, least recently accessed first, never idle less than 3 days, never in the keep list |
+| below 15 GB free | nothing more: a warning on stderr, in `~/Library/Logs/sharplight-disk-guard/warning` and through `DISK_GUARD_NOTIFY_CMD` |
+
+Install or update it with `tools/infra/disk-guard-install.sh` (a LaunchAgent in `~/Library/LaunchAgents`, no sudo; `--uninstall`
+removes it). `disk-guard.sh --dry-run` only logs what it would delete. Thresholds and paths are environment variables listed
+in the script's header. Every deletion is logged with its size in `~/Library/Logs/sharplight-disk-guard/deleted.log`, and
+`status` there holds the last run's free space. The keep list `~/.config/sharplight/disk-guard-keep.txt` holds one path or
+glob per line; keeping a file keeps its model folder. On Linux the script runs from cron.
+
 ## Vulkan through MoltenVK
 
 macOS has no system Vulkan driver. MoltenVK is a Vulkan implementation layered on Metal (it translates SPIR-V to the Metal
@@ -891,12 +909,12 @@ branch `macos/metal-r1`, round 2 (split-K `gemm_sg`, 8x8 flash attention, `int_d
   barriers), `SHARPLIGHT_MTL_FAST_MATH=1`, `SHARPLIGHT_MTL_TRACE=1`, `SHARPLIGHT_MTL_PROFILE=1` (one command buffer per launch,
   per-kernel GPU times in `--bench`), `SHARPLIGHT_MTL_DUMP_SOURCE=dir`, `SHARPLIGHT_MTL_ARCHIVE_STORE=0` (#655: no binary archive
   in the artifact store), `SHARPLIGHT_MTL_SLANG_KEEP_LOCALS=0` (#827: Slang may then fold groupshared loads past barriers).
-- **Decode matvec layout per GPU family** (#1051, benchmarks §330, `MetalMatvecTuning`): single decode rows run the split-K `matvec_sk`;
+- **Decode matvec layout per GPU family** (#1051, benchmarks §332, `MetalMatvecTuning`): single decode rows run the split-K `matvec_sk`;
   Apple10 (M5 / M6) takes Q4_0 half-block steps and 8 SIMD-groups per row from K = 2048 (Gemma 4 12B QAT 18.8 → 19.5 tok/s on the M6),
   Apple7-9 the layout of before until measured. Switches for measuring other layouts without a rebuild: `SHARPLIGHT_MTL_MV_NR=q4_0|all`
   (llama.cpp's mul_mv layout, `matvec_nr`; `_NR_R0` / `_NR_SG` its rows per SIMD-group / SIMD-groups; breaks bit-equality of speculative
   verification with plain decoding), `SHARPLIGHT_MTL_MV_SK_SG=1|2|4|8`, `SHARPLIGHT_MTL_MV_Q4_HALF=1|0`, `SHARPLIGHT_MTL_MV_MACROS=NAME=v,...`,
-  `SHARPLIGHT_MTL_MV_FAMILY=n` (another family's defaults); `bench/results/s330/matvec-ab.sh` runs them interleaved.
+  `SHARPLIGHT_MTL_MV_FAMILY=n` (another family's defaults); `bench/results/s332/matvec-ab.sh` runs them interleaved.
 - **Asynchronous submission (#624; the default since #683, `SHARPLIGHT_MTL_ASYNC=0` turns it off).** On the Mac mini (M6) both modes
   decode at the same speed in warm, interleaved runs (Llama-3.1-8B Q4_K_M 28.2-28.5 vs 27.4-28.6 tok/s, Gemma 4 12B and Qwen3-0.6B within
   1 %; benchmarks.md §297): the M6's host gap is 0.2-0.4 ms per step. It is the default because it costs nothing there, hides the host

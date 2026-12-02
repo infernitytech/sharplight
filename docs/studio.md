@@ -559,8 +559,11 @@ compilation-cache options), *Engine* (load defaults, residency, device features)
   differ slightly.
 
 - **Coding tools** (#1003): points command-line coding agents at a model in Studio, for first steps with local models without
-  editing their settings by hand. Pick the model (the loaded text generation models are offered; any id the server answers works,
-  e.g. a library model with on-demand loading), then *Use Studio* on a tool; the server is started when it is stopped. Connecting
+  editing their settings by hand. Pick the model from the dropdown (#1066): it offers only resident (loaded or
+  sleeping) text generation models whose chat template renders tools and that are loaded with a context of at least
+  32,768 tokens (`CodingTool.MinimumContextLength`; Claude Code's prompt alone is about 20,000 tokens). A note under it names the
+  loaded models it leaves out and why (no tool calls, context too short: reload with a longer context); a saved model that is not
+  resident is kept but not connected. Then *Use Studio* on a tool; the server is started when it is stopped. Connecting
   again (*Update*) applies a changed model, address or key. Start a new session of the tool afterwards.
 
   | Tool | File edited | What is set |

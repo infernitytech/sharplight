@@ -4,7 +4,7 @@ namespace Sharplight.AspNetCore;
 
 /// <summary>
 /// Settings of the HTTP server (see <see cref="SharplightServerExtensions"/>): which APIs are exposed, authentication, CORS,
-/// request limits and default sampling. Configure through the callback of <c>AddSharplight</c>.
+/// request limits and default sampling. Configure through the callback of <c>AddSharplightServer</c>.
 /// </summary>
 public sealed class SharplightServerOptions
 {

@@ -12,13 +12,13 @@ public sealed class ChatModelOptions
     /// <summary>
     /// Paged KV cache shared by the slots, in tokens. With paging, admission is bounded by free cache blocks rather than slots, so
     /// <see cref="Slots"/> can exceed what fixed per-slot contexts would fit, and prompts share cached blocks by content (prefix
-    /// caching). Null (the default): paged with every slot's full context (<see cref="LlmModel.DefaultKvCacheTokens"/>) where the
+    /// caching). Null (the default): paged with every slot's full context (<c>DefaultKvCacheTokens</c>) where the
     /// devices run the paged kernels, shrunk to fit when the model host has to load the model into less memory than it needs;
     /// 0: the contiguous per-slot cache.
     /// </summary>
     public long? KvCacheTokens { get; set; }
     /// <summary>
-    /// Recurrent-state snapshots of a paged cache for prefix caching of models with recurrent state (null: <see cref="LlmModel.DefaultStateSnapshots"/>,
+    /// Recurrent-state snapshots of a paged cache for prefix caching of models with recurrent state (null: <c>DefaultStateSnapshots</c>,
     /// 0: none). Each costs one slot's recurrent state.
     /// </summary>
     public int? KvStateSnapshots { get; set; }
