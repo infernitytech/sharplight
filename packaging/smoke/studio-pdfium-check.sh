@@ -19,6 +19,14 @@ publish="${2:?publish directory required}"
 out="${3:?velopack output directory required}"
 version="${4:?version required}"
 
+# Absolute paths: the AppImage step runs from a scratch directory, and studio.yml passes the output directory relative to the checkout
+# (#782: `artifacts/studio/...AppImage` was not found from there, exit 127 without an annotation).
+absolute() {
+    if [ -d "$1" ]; then (cd "$1" && pwd); else echo "$1"; fi
+}
+publish="$(absolute "$publish")"
+out="$(absolute "$out")"
+
 case "$rid" in
     win-*) lib=pdfium.dll; exe=sharplight-studio.exe ;;
     osx-*) lib=libpdfium.dylib; exe=sharplight-studio ;;
@@ -31,18 +39,22 @@ scratch="$(mktemp -d)"
 trap 'rm -rf "$scratch"' EXIT
 failed=0
 
+# A command that ends the script (set -e) gets an annotation of its own; check-run annotations are what the public mirror shows without a token.
+trap 'status=$?; echo "::error title=PDFium ($rid)::line $LINENO: \`$BASH_COMMAND\` exited with $status"' ERR
+
 fail() {
     echo "::error title=PDFium ($rid)::$*"
     failed=1
 }
 
-# Runs `<exe> --pdf-check`; its line is the result.
+# Runs `<exe> --pdf-check`; its line is the result, also as a notice (readable from the public mirror's annotations, #782).
 run_check() {
     local what="$1"
     shift
     local line
     if line="$("$@" --pdf-check 2>&1)"; then
         echo "$what: $line"
+        echo "::notice title=PDFium ($rid)::$what: $line"
     else
         fail "$what: --pdf-check failed: $line"
     fi
@@ -145,7 +157,7 @@ case "$rid" in
                 # The bundle as shipped: what matters is that dyld loads the library under the signature it has (the --pdf-check run below);
                 # a bundle that does not verify as a whole is reported, not failed here.
                 if verify="$(codesign --verify --deep --strict "$app" 2>&1)"; then
-                    echo "app: codesign --verify --deep --strict passed"
+                    echo "::notice title=PDFium ($rid)::app: codesign --verify --deep --strict passed"
                 else
                     echo "::warning title=PDFium ($rid)::codesign --verify --deep --strict of $(basename "$app") failed: $verify"
                 fi
