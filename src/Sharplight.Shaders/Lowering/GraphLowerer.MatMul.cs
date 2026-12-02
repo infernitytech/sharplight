@@ -747,6 +747,17 @@ public sealed partial class GraphLowerer
         bool skinny = UseSkinnyGemm(plan) && wideMmaRows == MatvecMaxRows;
         long skinnyMin = intDot ? IntDotSkinnyMinRows(plan.W, plan.K, plan.N) : SkinnyMinRowsFor(plan.W.Type, plan.K, dual: false, epilogue is not null);
         bool skinnyHere = skinny && SkinnyMaxRowsFor(plan.N, plan.W) >= skinnyMin;
+        // A split weight's product planned in its columns (#759) on a path not known to store through Y_STRIDE: computed densely and
+        // copied into the columns below, as the concatenation would have.
+        TensorRef? columns = null;
+        if (_columnSlices.Contains(n.Output) && epilogue is null && !ColumnStoresHonoured(plan, mmq, fp8Gemm, fp4Gemm, library))
+        {
+            columns = plan.Y;
+            var dense = Temp(DataType.F32, columns.Shape, columns.Symbol);
+            _refs[n.Output] = dense;
+            plan = WithDenseOutput(plan, dense);
+        }
+
         // One f16 copy of x for every f16 tensor-core launch of this matmul (skinny GEMM, gemm_cm2), emitted under the outer
         // condition so that the matmuls reading the same rows (Q/K/V, gate/up, ...) share it.
         var half = SharedHalfActivations(plan, intDot, skinny && !intDot, epilogue is not null, mmq ? MmqMinRowsFor(plan.W.Type, plan.N, plan.K) : fp8Gemm ? Fp8GemmMinRows(plan.W.Type, plan.N, plan.K) : fp4Gemm ? NativeFp4MinRows : null);
@@ -764,7 +775,7 @@ public sealed partial class GraphLowerer
             else
             {
                 EmitIntDotMatvec(MatMulLabel(plan), [n], n.Inputs[0], plan.X, plan.XStride, plan.RowsPerLead, [plan.W], plan.Y, plan.N, plan.K,
-                    macros => Lib("mmvq.slang", "mmvq", macros));
+                    macros => Lib("mmvq.slang", "mmvq", macros), yStride: long.Parse(plan.Macros["Y_STRIDE"], CultureInfo.InvariantCulture));
             }
 
             _launchCondition = b => (outer?.Invoke(b) ?? true) && outsideIntDot(b);
@@ -857,6 +868,13 @@ public sealed partial class GraphLowerer
 
         var reduced = EmitMatMulLaunches(plan, half, epilogueCode, multiBias);
         _launchCondition = outer;
+        if (columns is not null)
+        {
+            var dense = plan.Y;
+            _refs[n.Output] = columns;
+            EmitCopy(dense, columns, $"matmul {n.Output.Name} →columns", [n]);
+        }
+
         if (epilogue is not null && epilogueCode is null)
         {
             LowerSeparateEpilogue(n, epilogue, b => (outer?.Invoke(b) ?? true) && !(nativeBias && plan.RowCount(b) >= NativeBiasGemmMinRows) && !intDotEpilogue(b)
@@ -1154,7 +1172,9 @@ public sealed partial class GraphLowerer
         x = PrepareMatMulInput(x, "matmul", out long xStride, out long rowsPerLead);
         var y = Produce(n.Output);
         int format = WeightFormat(w.Type) ?? throw new NotSupportedException($"MatMul weight type {w.Type}");
-        var macros = AlignMatMulLoads(Macros(("WFMT", format), ("K", K), ("N", N), ("X_STRIDE", xStride), ("Y_STRIDE", N), ("ROW_BYTES", w.Type.ByteSize(K) + "ull")), w.Type);
+        // A split weight's product in its columns of the concatenation stores rows of the concatenation's width (#759).
+        var macros = AlignMatMulLoads(Macros(("WFMT", format), ("K", K), ("N", N), ("X_STRIDE", xStride), ("Y_STRIDE", OutputRowStride(n, y, N)),
+            ("ROW_BYTES", w.Type.ByteSize(K) + "ull")), w.Type);
 
         bool coop = CoopUsable(n, w.Type, K);
         if (coop && w.Type == DataType.F32 && SmallCoopGrid(N, K, (x.Symbol is null ? x.Shape[0] : _opt.Compile.Bound(x.Symbol)) * rowsPerLead))
@@ -1455,6 +1475,9 @@ public sealed partial class GraphLowerer
         var scratch = SplitScratch(scratchBytes);
         var partial = new TensorRef(scratch, 0, DataType.F32, [scratchBytes / 4], [1], null);
         var splitMacros = (int split) => new Dictionary<string, string>(WithoutSplit(p.Macros)) { ["SPLITK"] = split.ToString(CultureInfo.InvariantCulture) };
+        // The partial slices are dense rows of N (splitk_reduce reads them so); only the reduction stores rows of Y_STRIDE (a split weight's
+        // product in its columns of the concatenation, #759).
+        var partialMacros = (Dictionary<string, string> macros) => new Dictionary<string, string>(macros) { ["Y_STRIDE"] = N.ToString(CultureInfo.InvariantCulture) };
         // A member of a multi-output group (q / k / v) leaves the batches its group's GEMM serves to it.
         var notDense = OutsideMultiGemmDense(p.Node);
         Func<Bindings, bool> notMulti = notDense;
@@ -1492,13 +1515,14 @@ public sealed partial class GraphLowerer
 
         var partialVariants = tiledSplits.Select(ts => p.WorkgroupMatrix
             ? new KernelVariant(b => p.RowCount(b) > MatvecMaxRows && p.Split(b) == ts.Split,
-                Lib("matmul.slang", "gemm_nv2", splitMacros(ts.Split)),
+                Lib("matmul.slang", "gemm_nv2", partialMacros(splitMacros(ts.Split))),
                 b => new Grid(Grid.Div(N, NvTileColumns), Grid.Div(p.RowCount(b), NvTileTokens), (uint)ts.Split))
             : new KernelVariant(b => p.RowCount(b) > MatvecMaxRows && p.Split(b) == ts.Split && Gemm2TileRowsFor(p.RowCount(b), SplitHalfColumns(p)) == ts.TileRows
                                      && notMulti(b),
                 Lib("matmul.slang", "gemm_cm2", new Dictionary<string, string>(Gemm2Macros(p.Macros, ts.TileRows, ts.Split))
                 {
                     ["SPLITK"] = ts.Split.ToString(CultureInfo.InvariantCulture),
+                    ["Y_STRIDE"] = N.ToString(CultureInfo.InvariantCulture),
                 }),
                 b => Gemm2Grid(p, b, (uint)ts.Split)));
         KernelArg[] scaleArgs = p.WeightScales is { } weightScales ? [Pointer(weightScales)] : [];

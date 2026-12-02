@@ -69,7 +69,10 @@ row set, the group's own launch, a materialized repeat).
   a `Gather` table into row ranges with the ids moved and clamped per range and each id's rows picked by `Where`. Pieces are zero-copy row
   slices (quantized blocks stay whole), on multiples of 256 rows where they fit, at most 64 per weight; the planner places and counts
   them like any weight. Lookups are bit for bit the unsplit ones, products too on llvmpipe (other drivers may pick another GEMM for the
-  narrower pieces). #758 added the other large weight users:
+  narrower pieces). The products' matvecs / GEMMs store their columns straight into the concatenation (row stride the full width, #759),
+  so a split LM head costs no extra copy of its [T, V] output; GEMMs not built for such strided stores (int8 / fp8 / library GEMMs, the
+  split-f16 and 8x8 subgroup-matrix GEMMs) compute a piece densely and copy it into its columns (`SHARPLIGHT_NO_SPLIT_PRODUCTS_IN_PLACE=1`
+  restores the concatenation's copy). #758 added the other large weight users:
   - `MatMulId` expert banks [E, N, K] by output rows of every expert (#768): pieces [E, rows, K] (each gathers its rows of every
     expert, a strided copy rather than a zero-copy slice) whose products read the router's ids unchanged and are concatenated like
     `MatMul`, so each piece computes only its rows of the selected experts (no extra arithmetic) and sparse expert compilations
