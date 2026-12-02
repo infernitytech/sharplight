@@ -20,6 +20,9 @@ note "device: $(adb shell getprop ro.product.model | tr -d '\r'), Android $(adb 
 # What the shell user may read of the CPU topology (CpuTopology: capacities, frequencies, caches).
 note "sysfs: cpu0 cpu_capacity $(adb shell 'cat /sys/devices/system/cpu/cpu0/cpu_capacity 2>&1' | tr -d '\r'), cpuinfo_max_freq $(adb shell 'cat /sys/devices/system/cpu/cpu0/cpufreq/cpuinfo_max_freq 2>&1' | tr -d '\r'), L3 $(adb shell 'cat /sys/devices/system/cpu/cpu0/cache/index3/size 2>&1' | tr -d '\r')"
 
+# The virtual CPU's x86-64-v3 sets (the linux-bionic-x64 build needs v2 only since #797) and the memory the shell user's process sees.
+note "cpu: $(adb shell 'grep -m1 "model name" /proc/cpuinfo' | tr -d '\r' | sed 's/.*: //'), v3 flags present: $(adb shell 'grep -m1 "^flags" /proc/cpuinfo' | tr -d '\r' | tr ' ' '\n' | grep -xE 'avx|avx2|fma|f16c|bmi1|bmi2|movbe|abm|avx512f' | tr '\n' ' '); $(adb shell 'grep -E "^(MemTotal|MemAvailable)" /proc/meminfo' | tr -d '\r' | tr -s ' ' | tr '\n' ' '); cgroup $(adb shell 'cat /proc/self/cgroup 2>&1 | head -3' | tr -d '\r' | tr '\n' ' ')"
+
 model_args=()
 adb push "$MODEL" "$dir/model.gguf" > /dev/null
 model_args+=(--llm "$dir/model.gguf")

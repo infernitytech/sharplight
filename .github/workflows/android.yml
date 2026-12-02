@@ -186,7 +186,7 @@ jobs:
           tools/aot-check/ci-step.sh "$RID check (container)" \
             tools/android-check/bionic-run.sh "$RUNNER_TEMP/dist/android-check-$RID" "$RUNNER_TEMP/out/android.json" "${models[@]}"
           # The desktop runtime of the same runner at the Android run's CPU tier.
-          export SHARPLIGHT_CPU_ISA="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["capabilities"]["isa"])' "$RUNNER_TEMP/out/android.json")"
+          source tools/android-check/desktop-tier.sh "$RUNNER_TEMP/out/android.json"
           tools/aot-check/ci-step.sh "$RID check (desktop)" \
             dotnet run --project tools/android-check/Sharplight.AndroidCheck -c Release -- "$RUNNER_TEMP/out/desktop.json" "${models[@]}"
           python3 -I tools/android-check/compare.py "$RUNNER_TEMP/out/android.json" "$RUNNER_TEMP/out/desktop.json" "$RID container"
@@ -215,10 +215,11 @@ jobs:
           tools/aot-check/ci-step.sh "sample android dependencies" dotnet build samples/android/Sharplight.AndroidSample -t:InstallAndroidDependencies \
             -p:AndroidSdkDirectory="$ANDROID_HOME" -p:JavaSdkDirectory="$JAVA_HOME" -p:AcceptAndroidSDKLicenses=True
 
-      # Release, signed with the SDK's debug key (a sample, not a store build); fails on warnings like the libraries.
+      # Release, signed with the SDK's debug key (a sample, not a store build). The sample's own warnings (compiler, trimming) are errors
+      # through its csproj; a global -warnaserror would also fail on the engine libraries' nullable / cref warnings (#797).
       - name: Publish the APK
         run: |
-          tools/aot-check/ci-step.sh "sample publish" dotnet publish samples/android/Sharplight.AndroidSample -c Release -warnaserror \
+          tools/aot-check/ci-step.sh "sample publish" dotnet publish samples/android/Sharplight.AndroidSample -c Release \
             -p:AndroidSdkDirectory="$ANDROID_HOME" -p:JavaSdkDirectory="$JAVA_HOME" -o "$RUNNER_TEMP/apk"
           cp "$RUNNER_TEMP/apk/dev.sharplight.sample-Signed.apk" "$RUNNER_TEMP/sharplight-sample.apk"
           echo "::notice title=android-check sample apk::$(du -h "$RUNNER_TEMP/sharplight-sample.apk" | cut -f1) $(unzip -l "$RUNNER_TEMP/sharplight-sample.apk" | grep -oE 'lib/[^/]+/libcoreclr.so' | tr '\n' ' ')"
@@ -301,6 +302,8 @@ jobs:
           arch: x86_64
           target: google_apis
           disable-animations: true
+          # The image's default 2 GB left SmolLM2 (0.31 GiB) no room once (run 46830241643, #797).
+          ram-size: 4096M
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
           # One command per line; the runner stops at the first failing one. The sample app runs first: the C API steps fail more
           # often while their CI is young, and the app's result would be lost behind them.
@@ -312,7 +315,7 @@ jobs:
         if: ${{ !cancelled() }}
         run: |
           [[ -f "$RUNNER_TEMP/out/android.json" ]] || { echo "::error title=android-check emulator::no result of the emulator run"; exit 1; }
-          export SHARPLIGHT_CPU_ISA="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["capabilities"]["isa"])' "$RUNNER_TEMP/out/android.json")"
+          source tools/android-check/desktop-tier.sh "$RUNNER_TEMP/out/android.json"
           dotnet run --project tools/android-check/Sharplight.AndroidCheck -c Release -- "$RUNNER_TEMP/out/desktop.json" \
             --llm "$RUNNER_TEMP/models/model.gguf" --onnx "$RUNNER_TEMP/models/mnist-12.onnx" --onnx "$RUNNER_TEMP/models/squeezenet1.1-7.onnx"
           python3 -I tools/android-check/compare.py "$RUNNER_TEMP/out/android.json" "$RUNNER_TEMP/out/desktop.json" "emulator x86_64"

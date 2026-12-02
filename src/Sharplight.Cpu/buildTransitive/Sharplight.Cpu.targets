@@ -6,9 +6,12 @@
     at run time. Opt out with IlcInstructionSet=x86-64-v2, or go further with x86-64-v4 (AVX-512) or native (the build host).
     It is set in a target because the runtime identifier may be inferred after this file is read. macOS stays at the default (Rosetta).
     Arm64 needs nothing (#707): at ILC's default (armv8.0; apple-m1 on osx-arm64) Dp / Rdm are run-time checks with the sdot code compiled.
+    Android x86-64 (linux-bionic-x64) stays at the default too (#797): the Android x86_64 ABI guarantees x86-64-v2 only (SSE4.2, POPCNT),
+    and the emulator's virtual CPU on GitHub's runners lacks the v3 sets ("The current CPU is missing one or more of the required
+    instruction sets"); its users are emulators and Chromebooks, whose low-end Atom / Celeron cores often have no AVX2 either.
   -->
   <Target Name="SetSharplightIlcInstructionSet" BeforeTargets="WriteIlcRspFileForCompilation"
-          Condition="'$(IlcInstructionSet)' == '' And $(RuntimeIdentifier.EndsWith('-x64')) And ($(RuntimeIdentifier.StartsWith('linux')) Or $(RuntimeIdentifier.StartsWith('win')))">
+          Condition="'$(IlcInstructionSet)' == '' And $(RuntimeIdentifier.EndsWith('-x64')) And (($(RuntimeIdentifier.StartsWith('linux')) And !$(RuntimeIdentifier.StartsWith('linux-bionic'))) Or $(RuntimeIdentifier.StartsWith('win')))">
     <PropertyGroup>
       <IlcInstructionSet>x86-64-v3</IlcInstructionSet>
     </PropertyGroup>
