@@ -118,6 +118,13 @@ public static class WellKnown
     public const string LookaheadSymbol = "A";
 
     /// <summary>
+    /// Symbol of a step's kernel form in programs compiled with <see cref="Runtime.CompileOptions.RowInvariantRows"/> (#794): 1 for a
+    /// speculative verification step, whose rows take the row-invariant kernels, 0 for any other step (prompt chunks, plain decode
+    /// rows), which takes the kernels a compile without row-invariant rows makes. Unbound, it counts as 1 (bound 1).
+    /// </summary>
+    public const string RowInvariantStepSymbol = "row_invariant";
+
+    /// <summary>
     /// Packed-sequence graph that turns a batch of sequences into one vector each (embedding models): inputs token ids [T],
     /// positions [T, 1] (each sequence starting at 0), optional token types [T], <see cref="InputRole.RowSpans"/> and
     /// <see cref="InputRole.SequenceSpans"/> [B, 2]; output <see cref="EmbeddingsOutput"/> [B, H] (pooled as the model's
