@@ -3962,6 +3962,12 @@ Design notes:
     the release VAE's encodings of 8 photos and 8 colour fields (tools/fit-cogvideox-latent-rgb.py; 0.083 RMS error on targets of 0.53 RMS in
     [−1, 1]), divided by the VAE's scaling factor (2B 1.15258426, 5B 0.7). Before, no video model described latent colours, so Studio showed no
     previews for any of them.
+  - Previews of the other video families (#837): ComfyUI's latent RGB factors and biases (comfy/latent_formats.py `Wan21`, `Wan22` (48
+    channels), `HunyuanVideo`, `LTXV` (128), `Mochi`; `VideoLatentRgbFactors`) on the Wan / HunyuanVideo / LTX-Video / Mochi adapters' VAE
+    configs. ComfyUI applies them after its `process_in` ((x − mean) / std for Wan and Mochi, x · 0.476986 for HunyuanVideo, LTX's VAE
+    normalizes itself), which is the model space the sampler steps on here, so they are used unchanged. They are given only when the VAE has
+    the release's channel count (Wan 2.2 A14B: the Wan 2.1 VAE's 16); an importer can override them with `<arch>.vae.latent_rgb_factors`.
+    The tiny pipelines' VAEs have fewer channels (except Mochi's 12), so `VideoPreviewTests` passes them its own factors.
   - Spatial decode tiles (`VideoGenerationOptions.TiledDecode`, CLI `--tiled-decode`): diffusers' `enable_tiling()` for the streamed decoder: tiles
     of half the VAE's sample size (30 × 45 latent pixels at 720 × 480, strides 25 / 36, blends 40 / 72 pixels), each streamed over all chunks with
     its own caches and graphs rebuilt per tile size (adapter dimension `VideoDiffusionGraphs.DecodeTileDimension`: only the VAE graphs at the
