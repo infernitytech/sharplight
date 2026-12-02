@@ -320,6 +320,7 @@
                     "tiny-vae",
                     "controlnet",
                     "text-recognizer",
+                    "audio",
                     "text-line-orientation"
                   ]
                 },

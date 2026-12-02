@@ -44,7 +44,8 @@ internal sealed class SpirvCodeGenerator
     internal static string MissingCompilerHint { get; } =
         "Without a kernel compiler the Vulkan provider runs only precompiled kernels: precompile the model for this GPU's class, e.g. " +
         $"`sharplight-convert precompile <model>.slm --profile vulkan:{string.Join("|", VulkanMobileProfiles.All.Select(c => c.Id))}` " +
-        "(or a profile exported from the device), and load the .slm; GGUF, ONNX and Hugging Face files need the compiler.";
+        "(or a profile exported from the device) with the context length and slots it is loaded with (--ctx, --slots: kernels depend on them), " +
+        "and load the .slm; GGUF, ONNX and Hugging Face files need the compiler.";
 
     /// <summary>The Slang profile of every kernel (<c>spirv_1_6</c>).</summary>
     public static string CodeTarget => SlangCompiler.TargetProfile(ShaderTarget.SpirV);

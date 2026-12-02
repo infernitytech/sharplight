@@ -33,7 +33,7 @@ public sealed class LlmChatModelLoader(ModelLoader loader, string name, string p
             var fp = EstimateFootprint(model, _chat, load.ContextLength, mtp);
             fp = fp with { ActivationBytes = fp.ActivationBytes * lanes };
             long headBytes = mtp ? fp.Total - EstimateFootprint(model, _chat, load.ContextLength, draftHead: false).Total : 0;
-            long visionBytes = media ? model.EstimateVisionFootprint().Total : 0;
+            long visionBytes = (TakesImages(model, _chat) ? model.EstimateVisionFootprint().Total : 0) + (TakesAudio(model, _chat) ? model.EstimateAudioFootprint().Total : 0);
             // The model is split over the pipeline devices in proportion to their weights (equal when unset).
             var devs = load.Devices;
             double sum = devs.Sum(d => d.Weight ?? 1);
@@ -98,8 +98,12 @@ public sealed class LlmChatModelLoader(ModelLoader loader, string name, string p
 
     private static bool UsesDraftHead(LlmModel model, ChatModelOptions chat) => chat.MtpDraftTokens > 0 && model.HasDraftHead;
 
-    private static bool TakesMedia(LlmModel model, ChatModelOptions chat)
+    private static bool TakesMedia(LlmModel model, ChatModelOptions chat) => TakesImages(model, chat) || TakesAudio(model, chat);
+
+    private static bool TakesImages(LlmModel model, ChatModelOptions chat)
         => chat.ImageInput && model.SupportsImages && model.SupportsMediaInput && model.Architectures.TryFindMultimodal(model.Definition.Architecture, out _);
+
+    private static bool TakesAudio(LlmModel model, ChatModelOptions chat) => chat.AudioInput && model.SupportsAudio;
 
     /// <summary>
     /// Scheduler lanes of the engine: <see cref="ChatModelOptions.MicroBatches"/> (at most one per slot), when 0 the automatic rule over the
@@ -185,7 +189,15 @@ public sealed class LlmChatModelLoader(ModelLoader loader, string name, string p
                 cancellationToken.ThrowIfCancellationRequested();
                 if (media && decoders[0].EmbeddingWidth > 0)
                 {
-                    model.CreateVisionEncoder().Dispose();
+                    if (TakesImages(model, owner._chat))
+                    {
+                        model.CreateVisionEncoder().Dispose();
+                    }
+
+                    if (TakesAudio(model, owner._chat))
+                    {
+                        model.CreateAudioPrompts().Dispose();
+                    }
                 }
             }
             finally
@@ -203,23 +215,28 @@ public sealed class LlmChatModelLoader(ModelLoader loader, string name, string p
         {
             var (speculator, options, decoders) = CreateDecoders(primaryLimit, cancellationToken);
             ImagePrompts? images = null;
+            AudioPrompts? audio = null;
             InferenceEngine? engine = null;
             try
             {
                 // The vision encoder before the engine starts its scheduler thread (which prepares the decode steps on the device).
                 cancellationToken.ThrowIfCancellationRequested();
-                images = media && decoders[0].EmbeddingWidth > 0 ? new ImagePrompts(model.CreateVisionEncoder(), model.Tokenizer, ownsEncoder: true) : null;
+                bool rows = media && decoders[0].EmbeddingWidth > 0;
+                images = rows && TakesImages(model, owner._chat) ? new ImagePrompts(model.CreateVisionEncoder(), model.Tokenizer, ownsEncoder: true) : null;
+                audio = rows && TakesAudio(model, owner._chat) ? model.CreateAudioPrompts() : null;
                 engine = new InferenceEngine(decoders, model.Tokenizer, options);
                 var serviceOptions = owner._chat.Service.Copy();
                 serviceOptions.ModelName = owner.ModelName;
-                var service = new ModelService(engine, model.ChatTemplate, serviceOptions, images);
+                var service = new ModelService(engine, model.ChatTemplate, serviceOptions, images, audio);
                 _consumed = true;   // the instance owns the model now
                 long head = speculator?.DeviceMemoryBytes ?? 0;
-                return new ChatModelInstance(model, engine, service, decoders.Sum(d => d.DeviceMemoryBytes) + head + (images?.DeviceMemoryBytes ?? 0), images: images);
+                return new ChatModelInstance(model, engine, service,
+                    decoders.Sum(d => d.DeviceMemoryBytes) + head + (images?.DeviceMemoryBytes ?? 0) + (audio?.DeviceMemoryBytes ?? 0), images: images, audio: audio);
             }
             catch
             {
                 images?.Dispose();
+                audio?.Dispose();
                 if (engine is null)
                 {
                     foreach (var d in decoders)

@@ -1,4 +1,3 @@
-using System.Globalization;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Sharplight.Architectures;
@@ -66,39 +65,18 @@ internal sealed partial class PpOcrRecHfMapping : IHfArchitectureMapping
         }
         else
         {
-            md[a + "backbone"] = "hgnet_v2";
-            foreach (var (key, property) in s_hgNetTables)
-            {
-                if (backbone.TryGetProperty(property, out var values))
-                {
-                    md[a + "backbone." + key] = string.Join(',', values.EnumerateArray().Select(v => v.ValueKind switch
-                    {
-                        JsonValueKind.True => "1",
-                        JsonValueKind.False => "0",
-                        _ => v.GetInt32().ToString(CultureInfo.InvariantCulture),
-                    }));
-                }
-            }
-
-            md[a + "backbone.stem_strides"] = PpOcrHfWeights.Strides(backbone, "stem_strides", "2,1,1,2,1");
-            md[a + "backbone.downsample_strides"] = PpOcrHfWeights.Strides(backbone, "stage_downsample_strides", "2,2,2,2");
+            PpOcrHfWeights.HgNetMetadata(backbone, a, md);
         }
 
         return md;
     }
-
-    private static readonly (string Key, string Property)[] s_hgNetTables =
-    [
-        ("stem_channels", "stem_channels"), ("stage_in_channels", "stage_in_channels"), ("stage_mid_channels", "stage_mid_channels"),
-        ("stage_out_channels", "stage_out_channels"), ("stage_blocks", "stage_num_blocks"), ("stage_layers", "stage_numb_of_layers"),
-        ("stage_downsample", "stage_downsample"), ("stage_light", "stage_light_block"), ("stage_kernels", "stage_kernel_size"),
-    ];
 
     /// <inheritdoc/>
     public IReadOnlyDictionary<string, WeightInfo> MapWeights(HfConfig c, IReadOnlyDictionary<string, SafetensorsTensor> tensors, HuggingFaceImportOptions options)
     {
         var weights = new PpOcrHfWeights(tensors, (float)(c.GetDouble("batch_norm_eps") ?? 1e-5));
         weights.LcNet("model.backbone.encoder.", "rec.backbone.", reverseStemChannels: false);
+        weights.HgNet("rec.backbone.", reverseStemChannels: false);
         foreach (var (name, _) in tensors)
         {
             if (weights.Consumed(name))
@@ -106,11 +84,7 @@ internal sealed partial class PpOcrRecHfMapping : IHfArchitectureMapping
                 continue;
             }
 
-            if (HgNetConv(name) is { } hg)
-            {
-                weights.FoldConv(hg.Conv, hg.Norm, hg.Canonical);
-            }
-            else if (Regex.Match(name, @"^head\.encoder\.conv_block\.(\d+)\.convolution\.weight$") is { Success: true } conv)
+            if (Regex.Match(name, @"^head\.encoder\.conv_block\.(\d+)\.convolution\.weight$") is { Success: true } conv)
             {
                 string path = $"head.encoder.conv_block.{conv.Groups[1].Value}";
                 weights.FoldConv(path + ".convolution", path + ".normalization", $"rec.svtr.conv.{conv.Groups[1].Value}");
@@ -142,37 +116,4 @@ internal sealed partial class PpOcrRecHfMapping : IHfArchitectureMapping
         ["mlp.fc1"] = "fc1",
         ["mlp.fc2"] = "fc2",
     };
-
-    // An HGNetV2 convolution weight of transformers' backbone: its batch norm and the canonical name (as HgNetV2Backbone reads it).
-    private static (string Conv, string Norm, string Canonical)? HgNetConv(string name)
-    {
-        if (!name.EndsWith(".convolution.weight", StringComparison.Ordinal))
-        {
-            return null;
-        }
-
-        string conv = name[..^".weight".Length];
-        string norm = conv[..^".convolution".Length] + ".normalization";
-        if (Regex.Match(name, @"^model\.backbone\.embedder\.(stem\w+)\.convolution\.weight$") is { Success: true } stem)
-        {
-            return (conv, norm, "rec.backbone.stem." + stem.Groups[1].Value);
-        }
-
-        if (Regex.Match(name, @"^model\.backbone\.encoder\.stages\.(\d+)\.downsample\.convolution\.weight$") is { Success: true } down)
-        {
-            return (conv, norm, $"rec.backbone.stages.{down.Groups[1].Value}.down");
-        }
-
-        if (Regex.Match(name, @"^model\.backbone\.encoder\.stages\.(\d+)\.blocks\.(\d+)\.layers\.(\d+)(\.conv[12])?\.convolution\.weight$") is { Success: true } layer)
-        {
-            return (conv, norm, $"rec.backbone.stages.{layer.Groups[1].Value}.{layer.Groups[2].Value}.layers.{layer.Groups[3].Value}{layer.Groups[4].Value}");
-        }
-
-        if (Regex.Match(name, @"^model\.backbone\.encoder\.stages\.(\d+)\.blocks\.(\d+)\.aggregation\.(\d+)\.convolution\.weight$") is { Success: true } agg)
-        {
-            return (conv, norm, $"rec.backbone.stages.{agg.Groups[1].Value}.{agg.Groups[2].Value}.agg.{agg.Groups[3].Value}");
-        }
-
-        return null;
-    }
 }

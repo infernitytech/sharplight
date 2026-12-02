@@ -56,6 +56,9 @@ internal sealed class MetalDeviceProperties
 
     public bool Metal4 { get; private init; }
 
+    /// <summary>Offers Metal 4 tensor operations on matrix units (<see cref="DeviceFeatures.MatrixTensorOps"/>, <see cref="MetalTensorOps"/>).</summary>
+    public bool TensorOps { get; private init; }
+
     /// <summary>Required capabilities the GPU lacks (the device is not listed when non-empty).</summary>
     public IReadOnlyList<string> MissingFeatures { get; private init; } = [];
 
@@ -80,6 +83,8 @@ internal sealed class MetalDeviceProperties
         ArgumentBuffersTier = MetalConstants.ArgumentBuffersTier2,
         // Metal 4 (MTLGPUFamilyMetal4) needs macOS 26 and an Apple7 or later GPU.
         Metal4 = osVersion.Major >= 26,
+        // The probe kernel cannot run for a GPU that is not present; Metal 4 on a family with matrix units is what decides it on a live one.
+        TensorOps = MetalTensorOps.Offered(family.Generation, osVersion.Major >= 26),
         KnownOsVersion = osVersion.ToString(),
     };
 
@@ -112,6 +117,7 @@ internal sealed class MetalDeviceProperties
         }
 
         var threads = ObjCRuntime.SendSize(device, Selectors.MaxThreadsPerThreadgroup);
+        bool metal4 = Supports(device, MetalConstants.FamilyMetal4);
         return new MetalDeviceProperties
         {
             Handle = device,
@@ -127,7 +133,8 @@ internal sealed class MetalDeviceProperties
             Metal3 = metal3,
             Mac2 = Supports(device, MetalConstants.FamilyMac2),
             ArgumentBuffersTier = argumentBuffers,
-            Metal4 = Supports(device, MetalConstants.FamilyMetal4),
+            Metal4 = metal4,
+            TensorOps = missing.Count == 0 && MetalTensorOps.Offered(apple, metal4) && MetalTensorOps.Probe(device),
             MissingFeatures = missing,
         };
     }
@@ -161,7 +168,8 @@ internal sealed class MetalDeviceProperties
     /// <summary>
     /// Device features with the neutral names of <see cref="DeviceFeatures"/>: half precision and SIMD-group operations exist on every
     /// GPU the provider lists, as is <see cref="DeviceFeatures.IntDot"/> (emulated); <c>simdgroup_matrix</c> is <see cref="DeviceFeatures.MatrixF16Small"/> (8x8 fragments, so the kernels
-    /// written for the 16x16 fragments of <see cref="DeviceFeatures.MatrixF16"/> keep their SIMT fallbacks).
+    /// written for the 16x16 fragments of <see cref="DeviceFeatures.MatrixF16"/> keep their SIMT fallbacks); Metal 4 tensor operations on
+    /// matrix units (GPU family 10 on) are <see cref="DeviceFeatures.MatrixTensorOps"/>.
     /// </summary>
     public IReadOnlySet<string> Features()
     {
@@ -172,6 +180,10 @@ internal sealed class MetalDeviceProperties
         {
             // simdgroup_matrix (8x8 f16 / f32 fragments): Apple7 (A14, M1) and later, and the Mac2 family.
             features.Add(DeviceFeatures.MatrixF16Small);
+            if (TensorOps)
+            {
+                features.Add(DeviceFeatures.MatrixTensorOps);
+            }
         }
 
         return features;
@@ -194,6 +206,7 @@ internal sealed class MetalDeviceProperties
             ["apple_family"] = AppleFamily.ToString(CultureInfo.InvariantCulture),
             ["metal3"] = Metal3.ToString(),
             ["metal4"] = Metal4.ToString(),
+            ["tensor_ops"] = TensorOps.ToString(),
             ["mac2"] = Mac2.ToString(),
             ["argument_buffers_tier"] = (ArgumentBuffersTier + 1).ToString(CultureInfo.InvariantCulture),
             ["unified_memory"] = UnifiedMemory.ToString(),
