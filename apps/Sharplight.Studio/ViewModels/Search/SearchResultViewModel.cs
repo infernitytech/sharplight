@@ -1,5 +1,6 @@
 using Sharplight.Studio.Converters;
 using Sharplight.Studio.Models;
+using Sharplight.Studio.Services.Documents;
 using Sharplight.Studio.Services.Imaging;
 using Sharplight.Studio.Services.Search;
 using CommunityToolkit.Mvvm.ComponentModel;
@@ -54,10 +55,10 @@ internal sealed partial class SearchResultViewModel : ObservableObject
     /// <summary>The similarity as a fraction for the bar (0 to 1).</summary>
     public double ScoreFraction => Math.Clamp(Hit.Score, 0, 1);
 
-    /// <summary>The hit is an image file (a page image found by a visual model).</summary>
-    public bool IsImage => ImageFiles.IsImage(Hit.File);
+    /// <summary>The hit is an image file or a rendered PDF page (a page image found by a visual model).</summary>
+    public bool IsImage => Hit.IsImage;
 
-    /// <summary>The image file's bytes for the thumbnail, or null until loaded (<see cref="LoadThumbnailAsync"/>) and for text passages.</summary>
+    /// <summary>The image file's bytes (a rendered PDF page as PNG) for the thumbnail, or null until loaded (<see cref="LoadThumbnailAsync"/>) and for text passages.</summary>
     [ObservableProperty]
     public partial byte[]? Thumbnail { get; private set; }
 
@@ -67,6 +68,19 @@ internal sealed partial class SearchResultViewModel : ObservableObject
     {
         if (!IsImage)
         {
+            return;
+        }
+
+        if (Hit.PageImage)
+        {
+            // Twice the list's width keeps the page sharp on high-density screens.
+            if (await Task.Run(() => PdfPageRenderer.TryRender(Hit.File, Hit.Page, 2 * ThumbnailWidth)).ConfigureAwait(false) is { } page)
+            {
+                byte[] png = ImageFiles.ToPng(page);
+                DecodedBitmaps.Prepare(png, ThumbnailWidth);
+                post(() => Thumbnail = png);
+            }
+
             return;
         }
 
