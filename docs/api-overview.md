@@ -416,6 +416,8 @@ Console.WriteLine($"{tags.Top!.Label}: {tags.Top.Score:P0}");
 graph (`MusicGenerationGraphs`). `IMusicGenerator.GenerateAsync` returns the audio and its seed, `GenerateCodesAsync` the codec codes (the delay pattern removed), and `GenerateStreamingAsync`
 updates with the generated code frames and pieces of audio while the codes are being generated (`AudioGenerationUpdate.Audio`: windowed codec decoding with context, so the pieces differ slightly
 from the one-shot audio at the borders), the last one with the result. `MusicGenerationOptions { Greedy = true }` is deterministic; otherwise top-k / top-p sampling with an optional seed.
+Melody models (MusicGen melody, `IMusicGenerator.AcceptsMelody`) also follow a reference melody: `MusicGenerationRequest.Melody` takes an `AudioBuffer` of any rate and channel
+count (its chroma conditions the decoder; other models reject it). Their decoder config has `conditioning` = `prepended` and their text encoder the extra graph `chroma_encode`.
 
 ```csharp
 using var generator = clients.Create<IMusicGenerator>(model);

@@ -42,6 +42,17 @@ internal static class MusicGenGraph
         return b.Build();
     }
 
+    /// <summary>Builds the chroma graph of melody models: the one-hot chroma rows projected into the decoder's width.</summary>
+    /// <param name="p">The hyper-parameters.</param>
+    /// <param name="weights">Finds a weight by name.</param>
+    public static ComputeGraph BuildChroma(MusicGenParameters p, Func<string, WeightInfo?> weights)
+    {
+        var b = new GraphBuilder(MusicGenerationGraphs.ChromaGraph, weights);
+        var chroma = b.Input(MusicGenerationGraphs.ChromaInput, InputRole.Other, DataType.F32, new Shape(Dim.Sym(WellKnown.TokenSymbol), p.ChromaBins));
+        b.Output(MusicGenerationGraphs.ConditionOutput, b.Linear(chroma, "chroma.projection.weight", "chroma.projection.bias"));
+        return b.Build();
+    }
+
     /// <summary>The cache states of the decoder's self-attention.</summary>
     /// <param name="p">The hyper-parameters.</param>
     /// <param name="options">Adapter options (KV cache type).</param>
@@ -64,7 +75,10 @@ internal static class MusicGenGraph
     /// <param name="p">The hyper-parameters.</param>
     /// <param name="weights">Finds a weight by name.</param>
     /// <param name="states">The cache states of <see cref="States"/>.</param>
-    /// <param name="conditioned">True for the graph with cross-attention, false for the unconditional branch (whose cross-attention output is zero).</param>
+    /// <param name="conditioned">
+    /// True for the graph with cross-attention, false for the unconditional branch (whose cross-attention output is zero). Melody models (<see cref="MusicGenParameters.Prepended"/>)
+    /// build the same graph for both: prefix rows instead of cross-attention.
+    /// </param>
     public static ComputeGraph BuildStep(MusicGenParameters p, Func<string, WeightInfo?> weights, StateDefinition[] states, bool conditioned)
     {
         var b = new GraphBuilder(conditioned ? MusicGenerationGraphs.StepGraph : MusicGenerationGraphs.UnconditionalStepGraph, weights);
@@ -77,6 +91,17 @@ internal static class MusicGenGraph
             var codes = b.Input(MusicGenerationGraphs.CodeInput(q), InputRole.TokenIds, DataType.I32, new Shape(rows));
             var embedded = b.Gather(b.Weight($"decoder.embedding.{q}.weight"), codes);
             x = q == 0 ? embedded : b.Add(x, embedded);
+        }
+
+        Value? lastRow = null;
+        if (p.Prepended)
+        {
+            // Melody models: the conditioning rows enter as a prefix pass (code scale 0), the steps as single rows (prefix 0, code scale 1).
+            var scaleCodes = b.Input(MusicGenerationGraphs.CodeScaleInput, InputRole.Other, DataType.F32, new Shape(rows, 1));
+            var prefix = b.Input(MusicGenerationGraphs.PrefixInput, InputRole.Other, DataType.F32, new Shape(rows, p.Hidden));
+            lastRow = b.Input(MusicGenerationGraphs.LastRowInput, InputRole.Other, DataType.I32, new Shape(1));
+            x = b.Add(b.Mul(x, scaleCodes), prefix);
+            conditioned = false;
         }
 
         var positions = b.Input("positions", InputRole.Positions, DataType.I32, new Shape(rows));
@@ -107,6 +132,11 @@ internal static class MusicGenGraph
 
             h = TowerBlocks.LayerNorm(b, x, n + "mlp_norm", p.Eps);
             x = b.Add(x, b.Linear(b.Unary("Gelu", b.Linear(h, n + "mlp.up.weight")), n + "mlp.down.weight"));
+        }
+
+        if (lastRow is not null)
+        {
+            x = b.Gather(x, lastRow);
         }
 
         x = TowerBlocks.LayerNorm(b, x, "decoder.output_norm", p.Eps);

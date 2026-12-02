@@ -7,6 +7,14 @@ namespace Sharplight.Audio;
 /// codec decoder component (<see cref="Models.ModelComponentRoles.Vocoder"/>) with <see cref="AudioCodecGraphs.DecodeGraph"/>. A step takes one code per codebook
 /// (<see cref="CodeInput"/><c>(q)</c> i32 <c>[1]</c>) and returns <see cref="LogitsOutput"/> f32 <c>[codebooks, vocabulary]</c>.
 /// </summary>
+/// <remarks>
+/// Melody models (decoder config <see cref="ConditioningKey"/> = <see cref="PrependedConditioning"/>, MusicGen melody) have no cross-attention: their conditioning
+/// rows are prepended to the decoder's sequence. Their text encoder component also has <see cref="ChromaGraph"/> (one-hot chroma rows in, conditioning rows out), and
+/// their step graphs take <c>T</c> rows of <see cref="PrefixInput"/> f32 <c>[T, width]</c> (added to the code embeddings), <see cref="CodeScaleInput"/> f32
+/// <c>[T, 1]</c> (multiplies the code embeddings) and <see cref="LastRowInput"/> i32 <c>[1]</c> (the row whose logits are returned): a pass with the conditioning
+/// rows as prefix and code scale 0 fills the KV cache (positions from 0), then every step is one row with prefix 0 and code scale 1. The unconditional step graph
+/// gets the null conditioning (chroma bin 0 everywhere, zero text rows of the prompt's length).
+/// </remarks>
 public static class MusicGenerationGraphs
 {
     /// <summary>Text graph: <see cref="TokensInput"/> i32 <c>[T]</c> in, <see cref="ConditionOutput"/> f32 <c>[T, width]</c> out.</summary>
@@ -29,6 +37,45 @@ public static class MusicGenerationGraphs
 
     /// <summary>The logits output of the step graphs.</summary>
     public const string LogitsOutput = "logits";
+
+    /// <summary>The chroma graph of melody models: <see cref="ChromaInput"/> f32 <c>[F, bins]</c> in, <see cref="ConditionOutput"/> f32 <c>[F, width]</c> out.</summary>
+    public const string ChromaGraph = "chroma_encode";
+
+    /// <summary>The one-hot chroma input of <see cref="ChromaGraph"/>.</summary>
+    public const string ChromaInput = "chroma";
+
+    /// <summary>The prefix rows input of the melody step graphs.</summary>
+    public const string PrefixInput = "prefix";
+
+    /// <summary>The code scale input of the melody step graphs.</summary>
+    public const string CodeScaleInput = "code_scale";
+
+    /// <summary>The row index input of the melody step graphs (the row whose logits are returned).</summary>
+    public const string LastRowInput = "last_row";
+
+    /// <summary>The decoder's configuration key of the conditioning form: absent (cross-attention) or <see cref="PrependedConditioning"/>.</summary>
+    public const string ConditioningKey = "conditioning";
+
+    /// <summary>The <see cref="ConditioningKey"/> value of the melody models.</summary>
+    public const string PrependedConditioning = "prepended";
+
+    /// <summary>The text encoder's configuration key of the chroma bins (melody models).</summary>
+    public const string ChromaBinsKey = "chromaBins";
+
+    /// <summary>The text encoder's configuration key of the chroma's conditioning rows (the chroma is repeated or cut to them).</summary>
+    public const string ChromaRowsKey = "chromaRows";
+
+    /// <summary>The text encoder's configuration key of the sample rate of the chroma extractor.</summary>
+    public const string ChromaSampleRateKey = "chromaSampleRate";
+
+    /// <summary>The text encoder's configuration key of the FFT size of the chroma extractor.</summary>
+    public const string ChromaFftSizeKey = "chromaFftSize";
+
+    /// <summary>The text encoder's configuration key of the hop of the chroma extractor.</summary>
+    public const string ChromaHopKey = "chromaHop";
+
+    /// <summary>The text encoder's configuration key of the most melody samples the chroma extractor reads.</summary>
+    public const string ChromaMaxSamplesKey = "chromaMaxSamples";
 
     /// <summary>The name of the step graphs' code input of codebook <paramref name="q"/>.</summary>
     /// <param name="q">The codebook.</param>

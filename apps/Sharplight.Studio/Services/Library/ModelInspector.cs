@@ -280,6 +280,7 @@ internal static class ModelInspector
         ["qwen3_tts_tokenizer_12hz"] = ModelKinds.AudioCodec,
         ["higgs_audio_v2_tokenizer"] = ModelKinds.AudioCodec,
         ["musicgen"] = ModelKinds.MusicGeneration,
+        ["musicgen_melody"] = ModelKinds.MusicGeneration,
         ["clap"] = ModelKinds.AudioEmbedding,
     };
 

@@ -27121,6 +27121,244 @@
       ]
     },
     {
+      "id": "musicgen-melody",
+      "name": "MusicGen melody",
+      "kind": "music-generation",
+      "family": "MusicGen",
+      "architecture": "musicgen",
+      "level": "verified",
+      "license": "cc-by-nc-4.0",
+      "gated": false,
+      "publisher": {
+        "name": "Meta",
+        "countryOfOrigin": "US",
+        "url": "https://ai.meta.com"
+      },
+      "tags": [],
+      "variants": [
+        {
+          "id": "f32-safetensors",
+          "label": "F32 safetensors",
+          "format": "safetensors",
+          "quantization": "F32",
+          "recommended": true,
+          "memoryBytes": 7566750582,
+          "companions": [],
+          "repository": "facebook/musicgen-melody",
+          "revision": "68d653a95788ec0d2b0abccab22c0b3a200c2d90",
+          "include": [
+            "config.json",
+            "generation_config.json",
+            "preprocessor_config.json",
+            "special_tokens_map.json",
+            "spiece.model",
+            "tokenizer.json",
+            "tokenizer_config.json",
+            "model-00001-of-00002.safetensors",
+            "model-00002-of-00002.safetensors",
+            "model.safetensors.index.json"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "config.json",
+              "size": 7781,
+              "gitOid": "8b03ef80206e32df6905f78920eb13a9e6d82b11"
+            },
+            {
+              "path": "generation_config.json",
+              "size": 224,
+              "gitOid": "dd7c2dd24b64e55601517b4509e107f0529773b3"
+            },
+            {
+              "path": "preprocessor_config.json",
+              "size": 369,
+              "gitOid": "8d3819e4a6916061fe1fee1d2b10078d176ea441"
+            },
+            {
+              "path": "special_tokens_map.json",
+              "size": 2201,
+              "gitOid": "2c19eb6e3b583f52d34b903b5978d3d30b6b7682"
+            },
+            {
+              "path": "spiece.model",
+              "size": 791656,
+              "sha256": "d60acb128cf7b7f2536e8f38a5b18a05535c9e14c7a355904270e15b0945ea86"
+            },
+            {
+              "path": "tokenizer.json",
+              "size": 2422346,
+              "gitOid": "efa8412da4f935ea6242b0d1393e20e215677e6c"
+            },
+            {
+              "path": "tokenizer_config.json",
+              "size": 20794,
+              "gitOid": "ff30558abff851ce3f901fb38723ea5da926b64f"
+            },
+            {
+              "path": "model-00001-of-00002.safetensors",
+              "size": 4966269512,
+              "sha256": "3deb583fd977128b24f59c86d6706f01b35b4ab8553e8355cca6969a9b7440b4"
+            },
+            {
+              "path": "model-00002-of-00002.safetensors",
+              "size": 1263380400,
+              "sha256": "01268b3a5f9819026a9ee6b76df35574e7dd521de3e6431c7fad16b44ce5a9c0"
+            },
+            {
+              "path": "model.safetensors.index.json",
+              "size": 68461,
+              "gitOid": "562b4bae651c3d71a34948f4f7c424d0d9f5dfab"
+            }
+          ]
+        }
+      ],
+      "companions": [],
+      "verification": {
+        "reference": "transformers",
+        "summary": "greedy codes with classifier-free guidance 3 and a reference melody (chroma of a synthetic 4-tone clip) token-exact against MusicgenMelodyForConditionalGeneration.generate (57 frames, 228 codes), decoded 32 kHz audio within 1.2e-6 relative RMS; chroma frames equal to MusicgenMelodyFeatureExtractor\u0027s",
+        "providers": [
+          "CPU",
+          "Vulkan",
+          "CUDA"
+        ],
+        "date": "2026-12-02",
+        "tests": [
+          "Sharplight.AudioModels.Tests.MusicGenTests"
+        ]
+      },
+      "notes": "MusicGen melody (1.5 B decoder without cross-attention): the chroma of an optional reference melody (\u0060MusicGenerationRequest.Melody\u0060, first 30 s) and the T5 prompt states are prepended to the decoder\u0027s sequence; text (and melody) to 32 kHz mono music up to ~35 s, \u0060IMusicGenerator\u0060.",
+      "licenseNotice": "CC BY-NC 4.0: the MusicGen weights are for non-commercial use only.",
+      "doc": [
+        {
+          "section": "6",
+          "cells": {
+            "repositories": "facebook/musicgen-melody",
+            "kind": "music generation"
+          }
+        }
+      ]
+    },
+    {
+      "id": "musicgen-stereo-melody",
+      "name": "MusicGen stereo melody",
+      "kind": "music-generation",
+      "family": "MusicGen",
+      "architecture": "musicgen",
+      "level": "verified",
+      "license": "cc-by-nc-4.0",
+      "gated": false,
+      "publisher": {
+        "name": "Meta",
+        "countryOfOrigin": "US",
+        "url": "https://ai.meta.com"
+      },
+      "tags": [],
+      "variants": [
+        {
+          "id": "f32-safetensors",
+          "label": "F32 safetensors",
+          "format": "safetensors",
+          "quantization": "F32",
+          "recommended": true,
+          "memoryBytes": 7682542656,
+          "companions": [],
+          "repository": "facebook/musicgen-stereo-melody",
+          "revision": "022c3bd20a7d77e7c014082f0391bcbcd3940a7a",
+          "include": [
+            "config.json",
+            "generation_config.json",
+            "preprocessor_config.json",
+            "special_tokens_map.json",
+            "spiece.model",
+            "tokenizer.json",
+            "tokenizer_config.json",
+            "model-00001-of-00002.safetensors",
+            "model-00002-of-00002.safetensors",
+            "model.safetensors.index.json"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "config.json",
+              "size": 7781,
+              "gitOid": "906d5db3616b8a5ca50d4cb6be8a8d2d539693f9"
+            },
+            {
+              "path": "generation_config.json",
+              "size": 224,
+              "gitOid": "dd7c2dd24b64e55601517b4509e107f0529773b3"
+            },
+            {
+              "path": "preprocessor_config.json",
+              "size": 369,
+              "gitOid": "8d3819e4a6916061fe1fee1d2b10078d176ea441"
+            },
+            {
+              "path": "special_tokens_map.json",
+              "size": 2201,
+              "gitOid": "2c19eb6e3b583f52d34b903b5978d3d30b6b7682"
+            },
+            {
+              "path": "spiece.model",
+              "size": 791656,
+              "sha256": "d60acb128cf7b7f2536e8f38a5b18a05535c9e14c7a355904270e15b0945ea86"
+            },
+            {
+              "path": "tokenizer.json",
+              "size": 2422346,
+              "gitOid": "efa8412da4f935ea6242b0d1393e20e215677e6c"
+            },
+            {
+              "path": "tokenizer_config.json",
+              "size": 20794,
+              "gitOid": "ff30558abff851ce3f901fb38723ea5da926b64f"
+            },
+            {
+              "path": "model-00001-of-00002.safetensors",
+              "size": 4997739040,
+              "sha256": "64bb17eb17182b17ba19dec21d794229c955d39cb5610a21da75ed2397da750d"
+            },
+            {
+              "path": "model-00002-of-00002.safetensors",
+              "size": 1332599632,
+              "sha256": "95932e81bf5b2b02777a245a42dc65b9ab13362460ae77f7a1c3c0b50737e3c6"
+            },
+            {
+              "path": "model.safetensors.index.json",
+              "size": 69085,
+              "gitOid": "7799b6f1c0208155fbbaf8acf46a328e7dfecfe9"
+            }
+          ]
+        }
+      ],
+      "companions": [],
+      "verification": {
+        "reference": "transformers",
+        "summary": "greedy codes with classifier-free guidance 3 and a reference melody (chroma of a synthetic 4-tone clip) token-exact against MusicgenMelodyForConditionalGeneration.generate (57 frames, 456 codes), decoded 32 kHz stereo audio within 1.3e-6 relative RMS",
+        "providers": [
+          "CPU",
+          "Vulkan",
+          "CUDA"
+        ],
+        "date": "2026-12-02",
+        "tests": [
+          "Sharplight.AudioModels.Tests.MusicGenTests"
+        ]
+      },
+      "notes": "Stereo MusicGen melody (1.5 B decoder without cross-attention, eight codebooks, left and right interleaved, each channel decoded by the mono EnCodec 32 kHz codec): the chroma of an optional reference melody (\u0060MusicGenerationRequest.Melody\u0060) and the T5 prompt states are prepended to the decoder\u0027s sequence; text (and melody) to 32 kHz stereo music up to ~35 s, \u0060IMusicGenerator\u0060. The audiocraft \u0060state_dict.bin\u0060 is not used.",
+      "licenseNotice": "CC BY-NC 4.0: the MusicGen weights are for non-commercial use only.",
+      "doc": [
+        {
+          "section": "6",
+          "cells": {
+            "repositories": "facebook/musicgen-stereo-melody",
+            "kind": "music generation"
+          }
+        }
+      ]
+    },
+    {
       "id": "htdemucs",
       "name": "Demucs v4 (htdemucs)",
       "kind": "audio-separation",
