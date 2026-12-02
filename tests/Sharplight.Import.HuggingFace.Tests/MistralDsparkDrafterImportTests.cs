@@ -111,7 +111,7 @@ public sealed class MistralDsparkDrafterImportTests : IDisposable
         }
     }
 
-    /// <summary>The params.json file of a release folder opens as the drafter; the folder itself stays the (unsupported here) target.</summary>
+    /// <summary>The params.json file of a release folder opens as the drafter; the folder itself stays the target.</summary>
     [Fact]
     public void ParamsFile_OfReleaseFolder_ImportsTheDrafter()
     {
@@ -184,12 +184,16 @@ public sealed class MistralDsparkDrafterImportTests : IDisposable
         Assert.Equal((float)(0.1 * Math.Log(2048) + 1), src.Arch<float>("rope.attention_scale"));
     }
 
-    /// <summary>The release folder itself is its config.json checkpoint, not the drafter.</summary>
+    /// <summary>
+    /// The release folder itself is its config.json checkpoint, the target (#877: <c>mistral_large4</c>), not the drafter: here it asks for the target's
+    /// shard, which is absent.
+    /// </summary>
     [Fact]
     public void ReleaseFolder_IsTheTarget()
     {
         WriteRelease();
-        Assert.Throws<UnsupportedArchitectureException>(() => new Owned(HuggingFaceImporter.Open(_dir)).Dispose());
+        var e = Assert.Throws<FileNotFoundException>(() => new Owned(HuggingFaceImporter.Open(_dir)).Dispose());
+        Assert.Contains("consolidated-00001-of-00002.safetensors", e.Message);
     }
 
     /// <summary>Head types llama.cpp does not run are rejected.</summary>
@@ -223,17 +227,21 @@ public sealed class MistralDsparkDrafterImportTests : IDisposable
     /// The tiny drafter of <c>mk_tiny_dspark_mistral_format.py</c> imports into the canonical description of llama.cpp's own conversion of the same
     /// folder (<c>convert_hf_to_gguf.py --mistral-format --dspark</c>, yarn.apply_scale false), and the apply_scale-true copy into that of the
     /// hand-written GGUF of <c>DSPARK_VARIANT=mistral4 mk_tiny_dspark.py</c> (#740): the same <c>dflash.*</c> hyper-parameters and the same weights,
-    /// bit for bit.
+    /// bit for bit. The third row is speculators' YaRN drafter for Mistral Small 4 (shanjiaz/dspark-mistral-small-119b, #878: <c>DSparkDraftModel</c>,
+    /// qwen3 <c>transformer_layer_config</c> with five sliding layers and YaRN factor 128, full vocabulary) from
+    /// <c>mk_tiny_dspark_speculators_yarn.py</c> and llama.cpp's <c>DSparkModel</c> conversion of it.
     /// </summary>
     [Theory]
     [InlineData("tiny-random-dspark-mistral4-native-noscale", "tiny-random-dspark-mistral4-native-noscale-f32.gguf")]
     [InlineData("tiny-random-dspark-mistral4-native", "tiny-random-dspark-mistral4-f32.gguf")]
+    [InlineData("tiny-random-dspark-speculators-yarn", "tiny-random-dspark-speculators-yarn-f32.gguf")]
     public void TinyDrafter_MatchesItsGguf(string folder, string ggufFile)
     {
         string home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
         string dir = Path.Combine(home, "models/hf", folder);
         string gguf = Path.Combine(home, "models/gguf", ggufFile);
-        Assert.SkipUnless(File.Exists(Path.Combine(dir, "params.json")) && File.Exists(gguf), $"{dir} or {gguf} not present (tools/mk_tiny_dspark_mistral_format.py)");
+        Assert.SkipUnless((File.Exists(Path.Combine(dir, "params.json")) || File.Exists(Path.Combine(dir, "config.json"))) && File.Exists(gguf),
+            $"{dir} or {gguf} not present (tools/mk_tiny_dspark_mistral_format.py, tools/mk_tiny_dspark_speculators_yarn.py)");
         var hf = HuggingFaceImporter.Open(dir);
         using var _hf = new Owned(hf);
         var gg = GgufImporter.Open(gguf);

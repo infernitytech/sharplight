@@ -6,6 +6,10 @@ Breaking changes per version (old → new, renamed packages, changed defaults) a
 
 ## 0.6 (in development)
 
+Kyutai delayed-streams STT (#875, docs/model-support.md section 45.1): `kyutai/stt-1b-en_fr` / `kyutai/stt-2.6b-en` folders (moshi package layout with its
+  `config.json`) import through `MoshiImporter` as `speech-recognition` models: streaming-trained transcription with word timestamps (`ISpeechRecognizer`).
+  `MoshiImporter` reads the package's `config.json` hyper-parameters where a release has one.
+
 Speech to speech: Moshi (#21, docs/model-support.md section 45): new task kind `speech-to-speech` (`ModelKinds.SpeechToSpeech`) with the client
   `ISpeechConversation` (`RespondAsync` over a recording, `ConverseAsync` over streamed input buffers; `SpeechConversationOptions`, `SpeechConversationResult`,
   `SpeechConversationUpdate`, `SpeechConversationText`). Kyutai's `kyutai/moshiko-pytorch-bf16` folder (moshi package layout) imports as `moshi` (`MoshiImporter`):
@@ -41,6 +45,11 @@ Gemma 4 tool calls in `SharplightChatClient` (#733, docs/extensions-ai.md): with
 C API, restart required after a device loss (#757, docs/c-api.md "Device loss"): `sharplight_engine_restart_required` →
   `sharplight_restart_required` (`restart_required`, `device_id`, `reason`) tells a host after `SHARPLIGHT_ERROR_DEVICE_LOST` whether to load
   the model again or restart the process (`ModelHost.RestartRequired`, #744). Additive: the status enum and ABI 1 are unchanged.
+
+Mistral Large 4 targets from Hugging Face (#877, docs/model-support.md `mistral-large4` row): the HF importer maps transformers' `mistral_large4`
+  (`MistralLarge4ForConditionalGeneration`) onto the latent decoder, in transformers' tensor names and in the release's layout (config.json naming
+  Mistral's `consolidated-*.safetensors`, whose block-FP8 scales `X.qscale_weight` are now read like `weight_scale_inv`); the Pixtral tower and the
+  `mtp_dspark.*` drafter tensors are skipped, so a release folder opens as the target and its `params.json` as the drafter (#814).
 
 Mistral Large 4's DSpark drafter in Mistral's own form (#814, docs/model-support.md `dflash` row): the HF importer reads `params.json` (`mtp.dspark`)
   and the `mtp_dspark.*` tensors of the `consolidated-*.safetensors` shards as the `draft` source (give the release folder's `params.json`, or a

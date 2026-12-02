@@ -286,6 +286,72 @@ public sealed class MetalCodeTests
     }
 
     /// <summary>
+    /// Metal steps of 9-16 rows run the two-tile form of the few-row MMA kernel (#907, <c>MM_RT</c> 2) as their own launch: a compile for up to
+    /// 16 rows has one more <c>matvec_mma</c> source per matrix form than one for up to 8 (single matrices 1 → 2; pairs 2 → 4: the dual form and
+    /// the members' own), none where the device has no simdgroup matrices.
+    /// </summary>
+    [Theory]
+    [InlineData(false, true, 8, 1)]
+    [InlineData(false, true, 16, 2)]
+    [InlineData(true, true, 8, 2)]
+    [InlineData(true, true, 16, 4)]
+    [InlineData(false, false, 16, 0)]
+    public async Task NineToSixteenRowStepsRunTheTwoTileMmaKernel(bool dual, bool simdgroupMatrix, int maxTokens, int mmaKernels)
+    {
+        var provider = new MetalProvider();
+        var portable = await provider.CompilePortableAsync(new PortableCompilationRequest(Profile(simdgroupMatrix), (device, artifacts, _) =>
+        {
+            var tg = new TG();
+            var x = tg.InF("x", TG.T, 4096);
+            var y = tg.B.MatMul(x, tg.RandW("w", DataType.Q4_K, 0.1f, 2048, 4096));
+            if (dual)
+            {
+                y = tg.B.Mul(tg.B.Silu(y), tg.B.MatMul(x, tg.RandW("w2", DataType.Q4_K, 0.1f, 2048, 4096)));
+            }
+
+            tg.B.Output("y", y);
+            using var model = CompiledModel.Compile(tg.B.Build(), new PlacementOptions
+            {
+                Devices = [new DeviceSlot { Device = device }],
+                Compile = new CompileOptions { MaxTokens = maxTokens, ContextLength = 32, CacheFor = artifacts.For },
+                ReservePerDevice = 0,
+            });
+        }), TestContext.Current.CancellationToken);
+
+        var sources = portable.Entries.Where(e => e.Key.StartsWith(SlangCompiler.KernelKeyPrefix, StringComparison.Ordinal)).Select(e => System.Text.Encoding.UTF8.GetString(e.Value.Span));
+        Assert.Equal(mmaKernels, sources.Count(source => System.Text.RegularExpressions.Regex.IsMatch(source, @"\bmatvec_mma\(")));
+    }
+
+    /// <summary>
+    /// Plain Metal steps of 3-4 rows of Q4_0 weights run the f32 split-K single-row kernel with 4 columns (#904, the row-invariant buckets'
+    /// kernel; <c>GraphLowerer.MetalPlainMatvecRows</c>) ahead of the few-row MMA kernel: one more <c>matvec_sk</c> source than the K-quants,
+    /// which keep 3-8 rows on the MMA kernel, and none for 2 columns (2-row steps stay on the int-dot matvec).
+    /// </summary>
+    [Theory]
+    [InlineData("q4_0", 3840, 3)]
+    [InlineData("q4_k", 3840, 2)]
+    public async Task FewRowQ4_0StepsRunTheSingleRowLayout(string format, int k, int splitKKernels)
+    {
+        var provider = new MetalProvider();
+        var portable = await provider.CompilePortableAsync(new PortableCompilationRequest(Profile(simdgroupMatrix: true), (device, artifacts, _) =>
+        {
+            var tg = new TG();
+            var x = tg.InF("x", TG.T, k);
+            tg.B.Output("y", tg.B.MatMul(x, tg.RandW("w", DataType.Get(format), 0.1f, 2048, k)));
+            using var model = CompiledModel.Compile(tg.B.Build(), new PlacementOptions
+            {
+                Devices = [new DeviceSlot { Device = device }],
+                Compile = new CompileOptions { MaxTokens = 8, ContextLength = 16, CacheFor = artifacts.For },
+                ReservePerDevice = 0,
+            });
+        }), TestContext.Current.CancellationToken);
+
+        var sources = portable.Entries.Where(e => e.Key.StartsWith(SlangCompiler.KernelKeyPrefix, StringComparison.Ordinal)).Select(e => System.Text.Encoding.UTF8.GetString(e.Value.Span)).ToList();
+        Assert.Equal(splitKKernels, sources.Count(source => System.Text.RegularExpressions.Regex.IsMatch(source, @"\bmatvec_sk\(")));
+        Assert.Equal(1, sources.Count(source => System.Text.RegularExpressions.Regex.IsMatch(source, @"\bmatvec_mma\(")));
+    }
+
+    /// <summary>
     /// Long rows on Metal (#569): <c>topk_rows_sg</c> keeps its threadgroups at 256 threads, below the pipeline limits the M1 reported for its
     /// 1024-thread form (576, 448 at k = 513); k beyond that takes the portable <c>topk_rows</c>.
     /// </summary>

@@ -370,7 +370,7 @@ public sealed class CompiledModel : IDisposable
         placement = WithDynamicBounds(graph, placement);
         for (int attempt = 0; ; attempt++)
         {
-            var shortfall = new StrongBox<long>();
+            var shortfall = new StrongBox<MemoryLack>();
             try
             {
                 return CompilePlaced(graph, placement, retryOnStreamingOom: attempt < MaxMemoryRetries, shortfall);
@@ -378,13 +378,17 @@ public sealed class CompiledModel : IDisposable
             catch (DeviceOutOfMemoryException e) when (placement.Fallback is not null && attempt < MaxMemoryRetries)
             {
                 // The plan's estimate of what a device holds besides weights and state (activations, library workspaces, driver
-                // overhead, other processes' allocations since the plan) fell short: plan again with what the rest of the plan
-                // still needed beyond the free memory kept free in addition (at least MinRetryReserve when that is unknown), so
-                // more of the model goes to the fallback.
-                long reserve = placement.ReservePerDevice + (shortfall.Value > 0 ? shortfall.Value + RetryMargin : Math.Max(MinRetryReserve, e.RequestedBytes));
+                // overhead and kernel code, other processes' allocations since the plan) fell short by the headroom the plan thought it
+                // left plus what the rest of the plan still needed beyond the free memory: plan again with both kept free in addition
+                // (at least MinRetryReserve when the lack is unknown), so more of the model goes to the fallback. Without the headroom
+                // a re-plan that keeps only the lack free can place the same groups again (#585: 744 MiB of headroom, 105 MiB more
+                // reserve per retry, three identical failures).
+                var lack = shortfall.Value;
+                long reserve = placement.ReservePerDevice + lack.Headroom + (lack.Shortfall > 0 ? lack.Shortfall + RetryMargin : Math.Max(MinRetryReserve, e.RequestedBytes));
                 if (FeatureToggles.Read("SHARPLIGHT_LOAD_TIMING") is "1" or "true")
                 {
-                    Console.Error.WriteLine($"[load] {e.Device}: out of memory for {e.What} ({e.RequestedBytes >> 20} MiB); placing '{graph.Name}' again with {reserve >> 20} MiB reserved");
+                    Console.Error.WriteLine($"[load] {e.Device}: out of memory for {e.What} ({e.RequestedBytes >> 20} MiB; the rest lacked {lack.Shortfall >> 20} MiB, "
+                        + $"the plan left {lack.Headroom >> 20} MiB); placing '{graph.Name}' again with {reserve >> 20} MiB reserved");
                 }
 
                 placement = placement.WithReserve(reserve);
@@ -401,21 +405,65 @@ public sealed class CompiledModel : IDisposable
     /// <summary>Added to a measured shortfall (<see cref="MemoryShortfall"/>) when a graph is placed again after an out-of-memory failure.</summary>
     private const long RetryMargin = 64L << 20;
 
+    /// <summary>
+    /// What a device lacked when a compilation ran out of memory (<see cref="MemoryShortfall"/>): the bytes the rest of the plan needed beyond
+    /// its free memory (0 when that does not show a lack), and the headroom the plan thought it left there (<see cref="PlacementPlan.HeadroomPerSlot"/>).
+    /// </summary>
+    private readonly record struct MemoryLack(long Shortfall, long Headroom, IComputeDevice? Device = null);
+
+    /// <summary>
+    /// How much less memory <paramref name="device"/> has available now than when <paramref name="plan"/> was made (0 when one of its slots
+    /// has a memory limit, which the placement uses instead).
+    /// </summary>
+    private static long AvailableDrop(PlacementPlan plan, IComputeDevice device)
+    {
+        var slots = Enumerable.Range(0, plan.Slots.Count).Where(i => plan.Slots[i].Device == device).ToList();
+        if (slots.Any(i => plan.Slots[i].MemoryLimit is not null) || !slots.Any(plan.AvailablePerSlot.ContainsKey))
+        {
+            return 0;
+        }
+
+        return Math.Max(0, slots.Where(plan.AvailablePerSlot.ContainsKey).Max(i => plan.AvailablePerSlot[i]) - device.GetMemoryInfo().Available);
+    }
+
     /// <summary>Per segment still to compile in <see cref="MemoryShortfall"/>: its input and output buffers, stream and launch recordings.</summary>
     private const long SegmentOverheadEstimate = 32L << 20;
 
     /// <summary>
     /// After an out-of-memory failure during <see cref="CompilePlaced"/>: how many bytes the accelerators lacked for the rest of the plan, the
     /// weights and state of the segments not compiled yet (and the streamed and sparse expert memories when they were not reached) less the
-    /// memory still free, the largest over the devices (0 when it does not show a lack).
+    /// memory still free, the largest over the devices (0 when it does not show a lack), with that device and the headroom the plan left on it.
     /// </summary>
-    private static long MemoryShortfall(PlacementPlan plan, CompileOptions options, ICompiledSegment?[] compiled, bool twinsCompiled)
+    private static MemoryLack MemoryShortfall(PlacementPlan plan, CompileOptions options, ICompiledSegment?[] compiled, bool twinsCompiled)
     {
-        long worst = 0;
+        long worst = long.MinValue;
+        long headroom = 0;
+        IComputeDevice? worstDevice = null;
         foreach (var device in plan.Slots.Where(s => s.Device.Info.Kind != DeviceKind.Cpu).Select(s => s.Device).Distinct())
         {
+            // Weights and states the compiled segments of the device hold already (one value read by several segments, e.g. a weight shared
+            // by the largest segment and a later one: 34 GiB counted twice made Hy4-flash's retry keep 38 GiB free, #585), and weights
+            // other compiled models of the source hold (shared weights), take no new memory.
             var weights = new HashSet<Models.WeightInfo>();
             var states = new HashSet<Models.StateDefinition>();
+            for (int i = 0; i < plan.Segments.Count; i++)
+            {
+                if (compiled[i] is not null && plan.Slots[plan.Segments[i].DeviceSlot].Device == device)
+                {
+                    foreach (var v in plan.Segments[i].Nodes.SelectMany(n => n.Inputs))
+                    {
+                        if (v.Weight is { } w)
+                        {
+                            weights.Add(w);
+                        }
+                        else if (v.State is { } st)
+                        {
+                            states.Add(st);
+                        }
+                    }
+                }
+            }
+
             long remaining = 0;
             for (int i = 0; i < plan.Segments.Count; i++)
             {
@@ -428,9 +476,12 @@ public sealed class CompiledModel : IDisposable
                 remaining += SegmentOverheadEstimate;
                 foreach (var v in segment.Nodes.SelectMany(n => n.Inputs))
                 {
-                    if (v.Weight is { } w && weights.Add(w))
+                    if (v.Weight is { } w)
                     {
-                        remaining += w.ByteSize;
+                        if (weights.Add(w) && options.SharedWeights?.IsResident(w) != true)
+                        {
+                            remaining += w.ByteSize;
+                        }
                     }
                     else if (v.State is { } st && states.Add(st))
                     {
@@ -447,10 +498,16 @@ public sealed class CompiledModel : IDisposable
                     .DefaultIfEmpty(0).Max();
             }
 
-            worst = Math.Max(worst, remaining - device.GetMemoryInfo().Available);
+            long lack = remaining - device.GetMemoryInfo().Available;
+            if (lack > worst)
+            {
+                worst = lack;
+                worstDevice = device;
+                headroom = plan.HeadroomPerSlot.Where(kv => plan.Slots[kv.Key].Device == device).Sum(kv => kv.Value);
+            }
         }
 
-        return worst;
+        return new MemoryLack(Math.Max(0, worst), headroom, worstDevice);
     }
 
     /// <summary>
@@ -463,7 +520,7 @@ public sealed class CompiledModel : IDisposable
     /// <param name="placement">Devices, fallback, memory reserve and compile options.</param>
     /// <param name="retryOnStreamingOom">Whether a streamed compilation that runs out of memory fails the compilation.</param>
     /// <param name="shortfall">Set, when a device runs out of memory, to what the rest of the plan lacked (<see cref="MemoryShortfall"/>).</param>
-    private static CompiledModel CompilePlaced(ComputeGraph graph, PlacementOptions placement, bool retryOnStreamingOom, StrongBox<long> shortfall)
+    private static CompiledModel CompilePlaced(ComputeGraph graph, PlacementOptions placement, bool retryOnStreamingOom, StrongBox<MemoryLack> shortfall)
     {
         var ct = placement.Compile.CancellationToken;
         ct.ThrowIfCancellationRequested();
@@ -526,6 +583,13 @@ public sealed class CompiledModel : IDisposable
             foreach (var c in compiled.Concat(streamed).Concat(sparse))
             {
                 c?.Dispose();
+            }
+
+            if (e is DeviceOutOfMemoryException && shortfall.Value.Device is { } lacking)
+            {
+                // Memory the device still lacks with this attempt freed (other processes, driver allocations that stay) shows in the next
+                // placement's reading of the available memory: keep only the rest of the headroom free in addition.
+                shortfall.Value = shortfall.Value with { Headroom = Math.Max(0, shortfall.Value.Headroom - AvailableDrop(plan, lacking)) };
             }
 
             throw;

@@ -43,6 +43,9 @@ internal sealed partial class DecoderHfMapping : IHfArchitectureMapping
     /// <summary>A rope scaling description: its type and the JSON object that carries the parameters.</summary>
     private sealed record Scaling(string Type, JsonElement Json);
 
+    /// <summary>Whether the (global-attention) rope scaling is YaRN.</summary>
+    internal static bool IsYarn(HfConfig c) => ScalingOf(c)?.Type == "yarn";
+
     /// <summary>The rope scaling description of the full-attention layers, or null.</summary>
     private static Scaling? ScalingOf(HfConfig c)
     {

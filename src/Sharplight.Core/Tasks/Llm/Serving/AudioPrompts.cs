@@ -7,30 +7,36 @@ using Sharplight.Tokenizers;
 namespace Sharplight.Llm.Serving;
 
 /// <summary>
-/// Audio prompts for the <see cref="InferenceEngine"/> (MiniCPM-o's chat audio input, <see cref="LlmModel.CreateAudioPrompts"/>): expands each recording's
-/// marker in a tokenized prompt into openbmb's placeholder layout, <c>&lt;|audio_start|&gt;</c> + <c>&lt;unk&gt;</c> × rows + <c>&lt;|audio_end|&gt;</c>, with
-/// the rows as <see cref="GenerationRequest.PromptMedia"/> that the engine encodes with this object's audio tower right before the prompt chunk that needs
-/// them. The engine's decoder must take media rows (<see cref="LlmModel.CreateBatchDecoder"/> with media input). <see cref="WithAudio"/> and
-/// <see cref="Placeholder"/> are thread-safe (resampling and hashing run on the caller's thread); the engine alone calls <see cref="Encode"/>.
+/// Audio prompts for the <see cref="InferenceEngine"/> (chat audio input, <see cref="LlmModel.CreateAudioPrompts"/>): expands each recording's marker in a
+/// tokenized prompt into the model's placeholder layout, a group of begin token + row placeholder × rows + end token, with the rows as
+/// <see cref="GenerationRequest.PromptMedia"/> that the engine encodes with this object's audio tower right before the prompt chunk that needs them.
+/// MiniCPM-o (openbmb's layout): marker <c>&lt;|audio_start|&gt;&lt;|audio_end|&gt;</c> (<see cref="Placeholder"/>), groups
+/// <c>&lt;|audio_start|&gt;</c> + <c>&lt;unk&gt;</c> × rows + <c>&lt;|audio_end|&gt;</c>. Gemma 4 unified (<c>gemma4ua</c>): the chat template's
+/// <c>&lt;|audio|&gt;</c> per audio part is the marker, the group <c>&lt;|audio&gt;</c> + <c>&lt;|audio|&gt;</c> × rows + <c>&lt;audio|&gt;</c>, and the rows
+/// stay causal on a decoder whose media rows are otherwise bidirectional (<see cref="CausalRows"/>; llama.cpp's <c>mtmd_decode_use_non_causal</c>).
+/// The engine's decoder must take media rows (<see cref="M:Sharplight.Llm.LlmModel.CreateBatchDecoder(System.Int32,System.Nullable{System.Int32},System.Nullable{System.Int64},System.Nullable{System.Int32},System.Nullable{System.Int64},System.Int32,System.Nullable{System.Int32},System.Boolean,System.Nullable{System.Int32})"/> with media input).
+/// <see cref="WithAudio"/> and <see cref="Placeholder"/> are thread-safe (resampling and hashing run on the caller's thread); the engine alone calls
+/// <see cref="Encode"/>.
 /// </summary>
 /// <remarks>
-/// The default layout is openbmb's <c>MiniCPMO.chat</c> (<c>stream_input</c> false): one group per recording. <see cref="ChunkedPlaceholders"/> gives the
-/// processor's <c>chunk_input</c> layout of its streaming paths instead: one group per second of audio (<c>get_audio_placeholder</c>, chunk length 1 s).
-/// Either way the tower runs with 1-s block-causal attention (<c>audio_chunk_length</c>) and recordings over 30 s are encoded as batched 30-s windows.
+/// The default layout is one group per recording (openbmb's <c>MiniCPMO.chat</c> with <c>stream_input</c> false). <see cref="ChunkedPlaceholders"/> gives
+/// one group per second of audio instead (the processor's <c>chunk_input</c> layout of its streaming paths, <c>get_audio_placeholder</c>). MiniCPM-o's
+/// tower runs with 1-s block-causal attention (<c>audio_chunk_length</c>) and encodes recordings over 30 s as batched 30-s windows.
 /// </remarks>
 public sealed class AudioPrompts : IMediaEncoder, IDisposable
 {
-    /// <summary>The token that opens a recording's placeholder group.</summary>
+    /// <summary>The token that opens a recording's placeholder group in MiniCPM-o's layout.</summary>
     public const string AudioStart = "<|audio_start|>";
 
-    /// <summary>The token that closes a recording's placeholder group.</summary>
+    /// <summary>The token that closes a recording's placeholder group in MiniCPM-o's layout.</summary>
     public const string AudioEnd = "<|audio_end|>";
 
-    /// <summary>The placeholder of one embedding row inside a group.</summary>
+    /// <summary>The placeholder of one embedding row inside a group in MiniCPM-o's layout.</summary>
     public const string RowPlaceholder = "<unk>";
 
-    private readonly PooledWhisperAudioEncoder _encoder;
+    private readonly IChatAudioEncoder _encoder;
     private readonly bool _ownsEncoder;
+    private readonly int[] _marker;
     private readonly int _startId;
     private readonly int _endId;
     private readonly int _rowId;
@@ -38,15 +44,21 @@ public sealed class AudioPrompts : IMediaEncoder, IDisposable
     private AudioRecording? _lastRecording;
     private float[]? _lastRows;
 
-    internal AudioPrompts(PooledWhisperAudioEncoder encoder, ITokenizer tokenizer, bool ownsEncoder)
+    internal AudioPrompts(IChatAudioEncoder encoder, ITokenizer tokenizer, bool ownsEncoder, AudioPromptLayout? layout = null)
     {
         ArgumentNullException.ThrowIfNull(encoder);
         ArgumentNullException.ThrowIfNull(tokenizer);
+        layout ??= AudioPromptLayout.MiniCpmo;
         int Id(string piece) => tokenizer.TokenId(piece) ?? throw new NotSupportedException($"The tokenizer has no '{piece}' token for audio prompts.");
-        _startId = Id(AudioStart);
-        _endId = Id(AudioEnd);
-        _rowId = Id(RowPlaceholder);
-        StopTokenIds = tokenizer.TokenId("<|tts_eos|>") is int ttsEos ? [ttsEos] : [];
+        _startId = Id(layout.Begin);
+        _endId = Id(layout.End);
+        _rowId = Id(layout.Row);
+        _marker = layout.Marker is { } marker ? [Id(marker)] : [_startId, _endId];
+        Marker = layout.Marker ?? layout.Begin + layout.End;
+        FlattensTurns = layout.Marker is null;
+        CausalRows = layout.Causal;
+        TemplateContext = layout.TemplateContext;
+        StopTokenIds = layout.StopToken is { } stop && tokenizer.TokenId(stop) is int stopId ? [stopId] : [];
         _encoder = encoder;
         _ownsEncoder = ownsEncoder;
     }
@@ -64,18 +76,36 @@ public sealed class AudioPrompts : IMediaEncoder, IDisposable
     public bool ChunkedPlaceholders { get; init; }
 
     /// <summary>
-    /// The prompt text that marks a recording's place before <see cref="WithAudio"/> expands it: <c>&lt;|audio_start|&gt;&lt;|audio_end|&gt;</c>
-    /// (an empty group, which the layout never writes otherwise).
+    /// MiniCPM-o's marker of a recording's place before <see cref="WithAudio"/> expands it: <c>&lt;|audio_start|&gt;&lt;|audio_end|&gt;</c>
+    /// (an empty group, which the layout never writes otherwise). The marker of this object's layout is <see cref="Marker"/>.
     /// </summary>
     public static string Placeholder => AudioStart + AudioEnd;
 
     /// <summary>
-    /// Chat-template variables of a prompt with audio: MiniCPM-o's <c>chat</c> renders such prompts with <c>use_tts_template</c>, which ends the
-    /// generation prompt with <c>&lt;|tts_bos|&gt;</c>; the answer then ends with <c>&lt;|tts_eos|&gt;</c> (<see cref="StopTokenIds"/>).
+    /// The prompt text that marks a recording's place before <see cref="WithAudio"/> expands it: <see cref="Placeholder"/> for MiniCPM-o, the chat
+    /// template's <c>&lt;|audio|&gt;</c> for Gemma 4.
     /// </summary>
-    public IReadOnlyDictionary<string, object?> TemplateContext { get; } = new Dictionary<string, object?>(StringComparer.Ordinal) { ["use_tts_template"] = true };
+    public string Marker { get; }
 
-    /// <summary>The tokens that end an answer to a prompt with audio: <c>&lt;|tts_eos|&gt;</c> (<c>chat</c> cuts the answer there), when the vocabulary has it.</summary>
+    /// <summary>
+    /// Whether a chat turn with audio becomes one text before the template renders it (MiniCPM-o's <c>chat</c>: parts joined by newlines, recordings as
+    /// <see cref="Marker"/>); otherwise the template gets the audio parts (<c>{"type": "audio"}</c>) and writes the marker itself.
+    /// </summary>
+    public bool FlattensTurns { get; }
+
+    /// <summary>
+    /// Whether the recordings' rows stay causal on a decoder with bidirectional media rows (Gemma 4: images see each other, audio does not): requests then
+    /// carry an explicit <see cref="GenerationRequest.PromptLookahead"/> (0 for audio rows, each earlier media's rows seeing the rest of its span).
+    /// </summary>
+    public bool CausalRows { get; }
+
+    /// <summary>
+    /// Chat-template variables of a prompt with audio: MiniCPM-o's <c>chat</c> renders such prompts with <c>use_tts_template</c>, which ends the
+    /// generation prompt with <c>&lt;|tts_bos|&gt;</c>; the answer then ends with <c>&lt;|tts_eos|&gt;</c> (<see cref="StopTokenIds"/>). Empty for Gemma 4.
+    /// </summary>
+    public IReadOnlyDictionary<string, object?> TemplateContext { get; }
+
+    /// <summary>The tokens that end an answer to a prompt with audio: MiniCPM-o's <c>&lt;|tts_eos|&gt;</c> (<c>chat</c> cuts the answer there), when the vocabulary has it.</summary>
     public IReadOnlyList<int> StopTokenIds { get; }
 
     /// <summary>The embedding rows of a recording (the placeholder rows it fills), without encoding it.</summary>
@@ -88,15 +118,17 @@ public sealed class AudioPrompts : IMediaEncoder, IDisposable
     }
 
     /// <summary>
-    /// The request with its prompt's audio markers expanded: <see cref="GenerationRequest.PromptTokens"/> holds one <see cref="Placeholder"/> per recording
-    /// (the two tokens, in order); the result has one placeholder row per embedding row, in groups, and the groups as <see cref="GenerationRequest.PromptMedia"/>.
+    /// The request with its prompt's audio markers expanded: <see cref="GenerationRequest.PromptTokens"/> holds one <see cref="Marker"/> per recording
+    /// (its tokens, in order); the result has one placeholder row per embedding row, in groups, and the groups as <see cref="GenerationRequest.PromptMedia"/>.
     /// A request without recordings is returned as is. Images of the same request must be expanded first (<see cref="ImagePrompts.WithImages"/>) when they
     /// change the rows before the audio; this method keeps existing media and shifts them.
     /// </summary>
     /// <param name="request">The request with audio markers.</param>
     /// <param name="recordings">The recordings, in marker order (converted to mono at <see cref="SampleRate"/>).</param>
     /// <exception cref="ArgumentException">The number of markers differs from the number of recordings, or a recording is empty.</exception>
-    /// <exception cref="NotSupportedException">The request has per-row positions, media weights or lookahead (the audio layout needs none of them).</exception>
+    /// <exception cref="NotSupportedException">
+    /// The request has per-row positions or media weights, or (without <see cref="CausalRows"/>) lookahead: the audio layout needs none of them.
+    /// </exception>
     public GenerationRequest WithAudio(GenerationRequest request, IReadOnlyList<AudioBuffer> recordings)
     {
         ArgumentNullException.ThrowIfNull(request);
@@ -106,18 +138,19 @@ public sealed class AudioPrompts : IMediaEncoder, IDisposable
             return request;
         }
 
-        if (!request.PromptPositions.IsEmpty || !request.PromptMediaWeights.IsEmpty || !request.PromptLookahead.IsEmpty)
+        if (!request.PromptPositions.IsEmpty || !request.PromptMediaWeights.IsEmpty || (!CausalRows && !request.PromptLookahead.IsEmpty))
         {
             throw new NotSupportedException("Audio prompts do not combine with per-row positions, media weights or lookahead.");
         }
 
         var tokens = request.PromptTokens.Span;
         var markers = new List<int>();
-        for (int i = 0; i + 1 < tokens.Length; i++)
+        for (int i = 0; i + _marker.Length <= tokens.Length; i++)
         {
-            if (tokens[i] == _startId && tokens[i + 1] == _endId)
+            if (tokens.Slice(i, _marker.Length).SequenceEqual(_marker))
             {
                 markers.Add(i);
+                i += _marker.Length - 1;
             }
         }
 
@@ -128,6 +161,9 @@ public sealed class AudioPrompts : IMediaEncoder, IDisposable
 
         var prepared = recordings.Select(Prepare).ToList();
         var output = new List<int>(tokens.Length + prepared.Sum(r => r.Rows + 2 * Groups(r.Rows).Length));
+        // Causal audio rows: the earlier lookahead (explicit, or each media's rows seeing the rest of its span) per output row.
+        var oldLookahead = CausalRows ? LookaheadOf(request) : null;
+        var lookahead = CausalRows ? new List<int>(output.Capacity) : null;
         var media = new List<PromptMedia>();
         var existing = request.PromptMedia.OrderBy(m => m.Start).ToList();
         int nextExisting = 0;
@@ -151,6 +187,7 @@ public sealed class AudioPrompts : IMediaEncoder, IDisposable
             for (int i = at; i < end; i++)
             {
                 output.Add(tokens[i]);
+                lookahead?.Add(oldLookahead![i]);
             }
 
             if (k == markers.Count)
@@ -173,10 +210,38 @@ public sealed class AudioPrompts : IMediaEncoder, IDisposable
                 first += rows;
             }
 
-            at = end + 2;
+            at = end + _marker.Length;
+            while (lookahead is not null && lookahead.Count < output.Count)
+            {
+                lookahead.Add(0);
+            }
         }
 
-        return request with { PromptTokens = output.ToArray(), PromptMedia = media };
+        var result = request with { PromptTokens = output.ToArray(), PromptMedia = media };
+        return lookahead is null ? result : result with { PromptLookahead = lookahead.ToArray() };
+    }
+
+    /// <summary>
+    /// The lookahead of every prompt row of a request before its audio is expanded: its explicit <see cref="GenerationRequest.PromptLookahead"/>, else the
+    /// default of a decoder with bidirectional media rows (each media's rows see the rest of its span; a decoder without them ignores the entries).
+    /// </summary>
+    private static int[] LookaheadOf(GenerationRequest request)
+    {
+        if (!request.PromptLookahead.IsEmpty)
+        {
+            return request.PromptLookahead.ToArray();
+        }
+
+        var lookahead = new int[request.PromptTokens.Length];
+        foreach (var m in request.PromptMedia)
+        {
+            for (int i = 0; i < m.Content.Rows && m.Start + i < lookahead.Length; i++)
+            {
+                lookahead[m.Start + i] = m.Content.Rows - 1 - i;
+            }
+        }
+
+        return lookahead;
     }
 
     /// <inheritdoc/>
@@ -228,7 +293,7 @@ public sealed class AudioPrompts : IMediaEncoder, IDisposable
     }
 
     /// <summary>The rows of each placeholder group of a recording of <paramref name="rows"/> rows.</summary>
-    private int[] Groups(int rows) => ChunkedPlaceholders ? _encoder.Layout.PlaceholderGroups(rows) : [rows];
+    private int[] Groups(int rows) => ChunkedPlaceholders ? _encoder.PlaceholderGroups(rows) : [rows];
 
     private AudioRecording Prepare(AudioBuffer audio)
     {

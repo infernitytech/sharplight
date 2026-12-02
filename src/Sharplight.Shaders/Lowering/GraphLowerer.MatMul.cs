@@ -163,19 +163,45 @@ public sealed partial class GraphLowerer
     /// Fewest rows of x that <c>matvec_mma</c> serves (<c>SHARPLIGHT_MV_MMA_MIN_ROWS</c>): 3, but 4 for Q4_0, whose f32 matvec is still 2 %
     /// faster at 3 rows (Gemma 4 12B QAT step 59.8 against 60.9 ms on the M6; Q4_K: 42.5 against 40.3 ms). Two rows stay on the integer-dot matvec
     /// (Llama-3.1-8B Q4_K_M: 35.9 ms there, 39.7 ms here; Qwen3-0.6B would gain 4.70 → 4.42 ms).
+    /// Q4_0's 3-4 rows take the single-row layout's 4-column bucket ahead of this kernel since #904 (<see cref="MetalPlainMatvecRows"/>).
     /// </summary>
     private static long FewRowMmaMinRows(DataType type) => DiagnosticSwitches.FewRowMmaMinRows ?? (type == DataType.Q4_0 ? 4 : 3);
+
+    /// <summary>
+    /// Most rows of x <c>matvec_mma</c> serves on Metal (<c>SHARPLIGHT_MV_MMA_MAX_ROWS</c>): 16, rows 9-16 on its two-tile form (#907;
+    /// <see cref="FewRowMma"/> with two 8-row x tiles), which reads every weight once for all rows like the 3-8-row form, instead of the GEMM
+    /// path's f16 copy of x, split-K GEMM and reduction (Qwen3-0.6B Q4_K_M 9 rows: 12.1 ms per step there).
+    /// </summary>
+    private static long FewRowMmaMaxRows => Math.Max(MatvecMaxRows, DiagnosticSwitches.FewRowMmaMaxRows ?? 16);
+
+    /// <summary>
+    /// True when the rows above <see cref="MatvecMaxRows"/> up to <see cref="FewRowMmaMaxRows"/> of a matmul with <paramref name="k"/> weight
+    /// columns and up to <paramref name="rowsMax"/> rows of x run the two-tile <c>matvec_mma</c> (<see cref="WideFewRowMmaRows"/>).
+    /// </summary>
+    private bool UseWideFewRowMma(long k, long rowsMax) => UseFewRowMma(k) && FewRowMmaMaxRows > MatvecMaxRows && rowsMax > MatvecMaxRows;
+
+    /// <summary>
+    /// The plain matmul <paramref name="p"/>'s rows served by the two-tile <c>matvec_mma</c> (#907): <see cref="MatvecMaxRows"/> + 1 to
+    /// <see cref="FewRowMmaMaxRows"/> where <see cref="UseWideFewRowMma"/> holds and the plan reads f32 x and whole weights (not the split-f16
+    /// form, codebook decodes or split weight parts), else none (<see cref="MatvecMaxRows"/>). The GEMM launches and their f16 copy of x start above.
+    /// </summary>
+    private long WideFewRowMmaRows(MatMulPlan p)
+        => !p.SplitHalf && !p.GemmOnly && p.WeightParts is null && UseWideFewRowMma(p.K, p.X.Shape[0] * p.RowsPerLead) ? FewRowMmaMaxRows : MatvecMaxRows;
 
     /// <summary>
     /// The few-row MMA variant: SIMD-groups per workgroup (K split) as llama.cpp's <c>kernel_mul_mv_mma</c> picks them: 8 above 6144 weight
     /// rows, 16 up to it (llama.cpp: 32 up to 64 rows, when the pipeline allows 1024 threads; here at most 512), never more than the K chunks. 8-row weight tiles per workgroup: 2 for single matrices, 1 for pairs
     /// (two matrices), fewer while the tiles would leave fewer than 128 workgroups (llama.cpp takes up to 4; on the M6, Llama-3.1-8B Q4_K_M at
     /// 8 rows, 4 tiles: 45.5 ms per step, these: 42.4 ms; <c>SHARPLIGHT_MV_MACROS=MM_NSG=n,MM_NT=n</c> overrides both).
+    /// <paramref name="xTiles"/> 8-row tiles of x (<c>MM_RT</c>): 1 for <see cref="FewRowMmaMinRows"/> to 8 rows, 2 for 9 to
+    /// <see cref="FewRowMmaMaxRows"/> (#907; at most 8 SIMD-groups; <c>SHARPLIGHT_MV_MMA2_MACROS</c> overrides that form's macros only).
     /// </summary>
     private KernelVariant FewRowMma(Func<string, Dictionary<string, string>, CompiledKernel> lib, Dictionary<string, string> m, long N, long K,
-        Func<Bindings, long> rows, bool dual, DataType type)
+        Func<Bindings, long> rows, bool dual, DataType type, int xTiles = 1)
     {
-        int nsg = N <= 6144 ? 16 : 8;
+        // The two-tile form at most 8: it holds twice the B fragments and accumulators (Llama-3.1-8B Q4_K_M 9 rows on the M6: 80 ms per step
+        // with 16 SIMD-groups up to 6144 weight rows, 69 ms with 8, 80 ms with 4 everywhere).
+        int nsg = N <= 6144 && xTiles == 1 ? 16 : 8;
         while (nsg > 1 && nsg > K / 64)
         {
             nsg /= 2;
@@ -192,14 +218,28 @@ public sealed partial class GraphLowerer
         {
             ["MM_NSG"] = nsg.ToString(CultureInfo.InvariantCulture), ["MM_NT"] = nt.ToString(CultureInfo.InvariantCulture), ["KERNEL_MATVEC_MMA"] = "1",
         };
+        if (xTiles > 1)
+        {
+            macros["MM_RT"] = xTiles.ToString(CultureInfo.InvariantCulture);
+        }
+
         foreach (var (key, value) in DiagnosticSwitches.MatvecExtraMacros)
         {
             macros[key] = value;
         }
 
+        if (xTiles > 1)
+        {
+            foreach (var (key, value) in DiagnosticSwitches.WideMatvecExtraMacros)
+            {
+                macros[key] = value;
+            }
+        }
+
         long perGroup = 8 * long.Parse(macros["MM_NT"], CultureInfo.InvariantCulture);
-        long minRows = FewRowMmaMinRows(type);
-        return new KernelVariant(b => rows(b) >= minRows && rows(b) <= MatvecMaxRows, lib("matvec_mma", macros), b => new Grid(Grid.Div(N, perGroup)));
+        long minRows = xTiles > 1 ? MatvecMaxRows + 1 : FewRowMmaMinRows(type);
+        long maxRows = xTiles > 1 ? FewRowMmaMaxRows : MatvecMaxRows;
+        return new KernelVariant(b => rows(b) >= minRows && rows(b) <= maxRows, lib("matvec_mma", macros), b => new Grid(Grid.Div(N, perGroup)));
     }
 
     /// <summary>Subgroups per output row of the single-row split-K matvec (<c>MV_SK_SG</c> in <c>matvec_sk</c>).</summary>
@@ -230,8 +270,12 @@ public sealed partial class GraphLowerer
     /// workgroup apply each x load to more weight rows: Vulkan 4-row step 46 → 29.5 ms, 2-row step 27.5 → 22.8 ms (single matrices
     /// 8 rows, dual pairs 2; dual pairs at 4 use more registers and gain nothing, benchmarks section 131). A row's sum does not
     /// depend on the count (same K split, same per-thread order, same reductions), so the rows stay bit-identical to single-row
-    /// steps. CUDA (PTX) runs equally fast with either count and keeps the single-row one. Matrices below 1024 rows keep it too
-    /// (fewer workgroups). <c>SHARPLIGHT_MV_INVARIANT_ROWS=single[,dual]</c> forces the counts.
+    /// steps. CUDA (PTX) takes 4 rows for single matrices and 2 for dual pairs (#604, benchmarks section 321): with the transposed sums
+    /// (<c>MV_XSUM</c>) the reductions no longer dominate, and re-reading x does. Where x does not fit in L1 (the 27B's down projection,
+    /// K = 17408: 278 KB of f32 at 4 rows) every workgroup streams it from L2 again (RTX PRO 6000, 27B FP8 4-row step 27.7 → 23.9 ms,
+    /// the plain compile's skinny GEMM 23.1-23.4; 8 rows: 25.7). <c>SHARPLIGHT_CUDA_MV_INVARIANT_ROWS=0</c> keeps the single-row counts there.
+    /// Metal and matrices below 1024 rows keep the single-row count (fewer workgroups). <c>SHARPLIGHT_MV_INVARIANT_ROWS=single[,dual]</c>
+    /// forces the counts.
     /// </summary>
     private long InvariantSplitKMatvecRows(long n, bool dual, long singleRows)
     {
@@ -240,12 +284,17 @@ public sealed partial class GraphLowerer
             return dual ? forced[1] : forced[0];
         }
 
-        if (_opt.Target != ShaderTarget.SpirV || n < 1024)
+        if (n < 1024)
         {
             return singleRows;
         }
 
-        return dual ? 2 : 8;
+        if (_opt.Target == ShaderTarget.Ptx)
+        {
+            return DiagnosticSwitches.CudaInvariantMatvecRows ? (dual ? 2 : 4) : singleRows;
+        }
+
+        return _opt.Target == ShaderTarget.SpirV ? (dual ? 2 : 8) : singleRows;
     }
 
     /// <summary>
@@ -331,9 +380,19 @@ public sealed partial class GraphLowerer
             fusedMaxRows = Math.Max(fusedMaxRows, SkinnyMaxRowsFor(N, weightA));
         }
 
+        CompiledKernel DualLib(string entry, Dictionary<string, string> entryMacros)
+            => _compiler.Compile("matmul_dual.slang", source, entry, _opt.Target,
+                new Dictionary<string, string>(entryMacros) { ["KERNEL_" + entry.ToUpperInvariant()] = "1" }, _opt.Cache, cancellationToken: _opt.Compile.CancellationToken);
+        var dualVariants = MatvecVariants(DualLib, macros, N, K, rows, weightA.Type);
+        if (UseWideFewRowMma(K, x.Shape[0] * rowsPerLead) && fusedMaxRows == MatvecMaxRows)
+        {
+            // Metal: the pair at 9-16 rows on the two-tile few-row MMA kernel with the group as its epilogue (#907).
+            dualVariants.Add(FewRowMma(DualLib, macros, N, K, rows, dual: true, weightA.Type, xTiles: 2));
+            fusedMaxRows = FewRowMmaMaxRows;
+        }
+
         Emit($"matmul2 {output.Name} [{K}→{N}]x2 {weightA.Type} fused[{groupNames}]", [a, bNode, .. group],
-            MatvecVariants((entry, entryMacros) => _compiler.Compile("matmul_dual.slang", source, entry, _opt.Target,
-                new Dictionary<string, string>(entryMacros) { ["KERNEL_" + entry.ToUpperInvariant()] = "1" }, _opt.Cache, cancellationToken: _opt.Compile.CancellationToken), macros, N, K, rows, weightA.Type),
+            dualVariants,
             [Pointer(x), Pointer(weightA), Pointer(weightB), Pointer(y), TokenArg(x, rowsPerLead)],
             [x, weightA, weightB], [y]);
 
@@ -683,7 +742,9 @@ public sealed partial class GraphLowerer
         bool fp4Gemm = !mmq && !fp8Gemm && UseNativeFp4Gemm(plan);
         bool nativeBias = !mmq && !fp8Gemm && !fp4Gemm && UseNativeBiasGemm(plan, epilogue);
         bool library = !mmq && !fp8Gemm && !fp4Gemm && (UseLibraryGemm(plan, epilogue is not null) || nativeBias);
-        bool skinny = UseSkinnyGemm(plan);
+        // Metal: rows 9-16 on the two-tile few-row MMA kernel (#907), the launches below (no skinny GEMM) from 17.
+        long wideMmaRows = WideFewRowMmaRows(plan);
+        bool skinny = UseSkinnyGemm(plan) && wideMmaRows == MatvecMaxRows;
         long skinnyMin = intDot ? IntDotSkinnyMinRows(plan.W, plan.K, plan.N) : SkinnyMinRowsFor(plan.W.Type, plan.K, dual: false, epilogue is not null);
         bool skinnyHere = skinny && SkinnyMaxRowsFor(plan.N, plan.W) >= skinnyMin;
         // One f16 copy of x for every f16 tensor-core launch of this matmul (skinny GEMM, gemm_cm2), emitted under the outer
@@ -740,6 +801,17 @@ public sealed partial class GraphLowerer
             EmitLibraryGemm(plan, half, nativeBias ? epilogue : null);
             long libraryMin = nativeBias ? NativeBiasGemmMinRows : LibraryGemmMinRows;
             _launchCondition = b => (beforeLibrary?.Invoke(b) ?? true) && plan.RowCount(b) < libraryMin;
+        }
+
+        if (wideMmaRows > MatvecMaxRows)
+        {
+            // Its own launch on f32 x; a fused epilogue runs as the group's own launch for these rows (LowerSeparateEpilogue below).
+            Emit(MatMulLabel(plan) + " mma", [n],
+                [FewRowMma((entry, macros) => Lib("matmul.slang", entry, macros), plan.Macros, plan.N, plan.K, plan.RowCount, dual: false, plan.W.Type, xTiles: 2)],
+                [Pointer(plan.X), Pointer(plan.W), Pointer(plan.Y), TokenArg(plan.X, plan.RowsPerLead)],
+                [plan.X, plan.W], [plan.Y]);
+            var beforeMma = _launchCondition;
+            _launchCondition = b => (beforeMma?.Invoke(b) ?? true) && (plan.RowCount(b) <= MatvecMaxRows || plan.RowCount(b) > wideMmaRows);
         }
 
         Func<Bindings, bool> skinnyEpilogue = _ => false;
@@ -814,9 +886,11 @@ public sealed partial class GraphLowerer
         }
 
         long rowsMax = p.X.Shape[0] * p.RowsPerLead;
-        long FirstRow() => intDot ? (UseSkinnyGemm(p) ? IntDotSkinnyMinRows(p.W, p.K, p.N) : Math.Max(MatvecMaxRows, IntDotMaxRows(p.W.Type, p.K, p.N)) + 1)
+        // Above the two-tile few-row MMA rows where Metal serves 9-16 rows there (#907; no skinny GEMM then).
+        long matvecTop = WideFewRowMmaRows(p);
+        long FirstRow() => intDot ? (UseSkinnyGemm(p) && matvecTop == MatvecMaxRows ? IntDotSkinnyMinRows(p.W, p.K, p.N) : Math.Max(matvecTop, IntDotMaxRows(p.W.Type, p.K, p.N)) + 1)
             : skinny ? Math.Min(Math.Max(SkinnyMinRowsFor(p.W.Type, p.K, dual: false, epilogue), SkinnyHalfMinRows), Math.Max(MatvecMaxRows, SkinnyMaxRowsFor(p.N, p.W)) + 1)
-            : MatvecMaxRows + 1;
+            : matvecTop + 1;
         long minRows = FirstRow();
         long maxRows = quantizedGemmMinRows is { } gemmMin ? Math.Min(rowsMax, gemmMin - 1) : rowsMax;
         if (minRows > maxRows)

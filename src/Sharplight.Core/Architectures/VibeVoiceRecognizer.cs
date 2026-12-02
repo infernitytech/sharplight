@@ -180,7 +180,7 @@ internal sealed class VibeVoiceRecognizer : ISpeechRecognizer
     {
         string template = string.IsNullOrEmpty(context) ? _template : _contextTemplate.Replace("{context}", context, StringComparison.Ordinal);
         var audio = new StringBuilder();
-        string token = _tokenizer.TokenString(_audioToken);
+        string token = _tokenizer.TokenString(_audioToken)!;
         for (int i = 0; i < rows; i++)
         {
             audio.Append(token);
@@ -204,7 +204,7 @@ internal sealed class VibeVoiceRecognizer : ISpeechRecognizer
         foreach (int id in GenerateTokens(embeddings, tokens, options, cancellationToken))
         {
             generated.Add(id);
-            if (_tokenizer.TokenString(id).Contains('}', StringComparison.Ordinal))
+            if (_tokenizer.TokenString(id)!.Contains('}', StringComparison.Ordinal))
             {
                 foreach (var segment in parser.Feed(_tokenizer.Decode([.. generated], skipSpecial: true)))
                 {

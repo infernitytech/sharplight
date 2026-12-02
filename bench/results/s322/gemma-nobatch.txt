@@ -1,0 +1,16 @@
+r1 base 564.0
+r1 main 475.9
+r1 pre907 469.2
+load averages: 3.12 4.28 9.06
+r2 pre907 387.0
+r2 main 416.0
+r2 base 443.4
+load averages: 8.52 5.74 9.39
+r3 base 408.3
+r3 main 429.6
+r3 pre907 463.8
+load averages: 8.68 6.37 9.45
+r4 pre907 483.1
+r4 main 511.2
+r4 base 477.8
+load averages: 6.73 6.09 9.20

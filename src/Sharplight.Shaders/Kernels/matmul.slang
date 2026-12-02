@@ -305,14 +305,17 @@ void matvec(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Param
 
 #ifdef KERNEL_MATVEC_MMA
 // ---------------------------------------------------------------------------------------------
-// Few-row matmul on 8x8 f32 simdgroup matrices (Metal; #825), for 3-8 rows of x: the f32 matvec applies every x load to one weight row,
+// Few-row matmul on 8x8 f32 simdgroup matrices (Metal; #825), for 3-16 rows of x (MM_RT 8-row tiles of x, #907): the f32 matvec applies every x load to one weight row,
 // which leaves Apple GPUs ALU- and load-bound from ~4 rows (Llama-3.1-8B Q4_K_M 8 rows: 2.25x a single row). Here a workgroup of MM_NSG
-// SIMD-groups computes 8 * MM_NT weight rows for all (up to 8) rows of x; the SIMD-groups split K into 64-weight chunks and add their
+// SIMD-groups computes 8 * MM_NT weight rows for all (up to 8 * MM_RT) rows of x; the SIMD-groups split K into 64-weight chunks and add their
 // partial tiles through threadgroup memory at the end. Per chunk a lane dequantizes 16 consecutive weights of one weight row per tile
 // (load8 twice) and loads 8 consecutive values of two x rows; MMA step s (0..7) multiplies the 8x8 A fragment (weight rows x K) with
 // the B fragment (K x x rows) whose K index j stands for chunk value 16 (j / 2) + 8 (j % 2) + s (the layout of llama.cpp's
 // kernel_mul_mv_mma_gen): lane l holds A row fm, columns fn, fn + 1 (its weights 16 (fn / 2) + s and + 8 + s) and B row fm,
 // columns fn, fn + 1 (x rows fn, fn + 1 at value 16 (fm / 2) + 8 (fm % 2) + s). Everything stays f32 (weights, x, products).
+// Each chunk's 8 MMA steps start from a zero tile and its sums are added to f32 registers (#907): an 8x8 f32 accumulator carried
+// across chunks loses ~1e-3 relative on the Apple M6 from the second chunk on (q4_k K = 1024 with 2 chunks per SIMD-group: 1.2e-2 on
+// outputs of ~8.5), so a carried tile made the error grow with the chunks per SIMD-group (K / 64 / MM_NSG). Neutral in speed on Llama-3.1-8B.
 // Requires K % 64 == 0. DUAL: both matrices of a pair share the x fragments; epi2 combines the two sums.
 using namespace linalg;
 #ifndef MM_NSG
@@ -342,10 +345,14 @@ float2 mm_get(MmC m)
     __target_switch { case metal: __intrinsic_asm "float2(*reinterpret_cast<thread float2*>(&($0).thread_elements()))"; }
 }
 
+#ifndef MM_RT
+#define MM_RT 1
+#endif
+#define MM_RED (MM_NSG * MM_RT * MM_NT * 64)
 #if DUAL
-groupshared float mmRed[2 * MM_NSG * MM_NT * 64];
+groupshared float mmRed[2 * MM_RED];
 #else
-groupshared float mmRed[MM_NSG * MM_NT * 64];
+groupshared float mmRed[MM_RED];
 #endif
 
 [shader("compute")]
@@ -360,26 +367,38 @@ void matvec_mma(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform P
     uint row0 = gid.x * (8 * MM_NT);
     uint T = p.T;
     uint xo = 16 * (fm / 2) + 8 * (fm % 2);
-    float* xr0 = p.x + uint64_t(min(fn, T - 1)) * X_STRIDE + xo;
-    float* xr1 = p.x + uint64_t(min(fn + 1, T - 1)) * X_STRIDE + xo;
+    // MM_RT 8-row tiles of x (#907: 2 for 9-16 rows); every tile multiplies the same dequantized A fragments, so a tile's sums do not
+    // depend on MM_RT.
+    float* xr0[MM_RT];
+    float* xr1[MM_RT];
+    [ForceUnroll]
+    for (int rt = 0; rt < MM_RT; rt++)
+    {
+        xr0[rt] = p.x + uint64_t(min(uint(8 * rt) + fn, T - 1)) * X_STRIDE + xo;
+        xr1[rt] = p.x + uint64_t(min(uint(8 * rt) + fn + 1, T - 1)) * X_STRIDE + xo;
+    }
     uint wr[MM_NT];
     [ForceUnroll] for (int t = 0; t < MM_NT; t++) wr[t] = min(row0 + uint(8 * t) + fm, uint(N) - 1);
 
-    MmC c[MM_NT];
-    [ForceUnroll] for (int t = 0; t < MM_NT; t++) c[t] = MmC(0.0);
+    float2 c[MM_RT][MM_NT];
+    [ForceUnroll] for (int rt = 0; rt < MM_RT; rt++) [ForceUnroll] for (int t = 0; t < MM_NT; t++) c[rt][t] = float2(0.0);
 #if DUAL
-    MmC c2[MM_NT];
-    [ForceUnroll] for (int t = 0; t < MM_NT; t++) c2[t] = MmC(0.0);
+    float2 c2[MM_RT][MM_NT];
+    [ForceUnroll] for (int rt = 0; rt < MM_RT; rt++) [ForceUnroll] for (int t = 0; t < MM_NT; t++) c2[rt][t] = float2(0.0);
 #endif
 
     for (uint ch = sg; ch < K / 64; ch += MM_NSG)
     {
-        float4 a0 = MV_F4((float4*)(xr0 + ch * 64)), a1 = MV_F4((float4*)(xr0 + ch * 64 + 4));
-        float4 b0 = MV_F4((float4*)(xr1 + ch * 64)), b1 = MV_F4((float4*)(xr1 + ch * 64 + 4));
-        float xa[8] = { a0.x, a0.y, a0.z, a0.w, a1.x, a1.y, a1.z, a1.w };
-        float xb[8] = { b0.x, b0.y, b0.z, b0.w, b1.x, b1.y, b1.z, b1.w };
-        MmB bm[8];
-        [ForceUnroll] for (int s = 0; s < 8; s++) mm_set_b(bm[s], float2(xa[s], xb[s]));
+        MmB bm[MM_RT][8];
+        [ForceUnroll]
+        for (int rt = 0; rt < MM_RT; rt++)
+        {
+            float4 a0 = MV_F4((float4*)(xr0[rt] + ch * 64)), a1 = MV_F4((float4*)(xr0[rt] + ch * 64 + 4));
+            float4 b0 = MV_F4((float4*)(xr1[rt] + ch * 64)), b1 = MV_F4((float4*)(xr1[rt] + ch * 64 + 4));
+            float xa[8] = { a0.x, a0.y, a0.z, a0.w, a1.x, a1.y, a1.z, a1.w };
+            float xb[8] = { b0.x, b0.y, b0.z, b0.w, b1.x, b1.y, b1.z, b1.w };
+            [ForceUnroll] for (int s = 0; s < 8; s++) mm_set_b(bm[rt][s], float2(xa[s], xb[s]));
+        }
         uint g = ch * 8 + 2 * (fn / 2);
         [ForceUnroll]
         for (int t = 0; t < MM_NT; t++)
@@ -387,13 +406,15 @@ void matvec_mma(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform P
             float w0[8], w1[8];
             load8(p.w, ROW_BYTES, wr[t], g, w0);
             load8(p.w, ROW_BYTES, wr[t], g + 1, w1);
+            MmC tc[MM_RT];
             [ForceUnroll]
             for (int s = 0; s < 8; s++)
             {
                 MmA am;
                 mm_set_a(am, float2(w0[s], w1[s]));
-                c[t] = coopMatMulAdd<float, false>(am, bm[s], c[t]);
+                [ForceUnroll] for (int rt = 0; rt < MM_RT; rt++) tc[rt] = coopMatMulAdd<float, false>(am, bm[rt][s], s == 0 ? MmC(0.0) : tc[rt]);
             }
+            [ForceUnroll] for (int rt = 0; rt < MM_RT; rt++) c[rt][t] += mm_get(tc[rt]);
 #if DUAL
             load8(p.w2, ROW_BYTES, wr[t], g, w0);
             load8(p.w2, ROW_BYTES, wr[t], g + 1, w1);
@@ -402,37 +423,46 @@ void matvec_mma(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform P
             {
                 MmA am;
                 mm_set_a(am, float2(w0[s], w1[s]));
-                c2[t] = coopMatMulAdd<float, false>(am, bm[s], c2[t]);
+                [ForceUnroll] for (int rt = 0; rt < MM_RT; rt++) tc[rt] = coopMatMulAdd<float, false>(am, bm[rt][s], s == 0 ? MmC(0.0) : tc[rt]);
             }
+            [ForceUnroll] for (int rt = 0; rt < MM_RT; rt++) c2[rt][t] += mm_get(tc[rt]);
 #endif
         }
     }
 
+    // Partial tiles of SIMD-group sg at mmRed[sg * MM_RT * MM_NT * 64 + (rt * MM_NT + t) * 64 + 2 * lane + e] (the second matrix of a
+    // pair MM_RED further).
     [ForceUnroll]
-    for (int t = 0; t < MM_NT; t++)
+    for (int rt = 0; rt < MM_RT; rt++)
     {
-        float2 v = mm_get(c[t]);
-        mmRed[(sg * MM_NT + t) * 64 + 2 * lane] = v.x;
-        mmRed[(sg * MM_NT + t) * 64 + 2 * lane + 1] = v.y;
+        [ForceUnroll]
+        for (int t = 0; t < MM_NT; t++)
+        {
+            uint o = (sg * MM_RT * MM_NT + uint(rt * MM_NT + t)) * 64 + 2 * lane;
+            float2 v = c[rt][t];
+            mmRed[o] = v.x;
+            mmRed[o + 1] = v.y;
 #if DUAL
-        float2 v2 = mm_get(c2[t]);
-        mmRed[(MM_NSG + sg) * MM_NT * 64 + t * 64 + 2 * lane] = v2.x;
-        mmRed[(MM_NSG + sg) * MM_NT * 64 + t * 64 + 2 * lane + 1] = v2.y;
+            float2 v2 = c2[rt][t];
+            mmRed[MM_RED + o] = v2.x;
+            mmRed[MM_RED + o + 1] = v2.y;
 #endif
+        }
     }
     GroupMemoryBarrierWithGroupSync();
-    for (uint idx = ltid.x; idx < MM_NT * 64; idx += 32 * MM_NSG)
+    for (uint idx = ltid.x; idx < MM_RT * MM_NT * 64; idx += 32 * MM_NSG)
     {
         float s = 0;
-        [ForceUnroll] for (int k = 0; k < MM_NSG; k++) s += mmRed[k * MM_NT * 64 + idx];
+        [ForceUnroll] for (int k = 0; k < MM_NSG; k++) s += mmRed[k * MM_RT * MM_NT * 64 + idx];
 #if DUAL
         float s2 = 0;
-        [ForceUnroll] for (int k = 0; k < MM_NSG; k++) s2 += mmRed[(MM_NSG + k) * MM_NT * 64 + idx];
+        [ForceUnroll] for (int k = 0; k < MM_NSG; k++) s2 += mmRed[MM_RED + k * MM_RT * MM_NT * 64 + idx];
         s = epi2(s, s2);
 #endif
+        uint rt = idx / (MM_NT * 64);
         uint l = (idx % 64) / 2;
-        uint r = row0 + 8 * (idx / 64) + mm_row(l);
-        uint tok = mm_col(l) + idx % 2;
+        uint r = row0 + 8 * ((idx / 64) % MM_NT) + mm_row(l);
+        uint tok = 8 * rt + mm_col(l) + idx % 2;
         if (r < N && tok < T) p.y[uint64_t(tok) * Y_STRIDE + r] = s;
     }
 }
@@ -1327,6 +1357,44 @@ void sg_stage(uint tid, SgRegs f, uint buf = 0)
     }
 }
 
+// One K step's tiles loaded and staged group by group, nothing held across the groups: the single-buffer form (GEMM_TM, SG_DB 0).
+// Same values as sg_fetch + sg_stage; fetching the whole step into SgRegs first cost the GEMM_TM launches ~20 % on the M6 (#909).
+void sg_load_stage(Params p, uint t0, uint n0, uint k0, uint tid)
+{
+    [ForceUnroll]
+    for (uint i = 0; i < SG_XG; i++)
+    {
+        uint g = tid + i * SG_THREADS;
+        uint r = g / 4, q = g % 4;
+        uint t = t0 + r;
+#if X_F16
+        uint4 v = 0;
+        if (t < p.T) v = *(uint4*)(uint64_t(p.x) + (uint64_t(t) * X_STRIDE + k0 + q * 8) * 2);
+        uint pw[4] = { v.x, v.y, v.z, v.w };
+        [ForceUnroll] for (uint pe = 0; pe < 4; pe++) { sgA[SG_AIDX(r, q * 8 + 2 * pe)] = half(f16tof32(pw[pe] & 0xFFFFu)); sgA[SG_AIDX(r, q * 8 + 2 * pe + 1)] = half(f16tof32(pw[pe] >> 16)); }
+#else
+        float4 a = 0, b = 0;
+        if (t < p.T)
+        {
+            float4* xp = (float4*)(p.x + uint64_t(t) * X_STRIDE + k0 + q * 8);
+            a = xp[0]; b = xp[1];
+        }
+        float xs[8] = { a.x, a.y, a.z, a.w, b.x, b.y, b.z, b.w };
+        [ForceUnroll] for (int e = 0; e < 8; e++) sgA[SG_AIDX(r, q * 8 + e)] = half(xs[e]);
+#endif
+    }
+    [ForceUnroll]
+    for (uint it = 0; it < SG_WG; it++)
+    {
+        uint g = tid + it * SG_THREADS;
+        uint rr = g / 4, qq = g % 4;
+        float w[8];
+        if (N % SBN == 0 || n0 + rr < N) load8(p.w, ROW_BYTES, n0 + rr, k0 / 8 + qq, w);
+        else { [ForceUnroll] for (int i = 0; i < 8; i++) w[i] = 0; }
+        [ForceUnroll] for (int i = 0; i < 8; i++) sgB[SG_AIDX(rr, qq * 8 + i)] = half(w[i]);
+    }
+}
+
 [shader("compute")]
 [numthreads(SG_THREADS, 1, 1)]
 void gemm_sg(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params p)
@@ -1360,9 +1428,9 @@ void gemm_sg(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Para
     float* yb = p.y;
     const uint yStride = Y_STRIDE;
 #endif
+#if SG_DB
     SgRegs f;
     if (kBegin < kEnd) sg_fetch(p, t0, n0, kBegin, tid, f);
-#if SG_DB
     // Double-buffered staging: the next step's tiles go into the other buffer after this step's products, one barrier per step.
     if (kBegin < kEnd) sg_stage(tid, f, 0);
     GroupMemoryBarrierWithGroupSync();
@@ -1387,8 +1455,7 @@ void gemm_sg(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Para
 #else
     for (uint k0 = kBegin; k0 < kEnd; k0 += SBK)
     {
-        if (k0 != kBegin) sg_fetch(p, t0, n0, k0, tid, f);
-        sg_stage(tid, f);
+        sg_load_stage(p, t0, n0, k0, tid);
         GroupMemoryBarrierWithGroupSync();
 
 #if GEMM_TM

@@ -109,6 +109,18 @@ public static class TaskKindClients
     /// <param name="kind">The model kind.</param>
     public static bool Handles(string kind) => ClientTypes.ContainsKey(kind);
 
+    /// <summary>
+    /// The clients a hosted model of task kind <paramref name="kind"/> gets: <see cref="HostedModelSettings.ConversationSlots"/> for <see cref="ModelKinds.SpeechToSpeech"/> (a conversation
+    /// client runs one conversation at a time; the clients share the weights, each holds its own state and activations), else one.
+    /// </summary>
+    /// <param name="kind">The task kind.</param>
+    /// <param name="settings">The model's settings.</param>
+    public static int ClientCount(string kind, HostedModelSettings settings)
+    {
+        ArgumentNullException.ThrowIfNull(settings);
+        return kind == ModelKinds.SpeechToSpeech ? Math.Max(1, settings.ConversationSlots) : 1;
+    }
+
     /// <summary>Creates the client of <paramref name="kind"/> for <paramref name="model"/>.</summary>
     /// <param name="provider">The registered task client factories.</param>
     /// <param name="model">The loaded model.</param>

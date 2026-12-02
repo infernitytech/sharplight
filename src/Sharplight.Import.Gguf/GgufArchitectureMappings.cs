@@ -35,6 +35,7 @@ internal static class GgufArchitectureMappings
         Register(table, new ParakeetGgufMapping());
         Register(table, new Qwen3AsrGgufMapping());
         Register(table, new PocketTtsGgufMapping());
+        Register(table, new Qwen3TtsGgufMapping());
         Register(table, new DflashGgufMapping());
         Register(table, new Gemma4AssistantGgufMapping());
         Register(table, new ClipGgufMapping());

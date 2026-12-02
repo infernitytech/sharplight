@@ -147,6 +147,14 @@ internal sealed class DflashHfMapping : IHfArchitectureMapping
             md[a + "sample_from_anchor"] = SampleFromAnchor(c);
         }
 
+        // The cos / sin magnitude of the scaled rope (#878): llama.cpp's GGUF always carries it for YaRN (DecoderGgufMapping.AddRopeScaling), whose
+        // default 0.1 ln(factor) + 1 transformers applies too; the frequency factors are the rope.freq_factors weight (MapWeights).
+        if (DecoderHfMapping.ComputeScaling(c, DecoderHfMapping.RopeDim(c, headDim), DecoderHfMapping.RopeBase(c)) is { } scaling
+            && (scaling.AttentionScale != 1f || DecoderHfMapping.IsYarn(c)))
+        {
+            md[a + "rope.attention_scale"] = scaling.AttentionScale;
+        }
+
         // Sliding layers: layer_types with use_sliding_window, or every layer with dflash_config.use_swa (llama.cpp's converter).
         bool useSwa = HfMappingHelpers.OptionalBool(d, "use_swa") ?? false;
         int window = (int)(HfMappingHelpers.OptionalNumber(d, "swa_window_size") ?? c.GetInt("sliding_window") ?? 0);

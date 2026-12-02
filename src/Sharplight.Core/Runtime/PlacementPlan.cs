@@ -30,6 +30,17 @@ public sealed class PlacementPlan
     /// </summary>
     public IReadOnlyDictionary<int, long> PagedBytesPerSlot { get; init; } = new Dictionary<int, long>();
 
+    /// <summary>
+    /// Per pipeline slot that holds copies of its weights: the bytes of the slot's capacity (memory limit or available memory at placement, less
+    /// the reserve) the placement left unused beside its weights, state and estimated activations, I/O and segment overhead. When a compilation
+    /// runs out of memory, the plan's estimate fell short by this headroom plus what the rest still lacks, which the next placement keeps free
+    /// (<see cref="CompiledModel.Compile"/>).
+    /// </summary>
+    public IReadOnlyDictionary<int, long> HeadroomPerSlot { get; init; } = new Dictionary<int, long>();
+
+    /// <summary>The available memory of each pipeline slot's device when the placement was made (slots of <see cref="HeadroomPerSlot"/>).</summary>
+    internal IReadOnlyDictionary<int, long> AvailablePerSlot { get; init; } = new Dictionary<int, long>();
+
     /// <summary>Multi-line, human-readable summary of the placement.</summary>
     public string Describe()
     {

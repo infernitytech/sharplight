@@ -167,16 +167,31 @@ internal sealed class GraphLogMelSpectrogram : IAudioFeatureExtractor, IDisposab
 
         frames = b.Mul(frames, b.Constant("log_mel.window", DataType.F32, new Shape(fft), Bytes(window)));
         var spectrum = b.Emit1("Dft", [b.Reshape(frames, FramesPerPass, fft, 1)], Attributes.From(("length", (long)fft), ("out_bins", (long)bins)));
-        var real = b.Slice(spectrum, 2, 0, 1);
-        var imaginary = b.Slice(spectrum, 2, 1, 1);
-        var power = b.Reshape(b.Add(b.Mul(real, real), b.Mul(imaginary, imaginary)), FramesPerPass, bins);
+        var filters = s.Filters.ToArray();
+        Value mel;
         if (s.Magnitude)
         {
+            var real = b.Slice(spectrum, 2, 0, 1);
+            var imaginary = b.Slice(spectrum, 2, 1, 1);
+            var power = b.Reshape(b.Add(b.Mul(real, real), b.Mul(imaginary, imaginary)), FramesPerPass, bins);
             power = b.Unary("Sqrt", s.MagnitudeGuard != 0 ? b.Scale(power, 1f, (float)s.MagnitudeGuard) : power);
+            mel = b.MatMul(power, b.Constant("log_mel.filters", DataType.F32, new Shape(s.Channels, bins), Bytes(filters)));
+        }
+        else
+        {
+            // The power re² + im² folds into the filter bank MatMul (#884): one dense square of the interleaved [re, im] pairs and a filter
+            // bank with every column twice, instead of two strided slices, two strided products and an Add (larger than the Dft itself).
+            var paired = new float[filters.Length * 2];
+            for (int i = 0; i < filters.Length; i++)
+            {
+                paired[2 * i] = filters[i];
+                paired[(2 * i) + 1] = filters[i];
+            }
+
+            var squares = b.Reshape(b.Mul(spectrum, spectrum), FramesPerPass, 2 * bins);
+            mel = b.MatMul(squares, b.Constant("log_mel.filters", DataType.F32, new Shape(s.Channels, 2 * bins), Bytes(paired)));
         }
 
-        var filters = s.Filters.ToArray();
-        var mel = b.MatMul(power, b.Constant("log_mel.filters", DataType.F32, new Shape(s.Channels, bins), Bytes(filters)));
         var (linear, log10, floor, guard) = s.Logarithm;
         if (!linear)
         {
