@@ -34254,3 +34254,62 @@ Qwen3-8B-FP8 34.1 against 9.5 ms at 16 streams, Llama-3.1-8B 142.5 against 33.7 
 | #1025 | vLLM baseline on Ada (RTX 4090, fedora-ws): §234's tables plus Qwen3-30B-A3B | gpu, ada |
 
 Kernel issues are to come out of #1021 / #1025's profiles, named by kernel and shape rather than by model.
+
+## 330. MoE experts on disk, round 18: spare VRAM as a second cache tier is bounded by the idle streamed bank (0.49 GB on Qwen3.6-35B-A3B) — a replay gives 22 % fewer reads at a 0.8 GiB host cache, 5 % at 4.2 GiB; GPUDirect Storage and DeepSeek-V3.1 not possible on any machine yet (RTX 4090, Ryzen 9 7950X, shared host) (2026-12-03)
+
+Issue #474, on top of round 17 (§230) and #471 (§233, the GPU segments' I/O buffers in one shared memory). Analysis and replay only: no engine
+code changed. Host: fedora-ws (RTX 4090 24 GB, 16 cores, 62 GB, NVMe, io_uring; other agents' builds and tests ran throughout, load
+average 17-36, so the absolute times below are not comparable with §230's). Logs, the 4G run's expert trace and the script are in
+[`bench/results/s330`](../bench/results/s330).
+
+### 330.1 Where spare VRAM is
+
+Qwen3.6-35B-A3B UD-Q4_K_M with experts on disk, the placement of §203 / §230 (`--provider cuda --cpu-offload --gpu-mem 6 --ctx 4096`,
+2048-row passes, `SHARPLIGHT_LOAD_TIMING=1`):
+
+- The GPU holds 45 groups (3.94 GiB: all 40 layers' attention / shared parts and three layers' experts); 37 expert layers (16.8 GiB) stay on
+  disk. The device holds 5596 MiB after compiling decode (nvidia-smi peak 6298 MiB), 80 MiB of it the values that cross segments (#471).
+- The disk layers' prompt passes stream from the expert cache into **one 0.49 GB bank** that all 37 streamed segments share
+  (`[stream] segment N: 0.49 GB queued ..., 3 banks from the expert cache`). Decode runs those layers on the CPU, so during decode that bank
+  is the only VRAM the placement leaves unused; everything else beyond `--gpu-mem` is what the user kept free.
+- Without a VRAM limit the planner fills the GPU with whole expert layers first (since #471 with I/O, activations and banks counted), so the
+  rest is below one expert layer (0.45 GiB here) plus the 512 MiB reserve.
+
+So a "second tier" is at most one expert layer's worth of slots, and it lives in memory that every prompt pass overwrites.
+
+### 330.2 What that tier could save
+
+The 4G run's trace (`SHARPLIGHT_EXPERT_TRACE`) replayed with `bench/expert_cache_sim.py --policies frequency --predict 5` (the store's
+policy and admission), the cache as the runs made it (0.8 GiB for `--expert-cache 0.6G`, 4.2 GiB for 4G, of 16.8 GiB) and grown by the
+bank's 0.46 GiB:
+
+| host cache | reads, cache alone | reads, + 0.46 GiB bank | Belady misses, alone / + bank |
+|---|---:|---:|---:|
+| 0.8 GiB (4.8 %) | 56.4 % of accesses | **44.1 % (-22 %)** | 32.5 / 22.0 % |
+| 4.2 GiB (25 %) | 20.1 % | 19.0 % (-5 %) | 8.0 / 6.7 % |
+
+Measured runs on the loaded host (one each, 1705-token prompt, 64 tokens):
+
+| cache | prompt | decode | hit rate | read | waited |
+|---|---:|---:|---:|---:|---:|
+| 0.6G (0.8 GiB) | 3.86 s | 11.1 tok/s | 25.4 % | 38.8 GB | 3.44 s |
+| 4G (4.2 GiB) | 3.53 s | 16.2 tok/s | 55.8 % | 23.0 GB | 1.51 s |
+
+- At a 4 GiB cache the tier is not worth building: 5 % fewer reads, and the waits are a tenth of the run.
+- At a sub-GiB cache (host memory scarce) it could cut a fifth of the reads, but the experts in the bank would have to be **computed on the
+  GPU** for the selected experts it holds, with the CPU computing the rest: the split decode that lost 5-12 % on every host (§230.2) and was
+  removed in #473, now without the host→device copies. Whether that wins at small caches, and how to refill the bank after the prompt
+  passes that overwrite it (serving interleaves them), is #1099 (backlog).
+
+### 330.3 Not possible here
+
+- **GPUDirect Storage:** fedora-ws has no `/dev/nvidia-fs` and no libcufile either (fedora-blackwell neither, §230). A human has to provision
+  a GDS host (nvidia-fs + cuFile, ext4 / xfs): #1101 (backlog).
+- **DeepSeek-V3.1 Q4_K_M (405 GB) on a read-bound host:** no machine has the file; the download waits for a human's decision: #1102 (backlog).
+
+### 330.4 Reproduce
+
+```bash
+bench/results/s330/tier.sh ~/models/gguf/Qwen3.6-35B-A3B/Qwen3.6-35B-A3B-UD-Q4_K_M.gguf bench/results/s144/prompt.txt
+zcat bench/results/s330/trace_4G.txt.gz > t.txt && python3 bench/expert_cache_sim.py t.txt --fractions 0.048,0.075,0.25,0.277 --policies frequency --predict 5
+```
