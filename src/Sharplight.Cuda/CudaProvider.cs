@@ -1,6 +1,7 @@
 using System.Globalization;
 using Sharplight.Cuda.Interop;
 using Sharplight.Runtime;
+using Sharplight.Shaders;
 
 namespace Sharplight.Cuda;
 
@@ -231,6 +232,26 @@ public sealed class CudaProvider(CudaProviderOptions? options = null) : IExecuti
 
         return Task.Factory.StartNew(() => cuda.CompileDeviceCode(portable, cancellationToken), cancellationToken, TaskCreationOptions.LongRunning | TaskCreationOptions.DenyChildAttach, TaskScheduler.Default);
     }
+
+    /// <inheritdoc />
+    /// <remarks>Kernel by kernel: code in the device's artifact store or stored with the model is not compiled again.</remarks>
+    public Task<DeviceCodeStorage> StoreDeviceCodeAsync(IComputeDevice device, PortableCodeSet portable, ICompilationCacheStore? stored = null,
+        IProgress<LoadProgress>? progress = null, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(device);
+        ArgumentNullException.ThrowIfNull(portable);
+        if (device is not CudaDevice cuda)
+        {
+            throw new ArgumentException($"Device {device.Info} is not an opened CUDA device.", nameof(device));
+        }
+
+        return Task.Factory.StartNew(() => cuda.StoreDeviceCode(portable, stored, progress, cancellationToken), cancellationToken,
+            TaskCreationOptions.LongRunning | TaskCreationOptions.DenyChildAttach, TaskScheduler.Default);
+    }
+
+    /// <inheritdoc />
+    /// <remarks>Releases the global sessions of the idle Slang workers (about 190 MB each).</remarks>
+    public void TrimCompilers() => SlangWorkerPool.Shared.Trim();
 
     /// <inheritdoc />
     /// <remarks>The NVIDIA GPU models of <c>CudaKnownGpus</c> (Turing to Blackwell); needs no driver.</remarks>

@@ -72,6 +72,25 @@ public sealed class DevicePool : IDisposable
         }
     }
 
+    /// <summary>
+    /// Disposes every device opened so far; later <see cref="Open(IExecutionProvider, DeviceInfo, DeviceOptions?)"/> calls open them anew.
+    /// Only when nothing uses them any more (no model, no compiled segment).
+    /// </summary>
+    public void CloseAll()
+    {
+        List<IComputeDevice> all;
+        lock (_lock)
+        {
+            all = [.. _devices.Values];
+            _devices.Clear();
+        }
+
+        foreach (var d in all)
+        {
+            d.Dispose();
+        }
+    }
+
     /// <summary>Disposes every device that was opened through the pool.</summary>
     public void Dispose()
     {

@@ -238,7 +238,8 @@ internal sealed unsafe class MetalDevice : IComputeDevice
         Interlocked.Add(ref _kernelsFromCache, kernels.Count(k => k.FromCache));
         // Slang keeps compiling in the background while the weights are copied; pipelines are created as the kernels complete.
         var compiling = new LoadProgressCounter(options.Progress, LoadStage.Compiling, kernels.Count, Info.Name, kernels.Count(k => k.FromCache));
-        var pipelines = CreatePipelines(kernels, cache, compiling, options.CancellationToken);
+        var deviceStage = new LoadProgressCounter(options.Progress, LoadStage.DeviceCompiling, kernels.Count, Info.Name);
+        var pipelines = CreatePipelines(kernels, cache, compiling, deviceStage, options.CancellationToken);
         MetalSegment compiled;
         try
         {
@@ -274,11 +275,13 @@ internal sealed unsafe class MetalDevice : IComputeDevice
     /// <exception cref="KernelCompilationException">Slang rejected one of the kernels.</exception>
     // Threads of their own, not the thread pool: the bodies block until Slang / NVRTC deliver the kernel, which made the pool of a
     // hosting process grow to 150+ threads and starved its awaited work for seconds (#386).
-    private Task CreatePipelines(IReadOnlyList<CompiledKernel> kernels, ICompilationCache? cache, LoadProgressCounter progress, CancellationToken ct)
+    private Task CreatePipelines(IReadOnlyList<CompiledKernel> kernels, ICompilationCache? cache, LoadProgressCounter compiling, LoadProgressCounter device, CancellationToken ct)
         => LoadThreads.ForEachAsync(kernels, Environment.ProcessorCount, kernel =>
         {
+            kernel.Wait(ct);
+            compiling.Add();
             Pipeline(kernel, cache);
-            progress.Add();
+            device.Add();
         }, ct);
 
     private static void WaitQuietly(Task task)
@@ -590,6 +593,49 @@ internal sealed unsafe class MetalDevice : IComputeDevice
         {
             // The store is only an accelerator: an unwritable cache folder leaves pipelines to Metal's own cache.
         }
+    }
+
+    /// <summary>
+    /// Stores the device stage of <paramref name="portable"/> in this device's archive in the artifact store (#663, prepare without
+    /// serving): creates each kernel's pipeline, records it like a pipeline compiled at load (<see cref="PipelineArchiveRecorder"/>, merged
+    /// into the stored archive with the pipelines of other models) and saves at once. Without the stored archive (no artifact store,
+    /// <c>SHARPLIGHT_MTL_ARCHIVE_STORE=0</c> or kernel binaries off) the pipelines only fill Metal's own compiler cache.
+    /// </summary>
+    internal DeviceCodeStorage StoreDeviceCode(PortableCodeSet portable, IProgress<LoadProgress>? progress, CancellationToken cancellationToken)
+    {
+        var kernels = portable.Entries.Where(e => e.Key.StartsWith(SlangCompiler.KernelKeyPrefix, StringComparison.Ordinal)).OrderBy(e => e.Key, StringComparer.Ordinal).ToList();
+        if (kernels.Count == 0)
+        {
+            return new DeviceCodeStorage(0, 0, 0);
+        }
+
+        EnsureArchive(null);
+        var counter = new LoadProgressCounter(progress, LoadStage.DeviceCompiling, kernels.Count, Info.Name);
+        LoadThreads.ForEachAsync(Enumerable.Range(0, kernels.Count).ToList(), Environment.ProcessorCount, i =>
+        {
+            var (key, code) = kernels[i];
+            var kernel = new CompiledKernel(key, "main", ShaderTarget.Metal, code.ToArray(), key[SlangCompiler.KernelKeyPrefix.Length..]);
+            ReadOnlyMemory<byte>? metallib = MetalLibraries.UsedAtLoad && portable.Entries.TryGetValue(MetalLibraries.KeyOfEntry(key), out var stored) ? stored : null;
+            using var pool = AutoreleasePool.Push();
+            var (library, function) = Function(MetalKernelSource.Parse(kernel), metallib, key);
+            nint error = 0;
+            Foundation.Release(ObjCRuntime.Send(Properties.Handle, Selectors.NewComputePipelineStateWithFunction, function, &error));
+            if (_recorder is { } recorder)
+            {
+                recorder.Record(library, function);
+            }
+            else
+            {
+                Foundation.Release(function);
+                Foundation.Release(library);
+            }
+
+            counter.Add();
+        }, cancellationToken).GetAwaiter().GetResult();
+        cancellationToken.ThrowIfCancellationRequested();
+        FlushStoredArchive();
+        counter.Complete();
+        return new DeviceCodeStorage(kernels.Count, null, 0);
     }
 
     /// <summary>
