@@ -793,7 +793,13 @@ branch `macos/metal-r1`, round 2 (split-K `gemm_sg`, 8x8 flash attention, `int_d
   the SIMT GEMM). Since #788 (benchmarks §310) its simdgroup form runs 128 x 32 tiles of 4 SIMD-groups (64 x 64 where those pad
   fewer rows), each 8x8 fragment staged contiguously and two staging buffers with one barrier per K step: 4.0 → 4.4 TFLOPS on the
   M6, prefill at 1.00-1.05x of llama.cpp's simdgroup path, outputs bit-identical to the old 64 x 128 form.
-  `SHARPLIGHT_GEMM_SG_MACROS=SG_TBM=64,SG_TBN=128,SG_LAYOUT=0,SG_DB=0` gives the old form; the tensor-op form (`GEMM_TM`) keeps 64 x 128. The flash attention kernel `fa` has an 8x8 form (`FA_FRAG8`: each 16x16 tile of S and P·V as 2 x 2 fragments;
+  `SHARPLIGHT_GEMM_SG_MACROS=SG_TBM=64,SG_TBN=128,SG_LAYOUT=0,SG_DB=0` gives the old form; the tensor-op form (`GEMM_TM`) keeps 64 x 128.
+  First CI run with it (#900; run 46866546158, `ab0196bb`, `macos-15` M1 VM): the Metal suites are green (core 1214 / attention 137 /
+  quant 663 / other 910 / async 2924 / window-kv 10 pass, 0 fail) and no `mtl-fallback` names `gemm_sg` except metal-unit-tests' deliberate
+  one, so the M1's compiler takes the new tiles. But Qwen2.5-0.5B Q4_K_M `--bench 128` prefill fell 20-25 % against the two runs before
+  it (`metal-async` best 1234-1316 tok/s, per-run means 1197-1296, against 1520-1729 / 1497-1678 in runs 46846970448 and 46856451392),
+  with decode unchanged (benchmarks §310 "CI M1 VM"). The simdgroup form is what M1-M4 run by default (the M6 takes `GEMM_TM`), so #914
+  A/Bs the forms within one CI run and pins the old one for the families it loses on. The flash attention kernel `fa` has an 8x8 form (`FA_FRAG8`: each 16x16 tile of S and P·V as 2 x 2 fragments;
   `fe` is not used there). `int_dot` is reported too: Metal has no packed int8 dot instruction, so the integer-dot matvecs
   compile to unpacked integer multiply-adds (as MoltenVK emulates it), which still read fewer activation bytes than the f32
   matvecs. No `bf16` yet.

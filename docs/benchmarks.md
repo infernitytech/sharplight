@@ -32959,3 +32959,19 @@ range needs them). The K split counts workgroups of either tile alike. Counting 
 
 Not done: a dual gate / up launch (one x tile for both). x staging is a plain copy, the cheap part of the staging, and the gate
 alone now runs at 4.44 of the ~4.54 TFLOPS that products plus fragment loads allow.
+
+**CI M1 VM** (#900; GitHub `macos-15`, paravirtual Apple GPU of an M1; Qwen2.5-0.5B-Instruct Q4_K_M, `--bench 128` on Metal, the metal
+job's `metal-async` notices: sync / async / async-single in two rounds, plus `metal-bench metal 128`). The simdgroup form is the default
+form on GPUs without `matrix_tensor_ops` (M1-M4), and on the M1 it loses prefill. Decode doesn't move. Nothing else that touches Metal
+changed between these runs.
+
+| run | head | #788 | prefill best (tok/s) | per-run means (tok/s) | decode means (tok/s) |
+|---|---|---|---:|---:|---:|
+| 46846970448 | 63fb83b0 | no | 1520-1649 | 1497-1618 | 47-58 |
+| 46856451392 | ec728bdb | no | 1637-1729 | 1597-1678 | 61-66 |
+| 46866546158 | ab0196bb | yes | 1234-1316 | 1197-1296 (`metal-bench`: 1257) | 54-60 |
+
+First 512-token rows (`metal-bench`, run 46866546158; no earlier annotation): Metal prefill best 1379.2 tok/s, mean 1374.7, decode 44.0;
+MoltenVK 564.1 / 559.4, decode 35.5. The Metal suites are green and no `mtl-fallback` names `gemm_sg`, so the M1 compiles the new
+tiles. It is a speed loss, not a compile failure, and #900 pinned nothing. #914 adds an in-run A/B of the forms
+(`SHARPLIGHT_GEMM_SG_MACROS`) and then picks the form per device capability.
