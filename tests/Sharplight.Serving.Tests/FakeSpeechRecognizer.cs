@@ -16,6 +16,17 @@ internal sealed class FakeSpeechRecognizer : ISpeechRecognizer
 
     public AudioBuffer? LastAudio { get; private set; }
 
+    /// <summary>Transcriptions started (each pass of a live transcription counts).</summary>
+    public int Calls => _calls;
+
+    /// <summary>When set, each transcription waits for it after setting <see cref="Started"/>.</summary>
+    public TaskCompletionSource? Hold { get; set; }
+
+    /// <summary>Set when a transcription starts.</summary>
+    public TaskCompletionSource Started { get; set; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    private int _calls;
+
     public object? GetService(Type serviceType, object? serviceKey = null) => null;
 
     public async Task<Transcription> TranscribeAsync(AudioBuffer audio, SpeechRecognitionOptions? options = null, CancellationToken cancellationToken = default)
@@ -34,6 +45,13 @@ internal sealed class FakeSpeechRecognizer : ISpeechRecognizer
     {
         LastOptions = options;
         LastAudio = audio;
+        Interlocked.Increment(ref _calls);
+        Started.TrySetResult();
+        if (Hold is { } hold)
+        {
+            await hold.Task.WaitAsync(cancellationToken);
+        }
+
         await Task.Yield();
         var half = audio.Duration / 2;
         yield return new TranscriptionSegment

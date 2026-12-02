@@ -72,8 +72,16 @@ public sealed partial class GraphLowerer
         }
     }
 
-    /// <summary>Output rows of a dense (one group) Conv1d below which the direct kernel stays (#939).</summary>
+    /// <summary>Output rows of a dense (one group) Conv1d below which the direct kernel stays (#939), for products under <see cref="Conv1dFewRowMinProduct"/>.</summary>
     private const long Conv1dGemmDefaultMinRows = 16;
+
+    /// <summary>
+    /// Weight elements (outputs · channels · taps) from which a dense Conv1d takes the im2col form at every row count (#985): below 16 rows
+    /// its product runs on the matvec kernels (up to 8 rows) or the split-K GEMM, which read the weight once for all rows, while the direct
+    /// kernel reads it once per row (NVIDIA, #951: 1280 → 1280 k3 at 4-8 rows 436-459 µs direct, 144-164 µs on the unsplit GEMM; 256 → 256 k3
+    /// 88 µs vs 32-37 µs). Narrow products (32 → 32 k3: 3072 elements, 6.6 µs direct vs 9.8 µs) stay on the direct kernel below 16 rows.
+    /// </summary>
+    private const long Conv1dFewRowMinProduct = 1L << 16;
 
     /// <summary>
     /// The fewest output rows from which dense Conv1d <paramref name="y"/> ([T, <paramref name="outputs"/>], reduction
@@ -82,7 +90,7 @@ public sealed partial class GraphLowerer
     /// </summary>
     private long? Conv1dGemmRows(TensorRef y, long outputs, long reduction, DataType weightType)
     {
-        long first = DiagnosticSwitches.Conv1dGemmMinRows ?? Conv1dGemmDefaultMinRows;
+        long first = DiagnosticSwitches.Conv1dGemmMinRows ?? (outputs * reduction >= Conv1dFewRowMinProduct ? 1 : Conv1dGemmDefaultMinRows);
         if (first <= 0 || outputs < 32 || reduction < 64 || reduction % 32 != 0 || WeightFormat(weightType) is null)
         {
             return null;
@@ -97,6 +105,8 @@ public sealed partial class GraphLowerer
     /// every output row into a scratch row in the weight's own [channel][tap] order (zero or reflect padding), then the dense GEMMs multiply it
     /// with the [O, C·K] view of the kernel, as any matmul of that weight type (#939: Whisper large-v3-turbo's second conv, 1500 × 3840 →
     /// 1280, took 503 ms of the M6's 1.2 s encoder pass on the direct kernel). The bias is added by its own launch.
+    /// From <paramref name="minRows"/> ≤ 8 the plan keeps the matmul's few-row kernels (matvecs, Metal's <c>matvec_mma</c>; #985): rows that would
+    /// mostly leave a GEMM tile empty read the weight once instead of running an unsplit GEMM.
     /// </summary>
     private void LowerConv1dGemm(Node n, TensorRef x, TensorRef w, TensorRef? bias, TensorRef y, KernelArg tin, long minRows, bool reflect)
     {
@@ -130,7 +140,7 @@ public sealed partial class GraphLowerer
             """;
         EmitGen($"conv1d-im2col {n.Output.Name}", [n], [y.Shape[0], channels], y.Symbol, [x], [columns], body, scalars: [("tin", tin)]);
         var weight = w with { Shape = [outputs, k], Strides = [k, 1] };
-        var plan = PlanMatMul(n, columns, weight, gemmOnly: true);
+        var plan = PlanMatMul(n, columns, weight, gemmOnly: minRows > MatvecMaxRows);
         EmitMatMulLaunches(plan, half: null);
         if (bias is not null)
         {

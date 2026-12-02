@@ -1,6 +1,7 @@
 //! Sharplight's C API from Rust: load a GGUF chat model, ask for a JSON answer that matches a schema, stream an answer and cancel it,
-//! unload. Usage: `sharplight-chat MODEL.gguf [DEVICE]` (DEVICE: auto, cpu, gpu, metal, vulkan, an id such as vulkan:0).
-//! Build: `SHARPLIGHT_LIB_DIR=<package>/lib cargo run --release -- model.gguf` (README.md).
+//! unload. With `--speech`, also transcribe a WAV recording with a speech recognition GGUF, whole and pushed live.
+//! Usage: `sharplight-chat MODEL.gguf [DEVICE] [--speech SPEECH.gguf RECORDING.wav]` (DEVICE: auto, cpu, gpu, metal, vulkan, an id
+//! such as vulkan:0). Build: `SHARPLIGHT_LIB_DIR=<package>/lib cargo run --release -- model.gguf` (README.md).
 mod sys;
 
 use std::ffi::{CStr, CString};
@@ -111,7 +112,7 @@ fn chat_request(messages: &[sharplight_chat_message]) -> sharplight_chat_request
     }
 }
 
-fn run(model_path: &str, device: Option<&str>) -> Result<(), String> {
+fn run(model_path: &str, device: Option<&str>, speech: Option<(&str, &str)>) -> Result<(), String> {
     // SAFETY: plain calls into the library, with pointers that live across each call and results freed once with sharplight_free.
     unsafe {
         if sharplight_abi_version() != SHARPLIGHT_ABI_VERSION {
@@ -140,7 +141,7 @@ fn run(model_path: &str, device: Option<&str>) -> Result<(), String> {
         check("engine", sharplight_engine_create(&options, &mut engine, &mut error), error)?;
 
         let path = CString::new(model_path).map_err(|e| e.to_string())?;
-        let device = device.map(|d| CString::new(d).unwrap());
+        let device = device.map(|d| CString::new(d).map_err(|e| e.to_string())).transpose()?;
         let model_options = sharplight_model_options {
             struct_size: std::mem::size_of::<sharplight_model_options>() as u32,
             context_length: 2048,
@@ -153,6 +154,7 @@ fn run(model_path: &str, device: Option<&str>) -> Result<(), String> {
             batch_tokens: 0,
             cpu_offload: 0,
             reserved: 0,
+            task: ptr::null(),
         };
         let mut model = ptr::null_mut();
         check("model", sharplight_model_create(engine, &model_options, &mut model, &mut error), error)?;
@@ -219,18 +221,173 @@ fn run(model_path: &str, device: Option<&str>) -> Result<(), String> {
 
         check("unload", sharplight_model_unload(model, 0, &mut error), error)?;
         check("model", sharplight_model_destroy(model, &mut error), error)?;
+
+        // 3. Speech: a whole recording, then the same recording pushed live.
+        if let Some((speech_path, wav_path)) = speech {
+            transcribe(engine, speech_path, wav_path, device.as_deref())?;
+        }
         check("engine", sharplight_engine_destroy(engine, &mut error), error)?;
     }
     Ok(())
 }
 
+/// A WAV file as interleaved float samples: 16-bit PCM or 32-bit float.
+struct Wav {
+    samples: Vec<f32>,
+    sample_rate: u32,
+    channels: u32,
+}
+
+fn read_wav(path: &str) -> Result<Wav, String> {
+    let bytes = std::fs::read(path).map_err(|e| format!("{path}: {e}"))?;
+    if bytes.len() < 12 || &bytes[0..4] != b"RIFF" || &bytes[8..12] != b"WAVE" {
+        return Err(format!("{path} is not a WAV file"));
+    }
+    let u16_at = |at: usize| u16::from_le_bytes([bytes[at], bytes[at + 1]]);
+    let u32_at = |at: usize| u32::from_le_bytes([bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]]);
+    let (mut format, mut channels, mut sample_rate, mut bits) = (0u16, 0u32, 0u32, 0u16);
+    let mut at = 12;
+    while at + 8 <= bytes.len() {
+        let (id, size) = (&bytes[at..at + 4], u32_at(at + 4) as usize);
+        let body = at + 8;
+        let end = body.saturating_add(size).min(bytes.len());
+        if id == b"fmt " && end - body >= 16 {
+            format = u16_at(body);
+            channels = u16_at(body + 2) as u32;
+            sample_rate = u32_at(body + 4);
+            bits = u16_at(body + 14);
+            if format == 0xFFFE && end - body >= 26 {
+                format = u16_at(body + 24); // WAVE_FORMAT_EXTENSIBLE: the subformat's first two bytes
+            }
+        } else if id == b"data" {
+            let data = &bytes[body..end];
+            let samples: Vec<f32> = match (format, bits) {
+                (1, 16) => data.chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]]) as f32 / 32768.0).collect(),
+                (3, 32) => data.chunks_exact(4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect(),
+                _ => return Err(format!("{path}: format {format} with {bits} bits is not supported (16-bit PCM or 32-bit float)")),
+            };
+            if channels == 0 || sample_rate == 0 {
+                return Err(format!("{path}: no fmt chunk before the data"));
+            }
+            return Ok(Wav { samples, sample_rate, channels });
+        }
+        at = body + size + (size & 1);
+    }
+    Err(format!("{path} has no data chunk"))
+}
+
+/// The live transcript: final texts as they come.
+#[derive(Default)]
+struct Transcript {
+    finals: String,
+    updates: usize,
+}
+
+unsafe extern "C" fn on_transcript(user_data: *mut c_void, update: *const sharplight_transcript_update) {
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        let transcript = &mut *user_data.cast::<Transcript>();
+        let update = &*update;
+        transcript.updates += 1;
+        if update.kind == SHARPLIGHT_TRANSCRIPT_FINAL {
+            let text = CStr::from_ptr(update.text).to_string_lossy();
+            println!("  final [{:.0}-{:.0} ms]: {text}", update.start_ms, update.end_ms);
+            transcript.finals.push_str(&text);
+        }
+    }));
+}
+
+/// Loads a speech recognition model, transcribes the recording whole, then pushes it live in pieces of 100 ms (as fast as it can).
+unsafe fn transcribe(engine: *mut sharplight_engine, model_path: &str, wav_path: &str, device: Option<&CStr>) -> Result<(), String> {
+    let wav = read_wav(wav_path)?;
+    let frames = wav.samples.len() / wav.channels as usize;
+    println!("speech: {wav_path}, {:.1} s at {} Hz, {} channel(s)", frames as f64 / wav.sample_rate as f64, wav.sample_rate, wav.channels);
+    let path = CString::new(model_path).map_err(|e| e.to_string())?;
+    let options = sharplight_model_options {
+        struct_size: std::mem::size_of::<sharplight_model_options>() as u32,
+        context_length: 0,
+        path: path.as_ptr(),
+        device: device.map_or(ptr::null(), CStr::as_ptr),
+        kv_type: ptr::null(),
+        projector: ptr::null(),
+        kv_tokens: 0,
+        slots: 0,
+        batch_tokens: 0,
+        cpu_offload: 0,
+        reserved: 0,
+        task: c"speech-recognition".as_ptr(),
+    };
+    let mut error = ptr::null_mut();
+    let mut model = ptr::null_mut();
+    check("speech model", sharplight_model_create(engine, &options, &mut model, &mut error), error)?;
+    check_device(engine, "speech load", sharplight_model_load(model, ptr::null(), &mut error), error)?;
+
+    // The whole recording at once; NULL options = language detected, no prompt, not cancellable.
+    let mut result: *mut sharplight_transcription_result = ptr::null_mut();
+    let status = sharplight_model_transcribe(model, wav.samples.as_ptr(), frames, wav.sample_rate, wav.channels, ptr::null(), &mut result, &mut error);
+    check_device(engine, "transcribe", status, error)?;
+    let whole = CStr::from_ptr((*result).text).to_string_lossy().into_owned();
+    println!("transcription ({:.0} ms, {} segment(s)): {whole}", (*result).total_ms, (*result).segment_count);
+    for i in 0..(*result).segment_count {
+        let segment = &*sharplight_transcription_segment_at(result, i);
+        println!("  [{:.0}-{:.0} ms]: {}", segment.start_ms, segment.end_ms, CStr::from_ptr(segment.text).to_string_lossy());
+    }
+    sharplight_free(result.cast());
+
+    // Live: final texts only, delivered on an engine thread while we push.
+    let mut transcript = Transcript::default();
+    let live_options = sharplight_live_transcription_options {
+        struct_size: std::mem::size_of::<sharplight_live_transcription_options>() as u32,
+        flags: SHARPLIGHT_LIVE_NO_PARTIALS,
+        language: ptr::null(),
+        prompt: ptr::null(),
+        update_interval_ms: 0,
+        max_pending_audio_ms: 0,
+        agreement_passes: 0,
+        reserved: 0,
+        cancellation: ptr::null_mut(),
+        on_update: Some(on_transcript),
+        user_data: (&mut transcript as *mut Transcript).cast(),
+    };
+    let mut live = ptr::null_mut();
+    check("live start", sharplight_transcription_live_start(model, &live_options, &mut live, &mut error), error)?;
+    let piece = (wav.sample_rate / 10) as usize * wav.channels as usize;
+    let mut pushed = Ok(());
+    for chunk in wav.samples.chunks(piece) {
+        let status = sharplight_transcription_live_push(live, chunk.as_ptr(), chunk.len() / wav.channels as usize, wav.sample_rate, wav.channels, &mut error);
+        pushed = check("live push", status, error);
+        if pushed.is_err() {
+            break;
+        }
+    }
+    // Always finish a started transcription: it releases the handle (and reports a failure the pushes saw).
+    let finished = check("live finish", sharplight_transcription_live_finish(live, &mut error), error);
+    pushed.and(finished)?;
+    println!("live transcript ({} updates): {}", transcript.updates, transcript.finals);
+    if transcript.finals.trim().is_empty() {
+        return Err("the live transcription gave no text".into());
+    }
+
+    check("speech unload", sharplight_model_unload(model, 0, &mut error), error)?;
+    check("speech model", sharplight_model_destroy(model, &mut error), error)
+}
+
 fn main() -> ExitCode {
-    let args: Vec<String> = std::env::args().collect();
+    let mut args: Vec<String> = std::env::args().collect();
+    let mut speech = None;
+    if let Some(at) = args.iter().position(|a| a == "--speech") {
+        if args.len() < at + 3 {
+            eprintln!("--speech needs SPEECH.gguf RECORDING.wav");
+            return ExitCode::from(2);
+        }
+        let taken: Vec<String> = args.drain(at..at + 3).skip(1).collect();
+        speech = Some((taken[0].clone(), taken[1].clone()));
+    }
     if args.len() < 2 || args.len() > 3 {
-        eprintln!("usage: {} MODEL.gguf [DEVICE]", args[0]);
+        eprintln!("usage: {} MODEL.gguf [DEVICE] [--speech SPEECH.gguf RECORDING.wav]", args[0]);
         return ExitCode::from(2);
     }
-    match run(&args[1], args.get(2).map(String::as_str)) {
+    let speech = speech.as_ref().map(|(m, w)| (m.as_str(), w.as_str()));
+    match run(&args[1], args.get(2).map(String::as_str), speech) {
         Ok(()) => ExitCode::SUCCESS,
         Err(message) => {
             eprintln!("error: {message}");

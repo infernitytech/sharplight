@@ -252,7 +252,7 @@ public class DiaTests
     public void Package_round_trip_generates_the_same_rows()
     {
         RequireFiles("a");
-        string folder = Path.Combine(Environment.GetEnvironmentVariable("SHARPLIGHT_WORK") ?? Path.GetTempPath(), "tts-tests");
+        string folder = Path.Combine(Path.GetTempPath(), "tts-tests");
         Directory.CreateDirectory(folder);
         string path = Path.Combine(folder, $"dia-{Guid.NewGuid():N}.slm");
         try

@@ -4,7 +4,7 @@
 # OS page cache is NOT dropped (no root): files read are mostly page-cache warm; the same applies to every engine.
 HERE="$(cd "$(dirname "$0")" && pwd)"; . "$HERE/models.sh"
 CLI=$HERE/../samples/Sharplight.Cli/bin/Release/net11.0/sharplight
-SCR=${SCRATCH:-/tmp}/load_time_$$; mkdir -p $SCR
+SCR=${SCRATCH:-${SHARPLIGHT_SCRATCH:-/tmp/sharplight}}/load_time_$$; mkdir -p $SCR; trap 'rm -rf "$SCR"' EXIT  # scratch root: CLAUDE.md "Scratch space"
 t() { local s=$(date +%s.%N); "$@" >/dev/null 2>$SCR/err; local rc=$?; echo "$(echo "$(date +%s.%N)-$s" | bc) (rc=$rc)"; }
 for e in "$@"; do n=${e%%|*}; p=${e##*|}
   echo "## $n"

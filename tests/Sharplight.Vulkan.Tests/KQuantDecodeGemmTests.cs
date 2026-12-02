@@ -90,6 +90,13 @@ public sealed class KQuantDecodeGemmTests
     [InlineData("q4_k", 8, 12288, 1024)]
     [InlineData("q5_k", 6, 2048, 1536)]
     [InlineData("q6_k", 7, 4096, 1536)]
+    // An odd width: every other output row (and partial-sum row of a K split) starts at an odd float, so the stores cannot always be
+    // float2 (misaligned address on CUDA, #1032).
+    [InlineData("q4_k", 9, 1101, 5120)]
+    [InlineData("q4_k", 7, 1101, 5120)]
+    [InlineData("q5_k", 33, 1101, 5120)]
+    [InlineData("q6_k", 5, 1101, 5120)]
+    [InlineData("q6_k", 64, 1101, 5120)]
     public void WideProjection(string format, int rows, int n, int k)
     {
         Gpu.Require();

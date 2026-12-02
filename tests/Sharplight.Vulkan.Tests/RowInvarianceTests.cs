@@ -255,9 +255,7 @@ public sealed class RowInvarianceTests
 
         if (againstPlain)
         {
-            // Batched plain steps only for even widths: CUDA's plain K-quant kernels fault on [5120→1101] at 2-8 rows (#1032).
-            bool batchedPlain = (widths ?? [graph.Outputs.Values.Sum(v => (int)v.Shape[v.Shape.Rank - 1].Fixed)]).All(w => w % 2 == 0);
-            var plain = Diff.RunVulkan(graph, batchedPlain ? steps : steps[..rows], maxTokens: 16);
+            var plain = Diff.RunVulkan(graph, steps, maxTokens: 16);
             for (int r = 0; r < rows; r++)
             {
                 for (int i = 0; i < plain[r].Length; i++)

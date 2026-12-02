@@ -80,6 +80,37 @@ public class GlmOcrTests
         }
     }
 
+    /// <summary>ggml-org/GLM-OCR-GGUF's text file and mmproj (#969), the references beside them or in the HF checkpoint's folder.</summary>
+    private static readonly string GgufDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "models/gguf/GLM-OCR-GGUF");
+
+    /// <summary>
+    /// #969: the GGUF pair (Q8_0) loads with its <c>glm4v</c> mmproj found beside the text file and reads the reference image: the same greedy text as transformers
+    /// (the GGUF's chat template ends the prompt at <c>&lt;|assistant|&gt;</c> without the HF template's newline, which the model then writes itself), and its recognizer
+    /// has GLM-OCR's tasks.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Gguf_pair_reads_the_reference_text(bool gpu)
+    {
+        string gguf = Path.Combine(GgufDir, "GLM-OCR-Q8_0.gguf");
+        string refDir = File.Exists(Path.Combine(GgufDir, "sharplight-reference.json")) ? GgufDir : Dir;
+        string refPath = Path.Combine(refDir, "sharplight-reference.json");
+        Assert.SkipUnless(File.Exists(gguf) && File.Exists(Path.Combine(GgufDir, "mmproj-GLM-OCR-Q8_0.gguf")) && File.Exists(refPath),
+            "GLM-OCR-GGUF or the GLM-OCR reference is not available");
+        var slot = gpu ? Env.Vulkan() : Env.Cpu();
+        Assert.SkipWhen(slot is null, "no Vulkan device");
+        var reference = JsonDocument.Parse(File.ReadAllText(refPath)).RootElement;
+        var image = PngCodec.Read(Path.Combine(refDir, "sharplight-sample.png"));
+        Check(gguf, slot!, gpu, package: false, reference.GetProperty("text").GetString()!.Trim(), image);
+
+        using var model = TaskModel.Load(TestHost.Loader, new TaskLoadOptions { ModelPath = gguf, Devices = [slot!], ContextLength = 1024 });
+        using var recognizer = new TaskClientProvider([.. Env.TaskFactories()]).Create<ITextRecognizer>(model);
+        Assert.Equal(["text", "formula", "table"], recognizer.Tasks);
+        var plain = await recognizer.RecognizeAsync(image, new TextRecognitionOptions { MaxTokens = 64 }, TestContext.Current.CancellationToken);
+        Assert.Equal(reference.GetProperty("text").GetString()!.Trim(), plain.Text);
+    }
+
     private static void Check(string path, DeviceSlot slot, bool gpu, bool package, string expected, ImageInput image)
     {
         using var model = LlmModel.Load(TestHost.Loader, path, new LlmLoadOptions { Devices = [slot], ContextLength = 1024 });

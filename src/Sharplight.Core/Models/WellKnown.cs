@@ -317,6 +317,11 @@ public static class WellKnown
     /// cross-attention reads it on every step.
     /// </summary>
     public const string EncodeGraph = "encode";
+    /// <summary>
+    /// Name of the cache-aware streaming form of a speech encoder (Nemotron ASR streaming, <c>conformer_asr</c>): the new encoder rows of a stretch of
+    /// features from caches of earlier rows, with the outputs of <see cref="EncodeGraph"/> for those rows (see <c>ConformerEncoder.BuildStream</c>).
+    /// </summary>
+    public const string EncodeStreamGraph = "encode_stream";
     /// <summary>Name of the output of <see cref="EncodeGraph"/> (the encoded source sequence, one row per source token).</summary>
     public const string EncoderOutput = "encoder_output";
 

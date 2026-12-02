@@ -184,7 +184,13 @@ public class TinyHyV4FlashVisionTests
         string partial = path + "." + Guid.NewGuid().ToString("N");
         File.WriteAllBytes(partial, WithU32(File.ReadAllBytes(Gguf), "hy_v4_flash.attention.indexer.top_k", 64, 8));
         File.Move(partial, path, overwrite: true);
-        AppDomain.CurrentDomain.ProcessExit += (_, _) => File.Delete(path);
+        AppDomain.CurrentDomain.ProcessExit += (_, _) =>
+        {
+            if (File.Exists(path))
+            {
+                File.Delete(path);
+            }
+        };
         return path;
     });
 

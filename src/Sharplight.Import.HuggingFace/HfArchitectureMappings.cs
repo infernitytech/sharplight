@@ -75,6 +75,7 @@ internal static class HfArchitectureMappings
         Register(table, new DptHfMapping());
         Register(table, new SegformerHfMapping());
         Register(table, new Mask2FormerHfMapping());
+        Register(table, new OneFormerHfMapping());
         Register(table, new BiRefNetHfMapping());
         Register(table, new EncodecHfMapping());
         Register(table, new ClapHfMapping());

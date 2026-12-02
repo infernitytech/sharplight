@@ -217,9 +217,11 @@ public static class AudioApi
             return new Leased<ISpeechRecognizer>(recognizer, null);
         }
 
-        if (await HostTaskModels.TryAcquireAsync<ISpeechRecognizer>(http, requested, "speech recognition") is { } hosted)
+        // A hosted model with several recognizers (slots) spreads uploads over them: the least busy one takes the file (ClientSlots.Share).
+        if (await HostTaskModels.TryAcquireAllAsync<ISpeechRecognizer>(http, requested, "speech recognition") is { } hosted)
         {
-            return new Leased<ISpeechRecognizer>(hosted.Client, hosted.Lease);
+            var shared = ClientSlots<ISpeechRecognizer>.For(hosted.Clients).Share();
+            return new Leased<ISpeechRecognizer>(shared.Client, new Releases(shared, hosted.Lease));
         }
 
         // A single model answers to any name (clients often hard-code "whisper-1").
@@ -260,26 +262,7 @@ public static class AudioApi
             throw ApiException.BadRequest("'response_format' must be wav (the default) or pcm (16-bit little-endian mono at the model's sample rate).", "response_format");
         }
 
-        string? requested = body.Str("model");
-        ISpeechSynthesizer synthesizer;
-        IDisposable? lease = null;
-        if (requested is not null && models.Synthesizers.TryGetValue(requested, out var registered))
-        {
-            synthesizer = registered;
-        }
-        else if (await HostTaskModels.TryAcquireAsync<ISpeechSynthesizer>(http, requested, "speech synthesis") is { } hosted)
-        {
-            (synthesizer, lease) = hosted;
-        }
-        else if (models.Synthesizers.Count > 0 && (requested is null || models.Synthesizers.Count == 1))
-        {
-            synthesizer = models.Synthesizers[models.DefaultSynthesizer ?? models.Synthesizers.Keys.First()];
-        }
-        else
-        {
-            throw new ApiException(404, "invalid_request_error", $"The speech synthesis model '{requested}' does not exist.", "model_not_found", "model");
-        }
-
+        var (synthesizer, lease) = await AcquireSynthesizerAsync(http, models, body.Str("model"));
         using (lease)
         {
             var options = new SpeechSynthesisOptions { Voice = body.Str("voice"), Speed = body.Float("speed") ?? 1f, Instructions = body.Str("instructions") is { Length: > 0 } instructions ? instructions : null };
@@ -305,9 +288,47 @@ public static class AudioApi
         }
     }
 
+    /// <summary>
+    /// The synthesizer named <paramref name="requested"/>: a registered one, else the host's task model of that name (leased; dispose the lease after the response),
+    /// else the default registered synthesizer when <paramref name="requested"/> is null or only one is registered. Shared by <c>/v1/audio/speech</c> and the spoken
+    /// answers of <c>/v1/chat/completions</c> (<see cref="ChatAudioOutput"/>).
+    /// </summary>
+    /// <exception cref="ApiException">404 when no such synthesizer exists.</exception>
+    internal static async Task<(ISpeechSynthesizer Synthesizer, IDisposable? Lease)> AcquireSynthesizerAsync(HttpContext http, AudioModels models, string? requested, string? parameter = "model")
+    {
+        if (requested is not null && models.Synthesizers.TryGetValue(requested, out var registered))
+        {
+            return (registered, null);
+        }
+
+        if (await HostTaskModels.TryAcquireAsync<ISpeechSynthesizer>(http, requested, "speech synthesis") is { } hosted)
+        {
+            return hosted;
+        }
+
+        if (models.Synthesizers.Count > 0 && (requested is null || models.Synthesizers.Count == 1))
+        {
+            return (models.Synthesizers[models.DefaultSynthesizer ?? models.Synthesizers.Keys.First()], null);
+        }
+
+        throw new ApiException(404, "invalid_request_error", $"The speech synthesis model '{requested}' does not exist.", "model_not_found", parameter);
+    }
+
     private readonly record struct Leased<T>(T Client, IDisposable? Lease) : IDisposable
     {
         public void Dispose() => Lease?.Dispose();
+    }
+
+    /// <summary>Disposes its parts in order.</summary>
+    private sealed class Releases(params IDisposable[] parts) : IDisposable
+    {
+        public void Dispose()
+        {
+            foreach (var part in parts)
+            {
+                part.Dispose();
+            }
+        }
     }
 
     private static async Task Write(HttpContext http, Transcription result, string format, bool translate)
@@ -410,7 +431,7 @@ public static class AudioApi
     private static string? NullIfEmpty(string? value) => string.IsNullOrWhiteSpace(value) ? null : value;
 
     // Little-endian 16-bit PCM of float samples in [-1, 1] (clamped).
-    private static byte[] Pcm16(ReadOnlySpan<float> samples)
+    internal static byte[] Pcm16(ReadOnlySpan<float> samples)
     {
         var bytes = new byte[samples.Length * 2];
         for (int i = 0; i < samples.Length; i++)
