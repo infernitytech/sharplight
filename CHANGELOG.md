@@ -12,6 +12,12 @@ Model recommendation in Sharplight.Hosting (#662, docs/hosting.md "Recommending 
   `RecommendedModel`) and `Sharplight.Hosting.Fit` (`FootprintEstimate`, `ContextSizer`, `FitAdvice`), on provider-neutral device figures;
   Studio uses it.
 
+Android Vulkan profiles (#710, docs/android.md "Vulkan mobile profiles"): `VulkanProvider` implements `IKnownDeviceCatalog` with Android GPU
+  capability classes (`vulkan:android-adreno`, `-adreno-wave128`, `-mali`, `-xclipse`, `-powervr`; optional features fp16 / int_dot /
+  subgroup_size_control), so `sharplight-convert precompile --profile vulkan:android-mali` builds SPIR-V for them without a phone. Devices with
+  16 KiB of shared memory no longer get the SIMT gemm tiles that don't fit. A per-driver workaround table (`SHARPLIGHT_VK_WORKAROUNDS=0` off),
+  empty for now; devices list applied entries in the `driver_workarounds` capability.
+
 ## 0.5
 
 The first published version after 0.3.3 (0.4 was cut but never published): NativeAOT-capable libraries and CLI, the C API, a failed or

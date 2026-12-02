@@ -79,9 +79,14 @@ public class MultiSequenceTests
         // The integer-dot matvec (DeviceFeatures.IntDot) quantizes activations to 8 bits, so whether a chunk runs there or in a
         // larger tensor-core batch would change its logits by percents (tens of percents on outlier-heavy Mamba layers); it is
         // off here so the comparison checks the multi-sequence bookkeeping. Its precision is covered by the Vulkan kernel tests.
+        // The int8 MMA GEMMs (DeviceFeatures.MatrixInt8: CUDA's hand-written MMQ, Vulkan's mmq.slang) quantize activations to q8_1 the
+        // same way and serve K-quant batches from a row count that depends on the SM count (CUDA Blackwell Q4_K: 65 rows up to 128 SMs,
+        // 96 above), so step 1's 72 rows took them on an 82-SM RTX PRO 4500 but not on a 188-SM RTX PRO 6000: RWKV-7 Q4_K_M then
+        // differed from the per-token sessions by rms 0.012-0.015 (#728). They are off for the same reason.
         using var llm = LlmModel.Load(TestHost.Loader, path, new LlmLoadOptions
         {
-            Devices = [slot!], ContextLength = 256, MaxBatchTokens = 128, DisabledFeatures = new HashSet<string> { DeviceFeatures.IntDot },
+            Devices = [slot!], ContextLength = 256, MaxBatchTokens = 128,
+            DisabledFeatures = new HashSet<string> { DeviceFeatures.IntDot, DeviceFeatures.MatrixInt8 },
         });
         using var dec = llm.CreateBatchDecoder(4, 256, kvCacheTokens: kvCacheTokens);
         Assert.IsType<MultiSequenceDecoder>(dec);

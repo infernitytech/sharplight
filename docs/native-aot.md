@@ -151,6 +151,19 @@ publishes it on linux-x64 / win-x64 (`AOT_AVX512_COMPANION=0` skips it) and chec
 `/proc/cpuinfo` lists the five sets, and never in the v3 build. A separate v4 kernel library behind a C ABI (one executable) would save
 the second copy of everything else, but it would split the CPU provider across two runtimes, so it is not built.
 
+Measured on a Ryzen 9 9950X (Zen 5, AVX-512, Fedora, #734), Qwen3-0.6B Q8_0, `sharplight MODEL --cpu --threads 8 --bench 256`, with
+other jobs on the machine (load ~12), best of 5 prefill runs (median in brackets):
+
+| Run | Kernels | Prefill 256 tok/s |
+|---|---|---|
+| `sharplight` (hands over to `sharplight-avx512`) | avx512vnni | 2733 (2658) |
+| `SHARPLIGHT_AOT_COMPANION=0 sharplight` | avxvnni | 1735 (1682) |
+| `DOTNET_EnableAVX512F=0 sharplight` (stays v3, starts cleanly) | avxvnni | 1739 (1707) |
+
+That is the v4 vs v3 gap of #633 (~2690 vs ~1770). `serve` started as `sharplight` runs as pid N with `/proc/N/exe` =
+`sharplight-avx512`, and SIGINT to that pid shuts it down with exit code 0. The second ILC run made a clean native publish 68 s
+instead of 36 s on that machine. The Windows path (child process) is not yet run on a Windows host.
+
 ## Rules for library code
 
 The analyzers (IL2026 / IL3050 and friends) report most problems at build time. In the libraries under `src/` they are errors
