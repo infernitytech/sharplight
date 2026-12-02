@@ -157,6 +157,8 @@ on `main` (so the packages are on R2), nightly, and on demand (*Run workflow*, w
    temporary folder, so the bundle stays untouched); `--print-storage` must say *Portable* where the marker is used;
 5. runs `sharplight-studio --smoke --smoke-report report.json` (see [studio.md](studio.md#smoke-mode)) and checks that the
    report passed and states the version of the feed.
+6. runs `sharplight-studio --pdf-check` (PDFium loads from next to the executable and renders a page, #720); builds without the
+   switch (published before it) get a notice instead.
 
 The job uploads the artifact `studio-smoke-<rid>`: `report.json`, `storage.txt`, `run.txt` and `logs/` (the Studio log folder). The
 repository does not use issues for CI, so a failure only fails the run (and the step summary lists the steps). Run the script
@@ -169,6 +171,14 @@ Ten channels: `<rid>-stable` and `<rid>-unstable` for `win-x64`, `win-arm64`, `l
 job fetches the channel's previous release (`vpk download s3`) so Velopack can build delta packages, packs, then uploads
 (`vpk upload s3`; unstable keeps the last 10 releases). All channels share one folder (`<prefix>/` in the bucket), each with its
 own `releases.<channel>.json` feed. The apps read `STUDIO_UPDATE_URL`, which points at that folder.
+
+Before the upload, every package job runs `packaging/smoke/studio-pdfium-check.sh <rid> <publish dir> artifacts/studio <version>` (#720):
+PDFium (`pdfium.dll` / `libpdfium.so` / `libpdfium.dylib`, from the bblanchon.PDFium package of the OS) must sit next to the
+executable in the publish output, the full `.nupkg` (what `Setup.exe`, the `.pkg` and updates install; on Linux it holds the
+AppImage), the AppImage (`usr/bin`, run through `APPIMAGE_EXTRACT_AND_RUN=1`), the tar.gz, the Windows portable zip (`current/`) and
+the macOS `.app` (`Contents/MacOS`; `codesign --verify --deep --strict` of the bundle is printed, a warning when it fails) and `.pkg`, and
+`sharplight-studio --pdf-check` must render a page from the publish output and from the AppImage / portable zip / `.app`. Locally it
+needs `vpk` (with `DOTNET_ROLL_FORWARD=Major` on a .NET 11-only machine) and, for the AppImage, `mksquashfs`.
 
 One-time setup on GitHub:
 

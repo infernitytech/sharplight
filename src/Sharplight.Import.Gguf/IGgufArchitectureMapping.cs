@@ -82,6 +82,13 @@ internal interface IGgufArchitectureMapping
     /// <param name="ggufArchitecture">One of <see cref="GgufArchitectures"/>.</param>
     public string? PartialSupport(string ggufArchitecture) => null;
 
+    /// <summary>
+    /// The mapping for this particular file when files of different layouts share one <c>general.architecture</c> (openbmb's MiniCPM-o audio GGUF and
+    /// whisper.cpp's files are both <c>whisper</c>); the importer and the header check ask it right after finding the mapping. Default: this mapping.
+    /// </summary>
+    /// <param name="gguf">The file's metadata and tensors.</param>
+    public IGgufArchitectureMapping ForLayout(GgufMetadataView gguf) => this;
+
     /// <summary>The files of this architecture are multimodal projectors (mmproj), loaded next to a language model, not models of their own.</summary>
     public bool IsProjector => false;
 

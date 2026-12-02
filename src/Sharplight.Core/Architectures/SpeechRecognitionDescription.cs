@@ -46,9 +46,10 @@ internal static class SpeechRecognitionDescription
     /// <param name="decoderContext">The decoder's context length in tokens.</param>
     /// <param name="sourceRows">Encoder output rows per window (the most rows of a variable-length encoder).</param>
     /// <param name="maxFrames">The most frames of a variable-length encoder's window, or 0 for a fixed window.</param>
+    /// <param name="alignment">The decoder component also has <see cref="WellKnown.AlignGraph"/> (word timestamps).</param>
     /// <exception cref="NotSupportedException">The source has no filter bank or no tokenizer.</exception>
     public static (ModelDescription Description, IReadOnlyDictionary<string, IWeightSource> Attachments, IReadOnlyDictionary<string, object> Metadata) Build(
-        ModelSource src, int decoderContext, int sourceRows, long maxFrames)
+        ModelSource src, int decoderContext, int sourceRows, long maxFrames, bool alignment = false)
     {
         var encoderBounds = new Dictionary<string, long>(StringComparer.Ordinal);
         if (maxFrames > 0)
@@ -60,7 +61,7 @@ internal static class SpeechRecognitionDescription
         var decoder = new ModelComponent
         {
             Role = ModelComponentRoles.Decoder,
-            Graphs = [WellKnown.DecodeGraph],
+            Graphs = alignment ? [WellKnown.DecodeGraph, WellKnown.AlignGraph] : [WellKnown.DecodeGraph],
             WeightPrefixes = ["decoder.", "token_embedding.", "output."],
             SymbolBounds = new Dictionary<string, long>(StringComparer.Ordinal)
             {

@@ -171,10 +171,14 @@ internal static class Diff
     /// </summary>
     public static double Check(string op, ComputeGraph g, IReadOnlyList<Step> steps, double atol = 1e-4, double rtol = 1e-4, long maxTokens = 64, long ctx = 64, string? what = null,
         IReadOnlySet<string>? disabledFeatures = null, bool allowReducedPrecision = false, bool cpuFallback = false, Action<CompiledModel>? inspect = null,
-        MatrixPrecision precision = MatrixPrecision.Strict, MatMulKernelOptions? matMulKernels = null)
+        MatrixPrecision precision = MatrixPrecision.Strict, MatMulKernelOptions? matMulKernels = null, IComputeDevice? device = null)
     {
-        Gpu.Require();
-        using var vk = Compile(Gpu.Device!, g, maxTokens, ctx, disabledFeatures, allowReducedPrecision, cpuFallback, precision: precision, matMulKernels: matMulKernels);
+        if (device is null)
+        {
+            Gpu.Require();
+        }
+
+        using var vk = Compile(device ?? Gpu.Device!, g, maxTokens, ctx, disabledFeatures, allowReducedPrecision, cpuFallback, precision: precision, matMulKernels: matMulKernels);
         inspect?.Invoke(vk);
         CompiledModel cpu;
         try

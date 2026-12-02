@@ -167,8 +167,8 @@ internal static class SearchIndexStore
                 writer.Write(sparse?.Count ?? 0);
                 for (int i = 0; i < (sparse?.Count ?? 0); i++)
                 {
-                    writer.Write(sparse!.Indices[i]);
-                    writer.Write((Half)sparse.Values[i]);
+                    writer.Write(sparse!.Indices.Span[i]);
+                    writer.Write((Half)sparse.Values.Span[i]);
                 }
 
                 break;

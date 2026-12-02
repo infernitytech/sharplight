@@ -167,7 +167,7 @@ internal sealed class MultiVectorInputs
             throw ApiException.BadRequest("Image URLs are not fetched; send the image as a data URL or base64.", "input");
         }
 
-        return OpenAiApi.ParseImageUrl(image.StartsWith("data:", StringComparison.OrdinalIgnoreCase) ? image : "data:," + image)!.Bytes!;
+        return OpenAiApi.ParseImageUrl(image.StartsWith("data:", StringComparison.OrdinalIgnoreCase) ? image : "data:," + image)!.Bytes.ToArray();
     }
 
     private static ImageInput Decode(byte[] encoded, long maxPixels, int index)

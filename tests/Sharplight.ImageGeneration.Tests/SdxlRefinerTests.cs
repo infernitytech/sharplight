@@ -134,7 +134,7 @@ public sealed class SdxlRefinerTests
             File.WriteAllBytes(Path.Combine(output, "sdxl-refiner-diffusers.png"), PngCodec.Encode(expected));
         }
 
-        double psnr = Env.Psnr(result!.Images[0].Rgb, expected.Rgb);
+        double psnr = Env.Psnr(result!.Images[0].Rgb.AsArray(), expected.Rgb.AsArray());
         TestContext.Current.SendDiagnosticMessage($"SDXL base + refiner: PSNR {psnr:F1} dB");
         Assert.True(psnr > 30, $"PSNR {psnr:F1} dB");
     }

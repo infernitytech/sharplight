@@ -324,7 +324,7 @@ encoder, detects the language when `SpeechRecognitionOptions.Language` is null, 
 beam search of `BeamSize` beams scored like transformers' `num_beams`) with Whisper's timestamp rules. Long recordings advance to the last complete timestamp segment of each window; `ConditionOnPreviousText`
 prompts each window with the text so far, `Prompt` conditions the first. `Timestamps = TimestampGranularity.None` decodes without
 timestamp tokens (one segment per window, as transformers does by default). Each `TranscriptionSegment` carries its token ids, mean log
-probability and no-speech probability. Not yet: temperature fallback, word timestamps. `TranscriptionSegment.Speaker` names the speaker of models that diarize (VibeVoice-ASR: one pass over a long recording, segments with speaker numbers and start and end times, yielded as each is complete).
+probability and no-speech probability. `TemperatureFallback` (`TemperatureFallbackOptions.Default`: the original Whisper's 0.2 .. 1.0, compression ratio 2.4, log probability -1, best of 5; off by default as in transformers) decodes a failed window again by sampling at rising temperatures. `TimestampGranularity.Word` gives `TranscriptionSegment.Words` from the cross-attention of the checkpoint's alignment heads (the decoder component's `align` graph, `WellKnown.AlignGraph`), aligned with dynamic time warping as in the original Whisper; the word probability is the token's probability among the text tokens while decoding. `TranscriptionSegment.Speaker` names the speaker of models that diarize (VibeVoice-ASR: one pass over a long recording, segments with speaker numbers and start and end times, yielded as each is complete).
 
 The same recognizer serves the other prompted encoder-decoders: Moonshine (raw-waveform encoder over variable-length windows, start token
 only, no timestamps) and Canary (FastConformer encoder, a prompt template with source and target language; `Translate` targets English,
@@ -966,8 +966,10 @@ var chat = lease.As<ChatModelInstance>().Service;
 `Sharplight.AspNetCore` maps OpenAI-compatible (`/v1/chat/completions`, `/v1/completions`, `/v1/models`) and Anthropic-compatible
 (`/v1/messages`, `/v1/messages/count_tokens`) endpoints, `/v1/embeddings` and `/v1/rerank` for registered retrieval models, `/v1/audio/transcriptions` and `/v1/audio/translations` for
 registered speech recognizers (`services.AddSharplightSpeechRecognizer("whisper-1")` serves the container's `ISpeechRecognizer`; multipart
-WAV upload, `json`, `text`, `srt`, `vtt` and `verbose_json` responses),
-`/health` (summary), `/health/live` and `/health/ready` (probes; ready answers 200 only while a model is resident, 503 while draining, loading or with every model unloaded; see
+WAV upload, `json`, `text`, `srt`, `vtt` and `verbose_json` responses; `timestamp_granularities[]=word` adds `words` to `verbose_json`, and
+`temperature` 0 (the default) decodes greedily with the temperature fallback, as OpenAI documents it),
+`/health` (summary), `/health/live` and `/health/ready` (probes; ready answers 200 only while a model is resident, 503 while draining, loading or with every model unloaded; all three answer 503
+`restart_required` after a device loss the driver keeps for the process, #744; see
 [hosting.md](hosting.md#readiness)), `/metrics`
 (Prometheus: queue depth, batch size, step time, TTFT / inter-token histograms, KV-cache use, speculation acceptance) and
 `/admin/models`. Beyond the standard fields the APIs accept `ignore_eos`, `min_tokens`, `priority`, `user` (the fair-share

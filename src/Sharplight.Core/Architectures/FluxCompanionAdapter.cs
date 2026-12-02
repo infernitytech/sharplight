@@ -8,7 +8,8 @@ namespace Sharplight.Architectures;
 /// distributed without their text encoders and VAE): the CLIP-L text encoder (role <see cref="AuxiliaryRoles.TextEncoder"/>,
 /// architecture <c>clip_text_encoder</c>), the T5 encoder (role <see cref="AuxiliaryRoles.SecondTextEncoder"/>, any
 /// <c>encoder_decoder</c> source such as a T5 encoder GGUF) and the VAE (role <see cref="AuxiliaryRoles.Vae"/>, architecture
-/// <c>kl_autoencoder</c>), renamed into the <c>flux</c> vocabulary of <see cref="FluxAdapter"/>.
+/// <c>kl_autoencoder</c>), renamed into the <c>flux</c> vocabulary of <see cref="FluxAdapter"/>; a FLUX.1 ControlNet (role <see cref="AuxiliaryRoles.ControlNet"/>)
+/// joins as on the complete checkpoint.
 /// </summary>
 public sealed class FluxCompanionAdapter : DiffusionCompanionAdapter
 {
@@ -27,6 +28,9 @@ public sealed class FluxCompanionAdapter : DiffusionCompanionAdapter
 
     /// <inheritdoc/>
     protected override IReadOnlyDictionary<string, CompanionSlot> Slots => s_slots;
+
+    /// <inheritdoc/>
+    protected override bool AcceptsControlNet => true;
 
     /// <inheritdoc/>
     protected override ModelDefinition BuildMerged(ModelSource merged, AdapterOptions options)

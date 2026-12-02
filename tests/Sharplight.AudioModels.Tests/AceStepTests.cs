@@ -42,7 +42,7 @@ public class AceStepTests
         var latents = await generator.GenerateLatentsAsync(Request(), Options());
         var expected = AudioModels.Floats("acestep_latent.f32");
         Assert.Equal(expected.Length, latents.Values.Length);
-        double latentError = AudioModels.RelativeRms(latents.Values, expected);
+        double latentError = AudioModels.RelativeRms(latents.Values.Span, expected);
         ParityReport.Write($"acestep gpu={gpu} latent relative RMS {latentError:E2}");
         Assert.True(latentError < tolerance, $"latent relative RMS {latentError}");
 

@@ -72,6 +72,8 @@ public static class ModelHostingJson
         target.LoadStartupModels = source.LoadStartupModels;
         target.OnDemand = source.OnDemand;
         target.CpuThreads = source.CpuThreads;
+        target.RestartExitCode = source.RestartExitCode;
+        target.RestartExitDelaySeconds = source.RestartExitDelaySeconds;
         target.DisabledFeatures = [.. source.DisabledFeatures];
         target.FeatureToggles = new(source.FeatureToggles, StringComparer.OrdinalIgnoreCase);
         target.Defaults = source.Defaults;

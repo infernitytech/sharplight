@@ -8,7 +8,8 @@ namespace Sharplight.Import.Diffusers;
 /// A LoRA file for an image generator (<c>.safetensors</c>): kohya-ss names (<c>lora_unet_*</c>, <c>lora_te_*</c> / <c>lora_te1_*</c> /
 /// <c>lora_te2_*</c>, <c>lora_transformer_*</c>; <c>.lora_down</c> / <c>.lora_up</c> / <c>.alpha</c>), diffusers / PEFT names
 /// (<c>unet.</c> / <c>transformer.</c> / <c>text_encoder.</c> / <c>text_encoder_2.</c> modules with <c>.lora_A</c> / <c>.lora_B</c>, or the
-/// older <c>.lora.down</c> / <c>.lora.up</c>) and ComfyUI's (<c>diffusion_model.</c> modules). It opens as a source of architecture
+/// older <c>.lora.down</c> / <c>.lora.up</c>), ostris' ai-toolkit text encoders (<c>lora_te1.</c> / <c>lora_te2.</c> with dotted module names and
+/// <c>.lora_A</c> / <c>.lora_B</c>) and ComfyUI's (<c>diffusion_model.</c> modules). It opens as a source of architecture
 /// <see cref="Architecture"/> whose <see cref="ModelSource.FormatData"/> is the <see cref="IWeightPatch"/> (<see cref="DiffusionLoraPatch"/>)
 /// that merges it into the canonical weights of the model it is loaded with. LyCORIS' variants are read too: LoCon (convolution LoRAs, with
 /// the optional Tucker core <c>lora_mid</c>), LoHa (<c>hada_w1_a</c> ... <c>hada_t2</c>), LoKr (<c>lokr_w1</c> ... <c>lokr_t2</c>), full
@@ -51,7 +52,7 @@ internal static class LoraCheckpoint
     private static readonly (string Prefix, string Component, bool Kohya)[] s_prefixes =
     [
         ("lora_unet_", Denoiser, true), ("lora_transformer_", Denoiser, true), ("lora_te1_", TextEncoder, true), ("lora_te2_", SecondTextEncoder, true),
-        ("lora_te_", TextEncoder, true), ("base_model.model.", Denoiser, false), ("unet.", Denoiser, false), ("transformer.", Denoiser, false),
+        ("lora_te_", TextEncoder, true), ("lora_te1.", TextEncoder, false), ("lora_te2.", SecondTextEncoder, false), ("base_model.model.", Denoiser, false), ("unet.", Denoiser, false), ("transformer.", Denoiser, false),
         ("diffusion_model.", Denoiser, false), ("model.diffusion_model.", Denoiser, false), ("text_encoder_2.", SecondTextEncoder, false),
         ("text_encoder.", TextEncoder, false),
     ];

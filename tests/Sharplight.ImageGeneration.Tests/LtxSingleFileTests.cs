@@ -89,7 +89,7 @@ public sealed class LtxSingleFileTests
         for (int f = 0; f < result.Frames.Count; f++)
         {
             var reference = PlanarImage.FromPlanar(expected.AsSpan(f * frameValues, frameValues), width, height, 0f, 1f);
-            double psnr = Env.Psnr(result.Frames[f].Rgb, reference.Rgb);
+            double psnr = Env.Psnr(result.Frames[f].Rgb.AsArray(), reference.Rgb.AsArray());
             perFrame.Add($"{psnr:F1}");
             worst = Math.Min(worst, psnr);
         }

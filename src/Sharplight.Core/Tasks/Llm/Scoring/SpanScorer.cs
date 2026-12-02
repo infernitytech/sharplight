@@ -138,7 +138,7 @@ public sealed class SpanScorer : IDisposable
             tokens.AddRange(ids);
         }
 
-        var prompt = new SpanPrompt([.. tokens], questions, options);
+        var prompt = new SpanPrompt(tokens.ToArray(), questions, options);
         prompt.Validate();
         return prompt;
     }

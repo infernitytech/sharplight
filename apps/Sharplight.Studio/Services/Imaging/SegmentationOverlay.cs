@@ -19,7 +19,7 @@ internal static class SegmentationOverlay
     public static ImageInput Render(ImageInput image, SegmentMask? mask, IEnumerable<SegmentationPoint> points, BoundingBox? box)
     {
         ArgumentNullException.ThrowIfNull(image);
-        var rgb = (byte[])image.Rgb.Clone();
+        var rgb = image.Rgb.ToArray();
         if (mask is not null && mask.Width == image.Width && mask.Height == image.Height)
         {
             for (int i = 0; i < mask.Pixels.Length; i++)

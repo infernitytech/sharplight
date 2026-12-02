@@ -35,6 +35,28 @@ Report problems with an upgrade as a [GitHub issue](https://github.com/infernity
   `POST /admin/models/{name}/load` too, which passes the connection's abort token. A request's own token (`AcquireAsync`) still only ends
   its wait. A load cancelled just as it finishes is discarded instead of being published with a cancelled token.
 
+### API (old → new)
+
+**Sharplight.Core: arrays → read-only buffers** (#371, finishing #364's convention; arrays convert implicitly without a copy, so
+constructors and object initializers compile unchanged; read through `.Span`, copy with `.ToArray()`)
+
+| Old (0.5) | New (0.6) | Kind |
+|---|---|---|
+| `ImageInput(int, int, byte[] rgb)`, `ImageInput.Rgb` and its `Deconstruct` | `ReadOnlyMemory<byte>` | source where `Rgb` is indexed or passed as an array; binary |
+| `ProcessedImage(float[] planes, …)`, `ProcessedImage.Planes` and its `Deconstruct` | `ReadOnlyMemory<float>` | source / binary |
+| `ImageData(byte[]? bytes, …)`, `ImageData.Bytes` and its `Deconstruct` | `ReadOnlyMemory<byte>`, empty when the image is a URL (test `Bytes.IsEmpty` instead of `null`) | source / binary |
+| `AudioLatents(int, int, float[] values)`, `AudioLatents.Values` and its `Deconstruct` | `ReadOnlyMemory<float>` | source / binary |
+| `SpanPrompt(int[] tokens, …)`, `SpanPrompt.Tokens` and its `Deconstruct` | `ReadOnlyMemory<int>` | source / binary |
+| `GenerationRequest.PromptTokens`: `int[]` | `ReadOnlyMemory<int>` (a collection expression needs a target array: `PromptTokens = (int[])[1, 2]` or `new[] { 1, 2 }`) | source / binary |
+| `GenerationRequest.PromptPositions` / `PromptLookahead`: `int[]?`; `PromptMediaWeights`: `bool[]?` | `ReadOnlyMemory<int>` / `ReadOnlyMemory<bool>`, empty when absent | source / binary |
+| `CompletionRequest.PromptTokens`: `int[]?` | `ReadOnlyMemory<int>`; empty: `Prompt` is tokenized | source / binary |
+| `VoiceTensor(string, int[] shape, byte[] data)`, `VoiceTensor.Shape` / `Data` and its `Deconstruct` | `IReadOnlyList<int>` / `ReadOnlyMemory<byte>` | source / binary |
+| `HistogramSnapshot(double[] upperBounds, long[] counts, …)`, `UpperBounds` / `Counts` and its `Deconstruct` | `IReadOnlyList<double>` / `IReadOnlyList<long>` (`.Count` instead of `.Length`) | source / binary |
+
+Since 0.5 (not in a published version before): `TimeSeriesColumn.Values` (`ReadOnlyMemory<float>`), `SparseVector.Indices` / `Values`
+(`ReadOnlyMemory<int>` / `ReadOnlyMemory<float>`; the constructor still takes arrays), `EncodedMedia.Embeddings` (`ReadOnlyMemory<float>`)
+and `Sharplight.ImageCodecs.DecodedImage.Pixels` (`ReadOnlyMemory<byte>`) changed the same way.
+
 ## 0.4 → 0.5
 
 ### Packages

@@ -110,6 +110,7 @@ trailing commas allowed, sizes as bytes or `"2G"`):
 | `idleTimeoutSeconds` | unload models idle this long (they reload on demand) |
 | `lazy` | models without their own `lazy` load on the first request instead of at startup |
 | `onDemand` | also serve the models of the registered `IHostedModelResolver` |
+| `restartExitCode` | exit the process with this code a few seconds (`restartExitDelaySeconds`, default 3) after a device loss that needs a process restart (CUDA sticky errors, below; default: keep serving) |
 | `disabledFeatures` | device features no model may use (fallback testing, broken drivers) |
 | `cpuThreads` | threads of the CPU kernels (`DeviceOptions.Threads` of the CPU device the host opens, shared by its models and CPU offload; default one per logical processor or `SHARPLIGHT_CPU_THREADS`) |
 | `defaults` | per-model settings for models that do not set their own: device, context, batch rows, slots, paged KV cache (`kvCacheTokens`), KV type, CPU offload, experts on disk (`expertsOnDisk`, `expertReadDepth`, `expertPredictionLayers`, below), matrix precision (`matrixPrecision`, below), package graphs (`packageGraphs`, below), reduced precision, block-scaled FP8 (`blockScaledFp8`, below), queue limit, prefill chunk, step tokens (`stepTokens`, `minStepTokens`, `stepFloor`, `stepRowsPerSequence`, below), KV admission when the paged cache runs short (`kvAdmission`: `queue` or `preempt`, below), step shape buckets (`stepShapeBuckets`, below), n-gram and MTP speculation, projector, chat template, JSON format hint (`responseFormatHint`, below) |
@@ -197,6 +198,19 @@ address 700, trap 719, ...) the driver refuses every new context on that GPU for
 quickly and the model's status `error` says to restart; a supervisor should restart the server. Models on other devices and the CPU keep
 working, and the status / metrics leave the lost device's memory out. Other processes are not affected.
 
+Such a loss is machine-readable (#744): the exception has `DeviceLostException.RequiresRestart` set, and the host records it once per device
+(`ModelHost.RestartRequired` / `RestartRequiredLosses`, `ModelHostOptions.RestartRequired` callback). `ModelHostManager` opens a retired device
+again right after the loss, so the signal appears also when the idle sweep (not a request) unloaded the model. It shows in
+
+- `HostStatus.RestartRequired` / `RestartReason` and `DeviceStatus.RestartRequired` (JSON `restartRequired`, `restartReason`);
+- `GET /health/live`, `/health/ready` and `/health` of `sharplight serve` / `MapSharplightServer`: 503 with `"status": "restart_required"`,
+  the `device` (`cuda:0`) and the `error`. Liveness fails on purpose, so that Kubernetes restarts the pod;
+- the metric `sharplight_restart_required` (0 / 1).
+
+With `"restartExitCode": 75` (`ModelHostingOptions.RestartExitCode`, `serve --restart-exit-code 75`) the process exits with that code
+`restartExitDelaySeconds` (default 3) after the loss, so that systemd (`Restart=on-failure`) or another supervisor starts it again; the delay
+lets the requests that failed with the loss be answered first. Without it (default) the server keeps serving the models of other devices.
+
 The placement is decided each time a model loads, so `auto` follows the memory that is free at that moment. With `cpuOffload` a
 GPU placement gets the CPU as fallback for layers that do not fit. Chat models are sized exactly (`LlmModel.EstimateFootprint`);
 embedding, reranker and task models are sized from their files (weights plus a quarter plus 256 MiB).
@@ -262,6 +276,24 @@ smaller model on a weaker Windows or Linux PC. It is what Studio's welcome flow 
 - `FootprintEstimate.Approximate(...)` turns a download size (and dimensions when known) into a conservative `ModelFootprint` for
   `PlanFit(footprint, ...)`; `ContextSizer` searches the longest context that fits; `FitAdvice` reads expert offload and experts on disk
   out of a `FitReport`.
+- `FitSuggestions(devices, residents, reserveBytes)` (#742) finds what makes a model fit. Devices are `FitDevice`s (id, GPU, split choice
+  with its member ids, unified memory; the first is the default), residents `ResidentUsage`s; footprints come from the caller's estimator
+  `Func<FitSettings, CancellationToken, Task<ModelFootprint>>` over a `FitSettings` (device, context, KV cache type, slots, CPU offload,
+  experts on disk). `Query` / `Plan` / `PlanDownload` (single device or the split, whichever fits better) / `GpuBytes`; `SuggestAsync`
+  returns `FitChange`s (CPU offload, experts on disk, the smallest shorter context, a smaller KV cache, one slot, the split; each the
+  smallest change that fits, else the one that improves the verdict most), `SizeContextAsync` the longest contexts on the device and with
+  offload (`ContextFit`), `SizingAsync` the rows that show them plus the other KV cache type. Each change carries its settings, verdict,
+  footprint and plan; the wording is the caller's (Studio's `FitAdvisor` is the adapter).
+
+```csharp
+var fit = new FitSuggestions([new FitDevice("vulkan:0", IsGpu: true), new FitDevice("cpu:0", IsGpu: false)], reserveBytes: 512L << 20);
+var settings = new FitSettings("vulkan:0", ContextLength: 32768, KvCacheType: "f16", Slots: 4);
+// Options(s): the HostedModelOptions the model would be hosted with, with s's context, KV cache type and slots.
+Func<FitSettings, CancellationToken, Task<ModelFootprint>> estimate = (s, ct) => Task.FromResult(manager.PlanFit(Options(s), ct).Footprint);
+var report = fit.Plan(await estimate(settings, default), settings, memory);
+foreach (var change in await fit.SuggestAsync(settings, report, memory, estimate, default))
+    Console.WriteLine($"{change.Kind}: {change.Verdict}, {change.Footprint.Total >> 20} MiB");
+```
 
 ```csharp
 var devices = manager.Devices.Devices.Where(d => d.Provider.Name is "vulkan" or "cpu").Select(MachineDevice.From).ToList();
@@ -284,7 +316,8 @@ Once a model is chosen and its file (or the start of it) is there, `PlanFit(Host
 `GET /health/ready` (Sharplight.AspNetCore) answers 200 `{"status":"ready"}` only while the server is not draining and a model is
 resident (state `loaded`). Lazy models (`Lazy`, or unloaded after their idle timeout) are not ready until a request or
 `POST /admin/models/{name}/load` loads them: requests still load them on demand, but a probe no longer promises that the next request
-is served without a load. Other answers are 503 with `status` `draining`, `loading` (a load is running) or `not_loaded`.
+is served without a load. Other answers are 503 with `status` `restart_required` (a device loss the driver keeps for the process, with
+`device` and `error`; see "Devices and placement"), `draining`, `loading` (a load is running) or `not_loaded`.
 
 The body lists every served model with `id`, `kind`, `state` (`unloaded`, `loading`, `loaded`, `unloading`, `failed`) and `resident`.
 On a server with several models, `GET /health/ready?model=a,b` (or `?model=a&model=b`) is ready only when all named models are

@@ -235,14 +235,14 @@ public sealed class VisionPageTests
         Assert.NotNull(page.DepthPng);
         var turbo = PngCodec.Decode(page.DepthPng!);
         Assert.Equal((80, 64), (turbo.Width, turbo.Height));
-        Assert.NotEqual(turbo.Rgb[0], turbo.Rgb[2]);
+        Assert.NotEqual(turbo.Rgb.Span[0], turbo.Rgb.Span[2]);
 
         page.Panel.Parameters.OfType<ChoiceParameterViewModel>().Single(parameter => parameter.Key == "colormap").Deserialize("gray");
         await page.Refresh.WaitAsync(TestContext.Current.CancellationToken);
         var gray = PngCodec.Decode(page.DepthPng!);
-        Assert.Equal(gray.Rgb[0], gray.Rgb[2]);
-        Assert.Equal(0, gray.Rgb[0]);
-        Assert.Equal(255, gray.Rgb[^1]);
+        Assert.Equal(gray.Rgb.Span[0], gray.Rgb.Span[2]);
+        Assert.Equal(0, gray.Rgb.Span[0]);
+        Assert.Equal(255, gray.Rgb.Span[^1]);
         Assert.Single(client.Options);
 
         string target = services.Directory + "/depth.png";

@@ -50,7 +50,7 @@ internal sealed class SemanticSegmenterClient : ISemanticSegmenter
         return BackgroundCompute.RunAsync(_gate, () =>
         {
             var processed = _processor.Process(image);
-            _compiled.SetInput<float>(_pixels, processed.Planes);
+            _compiled.SetInput<float>(_pixels, processed.Planes.Span);
             _compiled.Run(new RunParameters());
             var logits = new float[_classes * _width * _height];
             _compiled.GetOutput<float>(WellKnown.SemanticLogitsOutput, logits);

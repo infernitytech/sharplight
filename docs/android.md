@@ -27,15 +27,16 @@ The follow-up issues of #32 carry the details; in order:
 
 1. **Build** (CPU, #708): NativeAOT `linux-bionic-arm64` shared library (the C API, `src/Sharplight.Native`) and the managed libraries for
    `net11.0-android`, in CI (GitHub's Ubuntu runners have the Android SDK / NDK). ILC compiles Arm64 for armv8.0 unless told otherwise,
-   so `Dp.IsSupported` (the `sdot` tier) and `Rdm` would be false in an AOT build: pick an `IlcInstructionSet` (e.g. armv8.2-a with
-   dotprod, like `Sharplight.Cpu.targets` does for x64) or a run-time dispatch.
+   but `Dp.IsSupported` (the `sdot` tier) and `Rdm` stay run-time checks there (ILC's optimistic sets; measured for linux-arm64 /
+   win-arm64 in #707, [native-aot.md](native-aot.md) "CPU instruction set"), so no `IlcInstructionSet` should be needed; check
+   `--devices` (`isa=neondot`) of the first `linux-bionic-arm64` build.
 2. **Smoke test** (#708) on the emulator (arm64 system image, CPU only): load a small ONNX model and SmolLM2-135M, compare with the desktop output.
 3. **Sample app** (#709, .NET for Android) running an ONNX model and a small LLM on the CPU.
 4. **Phones** (#711, needs hardware or a device farm: at least one Adreno and one Mali device): CPU numbers against onnxruntime + XNNPACK and
    llama.cpp, then `i8mm` / SME2 kernels and the thread-count rule above re-checked.
 5. **Vulkan mobile profile** (#710, done as far as possible without a phone; below): profiles and workaround table exist. Open: kernels
-   that declare `Float16` without shaderFloat16 (#746), weights above `maxMemoryAllocationSize` without sparse binding (#747), running the
-   kernels on llvmpipe / RADV with mobile limits (#748), real phones (#749). The emulator's Vulkan is not representative.
+   that declare `Float16` without shaderFloat16 (#746), subgroups of 16 and 128 on a live driver (#748 ran 8 / 32 / 64, below),
+   real phones (#749). The emulator's Vulkan is not representative.
 6. **NPU** (#712, later): QNN / Hexagon, NeuroPilot, LiteRT for fixed-shape graphs.
 
 ## Vulkan mobile profiles
@@ -59,7 +60,9 @@ is the exact one (#749).
 
 Storage-buffer range: kernels address memory through buffer device addresses only, never through storage-buffer descriptors, so the
 baseline's 128 MiB `maxStorageBufferRange` bounds nothing. What does bound is `maxMemoryAllocationSize`: a larger buffer needs sparse
-binding, which phones lack (#747). The profiles record `max_storage_buffer_range`, `max_memory_allocation` and `sparse_binding`.
+binding, which phones lack. So `MatMul` / `Gather` / `MatMulId` / `CodebookMatMul` / convolution weights above it are split into row
+ranges before placement (#747, #758, `WeightSplitting`,
+docs/hardware.md); the profile devices split the same weights. The profiles record `max_storage_buffer_range`, `max_memory_allocation` and `sparse_binding`.
 
 `AndroidProfileTests` (Sharplight.Vulkan.Tests, no device: Slang only) lowers an LLM decoder layer and a small ONNX-style vision graph for
 each class, with and without the optional features. It checks the SPIR-V of every kernel:
@@ -71,6 +74,19 @@ each class, with and without the optional features. It checks the SPIR-V of ever
 
 The test found that the SIMT `gemm` 64-row tile (17 KB) and `gemm_wide` (32 KB) were compiled on 16 KiB devices. Now only the tiles that fit
 are compiled (`GraphLowerer.SimtTileHeights`).
+
+`AndroidProfileDeviceTests` (#748) runs the same graphs on a live Mesa driver with mobile limits and compares them with the CPU provider:
+the llvmpipe (lavapipe) and RADV devices, opened with every matrix feature, `fp16`, `bf16`, `fp8` and `int_dot` disabled and
+`concurrent_workgroups` 64; the decoder layers run a 64-row prompt and a 1-row decode step. Two diagnostic device settings
+(`DeviceOptions.Settings`, Vulkan only) mirror other classes on desktop drivers:
+- `subgroup_size=n` pins the kernels and pipelines to another size of the driver's range (`VK_EXT_subgroup_size_control`); a size outside
+  it, or a device without subgroup size control, fails the open;
+- `max_shared_memory=bytes` caps the shared memory the lowering may use (16384: the PowerVR class).
+
+Run on fedora-blackwell (Mesa 26, Ryzen 9950X iGPU): subgroups 8 (llvmpipe, 256 bits), 32 and 64 (RADV), each also with 16 KiB of shared
+memory. Every weight format and the vision graph agree with the CPU (largest relative RMS 2.3e-4, Q6_K on RADV; the others ≤ 7e-6). Not run:
+16 (Mali) — llvmpipe at 512 bits (`LP_NATIVE_VECTOR_WIDTH=512`) aborts while compiling the SIMT gemm ("stack smashing detected" in Mesa's
+`lp_build_pack`; `MatMulTests` abort the same way without mobile limits), and 128 (Adreno wave128): no desktop driver here has it.
 
 Driver bugs go into `VulkanDriverWorkarounds.All`: one entry per bug, keyed on vendor id (Qualcomm 0x5143, ARM 0x13B5, Samsung 0x144D,
 Imagination 0x1010), `VkDriverId`, a raw `driverVersion` range and a device-name substring. An entry can disable features, cap workgroup

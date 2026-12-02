@@ -90,7 +90,7 @@ public class TextRecognizerTests
             using var encoder = model.CompileComponent(Models.ModelComponentRoles.Encoder, Models.WellKnown.EncodeGraph);
             var processor = new ImageProcessor(ImageProcessorConfig.FromJson(model.Description.Component(Models.ModelComponentRoles.FeatureExtractor).Config[ImageProcessor.ComponentKey]));
             var tokens = ids[577..];
-            encoder.SetInput<float>(encoder.Graph.Inputs.First(v => v.Input!.Name == "pixels"), processor.Process(image).Planes);
+            encoder.SetInput<float>(encoder.Graph.Inputs.First(v => v.Input!.Name == "pixels"), processor.Process(image).Planes.Span);
             encoder.SetInput<int>(encoder.Graph.Input(Models.InputRole.TokenIds), tokens);
             encoder.SetInput<int>(encoder.Graph.Input(Models.InputRole.Positions), [.. Enumerable.Range(0, ids.Length)]);
             var run = new RunParameters();

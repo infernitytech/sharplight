@@ -106,9 +106,9 @@ public class BatchedMultimodalTests
             {
                 int from = (y * image.Width + x) * 3;
                 int to = (y * image.Width + image.Width - 1 - x) * 3;
-                rgb[to] = image.Rgb[from];
-                rgb[to + 1] = image.Rgb[from + 1];
-                rgb[to + 2] = image.Rgb[from + 2];
+                rgb[to] = image.Rgb.Span[from];
+                rgb[to + 1] = image.Rgb.Span[from + 1];
+                rgb[to + 2] = image.Rgb.Span[from + 2];
             }
         }
 

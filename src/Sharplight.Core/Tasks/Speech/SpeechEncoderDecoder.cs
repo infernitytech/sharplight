@@ -13,8 +13,11 @@ namespace Sharplight.Speech;
 /// </summary>
 internal sealed class SpeechEncoderDecoder : IDisposable
 {
+    private readonly TaskModel _model;
     private readonly SpeechEncoder _encoder;
     private readonly CompiledModel _decoder;
+    private readonly RunParameters _alignRun = new();
+    private CompiledModel? _aligner;
     private readonly Value _tokens;
     private readonly Value? _positions;
     private readonly Value _encoderOutput;
@@ -30,6 +33,7 @@ internal sealed class SpeechEncoderDecoder : IDisposable
     /// <param name="model">The loaded model.</param>
     public SpeechEncoderDecoder(TaskModel model)
     {
+        _model = model;
         _encoder = new SpeechEncoder(model, WellKnown.EncoderOutput);
         try
         {
@@ -50,7 +54,11 @@ internal sealed class SpeechEncoderDecoder : IDisposable
         _logits = new float[(int)graph.Outputs[WellKnown.LogitsOutput].Shape[-1].Fixed];
         _maxRows = (int)_decoder.Options.MaxTokens;
         ContextLength = (int)_decoder.Options.ContextLength;
+        CanAlign = model.Description.TryGetComponent(ModelComponentRoles.Decoder, out var component) && component.Graphs.Contains(WellKnown.AlignGraph);
     }
+
+    /// <summary>True when the decoder has the word-alignment graph (<see cref="WellKnown.AlignGraph"/>; Whisper models imported with it).</summary>
+    public bool CanAlign { get; }
 
     /// <summary>Feature channels per frame the encoder takes.</summary>
     public int FeatureChannels => _encoder.Channels;
@@ -122,9 +130,65 @@ internal sealed class SpeechEncoderDecoder : IDisposable
         Position = position;
     }
 
+    /// <summary>
+    /// The cross-attention scores of the alignment heads for a whole token sequence over the current window (<see cref="WellKnown.AlignGraph"/>,
+    /// compiled on the first call): [heads, tokens, <see cref="SourceRows"/>] in a new array. Leaves the decoder's KV cache alone.
+    /// </summary>
+    /// <param name="tokens">The prompt, text and end tokens.</param>
+    /// <param name="heads">The number of alignment heads.</param>
+    /// <param name="cancellationToken">Cancels the first call's compilation.</param>
+    /// <exception cref="NotSupportedException">The model has no alignment graph (<see cref="CanAlign"/>).</exception>
+    public float[] Align(ReadOnlySpan<int> tokens, out int heads, CancellationToken cancellationToken = default)
+    {
+        if (!CanAlign)
+        {
+            throw new NotSupportedException("The speech model has no word-alignment graph.");
+        }
+
+        if (tokens.IsEmpty || tokens.Length > ContextLength)
+        {
+            throw new ArgumentException($"Alignment takes 1 to {ContextLength} tokens, got {tokens.Length}.", nameof(tokens));
+        }
+
+        var aligner = _aligner ??= _model.CompileComponent(ModelComponentRoles.Decoder, WellKnown.AlignGraph, null, cancellationToken);
+        var graph = aligner.Graph;
+        aligner.SetInput(graph.Input(InputRole.TokenIds), tokens);
+        if (graph.TryInput(InputRole.Positions) is { } positions)
+        {
+            var buffer = new int[tokens.Length];
+            for (int i = 0; i < buffer.Length; i++)
+            {
+                buffer[i] = i;
+            }
+
+            aligner.SetInput<int>(positions, buffer);
+        }
+
+        if (graph.TryInput(InputRole.RowSpans) is { } spans)
+        {
+            var buffer = new int[2 * tokens.Length];
+            for (int i = 0; i < tokens.Length; i++)
+            {
+                buffer[(2 * i) + 1] = tokens.Length;
+            }
+
+            aligner.SetInput<int>(spans, buffer);
+        }
+
+        aligner.SetInput<float>(graph.Input(InputRole.EncoderOutput), _encoder.Output);
+        _alignRun.Symbols[WellKnown.TokenSymbol] = tokens.Length;
+        aligner.Run(_alignRun);
+        long[] shape = aligner.OutputShape(WellKnown.AlignmentScoresOutput, _alignRun);
+        heads = (int)(shape[0] / tokens.Length);
+        var scores = new float[shape[0] * shape[1]];
+        aligner.GetOutput<float>(WellKnown.AlignmentScoresOutput, scores);
+        return scores;
+    }
+
     /// <inheritdoc/>
     public void Dispose()
     {
+        _aligner?.Dispose();
         _decoder.Dispose();
         _encoder.Dispose();
     }

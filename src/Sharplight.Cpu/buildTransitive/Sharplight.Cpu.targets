@@ -5,6 +5,7 @@
     IlcInstructionSet of its own the application is compiled for x86-64-v3, so it needs a CPU with AVX2; AVX-VNNI is then still checked
     at run time. Opt out with IlcInstructionSet=x86-64-v2, or go further with x86-64-v4 (AVX-512) or native (the build host).
     It is set in a target because the runtime identifier may be inferred after this file is read. macOS stays at the default (Rosetta).
+    Arm64 needs nothing (#707): at ILC's default (armv8.0; apple-m1 on osx-arm64) Dp / Rdm are run-time checks with the sdot code compiled.
   -->
   <Target Name="SetSharplightIlcInstructionSet" BeforeTargets="WriteIlcRspFileForCompilation"
           Condition="'$(IlcInstructionSet)' == '' And $(RuntimeIdentifier.EndsWith('-x64')) And ($(RuntimeIdentifier.StartsWith('linux')) Or $(RuntimeIdentifier.StartsWith('win')))">

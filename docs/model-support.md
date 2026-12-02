@@ -1184,7 +1184,44 @@ mmproj files) against the remote code in float32 on the mmproj's weights (`minic
 processor's placeholder; end to end (Q8_0 text, CPU) against llama.cpp HEAD's libmtmd on the same prompt text (`mtmd_greedy.c`, the image id
 written in front of the media marker): 48 greedy tokens identical for 4.5 and 4.0 on 448×448 and 896×448; 2.6 parts from llama.cpp at near-ties
 (0.14 and 0.03 logits; teacher forced, every other step agrees). llama.cpp's own embeddings are within 2e-3 (4.5, 2.6) to 5e-3 (4.0) of the
-remote code (f16 matmuls). Not done: MiniCPM-o's audio and TTS parts, video (4.5's temporal ids), the HF safetensors import (#142).
+remote code (f16 matmuls). Not done: MiniCPM-o's TTS (#781) and audio chat input (#777; the tower is below), MiniCPM-o 2.6's image path check (#779), video (4.5's temporal ids).
+
+**MiniCPM-o audio tower (#171, 2026-12-02).** openbmb's MiniCPM-o 4.5 audio GGUF (`MiniCPM-o-4_5-gguf/audio/MiniCPM-o-4_5-audio-F16.gguf`, written by
+their llama.cpp-omni fork: `general.architecture` `whisper` with unprefixed keys, the mel filter bank in `filters`, openai-whisper tensor names plus
+`audio_projector.linear{1,2}`) maps through `MiniCpmoAudioGgufMapping` (`WhisperGgufMapping.ForLayout` picks it by its tensors) onto the canonical
+tower `decoder.audio.tower` = `whisper-pooled` (`PooledWhisperAudioTowerGraph`): Whisper-medium over the real frames of each 30-s window, attention
+block-causal in 1-s chunks of 50 rows (openbmb's `subsequent_chunk_mask` with `audio_chunk_length` 1), the final LayerNorm, linear1 → ReLU → average of
+every `audio_pool_step` (5) rows → linear2 (pooling moved before linear2, which it commutes with). `PooledWhisperAudioEncoder` (host: Whisper log-mel
+of each window zero-padded to 30 s, as `process_audio_batch`; `PooledWhisperAudioLayout`) gives the rows and the processor's placeholder groups
+(`<|audio_start|>` + one `<unk>` per row + `<|audio_end|>` per 1-s chunk of 10 rows). A recording longer than 30 s is one batch of windows in the remote
+code, padded to 3000 frames, with keys masked from the window's *mel frame* count on (not its row count), so the last window's real rows also see rows
+computed from padding; the layout's `batched` mode mirrors that. Checked tower-only (`MiniCpmoAudioTowerTests`, CPU) against
+`tests/Sharplight.Families.Tests/tools/minicpmo_audio_reference.py` (float32 on the GGUF's weights), which `minicpmo_audio_remote_check.py` checks
+against openbmb's own `MiniCPMWhisperEncoder` / `get_audio_embedding` / `MiniCPMAAudioProcessor` code (1.8e-5 of 7 on a 3-s clip, 4.3e-5 of 15 on a
+32-s concatenation): the engine is 5.4e-5 / 1.2e-4 from the reference, log-mel features to 1e-4. Assets: artifact
+`models/minicpmo45-audio-tower-issue-171.tar.gz` (into `~/models/gguf/`). GPU cases: #778. Not done: loading it next to the text model and chatting
+with audio (#777), MiniCPM-o 2.6's audio (no audio GGUF; HF safetensors, pool step 2: #780).
+
+**MiniCPM-V resampler safetensors (#172).** openbmb's remote-code releases (`model_type` `minicpmv`, class `MiniCPMV`: `vpm.*` tower, `resampler.*`,
+`llm.*` text model) import through `MiniCpmVResamplerHfMapping` into the same canonical `decoder` + `vision.resampler.*` model as the GGUF pair. The
+text model is chosen by config.json's `version`: 2.5 Llama 3, 2.6 Qwen2, 4.0 Llama with longrope (openbmb's MiniCPM-V-4 ships a plain
+`LlamaForCausalLM`, no `scale_emb`), 4.5 Qwen3; other versions (2.0, MiniCPM-o's `minicpmo`) are refused. The fused `attn.in_proj_weight` / `_bias`
+split into q / k / v rows, `proj` (applied as x · proj) is transposed, `drop_vision_last_layer` drops the last tower layer, slicing settings come
+from preprocessor_config.json (`scale_resolution`, `max_slice_nums`, `slice_mode`, `norm_mean` / `norm_std`), then `slice_config`. The image rows
+enter unscaled (`embeddings.text_scaled` false): the remote code scales only token embeddings, and only when the text config has a `scale_emb`
+(none does; such a config is refused), whereas the GGUF surgery divides `proj` by `scale_emb` because llama.cpp scales every row. MiniCPM-V 4.0's
+HF tokenizer (legacy SentencePiece) prepends `▁` to every text segment after a special token, so its processor writes `<image_id>▁0</image_id>`
+and `▁\n` between slice rows; the layout writes such pieces as plain text when the tokenizer has no single token for them
+(`Qwen35Multimodal.MiniCpmVText`). Verified: the tiny 4.5 / 2.5 checkpoints give the mmproj's vision parameters (`text_scaled` aside) and
+tensors bit for bit (`MappingTests.Minicpmv_resampler_safetensors_give_the_mmproj_tower`; the generator stores the patch kernel at f16 values, as
+the converter does) and pass `Tiny_qwen_vl_image_prompt_matches_transformers` (embeddings 7.6e-6 / 2.4e-6, the processor's ids, logits, greedy);
+the real MiniCPM-V-4 (bf16, CPU) against the remote code in float32 on the same weights (`minicpmv_resampler_hf_reference.py`,
+`MiniCpmVResamplerTests.Hf_release_matches_the_remote_code`, references `hf-reference-moon-<size>.json` in the checkpoint folder, artifact
+`refs/minicpmv4-hf-reference-issue-172.tar.gz`): the assembled image block equals the processor's ids, and 48 greedy tokens are identical on 448×448
+and 896×448 without teacher forcing (smallest reference margins 0.03 / 0.16). The engine's own tokenization of the prompt text still differs from
+the fast tokenizer after special tokens (`<unk>\n` → `\n ▁Describe` instead of `▁ \n Describe`; the SentencePiece tokenizer from tokenizer.model
+splits at user-defined pieces, #774), so the test feeds the processor's text ids; with the engine's own ids the reply parts at step 3. Real 4.5 /
+2.5 / 2.6 safetensors and MiniCPM-o 2.6 are #773.
 
 mmproj assets downloaded: Qwen3.8-Flash-Next-UD-Q4_K_XL (F16), Qwen3.6-35B-A3B (F16), Qwen3-VL-2B-Instruct (F16), gemma-3-4b-it (f16), Ministral-3-3B-Instruct-2512 (BF16), LFM2-VL-450M (F16), InternVL3-1B-Instruct (f16, Q8_0), InternVL3.5-1B / 2B (BF16), InternVL2.5-1B / 4B (f16), InternVL2.5-2B (f16) / 26B (f16 mmproj, Q8_0; converted, #147), InternVL3-38B-Instruct (F16 mmproj, Q4_K_M, BF16) / 78B (F16 mmproj, Q4_K_M), MiniCPM-V-4.6 (F16 + f16), MiniCPM-V-4.7-1B (F16 + f16, 16x and 4x), MiniCPM-V-4_5 / MiniCPM-V-2_6 / MiniCPM-V-4 / MiniCPM-Llama3-V-2_5 (openbmb Q8_0 + f16 mmproj, #141). Priority: Qwen3-VL (DeepStack) with Wave 1b, then SigLIP/Gemma-3 and Pixtral.
 
@@ -1364,7 +1401,7 @@ Python venv (torch CPU, transformers 5.23, gguf, safetensors, sentencepiece, hug
 | tiny Llama 4 VL (`hf/tiny-random-llama4-vl`, `gguf/tiny-random-llama4-vl-f32.gguf` + `gguf/mmproj-tiny-random-llama4-vl-f32.gguf`, #130) and the Llama 4 Scout tower | `mk_tiny_llama4_vl.py <tokenizer dir> <out>` (tokenizer files of the Hub's `tiny-random/llama-4`), `siglip_vl_reference.py` and `siglip_vl_preprocess_reference.py` in a venv with torchvision (Llama4ImageProcessor has no PIL backend; torch 2.11 + torchvision 0.26 + transformers 5.24); HEAD's `convert_hf_to_gguf.py --outtype f32` and `convert_tiny_mmproj.py`. Real tower: `ggml-org/Llama-4-Scout-17B-16E-Instruct-GGUF`'s `mmproj-Llama-4-Scout-17B-16E-Instruct-f16.gguf` in `gguf/Llama-4-Scout-17B-16E-Instruct` with `moon-336x336.png` / `moon-644x476.png` (llama.cpp's `tools/mtmd/test-1.jpeg`, Pillow bicubic) and `reference-moon-*.json` from `llama4_reference.py <config dir> <png> <out> --mmproj <mmproj> --gguf-py <llama.cpp>/gguf-py` (config dir: the json files of `unsloth/Llama-4-Scout-17B-16E-Instruct`); all but the mmproj are in the artifact `models/tiny-llama4-vl-assets-issue-130.tar.gz` (extract into `~/models`) |
 | tiny PaliGemma / PaliGemma 2 vision-language (`hf/tiny-random-paligemma-vl`, `hf/tiny-random-paligemma2-vl`, #105) and paligemma-3b-mix-224 | `mk_tiny_paligemma.py <paligemma-vl\|paligemma2-vl> <out>` with `TOKENIZER_DIR` set to a local copy of the ungated `fal/paligemma-3b-mix-224` (the same tokenizer files as the gated google repos), `siglip_vl_reference.py` (`--mask-check` prints the causal eager logits' distance). Real model: `fal/paligemma-3b-mix-224` in `hf/paligemma-3b-mix-224` and its bf16 copy `hf/paligemma-3b-mix-224-bf16` (`PaliGemmaForConditionalGeneration.from_pretrained(...).to(torch.bfloat16).save_pretrained(...)` plus the tokenizer / preprocessor files), each with `moon-448x448.png` (the InternVL3 one) and `reference-moon-{caption,answer}.json` from `paligemma_reference.py <dir> <png> "caption en" \| "answer en what is written in the headline of this newspaper?" <out>` (Pillow in the venv). Artifact `models/tiny-paligemma-vl-assets-issue-105.tar.gz` holds the tiny checkpoints and the moon references of both real checkpoints (extract into `~/models`). #148: `hf/tiny-random-paligemma2-vl-window` (`mk_tiny_paligemma.py paligemma2-vl-window`, window 8 < its 16 image rows) and `hf/paligemma2-3b-mix-448` (`convert_mlx_paligemma.py` on the ungated `mlx-community/paligemma2-3b-mix-448-bf16`, then the moon references as above); artifact `models/tiny-paligemma-window-assets-issue-148.tar.gz` holds the tiny checkpoint and the 448 references |
 | tiny MiniCPM-V 4.6 (`hf/tiny-random-minicpmv4_6`, `hf/tiny-random-minicpmv4_6-4x` and their `gguf/` + `gguf/mmproj-*` files, #101) and MiniCPM-V-4.6 | `mk_tiny_minicpmv.py <tokenizer dir> <out> [--4x]` (the tokenizer.json / tokenizer_config.json / chat_template.jinja of `openbmb/MiniCPM-V-4.6`), `siglip_vl_reference.py`, `siglip_vl_preprocess_reference.py`; HEAD's `convert_hf_to_gguf.py --no-mtp --outtype f32` for the text GGUF (the tiny config has no MTP layers) and `convert_hf_to_gguf.py --mmproj --outtype f32` for the mmproj. Real model: `openbmb/MiniCPM-V-4.6-gguf` (F16 text, f16 mmproj) in `gguf/MiniCPM-V-4.6` with `moon-448x448.png` / `moon-896x448.png` / `moon-700x448.png` and `reference-moon-*.json` from `minicpmv_reference.py hf/MiniCPM-V-4.6 <png> <out> --mmproj ...` (the Hub checkpoint with the mmproj's tower weights; AutoProcessor needs torchvision in the venv for the model's video processor); all but the GGUFs and the Hub checkpoint are in the artifact `models/tiny-minicpmv-assets-issue-101.tar.gz` (extract into `~/models`). Safetensors import (#142): the Hub checkpoint `openbmb/MiniCPM-V-4.6` in `hf/MiniCPM-V-4.6` with the moon PNGs and `reference-moon-{,4x-}<size>.json` from `minicpmv_reference.py hf/MiniCPM-V-4.6 <png> <out> [--4x]` (no `--mmproj`), artifact `models/minicpmv4_6-hf-references-issue-142.tar.gz`; MiniCPM-V 4.7 (#258): `openbmb/MiniCPM-V-4.7-1B` in `hf/MiniCPM-V-4.7-1B` with the same PNGs and references (the reference script's video processor needs torchvision in the venv), plus `hf/tiny-random-minicpmv4_7-moe` (`mk_tiny_minicpmv.py <MiniCPM-V-4.7-1B> <out> --v47 --moe`, `siglip_vl_reference.py`), artifact `models/minicpmv47-hf-assets-issue-258.tar.gz` |
-| tiny MiniCPM-V resampler releases (`hf/tiny-random-minicpmv4_5`, `hf/tiny-random-minicpmv2_5`, `gguf/tiny-random-minicpmv{4_5,2_5}-f32.gguf` + `gguf/mmproj-tiny-random-minicpmv{4_5,2_5}-f32.gguf`, #141) and the real MiniCPM-V 4.5 / 2.6 / 4.0 / Llama3-V 2.5 towers | `mk_tiny_minicpmv_resampler.py <4_5\|2_5> <release dir> <out>` (the release's code, configs and tokenizer without weights: openbmb/MiniCPM-V-4_5 or MiniCPM-Llama3-V-2_5; run sandboxed, transformers 4.51 + torchvision; it also writes the surgery outputs `minicpmv.clip`, `minicpmv.projector`, `llm/`), `minicpmv_resampler_reference.py <dir>` (writes `reference_image.json`). Text GGUF: HEAD's `convert_hf_to_gguf.py <out>/llm --outtype f32` for 4.5, `TINY_PRE=llama-bpe convert_tiny_gguf.py <llama.cpp HEAD> <out>/llm <gguf>` for 2.5; mmproj: `PYTHONPATH=gguf-py python tools/mtmd/legacy-models/minicpmv-convert-image-encoder-to-gguf.py -m <out> --minicpmv-projector <out>/minicpmv.projector --output-dir <dir> --use-f32 --minicpmv_version 6\|2`. Real models: openbmb's `MiniCPM-V-4_5-gguf` (`MiniCPM-V-4_5-Q8_0.gguf`), `MiniCPM-V-2_6-gguf`, `MiniCPM-V-4-gguf`, `MiniCPM-Llama3-V-2_5-gguf` (`ggml-model-Q8_0.gguf`), each with `mmproj-model-f16.gguf`, in `gguf/minicpmv/<release>/`, the moon images in `gguf/minicpmv/`; `vision-moon-*.json` from `PYTHONPATH=<llama.cpp>/gguf-py minicpmv_resampler_vision_reference.py <release code dir> <mmproj> <png> <out>` (the code dir of MiniCPM-o-2_6 stands in for the gated MiniCPM-V-2_6; same processor and tower). End-to-end references: `mtmd_greedy.c` (build line in the file). The tiny models and the vision references are in the artifact `models/tiny-minicpmv-resampler-assets-issue-141.tar.gz` (extract into `~/models`) |
+| tiny MiniCPM-V resampler releases (`hf/tiny-random-minicpmv4_5`, `hf/tiny-random-minicpmv2_5`, `gguf/tiny-random-minicpmv{4_5,2_5}-f32.gguf` + `gguf/mmproj-tiny-random-minicpmv{4_5,2_5}-f32.gguf`, #141) and the real MiniCPM-V 4.5 / 2.6 / 4.0 / Llama3-V 2.5 towers | `mk_tiny_minicpmv_resampler.py <4_5\|2_5> <release dir> <out>` (the release's code, configs and tokenizer without weights: openbmb/MiniCPM-V-4_5 or MiniCPM-Llama3-V-2_5; run sandboxed, transformers 4.51 + torchvision; it also writes the surgery outputs `minicpmv.clip`, `minicpmv.projector`, `llm/`), `minicpmv_resampler_reference.py <dir>` (writes `reference_image.json`). Text GGUF: HEAD's `convert_hf_to_gguf.py <out>/llm --outtype f32` for 4.5, `TINY_PRE=llama-bpe convert_tiny_gguf.py <llama.cpp HEAD> <out>/llm <gguf>` for 2.5; mmproj: `PYTHONPATH=gguf-py python tools/mtmd/legacy-models/minicpmv-convert-image-encoder-to-gguf.py -m <out> --minicpmv-projector <out>/minicpmv.projector --output-dir <dir> --use-f32 --minicpmv_version 6\|2`. Real models: openbmb's `MiniCPM-V-4_5-gguf` (`MiniCPM-V-4_5-Q8_0.gguf`), `MiniCPM-V-2_6-gguf`, `MiniCPM-V-4-gguf`, `MiniCPM-Llama3-V-2_5-gguf` (`ggml-model-Q8_0.gguf`), each with `mmproj-model-f16.gguf`, in `gguf/minicpmv/<release>/`, the moon images in `gguf/minicpmv/`; `vision-moon-*.json` from `PYTHONPATH=<llama.cpp>/gguf-py minicpmv_resampler_vision_reference.py <release code dir> <mmproj> <png> <out>` (the code dir of MiniCPM-o-2_6 stands in for the gated MiniCPM-V-2_6; same processor and tower). End-to-end references: `mtmd_greedy.c` (build line in the file). The tiny models and the vision references are in the artifact `models/tiny-minicpmv-resampler-assets-issue-172.tar.gz` (#141's with the HF patch kernels at f16 values; extract into `~/models`) |
 | `gguf/tiny-random-*-f32.gguf` of llama.cpp-only families | `mk_tiny_gguf.py <falcon GGUF> <out dir>`; the Falcon GGUF supplies the tokenizer and **must carry the `falcon` pre-tokenizer** (otherwise every prompt tokenizes differently and the llama.cpp ids change) |
 | tiny Inkling 2 Small vision-language (`hf/tiny-random-inkling2-small-vl`, `gguf/tiny-random-inkling2-small-vl-f32.gguf`, `gguf/mmproj-tiny-random-inkling2-small-vl-f32.gguf`, #129) | `mk_tiny_inkling2.py ~/models/hf 2 small-vl` (transformers 5.24; tokenizer of `hf/tiny-random-GPTNeoXForCausalLM`), `hf_image_reference.py hf/tiny-random-inkling2-small-vl 96 64 --new-tokens 16`, HEAD's `convert_tiny_gguf.py` for the text GGUF and `convert_hf_to_gguf.py --mmproj --outtype f32` for the mmproj (it keeps every tensor f32); with the rows below in the artifact `models/tiny-inkling2-vl-assets-issue-129.tar.gz` (extract into `~/models`) |
 | tiny Kimi vision-language (`hf/tiny-random-kimi-vl`, `hf/tiny-random-kimi-k25-vl`, `hf/tiny-random-kimi-k31-vl` (tower only), their `gguf/` + `gguf/mmproj-*` files, #131; `hf/tiny-random-kimi-k25-vl-native` and `hf/tiny-random-kimi-k31-vl-k25text`, #168) | `mk_tiny_kimi_vl.py ~/models/hf` (then `… --native` for the two #168 directories) (transformers 5.24 with the native `kimi_k25`; tokenizer of `hf/tiny-random-GPTNeoXForCausalLM` plus the media tokens), `kimi_vl_reference.py <dir>` sandboxed with `TINY_SOURCE_DIR` = `stage_remote.py`'s stage holding `moonshotai/Kimi-VL-A3B-Instruct`'s code as `kimivl/` (Kimi-VL runs its remote MoonViT code, transformers 5 needs no more than the `is_torch_fx_available` shim the script sets), `kimi_vision_reference.py hf/tiny-random-kimi-k25-vl` and `… 64` (PNGs and `hf-kimi-*.bin`), `mtmd_image_embeddings` with the K2.5 text GGUF for the `reference-kimi-*.bin` of both towers; HEAD's `convert_tiny_gguf.py` for the text GGUFs and `convert_tiny_mmproj.py` for the mmproj files (all f32); artifact `models/tiny-kimi-vl-assets-issue-131.tar.gz` (extract into `~/models`) |
@@ -2231,8 +2268,8 @@ How it is built (2026-11-15):
   transcribe / translate, greedy, sampled or beam-search decoding with the timestamp rules (`SpeechRecognitionOptions.BeamSize`;
   `SpeechBeamSearch` follows transformers' `num_beams` selection and length normalization, and evaluates the beams on the single KV
   cache by rewinding it to each beam's shared prefix), no-speech detection, and long-form transcription that advances window by window
-  to the last complete timestamp segment (optionally conditioned on the previous text). Not yet: temperature fallback, word timestamps
-  (cross-attention alignment heads).
+  to the last complete timestamp segment (optionally conditioned on the previous text). Temperature fallback and word timestamps: see
+  "STT quality features" below.
 - GGUF (2026-11-15): `WhisperGgufMapping` in `Sharplight.Import.Gguf` reads transcribe.cpp's self-describing layout (the
   `whisper-*-gguf` repositories with the most Whisper downloads on the Hub): hyper-parameters from `stt.whisper.*`, the log-mel
   settings from `stt.frontend.*`, the filter bank tensor `frontend.mel_filterbank` as the `feature-extractor/mel-filters` attachment
@@ -2295,7 +2332,36 @@ Parity on jfk.wav (11 s):
 | whisper.cpp f16 files (6 models): segments with timestamps and `-nt` text | identical to whisper.cpp's CPU build, CPU and Vulkan |
 | whisper.cpp q5_1 files (6 models) | same words; 3 of 24 runs differ in one punctuation mark. ggml multiplies quantized weights with activations quantized to 8 bits, Sharplight with the dequantized weights; whisper.cpp's own CPU and CUDA builds disagree on the same commas (e.g. small.en-q5_1) |
 
+STT quality features (2026-12-02, issue #14):
+
+- **Word timestamps** (`TimestampGranularity.Word`) for Whisper: the original Whisper's `timing.py` (`WordAlignment`). The adapter adds an
+  `align` graph to the decoder component of fixed-window, pre-norm speech decoders (`EncoderDecoderAdapter`, `WellKnown.AlignGraph`): the
+  decoder without a KV cache over prompt, no-timestamps token, text and end token, up to the last alignment layer, with the scaled
+  cross-attention products of each alignment head as output ([A · T, 1500]). The heads come from `generation_config.json`'s
+  `alignment_heads` (`speech.alignment_heads`); files without them (whisper.cpp, GGUF) use every head of the second half of the decoder
+  layers, the original Whisper's default. On the host: softmax over the window's content rows, standardization per row, a 7-wide median
+  filter, the mean over the heads, dynamic time warping (f32 costs as `dtw_cpu`), word splits as `split_to_word_tokens`, and
+  `add_word_timestamps`' corrections (median durations, punctuation merging, segment start / end moved to the words); a window that does not
+  end with a lone timestamp continues at its last word's end. The word probability is the token's probability among the text tokens while
+  decoding (the reference reads it from the alignment pass). Packages converted before #14 have no `align` graph and give no words; convert
+  them again (or `sharplight-convert rebuild`).
+- **Temperature fallback** (`SpeechRecognitionOptions.TemperatureFallback`, off by default as in transformers): the original Whisper's
+  `decode_with_fallback` (compression ratio of the zlib-compressed UTF-8 text > 2.4 or mean log probability < -1 → sample again at 0.2, 0.4,
+  ... 1.0, best of 5 by summed log probability over length; probably silent windows are not retried; text sampled above 0.5 is dropped from
+  the next window's prompt). .NET's zlib-ng compresses a few bytes differently from zlib, so ratios can differ by ~1 %.
+- **Long recordings with VAD**: `UseVoiceActivityDetection` (Silero VAD, done before #14) for every recognizer.
+
+| Check (fixtures from `tools/make_whisper_word_fixtures.py`: transformers' greedy tokens, openai-whisper 20250625's `add_word_timestamps` on the features of the audio padded to 30 s) | Result |
+|---|---|
+| word texts, word times, segment times: whisper-tiny, whisper-tiny.en, whisper-base, whisper-small (jfk.wav and the first window of LibriSpeech 1272-128104-0004) | identical (69 / 81 / 80 / 83 words, every time equal to the 10 ms), CPU and CUDA (Vulkan not run: no NVIDIA Vulkan on 68a2a82ba96a) |
+| two-window recording (jfk + LibriSpeech, 40 s) | words in order, the second window continues at the first window's last word |
+| DTW path, compression ratios | identical to `dtw_cpu`; ratios within 5 % of `zlib.compress` |
+
+openai-whisper itself pads the window's log-mel with zeros (not the audio), which moves its attention a little: its own `transcribe` differs
+from these references by up to a few rows; its decoding rules also differ slightly from transformers' (which the engine follows token for token).
+
 Tests: `tests/Sharplight.Speech.Tests` (`MoonshineParityTests`, `ParakeetParityTests`, `CanaryParityTests`, `CtcDecodingTests`,
+`WhisperWordTimestampTests`,
 `WhisperTransformersParityTests`, `WhisperCppParityTests`, `WhisperGgufParityTests`, `WhisperCppVocabularyTests`,
 `SpeechPackageTests`: conversion to `.slm`, loading through the DI task API with identical tokens, per-component precompilation;
 `FourierTransformTests`), fixtures from `tests/Sharplight.Speech.Tests/tools/make_whisper_fixtures.py`; the audio endpoints in
@@ -3243,6 +3309,25 @@ FLUX.2 81.2 / 75.0-78.7; the unadapted images are 8-15 dB away. diffusers reads 
 drops modulation modules, so that file has none); it does not read kohya files in SD3's MMDiT names, so that file's reference is the PEFT
 image (the same matrices, fused q/k/v and the (shift, scale) order written by the script).
 
+Real LoRAs (2026-12-02, #719; tools/make-transformer-lora-references.py: diffusers' pipelines in f32 on CUDA (no TF32, model CPU offload),
+`load_lora_weights` at strength 1, the same noise; `RealLoraTests` on CUDA, the image without the LoRA 9.6-15.2 dB away):
+
+| LoRA | Base | Names | Setting | PSNR |
+|---|---|---|---|---|
+| bean980310/Tomboy_for_SD3.5_Medium_test (epoch 5, rank 16, α 32) | SD3.5 Medium diffusers folder (fp16) | kohya / sd-scripts MMDiT (`lora_unet_joint_blocks_*`, x / context blocks, MMDiT-X `attn2`) | 768², 20 steps, guidance 4.5 | **39.8 dB** |
+| AlekseyCalvin/Mayakovsky_Posters_SD3.5-M_rank16 (`MayakArtIV`) | SD3.5 Medium diffusers folder | ai-toolkit: diffusers transformer names plus CLIP-L / CLIP-G modules as `lora_te1.` / `lora_te2.` with dotted names | 768², 20 steps, guidance 4.5 | **41.6 dB** |
+| tarn59/pixel_art_style_lora_z_image_turbo (rank 32) | Z-Image-Turbo F16 GGUF + text encoder / VAE companions | ComfyUI / ai-toolkit (`diffusion_model.layers.{i}.attention.to_q`, q / k / v onto the GGUF's fused qkv, adaLN) | 768², 9 steps | **38.5 dB** |
+| Limbicnation/pixel-art-lora `pytorch_lora_weights.safetensors` (rank 64) | FLUX.2 Klein 4B diffusers folder | diffusers / PEFT (`transformer.` + modulation, `to_qkv_mlp_proj`, embedders) | 512², 4 steps | **46.6 dB** |
+| the same, `pytorch_lora_weights.comfyui.safetensors` | FLUX.2 Klein 4B diffusers folder | the same names without `transformer.` (diffusers cannot read it) | as above | **46.6 dB** |
+
+Two differences from diffusers that the references work around (flags of the script): diffusers has no converter for SD3 kohya files
+(the Tomboy file loads nothing there; `--convert-sd3-kohya` writes the diffusers names: q / k / v split, α / r folded, the last context
+block's adaLN rows swapped), and it ignores ai-toolkit's `lora_te1.` / `lora_te2.` modules (`--rename lora_te1.=text_encoder.
+lora_te2.=text_encoder_2.`; before #719 Sharplight refused them). PEFT metadata: the Klein LoRA's `lora_adapter_metadata` declares rsLoRA
+(α 128, r 64), which diffusers applies as 128 / √64 = 16 and gets a black, noisy image; Sharplight ignores the metadata as ComfyUI does
+(strength 1 = up · down, the image the model card shows; its ComfyUI strengths are 0.85-1.4), so that reference loads the bare tensors
+(`--no-metadata`).
+
 ### LyCORIS and DoRA LoRAs
 
 <a id="lycoris"></a>
@@ -3338,8 +3423,17 @@ file) loads through the same role `controlnet` onto FLUX.1 models (diffusers fol
 Verification (tools/make-flux-controlnet-references.py, `TinyFluxControlNetTests`): a random ControlNet (1 dual + 1 single block, so each covers
 two of the tiny transformer's blocks) on the tiny FLUX.1-dev pipeline against diffusers' `FluxControlNetPipeline` from the same noise (the
 reference with the VAE's mean as control latents): scale 0.7 on every step **82.3 dB** (CPU) / **81.8 dB** (CUDA), scale 1 on the first half
-(`control_guidance_end` 0.5) **83.8 / 82.3 dB**; the uncontrolled image is 17-23 dB away; the `.slm` round trip keeps it. Not checked yet: a real
-ControlNet with the 12B FLUX.1-dev (follow-up issue).
+(`control_guidance_end` 0.5) **83.8 / 82.3 dB**; the uncontrolled image is 17-23 dB away; the `.slm` round trip keeps it.
+
+Real checkpoint (2026-12-02, #719; catalog entry `flux.1-dev-controlnet-canny`): InstantX/FLUX.1-dev-Controlnet-Canny (5 dual-stream blocks,
+3.6 GB) on city96's FLUX.1-dev Q8_0 GGUF with its companions (T5 Q8_0 GGUF, clip_l, ae; the companion adapter takes the ControlNet since #719,
+before it refused it), against diffusers' `FluxControlNetPipeline` on the very same files (tools/make-flux-controlnet-real-references.py: the GGUF
+transformer and T5 dequantized by diffusers, f32 without TF32, the VAE's mean as control latents; a Canny map (cv2 100 / 200) of a cathedral
+picture, `FluxDevControlNetTests`): one ControlNet + transformer evaluation at 512×512 (scale 0.6, the transformer alone 0.195 away) **3.3e-4**
+relative RMS on CUDA; the whole image at 768×768, 20 steps, guidance 3.5, scale 0.6 **38.8 dB** on CUDA (the same picture; the uncontrolled
+image is 10.2 dB away). Vulkan unchecked (no Vulkan on the machine with the weights). diffusers dequantizes a GGUF on every call: on the CPU a
+768×768 step took 6.5 min, and with the weights dequantized up front (`--dequantize`) the f32 transformer needs ~48 GB of RAM; the reference
+images ran on CUDA (`--device cuda --offload`, ~3 s per step), the graph evaluation on the CPU.
 
 ## 18. Video generation (2026-11-16)
 
@@ -4997,7 +5091,7 @@ are on the CUDA provider; the llama.cpp reference is upstream HEAD 115deee (2026
 | 7 | LiquidAI/LFM3-Audio-2B-GGUF | any-to-any | 360k / 50 | GGUF `lfm3` | imports as text (the audio parts are not implemented, as LFM3-Omni in 23.2) |
 | 8 | incoai/Inkling-2-Mini-DFlash2 | drafter | 9k / 39 | HF `DFlash2DraftModel` (`qwen3`) | **fixed + verified** (#193): imports as a `dflash` draft model (`DflashHfMapping`), the `draft` source of Inkling-2-Mini (IQ4_NL, CUDA): greedy output with speculation equals the output without, 78.0 % of the drafts accepted |
 | 9 | eltokh7/inkling-2-mini-decision | decision | 511 / 111 | `inkling2_loop_text` | rejected: 693 `attn_res.*` tensors unmapped (a text-only Inkling export with another layout); not inspected further |
-| 10 | gustavecortal/PhiloLM, internlm/Sage-Interaction | text, omni | 1.5k, 435 | `philolm`, `minicpmo` | rejected: model_type not supported (MiniCPM-o: #171) |
+| 10 | gustavecortal/PhiloLM, internlm/Sage-Interaction | text, omni | 1.5k, 435 | `philolm`, `minicpmo` | rejected: model_type not supported (MiniCPM-o: audio tower from the GGUF done in #171, safetensors #780) |
 | 11 | ai-sage/GigaAM-v4, GigaAM-Multilingual-v2 | speech to text | 1.8k / 50 | `gigaam` | GigaAM-v4 **verified** (CPU, Vulkan, CUDA) in section 40 (#195); Multilingual-v2 **verified** (CPU, Vulkan, CUDA) in section 40.1 (#270) |
 | 12 | tokenaii/Replica-Harf-EG / -SA | text to speech | 166k, 103k | `omnivoice` fine-tunes without `audio_tokenizer/`, TokenAI custom non-commercial licence | **fixed + verified** (EG; SA loads): the codec folder was missing (the omnivoice package takes the base model's); section 33.3. #194 |
 | 13 | Ekam/Libra-TTS, n4ze3m/tiny-voca, Zyphra/ZONOS3-Mini, KittenML/kitten-tts-2 | text to speech | | `libra-tts`, own formats, ONNX | rejected / not checked (as section 23.4) |
@@ -5519,8 +5613,18 @@ HF `deberta-v2` (DeBERTa-v2 / v3 and their fine-tunes) imports into the canonica
   `token_embedding_projection`.
 - **Tokenizer**: tokenizer.json Unigram with the `Strip` normalizer (`tokenizer.strip_whitespace`) and NFC (`tokenizer.unicode_normalization`).
   Checkpoints with only `spm.model` (microsoft/deberta-v3-base, -xsmall) get the tokenizer.json that transformers 5's DebertaV2Tokenizer
-  builds (`HfTokenizerTranslator.DebertaSpm.cs`). `split_by_punct` is rejected.
-- **Not supported**: the convolution layer of DeBERTa-v2 xlarge / xxlarge (`conv_kernel_size`), attention_head_size ≠ hidden / heads.
+  builds (`HfTokenizerTranslator.DebertaSpm.cs`). `split_by_punct` (#276) adds the `Punctuation` (isolated) pre-tokenizer before Metaspace;
+  the unigram tokenizer isolates ASCII punctuation and Unicode P* characters (`tokenizer.split_punctuation`), and with Metaspace's prepend
+  scheme "first" (`add_prefix_space` false) only a segment's first piece gets the ▁ (`tokenizer.space_prefix_scheme`). A tokenizer.json
+  with such a `Punctuation` step imports the same way.
+- **Convolution layer** (#276, DeBERTa-v2 xlarge / xxlarge and their fine-tunes): `encoder.conv` (Conv1d over the embedding output,
+  `conv_act`, residual with layer 0's output, LayerNorm) becomes `conv.weight` (the [H, H, K] weight read as [H, H·K]), `conv.bias`,
+  `conv_norm`, keys `encoder.conv.kernel_size` / `encoder.conv.activation`. The encoder builds it after layer 0 from K gathers of the
+  embedding rows at offsets −pad .. +pad within each packed sequence (rows outside it zeroed: the zero padding at a sequence's ends), one
+  [T, H·K] matmul. Odd kernels with `conv_groups` 1 only (every published checkpoint).
+- **Not supported**: attention_head_size ≠ hidden / heads; even `conv_kernel_size` or `conv_groups` > 1. GLiNER (span / token heads on
+  DeBERTa-v3 backbones) is #771. microsoft/deberta-v2-xlarge's legacy (non-zip) `pytorch_model.bin` of 1.7 GB trips the 1 GiB pickle
+  limit (#772): convert it to safetensors (`torch.load` + `safetensors.torch.save_file`) until then.
 
 Verification (`DebertaTests`, references from `tests/Sharplight.Embeddings.Tests/Fixtures/make_deberta_reference.py`, transformers 5.24.1;
 all sequences of a model packed into one pass). The GPU column runs on llvmpipe (#196), then on an RTX 4090 with NVIDIA Vulkan
@@ -5533,6 +5637,8 @@ all sequences of a model packed into one pass). The GPU column runs on llvmpipe 
 | knowledgator/EdgeCoder-31M (buckets 512, embed_proj) | as above (min cos on the GPUs 0.999996 / 0.999998) | 3.8e-6 | 3.1e-3 | 4.5e-3 | 2.8e-3 |
 | MoritzLaurer/DeBERTa-v3-base-mnli-fever-anli | NLI pair logits, max abs. error, same labels | 5.3e-6 | 9.3e-4 | 2.4e-3 | 1.8e-3 |
 | tiny random (v3 classifier, v2 token classifier with exact distances / pos_k / pos_q / position_biased_input, c2p only) | logits / rows | ≤ 1.5e-6 | ≤ 1e-3 | ≤ 9.6e-4 | ≤ 9.6e-4 |
+| microsoft/deberta-v2-xlarge (conv layer, kernel 3, gelu; safetensors converted from the .bin), #276 | as above | 2.8e-5 | 1.5e-5 | | |
+| tiny random conv (kernel 3 gelu with spm-only split_by_punct; kernel 5 tanh token classifier with a split_by_punct tokenizer.json, prepend "first"), #276 | rows / logits, tokens identical | ≤ 2.9e-6 | ≤ 2.7e-6 | | |
 
 No kernel or lowering errors were found on the NVIDIA GPUs: the `DIS_BIAS` path of the per-(head, query) kernel passes on SPIR-V and NVRTC
 with no changes, and the f16 GEMMs leave EdgeCoder well inside the limits (rows cos > 0.9999, rel. error < 1e-2; logits < 2e-2). The CPU rows

@@ -24,9 +24,14 @@ internal static class TokenEmbeddingRows
         long rows = long.MaxValue;
         foreach (var n in graph.Nodes)
         {
-            if (n.Op.Name == "Reshape" && n.Inputs.Length > 0 && ids.Contains(n.Inputs[0]))
+            if ((n.Op.Name == "Reshape" || n.Attributes.Get(Optimization.WeightSplitting.PieceIdsAttribute, false)) && n.Inputs.Length > 0 && ids.Contains(n.Inputs[0]))
             {
+                // Reshapes of the ids, and the ids moved into a piece of a table split over several buffers (#747).
                 ids.Add(n.Output);
+            }
+            else if (n.Op.Name == "Gather" && n.Inputs.Length >= 2 && ids.Contains(n.Inputs[1]) && n.Attributes.Has(Optimization.WeightSplitting.TableRowsAttribute))
+            {
+                rows = Math.Min(rows, n.Attributes.Get<long>(Optimization.WeightSplitting.TableRowsAttribute));
             }
             else if (n.Op.Name == "Gather" && n.Inputs.Length >= 2 && ids.Contains(n.Inputs[1]) && n.Inputs[0].Kind == ValueKind.Weight
                      && n.Inputs[0].Shape.Rank > 0 && !n.Inputs[0].Shape[0].IsSymbolic)

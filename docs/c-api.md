@@ -87,8 +87,10 @@ Requirements of the binaries:
   Slang is not a link-time dependency: the library loads it from its own folder (`NativeLibraries`) when the Vulkan provider first
   compiles kernels. The package's promise is 2.34 all the same; a CPU-only run on an older glibc is untested and unsupported. The `floor` job of c-api.yml runs the linux-x64 package's C smoke test on the CPU in `almalinux:9` (RHEL 9, glibc 2.34)
   and `ubuntu:22.04` containers (#706). Vulkan GPUs need the system's Vulkan loader and driver.
-- **Arm64 (linux-arm64, win-arm64):** compiled for ILC's default Arm64 instruction set (`Sharplight.Cpu.targets` sets none there).
-  linux-arm64 is built on the native runner against the arm64 sysroot.
+- **Arm64 (linux-arm64, win-arm64): ARMv8.0** with Advanced SIMD, ILC's default Arm64 instruction set (`Sharplight.Cpu.targets` sets none
+  there). The `sdot` dot-product kernels (`neondot` tier) are a run-time check in that build, not compiled out: CPUs with dot products
+  (ARMv8.2+ with dotprod: Neoverse, Snapdragon X, Cortex-A55 / A76 and later) use them, older cores (Cortex-A53 / A72) run the `neon` tier
+  ([native-aot.md](native-aot.md) "CPU instruction set", #707). linux-arm64 is built on the native runner against the arm64 sysroot.
 - **macOS:** Apple silicon; Metal comes with the system. The library and Slang are signed ad hoc as built. Signing and notarization are the
   host's: sign every Mach-O file of `lib/` and the executable with a Developer ID and `codesign --options runtime` (hardened runtime);
   none needs `com.apple.security.cs.allow-jit` or `allow-unsigned-executable-memory`. With a Developer ID no entitlement is needed;

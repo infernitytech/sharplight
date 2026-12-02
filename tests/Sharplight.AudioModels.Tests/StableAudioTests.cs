@@ -96,7 +96,7 @@ public class StableAudioTests
         var watch = System.Diagnostics.Stopwatch.StartNew();
         var latents = await generator.GenerateLatentsAsync(Request(), Options());
         ParityReport.Write($"stable-audio gpu={gpu} 8 steps with guidance in {watch.Elapsed.TotalSeconds:F1} s");
-        Report(gpu, "final latents", latents.Values, AudioModels.Floats("sao_latent.f32"), tolerance);
+        Report(gpu, "final latents", latents.Values.Span, AudioModels.Floats("sao_latent.f32"), tolerance);
 
         var audio = (await generator.GenerateAsync(Request(), Options())).Audio;
         var reference = AudioModels.Floats("sao_wav.f32");
