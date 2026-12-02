@@ -1,4 +1,3 @@
-using System.Text;
 using Sharplight.Imaging;
 using Sharplight.Llm;
 using Sharplight.Models;
@@ -15,6 +14,11 @@ namespace Sharplight.Vision.Tests;
 /// reference), and 48 greedy tokens of the chat-template prompt against libmtmd's (mtmd_greedy.c on <c>&lt;|turn&gt;user\n&lt;__media__&gt;Describe
 /// this image.&lt;turn|&gt;\n&lt;|turn&gt;model\n&lt;|channel&gt;thought\n&lt;channel|&gt;</c>, 285 prompt rows on both). Skipped without the files in
 /// models/gguf/gemma-4-12b-it-qat-q4_0 (see docs/model-support.md section 8.3).
+/// The greedy text has near ties (#894): step 10 ("The" / "a") is 0.19 logits apart with f32 activations, 0.12 with the AVX2 int-dot rows and
+/// -0.002 to +0.06 with the AVX-512 VNNI ones (between processes on the Ryzen 9950X; at -0.002 the text goes on with "a newspaper"); steps 7, 14, 28,
+/// 40 and 43 are 0.02-0.2 apart too. So the text is checked
+/// teacher-forced on libmtmd's ids (each step's reference token within <see cref="TieBound"/> of the best logit), and the free-running greedy
+/// text only up to its first divergence, which must be such a step.
 /// </summary>
 public class Gemma4UnifiedVisionTests
 {
@@ -25,6 +29,17 @@ public class Gemma4UnifiedVisionTests
 
     // mtmd_greedy's 48 tokens (llama.cpp b11177, CPU).
     private const string Expected = "A black and white photograph shows a front page of The New York Times from July 21, 1969. The headline reads \"MEN WALK ON MOON\" in large, bold letters. Below that, a subheadline";
+
+    // Their ids (also Sharplight CPU's greedy ids with f32 activations and with the AVX2 int-dot rows).
+    private static readonly int[] ExpectedIds =
+    [
+        236776, 2764, 532, 2173, 10807, 3831, 496, 3645, 3104, 529, 669, 1799, 3773, 11922, 699, 5505, 236743, 236778, 236770, 236764, 236743, 236770,
+        236819, 236825, 236819, 236761, 669, 50196, 20838, 623, 44180, 234436, 8203, 17231, 1140, 236775, 528, 2455, 236764, 16627, 11739, 236761,
+        30791, 600, 236764, 496, 1159, 94156,
+    ];
+
+    // Largest logit deficit of a reference token allowed (a CPU-only flip below ~0.3 is a near tie, CLAUDE.md "CPU quantized matmuls").
+    private const float TieBound = 0.3f;
 
     [Theory]
     [InlineData(false)]
@@ -71,19 +86,80 @@ public class Gemma4UnifiedVisionTests
         using var model = Load(gpu);
         using var vision = model.CreateVisionEncoder();
         using var session = model.CreateSession(WellKnown.DecodeMultimodalGraph);
-        var gen = new Generator(session, model.Tokenizer, vision);
+        Assert.Equal(Expected, model.Tokenizer.Decode(ExpectedIds));
         var prompt = new ChatTemplate(model.ChatTemplate!, "", "").Render(
             [new ChatMessage("user", vision.Parameters.ImageToken + "Describe this image.")], addGenerationPrompt: true);
         Assert.EndsWith("<|turn>user\n<|image|>Describe this image.<turn|>\n<|turn>model\n<|channel>thought\n<channel|>", prompt);
-        var sb = new StringBuilder();
-        foreach (var t in gen.Generate(prompt, [PngCodec.Read(Png)], new TextGenerationOptions { MaxNewTokens = 48, Sampling = SamplingOptions.Greedy }))
+        var image = PngCodec.Read(Png);
+
+        // Free-running greedy through the Generator.
+        var gen = new Generator(session, model.Tokenizer, vision);
+        var ids = gen.Generate(prompt, [image], new TextGenerationOptions { MaxNewTokens = 48, Sampling = SamplingOptions.Greedy }).Select(t => t.Id).ToArray();
+        string text = model.Tokenizer.Decode(ids);
+        Console.Error.WriteLine($"Gemma 4 12B QAT ({(gpu ? "GPU" : "CPU")}): {text.ReplaceLineEndings(" ")}");
+        int diverge = 0;
+        while (diverge < ids.Length && diverge < ExpectedIds.Length && ids[diverge] == ExpectedIds[diverge])
         {
-            sb.Append(t.Text);
+            diverge++;
         }
 
-        string text = sb.ToString();
-        Console.Error.WriteLine($"Gemma 4 12B QAT ({(gpu ? "GPU" : "CPU")}): {text.ReplaceLineEndings(" ")}");
-        Assert.Equal(Expected, text);
+        Assert.True(diverge == ExpectedIds.Length || diverge < ids.Length, $"greedy text stopped after {ids.Length} tokens: {text}");
+
+        // Teacher-forced on libmtmd's ids: every step's reference token is the best logit or within TieBound of it, and where the greedy text
+        // left the reference (same history up to there) its token and the reference's are within TieBound of each other.
+        session.Reset();
+        var tokens = model.Tokenizer.Encode(vision.Parameters.WithImageTokens(prompt), addSpecial: true, parseSpecial: true);
+        var pre = vision.Preprocess(image);
+        var context = new MultimodalContext(vision.Definition,
+            t => model.Tokenizer.Encode(t, addSpecial: false, parseSpecial: true) is [var id] ? id : null)
+        {
+            EncodeText = t => model.Tokenizer.Encode(t, addSpecial: false, parseSpecial: false),
+        };
+        var assembled = vision.Multimodal!.Assemble(context, tokens, [pre], 0);
+        Assert.Equal(285, assembled.Length);
+        float[] logits = session.Process(assembled, [vision.Encode(pre)]);
+        var deficits = new float[ExpectedIds.Length];
+        var best = new int[ExpectedIds.Length];
+        float divergeGap = 0;
+        for (int step = 0; step < ExpectedIds.Length; step++)
+        {
+            best[step] = ArgMax(logits);
+            deficits[step] = logits[best[step]] - logits[ExpectedIds[step]];
+            if (step == diverge)
+            {
+                divergeGap = logits[ids[step]] - logits[ExpectedIds[step]];
+            }
+
+            if (step + 1 < ExpectedIds.Length)
+            {
+                logits = session.Process([ExpectedIds[step]]);
+            }
+        }
+
+        int worst = Array.IndexOf(deficits, deficits.Max());
+        Console.Error.WriteLine($"Gemma 4 12B QAT ({(gpu ? "GPU" : "CPU")}) teacher-forced: {deficits.Count(d => d > 0)} of {deficits.Length} steps prefer "
+            + $"another token, largest deficit {deficits[worst]:F4} at step {worst} ({model.Tokenizer.Decode([best[worst]])} over {model.Tokenizer.Decode([ExpectedIds[worst]])})");
+        Assert.True(deficits[worst] <= TieBound, $"step {worst}: the reference token is {deficits[worst]} below the best logit");
+        if (diverge < ExpectedIds.Length)
+        {
+            Console.Error.WriteLine($"  greedy diverges at step {diverge}: {model.Tokenizer.Decode([ids[diverge]])} for {model.Tokenizer.Decode([ExpectedIds[diverge]])}, "
+                + $"teacher-forced logit gap {divergeGap:F4}");
+            Assert.True(Math.Abs(divergeGap) <= TieBound, $"step {diverge}: greedy token {ids[diverge]} is {divergeGap} from the reference's logit");
+        }
+    }
+
+    private static int ArgMax(float[] logits)
+    {
+        int best = 0;
+        for (int v = 1; v < logits.Length; v++)
+        {
+            if (logits[v] > logits[best])
+            {
+                best = v;
+            }
+        }
+
+        return best;
     }
 
     private static LlmModel Load(bool gpu)
