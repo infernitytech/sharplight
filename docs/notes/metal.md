@@ -3,6 +3,14 @@
 Agent notes moved from CLAUDE.md (#1065). The Mac mini, macOS CI, Metal kernels and precompilation, largest-buffer splitting, the macOS native heap. User-facing docs: docs/macos.md.
 Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks.md.
 
+- Mac mini disk (#1048, docs/macos.md "Disk space"): 228 GB shared by all slots, so it fills fast. Models live in `~/models/<category>/<name>` (one shared copy per model:
+  link (`ln`, same-folder symlinks) instead of copying; the HF hub cache `~/.cache/huggingface` holds only small files), scratch in `~/scratch/i<issue>` or `/tmp/i<issue>`.
+  `tools/infra/disk-guard.sh` runs every 20 min as the LaunchAgent `dev.sharplight.disk-guard` (`tools/infra/disk-guard-install.sh`; re-run it after changing the script):
+  it always deletes gpuarchiver work dirs, temp `archive-*.metallib`, Sharplight test temp entries (`sl-*`, `sharplight-*`, `*.slm`, GUID names, ...) older than 2 h that no
+  process holds, and issue scratch dirs older than 24 h; below 40 GB free also bin/obj of idle slots and least-recently-used models; below 15 GB it writes
+  `~/Library/Logs/sharplight-disk-guard/warning`. Models an open issue needs go into the keep list `~/.config/sharplight/disk-guard-keep.txt`. Agents must delete
+  their own scratch, .slm / GGUF copies and temp files before finishing, check `df -h` before large downloads / conversions (skip them below 20 GB free), and
+  name scratch dirs after the issue so the guard can tell them apart. Deletions are logged in `~/Library/Logs/sharplight-disk-guard/deleted.log`.
 - macOS / Arm64 (docs/macos.md): the fleet's Mac mini (Apple M6, `requires: macos, gpu`) runs Metal work directly; CI (`.github/workflows/macos.yml`) runs on GitHub's `macos-15` and
   `ubuntu-24.04-arm` runners for main pushes touching `src/Sharplight.{Metal,Vulkan.MoltenVK,Cpu}` and weekly (#31). MoltenVK is opt-in (#661):
   `Sharplight.Vulkan` does not reference it; an executable gets `libMoltenVK.dylib` only with `SharplightBundleMoltenVK=true`
