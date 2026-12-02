@@ -72,9 +72,10 @@ readable without a token: `bench/arm64/read_ci_results.py --aot [--run RUN_ID]`.
 
 Outcome of the first runs (#685):
 
-- First run on main with the job (run 46778722508, #657's merge): the signing step could not pass. `codesign.sh` refused the
-  entitlements file because it searched the whole file for `allow-jit`, and the plist's comment names it; it now looks at `<key>`
-  elements only. The run predates the annotations, so its logs (not readable anonymously) are the only record of the publish itself.
+- No run had executed the job by the time #685 was done: main's macos.yml runs share one concurrency group, and each new push
+  replaced the pending run (46778531903 with #657, 46778722508, ... cancelled before starting). Reading the scripts showed that
+  the signing step could not pass: `codesign.sh` refused the entitlements file because it searched the whole file for
+  `allow-jit`, and the plist's comment names it. It now looks at `<key>` elements only.
 - Publish for osx-arm64 without IL warnings, the Metal + CPU checks, the CLI on Metal, the model's `shasum -a 256 -c`, the job's time
   and the library validation result: #687 (run locally on the Mac mini, and the first annotated run).
 
