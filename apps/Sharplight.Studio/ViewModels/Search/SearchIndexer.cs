@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Diagnostics;
 using Sharplight.Llm.Embeddings;
+using Sharplight.Studio.Services.Documents;
 using Sharplight.Studio.Services.Imaging;
 using Sharplight.Studio.Services.Search;
 
@@ -10,7 +11,9 @@ namespace Sharplight.Studio.ViewModels.Search;
 /// Builds and updates the index of a folder. Files whose size and modification time match the previous index are kept; a file with another
 /// time is hashed and encoded again only when its content changed; new files are added and files that are gone are dropped. Progress is
 /// checkpointed, so a cancelled or crashed run resumes where it stopped: the next run finds the finished files unchanged. A model that encodes
-/// page images (<see cref="ISearchEncoder.EncodesImages"/>) also indexes the image files, one vector set per file.
+/// page images (<see cref="ISearchEncoder.EncodesImages"/>) also indexes the image files, one vector set per file, and indexes PDFs by
+/// their rendered pages (one vector set per page, <see cref="IndexedChunk.IsPageImage"/>) where PDFium is available
+/// (<see cref="PdfPageRenderer"/>); without it PDFs are indexed by their text.
 /// </summary>
 /// <param name="parser">Reads the documents.</param>
 internal sealed class SearchIndexer(IDocumentParser parser)
@@ -23,6 +26,12 @@ internal sealed class SearchIndexer(IDocumentParser parser)
 
     /// <summary>The largest image file indexed.</summary>
     public const long MaxImageBytes = 64L << 20;
+
+    /// <summary>The most pages of one PDF indexed as images.</summary>
+    public const int MaxPdfPages = 500;
+
+    /// <summary>The longest text of a rendered page kept as its passage (shown in the results, matched by keyword searches).</summary>
+    public const int MaxPageTextCharacters = 4000;
 
     private const int BatchSize = 16;
     private const int CheckpointFiles = 25;
@@ -96,16 +105,22 @@ internal sealed class SearchIndexer(IDocumentParser parser)
             for (int i = 0; i < disk.Count; i++)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                report((double)i / Math.Max(1, disk.Count), $"{i + 1} of {disk.Count} documents");
+                double fraction = (double)i / Math.Max(1, disk.Count);
+                string counter = $"{i + 1} of {disk.Count} documents";
+                report(fraction, counter);
                 var (path, relative, info) = disk[i];
                 bool known = state.TryGetValue(relative, out var old);
-                if (known && old.File.Size == info.Length && old.File.ModifiedTicks == info.LastWriteTimeUtc.Ticks)
+
+                // A PDF indexed by its text before (an older index, or PDFium was missing then) is rendered now.
+                bool stale = known && old.File.Error.Length == 0 && WantsPageImages(encoder, path) && !old.Chunks.Any(chunk => chunk.IsPageImage);
+                if (known && !stale && old.File.Size == info.Length && old.File.ModifiedTicks == info.LastWriteTimeUtc.Ticks)
                 {
                     unchanged++;
                     continue;
                 }
 
-                var outcome = await IndexFileAsync(path, relative, info, known ? old : null, encoder, chunkCharacters, overlapCharacters, cancellationToken).ConfigureAwait(false);
+                var outcome = await IndexFileAsync(path, relative, info, known && !stale ? old : null, encoder, chunkCharacters, overlapCharacters,
+                    (page, pages) => report(fraction, $"{counter}, page {page} of {pages}"), cancellationToken).ConfigureAwait(false);
                 state[relative] = (outcome.File, outcome.Chunks);
                 if (outcome.File.Error.Length > 0)
                 {
@@ -116,7 +131,7 @@ internal sealed class SearchIndexer(IDocumentParser parser)
                 {
                     added++;
                 }
-                else if (outcome.Reembedded)
+                else if (outcome.Reembedded || stale)
                 {
                     changed++;
                 }
@@ -164,8 +179,11 @@ internal sealed class SearchIndexer(IDocumentParser parser)
             .Select(entry => (entry.Path, entry.Relative, new FileInfo(entry.Path)))];
     }
 
+    /// <summary>Whether <paramref name="path"/> is indexed by its rendered pages: a PDF, a model that encodes page images and PDFium on this machine.</summary>
+    private static bool WantsPageImages(ISearchEncoder encoder, string path) => encoder.EncodesImages && PdfPageRenderer.IsPdf(path) && PdfPageRenderer.IsAvailable;
+
     private async Task<(IndexedFile File, List<IndexedChunk> Chunks, bool Reembedded)> IndexFileAsync(string path, string relative, FileInfo info, (IndexedFile File, List<IndexedChunk> Chunks)? old,
-        ISearchEncoder encoder, int chunkCharacters, int overlapCharacters, CancellationToken cancellationToken)
+        ISearchEncoder encoder, int chunkCharacters, int overlapCharacters, Action<int, int> pageReport, CancellationToken cancellationToken)
     {
         long ticks = info.LastWriteTimeUtc.Ticks;
         bool isImage = encoder.EncodesImages && ImageFiles.IsImage(path);
@@ -189,6 +207,12 @@ internal sealed class SearchIndexer(IDocumentParser parser)
                 var encoded = await encoder.EncodeImageAsync(image, cancellationToken).ConfigureAwait(false);
                 var page = new IndexedChunk(path, 0, Path.GetFileName(path), encoded.Dense) { Sparse = encoded.Sparse, Tokens = encoded.Tokens is { } rows ? SearchIndex.ToHalf(rows) : null };
                 return (new IndexedFile(relative, info.Length, ticks, hash), [page], true);
+            }
+
+            if (WantsPageImages(encoder, path))
+            {
+                var pages = await IndexPagesAsync(path, encoder, pageReport, cancellationToken).ConfigureAwait(false);
+                return (new IndexedFile(relative, info.Length, ticks, hash), pages, true);
             }
 
             var sections = await Task.Run(() => parser.Parse(path, cancellationToken), cancellationToken).ConfigureAwait(false);
@@ -215,6 +239,52 @@ internal sealed class SearchIndexer(IDocumentParser parser)
         catch (Exception failure) when (failure is IOException or NotSupportedException or UnauthorizedAccessException or InvalidDataException)
         {
             return (new IndexedFile(relative, info.Length, ticks, "", failure.Message), [], false);
+        }
+    }
+
+    /// <summary>Renders the pages of a PDF and encodes each as an image; a page's passage text is its extracted text, or the file name.</summary>
+    private async Task<List<IndexedChunk>> IndexPagesAsync(string path, ISearchEncoder encoder, Action<int, int> pageReport, CancellationToken cancellationToken)
+    {
+        var texts = await Task.Run(() => PageTexts(path, cancellationToken), cancellationToken).ConfigureAwait(false);
+        using var document = await Task.Run(() => PdfPageRenderer.Open(path), cancellationToken).ConfigureAwait(false);
+        int count = Math.Min(document.PageCount, MaxPdfPages);
+        var chunks = new List<IndexedChunk>(count);
+        for (int index = 0; index < count; index++)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            int page = index + 1;
+            pageReport(page, count);
+            var image = await Task.Run(() => document.Render(index), cancellationToken).ConfigureAwait(false);
+            var encoded = await encoder.EncodeImageAsync(image, cancellationToken).ConfigureAwait(false);
+            string text = texts.TryGetValue(page, out string? pageText) && pageText.Length > 0 ? pageText : Path.GetFileName(path);
+            chunks.Add(new IndexedChunk(path, 0, text, encoded.Dense, page)
+            {
+                IsPageImage = true,
+                Sparse = encoded.Sparse,
+                Tokens = encoded.Tokens is { } rows ? SearchIndex.ToHalf(rows) : null,
+            });
+        }
+
+        return chunks;
+    }
+
+    /// <summary>The extracted text of each page (1-based), capped; empty when the parser cannot read the file (scans are rendered anyway).</summary>
+    private Dictionary<int, string> PageTexts(string path, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return parser.Parse(path, cancellationToken)
+                .Where(section => section.Page > 0)
+                .GroupBy(section => section.Page)
+                .ToDictionary(group => group.Key, group =>
+                {
+                    string text = string.Join("\n", group.Select(section => section.Text)).Trim();
+                    return text.Length > MaxPageTextCharacters ? text[..MaxPageTextCharacters] : text;
+                });
+        }
+        catch (Exception failure) when (failure is IOException or InvalidDataException or NotSupportedException or UnauthorizedAccessException)
+        {
+            return [];
         }
     }
 

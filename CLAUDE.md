@@ -103,6 +103,12 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   encoder rows; the fused `Attention` op's f32 mask combines with `position_bias` / ALiBi on GPU (kernels `main` / `fa`), not with causal or a window.
   Chronos-T5 sample paths decode batched (#116): `TokenPathBatching` rewrites the stored `decode` graph (KV caches in slot form, cross-attention states
   shared by up to N series); each path draws from its own seeded generator, so seeded paths don't depend on the pass grouping (`SamplePathsAsync(…, lanesPerPass)`). Lanes (≤ 256) and contexts (≤ 8) come from a state budget of 256 MiB, 1 GiB on a discrete GPU (#122).
+- Image generation tiny assets (#18, docs/model-support.md section 15): `tools/make-tiny-{diffusion-models,sd3,zimage,flux,flux2}.py`, `make-tiny-lora.py`,
+  `make-flux-controlnet-references.py`; FLUX.1 / SD3 tokenizers are gated, so pass `--tokenizers` a folder with `tokenizer/` (openai/clip-vit-large-patch14)
+  and `tokenizer_2/` (google/t5-v1_1-xxl), FLUX.2 Klein's `--tokenizer` a folder with Qwen3-0.6B's tokenizer in `tokenizer/`. 68a2a82ba96a has the venv
+  `~/venvs/diffusers` (diffusers 0.43, torch CPU, peft) and the assets; artifact `models/tiny-imagegen-lora-controlnet-issue-18.tar.gz` (into `~/models`).
+  `ImageGeneration.Tests` run CUDA cases only with `SHARPLIGHT_TEST_CUDA=1`. FLUX ControlNets (`FluxControlNetCheckpoint`) take the control image's VAE
+  latents (`DiffusionGraphs.ControlLatent`, component config `controlLatent`), UNet ControlNets its pixels.
 - 3D (`3d-generation`, #188): the task contract is `Sharplight.ThreeD.IMeshGenerator` → `Mesh3D` (triangles or a point cloud, vertex colours; `MeshFiles`
   writes PLY / OBJ / GLB and reads PLY), and Studio's 3D page (*Images* → *3D*, `ThreeDPageViewModel`, software `MeshViewer`) is done. TripoSR (#27,
   model-support section 36): `TripoSrImporter` (Import.PyTorch, `config.yaml` + `model.ckpt` in `~/models/3d/TripoSR`), `TripoSrAdapter` (graphs `triplane`,
@@ -145,7 +151,9 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   `MultiVectorMask` in modules.json or a `ColQwen3` architecture); sentence-transformers chat-template prompts are rendered at import (`HfMessagePrompts`).
   Their references need sentence-transformers ≥ 6 (installed in 68a2a82ba96a's `~/venvs/colpali`).
   Page images (#528): `{"image": ...}` items on both routes (`MultiVectorInputs`), Studio's Search page indexes image files
-  (`ISearchEncoder.EncodesImages`; a chunk is an image when its file name is one, so the `.slsx` format is unchanged). fedora-ws has colqwen2-v1.0-hf too.
+  (`ISearchEncoder.EncodesImages`; a chunk is an image when its file name is one) and, since #534, PDFs as one rendered page per
+  chunk (`PdfPageRenderer`: own `LibraryImport`s of PDFium from the bblanchon.PDFium.<OS> package picked by `StudioPdfium`, one process-wide lock;
+  `IndexedChunk.IsPageImage` / `SearchHitRecord.PageImage`, `.slsx` version 3 adds a flags byte per chunk; thumbnails and *Ask* render the page again). fedora-ws has colqwen2-v1.0-hf too.
   *Ask* attaches page images to vision chat models (#533: `AnswerPrompt.Build`, `ILoadedModel.CountImageTokensAsync` loads the model and counts exactly).
   HTTP (#222): both on `/v1/embeddings` (sparse `{indices, values}`, ColBERT per-token arrays; `RetrievalApi`), ColBERT also on Jina's
   `/v1/multi-vector` and as a `reranker`; hosted `embedding` models without `task` auto-detect the kind. `RetrievalKindsApiTests` (fakes),
@@ -577,7 +585,8 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   `PruneArtifactSetsAsync`, `ArtifactsViewModel`), hosting (`LoadedModel.LoadStatistics` → `HostedModelStatus.LoadStatistics`; a new
   `LoadedModel` subclass wrapping a model should override it) and the C API (`sharplight_model_get_load_statistics`).
 - Offline precompilation for GPUs that are not present (#34): CUDA profiles of known models come from `CudaKnownGpus`
-  (`sharplight-convert precompile x.slm --profile cuda:rtx-4090`, `profile --known`/`--list`). The PTX a load asks for depends on the SM
+  (`sharplight-convert precompile x.slm --profile cuda:rtx-4090`, `profile --known`/`--list`). Metal (#252): `MetalKnownFamilies`
+  (`metal:apple7` .. `apple10`), one shared code tier for all Apple-silicon families (`KnownFamilyProfileTests`). The PTX a load asks for depends on the SM
   count, so a new model needs its exact `cuDeviceGetName` name and SM count; `KnownGpuProfileTests` (GPU-gated) checks a live GPU's entry.
   Studio's *Precompile for other devices…* (#251, `PrecompileTargetsViewModel`) runs local devices and such profiles in one session
   (`PackagePrecompiler.PrecompileAsync(path, providers, DeviceProfileTarget[])`); PTX for a known model needs NVRTC only, no GPU.
@@ -1058,7 +1067,7 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   new native dependency there), `packaging/c-api/Sharplight.Native.Package.csproj` packs the NuGet `Sharplight.Native` (not in the solution);
   RIDs linux-x64 / linux-arm64 / osx-arm64 / win-x64 / win-arm64. Linux links against .NET's glibc 2.27 sysroot (#697): `AOT_SYSROOT=$(python3 -I
   tools/aot-check/sysroot.py <rid> <dir>)` for `publish.sh` (needs clang + lld; no Docker, fetches only the image's sysroot layer), package.sh's
-  `GLIBC_MAX` is 2.34 (Slang's floor; without the sysroot ubuntu-24.04 needs 2.38 for `fmod` / `fmodf`, #696). First CI run (#696): Windows'
+  `GLIBC_MAX` is 2.34 (Slang's floor; without the sysroot ubuntu-24.04 needs 2.38 for `fmod` / `fmodf`, #696). First run (#706): both Linux packages `GLIBC_2.34`; the `floor` job runs the linux-x64 package's smoke test in `almalinux:9` / `ubuntu:22.04` containers; the ubuntu-24.04-arm image needs `libvulkan1` installed for lavapipe. First CI run (#696): Windows'
   import library comes from `bin/.../native/` via the csproj's `PublishImportLibrary`, Slang's `libslang-glslang.dylib` is a Mach-O bundle;
   passing package steps put their report into the `aot-step` notice;
   samples in `samples/c-api` (C, Rust without crates);

@@ -41,6 +41,12 @@ internal static partial class SingleFileCheckpoint
         try
         {
             var names = TensorNames(path);
+            if (FluxControlNetCheckpoint.IsControlNet(names))
+            {
+                // Before the transformers: a FLUX ControlNet holds a (short) FLUX transformer in diffusers' names.
+                return ControlNetCheckpoint.Architecture;
+            }
+
             if (Krea2Checkpoint.TransformerPrefix(names) is not null)
             {
                 return Krea2Config.Architecture;

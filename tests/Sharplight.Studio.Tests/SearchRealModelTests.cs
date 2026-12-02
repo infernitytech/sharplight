@@ -124,6 +124,46 @@ public sealed class SearchRealModelTests
         }
     }
 
+    [Fact]
+    public async Task AVisualModel_FindsThePdfPageThatAnswersTheQuestion()
+    {
+        Assert.SkipUnless(Services.Documents.PdfPageRenderer.IsAvailable, "PDFium is not available");
+        string path = RealStudioSession.Require("hf/colqwen2-v1.0-hf");
+        using var session = new RealStudioSession();
+        await session.LoadAsync("visual", path, Sharplight.Models.ModelKinds.MultiVectorEmbedding, TestContext.Current.CancellationToken);
+        string folder = Path.Combine(session.Directory, "docs");
+        Directory.CreateDirectory(folder);
+
+        // The four reference pages as one PDF without text (scans), each image filling an A4 page's width.
+        var builder = new UglyToad.PdfPig.Writer.PdfDocumentBuilder();
+        for (int i = 0; i < 4; i++)
+        {
+            byte[] png = File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "Fixtures", $"visual-page-{i}.png"));
+            var image = Sharplight.Imaging.PngCodec.Decode(png);
+            var pdfPage = builder.AddPage(UglyToad.PdfPig.Content.PageSize.A4);
+            double height = 595.0 * image.Height / image.Width;
+            pdfPage.AddPng(png, new UglyToad.PdfPig.Core.PdfRectangle(0, 842 - height, 595, 842));
+        }
+
+        File.WriteAllBytes(Path.Combine(folder, "pages.pdf"), builder.Build());
+        var page = new SearchPageViewModel(session.Services, new Fakes.FakeNavigator());
+        await page.ActivateAsync();
+        page.SetFolder(folder);
+        page.IndexCommand.Execute(null);
+        await RealStudioSession.FinishAsync(page, minutes: 30);
+        Assert.Equal("1 documents, 4 passages, visual (token vectors)", page.IndexSummary);
+
+        string[] questions = ["Which company sent the invoice and what is the total amount?", "How much did it rain in Bergen?", "growth of solar power capacity", "When does the library open on Saturday?"];
+        for (int i = 0; i < questions.Length; i++)
+        {
+            page.Query = questions[i];
+            page.SearchCommand.Execute(null);
+            await RealStudioSession.FinishAsync(page, minutes: 5);
+            Assert.Equal($"page {i + 1}", page.Results[0].Location);
+            Assert.True(page.Results[0].IsImage);
+        }
+    }
+
     [Theory]
     [InlineData("answerai-colbert-small-v1", Sharplight.Models.ModelKinds.MultiVectorEmbedding, " (token vectors)")]
     [InlineData("GTE-ModernColBERT-v1", Sharplight.Models.ModelKinds.MultiVectorEmbedding, " (token vectors)")]

@@ -335,7 +335,8 @@ the engine gains a kind, its card opens a page of its own, built from the shared
   portable stage) and then a summary with sizes, sharing and skipped providers; the entry's size and *Precompiled* badge, and an
   open inspector of the package, are read again afterwards; *Show artifacts* on the result opens the inspector's *Artifacts* tab.
   *Precompile for other devices…* (context menu) opens a side panel for GPUs that are not in this machine (#251): known device
-  models the providers can describe (the CUDA models of `CudaKnownGpus`, e.g. `cuda:rtx-4090`) with the target machine's driver
+  models the providers can describe (the CUDA models of `CudaKnownGpus`, e.g. `cuda:rtx-4090`, and the Apple GPU families of the
+  Metal provider, e.g. `metal:apple7`, #252) with the target machine's driver
   version (empty = the oldest the provider supports) and its optional components (cuBLASLt, which puts `library_gemm` into the
   profiles of the models that can have it), and device profile JSON files exported on other machines (`sharplight-convert profile`;
   Vulkan GPUs need one, their code depends on the driver; files no provider of this Studio compiles for are refused when added).
@@ -720,10 +721,15 @@ model's kind:
   are joined, at most 1,024 vectors per passage, so the whole passage is searchable. The index summary says *(token vectors)*.
 - *Page images* (ColPali, ColQwen2, ColModernVBERT: `IVisualDocumentEmbedder`, e.g. vidore/colqwen2-v1.0-hf). Such a model also indexes the folder's image
   files (PNG, JPEG, WebP, BMP, GIF up to 64 MB: scans, screenshots, exported slides), one entry per file with all its vectors (about 1,000
-  of 128 dimensions, 260 KB per page); text documents are indexed as above. Results show a thumbnail; *Keyword* search matches the file
-  name, *Rerank results* orders the text passages and leaves page images in their places, and *Ask* attaches
+  of 128 dimensions, 260 KB per page), and PDFs by their rendered pages (#534): one entry per page (the first 500 pages), rendered on
+  white at 150 dpi (longest side at most 2,000 pixels), with the page's extracted text as its passage (the file name for scans without
+  text). Other text documents are indexed as above. Results show a thumbnail (a PDF page is rendered again for it, as *page N*); *Keyword* search matches the file
+  name or the page's text, *Rerank results* orders the text passages and leaves page images in their places, and *Ask* attaches
   the best page images (at most 8, each when its tokens fit the context) to the question when the chat model reads images, numbered like
-  the passages so answers cite them. A text-only chat model, and pages that do not fit, get only the page's name. PDF pages are not rendered to images.
+  the passages so answers cite them. A text-only chat model, and pages that do not fit, get only the page's name.
+  PDF pages are rendered with PDFium (BSD-3-Clause / Apache-2.0; the binaries of the bblanchon.PDFium packages, Apache-2.0, about 8 MB, only the
+  target OS's package: `StudioPdfium` in the project, `-p:StudioPdfium=none` leaves it out). Where it cannot be loaded, PDFs are indexed by their
+  text; an index that holds a PDF as text renders it on the next *Index* once PDFium is there. Text-only models always index PDFs by their text.
 
 - *Formats.* Markdown (sections under `#` headings; fenced code is never a heading), HTML (text only: scripts, styles, comments and tags
   are dropped; sections under `<h1>`..`<h6>`), PDF (one section per page), DOCX (sections under Title and Heading paragraphs, tables as
@@ -731,7 +737,8 @@ model's kind:
   text and source code (`.cs`, `.py`, `.js`, `.rs`, `.go`, `.sql`, ... and files such as `Dockerfile`). A passage keeps its page, slide or
   sheet number, its line in the file (Markdown, text and source) and the heading it stands under, and the heading is embedded with the
   passage. Libraries, all permissive: PdfPig 0.1.16 (Apache-2.0) for PDF, DocumentFormat.OpenXml 3.5.1 (MIT) for DOCX, PPTX and XLSX;
-  Markdown, HTML, text and source use no library. There is no copyleft code in the path (no GPL or AGPL, no MuPDF or similar).
+  Markdown, HTML, text and source use no library; PDF pages for visual models are rendered by PDFium (see *Page images*). There is no
+  copyleft code in the path (no GPL or AGPL, no MuPDF or similar).
 - *Limits.* A file above its limit is skipped and listed as unreadable with the reason (it is tried again when it changes): 16 MB for
   text, Markdown, HTML and source, 128 MB for PDF and Office files, 3,000 PDF pages, slides or sheets per file, 20 million characters,
   500,000 cells per sheet and at most 4,000 passages per file. Office files are zip packages: before a part is read the package is
@@ -741,7 +748,8 @@ model's kind:
   the storage mode's data folder (`pages/search`; see *Storage modes*): the model's id, the passage settings, every file's
   fingerprint (relative path, size, modification time, SHA-256), and every passage with its position and text and its encoding in
   16-bit floats: the embedding (about 2 bytes per dimension), the (vocabulary id, weight) pairs of a sparse model or the token vectors
-  of a ColBERT model (file version 2; version 1 files, dense only, still load). It is written to a temporary file and moved into place, so an interrupted write never
+  of a ColBERT model, and whether the passage is a rendered PDF page (file version 3; version 2 files, without that flag, and version 1 files,
+  dense only, still load). It is written to a temporary file and moved into place, so an interrupted write never
   damages the last index; a damaged or unknown file is ignored and the folder is indexed again. Choosing the folder (or restoring a
   search from the history) loads its index in the background; a search then needs no indexing, also after a restart.
 - *Incremental updates.* *Index* on an indexed folder only works on what changed: a file whose size and modification time match is

@@ -82,7 +82,8 @@ internal static partial class ZImageNames
     }
 
     /// <summary>The canonical name of a tensor of either layout, and its row block when several are joined into it (else −1).</summary>
-    private static (string? Canonical, int Part) CanonicalName(string name)
+    /// <param name="name">The tensor name without a component prefix.</param>
+    internal static (string? Canonical, int Part) CanonicalName(string name)
     {
         switch (name)
         {

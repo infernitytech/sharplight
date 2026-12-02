@@ -64,6 +64,7 @@ internal sealed class LatentDiffusionGenerator : IImageGenerator
     private readonly bool _tinyDecoder;
     private readonly bool _tinyEncoder;
     private readonly bool _controlNet;
+    private readonly bool _controlLatent;
     /// <summary>Image size of the VAE activation-range measurement (<see cref="TaskModel.CalibrateActivationPrecision"/>).</summary>
     private const long ProbeSize = 256;
     private const int ProbeSeed = 5;
@@ -151,6 +152,7 @@ internal sealed class LatentDiffusionGenerator : IImageGenerator
         _tinyDecoder = description.TryGetComponent(DiffusionGraphs.TinyVaeRole, out var tiny) && tiny.Graphs.Contains(DiffusionGraphs.TinyVaeDecode);
         _tinyEncoder = tiny is not null && tiny.Graphs.Contains(DiffusionGraphs.TinyVaeEncode);
         _controlNet = description.TryGetComponent(DiffusionGraphs.ControlNetRole, out var controlNet) && controlNet.Graphs.Contains(DiffusionGraphs.DenoiseControl);
+        _controlLatent = _controlNet && controlNet!.ConfigValue(DiffusionGraphs.ControlLatentConfigKey, false);
         _nativeWidth = description.ConfigValue(DiffusionConfigKeys.Width, 512);
         _nativeHeight = description.ConfigValue(DiffusionConfigKeys.Height, 512);
         _defaultSteps = description.ConfigValue(DiffusionConfigKeys.Steps, 25);
@@ -250,7 +252,10 @@ internal sealed class LatentDiffusionGenerator : IImageGenerator
         var mask = request.Mask is null ? null : LatentMask(request.Mask, run);
         var condition = _conditionMode is null ? null : await Task.Run(() => ConditionLatents(request, run, mask, cancellationToken), cancellationToken).ConfigureAwait(false);
         var references = run.References == 0 ? null : await Task.Run(() => EncodeReferences(request.ReferenceImages!, run, cancellationToken), cancellationToken).ConfigureAwait(false);
-        var control = request.ControlImage is null ? null : ControlPixels(request.ControlImage, run);
+        // FLUX ControlNets take the control image's latents (diffusers encodes it once per call), UNet ControlNets its pixels.
+        var control = request.ControlImage is null ? null
+            : _controlLatent ? await Task.Run(() => EncodeImage(request.ControlImage, run, lanczos: true, tiny: false, cancellationToken), cancellationToken).ConfigureAwait(false)
+            : ControlPixels(request.ControlImage, run);
         var images = new List<ImageInput>(run.Count);
         var timesteps = CreateSampler(run).Timesteps;
         int evaluations = timesteps.Count;
@@ -314,7 +319,7 @@ internal sealed class LatentDiffusionGenerator : IImageGenerator
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 int step = index;
-                var controlStep = control is null ? null : new ControlStep(control, ControlActive(run, index - start, evaluations - start) ? run.ControlScale : 0f);
+                var controlStep = control is null ? null : new ControlStep(control, ControlActive(run, index - start, evaluations - start) ? run.ControlScale : 0f, _controlLatent);
                 var prediction = await Task.Run(() => Denoise(run, context, sampler, step, latents, references, condition, controlStep, cancellationToken), cancellationToken).ConfigureAwait(false);
                 long imageSeed = seed;
                 long noiseStream = stream++;
@@ -473,8 +478,8 @@ internal sealed class LatentDiffusionGenerator : IImageGenerator
         else if (options.Width is null && options.Height is null && sizeSource is not null)
         {
             // An input image of any size is generated at the nearest size the network accepts; editing models (transformers) take
-            // multiples of their token size, as their pipelines round reference images.
-            int multiple = request.Image is null && request.ControlImage is null ? _downscale * _patchSize : _downscale * 8;
+            // multiples of their token size, as their pipelines round reference images; so do transformers taking a control image (FLUX).
+            int multiple = request.Image is null && (request.ControlImage is null || _controlLatent) ? _downscale * _patchSize : _downscale * 8;
             width = Math.Max(multiple, width / multiple * multiple);
             height = Math.Max(multiple, height / multiple * multiple);
         }
@@ -1056,7 +1061,7 @@ internal sealed class LatentDiffusionGenerator : IImageGenerator
                 control.Pixels.CopyTo(pixels, row * control.Pixels.Length);
             }
 
-            denoiser.SetInput<float>(Input(denoiser, DiffusionGraphs.ControlImage), pixels);
+            denoiser.SetInput<float>(Input(denoiser, control.Latent ? DiffusionGraphs.ControlLatent : DiffusionGraphs.ControlImage), pixels);
             denoiser.SetInput<float>(Input(denoiser, DiffusionGraphs.ControlScale), Enumerable.Repeat(control.Scale, rows).ToArray());
         }
 
@@ -1097,13 +1102,16 @@ internal sealed class LatentDiffusionGenerator : IImageGenerator
     private static bool ControlActive(DiffusionRun run, int step, int steps)
         => !((float)step / steps < run.ControlStart || (float)(step + 1) / steps > run.ControlEnd);
 
-    /// <summary>The model latents of the input image (resized to the output size): the VAE encoder's scaled mean.</summary>
-    private float[] EncodeImage(ImageInput image, DiffusionRun run, bool lanczos = false, CancellationToken cancellationToken = default)
+    /// <summary>
+    /// The model latents of the input image (resized to the output size): the VAE encoder's scaled mean; with <paramref name="tiny"/> the
+    /// tiny autoencoder's when the run asks for it.
+    /// </summary>
+    private float[] EncodeImage(ImageInput image, DiffusionRun run, bool lanczos = false, bool tiny = true, CancellationToken cancellationToken = default)
     {
         var planes = new float[3 * image.Width * image.Height];
         PlanarImage.ToPlanar(image, planes, 0f, 1f);
         var resized = PlanarResize.Resize(planes, 3, image.Height, image.Width, run.Height, run.Width, lanczos);
-        var encoder = run.TinyAutoencoder && _tinyEncoder
+        var encoder = tiny && run.TinyAutoencoder && _tinyEncoder
             ? Compiled(DiffusionGraphs.TinyVaeRole, DiffusionGraphs.TinyVaeEncode, run.Dimensions, cancellationToken)
             : Compiled(ModelComponentRoles.Vae, DiffusionGraphs.VaeEncode, run.Dimensions, cancellationToken);
         encoder.SetInput<float>(Input(encoder, DiffusionGraphs.Image), resized);
@@ -1183,7 +1191,7 @@ internal sealed class LatentDiffusionGenerator : IImageGenerator
         for (int i = 0; i < images.Count; i++)
         {
             // Qwen-Image-Edit's pipeline resizes with Lanczos (diffusers' VaeImageProcessor), as for the language model's view.
-            EncodeImage(images[i], run, lanczos: _vision is not null, cancellationToken).CopyTo(latents, i * run.LatentSize);
+            EncodeImage(images[i], run, lanczos: _vision is not null, cancellationToken: cancellationToken).CopyTo(latents, i * run.LatentSize);
         }
 
         return latents;
@@ -1324,8 +1332,11 @@ internal sealed class LatentDiffusionGenerator : IImageGenerator
     /// <summary>The reference images as the vision-language text encoder sees them: preprocessed, and the vision tower's embeddings per image.</summary>
     private sealed record ImagePrompt(IReadOnlyList<PreprocessedImage> Images, IReadOnlyList<float[]> Embeddings);
 
-    /// <summary>The ControlNet's inputs of one step: the control image [3, H, W] and its residuals' scale (0 outside the control range).</summary>
-    private sealed record ControlStep(float[] Pixels, float Scale);
+    /// <summary>
+    /// The ControlNet's inputs of one step: the control image [3, H, W] (UNet ControlNets) or its latents [C, h, w] (FLUX ControlNets) and its
+    /// residuals' scale (0 outside the control range); <c>Latent</c> when <c>Pixels</c> holds latents.
+    /// </summary>
+    private sealed record ControlStep(float[] Pixels, float Scale, bool Latent);
 
     /// <summary>The image inputs of the text graph: M-RoPE positions [rows, axes], the rows' embeddings [rows, width] and their mask [rows].</summary>
     private sealed record ImageRows(int[] Positions, float[] Embeddings, float[] Mask);
