@@ -73,6 +73,9 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   the silero-vad wheel); references from `tools/audio-reference/reference_*.py` (venv with transformers, torch CPU, demucs, onnxruntime,
   silero-vad; `~/venvs/audioref` on fedora-blackwell) or the artifact `refs/audio-models-refs-issue-17.tar.gz` (extract into
   `~/models/audio-models`). `SHARPLIGHT_PARITY_REPORT=<file>` collects the measured numbers per provider.
+  MusicGen large / stereo (#732): `musicgen-large` (sharded `pytorch_model-*.bin`), `musicgen-stereo-{small,medium}`; refs artifact
+  `refs/musicgen-large-stereo-refs-issue-732.tar.gz`. Greedy MusicGen references flip at near-ties of the guided logits (stereo-small's default
+  prompt: 4e-4 at frame 27); `reference_musicgen.py <model> "<prompt>"` writes `<model>_prompt.txt`, which `MusicGenTests` uses.
 - GigaAM-v4 (#195, model-support section 40): `GigaAmHfMapping` reads ai-sage's remote-code layout without running it → `conformer_asr` with
   `encoder.type` "zapformer" (`ZapformerEncoder`; `ConformerAsrAdapter` picks encoders through `ISpeechEncoderGraph`). Checkpoints in
   `~/models/hf/GigaAM-v4` (main = RNN-T) and `~/models/hf/GigaAM-v4-ctc` (the `ctc` branch); references
