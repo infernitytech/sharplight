@@ -37,8 +37,8 @@ internal sealed partial class DiscoverFiltersViewModel : ObservableObject
         ];
         Quantizations = [new("Any quantization", null), .. DiscoverFilter.Quantizations.Select(name => new FilterOption<string?>(name, name))];
         Sizes = [.. Enum.GetValues<ModelSizeFilter>().Select(size => new FilterOption<ModelSizeFilter>(DiscoverFilter.Describe(size), size))];
-        Licenses = [new("Any license", null), .. s_licenses.Select(name => new FilterOption<string?>(name, name))];
-        GatedChoices = [new("Gated and open", GatedFilter.Any), new("Hide gated", GatedFilter.Hide), new("Only gated", GatedFilter.Only)];
+        Licenses = [new("Any", null), .. s_licenses.Select(name => new FilterOption<string?>(name, name))];
+        GatedChoices = [new("Any", GatedFilter.Any), new("Open only", GatedFilter.Hide), new("Gated only", GatedFilter.Only)];
         Sorts =
         [
             new("Most downloaded", HubSortOrder.Downloads),
