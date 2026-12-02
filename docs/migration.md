@@ -45,6 +45,11 @@ No package was renamed or removed; every 0.4 package ships in 0.5 under the same
 - **Failed generations are errors** (#660): logits without a finite value end the request with `InvalidLogitsException` instead of a
   token (an empty or short answer with finish reason "stop" and HTTP 200 before). An OpenAI stream or `ServingChatClient` call cut by a
   shutdown reports an error instead of "stop".
+- **Control tokens are left out of generated text** (#677): `ChatRequest` / `CompletionRequest.SkipSpecialTokens` default to true
+  (`skip_special_tokens` on `/v1/chat/completions` and `/v1/completions`), as in llama-server and vLLM; the Microsoft.Extensions.AI chat
+  clients and Studio do the same. Control tokens the chat template writes, the output parser's markers and those named in a stop string
+  stay visible; token ids and logprobs are unchanged. To get every token's text back, send `skip_special_tokens: false` (or set the
+  property to false).
 - **Device loss on Vulkan** throws `DeviceLostException` (was `VkException`; #649).
 - **Token ids outside the vocabulary** (#611): `InferenceSession.Process`, `IBatchDecoder.Step` and the embed / classify runners throw
   `ArgumentOutOfRangeException`; the HTTP API answers 400 `invalid_request` (such ids used to read past the embedding table).
