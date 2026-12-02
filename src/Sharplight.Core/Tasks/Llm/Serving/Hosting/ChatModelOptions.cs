@@ -25,12 +25,12 @@ public sealed class ChatModelOptions
     /// <summary>
     /// Paged cache of a model with sliding-window layers (Gemma 3 / 4, gpt-oss): the slots whose full windows the pool of the window-sized
     /// caches holds at once (null: all <see cref="Slots"/>). Fewer save memory when few of the sequences are longer than a window; the engine
-    /// then admits and preempts by free window blocks too (<see cref="LlmModel.CreateBatchDecoder"/>'s <c>windowSlots</c>).
+    /// then admits and preempts by free window blocks too (<see cref="M:Sharplight.Llm.LlmModel.CreateBatchDecoder(System.Int32,System.Nullable{System.Int32},System.Nullable{System.Int64},System.Nullable{System.Int32},System.Nullable{System.Int64},System.Int32,System.Nullable{System.Int32},System.Boolean,System.Nullable{System.Int32})"/>'s <c>windowSlots</c>).
     /// </summary>
     public int? KvWindowSlots { get; set; }
     /// <summary>
     /// Serve image input through the engine for a model with a vision tower (default on): its decoder is compiled from the multimodal graph
-    /// (<see cref="LlmModel.CreateBatchDecoder"/> with media input) and its vision encoder is loaded with it (both counted in the model's
+    /// (<see cref="M:Sharplight.Llm.LlmModel.CreateBatchDecoder(System.Int32,System.Nullable{System.Int32},System.Nullable{System.Int64},System.Nullable{System.Int32},System.Nullable{System.Int64},System.Int32,System.Nullable{System.Int32},System.Boolean,System.Nullable{System.Int32})"/> with media input) and its vision encoder is loaded with it (both counted in the model's
     /// footprint), so image requests are batched with text requests and share the prefix cache. Off: text only (image parts are rejected).
     /// </summary>
     public bool ImageInput { get; set; } = true;
@@ -41,7 +41,7 @@ public sealed class ChatModelOptions
     public bool AudioInput { get; set; } = true;
     /// <summary>
     /// Decode micro-batches: scheduler lanes of the model's engine, each with its own decoder over <c>Slots / MicroBatches</c> slots (and its
-    /// share of the paged KV cache), stepping as soon as its previous step returned (<see cref="InferenceEngine(IReadOnlyList{IBatchDecoder}, ITokenizer, EngineOptions?)"/>).
+    /// share of the paged KV cache), stepping as soon as its previous step returned (<see cref="InferenceEngine(IReadOnlyList{IBatchDecoder}, Sharplight.Tokenizers.ITokenizer, EngineOptions?)"/>).
     /// Over a pipeline of stages (remote segment workers, docs/multinode.md) the lanes' steps overlap on the stages; in one process on one
     /// device they only cost the other lanes' activation memory. 0 (default): automatic, <see cref="AutomaticMicroBatches"/> over the
     /// placement's pipeline stages (<see cref="ConcurrentStages"/>: remote segment workers or several local GPUs), else one lane. Ignored

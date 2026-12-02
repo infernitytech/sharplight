@@ -132,13 +132,13 @@ internal sealed unsafe class ThreadPoolExpertReader : IExpertReader
         // Sleep to the due time (a real read blocks its thread): spinning the last milliseconds of every read on 32-64 threads took the
         // cores the compute needs, and yielding on a loaded host gave the time slice away for milliseconds (docs/benchmarks.md section 156).
         // Thread.Sleep has whole milliseconds; Linux sleeps to the microsecond.
+        long* request = stackalloc long[2];
         while (Stopwatch.GetTimestamp() is var now && now < due)
         {
             long ticks = due - now;
             if (OperatingSystem.IsLinux() && Environment.Is64BitProcess)
             {
                 long ns = (long)(ticks * (1e9 / Stopwatch.Frequency));
-                long* request = stackalloc long[2];
                 request[0] = ns / 1_000_000_000;
                 request[1] = ns % 1_000_000_000;
                 LinuxFileNative.NanoSleep(request, 0);

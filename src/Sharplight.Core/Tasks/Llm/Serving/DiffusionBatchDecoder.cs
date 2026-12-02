@@ -3,7 +3,7 @@ using Sharplight.Llm.Embeddings;
 namespace Sharplight.Llm.Serving;
 
 /// <summary>
-/// The <see cref="IBatchDecoder"/> of a masked-diffusion model (<see cref="LlmModel.IsDiffusion"/>), from <see cref="LlmModel.CreateBatchDecoder"/>.
+/// The <see cref="IBatchDecoder"/> of a masked-diffusion model (<see cref="LlmModel.IsDiffusion"/>), from <see cref="M:Sharplight.Llm.LlmModel.CreateBatchDecoder(System.Int32,System.Nullable{System.Int32},System.Nullable{System.Int64},System.Nullable{System.Int32},System.Nullable{System.Int64},System.Int32,System.Nullable{System.Int32},System.Boolean,System.Nullable{System.Int32})"/>.
 /// It holds no per-slot context: the <see cref="InferenceEngine"/> recognizes it and, instead of prefilling and sampling token by token,
 /// keeps a <see cref="DiffusionSequence"/> per running request and advances all of them one denoising step per scheduler step with
 /// <see cref="Denoise"/> (the model's bidirectional <see cref="Models.WellKnown.DenoiseGraph"/> over each whole sequence, packed into passes of
