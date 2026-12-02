@@ -1,0 +1,12 @@
+main  ok True 1.22e-04 min 3.61 gpuMin 2.982 
+pf    ok True 1.22e-04 min 3.594 gpuMin 2.966 
+off   ok True 1.22e-04 min 3.608 gpuMin 2.982 
+main  ok True 1.22e-04 min 3.606 gpuMin 2.985 
+pf    ok True 1.22e-04 min 3.6 gpuMin 2.966 
+off   ok True 1.22e-04 min 3.609 gpuMin 2.987 
+main  ok True 1.22e-04 min 3.614 gpuMin 2.985 
+pf    ok True 1.22e-04 min 3.595 gpuMin 2.968 
+off   ok True 1.22e-04 min 3.622 gpuMin 2.986 
+main  ok True 1.22e-04 min 3.632 gpuMin 2.987 
+pf    ok True 1.22e-04 min 3.599 gpuMin 2.967 
+off   ok True 1.22e-04 min 3.615 gpuMin 2.985 

@@ -70,6 +70,50 @@ public sealed class HazardOrderTests
         }
     }
 
+    /// <summary>
+    /// A detached launch without buffer accesses (an L2 weight prefetch, #568) is ordered after the launches it starts after, whichever of
+    /// them run, and nothing is ordered after it: reordering does not pull it ahead of them, its graph edges come from the marked launches
+    /// only, and no later launch waits for it.
+    /// </summary>
+    [Fact]
+    public void DetachedLaunchesFollowTheirMarksAndBlockNothing()
+    {
+        var buffers = Enumerable.Range(0, 5).Select(i => new BufferDecl { Id = i, Kind = BufferKind.Activations, Name = $"b{i}", Bytes = 4096 }).ToArray();
+        var variant = new KernelVariant(_ => true, new Sharplight.Shaders.CompiledKernel("k", "main", Sharplight.Shaders.ShaderTarget.Ptx, [], "k"),
+            _ => new Grid(1, 1, 1));
+        BufferRange All(int b) => new(buffers[b], 0, 4096);
+        KernelLaunch Launch(string name, int[] reads, int[] writes) => new()
+        {
+            Name = name, Variants = [variant], Args = [], Reads = [.. reads.Select(All)], Writes = [.. writes.Select(All)],
+        };
+
+        var unrelated = Launch("unrelated", [], [4]);
+        var matvec = Launch("matvec", [0], [1]);
+        var gemm = Launch("gemm", [0], [1]);   // the prompt-sized alternative of the matvec (another row condition)
+        var batch = Launch("batch", [1], [2]);
+        var attention = Launch("attention", [2], [3]);
+        var prefetch = new KernelLaunch
+        {
+            Name = "prefetch", Variants = [variant], Args = [], Reads = [], Writes = [], StartsAfter = [matvec, gemm], Detached = true,
+        };
+        var projection = Launch("projection", [3], [0]);
+        List<KernelLaunch> program = [unrelated, matvec, gemm, batch, attention, prefetch, projection];
+        var bindings = new Bindings(new Dictionary<string, long>());
+        foreach (bool reorder in new[] { false, true })
+        {
+            var order = HazardTracker.Order(program, bindings, reorder).Select(o => o.Launch).ToList();
+            Assert.True(order.IndexOf(prefetch) > order.IndexOf(gemm), $"reorder {reorder}: the prefetch runs before its mark");
+            var dependencies = HazardTracker.Dependencies(order);
+            Assert.Equal([order.IndexOf(gemm)], dependencies[order.IndexOf(prefetch)]);
+            Assert.DoesNotContain(dependencies, d => d.Contains(order.IndexOf(prefetch)));
+        }
+
+        // Only the matvec runs (decode rows): the prefetch follows it.
+        List<KernelLaunch> decode = [unrelated, matvec, batch, attention, prefetch, projection];
+        var decodeOrder = HazardTracker.Order(decode, bindings, reorder: true).Select(o => o.Launch).ToList();
+        Assert.Equal([decodeOrder.IndexOf(matvec)], HazardTracker.Dependencies(decodeOrder)[decodeOrder.IndexOf(prefetch)]);
+    }
+
     /// <summary>A random launch list with shared buffers, overlapping ranges and write groups.</summary>
     private static List<KernelLaunch> RandomProgram(int seed, int count, int bufferCount)
     {

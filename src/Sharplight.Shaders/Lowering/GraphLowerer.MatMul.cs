@@ -609,6 +609,7 @@ public sealed partial class GraphLowerer
         }
 
         var plan = PlanMatMul(n, x, w);
+        EmitWeightPrefetch(n, plan);
         var outer = _launchCondition;
         // The split-f16 GEMM applies the epilogue in its store; the f16 tensor-core path in its split-K reduction (the bias / residual of
         // projections at 9-256 rows, whose grids split K), the group's own launch covering the other row counts.

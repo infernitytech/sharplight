@@ -31,6 +31,7 @@ public sealed class HfSupportTests : IDisposable
     [InlineData("mimo_v2", SupportLevel.Supported)]
     [InlineData("llava_onevision2", SupportLevel.Supported)]
     [InlineData("paligemma", SupportLevel.Supported)]
+    [InlineData("got_ocr2", SupportLevel.Supported)]
     [InlineData("colpali", SupportLevel.Supported)]
     [InlineData("colqwen2", SupportLevel.Supported)]
     [InlineData("inkling_mm_model", SupportLevel.Supported)]
