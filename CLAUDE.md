@@ -1098,6 +1098,11 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   never write a segment input. `IComputeDevice.SharedSegmentIoCopies` = copies of the plan a device keeps (0 = none, Vulkan 2 with staging).
   `PlacementPlanner` counts I/O, activations (`SegmentMemoryEstimator`, live bytes x 2.5) and streamed banks against `--gpu-mem`; the driver's
   context and kernel code (0.8-1.1 GiB on CUDA) come on top.
+  Out-of-memory retries (#585, `CompiledModel.Compile`): the next placement keeps free the failed plan's `PlacementPlan.HeadroomPerSlot` (room it
+  thought it left, less the available-memory drop still visible after freeing the attempt) plus what the rest lacked (`MemoryShortfall`, which
+  skips weights the compiled segments or other models already hold). Keeping only the lack free re-placed the same groups (Hy4-flash CUDA: 744 MiB
+  headroom, ~0.66 GiB of kernel code growth, three identical failures); counting a shared 34 GiB weight twice put 32 of 79 GiB on Vulkan.
+  `PlacementRetryTests` simulate it with byte-counting devices; `SHARPLIGHT_LOAD_TIMING=1` prints lack, headroom and the new reserve.
 - Weight splitting (#747, #758): devices without sparse binding report `IComputeDevice.LargestWeightBuffer` (Vulkan: the largest allocation;
   profiles: `max_memory_allocation` when `sparse_binding` is False; Metal: `maxBufferLength`), and `CompiledModel` rewrites larger `MatMul` /
   `Gather` / `MatMulId` (by experts) / `CodebookMatMul` / one-group convolution weights into row pieces before planning (`WeightSplitting`,
