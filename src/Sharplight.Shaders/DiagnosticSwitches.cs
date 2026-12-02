@@ -495,6 +495,15 @@ internal static class DiagnosticSwitches
     /// </summary>
     public static int NativeAttention { get; } = Read("SHARPLIGHT_NATIVE_ATTN") is { } v ? int.Parse(v, CultureInfo.InvariantCulture) : 1;
 
+    /// <summary>
+    /// <c>SHARPLIGHT_CUDA_WEIGHT_PREFETCH</c> (#568): <c>0</c> turns the detached L2 prefetch of a decode matvec's weight after decode
+    /// attention off; <c>n</c> (KiB) replaces the bytes it prefetches. Unset: on, with the lowering's byte budget.
+    /// </summary>
+    public static long? WeightPrefetchKiB { get; } = long.TryParse(Read("SHARPLIGHT_CUDA_WEIGHT_PREFETCH"), out long kib) ? kib : null;
+
+    /// <summary><c>SHARPLIGHT_CUDA_WEIGHT_PREFETCH_BLOCKS=n</c>: blocks of the detached weight prefetch (default 1; more compete with the matvec's own reads, §261.1).</summary>
+    public static int? WeightPrefetchBlocks { get; } = int.TryParse(Read("SHARPLIGHT_CUDA_WEIGHT_PREFETCH_BLOCKS"), out int blocks) ? blocks : null;
+
     /// <summary><c>SHARPLIGHT_NATIVE_DECODE=0</c>: split-K decode attention stays on the generated <c>decode</c> kernel instead of <c>attn_decode_native.cu</c>.</summary>
     public static bool NativeDecodeAttention { get; } = IsNotZero("SHARPLIGHT_NATIVE_DECODE");
 

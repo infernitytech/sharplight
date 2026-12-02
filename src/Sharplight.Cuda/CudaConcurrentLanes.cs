@@ -14,9 +14,10 @@ internal sealed unsafe class CudaConcurrentLanes : IDisposable
     /// <summary>Side streams; the batch's first launch stays on the main stream.</summary>
     public const int LaneCount = 3;
 
-    private readonly nint[] _streams = new nint[LaneCount];
-    private readonly nint[] _done = new nint[LaneCount];
-    private readonly bool[] _used = new bool[LaneCount];
+    // The side lanes, then the detached lane (DetachedStream).
+    private readonly nint[] _streams = new nint[LaneCount + 1];
+    private readonly nint[] _done = new nint[LaneCount + 1];
+    private readonly bool[] _used = new bool[LaneCount + 1];
     /// <summary>Events marking launches that launches on other streams wait for (<see cref="Edge"/>), kept for the next captures.</summary>
     private readonly List<nint> _edges = [];
     private nint _fork;
@@ -30,7 +31,7 @@ internal sealed unsafe class CudaConcurrentLanes : IDisposable
             nint fork;
             CudaApi.Check(CudaApi.cuEventCreate(&fork, CudaApi.EventDisableTiming), "cuEventCreate");
             _fork = fork;
-            for (int i = 0; i < LaneCount; i++)
+            for (int i = 0; i <= LaneCount; i++)
             {
                 nint stream;
                 nint done;
@@ -67,10 +68,26 @@ internal sealed unsafe class CudaConcurrentLanes : IDisposable
         return _streams[lane];
     }
 
-    /// <summary>Makes <paramref name="main"/> wait for every lane used since the fork.</summary>
+    /// <summary>
+    /// The stream of detached launches (<see cref="Sharplight.Shaders.Lowering.KernelLaunch.Detached"/>, #568): no other launch is put on it, so
+    /// nothing queues behind a detached launch, and only <see cref="Join"/> at the end of the step waits for it. Each detached launch waits
+    /// for the launch it starts after through an <see cref="Edge"/> event.
+    /// </summary>
+    public nint DetachedStream()
+    {
+        if (!_used[LaneCount])
+        {
+            CudaApi.Check(CudaApi.cuStreamWaitEvent(_streams[LaneCount], _fork, 0), "cuStreamWaitEvent");
+            _used[LaneCount] = true;
+        }
+
+        return _streams[LaneCount];
+    }
+
+    /// <summary>Makes <paramref name="main"/> wait for every lane used since the fork (the detached lane included).</summary>
     public void Join(nint main)
     {
-        for (int lane = 0; lane < LaneCount; lane++)
+        for (int lane = 0; lane <= LaneCount; lane++)
         {
             if (_used[lane])
             {
@@ -106,7 +123,7 @@ internal sealed unsafe class CudaConcurrentLanes : IDisposable
         }
 
         _edges.Clear();
-        for (int i = 0; i < LaneCount; i++)
+        for (int i = 0; i <= LaneCount; i++)
         {
             if (_done[i] != 0)
             {

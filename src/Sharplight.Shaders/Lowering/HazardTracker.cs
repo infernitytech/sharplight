@@ -11,10 +11,19 @@ internal sealed class HazardTracker
 
     private readonly List<(BufferRange Range, object? Group)> _pendingWrites = [];
     private readonly List<BufferRange> _pendingReads = [];
+    private readonly List<KernelLaunch> _pendingLaunches = [];
 
     /// <summary>True when <paramref name="launch"/> conflicts with a launch recorded since the last barrier.</summary>
     public bool Conflicts(KernelLaunch launch)
     {
+        for (int a = 0; a < launch.StartsAfter.Count; a++)
+        {
+            if (_pendingLaunches.Contains(launch.StartsAfter[a]))
+            {
+                return true;
+            }
+        }
+
         // Indexed loops: LINQ over the access lists allocates closures and enumerators per check.
         for (int r = 0; r < launch.Reads.Count; r++)
         {
@@ -56,6 +65,7 @@ internal sealed class HazardTracker
     {
         _pendingWrites.Clear();
         _pendingReads.Clear();
+        _pendingLaunches.Clear();
     }
 
     /// <summary>Records the accesses of <paramref name="launch"/> as pending.</summary>
@@ -63,6 +73,7 @@ internal sealed class HazardTracker
     {
         _pendingWrites.AddRange(launch.Writes.Select(w => (w, launch.WriteGroup)));
         _pendingReads.AddRange(launch.Reads);
+        _pendingLaunches.Add(launch);
     }
 
     /// <summary>

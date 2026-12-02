@@ -1,0 +1,235 @@
+using System.Text.Json;
+using Sharplight.Architectures;
+using Sharplight.Imaging;
+using Sharplight.Runtime;
+using Sharplight.Tasks;
+
+namespace Sharplight.Vision.Tests;
+
+/// <summary>
+/// PaddleOCR PP-OCRv5 (#725) against transformers' native <c>pp_ocrv5_*</c> models: <c>tools/paddleocr-reference.py &lt;det&gt; &lt;rec&gt; ~/models/vision/ppocr-refs</c>
+/// (68a2a82ba96a: venv <c>~/venvs/internvl</c>, transformers 5.24 + torchvision + opencv) writes the synthetic page (640 x 448, so the detector's resize is the
+/// identity), two text lines at the recognizer's sizes, the detector's probability map and boxes, the recognizer's CTC ids per step and the model card's
+/// pipeline result. Checkpoints in <c>~/models/vision/PP-OCRv5_{mobile,server}_{det,rec}_safetensors</c>; skipped when absent.
+/// </summary>
+public class PaddleOcrTests
+{
+    private static readonly string Home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+    private static readonly string Refs = Path.Combine(Home, "models/vision/ppocr-refs");
+
+    private static string Model(string name) => Path.Combine(Home, "models/vision", name);
+
+    private static bool Available(string name) => Directory.Exists(Model(name)) && File.Exists(Path.Combine(Refs, name + ".json"));
+
+    private static JsonElement Reference(string name) => JsonDocument.Parse(File.ReadAllText(Path.Combine(Refs, name + ".json"))).RootElement;
+
+    private static IEnumerable<(string Name, DeviceSlot Slot)> Backends()
+    {
+        yield return ("cpu", Env.Cpu());
+        if (Env.Vulkan() is { } gpu)
+        {
+            yield return ("gpu", gpu);
+        }
+    }
+
+    [Fact]
+    public void CtcDecodingMergesRepeatsAndDropsBlanks()
+    {
+        string[] characters = ["blank", "a", "b"];
+        float[] logits =
+        [
+            0, 5, 0, // a
+            0, 5, 0, // a (repeat)
+            5, 0, 0, // blank
+            0, 5, 0, // a again
+            0, 0, 5, // b
+        ];
+        var (text, score) = PaddleOcrRecognizerClient.CtcDecode(logits, 5, 3, characters);
+        Assert.Equal("aab", text);
+        Assert.InRange(score, 0.98f, 1f);
+    }
+
+    [Fact]
+    public void SizesFollowPaddleOcr()
+    {
+        // limit_type "min" 64: a 640 x 448 page keeps its size, a small image grows to 64 on its short side, rounded to 32.
+        Assert.Equal((640, 448), PaddleOcrRecognizerClient.DetectorSize(640, 448, 64, "min", 4000));
+        Assert.Equal((160, 64), PaddleOcrRecognizerClient.DetectorSize(100, 40, 64, "min", 4000));
+        Assert.Equal((4000, 1984), PaddleOcrRecognizerClient.DetectorSize(8000, 4000, 64, "min", 4000));
+        // Recognizer widths as transformers' get_target_size: short lines keep ceil(48 r) (then padded to 320), long ones floor(48 r).
+        Assert.Equal(160, PaddleOcrRecognizerClient.TargetWidth(100, 30, 48, 320, 3200));
+        Assert.Equal(640, PaddleOcrRecognizerClient.TargetWidth(640, 48, 48, 320, 3200));
+        Assert.Equal(1066, PaddleOcrRecognizerClient.TargetWidth(1000, 45, 48, 320, 3200));
+        Assert.Equal(3200, PaddleOcrRecognizerClient.TargetWidth(9000, 45, 48, 320, 3200));
+        Assert.Equal(320, PaddleOcrRecognizerClient.GraphWidth(160, 320, 3200));
+        Assert.Equal(1120, PaddleOcrRecognizerClient.GraphWidth(1066, 320, 3200));
+    }
+
+    [Theory]
+    [InlineData("PP-OCRv5_mobile_rec_safetensors")]
+    [InlineData("PP-OCRv5_server_rec_safetensors")]
+    public async Task RecognizerMatchesTransformers(string name)
+    {
+        if (!Available(name))
+        {
+            return;
+        }
+
+        var reference = Reference(name);
+        foreach (var (backend, slot) in Backends())
+        {
+            using var model = TaskModel.Load(TestHost.Loader, new TaskLoadOptions { ModelPath = Model(name), Devices = [slot] });
+            foreach (var line in reference.EnumerateObject())
+            {
+                int width = int.Parse(line.Name, System.Globalization.CultureInfo.InvariantCulture);
+                var image = PngCodec.Read(Path.Combine(Refs, $"sharplight-line-{width}.png"));
+                var dimensions = new Dictionary<string, long> { [PpOcrAdapter.RecognizeWidthDimension] = width };
+                using var compiled = model.CompileComponent(PpOcrAdapter.RecognizerRole, PpOcrAdapter.RecognizeGraph, null, dimensions);
+                var config = model.Description.Component(PpOcrAdapter.RecognizerRole).Config;
+                var processor = new ImageProcessor(ImageProcessorConfig.FromJson(config[ImageProcessor.ComponentKey]) with { Width = width, Height = 48 });
+                compiled.SetInput<float>(compiled.Graph.Inputs.First(v => v.Input!.Name == "pixels"), processor.Process(image).Planes.Span);
+                compiled.Run(new RunParameters());
+                var shape = compiled.Graph.Outputs[PpOcrAdapter.LogitsOutput].Shape;
+                int steps = (int)shape[0].Fixed;
+                int classes = (int)shape[1].Fixed;
+                var logits = new float[steps * classes];
+                compiled.GetOutput<float>(PpOcrAdapter.LogitsOutput, logits);
+                int[] ids = [.. line.Value.GetProperty("ids").EnumerateArray().Select(v => v.GetInt32())];
+                float[] probabilities = [.. line.Value.GetProperty("probabilities").EnumerateArray().Select(v => v.GetSingle())];
+                Assert.Equal(ids.Length, steps);
+                int mismatched = 0;
+                double worst = 0;
+                for (int t = 0; t < steps; t++)
+                {
+                    var row = logits.AsSpan(t * classes, classes);
+                    int best = 0;
+                    for (int i = 1; i < classes; i++)
+                    {
+                        best = row[i] > row[best] ? i : best;
+                    }
+
+                    double sum = 0;
+                    for (int i = 0; i < classes; i++)
+                    {
+                        sum += Math.Exp(row[i] - row[best]);
+                    }
+
+                    // Near ties (top probability under 0.5) may flip; elsewhere ids must agree and probabilities closely.
+                    if (best != ids[t])
+                    {
+                        Assert.True(probabilities[t] < 0.5f, $"{name} {backend} width {width} step {t}: {best} vs {ids[t]} (p {probabilities[t]})");
+                        mismatched++;
+                        continue;
+                    }
+
+                    worst = Math.Max(worst, Math.Abs((1 / sum) - probabilities[t]));
+                }
+
+                Assert.True(mismatched <= 1, $"{name} {backend} width {width}: {mismatched} steps differ");
+                Assert.True(worst < (backend == "cpu" ? 2e-3 : 2e-2), $"{name} {backend} width {width}: probability off by {worst}");
+
+                using var client = new TaskClientProvider([.. Env.TaskFactories()]).Create<ITextRecognizer>(model);
+                var result = await client.RecognizeAsync(image, cancellationToken: TestContext.Current.CancellationToken);
+                Assert.Equal(line.Value.GetProperty("text").GetString(), result.Text);
+                Assert.Null(result.Regions[0].Box);
+                Assert.InRange(result.Regions[0].Confidence!.Value, line.Value.GetProperty("score").GetSingle() - 0.02f, line.Value.GetProperty("score").GetSingle() + 0.02f);
+            }
+        }
+    }
+
+    [Fact]
+    public async Task MobilePageMatchesTransformers()
+    {
+        const string det = "PP-OCRv5_mobile_det_safetensors";
+        const string rec = "PP-OCRv5_mobile_rec_safetensors";
+        if (!Available(det) || !File.Exists(Path.Combine(Refs, $"{det}+{rec}.json")))
+        {
+            return;
+        }
+
+        var detection = Reference(det);
+        var pipeline = Reference($"{det}+{rec}");
+        var page = PngCodec.Read(Path.Combine(Refs, "sharplight-ocr-page.png"));
+        foreach (var (backend, slot) in Backends())
+        {
+            // The recognizer is found beside the detector (the folder name with _rec for _det).
+            using var model = TaskModel.Load(TestHost.Loader, new TaskLoadOptions { ModelPath = Model(det), Devices = [slot] });
+            var dimensions = new Dictionary<string, long> { [PpOcrAdapter.DetectHeightDimension] = page.Height, [PpOcrAdapter.DetectWidthDimension] = page.Width };
+            using (var compiled = model.CompileComponent(PpOcrAdapter.DetectorRole, PpOcrAdapter.DetectGraph, null, dimensions))
+            {
+                var config = model.Description.Component(PpOcrAdapter.DetectorRole).Config;
+                var processor = new ImageProcessor(ImageProcessorConfig.FromJson(config[ImageProcessor.ComponentKey]) with { Width = page.Width, Height = page.Height });
+                compiled.SetInput<float>(compiled.Graph.Inputs.First(v => v.Input!.Name == "pixels"), processor.Process(page).Planes.Span);
+                compiled.Run(new RunParameters());
+                var map = new float[page.Width * page.Height];
+                compiled.GetOutput<float>(PpOcrAdapter.ProbabilitiesOutput, map);
+                int stride = detection.GetProperty("stride").GetInt32();
+                double worst = 0;
+                int y = 0;
+                foreach (var row in detection.GetProperty("probabilities").EnumerateArray())
+                {
+                    int x = 0;
+                    foreach (var value in row.EnumerateArray())
+                    {
+                        worst = Math.Max(worst, Math.Abs(map[(y * stride * page.Width) + (x * stride)] - value.GetSingle()));
+                        x++;
+                    }
+
+                    y++;
+                }
+
+                Assert.True(worst < (backend == "cpu" ? 2e-3 : 2e-2), $"{backend}: probability map off by {worst}");
+                var boxes = TextDetectionPostProcessing.Boxes(map, page.Width, page.Height, page.Width, page.Height);
+                var expected = detection.GetProperty("boxes").EnumerateArray().Select(Quad).ToList();
+                Assert.Equal(expected.Count, boxes.Count);
+                foreach (var box in boxes)
+                {
+                    var corners = box.Corners.Select(p => (p.X, p.Y)).ToArray();
+                    Assert.Contains(expected, e => e.Zip(corners).All(pair => Math.Abs(pair.First.X - pair.Second.X) <= 1 && Math.Abs(pair.First.Y - pair.Second.Y) <= 1));
+                }
+            }
+
+            using var client = new TaskClientProvider([.. Env.TaskFactories()]).Create<ITextRecognizer>(model);
+            var result = await client.RecognizeAsync(page, cancellationToken: TestContext.Current.CancellationToken);
+            var texts = pipeline.GetProperty("texts").EnumerateArray().Select(t => t.GetString()!).ToList();
+            Assert.Equal(texts.Order(StringComparer.Ordinal), result.Regions.Select(r => r.Text).Order(StringComparer.Ordinal));
+            // Reading order: top to bottom.
+            Assert.Equal("Sharplight reads text", result.Regions[0].Text);
+            Assert.Equal("Rotated 42 line", result.Regions[^1].Text);
+            Assert.All(result.Regions, r => Assert.NotNull(r.Box));
+        }
+    }
+
+    /// <summary>The pair saved as one <c>.slm</c> (detector and recognizer merged) still reads the page: its graphs are rebuilt per size from the package.</summary>
+    [Fact]
+    public async Task MobilePageFromPackage()
+    {
+        const string det = "PP-OCRv5_mobile_det_safetensors";
+        const string rec = "PP-OCRv5_mobile_rec_safetensors";
+        if (!Available(det) || !File.Exists(Path.Combine(Refs, $"{det}+{rec}.json")))
+        {
+            return;
+        }
+
+        string scratch = Path.Combine(Path.GetTempPath(), "sl-ppocr-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(scratch);
+        try
+        {
+            string path = Path.Combine(scratch, "model.slm");
+            TestHost.Converter.Convert(Model(det), path);
+            using var model = TaskModel.Load(TestHost.Loader, new TaskLoadOptions { ModelPath = path, Devices = [Env.Cpu()] });
+            using var client = new TaskClientProvider([.. Env.TaskFactories()]).Create<ITextRecognizer>(model);
+            var page = PngCodec.Read(Path.Combine(Refs, "sharplight-ocr-page.png"));
+            var result = await client.RecognizeAsync(page, cancellationToken: TestContext.Current.CancellationToken);
+            var texts = Reference($"{det}+{rec}").GetProperty("texts").EnumerateArray().Select(t => t.GetString()!);
+            Assert.Equal(texts.Order(StringComparer.Ordinal), result.Regions.Select(r => r.Text).Order(StringComparer.Ordinal));
+        }
+        finally
+        {
+            Directory.Delete(scratch, recursive: true);
+        }
+    }
+
+    private static (float X, float Y)[] Quad(JsonElement box)
+        => [.. box.EnumerateArray().Select(p => (p[0].GetSingle(), p[1].GetSingle()))];
+}

@@ -12,6 +12,11 @@
 #   SHARPLIGHT_SMOKE_CONTEXT=8192 SHARPLIGHT_SMOKE_KV_TOKENS=8192   the model's context / KV pool (default 512 / 1024; 2 slots, q8_0)
 #   SHARPLIGHT_SMOKE_NO_PREPARE=1                    skip the prepares that complete: the load compiles (cold load time, #684)
 #   AOT_CODESIGN=<entitlements.plist>|none           macOS: sign the library and the host with the hardened runtime (codesign.sh) first
+#   RID=linux-bionic-arm64|linux-bionic-x64          Android (#708): CC = the NDK's clang for the target (e.g.
+#                                                    aarch64-linux-android24-clang), C_API_EXEC = the command that runs Android programs
+#                                                    here (tools/android-check/bionic-run.sh); the library has no Slang next to it
+#   C_API_HOST=<smoke executable>                    use this build of smoke.c instead of compiling it (a runner without the compiler:
+#                                                    the NDK has no arm64 Linux host tools)
 #
 # Linux needs gcc (CC), clang (or CPP_LINKER=gcc) and zlib; macOS and Windows clang (CC).
 # Plan-fit and a failing load run on a GGUF header fixture of the repository.
@@ -20,6 +25,7 @@ cd "$(dirname "$0")/../.."
 source tools/aot-check/publish.sh
 rid="${RID:-linux-x64}"
 case "$rid" in
+    linux-bionic-*) library=libSharplight.Native.so slang='' host=smoke ;;
     linux-*) library=libSharplight.Native.so slang=libslang-compiler.so host=smoke ;;
     osx-*) library=libSharplight.Native.dylib slang=libslang-compiler.dylib host=smoke ;;
     win-*) library=Sharplight.Native.dll slang=slang-compiler.dll host=smoke.exe ;;
@@ -43,11 +49,25 @@ else
 fi
 lib="$out/lib"
 [[ -f "$lib/$library" ]] || { echo "c-api-check: $lib has no $library" >&2; exit 1; }
-[[ -f "$lib/$slang" ]] || { echo "c-api-check: $lib has no $slang" >&2; exit 1; }
+[[ -z "$slang" || -f "$lib/$slang" ]] || { echo "c-api-check: $lib has no $slang" >&2; exit 1; }
+# A prefix that runs the host (Android: tools/android-check/bionic-run.sh), word-split.
+read -r -a exec_prefix <<< "${C_API_EXEC:-}"
+# A prebuilt Android host (C_API_HOST) has no RUNPATH to this folder: bionic's linker takes LD_LIBRARY_PATH.
+library_path=()
+if [[ "$rid" == linux-bionic-* ]]; then library_path=("LD_LIBRARY_PATH=$lib"); fi
 mkdir "$out/host" "$out/home"
 
 warnings=(-std=c11 -Wall -Wextra -Werror)
+if [[ -n "${C_API_HOST:-}" ]]; then
+    cp "$C_API_HOST" "$out/host/$host"
+    chmod +x "$out/host/$host"
+else
 case "$rid" in
+    linux-bionic-*)
+        # Against the SONAME (-l): bionic's linker matches the exports' version V1.0 by it.
+        [[ -n "${CC:-}" ]] || { echo "c-api-check: set CC to the NDK's clang for $rid" >&2; exit 1; }
+        "$CC" "${warnings[@]}" -pedantic -I"$include" tools/c-api-check/smoke.c -o "$out/host/$host" -L"$lib" -lSharplight.Native \
+            -Wl,-rpath,"$lib" ;;
     linux-*)
         "${CC:-gcc}" "${warnings[@]}" -pedantic -I"$include" tools/c-api-check/smoke.c -o "$out/host/$host" "$lib/$library" \
             -Wl,-rpath,"$lib" -pthread ;;
@@ -59,6 +79,7 @@ case "$rid" in
         "${CC:-clang}" "${warnings[@]}" -D_CRT_SECURE_NO_WARNINGS -I"$(native_path "$include")" tools/c-api-check/smoke.c \
             -o "$(native_path "$out/host/$host")" "$(native_path "$lib/Sharplight.Native.lib")" -lshell32 ;;
 esac
+fi
 
 if [[ "$rid" == osx-* && -n "${AOT_CODESIGN:-}" ]]; then
     entitlements=()
@@ -83,8 +104,8 @@ for device in "${devices[@]}"; do
     (cd "$out/host" && env -u XDG_CONFIG_HOME -u XDG_CACHE_HOME -u XDG_DATA_HOME HOME="$out/home" USERPROFILE="$(native_path "$out/home")" \
         LOCALAPPDATA="$(native_path "$out/home/AppData/Local")" APPDATA="$(native_path "$out/home/AppData/Roaming")" \
         SHARPLIGHT_HOME="$(native_path "$out/env-home")" SHARPLIGHT_COMPILATION_CACHE="$(native_path "$out/env-cache")" \
-        PATH="$lib:$PATH" \
-        "./$host" "$(native_path "$out/störage-$run")" "$(native_path "$header")" ${model_args[@]+"${model_args[@]}"} ${device_args[@]+"${device_args[@]}"} \
+        PATH="$lib:$PATH" ${library_path[@]+"${library_path[@]}"} \
+        ${exec_prefix[@]+"${exec_prefix[@]}"} "./$host" "$(native_path "$out/störage-$run")" "$(native_path "$header")" ${model_args[@]+"${model_args[@]}"} ${device_args[@]+"${device_args[@]}"} \
         > "$out/stdout.txt" 2> "$out/stderr.txt") || { cat "$out/stdout.txt"; cat "$out/stderr.txt" >&2; exit 1; }
     cat "$out/stdout.txt"
     # Drivers may write to stderr on their own (docs/c-api.md); the engine must not.
@@ -95,8 +116,13 @@ for device in "${devices[@]}"; do
         exit 1
     fi
     # The library found its own folder (dladdr / GetModuleHandleExW) and Slang next to it, though the host lies elsewhere.
-    grep -q 'Sharplight library folder: .*; Slang next to it: yes' "$out/stdout.txt" \
-        || { echo "c-api-check: the library did not find Slang next to itself" >&2; exit 1; }
+    if [[ -n "$slang" ]]; then
+        grep -q 'Sharplight library folder: .*; Slang next to it: yes' "$out/stdout.txt" \
+            || { echo "c-api-check: the library did not find Slang next to itself" >&2; exit 1; }
+    else
+        grep -q 'Sharplight library folder: .*; Slang next to it: no' "$out/stdout.txt" \
+            || { echo "c-api-check: the library did not report its folder" >&2; exit 1; }
+    fi
 done
 
 for untouched in "$out/env-home" "$out/env-cache"; do
@@ -112,7 +138,7 @@ fi
 
 # The exports are exactly the functions of the header.
 case "$rid" in
-    linux-*) exports="$(nm -D --defined-only "$lib/$library" | awk '{sub(/@.*/, "", $3); print $3}')" ;;
+    linux-*) exports="$("${NM:-nm}" -D --defined-only "$lib/$library" | awk '{sub(/@.*/, "", $3); print $3}')" ;;
     osx-*) exports="$(nm -gU "$lib/$library" | awk '{print $3}' | sed 's/^_//')" ;;
     win-*)
         if command -v llvm-readobj > /dev/null; then

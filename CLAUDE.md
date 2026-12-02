@@ -99,6 +99,15 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   transformers' processor, including `compute_segments`' id reuse for fused classes); kind stays `image-segmentation-semantic` and `UniversalSegmenterFactory`
   (registered after `SemanticSegmenterFactory`; the provider searches factories last-first) also serves `ISemanticSegmenter` / `IObjectDetector` requests.
   References: `vision-reference.py` on the coco-instance / coco-panoptic folders with the ADE sample PNG (`UniversalSegmenterTests`).
+  PaddleOCR PP-OCRv5 (#725): `pp_ocr_det` / `pp_ocr_rec` (`PpOcrAdapter`; a detector loads only with its recognizer: auxiliary `text-recognizer`, auto-found as the
+  sibling folder with `_rec` for `_det`; `PpOcrPairAdapter` merges both into one source so `DefinitionFor` rebuilds per size work). Graphs are rebuilt per detector input size
+  and recognizer width bucket (`PaddleOcrRecognizerClient`). References `tools/paddleocr-reference.py <det> <rec> ~/models/vision/ppocr-refs` (`~/venvs/internvl` + torchvision +
+  opencv-python-headless); `PaddleOcrTests`, `TextDetectionPostProcessingTests` (fixtures from `tests/Sharplight.Vision.Tests/tools/make_text_detection_fixtures.py`).
+  DPT variants (#724): `dpt-hybrid-midas` / `dpt-dinov2-small-nyu` ship only `pytorch_model.bin` on main; use the Hub bot's safetensors (catalog revisions).
+  `vision-reference.py --size 518` for the DINOv2 DPT heads (it forces `do_resize`: they pad the unresized image in transformers). `tools/make-tiny-dpt-batchnorm.py` writes the fusion batch-norm case; references + tiny model: artifact `models/dpt-variants-refs-issue-724.tar.gz` (into `~/models/vision`).
+  GOT-OCR 2.0 (#726): `GotOcr2HfMapping` = Qwen2 + the SAM stage of `SamTowerGraph` with `sam.encoder` `linear` (projector only, no newline /
+  separator rows), `sam.global_view` `stretch`, `max_tiles` 0; the release has no chat template, the importer writes GotOcr2Processor's prompt.
+  References `tools/got-ocr2-reference.py ~/models/vision/GOT-OCR-2.0-hf` (Mac mini venv `~/venvs/diffusers`, transformers 5.25, ~20 s on the CPU).
 - Time-series models (Sharplight.TimeSeries.Tests, #25): Hub downloads `amazon/chronos-bolt-*` / `amazon/chronos-t5-*` in
   `~/models/timeseries/<name>`, references from `tools/timeseries-reference/reference_chronos.py <name>...` (venv with torch CPU +
   chronos-forecasting; writes `~/models/timeseries/refs/<name>.json`). fedora-ws has the four chronos-bolt sizes, all five chronos-t5 sizes (tiny/mini/base #119), refs for all of them and the
@@ -610,7 +619,16 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   the working set (#801). `MetalDevice.CommandBufferFailure` (test hook) fails a real execution's command buffers; never fault the shared GPU in a test.
 - Android (#32, docs/android.md): `OperatingSystem.IsLinux()` is false on Android; code reading `/proc` / `/sys` or calling Linux
   syscalls must test `CpuTopology.HasLinuxKernel` (or `IsLinux() || IsAndroid()`). On Arm64 big.LITTLE hosts the CPU default thread count is
-  the performance cores (`CpuTopology.PerformanceCpus`, `CpuParallel.DefaultThreads`). No Android build or device run exists yet.
+  the performance cores (`CpuTopology.PerformanceCpus`, `CpuParallel.DefaultThreads`). No device run exists yet.
+  Android build (#708, docs/android.md "Build", `.github/workflows/android.yml`): the C API as NativeAOT `linux-bionic-arm64|x64`
+  (`RID=linux-bionic-arm64` with tools/aot-check/publish.sh and the NDK's llvm bin on PATH; there `IsLinux()` is true, `IsAndroid()` false);
+  .NET for Android apps use the net11.0 packages as is. Never call `SHA256` / `IncrementalHash` in engine libraries: bionic NativeAOT has no
+  OpenSSL and the first hash aborts the process; use `Sharplight.Runtime.Sha256` (managed there). Locally, bionic programs run in Android's user
+  space through `tools/android-check/bionic-run.sh` (termux-docker via podman; arm64 with `BIONIC_QEMU` / `BIONIC_ROOTFS`); fedora-blackwell has the
+  SDK / NDK r27d in `~/Android/Sdk` and the android workload, but its emulator (37.1) segfaults on the 7.1 kernel.
+  Sample app (#709, docs/android.md "Sample app"): `samples/android/Sharplight.AndroidSample` (net11.0-android, not in the slnx: needs the android
+  workload); android.yml builds the APK and runs its logcat self-test on the emulator (`tools/android-check/sample-app.sh`). bartowski's SmolLM2-135M-Instruct
+  GGUF (the C API smoke model) is no chat model (repeats ChatML prompts, in llama.cpp too): chat samples use unsloth's file.
   Vulkan mobile (#710, docs/android.md "Vulkan mobile profiles"): `vulkan:android-*` known profiles (`VulkanMobileProfiles`), `AndroidProfileTests`
   checks every kernel's SPIR-V against them without a device; a new kernel must fit 16 KiB of shared memory / 512 threads where the profile says so
   and declare no `Float16` without the fp16 feature (allowlist `KnownFloat16Kernels`, #746). Driver bugs go into `VulkanDriverWorkarounds.All`, not into lowering vendor checks.
@@ -703,7 +721,7 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   adds experiment macros to the 2-8-row buckets.
 - CUDA int8 prompt GEMMs (`native_gemm_int8`, set for compute capability 8.9 and 12.x; `gemm_mmq_native.cu`, `GraphLowerer.NativeMmq.cs`;
   #182 / #215, benchmarks §147 / §155): on Ada (`native_gemm_int8_preferred` too) Q4_K / Q5_K / Q6_K / Q8_0 products from 65 rows run on
-  int8 `mma.sync` with q8_1 activations; on Blackwell 12.x Q4_K / Q5_K from 65 rows too (256 before the raw ring, #388 §198; from 96 above 128 SMs, #390 §223; 65 re-checked at 66-96 tokens on 82 SMs and 129-192 rows in 64-row tiles up to 128 SMs, `NativeMmqTailRows`, #461 §282), Q8_0
+  int8 `mma.sync` with q8_1 activations; on Blackwell 12.x Q4_K / Q5_K from 65 rows too (256 before the raw ring, #388 §198; from 96 above 128 SMs, #390 §223; 65 re-checked at 66-96 tokens on 82 SMs, #461 §282), Q8_0
   (matmuls of at least 4096 x 4096) from 128, Q6_K from 1024 (#391 §199; `NativeMmqServes` / `NativeMmqMinRowsFor`) for N ≥ 4096 only
   (#394 §200, `NativeMmqMinColumnsFor`, `SHARPLIGHT_NATIVE_MMQ_Q6K_MIN_N`: narrower Q6_K weights such as attn_v [4096 → 1024] lower as with Q6_K off). Below a format's
   int8 threshold (`MmqMinRowsFor`) its matmuls must lower exactly as with the format off: the dual gate / up writes the down
@@ -729,6 +747,11 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   widest its own split, the others filling the SMs together), so it stays bit-identical to the members' own launches
   (`SHARPLIGHT_NATIVE_MMQ_MULTI=0`; `=own`: the members' own splits, as before #353). It gains little end to end: sibling launches
   already overlap on the concurrent lanes (`SHARPLIGHT_CUDA_CONCURRENT=0` shows the gap).
+  Part-filled token tiles (#612, §298): the last tile of a batch copies only its live activation rows and runs only the A fragments holding
+  them (`MQN_SKIP`; fragments interleave over the two warp rows, `MQN_FROW`; the step loop is instantiated per live fragment count, since a
+  run-time test per fragment cost 40 %), so batches above 64 rows take 128-row tiles throughout (bit-identical; Q4_K_M prefill +15 % at 144,
+  +23-33 % at 66-80 tokens); full tiles compile `MQN_SKIP=0` (`NativeMmqSkip`). gemm_cm2's own tail (Q6_K down projection at 129-256 rows)
+  did not improve with 32 / 64-row tiles (-40 %), deeper K splits (2-5 %) or Q6_K on the int8 GEMM (-9 %).
 - CUDA K-quant decode at 5-8 rows runs the skinny GEMM (`gemm_sk`), not the int-dot matvec (`IntDotMaxRows` 4 via
   `KQuantSkinnyFromFiveRows`, #209, benchmarks §148; `SHARPLIGHT_CUDA_KQ_SKINNY=0|1` forces; since #217 the matvec ties it there on Blackwell, §218.3),
   except on Ada (`native_gemm_int8_preferred`), where the matvec keeps all 8 rows (GPU time -23 to -29 % on 27-31B, #446, §218.4). Since #599 (§276)
@@ -970,8 +993,13 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   #437 (§231, patches in `bench/results/s231/`): on the RTX PRO 4500 these Q4_0 matvecs already run as fast as the same kernel standalone
   (`q4_matvec.cu`); wave-sized persistent grids, multi-wave dependent launches with an L2 prefetch, a Q4_0 repack (aligned 8 / 16-byte code
   loads) and the rotary key written into the present slice were all measured no faster. Don't redo them without a new idea.
-  An L2 prefetch of o_proj's weights during the attention chain (#545, §261, `bench/results/s261/prefetch_chain.cu`) gains at most
-  0.6 % and only from a side launch nothing joins until later; joined at the next barrier, as today's lanes do, it costs 1-8 %. Not built.
+  An L2 prefetch of o_proj's weights during the attention chain (#545, §261, `bench/results/s261/prefetch_chain.cu`) gains only from a
+  side launch nothing joins until later. Built in #568 (§299): `GraphLowerer.WeightPrefetch.cs` emits `weight_prefetch.cu` (2 blocks of bulk
+  L2 prefetches, 2 MiB) for a ≥ 2 MiB weight whose matmul reads an attention's output, as a `KernelLaunch.Detached` launch with
+  `StartsAfter` = every launch writing the query (alternatives per row count; back past an elementwise rotary batch to the q / k / v matvec),
+  rows ≤ 4, CUDA C++ targets with `tensor_copies`. Only `CudaSegment.LaunchWithEdges` runs detached launches (the lanes' own detached stream,
+  joined at the step end); every other path skips them, and nothing may conflict with or depend on one. GPU step -0.3 to -1.1 % on
+  phi-3.5 / Qwen3-8B / Mistral-7B / gemma-3-4b, outputs bit-identical; `SHARPLIGHT_CUDA_WEIGHT_PREFETCH=0` off (`=n` KiB, `_BLOCKS=n`).
   Arena placement (#589, §271): `ActivationAllocator` keeps scratch (`Temp`) and values off bytes freed in the last 2 dependency levels where
   other free memory fits (scratch also in the free top below the high water), so a new writer does not wait for an unrelated launch's last read
   (WAR) and split its hazard batch; a placement change elsewhere (#574) can shift every later one. `SHARPLIGHT_ARENA_FRESH_LEVELS=0` = plain first

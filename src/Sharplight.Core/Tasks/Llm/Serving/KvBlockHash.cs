@@ -1,6 +1,6 @@
 using System.Buffers.Binary;
-using System.Security.Cryptography;
 using System.Text;
+using Sharplight.Runtime;
 
 namespace Sharplight.Llm.Serving;
 
@@ -20,7 +20,7 @@ internal static class KvBlockHash
         var sb = new StringBuilder(Version);
         Append(sb, partition);
         Append(sb, salt);
-        return Truncate(SHA256.HashData(Encoding.UTF8.GetBytes(sb.ToString())));
+        return Truncate(Sha256.HashData(Encoding.UTF8.GetBytes(sb.ToString())));
 
         static void Append(StringBuilder sb, string? s)
         {
@@ -66,7 +66,7 @@ internal static class KvBlockHash
         }
 
         Span<byte> hash = stackalloc byte[32];
-        SHA256.HashData(buf, hash);
+        Sha256.HashData(buf, hash);
         return Truncate(hash);
     }
 

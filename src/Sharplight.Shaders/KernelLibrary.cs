@@ -1,7 +1,7 @@
 using System.Collections.Concurrent;
-using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
+using Sharplight.Runtime;
 using Sharplight.Storage;
 
 namespace Sharplight.Shaders;
@@ -50,7 +50,7 @@ internal static partial class KernelLibrary
     /// <summary><see cref="Digest"/> of a library file, computed once per process.</summary>
     public static string FileDigest(string file) => ClosureHash(file);
 
-    private static string HashText(string text) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text)))[..16].ToLowerInvariant();
+    private static string HashText(string text) => Convert.ToHexString(Sha256.HashData(Encoding.UTF8.GetBytes(text)))[..16].ToLowerInvariant();
 
     [GeneratedRegex(@"^\s*#\s*include\s+""([^""]+)""", RegexOptions.Multiline)]
     private static partial Regex IncludeDirective();
@@ -88,7 +88,7 @@ internal static partial class KernelLibrary
             s.CopyTo(ms);
             files[res[Prefix.Length..]] = ms.ToArray();
         }
-        using var sha = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        using var sha = Sha256.Create();
         foreach (var (k, v) in files)
         {
             sha.AppendData(Encoding.UTF8.GetBytes(k));

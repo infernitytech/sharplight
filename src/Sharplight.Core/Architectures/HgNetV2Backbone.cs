@@ -18,20 +18,21 @@ internal static class HgNetV2Backbone
     /// <param name="o">The stage tables.</param>
     public static Value[] Build(GraphBuilder b, Value image, string prefix, HgNetV2Options o)
     {
-        var embedding = Conv(b, image, prefix + "stem.stem1", 2, 3, 1, true);
+        var stem = o.StemStrides ?? [(2, 2), (1, 1), (1, 1), (2, 2), (1, 1)];
+        var embedding = Conv(b, image, prefix + "stem.stem1", stem[0], 3, 1, true);
         embedding = PadEnd(b, embedding);
-        var half = Conv(b, embedding, prefix + "stem.stem2a", 1, 2, 1, true);
-        half = Conv(b, PadEnd(b, half), prefix + "stem.stem2b", 1, 2, 1, true);
+        var half = Conv(b, embedding, prefix + "stem.stem2a", stem[1], 2, 1, true);
+        half = Conv(b, PadEnd(b, half), prefix + "stem.stem2b", stem[2], 2, 1, true);
         var pooled = b.Emit1("Pool", [embedding], Attributes.From(("mode", "max"), ("kernel", new long[] { 2, 2 }), ("strides", new long[] { 1, 1 })));
-        var x = Conv(b, b.Concat(1, pooled, half), prefix + "stem.stem3", 2, 3, 1, true);
-        x = Conv(b, x, prefix + "stem.stem4", 1, 1, 1, true);
+        var x = Conv(b, b.Concat(1, pooled, half), prefix + "stem.stem3", stem[3], 3, 1, true);
+        x = Conv(b, x, prefix + "stem.stem4", stem[4], 1, 1, true);
         var outputs = new Value[o.InChannels.Length];
         for (int s = 0; s < outputs.Length; s++)
         {
             string stage = $"{prefix}stages.{s}.";
             if (o.Downsample[s])
             {
-                x = Conv(b, x, stage + "down", 2, 3, o.InChannels[s], false);
+                x = Conv(b, x, stage + "down", o.DownsampleStrides?[s] ?? (2, 2), 3, o.InChannels[s], false);
             }
 
             for (int blk = 0; blk < o.Blocks[s]; blk++)
@@ -54,19 +55,19 @@ internal static class HgNetV2Backbone
             string layer = $"{name}layers.{l}";
             if (o.Light[stage])
             {
-                y = Conv(b, y, layer + ".conv1", 1, 1, 1, false);
-                y = Conv(b, y, layer + ".conv2", 1, o.Kernels[stage], o.MidChannels[stage], true);
+                y = Conv(b, y, layer + ".conv1", (1, 1), 1, 1, false);
+                y = Conv(b, y, layer + ".conv2", (1, 1), o.Kernels[stage], o.MidChannels[stage], true);
             }
             else
             {
-                y = Conv(b, y, layer, 1, o.Kernels[stage], 1, true);
+                y = Conv(b, y, layer, (1, 1), o.Kernels[stage], 1, true);
             }
 
             pieces.Add(y);
         }
 
-        var aggregated = Conv(b, b.Concat(1, [.. pieces]), name + "agg.0", 1, 1, 1, true);
-        aggregated = Conv(b, aggregated, name + "agg.1", 1, 1, 1, true);
+        var aggregated = Conv(b, b.Concat(1, [.. pieces]), name + "agg.0", (1, 1), 1, 1, true);
+        aggregated = Conv(b, aggregated, name + "agg.1", (1, 1), 1, 1, true);
         return block > 0 ? b.Add(aggregated, x) : aggregated;
     }
 
@@ -75,11 +76,11 @@ internal static class HgNetV2Backbone
         => b.Emit1("Pad", [x], Attributes.From(("pads", new long[] { 0, 0, 0, 0, 0, 0, 1, 1 }), ("mode", "constant"), ("value", 0f)));
 
     // A convolution with a folded bias; the padding is (kernel - 1) / 2 as in the reference.
-    private static Value Conv(GraphBuilder b, Value x, string name, int stride, int kernel, int groups, bool relu)
+    private static Value Conv(GraphBuilder b, Value x, string name, (int H, int W) stride, int kernel, int groups, bool relu)
     {
         int pad = (kernel - 1) / 2;
         var y = b.Emit1("Conv", [x, b.Weight(name + ".weight"), b.Weight(name + ".bias")],
-            Attributes.From(("strides", new long[] { stride, stride }), ("pads", new long[] { pad, pad, pad, pad }), ("groups", (long)groups)));
+            Attributes.From(("strides", new long[] { stride.H, stride.W }), ("pads", new long[] { pad, pad, pad, pad }), ("groups", (long)groups)));
         return relu ? b.Unary("Relu", y) : y;
     }
 }

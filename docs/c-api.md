@@ -47,6 +47,10 @@ Every runtime is built, packaged and tested on its own runner by `.github/workfl
 | `win-x64` | windows-latest | Vulkan, CPU | CPU |
 | `win-arm64` | windows-11-arm | Vulkan, CPU | CPU |
 
+Android (`linux-bionic-arm64`, `linux-bionic-x64`; CPU, the library alone without Slang) is built and checked by
+`.github/workflows/android.yml` (#708, [android.md](android.md) "Build"), so far as workflow artifacts `android-<rid>` only (release assets
+and NuGet: #799).
+
 The Linux builds link against an older sysroot than the runner's (below, #697). Each build is shipped two ways, with the same files:
 
 - **Release assets** (GitHub release `v<version>`, release branches only): `sharplight-c-<version>-<rid>.tar.gz` (`.zip` on Windows)
