@@ -5816,8 +5816,8 @@ HF `deberta-v2` (DeBERTa-v2 / v3 and their fine-tunes) imports into the canonica
   `conv_norm`, keys `encoder.conv.kernel_size` / `encoder.conv.activation`. The encoder builds it after layer 0 from K gathers of the
   embedding rows at offsets −pad .. +pad within each packed sequence (rows outside it zeroed: the zero padding at a sequence's ends), one
   [T, H·K] matmul. Odd kernels with `conv_groups` 1 only (every published checkpoint).
-- **Not supported**: attention_head_size ≠ hidden / heads; even `conv_kernel_size` or `conv_groups` > 1. GLiNER (span / token heads on
-  DeBERTa-v3 backbones) is #771. microsoft/deberta-v2-xlarge's legacy (non-zip) `pytorch_model.bin` of 1.7 GB trips the 1 GiB pickle
+- **Not supported**: attention_head_size ≠ hidden / heads; even `conv_kernel_size` or `conv_groups` > 1. GLiNER (span heads on
+  DeBERTa-v3 backbones) is section 44. microsoft/deberta-v2-xlarge's legacy (non-zip) `pytorch_model.bin` of 1.7 GB trips the 1 GiB pickle
   limit (#772): convert it to safetensors (`torch.load` + `safetensors.torch.save_file`) until then.
 
 Verification (`DebertaTests`, references from `tests/Sharplight.Embeddings.Tests/Fixtures/make_deberta_reference.py`, transformers 5.24.1;
@@ -6174,3 +6174,44 @@ Korea; there is no catalog entry, and neither weights nor the authors' code are 
   `=1` runs it for every model.
 - **Open**: Hunyuan3D-2mv and 2.1 (#457), the 2mini-fast / 2.0-turbo / 2.0-fast folders (same code, not run), the stand-alone turbo VAEs and FlashVDM's
   top-k decoding, texture painting.
+
+## 44. GLiNER zero-shot entity extraction (2026-12-02, issue #771)
+
+GLiNER models (the `gliner` package's span models: urchade/gliner_small-v2.1, -medium, -large, gliner_multi-v2.1 and fine-tunes with span mode
+`markerV0`) import with `GlinerImporter` (Import.HuggingFace, registered by `AddHuggingFaceImporter`): a folder with `gliner_config.json` and
+`pytorch_model.bin` / `model.safetensors` and no `config.json`. They become the canonical `encoder` with a head below `gliner.`
+(`GlinerSpanHead`) and the new `extract_entities` graph; the task is `IEntityExtractor` (kind `entity-extraction`, section 39's namespace).
+
+- **Backbone**: `token_rep_layer.bert_layer.model.*` goes through `DebertaV2HfMapping` (section 38) with `encoder_config` from
+  gliner_config.json (newer releases; its `architectures` / `id2label` are dropped) or the backbone's own config.json. The tokenizer is the
+  backbone's (`model_name`, e.g. microsoft/deberta-v3-small, spm.model only) unless the model folder has tokenizer files: the importer looks in
+  the model folder, `model_name` as a local path, a sibling folder named like the repository (`deberta-v3-small` or `microsoft--deberta-v3-small`)
+  and the Hugging Face hub cache. GLiNER's added tokens (`[FLERT]`, `<<ENT>>`, `<<SEP>>`) follow the vocabulary; their ids come from the
+  tokenizer when it has them, else `class_token_index` (+1), else the last two embedding rows (`gliner.entity_token_id`, `gliner.separator_token_id`).
+- **Graph** (`extract_entities`, one sequence per pass): the encoder's final rows, the optional projection to the head width, the rows of every
+  word's first token and of every type (`word_rows` [W], `type_rows` [64], fixed capacity, `WellKnown.ExtractEntitiesGraph`), the optional
+  bidirectional LSTM over the words (two `Lstm` ops, `bias_hh` added to the gates), the markerV0 span representation
+  `out(relu(start(w[i]) ‖ end(w[j])))` of every candidate span (`spans` [N, 2], N = W x max_width less those past the end), the prompt MLP on
+  the types and the dot products → logits [N, 64].
+- **Host** (`EntityExtractorClient`): GLiNER's prompt `[CLS] <<ENT>> type ... <<SEP>> words [SEP]`, every type and word tokenized on its own;
+  words from the whitespace splitter `\w+(?:[-_]\w+)*|\S` with Python's `\w` (letters, numbers, `_`; offsets are UTF-16 indices, GLiNER's
+  are code points); sigmoid scores; `greedy_search` (flat: no overlap; nested: overlap only by nesting; `MultiLabel`). Texts longer than
+  `max_len` words (384) or the token limit are read in consecutive word windows (GLiNER truncates).
+- **HTTP**: `POST /v1/classify/entities` (`model`, `input`, `labels`, `threshold`, `flat_ner`, `multi_label` → `entities`
+  `[{"label", "score", "text", "start", "end"}]`); hosted models need `task: entity-extraction`.
+- **Not supported yet**: token-level models (knowledgator gliner-multitask-*, `span_mode` `token_level`), bi-encoders (`labels_encoder`),
+  `fuse_layers`, post-fusion layers, other subtoken poolings and word splitters, more than one LSTM layer.
+
+Verification (`GlinerTests`, references from `tests/Sharplight.Embeddings.Tests/Fixtures/make_gliner_reference.py`, gliner 0.2.30 on
+transformers 5.22.2; models in `~/models/hf/gliner` with the backbone folders `deberta-v3-small` / `mdeberta-v3-base` beside them). Six
+cases (English, German, an empty result), prompt ids and word rows identical; logits of every candidate span and type, max error relative to the
+largest logit; `predict_entities` at thresholds 0.5 / 0.3, flat and nested: the same spans and labels, scores within 1e-4.
+
+| Model | CPU logits |
+|---|---|
+| tiny random (LSTM, projection 32 → 24, max_width 4; also as `.slm`) | 1.3e-6 |
+| tiny random (`embed_ent_token` false, no LSTM, no projection) | 4.1e-6 |
+| urchade/gliner_small-v2.1 | 1.2e-6 |
+| urchade/gliner_multi-v2.1 (mDeBERTa-v3-base) | 1.5e-5 |
+
+The GPU rows of the tests (Vulkan / `SHARPLIGHT_TEST_PROVIDER=cuda`) were not run (no GPU in the session); see the follow-up issue.

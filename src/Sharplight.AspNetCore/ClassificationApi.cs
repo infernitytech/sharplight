@@ -19,10 +19,13 @@ namespace Sharplight.AspNetCore;
 /// <item><c>POST /v1/classify/tokens</c> (<see cref="ITokenClassifier"/>): <c>{ "model", "input", "aggregation_strategy": "none" | "simple" | "first" |
 /// "average" | "max", "ignore_labels": string[] }</c> returns per text its <c>entities</c> (<c>entity_group</c>, or <c>entity</c> with strategy <c>none</c>,
 /// with <c>score</c>, <c>word</c>, <c>start</c>, <c>end</c>, <c>index</c>).</item>
+/// <item><c>POST /v1/classify/entities</c> (<see cref="IEntityExtractor"/>, zero-shot GLiNER models): <c>{ "model", "input", "labels": string[],
+/// "threshold" (default 0.5), "flat_ner" (default true), "multi_label" }</c> returns per text its <c>entities</c> (<c>label</c>, <c>score</c>,
+/// <c>text</c>, <c>start</c>, <c>end</c>; the <c>gliner</c> package's <c>predict_entities</c> fields).</item>
 /// </list>
 /// Responses are <c>{"object": "list", "model", "data": [{"index", ...}], "usage": {"prompt_tokens", "total_tokens"}}</c>. Classifiers are registered
 /// with <c>services.AddSharplightTextClassifier(...)</c> and its siblings, or come from the server's <c>ModelHost</c> (task kinds
-/// <c>text-classification</c>, <c>zero-shot-classification</c>, <c>token-classification</c>) when <see cref="SharplightServerOptions.ServeHostModels"/> is on;
+/// <c>text-classification</c>, <c>zero-shot-classification</c>, <c>token-classification</c>, <c>entity-extraction</c>) when <see cref="SharplightServerOptions.ServeHostModels"/> is on;
 /// <c>MapSharplightServer</c> maps the endpoints, or call <see cref="MapSharplightClassification"/> directly.
 /// </summary>
 /// <example>
@@ -41,7 +44,7 @@ public static class ClassificationApi
     extension(IEndpointRouteBuilder routes)
     {
         /// <summary>
-        /// Maps <c>/v1/classify</c>, <c>/v1/classify/zero-shot</c> and <c>/v1/classify/tokens</c> for the registered classifiers, and for the host's
+        /// Maps <c>/v1/classify</c>, <c>/v1/classify/zero-shot</c>, <c>/v1/classify/tokens</c> and <c>/v1/classify/entities</c> for the registered classifiers, and for the host's
         /// when the server serves its models (<see cref="SharplightServerOptions.ServeHostModels"/>); a route is skipped when it has neither.
         /// </summary>
         /// <returns>The route builder.</returns>
@@ -63,6 +66,11 @@ public static class ClassificationApi
             if (host || models.TokenClassifiers.Count > 0)
             {
                 routes.MapPost("/v1/classify/tokens", http => Handle(http, () => ClassifyTokens(http, models)));
+            }
+
+            if (host || models.EntityExtractors.Count > 0)
+            {
+                routes.MapPost("/v1/classify/entities", http => Handle(http, () => ExtractEntities(http, models)));
             }
 
             return routes;
@@ -157,23 +165,23 @@ public static class ClassificationApi
         await WriteLabels(http, leased.Name, results);
     }
 
-    private static List<string> CandidateLabels(JsonElement body, int max)
+    private static List<string> CandidateLabels(JsonElement body, int max, string field = "candidate_labels")
     {
-        const string Shape = "'candidate_labels' must be a non-empty array of non-empty strings.";
-        if (body.Get("candidate_labels") is not { ValueKind: JsonValueKind.Array } array)
+        string Shape = $"'{field}' must be a non-empty array of non-empty strings.";
+        if (body.Get(field) is not { ValueKind: JsonValueKind.Array } array)
         {
-            throw ApiException.BadRequest("'candidate_labels' is required. " + Shape, "candidate_labels");
+            throw ApiException.BadRequest($"'{field}' is required. " + Shape, field);
         }
 
         int count = array.GetArrayLength();
         if (count == 0)
         {
-            throw ApiException.BadRequest(Shape, "candidate_labels");
+            throw ApiException.BadRequest(Shape, field);
         }
 
         if (count > max)
         {
-            throw ApiException.BadRequest($"'candidate_labels' has {count} items; at most {max} are accepted.", "candidate_labels");
+            throw ApiException.BadRequest($"'{field}' has {count} items; at most {max} are accepted.", field);
         }
 
         var labels = new List<string>(count);
@@ -181,7 +189,7 @@ public static class ClassificationApi
         {
             if (item.ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(item.GetString()))
             {
-                throw ApiException.BadRequest(Shape, "candidate_labels");
+                throw ApiException.BadRequest(Shape, field);
             }
 
             labels.Add(item.GetString()!);
@@ -256,6 +264,65 @@ public static class ClassificationApi
                     ["start"] = entity.Start,
                     ["end"] = entity.End,
                     ["index"] = entity.TokenIndex,
+                });
+            }
+
+            data.Add((JsonNode)new JsonObject { ["index"] = i, ["entities"] = entities });
+        }
+
+        await HttpJson.WriteAsync(http, List(leased.Name, data, tokens));
+    }
+
+    // ---- /v1/classify/entities -----------------------------------------------------------------------------------------
+
+    private static async Task ExtractEntities(HttpContext http, ClassificationModels models)
+    {
+        using var document = await HttpJson.ReadBodyAsync(http, models.MaxRequestBodyBytes);
+        var body = RequireObject(document);
+        var texts = Texts(body, "input", models.MaxInputs, required: true)!;
+        var labels = CandidateLabels(body, models.MaxCandidateLabels, "labels");
+        var options = new EntityExtractionOptions { Flat = body.Bool("flat_ner") ?? true, MultiLabel = body.Bool("multi_label") ?? false };
+        if (body.Get("threshold") is { } threshold)
+        {
+            if (threshold.ValueKind != JsonValueKind.Number || threshold.GetDouble() is < 0 or > 1)
+            {
+                throw ApiException.BadRequest("'threshold' must be a number from 0 to 1.", "threshold");
+            }
+
+            options = options with { Threshold = (float)threshold.GetDouble() };
+        }
+
+        using var leased = await Pick(http, body.Str("model"), models.EntityExtractors, models.DefaultEntityExtractor, "entity extraction");
+        if (labels.Count > leased.Client.MaxEntityTypes)
+        {
+            throw ApiException.BadRequest($"'labels' has {labels.Count} items; the model takes at most {leased.Client.MaxEntityTypes}.", "labels");
+        }
+
+        IReadOnlyList<EntityExtraction> results;
+        try
+        {
+            results = await leased.Client.ExtractAsync(texts, labels, options, http.RequestAborted);
+        }
+        catch (ArgumentException ex)
+        {
+            throw ApiException.BadRequest(ex.Message, "labels");
+        }
+
+        long tokens = results.Sum(result => (long)result.TokenCount);
+        SharplightRequestFeature.Of(http)?.AddInput(tokens);
+        var data = new JsonArray();
+        for (int i = 0; i < results.Count; i++)
+        {
+            var entities = new JsonArray();
+            foreach (var entity in results[i].Entities)
+            {
+                entities.Add((JsonNode)new JsonObject
+                {
+                    ["label"] = entity.Label,
+                    ["score"] = Finite(entity.Score),
+                    ["text"] = entity.Text,
+                    ["start"] = entity.Start,
+                    ["end"] = entity.End,
                 });
             }
 

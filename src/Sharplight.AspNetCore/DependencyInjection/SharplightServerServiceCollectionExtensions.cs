@@ -171,6 +171,21 @@ public static class SharplightServerServiceCollectionExtensions
             return services;
         }
 
+        /// <summary>Serves <paramref name="extractor"/> on <c>/v1/classify/entities</c> under <paramref name="name"/> (default: its own name).</summary>
+        /// <param name="extractor">The entity extractor; the caller keeps ownership.</param>
+        /// <param name="name">The model name clients request, or <see langword="null"/> for the extractor's name.</param>
+        /// <param name="configure">Adjusts the registered <see cref="ClassificationModels"/> (default model, limits), or <see langword="null"/>.</param>
+        /// <returns>The service collection.</returns>
+        public IServiceCollection AddSharplightEntityExtractor(IEntityExtractor extractor, string? name = null, Action<ClassificationModels>? configure = null)
+        {
+            ArgumentNullException.ThrowIfNull(extractor);
+            var models = services.ClassificationModels();
+            models.EntityExtractors[name ?? extractor.Metadata.ModelName] = extractor;
+            models.DefaultEntityExtractor ??= name ?? extractor.Metadata.ModelName;
+            configure?.Invoke(models);
+            return services;
+        }
+
         /// <summary>Serves <paramref name="recognizer"/> on the audio endpoints under <paramref name="name"/> (default: its own name).</summary>
         /// <param name="recognizer">The recognizer; the caller keeps ownership.</param>
         /// <param name="name">The model name clients pass, or <see langword="null"/> for the recognizer's name.</param>
