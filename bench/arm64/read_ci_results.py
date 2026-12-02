@@ -8,7 +8,10 @@ output when it fails ("velopack" errors, --velopack, #314); check-run annotation
 readable anonymously (job logs, step summaries and artifacts are not). Anonymous API calls are limited to
 60 per hour; set GITHUB_TOKEN to lift that.
 
-usage: read_ci_results.py [--repo infernitytech/sharplight] [--runs 10] [--run RUN_ID] [--tests | --velopack]
+The NativeAOT job `aot` reports each step (model download and its SHA-256, the check on Metal + CPU, the CLI, the library
+validation diagnostics) as an "aot-step <name>" notice with its time or an error with the failure's lines (--aot, #685).
+
+usage: read_ci_results.py [--repo infernitytech/sharplight] [--runs 10] [--run RUN_ID] [--tests | --velopack | --aot]
 """
 
 import argparse
@@ -20,6 +23,7 @@ API = "https://api.github.com"
 BENCH_TITLES = ("cpu-vs-llama.cpp", "cpu-profile", "int-tile", "int-pack", "int-gemm-sweep", "int-dot", "attention", "silu")
 TEST_TITLES = ("xunit-counts", "xunit-failures", "xunit-exit", "xunit-slow", "device-teardown", "kernel-cache", "vulkan-pipelines", "xunit-trace")
 VELOPACK_TITLES = ("velopack",)
+AOT_TITLES = ("aot-step",)
 
 
 def get(path):
@@ -54,12 +58,13 @@ def main():
     parser.add_argument("--run", type=int, help="a specific run id")
     parser.add_argument("--tests", action="store_true", help="test counts and failed tests instead of the CPU benchmark")
     parser.add_argument("--velopack", action="store_true", help="the Studio job's Velopack packaging errors instead of the CPU benchmark")
+    parser.add_argument("--aot", action="store_true", help="the NativeAOT job's step annotations (aot-step) instead of the CPU benchmark")
     args = parser.parse_args()
     if args.run:
         runs = [get(f"/repos/{args.repo}/actions/runs/{args.run}")]
     else:
         runs = get(f"/repos/{args.repo}/actions/workflows/macos.yml/runs?branch=main&per_page={args.runs}")["workflow_runs"]
-    titles = TEST_TITLES if args.tests else VELOPACK_TITLES if args.velopack else BENCH_TITLES
+    titles = TEST_TITLES if args.tests else VELOPACK_TITLES if args.velopack else AOT_TITLES if args.aot else BENCH_TITLES
     for run in runs:
         notes = notes_of_run(args.repo, run, titles)
         if not notes:

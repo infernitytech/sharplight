@@ -527,7 +527,10 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   a verbs adapter with an active port whose `ibv_create_qp` fails (EOPNOTSUPP), and the handshake treats that as no device (#384). Headers/libs without
   root: `apt-get download libibverbs-dev libibverbs1 libnl-3-200 libnl-route-3-200` + `dpkg-deb -x` (then `LD_LIBRARY_PATH`).
 - macOS / Arm64 (docs/macos.md): no Mac or Arm64 machine in the swarm; `.github/workflows/macos.yml` runs on GitHub's `macos-15` and
-  `ubuntu-24.04-arm` runners for main pushes touching `src/Sharplight.{Metal,Vulkan.MoltenVK,Cpu}` and weekly (#31). NEON code paths can
+  `ubuntu-24.04-arm` runners for main pushes touching `src/Sharplight.{Metal,Vulkan.MoltenVK,Cpu}` and weekly (#31). MoltenVK is opt-in (#661):
+  `Sharplight.Vulkan` does not reference it; an executable gets `libMoltenVK.dylib` only with `SharplightBundleMoltenVK=true`
+  (`Directory.Build.targets`; Sharplight.Vulkan.Tests sets it on macOS, macos.yml's CLI builds pass `-p:`), so plain CLI / Studio
+  builds on a Mac list Vulkan as unavailable (`VulkanLibrary.MissingOnMacOS`). NEON code paths can
   only be exercised there; locally, `SHARPLIGHT_CPU_ISA=v128` runs the same `Vector128` code where a kernel gates it on `Use128`.
   CPU against llama.cpp CPU on both runners (#242, docs/macos.md "CPU against llama.cpp"): `bench/arm64/cpu_vs_llama.py`; the local `gh`
   token is expired, so read results with `bench/arm64/read_ci_results.py` (anonymous check-run annotations of the public mirror);
@@ -556,6 +559,10 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   `CompiledModel.CanExecute` first. `WindowKvPrecompileTests` (Families; tiny Gemma 3 / 4 VL GGUFs of artifacts `models/tiny-siglip-vl-assets-issue-98`
   and `models/tiny-gemma4-vl-assets-issue-104`) precompiles window-cache sessions for Vulkan / CUDA / Metal profiles; a window-sized session needs
   few rows per pass (`BatchTokens` 64: the automatic 2048 rows make the ring too big at 4096 context, and no block table is set).
+- Stale artifacts (#653, docs/model-format.md "Stale artifacts"): `ArtifactCompatibility.Check` / `ModelPackage.CheckArtifacts` (per set
+  Usable / Stale / OtherDevice with `ArtifactKeyMismatch` reasons), `LlmModel` / `TaskModel.LoadStatistics` (recorded by the internal
+  `LoadStatisticsRecorder`, the progress receiver of every load and compile of the model: pass it, not `Options.Progress`, into new
+  `CompileOptions` of a model), `IComputeDevice.CodeStatistics` (a new GPU provider fills it), `sharplight-convert artifacts` / `prune`.
 - Offline precompilation for GPUs that are not present (#34): CUDA profiles of known models come from `CudaKnownGpus`
   (`sharplight-convert precompile x.slm --profile cuda:rtx-4090`, `profile --known`/`--list`). The PTX a load asks for depends on the SM
   count, so a new model needs its exact `cuDeviceGetName` name and SM count; `KnownGpuProfileTests` (GPU-gated) checks a live GPU's entry.
@@ -1002,12 +1009,19 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   `trimming.globalconfig` via Directory.Build.props) (source-generated JSON contexts, `(JsonNode)` casts in `JsonArray.Add`, no anonymous
   types in JSON). `tools/aot-check/run.sh [model [device...]]` publishes an AOT executable rooting all of them (CI step "NativeAOT check",
   with SmolLM2-135M-Instruct Q8_0 on the CPU: chat, stream, json_schema, health, metrics; macos.yml job `aot` on Metal + CPU, hardened
-  runtime without allow-jit); without clang use `CPP_LINKER=gcc` (68a2a82ba96a).
+  runtime without allow-jit; each step an `aot-step <name>` annotation via `tools/aot-check/ci-step.sh`, read with
+  `bench/arm64/read_ci_results.py --aot`, #685); without clang use `CPP_LINKER=gcc` (68a2a82ba96a).
   C API (#649, docs/c-api.md): `src/Sharplight.Native` (NativeAOT shared library, the composition root of its providers; `include/sharplight.h`),
   checked by `tools/c-api-check/run.sh`; exports go through `Exports.Guard`, structs grow at the end only, `AppContext.BaseDirectory` is the
   host's folder there. Storage is explicit: `DeviceOptions.Storage` (from `AddSharplightStorage(layout)` through `DeviceInventory`,
   `PrecompileOptions.Storage`, Studio's `EngineServices.Storage`; #644, docs/storage.md "Embedding the engine"), no new
   `StorageLayout.Resolve(StorageEnvironment.Process)` in device code; code that opens devices must set it.
+  Model lifecycle (#663): handles in `NativeHandles` (`HandleTable`, never reused); plan-fit / load / unload go through
+  `IModelHostManager` (models registered pinned under unique names only while loaded), prepare through `IModelHostManager.PrecompileAsync`
+  (`ModelPrecompilation`: portable stage on a profile device, device stage via `IExecutionProvider.StoreDeviceCodeAsync`, then
+  `TrimCompilers`); `DeviceUse` closes the devices (`DeviceInventory.CloseDevices`) when no model is loaded. Callbacks run inside
+  `NativeCallbacks.Enter/Exit`. `SHARPLIGHT_SMOKE_MODEL=<gguf> [SHARPLIGHT_SMOKE_DEVICE=vulkan] tools/c-api-check/run.sh` also loads a model;
+  on fedora-blackwell set `VK_DRIVER_FILES=.../lvp_icd.x86_64.json` unless the session has the GPU (Vulkan sees it regardless of CUDA's mask).
   No ICU (#646, docs/native-aot.md "Globalization (ICU)"): `string.Normalize` is a silent no-op under `InvariantGlobalization`; normalize
   model input with `Sharplight.Text.UnicodeNormalizer` (UAX #15, Unicode 15.1 tables from `tools/unicode/gen-normalization-data.py`) and
   use ordinal / invariant string APIs. CI step "Tokenizers without ICU" reruns the tokenizer tests with `DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1`.

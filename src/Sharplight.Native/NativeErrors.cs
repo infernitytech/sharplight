@@ -28,8 +28,11 @@ internal static class NativeErrors
         DeviceLostException => NativeStatus.DeviceLost,
         ModelDoesNotFitException or OutOfMemoryException => NativeStatus.OutOfMemory,
         UnsupportedArchitectureException or UnsupportedWeightFormatException or InvalidDataException => NativeStatus.ModelUnsupported,
+        ModelBusyException => NativeStatus.InvalidState,
         ModelNotFoundException or ArgumentException => NativeStatus.InvalidArgument,
         IOException or UnauthorizedAccessException => NativeStatus.File,
+        // "No registered importer can open ...", an architecture without an adapter, a model kind that cannot be precompiled.
+        NotSupportedException => NativeStatus.ModelUnsupported,
         _ => NativeStatus.Internal,
     };
 }

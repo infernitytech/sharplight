@@ -68,7 +68,8 @@ public static class SharplightServiceCollectionExtensions
         /// <summary>
         /// Adds the Metal, Vulkan and CPU execution providers, in that order (so <see cref="ExecutionProviderCatalog.Discover"/> lists the
         /// GPUs first, and on Apple silicon the native Metal provider ahead of Vulkan through MoltenVK). A provider whose driver is missing
-        /// (Metal everywhere but macOS) reports itself unavailable. Idempotent.
+        /// (Metal everywhere but macOS; Vulkan on macOS unless the application adds the Sharplight.Vulkan.MoltenVK package) reports itself
+        /// unavailable with the reason. Idempotent.
         /// </summary>
         /// <returns>The service collection.</returns>
         public IServiceCollection AddSharplightProviders()

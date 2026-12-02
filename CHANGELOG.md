@@ -5,6 +5,11 @@ have no curated notes; their changes are the commit log.
 
 ## 0.5
 
+MoltenVK is an opt-in on macOS (#661, packaging change): `Sharplight.Vulkan` no longer brings `Sharplight.Vulkan.MoltenVK` into in-repo builds,
+  so the CLI, Studio (`.app`, Velopack package) and samples ship Metal + CPU without the 11 MB `libMoltenVK.dylib`. Mac apps that use the Vulkan
+  provider add the `Sharplight.Vulkan.MoltenVK` package (in this repository: `SharplightBundleMoltenVK=true`, docs/macos.md). Without it the
+  provider reports itself unavailable on macOS with that advice instead of a loader error.
+
 `/health/ready` means resident (#643, behavior change): it answers 200 only while a model is loaded; a lazy model that has not loaded yet
   or was unloaded when idle answers 503 `not_loaded` (`loading` during a load). Requests still load lazy models. The body lists every model
   (`id`, `kind`, `state`, `resident`); `?model=a,b` (or repeated `model=`) asks for those models (all resident; 404 `unknown_model` for

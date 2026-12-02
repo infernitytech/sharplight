@@ -18,6 +18,8 @@ internal static class ConvertCommandLine
         root.Subcommands.Add(new ImatrixCommand(runtime).Build());
         root.Subcommands.Add(new PrecompileCommand(runtime).Build());
         root.Subcommands.Add(new ProfileCommand(runtime).Build());
+        root.Subcommands.Add(new ArtifactsCommand(runtime).Build());
+        root.Subcommands.Add(new PruneCommand(runtime).Build());
         root.Subcommands.Add(new StripCommand().Build());
         root.Subcommands.Add(new CompactCommand().Build());
         return root;

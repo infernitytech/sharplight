@@ -81,4 +81,37 @@ public interface IExecutionProvider : IDisposable
     /// <returns>The device code; empty when the provider has no device-specific stage or <paramref name="portable"/> is empty.</returns>
     /// <exception cref="ArgumentException">The device belongs to another provider, or the portable code was generated for another profile.</exception>
     public Task<DeviceCodeSet> CompileDeviceSpecificAsync(IComputeDevice device, PortableCodeSet portable, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Stage two for models that are no package: compiles <paramref name="portable"/> for <paramref name="device"/> and keeps the result where
+    /// later loads on this device find it, the device's <see cref="IComputeDevice.ArtifactStore"/>. Code that is there already, or
+    /// in <paramref name="stored"/>, is not compiled again where the provider keeps it per kernel. The default runs
+    /// <see cref="CompileDeviceSpecificAsync"/> and adds its set to the store.
+    /// </summary>
+    /// <param name="device">An opened device of this provider.</param>
+    /// <param name="portable">Portable code generated for the device's own profile.</param>
+    /// <param name="stored">Artifact sets stored with the model, or <see langword="null"/>.</param>
+    /// <param name="progress">Receives <see cref="LoadStage.DeviceCompiling"/> reports, or <see langword="null"/>. From any thread.</param>
+    /// <param name="cancellationToken">Cancels between kernels; what was compiled is not kept then.</param>
+    /// <returns>What was compiled and reused.</returns>
+    /// <exception cref="ArgumentException">The device belongs to another provider, or the portable code was generated for another profile.</exception>
+    public async Task<DeviceCodeStorage> StoreDeviceCodeAsync(IComputeDevice device, PortableCodeSet portable, ICompilationCacheStore? stored = null,
+        IProgress<LoadProgress>? progress = null, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(device);
+        ArgumentNullException.ThrowIfNull(portable);
+        var counter = new LoadProgressCounter(portable.IsEmpty ? null : progress, LoadStage.DeviceCompiling, portable.Entries.Count, device.Info.Name);
+        var code = await CompileDeviceSpecificAsync(device, portable, cancellationToken).ConfigureAwait(false);
+        device.ArtifactStore?.Add(code);
+        counter.Complete();
+        return new DeviceCodeStorage(code.IsEmpty ? 0 : portable.Entries.Count, code.ReusedEntries, code.TotalBytes);
+    }
+
+    /// <summary>
+    /// Releases host memory the provider keeps for the next compilation (compiler sessions) and is not using now. The next compilation
+    /// creates it again. The default does nothing.
+    /// </summary>
+    public void TrimCompilers()
+    {
+    }
 }

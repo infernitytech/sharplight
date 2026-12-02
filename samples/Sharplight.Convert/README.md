@@ -59,6 +59,8 @@ $C quantize model-f16.slm -t IQ2_M --imatrix imatrix.gguf -o model-iq2_m.slm   #
 | `info <slm>` | Version, sections, graphs, properties, weights, artifact sets; `--weights`, `--entries`, `--nodes <graph>` list details. |
 | `precompile <slm> --device provider:index` | Compiles every graph on the device and appends the artifact sets of `--tier code\|binary\|all`: LLM decode / multimodal / vision graphs, the serving batch decoder (`--slots`, `--kv-tokens`), embed and classify graphs, ONNX graphs (`--bound`). Use the `--ctx`/`--batch`/`--slots`/`--disable-features` the model will run with. Uses a fresh kernel cache unless `--use-kernel-cache`. |
 | `precompile <slm> --profile file\|name\|provider:model` | The same without the device: lowers and compiles the code tier (SPIR-V, PTX) for a device profile, a shipped profile or a known device model (`cuda:rtx-4090`, default target machine). No driver is loaded. |
+| `artifacts <model>` | Which stored artifact sets (package, or artifact store for other model files) each device (`--device`, default all) would use, which are stale and why (driver / OS build, kernel ABI, compiler, GPU), and what a load would compile. |
+| `prune <slm>` | Removes sets that are stale on the devices checked and usable on none; `--dry-run` lists them, `--compact` reclaims the space. Run `precompile` first to replace them. |
 | `strip <slm>` | Removes artifact sets, optionally only of `--provider` / `--tier`; `--compact` also reclaims the space. |
 | `compact <slm>` | Rewrites the file without replaced or stripped sets. |
 

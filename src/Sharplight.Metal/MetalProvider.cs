@@ -1,5 +1,6 @@
 using Sharplight.Metal.Interop;
 using Sharplight.Runtime;
+using Sharplight.Shaders;
 
 namespace Sharplight.Metal;
 
@@ -7,7 +8,7 @@ namespace Sharplight.Metal;
 /// Native Metal execution provider for Apple GPUs on macOS: the provider-neutral kernel library (Slang) compiled to the Metal Shading
 /// Language, launched through a thin Objective-C interop layer, with every buffer in shared storage on unified memory. Requires a
 /// Metal 3 GPU (buffer GPU addresses) and macOS 13 or later; elsewhere it reports itself unavailable, and the Vulkan provider
-/// (MoltenVK on macOS) and the CPU provider remain.
+/// (on macOS only with the opt-in Sharplight.Vulkan.MoltenVK package) and the CPU provider remain.
 /// </summary>
 /// <remarks>
 /// The GPU list is process-wide (the <c>MTLDevice</c> objects are singletons of the system); provider objects are cheap and stateless.
@@ -181,6 +182,26 @@ public sealed class MetalProvider(MetalProviderOptions? options = null) : IExecu
 
         return Task.Factory.StartNew(() => metal.CompileDeviceCode(portable, cancellationToken), cancellationToken, TaskCreationOptions.LongRunning | TaskCreationOptions.DenyChildAttach, TaskScheduler.Default);
     }
+
+    /// <inheritdoc />
+    /// <remarks>Merges the pipelines into the device's archive in the artifact store (#655), next to those of other models.</remarks>
+    public Task<DeviceCodeStorage> StoreDeviceCodeAsync(IComputeDevice device, PortableCodeSet portable, ICompilationCacheStore? stored = null,
+        IProgress<LoadProgress>? progress = null, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(device);
+        ArgumentNullException.ThrowIfNull(portable);
+        if (device is not MetalDevice metal)
+        {
+            throw new ArgumentException($"Device {device.Info} is not an opened Metal device.", nameof(device));
+        }
+
+        return Task.Factory.StartNew(() => metal.StoreDeviceCode(portable, progress, cancellationToken), cancellationToken,
+            TaskCreationOptions.LongRunning | TaskCreationOptions.DenyChildAttach, TaskScheduler.Default);
+    }
+
+    /// <inheritdoc />
+    /// <remarks>Releases the global sessions of the idle Slang workers (about 190 MB each).</remarks>
+    public void TrimCompilers() => SlangWorkerPool.Shared.Trim();
 
     /// <inheritdoc />
     /// <remarks>Does nothing: the GPU list is process-wide.</remarks>
