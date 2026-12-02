@@ -126,9 +126,13 @@ public static class SharplightServerExtensions
                 api.MapSharplightRetrieval();
             }
 
-            if (endpoint.Media)
+            if (endpoint.Audio ?? endpoint.Media)
             {
                 api.MapSharplightAudio();
+            }
+
+            if (endpoint.Images ?? endpoint.Media)
+            {
                 api.MapSharplightImages();
             }
 

@@ -426,7 +426,8 @@ public sealed class EncoderDecoderAdapter : IModelAdapter
         }
 
         // The checkpoint's alignment heads, else (models with timestamp tokens) every head of the second half of the layers, as the original Whisper does;
-        // null for models without either (no word alignment).
+        // null for models without either (no word alignment). Heads outside the decoder are dropped with a log line (#953: distil-small.en's
+        // generation_config.json carries whisper-small's 12-layer heads for its 4 layers); when none remain, the default heads apply.
         (int Layer, int Head)[]? AlignmentHeads()
         {
             if (TokenizerMetadataReader.GetIntArray(src.Metadata, SpeechKeys.AlignmentHeads) is { Length: > 0 } pairs)
@@ -436,17 +437,26 @@ public sealed class EncoderDecoderAdapter : IModelAdapter
                     throw new InvalidDataException($"{SpeechKeys.AlignmentHeads}: {pairs.Length} values, expected (layer, head) pairs.");
                 }
 
-                var heads = new (int Layer, int Head)[pairs.Length / 2];
-                for (int i = 0; i < heads.Length; i++)
+                var heads = new List<(int Layer, int Head)>(pairs.Length / 2);
+                var dropped = new List<(int Layer, int Head)>();
+                for (int i = 0; i < pairs.Length / 2; i++)
                 {
-                    heads[i] = (pairs[2 * i], pairs[(2 * i) + 1]);
-                    if ((uint)heads[i].Layer >= (uint)decoderLayers || (uint)heads[i].Head >= (uint)nHead)
-                    {
-                        throw new InvalidDataException($"{SpeechKeys.AlignmentHeads}: head ({heads[i].Layer}, {heads[i].Head}) is outside {decoderLayers} layers of {nHead} heads.");
-                    }
+                    var head = (Layer: pairs[2 * i], Head: pairs[(2 * i) + 1]);
+                    ((uint)head.Layer < (uint)decoderLayers && (uint)head.Head < (uint)nHead ? heads : dropped).Add(head);
                 }
 
-                return heads;
+                if (dropped.Count > 0)
+                {
+                    Console.Error.WriteLine(
+                        $"[load] {SpeechKeys.AlignmentHeads}: {dropped.Count} of {pairs.Length / 2} heads lie outside the decoder's {decoderLayers} layers of {nHead} heads "
+                        + $"(first ({dropped[0].Layer}, {dropped[0].Head})) and are ignored"
+                        + (heads.Count > 0 ? "." : "; word alignment uses the default heads (second half of the layers)."));
+                }
+
+                if (heads.Count > 0)
+                {
+                    return [.. heads];
+                }
             }
 
             if (!src.Metadata.ContainsKey(SpeechKeys.TimestampBeginId))
