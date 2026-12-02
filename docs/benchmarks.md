@@ -32062,3 +32062,72 @@ Row invariance: `RowInvarianceTests` (Sharplight.Vulkan.Tests, `SHARPLIGHT_TEST_
 `VerificationRowInvarianceTests` on CUDA (14 run, the 4 large-model cases skip) pass: the single-row kernel and the verification rows change together
 (both take `DecodeKernel` with the same fused choice). Sharplight.Cuda.Tests (189) and the Stateful / Paged / Lookahead / Full attention classes of
 Sharplight.Vulkan.Tests on CUDA pass. Not measured: the RTX PRO 4500 (#713) and OLMoE (1 x 128; no checkpoint on this machine).
+
+## 295. Gemma 4 12B QAT q4_0 on Metal (#656): causal flash attention on 8x8 fragments (`fm`) replaces the per-(head, query) kernel at head sizes 256 / 512, attention of a 2048-token prefill 7.1 s → 0.6 s, prefill 114 → 182 tok/s (llama.cpp Metal without the tensor API: 193); decode at parity or ahead (Apple M6, Metal) (2026-12-02)
+
+Machine: the fleet's Mac mini (Apple M6, 12 GPU cores, 16 GB, macOS 27, Metal 4). Model: `google/gemma-4-12B-it-qat-q4_0-gguf` (6.98 GB),
+KV cache q8_0, context 8192, as the customer runs it (#656: MacBook Pro M1 Pro, prefill 0.45x / decode 0.74x of llama.cpp). llama.cpp b12774
+(the customer's build) with `-DGGML_METAL=ON`. Scripts and commands: `bench/results/s295/`. The Mac also ran other agents' jobs at times;
+the numbers below are from quiet stretches, and noisy repeats are noted.
+
+**llama.cpp's tensor API.** On M5 / M6-class GPUs llama.cpp runs its matmuls and flash attention on Metal 4 tensor operations
+(`mul_mm_tensor`, `fa_tensor`; "has tensor = true"); older chips such as the customer's M1 Pro have no such units, and llama.cpp turns
+the path off there. `GGML_METAL_TENSOR_DISABLE=1` gives the simdgroup-matrix path the M1 Pro runs, so that is the comparison for #656 (the
+tensor units are #717):
+
+| llama-bench (-fa 1, KV q8_0) | tensor API | `GGML_METAL_TENSOR_DISABLE=1` |
+|---|---:|---:|
+| pp512 | 582.8 | 195.3-200.0 |
+| pp512 @ d1024 / d4096 | 523.3 / — | 190.3 / 179.7 |
+| pp2048 (`-ub 512`) | — | 192.8 |
+| tg64 | 17.5 | 14.3 |
+
+**Before (main 8b0703e3).** `--bench 512`: prefill 162 tok/s, decode 18.0 tok/s; `--batch 512 --bench 2048`: prefill 114 tok/s. Per kernel
+(`SHARPLIGHT_MTL_PROFILE=1`, `profile_by_kernel.py`), the 2048-token prefill spent 7141 ms of 17901 ms (40 %) in attention: no flash
+kernel was compiled at all. `fa`'s 32-query tiles need 48 KiB of threadgroup memory at head size 256 (Metal: 32 KiB) and `fe` has no Metal
+form, so both the 40 sliding-window layers (head size 256, 106 ms per layer over the four chunks) and the 8 global layers (512, 362 ms)
+ran the per-(head, query) kernel `main` at ~0.24 TFLOPS. The matmuls (`gemm_sg`, ~4.4 TFLOPS) were within ~8 % of llama.cpp's.
+
+**`fm`** (attention.slang, `GraphLowerer.Frag8Flash`): causal flash attention on 8x8 simdgroup matrices for padded head sizes up to 512
+in at most 32 KiB. A workgroup of 4 subgroups takes 32 queries (16 with head sizes above 256, where subgroup pairs split the head
+dimensions and exchange partial scores through threadgroup memory); scores, probabilities and output accumulators stay in fragments.
+Slang's Metal backend refuses element access on `CoopMat` (subscripts, products by scalars), so the per-lane rescale goes through
+`__intrinsic_asm` helpers on MSL's `thread_elements()`, which on current Metal compilers returns the matrix's whole `storage_type`
+(vec<T, 64>) whose first two entries are the lane's elements (reinterpreted as vec<T, 2>, as MLX does). The layout (lane l: row
+((l >> 2) & 4) + ((l >> 1) & 3), columns ((l >> 2) & 2) · 2 + (l & 1) · 2 and +1) was checked on the M6. K and V take turns in one f16
+buffer (any KV format: q8_0 / q4_0 / f8e4m3_b32 converted on load), 16-key tiles at head size 256 and 8 at 512 (`SHARPLIGHT_ATTN_FM_CFG=bk,qreg`:
+32/16/8/64 keys and query fragments in registers were all within 6 % of attention time).
+
+| Gemma 4 12B, KV q8_0 | before | `fm` | llama.cpp (no tensor API) |
+|---|---:|---:|---:|
+| prefill 512 tok/s | 162.1 | 187.2-188.7 | 195-200 |
+| prefill 2048 tok/s (512-row passes) | 114.2 | 181.7 | 192.8 |
+| attention ms in the 2048 prefill (profiled) | 7141 | 606 | |
+| global layer (512) / sliding layer (256), ms per layer over 4 chunks | 362 / 106 | 30.5 / 9.0 | |
+| decode tok/s (`--bench 512`) | 18.0 | 17.9-18.7 | 14.3 |
+
+Greedy check (2.4K-token chat prompt): same top-5 tokens as the `main` kernel, logits RMS 0.11 apart at RMS 4.6 (f16 queries, keys and
+probabilities against the scalar kernel's f32). The GPU kernel suite's attention classes pass on the Metal device (StatefulTests,
+PagedAttentionTests, ... 774 tests; 47 `fm` variants compiled in StatefulTests alone, head sizes 16-512 over f16 / q8_0 / q4_0 / f8e4m3_b32,
+windows, sinks, paged runs).
+
+Head size 128 takes `fm` too (it replaces `fa` wherever both apply): Qwen3-0.6B Q8_0 `--batch 512 --bench 2048` 3161 → 3358 tok/s in
+two interleaved rounds (+6 %), decode unchanged.
+
+**Serving** (`dictation_requests.py`, one slot, ~2.6K-token system prompt + dictation, json_schema; Sharplight's prompt is ~80 tokens
+longer, the #650 format hint):
+
+| | prompt tok | TTFT cold | TTFT, same system prompt | decode tok/s |
+|---|---:|---:|---:|---:|
+| Sharplight before (`SHARPLIGHT_ATTN_FM=0`) | 2686 | 25.8 s | 27.1 s (no reuse) | 17.1-17.8 |
+| Sharplight `fm` | 2686 | 15.5 s | 16.0 s (no reuse) | 17.6-18.2 |
+| llama-server, no tensor API | 2609 | 14.5 s | 1.6-3.8 s | 15.1-16.4 |
+| llama-server, tensor API | 2609 | 9.3 s | 0.7-1.0 s | 15.3-16.0 |
+
+The remaining serving gap is prefix reuse, not kernels: with `--slots 1` a Gemma 4 model never attaches its cached system prompt,
+because the window blocks before the prefix's end have left the one-slot window pool (with `--slots 4` the second request takes 2.0 s;
+Qwen3-0.6B, which has no window, reuses it with one slot). That is #714.
+
+`SHARPLIGHT_MTL_ASYNC` (#624 / #639): Gemma 4 12B decode is GPU-bound (wall best − GPU best 0.3-0.5 ms of a 53 ms step); two
+interleaved rounds of sync / async / async-single: decode medians 16.0 / 18.4 / 18.5 and 17.9 / 18.3 / 18.3 tok/s, prefill equal.
+Qwen3-0.6B swung 148-174 tok/s within one mode while another agent's tests used the GPU, so no default change here (#683).
