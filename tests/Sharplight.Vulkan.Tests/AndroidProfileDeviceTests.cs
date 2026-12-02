@@ -119,6 +119,85 @@ public sealed class AndroidProfileDeviceTests
         }
     }
 
+    /// <summary>
+    /// f32 -> f16 conversions on a device without fp16 round to nearest, ties to even, as <c>OpFConvert</c> does (#980): they compile to
+    /// <c>PackHalf2x16</c> (<see cref="Sharplight.Shaders.SpirvHalfConversions"/>), whose rounding the driver picks (RADV truncates), so the
+    /// rewrite rounds the value first. Checked bit for bit against .NET's <see cref="Half"/> on ties, subnormals, overflow and specials.
+    /// </summary>
+    [Fact]
+    public void HalfConversionsRoundToNearestEven()
+    {
+        Assert.SkipUnless(TestSwitches.Provider == "vulkan", "Runs Vulkan devices; the provider under test is " + TestSwitches.Provider);
+        var provider = new VulkanProvider();
+        Assert.SkipUnless(provider.CheckAvailability().IsAvailable, "No Vulkan");
+        var devices = provider.GetDevices().Where(IsMesaReference).Where(d => !MesaPackOverflow(d)).ToList();
+        Assert.SkipWhen(devices.Count == 0, "No llvmpipe or RADV device");
+
+        float[] x = HalfConversionInputs();
+        var tg = new TG("half-conversions");
+        var input = tg.InF("x", TG.T);
+        tg.B.Output("y", tg.B.Emit1("Cast", [input], Attributes.From(("type", DataType.F16.Name))));
+        var g = tg.B.Build();
+        foreach (var info in devices)
+        {
+            var options = new DeviceOptions();
+            options.DisabledFeatures.UnionWith(MobileDisabledFeatures);
+            using var device = provider.OpenDevice(info, options);
+            Assert.DoesNotContain(DeviceFeatures.Float16, device.EnabledFeatures);
+            using var model = CompiledModel.Compile(g, new PlacementOptions
+            {
+                Devices = [new DeviceSlot { Device = device }],
+                Compile = new CompileOptions { MaxTokens = x.Length, ContextLength = x.Length },
+                ReservePerDevice = 0,
+            });
+            var p = new RunParameters();
+            p.Symbols["T"] = x.Length;
+            model.SetInput(input, System.Runtime.InteropServices.MemoryMarshal.AsBytes(x.AsSpan()));
+            model.Run(p);
+            var y = new Half[x.Length];
+            model.GetOutput<Half>("y", y);
+            var wrong = new List<string>();
+            for (int i = 0; i < x.Length; i++)
+            {
+                Half expected = (Half)x[i];
+                bool same = Half.IsNaN(expected) ? Half.IsNaN(y[i]) : BitConverter.HalfToUInt16Bits(y[i]) == BitConverter.HalfToUInt16Bits(expected);
+                if (!same)
+                {
+                    wrong.Add($"{x[i]:R} (0x{BitConverter.SingleToUInt32Bits(x[i]):X8}): 0x{BitConverter.HalfToUInt16Bits(y[i]):X4}, expected 0x{BitConverter.HalfToUInt16Bits(expected):X4}");
+                }
+            }
+
+            Assert.True(wrong.Count == 0, $"{info.Name}: {wrong.Count} of {x.Length} conversions differ from round-to-nearest-even:\n" + string.Join("\n", wrong.Take(20)));
+        }
+    }
+
+    /// <summary>Ties and near-ties between neighbouring f16 values (normal and subnormal), the overflow edge, specials and random values.</summary>
+    private static float[] HalfConversionInputs()
+    {
+        var values = new List<float>
+        {
+            0f, -0f, 1f, -1f, 65504f, -65504f, 65519.996f, 65520f, -65520f, 65536f, 1e5f, -1e5f, 3e38f, float.PositiveInfinity, float.NegativeInfinity,
+            float.NaN, BitConverter.UInt32BitsToSingle(0x7F800001), BitConverter.UInt32BitsToSingle(0xFFC00001), BitConverter.UInt32BitsToSingle(0x7FFFFFFF), BitConverter.UInt32BitsToSingle(0xFFFFFFFF), BitConverter.UInt32BitsToSingle(0x7FFFF001), float.Epsilon, -float.Epsilon,
+            1e-40f, 5.9604645e-8f, 2.9802322e-8f, 2.9802326e-8f, 8.940697e-8f, 6.097555e-5f, 6.1035156e-5f, 6.1005354e-5f,
+        };
+        var rnd = new Random(980);
+        for (int i = 0; i < 4096; i++)
+        {
+            // A random finite f16 value and its upper neighbour: their midpoint (a tie) and points just around it.
+            ushort bits = (ushort)rnd.Next(0, 0x7BFF);
+            float a = (float)BitConverter.UInt16BitsToHalf(bits), b = (float)BitConverter.UInt16BitsToHalf((ushort)(bits + 1));
+            float sign = rnd.Next(2) == 0 ? 1f : -1f;
+            float mid = (a + b) / 2;
+            values.Add(sign * mid);
+            values.Add(sign * MathF.BitIncrement(mid));
+            values.Add(sign * MathF.BitDecrement(mid));
+            values.Add(sign * (a + (b - a) * (float)rnd.NextDouble()));
+            values.Add(sign * MathF.Pow(2f, rnd.Next(-30, 18)) * (1f + (float)rnd.NextDouble()));
+        }
+
+        return [.. values];
+    }
+
     /// <summary>A device setting <c>subgroup_size</c> outside the driver's range fails the open instead of running other kernels.</summary>
     [Fact]
     public void SubgroupSizeOutsideTheRangeIsRefused()

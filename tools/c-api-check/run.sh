@@ -14,6 +14,9 @@
 #   SHARPLIGHT_SMOKE_SMAPS=<prefix>                  Linux: /proc/self/smaps at each step, <prefix>-{before,prepared,...}.txt (#681);
 #                                                    macOS: footprint parts, malloc zones and dirty pages per VM region tag (#809)
 #   SHARPLIGHT_SMOKE_SETTLE_MS=<ms>                  measure the unloaded process again after that long (Metal frees GPU memory later)
+#   SHARPLIGHT_SMOKE_IDLE_MS=<ms>                    measure the process 2 s and <ms> after the first prepare, or with NO_PREPARE after the
+#                                                    load (idle compile workers release their Slang global sessions after
+#                                                    SHARPLIGHT_COMPILE_IDLE_MS, #640 / #672; passed through)
 #   MallocSpaceEfficient=1                           macOS: let malloc return freed memory (docs/c-api.md, #809; passed through)
 #   SHARPLIGHT_SMOKE_CONTEXT=8192 SHARPLIGHT_SMOKE_KV_TOKENS=8192   the model's context / KV pool (default 512 / 1024; 2 slots, q8_0)
 #   SHARPLIGHT_SMOKE_NO_PREPARE=1                    skip the prepares that complete: the load compiles (cold load time, #684)
