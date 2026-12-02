@@ -1,3 +1,4 @@
+using Sharplight.Models;
 using Sharplight.Runtime;
 using Sharplight.Tensors;
 
@@ -26,6 +27,8 @@ namespace Sharplight.Samples;
 /// <param name="ExpertPredictionLayers">With <paramref name="ExpertsOnDisk"/>: routed layers predicted ahead, 0-2
 /// (<c>TaskLoadOptions.ExpertPredictionLayers</c>), or null for the default (1).</param>
 /// <param name="SegmentTiming">Time every segment's runs (<c>TaskLoadOptions.SegmentTiming</c>; printed by <c>--bench</c>).</param>
+/// <param name="PackageGraphs">What loading an <c>.slm</c> package does with its stored graphs (<c>AdapterOptions.PackageGraphs</c>), or null for
+/// the default (<c>auto</c>).</param>
 public sealed record RuntimeSettings(
     bool UseCpu,
     int? DeviceIndex,
@@ -45,4 +48,5 @@ public sealed record RuntimeSettings(
     MatrixPrecision? MatrixPrecision = null,
     int? ExpertReadDepth = null,
     int? ExpertPredictionLayers = null,
-    bool SegmentTiming = false);
+    bool SegmentTiming = false,
+    PackageGraphs? PackageGraphs = null);

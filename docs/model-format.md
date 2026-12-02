@@ -188,6 +188,9 @@ vision tower of a package converted with an `--mmproj`).
 - `Stored`: never rebuild; requests the stored graphs cannot honour are logged.
 - `Rebuild`: always rebuild with the recorded options (plus the requested overrides); fails when impossible.
 
+Front ends (#688): CLI `--package-graphs auto|stored|rebuild` (serve: also the per-model key `package-graphs=`), hosting JSON
+`packageGraphs` in `defaults` or per model (docs/hosting.md), Studio's load panel (advanced, *Package graphs*, shown for `.slm` files).
+
 `ArchitectureCatalog.Rebuild(definition, options)` is the API underneath; the rebuilt definition owns the package's mapping, gets a
 fresh record and goes through the graph optimization phase like any build. `sharplight-convert rebuild <slm> [-o dst.slm]
 [--kv-type T] [--ctx N] [--no-optimize] [--drop-artifacts]` (`PackageRebuilder`) writes the rebuilt graphs into a package; weights and

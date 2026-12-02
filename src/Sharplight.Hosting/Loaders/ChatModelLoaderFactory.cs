@@ -73,6 +73,7 @@ public sealed class ChatModelLoaderFactory : IHostedModelLoaderFactory
             ExpertReadDepth = settings.ExpertReadDepth,
             ExpertPredictionLayers = settings.ExpertPredictionLayers,
             MatrixPrecision = settings.MatrixPrecision,
+            Adapter = { PackageGraphs = settings.PackageGraphs },
             ContextLength = settings.ContextLength,
             MaxBatchTokens = settings.BatchTokens,
             Sequences = Math.Max(1, settings.Slots),

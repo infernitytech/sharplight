@@ -354,7 +354,9 @@ the engine gains a kind, its card opens a page of its own, built from the shared
     (`TaskLoadOptions.ExpertReadDepth` / `ExpertPredictionLayers`, #497);
   - the **Reduced precision** opt-in;
   - **Matrix precision**: *Strict* (default), *Fast* (TF32-class) or *Full* (`TaskLoadOptions.MatrixPrecision`; the
-    `SHARPLIGHT_MATRIX_PRECISION` toggle still overrides it).
+    `SHARPLIGHT_MATRIX_PRECISION` toggle still overrides it);
+  - **Package graphs** (only for `.slm` packages, #688): *Automatic* (default), *Stored* or *Rebuild*
+    (`TaskLoadOptions.Adapter.PackageGraphs`, docs/model-format.md "Rebuilding packages"); other files send the default.
 
   Below the options, a memory estimate follows every change: the engine's footprint (weights, KV cache, activations) computed
   from the model's graph for these settings (`LlmModel.EstimateFootprint`, as the load sizes itself: with one slot the single-sequence

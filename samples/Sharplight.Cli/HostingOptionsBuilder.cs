@@ -114,6 +114,7 @@ internal static class HostingOptionsBuilder
         defaults.ExpertsOnDisk |= runtime.ExpertsOnDisk;
         defaults.ReducedPrecision |= runtime.ReducedPrecision;
         defaults.MatrixPrecision = runtime.MatrixPrecision ?? defaults.MatrixPrecision;
+        defaults.PackageGraphs = runtime.PackageGraphs ?? defaults.PackageGraphs;
         defaults.ExpertReadDepth = runtime.ExpertReadDepth ?? defaults.ExpertReadDepth;
         defaults.ExpertPredictionLayers = runtime.ExpertPredictionLayers ?? defaults.ExpertPredictionLayers;
         defaults.StepTokens = settings.StepTokens ?? defaults.StepTokens;
