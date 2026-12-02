@@ -51,7 +51,7 @@ public sealed class TinyPipelineTests
         };
         var result = await generator.GenerateAsync(request, options, TestContext.Current.CancellationToken);
         var expected = PlanarImage.FromPlanar(Env.TinyTensorOf(family, sampler + "_image"), options.Width!.Value, options.Height!.Value, 0f, 1f);
-        double psnr = Env.Psnr(result.Images[0].Rgb, expected.Rgb);
+        double psnr = Env.Psnr(result.Images[0].Rgb.AsArray(), expected.Rgb.AsArray());
         TestContext.Current.SendDiagnosticMessage($"{family} {sampler} on {device}: PSNR {psnr:F1} dB");
         Assert.True(psnr > 40, $"{family} {sampler} on {device}: PSNR {psnr:F1} dB");
     }
@@ -105,7 +105,7 @@ public sealed class TinyPipelineTests
         var low = await generator.GenerateAsync(new ImageGenerationRequest { Prompt = "a landscape", Image = source, Strength = 0.25f }, options, ct);
         var high = await generator.GenerateAsync(new ImageGenerationRequest { Prompt = "a landscape", Image = source, Strength = 1f }, options, ct);
         Assert.Equal(source.Width, low.Images[0].Width);
-        Assert.True(Env.Psnr(low.Images[0].Rgb, roundTrip.Rgb) > Env.Psnr(high.Images[0].Rgb, roundTrip.Rgb), "a lower strength keeps more of the input");
+        Assert.True(Env.Psnr(low.Images[0].Rgb.AsArray(), roundTrip.Rgb.AsArray()) > Env.Psnr(high.Images[0].Rgb.AsArray(), roundTrip.Rgb.AsArray()), "a lower strength keeps more of the input");
 
         // Keep the left half: the mask is white (regenerate) only on the right.
         var mask = new byte[source.Rgb.Length];

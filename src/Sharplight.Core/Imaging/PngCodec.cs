@@ -60,14 +60,15 @@ public static class PngCodec
         using (var zlib = new ZLibStream(compressed, level, leaveOpen: true))
         {
             var row = new byte[(image.Width * 4) + 1];
+            var rgb = image.Rgb.Span;
             for (int y = 0; y < image.Height; y++)
             {
                 for (int x = 0; x < image.Width; x++)
                 {
                     int i = (y * image.Width) + x;
-                    row[1 + (4 * x)] = image.Rgb[3 * i];
-                    row[2 + (4 * x)] = image.Rgb[(3 * i) + 1];
-                    row[3 + (4 * x)] = image.Rgb[(3 * i) + 2];
+                    row[1 + (4 * x)] = rgb[3 * i];
+                    row[2 + (4 * x)] = rgb[(3 * i) + 1];
+                    row[3 + (4 * x)] = rgb[(3 * i) + 2];
                     row[4 + (4 * x)] = alpha[i];
                 }
 
@@ -207,7 +208,7 @@ public static class PngCodec
             for (int y = 0; y < image.Height; y++)
             {
                 zlib.Write(filter);
-                zlib.Write(image.Rgb.AsSpan(y * stride, stride));
+                zlib.Write(image.Rgb.Span.Slice(y * stride, stride));
             }
         }
 
@@ -351,7 +352,7 @@ public static class PngCodec
                     int red = BinaryPrimitives.ReadUInt16BigEndian(transparency);
                     int green = BinaryPrimitives.ReadUInt16BigEndian(transparency.AsSpan(2));
                     int blue = BinaryPrimitives.ReadUInt16BigEndian(transparency.AsSpan(4));
-                    var rgb = image.Rgb;
+                    var rgb = image.Rgb.Span;
                     for (int i = 0; i < pixels; i++)
                     {
                         bool keyed = rgb[i * 3] == red && rgb[(i * 3) + 1] == green && rgb[(i * 3) + 2] == blue;

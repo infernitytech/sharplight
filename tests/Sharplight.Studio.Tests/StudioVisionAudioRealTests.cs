@@ -115,7 +115,7 @@ public sealed partial class StudioVisionAudioRealTests
             Assert.NotNull(page.DepthPng);
             var depth = PngCodec.Decode(page.DepthPng!);
             Assert.Equal((640, 480), (depth.Width, depth.Height));
-            byte[] pixels = depth.Rgb;
+            byte[] pixels = depth.Rgb.ToArray();
             Assert.True(pixels.Max() - pixels.Min() > 100, "the depth map uses a wide range of values");
             Assert.True(pixels.Distinct().Count() > 30);
 

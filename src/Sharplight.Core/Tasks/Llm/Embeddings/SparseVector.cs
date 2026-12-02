@@ -26,13 +26,18 @@ public sealed class SparseVector
 
         Indices = indices;
         Values = values;
+        _indices = indices;
+        _values = values;
     }
 
+    private readonly int[] _indices;
+    private readonly float[] _values;
+
     /// <summary>The indices of the non-zero entries, ascending.</summary>
-    public int[] Indices { get; }
+    public ReadOnlyMemory<int> Indices { get; }
 
     /// <summary>The value of each entry of <see cref="Indices"/>.</summary>
-    public float[] Values { get; }
+    public ReadOnlyMemory<float> Values { get; }
 
     /// <summary>Number of non-zero entries.</summary>
     public int Count => Indices.Length;
@@ -70,7 +75,7 @@ public sealed class SparseVector
     /// <summary>The value at <paramref name="index"/> (0 when the entry is not stored).</summary>
     /// <param name="index">The index.</param>
     /// <returns>The value.</returns>
-    public float this[int index] => Array.BinarySearch(Indices, index) is >= 0 and var i ? Values[i] : 0;
+    public float this[int index] => Array.BinarySearch(_indices, index) is >= 0 and var i ? _values[i] : 0;
 
     /// <summary>Dot product with <paramref name="other"/> (a merge over the sorted indices).</summary>
     /// <param name="other">The other vector.</param>
@@ -80,12 +85,12 @@ public sealed class SparseVector
         ArgumentNullException.ThrowIfNull(other);
         float sum = 0;
         int i = 0, j = 0;
-        while (i < Indices.Length && j < other.Indices.Length)
+        while (i < _indices.Length && j < other._indices.Length)
         {
-            int a = Indices[i], b = other.Indices[j];
+            int a = _indices[i], b = other._indices[j];
             if (a == b)
             {
-                sum += Values[i++] * other.Values[j++];
+                sum += _values[i++] * other._values[j++];
             }
             else if (a < b)
             {
@@ -104,5 +109,5 @@ public sealed class SparseVector
     /// <param name="count">How many.</param>
     /// <returns>(index, weight) pairs.</returns>
     public IEnumerable<(int Index, float Weight)> Top(int count)
-        => Indices.Select((index, i) => (index, Values[i])).OrderByDescending(e => e.Item2).ThenBy(e => e.index).Take(count);
+        => _indices.Select((index, i) => (index, _values[i])).OrderByDescending(e => e.Item2).ThenBy(e => e.index).Take(count);
 }

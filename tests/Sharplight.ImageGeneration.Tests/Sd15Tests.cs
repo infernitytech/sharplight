@@ -91,7 +91,7 @@ public sealed class Sd15Tests
             File.WriteAllBytes(Path.Combine(output, $"sd15-{sampler}-diffusers.png"), PngCodec.Encode(expected));
         }
 
-        double psnr = Env.Psnr(result.Images[0].Rgb, expected.Rgb);
+        double psnr = Env.Psnr(result.Images[0].Rgb.AsArray(), expected.Rgb.AsArray());
         TestContext.Current.SendDiagnosticMessage($"{sampler}: PSNR {psnr:F1} dB");
         Assert.True(psnr > 35, $"{sampler}: PSNR {psnr:F1} dB");
     }

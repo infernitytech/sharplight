@@ -108,7 +108,7 @@ static ImageInput Shift(ImageInput image, int by)
     var rgb = new byte[image.Rgb.Length];
     for (int k = 0; k < rgb.Length; k++)
     {
-        rgb[k] = (byte)(image.Rgb[k] ^ (by * 37));
+        rgb[k] = (byte)(image.Rgb.Span[k] ^ (by * 37));
     }
 
     return new ImageInput(image.Width, image.Height, rgb);

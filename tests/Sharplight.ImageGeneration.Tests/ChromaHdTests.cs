@@ -110,7 +110,7 @@ public sealed class ChromaHdTests
             File.WriteAllBytes(Path.Combine(output, $"chroma1-hd-{size}-diffusers.png"), PngCodec.Encode(expected));
         }
 
-        double psnr = Env.Psnr(result.Images[0].Rgb, expected.Rgb);
+        double psnr = Env.Psnr(result.Images[0].Rgb.AsArray(), expected.Rgb.AsArray());
         TestContext.Current.SendDiagnosticMessage($"{size}: PSNR {psnr:F1} dB; load {load:F1} s, first run (compiling) {first:F1} s, second run {second:F1} s");
         Assert.True(psnr > 25, $"{size}: PSNR {psnr:F1} dB");
     }

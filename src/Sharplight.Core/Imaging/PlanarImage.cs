@@ -43,12 +43,13 @@ public static class PlanarImage
         image.Validate();
         int pixels = CheckSize(planes.Length, image.Width, image.Height);
         float scale = (high - low) / 255f;
+        var rgb = image.Rgb.Span;
         for (int channel = 0; channel < 3; channel++)
         {
             var plane = planes.Slice(channel * pixels, pixels);
             for (int i = 0; i < pixels; i++)
             {
-                plane[i] = low + image.Rgb[i * 3 + channel] * scale;
+                plane[i] = low + rgb[i * 3 + channel] * scale;
             }
         }
     }

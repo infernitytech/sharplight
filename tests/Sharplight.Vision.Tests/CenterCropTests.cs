@@ -40,8 +40,8 @@ public class CenterCropTests
             Rescale = 1f,
         });
         var processed = processor.Process(Gradient(width, height));
-        Assert.Equal(left, processed.Planes[0]);
-        Assert.Equal(top, processed.Planes[3 * 3]);
+        Assert.Equal(left, processed.Planes.Span[0]);
+        Assert.Equal(top, processed.Planes.Span[3 * 3]);
     }
 
     [Fact]

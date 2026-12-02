@@ -129,7 +129,7 @@ public sealed class TinyQwenImageEditTests
                 File.WriteAllBytes(Path.Combine(output, $"{variant}-{source}-{device}-{n}-diffusers.png"), PngCodec.Encode(expected));
             }
 
-            double psnr = Env.Psnr(result.Images[0].Rgb, expected.Rgb);
+            double psnr = Env.Psnr(result.Images[0].Rgb.AsArray(), expected.Rgb.AsArray());
             TestContext.Current.SendDiagnosticMessage($"{variant} {source} {device} {n} reference(s): PSNR {psnr:F1} dB");
             Assert.True(psnr > (source == "gguf" ? 30 : 38), $"{n} reference(s): PSNR {psnr:F1} dB");
         }
@@ -161,7 +161,7 @@ public sealed class TinyQwenImageEditTests
             using (var folderModel = Load(variant, "diffusers", Env.Cpu()))
             using (var generator = Env.Clients.Create<IImageGenerator>(folderModel))
             {
-                expected = (await generator.GenerateAsync(request, options, ct)).Images[0].Rgb;
+                expected = (await generator.GenerateAsync(request, options, ct)).Images[0].Rgb.AsArray();
             }
 
             using var package = Env.Load(path, Env.Cpu());

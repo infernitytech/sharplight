@@ -38,5 +38,5 @@ internal sealed class FakeVisualDocumentEmbedder : IVisualDocumentEmbedder
     public void Dispose() => _texts.Dispose();
 
     private static MultiVectorEmbedding Embed(ImageInput image)
-        => new(Enumerable.Range(0, image.Height).SelectMany(y => new float[] { image.Width, image.Height, image.Rgb[3 * image.Width * y], image.Rgb[(3 * image.Width * y) + 1] }).ToArray(), 4);
+        => new(Enumerable.Range(0, image.Height).SelectMany(y => new float[] { image.Width, image.Height, image.Rgb.Span[3 * image.Width * y], image.Rgb.Span[(3 * image.Width * y) + 1] }).ToArray(), 4);
 }

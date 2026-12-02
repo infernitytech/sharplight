@@ -152,7 +152,7 @@ public sealed class SdEditTests
             File.WriteAllBytes(Path.Combine(output, $"{kind}-diffusers.png"), PngCodec.Encode(expected));
         }
 
-        double psnr = Env.Psnr(result.Images[0].Rgb, expected.Rgb);
+        double psnr = Env.Psnr(result.Images[0].Rgb.AsArray(), expected.Rgb.AsArray());
         TestContext.Current.SendDiagnosticMessage($"{kind}: PSNR {psnr:F1} dB");
         Assert.True(psnr > 35, $"{kind}: PSNR {psnr:F1} dB");
     }
@@ -185,7 +185,7 @@ public sealed class SdEditTests
             using (var folderModel = Env.Load(Model(kind), slot!))
             using (var generator = Env.Clients.Create<IImageGenerator>(folderModel))
             {
-                expected = (await generator.GenerateAsync(request, options, ct)).Images[0].Rgb;
+                expected = (await generator.GenerateAsync(request, options, ct)).Images[0].Rgb.AsArray();
             }
 
             using var package = Env.Load(path, slot!);

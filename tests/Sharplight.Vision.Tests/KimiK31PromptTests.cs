@@ -109,7 +109,7 @@ public class KimiK31PromptTests
         var tokens = model.Tokenizer.Encode(vision.Parameters.WithImageTokens(text), addSpecial: false, parseSpecial: true);
         var request = images.WithImages(new GenerationRequest { PromptTokens = tokens }, [Png("300x200"), Png("112x112")]);
         Assert.Equal(TwoImages, Layout(request));
-        Assert.Equal(Enumerable.Range(0, TwoImages.Length), request.PromptPositions!);
+        Assert.Equal(Enumerable.Range(0, TwoImages.Length), request.PromptPositions.ToArray()!);
     }
 
     /// <summary>

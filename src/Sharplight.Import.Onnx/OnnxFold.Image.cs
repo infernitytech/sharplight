@@ -15,7 +15,7 @@ internal static partial class OnnxFold
         }
 
         var image = ImageCodec.Decode(encoded.Bytes(), ImageDecoderPixelFormat(n));
-        return OnnxConst.FromBytes(OnnxType.UInt8, [image.Height, image.Width, image.Channels], image.Pixels);
+        return OnnxConst.FromBytes(OnnxType.UInt8, [image.Height, image.Width, image.Channels], image.Pixels.ToArray());
     }
 
     /// <summary>The <c>pixel_format</c> attribute of an ImageDecoder node.</summary>
