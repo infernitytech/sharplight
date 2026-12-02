@@ -45,7 +45,7 @@ internal sealed class MaskedEncoderForecasterClient : ITimeSeriesForecaster
         _maxHorizon = component.ConfigValue(TimeSeriesGraphs.MaxHorizonKey, 2048);
         _defaultSamples = component.ConfigValue(TimeSeriesGraphs.SampleCountKey, 100);
         _mixture = new MixtureDistribution(component.ConfigValue(TimeSeriesGraphs.ComponentsKey, ""));
-        Compiled(_defaultPatchSize);
+        Compiled(_defaultPatchSize, CancellationToken.None);
         Metadata = TaskClientMetadata.For(model.Definition);
     }
 
@@ -101,7 +101,7 @@ internal sealed class MaskedEncoderForecasterClient : ITimeSeriesForecaster
         {
             cancellationToken.ThrowIfCancellationRequested();
             int size = patchSize == TimeSeriesForecastOptions.AutoPatchSize ? AutoPatchSize(request, horizon, cancellationToken) : patchSize;
-            var distributions = Pass(MoiraiVariates.Create(request, ContextLength, horizon, size), horizon);
+            var distributions = Pass(MoiraiVariates.Create(request, ContextLength, horizon, size), horizon, cancellationToken);
             return new TimeSeriesMultivariateForecast([.. distributions.Select(d => Sample(d.Loc, d.Scale, d.Parameters, horizon, samples, sampler, levels))]);
         }, cancellationToken).ConfigureAwait(false);
     }
@@ -113,7 +113,8 @@ internal sealed class MaskedEncoderForecasterClient : ITimeSeriesForecaster
         TimeSeriesHistory.Validate(request, horizon);
         int size = CheckMultivariatePatchSize(request, horizon, patchSize);
         return BackgroundCompute.RunAsync(_gate, () => Pass(MoiraiVariates.Create(request, ContextLength, horizon,
-            size == TimeSeriesForecastOptions.AutoPatchSize ? AutoPatchSize(request, horizon, CancellationToken.None) : size), horizon), CancellationToken.None);
+            size == TimeSeriesForecastOptions.AutoPatchSize ? AutoPatchSize(request, horizon, CancellationToken.None) : size), horizon, CancellationToken.None),
+            CancellationToken.None);
     }
 
     /// <summary>The validation losses and the automatic patch size of a multivariate request (for parity tests), as <see cref="ValidationLossesAsync(float[], int)"/>.</summary>
@@ -124,7 +125,7 @@ internal sealed class MaskedEncoderForecasterClient : ITimeSeriesForecaster
         CheckMultivariatePatchSize(request, horizon, TimeSeriesForecastOptions.AutoPatchSize);
         return BackgroundCompute.RunAsync(_gate, () =>
         {
-            var losses = _patchSizes.Select(ps => ValidationLoss(request, horizon, ps)).ToArray();
+            var losses = _patchSizes.Select(ps => ValidationLoss(request, horizon, ps, CancellationToken.None)).ToArray();
             return (losses, AutoPatchSize(request, horizon, CancellationToken.None));
         }, CancellationToken.None);
     }
@@ -139,7 +140,7 @@ internal sealed class MaskedEncoderForecasterClient : ITimeSeriesForecaster
         int size = CheckPatchSize(patchSize);
         CheckHorizon(horizon);
         return BackgroundCompute.RunAsync(_gate, () => Distribution(history, horizon,
-            size == TimeSeriesForecastOptions.AutoPatchSize ? AutoPatchSize(history, horizon, CancellationToken.None) : size), CancellationToken.None);
+            size == TimeSeriesForecastOptions.AutoPatchSize ? AutoPatchSize(history, horizon, CancellationToken.None) : size, CancellationToken.None), CancellationToken.None);
     }
 
     /// <summary>
@@ -152,7 +153,7 @@ internal sealed class MaskedEncoderForecasterClient : ITimeSeriesForecaster
         CheckHorizon(horizon);
         return BackgroundCompute.RunAsync(_gate, () =>
         {
-            var losses = _patchSizes.Select(ps => ValidationLoss(history, horizon, ps)).ToArray();
+            var losses = _patchSizes.Select(ps => ValidationLoss(history, horizon, ps, CancellationToken.None)).ToArray();
             return (losses, AutoPatchSize(history, horizon, CancellationToken.None));
         }, CancellationToken.None);
     }
@@ -213,11 +214,11 @@ internal sealed class MaskedEncoderForecasterClient : ITimeSeriesForecaster
         return size;
     }
 
-    private CompiledModel Compiled(int patchSize)
+    private CompiledModel Compiled(int patchSize, CancellationToken cancellationToken)
     {
         if (!_compiled.TryGetValue(patchSize, out var compiled))
         {
-            compiled = _model.CompileComponent(ModelComponentRoles.Encoder, TimeSeriesGraphs.MaskedEncoderGraph(patchSize));
+            compiled = _model.CompileComponent(ModelComponentRoles.Encoder, TimeSeriesGraphs.MaskedEncoderGraph(patchSize), null, cancellationToken);
             _compiled[patchSize] = compiled;
         }
 
@@ -233,7 +234,7 @@ internal sealed class MaskedEncoderForecasterClient : ITimeSeriesForecaster
             patchSize = AutoPatchSize(history, horizon, cancellationToken);
         }
 
-        var (loc, scale, parameters) = Distribution(history, horizon, patchSize);
+        var (loc, scale, parameters) = Distribution(history, horizon, patchSize, cancellationToken);
         return Sample(loc, scale, parameters, horizon, sampleCount, sampler, levels);
     }
 
@@ -269,10 +270,10 @@ internal sealed class MaskedEncoderForecasterClient : ITimeSeriesForecaster
         return new TimeSeriesForecast(levels, quantiles, mean);
     }
 
-    private (float Loc, float Scale, double[][] Parameters) Distribution(float[] history, int horizon, int ps)
+    private (float Loc, float Scale, double[][] Parameters) Distribution(float[] history, int horizon, int ps, CancellationToken cancellationToken)
     {
         var window = history.Length <= ContextLength ? history : history[^ContextLength..];
-        return Pass(window, horizon, 0, ps);
+        return Pass(window, horizon, 0, ps, cancellationToken);
     }
 
     /// <summary>
@@ -281,12 +282,12 @@ internal sealed class MaskedEncoderForecasterClient : ITimeSeriesForecaster
     /// and the last <paramref name="horizon"/> as held-out targets; the mean negative log density of the observed targets under the predicted mixture
     /// (in the series' own scale), 0 when no target is observed.
     /// </summary>
-    private double ValidationLoss(float[] history, int horizon, int ps)
+    private double ValidationLoss(float[] history, int horizon, int ps, CancellationToken cancellationToken)
     {
         int end = Math.Max(0, history.Length - horizon);
         var context = history[Math.Max(0, end - ContextLength)..end];
         int padding = Math.Max(0, horizon - history.Length);
-        var (loc, scale, parameters) = Pass(context, horizon, padding / ps, ps);
+        var (loc, scale, parameters) = Pass(context, horizon, padding / ps, ps, cancellationToken);
         double logScale = Math.Log(scale);
         double sum = 0;
         int count = 0;
@@ -312,7 +313,7 @@ internal sealed class MaskedEncoderForecasterClient : ITimeSeriesForecaster
     /// held-out targets scored as for one series; <c>SampleNLLLoss</c> averages per variate, so the loss is the sum of the targets' mean negative log
     /// densities (a target without an observed held-out value adds 0).
     /// </summary>
-    private double ValidationLoss(TimeSeriesForecastRequest request, int horizon, int ps)
+    private double ValidationLoss(TimeSeriesForecastRequest request, int horizon, int ps, CancellationToken cancellationToken)
     {
         int end = request.Targets[0].Length - horizon;
         var validation = new TimeSeriesForecastRequest
@@ -320,7 +321,7 @@ internal sealed class MaskedEncoderForecasterClient : ITimeSeriesForecaster
             Targets = [.. request.Targets.Select(t => t[..end])],
             Covariates = [.. request.Covariates.Select(c => c with { History = c.History[..end], Future = c.Future.IsEmpty ? default : c.History[end..] })],
         };
-        var distributions = Pass(MoiraiVariates.Create(validation, ContextLength, horizon, ps), horizon);
+        var distributions = Pass(MoiraiVariates.Create(validation, ContextLength, horizon, ps), horizon, cancellationToken);
         double total = 0;
         for (int d = 0; d < distributions.Length; d++)
         {
@@ -354,7 +355,7 @@ internal sealed class MaskedEncoderForecasterClient : ITimeSeriesForecaster
         foreach (int ps in _patchSizes)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            double loss = ValidationLoss(request, horizon, ps);
+            double loss = ValidationLoss(request, horizon, ps, cancellationToken);
             if (loss < bestLoss)
             {
                 best = ps;
@@ -373,7 +374,7 @@ internal sealed class MaskedEncoderForecasterClient : ITimeSeriesForecaster
         foreach (int ps in _patchSizes)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            double loss = ValidationLoss(history, horizon, ps);
+            double loss = ValidationLoss(history, horizon, ps, cancellationToken);
             if (loss < bestLoss)
             {
                 best = ps;
@@ -390,9 +391,9 @@ internal sealed class MaskedEncoderForecasterClient : ITimeSeriesForecaster
     /// keeps apart as another sample; their time ids stay reserved). Returns the scaler's loc and scale and the mapped mixture parameters of the horizon
     /// steps from patch <paramref name="skip"/> on.
     /// </summary>
-    private (float Loc, float Scale, double[][] Parameters) Pass(float[] context, int horizon, int skip, int ps)
+    private (float Loc, float Scale, double[][] Parameters) Pass(float[] context, int horizon, int skip, int ps, CancellationToken cancellationToken)
     {
-        var compiled = Compiled(ps);
+        var compiled = Compiled(ps, cancellationToken);
         var (values, observed) = MoiraiPatches.Pad(context, ps);
         var (loc, scale) = MoiraiPatches.Scale(values, observed);
         var times = MoiraiPatches.TimeIds(observed, ps);
@@ -447,7 +448,7 @@ internal sealed class MaskedEncoderForecasterClient : ITimeSeriesForecaster
     /// embedding), the known-future covariates' context and horizon patches (their values), the past-only covariates' context patches; every row its
     /// variate's one-hot id, the attention over all rows. Returns per target the scaler's loc and scale and the mapped mixture parameters of every step.
     /// </summary>
-    private (float Loc, float Scale, double[][] Parameters)[] Pass(MoiraiVariates m, int horizon)
+    private (float Loc, float Scale, double[][] Parameters)[] Pass(MoiraiVariates m, int horizon, CancellationToken cancellationToken)
     {
         int ps = m.PatchSize;
         int context = m.ContextPatches;
@@ -476,7 +477,7 @@ internal sealed class MaskedEncoderForecasterClient : ITimeSeriesForecaster
 
         int rows = layout.Sum(l => l.Future ? future : context);
         int reads = m.Targets * future;
-        var compiled = MultivariateCompiled(ps, m.Columns, rows, reads);
+        var compiled = MultivariateCompiled(ps, m.Columns, rows, reads, cancellationToken);
         var patches = new float[rows * ps];
         var predict = new float[rows];
         var positions = new int[rows];
@@ -537,7 +538,7 @@ internal sealed class MaskedEncoderForecasterClient : ITimeSeriesForecaster
 
     // The multivariate graph of a patch size and variate column count, compiled for at least `rows` patch rows (recompiled, with the bound doubled, when a
     // request needs more).
-    private CompiledModel MultivariateCompiled(int patchSize, int columns, int rows, int reads)
+    private CompiledModel MultivariateCompiled(int patchSize, int columns, int rows, int reads, CancellationToken cancellationToken)
     {
         long bound = Math.Max(rows, reads);
         if (_multivariate.TryGetValue((patchSize, columns), out var entry))
@@ -554,7 +555,7 @@ internal sealed class MaskedEncoderForecasterClient : ITimeSeriesForecaster
         bound = Math.Max(bound, 256);
         var bounds = new Dictionary<string, long> { [TimeSeriesGraphs.PatchSymbol] = bound, [TimeSeriesGraphs.ReadSymbol] = bound };
         var compiled = _model.CompileComponent(ModelComponentRoles.Encoder, TimeSeriesGraphs.MaskedEncoderGraph(patchSize), bounds,
-            new Dictionary<string, long> { [TimeSeriesGraphs.VariateColumnsDimension] = columns });
+            new Dictionary<string, long> { [TimeSeriesGraphs.VariateColumnsDimension] = columns }, cancellationToken);
         _multivariate[(patchSize, columns)] = (compiled, bound);
         return compiled;
     }

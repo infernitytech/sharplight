@@ -127,7 +127,7 @@ internal sealed class CausalAudioSpeechRecognizer : ISpeechRecognizer
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            _encoder ??= await Task.Run(() => _model.CompileComponent(ModelComponentRoles.Encoder), cancellationToken).ConfigureAwait(false);
+            _encoder ??= await Task.Run(() => _model.CompileComponent(ModelComponentRoles.Encoder, null, null, cancellationToken), cancellationToken).ConfigureAwait(false);
             _session ??= await Task.Run(() => _llm.CreateSession(WellKnown.DecodeMultimodalGraph), cancellationToken).ConfigureAwait(false);
             var samples = audio.ToModelInput(SampleRate).Samples;
             int step = _framesPerToken * _features.HopLength;
@@ -158,11 +158,12 @@ internal sealed class CausalAudioSpeechRecognizer : ISpeechRecognizer
 
     /// <summary>The audio embedding rows of a padded recording ([rows, hidden] row-major, one per decoder step; compiles the encoder on first use).</summary>
     /// <param name="samples">The recording (unpadded).</param>
-    public float[] Encode(ReadOnlySpan<float> samples)
+    /// <param name="cancellationToken">Cancels the lazy compilation of the encoder on the first call.</param>
+    public float[] Encode(ReadOnlySpan<float> samples, CancellationToken cancellationToken = default)
     {
         var padded = Pad(samples);
         var features = _features.Extract(padded);
-        return EncodeFeatures(features);
+        return EncodeFeatures(features, cancellationToken);
     }
 
     /// <summary>The prompt: the start token, then the pad token for the silent prefix and the delay.</summary>
@@ -197,9 +198,9 @@ internal sealed class CausalAudioSpeechRecognizer : ISpeechRecognizer
         return padded;
     }
 
-    private float[] EncodeFeatures(AudioFeatures features)
+    private float[] EncodeFeatures(AudioFeatures features, CancellationToken cancellationToken)
     {
-        var encoder = _encoder ??= _model.CompileComponent(ModelComponentRoles.Encoder);
+        var encoder = _encoder ??= _model.CompileComponent(ModelComponentRoles.Encoder, null, null, cancellationToken);
         int frames = features.Frames;
         int channels = features.Channels;
         var map = new float[(long)frames * channels];
@@ -242,7 +243,7 @@ internal sealed class CausalAudioSpeechRecognizer : ISpeechRecognizer
 
     private TranscriptionSegment? RecognizeWindow(float[] samples, int firstSample, SpeechRecognitionOptions options, CancellationToken cancellationToken)
     {
-        var embeddings = Encode(samples);
+        var embeddings = Encode(samples, cancellationToken);
         int width = _model.Definition.Property(WellKnown.EmbeddingLength, 0);
         int rows = embeddings.Length / width;
         var prompt = PromptTokens();

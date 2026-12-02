@@ -191,9 +191,9 @@ internal sealed class CosyVoiceSynthesizer : ISpeechSynthesizer, IVoiceCloner
         cancellationToken.ThrowIfCancellationRequested();
         var mel = encoders.PromptMel(ref24, out int frames);
         cancellationToken.ThrowIfCancellationRequested();
-        var tokens = encoders.SpeechTokens(ref16, maxTokens: null);
+        var tokens = encoders.SpeechTokens(ref16, maxTokens: null, cancellationToken);
         cancellationToken.ThrowIfCancellationRequested();
-        var xvector = encoders.XVector(ref16);
+        var xvector = encoders.XVector(ref16, cancellationToken);
         return Voice(tokens, mel, frames, xvector);
     }
 
@@ -283,7 +283,8 @@ internal sealed class CosyVoiceSynthesizer : ISpeechSynthesizer, IVoiceCloner
     /// <summary>The flow encoder's <c>mu</c> [2 · tokens, 80] for the voice's prompt tokens followed by the speech tokens, and the speaker condition [80].</summary>
     /// <param name="speech">The speech tokens.</param>
     /// <param name="voice">The voice.</param>
-    public (float[] Mu, float[] Speaker) EncodeFlow(int[] speech, CosyVoiceVoice voice)
+    /// <param name="cancellationToken">Cancels the lazy compilation of the flow encoder on the first call.</param>
+    public (float[] Mu, float[] Speaker) EncodeFlow(int[] speech, CosyVoiceVoice voice, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(voice);
         int[] tokens = [.. voice.SpeechTokens, .. speech];
@@ -292,7 +293,7 @@ internal sealed class CosyVoiceSynthesizer : ISpeechSynthesizer, IVoiceCloner
             throw new ArgumentException($"At most {CosyVoiceAdapter.MaxFlowTokens} flow tokens are decoded at once, got {tokens.Length}.", nameof(speech));
         }
 
-        var encoder = _flowEncoder ??= _model.CompileComponent(CosyVoiceAdapter.FlowEncoderRole);
+        var encoder = _flowEncoder ??= _model.CompileComponent(CosyVoiceAdapter.FlowEncoderRole, null, null, cancellationToken);
         encoder.SetInput<int>(Input(encoder, CosyVoiceFlowGraph.TokensInput), tokens);
         encoder.SetInput<float>(Input(encoder, CosyVoiceFlowGraph.SpeakerInput), Normalized(voice.XVector));
         var run = new RunParameters();
@@ -312,11 +313,12 @@ internal sealed class CosyVoiceSynthesizer : ISpeechSynthesizer, IVoiceCloner
     /// <param name="cond">The prompt mel, zero after the prompt (zero for the unconditional evaluation).</param>
     /// <param name="t">The time step.</param>
     /// <param name="spans">The attention spans [frames, 2] of the chunked estimator, or <see langword="null"/> for full attention.</param>
-    public float[] Velocity(float[] x, float[] mu, float[] speaker, float[] cond, float t, int[]? spans = null)
+    /// <param name="cancellationToken">Cancels the lazy compilation of the estimator on the first call.</param>
+    public float[] Velocity(float[] x, float[] mu, float[] speaker, float[] cond, float t, int[]? spans = null, CancellationToken cancellationToken = default)
     {
         var estimator = spans is null
-            ? _estimator ??= _model.CompileComponent(CosyVoiceAdapter.EstimatorRole, CosyVoiceFlowGraph.EstimatorGraph)
-            : _chunkedEstimator ??= _model.CompileComponent(CosyVoiceAdapter.EstimatorRole, CosyVoiceFlowGraph.ChunkedEstimatorGraph);
+            ? _estimator ??= _model.CompileComponent(CosyVoiceAdapter.EstimatorRole, CosyVoiceFlowGraph.EstimatorGraph, null, cancellationToken)
+            : _chunkedEstimator ??= _model.CompileComponent(CosyVoiceAdapter.EstimatorRole, CosyVoiceFlowGraph.ChunkedEstimatorGraph, null, cancellationToken);
         int frames = x.Length / _mels;
         estimator.SetInput<float>(Input(estimator, CosyVoiceFlowGraph.SampleInput), x);
         estimator.SetInput<float>(Input(estimator, CosyVoiceFlowGraph.MuInput), mu);
@@ -344,10 +346,11 @@ internal sealed class CosyVoiceSynthesizer : ISpeechSynthesizer, IVoiceCloner
     /// <param name="speech">The speech tokens.</param>
     /// <param name="voice">The voice.</param>
     /// <param name="noise">The starting noise, time-major, or <see langword="null"/> for the noise source.</param>
-    public float[] Mel(int[] speech, CosyVoiceVoice voice, float[]? noise = null)
+    /// <param name="cancellationToken">Cancels the lazy compilation of the flow encoder and the estimator on the first call.</param>
+    public float[] Mel(int[] speech, CosyVoiceVoice voice, float[]? noise = null, CancellationToken cancellationToken = default)
     {
-        var (mu, speaker) = EncodeFlow(speech, voice);
-        return Integrate(mu, speaker, voice, noise, chunked: false);
+        var (mu, speaker) = EncodeFlow(speech, voice, cancellationToken);
+        return Integrate(mu, speaker, voice, noise, chunked: false, cancellationToken);
     }
 
     /// <summary>
@@ -359,23 +362,24 @@ internal sealed class CosyVoiceSynthesizer : ISpeechSynthesizer, IVoiceCloner
     /// <param name="voice">The voice.</param>
     /// <param name="finalize">Whether these are all the tokens of the utterance.</param>
     /// <param name="noise">The starting noise [prompt + frames, 80], or <see langword="null"/> for the noise source's.</param>
+    /// <param name="cancellationToken">Cancels the lazy compilation of the flow encoder and the chunked estimator on the first call.</param>
     /// <exception cref="NotSupportedException">The model was imported without the chunked estimator graph.</exception>
-    public float[] MelChunked(int[] speech, CosyVoiceVoice voice, bool finalize, float[]? noise = null)
+    public float[] MelChunked(int[] speech, CosyVoiceVoice voice, bool finalize, float[]? noise = null, CancellationToken cancellationToken = default)
     {
-        var (mu, speaker) = EncodeFlow(speech, voice);
+        var (mu, speaker) = EncodeFlow(speech, voice, cancellationToken);
         if (!finalize)
         {
             int keep = Math.Max(0, speech.Length - LookaheadTokens) + voice.SpeechTokens.Length;
             mu = mu[..(keep * _tokenMelRatio * _mels)];
         }
 
-        return Integrate(mu, speaker, voice, noise, chunked: true);
+        return Integrate(mu, speaker, voice, noise, chunked: true, cancellationToken);
     }
 
     /// <summary>Whether the model has the chunked estimator graph (<see cref="MelChunked"/>, streaming synthesis within an utterance).</summary>
     public bool SupportsChunkedFlow => _model.Definition.Graphs.ContainsKey(CosyVoiceFlowGraph.ChunkedEstimatorGraph);
 
-    private float[] Integrate(float[] mu, float[] speaker, CosyVoiceVoice voice, float[]? noise, bool chunked)
+    private float[] Integrate(float[] mu, float[] speaker, CosyVoiceVoice voice, float[]? noise, bool chunked, CancellationToken cancellationToken)
     {
         int frames = mu.Length / _mels;
         int promptFrames = voice.PromptMel.Length / _mels;
@@ -416,8 +420,8 @@ internal sealed class CosyVoiceSynthesizer : ISpeechSynthesizer, IVoiceCloner
         float dt = span[1] - span[0];
         for (int step = 1; step <= _flowSteps; step++)
         {
-            var conditioned = Velocity(x, mu, speaker, cond, t, spans);
-            var unconditioned = Velocity(x, zeros, noSpeaker, zeros, t, spans);
+            var conditioned = Velocity(x, mu, speaker, cond, t, spans, cancellationToken);
+            var unconditioned = Velocity(x, zeros, noSpeaker, zeros, t, spans, cancellationToken);
             for (int i = 0; i < x.Length; i++)
             {
                 x[i] += dt * (((1f + _flowGuidance) * conditioned[i]) - (_flowGuidance * unconditioned[i]));
@@ -435,10 +439,11 @@ internal sealed class CosyVoiceSynthesizer : ISpeechSynthesizer, IVoiceCloner
 
     /// <summary>The causal F0 predictor's F0 per frame of a mel spectrogram [frames, 80].</summary>
     /// <param name="mel">The mel frames.</param>
-    public float[] F0(float[] mel)
+    /// <param name="cancellationToken">Cancels the lazy compilation of the F0 predictor on the first call.</param>
+    public float[] F0(float[] mel, CancellationToken cancellationToken = default)
     {
         int frames = mel.Length / _mels;
-        var predictor = _f0Predictor ??= _model.CompileComponent(CosyVoiceAdapter.VocoderRole, CosyVoiceVocoderGraph.F0GraphName);
+        var predictor = _f0Predictor ??= _model.CompileComponent(CosyVoiceAdapter.VocoderRole, CosyVoiceVocoderGraph.F0GraphName, null, cancellationToken);
         predictor.SetInput<float>(Input(predictor, CosyVoiceVocoderGraph.MelInput), mel);
         var run = new RunParameters();
         run.Symbols[WellKnown.TokenSymbol] = frames;
@@ -455,12 +460,13 @@ internal sealed class CosyVoiceSynthesizer : ISpeechSynthesizer, IVoiceCloner
     /// <param name="mel">The mel frames.</param>
     /// <param name="noise">The source noise, or <see langword="null"/>.</param>
     /// <param name="f0">The F0 per frame, or <see langword="null"/> for the predictor's.</param>
-    public (float[] Samples, float[] F0) Vocode(float[] mel, float[]? noise = null, float[]? f0 = null)
+    /// <param name="cancellationToken">Cancels the lazy compilation of the F0 predictor and the vocoder on the first call.</param>
+    public (float[] Samples, float[] F0) Vocode(float[] mel, float[]? noise = null, float[]? f0 = null, CancellationToken cancellationToken = default)
     {
         int frames = mel.Length / _mels;
         int samples = frames * _samplesPerFrame;
-        f0 ??= F0(mel);
-        var vocoder = _vocoder ??= _model.CompileComponent(CosyVoiceAdapter.VocoderRole, CosyVoiceVocoderGraph.GraphName);
+        f0 ??= F0(mel, cancellationToken);
+        var vocoder = _vocoder ??= _model.CompileComponent(CosyVoiceAdapter.VocoderRole, CosyVoiceVocoderGraph.GraphName, null, cancellationToken);
         noise ??= (SourceNoiseSource ?? (n => Uniform(n, 1)))(samples * _harmonics);
         vocoder.SetInput<float>(Input(vocoder, CosyVoiceVocoderGraph.MelInput), mel);
         var (sines, voiced) = CosyVoiceVocoderGraph.Harmonics(f0, _harmonics, SampleRate, _samplesPerFrame);
@@ -603,14 +609,14 @@ internal sealed class CosyVoiceSynthesizer : ISpeechSynthesizer, IVoiceCloner
             return [];
         }
 
-        var mel = Mel(speech, request.Voice);
+        var mel = Mel(speech, request.Voice, cancellationToken: cancellationToken);
         float speed = options?.Speed ?? 1f;
         if (speed > 0 && Math.Abs(speed - 1f) > 1e-6f)
         {
             mel = Stretch(mel, _mels, speed);
         }
 
-        return Vocode(mel).Samples;
+        return Vocode(mel, cancellationToken: cancellationToken).Samples;
     }
 
     private (CosyVoiceVoice Voice, int[] TextTokens, int[] PromptText, int[] PromptSpeech, SamplingOptions Sampling) Prepare(string utterance, SpeechSynthesisOptions? options,
@@ -665,7 +671,7 @@ internal sealed class CosyVoiceSynthesizer : ISpeechSynthesizer, IVoiceCloner
 
         void Flush(int[] speech, bool final)
         {
-            var mel = MelChunked(speech, request.Voice, final);
+            var mel = MelChunked(speech, request.Voice, final, cancellationToken: cancellationToken);
             int frames = mel.Length / _mels;
             int usable = final ? frames : frames - VocoderHoldbackFrames;
             if (usable <= 0)
@@ -673,7 +679,7 @@ internal sealed class CosyVoiceSynthesizer : ISpeechSynthesizer, IVoiceCloner
                 return;
             }
 
-            var audio = Vocode(mel).Samples;
+            var audio = Vocode(mel, cancellationToken: cancellationToken).Samples;
             int upto = final ? audio.Length : Math.Min(audio.Length, usable * _samplesPerFrame);
             if (upto > emitted)
             {

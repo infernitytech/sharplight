@@ -22,6 +22,15 @@ Kinds of breaks:
 
 Report problems with an upgrade as a [GitHub issue](https://github.com/infernitytech/sharplight/issues/new?template=bug_report.yml).
 
+## 0.5 → 0.6
+
+### Changed behavior and defaults
+
+- **`LoadAsync`'s token cancels the load** (#647): cancelling the token of `ModelHost.LoadAsync` / `IModelHostManager.LoadAsync`
+  also cancels the load when no other caller still waits for it (before, it only ended the wait and the load ran on). This applies to
+  `POST /admin/models/{name}/load` too, which passes the connection's abort token. A request's own token (`AcquireAsync`) still only ends
+  its wait. A load cancelled just as it finishes is discarded instead of being published with a cancelled token.
+
 ## 0.4 → 0.5
 
 ### Packages

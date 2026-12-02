@@ -114,7 +114,7 @@ internal sealed class VibeVoiceRecognizer : ISpeechRecognizer
         try
         {
             var samples = audio.ToModelInput(SampleRate).Samples.ToArray();
-            _encoder ??= await Task.Run(() => _model.CompileComponent(VibeVoiceAsrAdapter.AudioEncoderRole, VibeVoiceAsrAdapter.EncodeGraph), cancellationToken).ConfigureAwait(false);
+            _encoder ??= await Task.Run(() => _model.CompileComponent(VibeVoiceAsrAdapter.AudioEncoderRole, VibeVoiceAsrAdapter.EncodeGraph, null, cancellationToken), cancellationToken).ConfigureAwait(false);
             _session ??= await Task.Run(() => _llm.CreateSession(WellKnown.DecodeMultimodalGraph), cancellationToken).ConfigureAwait(false);
             int windowRows = Math.Max(VibeVoiceAsrAdapter.EncodeFrames, (int)(_session.ContextLength * 0.4));
             long windowSamples = (long)windowRows * _hop;
@@ -138,10 +138,11 @@ internal sealed class VibeVoiceRecognizer : ISpeechRecognizer
 
     /// <summary>The audio embedding rows [rows, hidden] of a recording: normalized, encoded in runs of <see cref="VibeVoiceAsrAdapter.EncodeFrames"/> frames (a shorter tail is padded with silence).</summary>
     /// <param name="samples">24 kHz mono samples.</param>
-    public float[] Encode(float[] samples)
+    /// <param name="cancellationToken">Cancels the lazy compilation of the audio encoder on the first call.</param>
+    public float[] Encode(float[] samples, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(samples);
-        var encoder = _encoder ??= _model.CompileComponent(VibeVoiceAsrAdapter.AudioEncoderRole, VibeVoiceAsrAdapter.EncodeGraph);
+        var encoder = _encoder ??= _model.CompileComponent(VibeVoiceAsrAdapter.AudioEncoderRole, VibeVoiceAsrAdapter.EncodeGraph, null, cancellationToken);
         var caches = _acousticCaches ??= new VibeVoiceConvCaches(encoder, VibeVoiceAdapter.AcousticPrefix);
         var semanticCaches = _semanticCaches ??= new VibeVoiceConvCaches(encoder, VibeVoiceAdapter.SemanticPrefix);
         var graph = encoder.Graph;
@@ -196,7 +197,7 @@ internal sealed class VibeVoiceRecognizer : ISpeechRecognizer
     /// <param name="cancellationToken">Stops between tokens.</param>
     public IEnumerable<TranscriptionSegment> Recognize(float[] window, double offset, SpeechRecognitionOptions options, CancellationToken cancellationToken)
     {
-        var embeddings = Encode(window);
+        var embeddings = Encode(window, cancellationToken);
         var tokens = PromptTokens(embeddings.Length / _hidden, (double)window.Length / SampleRate, options.Prompt);
         var generated = new List<int>();
         var parser = new VibeVoiceSegmentParser();

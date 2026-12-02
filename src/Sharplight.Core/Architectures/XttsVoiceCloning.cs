@@ -57,7 +57,7 @@ internal sealed class XttsVoiceCloning : IDisposable
             audio22[i] = Math.Clamp(audio22[i], -1f, 1f);
         }
 
-        var speaker = SpeakerEmbedding(AudioResampler.Resample(audio22, 1, Rate22, Rate16));
+        var speaker = SpeakerEmbedding(AudioResampler.Resample(audio22, 1, Rate22, Rate16), cancellationToken);
         cancellationToken.ThrowIfCancellationRequested();
         return new XttsVoice(Latents(audio22, cancellationToken), speaker);
     }
@@ -81,7 +81,7 @@ internal sealed class XttsVoiceCloning : IDisposable
 
             cancellationToken.ThrowIfCancellationRequested();
             var features = _styleFeatures.Extract(chunk);
-            var latents = StyleLatents(TimeMajor(features), features.Frames);
+            var latents = StyleLatents(TimeMajor(features), features.Frames, cancellationToken);
             sum ??= new float[latents.Length];
             for (int i = 0; i < latents.Length; i++)
             {
@@ -107,9 +107,10 @@ internal sealed class XttsVoiceCloning : IDisposable
     /// <summary>The style encoder's 32 latents [32 · width] of one chunk's log-mel [frames, 80] (time-major, before the mel statistics).</summary>
     /// <param name="mel">The log-mel frames.</param>
     /// <param name="frames">The frames.</param>
-    public float[] StyleLatents(float[] mel, int frames)
+    /// <param name="cancellationToken">Cancels the lazy compilation of the style encoder on the first call.</param>
+    public float[] StyleLatents(float[] mel, int frames, CancellationToken cancellationToken = default)
     {
-        var style = _style ??= _model.CompileComponent(XttsAdapter.StyleEncoderRole);
+        var style = _style ??= _model.CompileComponent(XttsAdapter.StyleEncoderRole, null, null, cancellationToken);
         style.SetInput<float>(Input(style, XttsConditioningGraph.MelInput), mel);
         var run = new RunParameters();
         run.Symbols[WellKnown.TokenSymbol] = frames;
@@ -122,18 +123,20 @@ internal sealed class XttsVoiceCloning : IDisposable
 
     /// <summary>The L2-normalized speaker embedding of a 16 kHz signal.</summary>
     /// <param name="samples16">The signal.</param>
-    public float[] SpeakerEmbedding(ReadOnlySpan<float> samples16)
+    /// <param name="cancellationToken">Cancels the lazy compilation of the speaker encoder on the first call.</param>
+    public float[] SpeakerEmbedding(ReadOnlySpan<float> samples16, CancellationToken cancellationToken = default)
     {
         var features = _speakerFeatures.Extract(samples16);
-        return SpeakerEmbedding(TimeMajor(features), features.Frames);
+        return SpeakerEmbedding(TimeMajor(features), features.Frames, cancellationToken);
     }
 
     /// <summary>The L2-normalized speaker embedding of log-mel frames [frames, 64] (time-major).</summary>
     /// <param name="mel">The log-mel frames.</param>
     /// <param name="frames">The frames.</param>
-    public float[] SpeakerEmbedding(float[] mel, int frames)
+    /// <param name="cancellationToken">Cancels the lazy compilation of the speaker encoder on the first call.</param>
+    public float[] SpeakerEmbedding(float[] mel, int frames, CancellationToken cancellationToken = default)
     {
-        var speaker = _speaker ??= _model.CompileComponent(XttsAdapter.SpeakerEncoderRole);
+        var speaker = _speaker ??= _model.CompileComponent(XttsAdapter.SpeakerEncoderRole, null, null, cancellationToken);
         speaker.SetInput<float>(Input(speaker, XttsSpeakerEncoderGraph.MelInput), mel);
         var run = new RunParameters();
         run.Symbols[WellKnown.TokenSymbol] = frames;

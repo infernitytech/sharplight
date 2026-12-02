@@ -353,6 +353,7 @@ public sealed unsafe class VulkanSegment : IStreamedSegment, IPartialOutputSegme
                 Console.Error.WriteLine($"[load] upload segment {segment.Index}: {swUp.ElapsedMilliseconds} ms, {program.Buffers.Where(b => b.Kind == BufferKind.Weight).Sum(b => b.Bytes) / 1e9:F2} GB");
             }
 
+            KernelLaunch.WaitForKernels(program.ResetLaunches, options.CancellationToken);
             RunLaunches(program.ResetLaunches);
             if (program.InputStatistics.Count > 0)
             {

@@ -43,7 +43,7 @@ internal sealed class GroupEncoderForecasterClient : ITimeSeriesForecaster
         _register = component.ConfigValue(TimeSeriesGraphs.RegisterTokenKey, true);
         _levels = TimeSeriesQuantiles.Parse(component.ConfigValue(TimeSeriesGraphs.QuantilesKey, ""));
         _defaultRows = component.SymbolBounds.GetValueOrDefault(TimeSeriesGraphs.PatchSymbol, 1);
-        Compile(_defaultRows, component.SymbolBounds.GetValueOrDefault(TimeSeriesGraphs.ReadSymbol, _maxOutputPatches));
+        Compile(_defaultRows, component.SymbolBounds.GetValueOrDefault(TimeSeriesGraphs.ReadSymbol, _maxOutputPatches), CancellationToken.None);
         Metadata = TaskClientMetadata.For(model.Definition);
     }
 
@@ -125,7 +125,7 @@ internal sealed class GroupEncoderForecasterClient : ITimeSeriesForecaster
         // prediction[s][q][step] of the last block; the first pass is one group of every series.
         int done = 0;
         int patches = OutputPatches(horizon);
-        var prediction = Pass([contexts.Select(c => Tail(c, ContextLength)).ToArray()], futures, 0, patches)[0];
+        var prediction = Pass([contexts.Select(c => Tail(c, ContextLength)).ToArray()], futures, 0, patches, cancellationToken)[0];
         Store(prediction, native, done, horizon);
         done += patches * _patchSize;
         if (done >= horizon)
@@ -174,7 +174,7 @@ internal sealed class GroupEncoderForecasterClient : ITimeSeriesForecaster
             }
 
             patches = OutputPatches(horizon - done);
-            var passes = Pass(paths, futures, done, patches);
+            var passes = Pass(paths, futures, done, patches, cancellationToken);
             int steps = patches * _patchSize;
             prediction = new float[series][][];
             for (int s = 0; s < series; s++)
@@ -281,7 +281,7 @@ internal sealed class GroupEncoderForecasterClient : ITimeSeriesForecaster
 
     // One model pass over groups of series (every group the same series, each context at most ContextLength long): per group, series and level the unscaled
     // forecast of `patches` horizon patches. `offset` is the first horizon step of the pass (for the known future covariate values).
-    private float[][][][] Pass(float[][][] groups, float[]?[] futures, int offset, int patches)
+    private float[][][][] Pass(float[][][] groups, float[]?[] futures, int offset, int patches, CancellationToken cancellationToken)
     {
         int p = _patchSize;
         int seriesCount = groups[0].Length;
@@ -290,7 +290,7 @@ internal sealed class GroupEncoderForecasterClient : ITimeSeriesForecaster
         int sequence = contextPatches + (_register ? 1 : 0) + patches;
         int rows = groups.Length * seriesCount * sequence;
         int reads = groups.Length * seriesCount * patches;
-        EnsureCompiled(rows, reads);
+        EnsureCompiled(rows, reads, cancellationToken);
         var compiled = _compiled!;
         int width = 3 * p;
         var input = new float[rows * width];
@@ -431,9 +431,10 @@ internal sealed class GroupEncoderForecasterClient : ITimeSeriesForecaster
     private Graph.Value Input(string name) => _compiled!.Graph.Inputs.First(v => v.Input!.Name == name);
 
     // Compiles for at least `rows` patch rows and `reads` read rows; a larger group than any before recompiles with the bounds doubled up to it.
-    private void EnsureCompiled(long rows, long reads)
+    // A compilation that fails or is cancelled leaves no graph (`_compiled` null, the bounds of the last one), so the next request compiles again.
+    private void EnsureCompiled(long rows, long reads, CancellationToken cancellationToken)
     {
-        if (rows <= _rowBound && reads <= _readBound)
+        if (_compiled is not null && rows <= _rowBound && reads <= _readBound)
         {
             return;
         }
@@ -452,16 +453,16 @@ internal sealed class GroupEncoderForecasterClient : ITimeSeriesForecaster
 
         _compiled?.Dispose();
         _compiled = null;
-        Compile(rowBound, readBound);
+        Compile(rowBound, readBound, cancellationToken);
     }
 
-    private void Compile(long rows, long reads)
+    private void Compile(long rows, long reads, CancellationToken cancellationToken)
     {
         _compiled = _model.CompileComponent(ModelComponentRoles.Encoder, TimeSeriesGraphs.GroupEncoderGraph, new Dictionary<string, long>
         {
             [TimeSeriesGraphs.PatchSymbol] = Math.Max(rows, _defaultRows),
             [TimeSeriesGraphs.ReadSymbol] = reads,
-        });
+        }, cancellationToken);
         _rowBound = Math.Max(rows, _defaultRows);
         _readBound = reads;
     }
