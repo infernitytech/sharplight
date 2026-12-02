@@ -72,6 +72,56 @@ internal sealed class HfExl3Padding
         return (output == Role.Unknown ? outputs : Real(module, outputs, output), input == Role.Unknown ? inputs : Real(module, inputs, input));
     }
 
+    /// <summary>
+    /// The real shapes of the slices <c>module.slice.i</c> exllamav3 cuts a wide MLP into (<c>MLP.intermediate_split_size</c>): the gate /
+    /// up projections by output rows, the down projection by input columns, every slice <c>I / n / 128 * 128</c> wide but the last, which
+    /// takes the rest, and each padded to 128 on its own.
+    /// </summary>
+    /// <param name="module">The sliced module (without <c>.slice.i</c>).</param>
+    /// <param name="stored">The stored (outputs, inputs) of slices 0 .. n - 1.</param>
+    /// <returns>Whether the slices are row ranges (else column ranges), and their real shapes.</returns>
+    /// <exception cref="NotSupportedException">The module's sliced axis is unknown, or the slices do not share the other axis.</exception>
+    public (bool Rows, (long Outputs, long Inputs)[] Slices) TrimSlices(string module, IReadOnlyList<(long Outputs, long Inputs)> stored)
+    {
+        var (output, input) = Roles(module);
+        bool rows = output == Role.FeedForward;
+        if (!rows && input != Role.FeedForward)
+        {
+            throw new NotSupportedException($"{module}: EXL3 module stored in {stored.Count} slices, along an axis the importer does not know for this module.");
+        }
+
+        var across = stored.Select(s => rows ? s.Inputs : s.Outputs).Distinct().ToList();
+        if (across.Count != 1)
+        {
+            throw new NotSupportedException($"{module}: EXL3 slices of different widths ({string.Join(", ", across)}) across the sliced axis.");
+        }
+
+        long other = Real(module, across[0], rows ? input : output);
+        var widths = stored.Select(s => rows ? s.Outputs : s.Inputs).ToArray();
+        var real = new[] { _feedForward, _all }.Select(declared => declared
+                .Select(total => SliceWidths(total, widths.Length))
+                .Where(slices => slices.Zip(widths).All(pair => pair.First > 0 && Pad(pair.First) == pair.Second))
+                .DistinctBy(slices => string.Join(",", slices))
+                .ToList())
+            .FirstOrDefault(found => found.Count > 0);
+        if (real is { Count: > 1 })
+        {
+            throw new NotSupportedException($"{module}: EXL3 slices padded to {string.Join(", ", widths)}, but several declared widths cut into them.");
+        }
+
+        var sliced = real?[0] ?? widths;
+        return (rows, [.. sliced.Select(width => rows ? (width, other) : (other, width))]);
+    }
+
+    /// <summary>exllamav3's slice widths of an MLP of <paramref name="total"/> intermediate features cut into <paramref name="count"/>.</summary>
+    private static long[] SliceWidths(long total, int count)
+    {
+        long width = total / count / HfExl3Decoder.HadamardSize * HfExl3Decoder.HadamardSize;
+        var widths = Enumerable.Repeat(width, count).ToArray();
+        widths[^1] = total - width * (count - 1);
+        return widths;
+    }
+
     private static (Role Output, Role Input) Roles(string module)
     {
         string leaf = module[(module.LastIndexOf('.') + 1)..];
