@@ -57,6 +57,7 @@ public sealed class DiffusersImporter : IModelImporter
         bool supported = (kind == FluxConfig.Architecture && family?.StartsWith("FLUX", StringComparison.Ordinal) == true)
             || (kind == Sd3Config.Architecture && family?.StartsWith("Stable Diffusion 3", StringComparison.Ordinal) == true)
             || kind == ChromaConfig.Architecture || kind == ZImageConfig.Architecture || kind == WanConfig.Architecture || kind == HunyuanVideoFolder.Architecture || kind == LtxFolder.Architecture
+            || kind == CogVideoXFolder.Architecture
             || kind == QwenImageConfig.Architecture || kind == QwenImage21Config.Architecture || kind == Flux2Config.Architecture
             || kind == Krea2Config.Architecture || kind == ControlNetCheckpoint.Architecture;
         if (family is not null && !supported)
@@ -79,6 +80,7 @@ public sealed class DiffusersImporter : IModelImporter
             ControlNetCheckpoint.Architecture => ControlNetCheckpoint.Open(path),
             WanConfig.Architecture => WanCheckpoint.Open(path),
             HunyuanVideoFolder.Architecture => HunyuanVideoCheckpoint.Open(path),
+            CogVideoXFolder.Architecture => CogVideoXCheckpoint.Open(path),
             LtxFolder.Architecture => LtxCheckpoint.Open(path),
             ComponentCheckpoint.ClipArchitecture or ComponentCheckpoint.AutoencoderArchitecture or ComponentCheckpoint.T5Architecture
                 or ComponentCheckpoint.WanAutoencoderArchitecture => ComponentCheckpoint.Open(path),

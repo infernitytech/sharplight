@@ -158,6 +158,10 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   `tools/make-cogvideox-references.py` (f32 on CUDA; ~35 GB host RAM for the 5B, so nothing big beside it). fedora-blackwell has CogVideoX-2b / -5b
   and their references in `~/models/video`. Graphs with branches that depend only on an input (the VAE's latent-derived norm maps) need
   `GraphBuilder.After` to keep the scheduler from computing them all up front (100 GB → 26 GB activations there).
+  #767: `tools/make-tiny-cogvideox-extras.py` (after make-tiny-cogvideox.py) adds the single files (diffusers / ComfyUI / SAT names, GGUF), a
+  `tiled/` folder whose VAE sample size gives 48 × 40 tiles and the dynamic-guidance / tiled references (no artifact needed: it runs in seconds).
+  Spatial decode tiles are rebuilt per tile size through the adapter dimension `VideoDiffusionGraphs.DecodeTileDimension` (VAE graphs only,
+  unclamped frames: diffusers blends tiles before clamping). Preview factors: `tools/fit-cogvideox-latent-rgb.py` (fits any VAE the same way).
 - Pocket TTS (#16, docs/model-support.md 12.4): `kyutai/pocket-tts-without-voice-cloning` (public; the gated `kyutai/pocket-tts` 403s for our token) in
   `~/models/tts/pocket-tts` on 68a2a82ba96a, references `tools/make_pocket_tts_reference.py` (TextToSpeech.Tests; venv `~/venvs/pockettts`: pocket-tts 4.0.1 + torch CPU,
   run with `HF_HUB_DISABLE_IMPLICIT_TOKEN=1`), artifact `models/pocket-tts-ref-issue-16.tar.gz` (into `~/models/tts`). Voices are KV caches written into the step graph's

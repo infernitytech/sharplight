@@ -16,6 +16,31 @@ internal static class CogVideoXFolder
     /// <summary>The canonical architecture id (the <c>CogVideoXAdapter</c>'s).</summary>
     public const string Architecture = "cogvideox";
 
+    /// <summary>
+    /// Latent-to-RGB preview factors of the CogVideoX VAE ([17, 3] row-major: 16 channel rows over raw (unscaled) latents, then the bias),
+    /// fitted by least squares on the 2B release's VAE (the 5B's has the same weights) with tools/fit-cogvideox-latent-rgb.py (#767).
+    /// </summary>
+    internal static readonly float[] RawRgbFactors =
+    [
+        0.3695f, 0.3962f, 0.3334f,
+        0.0112f, -0.0016f, 0.0159f,
+        -0.0051f, -0.0094f, -0.0013f,
+        -0.0237f, 0.0232f, -0.0383f,
+        0.0374f, -0.0454f, 0.0150f,
+        -0.0062f, -0.0035f, 0.0004f,
+        -0.0050f, 0.0011f, -0.0136f,
+        0.2504f, -0.1832f, 0.0409f,
+        0.0222f, -0.0222f, 0.0375f,
+        -0.0011f, 0.0087f, 0.0081f,
+        -0.0534f, -0.0028f, 0.0440f,
+        -0.0063f, 0.0241f, 0.0062f,
+        0.0006f, -0.0104f, 0.0073f,
+        -0.0103f, -0.0558f, 0.0643f,
+        -0.0102f, -0.0112f, -0.0037f,
+        -0.1228f, -0.0472f, 0.2845f,
+        -0.1109f, -0.4259f, -0.0611f,
+    ];
+
     /// <summary>Metadata key prefix.</summary>
     public const string Prefix = Architecture + ".";
     private const string TextEncoderPrefix = "text_encoder.";
@@ -83,14 +108,8 @@ internal static class CogVideoXFolder
             AddTransformerConfig(metadata, transformerConfig);
             AddVaeConfig(metadata, vaeConfig);
             AddScheduler(path, metadata);
-            int frames = transformerConfig.Int("sample_frames", 49);
-            metadata[Prefix + "text_encoder.prompt_length"] = transformerConfig.Int("max_text_seq_length", 226);
-            metadata[Prefix + "default_width"] = transformerConfig.Int("sample_width", 90) * 8;
-            metadata[Prefix + "default_height"] = transformerConfig.Int("sample_height", 60) * 8;
-            metadata[Prefix + "default_frames"] = frames;
-            metadata[Prefix + "frames_per_second"] = 8.0;
-            metadata[Prefix + "default_steps"] = 50;
-            metadata[Prefix + "default_guidance"] = 6.0;
+            AddDefaults(metadata, transformerConfig.Int("sample_width", 90), transformerConfig.Int("sample_height", 60), transformerConfig.Int("sample_frames", 49),
+                transformerConfig.Int("max_text_seq_length", 226));
             const string encoder = "encoder_decoder.";
             foreach (var (key, value) in t5)
             {
@@ -126,6 +145,19 @@ internal static class CogVideoXFolder
         }
     }
 
+    /// <summary>The pipeline defaults (720×480, 49 frames at 8 fps, 50 steps, guidance 6, static guidance) and the text length.</summary>
+    internal static void AddDefaults(Dictionary<string, object> metadata, int sampleWidth, int sampleHeight, int sampleFrames, int textLength)
+    {
+        metadata[Prefix + "text_encoder.prompt_length"] = textLength;
+        metadata[Prefix + "default_width"] = sampleWidth * 8;
+        metadata[Prefix + "default_height"] = sampleHeight * 8;
+        metadata[Prefix + "default_frames"] = sampleFrames;
+        metadata[Prefix + "frames_per_second"] = 8.0;
+        metadata[Prefix + "default_steps"] = 50;
+        metadata[Prefix + "default_guidance"] = 6.0;
+        metadata[Prefix + "default_dynamic_guidance"] = false;
+    }
+
     private static void CheckSupported(JsonElement config)
     {
         if (config.TryGetProperty("patch_size_t", out var temporal) && temporal.ValueKind == JsonValueKind.Number)
@@ -140,7 +172,7 @@ internal static class CogVideoXFolder
         }
     }
 
-    private static void AddTransformerConfig(Dictionary<string, object> metadata, JsonElement config)
+    internal static void AddTransformerConfig(Dictionary<string, object> metadata, JsonElement config)
     {
         string t = Prefix + "transformer.";
         int heads = config.Int("num_attention_heads", 30);
@@ -173,6 +205,16 @@ internal static class CogVideoXFolder
         metadata[v + "groups"] = config.Int("norm_num_groups", 32);
         metadata[v + "temporal_compression"] = (int)config.Float("temporal_compression_ratio", 4f);
         metadata[v + "spatial_compression"] = 1 << (levels - 1);
+        // diffusers' tiles: half the VAE's sample size (240 × 360 pixels for 720 × 480).
+        metadata[v + "tile_sample_height"] = config.Int("sample_height", 480) / 2;
+        metadata[v + "tile_sample_width"] = config.Int("sample_width", 720) / 2;
+        float scaling = config.Float("scaling_factor", 1.15258426f);
+        if (config.Int("latent_channels", 16) == 16 && config.Int("in_channels", 3) == 3)
+        {
+            // The factors map raw latents; previews see model latents (raw × scaling factor).
+            metadata[v + "latent_rgb_factors"] = RawRgbFactors.Select((f, i) => i < 16 * 3 ? f / scaling : f).ToArray();
+        }
+
         if (config.Bool("use_post_quant_conv", false))
         {
             throw new NotSupportedException("Not supported yet: a CogVideoX VAE with a post-quantization convolution.");
@@ -180,11 +222,13 @@ internal static class CogVideoXFolder
     }
 
     /// <summary>CogVideoX's DDIM / DPM scheduler: v-prediction on scaled-linear betas with the SNR shift and zero terminal SNR.</summary>
-    private static void AddScheduler(string path, Dictionary<string, object> metadata)
+    /// <param name="path">The pipeline folder, or null for the defaults.</param>
+    /// <param name="metadata">The metadata to add to.</param>
+    internal static void AddScheduler(string? path, Dictionary<string, object> metadata)
     {
         string s = Prefix + "scheduler.";
-        string file = Path.Combine(path, "scheduler", "scheduler_config.json");
-        bool present = File.Exists(file);
+        string file = path is null ? "" : Path.Combine(path, "scheduler", "scheduler_config.json");
+        bool present = path is not null && File.Exists(file);
         var config = present ? ReadJson(file) : default;
         metadata[s + "sampler"] = present && config.String("_class_name", "") == "CogVideoXDPMScheduler" ? Samplers.CogVideoXDpm : Samplers.CogVideoXDdim;
         metadata[s + "train_steps"] = present ? config.Int("num_train_timesteps", 1000) : 1000;

@@ -3502,7 +3502,7 @@ host, decoding latent frame by latent frame with the causal caches carried betwe
 | HunyuanVideo (13B, text-to-video) | diffusers folder (hunyuanvideo-community/HunyuanVideo); transformer-only GGUF (city96, any ggml type) / original-name safetensors with a HunyuanVideo folder as companion (`AuxiliaryRoles.TextEncoder` for the Llama and CLIP encoders, `AuxiliaryRoles.Vae`) | **supported** (LLaVA-Llama-3 states two layers before the last over the templated prompt, the template's 95 tokens cropped; CLIP-L pooled; guidance embedded (no classifier-free pass); flow Euler, shift 7; the causal 3-D VAE decoded in diffusers' temporal and spatial tiles; frames 1 + 4k, multiples of 16) | tiny pipeline; Q4_K_M below |
 | LTX-Video 0.9.5 and later (2B) | diffusers folder | **supported** (the timestep-conditioned decoder at decode timestep 0 (diffusers' default), residual upsamplers that halve the channels, static shift 1 without the terminal stretch) | tiny 0.9.5 pipeline; 0.9.5 below |
 | LTX-Video 13B (0.9.7 / 0.9.8, dev and distilled) as single files | transformer GGUF (QuantStack) or original-name safetensors, the stand-alone VAE file (`AuxiliaryRoles.Vae`), T5 from an LTX-Video diffusers folder (`AuxiliaryRoles.TextEncoder`) | **supported** (original names mapped as diffusers' single-file conversion; Lightricks' causal RoPE frame coordinates and masked T5, as diffusers' condition pipeline; distilled files (by name): the 8-step distilled schedule without guidance) | 0.9.8 distilled Q4_K_M below |
-| CogVideoX 2B, 5B (text-to-video) | diffusers folder (THUDM/CogVideoX-2b, -5b; the T5 tokenizer as a bare `spiece.model`) | **supported** (expert AdaLN over the 226 T5 rows and the 2×2 video patches, 2B sinusoidal 3-D positions, 5B 3-D RoPE; the causal VAE decoded in diffusers' batches of 2 latent frames; CogVideoX DDIM (default) and DPM-Solver on the SNR-shifted zero-terminal-SNR v-prediction schedule; multiples of 16, frames 1 + 4k) | tiny 2b / 5b pipelines; 2B and 5B below |
+| CogVideoX 2B, 5B (text-to-video) | diffusers folder (THUDM/CogVideoX-2b, -5b; the T5 tokenizer as a bare `spiece.model`); transformer-only single safetensors / GGUF in diffusers (Kijai's CogVideoX-comfy), ComfyUI-native or original SAT names with a CogVideoX folder as companion (`AuxiliaryRoles.TextEncoder` / `Vae`, #767) | **supported** (expert AdaLN over the 226 T5 rows and the 2×2 video patches, 2B sinusoidal 3-D positions, 5B 3-D RoPE; the causal VAE decoded in diffusers' batches of 2 latent frames, in diffusers' spatial tiles when the full frame does not fit; CogVideoX DDIM (default) and DPM-Solver on the SNR-shifted zero-terminal-SNR v-prediction schedule; dynamic guidance; latent RGB previews; multiples of 16, frames 1 + 4k) | tiny 2b / 5b pipelines (also single files, tiles, dynamic guidance); 2B and 5B below |
 | HunyuanVideo image-to-video, HunyuanVideo 1.5, LTX-Video 0.9.1 (noise-injecting decoder), LTX-Video image / video conditioning and the latent upsamplers, CogVideoX image-to-video and 1.5 (#765), Mochi (#764) | - | missing (LTX 0.9.1's decoder, CogVideoX 1.5 and image-to-video are rejected by name) | |
 
 Design notes:
@@ -3552,6 +3552,31 @@ Design notes:
   float64 ᾱ with the SNR shift `ᾱ / (s + (1 − s) ᾱ)` (`NoiseSchedule.SnrShiftScale`, 3 for the 2B) before the zero-terminal-SNR rescale;
   the generic DDIM's ε form is undefined at the zero-SNR first timestep. The releases ship the T5 tokenizer as `spiece.model` only:
   `HfTokenizerTranslator` converts it as transformers' `T5Converter` does (unigram vocabulary plus 100 `<extra_id_*>` tokens).
+- CogVideoX extras (#767):
+  - Transformer-only files (`CogVideoXCheckpoint`): diffusers names (Kijai's CogVideoX-comfy single files; no prefix), ComfyUI's native
+    names (`blocks.N.q` / `attn_out` / `ff_proj`, `time_embedding_linear_1`) and the original SAT names (`transformer.layers.N.attention.query_key_value`
+    split in thirds, `mixins.adaln_layer.adaLN_modulations.N` regrouped from 12 chunks as diffusers' `convert_cogvideox_to_diffusers.py` does), each
+    also under `model.diffusion_model.`, as safetensors or GGUF (any ggml type). The shapes give the width, layers, channels and text width; heads,
+    positions (2B sinusoidal / 5B RoPE), scheduler (SNR shift 3 / 1) and defaults come from a companion folder of the same width
+    (`CogVideoXCompanionAdapter`), guessed from the width without one. There are no real CogVideoX GGUFs on the Hub (2026-12): Kijai's
+    `CogVideoX_GGUF` repository holds safetensors files with a custom Q4_0 packing (`*.Q4_0_qweight`, F8_E4M3 elsewhere), which is not read;
+    his 1.0 / 1.5 bf16 single files are image-to-video or 1.5 models (#765).
+  - Dynamic guidance (`VideoGenerationOptions.DynamicGuidance`, model default `VideoConfigKeys.DynamicGuidance`, off as in diffusers; CLI
+    `--dynamic-cfg`): the original (SAT) ramp 1 + s (1 − cos(π ((n − i) / n)^5)) / 2 over the step index i. diffusers' `use_dynamic_cfg` evaluates the
+    formula at the timestep t instead of i (`num_inference_steps - t.item()`), which makes the scale jump between 1 and 1 + s from step to step;
+    Sharplight does not reproduce that.
+  - Previews: [17, 3] latent RGB factors (16 channel rows and a bias row; `LatentPreview` takes an optional bias row) fitted by least squares on
+    the release VAE's encodings of 8 photos and 8 colour fields (tools/fit-cogvideox-latent-rgb.py; 0.083 RMS error on targets of 0.53 RMS in
+    [−1, 1]), divided by the VAE's scaling factor (2B 1.15258426, 5B 0.7). Before, no video model described latent colours, so Studio showed no
+    previews for any of them.
+  - Spatial decode tiles (`VideoGenerationOptions.TiledDecode`, CLI `--tiled-decode`): diffusers' `enable_tiling()` for the streamed decoder: tiles
+    of half the VAE's sample size (30 × 45 latent pixels at 720 × 480, strides 25 / 36, blends 40 / 72 pixels), each streamed over all chunks with
+    its own caches and graphs rebuilt per tile size (adapter dimension `VideoDiffusionGraphs.DecodeTileDimension`: only the VAE graphs at the
+    tile size, frames unclamped, since diffusers blends before clamping; clamped tiles cost 40 dB against its tiled output). Tiles of one size run
+    together and their graphs are released before the next size. By default the pipeline tiles only when the first chunk's estimate
+    (`VideoConfigKeys.DecodeBytesPerPixel`, 26 GB / (720 · 480 · 3) from #19's measurement) exceeds the memory the device has left, so the
+    32 GB / 96 GB GPUs keep the untiled decode their references were made with. The tile graphs' peak on a real GPU is not measured yet
+    (no GPU in #767's session; diffusers' own estimate is 4.5 GB in fp16 against 17.8 GB untiled).
 - Tokenizer fix: Hugging Face templates that start with the sequence (T5 / umT5 `$A </s>`) no longer add a BOS token when the
   tokenizer configuration names one.
 
@@ -3625,7 +3650,11 @@ tools/make-cogvideox-references.py; tests `TinyWanTests`, `WanTests`, `TinyCogVi
   500 / 50 for both contexts, the VAE decoders within 4e-8, `MatrixPrecision.Full` changes nothing (29.1 dB), and scaling the initial
   noise by 1.001 moves Vulkan's own video by 29.6 dB (worst frame), as much as CUDA differs from Vulkan (29.1 dB).
 - Decoder memory: the first 720×480 batch (3 latent frames → 9 frames) holds 26 GB of activations, a 1-frame batch 8.4 GB (CUDA); the
-  2-frame batches decode 8 frames. Spatial tiling for 24 GB GPUs is #767.
+  2-frame batches decode 8 frames. Spatial tiling (#767) decodes 30 × 45-latent tiles instead when that does not fit (see the design notes).
+- #767 on the tiny pipelines (tools/make-tiny-cogvideox-extras.py, `TinyCogVideoXTests`, CPU): the transformer from all four single files
+  (diffusers / ComfyUI / SAT safetensors, SAT F16 GGUF) with the folder as companion within 1e-4 (GGUF 3e-3) of diffusers; dynamic guidance
+  against the pipeline's DDIM loop with the SAT ramp and the tiled decode against `enable_tiling()` (48 × 40-pixel tiles: 2 × 3 per frame)
+  both 84-91 dB in every frame (the same as the untiled run); without the option the same folder decodes untiled on the CPU.
 - Speed and memory on the 32 GB GPU (Vulkan, `sharplight-generate-video`, 832×480, 33 frames = 9 latent frames, 20 UniPC steps
   with guidance, each run a new process: the conditioning time includes loading and compiling the umT5 encoder from the kernel
   cache): Wan 2.1 1.3B (f32 transformer) 4.2 s per step (both guidance passes), decode 19 s, peak 16.3 GB; Wan 2.2 TI2V-5B (f32

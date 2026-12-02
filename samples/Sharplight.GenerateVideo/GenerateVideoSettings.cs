@@ -15,6 +15,10 @@ internal sealed record GenerateVideoSettings
 
     public float? Guidance2 { get; init; }
 
+    public bool? DynamicGuidance { get; init; }
+
+    public bool? TiledDecode { get; init; }
+
     public required string Prompt { get; init; }
 
     public string? NegativePrompt { get; init; }

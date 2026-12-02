@@ -91,19 +91,75 @@ public sealed class TinyCogVideoXTests
 
     [Theory]
     [MemberData(nameof(Cases))]
-    public async Task TextToVideoMatchesDiffusers(string device, string variant)
+    public Task TextToVideoMatchesDiffusers(string device, string variant) => RunMatches(device, variant, "diffusers", "video", options => options);
+
+    /// <summary>
+    /// #767: the original CogVideoX (SAT) dynamic guidance, 1 + s (1 − cos(π ((n − i) / n)^5)) / 2 at step i, against the pipeline's DDIM loop
+    /// with that schedule (tools/make-tiny-cogvideox-extras.py; diffusers' own use_dynamic_cfg evaluates it at the timestep instead).
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public Task DynamicGuidanceMatchesTheCogVideoXSchedule(string device, string variant)
+        => RunMatches(device, variant, "diffusers", "video_dynamic", options => options with { DynamicGuidance = true });
+
+    /// <summary>
+    /// #767: the streamed decoder in spatial tiles against diffusers' <c>enable_tiling()</c> (the folder whose VAE sample size gives
+    /// 48 × 40-pixel tiles: 2 × 3 tiles of the 64 × 96 video, streamed over all chunks each, blended); without the option the
+    /// pipeline decodes the full frame here (the decoder fits), so the untiled reference holds.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public async Task TiledDecodeMatchesDiffusersTiling(string device, string variant)
     {
-        Assert.SkipUnless(Present(variant), $"tiny-random-cogvideox {variant} missing");
+        Assert.SkipUnless(File.Exists(Path.Combine(Root(variant), "reference", "extras.json")), $"tiny-random-cogvideox {variant} #767 cases missing");
+        await RunMatches(device, variant, "tiled", "video_tiled", options => options with { TiledDecode = true });
+        await RunMatches(device, variant, "tiled", "video", options => options);
+    }
+
+    /// <summary>#767: transformer-only files in the three namings (and a GGUF) with the diffusers folder as companion.</summary>
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void TransformerOnlyFilesWithCompanions(string device, string variant)
+    {
+        string single = Path.Combine(Root(variant), "single");
+        Assert.SkipUnless(Directory.Exists(single), $"tiny-random-cogvideox {variant} single files missing");
         var slot = Env.Device(device);
         Assert.SkipWhen(slot is null, "no Vulkan device");
-        using var model = Env.Load(Path.Combine(Root(variant), "diffusers"), slot!);
+        string folder = Path.Combine(Root(variant), "diffusers");
+        var index = Index(variant);
+        foreach (string file in (string[])["cogvideox.safetensors", "cogvideox-comfy.safetensors", "cogvideox-sat.safetensors", "cogvideox-sat-F16.gguf"])
+        {
+            string path = Path.Combine(single, file);
+            var error = Assert.Throws<NotSupportedException>(() => Env.Load(path, slot!));
+            Assert.Contains("text-encoder", error.Message, StringComparison.Ordinal);
+            using var model = Env.Load(path, slot!, new Dictionary<string, string> { [Vision.AuxiliaryRoles.TextEncoder] = folder, [Vision.AuxiliaryRoles.Vae] = folder });
+            var prediction = GraphRunner.Run(model, ModelComponentRoles.Transformer, VideoDiffusionGraphs.Denoise, VideoDiffusionGraphs.Prediction, 0, Dimensions(index),
+                (VideoDiffusionGraphs.Latent, Tensor(variant, "transformer_latent")),
+                (VideoDiffusionGraphs.Timestep, Tensor(variant, "transformer_timestep")),
+                (VideoDiffusionGraphs.Context, Tensor(variant, "transformer_context")));
+            var (maxAbs, rms) = Env.Compare(prediction, Tensor(variant, "transformer_out"));
+            Assert.True(rms < (file.EndsWith(".gguf", StringComparison.Ordinal) ? 3e-3 : 1e-4), $"transformer from {file}: max {maxAbs}, relative RMS {rms}");
+            // The companion's scheduler (the 5B's SNR shift 1) and defaults replace the file's guesses.
+            var scheduler = model.Description.Component(ModelComponentRoles.Scheduler);
+            Assert.Equal(variant == "5b" ? 1.0 : 3.0, scheduler.ConfigValue(DiffusionConfigKeys.SnrShiftScale, 0.0));
+        }
+    }
+
+    /// <summary>One whole 4-step text-to-video run of a folder against a reference video, above 40 dB in every frame.</summary>
+    private static async Task RunMatches(string device, string variant, string folder, string reference, Func<VideoGenerationOptions, VideoGenerationOptions> configure)
+    {
+        Assert.SkipUnless(Present(variant), $"tiny-random-cogvideox {variant} missing");
+        Assert.SkipUnless(File.Exists(Path.Combine(Root(variant), "reference", reference + ".f32")), $"tiny-random-cogvideox {variant} {reference} missing");
+        var slot = Env.Device(device);
+        Assert.SkipWhen(slot is null, "no Vulkan device");
+        using var model = Env.Load(Path.Combine(Root(variant), folder), slot!);
         using var generator = Env.Clients.Create<IVideoGenerator>(model);
         var index = Index(variant);
         int width = index.GetProperty("width").GetInt32();
         int height = index.GetProperty("height").GetInt32();
         int frames = index.GetProperty("frames").GetInt32();
         var request = new VideoGenerationRequest { Prompt = index.GetProperty("prompt").GetString()!, NegativePrompt = index.GetProperty("negative_prompt").GetString() };
-        var options = new VideoGenerationOptions
+        var options = configure(new VideoGenerationOptions
         {
             Width = width,
             Height = height,
@@ -111,16 +167,16 @@ public sealed class TinyCogVideoXTests
             Steps = index.GetProperty("steps").GetInt32(),
             GuidanceScale = index.GetProperty("guidance_scale").GetSingle(),
             InitialNoise = Tensor(variant, "noise"),
-        };
+        });
         var result = await generator.GenerateAsync(request, options, TestContext.Current.CancellationToken);
         Assert.Equal(frames, result.Frames.Count);
-        var expected = Tensor(variant, "video");
+        var expected = Tensor(variant, reference);
         int frameValues = 3 * width * height;
         for (int f = 0; f < frames; f++)
         {
-            var reference = PlanarImage.FromPlanar(expected.AsSpan(f * frameValues, frameValues), width, height, 0f, 1f);
-            double psnr = Env.Psnr(result.Frames[f].Rgb.AsArray(), reference.Rgb.AsArray());
-            Assert.True(psnr > 40, $"CogVideoX {variant} on {device}: frame {f} PSNR {psnr:F1} dB");
+            var target = PlanarImage.FromPlanar(expected.AsSpan(f * frameValues, frameValues), width, height, 0f, 1f);
+            double psnr = Env.Psnr(result.Frames[f].Rgb.AsArray(), target.Rgb.AsArray());
+            Assert.True(psnr > 40, $"CogVideoX {variant} {folder} on {device} against {reference}: frame {f} PSNR {psnr:F1} dB");
         }
     }
 

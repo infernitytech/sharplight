@@ -51,6 +51,10 @@ internal sealed partial class VideoDiffusionGenerator : IVideoGenerator
     private readonly int _tileStride;
     private readonly int _spatialTile;
     private readonly int _spatialTileStride;
+    private readonly int _spatialTileWidth;
+    private readonly int _spatialTileStrideWidth;
+    private readonly double _decodeBytesPerPixel;
+    private readonly bool _defaultDynamicGuidance;
     private readonly bool _lastFrameConditioning;
     private readonly int _defaultWidth;
     private readonly int _defaultHeight;
@@ -103,6 +107,10 @@ internal sealed partial class VideoDiffusionGenerator : IVideoGenerator
         _tileStride = vae.ConfigValue(VideoConfigKeys.DecodeTileStride, 0);
         _spatialTile = vae.ConfigValue(VideoConfigKeys.DecodeSpatialTile, 0);
         _spatialTileStride = vae.ConfigValue(VideoConfigKeys.DecodeSpatialTileStride, 0);
+        _spatialTileWidth = vae.ConfigValue(VideoConfigKeys.DecodeSpatialTileWidth, _spatialTile);
+        _spatialTileStrideWidth = vae.ConfigValue(VideoConfigKeys.DecodeSpatialTileStrideWidth, _spatialTileStride);
+        _decodeBytesPerPixel = vae.ConfigValue(VideoConfigKeys.DecodeBytesPerPixel, 0.0);
+        _defaultDynamicGuidance = description.ConfigValue(VideoConfigKeys.DynamicGuidance, false);
         _firstFrameConditioning = description.ConfigValue(VideoConfigKeys.FirstFrameConditioning, false) && vae.Graphs.Contains(VideoDiffusionGraphs.VaeEncode);
         // A transformer that takes more channels than the VAE gives is conditioned on a concatenated mask and the encoded video of the
         // start image followed by blank frames (Wan 2.2 I2V-A14B: 16 + 4 + 16 channels).
@@ -142,7 +150,7 @@ internal sealed partial class VideoDiffusionGenerator : IVideoGenerator
     /// <inheritdoc/>
     public VideoGenerationDefaults Defaults => new(_defaultWidth, _defaultHeight, _defaultFrames, _framesPerSecond, _defaultSteps, _defaultGuidance,
         _schedule.Sampler, SizeMultiple, _temporalDownscale, _firstFrameConditioning || _conditionChannels > 0, _defaultNegative, _conditionChannels > 0,
-        SupportsLastImage);
+        SupportsLastImage, _defaultDynamicGuidance);
 
     /// <inheritdoc/>
     public object? GetService(Type serviceType, object? serviceKey = null)
@@ -240,6 +248,12 @@ internal sealed partial class VideoDiffusionGenerator : IVideoGenerator
             frames.AddRange(decoded);
             yield return new VideoGenerationUpdate(VideoGenerationPhase.Decoding, frames.Count, run.Frames, Frames: decoded);
         }
+        else if (TilesStreamedDecode(run))
+        {
+            var decoded = await Task.Run(() => DecodeStreamedTiles(run, latents, cancellationToken), cancellationToken).ConfigureAwait(false);
+            frames.AddRange(decoded);
+            yield return new VideoGenerationUpdate(VideoGenerationPhase.Decoding, frames.Count, run.Frames, Frames: decoded);
+        }
         else
         {
             var stream = new CausalDecoderStream();
@@ -311,6 +325,8 @@ internal sealed partial class VideoDiffusionGenerator : IVideoGenerator
             Guidance = guidance,
             Guidance2 = options.GuidanceScale2 ?? options.GuidanceScale ?? _defaultGuidance2,
             Guided = guidance > 1f && !_embeddedGuidance,
+            DynamicGuidance = options.DynamicGuidance ?? _defaultDynamicGuidance,
+            TiledDecode = options.TiledDecode,
             Seed = options.Seed ?? Random.Shared.NextInt64(1L << 53),
             Sampler = options.Scheduler ?? _schedule.Sampler,
             PreviewInterval = options.PreviewInterval,
@@ -441,6 +457,11 @@ internal sealed partial class VideoDiffusionGenerator : IVideoGenerator
             ? Compiled(VideoDiffusionGraphs.SecondTransformerRole, VideoDiffusionGraphs.Denoise2, run.Dimensions, cancellationToken)
             : Compiled(ModelComponentRoles.Transformer, VideoDiffusionGraphs.Denoise, run.Dimensions, cancellationToken);
         float guidance = second ? run.Guidance2 : run.Guidance;
+        if (run.DynamicGuidance)
+        {
+            guidance = DynamicGuidanceScale(guidance, index, sampler.Timesteps.Count);
+        }
+
         var input = latents;
         if (firstFrame is not null)
         {
@@ -470,6 +491,13 @@ internal sealed partial class VideoDiffusionGenerator : IVideoGenerator
 
         return conditional;
     }
+
+    /// <summary>
+    /// CogVideoX's dynamic guidance scale at step <paramref name="index"/> of <paramref name="steps"/>: 1 + s · (1 − cos(π ((n − i) / n)^5)) / 2,
+    /// the original (SAT) cosine ramp from 1 + s down to about 1 (see <see cref="VideoGenerationOptions.DynamicGuidance"/>).
+    /// </summary>
+    internal static float DynamicGuidanceScale(float scale, int index, int steps)
+        => (float)(1 + scale * (1 - Math.Cos(Math.PI * Math.Pow((steps - index) / (double)steps, 5.0))) / 2);
 
     /// <summary>The timestep input: one value, or one per token with the tokens of a conditioning first frame at 0.</summary>
     private float[] TimestepInput(VideoRun run, float timestep, bool firstFrame)
@@ -569,7 +597,7 @@ internal sealed partial class VideoDiffusionGenerator : IVideoGenerator
 
     /// <summary>Runs the whole-video decoder on a latent video [C, T, h, w] of the run's size; returns frames [F, 3, H, W].</summary>
     private float[] DecodeVolume(VideoRun run, float[] latents, int latentFrames, CancellationToken cancellationToken)
-        => _spatialTile > 0 && _spatialTileStride > 0 && (run.LatentHeight > _spatialTile || run.LatentWidth > _spatialTile)
+        => run.TiledDecode != false && ExceedsTile(run)
             ? DecodeSpatialTiles(run, latents, latentFrames, cancellationToken)
             : DecodeLatents(latents, latentFrames, run.LatentHeight, run.LatentWidth, cancellationToken);
 
@@ -592,63 +620,190 @@ internal sealed partial class VideoDiffusionGenerator : IVideoGenerator
         return pixels;
     }
 
-    /// <summary>
-    /// diffusers' spatial tiling: square tiles of <see cref="_spatialTile"/> latent pixels starting every <see cref="_spatialTileStride"/>
-    /// (the last ones in a row or column smaller), each decoded on its own; a tile fades in over the tile above and the tile to its left
-    /// across the overlap ((tile − stride) · downscale pixels, vertically first) and contributes its first stride · downscale rows and columns.
-    /// </summary>
-    private float[] DecodeSpatialTiles(VideoRun run, float[] latents, int latentFrames, CancellationToken cancellationToken)
-    {
-        int plane = run.PlaneSize;
-        int down = _spatialDownscale;
-        int strideLatent = _spatialTileStride;
-        int blend = (_spatialTile - _spatialTileStride) * down;
-        int strideOut = strideLatent * down;
-        var rows = new List<List<(float[] Pixels, int Height, int Width)>>();
-        int frames = 0;
-        for (int top = 0; top < run.LatentHeight; top += strideLatent)
-        {
-            var row = new List<(float[], int, int)>();
-            for (int left = 0; left < run.LatentWidth; left += strideLatent)
-            {
-                int height = Math.Min(_spatialTile, run.LatentHeight - top);
-                int width = Math.Min(_spatialTile, run.LatentWidth - left);
-                var tile = new float[run.LatentChannels * latentFrames * height * width];
-                for (int c = 0; c < run.LatentChannels; c++)
-                {
-                    for (int t = 0; t < latentFrames; t++)
-                    {
-                        for (int y = 0; y < height; y++)
-                        {
-                            latents.AsSpan(((c * latentFrames + t) * run.LatentHeight + top + y) * run.LatentWidth + left, width)
-                                .CopyTo(tile.AsSpan(((c * latentFrames + t) * height + y) * width));
-                        }
-                    }
-                }
+    /// <summary>Whether the run's latent frame is larger than one spatial decode tile (and tiles are configured).</summary>
+    private bool ExceedsTile(VideoRun run)
+        => _spatialTile > 0 && _spatialTileStride > 0 && _spatialTileWidth > 0 && _spatialTileStrideWidth > 0
+            && (run.LatentHeight > _spatialTile || run.LatentWidth > _spatialTileWidth);
 
-                var decoded = DecodeLatents(tile, latentFrames, height, width, cancellationToken);
-                frames = decoded.Length / (3 * height * down * width * down);
-                row.Add((decoded, height * down, width * down));
+    /// <summary>
+    /// Whether a streamed decoder decodes this run in spatial tiles: as <see cref="VideoRun.TiledDecode"/> says, else when the first
+    /// chunk's activations (<see cref="VideoConfigKeys.DecodeBytesPerPixel"/> per output pixel and latent frame) exceed what the device
+    /// has left.
+    /// </summary>
+    private bool TilesStreamedDecode(VideoRun run)
+    {
+        if (!ExceedsTile(run) || run.TiledDecode == false)
+        {
+            return false;
+        }
+
+        if (run.TiledDecode == true)
+        {
+            return true;
+        }
+
+        if (_decodeBytesPerPixel <= 0)
+        {
+            return false;
+        }
+
+        int firstChunk = run.LatentFrames - _decodeChunkFrames * (Math.Max(run.LatentFrames / _decodeChunkFrames, 1) - 1);
+        double need = _decodeBytesPerPixel * run.Width * run.Height * firstChunk;
+        long available = 0;
+        foreach (var slot in _model.Options.Devices)
+        {
+            var memory = slot.Device.GetMemoryInfo();
+            long free = slot.MemoryLimit is { } limit ? Math.Min(memory.Available, Math.Max(0, limit - memory.UsedByUs)) : memory.Available;
+            available = Math.Max(available, free);
+        }
+
+        bool tiled = available > 0 && need > available;
+        _model.Options.Log?.Invoke($"VAE decode: the first {run.Width}x{run.Height} chunk needs about {need / (1 << 30):F1} GiB, "
+            + $"{available / (double)(1 << 30):F1} GiB available: {(tiled ? "spatial tiles" : "full frames")}");
+        return tiled;
+    }
+
+    /// <summary>The spatial decode tiles (top, left, height, width in latent pixels), row by row (diffusers' tile order).</summary>
+    private List<List<(int Top, int Left, int Height, int Width)>> TileLayout(VideoRun run)
+    {
+        var rows = new List<List<(int, int, int, int)>>();
+        for (int top = 0; top < run.LatentHeight; top += _spatialTileStride)
+        {
+            var row = new List<(int, int, int, int)>();
+            for (int left = 0; left < run.LatentWidth; left += _spatialTileStrideWidth)
+            {
+                row.Add((top, left, Math.Min(_spatialTile, run.LatentHeight - top), Math.Min(_spatialTileWidth, run.LatentWidth - left)));
             }
 
             rows.Add(row);
         }
 
+        return rows;
+    }
+
+    /// <summary>The latents [C, T, h, w] of one tile of a latent video [C, T, H, W].</summary>
+    private static float[] CutTile(float[] latents, VideoRun run, int latentFrames, (int Top, int Left, int Height, int Width) t)
+    {
+        var tile = new float[run.LatentChannels * latentFrames * t.Height * t.Width];
+        for (int c = 0; c < run.LatentChannels; c++)
+        {
+            for (int f = 0; f < latentFrames; f++)
+            {
+                for (int y = 0; y < t.Height; y++)
+                {
+                    latents.AsSpan(((c * latentFrames + f) * run.LatentHeight + t.Top + y) * run.LatentWidth + t.Left, t.Width)
+                        .CopyTo(tile.AsSpan(((c * latentFrames + f) * t.Height + y) * t.Width));
+                }
+            }
+        }
+
+        return tile;
+    }
+
+    /// <summary>
+    /// diffusers' spatial tiling for a whole-video decoder: tiles of <see cref="_spatialTile"/> × <see cref="_spatialTileWidth"/> latent
+    /// pixels, each decoded on its own and blended (<see cref="BlendTiles"/>).
+    /// </summary>
+    private float[] DecodeSpatialTiles(VideoRun run, float[] latents, int latentFrames, CancellationToken cancellationToken)
+    {
+        var layout = TileLayout(run);
+        var decoded = layout.Select(row => row.Select(t => DecodeLatents(CutTile(latents, run, latentFrames, t), latentFrames, t.Height, t.Width, cancellationToken)).ToArray())
+            .ToArray();
+        return BlendTiles(run, layout, decoded);
+    }
+
+    /// <summary>
+    /// diffusers' tiled decode of a streamed decoder (CogVideoX's <c>tiled_decode</c>): each tile streamed over all chunks on its own (its
+    /// own caches), tiles of one size one after the other so that only that size's two decoder graphs are held, then blended
+    /// (<see cref="BlendTiles"/>).
+    /// </summary>
+    private List<ImageInput> DecodeStreamedTiles(VideoRun run, float[] latents, CancellationToken cancellationToken)
+    {
+        var layout = TileLayout(run);
+        var decoded = layout.Select(row => new float[row.Count][]).ToArray();
+        var tiles = layout.SelectMany((row, i) => row.Select((tile, j) => (I: i, J: j, Tile: tile)));
+        foreach (var size in tiles.GroupBy(t => (t.Tile.Height, t.Tile.Width)))
+        {
+            var dimensions = new Dictionary<string, long>
+            {
+                [VideoDiffusionGraphs.FramesDimension] = run.LatentFrames,
+                [VideoDiffusionGraphs.Height] = size.Key.Height * _spatialDownscale,
+                [VideoDiffusionGraphs.Width] = size.Key.Width * _spatialDownscale,
+                [VideoDiffusionGraphs.DecodeTileDimension] = 1,
+            };
+            var tileRun = run with { LatentHeight = size.Key.Height, LatentWidth = size.Key.Width, Height = size.Key.Height * _spatialDownscale,
+                Width = size.Key.Width * _spatialDownscale, Dimensions = dimensions };
+            foreach (var (i, j, tile) in size)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                decoded[i][j] = DecodeStreamed(tileRun, CutTile(latents, run, run.LatentFrames, tile), cancellationToken);
+            }
+
+            Release(CompiledKey(VideoDiffusionGraphs.VaeDecodeFirst, dimensions));
+            Release(CompiledKey(VideoDiffusionGraphs.VaeDecodeNext, dimensions));
+        }
+
+        var pixels = BlendTiles(run, layout, decoded);
+        int frameValues = 3 * run.Width * run.Height;
+        var frames = new List<ImageInput>(pixels.Length / frameValues);
+        for (int f = 0; f < pixels.Length / frameValues; f++)
+        {
+            frames.Add(PlanarImage.FromPlanar(pixels.AsSpan(f * frameValues, frameValues), run.Width, run.Height, 0f, 1f));
+        }
+
+        return frames;
+    }
+
+    /// <summary>Streams the run's decoder over all latent frames of <paramref name="latents"/> [C, T, h, w]; returns frames [F, 3, H, W].</summary>
+    private float[] DecodeStreamed(VideoRun run, float[] latents, CancellationToken cancellationToken)
+    {
+        var stream = new CausalDecoderStream();
+        var output = new List<float[]>();
+        int chunk = _decodeChunkFrames;
+        int firstChunk = run.LatentFrames - chunk * (Math.Max(run.LatentFrames / chunk, 1) - 1);
+        for (int latentFrame = 0; latentFrame < run.LatentFrames; latentFrame += latentFrame == 0 ? firstChunk : chunk)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            int count = latentFrame == 0 ? firstChunk : chunk;
+            output.Add(stream.Decode(Decoder(run, latentFrame, cancellationToken), LatentFrames(latents, latentFrame, count, run)).Pixels);
+        }
+
+        return [.. output.SelectMany(p => p)];
+    }
+
+    /// <summary>
+    /// Blends decoded tiles [F, 3, h·s, w·s] (s the spatial downscale) into frames [F, 3, H, W] as diffusers' tiled decoders do: a tile
+    /// fades in over the tile above and the tile to its left across the overlap ((tile − stride) · s pixels, vertically first) and
+    /// contributes its first stride · s rows and columns.
+    /// </summary>
+    private float[] BlendTiles(VideoRun run, List<List<(int Top, int Left, int Height, int Width)>> layout, float[][][] tiles)
+    {
+        int down = _spatialDownscale;
+        int blendHeight = (_spatialTile - _spatialTileStride) * down;
+        int blendWidth = (_spatialTileWidth - _spatialTileStrideWidth) * down;
+        int strideHeight = _spatialTileStride * down;
+        int strideWidth = _spatialTileStrideWidth * down;
+        var first = layout[0][0];
+        int frames = tiles[0][0].Length / (3 * first.Height * down * first.Width * down);
+
         // [F, 3, H, W] layout per tile: images = F · 3 planes of H × W.
         int images = frames * 3;
         var output = new float[images * run.Height * run.Width];
         int outTop = 0;
-        for (int i = 0; i < rows.Count; i++)
+        for (int i = 0; i < layout.Count; i++)
         {
             int outLeft = 0;
             int keptHeight = 0;
-            for (int j = 0; j < rows[i].Count; j++)
+            for (int j = 0; j < layout[i].Count; j++)
             {
-                var (pixels, height, width) = rows[i][j];
+                var pixels = tiles[i][j];
+                int height = layout[i][j].Height * down;
+                int width = layout[i][j].Width * down;
                 if (i > 0)
                 {
-                    var (above, aboveHeight, _) = rows[i - 1][j];
-                    int extent = Math.Min(Math.Min(aboveHeight, height), blend);
+                    var above = tiles[i - 1][j];
+                    int aboveHeight = layout[i - 1][j].Height * down;
+                    int extent = Math.Min(Math.Min(aboveHeight, height), blendHeight);
                     for (int image = 0; image < images; image++)
                     {
                         for (int y = 0; y < extent; y++)
@@ -666,8 +821,9 @@ internal sealed partial class VideoDiffusionGenerator : IVideoGenerator
 
                 if (j > 0)
                 {
-                    var (leftTile, _, leftWidth) = rows[i][j - 1];
-                    int extent = Math.Min(Math.Min(leftWidth, width), blend);
+                    var leftTile = tiles[i][j - 1];
+                    int leftWidth = layout[i][j - 1].Width * down;
+                    int extent = Math.Min(Math.Min(leftWidth, width), blendWidth);
                     for (int image = 0; image < images; image++)
                     {
                         for (int y = 0; y < height; y++)
@@ -683,8 +839,8 @@ internal sealed partial class VideoDiffusionGenerator : IVideoGenerator
                     }
                 }
 
-                int keepHeight = Math.Min(Math.Min(height, strideOut), run.Height - outTop);
-                int keepWidth = Math.Min(Math.Min(width, strideOut), run.Width - outLeft);
+                int keepHeight = Math.Min(Math.Min(height, strideHeight), run.Height - outTop);
+                int keepWidth = Math.Min(Math.Min(width, strideWidth), run.Width - outLeft);
                 for (int image = 0; image < images; image++)
                 {
                     for (int y = 0; y < keepHeight; y++)
