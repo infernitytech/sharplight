@@ -1203,7 +1203,7 @@ tokens (`<|audio_start|>` … `<|vad_end|>`, ids 151685-151697); its placeholder
 (448×448), 1.8e-4 (896×448), 1.5e-3 (700×448) against the MiniCPM-o-2_6 remote code, prompt layout equal to the processor's placeholder, and against
 libmtmd (llama.cpp b12774, CPU) 48 greedy tokens identical on 896×448; on 448×448 " in" / " and" / " with" lie within 0.04 logits at step 25
 (llama.cpp's margin 0.003), teacher forced every other step agrees. Vulkan on MoltenVK misses these towers (0.2 relative rms here, 4-5e-3 on the tiny
-resampler models; #843). Not done: MiniCPM-o's TTS (#781) and audio chat input (#777; the tower is below), video (4.5's temporal ids).
+resampler models; #843). Not done: MiniCPM-o's TTS (token2wav: section 12.5, #781) and audio chat input (#777; the tower is below), video (4.5's temporal ids).
 
 **MiniCPM-o audio tower (#171, 2026-12-02).** openbmb's MiniCPM-o 4.5 audio GGUF (`MiniCPM-o-4_5-gguf/audio/MiniCPM-o-4_5-audio-F16.gguf`, written by
 their llama.cpp-omni fork: `general.architecture` `whisper` with unprefixed keys, the mel filter bank in `filters`, openai-whisper tensor names plus
@@ -2396,6 +2396,59 @@ end-of-speech tail by token count), so it was compared on texts where both agree
 
 Not done: voice cloning (#739), Vulkan / Metal parity runs (#738; this container has no Vulkan driver), the other language folders and the
 newer English variants of the gated repository (same architecture; the importer reads their shapes, but only the English release was compared).
+
+### 12.5 MiniCPM-o 4.5 token2wav (2026-12-02, #781)
+
+MiniCPM-o 4.5 speaks through Step-Audio2's token2wav: S3 speech tokens (25 Hz, 6561 codes) → flow matching → 80-bin mel at 50 Hz → CosyVoice 2's
+HiFT → 24 kHz audio. `MiniCpmoToken2WavImporter` (Import.Gguf, priority 10) opens openbmb's `MiniCPM-o-4_5-gguf/token2wav-gguf/` folder (or one of its
+files) as one model of architecture `minicpmo_token2wav` (kind `audio-codec`, decode only: `IAudioCodec.DecodeAsync`; `EncodeAsync` throws, because the
+S3 tokenizer is not in the set). The files: `encoder.gguf` → `flow.encoder.*`, `flow_extra.gguf` → `flow.*` (token embedding, `encoder_proj`,
+`spk_embed_affine_layer`), `flow_matching.gguf` → `flow.decoder.*` (DiT estimator), `hifigan2.gguf` → `hift.*` (weight norms folded), and
+`prompt_cache.gguf` → attachments `voices/default/*` (the built-in voice). The flow weights are bit-identical to `assets/token2wav/flow.pt`.
+
+Graphs (`MiniCpmoToken2WavGraphs`, `MiniCpmoToken2WavAdapter`):
+- `t2w_encode`, the `UpsampleConformerEncoderV2.forward_chunk` of the last chunk. It runs over the voice's cached conformer keys / values and convolution rows.
+- `t2w_estimate`, one DiT evaluation: adaLN-zero blocks, q / k LayerNorms, a causal conv block and a tanh-GELU MLP, over the cached keys and conv rows of that Euler step.
+- `t2w_hift` / `t2w_hift_f0`, `ChatterboxVocoderGraph` with the `hift.` prefix and `hostSines`. CosyVoice 2's SineGen2 sums the phase at the frame rate and interpolates it, so `MiniCpmoToken2Wav.Sines` computes it on the host in torch's float order.
+
+The relative-position attention keeps the generic `RelativeAttention` op, which needs as many queries as keys. So the chunk's queries come first,
+padded with the cached keys, the distance table is shifted by the prompt length, and the first T rows are gathered.
+
+Inputs with a symbolic axis are time-major: the cache rows are [rows, heads, 128], while the GGUF stores them heads first. The host converts them.
+
+Prompt cache layout (`prompt_cache.gguf`, built with 5 Euler steps):
+- `spk_cb` [192];
+- `conformer_cnn_cache` [6, 512]: 2 pre-lookahead rows, then 4 upsampled rows;
+- `conformer_att_cache` [10 layers, 8 heads, 2P, 128 = k | v]: the 6 token-rate layers hold their P rows twice;
+- `estimator_att_cache` [2 = cond / uncond, step · block · head, 2P, 128];
+- `estimator_cnn_cache` [2, step · block, 2, 1024 = conv1 input | conv2 input].
+
+The flow runs 5 Euler steps on the cosine schedule with CFG 0.7. The unconditional pass uses zero mu, speaker and cond.
+
+Checked by `MiniCpmoToken2WavTests` (TextToSpeech.Tests, CPU) against openbmb's minicpmo-utils 1.0.7. The references come from
+`tests/Sharplight.TextToSpeech.Tests/tools/make_minicpmo_token2wav_reference.py`: jfk.wav tokenized by S3TokenizerV2 (275 tokens), then decoded as one
+last chunk (`inference_chunk(last_chunk=True)`) after the default voice's cache, with seeded flow noise.
+
+| Check | Relative RMS error |
+|---|---|
+| mu | 5.0e-7 |
+| first guided velocity pair | 3.3e-7 / 2.7e-7 |
+| mel after 5 steps | 4.4e-7 |
+| F0 | 1.4e-6 |
+| waveform (reference mel and source noise) | 2.1e-3 |
+
+End to end, whisper.cpp base.en transcribes the decoded audio as the recording's sentence. The CPU decode is cold: 11 s of audio in 24 s.
+
+References: artifact `refs/minicpmo45-token2wav-ref-issue-781.tar.gz`. Extract it into `~/models/gguf/MiniCPM-o-4_5/`. The GGUFs come from the Hub.
+`SHARPLIGHT_MINICPMO_T2W` / `_REF` point the tests elsewhere.
+
+Not done yet (follow-ups):
+- the TTS model that turns LLM hidden states into S3 tokens;
+- streaming chunks;
+- voices from a recording;
+- MiniCPM-o 2.6's ChatTTS + Vocos;
+- GPU runs;
+- the chat speech-output API.
 
 ## 13. Speech to text (task kind `speech-recognition`)
 
