@@ -6405,7 +6405,14 @@ previous token, the text token first), and Moshi's frame is read back undelayed 
 (audio: temperature 0.8, top-k 250; text: 0.7, top-k 25; `SpeechConversationOptions.AudioSampling` / `TextSampling`). Text tokens 0 and 3 are padding and are not
 decoded. The codec graphs see windows, not streaming state: the user's audio is encoded with up to 128 frames of earlier audio (`EncodeContextFrames`; Mimi's encoder
 transformer looks 250 rows = 125 frames back; with 48 frames 4 of 60 streamed frames had other codes), Moshi's frames are decoded with 32 frames of context
-(`DecodeContextFrames`). A conversation stops with an error at the temporal transformer's 3000 frames (4 minutes); the package's ring cache slides instead (#872, which also covers streaming Mimi state).
+(`DecodeContextFrames`); a streaming Mimi (conv and transformer state, one frame per run) is #955. Conversations have no length limit (#872): the package's attention
+`context` (3000) is a sliding window (`RingKVCache`: keys with `0 <= pos_q - pos_k < 3000`, i.e. the frame itself and 2999 before it), which the importer writes as
+`decoder.attention.sliding_window` 3000. `LlmModel.CreateUnboundedSession` compiles the temporal transformer's one-slot paged form with window-sized rings
+(`SessionKvLayout.WindowOnly`: every cache is read by window attention only; ring = window + one pass's rows, whole 16-row blocks = 3024 rows) over a block table
+of two rings; when a pass would run past it, `InferenceSession` moves its cache positions back by one ring (`WrapsCachePositions`: position `p` and `p - ring`
+address the same rows, and at least the window stays above 0) while the rotary positions go on. Without window-sized caches (`window_kv` / `paged_kv` disabled) or with
+a package written before #872 (no window) the session holds 3000 frames and a conversation stops with an error there. The CPU's general attention kernel kept its scores by absolute key
+position in a buffer sized by the cache rows, which a ring's positions outrun (heap corruption past 1024 / the ring's rows); it now keeps them relative to the first visible key.
 
 References: `tests/Sharplight.TextToSpeech.Tests/tools/make_moshi_reference.py` (moshi 0.2.13, CPU, f32, greedy `LMGen` over 60 frames of jfk.wav: Mimi codes of the whole
 clip and of a frame-by-frame streaming encode (identical), the decoded audio, per step the 17 input tokens, the text logits, the temporal output, the depformer logits and
@@ -6423,10 +6430,13 @@ tokenizer. `MoshiTests` (Sharplight.TextToSpeech.Tests; `~/models/s2s/{moshiko-p
 | tiny random model (40 steps): text / depformer logit error, output relative RMS | 6.8e-4 / 2.1e-3, 3.6e-4 | 6.8e-4 / 2.4e-3, 4.7e-4 |
 | greedy run (`RespondAsync`) vs the reference's frames | | 59 of 59 identical, text "Hey what's up?" |
 | streamed (`ConverseAsync`, 1000-sample input buffers, 3-frame chunks) vs `RespondAsync`, seeded sampling | | same text, audio relative RMS 9.8e-5 |
-| speed (`RespondAsync`, encode + steps + decode) | | 23.5 ms per 80 ms frame |
+| speed (`RespondAsync`, encode + steps + decode) | | 23.5 ms per 80 ms frame; 14.5 ms on an RTX PRO 6000 with the ring session (#872) |
+| past the context (#872): tiny model teacher forced along LMGen's 9600 greedy steps (two ring wraps), text / depformer disagreements, output relative RMS | 0 / 0, 8.8e-5 (3.6e-4 before frame 3000) | 0 / 0, 1.4e-4 (4.8e-4 before; RTX PRO 6000) |
 
 The undelayed frames of the teacher-forced run equal `LMGen.step`'s outputs; the tiny model's `.slm` round trip gives the same conversation (text and audio).
-Tiny model and references: artifact `models/moshi-tiny-and-refs-issue-21.tar.gz` (extract into `~/models/s2s`). Served over HTTP on `/v1/audio/conversation`
+Tiny model and references: artifact `models/moshi-tiny-and-refs-issue-21.tar.gz` (extract into `~/models/s2s`); the long-conversation reference
+(`tools/make_moshi_long_reference.py`: LMGen greedy over 9600 frames on the tiny model, the user's codes cycling through the tiny reference's 40 frames; ~10 min on the CPU)
+is artifact `refs/tiny-moshi-long-ref-issue-872.tar.gz` (into `~/models/s2s`). Served over HTTP on `/v1/audio/conversation`
 (#876: a WAV by POST, live over a WebSocket; docs/api-overview.md "Spoken conversation over HTTP"). Follow-ups: Vulkan (#873), Studio page (#871), Kyutai's delayed-streams STT on the same code (#875, section 45.1) and TTS (#930), Qwen2.5-Omni thinker audio input (#869) and talker / token2wav (#870).
 
 ### 45.1 Kyutai delayed-streams STT (2026-12-02, issue #875)

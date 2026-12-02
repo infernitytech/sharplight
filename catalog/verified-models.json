@@ -16422,7 +16422,7 @@
         "date": "2026-12-02",
         "tests": []
       },
-      "notes": "Full-duplex spoken conversation (ISpeechConversation): listens and speaks at once on one timeline, English only; the text it says comes with the audio. Up to 3000 frames (4 minutes) per conversation. Kyutai\u0027s other releases on the same code (moshika, the delayed-streams STT / TTS models, Hibiki) are not verified.",
+      "notes": "Full-duplex spoken conversation (ISpeechConversation): listens and speaks at once on one timeline, English only; the text it says comes with the audio. Conversations of any length (the temporal transformer attends to the last 3000 frames, as the moshi package's ring cache). Kyutai\u0027s other releases on the same code (moshika, the delayed-streams STT / TTS models, Hibiki) are not verified.",
       "doc": [
         {
           "section": "3.1",
