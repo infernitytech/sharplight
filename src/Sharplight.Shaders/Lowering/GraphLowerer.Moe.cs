@@ -872,11 +872,11 @@ public sealed partial class GraphLowerer
             string groupedLabel = isDual ? $"{label}x2 fused gemm-cm2" : label + " gemm-cm2";
             Node[] groupedNodes = isDual ? d.Nodes : [n];
             // The bias epilogue (single products only): the bias table follows y.
-            KernelArg[] biasArgs = biased ? [Pointer(gemmX), Pointer(w), scratchArg, Pointer(bb.Y), .. bb.Tables.Select(Pointer), TokenArg(ids)] : gargs;
+            KernelArg[] biasArgs = biased ? [Pointer(gemmX), Pointer(w), scratchArg, Pointer(bb.Y!), .. bb.Tables.Select(Pointer), TokenArg(ids)] : gargs;
             TensorRef[] biasReads = biased ? [gemmX, w, scratch, .. bb.Tables] : [gemmX, w, scratch];
             KernelArg[] groupedArgs = isDual ? dualArgs : biased ? biasArgs : gargs;
             TensorRef[] groupedReads = isDual ? dualReads : biased ? biasReads : [gemmX, w, scratch];
-            TensorRef groupedOut = isDual ? d.Y : biased ? bb.Y : y;
+            TensorRef groupedOut = isDual ? d.Y : biased ? bb.Y! : y;
             if (biased)
             {
                 groupedLabel += bb.Source is null ? " +bias" : " +epilogue";
@@ -1017,7 +1017,7 @@ public sealed partial class GraphLowerer
                                     macros["NM_Y16"] = "1";
                                 }
 
-                                var kernel = _compiler.CompileCuda("gemm_moe_native.cu", nativeEpilogue, "gemm_moe_native", NativeMoeWarps * 32,
+                                var kernel = _compiler.CompileCuda("gemm_moe_native.cu", nativeEpilogue!, "gemm_moe_native", NativeMoeWarps * 32,
                                     NativeMoeStageBytes(bn, isDual, nativeTile) * stages, _opt.Target, macros, _opt.Cache, null, _opt.Compile.CancellationToken);
                                 bool tokenForm = token, sortedForm = sorted;
                                 var input = token ? tokenCopy! : gemmX;
@@ -1089,7 +1089,7 @@ public sealed partial class GraphLowerer
                         [new KernelVariant(b => items(b) > mv && tile(b) == MoeSkinnyTile, skinnyKernel,
                             b => TileGrid(skTileMajor, Grid.Div(fusedSkinny ? dualN : N, fn * 16), tiles(b)))],
                         fusedSkinny ? dualArgs : biased ? biasArgs : gargs,
-                        fusedSkinny ? dualReads : biased ? biasReads : [gemmX, w, scratch], [fusedSkinny ? d.Y : biased ? bb.Y : y]);
+                        fusedSkinny ? dualReads : biased ? biasReads : [gemmX, w, scratch], [fusedSkinny ? d.Y : biased ? bb.Y! : y]);
                 }
             }
 

@@ -85,18 +85,6 @@ public sealed partial class GraphLowerer
                                       || (rows <= (DiagnosticSwitches.Fp8DualGemmMaxRows ?? long.MaxValue) && QuantizedGemmSplit(n, k, rows, 128, fp8: true) == 1));
 
     /// <summary>
-    /// Emits the dual fp8 GEMM of a matmul pair sharing x (gate / up) for the batches <see cref="DualFp8Serves"/> accepts: one
-    /// launch reads the E4M3 activations once, multiplies both weight matrices (their 16-row fragments alternate in the B tile)
-    /// and stores the fused elementwise group <paramref name="epilogueSource"/> defines as <c>epi2</c>, instead of two GEMMs
-    /// (with split-K partials and reductions at small batches) and an elementwise launch. No split-K: a workgroup covers half as
-    /// many outputs, so the grid has twice the column tiles of a single matmul. Above <see cref="DualFp8TallMinRows"/> rows it
-    /// uses 128-row tiles where they pad no more rows than 64-row tiles (half the weight passes; each output still sums its K
-    /// blocks in the same order, so the result does not depend on the tile height; <c>SHARPLIGHT_FP8_DUAL_TALL=0</c> keeps
-    /// 64-row tiles). Returns false when it does not apply. With <c>cudaEpilogue</c> (the CUDA C++ form of the epilogue,
-    /// <see cref="DualEpilogueCudaSource"/>) the hand-written dual GEMM serves batches from <see cref="NativeGemmMinRows"/> rows;
-    /// <c>serves</c> tells the row counts the emitted launches cover.
-    /// </summary>
-    /// <summary>
     /// True (<c>SHARPLIGHT_FP8_DUAL_SPLIT=1</c>) when the dual fp8 GEMM splits K at decode sizes (one token tile row) by wave fill
     /// (<see cref="WaveFillSplit"/>), reducing in the last workgroup of each tile (splitk.slang).
     /// </summary>
@@ -111,6 +99,18 @@ public sealed partial class GraphLowerer
     /// </summary>
     private bool Fp8FusedSplitK => DiagnosticSwitches.SplitKFused && _opt.CrossWorkgroupFences;
 
+    /// <summary>
+    /// Emits the dual fp8 GEMM of a matmul pair sharing x (gate / up) for the batches <see cref="DualFp8Serves"/> accepts: one
+    /// launch reads the E4M3 activations once, multiplies both weight matrices (their 16-row fragments alternate in the B tile)
+    /// and stores the fused elementwise group <paramref name="epilogueSource"/> defines as <c>epi2</c>, instead of two GEMMs
+    /// (with split-K partials and reductions at small batches) and an elementwise launch. No split-K: a workgroup covers half as
+    /// many outputs, so the grid has twice the column tiles of a single matmul. Above <see cref="DualFp8TallMinRows"/> rows it
+    /// uses 128-row tiles where they pad no more rows than 64-row tiles (half the weight passes; each output still sums its K
+    /// blocks in the same order, so the result does not depend on the tile height; <c>SHARPLIGHT_FP8_DUAL_TALL=0</c> keeps
+    /// 64-row tiles). Returns false when it does not apply. With <c>cudaEpilogue</c> (the CUDA C++ form of the epilogue,
+    /// <see cref="DualEpilogueCudaSource"/>) the hand-written dual GEMM serves batches from <see cref="NativeGemmMinRows"/> rows;
+    /// <c>serves</c> tells the row counts the emitted launches cover.
+    /// </summary>
     private bool EmitDualFp8Gemm(string label, Node[] nodes, Value source, TensorRef x, long xStride, long rowsPerLead, TensorRef weightA,
         TensorRef weightB, TensorRef y, long n, long k, string epilogueSource, string? cudaEpilogue, out Func<long, bool> serves, Value? output = null,
         bool uniformScales = false)

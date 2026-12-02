@@ -118,6 +118,13 @@ public static class WellKnown
     public const string LookaheadSymbol = "A";
 
     /// <summary>
+    /// Symbol of a step's kernel form in programs compiled with <see cref="Runtime.CompileOptions.RowInvariantRows"/> (#794): 1 for a
+    /// speculative verification step, whose rows take the row-invariant kernels, 0 for any other step (prompt chunks, plain decode
+    /// rows), which takes the kernels a compile without row-invariant rows makes. Unbound, it counts as 1 (bound 1).
+    /// </summary>
+    public const string RowInvariantStepSymbol = "row_invariant";
+
+    /// <summary>
     /// Packed-sequence graph that turns a batch of sequences into one vector each (embedding models): inputs token ids [T],
     /// positions [T, 1] (each sequence starting at 0), optional token types [T], <see cref="InputRole.RowSpans"/> and
     /// <see cref="InputRole.SequenceSpans"/> [B, 2]; output <see cref="EmbeddingsOutput"/> [B, H] (pooled as the model's
@@ -383,7 +390,8 @@ public static class WellKnown
     /// name any row and their columns are ignored) and
     /// <see cref="EntitySpansInput"/> i32 [<see cref="EntitySpanSymbol"/>, 2] (first and last word of each candidate span). Output
     /// <see cref="LogitsOutput"/> [<see cref="EntitySpanSymbol"/>, C]: the logit of every span being an entity
-    /// of every type (a sigmoid gives the probability).
+    /// of every type (a sigmoid gives the probability). Token-level heads (span mode "token_level") have no span input and output
+    /// [<see cref="EntityWordSymbol"/>, 3 · C]: the start, end and inside logits of every word for every type (type-major).
     /// </summary>
     public const string ExtractEntitiesGraph = "extract_entities";
     /// <summary>Name of the word row input of <see cref="ExtractEntitiesGraph"/>.</summary>

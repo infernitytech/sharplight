@@ -31,6 +31,14 @@ internal sealed class SafetensorsCheckpoint : IDisposable
     /// <param name="torch">Unpickler settings for <c>pytorch_model*.bin</c> shards, or <see langword="null"/> for the defaults.</param>
     public static SafetensorsCheckpoint Open(string directory, TorchCheckpointOptions? torch = null) => Open(directory, DiscoverShards(directory), torch);
 
+    /// <summary>Opens the given checkpoint files (<c>*.safetensors</c> or PyTorch <c>*.bin</c>) as the shards of one checkpoint.</summary>
+    /// <exception cref="FileNotFoundException">No file is given.</exception>
+    /// <exception cref="InvalidDataException">A tensor name appears in more than one file.</exception>
+    /// <param name="directory">The checkpoint directory (for messages).</param>
+    /// <param name="files">The files.</param>
+    /// <param name="torch">Unpickler settings for PyTorch files, or <see langword="null"/> for the defaults.</param>
+    public static SafetensorsCheckpoint OpenFiles(string directory, IEnumerable<string> files, TorchCheckpointOptions? torch = null) => Open(directory, files, torch);
+
     /// <summary>
     /// Opens the shards of Mistral's native export in <paramref name="directory"/> (<c>consolidated*.safetensors</c>) that hold tensors
     /// <paramref name="wanted"/> selects: with <c>consolidated.safetensors.index.json</c> only the shards it lists for them (the other shards may be absent:

@@ -55,6 +55,8 @@ namespace Sharplight.Shaders;
 /// and scales, <c>WeightRepack.Mxfp4Split</c>).</item>
 /// <item><c>SHARPLIGHT_ROW_INVARIANT=n</c>: rows up to which a step computes every row like a single-row step, overriding
 /// <c>CompileOptions.RowInvariantRows</c> (speculative decoding sets it to the verification rows; 0 turns it off).</item>
+/// <item><c>SHARPLIGHT_ROW_INVARIANT_STEPS=0</c>: a program compiled with row-invariant rows runs them for every step, prompt chunks and plain
+/// decode rows included, instead of choosing per step (<c>WellKnown.RowInvariantStepSymbol</c>, #794).</item>
 /// <item><c>SHARPLIGHT_MMVQ_BLOCK=0</c>: keep the 32-value block formats (Q8_0 as stored, Q4_0, Q5_0, IQ4_NL, MXFP4, and Q4Z / Q8Z / NVFP4 / NVFP4_GS) on the f32
 /// matvecs instead of the integer-dot matvec.</item>
 /// <item><c>SHARPLIGHT_MMVQ_MAX_ROWS=n</c>: largest activation row count served by the integer-dot matvec (default 8; for
@@ -404,6 +406,12 @@ internal static class DiagnosticSwitches
 
     /// <summary>Forced row-invariance bound (<c>SHARPLIGHT_ROW_INVARIANT</c>), or null for the compile option.</summary>
     public static long? RowInvariantRows { get; } = Read("SHARPLIGHT_ROW_INVARIANT") is { } r ? long.Parse(r, CultureInfo.InvariantCulture) : null;
+
+    /// <summary>
+    /// Whether a program compiled with row-invariant rows also holds the plain form and chooses per step (<c>SHARPLIGHT_ROW_INVARIANT_STEPS</c>,
+    /// default on; #794, <c>RowInvariantSteps</c>).
+    /// </summary>
+    public static bool RowInvariantSteps { get; } = IsNotZero("SHARPLIGHT_ROW_INVARIANT_STEPS");
 
     /// <summary>Forced largest activation row count served by the integer-dot matvec, or null for the per-format default.</summary>
     public static long? IntDotMaxRows { get; } = Read("SHARPLIGHT_MMVQ_MAX_ROWS") is { } v ? long.Parse(v, CultureInfo.InvariantCulture) : null;

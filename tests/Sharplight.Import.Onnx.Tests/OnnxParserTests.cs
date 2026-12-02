@@ -44,7 +44,7 @@ public class OnnxParserTests : IDisposable
         Assert.Equal(1, n.Int("transB", 0));
         Assert.Equal(0.5f, n.Float("alpha", 1));
         Assert.Equal("foo", n.Str("mode", ""));
-        Assert.Equal([3L, 3], n.Ints("kernel_shape"));
+        Assert.Equal([3L, 3], n.Ints("kernel_shape")!);
         Assert.Equal(7, n.Int("missing", 7));
         var t = Assert.Single(g.Initializers);
         Assert.Equal(OnnxType.Float, t.ElemType);

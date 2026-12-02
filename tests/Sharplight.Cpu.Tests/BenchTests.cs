@@ -301,7 +301,7 @@ public class BenchTests
 
     /// <summary>
     /// Decode attention as the model runs it (#369): <paramref name="layers"/> independent f16 caches of
-    /// <paramref name="ctx"/> rows (Qwen3-0.6B: 28 layers, 16 / 8 heads x 128, a 4096-row cache), one op per layer, so the K / V
+    /// max(4096, <paramref name="past"/> + 1) rows (Qwen3-0.6B: 28 layers, 16 / 8 heads x 128, a 4096-row cache), one op per layer, so the K / V
     /// rows of all layers together exceed the last-level cache as they do between the weights of a decode step; reported per op.
     /// </summary>
     [Theory]

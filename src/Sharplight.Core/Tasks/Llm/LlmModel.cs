@@ -474,8 +474,9 @@ public sealed class LlmModel : IDisposable
     /// <see cref="Graph.RecurrentRollback"/>; <see cref="Serving.IBatchDecoder.MaxSpeculativeRows"/>), and a single slot still
     /// gets a multi-sequence decoder. Size <paramref name="maxLogitsRows"/> for the verification rows as well. Steps of up to
     /// <c>draftTokens + 1</c> rows compute every row as a single-row step would (<see cref="CompileOptions.RowInvariantRows"/>),
-    /// so verified greedy output is token-identical to decoding without speculation. Prompt chunks of 2 .. <c>draftTokens + 1</c> rows
-    /// take those kernels too and differ from a plain decoder's batched prefill in the last bits (#536).
+    /// so verified greedy output is token-identical to decoding without speculation. Only verification steps (an input
+    /// <see cref="Serving.SequenceInput.Speculative"/>) take those kernels: prompt chunks of 2 .. <c>draftTokens + 1</c> rows and plain
+    /// decode rows run the batched ones, as a decoder without drafts does (#794; GPU compiles hold both forms).
     /// </param>
     /// <param name="mediaInput">
     /// Compile the <see cref="WellKnown.DecodeMultimodalGraph"/> (<see cref="SupportsMediaInput"/>): inputs may carry image or audio embedding
@@ -1185,7 +1186,7 @@ public sealed class LlmModel : IDisposable
     }
 
     /// <summary>
-    /// The footprint of a session compiled as <see cref="CreateSession(SessionKvLayout?, string, long?)"/> compiles it: passes of up to
+    /// The footprint of a session compiled as <see cref="CreateSession(SessionKvLayout?, string, long?, int?, bool)"/> compiles it: passes of up to
     /// <paramref name="batchTokens"/> rows, one logits row (InferenceSession binds R = 1; at a batch's rows the logits of a 262K vocabulary
     /// alone are 512 MiB, four times that in the activation bound), the encoder rows of an encoder-decoder model up to a context, and the
     /// one-slot paged caches of <paramref name="layout"/> when it is set.
