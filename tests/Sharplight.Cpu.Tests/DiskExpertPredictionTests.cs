@@ -96,7 +96,7 @@ public sealed class DiskExpertPredictionTests
         using var device = Kit.Provider.OpenDevice(Kit.Provider.GetDevices()[0]);
         using var fallback = Kit.Provider.OpenDevice(Kit.Provider.GetDevices()[0]);
         // The smallest cache (64 slots per pool) against 3 x 64 experts per weight: every token reads.
-        using var store = new ExpertStore(cacheBytes: 1, ExpertReaders.CreateThreads(4));
+        using var store = new ExpertStore(cacheBytes: 1, ExpertReaders.CreateThreads(4)) { Gate = PredictionGate.Always };
         using var resident = CompiledModel.Compile(graph, Options(device, fallback, denseBytes, null));
         using var disk = CompiledModel.Compile(graph, Options(device, fallback, denseBytes, store));
 
@@ -136,7 +136,7 @@ public sealed class DiskExpertPredictionTests
         var graph = BuildGraph(file, out var x, out long denseBytes, streams: 4);
         using var device = Kit.Provider.OpenDevice(Kit.Provider.GetDevices()[0]);
         using var fallback = Kit.Provider.OpenDevice(Kit.Provider.GetDevices()[0]);
-        using var store = new ExpertStore(cacheBytes: 1, ExpertReaders.CreateThreads(4));
+        using var store = new ExpertStore(cacheBytes: 1, ExpertReaders.CreateThreads(4)) { Gate = PredictionGate.Always };
         using var resident = CompiledModel.Compile(graph, Options(device, fallback, denseBytes, null));
         using var disk = CompiledModel.Compile(graph, Options(device, fallback, denseBytes, store));
 
@@ -166,6 +166,116 @@ public sealed class DiskExpertPredictionTests
         Assert.True(stats.PredictedUsed > 0, stats.ToString());
     }
 
+    [Theory]
+    [InlineData(0)]
+    [InlineData(4)]
+    public void DecodePassesSkipPredictionsWhileTheCacheHoldsTheirExperts(int streams)
+    {
+        // The same token again and again: after the first pass every expert is cached, the passes read nothing, and the gate skips the
+        // prediction segments (with streams, the copied mixer and router on the layer's device too). New tokens read again, and the passes
+        // after them predict again. Prompt-sized passes always predict. Outputs equal the resident experts' throughout.
+        using var file = new FileWeights();
+        var graph = BuildGraph(file, out var x, out long denseBytes, streams);
+        using var device = Kit.Provider.OpenDevice(Kit.Provider.GetDevices()[0]);
+        using var fallback = Kit.Provider.OpenDevice(Kit.Provider.GetDevices()[0]);
+        using var store = new ExpertStore(cacheBytes: 1, ExpertReaders.CreateThreads(4)) { Gate = new PredictionGate(true, MaxRows: 4, Reads: 0.5, Decay: 0) };
+        using var resident = CompiledModel.Compile(graph, Options(device, fallback, denseBytes, null));
+        using var disk = CompiledModel.Compile(graph, Options(device, fallback, denseBytes, store));
+        int width = Hidden * Math.Max(1, streams);
+
+        long Predictions() => store.Statistics.Predictions;
+        void Step(int rows, int seed)
+        {
+            float[] input = Kit.Rand(rows * width, seed);
+            var outputs = new[] { resident, disk }.Select(m =>
+            {
+                Kit.Set(m, x, input);
+                var p = Kit.P(rows);
+                m.Run(p);
+                return Kit.Out(m, "y", p);
+            }).ToArray();
+            Assert.Equal(outputs[0], outputs[1]);
+        }
+
+        // First decode pass: predicts (nothing known yet). Second: the first read its experts, so it predicts. Then the cache holds them.
+        Step(1, 100);
+        Step(1, 100);
+        Assert.Equal(2 * (Layers - 1), Predictions());
+        for (int i = 0; i < 4; i++)
+        {
+            Step(1, 100);
+        }
+
+        var stats = store.Statistics;
+        Assert.Equal(2 * (Layers - 1), stats.Predictions);
+        Assert.Equal(6, stats.GatedPasses);
+        Assert.Equal(4, stats.SkippedPredictionPasses);
+
+        // Another token reads experts (that pass skipped, so its reads are misses); the pass after it predicts again.
+        Step(1, 200);
+        Assert.Equal(2 * (Layers - 1), Predictions());
+        Step(1, 300);
+        Assert.Equal(3 * (Layers - 1), Predictions());
+
+        // A prompt-sized pass predicts whatever decode did before it.
+        long before = Predictions();
+        Step(8, 300);
+        Assert.Equal(before + Layers - 1, Predictions());
+        Assert.Equal(8, store.Statistics.GatedPasses);
+    }
+
+    [Fact]
+    public void TrialsAlternateAndTheFasterModeRuns()
+    {
+        // Decode passes that read: a trial of 2 + 2 passes in ABBA order, then the mode with the shorter median time to the next pass runs 3
+        // passes that read, then the next trial. Quiet passes skip without ending a run; a prompt-sized pass predicts and restarts.
+        var gate = new PredictionGate(true, MaxRows: 4, Reads: 1, Decay: 0, TrialPasses: 2, RunPasses: 3);
+        var state = new PredictionGateState();
+        long now = 1;
+        long tick = System.Diagnostics.Stopwatch.Frequency / 1000;
+        var log = new List<string>();
+        void Pass(long rows, long reads, double msOn, double msOff)
+        {
+            bool predict = state.Decide(gate, rows, reads, now, out char reason);
+            log.Add($"{(predict ? 1 : 0)}{reason}");
+            now += (long)((predict ? msOn : msOff) * tick);
+        }
+
+        Pass(1, 100, 30, 28);
+        for (int i = 0; i < 8; i++)
+        {
+            Pass(1, 10, 30, 28);
+        }
+
+        Assert.Equal(["1f", "1t", "0t", "0t", "1t", "0r", "0r", "0r", "1t"], log);
+        Assert.Equal((30.0, 28.0), state.LastTrial);
+
+        // Predicting gets faster: it wins the next trial (its first pass still took 30 ms: median 27.5 against 28).
+        log.Clear();
+        for (int i = 0; i < 5; i++)
+        {
+            Pass(1, 10, 25, 28);
+        }
+
+        Assert.Equal(["0t", "0t", "1t", "1r", "1r"], log);
+        Assert.Equal((27.5, 28.0), state.LastTrial);
+
+        // Nothing read: skip, and the run goes on with the next pass that reads; then the next trial.
+        log.Clear();
+        Pass(1, 0, 25, 28);
+        Pass(1, 0, 25, 28);
+        Pass(1, 10, 25, 28);
+        Pass(1, 10, 25, 28);
+        Assert.Equal(["0q", "0q", "1r", "1t"], log);
+
+        // A prompt predicts; the next decode pass is a first pass again.
+        log.Clear();
+        Pass(8, 0, 25, 28);
+        Pass(1, 0, 25, 28);
+        Pass(1, 0, 25, 28);
+        Assert.Equal(["1p", "1f", "0q"], log);
+    }
+
     [Fact]
     public void NoPredictionLayersAddNoPredictionNodes()
     {
@@ -189,7 +299,7 @@ public sealed class DiskExpertPredictionTests
         var graph = BuildGraph(file, out var x, out long denseBytes);
         using var device = Kit.Provider.OpenDevice(Kit.Provider.GetDevices()[0]);
         using var fallback = Kit.Provider.OpenDevice(Kit.Provider.GetDevices()[0]);
-        using var store = new ExpertStore(cacheBytes: 1, ExpertReaders.CreateThreads(4)) { PredictionLayers = 2 };
+        using var store = new ExpertStore(cacheBytes: 1, ExpertReaders.CreateThreads(4)) { PredictionLayers = 2, Gate = PredictionGate.Always };
         using var resident = CompiledModel.Compile(graph, Options(device, fallback, denseBytes, null));
         var disk = CompiledModel.Compile(graph, Options(device, fallback, denseBytes, store));
         using (disk)
@@ -230,7 +340,7 @@ public sealed class DiskExpertPredictionTests
         ExpertStore store;
         try
         {
-            store = new ExpertStore(cacheBytes: 1, log: log.Add) { PresetTuning = (32, true) };
+            store = new ExpertStore(cacheBytes: 1, log: log.Add) { PresetTuning = (32, true), Gate = PredictionGate.Always };
         }
         finally
         {
@@ -270,7 +380,7 @@ public sealed class DiskExpertPredictionTests
         using var device = Kit.Provider.OpenDevice(Kit.Provider.GetDevices()[0]);
         using var fallback = Kit.Provider.OpenDevice(Kit.Provider.GetDevices()[0]);
         // One pool of 128 slots (chunks of 32) for the 9 weights: a 48-row pass selects nearly all 64 experts of a layer and runs in chunks.
-        using var store = new ExpertStore(cacheBytes: 1, ExpertReaders.CreateThreads(4));
+        using var store = new ExpertStore(cacheBytes: 1, ExpertReaders.CreateThreads(4)) { Gate = PredictionGate.Always };
         using var resident = CompiledModel.Compile(graph, Options(device, fallback, denseBytes, null));
         using var disk = CompiledModel.Compile(graph, Options(device, fallback, denseBytes, store));
         const int Rows = 48;

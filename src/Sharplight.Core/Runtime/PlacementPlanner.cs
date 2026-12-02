@@ -309,7 +309,7 @@ public static class PlacementPlanner
     /// whose outputs only predictions read. They run on the CPU fallback, in segments of their own, so the layers' segments stay as they are.
     /// Where the copy stays on the layer's device (<see cref="OnLayerDevice"/>) it has a segment of its own there.
     /// </summary>
-    private static HashSet<Node> PredictionNodes(ComputeGraph graph)
+    internal static HashSet<Node> PredictionNodes(ComputeGraph graph)
     {
         var prediction = new HashSet<Node>(graph.Nodes.Where(n => n.Op == StandardOps.ExpertPrefetch));
         if (prediction.Count == 0)

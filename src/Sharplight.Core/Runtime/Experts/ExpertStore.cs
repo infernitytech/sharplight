@@ -66,6 +66,11 @@ public sealed unsafe class ExpertStore : IDisposable
     private long _evictions;
     private long _bytesRead;
     private long _readWaitTicks;
+    /// <summary>Experts used (<c>_misses + _readAhead</c>) at the last <see cref="PredictsPass"/>.</summary>
+    private long _gateMark;
+    private readonly PredictionGateState _gate = new();
+    private long _gatedPasses;
+    private long _skippedPasses;
     private bool _disposed;
 
     /// <summary>Creates a store.</summary>
@@ -219,7 +224,8 @@ public sealed unsafe class ExpertStore : IDisposable
             lock (_lock)
             {
                 return new ExpertCacheStatistics(_hits, _readAhead, _misses, _prefetched, _evictions, _bytesRead, Stopwatch.GetElapsedTime(0, _readWaitTicks),
-                    _pools.Sum(p => p.Bytes), _pools.Sum(p => p.Count), _predictions, _predictedReads, _predictedUsed, _chunkPredictions);
+                    _pools.Sum(p => p.Bytes), _pools.Sum(p => p.Count), _predictions, _predictedReads, _predictedUsed, _chunkPredictions,
+                    _gatedPasses, _skippedPasses);
             }
         }
     }
@@ -267,6 +273,8 @@ public sealed unsafe class ExpertStore : IDisposable
             _evictions = 0;
             _bytesRead = 0;
             _readWaitTicks = 0;
+            _gatedPasses = 0;
+            _skippedPasses = 0;
         }
     }
 
@@ -651,6 +659,42 @@ public sealed unsafe class ExpertStore : IDisposable
             }
         }
     }
+
+    /// <summary>
+    /// Whether the next-layer predictions (<see cref="ExpertPrediction"/>) of the pass about to run (<paramref name="rows"/> rows) should run:
+    /// a compiled model asks once per pass and skips its prediction segments (the copied routers, on the GPU or the CPU, and the
+    /// <c>ExpertPrefetch</c> nodes) when this is false. The store's <see cref="PredictionGateState"/> decides from the experts each pass read
+    /// and the time between passes (docs/benchmarks.md section 315). A prediction only decides what is read ahead: results do not depend on the answer.
+    /// </summary>
+    /// <param name="rows">Rows of the pass.</param>
+    internal bool PredictsPass(long rows)
+    {
+        lock (_lock)
+        {
+            long used = _misses + _readAhead;
+            long reads = used - _gateMark;
+            _gateMark = used;
+            var gate = Gate ?? PredictionGate.Current;
+            var trial = _gate.LastTrial;
+            bool predict = _gate.Decide(gate, rows, reads, Stopwatch.GetTimestamp(), out char reason);
+            if (_trace is not null && _gate.LastTrial is { } done && done != trial)
+            {
+                _trace.WriteLine($"T\t{done.On:0.###}\t{done.Off:0.###}");
+            }
+
+            if (reason != PredictionGateState.Prompt)
+            {
+                _gatedPasses++;
+                _skippedPasses += predict ? 0 : 1;
+            }
+
+            _trace?.WriteLine($"G\t{rows}\t{reads}\t{(predict ? 1 : 0)}\t{reason}\t{_gate.LastIntervalMs:0.###}");
+            return predict;
+        }
+    }
+
+    /// <summary>The gate of <see cref="PredictsPass"/>, or null for <see cref="PredictionGate.Current"/> (the environment's).</summary>
+    internal PredictionGate? Gate { get; set; }
 
     /// <summary>Whether every expert <paramref name="experts"/> of <paramref name="tensor"/> is cached or being read.</summary>
     internal bool HoldsOrReads(DiskExpertTensor tensor, ReadOnlySpan<int> experts)
