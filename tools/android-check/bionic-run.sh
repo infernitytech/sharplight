@@ -42,14 +42,23 @@ engine() { HOME="$engine_home" "$engine_command" "$@"; }
 engine image inspect "$base" > /dev/null 2>&1 || engine pull -q "$base" > /dev/null
 base_id="$(engine image inspect -f '{{.Id}}' "$base")"
 base_id="${base_id#sha256:}"
-image="localhost/sharplight-bionic:$arch-${base_id:0:12}"
+# The suffix is the version of the preparation below (a new one makes new images).
+image="localhost/sharplight-bionic:$arch-${base_id:0:12}-2"
+# The image's /entrypoint.sh asks $PREFIX/bin/id (termux's, readable by 1000 only: "/entrypoint.sh[9]: id: not found" on stderr, #851)
+# whether it runs as root, to switch to the system user; any other user's command runs as is. The prepared image's entry point does
+# just that, with /system/bin/sh.
+entrypoint='#!/system/bin/sh
+[ $# -ge 1 ] || set -- login
+exec "$@"
+'
 if ! engine image inspect "$image" > /dev/null 2>&1; then
     prep="sharplight-bionic-prep-$$"
     # Readable /system tree, and every folder above its target searchable (/data and /data/data are 771 as on a device).
     engine run --name "$prep" --user 0 --network none --entrypoint /system/bin/sh "$base" -c \
-        'set -e; chmod a+rx /entrypoint.sh; d=$(readlink -f /system); chmod -R a+rX "$d"; while [ "${d%/*}" != "" ]; do d=${d%/*}; chmod a+x "$d"; done' >&2 \
+        'set -e; printf "%s" "$1" > /sharplight-entrypoint.sh; chmod 755 /sharplight-entrypoint.sh
+         d=$(readlink -f /system); chmod -R a+rX "$d"; while [ "${d%/*}" != "" ]; do d=${d%/*}; chmod a+x "$d"; done' sh "$entrypoint" >&2 \
         || { engine rm -f "$prep" > /dev/null 2>&1; echo "bionic-run: could not prepare $base" >&2; exit 1; }
-    engine commit --change 'ENTRYPOINT ["/entrypoint.sh"]' --change 'CMD ["login"]' "$prep" "$image" > /dev/null
+    engine commit --change 'ENTRYPOINT ["/sharplight-entrypoint.sh"]' --change 'CMD ["login"]' "$prep" "$image" > /dev/null
     engine rm "$prep" > /dev/null
 fi
 
@@ -68,5 +77,5 @@ done
 for name in HOME TMPDIR LD_LIBRARY_PATH $(compgen -e | grep '^SHARPLIGHT_' || true); do
     if [[ -n "${!name+set}" ]]; then args+=(-e "$name=${!name}"); fi
 done
-# The image's entry point runs a non-root user's command as is (Android's /system/bin is on its PATH).
+# The prepared entry point runs the command as is (Android's /system/bin is on its PATH).
 HOME="$engine_home" exec "$engine_command" "${args[@]}" "$image" "$@"

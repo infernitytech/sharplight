@@ -183,6 +183,16 @@ jobs:
           SHARPLIGHT_TEST_PROVIDER: metal
         run: python3 tools/xunit-run.py --timeout 40 metal-other-tests dotnet tests/Sharplight.Vulkan.Tests/bin/Release/net11.0/Sharplight.Vulkan.Tests.dll -maxThreads 2 -longRunning 300 -result-xml "$RUNNER_TEMP/metal-other-tests.xml" $(echo "${{ env.VULKAN_CORE }} ${{ env.VULKAN_MMQ }} ${{ env.VULKAN_QUANT }} ${{ env.METAL_ATTENTION }}" | sed 's/-class /-class- /g')
 
+      # #263: gemm_cm2's split-f16 GEMM on 8x8 fragments in every form (strict and full precision take it only with the switch on Metal,
+      # where the f32 SIMT GEMM is faster; fast precision takes it by default and runs in the steps above).
+      - name: Metal split-f16 GEMM on 8x8 fragments, every form (#263)
+        if: success() || failure()
+        timeout-minutes: 20
+        env:
+          SHARPLIGHT_TEST_PROVIDER: metal
+          SHARPLIGHT_GEMM_SPLIT_FRAG8: 1
+        run: python3 tools/xunit-run.py --timeout 15 metal-split-frag8-tests dotnet tests/Sharplight.Vulkan.Tests/bin/Release/net11.0/Sharplight.Vulkan.Tests.dll -maxThreads 2 -longRunning 300 -result-xml "$RUNNER_TEMP/metal-split-frag8-tests.xml" -class Sharplight.Vulkan.Tests.SplitHalfGemmTests -class Sharplight.Vulkan.Tests.FusionTests
+
       # #624: the whole suite again with the other submission mode: the four steps above run async submission (the default since
       # #683), this one waits for every execution (SHARPLIGHT_MTL_ASYNC=0); compare its failed tests with theirs. The step keeps its
       # result name (metal-async-tests).

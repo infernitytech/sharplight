@@ -505,7 +505,7 @@ and the recent requests. A live strip shows decode throughput, CPU, engine activ
 **Settings.** The page is split into tabs, the last one used is remembered, and *Check for Updates…* and the "Storage settings"
 button open *Updates* and *Storage*:
 *General* (appearance, audio devices, new-chat defaults), *Storage*, *Models* (model store, Hugging Face token, download and
-compilation-cache options), *Engine* (load defaults, residency, device features), *Updates* and *Data and about*.
+compilation-cache options), *Engine* (load defaults, residency, device features), *Coding tools*, *Updates* and *Data and about*.
 - Theme (dark, light, system) and accent palette.
 - Storage: where Studio and the engine keep everything they write (settings, history and outputs, models, compiled kernels,
   caches, logs). **Portable** (a `data` folder next to the AppImage, the install folder or the app bundle), **System folders**
@@ -546,6 +546,25 @@ compilation-cache options), *Engine* (load defaults, residency, device features)
   not saved, or logged and skipped at startup.
 - **Reduced precision** (off by default) opts in to faster f16 kernel paths where the default keeps near-f32 accuracy. Outputs may
   differ slightly.
+
+- **Coding tools** (#1003): points command-line coding agents at a model in Studio, for first steps with local models without
+  editing their settings by hand. Pick the model (the loaded text generation models are offered; any id the server answers works,
+  e.g. a library model with on-demand loading), then *Use Studio* on a tool; the server is started when it is stopped. Connecting
+  again (*Update*) applies a changed model, address or key. Start a new session of the tool afterwards.
+
+  | Tool | File edited | What is set |
+  |---|---|---|
+  | Claude Code | `~/.claude/settings.json` (`$CLAUDE_CONFIG_DIR`) | `env`: `ANTHROPIC_BASE_URL`, `ANTHROPIC_AUTH_TOKEN` (the server's key, or a placeholder), `ANTHROPIC_MODEL` and the opus / sonnet / haiku / small-fast / subagent model variables; an `ANTHROPIC_API_KEY` there is removed while connected |
+  | Codex CLI | `~/.codex/config.toml` (`$CODEX_HOME`) | `model`, `model_provider = "sharplight-studio"` and `[model_providers.sharplight-studio]` (`base_url` …`/v1`, `wire_api = "chat"`, an `Authorization` header when the server has a key) |
+  | OpenCode | `~/.config/opencode/opencode.json` (`$XDG_CONFIG_HOME`) | `model = "sharplight-studio/<id>"` and `provider.sharplight-studio` (`@ai-sdk/openai-compatible`) |
+
+  Only those keys are touched; everything else in the files stays (TOML is edited line by line; JSON files with comments are refused).
+  The values found before the first connection are recorded in `coding-tools.json` in Studio's data folder before a file is changed, and
+  a copy of each file as it was is kept in `coding-tools/` beside it. *Reset* (per tool) and *Reset all now* put the original values back,
+  except keys someone changed since (those stay), and delete a file Studio created when nothing else was added to it. With *Reset the
+  tools' settings when Studio closes* (on by default) that happens when Studio quits, and at the next start when it did not quit normally.
+  Environment variables set in the shell (e.g. `ANTHROPIC_API_KEY`) still apply. Coding agents send long prompts (Claude Code's is about
+  20,000 tokens with its tools): load the model with a context of 32k tokens or more and prefer a model trained for tool calls.
 
 ![Settings: Engine tab](images/studio/studio-settings.png)
 
@@ -623,6 +642,15 @@ the transcript can be copied or exported as `.txt`, `.srt` or `.vtt`. Every run 
 handy-computer repositories, whisper.cpp files published as `.gguf`, `.slm`) and Distil-Whisper models work. Candle's whisper GGUF
 files (Hugging Face tensor names with the tokenizer in a separate file) are refused on load with a message that says to use the
 whisper.cpp or transcribe.cpp files of the same model.
+
+*Live* mode (#960; the *File* / *Live* switch on the input card) transcribes the microphone while it runs, through
+`ISpeechRecognizer.TranscribeLiveAsync` (model-support section 13 "Live transcription"): *Start listening* opens a capture stream at the model's
+rate (`IAudioRecorder.StartStream`, as on Converse), the confirmed text (final updates) grows in the result card with the unconfirmed tail
+(the latest partial update) greyed after it, and the status line shows the audio heard and the latency of the last update (audio received
+when it was made less the end of its text). *Stop* ends the input: the recognizer confirms the rest, and the run is kept like a file run
+(segments = the final updates, `.txt` / `.srt` / `.vtt` / `transcript.json`, average and worst latency in the summary). Natively streaming
+models (Kyutai STT) step their frames; every other recognizer (Whisper, Parakeet, ...) re-decodes the unconfirmed audio once per
+*Live update interval* (parameter, 1 s by default) and confirms what two passes agree on.
 
 ![Transcribe](images/studio/studio-transcribe.png)
 

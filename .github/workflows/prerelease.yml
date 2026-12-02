@@ -1,0 +1,105 @@
+name: Prerelease feed
+
+# Publishes the prerelease packages (0.x.y-alpha.g<commit>) of every green CI run on main to the GitHub Packages NuGet feed of the
+# repository owner (docs/releasing.md, "Prerelease feed"). Runs after a CI run (ci.yml) finished: only a successful push run of main
+# publishes, and it packs exactly that run's commit with the native libraries that run built and tested (its native-audio-* and
+# native-ffmpeg-* artifacts), so no macOS runner is needed here. Never from forks, pull requests, other branches or release/*
+# (release branches publish to nuget.org from packages.yml).
+#
+# Until #891 job `prerelease` of packages.yml published a main commit only when ci.yml's run of the same commit succeeded. Both
+# workflows skip intermediate main commits independently (one running + one pending run per group, #750 / #812), so they rarely
+# picked the same commit: on 2026-12-02 (07:45-18:00 UTC, 100 main pushes) 4 CI runs were green and none of them was published.
+#
+# Only the workflow file on the default branch (main) is used for workflow_run triggers; manual runs publish nothing.
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+
+permissions:
+  contents: read
+
+# One publication at a time; GitHub replaces the pending one, so a burst of green runs publishes the running and the newest one.
+concurrency:
+  group: prerelease-feed
+  cancel-in-progress: false
+
+jobs:
+  prerelease:
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_branch == 'main' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      !github.event.repository.fork
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read # download the native artifacts of the CI run
+      packages: write # push to the owner's GitHub Packages feed with GITHUB_TOKEN
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          fetch-depth: 0 # Nerdbank.GitVersioning needs the history to compute the version height
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '11.0.x'
+
+      # The native libraries Sharplight.Audio and Sharplight.Video pack, as built by the CI run (native.yml) for this commit.
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: native-audio-*
+          merge-multiple: true
+          path: native/sharplight_audio/out
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ github.token }}
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: native-ffmpeg-*
+          merge-multiple: true
+          path: native/ffmpeg/out
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ github.token }}
+
+      # GITHUB_REF is refs/heads/main for workflow_run events, so the version is main's prerelease version of the checked-out
+      # commit (not a public release), the same one packages.yml's artifact of that commit has.
+      - name: Version
+        id: nbgv
+        uses: dotnet/nbgv@v0.4
+        with:
+          setAllVars: true
+
+      - name: Restore
+        run: dotnet restore Sharplight.slnx
+
+      # As in packages.yml: no Sharplight.Video without the FFmpeg libraries of every platform, and `dotnet pack` fails on an API
+      # break against the last published version that api/suppressions does not list.
+      - name: Build
+        run: dotnet build Sharplight.slnx -c Release --no-restore -p:SharplightRequireFfmpeg=true
+
+      - name: Pack
+        run: dotnet pack Sharplight.slnx -c Release --no-build -o artifacts/packages
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: packages-${{ steps.nbgv.outputs.NuGetPackageVersion }}
+          path: artifacts/packages
+          if-no-files-found: error
+
+      # GitHub Packages has no symbol server: only the .nupkg files are pushed.
+      - name: Push
+        run: >
+          dotnet nuget push "artifacts/packages/*.nupkg"
+          --api-key "${{ github.token }}"
+          --source "https://nuget.pkg.github.com/${{ github.repository_owner }}/index.json"
+          --skip-duplicate
+          --no-symbols
+
+      - name: Summary
+        run: |
+          echo "Published ${{ steps.nbgv.outputs.NuGetPackageVersion }} (commit ${{ github.event.workflow_run.head_sha }}, CI run ${{ github.event.workflow_run.html_url }})" >> "$GITHUB_STEP_SUMMARY"

@@ -35,6 +35,9 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   a full run is ~5.5 min on the Mac mini with minutes of near-0 % CPU and no output (not a hang; `-longRunning 60` shows what is running).
   `HeadlessApp.RunAsync` fails an action after 180 s of its own run time (`SHARPLIGHT_STUDIO_UI_TIMEOUT_S`) and every later UI test at once.
   `HeadlessApp.WaitForAsync` gives up quietly after 40 render passes (4-20 s): assert the condition afterwards, a wait that never comes true wastes them.
+- Studio *Settings > Coding tools* (#1003, `Services/CodingTools`, docs/studio.md): edits the real `~/.claude/settings.json`, `~/.codex/config.toml`,
+  `~/.config/opencode/opencode.json` key by key and resets them from `coding-tools.json` (at exit / next start). Tests must build `CodingToolsService`
+  on a temporary home (`TestServices.CodingTools` does); never `ForCurrentUser` in a test.
 - Many suites need model assets under `~/models` (tiny-* test models, audio, whisper.cpp, sd, onnx) and skip without
   them; the layout table is in docs/handoff/README.md, tiny models are regenerable with `tools/make-tiny-*.py` /
   `tools/mk_tiny_*.py` / `tools/model-assets`. fedora-ws is provisioned (2026-11-26, issue #15): tiny hf/gguf models
@@ -120,7 +123,11 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   (`LiveTranscription` re-decodes with local agreement, `LiveTranscriptionState` holds the logic; call it through the interface type), overridden by
   recognizers that stream natively (`MoshiSpeechRecognizer.LiveStream`). A new wrapper of an `ISpeechRecognizer` must forward it, or it falls back to
   re-decoding. Tests: `LiveTranscriptionTests` (Core.Tests, scripted recognizer, paced source), `LiveTranscriptionRealTests` (Speech.Tests, whisper.cpp
-  files), `MoshiSttTests.Live_transcription_gives_the_recordings_words`.
+  files), `MoshiSttTests.Live_transcription_gives_the_recordings_words`. HTTP (#958): `LiveTranscriptionApi` (WebSocket on `GET /v1/audio/transcriptions`)
+  and the conversation WebSocket share `RealtimeAudioSession` (receive loop, PCM input, events, close) and the per-model gate `ClientSlots<TClient>`;
+  `stream=true` SSE in `AudioApi.StreamAsync`. Tests: Serving.Tests `LiveTranscriptionApiTests`, `AudioApiTests.StreamTrue_*`.
+  Studio's Transcribe page has a *Live* mode over it (#960, `TranscribePageViewModel.TranscribeLiveAsync`, docs/studio.md); tests `SpeechPageTests.TranscribeLive_*`
+  (fakes) and `StudioSpeechPagesRealTests.TranscribeLive_TranscribesJfkFromTheMicrophone` (Kyutai STT + whisper tiny, jfk.wav as the fake microphone).
 - Graph log-mel front end (#752, model-support section 13 "Host"): `TaskLoadOptions.AudioFeatureExtraction = Graph` (toggle `SHARPLIGHT_AUDIO_FEATURES`)
   gives the speech recognizers `GraphLogMelSpectrogram` (`AudioFeatureExtractors.CreateRecognizerFrontEnd`; recognizers dispose it); other
   `AudioFeatureExtractors.Create` callers stay on the host. Whole-recording steps (Whisper clamp, per-channel norm) run on the host in
@@ -132,7 +139,7 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   not f32 (ggml / GGUF / f16 files) mark their self-attention `f16_products` (arch key `encoder.attention.f16_products`). Time transcriptions with
   `sharplight-transcribe --repeat N`; the Mac mini has transcribe.cpp (Metal) in `~/src/transcribe.cpp/build/bin` (cmake from `~/venvs/cmake`) and
   the handy-computer GGUFs in `~/models/whisper-gguf/handy-computer`.
-  NVIDIA (#951, benchmarks §327): `sharplight-transcribe --provider cuda|vulkan` (CUDA registered after Vulkan); fedora-blackwell has transcribe.cpp
+  NVIDIA (#951, benchmarks §328): `sharplight-transcribe --provider cuda|vulkan` (CUDA registered after Vulkan); fedora-blackwell has transcribe.cpp
   `af4ea6d4` in `~/src/transcribe.cpp/build-{cuda,vk}/bin` (CUDA: nvcc `~/.local/cuda-13.2`, `-DCMAKE_CUDA_HOST_COMPILER=/usr/bin/g++-15`), the same
   GGUFs, oxide-lab's files and the HF speech checkpoints. `BenchTests.Conv1dForms` (`SHARPLIGHT_BENCH=1`, twice: default and
   `SHARPLIGHT_CONV1D_GEMM_MIN_ROWS=0`) times the GEMM and direct Conv1d forms on the speech / codec shapes.
@@ -207,6 +214,8 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   SD3 ControlNets (#784, `Sd3ControlNetCheckpoint`, `TinySd3ControlNetTests`): `tools/make-sd3-controlnet-references.py` writes `sd3/controlnet-instantx/`,
   `sd35/controlnet-large{,2}/` and `sd35/controlnet-multi/` under `~/models/sd3/tiny-random-sd3` (fedora-blackwell has `~/venvs/diffusers` too). diffusers
   scales the control latents without the VAE shift and zeroes the ControlNet's pooled text when `force_zeros_for_pooled_projection` (default true).
+  Inpainting ControlNets (#842, `extra_conditioning_channels` 1, `sd3/controlnet-inpaint/`, artifact `models/tiny-sd3-controlnet-inpaint-issue-842.tar.gz` into `~/models`): `control_latent` carries 16 latent + 1 mask channels; the
+  request's Image + Mask are the condition (`DiffusionRun.ControlMask`); the inpainting pipeline always shifts and always zeroes pooled text.
   Real-weight checks (#719): 68a2a82ba96a has FLUX.1-dev (city96 Q8_0 GGUF + companions in `~/models/flux/gguf{,-dev}`, the dev folder without
   transformer weights), InstantX's Canny ControlNet, SD3.5 Medium, Z-Image-Turbo and FLUX.2 Klein 4B folders and `~/models/lora/<id>` (RealLoraTests);
   its HF token reaches the gated BFL repos, not stabilityai's (use the ungated SD3.5 mirror). `~/venvs/diffusers-cuda` (torch cu132, diffusers 0.43)
@@ -397,6 +406,10 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   get no `SingleRange`); `RowWindowAttentionTests` (Vulkan.Tests). Both tiny drafters' windows (10) are shorter than the test contexts (11-37).
   Tiny cases `DSPARK_VARIANT=dsv4|dsv41`, artifact `models/tiny-dspark-dsv4-issue-888.tar.gz` (#813's had window 64 on dsv4); their references report a
   quarter of the smallest expert-routing margin as the gap: f32 engines flip routing near-ties (margins ~0.01) that the float64 reference keeps.
+  #890: deepseek-ai bundles these drafters into the target checkpoint (DeepSeek-V4-Flash/Pro-DSpark, DeepSeek-V4.1-Flash-1017: `mtp.0..2.*` + `dspark_*`
+  config keys); `DeepseekV4DsparkHfMapping` opens them as `<target>/mtp.safetensors` (V4: stages counted from the shards, its num_nextn_predict_layers
+  is 1; target ids + 1; V4.1: ids as-is, `dspark_n_routed_experts`). `tools/mk_tiny_dspark_dsv4_hf.py` writes the tiny dsv4 / dsv41 GGUFs in that form
+  (`~/models/hf/tiny-random-dspark-dsv4{,1}`, artifact `models/tiny-dspark-dsv4-hf-issue-890.tar.gz`, into `~/models/hf`).
   #814: the same drafter in Mistral's native form (`params.json` + `consolidated*.safetensors`, `MistralDsparkHfMapping`; the importer takes the
   `params.json` file or a folder without `config.json`); `tools/mk_tiny_dspark_mistral_format.py` writes it from the mistral4 GGUF and converts it with
   llama.cpp's own `--mistral-format --dspark` (no mistral_common needed: the script patches the tokenizer step); artifact `models/tiny-dspark-mistral4-native-issue-814.tar.gz`.
@@ -438,6 +451,8 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   teacher-forced, and the step may pick a token within 0.01 of the top (#219). To find such a step, `--trace` with `SHARPLIGHT_TRACE_IDS`
   prints every step's gap. Small f32 matmuls (MoE routers) switch from the SIMT GEMM to split-f16 by the rows per pass, so `--batch` /
   `MaxBatchTokens` can move a near tie.
+- `IModelImporter.Format` must be unique: `ModelImporterCatalog` keeps only the last importer per format name (#851: a second "gguf" importer
+  dropped `GgufImporter` from every host). Importers sharing a container claim files through `Priority` + `CanOpen`, under a name of their own.
 - Vision towers (mmproj): `ClipGgufMapping` maps each `clip.projector_type` onto the canonical `VisionParameters` keys that
   `VisionTowerGraph` / `VisionPreprocessor` / `Qwen35Multimodal` interpret; a new projector is usually a table entry plus a few keys.
   Without `LlmLoadOptions.ImageTokens.MaxTokens` the image bound is the tower's `max_pixels` where that is below 1024 tokens, else 1024
@@ -576,11 +591,18 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   `GgufImporter.FindCompanions` in `audio/` or as `*audio*.gguf` beside the text GGUF); `DecoderAdapter` merges its keys / filter bank / `audio.*` weights and adds the
   `audio_encode` graph, `LlmModel.CreateAudioPrompts` → `AudioPrompts` (an `IMediaEncoder`), `ChatPart.FromAudio` / OpenAI `input_audio`. openbmb's `chat(do_sample=False)` is
   3-beam search with repetition penalty 1.2: greedy references need `num_beams=1, repetition_penalty=1.0` (`minicpmo_audio_chat_reference.py`).
+  MiniCPM-o 4.5 token2wav (#781, model-support section 12.5): `MiniCpmoToken2WavImporter` opens openbmb's `token2wav-gguf/` set as `minicpmo_token2wav`
+  (a decode-only `IAudioCodec`; the voices are prompt caches in `voices/<name>/*` attachments). Graph inputs with a symbolic axis must be time-major (only the
+  outermost dim may be symbolic), so the cache K / V are passed as [rows, heads, 128]. `RelativeAttention` needs as many queries as keys: queries go first,
+  padded with the cached keys, then a shifted distance table and a Gather of the first T rows. The Mac mini has the GGUFs and `assets/token2wav` in
+  `~/models/gguf/MiniCPM-o-4_5/`. References: `tests/Sharplight.TextToSpeech.Tests/tools/make_minicpmo_token2wav_reference.py` (`~/venvs/diffusers` + einops /
+  onnx / onnxruntime; the minicpmo-utils sdist src, with stepaudio2 imported without its `__init__`); artifact `refs/minicpmo45-token2wav-ref-issue-781.tar.gz`.
   `AudioTowerLayers` applies `p.Activation` to the encoder MLP: towers whose projector activation differs (MiniCPM-o: ReLU) pass `p with { Activation = "gelu" }`.
   Qwen2.5-Omni (#869, model-support section 7 "Qwen2.5-Omni thinker"): `Qwen25OmniHfMapping` (thinker only; talker / token2wav skipped) with the chat audio
   tower `whisper-chunked` (`ChunkedWhisperAudioEncoder`: 2-s chunks in 204-frame slots, ≤ 15 per pass). `audio.chat.marker` may be several special tokens,
   and `AudioPrompts.WithAudio` keeps M-RoPE `PromptPositions` of an image request (shifts later rows). References `tests/Sharplight.Families.Tests/tools/qwen25_omni_reference.py`
-  (Mac mini `~/venvs/diffusers`; `--bf16` runs the 3B in ~9 GB), checkpoints `~/models/hf/{Qwen2.5-Omni-3B,tiny-random-qwen2_5-omni}` (artifacts in section 7).
+  (Mac mini `~/venvs/diffusers`, fedora-blackwell `~/venvs/audioref` (needs Pillow + torchvision for the processor); `--bf16` runs the 3B in ~9 GB, the 7B in ~22 GB),
+  checkpoints `~/models/hf/{Qwen2.5-Omni-3B,Qwen2.5-Omni-7B,tiny-random-qwen2_5-omni}` (both real ones on fedora-blackwell, #965; artifacts in section 7).
   openbmb's remote code pieces run without loading the model (`tests/Sharplight.Families.Tests/tools/minicpmo_audio_remote_check.py` execs the classes).
 - DeBERTa-v2 / v3 (#196, docs/model-support.md section 38): disentangled attention is an optional last `Attention` input (f32 [T, H, 2W] c2p | p2c
   rows plus the `disentangled_index` attribute, `DisentangledAttention`; checked on RTX 4090 Vulkan + CUDA, #273). It runs on the CPU's tiled attention, which
@@ -620,9 +642,17 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   references `tools/exl3-reference-tables.py <exllamav3 checkout> <dir>`, torch CPU); Hy4's Engram tensors come joined (`key_proj`, `norm_key` [S, H], ...).
   The n-gram tables are in `ngram_embedding.safetensors`, outside the index: `truncate-hf-remote.py --extra-file ngram_embedding.safetensors`. turboderp's
   `sc_*` branches bundle Inkling 2's DSpark drafter (vLLM's `mtp.safetensors` form, config `mtp_config`: top-level `fuse_weight`, `mask_embed`, `norm.weight`,
-  `markov_head.*` rnn_hidden head, `layers.N.*` with `k_proj_ctx` / `v_proj_ctx`; exllamav3 `inkling2_loop_mtp.py`); `Inkling2HfMapping` skips it (#822,
-  no canonical form yet), Hy4's `model.dfly_layers.*` were skipped already. Cuts: artifact `models/exl3-table-cuts-issue-763.tar.gz`; the Inkling 2 cut with
-  the drafter kept: `models/exl3-inkling2-sc-drafter-cut-issue-822.tar.gz`; the drafter itself: #918.
+  `markov_head.*` rnn_hidden head, `layers.N.*` with `k_proj_ctx` / `v_proj_ctx`; exllamav3 `inkling2_loop_mtp.py`); `Inkling2HfMapping` skips it for
+  the target, Hy4's `model.dfly_layers.*` were skipped already. Cuts: artifact `models/exl3-table-cuts-issue-763.tar.gz`; the Inkling 2 cut with
+  the drafter kept: `models/exl3-inkling2-sc-drafter-cut-issue-822.tar.gz` (`Exl3TableTests.Inkling2BundledDrafterImports`).
+  #918: the drafter opens as `<target dir>/mtp.safetensors` (also when the file does not exist and the drafter is bundled in the shards) and maps
+  to canonical `dflash` in `Inkling2DsparkHfMapping` as llama.cpp's `convert_hf_to_gguf.py --dspark` does: softmax'd `fuse_weight` rows as
+  `layers.N.context.mix` / `markov.context_mix`, `mask_embed` tiled to block-1 rows, w1 cut to `unpadded_vocab_size`, `hidden_out` folded into the
+  target's unembed as `markov.w2` (+ bias; ~2 s at Inkling-2-Mini size), target `embed_norm` as `embedding_norm`, `target_layers` = layer-visit ids.
+  Tiny case: `mk_tiny_inkling2.py ~/models/hf 3 wide` (hidden 192: llama.cpp's DSpark graph asserts `2 + 2*64 <= n_embd`), then
+  `mk_tiny_inkling2_dspark.py` (mtp + bundled folders, llama.cpp's GGUF) and `inkling2_dspark_reference.py <llama.cpp b12774 bin>` (llama-server -v
+  proposals); artifact `models/tiny-inkling2-dspark-issue-918.tar.gz` (into `~/models`). The wide target damps by sqrt(64/HIDDEN) and uses seed 3:
+  undamped / other seeds it is chaotic and transformers, llama.cpp and the engine diverge.
 - Marlin / AWQ exllama references (#184): `mk_tiny_quantized_formats3.py` / `hf_quant_reference_marlin.py` / `hf_quant_reference_exllama.py`
   need vLLM's CUDA ops; act-order Marlin only exists up to vLLM 0.11 (0.34 dropped `desc_act`). 68a2a82ba96a has `~/venvs/vllm-actorder`
   (vllm 0.11.0 + autoawq 0.2.9 `--no-deps`, works on sm_120) and `~/venvs/vllm` (0.34). The tiny checkpoints with references: artifact
@@ -802,6 +832,9 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   token is expired, so read results with `bench/arm64/read_ci_results.py` (anonymous check-run annotations of the public mirror);
   `--tests` prints the suites' counts and failed tests, which `tools/xunit-annotations.py` annotates in the "Failed tests" steps (#261); test steps run through `tools/xunit-run.py <name> <command>`, which annotates a non-zero exit with its code and console tail ("xunit-exit <name>", #392: xunit v3 exits 1 with 0 failed tests when its runner throws, and that is printed only to the log), also when the step timeout cancels it, and a green suite's `[Long Running Test]` lines as "xunit-slow <name>" notices (#393).
   M1 CPU micro-benchmark notices come from `macos-bench`, the MoltenVK suites from `macos-arm64` (core) and `macos-vulkan` (the rest); keep each job's step `timeout-minutes` below its job timeout: a job that times out can lose every annotation (#549). `xunit-run.py --timeout` stays 3-5 minutes below the step's box: a step timeout itself leaves no `xunit-exit` (#551). A green "Save the kernel cache" step can have failed: look for `cache-warning` in `--tests`. The next step looks the entry up and saves again under `-retry` (#572). xUnit's "Foreground threads were left running" (exit 1, 0 failed) only means that the process still lived 11 s after the runner returned: slow `ProcessExit` work (disposing a leaked Vulkan device, its pipeline cache save) triggers it too; `DeviceTeardown` (assembly fixture of Sharplight.Vulkan.Tests) disposes open devices before that (#576); its time over 1 s is a "device-teardown <name>" notice in `--tests` (#578; 5-67 s on MoltenVK with the stored driver cache, and no "Foreground threads" exit since, #579). MoltenVK compiles every library of a pipeline cache blob when it loads it, so the driver cache stays in memory there (`SHARPLIGHT_VK_PIPELINE_CACHE=store|memory|off`, #581; measured in #582: a 238 MB seed cost 9-10 of MMQ's 11 min, `off` is no faster than `memory`; the core and rest jobs delete the stale `vulkan/pipeline_cache` entry after restoring their kernel cache); "vulkan-pipelines <name>" notices have the creation times. Every `xunit-run.py` suite prints an "xunit-trace <name>" notice (#580): first failed tests in order (m:ss, first message line), the first line of each driver-error kind (`[mvk-error]`, `VK_ERROR_*`) with the 8 lines after it, and the test process RSS (peak, per 10 min with macOS swap). A GPU hang on MoltenVK (`kIOGPUCommandBufferCallbackErrorHang`) breaks Metal's compiler for the rest of the process (every later pipeline: "Error code 2"), so the Vulkan tests' `Gpu` reopens a lost device only on other drivers and fails later tests at once there (#588). The hang is not one kernel's: each hanging case passed in a fresh process, and core hung after ~6000 pipelines in whichever test ran there, so MoltenVK core runs in three processes (#594; the loss line prints the pipelines held then). Confirmed in 46597367975 (#596): all three green (1107 / 1106 / 0 / 1; 4800 / 1848 / 563 pipelines; 7:37 / 4:07 / 1:11). Live pipelines vs. another per-process resource is not separated, RSS is ruled out; keep every MoltenVK test process below ~5500 pipelines (split row invariance first). An int32 mismatch in `Diff.Check` appends " | rows: ..." (differing entries/rows, the whole failing row on both devices, the same row of the other int32 outputs); `xunit-annotations.py` keeps such messages to 900 characters, and its counts list xunit's "not run" (explicit tests, #591).
+  MoltenVK-only wrong results (Metal provider fine) are usually SPIRV-Cross mistranslations: dump the MSL with `MVK_CONFIG_DEBUG=1` and the
+  kernel with `SHARPLIGHT_DUMP_KERNELS`, and work around them in `SpirvPortability` (docs/macos.md; #967: workgroup loads forwarded past barriers).
+  The CI's M1 VM can pass races the M6 shows: run the MoltenVK suites on the Mac mini too.
   The M1 VM's decode moves 20-40 % between runs of the same build (sd 8-9 % within a run): compare decode on the N2 (`linux-arm64`)
   or within one run (`cpu_vs_llama.py --ab-env` interleaves the variants' decode runs, #385); the anonymous API limit is per IP and shared by the swarm's machines (#329, benchmarks §170.2).
   Metal submission (#624, #683): executions return once committed (asynchronous, the default since #683: neutral on the M6 in warm interleaved runs, the
@@ -820,7 +853,8 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   OpenSSL and the first hash aborts the process; use `Sharplight.Runtime.Sha256` (managed there). Locally, bionic programs run in Android's user
   space through `tools/android-check/bionic-run.sh` (termux-docker via podman; arm64 with `BIONIC_QEMU` / `BIONIC_ROOTFS`); fedora-blackwell has the
   SDK / NDK r27d in `~/Android/Sdk` and the android workload, but its emulator (37.1) segfaults on the 7.1 kernel.
-  First CI runs (#797): bionic-run.sh runs programs in a prepared copy of the termux image (its files are readable by uid 1000 only);
+  First CI runs (#797, #851): bionic-run.sh runs programs in a prepared copy of the termux image (its files are readable by uid 1000 only; own entry
+  point, termux's needs `id`); the C smoke test fails on any stderr line, so engines there without a log callback log from Warning up;
   `linux-bionic-x64` is compiled for x86-64-v2 (the emulator's CPU has no AVX2), so desktop comparisons need `DOTNET_EnableAVX=0`
   (`tools/android-check/desktop-tier.sh`); the arm64 build runs on the x86_64 emulator through `libndk_translation` (`isa=neon`).
   Sample app (#709, docs/android.md "Sample app"): `samples/android/Sharplight.AndroidSample` (net11.0-android, not in the slnx: needs the android
@@ -835,7 +869,7 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   and declare no `Float16` without the fp16 feature: `f16tof32` / `f32tof16` are fine (without fp16 `SlangCompiler.SpirvWithoutFloat16` rewrites them
   to `UnpackHalf2x16` / `PackHalf2x16`, `SpirvHalfConversions`, #746), `half` arithmetic, loads or vectors only behind `DeviceFeatures.Float16`. Driver bugs go into `VulkanDriverWorkarounds.All`, not into lowering vendor checks.
   `AndroidProfileDeviceTests` (#748) runs them live on llvmpipe / RADV with mobile limits; Vulkan device settings `subgroup_size` / `max_shared_memory`
-  pin another subgroup size of the driver's range / cap shared memory (diagnostics). llvmpipe at `LP_NATIVE_VECTOR_WIDTH=512` aborts in Mesa's `lp_build_pack` on the SIMT gemm.
+  pin another subgroup size of the driver's range / cap shared memory (diagnostics). llvmpipe at `LP_NATIVE_VECTOR_WIDTH=512` (subgroup 16) aborts in Mesa's `lp_build_pack` before Mesa 27 (fix 06cfd2aee, not in 26.3.1; #761); the test skips such drivers, `tools/android-check/build-lavapipe.sh` builds Mesa main's lavapipe without root.
 - macOS native heap (#809, docs/c-api.md "Native heap (macOS, #809)"): macOS 27's xzone malloc ignores `malloc_zone_pressure_relief` (`NativeHeap.Trim`
   is a no-op there) and keeps freed memory in the footprint until system pressure; only `MallocSpaceEfficient=1` in the process environment at start
   returns it (prepare footprint 550 → 25 MiB). Metal frees unloaded GPU memory asynchronously (seconds): measure idle footprints after a settle
@@ -863,6 +897,10 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   that fails to build falls back to the SIMT kernels with an `[mtl] fallback` line, seen as other checksums at ~2.9 TFLOPS).
   The single-buffer K loop (`GEMM_TM`, `SG_DB=0`) loads and stores each group in turn (`sg_load_stage`): fetching the whole step into registers
   first (`sg_fetch` + `sg_stage`, the double-buffered form's order) cost the M6's `GEMM_TM` launches ~20 % (#909, benchmarks §322).
+  Split-f16 GEMM on 8x8 fragments (#263, docs/macos.md "Round 6"): gemm_cm2 `GEMM_FRAG8` (half tiles, step sums from zero, per-lane f32
+  accumulators via `thread_elements()`, ≤ 64-token tiles for 32 KiB). By default only `MatrixPrecision.Fast` takes it (1.2-1.4x the SIMT
+  GEMM on the M6); strict (3 products, 0.5x) and full (0.75x) keep the f32 SIMT GEMM; `SHARPLIGHT_GEMM_SPLIT_FRAG8=1|0` all / none. Compare
+  Metal GEMMs by per-kernel GPU time (`MetalSegment.Profile` / `ProfileData` min), not wall clock: small launches vary 3x in wall time.
   Bisect Metal prefill with one worktree per commit (`bench/results/s322/ab.sh`); worktrees under `/tmp` fail to build the CLI (`Sharplight.Hub` not found), use `~`.
   On CI (#893) `read_ci_results.py --tests` shows such lines as `mtl-fallback <suite>` warnings (metal-unit-tests always has one, its
   deliberate gemm_sg failure) and the metal job's prefill as `metal-bench` / `metal-async` notices (the `metal-bench` job runs on `macos/metal-*` only).
@@ -1222,9 +1260,9 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   mapped weights in the background from the start of the compilation when they fit (`SHARPLIGHT_WEIGHT_WARMUP=0`; on macOS through 8 MiB file reads + touches,
   `MappedFileReads`, shared with Metal's `MappedFilePrefault` as linked source, #937). To time cold runs, drop the files
   (`dd oflag=nocache conv=notrunc,fdatasync count=0`) and check with `fincore`.
-- Segment I/O memory (#471, §233): values crossing a slot's segments live in one shared memory by live range (`SegmentIoPlan`, CUDA and Vulkan;
+- Segment I/O memory (#471, §233): values crossing a slot's segments live in one shared memory by live range (`SegmentIoPlan`, CUDA, Vulkan and Metal (#487);
   `SHARPLIGHT_SHARED_SEGMENT_IO=0` = own buffers). An input buffer may be the producer's output or share bytes with a later value: kernels must
-  never write a segment input. `IComputeDevice.SharedSegmentIoCopies` = copies of the plan a device keeps (0 = none, Vulkan 2 with staging).
+  never write a segment input. `IComputeDevice.SharedSegmentIoCopies` = copies of the plan a device keeps (0 = none, Vulkan 2 with staging, Metal 1: views into one shared-storage buffer).
   `PlacementPlanner` counts I/O, activations (`SegmentMemoryEstimator`, live bytes x 2.5) and streamed banks against `--gpu-mem`; the driver's
   context and kernel code (0.8-1.1 GiB on CUDA) come on top.
   Out-of-memory retries (#585, `CompiledModel.Compile`): the next placement keeps free the failed plan's `PlacementPlan.HeadroomPerSlot` (room it
@@ -1232,10 +1270,15 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   skips weights the compiled segments or other models already hold). Keeping only the lack free re-placed the same groups (Hy4-flash CUDA: 744 MiB
   headroom, ~0.66 GiB of kernel code growth, three identical failures); counting a shared 34 GiB weight twice put 32 of 79 GiB on Vulkan.
   `PlacementRetryTests` simulate it with byte-counting devices; `SHARPLIGHT_LOAD_TIMING=1` prints lack, headroom and the new reserve.
-- Weight splitting (#747, #758): devices without sparse binding report `IComputeDevice.LargestWeightBuffer` (Vulkan: the largest allocation;
+- Weight splitting (#747, #758, #768): devices without sparse binding report `IComputeDevice.LargestWeightBuffer` (Vulkan: the largest allocation;
   profiles: `max_memory_allocation` when `sparse_binding` is False; Metal: `maxBufferLength`), and `CompiledModel` rewrites larger `MatMul` /
-  `Gather` / `MatMulId` (by experts) / `CodebookMatMul` / one-group convolution weights into row pieces before planning (`WeightSplitting`,
-  `GraphRewriter.InsertBefore`; docs/hardware.md). Split expert banks' id / mask nodes carry `split_expert_ids` (the planner's expert region takes them).
+  `Gather` / `MatMulId` / `CodebookMatMul` / convolution (grouped, transposed, deformable) weights into row pieces before planning (`WeightSplitting`,
+  `GraphRewriter.InsertBefore`; docs/hardware.md). Expert banks split by rows of every expert (`ExpertRowRanges`, same ids, concatenated); only
+  where one row of all experts exceeds the limit by expert ranges, whose id / mask nodes carry `split_expert_ids` (the planner's expert region takes them).
+  Split `MatMul` products store their columns in place into the joining `Concat` (marked `split_products`, #759, `GraphLowerer.SplitProducts.cs`):
+  `Y_STRIDE` = the concatenation's width; split-K partials stay dense rows of N (only reductions store with `Y_STRIDE`); paths not audited
+  for it (int8 / fp8 / fp4 / library / split-f16 / gemm_sg / fused split-K) compute densely and copy (`→columns` launch); off with
+  `SHARPLIGHT_NO_SPLIT_PRODUCTS_IN_PLACE=1`. `SplitProductColumnsTests` (Vulkan: lowering without a device + in-place vs copy form bit for bit).
   The activation arena is one allocation too: keep test activations well below the simulated limit. Simulate a phone with `DeviceMemoryLimits.MaxAllocation` +
   disabled feature `sparse_binding`; 68a2a82ba96a has no llvmpipe installed: extract `apt-get download mesa-vulkan-drivers` and point
   `VK_DRIVER_FILES` at its `lvp_icd.json` with an absolute `library_path`.
@@ -1497,7 +1540,11 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   `GLIBC_MAX` is 2.34 (Slang's floor; without the sysroot ubuntu-24.04 needs 2.38 for `fmod` / `fmodf`, #696). First run (#706): both Linux packages `GLIBC_2.34`; the `floor` job runs the linux-x64 package's smoke test in `almalinux:9` / `ubuntu:22.04` containers; the ubuntu-24.04-arm image needs `libvulkan1` installed for lavapipe. First CI run (#696): Windows'
   import library comes from `bin/.../native/` via the csproj's `PublishImportLibrary`, Slang's `libslang-glslang.dylib` is a Mach-O bundle;
   passing package steps put their report into the `aot-step` notice;
-  samples in `samples/c-api` (C, Rust without crates);
+  samples in `samples/c-api` (C, Rust without crates); live transcription (#959, c-api.md "Live transcription"): `sharplight_model_options.task`
+  = "speech-recognition" registers a `ModelKind.Task` model, `NativeEngine.StartLive` leases it and `NativeLiveTranscription` feeds pushes
+  through an unbounded `Channel<AudioBuffer>` into `TranscribeLiveAsync` on a task of its own (callbacks there; one per model via
+  `NativeModel.Live`; `Release` drains then aborts it). Check with `SHARPLIGHT_SMOKE_SPEECH_MODEL=~/models/speech-gguf/canary-180m-flash-Q8_0.gguf
+  SHARPLIGHT_SMOKE_SPEECH_WAV=~/models/audio/jfk.wav [SHARPLIGHT_SMOKE_SPEECH_DEVICE=cpu SHARPLIGHT_SMOKE_SPEECH_PACE=1] tools/c-api-check/run.sh`;
   on fedora-blackwell set `VK_DRIVER_FILES=.../lvp_icd.x86_64.json` unless the session has the GPU (Vulkan sees it regardless of CUDA's mask).
   No ICU (#646, docs/native-aot.md "Globalization (ICU)"): `string.Normalize` is a silent no-op under `InvariantGlobalization`; normalize
   model input with `Sharplight.Text.UnicodeNormalizer` (UAX #15, Unicode 15.1 tables from `tools/unicode/gen-normalization-data.py`) and

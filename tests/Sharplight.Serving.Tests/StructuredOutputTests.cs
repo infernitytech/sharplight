@@ -122,6 +122,57 @@ public class StructuredOutputTests
         Assert.Equal("""maybe {"city": 1}?""", msg.GetProperty("reasoning_content").GetString());
     }
 
+    /// <summary>
+    /// #753: a JSON answer may come inside a Markdown fence, as llama.cpp's chat parsers allow (Gemma 4 writes <c>```json</c> first); the
+    /// grammar lets the model write it and the content is the bare JSON value, streamed or not.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Gemma4_FencedJsonAnswer_IsAllowed_AndTheFenceIsStripped(bool stream)
+    {
+        await using var h = await ApiHost.Create(template: Gemma4Template, mo: new ModelServiceOptions { ModelName = "fake-model", DefaultMaxTokens = 300 });
+        h.Decoder.Bias = FallbackPreference();
+        h.Decoder.Script("<|channel>thought\nCity?\n<channel|>```json\n{\"city\": \"Rome\"}\n```");
+        string content;
+        if (stream)
+        {
+            var events = await h.PostSse("/v1/chat/completions", Chat(SchemaFormat + ""","stream":true"""));
+            content = string.Concat(events.Where(e => e.Data != "[DONE]")
+                .Select(e => JsonDocument.Parse(e.Data).RootElement.GetProperty("choices")[0].GetProperty("delta"))
+                .Where(d => d.TryGetProperty("content", out var c) && c.ValueKind == JsonValueKind.String)
+                .Select(d => d.GetProperty("content").GetString()));
+        }
+        else
+        {
+            var (_, body) = await h.PostJson("/v1/chat/completions", Chat(SchemaFormat));
+            content = Content(body);
+        }
+
+        Assert.Equal("""{"city": "Rome"}""", content);
+    }
+
+    [Theory]
+    [InlineData("```\n{\"city\": \"Rome\"}```", """{"city": "Rome"}""")]
+    // Text after the closing fence is masked: the grammar ends the answer there.
+    [InlineData("```json\n{\"city\": \"Rome\"}\n```\nDone.", """{"city": "Rome"}""")]
+    public async Task FencedJsonAnswer_EveryTemplate(string script, string expected)
+    {
+        await using var h = await Host();
+        h.Decoder.Script(script);
+        var (_, body) = await h.PostJson("/v1/chat/completions", Chat(SchemaFormat));
+        Assert.Equal(expected, Content(body));
+    }
+
+    [Fact]
+    public async Task FenceIsOnlyForJson_ChoiceAndCompletionsStayExact()
+    {
+        await using var h = await Host();
+        h.Decoder.Script("```\nyes\n```");
+        var (_, body) = await h.PostJson("/v1/chat/completions", Chat(""","structured_outputs":{"choice":["yes","no"]}"""));
+        Assert.Contains(Content(body), new[] { "yes", "no" });
+    }
+
     [Fact]
     public async Task Gemma4ThoughtChannel_IsReasoningContent()
     {

@@ -232,6 +232,8 @@ In all, 1,080 of 1,138 GGUF files across 88 repositories and 49 of 72 Hub checkp
 | PaddleOCR-VL 1.6, Unlimited-OCR | PaddlePaddle/PaddleOCR-VL-1.6, baidu/Unlimited-OCR | safetensors | CPU | Loads | | 2026-11-15 |
 | GLM-OCR | zai-org/GLM-OCR | safetensors | CPU, Vulkan | greedy text and the formula and table tasks identical to transformers (CPU, Vulkan, .slm), ITextRecognizer | OCR prompts "Text Recognition:", "Formula Recognition:", "Table Recognition:"; no multi-token prediction | 2026-11-18 |
 | GOT-OCR 2.0 | stepfun-ai/GOT-OCR-2.0-hf | safetensors | CPU | greedy text of plain OCR and format identical to transformers (CPU, .slm), ITextRecognizer | SAM ViT-B tower + Qwen2 decoder; OCR queries "OCR:" and "OCR with format:"; single 1024 px view, no crop_to_patches | 2026-12-02 |
+| Qwen2.5-Omni 3B | Qwen/Qwen2.5-Omni-3B | safetensors (BF16) | CPU | prompt, M-RoPE positions, audio rows and greedy answers identical to transformers on jfk.wav (11 s and 44 s); tiny Qwen2.5-Omni with an image + audio turn vs transformers | thinker only (audio and image input); speech output (talker / token2wav, #870) and video input are not supported | 2026-12-02 |
+| Qwen2.5-Omni 7B | Qwen/Qwen2.5-Omni-7B | safetensors (BF16) | CPU | prompt, M-RoPE positions, audio rows and 32 greedy tokens identical to transformers on jfk.wav (11 s and 44 s) | thinker only (audio and image input); speech output (talker / token2wav, #870) and video input are not supported | 2026-12-02 |
 <!-- verified-catalog:end -->
 
 ### 1.4 Diffusion language models
@@ -456,9 +458,9 @@ Reference: transformers (relative RMS of the outputs, CPU and Vulkan identical u
 | DPT-Large (MiDaS 3.0) | Intel/dpt-large | depth | depth map 4.0e-4 (CPU = CUDA) | fixed 384 px canvas; relative inverse depth | 2026-12-02 |
 | DPT-Hybrid (MiDaS 3.0) | Intel/dpt-hybrid-midas | depth | depth map 5.4e-4 (CPU) | BiT ResNet stem + ViT-B/16; fixed 384 px canvas; relative inverse depth; safetensors from the Hub conversion bot (refs/pr/8) | 2026-12-02 |
 | DPT BEiT-Large 384 (MiDaS 3.1) | Intel/dpt-beit-large-384 | depth | depth map 3.9e-4 (CPU) | BEiT-L/16 backbone with relative position bias; fixed 384 px canvas; relative inverse depth | 2026-12-02 |
-| DPT Swin-v2-Tiny 256 (MiDaS 3.1) | Intel/dpt-swinv2-tiny-256 | depth | depth map 2.4e-4 (CPU) | Swin-v2-T backbone (no reassemble stage); fixed 256 px canvas; relative inverse depth | 2026-12-02 |
-| DPT Swin-v2-Base 384 (MiDaS 3.1) | Intel/dpt-swinv2-base-384 | depth | depth map 4.5e-4 (CPU) | Swin-v2-B backbone (no reassemble stage); fixed 384 px canvas; relative inverse depth | 2026-12-02 |
-| DPT Swin-v2-Large 384 (MiDaS 3.1) | Intel/dpt-swinv2-large-384 | depth | depth map 1.5e-4 (CPU) | Swin-v2-L backbone (no reassemble stage); fixed 384 px canvas; relative inverse depth | 2026-12-02 |
+| DPT Swin-v2-Tiny 256 (MiDaS 3.1) | Intel/dpt-swinv2-tiny-256 | depth | depth map 2.4e-4 (CPU, Metal and Vulkan (MoltenVK) on an Apple M6) | Swin-v2-T backbone (no reassemble stage); fixed 256 px canvas; relative inverse depth | 2026-12-02 |
+| DPT Swin-v2-Base 384 (MiDaS 3.1) | Intel/dpt-swinv2-base-384 | depth | depth map 4.5e-4 (CPU, Metal and Vulkan (MoltenVK) on an Apple M6) | Swin-v2-B backbone (no reassemble stage); fixed 384 px canvas; relative inverse depth | 2026-12-02 |
+| DPT Swin-v2-Large 384 (MiDaS 3.1) | Intel/dpt-swinv2-large-384 | depth | depth map 1.5e-4 (CPU, Metal and Vulkan (MoltenVK) on an Apple M6) | Swin-v2-L backbone (no reassemble stage); fixed 384 px canvas; relative inverse depth | 2026-12-02 |
 | DPT DINOv2-Small NYU | facebook/dpt-dinov2-small-nyu | depth | depth map 6.5e-5 (CPU) | metric indoor depth (NYUv2); run on a fixed 518 px square (transformers pads the unresized image); safetensors from the Hub conversion bot (refs/pr/2) | 2026-12-02 |
 | DPT DINOv2-Small KITTI | facebook/dpt-dinov2-small-kitti | depth | depth map 1.0e-4 (CPU) | metric outdoor depth (KITTI); run on a fixed 518 px square (transformers pads the unresized image) | 2026-12-02 |
 | SAM 2.1 Hiera tiny | facebook/sam2.1-hiera-tiny | segmentation (point, box prompts) | mask IoU > 0.98 vs transformers | image path only, no video | 2026-11-16 |

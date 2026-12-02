@@ -18,6 +18,12 @@ public sealed class ChatOutputParser
 {
     private enum Mode { Content, Reasoning, Tool }
 
+    /// <summary>State of the optional Markdown fence around a JSON answer (<see cref="ChatOutputParserOptions.StripJsonFence"/>).</summary>
+    private enum Fence { None, Pending, Open }
+
+    /// <summary>The openings of a fenced JSON answer the chat grammar allows (OutputFormat.AddChatAnswerTo), longest first.</summary>
+    private static readonly string[] FenceOpenings = ["```json\n", "```\n"];
+
     private readonly IReadOnlyList<IToolCallFormat> _formats;
     private readonly HashSet<string> _toolNames;
     private readonly string _reasoningEnd;
@@ -35,6 +41,7 @@ public sealed class ChatOutputParser
     private bool _atStart = true;        // no non-whitespace content emitted yet
     private bool _trimLeading = true;    // drop leading whitespace of the next emitted text of the current block
     private string _pendingWhitespace = "";
+    private Fence _fence;
 
     /// <summary>Creates a parser for one output.</summary>
     /// <param name="options">Markers, tool-call formats and stop strings; defaults (no tools, <c>&lt;think&gt;</c> markers) when null.</param>
@@ -50,6 +57,7 @@ public sealed class ChatOutputParser
         _reasoningMarkers = options.ToolCallsEndReasoning ? [_reasoningEnd, .. _contentMarkers.Skip(1)] : [_reasoningEnd];
         _bare = _formats.FirstOrDefault(f => f.AllowLeadingJson);
         _mode = options.StartsInReasoning ? Mode.Reasoning : Mode.Content;
+        _fence = options.StripJsonFence ? Fence.Pending : Fence.None;
     }
 
     /// <summary>Number of tool calls returned so far.</summary>
@@ -181,10 +189,23 @@ public sealed class ChatOutputParser
         }
 
         var markers = HasTools ? _contentMarkers : _contentMarkers.GetRange(0, 1);
+        if (_fence == Fence.Pending)
+        {
+            switch (OpenFence(s, markers, final))
+            {
+                case null:
+                    return false;
+                case true:
+                    return true;
+            }
+
+            s = _buffer.ToString();
+        }
+
         var (index, marker) = MarkerScanner.FindFirst(s, markers);
         if (index >= 0)
         {
-            Emit(ChatOutputPieceKind.Content, s[..index], blockEnds: true, output);
+            Emit(ChatOutputPieceKind.Content, CloseFence(s[..index]), blockEnds: true, output);
             _buffer.Clear().Append(s, index + markers[marker].Length, s.Length - index - markers[marker].Length);
             if (marker == 0)
             {
@@ -200,8 +221,8 @@ public sealed class ChatOutputParser
             return true;
         }
 
-        int hold = final ? 0 : MarkerScanner.PartialSuffix(s, markers);
-        Emit(ChatOutputPieceKind.Content, s[..(s.Length - hold)], blockEnds: false, output);
+        int hold = final ? 0 : Math.Max(MarkerScanner.PartialSuffix(s, markers), _fence == Fence.Open ? FenceCloseSuffix(s) : 0);
+        Emit(ChatOutputPieceKind.Content, final ? CloseFence(s) : s[..(s.Length - hold)], blockEnds: false, output);
         _buffer.Clear().Append(s, s.Length - hold, hold);
         if (final && !_trimLeading && _pendingWhitespace.Length > 0)
         {
@@ -211,6 +232,100 @@ public sealed class ChatOutputParser
         }
 
         return false;
+    }
+
+    /// <summary>
+    /// Decides whether the answer opens a fence (<see cref="ChatOutputParserOptions.StripJsonFence"/>): null while the buffer may still
+    /// become an opening (hold it), true when an opening was consumed, false when the answer has none. The decision waits through text
+    /// that is only whitespace or begins with a marker (reasoning before the answer, Gemma 4's thought channel).
+    /// </summary>
+    private bool? OpenFence(string s, List<string> markers, bool final)
+    {
+        string trimmed = s.TrimStart();
+        if (trimmed.Length == 0)
+        {
+            return final ? false : null;
+        }
+
+        foreach (string opening in FenceOpenings)
+        {
+            if (trimmed.StartsWith(opening, StringComparison.Ordinal))
+            {
+                _fence = Fence.Open;
+                _buffer.Clear().Append(trimmed, opening.Length, trimmed.Length - opening.Length);
+                return true;
+            }
+
+            if (!final && opening.StartsWith(trimmed, StringComparison.Ordinal))
+            {
+                return null;
+            }
+        }
+
+        bool atMarker = markers.Any(m => trimmed.StartsWith(m, StringComparison.Ordinal) || (!final && m.StartsWith(trimmed, StringComparison.Ordinal)));
+        if (!atMarker)
+        {
+            _fence = Fence.None;
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// Length of the end of <paramref name="s"/> that may be the closing fence of an open fenced answer (whitespace, then one to three
+    /// backticks, then whitespace): held back until more text shows it is not.
+    /// </summary>
+    private static int FenceCloseSuffix(string s)
+    {
+        int i = s.Length;
+        while (i > 0 && char.IsWhiteSpace(s[i - 1]))
+        {
+            i--;
+        }
+
+        int ticks = 0;
+        while (i > 0 && s[i - 1] == '`' && ticks < 3)
+        {
+            i--;
+            ticks++;
+        }
+
+        if (ticks == 0)
+        {
+            return 0;
+        }
+
+        while (i > 0 && char.IsWhiteSpace(s[i - 1]))
+        {
+            i--;
+        }
+
+        return s.Length - i;
+    }
+
+    /// <summary>The last text of an open fenced answer without its closing fence (and the whitespace before it); other text as is.</summary>
+    private string CloseFence(string s)
+    {
+        if (_fence != Fence.Open)
+        {
+            return s;
+        }
+
+        _fence = Fence.None;
+        string body = s.TrimEnd();
+        if (!body.EndsWith("```", StringComparison.Ordinal))
+        {
+            return s;
+        }
+
+        string json = body[..^3].TrimEnd();
+        if (json.Length == 0)
+        {
+            // The whitespace in front of the fence belongs to it, also when an earlier piece left it pending.
+            _pendingWhitespace = "";
+        }
+
+        return json;
     }
 
     /// <summary>Reasoning mode: emits text up to the reasoning end marker (or, where it ends reasoning, a tool-call start marker).</summary>

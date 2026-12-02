@@ -12,17 +12,25 @@ namespace Sharplight.Graph.Optimization;
 /// <list type="bullet">
 /// <item><c>MatMul</c> (y = x · Wᵀ, W [N, K]): one product per range of output rows, concatenated along the last axis. Each output
 /// column is computed from the same row of W and the same x as before, so the result is the unsplit one (up to a kernel the narrower
-/// product may pick).</item>
+/// product may pick). The concatenation carries <see cref="ProductsAttribute"/>: the GPU lowering stores the pieces' columns in place
+/// (#759).</item>
 /// <item><c>Gather</c> (table [V, ...]): one gather per range of table rows with the ids moved into the range and clamped, then the rows of
 /// the range each id falls in picked by <c>Where</c>: bit for bit the unsplit rows.</item>
-/// <item><c>MatMulId</c> (bank [E, N, K], #758): the same by expert ranges. Every piece computes every slot (ids outside it clamped onto its
-/// first or last expert) and each slot takes the piece its expert is in, bit for bit the unsplit product. A piece reads at most the
-/// selected experts plus its two edge experts, but its arithmetic covers all slots: P pieces cost P times the expert products' arithmetic.
-/// The pieces stay expert-indexed products (<see cref="Runtime.PlacementPlanner"/> groups them with the layer's routed experts while they
-/// hold more experts than a row selects); their ids are computed, so sparse expert compilations do not take them.</item>
+/// <item><c>MatMulId</c> (bank [E, N, K]): by output rows of every expert where pieces [E, rows, K] of at most <see cref="MaxPieces"/> fit
+/// (#768): products over the same ids concatenated like <c>MatMul</c>, so each piece computes only its rows of the selected experts and
+/// the router's ids stay the products' input (sparse expert compilations take them). Each piece gathers its rows of every expert (a
+/// strided copy, not a zero-copy slice). Otherwise by expert ranges (#758): every piece computes every slot (ids outside it clamped onto
+/// its first or last expert) and each slot takes the piece its expert is in, bit for bit the unsplit product, at P times the expert
+/// arithmetic for P pieces; their ids are computed, so sparse expert compilations do not take them. A bank that needs more than
+/// <see cref="MaxPieces"/> pieces of every expert's rows (an expert larger than the limit, many experts) is split in two passes: by as
+/// many rows of every expert as one expert's rows fit, then each such piece again, by rows (nested concatenations) or by expert ranges.</item>
 /// <item><c>CodebookMatMul</c>: codes and scales by output groups, the codebooks whole in every piece, concatenated like <c>MatMul</c>.</item>
-/// <item><c>Conv</c> / <c>SequenceConv2d</c> / <c>Conv1d</c> with one group: weight and bias by output channels, concatenated along the
-/// channel axis.</item>
+/// <item><c>Conv</c> / <c>SequenceConv2d</c> / <c>Conv1d</c>: weight and bias by output channels, concatenated along the channel axis;
+/// grouped ones by whole groups, each piece reading its groups' input channels (a <c>Slice</c>). <c>DeformConv</c> with one group the
+/// same way.</item>
+/// <item><c>ConvTranspose</c> / <c>ConvTranspose1d</c> (weight [C, O/groups, ...]): grouped ones by whole groups like grouped convolutions;
+/// with one group by input channels, the pieces' partial outputs summed (the bias in the first), which sums in another order than the
+/// unsplit kernel.</item>
 /// </list>
 /// Rows are contiguous in every storage type, so pieces are zero-copy row slices (<see cref="WeightInfo.RowSlice"/>) and quantized blocks
 /// stay whole. Piece boundaries fall on multiples of <see cref="RowAlignment"/> rows where the pieces allow it (repacked layouts group up to
@@ -45,11 +53,17 @@ internal static class WeightSplitting
     /// </summary>
     public const string ExpertIdsAttribute = "split_expert_ids";
 
+    /// <summary>
+    /// Attribute of the <c>Concat</c> joining the products of a split <c>MatMul</c> weight (#759): the GPU lowering lets each piece's matvec /
+    /// GEMM store its columns in place into the concatenation (row stride the full width), so the concatenation copies nothing.
+    /// </summary>
+    public const string ProductsAttribute = "split_products";
+
     /// <summary>The most pieces one weight is split into (the operand limit of <c>Concat</c>); larger splits are left alone.</summary>
     public const int MaxPieces = 64;
 
     /// <summary>Pieces per source tensor, so every graph and model split from one source shares the pieces (and their device buffers).</summary>
-    private static readonly ConditionalWeakTable<IWeightSource, ConcurrentDictionary<(DataType Type, string Shape, int[]? InputOrder, int ScaleRowBlock, ActivationScheme Activations, long First, long Rows), WeightInfo>> s_pieces = [];
+    private static readonly ConditionalWeakTable<IWeightSource, ConcurrentDictionary<(DataType Type, string Shape, int[]? InputOrder, int ScaleRowBlock, ActivationScheme Activations, bool ExpertRows, long First, long Rows), WeightInfo>> s_pieces = [];
 
     /// <summary>
     /// The graph with every weight of the nodes listed above larger than <paramref name="largestBuffer"/> bytes split into row ranges, or
@@ -62,14 +76,23 @@ internal static class WeightSplitting
             return graph;
         }
 
+        var split = SplitOnce(graph, largestBuffer, out bool expertRows);
+        // Banks split by rows of every expert whose pieces still exceed the limit (an expert larger than it) are split again.
+        return expertRows ? SplitOnce(split, largestBuffer, out _) : split;
+    }
+
+    private static ComputeGraph SplitOnce(ComputeGraph graph, long largestBuffer, out bool expertRows)
+    {
+        expertRows = false;
         var rewriter = new GraphRewriter(graph);
-        var values = new Dictionary<(WeightInfo, long, long), Value>();
+        var values = new Dictionary<(WeightInfo, bool, long, long), Value>();
         var constants = new Dictionary<int, Value>();
-        Value Piece(WeightInfo w, long first, long rows)
+        Value Piece(WeightInfo w, long first, long rows) => PieceValue(w, false, first, rows);
+        Value PieceValue(WeightInfo w, bool ofEveryExpert, long first, long rows)
         {
-            if (!values.TryGetValue((w, first, rows), out var v))
+            if (!values.TryGetValue((w, ofEveryExpert, first, rows), out var v))
             {
-                values[(w, first, rows)] = v = rewriter.NewWeight(PieceOf(w, first, rows));
+                values[(w, ofEveryExpert, first, rows)] = v = rewriter.NewWeight(PieceOf(w, ofEveryExpert, first, rows));
             }
 
             return v;
@@ -94,7 +117,7 @@ internal static class WeightSplitting
             {
                 var w = n.Inputs[1].Weight!;
                 var outputs = products.Select(r => rewriter.InsertBefore(n, n.Op, n.Attributes, [n.Inputs[0], Piece(w, r.First, r.Rows)], n.Group)[0]).ToList();
-                Concatenate(rewriter, n, w, outputs, -1);
+                Concatenate(rewriter, n, w, outputs, -1, products: true);
             }
             else if (n.Op.Name == "Gather" && n.Inputs.Length == 2 && n.Inputs[1].Type == DataType.I32 && n.Inputs[1].Rank == 1
                      && Ranges(n.Inputs[0], largestBuffer) is { } tables)
@@ -102,11 +125,24 @@ internal static class WeightSplitting
                 indexed.Split(n, 0, 1, tables, gather: true);
             }
             else if (n.Op.Name == "MatMulId" && n.Inputs.Length == 3 && n.Inputs[2].Type == DataType.I32 && n.Inputs[2].Rank == 2
-                     && !n.Inputs[2].Shape[1].IsSymbolic && Ranges(n.Inputs[1], largestBuffer) is { } banks)
+                     && !n.Inputs[2].Shape[1].IsSymbolic && n.Inputs[1].Weight is { Shape.Rank: 3 } bank && bank.ByteSize > largestBuffer)
             {
-                // Expert banks [E, N, K] by expert ranges (#758): every piece computes every slot with its ids clamped into the piece, and each
-                // slot takes the piece its expert falls in.
-                indexed.Split(n, 1, 2, banks, gather: false);
+                // By output rows of every expert where whole-bank pieces fit (#768); else by expert ranges (#758); else, for an expert larger
+                // than the limit, by rows of every expert as far as one expert's rows fit (the next pass splits those pieces again).
+                var banks = Ranges(n.Inputs[1], largestBuffer);
+                var rows = ExpertRowRanges(bank, largestBuffer, wholeBank: true) ?? (banks is null ? ExpertRowRanges(bank, largestBuffer, wholeBank: false) : null);
+                if (rows is not null)
+                {
+                    // The same ids for every piece, outputs concatenated.
+                    expertRows |= rows.Count > 0 && PieceOf(bank, true, rows[0].First, rows[0].Rows).ByteSize > largestBuffer;
+                    var outputs = rows.Select(r => rewriter.InsertBefore(n, n.Op, n.Attributes, [n.Inputs[0], PieceValue(bank, true, r.First, r.Rows), n.Inputs[2]], n.Group)[0]).ToList();
+                    Concatenate(rewriter, n, bank, outputs, -1);
+                }
+                else if (banks is not null)
+                {
+                    // Every piece computes every slot with its ids clamped into the piece, and each slot takes the piece its expert falls in.
+                    indexed.Split(n, 1, 2, banks, gather: false);
+                }
             }
             else if (n.Op.Name == "CodebookMatMul" && n.Inputs.Length == 4 && n.Inputs[3].Kind == ValueKind.Weight && n.Inputs[3].Weight is not null
                      && n.Inputs[3].Shape[0] == n.Inputs[1].Shape[0] && Ranges(n.Inputs[1], largestBuffer) is { } groups)
@@ -118,46 +154,149 @@ internal static class WeightSplitting
                     [n.Inputs[0], Piece(codes, r.First, r.Rows), n.Inputs[2], Piece(scales, r.First, r.Rows)], n.Group)[0]).ToList();
                 Concatenate(rewriter, n, codes, outputs, -1);
             }
-            else if (ConvolutionChannelAxis(n) is { } axis && Ranges(n.Inputs[1], largestBuffer) is { } channels)
+            else if (Convolution.Of(n) is { } conv && conv.Ranges(largestBuffer) is { } units)
             {
-                // Convolutions by output channels [O, ...] (one group), the bias with them.
-                var w = n.Inputs[1].Weight!;
-                var bias = n.Inputs.Length > 2 ? n.Inputs[2].Weight : null;
-                var outputs = channels.Select(r => rewriter.InsertBefore(n, n.Op, n.Attributes,
-                    bias is null ? [n.Inputs[0], Piece(w, r.First, r.Rows)] : [n.Inputs[0], Piece(w, r.First, r.Rows), Piece(bias, r.First, r.Rows)], n.Group)[0]).ToList();
-                Concatenate(rewriter, n, w, outputs, axis);
+                conv.Split(rewriter, units, Piece);
             }
         }
 
         return rewriter.Build();
     }
 
-    /// <summary>
-    /// The axis of the output channels of a convolution whose weight [O, C, ...] can be split by output channels (one group; a bias, if any,
-    /// is a weight [O]); null for every other node.
-    /// </summary>
-    private static int? ConvolutionChannelAxis(Node n)
+    private static void Concatenate(GraphRewriter rewriter, Node n, WeightInfo w, List<Value> outputs, int axis, bool products = false)
     {
-        int? axis = n.Op.Name switch
-        {
-            "Conv" or "SequenceConv2d" => 1,
-            "Conv1d" => -1,
-            _ => null,
-        };
-        if (axis is null || n.Inputs.Length is < 2 or > 3 || n.Attributes.Get("groups", 1L) != 1)
-        {
-            return null;
-        }
-
-        var w = n.Inputs[1];
-        return n.Inputs.Length == 3 && (n.Inputs[2].Weight is null || n.Inputs[2].Rank != 1 || n.Inputs[2].Shape[0] != w.Shape[0]) ? null : axis;
-    }
-
-    private static void Concatenate(GraphRewriter rewriter, Node n, WeightInfo w, List<Value> outputs, int axis)
-    {
-        if (!rewriter.TryRewrite(n, StandardOps.Concat, Attributes.From(("axis", axis)), outputs))
+        var attributes = products ? Attributes.From(("axis", axis), (ProductsAttribute, 1L)) : Attributes.From(("axis", axis));
+        if (!rewriter.TryRewrite(n, StandardOps.Concat, attributes, outputs))
         {
             throw new InvalidOperationException($"Splitting {w}: the concatenation of its pieces does not give {n.Output}.");
+        }
+    }
+
+    /// <summary>
+    /// A convolution whose weight can be split: <c>Conv</c>, <c>SequenceConv2d</c>, <c>Conv1d</c> and <c>DeformConv</c> (weight [O, C/g, ...])
+    /// by output channels, <c>ConvTranspose</c> / <c>ConvTranspose1d</c> (weight [C, O/g, ...]) by input channels; grouped ones by whole groups.
+    /// </summary>
+    /// <param name="Node">The convolution.</param>
+    /// <param name="InputAxis">The channel axis of its input.</param>
+    /// <param name="OutputAxis">The channel axis of its output.</param>
+    /// <param name="Groups">Its groups.</param>
+    /// <param name="Transposed">Whether the weight's rows are input channels (a transposed convolution).</param>
+    /// <param name="BiasInput">The input index of its bias [O], or -1 for none.</param>
+    private sealed record Convolution(Node Node, int InputAxis, int OutputAxis, long Groups, bool Transposed, int BiasInput)
+    {
+        private Value Weight => Node.Inputs[1];
+
+        /// <summary>The splittable convolution <paramref name="n"/> is, or null.</summary>
+        public static Convolution? Of(Node n)
+        {
+            var (inputAxis, outputAxis, transposed) = n.Op.Name switch
+            {
+                "Conv" or "SequenceConv2d" or "DeformConv" => (1, 1, false),
+                "Conv1d" => (1, -1, false),
+                "ConvTranspose" => (1, 1, true),
+                "ConvTranspose1d" => (1, -1, true),
+                _ => (0, 0, false),
+            };
+            bool deform = n.Op.Name == "DeformConv";
+            if (inputAxis == 0 || n.Inputs.Length < 2 || n.Inputs[1].Weight is null || n.Inputs[1].Shape[0].IsSymbolic || (!deform && n.Inputs.Length > 3))
+            {
+                return null;
+            }
+
+            long groups = n.Attributes.Get("groups", 1L);
+            int bias = deform ? 3 : n.Inputs.Length > 2 ? 2 : -1;
+            // Grouped deformable convolutions tie their offset groups to input channels: left whole.
+            if (groups < 1 || (deform && groups != 1) || n.Inputs[1].Shape[0].Fixed % groups != 0)
+            {
+                return null;
+            }
+
+            var w = n.Inputs[1];
+            long outputs = transposed ? w.Shape[1].Fixed * groups : w.Shape[0].Fixed;
+            if (bias >= 0 && (n.Inputs[bias].Rank != 1 || n.Inputs[bias].Shape[0].IsSymbolic || n.Inputs[bias].Shape[0].Fixed != outputs
+                              || (!deform && n.Inputs[bias].Weight is null)))
+            {
+                return null;
+            }
+
+            return new Convolution(n, inputAxis, outputAxis, groups, transposed, bias);
+        }
+
+        /// <summary>Weight rows per split unit: a group's rows for grouped convolutions, one row (channel) otherwise.</summary>
+        private long UnitRows => Groups > 1 ? Weight.Shape[0].Fixed / Groups : 1;
+
+        /// <summary>The ranges of split units (groups or rows) when the weight exceeds <paramref name="largestBuffer"/>, or null.</summary>
+        public List<(long First, long Rows)>? Ranges(long largestBuffer)
+        {
+            if (Groups == 1)
+            {
+                return WeightSplitting.Ranges(Weight, largestBuffer);
+            }
+
+            var w = Weight.Weight!;
+            long rows = w.Shape[0].Fixed;
+            return w.ByteSize <= largestBuffer || w.ByteSize % rows != 0 ? null : RowRanges(Groups, w.ByteSize / rows * UnitRows, largestBuffer, 1);
+        }
+
+        public void Split(GraphRewriter rewriter, List<(long First, long Rows)> units, Func<WeightInfo, long, long, Value> piece)
+        {
+            var n = Node;
+            var w = Weight.Weight!;
+            long unit = UnitRows;
+            // Input channels per weight row block: a group's input channels (convolutions: the weight's second axis; transposed: its rows).
+            long inputsPerUnit = Groups > 1 ? n.Inputs[0].Shape[InputAxis].Fixed / Groups : 1;
+            long outputsPerUnit = Groups > 1 ? (Transposed ? w.Shape[1].Fixed : unit) : 1;
+            bool sums = Transposed && Groups == 1;
+            var outputs = new List<Value>();
+            foreach (var (first, count) in units)
+            {
+                var inputs = n.Inputs.ToArray();
+                inputs[1] = piece(w, first * unit, count * unit);
+                if (Groups > 1 || Transposed)
+                {
+                    inputs[0] = rewriter.InsertBefore(n, StandardOps.Slice, Attributes.From(("axis", InputAxis), ("start", first * inputsPerUnit), ("length", count * inputsPerUnit)),
+                        [n.Inputs[0]], n.Group)[0];
+                }
+
+                if (BiasInput >= 0)
+                {
+                    var bias = n.Inputs[BiasInput];
+                    if (sums)
+                    {
+                        // Partial sums over input channels: the first piece adds the bias.
+                        if (first != 0)
+                        {
+                            inputs = inputs[..BiasInput];
+                        }
+                    }
+                    else
+                    {
+                        inputs[BiasInput] = bias.Weight is { } b
+                            ? piece(b, first * outputsPerUnit, count * outputsPerUnit)
+                            : rewriter.InsertBefore(n, StandardOps.Slice, Attributes.From(("axis", 0), ("start", first * outputsPerUnit), ("length", count * outputsPerUnit)), [bias], n.Group)[0];
+                    }
+                }
+
+                var attributes = Groups > 1 ? n.Attributes.With("groups", count) : n.Attributes;
+                outputs.Add(rewriter.InsertBefore(n, n.Op, attributes, inputs, n.Group)[0]);
+            }
+
+            if (!sums)
+            {
+                Concatenate(rewriter, n, w, outputs, OutputAxis);
+                return;
+            }
+
+            var sum = outputs[0];
+            for (int i = 1; i < outputs.Count - 1; i++)
+            {
+                sum = rewriter.InsertBefore(n, OpRegistry.Get("Add"), Attributes.Empty, [sum, outputs[i]], n.Group)[0];
+            }
+
+            if (!rewriter.TryRewrite(n, OpRegistry.Get("Add"), Attributes.Empty, [sum, outputs[^1]]))
+            {
+                throw new InvalidOperationException($"Splitting {w}: the sum of its pieces does not give {n.Output}.");
+            }
         }
     }
 
@@ -266,9 +405,40 @@ internal static class WeightSplitting
             return null;
         }
 
-        long rowBytes = w.ByteSize / total;
+        return RowRanges(total, w.ByteSize / total, largestBuffer, w.ScaleRowBlock > 1 && w.Shape.Rank == 2 ? Lcm(RowAlignment, w.ScaleRowBlock) : RowAlignment);
+    }
+
+    /// <summary>
+    /// The ranges of output rows (the second axis) an expert bank [E, N, K] larger than <paramref name="largestBuffer"/> bytes is split into,
+    /// each taking its rows of every expert (#768): pieces [E, rows, K] that fit the limit with <paramref name="wholeBank"/>, else rows of one
+    /// expert that fit it (the pieces then need splitting by experts too). Null when the bank fits or no such split has at most
+    /// <see cref="MaxPieces"/> pieces.
+    /// </summary>
+    internal static List<(long First, long Rows)>? ExpertRowRanges(WeightInfo bank, long largestBuffer, bool wholeBank)
+    {
+        if (bank.ByteSize <= largestBuffer || bank.Shape.Rank != 3 || bank.Shape[0].IsSymbolic || bank.Shape[1].IsSymbolic || bank.Codebook is not null)
+        {
+            return null;
+        }
+
+        long experts = bank.Shape[0].Fixed, total = bank.Shape[1].Fixed;
+        if (total < 2 || bank.ByteSize % (experts * total) != 0 || experts * total > int.MaxValue)
+        {
+            return null;
+        }
+
+        long rowBytes = bank.ByteSize / (experts * total);
+        return RowRanges(total, wholeBank ? rowBytes * experts : rowBytes, largestBuffer, bank.ScaleRowBlock > 1 ? Lcm(RowAlignment, bank.ScaleRowBlock) : RowAlignment);
+    }
+
+    /// <summary>
+    /// Even ranges of <paramref name="total"/> rows of <paramref name="rowBytes"/> bytes that each fit <paramref name="largestBuffer"/>, on
+    /// multiples of <paramref name="alignment"/> where that many rows fit; null when not even one row fits or more than
+    /// <see cref="MaxPieces"/> would be needed.
+    /// </summary>
+    private static List<(long First, long Rows)>? RowRanges(long total, long rowBytes, long largestBuffer, long alignment)
+    {
         long fit = largestBuffer / rowBytes;
-        long alignment = w.ScaleRowBlock > 1 && w.Shape.Rank == 2 ? Lcm(RowAlignment, w.ScaleRowBlock) : RowAlignment;
         if (fit >= alignment)
         {
             fit -= fit % alignment;
@@ -300,11 +470,25 @@ internal static class WeightSplitting
         return ranges;
     }
 
-    /// <summary>The row slice of <paramref name="w"/>, the same instance for every caller splitting the same source the same way.</summary>
-    private static WeightInfo PieceOf(WeightInfo w, long first, long rows)
+    /// <summary>
+    /// The row slice of <paramref name="w"/> (with <paramref name="ofEveryExpert"/>: rows [first, first + rows) of every expert of a bank
+    /// [E, N, K], gathered into [E, rows, K]), the same instance for every caller splitting the same source the same way.
+    /// </summary>
+    private static WeightInfo PieceOf(WeightInfo w, bool ofEveryExpert, long first, long rows)
     {
         var pieces = s_pieces.GetOrCreateValue(w.Source);
-        return pieces.GetOrAdd((w.Type, w.Shape.ToString(), w.InputOrder, w.ScaleRowBlock, w.Activations, first, rows), _ => w.RowSlice($"{w.Name}.rows{first}", first, rows));
+        return pieces.GetOrAdd((w.Type, w.Shape.ToString(), w.InputOrder, w.ScaleRowBlock, w.Activations, ofEveryExpert, first, rows), _ =>
+        {
+            if (!ofEveryExpert)
+            {
+                return w.RowSlice($"{w.Name}.rows{first}", first, rows);
+            }
+
+            long experts = w.Shape[0].Fixed, total = w.Shape[1].Fixed;
+            var matrices = w.As(w.Name, new Shape(w.Shape.Dims.Skip(2).Prepend(experts * total)));
+            var parts = Enumerable.Range(0, (int)experts).Select(e => matrices.RowSlice($"{w.Name}.{e}.rows{first}", e * total + first, rows)).ToList();
+            return WeightInfo.Stack($"{w.Name}.rows{first}", parts);
+        });
     }
 
     private static long Lcm(long a, long b)

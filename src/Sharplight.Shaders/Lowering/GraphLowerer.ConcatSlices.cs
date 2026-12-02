@@ -120,6 +120,10 @@ public sealed partial class GraphLowerer
             }
         }
 
+        // Plain single-matmul units: the products of a split weight may store into their columns (#759).
+        var plainMatMuls = units.Where(u => u.Node is { Op.Name: "MatMul" } && u.Fused is null && u.Absorbed is null && u.BiasAdd is null
+                                            && u.Gathers is null && u.Halves is null && u.Dual is null && u.MatMulHead is null)
+            .Select(u => u.Node!).ToHashSet();
         foreach (var unit in units)
         {
             foreach (var node in unit.Nodes)
@@ -127,6 +131,11 @@ public sealed partial class GraphLowerer
                 if (node.Op.Name == "Concat" && !_channelsLastConcats.ContainsKey(node.Output) && !_channelsLastParts.ContainsKey(node.Output)
                     && !_convConcats.ContainsKey(node.Output))
                 {
+                    if (IsSplitProducts(node))
+                    {
+                        PlanSplitProductColumns(node, producers, consumers, plainMatMuls);
+                    }
+
                     PlanConcatSlices(node, producers, consumers, readers, stridedWriters, batchStridedWriters);
                 }
             }

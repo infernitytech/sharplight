@@ -23,7 +23,8 @@ namespace Sharplight.Import.HuggingFace;
 /// tap projections (<c>weight_proj</c>, [heads·K, hidden], distance-major per head) are reordered the same way. The two message-query tensors
 /// of the loop ([2·loop layers, hidden] each: query and MLP queries, key and value queries) are kept as [loop layers, 2, hidden] views. The
 /// vision tower (<c>model.visual.*</c>) maps through <see cref="Inkling2VisionHfMapping"/>; the multi-token-prediction layers (<c>mtp.safetensors</c>) are
-/// not mapped, nor is the same drafter where an EXL3 <c>sc_*</c> branch bundles it at the top level (<see cref="IsBundledDrafterTensor"/>).
+/// skipped here, as is the same drafter where an EXL3 <c>sc_*</c> branch bundles it at the top level (<see cref="IsBundledDrafterTensor"/>); opened as
+/// <c>&lt;target&gt;/mtp.safetensors</c> it maps to a canonical drafter through <see cref="Inkling2DsparkHfMapping"/> (#918).
 /// </remarks>
 internal sealed partial class Inkling2HfMapping : IHfArchitectureMapping
 {

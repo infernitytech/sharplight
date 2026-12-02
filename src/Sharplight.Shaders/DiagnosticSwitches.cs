@@ -293,6 +293,12 @@ internal static class DiagnosticSwitches
     public static bool ConcatInPlace { get; } = !IsSet("SHARPLIGHT_NO_CONCAT_IN_PLACE");
 
     /// <summary>
+    /// The products of a split <c>MatMul</c> weight (#747, concatenations marked <c>split_products</c>) store their columns in place into the
+    /// concatenation, row stride the full width (#759; off with <c>SHARPLIGHT_NO_SPLIT_PRODUCTS_IN_PLACE=1</c>: the concatenation copies them).
+    /// </summary>
+    public static bool SplitProductsInPlace { get; } = ConcatInPlace && !IsSet("SHARPLIGHT_NO_SPLIT_PRODUCTS_IN_PLACE");
+
+    /// <summary>
     /// The activation arena avoids bytes freed within this many dependency levels where other free memory fits (<c>ActivationAllocator</c>,
     /// #589: fewer write-after-read hazards between independent launches, so larger launch batches; default 2,
     /// <c>SHARPLIGHT_ARENA_FRESH_LEVELS=0</c> = plain first fit).
@@ -946,6 +952,15 @@ internal static class DiagnosticSwitches
     /// (<c>CompileOptions.SplitHalfMatMul</c>); <c>SHARPLIGHT_GEMM_SPLIT_F16=0</c> keeps them on the f32 SIMT GEMM.
     /// </summary>
     public static bool GemmSplitHalf { get; } = IsNotZero("SHARPLIGHT_GEMM_SPLIT_F16");
+
+    /// <summary>
+    /// Which f32 matmuls take the split-f16 GEMM on 8x8 fragments (gemm_cm2 <c>GEMM_FRAG8</c>, devices with only small subgroup matrices:
+    /// Apple GPUs; #263). Unset: fast matrix precision only (its one product per multiply-add beats the f32 SIMT GEMM, 1.2-1.4x on the
+    /// M6); strict precision's three products and full precision's two run at 0.5-0.75x the SIMT GEMM there, so they stay on it.
+    /// <c>SHARPLIGHT_GEMM_SPLIT_FRAG8=1</c> takes every form (accuracy before speed: 1.8e-7 against the SIMT GEMM's 5e-7 relative RMS);
+    /// <c>=0</c> none.
+    /// </summary>
+    public static string? GemmSplitFrag8 { get; } = Read("SHARPLIGHT_GEMM_SPLIT_FRAG8");
 
     /// <summary>
     /// <c>SHARPLIGHT_GEMM_SPLIT_FILL=1</c>: grids of a wave or more of tensor-core GEMM tiles split their K in two by the earlier rule

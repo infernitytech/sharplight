@@ -63,7 +63,7 @@ public sealed class SpeechPageTests
         Assert.Contains("3.0 s", page.AudioSummary, StringComparison.Ordinal);
         Assert.True(page.RunCommand.CanExecute(null));
 
-        page.Panel.Parameters.OfType<Sharplight.Studio.ViewModels.Inference.Parameters.NumberParameterViewModel>().Single().Value = 5;
+        page.Panel.Parameters.OfType<Sharplight.Studio.ViewModels.Inference.Parameters.NumberParameterViewModel>().Single(parameter => parameter.Key == "beam").Value = 5;
         page.Panel.Parameters.OfType<Sharplight.Studio.ViewModels.Inference.Parameters.ChoiceParameterViewModel>().First(parameter => parameter.Key == "task").Deserialize("translate");
         page.RunCommand.Execute(null);
         await page.Queue.Items.Single().Completion.WaitAsync(TestContext.Current.CancellationToken);
@@ -197,6 +197,166 @@ public sealed class SpeechPageTests
         Assert.False(noMic.CanRecord);
         await noMic.ToggleRecordingCommand.ExecuteAsync(null);
         Assert.Contains("No audio device", noMic.Notice, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task TranscribeLive_ReDecodesTheMicrophone_AndStopConfirmsTheRest()
+    {
+        using var services = new TestServices();
+        Recognizer(services, out var client);
+        var page = new TranscribePageViewModel(services.Services, new FakeNavigator());
+        await page.ActivateAsync();
+        Assert.False(page.IsLiveMode);
+        page.IsLiveMode = true;
+        Assert.True(page.IsLiveMode);
+        Assert.False(page.IsFileMode);
+        Assert.Equal("Start listening", page.RunText);
+        Assert.Equal("", page.RunHint);
+        Assert.True(page.RunCommand.CanExecute(null));
+        page.Panel.Parameters.OfType<Sharplight.Studio.ViewModels.Inference.Parameters.NumberParameterViewModel>().Single(parameter => parameter.Key == "interval").Value = 0.5;
+
+        page.RunCommand.Execute(null);
+        var item = page.Queue.Items.Single();
+        Assert.True(page.IsLive);
+        Assert.False(page.RunCommand.CanExecute(null));
+        await WaitFor(() => services.Audio.LastStream is not null && page.IsListening);
+        var microphone = services.Audio.LastStream!;
+        Assert.Equal(16000, microphone.SampleRate);
+        Assert.StartsWith("Listening", page.LiveStatus, StringComparison.Ordinal);
+
+        // The default re-decoding: the first pass is unconfirmed (partial), the second agrees with it and confirms the words that end well before the
+        // audio does (the fake's first segment ends at 2.5 s).
+        microphone.Speak(0.5);
+        await WaitFor(() => page.LivePartialText.Length > 0);
+        Assert.Equal("", page.LiveConfirmedText);
+        Assert.Contains("latency", page.LiveStatus, StringComparison.Ordinal);
+        microphone.Speak(4);
+        await WaitFor(() => page.LiveConfirmedText.Length > 0);
+        Assert.StartsWith("And so, my fellow Americans,", page.LiveConfirmedText, StringComparison.Ordinal);
+        Assert.True(page.IsLive);
+        Assert.False(page.ShowsSegments);
+
+        page.StopListeningCommand.Execute(null);
+        Assert.True(microphone.IsStopped);
+        Assert.False(page.IsListening);
+        await item.Completion.WaitAsync(TestContext.Current.CancellationToken);
+        Assert.Equal(RunStatus.Completed, item.Status);
+        await WaitFor(() => !page.IsLive);
+        Assert.Equal("", page.LivePartialText);
+        Assert.True(page.ShowsSegments);
+        Assert.False(page.ShowsPlaceholder);
+        Assert.Equal("And so, my fellow Americans, ask not what your country can do for you.", page.TranscriptText);
+        Assert.Contains("mode: live", page.ResultSummary, StringComparison.Ordinal);
+        Assert.Contains("latency: ", page.ResultSummary, StringComparison.Ordinal);
+        Assert.All(client.Requests, options => Assert.Equal(TimeSpan.FromSeconds(0.5), options!.Live!.UpdateInterval));
+
+        Assert.Equal("Live transcription", Assert.Single(page.History.Items).Title);
+        var output = Assert.Single(page.Gallery.Items);
+        Assert.Equal(["transcript.txt", "transcript.srt", "transcript.vtt", "transcript.json"], output.Files.Select(file => file.Name));
+        Assert.Equal("And so, my fellow Americans, ask not what your country can do for you.\n", await File.ReadAllTextAsync(output.Files[0].Path, TestContext.Current.CancellationToken));
+        Assert.True(page.RunCommand.CanExecute(null));
+    }
+
+    [Fact]
+    public async Task TranscribeLive_ShowsTheConfirmedTextAndThePartialTail_OfAStreamingModel()
+    {
+        using var services = new TestServices();
+        var client = new StreamingRecognizer();
+        var model = new FakeModel("stt-1b") { Kind = ModelKinds.SpeechRecognition };
+        model.Clients[typeof(ISpeechRecognizer)] = client;
+        services.Runtime.Add(model);
+        var page = new TranscribePageViewModel(services.Services, new FakeNavigator()) { IsLiveMode = true };
+        await page.ActivateAsync();
+        page.RunCommand.Execute(null);
+        var item = page.Queue.Items.Single();
+        await WaitFor(() => services.Audio.LastStream is not null && page.IsListening);
+        var microphone = services.Audio.LastStream!;
+        Assert.Equal(24000, microphone.SampleRate);
+
+        microphone.Speak(1);
+        await WaitFor(() => page.LivePartialText == "Hello");
+        Assert.Equal("", page.LiveConfirmedText);
+        Assert.Equal("Listening · 1.0 s heard · latency 0.4 s", page.LiveStatus);
+
+        microphone.Speak(1);
+        await WaitFor(() => page.LiveConfirmedText == "Hello world." && page.LivePartialText == " How");
+        Assert.Equal("Listening · 2.0 s heard · latency 0.3 s", page.LiveStatus);
+
+        page.StopListeningCommand.Execute(null);
+        await item.Completion.WaitAsync(TestContext.Current.CancellationToken);
+        await WaitFor(() => !page.IsLive);
+        Assert.Equal("Hello world. How are you?", page.TranscriptText);
+        Assert.Equal(2, page.Segments.Count);
+        Assert.Equal("en", page.ResultLanguage);
+
+        // Cancelling a live run closes the microphone and keeps nothing.
+        page.RunCommand.Execute(null);
+        var second = page.Queue.Items.Single(run => run != item);
+        await WaitFor(() => services.Audio.LastStream != microphone && page.IsListening);
+        page.CancelCommand.Execute(null);
+        Assert.True(services.Audio.LastStream!.IsStopped);
+        await second.Completion.WaitAsync(TestContext.Current.CancellationToken);
+        Assert.Equal(RunStatus.Cancelled, second.Status);
+        await WaitFor(() => !page.IsLive);
+        Assert.Single(page.History.Items);
+    }
+
+    [Fact]
+    public async Task TranscribeLive_NeedsAMicrophone()
+    {
+        using var services = new TestServices();
+        Recognizer(services, out _);
+        services.Audio.IsAvailable = false;
+        var page = new TranscribePageViewModel(services.Services, new FakeNavigator());
+        await page.ActivateAsync();
+        page.IsLiveMode = true;
+        Assert.False(page.RunCommand.CanExecute(null));
+        Assert.Contains("No audio device", page.RunHint, StringComparison.Ordinal);
+        page.IsFileMode = true;
+        Assert.Contains("Choose or record audio", page.RunHint, StringComparison.Ordinal);
+    }
+
+    // A natively streaming recognizer (as Kyutai STT): a partial after the first second, a final plus the next partial after the second, the rest at the end.
+    private sealed class StreamingRecognizer : ISpeechRecognizer
+    {
+        public Sharplight.Tasks.TaskClientMetadata Metadata { get; } = new(ModelKinds.SpeechRecognition, "fake-stt", "moshi");
+
+        public int SampleRate => 24000;
+
+        public Task<Transcription> TranscribeAsync(AudioBuffer audio, SpeechRecognitionOptions? options = null, CancellationToken cancellationToken = default)
+            => throw new NotSupportedException();
+
+        public IAsyncEnumerable<TranscriptionSegment> TranscribeStreamingAsync(AudioBuffer audio, SpeechRecognitionOptions? options = null, CancellationToken cancellationToken = default)
+            => throw new NotSupportedException();
+
+        public async IAsyncEnumerable<SpeechRecognitionUpdate> TranscribeLiveAsync(IAsyncEnumerable<AudioBuffer> audio, SpeechRecognitionOptions? options = null,
+            [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken = default)
+        {
+            static TimeSpan S(double seconds) => TimeSpan.FromSeconds(seconds);
+            int buffers = 0;
+            await foreach (var buffer in audio.WithCancellation(cancellationToken))
+            {
+                buffers++;
+                if (buffers == 1)
+                {
+                    yield return new() { Kind = SpeechRecognitionUpdateKind.Partial, Text = "Hello", Start = S(0.1), End = S(0.6), Received = S(1), Language = "en" };
+                }
+                else if (buffers == 2)
+                {
+                    yield return new() { Kind = SpeechRecognitionUpdateKind.Final, Text = "Hello world.", Start = S(0.1), End = S(1.5), Received = S(2), Language = "en" };
+                    yield return new() { Kind = SpeechRecognitionUpdateKind.Partial, Text = " How", Start = S(1.6), End = S(1.7), Received = S(2), Language = "en" };
+                }
+            }
+
+            yield return new() { Kind = SpeechRecognitionUpdateKind.Final, Text = " How are you?", Start = S(1.6), End = S(2.4), Received = S(2.5), Language = "en" };
+            yield return new() { Kind = SpeechRecognitionUpdateKind.Partial, Text = "", Start = S(2.5), End = S(2.5), Received = S(2.5) };
+        }
+
+        public object? GetService(Type serviceType, object? serviceKey = null) => null;
+
+        public void Dispose()
+        {
+        }
     }
 
     [Fact]

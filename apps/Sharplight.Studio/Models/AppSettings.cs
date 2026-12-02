@@ -118,6 +118,9 @@ internal sealed record AppSettings
     /// <summary>Endpoint settings.</summary>
     public ServerSettings Server { get; init; } = new();
 
+    /// <summary>Coding tools (Claude Code, Codex CLI, OpenCode) pointed at the server.</summary>
+    public CodingToolsSettings CodingTools { get; init; } = new();
+
     /// <summary>Downloads not finished when the app closed; running ones resume at the next start, paused ones stay paused.</summary>
     public IReadOnlyList<PendingDownload> Downloads { get; init; } = [];
 

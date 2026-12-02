@@ -422,7 +422,7 @@ Shading Language with SPIRV-Cross). Sharplight ships it in a separate NuGet pack
   unsupported members are listed in the device capabilities (`portability_restrictions`). The compute kernels use none of the
   restricted features (events, image views, samplers, tessellation, triangle fans, vertex input...); barriers and timeline
   semaphores are all the provider synchronizes with.
-- **SPIR-V rewrite for SPIRV-Cross** (`SpirvPortability`). MoltenVK's SPIRV-Cross mistranslates two constructs the Slang
+- **SPIR-V rewrite for SPIRV-Cross** (`SpirvPortability`). MoltenVK's SPIRV-Cross mistranslates constructs the Slang
   kernels use, so the MSL fails to compile (the first CI run failed about 780 Vulkan tests this way) or computes wrong
   results:
   - `OpCopyLogical` of the push-constant parameter struct to its logical twin is emitted as a dereference of every pointer
@@ -436,13 +436,21 @@ Shading Language with SPIRV-Cross). Sharplight ships it in a separate NuGet pack
     (`if (lane == 0) y[row] = simd_sum(acc);`), where only the active lanes take part: every subgroup reduction of the
     matvecs and attention came out wrong (the smoke test produced garbage tokens). Each `OpGroupNonUniform*` result gets a
     second, unused `OpCopyObject` use, which makes SPIRV-Cross evaluate it into a temporary where the kernel computes it.
+  - A load of workgroup (`groupshared`) memory is forwarded past a later `OpControlBarrier` into its use: at a barrier
+    SPIRV-Cross invalidates forwarded loads of function variables, not of workgroup variables (#967). Attention's `main`
+    reduces through `sRed` (write, barrier, read, barrier) and came out as `barrier; barrier; return max(sRed[0], ...)`, so
+    fast threads overwrote `sRed` in the next reduction before slow ones read it: on the M6 the windowed / position-bias /
+    few-row cross attention tests of `FullAttentionTests` failed at changing rows (the CI's M1 VM happened to pass). In
+    modules with a control barrier every workgroup load gets a fresh result id and an `OpCopyObject` of it takes the old
+    id, so all its uses read a temporary evaluated where the load is (a second use of the load alone does not help: only the
+    copy becomes a temporary). `SpirvPortabilityTests` checks the form on the compiled kernel, without a device.
 
   The rewrite runs in `PipelineBuilder.CreateModule`, so every path that creates a shader module (pipelines on demand,
   stored pipeline binaries, precompilation captures for `VK_KHR_pipeline_binary` and the pipeline cache) gets the rewritten
   kernels; only on devices that report `VK_KHR_portability_subset`.
   `SHARPLIGHT_VK_SPIRV_PORTABILITY=0` turns it off; `=all` applies it on every device, which is how it is checked on a native
   driver: the full Vulkan suite (1454 tests) passes with it on an x64 GPU, and all 600 cached kernels still pass `spirv-val` and translate
-  to MSL without any of the patterns. All three are upstream SPIRV-Cross bugs (the access-chain and subgroup ones are still
+  to MSL without any of the patterns. All four are upstream SPIRV-Cross bugs (the access-chain and subgroup ones are still
   in its current main); once a MoltenVK release fixes them, the rewrite can go.
 - **Metal fast math off.** MoltenVK compiles its MSL with Metal fast math by default, which may reassociate sums (the
   row-invariant kernels then differ between batch sizes) and assume finite values (masked softmax scores are `-inf`). On
@@ -987,6 +995,27 @@ Round 5 (issue #243):
   which already serves causal prefill on Metal. (Superseded by `fm`, #656: `fa`'s tiles did not fit 32 KiB above head size 128, and
   `fm` keeps the accumulators in fragments, rescaled per lane through `thread_elements()`.)
 
+Round 6 (issue #263): **the split-f16 GEMM on 8x8 fragments.** gemm_cm2's split-f16 form (`GEMM_SPLIT`) has an 8x8 form
+(`GEMM_FRAG8`, devices with `matrix_f16_8x8` only, MSL): tiles staged as half arrays, each step's products (lo·hi, hi·lo, hi·hi;
+`SPLIT_W16` lo·w, hi·w; `SPLIT_PARTS 1` hi·hi) summed from zero in 2 x 2 fragments per 16x16 tile, and every lane adding its two
+elements of each fragment (`thread_elements()`, as `fm` does) to f32 registers. No `sC` staging and no `simdgroup_barrier`, unlike
+`conv_cm`'s form; the store undoes the row scales on those registers. Tiles end at 64 tokens (64 x 128: 30 KiB for the three-product
+form, 128-token tiles would need 40 KiB), with 32-value K blocks except for the single product. Measured on the M6 (GPU times per
+kernel, `SplitHalfGemmTests` shapes and [2048 x 2048] → 2048):
+
+| Form | f32 SIMT GEMM | `GEMM_FRAG8` |
+|---|---|---|
+| Strict, f32 weights (3 products) | 2.6-3.0 TFLOPS | 1.35-1.5 TFLOPS (0.5x) |
+| Full, f16 weights (`SPLIT_W16`, 2 products) | 3.0 | 2.3 (0.75x) |
+| Fast (`SPLIT_PARTS 1`, 1 product) | 2.3-3.0 (0.6-0.8 at 64-197 rows) | 2.9-4.2 (0.8-1.0), 1.2-1.4x |
+
+Three f16 simdgroup products cannot beat Apple's f32 FMA rate (gemm_sg's single product peaks at ~4.4 TFLOPS), so by default only fast
+matrix precision takes the form; strict and full precision keep the f32 SIMT GEMM, which is f32-accurate already.
+`SHARPLIGHT_GEMM_SPLIT_FRAG8=1` takes every form (1.1-2.1e-7 relative RMS against the SIMT GEMM's 2-10e-7), `=0` none. A split form
+on Metal 4 tensor operations (`matmul2d`, 12.8 TFLOPS f16 on the M6) could make strict products faster than SIMT on M5 / M6: #999 (split bmm: #1000).
+Checked by `FastMatMulTakesTheSplitHalfFormOnSimdgroupMatrices` / `SplitHalfGemmFormsCompileOnSimdgroupMatrices` (MSL, every form within
+32 KiB) and on the M6 by `SplitHalfGemmTests`, `MatMulTests`, `FusionTests`, `NormTests` with and without the switch.
+
 **Round 5 on the runner** (#261). The first `metal` run with round 5 is main run
 [46211857518](https://github.com/infernitytech/sharplight/actions/runs/46211857518) (commit 2168169a, 2026-11-29). Only step
 results were readable then (job logs need a GitHub token, and the swarm's had expired):
@@ -1097,9 +1126,9 @@ First run with the annotations: main run [46220253738](https://github.com/infern
 **Open items of the Metal track** (after round 5):
 - Metal 4 tensor operations (`MTLTensor`, `mpp::tensor_ops::matmul2d`) on M5-class GPUs, once Slang emits MSL 4 and a runner (or a
   real Mac) with macOS 26 is available; detected per device, with the simdgroup kernels as the fallback.
-- A benchmark on a real Mac against llama.cpp's Metal backend with an identical procedure (same GGUF files, `llama-bench -ngl 99
-  -fa 1 -p 512 -n 128 -r 5` against `sharplight --bench 512`, idle machine), before a Metal row goes into the website benchmark data.
-  It should also compare `SHARPLIGHT_MTL_RESIDENCY_SET=0` against the default on a large model.
+- ~~A benchmark on a real Mac against llama.cpp's Metal backend with an identical procedure~~ done on the fleet's Mac mini (M6, #262,
+  benchmarks §327, `bench/results/s262/`): prefill 0.85-0.93x of llama.cpp b12774's tensor-API run, decode 0.91-1.07x, Qwen2.5-0.5B
+  (mostly Q5_0) 0.75x / 0.82x (#1005); residency sets neutral for decode, prefill +2-10 % in five of six pairs, so they stay the default.
 - Smaller: the decode attention's fused combine needs device-scope fences Metal lacks within a dispatch; the split-f16 GEMM
   (`gemm_cm2` with `GEMM_SPLIT`) has no 8x8 form yet, so strict f32 matmuls with constant weights keep the SIMT GEMM on Metal.
 

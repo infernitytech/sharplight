@@ -144,25 +144,30 @@ public sealed class WeightSplittingTests
         }
     }
 
-    /// <summary>Expert banks above the limit (#758): pieces by expert ranges, each slot taking the piece its expert is in.</summary>
+    /// <summary>
+    /// Expert banks above the limit: by output rows of every expert where such pieces fit (#768; the router's ids feed every piece), else by
+    /// expert ranges, each slot taking the piece its expert is in (#758).
+    /// </summary>
     [Theory]
-    [InlineData("F32", 12)]   // 3 MiB: 3 pieces of 4 experts
-    [InlineData("Q8_0", 24)]  // 1.6 MiB: 2 pieces of 12 experts
-    public void ExpertProductsOfSplitBanksMatchTheWholeBank(string type, int experts)
+    [InlineData("F32", 12, 128, K)]       // 3 MiB: rows of all experts, 4 pieces of 32
+    [InlineData("Q8_0", 24, 128, K)]      // 1.6 MiB: 2 pieces of 64 rows
+    [InlineData("F32", 4, 1024, K)]       // 8 MiB, each expert 2 MiB: 8 pieces of 128 rows of every expert
+    [InlineData("F32", 24, 8, 16384)]     // a row of all experts is 1.5 MiB: by expert ranges, 12 pieces of 2 experts
+    public void ExpertProductsOfSplitBanksMatchTheWholeBank(string type, int experts, int n, int k)
     {
         Gpu.RequireVulkan();
-        const int n = 128, slots = 2, rows = 6;
+        const int slots = 2, rows = 6;
         var tg = new TG();
-        var x = tg.InF("x", TG.T, K);
+        var x = tg.InF("x", TG.T, k);
         var ids = tg.B.Input("ids", InputRole.Other, DataType.I32, new Shape(TG.T, slots));
-        var bank = tg.RandW("bank", DataType.Get(type), 0.05f, experts, n, K);
+        var bank = tg.RandW("bank", DataType.Get(type), 0.05f, experts, n, k);
         tg.B.Output("y", tg.B.Emit1("MatMulId", [x, bank, ids]));
         var graph = tg.B.Build();
         int[] picked = [.. Enumerable.Range(0, rows * slots).Select(i => i * 7 % experts)];
         picked[0] = experts - 1;
         var inputs = new Dictionary<Value, byte[]>
         {
-            [x] = MemoryMarshal.AsBytes(Rnd.F(rows * K, 6, 1f).AsSpan()).ToArray(),
+            [x] = MemoryMarshal.AsBytes(Rnd.F(rows * k, 6, 1f).AsSpan()).ToArray(),
             [ids] = MemoryMarshal.AsBytes(picked.AsSpan()).ToArray(),
         };
 
@@ -173,8 +178,11 @@ public sealed class WeightSplittingTests
         using (split)
         {
             var weights = split.Plan.Segments.SelectMany(s => s.Weights).Distinct().ToList();
-            Assert.Equal(WeightSplitting.Ranges(bank, Limit)!.Count, weights.Count);
+            var byRows = WeightSplitting.ExpertRowRanges(bank.Weight!, Limit, wholeBank: true);
+            Assert.Equal((byRows ?? WeightSplitting.Ranges(bank, Limit))!.Count, weights.Count);
             Assert.All(weights, v => Assert.True(v.Weight!.ByteSize <= Limit, $"{v} exceeds one allocation"));
+            Assert.Equal(bank.Weight!.ByteSize, weights.Sum(v => v.Weight!.ByteSize));
+            Assert.Equal(byRows is null, split.Graph.Nodes.Any(m => m.Op.Name == "Where"));
         }
 
         AssertClose(expected, actual);
@@ -201,6 +209,40 @@ public sealed class WeightSplittingTests
         using (split)
         {
             Assert.Equal(4, split.Graph.Nodes.Count(m => m.Op.Name == "Conv"));
+            Assert.All(split.Plan.Segments.SelectMany(s => s.Weights), v => Assert.True(v.Weight!.ByteSize <= Limit));
+        }
+
+        AssertClose(expected, actual);
+    }
+
+    /// <summary>Grouped and transposed convolutions above the limit (#768): pieces of whole groups / input channels.</summary>
+    [Theory]
+    [InlineData("Conv", 4)]            // [1024, 64, 3, 3] in 4 groups: 576 KiB per group, 4 pieces of one group
+    [InlineData("ConvTranspose", 1)]   // [256, 256, 3, 3]: by input channels, 3 partial outputs summed
+    [InlineData("ConvTranspose", 4)]   // [256, 256, 3, 3] in 4 groups: 4 pieces of one group
+    public void GroupedAndTransposedConvolutionsWithSplitWeightsMatchTheWholeWeight(string op, int groups)
+    {
+        Gpu.RequireVulkan();
+        bool transposed = op == "ConvTranspose";
+        const int c = 256;
+        int rows = transposed ? c : 1024;
+        int perRow = transposed ? 256 : c / groups;
+        var tg = new TG();
+        var x = tg.InF("x", TG.T, c, 4, 4);
+        var w = tg.RandW("w", DataType.F32, 0.05f, rows, perRow, 3, 3);
+        int outputs = transposed ? perRow * groups : rows;
+        var b = tg.RandW("b", DataType.F32, 0.1f, outputs);
+        tg.B.Output("y", tg.B.Emit1(op, [x, w, b], Attributes.From(("pads", new long[] { 1, 1, 1, 1 }), ("groups", (long)groups))));
+        var graph = tg.B.Build();
+        var inputs = new Dictionary<Value, byte[]> { [x] = MemoryMarshal.AsBytes(Rnd.F(2 * c * 16, 8, 1f).AsSpan()).ToArray() };
+
+        var expected = RunAll(graph, Gpu.Device!, inputs, 2, out var whole);
+        whole.Dispose();
+        using var device = OpenPhoneLike();
+        var actual = RunAll(graph, device, inputs, 2, out var split);
+        using (split)
+        {
+            Assert.Equal(groups == 1 ? 3 : 4, split.Graph.Nodes.Count(m => m.Op.Name == op));
             Assert.All(split.Plan.Segments.SelectMany(s => s.Weights), v => Assert.True(v.Weight!.ByteSize <= Limit));
         }
 

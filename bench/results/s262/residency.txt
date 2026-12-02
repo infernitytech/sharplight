@@ -1,0 +1,36 @@
+=== G12 residency=1 round 1 load { 4.87 5.74 6.91 }
+prefill 512 tok: best 897 ms = 570.9 tok/s | decode: best 18.85, median 18.63, mean 18.59 tok/s | GPU ms/step: best 52.79, median 53.40, wall best 53.06 | prefill median of 5: 901.8 ms = 567.7 tok/s | per run: prefill 563.1 ± 9.8 tok/s of 5, decode 18.59 ± 0.00 tok/s of 1 (18.59)
+process wall 14.7 s
+=== G12 residency=0 round 1 load { 4.37 5.58 6.84 }
+prefill 512 tok: best 940 ms = 544.8 tok/s | decode: best 18.82, median 18.48, mean 18.46 tok/s | GPU ms/step: best 52.83, median 53.78, wall best 53.12 | prefill median of 5: 989.9 ms = 517.2 tok/s | per run: prefill 522.7 ± 12.5 tok/s of 5, decode 18.46 ± 0.00 tok/s of 1 (18.46)
+process wall 11.7 s
+=== L8 residency=1 round 1 load { 3.70 5.38 6.74 }
+prefill 512 tok: best 658 ms = 778.3 tok/s | decode: best 27.75, median 27.11, mean 26.63 tok/s | GPU ms/step: best 35.76, median 36.55, wall best 36.04 | prefill median of 5: 714.2 ms = 716.9 tok/s | per run: prefill 731.1 ± 33.0 tok/s of 5, decode 26.63 ± 0.00 tok/s of 1 (26.63)
+process wall 13.9 s
+=== L8 residency=0 round 1 load { 3.43 5.26 6.69 }
+prefill 512 tok: best 724 ms = 707.5 tok/s | decode: best 27.85, median 27.31, mean 26.94 tok/s | GPU ms/step: best 35.67, median 36.33, wall best 35.91 | prefill median of 5: 739.5 ms = 692.4 tok/s | per run: prefill 695.7 ± 7.6 tok/s of 5, decode 26.94 ± 0.00 tok/s of 1 (26.94)
+process wall 8.8 s
+=== G12 residency=0 round 2 load { 3.12 5.14 6.63 }
+prefill 512 tok: best 1027 ms = 498.7 tok/s | decode: best 18.66, median 18.23, mean 16.24 tok/s | GPU ms/step: best 53.34, median 54.52, wall best 53.60 | prefill median of 5: 1133.7 ms = 451.6 tok/s | per run: prefill 453.1 ± 33.3 tok/s of 5, decode 16.24 ± 0.00 tok/s of 1 (16.24)
+process wall 16.5 s
+=== G12 residency=1 round 2 load { 3.73 5.17 6.61 }
+prefill 512 tok: best 1053 ms = 486.3 tok/s | decode: best 18.87, median 18.72, mean 18.64 tok/s | GPU ms/step: best 52.76, median 53.15, wall best 52.99 | prefill median of 5: 1056.7 ms = 484.5 tok/s | per run: prefill 483.8 ± 2.7 tok/s of 5, decode 18.64 ± 0.00 tok/s of 1 (18.64)
+process wall 12.4 s
+=== L8 residency=0 round 2 load { 3.11 4.96 6.51 }
+prefill 512 tok: best 668 ms = 766.4 tok/s | decode: best 27.81, median 27.67, mean 27.54 tok/s | GPU ms/step: best 35.70, median 35.88, wall best 35.96 | prefill median of 5: 707.0 ms = 724.2 tok/s | per run: prefill 733.9 ± 21.8 tok/s of 5, decode 27.54 ± 0.00 tok/s of 1 (27.54)
+process wall 13.6 s
+=== L8 residency=1 round 2 load { 2.62 4.77 6.41 }
+prefill 512 tok: best 700 ms = 731.8 tok/s | decode: best 27.92, median 27.77, mean 27.70 tok/s | GPU ms/step: best 35.61, median 35.78, wall best 35.81 | prefill median of 5: 717.7 ms = 713.3 tok/s | per run: prefill 713.9 ± 10.8 tok/s of 5, decode 27.70 ± 0.00 tok/s of 1 (27.70)
+process wall 8.4 s
+=== G12 residency=1 round 3 load { 2.41 4.69 6.37 }
+prefill 512 tok: best 928 ms = 551.9 tok/s | decode: best 18.90, median 18.78, mean 18.75 tok/s | GPU ms/step: best 52.66, median 52.92, wall best 52.92 | prefill median of 5: 980.9 ms = 521.9 tok/s | per run: prefill 526.3 ± 15.5 tok/s of 5, decode 18.75 ± 0.00 tok/s of 1 (18.75)
+process wall 14.7 s
+=== G12 residency=0 round 3 load { 2.65 4.63 6.33 }
+prefill 512 tok: best 963 ms = 531.7 tok/s | decode: best 18.87, median 18.74, mean 18.66 tok/s | GPU ms/step: best 52.71, median 53.03, wall best 53.00 | prefill median of 5: 999.4 ms = 512.3 tok/s | per run: prefill 516.3 ± 9.7 tok/s of 5, decode 18.66 ± 0.00 tok/s of 1 (18.66)
+process wall 11.7 s
+=== L8 residency=1 round 3 load { 2.32 4.50 6.26 }
+prefill 512 tok: best 654 ms = 782.4 tok/s | decode: best 27.89, median 27.72, mean 27.61 tok/s | GPU ms/step: best 35.65, median 35.83, wall best 35.86 | prefill median of 5: 669.5 ms = 764.8 tok/s | per run: prefill 762.7 ± 17.6 tok/s of 5, decode 27.61 ± 0.00 tok/s of 1 (27.61)
+process wall 13.8 s
+=== L8 residency=0 round 3 load { 2.17 4.36 6.18 }
+prefill 512 tok: best 688 ms = 744.6 tok/s | decode: best 27.90, median 27.77, mean 27.73 tok/s | GPU ms/step: best 35.60, median 35.74, wall best 35.85 | prefill median of 5: 710.6 ms = 720.5 tok/s | per run: prefill 725.7 ± 12.5 tok/s of 5, decode 27.73 ± 0.00 tok/s of 1 (27.73)
+process wall 8.3 s

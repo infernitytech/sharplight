@@ -7,6 +7,8 @@
  * SHARPLIGHT_SMOKE_SMAPS=<prefix> writes the process memory at each step (Linux: /proc/self/smaps; macOS: footprint parts, malloc zones,
  * dirty pages per VM region tag, #809), SHARPLIGHT_SMOKE_SETTLE_MS=<ms> measures the unloaded process again after that long (Metal frees
  * an unloaded model's GPU memory asynchronously, within a few seconds).
+ * SHARPLIGHT_SMOKE_SPEECH_MODEL=<speech GGUF> with SHARPLIGHT_SMOKE_SPEECH_WAV=<recording> also runs live transcriptions (#959) on
+ * SHARPLIGHT_SMOKE_SPEECH_DEVICE (default auto).
  */
 #if defined(__APPLE__)
 #define _DARWIN_C_SOURCE
@@ -839,6 +841,256 @@ static void check_model(sharplight_engine *engine, const char *path, const char 
     /* The engine's destruction unloads and destroys it. */
 }
 
+/* ---- Live transcription (#959) ---------------------------------------------------------------------------------------------- */
+
+/* A WAV file (PCM 16-bit or float 32-bit, any rate and channels) as interleaved floats. */
+typedef struct wav {
+    float *samples;
+    size_t frames;
+    uint32_t sample_rate;
+    uint32_t channels;
+} wav;
+
+static uint32_t le32(const unsigned char *p) { return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24; }
+static uint16_t le16(const unsigned char *p) { return (uint16_t)(p[0] | p[1] << 8); }
+
+static wav read_wav(const char *path) {
+    FILE *file = fopen(path, "rb");
+    CHECK(file != NULL);
+    CHECK(fseek(file, 0, SEEK_END) == 0);
+    long size = ftell(file);
+    CHECK(size > 44 && fseek(file, 0, SEEK_SET) == 0);
+    unsigned char *bytes = malloc((size_t)size);
+    CHECK(bytes != NULL && fread(bytes, 1, (size_t)size, file) == (size_t)size);
+    fclose(file);
+    CHECK(memcmp(bytes, "RIFF", 4) == 0 && memcmp(bytes + 8, "WAVE", 4) == 0);
+    wav result = {NULL, 0, 0, 0};
+    uint16_t format = 0, bits = 0;
+    for (size_t at = 12; at + 8 <= (size_t)size;) {
+        uint32_t length = le32(bytes + at + 4);
+        const unsigned char *body = bytes + at + 8;
+        CHECK(at + 8 + length <= (size_t)size);
+        if (memcmp(bytes + at, "fmt ", 4) == 0) {
+            format = le16(body);
+            result.channels = le16(body + 2);
+            result.sample_rate = le32(body + 4);
+            bits = le16(body + 14);
+            if (format == 0xfffe) {
+                format = le16(body + 24); /* WAVE_FORMAT_EXTENSIBLE: the subformat */
+            }
+        } else if (memcmp(bytes + at, "data", 4) == 0) {
+            CHECK(result.channels > 0 && ((format == 1 && bits == 16) || (format == 3 && bits == 32)));
+            size_t count = length / (bits / 8);
+            result.frames = count / result.channels;
+            result.samples = malloc(count * sizeof(float));
+            CHECK(result.samples != NULL);
+            for (size_t i = 0; i < count; i++) {
+                if (format == 1) {
+                    result.samples[i] = (float)(int16_t)le16(body + 2 * i) / 32768.0f;
+                } else {
+                    uint32_t raw = le32(body + 4 * i);
+                    memcpy(&result.samples[i], &raw, sizeof(float));
+                }
+            }
+        }
+        at += 8 + length + (length & 1);
+    }
+    free(bytes);
+    CHECK(result.samples != NULL);
+    return result;
+}
+
+typedef struct transcript_log {
+    char finals[8192];
+    int partials;
+    int updates;
+    atomic_int pushed_done;
+    int finals_before_end; /* final updates while audio was still being pushed */
+    sharplight_live_transcription *live; /* for the push the callback must not make */
+    atomic_int reentry_status;
+    sharplight_cancellation *cancel_after_first; /* cancelled at the first update, from the callback */
+} transcript_log;
+
+static void SHARPLIGHT_CALL on_transcript(void *user_data, const sharplight_transcript_update *update) {
+    transcript_log *log = user_data;
+    CHECK(update->struct_size >= sizeof(sharplight_transcript_update));
+    CHECK(update->kind == SHARPLIGHT_TRANSCRIPT_PARTIAL || update->kind == SHARPLIGHT_TRANSCRIPT_FINAL);
+    CHECK(update->text != NULL);
+    CHECK(update->end_ms >= update->start_ms && update->start_ms >= 0 && update->received_ms >= 0);
+    log->updates++;
+    if (update->kind == SHARPLIGHT_TRANSCRIPT_FINAL) {
+        CHECK(strlen(log->finals) + strlen(update->text) < sizeof(log->finals));
+        strcat(log->finals, update->text);
+        log->finals_before_end += !atomic_load(&log->pushed_done);
+        printf("  final [%.0f-%.0f ms, received %.0f%s%s]: %s\n", update->start_ms, update->end_ms, update->received_ms,
+               update->language ? ", " : "", update->language ? update->language : "", update->text);
+    } else {
+        log->partials++;
+        printf("  partial [%.0f-%.0f ms]: %s\n", update->start_ms, update->end_ms, update->text);
+    }
+    if (log->live != NULL) {
+        float silence[16] = {0};
+        atomic_store(&log->reentry_status, sharplight_transcription_live_push(log->live, silence, 16, 16000, 1, NULL));
+        log->live = NULL;
+    }
+    if (log->cancel_after_first != NULL) {
+        CHECK(sharplight_cancellation_cancel(log->cancel_after_first, NULL) == SHARPLIGHT_OK);
+    }
+}
+
+/* Pushes the recording in pieces of `piece_ms`, sleeping `pace` times the piece's duration after each (0 = as fast as possible). */
+static void push_wav(sharplight_live_transcription *live, const wav *audio, unsigned piece_ms, double pace) {
+    char *error;
+    size_t piece = (size_t)audio->sample_rate * piece_ms / 1000;
+    double slowest = 0;
+    for (size_t at = 0; at < audio->frames; at += piece) {
+        size_t frames = audio->frames - at < piece ? audio->frames - at : piece;
+        double started = now_ms();
+        EXPECT(sharplight_transcription_live_push(live, audio->samples + at * audio->channels, frames, audio->sample_rate, audio->channels, &error),
+               SHARPLIGHT_OK);
+        slowest = now_ms() - started > slowest ? now_ms() - started : slowest;
+        if (pace > 0) {
+            sleep_ms((unsigned)(piece_ms * pace));
+        }
+    }
+    printf("pushed %zu frames in pieces of %u ms, the slowest push took %.2f ms\n", audio->frames, piece_ms, slowest);
+}
+
+/* Arguments and states that need no speech model: an unknown task, a model that is not loaded, missing options, NULL handles. */
+static void check_live_arguments(sharplight_engine *engine, const char *header) {
+    sharplight_model_options options = SHARPLIGHT_MODEL_OPTIONS_INIT;
+    sharplight_model *model = (sharplight_model *)1;
+    sharplight_live_transcription *live = (sharplight_live_transcription *)1;
+    char *error;
+    options.path = header;
+    options.task = "image-generation";
+    EXPECT(sharplight_model_create(engine, &options, &model, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    CHECK(model == NULL);
+    options.task = "speech-recognition";
+    EXPECT(sharplight_model_create(engine, &options, &model, &error), SHARPLIGHT_OK);
+    transcript_log log;
+    memset(&log, 0, sizeof(log));
+    sharplight_live_transcription_options live_options = SHARPLIGHT_LIVE_TRANSCRIPTION_OPTIONS_INIT;
+    live_options.on_update = on_transcript;
+    live_options.user_data = &log;
+    EXPECT(sharplight_transcription_live_start(model, &live_options, &live, &error), SHARPLIGHT_ERROR_INVALID_STATE); /* not loaded */
+    CHECK(live == NULL);
+    EXPECT(sharplight_transcription_live_start(model, NULL, &live, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    EXPECT(sharplight_transcription_live_start(model, &live_options, NULL, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    live_options.on_update = NULL;
+    EXPECT(sharplight_transcription_live_start(model, &live_options, &live, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    live_options.on_update = on_transcript;
+    live_options.flags = 0x80;
+    EXPECT(sharplight_transcription_live_start(model, &live_options, &live, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    live_options.flags = 0;
+    live_options.update_interval_ms = 5;
+    EXPECT(sharplight_transcription_live_start(model, &live_options, &live, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    live_options.update_interval_ms = 0;
+    EXPECT(sharplight_model_destroy(model, &error), SHARPLIGHT_OK);
+    float samples[4] = {0};
+    EXPECT(sharplight_transcription_live_push(NULL, samples, 4, 16000, 1, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    EXPECT(sharplight_transcription_live_push(NULL, samples, 4, 0, 1, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    EXPECT(sharplight_transcription_live_finish(NULL, &error), SHARPLIGHT_OK);
+}
+
+/* Left running when the engine is destroyed: its handle must be stale afterwards. */
+static sharplight_live_transcription *abandoned_live;
+
+/*
+ * A speech recognition model (SHARPLIGHT_SMOKE_SPEECH_MODEL, a GGUF of transcribe.cpp / whisper.cpp) transcribes a recording
+ * (SHARPLIGHT_SMOKE_SPEECH_WAV) pushed live; SHARPLIGHT_SMOKE_SPEECH_EXPECT is a word the transcript must contain,
+ * SHARPLIGHT_SMOKE_SPEECH_PACE=<x> sleeps x times each piece's duration (1 = real time).
+ */
+static void check_live_transcription(sharplight_engine *engine, const char *path, const char *wav_path, const char *device) {
+    char *error;
+    wav audio = read_wav(wav_path);
+    printf("live transcription: %s, %s (%.1f s, %u Hz, %u channels)\n", path, wav_path, (double)audio.frames / audio.sample_rate,
+           audio.sample_rate, audio.channels);
+    sharplight_model_options options = SHARPLIGHT_MODEL_OPTIONS_INIT;
+    options.path = path;
+    options.device = device;
+    options.task = "speech-recognition";
+    sharplight_model *model;
+    EXPECT(sharplight_model_create(engine, &options, &model, &error), SHARPLIGHT_OK);
+    double started = now_ms();
+    EXPECT(sharplight_model_load(model, NULL, &error), SHARPLIGHT_OK);
+    printf("speech model loaded in %.0f ms\n", now_ms() - started);
+
+    /* A speech model answers no chat. */
+    sharplight_chat_message hello = {"user", "hello"};
+    sharplight_chat_request request = SHARPLIGHT_CHAT_REQUEST_INIT;
+    request.messages = &hello;
+    request.message_count = 1;
+    sharplight_chat_result *result;
+    EXPECT(sharplight_model_chat(model, &request, &result, &error), SHARPLIGHT_ERROR_MODEL_UNSUPPORTED);
+
+    /* The whole recording, in pieces of 100 ms. */
+    transcript_log log;
+    memset(&log, 0, sizeof(log));
+    sharplight_live_transcription_options live_options = SHARPLIGHT_LIVE_TRANSCRIPTION_OPTIONS_INIT;
+    live_options.on_update = on_transcript;
+    live_options.user_data = &log;
+    live_options.update_interval_ms = 1000;
+    sharplight_live_transcription *live, *second;
+    EXPECT(sharplight_transcription_live_start(model, &live_options, &live, &error), SHARPLIGHT_OK);
+    log.live = live;
+    EXPECT(sharplight_transcription_live_start(model, &live_options, &second, &error), SHARPLIGHT_ERROR_INVALID_STATE); /* one at a time */
+    const char *pace = getenv("SHARPLIGHT_SMOKE_SPEECH_PACE");
+    started = now_ms();
+    push_wav(live, &audio, 100, pace ? atof(pace) : 0);
+    atomic_store(&log.pushed_done, 1);
+    double pushed = now_ms();
+    EXPECT(sharplight_transcription_live_finish(live, &error), SHARPLIGHT_OK);
+    printf("live transcription: %d updates (%d partial), %d final before the input ended; pushed in %.0f ms, finished %.0f ms later\n",
+           log.updates, log.partials, log.finals_before_end, pushed - started, now_ms() - pushed);
+    printf("transcript: %s\n", log.finals);
+    CHECK(log.updates > 0 && log.finals[0] != 0);
+    CHECK(atomic_load(&log.reentry_status) == SHARPLIGHT_ERROR_INVALID_STATE); /* no push from the callback */
+    if (getenv("SHARPLIGHT_SMOKE_SPEECH_EXPECT") != NULL) {
+        CHECK(strstr(log.finals, getenv("SHARPLIGHT_SMOKE_SPEECH_EXPECT")) != NULL);
+    }
+    float silence[160] = {0};
+    EXPECT(sharplight_transcription_live_push(live, silence, 160, 16000, 1, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT); /* stale */
+    EXPECT(sharplight_transcription_live_finish(live, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+
+    /* Only final updates; the input ends at once (no audio at all). */
+    memset(&log, 0, sizeof(log));
+    live_options.flags = SHARPLIGHT_LIVE_NO_PARTIALS;
+    EXPECT(sharplight_transcription_live_start(model, &live_options, &live, &error), SHARPLIGHT_OK);
+    EXPECT(sharplight_transcription_live_finish(live, &error), SHARPLIGHT_OK);
+    CHECK(log.partials == 0 && log.finals[0] == 0);
+    live_options.flags = 0;
+
+    /* Cancelled from the callback at the first update: the next push or the finish says so. */
+    memset(&log, 0, sizeof(log));
+    EXPECT(sharplight_cancellation_create(&log.cancel_after_first, &error), SHARPLIGHT_OK);
+    live_options.cancellation = log.cancel_after_first;
+    EXPECT(sharplight_transcription_live_start(model, &live_options, &live, &error), SHARPLIGHT_OK);
+    push_wav(live, &audio, 500, 0);
+    EXPECT(sharplight_transcription_live_finish(live, &error), log.updates > 0 ? SHARPLIGHT_ERROR_CANCELLED : SHARPLIGHT_OK);
+    printf("cancelled after %d update(s)\n", log.updates);
+    EXPECT(sharplight_cancellation_destroy(log.cancel_after_first, &error), SHARPLIGHT_OK);
+    live_options.cancellation = NULL;
+
+    /* Unloading stops it after the drain time; the model can run another one after loading again. */
+    memset(&log, 0, sizeof(log));
+    EXPECT(sharplight_transcription_live_start(model, &live_options, &live, &error), SHARPLIGHT_OK);
+    push_wav(live, &audio, 1000, 0);
+    EXPECT(sharplight_model_unload(model, 100, &error), SHARPLIGHT_OK);
+    expect_state(model, SHARPLIGHT_MODEL_UNLOADED);
+    EXPECT(sharplight_transcription_live_push(live, silence, 160, 16000, 1, &error), SHARPLIGHT_ERROR_INVALID_STATE);
+    EXPECT(sharplight_transcription_live_finish(live, &error), SHARPLIGHT_ERROR_INVALID_STATE);
+    EXPECT(sharplight_model_load(model, NULL, &error), SHARPLIGHT_OK);
+
+    /* Left running: the engine's destruction ends it. */
+    static transcript_log abandoned;
+    memset(&abandoned, 0, sizeof(abandoned));
+    live_options.user_data = &abandoned;
+    EXPECT(sharplight_transcription_live_start(model, &live_options, &abandoned_live, &error), SHARPLIGHT_OK);
+    push_wav(abandoned_live, &audio, 1000, 0);
+    free(audio.samples);
+}
+
 #if defined(_WIN32)
 /* The arguments as UTF-8 (main's are in the ANSI code page): the C API takes UTF-8 paths on every system. */
 static char **utf8_arguments(int *argc) {
@@ -907,6 +1159,8 @@ int main(int argc, char **argv) {
     newer.options.struct_size = sizeof(newer);
     newer.options.providers = cpu;
     newer.options.provider_count = 1;
+    /* No callback: Information lines go to stderr, which run.sh keeps for driver messages (Android's "No kernel compiler", #851). */
+    newer.options.log_level = SHARPLIGHT_LOG_WARNING;
     sharplight_engine *engine;
     char *error;
     newer.future = 1;
@@ -967,8 +1221,13 @@ int main(int argc, char **argv) {
     }
 
     check_plan_fit(engine, argv[2], argv[0]);
+    check_live_arguments(engine, argv[2]);
     if (argc >= 4) {
         check_model(engine, argv[3], argc == 5 ? argv[4] : NULL);
+    }
+    if (getenv("SHARPLIGHT_SMOKE_SPEECH_MODEL") != NULL && getenv("SHARPLIGHT_SMOKE_SPEECH_WAV") != NULL) {
+        check_live_transcription(engine, getenv("SHARPLIGHT_SMOKE_SPEECH_MODEL"), getenv("SHARPLIGHT_SMOKE_SPEECH_WAV"),
+                                 getenv("SHARPLIGHT_SMOKE_SPEECH_DEVICE"));
     }
 
     CHECK(atomic_load(&messages) > 0);
@@ -983,6 +1242,11 @@ int main(int argc, char **argv) {
     CHECK(restart == NULL);
     EXPECT(sharplight_engine_destroy(engine, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
     EXPECT(sharplight_engine_destroy(NULL, &error), SHARPLIGHT_OK);
+    if (abandoned_live != NULL) {
+        float silence[160] = {0};
+        EXPECT(sharplight_transcription_live_push(abandoned_live, silence, 160, 16000, 1, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+        EXPECT(sharplight_transcription_live_finish(abandoned_live, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
+    }
     printf("smoke test passed\n");
     return 0;
 }

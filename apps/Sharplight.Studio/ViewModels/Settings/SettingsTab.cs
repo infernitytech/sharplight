@@ -1,6 +1,6 @@
 namespace Sharplight.Studio.ViewModels.Settings;
 
-/// <summary>The tabs of the settings page, in display order (the value is the tab index).</summary>
+/// <summary>The tabs of the settings page, in display order (the value is the tab index; the selection is stored by name).</summary>
 internal enum SettingsTab
 {
     /// <summary>Appearance, audio devices and new chat defaults.</summary>
@@ -15,9 +15,12 @@ internal enum SettingsTab
     /// <summary>Load defaults, residency and engine features.</summary>
     Engine = 3,
 
+    /// <summary>Command-line coding agents (Claude Code, Codex CLI, OpenCode) pointed at the server.</summary>
+    CodingTools = 4,
+
     /// <summary>Version, channel and update checks.</summary>
-    Updates = 4,
+    Updates = 5,
 
     /// <summary>Statistics data and the about text.</summary>
-    DataAndAbout = 5,
+    DataAndAbout = 6,
 }

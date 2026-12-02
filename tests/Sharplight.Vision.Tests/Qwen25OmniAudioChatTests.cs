@@ -14,29 +14,40 @@ namespace Sharplight.Vision.Tests;
 /// <c>~/models/hf/tiny-random-qwen2_5-omni</c> with <c>reference/</c> (<c>make-tiny</c> from Qwen/Qwen2.5-Omni-3B's files; artifact
 /// <c>models/tiny-random-qwen2_5-omni-issue-869.tar.gz</c>): an 11-s clip, a 44-s clip (three tower passes), a 2.3-s clip ending in a part-filled chunk,
 /// and an image + audio turn. The real 3B release (<c>SHARPLIGHT_QWEN25_OMNI_DIR</c>, default <c>~/models/hf/Qwen2.5-Omni-3B</c>) with
-/// <c>sharplight-reference/</c> (artifact <c>refs/qwen25-omni-3b-refs-issue-869.tar.gz</c>).
+/// <c>sharplight-reference/</c> (artifact <c>refs/qwen25-omni-3b-refs-issue-869.tar.gz</c>) and the 7B release (#965;
+/// <c>SHARPLIGHT_QWEN25_OMNI_7B_DIR</c>, default <c>~/models/hf/Qwen2.5-Omni-7B</c>, artifact <c>refs/qwen25-omni-7b-refs-issue-965.tar.gz</c>).
 /// </summary>
 public class Qwen25OmniAudioChatTests
 {
     private static readonly string Home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
     private static readonly string TinyDir = Path.Combine(Home, "models/hf/tiny-random-qwen2_5-omni");
-    private static readonly string RealDir = Environment.GetEnvironmentVariable("SHARPLIGHT_QWEN25_OMNI_DIR") ?? Path.Combine(Home, "models/hf/Qwen2.5-Omni-3B");
+    private static readonly string Real3BDir = Environment.GetEnvironmentVariable("SHARPLIGHT_QWEN25_OMNI_DIR") ?? Path.Combine(Home, "models/hf/Qwen2.5-Omni-3B");
+    private static readonly string Real7BDir = Environment.GetEnvironmentVariable("SHARPLIGHT_QWEN25_OMNI_7B_DIR") ?? Path.Combine(Home, "models/hf/Qwen2.5-Omni-7B");
 
-    /// <summary>Where the reference of a case lives: (model folder, reference folder).</summary>
-    private static (string Model, string References) Paths(bool real) => real ? (RealDir, Path.Combine(RealDir, "sharplight-reference")) : (TinyDir, Path.Combine(TinyDir, "reference"));
+    /// <summary>Where the reference of a case lives: (model folder, reference folder) of <c>tiny</c>, <c>3B</c> or <c>7B</c>.</summary>
+    private static (string Model, string References) Paths(string size) => size switch
+    {
+        "tiny" => (TinyDir, Path.Combine(TinyDir, "reference")),
+        "3B" => (Real3BDir, Path.Combine(Real3BDir, "sharplight-reference")),
+        "7B" => (Real7BDir, Path.Combine(Real7BDir, "sharplight-reference")),
+        _ => throw new ArgumentOutOfRangeException(nameof(size)),
+    };
 
     [Theory]
-    [InlineData(false, "audio")]
-    [InlineData(false, "long")]
-    [InlineData(false, "short")]
-    [InlineData(false, "image_audio")]
-    [InlineData(true, "jfk")]
-    [InlineData(true, "jfk_long")]
-    public async Task Chat_with_audio_matches_transformers(bool real, string name)
+    [InlineData("tiny", "audio")]
+    [InlineData("tiny", "long")]
+    [InlineData("tiny", "short")]
+    [InlineData("tiny", "image_audio")]
+    [InlineData("3B", "jfk")]
+    [InlineData("3B", "jfk_long")]
+    [InlineData("7B", "jfk")]
+    [InlineData("7B", "jfk_long")]
+    public async Task Chat_with_audio_matches_transformers(string size, string name)
     {
-        var (dir, refs) = Paths(real);
+        bool real = size != "tiny";
+        var (dir, refs) = Paths(size);
         string json = Path.Combine(refs, name + ".json");
-        Assert.SkipUnless(File.Exists(json) && File.Exists(Path.Combine(dir, "config.json")), $"Qwen2.5-Omni {(real ? "3B" : "tiny")} checkpoint or reference '{name}' not available");
+        Assert.SkipUnless(File.Exists(json) && File.Exists(Path.Combine(dir, "config.json")), $"Qwen2.5-Omni {size} checkpoint or reference '{name}' not available");
         var ct = TestContext.Current.CancellationToken;
         var reference = JsonDocument.Parse(File.ReadAllText(json)).RootElement;
         int[] Ints(JsonElement e) => [.. e.EnumerateArray().Select(x => x.GetInt32())];
@@ -122,7 +133,7 @@ public class Qwen25OmniAudioChatTests
         }
 
         double relRms = Math.Sqrt(err / norm);
-        Console.Error.WriteLine($"Qwen2.5-Omni {(real ? "3B" : "tiny")} {name}: audio rows {audioMedia.Content.Rows}, relative RMS {relRms:G3}");
+        Console.Error.WriteLine($"Qwen2.5-Omni {size} {name}: audio rows {audioMedia.Content.Rows}, relative RMS {relRms:G3}");
         Assert.True(relRms < (real ? 2e-4 : 1e-5), $"audio rows relative RMS {relRms}");
 
         // Greedy ids with each step's top-5 log-probabilities.

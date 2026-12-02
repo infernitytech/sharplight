@@ -29,6 +29,9 @@ internal sealed class NativeModel(nint engine, string name, HostedModelOptions o
     /// <summary>Why the last load failed, until the next load starts.</summary>
     public string? LastError { get; set; }
 
+    /// <summary>The live transcription running on it (#959), set and cleared by <see cref="NativeLiveTranscription"/> only.</summary>
+    public NativeLiveTranscription? Live;
+
     /// <summary>Where it was loaded last.</summary>
     public string? LastDevice { get; set; }
 }

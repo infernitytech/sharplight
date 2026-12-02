@@ -14,6 +14,9 @@ reference_logits.json):
                          route scale 2.5) and softcapped SwiGLU (caps 1.5 and 2), the loop over layers 2-5 run 3 times with message gates,
                          final logit softcap 10 and the unpadded vocabulary of 1000 tokens.
 
+  tiny-random-inkling2-wide   (variant wide, #918) the loop model at hidden size 192: wide enough for llama.cpp's Inkling 2 DSpark drafter graph
+                         (its rnn_hidden Markov head needs a hidden size of at least 130); mk_tiny_inkling2_dspark.py adds the drafter.
+
   tiny-random-inkling2-small   (variant small) Inkling-2-Small (transformers' inkling2, model_type inkling2): the same blocks without the
                          loop (8 layer passes).
 
@@ -29,7 +32,7 @@ reference_logits.json):
 The reference is transformers 5.24's Inkling2LoopForCausalLM (Inkling2ForCausalLM for small; eager attention, float32) loaded from the saved
 checkpoint through transformers' conversion mapping (it agrees with the model it was saved from up to float rounding).
 
-    python mk_tiny_inkling2.py <models/hf directory> [seed] [loop|small|small-vl]
+    python mk_tiny_inkling2.py <models/hf directory> [seed] [loop|wide|small|small-vl]   (wide: seed 3, the largest margin among 1-8)
 
 The vision-language checkpoint, its image reference and its GGUF files (seed 2, the default of small-vl, has the largest greedy margin among 1-8):
 
@@ -51,10 +54,12 @@ root = os.path.expanduser(sys.argv[1])
 VARIANT = sys.argv[3] if len(sys.argv) > 3 else "loop"
 VL = VARIANT == "small-vl"
 SMALL = VARIANT in ("small", "small-vl")
+WIDE = VARIANT == "wide"
+HIDDEN = 192 if WIDE else 64
 IMAGE_TOKEN, IMAGE_TOKEN_ID = "<|unused_200054|>", 999
 # The seeds with the largest greedy margin among 1-8.
 SEED = int(sys.argv[2]) if len(sys.argv) > 2 else (2 if VL else 3 if SMALL else 8)
-out = os.path.join(root, "tiny-random-inkling2-small-vl" if VL else "tiny-random-inkling2-small" if SMALL else "tiny-random-inkling2")
+out = os.path.join(root, "tiny-random-inkling2-small-vl" if VL else "tiny-random-inkling2-small" if SMALL else "tiny-random-inkling2-wide" if WIDE else "tiny-random-inkling2")
 tokenizer_dir = os.path.join(root, "tiny-random-GPTNeoXForCausalLM")
 PROMPT = "The capital of France is a city that, in the year 1900 and beyond, was known for many things such as art"
 NEW_TOKENS = 24
@@ -63,7 +68,7 @@ SLIDING = [i % 2 == 0 for i in range(LAYERS)]
 
 # The release's keys (intermediate_size is the experts' width, loop_config the loop).
 text = dict(
-    model_type="inkling2_loop_text", vocab_size=1024, unpadded_vocab_size=1000, hidden_size=64, num_hidden_layers=LAYERS, num_attention_heads=4,
+    model_type="inkling2_loop_text", vocab_size=1024, unpadded_vocab_size=1000, hidden_size=HIDDEN, num_hidden_layers=LAYERS, num_attention_heads=4,
     num_key_value_heads=2, head_dim=16, swa_num_attention_heads=4, swa_num_key_value_heads=1, swa_head_dim=16, sliding_window_size=8, d_rel=4,
     rel_extent=16, log_scaling_n_floor=8, log_scaling_alpha=0.3, rms_norm_eps=1e-6, use_value_norm_no_gamma=True, qk_l2_clip_threshold=2.0,
     rel_l2_clip_threshold=1.0, local_layer_ids=[i for i in range(LAYERS) if SLIDING[i]],
@@ -120,7 +125,8 @@ with torch.no_grad():
     # Damped so that the layer passes (20 with the loop) do not amplify rounding chaotically (batched decoding rounds differently from single sequences).
     for n, p in model.named_parameters():
         if not (n.endswith("norm.weight") or n.endswith(".scale")) and "vision_tower" not in n:
-            p.mul_(0.6)
+            # The wide variant keeps the activations of width 64 (products sum 3x as many terms).
+            p.mul_(0.6 * (64 / HIDDEN) ** 0.5)
     if VL:
         # The vision tower is drawn after the text weights (the text draws are those of the same seed in the other variants' order).
         for n, p in model.model.vision_tower.named_parameters():
@@ -165,7 +171,7 @@ if VL:
 # The vision tower is not part of the tiny model; its config only has to agree with the text width.
 published = dict(architectures=["Inkling2ForConditionalGeneration" if SMALL else "Inkling2LoopForConditionalGeneration"],
                  model_type="inkling2" if SMALL else "inkling2_loop", eos_token_id=0, text_config=text,
-                 vision_config=vision if VL else dict(model_type="inkling2_vision", text_hidden_size=64), torch_dtype="float32")
+                 vision_config=vision if VL else dict(model_type="inkling2_vision", text_hidden_size=HIDDEN), torch_dtype="float32")
 if VL:
     published["image_token_id"] = IMAGE_TOKEN_ID
 json.dump(published, open(os.path.join(out, "config.json"), "w"), indent=2)

@@ -102,6 +102,33 @@ public sealed class AudioApiTests : IAsyncLifetime
         Assert.Equal(HttpStatusCode.BadRequest, badFormat.StatusCode);
     }
 
+    [Fact]
+    public async Task StreamTrue_SendsTextDeltasPerSegmentThenDone()
+    {
+        var response = await Post("/v1/audio/transcriptions", ("model", "whisper-1"), ("stream", "true"), ("timestamp_granularities[]", "word"));
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal("text/event-stream", response.Content.Headers.ContentType!.MediaType);
+        string body = await response.Content.ReadAsStringAsync();
+        var events = body.Split("\n\n", StringSplitOptions.RemoveEmptyEntries)
+            .Select(e => JsonDocument.Parse(Assert.Single(e.Split('\n'), l => l.StartsWith("data: ", StringComparison.Ordinal))["data: ".Length..]).RootElement)
+            .ToList();
+        Assert.Equal(["transcript.text.delta", "transcript.text.delta", "transcript.text.done"], events.Select(e => e.GetProperty("type").GetString()));
+        Assert.Equal("Hello", events[0].GetProperty("delta").GetString());
+        Assert.Equal(" world.", events[1].GetProperty("delta").GetString());
+        Assert.Equal(0.5, events[1].GetProperty("start").GetDouble(), 3);
+        Assert.Equal(1.0, events[1].GetProperty("end").GetDouble(), 3);
+        Assert.Equal("Hello", events[0].GetProperty("words")[0].GetProperty("word").GetString());
+        Assert.Equal("Hello world.", events[2].GetProperty("text").GetString());
+        Assert.Equal(TimestampGranularity.Word, _recognizer.LastOptions!.Timestamps);
+
+        var plain = await Post("/v1/audio/transcriptions", ("stream", "false"));
+        Assert.Equal("application/json", plain.Content.Headers.ContentType!.MediaType);
+        var srt = await Post("/v1/audio/transcriptions", ("stream", "true"), ("response_format", "srt"));
+        Assert.Equal(HttpStatusCode.BadRequest, srt.StatusCode);
+        var invalid = await Post("/v1/audio/transcriptions", ("stream", "yes"));
+        Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
+    }
+
     private async Task<HttpResponseMessage> Post(string path, params (string Name, string Value)[] fields)
     {
         var wav = new MemoryStream();

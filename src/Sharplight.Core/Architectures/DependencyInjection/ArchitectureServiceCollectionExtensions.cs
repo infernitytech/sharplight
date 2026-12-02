@@ -107,6 +107,8 @@ public static class ArchitectureServiceCollectionExtensions
                 .AddTaskClientFactory<XttsSynthesizerFactory>()
                 .AddModelAdapter<CosyVoiceAdapter>()
                 .AddTaskClientFactory<CosyVoiceSynthesizerFactory>()
+                .AddModelAdapter<MiniCpmoToken2WavAdapter>()
+                .AddTaskClientFactory<MiniCpmoToken2WavFactory>()
                 .AddAuxiliaryArchitecture(SnacParameters.Architecture, AuxiliaryRoles.Vocoder)
                 .AddModelAdapter<LatentDiffusionAdapter>()
                 .AddModelAdapter<FluxAdapter>()
