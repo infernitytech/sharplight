@@ -22,10 +22,16 @@ public sealed class SharplightChatClientOptions
     public bool EnableThinking { get; set; }
     /// <summary>Overrides the model name reported in responses (defaults to the model definition's name).</summary>
     public string? ModelName { get; set; }
-    /// <summary>Text that opens a tool call in the model output (the model's tool-call tag).</summary>
-    public string ToolCallStart { get; set; } = "<tool_call>";
+    internal const string DefaultToolCallStart = "<tool_call>";
+    internal const string DefaultToolCallEnd = "</tool_call>";
+
+    /// <summary>
+    /// Text that opens a tool call in the model output (the model's tool-call tag). While both markers keep their defaults, a Gemma 4 chat
+    /// template switches the client to <c>&lt;|tool_call&gt;</c> / <c>&lt;tool_call|&gt;</c> and <see cref="Gemma4ToolCallParser"/>.
+    /// </summary>
+    public string ToolCallStart { get; set; } = DefaultToolCallStart;
     /// <summary>Text that closes a tool call in the model output.</summary>
-    public string ToolCallEnd { get; set; } = "</tool_call>";
+    public string ToolCallEnd { get; set; } = DefaultToolCallEnd;
     /// <summary>Parsers tried in order on the text of each tool call block; the first that recognizes the block wins. Defaults: Hermes/Qwen3 JSON and Qwen3.5 / Qwen3-Coder XML.</summary>
     public IList<IToolCallParser> ToolCallParsers { get; set; } = [new JsonToolCallParser(), new XmlToolCallParser()];
     /// <summary>Decodes image bytes (PNG/JPEG/...) to RGB. Default uses StbImageSharp.</summary>

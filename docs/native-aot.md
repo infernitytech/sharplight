@@ -121,7 +121,10 @@ loads on armv8.0 cores without them (Cortex-A53 / A72, e.g. a Raspberry Pi 4), w
 measurable; a higher baseline would only cost those CPUs. `Sharplight.Cpu.targets` therefore sets nothing for `*-arm64` (osx-arm64 is
 `apple-m1` anyway). The CPU kernels use no SVE (it is not optimistic either). macos.yml's `linux-arm64` job checks this on the Neoverse N2
 runner: it publishes the CLI with the default and with `armv8.2-a,dotprod`, fails when the default build does not run `neondot`, and times
-`--cpu --bench 128` of both against the JIT (`bench/arm64/aot_isa_bench.sh`, "aot-isa <model>" notices).
+`--cpu --bench 128` of both against the JIT (`bench/arm64/aot_isa_bench.sh`, "aot-isa <model>" notices). The first main run
+(46820010803, f9296083) stopped at the second publish: MSBuild splits `-p:` values at commas (MSB1006 "Property is not valid.
+Switch: dotprod"), so the script passes `-p:IlcInstructionSet=armv8.2-a%2Cdotprod`; the numbers of the fixed step are still to come
+(#828).
 
 The Sharplight.Cpu package (`buildTransitive/Sharplight.Cpu.targets`; `Directory.Build.targets` imports it for the projects of this
 repository) therefore sets `IlcInstructionSet=x86-64-v3` for NativeAOT applications on linux and windows x64 that don't set it, the
@@ -181,7 +184,24 @@ other jobs on the machine (load ~12), best of 5 prefill runs (median in brackets
 
 That is the v4 vs v3 gap of #633 (~2690 vs ~1770). `serve` started as `sharplight` runs as pid N with `/proc/N/exe` =
 `sharplight-avx512`, and SIGINT to that pid shuts it down with exit code 0. The second ILC run made a clean native publish 68 s
-instead of 36 s on that machine. The Windows path (child process) is not yet run on a Windows host.
+instead of 36 s on that machine.
+
+CI (#750): `cli.sh` prints `aot-check: CPU kernels x86-64-v3 build …, x86-64-v4 build …, sharplight runs … (N/5 AVX-512 sets in
+/proc/cpuinfo)` and `aot-check: publish with the AVX-512 companion took … s, of which the x86-64-v4 publish … s` (the csproj target
+times its second publish). Both steps that run it report those lines as `aot-step` annotations, readable without a token:
+
+- ci.yml "NativeAOT CLI" (linux-x64, ubuntu-latest): `bench/arm64/read_ci_results.py --workflow ci.yml --aot`.
+- c-api.yml win-x64 (windows-latest, Git Bash), step "sharplight CLI with the AVX-512 companion" (`aot-step win-x64 cli`): the only
+  run of the Windows hand-over (child process). Without a model it publishes both executables and checks the kernels of `sharplight
+  --devices`. Under MSYS `"$out/bin/sharplight"` starts `sharplight.exe` (Cygwin adds the extension), and Cygwin builds
+  `/proc/cpuinfo` from CPUID, so the same check as on Linux applies. The step comes after the package upload and may fail
+  (`continue-on-error`) without holding back the C API's NuGet / release jobs. `read_ci_results.py --workflow c-api.yml --aot`.
+
+No ci.yml run on main had reached "NativeAOT CLI" since #636 when #750 was done. ci.yml cancelled the running main run on every
+push (`cancel-in-progress: true`), and with a run taking 30-45 min and merges every few minutes, all 369 main runs from
+46749950620 (742f81f4, 2026-12-01 21:32 UTC, before #734) to 46821204726 were cancelled, none of them past `build-test`'s first
+steps. Main pushes no longer cancel a running run, as in c-api.yml (pull requests still do). The first completed runs with both
+annotations: #812.
 
 ## Rules for library code
 

@@ -165,13 +165,7 @@ internal sealed class LogMelSpectrogram : IAudioFeatureExtractor
     public AudioFeatures Extract(ReadOnlySpan<float> samples)
     {
         double[] signal = PaddedSignal(samples);
-        int frames = 1 + ((signal.Length - _fftSize) / HopLength);
-        if (_dropLastFrame)
-        {
-            frames--;
-        }
-
-        frames = Math.Max(frames, 0);
+        int frames = FrameCount(signal.Length);
         var mel = new double[Channels * frames];
         Parallel.For(0, frames, () => new FrameScratch(_fftSize), (frame, _, scratch) =>
         {
@@ -187,9 +181,69 @@ internal sealed class LogMelSpectrogram : IAudioFeatureExtractor
         return new AudioFeatures(features, Channels, frames);
     }
 
+    /// <summary>The FFT size (frame length in samples).</summary>
+    internal int FftSize => _fftSize;
+
+    /// <summary>The one-sided frequency bins, fftSize / 2 + 1.</summary>
+    internal int Bins => _bins;
+
+    /// <summary>The analysis window over the whole FFT frame (zero outside a shorter window).</summary>
+    internal ReadOnlySpan<double> Window => _window;
+
+    /// <summary>The filter bank, f32 [melBins, bins].</summary>
+    internal ReadOnlySpan<float> Filters => _filters;
+
+    /// <summary>The magnitude (square root of the power plus <see cref="MagnitudeGuard"/>) instead of the power.</summary>
+    internal bool Magnitude => _magnitude;
+
+    /// <summary>Added to the power before the square root of <see cref="Magnitude"/>.</summary>
+    internal double MagnitudeGuard => _magnitudeGuard;
+
+    /// <summary>The logarithm: <c>10</c>, <c>e</c> or none (the mel energies themselves).</summary>
+    internal (bool Linear, bool Log10, double Floor, double Guard) Logarithm => (_linear, _log10, _logFloor, _logGuard);
+
+    /// <summary>The frames of a padded signal of <paramref name="length"/> samples (see <see cref="PaddedSignal"/>).</summary>
+    /// <param name="length">The padded signal's length.</param>
+    internal int FrameCount(int length)
+    {
+        int frames = length < _fftSize ? 0 : 1 + ((length - _fftSize) / HopLength);
+        return Math.Max(_dropLastFrame ? frames - 1 : frames, 0);
+    }
+
+    /// <summary>
+    /// The second pass of a front end that computed the logarithms (or the linear mel energies) elsewhere (<see cref="GraphLogMelSpectrogram"/>):
+    /// the dynamic-range clamp against the recording's peak, the affine rescale and the per-channel normalization, in place.
+    /// </summary>
+    /// <param name="values">Channel-major [<see cref="Channels"/>, frames] values after the logarithm.</param>
+    /// <param name="frames">The frames.</param>
+    internal void Finish(float[] values, int frames)
+    {
+        double lowest = double.NegativeInfinity;
+        if (_dynamicRange > 0)
+        {
+            double peak = double.NegativeInfinity;
+            foreach (float v in values)
+            {
+                peak = Math.Max(peak, v);
+            }
+
+            lowest = (_logPeak ?? peak) - _dynamicRange;
+        }
+
+        for (int i = 0; i < values.Length; i++)
+        {
+            values[i] = (float)((Math.Max(values[i], lowest) + _logOffset) * _logScale);
+        }
+
+        if (_normalizeChannels)
+        {
+            NormalizeChannels(values, frames);
+        }
+    }
+
     /// <summary>The recording with the trailing padding and, for centered frames, fftSize / 2 samples of padding on both sides.</summary>
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
-    private double[] PaddedSignal(ReadOnlySpan<float> samples)
+    internal double[] PaddedSignal(ReadOnlySpan<float> samples)
     {
         int margin = _center ? _fftSize / 2 : _edgePadding;
         int content = samples.Length + _trailingPadding;

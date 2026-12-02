@@ -27,6 +27,8 @@ internal sealed class GenerateVideoCommand
     private readonly Option<long?> _seed = new("--seed", "-s") { Description = "Seed (default: random)." };
     private readonly Option<string?> _sampler = new("--sampler") { Description = $"Sampler: {string.Join(", ", Samplers.Flow)} (default: the model's)." };
     private readonly Option<string?> _noise = new("--noise") { Description = "Raw little-endian f32 file with the initial latents [C, T, h, w] (reproduces another implementation's run)." };
+    private readonly Option<bool?> _dynamicGuidance = new("--dynamic-cfg") { Description = "CogVideoX's cosine guidance ramp (true / false; default: the model's)." };
+    private readonly Option<bool?> _tiledDecode = new("--tiled-decode") { Description = "Decode in spatial tiles (true / false; default: when the full frame does not fit)." };
     private readonly Option<bool> _cpu = new("--cpu") { Description = "Run on the CPU instead of the GPU." };
     private readonly Option<int?> _device = new("--device") { Description = "Device index of the provider (default: a discrete GPU when there is one)." };
     private readonly Option<bool> _reducedPrecision = new("--reduced-precision") { Description = "Opt-in: f16 products where the default keeps near-f32 accuracy." };
@@ -34,7 +36,7 @@ internal sealed class GenerateVideoCommand
     public Command Build()
     {
         var command = new RootCommand("Generates videos with a Sharplight video-generation model (Wan) through the DI task API.");
-        foreach (var option in new Option[] { _model, _companions, _transformer2, _imageEncoder, _vae, _prompt, _negative, _image, _lastImage, _output, _width, _height, _frames, _fps, _steps, _guidance, _guidance2, _seed, _sampler, _noise, _cpu, _device, _reducedPrecision })
+        foreach (var option in new Option[] { _model, _companions, _transformer2, _imageEncoder, _vae, _prompt, _negative, _image, _lastImage, _output, _width, _height, _frames, _fps, _steps, _guidance, _guidance2, _dynamicGuidance, _tiledDecode, _seed, _sampler, _noise, _cpu, _device, _reducedPrecision })
         {
             command.Options.Add(option);
         }
@@ -51,6 +53,8 @@ internal sealed class GenerateVideoCommand
         ImageEncoder = result.GetValue(_imageEncoder),
         Vae = result.GetValue(_vae),
         Guidance2 = result.GetValue(_guidance2),
+        DynamicGuidance = result.GetValue(_dynamicGuidance),
+        TiledDecode = result.GetValue(_tiledDecode),
         Prompt = result.GetValue(_prompt)!,
         NegativePrompt = result.GetValue(_negative),
         Image = result.GetValue(_image),

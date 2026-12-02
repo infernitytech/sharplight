@@ -19,11 +19,17 @@ namespace Sharplight.Import.HuggingFace;
 /// embedding scale (minicpmv-surgery.py divides <c>resampler.proj</c> by <c>scale_emb</c> when the text config has one). The slicing settings come from <c>preprocessor_config.json</c> (MiniCPMVImageProcessor:
 /// <c>scale_resolution</c>, <c>max_slice_nums</c>, <c>slice_mode</c>, <c>norm_mean</c> / <c>norm_std</c>) with <c>slice_config</c> as fallback; the
 /// prompt writes <c>&lt;image_id&gt;</c> ids and one <c>&lt;slice&gt;</c> block per slice from 2.6 on, 2.5 none and all slices in one block.
+/// MiniCPM-o 2.6 (HF <c>minicpmo</c>, class <c>MiniCPMO</c>, version 2.6) is MiniCPM-V 2.6's vision + Qwen2 text model plus speech parts
+/// (<c>apm.*</c> Whisper encoder, <c>audio_projection_layer.*</c>, <c>tts.*</c>): the audio tower and its projector map onto the canonical pooled
+/// Whisper tower (<c>MiniCpmVResamplerHfMapping.Audio.cs</c>, #780), the TTS is skipped.
 /// </summary>
 internal sealed partial class MiniCpmVResamplerHfMapping : IHfArchitectureMapping
 {
     private const string TowerPrefix = "vpm.";
     private const string ResamplerPrefix = "resampler.";
+
+    /// <summary>MiniCPM-o's speech output (the conditional TTS), which the import leaves out; the audio input is mapped (<see cref="IsAudioTensor"/>).</summary>
+    private static readonly string[] s_omniPrefixes = ["tts."];
     private static readonly DecoderHfMapping s_text = new();
 
     [GeneratedRegex(@"^encoder\.layers\.(\d+)\.(.+)$")]
@@ -75,14 +81,14 @@ internal sealed partial class MiniCpmVResamplerHfMapping : IHfArchitectureMappin
     public string Architecture => s_text.Architecture;
 
     /// <inheritdoc/>
-    public IReadOnlyList<string> ModelTypes { get; } = ["minicpmv"];
+    public IReadOnlyList<string> ModelTypes { get; } = ["minicpmv", "minicpmo"];
 
     /// <inheritdoc/>
     public IEnumerable<string> Validate(HfConfig config)
     {
         if (Release(config) is null)
         {
-            yield return $"minicpmv: version '{VersionText(config)}' is not supported (2.5, 2.6, 4.0, 4.5; MiniCPM-V 2.0 and 4.6+ use other layouts)";
+            yield return $"{config.ModelType}: version '{VersionText(config)}' is not supported (2.5, 2.6, 4.0, 4.5; MiniCPM-V 2.0 and 4.6+ use other layouts)";
         }
 
         if (config.Has("scale_emb"))
@@ -105,6 +111,14 @@ internal sealed partial class MiniCpmVResamplerHfMapping : IHfArchitectureMappin
         using var text = c.AsModelType(release.TextModelType);
         var md = new Dictionary<string, object>(s_text.MapHyperParameters(text, options), StringComparer.Ordinal);
         AddVisionHyperParameters(c, md, Architecture, text.Int("hidden_size"), release.V25);
+        if (HasAudio(c))
+        {
+            foreach (var (k, v) in AudioHyperParameters(c, Architecture))
+            {
+                md[k] = v;
+            }
+        }
+
         return md;
     }
 
@@ -116,11 +130,23 @@ internal sealed partial class MiniCpmVResamplerHfMapping : IHfArchitectureMappin
         var textTensors = new Dictionary<string, SafetensorsTensor>(StringComparer.Ordinal);
         var vision = new Dictionary<string, WeightInfo>(StringComparer.Ordinal);
         var unmapped = new List<string>();
+        bool audio = HasAudio(c);
         foreach (var (name, tensor) in tensors)
         {
+            if (IsAudioTensor(name) && c.ModelType == "minicpmo")
+            {
+                continue;   // mapped below (or, with init_audio false, unused)
+            }
+
             if (name.StartsWith("llm.", StringComparison.Ordinal))
             {
                 textTensors[name["llm.".Length..]] = tensor;
+                continue;
+            }
+
+            if (s_omniPrefixes.Any(p => name.StartsWith(p, StringComparison.Ordinal)))
+            {
+                // MiniCPM-o: speech output is not imported.
                 continue;
             }
 
@@ -156,8 +182,20 @@ internal sealed partial class MiniCpmVResamplerHfMapping : IHfArchitectureMappin
             weights[name] = w;
         }
 
+        if (audio)
+        {
+            foreach (var (name, w) in MapAudioWeights(tensors))
+            {
+                weights[name] = w;
+            }
+        }
+
         return weights;
     }
+
+    /// <inheritdoc/>
+    public IReadOnlyDictionary<string, IWeightSource> MapAttachments(HfConfig config, string directory)
+        => HasAudio(config) ? AudioAttachments(config) : new Dictionary<string, IWeightSource>();
 
     /// <summary>A release: the text model's model type and whether it is MiniCPM-Llama3-V 2.5 (no image ids, all slices in one block, row buckets).</summary>
     private sealed record ReleaseInfo(string TextModelType, bool V25);

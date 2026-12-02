@@ -1,7 +1,7 @@
 r"""Cut a Hugging Face safetensors checkpoint on the Hub to its first layers and experts, fetching only the kept tensors' byte ranges.
 
     python -I tools/truncate-hf-remote.py <repo> <revision> <out dir> (--layers N | --select-layers A-B,C,...) [--experts E]
-        [--drop REGEX ...] [--rows REGEX=COUNT ...] [--set path.to.key=JSON ...] [--layer-index REGEX=OFFSET ...]
+        [--drop REGEX ...] [--rows REGEX=COUNT ...] [--set path.to.key=JSON ...] [--layer-index REGEX=OFFSET ...] [--extra-file NAME ...]
 
 Keeps decoder layers 0..N-1 (any tensor name with `layers.<i>.`), experts 0..E-1 (`experts.<j>.`; router rows and selection biases whose
 first dimension is the expert count are cut to their first E rows), and every other tensor except the ones matching a --drop pattern
@@ -13,7 +13,8 @@ remote code, hf_quant_config.json) are copied. Tensors are written to one model.
 --select-layers keeps the listed layers instead (ranges inclusive, in order) and renumbers them 0..N-1; per-layer config lists keep the
 selected entries (lists of layer ids, such as Inkling 2's local_layer_ids, need a --set). --layer-index names tensors outside `layers.<i>.`
 whose first capture group is a layer index minus OFFSET (Inkling 2's `attn_res\.attn_queries\.(\d+)$=1`: query i belongs to layer i + 1);
-they are kept, renumbered or dropped like their layer, and so are the names listed in hf_quant_config.json. HF_TOKEN is used when set.
+they are kept, renumbered or dropped like their layer, and so are the names listed in hf_quant_config.json. --extra-file reads the
+tensors of a safetensors file the index does not list (exllamav3's `ngram_embedding.safetensors`) too. HF_TOKEN is used when set.
 """
 import json
 import os
@@ -110,6 +111,7 @@ if "model.safetensors.index.json" in files:
 else:
     weight_map = None
 shards = sorted(set(weight_map.values())) if weight_map else ["model.safetensors"]
+shards += [f for f in option("--extra-file", many=True) if f not in shards]
 headers = {}
 
 

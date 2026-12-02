@@ -39,7 +39,7 @@ internal sealed class EncoderDecoderSpeechRecognizer : ISpeechRecognizer
     {
         _model = model;
         _services = services;
-        _features = AudioFeatureExtractors.Create(model);
+        _features = AudioFeatureExtractors.CreateRecognizerFrontEnd(model);
         var metadata = model.Metadata(ModelComponentRoles.Decoder);
         _protocol = SpeechTokenProtocol.From(metadata);
         _chunking = WaveformChunking.From(metadata, _features.SampleRate);
@@ -153,6 +153,7 @@ internal sealed class EncoderDecoderSpeechRecognizer : ISpeechRecognizer
 
         _disposed = true;
         _network?.Dispose();
+        (_features as IDisposable)?.Dispose();
         _gate.Dispose();
     }
 

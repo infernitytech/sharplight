@@ -11,7 +11,8 @@ name: C API
 #                                          unloads SmolLM2-135M-Instruct Q8_0 on every device of the runner (Linux: CPU and Vulkan on
 #                                          lavapipe, x64 and arm64; macOS: Metal and CPU, signed with the hardened runtime without allow-jit;
 #                                          Windows x64 and arm64: CPU),
-#                                          and the Rust sample (samples/c-api/rust) answers with the package
+#                                          and the Rust sample (samples/c-api/rust) answers with the package;
+#                                          win-x64 also publishes the sharplight CLI with its AVX-512 companion (tools/aot-check/cli.sh, #750)
 #   floor (almalinux:9, ubuntu:22.04)      the linux-x64 package's smoke test on the CPU in the oldest userlands it supports (#706)
 #   nuget                                  the NuGet package Sharplight.Native (runtimes/<rid>/native) from the five packages
 #   publish (release/* pushes)             the archives as assets of the GitHub release v<version>, the NuGet package to nuget.org
@@ -85,15 +86,25 @@ jobs:
       - name: Vulkan (lavapipe), clang, lld
         if: runner.os == 'Linux'
         run: |
-          sudo apt-get update && sudo apt-get install -y --no-install-recommends libvulkan1 mesa-vulkan-drivers vulkan-tools clang lld
-          ldconfig -p | grep -q 'libvulkan.so.1 ' || echo "::error title=c-api $RID::no Vulkan loader (libvulkan.so.1)"
+          # apt-get update on its own line and retried: in `update && install` a failed update skips the install without failing the
+          # step (set -e ignores all but the last command of an && list), the likely way linux-arm64 lost lavapipe in 4 main runs (#775).
+          for attempt in 1 2 3; do sudo apt-get update && break; echo "apt-get update failed (attempt $attempt)"; sleep 10; done
+          sudo apt-get install -y --no-install-recommends libvulkan1 mesa-vulkan-drivers vulkan-tools clang lld
+          # No `grep -q` behind a pipe: under pipefail its early exit can SIGPIPE the writer and fail the pipeline.
+          ldconfig -p | grep 'libvulkan.so.1 ' > /dev/null || echo "::error title=c-api $RID::no Vulkan loader (libvulkan.so.1)"
           # Per directory: `ls a* b*` fails when either glob matches nothing (/etc/vulkan/icd.d has none), which flagged both runners (#754).
           icd=$(compgen -G '/usr/share/vulkan/icd.d/lvp_icd*.json' || compgen -G '/etc/vulkan/icd.d/lvp_icd*.json' || true)
-          [[ -n "$icd" ]] || echo "::error title=c-api $RID::no lavapipe ICD"
+          if [[ -z "$icd" ]]; then
+            # What is there instead, as an annotation (the log needs a token): the package states and the ICD directories (#775).
+            pkgs=$(dpkg-query -W -f '${Package} ${Version} ${db:Status-Abbrev}; ' libvulkan1 mesa-vulkan-drivers vulkan-tools 2>&1 || true)
+            dirs=$(ls -m /usr/share/vulkan/icd.d /etc/vulkan/icd.d 2>&1 | tr '\n' ' ' || true)
+            echo "::error title=c-api $RID::no lavapipe ICD; packages: ${pkgs}icd.d: ${dirs}"
+          fi
           if [[ "$RID" == *-arm64 ]]; then echo "LP_NATIVE_VECTOR_WIDTH=256" >> "$GITHUB_ENV"; export LP_NATIVE_VECTOR_WIDTH=256; fi
           info=$(vulkaninfo 2> /dev/null || true)
-          device=$(grep -m1 'deviceName' <<< "$info" | sed 's/.*= //')
-          subgroup=$(grep -m1 -E '^\s*subgroupSize\s*=' <<< "$info" | sed 's/.*= //')
+          # `|| true`: with no device grep matches nothing, and under pipefail that ended the step before the CPU-only fallback below (#775).
+          device=$(grep -m1 'deviceName' <<< "$info" | sed 's/.*= //' || true)
+          subgroup=$(grep -m1 -E '^\s*subgroupSize\s*=' <<< "$info" | sed 's/.*= //' || true)
           # A notice, since the log is not readable without a token (read_ci_results.py --aot prints "c-api" annotations, #754).
           echo "::notice title=c-api $RID::lavapipe: ${device:-no device}, subgroup size ${subgroup:-?}, ICD ${icd//$'\n'/ }"
           if [[ -z "$subgroup" || "$subgroup" -lt 8 ]]; then
@@ -179,6 +190,17 @@ jobs:
             ${{ runner.temp }}/dist/*.tar.gz
             ${{ runner.temp }}/dist/*.zip
           if-no-files-found: error
+
+      # The sharplight CLI's AVX-512 companion on Windows (#750), the only Windows run of its hand-over (a child process on the same
+      # console, Avx512Companion.RunChild): cli.sh without a model publishes sharplight.exe (x86-64-v3) and sharplight-avx512.exe
+      # (x86-64-v4) and checks which CPU kernels `sharplight --devices` runs against Cygwin's /proc/cpuinfo. Reported as the
+      # "aot-step win-x64 cli" annotation with its "aot-check:" lines (read_ci_results.py --workflow c-api.yml --aot). After the
+      # package upload and not failing the job, so the C API's NuGet / release jobs don't depend on it.
+      - name: sharplight CLI with the AVX-512 companion
+        if: matrix.rid == 'win-x64'
+        continue-on-error: true
+        timeout-minutes: 40
+        run: tools/aot-check/ci-step.sh "$RID cli" tools/aot-check/cli.sh
 
   # The glibc floor proven (#706): the linux-x64 package of the build job, untouched, runs the C smoke test on the CPU in the oldest
   # userlands it promises (docs/c-api.md "Distribution"): AlmaLinux 9 (RHEL 9, glibc 2.34 = GLIBC_MAX) and Ubuntu 22.04 (glibc 2.35).

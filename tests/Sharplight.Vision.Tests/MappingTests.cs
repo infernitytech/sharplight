@@ -1,3 +1,4 @@
+using Sharplight.Architectures;
 using Sharplight.Import.Gguf;
 using Sharplight.Import.HuggingFace;
 using Sharplight.Tensors;
@@ -67,6 +68,11 @@ public class MappingTests
         string dir = Path.Combine(home, "models/hf", name);
         string mmproj = Path.Combine(home, "models/gguf", $"mmproj-{name}-f32.gguf");
         Assert.SkipUnless(File.Exists(Path.Combine(dir, "model.safetensors")) && File.Exists(mmproj), $"{name} or its mmproj not available");
+        CompareMiniCpmVTowers(dir, mmproj, textScaledInGguf);
+    }
+
+    private static void CompareMiniCpmVTowers(string dir, string mmproj, bool textScaledInGguf)
+    {
         using var _ = new Disposer(out var res);
         var hf = HuggingFaceImporter.Open(dir);
         var gg = GgufImporter.Open(mmproj);
@@ -110,6 +116,145 @@ public class MappingTests
     [InlineData("tiny-random-minicpmv4_5")]
     [InlineData("tiny-random-minicpmv2_5")]
     public void Minicpmv_resampler_safetensors_give_the_mmproj_tower(string name) => CompareMiniCpmVTowers(name, textScaledInGguf: true);
+
+    /// <summary>
+    /// MiniCPM-o (HF <c>minicpmo</c>, #773) is a resampler release plus speech parts: the tiny 4.5 checkpoint relabelled <c>minicpmo</c> with an extra
+    /// shard of <c>apm.*</c> / <c>audio_projection_layer.*</c> / <c>tts.*</c> tensors imports to the same tower and text model, the speech tensors left out.
+    /// </summary>
+    [Fact]
+    public void Minicpmo_safetensors_skip_the_speech_parts()
+    {
+        string home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        string source = Path.Combine(home, "models/hf/tiny-random-minicpmv4_5");
+        string mmproj = Path.Combine(home, "models/gguf/mmproj-tiny-random-minicpmv4_5-f32.gguf");
+        Assert.SkipUnless(File.Exists(Path.Combine(source, "model.safetensors")) && File.Exists(mmproj), "tiny-random-minicpmv4_5 or its mmproj not available");
+        string dir = Directory.CreateTempSubdirectory("minicpmo-").FullName;
+        try
+        {
+            foreach (var file in Directory.EnumerateFiles(source))
+            {
+                string name = Path.GetFileName(file);
+                if (name != "config.json")
+                {
+                    File.CreateSymbolicLink(Path.Combine(dir, name), file);
+                }
+            }
+
+            var config = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(Path.Combine(source, "config.json")))!.AsObject();
+            config["model_type"] = "minicpmo";
+            config["architectures"] = new System.Text.Json.Nodes.JsonArray("MiniCPMO");
+            File.WriteAllText(Path.Combine(dir, "config.json"), config.ToJsonString());
+            WriteF32Safetensors(Path.Combine(dir, "omni.safetensors"),
+                ["apm.layers.0.fc1.weight", "apm.conv1.weight", "audio_projection_layer.linear1.weight", "tts.emb_text.weight", "tts.model.layers.0.mlp.up_proj.weight"]);
+
+            CompareMiniCpmVTowers(dir, mmproj, textScaledInGguf: true);
+            using var res = new Disposer(out var owned);
+            var omni = HuggingFaceImporter.Open(dir);
+            owned.AddRange(omni.OwnedResources);
+            var plain = HuggingFaceImporter.Open(source);
+            owned.AddRange(plain.OwnedResources);
+            Assert.Equal(plain.Architecture, omni.Architecture);
+            Assert.Equal(plain.Weights.Keys.Order(), omni.Weights.Keys.Order());
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    /// <summary>
+    /// MiniCPM-o 2.6's audio input (#780): with an <c>audio_config</c> the <c>apm.*</c> (HF WhisperEncoder names) and <c>audio_projection_layer.*</c> tensors
+    /// map onto the pooled Whisper tower of <c>MiniCpmoAudioGgufMapping</c> (<c>audio.*</c>, <c>decoder.audio.*</c> keys, the Slaney filter bank), next to the
+    /// unchanged vision and text weights; <c>init_audio</c> false leaves them out. The real tower is checked by <c>MiniCpmoAudioTowerTests</c>.
+    /// </summary>
+    [Fact]
+    public void Minicpmo_safetensors_map_the_audio_tower()
+    {
+        string home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        string source = Path.Combine(home, "models/hf/tiny-random-minicpmv4_5");
+        Assert.SkipUnless(File.Exists(Path.Combine(source, "model.safetensors")), "tiny-random-minicpmv4_5 not available");
+        string dir = Directory.CreateTempSubdirectory("minicpmo-audio-").FullName;
+        try
+        {
+            foreach (var file in Directory.EnumerateFiles(source))
+            {
+                string name = Path.GetFileName(file);
+                if (name != "config.json")
+                {
+                    File.CreateSymbolicLink(Path.Combine(dir, name), file);
+                }
+            }
+
+            string[] layer = ["self_attn.q_proj.weight", "self_attn.q_proj.bias", "self_attn.k_proj.weight", "self_attn.v_proj.weight", "self_attn.v_proj.bias",
+                "self_attn.out_proj.weight", "self_attn.out_proj.bias", "self_attn_layer_norm.weight", "self_attn_layer_norm.bias", "final_layer_norm.weight",
+                "final_layer_norm.bias", "fc1.weight", "fc1.bias", "fc2.weight", "fc2.bias"];
+            string[] tower = ["conv1.weight", "conv1.bias", "conv2.weight", "conv2.bias", "embed_positions.weight", "layer_norm.weight", "layer_norm.bias"];
+            string[] projector = ["linear1.weight", "linear1.bias", "linear2.weight", "linear2.bias"];
+            WriteF32Safetensors(Path.Combine(dir, "omni.safetensors"),
+                [.. tower.Select(n => "apm." + n), .. layer.Select(n => "apm.layers.0." + n), .. projector.Select(n => "audio_projection_layer." + n), "tts.emb_text.weight"]);
+            var config = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(Path.Combine(source, "config.json")))!.AsObject();
+            config["model_type"] = "minicpmo";
+            config["architectures"] = new System.Text.Json.Nodes.JsonArray("MiniCPMO");
+            config["audio_pool_step"] = 2;
+            config["audio_chunk_length"] = 1.0;
+            config["audio_config"] = new System.Text.Json.Nodes.JsonObject
+            {
+                ["model_type"] = "whisper", ["encoder_layers"] = 1, ["d_model"] = 2, ["encoder_attention_heads"] = 1, ["num_mel_bins"] = 80, ["max_source_positions"] = 1500,
+            };
+            File.WriteAllText(Path.Combine(dir, "config.json"), config.ToJsonString());
+
+            using var res = new Disposer(out var owned);
+            var plain = HuggingFaceImporter.Open(source);
+            owned.AddRange(plain.OwnedResources);
+            var omni = HuggingFaceImporter.Open(dir);
+            owned.AddRange(omni.OwnedResources);
+            string[] audio =
+            [
+                "audio.conv.0.weight", "audio.conv.0.bias", "audio.conv.1.weight", "audio.conv.1.bias", "audio.position_embedding.weight", "audio.output_norm.weight",
+                "audio.output_norm.bias", "audio.layers.0.attention.q.weight", "audio.layers.0.attention.q.bias", "audio.layers.0.attention.k.weight",
+                "audio.layers.0.attention.v.weight", "audio.layers.0.attention.v.bias", "audio.layers.0.attention.o.weight", "audio.layers.0.attention.o.bias",
+                "audio.layers.0.input_norm.weight", "audio.layers.0.input_norm.bias", "audio.layers.0.post_attention_norm.weight", "audio.layers.0.post_attention_norm.bias",
+                "audio.layers.0.mlp.up.weight", "audio.layers.0.mlp.up.bias", "audio.layers.0.mlp.down.weight", "audio.layers.0.mlp.down.bias",
+                "audio.projector.1.weight", "audio.projector.1.bias", "audio.projector.2.weight", "audio.projector.2.bias",
+            ];
+            Assert.Equal(plain.Weights.Keys.Concat(audio).Order(), omni.Weights.Keys.Order());
+            var p = AudioTowerParameters.From(omni)!;
+            Assert.Equal(AudioTowerParameters.PooledWhisper, p.Tower);
+            Assert.Equal((1, 2, 1, 80, 2, 50, 3000, 2, "relu"), (p.Layers, p.Hidden, p.Heads, p.MelBins, p.PoolStep, p.AttentionChunkRows, p.WindowFrames, p.ConvCount, p.Activation));
+            Assert.Equal(80 * 201 * 4, omni.Attachments[SpeechRecognitionDescription.MelFiltersAttachment].ByteLength);
+            Assert.Equal(400, omni.Arch("audio.fft_size", 0));
+
+            config["init_audio"] = false;
+            File.WriteAllText(Path.Combine(dir, "config.json"), config.ToJsonString());
+            var noAudio = HuggingFaceImporter.Open(dir);
+            owned.AddRange(noAudio.OwnedResources);
+            Assert.Equal(plain.Weights.Keys.Order(), noAudio.Weights.Keys.Order());
+            Assert.Null(AudioTowerParameters.From(noAudio));
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    /// <summary>A safetensors file of 2×2 f32 tensors (zeros) under the given names.</summary>
+    private static void WriteF32Safetensors(string path, IReadOnlyList<string> names)
+    {
+        var header = new System.Text.Json.Nodes.JsonObject();
+        for (int i = 0; i < names.Count; i++)
+        {
+            header[names[i]] = new System.Text.Json.Nodes.JsonObject
+            {
+                ["dtype"] = "F32", ["shape"] = new System.Text.Json.Nodes.JsonArray(2, 2), ["data_offsets"] = new System.Text.Json.Nodes.JsonArray(i * 16, (i + 1) * 16),
+            };
+        }
+
+        var json = System.Text.Encoding.UTF8.GetBytes(header.ToJsonString());
+        using var f = File.Create(path);
+        f.Write(BitConverter.GetBytes((ulong)json.Length));
+        f.Write(json);
+        f.Write(new byte[names.Count * 16]);
+    }
 
     [Fact]
     public void Mmproj_27b_has_the_canonical_tower_of_a_qwen3_vit()

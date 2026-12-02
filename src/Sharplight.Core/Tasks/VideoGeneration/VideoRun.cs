@@ -36,6 +36,12 @@ internal sealed record VideoRun
     /// <summary>Classifier-free guidance scale of the second expert (two-expert models).</summary>
     public required float Guidance2 { get; init; }
 
+    /// <summary>CogVideoX's dynamic guidance: the scale ramps down over the steps (<see cref="VideoGenerationOptions.DynamicGuidance"/>).</summary>
+    public bool DynamicGuidance { get; init; }
+
+    /// <summary>Spatial decode tiles: forced on / off, or <see langword="null"/> for the pipeline's choice.</summary>
+    public bool? TiledDecode { get; init; }
+
     /// <summary>Whether guidance runs (scale above 1): two denoiser runs per step.</summary>
     public required bool Guided { get; init; }
 
