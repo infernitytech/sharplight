@@ -80,6 +80,11 @@ C API, restart required after a device loss (#757, docs/c-api.md "Device loss"):
   `sharplight_restart_required` (`restart_required`, `device_id`, `reason`) tells a host after `SHARPLIGHT_ERROR_DEVICE_LOST` whether to load
   the model again or restart the process (`ModelHost.RestartRequired`, #744). Additive: the status enum and ABI 1 are unchanged.
 
+Mistral Large 4 image input (#927, docs/model-support.md `mistral-large4` row): the release's Pixtral tower and projector (native `vision_encoder.*`,
+  `pre_mm_projector_norm`, `patch_merger`, `vision_language_adapter`, or transformers' `model.vision_tower.*` / `model.multi_modal_projector.*`) now
+  import onto the `latent_decoder` instead of being skipped (also from a params.json-only folder), the same tower as llama.cpp's `--mistral-format
+  --mmproj`; the GGUF target loads that mmproj too.
+
 Mistral Large 4 targets from Hugging Face (#877, docs/model-support.md `mistral-large4` row): the HF importer maps transformers' `mistral_large4`
   (`MistralLarge4ForConditionalGeneration`) onto the latent decoder, in transformers' tensor names and in the release's layout (config.json naming
   Mistral's `consolidated-*.safetensors`, whose block-FP8 scales `X.qscale_weight` are now read like `weight_scale_inv`); the Pixtral tower and the
