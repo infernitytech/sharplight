@@ -158,8 +158,8 @@ public class PaddleOcrTests
     }
 
     /// <summary>
-    /// The page through a detector and its recognizer: mobile (#725), server (#804: HGNetV2 + LKPAN + PFHead) and the PP-OCRv6 recognizers (#859) given as the
-    /// mobile detector's <c>text-recognizer</c> auxiliary.
+    /// The page through a detector and its recognizer: mobile (#725), server (#804: HGNetV2 + LKPAN + PFHead), the PP-OCRv6 recognizers (#859) given as the
+    /// mobile detector's <c>text-recognizer</c> auxiliary the PP-OCRv6 small / tiny detectors (#860) and the medium one (#861).
     /// </summary>
     [Theory]
     [InlineData("PP-OCRv5_mobile_det_safetensors", "PP-OCRv5_mobile_rec_safetensors")]
@@ -169,6 +169,12 @@ public class PaddleOcrTests
     [InlineData("PP-OCRv5_mobile_det_safetensors", "PP-OCRv6_tiny_rec_safetensors", true)]
     [InlineData("PP-OCRv5_mobile_det_safetensors", "PP-OCRv6_small_rec_safetensors")]
     [InlineData("PP-OCRv5_mobile_det_safetensors", "PP-OCRv6_medium_rec_safetensors")]
+    // PP-OCRv6 small / tiny detectors (#860: PP-LCNetV4 + the depthwise RSE-FPN), with their own recognizers and v5's mobile one.
+    [InlineData("PP-OCRv6_small_det_safetensors", "PP-OCRv6_small_rec_safetensors")]
+    [InlineData("PP-OCRv6_tiny_det_safetensors", "PP-OCRv6_tiny_rec_safetensors", true)]
+    [InlineData("PP-OCRv6_small_det_safetensors", "PP-OCRv5_mobile_rec_safetensors")]
+    // PP-OCRv6 medium detector (#861: PP-LCNetV4 + the server's LKPAN neck + the mobile DB head).
+    [InlineData("PP-OCRv6_medium_det_safetensors", "PP-OCRv6_medium_rec_safetensors")]
     public async Task PageMatchesTransformers(string det, string rec, bool ignoreSpaces = false)
     {
         if (!Available(det) || !Directory.Exists(Model(rec)) || !File.Exists(Path.Combine(Refs, $"{det}+{rec}.json")))
@@ -240,6 +246,8 @@ public class PaddleOcrTests
     [Theory]
     [InlineData("PP-OCRv5_mobile_det_safetensors", "PP-OCRv5_mobile_rec_safetensors")]
     [InlineData("PP-OCRv5_server_det_safetensors", "PP-OCRv5_server_rec_safetensors")]
+    [InlineData("PP-OCRv6_small_det_safetensors", "PP-OCRv6_small_rec_safetensors")]
+    [InlineData("PP-OCRv6_medium_det_safetensors", "PP-OCRv6_medium_rec_safetensors")]
     public async Task PageFromPackage(string det, string rec)
     {
         if (!Available(det) || !File.Exists(Path.Combine(Refs, $"{det}+{rec}.json")))

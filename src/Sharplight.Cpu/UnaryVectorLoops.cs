@@ -208,7 +208,7 @@ internal static unsafe class UnaryVectorLoops
             {
                 for (int i = 0; i < cols; i++)
                 {
-                    y[i] = y[i] / (1f + MathF.Exp(-y[i]));
+                    y[i] = y[i] / (1f + VectorExp.Exp(-y[i]));
                 }
             }
 
