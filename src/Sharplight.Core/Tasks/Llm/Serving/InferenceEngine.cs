@@ -202,6 +202,8 @@ public sealed class InferenceEngine : IDisposable
     private bool CachesBlocks => _opt.PrefixCache && _decoder.CachesKvBlocks;
     /// <summary>Prefix caching of a model with recurrent state (blocks attach together with state snapshots).</summary>
     private bool SnapshotsState => CachesBlocks && _decoder.KvStateSnapshots > 0;
+    /// <summary>Prefix caching over window-sized caches: prompt ends and shared prefixes keep their window blocks cached longest (#714).</summary>
+    private bool KeepsWindows => CachesBlocks && _decoder.KvWindowSlotBlocks > 0;
 
     /// <summary>
     /// Paged KV cache: generated tokens per sequence that admission keeps room for, so that newly admitted sequences do not
@@ -1242,7 +1244,8 @@ public sealed class InferenceEngine : IDisposable
 
         int keep = Math.Max(0, bestReuse);
         // Recurrent state: the prefix shared with known contexts (including the chosen slot's before it is cut) gets a state snapshot.
-        int sharedBlocks = SnapshotsState ? SharedBlocks(PromptHashes(seq)) : 0;
+        // Window-sized caches: so do that prefix's window blocks (they stay cached longest).
+        int sharedBlocks = SnapshotsState || (KeepsWindows && !seq.Request.BypassPrefixCache) ? SharedBlocks(PromptHashes(seq)) : 0;
         TruncateSlot(slot, keep);
         slot.Partition = seq.Request.CachePartition;
         slot.Salt = seq.Request.CacheSalt;
@@ -1269,9 +1272,68 @@ public sealed class InferenceEngine : IDisposable
             {
                 WantSnapshots(seq, sharedBlocks, keep);
             }
+
+            if (KeepsWindows && !seq.Request.BypassPrefixCache)
+            {
+                WantWindows(seq, sharedBlocks, keep);
+            }
         }
 
         Activate(seq, slot, keep);
+        KeepWindows(slot);
+    }
+
+    /// <summary>
+    /// Window-sized caches: the window blocks at the end of the prefix the prompt shares with known contexts, at the end of the prefix it
+    /// reuses or attached (<paramref name="keep"/> tokens), and at the prompt's end (its last two full blocks: a conversation's next turn
+    /// diverges a few tokens before it, see <see cref="WantSnapshots"/>) are kept cached longest once the slot gets there, so later prompts
+    /// with those prefixes still attach them after this sequence's context went on beyond its window (#714: one slot, a shared system prompt).
+    /// </summary>
+    private void WantWindows(EngineSequence seq, int shared, int keep)
+    {
+        int bs = _decoder.KvBlockSize;
+        var keeps = new List<(int From, int To)>(3);
+        if (shared > 0)
+        {
+            keeps.Add((shared * bs, shared * bs));
+        }
+
+        if (keep > 0 && keep != shared * bs)
+        {
+            keeps.Add((keep - bs + 1, keep));
+        }
+
+        int end = seq.Prompt.Length - 1;
+        if (end >= bs)
+        {
+            keeps.Add((end - 2 * bs + 1, end));
+        }
+
+        seq.WindowKeeps = keeps.Count > 0 ? keeps : null;
+    }
+
+    /// <summary>Marks the window blocks of the slot's sequence's <see cref="EngineSequence.WindowKeeps"/> that its context has reached.</summary>
+    private void KeepWindows(EngineSlot slot)
+    {
+        if (slot.Active is not { WindowKeeps: { } keeps } seq)
+        {
+            return;
+        }
+
+        int length = Math.Min(slot.Tokens.Count, _decoder.Length(slot.Index));
+        for (int i = keeps.Count - 1; i >= 0; i--)
+        {
+            if (keeps[i].To <= length)
+            {
+                _decoder.KeepKvWindow(slot.Index, keeps[i].From, keeps[i].To);
+                keeps.RemoveAt(i);
+            }
+        }
+
+        if (keeps.Count == 0)
+        {
+            seq.WindowKeeps = null;
+        }
     }
 
     /// <summary>Gives an admitted sequence its slot and per-request state; <paramref name="keep"/> prompt tokens are already in the slot.</summary>
@@ -1594,10 +1656,12 @@ public sealed class InferenceEngine : IDisposable
         KvBlockHash.Extend(slot.BlockHashes, slot.Seed, slot.Tokens, slot.Tokens.Count, _decoder.KvBlockSize, slot.Content);
         if (slot.BlockHashes.Count == before)
         {
+            KeepWindows(slot);
             return;
         }
 
         _decoder.PublishKvBlocks(slot.Index, before, CollectionsMarshal.AsSpan(slot.BlockHashes)[before..]);
+        KeepWindows(slot);
         if (slot.Active is { } owner)
         {
             for (int j = before; j < slot.BlockHashes.Count; j++)

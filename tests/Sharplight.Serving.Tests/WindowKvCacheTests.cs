@@ -295,6 +295,78 @@ public sealed class WindowKvCacheTests
     }
 
     [Fact]
+    public async Task OneSlot_SharedPrefix_StaysAttachableAfterLongReplies()
+    {
+        // #714 (Gemma 4, --slots 1): requests sharing a system prompt longer than the window, each with a user part and reply far longer than
+        // the window. The window blocks at the end of the shared prefix leave the slot's window early and plain LRU evicts them before the
+        // next request; the engine keeps the window blocks of a prefix it saw shared (and of prompt ends) cached longest.
+        int pool = PoolFor(1, 64, margin: 0);
+        var d = new FakeBatchDecoder(1, kvBlockSize: BlockSize, kvBlocks: 512, maxBatchTokens: 64, kvWindow: Window, windowMargin: 0, windowPoolBlocks: pool);
+        d.Script(Loop, loop: true);
+        using var e = new InferenceEngine(d, new FakeTokenizer(), new EngineOptions { PrefillChunk = 16 });
+        string system = new('s', 64);
+        var first = await e.Submit(Req(system + new string('a', 40), max: 40)).CompleteAsync();
+        var second = await e.Submit(Req(system + new string('b', 40), max: 40)).CompleteAsync();
+        var third = await e.Submit(Req(system + new string('c', 40), max: 40)).CompleteAsync();
+        var repeat = await e.Submit(Req(system + new string('c', 40), max: 40)).CompleteAsync();
+        Assert.All(new[] { first, second, third, repeat }, r => Assert.Equal(Looped(40), r.Text));
+        Assert.Equal(pool, d.KvWindowBlocksTotal);
+        Assert.True(d.PeakWindowBlocksHeld <= pool, $"window blocks held: {d.PeakWindowBlocksHeld} of {pool}");
+        // The second request learns that the system prompt is shared (the slot's context had it); from the third on it is attached.
+        Assert.True(third.Usage.CachedTokens >= 64, $"third: cached {third.Usage.CachedTokens}");
+        // The same prompt again attaches up to its end (its last two full blocks are kept).
+        Assert.True(repeat.Usage.CachedTokens >= 64 + 40 - 2 * BlockSize, $"repeat: cached {repeat.Usage.CachedTokens}");
+    }
+
+    [Fact]
+    public async Task OneSlot_SharedPrefix_ReusedWhileTheWindowIsHeld()
+    {
+        // The repro of #714 with short replies: the slot itself still holds the window at the end of the shared prefix, so every later
+        // request reuses it by truncation.
+        var d = new FakeBatchDecoder(1, kvBlockSize: BlockSize, kvBlocks: 512, maxBatchTokens: 64, kvWindow: Window, windowMargin: 0,
+            windowPoolBlocks: PoolFor(1, 64, margin: 0));
+        d.Script("0");
+        using var e = new InferenceEngine(d, new FakeTokenizer());
+        string system = new('s', 64);
+        var rs = new List<GenerationResult>();
+        foreach (char c in "abcabc")
+        {
+            rs.Add(await e.Submit(Req(system + c, max: 1)).CompleteAsync());
+        }
+
+        Assert.All(rs, r => Assert.Equal("0", r.Text));
+        Assert.All(rs.Skip(1), r => Assert.True(r.Usage.CachedTokens >= 64, $"cached {r.Usage.CachedTokens}"));
+    }
+
+    [Fact]
+    public void KeptBlocks_AreEvictedAfterOtherCachedBlocks()
+    {
+        var pool = new KvBlockPool(4);
+        int[] b = [pool.Allocate(), pool.Allocate(), pool.Allocate(), pool.Allocate()];
+        for (int i = 0; i < 4; i++)
+        {
+            pool.Publish(b[i], (UInt128)(100 + i));
+        }
+
+        pool.Keep(b[0]);
+        foreach (int x in b)
+        {
+            pool.Release(x);                       // b0 released first, but kept
+        }
+
+        pool.Keep(b[1]);                           // marked while free: moves behind the unmarked ones
+        Assert.Equal(4, pool.Cached);
+        Assert.Equal(b[2], pool.Allocate());
+        Assert.Equal(b[3], pool.Allocate());
+        Assert.Equal(b[0], pool.Allocate());       // kept ones last, least recently released first
+        Assert.True(pool.TryFind(101, out int found) && found == b[1] && pool.IsKept(b[1]));
+        pool.Retain(b[1]);
+        pool.Release(b[1]);
+        Assert.Equal(b[1], pool.Allocate());
+        Assert.False(pool.IsKept(b[1]));           // its content (and mark) went with the eviction
+    }
+
+    [Fact]
     public void Gauges_CountTheTrimAndCopyOnWrite()
     {
         var window = new KvWindowBlocks(2, 4, 16, 16, window: 6, margin: 0, copyKv: (_, _, _) => true);
