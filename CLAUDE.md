@@ -329,6 +329,12 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   Real checkpoints on 68a2a82ba96a: `~/models/hf/dspark-real/` and their Q8_0 GGUFs in `~/models/gguf/dspark-real/` (convert with
   `--target-model-dir ~/models/hf/Qwen3-0.6B`), target `~/models/gguf/Qwen3-8B/Qwen3-8B-Q8_0.gguf`.
   A CUDA build of that llama.cpp HEAD (bf062c6, `llama-speculative-simple`) is in `~/scratch/llama.cpp-head/build-cuda` (#741).
+  #880: block drafters (DFlash / DSpark, not latent / hyper-connection) also have `WellKnown.DraftContextGraph` (`DflashDraftHead.BuildContext`:
+  context K / V + cache writes only), compiled by `MultiSequenceDecoder.Create(contextGraph:)` in the draft model's state scope
+  (`CompiledModel.StateScope` → shared cache buffers, ordered runs; single device only); `BlockDraftSpeculator` feeds runs of more than
+  `ContextFeedRows` observed rows through `StepContext`. `SHARPLIGHT_DRAFT_CONTEXT=0` = old path. On fedora-blackwell the real checkpoints are in
+  `~/models/{hf,gguf}/dspark-real/`, Qwen3-8B Q8_0 in `~/models/gguf/Qwen3-8B/`, a CUDA llama.cpp (15fcfc735) in `~/scratch/llama.cpp-up/build-cuda`
+  (nvcc `~/.local/cuda-13.2`, `-DCMAKE_CUDA_HOST_COMPILER=/usr/bin/g++-15`, rpath to its lib64).
   #740: Mistral Large 4's DSpark backbone (`dflash.mla.*`, stages on `LatentAttention` with `causal: false`); tiny case
   `DSPARK_VARIANT=mistral4 tools/mk_tiny_dspark.py` (artifact `models/tiny-dspark-mistral4-issue-740.tar.gz`). Cross-check a numpy drafter
   reference against llama.cpp without writing C: `llama-server -m <target> -md <drafter> --spec-type draft-dspark --spec-draft-n-max 3 -ngl 0
