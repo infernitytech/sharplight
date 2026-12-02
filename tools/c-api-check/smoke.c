@@ -6,7 +6,9 @@
  * the last (a customer's configuration, #684), SHARPLIGHT_SMOKE_NO_PREPARE=1 skips the prepares that complete, so the load is cold.
  * SHARPLIGHT_SMOKE_SMAPS=<prefix> writes the process memory at each step (Linux: /proc/self/smaps; macOS: footprint parts, malloc zones,
  * dirty pages per VM region tag, #809), SHARPLIGHT_SMOKE_SETTLE_MS=<ms> measures the unloaded process again after that long (Metal frees
- * an unloaded model's GPU memory asynchronously, within a few seconds).
+ * an unloaded model's GPU memory asynchronously, within a few seconds), SHARPLIGHT_SMOKE_IDLE_MS=<ms> measures the process 2 s and <ms>
+ * after the first prepare, or with SHARPLIGHT_SMOKE_NO_PREPARE=1 after the load (idle compile workers release their Slang global sessions
+ * after SHARPLIGHT_COMPILE_IDLE_MS, #640 / #672; a prepare releases them when it returns).
  * SHARPLIGHT_SMOKE_SPEECH_MODEL=<speech GGUF> with SHARPLIGHT_SMOKE_SPEECH_WAV=<recording> also runs live transcriptions (#959) on
  * SHARPLIGHT_SMOKE_SPEECH_DEVICE (default auto).
  */
@@ -189,6 +191,18 @@ static const char *footprint_text(void) {
     return text;
 }
 
+/* macOS: ", malloc in use N MiB of M MiB" (all zones: live bytes / what the allocator holds, freed or not); "" elsewhere. */
+static const char *malloc_text(void) {
+    static char text[96];
+    text[0] = 0;
+#if defined(__APPLE__)
+    malloc_statistics_t stats;
+    malloc_zone_statistics(NULL, &stats);
+    snprintf(text, sizeof(text), ", malloc in use %zu MiB of %zu MiB", stats.size_in_use >> 20, stats.size_allocated >> 20);
+#endif
+    return text;
+}
+
 /* A positive integer from the environment, or `fallback`. */
 static int env_int(const char *name, int fallback) {
     const char *value = getenv(name);
@@ -325,6 +339,26 @@ static void dump_smaps(const char *label) {
 #else
     (void)label;
 #endif
+}
+
+/* SHARPLIGHT_SMOKE_IDLE_MS=<ms>: the process right after the step that compiled (`label`), 2 s and <ms> later. Idle compile workers
+   release their Slang global sessions after SHARPLIGHT_COMPILE_IDLE_MS (#640); a prepare releases them itself when it returns. macOS
+   keeps the freed memory in the footprint unless the process started with MallocSpaceEfficient=1 (#809, #672). */
+static void idle_readings(const char *label) {
+    int idle_ms = env_int("SHARPLIGHT_SMOKE_IDLE_MS", 0);
+    if (idle_ms <= 0) {
+        return;
+    }
+    printf("%s: resident %ld MiB%s%s\n", label, resident_mib(), footprint_text(), malloc_text());
+    sleep_ms(2000);
+    printf("%s, 2000 ms later: resident %ld MiB%s%s\n", label, resident_mib(), footprint_text(), malloc_text());
+    if (idle_ms > 2000) {
+        sleep_ms((unsigned)(idle_ms - 2000));
+        printf("%s, %d ms later: resident %ld MiB%s%s\n", label, idle_ms, resident_mib(), footprint_text(), malloc_text());
+    }
+    char idle_label[64];
+    snprintf(idle_label, sizeof(idle_label), "%s-idle", label);
+    dump_smaps(idle_label);
 }
 
 typedef struct progress_log {
@@ -749,6 +783,9 @@ static void check_model(sharplight_engine *engine, const char *path, const char 
         }
         sharplight_free(result);
         dump_smaps(run == 0 ? "prepared" : "prepared-again");
+        if (run == 0) {
+            idle_readings("prepared");
+        }
     }
 
     /* Load with progress, from three threads at once. */
@@ -793,6 +830,9 @@ static void check_model(sharplight_engine *engine, const char *path, const char 
            (unsigned long long)(info->resident_bytes >> 20), (unsigned long long)(info->estimated_bytes >> 20), resident_mib(), footprint_text());
     sharplight_free(info);
     dump_smaps("loaded");
+    if (no_prepare) {
+        idle_readings("loaded"); /* the load compiled */
+    }
     sharplight_load_statistics *statistics;
     EXPECT(sharplight_model_get_load_statistics(model, NULL, &error), SHARPLIGHT_ERROR_INVALID_ARGUMENT);
     EXPECT(sharplight_model_get_load_statistics(model, &statistics, &error), SHARPLIGHT_OK);
