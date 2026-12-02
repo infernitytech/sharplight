@@ -3503,7 +3503,8 @@ host, decoding latent frame by latent frame with the causal caches carried betwe
 | LTX-Video 0.9.5 and later (2B) | diffusers folder | **supported** (the timestep-conditioned decoder at decode timestep 0 (diffusers' default), residual upsamplers that halve the channels, static shift 1 without the terminal stretch) | tiny 0.9.5 pipeline; 0.9.5 below |
 | LTX-Video 13B (0.9.7 / 0.9.8, dev and distilled) as single files | transformer GGUF (QuantStack) or original-name safetensors, the stand-alone VAE file (`AuxiliaryRoles.Vae`), T5 from an LTX-Video diffusers folder (`AuxiliaryRoles.TextEncoder`) | **supported** (original names mapped as diffusers' single-file conversion; Lightricks' causal RoPE frame coordinates and masked T5, as diffusers' condition pipeline; distilled files (by name): the 8-step distilled schedule without guidance) | 0.9.8 distilled Q4_K_M below |
 | CogVideoX 2B, 5B (text-to-video) | diffusers folder (THUDM/CogVideoX-2b, -5b; the T5 tokenizer as a bare `spiece.model`) | **supported** (expert AdaLN over the 226 T5 rows and the 2×2 video patches, 2B sinusoidal 3-D positions, 5B 3-D RoPE; the causal VAE decoded in diffusers' batches of 2 latent frames; CogVideoX DDIM (default) and DPM-Solver on the SNR-shifted zero-terminal-SNR v-prediction schedule; multiples of 16, frames 1 + 4k) | tiny 2b / 5b pipelines; 2B and 5B below |
-| HunyuanVideo image-to-video, HunyuanVideo 1.5, LTX-Video 0.9.1 (noise-injecting decoder), LTX-Video image / video conditioning and the latent upsamplers, CogVideoX image-to-video and 1.5 (#765), Mochi (#764) | - | missing (LTX 0.9.1's decoder, CogVideoX 1.5 and image-to-video are rejected by name) | |
+| Mochi 1 preview (10B, text-to-video) | diffusers folder (genmo/mochi-1-preview; plain f32 or the `bf16` variant files, the plain ones preferred when both are present) | **supported** (asymmetric joint-attention DiT over the masked T5-XXL rows (256) and 2×2 video patches with learned per-head RoPE, attention-pooled prompt conditioning; the strictly causal VAE decoded latent frame by latent frame; Euler on the linear-quadratic levels with inverted σ; multiples of 16, frames 1 + 6k) | tiny pipeline (CPU); real model pending (#824) |
+| HunyuanVideo image-to-video, HunyuanVideo 1.5, LTX-Video 0.9.1 (noise-injecting decoder), LTX-Video image / video conditioning and the latent upsamplers, CogVideoX image-to-video and 1.5 (#765) | - | missing (LTX 0.9.1's decoder, CogVideoX 1.5 and image-to-video are rejected by name) | |
 
 Design notes:
 
@@ -3552,11 +3553,24 @@ Design notes:
   float64 ᾱ with the SNR shift `ᾱ / (s + (1 − s) ᾱ)` (`NoiseSchedule.SnrShiftScale`, 3 for the 2B) before the zero-terminal-SNR rescale;
   the generic DDIM's ε form is undefined at the zero-SNR first timestep. The releases ship the T5 tokenizer as `spiece.model` only:
   `HfTokenizerTranslator` converts it as transformers' `T5Converter` does (unigram vocabulary plus 100 `<extra_id_*>` tokens).
+- Mochi 1 (#764): `MochiFolder` → `MochiAdapter`. The transformer (`MochiTransformerGraphBuilder`) keeps a 3072-wide video stream and a
+  1536-wide caption stream (the T5 states projected by `caption_proj`); each block modulates both from SiLU(timestep embedding + attention
+  pool of the prompt's T5 states) with RMS norms scaled by 1 + s, RMS-normalizes the attention and feed-forward outputs before the tanh gates,
+  and runs one attention over [video; text] rows whose padded text keys get −10⁹ (diffusers drops them; the padded text rows' own outputs
+  are never read). RoPE angles are positions (frame, centred row / column scaled to a 192×192 grid area) × the learned `pos_frequencies`
+  [3, H, 64], one MatMul at build time per size; pairs are interleaved. The last block (`context_pre_only`) queries with the video rows only.
+  Mochi's scheduler is inverted (timestep (1 − σ) · 1000, prediction x₀ − ε): the graph takes σ · 1000 and returns ε − x₀, so the generic flow
+  Euler sampler runs it with `FlowMatchEulerSampler.LinearQuadraticSpacing` (diffusers' `linear_quadratic_schedule(steps, 0.025)`).
+  The VAE decoder (`MochiVaeGraphBuilder`) is strictly causal — group norms per frame, causal 3×3×3 convolutions with replicate padding in
+  space and time, up blocks as a per-frame linear and depth-to-space (time ×3, ×2, ×1; space ×2) — so `vae_decode_first` / `vae_decode_next`
+  over one latent frame each equal diffusers' one-shot decode; both undo the latent normalization (z · std / scaling + mean) and the first
+  drops the first 5 decoded frames (T latent frames give 6T − 5 frames).
 - Tokenizer fix: Hugging Face templates that start with the sequence (T5 / umT5 `$A </s>`) no longer add a BOS token when the
   tokenizer configuration names one.
 
 Verification (tools/make-tiny-wan.py, tools/make-wan-references.py, tools/make-tiny-hunyuan-video.py, tools/make-tiny-cogvideox.py,
-tools/make-cogvideox-references.py; tests `TinyWanTests`, `WanTests`, `TinyCogVideoXTests`, `CogVideoXTests`,
+tools/make-cogvideox-references.py, tools/make-tiny-mochi.py, tools/make-mochi-references.py; tests `TinyWanTests`, `WanTests`,
+`TinyCogVideoXTests`, `CogVideoXTests`, `TinyMochiTests`, `MochiTests`,
 `WanImageToVideoTests`, `TinyHunyuanVideoTests`, `HunyuanVideoTests` in
 `tests/Sharplight.ImageGeneration.Tests`):
 
@@ -3624,6 +3638,10 @@ tools/make-cogvideox-references.py; tests `TinyWanTests`, `WanTests`, `TinyCogVi
   The CUDA gap is the trajectory's sensitivity, not a kernel: the providers' transformers agree within 1e-4 to 3.4e-4 at timesteps 999 /
   500 / 50 for both contexts, the VAE decoders within 4e-8, `MatrixPrecision.Full` changes nothing (29.1 dB), and scaling the initial
   noise by 1.001 moves Vulkan's own video by 29.6 dB (worst frame), as much as CUDA differs from Vulkan (29.1 dB).
+- Tiny random Mochi pipeline (`~/models/video/tiny-random-mochi`, tools/make-tiny-mochi.py with genmo's tokenizer folder, `TinyMochiTests`):
+  tokenizer ids, masked T5 states (2.7e-7), transformer with a 7-token and an empty prompt mask (2.8e-6), the VAE decode of 3 latent frames
+  streamed one latent frame per call against diffusers' one-shot decode (1.2e-6 relative RMS), and 4-step text-to-video with guidance 4.5
+  and the empty negative prompt (every frame above 40 dB, frame 0 at 84.8 dB) on the CPU (Mac mini). Vulkan and the real 10B checkpoint are #824.
 - Decoder memory: the first 720×480 batch (3 latent frames → 9 frames) holds 26 GB of activations, a 1-frame batch 8.4 GB (CUDA); the
   2-frame batches decode 8 frames. Spatial tiling for 24 GB GPUs is #767.
 - Speed and memory on the 32 GB GPU (Vulkan, `sharplight-generate-video`, 832×480, 33 frames = 9 latent frames, 20 UniPC steps

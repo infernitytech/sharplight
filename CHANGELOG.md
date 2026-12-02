@@ -6,6 +6,10 @@ Breaking changes per version (old → new, renamed packages, changed defaults) a
 
 ## 0.6 (in development)
 
+Mochi 1 text-to-video (#764, docs/model-support.md section 18): genmo/mochi-1-preview diffusers folders load as `video-generation` models
+  (architecture `mochi`, public `MochiAdapter`); flow schedules take the timestep spacing `linear_quadratic` (Mochi's levels). Diffusers folders
+  that hold `.bf16` / `.fp16` variant shards beside the plain ones now read only the plain ones.
+
 C API, restart required after a device loss (#757, docs/c-api.md "Device loss"): `sharplight_engine_restart_required` →
   `sharplight_restart_required` (`restart_required`, `device_id`, `reason`) tells a host after `SHARPLIGHT_ERROR_DEVICE_LOST` whether to load
   the model again or restart the process (`ModelHost.RestartRequired`, #744). Additive: the status enum and ABI 1 are unchanged.

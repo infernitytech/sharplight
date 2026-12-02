@@ -15,6 +15,12 @@ internal sealed class FlowMatchEulerSampler : DiffusionSampler
     /// </summary>
     public const string SchedulerSpacing = "scheduler";
 
+    /// <summary>
+    /// <see cref="NoiseSchedule.TimestepSpacing"/> of Mochi's linear-quadratic levels (diffusers' <c>linear_quadratic_schedule(steps, 0.025)</c>,
+    /// which the Mochi pipeline passes as σ): the first half of the steps lowers 1 − σ linearly to 0.025, the second half quadratically to 1.
+    /// </summary>
+    public const string LinearQuadraticSpacing = "linear_quadratic";
+
     private readonly float[] _sigmas;
     private readonly float[] _timesteps;
 
@@ -33,11 +39,13 @@ internal sealed class FlowMatchEulerSampler : DiffusionSampler
         // shifted again in double (the scheduler's numpy arithmetic), then f32.
         bool schedulerSpacing = schedule.TimestepSpacing == SchedulerSpacing;
         float smallest = 1f / schedule.TrainSteps;
+        double[]? linearQuadratic = schedule.TimestepSpacing == LinearQuadraticSpacing ? LinearQuadratic(steps, 0.025) : null;
         double last = schedulerSpacing ? schedule.Shift * smallest / (1f + (schedule.Shift - 1f) * smallest) : 1.0 / steps;
         for (int i = 0; i < steps; i++)
         {
             // np.linspace in double.
-            double linear = schedule.SampleSigmas.Count == steps && !schedulerSpacing ? schedule.SampleSigmas[i]
+            double linear = linearQuadratic is not null ? linearQuadratic[i]
+                : schedule.SampleSigmas.Count == steps && !schedulerSpacing ? schedule.SampleSigmas[i]
                 : steps == 1 ? 1.0 : 1.0 + (last - 1.0) * i / (steps - 1);
             float sigma;
             if (schedulerSpacing && !schedule.DynamicShift)
@@ -115,6 +123,34 @@ internal sealed class FlowMatchEulerSampler : DiffusionSampler
     {
         double init = Math.Min(steps * (double)strength, steps);
         return (int)Math.Max(steps - init, 0);
+    }
+
+    /// <summary>
+    /// diffusers' <c>linear_quadratic_schedule</c> (Mochi): 1 − σ rises linearly by threshold / (steps / 2) per step over the first half, then along
+    /// a quadratic that reaches 1 after the last step; in double, as the pipeline's Python floats. One step gives σ = 1 (diffusers divides by zero).
+    /// </summary>
+    internal static double[] LinearQuadratic(int steps, double threshold)
+    {
+        var sigmas = new double[steps];
+        int linearSteps = steps / 2;
+        if (linearSteps == 0)
+        {
+            sigmas[0] = 1.0;
+            return sigmas;
+        }
+
+        double stepDiff = linearSteps - threshold * steps;
+        int quadraticSteps = steps - linearSteps;
+        double quadraticCoef = stepDiff / (linearSteps * (double)quadraticSteps * quadraticSteps);
+        double linearCoef = threshold / linearSteps - 2 * stepDiff / ((double)quadraticSteps * quadraticSteps);
+        double constant = quadraticCoef * linearSteps * linearSteps;
+        for (int i = 0; i < steps; i++)
+        {
+            double level = i < linearSteps ? i * threshold / linearSteps : quadraticCoef * i * i + linearCoef * i + constant;
+            sigmas[i] = 1.0 - level;
+        }
+
+        return sigmas;
     }
 
     /// <summary>FLUX.2's μ: a fit over the image token count and the step count (diffusers' <c>compute_empirical_mu</c>).</summary>
