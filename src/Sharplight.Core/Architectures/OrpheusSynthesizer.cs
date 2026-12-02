@@ -104,7 +104,7 @@ internal sealed class OrpheusSynthesizer : ISpeechSynthesizer
     public async Task<SpeechSynthesisResult> SynthesizeAsync(string text, SpeechSynthesisOptions? options = null, CancellationToken cancellationToken = default)
     {
         var codes = await GenerateCodesAsync(options.NormalizedText(text), options, cancellationToken).ConfigureAwait(false);
-        var audio = await BackgroundCompute.RunAsync(_gate, () => Decode(codes), cancellationToken).ConfigureAwait(false);
+        var audio = await BackgroundCompute.RunAsync(_gate, () => Decode(codes, cancellationToken), cancellationToken).ConfigureAwait(false);
         return new SpeechSynthesisResult(audio, options?.Voice);
     }
 
@@ -126,7 +126,7 @@ internal sealed class OrpheusSynthesizer : ISpeechSynthesizer
             int frames = codes.Count / TokensPerFrame;
             if (frames - decoded >= StreamFrames)
             {
-                yield return await Task.Run(() => DecodeSlice(codes, decoded, frames), cancellationToken).ConfigureAwait(false);
+                yield return await Task.Run(() => DecodeSlice(codes, decoded, frames, cancellationToken), cancellationToken).ConfigureAwait(false);
                 decoded = frames;
             }
         }
@@ -134,7 +134,7 @@ internal sealed class OrpheusSynthesizer : ISpeechSynthesizer
         int total = codes.Count / TokensPerFrame;
         if (total > decoded)
         {
-            yield return await Task.Run(() => DecodeSlice(codes, decoded, total), cancellationToken).ConfigureAwait(false);
+            yield return await Task.Run(() => DecodeSlice(codes, decoded, total, cancellationToken), cancellationToken).ConfigureAwait(false);
         }
     }
 
@@ -183,12 +183,15 @@ internal sealed class OrpheusSynthesizer : ISpeechSynthesizer
 
     /// <summary>Runs the codec decoder over <paramref name="codes"/> (seven per frame; a trailing partial frame and codes outside the codebook are dropped).</summary>
     /// <param name="codes">The codes, each already reduced by its position's offset (<c>token - 128266 - (i mod 7) · 4096</c>).</param>
-    public AudioBuffer Decode(IReadOnlyList<int> codes) => DecodeSlice(codes, 0, codes.Count / TokensPerFrame, 0);
+    /// <param name="cancellationToken">Cancels the lazy compilation of the codec on the first call.</param>
+    public AudioBuffer Decode(IReadOnlyList<int> codes, CancellationToken cancellationToken = default)
+        => DecodeSlice(codes, 0, codes.Count / TokensPerFrame, 0, cancellationToken);
 
-    private AudioBuffer DecodeSlice(IReadOnlyList<int> codes, int first, int end) => DecodeSlice(codes, first, end, Math.Min(StreamContext, first));
+    private AudioBuffer DecodeSlice(IReadOnlyList<int> codes, int first, int end, CancellationToken cancellationToken)
+        => DecodeSlice(codes, first, end, Math.Min(StreamContext, first), cancellationToken);
 
     /// <summary>Decodes frames <c>[first, end)</c> with <paramref name="context"/> frames before them whose audio is dropped.</summary>
-    private AudioBuffer DecodeSlice(IReadOnlyList<int> codes, int first, int end, int context)
+    private AudioBuffer DecodeSlice(IReadOnlyList<int> codes, int first, int end, int context, CancellationToken cancellationToken)
     {
         int start = first - context;
         int frames = end - start;
@@ -215,7 +218,7 @@ internal sealed class OrpheusSynthesizer : ISpeechSynthesizer
             layers[2][(4 * f) + 3] = frame[6];
         }
 
-        _codec ??= _model.Compile(_model.ComponentGraph(OrpheusAdapter.CodecRole), null, OrpheusAdapter.MaxCodecFrames);
+        _codec ??= _model.Compile(_model.ComponentGraph(OrpheusAdapter.CodecRole), null, OrpheusAdapter.MaxCodecFrames, null, cancellationToken);
         for (int i = 0; i < layers.Length; i++)
         {
             _codec.SetInput<int>(Input(SnacGraph.CodesInput(i)), layers[i]);

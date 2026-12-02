@@ -10,8 +10,9 @@
 #   OUT_DIR/sharplight-c-VERSION-RID-symbols.*   debug information (.dbg, .dSYM, .pdb), not needed at run time
 #
 # It fails when the publish has a file it does not know (a new native dependency must be added here on purpose, e.g. MoltenVK must not
-# come along on macOS, #661), when a file is missing, and checks the binaries: Linux the glibc they need (at most GLIBC_MAX, default 2.39,
-# the glibc of ubuntu-24.04 where CI builds), macOS that every Mach-O is arm64 and links only system libraries and its own folder,
+# come along on macOS, #661), when a file is missing, and checks the binaries: every binary is built for the RID's architecture; Linux
+# the glibc they need (at most GLIBC_MAX, default 2.34: Slang's floor, RHEL 9 / Ubuntu 22.04; the library itself is linked against the
+# glibc 2.27 sysroot of tools/aot-check/sysroot.py, #697), macOS that every Mach-O links only system libraries and its own folder,
 # Windows that no DLL needs the Visual C++ redistributable.
 set -euo pipefail
 rid="$1"
@@ -43,9 +44,10 @@ package="$out/$name"
 rm -rf "$package" "$out/$name-symbols"
 mkdir -p "$package/include" "$package/lib" "$package/licenses" "$out/$name-symbols"
 
+# Every problem with the file list at once: a CI round per missing or extra file is slow (#696).
+missing=()
 for file in "${runtime[@]}"; do
-    [[ -e "$publish/$file" ]] || { echo "package: $publish has no $file" >&2; exit 1; }
-    cp -R "$publish/$file" "$package/lib/"
+    if [[ -e "$publish/$file" ]]; then cp -R "$publish/$file" "$package/lib/"; else missing+=("$file"); fi
 done
 for file in "${symbols[@]}"; do
     if [[ -e "$publish/$file" ]]; then
@@ -59,8 +61,14 @@ unknown=()
 while IFS= read -r file; do
     if [[ "$known" != *" $file "* && ! "$file" =~ $ignored ]]; then unknown+=("$file"); fi
 done < <(ls -1 "$publish")
+if [[ ${#missing[@]} -gt 0 ]]; then
+    echo "package: $publish has no ${missing[*]}" >&2
+fi
 if [[ ${#unknown[@]} -gt 0 ]]; then
     echo "package: $publish has files the $rid package does not list: ${unknown[*]} (add them to packaging/c-api/package.sh on purpose)" >&2
+fi
+if [[ ${#missing[@]} -gt 0 || ${#unknown[@]} -gt 0 ]]; then
+    echo "package: $publish holds: $(ls -1 "$publish" | tr '\n' ' ')" >&2
     exit 1
 fi
 
@@ -71,16 +79,27 @@ cp "$here/licenses/"* "$package/licenses/"
 echo "$version $rid" > "$package/VERSION"
 
 case "$rid" in
+    *-x64) elf_arch='x86-64' pe_arch='x86_64' ;;
+    *-arm64) elf_arch='ARM aarch64' pe_arch='aarch64' ;;
+    *) echo "package: unknown architecture of $rid" >&2; exit 1 ;;
+esac
+glibc_max="${GLIBC_MAX:-2.34}"
+case "$rid" in
     linux-*)
+        for file in "$package"/lib/*.so; do
+            file -b "$file" | grep -q "ELF 64-bit LSB shared object, $elf_arch" \
+                || { echo "package: $file is not a $elf_arch ELF library: $(file -b "$file")" >&2; exit 1; }
+        done
         floor="$(for file in "$package"/lib/*.so; do objdump -T "$file" | grep -oE 'GLIBC_[0-9]+\.[0-9]+' ; done | sort -t. -k2 -n -u | tail -1)"
-        echo "package: $rid needs ${floor:-no versioned} glibc symbols (at most ${GLIBC_MAX:-2.39} allowed)"
-        if [[ -n "$floor" ]] && [[ "$(printf '%s\n%s\n' "${floor#GLIBC_}" "${GLIBC_MAX:-2.39}" | sort -t. -k1,1n -k2,2n | tail -1)" != "${GLIBC_MAX:-2.39}" ]]; then
-            echo "package: $floor is newer than GLIBC_MAX=${GLIBC_MAX:-2.39}" >&2
+        echo "package: $rid needs ${floor:-no versioned} glibc symbols (at most $glibc_max allowed)"
+        if [[ -n "$floor" ]] && [[ "$(printf '%s\n%s\n' "${floor#GLIBC_}" "$glibc_max" | sort -t. -k1,1n -k2,2n | tail -1)" != "$glibc_max" ]]; then
+            echo "package: $floor is newer than GLIBC_MAX=$glibc_max" >&2
             exit 1
         fi ;;
     osx-*)
         for file in "$package"/lib/*.dylib; do
-            file -b "$file" | grep -q 'Mach-O 64-bit dynamically linked shared library arm64' \
+            # Slang's glslang module is a bundle (MH_BUNDLE): Slang loads it with dlopen, nothing links against it.
+            file -b "$file" | grep -qE 'Mach-O 64-bit (dynamically linked shared library|bundle) arm64' \
                 || { echo "package: $file is not an arm64 Mach-O library: $(file -b "$file")" >&2; exit 1; }
             # Dependencies: the system, or the package's own folder (@rpath / @loader_path); never MoltenVK or Homebrew.
             if bad="$(otool -L "$file" | tail -n +2 | awk '{print $1}' | grep -vE '^(/usr/lib/|/System/Library/|@rpath/|@loader_path/)')"; then
@@ -94,6 +113,11 @@ case "$rid" in
         # System DLLs only (the Universal CRT is part of Windows 10): no Visual C++ redistributable for the host to install.
         for file in "$package"/lib/*.dll; do
             if command -v llvm-readobj > /dev/null; then
+                arch="$(llvm-readobj --file-headers "$file" | awk '/^ *Arch:/ {print $2}')"
+                if ! echo "$arch" | grep -iqE "^($pe_arch)$"; then
+                    echo "package: $file is not a $rid DLL (Arch: $arch)" >&2
+                    exit 1
+                fi
                 imports="$(llvm-readobj --coff-imports "$file" | awk '/Name:/ && !/Symbol/ {print $2}')"
             else
                 imports="$(objdump -p "$file" | awk '/DLL Name:/ {print $3}')"
@@ -121,4 +145,4 @@ else
 fi
 rm -rf "$name-symbols"
 echo "package: $out/$name ($(du -sh "$name" | cut -f1)):"
-find "$name" -type f | sort
+find "$name" -type f | sort | sed 's/^/package:   /'

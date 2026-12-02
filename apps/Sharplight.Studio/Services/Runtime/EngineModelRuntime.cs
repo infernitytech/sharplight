@@ -462,6 +462,7 @@ internal sealed class EngineModelRuntime : IModelRuntime
         options.DisabledFeatures = disabled;
         options.AllowReducedPrecision = request.Settings.AllowReducedPrecision;
         options.MatrixPrecision = request.Settings.MatrixPrecision;
+        options.Adapter.PackageGraphs = request.Settings.PackageGraphs;
         options.Log = model.OnLoadMessage;
         options.Progress = new SynchronousProgress<LoadProgress>(model.OnLoadProgress);
         options.CancellationToken = model.Abandon.Token;
@@ -485,6 +486,7 @@ internal sealed class EngineModelRuntime : IModelRuntime
             ExpertReadDepth = settings.ExpertReadDepth,
             ExpertPredictionLayers = settings.ExpertPredictionLayers,
             MatrixPrecision = settings.MatrixPrecision,
+            Adapter = { PackageGraphs = settings.PackageGraphs },
             ContextLength = settings.ContextLength,
             MaxBatchTokens = settings.BatchTokens,
             Auxiliary = (request.Auxiliary ?? []).ToDictionary(entry => entry.Role, entry => entry.Path, StringComparer.Ordinal),
@@ -513,6 +515,7 @@ internal sealed class EngineModelRuntime : IModelRuntime
             ExpertReadDepth = settings.ExpertReadDepth,
             ExpertPredictionLayers = settings.ExpertPredictionLayers,
             MatrixPrecision = settings.MatrixPrecision,
+            Adapter = { PackageGraphs = settings.PackageGraphs },
             ContextLength = settings.ContextLength,
             MaxBatchTokens = settings.BatchTokens,
             KvCacheType = DataType.Get(settings.KvCacheType),

@@ -60,6 +60,21 @@ internal sealed class FakePrecompiler : IPrecompileService
 
     public bool CanCompileFor(DeviceProfile profile) => CompilesFor(profile);
 
+    /// <summary>What <see cref="CheckArtifactsAsync"/> returns for a package path (default: no device checked).</summary>
+    public Func<string, PackageArtifactCheck> ArtifactCheck { get; set; } = _ => new PackageArtifactCheck([], []);
+
+    /// <summary>The set ids and compact flag of every prune, in call order.</summary>
+    public List<(string Path, IReadOnlySet<string> SetIds, bool Compact)> Prunes { get; } = [];
+
+    public Task<PackageArtifactCheck> CheckArtifactsAsync(string path, CancellationToken cancellationToken) => Task.FromResult(ArtifactCheck(path));
+
+    /// <summary>Records the call and prunes the real file (<see cref="PrecompileService.Prune"/>).</summary>
+    public Task<ArtifactPruneResult> PruneArtifactSetsAsync(string path, IReadOnlySet<string> setIds, bool compact, CancellationToken cancellationToken)
+    {
+        Prunes.Add((path, setIds, compact));
+        return Task.FromResult(PrecompileService.Prune(path, setIds, compact, cancellationToken));
+    }
+
     public async Task<PackagePrecompileReport> PrecompileAsync(string path, PrecompileTargets targets, IProgress<PrecompileProgress> progress,
         CancellationToken cancellationToken)
     {

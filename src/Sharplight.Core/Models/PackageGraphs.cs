@@ -1,9 +1,13 @@
+using System.Text.Json.Serialization;
+
 namespace Sharplight.Models;
 
 /// <summary>
 /// What loading a prebuilt definition (an <c>.slm</c> package) does with its stored graphs (<see cref="AdapterOptions.PackageGraphs"/>).
 /// A rebuild runs the architecture adapter again on the package's stored weights and canonical metadata (<see cref="ModelBuildRecord"/>).
+/// In JSON (hosting files) the names, case-insensitive: <c>auto</c>, <c>stored</c>, <c>rebuild</c>.
 /// </summary>
+[JsonConverter(typeof(JsonStringEnumConverter<PackageGraphs>))]
 public enum PackageGraphs
 {
     /// <summary>

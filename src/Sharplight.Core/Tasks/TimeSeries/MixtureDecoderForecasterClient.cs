@@ -114,7 +114,7 @@ internal sealed class MixtureDecoderForecasterClient : ITimeSeriesForecaster
         var variates = MoiraiVariates.Create(request, ContextLength, horizon, _patchSize);
         return BackgroundCompute.RunAsync(_gate, () =>
         {
-            var (scales, parameters) = Pass(variates, [fed], fed[0].Length / _patchSize);
+            var (scales, parameters) = Pass(variates, [fed], fed[0].Length / _patchSize, CancellationToken.None);
             return parameters[0].Select((p, d) => (scales[0][d].Loc, scales[0][d].Scale, p)).ToArray();
         }, CancellationToken.None);
     }
@@ -357,7 +357,7 @@ internal sealed class MixtureDecoderForecasterClient : ITimeSeriesForecaster
             if (j == 0)
             {
                 // Every path starts from the same context: one pass, sampled per path.
-                var (scales, parameters) = Pass(m, [paths[0]], 0);
+                var (scales, parameters) = Pass(m, [paths[0]], 0, cancellationToken);
                 for (int s = 0; s < sampleCount; s++)
                 {
                     for (int d = 0; d < m.Targets; d++)
@@ -375,7 +375,7 @@ internal sealed class MixtureDecoderForecasterClient : ITimeSeriesForecaster
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 var group = paths[first..Math.Min(sampleCount, first + perPass)];
-                var (scales, parameters) = Pass(m, group, j);
+                var (scales, parameters) = Pass(m, group, j, cancellationToken);
                 for (int s = 0; s < group.Length; s++)
                 {
                     for (int d = 0; d < m.Targets; d++)
@@ -404,7 +404,7 @@ internal sealed class MixtureDecoderForecasterClient : ITimeSeriesForecaster
     /// whose time id is at most its own (uni2ts' <c>packed_causal_attention_mask</c>). Returns per path and target the scaler loc and scale (the targets'
     /// over the context and the fed values) and the mapped mixture parameters of the target's next patch (read from its last row).
     /// </summary>
-    private ((float Loc, float Scale)[][] Scales, double[][][][] Parameters) Pass(MoiraiVariates m, float[][][] paths, int fed)
+    private ((float Loc, float Scale)[][] Scales, double[][][][] Parameters) Pass(MoiraiVariates m, float[][][] paths, int fed, CancellationToken cancellationToken)
     {
         int ps = _patchSize;
         int variates = m.Count;
@@ -413,7 +413,7 @@ internal sealed class MixtureDecoderForecasterClient : ITimeSeriesForecaster
         int length = SequenceRows(m, fed);
         int rows = paths.Length * length;
         int reads = paths.Length * m.Targets;
-        var compiled = MultivariateCompiled(m.Columns, rows, reads);
+        var compiled = MultivariateCompiled(m.Columns, rows, reads, cancellationToken);
         var patches = new float[rows * ps];
         var positions = new int[rows];
         var spans = new int[rows * 2];
@@ -524,7 +524,7 @@ internal sealed class MixtureDecoderForecasterClient : ITimeSeriesForecaster
 
     // The multivariate graph of a variate column count, compiled for the univariate graph's row bound (the paths per pass keep to it) or more when one path
     // needs more (recompiled, with the bound doubled).
-    private CompiledModel MultivariateCompiled(int columns, int rows, int reads)
+    private CompiledModel MultivariateCompiled(int columns, int rows, int reads, CancellationToken cancellationToken)
     {
         long bound = Math.Max(rows, reads);
         if (_multivariate.TryGetValue(columns, out var entry))
@@ -541,7 +541,7 @@ internal sealed class MixtureDecoderForecasterClient : ITimeSeriesForecaster
         bound = Math.Max(bound, Math.Max(_rowBudget, 256));
         var bounds = new Dictionary<string, long> { [TimeSeriesGraphs.PatchSymbol] = bound, [TimeSeriesGraphs.ReadSymbol] = bound };
         var compiled = _model.CompileComponent(ModelComponentRoles.Decoder, TimeSeriesGraphs.MixtureDecoderGraph, bounds,
-            new Dictionary<string, long> { [TimeSeriesGraphs.VariateColumnsDimension] = columns });
+            new Dictionary<string, long> { [TimeSeriesGraphs.VariateColumnsDimension] = columns }, cancellationToken);
         _multivariate[columns] = (compiled, bound);
         return compiled;
     }

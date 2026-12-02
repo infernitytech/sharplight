@@ -233,13 +233,13 @@ public sealed partial class GraphLowerer
                 : [.. VariantsOf(pass2Guards, b => when(b) && alt.Serves(b), alt.PreStatements), .. VariantsOf(pass2Guards, b => when(b) && !alt.Serves(b), preStmts)];
         List<KernelVariant> VariantsOf(IReadOnlyDictionary<int, string> pass2Guards, Func<Bindings, bool> when, List<string> statements)
         {
-            var normal = _compiler.Compile("elementwise.slang", Source(pass2Guards, RowNormThreads, statements).Build(), "main", _opt.Target, Macros(), _opt.Cache);
+            var normal = _compiler.Compile("elementwise.slang", Source(pass2Guards, RowNormThreads, statements).Build(), "main", _opt.Target, Macros(), _opt.Cache, cancellationToken: _opt.Compile.CancellationToken);
             if (wideThreads == 0)
             {
                 return [new KernelVariant(when, normal, grid)];
             }
 
-            var wideKernel = _compiler.Compile("elementwise.slang", Source(pass2Guards, wideThreads, statements).Build(), "main", _opt.Target, Macros(), _opt.Cache);
+            var wideKernel = _compiler.Compile("elementwise.slang", Source(pass2Guards, wideThreads, statements).Build(), "main", _opt.Target, Macros(), _opt.Cache, cancellationToken: _opt.Compile.CancellationToken);
             return [new KernelVariant(b => when(b) && wide(b), wideKernel, grid), new KernelVariant(b => when(b) && !wide(b), normal, grid)];
         }
 
@@ -342,7 +342,7 @@ public sealed partial class GraphLowerer
             sb.Append(body);
             sb.AppendLine("}");
 
-            var kernel = _compiler.Compile("elementwise.slang", sb.ToString(), "main", _opt.Target, Macros(), _opt.Cache);
+            var kernel = _compiler.Compile("elementwise.slang", sb.ToString(), "main", _opt.Target, Macros(), _opt.Cache, cancellationToken: _opt.Compile.CancellationToken);
             KernelArg count = symbol is null ? new UIntArg((uint)ElementwiseCodegen.ElementCount(shape)) : new SymbolArg(symbol, inner);
             Emit(name, nodeList,
                 [Always(kernel, b => new Grid(Grid.Div((symbol is not null ? b[symbol] : shape.Length == 0 ? 1 : shape[0]) * inner, 256)))],

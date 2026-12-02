@@ -194,7 +194,7 @@ public sealed partial class GraphLowerer
               }
             }
             """);
-        var kernel = _compiler.Compile("relattn.slang", sb.ToString(), "main", _opt.Target, Macros(), _opt.Cache);
+        var kernel = _compiler.Compile("relattn.slang", sb.ToString(), "main", _opt.Target, Macros(), _opt.Cache, cancellationToken: _opt.Compile.CancellationToken);
         KernelArg rows = qc.Symbol is null ? new UIntArg((uint)qc.Shape[0]) : new SymbolArg(qc.Symbol, 1);
         string? symbol = qc.Symbol;
         long fixedRows = qc.Shape[0];

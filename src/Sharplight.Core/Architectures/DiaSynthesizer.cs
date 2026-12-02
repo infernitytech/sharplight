@@ -143,14 +143,14 @@ internal sealed class DiaSynthesizer : ISpeechSynthesizer, IVoiceCloner
                 {
                     while (complete - emitted >= StreamFrames + StreamLookahead)
                     {
-                        emit(DecodeSlice(DiaDelay.Revert(rows, _delays, start, start + emitted + StreamFrames + StreamLookahead), emitted, emitted + StreamFrames, StreamContext, StreamLookahead));
+                        emit(DecodeSlice(DiaDelay.Revert(rows, _delays, start, start + emitted + StreamFrames + StreamLookahead), emitted, emitted + StreamFrames, StreamContext, StreamLookahead, token));
                         emitted += StreamFrames;
                     }
                 }, token);
                 int total = result.End - result.Start;
                 if (total > emitted)
                 {
-                    emit(DecodeSlice(DiaDelay.Revert(result.Rows, _delays, result.Start, result.End), emitted, total, StreamContext, 0));
+                    emit(DecodeSlice(DiaDelay.Revert(result.Rows, _delays, result.Start, result.End), emitted, total, StreamContext, 0, token));
                 }
             }
             finally
@@ -220,7 +220,7 @@ internal sealed class DiaSynthesizer : ISpeechSynthesizer, IVoiceCloner
         {
             cancellationToken.ThrowIfCancellationRequested();
             int end = Math.Min(frames.Count, start + chunk);
-            samples.AddRange(DecodeSlice(frames, start, end, DiaAdapter.CodecContextFrames, DiaAdapter.CodecContextFrames).Samples.Span);
+            samples.AddRange(DecodeSlice(frames, start, end, DiaAdapter.CodecContextFrames, DiaAdapter.CodecContextFrames, cancellationToken).Samples.Span);
         }
 
         return new AudioBuffer(samples.ToArray(), SampleRate);
@@ -246,7 +246,7 @@ internal sealed class DiaSynthesizer : ISpeechSynthesizer, IVoiceCloner
         cancellationToken.ThrowIfCancellationRequested();
         var audio = new float[frames * _frameSamples];
         mono.Span.CopyTo(audio);
-        var encoder = _encoder ??= _model.CompileComponent(DiaGraphs.CodecEncoderRole, AudioCodecGraphs.EncodeGraph);
+        var encoder = _encoder ??= _model.CompileComponent(DiaGraphs.CodecEncoderRole, AudioCodecGraphs.EncodeGraph, null, cancellationToken);
         encoder.SetInput<float>(encoder.Graph.Inputs.First(v => v.Input!.Name == AudioCodecGraphs.AudioInput), audio);
         var parameters = new RunParameters();
         parameters.Symbols[WellKnown.TokenSymbol] = audio.Length;
@@ -334,13 +334,13 @@ internal sealed class DiaSynthesizer : ISpeechSynthesizer, IVoiceCloner
         }
 
         bool guide = settings.Guidance > 1f;
-        var conditional = _conditional ??= new DiaStream(_model, _channels, _vocabulary, _width);
-        conditional.Begin(Encode(tokens));
+        var conditional = _conditional ??= new DiaStream(_model, _channels, _vocabulary, _width, cancellationToken);
+        conditional.Begin(Encode(tokens, cancellationToken));
         DiaStream? unconditional = null;
         if (guide)
         {
-            unconditional = _unconditional ??= new DiaStream(_model, _channels, _vocabulary, _width);
-            unconditional.Begin(Encode(new int[tokens.Length]));
+            unconditional = _unconditional ??= new DiaStream(_model, _channels, _vocabulary, _width, cancellationToken);
+            unconditional.Begin(Encode(new int[tokens.Length], cancellationToken));
         }
 
         var table = DiaDelay.Table(prompt, _delays, _bos, _pad);
@@ -431,9 +431,9 @@ internal sealed class DiaSynthesizer : ISpeechSynthesizer, IVoiceCloner
     }
 
     // The conditioning rows of a text: the encoder over its tokens.
-    private float[] Encode(int[] tokens)
+    private float[] Encode(int[] tokens, CancellationToken cancellationToken)
     {
-        var text = _text ??= _model.CompileComponent(DiaGraphs.TextRole, DiaGraphs.TextGraph);
+        var text = _text ??= _model.CompileComponent(DiaGraphs.TextRole, DiaGraphs.TextGraph, null, cancellationToken);
         text.SetInput<int>(text.Graph.Inputs.First(v => v.Input!.Name == DiaGraphs.TokensInput), tokens);
         text.SetInput<int>(text.Graph.Inputs.First(v => v.Input!.Name == DiaGraphs.PositionsInput), Enumerable.Range(0, tokens.Length).ToArray());
         var parameters = new RunParameters();
@@ -448,7 +448,7 @@ internal sealed class DiaSynthesizer : ISpeechSynthesizer, IVoiceCloner
     /// Decodes frames <c>[first, end)</c> of <paramref name="frames"/> with up to <paramref name="context"/> frames before them and <paramref name="lookahead"/> frames after
     /// them, whose audio is dropped (the codec's convolutions see both sides).
     /// </summary>
-    private AudioBuffer DecodeSlice(IReadOnlyList<int[]> frames, int first, int end, int context, int lookahead)
+    private AudioBuffer DecodeSlice(IReadOnlyList<int[]> frames, int first, int end, int context, int lookahead, CancellationToken cancellationToken)
     {
         int begin = Math.Max(0, first - context);
         end = Math.Min(frames.Count, end);
@@ -458,7 +458,7 @@ internal sealed class DiaSynthesizer : ISpeechSynthesizer, IVoiceCloner
             return new AudioBuffer(ReadOnlyMemory<float>.Empty, SampleRate);
         }
 
-        var codec = _decoder ??= _model.CompileComponent(DiaGraphs.CodecDecoderRole, AudioCodecGraphs.DecodeGraph);
+        var codec = _decoder ??= _model.CompileComponent(DiaGraphs.CodecDecoderRole, AudioCodecGraphs.DecodeGraph, null, cancellationToken);
         var mask = new float[_channels];
         mask.AsSpan().Fill(1f);
         codec.SetInput<float>(codec.Graph.Inputs.First(v => v.Input!.Name == AudioCodecGraphs.MaskInput), mask);

@@ -1,4 +1,5 @@
 using System.CommandLine;
+using Sharplight.Models;
 using Sharplight.Runtime;
 using Sharplight.Tensors;
 
@@ -7,7 +8,7 @@ namespace Sharplight.Samples;
 /// <summary>
 /// The device and sizing options shared by the LLM samples: <c>--cpu</c>, <c>--device</c>, <c>--ctx</c>, <c>--batch</c>,
 /// <c>--kv-type</c>, <c>--disable-features</c>, <c>--cpu-offload</c>, <c>--experts-on-disk</c>, <c>--expert-cache</c>, <c>--reduced-precision</c>,
-/// <c>--fp8-block-scaled</c>, <c>--provider</c>, <c>--threads</c>, <c>--matrix-precision</c>, <c>--expert-read-depth</c>, <c>--expert-predict</c>,
+/// <c>--fp8-block-scaled</c>, <c>--provider</c>, <c>--threads</c>, <c>--matrix-precision</c>, <c>--package-graphs</c>, <c>--expert-read-depth</c>, <c>--expert-predict</c>,
 /// <c>--segment-timing</c>, <c>--toggle</c>.
 /// </summary>
 public sealed class RuntimeOptionSet
@@ -94,6 +95,9 @@ public sealed class RuntimeOptionSet
     /// <summary><c>--matrix-precision</c>.</summary>
     public Option<string> MatrixPrecision { get; } = CreateMatrixPrecision();
 
+    /// <summary><c>--package-graphs</c>.</summary>
+    public Option<string> PackageGraphs { get; } = CreatePackageGraphs();
+
     /// <summary><c>--expert-read-depth</c>.</summary>
     public Option<int?> ExpertReadDepth { get; } = OptionFactory.OptionalInteger("--expert-read-depth",
         "With --experts-on-disk: reads of experts in flight at most (default: the reader's own, 32 with io_uring or 8 threads, widened up to 64 "
@@ -130,6 +134,7 @@ public sealed class RuntimeOptionSet
         command.Options.Add(BlockScaledFp8);
         command.Options.Add(Threads);
         command.Options.Add(MatrixPrecision);
+        command.Options.Add(PackageGraphs);
         command.Options.Add(ExpertReadDepth);
         command.Options.Add(ExpertPredict);
         command.Options.Add(SegmentTiming);
@@ -186,7 +191,8 @@ public sealed class RuntimeOptionSet
             parseResult.GetValue(MatrixPrecision) is { } precision ? Enum.Parse<MatrixPrecision>(precision, ignoreCase: true) : null,
             parseResult.GetValue(ExpertReadDepth),
             parseResult.GetValue(ExpertPredict),
-            parseResult.GetValue(SegmentTiming));
+            parseResult.GetValue(SegmentTiming),
+            parseResult.GetValue(PackageGraphs) is { } graphs ? Enum.Parse<PackageGraphs>(graphs, ignoreCase: true) : null);
     }
 
     private IReadOnlyList<string> DisabledFeatures(ParseResult parseResult)
@@ -233,6 +239,20 @@ public sealed class RuntimeOptionSet
             HelpName = "strict|fast|full",
         };
         option.AcceptOnlyFromAmong("strict", "fast", "full");
+        return option;
+    }
+
+    private static Option<string> CreatePackageGraphs()
+    {
+        var option = new Option<string>("--package-graphs")
+        {
+            Description = "What loading an .slm package does with its stored graphs: auto (default; rebuilt from the package's weights and metadata "
+                + "when the load needs it, e.g. another --kv-type than the package was built with, or when an older builder made them), stored "
+                + "(always the stored graphs; what they cannot honour is logged and ignored) or rebuild (always rebuilt; fails when the package "
+                + "cannot be). Other model files ignore it.",
+            HelpName = "auto|stored|rebuild",
+        };
+        option.AcceptOnlyFromAmong("auto", "stored", "rebuild");
         return option;
     }
 

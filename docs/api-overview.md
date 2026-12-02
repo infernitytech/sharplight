@@ -293,6 +293,18 @@ Task clients are safe to call from a UI thread, and implementations (built-in or
   (`IModelHostManager.CancelLoad`) stops a hosted load; `UnloadAsync` of a loading model cancels it too (a pinned one's only with `force`), and so
   does the host's disposal. The model goes back to `Unloaded` and the requests waiting for it get `ModelLoadCanceledException`
   (`model_load_canceled`, HTTP 503). Hosted loaders observe the token of `IHostedModelLoader.Prepare` through `IPreparedModel.Load(limit, token)`.
+  A cancel that sees the load in progress always wins: if the load finishes in between, the host disposes the instance instead of publishing a
+  model whose token is cancelled (#647). The token of `ModelHost.LoadAsync` / `IModelHostManager.LoadAsync` ends the wait and, when no other
+  caller (a request, another `LoadAsync`) still waits for that load, cancels it too; a request's own token (`AcquireAsync`) only ends its wait, so
+  a client that gives up does not throw away a load the next request would need. HTTP: `POST /admin/models/{name}/cancel-load` (response
+  `canceled`: whether a load was in progress); `POST /admin/models/{name}/load` passes the connection's abort token, so a caller that disconnects
+  while it is the only one waiting cancels the load.
+- **Requests cancel their client's lazy first compile** (#647): `TaskModel.CompileComponent(..., CancellationToken)` and
+  `TaskModel.Compile(graph, symbolBounds, maxTokens, contextLength, CancellationToken)` compile with the model's token linked to the request's,
+  and the built-in clients pass the request's token. The request's token is detached once the compilation returns, so the compiled graph a client
+  caches is not tied to it; a cancelled compile caches nothing and the next request compiles again.
+  A cancel during a cold load's kernel compiles takes effect at the next kernel (CUDA, Qwen3-0.6B, no compilation cache: ~0.1 s after the
+  cancel; before #647 the load waited ~14 s for the queued compiles of its state-reset kernels).
 - `TaskModel.LoadAsync` loads on a background thread; the synchronous `TaskModel.Load` and `CreateTokenizer`/`CompileComponent` block
   and belong on a worker, never on a UI thread. Synchronous serving calls (`ModelService.StartChat`, which builds and tokenizes the
   prompt) likewise.

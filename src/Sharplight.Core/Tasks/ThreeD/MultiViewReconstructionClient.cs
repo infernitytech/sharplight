@@ -84,16 +84,16 @@ internal sealed class MultiViewReconstructionClient : ISceneReconstructor
             var (rgb, width, height) = MultiViewPreparation.Prepare(views, fit, _side, _patch);
             progress?.Report(0.05);
             cancellationToken.ThrowIfCancellationRequested();
-            var result = Reconstruct(rgb, width, height, source, percentile);
+            var result = Reconstruct(rgb, width, height, source, percentile, cancellationToken);
             progress?.Report(1.0);
             return result;
         }, cancellationToken);
     }
 
     /// <summary>The raw graph outputs for prepared views: pose encodings [S, 9] and the depth [S, 2, H, W] and point [S, 4, H, W] heads before activation.</summary>
-    internal (float[] Pose, float[] Depth, float[] Points) Run(byte[][] views, int width, int height)
+    internal (float[] Pose, float[] Depth, float[] Points) Run(byte[][] views, int width, int height, CancellationToken cancellationToken = default)
     {
-        var compiled = Graph(views.Length, height, width);
+        var compiled = Graph(views.Length, height, width, cancellationToken);
         var input = compiled.Graph.Inputs.First(v => v.Input!.Name == ReconstructionGraphs.PatchesInput);
         compiled.SetInput<float>(input, MultiViewPreparation.Patches(views, width, height, _patch));
         compiled.Run(new RunParameters());
@@ -108,9 +108,10 @@ internal sealed class MultiViewReconstructionClient : ISceneReconstructor
     }
 
     /// <summary>Runs the network on prepared views and decodes the result.</summary>
-    internal SceneReconstruction Reconstruct(byte[][] views, int width, int height, ReconstructionPointSource source, float percentile)
+    internal SceneReconstruction Reconstruct(byte[][] views, int width, int height, ReconstructionPointSource source, float percentile,
+        CancellationToken cancellationToken = default)
     {
-        var (pose, depthRaw, pointsRaw) = Run(views, width, height);
+        var (pose, depthRaw, pointsRaw) = Run(views, width, height, cancellationToken);
         int pixels = width * height;
         var result = new ReconstructedView[views.Length];
         Parallel.For(0, views.Length, v =>
@@ -226,7 +227,7 @@ internal sealed class MultiViewReconstructionClient : ISceneReconstructor
         return (float)(values[lower] + ((values[upper] - (double)values[lower]) * fraction));
     }
 
-    private CompiledModel Graph(int views, int height, int width)
+    private CompiledModel Graph(int views, int height, int width, CancellationToken cancellationToken)
     {
         var key = (views, height, width);
         if (_compiled is { } cached && cached.Key == key)
@@ -237,14 +238,14 @@ internal sealed class MultiViewReconstructionClient : ISceneReconstructor
         _compiled?.Compiled.Dispose();
         _compiled = null;
         var compiled = key == (_builtViews, _builtHeight, _builtWidth)
-            ? _model.CompileComponent(ModelComponentRoles.VisionEncoder, ReconstructionGraphs.Reconstruct)
+            ? _model.CompileComponent(ModelComponentRoles.VisionEncoder, ReconstructionGraphs.Reconstruct, null, cancellationToken)
             : _model.CompileComponent(ModelComponentRoles.VisionEncoder, ReconstructionGraphs.Reconstruct, symbolBounds: null,
                 new Dictionary<string, long>
                 {
                     [ReconstructionGraphs.ViewsDimension] = views,
                     [ReconstructionGraphs.HeightDimension] = height,
                     [ReconstructionGraphs.WidthDimension] = width,
-                });
+                }, cancellationToken);
         _compiled = (key, compiled);
         return compiled;
     }

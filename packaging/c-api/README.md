@@ -20,10 +20,13 @@ clang chat.c -Iinclude lib/Sharplight.Native.lib -o chat.exe                    
 
 Requirements:
 
-- linux-x64: glibc 2.39 or newer and libstdc++ (Slang), an x86-64 CPU with AVX2 (x86-64-v3). Vulkan drivers for GPUs.
+- linux-x64: glibc 2.34 or newer and libstdc++ with GLIBCXX_3.4.29 (Slang; RHEL 9, Ubuntu 22.04, Debian 12 or newer), an x86-64 CPU
+  with AVX2 (x86-64-v3). Vulkan drivers for GPUs.
+- linux-arm64: as linux-x64, on a 64-bit Arm CPU.
 - osx-arm64: macOS on Apple silicon; Metal and the CPU (no Vulkan / MoltenVK). Runs under the hardened runtime without
   `com.apple.security.cs.allow-jit`: sign every Mach-O file in `lib/` with your Developer ID (`codesign --options runtime`) and notarize
   your app as usual.
 - win-x64: Windows 10 or newer, an x86-64 CPU with AVX2. Vulkan drivers for GPUs.
+- win-arm64: Windows 11 on Arm. Vulkan drivers for GPUs.
 
 Check `sharplight_abi_version() == SHARPLIGHT_ABI_VERSION` first. Debug information is in the separate `-symbols` archive.

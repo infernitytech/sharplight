@@ -3103,6 +3103,67 @@
       ]
     },
     {
+      "id": "gemma-4-12b-it-qat",
+      "name": "Gemma 4 12B-it (QAT q4_0)",
+      "kind": "text-generation",
+      "family": "Gemma 4",
+      "architecture": "gemma4",
+      "level": "verified",
+      "license": "apache-2.0",
+      "gated": false,
+      "publisher": {
+        "name": "Google",
+        "countryOfOrigin": "US",
+        "url": "https://ai.google.dev"
+      },
+      "tags": [],
+      "variants": [
+        {
+          "id": "q4-0-gguf",
+          "label": "Q4_0 GGUF",
+          "format": "gguf",
+          "quantization": "Q4_0",
+          "recommended": true,
+          "memoryBytes": 8424914374,
+          "companions": [],
+          "repository": "google/gemma-4-12B-it-qat-q4_0-gguf",
+          "revision": "29d097773436b69ff9feafd636ab4cf873786537",
+          "include": [
+            "gemma-4-12b-it-qat-q4_0.gguf"
+          ],
+          "primary": "gemma-4-12b-it-qat-q4_0.gguf",
+          "files": [
+            {
+              "path": "gemma-4-12b-it-qat-q4_0.gguf",
+              "size": 6975879296,
+              "sha256": "93567e57a8fe10b23569b9d9ec38cd005deedf71e29477c421a4b83f418a538b"
+            }
+          ]
+        }
+      ],
+      "companions": [],
+      "verification": {
+        "reference": "llama.cpp",
+        "summary": "greedy vs llama.cpp: 4 of 5 chat prompts identical on CPU, 3 of 5 on CUDA, the rest split at near ties (model-support 10.1)",
+        "providers": [
+          "CPU",
+          "CUDA"
+        ],
+        "date": "2026-12-01",
+        "tests": []
+      },
+      "notes": "Metal: CI runs the window-KV parity tests; the 12B itself is unchecked on a Mac",
+      "doc": [
+        {
+          "section": "1.1",
+          "cells": {
+            "repositories": "google/gemma-4-12B-it-qat-q4_0-gguf",
+            "formats": "GGUF q4_0"
+          }
+        }
+      ]
+    },
+    {
       "id": "gemma-4-26b-a4b-it",
       "name": "Gemma 4 26B-A4B-it",
       "kind": "text-generation",
