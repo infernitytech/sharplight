@@ -273,6 +273,81 @@ public sealed class AudioPrompts : IMediaEncoder, IDisposable
     }
 
     /// <summary>
+    /// The request with the audio rows of its videos filled (a model that takes audio in video, Qwen2.5-Omni's <c>use_audio_in_video</c>): the layout
+    /// (<see cref="ImagePrompts.WithImages"/>) left
+    /// one row placeholder token per audio row of each track, interleaved with the frames' rows and not covered by any media; each run of them becomes a
+    /// <see cref="GenerationRequest.PromptMedia"/> of the track's rows in order. Tokens and positions stay as they are. Call it after
+    /// <see cref="WithAudio"/> (whose groups are media by then). A request without tracks is returned as is.
+    /// </summary>
+    /// <param name="request">The request with the videos laid out.</param>
+    /// <param name="tracks">The videos' audio tracks, in video order (videos without a track left out), each with as many rows as the layout gave it
+    /// (<see cref="RowsFor"/> of the track at <see cref="SampleRate"/>).</param>
+    /// <exception cref="ArgumentException">The placeholder rows do not match the tracks' rows, or a track is empty.</exception>
+    public GenerationRequest WithVideoAudio(GenerationRequest request, IReadOnlyList<AudioBuffer> tracks)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        ArgumentNullException.ThrowIfNull(tracks);
+        if (tracks.Count == 0)
+        {
+            return request;
+        }
+
+        var tokens = request.PromptTokens.Span;
+        var covered = new bool[tokens.Length];
+        foreach (var m in request.PromptMedia)
+        {
+            covered.AsSpan(m.Start, Math.Min(m.Content.Rows, tokens.Length - m.Start)).Fill(true);
+        }
+
+        var prepared = tracks.Select(Prepare).ToList();
+        var media = new List<PromptMedia>(request.PromptMedia);
+        int track = 0;
+        int first = 0;
+        int i = 0;
+        while (i < tokens.Length)
+        {
+            if (tokens[i] != _rowId || covered[i])
+            {
+                i++;
+                continue;
+            }
+
+            int end = i;
+            while (end < tokens.Length && tokens[end] == _rowId && !covered[end])
+            {
+                end++;
+            }
+
+            // A run may hold the end of one track and the start of the next.
+            while (i < end)
+            {
+                if (track == prepared.Count)
+                {
+                    throw new ArgumentException("The prompt has more video audio rows than the tracks give.", nameof(tracks));
+                }
+
+                var recording = prepared[track];
+                int rows = Math.Min(end - i, recording.Rows - first);
+                media.Add(new PromptMedia(i, new AudioMedia(this, recording, first, rows, GroupHash(recording.Hash, first, rows))));
+                i += rows;
+                first += rows;
+                if (first == recording.Rows)
+                {
+                    track++;
+                    first = 0;
+                }
+            }
+        }
+
+        if (track != prepared.Count)
+        {
+            throw new ArgumentException("The prompt has fewer video audio rows than the tracks give.", nameof(tracks));
+        }
+
+        return request with { PromptMedia = [.. media.OrderBy(m => m.Start)] };
+    }
+
+    /// <summary>
     /// How a position axis steps over the marker at <paramref name="row"/>: as from its first to its second token, or for a single-token marker 1 on the axes
     /// that carry the row's text position (equal to the first axis) and 0 on the others.
     /// </summary>

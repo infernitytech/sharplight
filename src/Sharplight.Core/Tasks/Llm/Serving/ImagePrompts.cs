@@ -19,6 +19,9 @@ public sealed class ImagePrompts : IMediaEncoder, IDisposable
     private readonly ITokenizer _tokenizer;
     private readonly IMultimodalArchitecture _architecture;
     private readonly bool _ownsEncoder;
+    // The last split video slice encoded (its parts may be encoded in separate prompt chunks); only the engine calls Encode.
+    private PreprocessedImage? _lastImage;
+    private float[]? _lastRows;
 
     /// <summary>Creates the prompt builder over a model's vision encoder.</summary>
     /// <param name="encoder">The vision encoder (<see cref="LlmModel.CreateVisionEncoder"/>).</param>
@@ -46,26 +49,55 @@ public sealed class ImagePrompts : IMediaEncoder, IDisposable
     public long DeviceMemoryBytes => _encoder.Compiled.ResidentMemoryBytes;
 
     /// <summary>
-    /// The request with its prompt's image placeholders expanded: <see cref="GenerationRequest.PromptTokens"/> holds one placeholder token per
-    /// image (in order, as the chat template renders them); the result has one row per image embedding, the images as
-    /// <see cref="GenerationRequest.PromptMedia"/>, and the architecture's positions and media weights. A request without images is returned as is.
+    /// The request with its prompt's image and video placeholders expanded: <see cref="GenerationRequest.PromptTokens"/> holds one placeholder token per
+    /// image and per video (<see cref="VisionParameters.VideoToken"/>; in order, as the chat template renders them); the result has one row per image
+    /// embedding, the images as <see cref="GenerationRequest.PromptMedia"/>, and the architecture's positions and media weights. Each video becomes its
+    /// slices' rows, each slice (or the part of it between two audio chunks) one <see cref="GenerationRequest.PromptMedia"/>; a video with an audio track gets
+    /// <paramref name="videoAudioRows"/> placeholder rows for it, interleaved with its frames' rows (models that take audio in video), which
+    /// <see cref="AudioPrompts.WithVideoAudio"/> fills afterwards. A request without images and videos is returned as is.
     /// </summary>
     /// <param name="request">The request with placeholder tokens.</param>
     /// <param name="images">The images, in placeholder order.</param>
-    /// <exception cref="ArgumentException">The number of placeholders differs from the number of images.</exception>
-    public GenerationRequest WithImages(GenerationRequest request, IReadOnlyList<ImageInput> images)
+    /// <param name="videos">The videos, in placeholder order; null = none.</param>
+    /// <param name="videoAudioRows">
+    /// Per video, the embedding rows of its audio track (<see cref="AudioPrompts.RowsFor"/>; 0 = no track in the prompt); null = none for every video.
+    /// </param>
+    /// <exception cref="ArgumentException">The number of placeholders differs from the number of images or videos.</exception>
+    /// <exception cref="NotSupportedException">Videos (or audio in video) were given and the model takes none.</exception>
+    public GenerationRequest WithImages(GenerationRequest request, IReadOnlyList<ImageInput> images, IReadOnlyList<VideoInput>? videos = null,
+        IReadOnlyList<int>? videoAudioRows = null)
     {
         ArgumentNullException.ThrowIfNull(request);
         ArgumentNullException.ThrowIfNull(images);
-        if (images.Count == 0)
+        videos ??= [];
+        if (videoAudioRows is not null && videoAudioRows.Count != videos.Count)
+        {
+            throw new ArgumentException("One audio row count per video is needed.", nameof(videoAudioRows));
+        }
+
+        if (images.Count == 0 && videos.Count == 0)
         {
             return request;
         }
 
         var preprocessed = images.Select(_encoder.Preprocess).ToList();
+        var processedVideos = new List<PreprocessedVideo>(videos.Count);
+        for (int v = 0; v < videos.Count; v++)
+        {
+            var video = _encoder.Preprocessor.ProcessVideo(videos[v]);
+            processedVideos.Add(videoAudioRows is { } audioRows && audioRows[v] > 0 ? new PreprocessedVideo
+            {
+                Slices = video.Slices, SecondsPerSlice = video.SecondsPerSlice, AudioRows = audioRows[v],
+            } : video);
+        }
+
+        // Image indices of the layout: the images, then every video's slices.
+        var all = preprocessed.Concat(processedVideos.SelectMany(v => v.Slices)).ToList();
+        var hashes = all.Select(Hash).ToArray();
         var context = new MultimodalContext(_encoder.Definition, LookupToken) { EncodeText = text => _tokenizer.Encode(text, addSpecial: false, parseSpecial: false) };
-        var prompt = _architecture.Assemble(context, request.PromptTokens.Span, preprocessed, 0);
-        var media = new List<PromptMedia>(images.Count);
+        var prompt = _architecture.Assemble(context, request.PromptTokens.Span, preprocessed, processedVideos, 0);
+        var media = new List<PromptMedia>(all.Count);
+        var placed = new int[all.Count];
         int row = 0;
         while (row < prompt.Length)
         {
@@ -76,24 +108,38 @@ public sealed class ImagePrompts : IMediaEncoder, IDisposable
                 continue;
             }
 
+            // A run of the image's rows in encoder order (an image whole; a video slice possibly split by audio chunks).
             int start = row;
-            while (row < prompt.Length && prompt.ImageIndex[row] == image)
+            int first = prompt.ImageRow[row];
+            while (row < prompt.Length && prompt.ImageIndex[row] == image && prompt.ImageRow[row] == first + (row - start))
             {
-                if (prompt.ImageRow[row] != row - start)
-                {
-                    throw new NotSupportedException("The architecture lays an image's rows out of order; the engine takes them in encoder order.");
-                }
-
                 row++;
             }
 
-            var content = new ImageMedia(this, preprocessed[image], Hash(preprocessed[image]));
-            if (content.Rows != row - start)
+            var pre = all[image];
+            int rows = row - start;
+            if (first + rows > pre.TokenCount)
             {
-                throw new NotSupportedException($"The architecture placed {row - start} rows of an image whose encoder gives {content.Rows}.");
+                throw new NotSupportedException($"The architecture placed {first + rows} rows of an image whose encoder gives {pre.TokenCount}.");
             }
 
-            media.Add(new PromptMedia(start, content));
+            bool whole = first == 0 && rows == pre.TokenCount;
+            if (!whole && images.Count > image)
+            {
+                throw new NotSupportedException("The architecture lays an image's rows out of order; the engine takes them in encoder order.");
+            }
+
+            media.Add(new PromptMedia(start, new ImageMedia(this, pre, first, rows, whole ? hashes[image] : PartHash(hashes[image], first, rows))));
+            placed[image] += rows;
+        }
+
+        // Every image's rows exactly once.
+        for (int i = 0; i < all.Count; i++)
+        {
+            if (placed[i] != all[i].TokenCount)
+            {
+                throw new NotSupportedException($"The architecture placed {placed[i]} rows of an image whose encoder gives {all[i].TokenCount}.");
+            }
         }
 
         return request with
@@ -113,6 +159,7 @@ public sealed class ImagePrompts : IMediaEncoder, IDisposable
     {
         ArgumentNullException.ThrowIfNull(contents);
         var rows = new float[contents.Count][];
+        int width = _encoder.EmbeddingSize;
         for (int i = 0; i < contents.Count; i++)
         {
             if (contents[i] is not ImageMedia image || image.Owner != this)
@@ -120,7 +167,25 @@ public sealed class ImagePrompts : IMediaEncoder, IDisposable
                 throw new ArgumentException("The content was not created by this image prompt builder.", nameof(contents));
             }
 
-            rows[i] = _encoder.Encode(image.Image);
+            if (image.Whole)
+            {
+                rows[i] = _encoder.Encode(image.Image);
+                continue;
+            }
+
+            // A part of a split video slice: the slice is encoded once for its parts (they may come in separate prompt chunks).
+            if (!ReferenceEquals(_lastImage, image.Image))
+            {
+                _lastRows = _encoder.Encode(image.Image);
+                _lastImage = image.Image;
+            }
+
+            rows[i] = _lastRows.AsSpan(image.FirstRow * width, image.Rows * width).ToArray();
+            if (image.FirstRow + image.Rows == image.Image.TokenCount)
+            {
+                _lastImage = null;
+                _lastRows = null;
+            }
         }
 
         return rows;
@@ -139,6 +204,20 @@ public sealed class ImagePrompts : IMediaEncoder, IDisposable
     {
         var ids = _tokenizer.Encode(text, addSpecial: false, parseSpecial: true);
         return ids.Length == 1 ? ids[0] : null;
+    }
+
+    /// <summary>The content hash of rows <paramref name="first"/> … of an image (the hash of a split video slice's part).</summary>
+    private static UInt128 PartHash(UInt128 image, int first, int rows)
+    {
+        using var sha = Sha256.Create();
+        Span<byte> header = stackalloc byte[24];
+        MemoryMarshal.Write(header, in image);
+        MemoryMarshal.Write(header[16..], in first);
+        MemoryMarshal.Write(header[20..], in rows);
+        sha.AppendData(header);
+        Span<byte> digest = stackalloc byte[32];
+        sha.GetHashAndReset(digest);
+        return MemoryMarshal.Read<UInt128>(digest);
     }
 
     /// <summary>128 bits of SHA-256 of everything the encoder's output depends on: the preprocessed pixels, the grid and the output layout.</summary>

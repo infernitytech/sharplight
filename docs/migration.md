@@ -59,6 +59,12 @@ constructors and object initializers compile unchanged; read through `.Span`, co
 | `VoiceTensor(string, int[] shape, byte[] data)`, `VoiceTensor.Shape` / `Data` and its `Deconstruct` | `IReadOnlyList<int>` / `ReadOnlyMemory<byte>` | source / binary |
 | `HistogramSnapshot(double[] upperBounds, long[] counts, …)`, `UpperBounds` / `Counts` and its `Deconstruct` | `IReadOnlyList<double>` / `IReadOnlyList<long>` (`.Count` instead of `.Length`) | source / binary |
 
+**Sharplight.Core: video chat input** (#964)
+
+| Old (0.5) | New (0.6) | Kind |
+|---|---|---|
+| `ImagePrompts.WithImages(GenerationRequest, IReadOnlyList<ImageInput>)` | `WithImages(GenerationRequest, IReadOnlyList<ImageInput>, IReadOnlyList<VideoInput>? videos = null, IReadOnlyList<int>? videoAudioRows = null)` (calls with two arguments compile unchanged) | binary |
+
 Since 0.5 (not in a published version before): `TimeSeriesColumn.Values` (`ReadOnlyMemory<float>`), `SparseVector.Indices` / `Values`
 (`ReadOnlyMemory<int>` / `ReadOnlyMemory<float>`; the constructor still takes arrays), `EncodedMedia.Embeddings` (`ReadOnlyMemory<float>`)
 and `Sharplight.ImageCodecs.DecodedImage.Pixels` (`ReadOnlyMemory<byte>`) changed the same way.
