@@ -31762,3 +31762,60 @@ regime (median 618 prompt rows per step, 24-25 of 35-36 prompt steps padded in b
 229 ms, ITL mean 14.70 / p95 16.1 / p99 70.5 ms; pad always 951, 230, 14.82 / 17.6 / 70.5 ms. Round 1: 926 / 938 tok/s, ITL p99 73.0 /
 77.2 ms, with one disturbed round in each arm. Padding priced or always makes no difference to CUDA serving here. (This flag caps one
 sequence's rows, not the step's, so it is no remedy for the tail.)
+
+## 290. The priced chunk rule made robust (#674): small chunks measured on their own tiles, recordings out of the prices, host stalls capped, hysteresis — every server runs round 2 of Qwen3-8B Q8_0 in small chunks (main: 4 of 5 in large ones), ITL p99 91 → 35 ms, TTFT p50 164 → 103 ms; a MoE keeps its large chunks (RTX PRO 4500 Blackwell, CUDA) (2026-12-01)
+
+Follow-up of §289.3: on Qwen3-8B Q8_0 at 16 streams the chunk rule of §113.2 (`TileStepCost.PrefersSmallChunks`) chose the 768-row chunks
+or the 256-row ones by a few milliseconds in warm-up steps. Build: branch `issue-674` (commit 44aa3cd plus the stall cap, before the merge of
+main) against main at `ffa9cb40` (#651, without #671's profile columns), Release CLIs, GPU 1 of 68a2a82ba96a (82 SMs). §114 / §289 procedure:
+`bench/s16_serve.sh`, 16 slots of 512 tokens, 64 requests of ~250 + 128 tokens, two rounds per server start, text check after them (all
+clean). Arms interleaved server by server, 5 servers each (`bench/results/s290/ab.sh`), step profiles for each. The host was shared with
+other agents (load average 25-66 at server starts, `*.load0`). Raw output in [`bench/results/s290/`](../bench/results/s290): `summarize.py`
+(loadgen tables), `regimes.py` (per round: decoding prompt steps of at most 320 rows (small) or more (large), and host stalls, i.e. steps
+whose decoder time exceeds their GPU time by more than 5 ms).
+
+### 290.1 Why the rule was bistable
+
+Replaying the rule's prices over §289's step profiles: a server in large chunks sees few steps of the small chunks' tile count (2 tiles of
+128 rows). Their price came from the neighbouring tile counts, mostly a wave's last, partly filled 3-tile step (13 decode + 250 prompt + 58
+pad rows in 53 ms, recorded: 0.16 ms per counted row against 0.075 for a 256-row step in serving). Recordings (4-8 ms on a 32 ms step) and
+uncounted pad rows inflated it further. The 768-row chunks' price was ~0.100 ms per row, the small chunks' estimate 0.09-0.13, and the
+rule needs 10 % less. Once in large chunks, nothing measured the small ones on their own shape. In the other direction, a single step that
+waited for the host (67 ms wall time for a 32 ms GPU step, seen in this round's first try) went into the small chunks' price at full weight.
+
+### 290.2 Changes
+
+1. `TileStepCost.PrefersSmallChunks`: once the large chunks are priced, it answers true while fewer than 2 steps of the small chunks' own
+   tile count were seen (probe steps), so the small chunks are measured on their own shape before they are refused.
+2. Hysteresis: chosen at 10 % below the large chunks' price per row, kept while 5 % below.
+3. The engine passes each step's time without its recording where the decoder runs shape buckets (`MultiSequenceDecoder.BucketsStepShapes`;
+   without buckets most prompt steps are new shapes, so the recording stays a cost of the rows, §113.2) and its pad rows, which the prices count
+   as prompt rows (held-row steps are still classified by their prompt rows).
+4. A prompt-bearing step counts at most 1.25x its tile count's price per row (as decode-only steps already did).
+
+Tests: `TileStepCostTests` (probe, hysteresis, pad rows, stall cap); `Sharplight.Serving.Tests` green.
+
+### 290.3 Qwen3-8B Q8_0, 16 streams
+
+Median over 5 servers per arm (`summarize.py serve qwen3-8b-q8`); tok/s, TTFT p50 / p95, ITL mean / p95 / p99 / max (ms):
+
+| arm | round | tok/s | TTFT p50 | p95 | ITL mean | p95 | p99 | max |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| main | r1 | 949 | 166 | 420 | 15.22 | 17.4 | 88.2 | 100.4 |
+| fix | r1 | 935 | 139 | 431 | 15.59 | 33.2 | 61.1 | 95.4 |
+| main | r2 | 959 | 164 | 402 | 15.12 | 17.1 | **90.9** | 96.9 |
+| fix | r2 | 964 | **103** | 446 | 15.28 | 33.2 | **35.8** | 48.8 |
+
+Regimes (`regimes.py`): main ran round 1 in large chunks on every server (23 large of 29 decoding prompt steps) and round 2 too on 4 of 5
+(server 5 mixed). The fix ran round 2 in small chunks on all 5 (1 large step of 70-71; server 4: 5 large steps of 384 rows, the budget's
+"finish the oldest prompt" floor, not the rule). Its first round already runs small chunks after the probe (3-5 large steps of 65).
+Undisturbed fix servers 1-3, round 2: 964-966 tok/s, TTFT p50 103 ms, ITL p99 34.8-35.8 ms, max 48-49 ms. Servers 4 and 5 started at load
+average 40-66: 45-133 host-stalled steps per round (fix 1-3: 3-19, main 2-70), 643-849 tok/s and ITL p99 67-71 ms, from the host, in small
+chunks. ITL p95 rises from 17 to 33 ms, as in §289's small-chunk servers: about half of the decode steps carry a 256-row chunk (~33 ms)
+instead of a sixth carrying a 768-row one (70-90 ms). Round 2 tok/s is the same.
+
+### 290.4 A mixture of experts keeps large chunks
+
+Qwen3.6-35B-A3B UD-Q4_K_M (hybrid MoE; no shape buckets: recurrent state), 2 servers per arm (`summarize.py serve qwen36-35b-a3b`). Both
+arms run large chunks in both rounds; the fix's first round has 4-5 more small steps (the probe). Server 2 (undisturbed), round 2:
+fix 825 tok/s, TTFT p50 198 ms, ITL p99 91.6 ms; main 808, 190, 89.8. Fix server 1 was disturbed (58-70 host stalls per round, 669-745 tok/s).

@@ -540,6 +540,9 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   a Mac with Apple's Metal toolchain (`MetalToolchain`, `xcrun metal`), a metallib per kernel (`metallib/<hash>`, same set); loads then skip
   `newLibraryWithSource` (`MetalDevice.LibrariesFromMetallibs`). The archive is keyed on `MTLDevice.architecture` (GPU name before macOS 14) and
   OS version + build (`DeviceInfo.Driver`). `SHARPLIGHT_MTL_METALLIB=0` off. Unmeasured on a real Mac; the macOS CI's Metal unit tests cover it.
+  Models without a package (#655): each device also keeps that archive in the artifact store (`ArtifactStore.EntriesFor` of its binary
+  target): it looks pipelines up there and merges the ones it compiled into it in the background (`PipelineArchiveRecorder`, `ArchiveSaveSchedule`
+  with #552's pacing; last save at device disposal). `SHARPLIGHT_MTL_ARCHIVE_STORE=0` off.
 - CUDA f16 prompt GEMM (`gemm_f16_native.cu`, #500, benchmarks §270): tensor copies (`H_TMA`, from 9.0; `SHARPLIGHT_NATIVE_F16_TMA=0` for
   `cp.async`) with a stage released and refilled right after the last `ldmatrix` of its K step (tensor copies alone -4.5 %, with the early release
   -8 % in the prototype), bit-identical to `cp.async` per tile configuration. The tile choice uses its own speeds (`s_nativeF16TmaSpeed`, fitted on the RTX
@@ -920,6 +923,10 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   and, with `EngineOptions.PricedStepShapes`, where `StepShapePrice` (row price fitted over the rows a step ran, pad rows included, against the
   reported recording time) says the pad rows cost less; nothing pads until both are measured. Step profiles have a `pad_rows` column and the price after each step
   (`shape_row_ms`, `shape_record_ms`, #671). CUDA serving A/B in benchmarks.md §289 (`bench/results/s289/ab.sh`, `rounds.py`).
+  The priced chunk rule (`TileStepCost`, #674, §290) prices steps without their recording where shapes repeat
+  (`MultiSequenceDecoder.BucketsStepShapes`), counts pad rows as prompt rows, caps host stalls at 1.25x a tile count's price, measures the
+  small chunks on their own tile count (a few probe steps) before refusing them and has hysteresis; judge it per round with
+  `bench/results/s290/regimes.py` (chunk regime and host stalls from step profiles), not by one server's ITL.
 - Token ids (#611): the embedding `Gather` kernels read their table unchecked on every provider, so ids are validated once per call at the
   boundaries instead (`TokenEmbeddingRows.Of(graph)`: the smallest weight table the token input gathers directly or through reshapes;
   `InferenceSession` / `MultiSequenceDecoder` / `PackedBatchRunner` check, the engine rejects prompts against `IBatchDecoder.EmbeddingRows`).
@@ -999,6 +1006,9 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   `TrimCompilers`); `DeviceUse` closes the devices (`DeviceInventory.CloseDevices`) when no model is loaded. Callbacks run inside
   `NativeCallbacks.Enter/Exit`. `SHARPLIGHT_SMOKE_MODEL=<gguf> [SHARPLIGHT_SMOKE_DEVICE=vulkan] tools/c-api-check/run.sh` also loads a model;
   on fedora-blackwell set `VK_DRIVER_FILES=.../lvp_icd.x86_64.json` unless the session has the GPU (Vulkan sees it regardless of CUDA's mask).
+  No ICU (#646, docs/native-aot.md "Globalization (ICU)"): `string.Normalize` is a silent no-op under `InvariantGlobalization`; normalize
+  model input with `Sharplight.Text.UnicodeNormalizer` (UAX #15, Unicode 15.1 tables from `tools/unicode/gen-normalization-data.py`) and
+  use ordinal / invariant string APIs. CI step "Tokenizers without ICU" reruns the tokenizer tests with `DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1`.
   `tools/aot-check/cli.sh [model]` does the same for the `sharplight` CLI (#631; CI step "NativeAOT CLI"). An AOT build only uses
   CPU kernels within `IlcInstructionSet` (`src/Sharplight.Cpu/buildTransitive/Sharplight.Cpu.targets` sets x86-64-v3 for every consumer;
   ILC's default makes CPU prefill 5x slower). ILC never checks AVX-512 at run time unless it is in the baseline (x86-64-v4) (#633).

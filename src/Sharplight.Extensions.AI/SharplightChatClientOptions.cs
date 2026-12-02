@@ -32,4 +32,10 @@ public sealed class SharplightChatClientOptions
     public Func<DataContent, ImageInput> ImageDecoder { get; set; } = ImageDecoding.DecodeWithStb;
     /// <summary>Extra variables passed to the chat template for every request.</summary>
     public IDictionary<string, object?> TemplateVariables { get; set; } = new Dictionary<string, object?>();
+    /// <summary>
+    /// Whether a JSON <see cref="ChatOptions.ResponseFormat"/> appends its instruction (<see cref="Sharplight.Llm.Structured.OutputFormat.PromptHint"/>)
+    /// to the system prompt (default true; per request <see cref="ServingChatClient.ResponseFormatHintProperty"/>). This client does not
+    /// constrain decoding, so the instruction is all that asks for JSON here; <see cref="ServingChatClient"/> enforces the format by grammar.
+    /// </summary>
+    public bool ResponseFormatHint { get; set; } = true;
 }

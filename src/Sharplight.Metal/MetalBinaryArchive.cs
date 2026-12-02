@@ -8,7 +8,7 @@ namespace Sharplight.Metal;
 /// provider. Archives are created from and serialized to files, so stored bytes pass through a temporary file that lives as long as the
 /// archive (Metal may read it lazily), in the cache folder of the active storage mode (<see cref="StorageLayout"/>, <c>metal</c>). Not thread-safe for adding pipelines; pipeline creation may use it from any thread.
 /// </summary>
-internal sealed unsafe class MetalBinaryArchive : IDisposable
+internal sealed unsafe class MetalBinaryArchive : IPipelineArchive
 {
     private readonly string? _file;
     private readonly StorageLayout? _storage;

@@ -27,9 +27,31 @@ internal sealed unsafe class MetalDevice : IComputeDevice
     private readonly bool _kernelBinaries;
     private readonly Lock _archiveLock = new();
     private MetalBinaryArchive? _archive;
+    /// <summary>Whether the artifact store's archive was looked at (once per device, under <see cref="_archiveLock"/>).</summary>
+    private bool _storeOpened;
+    /// <summary>The device's archive from the artifact store (#655), consulted after <see cref="_archive"/>.</summary>
+    private MetalBinaryArchive? _storedArchive;
+    /// <summary>Records the pipelines this device compiles into the store's archive, and when (null without a store).</summary>
+    private PipelineArchiveRecorder? _recorder;
+    private ArchiveSaveSchedule? _archiveSaves;
 
-    /// <summary>Pipelines taken from the device stage's archive (diagnostics, tests).</summary>
+    /// <summary>
+    /// Largest archive that is stored in the artifact store. The store's archive accumulates the pipelines of every model used on the
+    /// device; past this size it is deleted, so that it is rebuilt from the pipelines in actual use.
+    /// </summary>
+    private const long MaxStoredArchiveBytes = 512L * 1024 * 1024;
+
+    /// <summary>Pipelines taken from a binary archive, the model's or the artifact store's (diagnostics, tests).</summary>
     internal int PipelinesFromArchive;
+
+    /// <summary>Pipelines of <see cref="PipelinesFromArchive"/> taken from the artifact store's archive (diagnostics, tests; #655).</summary>
+    internal int PipelinesFromStoredArchive;
+
+    /// <summary>Saves of the artifact store's archive that wrote it (diagnostics, tests).</summary>
+    internal int StoredArchiveSaves => _recorder?.Saves ?? 0;
+
+    /// <summary>Waits for the pending pipelines to be written into the artifact store's archive (tests); the device's disposal does it too.</summary>
+    internal void FlushStoredArchive() => _archiveSaves?.Flush();
 
     /// <summary>Stored device code that was rejected (damaged, other GPU or OS build).</summary>
     internal int RejectedDeviceCode;
@@ -230,9 +252,10 @@ internal sealed unsafe class MetalDevice : IComputeDevice
             throw;
         }
 
+        _archiveSaves?.Request();
         if (DiagnosticSwitches.LoadTiming)
         {
-            Console.Error.WriteLine($"[load] kernels and pipelines segment {segment.Index}: waited {waitTimer.ElapsedMilliseconds} ms for {kernels.Count} kernels; slang {SlangCompiler.Statistics}; {PipelinesCreated} pipelines ({PipelinesFromArchive} from the binary archive, {LibrariesFromMetallibs} libraries from metallibs, {RejectedMetallibs} metallibs refused), {(double)PipelineTicks / Stopwatch.Frequency * 1000:F0} ms summed");
+            Console.Error.WriteLine($"[load] kernels and pipelines segment {segment.Index}: waited {waitTimer.ElapsedMilliseconds} ms for {kernels.Count} kernels; slang {SlangCompiler.Statistics}; {PipelinesCreated} pipelines ({PipelinesFromArchive} from binary archives, {PipelinesFromStoredArchive} of them from the artifact store's, {LibrariesFromMetallibs} libraries from metallibs, {RejectedMetallibs} metallibs refused), {(double)PipelineTicks / Stopwatch.Frequency * 1000:F0} ms summed");
         }
 
         return compiled;
@@ -324,6 +347,13 @@ internal sealed unsafe class MetalDevice : IComputeDevice
         try
         {
             nint state = _archive is { } archive ? FromArchive(archive, function) : 0;
+            bool fromStore = false;
+            if (state == 0 && _storedArchive is { } stored)
+            {
+                state = FromArchive(stored, function);
+                fromStore = state != 0;
+            }
+
             bool fromArchive = state != 0;
             if (!fromArchive)
             {
@@ -347,6 +377,15 @@ internal sealed unsafe class MetalDevice : IComputeDevice
             if (fromArchive)
             {
                 Interlocked.Increment(ref PipelinesFromArchive);
+                if (fromStore)
+                {
+                    Interlocked.Increment(ref PipelinesFromStoredArchive);
+                }
+            }
+            else if (_recorder is { } recorder)
+            {
+                // Compiled here: kept for the artifact store's archive, which the next process (or a new build of the host) loads.
+                recorder.Record(Foundation.Retain(library), Foundation.Retain(function));
             }
 
             if (DiagnosticSwitches.Trace)
@@ -473,9 +512,10 @@ internal sealed unsafe class MetalDevice : IComputeDevice
     }
 
     /// <summary>
-    /// Loads the binary archive of the model-level cache (the device stage, <see cref="BinaryArchiveKey"/>) once per device, unless
+    /// Loads the binary archive of the model-level cache (the device stage, <see cref="BinaryArchiveKey"/>) once per device, and on the
+    /// first compile the device's archive in the artifact store (<see cref="OpenStoredArchive"/>), unless
     /// <see cref="DeviceFeatures.KernelBinaries"/> is disabled. A damaged or foreign archive is counted in
-    /// <see cref="RejectedDeviceCode"/> and ignored (pipelines then compile from MSL).
+    /// <see cref="RejectedDeviceCode"/> and ignored (pipelines then compile from MSL); one in the store is also deleted.
     /// </summary>
     private void EnsureArchive(ICompilationCache? cache)
     {
@@ -486,9 +526,13 @@ internal sealed unsafe class MetalDevice : IComputeDevice
 
         lock (_archiveLock)
         {
-            // The model's own archive, else the one a host stored for this device (StoreDeviceCodeAsync, e.g. of a GGUF model).
-            ReadOnlyMemory<byte> data = default;
-            if (_archive is not null || !((cache is not null && cache.TryGet(BinaryArchiveKey, out data)) || StoredArchive(out data)) || data.IsEmpty)
+            if (!_storeOpened)
+            {
+                _storeOpened = true;
+                OpenStoredArchive();
+            }
+
+            if (cache is null || _archive is not null || !cache.TryGet(BinaryArchiveKey, out var data) || data.IsEmpty)
             {
                 return;
             }
@@ -502,13 +546,86 @@ internal sealed unsafe class MetalDevice : IComputeDevice
     }
 
     /// <summary>
-    /// The archive of this device in the artifact store. One per device: the last stored one (merging archives of several models is #655).
+    /// This device's binary archive in the artifact store (#655): the same target and key as the device stage a package stores
+    /// (<see cref="ArchiveTargetOf"/>: GPU architecture, OS build, kernel ABI), so models loaded from GGUF files or built in code, which
+    /// have no package, get their GPU code from there after the first load. Opens it for pipeline lookups and starts the recorder that
+    /// merges the pipelines this device compiles into it (<see cref="PipelineArchiveRecorder"/>, saved by <see cref="ArchiveSaveSchedule"/>).
+    /// Off without an artifact store or with <c>SHARPLIGHT_MTL_ARCHIVE_STORE=0</c>.
     /// </summary>
-    private bool StoredArchive(out ReadOnlyMemory<byte> data)
+    private void OpenStoredArchive()
     {
-        data = default;
-        return ArtifactStore is { } store && ArtifactTargets.FirstOrDefault(t => t.Kind == BinaryArchiveKind) is { } target
-            && store.EntriesFor(target).TryGet(BinaryArchiveKey, out data);
+        if (!DiagnosticSwitches.StoreArchive || ArtifactStore is not { } artifactStore)
+        {
+            return;
+        }
+
+        try
+        {
+            var store = artifactStore.EntriesFor(CreateArchiveTarget());
+            if (store.TryGet(BinaryArchiveKey, out var data) && !data.IsEmpty)
+            {
+                _storedArchive = MetalBinaryArchive.Load(Properties.Handle, data.Span, Options.Storage);
+                if (_storedArchive is null)
+                {
+                    Interlocked.Increment(ref RejectedDeviceCode);
+                    store.Remove(BinaryArchiveKey);
+                }
+            }
+
+            var recorder = new PipelineArchiveRecorder(store, BinaryArchiveKey,
+                bytes => MetalBinaryArchive.Load(Properties.Handle, bytes.Span, Options.Storage),
+                () => MetalBinaryArchive.CreateEmpty(Properties.Handle, Options.Storage),
+                () => store.Remove(BinaryArchiveKey), Foundation.Release, MaxStoredArchiveBytes);
+            _archiveSaves = new ArchiveSaveSchedule(() => recorder.HasPending, recorder.Save);
+            _recorder = recorder;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            // The store is only an accelerator: an unwritable cache folder leaves pipelines to Metal's own cache.
+        }
+    }
+
+    /// <summary>
+    /// Stores the device stage of <paramref name="portable"/> in this device's archive in the artifact store (#663, prepare without
+    /// serving): creates each kernel's pipeline, records it like a pipeline compiled at load (<see cref="PipelineArchiveRecorder"/>, merged
+    /// into the stored archive with the pipelines of other models) and saves at once. Without the stored archive (no artifact store,
+    /// <c>SHARPLIGHT_MTL_ARCHIVE_STORE=0</c> or kernel binaries off) the pipelines only fill Metal's own compiler cache.
+    /// </summary>
+    internal DeviceCodeStorage StoreDeviceCode(PortableCodeSet portable, IProgress<LoadProgress>? progress, CancellationToken cancellationToken)
+    {
+        var kernels = portable.Entries.Where(e => e.Key.StartsWith(SlangCompiler.KernelKeyPrefix, StringComparison.Ordinal)).OrderBy(e => e.Key, StringComparer.Ordinal).ToList();
+        if (kernels.Count == 0)
+        {
+            return new DeviceCodeStorage(0, 0, 0);
+        }
+
+        EnsureArchive(null);
+        var counter = new LoadProgressCounter(progress, LoadStage.DeviceCompiling, kernels.Count, Info.Name);
+        LoadThreads.ForEachAsync(Enumerable.Range(0, kernels.Count).ToList(), Environment.ProcessorCount, i =>
+        {
+            var (key, code) = kernels[i];
+            var kernel = new CompiledKernel(key, "main", ShaderTarget.Metal, code.ToArray(), key[SlangCompiler.KernelKeyPrefix.Length..]);
+            ReadOnlyMemory<byte>? metallib = MetalLibraries.UsedAtLoad && portable.Entries.TryGetValue(MetalLibraries.KeyOfEntry(key), out var stored) ? stored : null;
+            using var pool = AutoreleasePool.Push();
+            var (library, function) = Function(MetalKernelSource.Parse(kernel), metallib, key);
+            nint error = 0;
+            Foundation.Release(ObjCRuntime.Send(Properties.Handle, Selectors.NewComputePipelineStateWithFunction, function, &error));
+            if (_recorder is { } recorder)
+            {
+                recorder.Record(library, function);
+            }
+            else
+            {
+                Foundation.Release(function);
+                Foundation.Release(library);
+            }
+
+            counter.Add();
+        }, cancellationToken).GetAwaiter().GetResult();
+        cancellationToken.ThrowIfCancellationRequested();
+        FlushStoredArchive();
+        counter.Complete();
+        return new DeviceCodeStorage(kernels.Count, null, 0);
     }
 
     /// <summary>
@@ -728,6 +845,10 @@ internal sealed unsafe class MetalDevice : IComputeDevice
         }
 
         _pipelines.Clear();
+        // The last save of the artifact store's archive, then the functions it kept.
+        _archiveSaves?.Dispose();
+        _recorder?.Dispose();
+        _storedArchive?.Dispose();
         _archive?.Dispose();
         Residency?.Dispose();
         Foundation.Release(Queue);

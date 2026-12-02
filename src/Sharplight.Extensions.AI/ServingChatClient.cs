@@ -45,6 +45,13 @@ public sealed class ServingChatClient : IChatClient
     /// </summary>
     public const string ReasoningModelDefaultProperty = "sharplight.reasoning_model_default";
 
+    /// <summary>
+    /// <see cref="ChatOptions.AdditionalProperties"/> key (a bool) choosing for one call whether a JSON <see cref="ChatOptions.ResponseFormat"/>
+    /// appends its instruction (<see cref="OutputFormat.PromptHint"/>) to the system prompt (see <see cref="ChatRequest.ResponseFormatHint"/>).
+    /// Also read by <see cref="SharplightChatClient"/>.
+    /// </summary>
+    public const string ResponseFormatHintProperty = "sharplight.response_format_hint";
+
     // Tool results go into the prompt: compact, unlike AIJsonUtilities.DefaultOptions (indented).
     private static readonly JsonSerializerOptions CompactJson = new(AIJsonUtilities.DefaultOptions) { WriteIndented = false };
 
@@ -266,6 +273,7 @@ public sealed class ServingChatClient : IChatClient
                 ChatResponseFormatJson => OutputFormat.JsonObject,
                 _ => null,
             },
+            ResponseFormatHint = options?.AdditionalProperties?.TryGetValue(ResponseFormatHintProperty, out var hint) == true && hint is bool on ? on : _options.ResponseFormatHint,
             Tenant = Property<string>(options, TenantProperty) ?? _options.Tenant,
             CachePartition = Property<string>(options, CachePartitionProperty) ?? _options.CachePartition,
             CacheSalt = Property<string>(options, CacheSaltProperty) ?? _options.CacheSalt,

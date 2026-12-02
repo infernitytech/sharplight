@@ -601,7 +601,7 @@ internal sealed partial class DecoderHfMapping : IHfArchitectureMapping
         }
         else if (context.Extended && s_extended.TryGetValue(suffix, out var extendedName))
         {
-            collector.Add(extendedName.EndsWith("norm.weight") ? context.Norm(w, prefix + extendedName) : HfTransforms.Plain(w, prefix + extendedName));
+            collector.Add(extendedName.EndsWith("norm.weight", StringComparison.Ordinal) ? context.Norm(w, prefix + extendedName) : HfTransforms.Plain(w, prefix + extendedName));
         }
         else
         {

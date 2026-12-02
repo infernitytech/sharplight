@@ -103,6 +103,13 @@ public sealed class MultiSequenceDecoder : IBatchDecoder, IDeviceSamplingDecoder
     internal bool PadsStepShapes { get; set; }
 
     /// <summary>
+    /// Whether this decoder's prompt-bearing steps can run in shape buckets (<see cref="PadsStepShapes"/> and caches that allow it,
+    /// <see cref="ShapePaddingRows"/>): then step shapes repeat, and a recording is a one-off cost of a shape, not of the step's rows.
+    /// </summary>
+    internal bool BucketsStepShapes => PadsStepShapes && _pool is not null && CanTruncate && _runEndRows is null && _hiddenInput is null
+                                       && _commits is null && _snapshots is null;
+
+    /// <summary>
     /// The price that decides whether a step's pad rows pay (<see cref="StepShapePrice.Pays"/>; a step whose pad rows do not pay runs at
     /// its exact shape), or null to pad wherever <see cref="PadsStepShapes"/> allows.
     /// </summary>

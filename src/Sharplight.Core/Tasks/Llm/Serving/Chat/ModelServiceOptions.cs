@@ -16,6 +16,11 @@ public sealed class ModelServiceOptions
     /// null: PNG only (<see cref="Imaging.PngCodec"/>). Hosts with a general image decoder set it.
     /// </summary>
     public Func<ImageData, Vision.ImageInput>? ImageDecoder { get; set; }
+    /// <summary>
+    /// Default of <see cref="ChatRequest.ResponseFormatHint"/>: requests with a JSON response format append its instruction
+    /// (<see cref="Structured.OutputFormat.PromptHint"/>) to the system prompt (default true; the grammar enforces the format either way).
+    /// </summary>
+    public bool ResponseFormatHint { get; set; } = true;
 
     /// <summary>A shallow copy (the options are a bindable class, so callers adjust the copy instead of the shared instance).</summary>
     internal ModelServiceOptions Copy() => (ModelServiceOptions)MemberwiseClone();

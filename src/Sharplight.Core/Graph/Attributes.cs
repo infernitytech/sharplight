@@ -10,7 +10,7 @@ public sealed class Attributes : IReadOnlyDictionary<string, object>
     private readonly ImmutableSortedDictionary<string, object> _values;
 
     /// <summary>The attribute set without any entries.</summary>
-    public static Attributes Empty { get; } = new(ImmutableSortedDictionary<string, object>.Empty);
+    public static Attributes Empty { get; } = new(ImmutableSortedDictionary.Create<string, object>(StringComparer.Ordinal));
 
     private Attributes(ImmutableSortedDictionary<string, object> values) => _values = values;
 

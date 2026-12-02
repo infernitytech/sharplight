@@ -100,11 +100,9 @@ public sealed class ModelService
             msgs = [.. msgs.Select(m => m.FlattenParts(imageToken))];
         }
 
-        if (r.JsonMode || r.ResponseFormat?.IsJson == true)
+        var hintFormat = r.ResponseFormat ?? (r.JsonMode ? OutputFormat.JsonObject : null);
+        if (hintFormat?.PromptHint is { } hint && (r.ResponseFormatHint ?? Options.ResponseFormatHint))
         {
-            string hint = r.ResponseFormat?.Schema is { } schema
-                ? "Respond only with valid JSON that matches this JSON schema, and no other text:\n" + schema
-                : "Respond only with a single valid JSON object and no other text.";
             int sys = msgs.FindIndex(m => m.Role == "system");
             if (sys >= 0)
             {

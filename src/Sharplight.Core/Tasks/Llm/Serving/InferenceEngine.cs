@@ -2025,11 +2025,25 @@ public sealed class InferenceEngine : IDisposable
             : _decoder.Step(_inputs);
         var elapsed = (_decoder as ISimulatedStepTime)?.LastStepTime ?? Stopwatch.GetElapsedTime(t0);
         Metrics.Step(stepTokens - budget.Tokens, _inputs.Count, elapsed);
-        if (_tiles is not null && !(_cost.Seen > 16 && elapsed.TotalMilliseconds > 3 * _cost.StepMs(stepTokens - budget.Tokens) + 1))
+        if (_tiles is not null)
         {
-            // Steps far slower than the linear estimate (a new step shape recorded, a shared device) would distort the tile prices.
-            var (decodeRows, promptRows, _) = ProfileRows();
-            _tiles.Observe(decodeRows, promptRows, elapsed.TotalMilliseconds);
+            // Where step shapes repeat (shape buckets), a new shape's recording is a cost of the shape, not of its rows: the tile prices
+            // take it out (as StepShapePrice does) and count the pad rows the step ran (#674). Without buckets most prompt steps are new
+            // shapes, so the recording stays in their price (benchmarks.md §113.2). Steps still far slower than the linear estimate (a
+            // shared device) would distort the prices.
+            var multi = _decoder as MultiSequenceDecoder;
+            var timings = multi?.LastStepPhases.Segments ?? default;
+            double ms = elapsed.TotalMilliseconds;
+            if (multi is { BucketsStepShapes: true } && timings.Recorded)
+            {
+                ms = Math.Max(ms - timings.RecordMs, 0.05 * ms);
+            }
+
+            if (!(_cost.Seen > 16 && ms > 3 * _cost.StepMs(stepTokens - budget.Tokens) + 1))
+            {
+                var (decodeRows, promptRows, _) = ProfileRows();
+                _tiles.Observe(decodeRows, promptRows, ms, multi?.LastPadRows ?? 0);
+            }
         }
 
         _cost.Observe(stepTokens - budget.Tokens, elapsed.TotalMilliseconds);

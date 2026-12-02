@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.Text.Json;
 using Microsoft.Extensions.AI;
 
 namespace Sharplight.Extensions.AI.Tests;
@@ -97,6 +98,34 @@ public class ChatClientPipelineTests
         using var client = new SharplightChatClient(backend);
         await client.GetResponseAsync("q", new ChatOptions { ResponseFormat = ChatResponseFormat.Json });
         Assert.Contains("valid JSON", backend.Last!.Prompt);
+    }
+
+    [Fact]
+    public async Task JsonResponseFormatHintCanBeLeftOut()
+    {
+        var schema = ChatResponseFormat.ForJsonSchema(JsonDocument.Parse("""{"type":"object","properties":{"a":{"type":"string"}}}""").RootElement);
+        async Task<string> PromptOf(ChatOptions? options, SharplightChatClientOptions? clientOptions = null)
+        {
+            using var backend = new FakeBackend("{}");
+            using var client = new SharplightChatClient(backend, clientOptions);
+            await client.GetResponseAsync("q", options);
+            return backend.Last!.Prompt;
+        }
+
+        string plain = await PromptOf(new ChatOptions());
+        string hinted = await PromptOf(new ChatOptions { ResponseFormat = schema });
+        Assert.Contains("matches this JSON schema", hinted);
+        Assert.Equal(plain, await PromptOf(new ChatOptions { ResponseFormat = schema }, new SharplightChatClientOptions { ResponseFormatHint = false }));
+        Assert.Equal(plain, await PromptOf(new ChatOptions
+        {
+            ResponseFormat = schema,
+            AdditionalProperties = new() { [ServingChatClient.ResponseFormatHintProperty] = false },
+        }));
+        Assert.Equal(hinted, await PromptOf(new ChatOptions
+        {
+            ResponseFormat = schema,
+            AdditionalProperties = new() { [ServingChatClient.ResponseFormatHintProperty] = true },
+        }, new SharplightChatClientOptions { ResponseFormatHint = false }));
     }
 
     [Fact]

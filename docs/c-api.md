@@ -2,7 +2,8 @@
 
 `src/Sharplight.Native` publishes Sharplight as a NativeAOT shared library with a C header,
 [`sharplight.h`](../src/Sharplight.Native/include/sharplight.h), for hosts written in Rust, C, C++ or anything that calls C. No .NET
-runtime, JIT, HTTP server or ICU is needed on the target machine. This document is the contract; the header has the functions.
+runtime, JIT, HTTP server or ICU is needed on the target machine (the library is built with `InvariantGlobalization=true`;
+tokenization and Unicode normalization give the same results as with ICU, docs/native-aot.md "Globalization (ICU)"). This document is the contract; the header has the functions.
 
 | Part | Contents | State |
 | --- | --- | --- |
@@ -164,7 +165,7 @@ By default into the engine's artifact store (`cache/artifacts` under the storage
 (about 190 MB each) and the freed native heap are released before it returns, so a worker process that only prepares stays small. The
 result counts kernels (compiled now / stored already), device programs (stored already; -1 where the driver's own cache does not tell)
 and the time of each stage. A second prepare of the same model and options compiles nothing. On the CPU there is nothing to prepare
-(0 kernels). The Metal artifact store holds one archive per device, the last prepared model's (#655 merges them).
+(0 kernels). On Metal the pipelines are merged into the device's archive in the artifact store (#655), next to those of other models.
 
 ### Load, progress, cancellation
 

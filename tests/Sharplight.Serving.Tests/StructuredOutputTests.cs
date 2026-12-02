@@ -172,6 +172,80 @@ public class StructuredOutputTests
         AssertCity(fn.GetProperty("arguments").GetString()!);
     }
 
+    private static int PromptTokens(JsonElement body) => body.GetProperty("usage").GetProperty("prompt_tokens").GetInt32();
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ResponseFormatHint_Off_RendersThePlainPrompt(bool systemMessage)
+    {
+        await using var h = await Host();
+        IReadOnlyList<ChatTurn> messages = systemMessage ? [new("system", "Be brief."), new("user", "hi")] : [new("user", "hi")];
+        var format = OutputFormat.JsonSchema(CitySchema);
+        string plain = h.Model.BuildPrompt(new ChatRequest { Messages = messages }).Text;
+        string off = h.Model.BuildPrompt(new ChatRequest { Messages = messages, ResponseFormat = format, ResponseFormatHint = false }).Text;
+        string on = h.Model.BuildPrompt(new ChatRequest { Messages = messages, ResponseFormat = format }).Text;
+        string jsonModeOff = h.Model.BuildPrompt(new ChatRequest { Messages = messages, JsonMode = true, ResponseFormatHint = false }).Text;
+        Assert.Equal(plain, off);
+        Assert.Equal(plain, jsonModeOff);
+        Assert.Contains(format.PromptHint!, on);
+        Assert.Contains(CitySchema, on);
+    }
+
+    [Fact]
+    public async Task ResponseFormatHint_ModelDefaultOff_RequestCanTurnItOn()
+    {
+        await using var h = await ApiHost.Create(mo: new ModelServiceOptions { ModelName = "fake-model", ResponseFormatHint = false });
+        IReadOnlyList<ChatTurn> messages = [new("user", "hi")];
+        string plain = h.Model.BuildPrompt(new ChatRequest { Messages = messages }).Text;
+        Assert.Equal(plain, h.Model.BuildPrompt(new ChatRequest { Messages = messages, ResponseFormat = OutputFormat.JsonObject }).Text);
+        Assert.Contains(OutputFormat.JsonObject.PromptHint!,
+            h.Model.BuildPrompt(new ChatRequest { Messages = messages, ResponseFormat = OutputFormat.JsonObject, ResponseFormatHint = true }).Text);
+    }
+
+    [Fact]
+    public async Task ResponseFormatHint_RequestField_PromptEqualsPlain_OutputStillMatchesTheSchema()
+    {
+        await using var h = await Host();
+        h.Decoder.Script("plain");
+        var (_, plain) = await h.PostJson("/v1/chat/completions", Chat(""));
+        h.Decoder.Script("""Sure! Here it is: {"town": 42}""");
+        var (_, hinted) = await h.PostJson("/v1/chat/completions", Chat(SchemaFormat));
+        h.Decoder.Script("""Sure! Here it is: {"town": 42}""");
+        var (status, off) = await h.PostJson("/v1/chat/completions", Chat(SchemaFormat + ""","response_format_hint":false"""));
+        Assert.Equal(HttpStatusCode.OK, status);
+        Assert.Equal(PromptTokens(plain), PromptTokens(off));
+        Assert.True(PromptTokens(hinted) > PromptTokens(plain));
+        AssertCity(Content(off));
+    }
+
+    [Fact]
+    public async Task ResponseFormatHint_ServerDefault_AndPerRequestOverride()
+    {
+        await using var h = await ApiHost.Create(o => o.ResponseFormatHint = false, template: ApiHost.Template.Replace("<think>\n\n</think>\n\n", ""),
+            mo: new ModelServiceOptions { ModelName = "fake-model", DefaultMaxTokens = 300 });
+        h.Decoder.Bias = FallbackPreference();
+        h.Decoder.Script("plain");
+        var (_, plain) = await h.PostJson("/v1/chat/completions", Chat(""));
+        h.Decoder.Script("""{"town": 42}""");
+        var (_, off) = await h.PostJson("/v1/chat/completions", Chat(SchemaFormat));
+        h.Decoder.Script("""{"town": 42}""");
+        var (_, on) = await h.PostJson("/v1/chat/completions", Chat(SchemaFormat + ""","response_format_hint":true"""));
+        Assert.Equal(PromptTokens(plain), PromptTokens(off));
+        Assert.True(PromptTokens(on) > PromptTokens(plain));
+        AssertCity(Content(off));
+        AssertCity(Content(on));
+
+        // Anthropic's output_format follows the same default.
+        string messages = """{"model":"fake-model","max_tokens":300,"temperature":0,"messages":[{"role":"user","content":"hi"}]""";
+        h.Decoder.Script("plain");
+        var (_, plainMessage) = await h.PostJson("/v1/messages", messages + "}");
+        h.Decoder.Script("""{"town": 42}""");
+        var (_, formatted) = await h.PostJson("/v1/messages", messages + ""","output_format":{"type":"json_schema","schema":""" + CitySchema + "}}");
+        Assert.Equal(plainMessage.GetProperty("usage").GetProperty("input_tokens").GetInt32(), formatted.GetProperty("usage").GetProperty("input_tokens").GetInt32());
+        AssertCity(formatted.GetProperty("content").EnumerateArray().Single(c => c.GetProperty("type").GetString() == "text").GetProperty("text").GetString()!);
+    }
+
     [Fact]
     public async Task Anthropic_ToolChoiceAnyAndOutputFormat()
     {

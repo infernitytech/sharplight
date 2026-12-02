@@ -98,3 +98,21 @@ the samples and tools: `Directory.Build.props` is read before a project sets `Ou
 - ASP.NET Core endpoints are `RequestDelegate` lambdas (`routes.MapPost(path, http => ...)`) that read the body with
   `HttpJson.ReadBodyAsync` and write `JsonNode`s, so no request delegate generator is needed. Don't map `Delegate` handlers
   with parameter binding.
+
+## Globalization (ICU)
+
+Hosts often publish with `InvariantGlobalization=true` (the C API library does, #649): on Linux a .NET program without libicu stops
+at its first culture lookup otherwise. Sharplight is meant to give the same results with and without ICU (#646):
+
+- Unicode normalization goes through `Sharplight.Text.UnicodeNormalizer` (Core, internal), never `string.Normalize` /
+  `IsNormalized`. In invariant mode those return their input unchanged without an error, so NFC / NFKC tokenizers (Unigram,
+  WordPiece's accent stripping, BPE presets with NFC, `TokenOffsets`, Kokoro, DeepSeek V4.1 Engram) produced other token ids:
+  14 of 24 multilingual lines on deberta-v3-base and Raon-1-mini, 6 of 24 on a multilingual BERT. The normalizer implements UAX #15
+  from tables generated out of the Unicode 15.1 UCD (`tools/unicode/gen-normalization-data.py`, the version of ICU 74), passes
+  the full NormalizationTest.txt, and gives the same ids as ICU on those tokenizers at about the same speed.
+- Casing (`ToLowerInvariant` / `ToUpperInvariant`), parsing and formatting with `CultureInfo.InvariantCulture`, ordinal
+  comparisons (`StringComparison.Ordinal`, `StringComparer.Ordinal`) behave the same in both modes; culture-dependent calls
+  (`ToLower()`, `IndexOf(string)` / `StartsWith(string)` / `EndsWith(string)` without a comparison, `Comparer<string>.Default`,
+  `RegexOptions.IgnoreCase` without `CultureInvariant`) do not, so don't use them on model input, names or metadata.
+- CI runs the tokenizer and normalization tests of Sharplight.Core.Tests a second time with
+  `DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1` (step "Tokenizers without ICU"); the runtime then does not load ICU at all.
