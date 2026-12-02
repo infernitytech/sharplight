@@ -3,17 +3,43 @@
 # With a model (cli.sh MODEL [serve arguments, e.g. --cpu]) it also traces a greedy completion on the CPU and runs `sharplight serve`
 # with /health, /metrics and chat completions: plain, streamed and with a json_schema (PORT, default 18631). Needs clang (or gcc:
 # CPP_LINKER=gcc) and zlib, with a model also curl and python3. See docs/native-aot.md.
+# On linux-x64 / win-x64 it also publishes the AVX-512 companion (sharplight-avx512, a second ILC run) and checks which build the
+# CPU provider runs: AVX-512 kernels exactly when /proc/cpuinfo lists the x86-64-v4 sets (AOT_AVX512_COMPANION=0 skips it).
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 source tools/aot-check/publish.sh
 out="$(mktemp -d)"
 server=""
 trap 'if [[ -n "$server" ]]; then kill "$server" 2>/dev/null || true; wait "$server" 2>/dev/null || true; fi; rm -rf "$out"' EXIT
-publish_aot samples/Sharplight.Cli "$out/bin" -p:PublishAot=true
+companion=0
+case "${RID:-linux-x64}" in linux-x64|win-x64) companion="${AOT_AVX512_COMPANION:-1}" ;; esac
+if [[ "$companion" == 1 ]]; then
+    publish_aot samples/Sharplight.Cli "$out/bin" -p:PublishAot=true -p:SharplightAvx512Companion=true
+else
+    publish_aot samples/Sharplight.Cli "$out/bin" -p:PublishAot=true
+fi
 sharplight="$out/bin/sharplight"
 "$sharplight" --help > /dev/null
 "$sharplight" serve --help > /dev/null
 "$sharplight" --devices
+if [[ "$companion" == 1 ]]; then
+    exe=""; [[ "${RID:-linux-x64}" == win-* ]] && exe=".exe"
+    [[ -x "$out/bin/sharplight-avx512$exe" ]] || { echo "aot-check: sharplight-avx512$exe was not published" >&2; exit 1; }
+    isa() { "$@" --devices | sed -nE 's/.*isa=([a-z0-9]+).*/\1/p' | head -n 1; }
+    v3="$(SHARPLIGHT_AOT_COMPANION=0 isa "$sharplight")"
+    v4="$(isa "$out/bin/sharplight-avx512$exe" 2>/dev/null || true)"
+    chosen="$(isa "$sharplight")"
+    echo "aot-check: CPU kernels x86-64-v3 build $v3, x86-64-v4 build ${v4:-(does not start here)}, sharplight runs $chosen"
+    [[ "$v3" != avx512* ]] || { echo "aot-check: the x86-64-v3 build uses AVX-512 kernels" >&2; exit 1; }
+    if [[ -r /proc/cpuinfo ]]; then
+        # The kernel lists the AVX-512 sets only when it also enables their register state.
+        want="$v3"
+        if [[ "$(grep -m1 '^flags' /proc/cpuinfo | tr ' ' '\n' | grep -cxE 'avx512(f|bw|cd|dq|vl)')" == 5 ]]; then want="$v4"; fi
+        [[ "$chosen" == "$want" ]] || { echo "aot-check: sharplight runs $chosen, expected $want" >&2; exit 1; }
+    else
+        [[ "$chosen" == "$v3" || "$chosen" == "$v4" ]] || { echo "aot-check: sharplight runs $chosen" >&2; exit 1; }
+    fi
+fi
 if [[ $# -gt 0 ]]; then
     model="$1"
     shift
