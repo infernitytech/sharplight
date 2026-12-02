@@ -737,6 +737,20 @@
     <IsBaselineSuppression>true</IsBaselineSuppression>
   </Suppression>
   <Suppression>
+    <DiagnosticId>CP0011</DiagnosticId>
+    <Target>F:Sharplight.Runtime.LoadStage.Ready</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
+    <DiagnosticId>CP0011</DiagnosticId>
+    <Target>F:Sharplight.Runtime.LoadStage.Uploading</Target>
+    <Left>lib/net11.0/Sharplight.Core.dll</Left>
+    <Right>lib/net11.0/Sharplight.Core.dll</Right>
+    <IsBaselineSuppression>true</IsBaselineSuppression>
+  </Suppression>
+  <Suppression>
     <DiagnosticId>CP0017</DiagnosticId>
     <Target>M:Sharplight.Llm.Serving.Chat.ChatRun.CompleteAsync(System.Threading.CancellationToken)$0</Target>
     <Left>lib/net11.0/Sharplight.Core.dll</Left>

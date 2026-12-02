@@ -25,9 +25,13 @@ Report problems with an upgrade as a [GitHub issue](https://github.com/infernity
 
 ### Packages
 
-No package was renamed or removed; every 0.4 package ships in 0.5 under the same id. `Sharplight.Native` (the C API, docs/c-api.md)
-is new and is not a NuGet package of its own. `Sharplight.AspNetCore` now depends on `Sharplight.ImageCodecs` (page images on
-`/v1/embeddings`, #528).
+No package was renamed or removed; every 0.4 package ships in 0.5 under the same id.
+
+- **`Sharplight.Vulkan` no longer brings `Sharplight.Vulkan.MoltenVK` along** (#661): Mac apps that use the Vulkan provider add the
+  `Sharplight.Vulkan.MoltenVK` package themselves. Without it the provider reports itself unavailable on macOS (Metal and CPU are
+  unaffected).
+- `Sharplight.AspNetCore` now depends on `Sharplight.ImageCodecs` (page images on `/v1/embeddings`, #528).
+- `Sharplight.Native` (the C API, docs/c-api.md) is new and is not a NuGet package of its own.
 
 ### Changed behavior and defaults
 
@@ -63,6 +67,7 @@ is new and is not a NuGet package of its own. `Sharplight.AspNetCore` now depend
 | `DflashDraftHead.Build(source, weights, int, int, states)` | one more optional `string?` parameter | binary only |
 | `ExpertReaders.CreateDefault(log)` | `CreateDefault(log, int? depth = null)` | binary only |
 | `ExpertReaders.TryCreateIoUring(depth, out reason, double)` | one more optional `double` parameter | binary only |
+| `LoadStage` values `Uploading` = 4, `Ready` = 5 | `DeviceCompiling` = 4 is new (#663), so `Uploading` = 5 and `Ready` = 6 | binary only; stored or transmitted numbers change (compare names, not numbers) |
 | `IComputeDevice.CopiesFromExpertCache`, `PlacementPlan.StreamsPrefill`, `ExpertStore.SplitsDecode` | removed with the split decode of experts on disk (#473); disk layers decode on the CPU, prompt passes stream through `IComputeDevice.StreamsFromExpertCache` | source |
 
 **Sharplight.Hosting**
