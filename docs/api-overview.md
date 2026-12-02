@@ -903,12 +903,16 @@ anyOf / oneOf, local `$ref`, array items; bounds and patterns are not enforced).
 `EngineOptions.Speculator` proposes draft tokens that the target model verifies in one multi-row forward pass; a draft token
 is kept while it equals what the target samples at that position. That is speculative rejection sampling for a point draft
 (accept with probability p(draft), else sample from p without the draft), so greedy output is token-identical and sampled
-output is distributed exactly as without speculation. Numerically, a speculative target decoder computes every step of up to
-k + 1 rows (k = draft tokens) with the arithmetic of single rows, so its verification rows reproduce plain decoding bit for bit.
-That includes a prompt chunk of 2 .. k + 1 rows: a prompt of that length, the last chunk of a longer one (516 tokens at
-`MaxBatchTokens` 512 with k = 3), or the uncached rest of a prompt after a prefix-cache hit. Plain decoding prefills such a
-chunk with the batched kernels, so from there on the logits differ in the last bits (516-token prompt, k = 3, CUDA: up to
-0.19-0.25 on Qwen3-0.6B Q8_0 / Q4_K_M, 0.095 on Qwen3.8-27B Q8_0, 0.002 on its FP8), and greedy text can leave plain decoding's at a near-tie (#536, #794). Two speculators exist:
+output is distributed exactly as without speculation. Numerically, a speculative target decoder computes its verification steps
+(any input `Speculative`) of up to k + 1 rows (k = draft tokens) with the arithmetic of single rows, so its verification rows reproduce
+plain decoding bit for bit. Its other steps run the batched kernels of a plain decoder: GPU compiles with
+`CompileOptions.RowInvariantRows` hold both forms and the decoder chooses per step through the symbol
+`WellKnown.RowInvariantStepSymbol` (#794). So a prompt chunk of 2 .. k + 1 rows (a prompt of that length, the last chunk of a longer
+one such as 516 tokens at `MaxBatchTokens` 512 with k = 3, or the uncached rest of a prompt after a prefix-cache hit) gives the
+session's logits too; until #794 such chunks took the row-invariant kernels, and the logits from there on differed in the last bits
+(#536: up to 0.19-0.25 on Qwen3-0.6B Q8_0 / Q4_K_M on CUDA). The cost is a second lowering of the target's segments at load
+(the plain form's launches run over the same weights, states and activation arena). `SHARPLIGHT_ROW_INVARIANT_STEPS=0` keeps
+one form, row-invariant for every step. Two speculators exist:
 
 - `NgramSpeculator` drafts by prompt lookup (continuations of the last n-gram earlier in the context), which pays off for
   edits, code and quoting.
@@ -1026,7 +1030,8 @@ on `/v1/messages`, `output_format` and `metadata.user_id`. A full queue answers 
   The event names are our own (`transcript.partial` / `.final`), since OpenAI's Realtime transcription deltas only append while partial text
   here is replaced. A recognizer runs one live transcription at a time: a connection waits for a free one up to
   `AudioModels.LiveTranscriptionQueueTimeout` (default 30 s), then gets 429 `model_busy`; uploads are not gated (the recognizer queues them
-  between passes). `AudioModels.MaxLiveTranscriptionDuration` ends long sessions' input. Closing the socket before `input_audio_buffer.end`
+  between passes). A hosted `speech-recognition` model has `slots` recognizers (default 1; docs/hosting.md), so it runs that many live
+  transcriptions at once, and uploads go to its least busy recognizer. `AudioModels.MaxLiveTranscriptionDuration` ends long sessions' input. Closing the socket before `input_audio_buffer.end`
   abandons the session. Authentication, the `sharplight-realtime` / `sharplight-insecure-api-key.<key>` subprotocols, back-pressure and
   `app.UseWebSockets()` work as on the conversation WebSocket below; the usage record's API name is `openai.audio.transcriptions` for both forms.
 
@@ -1062,7 +1067,22 @@ one up to `AudioModels.ConversationQueueTimeout` (default 30 s), then gets 429 `
   then the server stops reading the socket), so a client that sends faster than real time is slowed by TCP. `AudioModels.MaxConversationDuration`
   ends the input of long conversations. Browsers cannot set headers on a WebSocket: they offer the subprotocols `sharplight-realtime` (selected by the
   server) and `sharplight-insecure-api-key.<key>` (read as the API key), as with OpenAI's Realtime API. The WebSocket needs `app.UseWebSockets()`
-  (`UseSharplightServer` adds it). The usage record's API name is `audio.conversation` (`SharplightApiNames.AudioConversation`).
+  (`UseSharplightServer` adds it); it opens over HTTP/1.1 (`GET` upgrade) and over HTTP/2 (RFC 8441 extended `CONNECT`, which Kestrel offers over TLS and
+  browsers use then; both WebSocket routes are mapped for `GET` and `CONNECT`, #929). The usage record's API name is `audio.conversation` (`SharplightApiNames.AudioConversation`).
+
+### Spoken chat answers
+
+`/v1/chat/completions` answers with speech when the request asks for it as OpenAI's audio models do (#998): `"modalities": ["text", "audio"]` and
+`"audio": {"voice": ..., "format": "wav" | "pcm16"}` (both optional; `wav` is the default, streams need `pcm16`; `n` must be 1). The answer is spoken by a
+speech synthesis model: `audio.model` (extension) names a synthesizer registered with `AddSharplightSpeechSynthesizer` or (with `ServeHostModels`) a host
+model; without it `SharplightServerOptions.ChatSpeechModel`, else the default registered synthesizer (none at all: 400, an unknown name: 404). Markdown
+markup and code blocks are not spoken (`SpeakableText`).
+- Not streamed: `message.audio` = `{id, data (base64 WAV or 16-bit PCM), transcript, expires_at, format, sample_rate}` and `content` null, as OpenAI answers.
+- Streamed: the text arrives as `delta.audio.transcript`, the speech as `delta.audio.data` chunks (base64 16-bit little-endian mono PCM at `sample_rate`,
+  the synthesizer's rate). The answer is spoken sentence by sentence while it is generated (`SpeakableSentences`: cut after `. ! ? …` plus white space
+  or at a blank line, never inside a code fence), so audio starts after the first sentence; the finish chunk follows the last audio chunk (and a
+  `delta.audio.expires_at`). Reasoning and tool calls are streamed as without audio.
+MiniCPM-o's own speech head (its TTS GGUF + token2wav) is not wired in yet: it needs the S3-token generator (#992), see the follow-ups of #998.
 
 Control tokens in the text (#677): like llama.cpp's server and vLLM, generated control / special tokens are left out of the text
 (`skip_special_tokens`, default true on `/v1/chat/completions` and `/v1/completions`; `ChatRequest` / `CompletionRequest.SkipSpecialTokens`;

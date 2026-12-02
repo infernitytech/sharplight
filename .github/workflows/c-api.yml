@@ -11,7 +11,9 @@ name: C API
 #                                          unloads SmolLM2-135M-Instruct Q8_0 on every device of the runner (Linux: CPU and Vulkan on
 #                                          lavapipe, x64 and arm64; macOS: Metal and CPU, signed with the hardened runtime without allow-jit;
 #                                          Windows x64 and arm64: CPU),
-#                                          and the Rust sample (samples/c-api/rust) answers with the package;
+#                                          then whole-recording and live transcriptions of jfk.wav with whisper-tiny.en (GGUF) on the CPU
+#                                          (run.sh with SHARPLIGHT_SMOKE_SPEECH_*, #982), and the Rust sample (samples/c-api/rust) answers
+#                                          and transcribes with the package;
 #                                          win-x64 also publishes the sharplight CLI with its AVX-512 companion (tools/aot-check/cli.sh, #750)
 #   android (linux-bionic-arm64,           .github/workflows/android.yml with packages-only (#799): the NativeAOT publish with the runner's
 #            linux-bionic-x64)             Android NDK, the package (the library alone, no Slang) and its C smoke test and CPU check in Android's
@@ -43,6 +45,11 @@ env:
   # The chat model of the smoke test, as in ci.yml's NativeAOT checks.
   AOT_MODEL_URL: https://huggingface.co/bartowski/SmolLM2-135M-Instruct-GGUF/resolve/main/SmolLM2-135M-Instruct-Q8_0.gguf
   AOT_MODEL_SHA256: 5a1395716f7913741cc51d98581b9b1228d80987a9f7d3664106742eb06bba83
+  # The speech smoke test (#982): whisper-tiny.en Q8_0 as GGUF (46 MB, pinned revision) and whisper.cpp's jfk.wav (11 s, pinned tag).
+  SPEECH_MODEL_URL: https://huggingface.co/handy-computer/whisper-tiny.en-gguf/resolve/9dd46e00ef0577e354e658c07b3ac5580e9cd211/whisper-tiny.en-Q8_0.gguf
+  SPEECH_MODEL_SHA256: e8c9b73c06344307d8b346e07fbe93dd88d894627854bcff31523f1ce44394fa
+  SPEECH_WAV_URL: https://raw.githubusercontent.com/ggml-org/whisper.cpp/v1.7.6/samples/jfk.wav
+  SPEECH_WAV_SHA256: 59dfb9a4acb36fe2a2affc14bacbee2920ff435cb13cc314a08c13f66ba7860e
 
 jobs:
   build:
@@ -158,6 +165,23 @@ jobs:
           echo "$AOT_MODEL_SHA256  $RUNNER_TEMP/aot-model/model.gguf" > "$RUNNER_TEMP/aot-model.sha256"
           if command -v sha256sum > /dev/null; then sha256sum -c "$RUNNER_TEMP/aot-model.sha256"; else shasum -a 256 -c "$RUNNER_TEMP/aot-model.sha256"; fi
 
+      - name: Cache the speech smoke test model
+        id: speech-cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/speech-model
+          key: speech-model-${{ env.SPEECH_MODEL_SHA256 }}-${{ env.SPEECH_WAV_SHA256 }}
+
+      - name: Speech smoke test model
+        if: steps.speech-cache.outputs.cache-hit != 'true'
+        run: |
+          dir="$RUNNER_TEMP/speech-model"
+          mkdir -p "$dir"
+          curl -fsSL --retry 3 -o "$dir/model.gguf" "$SPEECH_MODEL_URL"
+          curl -fsSL --retry 3 -o "$dir/jfk.wav" "$SPEECH_WAV_URL"
+          printf '%s  %s\n' "$SPEECH_MODEL_SHA256" "$dir/model.gguf" "$SPEECH_WAV_SHA256" "$dir/jfk.wav" > "$RUNNER_TEMP/speech-model.sha256"
+          if command -v sha256sum > /dev/null; then sha256sum -c "$RUNNER_TEMP/speech-model.sha256"; else shasum -a 256 -c "$RUNNER_TEMP/speech-model.sha256"; fi
+
       - name: Publish (NativeAOT)
         run: tools/aot-check/ci-step.sh "$RID publish" bash -c 'source tools/aot-check/publish.sh && publish_aot src/Sharplight.Native "$RUNNER_TEMP/publish"'
 
@@ -178,13 +202,26 @@ jobs:
           export SHARPLIGHT_SMOKE_MODEL="$RUNNER_TEMP/aot-model/model.gguf"
           tools/aot-check/ci-step.sh "$RID smoke" tools/c-api-check/run.sh
 
+      # Speech recognition (#959, #982): whole-recording and live transcriptions of jfk.wav with whisper-tiny.en on the CPU, run.sh without a
+      # chat model (the header checks run again, the chat model's runs don't).
+      - name: Smoke test (C, speech, from the package)
+        timeout-minutes: 20
+        env:
+          AOT_CODESIGN: ${{ runner.os == 'macOS' && format('{0}/tools/aot-check/hardened-runtime.entitlements', github.workspace) || '' }}
+        run: |
+          export C_API_LIB="$RUNNER_TEMP/dist/sharplight-c-$NBGV_NuGetPackageVersion-$RID/lib"
+          export SHARPLIGHT_SMOKE_SPEECH_MODEL="$RUNNER_TEMP/speech-model/model.gguf" SHARPLIGHT_SMOKE_SPEECH_WAV="$RUNNER_TEMP/speech-model/jfk.wav"
+          export SHARPLIGHT_SMOKE_SPEECH_DEVICE=cpu SHARPLIGHT_SMOKE_SPEECH_EXPECT=country
+          tools/aot-check/ci-step.sh "$RID speech" tools/c-api-check/run.sh
+
       - name: Rust sample
         timeout-minutes: 20
         run: |
           lib="$RUNNER_TEMP/dist/sharplight-c-$NBGV_NuGetPackageVersion-$RID/lib"
           if [[ "$RID" == win-* ]]; then export PATH="$(cygpath -u "$lib"):$PATH"; fi
           export SHARPLIGHT_LIB_DIR="$lib" SHARPLIGHT_SAMPLE_STORAGE="$RUNNER_TEMP/rust-sample"
-          tools/aot-check/ci-step.sh "$RID rust" cargo run --release --manifest-path samples/c-api/rust/Cargo.toml -- "$RUNNER_TEMP/aot-model/model.gguf" cpu
+          tools/aot-check/ci-step.sh "$RID rust" cargo run --release --manifest-path samples/c-api/rust/Cargo.toml -- "$RUNNER_TEMP/aot-model/model.gguf" cpu \
+            --speech "$RUNNER_TEMP/speech-model/model.gguf" "$RUNNER_TEMP/speech-model/jfk.wav"
 
       - uses: actions/upload-artifact@v4
         with:

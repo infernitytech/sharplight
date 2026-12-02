@@ -214,7 +214,9 @@ the engine gains a kind, its card opens a page of its own, built from the shared
     over the original (atomic; permissions kept). It needs the file's size free on the volume, refuses a resident model (its file is mapped;
     the question offers *Unload*) or one being precompiled, and leaves the original untouched when cancelled or failing. The status line says
     what changed, e.g. the #932 Llama-3.1-8B Q4_K_M file on the Mac mini: 581,235 pieces of 8 KiB → 19 pieces in 10 s (`File.Copy`: 0 ms,
-    still 581,235). Tests: `FragmentationTests` (fake measurement through `IFragmentationProbe`).
+    still 581,235). Files count as fragmented below 128 KiB per piece on average (#1053; see docs/macos.md for the measurements). When the
+    volume is nearly full (`FileFragmentation.IsVolumeNearlyFull`), the notice says to free disk space before *Defragment (copy)*, since a copy
+    made then ends up in small pieces again. Tests: `FragmentationTests` (fake measurement through `IFragmentationProbe`).
 
 ![Discover](images/studio/studio-discover.png)
 
@@ -717,7 +719,11 @@ such as `[verse]` and `[chorus]`; empty is an instrumental) next to the prompt, 
 *Seed*, *Steps* and *Shift* (0 uses the model's own values: 8 steps for turbo), and *Lyrics language*. *Guidance* is shown only for models that are not
 distilled (an id with `turbo` hides it), and the token-sampling controls (*Greedy*, *Temperature*, *Top-k*) belong to MusicGen only and are hidden. The
 lyrics are kept in the run's history. MusicGen melody models (an id with `melody`, #862) show the audio input in the music mode too: a chosen file is the
-reference melody the music follows (`MusicGenerationRequest.Melody`, when the generator's `AcceptsMelody`); without one they generate from the prompt alone. The library recognizes the ACE-Step checkpoint folder, which has no `config.json` of its own: a folder with an
+reference melody the music follows (`MusicGenerationRequest.Melody`, when the generator's `AcceptsMelody`); without one they generate from the prompt alone. In the tagging mode (`audio-embedding`, CLAP) *Long audio* sets what happens to a recording longer than
+the model's 10-s clip (`AudioClassificationOptions.LongAudio`): *First clip*, *Average clips* (every clip tagged, embeddings averaged) or *Fusion* (the
+whole recording in one pass through the feature fusion of models such as laion/clap-htsat-fused; others take the first clip). Once the model is
+resident the default follows it: *Fusion* when its encoder takes several mel views (component config `views` > 1), else *First clip*; a choice the
+user made stays (#957). The library recognizes the ACE-Step checkpoint folder, which has no `config.json` of its own: a folder with an
 `acestep-v15-*` transformer folder (with its `config.json`), a `vae` folder and a `Qwen3-Embedding*` text-encoder folder is an audio-generation model
 (`ModelInspector.IsAceStepFolder`); a `config.json` with `model_type` `vibevoice` is speech synthesis, or speech recognition when its architecture names
 ASR, and `csm`, `omnivoice` and `dia` (also the original Dia checkpoint's `config.json`, which has no `model_type` but a `data` section with the delay pattern) are speech synthesis.
@@ -980,7 +986,7 @@ JPEG, WebP, BMP and GIF through the platform's decoders).
   object, right button or Ctrl-click excludes a region), or choose the *Box* tool and drag a box; every prompt re-runs only the cheap
   mask stage on the already encoded image. The best mask is overlaid in color and every candidate mask is listed with its score; the
   *Mask* option shows another candidate instead. *Clear prompt* starts over.
-- *Semantic segmentation* colors every pixel by class with a legend (background-removal models cut the subject out). For Mask2Former models the
+- *Semantic segmentation* colors every pixel by class with a legend (background-removal models cut the subject out). For Mask2Former and OneFormer models the
   *Output* option also offers *Instances* (objects with their masks and boxes, shown like a detection with the *Score threshold* slider) and
   *Panoptic* (every object and region its own segment, colored per segment with dark borders; the legend lists the segments by image share and score).
   Other models give classes only (a notice says so).

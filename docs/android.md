@@ -220,6 +220,28 @@ keeps them out. Left on libm, with reasons: `MathF.Log` (log-softmax / log-sum-e
 don't move), the unary `Sin` / `Cos` / `Log` / `Pow` ops and the double-precision functions (RoPE tables, erf, softplus): a 1-ulp double
 difference changes the rounded float about once in 2^29 values. The x64 container's ids are checked on the next android.yml run of main.
 
+Sixth round (#1026; run 46971192979 of main `60b34a44`, the first one with #1019): every comparison passes again.
+
+- **container x64** (`android-check linux-bionic-x64 container`, Xeon 6975P-C, `isa=v128`, `fma=false`, 4 threads on both sides): SmolLM2's 32
+  greedy ids equal ("The capital of France is Paris. Paris is the largest city in France and the second most populous city in the European
+  Union. It is located in the northern part of the country and is"; 0.6 s in the container, 1.6 s on the desktop), mnist-12 and
+  squeezenet1.1-7 bit-identical (argmax 5 = 1.52219, 418 = 7.279). The libm notice still reads "differs" with the same counts as round
+  five (`MathF.Exp` 415 of 4096, `MathF.Log` 142, ...): the fingerprint calls libm directly, the kernels no longer do. The text differs
+  from rounds four and five on the desktop too, as expected: `VectorExp.Exp` rounds differently from glibc's `expf` as well.
+- **container arm64:** still equal (`neondot`, "... second most populous city in the European Union. Paris is known for its iconic
+  landmarks such as the Eiffel"; 0.2 s against 1.1 s), ONNX bit-identical; libm differs as in round five.
+- **emulator x86_64:** back (round five's 53-s failure did not repeat, so it was the runner, not the workflow): `isa=v128`, 2 threads, 32
+  ids equal (the x64 container's text; 2.6 s on the emulator, 1.8 s on the desktop), both ONNX outputs bit-identical. Its Android 15
+  bionic differs from glibc only in `MathF.Tanh` 5, `Math.Exp` 2, `Math.Sin` 124 and `Math.Cos` 119 of 4096 (the float `exp` / `log` agree,
+  which is why it matched before #1019). **emulator arm64 (translated):** `isa=neon` against `v128`, so the loose comparison: ids part at
+  step 11 now (step 17 before; "... the capital of the French department of department FRANCE ..."), mnist within 3.9e-7 of the largest
+  value, same argmax. A warning by design (different tier).
+- **build / sample app / C smoke tests:** green (library publish 2:15 min arm64, 2:51 min x64; APK publish 2:27 min).
+
+So the Android CPU results agree bit for bit with the desktop at the same tier on all three targets, and libm is out of the kernels'
+reach for `exp` / `tanh`. The remaining libm users (`MathF.Log`, the unary `Sin` / `Cos` / `Log` / `Pow` ops, the double functions) did
+not move an id here.
+
 ## Sample app
 
 `samples/android/Sharplight.AndroidSample` (#709) is a one-screen .NET for Android app (`net11.0-android`, min API 24, CoreCLR + JIT,

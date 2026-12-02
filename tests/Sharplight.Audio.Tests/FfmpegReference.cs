@@ -10,33 +10,39 @@ internal static class FfmpegReference
         try
         {
             string output = System.IO.Path.Combine(System.IO.Path.GetTempPath(), $"sl-ref-{Guid.NewGuid():N}.raw");
-            var info = new ProcessStartInfo("ffmpeg")
+            try
             {
-                RedirectStandardError = true,
-                RedirectStandardOutput = true,
-            };
-            foreach (string argument in new[] { "-v", "error", "-y", "-i", path, "-f", "f32le", "-acodec", "pcm_f32le", output })
-            {
-                info.ArgumentList.Add(argument);
-            }
+                var info = new ProcessStartInfo("ffmpeg")
+                {
+                    RedirectStandardError = true,
+                    RedirectStandardOutput = true,
+                };
+                foreach (string argument in new[] { "-v", "error", "-y", "-i", path, "-f", "f32le", "-acodec", "pcm_f32le", output })
+                {
+                    info.ArgumentList.Add(argument);
+                }
 
-            using Process? process = Process.Start(info);
-            if (process is null)
-            {
-                return null;
-            }
+                using Process? process = Process.Start(info);
+                if (process is null)
+                {
+                    return null;
+                }
 
-            process.WaitForExit();
-            if (process.ExitCode != 0)
-            {
-                return null;
-            }
+                process.WaitForExit();
+                if (process.ExitCode != 0)
+                {
+                    return null;
+                }
 
-            byte[] bytes = File.ReadAllBytes(output);
-            File.Delete(output);
-            var samples = new float[bytes.Length / 4];
-            Buffer.BlockCopy(bytes, 0, samples, 0, samples.Length * 4);
-            return samples;
+                byte[] bytes = File.ReadAllBytes(output);
+                var samples = new float[bytes.Length / 4];
+                Buffer.BlockCopy(bytes, 0, samples, 0, samples.Length * 4);
+                return samples;
+            }
+            finally
+            {
+                File.Delete(output);
+            }
         }
         catch (System.ComponentModel.Win32Exception)
         {

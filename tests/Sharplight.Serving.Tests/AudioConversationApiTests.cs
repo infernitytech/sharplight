@@ -199,8 +199,20 @@ public sealed class AudioConversationApiTests : IAsyncLifetime
         await socket.SendEventAsync("""{"type":"input_audio_buffer.end"}""");
         await socket.DrainAsync();
         _registered.Hold = null;
-        using var free = await PostAsync(_client, ("listen_after", "0"));
-        Assert.Equal(HttpStatusCode.OK, free.StatusCode);
+
+        // The socket closes before the handler returns the client to the pool, so the next request may briefly still see it taken.
+        var free = await PostAsync(_client, ("listen_after", "0"));
+        for (int attempt = 0; free.StatusCode == HttpStatusCode.TooManyRequests && attempt < 50; attempt++)
+        {
+            free.Dispose();
+            await Task.Delay(20, Ct);
+            free = await PostAsync(_client, ("listen_after", "0"));
+        }
+
+        using (free)
+        {
+            Assert.Equal(HttpStatusCode.OK, free.StatusCode);
+        }
     }
 
     [Fact]

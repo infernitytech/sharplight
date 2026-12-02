@@ -73,6 +73,15 @@ public sealed class VisionPreprocessor(VisionParameters p, ImageTokenLimits? lim
             return (Math.Max(factor, (int)Math.Floor(w / beta / factor) * factor), Math.Max(factor, (int)Math.Floor(h / beta / factor) * factor));
         }
 
+        return SmartSize(width, height, minPixels, maxPixels);
+    }
+
+    /// <summary>The smart resize of transformers' Qwen2-VL processors: sides rounded to multiples of patch_size·merge_size, the area within the bounds.</summary>
+    private (int Width, int Height) SmartSize(int width, int height, long minPixels, long maxPixels)
+    {
+        int factor = p.PatchSize * p.SpatialMergeSize;
+        double h = height;
+        double w = width;
         // Python round() semantics (half to even), as the reference processors.
         int hBar = Math.Max(factor, (int)Math.Round(h / factor, MidpointRounding.ToEven) * factor);
         int wBar = Math.Max(factor, (int)Math.Round(w / factor, MidpointRounding.ToEven) * factor);
@@ -151,6 +160,61 @@ public sealed class VisionPreprocessor(VisionParameters p, ImageTokenLimits? lim
         var (tw, th) = TargetSize(image.Width, image.Height);
         byte[] px = image.Width == tw && image.Height == th ? image.Rgb.AsArray() : Resize(image.Rgb.AsArray(), image.Width, image.Height, tw, th, p.ResizeFilter, PillowOrder);
         return Patchify(Normalize(px), tw, th);
+    }
+
+    /// <summary>
+    /// Converts a video into encoder inputs as transformers' Qwen2-VL video processor does: every frame resized to one size by the smart resize within
+    /// <see cref="VisionParameters.VideoMinPixels"/> … <see cref="VisionParameters.VideoMaxPixels"/> (the upper bound also capped by the encoder's token
+    /// limit), normalized, the last frame repeated to a multiple of <see cref="VisionParameters.TemporalPatchSize"/> frames, and each group of that many
+    /// frames patchified as one slice (an image whose patches hold the group's frames). The frames are used as given (no frame sampling).
+    /// </summary>
+    /// <param name="video">The decoded video.</param>
+    /// <exception cref="ArgumentException">A frame has no pixels or its byte count does not match its size.</exception>
+    /// <exception cref="NotSupportedException">The tower takes no video (<see cref="VisionParameters.TakesVideo"/>) or lays images out in views / tiles.</exception>
+    public PreprocessedVideo ProcessVideo(VideoInput video)
+    {
+        ArgumentNullException.ThrowIfNull(video);
+        if (!p.TakesVideo || p.InChannels != 3 || p.Sam is not null || p.TileLayout.Length > 0 || p.TileSize > 0 || p.ImageSize > 0
+            || p.ResizeMode is VisionParameters.PadResize or VisionParameters.NavitResize or VisionParameters.FitBudgetResize or VisionParameters.LongestEdgeResize)
+        {
+            throw new NotSupportedException("This vision tower takes no video input.");
+        }
+
+        foreach (var frame in video.Frames)
+        {
+            frame.Validate();
+        }
+
+        int factor = p.PatchSize * p.SpatialMergeSize;
+        long unit = (long)factor * factor;
+        long maxPixels = p.VideoMaxPixels;
+        if (limits?.MaxTokens is int xt && (maxPixels <= 0 || xt * unit < maxPixels))
+        {
+            maxPixels = xt * unit;
+        }
+
+        long minPixels = Math.Min(p.VideoMinPixels, maxPixels > 0 ? maxPixels : long.MaxValue);
+        int width = video.Frames[0].Width;
+        int height = video.Frames[0].Height;
+        var (tw, th) = SmartSize(width, height, minPixels, maxPixels);
+        var frames = video.Frames.Select(f => Normalize(f.Width == tw && f.Height == th ? f.Rgb.AsArray()
+            : Resize(f.Rgb.AsArray(), f.Width, f.Height, tw, th, p.ResizeFilter, PillowOrder))).ToList();
+        int tp = Math.Max(1, p.TemporalPatchSize);
+        while (frames.Count % tp != 0)
+        {
+            frames.Add(frames[^1]);
+        }
+
+        var slices = new PreprocessedImage[frames.Count / tp];
+        for (int s = 0; s < slices.Length; s++)
+        {
+            var slice = Patchify(frames.GetRange(s * tp, tp).ToArray(), tw, th);
+            slice.OriginalWidth = width;
+            slice.OriginalHeight = height;
+            slices[s] = slice;
+        }
+
+        return new PreprocessedVideo { Slices = slices, SecondsPerSlice = (float)(tp / video.FramesPerSecond) };
     }
 
     /// <summary>
@@ -899,8 +963,15 @@ public sealed class VisionPreprocessor(VisionParameters p, ImageTokenLimits? lim
     /// Patchifies an already normalized image (interleaved RGB floats, width and height multiples of patch_size·merge_size)
     /// into the encoder inputs; what <see cref="Process"/> does after resizing and normalizing.
     /// </summary>
-    internal PreprocessedImage Patchify(float[] rgb, int tw, int th)
+    internal PreprocessedImage Patchify(float[] rgb, int tw, int th) => Patchify([rgb], tw, th);
+
+    /// <summary>
+    /// <see cref="Patchify(float[], int, int)"/> of a group of frames: temporal patch frame t comes from <paramref name="frames"/>[t] (the last one repeated
+    /// when there are fewer; a still image is one frame).
+    /// </summary>
+    internal PreprocessedImage Patchify(float[][] frames, int tw, int th)
     {
+        var rgb = frames[0];
         int ps = p.PatchSize;
         int m = p.SpatialMergeSize;
         int tp = p.TemporalPatchSize;
@@ -908,7 +979,7 @@ public sealed class VisionPreprocessor(VisionParameters p, ImageTokenLimits? lim
         int gw = tw / ps;
         int n = gh * gw;
         int k = p.PatchDim;
-        if (th % (ps * m) != 0 || tw % (ps * m) != 0 || rgb.Length != 3 * tw * th)
+        if (th % (ps * m) != 0 || tw % (ps * m) != 0 || frames.Any(f => f.Length != 3 * tw * th))
         {
             throw new ArgumentException($"Image {tw}x{th} does not fit patch_size {ps} x spatial_merge_size {m}.");
         }
@@ -938,12 +1009,13 @@ public sealed class VisionPreprocessor(VisionParameters p, ImageTokenLimits? lim
                 {
                     for (int t = 0; t < tp; t++)
                     {
+                        var frame = frames[Math.Min(t, frames.Length - 1)];
                         for (int y = 0; y < ps; y++)
                         {
                             int src = ((row * ps + y) * tw + col * ps) * 3 + c;
                             for (int x = 0; x < ps; x++, src += 3)
                             {
-                                dst[o++] = rgb[src];
+                                dst[o++] = frame[src];
                             }
                         }
                     }

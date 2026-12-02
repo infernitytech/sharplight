@@ -42,6 +42,27 @@ internal sealed class ConformerEncoder : ISpeechEncoderGraph
     /// <summary>The name of the optional attention spans input [rows, 2] (first key, key count of every row).</summary>
     public const string RowSpansInput = "row_spans";
 
+    /// <summary>Streaming graph input: the subsampled rows that are new (i32 [<see cref="StreamRowSymbol"/>], indices into the subsampling's rows).</summary>
+    public const string StreamRowsInput = "stream_rows";
+
+    /// <summary>Streaming graph input: the new rows' places among the attention rows (i32 [<see cref="StreamRowSymbol"/>]: cache rows + 0 … rows − 1).</summary>
+    public const string StreamQueryRowsInput = "stream_query_rows";
+
+    /// <summary>Streaming graph input: every layer's cached normed attention inputs, f32 [layers, cache rows, H], oldest first.</summary>
+    public const string AttentionCacheInput = "attention_cache";
+
+    /// <summary>Streaming graph input: every layer's cached depthwise convolution inputs, f32 [layers, kernel − 1, H], oldest first.</summary>
+    public const string ConvolutionCacheInput = "conv_cache";
+
+    /// <summary>Streaming graph output: the new rows' normed attention inputs, f32 [rows, layers, H].</summary>
+    public const string AttentionRowsOutput = "attention_rows";
+
+    /// <summary>Streaming graph output: the new rows' depthwise convolution inputs, f32 [rows, layers, H].</summary>
+    public const string ConvolutionRowsOutput = "conv_rows";
+
+    /// <summary>The symbol of the streaming graph's new row count.</summary>
+    public const string StreamRowSymbol = "stream_rows";
+
     private readonly ModelSource _src;
     private readonly int _hidden;
     private readonly int _layers;
@@ -210,7 +231,90 @@ internal sealed class ConformerEncoder : ISpeechEncoderGraph
         return x;
     }
 
-    private Value RelativeAttentionBlock(GraphBuilder b, Value h, Value positions, Value? spans, float scale, string p)
+    /// <summary>
+    /// Whether the encoder has NeMo's cache-aware streaming form (<see cref="BuildStream"/>): causal subsampling and convolutions and chunk-limited
+    /// relative attention.
+    /// </summary>
+    public bool CanStream => _causal && _chunked && !_conv1d && !_rotary;
+
+    /// <summary>The rows of the depthwise convolutions' cache (kernel − 1).</summary>
+    public int ConvolutionCacheRows => (int)_src.Weight("encoder.layers.0.conv.depthwise.weight")!.Shape[2].Fixed - 1;
+
+    /// <summary>Encoder layers.</summary>
+    public int LayerCount => _layers;
+
+    /// <summary>
+    /// Emits the cache-aware streaming form of the encoder (graph <see cref="WellKnown.EncodeStreamGraph"/>), which computes the offline encoder's
+    /// rows chunk by chunk: the features of a stretch of frames go through the subsampling, and <see cref="StreamRowsInput"/> picks the new rows
+    /// (the stretch starts early enough that they equal the offline rows). Every layer runs on the new rows only, its attention over
+    /// <paramref name="cacheRows"/> cached rows of its normed input (<see cref="AttentionCacheInput"/> [layers, cacheRows, H], the left context)
+    /// followed by the new rows' (limited by <see cref="InputRole.RowSpans"/> [cacheRows + rows, 2] as offline; relative distances
+    /// [2 (cacheRows + rows) − 1, 1]), its depthwise convolution over the last kernel − 1 inputs of the convolution (<see cref="ConvolutionCacheInput"/>
+    /// [layers, kernel − 1, H]) and the new ones. The new rows' attention and convolution inputs are outputs (<see cref="AttentionRowsOutput"/>,
+    /// <see cref="ConvolutionRowsOutput"/>, [rows, layers, H]) from which the host keeps the caches. The new rows' count is the symbol
+    /// <see cref="StreamRowSymbol"/>; cache rows before the start of the stream are zeros that no span reaches.
+    /// </summary>
+    /// <param name="b">The graph builder.</param>
+    /// <param name="cacheRows">The cached rows of attention context (the left context of the chunked attention).</param>
+    /// <returns>The encoder rows of the new rows [rows, H].</returns>
+    public Value BuildStream(GraphBuilder b, int cacheRows)
+    {
+        if (!CanStream)
+        {
+            throw new NotSupportedException($"{_src.Architecture}: the encoder has no streaming form.");
+        }
+
+        int convRows = ConvolutionCacheRows;
+        Value x;
+        Value distances;
+        Value spans;
+        Value queryRows;
+        Value attentionCache;
+        Value convCache;
+        var rows = Dim.Sym(StreamRowSymbol);
+        var keys = rows + Dim.Of(cacheRows);
+        using (b.Group("input"))
+        {
+            var features = b.Input("features", InputRole.AudioFeatures, DataType.F32, new Shape(Dim.Sym(WellKnown.AudioFrameSymbol), _melBins));
+            var picked = b.Input(StreamRowsInput, InputRole.Other, DataType.I32, new Shape(rows));
+            queryRows = b.Input(StreamQueryRowsInput, InputRole.Other, DataType.I32, new Shape(rows));
+            distances = b.Input("positions", InputRole.Positions, DataType.I32, new Shape(keys + keys - Dim.Of(1), 1));
+            spans = b.Input(RowSpansInput, InputRole.RowSpans, DataType.I32, new Shape(keys, 2));
+            attentionCache = b.Input(AttentionCacheInput, InputRole.Other, DataType.F32, new Shape(_layers, cacheRows, _hidden));
+            convCache = b.Input(ConvolutionCacheInput, InputRole.Other, DataType.F32, new Shape(_layers, convRows, _hidden));
+            x = b.Gather(Subsampling(b, features), picked, "stream_rows");
+        }
+
+        var positions = PositionEmbeddings(b, distances);
+        float scale = 1f / MathF.Sqrt(_headDim);
+        var attentionRows = new Value[_layers];
+        var convRowsOut = new Value[_layers];
+        for (int il = 0; il < _layers; il++)
+        {
+            using var _ = b.Group($"encoder.layers.{il}");
+            string p = $"encoder.layers.{il}.";
+            x = b.Add(x, b.Scale(FeedForward(b, Norm(b, x, p + "ff1_norm"), p + "ff1."), 0.5f));
+            var h = Norm(b, x, p + "attention_norm");
+            attentionRows[il] = b.Reshape(h, 0, 1, _hidden);
+            var context = b.Reshape(b.Slice(attentionCache, 0, il, 1), cacheRows, _hidden);
+            var attended = RelativeAttentionBlock(b, b.Concat(0, context, h), positions, spans, scale, p, queryRows);
+            x = b.Add(x, attended);
+            var cached = b.Reshape(b.Slice(convCache, 0, il, 1), convRows, _hidden);
+            x = b.Add(x, ConvolutionModule(b, Norm(b, x, p + "conv_norm"), p + "conv.", cached, glu => convRowsOut[il] = b.Reshape(glu, 0, 1, _hidden)));
+            x = b.Add(x, b.Scale(FeedForward(b, Norm(b, x, p + "ff2_norm"), p + "ff2."), 0.5f));
+            x = Norm(b, x, p + "output_norm", $"{p}out");
+        }
+
+        using (b.Group("output"))
+        {
+            b.Output(AttentionRowsOutput, _layers == 1 ? attentionRows[0] : b.Concat(1, attentionRows));
+            b.Output(ConvolutionRowsOutput, _layers == 1 ? convRowsOut[0] : b.Concat(1, convRowsOut));
+        }
+
+        return x;
+    }
+
+    private Value RelativeAttentionBlock(GraphBuilder b, Value h, Value positions, Value? spans, float scale, string p, Value? queryRows = null)
     {
         var q = Heads(b, Linear(b, h, p + "attention.q"));
         var k = Heads(b, Linear(b, h, p + "attention.k"));
@@ -220,6 +324,12 @@ internal sealed class ConformerEncoder : ISpeechEncoderGraph
         var position = b.Add(q, b.Weight(p + "attention.bias_v"));
         Value[] attentionInputs = spans is null ? [content, position, k, v, relative] : [content, position, k, v, relative, spans];
         var attention = b.Emit1("RelativeAttention", attentionInputs, Attributes.From(("scale", scale)), $"{p}attn");
+        if (queryRows is not null)
+        {
+            // Streaming: only the new rows' attention is needed (the cached rows ran as queries because the op takes as many queries as keys).
+            attention = b.Gather(b.Reshape(attention, 0, _hidden), queryRows);
+        }
+
         return Linear(b, b.Reshape(attention, 0, _hidden), p + "attention.o", $"{p}attn_out");
     }
 
@@ -267,7 +377,8 @@ internal sealed class ConformerEncoder : ISpeechEncoderGraph
         return b.Reshape(b.Concat(2, sine, cosine), 0, _hidden);
     }
 
-    private Value ConvolutionModule(GraphBuilder b, Value h, string p)
+    // Streaming (cached not null): the depthwise convolution runs over the cached inputs followed by the new ones, without padding; keep gets the new inputs.
+    private Value ConvolutionModule(GraphBuilder b, Value h, string p, Value? cached = null, Action<Value>? keep = null)
     {
         var projected = Linear(b, h, p + "pointwise1");
         var glu = b.Mul(b.Slice(projected, 1, 0, _hidden), b.Unary("Sigmoid", b.Slice(projected, 1, _hidden, _hidden)));
@@ -275,6 +386,13 @@ internal sealed class ConformerEncoder : ISpeechEncoderGraph
         long pad = (kernel.Shape[2].Fixed - 1) / 2;
         long left = _causal ? kernel.Shape[2].Fixed - 1 : pad;
         long right = _causal ? 0 : pad;
+        if (cached is not null)
+        {
+            keep?.Invoke(glu);
+            glu = b.Concat(0, cached, glu);
+            left = 0;
+        }
+
         Value[] inputs = b.HasWeight(p + "depthwise.bias") ? [glu, kernel, b.Weight(p + "depthwise.bias")] : [glu, kernel];
         var conv = b.Emit1("Conv1d", inputs, Attributes.From(("pad_left", left), ("pad_right", right), ("groups", (long)_hidden)), p + "depthwise");
         var normed = _layerNorm ? Norm(b, conv, p + "norm") : b.Add(b.Mul(conv, b.Weight(p + "norm.scale")), b.Weight(p + "norm.shift"));

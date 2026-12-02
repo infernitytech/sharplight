@@ -79,8 +79,10 @@ public sealed partial class GraphLowerer
     private readonly ArenaPlacementRule _rule;
     private readonly ArenaPlacementRule[] _probeRules;
 
-    private GraphLowerer(GraphSegment seg, SlangCompiler compiler, LoweringOptions opt, ArenaPlacementRule rule, ArenaPlacementRule[] probeRules)
+    private GraphLowerer(GraphSegment seg, SlangCompiler compiler, LoweringOptions opt, ArenaPlacementRule rule, ArenaPlacementRule[] probeRules,
+        bool plainRows = false)
     {
+        _plainRows = plainRows;
         _seg = seg;
         _compiler = compiler;
         _opt = opt;
@@ -111,6 +113,17 @@ public sealed partial class GraphLowerer
             : [];
         var lowerer = new GraphLowerer(segment, compiler, options, rule, others);
         var program = lowerer.Run();
+        if (lowerer.InvariantRows > 0 && DiagnosticSwitches.RowInvariantSteps && program.ProducedSymbols.Count == 0 && program.InputStatistics.Count == 0)
+        {
+            // The plain form for the steps that are no speculative verification (#794): the same segment lowered as a compile without
+            // row-invariant rows, run over this program's buffers when the step binds WellKnown.RowInvariantStepSymbol to 0.
+            var plain = new GraphLowerer(segment, compiler, options, rule, [], plainRows: true);
+            if (RowInvariantSteps.Merge(program, lowerer._arena, plain.Run(), plain._arena) is { } merged)
+            {
+                return merged;
+            }
+        }
+
         // Not for stateful programs (decoders: steps of few independent launches) nor ones CUDA orders by batches.
         if (others.Length == 0 || program.Launches.Count > PlacementAlternatives.MaxLaunches
             || program.Buffers.Any(b => b.Kind == BufferKind.State))
@@ -480,10 +493,19 @@ public sealed partial class GraphLowerer
         }
     }
 
-    /// <summary>Symbolic dimensions (other than the context length, expressions of it, and the counts the segment computes itself) the segment's tensors depend on.</summary>
+    /// <summary>
+    /// Symbolic dimensions (other than the context length, expressions of it, and the counts the segment computes itself) the segment's
+    /// tensors depend on, and the per-step symbols that no tensor has but launches read (<see cref="_stepSymbols"/>).
+    /// </summary>
     private List<string> CollectSymbols()
         => [.. _seg.Nodes.SelectMany(n => n.Outputs.Concat(n.Inputs)).Select(v => v.Shape.Symbol).OfType<string>()
-            .Where(s => !OnlyContext(s) && !_producedSymbols.ContainsKey(s)).Distinct()];
+            .Where(s => !OnlyContext(s) && !_producedSymbols.ContainsKey(s)).Concat(_stepSymbols).Distinct()];
+
+    /// <summary>
+    /// Per-step symbols that are no tensor dimension but choose launches or grids (<see cref="WellKnown.EmptyRunsStepSymbol"/>): they key a
+    /// segment's recorded steps like the dimensions do.
+    /// </summary>
+    private readonly HashSet<string> _stepSymbols = new(StringComparer.Ordinal);
 
     /// <summary>Whether <paramref name="symbol"/> is the context length or an expression of it alone (fixed when the segment is compiled).</summary>
     private static bool OnlyContext(string symbol)

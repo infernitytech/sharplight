@@ -225,11 +225,25 @@ internal static class Env
         return provider.CheckAvailability().IsAvailable ? new DeviceSlot { Device = provider.OpenDevice(provider.GetDevices()[0]) } : null;
     }
 
-    /// <summary>A device slot by name ("cpu", "vulkan" or "cuda"), or null when unavailable.</summary>
+    private static readonly Lazy<DeviceSlot?> s_metal = new(OpenMetal);
+
+    /// <summary>The Metal GPU (macOS), shared by the tests (opened once), or null.</summary>
+    public static DeviceSlot? Metal() => s_metal.Value;
+
+    private static DeviceSlot? OpenMetal()
+    {
+        var provider = new Sharplight.Metal.MetalProvider();
+        return provider.CheckAvailability().IsAvailable && provider.GetDevices() is [var device, ..]
+            ? new DeviceSlot { Device = provider.OpenDevice(device) }
+            : null;
+    }
+
+    /// <summary>A device slot by name ("cpu", "vulkan", "cuda" or "metal"), or null when unavailable.</summary>
     public static DeviceSlot? Device(string name) => name switch
     {
         "cpu" => Cpu(),
         "cuda" => Cuda(),
+        "metal" => Metal(),
         _ => Vulkan(),
     };
 

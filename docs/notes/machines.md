@@ -1,0 +1,25 @@
+# Machine notes
+
+Agent notes moved from CLAUDE.md (#1065). Per-machine toolchain and asset notes: SDK paths, `$LLAMA_ROOT` reference builds, HF tokens, provisioned model sets, the RTX PRO 4500 container. Short versions are in CLAUDE.md "Machines".
+Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks.md.
+
+- Many suites need model assets under `~/models` (tiny-* test models, audio, whisper.cpp, sd, onnx) and skip without
+  them; the layout table is in docs/handoff/README.md, tiny models are regenerable with `tools/make-tiny-*.py` /
+  `tools/mk_tiny_*.py` / `tools/model-assets`. fedora-ws is provisioned (2026-11-26, issue #15): tiny hf/gguf models
+  (including the tokenizer-source dirs the generators copy from — they skip the copy silently when the source dir is
+  missing, leaving models without `tokenizer.json`), audio, whisper.cpp, sd (incl. full sd15-diffusers weights) and
+  the onnx survey set, plus the small real checkpoints some suites load directly (distil-small.en,
+  Qwen3-Embedding-0.6B, ERNIE-4.5-0.3B-PT, Llama-3.2-1B-Instruct); only the optional ~800 GB real-checkpoint parity
+  models are absent (their tests skip). The stored HF token on fedora-ws is expired — set `HF_HUB_DISABLE_IMPLICIT_TOKEN=1`
+  when downloading public models there; `glslc` is at `~/.local/bin/glslc`. `$LLAMA_ROOT` (llama.cpp reference builds
+  for the bench/ scripts) is `LLAMA_ROOT=~/.local/share/llama.cpp` with the b11177 `cuda12` and `vulkan` release builds (`LLAMA_CUDA_BUILD=cuda12`;
+  the feed models are in `~/models/gguf/feed/`, #4 / benchmarks §137); a llama.cpp checkout at the pinned parity commit 8ca5a80 sits unbuilt in
+  `~/scratch/llama.cpp`. On fedora-blackwell the b11177 release builds sit in `~/llama-ref/{cuda12,vulkan}/llama-b11177` (CUDA 12.8 build
+  with its cudart libraries copied in; the CUDA 13.4 build needs a newer driver than 610.57; #97); run with `LD_LIBRARY_PATH` set to that folder.
+
+- 68a2a82ba96a (RTX PRO 4500 container): `dotnet` is `~/.dotnet/dotnet` (not on PATH), the NVIDIA Vulkan ICD does not
+  initialize, so GPU work runs on CUDA (`SHARPLIGHT_TEST_PROVIDER=cuda`, `bench/ParitySweep ... --cuda`, `SpecBench --provider cuda`; Vulkan suites skip).
+  `LLAMA_ROOT=~/llama` holds the b11177 CUDA 12.8 release build with its cudart in `runtime.llama-b11177-cuda12` (#178; use
+  `LLAMA_CUDA_BUILD=cuda12`; the CUDA 13.4 build needs a newer driver); Gemma 4 31B Q4_K_M is in `~/models/gguf/gemma-4-31B/`. ONNX GPU baselines (#70): `~/venvs/ort` has onnxruntime-gpu 1.32 + TensorRT 10.16 (`tensorrt-cu13-libs<11`); `source bench/onnx/env.sh` with `TRT_LIB=~/venvs/ort/lib/python3.12/site-packages/tensorrt_libs` for `ort-trt` (`bench/results/s213/trt.sh`). For the #24 sweep an upstream llama.cpp HEAD CUDA build was made with `cmake -B build -DGGML_CUDA=ON
+  -DCMAKE_CUDA_ARCHITECTURES=120 -DCMAKE_CUDA_COMPILER=/usr/local/cuda/bin/nvcc` (`tools/parity/llama_reference.py` takes a
+  `LLAMA_ROOT` folder holding `runtime.llama-<commit>-cuda13` → `build/bin`).

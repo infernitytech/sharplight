@@ -23,7 +23,7 @@ public sealed class SignatureTests
     [Fact]
     public void KeyFiles_RoundTrip()
     {
-        var folder = Path.Combine(Environment.GetEnvironmentVariable("SHARPLIGHT_WORK") ?? Path.GetTempPath(), "modelfeed-tests", Guid.NewGuid().ToString("N"));
+        var folder = Path.Combine(Path.GetTempPath(), "modelfeed-tests", Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(folder);
         try
         {

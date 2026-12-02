@@ -5,22 +5,27 @@ reference.
 The model is transformers' `MistralLarge4ForConditionalGeneration` (`mistral_large4`, text_config `mistral_large4_text`) with random weights: 8 latent
 attention layers without query compression, NoPE layers 3 and 7 (`no_rope_layers`), layer 7 attending layer 3's latent cache (`kv_source_layers`, no
 `kv_a_proj_with_mqa` of its own), shared indexer layers 3 and 6 (`indexer_types`), SSMax on the attention and indexer queries, LeRoPE (`rotary_emb.alpha`)
-under YaRN without magnitude, a dense first layer, softmax experts with a shared expert, a final logit soft cap and a one-layer Pixtral tower (which the
-importer skips). Block-FP8 weights (E4M3 + an f32 multiplier per 128 x 128 block, the release's `qscale_weight`) are quantized first, so every form
+under YaRN without magnitude, a dense first layer, softmax experts with a shared expert, a final logit soft cap and a one-layer Pixtral tower with
+Mistral 3's projector (RMS norm, 2x2 patch merger, linear -> GELU -> linear; #927). Block-FP8 weights (E4M3 + an f32 multiplier per 128 x 128 block, the release's `qscale_weight`) are quantized first, so every form
 below holds the same values.
 
 Folders in OUT_HF_DIR:
 - tiny-random-mistral-large4-hf: config.json + model.safetensors in transformers' names (f32, the FP8 weights dequantized), what save_pretrained
-  writes; reference.json beside it (greedy ids and last-position logits of transformers in float32, eager attention).
+  writes; reference.json beside it (greedy ids and last-position logits of transformers in float32, eager attention), processor_config.json
+  (PixtralProcessor: longest edge 32, patch 4, merge 2) and the image references (#927): IMAGE.png and reference-IMAGE.{json,bin} for every
+  image of IMAGES (.bin: the image rows the language model receives, [IMG_BREAK] rows included, int32 rows, int32 width, float32 values; .json:
+  the expanded prompt ids, the greedy ids after it, the logits of the prompt's last row and of every greedy step, teacher-forced, and the gaps).
 - tiny-random-mistral-large4: the release's layout: config.json (with quantization_config and `transformers_weights`), params.json and
-  consolidated.safetensors (+ index) in Mistral's native names with FP8 weights, `qscale_weight` scales and an `mtp_dspark.*` tensor.
-  transformers loads it (checked here against the hf folder's logits on an f32 copy).
+  consolidated.safetensors (+ index) in Mistral's native names with FP8 weights, `qscale_weight` scales, the tower (`vision_encoder.*` with
+  interleaved q / k rows, `pre_mm_projector_norm`, `patch_merger`, `vision_language_adapter`) and an `mtp_dspark.*` tensor; params.json has the
+  release's `vision_encoder` block. transformers loads it (checked here against the hf folder's logits, with an image too, on an f32 copy).
 and OUT_GGUF_DIR/tiny-random-mistral-large4-native-f32.gguf: llama.cpp's own `convert_hf_to_gguf.py --mistral-format --outtype f32` of the
-consolidated folder (MistralLarge4Model; the tokenizer step, which needs mistral_common and tekken.json, writes a placeholder byte vocabulary).
+consolidated folder (MistralLarge4Model; the tokenizer step, which needs mistral_common and tekken.json, writes a placeholder byte vocabulary) and
+OUT_GGUF_DIR/mmproj-tiny-random-mistral-large4-native-f32.gguf, its `--mistral-format --mmproj` (PixtralModel) of the same folder.
 
 Usage: mk_tiny_mistral_large4_hf.py [OUT_HF_DIR] [OUT_GGUF_DIR] [LLAMA_CPP_DIR]
-       (defaults ~/models/hf, ~/models/gguf, ~/src/llama.cpp-b12774). Needs torch, transformers >= 5.25 (mistral_large4), safetensors, numpy and the
-       llama.cpp checkout (Mac mini: ~/venvs/diffusers).
+       (defaults ~/models/hf, ~/models/gguf, ~/src/llama.cpp-b12774). Needs torch, transformers >= 5.25 (mistral_large4), safetensors, numpy,
+       Pillow and the llama.cpp checkout (Mac mini: ~/venvs/diffusers; fedora-ws: ~/venvs/diffusers-cuda with ~/scratch/llama.cpp-up).
 """
 import json
 import os
@@ -51,6 +56,14 @@ SOFTCAP, THETA, EPS = 8.0, 10000.0, 1e-5
 YARN = {"original_max_position_embeddings": 64, "factor": 4, "beta": 32, "alpha": 1}
 PROMPT = [1, 17, 233, 98, 411, 5, 77, 302, 150, 9, 488, 61, 200, 33]
 NEW_TOKENS = 12
+# The tower: hidden 32, 2 heads, patch 4, images up to 32 pixels a side, 2x2 merge. Tekken's special ids: [IMG] 10, [IMG_BREAK] 12, [IMG_END] 13.
+V_HIDDEN, V_HEADS, V_FFN, PATCH, IMAGE_SIZE, MERGE = 32, 2, 64, 4, 32, 2
+IMG, IMG_BREAK, IMG_END = 10, 12, 13
+SPECIALS = ["<unk>", "<s>", "</s>", "[INST]", "[/INST]", "[AVAILABLE_TOOLS]", "[/AVAILABLE_TOOLS]", "[TOOL_RESULTS]", "[/TOOL_RESULTS]",
+            "[TOOL_CALLS]", "[IMG]", "<pad>", "[IMG_BREAK]", "[IMG_END]", "[PREFIX]", "[MIDDLE]"]
+# name, width, height: one at a whole number of merge units, one the processor shrinks (48x30 -> 32x20 -> 32x24) and one with an odd unit count.
+IMAGES = [("sine-32x24", 32, 24), ("cos-48x30", 48, 30), ("ramp-24x16", 24, 16)]
+IMAGE_PROMPT = "<s>[INST][IMG]describe the image[/INST]"
 # Native names of FP8 weights (the release keeps kv_b, kv_a, the indexer's wk / weights_proj, the router and the norms in bf16).
 FP8 = (".attention.wq.weight", ".attention.wo.weight", ".attention.indexer.wq_b.weight", ".feed_forward.w1.weight", ".feed_forward.w2.weight",
        ".feed_forward.w3.weight", ".shared_experts.w1.weight", ".shared_experts.w2.weight", ".shared_experts.w3.weight", ".w1.weight", ".w2.weight",
@@ -67,9 +80,9 @@ def config():
                 rope_parameters={"rope_type": "yarn", "rope_theta": THETA, "factor": float(YARN["factor"]),
                                  "original_max_position_embeddings": YARN["original_max_position_embeddings"], "beta_fast": float(YARN["beta"]),
                                  "beta_slow": float(YARN["alpha"]), "attention_factor": 1.0})
-    vision = dict(model_type="pixtral", hidden_size=32, intermediate_size=64, num_hidden_layers=1, num_attention_heads=2, head_dim=16, patch_size=4,
-                  image_size=32, hidden_act="silu")
-    return MistralLarge4Config(text_config=text, vision_config=vision, image_token_index=10, spatial_merge_size=2, tie_word_embeddings=False)
+    vision = dict(model_type="pixtral", hidden_size=V_HIDDEN, intermediate_size=V_FFN, num_hidden_layers=1, num_attention_heads=V_HEADS,
+                  head_dim=V_HIDDEN // V_HEADS, patch_size=PATCH, image_size=IMAGE_SIZE, hidden_act="silu", rope_theta=10000.0)
+    return MistralLarge4Config(text_config=text, vision_config=vision, image_token_index=IMG, spatial_merge_size=MERGE, tie_word_embeddings=False)
 
 
 def randomize(model, rng):
@@ -115,11 +128,46 @@ LAYER_NAMES = [
 ]
 
 
+# The tower: transformers name -> native name, the inverse of conversion_mapping's mistral_large4 (q / k rows permuted back to interleaved).
+TOWER_LAYER = [("attention.q_proj.", "attention.wq."), ("attention.k_proj.", "attention.wk."), ("attention.v_proj.", "attention.wv."),
+               ("attention.o_proj.", "attention.wo."), ("feed_forward.gate_proj.", "feed_forward.w1."), ("feed_forward.down_proj.", "feed_forward.w2."),
+               ("feed_forward.up_proj.", "feed_forward.w3.")]
+PROJECTOR = [("norm.", "pre_mm_projector_norm."), ("patch_merger.", "patch_merger."), ("linear_1.", "vision_language_adapter.w_in."),
+             ("linear_2.", "vision_language_adapter.w_out.")]
+
+
+NATIVE_TOWER = ("vision_encoder.", "pre_mm_projector_norm.", "patch_merger.", "vision_language_adapter.")
+
+
+def interleave(w, heads):
+    """llama.cpp's LlamaModel.permute: rotate-half rows (i, i + d/2) of every head become (2i, 2i + 1), the native layout."""
+    return w.reshape(heads, 2, w.shape[0] // heads // 2, *w.shape[1:]).swapaxes(1, 2).reshape(w.shape)
+
+
+def tower_to_native(name, t):
+    if name.startswith("model.vision_tower."):
+        rest = name[len("model.vision_tower."):]
+        for src, dst in TOWER_LAYER:
+            if src in rest:
+                if src in ("attention.q_proj.", "attention.k_proj."):
+                    t = interleave(t, V_HEADS)
+                rest = rest.replace(src, dst)
+                break
+        return "vision_encoder." + rest, t
+    rest = name[len("model.multi_modal_projector."):]
+    for src, dst in PROJECTOR:
+        if rest.startswith(src):
+            return dst + rest[len(src):], t
+    raise KeyError(name)
+
+
 def to_native(hf):
     out = {}
     for name, t in hf.items():
         if name.startswith(("model.vision_tower.", "model.multi_modal_projector.")):
-            continue   # the tower is not part of the text conversion
+            native, value = tower_to_native(name, t)
+            out[native] = value
+            continue
         if name == "model.language_model.embed_tokens.weight":
             out["tok_embeddings.weight"] = t
         elif name == "model.language_model.norm.weight":
@@ -155,7 +203,7 @@ def quantize(native):
     """E4M3 codes with one f32 multiplier per 128 x 128 block (one block here); returns the stored tensors and the dequantized f32 values."""
     stored, values = {}, {}
     for name, t in native.items():
-        if name.endswith(FP8) and t.ndim == 2:
+        if name.endswith(FP8) and t.ndim == 2 and not name.startswith(NATIVE_TOWER):   # the release keeps the tower in bf16
             rows, cols = t.shape
             br, bc = -(-rows // 128), -(-cols // 128)
             scale = torch.zeros(br, bc)
@@ -178,7 +226,7 @@ def from_native(values, hf):
     out = dict(hf)
     for name in hf:
         if name.startswith(("model.vision_tower.", "model.multi_modal_projector.")):
-            continue
+            continue   # not quantized
         native = to_native({name: hf[name]})
         if name.endswith("mlp.experts.gate_up_proj"):
             layer = name.split(".")[3]
@@ -208,6 +256,10 @@ def params():
                          "use_ue8m0_for_qscales": False, "block_size_out": 128, "block_size_in": 128, "quantize_kv_a": False},
         "yarn": {**YARN, "apply_scale": False},
         "kv_sharing": {"source_layers_str": ",".join(str(s) for s in KV_SOURCE)},
+        "vision_encoder": {"hidden_size": V_HIDDEN, "num_channels": 3, "max_image_size": IMAGE_SIZE, "image_size": IMAGE_SIZE, "patch_size": PATCH, "rope_theta": 10000.0,
+                           "intermediate_size": V_FFN, "num_hidden_layers": 1, "num_attention_heads": V_HEADS, "image_token_id": IMG,
+                           "image_break_token_id": IMG_BREAK, "image_end_token_id": IMG_END, "adapter_bias": False, "spatial_merge_size": MERGE,
+                           "add_pre_mm_projector_layer_norm": True, "mm_projector_id": "patch_merge"},
         "moe": {"expert_parallel": 1, "expert_model_parallel": 1, "route_every_n": 1, "first_k_dense_replace": 1, "num_experts": EXPERTS,
                 "num_experts_per_tok": USED, "num_expert_groups": 1, "num_expert_groups_per_tok": 1, "routed_scale": 1.0,
                 "expert_hidden_dim": EXPERT_FFN, "num_shared_experts": 1},
@@ -215,11 +267,12 @@ def params():
 
 
 def write_tokenizer(folder):
-    """A byte-level BPE of VOCAB tokens (<unk>, <s>, </s>, the 256 bytes, then merges of byte pairs); the real tekken vocabulary is 131k tokens."""
+    """A byte-level BPE of VOCAB tokens (tekken's first 16 special tokens, the 256 bytes, then merges of byte pairs); the real tekken vocabulary is
+    131k tokens."""
     from tokenizers import Tokenizer, decoders, models, pre_tokenizers
     from tokenizers.pre_tokenizers import ByteLevel
     chars = sorted(ByteLevel.alphabet(), key=lambda ch: ord(ch))
-    vocab = {"<unk>": 0, "<s>": 1, "</s>": 2}
+    vocab = {t: i for i, t in enumerate(SPECIALS)}
     for ch in chars:
         vocab[ch] = len(vocab)
     merges = []
@@ -234,7 +287,7 @@ def write_tokenizer(folder):
     tok = Tokenizer(models.BPE(vocab=vocab, merges=merges, unk_token="<unk>"))
     tok.pre_tokenizer = pre_tokenizers.ByteLevel(add_prefix_space=False)
     tok.decoder = decoders.ByteLevel()
-    tok.add_special_tokens(["<unk>", "<s>", "</s>"])
+    tok.add_special_tokens(SPECIALS)
     tok.save(os.path.join(folder, "tokenizer.json"))
     with open(os.path.join(folder, "tokenizer_config.json"), "w") as f:
         json.dump({"bos_token": "<s>", "eos_token": "</s>", "unk_token": "<unk>", "add_bos_token": True,
@@ -255,6 +308,78 @@ def greedy(model, prompt, n):
     return out, logits, gaps
 
 
+def test_image(name, width, height):
+    """A smooth RGB pattern (no sharp edges, so the resizing filters of the engines agree closely)."""
+    from PIL import Image
+    y, x = np.mgrid[0:height, 0:width].astype(np.float64)
+    if name.startswith("sine"):
+        rgb = [np.sin(x / 5.0), np.cos(y / 4.0), np.sin((x + y) / 7.0)]
+    elif name.startswith("cos"):
+        rgb = [np.cos(x / 6.0 + y / 9.0), np.sin(y / 5.0), np.cos(x / 3.0)]
+    else:
+        rgb = [x / width * 2 - 1, y / height * 2 - 1, np.sin(x * y / 40.0)]
+    pixels = np.stack([(127.5 + 120 * c) for c in rgb], axis=-1).round().clip(0, 255).astype(np.uint8)
+    return Image.fromarray(pixels, "RGB")
+
+
+def processor(tokenizer_dir):
+    from transformers import PixtralImageProcessorPil, PixtralProcessor, PreTrainedTokenizerFast
+    tok = PreTrainedTokenizerFast.from_pretrained(tokenizer_dir)
+    images = PixtralImageProcessorPil(size={"longest_edge": IMAGE_SIZE}, patch_size={"height": PATCH, "width": PATCH})
+    return PixtralProcessor(image_processor=images, tokenizer=tok, patch_size=PATCH, spatial_merge_size=MERGE)
+
+
+def image_references(model, proc, folder):
+    """Per image: the rows the language model receives and transformers' logits along its greedy ids, teacher-forced."""
+    import struct
+    embed = model.get_input_embeddings().weight
+    smallest = []
+    for name, width, height in IMAGES:
+        image = test_image(name, width, height)
+        image.save(os.path.join(folder, name + ".png"))
+        inputs = proc(text=IMAGE_PROMPT, images=[image], return_tensors="pt", add_special_tokens=False)
+        ids = inputs["input_ids"]
+        pixel_values, image_sizes = inputs["pixel_values"].float(), inputs["image_sizes"]
+        with torch.no_grad():
+            features = model.model.get_image_features(pixel_values=pixel_values, image_sizes=image_sizes).pooler_output
+            features = torch.cat(list(features)).reshape(-1, HIDDEN)
+            rows, k = [], 0
+            for t in ids[0].tolist():
+                if t == IMG:
+                    rows.append(features[k]); k += 1
+                elif t == IMG_BREAK:
+                    rows.append(embed[IMG_BREAK])
+            assert k == features.shape[0]
+            rows = torch.stack(rows).numpy().astype(np.float32)
+            with open(os.path.join(folder, f"reference-{name}.bin"), "wb") as f:
+                f.write(struct.pack("<ii", *rows.shape))
+                f.write(rows.tobytes())
+
+            seq, out, logits = ids, [], []
+            for step in range(NEW_TOKENS):
+                kw = dict(pixel_values=pixel_values, image_sizes=image_sizes)
+                last = model(input_ids=seq, **kw).logits[0, -1].float()
+                logits.append(last.tolist())
+                top = int(last.argmax())
+                out.append(top)
+                seq = torch.cat([seq, torch.tensor([[top]])], dim=1)
+        gaps = [float(np.sort(np.asarray(l))[-1] - np.sort(np.asarray(l))[-2]) for l in logits]
+        smallest.append(min(gaps))
+        resized = [int(image_sizes[0][1]), int(image_sizes[0][0])]
+        with open(os.path.join(folder, f"reference-{name}.json"), "w") as f:
+            json.dump({"prompt_text": IMAGE_PROMPT, "prompt_ids": ids[0].tolist(), "image_rows": int(rows.shape[0]), "resized": resized,
+                       "ids": out, "logits": logits, "gaps": gaps}, f)
+        print(f"image {name} ({width}x{height} -> {resized[0]}x{resized[1]}): {rows.shape[0]} rows, ids {out}, smallest gap {min(gaps):.4f}")
+    return smallest
+
+
+def image_logits(model, proc):
+    name, width, height = IMAGES[1]
+    inputs = proc(text=IMAGE_PROMPT, images=[test_image(name, width, height)], return_tensors="pt", add_special_tokens=False)
+    with torch.no_grad():
+        return model(input_ids=inputs["input_ids"], pixel_values=inputs["pixel_values"].float(), image_sizes=inputs["image_sizes"]).logits
+
+
 def write_config(model, folder, extra=None):
     model.config.save_pretrained(folder)
     if extra:
@@ -266,7 +391,7 @@ def write_config(model, folder, extra=None):
             json.dump(c, f, indent=2)
 
 
-def convert(folder, outfile):
+def convert(folder, outfile, mmproj=False):
     sys.path.insert(0, os.path.join(LLAMA, "gguf-py"))
     sys.path.insert(0, LLAMA)
     import conversion
@@ -288,7 +413,7 @@ def convert(folder, outfile):
         w.add_eos_token_id(2)
 
     MistralLarge4Model.set_vocab = set_vocab
-    sys.argv = ["convert_hf_to_gguf.py", folder, "--mistral-format", "--outtype", "f32", "--outfile", outfile]
+    sys.argv = ["convert_hf_to_gguf.py", folder, "--mistral-format", "--outtype", "f32", "--outfile", outfile] + (["--mmproj"] if mmproj else [])
     runpy.run_path(os.path.join(LLAMA, "convert_hf_to_gguf.py"), run_name="__main__")
 
 
@@ -315,6 +440,9 @@ def main():
     with open(os.path.join(hf_dir, "reference.json"), "w") as f:
         json.dump({"prompt": PROMPT, "ids": ids, "logits": logits, "gaps": gaps}, f)
     print(f"wrote {hf_dir}: ids {ids}, smallest greedy gap {min(gaps):.4f}")
+    proc = processor(hf_dir)
+    proc.save_pretrained(hf_dir)
+    image_references(model, proc, hf_dir)
 
     # The release's form: config.json + params.json + consolidated shards in native names, FP8 with qscale_weight.
     rel = os.path.join(OUT_HF, "tiny-random-mistral-large4")
@@ -337,7 +465,7 @@ def main():
     # transformers reads the consolidated names back into the same model (f32 copy: its FP8 path needs a GPU).
     with tempfile.TemporaryDirectory() as tmp:
         write_config(model, tmp, {"transformers_weights": "consolidated.safetensors.index.json"})
-        save_file({k: v for k, v in values.items()}, os.path.join(tmp, "consolidated.safetensors"))
+        save_file({k: v.contiguous() for k, v in values.items()}, os.path.join(tmp, "consolidated.safetensors"))
         with open(os.path.join(tmp, "consolidated.safetensors.index.json"), "w") as f:
             json.dump({"metadata": {}, "weight_map": {k: "consolidated.safetensors" for k in values}}, f)
         loaded = MistralLarge4ForConditionalGeneration.from_pretrained(tmp, torch_dtype=torch.float32, attn_implementation="eager").eval()
@@ -345,11 +473,13 @@ def main():
             a = model(input_ids=torch.tensor([PROMPT])).logits
             b = loaded(input_ids=torch.tensor([PROMPT])).logits
         diff = float((a - b).abs().max())
-        print(f"native names reloaded by transformers: max logit difference {diff}")
-        assert diff == 0.0, "the native names do not load back into the same model"
+        image_diff = float((image_logits(model, proc) - image_logits(loaded, proc)).abs().max())
+        print(f"native names reloaded by transformers: max logit difference {diff}, with an image {image_diff}")
+        assert diff == 0.0 and image_diff == 0.0, "the native names do not load back into the same model"
 
     # llama.cpp's conversion of the consolidated folder (it reads params.json in --mistral-format mode).
     convert(rel, os.path.join(OUT, "tiny-random-mistral-large4-native-f32.gguf"))
+    convert(rel, os.path.join(OUT, "mmproj-tiny-random-mistral-large4-native-f32.gguf"), mmproj=True)
 
 
 main()

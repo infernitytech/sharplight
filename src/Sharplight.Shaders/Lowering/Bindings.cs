@@ -10,7 +10,11 @@ public sealed class Bindings(IReadOnlyDictionary<string, long> symbols)
 {
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, long> _evaluated = new(StringComparer.Ordinal);
 
-    /// <summary>The bound value of <paramref name="symbol"/>; an expression (<c>12*N</c>) is evaluated from the bindings of its symbols.</summary>
+    /// <summary>
+    /// The bound value of <paramref name="symbol"/>; an expression (<c>12*N</c>) is evaluated from the bindings of its symbols. An unbound
+    /// <see cref="Models.WellKnown.RowInvariantStepSymbol"/> is 1 (the row-invariant form, as before #794), an unbound
+    /// <see cref="Models.WellKnown.EmptyRunsStepSymbol"/> 1 (the runs table may hold empty runs).
+    /// </summary>
     /// <exception cref="KeyNotFoundException">The symbol is not bound.</exception>
     public long this[string symbol]
     {
@@ -21,7 +25,9 @@ public sealed class Bindings(IReadOnlyDictionary<string, long> symbols)
                 return cached;
             }
 
-            long v = SymbolicExpression.TryEvaluate(symbol, symbols, out var value) ? value : throw new KeyNotFoundException($"Symbol '{symbol}' not bound.");
+            long v = SymbolicExpression.TryEvaluate(symbol, symbols, out var value) ? value
+                : symbol is Models.WellKnown.RowInvariantStepSymbol or Models.WellKnown.EmptyRunsStepSymbol ? 1
+                : throw new KeyNotFoundException($"Symbol '{symbol}' not bound.");
             _evaluated[symbol] = v;
             return v;
         }

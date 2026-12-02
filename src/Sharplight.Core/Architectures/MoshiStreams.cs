@@ -87,6 +87,9 @@ internal static class MoshiStreams
     /// <summary>The graph input named <paramref name="name"/>.</summary>
     public static Value Input(CompiledModel compiled, string name) => compiled.Graph.Inputs.First(i => i.Input!.Name == name);
 
+    /// <summary>Whether a compiled graph has the input (graphs of older packages may lack newer inputs).</summary>
+    public static bool HasInput(CompiledModel compiled, string name) => compiled.Graph.Inputs.Any(i => i.Input!.Name == name);
+
     /// <summary>One temporal-transformer step over a composed embedding row; returns the text logits.</summary>
     public static float[] Process(InferenceSession session, float[] row)
     {

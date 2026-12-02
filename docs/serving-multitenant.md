@@ -61,6 +61,9 @@ app.MapGroup("/e/{endpoint}").MapSharplightServer(o =>
 });
 ```
 
+`Media` switches the audio and image endpoints together; `Audio` and `Images` (null = `Media`) decide each on its own, e.g. `o.Media = false;
+o.Audio = true;` serves the host's speech models but no image generation on a route group.
+
 A resolver for such an endpoint might read the route value and return:
 
 ```csharp

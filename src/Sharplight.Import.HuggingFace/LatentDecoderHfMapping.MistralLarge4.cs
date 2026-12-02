@@ -18,9 +18,12 @@ namespace Sharplight.Import.HuggingFace;
 /// The release (mistralai/Mistral-Large-4-1T-A52B) ships only Mistral's native shards (<c>consolidated-*.safetensors</c>, which its config.json
 /// names in <c>transformers_weights</c>): their names (<c>layers.N.attention.wq</c>, <c>experts.E.w1</c>, <c>lerope.alpha</c>, ...) are read like
 /// transformers' own (<c>model.language_model.layers.N.self_attn.q_proj</c>, ...), the inverse of transformers' <c>mistral_large4</c> conversion
-/// mapping; block-FP8 weights carry their multiplier as <c>X.qscale_weight</c> (<see cref="HfFp8Weights"/>). The Pixtral tower and projector
-/// (<c>vision_encoder.*</c> / <c>model.vision_tower.*</c>, ...) and the DSpark drafter (<c>mtp_dspark.*</c>, <see cref="MistralDsparkHfMapping"/>) are
-/// not part of the target and are skipped. Fused experts (<c>mlp.experts.gate_up_proj</c>) are split into gate and up as the GGUF stores them.
+/// mapping; block-FP8 weights carry their multiplier as <c>X.qscale_weight</c> (<see cref="HfFp8Weights"/>). The Pixtral tower and its projector
+/// (#927: <c>vision_encoder.*</c>, <c>pre_mm_projector_norm</c>, <c>patch_merger</c>, <c>vision_language_adapter</c> / transformers'
+/// <c>model.vision_tower.*</c>, <c>model.multi_modal_projector.*</c>) map through <see cref="Mistral3VisionHfMapping"/> (the projector is Mistral 3's:
+/// RMS norm, 2×2 patch merger, linear → GELU → linear; native q / k rows are already interleaved, transformers' are permuted back) onto the
+/// same canonical tower as llama.cpp's <c>--mistral-format --mmproj</c> (<c>PixtralModel</c>); the DSpark drafter (<c>mtp_dspark.*</c>,
+/// <see cref="MistralDsparkHfMapping"/>) is not part of the target and is skipped. Fused experts (<c>mlp.experts.gate_up_proj</c>) are split into gate and up as the GGUF stores them.
 /// </remarks>
 internal sealed partial class LatentDecoderHfMapping
 {
@@ -50,6 +53,48 @@ internal sealed partial class LatentDecoderHfMapping
             // The rotated parts keep YaRN's attention factor (1: no magnitude scaling), the softmax scale stays 1/sqrt(head size).
             md[a + "rope.attention_scale"] = (float)HfMappingHelpers.NumberOr(yarn, "attention_factor", 1.0);
         }
+    }
+
+    /// <summary>
+    /// The Pixtral tower's keys when config.json has a pixtral <c>vision_config</c>. Without a processor config the longest edge is the tower's
+    /// <c>image_size</c> (mistral_common's <c>max_image_size</c>, which vLLM and llama.cpp's mmproj take), not transformers' 1024.
+    /// </summary>
+    private static void AddMistralLarge4Vision(HfConfig c, Dictionary<string, object> md, string architecture, int hidden)
+    {
+        if (!Mistral3VisionHfMapping.HasTower(c))
+        {
+            return;
+        }
+
+        var vc = QwenVisionHfMapping.VisionConfig(c)!.Value;
+        int longestEdge = vc.TryGetProperty("image_size", out var size) && size.ValueKind == JsonValueKind.Number ? size.GetInt32() : 1024;
+        Mistral3VisionHfMapping.AddVisionHyperParameters(c, md, architecture, hidden, longestEdge);
+    }
+
+    /// <summary>
+    /// The <c>[IMG_BREAK]</c> row of the tower (<see cref="Mistral3VisionHfMapping.RowSeparator"/>): the token id from config.json
+    /// (<c>image_break_token_index</c>), params.json's <c>vision_encoder.image_break_token_id</c> beside it, else the tokenizer.
+    /// </summary>
+    private static void AddMistralLarge4RowSeparator(HfConfig c, HfWeightCollector collector)
+    {
+        if (!Mistral3VisionHfMapping.HasTower(c) || !collector.Weights.TryGetValue("token_embedding.weight", out var embedding))
+        {
+            return;
+        }
+
+        long? id = c.GetInt("image_break_token_index");
+        string paramsPath = Path.Combine(c.Directory, HfConfig.MistralParamsFile);
+        if (id is null && File.Exists(paramsPath))
+        {
+            using var doc = JsonDocument.Parse(File.ReadAllBytes(paramsPath));
+            if (doc.RootElement.TryGetProperty("vision_encoder", out var ve) && ve.ValueKind == JsonValueKind.Object
+                && ve.TryGetProperty("image_break_token_id", out var b) && b.ValueKind == JsonValueKind.Number && b.GetInt64() >= 0)
+            {
+                id = b.GetInt64();
+            }
+        }
+
+        collector.Add(Mistral3VisionHfMapping.RowSeparator(c, embedding, id));
     }
 
     private static int[] CheckLength(int[] values, int layers, string key)

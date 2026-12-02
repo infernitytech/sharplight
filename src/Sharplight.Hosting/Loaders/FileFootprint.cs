@@ -6,7 +6,8 @@ namespace Sharplight.Hosting.Loaders;
 
 /// <summary>
 /// Rough footprints from file sizes, for models whose exact size is only known once loaded: the weights plus a quarter for activations
-/// and state plus a fixed margin.
+/// and state plus a fixed margin, the latter two once per client of a model with several (<see cref="TaskKindClients.ClientCount(HostedModelSettings)"/>:
+/// each compiles its own graphs over the shared weights).
 /// </summary>
 internal static class FileFootprint
 {
@@ -14,9 +15,13 @@ internal static class FileFootprint
     private const long OverheadBytes = 256L << 20;
 
     /// <summary>The estimated device bytes of the model at <paramref name="path"/> with its auxiliary files.</summary>
-    public static long Estimate(string path, IEnumerable<string> auxiliary)
+    /// <param name="path">The model file or folder.</param>
+    /// <param name="auxiliary">The auxiliary files.</param>
+    /// <param name="clients">The clients over the model's weights, each with its own activations and state.</param>
+    public static long Estimate(string path, IEnumerable<string> auxiliary, int clients = 1)
     {
-        long bytes = (long)(Bytes(path) * OverheadFactor) + OverheadBytes;
+        long weights = Bytes(path);
+        long bytes = weights + (Math.Max(1, clients) * ((long)(weights * (OverheadFactor - 1)) + OverheadBytes));
         foreach (var file in auxiliary)
         {
             bytes += Bytes(file);
@@ -31,20 +36,21 @@ internal static class FileFootprint
     /// </summary>
     public static ModelFootprint EstimateFootprint(HostedModelLoadContext context, CancellationToken cancellationToken)
     {
+        var settings = context.Settings;
+        int clients = TaskKindClients.ClientCount(settings);
         if (context.Sources is { } sources)
         {
-            return Of(WeightBytes(sources.Primary), sources.Auxiliary.Values.Sum(WeightBytes));
+            return Of(WeightBytes(sources.Primary), sources.Auxiliary.Values.Sum(WeightBytes), clients);
         }
 
-        var settings = context.Settings;
         var importers = context.Services.GetService<ModelLoader>()?.Importers;
         long weights = WeightBytes(importers, settings.Path, cancellationToken);
         long auxiliary = settings.Auxiliary.Values.Sum(path => WeightBytes(importers, path, cancellationToken));
-        return Of(weights, auxiliary);
+        return Of(weights, auxiliary, clients);
     }
 
-    private static ModelFootprint Of(long weights, long auxiliary)
-        => new(weights + auxiliary, 0, (long)(weights * (OverheadFactor - 1)) + OverheadBytes);
+    private static ModelFootprint Of(long weights, long auxiliary, int clients)
+        => new(weights + auxiliary, 0, Math.Max(1, clients) * ((long)(weights * (OverheadFactor - 1)) + OverheadBytes));
 
     private static long WeightBytes(ModelSource source) => source.Weights.Values.Sum(weight => weight.ByteSize);
 

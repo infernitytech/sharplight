@@ -47,4 +47,11 @@ public sealed class KernelProgram
     /// any of them; the arena holds the largest (#608). Empty unless <see cref="LoweringOptions.PlacementAlternatives"/> is set.
     /// </summary>
     public IReadOnlyList<IReadOnlyList<KernelLaunch>> PlacementAlternatives { get; internal set; } = [];
+
+    /// <summary>
+    /// Launches of the plain form at the end of <see cref="Launches"/> (#794, <see cref="RowInvariantSteps"/>): a program compiled with
+    /// row-invariant rows holds the row-invariant launches for steps binding <see cref="Models.WellKnown.RowInvariantStepSymbol"/> to 1 (or
+    /// not at all) and these for steps binding 0. 0: the program has one form.
+    /// </summary>
+    public int PlainStepLaunches { get; init; }
 }
