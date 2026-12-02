@@ -22,6 +22,8 @@ namespace Sharplight.Metal;
 /// instead of the device's <c>MTLResidencySet</c> (macOS 15+, see <see cref="MetalResidencySet"/>).</item>
 /// <item><c>SHARPLIGHT_MTL_METALLIB=0</c> (#648): neither build metallibs in the portable stage (with the Metal toolchain of Xcode) nor
 /// create kernel libraries from stored ones at load; every library is then compiled from its MSL (<c>newLibraryWithSource</c>).</item>
+/// <item><c>SHARPLIGHT_MTL_ARCHIVE_STORE=0</c> (#655): neither look pipelines up in the device's binary archive in the artifact store nor
+/// write the pipelines a load compiled into it (models without a package then rely on macOS's own Metal cache).</item>
 /// <item><c>SHARPLIGHT_MTL_DUMP_SOURCE=dir</c>: writes the MSL of every kernel a pipeline is created for into <c>dir</c>.</item>
 /// <item><c>SHARPLIGHT_LOAD_TIMING=1</c>, <c>SHARPLIGHT_SUBMISSION_BUDGET_MS</c>, <c>SHARPLIGHT_CONCURRENT_WORKGROUPS</c>,
 /// <c>SHARPLIGHT_DEVICE_FORWARDING=0</c>: as for the Vulkan provider.</item>
@@ -46,6 +48,8 @@ internal static class DiagnosticSwitches
     public static bool SingleCommandBuffer { get; } = IsSet("SHARPLIGHT_MTL_SINGLE_COMMAND_BUFFER");
 
     public static bool Metallibs { get; } = Read("SHARPLIGHT_MTL_METALLIB") != "0";
+
+    public static bool StoreArchive { get; } = Read("SHARPLIGHT_MTL_ARCHIVE_STORE") != "0";
 
     public static string? DumpSourceDirectory { get; } = Read("SHARPLIGHT_MTL_DUMP_SOURCE");
 

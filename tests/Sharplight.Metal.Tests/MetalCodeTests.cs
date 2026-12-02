@@ -337,6 +337,76 @@ public sealed class MetalCodeTests
     }
 
     [Fact]
+    public void PipelinesCompiledAtLoadAreStoredForTheNextProcess()
+    {
+        Assert.SkipUnless(OperatingSystem.IsMacOS(), "Needs macOS.");
+        var provider = new MetalProvider();
+        Assert.SkipUnless(provider.CheckAvailability().IsAvailable, "No usable Metal device.");
+        var info = provider.GetDevices()[0];
+        string directory = Path.Combine(Path.GetTempPath(), $"sharplight-archive-{Guid.NewGuid():N}");
+        try
+        {
+            var options = new DeviceOptions { KernelCacheDirectory = directory };
+            // A model without a package (GGUF, graph built in code): the first device compiles, its disposal stores the archive.
+            int compiled;
+            FileCompilationCache store;
+            using (var first = (MetalDevice)provider.OpenDevice(info, options))
+            {
+                store = first.ArtifactStore!.EntriesFor(first.ArtifactTargets.Single(t => t.Kind == MetalDevice.BinaryArchiveKind));
+                Workload(first, new CompilationArtifacts(), TestContext.Current.CancellationToken);
+                compiled = first.PipelinesCreated;
+                Assert.Equal(0, first.PipelinesFromStoredArchive);
+            }
+
+            Assert.True(store.TryGet(MetalDevice.BinaryArchiveKey, out var stored) && !stored.IsEmpty, "no archive in the artifact store");
+
+            using var second = (MetalDevice)provider.OpenDevice(info, options);
+            Workload(second, new CompilationArtifacts(), TestContext.Current.CancellationToken);
+            Assert.Equal(0, second.RejectedDeviceCode);
+            string counts = $"{second.PipelinesFromStoredArchive} of {second.PipelinesCreated} pipelines from the stored archive ({stored.Length / 1024} KiB; {compiled} compiled by the first device)";
+            TestContext.Current.SendDiagnosticMessage(counts);
+            Assert.True(second.PipelinesFromStoredArchive > 0, counts);
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void ADamagedStoredArchiveIsRejectedAndReplaced()
+    {
+        Assert.SkipUnless(OperatingSystem.IsMacOS(), "Needs macOS.");
+        var provider = new MetalProvider();
+        Assert.SkipUnless(provider.CheckAvailability().IsAvailable, "No usable Metal device.");
+        var info = provider.GetDevices()[0];
+        string directory = Path.Combine(Path.GetTempPath(), $"sharplight-archive-{Guid.NewGuid():N}");
+        try
+        {
+            var options = new DeviceOptions { KernelCacheDirectory = directory };
+            using (var device = (MetalDevice)provider.OpenDevice(info, options))
+            {
+                var store = device.ArtifactStore!.EntriesFor(device.ArtifactTargets.Single(t => t.Kind == MetalDevice.BinaryArchiveKind));
+                store.Put(MetalDevice.BinaryArchiveKey, new byte[] { 1, 2, 3, 4, 5, 6, 7, 8 });
+                Workload(device, new CompilationArtifacts(), TestContext.Current.CancellationToken);
+                Assert.Equal(1, device.RejectedDeviceCode);
+                Assert.Equal(0, device.PipelinesFromStoredArchive);
+                device.FlushStoredArchive();
+                Assert.True(device.StoredArchiveSaves > 0, "the archive was not written again");
+            }
+
+            using var next = (MetalDevice)provider.OpenDevice(info, options);
+            Workload(next, new CompilationArtifacts(), TestContext.Current.CancellationToken);
+            Assert.Equal(0, next.RejectedDeviceCode);
+            Assert.True(next.PipelinesFromStoredArchive > 0, $"{next.PipelinesFromStoredArchive} of {next.PipelinesCreated} pipelines from the stored archive");
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Fact]
     public async Task PrecompiledMetallibsReplaceTheSourceCompileAtLoad()
     {
         Assert.SkipUnless(OperatingSystem.IsMacOS(), "Needs macOS.");

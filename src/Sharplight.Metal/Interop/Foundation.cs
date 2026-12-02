@@ -36,6 +36,9 @@ internal static unsafe class Foundation
     public static string ErrorText(nint error, string fallback)
         => error == 0 ? fallback : ToManaged(ObjCRuntime.Send(error, Selectors.LocalizedDescription));
 
+    /// <summary>Sends <c>retain</c> to an object and returns it (nil is ignored).</summary>
+    public static nint Retain(nint obj) => obj == 0 ? 0 : ObjCRuntime.Send(obj, Selectors.Retain);
+
     /// <summary>Sends <c>release</c> to a retained object (nil is ignored).</summary>
     public static void Release(nint obj)
     {
