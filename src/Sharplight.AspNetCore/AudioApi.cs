@@ -217,9 +217,11 @@ public static class AudioApi
             return new Leased<ISpeechRecognizer>(recognizer, null);
         }
 
-        if (await HostTaskModels.TryAcquireAsync<ISpeechRecognizer>(http, requested, "speech recognition") is { } hosted)
+        // A hosted model with several recognizers (slots) spreads uploads over them: the least busy one takes the file (ClientSlots.Share).
+        if (await HostTaskModels.TryAcquireAllAsync<ISpeechRecognizer>(http, requested, "speech recognition") is { } hosted)
         {
-            return new Leased<ISpeechRecognizer>(hosted.Client, hosted.Lease);
+            var shared = ClientSlots<ISpeechRecognizer>.For(hosted.Clients).Share();
+            return new Leased<ISpeechRecognizer>(shared.Client, new Releases(shared, hosted.Lease));
         }
 
         // A single model answers to any name (clients often hard-code "whisper-1").
@@ -308,6 +310,18 @@ public static class AudioApi
     private readonly record struct Leased<T>(T Client, IDisposable? Lease) : IDisposable
     {
         public void Dispose() => Lease?.Dispose();
+    }
+
+    /// <summary>Disposes its parts in order.</summary>
+    private sealed class Releases(params IDisposable[] parts) : IDisposable
+    {
+        public void Dispose()
+        {
+            foreach (var part in parts)
+            {
+                part.Dispose();
+            }
+        }
     }
 
     private static async Task Write(HttpContext http, Transcription result, string format, bool translate)
