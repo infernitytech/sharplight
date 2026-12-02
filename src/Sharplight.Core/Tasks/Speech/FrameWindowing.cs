@@ -4,18 +4,25 @@ namespace Sharplight.Speech;
 /// Plans the encoder windows of a frame-aligned recognizer over a recording longer than the encoder's bound (NeMo's buffered inference with a
 /// quiet-point cut): each cut between two windows lies at the quietest <see cref="EnergyWindowSeconds"/> (lowest RMS,
 /// <see cref="WaveformChunking.QuietestPoint"/>) of the last <see cref="SearchSeconds"/> before the window's end less
-/// <see cref="ContextSeconds"/>. A window encodes up to <see cref="ContextSeconds"/> past its cut, and the next one starts
-/// <see cref="ContextSeconds"/> before it, so the words on both sides of a cut are recognized with context (no sentence end is forced at the
-/// window's edge, no word is split); the recognizer keeps each word in one window by where it starts. A recording within the bound stays one
-/// window. Immutable.
+/// <see cref="ContextSeconds"/>. A window encodes up to <see cref="ContextSeconds"/> past its cut, so the words before the cut are
+/// recognized with what follows them (no sentence end is forced at the window's edge, a word across the cut stays whole), and the next window
+/// starts <see cref="LeadSeconds"/> before the cut (by default at the cut, in the pause: parakeet-tdt-0.6b-v3 — in transformers too — skips
+/// whole sentences of windows that start in the middle of speech). The recognizer keeps each word in one window by where it starts. A
+/// recording within the bound stays one window. Immutable.
 /// </summary>
 internal sealed class FrameWindowing
 {
-    /// <summary>The default windowing (2 s context, 4 s search, 0.1 s energy windows), chosen by WER on joined LibriSpeech chapters.</summary>
+    /// <summary>
+    /// The default windowing (2 s context after the cut, none before it, 4 s search, 0.1 s energy windows), chosen by WER on joined
+    /// LibriSpeech chapters (docs/model-support.md, #941).
+    /// </summary>
     public static readonly FrameWindowing Default = new();
 
-    /// <summary>The audio a window encodes past its cut, and the next window before it (at most an eighth of the window).</summary>
+    /// <summary>The audio a window encodes past its cut (at most an eighth of the window).</summary>
     public double ContextSeconds { get; init; } = 2;
+
+    /// <summary>The audio before a cut the next window starts with (at most an eighth of the window; 0 starts it at the cut).</summary>
+    public double LeadSeconds { get; init; }
 
     /// <summary>How far before the latest possible cut the quietest point is searched (at most a quarter of the window; 0 cuts at the latest point).</summary>
     public double SearchSeconds { get; init; } = 4;
@@ -39,6 +46,7 @@ internal sealed class FrameWindowing
 
         double framesPerSecond = (double)sampleRate / hopLength;
         int context = Math.Clamp((int)Math.Round(ContextSeconds * framesPerSecond), 0, maxFrames / 8);
+        int lead = Math.Clamp((int)Math.Round(LeadSeconds * framesPerSecond), 0, maxFrames / 8);
         int search = Math.Clamp((int)Math.Round(SearchSeconds * framesPerSecond), 0, maxFrames / 4);
         int energy = Math.Max(1, (int)Math.Round(EnergyWindowSeconds * sampleRate));
         var windows = new List<FrameWindow>();
@@ -46,7 +54,7 @@ internal sealed class FrameWindowing
         while (start + maxFrames < content)
         {
             int latest = start + maxFrames - context;
-            int earliest = Math.Max(start + context + 1, latest - search);
+            int earliest = Math.Max(start + lead + 1, latest - search);
             int cut = latest;
             if (earliest < latest)
             {
@@ -55,7 +63,7 @@ internal sealed class FrameWindowing
             }
 
             windows.Add(new FrameWindow(start, maxFrames, cut));
-            start = Math.Max(start + 1, cut - context);
+            start = Math.Max(start + 1, cut - lead);
         }
 
         windows.Add(new FrameWindow(start, content - start, int.MaxValue));

@@ -2464,6 +2464,9 @@ Round 2 (2026-11-16): the other speech families on the same engine and task clie
   cut at quiet points (#941, `FrameWindowing`: each cut at the quietest 0.1 s of the last 4 s before the window end less 2 s; a window
   encodes 2 s past its cut and the next starts 2 s before it; every word is kept by the window it starts in, with a 0.25 s jitter allowance
   against the previous window's last word, so a word on a cut is neither doubled nor lost and no sentence end is forced at a window edge).
+  Each such window gets the features of its own audio: normalized over a whole 2.5-minute recording, the features of later windows made
+  parakeet-tdt-0.6b-v3 skip whole sentences (12.8 % WER on joined LibriSpeech chapters with the old hard cuts, transformers on the same
+  30 s slices had them).
   Recordings within one window are decoded exactly as before. The encoder-decoder families with `speech.chunk_seconds` cut on the waveform
   at quiet points (`WaveformChunking`); Whisper keeps its timestamp-driven long-form loop.
 

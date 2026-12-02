@@ -7,10 +7,11 @@ using Sharplight.Tokenizers;
 namespace Sharplight.Speech;
 
 /// <summary>
-/// The <see cref="ISpeechRecognizer"/> of speech models with a frame-aligned decoder (CTC heads and transducers such as Parakeet): host-side
-/// features over the whole recording, then window by window (up to the encoder's bound, e.g. 30 s, without padding; longer recordings in
-/// overlapping windows cut at quiet points, <see cref="FrameWindowing"/>, each word kept by one window) the encoder and the decoding on the
-/// host — CTC greedy or prefix beam search (<see cref="SpeechRecognitionOptions.BeamSize"/>), greedy RNN-T or TDT. Each window becomes one
+/// The <see cref="ISpeechRecognizer"/> of speech models with a frame-aligned decoder (CTC heads and transducers such as Parakeet): a recording
+/// up to the encoder's bound (e.g. 30 s) is one window of features over the whole recording, without padding; longer recordings run in
+/// overlapping windows cut at quiet points (<see cref="FrameWindowing"/>, each word kept by one window), each with the features of its own
+/// audio. Per window the encoder runs and the decoding on the host — CTC greedy or prefix beam search
+/// (<see cref="SpeechRecognitionOptions.BeamSize"/>), greedy RNN-T or TDT. Each window becomes one
 /// segment whose times are those of its first and last kept token (the stretch between its cuts without timestamps); with
 /// <see cref="TimestampGranularity.Word"/> the words carry the times of their tokens. The graphs compile on the first request. One request
 /// runs at a time; concurrent requests wait.
@@ -116,14 +117,35 @@ internal sealed class FrameSpeechRecognizer : ISpeechRecognizer
             }
 
             var samples = audio.ToModelInput(SampleRate).Samples;
-            var features = await Task.Run(() => _features.Extract(samples.Span), cancellationToken).ConfigureAwait(false);
-            int content = Math.Max(Math.Min(features.Frames, samples.Length / _features.HopLength), 1);
-            var windows = Windowing.Plan(samples.Span, SampleRate, _features.HopLength, content, encoder.MaxFrames);
+            int hop = _features.HopLength;
             var state = new WindowState();
+            if (samples.Length / hop <= encoder.MaxFrames)
+            {
+                var features = await Task.Run(() => _features.Extract(samples.Span), cancellationToken).ConfigureAwait(false);
+                int content = Math.Max(Math.Min(features.Frames, samples.Length / hop), 1);
+                var segment = await Task.Run(() => RecognizeWindow(encoder, features, 0, new FrameWindow(0, content, int.MaxValue), state, options, cancellationToken),
+                    cancellationToken).ConfigureAwait(false);
+                if (segment is not null)
+                {
+                    yield return segment;
+                }
+
+                yield break;
+            }
+
+            // Each window gets the features of its own samples, as transformers and NeMo give each chunk: front ends that normalize over the
+            // recording (NeMo's per-feature normalization, wav2vec2's waveform normalization) would otherwise give a window the statistics of
+            // minutes of other audio. The window's audio runs a few hops past its last frame so that frame is whole.
+            var windows = Windowing.Plan(samples.Span, SampleRate, hop, samples.Length / hop, encoder.MaxFrames);
             foreach (var window in windows)
             {
-                var segment = await Task.Run(() => RecognizeWindow(encoder, features, window, state, options, cancellationToken), cancellationToken)
-                    .ConfigureAwait(false);
+                int first = window.Start * hop;
+                int end = (int)Math.Min(samples.Length, ((long)window.Start + window.Frames + 4) * hop);
+                var segment = await Task.Run(() =>
+                {
+                    var features = _features.Extract(samples.Span[first..end]);
+                    return RecognizeWindow(encoder, features, window.Start, window, state, options, cancellationToken);
+                }, cancellationToken).ConfigureAwait(false);
                 if (segment is not null)
                 {
                     yield return segment;
@@ -151,14 +173,15 @@ internal sealed class FrameSpeechRecognizer : ISpeechRecognizer
         _gate.Dispose();
     }
 
-    private TranscriptionSegment? RecognizeWindow(SpeechEncoder encoder, AudioFeatures features, FrameWindow window, WindowState state,
+    // Encodes and decodes one window; featureStart is the frame of the recording the features' first frame stands for.
+    private TranscriptionSegment? RecognizeWindow(SpeechEncoder encoder, AudioFeatures features, int featureStart, FrameWindow window, WindowState state,
         SpeechRecognitionOptions options, CancellationToken cancellationToken)
     {
         int seek = window.Start;
         int frames = window.Frames;
         int encoded = Math.Max(frames, encoder.MinFrames);
         var buffer = new float[encoder.Channels * encoded];
-        features.CopyWindow(seek, encoded, buffer);
+        features.CopyWindow(seek - featureStart, encoded, buffer);
         encoder.Encode(buffer, encoded);
         var decoded = _settings.IsCtc
             ? options.BeamSize > 1
@@ -202,6 +225,8 @@ internal sealed class FrameSpeechRecognizer : ISpeechRecognizer
     // a word's later tokens may lie past the cut). The next window keeps words starting from the cut, or from JitterSeconds after the end of
     // this window's last kept word when that is earlier: a word the windows place on different sides of the cut appears once (the two
     // windows' emissions of one word differ by a few rows), and one this window places after the cut but the next one before it is not lost.
+    // When the last kept word runs past the cut (a cut inside a word: a stop closure can be quieter than a noisy pause), the next window keeps
+    // words from that word's end less one row, so the remainder it hears at its start is not a second copy.
     private List<AlignedToken> KeepWords(List<AlignedToken> tokens, FrameWindow window, WindowState state)
     {
         if (state.Threshold <= 0 && window.Cut == int.MaxValue)
@@ -233,7 +258,9 @@ internal sealed class FrameSpeechRecognizer : ISpeechRecognizer
 
         state.Cut = window.Cut;
         long jitter = (long)Math.Round(JitterSeconds * SampleRate / _features.HopLength);
-        state.Threshold = lastStart < 0 ? window.Cut : (int)Math.Min(lastEnd + jitter, window.Cut);
+        state.Threshold = lastStart < 0 ? window.Cut
+            : lastEnd > window.Cut ? (int)Math.Max(window.Cut, lastEnd - _settings.RowFrames)
+            : (int)Math.Min(lastEnd + jitter, window.Cut);
         return kept;
     }
 
