@@ -1316,6 +1316,12 @@ public sealed partial class GraphLowerer
             macros["DEC_INVARIANT_ROWS"] = InvariantRows.ToString(CultureInfo.InvariantCulture);
         }
 
+        long oneRange = NativeDecodeOneRangeWorkgroups(plan, headsPerGroup);
+        if (oneRange > 0)
+        {
+            macros["DEC_ONE_RANGE_WG"] = oneRange.ToString(CultureInfo.InvariantCulture);
+        }
+
         return new DecodeAttentionPlan
         {
             Macros = macros,
@@ -1325,9 +1331,34 @@ public sealed partial class GraphLowerer
             MaxSplitCount = cfg[2],
             InvariantRows = InvariantRows,
             SingleRange = window > 0 && window <= minKeys,
+            OneRangeWorkgroups = oneRange,
             When = b => Rows(b, q) <= maxRows && (flashWhen is null || !flashWhen(b)),
         };
     }
+
+    /// <summary>
+    /// Workgroups per key range from which the hand-written CUDA decode kernel of head size 64 runs one key range per row
+    /// (<c>DEC_ONE_RANGE_WG</c>, <see cref="NativeDecodeOneRangeBlocksPerSm"/> per SM), or 0 where another kernel serves the rows, the
+    /// device has no compute-unit count or <c>SHARPLIGHT_ATTN_DECODE_ONE_RANGE=0</c>.
+    /// </summary>
+    private long NativeDecodeOneRangeWorkgroups(AttentionPlan plan, long headsPerGroup)
+    {
+        long perSm = DiagnosticSwitches.AttentionDecodeOneRange ?? NativeDecodeOneRangeBlocksPerSm;
+        bool native = plan.D == 64 && NativeDecodeForm(plan) && headsPerGroup <= 8 && !FusedDecodeCombine(plan, headsPerGroup);
+        return native && perSm > 0 && _opt.ComputeUnits > 0 ? perSm * _opt.ComputeUnits : 0;
+    }
+
+    /// <summary>
+    /// Blocks per SM of the hand-written CUDA decode kernel at head size 64 (4 warps, 112-116 registers: 4 resident per SM) from which
+    /// launches run one key range per row and skip the combine launch (#713, benchmarks.md §307). With two or more blocks per SM the
+    /// kernel already reads the cache at the device's bandwidth and more key ranges add nothing (RTX PRO 4500, Llama-3.2-1B's shape, 12-32
+    /// rows at 4096 / 16384 keys: 762-810 GB/s with 1-8 ranges), while the combine launch costs ~12 µs per layer at 64 rows: Llama-3.2-1B
+    /// at 32 / 64 sequences x 4096 keys (4 / 2 ranges before) 8.62 / 15.07 → 8.48 / 14.83 ms per step. On the RTX PRO 6000 (188 SMs: from
+    /// 47 rows of Llama-3.2-1B) 64 sequences is where <c>decode</c> with the fused combine beat the native kernel by 2-10 % (§294). Not at
+    /// head size 128 (Qwen3-0.6B, 32 sequences: one range 20.83 → 21.2 ms; its 256 blocks are just over one wave of resident blocks there,
+    /// and at 64 sequences the PTX split target already gives one range).
+    /// </summary>
+    private const int NativeDecodeOneRangeBlocksPerSm = 2;
 
     /// <summary>
     /// The kernel of <paramref name="decode"/>'s decode rows for the macros <paramref name="macros"/>: its tensor-core <c>fa_mqa</c> form, the

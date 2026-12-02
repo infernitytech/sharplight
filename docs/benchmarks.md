@@ -32659,3 +32659,84 @@ This matches §209.5: on this driver, driver-staged tiles cost more than the exp
 E4M3 1.8x). The shipped gemm_fp8 measured 333-343 TFLOPS in the same hold, well above §113.1's 196 at [4096 → 12288], which
 leaves less room still. Re-measuring is only worth it with a driver whose f16 `gemm_nv2` (§209.5) closes on gemm_cm2. The
 probe patch then serves as the starting point.
+
+## 307. The hand-written CUDA decode kernel at head size 64 runs one key range per row from two blocks per SM (#713, follow-up of §294): Llama-3.2-1B 32 / 64 sequences x 4096 keys -1.6 % per step without the combine launch; #679's A/B re-measured on the RTX PRO 4500 — the native kernel wins or ties everywhere (RTX PRO 4500 Blackwell, CUDA) (2026-12-02)
+
+§294 left one loss of the hand-written decode kernel (`attn_decode_native.cu`) against `decode` with the fused combine: Llama-3.2-1B Q8_0
+(32 / 8 heads, head size 64, 4 heads per block) at 64 sequences x 4096 keys, +2 to +10 % on the RTX PRO 6000 (188 SMs). This machine has
+the RTX PRO 4500 (82 SMs, ~900 GB/s); no performance counters (`ERR_NVGPUCTRPERM`), so per-launch times come from BatchBench `--profile`
+and the kernel alone from `bench/s78_decode/bench_decode.cu` (`bench/results/s713/harness.sh`).
+
+**Where the time goes.** At 64 x 4096 attention is 70 % of the step. The PTX split rule for head size 64 (`DecodeConfig` 1024 / 256 / 128)
+gives 1024 / (64 rows x 8 workgroups) = 2 key ranges per row, so each layer runs the kernel (690 µs, 1024 blocks) and a `decode_combine`
+launch (11.6 µs; 16 per step = 0.19 ms). The kernel reads the cache at 800 GB/s, near the card's bandwidth, whatever the split: BatchBench
+`SHARPLIGHT_ATTN_DECODE_CFG` 512 / 1024 / 2048 / 4096 targets give 687 / 688 / 684 / 682 µs per layer, and the harness at the same shape
+(paged f16 cache, 112-116 registers: 4 blocks per SM) reads 762-816 GB/s from 12 to 82 rows at 4096 and 16384 keys with 1, 2, 4 or 8
+ranges (`harness-d64.txt`; blocks of one wave or 3.1 waves alike). Only L2-resident shapes (≤ 20 rows x 1024 keys) gain from more ranges,
+by ~3 µs, less than a combine launch. So from about two blocks per SM, splitting buys nothing and costs the combine launch; on the RTX
+PRO 6000 the kernel itself takes about half as long (twice the bandwidth) while the combine launch does not shrink, which is where the fused
+combine came out ahead. Deeper L2 prefetch (`SHARPLIGHT_ATTN_DECODE_PF=2` / `4`) makes the kernel slower (774 / 988 µs).
+
+**Change.** Split-K decoding on the native kernel at head size 64 runs one key range per row (no combine launch) once rows x workgroups per
+row reach two blocks per SM (`DEC_ONE_RANGE_WG` = 2 x SMs, in `nd_max_splits`, attention.slang's `decode_max_splits` for the combine, and
+`DecodeAttentionPlan.MaxSplits`; `GraphLowerer.NativeDecodeOneRangeWorkgroups`). Rows up to `InvariantRows` count as one row there, as in
+the split rule, so verification rows still split like a single row (row invariance unchanged). Llama-3.2-1B: from 21 rows on 82 SMs, from
+47 on 188. `SHARPLIGHT_ATTN_DECODE_ONE_RANGE=n` sets the blocks per SM, `0` turns the rule off. Not at head size 128: Qwen3-0.6B's 32
+sequences x 4096 keys (256 blocks, just over one wave at its occupancy) read 766 GB/s on one range against 802 on two (`harness-d128.txt`),
+BatchBench 20.83 → 21.2 ms per step; its 64 sequences already run one range (PTX target 512).
+
+BatchBench `--slots 64 --ctx 4608 --depth 4096 --modes greedy --reps 60`, wall ms min / median, two alternating rounds
+(`llama64-main.txt`, `llama64-branch.txt`, `qwen64-branch.txt`):
+
+| model | sequences | main: native | main: fused | this change | `ONE_RANGE=0` | fused |
+|---|---|---|---|---|---|---|
+| Llama-3.2-1B Q8_0 | 16 | | | 5.08 / 5.11 | 5.08-5.09 / 5.11-5.15 | 5.10-5.11 / 5.16-5.17 |
+| | 32 | 8.58 / 8.64-8.66 | 8.77-8.78 / 8.86-8.88 | 8.48-8.49 / 8.54-8.55 | 8.62-8.71 / 8.69-8.81 | 8.83-8.84 / 8.92 |
+| | 64 | 14.98-15.00 / 15.12 | 15.24-15.26 / 15.36-15.39 | 14.83-14.84 / 14.95 | 15.07-15.13 / 15.16-15.26 | 15.30-15.32 / 15.40-15.42 |
+| Qwen3-0.6B Q8_0 | 32 | | | 21.16-21.21 / 21.26-21.47 (rule at D 128, dropped) | 20.83-20.84 / 20.92-20.94 | |
+
+On the RTX PRO 4500 the native kernel already beat the fused combine at 64 sequences before this change (15.00 vs 15.24 ms): the §294 loss
+is specific to the larger GPU, which this machine cannot measure. Expected there: the 64-sequence point loses its 16 combine launches
+(the fused arm has none), the kernel time is unchanged. To confirm on the RTX PRO 6000: `bench/results/s679/batch.sh` with `DEPTHS=4096`
+and `ARMS="default fused"`, or the §294 `llama64` command with `--toggle SHARPLIGHT_ATTN_DECODE_ONE_RANGE=0`.
+
+**#679's A/B on the RTX PRO 4500** (this branch; `bench/results/s679/run.sh` and `batch.sh` rounds 1-4 with `OUT=bench/results/s713
+ARMS="default fused"`, `summarize.py bench/results/s713 after`; the first two rounds ran beside a CPU-bound test process on the other GPU).
+Wall ms per step, median of the four rounds' medians, logits readback included:
+
+| model | step | rows | 256 keys fused → native | 1024 | 4096 |
+|---|---|---|---|---|---|
+| Llama-3.2-1B Q8_0 | plain | 1 | 2.01 → 1.93 | 2.04 → 1.95 | 2.17 → 2.12 |
+| | plain | 4 | 2.10 → 2.04 | 2.17 → 2.09 | 2.39 → 2.25 |
+| | plain | 8 | 2.17 → 2.17 | 2.44 → 2.21 | 3.41 → 2.48 |
+| | plain | 16 | 2.49 → 2.49 | 2.75 → 2.73 | 3.72 → 3.72 |
+| | verify | 1 | 1.99 → 1.94 | 2.03 → 1.97 | 2.14 → 2.14 |
+| | verify | 4 | 2.28 → 2.23 | 2.36 → 2.26 | 2.57 → 2.43 |
+| | verify | 8 | 3.18 → 3.12 | 3.36 → 3.22 | 3.73 → 3.48 |
+| Qwen3-0.6B Q8_0 | plain | 1 | 1.46 → 1.30 | 1.62 → 1.39 | 1.85 → 1.81 |
+| | plain | 4 | 1.80 → 1.51 | 1.82 → 1.58 | 2.29 → 2.12 |
+| | plain | 8 | 1.56 → 1.54 | 1.96 → 1.74 | 3.57 → 2.59 |
+| | plain | 16 | 1.86 → 1.86 | 2.26 → 2.26 | 3.88 → 3.89 |
+| | verify | 1 | 1.42 → 1.32 | 1.49 → 1.41 | 1.85 → 1.83 |
+| | verify | 4 | 1.86 → 1.62 | 1.97 → 1.79 | 2.55 → 2.33 |
+| | verify | 8 | 2.51 → 2.35 | 2.92 → 2.57 | 4.19 → 3.50 |
+
+Batched decode (`--slots 64`, one row per sequence), wall ms minimum per round, fused → native:
+
+| model | keys | 1 | 4 | 16 | 64 |
+|---|---|---|---|---|---|
+| Llama-3.2-1B Q8_0 | 1024 | 2.01-2.08 → 1.92-2.04 | 2.22-2.28 → 2.16-2.22 | 3.13-3.14 → 3.11-3.22 | 6.98-7.06 → 6.62-6.76 |
+| | 4096 | 2.11-2.15 → 2.05-2.06 | 2.72-2.73 → 2.66-2.68 | 5.10-5.12 → 5.10-5.11 | 15.21-15.23 → 14.76-14.86 |
+| Qwen3-0.6B Q8_0 | 1024 | 1.59-1.61 → 1.36-1.41 | 2.01-2.02 → 1.97-2.02 | 4.33-4.44 → 4.25-4.39 | 14.11-14.29 → 12.01-12.24 |
+| | 4096 | 1.82-1.86 → 1.78-1.79 | 3.79-3.90 → 3.77-3.85 | 12.76-13.07 → 11.19-11.30 | 47.47-47.72 → 39.81-40.05 |
+
+The native kernel wins or ties at every point on 82 SMs (single rows -2 to -14 %, plain 8-row prompt steps at 4096 keys -27 / -28 % with
+#546's flash rule, Qwen3-0.6B batched 16-64 sequences at 4096 keys and 64 at 1024 -12 to -16 %); `FusedDecodeCombineMaxWidth`'s RTX PRO 4500 measurement no longer
+applies to the shapes the native kernel serves. Single rows here take 0.2-0.7 ms longer than §294's RTX PRO 6000 figures in both arms (host and launch
+overhead of this machine).
+
+Tests (CUDA, `SHARPLIGHT_TEST_PROVIDER=cuda`): `RowInvarianceTests` 396 / 396, Families `VerificationRowInvarianceTests` 17 passed / 6 skipped
+(large models), `PagedAttentionTests` 25 / 25 with the new `ManySequencesLongContextsDecode` (64 sequences of 520-620 keys at 32 / 8 heads,
+head size 64, f16 and f8e4m3_b32 caches: one range per row from the rule, the dumped kernel carries `DEC_ONE_RANGE_WG 164`; 8-row steps
+between them split), Sharplight.Cuda.Tests 193 passed / 5 skipped (`CudaDeviceLossGpuTests.StickyError_InAChildProcess` needs `DOTNET_ROOT`
+for its child process on 68a2a82ba96a; passes with it).

@@ -922,6 +922,12 @@ internal static class DiagnosticSwitches
     /// </summary>
     public static bool AttentionDecodeFusedOverNative { get; } = IsSet("SHARPLIGHT_ATTN_DECODE_FUSED_NATIVE");
 
+    /// <summary>
+    /// <c>SHARPLIGHT_ATTN_DECODE_ONE_RANGE=n</c>: workgroups per SM (per key range: rows x workgroups per row) from which the hand-written CUDA
+    /// decode kernel (head size 64) runs one key range per row without the combine launch (#713; default 2, 0 turns the rule off).
+    /// </summary>
+    public static int? AttentionDecodeOneRange { get; } = int.TryParse(Read("SHARPLIGHT_ATTN_DECODE_ONE_RANGE"), out int n) ? n : null;
+
     /// <summary><c>SHARPLIGHT_ATTN_DECODE_FUSED_WIDTH</c>: largest merged width (heads per workgroup x DV) of the fused decode combine, or null for the default.</summary>
     public static long? AttentionDecodeFusedWidth { get; } = Read("SHARPLIGHT_ATTN_DECODE_FUSED_WIDTH") is { } v ? long.Parse(v, CultureInfo.InvariantCulture) : null;
 
