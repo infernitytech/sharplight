@@ -271,12 +271,12 @@ internal sealed unsafe class GatedDeltaRuleOp : CpuOp
     {
         if (!_channelDecay)
         {
-            return MathF.Exp(logDecay[0]);
+            return VectorExp.Exp(logDecay[0]);
         }
 
         for (int i = 0; i < _dk; i++)
         {
-            decays[i] = MathF.Exp(logDecay[i]);
+            decays[i] = VectorExp.Exp(logDecay[i]);
         }
 
         return 1f;

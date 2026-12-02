@@ -109,7 +109,7 @@ internal sealed unsafe partial class AttentionOp
             float l = 0f;
             if (m != float.NegativeInfinity)
             {
-                l = Simd.ExpShifted(sr, n, m) + (sink ? MathF.Exp(((float*)_sinks!.P)[h * _sinks.Strides[0]] - m) : 0f);
+                l = Simd.ExpShifted(sr, n, m) + (sink ? VectorExp.Exp(((float*)_sinks!.P)[h * _sinks.Strides[0]] - m) : 0f);
             }
 
             state[h] = m;

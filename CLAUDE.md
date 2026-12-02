@@ -885,7 +885,8 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   Every CI job that builds a project (also `dotnet run`) needs `fetch-depth: 0`: Nerdbank.GitVersioning fails on a shallow checkout (#1004).
   NativeAOT programs take `MathF.Exp` / `Math.Sin` / ... from the C library's libm, so bionic versions and glibc may round them differently: the
   x64 container's greedy ids parted from the desktop's at the same tier, the emulator's did not (#1014). AndroidCheck writes a `libm`
-  fingerprint and compare.py reports its differences.
+  fingerprint and compare.py reports its differences (termux-docker's bionic: `expf` 1 ulp off glibc for ~10 % of inputs, #1019). So CPU
+  kernels call `VectorExp.Exp(float)` / `VectorActivations.Tanh(float)`, never `MathF.Exp` / `MathF.Tanh` (`PlatformMathTests` scans for them).
   Sample app (#709, docs/android.md "Sample app"): `samples/android/Sharplight.AndroidSample` (net11.0-android, not in the slnx: needs the android
   workload); android.yml builds the APK and runs its logcat self-test on the emulator (`tools/android-check/sample-app.sh`). bartowski's SmolLM2-135M-Instruct
   GGUF (the C API smoke model) is no chat model (repeats ChatML prompts, in llama.cpp too): chat samples use unsloth's file.

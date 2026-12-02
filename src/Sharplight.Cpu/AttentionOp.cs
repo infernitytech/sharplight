@@ -476,7 +476,7 @@ internal sealed unsafe partial class AttentionOp : CpuOp
                     dot *= _scale;
                     if (_softcap > 0)
                     {
-                        dot = _softcap * MathF.Tanh(dot / _softcap);
+                        dot = _softcap * VectorActivations.Tanh(dot / _softcap);
                     }
 
                     if (_alibiSlopes is not null)
@@ -532,11 +532,11 @@ internal sealed unsafe partial class AttentionOp : CpuOp
 
                 for (long ci = 0; ci < compressedCount; ci++)
                 {
-                    float ev = MathF.Exp(sc[n + ci] - max);
+                    float ev = VectorExp.Exp(sc[n + ci] - max);
                     sc[n + ci] = ev;
                 }
 
-                float sum = _sinks is null ? 0f : MathF.Exp(sink - max);
+                float sum = _sinks is null ? 0f : VectorExp.Exp(sink - max);
                 for (long ci = 0; ci < compressedCount; ci++)
                 {
                     sum += sc[n + ci];
@@ -569,7 +569,7 @@ internal sealed unsafe partial class AttentionOp : CpuOp
                 }
                 for (; i < n; i++)
                 {
-                    float ev = MathF.Exp(sc[i] - max);
+                    float ev = VectorExp.Exp(sc[i] - max);
                     sc[i] = ev;
                     sum += ev;
                 }
