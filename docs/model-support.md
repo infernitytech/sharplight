@@ -1274,6 +1274,30 @@ explicit `PromptLookahead` (0 for audio rows, each earlier image's span as the i
 (`mtmd_greedy.c`, llama.cpp b12774 CPU; smallest margin 0.63). Assets: `audio-reference/` in the model folder, artifact
 `refs/gemma4ua-audio-reference-issue-882.tar.gz`. GPU rows not run yet.
 
+**Qwen2.5-Omni thinker (#869, 2026-12-02).** The HF release folders (`Qwen/Qwen2.5-Omni-3B`, `-7B`; `model_type` `qwen2_5_omni`, class
+`Qwen2_5OmniModel`) import through `Qwen25OmniHfMapping` as a `decoder` chat model that takes audio and images: the thinker only (`thinker.*`);
+`talker.*` and `token2wav.*` (speech output) are skipped for now, as is the audio tower's `audio_bos_eos_token` table, which only the talker reads. The
+thinker's Qwen2 language model and the Qwen2.5-VL tower (`thinker.visual.*`, separate `attn.q/k/v`, placeholder `<|IMAGE|>`) go through the
+Qwen2.5-VL rules (`rope.sections` from `mrope_section`). The audio tower `Qwen2_5OmniAudioEncoder` is the chat audio tower `whisper-chunked`
+(`AudioTowerParameters.ChunkedWhisper`, `ChunkedWhisperAudioTowerGraph`, `ChunkedWhisperAudioEncoder`): Whisper's log-mel (128 bins) over the whole
+recording (the processor pads to `n_samples` = 300 s and normalizes once; longer recordings, which the processor truncates, are encoded per 300-s window),
+cut into 2-s chunks (`n_window` · 2 = 200 frames) that are convolved, positioned (the sinusoid table, computed at import: it is not in the checkpoint) and
+attended each on its own; the host lays up to 15 chunks per pass into 204-frame slots (zeros between them, a conv mask, per-chunk row spans) and keeps
+each chunk's real rows after the pool. Rows: mean of every two, `ln_post`, `proj`. Prompt: the chat template writes `<|audio_bos|><|AUDIO|><|audio_eos|>`
+per audio part (`audio.chat.marker`, several tokens now), `AudioPrompts.WithAudio` expands it to `<|audio_bos|>` + `<|AUDIO|>` × rows + `<|audio_eos|>`.
+TMRoPE without video is Qwen2.5-VL's M-RoPE with every audio row on the next text position: `WithAudio` keeps an image request's `PromptPositions`,
+giving the group's rows the marker's text positions onwards and moving every later row (and `NextPosition`) by the rows it adds. Not done: video and
+`use_audio_in_video` (the interleaved 2-s audio / video chunks of `get_rope_index`), the talker / token2wav (part 2), GPU runs.
+Checked (`Qwen25OmniAudioChatTests`, CPU, Mac mini) against `tests/Sharplight.Families.Tests/tools/qwen25_omni_reference.py` (transformers 5.25
+`Qwen2_5OmniThinkerForConditionalGeneration`, float32 activations; the 3B with `--bf16`: bf16 weights upcast per module call): rendered prompt text,
+prompt ids, `get_rope_index` positions, audio rows, greedy ids and every step's top-5 log-probabilities. Qwen2.5-Omni-3B ("What does the speaker say in
+this recording?" + jfk.wav, 305 prompt rows / 275 audio rows; "Transcribe the recording." + jfk × 4 = 44 s, 1126 / 1100 rows, three tower passes):
+audio rows 1.0e-5 / 2.4e-5 relative RMS, greedy answers identical ("The speaker says, "And so my fellow Americans, ask not what your country can do for
+you, ask what you can do for your country.""), top-5 log-probabilities within 7.1e-3 / 7.4e-3. A tiny random checkpoint (`make-tiny`; 11-s, 44-s and
+2.3-s clips, the last ending in a part-filled chunk, and an image + audio turn whose positions cover the image grid): rows 3e-7, log-probabilities
+3e-4, ids and positions identical. Assets: artifacts `models/tiny-random-qwen2_5-omni-issue-869.tar.gz` (into `~/models/hf`) and
+`refs/qwen25-omni-3b-refs-issue-869.tar.gz` (into `~/models/hf/Qwen2.5-Omni-3B`).
+
 **MiniCPM-V resampler safetensors (#172).** openbmb's remote-code releases (`model_type` `minicpmv`, class `MiniCPMV`: `vpm.*` tower, `resampler.*`,
 `llm.*` text model) import through `MiniCpmVResamplerHfMapping` into the same canonical `decoder` + `vision.resampler.*` model as the GGUF pair. The
 text model is chosen by config.json's `version`: 2.5 Llama 3, 2.6 Qwen2, 4.0 Llama with longrope (openbmb's MiniCPM-V-4 ships a plain

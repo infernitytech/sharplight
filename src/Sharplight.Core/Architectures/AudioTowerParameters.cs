@@ -12,7 +12,7 @@ namespace Sharplight.Architectures;
 /// embedding width; the rows replace the audio placeholder tokens of the prompt (<see cref="AudioPromptSettings"/>).
 /// </summary>
 /// <remarks>
-/// Keys under <c>{arch}.audio.</c>: <c>tower</c> ("chunked-conv2d" or "whisper"; the presence of the tower), <c>layer_count</c>,
+/// Keys under <c>{arch}.audio.</c>: <c>tower</c> ("chunked-conv2d", "whisper", "causal", "whisper-pooled", "whisper-chunked" or "waveform-frames"; the presence of the tower), <c>layer_count</c>,
 /// <c>hidden_size</c>, <c>head_count</c>, optional <c>norm_eps</c> (default 1e-5), <c>activation</c> (default "gelu"), <c>mel_bins</c>;
 /// chunked: <c>chunk_frames</c> (default 100), <c>window_frames</c> (default 800); whisper: <c>window_frames</c> (default 3000),
 /// <c>downsample</c> (default 4); whisper-pooled: <c>window_frames</c> (default 3000), <c>pool_step</c>, <c>attention_chunk_rows</c>; plus the feature-extractor keys of <see cref="SpeechRecognitionDescription"/> and the prompt keys of
@@ -54,13 +54,22 @@ internal sealed record AudioTowerParameters
     /// </summary>
     public const string WaveformFrames = "waveform-frames";
 
-    /// <summary>Whether the tower is chat audio input of a language model (<see cref="PooledWhisper"/>, <see cref="WaveformFrames"/>), not a speech recognizer's.</summary>
-    public bool IsChatInput => Tower is PooledWhisper or WaveformFrames;
+    /// <summary>
+    /// The value of <c>audio.tower</c> for Qwen2.5-Omni's tower (<see cref="ChunkedWhisperAudioTowerGraph"/>): Whisper's encoder over chunks of
+    /// <see cref="ChunkFrames"/> frames encoded independently (the sinusoid positions restart and the attention stays in every chunk), then the mean of every
+    /// <see cref="PoolStep"/> rows, the output LayerNorm and <c>projector</c>. A recording of up to <see cref="WindowFrames"/> frames is one input of the reference
+    /// processor (its log-mel normalized as a whole). Keys: <c>audio.chunk_frames</c> (default 200), <c>audio.window_frames</c> (default 30000),
+    /// <c>audio.pool_step</c> (default 2).
+    /// </summary>
+    public const string ChunkedWhisper = "whisper-chunked";
+
+    /// <summary>Whether the tower is chat audio input of a language model (<see cref="PooledWhisper"/>, <see cref="ChunkedWhisper"/>, <see cref="WaveformFrames"/>), not a speech recognizer's.</summary>
+    public bool IsChatInput => Tower is PooledWhisper or ChunkedWhisper or WaveformFrames;
 
     /// <summary>The sample rate of the waveform the <see cref="WaveformFrames"/> tower takes (<c>audio.sample_rate</c>, default 16000).</summary>
     public int SampleRate { get; init; } = 16000;
 
-    /// <summary>The tower type (<see cref="ChunkedConv2d"/>, <see cref="Whisper"/>, <see cref="Causal"/> or <see cref="PooledWhisper"/>).</summary>
+    /// <summary>The tower type (<see cref="ChunkedConv2d"/>, <see cref="Whisper"/>, <see cref="Causal"/>, <see cref="PooledWhisper"/>, <see cref="ChunkedWhisper"/> or <see cref="WaveformFrames"/>).</summary>
     public required string Tower { get; init; }
 
     /// <summary>Consecutive rows concatenated into one before the projector (1 for none).</summary>
@@ -134,7 +143,7 @@ internal sealed record AudioTowerParameters
             return null;
         }
 
-        if (tower is not (ChunkedConv2d or Whisper or Causal or PooledWhisper or WaveformFrames))
+        if (tower is not (ChunkedConv2d or Whisper or Causal or PooledWhisper or ChunkedWhisper or WaveformFrames))
         {
             throw new NotSupportedException($"{src.Architecture}: unknown audio tower '{tower}'.");
         }
@@ -180,15 +189,16 @@ internal sealed record AudioTowerParameters
             throw new NotSupportedException($"{src.Architecture}: the audio tower has no convolution weights ('{WeightPrefix}conv.0.weight').");
         }
 
-        bool pooled = tower == PooledWhisper;
+        bool chunkedWhisper = tower == ChunkedWhisper;
+        bool pooled = tower is PooledWhisper or ChunkedWhisper;
         bool whisper = tower is Whisper or Causal or PooledWhisper;
-        int windowFrames = src.Arch("audio.window_frames", whisper ? src.Arch("audio.chunk_samples", 480000) / src.Arch("audio.hop_length", 160) : 800);
+        int windowFrames = src.Arch("audio.window_frames", whisper || chunkedWhisper ? src.Arch("audio.chunk_samples", 480000) / src.Arch("audio.hop_length", 160) : 800);
         var p = new AudioTowerParameters
         {
             Tower = tower,
             Downsample = pooled ? 1 : whisper ? src.Arch("audio.downsample", 4) : 1,
-            PoolStep = pooled ? src.Arch("audio.pool_step", 1) : 1,
-            AttentionChunkRows = pooled ? src.Arch("audio.attention_chunk_rows", 0) : 0,
+            PoolStep = pooled ? src.Arch("audio.pool_step", chunkedWhisper ? 2 : 1) : 1,
+            AttentionChunkRows = tower == PooledWhisper ? src.Arch("audio.attention_chunk_rows", 0) : 0,
             HeadSize = src.Arch("audio.head_size", src.Arch<int>("audio.hidden_size") / src.Arch<int>("audio.head_count")),
             SlidingWindow = src.Arch("audio.sliding_window", 0),
             RopeBase = src.Arch("audio.rope.base", 10000f),
@@ -201,7 +211,7 @@ internal sealed record AudioTowerParameters
             Heads = src.Arch<int>("audio.head_count"),
             Eps = src.Arch("audio.norm_eps", 1e-5f),
             Activation = src.Arch("audio.activation", "gelu"),
-            ChunkFrames = whisper ? windowFrames : src.Arch("audio.chunk_frames", 100),
+            ChunkFrames = whisper ? windowFrames : src.Arch("audio.chunk_frames", chunkedWhisper ? 200 : 100),
             WindowFrames = windowFrames,
             MelBins = src.Arch<int>("audio.mel_bins"),
             ConvCount = convs,
