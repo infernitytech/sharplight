@@ -25,10 +25,12 @@ internal sealed class TileStepCost
     private const int MinChunkSteps = 2;
     /// <summary>Weight of a token-tile bucket's previous prompt-row sums per new step in that bucket.</summary>
     private const double ChunkDecay = 0.9;
-    /// <summary>Most a decode-only step counts in its row count's price, as a multiple of the price.</summary>
+    /// <summary>Most a decode-only step counts in its row count's price, and a prompt-bearing step in its tile count's price per row, as a multiple of the price.</summary>
     private const double DecodeStallCap = 1.25;
-    /// <summary>Share of the larger chunks' price per row that smaller chunks must save (<see cref="PrefersSmallChunks"/>).</summary>
+    /// <summary>Share of the larger chunks' price per row that smaller chunks must save to be chosen (<see cref="PrefersSmallChunks"/>).</summary>
     private const double MarginalMargin = 0.1;
+    /// <summary>Share they must keep saving once chosen: the switch back needs a clear change, not the noise around one threshold.</summary>
+    private const double MarginalKeepMargin = 0.05;
     /// <summary>Ridge weight on the tile term per weighted step (pulls an unidentified tile cost towards 0).</summary>
     private const double TileRidge = 1e-3;
 
@@ -41,6 +43,7 @@ internal sealed class TileStepCost
     private double _held;
     private int _heldSteps;
     private readonly Dictionary<long, (double ExtraMs, double Rows, int Steps)> _chunks = []; // per token tiles of prompt rows
+    private bool _smallChunks;
 
     /// <param name="tileRows">Rows of one token tile (at least 2).</param>
     public TileStepCost(int tileRows)
@@ -63,14 +66,21 @@ internal sealed class TileStepCost
     /// <summary>Fitted milliseconds per row of a prompt-bearing step (0 before <see cref="Fitted"/>).</summary>
     public double RowMs => _fitted ? _b : 0;
 
-    /// <summary>Adds a step: its decode (one-row) rows, its prompt rows and its time in milliseconds.</summary>
-    public void Observe(int decodeRows, int promptRows, double ms)
+    /// <summary>
+    /// Adds a step: its decode (one-row) rows, its prompt rows, its time in milliseconds and the pad rows it ran after its prompt rows to
+    /// reach a step shape bucket. The time should not include a recording of a new step shape (a one-off cost of the shape, not of its rows):
+    /// a few milliseconds of it on the few smaller steps a server sees early on made smaller chunks look dearer than larger ones (#674).
+    /// Pad rows cost what prompt rows cost and fill the same token tiles, so the prices count them as prompt rows; held rows
+    /// (<see cref="HeldMs"/>) are classified by their prompt rows alone, and their price includes their pad rows.
+    /// </summary>
+    public void Observe(int decodeRows, int promptRows, double ms, int padRows = 0)
     {
         if (ms <= 0 || decodeRows + promptRows <= 0)
         {
             return;
         }
 
+        padRows = promptRows > 0 ? Math.Max(0, padRows) : 0;
         if (promptRows == 0)
         {
             // Faster steps pull the price down quickly (a first step of a new shape records its launches), slower ones count at most
@@ -83,7 +93,7 @@ internal sealed class TileStepCost
         // A step faster than the decode-only price of its decode rows means a stale price, not free prompt rows: such steps are left out.
         if (decodeRows > 0 && DecodeOnlyMs(decodeRows) is { } decodeOnly && ms > decodeOnly * (1 - Margin))
         {
-            ObserveExtra(decodeRows + promptRows, promptRows, Math.Max(0, ms - decodeOnly));
+            ObserveExtra(decodeRows + promptRows + padRows, promptRows + padRows, Math.Max(0, ms - decodeOnly));
         }
 
         if (decodeRows > 0 && promptRows <= HeldMaxRows && _decode.TryGetValue(decodeRows, out double plain))
@@ -93,7 +103,7 @@ internal sealed class TileStepCost
             _heldSteps++;
         }
 
-        int rows = decodeRows + promptRows;
+        int rows = decodeRows + promptRows + padRows;
         if (rows < TileRows)
         {
             return;
@@ -192,13 +202,27 @@ internal sealed class TileStepCost
 
     /// <summary>
     /// Whether decoding steps of <paramref name="smallRows"/> rows (decode and prompt rows) cost less per prompt row than steps of
-    /// <paramref name="largeRows"/>, by more than <see cref="MarginalMargin"/> of the larger steps' price (false until both were
-    /// measured, <see cref="MarginalRowMs"/>).
+    /// <paramref name="largeRows"/>, by more than <see cref="MarginalMargin"/> of the larger steps' price, or once they were preferred by
+    /// more than <see cref="MarginalKeepMargin"/> (hysteresis; <see cref="MarginalRowMs"/>). False until the larger steps' price was measured.
+    /// Then, while fewer than <see cref="MinChunkSteps"/> steps of the smaller steps' own token tiles were seen, true: those few steps
+    /// measure the smaller chunks' price on their own shape. Otherwise it would rest on the neighbouring tile counts' steps that a server
+    /// running larger chunks sees (the partly filled tiles of a wave's last prompt rows, which cost more per row), and the larger chunks,
+    /// once chosen, would never be measured against smaller ones (#674: the choice was set by a few milliseconds in such steps).
     /// </summary>
     public bool PrefersSmallChunks(int smallRows, int largeRows)
     {
-        return smallRows > 0 && largeRows > smallRows && MarginalRowMs(smallRows) is { } small && MarginalRowMs(largeRows) is { } large
-               && large > 0 && small < (1 - MarginalMargin) * large;
+        if (smallRows <= 0 || largeRows <= smallRows || MarginalRowMs(largeRows) is not { } large || large <= 0)
+        {
+            return _smallChunks = false;
+        }
+
+        if (Tiles(smallRows) < Tiles(largeRows) && _chunks.GetValueOrDefault(Tiles(smallRows)).Steps < MinChunkSteps)
+        {
+            return true;
+        }
+
+        double margin = _smallChunks ? MarginalKeepMargin : MarginalMargin;
+        return _smallChunks = MarginalRowMs(smallRows) is { } small && small < (1 - margin) * large;
     }
 
     /// <summary>Predicted milliseconds of a prompt-bearing step of <paramref name="rows"/> rows (0 before <see cref="Fitted"/>).</summary>
@@ -232,6 +256,13 @@ internal sealed class TileStepCost
     {
         long tiles = Tiles(stepRows);
         var (extra, rows, steps) = _chunks.GetValueOrDefault(tiles);
+        if (steps >= MinChunkSteps && rows > 0)
+        {
+            // As for decode-only steps: a step that waited for the host's CPU share counts at most DecodeStallCap times the bucket's price
+            // (#674: one 67 ms step of a 32 ms shape on a loaded host made the next step take the large chunks).
+            extraMs = Math.Min(extraMs, DecodeStallCap * promptRows * Math.Max(0, extra) / rows);
+        }
+
         _chunks[tiles] = (ChunkDecay * extra + extraMs, ChunkDecay * rows + promptRows, steps + 1);
     }
 
