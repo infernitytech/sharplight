@@ -9,7 +9,8 @@ namespace Sharplight.Runtime;
 /// Reads the memory-mapped weights that a placement's CPU segments use in place into the page cache, on a few background threads from the start
 /// of the compilation on, in graph order. Without it the first pass faults them in: one read-ahead window at a time while the threads (or a
 /// GPU's streamed copies) wait. Lookup tables (weights only <c>Gather</c> reads: a pass needs a few rows) and experts left on disk are not read;
-/// nothing is read when the weights and the CPU's other memory do not fit the memory available with a reserve kept free.
+/// nothing is read when the weights and the CPU's other memory do not fit the memory available with a reserve kept free (macOS: only the
+/// weights in graph order that fit are read, see <see cref="Fit"/>).
 /// </summary>
 /// <remarks>
 /// Linux: <c>MADV_WILLNEED</c> + <c>MADV_POPULATE_READ</c> per piece. macOS (#937): a file read of each piece through the weight's file
@@ -21,7 +22,8 @@ internal sealed unsafe class MappedWeightWarmup : IDisposable
 {
     /// <summary>Less than this is left to page faults.</summary>
     private const long MinBytes = 256L << 20;
-    private const long ReserveBytes = 4L << 30;
+    /// <summary>The memory kept free on Linux, and the most kept free on macOS (<see cref="ReserveBytes"/>).</summary>
+    private const long MaxReserveBytes = 4L << 30;
     private const long PieceBytes = MappedFileReads.PieceBytes;
     private const int MaxThreads = 8;
 
@@ -92,19 +94,96 @@ internal sealed unsafe class MappedWeightWarmup : IDisposable
             return null;
         }
 
-        var ranges = Ranges(graph, plan, options, out long copied, out long available);
+        var ranges = Ranges(graph, plan, options, out long copied, out long available, out long total);
         long bytes = ranges.Sum(r => r.Bytes);
-        if (bytes < MinBytes || bytes + copied + ReserveBytes > available)
+        if (bytes < MinBytes)
         {
-            if (bytes >= MinBytes && FeatureToggles.Read("SHARPLIGHT_LOAD_TIMING") is "1" or "on" or "true")
-            {
-                Console.Error.WriteLine($"[load] weight warm-up skipped: {bytes >> 20} MB mapped + {copied >> 20} MB copies + {ReserveBytes >> 20} MB reserve > {available >> 20} MB available");
-            }
-
             return null;
         }
 
-        return new MappedWeightWarmup(ranges);
+        bool timing = FeatureToggles.Read("SHARPLIGHT_LOAD_TIMING") is "1" or "on" or "true";
+        long reserve = ReserveBytes(total, OperatingSystem.IsMacOS());
+        if (!OperatingSystem.IsMacOS())
+        {
+            if (bytes + copied + reserve > available)
+            {
+                if (timing)
+                {
+                    Console.Error.WriteLine($"[load] weight warm-up skipped: {bytes >> 20} MB mapped + {copied >> 20} MB copies + {reserve >> 20} MB reserve > {available >> 20} MB available");
+                }
+
+                return null;
+            }
+
+            return new MappedWeightWarmup(ranges);
+        }
+
+        // macOS (#945): pages already in memory need none, and a prefix in graph order that fits is read even when the rest does not.
+        long page = Environment.SystemPageSize;
+        var fit = Fit(ranges, available - copied - reserve, r => r.Bytes - MappedFileReads.ResidentBytes((byte*)r.Start, r.Bytes, page), out long needed);
+        long fitBytes = fit.Sum(r => r.Bytes);
+        if (timing && fitBytes < bytes)
+        {
+            Console.Error.WriteLine($"[load] weight warm-up {(fitBytes < MinBytes ? "skipped" : $"cut to the first {fitBytes >> 20} MB")}: {bytes >> 20} MB mapped ({needed >> 20} MB not in memory) + {copied >> 20} MB copies + {reserve >> 20} MB reserve > {available >> 20} MB available");
+        }
+
+        if (fitBytes < MinBytes)
+        {
+            return null;
+        }
+
+        return new MappedWeightWarmup(fit);
+    }
+
+    /// <summary>
+    /// The memory kept free beside the weights, copies and states: 4 GiB on Linux (as since the warm-up began); on macOS an eighth of
+    /// <paramref name="total"/>, at most 4 GiB (2 GiB on a 16 GB Mac, #945). macOS counts only free, inactive and purgeable pages as
+    /// available (no file-backed active pages, no compressor), so the figure is low already.
+    /// </summary>
+    internal static long ReserveBytes(long total, bool macOS) =>
+        macOS && total > 0 ? Math.Min(MaxReserveBytes, total / 8) : MaxReserveBytes;
+
+    /// <summary>
+    /// The ranges, in order, whose memory still to be brought in (<paramref name="needs"/>) adds up to at most <paramref name="budget"/>;
+    /// the range that crosses it is cut in proportion (to whole pieces). Pages read early are only lost when they are evicted before the
+    /// first pass reaches them, which a prefix that fits the free memory avoids; the first pass faults the rest in as it would anyway.
+    /// </summary>
+    /// <param name="ranges">The ranges in graph order.</param>
+    /// <param name="budget">The bytes that may be brought in.</param>
+    /// <param name="needs">The bytes of a range not in memory yet.</param>
+    /// <param name="needed">The bytes of all ranges not in memory yet.</param>
+    internal static List<WarmupRange> Fit(IReadOnlyList<WarmupRange> ranges, long budget, Func<WarmupRange, long> needs, out long needed)
+    {
+        var fit = new List<WarmupRange>();
+        long used = 0;
+        needed = 0;
+        bool cut = false;
+        foreach (var r in ranges)
+        {
+            long need = Math.Clamp(needs(r), 0, r.Bytes);
+            needed += need;
+            if (cut)
+            {
+                continue;
+            }
+
+            if (used + need <= budget)
+            {
+                fit.Add(r);
+                used += need;
+                continue;
+            }
+
+            cut = true;
+            long left = Math.Max(0, budget - used);
+            long bytes = need == 0 ? 0 : (long)((double)r.Bytes * left / need) / PieceBytes * PieceBytes;
+            if (bytes > 0)
+            {
+                fit.Add(r with { Bytes = bytes });
+            }
+        }
+
+        return fit;
     }
 
     /// <summary>A mapped range to read: its address, its length, and its file and offset there when it is a contiguous range of a file.</summary>
@@ -141,7 +220,8 @@ internal sealed unsafe class MappedWeightWarmup : IDisposable
     /// <param name="options">The compile options.</param>
     /// <param name="copied">Bytes of the weights those devices hold as copies of their own, and of their states.</param>
     /// <param name="available">The smallest memory available on the devices involved.</param>
-    internal static List<WarmupRange> Ranges(ComputeGraph graph, PlacementPlan plan, CompileOptions options, out long copied, out long available)
+    /// <param name="total">The smallest installed memory of the devices involved (0 when none).</param>
+    internal static List<WarmupRange> Ranges(ComputeGraph graph, PlacementPlan plan, CompileOptions options, out long copied, out long available, out long total)
     {
         var tables = PlacementPlanner.TableWeights(graph);
         var seen = new HashSet<WeightInfo>();
@@ -149,6 +229,7 @@ internal sealed unsafe class MappedWeightWarmup : IDisposable
         var ranges = new List<WarmupRange>();
         copied = 0;
         available = long.MaxValue;
+        total = long.MaxValue;
         foreach (var segment in plan.Segments)
         {
             var slot = plan.Slots[segment.DeviceSlot];
@@ -175,6 +256,7 @@ internal sealed unsafe class MappedWeightWarmup : IDisposable
                         ? new WarmupRange(pointer, w.ByteSize, path, fileOffset)
                         : new WarmupRange(pointer, w.ByteSize));
                     available = Math.Min(available, Math.Min(slot.MemoryLimit ?? long.MaxValue, slot.Device.AvailableMemory));
+                    total = Math.Min(total, slot.Device.Info.TotalMemory);
                 }
                 else
                 {
@@ -183,6 +265,7 @@ internal sealed unsafe class MappedWeightWarmup : IDisposable
             }
         }
 
+        total = total == long.MaxValue ? 0 : total;
         return ranges;
     }
 
