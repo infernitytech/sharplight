@@ -16,7 +16,9 @@ namespace Sharplight.Import.HuggingFace;
 /// (the sinusoid table of <c>SinusoidsPositionEmbedding</c>, not stored in the checkpoint, is computed here), the mean of every two rows, <c>ln_post</c> and
 /// <c>proj</c>, behind Whisper's front end with the processor's 128 bins and window (<c>n_samples</c>, 300 s). The chat template's
 /// <c>&lt;|audio_bos|&gt;&lt;|AUDIO|&gt;&lt;|audio_eos|&gt;</c> per recording becomes <c>&lt;|audio_bos|&gt;</c> + <c>&lt;|AUDIO|&gt;</c> × rows +
-/// <c>&lt;|audio_eos|&gt;</c> (<c>audio.chat.*</c> keys). The talker (<c>talker.*</c>) and the token2wav vocoder (<c>token2wav.*</c>) are not imported yet
+/// <c>&lt;|audio_eos|&gt;</c> (<c>audio.chat.*</c> keys). Videos (#964): the template's <c>&lt;|VIDEO|&gt;</c> (vision key <c>video.token</c>) with TMRoPE time
+/// positions at <c>position_id_per_seconds</c> and the audio track interleaved in <c>seconds_per_chunk</c> chunks (<c>video.audio.*</c>,
+/// <c>use_audio_in_video</c>; <see cref="Qwen35Multimodal"/>). The talker (<c>talker.*</c>) and the token2wav vocoder (<c>token2wav.*</c>) are not imported yet
 /// (speech output, a later step), nor is the tower's unused <c>audio_bos_eos_token</c> table (the talker's).
 /// </summary>
 internal sealed class Qwen25OmniHfMapping : IHfArchitectureMapping
@@ -41,7 +43,16 @@ internal sealed class Qwen25OmniHfMapping : IHfArchitectureMapping
         var md = new Dictionary<string, object>(_text.MapHyperParameters(config, options), StringComparer.Ordinal);
         if (QwenVisionHfMapping.VisionConfig(config) is not null)
         {
-            md[Architecture + ".vision.image_token"] = "<|IMAGE|>";
+            // Video (#964): <|VIDEO|> per video; TMRoPE time positions at position_id_per_seconds, the audio track interleaved in seconds_per_chunk chunks.
+            var thinker = config.Root.TryGetProperty("thinker_config", out var t) && t.ValueKind == JsonValueKind.Object ? t : config.Root;
+            string v = Architecture + ".vision.";
+            md[v + "image_token"] = "<|IMAGE|>";
+            md[v + "video.token"] = "<|VIDEO|>";
+            md[v + "video.positions_per_second"] = Float(thinker, "position_id_per_seconds", 25f);
+            md[v + "video.audio.chunk_seconds"] = Float(thinker, "seconds_per_chunk", 2f);
+            md[v + "video.audio.begin_token"] = AudioBegin;
+            md[v + "video.audio.end_token"] = AudioEnd;
+            md[v + "video.audio.row_token"] = AudioRow;
         }
 
         var audio = AudioConfig(config);
@@ -238,6 +249,9 @@ internal sealed class Qwen25OmniHfMapping : IHfArchitectureMapping
 
     private static int Int(JsonElement e, string key, int fallback)
         => e.TryGetProperty(key, out var v) && v.ValueKind == JsonValueKind.Number ? v.GetInt32() : fallback;
+
+    private static float Float(JsonElement e, string key, float fallback)
+        => e.TryGetProperty(key, out var v) && v.ValueKind == JsonValueKind.Number ? (float)v.GetDouble() : fallback;
 
     private static string String(JsonElement e, string key, string fallback)
         => e.TryGetProperty(key, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() ?? fallback : fallback;

@@ -173,8 +173,8 @@ public sealed class InferenceEngine : IDisposable
     private readonly SpeculationRequest[] _specRequests;
     private readonly ContextView[] _specViews;
 
-    /// <summary>The live counters (shared by all lanes); most callers want <see cref="GetMetrics"/>.</summary>
-    public EngineMetrics Metrics { get; }
+    /// <summary>The live counters (shared by all lanes); callers outside the engine read <see cref="GetMetrics"/>.</summary>
+    internal EngineMetrics Metrics { get; }
     /// <summary>How long preparing the decode steps took when the engine started (<see cref="EngineOptions.PrepareDecodeSteps"/>; summed over the lanes).</summary>
     public TimeSpan PrepareTime { get; private set; }
     /// <summary>The tokenizer of the served model, for encoding prompts.</summary>

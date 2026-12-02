@@ -15,7 +15,7 @@ namespace Sharplight.Audio;
 /// rows as prefix and code scale 0 fills the KV cache (positions from 0), then every step is one row with prefix 0 and code scale 1. The unconditional step graph
 /// gets the null conditioning (chroma bin 0 everywhere, zero text rows of the prompt's length).
 /// </remarks>
-public static class MusicGenerationGraphs
+internal static class MusicGenerationGraphs
 {
     /// <summary>Text graph: <see cref="TokensInput"/> i32 <c>[T]</c> in, <see cref="ConditionOutput"/> f32 <c>[T, width]</c> out.</summary>
     public const string TextGraph = "text_encode";

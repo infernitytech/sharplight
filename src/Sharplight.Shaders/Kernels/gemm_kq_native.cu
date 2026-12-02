@@ -121,6 +121,12 @@
 typedef unsigned int kq_u32;
 typedef unsigned long long kq_u64;
 
+// Whether a float2 store may go to p: rows of an odd width (Y_STRIDE, the partial slices' N) start at odd floats every other row (#1032).
+__device__ __forceinline__ bool kq_aligned8(const float* p)
+{
+    return ((kq_u64)p & 7) == 0;
+}
+
 struct KqParams
 {
     const unsigned char* x;
@@ -620,13 +626,17 @@ extern "C" __global__ void __launch_bounds__(KQ_THREADS, KQ_MIN_BLOCKS) gemm_kq_
             for (int j = 0; j < KQ_FN; j++)
             {
                 kq_u32 n = ng + wn * 8 * KQ_FN + j * 8 + c4 * 2;
-                if (n + 1 < KQ_PN)
+                if (n + 1 < KQ_PN && kq_aligned8(pr + n))
                 {
                     __stcg((float2*)(pr + n), make_float2(acc[i][j][hrow * 2], acc[i][j][hrow * 2 + 1]));
                 }
                 else if (n < KQ_PN)
                 {
                     __stcg(pr + n, acc[i][j][hrow * 2]);
+                    if (n + 1 < KQ_PN)
+                    {
+                        __stcg(pr + n + 1, acc[i][j][hrow * 2 + 1]);
+                    }
                 }
             }
         }
@@ -699,13 +709,17 @@ extern "C" __global__ void __launch_bounds__(KQ_THREADS, KQ_MIN_BLOCKS) gemm_kq_
                     yr[n / 2] = KQ_EPI2(v0, v1);
                 }
 #else
-                if (n + 1 < m.rows)
+                if (n + 1 < m.rows && kq_aligned8(yr + n))
                 {
                     *(float2*)(yr + n) = make_float2(v0, v1);
                 }
                 else if (n < m.rows)
                 {
                     yr[n] = v0;
+                    if (n + 1 < m.rows)
+                    {
+                        yr[n + 1] = v1;
+                    }
                 }
 #endif
             }

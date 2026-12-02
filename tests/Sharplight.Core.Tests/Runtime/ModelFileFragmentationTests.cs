@@ -119,6 +119,10 @@ public sealed class ModelFileFragmentationTests : IDisposable
     [Theory]
     [InlineData(5_000_000_000L, 1L << 30, 131_072L, true)] // the #932 file: 8 KiB pieces
     [InlineData(5_000_000_000L, 1L << 30, 20L, false)] // a converter-written .slm: tens of MB per piece
+    [InlineData(5_000_000_000L, 1L << 30, 1_536L, false)] // #1053: 0.7 MiB pieces read at full speed
+    [InlineData(5_000_000_000L, 1L << 30, 1_024L, false)] // 1 MiB pieces
+    [InlineData(5_000_000_000L, 1L << 30, 8_192L, false)] // exactly 128 KiB: 1.8-2.2 GB/s, not reported
+    [InlineData(5_000_000_000L, 1L << 30, 16_384L, true)] // 64 KiB pieces: up to 2.5x slower
     [InlineData(500_000_000L, 500_000_000L, 60_000L, false)] // too small to matter
     [InlineData(5_000_000_000L, 16L << 20, 2_048L, false)] // too little scanned to judge
     public void FragmentedMeansLargeFileWithSmallPieces(long fileBytes, long scanned, long extents, bool fragmented)
@@ -138,6 +142,55 @@ public sealed class ModelFileFragmentationTests : IDisposable
         Assert.Contains("8 KiB", text, StringComparison.Ordinal);
         Assert.Contains("cp ", text, StringComparison.Ordinal);
         Assert.Equal(600_676L, result.EstimatedExtents);
+    }
+
+    [Fact]
+    public void NearlyFullVolumeSaysFreeSpaceFirst()
+    {
+        var full = new FileFragmentation("/models/m.gguf", 4_920_739_232L, 1L << 30, 131_072L)
+        {
+            VolumeFreeBytes = 20_000_000_000L,
+            VolumeTotalBytes = 245_000_000_000L,
+        };
+        Assert.True(full.IsVolumeNearlyFull);
+        string text = full.Describe();
+        Assert.Contains("nearly full (20.0 GB free)", text, StringComparison.Ordinal);
+        Assert.Contains("free disk space first", text, StringComparison.Ordinal);
+        Assert.Contains("cp ", text, StringComparison.Ordinal);
+
+        var roomy = full with { VolumeFreeBytes = 100_000_000_000L };
+        Assert.False(roomy.IsVolumeNearlyFull);
+        Assert.DoesNotContain("nearly full", roomy.Describe(), StringComparison.Ordinal);
+
+        // Room for less than two copies counts as full whatever the share; unknown free space never does.
+        Assert.True((roomy with { VolumeTotalBytes = 10_000_000_000_000L, VolumeFreeBytes = 9_000_000_000L }).IsVolumeNearlyFull);
+        Assert.False(new FileFragmentation("/models/m.gguf", 4_920_739_232L, 1L << 30, 131_072L).IsVolumeNearlyFull);
+    }
+
+    [Fact]
+    public void MeasureReportsTheVolume()
+    {
+        Assert.SkipUnless(ModelFileFragmentation.IsSupported, "extents are counted on macOS and Linux only");
+        var result = ModelFileFragmentation.Measure(Write("volume.bin", 4L << 20));
+        Assert.NotNull(result);
+        Assert.NotNull(result.VolumeFreeBytes);
+        Assert.InRange(result.VolumeTotalBytes ?? 0, result.VolumeFreeBytes.Value, long.MaxValue);
+    }
+
+    [Fact]
+    public void LoadCheckWarnsOncePerFile()
+    {
+        string? path = Environment.GetEnvironmentVariable("SHARPLIGHT_TEST_FRAGMENTED_FILE");
+        Assert.SkipWhen(string.IsNullOrEmpty(path) || !File.Exists(path), "SHARPLIGHT_TEST_FRAGMENTED_FILE names no file");
+        Assert.SkipUnless(ModelFileFragmentation.IsSupported, "extents are counted on macOS and Linux only");
+        var lines = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        for (int i = 0; i < 2; i++)
+        {
+            ModelFileFragmentation.StartCheck(path!, null, lines.Enqueue);
+            Thread.Sleep(TimeSpan.FromSeconds(2)); // the check runs in the background, ≤ 250 ms per file
+        }
+
+        Assert.Single(lines, l => l.Contains(Path.GetFullPath(path!), StringComparison.Ordinal));
     }
 
     /// <summary>A file known to be fragmented (on the Mac mini: ~/models/gguf/Llama-3.1-8B/Meta-Llama-3.1-8B-Instruct-Q4_K_M.gguf, #932).</summary>

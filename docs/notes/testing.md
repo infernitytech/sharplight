@@ -1,0 +1,27 @@
+# Test assets and GPU test setup
+
+Agent notes moved from CLAUDE.md (#1065). Tiny test-model artifacts, popularity sweeps (ModelSweep / ParitySweep), device selection in GPU tests, Vulkan.Tests memory. The test policy and the basics are in CLAUDE.md; asset layout in docs/handoff/README.md.
+Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks.md.
+
+- Tiny sparse-indexer / Kimi K3 / CogVLM test models (#268): artifact `models/tiny-sparse-indexer-cases.tar.gz` (extract into `~/models`):
+  `hf/` + `gguf/` of minimax-m3, glm5-next, deepseek-v32, glm-moe-dsa (dense and `-sparse`), hy-v4(-sparse), kimi-k3(-f32), kimi-k31(-shared)-f32,
+  cogvlm (+ mmproj). Regeneration commands and the recovered indexer seeds are in docs/model-support.md section 8.3.
+  Their GPU cases pass on an RTX 4090 (#299; which suite on Vulkan / CUDA: section 8.3), so a failure there is a regression.
+
+- Popularity sweeps (#24, docs/model-support.md sections 17, 19-21, 23, 33): rank with the Hub API, check with `bench/ModelSweep`
+  (`HF_PYTHON=<python with transformers>` for the HF tokenizer check, `SWEEP_IDS=1` prints ids), compare with `bench/ParitySweep`
+  + `tools/parity/`; verified models go into catalog/verified-models.json (`tools/catalog/Sharplight.CatalogTool resolve`, `docs`).
+  ModelSweep fetches the small files of every folder holding a safetensors file, so composite models (a TTS codec in `audio_tokenizer/`) build
+  their companion and report `ok <arch> (<kind>)`; a composite adapter's `ICompositeModelAdapter.DescribeMissingSources` gives the loader's error
+  when the companion is missing (#194). OmniVoice fine-tunes without `audio_tokenizer/` take k2-fsa/OmniVoice's from the HF cache or the
+  catalog companion; `SHARPLIGHT_OMNIVOICE` / `SHARPLIGHT_OMNIVOICE_REF` point `OmniVoiceTests` at another checkpoint and its references.
+
+- GPU tests: `SHARPLIGHT_VK_DEVICES=<i>[,<j>]` restricts the Vulkan provider to those device indices — set it to the
+  GPU(s) assigned to your session on multi-GPU machines.
+  Without it the bench tools (`bench/Shared/BenchDevices.cs`, device printed on stderr) and tests take discrete GPUs first (#404).
+  Vulkan on llvmpipe reports `DeviceKind.Cpu`, though it runs segments as device submissions: code that needs "is the native CPU
+  provider" must not test `Info.Kind` (the planner asks `IComputeDevice.PublishesCountsAtSegmentEnd`, tests the provider name; #373).
+
+- Sharplight.Vulkan.Tests in one process grows past 45-77 GB (#202, #430; `-maxThreads 4` hit a 45 GB cap, `-maxThreads 2` was at 65 GB after 10
+  minutes): run it in batches of classes (`-list classes`, then `-class A -class B ...`; ten batches stay under 45 GB), each under a cap that
+  protects the other agents: `systemd-run --user --scope -p MemoryMax=45G -p MemorySwapMax=0 dotnet <suite>.dll ...`.

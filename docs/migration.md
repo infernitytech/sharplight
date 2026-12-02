@@ -1,16 +1,20 @@
 # Breaking changes and migration
 
-Sharplight is on 0.x: a minor version (0.4, 0.5, ...) may break the API. Every break is listed here, per version, as old → new,
-with the packages that were renamed or removed and the defaults and behavior that changed. Patch versions (0.5.1, 0.5.2, ...) of a
-release branch never break the API.
+Sharplight is on 0.x: a minor version (0.6, 0.7, ...) may break the API. Every break is listed here, per version, as old → new,
+with the packages that were renamed or removed and the defaults and behavior that changed. Patch versions (0.6.1, 0.6.2, ...) of a
+release branch never break the API. Until 1.0 the API is being made final (#1062, [releasing.md](releasing.md#breaking-changes-until-10)):
+legacy overloads, compatibility shims and old option names are removed rather than kept, so a minor version can break more than
+usual, but every break is listed here. After 1.0 there are no breaks outside major versions.
 
 The lists come from an API diff of the packages (ApiCompat, see [How this list is kept](#how-this-list-is-kept)), not from memory:
 
 - **0.3 → 0.4**: the published `0.3.3` packages on nuget.org against a build of `release/v0.4`.
 - **0.4 → 0.5**: a build of `release/v0.4` against `release/v0.5`.
+- **0.5 → 0.6**: `main` (0.6) against `release/v0.5`; ApiCompat itself compares with the published 0.3.3.
 
-0.4 was cut but never published on nuget.org; the next published version after 0.3.3 is 0.5.0. Coming from 0.3.x, apply both
-sections.
+0.4 and 0.5 were cut but never published on nuget.org; the next published version after 0.3.3 is 0.6. Coming from 0.3.x, apply
+"0.3 → 0.4", "0.4 → 0.5" and "0.5 → 0.6" in that order (oldest first: a later section may change a member an earlier one
+introduced).
 
 Kinds of breaks:
 
@@ -23,6 +27,8 @@ Kinds of breaks:
 Report problems with an upgrade as a [GitHub issue](https://github.com/infernitytech/sharplight/issues/new?template=bug_report.yml).
 
 ## 0.5 → 0.6
+
+0.6 is the first published version since 0.3.3; 0.5 ("0.5" in the tables below) was never published.
 
 ### Changed behavior and defaults
 
@@ -59,11 +65,36 @@ constructors and object initializers compile unchanged; read through `.Span`, co
 | `VoiceTensor(string, int[] shape, byte[] data)`, `VoiceTensor.Shape` / `Data` and its `Deconstruct` | `IReadOnlyList<int>` / `ReadOnlyMemory<byte>` | source / binary |
 | `HistogramSnapshot(double[] upperBounds, long[] counts, …)`, `UpperBounds` / `Counts` and its `Deconstruct` | `IReadOnlyList<double>` / `IReadOnlyList<long>` (`.Count` instead of `.Length`) | source / binary |
 
+**Sharplight.Core: video chat input** (#964)
+
+| Old (0.5) | New (0.6) | Kind |
+|---|---|---|
+| `ImagePrompts.WithImages(GenerationRequest, IReadOnlyList<ImageInput>)` | `WithImages(GenerationRequest, IReadOnlyList<ImageInput>, IReadOnlyList<VideoInput>? videos = null, IReadOnlyList<int>? videoAudioRows = null)` (calls with two arguments compile unchanged) | binary |
+
+**Legacy and implementation details removed** (#1062, the 0.6 API review — docs/api-review-0.6.md)
+
+| Old (0.5) | New (0.6) | Kind |
+|---|---|---|
+| `VideoGenerationDefaults` 13-parameter constructor (the 0.3 shape) and its 13-value `Deconstruct` | object initializer on the init properties | source / binary |
+| `SharedWeightLease<T>.WaitFilled()` | `WaitFilled(CancellationToken)` (the token is optional) | binary |
+| `ModelStore.ResolveRoot(string?)` / `ModelStore.Resolve(string? commandLine)` | `ModelStore.Resolve(commandLine, settings, layout)` (returns a `ModelStoreResolution`; `.Root` is the folder) | source / binary |
+| `CompileOptions.MatrixPrecisionFromEnvironment()`, `CompileOptions.MatrixPrecisionOverride()`, `PlacementOptions.ReservePerSegmentOverride()` | read `new CompileOptions().MatrixPrecision` / `PlacementOptions` (they apply the environment override); internal | source / binary |
+| `TaskClientFactory<TClient>` | internal; register task clients with the `Add…` extensions | source / binary |
+| `DiffusionBatchDecoder`, `EngineMetrics`, `InferenceEngine.Metrics` | internal; use `InferenceEngine.GetMetrics()` (`EngineMetricsSnapshot`) | source / binary |
+| `LlmModel.MinDecoderStepRows`, `AutomaticMaxBatchTokens`, `AutomaticMinBatchTokens`, `DefaultKvCacheTokens`, `DefaultStateSnapshots`, `EstimateAudioFootprint`, `EstimateVisionFootprint`, `RecurrentStateBytesPerSlot` | internal sizing details; set `EngineOptions` / `ChatModelOptions` explicitly | source / binary |
+| `TimeSeriesGraphs`, `AudioCodecGraphs`, `MusicGenerationGraphs`, `SeparationGraphs`, `VoiceActivityGraphs`, `AudioGenerationGraphs`, `ReconstructionGraphs`, `TriplaneGraphs` | internal graph builders; use the task clients | source / binary |
+| `NormalDistribution` | internal | source / binary |
+| `FeedDigest`, `FeedClient.VerifyManifest` | internal; `FeedClient` verifies manifests itself | source / binary |
+| `UltralyticsAdapter` | internal; `AddUltralyticsImporter()` registers it | source / binary |
+
 Since 0.5 (not in a published version before): `TimeSeriesColumn.Values` (`ReadOnlyMemory<float>`), `SparseVector.Indices` / `Values`
 (`ReadOnlyMemory<int>` / `ReadOnlyMemory<float>`; the constructor still takes arrays), `EncodedMedia.Embeddings` (`ReadOnlyMemory<float>`)
 and `Sharplight.ImageCodecs.DecodedImage.Pixels` (`ReadOnlyMemory<byte>`) changed the same way.
 
 ## 0.4 → 0.5
+
+**0.5 (never published).** `release/v0.5` was cut (2026-12-02) but never published on nuget.org; its changes ship in 0.6.
+Apply this section when coming from 0.3.x or 0.4, before "0.5 → 0.6".
 
 ### Packages
 

@@ -214,7 +214,9 @@ the engine gains a kind, its card opens a page of its own, built from the shared
     over the original (atomic; permissions kept). It needs the file's size free on the volume, refuses a resident model (its file is mapped;
     the question offers *Unload*) or one being precompiled, and leaves the original untouched when cancelled or failing. The status line says
     what changed, e.g. the #932 Llama-3.1-8B Q4_K_M file on the Mac mini: 581,235 pieces of 8 KiB → 19 pieces in 10 s (`File.Copy`: 0 ms,
-    still 581,235). Tests: `FragmentationTests` (fake measurement through `IFragmentationProbe`).
+    still 581,235). Files count as fragmented below 128 KiB per piece on average (#1053; see docs/macos.md for the measurements). When the
+    volume is nearly full (`FileFragmentation.IsVolumeNearlyFull`), the notice says to free disk space before *Defragment (copy)*, since a copy
+    made then ends up in small pieces again. Tests: `FragmentationTests` (fake measurement through `IFragmentationProbe`).
 
 ![Discover](images/studio/studio-discover.png)
 
@@ -557,8 +559,11 @@ compilation-cache options), *Engine* (load defaults, residency, device features)
   differ slightly.
 
 - **Coding tools** (#1003): points command-line coding agents at a model in Studio, for first steps with local models without
-  editing their settings by hand. Pick the model (the loaded text generation models are offered; any id the server answers works,
-  e.g. a library model with on-demand loading), then *Use Studio* on a tool; the server is started when it is stopped. Connecting
+  editing their settings by hand. Pick the model from the dropdown (#1066): it offers only resident (loaded or
+  sleeping) text generation models whose chat template renders tools and that are loaded with a context of at least
+  32,768 tokens (`CodingTool.MinimumContextLength`; Claude Code's prompt alone is about 20,000 tokens). A note under it names the
+  loaded models it leaves out and why (no tool calls, context too short: reload with a longer context); a saved model that is not
+  resident is kept but not connected. Then *Use Studio* on a tool; the server is started when it is stopped. Connecting
   again (*Update*) applies a changed model, address or key. Start a new session of the tool afterwards.
 
   | Tool | File edited | What is set |
@@ -984,7 +989,7 @@ JPEG, WebP, BMP and GIF through the platform's decoders).
   object, right button or Ctrl-click excludes a region), or choose the *Box* tool and drag a box; every prompt re-runs only the cheap
   mask stage on the already encoded image. The best mask is overlaid in color and every candidate mask is listed with its score; the
   *Mask* option shows another candidate instead. *Clear prompt* starts over.
-- *Semantic segmentation* colors every pixel by class with a legend (background-removal models cut the subject out). For Mask2Former models the
+- *Semantic segmentation* colors every pixel by class with a legend (background-removal models cut the subject out). For Mask2Former and OneFormer models the
   *Output* option also offers *Instances* (objects with their masks and boxes, shown like a detection with the *Score threshold* slider) and
   *Panoptic* (every object and region its own segment, colored per segment with dark borders; the legend lists the segments by image share and score).
   Other models give classes only (a notice says so).
