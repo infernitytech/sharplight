@@ -14,6 +14,8 @@ namespace Sharplight.Llm.Serving;
 /// <c>&lt;|audio_start|&gt;</c> + <c>&lt;unk&gt;</c> × rows + <c>&lt;|audio_end|&gt;</c>. Gemma 4 unified (<c>gemma4ua</c>): the chat template's
 /// <c>&lt;|audio|&gt;</c> per audio part is the marker, the group <c>&lt;|audio&gt;</c> + <c>&lt;|audio|&gt;</c> × rows + <c>&lt;audio|&gt;</c>, and the rows
 /// stay causal on a decoder whose media rows are otherwise bidirectional (<see cref="CausalRows"/>; llama.cpp's <c>mtmd_decode_use_non_causal</c>).
+/// Qwen2.5-Omni: the template's <c>&lt;|audio_bos|&gt;&lt;|AUDIO|&gt;&lt;|audio_eos|&gt;</c> is the marker, the group <c>&lt;|audio_bos|&gt;</c> +
+/// <c>&lt;|AUDIO|&gt;</c> × rows + <c>&lt;|audio_eos|&gt;</c>, on the text positions of an M-RoPE prompt.
 /// The engine's decoder must take media rows (<see cref="M:Sharplight.Llm.LlmModel.CreateBatchDecoder(System.Int32,System.Nullable{System.Int32},System.Nullable{System.Int64},System.Nullable{System.Int32},System.Nullable{System.Int64},System.Int32,System.Nullable{System.Int32},System.Boolean,System.Nullable{System.Int32})"/> with media input).
 /// <see cref="WithAudio"/> and <see cref="Placeholder"/> are thread-safe (resampling and hashing run on the caller's thread); the engine alone calls
 /// <see cref="Encode"/>.

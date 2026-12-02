@@ -123,7 +123,7 @@ public class Qwen25OmniAudioChatTests
 
         double relRms = Math.Sqrt(err / norm);
         Console.Error.WriteLine($"Qwen2.5-Omni {(real ? "3B" : "tiny")} {name}: audio rows {audioMedia.Content.Rows}, relative RMS {relRms:G3}");
-        Assert.True(relRms < (real ? 2e-3 : 1e-4), $"audio rows relative RMS {relRms}");
+        Assert.True(relRms < (real ? 2e-4 : 1e-5), $"audio rows relative RMS {relRms}");
 
         // Greedy ids with each step's top-5 log-probabilities.
         var result = await engine.Submit(request with
@@ -159,6 +159,6 @@ public class Qwen25OmniAudioChatTests
         }
 
         Console.Error.WriteLine($"  top-5 log-probabilities: max |d| {worstLogprob:G3}");
-        Assert.True(worstLogprob < (real ? 0.15 : 2e-3), $"top-5 log-probabilities differ by up to {worstLogprob}");
+        Assert.True(worstLogprob < (real ? 0.05 : 2e-3), $"top-5 log-probabilities differ by up to {worstLogprob}");
     }
 }
