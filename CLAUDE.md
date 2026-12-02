@@ -681,6 +681,8 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   returns vec<T, 64> storage on current compilers (reinterpret its first two entries). On M5/M6 llama.cpp uses Metal 4 tensor ops: compare
   the simdgroup path with `GGML_METAL_TENSOR_DISABLE=1`. The Mac mini has llama.cpp b12774 in `~/src/llama.cpp-b12774/build/bin` and a
   `slangc` in `~/src/slang/bin` (`-target metal -entry fm -stage compute`); there is no offline `xcrun metal`, compile MSL at run time.
+  Rust (#695): rustup's stable toolchain is in `~/.cargo` on the Mac mini (`source ~/.cargo/env`; `samples/c-api/rust`). The osx-arm64 C API
+  package (`packaging/c-api/package.sh`) and `tools/c-api-check/run.sh` pass there as written (docs/c-api.md "Distribution", macOS).
 - Metal precompilation (#648, docs/macos.md "Precompiled kernels"): the code tier holds MSL (`kernel/<hash>`) and, when the portable stage ran on
   a Mac with Apple's Metal toolchain (`MetalToolchain`, `xcrun metal`), a metallib per kernel (`metallib/<hash>`, same set); loads then skip
   `newLibraryWithSource` (`MetalDevice.LibrariesFromMetallibs`). The archive is keyed on `MTLDevice.architecture` (GPU name before macOS 14) and
