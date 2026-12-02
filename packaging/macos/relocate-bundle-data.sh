@@ -7,8 +7,8 @@
 # from it fails `codesign --verify --deep --strict` ("code object is not signed at all ... In subcomponent: Contents/MacOS/<x>.dll").
 # Files in Contents/Resources are sealed by hash in _CodeSignature/CodeResources instead, and symlinks are sealed as symlinks; vpk
 # stores symlinks in the .nupkg as "<name>.__symlink" entries that the updater turns back into symlinks (Velopack does the same for
-# its own sq.version). The .NET apphost and the runtime load the managed assemblies through the symlinks; AppContext.BaseDirectory
-# stays Contents/MacOS.
+# its own sq.version). The .NET apphost and the runtime load the managed assemblies through the symlinks and resolve them to
+# Contents/Resources/app, so AppContext.BaseDirectory is Contents/Resources/app/ (hence the links back to the Mach-O files).
 #
 # Usage: relocate-bundle-data.sh <bundle.app>   (run it on the unsigned bundle of `vpk bundle`, before `vpk pack` signs it)
 set -euo pipefail
