@@ -1046,6 +1046,13 @@ notice and is skipped there (`SMOKE_CUDA=1` makes a missing GPU a failure, `0` s
 200 × 100 point PDF with a black rectangle at the expected size and pixels. It prints one line (`pdfium: ok, …` or `pdfium: FAILED, …`) and
 exits 0 or 1. The `Studio` workflow runs it on every runtime's publish output and packages (`packaging/smoke/studio-pdfium-check.sh`, see
 [releasing.md](releasing.md#studio-update-channels-and-cloudflare-r2)), the published-build smoke on the downloaded builds.
+Both report each `--pdf-check` line as a notice (titles `PDFium (<rid>)` / `Studio smoke (<rid>)`), and a command that ends the check script
+early as an error with its line: `bench/arm64/read_ci_results.py --workflow studio.yml --studio` reads them without a token.
+First main runs (#782, 46817805908 and 46820699211): win-x64, win-arm64 and osx-arm64 passed (the Windows GUI-subsystem exe's exit code
+is what bash sees); linux-x64 / linux-arm64 failed with exit 127 because the script ran the AppImage by its checkout-relative path from a
+scratch directory (fixed: the script makes its paths absolute). The vpk-packed osx-arm64 `.app` fails `codesign --verify --deep --strict`
+("code has no resources but signature indicates they must be present": no bundle seal without a signing identity), yet `libpdfium.dylib`
+loads and renders from inside it.
 
 ## CUDA and the provider per GPU
 
