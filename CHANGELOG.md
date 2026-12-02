@@ -11,6 +11,10 @@ lost device never looks like an answer, cancellable loads, plan-fit and precompi
 of 0.4. Details, numbers, breaking changes since 0.3.3 and known issues: [docs/release-notes/v0.5.md](docs/release-notes/v0.5.md); every
 break old → new: [docs/migration.md](docs/migration.md) ("0.3 → 0.4" and "0.4 → 0.5"). The entries below list the API changes since 0.4.
 
+Known Apple GPU families (#252): `MetalProvider` implements `IKnownDeviceCatalog` (`metal:apple7` = M1 .. `metal:apple10` = M5 / M6,
+  `KnownDeviceOptions.Driver` = macOS version), so `sharplight-convert precompile --profile metal:apple7` and Studio's *Precompile for other
+  devices…* build Metal code without an exported profile or a Mac; one set serves every Apple-silicon Mac (the families share one code tier).
+
 Stale artifacts and load statistics outside Core (#686): Studio's package inspector checks the stored artifact sets on this machine's
   devices (*Artifacts* → *Check on this machine*: used / stale with the differing keys / other device, what a load compiles) and prunes
   the stale ones (optionally compacting); hosting's model status has the loaded model's `LoadStatistics` (`HostedModelStatus.LoadStatistics`,

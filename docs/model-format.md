@@ -314,9 +314,12 @@ id, options, out profile)`. `KnownDeviceOptions` describes the target machine: `
 `cuDeviceGetName` reports it, compute capability, SM count, memory): the profile comes from the same code as a live device's
 (`CudaDeviceProperties.FromKnown` → `ToDeviceInfo` → `CudaCodeGenerator.CreateProfile`), so its PTX is what a live device of that model
 and driver asks for (see [cuda.md](cuda.md#two-stage-precompilation)). Vulkan does not: its code depends on what the installed driver
-reports (subgroup sizes, cooperative-matrix shapes), so its profiles are exported from real devices. In `sharplight-convert`:
-`profile --list` lists the known models, `profile --known cuda:rtx-4090 [--driver 13.2] [--optional-features library_gemm]` prints one,
-and `precompile --profile cuda:rtx-4090` compiles for one with the default target machine.
+reports (subgroup sizes, cooperative-matrix shapes), so its profiles are exported from real devices. The Metal provider implements it
+for the Apple-silicon GPU families (#252, `MetalKnownFamilies`: `apple7` = M1 .. `apple10` = M5 / M6; `Driver` = the target's macOS
+version, default 13.0): Metal code generation depends only on SIMD width 32, 32 KB of threadgroup memory and the feature set, which
+are the same on every family, so one `metal:apple7` set serves every Apple-silicon Mac (see [macos.md](macos.md#precompiled-kernels-648)).
+In `sharplight-convert`: `profile --list` lists the known models, `profile --known cuda:rtx-4090 [--driver 13.2] [--optional-features
+library_gemm]` prints one, and `precompile --profile cuda:rtx-4090` (or `metal:apple7`) compiles for one with the default target machine.
 
 Because the code tier matches on `target` only and entries are content addressed, a package may carry code for several profiles;
 a device uses whichever entries its own lowering asks for (e.g. `nvidia-no-matrix` code serves the RTX PRO 6000 when it runs with
