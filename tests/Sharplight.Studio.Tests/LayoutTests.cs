@@ -152,6 +152,20 @@ public sealed class LayoutTests
             await viewModel.Transcribe.Queue.Items.Single().Completion;
             await AssertLayoutAsync(window, "transcribe result", typeof(TranscribePage));
 
+            // Live mode (#960): the confirmed text and the greyed partial tail while the microphone runs.
+            viewModel.Transcribe.IsLiveMode = true;
+            viewModel.Transcribe.RunCommand.Execute(null);
+            await HeadlessApp.WaitForAsync(window, () => services.Audio.LastStream is not null && viewModel.Transcribe.IsListening);
+            services.Audio.LastStream!.Speak(1.5);
+            await HeadlessApp.WaitForAsync(window, () => viewModel.Transcribe.LivePartialText.Length > 0);
+            Assert.NotEqual("", viewModel.Transcribe.LivePartialText);
+            await AssertLayoutAsync(window, "transcribe live", typeof(TranscribePage));
+            viewModel.Transcribe.StopListeningCommand.Execute(null);
+            await viewModel.Transcribe.Queue.Items[1].Completion;
+            await HeadlessApp.WaitForAsync(window, () => !viewModel.Transcribe.IsLive);
+            Assert.True(viewModel.Transcribe.ShowsSegments);
+            viewModel.Transcribe.IsFileMode = true;
+
             viewModel.OpenKind(ModelKinds.SpeechSynthesis, tts);
             viewModel.Speak.InputText = "Ask not what your country can do for you.";
             viewModel.Speak.RunCommand.Execute(null);

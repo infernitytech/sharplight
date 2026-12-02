@@ -21,7 +21,9 @@ namespace Sharplight.Studio.ViewModels.Speech;
 /// <summary>
 /// The Transcribe page (kind <c>speech-recognition</c>): audio from a WAV file or the microphone goes to the chosen model's
 /// <see cref="ISpeechRecognizer"/>; the timestamped segments appear while the model decodes, and the transcript can be copied or
-/// exported as text, SubRip or WebVTT. Built from the shared inference blocks (picker, parameters, queue, history, outputs).
+/// exported as text, SubRip or WebVTT. <b>Live</b> mode streams the microphone through <see cref="ISpeechRecognizer.TranscribeLiveAsync"/>: the confirmed text
+/// grows as final updates arrive, the unconfirmed tail (partial updates) is shown after it, and stopping ends the input so the recognizer confirms the rest.
+/// Built from the shared inference blocks (picker, parameters, queue, history, outputs).
 /// </summary>
 internal sealed partial class TranscribePageViewModel : InferencePageViewModel
 {
@@ -42,6 +44,10 @@ internal sealed partial class TranscribePageViewModel : InferencePageViewModel
     private AudioBuffer? _audio;
     private IRecording? _recording;
     private TranscriptFile? _result;
+    private IAudioStream? _liveStream;
+
+    // Set on the UI thread by StopListening / Cancel, read by the live run (which may still be loading the model).
+    private volatile bool _inputEnded;
 
     /// <param name="services">The services.</param>
     /// <param name="navigator">Moves to the library and Discover.</param>
@@ -86,6 +92,51 @@ internal sealed partial class TranscribePageViewModel : InferencePageViewModel
     /// <summary>The page is transcribing (a run is queued or running).</summary>
     public bool IsTranscribing => Queue.IsBusy;
 
+    /// <summary>Live mode (the microphone, transcribed while it runs) is chosen; otherwise File mode (a file or a recording, transcribed whole).</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsFileMode), nameof(RunHint), nameof(RunText))]
+    public partial bool IsLiveMode { get; set; }
+
+    /// <summary>File mode is chosen.</summary>
+    public bool IsFileMode
+    {
+        get => !IsLiveMode;
+        set => IsLiveMode = !value;
+    }
+
+    partial void OnIsLiveModeChanged(bool value) => OnInputChanged();
+
+    /// <summary>A live transcription is running (from the model's load until the last confirmed text after the microphone closed).</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsListening), nameof(ShowsSegments), nameof(ShowsPlaceholder))]
+    public partial bool IsLive { get; private set; }
+
+    /// <summary>The microphone of the live transcription is open (the Stop button).</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsListening))]
+    public partial bool IsMicrophoneOpen { get; private set; }
+
+    /// <summary>The live transcription listens to the microphone now.</summary>
+    public bool IsListening => IsLive && IsMicrophoneOpen;
+
+    /// <summary>The confirmed text of the live transcription (final updates, never changes again).</summary>
+    [ObservableProperty]
+    public partial string LiveConfirmedText { get; private set; } = "";
+
+    /// <summary>The unconfirmed tail of the live transcription (the latest partial update), shown greyed after <see cref="LiveConfirmedText"/>.</summary>
+    [ObservableProperty]
+    public partial string LivePartialText { get; private set; } = "";
+
+    /// <summary>Where the live transcription stands: audio heard and the latency of the last update (audio received less the end of its text).</summary>
+    [ObservableProperty]
+    public partial string LiveStatus { get; private set; } = "";
+
+    /// <summary>The segment list is shown (a finished result, not a live transcription in progress).</summary>
+    public bool ShowsSegments => HasResult && !IsLive;
+
+    /// <summary>The empty-result placeholder is shown.</summary>
+    public bool ShowsPlaceholder => !HasResult && !IsLive;
+
     /// <summary>The segments of the result, in order.</summary>
     public ObservableCollection<TranscriptSegmentViewModel> Segments { get; } = [];
 
@@ -100,7 +151,7 @@ internal sealed partial class TranscribePageViewModel : InferencePageViewModel
 
     /// <summary>The result's whole text.</summary>
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(HasResult))]
+    [NotifyPropertyChangedFor(nameof(HasResult), nameof(ShowsSegments), nameof(ShowsPlaceholder))]
     public partial string TranscriptText { get; set; } = "";
 
     /// <summary>The language of the result, or empty.</summary>
@@ -127,7 +178,13 @@ internal sealed partial class TranscribePageViewModel : InferencePageViewModel
     public string RecordText => IsRecording ? "Stop recording" : "Record";
 
     /// <summary>Why <see cref="RunCommand"/> cannot run, for the hint under the button; empty when it can.</summary>
-    public string RunHint => !HasModel ? "Load a speech-to-text model first." : !HasAudio ? "Choose or record audio first." : "";
+    public string RunHint => !HasModel ? "Load a speech-to-text model first."
+        : IsLiveMode && !CanRecord ? RecordHint
+        : !IsLiveMode && !HasAudio ? "Choose or record audio first."
+        : "";
+
+    /// <summary>The text of the run button.</summary>
+    public string RunText => IsLiveMode ? "Start listening" : "Transcribe";
 
     /// <summary>
     /// Takes <paramref name="path"/> as the input: decodes the file (WAV, FLAC, MP3, Ogg Vorbis or Ogg Opus) and shows its length.
@@ -185,6 +242,8 @@ internal sealed partial class TranscribePageViewModel : InferencePageViewModel
         Panel.Apply(record.Options);
         Show(file);
         ResultSummary = string.Join(" · ", record.Metadata.Select(pair => $"{pair.Key}: {pair.Value}"));
+        LiveConfirmedText = "";
+        LivePartialText = "";
         if (record.Input.TryGetValue("file", out var name))
         {
             AudioPath = name;
@@ -198,7 +257,7 @@ internal sealed partial class TranscribePageViewModel : InferencePageViewModel
         RunCommand.NotifyCanExecuteChanged();
     }
 
-    private bool CanRun() => HasModel && HasAudio && !IsRecording;
+    private bool CanRun() => HasModel && !IsRecording && (IsLiveMode ? CanRecord && !Queue.IsBusy : HasAudio);
 
     /// <summary>Opens the file picker for the input audio.</summary>
     [RelayCommand]
@@ -249,16 +308,37 @@ internal sealed partial class TranscribePageViewModel : InferencePageViewModel
 
     private string RecordingPath => Path.Combine(Services.Pages.DirectoryFor("transcribe"), "recordings", "recording.wav");
 
-    /// <summary>Transcribes the input with the chosen model and the current parameters.</summary>
+    /// <summary>File mode: transcribes the input with the chosen model and the current parameters. Live mode: starts transcribing the microphone.</summary>
     [RelayCommand(CanExecute = nameof(CanRun))]
     private void Run()
     {
         var model = SelectedModel!;
-        var audio = _audio!;
         var options = Panel.Options;
         var values = Panel.Snapshot();
-        string name = Path.GetFileName(AudioPath);
         Panel.Persist();
+        Player.Stop();
+        if (IsLiveMode)
+        {
+            ClearResult();
+            IsLive = true;
+            _inputEnded = false;
+            LiveStatus = "Loading the model…";
+            Queue.Enqueue("Live transcription", model.Id, context => TranscribeLiveAsync(model, options, values, context));
+            OnPropertyChanged(nameof(IsTranscribing));
+            RunCommand.NotifyCanExecuteChanged();
+            return;
+        }
+
+        var audio = _audio!;
+        string name = Path.GetFileName(AudioPath);
+        ClearResult();
+        Queue.Enqueue(name, model.Id, context => TranscribeAsync(model, audio, options, values, name, context));
+        OnPropertyChanged(nameof(IsTranscribing));
+        RunCommand.NotifyCanExecuteChanged();
+    }
+
+    private void ClearResult()
+    {
         Notice = "";
         Segments.Clear();
         SpeakerLabels.Clear();
@@ -266,11 +346,148 @@ internal sealed partial class TranscribePageViewModel : InferencePageViewModel
         TranscriptText = "";
         ResultLanguage = "";
         ResultSummary = "";
+        LiveConfirmedText = "";
+        LivePartialText = "";
+        LiveStatus = "";
         _result = null;
-        Queue.Enqueue(name, model.Id, context => TranscribeAsync(model, audio, options, values, name, context));
-        OnPropertyChanged(nameof(IsTranscribing));
-        RunCommand.NotifyCanExecuteChanged();
     }
+
+    /// <summary>Ends the input of the live transcription: the microphone closes, and the recognizer confirms the rest of the text and finishes.</summary>
+    [RelayCommand]
+    private void StopListening()
+    {
+        _inputEnded = true;
+        _liveStream?.Stop();
+        IsMicrophoneOpen = false;
+        if (IsLive)
+        {
+            LiveStatus = "Finishing the transcript…";
+        }
+    }
+
+    private async Task TranscribeLiveAsync(ILoadedModel model, SpeechRecognitionOptions options, Dictionary<string, string> values, RunContext context)
+    {
+        var watch = new Stopwatch();
+        var segments = new List<TranscriptSegmentRecord>();
+        var confirmed = new System.Text.StringBuilder();
+        string? language = options.Language;
+        RunOutcome outcome = RunOutcome.Completed;
+        string? error = null;
+        double heard = 0;
+        var latencies = new List<double>();
+        try
+        {
+            context.Report(null, "Loading the model");
+            using var lease = await model.AcquireClientAsync<ISpeechRecognizer>(context.CancellationToken).ConfigureAwait(false);
+            using var stream = Services.Recorder.StartStream(lease.Client.SampleRate);
+            _liveStream = stream;
+            if (_inputEnded)
+            {
+                // Stopped while the model was loading.
+                stream.Stop();
+            }
+
+            watch.Start();
+            Services.Dispatcher.Post(() =>
+            {
+                IsMicrophoneOpen = !_inputEnded;
+                LiveStatus = "Listening — start talking.";
+            });
+            context.Report(null, "Listening");
+            try
+            {
+                await foreach (var update in lease.Client.TranscribeLiveAsync(stream.Buffers, options, context.CancellationToken).ConfigureAwait(false))
+                {
+                    heard = Math.Max(heard, update.Received.TotalSeconds);
+                    double latency = Math.Max(0, (update.Received - update.End).TotalSeconds);
+                    if (update.Text.Length > 0)
+                    {
+                        latencies.Add(latency);
+                    }
+
+                    language ??= update.Language;
+                    string partial = "";
+                    if (update.Kind == SpeechRecognitionUpdateKind.Final)
+                    {
+                        if (update.Text.Length > 0)
+                        {
+                            confirmed.Append(confirmed.Length == 0 ? update.Text.TrimStart() : update.Text);
+                            segments.Add(new TranscriptSegmentRecord(update.Start.TotalSeconds, update.End.TotalSeconds, update.Text, null,
+                                update.Words.Count == 0 ? null : [.. update.Words.Select(w => new TranscriptWordRecord(w.Text, w.Start.TotalSeconds, w.End.TotalSeconds))]));
+                        }
+                    }
+                    else
+                    {
+                        partial = confirmed.Length == 0 ? update.Text.TrimStart() : update.Text;
+                    }
+
+                    string text = confirmed.ToString();
+                    bool final = update.Kind == SpeechRecognitionUpdateKind.Final;
+                    string status = LiveStatusText(heard, latency, !_inputEnded);
+                    Services.Dispatcher.Post(() =>
+                    {
+                        LiveConfirmedText = text;
+                        LivePartialText = final ? "" : partial;
+
+                        LiveStatus = status;
+                    });
+                    context.Report(null, $"{heard:0.0} s heard");
+                }
+            }
+            finally
+            {
+                _liveStream = null;
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            outcome = RunOutcome.Cancelled;
+        }
+        catch (Exception failure) when (failure is not OutOfMemoryException)
+        {
+            outcome = RunOutcome.Failed;
+            error = failure.GetBaseException().Message;
+        }
+
+        double seconds = watch.Elapsed.TotalSeconds;
+        var file = new TranscriptFile { Segments = segments, Language = language, DurationSeconds = heard };
+        file.Text = file.ToText();
+        var metadata = new Dictionary<string, string>
+        {
+            ["mode"] = "live",
+            ["audio"] = AudioFormat.Length(TimeSpan.FromSeconds(heard)),
+        };
+        if (latencies.Count > 0)
+        {
+            metadata["latency"] = $"{latencies.Average():0.00} s average, {latencies.Max():0.00} s worst";
+        }
+
+        if (language is not null)
+        {
+            metadata["language"] = language;
+        }
+
+        Services.Dispatcher.Post(() =>
+        {
+            IsLive = false;
+            IsMicrophoneOpen = false;
+            LiveStatus = "";
+            LivePartialText = "";
+            LiveConfirmedText = file.Text;
+            if (outcome == RunOutcome.Completed)
+            {
+                Show(file);
+                ResultSummary = string.Join(" · ", metadata.Select(pair => $"{pair.Key}: {pair.Value}"));
+            }
+
+            RunCommand.NotifyCanExecuteChanged();
+        });
+        Store(model, "Live transcription", new Dictionary<string, string> { ["mode"] = "live" }, values, metadata, file, outcome, error, seconds, context);
+    }
+
+    // "Listening · 12.4 s heard · latency 0.8 s": latency is the audio received when the update was made less the end of its text.
+    internal static string LiveStatusText(double heard, double latency, bool listening)
+        => $"{(listening ? "Listening" : "Finishing")} · {heard:0.0} s heard · latency {latency:0.0} s";
 
     private async Task TranscribeAsync(ILoadedModel model, AudioBuffer audio, SpeechRecognitionOptions options, Dictionary<string, string> values, string name, RunContext context)
     {
@@ -328,15 +545,21 @@ internal sealed partial class TranscribePageViewModel : InferencePageViewModel
             });
         }
 
-        var record2 = new RunRecord
+        Store(model, name, new Dictionary<string, string> { ["file"] = name }, values, metadata, file, outcome, error, seconds, context);
+    }
+
+    private void Store(ILoadedModel model, string title, Dictionary<string, string> input, Dictionary<string, string> values, Dictionary<string, string> metadata,
+        TranscriptFile file, RunOutcome outcome, string? error, double seconds, RunContext context)
+    {
+        var record = new RunRecord
         {
             Id = PageArchive.NewId(),
-            Title = name,
+            Title = title,
             Model = model.Id,
             Outcome = outcome,
             Seconds = seconds,
             Error = error,
-            Input = new Dictionary<string, string> { ["file"] = name },
+            Input = input,
             Options = values,
             Metadata = metadata,
             Preview = file.Text.Length > 240 ? file.Text[..240] + "…" : file.Text,
@@ -351,7 +574,7 @@ internal sealed partial class TranscribePageViewModel : InferencePageViewModel
         };
         if (outcome != RunOutcome.Cancelled)
         {
-            Archived(record2, files);
+            Archived(record, files);
         }
 
         if (outcome == RunOutcome.Cancelled)
@@ -425,9 +648,14 @@ internal sealed partial class TranscribePageViewModel : InferencePageViewModel
         await Exporter.SaveTextAsync(Services.Platform, "Export transcript", $"{(stem.Length == 0 ? "transcript" : stem)}.{format}", text);
     }
 
-    /// <summary>Cancels the queued and running transcriptions.</summary>
+    /// <summary>Cancels the queued and running transcriptions (a live one closes the microphone).</summary>
     [RelayCommand]
-    private void Cancel() => Queue.CancelAll();
+    private void Cancel()
+    {
+        _inputEnded = true;
+        Queue.CancelAll();
+        _liveStream?.Stop();
+    }
 
     private static ParameterPanelViewModel<SpeechRecognitionOptions> CreateParameters(StudioServices services)
     {
@@ -442,6 +670,7 @@ internal sealed partial class TranscribePageViewModel : InferencePageViewModel
             new BoolParameterViewModel("condition", "Condition on previous text", "Prompt each 30 s window with the text so far (long recordings)."),
             new BoolParameterViewModel("fallback", "Retry failed windows", "Decode a window again at rising temperatures when its text repeats itself or is unlikely (Whisper)."),
             new TextParameterViewModel("prompt", "Prompt", "Names and terms that should be spelled right.", "Optional initial prompt"),
+            new NumberParameterViewModel("interval", "Live update interval (s)", "Live mode: how much new audio triggers the next update. Shorter shows text sooner; models that re-decode (Whisper) then run more passes.", 0.25, 5, 0.25, 1),
         ];
         ParameterPreset[] presets =
         [
@@ -464,6 +693,7 @@ internal sealed partial class TranscribePageViewModel : InferencePageViewModel
             BeamSize = panel.GetInt("beam"),
             ConditionOnPreviousText = panel.GetBool("condition"),
             Prompt = panel.GetText("prompt") is { Length: > 0 } prompt ? prompt : null,
+            Live = new LiveTranscriptionOptions { UpdateInterval = TimeSpan.FromSeconds(Math.Max(0.05, panel.GetNumber("interval"))) },
         }, presets);
     }
 }
