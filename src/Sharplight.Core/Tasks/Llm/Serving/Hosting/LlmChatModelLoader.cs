@@ -50,7 +50,7 @@ public sealed class LlmChatModelLoader(ModelLoader loader, string name, string p
     /// <summary>
     /// Compiles what <see cref="Prepare"/> and its <see cref="IPreparedModel.Load(long?, CancellationToken)"/> compile (the batch decoders of
     /// every lane, the draft head, the vision encoder) on the devices of the load options, without starting an engine, and releases it all:
-    /// with <see cref="TaskLoadOptions.Artifacts"/> that record into an artifact store, a later load finds every kernel there. Meant for
+    /// with <see cref="Sharplight.Tasks.TaskLoadOptions.Artifacts"/> that record into an artifact store, a later load finds every kernel there. Meant for
     /// compile-only devices (no weights are uploaded); on other devices the weights are uploaded and released again.
     /// </summary>
     /// <param name="cancellationToken">Cancels between and during the compilations.</param>

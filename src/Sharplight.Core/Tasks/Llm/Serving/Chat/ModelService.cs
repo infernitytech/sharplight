@@ -64,7 +64,7 @@ public sealed class ModelService
     /// <param name="chatTemplate">The model's Jinja chat template (<see cref="LlmModel.ChatTemplate"/>); <see cref="ModelServiceOptions.ChatTemplate"/> overrides it.</param>
     /// <param name="options">Name and defaults; library defaults when null.</param>
     /// <param name="images">
-    /// Image prompts for a model whose engine takes media rows (<see cref="LlmModel.CreateBatchDecoder"/> with media input); null rejects image
+    /// Image prompts for a model whose engine takes media rows (<see cref="M:Sharplight.Llm.LlmModel.CreateBatchDecoder(System.Int32,System.Nullable{System.Int32},System.Nullable{System.Int64},System.Nullable{System.Int32},System.Nullable{System.Int64},System.Int32,System.Nullable{System.Int32},System.Boolean,System.Nullable{System.Int32})"/> with media input); null rejects image
     /// parts. The caller keeps ownership.
     /// </param>
     public ModelService(InferenceEngine engine, string? chatTemplate, ModelServiceOptions? options = null, ImagePrompts? images = null)

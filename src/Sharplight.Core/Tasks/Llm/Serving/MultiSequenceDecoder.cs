@@ -18,7 +18,7 @@ namespace Sharplight.Llm.Serving;
 /// Recurrent models compiled with rollback rows (<see cref="MaxSpeculativeRows"/>): a <see cref="SequenceInput.Speculative"/>
 /// input leaves the slot's recurrent state at its start and records its rows (see <see cref="RecurrentRollback"/>);
 /// <see cref="Truncate"/> then keeps any prefix of it, and the slot's next step replays the kept rows before its own.
-/// Create with <see cref="LlmModel.CreateBatchDecoder"/>. Not thread-safe.
+/// Create with <see cref="M:Sharplight.Llm.LlmModel.CreateBatchDecoder(System.Int32,System.Nullable{System.Int32},System.Nullable{System.Int64},System.Nullable{System.Int32},System.Nullable{System.Int64},System.Int32,System.Nullable{System.Int32},System.Boolean,System.Nullable{System.Int32})"/>. Not thread-safe.
 /// </summary>
 public sealed class MultiSequenceDecoder : IBatchDecoder, IDeviceSamplingDecoder
 {

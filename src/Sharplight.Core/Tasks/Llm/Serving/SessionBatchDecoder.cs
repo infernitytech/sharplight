@@ -7,7 +7,7 @@ namespace Sharplight.Llm.Serving;
 /// <summary>
 /// Single-slot <see cref="IBatchDecoder"/> over an <see cref="InferenceSession"/>: inputs of a step run one after another, and
 /// a context can only be reset, not truncated, so prefix reuse is limited to whole-context matches. The fallback of
-/// <see cref="LlmModel.CreateBatchDecoder"/> for models whose graph has no multi-sequence form and for encoder-decoder models (the
+/// <see cref="M:Sharplight.Llm.LlmModel.CreateBatchDecoder(System.Int32,System.Nullable{System.Int32},System.Nullable{System.Int64},System.Nullable{System.Int32},System.Nullable{System.Int64},System.Int32,System.Nullable{System.Int32},System.Boolean,System.Nullable{System.Int32})"/> for models whose graph has no multi-sequence form and for encoder-decoder models (the
 /// prompt chunks of a new context are collected and encoded together; such contexts are never reused as prefixes). Not thread-safe.
 /// </summary>
 /// <param name="session">The session that holds the single context.</param>

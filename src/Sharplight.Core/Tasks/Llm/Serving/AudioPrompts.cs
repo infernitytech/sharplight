@@ -10,7 +10,7 @@ namespace Sharplight.Llm.Serving;
 /// Audio prompts for the <see cref="InferenceEngine"/> (MiniCPM-o's chat audio input, <see cref="LlmModel.CreateAudioPrompts"/>): expands each recording's
 /// marker in a tokenized prompt into openbmb's placeholder layout, <c>&lt;|audio_start|&gt;</c> + <c>&lt;unk&gt;</c> × rows + <c>&lt;|audio_end|&gt;</c>, with
 /// the rows as <see cref="GenerationRequest.PromptMedia"/> that the engine encodes with this object's audio tower right before the prompt chunk that needs
-/// them. The engine's decoder must take media rows (<see cref="LlmModel.CreateBatchDecoder"/> with media input). <see cref="WithAudio"/> and
+/// them. The engine's decoder must take media rows (<see cref="M:Sharplight.Llm.LlmModel.CreateBatchDecoder(System.Int32,System.Nullable{System.Int32},System.Nullable{System.Int64},System.Nullable{System.Int32},System.Nullable{System.Int64},System.Int32,System.Nullable{System.Int32},System.Boolean,System.Nullable{System.Int32})"/> with media input). <see cref="WithAudio"/> and
 /// <see cref="Placeholder"/> are thread-safe (resampling and hashing run on the caller's thread); the engine alone calls <see cref="Encode"/>.
 /// </summary>
 /// <remarks>

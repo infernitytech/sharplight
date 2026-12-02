@@ -17,7 +17,7 @@ namespace Sharplight.Llm;
 /// vision encoder is created from it. From a model you create
 /// <list type="bullet">
 /// <item><description>an <see cref="InferenceSession"/> plus a <see cref="Generator"/> for simple single-sequence generation,</description></item>
-/// <item><description>a batch decoder (<see cref="CreateBatchDecoder"/>) for the continuous-batching <see cref="Serving.InferenceEngine"/>,</description></item>
+/// <item><description>a batch decoder (<see cref="M:Sharplight.Llm.LlmModel.CreateBatchDecoder(System.Int32,System.Nullable{System.Int32},System.Nullable{System.Int64},System.Nullable{System.Int32},System.Nullable{System.Int64},System.Int32,System.Nullable{System.Int32},System.Boolean,System.Nullable{System.Int32})"/>) for the continuous-batching <see cref="Serving.InferenceEngine"/>,</description></item>
 /// <item><description>a <see cref="VisionEncoder"/> (<see cref="CreateVisionEncoder"/>) for image prompts.</description></item>
 /// </list>
 /// The model owns the weight memory: dispose it after everything created from it has been disposed. Creating sessions and
@@ -221,7 +221,7 @@ public sealed class LlmModel : IDisposable
 
     /// <summary>
     /// Loads a model of which only the start of the file(s) may be there (a partial download),
-    /// to size it, as far as its importer supports that (<see cref="IModelImporter.OpenHeader"/>): <see cref="EstimateFootprint"/> gives what it gives for the complete file. Reading weights that are not there fails, so a
+    /// to size it, as far as its importer supports that (<see cref="IModelImporter.OpenHeader"/>): <see cref="M:Sharplight.Llm.LlmModel.EstimateFootprint(System.Int32,System.Nullable{System.Int32},System.Nullable{System.Int64},System.Int32,System.Boolean,System.Nullable{System.Int32},System.Nullable{System.Int32},System.Boolean,System.Nullable{System.Int32})"/> gives what it gives for the complete file. Reading weights that are not there fails, so a
     /// session or decoder can be created only when the files are complete.
     /// </summary>
     /// <param name="loader">The model loader (from the service container).</param>
@@ -530,7 +530,7 @@ public sealed class LlmModel : IDisposable
     public const int MinDecoderStepRows = 128;
 
     /// <summary>
-    /// Rows per step and paged cache rows of a multi-sequence decoder (<see cref="CreateBatchDecoder"/>): <see cref="BatchTokens"/> and
+    /// Rows per step and paged cache rows of a multi-sequence decoder (<see cref="M:Sharplight.Llm.LlmModel.CreateBatchDecoder(System.Int32,System.Nullable{System.Int32},System.Nullable{System.Int64},System.Nullable{System.Int32},System.Nullable{System.Int64},System.Int32,System.Nullable{System.Int32},System.Boolean,System.Nullable{System.Int32})"/>): <see cref="BatchTokens"/> and
     /// <paramref name="paged"/>, or, when the decoder would not fit the devices with them and there is no fallback device to place layers on,
     /// a default-sized pool (<paramref name="shrinkPool"/>) shrunk to what fits (at least one full context and a block per slot, as the hosting
     /// loader shrinks it), and where even that does not fit, the largest halving of the rows (at least <see cref="MinDecoderStepRows"/>, the slots'
@@ -607,7 +607,7 @@ public sealed class LlmModel : IDisposable
     }
 
     /// <summary>
-    /// The paged KV cache size <see cref="CreateBatchDecoder"/> uses when none is given: <paramref name="slots"/> full contexts (the
+    /// The paged KV cache size <see cref="M:Sharplight.Llm.LlmModel.CreateBatchDecoder(System.Int32,System.Nullable{System.Int32},System.Nullable{System.Int64},System.Nullable{System.Int32},System.Nullable{System.Int64},System.Int32,System.Nullable{System.Int32},System.Boolean,System.Nullable{System.Int32})"/> uses when none is given: <paramref name="slots"/> full contexts (the
     /// memory a contiguous cache reserves), or 0 (contiguous) for a single slot without speculation, which is served by a
     /// single-sequence session, or when <see cref="DeviceFeatures.PagedKv"/> is disabled for the load or the process.
     /// </summary>
@@ -726,7 +726,7 @@ public sealed class LlmModel : IDisposable
     /// <summary>
     /// Compiles the model's multi-token-prediction head (<see cref="WellKnown.DraftGraph"/>) into a speculator for an
     /// <see cref="Serving.InferenceEngine"/> (<see cref="Serving.EngineOptions.Speculator"/>) over a decoder from
-    /// <see cref="CreateBatchDecoder"/> with the same <paramref name="slots"/>, context and <paramref name="draftTokens"/>. The head
+    /// <see cref="M:Sharplight.Llm.LlmModel.CreateBatchDecoder(System.Int32,System.Nullable{System.Int32},System.Nullable{System.Int64},System.Nullable{System.Int32},System.Nullable{System.Int64},System.Int32,System.Nullable{System.Int32},System.Boolean,System.Nullable{System.Int32})"/> with the same <paramref name="slots"/>, context and <paramref name="draftTokens"/>. The head
     /// has its own KV cache (one attention layer per MTP layer); its embedding and LM head are the decoder's buffers on devices that
     /// share weights (<see cref="SharedWeights"/>). The speculator is a <see cref="Serving.Speculative.MtpSpeculator"/>, or for a block
     /// drafter (<see cref="WellKnown.DraftBlockSize"/>, DFlash) a <see cref="Serving.Speculative.BlockDraftSpeculator"/> that drafts
@@ -737,7 +737,7 @@ public sealed class LlmModel : IDisposable
     /// <param name="contextLength">Context per sequence (default <see cref="TaskLoadOptions.ContextLength"/>).</param>
     /// <param name="kvCacheTokens">The target decoder's paged KV cache size (null: <see cref="DefaultKvCacheTokens"/>; 0: contiguous).</param>
     /// <param name="mediaInput">
-    /// The target decoder takes media rows (<see cref="CreateBatchDecoder"/> with media input): the head is compiled from
+    /// The target decoder takes media rows (<see cref="M:Sharplight.Llm.LlmModel.CreateBatchDecoder(System.Int32,System.Nullable{System.Int32},System.Nullable{System.Int64},System.Nullable{System.Int32},System.Nullable{System.Int64},System.Int32,System.Nullable{System.Int32},System.Boolean,System.Nullable{System.Int32})"/> with media input): the head is compiled from
     /// <see cref="WellKnown.DraftMultimodalGraph"/> where the model has it, so rows before an image or audio row see that row's embedding.
     /// </param>
     /// <exception cref="NotSupportedException">The model has no draft head.</exception>
@@ -1008,20 +1008,20 @@ public sealed class LlmModel : IDisposable
     /// </summary>
     /// <param name="slots">Concurrent sequences.</param>
     /// <param name="contextLength">Context per sequence (default <see cref="TaskLoadOptions.ContextLength"/>).</param>
-    /// <param name="kvCacheTokens">Paged KV cache of this many tokens shared by the slots (see <see cref="CreateBatchDecoder"/>; null: the default, 0: contiguous).</param>
-    /// <param name="stateSnapshots">Recurrent-state snapshots of a paged cache (see <see cref="CreateBatchDecoder"/>; null: the default).</param>
+    /// <param name="kvCacheTokens">Paged KV cache of this many tokens shared by the slots (see <see cref="M:Sharplight.Llm.LlmModel.CreateBatchDecoder(System.Int32,System.Nullable{System.Int32},System.Nullable{System.Int64},System.Nullable{System.Int32},System.Nullable{System.Int64},System.Int32,System.Nullable{System.Int32},System.Boolean,System.Nullable{System.Int32})"/>; null: the default, 0: contiguous).</param>
+    /// <param name="stateSnapshots">Recurrent-state snapshots of a paged cache (see <see cref="M:Sharplight.Llm.LlmModel.CreateBatchDecoder(System.Int32,System.Nullable{System.Int32},System.Nullable{System.Int64},System.Nullable{System.Int32},System.Nullable{System.Int64},System.Int32,System.Nullable{System.Int32},System.Boolean,System.Nullable{System.Int32})"/>; null: the default).</param>
     /// <param name="draftTokens">
-    /// Speculative decoding (as <see cref="CreateBatchDecoder"/>'s <c>draftTokens</c>): adds the rollback record states of the
+    /// Speculative decoding (as <see cref="M:Sharplight.Llm.LlmModel.CreateBatchDecoder(System.Int32,System.Nullable{System.Int32},System.Nullable{System.Int64},System.Nullable{System.Int32},System.Nullable{System.Int64},System.Int32,System.Nullable{System.Int32},System.Boolean,System.Nullable{System.Int32})"/>'s <c>draftTokens</c>): adds the rollback record states of the
     /// recurrent ops (<see cref="Graph.RecurrentRollback.RecordStateBytes"/>) and sizes the logits rows for verification.
     /// </param>
     /// <param name="draftHead">Also count the MTP draft head (<see cref="CreateMtpSpeculator"/>): its own weights (the ones it shares
     /// with the decoder are counted once), its KV cache and activations.</param>
     /// <param name="maxLogitsRows">Logits rows per step (default <paramref name="slots"/> · (<paramref name="draftTokens"/> + 1)).</param>
     /// <param name="mediaInput">
-    /// Served with image input (<see cref="CreateBatchDecoder"/>'s <c>mediaInput</c>): the multimodal decode graph's activations plus the vision
+    /// Served with image input (<see cref="M:Sharplight.Llm.LlmModel.CreateBatchDecoder(System.Int32,System.Nullable{System.Int32},System.Nullable{System.Int64},System.Nullable{System.Int32},System.Nullable{System.Int64},System.Int32,System.Nullable{System.Int32},System.Boolean,System.Nullable{System.Int32})"/>'s <c>mediaInput</c>): the multimodal decode graph's activations plus the vision
     /// encoder (<see cref="EstimateVisionFootprint"/>).
     /// </param>
-    /// <param name="windowSlots">Slots the window-sized caches' pool is sized for (see <see cref="CreateBatchDecoder"/>; null: all).</param>
+    /// <param name="windowSlots">Slots the window-sized caches' pool is sized for (see <see cref="M:Sharplight.Llm.LlmModel.CreateBatchDecoder(System.Int32,System.Nullable{System.Int32},System.Nullable{System.Int64},System.Nullable{System.Int32},System.Nullable{System.Int64},System.Int32,System.Nullable{System.Int32},System.Boolean,System.Nullable{System.Int32})"/>; null: all).</param>
     public ModelFootprint EstimateFootprint(int slots = 1, int? contextLength = null, long? kvCacheTokens = null, int draftTokens = 0, bool draftHead = false,
         int? maxLogitsRows = null, int? stateSnapshots = null, bool mediaInput = false, int? windowSlots = null)
         => EstimateFootprint(slots, contextLength, kvCacheTokens, draftTokens, draftHead, maxLogitsRows, stateSnapshots, mediaInput, windowSlots, singleSlotSession: true);
@@ -1114,7 +1114,7 @@ public sealed class LlmModel : IDisposable
 
     /// <summary>
     /// Device memory of a single-sequence session (<see cref="CreateSession(string, long?)"/>) over the decode graph <paramref name="decode"/>,
-    /// computed from the graph alone: what <see cref="EstimateFootprint"/> gives for one slot without speculation. With
+    /// computed from the graph alone: what <see cref="M:Sharplight.Llm.LlmModel.EstimateFootprint(System.Int32,System.Nullable{System.Int32},System.Nullable{System.Int64},System.Int32,System.Boolean,System.Nullable{System.Int32},System.Nullable{System.Int32},System.Boolean,System.Nullable{System.Int32})"/> gives for one slot without speculation. With
     /// <paramref name="windowKv"/> the caches only sliding-window attention reads are the session's window-sized rings where it uses them
     /// (<see cref="DeviceFeatures.WindowKv"/>), so a sliding-window model (Gemma 4, gpt-oss) needs much less state than its plain graph,
     /// which keeps a row per position in every cache. The activation bound is the session's: it reads the logits of a pass's last row only.
@@ -1160,7 +1160,7 @@ public sealed class LlmModel : IDisposable
 
     /// <summary>
     /// True when the model's decoder takes media embedding rows (a <see cref="WellKnown.DecodeMultimodalGraph"/> next to its decode graph, with a
-    /// vision or audio tower producing them): <see cref="CreateBatchDecoder"/> can then serve image and audio requests batched with text ones.
+    /// vision or audio tower producing them): <see cref="M:Sharplight.Llm.LlmModel.CreateBatchDecoder(System.Int32,System.Nullable{System.Int32},System.Nullable{System.Int64},System.Nullable{System.Int32},System.Nullable{System.Int64},System.Int32,System.Nullable{System.Int32},System.Boolean,System.Nullable{System.Int32})"/> can then serve image and audio requests batched with text ones.
     /// </summary>
     public bool SupportsMediaInput => Definition.Graphs.ContainsKey(WellKnown.DecodeMultimodalGraph) && Definition.Graphs.ContainsKey(WellKnown.DecodeGraph);
 
