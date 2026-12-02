@@ -61,6 +61,12 @@ public sealed class CompiledKernel
     /// <exception cref="KernelCompilationException">Slang rejected the kernel.</exception>
     public byte[] Code => _code.Task.GetAwaiter().GetResult();
 
+    /// <summary>Waits for a pending compilation like <see cref="Code"/>, or until <paramref name="cancellationToken"/> is cancelled.</summary>
+    /// <param name="cancellationToken">Ends the wait; the compilation goes on.</param>
+    /// <exception cref="KernelCompilationException">Slang rejected the kernel.</exception>
+    /// <exception cref="OperationCanceledException">The token was cancelled.</exception>
+    public void Wait(CancellationToken cancellationToken) => _code.Task.WaitAsync(cancellationToken).GetAwaiter().GetResult();
+
     /// <summary>
     /// Runs <paramref name="action"/> with the binary before <see cref="CodeTask"/> completes (immediately when it is ready), so
     /// that anything stored by it is visible to every waiter. Never runs for a failed compilation.

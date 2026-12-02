@@ -9,18 +9,12 @@ namespace Sharplight.Native;
 /// </summary>
 internal sealed unsafe class LogSink(delegate* unmanaged[Cdecl]<void*, int, byte*, byte*, void> callback, void* userData, LogLevel minimum)
 {
-    [ThreadStatic]
-    private static int s_depth;
-
     private readonly delegate* unmanaged[Cdecl]<void*, int, byte*, byte*, void> _callback = callback;
     private readonly void* _userData = userData;
     private readonly Lock _lock = new();
     private readonly ManualResetEventSlim _idle = new(true);
     private int _running;
     private bool _closed;
-
-    /// <summary>The calling thread is inside a log callback (of any engine).</summary>
-    public static bool InCallback => s_depth > 0;
 
     public bool HasCallback => _callback != null;
 
@@ -53,7 +47,7 @@ internal sealed unsafe class LogSink(delegate* unmanaged[Cdecl]<void*, int, byte
 
         byte* nativeCategory = null;
         byte* nativeMessage = null;
-        s_depth++;
+        NativeCallbacks.Enter();
         try
         {
             nativeCategory = Utf8.Allocate(category);
@@ -62,7 +56,7 @@ internal sealed unsafe class LogSink(delegate* unmanaged[Cdecl]<void*, int, byte
         }
         finally
         {
-            s_depth--;
+            NativeCallbacks.Exit();
             NativeMemory.Free(nativeCategory);
             NativeMemory.Free(nativeMessage);
             lock (_lock)

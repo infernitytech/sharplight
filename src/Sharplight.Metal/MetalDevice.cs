@@ -206,7 +206,8 @@ internal sealed unsafe class MetalDevice : IComputeDevice
 
         // Slang keeps compiling in the background while the weights are copied; pipelines are created as the kernels complete.
         var compiling = new LoadProgressCounter(options.Progress, LoadStage.Compiling, kernels.Count, Info.Name, kernels.Count(k => k.FromCache));
-        var pipelines = CreatePipelines(kernels, cache, compiling, options.CancellationToken);
+        var deviceStage = new LoadProgressCounter(options.Progress, LoadStage.DeviceCompiling, kernels.Count, Info.Name);
+        var pipelines = CreatePipelines(kernels, cache, compiling, deviceStage, options.CancellationToken);
         MetalSegment compiled;
         try
         {
@@ -241,11 +242,13 @@ internal sealed unsafe class MetalDevice : IComputeDevice
     /// <exception cref="KernelCompilationException">Slang rejected one of the kernels.</exception>
     // Threads of their own, not the thread pool: the bodies block until Slang / NVRTC deliver the kernel, which made the pool of a
     // hosting process grow to 150+ threads and starved its awaited work for seconds (#386).
-    private Task CreatePipelines(IReadOnlyList<CompiledKernel> kernels, ICompilationCache? cache, LoadProgressCounter progress, CancellationToken ct)
+    private Task CreatePipelines(IReadOnlyList<CompiledKernel> kernels, ICompilationCache? cache, LoadProgressCounter compiling, LoadProgressCounter device, CancellationToken ct)
         => LoadThreads.ForEachAsync(kernels, Environment.ProcessorCount, kernel =>
         {
+            kernel.Wait(ct);
+            compiling.Add();
             Pipeline(kernel, cache);
-            progress.Add();
+            device.Add();
         }, ct);
 
     private static void WaitQuietly(Task task)
@@ -476,14 +479,16 @@ internal sealed unsafe class MetalDevice : IComputeDevice
     /// </summary>
     private void EnsureArchive(ICompilationCache? cache)
     {
-        if (!_kernelBinaries || cache is null)
+        if (!_kernelBinaries)
         {
             return;
         }
 
         lock (_archiveLock)
         {
-            if (_archive is not null || !cache.TryGet(BinaryArchiveKey, out var data) || data.IsEmpty)
+            // The model's own archive, else the one a host stored for this device (StoreDeviceCodeAsync, e.g. of a GGUF model).
+            ReadOnlyMemory<byte> data = default;
+            if (_archive is not null || !((cache is not null && cache.TryGet(BinaryArchiveKey, out data)) || StoredArchive(out data)) || data.IsEmpty)
             {
                 return;
             }
@@ -494,6 +499,16 @@ internal sealed unsafe class MetalDevice : IComputeDevice
                 Interlocked.Increment(ref RejectedDeviceCode);
             }
         }
+    }
+
+    /// <summary>
+    /// The archive of this device in the artifact store. One per device: the last stored one (merging archives of several models is #655).
+    /// </summary>
+    private bool StoredArchive(out ReadOnlyMemory<byte> data)
+    {
+        data = default;
+        return ArtifactStore is { } store && ArtifactTargets.FirstOrDefault(t => t.Kind == BinaryArchiveKind) is { } target
+            && store.EntriesFor(target).TryGet(BinaryArchiveKey, out data);
     }
 
     /// <summary>

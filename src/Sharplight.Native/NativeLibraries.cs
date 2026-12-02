@@ -27,7 +27,9 @@ internal static unsafe partial class NativeLibraries
         {
             if (!s_registered)
             {
+                // Slang's bindings and Sharplight.Shaders (its own imports of slang-compiler) look it up.
                 NativeLibrary.SetDllImportResolver(typeof(Slang).Assembly, Resolve);
+                NativeLibrary.SetDllImportResolver(typeof(Shaders.CompiledKernel).Assembly, Resolve);
                 s_registered = true;
             }
         }
@@ -71,7 +73,18 @@ internal static unsafe partial class NativeLibraries
     private static string? UnixModule(void* address)
     {
         DlInfo info;
-        return DlAddr(address, &info) == 0 || info.FileName == null ? null : Path.GetFullPath(Marshal.PtrToStringUTF8((nint)info.FileName)!);
+        int found;
+        try
+        {
+            found = DlAddr(address, &info);
+        }
+        catch (EntryPointNotFoundException)
+        {
+            // glibc before 2.34 has dladdr in libdl only.
+            found = DlAddrLibdl(address, &info);
+        }
+
+        return found == 0 || info.FileName == null ? null : Path.GetFullPath(Marshal.PtrToStringUTF8((nint)info.FileName)!);
     }
 
     private static string? WindowsModule(void* address)
@@ -92,6 +105,9 @@ internal static unsafe partial class NativeLibraries
 
     [LibraryImport("libc", EntryPoint = "dladdr")]
     private static partial int DlAddr(void* address, DlInfo* info);
+
+    [LibraryImport("libdl.so.2", EntryPoint = "dladdr")]
+    private static partial int DlAddrLibdl(void* address, DlInfo* info);
 
     [LibraryImport("kernel32", EntryPoint = "GetModuleHandleExW")]
     private static partial int GetModuleHandleEx(uint flags, void* address, nint* module);

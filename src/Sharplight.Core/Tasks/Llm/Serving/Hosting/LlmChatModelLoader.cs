@@ -48,6 +48,19 @@ public sealed class LlmChatModelLoader(ModelLoader loader, string name, string p
     }
 
     /// <summary>
+    /// Compiles what <see cref="Prepare"/> and its <see cref="IPreparedModel.Load(long?, CancellationToken)"/> compile (the batch decoders of
+    /// every lane, the draft head, the vision encoder) on the devices of the load options, without starting an engine, and releases it all:
+    /// with <see cref="TaskLoadOptions.Artifacts"/> that record into an artifact store, a later load finds every kernel there. Meant for
+    /// compile-only devices (no weights are uploaded); on other devices the weights are uploaded and released again.
+    /// </summary>
+    /// <param name="cancellationToken">Cancels between and during the compilations.</param>
+    public void Compile(CancellationToken cancellationToken = default)
+    {
+        using var prepared = (Prepared)Prepare(cancellationToken);
+        prepared.Compile(cancellationToken);
+    }
+
+    /// <summary>
     /// The footprint a load of <paramref name="model"/> with <paramref name="chat"/> is admitted by, before micro-batch lanes multiply its
     /// activations (one lane unless a pipeline spans several devices).
     /// </summary>
@@ -154,39 +167,19 @@ public sealed class LlmChatModelLoader(ModelLoader loader, string name, string p
 
         public LoadedModel Load(long? primaryLimit) => Load(primaryLimit, CancellationToken.None);
 
-        public LoadedModel Load(long? primaryLimit, CancellationToken cancellationToken)
+        /// <summary>Builds the parts of <see cref="Load(long?, CancellationToken)"/> without an engine and releases them.</summary>
+        public void Compile(CancellationToken cancellationToken)
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            // The limit covers the whole model on the primary device; placement only sees weights + state, so leave room for activations.
-            // The draft head (compiled first) and the vision encoder take their shares of the limit too.
-            long? limit = primaryLimit is { } l ? Math.Max(0, l - fp.ActivationBytes - headBytes - visionBytes) : null;
-            var chat = owner._chat;
-            long? kvTokens = KvTokensFor(primaryLimit);
-            var speculator = chat.MtpDraftTokens > 0 && model.HasDraftHead
-                ? model.CreateMtpSpeculator(chat.Slots, chat.MtpDraftTokens, owner.Load.ContextLength, kvTokens, media)
-                : chat.Speculator?.Invoke(model);
-            var options = owner._chat.Engine.Copy();
-            options.Speculator = speculator ?? owner._chat.Engine.Speculator;
-            int? logitsRows = options.Speculator is { } spec
-                ? owner._chat.Slots + Math.Min(owner._chat.Slots, options.SpeculationMaxBatch) * spec.MaxDraftTokens
-                : null;
-            var decoders = new List<IBatchDecoder>(lanes);
-            ImagePrompts? images = null;
+            var (speculator, _, decoders) = CreateDecoders(null, cancellationToken);
             try
             {
-                // Lane i takes its share of the slots (the first ones one more where they do not divide evenly), of the cache and of the
-                // window pool.
-                for (int i = 0; i < lanes; i++)
+                cancellationToken.ThrowIfCancellationRequested();
+                if (media && decoders[0].EmbeddingWidth > 0)
                 {
-                    cancellationToken.ThrowIfCancellationRequested();
-                    int slots = chat.Slots / lanes + (i < chat.Slots % lanes ? 1 : 0);
-                    long? laneKv = lanes == 1 || kvTokens is not > 0 ? kvTokens : Math.Max(1, kvTokens.Value * slots / chat.Slots);
-                    int? windowSlots = lanes == 1 || chat.KvWindowSlots is not { } w ? chat.KvWindowSlots : Math.Max(1, (w * slots + chat.Slots - 1) / chat.Slots);
-                    decoders.Add(model.CreateBatchDecoder(slots, owner.Load.ContextLength, limit, logitsRows, laneKv,
-                        options.Speculator?.MaxDraftTokens ?? 0, chat.KvStateSnapshots, media, windowSlots));
+                    model.CreateVisionEncoder().Dispose();
                 }
             }
-            catch
+            finally
             {
                 foreach (var d in decoders)
                 {
@@ -194,9 +187,13 @@ public sealed class LlmChatModelLoader(ModelLoader loader, string name, string p
                 }
 
                 speculator?.Dispose();
-                throw;
             }
+        }
 
+        public LoadedModel Load(long? primaryLimit, CancellationToken cancellationToken)
+        {
+            var (speculator, options, decoders) = CreateDecoders(primaryLimit, cancellationToken);
+            ImagePrompts? images = null;
             InferenceEngine? engine = null;
             try
             {
@@ -230,6 +227,52 @@ public sealed class LlmChatModelLoader(ModelLoader loader, string name, string p
 
                 throw;
             }
+        }
+
+        /// <summary>The speculator, the engine options and the batch decoders of every lane; released again when one fails.</summary>
+        private (Speculative.ISpeculator? Speculator, EngineOptions Options, List<IBatchDecoder> Decoders) CreateDecoders(long? primaryLimit, CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            // The limit covers the whole model on the primary device; placement only sees weights + state, so leave room for activations.
+            // The draft head (compiled first) and the vision encoder take their shares of the limit too.
+            long? limit = primaryLimit is { } l ? Math.Max(0, l - fp.ActivationBytes - headBytes - visionBytes) : null;
+            var chat = owner._chat;
+            long? kvTokens = KvTokensFor(primaryLimit);
+            var speculator = chat.MtpDraftTokens > 0 && model.HasDraftHead
+                ? model.CreateMtpSpeculator(chat.Slots, chat.MtpDraftTokens, owner.Load.ContextLength, kvTokens, media)
+                : chat.Speculator?.Invoke(model);
+            var options = owner._chat.Engine.Copy();
+            options.Speculator = speculator ?? owner._chat.Engine.Speculator;
+            int? logitsRows = options.Speculator is { } spec
+                ? owner._chat.Slots + Math.Min(owner._chat.Slots, options.SpeculationMaxBatch) * spec.MaxDraftTokens
+                : null;
+            var decoders = new List<IBatchDecoder>(lanes);
+            try
+            {
+                // Lane i takes its share of the slots (the first ones one more where they do not divide evenly), of the cache and of the
+                // window pool.
+                for (int i = 0; i < lanes; i++)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    int slots = chat.Slots / lanes + (i < chat.Slots % lanes ? 1 : 0);
+                    long? laneKv = lanes == 1 || kvTokens is not > 0 ? kvTokens : Math.Max(1, kvTokens.Value * slots / chat.Slots);
+                    int? windowSlots = lanes == 1 || chat.KvWindowSlots is not { } w ? chat.KvWindowSlots : Math.Max(1, (w * slots + chat.Slots - 1) / chat.Slots);
+                    decoders.Add(model.CreateBatchDecoder(slots, owner.Load.ContextLength, limit, logitsRows, laneKv,
+                        options.Speculator?.MaxDraftTokens ?? 0, chat.KvStateSnapshots, media, windowSlots));
+                }
+            }
+            catch
+            {
+                foreach (var d in decoders)
+                {
+                    d.Dispose();
+                }
+
+                speculator?.Dispose();
+                throw;
+            }
+
+            return (speculator, options, decoders);
         }
 
         /// <summary>

@@ -1,5 +1,6 @@
 using Sharplight.Metal.Interop;
 using Sharplight.Runtime;
+using Sharplight.Shaders;
 
 namespace Sharplight.Metal;
 
@@ -181,6 +182,10 @@ public sealed class MetalProvider(MetalProviderOptions? options = null) : IExecu
 
         return Task.Factory.StartNew(() => metal.CompileDeviceCode(portable, cancellationToken), cancellationToken, TaskCreationOptions.LongRunning | TaskCreationOptions.DenyChildAttach, TaskScheduler.Default);
     }
+
+    /// <inheritdoc />
+    /// <remarks>Releases the global sessions of the idle Slang workers (about 190 MB each).</remarks>
+    public void TrimCompilers() => SlangWorkerPool.Shared.Trim();
 
     /// <inheritdoc />
     /// <remarks>Does nothing: the GPU list is process-wide.</remarks>

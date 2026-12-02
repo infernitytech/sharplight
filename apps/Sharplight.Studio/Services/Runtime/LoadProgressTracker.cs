@@ -12,7 +12,7 @@ internal sealed class LoadProgressTracker
 {
     private static readonly (LoadStage Stage, double Weight)[] s_weights =
     [
-        (LoadStage.Reading, 0.05), (LoadStage.Building, 0.05), (LoadStage.Placing, 0.05), (LoadStage.Compiling, 0.4), (LoadStage.Uploading, 0.45),
+        (LoadStage.Reading, 0.05), (LoadStage.Building, 0.05), (LoadStage.Placing, 0.05), (LoadStage.Compiling, 0.3), (LoadStage.DeviceCompiling, 0.1), (LoadStage.Uploading, 0.45),
     ];
 
     private readonly Dictionary<LoadStage, LoadProgress> _latest = [];
@@ -59,6 +59,7 @@ internal sealed class LoadProgressTracker
         LoadStage.Compiling => progress.Cached > 0
             ? string.Create(CultureInfo.InvariantCulture, $"Compiling kernels {progress.Completed} / {progress.Total} ({progress.Cached} cached)")
             : string.Create(CultureInfo.InvariantCulture, $"Compiling kernels {progress.Completed} / {progress.Total}"),
+        LoadStage.DeviceCompiling => string.Create(CultureInfo.InvariantCulture, $"Preparing device programs {progress.Completed} / {progress.Total}"),
         LoadStage.Uploading => string.Create(CultureInfo.InvariantCulture, $"Uploading weights {progress.Completed / 1e9:F2} / {progress.Total / 1e9:F2} GB"),
         _ => "Ready",
     };

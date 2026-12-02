@@ -598,7 +598,8 @@ internal sealed unsafe class VulkanDevice : IComputeDevice
 
         // Slang keeps compiling in the background while the weights upload; pipelines are created as the kernels complete.
         var compiling = new LoadProgressCounter(options.Progress, LoadStage.Compiling, kernels.Count, Info.Name, kernels.Count(k => k.FromCache));
-        var pipelines = CreatePipelines(kernels, cache, compiling, options.CancellationToken);
+        var deviceStage = new LoadProgressCounter(options.Progress, LoadStage.DeviceCompiling, kernels.Count, Info.Name);
+        var pipelines = CreatePipelines(kernels, cache, compiling, deviceStage, options.CancellationToken);
         VulkanSegment compiled;
         try
         {
@@ -634,11 +635,13 @@ internal sealed unsafe class VulkanDevice : IComputeDevice
     /// <exception cref="KernelCompilationException">Slang rejected one of the kernels.</exception>
     // Threads of their own, not the thread pool: the bodies block until Slang / NVRTC deliver the kernel, which made the pool of a
     // hosting process grow to 150+ threads and starved its awaited work for seconds (#386).
-    private Task CreatePipelines(IReadOnlyList<CompiledKernel> kernels, ICompilationCache? cache, LoadProgressCounter progress, CancellationToken ct)
+    private Task CreatePipelines(IReadOnlyList<CompiledKernel> kernels, ICompilationCache? cache, LoadProgressCounter compiling, LoadProgressCounter device, CancellationToken ct)
         => LoadThreads.ForEachAsync(kernels, Environment.ProcessorCount, kernel =>
         {
+            kernel.Wait(ct);
+            compiling.Add();
             Pipeline(kernel, cache);
-            progress.Add();
+            device.Add();
         }, ct);
 
     private static void WaitQuietly(Task task)
@@ -804,6 +807,95 @@ internal sealed unsafe class VulkanDevice : IComputeDevice
         }
 
         return CapturePipelineCache(kernels, cancellationToken);
+    }
+
+    /// <summary>
+    /// The device stage of <see cref="VulkanProvider.StoreDeviceCodeAsync"/>: with kernel binaries one entry per kernel in the artifact store
+    /// (those there or in <paramref name="stored"/> already are kept), else the pipelines go into this device's own pipeline cache, which
+    /// its saver writes to the store (as a load does; the driver does not tell which were in it already).
+    /// </summary>
+    internal DeviceCodeStorage StoreDeviceCode(PortableCodeSet portable, ICompilationCacheStore? stored, IProgress<LoadProgress>? progress, CancellationToken cancellationToken)
+    {
+        var kernels = portable.Entries.Where(e => e.Key.StartsWith(SlangCompiler.KernelKeyPrefix, StringComparison.Ordinal)).ToList();
+        if (kernels.Count == 0)
+        {
+            return default;
+        }
+
+        CheckProfile(portable);
+        if (StoredKernelBinaries is { } binaries)
+        {
+            try
+            {
+                return StoreKernelBinaries(kernels, binaries, stored, progress, cancellationToken);
+            }
+            catch (VkException)
+            {
+                // The driver could not capture binaries for some kernel: fill the pipeline cache instead, which every driver supports.
+            }
+        }
+
+        EnsurePipelineCache(null);
+        if (_pipelineCache == VkPipelineCache.Null || _pipelineCacheSaver is null)
+        {
+            // No pipeline cache that is saved (turned off): nothing to keep.
+            return new DeviceCodeStorage(0, 0, 0);
+        }
+
+        var counter = new LoadProgressCounter(progress, LoadStage.DeviceCompiling, kernels.Count, Info.Name);
+        RunParallel(kernels, cancellationToken, kernel =>
+        {
+            var module = Pipelines.CreateModule(kernel.Value.ToArray());
+            try
+            {
+                Api.vkDestroyPipeline(Pipelines.Create(module, _pipelineCache), null);
+                _pipelineCacheSaver.PipelineAdded();
+            }
+            finally
+            {
+                Api.vkDestroyShaderModule(module, null);
+            }
+
+            counter.Add();
+        });
+        _pipelineCacheSaver.Request();
+        return new DeviceCodeStorage(kernels.Count, null, 0);
+    }
+
+    private DeviceCodeStorage StoreKernelBinaries(List<KeyValuePair<string, ReadOnlyMemory<byte>>> kernels, FileCompilationCache binaries,
+        ICompilationCacheStore? stored, IProgress<LoadProgress>? progress, CancellationToken cancellationToken)
+    {
+        var target = ArtifactTargets.Single(t => t.Kind == PipelineBinaryKind);
+        var model = stored is null ? [] : CompilationArtifacts.Matching(stored, this, target);
+        var counter = new LoadProgressCounter(progress, LoadStage.DeviceCompiling, kernels.Count, Info.Name);
+        int reused = 0;
+        long bytes = 0;
+        RunParallel(kernels, cancellationToken, kernel =>
+        {
+            string key = PipelineBinaryPrefix + kernel.Key[SlangCompiler.KernelKeyPrefix.Length..];
+            ReadOnlyMemory<byte> have = default;
+            if ((binaries.TryGet(key, out have) || model.Any(set => set.Entries.TryGet(key, out have))) && PipelineBinaryCodec.TryDecode(have.Span, out _))
+            {
+                Interlocked.Increment(ref reused);
+            }
+            else
+            {
+                var module = Pipelines.CreateModule(kernel.Value.ToArray());
+                try
+                {
+                    have = PipelineBinaryCodec.Encode(Pipelines.Capture(module));
+                    binaries.Put(key, have);
+                }
+                finally
+                {
+                    Api.vkDestroyShaderModule(module, null);
+                }
+            }
+
+            Interlocked.Add(ref bytes, have.Length);
+            counter.Add();
+        });
+        return new DeviceCodeStorage(kernels.Count, reused, bytes);
     }
 
     /// <summary>Portable code is only meaningful for the profile it was generated for (subgroup size, shared memory, features).</summary>
