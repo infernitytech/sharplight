@@ -68,6 +68,9 @@ internal sealed partial class DemucsHfMapping : IHfArchitectureMapping
         int sampleRate = c.GetInt("samplerate") ?? 44100;
         double segment = c.GetDouble("segment") ?? 7.8;
         int channels = c.Int("channels");
+        // HTDemucs' default: no channel up- / downsampling around the transformer, which then runs at the width of the last encoder layer (htdemucs_6s).
+        int bottom = c.GetInt("bottom_channels") ?? 0;
+        int width = bottom > 0 ? bottom : channels * (int)Math.Pow(c.GetInt("growth") ?? 2, (c.GetInt("depth") ?? 4) - 1);
         return new Dictionary<string, object>(StringComparer.Ordinal)
         {
             [a + "sources"] = string.Join(',', c.GetStringArray("sources") ?? ["drums", "bass", "other", "vocals"]),
@@ -81,12 +84,12 @@ internal sealed partial class DemucsHfMapping : IHfArchitectureMapping
             [a + "stride"] = c.GetInt("stride") ?? 4,
             [a + "dconv_depth"] = c.GetInt("dconv_depth") ?? 2,
             [a + "dconv_compress"] = c.GetInt("dconv_comp") ?? 8,
-            [a + "bottom_channels"] = c.GetInt("bottom_channels") ?? channels * 8,
+            [a + "bottom_channels"] = bottom,
             [a + "freq_emb"] = (float)(c.GetDouble("freq_emb") ?? 0.2),
             [a + "emb_scale"] = (float)(c.GetDouble("emb_scale") ?? 10),
             [a + "transformer.layer_count"] = c.GetInt("t_layers") ?? 5,
             [a + "transformer.head_count"] = c.GetInt("t_heads") ?? 8,
-            [a + "transformer.hidden_size"] = (int)((c.GetInt("bottom_channels") ?? channels * 8) * (c.GetDouble("t_hidden_scale") ?? 4.0)),
+            [a + "transformer.hidden_size"] = (int)(width * (c.GetDouble("t_hidden_scale") ?? 4.0)),
             [a + "transformer.max_period"] = c.GetDouble("t_max_period") ?? 10000.0,
             [a + "transformer.position_weight"] = (float)(c.GetDouble("t_weight_pos_embed") ?? 1.0),
             [a + "segment_samples"] = (int)(segment * sampleRate),
@@ -99,7 +102,13 @@ internal sealed partial class DemucsHfMapping : IHfArchitectureMapping
         var collector = new HfWeightCollector();
         foreach (var (name, tensor) in tensors)
         {
+            // The official exports (adefossez/HTDemucs*) store f16 values, which the demucs package loads into its f32 parameters.
             var info = tensor.ToWeightInfo();
+            if (info.Type != DataType.F32)
+            {
+                info = HfTransforms.ToF32(info, name);
+            }
+
             if (Projection().Match(name) is { Success: true } fused)
             {
                 foreach (var part in Split(info, fused.Groups[1].Value, fused.Groups[2].Value == "weight"))
