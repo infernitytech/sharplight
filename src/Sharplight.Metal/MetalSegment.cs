@@ -43,13 +43,18 @@ public sealed unsafe class MetalSegment : IStreamedSegment, IPartialOutputSegmen
     private readonly HashSet<BufferDecl> _borrowedStates = [];
     /// <summary>Inputs copied from an earlier segment's output buffer instead of from <see cref="SetInput"/> (<see cref="TryForwardFrom"/>).</summary>
     private readonly Dictionary<BufferDecl, (MetalBuffer Source, long SourceOffset, MetalSegment Owner)> _forwarded = [];
+    /// <summary>The input and output buffers that live in the memory of <see cref="CompileOptions.SegmentIo"/>, with their offsets there.</summary>
+    private readonly IReadOnlyDictionary<BufferDecl, (long Offset, bool HostInput)> _segmentIo;
     private readonly Dictionary<string, MetalRecordedLaunch[]> _recorded = [];
     private readonly Queue<string> _recordOrder = new();
     /// <summary>With <see cref="CompileOptions.StreamWeights"/>: the weight buffers, copied in at every execution (see <see cref="StreamWeights"/>).</summary>
     private readonly List<BufferDecl> _streamedWeights = [];
     /// <summary>The expert banks of the streamed weights stored as is (experts copied apart by <see cref="BeginStreaming(ReadOnlySpan{int})"/>) and their experts.</summary>
     private readonly Dictionary<BufferDecl, int> _streamedBanks = [];
-    /// <summary>Buffers held in a <see cref="SharedArena{T}"/> of the device (the streamed weights), released instead of freed.</summary>
+    /// <summary>
+    /// Buffers held in a <see cref="SharedArena{T}"/> of the device (the streamed weights, the values in the memory of
+    /// <see cref="CompileOptions.SegmentIo"/>), released instead of freed.
+    /// </summary>
     private readonly Dictionary<BufferDecl, SharedArenaBuffer<MetalBuffer>> _sharedArenas = [];
     /// <summary>The copy of the streamed weights that <see cref="BeginStreaming()"/> started on a worker thread, until an execution waits for it.</summary>
     private Task? _streaming;
@@ -70,6 +75,7 @@ public sealed unsafe class MetalSegment : IStreamedSegment, IPartialOutputSegmen
         _program = program;
         _options = options;
         Segment = segment;
+        _segmentIo = SegmentIoBuffers.Of(program, segment, options);
         _pending = options.StateScope is { } pendingScope ? dev.PendingWork.GetValue(pendingScope, _ => new MetalPendingWork()) : new MetalPendingWork();
         try
         {
@@ -97,7 +103,7 @@ public sealed unsafe class MetalSegment : IStreamedSegment, IPartialOutputSegmen
                 // Streamed weights: the streamed segments of one graph on this device share the memory, by weight ordinal.
                 if (b.Kind == BufferKind.Weight && options.StreamWeights && options.StateScope is { } streamScope)
                 {
-                    bytes += ShareArena(streamScope, $"stream{options.StreamBuffer}:" + _streamedWeights.Count, b);
+                    bytes += ShareArena(streamScope, $"stream{options.StreamBuffer}:" + _streamedWeights.Count, b, Math.Max(16, b.Bytes), $"streamed weight buffer {b.Name}");
                     _streamedWeights.Add(b);
                     banks ??= StreamedExpertBanks.Of(segment);
                     // Constants baked into the graph (InitialData) have no WeightInfo.
@@ -258,6 +264,16 @@ public sealed unsafe class MetalSegment : IStreamedSegment, IPartialOutputSegmen
             return lease.MustFill ? b.Bytes : 0;
         }
 
+        // The values that cross the graph's segments on this device share memory by their live ranges (a value one segment leaves to a later
+        // one has one place for both): a view at the value's offset.
+        if (_segmentIo.TryGetValue(b, out var io))
+        {
+            var plan = _options.SegmentIo!;
+            long added = ShareArena(_options.StateScope!, $"segment-io{plan.DeviceSlot}", b, plan.Bytes, "segment inputs and outputs");
+            _alloc[b] = new MetalBuffer(_alloc[b].Handle, Math.Max(16, b.Bytes), io.Offset);
+            return added;
+        }
+
         // The segments of one graph on this device share each state (its nodes may be split by other devices' nodes).
         var sharedStates = b.Kind == BufferKind.State && b.State is not null && _options.StateScope is { } scope
             ? _dev.SharedStates.GetOrCreateValue(scope) : null;
@@ -274,7 +290,7 @@ public sealed unsafe class MetalSegment : IStreamedSegment, IPartialOutputSegmen
     }
 
     /// <summary>Takes the buffer of <paramref name="b"/> from the arena <paramref name="key"/> of <paramref name="scope"/> on the device; returns the bytes newly allocated.</summary>
-    private long ShareArena(object scope, string key, BufferDecl b)
+    private long ShareArena(object scope, string key, BufferDecl b, long bytes, string purpose)
     {
         var arenas = _dev.SharedArenas.GetOrCreateValue(scope);
         SharedArena<MetalBuffer>? arena;
@@ -286,7 +302,7 @@ public sealed unsafe class MetalSegment : IStreamedSegment, IPartialOutputSegmen
             }
         }
 
-        var shared = arena.Acquire(Math.Max(16, b.Bytes), n => _dev.Allocate(n, $"streamed weight buffer {b.Name}"), _dev.Free, out bool allocated);
+        var shared = arena.Acquire(bytes, n => _dev.Allocate(n, purpose), _dev.Free, out bool allocated);
         _sharedArenas[b] = shared;
         _alloc[b] = shared.Buffer;
         return allocated ? shared.Bytes : 0;
@@ -529,7 +545,10 @@ public sealed unsafe class MetalSegment : IStreamedSegment, IPartialOutputSegmen
     }
 
     /// <inheritdoc />
-    /// <remarks>The producer's output buffer is copied into the input buffer by the CPU at the start of each execution (unified memory).</remarks>
+    /// <remarks>
+    /// The producer's output buffer is copied into the input buffer by the CPU at the start of each execution (unified memory), unless both
+    /// are the same memory (<see cref="CompileOptions.SegmentIo"/>).
+    /// </remarks>
     public bool TryForwardFrom(Value input, ICompiledSegment producer)
     {
         if (producer is not MetalSegment source || source._dev != _dev
@@ -664,6 +683,12 @@ public sealed unsafe class MetalSegment : IStreamedSegment, IPartialOutputSegmen
             f.Owner._pending.Wait();
             long size = UsedBytes(r, bindings);
             var destination = _alloc[r.Buffer];
+            if (f.Source.Contents + r.ByteOffset + f.SourceOffset == destination.Contents + r.ByteOffset)
+            {
+                // Both are the same bytes of the memory of CompileOptions.SegmentIo: the producer wrote the value where this segment reads it.
+                continue;
+            }
+
             Buffer.MemoryCopy(f.Source.Contents + r.ByteOffset + f.SourceOffset, destination.Contents + r.ByteOffset, destination.Bytes - r.ByteOffset, size);
         }
     }
