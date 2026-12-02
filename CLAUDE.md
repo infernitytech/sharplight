@@ -618,9 +618,17 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   references `tools/exl3-reference-tables.py <exllamav3 checkout> <dir>`, torch CPU); Hy4's Engram tensors come joined (`key_proj`, `norm_key` [S, H], ...).
   The n-gram tables are in `ngram_embedding.safetensors`, outside the index: `truncate-hf-remote.py --extra-file ngram_embedding.safetensors`. turboderp's
   `sc_*` branches bundle Inkling 2's DSpark drafter (vLLM's `mtp.safetensors` form, config `mtp_config`: top-level `fuse_weight`, `mask_embed`, `norm.weight`,
-  `markov_head.*` rnn_hidden head, `layers.N.*` with `k_proj_ctx` / `v_proj_ctx`; exllamav3 `inkling2_loop_mtp.py`); `Inkling2HfMapping` skips it (#822,
-  no canonical form yet), Hy4's `model.dfly_layers.*` were skipped already. Cuts: artifact `models/exl3-table-cuts-issue-763.tar.gz`; the Inkling 2 cut with
-  the drafter kept: `models/exl3-inkling2-sc-drafter-cut-issue-822.tar.gz`; the drafter itself: #918.
+  `markov_head.*` rnn_hidden head, `layers.N.*` with `k_proj_ctx` / `v_proj_ctx`; exllamav3 `inkling2_loop_mtp.py`); `Inkling2HfMapping` skips it for
+  the target, Hy4's `model.dfly_layers.*` were skipped already. Cuts: artifact `models/exl3-table-cuts-issue-763.tar.gz`; the Inkling 2 cut with
+  the drafter kept: `models/exl3-inkling2-sc-drafter-cut-issue-822.tar.gz` (`Exl3TableTests.Inkling2BundledDrafterImports`).
+  #918: the drafter opens as `<target dir>/mtp.safetensors` (also when the file does not exist and the drafter is bundled in the shards) and maps
+  to canonical `dflash` in `Inkling2DsparkHfMapping` as llama.cpp's `convert_hf_to_gguf.py --dspark` does: softmax'd `fuse_weight` rows as
+  `layers.N.context.mix` / `markov.context_mix`, `mask_embed` tiled to block-1 rows, w1 cut to `unpadded_vocab_size`, `hidden_out` folded into the
+  target's unembed as `markov.w2` (+ bias; ~2 s at Inkling-2-Mini size), target `embed_norm` as `embedding_norm`, `target_layers` = layer-visit ids.
+  Tiny case: `mk_tiny_inkling2.py ~/models/hf 3 wide` (hidden 192: llama.cpp's DSpark graph asserts `2 + 2*64 <= n_embd`), then
+  `mk_tiny_inkling2_dspark.py` (mtp + bundled folders, llama.cpp's GGUF) and `inkling2_dspark_reference.py <llama.cpp b12774 bin>` (llama-server -v
+  proposals); artifact `models/tiny-inkling2-dspark-issue-918.tar.gz` (into `~/models`). The wide target damps by sqrt(64/HIDDEN) and uses seed 3:
+  undamped / other seeds it is chaotic and transformers, llama.cpp and the engine diverge.
 - Marlin / AWQ exllama references (#184): `mk_tiny_quantized_formats3.py` / `hf_quant_reference_marlin.py` / `hf_quant_reference_exllama.py`
   need vLLM's CUDA ops; act-order Marlin only exists up to vLLM 0.11 (0.34 dropped `desc_act`). 68a2a82ba96a has `~/venvs/vllm-actorder`
   (vllm 0.11.0 + autoawq 0.2.9 `--no-deps`, works on sm_120) and `~/venvs/vllm` (0.34). The tiny checkpoints with references: artifact

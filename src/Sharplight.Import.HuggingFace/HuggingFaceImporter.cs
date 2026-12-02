@@ -66,6 +66,12 @@ public sealed class HuggingFaceImporter(HuggingFaceImportOptions? options = null
             return Path.GetFullPath(path);
         }
 
+        // Inkling 2's DSpark drafter (#918): <target>/mtp.safetensors, also when the drafter is bundled into the shards and the file does not exist.
+        if (IsInkling2DrafterPath(path) && Path.GetDirectoryName(Path.GetFullPath(path)) is { } parent && File.Exists(Path.Combine(parent, "config.json")))
+        {
+            return parent;
+        }
+
         if (File.Exists(path) && (path.EndsWith(".safetensors", StringComparison.OrdinalIgnoreCase) || Path.GetFileName(path) == HfConfig.MistralParamsFile
                                 || Path.GetFileName(path).StartsWith("pytorch_model", StringComparison.OrdinalIgnoreCase) && path.EndsWith(".bin", StringComparison.OrdinalIgnoreCase)))
         {
@@ -74,6 +80,9 @@ public sealed class HuggingFaceImporter(HuggingFaceImportOptions? options = null
 
         return null;
     }
+
+    private static bool IsInkling2DrafterPath(string path)
+        => Path.GetFileName(path) == Inkling2DsparkHfMapping.DrafterFile && !Directory.Exists(path);
 
     /// <summary>
     /// Whether <paramref name="path"/> names Mistral's native form of the checkpoint in <paramref name="dir"/> (<c>params.json</c> and
@@ -117,6 +126,15 @@ public sealed class HuggingFaceImporter(HuggingFaceImportOptions? options = null
             }
 
             translated = mistral.ToMistralLarge4Transformers();
+        }
+
+        if (translated is null && IsInkling2DrafterPath(path))
+        {
+            using var target = HfConfig.Load(dir);
+            if (Inkling2DsparkHfMapping.MtpConfig(target) is not null)
+            {
+                return OpenInkling2Drafter(path, dir, target, options);
+            }
         }
 
         // A Decision 2.0 package keeps the backbone checkpoint in a subdirectory and the span scoring head beside it.
@@ -267,6 +285,61 @@ public sealed class HuggingFaceImporter(HuggingFaceImportOptions? options = null
             {
                 Format = "hf",
                 Architecture = mapping.Architecture,
+                Metadata = md,
+                Weights = weights,
+                Attachments = new Dictionary<string, IWeightSource>(),
+                OwnedResources = [checkpoint],
+                Path = path,
+            };
+        }
+        catch
+        {
+            checkpoint.Dispose();
+            throw;
+        }
+    }
+
+    /// <summary>
+    /// Opens Inkling 2's DSpark drafter (#918, <see cref="Inkling2DsparkHfMapping"/>) of the target checkpoint in <paramref name="dir"/>: the tensors of
+    /// <c>mtp.safetensors</c> (vLLM's form) or the ones bundled at the top level of the shards (EXL3 <c>sc_*</c>), plus the target's unembed and embedding
+    /// norm the drafter reads.
+    /// </summary>
+    private static ModelSource OpenInkling2Drafter(string path, string dir, HfConfig config, HuggingFaceImportOptions options)
+    {
+        if (Inkling2DsparkHfMapping.Validate(config).ToList() is { Count: > 0 } problems)
+        {
+            throw new NotSupportedException($"{dir}: {string.Join(" ", problems)}");
+        }
+
+        RejectUnsupportedQuantization(config, dir);
+        var checkpoint = SafetensorsCheckpoint.Open(dir, options.PyTorch);
+        try
+        {
+            // Without an index, the folder's shards already include mtp.safetensors.
+            string file = Path.Combine(dir, Inkling2DsparkHfMapping.DrafterFile);
+            if (File.Exists(file) && !checkpoint.Tensors.Values.Any(t => Path.GetFullPath(t.File.Path) == Path.GetFullPath(file)))
+            {
+                checkpoint.AddSideFile(file);
+            }
+
+            var md = new Dictionary<string, object>(StringComparer.Ordinal)
+            {
+                [CanonicalKeys.Architecture] = "dflash",
+                [CanonicalKeys.Name] = new DirectoryInfo(dir).Name + "-dspark",
+                [CanonicalKeys.SourceArchitecture] = "inkling2_dspark",
+            };
+            foreach (var (k, v) in Inkling2DsparkHfMapping.MapHyperParameters(config))
+            {
+                md[k] = v;
+            }
+
+            using var modelOpt = ModelOptQuantization(dir);
+            System.Text.Json.JsonElement? modelOptQuantization = modelOpt is not null && modelOpt.RootElement.TryGetProperty("quantization", out var q) ? q : null;
+            var weights = Inkling2DsparkHfMapping.MapWeights(config, HfQuantizedWeights.Resolve(config, checkpoint.Tensors, modelOptQuantization));
+            return new ModelSource
+            {
+                Format = "hf",
+                Architecture = "dflash",
                 Metadata = md,
                 Weights = weights,
                 Attachments = new Dictionary<string, IWeightSource>(),
