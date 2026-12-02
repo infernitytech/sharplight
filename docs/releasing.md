@@ -63,7 +63,7 @@ the API, but only when the break is listed in [migration.md](migration.md) (old 
 packages and changed defaults).
 
 - **Baseline**: `api/ApiCompat.props` names the last version published on nuget.org (`SharplightApiBaselineVersion`, now 0.3.3;
-  0.4 was never published) and its packages. For those packages `dotnet pack` runs the SDK's package validation (ApiCompat,
+  0.4 and 0.5 were never published) and its packages. For those packages `dotnet pack` runs the SDK's package validation (ApiCompat,
   `Directory.Build.targets`): it downloads the baseline package at restore time and compares the assemblies, parameter names
   included. Packages added since the baseline are not compared. `-p:SharplightApiCompat=false` turns the check off for a local
   pack.
@@ -93,7 +93,7 @@ to ApiCompat: add them to the version's "Changed behavior and defaults" in migra
 | GitHub Packages | every green CI push run of `main` | `0.6.<height>-alpha.g<commit>` | needs a login (below) |
 
 `<height>` is Nerdbank.GitVersioning's version height (`main`'s commits since `version.json`'s version changed), so the nuget.org
-versions are ordered and unique on `main`: they sort above every 0.5.x / 0.3.x and below 0.6.0 and the release branch's later
+versions are ordered and unique on `main`: they sort above every 0.3.x and below 0.6.0 and the release branch's later
 0.6.N. nbgv's own `0.6.<height>-alpha.g<commit>` would sort above 0.6.N for N < height, so it never goes to nuget.org: the pack
 step passes `-p:SharplightPackageVersion=0.6.0-alpha.<height>` (`Directory.Build.targets` sets `PackageVersion` after nbgv's
 `GetBuildVersion`; package dependencies on the other Sharplight packages take the same version, assembly versions stay nbgv's).
