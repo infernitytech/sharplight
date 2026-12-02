@@ -369,7 +369,8 @@ uint64_t kv_row(uint64_t base, uint j)
 // Macros: HPW (divisor of HQ/HKV), KLANES (lanes sharing a key/value row, power of two <= SG), DEC_WG (threads), DEC_R
 // (rows per lane group and batch), DEC_BC (keys per batch = DEC_R * DEC_WG / KLANES), DEC_MAX_SPLITS, DEC_MIN_KEYS
 // (multiple of DEC_BC), DEC_TARGET_WG (workgroups the split count aims for), DEC_INVARIANT_ROWS (optional: launches of up to
-// this many rows split like single-row launches, so every row's result equals that of a launch of its own).
+// this many rows split like single-row launches, so every row's result equals that of a launch of its own), DEC_ONE_RANGE_WG
+// (optional: launches of at least this many workgroups per key range run one range per row).
 #ifndef DEC_FUSED_COMBINE
 #define DEC_FUSED_COMBINE 0   // decode: merge the split partials in the last workgroup of a row (see the end of decode)
 #endif
@@ -391,6 +392,12 @@ uint decode_max_splits(uint T)
     if (T <= DEC_INVARIANT_ROWS)
     {
         T = 1;   // row-invariant launches: every row splits its keys as in a single-row launch
+    }
+#endif
+#ifdef DEC_ONE_RANGE_WG
+    if (T * DEC_GROUPS >= uint(DEC_ONE_RANGE_WG))
+    {
+        return 1;   // enough workgroups with one range per row (the hand-written CUDA decode kernel's rule, #713)
     }
 #endif
     return clamp(uint(DEC_TARGET_WG) / max(T * DEC_GROUPS, 1u), 1u, uint(DEC_MAX_SPLITS));
