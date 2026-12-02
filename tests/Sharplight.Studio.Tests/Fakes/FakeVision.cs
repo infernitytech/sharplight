@@ -4,7 +4,7 @@ using Sharplight.Vision;
 namespace Sharplight.Studio.Tests.Fakes;
 
 /// <summary>One fake client for the vision interfaces (a model gets the one of its kind); records the options of every request.</summary>
-internal sealed class FakeVision : IImageClassifier, IImageEmbedder, IObjectDetector, IDepthEstimator, ISemanticSegmenter, IImageSegmenter, ITextRecognizer, IImageUpscaler
+internal sealed class FakeVision : IImageClassifier, IImageEmbedder, IObjectDetector, IDepthEstimator, IUniversalSegmenter, IImageSegmenter, ITextRecognizer, IImageUpscaler
 {
     public TaskClientMetadata Metadata { get; } = new(Sharplight.Models.ModelKinds.ImageClassification, "fake-vision", "vit");
 
@@ -82,6 +82,41 @@ internal sealed class FakeVision : IImageClassifier, IImageEmbedder, IObjectDete
         {
             Alpha = Matte ? labels.Select(l => l == 0 ? 1f : 0f).ToArray() : ReadOnlyMemory<float>.Empty,
         });
+    }
+
+    /// <summary>Instance segmentation: the detection's objects above the threshold, each with a mask filling its box.</summary>
+    public Task<ObjectDetection> SegmentInstancesAsync(ImageInput image, ObjectDetectionOptions? options = null, CancellationToken cancellationToken = default)
+    {
+        Options.Add(options);
+        float threshold = options?.ScoreThreshold ?? 0.5f;
+        return Task.FromResult(new ObjectDetection([.. Objects.Where(item => item.Score >= threshold).Select(item =>
+        {
+            var pixels = new bool[image.Width * image.Height];
+            for (int y = (int)item.Box.Y1; y < Math.Min(image.Height, (int)item.Box.Y2); y++)
+            {
+                for (int x = (int)item.Box.X1; x < Math.Min(image.Width, (int)item.Box.X2); x++)
+                {
+                    pixels[y * image.Width + x] = true;
+                }
+            }
+
+            return item with { Mask = new SegmentMask(image.Width, image.Height, pixels, item.Score) };
+        })]));
+    }
+
+    /// <summary>Panoptic segmentation: segment 1 "sky" on the left half, segment 2 "road" on the right half.</summary>
+    public Task<PanopticSegmentation> SegmentPanopticAsync(ImageInput image, PanopticSegmentationOptions? options = null, CancellationToken cancellationToken = default)
+    {
+        Options.Add(options);
+        var ids = new int[image.Width * image.Height];
+        for (int i = 0; i < ids.Length; i++)
+        {
+            ids[i] = (i % image.Width) < image.Width / 2 ? 1 : 2;
+        }
+
+        int half = ids.Count(id => id == 1);
+        return Task.FromResult(new PanopticSegmentation(image.Width, image.Height, ids,
+            [new PanopticSegment(1, 0, "sky", 0.9f, false, half), new PanopticSegment(2, 1, "road", 0.8f, false, ids.Length - half)], ["sky", "road"]));
     }
 
     public Task<DepthMap> EstimateAsync(ImageInput image, DepthEstimationOptions? options = null, CancellationToken cancellationToken = default)

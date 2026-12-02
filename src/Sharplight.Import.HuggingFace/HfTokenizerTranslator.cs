@@ -60,6 +60,12 @@ internal static partial class HfTokenizerTranslator
             return;
         }
 
+        if (!File.Exists(tokenizerPath) && IsT5Spm(dir, config))
+        {
+            AddFromJson(md, ConvertT5Spm(dir), dir, config);
+            return;
+        }
+
         if (!File.Exists(tokenizerPath))
         {
             throw new NotSupportedException($"{dir}: no tokenizer.json (SentencePiece-only tokenizers are not supported yet).");

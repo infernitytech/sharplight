@@ -62,7 +62,7 @@ SHA-256 when the runtime was built for `linux-bionic` (`SHARPLIGHT_MANAGED_SHA25
 `IncrementalHash` in every library the C API loads. `HttpClient` / TLS (Hub downloads) would abort the same way and is not part of the C API.
 
 **CPU instruction set.** ILC's default Arm64 target (armv8.0) keeps `Dp.IsSupported` / `Rdm.IsSupported` as run-time checks with the
-`sdot` code compiled (#707), so the library runs the `neondot` tier on phones that have dotprod and still loads on armv8.0 cores
+`sdot` code compiled (#707, [native-aot.md](native-aot.md) "CPU instruction set"), so the library runs the `neondot` tier on phones that have dotprod and still loads on armv8.0 cores
 (Cortex-A53 / A73). `Sharplight.Cpu.targets` sets no Arm64 instruction set; a host can pass `IlcInstructionSet` itself. The check below
 reports `isa=neondot`, `dotprod=true`, `rdm=true` for the arm64 build. `linux-bionic-x64` gets the desktop's x86-64-v3 (AVX2).
 

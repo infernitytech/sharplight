@@ -32185,3 +32185,103 @@ pages, mostly the memory-mapped weights after other processes pushed them out. T
 reported resident 7115-7856 MiB against 7720 MiB for one slot. A Kestrel heartbeat stall of 2.9 s in one run shows that whole process
 stalls. So it is memory pressure on the 16 GB Mac, not a bug, and no issue was opened. On a quiet machine the first request at
 `--slots 4` should match `--slots 1`.
+
+## 297. Metal against llama.cpp Metal on the Mac mini (#683): decode at parity (0.90-1.03x), asynchronous submission neutral and now the default, prefill 0.93-0.95x of llama.cpp's simdgroup path; per-segment pipeline archives instead of one shared archive (Qwen3-0.6B process 68-210 s → 1.3 s) (Apple M6, Metal) (2026-12-02)
+
+Apple M6 (12 GPU cores, 16 GB, macOS 27.2), Mac mini of the fleet, otherwise idle GPU (another agent's CPU-only Studio tests ran).
+llama.cpp b12774 built on the Mac (`-DGGML_METAL=ON`): `llama-bench -ngl 99 -fa 1 -p 512 -n 128 -r 3` (Gemma: `-ctk q8_0 -ctv q8_0`),
+with its M5 / M6 tensor API (default) and with `GGML_METAL_TENSOR_DISABLE=1` (the simdgroup-matrix path every M1-M4 runs). Sharplight
+main `026ac287` + #683: `sharplight <gguf> --provider metal --bench 512` (Gemma: `--ctx 8192 --kv-type q8_0`), each model twice per
+submission mode, interleaved (`bench/results/s297/baseline.sh`).
+
+| Model | llama.cpp pp512 tensor / simdgroup | Sharplight pp512 | vs simdgroup | llama.cpp tg128 tensor / simdgroup | Sharplight decode median, sync / async (first rounds) | best decode vs llama.cpp simdgroup |
+|---|---:|---:|---:|---:|---:|---:|
+| Qwen3-0.6B Q8_0 | 9988 / 4233 | 3940 | 0.93x | 184.0 / 183.7 | 179.3-179.5 / 180.0-180.5 | 0.98x |
+| Qwen3-0.6B Q4_K_M | 9888 / 4086 | 3840 | 0.94x | 248.7 / 266.0 | 237.0-239.1 / 236.5-240.3 | 0.90x |
+| Llama-3.1-8B Q4_K_M | 846 / 309 | 286-287 | 0.93x | 28.8 / 29.2 | 22.9-25.0 / 27.9-28.9 (warm, interleaved: 28.2-28.5 / 27.4-28.6) | 0.98x |
+| Gemma 4 12B QAT q4_0 (KV q8_0) | 589 / 198 | 188 | 0.95x | 16.6 / 18.2 | 18.73-18.76 / 18.76-18.78 | 1.03x |
+
+- **Asynchronous submission (#624): neutral on the M6.** In the first rounds Llama-3.1-8B's synchronous runs decoded at 22.9 / 25.0 tok/s
+  (median GPU ms per step 42.5 / 37.8) against 27.9 / 28.9 asynchronous (35.6 / 34.4), which looked like a GPU clocking down between
+  waited steps. Three later warm rounds with the order rotated did not reproduce it: sync 28.53 / 28.15 / 28.37, async 28.57 / 27.40 /
+  28.54 tok/s, GPU median 34.8-35.2 ms vs 34.8-36.2 ms. An async run right after a cold compile also decoded at 21.9 (GPU median 44 ms).
+  So the slow runs are a GPU state that comes and goes (after compiles and heavy runs), not the submission mode, and single runs per mode
+  mislead. Gemma 4 12B (52.5 ms GPU per step) and the small models are within 1 % (host gap 0.2-0.4 ms per step on the M6); prefill is
+  unchanged. It is the default now because it costs nothing here, can only hide host work on slower CPUs (the customer's M1 Pro), and the
+  whole GPU suite passes with it on the CI VM (#639) and the M6 (#683: everything but 4 `ChunkedSsdTests` tolerance misses that fail the
+  same way synchronously, #783); `SHARPLIGHT_MTL_ASYNC=0` waits.
+- **Decode.** Gemma 4 12B is ahead of llama.cpp (1.03x), Llama-3.1-8B and Qwen3-0.6B Q8_0 at 0.98x, Qwen3-0.6B Q4_K_M at 0.90x of
+  llama.cpp's simdgroup run (whose tensor-API run is 0.94x of that, 249 tok/s).
+- **Prefill.** On M1-M4 (no tensor units) the comparison is the simdgroup column: 0.93-0.95x. On M5 / M6 llama.cpp's tensor API is 2.3-2.7x
+  faster again (#717).
+- **Load.** Before this issue, every run on the Mac mini opened the artifact store's shared archive of #655 (169 MiB, ~4400 pipelines of
+  every model and test suite run there). Opening it took 5.6-34 s, a save of 21 pipelines a minute at 6-10 GB peak RSS, with ~2 GB of Metal
+  work files left per process (117 GB had filled the disk). Qwen3-0.6B Q8_0 `--bench 16`: 68-210 s per process, 1.3-1.8 s with
+  `SHARPLIGHT_MTL_ARCHIVE_STORE=0`. The store now keeps one small archive per compiled segment (docs/macos.md "One small archive per compiled
+  segment"): 1.24-1.29 s, 100 / 100 pipelines from the store; Gemma 4 12B `decode` compiled in 0.5 s.
+
+## 298. CUDA int8 MMA GEMM: the last token tile skips its empty rows (#612): Qwen3-8B / Mistral-7B Q4_K_M prefill +15 % at 144 tokens, +23-33 % at 66-80, +11-12 % at 96, +4-12 % at 160-224, ±0.4 % at 128-2048 (RTX PRO 4500 Blackwell, CUDA) (2026-12-02)
+
+§282 (#461) left 144 tokens ~30 % slower than 128: Qwen3-8B Q4_K_M's gate / up GEMM went 194 → 344 µs per layer, because the second
+128-row token tile of `gemm_mmq_native.cu` holds 16 live rows but costs a full tile (its blocks are bound by the weight stream and the
+step latency, not by the MMAs), and #461's three 64-row tiles recovered only 8-10 %.
+
+Kernel (`MQN_SKIP`, default 1): the last token tile copies only the activation rows below T and runs only the A fragments holding such
+rows. Fragment i of warp row wt now holds tile rows (i · 2 + wt) · 16 .. +15 (`MQN_FROW`, was wt · 64 + i · 16), so the live fragments
+of a part-filled tile spread over both warp rows. The step loop is instantiated once per live fragment count (a generic lambda over
+`mq_nf<NF>`, `MQN_DISPATCH`); a run-time test per fragment in the unrolled loop made a full tile 40 % slower (196 → 266 µs, 254 → 212
+registers). Each output is summed exactly as before: `bench/s216_mmq/bench_mmq.cu` hashes are equal for every format and form
+(`bench/results/s612/harness_sweep.txt`). In the model the dispatch cost full tiles up to 1.5 % (gate / up at 128 rows 194.6 → 197.5 µs),
+so row counts of whole tiles take an `MQN_SKIP=0` variant (`NativeMmqSkip`; 194.0 µs). With the cheap tail, batches above 64 rows take
+128-row tiles throughout (`NativeMmqTileRows`; #461's `NativeMmqTailRows` removed).
+
+Kernel alone (min of 20, L2 flushed, µs, main → new): dual Q4_K [4096 → 2 × 12288] at 144 rows 342 → 258 (three 64-row tiles: 313),
+single Q4_K [4096 → 12288] 205 → 150, Q6_K 299 → 215, Q8_0R [4096 → 4096] 94 → 66; at 40 rows on 128-row tiles Q4_K 150 → 84 (64-row: 82);
+full tiles unchanged (cycles per block within ±2 % at 128 / 512 / 2048 rows).
+
+End to end (`bench/results/s612`, `run_tile.sh`; prefill tok/s, best of 3 rounds / median of the medians of 5):
+
+Main before #612 (`old`) against the new default (`bm128`), Qwen3-8B Q4_K_M:
+
+| N | old best | bm128 best | | old median | bm128 median | | runs |
+|---|---|---|---|---|---|---|---|
+| 96 | 5716 | 6372 | +11.5% | 5690 | 6315 | +11.0% | 3/3 |
+| 128 | 7399 | 7330 | -0.9% | 7377 | 7252 | -1.7% | 3/3 |
+| 144 | 5309 | 6092 | +14.7% | 5212 | 6066 | +16.4% | 3/3 |
+| 160 | 5878 | 6540 | +11.3% | 5811 | 6502 | +11.9% | 3/3 |
+| 176 | 6407 | 6978 | +8.9% | 6314 | 6936 | +9.8% | 3/3 |
+| 192 | 6940 | 7412 | +6.8% | 6815 | 7361 | +8.0% | 3/3 |
+| 208 | 7290 | 7760 | +6.5% | 7113 | 7641 | +7.4% | 3/3 |
+| 224 | 7802 | 8148 | +4.4% | 7609 | 8004 | +5.2% | 3/3 |
+
+Mistral-7B-Instruct-v0.3 Q4_K_M:
+
+| N | old best | bm128 best | | old median | bm128 median | | runs |
+|---|---|---|---|---|---|---|---|
+| 96 | 6228 | 7002 | +12.4% | 6200 | 6977 | +12.5% | 3/3 |
+| 128 | 8090 | 8037 | -0.6% | 8077 | 8006 | -0.9% | 3/3 |
+| 144 | 5485 | 6319 | +15.2% | 5447 | 6294 | +15.5% | 3/3 |
+| 160 | 6081 | 6802 | +11.9% | 6042 | 6771 | +12.1% | 3/3 |
+| 176 | 6626 | 7224 | +9.0% | 6563 | 7165 | +9.2% | 3/3 |
+| 192 | 7186 | 7651 | +6.5% | 7081 | 7559 | +6.7% | 3/3 |
+| 208 | 7416 | 7984 | +7.7% | 7238 | 7921 | +9.4% | 3/3 |
+| 224 | 7945 | 8345 | +5.0% | 7744 | 8222 | +6.2% | 3/3 |
+
+(These two were taken before the full-tile variants: the 128-token row is the dispatch cost they remove.) #461's 64-row tiles at 129-192
+against 128-row tiles, both on the new kernel (`def` vs `bm128`): Qwen3-8B +4 / +5 / +7 / +9 %, Mistral-7B +4 / +6 / +8 / +9 % at
+144 / 160 / 176 / 192 tokens (summary.txt). Final build against `MQN_SKIP=0` everywhere, Qwen3-8B:
+
+| N | old best | def best | | old median | def median | | runs |
+|---|---|---|---|---|---|---|---|
+| 66 | 3683 | 4899 | +33.0% | 3658 | 4834 | +32.2% | 3/3 |
+| 80 | 4722 | 5799 | +22.8% | 4636 | 5753 | +24.1% | 3/3 |
+| 128 | 7394 | 7416 | +0.3% | 7371 | 7393 | +0.3% | 3/3 |
+| 256 | 8832 | 8815 | -0.2% | 8597 | 8560 | -0.4% | 3/3 |
+| 512 | 9212 | 9229 | +0.2% | 8715 | 8716 | +0.0% | 3/3 |
+| 2048 | 8960 | 8998 | +0.4% | 8856 | 8865 | +0.1% | 3/3 |
+
+The f16 side of the issue (Qwen3-8B's Q6_K down projection [12288 → 4096] on split-K gemm_cm2: 148 µs at 128 rows, 256 µs at 144,
+268 µs at 256) did not improve with any lowering choice (`SHARPLIGHT_CUDA_PROFILE=1`, µs per layer at 144 / 176 rows): 64-row tiles
+for 129-192 rows 354 / 357, 32-row tiles 375 / 451, K splits from a larger wave (`SHARPLIGHT_GEMM_WAVE=150 / 300 / 600`) 256 / 250 / 245,
+Q6_K on the int8 GEMM from 65 rows (`SHARPLIGHT_NATIVE_MMQ_MIN_ROWS=65`) 278 (256 rows: 284 vs 268). It needs the same skip inside
+gemm_cm2 (follow-up issue). Qwen3-8B Q4_K_M at 144 tokens: 30.5 ms GPU time in §282's profile, 24.9 ms now (128 tokens: 18.1 ms).

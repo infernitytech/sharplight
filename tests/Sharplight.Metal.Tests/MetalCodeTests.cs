@@ -421,25 +421,29 @@ public sealed class MetalCodeTests
         try
         {
             var options = new DeviceOptions { KernelCacheDirectory = directory };
-            // A model without a package (GGUF, graph built in code): the first device compiles, its disposal stores the archive.
+            // A model without a package (GGUF, graph built in code): the first device compiles, its disposal stores the pipelines,
+            // one archive per compiled segment (#683).
             int compiled;
-            FileCompilationCache store;
-            using (var first = (MetalDevice)provider.OpenDevice(info, options))
+            MetalDevice first;
+            using (first = (MetalDevice)provider.OpenDevice(info, options))
             {
-                store = first.ArtifactStore!.EntriesFor(first.ArtifactTargets.Single(t => t.Kind == MetalDevice.BinaryArchiveKind));
                 Workload(first, new CompilationArtifacts(), TestContext.Current.CancellationToken);
                 compiled = first.PipelinesCreated;
                 Assert.Equal(0, first.PipelinesFromStoredArchive);
             }
 
-            Assert.True(store.TryGet(MetalDevice.BinaryArchiveKey, out var stored) && !stored.IsEmpty, "no archive in the artifact store");
+            // A segment whose pipelines all exist already (created for an earlier segment) has nothing to store.
+            Assert.InRange(first.PipelinesStored, 1, first.StoredSegmentKeys.Distinct().Count());
 
             using var second = (MetalDevice)provider.OpenDevice(info, options);
             Workload(second, new CompilationArtifacts(), TestContext.Current.CancellationToken);
             Assert.Equal(0, second.RejectedDeviceCode);
-            string counts = $"{second.PipelinesFromStoredArchive} of {second.PipelinesCreated} pipelines from the stored archive ({stored.Length / 1024} KiB; {compiled} compiled by the first device)";
+            string counts = $"{second.PipelinesFromStoredArchive} of {second.PipelinesCreated} pipelines from the store ({compiled} compiled by the first device)";
             TestContext.Current.SendDiagnosticMessage(counts);
-            Assert.True(second.PipelinesFromStoredArchive > 0, counts);
+            Assert.True(second.PipelinesFromStoredArchive == second.PipelinesCreated && second.PipelinesCreated > 0, counts);
+            // Everything was found: nothing is written again.
+            second.FlushStoredArchive();
+            Assert.Equal(0, second.StoredArchiveSaves);
         }
         finally
         {
@@ -458,21 +462,40 @@ public sealed class MetalCodeTests
         try
         {
             var options = new DeviceOptions { KernelCacheDirectory = directory };
+            string[] keys;
+            FileCompilationCache store;
             using (var device = (MetalDevice)provider.OpenDevice(info, options))
             {
-                var store = device.ArtifactStore!.EntriesFor(device.ArtifactTargets.Single(t => t.Kind == MetalDevice.BinaryArchiveKind));
-                store.Put(MetalDevice.BinaryArchiveKey, new byte[] { 1, 2, 3, 4, 5, 6, 7, 8 });
+                store = device.ArtifactStore!.EntriesFor(device.ArtifactTargets.Single(t => t.Kind == MetalDevice.BinaryArchiveKind));
                 Workload(device, new CompilationArtifacts(), TestContext.Current.CancellationToken);
-                Assert.Equal(1, device.RejectedDeviceCode);
+                device.FlushStoredArchive();
+                keys = [.. device.StoredSegmentKeys.Distinct().Where(key => store.TryGet(key, out _))];
+            }
+
+            Assert.NotEmpty(keys);
+
+            byte[] damaged = [1, 2, 3, 4, 5, 6, 7, 8];
+            foreach (string key in keys)
+            {
+                store.Put(key, damaged);
+            }
+
+            // The shared archive of #655 is deleted when a device opens the store.
+            store.Put(MetalDevice.BinaryArchiveKey, damaged);
+            using (var device = (MetalDevice)provider.OpenDevice(info, options))
+            {
+                Workload(device, new CompilationArtifacts(), TestContext.Current.CancellationToken);
+                Assert.False(store.TryGet(MetalDevice.BinaryArchiveKey, out _));
+                Assert.Equal(keys.Length, device.RejectedDeviceCode);
                 Assert.Equal(0, device.PipelinesFromStoredArchive);
                 device.FlushStoredArchive();
-                Assert.True(device.StoredArchiveSaves > 0, "the archive was not written again");
+                Assert.True(device.StoredArchiveSaves > 0, "the archives were not written again");
             }
 
             using var next = (MetalDevice)provider.OpenDevice(info, options);
             Workload(next, new CompilationArtifacts(), TestContext.Current.CancellationToken);
             Assert.Equal(0, next.RejectedDeviceCode);
-            Assert.True(next.PipelinesFromStoredArchive > 0, $"{next.PipelinesFromStoredArchive} of {next.PipelinesCreated} pipelines from the stored archive");
+            Assert.True(next.PipelinesFromStoredArchive == next.PipelinesCreated, $"{next.PipelinesFromStoredArchive} of {next.PipelinesCreated} pipelines from the store");
         }
         finally
         {

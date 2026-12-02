@@ -81,10 +81,11 @@ public sealed class FluxAdapter : IModelAdapter
                 + "FLUX.1 takes FLUX ControlNets (diffusers' FluxControlNetModel).");
         }
 
-        if (FluxControlNetHyperParameters.IsPresent(src))
+        var controlNets = FluxControlNetHyperParameters.ReadAll(src);
+        if (controlNets.Count > 0)
         {
             graphs[DiffusionGraphs.DenoiseControl] = FluxTransformerGraphBuilder.Build(src.Weight, transformer, latentHeight, latentWidth, t5.ContextLength,
-                control: FluxControlNetHyperParameters.Read(src));
+                controls: controlNets, conditions: (int)options.Dimensions.GetValueOrDefault(DiffusionGraphs.Controls, 0));
         }
 
         var attachments = new Dictionary<string, IWeightSource>(StringComparer.Ordinal);
@@ -99,7 +100,7 @@ public sealed class FluxAdapter : IModelAdapter
             SourceMetadata = src.Metadata,
             OwnedResources = src.OwnedResources,
             Attachments = attachments,
-            Description = DiffusionAddOns.WithAddOns(Describe(src, transformer, vae, clip, t5, schedulerAttachment), graphs),
+            Description = DiffusionAddOns.WithAddOns(Describe(src, transformer, vae, clip, t5, schedulerAttachment), graphs, controlNets),
         };
     }
 

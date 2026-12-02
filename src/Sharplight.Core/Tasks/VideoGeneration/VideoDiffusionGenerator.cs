@@ -47,6 +47,7 @@ internal sealed partial class VideoDiffusionGenerator : IVideoGenerator
     private readonly int _secondContextLength;
     private readonly bool _embeddedGuidance;
     private readonly int _tileFrames;
+    private readonly int _decodeChunkFrames;
     private readonly int _tileStride;
     private readonly int _spatialTile;
     private readonly int _spatialTileStride;
@@ -98,6 +99,7 @@ internal sealed partial class VideoDiffusionGenerator : IVideoGenerator
             : [];
         _wholeVideoDecoder = vae.Graphs.Contains(VideoDiffusionGraphs.VaeDecode);
         _tileFrames = vae.ConfigValue(VideoConfigKeys.DecodeTileFrames, 0);
+        _decodeChunkFrames = Math.Max(1, vae.ConfigValue(VideoConfigKeys.DecodeChunkFrames, 1));
         _tileStride = vae.ConfigValue(VideoConfigKeys.DecodeTileStride, 0);
         _spatialTile = vae.ConfigValue(VideoConfigKeys.DecodeSpatialTile, 0);
         _spatialTileStride = vae.ConfigValue(VideoConfigKeys.DecodeSpatialTileStride, 0);
@@ -241,11 +243,14 @@ internal sealed partial class VideoDiffusionGenerator : IVideoGenerator
         else
         {
             var stream = new CausalDecoderStream();
-            for (int latentFrame = 0; latentFrame < run.LatentFrames; latentFrame++)
+            int chunk = _decodeChunkFrames;
+            int firstChunk = run.LatentFrames - chunk * (Math.Max(run.LatentFrames / chunk, 1) - 1);
+            for (int latentFrame = 0; latentFrame < run.LatentFrames; latentFrame += latentFrame == 0 ? firstChunk : chunk)
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 int current = latentFrame;
-                var decoded = await Task.Run(() => stream.DecodeImages(Decoder(run, current, cancellationToken), LatentFrame(latents, current, run), run.Width, run.Height),
+                int count = latentFrame == 0 ? firstChunk : chunk;
+                var decoded = await Task.Run(() => stream.DecodeImages(Decoder(run, current, cancellationToken), LatentFrames(latents, current, count, run), run.Width, run.Height),
                     cancellationToken).ConfigureAwait(false);
                 frames.AddRange(decoded);
                 if (latentFrame == 0)
@@ -527,16 +532,19 @@ internal sealed partial class VideoDiffusionGenerator : IVideoGenerator
     }
 
     /// <summary>Latent frame <paramref name="index"/> [C, 1, h, w] of a latent video [C, T, h, w].</summary>
-    internal static float[] LatentFrame(float[] latents, int index, VideoRun run)
+    internal static float[] LatentFrame(float[] latents, int index, VideoRun run) => LatentFrames(latents, index, 1, run);
+
+    /// <summary>Latent frames <paramref name="start"/> … start + count − 1 [C, count, h, w] of a latent video [C, T, h, w].</summary>
+    internal static float[] LatentFrames(float[] latents, int start, int count, VideoRun run)
     {
         int plane = run.PlaneSize;
-        var frame = new float[run.LatentChannels * plane];
+        var frames = new float[run.LatentChannels * count * plane];
         for (int c = 0; c < run.LatentChannels; c++)
         {
-            latents.AsSpan((c * run.LatentFrames + index) * plane, plane).CopyTo(frame.AsSpan(c * plane));
+            latents.AsSpan((c * run.LatentFrames + start) * plane, count * plane).CopyTo(frames.AsSpan(c * count * plane));
         }
 
-        return frame;
+        return frames;
     }
 
     /// <summary>

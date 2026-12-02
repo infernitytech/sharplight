@@ -50,6 +50,14 @@ public static class WellKnown
     /// <summary>Name of the class score output of <see cref="SemanticSegmentGraph"/>.</summary>
     public const string SemanticLogitsOutput = "semantic_logits";
     /// <summary>
+    /// Mask-classification (universal) segmentation, e.g. Mask2Former: <c>pixels</c> f32 [1, 3, H, W] (the normalized image) in; <see cref="LogitsOutput"/> f32 [Q, K + 1]
+    /// (per query class logits, the last class "no object") and <see cref="MaskLogitsOutput"/> f32 [Q, h, w] (per query mask logits at the model's mask resolution) out.
+    /// The host turns them into instances or panoptic segments (<c>Sharplight.Vision.IUniversalSegmenter</c>).
+    /// </summary>
+    public const string SegmentQueriesGraph = "segment_queries";
+    /// <summary>Name of the per-query mask logits output of <see cref="SegmentQueriesGraph"/>.</summary>
+    public const string MaskLogitsOutput = "mask_logits";
+    /// <summary>
     /// Promptable segmentation, image stage: <c>pixels</c> f32 [1, 3, H, W] (the normalized image) in; the image embedding <see cref="SegmentEmbeddingOutput"/>
     /// [h·w, C] (rows in raster order) and the two high-resolution feature maps <see cref="SegmentFeatures0Output"/> and <see cref="SegmentFeatures1Output"/> ([1, C, H, W]) out. Run once per image.
     /// </summary>

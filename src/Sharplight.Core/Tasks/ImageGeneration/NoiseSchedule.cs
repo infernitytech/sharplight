@@ -45,6 +45,9 @@ public sealed record NoiseSchedule
     /// <summary>Whether the betas are rescaled to zero terminal SNR.</summary>
     public bool ZeroTerminalSnr { get; init; }
 
+    /// <summary>The SNR shift s of CogVideoX's schedules: ᾱ becomes ᾱ / (s + (1 − s) ᾱ) before the zero-terminal-SNR rescale (1 = none).</summary>
+    public double SnrShiftScale { get; init; } = 1;
+
     /// <summary>Whether DDIM clips its clean-sample estimate to [-1, 1], or <see langword="null"/> for the sampler's default (on).</summary>
     public bool? ClipSample { get; init; }
 
@@ -104,6 +107,7 @@ public sealed record NoiseSchedule
             StepsOffset = component.ConfigValue(DiffusionConfigKeys.StepsOffset, defaults.StepsOffset),
             SetAlphaToOne = component.Config.ContainsKey(DiffusionConfigKeys.SetAlphaToOne) ? component.ConfigValue(DiffusionConfigKeys.SetAlphaToOne, false) : null,
             ZeroTerminalSnr = component.ConfigValue(DiffusionConfigKeys.ZeroTerminalSnr, defaults.ZeroTerminalSnr),
+            SnrShiftScale = component.ConfigValue(DiffusionConfigKeys.SnrShiftScale, defaults.SnrShiftScale),
             Sampler = component.ConfigValue(DiffusionConfigKeys.Sampler, defaults.Sampler),
             ClipSample = component.Config.ContainsKey(DiffusionConfigKeys.ClipSample) ? component.ConfigValue(DiffusionConfigKeys.ClipSample, true) : null,
             Shift = component.ConfigValue(DiffusionConfigKeys.Shift, defaults.Shift),
@@ -131,6 +135,14 @@ public sealed record NoiseSchedule
         {
             product *= 1f - betas[t];
             cumulative[t] = product;
+        }
+
+        if (SnrShiftScale != 1)
+        {
+            for (int t = 0; t < TrainSteps; t++)
+            {
+                cumulative[t] = (float)(cumulative[t] / (SnrShiftScale + (1 - SnrShiftScale) * cumulative[t]));
+            }
         }
 
         if (ZeroTerminalSnr)

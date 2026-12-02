@@ -31,6 +31,15 @@ public static class Samplers
     /// <summary>UniPC (second-order predictor-corrector; flow models only, the Wan default).</summary>
     public const string UniPc = "unipc";
 
+    /// <summary>CogVideoX's DDIM (<c>CogVideoXDDIMScheduler</c>, deterministic; the CogVideoX default).</summary>
+    public const string CogVideoXDdim = "cogvideox-ddim";
+
+    /// <summary>CogVideoX's DPM-Solver (<c>CogVideoXDPMScheduler</c>, stochastic second order; recommended for CogVideoX-5B).</summary>
+    public const string CogVideoXDpm = "cogvideox-dpm";
+
+    /// <summary>The samplers of CogVideoX's shifted zero-terminal-SNR schedules.</summary>
+    public static IReadOnlyList<string> CogVideoX { get; } = [CogVideoXDdim, CogVideoXDpm];
+
     /// <summary>Every supported name.</summary>
     public static IReadOnlyList<string> All { get; } = [Euler, EulerKarras, EulerAncestral, Ddim, Pndm, DpmPlusPlus2M, DpmPlusPlus2MKarras];
 
@@ -56,8 +65,21 @@ public static class Samplers
             };
         }
 
+        if (schedule.SnrShiftScale != 1)
+        {
+            // CogVideoX schedules: only their own schedulers (the generic DDIM's ε form is undefined at the zero-SNR first timestep).
+            return Normalize(name) switch
+            {
+                CogVideoXDdim or Ddim => new CogVideoXSampler(schedule, steps, dpm: false),
+                CogVideoXDpm or "dpm" => new CogVideoXSampler(schedule, steps, dpm: true),
+                _ => throw new NotSupportedException($"Sampler '{name}' does not apply to CogVideoX models (supported: {string.Join(", ", CogVideoX)})."),
+            };
+        }
+
         return Normalize(name) switch
         {
+            CogVideoXDdim => new CogVideoXSampler(schedule, steps, dpm: false),
+            CogVideoXDpm => new CogVideoXSampler(schedule, steps, dpm: true),
             Euler => new EulerSampler(schedule, steps, karras: false),
             EulerKarras => new EulerSampler(schedule, steps, karras: true),
             EulerAncestral or "euler-a" => new EulerAncestralSampler(schedule, steps),

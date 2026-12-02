@@ -6,7 +6,7 @@ namespace Sharplight.Studio.Models;
 /// </summary>
 internal sealed class VisionResultFile
 {
-    /// <summary><c>classification</c>, <c>zero-shot</c>, <c>embedding</c>, <c>detection</c>, <c>depth</c>, <c>segmentation</c>, <c>semantic</c>, <c>ocr</c> or <c>upscale</c>.</summary>
+    /// <summary><c>classification</c>, <c>zero-shot</c>, <c>embedding</c>, <c>detection</c>, <c>depth</c>, <c>segmentation</c>, <c>semantic</c>, <c>panoptic</c>, <c>ocr</c> or <c>upscale</c>.</summary>
     public string Mode { get; set; } = "";
 
     /// <summary>The model that ran it.</summary>
@@ -29,6 +29,12 @@ internal sealed class VisionResultFile
 
     /// <summary>The detected objects, best first. A stored run keeps every object the model found; an export has those above <see cref="Threshold"/>.</summary>
     public List<VisionBoxRecord>? Boxes { get; set; }
+
+    /// <summary>Whether the detected objects had masks (instance segmentation): the annotated image shows them, a restored run without its masks shows the stored image.</summary>
+    public bool? Masked { get; set; }
+
+    /// <summary>The panoptic segments in the model's order (panoptic).</summary>
+    public List<VisionSegmentRecord>? Segments { get; set; }
 
     /// <summary>The score threshold the objects were filtered with (detection).</summary>
     public float? Threshold { get; set; }

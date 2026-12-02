@@ -100,6 +100,12 @@ public static class DiffusionConfigKeys
     /// <summary>Scheduler: whether the betas are rescaled to zero terminal SNR.</summary>
     public const string ZeroTerminalSnr = "zeroTerminalSnr";
 
+    /// <summary>
+    /// Scheduler: the SNR shift of CogVideoX's schedules, ᾱ / (s + (1 − s) ᾱ) applied before the zero-terminal-SNR rescale (default 1 =
+    /// none; CogVideoX 3).
+    /// </summary>
+    public const string SnrShiftScale = "snrShiftScale";
+
     /// <summary>Scheduler: whether DDIM clips its clean-sample estimate to [-1, 1] (absent: the sampler's default, on).</summary>
     public const string ClipSample = "clipSample";
 

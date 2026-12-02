@@ -10,8 +10,8 @@ namespace Sharplight.Import.HuggingFace;
 /// → canonical <c>mask2former</c> (documented on <c>Mask2FormerAdapter</c>), run as a semantic segmenter. The cross-attention's packed <c>in_proj</c> is split
 /// into q / k / v rows; the Swin relative position indices and the loss weights are not read. The processor (a fixed square resize, 384 px in the released
 /// checkpoints) and the class names are stored as canonical metadata. Not supported: other backbones (ResNet, DiNAT), absolute position embeddings in the
-/// Swin, pre-norm decoders and input projections in the transformer module. Instance and panoptic checkpoints import too and give the semantic scores of
-/// transformers' <c>post_process_semantic_segmentation</c>.
+/// Swin, pre-norm decoders and input projections in the transformer module. Every checkpoint (semantic, instance, panoptic: config.json does not say which)
+/// gets the semantic graph and the per-query graph, so all three outputs work (<c>Sharplight.Vision.IUniversalSegmenter</c>).
 /// </summary>
 internal sealed partial class Mask2FormerHfMapping : IHfArchitectureMapping
 {
