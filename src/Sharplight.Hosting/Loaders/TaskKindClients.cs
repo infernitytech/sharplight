@@ -40,6 +40,7 @@ public static class TaskKindClients
         [ModelKinds.MusicGeneration] = typeof(IMusicGenerator),
         [ModelKinds.AudioGeneration] = typeof(IAudioGenerator),
         [ModelKinds.AudioSeparation] = typeof(IAudioSeparator),
+        [ModelKinds.SpeechToSpeech] = typeof(ISpeechConversation),
         [ModelKinds.TextEmbedding] = typeof(ITextEmbedder),
         [ModelKinds.TextReranking] = typeof(ITextReranker),
         [ModelKinds.MultiVectorEmbedding] = typeof(IMultiVectorEmbedder),

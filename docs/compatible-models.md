@@ -352,6 +352,16 @@ Long recordings are cut into 30 s windows (Whisper uses its own timestamp-driven
 | VibeVoice 1.5B (Microsoft) | vibevoice/VibeVoice-1.5B-hf, microsoft/VibeVoice-1.5B (+ tokenizer files) | safetensors (transformers and original layouts) | CPU, Vulkan | tokenizers: acoustic latents 3.0e-6, semantic latents 6.9e-6, decoded waveform 1.7e-6 relative RMS (CPU); prompt ids identical (one speaker, two speakers, voice prompt); teacher forced over 34 steps (32 frames): 0 argmax disagreements, language model hidden state 1.7e-3 (CPU) / 1.9e-3 (Vulkan), diffusion latents 2.7e-3 / 2.5e-3, waveform of the reference latents 3.0e-6 / 5.0e-4; two speakers (36 frames) and a 4 s voice prompt likewise; the speech is transcribed by VibeVoice-ASR with two speakers and a 3.4 % word error rate; .slm round trip identical; the transformers conversion (the variant) and Microsoft's original layout give identical numbers | Installs the transformers conversion (vibevoice/VibeVoice-1.5B-hf, which carries the Qwen2.5 tokenizer); Microsoft's original microsoft/VibeVoice-1.5B imports too once the tokenizer.json and tokenizer_config.json of that repository sit next to it (it ships none). Multi-speaker scripts (Speaker 1: ...), voices from reference recordings, 10 diffusion steps and guidance 1.3 by default. MIT license. | 2026-11-18 |
 <!-- verified-catalog:end -->
 
+### 3.1 Speech to speech
+
+Spoken conversation models (`ISpeechConversation`, kind `speech-to-speech`): the user's audio in, the model's spoken reply and its text out.
+
+<!-- verified-catalog:table 3.1 (generated from catalog/verified-models.json; edit the catalog, then run tools/catalog docs) -->
+| Model | Hub repository | Formats | Providers | Verification | Notes | Verified |
+|---|---|---|---|---|---|---|
+| Moshi (Moshiko, male voice) | kyutai/moshiko-pytorch-bf16 | safetensors folder (moshi package layout), `.slm` | CPU, CUDA | 60 frames of a speech clip: Mimi codes 480 of 480 identical (whole clip, and streamed frame by frame with 128 frames of context), Mimi decode relative RMS 2.6e-6 (CPU) / 2.1e-6 (CUDA); greedy LMGen teacher forced over 60 steps: the 17 input tokens of every step identical, 0 text and 0 depformer argmax disagreements, worst top logit error 1.4e-2, temporal transformer output relative RMS 2.1e-3 (CPU) / 3.7e-3 (CUDA); greedy run identical to the reference's 59 frames (text 'Hey what's up?'); streamed conversation equals the whole-recording one; tiny random model within 2.4e-3; .slm round trip identical; 23.5 ms per 80 ms frame on an RTX PRO 4500 (CUDA) | Full-duplex spoken conversation (ISpeechConversation): listens and speaks at once on one timeline, English only; the text it says comes with the audio. Up to 3000 frames (4 minutes) per conversation. Kyutai's other releases on the same code (moshika, the delayed-streams STT / TTS models, Hibiki) are not verified. | 2026-12-02 |
+<!-- verified-catalog:end -->
+
 ## 4. Image generation
 
 Reference: diffusers (same initial noise) and stable-diffusion.cpp. PSNR values are image-vs-image on a fixed seed; above about 30 dB the

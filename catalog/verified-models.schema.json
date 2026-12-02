@@ -67,6 +67,7 @@
               "text-generation",
               "speech-recognition",
               "speech-synthesis",
+              "speech-to-speech",
               "image-generation",
               "video-generation",
               "video-enhancement",

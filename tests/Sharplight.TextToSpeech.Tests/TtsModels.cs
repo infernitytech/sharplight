@@ -102,6 +102,18 @@ internal static class TtsModels
     /// <summary>Reference noise, states, latents and audio of the pocket-tts package (raw arrays, see <c>PocketTtsTests</c>; one folder per case).</summary>
     public static string PocketTtsReference => Path.Combine(s_root, "pocket-tts-ref");
 
+    /// <summary>Kyutai's Moshi as released for the moshi package (<c>kyutai/moshiko-pytorch-bf16</c>, in <c>~/models/s2s</c>).</summary>
+    public static string Moshi => Path.Combine(Path.GetDirectoryName(s_root)!, "s2s", "moshiko-pytorch-bf16");
+
+    /// <summary>Reference codes, tokens and logits of the moshi package (raw arrays, see <c>MoshiTests</c>, <c>tools/make_moshi_reference.py</c>).</summary>
+    public static string MoshiReference => Path.Combine(Path.GetDirectoryName(s_root)!, "s2s", "moshiko-ref");
+
+    /// <summary>A tiny random Moshi LM with the real Mimi codec (<c>tools/make-tiny-moshi.py</c>, in <c>~/models/s2s</c>).</summary>
+    public static string TinyMoshi => Path.Combine(Path.GetDirectoryName(s_root)!, "s2s", "tiny-moshi");
+
+    /// <summary>The moshi package's reference arrays of <see cref="TinyMoshi"/>.</summary>
+    public static string TinyMoshiReference => Path.Combine(Path.GetDirectoryName(s_root)!, "s2s", "tiny-moshi-ref");
+
     /// <summary>A fixture file next to the test assembly.</summary>
     public static string Fixture(string name) => Path.Combine(AppContext.BaseDirectory, "Fixtures", name);
 
@@ -172,6 +184,10 @@ internal static class TtsModels
         options.Auxiliary[AuxiliaryRoles.Vocoder] = Snac;
         return TaskModel.Load(Services.GetRequiredService<ModelLoader>(), options);
     }
+
+    /// <summary>The speech-to-speech client of a loaded model, from the container's factories.</summary>
+    public static ISpeechConversation Conversation(TaskModel model)
+        => Services.GetRequiredService<TaskClientProvider>().Create<ISpeechConversation>(model);
 
     /// <summary>The speech synthesizer of a loaded model, from the container's factories.</summary>
     public static ISpeechSynthesizer Synthesizer(TaskModel model)
