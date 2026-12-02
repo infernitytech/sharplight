@@ -945,6 +945,20 @@ tenant; else the API key), `response_format` (`json_object`, `json_schema`), str
 vLLM guided-decoding fields (`guided_json`, `guided_regex`, `guided_grammar`, `guided_choice`, `structured_outputs`) and,
 on `/v1/messages`, `output_format` and `metadata.user_id`. A full queue answers 429 with `Retry-After`.
 
+JSON response formats and the prompt (#650): a grammar enforces `response_format` / `output_format` while the answer is sampled, and
+by default the JSON instruction `OutputFormat.PromptHint` ("Respond only with valid JSON that matches this JSON schema, and no other
+text:" plus the schema, or the JSON-object sentence) is also appended to the first system message (or becomes one). The hint keeps
+models from spending tokens fighting the mask, but it costs prompt tokens (the whole schema) and makes the prompt differ from the same
+conversation without a format, so prefix-cache warm-ups without it miss its tail. `"response_format_hint": false` in a request
+(both APIs) leaves it out: the rendered prompt is then identical to the request without a format, and the output still matches the
+schema. Defaults, most specific first: the request field, `SharplightRequestDefaults.ResponseFormatHint` (per endpoint / model from an
+`IModelEndpointResolver`), `SharplightServerOptions.ResponseFormatHint`, the model's `ModelServiceOptions.ResponseFormatHint` (hosting
+JSON `responseFormatHint`, defaults or per model; on by default). In process: `ChatRequest.ResponseFormatHint`; Extensions.AI clients
+`ServingChatClientOptions.ResponseFormatHint` / `SharplightChatClientOptions.ResponseFormatHint` and per call
+`ChatOptions.AdditionalProperties[ServingChatClient.ResponseFormatHintProperty]` (`"sharplight.response_format_hint"`, a bool).
+`SharplightChatClient` does not constrain decoding, so there the hint is the only thing asking for JSON. Both clients and the HTTP
+APIs use the same wording.
+
 ```csharp
 var builder = WebApplication.CreateBuilder(args);
 builder.Services.AddSharplightServer(host, o =>               // a ModelHost; or pass a ModelService for a single model

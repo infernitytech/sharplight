@@ -736,7 +736,9 @@ Distributing without these steps needs:
 - Signing every Mach-O inside out (`libMoltenVK.dylib`, the .NET native libraries, `createdump`, then the app) with
   `codesign --options runtime --timestamp --sign "Developer ID Application: ..."` and an entitlements file for the hardened
   runtime. .NET needs `com.apple.security.cs.allow-jit` (the JIT) and `com.apple.security.cs.allow-unsigned-executable-memory`
-  is not required with ReadyToRun; MoltenVK needs none.
+  is not required with ReadyToRun; MoltenVK needs none. A NativeAOT build (the `sharplight` CLI, an app published with
+  `PublishAot=true`) needs no JIT entitlement: the `aot` job of `macos.yml` signs it ad hoc with `--options runtime` and without
+  `allow-jit` and runs a model on Metal and the CPU ([native-aot.md](native-aot.md#macos-hardened-runtime), #657).
 - **Notarization** with `xcrun notarytool submit --wait` using an App Store Connect API key (secrets `APPLE_API_KEY_ID`,
   `APPLE_API_ISSUER_ID`, `APPLE_API_KEY_P8`) or an app-specific password with the team id, then
   `xcrun stapler staple "Sharplight Studio.app"` so the ticket works offline.
@@ -796,7 +798,8 @@ branch `macos/metal-r1`, round 2 (split-K `gemm_sg`, 8x8 flash attention, `int_d
   skip there.
 - **Diagnostics** (`DiagnosticSwitches`): `SHARPLIGHT_MTL_SERIAL=1` (serial dispatches instead of concurrent ones with
   barriers), `SHARPLIGHT_MTL_FAST_MATH=1`, `SHARPLIGHT_MTL_TRACE=1`, `SHARPLIGHT_MTL_PROFILE=1` (one command buffer per launch,
-  per-kernel GPU times in `--bench`), `SHARPLIGHT_MTL_DUMP_SOURCE=dir`.
+  per-kernel GPU times in `--bench`), `SHARPLIGHT_MTL_DUMP_SOURCE=dir`, `SHARPLIGHT_MTL_ARCHIVE_STORE=0` (#655: no binary archive
+  in the artifact store).
 - **Asynchronous submission (#624, opt-in, unmeasured on real Apple hardware).** `SHARPLIGHT_MTL_ASYNC=1` lets
   `MetalSegment.Execute` return once its command buffers are committed (`ExecutesAsynchronously`, as on CUDA / Vulkan), so the
   engine's host work (sampling, the next step's inputs) overlaps the GPU. A per-graph `MetalPendingWork` (`MetalDevice.PendingWork`,
@@ -1050,6 +1053,22 @@ two-stage contract ([model-format.md](model-format.md#two-stage-precompilation))
   metallibs on a Mac with the toolchain. The old docs listed only Vulkan, CUDA and the CPU.
 - **`sharplight --save`** (`PackageSaver`) stores the MSL a load used plus the archive, but no metallibs: it exports the load's
   recording instead of running the portable stage. Use `sharplight-convert precompile` on the saved file to add them.
+- **Archive in the artifact store (#655).** Models without a `.slm` (GGUF files, graphs built in code) have no device stage of
+  their own, so before #655 their GPU code came from macOS's Metal cache, which is cold after every new build of the host program
+  (Gemma 4 12B on an M1 Pro: 9-15 s instead of 1.3-4 s). Now each device also keeps an archive in the artifact store, in the set
+  of the binary-tier target above (same descriptor, key `metal/binary_archive`: GPU architecture, OS build, kernel ABI), as Vulkan
+  keeps its pipeline cache there. On the first compile the device opens it for lookups (after the model's own archive; a hit counts
+  in `PipelinesFromArchive` and `PipelinesFromStoredArchive`). Pipelines found in neither are recorded (their function and library
+  stay retained), and `PipelineArchiveRecorder` merges them into the stored archive on `ArchiveSaveSchedule`'s pacing, taken from
+  the Vulkan saver (#552): the first save right after the load, later ones ≥ 10 s and ≥ 20x the last save's time apart, the last
+  one at device disposal. Merge, not replace: a save continues from the archive in the store. If another process wrote it since,
+  the save starts from that one and adds all of its own pipelines again. A stored archive Metal refuses is counted in
+  `RejectedDeviceCode` and deleted. Past 512 MiB the entry is deleted and the device stops writing; the next process rebuilds it
+  from the pipelines it uses. Core, Hosting and the store know nothing of Metal: the device uses `ArtifactStore.EntriesFor` with
+  its own target. `SHARPLIGHT_MTL_ARCHIVE_STORE=0` turns lookups and saves off; disabling `kernel_binaries` does too. CI checks it
+  with `PipelinesCompiledAtLoadAreStoredForTheNextProcess` and `ADamagedStoredArchiveIsRejectedAndReplaced` (Metal unit tests).
+  The merge logic runs on any OS: `PipelineArchiveRecorderTests`. Load times on a real Mac are still to be measured, by the
+  customer.
 - **"Cold in program B once more, then warm for every program" (customer report, unexplained).** Kernels that program A compiled
   were cold again on the first load in a differently signed copy B (9-15 s). After that they were warm for every copy, even
   never-started ones, and the MSL handed to Metal was byte-identical. This fits a system shader cache whose entries are first

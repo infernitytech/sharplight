@@ -2,6 +2,7 @@ using System.Text.Json;
 using Microsoft.Extensions.AI;
 using Sharplight.Llm;
 using Sharplight.Llm.Serving.Chat;
+using Sharplight.Llm.Structured;
 using Sharplight.Templating;
 using Sharplight.Vision;
 using AIChatMessage = Microsoft.Extensions.AI.ChatMessage;
@@ -90,11 +91,14 @@ internal static class PromptBuilder
     {
         var result = new List<TChatMessage>();
         string? system = options?.Instructions;
-        if (options?.ResponseFormat is ChatResponseFormatJson json)
+        bool hint = options?.AdditionalProperties?.TryGetValue(ServingChatClient.ResponseFormatHintProperty, out var flag) == true && flag is bool on
+            ? on
+            : clientOptions.ResponseFormatHint;
+        if (hint && options?.ResponseFormat is ChatResponseFormatJson json)
         {
-            string fmt = json.Schema is { } schema
-                ? $"Respond only with valid JSON that conforms to this JSON schema (no prose, no code fences):\n{schema.GetRawText()}"
-                : "Respond only with a valid JSON value (no prose, no code fences).";
+            // The serving layer's wording (ModelService), so both clients render the same prompt for the same request.
+            var format = json.Schema is { } schema ? OutputFormat.JsonSchema(schema.GetRawText()) : OutputFormat.JsonObject;
+            string fmt = format.PromptHint!;
             system = system is null ? fmt : system + "\n\n" + fmt;
         }
 

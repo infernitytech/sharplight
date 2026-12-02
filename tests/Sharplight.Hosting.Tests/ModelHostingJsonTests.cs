@@ -165,6 +165,30 @@ public sealed class ModelHostingJsonTests
         Assert.Equal(KvAdmissionPolicy.Preempt, ModelHostingJson.Parse(ModelHostingJson.Serialize(options)).Defaults.KvAdmission);
     }
 
+    [Fact]
+    public void ResponseFormatHintRoundTripsAndReachesTheService()
+    {
+        var unset = HostedModelSettings.Resolve(new HostedModelOptions { Name = "m", Path = "/m.slm" }, new HostedModelDefaults(), false);
+        Assert.Null(unset.ResponseFormatHint);
+        Assert.True(ServiceOf(unset).ResponseFormatHint);
+
+        var options = ModelHostingJson.Parse("""
+            { "defaults": { "responseFormatHint": false },
+              "models": [ { "name": "a", "path": "/a.slm" }, { "name": "b", "path": "/b.slm", "responseFormatHint": true } ] }
+            """);
+        Assert.False(ServiceOf(HostedModelSettings.Resolve(options.Models[0], options.Defaults, false)).ResponseFormatHint);
+        Assert.True(ServiceOf(HostedModelSettings.Resolve(options.Models[1], options.Defaults, false)).ResponseFormatHint);
+        var again = ModelHostingJson.Parse(ModelHostingJson.Serialize(options));
+        Assert.False(again.Defaults.ResponseFormatHint);
+        Assert.True(again.Models[1].ResponseFormatHint);
+    }
+
+    private static Sharplight.Llm.Serving.Chat.ModelServiceOptions ServiceOf(HostedModelSettings settings)
+    {
+        var context = new HostedModelLoadContext(settings, new ModelHostingOptions(), null!, new ServiceCollection().BuildServiceProvider());
+        return ChatModelLoaderFactory.CreateChatOptions(context).Service;
+    }
+
     private static EngineOptions EngineOf(HostedModelSettings settings)
     {
         var context = new HostedModelLoadContext(settings, new ModelHostingOptions(), null!, new ServiceCollection().BuildServiceProvider());

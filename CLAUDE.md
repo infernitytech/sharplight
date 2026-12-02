@@ -540,6 +540,9 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   a Mac with Apple's Metal toolchain (`MetalToolchain`, `xcrun metal`), a metallib per kernel (`metallib/<hash>`, same set); loads then skip
   `newLibraryWithSource` (`MetalDevice.LibrariesFromMetallibs`). The archive is keyed on `MTLDevice.architecture` (GPU name before macOS 14) and
   OS version + build (`DeviceInfo.Driver`). `SHARPLIGHT_MTL_METALLIB=0` off. Unmeasured on a real Mac; the macOS CI's Metal unit tests cover it.
+  Models without a package (#655): each device also keeps that archive in the artifact store (`ArtifactStore.EntriesFor` of its binary
+  target): it looks pipelines up there and merges the ones it compiled into it in the background (`PipelineArchiveRecorder`, `ArchiveSaveSchedule`
+  with #552's pacing; last save at device disposal). `SHARPLIGHT_MTL_ARCHIVE_STORE=0` off.
 - CUDA f16 prompt GEMM (`gemm_f16_native.cu`, #500, benchmarks §270): tensor copies (`H_TMA`, from 9.0; `SHARPLIGHT_NATIVE_F16_TMA=0` for
   `cp.async`) with a stage released and refilled right after the last `ldmatrix` of its K step (tensor copies alone -4.5 %, with the early release
   -8 % in the prototype), bit-identical to `cp.async` per tile configuration. The tile choice uses its own speeds (`s_nativeF16TmaSpeed`, fitted on the RTX
@@ -920,6 +923,10 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   and, with `EngineOptions.PricedStepShapes`, where `StepShapePrice` (row price fitted over the rows a step ran, pad rows included, against the
   reported recording time) says the pad rows cost less; nothing pads until both are measured. Step profiles have a `pad_rows` column and the price after each step
   (`shape_row_ms`, `shape_record_ms`, #671). CUDA serving A/B in benchmarks.md §289 (`bench/results/s289/ab.sh`, `rounds.py`).
+  The priced chunk rule (`TileStepCost`, #674, §290) prices steps without their recording where shapes repeat
+  (`MultiSequenceDecoder.BucketsStepShapes`), counts pad rows as prompt rows, caps host stalls at 1.25x a tile count's price, measures the
+  small chunks on their own tile count (a few probe steps) before refusing them and has hysteresis; judge it per round with
+  `bench/results/s290/regimes.py` (chunk regime and host stalls from step profiles), not by one server's ITL.
 - Token ids (#611): the embedding `Gather` kernels read their table unchecked on every provider, so ids are validated once per call at the
   boundaries instead (`TokenEmbeddingRows.Of(graph)`: the smallest weight table the token input gathers directly or through reshapes;
   `InferenceSession` / `MultiSequenceDecoder` / `PackedBatchRunner` check, the engine rejects prompts against `IBatchDecoder.EmbeddingRows`).
@@ -985,9 +992,11 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
 - docs/code-style.md is binding: one type per file, braces always, no single-line scopes, C# 14 extension blocks,
   file-scoped namespaces, XML docs on public members. The mechanical rules are build errors; before committing run
   `python3 tools/check-one-type-per-file.py && python3 tools/check-single-line-scopes.py` (CI runs them too).
-- NativeAOT (#628, docs/native-aot.md): every `src/` library is `IsAotCompatible` and must build without IL2xxx / IL3xxx warnings
-  (source-generated JSON contexts, `(JsonNode)` casts in `JsonArray.Add`, no anonymous types in JSON). `tools/aot-check/run.sh [model]`
-  publishes an AOT executable rooting all of them (CI step "NativeAOT check"); without clang use `CPP_LINKER=gcc` (68a2a82ba96a).
+- NativeAOT (#628, docs/native-aot.md): every `src/` library is `IsAotCompatible`; IL2xxx / IL3xxx are build errors there (#657,
+  `trimming.globalconfig` via Directory.Build.props) (source-generated JSON contexts, `(JsonNode)` casts in `JsonArray.Add`, no anonymous
+  types in JSON). `tools/aot-check/run.sh [model [device...]]` publishes an AOT executable rooting all of them (CI step "NativeAOT check",
+  with SmolLM2-135M-Instruct Q8_0 on the CPU: chat, stream, json_schema, health, metrics; macos.yml job `aot` on Metal + CPU, hardened
+  runtime without allow-jit); without clang use `CPP_LINKER=gcc` (68a2a82ba96a).
   C API (#649, docs/c-api.md): `src/Sharplight.Native` (NativeAOT shared library, the composition root of its providers; `include/sharplight.h`),
   checked by `tools/c-api-check/run.sh`; exports go through `Exports.Guard`, structs grow at the end only, `AppContext.BaseDirectory` is the
   host's folder there. Storage is explicit: `DeviceOptions.Storage` (from `AddSharplightStorage(layout)` through `DeviceInventory`,

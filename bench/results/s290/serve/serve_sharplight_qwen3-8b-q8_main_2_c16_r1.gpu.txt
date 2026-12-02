@@ -1,0 +1,4 @@
+gpu util,memused,power,smclk,memclk,temp,pstate: 96 %, 280 MiB, 78.59 W, 2827 MHz, 13365 MHz, 40, P1
+gpu util,memused,power,smclk,memclk,temp,pstate: 0 %, 10620 MiB, 47.52 W, 2805 MHz, 13365 MHz, 51, P1
+2964770, /home/bglueck/.dotnet/dotnet, 270 MiB
+2966214, /home/bglueck/scratch/i674/base/samples/Sharplight.Cli/bin/Release/net11.0/sharplight, 10610 MiB

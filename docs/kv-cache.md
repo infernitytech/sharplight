@@ -406,6 +406,12 @@ What a host such as Sharplight Server passes (one request = one namespace):
   the same replica: key = (model, scope, salt, a hash of the start of the rendered prompt, e.g. the system prompt or the first 1-2 KB of
   the conversation), consistent hashing over the replicas, with a load bound. A conversation id works as well for multi-turn chats.
   The key must include the scope so that one tenant's prefixes never steer another tenant's routing.
+- Warm-up requests (#650): a prefix is reused only if the warm-up rendered the same tokens. A JSON `response_format` /
+  `output_format` appends its instruction and the whole schema to the system prompt by default, so a warm-up must send the same
+  `response_format` as the real requests, or both set `"response_format_hint": false` (then the format changes nothing in the prompt
+  and only the grammar enforces it; docs/api-overview.md "JSON response formats and the prompt"). Measured by a customer: the hint
+  added 62 tokens (1329 vs 1267), a warm-up without the format matched only 1232 tokens of the real prompt, and the 97 recomputed
+  tokens took TTFT from 0.9 to 3.4 s.
 
 Step shapes prepared at start-up: a provider that records command buffers per step shape (Vulkan: one recording per binding of the
 token, run and logits-row counts, 1-50 ms each, the first ones slowest) would record every batch size's decode step the first time it

@@ -53,6 +53,12 @@ public sealed class HostedModelOptions
     /// <summary>Jinja chat template file that replaces the model's own (chat models).</summary>
     public string? ChatTemplate { get; set; }
 
+    /// <summary>
+    /// Chat models: append the JSON instruction of a <c>response_format</c> to the system prompt
+    /// (<see cref="Llm.Serving.Chat.ModelServiceOptions.ResponseFormatHint"/>; requests may still choose with <c>response_format_hint</c>); null = <see cref="ModelHostingOptions.Defaults"/>.
+    /// </summary>
+    public bool? ResponseFormatHint { get; set; }
+
     /// <summary>Further files by role (e.g. a vocoder or a VAE of a task model).</summary>
     public Dictionary<string, string>? Auxiliary { get; set; }
 
