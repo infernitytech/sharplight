@@ -32378,3 +32378,72 @@ The minima agree within 0.1 ms (0.5 % at 8 rows of Llama). Engine runs: Qwen3 52
 (`--sizes 1,2,3,4,5,8 --warmup 3 --reps 5`, wall ms min): Llama-3.1-8B Q4_K_M 34.3, 35.9, 434, 440, 1074, 1030; Qwen3-0.6B Q4_K_M 3.84,
 4.63, 33.1, –, 100.7, 101.7. Qwen3-0.6B Q8_0 takes 10.4 ms at 8 rows. Batched serving and speculative verification of K-quant models on Metal
 are hit; single-row decode (§297) is not.
+
+## 301. Split-f16 activations of GELU outputs written by the producing GEMM as block-split rows (strict: vit-base b8 9.30 → 8.99 ms, b1 2.22 → 2.18 ms, convnext-tiny b8 4.07 → 3.88 ms; error at the split GEMM's level) (RTX PRO 4500 Blackwell, CUDA) (2026-12-02)
+
+Issue #429 (follow-up of #69 / §211). Since §211 LayerNorms write the split-f16 GEMM's activations; the splits of GELU outputs still ran
+as a pass (`split_rows` / `split_rows_narrow`), because the GELU is fused into the previous split-f16 GEMM's store or split-K reduction,
+where no workgroup sees a whole row and so no row maximum for `split_scale`.
+
+What changed:
+
+- **Block-split rows** (`ActivationCode.SplitF16Blocks`, common.slang `SPLIT_BLOCK_ROW_BYTES`): the split form with one power-of-two
+  scale per 32-value block of a row instead of one per row (per row K hi halves, K lo halves, K / 32 f32 inverse scales padded to 16 bytes).
+- **The producer writes them** (`Y_SPLIT` in matmul.slang; `ProducerBlockSplitCopy`, GraphLowerer.SplitCopies.cs): the split-f16 gemm_cm2
+  store (no K split) straight from the mma accumulator registers (each lane holds 8 values of a row per 32-column block, the 4 lanes of a
+  quad the whole block: two exchanges for its maximum, one hi and one lo word per adjacent pair, 8-byte stores after a word swap within
+  lane pairs) and `splitk_reduce` (one subgroup = one block of one row). `Y_SPLIT` 2 (no f32 rows) once every reader takes the rows
+  (`ReadersUseCopy`; both models: every GELU output). Row counts the producer does not serve split through `split_blocks` (data.slang).
+- **The reader applies the block scales** (`X_BLOCKS`): a 32-value step of the three-product split GEMM is exactly one block, so each
+  step's slice sums are multiplied by their rows' inverse block scales as they are added to the f32 accumulators (the add becomes a
+  multiply-add, exact: powers of two). The scale is fetched with the x tile by the thread loading the row's first 8 values and staged
+  in shared memory beside it.
+- Only on CUDA C++ (both forms use the mma register layout of cuda_mma.slang); SPIR-V and fast precision keep the row-split pass
+  (follow-ups). Switch: `SHARPLIGHT_GEMM_SPLIT_COPY=0` restores the pass.
+
+Accuracy: a block's values are scaled by the block's own maximum instead of the row's, so no value loses more bits than with row scales.
+`GemmSplitCopyTests.ChainErrorAtMostF32` (two chained f32-weight matmuls against f64): relative RMS 2.4-2.8e-7 against 3.1-7.0e-7 for the
+f32 SIMT GEMMs, also with hidden rows spanning 2^±20 (2.5e-7 vs 5.7e-7). OnnxBench parity against ORT moves within the noise
+(vit b8 1.168e-6 → 1.167e-6, convnext b8 3.27e-6 → 3.24e-6).
+
+### 301.1 Models
+
+`bench/results/s429/ab.sh cuda 1 8` (OnnxBench strict, 60 runs / 8 s, three alternated rounds; GPU-timestamp minima in ms, "off" =
+`SHARPLIGHT_GEMM_SPLIT_COPY=0`):
+
+| model | batch | off | on |
+|---|---|---|---|
+| vit-base-patch16-224 | 1 | 2.216-2.218 | 2.172-2.185 (-1.8 %) |
+| vit-base-patch16-224 | 8 | 9.286-9.306 | 8.986-9.013 (-3.3 %) |
+| convnext-tiny | 1 | 1.130 | 1.130 (the GELU matmuls stay on the SIMT GEMM at this size) |
+| convnext-tiny | 8 | 4.064-4.073 | 3.879-3.882 (-4.6 %) |
+
+Per-kernel minima at b8 (µs, `--profile`, `bench/results/s429/profile-cuda-b8.txt`):
+
+| launch | off | on |
+|---|---|---|
+| vit [768→3072] + GELU (gemm_cm2) | 233.6 | 222.8 |
+| vit `split_rows` [3072→768] | 13.7 | — |
+| vit [3072→768] split-k | 183.3 | 184.8 |
+| convnext [96→384] + GELU | 121.3 | 139.9 |
+| convnext [384→1536] + GELU | 66.4 | 69.6 |
+| convnext [192→768] + GELU | 84.5 | 90.8 |
+| convnext [768→3072] + GELU split-k reduce | 9.1 | 14.5 |
+| convnext split passes [384→96] / [1536→384] / [768→192] / [3072→768] | 33.1 / 8.4 / 14.5 / 8.1 | — |
+| convnext readers [384→96] / [1536→384] / [768→192] / [3072→768] | 79.7 / 50.9 / 74.2 / 74.7 | 72.4 / 55.0 / 77.6 / 73.8 |
+
+The block-scaled read costs the readers about as much as it saves them (-7 to +8 %). The producers pay for the split in their store;
+the store-bound [96→384] (K = 96, 25088 rows) the most (+18 µs, against a 33 µs pass). A first form that staged the accumulators through
+shared memory as the f32 store does (16 lanes per row, four exchanges per row maximum) and read the block scales from device memory in
+the K loop was slower than the pass on both models (convnext b8 4.07 → 4.27 ms, vit 9.30 → 9.63 ms: [96→384] 179 µs, readers +6-8 µs);
+hoisting the weight-scale reciprocals out of the row loop took [384→1536] from 72.8 to 67.2 µs. The 8-byte stores did not change
+[96→384] (140 µs either way).
+
+### 301.2 Tests
+
+`GemmSplitCopyTests` (Sharplight.Vulkan.Tests on `SHARPLIGHT_TEST_PROVIDER=cuda`: GELU MLPs [768→3072→768], [96→384→96], [384→1536→384],
+[192→768→192] against the CPU at 4 / 300 / 1576 rows (matvec, split-K, plain GEMM), with the hidden rows also a graph output or read by
+an elementwise op; the chained-matmul error against f64), `GemmSplitCopyCodeTests` (Sharplight.Cuda.Tests, NVRTC without a device: the
+lowering writes and reads the block-split rows on CUDA and keeps the pass on SPIR-V, every kernel compiles to PTX). `SplitHalfGemmTests`,
+`MatMulEpilogueTests`, `NormSplitCopyTests`, `MatMulTests`, `FusionTests`, `SplitKVariantTests` and `RowOpTests` pass on CUDA.
+Raw data: `bench/results/s429/`.

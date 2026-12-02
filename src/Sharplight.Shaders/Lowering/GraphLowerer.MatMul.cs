@@ -787,6 +787,7 @@ public sealed partial class GraphLowerer
         MatMulEpilogueCode? multiBias = null)
     {
         var activations = plan.X;
+        BlockSplitStore? blockStore = null;
         if (plan.Coop && !plan.SplitHalf && DiagnosticSwitches.Gemm2 && DiagnosticSwitches.GemmHalfActivations)
         {
             // Tensor-core GEMMs (more than 8 rows) read an f16 copy of x made by a small conversion kernel: half the
@@ -814,7 +815,7 @@ public sealed partial class GraphLowerer
         }
         else if (plan.SplitHalf)
         {
-            activations = EmitSplitHalfMatMul(plan, epilogue);
+            activations = EmitSplitHalfMatMul(plan, epilogue, out blockStore);
         }
         else if (plan.SmallMatrix)
         {
@@ -825,14 +826,15 @@ public sealed partial class GraphLowerer
             EmitDirectMatMul(plan);
         }
 
-        return EmitSplitKMatMul(plan, activations, epilogue, multiBias);
+        return EmitSplitKMatMul(plan, activations, epilogue, multiBias, blockStore);
     }
 
     /// <summary>
     /// Emits the f32 matvec launch, the split of x into row-scaled f16 hi / lo parts (shared by the matmuls reading the same
-    /// rows) and the split-f16 GEMM. Returns the split activations.
+    /// rows) and the split-f16 GEMM. Returns the split activations and, in <paramref name="blockStore"/>, the block-split rows of the
+    /// output the GEMM's store writes (<see cref="ProducerBlockSplitCopy"/>; the split-K reduction writes them too).
     /// </summary>
-    private TensorRef EmitSplitHalfMatMul(MatMulPlan p, MatMulEpilogueCode? epilogue = null)
+    private TensorRef EmitSplitHalfMatMul(MatMulPlan p, MatMulEpilogueCode? epilogue, out BlockSplitStore? blockStore)
     {
         if (MinRows(p.X) * p.RowsPerLead <= MatvecMaxRows)
         {
@@ -851,17 +853,40 @@ public sealed partial class GraphLowerer
             }
         }
 
+        // x written as block-split rows by its producing split-f16 GEMM (#429): read with per-block scales (also by the split-K partials).
+        var code = p.Macros.ContainsKey("SPLIT_PARTS") ? ActivationCode.ScaledF16 : ActivationCode.SplitF16;
+        if (code == ActivationCode.SplitF16 && ReadsBlockSplit(p))
+        {
+            code = ActivationCode.SplitF16Blocks;
+            p.Macros["X_BLOCKS"] = "1";
+        }
+
         var split = QuantizedActivations(MatMulLabel(p), [p.Node], p.Node.Inputs[0], p.X, p.XStride, p.RowsPerLead, p.K, MatvecMaxRows + 1,
-            p.X.Shape[0] * p.RowsPerLead, p.Macros.ContainsKey("SPLIT_PARTS") ? ActivationCode.ScaledF16 : ActivationCode.SplitF16);
+            p.X.Shape[0] * p.RowsPerLead, code);
         var y = epilogue?.Output ?? p.Y;
+        blockStore = ProducerBlockSplitCopy(p, epilogue?.OutputValue ?? p.Node.Output, y);
         var weights = p.WeightParts ?? p.W;
         KernelArg[] scaleArgs = p.WeightScales is { } weightScales ? [Pointer(weightScales)] : [];
         TensorRef[] scaleReads = p.WeightScales is { } scaleRead ? [scaleRead] : [];
-        Emit(MatMulLabel(p) + (epilogue?.Label ?? ""), [p.Node, .. epilogue?.Group ?? []],
-            Gemm2Variants(p, p.Macros, b => p.RowCount(b) > MatvecMaxRows,
-                epilogue is null ? null : macros => MatMulEpilogueKernel(epilogue, "gemm_cm2", macros)),
-            [Pointer(split), Pointer(weights), Pointer(y), .. scaleArgs, .. MatMulEpilogueArgs(epilogue), TokenArg(p.X, p.RowsPerLead)],
-            [split, weights, .. scaleReads, .. epilogue?.Args ?? []], [y]);
+        Func<Dictionary<string, string>, CompiledKernel>? compile = epilogue is null ? null : macros => MatMulEpilogueKernel(epilogue, "gemm_cm2", macros);
+        Func<Bindings, bool> gemmRows = b => p.RowCount(b) > MatvecMaxRows;
+        List<KernelVariant> variants;
+        if (blockStore is { } store)
+        {
+            variants = [.. Gemm2Variants(p, BlockSplitStore.With(p.Macros, 1), b => gemmRows(b) && !store.SplitOnly(), compile),
+                        .. Gemm2Variants(p, BlockSplitStore.With(p.Macros, 2), b => gemmRows(b) && store.SplitOnly(), compile)];
+        }
+        else
+        {
+            variants = Gemm2Variants(p, p.Macros, gemmRows, compile);
+        }
+
+        KernelArg[] storeArgs = blockStore is { } copyStore ? [Pointer(copyStore.Copy)] : [];
+        TensorRef[] storeWrites = blockStore is { } copyWrite ? [copyWrite.Copy] : [];
+        Emit(MatMulLabel(p) + (epilogue?.Label ?? "") + (blockStore is null ? "" : " →block-split"), [p.Node, .. epilogue?.Group ?? []],
+            variants,
+            [Pointer(split), Pointer(weights), Pointer(y), .. scaleArgs, .. MatMulEpilogueArgs(epilogue), .. storeArgs, TokenArg(p.X, p.RowsPerLead)],
+            [split, weights, .. scaleReads, .. epilogue?.Args ?? []], [y, .. storeWrites]);
         return split;
     }
 
@@ -879,6 +904,7 @@ public sealed partial class GraphLowerer
         copy.Remove("GEMM_SPLIT");
         copy.Remove("SPLIT_PARTS");
         copy.Remove("SPLIT_W16");
+        copy.Remove("X_BLOCKS");
         return copy;
     }
 
@@ -1258,7 +1284,7 @@ public sealed partial class GraphLowerer
     /// scratch buffer, then a reduction. Both launches only run when the chosen split is greater than one.
     /// </summary>
     private Func<Bindings, bool>? EmitSplitKMatMul(MatMulPlan p, TensorRef activations, MatMulEpilogueCode? epilogue = null,
-        MatMulEpilogueCode? multiBias = null)
+        MatMulEpilogueCode? multiBias = null, BlockSplitStore? blockStore = null)
     {
         if (!p.Coop)
         {
@@ -1351,23 +1377,35 @@ public sealed partial class GraphLowerer
             [Pointer(activations), Pointer(p.WeightParts ?? p.W), new PointerArg(scratch, 0), .. scaleArgs, TokenArg(p.X, rowsPerLead)],
             [activations, p.WeightParts ?? p.W, .. scaleReads], [partial]);
 
-        var reduceVariants = splits.Select(split => new KernelVariant(b => p.RowCount(b) > MatvecMaxRows && p.Split(b) == split && notMulti(b),
-            epilogue is null ? Lib("matmul.slang", "splitk_reduce", splitMacros(split)) : MatMulEpilogueKernel(epilogue, "splitk_reduce", splitMacros(split)),
-            b => new Grid(Grid.Div(p.RowCount(b) * N, 256))));
+        CompiledKernel Reduce(Dictionary<string, string> macros)
+            => epilogue is null ? Lib("matmul.slang", "splitk_reduce", macros) : MatMulEpilogueKernel(epilogue, "splitk_reduce", macros);
+        var reduceVariants = blockStore is { } store
+            ? splits.SelectMany(split => new[]
+            {
+                // The reduction also writes the output's block-split rows (#429; Y_SPLIT 2: those only).
+                new KernelVariant(b => p.RowCount(b) > MatvecMaxRows && p.Split(b) == split && notMulti(b) && !store.SplitOnly(),
+                    Reduce(BlockSplitStore.With(splitMacros(split), 1)), b => new Grid(Grid.Div(p.RowCount(b) * N, 256))),
+                new KernelVariant(b => p.RowCount(b) > MatvecMaxRows && p.Split(b) == split && notMulti(b) && store.SplitOnly(),
+                    Reduce(BlockSplitStore.With(splitMacros(split), 2)), b => new Grid(Grid.Div(p.RowCount(b) * N, 256))),
+            })
+            : splits.Select(split => new KernelVariant(b => p.RowCount(b) > MatvecMaxRows && p.Split(b) == split && notMulti(b),
+                Reduce(splitMacros(split)), b => new Grid(Grid.Div(p.RowCount(b) * N, 256))));
         var y = epilogue?.Output ?? p.Y;
         // w: unused by the reduction, except that a row-ranged f16 copy of the activations (X_RS) goes there for its row scales;
         // the lookup grid of an IQ weight still leads the arguments (the kernel is built for the weight's format).
         bool ranged = p.Macros.ContainsKey("X_RS");
         KernelArg weightArg = Pointer(p.WeightParts ?? p.W);
-        KernelArg[] reduceArgs = [new PointerArg(scratch, 0), ranged ? Pointer(activations) : weightArg, Pointer(y), .. MatMulEpilogueArgs(epilogue), TokenArg(p.X, rowsPerLead)];
+        KernelArg[] storeArgs = blockStore is { } copyStore ? [Pointer(copyStore.Copy)] : [];
+        KernelArg[] reduceArgs = [new PointerArg(scratch, 0), ranged ? Pointer(activations) : weightArg, Pointer(y), .. MatMulEpilogueArgs(epilogue), .. storeArgs, TokenArg(p.X, rowsPerLead)];
         if (ranged && UsesGrid((p.WeightParts ?? p.W).Type))
         {
             reduceArgs = [WithGridArgument([weightArg])[0], .. reduceArgs];
         }
 
-        Emit($"matmul {p.Node.Output.Name} split-k reduce{epilogue?.Label}", [p.Node, .. epilogue?.Group ?? []],
+        TensorRef[] reduceWrites = blockStore is { } copyWrite ? [y, copyWrite.Copy] : [y];
+        Emit($"matmul {p.Node.Output.Name} split-k reduce{epilogue?.Label}{(blockStore is null ? "" : " →block-split")}", [p.Node, .. epilogue?.Group ?? []],
             [.. reduceVariants], reduceArgs,
-            ranged ? [partial, activations, .. epilogue?.Args ?? []] : [partial, .. epilogue?.Args ?? []], [y]);
+            ranged ? [partial, activations, .. epilogue?.Args ?? []] : [partial, .. epilogue?.Args ?? []], reduceWrites);
         var condition = _launchCondition;
         return b => (condition?.Invoke(b) ?? true) && p.RowCount(b) > MatvecMaxRows && p.Split(b) > 1;
     }
