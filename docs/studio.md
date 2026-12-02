@@ -706,6 +706,11 @@ prompt, and with an image chosen the parameter panel shows *Control scale* (`Con
 ControlNet is not run. *Canny edges* replaces the control image with its edge map (`CannyEdges`: OpenCV's `cv2.Canny(rgb, 100, 200)`
 as the Canny ControlNets' annotator calls it, bit for bit; `tests/Sharplight.Studio.Tests/Fixtures/make_canny_reference.py`), so a photo
 can steer a Canny ControlNet without an external tool. The result summary and the run record name the ControlNet, its scale and range.
+A steered image's gallery sidecar records the ControlNet (`GalleryEntry.ControlNet` / `ControlNetName`) and a copy of the control image
+(`<id>.control.png` next to the PNG, `ControlImage` / `ControlImageName`; #787), and its PNG `parameters` text carries an A1111-style unit
+(`ControlNet 0: "Model: canny, Weight: 0.7, Guidance Start: 0, Guidance End: 0.5"`). *Reuse settings* chooses that ControlNet again
+(*Apply* reloads when the model has another one) and puts the stored control image back; a missing ControlNet or control image is named
+in the notice, and an image made without a control image clears it.
 
 *Viewer.* The result is shown in a zoom and pan viewer (`ImageViewer`, shared control `ZoomPanView`): the mouse wheel and a pinch
 zoom around the pointer, dragging pans, a double click toggles fit and 100 %, the buttons give zoom out, zoom in, Fit and 100 %,
@@ -713,7 +718,7 @@ and with the viewer focused `+`, `-`, `0` (fit), `1` (100 %) and the arrow keys 
 beforehand, so drawing is one transformed blit; far zoom shows single pixels.
 
 *Gallery.* Every generated image is kept: the PNG (with the prompt and parameters as text metadata) and a JSON sidecar (prompt,
-negative prompt, model, seed, steps, guidance, size, sampler, LoRAs, seconds, the parameter panel's values) go to
+negative prompt, model, seed, steps, guidance, size, sampler, LoRAs, ControlNet and control image, seconds, the parameter panel's values) go to
 `<data folder>/generations/images/yyyy-MM-dd/<id>.png` and `<id>.json`, in the data folder of the storage mode in use
 (portable, system or custom; see Settings). The sidecars are the index, so files copied in or removed by hand are picked up at the
 next start. Below the result a strip shows all images, newest first (virtualized, thumbnails decoded lazily on worker threads, two
@@ -1062,9 +1067,26 @@ before it builds the zip, the `.nupkg` and the `.pkg`, so no hook of our own is 
 zip's `.app` and the `.pkg`'s payload pass `codesign --verify --deep --strict` (`Signature=adhoc`, 455 sealed files), `--pdf-check` renders from
 inside the bundle under the hardened runtime, `spctl -a -vv` says `rejected` (expected without a Developer ID), and `syspolicy_check distribution`
 lists only "Adhoc Signed App" / "Notary Ticket Missing", where the unsealed bundle had the fatal "Codesign Error" behind the "damaged" dialog. The
-PDFium check now fails when either bundle does not verify. Known gap: the `.dll` files in `Contents/MacOS` are not Mach-O, so codesign keeps their
-signatures in extended attributes, which the `.nupkg` (a plain zip) drops: an app installed by the in-app updater from it does not verify as a
-whole (it runs, and updates are not quarantined); #844.
+PDFium check now fails when either bundle does not verify.
+
+The `.nupkg` (#844): codesign keeps the signature of every non-Mach-O file in `Contents/MacOS` (the managed `.dll`s, `.json`, assets, notices)
+in extended attributes (`com.apple.cs.*`), and vpk writes the `.nupkg` with System.IO.Compression, which keeps none. Velopack's macOS updater
+(`UpdateMac`: extract to a temp folder, chmod 755, atomic swap of the `.app`) neither re-signs nor verifies, so before #844 a bundle installed
+or updated from the package failed `codesign --verify --deep --strict` ("code object is not signed at all ... Contents/MacOS/<x>.dll"); it still
+ran. Velopack has the same problem with its own `sq.version` and keeps that file in `Contents/Resources` behind a symlink, since symlinks are sealed as
+symlinks and travel in the `.nupkg` as `<name>.__symlink` entries that the updater turns back into links. `pack-studio.sh` now does that for the whole
+app: `vpk bundle` builds the `.app`, `packaging/macos/relocate-bundle-data.sh` moves every non-Mach-O file of `Contents/MacOS` to
+`Contents/Resources/app` (same relative path) behind a relative symlink and links every Mach-O file back from there, and `vpk pack --packDir <the .app>`
+signs and packs it. Both folders thus show the complete app: the .NET host resolves the symlinked `sharplight-studio.dll` / `runtimeconfig.json` to
+`Contents/Resources/app` and loads `libhostpolicy` / `libcoreclr` and every other native library from there (a one-way layout, without the links back,
+fails with "libhostpolicy.dylib ... not found"). So `AppContext.BaseDirectory` is `Contents/Resources/app/` in the packaged app, while
+`Environment.ProcessPath` stays `Contents/MacOS/sharplight-studio`; Velopack's locator (by the process path), `PackageLocation` (walks up to the `.app`)
+and the libraries found next to the assemblies (PDFium, FFmpeg, audio, Slang) all work through the links. The Mach-O files stay in `Contents/MacOS`, where
+`codesign --deep` signs each in place (what notarization will want). Checked on the Mac mini (vpk 1.2.161): a test app installed from the portable zip
+and updated through `UpdateManager` + `UpdateMac` from a local feed verifies after the update (the old layout fails as above); a full Studio pack
+passes the PDFium check, whose osx part now also extracts the `.nupkg`'s `lib/app` the way the updater does (no xattrs, `.__symlink` entries to
+links), verifies it and runs `--pdf-check` from it, and fails when a bundle's `Contents/MacOS` holds a file that is neither Mach-O nor a symlink; the
+published-build smoke (`--smoke`) passes from the relocated bundle.
 
 ## CUDA and the provider per GPU
 

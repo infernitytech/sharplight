@@ -81,6 +81,11 @@ public sealed class FluxAdapter : IModelAdapter
                 + "FLUX.1 takes FLUX ControlNets (diffusers' FluxControlNetModel).");
         }
 
+        if (Sd3ControlNetHyperParameters.IsPresent(src))
+        {
+            throw new NotSupportedException($"The ControlNet is an SD3 ControlNet, not one for {src.Get(CanonicalKeys.Name, src.Architecture)} (FLUX.1).");
+        }
+
         var controlNets = FluxControlNetHyperParameters.ReadAll(src);
         if (controlNets.Count > 0)
         {

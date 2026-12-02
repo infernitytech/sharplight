@@ -44,8 +44,12 @@ internal static partial class Sd3Names
     /// <summary>Adds diffusers <c>SD3Transformer2DModel</c> tensors (names without a component prefix).</summary>
     /// <param name="tensors">The tensors by diffusers name.</param>
     /// <param name="weights">The canonical set.</param>
+    /// <param name="lastBlockContextPreOnly">
+    /// Whether the last block is the transformer's text-pre-only block whose <c>norm1_context</c> is an <c>AdaLayerNormContinuous</c> ((scale,
+    /// shift) halves); false for the joint blocks of an <c>SD3ControlNetModel</c>, which all update the text stream.
+    /// </param>
     /// <exception cref="InvalidDataException">A tensor has no canonical name.</exception>
-    public static void AddDiffusers(IReadOnlyDictionary<string, WeightInfo> tensors, CanonicalWeights weights)
+    public static void AddDiffusers(IReadOnlyDictionary<string, WeightInfo> tensors, CanonicalWeights weights, bool lastBlockContextPreOnly = true)
     {
         int lastBlock = tensors.Keys.Select(BlockIndex).DefaultIfEmpty(-1).Max();
         var fused = new Dictionary<string, SortedDictionary<int, WeightInfo>>(StringComparer.Ordinal);
@@ -60,7 +64,7 @@ internal static partial class Sd3Names
             if (part < 0)
             {
                 bool swap = canonical.StartsWith("final.mod.", StringComparison.Ordinal)
-                    || canonical.StartsWith(string.Create(CultureInfo.InvariantCulture, $"joint.{lastBlock}.txt_mod."), StringComparison.Ordinal);
+                    || lastBlockContextPreOnly && canonical.StartsWith(string.Create(CultureInfo.InvariantCulture, $"joint.{lastBlock}.txt_mod."), StringComparison.Ordinal);
                 weights.Add(Canonical + canonical, Reshaped(Canonical + canonical, swap ? SwapHalves(weight) : weight));
                 continue;
             }

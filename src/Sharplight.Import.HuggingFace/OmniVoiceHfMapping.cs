@@ -139,7 +139,7 @@ internal sealed class OmniVoiceHfMapping : IHfArchitectureMapping
     }
 
     // The hub cache folders in huggingface_hub's order: HF_HUB_CACHE, HF_HOME/hub, XDG_CACHE_HOME/huggingface/hub, ~/.cache/huggingface/hub.
-    private static IEnumerable<string> HubCacheDirectories()
+    internal static IEnumerable<string> HubCacheDirectories()
     {
         if (Environment.GetEnvironmentVariable("HF_HUB_CACHE") is { Length: > 0 } hub)
         {

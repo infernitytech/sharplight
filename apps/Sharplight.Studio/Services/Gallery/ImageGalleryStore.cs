@@ -24,6 +24,9 @@ internal sealed class ImageGalleryStore
     /// <summary>The absolute path of an entry's video file (it need not exist: see <see cref="GalleryEntry.Video"/>).</summary>
     public string PathOfVideo(GalleryEntry entry) => Path.Combine(Path.GetDirectoryName(PathOf(entry))!, entry.Video);
 
+    /// <summary>The absolute path of an entry's control image copy (it need not exist: see <see cref="GalleryEntry.ControlImage"/>).</summary>
+    public string PathOfControlImage(GalleryEntry entry) => Path.Combine(Path.GetDirectoryName(PathOf(entry))!, entry.ControlImage);
+
     /// <summary>The folder of an entry's PNG (what "open containing folder" shows).</summary>
     public string DirectoryOf(GalleryEntry entry) => Path.GetDirectoryName(PathOf(entry)) ?? _folder;
 
@@ -35,16 +38,27 @@ internal sealed class ImageGalleryStore
     /// <param name="png">The PNG bytes.</param>
     /// <returns>The entry as stored (with <see cref="GalleryEntry.File"/>).</returns>
     /// <param name="video">The encoded video stored next to the PNG, or null (<see cref="GalleryEntry.Video"/> then names it).</param>
-    public GalleryEntry Add(GalleryEntry entry, byte[] png, byte[]? video = null)
+    /// <param name="controlImage">The PNG of the run's control image, stored next to the PNG as <c>&lt;id&gt;.control.png</c>
+    /// (<see cref="GalleryEntry.ControlImage"/>), or null.</param>
+    public GalleryEntry Add(GalleryEntry entry, byte[] png, byte[]? video = null, byte[]? controlImage = null)
     {
         string day = entry.Created.LocalDateTime.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
         string id = entry.Id.Length > 0 ? entry.Id : NewId();
-        var stored = entry with { Id = id, File = day + "/" + id + ".png", Video = video is null ? "" : entry.Video };
+        var stored = entry with
+        {
+            Id = id, File = day + "/" + id + ".png", Video = video is null ? "" : entry.Video,
+            ControlImage = controlImage is null ? "" : id + ".control.png",
+        };
         string path = PathOf(stored);
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         if (video is not null)
         {
             File.WriteAllBytes(PathOfVideo(stored), video);
+        }
+
+        if (controlImage is not null)
+        {
+            File.WriteAllBytes(PathOfControlImage(stored), controlImage);
         }
 
         File.WriteAllBytes(path, png);
@@ -96,7 +110,7 @@ internal sealed class ImageGalleryStore
     /// <summary>Reads an entry's PNG.</summary>
     public byte[] ReadPng(GalleryEntry entry) => File.ReadAllBytes(PathOf(entry));
 
-    /// <summary>Removes an entry's PNG and sidecar (and the day folder when it became empty).</summary>
+    /// <summary>Removes an entry's PNG, sidecar, video and control image (and the day folder when it became empty).</summary>
     public void Delete(GalleryEntry entry)
     {
         string path = PathOf(entry);
@@ -108,6 +122,11 @@ internal sealed class ImageGalleryStore
             if (entry.Video.Length > 0)
             {
                 File.Delete(PathOfVideo(entry));
+            }
+
+            if (entry.ControlImage.Length > 0)
+            {
+                File.Delete(PathOfControlImage(entry));
             }
 
             if (Directory.Exists(directory) && !Directory.EnumerateFileSystemEntries(directory).Any())

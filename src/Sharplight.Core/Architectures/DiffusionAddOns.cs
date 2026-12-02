@@ -11,7 +11,7 @@ namespace Sharplight.Architectures;
 /// metadata <c>tiny_autoencoder.*</c>) and the ControlNet (role <see cref="AuxiliaryRoles.ControlNet"/>, architecture
 /// <see cref="ControlNetArchitecture"/>, weights and metadata <c>controlnet.*</c>). Their weights and metadata are namespaced, so they are
 /// merged into the primary source unchanged; the merged source is what the model is rebuilt from and saved as, so a package keeps them.
-/// Further ControlNets of a multi-ControlNet set (FLUX.1) come by roles <c>controlnet:2</c>, <c>controlnet:3</c>, ... (<see cref="ControlNetRole"/>)
+/// Further ControlNets of a multi-ControlNet set (FLUX.1, SD3) come by roles <c>controlnet:2</c>, <c>controlnet:3</c>, ... (<see cref="ControlNetRole"/>)
 /// and are renamed under <c>controlnet2.</c>, <c>controlnet3.</c>, ... (<see cref="ControlNetHyperParameters.PrefixOf"/>).
 /// </summary>
 internal static class DiffusionAddOns
@@ -52,7 +52,7 @@ internal static class DiffusionAddOns
 
     /// <summary>The primary source with the set's add-on sources merged in (the primary itself when there is none).</summary>
     /// <param name="sources">The sources.</param>
-    /// <param name="acceptsControlNet">Whether the model takes a ControlNet (the UNet models, FLUX.1).</param>
+    /// <param name="acceptsControlNet">Whether the model takes a ControlNet (the UNet models, FLUX.1, SD3).</param>
     /// <exception cref="NotSupportedException">An add-on role holds a source of another kind, or a ControlNet for a model without one.</exception>
     public static ModelSource Merge(ModelSourceSet sources, bool acceptsControlNet)
     {
@@ -98,12 +98,12 @@ internal static class DiffusionAddOns
             if (controlNet >= 0 && !acceptsControlNet)
             {
                 throw new NotSupportedException($"Not supported yet: ControlNets for {primary.Get(CanonicalKeys.Name, primary.Architecture)} ({primary.Architecture}); "
-                    + "ControlNets condition the SD 1.x / 2.x / XL UNets and FLUX.1.");
+                    + "ControlNets condition the SD 1.x / 2.x / XL UNets, FLUX.1 and SD3.");
             }
 
             if (controlNet > 0 && source.Has(ControlNetHyperParameters.Prefix + "unet.in_channels"))
             {
-                throw new NotSupportedException($"Not supported yet: several ControlNets for a UNet model (auxiliary role '{role}'); multi-ControlNet sets condition FLUX.1.");
+                throw new NotSupportedException($"Not supported yet: several ControlNets for a UNet model (auxiliary role '{role}'); multi-ControlNet sets condition FLUX.1 and SD3.");
             }
 
             // A further ControlNet of a set goes under controlnet{N}. (its own weight and metadata namespace).
@@ -193,8 +193,19 @@ internal static class DiffusionAddOns
     /// <param name="controlNets">The FLUX ControlNets the graphs were built with (null or empty for UNet ControlNets).</param>
     public static ModelDescription WithAddOns(ModelDescription description, IReadOnlyDictionary<string, ComputeGraph> graphs,
         IReadOnlyList<FluxControlNetHyperParameters>? controlNets = null)
+        => WithAddOns(description, graphs, [.. (controlNets ?? []).Select(net => (net.WeightPrefix, net.Modes))]);
+
+    /// <summary>The description with the components of the add-on graphs among <paramref name="graphs"/>.</summary>
+    /// <param name="description">The model's description.</param>
+    /// <param name="graphs">The model's graphs.</param>
+    /// <param name="controlNets">
+    /// The weight prefix and control modes of each ControlNet that takes its conditions per run (FLUX.1, SD3), in role order; empty for UNet
+    /// ControlNets (one condition per batch row).
+    /// </param>
+    public static ModelDescription WithAddOns(ModelDescription description, IReadOnlyDictionary<string, ComputeGraph> graphs,
+        IReadOnlyList<(string WeightPrefix, int Modes)> controlNets)
     {
-        var extra = Components(graphs, description.Components.FirstOrDefault(c => c.Role == ModelComponentRoles.Denoiser), controlNets ?? []).ToList();
+        var extra = Components(graphs, description.Components.FirstOrDefault(c => c.Role == ModelComponentRoles.Denoiser), controlNets).ToList();
         return extra.Count == 0 ? description : new ModelDescription
         {
             SchemaVersion = description.SchemaVersion,
@@ -205,7 +216,7 @@ internal static class DiffusionAddOns
     }
 
     private static IEnumerable<ModelComponent> Components(IReadOnlyDictionary<string, ComputeGraph> graphs, ModelComponent? denoiser,
-        IReadOnlyList<FluxControlNetHyperParameters> controlNets)
+        IReadOnlyList<(string WeightPrefix, int Modes)> controlNets)
     {
         if (graphs.ContainsKey(DiffusionGraphs.DenoiseControl))
         {

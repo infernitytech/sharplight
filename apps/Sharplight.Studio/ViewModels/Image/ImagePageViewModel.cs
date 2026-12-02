@@ -302,12 +302,21 @@ internal sealed partial class ImagePageViewModel : InferencePageViewModel
             SelectModel(model);
         }
 
-        Notice = "";
-        ReuseLoras(entry);
+        var notices = new List<string>();
+        ReuseLoras(entry, notices);
+        ReuseControlNet(entry, notices);
+        if (notices.Count == 0 && AddOnsPending && (entry.Loras.Count > 0 || entry.ControlNet.Length > 0))
+        {
+            notices.Add(LorasPending && ControlNetPending ? "This image used other LoRAs and another ControlNet: press Apply to reload the model with them."
+                : ControlNetPending ? "This image used another ControlNet: press Apply to reload the model with it."
+                : "This image used other LoRAs: press Apply to reload the model with them.");
+        }
+
+        Notice = string.Join(" ", notices);
     }
 
     /// <summary>Shows a stored image's LoRAs in the slots; when the chosen model has other ones, they apply after the reload (<see cref="ApplyAddOnsCommand"/>).</summary>
-    private void ReuseLoras(GalleryEntry entry)
+    private void ReuseLoras(GalleryEntry entry, List<string> notices)
     {
         var wanted = new List<ModelLora>();
         var missing = new List<string>();
@@ -331,11 +340,48 @@ internal sealed partial class ImagePageViewModel : InferencePageViewModel
         Loras.Set(wanted);
         if (missing.Count > 0)
         {
-            Notice = "LoRA file not found: " + string.Join(", ", missing);
+            notices.Add("LoRA file not found: " + string.Join(", ", missing) + ".");
         }
-        else if (LorasPending)
+    }
+
+    /// <summary>
+    /// Chooses a stored image's ControlNet (applied after the reload, <see cref="ApplyAddOnsCommand"/>) and puts its stored control image back;
+    /// an image made without one clears the control image, so the run is not steered.
+    /// </summary>
+    private void ReuseControlNet(GalleryEntry entry, List<string> notices)
+    {
+        if (entry.ControlNet.Length == 0)
         {
-            Notice = "This image used other LoRAs: press Apply to reload the model with them.";
+            ControlImage.Clear();
+            return;
+        }
+
+        if (File.Exists(entry.ControlNet) || Directory.Exists(entry.ControlNet))
+        {
+            ControlNet.Path = entry.ControlNet;
+        }
+        else
+        {
+            notices.Add($"ControlNet not found: {(entry.ControlNetName.Length > 0 ? entry.ControlNetName : entry.ControlNet)}.");
+        }
+
+        string control = entry.ControlImage.Length > 0 ? _store.PathOfControlImage(entry) : "";
+        try
+        {
+            if (control.Length == 0 || !File.Exists(control))
+            {
+                ControlImage.Clear();
+                notices.Add("The control image of this image is no longer in the gallery folder.");
+                return;
+            }
+
+            var image = ImageFiles.Decode(File.ReadAllBytes(control));
+            ControlImage.Set(image, entry.ControlImageName.Length > 0 ? entry.ControlImageName : Path.GetFileName(control));
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException or NotSupportedException)
+        {
+            ControlImage.Clear();
+            notices.Add("The control image could not be read: " + error.Message);
         }
     }
 
@@ -715,7 +761,7 @@ internal sealed partial class ImagePageViewModel : InferencePageViewModel
         var plan = new GenerationPlan(Prompt.Trim(), NegativePrompt.Trim(), options, seed, editing ? null : Source.Image,
             !editing && Source.Image is not null ? Mask.Image : null, (float)Panel.GetNumber("strength"), values, Panel.GetBool("preview"),
             editing ? EditImage.Image : null, editing && SupportsSeveralEditImages ? [EditImage2.Image, EditImage3.Image] : [], SupportsImageGuidance,
-            editing ? null : SelectedRefiner.Model, control, control is null ? null : ControlNet.Name);
+            editing ? null : SelectedRefiner.Model, control, control is null ? null : ControlNetRoles.Of(model.Auxiliary) ?? ControlNet.Path, ControlImage.Name);
         if (plan.Refiner is { } refiner)
         {
             values["refiner"] = refiner.Id;
@@ -833,16 +879,17 @@ internal sealed partial class ImagePageViewModel : InferencePageViewModel
         var files = new Dictionary<string, byte[]>();
         var stored = new List<GalleryEntry>();
         var loras = LoraRoles.Adapters(model.Auxiliary);
+        byte[]? controlPng = plan.Control is null ? null : ImageFiles.ToPng(plan.Control);
         for (int i = 0; i < finished.Images.Count; i++)
         {
             var image = finished.Images[i];
-            byte[] png = PngMetadata.Embed(ImageFiles.ToPng(image), Metadata(file, finished.Seed + i));
+            byte[] png = PngMetadata.Embed(ImageFiles.ToPng(image), Metadata(file, finished.Seed + i, plan));
             DecodedBitmaps.Prepare(png);
             DecodedBitmaps.Prepare(png, ThumbnailWidth);
             var item = new GeneratedImageViewModel(i + 1, png, image, finished.Seed + i);
             shown.Add(item);
             files[item.FileName] = png;
-            stored.Add(StoreInGallery(file, image, png, finished.Seed + i, seconds, loras));
+            stored.Add(StoreInGallery(file, image, png, finished.Seed + i, seconds, loras, plan, controlPng));
         }
 
         files[ParametersName] = JsonSerializer.SerializeToUtf8Bytes(file, StudioJsonContext.Default.ImageParametersFile);
@@ -906,7 +953,7 @@ internal sealed partial class ImagePageViewModel : InferencePageViewModel
 
     /// <summary>Writes one image and its sidecar into the gallery folder (on the worker thread); a full disk must not lose the result.</summary>
     private GalleryEntry StoreInGallery(ImageParametersFile file, ImageInput image, byte[] png, long seed, double seconds,
-        IReadOnlyList<ModelLora> loras)
+        IReadOnlyList<ModelLora> loras, GenerationPlan plan, byte[]? controlPng)
     {
         var entry = new GalleryEntry
         {
@@ -921,12 +968,15 @@ internal sealed partial class ImagePageViewModel : InferencePageViewModel
             Height = image.Height,
             Sampler = file.Sampler,
             Loras = [.. loras.Select(lora => new GalleryLora { Name = lora.Name, Scale = lora.Scale, Path = lora.Path })],
+            ControlNet = plan.Control is null ? "" : plan.ControlNetPath ?? "",
+            ControlNetName = plan.Control is null ? "" : plan.ControlNetName,
+            ControlImageName = plan.Control is null ? "" : plan.ControlImageName,
             Seconds = Math.Round(seconds, 2),
             Options = new Dictionary<string, string>(file.Options) { ["seed"] = seed.ToString(CultureInfo.InvariantCulture) },
         };
         try
         {
-            return _store.Add(entry, png);
+            return _store.Add(entry, png, controlImage: controlPng);
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
@@ -970,7 +1020,7 @@ internal sealed partial class ImagePageViewModel : InferencePageViewModel
         };
     }
 
-    private static IEnumerable<KeyValuePair<string, string>> Metadata(ImageParametersFile file, long seed)
+    private static IEnumerable<KeyValuePair<string, string>> Metadata(ImageParametersFile file, long seed, GenerationPlan? plan = null)
     {
         var text = new StringBuilder(file.Prompt);
         if (file.NegativePrompt.Length > 0)
@@ -987,6 +1037,16 @@ internal sealed partial class ImagePageViewModel : InferencePageViewModel
         if (file.Strength is { } strength)
         {
             text.Append(", Denoising strength: ").Append(strength.ToString("0.0#", CultureInfo.InvariantCulture));
+        }
+
+        if (plan?.Control is not null)
+        {
+            // As A1111's ControlNet extension writes its units (only the fields Sharplight has).
+            text.Append(", ControlNet 0: \"Model: ").Append(plan.ControlNetName)
+                .Append(", Weight: ").Append((plan.Options.ControlScale ?? 1f).ToString("0.##", CultureInfo.InvariantCulture))
+                .Append(", Guidance Start: ").Append((plan.Options.ControlStart ?? 0f).ToString("0.##", CultureInfo.InvariantCulture))
+                .Append(", Guidance End: ").Append((plan.Options.ControlEnd ?? 1f).ToString("0.##", CultureInfo.InvariantCulture))
+                .Append('"');
         }
 
         yield return new("parameters", text.ToString());
@@ -1129,5 +1189,9 @@ internal sealed partial class ImagePageViewModel : InferencePageViewModel
     /// <summary>Everything one run needs, read from the page when it starts.</summary>
     private sealed record GenerationPlan(string Prompt, string NegativePrompt, ImageGenerationOptions Options, long? Seed, ImageInput? Image, ImageInput? Mask, float Strength,
         Dictionary<string, string> Values, bool Preview, ImageInput? Edit = null, IReadOnlyList<ImageInput?>? MoreEdits = null, bool InstructEdit = false,
-        ILoadedModel? Refiner = null, ImageInput? Control = null, string? ControlNetName = null);
+        ILoadedModel? Refiner = null, ImageInput? Control = null, string? ControlNetPath = null, string ControlImageName = "")
+    {
+        /// <summary>The ControlNet's name as shown, or empty when no control image steers the run.</summary>
+        public string ControlNetName => ControlNetPath is null ? "" : ControlNetPickerViewModel.NameOf(ControlNetPath);
+    }
 }
