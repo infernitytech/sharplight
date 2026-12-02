@@ -29,6 +29,20 @@ public static class VideoConfigKeys
     public const string FirstFrameConditioning = "firstFrameConditioning";
 
     /// <summary>
+    /// Model: image-to-video by appending to every transformer input the encoded start image (<see cref="VideoDiffusionGraphs.VaeEncode"/>)
+    /// as latent frame 0 followed by zero frames, as extra channels (CogVideoX I2V: the transformer takes twice the VAE's latent channels).
+    /// Needs the VAE encoder; generation then requires a start image.
+    /// </summary>
+    public const string ImageLatentConcat = "imageLatentConcat";
+
+    /// <summary>
+    /// Transformer: latent frames per token (CogVideoX 1.5: 2). The pipeline denoises the latent frames rounded up to a multiple of it,
+    /// the extra frames leading (noise like the rest; with <see cref="ImageLatentConcat"/> the start image is on the first of them), and
+    /// drops them before decoding, as diffusers does.
+    /// </summary>
+    public const string TemporalPatchSize = "temporalPatchSize";
+
+    /// <summary>
     /// Model: the video is conditioned on a last frame as well (<see cref="VideoGenerationRequest.LastImage"/>; Wan 2.1 FLF2V), which
     /// image-to-video by channel concatenation then requires.
     /// </summary>
@@ -82,4 +96,25 @@ public static class VideoConfigKeys
 
     /// <summary>Model (two experts): the default guidance scale of the second denoiser.</summary>
     public const string GuidanceScale2 = "guidanceScale2";
+
+    /// <summary>
+    /// VAE: the width of the spatial decode tiles in latent pixels when it differs from their height (<see cref="DecodeSpatialTile"/>;
+    /// CogVideoX: half the VAE's sample size, 30 × 45 latent pixels).
+    /// </summary>
+    public const string DecodeSpatialTileWidth = "decodeSpatialTileWidth";
+
+    /// <summary>VAE: latent pixels between the starts of horizontally consecutive spatial decode tiles when it differs from <see cref="DecodeSpatialTileStride"/>.</summary>
+    public const string DecodeSpatialTileStrideWidth = "decodeSpatialTileStrideWidth";
+
+    /// <summary>
+    /// VAE (streamed causal decoder with spatial tiles): the decoder's activation bytes per output pixel and latent frame of a chunk. The
+    /// pipeline decodes in spatial tiles only when the first chunk's estimate exceeds the memory the device has left (unless
+    /// <see cref="VideoGenerationOptions.TiledDecode"/> says otherwise); without it a streamed decoder is tiled only on request.
+    /// </summary>
+    public const string DecodeBytesPerPixel = "decodeBytesPerPixel";
+
+    /// <summary>
+    /// Model: the default of <see cref="VideoGenerationOptions.DynamicGuidance"/> (CogVideoX's cosine guidance ramp; false when absent).
+    /// </summary>
+    public const string DynamicGuidance = "dynamicGuidance";
 }

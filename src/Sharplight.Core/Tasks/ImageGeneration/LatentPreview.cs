@@ -8,16 +8,20 @@ namespace Sharplight.ImageGeneration;
 /// </summary>
 internal static class LatentPreview
 {
-    /// <summary>Renders <paramref name="latent"/> [C, h, w] with the [C, 3] row-major <paramref name="factors"/> (output in [-1, 1]).</summary>
+    /// <summary>
+    /// Renders <paramref name="latent"/> [C, h, w] with the [C, 3] row-major <paramref name="factors"/> (output in [-1, 1]); [C + 1, 3]
+    /// factors end with a bias row.
+    /// </summary>
     public static ImageInput Render(ReadOnlySpan<float> latent, int channels, int height, int width, float[] factors)
     {
         int pixels = height * width;
+        bool bias = factors.Length == (channels + 1) * 3;
         var rgb = new byte[pixels * 3];
         for (int p = 0; p < pixels; p++)
         {
             for (int color = 0; color < 3; color++)
             {
-                float value = 0;
+                float value = bias ? factors[channels * 3 + color] : 0;
                 for (int c = 0; c < channels; c++)
                 {
                     value += latent[c * pixels + p] * factors[c * 3 + color];

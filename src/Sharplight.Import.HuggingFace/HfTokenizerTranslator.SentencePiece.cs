@@ -34,6 +34,21 @@ internal static partial class HfTokenizerTranslator
         }
 
         var addedTokens = tok.ArrayOrEmpty("added_tokens");
+        if (tok.TryGetProperty("added_tokens", out _))
+        {
+            // The fast tokenizer only splits text at its added tokens; user-defined pieces of tokenizer.model that tokenizer.json keeps as plain
+            // vocabulary entries (MiniCPM-V 4.0's "\n", "\t" and HTML tags) are reached by BPE merges inside a segment and get no space prefix
+            // after them (#774). llama.cpp's GGUF conversion keeps them user-defined, so GGUF files still split there as llama.cpp does.
+            var addedContents = new HashSet<string>(addedTokens.Select(added => added.GetProperty("content").GetString()!), StringComparer.Ordinal);
+            for (int i = 0; i < model.Pieces.Length && i < vocabSize; i++)
+            {
+                if (types[i] == TypeUserDefined && !addedContents.Contains(tokens[i]))
+                {
+                    types[i] = TypeNormal;
+                }
+            }
+        }
+
         var existing = new HashSet<string>(tokens, StringComparer.Ordinal);
         foreach (var added in addedTokens)
         {

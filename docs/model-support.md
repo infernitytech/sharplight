@@ -1199,8 +1199,21 @@ computed from padding; the layout's `batched` mode mirrors that. Checked tower-o
 `tests/Sharplight.Families.Tests/tools/minicpmo_audio_reference.py` (float32 on the GGUF's weights), which `minicpmo_audio_remote_check.py` checks
 against openbmb's own `MiniCPMWhisperEncoder` / `get_audio_embedding` / `MiniCPMAAudioProcessor` code (1.8e-5 of 7 on a 3-s clip, 4.3e-5 of 15 on a
 32-s concatenation): the engine is 5.4e-5 / 1.2e-4 from the reference, log-mel features to 1e-4. Assets: artifact
-`models/minicpmo45-audio-tower-issue-171.tar.gz` (into `~/models/gguf/`). GPU cases: #778. Chat with audio: next paragraph (#777); MiniCPM-o 2.6's audio
-(no audio GGUF; HF safetensors, pool step 2): #780.
+`models/minicpmo45-audio-tower-issue-171.tar.gz` (into `~/models/gguf/`). GPU cases: #778. Chat with audio: #777 (below); MiniCPM-o 2.6's tower
+from the safetensors: #780 (below).
+
+**MiniCPM-o 2.6 audio tower from the safetensors (#780).** openbmb ships no audio GGUF for 2.6; its tower is in `openbmb/MiniCPM-o-2_6`'s
+safetensors: `apm.*` (`MiniCPMWhisperEncoder` = HF `WhisperEncoder` names, Whisper-medium, bf16) and `audio_projection_layer.linear{1,2}`.
+`MiniCpmVResamplerHfMapping` (`MiniCpmVResamplerHfMapping.Audio.cs`) maps them, for `minicpmo` configs with an `audio_config` (and `init_audio` not
+false), onto the same `whisper-pooled` tower next to the vision + text model: `pool_step` = `audio_pool_step` (2), `attention_chunk_rows` from
+`audio_chunk_length` (1 s = 50 rows), the projector activation ReLU, `WhisperFeatureExtractor`'s front end (80 Slaney bins as the `mel-filters`
+attachment, n_fft 400, hop 160, 30-s windows). The 2.6 code path is the same as 4.5's (the processor's `audio_feature_extract` instead of
+`process_audio_batch`, same features and lengths). Checked tower-only (`MiniCpmoAudioTowerTests.Minicpmo26_*`, CPU; the test builds the source from the
+mapping's audio part, the full checkpoint being 17 GB) against `minicpmo_audio_reference.py` given the checkpoint folder (float32 on the bf16
+weights), which `minicpmo_audio_remote_check.py` checks against 2.6's own remote code (8.6e-6 of 10.5 on the 3-s clip, 7.8e-5 of 30 on the 32-s
+concatenation): the engine is 2.9e-5 of 10.5, 5.5e-4 of 30 and 2.6e-4 of 29.5 (the 29-s `indian-accent` clip) from it. Assets: artifact
+`models/minicpmo26-audio-tower-issue-780.tar.gz` (into `~/models/hf/`: config.json and a model.safetensors holding only the audio tensors, fetched
+by byte ranges of shard 4, plus the wavs and references). GPU cases: #778's run covers them too.
 
 **MiniCPM-o audio chat (#777, 2026-12-02).** The audio GGUF loads as the `audio` auxiliary source (`AuxiliaryRoles.Audio`; hosted `auxiliary: {audio: …}`,
 `LlmLoadOptions.Auxiliary`), and `GgufImporter.FindCompanions` finds it beside a text GGUF on its own: the first `whisper` GGUF with `audio_pool_step` in
@@ -1224,7 +1237,7 @@ References: artifact `refs/minicpmo45-audio-chat-issue-777.tar.gz` (into `~/mode
 **MiniCPM-V resampler safetensors (#172).** openbmb's remote-code releases (`model_type` `minicpmv`, class `MiniCPMV`: `vpm.*` tower, `resampler.*`,
 `llm.*` text model) import through `MiniCpmVResamplerHfMapping` into the same canonical `decoder` + `vision.resampler.*` model as the GGUF pair. The
 text model is chosen by config.json's `version`: 2.5 Llama 3, 2.6 Qwen2, 4.0 Llama with longrope (openbmb's MiniCPM-V-4 ships a plain
-`LlamaForCausalLM`, no `scale_emb`), 4.5 Qwen3; other versions (2.0) are refused. MiniCPM-o 2.6 (`model_type` `minicpmo`, class `MiniCPMO`, version 2.6, #773) goes through the same mapping: its `apm.*` (Whisper audio encoder), `audio_projection_layer.*` and `tts.*` tensors are skipped (as the GGUF path, whose mmproj holds the vision part only), so it imports as MiniCPM-V 2.6's tower + Qwen2 text model; audio input and TTS are not imported. The fused `attn.in_proj_weight` / `_bias`
+`LlamaForCausalLM`, no `scale_emb`), 4.5 Qwen3; other versions (2.0) are refused. MiniCPM-o 2.6 (`model_type` `minicpmo`, class `MiniCPMO`, version 2.6, #773) goes through the same mapping: MiniCPM-V 2.6's tower + Qwen2 text model, plus (#780) its `apm.*` (Whisper audio encoder) and `audio_projection_layer.*` tensors as the pooled Whisper audio tower (section 7, "MiniCPM-o 2.6 audio tower"); `tts.*` is skipped, and the chat path does not use the audio tower yet (#777). The fused `attn.in_proj_weight` / `_bias`
 split into q / k / v rows, `proj` (applied as x · proj) is transposed, `drop_vision_last_layer` drops the last tower layer, slicing settings come
 from preprocessor_config.json (`scale_resolution`, `max_slice_nums`, `slice_mode`, `norm_mean` / `norm_std`), then `slice_config`. The image rows
 enter unscaled (`embeddings.text_scaled` false): the remote code scales only token embeddings, and only when the text config has a `scale_emb`
@@ -1237,9 +1250,12 @@ the converter does) and pass `Tiny_qwen_vl_image_prompt_matches_transformers` (e
 the real MiniCPM-V-4 (bf16, CPU) against the remote code in float32 on the same weights (`minicpmv_resampler_hf_reference.py`,
 `MiniCpmVResamplerTests.Hf_release_matches_the_remote_code`, references `hf-reference-moon-<size>.json` in the checkpoint folder, artifact
 `refs/minicpmv4-hf-reference-issue-172.tar.gz`): the assembled image block equals the processor's ids, and 48 greedy tokens are identical on 448×448
-and 896×448 without teacher forcing (smallest reference margins 0.03 / 0.16). The engine's own tokenization of the prompt text still differs from
-the fast tokenizer after special tokens (`<unk>\n` → `\n ▁Describe` instead of `▁ \n Describe`; the SentencePiece tokenizer from tokenizer.model
-splits at user-defined pieces, #774), so the test feeds the processor's text ids; with the engine's own ids the reply parts at step 3.
+and 896×448 without teacher forcing (smallest reference margins 0.03 / 0.16). Since #774 the test feeds the engine's own tokens of the rendered
+chat prompt (before, `<unk>\n` gave `\n ▁Describe` instead of the fast tokenizer's `▁ \n Describe` and the reply parted at step 3): the HF import
+keeps a user-defined piece of tokenizer.model user-defined (a split point) only when tokenizer.json lists it in `added_tokens`, otherwise it becomes a
+normal piece, as the fast tokenizer reaches it by BPE merges inside a segment (MiniCPM-V 4.0: 1005 of 1086, `\n`, `\t`, HTML tags; Gemma's are all
+added tokens). GGUF files keep llama.cpp's user-defined split points. `SentencePieceUserDefinedTests` (Import.HuggingFace.Tests) compares with
+`tokenizers` 0.22 on a synthetic model and on `~/models/hf/MiniCPM-V-4-tokenizer` (openbmb/MiniCPM-V-4's tokenizer and config files; skipped without).
 Real releases (#773, bf16 on the CPU against the remote code in float32, references `refs/minicpmv-hf-references-issue-773.tar.gz`): MiniCPM-V-4_5
 48 greedy tokens identical on 448×448 and 896×448 (the same texts as llama.cpp on the Q8_0 GGUF, the 896×448 one starting a thinking block);
 MiniCPM-Llama3-V-2_5 identical on 448×448, on 896×448 one near tie at step 6 (reference margin 0.07, engine deficit 0.003; teacher forced, every other
@@ -2797,6 +2813,7 @@ no new ops were needed), and Core's latent-diffusion pipeline runs them with hos
 | ControlNet (SD 1.x / 2.x / XL; lllyasviel/control_v11p_sd15_canny, diffusers/controlnet-canny-sdxl-1.0) | diffusers `ControlNetModel` folder, the original `control_model.*` files (`.pth` / `.safetensors`) | **supported since 2026-11-26** (role `controlnet`: a control image with scale and start / end) | [below](#controlnet) |
 | FLUX.1 ControlNet (InstantX layout, e.g. InstantX/FLUX.1-dev-Controlnet-Canny) | diffusers `FluxControlNetModel` folder or file | **supported since 2026-12-02** (role `controlnet` on FLUX.1 models) | [below](#flux-controlnet) |
 | FLUX.1 union ControlNet (InstantX/FLUX.1-dev-Controlnet-Union, Shakker-Labs Union-Pro), XLabs ControlNet (XLabs-AI/flux-controlnet-*-v3), multi-ControlNet | diffusers `FluxControlNetModel` folder or file; XLabs' original single files | **supported since 2026-12-02** (#721: `ImageGenerationOptions.ControlMode`, roles `controlnet:2`, ..., `ImageGenerationRequest.Controls`; tiny checks only) | [below](#flux-controlnet-kinds) |
+| SD3 / SD3.5 ControlNet (InstantX/SD3-Controlnet-Canny / -Pose / -Tile, stabilityai/stable-diffusion-3.5-large-controlnet-{canny,depth,blur}), multi-ControlNet | diffusers `SD3ControlNetModel` folder or file | **supported since 2026-12-02** (#784: role `controlnet` on SD3 models, roles `controlnet:2`, ...; tiny checks only) | [below](#sd3-controlnet) |
 
 Verification (tools/make-diffusion-references.py writes the diffusers references; tests in `tests/Sharplight.ImageGeneration.Tests`):
 
@@ -3464,8 +3481,8 @@ Verification (tools/make-controlnet-references.py: diffusers' StableDiffusionCon
 (Vulkan, CUDA) relative RMS for control_v11p_sd15_canny with SD 1.5, 1.4e-6 / 7e-6 for diffusers/controlnet-canny-sdxl-1.0 (fp16 files) with
 SDXL base; whole images: SD 1.5 + Canny (512×768, guidance 7.5, scale 1) **82.8 dB** (Vulkan) / **83.1 dB** (CUDA), SDXL + Canny (768×1152,
 guidance 5, scale 0.5, the model card's) **60.6 dB** / **59.7 dB**. The original `control_v11p_sd15_canny.pth` maps to exactly the diffusers folder's weights and configuration. The
-`.slm` round trip keeps the ControlNet and rebuilds it for the control image's size. Not done: multi-ControlNet, guess mode, the union / XS /
-SD3 ControlNets, T2I adapters, a preprocessor (the control image is given).
+`.slm` round trip keeps the ControlNet and rebuilds it for the control image's size. Not done: multi-ControlNet, guess mode, the union / XS
+ControlNets (SD3 ControlNets: [below](#sd3-controlnet)), T2I adapters, a preprocessor (the control image is given).
 
 <a id="flux-controlnet"></a>
 FLUX.1 ControlNets (2026-12-02, #18): diffusers' `FluxControlNetModel` (the InstantX layout: InstantX/FLUX.1-dev-Controlnet-Canny, ...; folder or
@@ -3533,6 +3550,35 @@ control latents), CPU on the Mac mini: union ControlNet (num_mode 4, 1 + 1 block
 **81.8 dB** (also from a `.slm`), one union ControlNet for two images (modes 0 / 3 at 0.6 / 0.8) **81.2 dB**; the uncontrolled images are
 12-22 dB away. GPU runs and real checkpoints: follow-up issues.
 
+<a id="sd3-controlnet"></a>
+SD3 / SD3.5 ControlNets (2026-12-02, #784): diffusers' `SD3ControlNetModel` (folder or file) loads through the role `controlnet` (further ones by
+`controlnet:2`, ...) onto SD3 models (diffusers folders, single files, GGUF with companions), following diffusers' `StableDiffusion3ControlNetPipeline`.
+
+- Import (`Sd3ControlNetCheckpoint`, detected by `pos_embed_input` + `controlnet_blocks` + `transformer_blocks`, before the transformers): the
+  transformer copy maps through `Sd3Names.AddDiffusers` (without the last-block `norm1_context` swap: all its blocks update the text stream) to
+  the SD3 canonical names under `controlnet.` (`controlnet.patch_embed`, `.pos_embed`, `.txt_in`, `.time_in|vector_in.*`, `.joint.{i}.*`), plus
+  `controlnet.control_in` (`pos_embed_input`, as a [D, C·p²] linear) and `controlnet.blocks.{i}`; metadata `controlnet.sd3.{layers, hidden_size,
+  head_count, joint, position_grid, dual_attention_layers, zero_pooled}` (`zero_pooled` = config `force_zeros_for_pooled_projection`, diffusers'
+  default true when absent as in InstantX's configs). Two layouts: InstantX's joint-attention blocks with their own patch / position embedding
+  and text projection, and SD3.5 Large's image-only `SD3SingleTransformerBlock`s (`img_mod`, `img_attn`, `img_mlp` only) without patch
+  embedding (`use_pos_embed` false: the pipeline lends them the transformer's) or text projection (`joint_attention_dim` null). Inpainting
+  ControlNets (`extra_conditioning_channels`, alimama-creative) are refused.
+- Graph: `Sd3TransformerGraphBuilder` builds `denoise_control` (inputs `control_latent` [K, 16, h, w], `control_scale` [K]): per condition the
+  ControlNet's conditioning vector (timestep + pooled text, or zeros with `zero_pooled`), its image tokens (own embedding or the transformer's)
+  plus the projected control latents, its blocks, and each block's image stream through `blocks.{i}` times the scale; residuals are summed over
+  the conditions and added after transformer block i (not the last) by `int(i / (blocks / residuals))` (diffusers' float `interval_control`).
+  The VAE encoder gives (mean − shift) · scale; ControlNets with `zero_pooled` get mean · scale (the graph adds shift · scale back), as the
+  pipeline encodes for them ("instantx sd3 controlnet does not apply shift factor").
+- Generation: the FLUX per-condition path of #721 (component config `controlNets` / `controlLatent`, `ImageGenerationRequest.Controls`, one
+  ControlNet for several images through the adapter dimension `controls`). A ControlNet narrower or wider than the transformer is refused
+  (InstantX's are for SD3 Medium, Stability's for SD3.5 Large), as are UNet / FLUX ControlNets on SD3 and SD3 ControlNets on the others.
+
+Verification (tools/make-sd3-controlnet-references.py, `TinySd3ControlNetTests`; diffusers 0.43, torch CPU, the VAE's mean as control latents),
+fedora-blackwell, CPU / Vulkan on llvmpipe: InstantX-layout ControlNet (2 joint blocks) on the tiny SD3 pipeline at 0.7 **87.8 / 90.8 dB**, 1.0 on
+the first half **83.8 / 83.0 dB**; SD3.5 Large-layout ControlNet (2 image-only blocks) on the tiny SD3.5 pipeline **86.0 / 90.8 dB**, first half
+**84.8 / 86.0 dB**; two SD3.5 Large-layout ControlNets (2 and 3 blocks, 0.7 / 0.5) **87.8 / 84.8 dB** (also from a `.slm`); the uncontrolled
+images are 12-20 dB away. Real checkpoints and NVIDIA GPU runs: follow-up issues.
+
 ## 18. Video generation (2026-11-16)
 
 Video generators are models of kind `video-generation` (see [api-overview.md](api-overview.md) "Video generation"): the importer
@@ -3553,9 +3599,10 @@ host, decoding latent frame by latent frame with the causal caches carried betwe
 | HunyuanVideo (13B, text-to-video) | diffusers folder (hunyuanvideo-community/HunyuanVideo); transformer-only GGUF (city96, any ggml type) / original-name safetensors with a HunyuanVideo folder as companion (`AuxiliaryRoles.TextEncoder` for the Llama and CLIP encoders, `AuxiliaryRoles.Vae`) | **supported** (LLaVA-Llama-3 states two layers before the last over the templated prompt, the template's 95 tokens cropped; CLIP-L pooled; guidance embedded (no classifier-free pass); flow Euler, shift 7; the causal 3-D VAE decoded in diffusers' temporal and spatial tiles; frames 1 + 4k, multiples of 16) | tiny pipeline; Q4_K_M below |
 | LTX-Video 0.9.5 and later (2B) | diffusers folder | **supported** (the timestep-conditioned decoder at decode timestep 0 (diffusers' default), residual upsamplers that halve the channels, static shift 1 without the terminal stretch) | tiny 0.9.5 pipeline; 0.9.5 below |
 | LTX-Video 13B (0.9.7 / 0.9.8, dev and distilled) as single files | transformer GGUF (QuantStack) or original-name safetensors, the stand-alone VAE file (`AuxiliaryRoles.Vae`), T5 from an LTX-Video diffusers folder (`AuxiliaryRoles.TextEncoder`) | **supported** (original names mapped as diffusers' single-file conversion; Lightricks' causal RoPE frame coordinates and masked T5, as diffusers' condition pipeline; distilled files (by name): the 8-step distilled schedule without guidance) | 0.9.8 distilled Q4_K_M below |
-| CogVideoX 2B, 5B (text-to-video) | diffusers folder (THUDM/CogVideoX-2b, -5b; the T5 tokenizer as a bare `spiece.model`) | **supported** (expert AdaLN over the 226 T5 rows and the 2×2 video patches, 2B sinusoidal 3-D positions, 5B 3-D RoPE; the causal VAE decoded in diffusers' batches of 2 latent frames; CogVideoX DDIM (default) and DPM-Solver on the SNR-shifted zero-terminal-SNR v-prediction schedule; multiples of 16, frames 1 + 4k) | tiny 2b / 5b pipelines; 2B and 5B below |
+| CogVideoX 2B, 5B (text-to-video) | diffusers folder (THUDM/CogVideoX-2b, -5b; the T5 tokenizer as a bare `spiece.model`); transformer-only single safetensors / GGUF in diffusers (Kijai's CogVideoX-comfy), ComfyUI-native or original SAT names with a CogVideoX folder as companion (`AuxiliaryRoles.TextEncoder` / `Vae`, #767; also for the I2V / 1.5 models below) | **supported** (expert AdaLN over the 226 T5 rows and the 2×2 video patches, 2B sinusoidal 3-D positions, 5B 3-D RoPE; the causal VAE decoded in diffusers' batches of 2 latent frames, in diffusers' spatial tiles when the full frame does not fit; CogVideoX DDIM (default) and DPM-Solver on the SNR-shifted zero-terminal-SNR v-prediction schedule; dynamic guidance; latent RGB previews; multiples of 16, frames 1 + 4k) | tiny 2b / 5b pipelines (also single files, tiles, dynamic guidance); 2B and 5B below |
 | Mochi 1 preview (10B, text-to-video) | diffusers folder (genmo/mochi-1-preview; plain f32 or the `bf16` variant files, the plain ones preferred when both are present) | **supported** (asymmetric joint-attention DiT over the masked T5-XXL rows (256) and 2×2 video patches with learned per-head RoPE, attention-pooled prompt conditioning; the strictly causal VAE decoded latent frame by latent frame; Euler on the linear-quadratic levels with inverted σ; multiples of 16, frames 1 + 6k) | tiny pipeline (CPU); real model pending (#824) |
-| HunyuanVideo image-to-video, HunyuanVideo 1.5, LTX-Video 0.9.1 (noise-injecting decoder), LTX-Video image / video conditioning and the latent upsamplers, CogVideoX image-to-video and 1.5 (#765) | - | missing (LTX 0.9.1's decoder, CogVideoX 1.5 and image-to-video are rejected by name) | |
+| CogVideoX-5b-I2V, CogVideoX 1.5 (5B text-to-video and I2V) (#765) | diffusers folder (THUDM/CogVideoX-5b-I2V, THUDM/CogVideoX1.5-5B, -5B-I2V) | **supported** (I2V: the start image's VAE latents (posterior mean) as latent frame 0 of 16 extra input channels, zeros after it; 5b-I2V's learned position table at 720×480 / 49 frames, the sinusoidal table at other frame counts, other sizes refused as in diffusers; 1.5: patches of 2 latent frames, odd latent frame counts denoised with one leading frame that is dropped before decoding, RoPE on the integer grid, 81 frames at 16 fps, 1360×768 by default; 1.5 I2V: the offset embedding of ofs 2, start-image latents divided by the scaling factor) | tiny 5b-i2v / 1.5 / 1.5-i2v pipelines; real checkpoints: #826 |
+| HunyuanVideo image-to-video, HunyuanVideo 1.5, LTX-Video 0.9.1 (noise-injecting decoder), LTX-Video image / video conditioning and the latent upsamplers | - | missing (LTX 0.9.1's decoder is rejected by name) | |
 
 Design notes:
 
@@ -3604,6 +3651,17 @@ Design notes:
   float64 ᾱ with the SNR shift `ᾱ / (s + (1 − s) ᾱ)` (`NoiseSchedule.SnrShiftScale`, 3 for the 2B) before the zero-terminal-SNR rescale;
   the generic DDIM's ε form is undefined at the zero-SNR first timestep. The releases ship the T5 tokenizer as `spiece.model` only:
   `HfTokenizerTranslator` converts it as transformers' `T5Converter` does (unigram vocabulary plus 100 `<extra_id_*>` tokens).
+- CogVideoX image-to-video and 1.5 (#765): image-to-video folders (transformer `in_channels` = 2 × `out_channels`) also import
+  `vae.encoder.*`, each causal kernel with its time taps summed (`Conv3dKernels.SumTimeTaps`: on one frame every tap sees that frame), so
+  the `vae_encode` graph (`CogVideoXVaeGraphBuilder.BuildEncoder`) is a 2-D network returning the scaled posterior mean (divided by the
+  scaling factor with `invert_scale_latents`, CogVideoX 1.5). The pipeline appends it as latent frame 0 of the condition channels, zeros
+  after it (`VideoConfigKeys.ImageLatentConcat`); diffusers samples the posterior with the pipeline's generator, the engine takes the mean.
+  The learned position table (`patch_embed.pos_embedding`, f64 in diffusers' own saves, converted to f32) covers text and video rows;
+  diffusers recomputes the sinusoidal table at other frame counts and refuses other sizes, and so does the adapter. CogVideoX 1.5's
+  temporal patches: the transformer's Linear patch embedding over (C, 2, 2, 2) and the matching unpatchify are two rank-6 / rank-4
+  transposes each; `VideoConfigKeys.TemporalPatchSize` makes the pipeline denoise ⌈T / 2⌉ · 2 latent frames (the frames dimension stays
+  T, the video's latent frames) and drop the leading extra frame before decoding, as diffusers does. In the 1.5 I2V pipeline that
+  leading frame is the one carrying the start image (diffusers' padding order), so the image conditions through attention only.
 - Mochi 1 (#764): `MochiFolder` → `MochiAdapter`. The transformer (`MochiTransformerGraphBuilder`) keeps a 3072-wide video stream and a
   1536-wide caption stream (the T5 states projected by `caption_proj`); each block modulates both from SiLU(timestep embedding + attention
   pool of the prompt's T5 states) with RMS norms scaled by 1 + s, RMS-normalizes the attention and feed-forward outputs before the tanh gates,
@@ -3616,6 +3674,34 @@ Design notes:
   space and time, up blocks as a per-frame linear and depth-to-space (time ×3, ×2, ×1; space ×2) — so `vae_decode_first` / `vae_decode_next`
   over one latent frame each equal diffusers' one-shot decode; both undo the latent normalization (z · std / scaling + mean) and the first
   drops the first 5 decoded frames (T latent frames give 6T − 5 frames).
+- CogVideoX extras (#767):
+  - Transformer-only files (`CogVideoXCheckpoint`): diffusers names (Kijai's CogVideoX-comfy single files; no prefix), ComfyUI's native
+    names (`blocks.N.q` / `attn_out` / `ff_proj`, `time_embedding_linear_1`) and the original SAT names (`transformer.layers.N.attention.query_key_value`
+    split in thirds, `mixins.adaln_layer.adaLN_modulations.N` regrouped from 12 chunks as diffusers' `convert_cogvideox_to_diffusers.py` does), each
+    also under `model.diffusion_model.`, as safetensors or GGUF (any ggml type), for every variant #765 added: the shapes give the width,
+    layers, channels (image-to-video: twice the output channels in), temporal patches (1.5: a Linear patch embedding), the offset embedding
+    and learned positions (a stored table, made f32; SAT stores the 2B's frozen sinusoidal table under the same name, kept only for
+    image-to-video). Heads, positions (2B sinusoidal / RoPE), the sample grid, scheduler (SNR shift 3 / 1) and defaults come from a companion
+    folder whose transformer has the same layout (`CogVideoXCompanionAdapter`), else from the release configs (1.0: 90 × 60 × 49, 1.5:
+    170 × 96 × 81 at 16 fps). Image-to-video files need an image-to-video folder's VAE (the encoder). There are no real CogVideoX GGUFs on the
+    Hub (2026-12): Kijai's `CogVideoX_GGUF` repository holds safetensors files with a custom Q4_0 packing (`*.Q4_0_qweight`, F8_E4M3 elsewhere),
+    which is not read; his CogVideoX-comfy bf16 single files (1.0 I2V, 1.5 T2V / I2V) are diffusers-named and load.
+  - Dynamic guidance (`VideoGenerationOptions.DynamicGuidance`, model default `VideoConfigKeys.DynamicGuidance`, off as in diffusers; CLI
+    `--dynamic-cfg`): the original (SAT) ramp 1 + s (1 − cos(π ((n − i) / n)^5)) / 2 over the step index i. diffusers' `use_dynamic_cfg` evaluates the
+    formula at the timestep t instead of i (`num_inference_steps - t.item()`), which makes the scale jump between 1 and 1 + s from step to step;
+    Sharplight does not reproduce that.
+  - Previews: [17, 3] latent RGB factors (16 channel rows and a bias row; `LatentPreview` takes an optional bias row) fitted by least squares on
+    the release VAE's encodings of 8 photos and 8 colour fields (tools/fit-cogvideox-latent-rgb.py; 0.083 RMS error on targets of 0.53 RMS in
+    [−1, 1]), divided by the VAE's scaling factor (2B 1.15258426, 5B 0.7). Before, no video model described latent colours, so Studio showed no
+    previews for any of them.
+  - Spatial decode tiles (`VideoGenerationOptions.TiledDecode`, CLI `--tiled-decode`): diffusers' `enable_tiling()` for the streamed decoder: tiles
+    of half the VAE's sample size (30 × 45 latent pixels at 720 × 480, strides 25 / 36, blends 40 / 72 pixels), each streamed over all chunks with
+    its own caches and graphs rebuilt per tile size (adapter dimension `VideoDiffusionGraphs.DecodeTileDimension`: only the VAE graphs at the
+    tile size, frames unclamped, since diffusers blends before clamping; clamped tiles cost 40 dB against its tiled output). Tiles of one size run
+    together and their graphs are released before the next size. By default the pipeline tiles only when the first chunk's estimate
+    (`VideoConfigKeys.DecodeBytesPerPixel`, 26 GB / (720 · 480 · 3) from #19's measurement) exceeds the memory the device has left, so the
+    32 GB / 96 GB GPUs keep the untiled decode their references were made with. The tile graphs' peak on a real GPU is not measured yet
+    (no GPU in #767's session; diffusers' own estimate is 4.5 GB in fp16 against 17.8 GB untiled).
 - Tokenizer fix: Hugging Face templates that start with the sequence (T5 / umT5 `$A </s>`) no longer add a BOS token when the
   tokenizer configuration names one.
 
@@ -3679,6 +3765,12 @@ tools/make-cogvideox-references.py, tools/make-tiny-mochi.py, tools/make-mochi-r
 - Tiny random CogVideoX pipelines (`~/models/video/tiny-random-cogvideox/{2b,5b}`, tools/make-tiny-cogvideox.py, `TinyCogVideoXTests`):
   tokenizer ids (spiece.model only), T5 states, transformer and the streamed VAE decode of 5 (3 + 2) and 4 (2 + 2) latent frames within
   1e-4 relative RMS of diffusers, 4-step DDIM text-to-video with guidance 6 and a negative prompt above 40 dB in every frame, CPU and Vulkan.
+- #765 variants (`--variant 5b-i2v|1.5|1.5-i2v`, artifact `models/cogvideox-tiny-i2v-15-issue-765.tar.gz`): the same checks plus the
+  learned table at the sample frame count and the sinusoidal one at 4 latent frames (5b-i2v), the single-image VAE encode, and
+  image-to-video / 1.5 runs (5 latent frames denoised as 6) above 40 dB per frame; CPU (all pass) and Vulkan on the Mac mini's MoltenVK
+  (transformer, encode and every video run pass; the VAE decode graph check misses 1e-4 nondeterministically on MoltenVK for the old 2b / 5b
+  variants too, 1.1e-4 to 1.8e-3: #827). `CogVideoXTests` takes the real 5b-I2V / 1.5 / 1.5-I2V folders and their references; dry-run on
+  the tiny folders (MoltenVK Vulkan): graphs 2e-7 to 3e-6, videos ≥ 52 dB.
 - CogVideoX-2B (fp16 files) against diffusers f32 on CUDA (TF32 off; tools/make-cogvideox-references.py, `CogVideoXTests`), 720×480,
   49 frames, 20 DDIM steps, guidance 6, the same initial latents: token ids equal; T5 states 1.6e-5 (Vulkan) / 6.8e-3 (CUDA: its native
   f16 prompt GEMM rounds T5-XXL's large activations; 2.0e-5 with `MatrixPrecision.Full`), transformer 1.5e-4 / 1.8e-4 relative RMS;
@@ -3694,7 +3786,12 @@ tools/make-cogvideox-references.py, tools/make-tiny-mochi.py, tools/make-mochi-r
   streamed one latent frame per call against diffusers' one-shot decode (1.2e-6 relative RMS), and 4-step text-to-video with guidance 4.5
   and the empty negative prompt (every frame above 40 dB, frame 0 at 84.8 dB) on the CPU (Mac mini). Vulkan and the real 10B checkpoint are #824.
 - Decoder memory: the first 720×480 batch (3 latent frames → 9 frames) holds 26 GB of activations, a 1-frame batch 8.4 GB (CUDA); the
-  2-frame batches decode 8 frames. Spatial tiling for 24 GB GPUs is #767.
+  2-frame batches decode 8 frames. Spatial tiling (#767) decodes 30 × 45-latent tiles instead when that does not fit (see the design notes).
+- #767 on the tiny pipelines (tools/make-tiny-cogvideox-extras.py, `TinyCogVideoXTests`, CPU): the transformer from all four single files
+  (diffusers / ComfyUI / SAT safetensors, SAT F16 GGUF) of all five variants (2b, 5b, 5b-i2v, 1.5, 1.5-i2v) with the folder as companion
+  within 1e-4 (GGUF 3e-3) of diffusers; dynamic guidance
+  against the pipeline's DDIM loop with the SAT ramp and the tiled decode against `enable_tiling()` (48 × 40-pixel tiles: 2 × 3 per frame)
+  both 84-91 dB in every frame (the same as the untiled run); without the option the same folder decodes untiled on the CPU.
 - Speed and memory on the 32 GB GPU (Vulkan, `sharplight-generate-video`, 832×480, 33 frames = 9 latent frames, 20 UniPC steps
   with guidance, each run a new process: the conditioning time includes loading and compiling the umT5 encoder from the kernel
   cache): Wan 2.1 1.3B (f32 transformer) 4.2 s per step (both guidance passes), decode 19 s, peak 16.3 GB; Wan 2.2 TI2V-5B (f32
@@ -5207,7 +5304,7 @@ are on the CUDA provider; the llama.cpp reference is upstream HEAD 115deee (2026
 | 7 | LiquidAI/LFM3-Audio-2B-GGUF | any-to-any | 360k / 50 | GGUF `lfm3` | imports as text (the audio parts are not implemented, as LFM3-Omni in 23.2) |
 | 8 | incoai/Inkling-2-Mini-DFlash2 | drafter | 9k / 39 | HF `DFlash2DraftModel` (`qwen3`) | **fixed + verified** (#193): imports as a `dflash` draft model (`DflashHfMapping`), the `draft` source of Inkling-2-Mini (IQ4_NL, CUDA): greedy output with speculation equals the output without, 78.0 % of the drafts accepted |
 | 9 | eltokh7/inkling-2-mini-decision | decision | 511 / 111 | `inkling2_loop_text` | rejected: 693 `attn_res.*` tensors unmapped (a text-only Inkling export with another layout); not inspected further |
-| 10 | gustavecortal/PhiloLM, internlm/Sage-Interaction | text, omni | 1.5k, 435 | `philolm`, `minicpmo` | rejected: model_type not supported (MiniCPM-o: audio tower from the GGUF done in #171, its safetensors #780; vision + text safetensors import #773) |
+| 10 | gustavecortal/PhiloLM, internlm/Sage-Interaction | text, omni | 1.5k, 435 | `philolm`, `minicpmo` | rejected: model_type not supported (MiniCPM-o: audio tower from the GGUF done in #171, from its safetensors in #780; vision + text safetensors import #773) |
 | 11 | ai-sage/GigaAM-v4, GigaAM-Multilingual-v2 | speech to text | 1.8k / 50 | `gigaam` | GigaAM-v4 **verified** (CPU, Vulkan, CUDA) in section 40 (#195); Multilingual-v2 **verified** (CPU, Vulkan, CUDA) in section 40.1 (#270) |
 | 12 | tokenaii/Replica-Harf-EG / -SA | text to speech | 166k, 103k | `omnivoice` fine-tunes without `audio_tokenizer/`, TokenAI custom non-commercial licence | **fixed + verified** (EG; SA loads): the codec folder was missing (the omnivoice package takes the base model's); section 33.3. #194 |
 | 13 | Ekam/Libra-TTS, n4ze3m/tiny-voca, Zyphra/ZONOS3-Mini, KittenML/kitten-tts-2 | text to speech | | `libra-tts`, own formats, ONNX | rejected / not checked (as section 23.4) |

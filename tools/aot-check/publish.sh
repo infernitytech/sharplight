@@ -14,7 +14,10 @@ publish_aot() {
     if [[ "${RID:-}" == linux-bionic-* ]]; then extra+=("-p:DisableUnsupportedError=true" "-p:PublishAotUsingRuntimePack=true"); fi
     mkdir -p "$output"
     log="$output.log"
-    dotnet publish "$project" -c Release -r "${RID:-linux-x64}" -o "$output" "${extra[@]}" 2>&1 | tee "$log" || return 1
+    # ${extra[@]+...}: macOS's bash 3.2 calls an empty array unbound under set -u (#687).
+    dotnet publish "$project" -c Release -r "${RID:-linux-x64}" -o "$output" ${extra[@]+"${extra[@]}"} 2>&1 | tee "$log" || return 1
+    # bash 3.2 went on after such an expansion error without running the pipeline (macos.yml run 46820010803).
+    [[ -s "$log" ]] || { echo "aot-check: dotnet publish did not run" >&2; return 1; }
     # The analyzers print "warning IL2026", ILC "Trim analysis warning IL2026" / "AOT analysis warning IL3050".
     warnings="$(grep -E 'warning IL[0-9]+' "$log" | sed -E 's/ \[[^]]*\]$//' | sort -u || true)"
     if [[ -n "$warnings" ]]; then
