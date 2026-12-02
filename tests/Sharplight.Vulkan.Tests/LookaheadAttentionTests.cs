@@ -11,7 +11,7 @@ namespace Sharplight.Vulkan.Tests;
 /// GPU against the CPU, on one sequence and on a paged multi-sequence cache, with passes that bind the lookahead input to one entry (the plain
 /// kernels: decode rows, prefill chunks long enough for flash attention) between the passes with blocks. Long passes (#106) take the flash
 /// kernels with the per-row key limit: <c>fe</c> (FE_CAUSAL), <c>fa</c> (soft cap) and, on CUDA with f16 caches and head sizes 128 / 256,
-/// <c>attn_prefill_native.cu</c>; their blocks cross the kernels' query and key tiles.
+/// <c>attn_prefill_native.cu</c>, on Metal <c>fm</c> at every head size (#718: 256 / 512 included); their blocks cross the kernels' query and key tiles.
 /// </summary>
 public sealed class LookaheadAttentionTests
 {
@@ -49,7 +49,7 @@ public sealed class LookaheadAttentionTests
 
     /// <summary>
     /// Passes long enough for several flash query tiles (64 / 128-row <c>fe</c> blocks, 128-row native blocks) with blocks that cross the tiles,
-    /// a pass that is one block (PaliGemma's prefix), at head sizes 32, 128 and 256 (Gemma 3); a soft cap takes <c>fa</c>.
+    /// a pass that is one block (PaliGemma's prefix), at head sizes 32, 128, 256 (Gemma 3) and 512 (Gemma 4's global layers); a soft cap takes <c>fa</c>.
     /// </summary>
     [Theory]
     [InlineData("f16", 0, 32, 0f, false)]
@@ -65,6 +65,8 @@ public sealed class LookaheadAttentionTests
     [InlineData("f16", 48, 32, 30f, true)]
     [InlineData("f16", 48, 128, 0f, true)]
     [InlineData("f16", 64, 256, 0f, true)]
+    [InlineData("f16", 0, 512, 0f, false)]
+    [InlineData("f16", 64, 512, 0f, true)]
     public void LongPasses(string cacheType, int window, int headSize, float softcap, bool block)
     {
         Gpu.Require();
@@ -130,6 +132,7 @@ public sealed class LookaheadAttentionTests
     [InlineData("f16", 40, 128, true)]
     [InlineData("f16", 40, 256, true)]
     [InlineData("f32", 24, 32, true)]
+    [InlineData("f16", 40, 512, true)]
     public void PagedLongRuns(string cacheType, int window, int headSize, bool block)
     {
         Gpu.Require();
