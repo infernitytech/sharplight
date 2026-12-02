@@ -773,7 +773,8 @@ public sealed class LlmModel : IDisposable
     private Serving.Speculative.BlockDraftSpeculator CreateBlockDraftSpeculator(Graph.ComputeGraph graph, int slots, int draftTokens, int blockSize, int ctx,
         long? kvCacheTokens, Stopwatch sw)
     {
-        int blockRows = Math.Min(draftTokens, blockSize - 1) + 1;
+        bool anchor = Definition.Property(WellKnown.DraftSampleFromAnchor, false);
+        int blockRows = anchor ? Math.Min(draftTokens, blockSize) : Math.Min(draftTokens, blockSize - 1) + 1;
         var placement = PlacementFor(null, ctx, rowBound: (long)slots * blockRows, maxTokens: Math.Max(BatchTokens, slots * blockRows));
         // The block runs past the target's rows; its rows are cut after every pass.
         long paged = kvCacheTokens is > 0 ? PagedRows(kvCacheTokens.Value + (long)slots * (blockRows + Serving.MultiSequenceDecoder.DefaultKvBlockSize)) : 0;
@@ -784,7 +785,7 @@ public sealed class LlmModel : IDisposable
         var tokenMap = Definition.Properties.TryGetValue(WellKnown.DraftTokenMap, out var map) ? map as int[] : null;
         return new Serving.Speculative.BlockDraftSpeculator(dec, draftTokens, blockSize, Definition.Property(WellKnown.DraftMaskToken, 0),
             Definition.Property(WellKnown.DraftConvTaps, 0), Definition.Property(WellKnown.DraftLatticeCandidates, 0), tokenMap,
-            Definition.Property(WellKnown.DraftMarkovHead, false));
+            Definition.Property(WellKnown.DraftMarkovHead, false), anchor, Definition.Property(WellKnown.DraftConfidence, false));
     }
 
     /// <summary>

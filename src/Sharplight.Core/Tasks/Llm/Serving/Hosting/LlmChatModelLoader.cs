@@ -241,6 +241,10 @@ public sealed class LlmChatModelLoader(ModelLoader loader, string name, string p
             var speculator = chat.MtpDraftTokens > 0 && model.HasDraftHead
                 ? model.CreateMtpSpeculator(chat.Slots, chat.MtpDraftTokens, owner.Load.ContextLength, kvTokens, media)
                 : chat.Speculator?.Invoke(model);
+            if (speculator is Speculative.BlockDraftSpeculator block)
+            {
+                block.MinConfidence = chat.DraftMinConfidence;
+            }
             var options = owner._chat.Engine.Copy();
             options.Speculator = speculator ?? owner._chat.Engine.Speculator;
             int? logitsRows = options.Speculator is { } spec
