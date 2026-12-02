@@ -36,6 +36,7 @@ internal sealed partial class MainWindowViewModel : ObservableObject, INavigator
         Chat = new ChatPageViewModel(services, this);
         Transcribe = new TranscribePageViewModel(services, this);
         Speak = new SpeakPageViewModel(services, this);
+        Converse = new ConversePageViewModel(services, this);
         Search = new SearchPageViewModel(services, this);
         Classify = new ClassifyPageViewModel(services, this);
         Audio = new AudioPageViewModel(services, this);
@@ -69,6 +70,9 @@ internal sealed partial class MainWindowViewModel : ObservableObject, INavigator
 
     /// <summary>Speak page: text to speech.</summary>
     public SpeakPageViewModel Speak { get; }
+
+    /// <summary>Converse page: speech to speech (a spoken conversation with Moshi).</summary>
+    public ConversePageViewModel Converse { get; }
 
     /// <summary>Search page: embeddings over a folder of documents.</summary>
     public SearchPageViewModel Search { get; }
