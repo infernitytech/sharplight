@@ -31,6 +31,20 @@
 #ifndef VRS
 #define VRS DV
 #endif
+// ROW_WINDOW (MULTI_SEQ bidirectional runs with WINDOW, `main` / `decode` / `decode_combine` / `fa_mqa`; the seq table holds each row's run end):
+// the window counts back from the row's own position (its run's first position + row - the run's first row, from the runs table), not
+// from the run end, and the later rows of its run stay visible: llama.cpp's standard sliding-window mask of a non-causal batch.
+#ifndef ROW_WINDOW
+#define ROW_WINDOW 0
+#endif
+#if ROW_WINDOW
+uint row_window_lo(uint t, int* seq, int* runs)
+{
+    int* run = runs + seq[t * 4 + 3] * 4;
+    uint own = uint(run[3]) + t - uint(run[1]);
+    return own + 1 > WINDOW ? own + 1 - WINDOW : 0;
+}
+#endif
 // CROSS_ATTN (FULL_ATTN only, without SPANS, WINDOW or CAUSAL): the keys are a separate sequence of S rows (parameter S), every
 // query sees all of them (encoder-decoder cross-attention).
 #ifndef CROSS_ATTN
@@ -426,7 +440,7 @@ uint decode_split_keys(uint span, uint T)
 }
 
 // Key range [jLo, L) of query row t and the cache base of its sequence (see kv_base).
-void decode_range(uint t, uint* rt, int* seq, out uint jLo, out uint L, out uint64_t kvRow)
+void decode_range(uint t, uint* rt, int* seq, int* runs, out uint jLo, out uint L, out uint64_t kvRow)
 {
     kvRow = 0;
 #if MULTI_SEQ
@@ -435,7 +449,9 @@ void decode_range(uint t, uint* rt, int* seq, out uint jLo, out uint L, out uint
 #else
     L = rt[RT_N_PAST] + t + 1;
 #endif
-#if WINDOW
+#if ROW_WINDOW
+    jLo = row_window_lo(t, seq, runs);
+#elif WINDOW
     jLo = L > WINDOW ? L - WINDOW : 0;
 #else
     jLo = 0;
@@ -569,6 +585,9 @@ struct DecodeCombineParams
 #if MULTI_SEQ
     int* seq;
 #endif
+#if ROW_WINDOW
+    int* runs;
+#endif
     uint T;
 };
 
@@ -586,10 +605,12 @@ void decode_combine(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, unifo
 #endif
     uint jLo, L;
     uint64_t kvRow;
-#if MULTI_SEQ
-    decode_range(t, p.rt, p.seq, jLo, L, kvRow);
+#if MULTI_SEQ && ROW_WINDOW
+    decode_range(t, p.rt, p.seq, p.runs, jLo, L, kvRow);
+#elif MULTI_SEQ
+    decode_range(t, p.rt, p.seq, nullptr, jLo, L, kvRow);
 #else
-    decode_range(t, p.rt, nullptr, jLo, L, kvRow);
+    decode_range(t, p.rt, nullptr, nullptr, jLo, L, kvRow);
 #endif
     uint span = L - jLo;
     uint per = decode_split_keys(span, p.T);
@@ -830,7 +851,9 @@ void main(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Params 
 #else
     uint qPos = L - 1;   // the query sits at the last visible key
 #endif
-#if WINDOW && !FULL_ATTN
+#if ROW_WINDOW && !FULL_ATTN
+    uint jLo = row_window_lo(t, p.seq, p.runs);
+#elif WINDOW && !FULL_ATTN
     uint jLo = L > WINDOW ? L - WINDOW : 0;
 #elif FULL_ATTN && SPANS
     uint jLo = spBeg;
@@ -3326,9 +3349,9 @@ void fa_mqa(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Param
     uint jLo, L;
     uint64_t kvRow;
 #if MULTI_SEQ
-    decode_range(t, p.rt, p.seq, jLo, L, kvRow);
+    decode_range(t, p.rt, p.seq, p.runs, jLo, L, kvRow);
 #else
-    decode_range(t, p.rt, nullptr, jLo, L, kvRow);
+    decode_range(t, p.rt, nullptr, nullptr, jLo, L, kvRow);
 #endif
     uint span = L - jLo;
     uint per = decode_split_keys(span, p.T);
@@ -3601,9 +3624,9 @@ void decode(uint3 gid : SV_GroupID, uint3 ltid : SV_GroupThreadID, uniform Param
     uint jLo, L;
     uint64_t kvRow;
 #if MULTI_SEQ
-    decode_range(t, p.rt, p.seq, jLo, L, kvRow);
+    decode_range(t, p.rt, p.seq, p.runs, jLo, L, kvRow);
 #else
-    decode_range(t, p.rt, nullptr, jLo, L, kvRow);
+    decode_range(t, p.rt, nullptr, nullptr, jLo, L, kvRow);
 #endif
     uint span = L - jLo;
     uint per = decode_split_keys(span, p.T);

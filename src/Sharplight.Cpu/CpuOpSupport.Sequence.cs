@@ -89,7 +89,7 @@ internal static partial class CpuOpSupport
             return OpSupport.No("CachedAttention lookahead must be i32 [A] on causal attention without compression, selection or chunks");
         }
 
-        return OpSupport.Yes;
+        return StandardOps.RowWindowConflict(node.Attributes) is { } rowWindow ? OpSupport.No(rowWindow) : OpSupport.Yes;
     }
 
     private static OpSupport CheckIndexerTopK(Node node)

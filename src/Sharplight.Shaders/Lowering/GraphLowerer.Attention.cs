@@ -95,6 +95,16 @@ public sealed partial class GraphLowerer
 
     private static KernelArg[] SeqArgs(params TensorRef?[] tables) => [.. tables.OfType<TensorRef>().Select(t => (KernelArg)Pointer(t))];
 
+    /// <summary>Whether a CachedAttention node's window counts from each row's own position (<see cref="StandardOps.RowWindowAttribute"/>, ROW_WINDOW).</summary>
+    private static bool RowWindow(Node n) => n.Op.Name == "CachedAttention" && n.Attributes.Get(StandardOps.RowWindowAttribute, false);
+
+    /// <summary>
+    /// The window that bounds a decode row's key span for the split plans (<see cref="DecodeAttentionPlan.SingleRange"/>), or 0: per-row windows
+    /// (ROW_WINDOW) span the window plus the row's later rows of its run, so they have no such bound.
+    /// </summary>
+    private static long SplitWindow(AttentionPlan plan)
+        => plan.Macros.ContainsKey("ROW_WINDOW") ? 0 : long.Parse(plan.Macros.GetValueOrDefault("WINDOW", "0"), CultureInfo.InvariantCulture);
+
     /// <summary>The present tables of <paramref name="tables"/> (kernel inputs to track).</summary>
     private static TensorRef[] PresentTables(params TensorRef?[] tables) => [.. tables.OfType<TensorRef>()];
 
@@ -486,6 +496,11 @@ public sealed partial class GraphLowerer
             pages = PageTable(n, 5 + sinksInputs);
         }
 
+        if (!full && RowWindow(n) && seq is null)
+        {
+            throw new NotSupportedException("CachedAttention row_window needs the multi-sequence form.");
+        }
+
         if (!full && !n.Attributes.Get("causal", true) && seq is null)
         {
             // Bidirectional cached attention reaches the kernels through the multi-sequence run-end rows table only.
@@ -502,7 +517,8 @@ public sealed partial class GraphLowerer
             ("SEQ_ROWS", sequenceRows), ("SEQ_KEYS", sequenceKeys), ("HAS_MASK", mask is not null), ("MASK_PER_ROW", mask is not null && n.Inputs[3].Rank == 2),
             .. AlibiMacros(n), ("REL_BIAS", relativeExtent), ("DIS_BIAS", disentangled is null ? 0 : disentangled.Shape[2] / 2),
             ("DIS_RANGE", disentangledIndex is null ? 0 : (disentangledIndex.Length - 1) / 2),
-            ("COMP_ATTN", compressed is not null), ("KV_COMP", compression), ("COMP_SLOT_CTX", seq is null || compressed is null ? 0 : SlotContext(n, compressed))]);
+            ("COMP_ATTN", compressed is not null), ("KV_COMP", compression), ("COMP_SLOT_CTX", seq is null || compressed is null ? 0 : SlotContext(n, compressed)),
+            .. RowWindow(n) && seq is not null ? [("ROW_WINDOW", (object)true)] : Array.Empty<(string, object)>()]);
         if (compressed is not null && compressed.Type != k.Type)
         {
             throw new NotSupportedException("The compressed cache must have the key cache's type.");
@@ -1277,7 +1293,7 @@ public sealed partial class GraphLowerer
         plan.FlashRows = flash ? FlashRowsFor(plan, headsPerGroup) : 0;
         long maxRows = plan.Seq is null ? Math.Max(SplitRows, plan.FlashRows - 1) : Math.Min(DecodeMaxSequenceRows, sliceRows);
         // Sliding-window layers whose window fits one key range never split (decode_split_keys: a range has DEC_MIN_KEYS keys at least).
-        long window = long.Parse(plan.Macros.GetValueOrDefault("WINDOW", "0"), CultureInfo.InvariantCulture);
+        long window = SplitWindow(plan);
         var flashWhen = flash ? FlashWhen(plan) : null;
         if (TensorCoreWideDecode(plan, maxRows, flashWhen) is { } wide)
         {
@@ -1545,10 +1561,11 @@ public sealed partial class GraphLowerer
         var o = plan.Output;
         var sinks = plan.Sinks;
         var seq = plan.Seq;
+        var rowRuns = plan.Macros.ContainsKey("ROW_WINDOW") ? plan.Runs : null;   // decode_combine reads the runs table only for per-row windows
         Emit($"attention {plan.Node.Output.Name} combine", [plan.Node],
             [new KernelVariant(b => decode.When(b) && decode.Combines(Rows(b, q)), Lib("attention.slang", "decode_combine", decode.Macros),
                 b => new Grid((uint)plan.HQ, (uint)Rows(b, q)))],
-            [Pointer(part), Pointer(o), Pointer(sinks ?? o), new PointerArg(_runtime, 0), .. SeqArgs(seq), TokenArg(q)],
-            [part, .. sinks is null ? [] : (TensorRef[])[sinks], .. seq is null ? [] : (TensorRef[])[seq]], [o]);
+            [Pointer(part), Pointer(o), Pointer(sinks ?? o), new PointerArg(_runtime, 0), .. SeqArgs(seq, rowRuns), TokenArg(q)],
+            [part, .. sinks is null ? [] : (TensorRef[])[sinks], .. PresentTables(seq, rowRuns)], [o]);
     }
 }
