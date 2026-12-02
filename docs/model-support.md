@@ -1200,12 +1200,25 @@ computed from padding; the layout's `batched` mode mirrors that. Checked tower-o
 against openbmb's own `MiniCPMWhisperEncoder` / `get_audio_embedding` / `MiniCPMAAudioProcessor` code (1.8e-5 of 7 on a 3-s clip, 4.3e-5 of 15 on a
 32-s concatenation): the engine is 5.4e-5 / 1.2e-4 from the reference, log-mel features to 1e-4. Assets: artifact
 `models/minicpmo45-audio-tower-issue-171.tar.gz` (into `~/models/gguf/`). GPU cases: #778. Not done: loading it next to the text model and chatting
-with audio (#777), MiniCPM-o 2.6's audio (no audio GGUF; HF safetensors, pool step 2: #780).
+with audio (#777).
+
+**MiniCPM-o 2.6 audio tower from the safetensors (#780).** openbmb ships no audio GGUF for 2.6; its tower is in `openbmb/MiniCPM-o-2_6`'s
+safetensors: `apm.*` (`MiniCPMWhisperEncoder` = HF `WhisperEncoder` names, Whisper-medium, bf16) and `audio_projection_layer.linear{1,2}`.
+`MiniCpmVResamplerHfMapping` (`MiniCpmVResamplerHfMapping.Audio.cs`) maps them, for `minicpmo` configs with an `audio_config` (and `init_audio` not
+false), onto the same `whisper-pooled` tower next to the vision + text model: `pool_step` = `audio_pool_step` (2), `attention_chunk_rows` from
+`audio_chunk_length` (1 s = 50 rows), the projector activation ReLU, `WhisperFeatureExtractor`'s front end (80 Slaney bins as the `mel-filters`
+attachment, n_fft 400, hop 160, 30-s windows). The 2.6 code path is the same as 4.5's (the processor's `audio_feature_extract` instead of
+`process_audio_batch`, same features and lengths). Checked tower-only (`MiniCpmoAudioTowerTests.Minicpmo26_*`, CPU; the test builds the source from the
+mapping's audio part, the full checkpoint being 17 GB) against `minicpmo_audio_reference.py` given the checkpoint folder (float32 on the bf16
+weights), which `minicpmo_audio_remote_check.py` checks against 2.6's own remote code (8.6e-6 of 10.5 on the 3-s clip, 7.8e-5 of 30 on the 32-s
+concatenation): the engine is 2.9e-5 of 10.5, 5.5e-4 of 30 and 2.6e-4 of 29.5 (the 29-s `indian-accent` clip) from it. Assets: artifact
+`models/minicpmo26-audio-tower-issue-780.tar.gz` (into `~/models/hf/`: config.json and a model.safetensors holding only the audio tensors, fetched
+by byte ranges of shard 4, plus the wavs and references). GPU cases: #778's run covers them too.
 
 **MiniCPM-V resampler safetensors (#172).** openbmb's remote-code releases (`model_type` `minicpmv`, class `MiniCPMV`: `vpm.*` tower, `resampler.*`,
 `llm.*` text model) import through `MiniCpmVResamplerHfMapping` into the same canonical `decoder` + `vision.resampler.*` model as the GGUF pair. The
 text model is chosen by config.json's `version`: 2.5 Llama 3, 2.6 Qwen2, 4.0 Llama with longrope (openbmb's MiniCPM-V-4 ships a plain
-`LlamaForCausalLM`, no `scale_emb`), 4.5 Qwen3; other versions (2.0) are refused. MiniCPM-o 2.6 (`model_type` `minicpmo`, class `MiniCPMO`, version 2.6, #773) goes through the same mapping: its `apm.*` (Whisper audio encoder), `audio_projection_layer.*` and `tts.*` tensors are skipped (as the GGUF path, whose mmproj holds the vision part only), so it imports as MiniCPM-V 2.6's tower + Qwen2 text model; audio input and TTS are not imported. The fused `attn.in_proj_weight` / `_bias`
+`LlamaForCausalLM`, no `scale_emb`), 4.5 Qwen3; other versions (2.0) are refused. MiniCPM-o 2.6 (`model_type` `minicpmo`, class `MiniCPMO`, version 2.6, #773) goes through the same mapping: MiniCPM-V 2.6's tower + Qwen2 text model, plus (#780) its `apm.*` (Whisper audio encoder) and `audio_projection_layer.*` tensors as the pooled Whisper audio tower (section 7, "MiniCPM-o 2.6 audio tower"); `tts.*` is skipped, and the chat path does not use the audio tower yet (#777). The fused `attn.in_proj_weight` / `_bias`
 split into q / k / v rows, `proj` (applied as x · proj) is transposed, `drop_vision_last_layer` drops the last tower layer, slicing settings come
 from preprocessor_config.json (`scale_resolution`, `max_slice_nums`, `slice_mode`, `norm_mean` / `norm_std`), then `slice_config`. The image rows
 enter unscaled (`embeddings.text_scaled` false): the remote code scales only token embeddings, and only when the text config has a `scale_emb`
@@ -5209,7 +5222,7 @@ are on the CUDA provider; the llama.cpp reference is upstream HEAD 115deee (2026
 | 7 | LiquidAI/LFM3-Audio-2B-GGUF | any-to-any | 360k / 50 | GGUF `lfm3` | imports as text (the audio parts are not implemented, as LFM3-Omni in 23.2) |
 | 8 | incoai/Inkling-2-Mini-DFlash2 | drafter | 9k / 39 | HF `DFlash2DraftModel` (`qwen3`) | **fixed + verified** (#193): imports as a `dflash` draft model (`DflashHfMapping`), the `draft` source of Inkling-2-Mini (IQ4_NL, CUDA): greedy output with speculation equals the output without, 78.0 % of the drafts accepted |
 | 9 | eltokh7/inkling-2-mini-decision | decision | 511 / 111 | `inkling2_loop_text` | rejected: 693 `attn_res.*` tensors unmapped (a text-only Inkling export with another layout); not inspected further |
-| 10 | gustavecortal/PhiloLM, internlm/Sage-Interaction | text, omni | 1.5k, 435 | `philolm`, `minicpmo` | rejected: model_type not supported (MiniCPM-o: audio tower from the GGUF done in #171, its safetensors #780; vision + text safetensors import #773) |
+| 10 | gustavecortal/PhiloLM, internlm/Sage-Interaction | text, omni | 1.5k, 435 | `philolm`, `minicpmo` | rejected: model_type not supported (MiniCPM-o: audio tower from the GGUF done in #171, from its safetensors in #780; vision + text safetensors import #773) |
 | 11 | ai-sage/GigaAM-v4, GigaAM-Multilingual-v2 | speech to text | 1.8k / 50 | `gigaam` | GigaAM-v4 **verified** (CPU, Vulkan, CUDA) in section 40 (#195); Multilingual-v2 **verified** (CPU, Vulkan, CUDA) in section 40.1 (#270) |
 | 12 | tokenaii/Replica-Harf-EG / -SA | text to speech | 166k, 103k | `omnivoice` fine-tunes without `audio_tokenizer/`, TokenAI custom non-commercial licence | **fixed + verified** (EG; SA loads): the codec folder was missing (the omnivoice package takes the base model's); section 33.3. #194 |
 | 13 | Ekam/Libra-TTS, n4ze3m/tiny-voca, Zyphra/ZONOS3-Mini, KittenML/kitten-tts-2 | text to speech | | `libra-tts`, own formats, ONNX | rejected / not checked (as section 23.4) |
