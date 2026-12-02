@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using Sharplight.Runtime;
 
 namespace Sharplight.Native;
 
@@ -32,7 +33,7 @@ internal static partial class NativeHeapPolicy
         }
 
         int bytes = TrimThresholdBytes;
-        string? requested = Environment.GetEnvironmentVariable("SHARPLIGHT_MALLOC_TRIM_THRESHOLD");
+        string? requested = FeatureToggles.Read("SHARPLIGHT_MALLOC_TRIM_THRESHOLD");
         if (!string.IsNullOrWhiteSpace(requested))
         {
             if (string.Equals(requested.Trim(), "off", StringComparison.OrdinalIgnoreCase))
