@@ -19,10 +19,17 @@ internal sealed partial class HfConfig : IDisposable
     /// <summary>The checkpoint directory the config was loaded from.</summary>
     public string Directory { get; }
 
-    private HfConfig(JsonDocument doc, string directory)
+    /// <summary>
+    /// Whether the config is Mistral's native <c>params.json</c> (<see cref="LoadMistral"/>) rather than transformers' <c>config.json</c>: its keys are
+    /// Mistral's own (<c>dim</c>, <c>n_layers</c>, <c>mtp</c>, ...) and its weights the <c>consolidated*.safetensors</c> shards.
+    /// </summary>
+    public bool IsMistralFormat { get; }
+
+    private HfConfig(JsonDocument doc, string directory, bool mistral = false)
     {
         _doc = doc;
         Directory = directory;
+        IsMistralFormat = mistral;
         foreach (var p in doc.RootElement.EnumerateObject())
         {
             _flat[p.Name] = p.Value;
@@ -130,16 +137,24 @@ internal sealed partial class HfConfig : IDisposable
         return Parse(File.ReadAllText(Path.Combine(directory, "config.json")), directory);
     }
 
+    /// <summary>The name of Mistral's native configuration file.</summary>
+    public const string MistralParamsFile = "params.json";
+
+    /// <summary>Loads Mistral's native <c>params.json</c> from <paramref name="directory"/> (<see cref="IsMistralFormat"/>).</summary>
+    public static HfConfig LoadMistral(string directory)
+        => Parse(File.ReadAllText(Path.Combine(directory, MistralParamsFile)), directory, mistral: true);
+
     /// <summary>Parses the text of a <c>config.json</c>; trailing commas are tolerated.</summary>
     /// <param name="text">The file's text.</param>
     /// <param name="directory">The checkpoint directory, or empty when the config was read without one (e.g. from the Hub).</param>
     /// <exception cref="JsonException">The text is not JSON.</exception>
-    public static HfConfig Parse(string text, string directory)
+    /// <param name="mistral">The text is Mistral's native <c>params.json</c>.</param>
+    public static HfConfig Parse(string text, string directory, bool mistral = false)
     {
         // Python's json module writes non-finite numbers as bare Infinity / NaN (e.g. Mamba-2 time_step_limit), which JSON proper lacks.
         text = NonFiniteLiteral().Replace(text, m => m.Value switch { "-Infinity" => "-1e308", "Infinity" => "1e308", _ => "null" });
         var document = JsonDocument.Parse(text, new JsonDocumentOptions { AllowTrailingCommas = true });
-        return new HfConfig(document, directory);
+        return new HfConfig(document, directory, mistral);
     }
 
     /// <summary>
@@ -149,7 +164,8 @@ internal sealed partial class HfConfig : IDisposable
     /// <c>qwen3_moe</c>) get their own type, as do the Chronos forecasters (T5 configs with a <c>chronos_config</c>) the timesfm package's TimesFM 2.5 (its config says <c>timesfm</c>) uni2ts' Moirai (module kwargs without a model type) and VGGT (a hub-mixin config of img_size / patch_size / embed_dim).
     /// </summary>
     public string? ModelType
-        => _modelType ?? (DflashHfMapping.IsDrafter(this) ? DflashHfMapping.ModelType
+        => _modelType ?? (IsMistralFormat ? (MistralDsparkHfMapping.IsDrafter(this) ? MistralDsparkHfMapping.ModelType : null)
+            : DflashHfMapping.IsDrafter(this) ? DflashHfMapping.ModelType
             : Eagle3HfMapping.IsDrafter(this) ? "eagle3"
             : ChronosHfMapping.IsTokenModel(this) ? ChronosHfMapping.ModelType
             : TimesFm25HfMapping.IsPackageConfig(this) ? TimesFm25HfMapping.ModelType
@@ -196,6 +212,7 @@ internal sealed partial class HfConfig : IDisposable
         _doc = config._doc;
         _flat = config._flat;
         Directory = config.Directory;
+        IsMistralFormat = config.IsMistralFormat;
         _modelType = modelType;
         _ownsDocument = false;
     }

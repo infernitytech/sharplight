@@ -26,8 +26,8 @@ public sealed class HuggingFaceImporter(HuggingFaceImportOptions? options = null
         try
         {
             string? dir = ResolveDirectory(path);
-            return dir != null && File.Exists(Path.Combine(dir, "config.json"))
-                   && (SafetensorsCheckpoint.HasWeights(dir) || HfDecisionPackage.Find(dir) != null);
+            return dir != null && (IsMistralForm(path, dir) || File.Exists(Path.Combine(dir, "config.json"))
+                   && (SafetensorsCheckpoint.HasWeights(dir) || HfDecisionPackage.Find(dir) != null));
         }
         catch (InvalidDataException)
         {
@@ -50,7 +50,7 @@ public sealed class HuggingFaceImporter(HuggingFaceImportOptions? options = null
     public IReadOnlyDictionary<string, string> FindCompanions(string path)
     {
         string? dir = ResolveDirectory(path);
-        if (dir is null || !File.Exists(Path.Combine(dir, "config.json")))
+        if (dir is null || !File.Exists(Path.Combine(dir, "config.json")) || IsMistralForm(path, dir))
         {
             return new Dictionary<string, string>();
         }
@@ -66,7 +66,7 @@ public sealed class HuggingFaceImporter(HuggingFaceImportOptions? options = null
             return Path.GetFullPath(path);
         }
 
-        if (File.Exists(path) && (path.EndsWith(".safetensors", StringComparison.OrdinalIgnoreCase)
+        if (File.Exists(path) && (path.EndsWith(".safetensors", StringComparison.OrdinalIgnoreCase) || Path.GetFileName(path) == HfConfig.MistralParamsFile
                                 || Path.GetFileName(path).StartsWith("pytorch_model", StringComparison.OrdinalIgnoreCase) && path.EndsWith(".bin", StringComparison.OrdinalIgnoreCase)))
         {
             return Path.GetDirectoryName(Path.GetFullPath(path));
@@ -75,8 +75,20 @@ public sealed class HuggingFaceImporter(HuggingFaceImportOptions? options = null
         return null;
     }
 
+    /// <summary>
+    /// Whether <paramref name="path"/> names Mistral's native form of the checkpoint in <paramref name="dir"/> (<c>params.json</c> and
+    /// <c>consolidated*.safetensors</c>, read only for DSpark drafters, <see cref="MistralDsparkHfMapping"/>): the <c>params.json</c> file itself, or a
+    /// folder that has no <c>config.json</c>.
+    /// </summary>
+    private static bool IsMistralForm(string path, string dir)
+        => File.Exists(Path.Combine(dir, HfConfig.MistralParamsFile)) && SafetensorsCheckpoint.HasConsolidated(dir)
+           && (Path.GetFileName(path) == HfConfig.MistralParamsFile || (Directory.Exists(path) && !File.Exists(Path.Combine(dir, "config.json"))));
+
     /// <summary>Opens a Hugging Face checkpoint directory (or any <c>.safetensors</c> file inside one).</summary>
-    /// <param name="path">The checkpoint directory, or a <c>.safetensors</c> file whose directory is the checkpoint.</param>
+    /// <param name="path">
+    /// The checkpoint directory, or a <c>.safetensors</c> file whose directory is the checkpoint. Mistral's native form (<c>params.json</c> +
+    /// <c>consolidated*.safetensors</c>) is read for DSpark drafters: give the <c>params.json</c> file, or a folder without <c>config.json</c>.
+    /// </param>
     /// <param name="options">Import options; null for <see cref="HuggingFaceImportOptions.Default"/>.</param>
     /// <returns>
     /// A model source named after the directory. It owns the memory-mapped shards; dispose it to unmap them.
@@ -92,6 +104,11 @@ public sealed class HuggingFaceImporter(HuggingFaceImportOptions? options = null
     {
         options ??= HuggingFaceImportOptions.Default;
         string dir = ResolveDirectory(path) ?? throw new FileNotFoundException($"'{path}' is neither a directory nor a .safetensors file.");
+        if (IsMistralForm(path, dir))
+        {
+            return OpenMistral(path, dir);
+        }
+
         // A Decision 2.0 package keeps the backbone checkpoint in a subdirectory and the span scoring head beside it.
         var decision = HfDecisionPackage.Find(dir);
         string weightsDir = decision?.BackboneDirectory ?? dir;
@@ -195,6 +212,62 @@ public sealed class HuggingFaceImporter(HuggingFaceImportOptions? options = null
                 resource.Dispose();
             }
 
+            throw;
+        }
+    }
+
+    /// <summary>
+    /// Opens Mistral's native form (<c>params.json</c>, <c>consolidated*.safetensors</c>): only DSpark drafters (<c>mtp.dspark</c>) are read from it,
+    /// with the shards that hold their <c>mtp_dspark.*</c> tensors.
+    /// </summary>
+    private static ModelSource OpenMistral(string path, string dir)
+    {
+        using var config = HfConfig.LoadMistral(dir);
+        if (HfArchitectureMappings.Find(config) is not { } mapping)
+        {
+            throw new UnsupportedArchitectureException("mistral",
+                $"{dir}: Mistral's native format (params.json) is read only for DSpark drafters (mtp.dspark); open the transformers checkpoint (config.json) instead.");
+        }
+
+        if (mapping.Validate(config).ToList() is { Count: > 0 } problems)
+        {
+            throw new NotSupportedException($"{dir}: {string.Join(" ", problems)}");
+        }
+
+        var checkpoint = SafetensorsCheckpoint.OpenConsolidated(dir, static name => name.StartsWith(MistralDsparkHfMapping.TensorPrefix, StringComparison.Ordinal));
+        try
+        {
+            var md = new Dictionary<string, object>(StringComparer.Ordinal)
+            {
+                [CanonicalKeys.Architecture] = mapping.Architecture,
+                [CanonicalKeys.Name] = new DirectoryInfo(dir).Name,
+                [CanonicalKeys.SourceArchitecture] = MistralDsparkHfMapping.ModelType,
+            };
+            foreach (var (k, v) in mapping.MapHyperParameters(config, HuggingFaceImportOptions.Default))
+            {
+                md[k] = v;
+            }
+
+            var weights = mapping.MapWeights(config, checkpoint.Tensors, HuggingFaceImportOptions.Default);
+            if (!weights.ContainsKey("fc.weight"))
+            {
+                throw new InvalidDataException($"{dir}: the consolidated shards hold no {MistralDsparkHfMapping.TensorPrefix}* tensors.");
+            }
+
+            return new ModelSource
+            {
+                Format = "hf",
+                Architecture = mapping.Architecture,
+                Metadata = md,
+                Weights = weights,
+                Attachments = new Dictionary<string, IWeightSource>(),
+                OwnedResources = [checkpoint],
+                Path = path,
+            };
+        }
+        catch
+        {
+            checkpoint.Dispose();
             throw;
         }
     }
