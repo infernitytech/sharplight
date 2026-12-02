@@ -82,6 +82,11 @@ internal static partial class SingleFileCheckpoint
                 return HunyuanVideoFolder.Architecture;
             }
 
+            if (CogVideoXCheckpoint.TransformerPrefix(names) is not null)
+            {
+                return CogVideoXFolder.Architecture;
+            }
+
             if (LtxCheckpoint.TransformerPrefix(names) is not null || LtxCheckpoint.IsVae(names))
             {
                 return LtxFolder.Architecture;

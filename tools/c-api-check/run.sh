@@ -84,8 +84,8 @@ fi
 if [[ "$rid" == osx-* && -n "${AOT_CODESIGN:-}" ]]; then
     entitlements=()
     if [[ "$AOT_CODESIGN" != none ]]; then entitlements=("$AOT_CODESIGN"); fi
-    tools/aot-check/codesign.sh "$lib" "${entitlements[@]}"
-    tools/aot-check/codesign.sh "$out/host" "${entitlements[@]}"
+    tools/aot-check/codesign.sh "$lib" ${entitlements[@]+"${entitlements[@]}"}
+    tools/aot-check/codesign.sh "$out/host" ${entitlements[@]+"${entitlements[@]}"}
 fi
 
 header="$(realpath tests/Sharplight.Import.Gguf.Tests/Fixtures/Llama-3.2-1B-Instruct-Q4_0_4_4.header.gguf)"

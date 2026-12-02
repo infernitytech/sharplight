@@ -310,8 +310,9 @@ jobs:
         run: tools/aot-check/ci-step.sh cli tools/aot-check/cli.sh "$RUNNER_TEMP/aot-model/model.gguf" --provider metal
 
       # Diagnostics (#685): the hardened runtime without any entitlement (AOT_CODESIGN=none), i.e. with library validation. The kernel
-      # cache is new here, so Metal compiles its kernels with Slang (libslang-compiler.dylib, signed ad hoc). If this passes, the
-      # check needs no disable-library-validation; if it fails with "code signature ... not valid for use in process", it does.
+      # cache is new here, so Metal compiles its kernels with Slang (libslang-compiler.dylib, signed ad hoc). Expected to fail with
+      # "code signature ... not valid for use in process: ... different Team IDs" (Mac mini, #687): the check keeps
+      # disable-library-validation (docs/native-aot.md "macOS: hardened runtime").
       - name: NativeAOT check with library validation (diagnostics)
         if: success() || failure()
         continue-on-error: true

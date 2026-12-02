@@ -96,4 +96,25 @@ public static class VideoConfigKeys
 
     /// <summary>Model (two experts): the default guidance scale of the second denoiser.</summary>
     public const string GuidanceScale2 = "guidanceScale2";
+
+    /// <summary>
+    /// VAE: the width of the spatial decode tiles in latent pixels when it differs from their height (<see cref="DecodeSpatialTile"/>;
+    /// CogVideoX: half the VAE's sample size, 30 × 45 latent pixels).
+    /// </summary>
+    public const string DecodeSpatialTileWidth = "decodeSpatialTileWidth";
+
+    /// <summary>VAE: latent pixels between the starts of horizontally consecutive spatial decode tiles when it differs from <see cref="DecodeSpatialTileStride"/>.</summary>
+    public const string DecodeSpatialTileStrideWidth = "decodeSpatialTileStrideWidth";
+
+    /// <summary>
+    /// VAE (streamed causal decoder with spatial tiles): the decoder's activation bytes per output pixel and latent frame of a chunk. The
+    /// pipeline decodes in spatial tiles only when the first chunk's estimate exceeds the memory the device has left (unless
+    /// <see cref="VideoGenerationOptions.TiledDecode"/> says otherwise); without it a streamed decoder is tiled only on request.
+    /// </summary>
+    public const string DecodeBytesPerPixel = "decodeBytesPerPixel";
+
+    /// <summary>
+    /// Model: the default of <see cref="VideoGenerationOptions.DynamicGuidance"/> (CogVideoX's cosine guidance ramp; false when absent).
+    /// </summary>
+    public const string DynamicGuidance = "dynamicGuidance";
 }
