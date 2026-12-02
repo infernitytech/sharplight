@@ -17,19 +17,23 @@ work=$(cd "$work" && pwd)
 llvm_major=$(rpm -q --qf '%{VERSION}\n' llvm-libs | head -1 | cut -d. -f1)
 
 cd "$work"/rpms
-dnf download --arch x86_64 llvm-devel llvm-static libdrm-devel expat-devel zlib-ng-compat-devel >/dev/null
+dnf download --assumeno --disablerepo="*" --enablerepo=fedora,updates --arch x86_64 llvm-devel llvm-static libdrm-devel expat-devel zlib-ng-compat-devel >/dev/null
 cd "$work"/sysroot
-for f in "$work"/rpms/*.x86_64.rpm; do rpm2cpio "$f" | cpio -idm --quiet; done
-# The -devel .so links point at versioned names that only exist in /usr/lib64; llvm-config's static libraries ask for -lxml2.
-for l in usr/lib64/*.so; do t=$(readlink "$l"); [ -e "usr/lib64/$t" ] || ln -sf "/usr/lib64/$t" "usr/lib64/$t"; done
-ln -sf "$(ls /usr/lib64/libxml2.so.* | head -1)" usr/lib64/libxml2.so
+for f in "$work"/rpms/*.x86_64.rpm; do rpm2cpio "$f" | cpio -idmu --quiet; done
+# The -devel .so links name versions of their own (expat-devel can be newer than the installed expat): point each one at the
+# installed library instead. llvm-config's static libraries also ask for -lxml2.
+for l in usr/lib64/*.so; do
+  lib=$(ls /usr/lib64/"$(basename "$l")".* 2>/dev/null | head -1)
+  [ -n "$lib" ] && ln -sfn "$lib" "$l"
+done
+ln -sfn "$(ls /usr/lib64/libxml2.so.* | head -1)" usr/lib64/libxml2.so
 sed -i "s#^prefix=/usr#prefix=$PWD/usr#; s#^libdir=/usr#libdir=$PWD/usr#; s#^includedir=/usr#includedir=$PWD/usr#" usr/lib64/pkgconfig/*.pc
 printf "[binaries]\nllvm-config = '%s'\n" "$PWD/usr/lib64/llvm$llvm_major/bin/llvm-config" > "$work"/llvm.ini
 
 [ -d "$work"/venv ] || uv venv -q "$work"/venv
 VIRTUAL_ENV="$work"/venv uv pip install -q mako pyyaml packaging
-[ -d "$work"/mesa ] || git clone -q --filter=blob:none https://gitlab.freedesktop.org/mesa/mesa.git "$work"/mesa
-git -C "$work"/mesa fetch -q origin "$ref" && git -C "$work"/mesa checkout -q FETCH_HEAD
+[ -d "$work"/mesa/.git ] || git init -q "$work"/mesa
+git -C "$work"/mesa fetch -q --depth 1 https://gitlab.freedesktop.org/mesa/mesa.git "$ref" && git -C "$work"/mesa checkout -q FETCH_HEAD
 
 export PATH="$work/venv/bin:$PATH" PKG_CONFIG_PATH="$work/sysroot/usr/lib64/pkgconfig" CPATH="$work/sysroot/usr/include" \
        LIBRARY_PATH="$work/sysroot/usr/lib64"
