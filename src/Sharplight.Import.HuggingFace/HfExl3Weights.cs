@@ -28,7 +28,9 @@ namespace Sharplight.Import.HuggingFace;
 /// values are bit-identical. This is a dequantize-at-import fallback: no block type holds trellis codes, and the activations would need Hadamard
 /// rotations. Output rows are decoded on demand, some blocks of 128 at a time (<see cref="HfExl3Decoder"/>). Modules are padded to multiples of 128
 /// in both features and trimmed back here (<see cref="HfExl3Padding"/>). exllamav3 cuts very wide MLPs into modules <c>X.slice.i</c>
-/// (gate / up by output rows, down by input columns, <see cref="HfExl3Padding.TrimSlices"/>), which are joined back into <c>X.weight</c>.
+/// (gate / up by output rows, down by input columns, <see cref="HfExl3Padding.TrimSlices"/>), and DeepSeek-V4's grouped output projection into
+/// <c>attn.wo_a.slice.g</c> (older files <c>attn.wo_a.g</c>, by output rows), which are joined back into <c>X.weight</c>. Quantized token embeddings and
+/// n-gram tables (no <c>suh</c> / <c>svh</c>) are another codec, decoded by <see cref="HfExl3Tables"/>.
 /// </para>
 /// </remarks>
 internal static partial class HfExl3Weights
@@ -42,13 +44,14 @@ internal static partial class HfExl3Weights
     public static IReadOnlyDictionary<string, SafetensorsTensor> Resolve(HfConfig config, IReadOnlyDictionary<string, SafetensorsTensor> tensors)
     {
         var modules = Modules(tensors);
-        if (modules.Count == 0)
+        if (modules.Count == 0 && !tensors.Keys.Any(name => name.EndsWith(".trellis", StringComparison.Ordinal)))
         {
             return tensors;
         }
 
         var result = new Dictionary<string, SafetensorsTensor>(tensors, StringComparer.Ordinal);
         var padding = new HfExl3Padding(config);
+        HfExl3Tables.Resolve(tensors, result, stored => padding.EmbeddingWidth(stored, 256));
         var sliced = new SortedDictionary<string, SortedDictionary<int, string>>(StringComparer.Ordinal);
         foreach (string module in modules)
         {
@@ -164,7 +167,8 @@ internal static partial class HfExl3Weights
         return new HfExl3Decoder(trellis, (int)height, (int)width, bits, half, codebook, suh, svh) { Inputs = (int)inputs, Outputs = (int)outputs };
     }
 
-    [GeneratedRegex(@"^(.+)\.slice\.(\d+)$")]
+    // exllamav3's slices X.slice.i; DeepSeek-V4 checkpoints of older exllamav3 versions name the wo_a groups wo_a.i.
+    [GeneratedRegex(@"^(.+?)(?:\.slice|(?<=\.wo_a))\.(\d+)$")]
     private static partial Regex SliceName();
 
     /// <summary>The dense weight of <paramref name="module"/> joined from its EXL3 slices (<paramref name="slices"/>, in index order).</summary>
