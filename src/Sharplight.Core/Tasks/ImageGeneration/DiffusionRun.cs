@@ -72,6 +72,12 @@ internal sealed record DiffusionRun
     /// </summary>
     public IReadOnlyList<ResolvedControl> Controls { get; init; } = [];
 
+    /// <summary>
+    /// The request's mask when an inpainting ControlNet takes the request's image and mask (SD3 <c>extra_conditioning_channels</c>): the run
+    /// starts from noise, and the ControlNet's input is the masked image's latents plus the inverted mask. <see langword="null"/> otherwise.
+    /// </summary>
+    public Sharplight.Vision.ImageInput? ControlMask { get; init; }
+
     /// <summary>The fraction of the steps before which the ControlNet does not apply.</summary>
     public float ControlStart { get; init; }
 
