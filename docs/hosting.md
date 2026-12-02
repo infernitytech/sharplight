@@ -190,6 +190,13 @@ reload opens a new one. The requests that ran on it ended with `DeviceLostExcept
 way. Adopted models (`ModelHost.Adopt`) cannot be reloaded by the host: they stay and keep rejecting requests with the loss until their owner
 replaces them.
 
+On CUDA the reload does not bring the GPU back (checked on an RTX PRO 6000, driver 610.57 / CUDA 13.3, #690): after a sticky error (illegal
+address 700, trap 719, ...) the driver refuses every new context on that GPU for the rest of the process, also after
+`cuDevicePrimaryCtxReset`, as NVIDIA documents ("the process must be terminated and relaunched"). The reopen then fails at once with
+`DeviceLostException` ("restart the process to use the GPU again"), so every later request of the models on that GPU gets 503 `device_lost`
+quickly and the model's status `error` says to restart; a supervisor should restart the server. Models on other devices and the CPU keep
+working, and the status / metrics leave the lost device's memory out. Other processes are not affected.
+
 The placement is decided each time a model loads, so `auto` follows the memory that is free at that moment. With `cpuOffload` a
 GPU placement gets the CPU as fallback for layers that do not fit. Chat models are sized exactly (`LlmModel.EstimateFootprint`);
 embedding, reranker and task models are sized from their files (weights plus a quarter plus 256 MiB).
