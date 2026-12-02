@@ -73,4 +73,11 @@ public sealed class SharplightServerOptions
     /// exist only for models registered when they are mapped.
     /// </summary>
     public bool ServeHostModels { get; set; }
+
+    /// <summary>
+    /// The speech synthesis model that speaks chat answers requested with <c>"modalities": ["text", "audio"]</c> on <c>/v1/chat/completions</c> when the request names
+    /// none in <c>audio.model</c>: a synthesizer registered with <c>AddSharplightSpeechSynthesizer</c> or (with <see cref="ServeHostModels"/>) a host model of that
+    /// name. <see langword="null"/> (default) = the default registered synthesizer, if any.
+    /// </summary>
+    public string? ChatSpeechModel { get; set; }
 }

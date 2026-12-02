@@ -79,7 +79,7 @@ public sealed class TinyFluxControlNetTests
         using var document = JsonDocument.Parse(File.ReadAllBytes(indexPath));
         var index = document.RootElement;
         _ = Env.Services;
-        string folder = Path.Combine(Environment.GetEnvironmentVariable("SHARPLIGHT_WORK") ?? Path.GetTempPath(), "imagegen-tests");
+        string folder = Path.Combine(Path.GetTempPath(), "imagegen-tests");
         Directory.CreateDirectory(folder);
         string path = Path.Combine(folder, $"tiny-flux-controlnet-{Guid.NewGuid():N}.slm");
         try

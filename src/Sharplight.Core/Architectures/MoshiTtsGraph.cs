@@ -4,27 +4,12 @@ using Sharplight.Tensors;
 
 namespace Sharplight.Architectures;
 
-/// <summary>The hyper-parameters of Kyutai TTS's temporal transformer (the <c>decoder.*</c> keys of a <see cref="MoshiAdapter"/> model with cross-attention).</summary>
-/// <param name="Layers">Layers.</param>
-/// <param name="Hidden">Width.</param>
-/// <param name="Heads">Attention heads (self- and cross-attention).</param>
-/// <param name="Eps">The RMS norm epsilon.</param>
-/// <param name="RopeBase">The rotary base (<c>max_period</c>).</param>
-/// <param name="Context">The self-attention window in frames (the package's <c>context</c>: keys less than this many frames back).</param>
-/// <param name="MaxFrames">The frames one generation holds at most (the KV cache length).</param>
-/// <param name="TextDemux">Whether the text input carries a second text stream (two embedding rows through <c>out1</c> / <c>out2</c>).</param>
-internal sealed record MoshiTtsParameters(int Layers, int Hidden, int Heads, float Eps, float RopeBase, int Context, int MaxFrames, bool TextDemux)
-{
-    /// <summary>The width of a head.</summary>
-    public int HeadDim => Hidden / Heads;
-}
-
 /// <summary>
 /// Emits the temporal step of Kyutai's delayed-streams TTS (<c>moshi.models.lm.LMModel.forward_text</c> with a fuser): the input row (<see cref="EmbeddingInput"/>, the host's sum of the
 /// codebook embeddings and the summed conditions) plus the text embedding (with a second stream: the table rows of both tokens through <c>moshi.text_embedding.out1</c> /
 /// <c>out2</c>), pre-norm layers of rotary self-attention over a KV cache limited to the last <see cref="MoshiTtsParameters.Context"/> frames, cross-attention (LayerNorm
 /// <c>layers.{i}.cross_norm</c>) to the conditioning rows (the voice; projected into the <c>cross_k</c> / <c>cross_v</c> states once per generation, as Dia does) and the gated
-/// SiLU MLP, then the output norm: the depformer's input (<see cref="HiddenOutput"/>) and the text logits (<see cref="LogitsOutput"/>).
+/// SiLU MLP, then the output norm (without <see cref="MoshiTtsParameters.CrossAttention"/> the layers have no cross-attention, and the graph no condition and span inputs): the depformer's input (<see cref="HiddenOutput"/>) and the text logits (<see cref="LogitsOutput"/>).
 /// </summary>
 internal static class MoshiTtsGraph
 {
@@ -52,7 +37,7 @@ internal static class MoshiTtsGraph
     /// <summary>The output after the final norm [rows, width] (the depformer's input).</summary>
     public const string HiddenOutput = "hidden";
 
-    /// <summary>The text logits [rows, text card].</summary>
+    /// <summary>The text logits [rows, text head width] (<c>text_card_out</c>: the text vocabulary, or only the state machine's tokens).</summary>
     public const string LogitsOutput = "logits";
 
     /// <summary>The most cross-attention source rows (the package's 5 speaker slots of up to 128 voice frames).</summary>
@@ -68,6 +53,11 @@ internal static class MoshiTtsGraph
             var shape = new Shape(Dim.Sym(WellKnown.ContextSymbol), p.Heads, p.HeadDim);
             states.Add(new StateDefinition { Name = $"{g}.k_cache", Type = options.KvCacheTypeFor(p.HeadDim), Shape = shape, Kind = StateKind.KeyCache, Group = g });
             states.Add(new StateDefinition { Name = $"{g}.v_cache", Type = options.KvCacheTypeFor(p.HeadDim), Shape = shape, Kind = StateKind.ValueCache, Group = g });
+            if (!p.CrossAttention)
+            {
+                continue;
+            }
+
             var cross = new Shape(MaxSourceRows, p.Heads, p.HeadDim);
             states.Add(new StateDefinition { Name = $"{g}.cross_k", Type = DataType.F32, Shape = cross, Kind = StateKind.Other, Group = g });
             states.Add(new StateDefinition { Name = $"{g}.cross_v", Type = DataType.F32, Shape = cross, Kind = StateKind.Other, Group = g });
@@ -94,8 +84,9 @@ internal static class MoshiTtsGraph
         }
 
         var positions = b.Input(PositionsInput, InputRole.Positions, DataType.I32, new Shape(rows, 1));
-        var condition = b.Input(ConditionInput, InputRole.EncoderOutput, DataType.F32, new Shape(Dim.Sym(WellKnown.EncoderSymbol), p.Hidden));
-        var spans = b.Input(SpansInput, InputRole.RowSpans, DataType.I32, new Shape(rows, 2));
+        var condition = p.CrossAttention ? b.Input(ConditionInput, InputRole.EncoderOutput, DataType.F32, new Shape(Dim.Sym(WellKnown.EncoderSymbol), p.Hidden)) : null;
+        var spans = p.CrossAttention ? b.Input(SpansInput, InputRole.RowSpans, DataType.I32, new Shape(rows, 2)) : null;
+        int stride = p.CrossAttention ? 4 : 2;
         float scale = 1f / MathF.Sqrt(p.HeadDim);
         var rope = Attributes.From(("dims", (long)p.HeadDim), ("base", p.RopeBase), ("style", "neox"));
         for (int il = 0; il < p.Layers; il++)
@@ -103,22 +94,25 @@ internal static class MoshiTtsGraph
             using var _ = b.Group($"layers.{il}");
             string n = $"layers.{il}.";
             var h = b.RmsNorm(x, b.Weight(n + "input_norm.weight"), p.Eps);
-            var kc = b.State(states[4 * il]);
-            var vc = b.State(states[(4 * il) + 1]);
+            var kc = b.State(states[stride * il]);
+            var vc = b.State(states[(stride * il) + 1]);
             b.CacheWrite(kc, b.Emit1("Rope", [b.Reshape(b.Linear(h, n + "attention.k.weight"), 0, p.Heads, p.HeadDim), positions], rope));
             b.CacheWrite(vc, b.Reshape(b.Linear(h, n + "attention.v.weight"), 0, p.Heads, p.HeadDim));
             var q = b.Emit1("Rope", [b.Reshape(b.Linear(h, n + "attention.q.weight"), 0, p.Heads, p.HeadDim), positions], rope);
             var attention = b.Emit1("CachedAttention", [q, kc, vc], Attributes.From(("scale", scale), ("offset", WellKnown.PastScalar), ("window", p.Context)));
             x = b.Add(x, b.Linear(b.Reshape(attention, 0, p.Hidden), n + "attention.o.weight"));
 
-            h = TowerBlocks.LayerNorm(b, x, n + "cross_norm", 1e-5f);
-            var ck = b.State(states[(4 * il) + 2]);
-            var cv = b.State(states[(4 * il) + 3]);
-            b.CacheWrite(ck, b.Reshape(b.Linear(condition, n + "cross_attention.k.weight"), 0, p.Heads, p.HeadDim), WellKnown.SourcePastScalar);
-            b.CacheWrite(cv, b.Reshape(b.Linear(condition, n + "cross_attention.v.weight"), 0, p.Heads, p.HeadDim), WellKnown.SourcePastScalar);
-            var cq = b.Reshape(b.Linear(h, n + "cross_attention.q.weight"), 0, p.Heads, p.HeadDim);
-            var cross = b.Emit1("Attention", [cq, ck, cv, spans], Attributes.From(("scale", scale), ("causal", false)));
-            x = b.Add(x, b.Linear(b.Reshape(cross, 0, p.Hidden), n + "cross_attention.o.weight"));
+            if (condition is not null)
+            {
+                h = TowerBlocks.LayerNorm(b, x, n + "cross_norm", 1e-5f);
+                var ck = b.State(states[(4 * il) + 2]);
+                var cv = b.State(states[(4 * il) + 3]);
+                b.CacheWrite(ck, b.Reshape(b.Linear(condition, n + "cross_attention.k.weight"), 0, p.Heads, p.HeadDim), WellKnown.SourcePastScalar);
+                b.CacheWrite(cv, b.Reshape(b.Linear(condition, n + "cross_attention.v.weight"), 0, p.Heads, p.HeadDim), WellKnown.SourcePastScalar);
+                var cq = b.Reshape(b.Linear(h, n + "cross_attention.q.weight"), 0, p.Heads, p.HeadDim);
+                var cross = b.Emit1("Attention", [cq, ck, cv, spans!], Attributes.From(("scale", scale), ("causal", false)));
+                x = b.Add(x, b.Linear(b.Reshape(cross, 0, p.Hidden), n + "cross_attention.o.weight"));
+            }
 
             h = b.RmsNorm(x, b.Weight(n + "post_attention_norm.weight"), p.Eps);
             x = b.Add(x, b.Linear(b.Mul(b.Silu(b.Linear(h, n + "mlp.gate.weight")), b.Linear(h, n + "mlp.up.weight")), n + "mlp.down.weight"));

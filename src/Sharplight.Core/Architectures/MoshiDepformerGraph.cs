@@ -32,6 +32,12 @@ internal static class MoshiDepformerGraph
     /// <summary>The key span of the query: [0, step + 1] (i32 [1, 2]).</summary>
     public const string SpansInput = "spans";
 
+    /// <summary>
+    /// The first step's factor of the text token's embedding [1, 1] (f32: 1, or 0 for the zero token −1 that the package embeds as zeros, the text of an audio prefix; #1042).
+    /// Packages written before it lack the input (their text tokens are never zero).
+    /// </summary>
+    public const string TokenScaleInput = "token_scale";
+
     /// <summary>The logits of the step's codebook [1, card].</summary>
     public const string LogitsOutput = "logits";
 
@@ -68,7 +74,8 @@ internal static class MoshiDepformerGraph
             var table = b.Weight(d + "text_embedding.weight");
             var second = b.Input(SecondTokenInput, InputRole.TokenIds, DataType.I32, new Shape(1));
             var scale = b.Input(SecondScaleInput, InputRole.Other, DataType.F32, new Shape(1, 1));
-            embedded = b.Add(b.MatMul(b.Gather(table, token), b.Weight(d + "text_embedding.out1.weight")),
+            var tokenScale = b.Input(TokenScaleInput, InputRole.Other, DataType.F32, new Shape(1, 1));
+            embedded = b.Add(b.Mul(b.MatMul(b.Gather(table, token), b.Weight(d + "text_embedding.out1.weight")), tokenScale),
                 b.Mul(b.MatMul(b.Gather(table, second), b.Weight(d + "text_embedding.out2.weight")), scale));
         }
         else
@@ -78,6 +85,11 @@ internal static class MoshiDepformerGraph
             if (p.LowRank && weights(table + "up.weight") is not null)
             {
                 embedded = b.MatMul(embedded, b.Weight(table + "up.weight"));
+            }
+
+            if (step == 0)
+            {
+                embedded = b.Mul(embedded, b.Input(TokenScaleInput, InputRole.Other, DataType.F32, new Shape(1, 1)));
             }
         }
 

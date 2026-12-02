@@ -14,7 +14,7 @@ namespace Sharplight.Import.Gguf;
 /// <c>qwen3_5</c>; Qwen2-VL and Qwen2.5-VL towers belong to <c>decoder</c>. Older files store separate q/k/v projections and some swap the
 /// names of the MLP's up and down projections (recognised by their shapes, as llama.cpp does). <c>paddleocr</c> (PaddleOCR-VL's SigLIP tower:
 /// learned position grid sized by its tensor, 2-D rotary embedding, trunk post-norm <c>v.post_ln</c>, projector <c>mm.input_norm</c> /
-/// <c>mm.1</c> / <c>mm.2</c>) and <c>glm4v</c> (GLM-4.1V: patch norm, bicubic position grid, convolution merger, GLM projector) belong to
+/// <c>mm.1</c> / <c>mm.2</c>) and <c>glm4v</c> (GLM-4.1V: patch norm, bicubic position grid, convolution merger, GLM projector; GLM-OCR's files have neither table nor patch norm, but q/k norms) belong to
 /// <c>decoder</c>; <c>hunyuanvl</c> (HunyuanOCR / Hunyuan-VL: half-pixel bilinear position grid, perceiver projector with convolution
 /// merger, newline column, begin / end rows and RMS norms) and <c>cogvlm</c> (CogVLM's EVA2-CLIP: fixed image size, class token, post-norm blocks,
 /// GLU projector, begin / end rows; the language model's visual experts are in the text file) to <c>decoder</c> as well,
@@ -734,6 +734,18 @@ internal sealed partial class ClipGgufMapping : IGgufArchitectureMapping, IGgufW
         foreach (var (key, value) in p.Extra ?? new Dictionary<string, object>())
         {
             md[a + key] = value;
+        }
+
+        if (ReferenceEquals(p, s_projectors["glm4v"]) && g.Tensor("v.position_embd.weight") is null)
+        {
+            // GLM-OCR's tower (ggml-org/GLM-OCR-GGUF; HF glm_ocr_vision): no learned position grid nor patch norm, per-head RMS norms of the
+            // queries and keys (v.blk.N.attn_{q,k}_norm), as Glm4vVisionHfMapping's OCR branch.
+            md[a + "position_embedding_count"] = 0;
+            md.Remove(a + "position_embedding.interpolation");
+            if (g.Tensor("v.blk.0.attn_q_norm.weight") is not null)
+            {
+                md[a + "attention.qk_norm"] = true;
+            }
         }
 
         if (p.Resampler && md[a + "tile.slice_frame"] is "image")

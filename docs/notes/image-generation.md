@@ -1,0 +1,56 @@
+# Image and video generation
+
+Agent notes moved from CLAUDE.md (#1065). Diffusion tiny assets, CogVideoX, Mochi, the bundled FFmpeg of Sharplight.Video. Coverage: docs/model-support.md sections 15 and 18.
+Issue numbers (#N) refer to the mgent board, "benchmarks §N" to docs/benchmarks.md.
+
+- Image generation tiny assets (#18, docs/model-support.md section 15): `tools/make-tiny-{diffusion-models,sd3,zimage,flux,flux2}.py`, `make-tiny-lora.py`,
+  `make-flux-controlnet-references.py`; FLUX.1 / SD3 tokenizers are gated, so pass `--tokenizers` a folder with `tokenizer/` (openai/clip-vit-large-patch14)
+  and `tokenizer_2/` (google/t5-v1_1-xxl), FLUX.2 Klein's `--tokenizer` a folder with Qwen3-0.6B's tokenizer in `tokenizer/`. 68a2a82ba96a has the venv
+  `~/venvs/diffusers` (diffusers 0.43, torch CPU, peft) and the assets; artifact `models/tiny-imagegen-lora-controlnet-issue-18.tar.gz` (into `~/models`).
+  `ImageGeneration.Tests` run CUDA cases only with `SHARPLIGHT_TEST_CUDA=1`. FLUX ControlNets (`FluxControlNetCheckpoint`) take the control image's VAE
+  latents (`DiffusionGraphs.ControlLatent`, component config `controlLatent`), UNet ControlNets its pixels. Union / XLabs / multi-ControlNet (#721):
+  `tools/make-flux-controlnet-kinds-references.py` (writes `controlnet-{union,xlabs,multi}/` and a 3-dual-block `dev3/` next to `controlnet/`;
+  `TinyFluxControlNetKindsTests`); further ControlNets come by roles `controlnet:2`, ... and live under `controlnet2.*` (`ControlNetHyperParameters.PrefixOf`).
+  diffusers' FLUX multi pipeline with one net and several images needs per-image `control_guidance_start` / `_end` lists, else it runs only the first image.
+  UNet multi-ControlNet (#841): `tools/make-tiny-multi-controlnet-references.py` writes `controlnet/`, `controlnet2/` and `controlnet-reference/` into
+  `~/models/sd/tiny-random-sd` (seconds on the CPU; `TinyMultiControlNetTests`); the set's `denoise_control` takes [N, 3·K, H, W] / [N, K] (`controlPerRow`).
+  SD3 ControlNets (#784, `Sd3ControlNetCheckpoint`, `TinySd3ControlNetTests`): `tools/make-sd3-controlnet-references.py` writes `sd3/controlnet-instantx/`,
+  `sd35/controlnet-large{,2}/` and `sd35/controlnet-multi/` under `~/models/sd3/tiny-random-sd3` (fedora-blackwell has `~/venvs/diffusers` too). diffusers
+  scales the control latents without the VAE shift and zeroes the ControlNet's pooled text when `force_zeros_for_pooled_projection` (default true).
+  Inpainting ControlNets (#842, `extra_conditioning_channels` 1, `sd3/controlnet-inpaint/`, artifact `models/tiny-sd3-controlnet-inpaint-issue-842.tar.gz` into `~/models`): `control_latent` carries 16 latent + 1 mask channels; the
+  request's Image + Mask are the condition (`DiffusionRun.ControlMask`); the inpainting pipeline always shifts and always zeroes pooled text.
+  Real-weight checks (#719): 68a2a82ba96a has FLUX.1-dev (city96 Q8_0 GGUF + companions in `~/models/flux/gguf{,-dev}`, the dev folder without
+  transformer weights), InstantX's Canny ControlNet, SD3.5 Medium, Z-Image-Turbo and FLUX.2 Klein 4B folders and `~/models/lora/<id>` (RealLoraTests);
+  its HF token reaches the gated BFL repos, not stabilityai's (use the ungated SD3.5 mirror). `~/venvs/diffusers-cuda` (torch cu132, diffusers 0.43)
+  writes the references on the GPU: f32 on the CPU is too slow (diffusers dequantizes GGUFs on every call) and the runner's cgroup caps RAM at 125 GB.
+  The references (no weights) are artifact `models/imagegen-real-refs-issue-719.tar.gz` (into `~/models`).
+
+- CogVideoX (#19, docs/model-support.md 18): tiny pipelines from `tools/make-tiny-cogvideox.py --variant 2b|5b` (~/venvs/diffusers; the T5
+  tokenizer folder is copied from `~/models/video/CogVideoX-2b/tokenizer`, spiece.model only, as released), real-model references from
+  `tools/make-cogvideox-references.py` (f32 on CUDA; ~35 GB host RAM for the 5B, so nothing big beside it). fedora-blackwell has CogVideoX-2b / -5b
+  and their references in `~/models/video`. Graphs with branches that depend only on an input (the VAE's latent-derived norm maps) need
+  `GraphBuilder.After` to keep the scheduler from computing them all up front (100 GB → 26 GB activations there).
+  I2V / 1.5 (#765): `--variant 5b-i2v|1.5|1.5-i2v` (artifact `models/cogvideox-tiny-i2v-15-issue-765.tar.gz`; `--tokenizer` = any copy of the
+  spiece.model folder, e.g. the tiny 2b's). The references replace diffusers' posterior sampling of the start image by its mean (the engine's
+  choice); `make-cogvideox-references.py --device cpu` dry-runs on tiny folders. Vulkan on the Mac mini: build the test project with
+  `-p:SharplightBundleMoltenVK=true`; `TinyCogVideoXTests` also has `metal` cases. Their flaky VAE decode (#827) was rows_split's GroupNorm reading
+  its workgroup sum after a barrier on both Apple paths (fixed by #967 and the Metal keep-locals option).
+  #767: `tools/make-tiny-cogvideox-extras.py` (after make-tiny-cogvideox.py) adds the single files (diffusers / ComfyUI / SAT names, GGUF), a
+  `tiled/` folder whose VAE sample size gives 48 × 40 tiles and the dynamic-guidance / tiled references (no artifact needed: it runs in seconds).
+  Spatial decode tiles are rebuilt per tile size through the adapter dimension `VideoDiffusionGraphs.DecodeTileDimension` (VAE graphs only,
+  unclamped frames: diffusers blends tiles before clamping). Preview factors: `tools/fit-cogvideox-latent-rgb.py` (fits any VAE the same way).
+  Wan / HunyuanVideo / LTX / Mochi previews use ComfyUI's factors unchanged (`VideoLatentRgbFactors`, #837: its `process_in` space is our
+  model space); `VideoPreviewTests` checks one preview per latent frame on the tiny pipelines (tiny HunyuanVideo / LTX: `tools/make-tiny-hunyuan-video.py`
+  with the tokenizers of hunyuanvideo-community/HunyuanVideo, `make-tiny-ltx.py --tokenizer <any T5 spiece folder>`, seconds each).
+
+- Mochi 1 (#764, docs/model-support.md 18): tiny pipeline from `tools/make-tiny-mochi.py` (~/venvs/diffusers; `--tokenizer` = genmo/mochi-1-preview's
+  `tokenizer/` folder, in `~/models/video/mochi-1-preview/tokenizer` on the Mac mini), real-model references `tools/make-mochi-references.py` (f32 on CUDA,
+  ~45 GB VRAM / ~70 GB host). Mochi's scheduler is inverted: the `denoise` graph takes σ · 1000 and returns ε − x₀ (negated), so the generic flow
+  Euler runs it. `DiffusersFolder.AddComponent` skips `.fp16` / `.bf16` variant shards when plain ones sit beside them.
+
+- Sharplight.Video.Tests (BundledFfmpegTests) needs the bundled FFmpeg libraries in `native/ffmpeg/out/<rid>/` (gitignored, so needed
+  once per checkout): without any of them it skips, but fails in CI (`CI` set) or with `SHARPLIGHT_REQUIRE_BUNDLED_FFMPEG=1` (#377). Fastest route for linux-x64:
+  `multiclaude artifact get builds/sharplight-native-ffmpeg-9.0.2-linux-x64.tar.gz native/ffmpeg/out -x`
+  (built by `native/ffmpeg/build.sh`; rebuild and re-upload when the FFmpeg pins in third_party/sources.json change).
+  To build it yourself (~10 min): `ZIG=$(native/sharplight_audio/install-zig.sh ~/.local/share/sharplight/zig | tail -1)
+  native/ffmpeg/build.sh linux-x64 --jobs 16` (needs cmake, ninja, a host cc (for nasm), pkg-config, python3-venv).

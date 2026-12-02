@@ -137,7 +137,7 @@ public class PocketTtsGgufTests
     public void The_text_model_alone_names_the_missing_projector()
     {
         RequireFiles();
-        string folder = Path.Combine(Environment.GetEnvironmentVariable("SHARPLIGHT_WORK") ?? Path.GetTempPath(), $"pockettts-gguf-{Guid.NewGuid():N}");
+        string folder = Path.Combine(Path.GetTempPath(), $"pockettts-gguf-{Guid.NewGuid():N}");
         Directory.CreateDirectory(folder);
         try
         {
@@ -269,7 +269,7 @@ public class PocketTtsGgufTests
     public void Package_of_the_pair_generates_the_same_latents()
     {
         RequireFiles();
-        string folder = Path.Combine(Environment.GetEnvironmentVariable("SHARPLIGHT_WORK") ?? Path.GetTempPath(), "tts-tests");
+        string folder = Path.Combine(Path.GetTempPath(), "tts-tests");
         Directory.CreateDirectory(folder);
         string path = Path.Combine(folder, $"pockettts-gguf-{Guid.NewGuid():N}.slm");
         try

@@ -1,14 +1,18 @@
 using System.Text.RegularExpressions;
 
-namespace Sharplight.Studio.ViewModels.Chat;
+namespace Sharplight.Speech;
 
-/// <summary>Turns an answer written in Markdown into the text a speech model should read: no code blocks, link addresses, markup characters or tables.</summary>
-internal static partial class SpeakableText
+/// <summary>
+/// Turns an answer written in Markdown into the text a speech model should read: no code blocks, link addresses, markup characters or tables. Used to speak
+/// chat answers (<c>modalities: ["text", "audio"]</c> on <c>/v1/chat/completions</c>, Studio's read-aloud).
+/// </summary>
+public static partial class SpeakableText
 {
     /// <summary>The words to speak for <paramref name="markdown"/>; empty when nothing speakable is left.</summary>
-    /// <param name="markdown">An answer as shown in the chat.</param>
+    /// <param name="markdown">An answer as shown in a chat.</param>
     public static string From(string markdown)
     {
+        ArgumentNullException.ThrowIfNull(markdown);
         var text = FencedCode().Replace(markdown, " ");
         text = Image().Replace(text, "$1");
         text = Link().Replace(text, "$1");

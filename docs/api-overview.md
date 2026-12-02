@@ -1030,7 +1030,8 @@ on `/v1/messages`, `output_format` and `metadata.user_id`. A full queue answers 
   The event names are our own (`transcript.partial` / `.final`), since OpenAI's Realtime transcription deltas only append while partial text
   here is replaced. A recognizer runs one live transcription at a time: a connection waits for a free one up to
   `AudioModels.LiveTranscriptionQueueTimeout` (default 30 s), then gets 429 `model_busy`; uploads are not gated (the recognizer queues them
-  between passes). `AudioModels.MaxLiveTranscriptionDuration` ends long sessions' input. Closing the socket before `input_audio_buffer.end`
+  between passes). A hosted `speech-recognition` model has `slots` recognizers (default 1; docs/hosting.md), so it runs that many live
+  transcriptions at once, and uploads go to its least busy recognizer. `AudioModels.MaxLiveTranscriptionDuration` ends long sessions' input. Closing the socket before `input_audio_buffer.end`
   abandons the session. Authentication, the `sharplight-realtime` / `sharplight-insecure-api-key.<key>` subprotocols, back-pressure and
   `app.UseWebSockets()` work as on the conversation WebSocket below; the usage record's API name is `openai.audio.transcriptions` for both forms.
 
@@ -1068,6 +1069,20 @@ one up to `AudioModels.ConversationQueueTimeout` (default 30 s), then gets 429 `
   server) and `sharplight-insecure-api-key.<key>` (read as the API key), as with OpenAI's Realtime API. The WebSocket needs `app.UseWebSockets()`
   (`UseSharplightServer` adds it); it opens over HTTP/1.1 (`GET` upgrade) and over HTTP/2 (RFC 8441 extended `CONNECT`, which Kestrel offers over TLS and
   browsers use then; both WebSocket routes are mapped for `GET` and `CONNECT`, #929). The usage record's API name is `audio.conversation` (`SharplightApiNames.AudioConversation`).
+
+### Spoken chat answers
+
+`/v1/chat/completions` answers with speech when the request asks for it as OpenAI's audio models do (#998): `"modalities": ["text", "audio"]` and
+`"audio": {"voice": ..., "format": "wav" | "pcm16"}` (both optional; `wav` is the default, streams need `pcm16`; `n` must be 1). The answer is spoken by a
+speech synthesis model: `audio.model` (extension) names a synthesizer registered with `AddSharplightSpeechSynthesizer` or (with `ServeHostModels`) a host
+model; without it `SharplightServerOptions.ChatSpeechModel`, else the default registered synthesizer (none at all: 400, an unknown name: 404). Markdown
+markup and code blocks are not spoken (`SpeakableText`).
+- Not streamed: `message.audio` = `{id, data (base64 WAV or 16-bit PCM), transcript, expires_at, format, sample_rate}` and `content` null, as OpenAI answers.
+- Streamed: the text arrives as `delta.audio.transcript`, the speech as `delta.audio.data` chunks (base64 16-bit little-endian mono PCM at `sample_rate`,
+  the synthesizer's rate). The answer is spoken sentence by sentence while it is generated (`SpeakableSentences`: cut after `. ! ? …` plus white space
+  or at a blank line, never inside a code fence), so audio starts after the first sentence; the finish chunk follows the last audio chunk (and a
+  `delta.audio.expires_at`). Reasoning and tool calls are streamed as without audio.
+MiniCPM-o's own speech head (its TTS GGUF + token2wav) is not wired in yet: it needs the S3-token generator (#992), see the follow-ups of #998.
 
 Control tokens in the text (#677): like llama.cpp's server and vLLM, generated control / special tokens are left out of the text
 (`skip_special_tokens`, default true on `/v1/chat/completions` and `/v1/completions`; `ChatRequest` / `CompletionRequest.SkipSpecialTokens`;

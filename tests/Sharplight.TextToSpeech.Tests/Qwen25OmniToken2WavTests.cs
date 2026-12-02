@@ -187,7 +187,7 @@ public class Qwen25OmniToken2WavTests
     public void Package_round_trip_gives_the_same_audio()
     {
         Require("tiny");
-        string folder = Path.Combine(Environment.GetEnvironmentVariable("SHARPLIGHT_WORK") ?? Path.GetTempPath(), "tts-tests");
+        string folder = Path.Combine(Path.GetTempPath(), "tts-tests");
         Directory.CreateDirectory(folder);
         string path = Path.Combine(folder, $"qwen25-omni-t2w-{Guid.NewGuid():N}.slm");
         try

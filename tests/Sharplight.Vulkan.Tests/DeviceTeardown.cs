@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using Sharplight.Shaders;
 using Sharplight.Vulkan.Tests;
 
 [assembly: AssemblyFixture(typeof(DeviceTeardown))]
@@ -20,6 +21,14 @@ public sealed class DeviceTeardown : IDisposable
     public void Dispose()
     {
         long start = Stopwatch.GetTimestamp();
+        // Compiles still queued or running (lazy kernels, pipeline prefetches) must not outlive the runner: a Slang compile running
+        // while the native library's globals are destroyed crashed the process after every test passed (#853). The library's
+        // ProcessExit hook does the same, but its wait would count against xUnit's shutdown limit.
+        if (!SlangWorkerPool.Shared.Shutdown(SlangWorkerPool.DefaultShutdownWait))
+        {
+            Console.WriteLine("Slang compiles were still running after the last test");
+        }
+
         VulkanShutdown.DisposeOpen();
         var elapsed = Stopwatch.GetElapsedTime(start);
         if (elapsed >= ReportFrom)

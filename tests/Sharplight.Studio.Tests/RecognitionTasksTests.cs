@@ -85,6 +85,41 @@ public sealed class RecognitionTasksTests
         }
     }
 
+    /// <summary>
+    /// #969: a GLM-OCR GGUF (ggml-org/GLM-OCR-GGUF: <c>glm4</c> with M-RoPE sections, "OCR" in its name) reads text from images before load when its <c>glm4v</c>
+    /// mmproj is beside it; without the projector, or as another <c>glm4</c> file, it doesn't.
+    /// </summary>
+    [Theory]
+    [InlineData("GLM-OCR-Q8_0.gguf", true, new[] { "text", "formula", "table" })]
+    [InlineData("GLM-OCR-Q8_0.gguf", false, new string[0])]
+    [InlineData("GLM-4.1V-9B-Thinking-Q8_0.gguf", true, new string[0])]
+    public void Inspect_MarksGlmOcrGgufsWithTheirProjectorBeforeLoad(string name, bool projector, string[] tasks)
+    {
+        string folder = Path.Combine(Path.GetTempPath(), "sl-ocr-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(folder);
+        try
+        {
+            string text = Path.Combine(folder, name);
+            new Sharplight.Import.Gguf.GgufWriter().AddMetadata("general.architecture", "glm4").AddMetadata("glm4.block_count", 17u)
+                .AddMetadata("glm4.rope.dimension_sections", new[] { 16, 24, 24, 0 }).AddTensor("w", Sharplight.Tensors.DataType.F32, new byte[16], 4).Write(text);
+            if (projector)
+            {
+                new Sharplight.Import.Gguf.GgufWriter().AddMetadata("general.architecture", "clip").AddMetadata("clip.projector_type", "glm4v")
+                    .AddTensor("w", Sharplight.Tensors.DataType.F32, new byte[16], 4).Write(Path.Combine(folder, "mmproj-" + name));
+            }
+
+            var inspected = ModelInspector.Inspect(text);
+            Assert.Equal(ModelKinds.TextGeneration, inspected.Kind);
+            Assert.Equal(tasks, inspected.RecognitionTasks);
+            Assert.Equal(tasks.Length > 0, inspected.Capabilities.HasFlag(ModelCapabilities.TextRecognition));
+            Assert.Equal(tasks.Length > 0, inspected.Capabilities.HasFlag(ModelCapabilities.Vision));
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
     /// <summary>#858: a registered (sleeping) chat model knows the library's tasks before its first load; only with the text recognition flag.</summary>
     [Fact]
     public void EngineModel_KnowsTheLibrarysTasksBeforeLoad()

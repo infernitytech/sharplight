@@ -394,7 +394,9 @@ internal static class OpenAiApi
         var req = ParseChat(b, ctx, http);
         bool stream = b.Bool("stream") ?? false;
         bool includeUsage = b.Obj("stream_options")?.Bool("include_usage") ?? false;
+        var audio = ChatAudioOutput.Parse(b, stream, req.N);
         using var lease = await ctx.AcquireAsync(http, b.Str("model"));   // held until the response is complete
+        using var speaker = audio is null ? null : await ChatAudioOutput.AcquireAsync(http, ctx, audio);
         var run = SharplightServerContext.ChatOf(lease).StartChat(req, http.RequestAborted);
         string id = "chatcmpl-" + Guid.NewGuid().ToString("N")[..24];
         long created = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
@@ -403,7 +405,7 @@ internal static class OpenAiApi
         {
             var sse = new SseWriter(http);
             var chunks = new OpenAiChunkWriter(sse, id, "chat.completion.chunk", created, SharplightServerContext.ResponseName(http, lease), includeUsage);
-            await StreamChat(http, run, req, sse, chunks, includeUsage);
+            await StreamChat(http, run, req, sse, chunks, includeUsage, speaker);
             return;
         }
 
@@ -421,17 +423,24 @@ internal static class OpenAiApi
             ["object"] = "chat.completion",
             ["created"] = created,
             ["model"] = SharplightServerContext.ResponseName(http, lease),
-            ["choices"] = ChatChoicesJson(res.Choices, req.Logprobs),
+            ["choices"] = await ChatChoicesJson(res.Choices, req.Logprobs, speaker, http.RequestAborted),
             ["usage"] = UsageJson(res.Usage),
         });
     }
 
-    private static JsonArray ChatChoicesJson(IReadOnlyList<ChatChoice> choices, bool withLogprobs)
+    private static async Task<JsonArray> ChatChoicesJson(IReadOnlyList<ChatChoice> choices, bool withLogprobs, ChatAudioOutput.Speaker? speaker, CancellationToken cancellationToken)
     {
         var result = new JsonArray();
         foreach (var c in choices)
         {
             var message = new JsonObject { ["role"] = "assistant", ["content"] = c.Content.Length == 0 && c.ToolCalls.Count > 0 ? null : c.Content };
+            if (speaker is not null && await ChatAudioOutput.SpeakAsync(speaker, c.Content, cancellationToken) is { } spoken)
+            {
+                // As OpenAI answers audio requests: the text is the audio's transcript, content stays null.
+                message["content"] = null;
+                message["audio"] = spoken;
+            }
+
             if (c.Reasoning is not null)
             {
                 message["reasoning_content"] = c.Reasoning;
@@ -455,20 +464,39 @@ internal static class OpenAiApi
     }
 
     /// <summary>Streams a chat run as server-sent events; the usage chunk reports the prompt once and the completion tokens of all choices.</summary>
-    private static async Task StreamChat(HttpContext http, ChatRun run, ChatRequest req, SseWriter sse, OpenAiChunkWriter chunks, bool includeUsage)
+    private static async Task StreamChat(HttpContext http, ChatRun run, ChatRequest req, SseWriter sse, OpenAiChunkWriter chunks, bool includeUsage, ChatAudioOutput.Speaker? speaker)
     {
         for (int i = 0; i < req.N; i++)
         {
-            chunks.Delta(i, null, null, new JsonObject { ["role"] = "assistant", ["content"] = "" });
+            chunks.Delta(i, null, null, new JsonObject { ["role"] = "assistant", ["content"] = speaker is null ? "" : null });
         }
 
         var toolIndex = new Dictionary<int, int>();
         int finished = 0;
         int completion = 0;
         GenerationUsage first = default;
-        bool complete = await SsePump.PumpAsync(run.ReadAllAsync(http.RequestAborted), sse, e =>
+        string? audioId = speaker is null ? null : ChatAudioOutput.NewId();
+        bool spoke = false;
+        IAsyncEnumerable<object> events = speaker is null ? run.ReadAllAsync(http.RequestAborted) : ChatAudioOutput.InterleaveAsync(run.ReadAllAsync(http.RequestAborted), speaker, http.RequestAborted);
+        bool complete = await SsePump.PumpAsync(events, sse, item =>
         {
-            if (e.Content is not null)
+            if (item is ChatAudioOutput.AudioChunk chunk)
+            {
+                spoke = true;
+                chunks.Delta(0, null, null, new JsonObject
+                {
+                    ["audio"] = new JsonObject { ["id"] = audioId, ["data"] = Convert.ToBase64String(AudioApi.Pcm16(chunk.Audio.Samples.Span)), ["sample_rate"] = chunk.Audio.SampleRate },
+                });
+                return true;
+            }
+
+            var e = (ChatEvent)item;
+            if (e.Content is not null && audioId is not null)
+            {
+                // Audio requests carry the text as the audio's transcript (OpenAI's stream shape).
+                chunks.Delta(e.Index, null, null, new JsonObject { ["audio"] = new JsonObject { ["id"] = audioId, ["transcript"] = e.Content } });
+            }
+            else if (e.Content is not null)
             {
                 chunks.Delta(e.Index, "content", e.Content);
             }
@@ -492,6 +520,11 @@ internal static class OpenAiApi
                 {
                     WriteStreamFailure(sse, f, e.Error);
                     return false;
+                }
+
+                if (spoke)
+                {
+                    chunks.Delta(e.Index, null, null, new JsonObject { ["audio"] = new JsonObject { ["id"] = audioId, ["expires_at"] = ChatAudioOutput.ExpiresAt() } });
                 }
 
                 chunks.Delta(e.Index, null, null, finish: FinishName(f));

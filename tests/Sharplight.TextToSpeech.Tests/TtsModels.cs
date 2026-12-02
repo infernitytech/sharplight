@@ -134,6 +134,23 @@ internal static class TtsModels
     public static string TinyMoshiTtsReference
         => Environment.GetEnvironmentVariable("SHARPLIGHT_MOSHI_TTS_REF") ?? Path.Combine(Path.GetDirectoryName(s_root)!, "s2s", "tiny-moshi-tts-ref");
 
+    /// <summary>
+    /// A tiny random Kyutai TTS in kyutai/tts-0.75b-en-public's layout (no conditioners: audio-prefix voices, real CFG, 16 codebooks, a 5-entry text head;
+    /// <c>tools/make-tiny-moshi-tts.py</c> on its config.json), or <c>SHARPLIGHT_MOSHI_TTS_PUBLIC</c>.
+    /// </summary>
+    public static string TinyMoshiTtsPublic
+        => Environment.GetEnvironmentVariable("SHARPLIGHT_MOSHI_TTS_PUBLIC") ?? Path.Combine(Path.GetDirectoryName(s_root)!, "s2s", "tiny-moshi-tts-public");
+
+    /// <summary>The references of <see cref="TinyMoshiTtsPublic"/> (<c>make_moshi_tts_reference.py ... none ... --prefix</c>), or <c>SHARPLIGHT_MOSHI_TTS_PUBLIC_REF</c>.</summary>
+    public static string TinyMoshiTtsPublicReference
+        => Environment.GetEnvironmentVariable("SHARPLIGHT_MOSHI_TTS_PUBLIC_REF") ?? Path.Combine(Path.GetDirectoryName(s_root)!, "s2s", "tiny-moshi-tts-public-ref");
+
+    /// <summary>The tiny Kyutai TTS of <see cref="TinyMoshiTts"/> without its <c>cfg</c> condition (<c>--drop-condition cfg</c>): a voice-embedding model with real CFG.</summary>
+    public static string TinyMoshiTtsNoCfg => Path.Combine(Path.GetDirectoryName(s_root)!, "s2s", "tiny-moshi-tts-nocfg");
+
+    /// <summary>The references of <see cref="TinyMoshiTtsNoCfg"/>.</summary>
+    public static string TinyMoshiTtsNoCfgReference => Path.Combine(Path.GetDirectoryName(s_root)!, "s2s", "tiny-moshi-tts-nocfg-ref");
+
     /// <summary>A fixture file next to the test assembly.</summary>
     public static string Fixture(string name) => Path.Combine(AppContext.BaseDirectory, "Fixtures", name);
 

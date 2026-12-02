@@ -125,15 +125,24 @@ public static class TaskKindClients
     public static bool Handles(string kind) => ClientTypes.ContainsKey(kind);
 
     /// <summary>
-    /// The clients a hosted model of task kind <paramref name="kind"/> gets: <see cref="HostedModelSettings.ConversationSlots"/> for <see cref="ModelKinds.SpeechToSpeech"/> (a conversation
-    /// client runs one conversation at a time; the clients share the weights, each holds its own state and activations), else one.
+    /// The clients a hosted model of task kind <paramref name="kind"/> gets: <see cref="HostedModelSettings.ConversationSlots"/> for <see cref="ModelKinds.SpeechToSpeech"/>
+    /// (a conversation client runs one conversation at a time) and <see cref="ModelKinds.SpeechRecognition"/> (a recognizer runs one live transcription at a time);
+    /// the clients share the weights, each compiles its own graphs and holds its own state and activations. One for the other kinds.
     /// </summary>
     /// <param name="kind">The task kind.</param>
     /// <param name="settings">The model's settings.</param>
     public static int ClientCount(string kind, HostedModelSettings settings)
     {
         ArgumentNullException.ThrowIfNull(settings);
-        return kind == ModelKinds.SpeechToSpeech ? Math.Max(1, settings.ConversationSlots) : 1;
+        return kind is ModelKinds.SpeechToSpeech or ModelKinds.SpeechRecognition ? Math.Max(1, settings.ConversationSlots) : 1;
+    }
+
+    /// <summary>The clients of a hosted model (<see cref="ClientCount(string, HostedModelSettings)"/>): one unless it is a <see cref="ModelKind.Task"/> model of a kind with several.</summary>
+    /// <param name="settings">The model's settings.</param>
+    public static int ClientCount(HostedModelSettings settings)
+    {
+        ArgumentNullException.ThrowIfNull(settings);
+        return settings.Kind == ModelKind.Task && settings.Task is { } task ? ClientCount(task, settings) : 1;
     }
 
     /// <summary>Creates the client of <paramref name="kind"/> for <paramref name="model"/>.</summary>
