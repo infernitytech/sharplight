@@ -54,7 +54,7 @@ internal static class SemanticOverlay
             return PngCodec.EncodeRgba(image, alpha, System.IO.Compression.CompressionLevel.Fastest);
         }
 
-        var rgb = (byte[])image.Rgb.Clone();
+        var rgb = image.Rgb.ToArray();
         var colors = new Dictionary<int, uint>();
         var labels = result.Labels.Span;
         for (int i = 0; i < labels.Length; i++)

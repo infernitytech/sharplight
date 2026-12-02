@@ -119,6 +119,8 @@ jobs:
         shell: bash
         env:
           STUDIO_UPDATE_URL: ${{ vars.STUDIO_UPDATE_URL || 'https://download.sharplight.dev/studio' }}
+          # Keeps the publish output for the PDFium check below.
+          STUDIO_WORK: ${{ runner.temp }}/studio-work
           # Code signing hooks, unused until the user provides certificates (leave the secrets unset):
           #   Windows Authenticode: a vpk sign template, e.g. an Azure Trusted Signing or signtool command line with {{file}}.
           #   macOS Developer ID: identities and a notarytool keychain profile imported by an extra step before this one.
@@ -135,6 +137,15 @@ jobs:
           name: studio-${{ matrix.rid }}-${{ env.CHANNEL_KIND }}-${{ steps.nbgv.outputs.NuGetPackageVersion }}
           path: artifacts/studio
           if-no-files-found: error
+
+      # PDFium (#534, #720): the library must sit next to the executable in the publish output and in every package (full .nupkg, AppImage,
+      # tar.gz, portable zip, the signed .app and the .pkg) and render a page (`sharplight-studio --pdf-check`); runs before the R2 upload so a
+      # build that lost it is not published. Studio itself would only fall back to indexing PDFs by their text.
+      - name: PDFium check
+        shell: bash
+        run: >
+          packaging/smoke/studio-pdfium-check.sh "${{ matrix.rid }}" "$RUNNER_TEMP/studio-work/publish" artifacts/studio
+          "${{ steps.nbgv.outputs.NuGetPackageVersion }}"
 
       - name: Upload to Cloudflare R2
         if: env.UPLOAD == 'true'

@@ -23,7 +23,7 @@ public class PlanarImageTests
     [Fact]
     public void PlanesAreChannelMajor()
     {
-        var image = new ImageInput(2, 1, [255, 0, 0, 0, 0, 255]);
+        var image = new ImageInput(2, 1, new byte[] { 255, 0, 0, 0, 0, 255 });
         var planes = new float[6];
         PlanarImage.ToPlanar(image, planes);
         Assert.Equal([1f, -1f, -1f, -1f, -1f, 1f], planes);
@@ -42,6 +42,6 @@ public class PlanarImageTests
     {
         Assert.Throws<ArgumentException>(() => PlanarImage.FromPlanar(new float[5], 1, 2));
         Assert.Throws<ArgumentException>(() => PlanarImage.FromPlanar(new float[0], 0, 0));
-        Assert.Throws<ArgumentException>(() => PlanarImage.ToPlanar(new ImageInput(1, 1, [1, 2, 3]), new float[2]));
+        Assert.Throws<ArgumentException>(() => PlanarImage.ToPlanar(new ImageInput(1, 1, new byte[] { 1, 2, 3 }), new float[2]));
     }
 }

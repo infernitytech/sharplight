@@ -54,8 +54,12 @@ internal static class ChatRequestMapper
     /// <summary>Decodes an image part of a chat request (PNG, JPEG and the other formats the app accepts) to RGB pixels.</summary>
     public static Vision.ImageInput DecodeImage(ImageData image)
     {
-        var bytes = image.Bytes ?? throw new ArgumentException("The image has no inline data.", nameof(image));
-        var decoded = StbImageSharp.ImageResult.FromMemory(bytes, StbImageSharp.ColorComponents.RedGreenBlue);
+        if (image.Bytes.IsEmpty)
+        {
+            throw new ArgumentException("The image has no inline data.", nameof(image));
+        }
+
+        var decoded = StbImageSharp.ImageResult.FromMemory(image.Bytes.ToArray(), StbImageSharp.ColorComponents.RedGreenBlue);
         return new Vision.ImageInput(decoded.Width, decoded.Height, decoded.Data);
     }
 

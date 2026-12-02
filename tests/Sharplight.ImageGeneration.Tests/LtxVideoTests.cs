@@ -101,7 +101,7 @@ public sealed class LtxVideoTests
         for (int f = 0; f < result.Frames.Count; f++)
         {
             var reference = PlanarImage.FromPlanar(expected.AsSpan(f * frameValues, frameValues), width, height, 0f, 1f);
-            worst = Math.Min(worst, Env.Psnr(result.Frames[f].Rgb, reference.Rgb));
+            worst = Math.Min(worst, Env.Psnr(result.Frames[f].Rgb.AsArray(), reference.Rgb.AsArray()));
         }
 
         TestContext.Current.SendDiagnosticMessage($"LTX {variant} {width}x{height}x{result.Frames.Count}: {seconds:F1} s (incl. compilation), worst frame {worst:F1} dB");

@@ -118,9 +118,9 @@ public sealed class MarchingCubesTests
         // numpy's crop drops the last row and column: 9 x 5, padded to 9 x 9, then to int(9 / 0.5) = 18.
         Assert.Equal(18, framed.Width);
         Assert.Equal(18, framed.Height);
-        Assert.Equal(127, framed.Rgb[0]);
+        Assert.Equal(127, framed.Rgb.Span[0]);
         int centre = 3 * ((9 * 18) + 9);
-        Assert.Equal([255, 0, 0], framed.Rgb.AsSpan(centre, 3).ToArray());
+        Assert.Equal([255, 0, 0], framed.Rgb.Span.Slice(centre, 3).ToArray());
         Assert.Same(image, TriplaneImagePreparation.Prepare(image, null, removeBackground: false, ratio: 0.85f));
         var patches = TriplaneImagePreparation.Patches(framed, 32, 16);
         Assert.Equal(4 * 3 * 16 * 16, patches.Length);
@@ -167,7 +167,7 @@ public sealed class MarchingCubesTests
         var framed = TriplaneImagePreparation.Prepare(image, alpha, removeBackground: true, ratio: 1f);
         Assert.Equal((3, 3), (framed.Width, framed.Height));
         // The crop's row sits in the middle row of the 3x3 square; the reference values come from run.py's arithmetic in numpy.
-        Assert.Equal([163, 68, 102, 128, 127, 127, 13, 249, 99], framed.Rgb.AsSpan(9, 9).ToArray());
-        Assert.All(framed.Rgb.AsSpan(0, 9).ToArray(), value => Assert.Equal(127, value));
+        Assert.Equal([163, 68, 102, 128, 127, 127, 13, 249, 99], framed.Rgb.Span.Slice(9, 9).ToArray());
+        Assert.All(framed.Rgb.Span.Slice(0, 9).ToArray(), value => Assert.Equal(127, value));
     }
 }

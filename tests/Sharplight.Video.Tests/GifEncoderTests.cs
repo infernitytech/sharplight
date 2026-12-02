@@ -15,7 +15,7 @@ public sealed class GifEncoderTests
         Assert.Equal(clip.Frames.Count, decoded.Frames.Count);
         for (int i = 0; i < clip.Frames.Count; i++)
         {
-            Assert.True(decoded.Frames[i].Rgb.AsSpan().SequenceEqual(clip.Frames[i].Rgb), $"frame {i}");
+            Assert.True(decoded.Frames[i].Rgb.AsSpan().SequenceEqual(clip.Frames[i].Rgb.Span), $"frame {i}");
         }
     }
 
@@ -35,7 +35,7 @@ public sealed class GifEncoderTests
             Assert.Equal(4, decoded.Frames.Count);
             for (int i = 0; i < 4; i++)
             {
-                Assert.True(TestClips.Psnr(decoded.Frames[i].Rgb, clip.Frames[i].Rgb) > 28, $"frame {i}");
+                Assert.True(TestClips.Psnr(decoded.Frames[i].Rgb, clip.Frames[i].Rgb.Span) > 28, $"frame {i}");
             }
         }
     }
@@ -87,7 +87,7 @@ public sealed class GifEncoderTests
             Assert.Equal(("gif", 40, 30, 8), (codec, width, height, frames));
             List<byte[]> decoded = FfmpegReference.Decode(path);
             Assert.Equal(8, decoded.Count);
-            Assert.True(decoded[7].AsSpan().SequenceEqual(clip.Frames[7].Rgb));
+            Assert.True(decoded[7].AsSpan().SequenceEqual(clip.Frames[7].Rgb.Span));
         }
         finally
         {

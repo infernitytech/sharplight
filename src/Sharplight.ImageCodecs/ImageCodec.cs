@@ -93,18 +93,19 @@ public static class ImageCodec
 
         long pixels = (long)image.Width * image.Height;
         var result = new byte[pixels * 3];
+        var source = image.Pixels.Span;
         for (long p = 0; p < pixels; p++)
         {
             byte r, g, b;
             if (image.Channels == 1)
             {
-                r = g = b = image.Pixels[p];
+                r = g = b = source[(int)p];
             }
             else
             {
-                r = image.Pixels[p * image.Channels];
-                g = image.Pixels[(p * image.Channels) + 1];
-                b = image.Pixels[(p * image.Channels) + 2];
+                r = source[(int)(p * image.Channels)];
+                g = source[(int)((p * image.Channels) + 1)];
+                b = source[(int)((p * image.Channels) + 2)];
             }
 
             result[p * 3] = bgr ? b : r;
@@ -125,10 +126,11 @@ public static class ImageCodec
 
         long pixels = (long)image.Width * image.Height;
         var result = new byte[pixels];
+        var source = image.Pixels.Span;
         for (long p = 0; p < pixels; p++)
         {
             long at = p * image.Channels;
-            result[p] = (byte)(((image.Pixels[at] * 19595) + (image.Pixels[at + 1] * 38470) + (image.Pixels[at + 2] * 7471) + 0x8000) >> 16);
+            result[p] = (byte)(((source[(int)at] * 19595) + (source[(int)(at + 1)] * 38470) + (source[(int)(at + 2)] * 7471) + 0x8000) >> 16);
         }
 
         return new DecodedImage(image.Width, image.Height, 1, result);

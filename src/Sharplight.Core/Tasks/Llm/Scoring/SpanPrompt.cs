@@ -4,7 +4,7 @@ namespace Sharplight.Llm.Scoring;
 /// <param name="Tokens">The token ids.</param>
 /// <param name="Questions">The question spans, in prompt order.</param>
 /// <param name="Options">The option spans, in prompt order; each refers to its question by index.</param>
-public sealed record SpanPrompt(int[] Tokens, IReadOnlyList<SpanQuestion> Questions, IReadOnlyList<SpanOption> Options)
+public sealed record SpanPrompt(ReadOnlyMemory<int> Tokens, IReadOnlyList<SpanQuestion> Questions, IReadOnlyList<SpanOption> Options)
 {
     /// <summary>
     /// Checks that the spans lie inside the tokens and have tokens, that every question has an option and that the options of a question are

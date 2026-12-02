@@ -554,10 +554,15 @@ used (only the table and the cache's row count differ), so CPU, Vulkan, CUDA and
   engine marks the window blocks of block boundaries a later prompt is likely to continue from (`IBatchDecoder.KeepKvWindow`): the end of
   the prefix a prompt shares with known contexts (`SharedBlocks`), the end of the prefix it reused or attached, and its own last two full
   blocks (a conversation's next turn), once the slot reaches them (`EngineSequence.WindowKeeps`). Marked blocks wait in a second free queue
-  of the window pool (`KvBlockPool.Keep`) that is evicted only when the first is empty, so they cost no memory and change no gauge. The first
+  of the window pool (`KvBlockPool.Keep`) that is evicted only when the first is empty, so they change no gauge. The first
   request that diverges after a long reply still recomputes the shared prefix (nothing marked it yet); the following ones attach it
-  (`WindowKvCacheTests.OneSlot_SharedPrefix_*`). Not yet when the reply exceeds the window plus the pool's spare step rows with one slot: the one-slot pool
-  (one window + one step) has no room left for the kept window, so Gemma 4 12B on Metal recomputes the prefix every time (benchmarks §296, #745).
+  (`WindowKvCacheTests.OneSlot_SharedPrefix_*`).
+  Kept blocks need room of their own (#745): a one-slot pool of one live window plus one step's rows has only those rows to spare (Gemma 4
+  on Metal: 67 + 32 = 99 blocks), and the kept blocks of a prefix end are about a window (~64 blocks), so they were evicted during every
+  reply longer than the window plus the step rows (`cached_tokens` 0 on every request, benchmarks §296). The one-slot decoder's pool therefore holds one
+  kept window beside its live one (`KvWindowBlocks.KeptWindowsFor`, counted by `WindowCacheRows`, so `EstimateFootprint` / `FitDecoder`
+  include it; the load log says "2 full windows"); it costs one window of the sliding layers' KV, far less than a context. Pools of several
+  slots keep blocks in idle slots' windows and get none; a pool sized below its slots (`windowSlots`) stays as asked.
 - Single-sequence sessions (`LlmModel.CreateSession`: the CLI's one-shot runs; hosts with prefix caching off): when the decode graph has window-sized caches,
   the session compiles the one-slot paged form of the graph (`SessionKvLayout`) with fixed block tables: the full caches map position p to
   row p (identity table over the context's blocks), the window caches map block b to block b mod R of a ring of R blocks,

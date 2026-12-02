@@ -64,7 +64,7 @@ public class TinyStableAudio3Tests
         }
 
         var latents = await client.GenerateLatentsAsync(request, options, pingPong);
-        double latentError = AudioModels.RelativeRms(latents.Values, Floats($"{tag}_latent.f32"));
+        double latentError = AudioModels.RelativeRms(latents.Values.Span, Floats($"{tag}_latent.f32"));
         ParityReport.Write($"tiny-stable-audio-3 {tag} gpu={gpu} latent relative RMS {latentError:E2}");
         Assert.True(latentError < (gpu ? 1e-3 : 1e-4), $"latent relative RMS {latentError}");
 

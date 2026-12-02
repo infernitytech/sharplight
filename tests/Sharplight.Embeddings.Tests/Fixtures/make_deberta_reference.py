@@ -6,10 +6,11 @@ MODELS_DIR defaults to ~/models/hf, OUT_DIR to the directory of this script.
 
 * Writes the tiny random checkpoints MODELS_DIR/tiny-random-deberta-v2-{v3,v2,c2p} (variants: log position buckets with
   share_att_key and a sequence classifier; exact distances clamped at max_relative_positions with separate pos_key_proj /
-  pos_query_proj, position_biased_input, token types, embed_proj and a token classifier; the c2p term alone), with the tokenizer
-  of MODELS_DIR/DeBERTa-v3-base-mnli-fever-anli, unless they exist.
+  pos_query_proj, position_biased_input, token types, embed_proj and a token classifier; the c2p term alone; the convolution layer of
+  xlarge / xxlarge with kernels 3 and 5, #276), with the tokenizer of MODELS_DIR/DeBERTa-v3-base-mnli-fever-anli (the conv ones: its
+  spm.model with split_by_punct, as spm.model only or as the tokenizer.json transformers builds), unless they exist.
 * For every model folder present (the tiny ones, deberta-v3-base, deberta-v3-xsmall, DeBERTa-v3-base-mnli-fever-anli,
-  EdgeCoder-31M) writes deberta-<name>.json: the texts, the token ids of the Hugging Face tokenizer, and float32 CPU outputs —
+  EdgeCoder-31M, deberta-v2-xlarge) writes deberta-<name>.json: the texts, the token ids of the Hugging Face tokenizer, and float32 CPU outputs —
   the last hidden states or token classifier logits of six sampled rows per text ("rows"), or the sequence classifier logits of
   (premise, hypothesis) pairs.
 """
@@ -54,6 +55,15 @@ TINY = {
     "tiny-random-deberta-v2-v2": dict(cls=DebertaV2ForTokenClassification, num_labels=5, relative_attention=True, position_buckets=-1,
                                       max_relative_positions=24, share_att_key=False, pos_att_type=["c2p", "p2c"], norm_rel_ebd="none",
                                       position_biased_input=True, type_vocab_size=2, embedding_size=24),
+    # DeBERTa-v2 xlarge's convolution layer after layer 0 (kernel 3, gelu); spm-only tokenizer with split_by_punct (#276).
+    "tiny-random-deberta-v2-conv": dict(cls=DebertaV2Model, relative_attention=True, position_buckets=32, max_relative_positions=64,
+                                        share_att_key=True, pos_att_type="p2c|c2p", norm_rel_ebd="layer_norm", position_biased_input=False,
+                                        type_vocab_size=0, conv_kernel_size=3, conv_act="gelu", tokenizer="punct-spm"),
+    # Kernel 5 with the default tanh and a token classifier; tokenizer.json of a split_by_punct tokenizer without the prefix space
+    # (Punctuation + Metaspace prepend_scheme "first").
+    "tiny-random-deberta-v2-conv5": dict(cls=DebertaV2ForTokenClassification, num_labels=3, relative_attention=True, position_buckets=-1,
+                                         max_relative_positions=24, share_att_key=False, pos_att_type=["c2p", "p2c"], norm_rel_ebd="none",
+                                         position_biased_input=True, type_vocab_size=0, conv_kernel_size=5, tokenizer="punct-json-first"),
     # The c2p term alone (scale factor 2).
     "tiny-random-deberta-v2-c2p": dict(cls=DebertaV2Model, relative_attention=True, position_buckets=16, max_relative_positions=128,
                                        share_att_key=True, pos_att_type="c2p", norm_rel_ebd="layer_norm", position_biased_input=False,
@@ -71,6 +81,7 @@ def make_tiny(name, spec):
         return
     spec = dict(spec)
     cls = spec.pop("cls")
+    tokenizer = spec.pop("tokenizer", None)
     torch.manual_seed(196)
     config = DebertaV2Config(vocab_size=128100, hidden_size=32, num_hidden_layers=2, num_attention_heads=4, intermediate_size=64,
                              max_position_embeddings=512, layer_norm_eps=1e-7, pad_token_id=0, pooler_hidden_size=32, **spec)
@@ -78,9 +89,20 @@ def make_tiny(name, spec):
     for p in model.parameters():
         p.data.normal_(0, 0.2)   # larger than the init std so the relative terms matter
     model.save_pretrained(path)
-    for f in ["spm.model", "tokenizer.json", "tokenizer_config.json", "special_tokens_map.json", "added_tokens.json"]:
-        if os.path.exists(os.path.join(source, f)):
-            shutil.copy(os.path.join(source, f), path)
+    if tokenizer is None:
+        for f in ["spm.model", "tokenizer.json", "tokenizer_config.json", "special_tokens_map.json", "added_tokens.json"]:
+            if os.path.exists(os.path.join(source, f)):
+                shutil.copy(os.path.join(source, f), path)
+    else:
+        # transformers builds the tokenizer from spm.model with a Punctuation (isolated) pre-tokenizer before Metaspace.
+        from transformers import DebertaV2Tokenizer
+        first = tokenizer.endswith("-first")
+        tok = DebertaV2Tokenizer(vocab_file=os.path.join(source, "spm.model"), do_lower_case=False, split_by_punct=True,
+                                 add_prefix_space=not first)
+        tok.save_pretrained(path)
+        if tokenizer.startswith("punct-spm"):
+            os.remove(os.path.join(path, "tokenizer.json"))
+            shutil.copy(os.path.join(source, "spm.model"), path)
     print("made", name)
 
 
@@ -142,5 +164,6 @@ def reference(name):
 
 for name, spec in TINY.items():
     make_tiny(name, spec)
-for name in list(TINY) + ["deberta-v3-base", "deberta-v3-xsmall", "DeBERTa-v3-base-mnli-fever-anli", "EdgeCoder-31M"]:
+for name in list(TINY) + ["deberta-v3-base", "deberta-v3-xsmall", "DeBERTa-v3-base-mnli-fever-anli", "EdgeCoder-31M",
+             "deberta-v2-xlarge"]:
     reference(name)

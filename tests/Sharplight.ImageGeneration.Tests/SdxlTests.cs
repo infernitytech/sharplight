@@ -107,7 +107,7 @@ public sealed class SdxlTests
             File.WriteAllBytes(Path.Combine(output, $"sdxl-{sampler}-diffusers.png"), PngCodec.Encode(expected));
         }
 
-        double psnr = Env.Psnr(result.Images[0].Rgb, expected.Rgb);
+        double psnr = Env.Psnr(result.Images[0].Rgb.AsArray(), expected.Rgb.AsArray());
         TestContext.Current.SendDiagnosticMessage($"{sampler}: PSNR {psnr:F1} dB");
         // fp16 weights (the published files): the multistep sampler drifts further along the trajectory than Euler.
         double threshold = sampler == Samplers.Euler ? 38 : 28;

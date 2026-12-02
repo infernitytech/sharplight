@@ -136,7 +136,7 @@ public sealed class FluxSchnellTests
             File.WriteAllBytes(Path.Combine(output, $"flux-schnell-{size}-diffusers.png"), PngCodec.Encode(expected));
         }
 
-        double psnr = Env.Psnr(result.Images[0].Rgb, expected.Rgb);
+        double psnr = Env.Psnr(result.Images[0].Rgb.AsArray(), expected.Rgb.AsArray());
         TestContext.Current.SendDiagnosticMessage($"{source} {size}: PSNR {psnr:F1} dB; load {load:F1} s, first run (compiling) {first:F1} s, second run {second:F1} s");
         // Q8_0 transformer and T5 against the bf16 pipeline: visually the same image, fine texture differs (stable-diffusion.cpp on the
         // same files is 21.7 / 26.3 dB from diffusers at 512 / 1024).
@@ -146,7 +146,7 @@ public sealed class FluxSchnellTests
         if (source == "gguf" && File.Exists(sameWeights))
         {
             // diffusers running the very same files (dequantized GGUF transformer and T5, clip_l.safetensors).
-            double same = Env.Psnr(result.Images[0].Rgb, PlanarImage.FromPlanar(Env.ReadFloats(sameWeights), size, size, 0f, 1f).Rgb);
+            double same = Env.Psnr(result.Images[0].Rgb.AsArray(), PlanarImage.FromPlanar(Env.ReadFloats(sameWeights), size, size, 0f, 1f).Rgb.AsArray());
             TestContext.Current.SendDiagnosticMessage($"gguf {size}: PSNR {same:F1} dB against diffusers on the same weights");
             Assert.True(same > 30, $"gguf {size}: PSNR {same:F1} dB against diffusers on the same weights");
         }

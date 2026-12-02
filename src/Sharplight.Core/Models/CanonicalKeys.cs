@@ -109,6 +109,12 @@ public static class CanonicalKeys
     /// transformers 5 builds spm-only DeBERTa-v2 tokenizers with NFC).
     /// </summary>
     public const string TokenizerUnicodeNormalization = "tokenizer.unicode_normalization";
+    /// <summary>
+    /// Unigram: isolate every punctuation character (ASCII punctuation and Unicode categories P*) as a word of its own before the space
+    /// prefix and segmentation (bool, default false; Hugging Face's <c>Punctuation</c> pre-tokenizer with behavior "isolated", DeBERTa-v2's
+    /// <c>split_by_punct</c>). With <see cref="TokenizerSpacePrefixScheme"/> "first" only a segment's first piece gets the space prefix.
+    /// </summary>
+    public const string TokenizerSplitPunctuation = "tokenizer.split_punctuation";
     /// <summary>Longest input in tokens the model was trained for (int; embedding / reranking models).</summary>
     public const string TokenizerMaxLength = "tokenizer.max_length";
 

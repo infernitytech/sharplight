@@ -22,7 +22,7 @@ internal sealed class ImageAnnotator
         ArgumentNullException.ThrowIfNull(image);
         _width = image.Width;
         _height = image.Height;
-        _rgb = (byte[])image.Rgb.Clone();
+        _rgb = image.Rgb.ToArray();
     }
 
     /// <summary>The color of a class, as 0xRRGGBB (the legend of the page uses the same).</summary>

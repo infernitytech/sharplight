@@ -71,8 +71,10 @@ public static class DiffusionGraphs
 
     /// <summary>
     /// The optional ControlNet-conditioned denoiser graph (component <see cref="ControlNetRole"/>; UNet and FLUX.1 models with a ControlNet): the
-    /// inputs and output of <see cref="Denoise"/> plus <see cref="ControlScale"/> and either <see cref="ControlImage"/> (UNet ControlNets) or
-    /// <see cref="ControlLatent"/> (FLUX ControlNets; the component's config then has <see cref="ControlLatentConfigKey"/> true).
+    /// inputs and output of <see cref="Denoise"/> plus <see cref="ControlScale"/> and either <see cref="ControlImage"/> (UNet and XLabs FLUX
+    /// ControlNets) or <see cref="ControlLatent"/> (other FLUX ControlNets; the component's config then has <see cref="ControlLatentConfigKey"/>
+    /// true), and <see cref="ControlMode"/> for union ControlNets. FLUX ControlNets (config <see cref="ControlNetsConfigKey"/>) take K control
+    /// conditions per run instead of one per batch row: the control inputs' first dimension is K (dimension <see cref="Controls"/>).
     /// </summary>
     public const string DenoiseControl = "denoise_control";
 
@@ -91,8 +93,29 @@ public static class DiffusionGraphs
     /// <summary>Config key of the ControlNet component: true when <see cref="DenoiseControl"/> takes <see cref="ControlLatent"/>.</summary>
     public const string ControlLatentConfigKey = "controlLatent";
 
-    /// <summary>Input of <see cref="DenoiseControl"/>: the scale of the ControlNet's residuals per batch row, f32 [N] (0: no control).</summary>
+    /// <summary>
+    /// Input of <see cref="DenoiseControl"/>: the scale of the ControlNet's residuals per batch row, f32 [N] (0: no control); FLUX ControlNets:
+    /// per control condition, f32 [K].
+    /// </summary>
     public const string ControlScale = "control_scale";
+
+    /// <summary>Input of <see cref="DenoiseControl"/> of union FLUX ControlNets: the control mode per condition, i32 [K] (rows of the mode embedding).</summary>
+    public const string ControlMode = "control_mode";
+
+    /// <summary>
+    /// Config key of the ControlNet component of FLUX ControlNets: how many ControlNets are loaded (roles <c>controlnet</c>, <c>controlnet:2</c>,
+    /// ...); condition k runs ControlNet k, or the only one for every condition. Absent for UNet ControlNets (one condition, per batch row).
+    /// </summary>
+    public const string ControlNetsConfigKey = "controlNets";
+
+    /// <summary>Config key of the ControlNet component of FLUX ControlNets: the control modes of each ControlNet (0 for single-mode ones).</summary>
+    public const string ControlModesConfigKey = "controlModes";
+
+    /// <summary>
+    /// Dimension name (<c>AdapterOptions.Dimensions</c>): control conditions per run of a FLUX <see cref="DenoiseControl"/> (absent or 0: one per
+    /// loaded ControlNet).
+    /// </summary>
+    public const string Controls = "controls";
 
     /// <summary>Input of <see cref="TextEncode"/>: token ids.</summary>
     public const string Tokens = "tokens";
