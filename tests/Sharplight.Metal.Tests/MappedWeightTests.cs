@@ -93,6 +93,28 @@ public sealed unsafe class MappedWeightTests
         Assert.Equal(((nint)(1L << 32), 2 * MiB), runs[other]);
     }
 
+    /// <summary>A wrapped run is one buffer: runs end before the device's largest buffer (#766), and a weight too large for one alone is copied.</summary>
+    [Fact]
+    public void RunsStayWithinTheLargestBuffer()
+    {
+        const long MiB = 1 << 20;
+        long page = Environment.SystemPageSize;
+        var a = Weight("a", 0, 3 * MiB);
+        var b = Weight("b", 3 * MiB, 3 * MiB);
+        var c = Weight("c", 6 * MiB, 3 * MiB);
+        var d = Weight("d", 9 * MiB, 8 * MiB);   // above 8 MiB less two pages: copied
+
+        var runs = MappedWeightRuns.Plan([a, b, c, d], 8 * MiB);
+
+        Assert.Equal([a, b, c], runs.Keys.OrderBy(x => x.Id));
+        nint file = 1 << 30;
+        Assert.Equal((file, 6 * MiB), runs[a]);
+        Assert.Equal(runs[a], runs[b]);
+        Assert.Equal((file + (nint)(6 * MiB), 3 * MiB), runs[c]);
+        Assert.All(runs.Values, r => Assert.True(r.Bytes + (2 * page) <= 8 * MiB));
+        Assert.Single(MappedWeightRuns.Plan([a, b, c, d]).Values.Distinct());
+    }
+
     [Fact]
     public void RepackedWeightsOfAMappedFileAreNotWrapped()
     {

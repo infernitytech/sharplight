@@ -20,6 +20,9 @@ internal sealed class AttachmentViewModel
     /// <summary>True for images.</summary>
     public bool IsImage => Record.Kind is AttachmentKind.Image or AttachmentKind.GeneratedImage;
 
+    /// <summary>True for recordings (sent to the model's chat audio tower).</summary>
+    public bool IsAudio => Record.Kind == AttachmentKind.Audio;
+
     /// <summary>True for documents.</summary>
     public bool IsDocument => Record.Kind == AttachmentKind.Document;
 
@@ -39,8 +42,21 @@ internal sealed class AttachmentViewModel
                 return ByteFormat.Format(Record.Data?.LongLength ?? 0);
             }
 
+            if (IsAudio)
+            {
+                return Record.DurationSeconds is { } seconds ? FormatDuration(seconds) : ByteFormat.Format(Record.Data?.LongLength ?? 0);
+            }
+
             var tokens = $"{ByteFormat.Count(EstimatedTokens)} tokens";
             return Record.Truncated ? tokens + " · truncated" : tokens;
         }
+    }
+
+    /// <summary>A recording's length as <c>m:ss</c> (<c>0:07</c>, <c>12:30</c>).</summary>
+    internal static string FormatDuration(double seconds)
+    {
+        var time = TimeSpan.FromSeconds(Math.Max(0, Math.Round(seconds)));
+        return time.TotalHours >= 1 ? time.ToString(@"h\:mm\:ss", System.Globalization.CultureInfo.InvariantCulture)
+            : $"{(int)time.TotalMinutes}:{time.Seconds:00}";
     }
 }

@@ -28,6 +28,9 @@ internal sealed partial class VariantViewModel : ObservableObject
     /// <summary>Includes a vision projector.</summary>
     public bool HasProjector => Info.HasProjector;
 
+    /// <summary>Includes a chat audio tower (MiniCPM-o's audio GGUF).</summary>
+    public bool HasAudioTower => Info.HasAudioTower;
+
     /// <summary>Pulled when no tag is given.</summary>
     public bool Recommended => Info.Recommended;
 

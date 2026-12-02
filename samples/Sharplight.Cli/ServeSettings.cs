@@ -44,6 +44,7 @@ namespace Sharplight.Cli;
 /// <param name="Workers">Segment workers that run the later pipeline stages of the positional models on other machines; null or empty: none.</param>
 /// <param name="MicroBatches">Decode micro-batches (scheduler lanes) of chat models; null: the default (0, automatic).</param>
 /// <param name="RestartExitCode">Exit with this code once a device loss needs a process restart (#744); null defers to the config file.</param>
+/// <param name="AudioTowerPath">Chat audio tower file (the <c>audio</c> auxiliary) of the positional models, or null.</param>
 internal sealed record ServeSettings(
     IReadOnlyList<string> PositionalModels,
     string? PositionalModelName,
@@ -82,4 +83,5 @@ internal sealed record ServeSettings(
     int? KvStateSnapshots = null,
     IReadOnlyList<string>? Workers = null,
     int? MicroBatches = null,
-    int? RestartExitCode = null);
+    int? RestartExitCode = null,
+    string? AudioTowerPath = null);

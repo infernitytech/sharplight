@@ -405,4 +405,44 @@ public sealed class FusionTests
         }
         Diff.Check("Fusion.shared-cache", tg.B.Build(), steps, atol: 3e-4, rtol: 2e-3, maxTokens: 8, ctx: ctx, what: $"{cacheType} D={D}");
     }
+
+    /// <summary>
+    /// A layer that writes its key cache before it computes its values and queries (Moonshine's decoder: k, v, then q; partial GPT-J
+    /// rope). Regression (#981): CUDA's rope_qkv launch ran at the key write's place and read the value and query rows before they existed.
+    /// </summary>
+    [Theory]
+    [InlineData("f32", 36, 32)]
+    [InlineData("f16", 64, 64)]
+    public void KeysWrittenBeforeValuesAndQueries(string cacheType, int D, int rot)
+    {
+        Gpu.Require();
+        int H = 4;
+        int K = H * D;
+        int ctx = 32;
+        var tg = new TG();
+        var T = TG.T;
+        var x = tg.InF("x", T, K);
+        var pos = tg.In("pos", DataType.I32, T, 1);
+        var rope = Attributes.From(("dims", rot), ("base", 10000f), ("style", "gptj"));
+        var ct = DataType.Get(cacheType);
+        var kc = tg.State("kc", ct, StateKind.KeyCache, Dim.Sym("ctx"), H, D);
+        var vc = tg.State("vc", ct, StateKind.ValueCache, Dim.Sym("ctx"), H, D);
+        var h = tg.B.Mul(x, x);
+        Value Heads(string name) => tg.B.Reshape(tg.B.MatMul(h, tg.RandW(name, DataType.F32, 0.1f, K, K)), 0, H, D);
+        tg.B.CacheWrite(kc, tg.B.Emit1("Rope", [Heads("wk"), pos], rope));
+        tg.B.CacheWrite(vc, Heads("wv"));
+        var q = tg.B.Emit1("Rope", [Heads("wq"), pos], rope);
+        tg.B.Output("o", tg.B.CachedAttention(q, kc, vc, 1f / MathF.Sqrt(D)));
+        int[] chunks = [5, 1, 3, 1];
+        int past = 0;
+        var steps = new List<Step>();
+        foreach (var (c, i) in chunks.Select((c, i) => (c, i)))
+        {
+            var p = Enumerable.Range(0, c).Select(j => past + j).ToArray();
+            steps.Add(new Step(c, past, (x, Rnd.F(c * K, 10 + i)), (pos, p)));
+            past += c;
+        }
+
+        Diff.Check("Fusion.keys-first", tg.B.Build(), steps, atol: 3e-4, rtol: 2e-3, maxTokens: 8, ctx: ctx, what: $"{cacheType} D={D} rot={rot}");
+    }
 }

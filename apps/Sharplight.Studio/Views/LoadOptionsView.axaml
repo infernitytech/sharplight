@@ -246,6 +246,11 @@
           <TextBlock Classes="caption" TextWrapping="Wrap"
                      Text="Optional: a ControlNet for this model (SD 1.x / 2.x / XL or FLUX.1) steers the pictures by a control image (edges, depth, pose) chosen on the Image page." />
         </StackPanel>
+        <StackPanel Spacing="2" IsVisible="{Binding HasAudioTower}">
+          <TextBlock Classes="label" Text="Audio tower" />
+          <TextBlock Classes="caption" TextWrapping="Wrap" Text="{Binding AudioTowerPath}" />
+          <TextBlock Classes="caption" TextWrapping="Wrap" Text="Loaded with the model, so recordings (WAV) can be attached in the chat." />
+        </StackPanel>
         <StackPanel Spacing="4" IsVisible="{Binding NeedsVocoder}">
           <TextBlock Classes="label" Text="Vocoder (codec decoder file)" />
           <DockPanel>
