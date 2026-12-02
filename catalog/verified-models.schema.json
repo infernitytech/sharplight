@@ -90,6 +90,7 @@
               "text-classification",
               "zero-shot-classification",
               "token-classification",
+              "entity-extraction",
               "3d-generation",
               "multi-vector-embedding"
             ]
@@ -318,7 +319,9 @@
                     "image-encoder",
                     "tiny-vae",
                     "controlnet",
-                    "text-recognizer"
+                    "text-recognizer",
+                    "audio",
+                    "text-line-orientation"
                   ]
                 },
                 "additionalRoles": {

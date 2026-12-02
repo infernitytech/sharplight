@@ -29,12 +29,62 @@ internal sealed class SafetensorsCheckpoint : IDisposable
     /// <exception cref="InvalidDataException">A tensor name appears in more than one shard.</exception>
     /// <param name="directory">The checkpoint directory.</param>
     /// <param name="torch">Unpickler settings for <c>pytorch_model*.bin</c> shards, or <see langword="null"/> for the defaults.</param>
-    public static SafetensorsCheckpoint Open(string directory, TorchCheckpointOptions? torch = null)
+    public static SafetensorsCheckpoint Open(string directory, TorchCheckpointOptions? torch = null) => Open(directory, DiscoverShards(directory), torch);
+
+    /// <summary>
+    /// Opens the shards of Mistral's native export in <paramref name="directory"/> (<c>consolidated*.safetensors</c>) that hold tensors
+    /// <paramref name="wanted"/> selects: with <c>consolidated.safetensors.index.json</c> only the shards it lists for them (the other shards may be absent:
+    /// Mistral Large 4 keeps its DSpark drafter in the last shard alone), else every <c>consolidated*.safetensors</c> file.
+    /// </summary>
+    /// <exception cref="FileNotFoundException">No shard exists, or the index lists a missing shard for a selected tensor.</exception>
+    /// <param name="directory">The checkpoint directory.</param>
+    /// <param name="wanted">Selects tensor names by the index.</param>
+    public static SafetensorsCheckpoint OpenConsolidated(string directory, Func<string, bool> wanted)
+    {
+        string index = Path.Combine(directory, ConsolidatedIndex);
+        List<string> shards;
+        if (File.Exists(index))
+        {
+            using var doc = JsonDocument.Parse(File.ReadAllBytes(index));
+            var names = new SortedSet<string>(StringComparer.Ordinal);
+            if (doc.RootElement.TryGetProperty("weight_map", out var weightMap))
+            {
+                foreach (var entry in weightMap.EnumerateObject())
+                {
+                    if (wanted(entry.Name) && entry.Value.GetString() is { } shardName && Path.GetFileName(shardName) == shardName)
+                    {
+                        names.Add(shardName);
+                    }
+                }
+            }
+
+            shards = [.. names.Select(shardName =>
+            {
+                var full = Path.Combine(directory, shardName);
+                return File.Exists(full) ? full : throw new FileNotFoundException($"Shard '{shardName}' listed in {ConsolidatedIndex} is missing.", full);
+            })];
+        }
+        else
+        {
+            shards = [.. Directory.EnumerateFiles(directory, "consolidated*.safetensors").OrderBy(p => p, StringComparer.Ordinal)];
+        }
+
+        return Open(directory, shards, null);
+    }
+
+    /// <summary>Whether <paramref name="directory"/> holds shards of Mistral's native export (<c>consolidated*.safetensors</c>).</summary>
+    public static bool HasConsolidated(string directory) => Directory.EnumerateFiles(directory, "consolidated*.safetensors").Any();
+
+    private const string ConsolidatedIndex = "consolidated.safetensors.index.json";
+
+    private static bool IsConsolidated(string path) => Path.GetFileName(path).StartsWith("consolidated", StringComparison.Ordinal);
+
+    private static SafetensorsCheckpoint Open(string directory, IEnumerable<string> shards, TorchCheckpointOptions? torch)
     {
         var checkpoint = new SafetensorsCheckpoint();
         try
         {
-            foreach (var shard in DiscoverShards(directory))
+            foreach (var shard in shards)
             {
                 var file = shard.EndsWith(".safetensors", StringComparison.OrdinalIgnoreCase) ? SafetensorsFile.Open(shard) : SafetensorsFile.OpenTorch(shard, torch);
                 checkpoint._files.Add(file);
@@ -123,7 +173,15 @@ internal sealed class SafetensorsCheckpoint : IDisposable
 
         var all = Directory.EnumerateFiles(dir, "*.safetensors").Where(p => !s_sideFiles.Contains(Path.GetFileName(p)))
             .OrderBy(p => p, StringComparer.Ordinal).ToList();
-        string? index = Directory.EnumerateFiles(dir, "*.safetensors.index.json").OrderBy(p => p, StringComparer.Ordinal).FirstOrDefault();
+        // Mistral repositories ship the checkpoint twice: in transformers' names and as consolidated*.safetensors in Mistral's native names (with
+        // their own index, which sorts first); the transformers form is the checkpoint here.
+        if (all.Any(p => !IsConsolidated(p)))
+        {
+            all.RemoveAll(IsConsolidated);
+        }
+
+        string? index = Directory.EnumerateFiles(dir, "*.safetensors.index.json").OrderBy(p => p, StringComparer.Ordinal)
+            .OrderBy(p => Path.GetFileName(p) == ConsolidatedIndex && all.Any(s => !IsConsolidated(s)) ? 1 : 0).FirstOrDefault();
         if (index == null)
         {
             return WithoutVariants(all);

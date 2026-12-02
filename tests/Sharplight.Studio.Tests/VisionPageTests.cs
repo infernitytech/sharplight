@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Sharplight.Imaging;
 using Sharplight.Models;
+using Sharplight.Studio.Models;
 using Sharplight.Studio.Tests.Fakes;
 using Sharplight.Studio.ViewModels.Inference.Parameters;
 using Sharplight.Studio.ViewModels.Vision;
@@ -393,6 +394,66 @@ public sealed class VisionPageTests
         await page.CopyCommand.ExecuteAsync(null);
         Assert.Equal("Hello Sharplight", services.Platform.Copied[^1]);
         Assert.Contains("Hello Sharplight", page.History.Items[0].Summary, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Ocr_ListsChatModelsThatReadText_WithTheirTasks()
+    {
+        using var services = new TestServices();
+        services.Runtime.Add(new FakeModel("chat", ModelCapabilities.Chat | ModelCapabilities.Vision));
+        var fake = new FakeVision { Tasks = ["text", "formula", "table"] };
+        var ocr = new FakeModel("glm-ocr", ModelCapabilities.Chat | ModelCapabilities.Vision | ModelCapabilities.TextRecognition)
+        {
+            RecognitionTasks = ["text", "formula", "table"],
+        };
+        ocr.Clients[typeof(ITextRecognizer)] = fake;
+        services.Runtime.Add(ocr);
+        var page = await OpenAsync(services);
+
+        // The chat model that reads text is offered (its kind stays text generation), the plain chat model is not.
+        Assert.Equal(["glm-ocr"], page.Picker.Models.Select(option => option.Id));
+        Assert.Equal((VisionMode.Ocr, "Read text"), (page.Mode, page.RunText));
+        Assert.True(Visible(page, "ocrtask"));
+        var task = page.Panel.Parameters.OfType<ChoiceParameterViewModel>().Single(parameter => parameter.Key == "ocrtask");
+        Assert.Equal(["", "text", "formula", "table"], task.Choices.Select(choice => choice.Value));
+        Assert.Equal(["Default (Text)", "Text", "Formula", "Table"], task.Choices.Select(choice => choice.Label));
+
+        await RunAsync(page);
+        Assert.Null(((TextRecognitionOptions)fake.Options[0]!).Task);
+        task.Deserialize("formula");
+        await RunAsync(page);
+        Assert.Equal("formula", ((TextRecognitionOptions)fake.Options[1]!).Task);
+        Assert.Equal("Hello Sharplight", page.ResultText);
+    }
+
+    [Fact]
+    public async Task Ocr_TaskChoice_FollowsTheTasksTheRecognizerTells()
+    {
+        using var services = new TestServices();
+        // A sleeping model whose tasks are not known before it loads: the recognizer of the first run tells them.
+        var fake = new FakeVision { Tasks = ["text", "format"] };
+        var ocr = new FakeModel("got-ocr", ModelCapabilities.Chat | ModelCapabilities.Vision | ModelCapabilities.TextRecognition);
+        ocr.Clients[typeof(ITextRecognizer)] = fake;
+        services.Runtime.Add(ocr);
+        var page = await OpenAsync(services);
+        Assert.Equal(VisionMode.Ocr, page.Mode);
+        Assert.False(Visible(page, "ocrtask"));
+
+        await RunAsync(page);
+        Assert.True(Visible(page, "ocrtask"));
+        var task = page.Panel.Parameters.OfType<ChoiceParameterViewModel>().Single(parameter => parameter.Key == "ocrtask");
+        Assert.Equal(["", "text", "format"], task.Choices.Select(choice => choice.Value));
+    }
+
+    [Fact]
+    public async Task Ocr_TaskChoice_IsHiddenForRecognizersWithoutTasks()
+    {
+        using var services = new TestServices();
+        Vision(services, ModelKinds.Ocr, typeof(ITextRecognizer), out _);
+        var page = await OpenAsync(services);
+        await RunAsync(page);
+        Assert.False(Visible(page, "ocrtask"));
+        Assert.True(Visible(page, "maxtokens"));
     }
 
     [Fact]

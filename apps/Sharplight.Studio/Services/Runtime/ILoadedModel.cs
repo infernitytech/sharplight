@@ -33,6 +33,12 @@ internal interface ILoadedModel
     /// <summary>What it can do (vision only when the engine runs its vision tower); refined once it loaded.</summary>
     public ModelCapabilities Capabilities { get; }
 
+    /// <summary>
+    /// The tasks of a model that reads text from images on request (<see cref="ModelCapabilities.TextRecognition"/>: GLM-OCR's text / formula / table,
+    /// GOT-OCR's text / format), the default first; empty when it has none or they are not known before it loaded.
+    /// </summary>
+    public IReadOnlyList<string> RecognitionTasks => [];
+
     /// <summary>Context length per sequence in tokens.</summary>
     public int ContextLength { get; }
 
@@ -68,7 +74,8 @@ internal interface ILoadedModel
 
     /// <summary>
     /// Leases the model's task client (<see cref="Sharplight.Speech.ISpeechRecognizer"/> for speech recognition, ...), loading the model
-    /// first when it sleeps. Text generation has no task client here (chats use <see cref="StreamChatAsync"/>).
+    /// first when it sleeps. Chats use <see cref="StreamChatAsync"/>; a text-generation model serves only <see cref="Sharplight.Vision.ITextRecognizer"/>,
+    /// and only when it reads text from images (<see cref="ModelCapabilities.TextRecognition"/>).
     /// </summary>
     /// <typeparam name="TClient">The client interface of the model's kind.</typeparam>
     /// <param name="cancellationToken">Cancels waiting for the load.</param>

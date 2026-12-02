@@ -1,0 +1,65 @@
+#include <metal_stdlib>
+#include <metal_tensor>
+#include <MetalPerformancePrimitives/MetalPerformancePrimitives.h>
+using namespace metal;
+using namespace mpp::tensor_ops;
+// BM tokens x BN rows per threadgroup, BK per step, SG simdgroups, CARRY: accumulators in a thread array between steps
+typedef matmul2d<matmul2d_descriptor(BM, BN, BK, false, true, RELAX, matmul2d_descriptor::mode::multiply_accumulate), execution_simdgroups<SG>> MM;
+typedef tensor<threadgroup half, dextents<int32_t,2>, tensor_inline> TT;
+
+#if CARRY
+template <typename A>
+static inline void mma_step(threadgroup half* sA, threadgroup half* sB, thread A& acc) {
+  MM mm;
+  auto tA = TT(sA, dextents<int32_t,2>(BK, BM));
+  auto tB = TT(sB, dextents<int32_t,2>(BK, BN));
+  auto cT = mm.get_destination_cooperative_tensor<decltype(tA), decltype(tB), float>();
+  for (int i = 0; i < CAP; i++) cT[i] = acc[i];
+  mm.run(tA, tB, cT);
+  for (int i = 0; i < CAP; i++) acc[i] = cT[i];
+}
+#endif
+
+kernel void g(device const float* x [[buffer(0)]], device const half* w [[buffer(1)]], device float* y [[buffer(2)]], constant int4& d [[buffer(3)]],
+   threadgroup half* sh [[threadgroup(0)]], uint3 gid [[threadgroup_position_in_grid]], ushort tid [[thread_index_in_threadgroup]]) {
+  const int T = d.x, N = d.y, K = d.z;
+  const int NT = SG * 32;
+  threadgroup half* sA = sh;
+  threadgroup half* sB = sh + BM * BK;
+  int n0 = gid.x * BN, t0 = gid.y * BM;
+  MM mm;
+  auto tA = TT(sA, dextents<int32_t,2>(BK, BM));
+  auto tB = TT(sB, dextents<int32_t,2>(BK, BN));
+#if CARRY
+  float acc[CAP];
+  for (int i = 0; i < CAP; i++) acc[i] = 0;
+#else
+  auto cT = mm.get_destination_cooperative_tensor<decltype(tA), decltype(tB), float>();
+  for (int i = 0; i < cT.get_capacity(); i++) cT[i] = 0;
+#endif
+  for (int k0 = 0; k0 < K; k0 += BK) {
+    for (int e = tid; e < BM * BK / 4; e += NT) {
+      int r = e / (BK / 4), q = e % (BK / 4);
+      float4 v = t0 + r < T ? *(device const float4*)(x + (long)(t0 + r) * K + k0 + q * 4) : float4(0);
+      *(threadgroup half4*)(sA + r * BK + q * 4) = half4(v);
+    }
+    for (int e = tid; e < BN * BK / 8; e += NT) {
+      int r = e / (BK / 8), q = e % (BK / 8);
+      uint4 v = n0 + r < N ? *(device const uint4*)(w + (long)(n0 + r) * K + k0 + q * 8) : uint4(0);
+      *(threadgroup uint4*)(sB + r * BK + q * 8) = v;
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+#if CARRY
+    mma_step(sA, sB, acc);
+#else
+    mm.run(tA, tB, cT);
+#endif
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+  }
+  auto tD = tensor(y + (long)t0 * N + n0, dextents<int32_t,2>(min(BN, N - n0), min(BM, T - t0)), array<int,2>({1, N}));
+#if CARRY
+  auto cT = mm.get_destination_cooperative_tensor<decltype(tA), decltype(tB), float>();
+  for (int i = 0; i < CAP; i++) cT[i] = acc[i];
+#endif
+  cT.store(tD);
+}

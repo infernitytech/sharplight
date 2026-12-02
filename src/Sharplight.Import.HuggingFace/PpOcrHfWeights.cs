@@ -38,6 +38,14 @@ internal sealed class PpOcrHfWeights(IReadOnlyDictionary<string, SafetensorsTens
         _consumed.Add(name);
     }
 
+    /// <summary>A tensor under a new name, as F32, multiplied by <paramref name="factor"/>.</summary>
+    public void Scaled(string name, string canonical, float factor)
+    {
+        var shape = tensors[name].ToWeightInfo().Shape;
+        Use(name);
+        _collector.Add(WeightInfo.Derived(canonical, DataType.F32, shape, () => HfTransforms.EncodeF32([.. Decode(name).Select(v => v * factor)])));
+    }
+
     /// <summary>A convolution (<c>{conv}.weight</c>, optional <c>{conv}.bias</c>) with its batch norm folded in, as <c>{canonical}.weight</c> / <c>.bias</c>.</summary>
     public void FoldConv(string conv, string norm, string canonical, bool reverseInputChannels = false)
     {
@@ -461,6 +469,44 @@ internal sealed class PpOcrHfWeights(IReadOnlyDictionary<string, SafetensorsTens
             ["std"] = new JsonArray([.. Values("image_std", std).Select(v => (JsonNode?)JsonValue.Create(v))]),
         };
         return json.ToJsonString();
+    }
+
+    /// <summary>
+    /// A text-line orientation classifier beside a detector folder (#806): a sibling folder whose name contains <c>textline_ori</c> (in a Hugging Face cache a
+    /// snapshot of such a repository), PP-LCNet_x1_0 before x0_25.
+    /// </summary>
+    public static string? OrientationClassifier(string directory)
+    {
+        var full = Path.GetFullPath(directory).TrimEnd(Path.DirectorySeparatorChar);
+        var parent = Path.GetDirectoryName(full);
+        // In a Hugging Face cache (hub/models--org--name/snapshots/hash) the siblings are the hub's repository folders.
+        if (Path.GetFileName(Path.GetDirectoryName(full) ?? "") == "snapshots")
+        {
+            parent = Path.GetDirectoryName(Path.GetDirectoryName(Path.GetDirectoryName(full)));
+        }
+
+        if (parent is null || !Directory.Exists(parent))
+        {
+            return null;
+        }
+
+        foreach (var candidate in Directory.EnumerateDirectories(parent).Where(d => Path.GetFileName(d).Contains("textline_ori", StringComparison.OrdinalIgnoreCase))
+                     .Where(d => !Path.GetFileName(d).EndsWith("_onnx", StringComparison.OrdinalIgnoreCase)).OrderDescending(StringComparer.Ordinal))
+        {
+            if (File.Exists(Path.Combine(candidate, "config.json")))
+            {
+                return candidate;
+            }
+
+            string snapshots = Path.Combine(candidate, "snapshots");
+            if (Directory.Exists(snapshots)
+                && Directory.EnumerateDirectories(snapshots).Order(StringComparer.Ordinal).FirstOrDefault(d => File.Exists(Path.Combine(d, "config.json"))) is { } snapshot)
+            {
+                return snapshot;
+            }
+        }
+
+        return null;
     }
 
     /// <summary>
