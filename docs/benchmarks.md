@@ -25747,7 +25747,7 @@ by rounding (their K splits differ): logits RMS difference 0.008 after the promp
 Even without a decode function the driver-staged tiles lose 1.35x here, so neither form helps the expert GEMM on this driver.
 The Vulkan FP8 GEMM (§113.1) was not touched. A workgroup-scope E4M3 product was not measured, but the f16 one stays below the shipped
 FP8 kernel's 196 TFLOPS, which makes it a weak candidate.
-(Measured since in §306: 182-199 TFLOPS block-scaled, against the shipped kernel's 333-343. Not kept.)
+(Measured since in §306: 178-199 TFLOPS block-scaled, against the shipped kernel's 333-343. Not kept.)
 
 ### 209.6 Tests
 
@@ -32581,7 +32581,7 @@ Decode is unchanged (matvecs). Two runs of each 512 row agree within 0.3 %.
   and split-K, the profile cases, `TensorOpsNeedMetal4AndAFamilyWithMatrixUnits`); `SHARPLIGHT_TEST_PROVIDER=metal` Sharplight.Vulkan.Tests
   `MatMulTests`, `QuantFormatTests`, `DualGemmTests`, `RowInvarianceTests`, `FusionTests`, `SplitKVariantTests` 1083 / 0 / 1.
 
-## 306. Vulkan FP8 prefill GEMM on workgroup-scope E4M3 cooperative matrices (#431, leftover of #8 / #202): measured, not kept — 182-199 TFLOPS against the shipped gemm_fp8's 333-343 (RTX PRO 6000 Blackwell Max-Q, Vulkan, driver 610.57) (2026-12-02)
+## 306. Vulkan FP8 prefill GEMM on workgroup-scope E4M3 cooperative matrices (#431, leftover of #8 / #202): measured, not kept — 178-199 TFLOPS against the shipped gemm_fp8's 333-343 (RTX PRO 6000 Blackwell Max-Q, Vulkan, driver 610.57) (2026-12-02)
 
 The last untested FP8 idea of §113.1 / §209.5: the gemm_fp8 product on VK_NV_cooperative_matrix2 matrices, tiles staged by the driver
 through tensor layouts, with the per-block scaling on the accumulator.
