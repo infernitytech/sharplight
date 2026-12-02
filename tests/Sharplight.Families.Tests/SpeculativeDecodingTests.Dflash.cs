@@ -28,6 +28,10 @@ public partial class SpeculativeDecodingTests
     [InlineData("tiny-random-dspark-anchor-f32.gguf", true)]
     [InlineData("tiny-random-dspark-mistral4-f32.gguf", false)]
     [InlineData("tiny-random-dspark-mistral4-f32.gguf", true)]
+    [InlineData("tiny-random-dspark-dsv4-f32.gguf", false)]
+    [InlineData("tiny-random-dspark-dsv4-f32.gguf", true)]
+    [InlineData("tiny-random-dspark-dsv41-f32.gguf", false)]
+    [InlineData("tiny-random-dspark-dsv41-f32.gguf", true)]
     public async Task DflashDrafter_GreedyOutput_Matches_NonSpeculativeDecoding(string drafterFile, bool vulkan)
     {
         var (target, drafter) = DflashPaths(drafterFile);
@@ -59,6 +63,11 @@ public partial class SpeculativeDecodingTests
     [InlineData("tiny-random-dspark-anchor-f32.gguf", true, 0.5f)]
     [InlineData("tiny-random-dspark-mistral4-f32.gguf", false, 0f)]
     [InlineData("tiny-random-dspark-mistral4-f32.gguf", true, 0f)]
+    [InlineData("tiny-random-dspark-dsv4-f32.gguf", false, 0f)]
+    [InlineData("tiny-random-dspark-dsv4-f32.gguf", true, 0f)]
+    [InlineData("tiny-random-dspark-dsv41-f32.gguf", false, 0f)]
+    [InlineData("tiny-random-dspark-dsv41-f32.gguf", true, 0f)]
+    [InlineData("tiny-random-dspark-dsv41-f32.gguf", false, 0.5f)]
     public async Task DflashDrafter_Proposes_ReferenceDrafts(string drafterFile, bool vulkan, float minConfidence)
     {
         var (target, drafter) = DflashPaths(drafterFile);

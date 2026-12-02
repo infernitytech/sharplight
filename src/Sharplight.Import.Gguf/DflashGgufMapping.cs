@@ -1,5 +1,6 @@
 using Sharplight.Architectures;
 using Sharplight.Models;
+using Sharplight.Tensors;
 
 namespace Sharplight.Import.Gguf;
 
@@ -13,8 +14,11 @@ namespace Sharplight.Import.Gguf;
 /// <c>mask_embd</c>; Inkling 2's DSpark, #512), with or without <c>sample_from_anchor</c> (missing: true, as llama.cpp), a confidence head
 /// (<c>conf_proj</c>) and a reduced draft vocabulary (<c>d2t</c>; #558). Mistral Large 4's DSpark backbone (<c>attention.kv_lora_rank</c>, #740:
 /// dense stages with multi-head latent attention, <c>attn_kv_a_mqa</c> / <c>attn_kv_a_norm</c> / <c>attn_k_b</c> / <c>attn_v_b</c>, interleaved rope
-/// with YaRN, one sliding window that llama.cpp widens by one for the block's anchor) is mapped too. The LiLiCorr correction head and DSpark's
-/// DeepSeek-V4 / V4.1 backbone (<c>hyper_connection.count</c>) are rejected by <see cref="Validate"/>.
+/// with YaRN, one sliding window that llama.cpp widens by one for the block's anchor) is mapped too, and so is DSpark's DeepSeek-V4 / V4.1
+/// backbone (<c>hyper_connection.count</c>, #813, llama.cpp <c>graph_dsv4</c> / <c>graph_dsv41</c>: hyper-connection streams, DeepSeek-V4
+/// attention at compression ratio 0 with one K = V row per position, routed experts with a shared expert and clamped SwiGLU; V4.1's
+/// <c>hyper_connection.single_pass</c> streams and a window widened by one, V4's learned final collapse <c>output_hc_*</c> and per-head query
+/// norm). The LiLiCorr correction head is rejected by <see cref="Validate"/>.
 /// The mask token is the tokenizer's <c>tokenizer.ggml.mask_token_id</c>; drafters without an LM head or token embedding use the target's.
 /// </summary>
 internal sealed class DflashGgufMapping : IGgufArchitectureMapping
@@ -36,9 +40,12 @@ internal sealed class DflashGgufMapping : IGgufArchitectureMapping
             yield return "The LiLiCorr correction head of this DFlash drafter is not supported (only plain DFlash and DFlash2 drafters run).";
         }
 
-        if (g.Has("hyper_connection.count"))
+        if (IsHyperConnected(g))
         {
-            yield return "DSpark drafters with DeepSeek-V4 / V4.1 stages (hyper-connections) are not supported.";
+            foreach (var problem in ValidateHyperConnected(g))
+            {
+                yield return problem;
+            }
         }
 
         bool latent = IsLatent(g);
@@ -94,7 +101,11 @@ internal sealed class DflashGgufMapping : IGgufArchitectureMapping
             yield return "A DFlash2 selector over a reduced draft vocabulary (d2t) is not supported.";
         }
 
-        if (latent ? g.Tensor("blk.0.attn_kv_a_mqa.weight") is null || g.Tensor("blk.0.attn_k_b.weight") is null : g.Tensor("blk.0.attn_v.weight") is null)
+        if (IsHyperConnected(g))
+        {
+            // checked above
+        }
+        else if (latent ? g.Tensor("blk.0.attn_kv_a_mqa.weight") is null || g.Tensor("blk.0.attn_k_b.weight") is null : g.Tensor("blk.0.attn_v.weight") is null)
         {
             yield return latent ? "The latent-attention DFlash drafter has no attn_kv_a_mqa / attn_k_b (unsplit attn_kv_b is not supported)."
                 : "DFlash drafters whose values share the key projection (no attn_v) are not supported.";
@@ -105,6 +116,58 @@ internal sealed class DflashGgufMapping : IGgufArchitectureMapping
             yield return $"DFlash hidden activation '{act}' is not supported.";
         }
     }
+
+    // llama.cpp load_hparams_dsv4 / load_tensors_layers_dsv4: sqrt-softplus routing, only uncompressed (ratio 0) attention, four streams.
+    private static IEnumerable<string> ValidateHyperConnected(GgufMetadataView g)
+    {
+        int layers = g.Int("block_count");
+        if (g.Int("expert_gating_func", 0) != GatingSqrtSoftplus)
+        {
+            yield return "The DeepSeek-V4 DSpark drafter's experts are not routed by sqrt-softplus (expert_gating_func 4).";
+        }
+
+        if (g.Has("attention.compress_ratios") && GgufMappingHelpers.PerLayer(g, "attention.compress_ratios", layers).Any(r => r != 0))
+        {
+            yield return "DeepSeek-V4 DSpark stages with compressed attention (compress_ratios ≠ 0) are not supported.";
+        }
+
+        if (g.Int("attention.sliding_window", 0) <= 0 || g.Int("attention.output_group_count", 0) <= 0)
+        {
+            yield return "The DeepSeek-V4 DSpark drafter names no sliding_window / output_group_count.";
+        }
+
+        if (g.Int("hyper_connection.count") != 4)
+        {
+            yield return "DeepSeek-V4 DSpark stages need four hyper-connection streams (llama.cpp asserts hc_mult 4).";
+        }
+
+        if (g.Tensor("markov_w1.weight") is null || g.Tensor("joint_proj.weight") is not null)
+        {
+            yield return "The DeepSeek-V4 DSpark drafter needs the plain DSpark Markov head (markov_w1 / markov_w2, no joint_proj).";
+        }
+
+        foreach (var tensor in s_hyperConnectedRequired)
+        {
+            if (g.Tensor("blk.0." + tensor) is null)
+            {
+                yield return $"The DeepSeek-V4 DSpark drafter has no blk.0.{tensor}.";
+            }
+        }
+
+        if (!g.Bool("hyper_connection.single_pass", false) && g.Tensor("output_hc_fn.weight") is null)
+        {
+            yield return "The DeepSeek-V4 DSpark drafter has no output_hc_fn (the final stream collapse).";
+        }
+    }
+
+    private const int GatingSqrtSoftplus = 4;
+
+    private static readonly string[] s_hyperConnectedRequired =
+    [
+        "attn_q_a.weight", "attn_q_a_norm.weight", "attn_q_b.weight", "attn_kv.weight", "attn_kv_a_norm.weight", "attn_sinks.weight",
+        "attn_output_a.weight", "attn_output_b.weight", "hc_attn_fn.weight", "hc_ffn_fn.weight", "ffn_gate_inp.weight", "ffn_gate_exps.weight",
+        "ffn_up_exps.weight", "ffn_down_exps.weight",
+    ];
 
     /// <inheritdoc/>
     public IReadOnlyDictionary<string, object> MapHyperParameters(GgufMetadataView g)
@@ -154,6 +217,17 @@ internal sealed class DflashGgufMapping : IGgufArchitectureMapping
             window += 1;
         }
 
+        if (IsHyperConnected(g))
+        {
+            AddHyperConnected(md, a, g, layers);
+            // llama.cpp load_hparams_dsv4: V4.1 widens the window by one (block-uniform mask of the anchor), V4 keeps n_swa (per-row windows
+            // there; here every block row sees the anchor's window, see DflashDraftHead).
+            if (g.Bool("hyper_connection.single_pass", false))
+            {
+                window += 1;
+            }
+        }
+
         if (window > 0)
         {
             // llama.cpp: sliding_window_pattern[il] = true for sliding layers (every layer when the file has no pattern).
@@ -187,9 +261,44 @@ internal sealed class DflashGgufMapping : IGgufArchitectureMapping
             }
         }
 
-        DecoderGgufMapping.AddRopeScaling(md, a, g);
+        if (!IsHyperConnected(g))
+        {
+            // DeepSeek-V4 DSpark stages rotate at the plain base (llama.cpp drops the file's YaRN for them).
+            DecoderGgufMapping.AddRopeScaling(md, a, g);
+        }
+
         GgufMappingHelpers.AddContextLength(md, a, g);
         return md;
+    }
+
+    /// <summary>DSpark's DeepSeek-V4 / V4.1 backbone (llama.cpp <c>BACKBONE_DSV4</c>): hyper-connection streams.</summary>
+    private static bool IsHyperConnected(GgufMetadataView g) => g.Int("hyper_connection.count", 0) > 0;
+
+    // The DeepSeek-V4 stage keys (as DeepSeek4GgufMapping's): one K = V head, interleaved rope on the head's tail, grouped output, MoE.
+    private static void AddHyperConnected(Dictionary<string, object> md, string a, GgufMetadataView g, int layers)
+    {
+        bool singlePass = g.Bool("hyper_connection.single_pass", false);
+        md[a + "kv_head_count"] = 1;
+        md[a + "rope.style"] = "gptj";
+        md[a + "attention.output_groups"] = g.Int("attention.output_group_count");
+        md[a + "attention.query_norm"] = !singlePass;
+        md[a + "hyper_connections.streams"] = g.Int("hyper_connection.count");
+        md[a + "hyper_connections.eps"] = g.Float("hyper_connection.epsilon", 1e-6f);
+        md[a + "hyper_connections.magnitude"] = 2f;
+        md[a + "hyper_connections.post_offset"] = 0f;
+        md[a + "hyper_connections.sinkhorn_iterations"] = g.Int("hyper_connection.sinkhorn_iterations", 20);
+        md[a + "hyper_connections.lagged_collapse"] = singlePass;
+        md[a + "moe.expert_count"] = g.Int("expert_count");
+        md[a + "moe.expert_used_count"] = g.Int("expert_used_count");
+        md[a + "moe.router_activation"] = "sqrt_softplus";
+        md[a + "moe.normalize_weights"] = g.Bool("expert_weights_norm", false) && g.Int("expert_used_count") > 1;
+        md[a + "moe.weights_scale"] = g.Float("expert_weights_scale", 1f);
+        if (g.Has("swiglu_clamp_exp"))
+        {
+            md[a + "moe.swiglu_clamp"] = GgufMappingHelpers.PerLayerFloat(g, "swiglu_clamp_exp", layers);
+            md[a + "mlp.swiglu_clamp"] = GgufMappingHelpers.PerLayerFloat(g, g.Has("swiglu_clamp_shexp") ? "swiglu_clamp_shexp" : "swiglu_clamp_exp", layers);
+            md[a + "moe.swiglu_clamp_input"] = true;
+        }
     }
 
     /// <summary>Mistral Large 4's DSpark backbone: latent-attention stages (llama.cpp <c>BACKBONE_MISTRAL_LARGE4</c>).</summary>
@@ -228,6 +337,35 @@ internal sealed class DflashGgufMapping : IGgufArchitectureMapping
         ["mask_embd.weight"] = "mask_embedding.weight",
         ["conf_proj.weight"] = "confidence.weight",
         ["conf_proj.bias"] = "confidence.bias",
+        ["output_hc_fn.weight"] = "output_hc.fn.weight",
+        ["output_hc_base.weight"] = "output_hc.base",
+        ["output_hc_scale.weight"] = "output_hc.scale",
+    };
+
+    // DeepSeek-V4 stage tensors (DeepSeek4GgufMapping's names); attn_kv_a_norm is the K = V norm there, not the latent's.
+    private static readonly Dictionary<string, string> s_hyperConnectedLayer = new(StringComparer.Ordinal)
+    {
+        ["attn_q_a.weight"] = "attention.q_down.weight",
+        ["attn_q_a_norm.weight"] = "attention.q_down_norm.weight",
+        ["attn_q_b.weight"] = "attention.q_up.weight",
+        ["attn_kv.weight"] = "attention.kv.weight",
+        ["attn_kv_a_norm.weight"] = "attention.kv_norm.weight",
+        ["attn_output_a.weight"] = "attention.o_group.weight",
+        ["attn_output_b.weight"] = "attention.o.weight",
+        ["hc_attn_fn.weight"] = "attention_hc.fn.weight",
+        ["hc_attn_base.weight"] = "attention_hc.base",
+        ["hc_attn_scale.weight"] = "attention_hc.scale",
+        ["hc_ffn_fn.weight"] = "mlp_hc.fn.weight",
+        ["hc_ffn_base.weight"] = "mlp_hc.base",
+        ["hc_ffn_scale.weight"] = "mlp_hc.scale",
+        ["ffn_gate_inp.weight"] = "mlp.router.weight",
+        ["exp_probs_b.bias"] = "mlp.router_bias",
+        ["ffn_gate_exps.weight"] = "mlp.experts.gate.weight",
+        ["ffn_up_exps.weight"] = "mlp.experts.up.weight",
+        ["ffn_down_exps.weight"] = "mlp.experts.down.weight",
+        ["ffn_gate_shexp.weight"] = "mlp.shared.gate.weight",
+        ["ffn_up_shexp.weight"] = "mlp.shared.up.weight",
+        ["ffn_down_shexp.weight"] = "mlp.shared.down.weight",
     };
 
     private static readonly Dictionary<string, string> s_layer = new(StringComparer.Ordinal)
@@ -271,7 +409,27 @@ internal sealed class DflashGgufMapping : IGgufArchitectureMapping
         }
 
         var m = GgufTensorNames.Block().Match(name);
-        return m.Success && s_layer.TryGetValue(m.Groups[2].Value, out var layer) ? $"layers.{m.Groups[1].Value}.{layer}" : null;
+        if (!m.Success)
+        {
+            return null;
+        }
+
+        string tensor = m.Groups[2].Value;
+        return (IsHyperConnected(g) && s_hyperConnectedLayer.TryGetValue(tensor, out var stage)) || s_layer.TryGetValue(tensor, out stage)
+            ? $"layers.{m.Groups[1].Value}.{stage}" : null;
+    }
+
+    /// <inheritdoc/>
+    public WeightInfo MapWeight(WeightInfo weight, GgufMetadataView g)
+    {
+        if (!weight.Name.EndsWith(".attention.o_group.weight", StringComparison.Ordinal) || weight.Shape.Rank != 2)
+        {
+            return weight;
+        }
+
+        // [G·R, H·D/G] → [G, R, H·D/G]: one "expert" per output group (as DeepSeek4GgufMapping).
+        int groups = g.Int("attention.output_group_count");
+        return weight.As(weight.Name, new Shape(groups, weight.Shape[0].Fixed / groups, weight.Shape[1].Fixed));
     }
 
     /// <inheritdoc/>

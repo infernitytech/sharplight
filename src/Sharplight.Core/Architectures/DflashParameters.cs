@@ -83,9 +83,15 @@ internal sealed class DflashParameters
         MaskEmbeddings = drafter.Weight("mask_embedding.weight") is { } masks ? (int)masks.Shape[0].Fixed : 0;
         LayerContext = drafter.Weight("layers.0.context.mix") is not null;
         BlockSize = Math.Max(2, drafter.Arch("block_size", 16));
-        // llama.cpp's DSpark blocks (mask embeddings, sliding layers) share the mask row of their anchor: every block row sees the window of the
-        // anchor's position. The window here counts from the block's last row, so it is longer by the block's other rows (full blocks).
-        AttentionWindow = Window > 0 && MaskEmbeddings > 0 ? Window + BlockSize - 1 : Window;
+        // llama.cpp's DSpark blocks (mask embeddings or hyper-connection stages, sliding layers) share the mask row of their anchor: every block
+        // row sees the window of the anchor's position. The window here counts from the block's last row, so it is longer by the block's other
+        // rows (full blocks; a speculator with shorter blocks shortens it, WellKnown.DraftBlockWindowRows).
+        AttentionWindow = Window > 0 && DflashDraftHead.BlockUniformWindow(drafter) ? Window + BlockSize - 1 : Window;
+        HyperConnections = StreamHyperConnectionOptions.Read(drafter, Eps);
+        if (HyperConnections is not null)
+        {
+            ReadHyperConnectionStages(drafter);
+        }
 
         if (drafter.Weight("fc.weight") is { } fc && fc.Shape[-1] != Features)
         {
@@ -115,6 +121,52 @@ internal sealed class DflashParameters
             throw new InvalidDataException("dflash: the selector has no rank.");
         }
     }
+
+    // DSpark's DeepSeek-V4 / V4.1 stages (#813): hyper-connection streams, compressed-KV attention at ratio 0 (one K = V row per position),
+    // MoE with clamped SwiGLU, a learned final collapse (V4) or the single-pass collapse (V4.1).
+    private void ReadHyperConnectionStages(ModelSource drafter)
+    {
+        Moe = MoeOptions.Read(drafter, normalizeDefault: true);
+        OutputGroups = drafter.Arch("attention.output_groups", 0);
+        QueryNorm = drafter.Arch("attention.query_norm", false);
+        MoeSwigluClamp = drafter.Arch("moe.swiglu_clamp", Array.Empty<float>());
+        MlpSwigluClamp = drafter.Arch("mlp.swiglu_clamp", MoeSwigluClamp);
+        SwigluClampInput = drafter.Arch("moe.swiglu_clamp_input", true);
+        if (!Moe.IsValid || drafter.Weight("layers.0.mlp.router.weight") is null)
+        {
+            throw new InvalidDataException("dflash: hyper-connection stages need routed experts (moe.expert_count / moe.expert_used_count, mlp.router.weight).");
+        }
+
+        if (OutputGroups <= 0 || (Heads * HeadDim) % OutputGroups != 0 || KvHeads != 1 || RopeDims <= 0 || RopeDims >= HeadDim || RopeStyle != "gptj")
+        {
+            throw new InvalidDataException($"dflash: hyper-connection stages need one K = V head ({KvHeads}), interleaved rope on part of the head ({RopeDims} of {HeadDim}, {RopeStyle}) and output groups dividing the heads ({OutputGroups}).");
+        }
+
+        if (MarkovRank <= 0 || MarkovJoint || ConvTaps > 0 || LatticeCandidates > 0 || LayerContext || LatentRank > 0 || MaskEmbeddings > 0)
+        {
+            throw new InvalidDataException("dflash: hyper-connection stages take the plain DSpark Markov head and no convolution, selector, per-layer context, latent attention or mask embeddings.");
+        }
+
+        if (!HyperConnections!.LaggedCollapse && drafter.Weight("output_hc.fn.weight") is null)
+        {
+            throw new InvalidDataException("dflash: hyper-connection stages without the single-pass collapse need output_hc.{fn.weight,base,scale}.");
+        }
+    }
+
+    /// <summary>DSpark's DeepSeek-V4 / V4.1 stages: the residual streams (<c>hyper_connections.*</c>); null for the other backbones.</summary>
+    public StreamHyperConnectionOptions? HyperConnections { get; }
+    /// <summary>The routed experts of the hyper-connection stages (<c>moe.*</c>).</summary>
+    public MoeOptions? Moe { get; private set; }
+    /// <summary>Output groups of the hyper-connection stages' attention (<c>attention.output_groups</c>, <c>attention.o_group.weight</c> [G, R, H·D/G]).</summary>
+    public int OutputGroups { get; private set; }
+    /// <summary>The hyper-connection stages' queries get a per-head RMS norm without weight (<c>attention.query_norm</c>, DeepSeek-V4).</summary>
+    public bool QueryNorm { get; private set; }
+    /// <summary>Per-layer SwiGLU clamp of the routed experts (<c>moe.swiglu_clamp</c>; 0: none).</summary>
+    public float[] MoeSwigluClamp { get; private set; } = [];
+    /// <summary>Per-layer SwiGLU clamp of the shared expert (<c>mlp.swiglu_clamp</c>; default the routed experts').</summary>
+    public float[] MlpSwigluClamp { get; private set; } = [];
+    /// <summary>The SwiGLU clamps also bound the gate input before the SiLU (<see cref="ClampedSwigluActivation"/>).</summary>
+    public bool SwigluClampInput { get; private set; }
 
     public int Hidden { get; }
     public int Layers { get; }
