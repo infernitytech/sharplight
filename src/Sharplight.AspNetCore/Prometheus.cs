@@ -83,6 +83,9 @@ internal static class Prometheus
     public static string RenderHost(ModelHost host)
     {
         var sb = new StringBuilder();
+        // #744: 1 once a device loss needs a process restart (alert on it, or let the orchestrator restart the process).
+        sb.Append("# HELP sharplight_restart_required 1 when a device was lost for the rest of the process: restart it.\n# TYPE sharplight_restart_required gauge\n");
+        sb.Append($"sharplight_restart_required {(host.RestartRequired is null ? 0 : 1)}\n");
         var list = host.List();
         if (list.Count > 0)
         {

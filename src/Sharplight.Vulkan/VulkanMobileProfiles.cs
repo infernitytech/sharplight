@@ -39,7 +39,8 @@ internal sealed record VulkanMobileClass(string Id, string Vendor, string Family
 /// Storage-buffer range: every kernel reaches its buffers through device addresses (<c>VK_KHR_buffer_device_address</c>, core and
 /// required in Vulkan 1.3), never through storage-buffer descriptors, so <c>maxStorageBufferRange</c> (128 MiB in the baseline)
 /// bounds nothing. What does is the largest allocation: a buffer above <c>maxMemoryAllocationSize</c> needs sparse binding, which
-/// phone drivers lack. The profiles record both (<c>max_storage_buffer_range</c>, <c>max_memory_allocation</c>, <c>sparse_binding</c>).
+/// phone drivers lack, so larger <c>MatMul</c> / <c>Gather</c> weights are split into row ranges (#747,
+/// <see cref="VulkanProfileDevice.LargestWeightBuffer"/>). The profiles record both (<c>max_storage_buffer_range</c>, <c>max_memory_allocation</c>, <c>sparse_binding</c>).
 /// </para>
 /// <para>
 /// Cross-workgroup hand-offs are off (<c>cross_workgroup_fences</c> false): they need device-scope coherence in the Vulkan memory

@@ -102,6 +102,9 @@ public sealed class CudaDeviceLossHostingTests
         var refused = DeviceLostException.Find(reload);
         Assert.True(refused is not null, $"the reload failed with {reload?.GetType().Name}: {reload?.Message}");
         Assert.Contains("restart the process", refused.Message);
+        Assert.True(refused.RequiresRestart);
+        Assert.Same(DeviceLostException.Find(manager.Host.RestartRequired), manager.Host.RestartRequired);
+        Assert.NotNull(manager.Host.RestartRequired);
         Assert.Null(manager.Devices.FindOpened(manager.Devices.Devices.First(d => d.Id == "cuda:0")));
         Assert.True(started.Elapsed < TimeSpan.FromSeconds(30), $"the failed reload took {started.Elapsed}");
 
@@ -110,8 +113,14 @@ public sealed class CudaDeviceLossHostingTests
         var again = await Record.ExceptionAsync(() => manager.Host.AcquireAsync("chat", ModelKind.Chat, token));
         Assert.NotNull(DeviceLostException.Find(again));
         Assert.True(started.Elapsed < TimeSpan.FromSeconds(30), $"the second failed reload took {started.Elapsed}");
-        var status = Assert.Single(manager.GetStatus().Models);
+        var hostStatus = manager.GetStatus();
+        var status = Assert.Single(hostStatus.Models);
         Assert.Contains("restart the process", status.Error);
+
+        // #744: the status says so too (the health endpoints of sharplight serve then answer 503 restart_required).
+        Assert.True(hostStatus.RestartRequired);
+        Assert.Contains("restart the process", hostStatus.RestartReason);
+        Assert.True(Assert.Single(hostStatus.Devices, d => d.Id == "cuda:0").RestartRequired);
     }
 
     /// <summary>The CUDA driver API, called directly: the test reaches the engine's primary context without the provider's internals.</summary>
