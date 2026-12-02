@@ -18,7 +18,7 @@ public class PackageTests
     public async Task Package_forecasts_like_the_checkpoint(string name)
     {
         TimeSeriesModels.Require(TimeSeriesModels.Model(name), TimeSeriesModels.Reference(name));
-        string folder = Path.Combine(Environment.GetEnvironmentVariable("SHARPLIGHT_WORK") ?? Path.GetTempPath(), "timeseries-tests");
+        string folder = Path.Combine(Path.GetTempPath(), "timeseries-tests");
         Directory.CreateDirectory(folder);
         string path = Path.Combine(folder, $"{name}-{Guid.NewGuid():N}.slm");
         try

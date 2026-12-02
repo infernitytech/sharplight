@@ -142,7 +142,7 @@ public sealed class TinyQwenImageEditTests
     {
         Assert.SkipUnless(Present(variant), "tiny-random-qwen-image-edit missing");
         _ = Env.Services;
-        string folder = Path.Combine(Environment.GetEnvironmentVariable("SHARPLIGHT_WORK") ?? Path.GetTempPath(), "imagegen-tests");
+        string folder = Path.Combine(Path.GetTempPath(), "imagegen-tests");
         Directory.CreateDirectory(folder);
         string path = Path.Combine(folder, $"tiny-{variant}-{Guid.NewGuid():N}.slm");
         try

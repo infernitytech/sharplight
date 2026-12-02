@@ -1,0 +1,148 @@
+using System.Net;
+using System.Text.Json;
+using Microsoft.Extensions.DependencyInjection;
+using Sharplight.AspNetCore;
+
+namespace Sharplight.Serving.Tests;
+
+/// <summary>Spoken chat answers (#998): <c>modalities: ["text", "audio"]</c> on <c>/v1/chat/completions</c>, spoken by a registered synthesizer.</summary>
+public sealed class ChatAudioOutputTests
+{
+    private const string Answer = "Hello there. This is a **spoken** answer! And `code` too.";
+
+    private static Task<ApiHost> Create(FakeSpeechSynthesizer synthesizer, Action<SharplightServerOptions>? configure = null, string? name = null)
+        => ApiHost.Create(configure, services: s => s.AddSharplightSpeechSynthesizer(synthesizer, name));
+
+    private static string Request(string extra) => """{"model":"m","messages":[{"role":"user","content":"hi"}],"temperature":0""" + extra + "}";
+
+    [Fact]
+    public async Task NonStreaming_answer_carries_wav_audio_and_its_transcript()
+    {
+        using var synthesizer = new FakeSpeechSynthesizer();
+        await using var h = await Create(synthesizer);
+        h.Decoder.Script(Answer);
+        var (status, body) = await h.PostJson("/v1/chat/completions", Request(""","modalities":["text","audio"],"audio":{"voice":"echo","format":"wav"}"""));
+        Assert.Equal(HttpStatusCode.OK, status);
+        var message = body.GetProperty("choices")[0].GetProperty("message");
+        Assert.Equal(JsonValueKind.Null, message.GetProperty("content").ValueKind);
+        var audio = message.GetProperty("audio");
+        Assert.StartsWith("audio_", audio.GetProperty("id").GetString());
+        Assert.Equal(Answer, audio.GetProperty("transcript").GetString());
+        Assert.Equal("wav", audio.GetProperty("format").GetString());
+        Assert.Equal(8000, audio.GetProperty("sample_rate").GetInt32());
+        Assert.True(audio.GetProperty("expires_at").GetInt64() > DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+        byte[] wav = Convert.FromBase64String(audio.GetProperty("data").GetString()!);
+        var decoded = Audio.WavFile.Read(new MemoryStream(wav));
+        Assert.Equal(8000, decoded.SampleRate);
+        Assert.Equal("Hello there. This is a spoken answer! And code too.", synthesizer.LastText);   // markup is not spoken
+        Assert.Equal(100 * 10, decoded.Samples.Length);
+        Assert.Equal("echo", synthesizer.LastOptions!.Voice);
+    }
+
+    [Fact]
+    public async Task NonStreaming_pcm16_is_raw_samples()
+    {
+        using var synthesizer = new FakeSpeechSynthesizer();
+        await using var h = await Create(synthesizer);
+        h.Decoder.Script("One two three.");
+        var (status, body) = await h.PostJson("/v1/chat/completions", Request(""","modalities":["audio","text"],"audio":{"format":"pcm16"}"""));
+        Assert.Equal(HttpStatusCode.OK, status);
+        var audio = body.GetProperty("choices")[0].GetProperty("message").GetProperty("audio");
+        Assert.Equal("pcm16", audio.GetProperty("format").GetString());
+        Assert.Equal(3 * 100 * 2, Convert.FromBase64String(audio.GetProperty("data").GetString()!).Length);
+        Assert.Null(synthesizer.LastOptions!.Voice);
+    }
+
+    [Fact]
+    public async Task Text_only_requests_are_unchanged()
+    {
+        using var synthesizer = new FakeSpeechSynthesizer();
+        await using var h = await Create(synthesizer);
+        h.Decoder.Script("Plain.");
+        var (status, body) = await h.PostJson("/v1/chat/completions", Request(""","modalities":["text"]"""));
+        Assert.Equal(HttpStatusCode.OK, status);
+        var message = body.GetProperty("choices")[0].GetProperty("message");
+        Assert.Equal("Plain.", message.GetProperty("content").GetString());
+        Assert.False(message.TryGetProperty("audio", out _));
+        Assert.Null(synthesizer.LastText);
+    }
+
+    [Fact]
+    public async Task Streaming_interleaves_transcript_and_pcm_chunks_sentence_by_sentence()
+    {
+        using var synthesizer = new FakeSpeechSynthesizer();
+        await using var h = await Create(synthesizer);
+        h.Decoder.Script("First sentence here. Second one follows now.");
+        var events = await h.PostSse("/v1/chat/completions", Request(""","stream":true,"modalities":["text","audio"]"""));
+        Assert.Equal("[DONE]", events[^1].Data);
+        var deltas = events[..^1].Select(e => JsonDocument.Parse(e.Data).RootElement.GetProperty("choices")[0]).ToList();
+        Assert.Equal(JsonValueKind.Null, deltas[0].GetProperty("delta").GetProperty("content").ValueKind);
+        var audio = deltas.Where(d => d.GetProperty("delta").TryGetProperty("audio", out _)).Select(d => d.GetProperty("delta").GetProperty("audio")).ToList();
+        string transcript = string.Concat(audio.Where(a => a.TryGetProperty("transcript", out _)).Select(a => a.GetProperty("transcript").GetString()));
+        Assert.Equal("First sentence here. Second one follows now.", transcript);
+        var data = audio.Where(a => a.TryGetProperty("data", out _)).ToList();
+        Assert.Equal(7, data.Count);   // one fake chunk per word, the two sentences spoken separately
+        Assert.All(data, a => Assert.Equal(200, Convert.FromBase64String(a.GetProperty("data").GetString()!).Length));
+        Assert.All(data, a => Assert.Equal(8000, a.GetProperty("sample_rate").GetInt32()));
+        Assert.Single(audio.Select(a => a.GetProperty("id").GetString()).Distinct());
+        Assert.Equal("Second one follows now.", synthesizer.LastText);
+
+        // The finish comes after the last audio chunk, preceded by the audio's expiry.
+        int finish = deltas.FindIndex(d => d.GetProperty("finish_reason").ValueKind == JsonValueKind.String);
+        int lastData = deltas.FindLastIndex(d => d.GetProperty("delta").TryGetProperty("audio", out var a) && a.TryGetProperty("data", out _));
+        Assert.True(lastData < finish);
+        Assert.True(deltas[finish - 1].GetProperty("delta").GetProperty("audio").TryGetProperty("expires_at", out _));
+        Assert.Equal("stop", deltas[finish].GetProperty("finish_reason").GetString());
+    }
+
+    [Fact]
+    public async Task Named_model_and_server_default_pick_the_synthesizer()
+    {
+        using var first = new FakeSpeechSynthesizer();
+        using var second = new FakeSpeechSynthesizer();
+        await using var h = await ApiHost.Create(o => o.ChatSpeechModel = "voice-b", services: s => s
+            .AddSharplightSpeechSynthesizer(first, "voice-a")
+            .AddSharplightSpeechSynthesizer(second, "voice-b"));
+        h.Decoder.Script("Hi.");
+        var (status, _) = await h.PostJson("/v1/chat/completions", Request(""","modalities":["text","audio"]"""));
+        Assert.Equal(HttpStatusCode.OK, status);
+        Assert.Null(first.LastText);
+        Assert.Equal("Hi.", second.LastText);
+
+        h.Decoder.Script("Hi.");
+        (status, _) = await h.PostJson("/v1/chat/completions", Request(""","modalities":["text","audio"],"audio":{"model":"voice-a"}"""));
+        Assert.Equal(HttpStatusCode.OK, status);
+        Assert.Equal("Hi.", first.LastText);
+
+        (status, var error) = await h.PostJson("/v1/chat/completions", Request(""","modalities":["text","audio"],"audio":{"model":"nope"}"""));
+        Assert.Equal(HttpStatusCode.NotFound, status);
+        Assert.Equal("audio.model", error.GetProperty("error").GetProperty("param").GetString());
+    }
+
+    [Theory]
+    [InlineData(""","modalities":["text","audio"]""", "audio.model")]   // no synthesizer at all
+    [InlineData(""","modalities":["video"]""", "modalities")]
+    [InlineData(""","modalities":"audio" """, "modalities")]
+    public async Task Without_a_synthesizer_or_with_bad_modalities_it_is_a_bad_request(string extra, string param)
+    {
+        await using var h = await ApiHost.Create();
+        h.Decoder.Script("x");
+        var (status, error) = await h.PostJson("/v1/chat/completions", Request(extra));
+        Assert.Equal(HttpStatusCode.BadRequest, status);
+        Assert.Equal(param, error.GetProperty("error").GetProperty("param").GetString());
+    }
+
+    [Theory]
+    [InlineData(""","stream":true,"modalities":["text","audio"],"audio":{"format":"wav"}""", "audio.format")]
+    [InlineData(""","modalities":["text","audio"],"audio":{"format":"mp3"}""", "audio.format")]
+    [InlineData(""","n":2,"modalities":["text","audio"]""", "n")]
+    public async Task Unsupported_audio_settings_are_refused(string extra, string param)
+    {
+        using var synthesizer = new FakeSpeechSynthesizer();
+        await using var h = await Create(synthesizer);
+        h.Decoder.Script("x");
+        var (status, error) = await h.PostJson("/v1/chat/completions", Request(extra));
+        Assert.Equal(HttpStatusCode.BadRequest, status);
+        Assert.Equal(param, error.GetProperty("error").GetProperty("param").GetString());
+    }
+}
