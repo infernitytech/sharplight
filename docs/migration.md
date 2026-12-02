@@ -26,6 +26,10 @@ Report problems with an upgrade as a [GitHub issue](https://github.com/infernity
 
 ### Changed behavior and defaults
 
+- **CPU threads on Arm64 big.LITTLE processors** (#32): on Linux / Android Arm64 hosts whose cores differ in capacity (phones, some
+  Arm laptops and boards), CPU devices opened without `DeviceOptions.Threads` now use one thread per performance core instead of one
+  per logical processor; homogeneous hosts (Arm servers, x86, macOS) are unchanged. Set `SHARPLIGHT_CPU_THREADS` or `DeviceOptions.Threads`
+  for the old count.
 - **`LoadAsync`'s token cancels the load** (#647): cancelling the token of `ModelHost.LoadAsync` / `IModelHostManager.LoadAsync`
   also cancels the load when no other caller still waits for it (before, it only ended the wait and the load ran on). This applies to
   `POST /admin/models/{name}/load` too, which passes the connection's abort token. A request's own token (`AcquireAsync`) still only ends
