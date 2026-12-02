@@ -59,11 +59,23 @@ public sealed class InferenceSession : IDisposable
     private int[] _rowBuf = [];
     private int[] _runEndRowBuf = [];
     private readonly int[] _runBuf = new int[4];
+    private readonly int _wrapRows;            // window-only ring layout with wrapping: cache positions move back by multiples of this
+    private readonly int _window;
 
     /// <summary>Number of logits per step (the model's vocabulary size).</summary>
     public int VocabSize { get; }
-    /// <summary>Capacity of the context in rows (prompt plus generated tokens).</summary>
+    /// <summary>
+    /// Capacity of the context in rows (prompt plus generated tokens); with <see cref="WrapsCachePositions"/> the rows of the block table, which
+    /// the cache positions cycle through.
+    /// </summary>
     public int ContextLength { get; }
+
+    /// <summary>
+    /// Whether the session has no context limit: every cache is a window-sized ring (<see cref="SessionKvLayout.WindowOnly"/>), and when a pass would
+    /// run past <see cref="ContextLength"/> the cache positions (<see cref="Position"/>) move back by whole rings, which address the same rows, while
+    /// <see cref="RopePosition"/> goes on. Created by <see cref="LlmModel.CreateUnboundedSession"/>.
+    /// </summary>
+    internal bool WrapsCachePositions => _wrapRows > 0;
     /// <summary>
     /// The most rows one forward pass takes: longer prompts run in several passes, and <see cref="LastHidden"/> then holds the last pass's rows only.
     /// </summary>
@@ -135,9 +147,21 @@ public sealed class InferenceSession : IDisposable
     /// </param>
     /// <param name="contextLength">Rows of the context (default: the compiled context length).</param>
     /// <param name="efforts">The model's reasoning efforts (<see cref="ReasoningEffortSteering.Read"/>), used when the graph takes <see cref="InputRole.SteeringScale"/>.</param>
+    /// <param name="wrapCachePositions">Whether the session runs without a context limit (<see cref="WrapsCachePositions"/>; needs a <see cref="SessionKvLayout.WindowOnly"/> layout).</param>
     internal InferenceSession(CompiledModel compiled, CompiledModel? encoder = null, int decoderStartToken = 0, int textPositionAxes = WellKnown.DefaultTextPositionAxes,
-        SessionKvLayout? kvLayout = null, int? contextLength = null, ReasoningEffortSteering? efforts = null)
+        SessionKvLayout? kvLayout = null, int? contextLength = null, ReasoningEffortSteering? efforts = null, bool wrapCachePositions = false)
     {
+        if (wrapCachePositions)
+        {
+            if (kvLayout is not { WindowOnly: true })
+            {
+                throw new ArgumentException("Only a session whose caches are all window-sized rings can wrap its cache positions.", nameof(wrapCachePositions));
+            }
+
+            _wrapRows = kvLayout.WindowRows;
+            _window = kvLayout.Window;
+        }
+
         _encoder = encoder;
         _textPositionAxes = textPositionAxes;
         _decoderStart = [decoderStartToken];
@@ -224,7 +248,7 @@ public sealed class InferenceSession : IDisposable
             tokens = _decoderStart;
         }
 
-        if (Position + tokens.Length > ContextLength)
+        if (_wrapRows == 0 && Position + tokens.Length > ContextLength)
         {
             throw new InvalidOperationException($"Context full ({Position} + {tokens.Length} > {ContextLength}).");
         }
@@ -232,6 +256,7 @@ public sealed class InferenceSession : IDisposable
         while (tokens.Length > 0)
         {
             int n = Math.Min(tokens.Length, _maxTokens);
+            MakeRoom(n);
             RunChunk(tokens[..n], wantLogits: n == tokens.Length);
             tokens = tokens[n..];
         }
@@ -660,7 +685,7 @@ public sealed class InferenceSession : IDisposable
         // Image rows keep their placeholder id, which the graph gathers too (its embedding is then replaced).
         TokenEmbeddingRows.Check(prompt.Tokens, EmbeddingRows, nameof(prompt));
 
-        if (Position + prompt.Length > ContextLength)
+        if (_wrapRows == 0 && Position + prompt.Length > ContextLength)
         {
             throw new InvalidOperationException($"Context full ({Position} + {prompt.Length} > {ContextLength}).");
         }
@@ -675,6 +700,7 @@ public sealed class InferenceSession : IDisposable
         for (int start = 0, T; start < prompt.Length; start += T)
         {
             T = MultimodalPassRows(prompt, start);
+            MakeRoom(T);
             for (int t = 0; t < T; t++)
             {
                 int row = start + t;
@@ -717,6 +743,27 @@ public sealed class InferenceSession : IDisposable
         }
         RopePosition = prompt.NextPosition;
         return _logits;
+    }
+
+    /// <summary>
+    /// With <see cref="WrapsCachePositions"/>, moves the cache positions back by whole rings when a pass of <paramref name="rows"/> rows would run past
+    /// the block table: position <c>p</c> and <c>p − k · ring</c> address the same ring rows, and the new position stays at least the window above 0,
+    /// so every key a query of the pass sees keeps its row and its distance to the query.
+    /// </summary>
+    private void MakeRoom(int rows)
+    {
+        if (_wrapRows == 0 || Position + rows <= ContextLength)
+        {
+            return;
+        }
+
+        int back = (Position - _window) / _wrapRows * _wrapRows;
+        if (back <= 0 || Position - back + rows > ContextLength)
+        {
+            throw new InvalidOperationException($"Context full ({Position} + {rows} > {ContextLength}, ring of {_wrapRows} rows).");
+        }
+
+        Position -= back;
     }
 
     /// <summary>Releases the device memory of the compiled graph.</summary>

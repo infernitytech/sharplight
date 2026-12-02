@@ -23,14 +23,18 @@ namespace Sharplight.Architectures;
 /// <param name="TextMaxTokens">The most tokens of a text.</param>
 /// <param name="PositionOffset">The first position id (padding index + 1).</param>
 /// <param name="Dimensions">The embedding length.</param>
+/// <param name="Fusion">Whether the audio tower fuses a global view with three local crops (<c>enable_fusion</c>: four mel views per clip, an attentional feature fusion in the patch embedding).</param>
 internal sealed record ClapParameters(int SampleRate, int ClipSamples, int FftSize, int HopLength, int MelBins, int SpecSize, int PatchSize, int WindowSize, int EmbedDim, int[] Depths,
-    int[] Heads, int MlpRatio, float AudioEps, int TextLayers, int TextHidden, int TextHeads, float TextEps, int TextMaxTokens, int PositionOffset, int Dimensions)
+    int[] Heads, int MlpRatio, float AudioEps, int TextLayers, int TextHidden, int TextHeads, float TextEps, int TextMaxTokens, int PositionOffset, int Dimensions, bool Fusion = false)
 {
     /// <summary>The canonical architecture id.</summary>
     public const string Architecture = "clap";
 
     /// <summary>The feature frames of one clip (centered frames).</summary>
     public int Frames => (ClipSamples / HopLength) + 1;
+
+    /// <summary>The mel views of one clip: four with fusion (the global view and three crops), else one.</summary>
+    public int Views => Fusion ? 4 : 1;
 
     /// <summary>The ratio of the square image's frequency side to the mel bins.</summary>
     public int FrequencyRatio => SpecSize / MelBins;
@@ -42,5 +46,6 @@ internal sealed record ClapParameters(int SampleRate, int ClipSamples, int FftSi
         source.Arch<int>("audio.spec_size"), source.Arch<int>("audio.patch_size"), source.Arch<int>("audio.window_size"), source.Arch<int>("audio.embed_dim"),
         source.Arch<int[]>("audio.depths"), source.Arch<int[]>("audio.head_counts"), source.Arch("audio.mlp_ratio", 4), source.Arch("audio.norm_eps", 1e-5f),
         source.Arch<int>("text.layer_count"), source.Arch<int>("text.hidden_size"), source.Arch<int>("text.attention.head_count"), source.Arch("text.norm_eps", 1e-12f),
-        source.Arch<int>("text.context_length"), source.Arch<int>("text.position_offset"), source.Arch<int>("embedding_length"));
+        source.Arch<int>("text.context_length"), source.Arch<int>("text.position_offset"), source.Arch<int>("embedding_length"),
+        source.Arch("audio.fusion", false));
 }

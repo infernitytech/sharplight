@@ -124,6 +124,9 @@ internal static class TtsModels
     /// <summary>The moshi package's reference arrays of <see cref="TinyMoshi"/>.</summary>
     public static string TinyMoshiReference => Path.Combine(Path.GetDirectoryName(s_root)!, "s2s", "tiny-moshi-ref");
 
+    /// <summary>The moshi package's LMGen on <see cref="TinyMoshi"/> past its 3000-frame context (<c>tools/make_moshi_long_reference.py</c>, #872).</summary>
+    public static string TinyMoshiLongReference => Path.Combine(Path.GetDirectoryName(s_root)!, "s2s", "tiny-moshi-long-ref");
+
     /// <summary>A fixture file next to the test assembly.</summary>
     public static string Fixture(string name) => Path.Combine(AppContext.BaseDirectory, "Fixtures", name);
 

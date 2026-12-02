@@ -299,17 +299,59 @@ public sealed class LlmModel : IDisposable
     }
 
     /// <summary>
+    /// A session without a context limit when every cache of <paramref name="graph"/> is read by sliding-window attention only (Moshi: the moshi package's
+    /// <c>RingKVCache</c>): the one-slot paged form with window-sized rings (<see cref="SessionKvLayout.WindowOnly"/>), whose cache positions move back by
+    /// whole rings when they reach the end of the block table (<see cref="InferenceSession.WrapsCachePositions"/>) while the rotary positions go on. Null
+    /// when the graph has full caches or state of another kind, or window-sized caches are disabled or unsupported: use <see cref="CreateSession(string, long?)"/>.
+    /// </summary>
+    /// <param name="graph">The graph to compile.</param>
+    /// <param name="rows">The most rows one pass takes (the ring holds the window plus a pass).</param>
+    internal InferenceSession? CreateUnboundedSession(string graph, int rows)
+    {
+        var definition = Definition.Graph(graph);
+        if (IsWindowKvDisabled || IsPagedKvDisabled || definition.TryInput(InputRole.EncoderOutput) is not null)
+        {
+            return null;
+        }
+
+        int blockSize = Serving.MultiSequenceDecoder.DefaultKvBlockSize;
+        var (window, caches) = MultiSequence.WindowedCaches(definition);
+        if (caches.Count == 0)
+        {
+            return null;
+        }
+
+        // Two rings of positions (the least SessionKvLayout.For takes): at the table's end the cache positions move back by one ring, which
+        // leaves at least the window below them.
+        int ring = SessionKvLayout.RingBlocks(window, rows, blockSize) * blockSize;
+        var layout = SessionKvLayout.For(definition, 2 * ring, rows, blockSize);
+        if (layout is not { WindowOnly: true } || !SupportsPagedNodes(layout.Transform(definition).Graph, out _))
+        {
+            return null;
+        }
+
+        return CreateSession(layout, graph, maxTokens: rows, wrapCachePositions: true);
+    }
+
+    /// <summary>
     /// <see cref="CreateSession(string, long?)"/> with the given cache layout: <paramref name="layout"/> null compiles the plain graph, otherwise
     /// its one-slot paged form (<see cref="SessionKvLayout"/>).
     /// </summary>
-    internal InferenceSession CreateSession(SessionKvLayout? layout, string graph = WellKnown.DecodeGraph, long? memoryLimit = null)
+    /// <param name="layout">The cache layout, or null for the plain graph.</param>
+    /// <param name="graph">The graph to compile.</param>
+    /// <param name="memoryLimit">Caps the bytes of the primary device used by this session.</param>
+    /// <param name="maxTokens">The most rows of one pass (default <see cref="BatchTokens"/>).</param>
+    /// <param name="wrapCachePositions">Whether the session moves its cache positions back by whole rings (a <see cref="SessionKvLayout.WindowOnly"/> layout).</param>
+    internal InferenceSession CreateSession(SessionKvLayout? layout, string graph = WellKnown.DecodeGraph, long? memoryLimit = null, int? maxTokens = null,
+        bool wrapCachePositions = false)
     {
         var sw = Stopwatch.StartNew();
         var definition = Definition.Graph(graph);
         // A session reads the logits of a pass's last row only (InferenceSession binds R = 1), so the logits buffer holds one row, not a
         // batch's (485 MiB for a 248K vocabulary at 512 rows).
 
-        var placement = PlacementFor(memoryLimit, layout is null ? _options.ContextLength : (int)layout.CacheRows, rowBound: 1, runBound: layout is null ? 0 : 1);
+        var placement = PlacementFor(memoryLimit, layout is null ? _options.ContextLength : (int)layout.CacheRows, rowBound: 1, maxTokens: maxTokens,
+            runBound: layout is null ? 0 : 1);
 
         var compiled = CompiledModel.Compile(WithSamplingHead(layout is null ? definition : layout.Transform(definition).Graph), placement);
         string window = layout is not { WindowRows: > 0 } ? "" : $", window-sized caches of {layout.WindowRows} rows for the {layout.Window}-key window layers";
@@ -325,8 +367,8 @@ public sealed class LlmModel : IDisposable
         }
 
         ReportReady(graph);
-        return new InferenceSession(compiled, encoder, Definition.Property(WellKnown.DecoderStartToken, 0), TextPositionAxes, layout, _options.ContextLength,
-            ReasoningEfforts);
+        return new InferenceSession(compiled, encoder, Definition.Property(WellKnown.DecoderStartToken, 0), TextPositionAxes, layout,
+            wrapCachePositions && layout is not null ? (int)layout.CacheRows : _options.ContextLength, ReasoningEfforts, wrapCachePositions);
     }
 
     /// <summary>

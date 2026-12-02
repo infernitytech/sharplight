@@ -172,6 +172,68 @@ public class MoshiTests
         }
     }
 
+    /// <summary>
+    /// Past the temporal transformer's 3000-frame context (#872): along the tokens of the package's greedy LMGen run on the tiny model (its RingKVCache attends to keys with
+    /// <c>0 &lt;= pos_q - pos_k &lt; 3000</c>), the temporal transformer's output and the text and depformer choices stay the reference's over 9600 frames; the session's cache
+    /// positions move back by a ring twice on the way (<see cref="InferenceSession.WrapsCachePositions"/>).
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Conversation_runs_past_the_context_like_the_ring_cache(bool gpu)
+    {
+        string reference = TtsModels.TinyMoshiLongReference;
+        TtsModels.Require(Path.Combine(TtsModels.TinyMoshi, "model.safetensors"), Path.Combine(reference, "lm_hidden.f32"), Path.Combine(TtsModels.TinyMoshiReference, "codes.i32"));
+        using var model = TtsModels.Load(TtsModels.Open(gpu), TtsModels.TinyMoshi);
+        using var client = (MoshiConversation)TtsModels.Conversation(model);
+        var meta = Meta(reference);
+        int steps = meta.GetProperty("steps").GetInt32();
+        int width = meta.GetProperty("hidden").GetInt32();
+        int context = meta.GetProperty("context").GetInt32();
+        var user = UserFrames(meta.GetProperty("code_frames").GetInt32(), TtsModels.TinyMoshiReference);
+        var textTokens = Ints("lm_text_tokens.i32", reference);
+        var audioTokens = Ints("lm_audio_tokens.i32", reference);
+        var hiddens = Floats("lm_hidden.f32", reference);
+        var textMargins = Floats("lm_text_margins.f32", reference);
+        var depthMargins = Floats("lm_depth_margins.f32", reference);
+        int step = 0;
+        int textHard = 0;
+        int depthHard = 0;
+        double worstBefore = 0;
+        double worstAfter = 0;
+        var conversation = client.Start(new SpeechConversationOptions { AudioSampling = SamplingOptions.Greedy, TextSampling = SamplingOptions.Greedy }, (logits, hidden, depth) =>
+        {
+            textHard += Sampler.ArgMax(logits) != textTokens[step] && textMargins[step] > 0.05f ? 1 : 0;
+            for (int k = 0; k < depth.Count; k++)
+            {
+                depthHard += Sampler.ArgMax(depth[k]) != audioTokens[(step * 8) + k] && depthMargins[(step * 8) + k] > 0.05f ? 1 : 0;
+            }
+
+            double rms = RelativeRms(hidden, hiddens.AsSpan(step * width, width));
+            if (step < context)
+            {
+                worstBefore = Math.Max(worstBefore, rms);
+            }
+            else
+            {
+                worstAfter = Math.Max(worstAfter, rms);
+            }
+        });
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        for (; step < steps; step++)
+        {
+            conversation.Force = (textTokens[step], audioTokens.AsSpan(step * 8, 8).ToArray());
+            conversation.Step(user[step % user.Length]);
+        }
+
+        ParityReport.Write($"Moshi (tiny) {(gpu ? "gpu" : "cpu")} past the {context}-frame context: {steps} steps teacher forced ({watch.Elapsed.TotalMilliseconds / steps:F2} ms per step), "
+            + $"text disagreements {textHard}, depformer {depthHard}, temporal output relative RMS {worstBefore:E2} up to frame {context}, {worstAfter:E2} after");
+        Assert.Equal(steps - 1, conversation.Frames.Count);
+        Assert.Equal(0, textHard);
+        Assert.Equal(0, depthHard);
+        Assert.True(worstAfter < Math.Max(2 * worstBefore, 1e-3), $"temporal output relative RMS {worstAfter:E2} past the context ({worstBefore:E2} before)");
+    }
+
     /// <summary>The greedy run follows the reference's tokens up to its first near tie, and its text is the reference's when no tie came first.</summary>
     [Fact]
     public async Task Greedy_conversation_follows_the_reference()

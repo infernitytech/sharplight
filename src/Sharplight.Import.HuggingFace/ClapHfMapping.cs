@@ -11,12 +11,14 @@ namespace Sharplight.Import.HuggingFace;
 /// <summary>
 /// Hugging Face CLAP (<c>clap</c>: ClapModel, e.g. laion/clap-htsat-unfused) → canonical <c>clap</c> (documented on <c>ClapAdapter</c>). The mel batch normalization is
 /// folded into a scale and a shift, the 4 × 4 patch convolution becomes a matrix, the text tower keeps RoBERTa's post-norm layers, and the log-mel filter bank
-/// (Slaney scale and normalization, the feature extractor's frequency range) is computed from the preprocessor configuration. The fusion variants (long audio with
-/// local mel crops) are rejected.
+/// (the feature extractor's frequency range; Slaney scale and normalization, or with <c>truncation</c> "fusion" the unnormalized HTK scale transformers uses there) is
+/// computed from the preprocessor configuration. The fusion variants (<c>enable_fusion</c>, e.g. laion/clap-htsat-fused) map their crops' patch convolution
+/// (<c>mel_conv2d</c>) and the attentional feature fusion (<c>fusion_model</c>, its batch norms folded into the 1 × 1 convolutions).
 /// </summary>
 internal sealed partial class ClapHfMapping : IHfArchitectureMapping
 {
     private const string AudioPrefix = "audio_model.audio_encoder.";
+    private const string FusionPrefix = AudioPrefix + "patch_embed.fusion_model.";
 
     /// <inheritdoc/>
     public string Architecture => "clap";
@@ -30,7 +32,15 @@ internal sealed partial class ClapHfMapping : IHfArchitectureMapping
         var audio = Part(c, "audio_config");
         if (audio.Bool("enable_fusion", false))
         {
-            yield return "clap: the fusion variants (enable_fusion) are not supported.";
+            if (audio.String("fusion_type", "aff_2d") != "aff_2d")
+            {
+                yield return $"clap: fusion_type '{audio.String("fusion_type", "")}' is not supported (only the 2-D attentional feature fusion).";
+            }
+
+            if (FeatureConfig(c.Directory).String("truncation", "fusion") != "fusion")
+            {
+                yield return "clap: a fusion model needs the feature extractor's truncation \"fusion\".";
+            }
         }
 
         if (audio.String("hidden_act", "gelu") != "gelu" || Part(c, "text_config").String("hidden_act", "gelu") != "gelu")
@@ -69,6 +79,7 @@ internal sealed partial class ClapHfMapping : IHfArchitectureMapping
             [a + "audio.head_counts"] = audio.Ints("num_attention_heads", [4, 8, 16, 32]),
             [a + "audio.mlp_ratio"] = (int)audio.Double("mlp_ratio", 4.0),
             [a + "audio.norm_eps"] = (float)audio.Double("layer_norm_eps", 1e-5),
+            [a + "audio.fusion"] = audio.Bool("enable_fusion", false),
             [a + "text.layer_count"] = text.Int("num_hidden_layers", 12),
             [a + "text.hidden_size"] = text.Int("hidden_size", 768),
             [a + "text.attention.head_count"] = text.Int("num_attention_heads", 12),
@@ -111,6 +122,27 @@ internal sealed partial class ClapHfMapping : IHfArchitectureMapping
                 case AudioPrefix + "patch_embed.proj.bias":
                     collector.Add(HfTransforms.Plain(info, "audio.patch_embed.bias"));
                     continue;
+                case AudioPrefix + "patch_embed.mel_conv2d.weight":
+                    collector.Add(info.As("audio.fusion.mel_conv.weight", new Shape(embed, info.Shape.Elements() / embed)));
+                    continue;
+                case AudioPrefix + "patch_embed.mel_conv2d.bias":
+                    collector.Add(HfTransforms.Plain(info, "audio.fusion.mel_conv.bias"));
+                    continue;
+                case var _ when name.StartsWith(FusionPrefix, StringComparison.Ordinal):
+                    if (FusionConvolution().Match(name[FusionPrefix.Length..]) is not { Success: true } conv)
+                    {
+                        collector.AddUnmapped(name);
+                    }
+                    else if (conv.Groups[3].Value == "weight" && IsFusionConvolution(conv.Groups[1].Value, int.Parse(conv.Groups[2].Value, System.Globalization.CultureInfo.InvariantCulture)))
+                    {
+                        foreach (var folded in FoldConvolution(tensors, conv.Groups[1].Value, int.Parse(conv.Groups[2].Value, System.Globalization.CultureInfo.InvariantCulture), eps))
+                        {
+                            collector.Add(folded);
+                        }
+                    }
+
+                    // Biases and batch norms are folded into the convolution weights above.
+                    continue;
                 case "text_model.embeddings.word_embeddings.weight":
                     collector.Add(info.As("text.token_embedding.weight"));
                     continue;
@@ -145,7 +177,13 @@ internal sealed partial class ClapHfMapping : IHfArchitectureMapping
         var feature = FeatureConfig(directory);
         int bins = (int)feature.Double("feature_size", 64);
         int fft = (int)feature.Double("fft_window_size", 1024);
-        var filters = SlaneyMelFilterBank.Create(bins, fft, (int)feature.Double("sampling_rate", 48000), feature.Double("frequency_min", 50), feature.Double("frequency_max", 14000));
+        int rate = (int)feature.Double("sampling_rate", 48000);
+        double low = feature.Double("frequency_min", 50);
+        double high = feature.Double("frequency_max", 14000);
+        // transformers' ClapFeatureExtractor: truncation "fusion" uses the HTK filters without normalization (torchaudio's defaults), the others librosa's Slaney ones.
+        var filters = feature.String("truncation", "fusion") == "fusion"
+            ? HtkMelFilterBank.Create(bins, fft, rate, low, high)
+            : SlaneyMelFilterBank.Create(bins, fft, rate, low, high);
         return new Dictionary<string, IWeightSource> { [ClapAdapter.MelFiltersAttachment] = new MemoryWeightSource(MemoryMarshal.AsBytes(filters.AsSpan()).ToArray()) };
     }
 
@@ -273,6 +311,77 @@ internal sealed partial class ClapHfMapping : IHfArchitectureMapping
             return HfTransforms.EncodeF32(result);
         });
     }
+
+    // A 1 × 1 convolution of the fusion model followed by its batch norm (local_att.0 + .1, local_att.3 + .4, global_att.1 + .2, global_att.4 + .5)
+    // as the linear layer audio.fusion.{local,global}.{1,2}: w' = w · s, b' = (b - mean) · s + beta with s = gamma / sqrt(var + eps).
+    private static IEnumerable<WeightInfo> FoldConvolution(IReadOnlyDictionary<string, SafetensorsTensor> tensors, string branch, int index, float eps)
+    {
+        string kind = branch == "local_att" ? "local" : "global";
+        int first = FirstConvolution(branch);
+
+        string conv = $"{FusionPrefix}{branch}.{index}.";
+        string norm = $"{FusionPrefix}{branch}.{index + 1}.";
+        string target = $"audio.fusion.{kind}.{(index == first ? 1 : 2)}.";
+        var weight = tensors[conv + "weight"].ToWeightInfo();
+        var bias = tensors[conv + "bias"].ToWeightInfo();
+        var gamma = tensors[norm + "weight"].ToWeightInfo();
+        var beta = tensors[norm + "bias"].ToWeightInfo();
+        var mean = tensors[norm + "running_mean"].ToWeightInfo();
+        var variance = tensors[norm + "running_var"].ToWeightInfo();
+        int outputs = (int)weight.Shape[0].Fixed;
+        int inputs = (int)(weight.Shape.Elements() / outputs);
+        float[]? scale = null;
+        float[] Scale() => scale ??= Compute();
+        float[] Compute()
+        {
+            var g = HfTransforms.DecodeF32(gamma);
+            var v = HfTransforms.DecodeF32(variance);
+            var result = new float[g.Length];
+            for (int i = 0; i < g.Length; i++)
+            {
+                result[i] = (float)(g[i] / Math.Sqrt(v[i] + (double)eps));
+            }
+
+            return result;
+        }
+
+        yield return WeightInfo.Derived(target + "weight", DataType.F32, new Shape(outputs, inputs), () =>
+        {
+            var s = Scale();
+            var w = HfTransforms.DecodeF32(weight);
+            for (int o = 0; o < outputs; o++)
+            {
+                for (int i = 0; i < inputs; i++)
+                {
+                    w[(o * inputs) + i] *= s[o];
+                }
+            }
+
+            return HfTransforms.EncodeF32(w);
+        });
+        yield return WeightInfo.Derived(target + "bias", DataType.F32, new Shape(outputs), () =>
+        {
+            var s = Scale();
+            var b = HfTransforms.DecodeF32(bias);
+            var m = HfTransforms.DecodeF32(mean);
+            var t = HfTransforms.DecodeF32(beta);
+            var result = new float[outputs];
+            for (int o = 0; o < outputs; o++)
+            {
+                result[o] = ((b[o] - m[o]) * s[o]) + t[o];
+            }
+
+            return HfTransforms.EncodeF32(result);
+        });
+    }
+
+    // local_att: conv 0, norm 1, relu 2, conv 3, norm 4; global_att: pool 0, conv 1, norm 2, relu 3, conv 4, norm 5.
+    private static int FirstConvolution(string branch) => branch == "local_att" ? 0 : 1;
+
+    private static bool IsFusionConvolution(string branch, int index) => index == FirstConvolution(branch) || index == FirstConvolution(branch) + 3;
+
+    [GeneratedRegex(@"^(local_att|global_att)\.(\d+)\.(weight|bias|running_mean|running_var|num_batches_tracked)$")]
+    private static partial Regex FusionConvolution();
 
     [GeneratedRegex(@"^layers\.(\d+)\.blocks\.(\d+)\.(.+)\.(weight|bias|relative_position_bias_table)$")]
     private static partial Regex Block();

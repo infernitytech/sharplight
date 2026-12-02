@@ -16422,7 +16422,7 @@
         "date": "2026-12-02",
         "tests": []
       },
-      "notes": "Full-duplex spoken conversation (ISpeechConversation): listens and speaks at once on one timeline, English only; the text it says comes with the audio. Up to 3000 frames (4 minutes) per conversation. Kyutai\u0027s other releases on the same code (moshika, the delayed-streams STT / TTS models, Hibiki) are not verified.",
+      "notes": "Full-duplex spoken conversation (ISpeechConversation): listens and speaks at once on one timeline, English only; the text it says comes with the audio. Conversations of any length (the temporal transformer attends to the last 3000 frames, as the moshi package\u0027s ring cache). Kyutai\u0027s other releases on the same code (moshika, the delayed-streams STT / TTS models, Hibiki) are not verified.",
       "doc": [
         {
           "section": "3.1",
@@ -26565,12 +26565,436 @@
           "Sharplight.AudioModels.Tests.ClapTests"
         ]
       },
-      "notes": "Audio and text embeddings (512 dimensions) and zero-shot audio classification, \u0060IAudioEmbedder\u0060. 10 s clips at 48 kHz: shorter audio is repeated and padded, longer audio is cut or averaged over clips. The fusion variants (laion/clap-htsat-fused, larger_clap_*) are rejected. The checkpoint\u0027s pytorch_model.bin is read directly (no pickled code runs).",
+      "notes": "Audio and text embeddings (512 dimensions) and zero-shot audio classification, \u0060IAudioEmbedder\u0060. 10 s clips at 48 kHz: shorter audio is repeated and padded, longer audio is cut or averaged over clips. The fusion variant is the clap-htsat-fused entry. The checkpoint\u0027s pytorch_model.bin is read directly (no pickled code runs).",
       "doc": [
         {
           "section": "6",
           "cells": {
             "repositories": "laion/clap-htsat-unfused",
+            "kind": "audio embedding (zero-shot tagging)"
+          }
+        }
+      ]
+    },
+    {
+      "id": "clap-htsat-fused",
+      "name": "CLAP HTS-AT fused",
+      "kind": "audio-embedding",
+      "family": "CLAP",
+      "architecture": "clap",
+      "level": "verified",
+      "license": "apache-2.0",
+      "gated": false,
+      "publisher": {
+        "name": "LAION",
+        "countryOfOrigin": "DE",
+        "url": "https://laion.ai"
+      },
+      "tags": [],
+      "variants": [
+        {
+          "id": "f32-st",
+          "label": "F32 safetensors",
+          "format": "safetensors",
+          "quantization": "F32",
+          "recommended": true,
+          "memoryBytes": 1109323758,
+          "companions": [],
+          "repository": "laion/clap-htsat-fused",
+          "revision": "365dea6ef167def6676140ed93bbc43f84dabb28",
+          "include": [
+            "config.json",
+            "model.safetensors",
+            "preprocessor_config.json",
+            "merges.txt",
+            "vocab.json",
+            "tokenizer.json",
+            "tokenizer_config.json",
+            "special_tokens_map.json"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "config.json",
+              "size": 5422,
+              "gitOid": "7907d3cde2ed499c697371287e288aa2beded3f9"
+            },
+            {
+              "path": "model.safetensors",
+              "size": 614496152,
+              "sha256": "3f648de6d030e17494be455d323b8d191233fbae0c7ce0ba745fd21a926a63a6"
+            },
+            {
+              "path": "preprocessor_config.json",
+              "size": 537,
+              "gitOid": "d439910a3317697a54f06ad5083af1810c27d803"
+            },
+            {
+              "path": "merges.txt",
+              "size": 456356,
+              "gitOid": "6636bda4a1fd7a63653dffb22683b8162c8de956"
+            },
+            {
+              "path": "vocab.json",
+              "size": 798293,
+              "gitOid": "4ebe4bb3f3114daf2e4cc349f24873a1175a35d7"
+            },
+            {
+              "path": "tokenizer.json",
+              "size": 2108746,
+              "gitOid": "99f518e1ee65361b4d772c6f805508dbf30cfd8b"
+            },
+            {
+              "path": "tokenizer_config.json",
+              "size": 384,
+              "gitOid": "058e2e071e2a76af9dc9a10940053477ce8329d3"
+            },
+            {
+              "path": "special_tokens_map.json",
+              "size": 280,
+              "gitOid": "d5698132694f4f1bcff08fa7d937b1701812598e"
+            }
+          ]
+        }
+      ],
+      "companions": [],
+      "verification": {
+        "reference": "transformers",
+        "summary": "audio embedding within 6e-6 relative RMS of ClapModel for a 29.4 s recording through the fusion branch (global view \u002B three crops at the middle start of each third) and within 3e-6 for a 10 s clip, text embeddings within 4e-6, zero-shot logits within 1e-4 (CPU, Vulkan, CUDA)",
+        "providers": [
+          "CPU",
+          "Vulkan",
+          "CUDA"
+        ],
+        "date": "2026-12-02",
+        "tests": [
+          "Sharplight.AudioModels.Tests.ClapFusionTests"
+        ]
+      },
+      "notes": "Audio and text embeddings (512 dimensions) and zero-shot audio classification, \u0060IAudioEmbedder\u0060, 10 s clips at 48 kHz. Feature fusion for longer audio with \u0060LongAudioMode.Fusion\u0060: the whole recording\u0027s mel resized to one clip plus three 10 s crops (deterministic: the middle start of each third, where transformers draws random ones); the other modes take the first clip or average clips, each as four equal views.",
+      "doc": [
+        {
+          "section": "6",
+          "cells": {
+            "repositories": "laion/clap-htsat-fused",
+            "kind": "audio embedding (zero-shot tagging, fusion for long audio)"
+          }
+        }
+      ]
+    },
+    {
+      "id": "larger-clap-general",
+      "name": "Larger CLAP general",
+      "kind": "audio-embedding",
+      "family": "CLAP",
+      "architecture": "clap",
+      "level": "verified",
+      "license": "apache-2.0",
+      "gated": false,
+      "publisher": {
+        "name": "LAION",
+        "countryOfOrigin": "DE",
+        "url": "https://laion.ai"
+      },
+      "tags": [],
+      "variants": [
+        {
+          "id": "f32-pt",
+          "label": "F32 PyTorch",
+          "format": "pytorch",
+          "quantization": "F32",
+          "recommended": true,
+          "memoryBytes": 1295564548,
+          "companions": [],
+          "repository": "laion/larger_clap_general",
+          "revision": "ada0c23a36c4e8582805bb38fec3905903f18b41",
+          "include": [
+            "config.json",
+            "pytorch_model.bin",
+            "preprocessor_config.json",
+            "merges.txt",
+            "vocab.json",
+            "tokenizer.json",
+            "tokenizer_config.json",
+            "special_tokens_map.json"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "config.json",
+              "size": 643,
+              "gitOid": "19cd0d27ed9aa01b7154b32270a02f251b08d120"
+            },
+            {
+              "path": "pytorch_model.bin",
+              "size": 776444665,
+              "sha256": "314eb00cce6ad68d25237b8446b659ccdb136ed4672c1bca470f142f72455026"
+            },
+            {
+              "path": "preprocessor_config.json",
+              "size": 541,
+              "gitOid": "e8636819eeb1b19f1e5b6f572eca1a101144062e"
+            },
+            {
+              "path": "merges.txt",
+              "size": 456318,
+              "gitOid": "226b0752cac7789c48f0cb3ec53eda48b7be36cc"
+            },
+            {
+              "path": "vocab.json",
+              "size": 798293,
+              "gitOid": "4ebe4bb3f3114daf2e4cc349f24873a1175a35d7"
+            },
+            {
+              "path": "tokenizer.json",
+              "size": 2108774,
+              "gitOid": "15cffb1a334cf27ccef68b0b6e2bc6f74f1be219"
+            },
+            {
+              "path": "tokenizer_config.json",
+              "size": 1362,
+              "gitOid": "6e172a6edd7cb77400dc898b7a2d4d7cc0dbd75d"
+            },
+            {
+              "path": "special_tokens_map.json",
+              "size": 280,
+              "gitOid": "d5698132694f4f1bcff08fa7d937b1701812598e"
+            }
+          ]
+        }
+      ],
+      "companions": [],
+      "verification": {
+        "reference": "transformers",
+        "summary": "audio embedding within 6e-6 and text embeddings within 3e-6 relative RMS of ClapModel, zero-shot logits within 1e-4 (10 s of jfk.wav at 48 kHz, five labels; CPU, Vulkan, CUDA)",
+        "providers": [
+          "CPU",
+          "Vulkan",
+          "CUDA"
+        ],
+        "date": "2026-12-02",
+        "tests": [
+          "Sharplight.AudioModels.Tests.ClapFusionTests"
+        ]
+      },
+      "notes": "Unfused HTS-AT tower (enable_fusion unset; 128 channels, 12 blocks in stage 3): audio and text embeddings (512 dimensions) and zero-shot audio classification, \u0060IAudioEmbedder\u0060. 10 s clips at 48 kHz: shorter audio is repeated and padded, longer audio is cut or averaged over clips. The checkpoint\u0027s pytorch_model.bin is read directly (no pickled code runs).",
+      "doc": [
+        {
+          "section": "6",
+          "cells": {
+            "repositories": "laion/larger_clap_general",
+            "kind": "audio embedding (zero-shot tagging)"
+          }
+        }
+      ]
+    },
+    {
+      "id": "larger-clap-music",
+      "name": "Larger CLAP music",
+      "kind": "audio-embedding",
+      "family": "CLAP",
+      "architecture": "clap",
+      "level": "verified",
+      "license": "apache-2.0",
+      "gated": false,
+      "publisher": {
+        "name": "LAION",
+        "countryOfOrigin": "DE",
+        "url": "https://laion.ai"
+      },
+      "tags": [],
+      "variants": [
+        {
+          "id": "f32-pt",
+          "label": "F32 PyTorch",
+          "format": "pytorch",
+          "quantization": "F32",
+          "recommended": true,
+          "memoryBytes": 1295564548,
+          "companions": [],
+          "repository": "laion/larger_clap_music",
+          "revision": "a0b4534a14f58e20944452dff00a22a06ce629d1",
+          "include": [
+            "config.json",
+            "pytorch_model.bin",
+            "preprocessor_config.json",
+            "merges.txt",
+            "vocab.json",
+            "tokenizer.json",
+            "tokenizer_config.json",
+            "special_tokens_map.json"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "config.json",
+              "size": 628,
+              "gitOid": "3cba8e45429e72b4e8e7967542e289441dd8795a"
+            },
+            {
+              "path": "pytorch_model.bin",
+              "size": 776444665,
+              "sha256": "5c289311f4a030d768af7ffbfdecd01b008aa64824211899a4e59f4f9d154fd1"
+            },
+            {
+              "path": "preprocessor_config.json",
+              "size": 541,
+              "gitOid": "e8636819eeb1b19f1e5b6f572eca1a101144062e"
+            },
+            {
+              "path": "merges.txt",
+              "size": 456318,
+              "gitOid": "226b0752cac7789c48f0cb3ec53eda48b7be36cc"
+            },
+            {
+              "path": "vocab.json",
+              "size": 798293,
+              "gitOid": "4ebe4bb3f3114daf2e4cc349f24873a1175a35d7"
+            },
+            {
+              "path": "tokenizer.json",
+              "size": 2108774,
+              "gitOid": "15cffb1a334cf27ccef68b0b6e2bc6f74f1be219"
+            },
+            {
+              "path": "tokenizer_config.json",
+              "size": 1362,
+              "gitOid": "6e172a6edd7cb77400dc898b7a2d4d7cc0dbd75d"
+            },
+            {
+              "path": "special_tokens_map.json",
+              "size": 280,
+              "gitOid": "d5698132694f4f1bcff08fa7d937b1701812598e"
+            }
+          ]
+        }
+      ],
+      "companions": [],
+      "verification": {
+        "reference": "transformers",
+        "summary": "audio embedding within 6e-6 and text embeddings within 3e-6 relative RMS of ClapModel, zero-shot logits within 1e-4 (10 s of jfk.wav at 48 kHz, five labels; CPU, Vulkan, CUDA)",
+        "providers": [
+          "CPU",
+          "Vulkan",
+          "CUDA"
+        ],
+        "date": "2026-12-02",
+        "tests": [
+          "Sharplight.AudioModels.Tests.ClapFusionTests"
+        ]
+      },
+      "notes": "Unfused HTS-AT tower (enable_fusion unset; 128 channels, 12 blocks in stage 3): audio and text embeddings (512 dimensions) and zero-shot audio classification, \u0060IAudioEmbedder\u0060. 10 s clips at 48 kHz: shorter audio is repeated and padded, longer audio is cut or averaged over clips. The checkpoint\u0027s pytorch_model.bin is read directly (no pickled code runs).",
+      "doc": [
+        {
+          "section": "6",
+          "cells": {
+            "repositories": "laion/larger_clap_music",
+            "kind": "audio embedding (zero-shot tagging)"
+          }
+        }
+      ]
+    },
+    {
+      "id": "larger-clap-music-and-speech",
+      "name": "Larger CLAP music and speech",
+      "kind": "audio-embedding",
+      "family": "CLAP",
+      "architecture": "clap",
+      "level": "verified",
+      "license": "apache-2.0",
+      "gated": false,
+      "publisher": {
+        "name": "LAION",
+        "countryOfOrigin": "DE",
+        "url": "https://laion.ai"
+      },
+      "tags": [],
+      "variants": [
+        {
+          "id": "f32-pt",
+          "label": "F32 PyTorch",
+          "format": "pytorch",
+          "quantization": "F32",
+          "recommended": true,
+          "memoryBytes": 1295564548,
+          "companions": [],
+          "repository": "laion/larger_clap_music_and_speech",
+          "revision": "195c3a3e68faebb3e2088b9a79e79b43ddbda76b",
+          "include": [
+            "config.json",
+            "pytorch_model.bin",
+            "preprocessor_config.json",
+            "merges.txt",
+            "vocab.json",
+            "tokenizer.json",
+            "tokenizer_config.json",
+            "special_tokens_map.json"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "config.json",
+              "size": 635,
+              "gitOid": "9b63ca679b24da256217bdc46c9e87beaa7dc835"
+            },
+            {
+              "path": "pytorch_model.bin",
+              "size": 776444665,
+              "sha256": "b73c5e596fda5b29b522a1ab3f0842977fe2b147bf8b78c2ec5f7ae6267038a1"
+            },
+            {
+              "path": "preprocessor_config.json",
+              "size": 541,
+              "gitOid": "e8636819eeb1b19f1e5b6f572eca1a101144062e"
+            },
+            {
+              "path": "merges.txt",
+              "size": 456318,
+              "gitOid": "226b0752cac7789c48f0cb3ec53eda48b7be36cc"
+            },
+            {
+              "path": "vocab.json",
+              "size": 798293,
+              "gitOid": "4ebe4bb3f3114daf2e4cc349f24873a1175a35d7"
+            },
+            {
+              "path": "tokenizer.json",
+              "size": 2108774,
+              "gitOid": "15cffb1a334cf27ccef68b0b6e2bc6f74f1be219"
+            },
+            {
+              "path": "tokenizer_config.json",
+              "size": 1362,
+              "gitOid": "6e172a6edd7cb77400dc898b7a2d4d7cc0dbd75d"
+            },
+            {
+              "path": "special_tokens_map.json",
+              "size": 280,
+              "gitOid": "d5698132694f4f1bcff08fa7d937b1701812598e"
+            }
+          ]
+        }
+      ],
+      "companions": [],
+      "verification": {
+        "reference": "transformers",
+        "summary": "audio embedding within 6e-6 and text embeddings within 3e-6 relative RMS of ClapModel, zero-shot logits within 1e-4 (10 s of jfk.wav at 48 kHz, five labels; CPU, Vulkan, CUDA)",
+        "providers": [
+          "CPU",
+          "Vulkan",
+          "CUDA"
+        ],
+        "date": "2026-12-02",
+        "tests": [
+          "Sharplight.AudioModels.Tests.ClapFusionTests"
+        ]
+      },
+      "notes": "Unfused HTS-AT tower (enable_fusion unset; 128 channels, 12 blocks in stage 3): audio and text embeddings (512 dimensions) and zero-shot audio classification, \u0060IAudioEmbedder\u0060. 10 s clips at 48 kHz: shorter audio is repeated and padded, longer audio is cut or averaged over clips. The checkpoint\u0027s pytorch_model.bin is read directly (no pickled code runs).",
+      "doc": [
+        {
+          "section": "6",
+          "cells": {
+            "repositories": "laion/larger_clap_music_and_speech",
             "kind": "audio embedding (zero-shot tagging)"
           }
         }
