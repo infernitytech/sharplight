@@ -6590,8 +6590,8 @@ GLiNER models (the `gliner` package's span models: urchade/gliner_small-v2.1, -m
   repositories have no tokenizer, so each installs its backbone's `config.json` and `spm.model` as a companion folder beside the model folder,
   named like the backbone repository (`besideVariantFolder`, docs/verified-catalog.md). Studio's library maps a model with the `extract_entities`
   graph to `entity-extraction` and its *Classify* page has an *Entity extraction* mode (entity types typed by the user, threshold, nested, multi-label).
-- **Not supported yet**: token-level models (knowledgator gliner-multitask-*, `span_mode` `token_level`), bi-encoders (`labels_encoder`),
-  `fuse_layers`, post-fusion layers, other subtoken poolings and word splitters, more than one LSTM layer.
+- **Not supported yet**: token-level models (knowledgator gliner-multitask-*, `span_mode` `token_level`),
+  `fuse_layers`, post-fusion layers, other subtoken poolings and word splitters, more than one LSTM layer. Bi-encoders: section 44.1.
 
 Verification (`GlinerTests`, references from `tests/Sharplight.Embeddings.Tests/Fixtures/make_gliner_reference.py`, gliner 0.2.30 on
 transformers 5.22.2; models in `~/models/hf/gliner` with the backbone folders `deberta-v3-small` / `mdeberta-v3-base` beside them). Six
@@ -6608,6 +6608,39 @@ largest logit; `predict_entities` at thresholds 0.5 / 0.3, flat and nested: the 
 | urchade/gliner_large-v2.1 (DeBERTa-v3-large; #833) | 1.7e-6 |
 
 The GPU rows of the tests (Vulkan / `SHARPLIGHT_TEST_PROVIDER=cuda`) were not run (no GPU in the session); see the follow-up issue.
+
+### 44.1 Bi-encoders (2026-12-02, issue #832)
+
+GLiNER bi-encoders (`labels_encoder` in gliner_config.json, a BERT-family label encoder; e.g. knowledgator/gliner-bi-small-v1.0 with
+sentence-transformers/all-MiniLM-L6-v2; gliner's `BiEncoderSpanModel`; only gliner-bi-small-v1.0 is verified) read the text alone,
+`[CLS] word1 … [SEP]`, and every entity type through the separate label encoder: `[CLS] type [SEP]` with its own tokenizer, the mean of its rows,
+the label projection to the head width when the widths differ, then the prompt MLP. A type's representation does not depend on the text or the
+other types, so it can be computed once.
+
+- **Import**: the label encoder's weights are in the GLiNER checkpoint (`token_rep_layer.labels_encoder.model.*`); `EncoderHfMapping` maps
+  them with `labels_encoder_config` (or the label encoder folder's config.json) to `gliner.labels.*`, its hyper-parameters and tokenizer
+  become metadata below `gliner.labels.` (`CanonicalKeys.GlinerLabelsPrefix`), `labels_projection` → `gliner.label_projection.*`. One source,
+  so `.slm` packages need nothing else. The label tokenizer comes from the model folder's `labels_tokenizer/` (gliner ≥ 0.2.2x saves it), else
+  `labels_encoder` as a local folder, a sibling folder (`all-MiniLM-L6-v2`, `sentence-transformers--all-MiniLM-L6-v2`) or the hub cache.
+  Bi-encoders run no LSTM: gliner (0.2.16 to 0.2.30) creates `rnn` for them and the released checkpoints have its weights, but
+  `BaseBiEncoderModel` never calls it, so the importer drops `rnn.*`.
+- **Graphs**: `encode_entity_types` (`WellKnown.EncodeEntityTypesGraph`: the label encoder built by `EncoderAdapter` from the prefixed
+  part, packed sequences, `SequencePool` mean, projection, prompt MLP → `embeddings` [S, D]); `extract_entities` takes those rows as the f32
+  input `type_embeddings` [64, D] instead of `type_rows` and has no prompt MLP.
+- **Host**: `EntityExtractorClient` encodes the types in packed runs (up to 64 types, 2048 tokens), keeps the last 4096 types' embeddings,
+  and scores the windows against them. `IEntityExtractor.PrepareEntityTypesAsync(types)` returns `PreparedEntityTypes` with the embeddings;
+  `ExtractAsync(texts, prepared)` skips the label encoder (`PrecomputesEntityTypes` tells whether a model gains from it; uni-encoders
+  prepare names only). Both are default interface members.
+
+Verification (`GlinerTests`, the same six cases; references from `make_gliner_reference.py` with gliner 0.2.30, which also checks that
+`predict_with_embeds` gives `predict_entities`' entities): text tokens, word rows, the label encoder's token ids of every type, the type
+embeddings and span logits; `predict_entities` at 0.5 / 0.3 flat and nested: the same spans and labels; `PrepareEntityTypesAsync` gives the
+same entities as names, and a type's embedding is the same whatever it is packed with.
+
+| Model | CPU logits | CPU type embeddings | Vulkan (llvmpipe) logits |
+|---|---|---|---|
+| tiny random (DeBERTa 32 → projection 24, random BERT label encoder 16 → 24; also as `.slm`) | 2.7e-6 | 4.4e-7 | 3.7e-6 |
+| knowledgator/gliner-bi-small-v1.0 (deberta-v3-small + all-MiniLM-L6-v2) | 2.4e-6 | 1.8e-7 | 8.8e-7 |
 
 ## 45. Speech to speech: Moshi (2026-12-02, issue #21)
 
