@@ -2794,6 +2794,7 @@ no new ops were needed), and Core's latent-diffusion pipeline runs them with hos
 | ControlNet (SD 1.x / 2.x / XL; lllyasviel/control_v11p_sd15_canny, diffusers/controlnet-canny-sdxl-1.0) | diffusers `ControlNetModel` folder, the original `control_model.*` files (`.pth` / `.safetensors`) | **supported since 2026-11-26** (role `controlnet`: a control image with scale and start / end) | [below](#controlnet) |
 | FLUX.1 ControlNet (InstantX layout, e.g. InstantX/FLUX.1-dev-Controlnet-Canny) | diffusers `FluxControlNetModel` folder or file | **supported since 2026-12-02** (role `controlnet` on FLUX.1 models) | [below](#flux-controlnet) |
 | FLUX.1 union ControlNet (InstantX/FLUX.1-dev-Controlnet-Union, Shakker-Labs Union-Pro), XLabs ControlNet (XLabs-AI/flux-controlnet-*-v3), multi-ControlNet | diffusers `FluxControlNetModel` folder or file; XLabs' original single files | **supported since 2026-12-02** (#721: `ImageGenerationOptions.ControlMode`, roles `controlnet:2`, ..., `ImageGenerationRequest.Controls`; tiny checks only) | [below](#flux-controlnet-kinds) |
+| SD3 / SD3.5 ControlNet (InstantX/SD3-Controlnet-Canny / -Pose / -Tile, stabilityai/stable-diffusion-3.5-large-controlnet-{canny,depth,blur}), multi-ControlNet | diffusers `SD3ControlNetModel` folder or file | **supported since 2026-12-02** (#784: role `controlnet` on SD3 models, roles `controlnet:2`, ...; tiny checks only) | [below](#sd3-controlnet) |
 
 Verification (tools/make-diffusion-references.py writes the diffusers references; tests in `tests/Sharplight.ImageGeneration.Tests`):
 
@@ -3461,8 +3462,8 @@ Verification (tools/make-controlnet-references.py: diffusers' StableDiffusionCon
 (Vulkan, CUDA) relative RMS for control_v11p_sd15_canny with SD 1.5, 1.4e-6 / 7e-6 for diffusers/controlnet-canny-sdxl-1.0 (fp16 files) with
 SDXL base; whole images: SD 1.5 + Canny (512×768, guidance 7.5, scale 1) **82.8 dB** (Vulkan) / **83.1 dB** (CUDA), SDXL + Canny (768×1152,
 guidance 5, scale 0.5, the model card's) **60.6 dB** / **59.7 dB**. The original `control_v11p_sd15_canny.pth` maps to exactly the diffusers folder's weights and configuration. The
-`.slm` round trip keeps the ControlNet and rebuilds it for the control image's size. Not done: multi-ControlNet, guess mode, the union / XS /
-SD3 ControlNets, T2I adapters, a preprocessor (the control image is given).
+`.slm` round trip keeps the ControlNet and rebuilds it for the control image's size. Not done: multi-ControlNet, guess mode, the union / XS
+ControlNets (SD3 ControlNets: [below](#sd3-controlnet)), T2I adapters, a preprocessor (the control image is given).
 
 <a id="flux-controlnet"></a>
 FLUX.1 ControlNets (2026-12-02, #18): diffusers' `FluxControlNetModel` (the InstantX layout: InstantX/FLUX.1-dev-Controlnet-Canny, ...; folder or
@@ -3529,6 +3530,35 @@ control latents), CPU on the Mac mini: union ControlNet (num_mode 4, 1 + 1 block
 ⌊i / 2⌋ differ) at 0.7 **86.0 dB**, first half **87.8 dB**, identical from XLabs' original names; plain + union ControlNets (0.7 / 0.5, mode 1)
 **81.8 dB** (also from a `.slm`), one union ControlNet for two images (modes 0 / 3 at 0.6 / 0.8) **81.2 dB**; the uncontrolled images are
 12-22 dB away. GPU runs and real checkpoints: follow-up issues.
+
+<a id="sd3-controlnet"></a>
+SD3 / SD3.5 ControlNets (2026-12-02, #784): diffusers' `SD3ControlNetModel` (folder or file) loads through the role `controlnet` (further ones by
+`controlnet:2`, ...) onto SD3 models (diffusers folders, single files, GGUF with companions), following diffusers' `StableDiffusion3ControlNetPipeline`.
+
+- Import (`Sd3ControlNetCheckpoint`, detected by `pos_embed_input` + `controlnet_blocks` + `transformer_blocks`, before the transformers): the
+  transformer copy maps through `Sd3Names.AddDiffusers` (without the last-block `norm1_context` swap: all its blocks update the text stream) to
+  the SD3 canonical names under `controlnet.` (`controlnet.patch_embed`, `.pos_embed`, `.txt_in`, `.time_in|vector_in.*`, `.joint.{i}.*`), plus
+  `controlnet.control_in` (`pos_embed_input`, as a [D, C·p²] linear) and `controlnet.blocks.{i}`; metadata `controlnet.sd3.{layers, hidden_size,
+  head_count, joint, position_grid, dual_attention_layers, zero_pooled}` (`zero_pooled` = config `force_zeros_for_pooled_projection`, diffusers'
+  default true when absent as in InstantX's configs). Two layouts: InstantX's joint-attention blocks with their own patch / position embedding
+  and text projection, and SD3.5 Large's image-only `SD3SingleTransformerBlock`s (`img_mod`, `img_attn`, `img_mlp` only) without patch
+  embedding (`use_pos_embed` false: the pipeline lends them the transformer's) or text projection (`joint_attention_dim` null). Inpainting
+  ControlNets (`extra_conditioning_channels`, alimama-creative) are refused.
+- Graph: `Sd3TransformerGraphBuilder` builds `denoise_control` (inputs `control_latent` [K, 16, h, w], `control_scale` [K]): per condition the
+  ControlNet's conditioning vector (timestep + pooled text, or zeros with `zero_pooled`), its image tokens (own embedding or the transformer's)
+  plus the projected control latents, its blocks, and each block's image stream through `blocks.{i}` times the scale; residuals are summed over
+  the conditions and added after transformer block i (not the last) by `int(i / (blocks / residuals))` (diffusers' float `interval_control`).
+  The VAE encoder gives (mean − shift) · scale; ControlNets with `zero_pooled` get mean · scale (the graph adds shift · scale back), as the
+  pipeline encodes for them ("instantx sd3 controlnet does not apply shift factor").
+- Generation: the FLUX per-condition path of #721 (component config `controlNets` / `controlLatent`, `ImageGenerationRequest.Controls`, one
+  ControlNet for several images through the adapter dimension `controls`). A ControlNet narrower or wider than the transformer is refused
+  (InstantX's are for SD3 Medium, Stability's for SD3.5 Large), as are UNet / FLUX ControlNets on SD3 and SD3 ControlNets on the others.
+
+Verification (tools/make-sd3-controlnet-references.py, `TinySd3ControlNetTests`; diffusers 0.43, torch CPU, the VAE's mean as control latents),
+fedora-blackwell, CPU / Vulkan on llvmpipe: InstantX-layout ControlNet (2 joint blocks) on the tiny SD3 pipeline at 0.7 **87.8 / 90.8 dB**, 1.0 on
+the first half **83.8 / 83.0 dB**; SD3.5 Large-layout ControlNet (2 image-only blocks) on the tiny SD3.5 pipeline **86.0 / 90.8 dB**, first half
+**84.8 / 86.0 dB**; two SD3.5 Large-layout ControlNets (2 and 3 blocks, 0.7 / 0.5) **87.8 / 84.8 dB** (also from a `.slm`); the uncontrolled
+images are 12-20 dB away. Real checkpoints and NVIDIA GPU runs: follow-up issues.
 
 ## 18. Video generation (2026-11-16)
 
@@ -5786,8 +5816,8 @@ HF `deberta-v2` (DeBERTa-v2 / v3 and their fine-tunes) imports into the canonica
   `conv_norm`, keys `encoder.conv.kernel_size` / `encoder.conv.activation`. The encoder builds it after layer 0 from K gathers of the
   embedding rows at offsets −pad .. +pad within each packed sequence (rows outside it zeroed: the zero padding at a sequence's ends), one
   [T, H·K] matmul. Odd kernels with `conv_groups` 1 only (every published checkpoint).
-- **Not supported**: attention_head_size ≠ hidden / heads; even `conv_kernel_size` or `conv_groups` > 1. GLiNER (span / token heads on
-  DeBERTa-v3 backbones) is #771. microsoft/deberta-v2-xlarge's legacy (non-zip) `pytorch_model.bin` of 1.7 GB trips the 1 GiB pickle
+- **Not supported**: attention_head_size ≠ hidden / heads; even `conv_kernel_size` or `conv_groups` > 1. GLiNER (span heads on
+  DeBERTa-v3 backbones) is section 44. microsoft/deberta-v2-xlarge's legacy (non-zip) `pytorch_model.bin` of 1.7 GB trips the 1 GiB pickle
   limit (#772): convert it to safetensors (`torch.load` + `safetensors.torch.save_file`) until then.
 
 Verification (`DebertaTests`, references from `tests/Sharplight.Embeddings.Tests/Fixtures/make_deberta_reference.py`, transformers 5.24.1;
@@ -6171,3 +6201,44 @@ Korea; there is no catalog entry, and neither weights nor the authors' code are 
   `=1` runs it for every model.
 - **Open**: the 2mini-fast / 2.0-turbo / 2.0-fast and 2mv-fast / 2mv-turbo folders (same code, not run), the stand-alone turbo VAEs and FlashVDM's
   top-k decoding, texture painting (2.1's PBR paint model included).
+
+## 44. GLiNER zero-shot entity extraction (2026-12-02, issue #771)
+
+GLiNER models (the `gliner` package's span models: urchade/gliner_small-v2.1, -medium, -large, gliner_multi-v2.1 and fine-tunes with span mode
+`markerV0`) import with `GlinerImporter` (Import.HuggingFace, registered by `AddHuggingFaceImporter`): a folder with `gliner_config.json` and
+`pytorch_model.bin` / `model.safetensors` and no `config.json`. They become the canonical `encoder` with a head below `gliner.`
+(`GlinerSpanHead`) and the new `extract_entities` graph; the task is `IEntityExtractor` (kind `entity-extraction`, section 39's namespace).
+
+- **Backbone**: `token_rep_layer.bert_layer.model.*` goes through `DebertaV2HfMapping` (section 38) with `encoder_config` from
+  gliner_config.json (newer releases; its `architectures` / `id2label` are dropped) or the backbone's own config.json. The tokenizer is the
+  backbone's (`model_name`, e.g. microsoft/deberta-v3-small, spm.model only) unless the model folder has tokenizer files: the importer looks in
+  the model folder, `model_name` as a local path, a sibling folder named like the repository (`deberta-v3-small` or `microsoft--deberta-v3-small`)
+  and the Hugging Face hub cache. GLiNER's added tokens (`[FLERT]`, `<<ENT>>`, `<<SEP>>`) follow the vocabulary; their ids come from the
+  tokenizer when it has them, else `class_token_index` (+1), else the last two embedding rows (`gliner.entity_token_id`, `gliner.separator_token_id`).
+- **Graph** (`extract_entities`, one sequence per pass): the encoder's final rows, the optional projection to the head width, the rows of every
+  word's first token and of every type (`word_rows` [W], `type_rows` [64], fixed capacity, `WellKnown.ExtractEntitiesGraph`), the optional
+  bidirectional LSTM over the words (two `Lstm` ops, `bias_hh` added to the gates), the markerV0 span representation
+  `out(relu(start(w[i]) ‖ end(w[j])))` of every candidate span (`spans` [N, 2], N = W x max_width less those past the end), the prompt MLP on
+  the types and the dot products → logits [N, 64].
+- **Host** (`EntityExtractorClient`): GLiNER's prompt `[CLS] <<ENT>> type ... <<SEP>> words [SEP]`, every type and word tokenized on its own;
+  words from the whitespace splitter `\w+(?:[-_]\w+)*|\S` with Python's `\w` (letters, numbers, `_`; offsets are UTF-16 indices, GLiNER's
+  are code points); sigmoid scores; `greedy_search` (flat: no overlap; nested: overlap only by nesting; `MultiLabel`). Texts longer than
+  `max_len` words (384) or the token limit are read in consecutive word windows (GLiNER truncates).
+- **HTTP**: `POST /v1/classify/entities` (`model`, `input`, `labels`, `threshold`, `flat_ner`, `multi_label` → `entities`
+  `[{"label", "score", "text", "start", "end"}]`); hosted models need `task: entity-extraction`.
+- **Not supported yet**: token-level models (knowledgator gliner-multitask-*, `span_mode` `token_level`), bi-encoders (`labels_encoder`),
+  `fuse_layers`, post-fusion layers, other subtoken poolings and word splitters, more than one LSTM layer.
+
+Verification (`GlinerTests`, references from `tests/Sharplight.Embeddings.Tests/Fixtures/make_gliner_reference.py`, gliner 0.2.30 on
+transformers 5.22.2; models in `~/models/hf/gliner` with the backbone folders `deberta-v3-small` / `mdeberta-v3-base` beside them). Six
+cases (English, German, an empty result), prompt ids and word rows identical; logits of every candidate span and type, max error relative to the
+largest logit; `predict_entities` at thresholds 0.5 / 0.3, flat and nested: the same spans and labels, scores within 1e-4.
+
+| Model | CPU logits |
+|---|---|
+| tiny random (LSTM, projection 32 → 24, max_width 4; also as `.slm`) | 1.3e-6 |
+| tiny random (`embed_ent_token` false, no LSTM, no projection) | 4.1e-6 |
+| urchade/gliner_small-v2.1 | 1.2e-6 |
+| urchade/gliner_multi-v2.1 (mDeBERTa-v3-base) | 1.5e-5 |
+
+The GPU rows of the tests (Vulkan / `SHARPLIGHT_TEST_PROVIDER=cuda`) were not run (no GPU in the session); see the follow-up issue.

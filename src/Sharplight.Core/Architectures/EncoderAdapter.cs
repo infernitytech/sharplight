@@ -38,6 +38,8 @@ namespace Sharplight.Architectures;
 /// <c>conv.weight</c> [H, H·K] (PyTorch's Conv1d weight [H, H, K] flattened), <c>conv.bias</c> and <c>conv_norm.{weight,bias}</c>: DeBERTa-v2
 /// xlarge / xxlarge's convolution layer after layer 0, LayerNorm(layer 0 output + act(conv1d of the embeddings within each sequence)), with
 /// <c>conv.kernel_size</c> K (odd) and <c>conv.activation</c> (default tanh).</para>
+/// <para>GLiNER entity extraction models (<see cref="CanonicalKeys.GlinerSpanMode"/> set, weights below <c>gliner.</c>) also get
+/// <see cref="WellKnown.ExtractEntitiesGraph"/> (<see cref="GlinerSpanHead"/> on the final hidden states).</para>
 /// <para>Sparse (SPLADE) models — <see cref="CanonicalKeys.SparseActivation"/> set and a masked-LM head <c>mlm_head.dense.{weight,bias}</c>,
 /// <c>mlm_head.norm.{weight,bias}</c>, optional <c>mlm_head.decoder.weight</c> [V, H] (else the tied <c>token_embedding.weight</c>) and
 /// <c>mlm_head.decoder.bias</c> — also get <see cref="WellKnown.SparseEmbedGraph"/> (<see cref="SparseHead"/>: dense,
@@ -102,6 +104,11 @@ public sealed class EncoderAdapter : IModelAdapter
         if (hasTokenClassifier)
         {
             graphs[WellKnown.TokenClassifyGraph] = BuildGraph(WellKnown.TokenClassifyGraph, classify: false);
+        }
+
+        if (GlinerSpanHead.IsPresent(src))
+        {
+            graphs[WellKnown.ExtractEntitiesGraph] = BuildGraph(WellKnown.ExtractEntitiesGraph, classify: false);
         }
 
         if (sparse is not null)
@@ -211,6 +218,10 @@ public sealed class EncoderAdapter : IModelAdapter
                 if (name == WellKnown.SparseEmbedGraph)
                 {
                     SparseHead.Output(b, src, x, inp.SequenceSpans, act, (v, n) => LayerNorm(b, v, n));
+                }
+                else if (name == WellKnown.ExtractEntitiesGraph)
+                {
+                    GlinerSpanHead.Output(b, src, x);
                 }
                 else if (name == WellKnown.TokenClassifyGraph)
                 {

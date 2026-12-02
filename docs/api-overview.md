@@ -570,7 +570,7 @@ await foreach (var update in generator.GenerateStreamingAsync(request, options))
   SD 1.x / 2.x / XL, SD3, FLUX.1, Chroma and Z-Image; a tiny autoencoder for another latent space fails on load. Previews
   (`PreviewInterval`) then come from it at the full size, and `ImageGenerationOptions.TinyAutoencoder` decodes (and encodes) the request's
   images with it instead of the VAE; `ImageGenerationDefaults.TinyAutoencoder` tells front ends that it is there.
-- ControlNet (SD 1.x / 2.x / XL, FLUX.1): the auxiliary role `AuxiliaryRoles.ControlNet` (`controlnet`; diffusers' `ControlNetModel` folders or
+- ControlNet (SD 1.x / 2.x / XL, FLUX.1, SD3): the auxiliary role `AuxiliaryRoles.ControlNet` (`controlnet`; diffusers' `ControlNetModel` folders or
   the original `control_model.*` files) adds the `controlnet` component with the graph `DiffusionGraphs.DenoiseControl` (the UNet with
   the ControlNet's residuals, inputs `control_image` and `control_scale`). `ImageGenerationRequest.ControlImage` (an edge map, depth
   map, ...; resized to the output size, which defaults to its size) turns it on; `ControlScale` (default 1), `ControlStart` / `ControlEnd`
@@ -581,6 +581,8 @@ await foreach (var update in generator.GenerateStreamingAsync(request, options))
   Multi-ControlNet (FLUX.1, #721): more ControlNets by roles `controlnet:2`, `controlnet:3`, ... (`ImageGenerationDefaults.ControlNets`) and
   `ImageGenerationRequest.Controls` (a `ControlCondition` per ControlNet, each with its own `Scale` / `Mode`; with one ControlNet every
   condition runs it, e.g. a union ControlNet with a canny and a depth map), residuals summed.
+  SD3 / SD3.5 take SD3 ControlNets (diffusers' `SD3ControlNetModel`: InstantX's, Stability's SD3.5 Large canny / depth / blur; #784) the same
+  way as FLUX.1's latent ControlNets, multi-ControlNet included.
   Both add-ons are stored in a `.slm` like the model's own components.
 
 ```csharp
@@ -1083,6 +1085,17 @@ var found = await ner.ClassifyAsync(["Angela Merkel met Emmanuel Macron in Paris
 // found[0].Entities: PER "Angela Merkel" [0, 13), PER "Emmanuel Macron" [18, 33), LOC "Paris" [37, 42)
 ```
 
+`IEntityExtractor` (`entity-extraction`, #771, docs/model-support.md section 44) is zero-shot NER with GLiNER models: the caller names
+the entity types, every span of up to `MaxEntityWords` words is scored against every type (sigmoid), and spans above
+`EntityExtractionOptions.Threshold` (0.5) are kept greedily by score (`Flat`, `MultiLabel`), as the `gliner` package's `predict_entities` does.
+
+```csharp
+services.AddEntityExtractor(o => { o.ModelPath = "gliner_small-v2.1"; o.Devices = [slot]; });
+var gliner = provider.GetRequiredService<IEntityExtractor>();
+var people = await gliner.ExtractAsync(["Tim Cook became CEO of Apple in 2011."], ["person", "organization", "date"]);
+// people[0].Entities: person "Tim Cook" [0, 8), organization "Apple" [23, 28), date "2011" [32, 36)
+```
+
 An NLI model is both an `ITextClassifier` (its own three labels on premise / hypothesis pairs, `ClassifyPairsAsync`) and an
 `IZeroShotTextClassifier`; rerankers (one-label cross-encoders) are text classifiers too.
 
@@ -1138,13 +1151,14 @@ the names follow the transformers pipelines and the envelope is the embeddings o
 | `POST /v1/classify` | `ITextClassifier` | `model`, `input`, `text_pair` (string or array, one per input: reads each as a pair), `top_k` (default all labels), `function_to_apply` `softmax` / `sigmoid` / `none` (default: the model's own), `truncate` (default true) | `labels`: `[{"label", "score", "logit", "index"}]`, best first |
 | `POST /v1/classify/zero-shot` | `IZeroShotTextClassifier` | `model`, `input`, `candidate_labels` (array, required), `hypothesis_template` (contains `{}`; default `This example is {}.`), `multi_label` (default false), `truncate` | `labels` as above, over the candidates (`index` = position in `candidate_labels`, `logit` = the entailment logit) |
 | `POST /v1/classify/tokens` | `ITokenClassifier` | `model`, `input`, `aggregation_strategy` `none` / `simple` (default) / `first` / `average` / `max`, `ignore_labels` (default `["O"]`) | `entities`: `[{"entity_group", "score", "word", "start", "end", "index"}]`; with `none` the label field is `entity` (the token's own `B-PER`) |
+| `POST /v1/classify/entities` | `IEntityExtractor` | `model`, `input`, `labels` (array of entity types, required), `threshold` (0-1, default 0.5), `flat_ner` (default true), `multi_label` (default false) | `entities`: `[{"label", "score", "text", "start", "end"}]` |
 
 `start` / `end` are character offsets into the input text, `index` of an entity the position of its first token. Invalid fields
 (an unknown `function_to_apply` or `aggregation_strategy`, a `top_k` below 1, `text_pair` of another length than `input`, a
 `hypothesis_template` without `{}`, no `candidate_labels`) are 400 errors with the field as `param`, as are inputs over the model's length
 when `truncate` is false. Register classifiers with `services.AddSharplightTextClassifier(classifier, name)`,
-`AddSharplightZeroShotTextClassifier` and `AddSharplightTokenClassifier` (limits in `ClassificationModels`), or serve the host's `task`
-models of kind `text-classification`, `zero-shot-classification` and `token-classification` (`SharplightServerOptions.ServeHostModels`;
+`AddSharplightZeroShotTextClassifier`, `AddSharplightTokenClassifier` and `AddSharplightEntityExtractor` (limits in `ClassificationModels`), or serve the host's `task`
+models of kind `text-classification`, `zero-shot-classification`, `token-classification` and `entity-extraction` (`SharplightServerOptions.ServeHostModels`;
 they load with `TextEmbeddingLoadDefaults` like the retrieval kinds and stay `Task` models). A model of another kind than the route's is a
 404, an unknown name too unless exactly one classifier of the route's kind is registered (it answers to any name). `MapSharplightServer` maps
 the three routes (`SharplightEndpointOptions.Classification`), `MapSharplightClassification()` maps them alone.

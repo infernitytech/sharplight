@@ -49,7 +49,7 @@ public sealed class Sd3Adapter : IModelAdapter
     {
         ArgumentNullException.ThrowIfNull(sources);
         ArgumentNullException.ThrowIfNull(options);
-        var src = DiffusionAddOns.Merge(sources, acceptsControlNet: false);
+        var src = DiffusionAddOns.Merge(sources, acceptsControlNet: true);
         RequireComponents(src);
         var transformer = Sd3HyperParameters.Read(src, Prefix);
         var vae = AutoencoderHyperParameters.Read(src, Prefix);
@@ -78,6 +78,18 @@ public sealed class Sd3Adapter : IModelAdapter
             [DiffusionGraphs.VaeEncode] = AutoencoderGraphBuilder.BuildEncoder(src.Weight, vae, height, width),
         };
         DiffusionAddOns.AddTinyAutoencoder(src, graphs, vae.LatentChannels, downscale, latentHeight, latentWidth);
+        if (ControlNetHyperParameters.IsPresent(src) || FluxControlNetHyperParameters.IsPresent(src))
+        {
+            throw new NotSupportedException($"The ControlNet is a {(ControlNetHyperParameters.IsPresent(src) ? "UNet (SD 1.x / 2.x / XL)" : "FLUX.1")} ControlNet, not one for "
+                + $"{src.Get(CanonicalKeys.Name, src.Architecture)} (SD3); SD3 takes SD3 ControlNets (diffusers' SD3ControlNetModel).");
+        }
+
+        var controlNets = Sd3ControlNetHyperParameters.ReadAll(src);
+        if (controlNets.Count > 0)
+        {
+            graphs[DiffusionGraphs.DenoiseControl] = Sd3TransformerGraphBuilder.Build(src.Weight, transformer, latentHeight, latentWidth, textRows,
+                controlNets, (int)options.Dimensions.GetValueOrDefault(DiffusionGraphs.Controls, 0), vae.ShiftFactor * vae.ScalingFactor);
+        }
 
         var attachments = new Dictionary<string, IWeightSource>(StringComparer.Ordinal);
         bool schedulerAttachment = FlowSchedulerComponent.AddAttachment(src, Prefix, attachments);
@@ -90,7 +102,8 @@ public sealed class Sd3Adapter : IModelAdapter
             SourceMetadata = src.Metadata,
             OwnedResources = src.OwnedResources,
             Attachments = attachments,
-            Description = DiffusionAddOns.WithAddOns(Describe(src, transformer, vae, clip, t5, schedulerAttachment), graphs),
+            Description = DiffusionAddOns.WithAddOns(Describe(src, transformer, vae, clip, t5, schedulerAttachment), graphs,
+                [.. controlNets.Select(net => (net.WeightPrefix, 0))]),
         };
     }
 

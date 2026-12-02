@@ -39,6 +39,18 @@ internal sealed record GalleryEntry
     /// <summary>The LoRA adapters merged into the model, if any.</summary>
     public List<GalleryLora> Loras { get; init; } = [];
 
+    /// <summary>The ControlNet file or folder that steered the image, or empty when no ControlNet ran.</summary>
+    public string ControlNet { get; init; } = "";
+
+    /// <summary>The ControlNet's name as shown (file or folder name), or empty.</summary>
+    public string ControlNetName { get; init; } = "";
+
+    /// <summary>The copy of the control image next to the PNG (<c>&lt;id&gt;.control.png</c>), or empty when none is stored.</summary>
+    public string ControlImage { get; init; } = "";
+
+    /// <summary>The name the control image had on the page (its file name, <c>canny-photo.png</c>), or empty.</summary>
+    public string ControlImageName { get; init; } = "";
+
     /// <summary>Seconds the whole run took (all images of the run).</summary>
     public double Seconds { get; init; }
 

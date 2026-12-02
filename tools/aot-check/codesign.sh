@@ -6,6 +6,8 @@
 set -euo pipefail
 dir="$1"
 entitlements="${2:-}"
+# A failed publish left no folder: macos.yml's first run (46820010803) "signed 0 Mach-O file(s)" and went on (#687).
+[[ -d "$dir" ]] || { echo "aot-check: $dir does not exist" >&2; exit 1; }
 # Only the keys count: the plist's comment names the two entitlements it leaves out (#685).
 if [[ -n "$entitlements" ]] && grep -qE '<key>[^<]*(allow-jit|allow-unsigned-executable-memory)' "$entitlements"; then
     echo "aot-check: $entitlements allows JIT or unsigned executable memory" >&2
@@ -18,10 +20,12 @@ signed=0
 while IFS= read -r -d '' file; do
     if file -b "$file" | grep -q 'Mach-O'; then
         codesign "${args[@]}" "$file"
+        echo "aot-check: signed ${file#"$dir"/}"
         signed=$((signed + 1))
     fi
 done < <(find "$dir" -type f -not -path '*.dSYM/*' \( -name '*.dylib' -o -name '*.so' \) -print0; find "$dir" -type f -not -path '*.dSYM/*' -perm -u+x ! -name '*.dylib' ! -name '*.so' -print0)
 echo "aot-check: signed $signed Mach-O file(s) in $dir with the hardened runtime"
+[[ $signed -gt 0 ]] || { echo "aot-check: no Mach-O file in $dir" >&2; exit 1; }
 while IFS= read -r -d '' file; do
     if file -b "$file" | grep -q 'Mach-O.*executable'; then
         codesign --verify --strict --verbose=1 "$file"

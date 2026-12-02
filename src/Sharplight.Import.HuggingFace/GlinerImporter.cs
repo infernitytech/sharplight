@@ -1,0 +1,334 @@
+using System.Text.Json;
+using Sharplight.Models;
+
+namespace Sharplight.Import.HuggingFace;
+
+/// <summary>
+/// Importer for GLiNER zero-shot entity extraction models as released by the <c>gliner</c> package (urchade/gliner_small-v2.1, -medium, -large,
+/// -multi-v2.1 and their fine-tunes: a folder with <c>gliner_config.json</c> and <c>pytorch_model.bin</c> or <c>model.safetensors</c>, no
+/// <c>config.json</c>) → canonical <c>encoder</c> with a GLiNER head (<see cref="CanonicalKeys.GlinerSpanMode"/>, weights below <c>gliner.</c>;
+/// documented on <c>GlinerSpanHead</c>). The DeBERTa-v2 / v3 backbone (<c>token_rep_layer.bert_layer.model.*</c>) goes through
+/// <see cref="DebertaV2HfMapping"/> with the configuration of <c>encoder_config</c> in <c>gliner_config.json</c> or else the backbone's own
+/// <c>config.json</c>.
+/// </summary>
+/// <remarks>
+/// The tokenizer is the backbone's (<c>model_name</c>, e.g. microsoft/deberta-v3-small) unless the model folder has tokenizer files itself;
+/// the backbone folder is found as <c>model_name</c> when that is a local folder, as a sibling folder named like the repository
+/// (<c>deberta-v3-small</c> or <c>microsoft--deberta-v3-small</c>), or in the Hugging Face hub cache. GLiNER's added tokens
+/// (<c>[FLERT]</c>, <c>&lt;&lt;ENT&gt;&gt;</c>, <c>&lt;&lt;SEP&gt;&gt;</c>) follow the backbone's vocabulary; their ids are the tokenizer's when it has
+/// them, else <c>class_token_index</c> and the next id, else the last two rows of the embedding table. Supported: span mode <c>markerV0</c>
+/// with "first" subtoken pooling, the whitespace word splitter, up to one bidirectional LSTM layer; not (yet) token-level models,
+/// bi-encoders (<c>labels_encoder</c>), fused layers or post-fusion schemas.
+/// </remarks>
+/// <param name="options">Import options (PyTorch unpickler settings), or <see langword="null"/> for the defaults.</param>
+public sealed class GlinerImporter(HuggingFaceImportOptions? options = null) : IModelImporter
+{
+    /// <summary>The format id.</summary>
+    public const string FormatName = "gliner";
+
+    private const string ConfigName = "gliner_config.json";
+    private const string BackbonePrefix = "token_rep_layer.bert_layer.model.";
+
+    /// <inheritdoc/>
+    public string Format => FormatName;
+
+    /// <inheritdoc/>
+    public int Priority => 20;
+
+    /// <inheritdoc/>
+    public bool CanOpen(string path) => Folder(path) is not null;
+
+    /// <inheritdoc/>
+    public ModelSource Open(string path) => Open(path, options);
+
+    /// <summary>Opens a GLiNER model folder (or its weights file).</summary>
+    /// <param name="path">The folder holding <c>gliner_config.json</c>, or a weights file inside it.</param>
+    /// <param name="options">Import options, or <see langword="null"/> for the defaults.</param>
+    /// <returns>The canonical source; it owns the memory-mapped weights.</returns>
+    /// <exception cref="NotSupportedException">The model's span mode, backbone or options are not supported, or its backbone (config or tokenizer) is not found.</exception>
+    public static ModelSource Open(string path, HuggingFaceImportOptions? options)
+    {
+        options ??= HuggingFaceImportOptions.Default;
+        string dir = Folder(path) ?? throw new NotSupportedException($"'{path}' is not a GLiNER model ({ConfigName} with pytorch_model.bin or model.safetensors).");
+        using var gliner = JsonDocument.Parse(File.ReadAllText(Path.Combine(dir, ConfigName)), new JsonDocumentOptions { AllowTrailingCommas = true });
+        var g = gliner.RootElement;
+        string name = new DirectoryInfo(dir).Name;
+        Check(g, name);
+        string? modelName = Text(g, "model_name");
+        string? backbone = modelName is null ? null : FindBackbone(dir, modelName);
+        // encoder_config is the backbone's whole configuration as GLiNER loaded it; its head (architectures, id2label) is not part of the model.
+        string configText = g.TryGetProperty("encoder_config", out var ec) && ec.ValueKind == JsonValueKind.Object ? BackboneOnly(ec)
+            : backbone is not null && File.Exists(Path.Combine(backbone, "config.json")) ? File.ReadAllText(Path.Combine(backbone, "config.json"))
+            : throw new NotSupportedException($"{name}: the backbone configuration ({modelName}) is not found: put the backbone's config.json and tokenizer files "
+                + "into the model folder or a sibling folder named after the repository, or download it into the Hugging Face cache.");
+        string tokenizerDir = HasTokenizer(dir) ? dir
+            : backbone is not null && HasTokenizer(backbone) ? backbone
+            : throw new NotSupportedException($"{name}: the backbone tokenizer ({modelName}) is not found (tokenizer.json or spm.model in the model folder, a sibling folder or the Hugging Face cache).");
+        using var config = HfConfig.Parse(configText, tokenizerDir);
+        if (config.ModelType != "deberta-v2")
+        {
+            throw new NotSupportedException($"{name}: GLiNER backbone '{config.ModelType}' is not supported (deberta-v2).");
+        }
+
+        var mapping = new DebertaV2HfMapping();
+        if (mapping.Validate(config).ToList() is { Count: > 0 } problems)
+        {
+            throw new NotSupportedException($"{name}: {string.Join(" ", problems)}");
+        }
+
+        var checkpoint = SafetensorsCheckpoint.Open(dir, options.PyTorch);
+        try
+        {
+            var md = new Dictionary<string, object>(StringComparer.Ordinal)
+            {
+                [CanonicalKeys.Architecture] = mapping.Architecture,
+                [CanonicalKeys.Name] = name,
+                [CanonicalKeys.SourceArchitecture] = "gliner",
+            };
+            foreach (var (k, v) in mapping.MapHyperParameters(config, options))
+            {
+                md[k] = v;
+            }
+
+            HfTokenizerTranslator.AddTo(md, tokenizerDir, config);
+            var backboneTensors = new Dictionary<string, SafetensorsTensor>(StringComparer.Ordinal);
+            var weights = new Dictionary<string, WeightInfo>(StringComparer.Ordinal);
+            foreach (var (tensorName, tensor) in checkpoint.Tensors)
+            {
+                if (tensorName.StartsWith(BackbonePrefix, StringComparison.Ordinal))
+                {
+                    backboneTensors[tensorName[BackbonePrefix.Length..]] = tensor;
+                }
+                else
+                {
+                    string canonical = HeadName(tensorName) ?? throw new NotSupportedException($"{name}: GLiNER tensor '{tensorName}' has no canonical mapping.");
+                    weights[canonical] = tensor.ToWeightInfo().As(canonical);
+                }
+            }
+
+            foreach (var (k, w) in mapping.MapWeights(config, backboneTensors, options))
+            {
+                weights[k] = w;
+            }
+
+            foreach (string required in new[] { "gliner.span.start.in.weight", "gliner.span.end.in.weight", "gliner.span.out.in.weight", "gliner.prompt.in.weight" })
+            {
+                if (!weights.ContainsKey(required))
+                {
+                    throw new NotSupportedException($"{name}: the GLiNER head has no '{required}'.");
+                }
+            }
+
+            int rows = (int)weights["token_embedding.weight"].Shape[0].Fixed;
+            var (entity, separator) = SpecialIds(g, md, rows);
+            md[CanonicalKeys.GlinerSpanMode] = "markerV0";
+            md[CanonicalKeys.GlinerMaxWidth] = Int(g, "max_width") ?? 12;
+            md[CanonicalKeys.GlinerMaxWords] = Int(g, "max_len") ?? 384;
+            md[CanonicalKeys.GlinerEntityTokenId] = entity;
+            md[CanonicalKeys.GlinerSeparatorTokenId] = separator;
+            md[CanonicalKeys.GlinerEmbedEntityToken] = !g.TryGetProperty("embed_ent_token", out var embed) || embed.ValueKind != JsonValueKind.False;
+            md[CanonicalKeys.GlinerWordSplitter] = Text(g, "words_splitter_type") ?? "whitespace";
+            md[CanonicalKeys.EmbeddingPooling] = "cls";
+            return new ModelSource
+            {
+                Format = FormatName,
+                Architecture = mapping.Architecture,
+                Metadata = md,
+                Weights = weights,
+                OwnedResources = [checkpoint],
+                Path = path,
+            };
+        }
+        catch
+        {
+            checkpoint.Dispose();
+            throw;
+        }
+    }
+
+    // gliner_config.json keys the head supports; the package's defaults where a key is missing (GLiNERConfig).
+    private static void Check(JsonElement g, string name)
+    {
+        string mode = Text(g, "span_mode") ?? "markerV0";
+        if (mode != "markerV0")
+        {
+            throw new NotSupportedException($"{name}: GLiNER span mode '{mode}' is not supported yet (markerV0).");
+        }
+
+        if (g.TryGetProperty("labels_encoder", out var le) && le.ValueKind == JsonValueKind.String)
+        {
+            throw new NotSupportedException($"{name}: bi-encoder GLiNER models (labels_encoder {le.GetString()}) are not supported yet.");
+        }
+
+        if (g.TryGetProperty("labels_decoder", out var ld) && ld.ValueKind == JsonValueKind.String)
+        {
+            throw new NotSupportedException($"{name}: GLiNER models with a label decoder ({ld.GetString()}) are not supported.");
+        }
+
+        if (g.TryGetProperty("fuse_layers", out var fuse) && fuse.ValueKind == JsonValueKind.True)
+        {
+            throw new NotSupportedException($"{name}: GLiNER models with fused encoder layers (fuse_layers) are not supported yet.");
+        }
+
+        if (Text(g, "post_fusion_schema") is { Length: > 0 } schema)
+        {
+            throw new NotSupportedException($"{name}: GLiNER post-fusion layers ('{schema}') are not supported yet.");
+        }
+
+        if ((Text(g, "subtoken_pooling") ?? "first") != "first")
+        {
+            throw new NotSupportedException($"{name}: GLiNER subtoken pooling '{Text(g, "subtoken_pooling")}' is not supported (first).");
+        }
+
+        if ((Text(g, "words_splitter_type") ?? "whitespace") != "whitespace")
+        {
+            throw new NotSupportedException($"{name}: GLiNER word splitter '{Text(g, "words_splitter_type")}' is not supported (whitespace).");
+        }
+
+        if (Int(g, "num_rnn_layers") is > 1 and var layers)
+        {
+            throw new NotSupportedException($"{name}: {layers} LSTM layers are not supported (one).");
+        }
+    }
+
+    // The ids of <<ENT>> and <<SEP>>: the tokenizer's, else class_token_index and the next id (the order GLiNER adds them in), else the last two embedding rows.
+    private static (int Entity, int Separator) SpecialIds(JsonElement g, IReadOnlyDictionary<string, object> md, int rows)
+    {
+        string entityToken = Text(g, "ent_token") ?? "<<ENT>>";
+        string separatorToken = Text(g, "sep_token") ?? "<<SEP>>";
+        if (md.TryGetValue(CanonicalKeys.TokenizerTokens, out var tokens) && tokens is IEnumerable<string> list)
+        {
+            var index = list.Select((t, i) => (t, i)).Where(p => p.t == entityToken || p.t == separatorToken).ToDictionary(p => p.t, p => p.i, StringComparer.Ordinal);
+            if (index.TryGetValue(entityToken, out int e) && index.TryGetValue(separatorToken, out int s))
+            {
+                return (e, s);
+            }
+        }
+
+        if (Int(g, "class_token_index") is >= 0 and var classToken)
+        {
+            return (classToken, classToken + 1);
+        }
+
+        return (rows - 2, rows - 1);
+    }
+
+    // GLiNER head tensors → canonical names; null for an unknown tensor.
+    private static string? HeadName(string name)
+    {
+        static string? Mlp(string rest, string prefix) => rest switch
+        {
+            "0.weight" => prefix + ".in.weight",
+            "0.bias" => prefix + ".in.bias",
+            "3.weight" => prefix + ".out.weight",
+            "3.bias" => prefix + ".out.bias",
+            _ => null,
+        };
+
+        const string span = "span_rep_layer.span_rep_layer.";
+        if (name.StartsWith(span, StringComparison.Ordinal))
+        {
+            string rest = name[span.Length..];
+            foreach (var (module, canonical) in new[] { ("project_start.", "gliner.span.start"), ("project_end.", "gliner.span.end"), ("out_project.", "gliner.span.out") })
+            {
+                if (rest.StartsWith(module, StringComparison.Ordinal))
+                {
+                    return Mlp(rest[module.Length..], canonical);
+                }
+            }
+
+            return null;
+        }
+
+        if (name.StartsWith("prompt_rep_layer.", StringComparison.Ordinal))
+        {
+            return Mlp(name["prompt_rep_layer.".Length..], "gliner.prompt");
+        }
+
+        if (name is "token_rep_layer.projection.weight" or "token_rep_layer.projection.bias")
+        {
+            return "gliner.projection." + name[(name.LastIndexOf('.') + 1)..];
+        }
+
+        const string rnn = "rnn.lstm.";
+        if (name.StartsWith(rnn, StringComparison.Ordinal))
+        {
+            string rest = name[rnn.Length..];
+            bool reverse = rest.EndsWith("_l0_reverse", StringComparison.Ordinal);
+            string stem = reverse ? rest[..^"_l0_reverse".Length] : rest.EndsWith("_l0", StringComparison.Ordinal) ? rest[..^"_l0".Length] : "";
+            return stem is "weight_ih" or "weight_hh" or "bias_ih" or "bias_hh" ? "gliner.rnn." + stem + (reverse ? "_reverse" : "") : null;
+        }
+
+        return null;
+    }
+
+    // The folder of a GLiNER model a path names, or null.
+    private static string? Folder(string path)
+    {
+        try
+        {
+            string? dir = Directory.Exists(path) ? Path.GetFullPath(path)
+                : File.Exists(path) && (path.EndsWith(".safetensors", StringComparison.OrdinalIgnoreCase) || path.EndsWith(".bin", StringComparison.OrdinalIgnoreCase))
+                    ? Path.GetDirectoryName(Path.GetFullPath(path)) : null;
+            return dir is not null && File.Exists(Path.Combine(dir, ConfigName)) && !File.Exists(Path.Combine(dir, "config.json"))
+                && (File.Exists(Path.Combine(dir, "pytorch_model.bin")) || File.Exists(Path.Combine(dir, "model.safetensors"))) ? dir : null;
+        }
+        catch (IOException)
+        {
+            return null;
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
+
+    private static string BackboneOnly(JsonElement config)
+    {
+        var node = System.Text.Json.Nodes.JsonNode.Parse(config.GetRawText())!.AsObject();
+        foreach (string key in new[] { "architectures", "id2label", "label2id", "problem_type" })
+        {
+            node.Remove(key);
+        }
+
+        return node.ToJsonString();
+    }
+
+    private static bool HasTokenizer(string dir) => File.Exists(Path.Combine(dir, "tokenizer.json")) || File.Exists(Path.Combine(dir, "spm.model"));
+
+    // The backbone folder of model_name: a local folder, a sibling named like the repository, or a hub cache snapshot.
+    private static string? FindBackbone(string dir, string modelName)
+    {
+        static bool IsBackbone(string d) => File.Exists(Path.Combine(d, "config.json")) || HasTokenizer(d);
+        if (Path.IsPathRooted(modelName) && Directory.Exists(modelName) && IsBackbone(modelName))
+        {
+            return modelName;
+        }
+
+        string? parent = Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(dir));
+        string repository = modelName.Replace('\\', '/');
+        string last = repository[(repository.LastIndexOf('/') + 1)..];
+        foreach (string candidate in new[] { Path.Combine(dir, last), parent is null ? "" : Path.Combine(parent, last), parent is null ? "" : Path.Combine(parent, repository.Replace("/", "--", StringComparison.Ordinal)) })
+        {
+            if (candidate.Length > 0 && Directory.Exists(candidate) && IsBackbone(candidate))
+            {
+                return candidate;
+            }
+        }
+
+        foreach (string cache in OmniVoiceHfMapping.HubCacheDirectories())
+        {
+            string snapshots = Path.Combine(cache, "models--" + repository.Replace("/", "--", StringComparison.Ordinal), "snapshots");
+            if (Directory.Exists(snapshots) && Directory.GetDirectories(snapshots).Order(StringComparer.Ordinal).FirstOrDefault(IsBackbone) is { } snapshot)
+            {
+                return snapshot;
+            }
+        }
+
+        return null;
+    }
+
+    private static string? Text(JsonElement g, string key) => g.TryGetProperty(key, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
+
+    private static int? Int(JsonElement g, string key) => g.TryGetProperty(key, out var v) && v.ValueKind == JsonValueKind.Number ? v.GetInt32() : null;
+}

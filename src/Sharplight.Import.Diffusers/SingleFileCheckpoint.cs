@@ -41,9 +41,9 @@ internal static partial class SingleFileCheckpoint
         try
         {
             var names = TensorNames(path);
-            if (FluxControlNetCheckpoint.IsControlNet(names))
+            if (FluxControlNetCheckpoint.IsControlNet(names) || Sd3ControlNetCheckpoint.IsControlNet(names))
             {
-                // Before the transformers: a FLUX ControlNet holds a (short) FLUX transformer in diffusers' names.
+                // Before the transformers: a FLUX / SD3 ControlNet holds a (short) FLUX / SD3 transformer in diffusers' names.
                 return ControlNetCheckpoint.Architecture;
             }
 

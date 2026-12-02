@@ -7,8 +7,10 @@
 #   Linux                the AppImage (in the .nupkg on Linux): extracted, <lib> in usr/bin, --pdf-check run through the AppImage itself
 #                        (APPIMAGE_EXTRACT_AND_RUN, no FUSE needed); the tar.gz lists <lib> at its root
 #   Windows              the portable zip: current/pdfium.dll, --pdf-check from there
-#   macOS                the portable zip's .app: Contents/MacOS/libpdfium.dylib, --pdf-check from inside the bundle as shipped (its signature
-#                        state: `codesign --verify --deep --strict` is printed, a warning if it fails); the .pkg's payload carries the library too
+#   macOS                the portable zip's .app: Contents/MacOS/libpdfium.dylib, --pdf-check from inside the bundle as shipped; its seal must pass
+#                        `codesign --verify --deep --strict` (#838), `spctl -a -vv` is a notice; the .pkg's payload carries the library and verifies too;
+#                        the full .nupkg's lib/app, extracted as Velopack's updater does (no xattrs, "<name>.__symlink" entries back to symlinks),
+#                        must verify too and run --pdf-check (#844), and Contents/MacOS of the bundle may hold only Mach-O files and symlinks
 #
 # Usage: packaging/smoke/studio-pdfium-check.sh <rid> <publish dir> <velopack output dir> <version>
 # Run it on a runner of the RID's OS and architecture (studio.yml's package job, after pack-studio.sh with STUDIO_WORK set).
@@ -58,6 +60,64 @@ run_check() {
     else
         fail "$what: --pdf-check failed: $line"
     fi
+}
+
+# macOS: `codesign --verify --deep --strict` of a bundle must pass (an error otherwise); the signature kind and Gatekeeper's
+# `spctl -a -vv` verdict are notices ("rejected" is expected for an ad-hoc seal, which Gatekeeper lets users approve with Open Anyway).
+verify_bundle() {
+    local what="$1" bundle="$2" verify kind assess
+    if verify="$(codesign --verify --deep --strict "$bundle" 2>&1)"; then
+        kind="$(codesign -dv "$bundle" 2>&1 | grep -E '^(Signature|TeamIdentifier|Sealed Resources)' | tr '\n' ' ')"
+        echo "$what: codesign --verify --deep --strict passed ($kind)"
+        echo "::notice title=PDFium ($rid)::$what: codesign --verify --deep --strict passed ($kind)"
+    else
+        fail "$what: codesign --verify --deep --strict of $(basename "$bundle") failed: $verify"
+    fi
+    assess="$(spctl -a -vv -t exec "$bundle" 2>&1 | tr '\n' ' ' || true)"
+    assess="${assess//"$bundle"/$(basename "$bundle")}"
+    echo "$what: spctl: $assess"
+    echo "::notice title=PDFium ($rid)::$what: spctl -a -vv: $assess"
+}
+
+# macOS (#844): Contents/MacOS may hold only Mach-O files and symlinks. codesign keeps the signature of any other file there in xattrs,
+# which the .nupkg drops (pack-studio.sh moves such files to Contents/Resources/app with packaging/macos/relocate-bundle-data.sh).
+check_macos_dir() {
+    local what="$1" bundle="$2" file magic others=""
+    while IFS= read -r -d '' file; do
+        magic="$(head -c 4 "$file" | od -An -tx1 | tr -d ' \n')"
+        case "$magic" in
+            cffaedfe|feedfacf|cefaedfe|feedface|cafebabe) ;;
+            *) others="$others ${file#"$bundle/Contents/MacOS/"}" ;;
+        esac
+    done < <(find "$bundle/Contents/MacOS" -type f -print0)
+    if [ -n "$others" ]; then
+        fail "$what: Contents/MacOS holds files that are not Mach-O (their signatures live in xattrs the .nupkg drops):$(echo "$others" | cut -c1-600)"
+    else
+        echo "$what: Contents/MacOS holds only Mach-O files and symlinks"
+    fi
+}
+
+# macOS: extracts the lib/app bundle of a full .nupkg the way Velopack's updater does (src/lib-rust/src/bundle.rs): plain zip entries
+# without extended attributes, "<name>.__symlink" entries (the link target as text) become symlinks, every file mode 755.
+extract_nupkg_app() {
+    "$py" - "$1" "$2" <<'PY'
+import os, sys, zipfile
+archive, dest = sys.argv[1:3]
+prefix = "lib/app/"
+with zipfile.ZipFile(archive) as z:
+    for info in z.infolist():
+        if not info.filename.startswith(prefix) or info.is_dir():
+            continue
+        path = os.path.join(dest, info.filename[len(prefix):])
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        data = z.read(info)
+        if path.endswith(".__symlink"):
+            os.symlink(data.decode("utf-8"), path[: -len(".__symlink")])
+        else:
+            with open(path, "wb") as f:
+                f.write(data)
+            os.chmod(path, 0o755)
+PY
 }
 
 # Whether a zip archive has <lib> in the folder of the entry named <exe> (prints both entries).
@@ -154,16 +214,21 @@ case "$rid" in
                 fail "portable zip: $lib is not in $(basename "$app")/Contents/MacOS"
             else
                 echo "app: $(basename "$app")/Contents/MacOS/$lib"
-                # The bundle as shipped: what matters is that dyld loads the library under the signature it has (the --pdf-check run below);
-                # a bundle that does not verify as a whole is reported, not failed here.
-                if verify="$(codesign --verify --deep --strict "$app" 2>&1)"; then
-                    echo "::notice title=PDFium ($rid)::app: codesign --verify --deep --strict passed"
-                else
-                    echo "::warning title=PDFium ($rid)::codesign --verify --deep --strict of $(basename "$app") failed: $verify"
-                fi
+                # The bundle as shipped must carry a valid seal (#838: pack-studio.sh seals it ad hoc without a Developer ID identity);
+                # a quarantined copy whose signature does not verify is "damaged" to Gatekeeper, with no way to open it.
+                verify_bundle app "$app"
+                check_macos_dir app "$app"
                 echo "app: $lib $(codesign -dv "$app/Contents/MacOS/$lib" 2>&1 | grep -E '^(Signature|CodeDirectory)' | tr '\n' ' ')"
                 run_check app "$app/Contents/MacOS/$exe"
             fi
+        fi
+        # The full package: what the in-app updater (and an install from the package) puts on disk (#844).
+        if [ -f "${full[0]}" ]; then
+            nupkg_app="$scratch/nupkg/sharplight-studio.app"
+            extract_nupkg_app "${full[0]}" "$nupkg_app"
+            verify_bundle nupkg "$nupkg_app"
+            check_macos_dir nupkg "$nupkg_app"
+            run_check nupkg "$nupkg_app/Contents/MacOS/$exe"
         fi
         pkg=("$out"/*.pkg)
         if [ -f "${pkg[0]}" ]; then
@@ -172,6 +237,12 @@ case "$rid" in
                 echo "pkg: $lib in the bundle's Contents/MacOS"
             else
                 fail "pkg: $lib is missing from $(basename "${pkg[0]}")"
+            fi
+            pkg_app="$(find "$scratch/pkg" -name '*.app' -type d -prune | head -n 1)"
+            if [ -n "$pkg_app" ]; then
+                verify_bundle pkg "$pkg_app"
+            else
+                fail "pkg: no .app bundle in the payload of $(basename "${pkg[0]}")"
             fi
         else
             fail "no .pkg in $out"
