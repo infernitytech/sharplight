@@ -29764,6 +29764,8 @@ rule that knows which matvec follows a latency-bound chain. Not built for that c
 paid three times as much. As with §231.3's prologue prefetch (also slower), don't redo this without a new idea, e.g. a driver / hardware
 path that prefetches without holding a launch open.
 
+Built later on top of #603's graph edges (#568, §297): -0.6 % on phi-3.5, -0.3 to -1.1 % on GGUF decode models.
+
 Reproduce: `bench/results/s261/run.sh` (about 3 minutes).
 
 ## 262. RAFT's update-block concatenations share one buffer (#565): the context `inp` is written once — raft-large concat launches 13 → 2 per pass (0.50 → 0.10 ms profiled), GPU time -0.2 % (strict) / -0.4 % (fast, reduced), outputs identical (RTX PRO 4500 Blackwell, CUDA) (2026-11-30)
@@ -32185,3 +32187,67 @@ pages, mostly the memory-mapped weights after other processes pushed them out. T
 reported resident 7115-7856 MiB against 7720 MiB for one slot. A Kestrel heartbeat stall of 2.9 s in one run shows that whole process
 stalls. So it is memory pressure on the 16 GB Mac, not a bug, and no issue was opened. On a quiet machine the first request at
 `--slots 4` should match `--slots 1`.
+
+## 297. Detached L2 prefetch of the projection weight after decode attention (#568, follow-up of §261): GPU step -0.6 % on phi-3.5-mini q4f16, -0.3 to -1.1 % on GGUF decode, outputs bit-identical (RTX PRO 4500 Blackwell, CUDA) (2026-12-02)
+
+Issue #568 builds what §261 said it would take. Host 68a2a82ba96a (82 SMs, 64 MB L2). Scripts and logs in `bench/results/s297/`: `ab.sh`
+(phi-3.5 A/B against main with OnnxBench), `sweep.sh` (bytes × blocks), `llm.sh` / `batch.sh` (GGUF decode with the CLI's `--bench` and
+BatchBench), `layers.py` (per-layer medians of an nsys capture).
+
+**What was built.**
+* `KernelLaunch.Detached` + `KernelLaunch.StartsAfter` (Sharplight.Shaders): a launch without buffer accesses that must start after the
+  listed launches (`LaunchConflicts` / `HazardTracker` count the hint as a conflict, so reordering and the graph edges keep it) and that no
+  later launch waits for. `CudaSegment.LaunchWithEdges` (#603's graph edges) puts it on a stream of its own
+  (`CudaConcurrentLanes.DetachedStream`, joined only at the end of the step), waiting for its marks through edge events and leaving the
+  other streams' tails alone, so nothing queues behind it. Every other path (no lanes, barrier batches, profiling, eager runs) skips it:
+  there a join or the stream order would make later launches wait for it, which §261.2 showed costs 1-8 %.
+* `weight_prefetch.cu`: each of 32 threads per block issues `cp.async.bulk.prefetch.L2.global` over 16 KB pieces of the weight's first bytes.
+* The rule (`GraphLowerer.WeightPrefetch.cs`): a matmul whose input is an attention's output (through reshapes) with a weight of ≥ 2 MiB gets
+  a 2-block, 2 MiB (at most half the weight) prefetch for steps of ≤ 4 rows, on CUDA C++ targets with `tensor_copies` (9.0 and later). It
+  starts after every launch that writes the attention's query (a projection has alternative launches per row count: the decode matvec, the
+  prompt GEMM and its split-K reduction; the latest alone never runs at decode), and when those are elementwise (the rotary / present-key
+  batch of an ONNX decode step) after the writers of what they read, i.e. the q / k / v matvec.
+  `SHARPLIGHT_CUDA_WEIGHT_PREFETCH=0` turns it off, `=n` sets the KiB, `SHARPLIGHT_CUDA_WEIGHT_PREFETCH_BLOCKS=n` the blocks.
+
+**Where to start it, how much, how many blocks** (phi-3.5 GPU-timestamp minimum per 300 runs, ms, two rounds, `sweep-pro4500.log`; off: 2.985 / 2.989):
+
+| start after | 512 KiB, 1 / 2 blocks | 1 MiB | 2 MiB | 2.6 MiB |
+|---|---:|---:|---:|---:|
+| the rotary batch (the query's writer) | 2.982 / 2.979 | 2.981 / 2.979 | 2.984 / 2.985 | 2.982 / 2.980 |
+| the q / k / v matvec (built) | 2.987 / 2.987 | 2.978 / 2.972 | 2.986 / **2.970** | 2.982 / 2.970 |
+
+Started after the batch launch, the prefetch began 2.9 µs after the q / k / v matvec, ~1.3 µs before o_proj (a side branch of the graph
+starts ~1.9 µs after its event), and o_proj gained 0.09 µs. Started after the matvec it begins 1.25 µs after it and, with 2 blocks, ends 1.5
+µs into o_proj. The second round repeated every entry within 0.006 ms.
+
+**Per layer** (nsys, medians over 30 steps, `layers-pro4500.log`):
+
+| | off | prefetch |
+|---|---:|---:|
+| o_proj [3072 → 3072] Q4_0 | 7.87 µs | 6.85 µs |
+| attention | 3.14 µs | 3.74 µs |
+| q / k / v end → o_proj start | 4.19 µs | 4.67 µs |
+| layer period | 91.49 µs | 90.88 µs |
+
+o_proj gains 1.0 µs, and half of that is lost before it again: the attention runs 0.6 µs longer next to the prefetch (the extra node and
+its DRAM reads), as §261.1 measured in the standalone model.
+
+**phi-3.5-mini q4f16 A/B** (`ab-pro4500.log`, 4 alternated rounds, minimum of 300 runs): GPU 2.982-2.987 ms (main) / 2.982-2.987 (prefetch
+off) → 2.966-2.968 ms (-18 µs, -0.6 %), wall minimum 3.606-3.632 → 3.594-3.600 ms. All six ONNX decoders of the survey that `s253/bitwise.sh`
+checks (phi-3.5, Qwen2.5-0.5B fp16 / q4, distilbart-cnn, gemma3-270m, florence2-base decoders) give byte-identical outputs to main.
+
+**GGUF decode** (`llm-pro4500.log`, CLI `--bench`, GPU ms per step, median of 64 steps, 3 alternated rounds; main / prefetch / off):
+
+| model | depth 512 | depth 6144 |
+|---|---|---|
+| Qwen3-8B Q4_K_M | 6.69-6.70 / 6.65 / 6.69-6.70 (-0.7 %) | 7.74-7.75 / 7.71-7.73 / 7.75-7.76 (-0.4 %) |
+| Mistral-7B v0.3 Q4_K_M | 6.12-6.13 / 6.10 / 6.12-6.14 (-0.4 %) | |
+| Qwen2.5-7B Q8_0 | 9.71-9.72 / 9.67-9.69 / 9.71 (-0.3 %) | |
+| gemma-3-4b Q4_K_M | 3.90 / 3.85-3.87 / 3.90-3.91 (-1.1 %) | 4.15 / 4.11 / 4.15 (-1.0 %) |
+| Qwen3-0.6B Q8_0 | 1.24-1.25 / 1.24 / 1.24 (even) | |
+
+Batched decode (`batch-pro4500.log`, BatchBench Qwen3-8B Q4_K_M, 8 slots at depth 512, GPU minimum per row count over 40 steps):
+1 row 6.73-6.74 → 6.66-6.67 ms, 2 rows 6.91 → 6.86-6.87, 4 rows even within the noise (7.61-7.78 against 7.70-7.76; the third round ran
+on a loaded host). At 8 rows (K-quant skinny GEMMs) a first version that also ran there was 0.5-0.7 % slower, so the rule stops at 4 rows.
+
+Reproduce: `MAIN=<main's OnnxBench.dll> bench/results/s297/ab.sh`, `NEW=… MAIN=… bench/results/s297/llm.sh <gguf>…` (about 3 minutes per model).
