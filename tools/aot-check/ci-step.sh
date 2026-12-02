@@ -29,7 +29,7 @@ if code == 0:
     report = [line[:300] for line in lines if line.startswith(("package: ", "package:   ", "c-api-check: "))][:60]
     print(f"::notice title=aot-step {name}::{escape(chr(10).join([summary, *report])[:12000])}")
     raise SystemExit
-pattern = re.compile(r"warning IL\d+|error |aot-check:|c-api-check:|^package:|check failed|expected |Exception|FAIL|code signature|Library not loaded|not valid for use", re.I)
+pattern = re.compile(r"warning IL\d+|error |aot-check:|c-api-check:|^package:|check failed|expected |Exception|FAIL|code signature|Library not loaded|not valid for use|is not available", re.I)
 picked = [line for line in lines if pattern.search(line)][:30]
 text = "\n".join([summary, "", *[line[:300] for line in picked], "", "last lines:", *[line[:300] for line in lines[-25:]]])
 print(f"::error title=aot-step {name}::{escape(text[:12000])}")

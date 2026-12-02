@@ -93,7 +93,7 @@ public sealed class SharplightChatClient : IChatClient
     {
         ArgumentNullException.ThrowIfNull(messages);
         var template = _template ??= CreateTemplate();
-        var req = PromptBuilder.Prepare(template, messages, options, _options, _backend.SupportsImages);
+        var req = PromptBuilder.Prepare(template, messages, options, _options, _backend.SupportsImages, ReasoningMarkers.ForTemplate(_backend.ChatTemplate));
         var parser = new ChatOutputParser(CreateParserOptions(req));
 
         string id = "chatcmpl-" + Guid.NewGuid().ToString("N")[..16];
@@ -148,11 +148,14 @@ public sealed class SharplightChatClient : IChatClient
         var formats = request.HasTools
             ? new IToolCallFormat[] { new ToolCallParserFormat(_options.ToolCallStart, _options.ToolCallEnd, _options.ToolCallParsers, request.Tools) }
             : [];
+        var reasoning = ReasoningMarkers.ForTemplate(_backend.ChatTemplate);
         return new ChatOutputParserOptions
         {
             ToolCallFormats = formats,
             ToolNames = request.HasTools ? request.Tools.Names : [],
             StartsInReasoning = request.StartsInReasoning,
+            ReasoningStart = reasoning.Start,
+            ReasoningEnd = reasoning.End,
             Harmony = ChatOutputParser.IsHarmonyTemplate(_backend.ChatTemplate),
             StopStrings = request.Options.StopStrings,
         };
