@@ -1,6 +1,7 @@
 name: macOS and ARM64
 
-# macOS (docs/macos.md): Apple Silicon through the bundled MoltenVK, the ARM64 (NEON) CPU kernels, and the Sharplight
+# macOS (docs/macos.md): Apple Silicon through Metal and the opt-in MoltenVK (the CLI builds here pass
+# -p:SharplightBundleMoltenVK=true, Sharplight.Vulkan.Tests references it on macOS; #661), the ARM64 (NEON) CPU kernels, and the Sharplight
 # Studio .app bundle. Runs on pushes to main (and macos/* branches) that touch the Metal provider, the bundled MoltenVK, the CPU
 # kernels or this workflow, once a week on main (kernel library and lowering changes reach Metal / MoltenVK through it), and by
 # hand. Runs of one ref never overlap: a newer push waits for the running one instead of cancelling it (the jobs take hours, and
@@ -15,6 +16,7 @@ on:
     paths:
       - 'src/Sharplight.Metal/**'
       - 'src/Sharplight.Vulkan.MoltenVK/**'
+      - 'Directory.Build.targets'
       - 'src/Sharplight.Cpu/**'
       - 'tests/Sharplight.Families.Tests/WindowKvParityTests.cs'
       - '.github/workflows/macos.yml'
@@ -75,7 +77,7 @@ jobs:
           dotnet build tests/Sharplight.Metal.Tests -c Release
           dotnet build tests/Sharplight.Vulkan.Tests -c Release
           dotnet build tests/Sharplight.Families.Tests -c Release
-          dotnet build samples/Sharplight.Cli -c Release
+          dotnet build samples/Sharplight.Cli -c Release -p:SharplightBundleMoltenVK=true
 
       - name: Devices and features
         run: dotnet samples/Sharplight.Cli/bin/Release/net11.0/Sharplight.Cli.dll --devices
@@ -321,7 +323,7 @@ jobs:
           dotnet-version: '11.0.x'
 
       - name: Build
-        run: dotnet build samples/Sharplight.Cli -c Release
+        run: dotnet build samples/Sharplight.Cli -c Release -p:SharplightBundleMoltenVK=true
 
       - name: Restore the kernel cache
         if: success() || failure()
@@ -403,7 +405,7 @@ jobs:
         run: |
           dotnet build tests/Sharplight.Cpu.Tests -c Release
           dotnet build tests/Sharplight.Vulkan.Tests -c Release
-          dotnet build samples/Sharplight.Cli -c Release
+          dotnet build samples/Sharplight.Cli -c Release -p:SharplightBundleMoltenVK=true
 
       - name: Bundled MoltenVK
         run: |
@@ -677,7 +679,7 @@ jobs:
       - name: Build
         timeout-minutes: 20
         run: |
-          dotnet build samples/Sharplight.Cli -c Release
+          dotnet build samples/Sharplight.Cli -c Release -p:SharplightBundleMoltenVK=true
           dotnet build tests/Sharplight.Cpu.Tests -c Release
 
       - name: Devices and features (MoltenVK)
@@ -1115,7 +1117,11 @@ jobs:
         run: |
           app="artifacts/studio/Sharplight Studio.app"
           plutil -lint "$app/Contents/Info.plist"
-          ls -l "$app/Contents/MacOS/sharplight-studio" "$app/Contents/Frameworks/libMoltenVK.dylib" "$app/Contents/Resources/sharplight-studio.icns"
+          ls -l "$app/Contents/MacOS/sharplight-studio" "$app/Contents/Resources/sharplight-studio.icns"
+          # Metal + CPU only (#661): MoltenVK must not come along.
+          if find "$app" -iname '*MoltenVK*' | grep -q .; then
+            echo "::error title=moltenvk::the app bundle carries MoltenVK"; find "$app" -iname '*MoltenVK*'; exit 1
+          fi
           "$app/Contents/MacOS/sharplight-studio" --version
 
       # pack-studio.sh publishes with the native audio library and Sharplight's FFmpeg (SharplightRequireFfmpeg=true), which studio.yml
@@ -1142,7 +1148,7 @@ jobs:
           native/ffmpeg/build.sh osx-arm64 --jobs "$(sysctl -n hw.ncpu)"
           native/ffmpeg/verify.sh native/ffmpeg/out osx-arm64
 
-      # The release track's Velopack package (studio.yml, packaging/pack-studio.sh) with MoltenVK inside. On failure the tail of the
+      # The release track's Velopack package (studio.yml, packaging/pack-studio.sh), Metal + CPU without MoltenVK (#661). On failure the tail of the
       # output becomes an ::error annotation (title "velopack"), readable without a token like the test annotations
       # (bench/arm64/read_ci_results.py --velopack).
       - name: Velopack package (pack-studio.sh)
@@ -1158,7 +1164,12 @@ jobs:
             zip=$(ls artifacts/velopack/*Portable*.zip | head -1)
             echo "portable zip: $zip"
             unzip -l "$zip" > "$RUNNER_TEMP/velopack-zip.txt"
-            for f in '/libMoltenVK.dylib$' '/LICENSE-MoltenVK.txt$' '/MacOS/sharplight-studio$' '/libsharplight_audio.dylib$' '/libavcodec[.0-9]*dylib$'; do
+            if grep -qiE 'moltenvk' "$RUNNER_TEMP/velopack-zip.txt"; then
+              echo "the portable zip carries MoltenVK (#661):"
+              grep -iE 'moltenvk' "$RUNNER_TEMP/velopack-zip.txt"
+              exit 1
+            fi
+            for f in '/MacOS/sharplight-studio$' '/libsharplight_audio.dylib$' '/libavcodec[.0-9]*dylib$'; do
               if ! grep -qE "$f" "$RUNNER_TEMP/velopack-zip.txt"; then
                 echo "the portable zip has no file matching $f:"
                 cat "$RUNNER_TEMP/velopack-zip.txt"

@@ -924,8 +924,8 @@ needed), as [Velopack](https://velopack.io) packages:
 | macOS | `.pkg` installer (the `.app` bundle) | zip |
 
 The macOS and Windows packages are not signed yet (Windows SmartScreen and macOS Gatekeeper warn on first start); signing hooks are in
-`packaging/pack-studio.sh` and `.github/workflows/studio.yml`. On macOS the Vulkan provider needs MoltenVK, which is not part of
-the package yet, so the app runs on the CPU provider.
+`packaging/pack-studio.sh` and `.github/workflows/studio.yml`. On macOS the app runs the Metal and CPU providers; MoltenVK
+(which the Vulkan provider needs there) is not part of the package (#661, docs/macos.md).
 
 **CUDA.** The Linux packages (x64 and ARM64) and the Windows x64 packages include the CUDA execution provider (`Sharplight.Cuda`) and NVIDIA's runtime
 compiler (NVRTC, redistributed under the CUDA Toolkit EULA, `Sharplight.Cuda.Runtime`) with the floating-point headers it compiles against, NVIDIA's
