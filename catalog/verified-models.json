@@ -18736,7 +18736,7 @@
       ],
       "verification": {
         "reference": "diffusers",
-        "summary": "TBD",
+        "summary": "38.8 dB (CUDA) vs diffusers\u0027 FluxControlNetPipeline on the same files (f32, 768x768, 20 steps, guidance 3.5, ControlScale 0.6, a Canny map, same latents); ControlNet \u002B transformer 3.3e-4 relative RMS",
         "providers": [
           "CUDA"
         ],
@@ -18745,7 +18745,7 @@
           "FluxDevControlNetTests"
         ]
       },
-      "notes": "TBD",
+      "notes": "Takes a control image (a Canny edge map; ImageGenerationRequest.ControlImage); ControlScale 0.6 as on the model card. FLUX.1-dev non-commercial license: accept its terms on the Hub. Other InstantX-layout FLUX.1 ControlNets load the same way; only Canny was compared with diffusers.",
       "licenseNotice": "FLUX non-commercial licence: the weights are for non-commercial use only; commercial use needs a licence from Black Forest Labs.",
       "doc": [
         {

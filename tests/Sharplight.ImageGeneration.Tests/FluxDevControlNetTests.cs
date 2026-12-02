@@ -8,9 +8,10 @@ namespace Sharplight.ImageGeneration.Tests;
 /// InstantX/FLUX.1-dev-Controlnet-Canny (diffusers folder, <c>~/models/flux/FLUX.1-dev-Controlnet-Canny</c>) as the <c>controlnet</c> auxiliary
 /// source of FLUX.1-dev (city96's Q8_0 GGUF with the T5 GGUF, clip_l.safetensors and ae.safetensors as companions, as in
 /// <see cref="FluxDevTests"/>) against diffusers' FluxControlNetPipeline on the very same weights (tools/make-flux-controlnet-real-references.py:
-/// the dequantized GGUF transformer and T5, f32 on the CPU, the control latents the VAE encoder's mean) in
-/// <c>~/models/flux/controlnet-canny-reference</c>: one ControlNet + transformer evaluation and a whole Canny-controlled image from the same
-/// noise, on Vulkan and on CUDA (with <c>SHARPLIGHT_TEST_CUDA=1</c>). Skips when the files, the references or the device are missing.
+/// the GGUF transformer and T5 dequantized by diffusers, f32 (no TF32), the control latents the VAE encoder's mean; the graph evaluation on the
+/// CPU, the images on CUDA) in <c>~/models/flux/controlnet-canny-reference</c>: one ControlNet + transformer evaluation at 512×512 and a whole
+/// Canny-controlled image (768×768, 20 steps, guidance 3.5, scale 0.6) from the same noise, on Vulkan and on CUDA (with
+/// <c>SHARPLIGHT_TEST_CUDA=1</c>). Skips when the files, the references or the device are missing.
 /// </summary>
 [Collection(LargeModelCollection.Name)]
 public sealed class FluxDevControlNetTests
