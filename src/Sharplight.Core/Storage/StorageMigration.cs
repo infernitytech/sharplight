@@ -1,5 +1,5 @@
-using System.Security.Cryptography;
 using System.Text.Json;
+using Sharplight.Runtime;
 
 namespace Sharplight.Storage;
 
@@ -295,7 +295,7 @@ public sealed class StorageMigration
         await using (var input = new FileStream(source.FullName, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, BufferSize, useAsync: true))
         await using (var output = new FileStream(partial, FileMode.Create, FileAccess.Write, FileShare.None, BufferSize, useAsync: true))
         {
-            using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+            using var hash = Sha256.Create();
             var buffer = new byte[BufferSize];
             long written = 0;
             int read;
@@ -315,7 +315,7 @@ public sealed class StorageMigration
         byte[] actual;
         await using (var check = new FileStream(partial, FileMode.Open, FileAccess.Read, FileShare.Read, BufferSize, useAsync: true))
         {
-            actual = await SHA256.HashDataAsync(check, cancellationToken).ConfigureAwait(false);
+            actual = await Sha256.HashDataAsync(check, cancellationToken).ConfigureAwait(false);
         }
 
         if (!actual.AsSpan().SequenceEqual(expected))

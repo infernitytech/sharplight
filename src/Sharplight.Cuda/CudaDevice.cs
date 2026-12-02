@@ -974,7 +974,7 @@ internal sealed unsafe class CudaDevice : IComputeDevice
     }
 
     /// <summary>The driver memory of one set of side streams.</summary>
-    private const long LanesBytes = CudaConcurrentLanes.LaneCount * StreamBytes;
+    private const long LanesBytes = (CudaConcurrentLanes.LaneCount + 1) * StreamBytes;
 
     /// <summary>Gives back a set of <see cref="TryRentLanes"/>; one whose capture failed is destroyed (its streams may still be joined to it).</summary>
     internal void ReturnLanes(CudaConcurrentLanes lanes, bool reusable)

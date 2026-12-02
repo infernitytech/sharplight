@@ -1,5 +1,4 @@
 using System.Buffers.Binary;
-using System.Security.Cryptography;
 using System.Text;
 
 namespace Sharplight.Runtime;
@@ -229,7 +228,7 @@ public sealed class FileCompilationCache : ICompilationCache
 
     private string PathOf(string key)
     {
-        var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(key)))[..40].ToLowerInvariant();
+        var hash = Convert.ToHexString(Sha256.HashData(Encoding.UTF8.GetBytes(key)))[..40].ToLowerInvariant();
         return Path.Combine(Directory, hash + Extension);
     }
 
@@ -248,7 +247,7 @@ public sealed class FileCompilationCache : ICompilationCache
         position += keyBytes.Length;
         BinaryPrimitives.WriteInt64LittleEndian(span[position..], data.Length);
         position += sizeof(long);
-        SHA256.HashData(data, span.Slice(position, HashSize));
+        Sha256.HashData(data, span.Slice(position, HashSize));
         position += HashSize;
         data.CopyTo(span[position..]);
         return file;
@@ -288,7 +287,7 @@ public sealed class FileCompilationCache : ICompilationCache
         }
 
         Span<byte> actual = stackalloc byte[HashSize];
-        SHA256.HashData(span[position..], actual);
+        Sha256.HashData(span[position..], actual);
         if (!actual.SequenceEqual(hash))
         {
             return false;
