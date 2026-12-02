@@ -42,6 +42,11 @@ C API, restart required after a device loss (#757, docs/c-api.md "Device loss"):
   `sharplight_restart_required` (`restart_required`, `device_id`, `reason`) tells a host after `SHARPLIGHT_ERROR_DEVICE_LOST` whether to load
   the model again or restart the process (`ModelHost.RestartRequired`, #744). Additive: the status enum and ABI 1 are unchanged.
 
+Mistral Large 4 targets from Hugging Face (#877, docs/model-support.md `mistral-large4` row): the HF importer maps transformers' `mistral_large4`
+  (`MistralLarge4ForConditionalGeneration`) onto the latent decoder, in transformers' tensor names and in the release's layout (config.json naming
+  Mistral's `consolidated-*.safetensors`, whose block-FP8 scales `X.qscale_weight` are now read like `weight_scale_inv`); the Pixtral tower and the
+  `mtp_dspark.*` drafter tensors are skipped, so a release folder opens as the target and its `params.json` as the drafter (#814).
+
 Mistral Large 4's DSpark drafter in Mistral's own form (#814, docs/model-support.md `dflash` row): the HF importer reads `params.json` (`mtp.dspark`)
   and the `mtp_dspark.*` tensors of the `consolidated-*.safetensors` shards as the `draft` source (give the release folder's `params.json`, or a
   folder without `config.json`), the same description as llama.cpp's `--mistral-format --dspark` GGUF. Folders with both a transformers and a

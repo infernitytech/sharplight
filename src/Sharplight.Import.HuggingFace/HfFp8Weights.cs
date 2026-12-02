@@ -13,7 +13,8 @@ namespace Sharplight.Import.HuggingFace;
 /// <list type="bullet">
 /// <item>Block-quantized (DeepSeek-V3 / Qwen FP8, <c>quantization_config.quant_method = "fp8"</c>, <c>weight_block_size [128, 128]</c>):
 /// <c>X.weight_scale_inv</c> [ceil(N/128), ceil(K/128)]; the dequantized weight is <c>weight * weight_scale_inv</c> (a multiplier,
-/// despite the name).</item>
+/// despite the name). Mistral's native shards (<c>consolidated-*.safetensors</c>, Mistral Large 4) name the same f32 multiplier
+/// <c>X.qscale_weight</c>.</item>
 /// <item>compressed-tensors and NVIDIA ModelOpt (<c>hf_quant_config.json</c>): <c>X.weight_scale</c> per tensor, per channel or per
 /// block, also a multiplier. <c>X.input_scale</c> (static activation scales) is dropped: activations are quantized dynamically (or
 /// not at all, for weight-only schemes, <see cref="HfActivationSchemes"/>), so the per-tensor activation calibration is not needed. KV-cache scales (<c>k_scale</c> / <c>v_scale</c>) are dropped
@@ -38,7 +39,7 @@ internal static class HfFp8Weights
     private const string ExponentScaleDType = "U8";
 
     /// <summary>Scale tensor suffixes that replace <c>.weight</c> (DeepSeek style first).</summary>
-    private static readonly string[] s_weightScaleSuffixes = [".weight_scale_inv", ".weight_scale"];
+    private static readonly string[] s_weightScaleSuffixes = [".weight_scale_inv", ".weight_scale", ".qscale_weight"];
 
     /// <summary>
     /// The scale suffix of DeepSeek's own checkpoint layout (DeepSeek-V4: <c>X.weight</c> E4M3 with <c>X.scale</c> E8M0 per
@@ -47,7 +48,7 @@ internal static class HfFp8Weights
     private const string E8m0ScaleSuffix = ".scale";
 
     /// <summary>Calibration tensors of FP8 checkpoints that the runtime does not use (activation and KV-cache scales).</summary>
-    private static readonly string[] s_ignoredSuffixes = [".input_scale", ".k_scale", ".v_scale", ".q_scale", ".prob_scale"];
+    private static readonly string[] s_ignoredSuffixes = [".input_scale", ".k_scale", ".v_scale", ".q_scale", ".prob_scale", ".qscale_act"];
 
     /// <summary>
     /// The checkpoint tensors with FP8 weights converted and their scale tensors removed; <paramref name="tensors"/> itself when the

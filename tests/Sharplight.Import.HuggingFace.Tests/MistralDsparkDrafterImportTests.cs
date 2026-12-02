@@ -111,7 +111,7 @@ public sealed class MistralDsparkDrafterImportTests : IDisposable
         }
     }
 
-    /// <summary>The params.json file of a release folder opens as the drafter; the folder itself stays the (unsupported here) target.</summary>
+    /// <summary>The params.json file of a release folder opens as the drafter; the folder itself stays the target.</summary>
     [Fact]
     public void ParamsFile_OfReleaseFolder_ImportsTheDrafter()
     {
@@ -184,12 +184,16 @@ public sealed class MistralDsparkDrafterImportTests : IDisposable
         Assert.Equal((float)(0.1 * Math.Log(2048) + 1), src.Arch<float>("rope.attention_scale"));
     }
 
-    /// <summary>The release folder itself is its config.json checkpoint, not the drafter.</summary>
+    /// <summary>
+    /// The release folder itself is its config.json checkpoint, the target (#877: <c>mistral_large4</c>), not the drafter: here it asks for the target's
+    /// shard, which is absent.
+    /// </summary>
     [Fact]
     public void ReleaseFolder_IsTheTarget()
     {
         WriteRelease();
-        Assert.Throws<UnsupportedArchitectureException>(() => new Owned(HuggingFaceImporter.Open(_dir)).Dispose());
+        var e = Assert.Throws<FileNotFoundException>(() => new Owned(HuggingFaceImporter.Open(_dir)).Dispose());
+        Assert.Contains("consolidated-00001-of-00002.safetensors", e.Message);
     }
 
     /// <summary>Head types llama.cpp does not run are rejected.</summary>
