@@ -286,10 +286,46 @@ internal sealed partial class LibraryViewModel : ObservableObject
     /// <returns>Whether the package was read.</returns>
     public Task<bool> OpenInspectorAsync(string path, Sharplight.Hub.ModelManifest? manifest)
     {
-        var inspector = new PackageInspectorViewModel(path, manifest, () => Inspector = null);
+        var inspector = new PackageInspectorViewModel(path, manifest, () => Inspector = null, ArtifactActions(path));
         Inspector = inspector;
         return inspector.LoadAsync();
     }
+
+    /// <summary>
+    /// The inspector's artifact actions for <paramref name="path"/>: check the sets against this machine's devices, and remove stale ones
+    /// (refused while the model is resident or being precompiled; the library entry and the inspector are read again afterwards).
+    /// </summary>
+    private PackageArtifactActions ArtifactActions(string path) => new(
+        cancellationToken => _services.Precompiler.CheckArtifactsAsync(path, cancellationToken),
+        async (setIds, compact, cancellationToken) =>
+        {
+            var entry = Entries.FirstOrDefault(e => e.Entry.Path == path);
+            if (entry?.IsLoaded == true || _services.Runtime.LoadedModels.Any(model => model.Path == path))
+            {
+                throw new InvalidOperationException("Unload the model first: the package is rewritten in place.");
+            }
+
+            if (entry?.IsPrecompiling == true || _services.Precompiler.IsBusy(path))
+            {
+                throw new InvalidOperationException("The package is being precompiled.");
+            }
+
+            var result = await _services.Precompiler.PruneArtifactSetsAsync(path, setIds, compact, cancellationToken);
+            string message = $"Removed {ByteFormat.Count(result.Removed, "stale artifact set", "stale artifact sets")}"
+                + (result.Compacted ? $"; the file shrank by {ByteFormat.Format(result.BytesFreed)}." : ".");
+            return message;
+        },
+        async () =>
+        {
+            if (Entries.FirstOrDefault(e => e.Entry.Path == path) is { } entry)
+            {
+                await ReloadAsync(entry);
+            }
+            else if (Inspector is { } inspector && inspector.Path == path)
+            {
+                await inspector.LoadAsync();
+            }
+        });
 
     [RelayCommand]
     private void OpenEntryFolder(LibraryEntryViewModel entry)

@@ -84,6 +84,17 @@ public sealed class ModelHostManagerTests
         var again = HostStatus.FromJson(status.ToJson());
         Assert.Equal(status.Models.Select(model => (model.Name, model.State)), again.Models.Select(model => (model.Name, model.State)));
         Assert.Contains("\"availableBytes\"", status.ToJson(), StringComparison.Ordinal);
+
+        // The loaded model's load statistics travel with the status; an unloaded model has none.
+        Assert.Null(status.Models[1].LoadStatistics);
+        var statistics = Assert.IsType<ModelLoadStatistics>(again.Models[0].LoadStatistics);
+        Assert.Equal(TimeSpan.FromSeconds(3), statistics.TimeOf(LoadStage.Compiling));
+        Assert.Equal(TimeSpan.Zero, statistics.TimeOf(LoadStage.Uploading));
+        var gpu = Assert.Single(statistics.Devices);
+        Assert.Equal(("Fake GPU", "fake"), (gpu.Device, gpu.Provider));
+        Assert.Equal(new DeviceCodeStatistics(10, 4, 8, 6, 1, TimeSpan.FromMilliseconds(250)), gpu.Code);
+        Assert.Equal(3, statistics.ModelArtifactEntries);
+        Assert.Contains("\"Compiling\"", status.ToJson(), StringComparison.Ordinal);
     }
 
     [Fact]

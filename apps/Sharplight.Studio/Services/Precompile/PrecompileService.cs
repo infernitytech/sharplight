@@ -14,6 +14,8 @@ namespace Sharplight.Studio.Services.Precompile;
 /// </summary>
 internal sealed class PrecompileService(ISettingsService settings, EngineServices engine) : IPrecompileService
 {
+    private const string CpuProviderName = "cpu";
+
     private readonly ConcurrentDictionary<string, bool> _busy = new(StringComparer.Ordinal);
 
     /// <inheritdoc/>
@@ -65,6 +67,92 @@ internal sealed class PrecompileService(ISettingsService settings, EngineService
         {
             _busy.TryRemove(key, out _);
         }
+    }
+
+    /// <inheritdoc/>
+    public Task<PackageArtifactCheck> CheckArtifactsAsync(string path, CancellationToken cancellationToken)
+        => Task.Run(() => CheckArtifacts(path, cancellationToken), cancellationToken);
+
+    /// <inheritdoc/>
+    public async Task<ArtifactPruneResult> PruneArtifactSetsAsync(string path, IReadOnlySet<string> setIds, bool compact, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(setIds);
+        var key = Path.GetFullPath(path);
+        if (!_busy.TryAdd(key, true))
+        {
+            throw new InvalidOperationException($"{path} is being precompiled.");
+        }
+
+        try
+        {
+            return await Task.Run(() => Prune(path, setIds, compact, cancellationToken), cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            _busy.TryRemove(key, out _);
+        }
+    }
+
+    /// <summary>Removes the sets <paramref name="setIds"/> names and, when asked and anything was removed, compacts the file.</summary>
+    /// <param name="path">The package.</param>
+    /// <param name="setIds">Ids of the sets to remove.</param>
+    /// <param name="compact">Whether to compact afterwards.</param>
+    /// <param name="cancellationToken">Checked before writing.</param>
+    public static ArtifactPruneResult Prune(string path, IReadOnlySet<string> setIds, bool compact, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        int removed = setIds.Count == 0 ? 0 : ModelPackage.RemoveArtifactSets(path, (id, _) => setIds.Contains(id));
+        if (removed == 0 || !compact)
+        {
+            return new ArtifactPruneResult(removed, 0, false);
+        }
+
+        return new ArtifactPruneResult(removed, ModelPackage.Compact(path), true);
+    }
+
+    private PackageArtifactCheck CheckArtifacts(string path, CancellationToken cancellationToken)
+    {
+        var modelSets = ModelPackageReader.Open(path).ArtifactSets.Select(s => s.Descriptor).ToList();
+        var reports = new List<ArtifactCompatibilityReport>();
+        var skipped = new List<string>();
+        foreach (var (provider, availability) in engine.Providers.Discover())
+        {
+            // The CPU keeps no precompiled artifacts.
+            if (!availability.IsAvailable || provider.Name == CpuProviderName)
+            {
+                continue;
+            }
+
+            IReadOnlyList<DeviceInfo> devices;
+            try
+            {
+                devices = provider.GetDevices();
+            }
+            catch (Exception error)
+            {
+                skipped.Add($"{provider.Name}: {error.Message}");
+                continue;
+            }
+
+            foreach (var info in devices)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                try
+                {
+                    using var device = provider.OpenDevice(info, new DeviceOptions { Storage = engine.Storage });
+                    if (device.ArtifactTargets.Count > 0)
+                    {
+                        reports.Add(ArtifactCompatibility.Check(device, modelSets, includeStore: true));
+                    }
+                }
+                catch (Exception error) when (error is not OperationCanceledException)
+                {
+                    skipped.Add($"{info.Provider}:{info.Index} {info.Name}: {error.Message}");
+                }
+            }
+        }
+
+        return new PackageArtifactCheck(reports, skipped);
     }
 
     /// <inheritdoc/>

@@ -46,4 +46,25 @@ internal interface IPrecompileService
 
     /// <summary>Whether a registered execution provider generates code for <paramref name="profile"/> (a profile file from another machine).</summary>
     public bool CanCompileFor(DeviceProfile profile);
+
+    /// <summary>
+    /// Checks the package's stored artifact sets against every device of this machine that keeps precompiled artifacts (the GPU providers):
+    /// per device which sets it uses, which are stale (another driver or OS build, kernel ABI or compiler) and why, and what a load would
+    /// compile. Opens the devices briefly; compiles and reads no entry.
+    /// </summary>
+    /// <param name="path">The <c>.slm</c> package.</param>
+    /// <param name="cancellationToken">Cancels between devices.</param>
+    /// <exception cref="InvalidDataException">The file is not a supported package.</exception>
+    public Task<PackageArtifactCheck> CheckArtifactsAsync(string path, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Removes artifact sets from the package by id (<see cref="PackageArtifactCheck.StaleSets"/>), then optionally compacts the file. The
+    /// caller makes sure the model is not resident.
+    /// </summary>
+    /// <param name="path">The <c>.slm</c> package.</param>
+    /// <param name="setIds">Ids (section names) of the sets to remove.</param>
+    /// <param name="compact">Whether to rewrite the file without the removed bytes afterwards.</param>
+    /// <param name="cancellationToken">Cancels before anything is written.</param>
+    /// <exception cref="InvalidOperationException">The package is being precompiled.</exception>
+    public Task<ArtifactPruneResult> PruneArtifactSetsAsync(string path, IReadOnlySet<string> setIds, bool compact, CancellationToken cancellationToken);
 }

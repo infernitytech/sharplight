@@ -422,6 +422,9 @@ counts refused metallibs), `PipelineTime` (summed over threads) — and `ModelAr
 `IComputeDevice.CodeStatistics` is the same counter set per device since it was opened (default all zero: CPU, remote). The model counts
 what its devices' counters did while its segments compiled, so a concurrent load on the same device can add to it. This replaces
 reading the `[load]` lines of `SHARPLIGHT_LOAD_TIMING=1`, which stay as a diagnostic.
+Hosting reports it per loaded model in the status (`HostedModelStatus.LoadStatistics`, `LoadedModel.LoadStatistics`; in
+`HostStatus.ToJson()` and `GET /admin/status`), the C API through `sharplight_model_get_load_statistics` (docs/c-api.md), and Studio's
+package inspector checks a package's sets on the local devices and prunes stale ones (docs/studio.md, *Artifacts*; #686).
 
 **What to do with a stale package.** Loading never rewrites a package (the package stays read-only at load, see "The per-user
 artifact store"). The owner refreshes it explicitly:
