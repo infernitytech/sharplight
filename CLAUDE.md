@@ -850,7 +850,7 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   and declare no `Float16` without the fp16 feature: `f16tof32` / `f32tof16` are fine (without fp16 `SlangCompiler.SpirvWithoutFloat16` rewrites them
   to `UnpackHalf2x16` / `PackHalf2x16`, `SpirvHalfConversions`, #746), `half` arithmetic, loads or vectors only behind `DeviceFeatures.Float16`. Driver bugs go into `VulkanDriverWorkarounds.All`, not into lowering vendor checks.
   `AndroidProfileDeviceTests` (#748) runs them live on llvmpipe / RADV with mobile limits; Vulkan device settings `subgroup_size` / `max_shared_memory`
-  pin another subgroup size of the driver's range / cap shared memory (diagnostics). llvmpipe at `LP_NATIVE_VECTOR_WIDTH=512` aborts in Mesa's `lp_build_pack` on the SIMT gemm.
+  pin another subgroup size of the driver's range / cap shared memory (diagnostics). llvmpipe at `LP_NATIVE_VECTOR_WIDTH=512` (subgroup 16) aborts in Mesa's `lp_build_pack` before Mesa 27 (fix 06cfd2aee, not in 26.3.1; #761); the test skips such drivers, `tools/android-check/build-lavapipe.sh` builds Mesa main's lavapipe without root.
 - macOS native heap (#809, docs/c-api.md "Native heap (macOS, #809)"): macOS 27's xzone malloc ignores `malloc_zone_pressure_relief` (`NativeHeap.Trim`
   is a no-op there) and keeps freed memory in the footprint until system pressure; only `MallocSpaceEfficient=1` in the process environment at start
   returns it (prepare footprint 550 → 25 MiB). Metal frees unloaded GPU memory asynchronously (seconds): measure idle footprints after a settle
