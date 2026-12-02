@@ -205,6 +205,17 @@
               </DockPanel>
             </Border>
 
+            <!-- A model was loaded from a fragmented file (#946) -->
+            <Border x:Name="LoadFragmentationNotice" Classes="hint" Margin="28,16,28,0" IsVisible="{Binding Models.Library.HasLoadFragmentationNotice}">
+              <DockPanel>
+                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center" Margin="12,0,0,0">
+                  <Button Classes="small" Content="Show in library" Command="{Binding Models.Library.ShowFragmentedModelCommand}" />
+                  <Button Classes="small" Content="Dismiss" Command="{Binding Models.Library.DismissLoadFragmentationNoticeCommand}" />
+                </StackPanel>
+                <TextBlock Text="{Binding Models.Library.LoadFragmentationNotice}" TextWrapping="Wrap" VerticalAlignment="Center" />
+              </DockPanel>
+            </Border>
+
             <!-- One-time offer to move the models of a previous store -->
             <Border Classes="hint" Margin="28,16,28,0" IsVisible="{Binding StoreMigration.IsOpen}">
               <DockPanel>

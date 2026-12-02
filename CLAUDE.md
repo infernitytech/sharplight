@@ -76,6 +76,9 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   MusicGen large / stereo (#732): `musicgen-large` (sharded `pytorch_model-*.bin`), `musicgen-stereo-{small,medium}`; refs artifact
   `refs/musicgen-large-stereo-refs-issue-732.tar.gz`. Greedy MusicGen references flip at near-ties of the guided logits (stereo-small's default
   prompt: 4e-4 at frame 27); `reference_musicgen.py <model> "<prompt>"` writes `<model>_prompt.txt`, which `MusicGenTests` uses.
+  CLAP fusion / larger_clap (#865): `clap-htsat-fused` (keeps both model.safetensors and pytorch_model.bin), `larger_clap_{general,music,music_and_speech}`
+  (unfused) in `~/models/audio-models`; refs `reference_clap_fused.py` (deterministic crops: patches `np.random.choice` to the middle start of each third, which
+  `AudioEmbedderClient.CropStarts` mirrors; a single input is always `is_longer` in transformers), artifact `refs/clap-fused-refs-issue-865.tar.gz`.
   MusicGen melody (#862): `musicgen-melody`, `musicgen-stereo-melody` (canonical `musicgen` + `musicgen.chroma.*`: conditioning rows prefilled into the step
   graphs' KV caches, host chroma `MelodyChroma`); refs artifact `refs/musicgen-melody-refs-issue-862.tar.gz`. The reference script prints the smallest guided
   top-2 margins: pick a prompt whose smallest is ≳ 7e-3 (CUDA flipped a 4e-3 one). torchaudio has no build for torch 2.15, so the script spells out the
@@ -211,9 +214,15 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   `moshiko-ref` / `tiny-moshi-ref` (`tests/Sharplight.TextToSpeech.Tests/tools/make_moshi_reference.py`; torch from `~/venvs/diffusers-cuda` with
   `PYTHONPATH=~/venvs/moshi-pkgs NO_TORCH_COMPILE=1`, the moshi package installed there `--no-deps`); `MoshiTests` in Sharplight.TextToSpeech.Tests.
   Mimi's encoder transformer looks 125 frames back: encode windows need ≥ 128 frames of context to give the streaming encoder's codes.
+  Conversations have no frame limit (#872): `decoder.attention.sliding_window` 3000 + `LlmModel.CreateUnboundedSession` (window-only ring layout; the session's
+  cache positions move back by one ring at the block table's end, `InferenceSession.WrapsCachePositions`, rotary positions go on). Long reference:
+  `tools/make_moshi_long_reference.py` (artifact `refs/tiny-moshi-long-ref-issue-872.tar.gz`, into `~/models/s2s`). fedora-blackwell has `~/models/s2s/` (moshiko,
+  tiny, refs) and the moshi package in `~/venvs/moshi-pkgs` (torch from `~/venvs/diffusers`). Streaming Mimi state: #955.
   Kyutai's delayed-streams STT (#875, section 45.1): folders with the package's `config.json` (`MoshiConfig`) import through `MoshiImporter`; `dep_q` 0 gives a
   `speech-recognition` model served by `MoshiSpeechRecognizer` (shared helpers in `MoshiStreams`). The Mac mini has `~/models/s2s/stt-1b-en_fr` + `stt-1b-en_fr-ref`
   (`tools/make_moshi_stt_reference.py`, moshi package in `~/venvs/moshi-pkgs`, torch from `~/venvs/diffusers`) and `~/models/audio/jfk.wav`; `MoshiSttTests`; refs artifact `refs/moshi-stt-1b-ref-issue-875.tar.gz` (into `~/models/s2s`). TTS: #930.
+  Studio's *Converse* page (#871, `ConversePageViewModel`): live mic streaming through `IAudioRecorder.StartStream` (`CaptureStream`), fakes
+  `FakeSpeechConversation` / `FakeAudioStream`; `ConversePageRealTests` runs `~/models/s2s/tiny-moshi` (a stream ends up to one frame before `RespondAsync`'s reply).
 - 3D (`3d-generation`, #188): the task contract is `Sharplight.ThreeD.IMeshGenerator` → `Mesh3D` (triangles or a point cloud, vertex colours; `MeshFiles`
   writes PLY / OBJ / GLB and reads PLY), and Studio's 3D page (*Images* → *3D*, `ThreeDPageViewModel`, software `MeshViewer`) is done. TripoSR (#27,
   model-support section 36): `TripoSrImporter` (Import.PyTorch, `config.yaml` + `model.ckpt` in `~/models/3d/TripoSR`), `TripoSrAdapter` (graphs `triplane`,
@@ -326,6 +335,8 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   (the chain reads `markov.w1_draft.weight` = w1 at the draft tokens, added by both importers via `DflashDraftHead.MarkovDraftRows`);
   HF `Qwen3DSparkModel` / speculators `DSparkDraftModel` load through `DflashHfMapping` (`transformer_layer_config` is flattened by `HfConfig`).
   Tiny case `DSPARK_VARIANT=anchor tools/mk_tiny_dspark.py` (reuses the existing target), artifact `models/tiny-dspark-anchor-issue-558.tar.gz`.
+  The tiny Qwen3 target's greedy text has sub-0.01 ties (one prompt's step 26: 1e-4), which GPU verification passes may flip (#879, RTX PRO 4500 CUDA):
+  `Matches_NonSpeculativeDecoding` on a GPU compares a sequence only up to a flip to the plain run's runner-up below `GpuNearTie` (0.01); the CPU stays exact.
   Real checkpoints on 68a2a82ba96a: `~/models/hf/dspark-real/` and their Q8_0 GGUFs in `~/models/gguf/dspark-real/` (convert with
   `--target-model-dir ~/models/hf/Qwen3-0.6B`), target `~/models/gguf/Qwen3-8B/Qwen3-8B-Q8_0.gguf`.
   A CUDA build of that llama.cpp HEAD (bf062c6, `llama-speculative-simple`) is in `~/scratch/llama.cpp-head/build-cuda` (#741).
@@ -838,6 +849,8 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   be 8 KiB-extent fragmented and read at 0.8 GB/s whatever the reader (`F_LOG2PHYS_EXT`); a plain copy fixes them.
   Loads warn about such files (#938, `ModelFileFragmentation`: background extent count, log line prefix `ModelFileFragmentation.WarningPrefix`,
   which hosting / Studio route to their loggers as warnings; P/Invokes of variadic C functions on Apple arm64 must put the variadic arguments on the stack).
+  Studio (#946) badges such library models and offers *Defragment (copy)* (`IModelMaintenance.DefragmentAsync`): never `File.Copy` for it, .NET clones on APFS
+  and the clone keeps every extent; tests fake the measurement through `IFragmentationProbe`.
 - CUDA f16 prompt GEMM (`gemm_f16_native.cu`, #500, benchmarks §270): tensor copies (`H_TMA`, from 9.0; `SHARPLIGHT_NATIVE_F16_TMA=0` for
   `cp.async`) with a stage released and refilled right after the last `ldmatrix` of its K step (tensor copies alone -4.5 %, with the early release
   -8 % in the prototype), bit-identical to `cp.async` per tile configuration. The tile choice uses its own speeds (`s_nativeF16TmaSpeed`, fitted on the RTX

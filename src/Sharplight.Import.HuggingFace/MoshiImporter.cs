@@ -17,7 +17,8 @@ namespace Sharplight.Import.HuggingFace;
 /// The temporal transformer maps to the canonical decoder: the fused <c>in_proj_weight</c> splits into q, k and v (q and k rows reordered from Kyutai's interleaved rotary pairs to
 /// rotate-half order per head), the gated MLP's <c>linear_in</c> into gate (first half) and up, the RMS norms' <c>alpha</c> become norm weights, <c>text_linear</c> is the output head
 /// (and stands in for the token embedding: inputs are host-composed embedding rows). The depformer keeps its step-wise weights under <c>depth.{step}.</c>, its shared norms under
-/// <c>depth.</c>. The package's attention <c>context</c> is a sliding window (<c>decoder.attention.sliding_window</c> when it is shorter than the session's 3000 frames). The
+/// <c>depth.</c>. The package's attention <c>context</c> is a sliding window (<c>decoder.attention.sliding_window</c>: keys less than <c>context</c> frames back,
+/// as <c>StreamingMultiheadAttention</c>'s <c>0 &lt;= pos_q - pos_k &lt; context</c>), so sessions with window-sized rings run without a frame limit (#872). The
 /// quantized checkpoints (<c>model.q8.safetensors</c>) and the conditioned / cross-attending models on the same code (Kyutai TTS, Hibiki) are not covered.
 /// </remarks>
 public sealed partial class MoshiImporter : IModelImporter
@@ -241,7 +242,7 @@ public sealed partial class MoshiImporter : IModelImporter
             [d + "attention.head_count"] = heads,
             [d + "attention.kv_head_count"] = heads,
             [d + "attention.head_dim"] = hidden / heads,
-            [d + "attention.sliding_window"] = context < sessionFrames ? context : 0,
+            [d + "attention.sliding_window"] = context,
             [d + "rope.dim"] = hidden / heads,
             [d + "rope.base"] = config?.Float("max_period") ?? RopeBase,
             [d + "rope.style"] = "neox",

@@ -1,3 +1,4 @@
+using Sharplight.Runtime;
 using Sharplight.Studio.Services.Library;
 
 namespace Sharplight.Studio.Services.Maintenance;
@@ -58,4 +59,23 @@ internal interface IModelMaintenance
 
     /// <summary>Copies the valid candidates into the model store and registers them; invalid ones are reported and skipped.</summary>
     public Task<ImportResult> ImportAsync(IReadOnlyList<ImportCandidate> candidates, IProgress<MaintenanceProgress>? progress, CancellationToken cancellationToken);
+
+    /// <summary>Whether this OS can tell fragmented model files (#946); without it nothing is checked or offered.</summary>
+    public bool CanCheckFragmentation { get; }
+
+    /// <summary>
+    /// The fragmented files of a model (its file, or the largest files of its folder): files of at least 1 GiB whose bytes lie in pieces
+    /// under 1 MiB on average, so they load several times slower than the disk allows. Empty where unsupported or unreadable.
+    /// </summary>
+    public Task<IReadOnlyList<FileFragmentation>> FindFragmentedAsync(LibraryEntry entry, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Rewrites each of <paramref name="files"/> as a fresh copy beside it (plain stream copy, never a clone), flushed to the disk and renamed
+    /// over the original. Needs the file's size free on its volume; refused while the model is resident or being precompiled.
+    /// </summary>
+    /// <returns>The files with their layout before and after.</returns>
+    /// <exception cref="ModelInUseException">The model is resident or being precompiled.</exception>
+    /// <exception cref="IOException">Not enough free space, or the copy failed; the original is unchanged.</exception>
+    public Task<IReadOnlyList<DefragmentedFile>> DefragmentAsync(LibraryEntry entry, IReadOnlyList<FileFragmentation> files,
+        IProgress<MaintenanceProgress>? progress, CancellationToken cancellationToken);
 }

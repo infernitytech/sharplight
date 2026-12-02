@@ -13,4 +13,9 @@ internal interface IAudioRecorder
     /// <param name="path">The WAV file to write.</param>
     /// <returns>The running recording; disposing it or <see cref="IRecording.StopAsync"/> finishes the file.</returns>
     public IRecording Start(string path);
+
+    /// <summary>Starts streaming the microphone (mono): the captured samples arrive as buffers while it runs, for a model that listens live.</summary>
+    /// <param name="sampleRate">The capture rate (the model's own rate saves a resampling step).</param>
+    /// <returns>The running stream; <see cref="IAudioStream.Stop"/> ends it.</returns>
+    public IAudioStream StartStream(int sampleRate);
 }

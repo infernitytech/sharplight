@@ -24,6 +24,12 @@ public partial class SpeculativeDecodingTests
     private const int Slots = 3;
     private const int Drafts = 3;
 
+    /// <summary>
+    /// Greedy steps of the plain GPU run whose top-2 logit margin is below this may pick the runner-up in the speculative run (#879: the tiny
+    /// DSpark target's step 26 of one prompt is a 1e-4 tie, which 8-row verification passes flip on an RTX PRO 4500's CUDA kernels).
+    /// </summary>
+    private const float GpuNearTie = 0.01f;
+
     [Theory]
     [InlineData(false, "mtp", false)]
     [InlineData(false, "ngram", false)]
@@ -150,12 +156,25 @@ public partial class SpeculativeDecodingTests
 
         // One slot: a multi-sequence decoder as the speculative one, not the session, whose CUDA prompt passes round differently (#438).
         var plain = slots > 1 ? model.CreateBatchDecoder(slots) : model.CreateBatchDecoder(slots, null, null, null, null, 0, null, false, singleSlotSession: false);
-        var expected = await Generate(model, plain, null, prompts, sampling, ct);
+        // On a GPU greedy runs also report each step's runner-up: verification passes of several rows round differently from single rows, so a
+        // near tie of a random model may flip there (#879). CPU runs stay exact.
+        bool tolerateTies = vulkan && (sampling.Greedy || sampling.Temperature == 0f);
+        var (expected, _, alternatives) = await GenerateWithMetrics(model, plain, null, prompts, sampling, ct, topLogprobs: tolerateTies ? 2 : 0);
         var decoder = model.CreateBatchDecoder(slots, maxLogitsRows: slots * (Drafts + 1), draftTokens: Drafts);
         ISpeculator spec = speculator == "mtp" ? model.CreateMtpSpeculator(slots, Drafts) : new NgramSpeculator(Drafts, minNgram: 1);
-        var (actual, metrics) = await GenerateWithMetrics(model, decoder, spec, prompts, sampling, ct);
+        var (actual, metrics, _) = await GenerateWithMetrics(model, decoder, spec, prompts, sampling, ct);
         for (int i = 0; i < prompts.Length; i++)
         {
+            int diverged = Enumerable.Range(0, Math.Min(expected[i].Length, actual[i].Length)).FirstOrDefault(k => expected[i][k] != actual[i][k], -1);
+            if (tolerateTies && diverged >= 0 && alternatives[i][diverged] is [var top, var second] && top.Logprob - second.Logprob < GpuNearTie
+                && actual[i][diverged] == second.TokenId)
+            {
+                // A near tie the speculative run resolved the other way: equal up to it, the rest continues another text.
+                TestContext.Current.SendDiagnosticMessage($"sequence {i}: near tie at step {diverged} ({top.Logprob - second.Logprob:G3}), compared up to it");
+                Assert.Equal(expected[i][..diverged], actual[i][..diverged]);
+                continue;
+            }
+
             Assert.Equal(expected[i], actual[i]);
         }
 
@@ -230,13 +249,15 @@ public partial class SpeculativeDecodingTests
     private static async Task<int[][]> Generate(LlmModel model, IBatchDecoder decoder, ISpeculator? spec, int[][] prompts, SamplingParams sampling, CancellationToken ct)
         => (await GenerateWithMetrics(model, decoder, spec, prompts, sampling, ct)).Tokens;
 
-    private static async Task<(int[][] Tokens, EngineMetricsSnapshot Metrics)> GenerateWithMetrics(LlmModel model, IBatchDecoder decoder, ISpeculator? spec, int[][] prompts, SamplingParams sampling, CancellationToken ct)
+    /// <summary>Generates 40 tokens per prompt; with <paramref name="topLogprobs"/> also each step's top alternatives (best first).</summary>
+    private static async Task<(int[][] Tokens, EngineMetricsSnapshot Metrics, TokenAlternative[][][] Alternatives)> GenerateWithMetrics(LlmModel model, IBatchDecoder decoder,
+        ISpeculator? spec, int[][] prompts, SamplingParams sampling, CancellationToken ct, int topLogprobs = 0)
     {
         using var engine = new InferenceEngine(decoder, model.Tokenizer, new EngineOptions { Speculator = spec });
         Assert.Equal(spec is not null, engine.Speculates);
         var handles = prompts.Select(p => engine.Submit(new GenerationRequest
         {
-            PromptTokens = p, MaxTokens = 40, StopAtEog = false, Logprobs = true, Sampling = sampling,
+            PromptTokens = p, MaxTokens = 40, StopAtEog = false, Logprobs = true, TopLogprobs = topLogprobs, Sampling = sampling,
         }, ct)).ToList();
         var results = await Task.WhenAll(handles.Select(h => h.CompleteAsync(ct)));
         foreach (var r in results)
@@ -244,7 +265,8 @@ public partial class SpeculativeDecodingTests
             Assert.Null(r.Error);
         }
 
-        return ([.. results.Select(r => r.Logprobs.Select(l => l.TokenId).ToArray())], engine.GetMetrics());
+        return ([.. results.Select(r => r.Logprobs.Select(l => l.TokenId).ToArray())], engine.GetMetrics(),
+            [.. results.Select(r => r.Logprobs.Select(l => l.TopAlternatives.OrderByDescending(a => a.Logprob).ToArray()).ToArray())]);
     }
 
     private static IComputeDevice OpenDevice(bool vulkan)

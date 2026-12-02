@@ -296,9 +296,12 @@ internal sealed class MoshiConversation : ISpeechConversation
         return samples[(context * FrameSamples)..];
     }
 
+    // The temporal transformer attends to the last `context` frames (the package's RingKVCache; decoder attention.sliding_window): a session with
+    // window-sized rings runs without a frame limit; without them (window caches disabled, or a package from before #872 without the window) the
+    // conversation ends at the session's context.
     private InferenceSession CreateSession()
     {
-        var session = _llm.CreateSession(WellKnown.DecodeMultimodalGraph);
+        var session = _llm.CreateUnboundedSession(WellKnown.DecodeMultimodalGraph, rows: 1) ?? _llm.CreateSession(WellKnown.DecodeMultimodalGraph);
         session.CaptureHidden = true;
         return session;
     }
@@ -406,9 +409,9 @@ internal sealed class MoshiConversation : ISpeechConversation
             int h = tables.Hidden;
             var row = MoshiStreams.Compose(tables, input);
 
-            if (o._temporal!.RopePosition >= o._temporal.ContextLength)
+            if (!o._temporal!.WrapsCachePositions && o._temporal.RopePosition >= o._temporal.ContextLength)
             {
-                throw new InvalidOperationException($"Moshi: the conversation reached the model's context of {o._temporal.ContextLength} frames.");
+                throw new InvalidOperationException($"Moshi: the conversation reached the session's context of {o._temporal.ContextLength} frames.");
             }
 
             var textLogits = MoshiStreams.Process(o._temporal, row);
