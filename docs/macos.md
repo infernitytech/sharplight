@@ -799,7 +799,12 @@ branch `macos/metal-r1`, round 2 (split-K `gemm_sg`, 8x8 flash attention, `int_d
   one, so the M1's compiler takes the new tiles. But Qwen2.5-0.5B Q4_K_M `--bench 128` prefill fell 20-25 % against the two runs before
   it (`metal-async` best 1234-1316 tok/s, per-run means 1197-1296, against 1520-1729 / 1497-1678 in runs 46846970448 and 46856451392),
   with decode unchanged (benchmarks §310 "CI M1 VM"). The simdgroup form is what M1-M4 run by default (the M6 takes `GEMM_TM`), so #914
-  A/Bs the forms within one CI run and pins the old one for the families it loses on. The flash attention kernel `fa` has an 8x8 form (`FA_FRAG8`: each 16x16 tile of S and P·V as 2 x 2 fragments;
+  A/Bs the forms within one CI run and pins the old one for the families it loses on.
+  That A/B is in macos.yml's metal job (#914): "LLM benchmark, gemm_sg forms" runs Qwen2.5-0.5B `--bench 128` / `512` with the default,
+  `old` (the full old form) and its single knobs `tile` (`SG_TBM=64,SG_TBN=128`), `db0` (`SG_DB=0`), `layout0` (`SG_LAYOUT=0`) in three
+  rounds with the order rotated (`metal-sg <tokens>` notices, a line per run), and "gemm_sg throughput by form" runs `GemmThroughputTests`
+  with `SHARPLIGHT_GEMM_TM=0` per form in two rounds (`metal-sg-gemm <form>` notices with TFLOPS and checksums, which must agree across
+  forms). Reading the first run and pinning the winner for devices without `matrix_tensor_ops` is #915; until then every device keeps #788's form. The flash attention kernel `fa` has an 8x8 form (`FA_FRAG8`: each 16x16 tile of S and P·V as 2 x 2 fragments;
   `fe` is not used there). `int_dot` is reported too: Metal has no packed int8 dot instruction, so the integer-dot matvecs
   compile to unpacked integer multiply-adds (as MoltenVK emulates it), which still read fewer activation bytes than the f32
   matvecs. No `bf16` yet.

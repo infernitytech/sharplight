@@ -32975,7 +32975,10 @@ changed between these runs.
 First 512-token rows (`metal-bench`, run 46866546158; no earlier annotation): Metal prefill best 1379.2 tok/s, mean 1374.7, decode 44.0;
 MoltenVK 564.1 / 559.4, decode 35.5. The Metal suites are green and no `mtl-fallback` names `gemm_sg`, so the M1 compiles the new
 tiles. It is a speed loss, not a compile failure, and #900 pinned nothing. #914 adds an in-run A/B of the forms
-(`SHARPLIGHT_GEMM_SG_MACROS`) and then picks the form per device capability.
+(`SHARPLIGHT_GEMM_SG_MACROS`) and then picks the form per device capability. The A/B steps (#914) run the default, the old form and its single
+knobs (`tile` = `SG_TBM=64,SG_TBN=128`, `db0` = `SG_DB=0`, `layout0` = `SG_LAYOUT=0`) end to end (`--bench 128` / `512`, three rotated
+rounds, `metal-sg <tokens>` notices) and as kernels (`GemmThroughputTests` with `SHARPLIGHT_GEMM_TM=0`, two rotated rounds,
+`metal-sg-gemm <form>` notices); their first run's numbers and the pin follow in #915.
 
 ## 311. Stream-K on fewer blocks than SMs on the 82-SM RTX PRO 4500 (#898, follow-up of §309): the f16 rule holds unchanged (no cell slower, [3072 → 768] at 96-200 rows 55 → 21-25 µs); the FP8 tensor-copy GEMM takes it too with a fixup of 2 + 2 × blocks per tile — [4096 → 1024] / [4096 → 512] at 138-512 rows 26-28 → 21-23 µs, [3072 → 768] / [3072 → 1024] at 138-368 rows 22-23 → 19-21 µs (RTX PRO 4500 Blackwell, CUDA) (2026-12-02)
 
