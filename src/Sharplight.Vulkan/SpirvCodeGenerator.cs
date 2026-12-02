@@ -29,7 +29,8 @@ internal sealed class SpirvCodeGenerator
         MaxSharedMemory = maxSharedMemory;
         EnabledFeatures = enabledFeatures;
         SubmissionBudgetMs = submissionBudgetMs;
-        Compiler = new SlangCompiler(null, storage);
+        // Without shaderFloat16 the half <-> float conversions must not declare the Float16 capability (#746).
+        Compiler = new SlangCompiler(null, storage) { SpirvWithoutFloat16 = !enabledFeatures.Contains(DeviceFeatures.Float16) };
     }
 
     /// <summary>The Slang profile of every kernel (<c>spirv_1_6</c>).</summary>
