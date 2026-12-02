@@ -46,6 +46,17 @@ internal sealed record Sd3ControlNetHyperParameters
     /// </summary>
     public required bool ZeroPooled { get; init; }
 
+    /// <summary>
+    /// diffusers' <c>extra_conditioning_channels</c>: channels of the control input beyond the VAE latents. 1 for inpainting ControlNets
+    /// (alimama-creative/SD3-Controlnet-Inpainting, <c>StableDiffusion3ControlNetInpaintingPipeline</c>): the latents of the image with the
+    /// masked pixels black, then the mask at latent resolution inverted (1 = keep). Their pipeline always zeroes the pooled text and always
+    /// shifts the latents, whatever <see cref="ZeroPooled"/> says.
+    /// </summary>
+    public int ExtraChannels { get; init; }
+
+    /// <summary>Whether the ControlNet is an inpainting ControlNet (<see cref="ExtraChannels"/> &gt; 0).</summary>
+    public bool Inpainting => ExtraChannels > 0;
+
     /// <summary>Width per head.</summary>
     public int HeadDim => HiddenSize / HeadCount;
 
@@ -71,6 +82,7 @@ internal sealed record Sd3ControlNetHyperParameters
                 PositionGrid = source.Get(p + "sd3.position_grid", 0),
                 DualAttentionLayers = source.Get(p + "sd3.dual_attention_layers", 0),
                 ZeroPooled = source.Get(p + "sd3.zero_pooled", true),
+                ExtraChannels = source.Get(p + "sd3.extra_channels", 0),
             });
         }
 

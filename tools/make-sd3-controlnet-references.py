@@ -15,6 +15,11 @@ Written under ROOT (default ~/models/sd3/tiny-random-sd3), next to tools/make-ti
   sd35/controlnet-multi/reference/
                              image_pair: SD3MultiControlNetModel([controlnet-large/, controlnet-large2/]), control.png at 0.7 + control2.png at 0.5
 
+  sd3/controlnet-inpaint/    alimama-creative/SD3-Controlnet-Inpainting layout (#842): the InstantX layout with extra_conditioning_channels 1 (the
+                             control embedding takes the masked image's latents and the inverted mask)
+    reference/               StableDiffusion3ControlNetInpaintingPipeline with image.png + mask.png (white = regenerate): image_full (scale 0.7),
+                             image_range (scale 1.0 on the first half of the steps), image_base (no ControlNet)
+
 Every ControlNet is random (the transformer's matching weights plus noise, as from_transformer copies them), its zero-initialised parts
 included, so that the control image changes the result. The control latents are the VAE encoder's mean (diffusers samples them; the engine
 takes the mean), patched in here so the references are deterministic. Requires torch, diffusers (0.43) and safetensors.
@@ -62,7 +67,20 @@ def randomize(module, seed, std=0.05):
         p.add_(torch.randn_like(p) * std)
 
 
-def controlnet(transformer, seed, layers, large):
+def inpaint_inputs():
+    import PIL.Image
+    y, x = np.mgrid[0:HEIGHT, 0:WIDTH]
+    image = np.zeros((HEIGHT, WIDTH, 3), np.uint8)
+    image[..., 0] = (x * 255 // WIDTH).astype(np.uint8)
+    image[..., 1] = ((((x // 12) + (y // 12)) % 2) * 200 + 30).astype(np.uint8)
+    image[..., 2] = (((x - 30) ** 2 + (y - 40) ** 2 < 18 ** 2) * 255).astype(np.uint8)
+    mask = np.zeros((HEIGHT, WIDTH, 3), np.uint8)
+    # A rectangle off the 8-pixel grid, so that the latent mask's nearest sampling matters.
+    mask[13:45, 37:75] = 255
+    return PIL.Image.fromarray(image), PIL.Image.fromarray(mask)
+
+
+def controlnet(transformer, seed, layers, large, extra_channels=0):
     from diffusers import SD3ControlNetModel
     c = transformer.config
     common = dict(sample_size=c.sample_size, patch_size=c.patch_size, in_channels=c.in_channels, num_layers=layers,
@@ -73,7 +91,7 @@ def controlnet(transformer, seed, layers, large):
                                  qk_norm=None, dual_attention_layers=(), force_zeros_for_pooled_projection=False)
     else:
         net = SD3ControlNetModel(**common, joint_attention_dim=c.joint_attention_dim, pos_embed_max_size=c.pos_embed_max_size,
-                                 qk_norm=c.qk_norm, dual_attention_layers=tuple(c.dual_attention_layers))
+                                 qk_norm=c.qk_norm, dual_attention_layers=tuple(c.dual_attention_layers), extra_conditioning_channels=extra_channels)
     # The transformer's embedders and first blocks where the shapes agree (from_transformer), then random offsets everywhere.
     own = net.state_dict()
     net.load_state_dict({k: v for k, v in transformer.state_dict().items() if k in own and own[k].shape == v.shape}, strict=False)
@@ -142,6 +160,34 @@ def main():
                 json.dump({"tensors": index, "prompt": PROMPT, "steps": STEPS, "guidance": GUIDANCE, "height": HEIGHT, "width": WIDTH,
                            "pair": {"scales": [0.7, 0.5]}}, f, indent=1)
             print("written", ref)
+
+    # The inpainting ControlNet (alimama-creative layout) on the tiny SD3 pipeline.
+    from diffusers import StableDiffusion3ControlNetInpaintingPipeline
+    base = StableDiffusion3Pipeline.from_pretrained(os.path.join(args.root, "sd3", "diffusers"), torch_dtype=torch.float32)
+    base.set_progress_bar_config(disable=True)
+    noise = torch.randn(1, 16, HEIGHT // 8, WIDTH // 8, generator=torch.Generator().manual_seed(42))
+    net = controlnet(base.transformer, 14, 2, False, extra_channels=1)
+    out = os.path.join(args.root, "sd3", "controlnet-inpaint")
+    net.save_pretrained(out, safe_serialization=True)
+    pipe = StableDiffusion3ControlNetInpaintingPipeline(transformer=base.transformer, scheduler=base.scheduler, vae=base.vae,
+                                                        text_encoder=base.text_encoder, tokenizer=base.tokenizer, text_encoder_2=base.text_encoder_2,
+                                                        tokenizer_2=base.tokenizer_2, text_encoder_3=base.text_encoder_3, tokenizer_3=base.tokenizer_3,
+                                                        controlnet=net)
+    pipe.set_progress_bar_config(disable=True)
+    image, mask = inpaint_inputs()
+    index = {}
+    ref = os.path.join(out, "reference")
+    save_ref(ref, "noise", noise, index)
+    image.save(os.path.join(ref, "image.png"))
+    mask.save(os.path.join(ref, "mask.png"))
+    save_ref(ref, "image_base", base(PROMPT, latents=noise.clone(), **kwargs).images[0], index)
+    for run, s in settings.items():
+        result = pipe(PROMPT, control_image=image, control_mask=mask, controlnet_conditioning_scale=s["scale"], control_guidance_start=s["start"],
+                      control_guidance_end=s["end"], latents=noise.clone(), **kwargs).images[0]
+        save_ref(ref, "image_" + run, result, index)
+    with open(os.path.join(ref, "index.json"), "w") as f:
+        json.dump({"tensors": index, "prompt": PROMPT, "steps": STEPS, "guidance": GUIDANCE, "height": HEIGHT, "width": WIDTH, **settings}, f, indent=1)
+    print("written", out)
 
 
 if __name__ == "__main__":
