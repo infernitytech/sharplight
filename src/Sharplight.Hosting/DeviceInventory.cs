@@ -57,6 +57,18 @@ public sealed class DeviceInventory : IDisposable
     public IComputeDevice Open(HostDevice device)
     {
         ArgumentNullException.ThrowIfNull(device);
+        return _pool.Open(device.Provider, device.Info, OptionsFor(device));
+    }
+
+    /// <summary>
+    /// The options devices of <paramref name="device"/> are opened with (budget, threads, disabled features, toggles, storage), e.g. for a
+    /// device of one's own or a compile-only device of its profile that must use the same artifact store.
+    /// </summary>
+    /// <param name="device">The device.</param>
+    /// <returns>New options.</returns>
+    public DeviceOptions OptionsFor(HostDevice device)
+    {
+        ArgumentNullException.ThrowIfNull(device);
         var options = new DeviceOptions { MemoryBudget = device.IsGpu ? _options.Budget : null, Threads = device.IsGpu ? null : _options.CpuThreads, Storage = _storage };
         foreach (var feature in _options.DisabledFeatures)
         {
@@ -69,7 +81,7 @@ public sealed class DeviceInventory : IDisposable
         }
 
         FeatureToggles.Apply(_options.FeatureToggles);
-        return _pool.Open(device.Provider, device.Info, options);
+        return options;
     }
 
     /// <summary>
@@ -156,6 +168,13 @@ public sealed class DeviceInventory : IDisposable
 
     private HostDevice? Preferred(string provider)
         => Devices.Where(device => device.Provider.Name.Equals(provider, StringComparison.OrdinalIgnoreCase)).MinBy(device => DevicePreference.Rank(device.Info.Kind));
+
+    /// <summary>
+    /// Closes every opened device, which the next <see cref="Open"/> opens anew: an idle host then holds no driver context, pipeline or memory
+    /// pool. Only when no model is loaded or loading and no call uses a device (the caller ensures that, e.g. after unloading and removing
+    /// every model of the host).
+    /// </summary>
+    public void CloseDevices() => _pool.CloseAll();
 
     /// <summary>Closes every opened device.</summary>
     public void Dispose() => _pool.Dispose();

@@ -6,7 +6,7 @@ namespace Sharplight.Studio.Services.Runtime;
 
 /// <summary>
 /// Lists the devices of the available execution providers, GPUs first (discrete before integrated ones) and otherwise in the catalog's preference order (on Apple silicon
-/// the Metal device ahead of the same GPU through Vulkan / MoltenVK, on NVIDIA GPUs Vulkan ahead of CUDA), so the first entry is the default
+/// the Metal device ahead of the same GPU through Vulkan / MoltenVK where an app bundles it, on NVIDIA GPUs Vulkan ahead of CUDA), so the first entry is the default
 /// device. A GPU that several providers list (the same UUID) gets one entry per provider, marked with the provider's title.
 /// </summary>
 internal static class DeviceCatalog

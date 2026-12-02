@@ -208,6 +208,25 @@ public sealed class ModelHostManager : IModelHostManager, IDisposable
         return PlanFit(footprint, settings.Device, settings.CpuOffload, settings.ExpertsOnDisk);
     }
 
+    /// <inheritdoc/>
+    public Task<ModelPrecompileResult> PrecompileAsync(HostedModelOptions model, ModelPrecompileOptions? options = null, CancellationToken cancellationToken = default)
+    {
+        var (settings, factory) = Resolve(model);
+        var context = new HostedModelLoadContext(settings, _options, _placement, _services);
+        var report = PlanFit(factory.EstimateFootprint(context, cancellationToken), settings.Device, settings.CpuOffload, settings.ExpertsOnDisk);
+        var targets = report.Devices.Select(fit => Devices.Devices.FirstOrDefault(device => device.Id == fit.Device.Id)
+            ?? throw new NotSupportedException($"Model '{settings.Name}': device {fit.Device.Id} is no device of this machine and cannot be precompiled for here.")).ToList();
+        if (settings.Workers.Count > 0)
+        {
+            throw new NotSupportedException($"Model '{settings.Name}' runs partly on remote workers; precompile it on each of them.");
+        }
+
+        var precompilation = new ModelPrecompilation(context, factory, Devices, options ?? new ModelPrecompileOptions());
+        // Compiling blocks for seconds to minutes: a thread of its own, not one of the host's pool (#386).
+        return Task.Factory.StartNew(() => precompilation.RunAsync(targets, cancellationToken), cancellationToken,
+            TaskCreationOptions.LongRunning | TaskCreationOptions.DenyChildAttach, TaskScheduler.Default).Unwrap();
+    }
+
     /// <summary>
     /// The memory entry of one part of a device specification: a pool id as listed, else the inventory device it names; <c>auto</c> is the
     /// GPU the default placement takes (<see cref="AutoPlacement"/>; else the CPU).

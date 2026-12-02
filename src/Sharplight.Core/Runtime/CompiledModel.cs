@@ -466,7 +466,8 @@ public sealed class CompiledModel : IDisposable
                 {
                     [{ Op.Name: "Loop", Op.Category: OpCategory.ControlFlow }] => new LoopSegment(seg, placement),
                     [{ Op.Category: OpCategory.ControlFlow }] => new IfSegment(seg, placement),
-                    _ => plan.Slots[seg.DeviceSlot].Device.Compile(seg, segmentOptions with { SegmentIo = segmentIo[seg.DeviceSlot] }),
+                    _ => LoadStatisticsRecorder.Count(segmentOptions.Progress, plan.Slots[seg.DeviceSlot].Device,
+                        () => plan.Slots[seg.DeviceSlot].Device.Compile(seg, segmentOptions with { SegmentIo = segmentIo[seg.DeviceSlot] })),
                 };
                 progress?.NextSegment();
             }
@@ -558,7 +559,8 @@ public sealed class CompiledModel : IDisposable
             var twin = new GraphSegment { Graph = segment.Graph, Index = segment.Index, Nodes = segment.Nodes, Inputs = segment.Inputs, Outputs = segment.Outputs, DeviceSlot = slot };
             try
             {
-                var compiled = plan.Slots[slot].Device.Compile(twin, segmentOptions.WithSparseExperts(SparseExpertRows, SparseExpertRows * (int)ids.Shape[1].Fixed));
+                var compiled = LoadStatisticsRecorder.Count(segmentOptions.Progress, plan.Slots[slot].Device,
+                    () => plan.Slots[slot].Device.Compile(twin, segmentOptions.WithSparseExperts(SparseExpertRows, SparseExpertRows * (int)ids.Shape[1].Fixed)));
                 if (compiled is IStreamedSegment { CopiesAsynchronously: false })
                 {
                     // Its copies would take the host thread before the CPU's share starts: the split would be slower than the CPU alone.
@@ -842,7 +844,7 @@ public sealed class CompiledModel : IDisposable
             var twin = new GraphSegment { Graph = segment.Graph, Index = segment.Index, Nodes = segment.Nodes, Inputs = segment.Inputs, Outputs = segment.Outputs, DeviceSlot = slot };
             try
             {
-                streamed[index] = plan.Slots[slot].Device.Compile(twin, options);
+                streamed[index] = LoadStatisticsRecorder.Count(options.Progress, plan.Slots[slot].Device, () => plan.Slots[slot].Device.Compile(twin, options));
             }
             catch (Exception e) when (e is DeviceOutOfMemoryException && !throwOnOom || e is InsufficientMemoryException or NotSupportedException)
             {

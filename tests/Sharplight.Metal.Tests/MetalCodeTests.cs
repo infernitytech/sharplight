@@ -249,6 +249,27 @@ public sealed class MetalCodeTests
     }
 
     [Fact]
+    public async Task CompletingALoadsRecordingGivesThePortableStagesCode()
+    {
+        // sharplight --save (#670): the MSL a load recorded, completed through the provider-neutral hook, holds what the portable stage
+        // stores (metallibs where the Metal toolchain is installed, the MSL alone elsewhere).
+        var provider = new MetalProvider();
+        var expected = await provider.CompilePortableAsync(new PortableCompilationRequest(Profile(true), Workload), TestContext.Current.CancellationToken);
+        using var device = new MetalProfileDevice(Profile(true), new DeviceOptions());
+        var artifacts = new CompilationArtifacts();
+        Workload(device, artifacts, TestContext.Current.CancellationToken);
+        int recorded = artifacts.PortableCodeFor(device).Entries.Count;
+
+        int added = await artifacts.CompletePortableCodeAsync([provider], TestContext.Current.CancellationToken);
+
+        var completed = artifacts.PortableCodeFor(device);
+        Assert.Equal(recorded + added, completed.Entries.Count);
+        Assert.Equal(expected.Entries.Keys.Order(StringComparer.Ordinal), completed.Entries.Keys.Order(StringComparer.Ordinal));
+        Assert.Equal(expected.Id, completed.Id);
+        Assert.Equal(MetalToolchain.Default is null ? 0 : added, completed.Entries.Keys.Count(key => key.StartsWith(MetalLibraries.KeyPrefix, StringComparison.Ordinal)));
+    }
+
+    [Fact]
     public void CodeTierHoldsTheMetallibs()
     {
         using var device = new MetalProfileDevice(Profile(false), new DeviceOptions());

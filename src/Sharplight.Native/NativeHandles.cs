@@ -1,0 +1,16 @@
+namespace Sharplight.Native;
+
+/// <summary>The handle tables of the API.</summary>
+internal static class NativeHandles
+{
+    private static long s_next;
+
+    public static HandleTable<NativeEngine> Engines { get; } = new("engine");
+
+    public static HandleTable<NativeModel> Models { get; } = new("model");
+
+    public static HandleTable<CancellationTokenSource> Cancellations { get; } = new("cancellation");
+
+    /// <summary>A new handle: multiples of 16 look like aligned pointers to the host's tools.</summary>
+    public static nint Next() => (nint)(Interlocked.Increment(ref s_next) * 16);
+}
