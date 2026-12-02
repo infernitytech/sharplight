@@ -27,6 +27,9 @@ namespace Sharplight.Architectures;
 /// backbone, average pooling by <c>pool</c> (3 x 2), the SVTR neck (<c>rec.svtr.conv.{0..4}</c> with SiLU, <c>svtr.depth</c> pre-norm blocks
 /// <c>rec.svtr.blocks.{d}.{norm1,qkv,proj,norm2,fc1,fc2}</c>, <c>rec.svtr.norm</c>) and the CTC head <c>rec.head</c>. Graph <see cref="RecognizeGraph"/> takes
 /// <c>pixels</c> [1, 3, height, W] (dimension <c>rec_width</c>) and returns <see cref="LogitsOutput"/> [W / 8, characters].</para>
+/// <para>Text-line orientation (optional, #806; weights <c>cls.*</c>, metadata <c>pp_lcnet_cls.*</c>): a detector merged with a PP-LCNet classifier
+/// (<see cref="PpLcNetClassifierAdapter"/>, the <see cref="AuxiliaryRoles.TextLineOrientation"/> source) gets the component <see cref="OrientationRole"/>; graph
+/// <see cref="OrientGraph"/> takes <c>pixels</c> [1, 3, 80, 160] and returns <see cref="OrientationLogitsOutput"/> [1, classes] (class 1: 180 degrees).</para>
 /// </remarks>
 public sealed class PpOcrAdapter : IModelAdapter
 {
@@ -41,6 +44,15 @@ public sealed class PpOcrAdapter : IModelAdapter
 
     /// <summary>Component role of the text-line recognizer.</summary>
     public const string RecognizerRole = "text-recognizer";
+
+    /// <summary>Component role of the optional text-line orientation classifier.</summary>
+    public const string OrientationRole = "text-line-orientation";
+
+    /// <summary>The orientation classifier's graph.</summary>
+    public const string OrientGraph = "classify_orientation";
+
+    /// <summary>The orientation classifier's output: the class logits.</summary>
+    public const string OrientationLogitsOutput = "orientation_logits";
 
     /// <summary>The detector's graph.</summary>
     public const string DetectGraph = "detect_text";
@@ -118,6 +130,27 @@ public sealed class PpOcrAdapter : IModelAdapter
                     ["maxSideLimit"] = ComponentConfig.Element(src.Get(DetectorArchitecture + ".max_side_limit", 4000)),
                 },
             });
+            if (PpLcNetClassifierAdapter.HasClassifier(src))
+            {
+                var (clsHeight, clsWidth) = PpLcNetClassifierAdapter.InputSize(src);
+                var b = new GraphBuilder(OrientGraph, src.Weight);
+                var pixels = b.Input("pixels", InputRole.Media, DataType.F32, new Shape(1, 3, clsHeight, clsWidth));
+                b.Output(OrientationLogitsOutput, PpLcNetClassifierAdapter.Classify(b, src, pixels).Logits);
+                graphs[OrientGraph] = b.Build();
+                components.Add(new ModelComponent
+                {
+                    Role = OrientationRole,
+                    Graphs = [OrientGraph],
+                    WeightPrefixes = ["cls."],
+                    Config = new Dictionary<string, JsonElement>(StringComparer.Ordinal)
+                    {
+                        [ImageProcessor.ComponentKey] = ComponentConfig.Element(JsonNode.Parse(src.Get<string>(PpLcNetClassifierAdapter.ProcessorKey))),
+                        ["height"] = ComponentConfig.Element(clsHeight),
+                        ["width"] = ComponentConfig.Element(clsWidth),
+                        ["labels"] = ComponentConfig.Element(src.Get(PpLcNetClassifierAdapter.LabelsKey, Array.Empty<string>())),
+                    },
+                });
+            }
         }
 
         int recHeight = src.Get(RecognizerArchitecture + ".height", 48);

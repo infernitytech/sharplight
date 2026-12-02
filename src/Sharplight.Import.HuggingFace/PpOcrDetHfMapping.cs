@@ -103,10 +103,24 @@ internal sealed partial class PpOcrDetHfMapping : IHfArchitectureMapping
         return weights.Finish(c.ModelType);
     }
 
-    /// <summary>The recognizer beside the detector: the folder whose name has <c>_rec</c> where the detector's has <c>_det</c>.</summary>
+    /// <summary>
+    /// The recognizer beside the detector (the folder whose name has <c>_rec</c> where the detector's has <c>_det</c>) and, when one is there, a text-line
+    /// orientation classifier (a sibling folder named <c>*textline_ori*</c>, #806), as PaddleOCR's pipeline uses one by default.
+    /// </summary>
     /// <param name="directory">The detector's folder.</param>
     public IReadOnlyDictionary<string, string> FindCompanions(string directory)
-        => PpOcrHfWeights.Sibling(directory) is { } recognizer
-            ? new Dictionary<string, string> { [AuxiliaryRoles.TextRecognizer] = recognizer }
-            : new Dictionary<string, string>();
+    {
+        var companions = new Dictionary<string, string>();
+        if (PpOcrHfWeights.Sibling(directory) is { } recognizer)
+        {
+            companions[AuxiliaryRoles.TextRecognizer] = recognizer;
+        }
+
+        if (PpOcrHfWeights.OrientationClassifier(directory) is { } orientation)
+        {
+            companions[AuxiliaryRoles.TextLineOrientation] = orientation;
+        }
+
+        return companions;
+    }
 }
