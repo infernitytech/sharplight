@@ -244,7 +244,18 @@ First results (#812):
   `build-test`'s "Verified catalog" step (#856, fixed after that commit) before "NativeAOT CLI". The next one (46841657898, 13ae2767)
   had its macOS `native` jobs still queued after 2 h. packages.yml now groups main runs like ci.yml. The ci.yml queue itself is
   bounded: one running run and one pending run, which each push replaces (48 of 51 main runs since #750 ended as "cancelled" that
-  way, none of them while running). The linux-x64 kernels and publish times are still to be read: #895.
+  way, none of them while running). The linux-x64 kernels and publish times are still to be read.
+- linux-x64, second look (#895, 2026-12-02 ~10:45 UTC): still no `aot-step cli` annotation. 46841657898 (13ae2767) was the first
+  ci.yml main run with #750 to reach `build-test`, and it failed there after 21 s in "Style checks"
+  (`tools/check-one-type-per-file.py`: three files from #810 and #21 with more than one type, #899). "Style checks" is
+  `build-test`'s first step, so Build, NativeAOT check, NativeAOT CLI and Test were all skipped. Every main run fails the same
+  way until #899 is merged. The run took 2 h 4 min from creation (08:28:54) to completion (10:32:23 UTC): the macOS `native`
+  jobs waited 82 min for a runner (created 08:40:51, started 10:02:45) and its osx-arm64 smoke job another 21 min (10:07:46 to
+  10:29:17); the Linux and Windows jobs started within seconds. The Packages queue had drained by 10:35 UTC (35 runs queued at
+  09:53, 1 at 10:35, with packages.yml grouped since #812). The macOS waits are not gone, though: the next run, 46857317863
+  (e6a1a84f, after #812), still had its macOS jobs queued 19 min after they were created (10:32:24 to 10:51 UTC), with one
+  Packages run queued; the C API, macOS and ARM64 and Studio workflows share the account's macOS runners. The kernels and
+  publish times are read by #901 once #899 is merged.
 
 ## Rules for library code
 
