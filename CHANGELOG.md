@@ -6,6 +6,12 @@ Breaking changes per version (old → new, renamed packages, changed defaults) a
 
 ## 0.6 (in development)
 
+Fragmented model files (#938, docs/macos.md "Cold loads of large packages"): on macOS, model loads count the extents of the model's files of 1 GB
+  and more in the background (`fcntl(F_LOG2PHYS_EXT)`, first GiB, at most 250 ms per file) and log "Model file is fragmented: …" with the fix
+  (copy it to a new file) when the pieces average under 1 MiB: such files read at a fraction of the disk's speed. The CLI prints it, hosting logs it
+  as a warning (also without a configured load log), Studio writes it to its log. New `ModelFileFragmentation` (`Measure`, `FindFragmented`) and
+  `FileFragmentation`; `SHARPLIGHT_FRAGMENTATION_CHECK=0` turns the load's check off.
+
 Kyutai delayed-streams STT (#875, docs/model-support.md section 45.1): `kyutai/stt-1b-en_fr` / `kyutai/stt-2.6b-en` folders (moshi package layout with its
   `config.json`) import through `MoshiImporter` as `speech-recognition` models: streaming-trained transcription with word timestamps (`ISpeechRecognizer`).
   `MoshiImporter` reads the package's `config.json` hyper-parameters where a release has one.
