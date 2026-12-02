@@ -29764,6 +29764,8 @@ rule that knows which matvec follows a latency-bound chain. Not built for that c
 paid three times as much. As with §231.3's prologue prefetch (also slower), don't redo this without a new idea, e.g. a driver / hardware
 path that prefetches without holding a launch open.
 
+Built later on top of #603's graph edges (#568, §299): -0.6 % on phi-3.5, -0.3 to -1.1 % on GGUF decode models.
+
 Reproduce: `bench/results/s261/run.sh` (about 3 minutes).
 
 ## 262. RAFT's update-block concatenations share one buffer (#565): the context `inp` is written once — raft-large concat launches 13 → 2 per pass (0.50 → 0.10 ms profiled), GPU time -0.2 % (strict) / -0.4 % (fast, reduced), outputs identical (RTX PRO 4500 Blackwell, CUDA) (2026-11-30)
@@ -32219,3 +32221,133 @@ submission mode, interleaved (`bench/results/s297/baseline.sh`).
   work files left per process (117 GB had filled the disk). Qwen3-0.6B Q8_0 `--bench 16`: 68-210 s per process, 1.3-1.8 s with
   `SHARPLIGHT_MTL_ARCHIVE_STORE=0`. The store now keeps one small archive per compiled segment (docs/macos.md "One small archive per compiled
   segment"): 1.24-1.29 s, 100 / 100 pipelines from the store; Gemma 4 12B `decode` compiled in 0.5 s.
+
+## 298. CUDA int8 MMA GEMM: the last token tile skips its empty rows (#612): Qwen3-8B / Mistral-7B Q4_K_M prefill +15 % at 144 tokens, +23-33 % at 66-80, +11-12 % at 96, +4-12 % at 160-224, ±0.4 % at 128-2048 (RTX PRO 4500 Blackwell, CUDA) (2026-12-02)
+
+§282 (#461) left 144 tokens ~30 % slower than 128: Qwen3-8B Q4_K_M's gate / up GEMM went 194 → 344 µs per layer, because the second
+128-row token tile of `gemm_mmq_native.cu` holds 16 live rows but costs a full tile (its blocks are bound by the weight stream and the
+step latency, not by the MMAs), and #461's three 64-row tiles recovered only 8-10 %.
+
+Kernel (`MQN_SKIP`, default 1): the last token tile copies only the activation rows below T and runs only the A fragments holding such
+rows. Fragment i of warp row wt now holds tile rows (i · 2 + wt) · 16 .. +15 (`MQN_FROW`, was wt · 64 + i · 16), so the live fragments
+of a part-filled tile spread over both warp rows. The step loop is instantiated once per live fragment count (a generic lambda over
+`mq_nf<NF>`, `MQN_DISPATCH`); a run-time test per fragment in the unrolled loop made a full tile 40 % slower (196 → 266 µs, 254 → 212
+registers). Each output is summed exactly as before: `bench/s216_mmq/bench_mmq.cu` hashes are equal for every format and form
+(`bench/results/s612/harness_sweep.txt`). In the model the dispatch cost full tiles up to 1.5 % (gate / up at 128 rows 194.6 → 197.5 µs),
+so row counts of whole tiles take an `MQN_SKIP=0` variant (`NativeMmqSkip`; 194.0 µs). With the cheap tail, batches above 64 rows take
+128-row tiles throughout (`NativeMmqTileRows`; #461's `NativeMmqTailRows` removed).
+
+Kernel alone (min of 20, L2 flushed, µs, main → new): dual Q4_K [4096 → 2 × 12288] at 144 rows 342 → 258 (three 64-row tiles: 313),
+single Q4_K [4096 → 12288] 205 → 150, Q6_K 299 → 215, Q8_0R [4096 → 4096] 94 → 66; at 40 rows on 128-row tiles Q4_K 150 → 84 (64-row: 82);
+full tiles unchanged (cycles per block within ±2 % at 128 / 512 / 2048 rows).
+
+End to end (`bench/results/s612`, `run_tile.sh`; prefill tok/s, best of 3 rounds / median of the medians of 5):
+
+Main before #612 (`old`) against the new default (`bm128`), Qwen3-8B Q4_K_M:
+
+| N | old best | bm128 best | | old median | bm128 median | | runs |
+|---|---|---|---|---|---|---|---|
+| 96 | 5716 | 6372 | +11.5% | 5690 | 6315 | +11.0% | 3/3 |
+| 128 | 7399 | 7330 | -0.9% | 7377 | 7252 | -1.7% | 3/3 |
+| 144 | 5309 | 6092 | +14.7% | 5212 | 6066 | +16.4% | 3/3 |
+| 160 | 5878 | 6540 | +11.3% | 5811 | 6502 | +11.9% | 3/3 |
+| 176 | 6407 | 6978 | +8.9% | 6314 | 6936 | +9.8% | 3/3 |
+| 192 | 6940 | 7412 | +6.8% | 6815 | 7361 | +8.0% | 3/3 |
+| 208 | 7290 | 7760 | +6.5% | 7113 | 7641 | +7.4% | 3/3 |
+| 224 | 7802 | 8148 | +4.4% | 7609 | 8004 | +5.2% | 3/3 |
+
+Mistral-7B-Instruct-v0.3 Q4_K_M:
+
+| N | old best | bm128 best | | old median | bm128 median | | runs |
+|---|---|---|---|---|---|---|---|
+| 96 | 6228 | 7002 | +12.4% | 6200 | 6977 | +12.5% | 3/3 |
+| 128 | 8090 | 8037 | -0.6% | 8077 | 8006 | -0.9% | 3/3 |
+| 144 | 5485 | 6319 | +15.2% | 5447 | 6294 | +15.5% | 3/3 |
+| 160 | 6081 | 6802 | +11.9% | 6042 | 6771 | +12.1% | 3/3 |
+| 176 | 6626 | 7224 | +9.0% | 6563 | 7165 | +9.2% | 3/3 |
+| 192 | 7186 | 7651 | +6.5% | 7081 | 7559 | +6.7% | 3/3 |
+| 208 | 7416 | 7984 | +7.7% | 7238 | 7921 | +9.4% | 3/3 |
+| 224 | 7945 | 8345 | +5.0% | 7744 | 8222 | +6.2% | 3/3 |
+
+(These two were taken before the full-tile variants: the 128-token row is the dispatch cost they remove.) #461's 64-row tiles at 129-192
+against 128-row tiles, both on the new kernel (`def` vs `bm128`): Qwen3-8B +4 / +5 / +7 / +9 %, Mistral-7B +4 / +6 / +8 / +9 % at
+144 / 160 / 176 / 192 tokens (summary.txt). Final build against `MQN_SKIP=0` everywhere, Qwen3-8B:
+
+| N | old best | def best | | old median | def median | | runs |
+|---|---|---|---|---|---|---|---|
+| 66 | 3683 | 4899 | +33.0% | 3658 | 4834 | +32.2% | 3/3 |
+| 80 | 4722 | 5799 | +22.8% | 4636 | 5753 | +24.1% | 3/3 |
+| 128 | 7394 | 7416 | +0.3% | 7371 | 7393 | +0.3% | 3/3 |
+| 256 | 8832 | 8815 | -0.2% | 8597 | 8560 | -0.4% | 3/3 |
+| 512 | 9212 | 9229 | +0.2% | 8715 | 8716 | +0.0% | 3/3 |
+| 2048 | 8960 | 8998 | +0.4% | 8856 | 8865 | +0.1% | 3/3 |
+
+The f16 side of the issue (Qwen3-8B's Q6_K down projection [12288 → 4096] on split-K gemm_cm2: 148 µs at 128 rows, 256 µs at 144,
+268 µs at 256) did not improve with any lowering choice (`SHARPLIGHT_CUDA_PROFILE=1`, µs per layer at 144 / 176 rows): 64-row tiles
+for 129-192 rows 354 / 357, 32-row tiles 375 / 451, K splits from a larger wave (`SHARPLIGHT_GEMM_WAVE=150 / 300 / 600`) 256 / 250 / 245,
+Q6_K on the int8 GEMM from 65 rows (`SHARPLIGHT_NATIVE_MMQ_MIN_ROWS=65`) 278 (256 rows: 284 vs 268). It needs the same skip inside
+gemm_cm2 (follow-up issue). Qwen3-8B Q4_K_M at 144 tokens: 30.5 ms GPU time in §282's profile, 24.9 ms now (128 tokens: 18.1 ms).
+
+## 299. Detached L2 prefetch of the projection weight after decode attention (#568, follow-up of §261): GPU step -0.6 % on phi-3.5-mini q4f16, -0.3 to -1.1 % on GGUF decode, outputs bit-identical (RTX PRO 4500 Blackwell, CUDA) (2026-12-02)
+
+Issue #568 builds what §261 said it would take. Host 68a2a82ba96a (82 SMs, 64 MB L2). Scripts and logs in `bench/results/s299/`: `ab.sh`
+(phi-3.5 A/B against main with OnnxBench), `sweep.sh` (bytes × blocks), `llm.sh` / `batch.sh` (GGUF decode with the CLI's `--bench` and
+BatchBench), `layers.py` (per-layer medians of an nsys capture).
+
+**What was built.**
+* `KernelLaunch.Detached` + `KernelLaunch.StartsAfter` (Sharplight.Shaders): a launch without buffer accesses that must start after the
+  listed launches (`LaunchConflicts` / `HazardTracker` count the hint as a conflict, so reordering and the graph edges keep it) and that no
+  later launch waits for. `CudaSegment.LaunchWithEdges` (#603's graph edges) puts it on a stream of its own
+  (`CudaConcurrentLanes.DetachedStream`, joined only at the end of the step), waiting for its marks through edge events and leaving the
+  other streams' tails alone, so nothing queues behind it. Every other path (no lanes, barrier batches, profiling, eager runs) skips it:
+  there a join or the stream order would make later launches wait for it, which §261.2 showed costs 1-8 %.
+* `weight_prefetch.cu`: each of 32 threads per block issues `cp.async.bulk.prefetch.L2.global` over 16 KB pieces of the weight's first bytes.
+* The rule (`GraphLowerer.WeightPrefetch.cs`): a matmul whose input is an attention's output (through reshapes) with a weight of ≥ 2 MiB gets
+  a 2-block, 2 MiB (at most half the weight) prefetch for steps of ≤ 4 rows, on CUDA C++ targets with `tensor_copies` (9.0 and later). It
+  starts after every launch that writes the attention's query (a projection has alternative launches per row count: the decode matvec, the
+  prompt GEMM and its split-K reduction; the latest alone never runs at decode), and when those are elementwise (the rotary / present-key
+  batch of an ONNX decode step) after the writers of what they read, i.e. the q / k / v matvec.
+  `SHARPLIGHT_CUDA_WEIGHT_PREFETCH=0` turns it off, `=n` sets the KiB, `SHARPLIGHT_CUDA_WEIGHT_PREFETCH_BLOCKS=n` the blocks.
+
+**Where to start it, how much, how many blocks** (phi-3.5 GPU-timestamp minimum per 300 runs, ms, two rounds, `sweep-pro4500.log`; off: 2.985 / 2.989):
+
+| start after | 512 KiB, 1 / 2 blocks | 1 MiB | 2 MiB | 2.6 MiB |
+|---|---:|---:|---:|---:|
+| the rotary batch (the query's writer) | 2.982 / 2.979 | 2.981 / 2.979 | 2.984 / 2.985 | 2.982 / 2.980 |
+| the q / k / v matvec (built) | 2.987 / 2.987 | 2.978 / 2.972 | 2.986 / **2.970** | 2.982 / 2.970 |
+
+Started after the batch launch, the prefetch began 2.9 µs after the q / k / v matvec, ~1.3 µs before o_proj (a side branch of the graph
+starts ~1.9 µs after its event), and o_proj gained 0.09 µs. Started after the matvec it begins 1.25 µs after it and, with 2 blocks, ends 1.5
+µs into o_proj. The second round repeated every entry within 0.006 ms.
+
+**Per layer** (nsys, medians over 30 steps, `layers-pro4500.log`):
+
+| | off | prefetch |
+|---|---:|---:|
+| o_proj [3072 → 3072] Q4_0 | 7.87 µs | 6.85 µs |
+| attention | 3.14 µs | 3.74 µs |
+| q / k / v end → o_proj start | 4.19 µs | 4.67 µs |
+| layer period | 91.49 µs | 90.88 µs |
+
+o_proj gains 1.0 µs, and half of that is lost before it again: the attention runs 0.6 µs longer next to the prefetch (the extra node and
+its DRAM reads), as §261.1 measured in the standalone model.
+
+**phi-3.5-mini q4f16 A/B** (`ab-pro4500.log`, 4 alternated rounds, minimum of 300 runs): GPU 2.982-2.987 ms (main) / 2.982-2.987 (prefetch
+off) → 2.966-2.968 ms (-18 µs, -0.6 %), wall minimum 3.606-3.632 → 3.594-3.600 ms. All six ONNX decoders of the survey that `s253/bitwise.sh`
+checks (phi-3.5, Qwen2.5-0.5B fp16 / q4, distilbart-cnn, gemma3-270m, florence2-base decoders) give byte-identical outputs to main.
+
+**GGUF decode** (`llm-pro4500.log`, CLI `--bench`, GPU ms per step, median of 64 steps, 3 alternated rounds; main / prefetch / off):
+
+| model | depth 512 | depth 6144 |
+|---|---|---|
+| Qwen3-8B Q4_K_M | 6.69-6.70 / 6.65 / 6.69-6.70 (-0.7 %) | 7.74-7.75 / 7.71-7.73 / 7.75-7.76 (-0.4 %) |
+| Mistral-7B v0.3 Q4_K_M | 6.12-6.13 / 6.10 / 6.12-6.14 (-0.4 %) | |
+| Qwen2.5-7B Q8_0 | 9.71-9.72 / 9.67-9.69 / 9.71 (-0.3 %) | |
+| gemma-3-4b Q4_K_M | 3.90 / 3.85-3.87 / 3.90-3.91 (-1.1 %) | 4.15 / 4.11 / 4.15 (-1.0 %) |
+| Qwen3-0.6B Q8_0 | 1.24-1.25 / 1.24 / 1.24 (even) | |
+
+Batched decode (`batch-pro4500.log`, BatchBench Qwen3-8B Q4_K_M, 8 slots at depth 512, GPU minimum per row count over 40 steps):
+1 row 6.73-6.74 → 6.66-6.67 ms, 2 rows 6.91 → 6.86-6.87, 4 rows even within the noise (7.61-7.78 against 7.70-7.76; the third round ran
+on a loaded host). At 8 rows (K-quant skinny GEMMs) a first version that also ran there was 0.5-0.7 % slower, so the rule stops at 4 rows.
+
+Reproduce: `MAIN=<main's OnnxBench.dll> bench/results/s299/ab.sh`, `NEW=… MAIN=… bench/results/s299/llm.sh <gguf>…` (about 3 minutes per model).

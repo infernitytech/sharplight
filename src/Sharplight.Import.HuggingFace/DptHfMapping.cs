@@ -1,17 +1,27 @@
 using System.Globalization;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using Sharplight.Models;
+using Sharplight.Tensors;
 
 namespace Sharplight.Import.HuggingFace;
 
 /// <summary>
-/// Hugging Face DPT (<c>dpt</c>: DPTForDepthEstimation on its own ViT, e.g. <c>Intel/dpt-large</c>) → canonical <c>dpt_depth</c> (documented on
-/// <c>DepthEstimationAdapter</c>). The ViT is mapped by <see cref="VitHfMapping"/> from the checkpoint's own configuration and stored under <c>backbone.</c>;
-/// the taps are the encoder's layer outputs without the final norm (<c>tap_norm</c> false), and the class token enters each tap through DPT's
-/// <c>project</c> readout. The graph runs on the square input of the stored processor (384 px, <c>keep_aspect_ratio</c> false in the released processors).
-/// Not supported: the hybrid models (<c>is_hybrid</c>: a BiT ResNet stem, <c>Intel/dpt-hybrid-midas</c>), DPT on a BEiT / Swin / DINOv2 <c>backbone_config</c>,
-/// the <c>add</c> readout, batch norm in the fusion units and the semantic-segmentation head.
+/// Hugging Face DPT (<c>dpt</c>: DPTForDepthEstimation) → canonical <c>dpt_depth</c> (documented on <c>DepthEstimationAdapter</c>). Three forms:
+/// <list type="bullet">
+/// <item>DPT on its own ViT (<c>Intel/dpt-large</c>): the ViT is mapped by <see cref="VitHfMapping"/> from the checkpoint's own configuration and stored
+/// under <c>backbone.</c>; the taps are the encoder's layer outputs without the final norm (<c>tap_norm</c> false), the class token enters each tap
+/// through DPT's <c>project</c> readout.</item>
+/// <item>DPT-hybrid (<c>is_hybrid</c>, <c>Intel/dpt-hybrid-midas</c>): a BiT ResNet (<c>stem</c> "bit", weights under <c>stem.</c>, convolution weights
+/// standardized here) whose first two stages are the first two neck inputs (<c>neck_ignore_stages</c> 0, 1: no reassemble) and whose last stage enters
+/// the ViT through the 1x1 projection (<c>backbone.patch_embed</c>); the last two neck inputs are ViT taps.</item>
+/// <item>DPT on a DINOv2 <c>backbone_config</c> (<c>facebook/dpt-dinov2-*-nyu</c> / <c>-kitti</c>): the DINOv2 under <c>backbone.</c>, taps with the
+/// final norm when <c>apply_layernorm</c> is set, bias-free fusion convolutions and the head projection (<c>add_projection</c>, <c>head.proj</c>).</item>
+/// </list>
+/// Batch norm in the fusion units is folded into their convolutions. The graph runs on the square input of the stored processor (384 px, or the
+/// backbone's 518 px for processors that do not resize: the DINOv2 heads pad the unresized image to a multiple of 14 in transformers).
+/// Not supported: BEiT / Swin-v2 backbones, the <c>add</c> readout and the semantic-segmentation head.
 /// </summary>
 internal sealed partial class DptHfMapping : IHfArchitectureMapping
 {
@@ -31,12 +41,42 @@ internal sealed partial class DptHfMapping : IHfArchitectureMapping
     {
         if (c.GetBool("is_hybrid") == true)
         {
-            yield return "dpt: the hybrid models (BiT ResNet stem) are not supported.";
+            foreach (var problem in ValidateBit(c))
+            {
+                yield return problem;
+            }
+        }
+        else if (c.Get("backbone_config") is { ValueKind: JsonValueKind.Object } backbone)
+        {
+            string type = backbone.TryGetProperty("model_type", out var t) ? t.GetString() ?? "" : "";
+            bool Flag(string key) => backbone.TryGetProperty(key, out var v) && v.ValueKind == JsonValueKind.True;
+            if (type is not ("dinov2" or "beit"))
+            {
+                yield return $"dpt: DPT on a '{type}' backbone is not supported; only DPT's own ViT, the hybrid BiT stem, BEiT and DINOv2.";
+            }
+            else if (type == "beit" && (!Flag("use_relative_position_bias") || Flag("use_shared_relative_position_bias") || Flag("add_fpn")
+                || Flag("reshape_hidden_states") || Flag("use_absolute_position_embeddings")))
+            {
+                yield return "dpt: only BEiT backbones with a relative position bias per layer, no absolute positions, no FPN and token feature maps are supported.";
+            }
+            else if (backbone.TryGetProperty("use_swiglu_ffn", out var swiglu) && swiglu.ValueKind == JsonValueKind.True)
+            {
+                yield return "dpt: the DINOv2 SwiGLU feed-forward (giant models) is not supported.";
+            }
+            else if (backbone.TryGetProperty("reshape_hidden_states", out var reshape) && reshape.ValueKind == JsonValueKind.True)
+            {
+                yield return "dpt: a DINOv2 backbone with reshape_hidden_states is not supported.";
+            }
+        }
+        else if (c.GetString("backbone") is not null)
+        {
+            yield return "dpt: DPT on a named (timm) backbone is not supported.";
         }
 
-        if (c.Get("backbone_config") is { ValueKind: System.Text.Json.JsonValueKind.Object } || c.GetString("backbone") is not null)
+        if (c.Get("neck_ignore_stages") is { ValueKind: JsonValueKind.Array } ignored
+            && !ignored.EnumerateArray().Select(v => v.GetInt32()).SequenceEqual(c.GetBool("is_hybrid") == true ? [0, 1] : []))
         {
-            yield return "dpt: DPT on a separate backbone (BEiT, Swin, DINOv2) is not supported; only DPT's own ViT.";
+            yield return "dpt: neck_ignore_stages other than the hybrid models' 0, 1 are not supported.";
         }
 
         if ((c.GetString("readout_type") ?? "project") is not ("project" or "ignore"))
@@ -44,9 +84,9 @@ internal sealed partial class DptHfMapping : IHfArchitectureMapping
             yield return $"dpt: readout '{c.GetString("readout_type")}' is not supported.";
         }
 
-        if (c.GetBool("use_batch_norm_in_fusion_residual") == true || c.GetBool("add_projection") == true)
+        if (c.GetBool("add_projection") == true && c.Int("fusion_hidden_size") != 256)
         {
-            yield return "dpt: batch norm in the fusion units and the head projection are not supported.";
+            yield return "dpt: the head projection needs fusion_hidden_size 256.";
         }
 
         if (c.Architectures.Count > 0 && !c.Architectures.Any(a => a.Contains("DepthEstimation", StringComparison.Ordinal)))
@@ -68,11 +108,36 @@ internal sealed partial class DptHfMapping : IHfArchitectureMapping
 
         md.Remove(CanonicalKeys.ClassifierLabels);
         md.Remove(CanonicalKeys.ClassifierActivation);
-        // backbone_out_indices index the layer outputs (hidden_states[1:]), so layer i's output is the 1-based tap i + 1.
-        var outputs = c.Get("backbone_out_indices")!.Value.EnumerateArray().Select(v => v.GetInt32() + 1);
-        md[a + "tap_layers"] = string.Join(',', outputs);
-        md[a + "tap_norm"] = false;
+        md[CanonicalKeys.ImageProcessor] = FixedSquare((string)md[CanonicalKeys.ImageProcessor], (int)md[a + "backbone.image_size"]);
+        bool hybrid = c.GetBool("is_hybrid") == true;
+        if (c.Get("backbone_config") is { ValueKind: JsonValueKind.Object } nested && !hybrid)
+        {
+            // Dinov2Backbone: out_indices count hidden_states with the embeddings at 0, so index i is layer i's output (1-based tap i).
+            md[a + "tap_layers"] = string.Join(',', nested.GetProperty("out_indices").EnumerateArray().Select(v => v.GetInt32()));
+            // Dinov2Backbone applies its final norm to the feature maps when apply_layernorm is set; BeitBackbone never does.
+            md[a + "tap_norm"] = BackboneType(c) == "dinov2" && (!nested.TryGetProperty("apply_layernorm", out var norm) || norm.ValueKind != JsonValueKind.False);
+        }
+        else
+        {
+            // backbone_out_indices index the layer outputs (hidden_states[1:]), so layer i's output is the 1-based tap i + 1; the hybrid models'
+            // first two entries stand for the BiT stages that replace those taps.
+            var outputs = c.Get("backbone_out_indices")!.Value.EnumerateArray().Select(v => v.GetInt32() + 1).Skip(hybrid ? 2 : 0);
+            md[a + "tap_layers"] = string.Join(',', outputs);
+            md[a + "tap_norm"] = false;
+        }
+
+        if (hybrid)
+        {
+            var bit = c.Get("backbone_config")!.Value;
+            md[a + "stem"] = "bit";
+            md[a + "stem.taps"] = 2;
+            md[a + "stem.depths"] = string.Join(',', bit.GetProperty("depths").EnumerateArray().Select(v => v.GetInt32()));
+            md[a + "stem.hidden_sizes"] = string.Join(',', bit.GetProperty("hidden_sizes").EnumerateArray().Take(bit.GetProperty("depths").GetArrayLength()).Select(v => v.GetInt32()));
+            md[a + "stem.groups"] = bit.TryGetProperty("num_groups", out var groups) ? groups.GetInt32() : 32;
+        }
+
         md[a + "neck.readout"] = c.GetString("readout_type") ?? "project";
+        md[a + "neck.fusion_doubling"] = true;
         md[a + "neck.hidden_sizes"] = string.Join(',', c.Get("neck_hidden_sizes")!.Value.EnumerateArray().Select(v => v.GetInt32()));
         md[a + "neck.factors"] = string.Join(',', c.Get("reassemble_factors")!.Value.EnumerateArray().Select(v => v.GetDouble().ToString("R", CultureInfo.InvariantCulture)));
         md[a + "fusion_hidden_size"] = c.Int("fusion_hidden_size");
@@ -80,20 +145,89 @@ internal sealed partial class DptHfMapping : IHfArchitectureMapping
         return md;
     }
 
+    // The graph has a fixed square input: processors that do not resize (the DINOv2 heads pad the unresized image) resize to the backbone's size instead.
+    private static string FixedSquare(string processorJson, int size)
+    {
+        using var document = JsonDocument.Parse(processorJson);
+        var processor = Imaging.ImageProcessorConfig.FromJson(document.RootElement);
+        return processor.ResizeMode == Imaging.ImageResizeMode.None
+            ? (processor with { ResizeMode = Imaging.ImageResizeMode.Exact, Width = size, Height = size }).ToJson().ToJsonString()
+            : processorJson;
+    }
+
+    private static IEnumerable<string> ValidateBit(HfConfig c)
+    {
+        if (c.Get("backbone_config") is not { ValueKind: JsonValueKind.Object } bit)
+        {
+            yield return "dpt: the hybrid model has no BiT backbone_config.";
+            yield break;
+        }
+
+        string Text(string key) => bit.TryGetProperty(key, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString()! : "";
+        double Number(string key, double fallback) => bit.TryGetProperty(key, out var v) && v.ValueKind == JsonValueKind.Number ? v.GetDouble() : fallback;
+        if (Text("model_type") != "bit" || Text("layer_type") != "bottleneck" || !Text("global_padding").Equals("SAME", StringComparison.OrdinalIgnoreCase)
+            || (bit.TryGetProperty("embedding_dynamic_padding", out var dynamic) && dynamic.ValueKind != JsonValueKind.True)
+            || Number("width_factor", 1) != 1 || (Text("hidden_act") is not ("relu" or "")) || Number("embedding_size", 64) != 64
+            || !bit.TryGetProperty("depths", out var depths) || depths.GetArrayLength() != 3
+            || Number("output_stride", 32) < 32)
+        {
+            yield return "dpt: only the hybrid models' BiT form is supported (bottleneck blocks, SAME padding, three stages, width factor 1, ReLU).";
+        }
+
+        if ((c.GetString("readout_type") ?? "project") != "project")
+        {
+            yield return "dpt: the hybrid models need the project readout.";
+        }
+    }
+
     /// <inheritdoc/>
     public IReadOnlyDictionary<string, WeightInfo> MapWeights(HfConfig c, IReadOnlyDictionary<string, SafetensorsTensor> tensors, HuggingFaceImportOptions options)
     {
         using var backbone = BackboneConfig(c);
-        var inner = tensors.Where(t => t.Key.StartsWith("dpt.", StringComparison.Ordinal)).ToDictionary(t => t.Key["dpt.".Length..], t => t.Value, StringComparer.Ordinal);
+        string prefix = c.Get("backbone_config") is { ValueKind: JsonValueKind.Object } && c.GetBool("is_hybrid") != true ? "backbone." : "dpt.";
+        const string BitPrefix = "embeddings.backbone.bit.";
         var collector = new HfWeightCollector();
+        var inner = tensors.Where(t => t.Key.StartsWith(prefix, StringComparison.Ordinal) && !t.Key.StartsWith(prefix + BitPrefix, StringComparison.Ordinal) && !IsBeitOnly(t.Key, t.Value, collector))
+            .ToDictionary(t => t.Key[prefix.Length..] switch
+            {
+                // The hybrid models' 1x1 projection of the BiT features is the ViT's patch embedding.
+                "embeddings.projection.weight" => "embeddings.patch_embeddings.projection.weight",
+                "embeddings.projection.bias" => "embeddings.patch_embeddings.projection.bias",
+                var name => name,
+            }, t => t.Value, StringComparer.Ordinal);
         foreach (var (name, weight) in _backbone.MapWeights(backbone, inner, options))
         {
             collector.Add(weight.As("backbone." + name));
         }
 
+        MapBit(tensors, prefix + BitPrefix, collector);
+        bool batchNorm = c.GetBool("use_batch_norm_in_fusion_residual") == true;
         foreach (var (rawName, tensor) in tensors)
         {
-            if (rawName.StartsWith("dpt.", StringComparison.Ordinal) || rawName.StartsWith("auxiliary_head.", StringComparison.Ordinal))
+            if (rawName.StartsWith(prefix, StringComparison.Ordinal) || rawName.StartsWith("auxiliary_head.", StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            if (batchNorm && FusionNormName().Match(rawName) is { Success: true } norm)
+            {
+                // Folded into the convolution it follows (below).
+                continue;
+            }
+
+            if (batchNorm && FusionName().Match(rawName) is { Success: true, Groups: var g } && g[3].Success && g[5].Value == "weight")
+            {
+                string unit = $"neck.fusion_stage.layers.{g[1].Value}.residual_layer{g[3].Value}.";
+                SafetensorsTensor N(string suffix) => tensors[$"{unit}batch_norm{g[4].Value}.{suffix}"];
+                string conv = $"neck.fusion.{g[1].Value}.res{g[3].Value}.conv{g[4].Value}";
+                var (w, bias) = HfBatchNormFolding.Fold(tensor.ToWeightInfo(), N("weight").ToWeightInfo(), N("bias").ToWeightInfo(), N("running_mean").ToWeightInfo(),
+                    N("running_var").ToWeightInfo(), 1e-5f, conv, tensors.TryGetValue(unit + $"convolution{g[4].Value}.bias", out var own) ? own.ToWeightInfo() : null);
+                collector.Add(w);
+                collector.Add(bias);
+                continue;
+            }
+
+            if (batchNorm && FusionName().Match(rawName) is { Success: true, Groups: var gb } && gb[3].Success && gb[5].Value == "bias")
             {
                 continue;
             }
@@ -135,6 +269,11 @@ internal sealed partial class DptHfMapping : IHfArchitectureMapping
             return $"neck.fusion.{fusion.Groups[1].Value}.{module}.{fusion.Groups[5].Value}";
         }
 
+        if (name is "head.projection.weight" or "head.projection.bias")
+        {
+            return "head.proj." + name[("head.projection.".Length)..];
+        }
+
         // DPTDepthEstimationHead: conv (0), upsample (1), conv (2), ReLU (3), conv (4), ReLU (5).
         if (HeadName().Match(name) is { Success: true } head)
         {
@@ -145,15 +284,125 @@ internal sealed partial class DptHfMapping : IHfArchitectureMapping
         return null;
     }
 
-    // The checkpoint's own ViT settings as a plain ViT configuration.
+    // BEiT's tensors beyond a plain ViT (LayerScale λ1 / λ2, the relative position bias table per layer) go into the collector directly.
+    private static bool IsBeitOnly(string rawName, SafetensorsTensor tensor, HfWeightCollector collector)
+    {
+        if (BeitLayerName().Match(rawName) is not { Success: true } m)
+        {
+            return false;
+        }
+
+        string canonical = m.Groups[2].Value switch
+        {
+            "lambda_1" => "layer_scale_1.weight",
+            "lambda_2" => "layer_scale_2.weight",
+            _ => "attention.relative_bias_table",
+        };
+        collector.Add(HfTransforms.ToF32(tensor.ToWeightInfo(), $"backbone.layers.{m.Groups[1].Value}.{canonical}"));
+        return true;
+    }
+
+    private static string BackboneType(HfConfig c)
+        => c.GetBool("is_hybrid") != true && c.Get("backbone_config") is { ValueKind: JsonValueKind.Object } nested && nested.TryGetProperty("model_type", out var type)
+            ? type.GetString() ?? "" : "";
+
+    // BiT weights (embedder + encoder stages) → stem.*; convolution weights standardized per output channel (WeightStandardizedConv2d, ε 1e-8).
+    private static void MapBit(IReadOnlyDictionary<string, SafetensorsTensor> tensors, string prefix, HfWeightCollector collector)
+    {
+        foreach (var (rawName, tensor) in tensors)
+        {
+            if (!rawName.StartsWith(prefix, StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            string name = rawName[prefix.Length..];
+            string? canonical = name.StartsWith("embedder.", StringComparison.Ordinal)
+                ? name switch
+                {
+                    "embedder.convolution.weight" => "stem.embed.conv.weight",
+                    "embedder.norm.weight" or "embedder.norm.bias" => "stem.embed." + name["embedder.".Length..],
+                    _ => null,
+                }
+                : BitLayerName().Match(name) is { Success: true } m
+                    ? $"stem.stages.{m.Groups[1].Value}.{m.Groups[2].Value}.{(m.Groups[3].Value.StartsWith("downsample.", StringComparison.Ordinal) ? "down." + m.Groups[3].Value["downsample.".Length..] : m.Groups[3].Value)}"
+                    : null;
+            if (canonical is null)
+            {
+                collector.AddUnmapped(rawName);
+                continue;
+            }
+
+            var info = tensor.ToWeightInfo();
+            collector.Add(info.Shape.Rank == 4 ? Standardized(info, canonical) : HfTransforms.ToF32(info, canonical));
+        }
+    }
+
+    private static WeightInfo Standardized(WeightInfo conv, string name) => WeightInfo.Derived(name, DataType.F32, conv.Shape, () =>
+    {
+        var w = HfTransforms.DecodeF32(conv);
+        long outputs = conv.Shape[0].Fixed;
+        long per = w.Length / outputs;
+        for (long o = 0; o < outputs; o++)
+        {
+            var row = w.AsSpan((int)(o * per), (int)per);
+            double mean = 0;
+            foreach (float v in row)
+            {
+                mean += v;
+            }
+
+            mean /= per;
+            double variance = 0;
+            foreach (float v in row)
+            {
+                variance += (v - mean) * (v - mean);
+            }
+
+            double scale = 1 / Math.Sqrt(variance / per + 1e-8);
+            for (int i = 0; i < row.Length; i++)
+            {
+                row[i] = (float)((row[i] - mean) * scale);
+            }
+        }
+
+        return HfTransforms.EncodeF32(w);
+    });
+
+    // The ViT settings as a plain ViT configuration: the checkpoint's own (DPT-Large, hybrid) or its DINOv2 backbone_config (Dinov2Config defaults for
+    // the keys the nested one leaves out).
     private static HfConfig BackboneConfig(HfConfig c)
     {
-        var node = JsonNode.Parse(c.Root.GetRawText())!.AsObject();
-        node["model_type"] = "vit";
+        JsonObject node;
+        if (c.Get("backbone_config") is { ValueKind: JsonValueKind.Object } nested && c.GetBool("is_hybrid") != true)
+        {
+            node = JsonNode.Parse(nested.GetRawText())!.AsObject();
+            // BEiT's attention, MLP and norms have ViT's names; VitHfMapping reads them as a plain ViT.
+            node["model_type"] = BackboneType(c) == "beit" ? "vit" : "dinov2";
+            foreach (var (key, value) in new (string, JsonNode)[] { ("num_hidden_layers", 12), ("layer_norm_eps", 1e-6), ("hidden_act", "gelu"), ("mlp_ratio", 4), ("patch_size", 14), ("image_size", 518) })
+            {
+                node.TryAdd(key, value);
+            }
+        }
+        else
+        {
+            node = JsonNode.Parse(c.Root.GetRawText())!.AsObject();
+            node["model_type"] = "vit";
+        }
+
         node.Remove("id2label");
         node.Remove("label2id");
         return HfConfig.Parse(node.ToJsonString(), c.Directory);
     }
+
+    [GeneratedRegex(@"^backbone\.encoder\.layer\.(\d+)\.(lambda_1|lambda_2|attention\.attention\.relative_position_bias\.relative_position_bias_table)$")]
+    private static partial Regex BeitLayerName();
+
+    [GeneratedRegex(@"^encoder\.stages\.(\d+)\.layers\.(\d+)\.((?:downsample\.)?(?:conv\d?|norm\d?)\.(?:weight|bias))$")]
+    private static partial Regex BitLayerName();
+
+    [GeneratedRegex(@"^neck\.fusion_stage\.layers\.(\d+)\.residual_layer[12]\.batch_norm[12]\.(weight|bias|running_mean|running_var|num_batches_tracked)$")]
+    private static partial Regex FusionNormName();
 
     [GeneratedRegex(@"^neck\.reassemble_stage\.layers\.(\d+)\.(projection|resize)\.(weight|bias)$")]
     private static partial Regex ReassembleName();

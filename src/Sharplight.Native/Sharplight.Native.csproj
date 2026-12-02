@@ -26,6 +26,13 @@
     <None Include="include/sharplight.h" CopyToPublishDirectory="PreserveNewest" Link="include/sharplight.h" />
   </ItemGroup>
   <!--
+    Android (linux-bionic-*, #708): the exports carry the version V1.0, and bionic's linker resolves a host's version requirement by the
+    library's SONAME ("cannot find libSharplight.Native.so from verneed[0]" without one). ILC writes none, so the library names itself.
+  -->
+  <ItemGroup Condition="$(RuntimeIdentifier.StartsWith('linux-bionic'))">
+    <LinkerArg Include="-Wl,-soname,libSharplight.Native.so" />
+  </ItemGroup>
+  <!--
     Windows: the linker writes the import library (Sharplight.Native.lib, for hosts that link against the DLL) next to the DLL in
     $(NativeOutputPath), but ILC's publish copies only the DLL and its .pdb (#696). The release package (packaging/c-api/package.sh) ships it.
   -->

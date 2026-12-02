@@ -1,0 +1,255 @@
+name: Android
+
+# Android builds of the C API and their CPU checks (#708, docs/android.md "Build"):
+#
+#   build (linux-bionic-arm64,       NativeAOT publish of src/Sharplight.Native with the runner's Android NDK (fails on IL2xxx / IL3xxx), the
+#          linux-bionic-x64)         release package (packaging/c-api/package.sh: the library alone, Android system libraries only, SONAME),
+#                                    tools/c-api-check/smoke.c built with the NDK's clang, and tools/android-check (NativeAOT, same RID)
+#   container (arm64 on              Android's user space (termux/termux-docker: bionic's linker, libc, ...) on the runner's own kernel and
+#              ubuntu-24.04-arm,     CPU, through tools/android-check/bionic-run.sh: the C smoke test (tools/c-api-check/run.sh: prepare, load,
+#              x64 on ubuntu-24.04)  chat with a JSON schema, stream, cancel, unload SmolLM2-135M-Instruct Q8_0 on the CPU) and the CPU check
+#                                    (greedy SmolLM2 ids, mnist-12 and squeezenet1.1-7), compared with the same check on the desktop runtime
+#                                    of the same runner (tools/android-check/compare.py). The arm64 job runs the sdot (neondot) kernels.
+#   emulator (x86_64, API 35)        the same on a real Android system (KVM): kernel, sysfs view and SELinux policy of an app-less shell user;
+#                                    the arm64 build is tried through the image's ARM translation, as information only
+#
+# arm64 system images need an arm64 host with KVM, which GitHub's arm64 runners do not offer, hence the container on the arm64 runner.
+# Steps report as `aot-step <rid> <step>` and the comparisons as `android-check <name>` annotations, readable without a token:
+# bench/arm64/read_ci_results.py --workflow android.yml --aot.
+
+on:
+  push:
+    branches: [main, 'release/**']
+    paths:
+      - 'src/**'
+      - 'packaging/c-api/**'
+      - 'tools/android-check/**'
+      - 'tools/aot-check/**'
+      - 'tools/c-api-check/**'
+      - '.github/workflows/android.yml'
+  pull_request:
+    paths:
+      - 'src/**'
+      - 'packaging/c-api/**'
+      - 'tools/android-check/**'
+      - 'tools/aot-check/**'
+      - 'tools/c-api-check/**'
+      - '.github/workflows/android.yml'
+  schedule:
+    - cron: '17 4 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  # The chat model of the smoke test, as in c-api.yml; the ONNX models of the CPU check (onnx/models, validated).
+  AOT_MODEL_URL: https://huggingface.co/bartowski/SmolLM2-135M-Instruct-GGUF/resolve/main/SmolLM2-135M-Instruct-Q8_0.gguf
+  AOT_MODEL_SHA256: 5a1395716f7913741cc51d98581b9b1228d80987a9f7d3664106742eb06bba83
+  MNIST_URL: https://github.com/onnx/models/raw/main/validated/vision/classification/mnist/model/mnist-12.onnx
+  MNIST_SHA256: 5c688690f8bacf667d4c2074af5ad0646ca328d7ab03eccf944a65b320171bdd
+  SQUEEZENET_URL: https://github.com/onnx/models/raw/main/validated/vision/classification/squeezenet/model/squeezenet1.1-7.onnx
+  SQUEEZENET_SHA256: 1eeff551a67ae8d565ca33b572fc4b66e3ef357b0eb2863bb9ff47a918cc4088
+  HEADER_FIXTURE: tests/Sharplight.Import.Gguf.Tests/Fixtures/Llama-3.2-1B-Instruct-Q4_0_4_4.header.gguf
+
+jobs:
+  build:
+    name: build (${{ matrix.rid }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { rid: linux-bionic-arm64, clang: aarch64-linux-android24-clang }
+          - { rid: linux-bionic-x64, clang: x86_64-linux-android24-clang }
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      RID: ${{ matrix.rid }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # Nerdbank.GitVersioning needs the history
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '11.0.x'
+
+      - name: Version
+        uses: dotnet/nbgv@v0.4
+        with:
+          setAllVars: true
+
+      # The runner image's Android NDK: its clang compiles and links NativeAOT for bionic (publish.sh) and builds the smoke host.
+      - name: Android NDK
+        run: |
+          ndk="${ANDROID_NDK_LATEST_HOME:-${ANDROID_NDK_ROOT:-}}"
+          bin="$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          [[ -x "$bin/${{ matrix.clang }}" ]] || { echo "::error title=aot-step $RID ndk::no Android NDK clang at $bin"; exit 1; }
+          echo "NDK $(basename "$ndk"): $bin"
+          echo "$bin" >> "$GITHUB_PATH"
+
+      - name: Publish (NativeAOT)
+        run: tools/aot-check/ci-step.sh "$RID publish" bash -c 'source tools/aot-check/publish.sh && publish_aot src/Sharplight.Native "$RUNNER_TEMP/publish"'
+
+      - name: Package
+        env:
+          READELF: llvm-readelf
+        run: tools/aot-check/ci-step.sh "$RID package" packaging/c-api/package.sh "$RID" "$RUNNER_TEMP/publish" "$NBGV_NuGetPackageVersion" "$RUNNER_TEMP/dist"
+
+      - name: Smoke host and CPU check (NativeAOT)
+        run: |
+          lib="$RUNNER_TEMP/dist/sharplight-c-$NBGV_NuGetPackageVersion-$RID/lib"
+          tools/aot-check/ci-step.sh "$RID smoke host" ${{ matrix.clang }} -std=c11 -Wall -Wextra -Werror -pedantic -Isrc/Sharplight.Native/include \
+            tools/c-api-check/smoke.c -o "$RUNNER_TEMP/dist/smoke-$RID" -L"$lib" -lSharplight.Native
+          tools/aot-check/ci-step.sh "$RID check publish" bash -c \
+            'source tools/aot-check/publish.sh && publish_aot tools/android-check/Sharplight.AndroidCheck "$RUNNER_TEMP/check"'
+          cp "$RUNNER_TEMP/check/Sharplight.AndroidCheck" "$RUNNER_TEMP/dist/android-check-$RID"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-${{ matrix.rid }}
+          path: |
+            ${{ runner.temp }}/dist/*.tar.gz
+            ${{ runner.temp }}/dist/smoke-*
+            ${{ runner.temp }}/dist/android-check-*
+          if-no-files-found: error
+
+  container:
+    name: container (${{ matrix.rid }})
+    needs: build
+    if: ${{ !cancelled() }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { rid: linux-bionic-arm64, os: ubuntu-24.04-arm }
+          - { rid: linux-bionic-x64, os: ubuntu-24.04 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    env:
+      RID: ${{ matrix.rid }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '11.0.x'
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: android-${{ matrix.rid }}
+          path: ${{ runner.temp }}/dist
+
+      - name: Cache the models
+        id: models
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/models
+          key: android-models-${{ env.AOT_MODEL_SHA256 }}-${{ env.MNIST_SHA256 }}-${{ env.SQUEEZENET_SHA256 }}
+
+      - name: Models
+        if: steps.models.outputs.cache-hit != 'true'
+        run: tools/android-check/fetch-models.sh "$RUNNER_TEMP/models"
+
+      - name: Unpack
+        run: |
+          mkdir -p "$RUNNER_TEMP/packages" "$RUNNER_TEMP/out"
+          for archive in "$RUNNER_TEMP"/dist/*.tar.gz; do
+            case "$archive" in *-symbols.*) ;; *) tar -xzf "$archive" -C "$RUNNER_TEMP/packages" ;; esac
+          done
+          chmod +x "$RUNNER_TEMP"/dist/smoke-* "$RUNNER_TEMP"/dist/android-check-*
+          docker pull "docker.io/termux/termux-docker:$(uname -m)"
+
+      - name: Smoke test (C, from the package, in Android's user space)
+        timeout-minutes: 20
+        run: |
+          export C_API_LIB="$(echo "$RUNNER_TEMP"/packages/sharplight-c-*-$RID/lib)" C_API_HOST="$RUNNER_TEMP/dist/smoke-$RID"
+          export C_API_EXEC="$GITHUB_WORKSPACE/tools/android-check/bionic-run.sh" BIONIC_MOUNTS="$GITHUB_WORKSPACE"
+          export SHARPLIGHT_SMOKE_MODEL="$RUNNER_TEMP/models/model.gguf" SHARPLIGHT_SMOKE_DEVICES=cpu
+          tools/aot-check/ci-step.sh "$RID smoke (container)" tools/c-api-check/run.sh
+
+      - name: CPU check against the desktop
+        timeout-minutes: 20
+        run: |
+          models=(--llm "$RUNNER_TEMP/models/model.gguf" --onnx "$RUNNER_TEMP/models/mnist-12.onnx" --onnx "$RUNNER_TEMP/models/squeezenet1.1-7.onnx")
+          tools/aot-check/ci-step.sh "$RID check (container)" \
+            tools/android-check/bionic-run.sh "$RUNNER_TEMP/dist/android-check-$RID" "$RUNNER_TEMP/out/android.json" "${models[@]}"
+          # The desktop runtime of the same runner at the Android run's CPU tier.
+          export SHARPLIGHT_CPU_ISA="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["capabilities"]["isa"])' "$RUNNER_TEMP/out/android.json")"
+          tools/aot-check/ci-step.sh "$RID check (desktop)" \
+            dotnet run --project tools/android-check/Sharplight.AndroidCheck -c Release -- "$RUNNER_TEMP/out/desktop.json" "${models[@]}"
+          python3 -I tools/android-check/compare.py "$RUNNER_TEMP/out/android.json" "$RUNNER_TEMP/out/desktop.json" "$RID container"
+
+  emulator:
+    name: emulator (x86_64)
+    needs: build
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '11.0.x'
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: android-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/dist
+
+      - name: Cache the models
+        id: models
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/models
+          key: android-models-${{ env.AOT_MODEL_SHA256 }}-${{ env.MNIST_SHA256 }}-${{ env.SQUEEZENET_SHA256 }}
+
+      - name: Models
+        if: steps.models.outputs.cache-hit != 'true'
+        run: tools/android-check/fetch-models.sh "$RUNNER_TEMP/models"
+
+      - name: Unpack, KVM
+        run: |
+          mkdir -p "$RUNNER_TEMP/packages" "$RUNNER_TEMP/out"
+          for archive in "$RUNNER_TEMP"/dist/*.tar.gz; do
+            case "$archive" in *-symbols.*) ;; *) tar -xzf "$archive" -C "$RUNNER_TEMP/packages" ;; esac
+          done
+          echo "C_API_LIB=$(echo "$RUNNER_TEMP"/packages/sharplight-c-*-linux-bionic-x64/lib)" >> "$GITHUB_ENV"
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Emulator run
+        uses: reactivecircus/android-emulator-runner@v2
+        env:
+          CHECK: ${{ runner.temp }}/dist/android-check-linux-bionic-x64
+          CHECK_ARM64: ${{ runner.temp }}/dist/android-check-linux-bionic-arm64
+          C_API_HOST: ${{ runner.temp }}/dist/smoke-linux-bionic-x64
+          HEADER: ${{ github.workspace }}/${{ env.HEADER_FIXTURE }}
+          MODEL: ${{ runner.temp }}/models/model.gguf
+          ONNX: ${{ runner.temp }}/models/mnist-12.onnx ${{ runner.temp }}/models/squeezenet1.1-7.onnx
+        with:
+          api-level: 35
+          arch: x86_64
+          target: google_apis
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
+          script: tools/aot-check/ci-step.sh "emulator x86_64" tools/android-check/emulator.sh "$RUNNER_TEMP/out"
+
+      - name: CPU check against the desktop
+        if: ${{ !cancelled() }}
+        run: |
+          [[ -f "$RUNNER_TEMP/out/android.json" ]] || { echo "::error title=android-check emulator::no result of the emulator run"; exit 1; }
+          export SHARPLIGHT_CPU_ISA="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["capabilities"]["isa"])' "$RUNNER_TEMP/out/android.json")"
+          dotnet run --project tools/android-check/Sharplight.AndroidCheck -c Release -- "$RUNNER_TEMP/out/desktop.json" \
+            --llm "$RUNNER_TEMP/models/model.gguf" --onnx "$RUNNER_TEMP/models/mnist-12.onnx" --onnx "$RUNNER_TEMP/models/squeezenet1.1-7.onnx"
+          python3 -I tools/android-check/compare.py "$RUNNER_TEMP/out/android.json" "$RUNNER_TEMP/out/desktop.json" "emulator x86_64"
+          if [[ -f "$RUNNER_TEMP/out/android-arm64.json" ]]; then
+            python3 -I tools/android-check/compare.py "$RUNNER_TEMP/out/android-arm64.json" "$RUNNER_TEMP/out/desktop.json" "emulator arm64 (translated)" || true
+          fi

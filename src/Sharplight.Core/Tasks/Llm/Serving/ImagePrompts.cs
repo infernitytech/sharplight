@@ -1,5 +1,5 @@
 using System.Runtime.InteropServices;
-using System.Security.Cryptography;
+using Sharplight.Runtime;
 using Sharplight.Tokenizers;
 using Sharplight.Vision;
 
@@ -144,7 +144,7 @@ public sealed class ImagePrompts : IMediaEncoder, IDisposable
     /// <summary>128 bits of SHA-256 of everything the encoder's output depends on: the preprocessed pixels, the grid and the output layout.</summary>
     private static UInt128 Hash(PreprocessedImage image)
     {
-        using var sha = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        using var sha = Sha256.Create();
         Span<int> header = [image.Width, image.Height, image.GridHeight, image.GridWidth, image.MergedHeight, image.MergedWidth, image.TileColumns, image.TileRows];
         sha.AppendData(MemoryMarshal.AsBytes(header));
         sha.AppendData(MemoryMarshal.AsBytes(image.Patches.AsSpan()));

@@ -1,0 +1,2 @@
+/home/bglueck/scratch/i568/ns/fpf.sqlite o_proj 6.85 qkv end->o_proj start 4.67 attention 3.74 down 18.75 layer period 90.88 | qkv end->prefetch start 1.25 prefetch end-o_proj start 1.54
+/home/bglueck/scratch/i568/ns/foff.sqlite o_proj 7.87 qkv end->o_proj start 4.19 attention 3.14 down 18.78 layer period 91.49 | qkv end->prefetch start - prefetch end-o_proj start -

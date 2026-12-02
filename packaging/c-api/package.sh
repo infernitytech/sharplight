@@ -13,7 +13,9 @@
 # come along on macOS, #661), when a file is missing, and checks the binaries: every binary is built for the RID's architecture; Linux
 # the glibc they need (at most GLIBC_MAX, default 2.34: Slang's floor, RHEL 9 / Ubuntu 22.04; the library itself is linked against the
 # glibc 2.27 sysroot of tools/aot-check/sysroot.py, #697), macOS that every Mach-O links only system libraries and its own folder,
-# Windows that no DLL needs the Visual C++ redistributable.
+# Windows that no DLL needs the Visual C++ redistributable. Android (linux-bionic-arm64 / -x64, #708): the library alone, without Slang
+# (the publish brings linux-arm64's glibc builds of it through the RID fallback; they cannot load on Android), linked against Android's
+# system libraries only, with the SONAME bionic's linker needs for the versioned exports.
 set -euo pipefail
 rid="$1"
 publish="$(cd "$2" && pwd)"
@@ -25,6 +27,10 @@ repo="$(cd "$here/../.." && pwd)"
 
 # Run-time files (lib/), debug files (symbols archive) and files left out, per runtime.
 case "$rid" in
+    linux-bionic-*)
+        runtime=(libSharplight.Native.so)
+        symbols=(libSharplight.Native.so.dbg)
+        dropped='^libslang-(compiler|glslang)\.so$' ;;
     linux-*)
         runtime=(libSharplight.Native.so libslang-compiler.so libslang-glslang.so)
         symbols=(libSharplight.Native.so.dbg) ;;
@@ -38,6 +44,8 @@ case "$rid" in
 esac
 # The managed assemblies' .pdb files describe IL that NativeAOT compiled into the library: no use to a C host.
 ignored='^(include|Sharplight\.[A-Za-z.]+\.pdb|Sharplight\.Native\.exp)$'
+# Files a runtime's publish has that its package leaves out on purpose (Android: Slang's glibc builds).
+dropped="${dropped:-^$}"
 
 name="sharplight-c-$version-$rid"
 package="$out/$name"
@@ -59,7 +67,7 @@ done
 known=" ${runtime[*]} ${symbols[*]} "
 unknown=()
 while IFS= read -r file; do
-    if [[ "$known" != *" $file "* && ! "$file" =~ $ignored ]]; then unknown+=("$file"); fi
+    if [[ "$known" != *" $file "* && ! "$file" =~ $ignored && ! "$file" =~ $dropped ]]; then unknown+=("$file"); fi
 done < <(ls -1 "$publish")
 if [[ ${#missing[@]} -gt 0 ]]; then
     echo "package: $publish has no ${missing[*]}" >&2
@@ -85,6 +93,24 @@ case "$rid" in
 esac
 glibc_max="${GLIBC_MAX:-2.34}"
 case "$rid" in
+    linux-bionic-*)
+        # Android's system libraries only (NDK "stable APIs"), no glibc symbol versions, and the SONAME (Sharplight.Native.csproj).
+        readelf="${READELF:-readelf}"
+        so="$package/lib/libSharplight.Native.so"
+        file -b "$so" | grep -q "ELF 64-bit LSB shared object, $elf_arch" \
+            || { echo "package: $so is not a $elf_arch ELF library: $(file -b "$so")" >&2; exit 1; }
+        needed="$("$readelf" -d "$so" | sed -n 's/.*(NEEDED).*\[\(.*\)\]/\1/p')"
+        echo "package: libSharplight.Native.so needs $(echo $needed)"
+        if bad="$(echo "$needed" | grep -vxE 'lib(c|m|dl|z|log|android)\.so')"; then
+            echo "package: libSharplight.Native.so needs libraries Android does not have: $(echo $bad)" >&2
+            exit 1
+        fi
+        if "$readelf" --dyn-syms -V "$so" | grep -q 'GLIBC_'; then
+            echo "package: libSharplight.Native.so references glibc symbol versions" >&2
+            exit 1
+        fi
+        "$readelf" -d "$so" | grep -q 'Library soname: \[libSharplight.Native.so\]' \
+            || { echo "package: libSharplight.Native.so has no SONAME libSharplight.Native.so" >&2; exit 1; } ;;
     linux-*)
         for file in "$package"/lib/*.so; do
             file -b "$file" | grep -q "ELF 64-bit LSB shared object, $elf_arch" \
