@@ -2454,14 +2454,18 @@ Round 2 (2026-11-16): the other speech families on the same engine and task clie
   graph; transducers get the `predict` graph (embedding + LSTM layers from generic ops, the states kept by the host) and the `joint` graph.
   The decoding runs on the host in Core (`FrameSpeechRecognizer`): CTC greedy (merge repeats, drop blanks) or a prefix beam search
   (`BeamSize`), greedy RNN-T and TDT (duration-aware row advance, NeMo's symbols-per-step guard). Each window becomes one segment with the
-  times of its first and last token; `TimestampGranularity.Word` gives word times from the token rows (80 ms per encoder row).
+  times of its first and last kept token; `TimestampGranularity.Word` gives word times from the token rows (80 ms per encoder row).
 - **Canary** (`CanaryHfMapping` → `encoder_decoder` with `encoder.type` "conformer"): the Parakeet encoder in front of the pre-norm
   transformer decoder (NeMo's fixed sinusoidal positions as the position table, an embedding LayerNorm), prompted with the checkpoint's
   template (`speech.prompt_template_ids`: start of context, start of transcript, emotion, source and target language, punctuation, no ITN,
   no timestamps, no diarization); `Translate` sets the target language to English; requests without a language use English
   (`speech.default_language`, Canary has no language detection).
-- Recordings longer than a window (30 s) are cut into consecutive windows for the window-length families (Moonshine, Parakeet, Canary)
-  without overlap; Whisper keeps its timestamp-driven long-form loop.
+- Recordings longer than a window (30 s): the frame recognizers (Parakeet, GigaAM, Nemotron ASR, wav2vec2 CTC) use overlapping windows
+  cut at quiet points (#941, `FrameWindowing`: each cut at the quietest 0.1 s of the last 4 s before the window end less 2 s; a window
+  encodes 2 s past its cut and the next starts 2 s before it; every word is kept by the window it starts in, with a 0.25 s jitter allowance
+  against the previous window's last word, so a word on a cut is neither doubled nor lost and no sentence end is forced at a window edge).
+  Recordings within one window are decoded exactly as before. The encoder-decoder families with `speech.chunk_seconds` cut on the waveform
+  at quiet points (`WaveformChunking`); Whisper keeps its timestamp-driven long-form loop.
 
 Parity of round 2 (fixtures from `tools/make_{moonshine,parakeet,canary}_fixtures.py`; jfk.wav and the 29.4 s LibriSpeech dev-clean
 utterance 1272-128104-0004, each one window):
