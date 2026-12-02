@@ -383,6 +383,11 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   Their safetensors (`minicpmv`, #172, `MiniCpmVResamplerHfMapping`): text model by config `version`, image rows unscaled (`text_scaled` false, unlike
   the GGUF); `MappingTests` checks the tiny ones against the mmproj bit for bit (artifact `models/tiny-minicpmv-resampler-assets-issue-172.tar.gz`).
   Real-checkpoint references: `minicpmv_resampler_hf_reference.py` (68a2a82ba96a venv `~/venvs/minicpmv`: torch 2.6 CPU, transformers 4.51; MiniCPM-V-4 in `~/models/hf`).
+  MiniCPM-o audio (#171, model-support section 7 "MiniCPM-o audio tower"): openbmb's audio GGUF shares `general.architecture` `whisper` with whisper.cpp
+  files; `IGgufArchitectureMapping.ForLayout` lets `WhisperGgufMapping` hand it to `MiniCpmoAudioGgufMapping` (use the same hook for other shared names).
+  The tower (`whisper-pooled`) runs on its own (`Sharplight.Speech.PooledWhisperAudioEncoder`); `DecoderAdapter` ignores it until chat audio input exists (#777).
+  `AudioTowerLayers` applies `p.Activation` to the encoder MLP: towers whose projector activation differs (MiniCPM-o: ReLU) pass `p with { Activation = "gelu" }`.
+  openbmb's remote code pieces run without loading the model (`tests/Sharplight.Families.Tests/tools/minicpmo_audio_remote_check.py` execs the classes).
 - DeBERTa-v2 / v3 (#196, docs/model-support.md section 38): disentangled attention is an optional last `Attention` input (f32 [T, H, 2W] c2p | p2c
   rows plus the `disentangled_index` attribute, `DisentangledAttention`; checked on RTX 4090 Vulkan + CUDA, #273). It runs on the CPU's tiled attention, which
   takes packed spans since #275 (`SHARPLIGHT_CPU_NO_TILED_SPANS=1` = the general path), and on GPU `fe` (`DIS_BIAS`, spans since #397; `SHARPLIGHT_ATTN_FE=0` = `fa`,

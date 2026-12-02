@@ -124,6 +124,7 @@ public static class GgufSupport
         }
 
         var view = new GgufMetadataView(metadata, architecture, name => byName.GetValueOrDefault(name));
+        mapping = mapping.ForLayout(view);
         bool nextnOnly = GgufTensorNames.HoldsOnlyNextnBlocks(byName.Keys, view);   // an mtp-*.gguf draft file, whatever its mapping imports
         try
         {

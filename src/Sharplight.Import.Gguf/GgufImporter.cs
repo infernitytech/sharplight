@@ -92,6 +92,7 @@ public sealed class GgufImporter : IModelImporter
             var mapping = GgufArchitectureMappings.Find(ggufArchitecture) ?? throw new UnsupportedArchitectureException(ggufArchitecture,
                 $"{path}: GGUF architecture '{ggufArchitecture}' has no canonical mapping. Supported: {string.Join(", ", GgufArchitectureMappings.All.SelectMany(m => m.GgufArchitectures))}");
             var view = new GgufMetadataView(files.Metadata, ggufArchitecture, files.FindTensor);
+            mapping = mapping.ForLayout(view);
             if (mapping.Validate(view).ToList() is { Count: > 0 } problems)
             {
                 throw new NotSupportedException($"{path}: {string.Join(" ", problems)}");
