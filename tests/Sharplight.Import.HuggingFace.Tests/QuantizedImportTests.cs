@@ -173,7 +173,7 @@ public sealed class QuantizedImportTests(ITestOutputHelper output)
         {
             Devices = [new DeviceSlot { Device = device }],
             Compile = new CompileOptions { MaxTokens = rows, ContextLength = 16 },
-            ReservePerDevice = 0,
+            DeviceReserveBytes = 0,
         });
         int[] all = [.. Enumerable.Range(0, (int)rows)];
         compiled.SetInput(indices, MemoryMarshal.AsBytes(all.AsSpan()));

@@ -47,7 +47,7 @@ public sealed class WeightOnlyActivationTests
             {
                 Devices = [new DeviceSlot { Device = device }],
                 Compile = new CompileOptions { MaxTokens = 256, ContextLength = 256, CacheFor = artifacts.For, AllowReducedPrecision = reducedPrecision },
-                ReservePerDevice = 0,
+                DeviceReserveBytes = 0,
             });
         }) { DeviceOptions = new DeviceOptions { UseCompilationCache = false } }, TestContext.Current.CancellationToken);
 

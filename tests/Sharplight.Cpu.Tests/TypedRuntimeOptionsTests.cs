@@ -34,7 +34,7 @@ public sealed class TypedRuntimeOptionsTests
         {
             Devices = [new DeviceSlot { Device = Kit.Device }],
             Compile = new CompileOptions { MaxTokens = 4, ContextLength = 4, SegmentTiming = timing },
-            ReservePerDevice = 0,
+            DeviceReserveBytes = 0,
         };
 
         using var plain = CompiledModel.Compile(graph, Placement(false));

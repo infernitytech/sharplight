@@ -40,7 +40,7 @@ public sealed class ActivationPrecisionTests
         {
             Devices = [new DeviceSlot { Device = device }],
             Compile = new CompileOptions { MaxTokens = 1, AllowReducedPrecision = reduced, ActivationPrecision = precision },
-            ReservePerDevice = 0,
+            DeviceReserveBytes = 0,
         });
 
     private static float[] Run(IComputeDevice device, ComputeGraph graph, Value x, float[] input, bool reduced, ActivationPrecision precision)

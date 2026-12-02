@@ -152,7 +152,7 @@ public sealed class MetalCodeTests
             {
                 Devices = [new DeviceSlot { Device = device }],
                 Compile = new CompileOptions { MaxTokens = 64, ContextLength = 256, CacheFor = artifacts.For, MatrixPrecision = precision },
-                ReservePerDevice = 0,
+                DeviceReserveBytes = 0,
             });
         }), TestContext.Current.CancellationToken);
 
@@ -191,7 +191,7 @@ public sealed class MetalCodeTests
             {
                 Devices = [new DeviceSlot { Device = device }],
                 Compile = new CompileOptions { MaxTokens = 512, ContextLength = 512, CacheFor = artifacts.For, MatrixPrecision = precision },
-                ReservePerDevice = 0,
+                DeviceReserveBytes = 0,
             });
         }), TestContext.Current.CancellationToken);
 
@@ -307,7 +307,7 @@ public sealed class MetalCodeTests
             {
                 Devices = [new DeviceSlot { Device = device }],
                 Compile = new CompileOptions { MaxTokens = 512, ContextLength = 4096, CacheFor = artifacts.For },
-                ReservePerDevice = 0,
+                DeviceReserveBytes = 0,
             });
         }), TestContext.Current.CancellationToken);
 
@@ -360,7 +360,7 @@ public sealed class MetalCodeTests
                     {
                         MaxTokens = 8, ContextLength = 16, CacheFor = artifacts.For, RowInvariantRows = rows, ExactSingleRowActivations = exactSingleRows,
                     },
-                    ReservePerDevice = 0,
+                    DeviceReserveBytes = 0,
                 });
             }), TestContext.Current.CancellationToken);
 
@@ -399,7 +399,7 @@ public sealed class MetalCodeTests
             {
                 Devices = [new DeviceSlot { Device = device }],
                 Compile = new CompileOptions { MaxTokens = 8, ContextLength = 16, CacheFor = artifacts.For },
-                ReservePerDevice = 0,
+                DeviceReserveBytes = 0,
             });
         }), TestContext.Current.CancellationToken);
 
@@ -436,7 +436,7 @@ public sealed class MetalCodeTests
             {
                 Devices = [new DeviceSlot { Device = device }],
                 Compile = new CompileOptions { MaxTokens = maxTokens, ContextLength = 32, CacheFor = artifacts.For },
-                ReservePerDevice = 0,
+                DeviceReserveBytes = 0,
             });
         }), TestContext.Current.CancellationToken);
 
@@ -464,7 +464,7 @@ public sealed class MetalCodeTests
             {
                 Devices = [new DeviceSlot { Device = device }],
                 Compile = new CompileOptions { MaxTokens = 8, ContextLength = 16, CacheFor = artifacts.For },
-                ReservePerDevice = 0,
+                DeviceReserveBytes = 0,
             });
         }), TestContext.Current.CancellationToken);
 
@@ -496,7 +496,7 @@ public sealed class MetalCodeTests
             {
                 Devices = [new DeviceSlot { Device = device }],
                 Compile = new CompileOptions { MaxTokens = 4, ContextLength = 16, CacheFor = artifacts.For },
-                ReservePerDevice = 0,
+                DeviceReserveBytes = 0,
             });
         }), TestContext.Current.CancellationToken);
 
@@ -541,7 +541,7 @@ public sealed class MetalCodeTests
                 {
                     Devices = [new DeviceSlot { Device = device }],
                     Compile = new CompileOptions { MaxTokens = 640, ContextLength = 1024, CacheFor = artifacts.For },
-                    ReservePerDevice = 0,
+                    DeviceReserveBytes = 0,
                 });
             }
         }), TestContext.Current.CancellationToken);
@@ -892,7 +892,7 @@ public sealed class MetalCodeTests
         {
             Devices = [new DeviceSlot { Device = device }],
             Compile = new CompileOptions { MaxTokens = 64, ContextLength = 256 },
-            ReservePerDevice = 0,
+            DeviceReserveBytes = 0,
         });
         const int Rows = 4;
         var input = new float[Rows * 256];
@@ -1000,7 +1000,7 @@ public sealed class MetalCodeTests
             {
                 Devices = [new DeviceSlot { Device = device }],
                 Compile = new CompileOptions { MaxTokens = 64, ContextLength = 256, CacheFor = artifacts is null ? null : artifacts.For },
-                ReservePerDevice = 0,
+                DeviceReserveBytes = 0,
             });
             const int Rows = 16;
             var input = new float[Rows * 256];
@@ -1055,7 +1055,7 @@ public sealed class MetalCodeTests
                 {
                     Devices = [new DeviceSlot { Device = device }],
                     Compile = new CompileOptions { MaxTokens = 128, ContextLength = 256 },
-                    ReservePerDevice = 0,
+                    DeviceReserveBytes = 0,
                 });
                 foreach (var input in graph.Inputs)
                 {
@@ -1110,7 +1110,7 @@ public sealed class MetalCodeTests
             {
                 Devices = [new DeviceSlot { Device = device }],
                 Compile = new CompileOptions { MaxTokens = 64, ContextLength = 256, CacheFor = artifacts.For, AllowReducedPrecision = reduced },
-                ReservePerDevice = 0,
+                DeviceReserveBytes = 0,
             });
         }
     }

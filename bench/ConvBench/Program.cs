@@ -150,7 +150,7 @@ static (double Ms, string Report) Measure(IComputeDevice device, ConvCase c, Dat
     {
         Devices = [new DeviceSlot { Device = device }],
         Compile = new CompileOptions { MaxTokens = 1, AllowReducedPrecision = !strict },
-        ReservePerDevice = 0,
+        DeviceReserveBytes = 0,
     });
     foreach (var input in inputs)
     {

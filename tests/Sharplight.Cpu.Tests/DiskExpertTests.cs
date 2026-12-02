@@ -84,8 +84,8 @@ public sealed class DiskExpertTests
             DisabledFeatures = intDot ? new HashSet<string>() : new HashSet<string> { DeviceFeatures.IntDot },
             DiskExperts = store,
         },
-        ReservePerDevice = 0,
-        ReservePerSegment = 0,
+        DeviceReserveBytes = 0,
+        SegmentReserveBytes = 0,
     };
 
     [Theory]

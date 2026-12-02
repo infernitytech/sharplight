@@ -49,7 +49,7 @@ internal static class Diff
                 RowInvariantRows = rowInvariantRows,
                 MatMulKernels = matMulKernels,
             },
-            ReservePerDevice = 0,
+            DeviceReserveBytes = 0,
         });
 
     /// <summary>

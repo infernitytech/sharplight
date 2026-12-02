@@ -109,8 +109,8 @@ public sealed class StreamedExpertsTests
                 Devices = [new DeviceSlot { Device = Gpu.Device!, MemoryLimit = Layers * DenseBytes + expertBytes + expertBytes / 2 + (128 << 10) }],
                 Fallback = new DeviceSlot { Device = Gpu.Cpu },
                 Compile = Compile,
-                ReservePerDevice = 0,
-                ReservePerSegment = 0,
+                DeviceReserveBytes = 0,
+                SegmentReserveBytes = 0,
                 StreamExpertsMinRows = MinRows,
             };
             using var model = CompiledModel.Compile(graph, split);
@@ -190,8 +190,8 @@ public sealed class StreamedExpertsTests
                 Devices = [new DeviceSlot { Device = device, MemoryLimit = Layers * DenseBytes + expertBytes + expertBytes / 2 + (128 << 10) }],
                 Fallback = new DeviceSlot { Device = Gpu.Cpu },
                 Compile = Compile,
-                ReservePerDevice = 0,
-                ReservePerSegment = 0,
+                DeviceReserveBytes = 0,
+                SegmentReserveBytes = 0,
                 StreamExpertsMinRows = MinRows,
             };
             using var model = CompiledModel.Compile(graph, split);
@@ -272,8 +272,8 @@ public sealed class StreamedExpertsTests
                 Devices = [new DeviceSlot { Device = Gpu.Device!, MemoryLimit = Layers * (DenseBytes + routerBytes) + expertBytes + expertBytes / 2 + (128 << 10) }],
                 Fallback = new DeviceSlot { Device = Gpu.Cpu },
                 Compile = Compile,
-                ReservePerDevice = 0,
-                ReservePerSegment = 0,
+                DeviceReserveBytes = 0,
+                SegmentReserveBytes = 0,
                 StreamExpertsMinRows = MinRows,
             };
             using var model = CompiledModel.Compile(graph, split);
@@ -337,8 +337,8 @@ public sealed class StreamedExpertsTests
             Devices = [new DeviceSlot { Device = Gpu.Device!, MemoryLimit = Layers * DenseBytes + buffers * ExpertBytes + ExpertBytes / 4 + (128 << 10) }],
             Fallback = new DeviceSlot { Device = Gpu.Cpu },
             Compile = Compile,
-            ReservePerDevice = 0,
-        ReservePerSegment = 0,
+            DeviceReserveBytes = 0,
+        SegmentReserveBytes = 0,
             StreamExpertsMinRows = MinRows,
             StreamBuffers = buffers,
         };
@@ -431,8 +431,8 @@ public sealed class StreamedExpertsTests
             Devices = [new DeviceSlot { Device = Gpu.Device!, MemoryLimit = Layers * (DenseBytes + experts * Hidden * sizeof(float)) + (1280 << 10) }],
             Fallback = new DeviceSlot { Device = Gpu.Cpu },
             Compile = new CompileOptions { MaxTokens = 64, ContextLength = 64, DisabledFeatures = Compile.DisabledFeatures, DiskExperts = disk },
-            ReservePerDevice = 0,
-            ReservePerSegment = 0,
+            DeviceReserveBytes = 0,
+            SegmentReserveBytes = 0,
             StreamExpertsMinRows = disk is null ? 0 : MinRows,
         };
 
@@ -522,8 +522,8 @@ public sealed class StreamedExpertsTests
             Devices = [new DeviceSlot { Device = Gpu.Device!, MemoryLimit = Layers * (DenseBytes + experts * Hidden * sizeof(float)) + (1280 << 10) + layerExperts + (2 << 20) }],
             Fallback = new DeviceSlot { Device = Gpu.Cpu },
             Compile = new CompileOptions { MaxTokens = 64, ContextLength = 64, DisabledFeatures = Compile.DisabledFeatures, DiskExperts = disk },
-            ReservePerDevice = 0,
-            ReservePerSegment = 0,
+            DeviceReserveBytes = 0,
+            SegmentReserveBytes = 0,
             StreamExpertsMinRows = MinRows,
         };
 
@@ -600,8 +600,8 @@ public sealed class StreamedExpertsTests
             Devices = [new DeviceSlot { Device = Gpu.Device!, MemoryLimit = Layers * denseBytes + expertBytes + expertBytes / 4 + (256 << 10) }],
             Fallback = new DeviceSlot { Device = Gpu.Cpu },
             Compile = Compile,
-            ReservePerDevice = 0,
-            ReservePerSegment = 0,
+            DeviceReserveBytes = 0,
+            SegmentReserveBytes = 0,
             StreamExpertsMinRows = MinRows,
         };
         using var model = CompiledModel.Compile(graph, split);

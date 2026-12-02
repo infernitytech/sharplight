@@ -129,7 +129,7 @@ internal sealed class ModelBench(BenchArguments arguments, ReferenceManifest man
                         SplitHalfMatMul = arguments.SplitHalf,
                         MatrixPrecision = arguments.FastPrecision ? MatrixPrecision.Fast : new CompileOptions().MatrixPrecision,
                     },
-                    ReservePerDevice = 256L << 20,
+                    DeviceReserveBytes = 256L << 20,
                 });
                 result["compileMs"] = Math.Round(watch.Elapsed.TotalMilliseconds);
                 result["segments"] = compiled.Plan.Segments.Count;

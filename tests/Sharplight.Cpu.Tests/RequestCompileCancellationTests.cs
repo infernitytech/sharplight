@@ -42,7 +42,7 @@ public class RequestCompileCancellationTests
         var options = new TaskLoadOptions
         {
             Devices = [new DeviceSlot { Device = device }],
-            ReservePerDevice = 0,
+            DeviceReserveBytes = 0,
             MaxBatchTokens = 4,
             ContextLength = 4,
             CancellationToken = modelToken,

@@ -35,7 +35,7 @@ public sealed class DeviceLifetimeTests
         {
             Devices = [new DeviceSlot { Device = device }],
             Compile = new CompileOptions { MaxTokens = 4, ContextLength = 4 },
-            ReservePerDevice = 0,
+            DeviceReserveBytes = 0,
         });
 
     private static float[] Run(CompiledModel model, Sharplight.Graph.Value x, float[] input)

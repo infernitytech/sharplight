@@ -94,7 +94,7 @@ public sealed class InputStatisticsTests
     {
         Devices = [new DeviceSlot { Device = device }],
         Compile = new CompileOptions { MaxTokens = 128, ContextLength = 128 },
-        ReservePerDevice = 0,
+        DeviceReserveBytes = 0,
     });
 
     private static void Set(CompiledModel m, Value v, float[] data) => m.SetInput(v, MemoryMarshal.AsBytes(data.AsSpan()));

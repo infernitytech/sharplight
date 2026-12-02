@@ -148,7 +148,7 @@ internal sealed class SurveyRun
                 SymbolBounds = new Dictionary<string, long> { [OnnxGraphAdapter.BatchSymbol] = _batch },
                 AllowReducedPrecision = _options.ReducedPrecision,
             },
-            ReservePerDevice = 256L << 20,
+            DeviceReserveBytes = 256L << 20,
         });
         _result["compileMs"] = Math.Round(stopwatch.Elapsed.TotalMilliseconds);
         _result["segments"] = compiled.Plan.Segments.Count;

@@ -188,7 +188,7 @@ internal static class NodeTestRunner
                 Devices = [new DeviceSlot { Device = device }],
                 Fallback = fallback is null ? null : new DeviceSlot { Device = fallback },
                 Compile = new CompileOptions { SymbolBounds = new Dictionary<string, long> { [OnnxGraphAdapter.BatchSymbol] = 1 } },
-                ReservePerDevice = 16L << 20,
+                DeviceReserveBytes = 16L << 20,
             });
         }
         catch (Exception e)
