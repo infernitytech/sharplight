@@ -44,7 +44,7 @@ Model names are `owner/repo[:tag]` (a `hf.co/` or `huggingface.co/` prefix is ac
 
 - a GGUF quantization (`Q4_K_M`, `Q8_0`, `IQ4_XS`, `UD-Q4_K_XL`, `BF16`, ...) or a file name. Without a tag the puller
   takes Q4_K_M, then Q8_0, then a list of common fallbacks, then the smallest file. Split GGUFs (`-00001-of-00003`) are
-  downloaded completely; a vision projector (`mmproj-*.gguf`, F16 preferred) is included when the repository has one.
+  downloaded completely; a vision projector (`mmproj-*.gguf`, F16 preferred) is included when the repository has one, and so is a chat audio tower (`audio/*.gguf`, as in `openbmb/MiniCPM-o-4_5-gguf`), which is converted into the package as its `audio` companion and is never offered as a variant.
 - `safetensors` or `onnx` to force that format when a repository has several.
 
 Safetensors checkpoints download the root config/tokenizer/template files, the shards named in

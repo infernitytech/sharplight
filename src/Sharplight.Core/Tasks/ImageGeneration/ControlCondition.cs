@@ -19,4 +19,16 @@ public sealed record ControlCondition(ImageInput Image)
     /// <see cref="ImageGenerationOptions.ControlMode"/>. Ignored by single-mode ControlNets.
     /// </summary>
     public int? Mode { get; init; }
+
+    /// <summary>
+    /// The fraction of the steps after which this condition starts to apply, in [0, 1) (diffusers' per-ControlNet <c>control_guidance_start</c>
+    /// entry), or <see langword="null"/> for <see cref="ImageGenerationOptions.ControlStart"/>.
+    /// </summary>
+    public float? Start { get; init; }
+
+    /// <summary>
+    /// The fraction of the steps after which this condition stops applying, in (0, 1] (diffusers' per-ControlNet <c>control_guidance_end</c>
+    /// entry), or <see langword="null"/> for <see cref="ImageGenerationOptions.ControlEnd"/>.
+    /// </summary>
+    public float? End { get; init; }
 }

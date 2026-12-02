@@ -68,11 +68,20 @@ About dialog through the same command.
 lists) and reasoning is collapsible. You can regenerate an answer, edit a question (both create versions you can page through),
 stop a generation, and set the system prompt, sampling, presets and thinking per conversation. Every conversation keeps its own
 model. Switching it mid-conversation applies to the next answer. Conversations keep generating in the background, so two chats on
-different models run at the same time. Images and documents can be attached by drag and drop, paste or the file picker:
+different models run at the same time. Images, recordings and documents can be attached by drag and drop, paste or the file picker:
 - Images need a model with the **Vision** badge; the others refuse them with an explanation. Image conversations run on the model's
   batching engine like text ones: they are batched with every other request of the model (chat and API), their images are encoded once
   and reused by content (a follow-up question about the same picture takes its KV blocks from the prefix cache), and the vision
   encoder is loaded with the model and counted in its memory.
+- Recordings (WAV files, or the composer's *Record* button, which records the microphone into an attachment) need a model with
+  the **Audio** badge: a chat model whose audio tower the engine runs (MiniCPM-o 4.5 with openbmb's audio GGUF, model-support
+  section 7 "MiniCPM-o audio chat"). The file picker offers WAV files and *Record* appears only for such a model; with any other
+  model a WAV file is refused with an explanation. A recording shows as a chip with its name and length, is sent to the model as an
+  audio part (`ChatPart.FromAudio`, after the message text as in MiniCPM-o's `chat`) and is stored with the conversation. The library finds the audio tower
+  beside a GGUF language model the way the engine's GGUF importer does (an `audio/` folder or a `*audio*.gguf` file, the `audio`
+  companion), shows the **Audio** badge before the model is loaded, lists the tower in the load panel and loads it as the model's
+  `audio` auxiliary file; Discover marks variants that download one, and a standalone audio tower GGUF is judged a projector,
+  not a model.
 - Documents (PDF, DOCX, HTML, text and code) are extracted to text and trimmed to the context window.
 
 *Voice and pictures.* Resident models of other kinds extend the chat; the *Voice and pictures* card of the chat settings picks which
@@ -505,7 +514,7 @@ and the recent requests. A live strip shows decode throughput, CPU, engine activ
 **Settings.** The page is split into tabs, the last one used is remembered, and *Check for Updates…* and the "Storage settings"
 button open *Updates* and *Storage*:
 *General* (appearance, audio devices, new-chat defaults), *Storage*, *Models* (model store, Hugging Face token, download and
-compilation-cache options), *Engine* (load defaults, residency, device features), *Updates* and *Data and about*.
+compilation-cache options), *Engine* (load defaults, residency, device features), *Coding tools*, *Updates* and *Data and about*.
 - Theme (dark, light, system) and accent palette.
 - Storage: where Studio and the engine keep everything they write (settings, history and outputs, models, compiled kernels,
   caches, logs). **Portable** (a `data` folder next to the AppImage, the install folder or the app bundle), **System folders**
@@ -546,6 +555,25 @@ compilation-cache options), *Engine* (load defaults, residency, device features)
   not saved, or logged and skipped at startup.
 - **Reduced precision** (off by default) opts in to faster f16 kernel paths where the default keeps near-f32 accuracy. Outputs may
   differ slightly.
+
+- **Coding tools** (#1003): points command-line coding agents at a model in Studio, for first steps with local models without
+  editing their settings by hand. Pick the model (the loaded text generation models are offered; any id the server answers works,
+  e.g. a library model with on-demand loading), then *Use Studio* on a tool; the server is started when it is stopped. Connecting
+  again (*Update*) applies a changed model, address or key. Start a new session of the tool afterwards.
+
+  | Tool | File edited | What is set |
+  |---|---|---|
+  | Claude Code | `~/.claude/settings.json` (`$CLAUDE_CONFIG_DIR`) | `env`: `ANTHROPIC_BASE_URL`, `ANTHROPIC_AUTH_TOKEN` (the server's key, or a placeholder), `ANTHROPIC_MODEL` and the opus / sonnet / haiku / small-fast / subagent model variables; an `ANTHROPIC_API_KEY` there is removed while connected |
+  | Codex CLI | `~/.codex/config.toml` (`$CODEX_HOME`) | `model`, `model_provider = "sharplight-studio"` and `[model_providers.sharplight-studio]` (`base_url` …`/v1`, `wire_api = "chat"`, an `Authorization` header when the server has a key) |
+  | OpenCode | `~/.config/opencode/opencode.json` (`$XDG_CONFIG_HOME`) | `model = "sharplight-studio/<id>"` and `provider.sharplight-studio` (`@ai-sdk/openai-compatible`) |
+
+  Only those keys are touched; everything else in the files stays (TOML is edited line by line; JSON files with comments are refused).
+  The values found before the first connection are recorded in `coding-tools.json` in Studio's data folder before a file is changed, and
+  a copy of each file as it was is kept in `coding-tools/` beside it. *Reset* (per tool) and *Reset all now* put the original values back,
+  except keys someone changed since (those stay), and delete a file Studio created when nothing else was added to it. With *Reset the
+  tools' settings when Studio closes* (on by default) that happens when Studio quits, and at the next start when it did not quit normally.
+  Environment variables set in the shell (e.g. `ANTHROPIC_API_KEY`) still apply. Coding agents send long prompts (Claude Code's is about
+  20,000 tokens with its tools): load the model with a context of 32k tokens or more and prefer a model trained for tool calls.
 
 ![Settings: Engine tab](images/studio/studio-settings.png)
 

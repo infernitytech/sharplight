@@ -1,0 +1,123 @@
+using System.Diagnostics;
+using Sharplight.Audio;
+using Sharplight.Llm.Serving;
+using Sharplight.Llm.Serving.Chat;
+using Sharplight.Samples;
+
+namespace Sharplight.Cli;
+
+/// <summary>
+/// One-shot chat with recordings (<c>--audio</c>): audio input exists only on the serving path, so the prompt, the images and the recordings
+/// go as one user message through a one-slot <see cref="InferenceEngine"/> and a <see cref="ModelService"/> (chat template, audio placeholder
+/// rows, reasoning parsing), as in <c>/v1/chat/completions</c> with <c>input_audio</c> parts.
+/// </summary>
+internal static class AudioChat
+{
+    private const int SamplingSeed = 42;
+
+    /// <summary>Reads the recordings, so that a bad file fails before the model load.</summary>
+    /// <exception cref="SampleException">A file does not exist or is not a readable WAV file.</exception>
+    public static List<AudioBuffer> LoadRecordings(IEnumerable<string> paths)
+    {
+        var recordings = new List<AudioBuffer>();
+        foreach (var path in paths)
+        {
+            if (!File.Exists(path))
+            {
+                throw new SampleException($"Recording '{path}' does not exist.");
+            }
+
+            try
+            {
+                recordings.Add(WavFile.Read(path));
+            }
+            catch (Exception error) when (error is InvalidDataException or NotSupportedException or EndOfStreamException)
+            {
+                throw new SampleException($"Cannot read recording '{path}' (WAV expected): {error.Message}", error);
+            }
+        }
+
+        return recordings;
+    }
+
+    /// <summary>The user message: images first, then the prompt text, then the recordings (MiniCPM-o's order: question, then audio).</summary>
+    internal static ChatTurn UserTurn(string prompt, IEnumerable<string> imagePaths, IEnumerable<AudioBuffer> recordings)
+    {
+        var parts = imagePaths.Select(path => ChatPart.FromImage(new ImageData(File.ReadAllBytes(path), null, null)))
+            .Append(ChatPart.FromText(prompt))
+            .Concat(recordings.Select(recording => ChatPart.FromAudio(AudioData.FromSamples(recording))))
+            .ToList();
+        return new ChatTurn("user", Parts: parts);
+    }
+
+    /// <exception cref="SampleException">The model takes no audio input, or generation failed.</exception>
+    public static void Run(LoadedModel loaded, GenerationSettings settings, int contextLength, IReadOnlyList<string> imagePaths,
+        IReadOnlyList<AudioBuffer> recordings, TextWriter output, TextWriter log, CancellationToken cancellationToken)
+    {
+        var model = loaded.Model;
+        if (!model.SupportsAudio)
+        {
+            throw new SampleException("The model takes no audio input (for MiniCPM-o GGUFs put the audio GGUF in audio/ beside the text GGUF or pass --audio-tower).");
+        }
+
+        if (imagePaths.Count > 0 && !model.SupportsImages)
+        {
+            throw new SampleException("The model has no vision tower; --image needs --mmproj for GGUF models.");
+        }
+
+        using var audio = model.CreateAudioPrompts();
+        using var images = imagePaths.Count > 0 ? new ImagePrompts(model.CreateVisionEncoder(), model.Tokenizer, ownsEncoder: true) : null;
+        using var engine = new InferenceEngine(model.CreateBatchDecoder(slots: 1, contextLength: contextLength, mediaInput: true), model.Tokenizer);
+        var service = new ModelService(engine, model.ChatTemplate, new ModelServiceOptions(), images, audio);
+        if (!service.HasChatTemplate)
+        {
+            throw new SampleException("The model has no chat template.");
+        }
+
+        float temperature = settings.Temperature;
+        var request = new ChatRequest
+        {
+            Messages = [UserTurn(settings.Prompt, imagePaths, recordings)],
+            MaxTokens = settings.MaxNewTokens,
+            Sampling = temperature <= 0 ? SamplingParams.GreedyDefault : new SamplingParams { Temperature = temperature, Seed = SamplingSeed },
+            EnableThinking = settings.EnableThinking,
+            ReasoningEffort = settings.ReasoningEffort,
+        };
+
+        var stopwatch = Stopwatch.StartNew();
+        TimeSpan? firstToken = null;
+        GenerationUsage? usage = null;
+        foreach (var chunk in service.StartChat(request, cancellationToken).ReadAllAsync(cancellationToken).ToBlockingEnumerable(cancellationToken))
+        {
+            if (chunk.Reasoning is { } thought)
+            {
+                firstToken ??= stopwatch.Elapsed;
+                log.Write(thought);
+            }
+
+            if (chunk.Content is { } text)
+            {
+                firstToken ??= stopwatch.Elapsed;
+                output.Write(text);
+            }
+
+            usage = chunk.Usage ?? usage;
+            if (chunk.Error is { } error)
+            {
+                throw new SampleException(error);
+            }
+        }
+
+        output.WriteLine();
+        var total = stopwatch.Elapsed;
+        var prefill = firstToken ?? total;
+        if (usage is { } counts)
+        {
+            double decodeSeconds = (total - prefill).TotalSeconds;
+            log.WriteLine(
+                $"prompt: {counts.PromptTokens} tok in {prefill.TotalMilliseconds:F0} ms (recordings encoded and prefilled)"
+                + $" | generated: {counts.CompletionTokens} tok, {Math.Max(0, counts.CompletionTokens - 1) / Math.Max(1e-9, decodeSeconds):F2} tok/s"
+                + $" | recordings: {recordings.Count} ({recordings.Sum(r => r.Duration.TotalSeconds):F1} s)");
+        }
+    }
+}

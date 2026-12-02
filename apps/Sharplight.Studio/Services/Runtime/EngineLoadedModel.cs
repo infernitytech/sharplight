@@ -111,6 +111,11 @@ internal sealed class EngineLoadedModel : IEngineModel
             throw new NotSupportedException($"{Id} has no vision tower the engine can run, so it cannot read images.");
         }
 
+        if (input.HasAudio && _countTokens is not null && !Capabilities.HasFlag(ModelCapabilities.AudioInput))
+        {
+            throw new NotSupportedException($"{Id} has no audio tower the engine can run, so it cannot listen to recordings.");
+        }
+
         return StreamAsync(input, cancellationToken);
     }
 
@@ -210,6 +215,11 @@ internal sealed class EngineLoadedModel : IEngineModel
         if (instance.Service.SupportsImages)
         {
             capabilities |= ModelCapabilities.Vision;
+        }
+
+        if (instance.Service.SupportsAudio)
+        {
+            capabilities |= ModelCapabilities.AudioInput;
         }
 
         if (instance.Model is { HasDraftHead: true })
@@ -325,6 +335,12 @@ internal sealed class EngineLoadedModel : IEngineModel
             if (input.HasImages && !instance.Service.SupportsImages)
             {
                 yield return ChatStreamUpdate.Finished(new MessageStats { Finish = "error" }, $"{Id} has no vision tower the engine can run, so it cannot read images.");
+                yield break;
+            }
+
+            if (input.HasAudio && !instance.Service.SupportsAudio)
+            {
+                yield return ChatStreamUpdate.Finished(new MessageStats { Finish = "error" }, $"{Id} has no audio tower the engine can run, so it cannot listen to recordings.");
                 yield break;
             }
 

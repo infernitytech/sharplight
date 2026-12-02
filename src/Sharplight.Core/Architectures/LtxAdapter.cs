@@ -164,11 +164,12 @@ public sealed class LtxAdapter : IModelAdapter
                     Role = ModelComponentRoles.Vae,
                     Graphs = [VideoDiffusionGraphs.VaeDecode],
                     WeightPrefixes = ["vae."],
-                    Config = new ComponentConfigBuilder()
-                        .Add(DiffusionConfigKeys.LatentChannels, latentChannels)
-                        .Add(DiffusionConfigKeys.Downscale, spatial)
-                        .Add(VideoConfigKeys.TemporalDownscale, temporal)
-                        .Build(),
+                    Config = VideoLatentRgbFactors.AddTo(
+                        new ComponentConfigBuilder()
+                            .Add(DiffusionConfigKeys.LatentChannels, latentChannels)
+                            .Add(DiffusionConfigKeys.Downscale, spatial)
+                            .Add(VideoConfigKeys.TemporalDownscale, temporal),
+                        src, Prefix + "vae.", VideoLatentRgbFactors.Ltxv, latentChannels).Build(),
                 },
                 new ModelComponent
                 {

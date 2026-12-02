@@ -18,6 +18,7 @@ namespace Sharplight.Studio.ViewModels.Chat;
 internal sealed partial class ConversationViewModel : ObservableObject
 {
     private static readonly string[] s_imageExtensions = [".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif"];
+    private static readonly string[] s_audioExtensions = [".wav"];
 
     private readonly StudioServices _services;
     private readonly Func<ILoadedModel?> _currentModel;
@@ -25,6 +26,8 @@ internal sealed partial class ConversationViewModel : ObservableObject
     private readonly bool _loading;
     private Conversation _conversation;
     private CancellationTokenSource? _generation;
+    private Services.Audio.IRecording? _recording;
+    private string? _recordingPath;
 
     public ConversationViewModel(Conversation conversation, StudioServices services, Func<ILoadedModel?> currentModel, Action<Conversation> changed,
         ChatMediaViewModel? media = null)
@@ -161,6 +164,27 @@ internal sealed partial class ConversationViewModel : ObservableObject
     /// <summary>The composer has an image the selected model cannot read.</summary>
     public bool ImageNotSupported => Attachments.Any(attachment => attachment.IsImage) && !SelectedModelHas(ModelCapabilities.Vision);
 
+    /// <summary>The composer has a recording the selected model cannot listen to.</summary>
+    public bool AudioNotSupported => Attachments.Any(attachment => attachment.IsAudio) && !SupportsAudio;
+
+    /// <summary>
+    /// The selected model listens to recordings (<see cref="ModelCapabilities.AudioInput"/>: a chat audio tower such as MiniCPM-o's): WAV files can be
+    /// attached and the microphone recorded into the message.
+    /// </summary>
+    public bool SupportsAudio => SelectedModelHas(ModelCapabilities.AudioInput);
+
+    /// <summary>A recording can be made for the message: the model listens to recordings and a microphone was found.</summary>
+    public bool CanRecordAudio => SupportsAudio && _services.Recorder.IsAvailable;
+
+    /// <summary>The tooltip of the attach button: names recordings when the selected model takes them.</summary>
+    public string AttachTip => SupportsAudio
+        ? "Attach images, recordings (WAV) or documents (PDF, DOCX, Markdown, text, code)"
+        : "Attach images or documents (PDF, DOCX, Markdown, text, code)";
+
+    /// <summary>The microphone is being recorded into an attachment (<see cref="RecordAudioCommand"/>).</summary>
+    [ObservableProperty]
+    public partial bool IsRecordingAudio { get; set; }
+
     /// <summary>The selected model emits reasoning (shows the thinking toggle).</summary>
     public bool SupportsThinking => SelectedModelHas(ModelCapabilities.Reasoning);
 
@@ -195,12 +219,19 @@ internal sealed partial class ConversationViewModel : ObservableObject
     public void OnModelChanged()
     {
         OnPropertyChanged(nameof(ImageNotSupported));
+        OnPropertyChanged(nameof(AudioNotSupported));
+        OnPropertyChanged(nameof(SupportsAudio));
+        OnPropertyChanged(nameof(CanRecordAudio));
+        OnPropertyChanged(nameof(AttachTip));
         OnPropertyChanged(nameof(SupportsThinking));
         SendCommand.NotifyCanExecuteChanged();
         UpdateContextInfo();
     }
 
-    /// <summary>Attaches files: images become image attachments, documents are extracted to text.</summary>
+    /// <summary>
+    /// Attaches files: images become image attachments, WAV files recordings (only for a model that listens to them, <see cref="SupportsAudio"/>),
+    /// documents are extracted to text.
+    /// </summary>
     public async Task AddFilesAsync(IEnumerable<string> paths)
     {
         foreach (var path in paths)
@@ -210,6 +241,10 @@ internal sealed partial class ConversationViewModel : ObservableObject
                 if (s_imageExtensions.Contains(Path.GetExtension(path), StringComparer.OrdinalIgnoreCase))
                 {
                     AddImage(await File.ReadAllBytesAsync(path), MediaTypeOf(path), Path.GetFileName(path));
+                }
+                else if (s_audioExtensions.Contains(Path.GetExtension(path), StringComparer.OrdinalIgnoreCase))
+                {
+                    AddAudio(await File.ReadAllBytesAsync(path), Path.GetFileName(path));
                 }
                 else if (_services.Documents.CanExtract(path))
                 {
@@ -235,22 +270,120 @@ internal sealed partial class ConversationViewModel : ObservableObject
         Attachments.Add(new AttachmentViewModel(new AttachmentRecord { Kind = AttachmentKind.Image, Name = name, MediaType = mediaType, Data = data }));
     }
 
+    /// <summary>
+    /// Attaches a recording (a WAV file) for the model's chat audio tower. Refused with a notice when the selected model does not listen to recordings
+    /// or the bytes are no WAV file the engine reads.
+    /// </summary>
+    /// <returns>Whether it was attached.</returns>
+    public bool AddAudio(byte[] data, string name)
+    {
+        if (!SupportsAudio)
+        {
+            Notice = _currentModel() is { } model
+                ? $"{name}: {model.Id} cannot listen to recordings (it has no audio tower the engine runs). Load a model with the Audio badge, such as MiniCPM-o with its audio GGUF."
+                : $"{name}: load a model that listens to recordings (the Audio badge, such as MiniCPM-o with its audio GGUF) to attach it.";
+            return false;
+        }
+
+        double seconds;
+        try
+        {
+            using var stream = new MemoryStream(data, writable: false);
+            seconds = Sharplight.Audio.WavFile.Read(stream).Duration.TotalSeconds;
+        }
+        catch (Exception error) when (error is InvalidDataException or EndOfStreamException or NotSupportedException or ArgumentException or DivideByZeroException)
+        {
+            Notice = $"Cannot attach {name}: it is no WAV file the engine reads ({error.Message}).";
+            return false;
+        }
+
+        Attachments.Add(new AttachmentViewModel(new AttachmentRecord { Kind = AttachmentKind.Audio, Name = name, MediaType = "audio/wav", Data = data, DurationSeconds = seconds }));
+        return true;
+    }
+
     /// <summary>Cancels a running generation.</summary>
     public void CancelGeneration() => _generation?.Cancel();
 
     [RelayCommand]
     private async Task AttachAsync()
     {
-        var filters = new List<FileFilter>
+        var filters = new List<FileFilter>();
+        if (SupportsAudio)
         {
-            new("Images and documents", [.. s_imageExtensions.Concat(DocumentExtractor.SupportedExtensions).Select(extension => "*" + extension)]),
-            new("All files", ["*"]),
-        };
+            filters.Add(new("Images, recordings and documents",
+                [.. s_imageExtensions.Concat(s_audioExtensions).Concat(DocumentExtractor.SupportedExtensions).Select(extension => "*" + extension)]));
+            filters.Add(new("Recordings (WAV)", [.. s_audioExtensions.Select(extension => "*" + extension)]));
+        }
+        else
+        {
+            filters.Add(new("Images and documents", [.. s_imageExtensions.Concat(DocumentExtractor.SupportedExtensions).Select(extension => "*" + extension)]));
+        }
+
+        filters.Add(new("All files", ["*"]));
         await AddFilesAsync(await _services.Platform.PickFilesAsync("Attach files", filters, allowMultiple: true));
     }
 
     [RelayCommand]
     private void RemoveAttachment(AttachmentViewModel attachment) => Attachments.Remove(attachment);
+
+    /// <summary>Starts recording the microphone; the next call stops it and attaches the recording (models that listen to recordings only).</summary>
+    [RelayCommand]
+    private async Task RecordAudioAsync()
+    {
+        if (_recording is { } running)
+        {
+            _recording = null;
+            IsRecordingAudio = false;
+            var path = _recordingPath!;
+            try
+            {
+                await running.StopAsync();
+                AddAudio(await File.ReadAllBytesAsync(path), $"recording-{DateTime.Now:HHmmss}.wav");
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException)
+            {
+                Notice = $"The recording failed: {error.Message}";
+            }
+            finally
+            {
+                running.Dispose();
+                TryDelete(path);
+            }
+
+            return;
+        }
+
+        if (!CanRecordAudio)
+        {
+            Notice = SupportsAudio ? _services.Recorder.Description : "The selected model does not listen to recordings.";
+            return;
+        }
+
+        try
+        {
+            _recordingPath = Path.Combine(_services.Pages.DirectoryFor("chat"), "recordings", $"attachment-{Guid.NewGuid():N}.wav");
+            Directory.CreateDirectory(Path.GetDirectoryName(_recordingPath)!);
+            _recording = _services.Recorder.Start(_recordingPath);
+            IsRecordingAudio = true;
+            Notice = null;
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException or NotSupportedException)
+        {
+            Notice = $"Cannot record the microphone: {error.Message}";
+        }
+    }
+
+    private static void TryDelete(string path)
+    {
+        try
+        {
+            File.Delete(path);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            // A leftover recording file is harmless.
+        }
+    }
 
     private bool CanSend() => !IsGenerating && (InputText.Trim().Length > 0 || Attachments.Count > 0);
 
@@ -273,6 +406,12 @@ internal sealed partial class ConversationViewModel : ObservableObject
         if (ImageNotSupported)
         {
             Notice = $"{model.Id} cannot read images: the engine has no vision tower for it. Remove the images or pick a model with the Vision badge.";
+            return;
+        }
+
+        if (AudioNotSupported)
+        {
+            Notice = $"{model.Id} cannot listen to recordings: the engine has no audio tower for it. Remove the recordings or pick a model with the Audio badge.";
             return;
         }
 
@@ -632,8 +771,10 @@ internal sealed partial class ConversationViewModel : ObservableObject
 
             var images = message.Attachments.Where(attachment => attachment.Kind == AttachmentKind.Image && attachment.Data is not null)
                 .Select(attachment => new ImageContent(attachment.Data!, attachment.MediaType)).ToList();
+            var audio = message.Attachments.Where(attachment => attachment.Kind == AttachmentKind.Audio && attachment.Data is not null)
+                .Select(attachment => new AudioContent(attachment.Data!, "wav")).ToList();
             string? reasoning = message.Role == ChatRole.Assistant ? message.Reasoning : null;
-            messages.Add(new ChatInputMessage(message.Role, PromptComposer.Compose(message.Content, message.Attachments), images, reasoning));
+            messages.Add(new ChatInputMessage(message.Role, PromptComposer.Compose(message.Content, message.Attachments), images, reasoning, audio));
         }
 
         return new ChatInput(messages, CurrentSampling(), EnableThinking);
@@ -723,6 +864,7 @@ internal sealed partial class ConversationViewModel : ObservableObject
         GenerateImageFromInputCommand.NotifyCanExecuteChanged();
         OnPropertyChanged(nameof(HasAttachments));
         OnPropertyChanged(nameof(ImageNotSupported));
+        OnPropertyChanged(nameof(AudioNotSupported));
         SendCommand.NotifyCanExecuteChanged();
     }
 

@@ -46,7 +46,7 @@ internal static class CliModelLoader
 
         var loadOptions = new LlmLoadOptions
         {
-            Auxiliary = Auxiliary(settings.MmprojPath, settings.DraftPath),
+            Auxiliary = Auxiliary(settings.MmprojPath, settings.DraftPath, settings.AudioTowerPath),
             ImageTokens = settings.ImageTokens,
             Devices = slots,
             Fallback = fallback,
@@ -88,7 +88,7 @@ internal static class CliModelLoader
         })];
     }
 
-    private static Dictionary<string, string> Auxiliary(string? mmproj, string? draft)
+    private static Dictionary<string, string> Auxiliary(string? mmproj, string? draft, string? audioTower)
     {
         var auxiliary = new Dictionary<string, string>(StringComparer.Ordinal);
         if (mmproj is not null)
@@ -99,6 +99,11 @@ internal static class CliModelLoader
         if (draft is not null)
         {
             auxiliary[AuxiliaryRoles.Draft] = draft;
+        }
+
+        if (audioTower is not null)
+        {
+            auxiliary[AuxiliaryRoles.Audio] = audioTower;
         }
 
         return auxiliary;

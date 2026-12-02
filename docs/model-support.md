@@ -1254,6 +1254,9 @@ README's ASR question): prompt ids equal on an 11-s clip (138 ids) and a 40-s tw
 code, greedy answers equal with f32 CPU activations; with the default 8-bit activations the 40-s answer flips one comma near tie and keeps the words.
 `chat(do_sample=False)` is 3-beam search with repetition penalty 1.2 (`prepare_generation_config`): compare with `num_beams=1, repetition_penalty=1.0`.
 References: artifact `refs/minicpmo45-audio-chat-issue-777.tar.gz` (into `~/models/gguf/MiniCPM-o-4_5/`; the GGUFs come from the Hub).
+Front ends (#846): CLI `--audio FILE` (repeatable; one-shot through a one-slot engine + `ModelService`, `AudioChat`) and `--audio-tower FILE`, `run --audio` /
+`/audio FILE`, `serve --audio-tower` / per-model key `audio=`; Studio audio attachments (docs/studio.md); `ServingChatClient` maps `audio/*` `DataContent`; the
+server's tools bridge maps `input_audio` parts; Hub pulls of a GGUF repo fetch `audio/*.gguf` and convert with it as the `audio` auxiliary.
 
 **Gemma 4 unified audio chat (`gemma4ua`, #882, 2026-12-02).** The same mmproj that holds the `gemma4uv` tower has `clip.has_audio_encoder` and
 `clip.audio.projector_type` `gemma4ua`: no encoder at all (llama.cpp's `mtmd_graph_gemma4ua` / `mtmd_audio_preprocessor_gemma4ua`): the 16 kHz waveform
@@ -1699,7 +1702,7 @@ Per-repository table (check and import columns count files by outcome; greedy on
 | unsloth/gemma-4-E4B-it-GGUF | mtp-BF16, mtp-F16, mtp-Q8_0, BF16, IQ4_NL, IQ4_XS, Q3_K_M, Q3_K_S, Q4_0, Q4_1, Q4_K_M, ... (25 files) | 21 supported, 4 draft | 21 ok, 4 draft |  |
 | unsloth/gemma-4-31B-it-GGUF | BF16, mtp-BF16, mtp-F16, mtp-Q8_0, IQ4_NL, IQ4_XS, Q3_K_M, Q3_K_S, Q4_0, Q4_1, Q4_K_M, ... (26 files) | 22 supported, 4 draft | 22 ok, 4 draft |  |
 | google/gemma-4-E4B-it-qat-q4_0-gguf | gemma-4-E4B_q4_0-it | supported | ok | q4_0: identical (Vulkan, CPU) |
-| google/gemma-4-12B-it-qat-q4_0-gguf | (base) | supported | ok | q4_0: CPU 4 of 5 chat prompts identical, CUDA 3 of 5; the rest split at near ties (section 10.1, #645) |
+| google/gemma-4-12B-it-qat-q4_0-gguf | (base) | supported | ok | q4_0: Metal 5 of 5 chat prompts identical to llama.cpp Metal (0.003 RMS, #676), CPU 4 of 5, CUDA 3 of 5; the rest split at near ties (section 10.1, #645) |
 | unsloth/Qwen3.8-27B-GGUF | BF16, Q4_0, Q4_1, Q8_0, UD-IQ1_M, UD-IQ1_S, UD-IQ2_S, UD-IQ2_XS, UD-IQ2_XXS, UD-IQ3_S, ... (28 files) | 26 supported, 1 no arch, 1 draft | 26 ok, 1 no arch, 1 draft |  |
 | unsloth/Qwen3.6-35B-A3B-GGUF | BF16, MXFP4_MOE, Q8_0, UD-IQ1_M, UD-IQ2_M, UD-IQ2_XXS, UD-IQ3_S, UD-IQ3_XXS, UD-IQ4_NL, ... (24 files) | 24 supported | 24 ok |  |
 | unsloth/Qwen3.6-35B-A3B-MTP-GGUF | BF16, MXFP4_MOE, Q8_0, UD-IQ1_M, UD-IQ2_M, UD-IQ2_XXS, UD-IQ3_S, UD-IQ3_XXS, UD-IQ4_NL, ... (22 files) | 22 supported | 22 ok |  |
@@ -1884,7 +1887,30 @@ control token) in the middle of the German answer ("auf<image|>die Außenseite")
 Serving, Studio and the Microsoft.Extensions.AI clients leave such control tokens out of the text since #677 (`skip_special_tokens`, as
 llama-server: "aufdie Außenseite"); the CLI still prints them (docs/api-overview.md "Control tokens in the text").
 `WindowKvParityTests` (and `SessionWindowKvTests`) now take `SHARPLIGHT_TEST_PROVIDER=metal`, and macos.yml's metal job runs them on the HF tiny
-Cohere2-MoE and Gemma 4 MoE checkpoints it generates. The 12B on a real Mac remains open (no Mac in the swarm).
+Cohere2-MoE and Gemma 4 MoE checkpoints it generates.
+
+**Metal (#676).** The fleet's Mac mini (Apple M6, 16 GB, macOS 27.2) ran the same file against llama.cpp b12774 (1715275) with Metal
+(`llamacpp_greedy.c`, `LLAMA_GREEDY_NGL=99`). The engine used `sharplight <gguf> --provider metal --chat -p ... -n 128 --ctx 1024 --trace`.
+#645's prompt file was not reachable, and the customer has not sent their requests. So the five prompts were rewritten from the table above (thinking off, 128 greedy tokens each, the rendered `text` fed to llama.cpp, all prompt ids identical):
+`What is the capital of France? Answer in one sentence.` · `Erkläre in drei Sätzen auf Deutsch, wie ein Kühlschrank funktioniert.` ·
+`Write a Python function that returns the n-th Fibonacci number.` · `Extract the name, age and city from this text and answer only with JSON:
+"Anna Berger is 34 years old and lives in Graz."` · `Summarize Romeo and Juliet in two sentences.` Both engines' CPU builds ran on the same Mac for comparison
+(Sharplight `--cpu`, llama.cpp `LLAMA_GREEDY_NGL=0`, 8 threads).
+
+| Prompt (smallest top-2 gap on Metal) | Metal vs llama.cpp Metal | CPU vs llama.cpp CPU | llama.cpp Metal vs llama.cpp CPU |
+|---|---|---|---|
+| capital of France (0.30) | identical | identical | identical |
+| fridge in three German sentences (0.03) | identical | from step 13 (gaps 0.07 / 0.25) | identical |
+| Python Fibonacci function (0.008) | identical | from step 75 (gaps 0.07 / 0.01) | from step 78 (gaps 0.12 / 0.005) |
+| JSON extraction (0.18) | identical, valid JSON | identical | identical |
+| Romeo and Juliet in two sentences (0.08) | identical | from step 5 (gaps 0.02 / 0.23) | identical |
+
+All 5 Metal answers match llama.cpp's Metal ids over 128 tokens, including the continuation past the first `<turn|>` and a step whose top two
+tokens are 0.008 apart. Teacher-forced on llama.cpp Metal's ids (`SHARPLIGHT_TRACE_IDS` + `SHARPLIGHT_TRACE_LOGITS`, llama.cpp's logits flag),
+the two Metal runs are 0.003 RMS apart (largest difference 0.06 over 32 steps of the Romeo and 78 of the Fibonacci prompt). Every pair that includes a CPU run is 0.12-0.18 RMS apart, as on
+#645's hosts (Sharplight CPU vs Metal 0.15 / 0.12). So on Metal both engines compute the q4_0 products the same way, and the near-tie splits
+of the table above come from the CPU / CUDA 8-bit activation rounding. No answer contained a thought block, the JSON answer parses, and no
+answer emitted `<image|>`. Decode speed in these single-sequence `--trace` runs: 18.4-19.0 tok/s on Metal, 11.4-12.1 on the CPU.
 
 #### 10.1.1 Thinking output over `sharplight serve` (#702)
 
@@ -3056,7 +3082,7 @@ no new ops were needed), and Core's latent-diffusion pipeline runs them with hos
 | Qwen-Image 2.1 image editing, Lumina-Image-2.0, HiDream, AuraFlow, MiniMax-H3-Image | - | missing (recognized in GGUF and safetensors single files and rejected as "Not supported yet: ... (diffusion transformer)") | the graph contract (`DiffusionGraphs`), the description, the flow sampler and the companion-file loading are kind-generic |
 | LoRA | kohya-ss (SD 1.x diffusers names, SDXL SGM names, FLUX original names), diffusers / PEFT, ComfyUI `.safetensors`; LyCORIS (LoCon, LoHa, LoKr, Tucker cores, full diffs) and DoRA since 2026-11-26 | **supported** for SD 1.x / 2.x / XL, SD3 / SD3.5, FLUX.1, FLUX.2, Chroma, Qwen-Image, Z-Image, Krea 2 (merged at load, role `lora[@scale]`, several at once; SD3 / Z-Image / FLUX.2 since 2026-12-02, #18) | [below](#lora), [LyCORIS / DoRA](#lycoris) |
 | TAESD tiny autoencoders (madebyollin/taesd, taesdxl, taesd3, taef1) | diffusers `AutoencoderTiny` folder / file, the original `taesd*_decoder` / `_encoder` files | **supported since 2026-11-26** (role `tiny-vae`: full-size previews, optional fast decode / encode; SD 1.x / 2.x / XL, SD3, FLUX.1, Chroma, Z-Image) | [below](#taesd) |
-| ControlNet (SD 1.x / 2.x / XL; lllyasviel/control_v11p_sd15_canny, diffusers/controlnet-canny-sdxl-1.0) | diffusers `ControlNetModel` folder, the original `control_model.*` files (`.pth` / `.safetensors`) | **supported since 2026-11-26** (role `controlnet`: a control image with scale and start / end) | [below](#controlnet) |
+| ControlNet (SD 1.x / 2.x / XL; lllyasviel/control_v11p_sd15_canny, diffusers/controlnet-canny-sdxl-1.0) | diffusers `ControlNetModel` folder, the original `control_model.*` files (`.pth` / `.safetensors`) | **supported since 2026-11-26** (role `controlnet`: a control image with scale and start / end; multi-ControlNet since 2026-12-02, #841: roles `controlnet:2`, ..., tiny checks only) | [below](#controlnet) |
 | FLUX.1 ControlNet (InstantX layout, e.g. InstantX/FLUX.1-dev-Controlnet-Canny) | diffusers `FluxControlNetModel` folder or file | **supported since 2026-12-02** (role `controlnet` on FLUX.1 models) | [below](#flux-controlnet) |
 | FLUX.1 union ControlNet (InstantX/FLUX.1-dev-Controlnet-Union, Shakker-Labs Union-Pro), XLabs ControlNet (XLabs-AI/flux-controlnet-*-v3), multi-ControlNet | diffusers `FluxControlNetModel` folder or file; XLabs' original single files | **supported since 2026-12-02** (#721: `ImageGenerationOptions.ControlMode`, roles `controlnet:2`, ..., `ImageGenerationRequest.Controls`; tiny checks only) | [below](#flux-controlnet-kinds) |
 | SD3 / SD3.5 ControlNet (InstantX/SD3-Controlnet-Canny / -Pose / -Tile, stabilityai/stable-diffusion-3.5-large-controlnet-{canny,depth,blur}, alimama-creative/SD3-Controlnet-Inpainting), multi-ControlNet | diffusers `SD3ControlNetModel` folder or file | **supported since 2026-12-02** (#784: role `controlnet` on SD3 models, roles `controlnet:2`, ...; inpainting ControlNet #842; tiny checks only) | [below](#sd3-controlnet) |
@@ -3736,8 +3762,24 @@ Verification (tools/make-controlnet-references.py: diffusers' StableDiffusionCon
 (Vulkan, CUDA) relative RMS for control_v11p_sd15_canny with SD 1.5, 1.4e-6 / 7e-6 for diffusers/controlnet-canny-sdxl-1.0 (fp16 files) with
 SDXL base; whole images: SD 1.5 + Canny (512×768, guidance 7.5, scale 1) **82.8 dB** (Vulkan) / **83.1 dB** (CUDA), SDXL + Canny (768×1152,
 guidance 5, scale 0.5, the model card's) **60.6 dB** / **59.7 dB**. The original `control_v11p_sd15_canny.pth` maps to exactly the diffusers folder's weights and configuration. The
-`.slm` round trip keeps the ControlNet and rebuilds it for the control image's size. Not done: multi-ControlNet, guess mode, the union / XS
+`.slm` round trip keeps the ControlNet and rebuilds it for the control image's size. Not done: guess mode, the union / XS
 ControlNets (SD3 ControlNets: [below](#sd3-controlnet)), T2I adapters, a preprocessor (the control image is given).
+
+Multi-ControlNet (2026-12-02, #841; diffusers' `MultiControlNetModel` in `StableDiffusionControlNetPipeline` / `StableDiffusionXLControlNetPipeline`):
+further ControlNets by roles `controlnet:2`, `controlnet:3`, ... (renamed under `controlnet2.`, ... by `DiffusionAddOns.Merge`, as for FLUX.1;
+`ControlNetHyperParameters.ReadAll`). `denoise_control` then runs each ControlNet on its own control image with its own scale and sums the
+residuals: `control_image` is [N, 3·K, H, W] (each batch row's K images, channels concatenated) and `control_scale` [N, K]; one ControlNet keeps
+the old [N, 3, H, W] / [N] inputs, so older packages load unchanged. Component config `controlNets` = K with `controlPerRow` true (conditions per
+batch row, every row of a guided step sees all of them). `ImageGenerationRequest.Controls`: condition k runs ControlNet k, ControlNets without a
+condition idle at scale 0; more conditions than ControlNets, or several conditions for one UNet ControlNet, are refused. Each `ControlCondition`
+may carry its own `Start` / `End` (diffusers' per-net `control_guidance_start` / `_end`; FLUX.1 and SD3 take them too). The ControlNets of a set
+must embed their control images at the same resolution (true of every released SD ControlNet).
+
+Verification (tools/make-tiny-multi-controlnet-references.py: two random ControlNets `ControlNetModel.from_unet` + noise on the tiny SD 1.5
+pipeline, 128×64, Euler, 4 steps, guidance 6; `TinyMultiControlNetTests`): one `denoise_control` evaluation with both ControlNets (2 rows, per-row
+scales [0.8, 0.6] / [0.4, 1.2]) within 9.7e-7 (CPU) / 8.7e-7 (Vulkan llvmpipe) relative RMS; whole images against diffusers: the first ControlNet
+alone 92 / 89 dB, the pair (0.8 + 0.6) 89 / 89 dB, the pair with step ranges [0, 0.5] and [0.25, 1] 87 / 89 dB (CPU / llvmpipe); the other
+references are 22-36 dB away. The `.slm` round trip keeps both. NVIDIA GPUs (CUDA, Vulkan) and real SD 1.5 / SDXL ControlNet pairs: not run yet.
 
 <a id="flux-controlnet"></a>
 FLUX.1 ControlNets (2026-12-02, #18): diffusers' `FluxControlNetModel` (the InstantX layout: InstantX/FLUX.1-dev-Controlnet-Canny, ...; folder or
@@ -3794,7 +3836,7 @@ More FLUX.1 ControlNet kinds (2026-12-02, #721):
   a `.slm` keeps them. `ImageGenerationRequest.Controls` lists the conditions (image, own `Scale` / `Mode`); condition k runs ControlNet k
   (ControlNets without a condition idle at scale 0) or, with one ControlNet, each condition runs it (adapter dimension `controls`: the graph
   is rebuilt for that many passes). Residuals are summed over the conditions; start / end apply to all. Component config `controlNets`,
-  `controlModes`. A set may not mix XLabs and latent ControlNets (diffusers decides by the first net), several UNet ControlNets are refused.
+  `controlModes`. A set may not mix XLabs and latent ControlNets (diffusers decides by the first net). UNet sets: [above](#controlnet) (#841).
   diffusers quirk: with one net and several images, scalar `control_guidance_start` / `_end` give one keep entry per net and its `zip` drops
   every image after the first; the reference passes them per image (the engine always applies every condition).
 
@@ -3959,6 +4001,12 @@ Design notes:
     the release VAE's encodings of 8 photos and 8 colour fields (tools/fit-cogvideox-latent-rgb.py; 0.083 RMS error on targets of 0.53 RMS in
     [−1, 1]), divided by the VAE's scaling factor (2B 1.15258426, 5B 0.7). Before, no video model described latent colours, so Studio showed no
     previews for any of them.
+  - Previews of the other video families (#837): ComfyUI's latent RGB factors and biases (comfy/latent_formats.py `Wan21`, `Wan22` (48
+    channels), `HunyuanVideo`, `LTXV` (128), `Mochi`; `VideoLatentRgbFactors`) on the Wan / HunyuanVideo / LTX-Video / Mochi adapters' VAE
+    configs. ComfyUI applies them after its `process_in` ((x − mean) / std for Wan and Mochi, x · 0.476986 for HunyuanVideo, LTX's VAE
+    normalizes itself), which is the model space the sampler steps on here, so they are used unchanged. They are given only when the VAE has
+    the release's channel count (Wan 2.2 A14B: the Wan 2.1 VAE's 16); an importer can override them with `<arch>.vae.latent_rgb_factors`.
+    The tiny pipelines' VAEs have fewer channels (except Mochi's 12), so `VideoPreviewTests` passes them its own factors.
   - Spatial decode tiles (`VideoGenerationOptions.TiledDecode`, CLI `--tiled-decode`): diffusers' `enable_tiling()` for the streamed decoder: tiles
     of half the VAE's sample size (30 × 45 latent pixels at 720 × 480, strides 25 / 36, blends 40 / 72 pixels), each streamed over all chunks with
     its own caches and graphs rebuilt per tile size (adapter dimension `VideoDiffusionGraphs.DecodeTileDimension`: only the VAE graphs at the

@@ -218,7 +218,8 @@ internal sealed unsafe class WeightUploader : IDisposable
         }
 
         ulong needed = Math.Max((ulong)_totalBytes, (ulong)_largestRow);
-        ulong minimum = Math.Max(MinStagingSize, RoundUp((ulong)_largestRow));
+        // Not above the largest allocation (a device limited below MinStagingSize still stages, in smaller steps).
+        ulong minimum = Math.Max(Math.Min(MinStagingSize, _dev.Memory.MaxAllocation), RoundUp((ulong)_largestRow));
         ulong size = Math.Min(MaxStagingSize, Math.Min(RoundUp(needed), _dev.Memory.MaxAllocation));
         size = Math.Min(size, Math.Max(minimum, _dev.Memory.StagingHeadroom() / MaxSlots));
         size = Math.Max(size, minimum);

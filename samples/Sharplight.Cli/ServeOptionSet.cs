@@ -36,7 +36,7 @@ internal sealed class ServeOptionSet
     private readonly Option<string[]> _models = new("--model")
     {
         HelpName = "NAME=MODEL[,key=value...]",
-        Description = "Serve another model (file, stored or Hub model) under NAME; repeatable. Per-model keys: ctx, slots, batch, device (auto, cpu, an index, a device id such as vulkan:1, or several joined with +), mmproj, template, lazy, pin, idle (seconds), offload, precision (strict, fast, full), expert-read-depth, expert-predict (0, 1, 2), kind (chat, embedding, reranker), task (a task kind such as speech-recognition or time-series).",
+        Description = "Serve another model (file, stored or Hub model) under NAME; repeatable. Per-model keys: ctx, slots, batch, device (auto, cpu, an index, a device id such as vulkan:1, or several joined with +), mmproj, audio (chat audio tower file, MiniCPM-o), template, lazy, pin, idle (seconds), offload, precision (strict, fast, full), expert-read-depth, expert-predict (0, 1, 2), kind (chat, embedding, reranker), task (a task kind such as speech-recognition or time-series).",
         DefaultValueFactory = _ => [],
     };
 
@@ -133,6 +133,13 @@ internal sealed class ServeOptionSet
         Description = "Vision projector for the models without their own (images are not served yet).",
     };
 
+    private readonly Option<string?> _audioTower = new("--audio-tower")
+    {
+        HelpName = "file",
+        Description = "Chat audio tower file (the 'audio' auxiliary: MiniCPM-o's audio GGUF) of the positional model, when it is not found beside it; "
+            + "other models take the per-model key audio.",
+    };
+
     private readonly Option<string?> _chatTemplate = new("--chat-template")
     {
         HelpName = "file",
@@ -215,6 +222,7 @@ internal sealed class ServeOptionSet
         command.Options.Add(_mtpTokens);
         command.Options.Add(_specMaxBatch);
         command.Options.Add(_mmproj);
+        command.Options.Add(_audioTower);
         command.Options.Add(_chatTemplate);
         command.Options.Add(_temperature);
         command.Options.Add(_vramReserve);
@@ -292,7 +300,8 @@ internal sealed class ServeOptionSet
             parseResult.GetValue(_kvSnapshots),
             parseResult.GetValue(_workers) ?? [],
             parseResult.GetValue(_microBatches),
-            parseResult.GetValue(_restartExitCode));
+            parseResult.GetValue(_restartExitCode),
+            parseResult.GetValue(_audioTower));
     }
 
     private static StepFloorPolicy? ParseStepFloor(string? value)

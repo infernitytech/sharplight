@@ -94,7 +94,7 @@ public sealed unsafe class MetalSegment : IStreamedSegment, IPartialOutputSegmen
             // Streamed weights (with a state scope) are copied into shared memory at every execution, never wrapped.
             if (!options.StreamWeights || options.StateScope is null)
             {
-                _wrapRuns = MappedWeightRuns.Plan(program.Buffers);
+                _wrapRuns = MappedWeightRuns.Plan(program.Buffers, dev.LargestWeightBuffer);
             }
 
             IReadOnlyDictionary<Models.WeightInfo, int>? banks = null;

@@ -16,6 +16,13 @@ public sealed class TranscribeOptionSet
     /// <summary><c>--cpu</c>.</summary>
     public Option<bool> Cpu { get; } = new("--cpu") { Description = "Run on the CPU provider instead of a GPU." };
 
+    /// <summary><c>--provider</c>.</summary>
+    public Option<string?> Provider { get; } = new("--provider")
+    {
+        Description = "GPU provider to run on (metal, vulkan, cuda); default: the first available one (Metal on Apple silicon, else Vulkan).",
+        HelpName = "name",
+    };
+
     /// <summary><c>--device</c>.</summary>
     public Option<int?> Device { get; } = OptionFactory.OptionalInteger("--device", "Index of the device to use (see sharplight --devices); default: a discrete GPU when there is one.", minimum: 0, helpName: "index");
 
@@ -60,7 +67,7 @@ public sealed class TranscribeOptionSet
         var command = new RootCommand("Transcribes a WAV file with a speech-recognition model (Whisper and compatible).");
         command.Arguments.Add(Model);
         command.Arguments.Add(Audio);
-        foreach (Option option in new Option[] { Cpu, Device, Language, Translate, NoTimestamps, Prompt, ConditionOnPreviousText, BeamSize, Format, Verbose, Repeat })
+        foreach (Option option in new Option[] { Cpu, Provider, Device, Language, Translate, NoTimestamps, Prompt, ConditionOnPreviousText, BeamSize, Format, Verbose, Repeat })
         {
             command.Options.Add(option);
         }
@@ -81,6 +88,10 @@ public sealed class TranscribeOptionSet
             BeamSize = parseResult.GetValue(BeamSize),
         };
         return new TranscribeSettings(parseResult.GetValue(Model)!, parseResult.GetValue(Audio)!, parseResult.GetValue(Cpu), parseResult.GetValue(Device),
-            recognition, parseResult.GetValue(Format), parseResult.GetValue(Verbose), parseResult.GetValue(Repeat));
+            
+            recognition, parseResult.GetValue(Format), parseResult.GetValue(Verbose), parseResult.GetValue(Repeat))
+        {
+            ProviderName = parseResult.GetValue(Provider),
+        };
     }
 }

@@ -386,6 +386,25 @@ cannot set this for its host. Start the worker process with it (`env MallocSpace
 (the IOAccelerator regions and the graphics ledger: 205-460 MiB at the unload, 4 MiB five seconds later; `currentAllocatedSize` is
 already 4 MiB at device close).
 
+**Compile sessions on macOS (#672).** Each Slang compile worker holds a global session (~130-190 MiB of malloc memory) while it
+compiles. A worker idle for `SHARPLIGHT_COMPILE_IDLE_MS` (default 5000 ms; negative = never) releases it (#640). A prepare releases them
+when it returns (`TrimCompilers`), so the idle timer matters only for loads that compile. A customer's M1 Pro (v0.3.3, sessions kept for the
+life of the process) kept ~1.8 GB of "Malloc Small" after a Gemma 4 12B load. The same cold load on the Mac mini (`SHARPLIGHT_SMOKE_NO_PREPARE=1
+SHARPLIGHT_SMOKE_IDLE_MS=10000`, context 8192, 8192 KV tokens, 132 kernels compiled, empty compilation cache), in MiB:
+
+| | sessions released (default) | kept (`SHARPLIGHT_COMPILE_IDLE_MS=-1`) | released, `MallocSpaceEfficient=1` | kept, `MallocSpaceEfficient=1` |
+| --- | --- | --- | --- | --- |
+| loaded: footprint / malloc in use | 1964 / 1098 | 1952 / 1099 | 1840 / 1094 | 1902 / 1095 |
+| 2 s later | 1963 / 1090 | 1952 / 1090 | 1833 / 1086 | 1894 / 1086 |
+| 10 s later | 1341 / 20 | 1952 / 1090 | 827 / 20 | 1894 / 1086 |
+| "Malloc Small" (VM tag 2) dirty + swapped, 10 s later | 433 | 887 | 14 | 824 |
+
+The sessions are released: malloc's live bytes drop from ~1.1 GB to 20 MiB. The allocator returns part of the freed memory by itself
+(footprint −620 MiB). The rest stays in the footprint until memory runs short, unless the process started with `MallocSpaceEfficient=1`
+(−1 GB, down to the 0.83 GB the model's GPU buffers and file pages need). `malloc_zone_pressure_relief` resolves in `/usr/lib/libSystem.dylib`
+and returns 0 bytes, so `NativeHeap.Trim` stays enabled but does nothing (#809). `SlangCompilerMemoryTests.IdleWorkersReleaseTheirGlobalSessions`
+checks the release on macOS through `malloc_zone_statistics`' live bytes (6 sessions there: 1060 → 4 MiB) and prints the footprint.
+
 Mac mini (Apple M6, macOS 27.2.1), `tools/c-api-check/run.sh` options as in #684's table below, `phys_footprint` in MiB; "settled" is 5 s
 after the unload (`SHARPLIGHT_SMOKE_SETTLE_MS=5000`); in brackets with `MallocSpaceEfficient=1`:
 

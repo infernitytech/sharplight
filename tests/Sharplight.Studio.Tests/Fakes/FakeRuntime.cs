@@ -145,6 +145,11 @@ internal sealed class FakeRuntime : IModelRuntime
             new DeviceMemory(Cpu.Id, Cpu.Name, false, Cpu.TotalMemory, 24L << 30, true),
         ]);
 
+    /// <summary>The companion files by role per model path (<see cref="FindCompanions"/>); empty for paths not listed.</summary>
+    public Dictionary<string, IReadOnlyDictionary<string, string>> Companions { get; } = [];
+
+    public IReadOnlyDictionary<string, string> FindCompanions(string path) => Companions.GetValueOrDefault(path) ?? new Dictionary<string, string>();
+
     public void RaiseCompleted(RequestRecord record) => RequestCompleted?.Invoke(this, record);
 
     public void Dispose()

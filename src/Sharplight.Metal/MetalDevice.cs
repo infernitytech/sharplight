@@ -937,6 +937,17 @@ internal sealed unsafe class MetalDevice : IComputeDevice
                 long mappingEnd = (mappingBase + mappingLength + page - 1) & ~(page - 1);
                 long start = Math.Max(Math.Min(rangeStart, pointer), mappingBase) & ~(page - 1);
                 long end = Math.Min((Math.Max(rangeStart + rangeBytes, pointer + bytes) + page - 1) & ~(page - 1), mappingEnd);
+                if (end - start > LargestWeightBuffer)
+                {
+                    // One buffer: never above the largest Metal creates or the configured limit (#766); the caller copies the weight instead.
+                    if (ranges.Count == 0)
+                    {
+                        _mappings.Remove(mappingBase);
+                    }
+
+                    return null;
+                }
+
                 nint handle = ObjCRuntime.Send(Properties.Handle, Selectors.NewBufferWithBytesNoCopy, (void*)start, (nuint)(end - start), MetalConstants.SharedUntracked, 0);
                 if (DiagnosticSwitches.LoadTiming)
                 {

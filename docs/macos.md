@@ -1126,9 +1126,9 @@ First run with the annotations: main run [46220253738](https://github.com/infern
 **Open items of the Metal track** (after round 5):
 - Metal 4 tensor operations (`MTLTensor`, `mpp::tensor_ops::matmul2d`) on M5-class GPUs, once Slang emits MSL 4 and a runner (or a
   real Mac) with macOS 26 is available; detected per device, with the simdgroup kernels as the fallback.
-- A benchmark on a real Mac against llama.cpp's Metal backend with an identical procedure (same GGUF files, `llama-bench -ngl 99
-  -fa 1 -p 512 -n 128 -r 5` against `sharplight --bench 512`, idle machine), before a Metal row goes into the website benchmark data.
-  It should also compare `SHARPLIGHT_MTL_RESIDENCY_SET=0` against the default on a large model.
+- ~~A benchmark on a real Mac against llama.cpp's Metal backend with an identical procedure~~ done on the fleet's Mac mini (M6, #262,
+  benchmarks §327, `bench/results/s262/`): prefill 0.85-0.93x of llama.cpp b12774's tensor-API run, decode 0.91-1.07x, Qwen2.5-0.5B
+  (mostly Q5_0) 0.75x / 0.82x (#1005); residency sets neutral for decode, prefill +2-10 % in five of six pairs, so they stay the default.
 - Smaller: the decode attention's fused combine needs device-scope fences Metal lacks within a dispatch; the split-f16 GEMM
   (`gemm_cm2` with `GEMM_SPLIT`) has no 8x8 form yet, so strict f32 matmuls with constant weights keep the SIMT GEMM on Metal.
 
@@ -1421,6 +1421,26 @@ once as its copy. LLM files of other formats (Gemma 4 12B QAT Q4_0) are read in 
 - **CUDA / Vulkan** copy resident weights to device memory; they page-lock (`cuMemHostRegister`) or import (VK_EXT_external_memory_host)
   mapped pages only for streamed and sparse expert weights, which read them at every step. The file pages of uploaded weights stay
   clean page cache, so nothing is held twice there.
+
+### Weight splitting under a largest buffer (#766)
+
+`MetalDevice.LargestWeightBuffer` is `maxBufferLength` or `DeviceMemoryLimits.MaxAllocation` (`SHARPLIGHT_LIMIT_MAX_ALLOCATION`),
+whichever is smaller (#758); `CompiledModel` splits larger weights into row pieces (`WeightSplitting`). Checked on the Mac mini (M6):
+
+- `WeightSplittingTests` (Sharplight.Metal.Tests, ported from the Vulkan suite; device opened with `MaxAllocation` 1 MiB): split MatMul
+  (F32 / F16 / Q8_0), Gather (exact), MatMulId banks (F32 / Q8_0, by rows of every expert and by expert ranges), Conv, grouped Conv and
+  ConvTranspose match the unlimited device (products within 2e-3 relative). 14 / 14 passed at the first run; nothing in the Metal
+  kernels needed changing.
+- Two things did: **wrapped mapped-file runs** (#940) were not bounded, so Qwen3-0.6B Q4_K_M under a 64 MiB limit wrapped one 263 MB
+  range (on an iOS device with a small `maxBufferLength` that wrap fails). `MappedWeightRuns.Plan` now ends a run before the largest
+  buffer less two pages (the wrap rounds to pages), and `TryWrapMapping` refuses a larger range (the weight is copied);
+  `MappedWeightTests.RunsStayWithinTheLargestBuffer`. And **the activation arena** is one buffer too: the automatic rows per pass
+  (`LlmModel.BatchTokens`) also halve until the estimated activations fit the devices' smallest `LargestWeightBuffer` (2048 rows of
+  Qwen3-0.6B need a 107 MiB arena; under 64 MiB it now picks 512). Below the 512-row floor, give `--batch` yourself.
+- End to end, `sharplight <gguf> --provider metal -p "The history of the Roman Empire in three sentences:" -n 128 --trace`,
+  `SHARPLIGHT_LIMIT_MAX_ALLOCATION=67108864` against no limit: Qwen3-0.6B Q8_0 (token embeddings split, 677 → 696 nodes) and Q4_K_M
+  (wrapped runs of 63.9-66.9 MB) give the same 128 ids. MoE: `tiny-random-inkling2-wide-f32.gguf` (expert banks 384 KiB) with a 256 KiB
+  limit (`--ctx 128 --batch 2`) and a 128 KiB limit (`--ctx 64 --batch 1`) gives the unlimited run's 32 ids.
 
 ### Slang: 8x8 fragment loads from `uint4` shared arrays on Metal
 

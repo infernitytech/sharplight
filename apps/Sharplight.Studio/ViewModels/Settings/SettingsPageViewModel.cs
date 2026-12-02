@@ -40,6 +40,7 @@ internal sealed partial class SettingsPageViewModel : PageViewModel
         _services = services;
         Updates = new UpdatesViewModel(services);
         Storage = new StorageSettingsViewModel(services);
+        CodingTools = new CodingToolsSettingsViewModel(services);
         Load();
         _initializing = true;
         SelectedTabIndex = Enum.TryParse<SettingsTab>(services.Settings.Current.SettingsTab, out var tab) ? (int)tab : 0;
@@ -69,6 +70,9 @@ internal sealed partial class SettingsPageViewModel : PageViewModel
 
     /// <summary>Where everything is kept: portable, system or custom location, and changing it.</summary>
     public StorageSettingsViewModel Storage { get; }
+
+    /// <summary>Claude Code, Codex CLI and OpenCode pointed at the server, and back.</summary>
+    public CodingToolsSettingsViewModel CodingTools { get; }
 
     /// <inheritdoc/>
     public override string Title => "Settings";

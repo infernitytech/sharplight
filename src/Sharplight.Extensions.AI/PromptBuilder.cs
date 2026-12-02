@@ -138,6 +138,9 @@ internal static class PromptBuilder
                         parts.Add(ChatContentPart.Image());
                         hasImage = true;
                         break;
+                    case DataContent dc when dc.HasTopLevelMediaType("audio"):
+                        throw new NotSupportedException($"Audio content ('{dc.MediaType}') needs the serving engine: use a {nameof(ServingChatClient)} over a "
+                            + "ModelService with audio input (MiniCPM-o); this client takes text and images only.");
                     case DataContent dc:
                         throw new NotSupportedException($"Unsupported content type '{dc.MediaType}'. Only text and images are supported.");
                     case UriContent uc:

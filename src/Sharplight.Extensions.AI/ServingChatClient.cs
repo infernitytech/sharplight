@@ -13,8 +13,10 @@ namespace Sharplight.Extensions.AI;
 /// <see cref="IChatClient"/> over the batched serving engine (<see cref="ModelService"/>, e.g. a chat model of a <c>ModelHost</c>): calls
 /// are continuously batched with every other request of the model, queued fairly per <see cref="ServingChatClientOptions.Tenant"/> and
 /// isolated in the prefix cache per <see cref="ServingChatClientOptions.CachePartition"/>. The model's chat template, reasoning and
-/// tool-call parsing apply. Text, reasoning, tool calls and tool results are mapped, and images (<see cref="DataContent"/> with an image
-/// media type) where the service takes image input (<see cref="ModelService.SupportsImages"/>; they are batched like text). Thread-safe; the
+/// tool-call parsing apply. Text, reasoning, tool calls and tool results are mapped, images (<see cref="DataContent"/> with an image
+/// media type) where the service takes image input (<see cref="ModelService.SupportsImages"/>; they are batched like text) and recordings
+/// (<see cref="DataContent"/> with an <c>audio/*</c> media type, WAV unless <see cref="ModelServiceOptions.AudioDecoder"/> decodes others) where it
+/// takes audio input (<see cref="ModelService.SupportsAudio"/>, MiniCPM-o). Thread-safe; the
 /// caller keeps ownership of the service (and of any lease that keeps it loaded).
 /// </summary>
 /// <example>
@@ -327,18 +329,19 @@ public sealed class ServingChatClient : IChatClient
             return new ChatTurn("assistant", text, Reasoning: reasoning.Length > 0 ? reasoning : null, ToolCalls: calls.Count > 0 ? calls : null);
         }
 
-        var images = message.Contents.OfType<DataContent>().Where(content => content.HasTopLevelMediaType("image")).ToList();
+        var media = message.Contents.OfType<DataContent>().Where(content => content.HasTopLevelMediaType("image") || content.HasTopLevelMediaType("audio")).ToList();
         string role = message.Role == ChatRole.System ? "system" : "user";
-        if (images.Count == 0)
+        if (media.Count == 0)
         {
             return new ChatTurn(role, text);
         }
 
-        // Images first, then the text, in the order the message lists them.
+        // Images, recordings and text in the order the message lists them.
         var parts = message.Contents
             .Select(content => content switch
             {
                 DataContent data when data.HasTopLevelMediaType("image") => ChatPart.FromImage(new ImageData(data.Data.ToArray(), data.MediaType, null)),
+                DataContent data when data.HasTopLevelMediaType("audio") => ChatPart.FromAudio(new AudioData(data.Data.ToArray(), data.MediaType)),
                 TextContent t => ChatPart.FromText(t.Text),
                 _ => null,
             })

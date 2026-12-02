@@ -4,6 +4,7 @@ using Sharplight.Audio;
 using Sharplight.Hub;
 using Sharplight.Storage;
 using Sharplight.Studio.Services.Audio;
+using Sharplight.Studio.Services.CodingTools;
 using Sharplight.Studio.Services.Documents;
 using Sharplight.Studio.Services.Feed;
 using Sharplight.Studio.Services.Fit;
@@ -74,7 +75,7 @@ internal sealed class StudioHost : IDisposable
         var database = new StudioDatabase(paths.DatabaseFile);
         var stats = new SqliteStatsStore(database);
         var server = new KestrelApiServer(runtime.Host);
-        var library = new ModelLibrary(settings, engine.Converter);
+        var library = new ModelLibrary(settings, engine.Converter, runtime.FindCompanions);
         var usage = new JsonModelUsageStore(paths.ModelUsageFile);
         var services = new StudioServices(settings, runtime, hub, library, new SqliteConversationStore(database), stats, server,
             new DocumentExtractor(), new SystemMonitor(runtime), platform, dispatcher, theme,
@@ -82,7 +83,13 @@ internal sealed class StudioHost : IDisposable
             new EngineAudioPlayer(audioDevices, settings, new AudioPlaybackHub(settings)), new EngineAudioRecorder(audioDevices, audioEncoder, settings),
             audioDecoder, audioDevices, storage, container.GetRequiredService<IFeedService>(), usage,
             new ModelMaintenanceService(settings, storage, runtime, library, usage, precompiler), new LicenseGate(settings),
-            new DeviceMemoryWatch(runtime, settings));
+            new DeviceMemoryWatch(runtime, settings), CodingToolsService.ForCurrentUser(paths.CodingToolsFile));
+        // Coding tools still pointed at Studio's server by an earlier run that did not close normally go back to their own settings.
+        if (settings.Current.CodingTools.ResetOnExit && services.CodingTools.HasConnections)
+        {
+            ResetCodingTools(services);
+        }
+
         return new StudioHost(services, runtime, hub, new StatsRecorder(runtime, stats), new ModelUsageRecorder(runtime, usage), server, container);
     }
 
@@ -119,9 +126,23 @@ internal sealed class StudioHost : IDisposable
         return new ModelLoadRequest(name, path, current.DefaultLoad, current.DisabledFeatures);
     }
 
-    /// <summary>Stops the server, unloads the models and releases the devices.</summary>
+    private static void ResetCodingTools(StudioServices services)
+    {
+        var logger = Program.Logs.CreateLogger("Sharplight.Studio.CodingTools");
+        foreach (var error in services.CodingTools.ResetAll())
+        {
+            logger.LogWarning("Coding tool settings not reset: {Error}", error);
+        }
+    }
+
+    /// <summary>Puts the coding tools' settings back (when set), stops the server, unloads the models and releases the devices.</summary>
     public void Dispose()
     {
+        if (Services.Settings.Current.CodingTools.ResetOnExit)
+        {
+            ResetCodingTools(Services);
+        }
+
         try
         {
             _server.StopAsync().Wait(TimeSpan.FromSeconds(5));

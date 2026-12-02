@@ -79,6 +79,12 @@ internal sealed partial class VideoDiffusionGenerator : IVideoGenerator
     /// <summary>Creates the pipeline for a model (the model stays owned by the caller).</summary>
     /// <param name="model">A video-generation model following <see cref="VideoDiffusionGraphs"/>.</param>
     public VideoDiffusionGenerator(TaskModel model)
+        : this(model, null)
+    {
+    }
+
+    /// <summary>Creates the pipeline with other latent preview factors than the VAE component's (tests: tiny VAEs have none).</summary>
+    internal VideoDiffusionGenerator(TaskModel model, float[]? rgbFactors)
     {
         _model = model;
         var description = model.Description;
@@ -103,9 +109,9 @@ internal sealed partial class VideoDiffusionGenerator : IVideoGenerator
         _latentChannels = vae.ConfigValue(DiffusionConfigKeys.LatentChannels, 16);
         _spatialDownscale = vae.ConfigValue(DiffusionConfigKeys.Downscale, 8);
         _temporalDownscale = vae.ConfigValue(VideoConfigKeys.TemporalDownscale, 4);
-        _rgbFactors = vae.Config.TryGetValue(DiffusionConfigKeys.LatentRgbFactors, out var factors)
+        _rgbFactors = rgbFactors ?? (vae.Config.TryGetValue(DiffusionConfigKeys.LatentRgbFactors, out var factors)
             ? [.. factors.EnumerateArray().Select(f => f.GetSingle())]
-            : [];
+            : []);
         _wholeVideoDecoder = vae.Graphs.Contains(VideoDiffusionGraphs.VaeDecode);
         _tileFrames = vae.ConfigValue(VideoConfigKeys.DecodeTileFrames, 0);
         _decodeChunkFrames = Math.Max(1, vae.ConfigValue(VideoConfigKeys.DecodeChunkFrames, 1));
