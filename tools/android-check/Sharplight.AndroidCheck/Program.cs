@@ -39,6 +39,12 @@ const int NewTokens = 32;
 var cpu = new CpuProvider();
 var info = cpu.GetDevices()[0];
 Console.WriteLine($"android-check: {info.Name}, {Environment.OSVersion}, {string.Join(", ", info.Capabilities.Select(c => $"{c.Key}={c.Value}"))}");
+// The memory the planner sees (MemAvailable within the cgroup's limit): an emulator's 2 GB left too little for SmolLM2 once (#797).
+if (cpu.QueryMemory(info) is { } memory)
+{
+    const double GiB = 1024.0 * 1024 * 1024;
+    Console.WriteLine($"android-check: memory total {memory.Total / GiB:F2} GiB, available {(memory.Budget - memory.Usage) / GiB:F2} GiB");
+}
 
 using var stream = File.Create(outPath);
 using var json = new Utf8JsonWriter(stream, new JsonWriterOptions { Indented = true });

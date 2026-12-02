@@ -117,7 +117,9 @@ namespace Sharplight.Architectures;
 /// <see cref="WellKnown.DecodeMultimodalGraph"/> graphs (DeepStack blocks of the tower are added after
 /// the first layers) and prompts are assembled by <see cref="Qwen35Multimodal"/>.
 /// Optional audio tower (<c>decoder.audio.*</c>, <see cref="AudioTowerParameters"/>): the definition gets the audio tower's graph, the multimodal graph and a
-/// speech-recognition description (<see cref="AudioLanguageModelDescription"/>). Optional <c>decoder.embedding_input</c> (bool): the multimodal graph is
+/// speech-recognition description (<see cref="AudioLanguageModelDescription"/>); a <see cref="AudioTowerParameters.PooledWhisper"/> tower (MiniCPM-o) is chat audio
+/// input instead, in the primary source or an auxiliary <see cref="AuxiliaryRoles.Audio"/> source whose keys, attachments and weights are merged into the
+/// definition: it gets the tower's graph and the multimodal graph, no description (<c>LlmModel.CreateAudioPrompts</c>). Optional <c>decoder.embedding_input</c> (bool): the multimodal graph is
 /// built for models fed with host-computed embedding rows.
 /// Semantics: RMS norm weights multiply directly (any "1 + w" convention is folded in by the importer); q/k rows are in
 /// rotate-half (neox) order per head, whatever <c>rope.style</c> says about the pairing the rope op uses on them is the
@@ -205,9 +207,61 @@ public sealed class DecoderAdapter : IModelAdapter
             }
         }
 
+        // Chat audio input (MiniCPM-o's pooled Whisper tower, #777): in an auxiliary "audio" source (openbmb's audio GGUF) or the primary (a package
+        // saved from such a pair). Its graph joins the definition; LlmModel.CreateAudioPrompts compiles it and the rows enter through the multimodal graph.
+        var metadata = src.Metadata;
+        var attachments = src.Attachments;
+        var chatAudioSrc = sources.Auxiliary.GetValueOrDefault(AuxiliaryRoles.Audio);
+        if (AudioTowerParameters.From(chatAudioSrc ?? src) is { Tower: AudioTowerParameters.PooledWhisper } chatAudio)
+        {
+            var merged = new Dictionary<string, WeightInfo>(weights, StringComparer.Ordinal);
+            if (chatAudioSrc is not null)
+            {
+                if (!string.Equals(chatAudioSrc.Architecture, src.Architecture, StringComparison.Ordinal))
+                {
+                    throw new NotSupportedException($"The audio tower source '{chatAudioSrc.Path}' belongs to architecture '{chatAudioSrc.Architecture}', not '{src.Architecture}'.");
+                }
+
+                if (AudioTowerParameters.From(src) is not null)
+                {
+                    throw new NotSupportedException($"{src.Architecture}: the model has an audio tower of its own besides the '{AuxiliaryRoles.Audio}' source '{chatAudioSrc.Path}'.");
+                }
+
+                (metadata, attachments) = MergeAudioSource(src, chatAudioSrc, merged);
+                owned.AddRange(chatAudioSrc.OwnedResources);
+            }
+
+            foreach (var w in PooledWhisperAudioTowerGraph.DerivedWeights(chatAudio, merged.GetValueOrDefault).ToList())
+            {
+                merged[w.Name] = w;
+            }
+
+            weights = merged;
+            var tower = PooledWhisperAudioTowerGraph.Build(chatAudio, merged.GetValueOrDefault);
+            long width = tower.Outputs[ChunkedAudioTowerGraph.EmbeddingsOutput].Shape[1].Fixed;
+            if (width != hp.NEmbd)
+            {
+                throw new InvalidDataException($"The audio tower produces {width}-wide embeddings but the language model's hidden size is {hp.NEmbd}.");
+            }
+
+            graphs[ChunkedAudioTowerGraph.AudioEncodeGraph] = tower;
+            if (!graphs.ContainsKey(WellKnown.DecodeMultimodalGraph))
+            {
+                graphs[WellKnown.DecodeMultimodalGraph] = graphBuilder.BuildMultimodal(0);
+                if (graphs.ContainsKey(WellKnown.DraftGraph) && graphBuilder.BuildDraftMultimodal(0) is { } draft)
+                {
+                    graphs[WellKnown.DraftMultimodalGraph] = draft;
+                }
+            }
+        }
+        else if (chatAudioSrc is not null)
+        {
+            throw new NotSupportedException($"The '{AuxiliaryRoles.Audio}' source '{chatAudioSrc.Path}' has no chat audio tower ('{AudioTowerParameters.PooledWhisper}').");
+        }
+
         // Audio tower (audio language models such as Qwen3-ASR): its rows replace the audio placeholders through the multimodal graph.
         ModelDescription? audioDescription = null;
-        // MiniCPM-o's pooled Whisper tower is chat audio input, not a speech recognizer: PooledWhisperAudioEncoder runs it on its own (chat wiring: #777).
+        // MiniCPM-o's pooled Whisper tower is chat audio input (above), not a speech recognizer.
         if (AudioTowerParameters.From(src) is { Tower: not AudioTowerParameters.PooledWhisper } audio)
         {
             var prompt = AudioPromptSettings.From(src)
@@ -363,12 +417,47 @@ public sealed class DecoderAdapter : IModelAdapter
             Weights = weights,
             Graphs = graphs,
             States = states,
-            SourceMetadata = src.Metadata,
+            SourceMetadata = metadata,
             OwnedResources = owned,
             Properties = props,
             Description = audioDescription,
-            Attachments = audioDescription is null ? new Dictionary<string, IWeightSource>() : src.Attachments,
+            Attachments = audioDescription is not null || graphs.ContainsKey(ChunkedAudioTowerGraph.AudioEncodeGraph) ? attachments : new Dictionary<string, IWeightSource>(),
         };
+    }
+
+    /// <summary>
+    /// Merges a chat audio tower source into the language model's: its <c>audio.*</c> weights into <paramref name="weights"/>, its
+    /// <c>&lt;arch&gt;.audio.*</c> keys (tower and feature extractor) and attachments (the mel filter bank) into the returned metadata and attachments,
+    /// so the definition describes the pair as one source (and a package saved from it loads without the companion).
+    /// </summary>
+    private static (IReadOnlyDictionary<string, object> Metadata, IReadOnlyDictionary<string, IWeightSource> Attachments) MergeAudioSource(
+        ModelSource src, ModelSource audio, Dictionary<string, WeightInfo> weights)
+    {
+        foreach (var (name, w) in audio.Weights)
+        {
+            if (name.StartsWith(AudioTowerParameters.WeightPrefix, StringComparison.Ordinal))
+            {
+                weights[name] = w;
+            }
+        }
+
+        var metadata = new Dictionary<string, object>(src.Metadata, StringComparer.Ordinal);
+        string prefix = audio.Architecture + ".audio.";
+        foreach (var (key, value) in audio.Metadata)
+        {
+            if (key.StartsWith(prefix, StringComparison.Ordinal))
+            {
+                metadata[key] = value;
+            }
+        }
+
+        var attachments = new Dictionary<string, IWeightSource>(src.Attachments, StringComparer.Ordinal);
+        foreach (var (key, value) in audio.Attachments)
+        {
+            attachments.TryAdd(key, value);
+        }
+
+        return (metadata, attachments);
     }
 
     private static void CheckVision(ModelSource src, ModelSource visionSrc, VisionParameters vision, DecoderHyperParameters hp)

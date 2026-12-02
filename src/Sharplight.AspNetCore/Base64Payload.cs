@@ -13,7 +13,7 @@ internal static class Base64Payload
         }
         catch (FormatException)
         {
-            throw ApiException.BadRequest("Invalid base64 image data.");
+            throw ApiException.BadRequest("Invalid base64 data.");
         }
     }
 }

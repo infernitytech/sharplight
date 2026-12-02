@@ -41,6 +41,29 @@ internal sealed class PooledWhisperAudioEncoder : IDisposable
     /// <param name="cancellationToken">Cancels the compilation.</param>
     /// <exception cref="NotSupportedException">The source has no such tower.</exception>
     public static PooledWhisperAudioEncoder Create(ModelSource src, IReadOnlyList<DeviceSlot> devices, CancellationToken cancellationToken = default)
+        => Create(src, null, new PlacementOptions { Devices = devices, Compile = new CompileOptions { CancellationToken = cancellationToken } });
+
+    /// <summary>Compiles the tower of a language model with chat audio input (the definition's <see cref="ChunkedAudioTowerGraph.AudioEncodeGraph"/>).</summary>
+    /// <param name="def">The model definition (<c>DecoderAdapter</c> merged the tower's keys, filter bank and weights into it).</param>
+    /// <param name="placement">
+    /// Devices, fallback and compile settings (cache, disabled features, matrix precision, cancellation); the row bounds are the tower's own.
+    /// </param>
+    /// <exception cref="NotSupportedException">The definition has no such tower.</exception>
+    public static PooledWhisperAudioEncoder Create(ModelDefinition def, PlacementOptions placement)
+    {
+        ArgumentNullException.ThrowIfNull(def);
+        var src = new ModelSource
+        {
+            Format = "definition",
+            Architecture = def.Architecture,
+            Metadata = def.SourceMetadata,
+            Weights = def.Weights,
+            Attachments = def.Attachments,
+        };
+        return Create(src, def.Graphs.GetValueOrDefault(ChunkedAudioTowerGraph.AudioEncodeGraph), placement);
+    }
+
+    private static PooledWhisperAudioEncoder Create(ModelSource src, ComputeGraph? graph, PlacementOptions placement)
     {
         ArgumentNullException.ThrowIfNull(src);
         var p = AudioTowerParameters.From(src);
@@ -49,27 +72,24 @@ internal sealed class PooledWhisperAudioEncoder : IDisposable
             throw new NotSupportedException($"{src.Architecture}: the source has no '{AudioTowerParameters.PooledWhisper}' audio tower.");
         }
 
-        var weights = new Dictionary<string, WeightInfo>(src.Weights, StringComparer.Ordinal);
-        foreach (var w in PooledWhisperAudioTowerGraph.DerivedWeights(p, weights.GetValueOrDefault).ToList())
+        if (graph is null)
         {
-            weights[w.Name] = w;
+            var weights = new Dictionary<string, WeightInfo>(src.Weights, StringComparer.Ordinal);
+            foreach (var w in PooledWhisperAudioTowerGraph.DerivedWeights(p, weights.GetValueOrDefault).ToList())
+            {
+                weights[w.Name] = w;
+            }
+
+            graph = PooledWhisperAudioTowerGraph.Build(p, weights.GetValueOrDefault);
         }
 
-        var graph = PooledWhisperAudioTowerGraph.Build(p, weights.GetValueOrDefault);
-        int maxRows = p.WindowFrames / 2;
-        var compiled = CompiledModel.Compile(graph, new PlacementOptions
+        var compiled = CompiledModel.Compile(graph, placement with
         {
-            Devices = devices,
-            Compile = new CompileOptions
+            Compile = placement.Compile with
             {
                 MaxTokens = p.WindowFrames,
                 ContextLength = 1,
-                SymbolBounds = new Dictionary<string, long>
-                {
-                    [WellKnown.AudioFrameSymbol] = p.WindowFrames,
-                    [WellKnown.EncoderSymbol] = maxRows / p.PoolStep,
-                },
-                CancellationToken = cancellationToken,
+                SymbolBounds = SymbolBounds(p),
             },
         });
         var component = SpeechRecognitionDescription.FeatureExtractor(src, p.WindowFrames);
@@ -80,6 +100,34 @@ internal sealed class PooledWhisperAudioEncoder : IDisposable
         int width = (int)graph.Outputs[ChunkedAudioTowerGraph.EmbeddingsOutput].Shape[1].Fixed;
         return new PooledWhisperAudioEncoder(compiled, features, new PooledWhisperAudioLayout(p.WindowFrames, p.PoolStep, p.AttentionChunkRows, p.MelBins),
             p.WindowFrames * features.HopLength, width);
+    }
+
+    /// <summary>The bounds of the tower's symbols: a whole window of frames and its rows.</summary>
+    internal static Dictionary<string, long> SymbolBounds(AudioTowerParameters p) => new()
+    {
+        [WellKnown.AudioFrameSymbol] = p.WindowFrames,
+        [WellKnown.EncoderSymbol] = p.WindowFrames / 2 / p.PoolStep,
+    };
+
+    /// <summary>The width of an embedding row.</summary>
+    public int Width => _width;
+
+    /// <summary>Device memory of the compiled tower (weights and activations).</summary>
+    public long DeviceMemoryBytes => _compiled.ResidentMemoryBytes;
+
+    /// <summary>The embedding rows of a recording of <paramref name="samples"/> samples, without encoding it (the processor's count).</summary>
+    /// <param name="samples">Samples at <see cref="SampleRate"/>.</param>
+    public int RowsFor(int samples)
+    {
+        int rows = 0;
+        for (int start = 0; start < Math.Max(samples, 1); start += _windowSamples)
+        {
+            int piece = Math.Min(_windowSamples, samples - start);
+            int frames = Math.Min((piece + _features.HopLength - 1) / _features.HopLength, _layout.WindowFrames);
+            rows += _layout.OutputRows(frames);
+        }
+
+        return rows;
     }
 
     /// <summary>Encodes a recording.</summary>
