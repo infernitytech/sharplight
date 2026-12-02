@@ -283,28 +283,28 @@ internal static unsafe class ScalarMath
                 for (; i < n; i++)
                 {
                     float v = x[i];
-                    y[i] = v * MathF.Tanh(v > 20f ? v : (float)Math.Log(1.0 + Math.Exp(v)));
+                    y[i] = v * VectorActivations.Tanh(v > 20f ? v : (float)Math.Log(1.0 + Math.Exp(v)));
                 }
                 break;
             case UnaryKind.Elu:
                 i = LaneUnaryLoops.Elu(x, y, n, scale);
                 for (; i < n; i++)
                 {
-                    y[i] = x[i] >= 0 ? x[i] : scale * (MathF.Exp(x[i]) - 1f);
+                    y[i] = x[i] >= 0 ? x[i] : scale * (VectorExp.Exp(x[i]) - 1f);
                 }
                 break;
             case UnaryKind.Celu:
                 i = LaneUnaryLoops.Celu(x, y, n, scale);
                 for (; i < n; i++)
                 {
-                    y[i] = MathF.Max(0f, x[i]) + MathF.Min(0f, scale * (MathF.Exp(x[i] / scale) - 1f));
+                    y[i] = MathF.Max(0f, x[i]) + MathF.Min(0f, scale * (VectorExp.Exp(x[i] / scale) - 1f));
                 }
                 break;
             case UnaryKind.Selu:
                 i = LaneUnaryLoops.Selu(x, y, n, scale, bias);
                 for (; i < n; i++)
                 {
-                    y[i] = x[i] > 0 ? bias * x[i] : bias * scale * (MathF.Exp(x[i]) - 1f);
+                    y[i] = x[i] > 0 ? bias * x[i] : bias * scale * (VectorExp.Exp(x[i]) - 1f);
                 }
                 break; // scale = alpha, bias = gamma
             case UnaryKind.LeakyRelu:
@@ -524,7 +524,7 @@ internal static unsafe class ScalarMath
                 i = UnaryVectorLoops.Exp(x, y, n);
                 for (; i < n; i++)
                 {
-                    y[i] = MathF.Exp(x[i]);
+                    y[i] = VectorExp.Exp(x[i]);
                 }
 
                 break;
@@ -532,7 +532,7 @@ internal static unsafe class ScalarMath
                 i = UnaryVectorLoops.Sigmoid(x, y, n);
                 for (; i < n; i++)
                 {
-                    y[i] = 1f / (1f + MathF.Exp(-x[i]));
+                    y[i] = 1f / (1f + VectorExp.Exp(-x[i]));
                 }
 
                 break;
@@ -540,7 +540,7 @@ internal static unsafe class ScalarMath
                 i = UnaryVectorLoops.Silu(x, y, n);
                 for (; i < n; i++)
                 {
-                    y[i] = x[i] / (1f + MathF.Exp(-x[i]));
+                    y[i] = x[i] / (1f + VectorExp.Exp(-x[i]));
                 }
 
                 break;
@@ -548,7 +548,7 @@ internal static unsafe class ScalarMath
                 i = UnaryVectorLoops.Tanh(x, y, n);
                 for (; i < n; i++)
                 {
-                    y[i] = MathF.Tanh(x[i]);
+                    y[i] = VectorActivations.Tanh(x[i]);
                 }
 
                 break;
@@ -558,7 +558,7 @@ internal static unsafe class ScalarMath
                 for (; i < n; i++)
                 {
                     float v = x[i];
-                    y[i] = 0.5f * v * (1f + MathF.Tanh(0.7978845608028654f * (v + 0.044715f * v * v * v)));
+                    y[i] = 0.5f * v * (1f + VectorActivations.Tanh(0.7978845608028654f * (v + 0.044715f * v * v * v)));
                 }
                 break;
             case UnaryKind.Gelu:

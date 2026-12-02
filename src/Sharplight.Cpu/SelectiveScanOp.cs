@@ -262,7 +262,7 @@ internal sealed unsafe class SelectiveScanOp : CpuOp
     private void StepRow(float* S, float dtRaw, float* B, float* C, float* x, float* y, int h, int p0, int p1, float bias, float A, float D)
     {
         float dt = MathF.Max(Softplus(dtRaw + bias), _dtMin);
-        float decay = _aPerState ? 0f : MathF.Exp(dt * A);
+        float decay = _aPerState ? 0f : VectorExp.Exp(dt * A);
         for (int p = p0; p < p1; p++)
         {
             float xp = x[p];
@@ -287,7 +287,7 @@ internal sealed unsafe class SelectiveScanOp : CpuOp
         float sum = 0;
         for (long i = 0; i < n; i++)
         {
-            float r = row[i] * MathF.Exp(dt * a[i]) + b[i] * coef;
+            float r = row[i] * VectorExp.Exp(dt * a[i]) + b[i] * coef;
             row[i] = r;
             sum += r * c[i];
         }

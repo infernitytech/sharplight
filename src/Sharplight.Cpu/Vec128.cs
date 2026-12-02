@@ -28,4 +28,11 @@ internal static class Vec128
 
         return (a * b) + c;
     }
+
+    /// <summary>
+    /// a * b + c of one value, fused or not by the same rule as the vector form: a fused instruction with FMA3 / NEON, else a separate
+    /// multiply and add (never the C library's <c>fmaf</c>, which an SSE-only NativeAOT build would call for <see cref="MathF.FusedMultiplyAdd"/>).
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static float ScalarMultiplyAdd(float a, float b, float c) => Fma.IsSupported || AdvSimd.IsSupported ? MathF.FusedMultiplyAdd(a, b, c) : (a * b) + c;
 }

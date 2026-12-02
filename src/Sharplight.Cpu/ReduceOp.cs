@@ -447,7 +447,7 @@ internal sealed unsafe class ReduceOp : CpuOp
                     a += v * v;
                     break;
                 default:
-                    a += float.IsNegativeInfinity(m) ? 1f : MathF.Exp(v - m);
+                    a += float.IsNegativeInfinity(m) ? 1f : VectorExp.Exp(v - m);
                     break;
             }
             }

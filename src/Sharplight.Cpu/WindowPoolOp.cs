@@ -140,7 +140,7 @@ internal sealed unsafe class WindowPoolOp : CpuOp
             for (long q = from; q <= position; q++)
             {
                 var (value, score) = Entry(q, Channel(q, windowStart, d), slot, firstRow, firstPosition);
-                float e = MathF.Exp(score - max);
+                float e = VectorExp.Exp(score - max);
                 sum += e;
                 acc += e * value;
             }

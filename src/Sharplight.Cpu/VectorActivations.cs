@@ -32,6 +32,23 @@ internal static class VectorActivations
     private const float Ln2High = 0.693359375f;
     private const float Ln2Low = -2.12194440e-4f;
 
+    /// <summary>
+    /// tanh of one value with the arithmetic of <see cref="Tanh(Vector128{float})"/> (multiply-adds fused as <see cref="Vec128.ScalarMultiplyAdd"/>):
+    /// the scalar paths' replacement for <c>MathF.Tanh</c>, which a NativeAOT build takes from the platform libm (#1019).
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static float Tanh(float x)
+    {
+        float a = MathF.Abs(x);
+        float z = x * x;
+        float p = Vec128.ScalarMultiplyAdd(T0, z, T1);
+        p = Vec128.ScalarMultiplyAdd(p, z, T2);
+        p = Vec128.ScalarMultiplyAdd(p, z, T3);
+        p = Vec128.ScalarMultiplyAdd(p, z, T4);
+        float magnitude = a < TanhPolynomialBelow ? Vec128.ScalarMultiplyAdd(p * z, a, a) : 1f - (2f / (VectorExp.Exp(a + a) + 1f));
+        return MathF.CopySign(magnitude, x);
+    }
+
     /// <summary>tanh of eight lanes.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static Vector256<float> Tanh(Vector256<float> x)

@@ -191,6 +191,29 @@ arm64 container and the emulator are green, the x64 container's comparison faile
   compare.py reports which differ ("libm differs: MathF.Exp n of 4096 (max k ulp)" / "libm equal") and names them in the error of
   differing ids. The next run settles it (#1014's follow-up); if libm is the cause, the kernels' scalar tails should stop calling it.
 
+Fifth round (#1019; run 46966952888 of main `d5fe130`, the first one with #1014's libm fingerprint): libm is the cause.
+
+- **libm fingerprint:** both containers' C library (termux-docker's bionic) rounds the float functions differently from the desktops'
+  glibc, the same inputs on arm64 and x64: `MathF.Exp` 415 of 4096 (max 1 ulp), `MathF.Exp+` 427, `MathF.Log` 142, `MathF.Tanh` 5-7,
+  `MathF.Sin` 43, `MathF.Cos` 53. The double functions differ too, rarely on x64 (`Math.Exp` 9, `Math.Sin` 2, `Math.Cos` 7, `Math.Pow` 6 of
+  4096) and often on arm64 (`Math.Exp` 367, `Math.Pow` 394, `Math.Sin` 124), all by at most 1 ulp.
+- **container arm64:** 32 ids equal again despite that: at `neondot` only the last n % 4 values of a softmax / SiLU row call libm.
+- **container x64** (Xeon 6973P-C): ids part at step 18 as before (Android "... Espace de Paris ...", desktop "... northern part of the
+  country ..."), ONNX bit-identical. At the x86 `v128` tier the softmax (`Simd.ExpShifted`), SiLU, sigmoid and exp loops have no vector
+  form (theirs are gated on NEON or AVX2), so every value went through libm's `expf`: a tenth of them 1 ulp off is plenty to flip a near tie.
+- **emulator x86_64:** no result: the job ended after 53 s with nothing but the emulator action's "`/usr/bin/sh` failed with exit code 1"
+  and no annotation from its script's steps (the sample app step reports first), so the emulator itself did not come up; the job log needs
+  a signed-in reader. #1014's run 46963805889 had a result; watch the next run before suspecting the workflow.
+
+The fix (#1019): the CPU kernels no longer call libm's `MathF.Exp` / `MathF.Tanh`. `VectorExp.Exp(float)` is lane 0 of the
+four-lane Cephes exp (within 2 ulp; multiply-adds fused with FMA3 / NEON, separate on SSE, so the same bits on every OS of an instruction
+set) and `VectorActivations.Tanh(float)` the scalar form of the lane tanh. They replace the scalar softmax / SiLU / sigmoid / exp / ELU /
+tanh / GELU-tanh paths, the attention softmaxes and soft-cap, the log-sum-exp / log-softmax rows, the selective scan, gated delta rule,
+linear / relative attention, sparse indexer, window pooling, expert prefetch and LSTM. `PlatformMathTests.CpuKernelsDoNotCallLibmExpOrTanh`
+keeps them out. Left on libm, with reasons: `MathF.Log` (log-softmax / log-sum-exp subtract the same value from a whole row, so argmaxes
+don't move), the unary `Sin` / `Cos` / `Log` / `Pow` ops and the double-precision functions (RoPE tables, erf, softplus): a 1-ulp double
+difference changes the rounded float about once in 2^29 values. The x64 container's ids are checked on the next android.yml run of main.
+
 ## Sample app
 
 `samples/android/Sharplight.AndroidSample` (#709) is a one-screen .NET for Android app (`net11.0-android`, min API 24, CoreCLR + JIT,
