@@ -77,6 +77,28 @@ public sealed class OutputFormat
         return builder.Build("root");
     }
 
+    /// <summary>
+    /// <see cref="AddTo"/> for a chat answer: a JSON format may also come inside a Markdown code fence (<c>```json\n</c> or <c>```\n</c>
+    /// before the value, <c>```</c> after its trailing whitespace), as llama.cpp's chat parsers allow (#753). Models such as Gemma 4 open their
+    /// JSON answers with a fence, and forcing <c>{</c> instead puts the answer far off the model's distribution. The chat output parser strips
+    /// the fence (<see cref="Serving.Chat.ChatOutputParserOptions.StripJsonFence"/>), so the content is the JSON value either way. Other
+    /// formats are returned as <see cref="AddTo"/> gives them.
+    /// </summary>
+    internal GrammarExpr AddChatAnswerTo(GrammarBuilder builder)
+    {
+        var text = AddTo(builder);
+        if (!IsJson)
+        {
+            return text;
+        }
+
+        string name = builder.NewName("json-answer");
+        builder.Add(name, text);
+        var json = GrammarExpr.Ref(name);
+        return GrammarExpr.Choice(json, GrammarExpr.Seq(
+            GrammarExpr.Literal("```"), GrammarExpr.Optional(GrammarExpr.Literal("json")), GrammarExpr.Literal("\n"), json, GrammarExpr.Literal("```")));
+    }
+
     /// <summary>Adds the rules of this format to <paramref name="builder"/> and returns the expression of the formatted text.</summary>
     internal GrammarExpr AddTo(GrammarBuilder builder)
     {

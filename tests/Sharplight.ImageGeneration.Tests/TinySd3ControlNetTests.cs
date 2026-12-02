@@ -11,11 +11,14 @@ namespace Sharplight.ImageGeneration.Tests;
 /// <c>StableDiffusion3ControlNetPipeline</c> from the same noise: InstantX's layout (joint-attention blocks, own position embedding, zero
 /// pooled text, unshifted control latents) on the tiny SD3 pipeline and SD3.5 Large's (image-only blocks on the transformer's patch embedding,
 /// pooled text, shifted control latents) on the tiny SD3.5 pipeline, each with the control scale on every step and on the first half of the
-/// steps; two SD3.5 Large-style ControlNets as a multi-ControlNet set (<c>SD3MultiControlNetModel</c>); on the CPU, Vulkan and CUDA.
+/// steps; two SD3.5 Large-style ControlNets as a multi-ControlNet set (<c>SD3MultiControlNetModel</c>); an inpainting ControlNet (alimama-creative
+/// layout, <c>extra_conditioning_channels</c> 1, #842) on the request's image and mask against <c>StableDiffusion3ControlNetInpaintingPipeline</c>;
+/// on the CPU, Vulkan and CUDA.
 /// </summary>
 public sealed class TinySd3ControlNetTests
 {
     private static readonly string InstantX = Path.Combine(Env.TinySd3, "sd3", "controlnet-instantx");
+    private static readonly string Inpaint = Path.Combine(Env.TinySd3, "sd3", "controlnet-inpaint");
     private static readonly string Large = Path.Combine(Env.TinySd3, "sd35", "controlnet-large");
     private static readonly string Large2 = Path.Combine(Env.TinySd3, "sd35", "controlnet-large2");
     private static readonly string Multi = Path.Combine(Env.TinySd3, "sd35", "controlnet-multi");
@@ -55,7 +58,7 @@ public sealed class TinySd3ControlNetTests
     }
 
     private static async Task Check(TaskModel model, string folder, JsonElement index, ImageGenerationRequest request, ImageGenerationOptions options, string expected,
-        string baseFolder, string label)
+        string baseFolder, string label, double minPsnr = 40)
     {
         using var generator = Env.Clients.Create<IImageGenerator>(model);
         Assert.True(generator.Defaults.ControlNet);
@@ -76,7 +79,7 @@ public sealed class TinySd3ControlNetTests
         double psnr = Env.Psnr(result.Images[0].Rgb.AsArray(), reference.Rgb.AsArray());
         double fromBase = Env.Psnr(result.Images[0].Rgb.AsArray(), uncontrolled.Rgb.AsArray());
         TestContext.Current.SendDiagnosticMessage($"{label}: {psnr:F1} dB from diffusers, {fromBase:F1} dB from the image without control");
-        Assert.True(psnr > 40, $"{label}: PSNR {psnr:F1} dB");
+        Assert.True(psnr > minPsnr, $"{label}: PSNR {psnr:F1} dB");
         Assert.True(fromBase < psnr - 10, $"{label}: the control barely changes the image ({fromBase:F1} dB from the uncontrolled one)");
     }
 
@@ -101,6 +104,65 @@ public sealed class TinySd3ControlNetTests
             ControlStart = settings.GetProperty("start").GetSingle(),
             ControlEnd = settings.GetProperty("end").GetSingle(),
         }, "image_" + run, folder, $"SD3 ControlNet {kind} {run} on {device}");
+    }
+
+    public static TheoryData<string, string> InpaintCases()
+    {
+        var data = new TheoryData<string, string>();
+        foreach (string device in new[] { "cpu", "vulkan", "cuda" })
+        {
+            data.Add(device, "full");
+            data.Add(device, "range");
+        }
+
+        return data;
+    }
+
+    /// <summary>
+    /// The inpainting ControlNet takes the request's image and mask (the masked image's shifted latents and the inverted mask, zero pooled
+    /// text, although its config says <c>force_zeros_for_pooled_projection</c>) and the run starts from noise, as the inpainting pipeline does.
+    /// 60 dB: in diffusers a mask channel of ones or unshifted latents still give 42-46 dB on this tiny net.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(InpaintCases))]
+    public async Task InpaintingControlNetMatchesDiffusers(string device, string run)
+    {
+        var (document, slot) = Prepare(Inpaint, device);
+        using var documentScope = document;
+        var index = document.RootElement;
+        var settings = index.GetProperty(run);
+        using var model = Env.Load(Sd3, slot, new Dictionary<string, string> { [AuxiliaryRoles.ControlNet] = Inpaint });
+        await Check(model, Inpaint, index, new ImageGenerationRequest { Prompt = "", Image = Control(Inpaint, "image"), Mask = Control(Inpaint, "mask") },
+            new ImageGenerationOptions
+            {
+                ControlScale = settings.GetProperty("scale").GetSingle(),
+                ControlStart = settings.GetProperty("start").GetSingle(),
+                ControlEnd = settings.GetProperty("end").GetSingle(),
+            }, "image_" + run, Inpaint, $"SD3 inpainting ControlNet {run} on {device}", minPsnr: 60);
+    }
+
+    /// <summary>An inpainting ControlNet refuses a control image (it takes Image + Mask) and a place in a multi-ControlNet set.</summary>
+    [Fact]
+    public async Task InpaintingControlNetRefusesControlImages()
+    {
+        var (document, slot) = Prepare(Inpaint, "cpu");
+        using var documentScope = document;
+        using (var model = Env.Load(Sd3, slot, new Dictionary<string, string> { [AuxiliaryRoles.ControlNet] = Inpaint }))
+        {
+            using var generator = Env.Clients.Create<IImageGenerator>(model);
+            var image = Control(Inpaint, "image");
+            var options = new ImageGenerationOptions { Width = image.Width, Height = image.Height, Steps = 1 };
+            var alone = await Assert.ThrowsAsync<ArgumentException>(async () => await generator.GenerateAsync(
+                new ImageGenerationRequest { Prompt = "x", ControlImage = image }, options, TestContext.Current.CancellationToken));
+            Assert.Contains("inpainting ControlNet", alone.Message, StringComparison.Ordinal);
+            var both = await Assert.ThrowsAsync<ArgumentException>(async () => await generator.GenerateAsync(
+                new ImageGenerationRequest { Prompt = "x", Image = image, Mask = Control(Inpaint, "mask"), ControlImage = image }, options, TestContext.Current.CancellationToken));
+            Assert.Contains("inpainting ControlNet", both.Message, StringComparison.Ordinal);
+        }
+
+        var multi = Assert.ThrowsAny<NotSupportedException>(() => Env.Load(Sd3, slot,
+            new Dictionary<string, string> { [AuxiliaryRoles.ControlNet] = Inpaint, [AuxiliaryRoles.ControlNet + ":2"] = InstantX }));
+        Assert.Contains("inpainting ControlNet", multi.Message, StringComparison.Ordinal);
     }
 
     /// <summary>Two SD3.5 Large-style ControlNets (roles <c>controlnet</c>, <c>controlnet:2</c>) with one image each.</summary>

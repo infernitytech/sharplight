@@ -20,7 +20,8 @@ namespace Sharplight.Import.Diffusers;
 /// <c>controlnet.blocks.{i}</c>; metadata <c>controlnet.sd3.layers</c>, <c>controlnet.sd3.head_count</c>, <c>controlnet.sd3.joint</c> (false
 /// for image-only blocks), <c>controlnet.sd3.position_grid</c> (0 without an own position embedding), <c>controlnet.sd3.dual_attention_layers</c>
 /// and <c>controlnet.sd3.zero_pooled</c> (diffusers' <c>force_zeros_for_pooled_projection</c>: zero pooled text and control latents without
-/// the VAE's shift).
+/// the VAE's shift) and <c>controlnet.sd3.extra_channels</c> (diffusers' <c>extra_conditioning_channels</c>: 1 for inpainting ControlNets such as
+/// alimama-creative/SD3-Controlnet-Inpainting, whose control embedding takes the masked image's latents and the inverted mask).
 /// </para>
 /// </summary>
 internal static partial class Sd3ControlNetCheckpoint
@@ -94,11 +95,15 @@ internal static partial class Sd3ControlNetCheckpoint
         long hidden = patchIn.Shape[0].Fixed;
         int latentChannels = 16;
         int patchArea = config?.Int("patch_size", 2) is int patch ? patch * patch : 4;
-        if (patchIn.Shape[1].Fixed != latentChannels * patchArea)
+        long controlChannels = patchIn.Shape[1].Fixed / patchArea;
+        int extraChannels = (int)(controlChannels - latentChannels);
+        if (patchIn.Shape[1].Fixed % patchArea != 0 || extraChannels is not (0 or 1)
+            || config?.Int("extra_conditioning_channels", extraChannels) is int configured && configured != extraChannels)
         {
-            // alimama-creative's inpainting ControlNet (extra_conditioning_channels 1: the mask beside the masked image's latents).
-            throw new NotSupportedException($"Not supported yet: SD3 ControlNets with extra conditioning channels ('{path}': its control embedding takes "
-                + $"{patchIn.Shape[1].Fixed / patchArea} latent channels, not {latentChannels}; inpainting ControlNets).");
+            // extra_conditioning_channels 1 is alimama-creative's inpainting ControlNet (the mask beside the masked image's latents), the only
+            // kind diffusers has a pipeline for (StableDiffusion3ControlNetInpaintingPipeline).
+            throw new NotSupportedException($"'{path}': the SD3 ControlNet's control embedding takes {patchIn.Shape[1].Fixed} values per patch; supported are "
+                + $"{latentChannels} latent channels (control images) and {latentChannels} + 1 (inpainting ControlNets: masked image latents and the mask).");
         }
 
         bool joint = weights.ContainsKey(Prefix + "txt_in.weight");
@@ -130,6 +135,7 @@ internal static partial class Sd3ControlNetCheckpoint
             [Prefix + "sd3.position_grid"] = ownPositions ? (int)Math.Round(Math.Sqrt(weights[Prefix + "pos_embed"].Shape[0].Fixed)) : 0,
             [Prefix + "sd3.dual_attention_layers"] = dual,
             [Prefix + "sd3.zero_pooled"] = zeroPooled,
+            [Prefix + "sd3.extra_channels"] = extraChannels,
         };
         return new ModelSource
         {

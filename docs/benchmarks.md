@@ -27711,7 +27711,19 @@ uncapped).
 `SegmentIoPackerTests` (Cpu) and `SegmentIoTests` (Vulkan.Tests, both providers): a model of many small segments matches the CPU within
 2e-4 of the largest value at changing row counts, with and without streamed experts, a repeated pass gives equal outputs, and the memory
 besides weights stays under 24 values' worth (about 21 measured; 44 or more with `SHARPLIGHT_SHARED_SEGMENT_IO=0`, so the test fails there). Metal was not touched and not
-tested.
+tested (see 233.6).
+
+### 233.6 Metal (#487, Apple M6, 2026-12-02)
+
+`MetalDevice.SharedSegmentIoCopies` = 1: the placed buffers are `MetalBuffer` views at the plan's offsets into one shared-storage buffer per
+slot (shared arena `segment-io<slot>` of the state scope), and a forwarded input whose source is the same bytes is not copied. Inputs are
+written and outputs read in place by the CPU (unified memory), so there is no staging copy; `SetInput` and `Execute` already wait for the
+graph's pending work (`MetalPendingWork`), which also covers a host input sharing bytes with a value the previous segment still reads.
+`SegmentIoTests` on Metal (`SHARPLIGHT_TEST_PROVIDER=metal`, 7-8 Metal segments with CPU expert segments between them): passes, including the
+memory bound (44-50 values' worth, 5.8-6.6 MB, with `SHARPLIGHT_SHARED_SEGMENT_IO=0`). With the estimator held to the same placement in both
+modes, its outputs are bit-identical with `=0` and `=1` (both stream settings); with the toggle alone the placement differs (the planner counts
+the own buffers), and so do the last bits. Llama-3.1-8B Q4_K_M with `--cpu-offload --gpu-mem 2.5` (one Metal segment, no plan): last-token
+`--logits` identical in both modes.
 
 ## 234. Qwen3-8B-FP8, Llama-3.1-8B bf16 and gpt-oss-20b against vLLM 0.33 on the RTX PRO 6000, every run gated on the other processes' SM use: serving 0.95-1.03x of vLLM's throughput at 16 and 64 streams (§116.1's 1.23-1.28x at 16, taken under desktop load, does not hold), pp8192 0.95-0.99x, decode 1.08-1.28x (2026-11-30)
 

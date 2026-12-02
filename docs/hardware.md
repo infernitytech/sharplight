@@ -69,16 +69,35 @@ row set, the group's own launch, a materialized repeat).
   a `Gather` table into row ranges with the ids moved and clamped per range and each id's rows picked by `Where`. Pieces are zero-copy row
   slices (quantized blocks stay whole), on multiples of 256 rows where they fit, at most 64 per weight; the planner places and counts
   them like any weight. Lookups are bit for bit the unsplit ones, products too on llvmpipe (other drivers may pick another GEMM for the
-  narrower pieces). #758 added the other large weight users:
-  - `MatMulId` expert banks [E, N, K] by expert ranges, like a lookup: every piece computes every slot with its ids clamped into the
-    piece, and `Where` gives each slot the piece its expert is in (bit for bit). A piece reads at most the selected experts plus its two
-    edge experts, but P pieces cost P times the expert arithmetic. The products of one layer share the pieces' ids and masks (the dual
-    gate / up form stays possible); those nodes carry `split_expert_ids`, so the planner keeps them in the layer's routed-expert group
-    with the pieces. Their ids are computed, so sparse expert compilations (`SHARPLIGHT_SPARSE_EXPERT_ROWS`) don't take split banks.
-    A single expert larger than the limit is not split.
+  narrower pieces). The products' matvecs / GEMMs store their columns straight into the concatenation (row stride the full width, #759),
+  so a split LM head costs no extra copy of its [T, V] output; GEMMs not built for such strided stores (int8 / fp8 / library GEMMs, the
+  split-f16 and 8x8 subgroup-matrix GEMMs) compute a piece densely and copy it into its columns (`SHARPLIGHT_NO_SPLIT_PRODUCTS_IN_PLACE=1`
+  restores the concatenation's copy). #758 added the other large weight users:
+  - `MatMulId` expert banks [E, N, K] by output rows of every expert (#768): pieces [E, rows, K] (each gathers its rows of every
+    expert, a strided copy rather than a zero-copy slice) whose products read the router's ids unchanged and are concatenated like
+    `MatMul`, so each piece computes only its rows of the selected experts (no extra arithmetic) and sparse expert compilations
+    (`SHARPLIGHT_SPARSE_EXPERT_ROWS`) still see one ids input. A single expert larger than the limit is covered too: when more than 64
+    such pieces would be needed, the bank is first split by as many rows of every expert as one expert's rows fit, and each of those
+    pieces again in a second pass (nested concatenations).
+  - Only when even one row of all experts exceeds the limit (E · K · bytes per value; about 1 MiB for 256 experts of width 7168 at
+    4.5 bits, so never at a real phone limit of 1 GiB or more) are banks split by expert ranges, like a lookup (#758): every piece
+    computes every slot with its ids clamped into the piece, and `Where` gives each slot the piece its expert is in (bit for bit). P
+    pieces cost P times the expert arithmetic. The products of one layer share the pieces' ids and masks (the dual gate / up form stays
+    possible); those nodes carry `split_expert_ids`, so the planner keeps them in the layer's routed-expert group with the pieces.
+    Their ids are computed, so sparse expert compilations don't take such banks. A kernel form that skips ids outside a piece would
+    remove the extra arithmetic, but no real limit reaches this case.
   - `CodebookMatMul` (AQLM) codes and scales by output groups (the codebooks whole in every piece), concatenated like `MatMul`.
-  - `Conv`, `SequenceConv2d` and `Conv1d` with one group: weight and bias by output channels, concatenated along the channel axis.
-  Grouped convolutions, `ConvTranspose` / `DeformConv` and other ops still keep such a weight whole.
+  - `Conv`, `SequenceConv2d` and `Conv1d`: weight and bias by output channels, concatenated along the channel axis; grouped and
+    depthwise ones (#768) by whole groups, each piece reading its groups' input channels through a `Slice` with fewer groups.
+    `DeformConv` with one group like `Conv` (grouped ones tie offset groups to input channels and stay whole).
+  - `ConvTranspose` / `ConvTranspose1d` (#768, weight [C, O/groups, ...]): grouped ones by whole groups like grouped convolutions; with
+    one group by input channels, each piece reading its input channels and the partial outputs summed (the bias in the first piece),
+    which sums in another order than the unsplit kernel.
+  Other ops still keep such a weight whole.
+- Activations and states are not split: the activation arena of a segment and each state (a layer's K or V cache, all slots) are one
+  allocation each. At a real limit of 1 GiB a layer's f16 KV cache holds 1 GiB / (slots · KV heads · head size · 2 bytes) positions:
+  512K for one slot of 8 × 128 (Llama-3.2-3B, Qwen3-4B), 2M for Gemma 3 1B's 1 × 256, 64K for 8 slots of 8 × 128. Long multi-slot
+  contexts can therefore exceed the limit before weights do (the 1 MiB limit of the tests fails on activations already).
 - Metal reports `maxBufferLength` (or `DeviceMemoryLimits.MaxAllocation` / `SHARPLIGHT_LIMIT_MAX_ALLOCATION`) as
   `LargestWeightBuffer` (#758), so the same splits run on iOS-class devices; Metal profiles captured from a device use its
   `max_buffer_bytes`, known-family profiles have no limit.

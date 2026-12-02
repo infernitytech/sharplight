@@ -256,6 +256,44 @@ public class ParserTests
         Assert.Equal("say hibye", Join(ps, ChatOutputPieceKind.Content));
     }
 
+    /// <summary>Parses with <see cref="ChatOutputParserOptions.StripJsonFence"/> (#753), Gemma 4's thought-channel markers and no tools.</summary>
+    private static List<ChatOutputPiece> ParseFenced(string text, int step, bool strip = true)
+    {
+        var p = new ChatOutputParser(new ChatOutputParserOptions { ReasoningStart = "<|channel>", ReasoningEnd = "<channel|>", StripJsonFence = strip });
+        var o = new List<ChatOutputPiece>();
+        for (int i = 0; i < text.Length; i += step)
+        {
+            o.AddRange(p.Push(text.Substring(i, Math.Min(step, text.Length - i))));
+        }
+
+        o.AddRange(p.Complete());
+        return o;
+    }
+
+    [Theory]
+    [InlineData("```json\n{\"answer\": 51}\n```", "{\"answer\": 51}")]
+    [InlineData("```\n{\"answer\": 51}\n```", "{\"answer\": 51}")]
+    [InlineData("  ```json\n{\"a\": \"x```y\"}```", "{\"a\": \"x```y\"}")]
+    [InlineData("```json\n{\"a\": \"`\"}\n \n```\n", "{\"a\": \"`\"}")]
+    [InlineData("{\"answer\": 51}", "{\"answer\": 51}")]
+    [InlineData("{\n  \"answer\": 51\n}\n", "{\n  \"answer\": 51\n}\n")]
+    [InlineData("<|channel>thought\nThe result is 51.<channel|>```json\n{\"answer\": 51}\n```", "{\"answer\": 51}")]
+    [InlineData("<|channel>thought\n```json\n{}\n```<channel|>{\"answer\": 51}", "{\"answer\": 51}")]
+    [InlineData("```json\n{\"answer\": 5", "{\"answer\": 5")]
+    public void JsonFence_IsStripped(string text, string content)
+    {
+        foreach (int step in new[] { 1, 2, 3, 5, 1000 })
+        {
+            Assert.Equal(content, Join(ParseFenced(text, step), ChatOutputPieceKind.Content));
+        }
+    }
+
+    [Fact]
+    public void JsonFence_StaysWithoutTheOption()
+    {
+        Assert.Equal("```json\n{\"answer\": 51}\n```", Join(ParseFenced("```json\n{\"answer\": 51}\n```", 2, strip: false), ChatOutputPieceKind.Content));
+    }
+
     private sealed class AtFormat : IToolCallFormat
     {
         public string Name => "at";

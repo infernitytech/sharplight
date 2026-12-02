@@ -34,7 +34,9 @@ namespace Sharplight.Architectures;
 /// over the conditions (diffusers' <c>SD3MultiControlNetModel</c>) and added to the image stream after transformer block i (all but the last,
 /// which only updates the image stream) by index ⌊i / (blocks / residuals)⌋ (diffusers' <c>interval_control</c>). The control latents are the
 /// VAE encoder's model latents ((mean − shift) · scale); ControlNets with <see cref="Sd3ControlNetHyperParameters.ZeroPooled"/> get them
-/// without the shift (mean · scale), as diffusers' pipeline encodes them.
+/// without the shift (mean · scale), as diffusers' pipeline encodes them. An inpainting ControlNet
+/// (<see cref="Sd3ControlNetHyperParameters.ExtraChannels"/>, alone) takes [K, C + 1, h, w]: the shifted latents of the masked image and the
+/// inverted mask, embedded together, with zero pooled text (diffusers' <c>StableDiffusion3ControlNetInpaintingPipeline</c>).
 /// </para>
 /// </remarks>
 internal sealed class Sd3TransformerGraphBuilder
@@ -99,6 +101,11 @@ internal sealed class Sd3TransformerGraphBuilder
             if (controls.Count > 1 && conditions != controls.Count)
             {
                 throw new ArgumentOutOfRangeException(nameof(conditions), $"{controls.Count} ControlNets take {controls.Count} control conditions, not {conditions}.");
+            }
+
+            if (controls.Count > 1 && controls.Any(net => net.Inpainting))
+            {
+                throw new NotSupportedException("An SD3 inpainting ControlNet (extra conditioning channels) runs alone, not in a multi-ControlNet set.");
             }
 
             foreach (var net in controls)
@@ -175,7 +182,9 @@ internal sealed class Sd3TransformerGraphBuilder
     private List<Value> ControlNets(Value latent, Value context, Value timestep, Value pooled, Value image, long rows, long columns)
     {
         int k = _conditions;
-        var control = _b.Input(DiffusionGraphs.ControlLatent, InputRole.Other, DataType.F32, new Shape(k, _hp.LatentChannels, _latentHeight, _latentWidth));
+        // Inpainting ControlNets take the mask channel(s) after the latents (one ControlNet only).
+        int channels = _hp.LatentChannels + _controls[0].ExtraChannels;
+        var control = _b.Input(DiffusionGraphs.ControlLatent, InputRole.Other, DataType.F32, new Shape(k, channels, _latentHeight, _latentWidth));
         var scales = _b.Input(DiffusionGraphs.ControlScale, InputRole.Other, DataType.F32, new Shape(k));
         List<Value> total = [];
         for (int c = 0; c < k; c++)
@@ -211,21 +220,24 @@ internal sealed class Sd3TransformerGraphBuilder
             throw new ArgumentException($"The image is {columns}×{rows} tokens; the SD3 ControlNet's position embeddings cover at most {net.PositionGrid}×{net.PositionGrid}.");
         }
 
-        if (net.ZeroPooled)
+        // The inpainting pipeline zeroes the ControlNet's pooled text whatever force_zeros_for_pooled_projection says.
+        bool zeroPooled = net.ZeroPooled || net.Inpainting;
+        if (zeroPooled)
         {
             _zeroPooled ??= _b.Constant("controlnet_zero_pooled", DataType.F32, new Shape(1, _hp.PooledDim), new byte[sizeof(float) * _hp.PooledDim]);
         }
 
-        var vector = _b.Add(Mlp(Sinusoids(timestep, tag + "time_frequencies"), c + "time_in"), Mlp(net.ZeroPooled ? _zeroPooled! : pooled, c + "vector_in"));
+        var vector = _b.Add(Mlp(Sinusoids(timestep, tag + "time_frequencies"), c + "time_in"), Mlp(zeroPooled ? _zeroPooled! : pooled, c + "vector_in"));
         var modulationInput = _b.Silu(vector);
         if (net.PositionGrid > 0)
         {
             image = _b.Add(Linear(Patchify(latent), c + "patch_embed"), PositionEmbeddings(c, net.PositionGrid, rows, columns));
         }
 
-        // The VAE encoder gives (mean - shift) * scale; ControlNets with force_zeros_for_pooled_projection take mean * scale.
-        var latents = net.ZeroPooled && _controlLatentShift != 0f ? _b.Scale(control, 1f, _controlLatentShift) : control;
-        image = _b.Add(image, Linear(Patchify(latents), c + "control_in"));
+        // The VAE encoder gives (mean - shift) * scale; ControlNets with force_zeros_for_pooled_projection take mean * scale (StableDiffusion3-
+        // ControlNetPipeline), inpainting ControlNets (mean - shift) * scale followed by the inverted mask (prepare_image_with_mask).
+        var latents = net.ZeroPooled && !net.Inpainting && _controlLatentShift != 0f ? _b.Scale(control, 1f, _controlLatentShift) : control;
+        image = _b.Add(image, Linear(Patchify(latents, _hp.LatentChannels + net.ExtraChannels), c + "control_in"));
         var text = net.Joint ? Linear(_b.Reshape(context, _textRows, _hp.ContextDim), c + "txt_in") : null;
         _heads = net.HeadCount;
         _qkNorm = _b.HasWeight(c + "joint.0.img_attn.norm_q.weight");
@@ -372,10 +384,10 @@ internal sealed class Sd3TransformerGraphBuilder
     }
 
     /// <summary>Latents [1, C, h, w] → patch rows [h/p · w/p, C·p·p], features ordered (channel, row in patch, column in patch).</summary>
-    private Value Patchify(Value latent)
+    private Value Patchify(Value latent, int channels = 0)
     {
         int p = _hp.PatchSize;
-        int c = _hp.LatentChannels;
+        int c = channels > 0 ? channels : _hp.LatentChannels;
         long rows = _latentHeight / p;
         long columns = _latentWidth / p;
         var split = _b.Reshape(latent, c, rows, p, columns, p);

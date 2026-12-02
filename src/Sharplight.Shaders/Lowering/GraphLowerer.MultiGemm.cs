@@ -42,10 +42,12 @@ public sealed partial class GraphLowerer
         }
 
         var byInput = new Dictionary<Value, List<(Node MatMul, bool Bias)>>();
+        // The products of a split weight store into their columns of the concatenation joining them instead (#759).
+        var splitProducts = SplitProductMatMuls(units);
         foreach (var unit in units)
         {
             if (unit.Node is not { Op.Name: "MatMul" } matmul || unit.Fused is not null || unit.Absorbed is not null || unit.Halves is not null
-                || unit.Gathers is not null)
+                || unit.Gathers is not null || splitProducts.Contains(matmul))
             {
                 continue;
             }
