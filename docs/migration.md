@@ -46,6 +46,10 @@ No package was renamed or removed; every 0.4 package ships in 0.5 under the same
   token (an empty or short answer with finish reason "stop" and HTTP 200 before). An OpenAI stream or `ServingChatClient` call cut by a
   shutdown reports an error instead of "stop".
 - **Device loss on Vulkan** throws `DeviceLostException` (was `VkException`; #649).
+- **`LoadAsync`'s token cancels the load** (#647): cancelling the token of `ModelHost.LoadAsync` / `IModelHostManager.LoadAsync`
+  also cancels the load when no other caller still waits for it (before, it only ended the wait and the load ran on). This applies to
+  `POST /admin/models/{name}/load` too, which passes the connection's abort token. A request's own token (`AcquireAsync`) still only ends
+  its wait. A load cancelled just as it finishes is discarded instead of being published with a cancelled token.
 - **Token ids outside the vocabulary** (#611): `InferenceSession.Process`, `IBatchDecoder.Step` and the embed / classify runners throw
   `ArgumentOutOfRangeException`; the HTTP API answers 400 `invalid_request` (such ids used to read past the embedding table).
 - **Per-token text** (#524): serving logprobs and `--logits` / `--trace` give a token's own text with its leading space
