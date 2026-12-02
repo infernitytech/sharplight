@@ -138,7 +138,9 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   and wav2vec2-base-960h in `~/models/hf`.
 - Live transcription (#948, model-support section 13 "Live transcription"): `ISpeechRecognizer.TranscribeLiveAsync` is a default interface method
   (`LiveTranscription` re-decodes with local agreement, `LiveTranscriptionState` holds the logic; call it through the interface type), overridden by
-  recognizers that stream natively (`MoshiSpeechRecognizer.LiveStream`). A new wrapper of an `ISpeechRecognizer` must forward it, or it falls back to
+  recognizers that stream natively (`MoshiSpeechRecognizer.LiveStream`; Voxtral Realtime: `CausalAudioSpeechRecognizer.Live.cs`, #1043, graphs
+  `audio_encode_stem` / `audio_encode_stream` with per-layer K / V states, tiny model `tests/Sharplight.Speech.Tests/tools/make_tiny_voxtral_realtime.py` →
+  `~/models/hf/tiny-random-voxtral-realtime`, artifact `models/tiny-random-voxtral-realtime-issue-1043.tar.gz`, `VoxtralRealtimeLiveTests`). A new wrapper of an `ISpeechRecognizer` must forward it, or it falls back to
   re-decoding. Tests: `LiveTranscriptionTests` (Core.Tests, scripted recognizer, paced source), `LiveTranscriptionRealTests` (Speech.Tests, whisper.cpp
   files), `MoshiSttTests.Live_transcription_gives_the_recordings_words`. HTTP (#958): `LiveTranscriptionApi` (WebSocket on `GET /v1/audio/transcriptions`)
   and the conversation WebSocket share `RealtimeAudioSession` (receive loop, PCM input, events, close) and the per-model gate `ClientSlots<TClient>`;
@@ -147,7 +149,7 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   Nemotron ASR streaming streams natively (#961): graph `encode_stream` (`ConformerEncoder.BuildStream`: per-layer attention-input / depthwise caches as
   inputs and row outputs, kept by `ConformerStreamEncoder`), loop in `FrameSpeechRecognizer.Live.cs`; tests `NemotronAsrLiveTests` (tiny model: artifact
   `models/tiny-random-nemotron-3.5-asr-issue-961.tar.gz` into `~/models/hf`, `tools/make_tiny_nemotron_asr.py`). An offline row count includes a last row
-  completed by the subsampling's right padding (`CompleteRowsOf`). Voxtral Realtime: #1043.
+  completed by the subsampling's right padding (`CompleteRowsOf`).
   Hosted `speech-recognition` models get `slots` recognizer clients (#979, `TaskKindClients.ClientCount`, footprint activations per client); uploads run on
   the least busy one without taking it (`ClientSlots.Share`); tests `HostedSpeechRecognizerApiTests`, Hosting.Tests `TaskModelClientCountTests`.
   Studio's Transcribe page has a *Live* mode over it (#960, `TranscribePageViewModel.TranscribeLiveAsync`, docs/studio.md); tests `SpeechPageTests.TranscribeLive_*`

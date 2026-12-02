@@ -2692,6 +2692,17 @@ the next partial) and `Final` (confirmed text, appended; texts carry their leadi
   frames with Mimi (128 frames of encoder context, as the conversation does) and steps them through the temporal transformer; a word is final when the next
   word's end-of-padding token arrives (or the audio ends), the word in progress is the partial text. Windows are cut like `TranscribeAsync`'s (the session's
   frames less the padding), so the words and their times equal the whole recording's.
+  Voxtral Realtime (`CausalAudioSpeechRecognizer`, #1043, section 13.3) runs its causal tower incrementally: each whole 80 ms step of new audio becomes
+  log-mel frames (centered frames with the fixed peak are local, so frames of a piece of the padded window equal the whole window's), the stem graph
+  `audio_encode_stem` (the two causal convolutions; four frames of left context, its first two rows dropped) and the stream graph `audio_encode_stream`
+  (each layer writes the new rows' rotated keys and values into f32 states of a window's 3000 rows and attends over them by the same row spans as the
+  one-pass graph; ~1.6 GB for the 4B), then the decoder steps once per new row (prompt = start token + 38 pads once 39 rows are in). Text trails the audio
+  by the delay (480 ms). A word starts with its `[STREAMING_WORD]` marker and is final once the next marker arrives; its time is the marker's step less the
+  delay, its end after its last text token's step (`TranscribeAsync`'s segments carry the same words since #1043). Windows are cut and padded like
+  `TranscribeAsync`'s (32 silent steps before, delay + 11 after), so live words, times and text equal the whole recording's: checked on jfk.wav and the
+  LibriSpeech clip with the real checkpoint on the CPU, and on three copies of the clip (two windows) with a tiny random checkpoint
+  (`tests/Sharplight.Speech.Tests/tools/make_tiny_voxtral_realtime.py`, `VoxtralRealtimeLiveTests`). The incremental rows differ from the one-pass rows
+  only by matrix-product blocking (≤ 1.5e-6 relative on the CPU). Packages written before #1043 lack the two graphs and re-decode (below).
   Nemotron 3.5 ASR streaming (#961, `FrameSpeechRecognizer.Live.cs`, `ConformerStreamEncoder`) runs NeMo's cache-aware streaming: the adapter adds the graph
   `encode_stream` (`ConformerEncoder.BuildStream`) next to `encode` for causal chunked encoders. Each run takes the feature frames of whole new attention chunks
   (the subsampling over a stretch from three rows before them, picked by a row index input), and every layer attends over its cached normed inputs of the last
@@ -2716,7 +2727,6 @@ the next partial) and `Final` (confirmed text, appended; texts carry their leadi
   confirmed words when the model gives word times); beyond `MaxPendingAudio` everything but its last segment is confirmed as it stands. A pass that takes
   longer than the interval makes the next one take all audio received meanwhile. With `ConditionOnPreviousText` each pass is prompted with the last 200
   characters of confirmed text; a detected language is kept for later passes. Segment-only recognizers spread a segment's time over its words by length.
-  Voxtral Realtime's causal tower still re-decodes here: its incremental encoder state is a follow-up (#1043).
   Over HTTP (#958): the `/v1/audio/transcriptions` WebSocket (`transcript.partial` / `transcript.final` / `transcript.done` events) and `stream=true` on
   the upload (OpenAI's `transcript.text.delta` / `.done`); docs/api-overview.md "Live transcription over HTTP".
   From C (#959): `sharplight_transcription_live_start` / `_push` / `_finish` with a callback per update; docs/c-api.md "Live transcription".
@@ -2818,8 +2828,8 @@ Mistral graph. `CausalAudioSpeechRecognizer` pads the recording as mistral-commo
 steps after; log-mel with the global peak `logPeak` 1.5), encodes it in one pass (one row per 80 ms step) and runs one decoder step per row:
 the prompt is the start token and 38 pad tokens, every later step feeds the previous token. The output interleaves pad and word-marker tokens
 with the words; the transcript is the decoded text. Recordings longer than the window (`window_frames` 6000, about 55 s of audio) are cut into
-consecutive windows, one segment each, without carrying the encoder state across (the encoder is causal, so a stateful form is possible, not
-done); the delay is fixed at the checkpoint's default (6 steps, 480 ms), and the importer ignores the `consolidated.safetensors` copy.
+consecutive windows, one segment each, without carrying the encoder state across; live transcription runs the causal tower incrementally (#1043,
+section 13 "Live transcription"); the delay is fixed at the checkpoint's default (6 steps, 480 ms), and the importer ignores the `consolidated.safetensors` copy.
 
 **Nemotron 3.5 ASR streaming 0.6B** (`nemotron3_5_asr`, `NemotronAsrHfMapping` onto `conformer_asr`): the Parakeet encoder with the streaming
 changes as keys of `ConformerEncoder`: causal subsampling (padding of kernel - 1 before and stride - 1 after on both axes, `SequenceConv2d`
