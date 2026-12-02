@@ -777,6 +777,11 @@ public sealed class LlmModel : IDisposable
     {
         bool anchor = Definition.Property(WellKnown.DraftSampleFromAnchor, false);
         int blockRows = anchor ? Math.Min(draftTokens, blockSize) : Math.Min(draftTokens, blockSize - 1) + 1;
+        if (Definition.Property(WellKnown.DraftBlockWindowRows, 0) is var windowRows && windowRows > blockRows)
+        {
+            graph = ShortenBlockWindows(graph, windowRows - blockRows);
+        }
+
         var placement = PlacementFor(null, ctx, rowBound: (long)slots * blockRows, maxTokens: Math.Max(BatchTokens, slots * blockRows));
         // The block runs past the target's rows; its rows are cut after every pass.
         long paged = kvCacheTokens is > 0 ? PagedRows(kvCacheTokens.Value + (long)slots * (blockRows + Serving.MultiSequenceDecoder.DefaultKvBlockSize)) : 0;
@@ -788,6 +793,26 @@ public sealed class LlmModel : IDisposable
         return new Serving.Speculative.BlockDraftSpeculator(dec, draftTokens, blockSize, Definition.Property(WellKnown.DraftMaskToken, 0),
             Definition.Property(WellKnown.DraftConvTaps, 0), Definition.Property(WellKnown.DraftLatticeCandidates, 0), tokenMap,
             Definition.Property(WellKnown.DraftMarkovHead, false), anchor, Definition.Property(WellKnown.DraftConfidence, false));
+    }
+
+    /// <summary>
+    /// The draft graph with the windows of its non-causal windowed attention shortened by <paramref name="rows"/>: they count from a block's last
+    /// row and were sized for blocks of <see cref="WellKnown.DraftBlockWindowRows"/> rows, so with shorter blocks every row still sees the
+    /// anchor's window (DSpark's block-uniform mask).
+    /// </summary>
+    private static Graph.ComputeGraph ShortenBlockWindows(Graph.ComputeGraph graph, int rows)
+    {
+        var rewriter = new Graph.Optimization.GraphRewriter(graph);
+        foreach (var n in graph.Nodes)
+        {
+            if (n.Op.Name == "CachedAttention" && !n.Attributes.Get("causal", true) && n.Attributes.Get("window", 0L) is var window && window > 0
+                && !rewriter.TryRewrite(n, n.Op, n.Attributes.With("window", Math.Max(1L, window - rows)), n.Inputs))
+            {
+                throw new InvalidOperationException($"The window of '{n.Outputs[0].Name}' could not be shortened for {rows} fewer block rows.");
+            }
+        }
+
+        return rewriter.HasChanges ? rewriter.Build() : graph;
     }
 
     /// <summary>

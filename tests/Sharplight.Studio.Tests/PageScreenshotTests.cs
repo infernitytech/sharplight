@@ -54,6 +54,30 @@ public sealed class PageScreenshotTests
             await model.NavigateAsync(model.ThreeD);
             model.ThreeD.Show(Fakes.FakeMeshGenerator.Torus(96, 48).WithNormals(), "torus");
         }),
+        ("3d-tracks", async (model, window) =>
+        {
+            await model.NavigateAsync(model.ThreeD);
+            var torus = Fakes.FakeMeshGenerator.Torus(96, 48);
+            var cloud = new Sharplight.ThreeD.Mesh3D(torus.Positions, ReadOnlyMemory<int>.Empty, torus.Colors);
+            var queries = ViewModels.ThreeD.TrackDrawing.Grid(160, 120, 3);
+            ViewModels.ThreeD.TrackViewViewModel View(int v)
+            {
+                var track = new Sharplight.ThreeD.TrackedPoints(queries.ToArray(), queries.Select(q => q + new System.Numerics.Vector2(8 * v, 3 * v)).ToArray(),
+                    queries.Select((_, i) => v > 0 && i % 4 == 0 ? 0.2f : 0.9f).ToArray(), queries.Select((_, i) => v > 0 && i % 3 == 1 ? 0.1f : 0.8f).ToArray());
+                return new ViewModels.ThreeD.TrackViewViewModel($"View {v + 1} · view{v}.png", Sharplight.Studio.Services.Imaging.ImageFiles.ToPng(Fakes.FakeImageGenerator.Gradient(160, 120, v)),
+                    160, 120, ViewModels.ThreeD.TrackDrawing.Markers(track), ViewModels.ThreeD.TrackDrawing.Summarize(track));
+            }
+
+            model.ThreeD.Show(cloud, "scene", [View(0), View(1), View(2)],
+                [.. Enumerable.Range(0, 9).Select(i => new ViewModels.ThreeD.MeshMarker(cloud.Position(i * 120), ViewModels.ThreeD.TrackDrawing.ColorOf(i)))]);
+            // The tracks sit under the viewer: scroll the workspace down to them.
+            await HeadlessApp.WaitForAsync(window, () => window.GetVisualDescendants().OfType<Controls.TrackPointsView>().Any(view => view.Markers is { Count: > 0 }));
+            window.UpdateLayout();
+            var scroller = window.GetVisualDescendants().OfType<ThreeDPage>().Single().GetVisualDescendants().OfType<Avalonia.Controls.ScrollViewer>()
+                .MaxBy(viewer => viewer.Extent.Height - viewer.Viewport.Height)!;
+            scroller.ScrollToEnd();
+            window.UpdateLayout();
+        }),
         ("tasks", (model, _) => model.NavigateAsync(model.Tasks)),
         ("server", (model, _) => model.NavigateAsync(model.Server)),
         ("stats", (model, _) => model.NavigateAsync(model.Stats)),
