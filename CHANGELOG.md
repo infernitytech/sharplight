@@ -11,6 +11,10 @@ lost device never looks like an answer, cancellable loads, plan-fit and precompi
 of 0.4. Details, numbers, breaking changes since 0.3.3 and known issues: [docs/release-notes/v0.5.md](docs/release-notes/v0.5.md); every
 break old → new: [docs/migration.md](docs/migration.md) ("0.3 → 0.4" and "0.4 → 0.5"). The entries below list the API changes since 0.4.
 
+Known Apple GPU families (#252): `MetalProvider` implements `IKnownDeviceCatalog` (`metal:apple7` = M1 .. `metal:apple10` = M5 / M6,
+  `KnownDeviceOptions.Driver` = macOS version), so `sharplight-convert precompile --profile metal:apple7` and Studio's *Precompile for other
+  devices…* build Metal code without an exported profile or a Mac; one set serves every Apple-silicon Mac (the families share one code tier).
+
 Packages stay readable when an artifact set cannot be decoded (#689, docs/model-format.md "Extending the format"): a set in a newer ARTS
   format or with a damaged directory used to make the whole package fail to open; it is now skipped at load and listed in the new
   `PackageInfo.UnreadableArtifactSets` (`UnreadableArtifactSetInfo`: id, reason, the provider / tier / kind its id names; printed by

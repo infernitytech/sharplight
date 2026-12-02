@@ -1,3 +1,4 @@
+using System.Globalization;
 using Sharplight.Metal.Interop;
 using Sharplight.Runtime;
 using Sharplight.Shaders;
@@ -14,10 +15,23 @@ namespace Sharplight.Metal;
 /// The GPU list is process-wide (the <c>MTLDevice</c> objects are singletons of the system); provider objects are cheap and stateless.
 /// </remarks>
 /// <param name="options">Provider options, or <see langword="null"/> for the defaults.</param>
-public sealed class MetalProvider(MetalProviderOptions? options = null) : IExecutionProvider
+public sealed class MetalProvider(MetalProviderOptions? options = null) : IExecutionProvider, IKnownDeviceCatalog
 {
     /// <summary>The provider name (<see cref="IExecutionProvider.Name"/>).</summary>
     public const string ProviderName = "metal";
+
+    /// <summary>
+    /// macOS version assumed for a known GPU family without <see cref="KnownDeviceOptions.Driver"/>: 13.0, the oldest the provider runs on
+    /// (buffer GPU addresses). The code tier does not depend on it; it only fills the profile's <c>os_version</c> and <c>metal4</c>.
+    /// </summary>
+    public const string DefaultKnownDriver = "13.0";
+
+    private const string KnownDevicePrefix = ProviderName + ":";
+
+    private static readonly IReadOnlyList<KnownDevice> s_knownDevices = [.. MetalKnownFamilies.All.Select(f => new KnownDevice(ProviderName, f.Id,
+        MetalDeviceProperties.FromKnown(f, new Version(13, 0)).Name,
+        string.Create(CultureInfo.InvariantCulture, $"MTLGPUFamilyApple{f.Generation}: SIMD width {MetalCodeGenerator.SimdWidth}, 32 KB threadgroup memory, simdgroup_matrix 8x8"),
+        []))];
 
     private static readonly Lazy<(IReadOnlyList<MetalDeviceProperties> Devices, string? Error)> s_devices = new(Enumerate);
     private readonly bool _unifiedOnly = (options ?? new MetalProviderOptions()).UnifiedMemoryOnly;
@@ -226,6 +240,73 @@ public sealed class MetalProvider(MetalProviderOptions? options = null) : IExecu
     /// <inheritdoc />
     /// <remarks>Releases the global sessions of the idle Slang workers (about 190 MB each).</remarks>
     public void TrimCompilers() => SlangWorkerPool.Shared.Trim();
+
+    /// <inheritdoc />
+    /// <remarks>The Apple-silicon GPU families (<c>apple7</c> = M1 to <c>apple10</c> = M5 / M6); needs no Mac.</remarks>
+    public IReadOnlyList<KnownDevice> KnownDevices => s_knownDevices;
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// The profile a Mac of the family exports, as far as code generation reads it: SIMD width 32, 32 KB of threadgroup memory and the
+    /// features of <c>MetalDeviceProperties.Features</c> (the same on every listed family, so MSL and metallibs precompiled for one serve
+    /// every Apple-silicon Mac), with the live device's submission budget and workgroup hint. <see cref="KnownDeviceOptions.Driver"/> is the
+    /// target's macOS version (major[.minor[.patch]], at least 13; default <see cref="DefaultKnownDriver"/>); it only fills
+    /// <c>os_version</c> and <c>metal4</c>. Memory, buffer limit, GPU architecture and registry id differ per chip and are left out: the
+    /// device stage (<c>MTLBinaryArchive</c>) is GPU machine code and needs the Mac. No family has optional features.
+    /// </remarks>
+    public DeviceProfile CreateKnownProfile(string id, KnownDeviceOptions? options = null)
+    {
+        ArgumentNullException.ThrowIfNull(id);
+        options ??= new KnownDeviceOptions();
+        var family = MetalKnownFamilies.Find(id)
+            ?? throw new ArgumentException($"Unknown Apple GPU family '{id}'; known: {string.Join(", ", MetalKnownFamilies.All.Select(f => f.Id))}.", nameof(id));
+        string driverText = options.Driver ?? DefaultKnownDriver;
+        if (!TryParseOsVersion(driverText, out var os))
+        {
+            throw new ArgumentException($"Driver '{driverText}' is not a macOS version (major[.minor[.patch]], e.g. 15.3).", nameof(options));
+        }
+
+        if (os.Major < 13)
+        {
+            throw new ArgumentException($"macOS {driverText} cannot run the Metal provider (it needs macOS 13 or later).", nameof(options));
+        }
+
+        if (options.OptionalFeatures.FirstOrDefault() is { } optional)
+        {
+            throw new ArgumentException($"'{optional}' is not an optional feature of {family.Id} (optional: none).", nameof(options));
+        }
+
+        var properties = MetalDeviceProperties.FromKnown(family, os);
+        var info = properties.ToDeviceInfo(-1);
+        var deviceOptions = new DeviceOptions();
+        var capabilities = new Dictionary<string, string>(info.Capabilities)
+        {
+            ["known_device"] = KnownDevicePrefix + family.Id,
+            ["os_version"] = info.Driver,
+        };
+        capabilities.Remove("architecture");
+        capabilities.Remove("max_buffer_bytes");
+        return MetalCodeGenerator.CreateProfile(info, properties.MaxSharedMemory, DeviceFeatures.Effective(info.Features, options.DisabledFeatures),
+            deviceOptions.ResolveSubmissionBudgetMs(info.SubmissionBudgetMs), deviceOptions.ResolveConcurrentWorkgroups(info.ConcurrentWorkgroups), capabilities);
+    }
+
+    private static bool TryParseOsVersion(string text, out Version version)
+    {
+        string normalized = text.Trim();
+        if (int.TryParse(normalized, NumberStyles.None, CultureInfo.InvariantCulture, out int major))
+        {
+            normalized = major.ToString(CultureInfo.InvariantCulture) + ".0";
+        }
+
+        if (Version.TryParse(normalized, out var parsed) && parsed.Major >= 0 && parsed.Revision < 0)
+        {
+            version = parsed;
+            return true;
+        }
+
+        version = new Version();
+        return false;
+    }
 
     /// <inheritdoc />
     /// <remarks>Does nothing: the GPU list is process-wide.</remarks>
