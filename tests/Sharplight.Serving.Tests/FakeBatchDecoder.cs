@@ -478,6 +478,12 @@ public sealed class FakeBatchDecoder : IBatchDecoder, ISimulatedStepTime
             {
                 _kv.Unshare(i.Slot, _ctx[i.Slot].Count);
                 _kv.Grow(i.Slot, _ctx[i.Slot].Count + i.Tokens.Length);
+                // Shared content is never rewritten: the block the input starts writing into is private and unpublished (#743).
+                int first = _ctx[i.Slot].Count / KvBlockSize;
+                if (_ctx[i.Slot].Count % KvBlockSize != 0 && !_kv.IsPrivate(i.Slot, first))
+                {
+                    throw new InvalidOperationException($"Slot {i.Slot} writes into its shared or published block {first}.");
+                }
             }
 
             if (_window is not null)

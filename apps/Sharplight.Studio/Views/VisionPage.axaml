@@ -21,11 +21,12 @@
               <TextBlock Classes="label" Text="Candidate labels (optional)" />
               <TextBox Text="{Binding Candidates}" TextWrapping="Wrap" AcceptsReturn="True" MaxHeight="80" PlaceholderText="cat, dog, a bowl of soup  (models with a text tower score these; empty gives the image's vector)" />
             </StackPanel>
-            <StackPanel Orientation="Horizontal" Spacing="10">
-              <Button Classes="accent" Content="{Binding RunText}" Command="{Binding RunCommand}" />
-              <Button Content="Cancel" Command="{Binding CancelCommand}" IsVisible="{Binding IsRunning}" />
-              <TextBlock Classes="caption" Text="{Binding RunHint}" VerticalAlignment="Center" />
-            </StackPanel>
+            <!-- Docked so the hint wraps next to the buttons instead of running out of the card -->
+            <DockPanel>
+              <Button DockPanel.Dock="Left" Classes="accent" Content="{Binding RunText}" Command="{Binding RunCommand}" />
+              <Button DockPanel.Dock="Left" Margin="10,0,0,0" Content="Cancel" Command="{Binding CancelCommand}" IsVisible="{Binding IsRunning}" />
+              <TextBlock Classes="caption" Text="{Binding RunHint}" VerticalAlignment="Center" TextWrapping="Wrap" Margin="10,0,0,0" />
+            </DockPanel>
             <TextBlock Classes="caption" Text="{Binding ModeDescription}" TextWrapping="Wrap" />
           </StackPanel>
         </Border>

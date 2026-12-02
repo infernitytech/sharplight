@@ -53,3 +53,28 @@ No crash, no missing native library, no binding error in the log (none is writte
 
 Video and image generation runs, microphone and playback devices (the Xvfb machine has no sound server), the real update download and restart
 (the installed build was already the newest), and the stable channel (no stable release exists yet).
+
+## Usability pass (2026-12-02, #715)
+
+All `PageScreenshotTests` states (both themes, 1440 and 900 px) were looked at for problems a user notices. Fixed:
+
+- Chat settings: "Max answer tokens (0 = until the context is full)" was cut off at the panel edge (now a short label with a caption);
+  the sampling sliders explain themselves in tooltips (Temperature, Top P, Top K, Min P, Repetition penalty, with the value that turns
+  each off), the seed field says *Random* when empty, and every `SliderRow`'s slider carries its label as accessible name.
+- The hint next to the Run button of Vision, Audio, Classify, Image, Speak, Transcribe, Video, Enhance and 3D ran out of the card
+  mid-word (a horizontal stack); it now wraps beside the buttons.
+- Statistics at 900 px: the six tiles were cut off ("Time to first tok", "Draft acceptanc"); below 1000 px they form two rows of
+  three, and the tile explanations show two lines instead of an ellipsis.
+- Server: the endpoint lists broke inside paths ("/v1/ messages"); each path is now one unbreakable block. The serve switch has a
+  tooltip and an accessible name.
+- Runs panel of the inference pages: at short window heights it covered the result (Search answer and passages, Audio result,
+  transcript); it folds (header toggle, folded once below 760 px window height) and scrolls.
+- Parameter panels: a divider above *Save these values as a preset*, so a hint cut off at the bottom reads as "scroll for more".
+- Search's folder placeholder (cut off mid-word) is "Folder to search" with the accepted formats as a caption; the feed filter
+  placeholder is shorter; Enhance's "Videos cannot be read: FFmpeg missing" is a warning callout instead of faint caption text;
+  "1 slots" on the Loaded tab is "1 slot"; the Engine settings' device box trims with an ellipsis and shows the full name as a tooltip;
+  the empty Downloads tab hides *Clear finished* and has a *Browse models* button.
+
+Left for follow-ups: #730 (Models page: Library toolbar actions, cleanup counts, Hub filters, Storage bars) and #731 (Settings: tab
+strip size, sentence-long toggle labels, CUDA fallback display, Updates tab). Many other remarks were demo-data artefacts (version numbers,
+sizes, the theme box of the screenshot harness).

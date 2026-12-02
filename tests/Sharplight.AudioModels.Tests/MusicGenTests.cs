@@ -2,7 +2,7 @@ using Sharplight.Audio;
 
 namespace Sharplight.AudioModels.Tests;
 
-/// <summary>MusicGen small against transformers' MusicgenForConditionalGeneration: greedy codes with guidance 3 token by token, the decoded audio, the streaming path.</summary>
+/// <summary>MusicGen small (and medium, when present) against transformers' MusicgenForConditionalGeneration: greedy codes with guidance 3 token by token, the decoded audio, the streaming path.</summary>
 public class MusicGenTests
 {
     private const string Model = "musicgen-small";
@@ -11,16 +11,21 @@ public class MusicGenTests
     private static void RequireAll()
         => AudioModels.Require(AudioModels.Model(Model), AudioModels.Reference("musicgen_codes.i32"), AudioModels.Reference("musicgen_audio.f32"));
 
+    /// <summary>The reference files of a model: <c>musicgen_*</c> for small, <c>&lt;model&gt;_*</c> for the others (tools/audio-reference/reference_musicgen.py).</summary>
+    private static string ReferenceOf(string model, string file) => (model == Model ? "musicgen" : model) + "_" + file;
+
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task Greedy_codes_and_audio_match_the_reference(bool gpu)
+    [InlineData(false, Model)]
+    [InlineData(true, Model)]
+    [InlineData(false, "musicgen-medium")]
+    [InlineData(true, "musicgen-medium")]
+    public async Task Greedy_codes_and_audio_match_the_reference(bool gpu, string name)
     {
-        RequireAll();
-        using var model = AudioModels.Load(AudioModels.Open(gpu), AudioModels.Model(Model));
+        AudioModels.Require(AudioModels.Model(name), AudioModels.Reference(ReferenceOf(name, "codes.i32")), AudioModels.Reference(ReferenceOf(name, "audio.f32")));
+        using var model = AudioModels.Load(AudioModels.Open(gpu), AudioModels.Model(name));
         using var generator = AudioModels.Client<IMusicGenerator>(model);
         Assert.Equal(32000, generator.SampleRate);
-        var expected = AudioModels.Ints("musicgen_codes.i32");
+        var expected = AudioModels.Ints(ReferenceOf(name, "codes.i32"));
         int frames = expected.Length / 4;
         var request = new MusicGenerationRequest { Prompt = Prompt, Duration = TimeSpan.FromSeconds(frames / generator.FrameRate) };
         var options = new MusicGenerationOptions { Greedy = true };
@@ -28,12 +33,14 @@ public class MusicGenTests
         var codes = await generator.GenerateCodesAsync(request, options);
         Assert.Equal(frames, codes.Frames);
         int wrong = expected.Where((v, i) => v != codes.Values.Span[i]).Count();
+        ParityReport.Write($"{name} {AudioModels.Provider(gpu)}: {wrong} of {expected.Length} greedy codes differ");
         Assert.True(wrong == 0, $"{wrong} of {expected.Length} codes differ");
 
         var audio = (await generator.GenerateAsync(request, options)).Audio;
-        var reference = AudioModels.Floats("musicgen_audio.f32");
+        var reference = AudioModels.Floats(ReferenceOf(name, "audio.f32"));
         Assert.Equal(reference.Length, audio.Samples.Length);
         double error = AudioModels.RelativeRms(audio.Samples.Span, reference);
+        ParityReport.Write($"{name} {AudioModels.Provider(gpu)}: audio relative RMS {error:E2}");
         Assert.True(error < 2e-3, $"relative RMS {error}");
     }
 

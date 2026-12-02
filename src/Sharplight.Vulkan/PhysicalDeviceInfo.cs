@@ -87,7 +87,11 @@ internal sealed unsafe class PhysicalDeviceInfo
     /// Whether workgroups of one dispatch can hand results to each other (<c>LoweringOptions.CrossWorkgroupFences</c>): the coherent
     /// accesses need device scope in the Vulkan memory model, and MoltenVK has no Metal equivalent to translate them to.
     /// </summary>
-    public bool CrossWorkgroupFences => VulkanMemoryModel && VulkanMemoryModelDeviceScope && !PortabilitySubset;
+    public bool CrossWorkgroupFences => VulkanMemoryModel && VulkanMemoryModelDeviceScope && !PortabilitySubset && !Workarounds.Any(w => w.NoCrossWorkgroupFences);
+    /// <summary>The driver (<c>VkPhysicalDeviceDriverProperties.driverID</c>).</summary>
+    public VkDriverId DriverId { get; }
+    /// <summary>The entries of <see cref="VulkanDriverWorkarounds"/> applied to this device (already folded into features and limits).</summary>
+    public IReadOnlyList<VulkanDriverWorkaround> Workarounds { get; } = [];
     /// <summary>8-bit access to uniform buffers and push constants (optional: enabled only where supported).</summary>
     public bool UniformAndStorageBuffer8BitAccess { get; }
     /// <summary>16-bit access to uniform buffers and push constants (optional: enabled only where supported).</summary>
@@ -409,6 +413,14 @@ internal sealed unsafe class PhysicalDeviceInfo
         var driverProperties = new VkPhysicalDeviceProperties2 { pNext = &driver };
         api.vkGetPhysicalDeviceProperties2(pd, &driverProperties);
         MoltenVK = driver.driverID == VkDriverId.Moltenvk;
+        DriverId = driver.driverID;
+        Workarounds = VulkanDriverWorkarounds.For(VendorId, DriverId, DriverVersion, Name);
+        if (Workarounds.Count > 0)
+        {
+            Features = VulkanDriverWorkarounds.Features(Features, Workarounds);
+            MaxWorkgroupThreads = VulkanDriverWorkarounds.Limit(MaxWorkgroupThreads, Workarounds, w => w.MaxWorkgroupThreads);
+            MaxSharedMemory = VulkanDriverWorkarounds.Limit(MaxSharedMemory, Workarounds, w => w.MaxSharedMemory);
+        }
     }
 
     /// <summary>Whether VK_KHR_pipeline_binary is usable (extension, maintenance5 and the pipelineBinaries feature) and whether the driver prefers its internal cache.</summary>
@@ -496,7 +508,7 @@ internal sealed unsafe class PhysicalDeviceInfo
             _ => DeviceKind.Other,
         },
         TotalMemory = DeviceLocalBytes,
-        Vendor = VendorId switch { 0x10DE => "NVIDIA", 0x1002 => "AMD", 0x8086 => "Intel", 0x13B5 => "ARM", 0x5143 => "Qualcomm", 0x106B => "Apple", _ => $"0x{VendorId:X4}" },
+        Vendor = VendorId switch { 0x10DE => "NVIDIA", 0x1002 => "AMD", 0x8086 => "Intel", 0x13B5 => "ARM", 0x5143 => "Qualcomm", 0x144D => "Samsung", 0x1010 => "Imagination", 0x106B => "Apple", _ => $"0x{VendorId:X4}" },
         Driver = DriverVersion.ToString(),
         Uuid = Uuid,
         Features = Features,
@@ -535,7 +547,13 @@ internal sealed unsafe class PhysicalDeviceInfo
             ["max_buffer_size"] = MaxBufferSize.ToString(),
             ["sparse_binding"] = SparseBinding.ToString(),
             ["kernel_binaries"] = PipelineBinaries.ToString(),
+            ["driver_id"] = DriverId.ToString(),
         };
+        if (Workarounds.Count > 0)
+        {
+            capabilities["driver_workarounds"] = string.Join(" ", Workarounds.Select(w => w.Id));
+        }
+
         if (PortabilitySubset)
         {
             capabilities["portability_subset"] = "True";

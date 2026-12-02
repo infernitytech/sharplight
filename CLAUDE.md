@@ -63,6 +63,12 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   their companion and report `ok <arch> (<kind>)`; a composite adapter's `ICompositeModelAdapter.DescribeMissingSources` gives the loader's error
   when the companion is missing (#194). OmniVoice fine-tunes without `audio_tokenizer/` take k2-fsa/OmniVoice's from the HF cache or the
   catalog companion; `SHARPLIGHT_OMNIVOICE` / `SHARPLIGHT_OMNIVOICE_REF` point `OmniVoiceTests` at another checkpoint and its references.
+- Audio models beyond speech (#17, model-support section 16, `tests/Sharplight.AudioModels.Tests`): checkpoints in `~/models/audio-models/<name>`
+  as downloaded from the Hub (`encodec_24khz`, `dac_44khz`, `mimi`, `clap-htsat-unfused` with its `pytorch_model.bin`, `musicgen-small`,
+  `musicgen-medium` (`pytorch_model.bin`), `htdemucs` = KeighBee/demucs, `silero-vad/silero_vad_16k_op15.onnx` + `silero-vad/silero_vad` from
+  the silero-vad wheel); references from `tools/audio-reference/reference_*.py` (venv with transformers, torch CPU, demucs, onnxruntime,
+  silero-vad; `~/venvs/audioref` on fedora-blackwell) or the artifact `refs/audio-models-refs-issue-17.tar.gz` (extract into
+  `~/models/audio-models`). `SHARPLIGHT_PARITY_REPORT=<file>` collects the measured numbers per provider.
 - GigaAM-v4 (#195, model-support section 40): `GigaAmHfMapping` reads ai-sage's remote-code layout without running it → `conformer_asr` with
   `encoder.type` "zapformer" (`ZapformerEncoder`; `ConformerAsrAdapter` picks encoders through `ISpeechEncoderGraph`). Checkpoints in
   `~/models/hf/GigaAM-v4` (main = RNN-T) and `~/models/hf/GigaAM-v4-ctc` (the `ctc` branch); references
@@ -113,6 +119,10 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   `~/venvs/diffusers` (diffusers 0.43, torch CPU, peft) and the assets; artifact `models/tiny-imagegen-lora-controlnet-issue-18.tar.gz` (into `~/models`).
   `ImageGeneration.Tests` run CUDA cases only with `SHARPLIGHT_TEST_CUDA=1`. FLUX ControlNets (`FluxControlNetCheckpoint`) take the control image's VAE
   latents (`DiffusionGraphs.ControlLatent`, component config `controlLatent`), UNet ControlNets its pixels.
+- Pocket TTS (#16, docs/model-support.md 12.4): `kyutai/pocket-tts-without-voice-cloning` (public; the gated `kyutai/pocket-tts` 403s for our token) in
+  `~/models/tts/pocket-tts` on 68a2a82ba96a, references `tools/make_pocket_tts_reference.py` (TextToSpeech.Tests; venv `~/venvs/pockettts`: pocket-tts 4.0.1 + torch CPU,
+  run with `HF_HUB_DISABLE_IMPLICIT_TOKEN=1`), artifact `models/pocket-tts-ref-issue-16.tar.gz` (into `~/models/tts`). Voices are KV caches written into the step graph's
+  states through its `voice_k/v.{layer}` inputs (states belong to one compiled graph). A Mimi decoder slice needs ≥ 32 frames of context to equal a whole decode.
 - 3D (`3d-generation`, #188): the task contract is `Sharplight.ThreeD.IMeshGenerator` → `Mesh3D` (triangles or a point cloud, vertex colours; `MeshFiles`
   writes PLY / OBJ / GLB and reads PLY), and Studio's 3D page (*Images* → *3D*, `ThreeDPageViewModel`, software `MeshViewer`) is done. TripoSR (#27,
   model-support section 36): `TripoSrImporter` (Import.PyTorch, `config.yaml` + `model.ckpt` in `~/models/3d/TripoSR`), `TripoSrAdapter` (graphs `triplane`,
@@ -207,6 +217,13 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   DSpark (#512): `DflashDraftHead` with a Markov head (`WellKnown.DraftMarkovHead`; five more input columns, block rows carry the last
   observed position's taps); tiny drafter + Qwen3 target + numpy reference from `tools/mk_tiny_dspark.py` (needs `~/models/hf/Qwen3-0.6B`
   for the tokenizer and the llama.cpp checkout's converter), artifact `models/tiny-dspark-issue-512.tar.gz` (into `~/models`).
+  #558: anchor sampling (`dflash.sample_from_anchor`, GGUF default true as llama.cpp; `WellKnown.DraftSampleFromAnchor`: the pending row drafts,
+  n rows = n drafts), the confidence head (second logits column, `BlockDraftSpeculator.MinConfidence` / hosted `draftMinConfidence`) and d2t
+  (the chain reads `markov.w1_draft.weight` = w1 at the draft tokens, added by both importers via `DflashDraftHead.MarkovDraftRows`);
+  HF `Qwen3DSparkModel` / speculators `DSparkDraftModel` load through `DflashHfMapping` (`transformer_layer_config` is flattened by `HfConfig`).
+  Tiny case `DSPARK_VARIANT=anchor tools/mk_tiny_dspark.py` (reuses the existing target), artifact `models/tiny-dspark-anchor-issue-558.tar.gz`.
+  Real checkpoints on 68a2a82ba96a: `~/models/hf/dspark-real/` and their Q8_0 GGUFs in `~/models/gguf/dspark-real/` (convert with
+  `--target-model-dir ~/models/hf/Qwen3-0.6B`), target `~/models/gguf/Qwen3-8B/Qwen3-8B-Q8_0.gguf`.
   Kolibri 1.1 (#192, docs/model-support.md section 37): the reference is transformers main's native `kolibri1_1` (venv `~/venvs/kolibri11` on
   68a2a82ba96a) and llama.cpp PR 32891 (CPU build in `~/scratch/llama.cpp-k11`). Run `llamacpp_greedy` with `LLAMA_GREEDY_FA=0`: CPU flash
   attention rounds the queries to f16, which the NVFP4 key / value rounding amplifies. The sparse layers' `IndexerTopK` rows are
@@ -554,6 +571,9 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
 - Android (#32, docs/android.md): `OperatingSystem.IsLinux()` is false on Android; code reading `/proc` / `/sys` or calling Linux
   syscalls must test `CpuTopology.HasLinuxKernel` (or `IsLinux() || IsAndroid()`). On Arm64 big.LITTLE hosts the CPU default thread count is
   the performance cores (`CpuTopology.PerformanceCpus`, `CpuParallel.DefaultThreads`). No Android build or device run exists yet.
+  Vulkan mobile (#710, docs/android.md "Vulkan mobile profiles"): `vulkan:android-*` known profiles (`VulkanMobileProfiles`), `AndroidProfileTests`
+  checks every kernel's SPIR-V against them without a device; a new kernel must fit 16 KiB of shared memory / 512 threads where the profile says so
+  and declare no `Float16` without the fp16 feature (allowlist `KnownFloat16Kernels`, #746). Driver bugs go into `VulkanDriverWorkarounds.All`, not into lowering vendor checks.
 - Metal causal prompt attention (#656, docs/macos.md "Causal flash attention on 8x8 fragments", benchmarks §295): `fm` in attention.slang
   (`GraphLowerer.Frag8Flash`, 8x8 simdgroup matrices within 32 KiB, head sizes up to 512); `fa` needs 48 KiB from head size 256. MSL constructs
   Slang's `CoopMat` lacks (element access) go through `__intrinsic_asm` helpers in a `__target_switch { case metal: }`; `thread_elements()`
@@ -579,6 +599,11 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
 - CUDA C++ kernels (`.cu`): no `#if` between `extern "C"` and the entry's `{`, and no mention (comments included) of the dependent-launch wait
   instruction unless the kernel issues it: `NvrtcTranslator.WaitForPrevious` inserts the wait textually and a kernel without it races the previous
   launch (#500; intermittent, so repeat new CUDA tests ~10 times).
+- CUDA device loss (#668, #690): sticky results (`CudaApi.LeavesContextUnusable`) throw `DeviceLostException`; on the RTX PRO 6000 (driver 610.57)
+  they poison the GPU for the whole process (no retain / `cuCtxCreate` succeeds again, also after `cuDevicePrimaryCtxReset`), so `CudaDevice`'s
+  reopen resets once and then fails with the loss ("restart the process"); devices opened before a reset (`CudaDevice.ContextReset`) throw the
+  loss from `Enter` and skip their stale handles on dispose. Inject a loss in a child process only (`CudaDeviceLossGpuTests`,
+  `CudaDeviceLossHostingTests`: explicit tests run by a parent test), never in a suite's own process.
 - Compile-only segments (#652): profile devices return segments with `ICompiledSegment.CanExecute` false; `CompiledModel.SetInput` skips them,
   so client constructors may set inputs, but anything else a constructor runs (Execute, GetOutput, state copies) breaks precompilation: check
   `CompiledModel.CanExecute` first. `WindowKvPrecompileTests` (Families; tiny Gemma 3 / 4 VL GGUFs of artifacts `models/tiny-siglip-vl-assets-issue-98`
@@ -1003,6 +1028,9 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   `SHARPLIGHT_COMPILE_IDLE_MS` (5000; negative = never) releases its session, returns the freed heap to the OS (`NativeHeap.Trim`: glibc `malloc_trim`,
   macOS `malloc_zone_pressure_relief`, Windows `_heapmin`; on Linux without it ~1.1 of 1.5 GB stay resident) and ends (#640: 1.5 GB -> 43 MB
   anonymous on Linux after a load's compiles; a customer's M1 Pro kept ~1.8 GB "Malloc Small" before, the macOS path is unmeasured).
+  `malloc_trim` does not shrink glibc's per-thread arena tops, which stay resident below the dynamic trim threshold (up to 64 MiB): on NVIDIA Vulkan
+  ~450 MiB "free" stayed in 83 arenas after a C API prepare + unload. The C API engine fixes the threshold at 128 KiB (`NativeHeapPolicy`, #681,
+  docs/c-api.md "Native heap"; `SHARPLIGHT_MALLOC_TRIM_THRESHOLD`); Studio / the server don't. `mallinfo2` / `malloc_info` tell free from live.
 - Sharplight.Vulkan.Tests also runs on the CUDA provider with `SHARPLIGHT_TEST_PROVIDER=cuda` (same lowering, NVRTC).
   Speculative (MTP) output equals plain decoding only while row-invariant compiles reproduce the plain single-row
   arithmetic bit for bit. Driver contraction differs per kernel variant and per compiler (NVIDIA Vulkan, RADV and NVRTC

@@ -345,10 +345,10 @@
               <Grid ColumnDefinitions="*,12,*,12,*" RowDefinitions="Auto,12,Auto">
                 <StackPanel>
                   <TextBlock Classes="label" Text="Device" />
-                  <ComboBox ItemsSource="{Binding Devices}" SelectedItem="{Binding DefaultDevice}" HorizontalAlignment="Stretch">
+                  <ComboBox ItemsSource="{Binding Devices}" SelectedItem="{Binding DefaultDevice}" HorizontalAlignment="Stretch" ToolTip.Tip="{Binding DefaultDevice.Display}">
                     <ComboBox.ItemTemplate>
                       <DataTemplate x:DataType="models:ComputeDeviceOption">
-                        <TextBlock Text="{Binding Display}" />
+                        <TextBlock Text="{Binding Display}" TextTrimming="CharacterEllipsis" />
                       </DataTemplate>
                     </ComboBox.ItemTemplate>
                   </ComboBox>

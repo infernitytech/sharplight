@@ -24,12 +24,14 @@ public class MimiTests
         var expected = AudioModels.Ints($"mimi_codes_{codebooks}.i32");
         Assert.Equal(expected.Length, codes.Values.Length);
         int wrong = expected.Where((v, i) => v != codes.Values.Span[i]).Count();
+        ParityReport.Write($"mimi {AudioModels.Provider(gpu)} {codebooks} codebooks: {wrong} of {expected.Length} codes differ");
         Assert.True(wrong == 0, $"{wrong} of {expected.Length} codes differ");
 
         var decoded = await codec.DecodeAsync(codes);
         var reference = AudioModels.Floats($"mimi_dec_{codebooks}.f32");
         Assert.Equal(reference.Length, decoded.Samples.Length);
         double error = AudioModels.RelativeRms(decoded.Samples.Span, reference);
+        ParityReport.Write($"mimi {AudioModels.Provider(gpu)} {codebooks} codebooks: decoded audio relative RMS {error:E2}");
         Assert.True(error < 1e-3, $"relative RMS {error}");
     }
 }

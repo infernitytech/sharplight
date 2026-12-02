@@ -302,7 +302,7 @@ typedef struct sharplight_model_info {
     uint64_t idle_ms;         /* since it was loaded or last used (loaded), else 0 */
     int32_t active_requests;
     uint32_t reserved;
-    const char *path;
+    const char *path;      /* the model file as an absolute path (Windows: with backslashes, also when it was given with '/') */
     const char *device_id; /* where it is or was last loaded; NULL before the first load */
     const char *error;     /* why the last load failed (SHARPLIGHT_MODEL_FAILED), else NULL */
 } sharplight_model_info;

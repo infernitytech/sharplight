@@ -23,13 +23,16 @@
               <TextBlock x:Name="InputSummaryText" Text="{Binding InputSummary}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"
                          ToolTip.Tip="{Binding InputPath}" />
             </DockPanel>
-            <TextBlock x:Name="VideoSupportText" Classes="caption" Text="{Binding VideoSupportNotice}" TextWrapping="Wrap" IsVisible="{Binding !CanReadVideos}" />
+            <Border Classes="callout warn" IsVisible="{Binding !CanReadVideos}">
+              <TextBlock x:Name="VideoSupportText" Text="{Binding VideoSupportNotice}" TextWrapping="Wrap" />
+            </Border>
             <TextBlock x:Name="OutputSizeLabel" Classes="caption" Text="{Binding OutputSizeText}" IsVisible="{Binding HasInput}" />
-            <StackPanel Orientation="Horizontal" Spacing="10">
-              <Button x:Name="EnhanceButton" Classes="accent" Content="Enhance" Command="{Binding RunCommand}" />
-              <Button Content="Cancel" Command="{Binding CancelCommand}" IsVisible="{Binding IsEnhancing}" />
-              <TextBlock x:Name="RunHintText" Classes="caption" Text="{Binding RunHint}" VerticalAlignment="Center" TextWrapping="Wrap" />
-            </StackPanel>
+            <!-- Docked so the hint wraps next to the buttons instead of running out of the card -->
+            <DockPanel>
+              <Button DockPanel.Dock="Left" x:Name="EnhanceButton" Classes="accent" Content="Enhance" Command="{Binding RunCommand}" />
+              <Button DockPanel.Dock="Left" Margin="10,0,0,0" Content="Cancel" Command="{Binding CancelCommand}" IsVisible="{Binding IsEnhancing}" />
+              <TextBlock x:Name="RunHintText" Classes="caption" Text="{Binding RunHint}" VerticalAlignment="Center" TextWrapping="Wrap" Margin="10,0,0,0" />
+            </DockPanel>
           </StackPanel>
         </Border>
         <!-- Result -->
