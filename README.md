@@ -218,6 +218,11 @@ one package per source format: `Sharplight.Import.Gguf`, `.HuggingFace`, `.Onnx`
 `Sharplight.Onnx` before, and the conversion API as `Sharplight.Package.Import`. Their namespaces moved with them
 (`Sharplight.Import.Gguf`, ...; the conversion types are in `Sharplight.Package` now); there are no forwarding packages.
 
+**Versions and breaking changes.** Sharplight is on 0.x: a minor version (0.4, 0.5) may break the API, patch versions of a release
+never do. Every break is listed per version, old → new, in [docs/migration.md](docs/migration.md) (with renamed packages and changed
+defaults); CI checks each package against the last published version and fails on a break that is not listed there. Release notes
+per version: [docs/release-notes](docs/release-notes), [CHANGELOG.md](CHANGELOG.md).
+
 ## Samples
 
 Pull a model from Hugging Face (downloaded, converted to `.slm` and precompiled) and chat with it or serve it:
@@ -264,6 +269,14 @@ packaging/linux/build-appimage.sh <version>   # builds the AppImage into artifac
 ![Sharplight Studio](docs/images/studio/studio-chat.png)
 
 Details and screenshots: [docs/studio.md](docs/studio.md).
+
+## Reporting bugs
+
+Open an issue on GitHub: [github.com/infernitytech/sharplight/issues](https://github.com/infernitytech/sharplight/issues/new?template=bug_report.yml).
+The bug report form asks for the Sharplight version (NuGet package version, Studio version or commit), the OS, the device and
+execution provider (with the driver version), the model (id and file or quantization, and the load options you changed) and the log
+of the failing run. After an upgrade, check [docs/migration.md](docs/migration.md) first. Leave API keys, tokens and private paths
+out of pasted logs.
 
 ## Roadmap
 

@@ -53,6 +53,11 @@ jobs:
           python3 tools/check-single-line-scopes.py
           python3 tools/check-feature-toggles.py
 
+      # Every API break listed in api/suppressions (which `dotnet pack` in packages.yml checks against the last published
+      # version) is described in docs/migration.md (#658, docs/releasing.md "API compatibility").
+      - name: API breaks are documented
+        run: python3 tools/api-compat/check.py
+
       # The verified-model catalog is consistent and docs/compatible-models.md's tables are the ones generated from it
       # (docs/verified-catalog.md); the JSON schema matches the catalog types.
       - name: Verified catalog

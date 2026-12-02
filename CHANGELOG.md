@@ -2,8 +2,14 @@
 
 Release notes per version are in [docs/release-notes](docs/release-notes). Prereleases (`-alpha`) are built from `main` and
 have no curated notes; their changes are the commit log.
+Breaking changes per version (old → new, renamed packages, changed defaults) are in [docs/migration.md](docs/migration.md).
 
 ## 0.5
+
+API compatibility check (#658): `dotnet pack` validates every package against the last version on nuget.org (SDK package validation,
+  `api/ApiCompat.props`, parameter names included) and fails on a break that `api/suppressions/<PackageId>.xml` does not list; CI checks
+  that docs/migration.md describes each listed break (`tools/api-compat/check.py`). docs/migration.md lists the breaks of 0.3 → 0.4 and
+  0.4 → 0.5 from an API diff of the packages. Bug reports: GitHub issue form (`.github/ISSUE_TEMPLATE/bug_report.yml`).
 
 `/health/ready` means resident (#643, behavior change): it answers 200 only while a model is loaded; a lazy model that has not loaded yet
   or was unloaded when idle answers 503 `not_loaded` (`loading` during a load). Requests still load lazy models. The body lists every model

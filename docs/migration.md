@@ -1,0 +1,189 @@
+# Breaking changes and migration
+
+Sharplight is on 0.x: a minor version (0.4, 0.5, ...) may break the API. Every break is listed here, per version, as old → new,
+with the packages that were renamed or removed and the defaults and behavior that changed. Patch versions (0.5.1, 0.5.2, ...) of a
+release branch never break the API.
+
+The lists come from an API diff of the packages (ApiCompat, see [How this list is kept](#how-this-list-is-kept)), not from memory:
+
+- **0.3 → 0.4**: the published `0.3.3` packages on nuget.org against a build of `release/v0.4`.
+- **0.4 → 0.5**: a build of `release/v0.4` against `main` (0.5-alpha). The section grows until 0.5 is released.
+
+0.4 was cut but never published on nuget.org; the next published version after 0.3.3 is 0.5. Coming from 0.3.x, apply both sections.
+
+Kinds of breaks:
+
+- **Source**: code that used the old name or shape no longer compiles; the "new" column says what to write instead.
+- **Binary only** ("recompile"): a parameter was added with a default value, or a type changed in a way C# converts implicitly. Code
+  compiles unchanged, but assemblies built against the old version fail at run time (`MissingMethodException`) until they are
+  rebuilt. This matters for libraries that depend on Sharplight and are shipped separately.
+- **Named arguments**: a parameter was renamed. Only calls that pass that argument by name (`ct: token`) break.
+
+Report problems with an upgrade as a [GitHub issue](https://github.com/infernitytech/sharplight/issues/new?template=bug_report.yml).
+
+## 0.4 → 0.5
+
+### Packages
+
+No package was renamed or removed; every 0.4 package ships in 0.5 under the same id. `Sharplight.Native` (the C API, docs/c-api.md)
+is new and is not a NuGet package of its own. `Sharplight.AspNetCore` now depends on `Sharplight.ImageCodecs` (page images on
+`/v1/embeddings`, #528).
+
+### Changed behavior and defaults
+
+- **`/health/ready` means resident** (#643): it answers 200 only while a model is loaded. A lazy model that has not been loaded yet, or
+  was unloaded after being idle, answers 503 `not_loaded` (`loading` during a load). Requests still load lazy models. To keep the old
+  rule (ready when a model can be loaded), set `SharplightServerOptions.ReadyWhenModelsLoadable`; to make an instance ready, load the
+  model (`/admin/models/{name}/load`, or not lazy).
+- **Default devices** (#407): without an explicit choice, discrete GPUs come before integrated ones (the CLI and samples without
+  `--device`, hosting's `auto`, Studio's default device, `DevicePool.Open` without an index). Explicit indices and `provider:index`
+  ids keep the provider's order.
+- **Failed generations are errors** (#660): logits without a finite value end the request with `InvalidLogitsException` instead of a
+  token (an empty or short answer with finish reason "stop" and HTTP 200 before). An OpenAI stream or `ServingChatClient` call cut by a
+  shutdown reports an error instead of "stop".
+- **Device loss on Vulkan** throws `DeviceLostException` (was `VkException`; #649).
+- **Token ids outside the vocabulary** (#611): `InferenceSession.Process`, `IBatchDecoder.Step` and the embed / classify runners throw
+  `ArgumentOutOfRangeException`; the HTTP API answers 400 `invalid_request` (such ids used to read past the embedding table).
+- **Per-token text** (#524): serving logprobs and `--logits` / `--trace` give a token's own text with its leading space
+  (`" Paris"`), not `Decode([id])`.
+- **Storage** (#644): devices opened by `DeviceInventory` keep their caches in the layout registered with `AddSharplightStorage`
+  (was the process-wide layout from the environment). A layout made with `StorageLayout.Create` is not moved by
+  `SHARPLIGHT_COMPILATION_CACHE`.
+- **Multi-node**: the segment protocol is version 4 (#494); coordinator and segment workers must run the same release.
+
+### API (old → new)
+
+**Sharplight.Core**
+
+| Old (0.4) | New (0.5) | Kind |
+|---|---|---|
+| `LlmModel.Load(loader, options)`, `LlmModel.Load(loader, path, options)` | same, plus `CancellationToken cancellationToken = default` (#638) | binary only |
+| `DevicePool.Open(catalog, providerName, int index, options)` | `int? index`; null opens the provider's preferred device (#407) | binary only |
+| `MeshGeneratorCapabilities(…5 values)` and its `Deconstruct` | four more parameters with defaults: `MaxImages` (1), `DefaultSteps`, `DefaultGuidanceScale`, `DefaultResolution` (null) (#229, #458) | binary only (positional `Deconstruct` needs 9 values) |
+| `DflashDraftHead.Build(source, weights, int, int, states)` | one more optional `string?` parameter | binary only |
+| `ExpertReaders.CreateDefault(log)` | `CreateDefault(log, int? depth = null)` | binary only |
+| `ExpertReaders.TryCreateIoUring(depth, out reason, double)` | one more optional `double` parameter | binary only |
+| `IComputeDevice.CopiesFromExpertCache`, `PlacementPlan.StreamsPrefill`, `ExpertStore.SplitsDecode` | removed with the split decode of experts on disk (#473); disk layers decode on the CPU, prompt passes stream through `IComputeDevice.StreamsFromExpertCache` | source |
+
+**Sharplight.Hosting**
+
+| Old (0.4) | New (0.5) | Kind |
+|---|---|---|
+| `DeviceInventory(catalog, options)` | `DeviceInventory(catalog, options, StorageLayout? storage = null)` (#644; DI passes the registered layout) | binary only |
+| `IModelHostManager.PlanFit(footprint, device, bool, bool)` / `ModelHostManager.PlanFit(...)` | one more parameter `FitMemoryMode? memoryMode = null` (#642) | binary only |
+| `IModelHostManager` implementations | must also implement `CancelLoad(string)` (#638), `PlanFit(HostedModelOptions, CancellationToken)` and `PlanFit(HostedModelOptions, ModelSourceSet, CancellationToken)` (#641) | source, for classes that implement the interface |
+
+**Sharplight.Import.Gguf**
+
+| Old (0.4) | New (0.5) | Kind |
+|---|---|---|
+| `ImportanceMatrixFile.Save(...)`, `ToGgufName(name)`, `ToCanonical(values, out unmatched)` | one or two more optional parameters (the source architecture; `Save` also the names of fused tensors), and a new `ToCanonical(values, weightNames, ...)` overload | binary only |
+
+**Sharplight.Shaders**
+
+| Old (0.4) | New (0.5) | Kind |
+|---|---|---|
+| `SlangCompiler(KernelTranslator?)` | `SlangCompiler(KernelTranslator?, StorageLayout? storage = null)` (#644) | binary only |
+
+## 0.3 → 0.4
+
+0.4 finished an API consistency pass over the whole public surface (#360-#364); `CHANGELOG.md` has the reasons per change.
+
+### Packages
+
+No package was renamed or removed. New: `Sharplight.ImageCodecs` (image decoders; brought in by `Sharplight.Cpu` and
+`Sharplight.Import.Onnx`) and the optional `Sharplight.Cuda.Blas.<rid>` (cuBLASLt for the CUDA provider, docs/cuda.md).
+
+### Changed behavior and defaults
+
+- **Registrations are idempotent**: a second `AddSharplightServer` adds its `configure` to the first registration instead of
+  registering a second server context; the Extensions.AI adapters and `AddSharplightAudio` use `TryAdd*`.
+- **Optional buffers are empty, not `null`**: `SemanticSegmentation.Logits` / `Alpha` and the explicit noise of
+  `ImageGenerationOptions.InitialNoise`, `VideoGenerationOptions.InitialNoise`, `VideoEnhancementOptions.InitialNoise` /
+  `EncoderNoise` and `AudioGenerationOptions.InitialNoise`. Test `.IsEmpty` instead of `!= null`.
+- **Image generation**: requests to one generator are serialized per `ImageModels` registration instead of one process-wide table.
+- **Multi-node**: the segment protocol is version 3; coordinator and segment workers must run the same release.
+
+### API (old → new)
+
+**Renamed types**
+
+| Old (0.3) | New (0.4) |
+|---|---|
+| `Sharplight.Cpu.CpuExecutionProvider` | `Sharplight.Cpu.CpuProvider` |
+| `Sharplight.Distributed.RemoteExecutionProvider` | `Sharplight.Distributed.RemoteProvider` |
+| `Sharplight.Llm.GenerationOptions` | `Sharplight.Llm.TextGenerationOptions` (`ITextGenerator.GenerateAsync` / `GenerateStreamingAsync`, `Generator.Generate`, `DiffusionGenerator.Generate`, Extensions.AI `TextGenerationRequest.Options`) |
+| `Sharplight.Llm.Embeddings.EmbeddingResult` | `TextEmbeddingResult` (`ITextEmbedder.EmbedAsync` / `EmbedTokensAsync`) |
+| `Sharplight.Llm.Embeddings.RerankOptions` / `RerankResult` | `TextRerankingOptions` / `TextRerankingResult` (`ITextReranker.RerankAsync`) |
+| `Sharplight.Vision.SegmentationOptions` | `ImageSegmentationOptions` (`IImageSegmenter.SegmentAsync`) |
+| `Sharplight.Audio.VoiceActivityOptions` | `VoiceActivityDetectionOptions` (`IVoiceActivityDetector.DetectAsync`, `SpeechSegmentation.FromProbabilities`, `SpeechRecognitionOptions.VoiceActivity`) |
+| `SeedVrImporterServiceCollectionExtensions` | `SeedVrServiceCollectionExtensions` (same `AddSeedVrImporter()`) |
+
+**Arrays → `ReadOnlyMemory<T>`** (arrays convert implicitly without a copy, so most calls compile; read through `.Span`)
+
+| Old (0.3) | New (0.4) |
+|---|---|
+| `AudioBuffer(float[] samples, …)`, `AudioBuffer.Samples` | `ReadOnlyMemory<float>` |
+| `CodecCodes(…, int[] values)`, `CodecCodes.Values` | `ReadOnlyMemory<int>` |
+| `DepthMap(…, float[] values)`, `DepthMap.Values` and its `Deconstruct` | `ReadOnlyMemory<float>` |
+| `SemanticSegmentation(…, int[] labels, …)`, `Labels`, `Logits`, `Alpha` (`float[]?`) and its `Deconstruct` | `ReadOnlyMemory<int>` / `ReadOnlyMemory<float>` (empty when absent) |
+| `IImageEmbedder.EmbedImageAsync` / `EmbedTextAsync`, `IAudioEmbedder.EmbedAudioAsync` / `EmbedTextAsync`, `IVoiceActivityDetector.ComputeProbabilitiesAsync`: `Task<float[]>` | `Task<ReadOnlyMemory<float>>` (implementations change their return type) |
+| `ImageGenerationOptions.InitialNoise`, `VideoGenerationOptions.InitialNoise`, `VideoEnhancementOptions.InitialNoise` / `EncoderNoise`: `float[]?`; `AudioGenerationOptions.InitialNoise`: `ReadOnlyMemory<float>?` | `ReadOnlyMemory<float>`, empty when absent |
+| `StandardOps.UnaryNames`, `BinaryNames`, `IntegerPreservingUnaryNames`, `IntegerPreservingBinaryNames`, `BitwiseBinaryNames`: `string[]` | `IReadOnlyList<string>` |
+
+**Options shapes**
+
+| Old (0.3) | New (0.4) |
+|---|---|
+| `AudioStreamOptions.SampleRate` / `Channels` / `BufferDuration` / `DeviceName`, `AudioEncodeOptions.Format` / `BitrateBitsPerSecond` settable | `init` only: set them in the object initializer or copy with `with` |
+| `DocumentReaderOptions.ScoreThreshold` / `MaxTokensPerRegion` / `Padding` settable; `SkippedLabels` / `TaskByLabel` as `ISet<string>` / `IDictionary<string, string>` | `init` only; `IReadOnlySet<string>` / `IReadOnlyDictionary<string, string>` |
+| `EngineOptions`, `ModelHostOptions`, `ModelServiceOptions`, `ChatModelOptions` were records (`with`, value equality) | classes with settable properties: set the properties instead of `with`; `==` compares references |
+| `AdapterOptions.Dimensions` with `init` | settable |
+| `GraphLowerer.MmqFormats`, `MmqLargeOnlyFormats`, `PreferWorkgroupMatrixGemm` (process-wide static setters) | per compilation: `CompileOptions.MatMulKernels` (`MatMulKernelOptions.Int8GemmFormats`, `Int8GemmLargeOnlyFormats`, `PreferWorkgroupMatrixGemm`) |
+| `ImageGenerationDefaults(…9 values)` and its `Deconstruct` | two more `bool` parameters at the end |
+
+**Registrations** (`Microsoft.Extensions.DependencyInjection`)
+
+| Old (0.3) | New (0.4) |
+|---|---|
+| `AddCpuProvider()` | `AddCpuProvider(Action<CpuProviderOptions>? configure = null)` (binary only) |
+| `AddOnnxImporter()` | `AddOnnxImporter(Action<OnnxImportOptions>? configure = null)` (binary only) |
+| Sharplight.AspNetCore `AddSharplightImageGenerator(generator, name, …)` (serves `/v1/images/generations`) | `AddSharplightImageGeneration(...)`, on `SharplightServerServiceCollectionExtensions` (the old name clashed with the Extensions.AI `AddSharplightImageGenerator`; the extension block on `ImageApi` is gone) |
+| Sharplight.AspNetCore `AddSharplightSpeechRecognizer(recognizer)`, `AddSharplightSpeechRecognizer(path, options)`, `AddSharplightSpeechSynthesizer(synthesizer)` | `string? name = null` and `Action<AudioModels>? configure = null` added (binary only) |
+
+**Other members**
+
+| Old (0.3) | New (0.4) | Kind |
+|---|---|---|
+| `LlmModel.CreateBatchDecoder(...)`, `LlmModel.EstimateFootprint(...)` | one more optional `int?` parameter | binary only |
+| `MtpDraftHead.Build(...)` | two more optional `float` parameters | binary only |
+| `DeviceCodeSet(…4 values)` | one more optional `int` parameter | binary only |
+| `ExpertCacheStatistics(…9 values)` and its `Deconstruct` | four more `long` values | binary only (positional `Deconstruct` needs 13 values) |
+| `ExpertReaders.TryCreateIoUring(depth, out reason)` | one more optional `double` parameter | binary only |
+| `TaskModelLoader(path, options, domains, services, cancellationToken)` | two more optional parameters (`ModelKind?`, `bool`) | binary only |
+| `FeedFormatException`, `FeedVerificationException` (Sharplight.ModelFeed) | `sealed` | source, for subclasses |
+
+**Parameter renames** (named arguments only): the cancellation token of the public Serving / Hosting members is `cancellationToken`
+(was `ct`): `InferenceEngine.Submit` / `GenerateAsync`, `GenerationHandle.ReadAllAsync` / `CompleteAsync`, `ChatRun.ReadAllAsync` /
+`CompleteAsync`, `ModelService.StartChat` / `StartCompletion`, `ModelHost.AcquireAsync` / `LoadAsync` / `LoadStartupModelsAsync`,
+`SharedWeightLease<T>.WaitFilled` and `IHostedModelLoader.Prepare` (with `LlmChatModelLoader`, `PlacedModelLoader`, `TaskModelLoader`).
+
+## Before 0.2: renamed packages
+
+These packages were renamed before 0.2 (the first stable release); there are no forwarding packages, so replace the package
+reference:
+
+| Old package (last version) | Now |
+|---|---|
+| `Sharplight.Defaults` | `Sharplight` |
+| `Sharplight.Architectures`, `Sharplight.Package`, `Sharplight.Llm`, `Sharplight.Tokenizers`, `Sharplight.Templating` (0.1.22-alpha) | part of `Sharplight.Core` (same namespaces) |
+| `Sharplight.Gguf`, `Sharplight.HuggingFace`, `Sharplight.Onnx` (0.1.22-alpha) | `Sharplight.Import.Gguf`, `Sharplight.Import.HuggingFace`, `Sharplight.Import.Onnx` (namespaces `Sharplight.Import.*`) |
+| `Sharplight.Package.Import` (0.1.22-alpha) | part of `Sharplight.Core` (namespace `Sharplight.Package`) |
+
+## How this list is kept
+
+`dotnet pack` checks every package against the last version published on nuget.org (SDK package validation with ApiCompat;
+version and package list in `api/ApiCompat.props`). A break that `api/suppressions/<PackageId>.xml` does not list fails the pack, and
+with it the `Packages` workflow of every pull request. `tools/api-compat/check.py` (CI step "API breaks are documented") then fails
+until each listed type or member is named on this page. Parameter renames count as breaks. The procedure for an intended break
+and for a release is in [releasing.md](releasing.md#api-compatibility).
