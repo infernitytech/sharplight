@@ -81,7 +81,12 @@ public sealed partial class MoshiImporter : IModelImporter
             owned.Add(codec);
             var metadata = HyperParameters(lm.Tensors, layout.Config);
             var collector = new HfWeightCollector();
-            MapLm(collector, lm.Tensors, (int)metadata[FormatName + ".depformer.steps"]);
+            string a = FormatName + ".";
+            MapLm(collector, lm.Tensors, metadata.TryGetValue(a + "depformer.weight_sets", out var sets) ? (int)sets : 0,
+                (int)metadata["decoder.attention.head_dim"]);
+            var attachments = metadata.ContainsKey(a + "conditions.cross")
+                ? Voices(layout.Folder, metadata.GetValueOrDefault(a + "tts.voice_suffix") as string, (int)metadata[a + "conditions.cross_width"], owned)
+                : [];
             var codecCollector = new HfWeightCollector();
             MapMimi(codecCollector, codec.Tensors);
             foreach (var (name, w) in codecCollector.Weights)
@@ -99,6 +104,7 @@ public sealed partial class MoshiImporter : IModelImporter
                 Metadata = metadata,
                 Weights = new Dictionary<string, WeightInfo>(collector.Weights, StringComparer.Ordinal),
                 OwnedResources = owned,
+                Attachments = attachments,
                 Path = layout.Folder,
             };
         }
@@ -170,10 +176,16 @@ public sealed partial class MoshiImporter : IModelImporter
             }
         }
 
-        if (t.ContainsKey("transformer.layers.0.cross_attention.in_proj_weight") || t.Keys.Any(k => k.StartsWith("condition_provider.", StringComparison.Ordinal))
-            || t.ContainsKey("depformer.layers.0.self_attn.in_proj.lora_A.weight") || config?.Bool("cross_attention") == true || config?.HasEntries("conditioners") == true)
+        bool conditioned = t.ContainsKey("transformer.layers.0.cross_attention.in_proj_weight") || t.Keys.Any(k => k.StartsWith("condition_provider.", StringComparison.Ordinal))
+            || config?.Bool("cross_attention") == true || config?.HasEntries("conditioners") == true;
+        if (t.Keys.Any(k => k.Contains(".lora_A.", StringComparison.Ordinal)))
         {
-            throw new NotSupportedException("Moshi: conditioned or cross-attending variants (Kyutai TTS, Hibiki) are not supported yet.");
+            throw new NotSupportedException("Moshi: LoRA checkpoints are not supported.");
+        }
+
+        if (conditioned && (config is null || config.String("model_type") != "tts"))
+        {
+            throw new NotSupportedException("Moshi: of the conditioned or cross-attending variants only Kyutai's delayed-streams TTS (config.json model_type 'tts') is supported (Hibiki is not).");
         }
 
         int hidden = (int)Dim("text_emb.weight", 1);
@@ -192,19 +204,34 @@ public sealed partial class MoshiImporter : IModelImporter
         Check(hidden % heads == 0 && context > 0, "the head count must divide the width");
         Check(config is null || ((config.String("positional_embedding") ?? "rope") == "rope" && (config.String("gating") ?? "silu") == "silu"
             && config.Bool("causal") != false && config.Bool("bias_proj") != true && config.Bool("norm_emb") != true && config.Value("layer_scale") is null
-            && config.Value("text_card_out") is null && config.Bool("demux_second_stream") != true && config.Value("depformer_weights_per_step_schedule") is null
-            && config.Value("depformer_low_rank_embeddings") is null && (config.Int("extra_heads_num_heads") ?? 0) == 0),
-            "only causal rotary transformers with SiLU gating, no biases, layer scales, second text stream, step schedule, low-rank depformer embeddings or extra heads are supported");
+            && config.Value("text_card_out") is null && (config.Int("extra_heads_num_heads") ?? 0) == 0 && config.Value("depformer_norm") is null),
+            "only causal rotary transformers with SiLU gating, no biases, layer scales, depformer norms or extra heads are supported");
         Check(norm is "rms_norm_f32" or "rms_norm", $"norm '{norm}' is not supported (rms_norm_f32 or rms_norm)");
+        bool demux = config?.Bool("demux_second_stream") == true;
+        Check(demux == t.ContainsKey("text_emb.out1.weight"), "config.json's demux_second_stream disagrees with the text embedding (out1 / out2)");
+        int[] schedule = [.. Enumerable.Range(0, depSteps)];
+        int weightSets = depSteps;
+        int lowRank = 0;
         if (depSteps > 0)
         {
-            int depHiddenCheck = (int)Dim("depformer_text_emb.weight", 1);
-            Check(Dim("linears.0.weight", 0) == card && Dim("depformer.layers.0.self_attn.in_proj_weight", 0) == 3L * depHiddenCheck * depSteps
-                && config?.Bool("depformer_weights_per_step") != false && config?.Bool("depformer_multi_linear") != false,
-                "only depformers with one weight set and input projection per step are supported");
+            int depHiddenCheck = (int)Dim("depformer_in.0.weight", 0);
+            if (config?.IntArray("depformer_weights_per_step_schedule") is { } stepSets)
+            {
+                Check(stepSets.Length == depSteps && stepSets.All(w => w >= 0), $"config.json's depformer_weights_per_step_schedule must have {depSteps} entries");
+                schedule = stepSets;
+                weightSets = stepSets.Max() + 1;
+            }
+
+            lowRank = config?.Int("depformer_low_rank_embeddings") ?? 0;
+            Check(lowRank == 0 || Dim("depformer_emb.0.low_rank.weight", 1) == lowRank, "config.json's depformer_low_rank_embeddings disagrees with the depformer embeddings");
+            Check(Dim("linears.0.weight", 0) == card && Dim("depformer.layers.0.self_attn.in_proj_weight", 0) == 3L * depHiddenCheck * weightSets
+                && Count(DepthInput()) == weightSets && config?.Bool("depformer_weights_per_step") != false && config?.Bool("depformer_multi_linear") != false,
+                "only depformers with one weight set and input projection per step (or per entry of the weight schedule) are supported");
         }
 
-        Check(depSteps == 0 || audioStreams == 2 * depSteps, "only the Moshi layout (text + the model's and the user's codebooks) or input-only codebooks (dep_q = 0) are supported");
+        bool tts = config?.String("model_type") == "tts";
+        Check(depSteps == 0 || audioStreams == 2 * depSteps || (tts && audioStreams == depSteps),
+            "only the Moshi layout (text + the model's and the user's codebooks), input-only codebooks (dep_q = 0) or the TTS layout (dep_q = n_q) are supported");
 
         // The delays: config.json's, else the package's _lm_kwargs (text and both semantic codebooks 0, the acoustic codebooks 1).
         int[] delays;
@@ -287,7 +314,7 @@ public sealed partial class MoshiImporter : IModelImporter
         };
         if (depSteps > 0)
         {
-            int depHidden = (int)Dim("depformer_text_emb.weight", 1);
+            int depHidden = (int)Dim("depformer_in.0.weight", 0);
             int depHeads = config?.Int("depformer_num_heads") ?? (depHidden / DepthHeadDim);
             result[a + "depformer.hidden_size"] = depHidden;
             result[a + "depformer.layer_count"] = Count(DepthLayer());
@@ -295,6 +322,15 @@ public sealed partial class MoshiImporter : IModelImporter
             result[a + "depformer.ffn_hidden_size"] = (int)Dim("depformer.layers.0.gating.0.linear_out.weight", 1);
             result[a + "depformer.norm_eps"] = norm == "rms_norm" ? 1e-5f : NormEps;
             Check(depHidden % depHeads == 0 && (config?.String("depformer_pos_emb") ?? "none") == "none", "the depformer must have no positional embedding");
+            result[a + "depformer.schedule"] = schedule;
+            result[a + "depformer.weight_sets"] = weightSets;
+            result[a + "depformer.low_rank"] = lowRank;
+        }
+
+        result[a + "text_demux"] = demux ? 1 : 0;
+        if (conditioned)
+        {
+            Conditions(result, t, config!, hidden);
         }
 
         if (stt is not null)
@@ -307,9 +343,104 @@ public sealed partial class MoshiImporter : IModelImporter
         return result;
     }
 
-    private static void MapLm(HfWeightCollector collector, IReadOnlyDictionary<string, SafetensorsTensor> tensors, int steps)
+    // Kyutai TTS: the conditioners (LUTs summed into every step's input, one tensor condition as the cross-attention source), the fuser and tts_config.
+    private static void Conditions(Dictionary<string, object> result, IReadOnlyDictionary<string, SafetensorsTensor> t, MoshiConfig config, int hidden)
+    {
+        void Check(bool condition, string what)
+        {
+            if (!condition)
+            {
+                throw new NotSupportedException($"Moshi TTS: {what}.");
+            }
+        }
+
+        string a = FormatName + ".";
+        var conditioners = config.Object("conditioners") ?? throw new NotSupportedException("Moshi TTS: config.json has no conditioners.");
+        var fuser = config.Object("fuser") ?? throw new NotSupportedException("Moshi TTS: config.json has no fuser.");
+        string[] sum = fuser.StringArray("sum") ?? [];
+        string[] cross = fuser.StringArray("cross") ?? [];
+        Check((fuser.StringArray("prepend") ?? []).Length == 0, "prepended conditions are not supported");
+        Check(cross.Length == 1 && config.Bool("cross_attention") == true && t.ContainsKey("transformer.layers.0.cross_attention.in_proj_weight"),
+            "exactly one cross-attention condition (the voice) is supported");
+        foreach (string name in sum)
+        {
+            var c = conditioners.Object(name);
+            var lut = c?.Object("lut");
+            Check(c?.String("type") == "lut" && lut is not null && (lut.String("tokenizer") ?? "noop") == "noop" && lut.StringArray("possible_values") is not null,
+                $"the summed condition '{name}' must be a look-up table with its possible values");
+            string p = $"condition_provider.conditioners.{name}.";
+            Check(t.ContainsKey(p + "embed.weight") && t.ContainsKey(p + "output_proj.weight") && t.ContainsKey(p + "learnt_padding"), $"the weights of the condition '{name}' are missing");
+            result[$"{a}conditions.{name}.values"] = lut!.StringArray("possible_values")!;
+        }
+
+        var voice = conditioners.Object(cross[0]);
+        Check(voice?.String("type") == "tensor" && voice.Object("tensor")?.Int("dim") is > 0, $"the cross-attention condition '{cross[0]}' must be a tensor condition");
+        string v = $"condition_provider.conditioners.{cross[0]}.";
+        int width = voice!.Object("tensor")!.Int("dim")!.Value;
+        Check(t.TryGetValue(v + "output_proj.weight", out var projection) && projection.Shape[0] == hidden && projection.Shape[1] == width && t.ContainsKey(v + "learnt_padding"),
+            $"the weights of the condition '{cross[0]}' are missing or have other shapes");
+        result[a + "conditions.sum"] = sum;
+        result[a + "conditions.cross"] = cross[0];
+        result[a + "conditions.cross_width"] = width;
+        result[a + "conditions.cross_position_scale"] = fuser.Bool("cross_attention_pos_emb") == true ? fuser.Float("cross_attention_pos_emb_scale") ?? 1f : 0f;
+
+        var tts = config.Object("tts_config");
+        Check(tts?.Bool("multistream") != true, "multistream TTS models are not supported");
+        result[a + "tts.audio_delay_seconds"] = tts?.Float("audio_delay") ?? 1.28f;
+        result[a + "tts.second_stream_ahead"] = tts?.Int("second_stream_ahead") ?? 0;
+        if (config.Object("model_id") is { } id && id.String("sig") is { } sig)
+        {
+            result[a + "tts.voice_suffix"] = $".{sig}@{id.Int("epoch") ?? 0}.safetensors";
+        }
+    }
+
+    // A TTS release's voice embeddings (kyutai/tts-voices' *.safetensors: speaker_wavs [1, width, frames]) in the folder's voices/ (sub)folders, as attachments
+    // voices/{name}.f32 (f32 [width, frames]). Names are the paths below voices/ without the model's voice suffix (.{sig}@{epoch}.safetensors) or .safetensors;
+    // files with another model's suffix are skipped.
+    private static Dictionary<string, IWeightSource> Voices(string folder, string? suffix, int width, List<IDisposable> owned)
+    {
+        var result = new Dictionary<string, IWeightSource>(StringComparer.Ordinal);
+        string root = Path.Combine(folder, "voices");
+        if (!Directory.Exists(root))
+        {
+            return result;
+        }
+
+        foreach (string path in Directory.EnumerateFiles(root, "*.safetensors", SearchOption.AllDirectories).Order(StringComparer.Ordinal))
+        {
+            string relative = Path.GetRelativePath(root, path).Replace(Path.DirectorySeparatorChar, '/');
+            string name;
+            if (suffix is not null && relative.EndsWith(suffix, StringComparison.Ordinal))
+            {
+                name = relative[..^suffix.Length];
+            }
+            else if (VoiceSuffix().IsMatch(relative))
+            {
+                continue;
+            }
+            else
+            {
+                name = relative[..^".safetensors".Length];
+            }
+
+            var file = SafetensorsFile.Open(path);
+            owned.Add(file);
+            if (!file.Tensors.TryGetValue("speaker_wavs", out var tensor) || tensor.Shape.Length != 3 || tensor.Shape[0] != 1 || tensor.Shape[1] != width)
+            {
+                throw new InvalidDataException($"{path}: a Kyutai TTS voice holds speaker_wavs [1, {width}, frames].");
+            }
+
+            var info = tensor.ToWeightInfo();
+            result[$"voices/{name}.f32"] = (info.Type == DataType.F32 ? info : HfTransforms.ToF32(info, info.Name)).Source;
+        }
+
+        return result;
+    }
+
+    private static void MapLm(HfWeightCollector collector, IReadOnlyDictionary<string, SafetensorsTensor> tensors, int weightSets, int headDim)
     {
         string a = FormatName + ".";
+        bool demux = tensors.ContainsKey("depformer_text_emb.out1.weight");
         foreach (var (name, tensor) in tensors)
         {
             var w = tensor.ToWeightInfo();
@@ -318,10 +449,18 @@ public sealed partial class MoshiImporter : IModelImporter
             {
                 collector.Add(w.As(a + "text_embedding.weight"));
             }
+            else if (name is "text_emb.out1.weight" or "text_emb.out2.weight")
+            {
+                // The demuxed second text stream (Kyutai TTS): the shared table's rows of both tokens go through their own projection.
+                collector.Add(w.As(a + "text_embedding." + name["text_emb.".Length..]));
+            }
             else if (name == "text_linear.weight")
             {
                 collector.Add(w.As("lm_head.weight"));
-                collector.Add(w.As("token_embedding.weight"));
+                if (!tensors.ContainsKey("transformer.layers.0.cross_attention.in_proj_weight"))
+                {
+                    collector.Add(w.As("token_embedding.weight"));
+                }
             }
             else if (name == "out_norm.alpha")
             {
@@ -330,6 +469,16 @@ public sealed partial class MoshiImporter : IModelImporter
             else if ((match = AudioEmbedding().Match(name)).Success)
             {
                 collector.Add(w.As($"{a}audio_embedding.{match.Groups[1].Value}.weight"));
+            }
+            else if ((match = Conditioner().Match(name)).Success)
+            {
+                string p = $"{a}conditions.{match.Groups[1].Value}.";
+                collector.Add(match.Groups[2].Value switch
+                {
+                    "embed.weight" => HfTransforms.ToF32(w, p + "embed.weight"),
+                    "output_proj.weight" => HfTransforms.ToF32(w, p + "proj.weight"),
+                    _ => HfTransforms.ToF32(w, p + "padding", new Shape(w.Shape.Elements())),
+                });
             }
             else if ((match = MainTensor().Match(name)).Success)
             {
@@ -343,10 +492,22 @@ public sealed partial class MoshiImporter : IModelImporter
                         collector.Add(Norm(w, p + "post_attention_norm.weight"));
                         break;
                     case "self_attn.in_proj_weight":
-                        AddAttention(collector, w, p, HeadDim, rotary: true);
+                        AddAttention(collector, w, p + "attention.", headDim, rotary: true);
                         break;
                     case "self_attn.out_proj.weight":
                         collector.Add(w.As(p + "attention.o.weight"));
+                        break;
+                    case "cross_attention.in_proj_weight":
+                        AddAttention(collector, w, p + "cross_attention.", headDim, rotary: false);
+                        break;
+                    case "cross_attention.out_proj.weight":
+                        collector.Add(w.As(p + "cross_attention.o.weight"));
+                        break;
+                    case "norm_cross.weight":
+                        collector.Add(HfTransforms.ToF32(w, p + "cross_norm.weight"));
+                        break;
+                    case "norm_cross.bias":
+                        collector.Add(HfTransforms.ToF32(w, p + "cross_norm.bias"));
                         break;
                     case "gating.linear_in.weight":
                         AddGating(collector, w, p);
@@ -363,10 +524,27 @@ public sealed partial class MoshiImporter : IModelImporter
             {
                 collector.Add(HfTransforms.ToF32(w, "depth.text_embedding.weight"));
             }
+            else if (name is "depformer_text_emb.out1.weight" or "depformer_text_emb.out2.weight")
+            {
+                collector.Add(w.As("depth.text_embedding." + name["depformer_text_emb.".Length..]));
+            }
+            else if (name == "depformer_text_emb.low_rank.weight")
+            {
+                // The package's ScaledEmbedding skips its low-rank projection when it demuxes a second stream (out1 / out2 project instead).
+                if (!demux)
+                {
+                    collector.Add(w.As("depth.text_embedding.up.weight"));
+                }
+            }
             else if ((match = DepthEmbedding().Match(name)).Success)
             {
                 // depformer_emb[k] embeds codebook k, the input of step k + 1.
                 collector.Add(HfTransforms.ToF32(w, $"depth.{int.Parse(match.Groups[1].Value, CultureInfo.InvariantCulture) + 1}.embedding.weight"));
+            }
+            else if ((match = DepthEmbeddingUp().Match(name)).Success)
+            {
+                // Low-rank embeddings: the table's rows go through this up-projection to the depformer's width.
+                collector.Add(w.As($"depth.{int.Parse(match.Groups[1].Value, CultureInfo.InvariantCulture) + 1}.embedding.up.weight"));
             }
             else if ((match = DepthInput().Match(name)).Success)
             {
@@ -390,14 +568,15 @@ public sealed partial class MoshiImporter : IModelImporter
                 }
                 else if (rest is "self_attn.in_proj_weight" or "self_attn.out_proj.weight")
                 {
-                    long rows = w.Shape[0].Fixed / steps;
-                    for (int k = 0; k < steps; k++)
+                    // One block of rows per weight set (per step, or per entry of the step schedule).
+                    long rows = w.Shape[0].Fixed / weightSets;
+                    for (int k = 0; k < weightSets; k++)
                     {
                         string p = $"depth.{k}.layers.{layer}.";
                         var slice = w.RowSlice($"{w.Name}[{k}]", k * rows, rows);
                         if (rest == "self_attn.in_proj_weight")
                         {
-                            AddAttention(collector, slice, p, DepthHeadDim, rotary: false);
+                            AddAttention(collector, slice, p + "attention.", DepthHeadDim, rotary: false);
                         }
                         else
                         {
@@ -438,11 +617,11 @@ public sealed partial class MoshiImporter : IModelImporter
     private static void AddAttention(HfWeightCollector collector, WeightInfo fused, string prefix, int headDim, bool rotary)
     {
         long rows = fused.Shape[0].Fixed / 3;
-        var q = fused.RowSlice(prefix + "attention.q.weight", 0, rows);
-        var k = fused.RowSlice(prefix + "attention.k.weight", rows, rows);
-        collector.Add(rotary ? RotateHalf(q, prefix + "attention.q.weight", headDim) : q);
-        collector.Add(rotary ? RotateHalf(k, prefix + "attention.k.weight", headDim) : k);
-        collector.Add(fused.RowSlice(prefix + "attention.v.weight", 2 * rows, rows));
+        var q = fused.RowSlice(prefix + "q.weight", 0, rows);
+        var k = fused.RowSlice(prefix + "k.weight", rows, rows);
+        collector.Add(rotary ? RotateHalf(q, prefix + "q.weight", headDim) : q);
+        collector.Add(rotary ? RotateHalf(k, prefix + "k.weight", headDim) : k);
+        collector.Add(fused.RowSlice(prefix + "v.weight", 2 * rows, rows));
     }
 
     // The gated MLP's linear_in: rows [0, hidden) go through the activation (gate), rows [hidden, 2 hidden) multiply it (up).
@@ -613,6 +792,15 @@ public sealed partial class MoshiImporter : IModelImporter
 
     [GeneratedRegex(@"^depformer_emb\.(\d+)\.weight$", RegexOptions.CultureInvariant)]
     private static partial Regex DepthEmbedding();
+
+    [GeneratedRegex(@"^depformer_emb\.(\d+)\.low_rank\.weight$", RegexOptions.CultureInvariant)]
+    private static partial Regex DepthEmbeddingUp();
+
+    [GeneratedRegex(@"^condition_provider\.conditioners\.([^.]+)\.(embed\.weight|output_proj\.weight|learnt_padding)$", RegexOptions.CultureInvariant)]
+    private static partial Regex Conditioner();
+
+    [GeneratedRegex(@"\.[0-9a-f]+@\d+\.safetensors$", RegexOptions.CultureInvariant)]
+    private static partial Regex VoiceSuffix();
 
     [GeneratedRegex(@"^depformer_in\.(\d+)\.weight$", RegexOptions.CultureInvariant)]
     private static partial Regex DepthInput();
