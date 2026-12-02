@@ -23222,9 +23222,11 @@
       "companions": [],
       "verification": {
         "reference": "transformers",
-        "summary": "depth map 2.4e-4 (CPU)",
+        "summary": "depth map 2.4e-4 (CPU, Metal and Vulkan (MoltenVK) on an Apple M6)",
         "providers": [
-          "CPU"
+          "CPU",
+          "Vulkan",
+          "Metal"
         ],
         "date": "2026-12-02",
         "tests": []
@@ -23294,9 +23296,11 @@
       "companions": [],
       "verification": {
         "reference": "transformers",
-        "summary": "depth map 4.5e-4 (CPU)",
+        "summary": "depth map 4.5e-4 (CPU, Metal and Vulkan (MoltenVK) on an Apple M6)",
         "providers": [
-          "CPU"
+          "CPU",
+          "Vulkan",
+          "Metal"
         ],
         "date": "2026-12-02",
         "tests": []
@@ -23366,9 +23370,11 @@
       "companions": [],
       "verification": {
         "reference": "transformers",
-        "summary": "depth map 1.5e-4 (CPU)",
+        "summary": "depth map 1.5e-4 (CPU, Metal and Vulkan (MoltenVK) on an Apple M6)",
         "providers": [
-          "CPU"
+          "CPU",
+          "Vulkan",
+          "Metal"
         ],
         "date": "2026-12-02",
         "tests": []
