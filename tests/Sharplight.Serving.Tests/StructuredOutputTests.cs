@@ -105,6 +105,34 @@ public class StructuredOutputTests
         Assert.Contains("maybe", msg.GetProperty("reasoning_content").GetString());
     }
 
+    /// <summary>A Gemma 4-style template (#693): the model may open the thought channel <c>&lt;|channel&gt;thought</c> … <c>&lt;channel|&gt;</c>.</summary>
+    private const string Gemma4Template =
+        "{% for m in messages %}<|turn>{{ m.role }}\n{{ m.content }}<turn|>\n{% endfor %}" +
+        "{% if add_generation_prompt %}<|turn>model\n\u0001{% endif %}{# '<|channel>thought\\n' + thinking_text + '\\n<channel|>' #}";
+
+    [Fact]
+    public async Task Gemma4ThoughtChannel_IsReasoning_AnswerIsConstrained()
+    {
+        await using var h = await ApiHost.Create(template: Gemma4Template, mo: new ModelServiceOptions { ModelName = "fake-model", DefaultMaxTokens = 300 });
+        h.Decoder.Bias = FallbackPreference();
+        h.Decoder.Script("<|channel>thought\nmaybe {\"city\": 1}?\n<channel|>{\"city\":\"Rome\"}");
+        var (_, body) = await h.PostJson("/v1/chat/completions", Chat(SchemaFormat));
+        var msg = body.GetProperty("choices")[0].GetProperty("message");
+        Assert.Equal("""{"city":"Rome"}""", msg.GetProperty("content").GetString());
+        Assert.Equal("""maybe {"city": 1}?""", msg.GetProperty("reasoning_content").GetString());
+    }
+
+    [Fact]
+    public async Task Gemma4ThoughtChannel_IsReasoningContent()
+    {
+        await using var h = await ApiHost.Create(template: Gemma4Template, mo: new ModelServiceOptions { ModelName = "fake-model", DefaultMaxTokens = 300 });
+        h.Decoder.Script("<|channel>thought\nThe user is asking for 17 * 3. The result is 51.<channel|>17 * 3 = 51");
+        var (_, body) = await h.PostJson("/v1/chat/completions", Chat(""));
+        var msg = body.GetProperty("choices")[0].GetProperty("message");
+        Assert.Equal("17 * 3 = 51", msg.GetProperty("content").GetString());
+        Assert.Equal("The user is asking for 17 * 3. The result is 51.", msg.GetProperty("reasoning_content").GetString());
+    }
+
     [Theory]
     [InlineData(""","guided_regex":"[0-9]{3}-[a-z]{2}" """, @"^[0-9]{3}-[a-z]{2}$")]
     [InlineData(""","guided_choice":["yes","no"]""", "^(yes|no)$")]

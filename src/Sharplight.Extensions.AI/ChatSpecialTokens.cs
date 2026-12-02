@@ -6,7 +6,7 @@ namespace Sharplight.Extensions.AI;
 
 /// <summary>
 /// The control tokens the in-process chat backends keep visible when <see cref="TextGenerationOptions.SkipSpecialTokens"/> hides the rest
-/// (#677): those the chat template writes, the default reasoning markers and those named by the request's stop strings, as
+/// (#677): those the chat template writes, the reasoning markers (<see cref="ReasoningMarkers"/>, #693) and those named by the request's stop strings, as
 /// <see cref="ModelService"/> does for served chats.
 /// </summary>
 internal sealed class ChatSpecialTokens(ITokenizer tokenizer, string? chatTemplate)
@@ -22,7 +22,7 @@ internal sealed class ChatSpecialTokens(ITokenizer tokenizer, string? chatTempla
         }
 
         var keep = _protocol ??= SpecialTokenSets.ReferencedBy(tokenizer,
-            [chatTemplate, ChatOutputParserOptions.DefaultReasoningStart, ChatOutputParserOptions.DefaultReasoningEnd]);
+            [chatTemplate, ChatOutputParserOptions.DefaultReasoningStart, ChatOutputParserOptions.DefaultReasoningEnd, .. ReasoningMarkers.ForTemplate(chatTemplate).ControlTokens]);
         if (options.StopStrings.Count > 0)
         {
             var stops = SpecialTokenSets.ReferencedBy(tokenizer, options.StopStrings);
