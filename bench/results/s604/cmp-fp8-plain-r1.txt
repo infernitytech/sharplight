@@ -1,0 +1,4 @@
+toggle: SHARPLIGHT_ROW_INVARIANT=0
+device: cuda:0 NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition (DiscreteGpu, 97285 MiB)
+mtp k=1 depth=47: tg median 76.6 min 71.5 max 79.0 tok/s, prompt + 1 token 29 ms (min 29) acceptance 0.84 (291/346)
+mtp k=3 depth=47: tg median 100.8 min 88.8 max 105.4 tok/s, prompt + 1 token 29 ms (min 29) acceptance 0.65 (421/648)

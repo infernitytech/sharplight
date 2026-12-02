@@ -33557,3 +33557,156 @@ Llama-3.1-8B and Qwen3-0.6B Q4_K_M hold no Q4_0 matrices: their kernels are unch
 **Tests on the M6** (`SHARPLIGHT_TEST_PROVIDER=metal`): `RowInvarianceTests`, `MatMulTests` (incl. `FewRowsExactActivations` with Q4_0 at
 3-8 rows against the CPU), `QuantFormatTests`, `DualGemmTests`, `PlainMatvecRowsTests`, `FusionTests` 1056 / 0 failed / 1 skipped;
 `Sharplight.Metal.Tests` 93 / 0 / 2 with the new `MetalCodeTests.FewRowQ4_0StepsRunTheSingleRowLayout` (fails with `SHARPLIGHT_METAL_MATVEC_ROWS=0`).
+
+## 320. Metal decode steps of 9-16 rows on `matvec_mma`'s two-tile form (#907, follow-up of §314): two 8-row x tiles sharing the dequantized weights instead of the f16 copy of x, split-K `gemm_sg` and reduction — Qwen3-0.6B Q4_K_M 9 / 16 rows 12.6-14.4 / 15.1-18.0 → 8.0-8.5 / 10.5-11.4 ms, Llama-3.1-8B Q4_K_M 99-108 / 108-112 → 68-76 / 76-88 ms, Gemma 4 12B QAT q4_0 132 / 149-154 → 103-106 / 113-114 ms; 12 concurrent Qwen3-0.6B chats 559 → 803 completion tok/s, ids unchanged (Apple M6, Metal) (2026-12-02)
+
+Apple M6 (12 GPU cores, 16 GB, macOS 27.2), Mac mini of the fleet, GPU reserved for the session. Sharplight main `b0c544f9` + #907.
+
+**Problem.** Since §314 (#825) Metal steps of 3-8 rows run the few-row MMA kernel `matvec_mma`. From 9 rows every matmul left the matvec range
+(`GraphLowerer.MatvecMaxRows` = 8) for the prompt path: the f16 copy of x (row-ranged), `gemm_sg` split K and `splitk_reduce`, and the gate /
+up pair as two matmuls and the elementwise launch. Qwen3-0.6B Q4_K_M went from 369 dispatches / 256 barriers per step at 8 rows to 819 / 510,
+and the step from 6.0 to 12.1 ms.
+
+**Kernel** (`matmul.slang` `matvec_mma`, `MM_RT`). `MM_RT` 8-row tiles of x per workgroup, as llama.cpp b12774's `kernel_mul_mv_mma_*`
+with `rt` 2: per 64-weight chunk a lane loads the B fragments of every x tile, and each dequantized A fragment is multiplied with all of
+them, so the weights are still read and decoded once for up to 16 rows. Accumulators and the threadgroup reduction are per x tile; at
+`MM_RT` 1 the kernel is the §314 one (same reduction layout). A tile's sums do not depend on `MM_RT` (same MMA order per tile).
+
+**Lowering** (`GraphLowerer.WideFewRowMmaRows`, `FewRowMmaMaxRows`). `MatvecMaxRows` stays 8 for every target (its ~70 uses: fused-pair range,
+GEMM conditions, CUDA skinny / native ranges). On Metal (`UseFewRowMma`: simdgroup matrices, K % 64 == 0) a plain matmul (not split-f16, no
+codebook decode, whole weights) whose x can exceed 8 rows gets its own `matvec_mma` launch for 9-16 rows (`MM_RT` 2), and the rest of its
+lowering runs under a launch condition that leaves those rows out, so the GEMM, the split-K reduction and a separate epilogue are skipped there
+(a fused epilogue such as a bias runs as the group's own launch for them); the shared f16 copy of x starts at 17 rows. Gate / up pairs add the
+two-tile dual form to their fused launch and stay one launch up to 16 rows. `SHARPLIGHT_MV_MMA_MAX_ROWS=8` restores the GEMM path,
+`SHARPLIGHT_MV_MMA2_MACROS=MM_NSG=n,...` sets the two-tile form's macros only. CUDA / Vulkan / CPU lowering is unchanged (the rule is
+gated on the Metal target).
+
+**Tiles.** The two-tile form takes at most 8 SIMD-groups (the one-tile form 16 up to 6144 weight rows): it holds twice the B fragments and
+accumulators. Llama-3.1-8B 9 / 16 rows, one run each (wall ms min): 16 up to 6144 (the one-tile rule) 80.3 / 93.5, 8 everywhere 69.3 / 79.4,
+4 everywhere 79.6 / 93.0. Qwen3-0.6B moves ≤ 3 % between 4, 8 and 16 SIMD-groups and 1 or 2 weight tiles (7.75-8.03 ms at 9 rows); 4 weight
+tiles exceed the 32 KiB of threadgroup memory.
+
+**Steps** (`bench/results/s320/ab.sh`: BatchBench `--slots 16 --ctx 1024 --depth 256 --reps 30 --modes greedy --feedback`, two-tile form against
+`SHARPLIGHT_MV_MMA_MAX_ROWS=8` in rotated order, three rounds for Qwen3-0.6B, two for the others; wall ms min, range over the rounds):
+
+| model | | 8 | 9 | 12 | 16 | dispatches / barriers at 9-16 |
+|---|---|---:|---:|---:|---:|---|
+| Qwen3-0.6B Q4_K_M | GEMM path | 6.36-7.13 | 12.62-14.35 | 13.70-16.17 | 15.10-18.03 | 819 / 510 |
+| | two-tile MMA | 5.99-6.76 | **7.98-8.48** | **9.12-9.99** | **10.54-11.42** | 369 / 256 |
+| Llama-3.1-8B Q4_K_M | GEMM path | 42.9-49.7 | 99.3-108.4 | 106.8-108.1 | 107.9-111.5 | 935 / 582 |
+| | two-tile MMA | 48.1 | **67.6-76.3** | **70.8-79.8** | **75.9-88.2** | 421 / 292 |
+| Gemma 4 12B QAT q4_0 | GEMM path | 64.9-65.5 | 131.9-132.1 | 136.0-138.4 | 149.0-153.9 | 1424 / 919 |
+| | two-tile MMA | 65.3-69.6 | **103.5-105.9** | **114.1-119.5** | **112.6-113.9** | 670 / 485 |
+
+(The 8-row column runs the same kernels in both arms; its spread, and the second Llama MMA round's 9-16 rows 8-12 % above the first, are the
+M6's drift of §297.) Serving, 12 greedy chats of 256 + 128 tokens on Qwen3-0.6B (`--engine 12 --gen 128`, 12 slots): 559 → 803 completion tok/s;
+the ids of every chat equal the serial run's (one row per step) on both paths.
+
+**What is left.** The two-tile form is nearly flat in rows (Qwen3-0.6B profile, summed per-launch minima: matmuls 3.8 ms at 8 rows, 5.3 at 9,
+5.5 at 16) but costs ~40 % more than the one-tile form at 8 rows; llama.cpp b12774 now multiplies f16 A fragments of the raw quants with the
+block scales applied to the products, per format (`kernel_mul_mv_mma_blk`), where `matvec_mma` decodes f32 weights through the generic `load8`.
+Attention grows from 2.4 to 4.6 ms per step between 8 and 16 rows (28 layers at depth 256): #920.
+
+**Tests on the M6** (`SHARPLIGHT_TEST_PROVIDER=metal`): `MatMulTests` (`FewRowsExactActivations` now at 9 / 12 / 16 rows too, f32-tight against
+the CPU on Metal only; they fail with `SHARPLIGHT_MV_MMA_MAX_ROWS=8`, the GEMM path reading f16-rounded weights), `RowInvarianceTests`,
+`DualGemmTests`, `FusionTests`, `QuantFormatTests`, `PlainMatvecRowsTests` 1080 / 0 failed / 1 skipped; `Sharplight.Metal.Tests` with the new
+`MetalCodeTests.NineToSixteenRowStepsRunTheTwoTileMmaKernel` (fails with `SHARPLIGHT_MV_MMA_MAX_ROWS=8`).
+
+**Precision: no MMA accumulator across chunks.** The first review found 6 cases red at 9-16 rows (q4_k N=200 K=1024 dual: 1.19e-2 against a
+bound of 1.05e-2; q6_k N=2056 K=2048: 2.7e-3 against 2.1e-3). The error depended on the SIMD-group count, not on `MM_RT`. The one-tile form
+forced to 8 SIMD-groups gave the same numbers, and 4 SIMD-groups gave larger ones. On the M6 an 8x8 f32 simdgroup accumulator that is carried
+across 64-weight chunks loses ~1e-3 relative from the second chunk on. Moving it to f32 registers every 2 or 4 chunks gives exactly the same
+1.19e-2 as never moving it, while the 8 MMA steps within one chunk stay accurate. So `matvec_mma` now starts every chunk's 8 steps from a zero
+tile and adds the result to f32 registers. All cases then pass with 16, 8, 4 or 2 SIMD-groups. This was already a bug in §314's one-tile form,
+hidden by its 16 SIMD-groups on short K: the new case `q4_k` N=72 **K=8192** dual (8-16 chunks per SIMD-group) fails on the old kernel at
+3-8 rows too (8 rows: 82.09 vs 82.25, bound 8.4e-2). Llama-3.1-8B Q4_K_M, three rotated rounds against the old kernel (wall ms min): 8 rows
+45.7 / 49.9 / 47.8 → 44.7 / 54.1 / 45.8, 9 rows 67.1 / 73.5 / 72.5 → 66.4 / 84.9 / 73.6. Moving the tile only every 8 chunks
+(an `MM_FLUSH` experiment, not kept) gave 44.5 / 49.3 / 46.1 and 66.2 / 75.5 / 71.4. So the change is within the M6's drift. After the fix:
+`FewRowsExactActivations` 63 / 0 failed. MatMul / RowInvariance / DualGemm / Fusion / QuantFormat / PlainMatvecRows on Metal
+1087 / 0 failed / 1 skipped. `Sharplight.Metal.Tests` 98 / 0 failed / 2 skipped.
+
+## 321. CUDA row-invariant matvec buckets with 4 output rows per workgroup (#604, follow-up of §277): the 27B FP8 4-row verification step 26.5-27.5 → 23.5-24.3 ms, level with the plain compile's skinny GEMM (23.4-23.5); MTP k = 3 89.0-89.8 → 99.5-99.6 tok/s (+11-12 %), outputs identical (RTX PRO 6000 Blackwell Max-Q, CUDA) (2026-12-02)
+
+Follow-up of §277.2, where the FP8 4-row step of Qwen3.8-27B was 11 % behind the skinny GEMM. Raw data and scripts:
+[`bench/results/s604/`](../bench/results/s604). Same GPU, 300 W cap and desktop processes (a 13.5 GB idle process, a desktop, an idle
+llama-server) as §277.
+
+### 321.1 Cause
+
+CUDA's 2-8-row buckets kept the single-row kernel's output rows per workgroup (2, dual gate / up pairs 1): #153 had measured NVRTC's
+code equally fast with either count, before the transposed sums (§238) took the reductions out of the step. Every workgroup reads all
+rows of x in f32: at 4 rows 4 · K · 4 bytes against 2 · K bytes of FP8 weights. Where x fits in L1 (K = 5120: 80 KB) the workgroups
+of an SM share it; the down projection's x (K = 17408: 278 KB) does not fit, so each of its 2560 workgroups streamed x from L2 again —
+the matrix that §277.2's profile showed 23 % slower than the skinny GEMM (77.7 against 63.0 µs), which reads x once as f16.
+More output rows per workgroup apply each x load to more weight rows (`SHARPLIGHT_MV_INVARIANT_ROWS=single,dual`, `rows.txt`, 27B FP8
+4-row step, wall ms min, one sweep each):
+
+| rows per workgroup (single, dual) | 2, 1 (old) | 4, 1 | 2, 2 | 8, 2 | 4, 2 | 4, 4 | plain (skinny GEMM) |
+|---|---|---|---|---|---|---|---|
+| 4-row step | 25.9-27.7 | 24.6 / 25.5 | 25.5 | 25.7 / 25.8 | 23.9 / 24.0 | 23.9 | 22.7-23.4 |
+
+Single matrices gain from 4 rows and lose again at 8 (640 workgroups on 188 SMs); dual pairs gain from 2 and nothing more at 4. A row's
+sum does not depend on the count (same K split, per-thread order and reductions), so the rows stay bit-identical.
+
+### 321.2 The change
+
+`GraphLowerer.InvariantSplitKMatvecRows`: on CUDA (PTX) the buckets of matrices with ≥ 1024 rows take 4 output rows per workgroup, dual
+pairs 2 (SPIR-V keeps 8 / 2, Metal the single-row count). It also serves the plain compiles' FP8 2-row steps (§280) and the
+members of `matvec_sk_multi` in the buckets. `SHARPLIGHT_CUDA_MV_INVARIANT_ROWS=0` restores the old counts.
+
+### 321.3 Steps
+
+`run.sh` (`s238/sweep.sh`, 100 reps, new / old / plain, order reversed in round 2), wall ms min, rounds 1 / 2 (`steps-27b.txt`, `steps-other.txt`):
+
+| model | rows | old | new | plain |
+|---|---|---|---|---|
+| Qwen3.8-27B-FP8 | 2 | 21.48 / 21.59 | 20.95 / 21.20 | 21.85 / 22.03 |
+| | 3 | 23.62 / 24.27 | 22.19 / 22.63 | 22.87 / 23.10 |
+| | 4 | 26.48 / 27.54 | **23.49 / 24.25** | **23.35 / 23.50** |
+| Qwen3.8-27B Q8_0 (f32 matvec; plain = int-dot) | 2 | 20.66 / 20.69 | 20.39 / 20.49 | 19.64 / 19.59 |
+| | 4 | 26.10 / 26.57 | 22.74 / 23.30 | 21.19 / 21.16 |
+| Qwen3-8B-FP8 | 2 | 6.47 / 6.52 | 6.29 / 6.34 | 6.31 / 6.35 |
+| | 3 | 7.15 / 7.19 | 6.88 / 6.93 | 7.54 / 7.61 |
+| | 4 | 7.70 / 7.83 | 7.26 / 7.32 | 7.80 / 7.83 |
+| Qwen3-0.6B Q8_0 (N = 1024: 256 workgroups) | 4 | 1.23 / 1.24 | 1.19 / 1.19 | 1.29 / 1.29 |
+| Llama-3.1-8B bf16 | 4 | 10.59 / 10.64 | 10.32 / 10.40 | 10.56 / 10.57 |
+
+Single rows are unchanged (same kernels). Every model gains at 3-4 rows; 2 rows gain on the 27B / 8B FP8, the rest is level.
+
+### 321.4 The rest of the gap: launch overlap
+
+`concurrent.txt` (4 rows, every arm twice in mirrored order, wall ms min): with `SHARPLIGHT_CUDA_CONCURRENT=0`
+
+| compile | concurrent | serialized | overlap gain |
+|---|---|---|---|
+| old buckets | 25.20 / 25.57 | 25.54 / 25.74 | 0.2-0.3 |
+| new buckets | 23.26 / 23.37 | 23.81 / 23.83 | 0.5 |
+| plain (skinny GEMM) | 22.70 / 22.77 | 24.00 / 23.98 | 1.25 |
+
+Serialized, the new buckets are now slightly faster than the skinny GEMM; the 0.5-0.6 ms left at 4 rows is what the plain compile wins from
+running launches side by side (it has more of them — 950 against 821 per step, the f16 copies of x among them — and its GEMMs leave SMs
+free), so §277.2's profile, which serializes, could not show it. Merging q / k / v into one launch at 4 rows too
+(`SHARPLIGHT_MULTI_MATVEC_MAX_ROWS=4`, `multi.txt`) is 0.1-0.2 ms slower, so it stays at 2 rows.
+
+### 321.5 SpecBench
+
+FP8, `--drafts 0,1,3 --depths 47`, `--toggle SHARPLIGHT_CUDA_MV_INVARIANT_ROWS=0` (old) against the default, two rounds in swapped
+order (`ab-fp8-*.txt`), tg tok/s median: k = 0 47.3-47.5 → 47.4 (level), k = 1 76.4 / 77.3 → 79.5 / 79.5 (+3-4 %), k = 3 89.0 / 89.8 → 99.5 / 99.6
+(+11-12 %); acceptance identical (298/340, 429/623). Against the plain compile (`s508/plain.sh`, `cmp-*.txt`): FP8 k = 3 98.7 / 98.3
+against 100.8 / 99.9 (§277.2: 91-93 against 99-104), k = 1 78.8 / 78.5 against 76.6 / 76.0; Q8_0 (`--exact-q8 1`) k = 3 99.7 / 100.6 against the
+int-dot's 108.9 / 108.3 (different drafts accepted, as in §277.2).
+
+### 321.6 Correctness and commands
+
+`SHARPLIGHT_TEST_PROVIDER=cuda`: `*RowInvarianceTests` (Sharplight.Vulkan.Tests) 396 / 0 failed; `VerificationRowInvarianceTests` with
+`SHARPLIGHT_TEST_LARGE=1` 23 / 0 failed, none skipped (27B Q8_0 and FP8 at 3 and 7 drafts; `verif_cuda.txt`).
+
+```bash
+dotnet build bench/BatchBench -c Release && dotnet build bench/SpecBench -c Release
+ROUNDS=2 SIZES=1,2,3,4 bench/results/s604/run.sh ~/models/hf/Qwen3.8-27B-FP8 <Qwen3.8-27B-Q8_0.gguf>
+SIZES=4 bench/results/s238/sweep.sh <model> "new:SHARPLIGHT_ROW_INVARIANT=4" "new-nc:SHARPLIGHT_ROW_INVARIANT=4 SHARPLIGHT_CUDA_CONCURRENT=0" ...
+ROUNDS=2 bench/results/s508/plain.sh bench/results/s604 "fp8:<...>:" "q8:<...>:--exact-q8 1"
+```
+Note: `BatchBench` without `SHARPLIGHT_ROW_INVARIANT=4` runs the plain compile.
+
+Follow-up: plain FP8 3-row steps on the buckets on > 128 SMs (#924).

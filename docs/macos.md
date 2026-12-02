@@ -808,12 +808,13 @@ branch `macos/metal-r1`, round 2 (split-K `gemm_sg`, 8x8 flash attention, `int_d
   `fe` is not used there). `int_dot` is reported too: Metal has no packed int8 dot instruction, so the integer-dot matvecs
   compile to unpacked integer multiply-adds (as MoltenVK emulates it), which still read fewer activation bytes than the f32
   matvecs. No `bf16` yet.
-- **Batched decode steps (#800, #816, #825; benchmarks §302, §312, §314).** Single rows run the f32 matvec, 2-row steps the
+- **Batched decode steps (#800, #816, #825, #907; benchmarks §302, §312, §314, §320).** Single rows run the f32 matvec, 2-row steps the
   integer-dot matvec (Q8_0 up to 4), and 3-8 rows (Q4_0 from 4) the few-row MMA kernel `matvec_mma`: 8x8 f32 simdgroup matrices over
   8-row weight tiles, each weight dequantized once for all rows of x (llama.cpp b12774's `kernel_mul_mv_mma_gen` layout), the SIMD-groups
   of a workgroup splitting K. Llama-3.1-8B Q4_K_M on the M6: 8-row step 78 → 43 ms (1.23x a single row; llama.cpp server ~48 ms), 8
   concurrent chats 80 → 123 completion tok/s against llama-server's 113-118. `SHARPLIGHT_MV_MMA=0` brings back the f32 matvec. Steps of
-  9-16 rows still take the prompt GEMM path.
+  9-16 rows run its two-tile form (two 8-row x tiles sharing the dequantized weights, #907, benchmarks §320) instead of the prompt GEMM
+  path (f16 copy of x, split-K `gemm_sg`, reduction); `SHARPLIGHT_MV_MMA_MAX_ROWS=8` brings that path back.
 - **Causal flash attention on 8x8 fragments (`fm`, #656).** `fa`'s 32-query tiles need 48 KiB of threadgroup memory at head size 256
   (Metal has 32 KiB), so before #656 causal prompt rows with head sizes above 128 (Gemma 4's 256 sliding / 512 global layers, Gemma 3,
   Qwen3.5) ran the per-(head, query) kernel on Metal. `fm` (attention.slang, `GraphLowerer.Frag8Flash`) keeps scores, probabilities and
