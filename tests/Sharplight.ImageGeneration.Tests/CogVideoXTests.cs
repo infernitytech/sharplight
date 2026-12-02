@@ -12,7 +12,8 @@ namespace Sharplight.ImageGeneration.Tests;
 /// CogVideoX1.5-5B-I2V) on a GPU against diffusers references (tools/make-cogvideox-references.py: f32 on CUDA, 20 DDIM steps, guidance 6,
 /// the same initial latents; 1.0 at 49 frames 720×480, 1.5 at the size the references were written for) in
 /// ~/models/video/cogvideox-{variant}-reference: the tokenizer, the T5 conditioning, one transformer evaluation, the start image's VAE
-/// latents (image-to-video) and the whole run. Skips when the model, the references or the GPU are missing (CUDA cases need SHARPLIGHT_TEST_CUDA=1).
+/// latents (image-to-video) and the whole run; for 2b / 5b also the forced spatial-tile decode against diffusers' enable_tiling()
+/// (cogvideox-{variant}-tiled-reference, #836) and the latent RGB previews against the decoded frames. Skips when the model, the references or the GPU are missing (CUDA cases need SHARPLIGHT_TEST_CUDA=1).
 /// </summary>
 [Collection(LargeModelCollection.Name)]
 public sealed class CogVideoXTests
@@ -126,16 +127,154 @@ public sealed class CogVideoXTests
     {
         var slot = Gpu(variant, device);
         Assert.SkipWhen(slot is null, $"CogVideoX-{variant}, its references or a {device} GPU missing");
+        await RunAgainstReference(variant, variant, slot!, device, tiledDecode: null);
+    }
+
+    public static TheoryData<string, string> TiledCases()
+    {
+        var data = new TheoryData<string, string>();
+        foreach (string variant in new[] { "2b", "5b" })
+        {
+            data.Add(variant, "vulkan");
+            data.Add(variant, "cuda");
+        }
+
+        return data;
+    }
+
+    /// <summary>
+    /// The forced spatial-tile decode (<see cref="VideoGenerationOptions.TiledDecode"/>, #767 / #836) against diffusers with
+    /// <c>pipe.vae.enable_tiling()</c> (make-cogvideox-references.py --tiling) in ~/models/video/cogvideox-{variant}-tiled-reference.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(TiledCases))]
+    public async Task TiledDecodeMatchesDiffusers(string variant, string device)
+    {
+        string reference = variant + "-tiled";
+        var slot = Directory.Exists(ModelPath(variant)) && File.Exists(Path.Combine(Reference(reference), "index.json")) ? Env.Device(device) : null;
+        Assert.SkipWhen(slot is null, $"CogVideoX-{variant}, its tiled references or a {device} GPU missing");
+        Assert.True(Index(reference).GetProperty("tiling").GetBoolean(), "the reference was not written with --tiling");
+        await RunAgainstReference(variant, reference, slot!, device, tiledDecode: true);
+    }
+
+    public static TheoryData<string, string> PreviewCases() => TiledCases();
+
+    /// <summary>
+    /// The latent RGB preview factors (#767, tools/fit-cogvideox-latent-rgb.py) on a real run (#836): the last step's preview of every
+    /// latent frame against the decoded frame it starts (latent frame k ↔ frame max(4k − 3, 0)), box-filtered to the latent size.
+    /// SHARPLIGHT_VIDEO_TEST_OUTPUT writes both as PNGs.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(PreviewCases))]
+    public async Task PreviewColoursFollowTheDecodedFrames(string variant, string device)
+    {
+        var slot = Gpu(variant, device);
+        Assert.SkipWhen(slot is null, $"CogVideoX-{variant}, its references or a {device} GPU missing");
         using var model = Env.Load(ModelPath(variant), slot!);
         using var generator = Env.Clients.Create<IVideoGenerator>(model);
         var index = Index(variant);
+        int width = index.GetProperty("width").GetInt32();
+        int height = index.GetProperty("height").GetInt32();
+        int steps = index.GetProperty("steps").GetInt32();
+        var options = new VideoGenerationOptions
+        {
+            Width = width,
+            Height = height,
+            Frames = index.GetProperty("frames").GetInt32(),
+            Steps = steps,
+            GuidanceScale = index.GetProperty("guidance_scale").GetSingle(),
+            InitialNoise = Tensor(variant, "noise"),
+            PreviewInterval = steps,
+        };
+        var request = new VideoGenerationRequest { Prompt = index.GetProperty("prompt").GetString()!, NegativePrompt = index.GetProperty("negative_prompt").GetString() };
+        IReadOnlyList<ImageInput>? preview = null;
+        VideoGenerationResult? result = null;
+        await foreach (var update in generator.GenerateStreamingAsync(request, options, TestContext.Current.CancellationToken))
+        {
+            preview = update.Preview ?? preview;
+            result ??= update.Result;
+        }
+
+        Assert.NotNull(preview);
+        Assert.NotNull(result);
+        string output = Environment.GetEnvironmentVariable("SHARPLIGHT_VIDEO_TEST_OUTPUT") ?? "";
+        double worst = double.MaxValue, worstMean = 0;
+        for (int k = 0; k < preview.Count; k++)
+        {
+            var frame = result.Frames[Math.Max(4 * k - 3, 0)];
+            var small = BoxDownscale(frame, preview[k].Width, preview[k].Height);
+            byte[] rgb = preview[k].Rgb.AsArray();
+            double psnr = Env.Psnr(rgb, small.Rgb.AsArray());
+            // Mean colour per channel, 0..255: the tint a viewer sees.
+            double meanError = Enumerable.Range(0, 3).Max(c => Math.Abs(ChannelMean(rgb, c) - ChannelMean(small.Rgb.AsArray(), c)));
+            worst = Math.Min(worst, psnr);
+            worstMean = Math.Max(worstMean, meanError);
+            if (output.Length > 0)
+            {
+                Directory.CreateDirectory(output);
+                File.WriteAllBytes(Path.Combine(output, $"cogvideox-{variant}-preview-{k:D2}.png"), PngCodec.Encode(preview[k]));
+                File.WriteAllBytes(Path.Combine(output, $"cogvideox-{variant}-decoded-{k:D2}.png"), PngCodec.Encode(small));
+            }
+        }
+
+        TestContext.Current.SendDiagnosticMessage(
+            $"CogVideoX-{variant} {device} previews: worst PSNR {worst:F1} dB against the box-filtered decoded frames, worst channel-mean error {worstMean:F1} / 255");
+        Assert.True(worstMean < 20, $"preview tint: a channel mean is {worstMean:F1} / 255 off");
+        Assert.True(worst > 15, $"preview: worst PSNR {worst:F1} dB");
+    }
+
+    private static double ChannelMean(byte[] rgb, int channel)
+    {
+        double sum = 0;
+        for (int i = channel; i < rgb.Length; i += 3)
+        {
+            sum += rgb[i];
+        }
+
+        return sum / (rgb.Length / 3);
+    }
+
+    /// <summary>An RGB image box-filtered down by whole factors.</summary>
+    private static ImageInput BoxDownscale(ImageInput image, int width, int height)
+    {
+        int fx = image.Width / width, fy = image.Height / height;
+        byte[] source = image.Rgb.AsArray();
+        var target = new byte[width * height * 3];
+        for (int y = 0; y < height; y++)
+        {
+            for (int x = 0; x < width; x++)
+            {
+                for (int c = 0; c < 3; c++)
+                {
+                    int sum = 0;
+                    for (int dy = 0; dy < fy; dy++)
+                    {
+                        for (int dx = 0; dx < fx; dx++)
+                        {
+                            sum += source[((y * fy + dy) * image.Width + x * fx + dx) * 3 + c];
+                        }
+                    }
+
+                    target[(y * width + x) * 3 + c] = (byte)((sum + fx * fy / 2) / (fx * fy));
+                }
+            }
+        }
+
+        return new ImageInput(width, height, target);
+    }
+
+    private static async Task RunAgainstReference(string variant, string reference, Runtime.DeviceSlot slot, string device, bool? tiledDecode)
+    {
+        using var model = Env.Load(ModelPath(variant), slot);
+        using var generator = Env.Clients.Create<IVideoGenerator>(model);
+        var index = Index(reference);
         int width = index.GetProperty("width").GetInt32();
         int height = index.GetProperty("height").GetInt32();
         var request = new VideoGenerationRequest
         {
             Prompt = index.GetProperty("prompt").GetString()!,
             NegativePrompt = index.GetProperty("negative_prompt").GetString(),
-            Image = ImageToVideo(variant) ? new ImageInput(width, height, StartImage(variant)) : null,
+            Image = ImageToVideo(variant) ? new ImageInput(width, height, StartImage(reference)) : null,
         };
         var options = new VideoGenerationOptions
         {
@@ -144,25 +283,26 @@ public sealed class CogVideoXTests
             Frames = index.GetProperty("frames").GetInt32(),
             Steps = index.GetProperty("steps").GetInt32(),
             GuidanceScale = index.GetProperty("guidance_scale").GetSingle(),
-            InitialNoise = Tensor(variant, "noise"),
+            InitialNoise = Tensor(reference, "noise"),
+            TiledDecode = tiledDecode,
         };
         var stopwatch = Stopwatch.StartNew();
         var result = await generator.GenerateAsync(request, options, TestContext.Current.CancellationToken);
         double seconds = stopwatch.Elapsed.TotalSeconds;
-        var expected = Tensor(variant, "video");
+        var expected = Tensor(reference, "video");
         int frameValues = 3 * width * height;
         Assert.Equal(expected.Length / frameValues, result.Frames.Count);
         double worst = double.MaxValue, sum = 0;
         for (int f = 0; f < result.Frames.Count; f++)
         {
-            var reference = PlanarImage.FromPlanar(expected.AsSpan(f * frameValues, frameValues), width, height, 0f, 1f);
-            double psnr = Env.Psnr(result.Frames[f].Rgb.AsArray(), reference.Rgb.AsArray());
+            var referenceFrame = PlanarImage.FromPlanar(expected.AsSpan(f * frameValues, frameValues), width, height, 0f, 1f);
+            double psnr = Env.Psnr(result.Frames[f].Rgb.AsArray(), referenceFrame.Rgb.AsArray());
             worst = Math.Min(worst, psnr);
             sum += psnr;
         }
 
         TestContext.Current.SendDiagnosticMessage(
-            $"CogVideoX-{variant} {device} {width}x{height}x{result.Frames.Count}: {seconds:F1} s (incl. compilation), worst frame {worst:F1} dB, mean {sum / result.Frames.Count:F1} dB");
-        Assert.True(worst > 25, $"CogVideoX-{variant}: worst frame PSNR {worst:F1} dB");
+            $"CogVideoX-{reference} {device} {width}x{height}x{result.Frames.Count}: {seconds:F1} s (incl. compilation), worst frame {worst:F1} dB, mean {sum / result.Frames.Count:F1} dB");
+        Assert.True(worst > 25, $"CogVideoX-{reference}: worst frame PSNR {worst:F1} dB");
     }
 }
