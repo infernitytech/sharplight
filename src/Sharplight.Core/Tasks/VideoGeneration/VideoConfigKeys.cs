@@ -70,6 +70,13 @@ public static class VideoConfigKeys
     /// </summary>
     public const string DecodeSpatialTile = "decodeSpatialTile";
 
+    /// <summary>
+    /// VAE (streamed causal decoder): latent frames per <see cref="VideoDiffusionGraphs.VaeDecodeNext"/> chunk (default 1). The first chunk
+    /// (<see cref="VideoDiffusionGraphs.VaeDecodeFirst"/>) takes the rest, T − n (max(⌊T / n⌋, 1) − 1) latent frames, as diffusers batches
+    /// CogVideoX's decoder (n = 2), whose group norms span a chunk's frames.
+    /// </summary>
+    public const string DecodeChunkFrames = "decodeChunkFrames";
+
     /// <summary>VAE: latent pixels between the starts of consecutive spatial decode tiles (<see cref="DecodeSpatialTile"/>).</summary>
     public const string DecodeSpatialTileStride = "decodeSpatialTileStride";
 

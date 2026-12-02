@@ -109,6 +109,7 @@ public static class ArchitectureServiceCollectionExtensions
                 .AddCompositeModelAdapter<LtxCompanionAdapter>()
                 .AddModelAdapter<LtxAdapter>()
                 .AddModelAdapter<HunyuanVideoAdapter>()
+                .AddModelAdapter<CogVideoXAdapter>()
                 .AddCompositeModelAdapter<FluxCompanionAdapter>()
                 .AddModelAdapter<Sd3Adapter>()
                 .AddCompositeModelAdapter<Sd3CompanionAdapter>()

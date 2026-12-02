@@ -4,86 +4,51 @@ using Sharplight.Runtime;
 namespace Sharplight.Metal.Tests;
 
 /// <summary>
-/// How the pipelines a Metal device compiles reach the artifact store's binary archive (#655), on a fake archive (no Mac needed): saves
-/// merge with what another process stored, refused archives are deleted, the size cap resets the entry, and the schedule batches saves.
+/// How the pipelines a Metal device compiles reach the artifact store (#655, #683), on a fake archive (no Mac needed): every entry (a
+/// segment's pipelines or a single pipeline) is an archive of its own under its key, written once, and failures drop or keep entries;
+/// the schedule batches saves.
 /// </summary>
 public sealed class PipelineArchiveRecorderTests
 {
-    private const string Key = MetalDevice.BinaryArchiveKey;
-
     [Fact]
-    public void SavesAddOnlyThePipelinesRecordedSinceTheLastSave()
+    public void EachEntryIsWrittenOnceAsAnArchiveOfItsOwn()
     {
         var store = new Store();
         var log = new ArchiveLog();
         using var recorder = Recorder(store, log);
         Assert.False(recorder.HasPending);
 
-        recorder.Record(101, 1);
-        recorder.Record(102, 2);
+        recorder.Record("a", 101, 1);
+        recorder.Record("b", [(102, 2), (103, 3)]);
         Assert.True(recorder.HasPending);
         recorder.Save();
-        Assert.Equal([1, 2], Stored(store));
+        Assert.Equal([1], Stored(store, "a"));
+        Assert.Equal([2, 3], Stored(store, "b"));
         Assert.False(recorder.HasPending);
+        Assert.Equal((1, 2), (recorder.Saves, recorder.Stored));
 
-        recorder.Record(103, 3);
+        recorder.Record("c", 104, 4);
         recorder.Save();
-        Assert.Equal([1, 2, 3], Stored(store));
-        Assert.Equal(2, recorder.Saves);
-        // The second save extended the same archive: three adds, one archive.
-        Assert.Equal(3, log.Adds);
-        Assert.Equal(1, log.Created);
+        recorder.Save();
+        Assert.Equal([4], Stored(store, "c"));
+        Assert.Equal((2, 3), (recorder.Saves, recorder.Stored));
+        // One archive per entry, nothing read back or written twice.
+        Assert.Equal(3, log.Created);
+        Assert.Equal(4, log.Adds);
+        Assert.Equal(0, store.Removed);
     }
 
     [Fact]
-    public void ASaveMergesWithTheArchiveAnotherProcessStored()
+    public void AKeyRecordedAgainBeforeItsSaveKeepsTheFirstFunctions()
     {
+        var released = new ConcurrentBag<nint>();
         var store = new Store();
-        using var first = Recorder(store, new ArchiveLog());
-        using var second = Recorder(store, new ArchiveLog());
-        first.Record(101, 1);
-        first.Save();
-        second.Record(102, 2);
-        second.Save();
-        Assert.Equal([1, 2], Stored(store));
-
-        // The first process continues from the second's archive and adds all of its pipelines again.
-        first.Record(103, 3);
-        first.Save();
-        Assert.Equal([1, 2, 3], Stored(store).Distinct().Order());
-    }
-
-    [Fact]
-    public void ARefusedStoredArchiveIsDeletedAndReplaced()
-    {
-        var store = new Store();
-        store.Put(Key, new byte[] { 0xde, 0xad });
-        var log = new ArchiveLog();
-        using var recorder = Recorder(store, log);
-        recorder.Record(101, 7);
+        using var recorder = new PipelineArchiveRecorder(store, () => new FakeArchive(new ArchiveLog()), released.Add);
+        recorder.Record("a", 101, 1);
+        recorder.Record("a", 102, 2);
+        Assert.Equal([2, 102], released.Order());
         recorder.Save();
-        Assert.Equal(1, recorder.Rejected);
-        Assert.Equal(1, store.Removed);
-        Assert.Equal([7], Stored(store));
-    }
-
-    [Fact]
-    public void AnArchivePastTheCapIsDeletedAndNotWrittenAgain()
-    {
-        var store = new Store();
-        using var recorder = Recorder(store, new ArchiveLog(), maxBytes: 3 * sizeof(long));
-        recorder.Record(101, 1);
-        recorder.Record(102, 2);
-        recorder.Save();
-        Assert.Equal([1, 2], Stored(store));
-
-        recorder.Record(103, 3);
-        recorder.Save();
-        Assert.False(store.TryGet(Key, out _));
-        Assert.False(recorder.HasPending);
-        recorder.Record(104, 4);
-        recorder.Save();
-        Assert.False(store.TryGet(Key, out _));
+        Assert.Equal([1], Stored(store, "a"));
     }
 
     [Fact]
@@ -91,30 +56,71 @@ public sealed class PipelineArchiveRecorderTests
     {
         var released = new ConcurrentBag<nint>();
         var store = new Store();
-        var recorder = new PipelineArchiveRecorder(store, Key, FakeArchive.Load(new ArchiveLog()), () => new FakeArchive(new ArchiveLog()),
-            () => store.Remove(Key), released.Add, long.MaxValue);
-        recorder.Record(101, 1);
+        var recorder = new PipelineArchiveRecorder(store, () => new FakeArchive(new ArchiveLog()), released.Add);
+        recorder.Record("a", 101, 1);
         recorder.Save();
+        Assert.Equal([1, 101], released.Order());
+        recorder.Record("b", 102, 2);
         recorder.Dispose();
         recorder.Dispose();
-        recorder.Record(102, 2);
-        Assert.Equal([1, 2, 101, 102], released.Order());
+        recorder.Record("c", 103, 3);
+        Assert.Equal([1, 2, 3, 101, 102, 103], released.Order());
+        Assert.False(store.TryGet("b", out _));
     }
 
     [Fact]
-    public void FailedSavesLeaveTheStoreAndRetry()
+    public void AnEntryMetalDoesNotArchiveIsDropped()
     {
         var store = new Store();
         var log = new ArchiveLog { FailSerialize = true };
         using var recorder = Recorder(store, log);
-        recorder.Record(101, 1);
+        recorder.Record("a", 101, 1);
         recorder.Save();
-        Assert.False(store.TryGet(Key, out _));
-        Assert.True(recorder.HasPending);
+        Assert.False(store.TryGet("a", out _));
+        Assert.False(recorder.HasPending);
+        Assert.Equal(0, recorder.Saves);
+    }
 
-        log.FailSerialize = false;
+    [Fact]
+    public void APipelineMetalDoesNotAddLeavesTheOthersOfItsEntry()
+    {
+        var store = new Store();
+        var log = new ArchiveLog { Refused = 2 };
+        using var recorder = Recorder(store, log);
+        recorder.Record("a", [(101, 1), (102, 2), (103, 3)]);
+        recorder.Record("b", 102, 2);
         recorder.Save();
-        Assert.Equal([1], Stored(store));
+        Assert.Equal([1, 3], Stored(store, "a"));
+        Assert.False(store.TryGet("b", out _));
+        Assert.Equal(1, recorder.Stored);
+    }
+
+    [Fact]
+    public void AnUnwritableStoreKeepsTheEntriesForTheNextSave()
+    {
+        var store = new Store { FailPut = true };
+        using var recorder = Recorder(store, new ArchiveLog());
+        recorder.Record("a", 101, 1);
+        recorder.Record("b", 102, 2);
+        recorder.Save();
+        Assert.True(recorder.HasPending);
+        Assert.Equal(0, recorder.Saves);
+
+        store.FailPut = false;
+        recorder.Save();
+        Assert.Equal([1], Stored(store, "a"));
+        Assert.Equal([2], Stored(store, "b"));
+        Assert.False(recorder.HasPending);
+    }
+
+    [Fact]
+    public void SegmentKeysIgnoreKernelOrderAndRepeats()
+    {
+        string key = MetalDevice.StoredSegmentKey(["k1", "k2", "k3"]);
+        Assert.StartsWith(MetalDevice.StoredSegmentKeyPrefix, key, StringComparison.Ordinal);
+        Assert.Equal(key, MetalDevice.StoredSegmentKey(["k3", "k1", "k2", "k1"]));
+        Assert.NotEqual(key, MetalDevice.StoredSegmentKey(["k1", "k2"]));
+        Assert.NotEqual(MetalDevice.StoredPipelineKey("k1"), MetalDevice.StoredPipelineKey("k2"));
     }
 
     [Fact]
@@ -151,12 +157,11 @@ public sealed class PipelineArchiveRecorderTests
         Assert.Equal(2, saves);
     }
 
-    private static PipelineArchiveRecorder Recorder(Store store, ArchiveLog log, long maxBytes = long.MaxValue)
-        => new(store, Key, FakeArchive.Load(log), () => new FakeArchive(log), () => store.Remove(Key), _ => { }, maxBytes);
+    private static PipelineArchiveRecorder Recorder(Store store, ArchiveLog log) => new(store, () => new FakeArchive(log), _ => { });
 
-    private static long[] Stored(Store store)
+    private static long[] Stored(Store store, string key)
     {
-        Assert.True(store.TryGet(Key, out var data));
+        Assert.True(store.TryGet(key, out var data), $"no entry {key}");
         return FakeArchive.Parse(data.Span) ?? throw new InvalidOperationException("Not an archive.");
     }
 
@@ -165,6 +170,8 @@ public sealed class PipelineArchiveRecorderTests
         public int Adds;
         public int Created;
         public bool FailSerialize;
+        /// <summary>A function the archive refuses to add (0: none).</summary>
+        public long Refused;
     }
 
     /// <summary>An archive of function handles; serialized as a magic number and the handles.</summary>
@@ -180,9 +187,6 @@ public sealed class PipelineArchiveRecorderTests
             _functions = [.. functions ?? []];
             log.Created++;
         }
-
-        public static Func<ReadOnlyMemory<byte>, IPipelineArchive?> Load(ArchiveLog log)
-            => data => Parse(data.Span) is { } functions ? new FakeArchive(log, functions) : null;
 
         public static long[]? Parse(ReadOnlySpan<byte> data)
         {
@@ -202,6 +206,11 @@ public sealed class PipelineArchiveRecorderTests
 
         public void Add(nint function)
         {
+            if (function == _log.Refused)
+            {
+                throw new InvalidOperationException("Not archived.");
+            }
+
             _log.Adds++;
             _functions.Add(function);
         }
@@ -227,6 +236,8 @@ public sealed class PipelineArchiveRecorderTests
 
         public int Removed { get; private set; }
 
+        public bool FailPut { get; set; }
+
         public bool TryGet(string key, out ReadOnlyMemory<byte> data)
         {
             bool found = _entries.TryGetValue(key, out var bytes);
@@ -234,7 +245,15 @@ public sealed class PipelineArchiveRecorderTests
             return found;
         }
 
-        public void Put(string key, ReadOnlyMemory<byte> data) => _entries[key] = data.ToArray();
+        public void Put(string key, ReadOnlyMemory<byte> data)
+        {
+            if (FailPut)
+            {
+                throw new IOException("No space left on device.");
+            }
+
+            _entries[key] = data.ToArray();
+        }
 
         public void Remove(string key)
         {

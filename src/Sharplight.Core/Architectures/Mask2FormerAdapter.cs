@@ -15,7 +15,8 @@ namespace Sharplight.Architectures;
 /// after every layer the mask head predicts masks as dot products of the queries' mask embeddings with the mask features). Builds
 /// <see cref="WellKnown.SemanticSegmentGraph"/> for a fixed square input: the scores are transformers' <c>post_process_semantic_segmentation</c> before its
 /// resize (the last layer's mask logits resampled to the input size, sigmoid, weighted by each query's class probabilities without the null class and summed
-/// over the queries), so the task client's bilinear resize and arg-max give its label map.
+/// over the queries), so the task client's bilinear resize and arg-max give its label map. <see cref="WellKnown.SegmentQueriesGraph"/> (same input) returns the per-query
+/// class logits and mask logits, from which <c>Sharplight.Vision.IUniversalSegmenter</c> does transformers' instance and panoptic post-processing on the host.
 /// </summary>
 /// <remarks>
 /// Hyper-parameters (<c>mask2former.*</c>): <c>image_size</c>, <c>backbone.embed_dim</c>, <c>backbone.depths</c>, <c>backbone.head_counts</c>, <c>backbone.window</c>,
@@ -52,7 +53,8 @@ public sealed class Mask2FormerAdapter : IModelAdapter
             throw new NotSupportedException($"mask2former: the input size {size} is not a multiple of 32.");
         }
 
-        var graph = new Builder(src, size).Build();
+        var semantic = new Builder(src, size, WellKnown.SemanticSegmentGraph).Build();
+        var queries = new Builder(src, size, WellKnown.SegmentQueriesGraph).Build();
         var labels = src.Get(CanonicalKeys.ClassifierLabels, Array.Empty<string>());
         var processor = JsonNode.Parse(src.Get<string>(CanonicalKeys.ImageProcessor))!;
         var description = new ModelDescription
@@ -66,7 +68,7 @@ public sealed class Mask2FormerAdapter : IModelAdapter
                     Role = ModelComponentRoles.FeatureExtractor,
                     Config = new Dictionary<string, JsonElement> { [ImageProcessor.ComponentKey] = ComponentConfig.Element(processor) },
                 },
-                new ModelComponent { Role = ModelComponentRoles.VisionEncoder, Graphs = [WellKnown.SemanticSegmentGraph], Config = ComponentConfig.Of(("imageSize", size)) },
+                new ModelComponent { Role = ModelComponentRoles.VisionEncoder, Graphs = [WellKnown.SemanticSegmentGraph, WellKnown.SegmentQueriesGraph], Config = ComponentConfig.Of(("imageSize", size)) },
             ],
         };
         return new ModelDefinition
@@ -74,7 +76,7 @@ public sealed class Mask2FormerAdapter : IModelAdapter
             Architecture = src.Architecture,
             Name = src.Get(CanonicalKeys.Name, src.Architecture),
             Weights = src.Weights,
-            Graphs = new Dictionary<string, ComputeGraph> { [WellKnown.SemanticSegmentGraph] = graph },
+            Graphs = new Dictionary<string, ComputeGraph> { [WellKnown.SemanticSegmentGraph] = semantic, [WellKnown.SegmentQueriesGraph] = queries },
             SourceMetadata = src.Metadata,
             OwnedResources = src.OwnedResources,
             Description = description,
@@ -85,6 +87,7 @@ public sealed class Mask2FormerAdapter : IModelAdapter
     {
         private readonly ModelSource _src;
         private readonly int _size;
+        private readonly string _graph;
         private readonly GraphBuilder _b;
         private readonly ConstantCache _k;
         private readonly int _d;
@@ -92,11 +95,12 @@ public sealed class Mask2FormerAdapter : IModelAdapter
         private readonly int _points;
         private readonly int _queries;
 
-        public Builder(ModelSource src, int size)
+        public Builder(ModelSource src, int size, string graph)
         {
             _src = src;
             _size = size;
-            _b = new GraphBuilder(WellKnown.SemanticSegmentGraph, src.Weight);
+            _graph = graph;
+            _b = new GraphBuilder(graph, src.Weight);
             _k = new ConstantCache(_b);
             _d = src.Arch<int>("hidden_size");
             _heads = src.Arch<int>("head_count");
@@ -115,6 +119,14 @@ public sealed class Mask2FormerAdapter : IModelAdapter
             var stages = backbone.Build(pixels, _size, _size);
             var (maskFeatures, levels, shapes) = PixelDecoder(stages);
             var (masks, classes) = Decoder(maskFeatures, levels, shapes);
+            if (_graph == WellKnown.SegmentQueriesGraph)
+            {
+                // transformers' class_queries_logits and masks_queries_logits of the last layer: the host does the instance and panoptic post-processing.
+                int side = _size / 4;
+                b.Output(WellKnown.LogitsOutput, classes);
+                b.Output(WellKnown.MaskLogitsOutput, b.Reshape(masks, _queries, side, side));
+                return b.Build();
+            }
 
             using (b.Group("semantic"))
             {

@@ -28,7 +28,9 @@ public sealed class PipelineSupportTests
     [InlineData("FluxKontextPipeline", "transformer,vae", true)]
     [InlineData("Krea2Pipeline", "transformer,vae", true)]
     [InlineData("LTXPipeline", "transformer,vae,text_encoder", true)]
-    [InlineData("CogVideoXPipeline", "transformer,vae", false)]
+    [InlineData("CogVideoXPipeline", "transformer,vae,text_encoder", true)]
+    [InlineData("CogVideoXImageToVideoPipeline", "transformer,vae", false)]
+    [InlineData("MochiPipeline", "transformer,vae", false)]
     public void ClassifiesPipelines(string pipelineClass, string components, bool supported)
     {
         var support = new DiffusersImporter().ClassifyPipeline(pipelineClass, components.Split(','));

@@ -88,6 +88,26 @@ def main() -> None:
             label_map = found if isinstance(found, torch.Tensor) else found["segmentation"]
             result["label_map"] = label_map.flatten().tolist()
             result["labels"] = [model.config.id2label[i] for i in range(len(model.config.id2label))]
+            # The segment_queries outputs (class logits whole, mask logits every 7th value) and the instance / panoptic post-processing at the image size (#723).
+            result["class_logits_shape"] = list(outputs.class_queries_logits[0].shape)
+            result["class_logits"] = outputs.class_queries_logits[0].flatten().tolist()
+            result["mask_logits_shape"] = list(outputs.masks_queries_logits[0].shape)
+            result["mask_logits_stride"] = 7
+            result["mask_logits_sample"] = outputs.masks_queries_logits[0].flatten()[::7].tolist()
+            size = [(image.height, image.width)]
+            instances = processor.post_process_instance_segmentation(outputs, threshold=0.5, target_sizes=size, return_binary_maps=True)[0]
+            maps = instances["segmentation"]
+            result["instances"] = [
+                {"label_id": s["label_id"], "score": s["score"], "area": int(maps[n].sum()) if maps is not None else 0}
+                for n, s in enumerate(instances["segments_info"])
+            ]
+            for name, fuse in (("panoptic", set()), ("panoptic_fused", set(range(len(model.config.id2label) // 2, len(model.config.id2label))))):
+                found = processor.post_process_panoptic_segmentation(outputs, label_ids_to_fuse=fuse, target_sizes=size)[0]
+                result[name] = {
+                    "segmentation": found["segmentation"].flatten().int().tolist(),
+                    "segments": [{k: (float(v) if k == "score" else v) for k, v in s.items()} for s in found["segments_info"]],
+                    "fuse": sorted(fuse),
+                }
         elif getattr(config, "architectures", None) and "ForDepthEstimation" in config.architectures[0]:
             model = AutoModelForDepthEstimation.from_pretrained(args.model_dir).eval()
             depth = model(pixel_values=pixels).predicted_depth[0]
@@ -109,7 +129,7 @@ def main() -> None:
 
     with open(os.path.join(args.model_dir, "sharplight-reference.json"), "w") as f:
         json.dump(result, f)
-    print({k: (len(v) if isinstance(v, list) else v) for k, v in result.items()})
+    print({k: (len(v) if isinstance(v, (list, dict)) else v) for k, v in result.items()})
 
 
 if __name__ == "__main__":
