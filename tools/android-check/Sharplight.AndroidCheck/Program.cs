@@ -13,7 +13,10 @@ using Sharplight.Llm;
 //   Sharplight.AndroidCheck OUT.json [--llm MODEL.gguf] [--onnx MODEL.onnx]...
 //
 // It writes the CPU device's capabilities (isa: neondot means the sdot int-dot tier is on, performance_cores the big.LITTLE choice),
-// the greedy continuation of a fixed prompt (ids and text) and, per ONNX model, its first output for a seeded random input.
+// the greedy continuation of a fixed prompt (ids and text), per ONNX model its first output for a seeded random input, and the bits of
+// the platform math library's results (`libm`) for the scalar functions the CPU kernels call (softmax tails, RoPE tables, ...): a
+// NativeAOT build calls the C library's libm, so the termux image's older bionic, Android's current one and glibc may round
+// differently (#1014: the x64 container's greedy ids parted from the desktop's at the same tier, the emulator's did not).
 if (args.Length < 1)
 {
     Console.Error.WriteLine("usage: Sharplight.AndroidCheck OUT.json [--llm MODEL.gguf] [--onnx MODEL.onnx]...");
@@ -149,5 +152,56 @@ foreach (string path in onnx)
 }
 
 json.WriteEndArray();
+WriteLibm(json);
 json.WriteEndObject();
 return 0;
+
+// 4096 inputs per function over the ranges the kernels use (seeded: the same inputs everywhere), results as their bit patterns.
+static void WriteLibm(Utf8JsonWriter json)
+{
+    const int Count = 4096;
+    var random = new Random(1014);
+    float F(double lo, double hi) => (float)(lo + (random.NextDouble() * (hi - lo)));
+    double D(double lo, double hi) => lo + (random.NextDouble() * (hi - lo));
+    var single = new (string Name, Func<float> Input, Func<float, float> Function)[]
+    {
+        ("MathF.Exp", () => F(-30, 0), MathF.Exp), // softmax: x - max
+        ("MathF.Exp+", () => F(-20, 20), MathF.Exp),
+        ("MathF.Log", () => F(1e-6, 100), MathF.Log),
+        ("MathF.Tanh", () => F(-10, 10), MathF.Tanh),
+        ("MathF.Sin", () => F(-100, 100), MathF.Sin),
+        ("MathF.Cos", () => F(-100, 100), MathF.Cos),
+    };
+    var pairs = new (string Name, Func<double> Input, Func<double, double> Function)[]
+    {
+        ("Math.Exp", () => D(-30, 10), Math.Exp),
+        ("Math.Log", () => D(1e-6, 100), Math.Log),
+        ("Math.Sin", () => D(0, 4096), Math.Sin), // RoPE: position x inverse frequency
+        ("Math.Cos", () => D(0, 4096), Math.Cos),
+        ("Math.Pow", () => D(-1, 0), e => Math.Pow(100000.0, e)), // RoPE inverse frequencies
+    };
+    json.WriteStartObject("libm");
+    foreach (var (name, input, function) in single)
+    {
+        json.WriteStartArray(name);
+        for (int i = 0; i < Count; i++)
+        {
+            json.WriteNumberValue(BitConverter.SingleToUInt32Bits(function(input())));
+        }
+
+        json.WriteEndArray();
+    }
+
+    foreach (var (name, input, function) in pairs)
+    {
+        json.WriteStartArray(name);
+        for (int i = 0; i < Count; i++)
+        {
+            json.WriteNumberValue(BitConverter.DoubleToInt64Bits(function(input())));
+        }
+
+        json.WriteEndArray();
+    }
+
+    json.WriteEndObject();
+}
