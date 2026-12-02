@@ -2460,15 +2460,33 @@ Round 2 (2026-11-16): the other speech families on the same engine and task clie
   template (`speech.prompt_template_ids`: start of context, start of transcript, emotion, source and target language, punctuation, no ITN,
   no timestamps, no diarization); `Translate` sets the target language to English; requests without a language use English
   (`speech.default_language`, Canary has no language detection).
-- Recordings longer than a window (30 s): the frame recognizers (Parakeet, GigaAM, Nemotron ASR, wav2vec2 CTC) use overlapping windows
-  cut at quiet points (#941, `FrameWindowing`: each cut at the quietest 0.1 s of the last 4 s before the window end less 2 s; a window
-  encodes 2 s past its cut and the next starts 2 s before it; every word is kept by the window it starts in, with a 0.25 s jitter allowance
-  against the previous window's last word, so a word on a cut is neither doubled nor lost and no sentence end is forced at a window edge).
-  Each such window gets the features of its own audio: normalized over a whole 2.5-minute recording, the features of later windows made
-  parakeet-tdt-0.6b-v3 skip whole sentences (12.8 % WER on joined LibriSpeech chapters with the old hard cuts, transformers on the same
-  30 s slices had them).
-  Recordings within one window are decoded exactly as before. The encoder-decoder families with `speech.chunk_seconds` cut on the waveform
-  at quiet points (`WaveformChunking`); Whisper keeps its timestamp-driven long-form loop.
+- Recordings longer than a window (30 s): the frame recognizers (Parakeet, GigaAM, Nemotron ASR, wav2vec2 CTC) cut at quiet points (#941,
+  `FrameWindowing`): each cut lies at the quietest 0.1 s of the 4 s before the window end less 3 s; a window encodes 3 s past its cut (so
+  no sentence end is forced at its edge and a word across the cut stays whole) and the next window starts at the cut, in the pause.
+  Each word belongs to the window it starts in, against the previous window's last word with a 0.25 s jitter allowance, or from its end when
+  it runs past the cut (a stop closure inside a word can be quieter than a noisy pause), so a word on a cut is neither doubled nor lost.
+  Each window gets the features of its own audio (as transformers and NeMo give chunks). Recordings within one window are decoded exactly
+  as before. The encoder-decoder families with `speech.chunk_seconds` cut on the waveform at quiet points (`WaveformChunking`); Whisper
+  keeps its timestamp-driven long-form loop.
+  WER on 12 joined LibriSpeech test-clean chapters (2.5 min each, 4952 words, CPU; `FrameWindowingTests.LongRecordingWer`, recordings from
+  `tests/Sharplight.Speech.Tests/tools/make_long_librispeech.py`):
+
+  | windowing | parakeet-tdt-0.6b-v3 | parakeet-ctc-0.6b | nemotron-3.5-asr-streaming-0.6b | wav2vec2-base-960h |
+  |---|---|---|---|---|
+  | before #941 (hard cuts, features normalized over the recording) | 12.76 % | 2.06 % | — | — |
+  | hard cuts, features per window | 11.43 % | 2.10 % | 4.30 % | 3.96 % |
+  | quiet cut, no context | 2.75 % | 1.96 % | 3.27 % | 3.27 % |
+  | context 1 s | 3.01 % | 1.72 % | 3.29 % | 3.21 % |
+  | context 2 s | 2.93 % | 1.84 % | 3.03 % | 3.11 % |
+  | **context 3 s (default)** | **2.00 %** | **1.84 %** | **3.15 %** | **3.13 %** |
+  | context 2 s, cut at the latest point (no search) | 7.71 % | 2.20 % | 4.40 % | 3.39 % |
+  | context 2 s before and after the cut | 4.24 % | 1.84 % | 3.49 % | 3.11 % |
+
+  parakeet-tdt-0.6b-v3 skips whole sentences of a window that starts in the middle of speech (transformers' `ParakeetForTDT` drops the
+  same sentence of the same 30.00-60.00 s slice), hence the cuts in pauses and no context before them; its numbers move by ~0.5 % with one
+  skipped sentence. The default costs ~7 % more windows than back-to-back ones (78 vs 72-73 for the 1850 s). `JoinedClipsKeepEveryWordOnce`
+  (all seven frame checkpoints) checks a word on the old cut: hard cuts wrote "as national as As a jingo poem". GPU rows: #968.
+  ConformerAsrAdapter / Wav2Vec2CtcAdapter round `rowFrames` (Nemotron's causal subsampling gave 7 instead of 8: word times ran 12 % slow).
 
 Parity of round 2 (fixtures from `tools/make_{moonshine,parakeet,canary}_fixtures.py`; jfk.wav and the 29.4 s LibriSpeech dev-clean
 utterance 1272-128104-0004, each one window):

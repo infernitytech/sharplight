@@ -13,13 +13,13 @@ namespace Sharplight.Speech;
 internal sealed class FrameWindowing
 {
     /// <summary>
-    /// The default windowing (2 s context after the cut, none before it, 4 s search, 0.1 s energy windows), chosen by WER on joined
+    /// The default windowing (3 s context after the cut, none before it, 4 s search, 0.1 s energy windows), chosen by WER on joined
     /// LibriSpeech chapters (docs/model-support.md, #941).
     /// </summary>
     public static readonly FrameWindowing Default = new();
 
     /// <summary>The audio a window encodes past its cut (at most an eighth of the window).</summary>
-    public double ContextSeconds { get; init; } = 2;
+    public double ContextSeconds { get; init; } = 3;
 
     /// <summary>The audio before a cut the next window starts with (at most an eighth of the window; 0 starts it at the cut).</summary>
     public double LeadSeconds { get; init; }

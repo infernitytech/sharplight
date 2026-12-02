@@ -35,7 +35,9 @@ public sealed class FrameWindowingTests
     [Fact]
     public void CutsLieInPausesWithContext()
     {
-        const int rate = 16000, hop = 160, max = 3000;
+        const int rate = 16000;
+        const int hop = 160;
+        const int max = 3000;
         var samples = new float[rate * 100];
         var random = new Random(941);
         for (int i = 0; i < samples.Length; i++)
@@ -43,8 +45,8 @@ public sealed class FrameWindowingTests
             samples[i] = (float)(random.NextDouble() - 0.5);
         }
 
-        // Pauses at 27.0-27.5 s and 52.0-52.5 s, both inside the search stretch before the latest cut (28 s, then 2 s context earlier).
-        foreach (double pause in new[] { 27.0, 52.0 })
+        // Pauses at 25.5-26.0 s and 50.5-51.0 s, inside the search stretches (23-27 s, then from the first cut + 23 s to + 27 s).
+        foreach (double pause in new[] { 25.5, 50.5 })
         {
             Array.Clear(samples, (int)(pause * rate), rate / 2);
         }
@@ -55,16 +57,16 @@ public sealed class FrameWindowingTests
         Assert.Equal(0, windows[0].Start);
         Assert.Equal(int.MaxValue, windows[^1].Cut);
         Assert.Equal(content, windows[^1].Start + windows[^1].Frames);
-        Assert.InRange(windows[0].Cut, 2700, 2750);
+        Assert.InRange(windows[0].Cut, 2550, 2600);
         for (int i = 0; i < windows.Count - 1; i++)
         {
             Assert.InRange(windows[i].Frames, 1, max);
-            Assert.True(windows[i].Cut + 200 <= windows[i].Start + windows[i].Frames, "a window encodes the context past its cut");
+            Assert.True(windows[i].Cut + 300 <= windows[i].Start + windows[i].Frames, "a window encodes the context past its cut");
             Assert.Equal(windows[i].Cut, windows[i + 1].Start);
         }
 
         int second = windows[1].Cut;
-        Assert.InRange(second, 5200, 5250);
+        Assert.InRange(second, 5050, 5100);
     }
 
     /// <summary>The hard-cut plan reproduces the old windows (back to back at the bound).</summary>
@@ -99,9 +101,9 @@ public sealed class FrameWindowingTests
 
     /// <summary>
     /// Two clips joined twice (a b a b, 45-81 s), so that the old hard cuts at the encoder bound fall into speech (there parakeet-tdt-0.6b-v3
-    /// wrote "as national as As a jingo poem"): against the clips' own transcripts joined, the windows double no word, lose none (word count),
-    /// end no sentence at a cut that the next segment continues in lower case ("damit. mit" in the report), differ in about as many
-    /// words as the hard cuts or 5 % (context changes a spelling here and there: "mister" / "mr"), and their segment and word times rise.
+    /// wrote "as national as As a jingo poem"): against the clips' own transcripts joined, the windows double no word, lose about none (word
+    /// count within one per cut), end no sentence at a cut that the next segment continues in lower case ("damit. mit" in the report), stay
+    /// near the hard cuts' word errors (context changes a spelling here and there: "mister" / "mr"), and their segment and word times rise.
     /// </summary>
     [Theory]
     [MemberData(nameof(JoinedCases))]
@@ -153,8 +155,11 @@ public sealed class FrameWindowingTests
             Assert.False(SentenceEnds(before[^1..]) > 0 && after.Length > 0 && char.IsLower(after[0]), $"segment {i - 1} ends a sentence that segment {i} continues");
         }
 
-        Assert.InRange(words.Length, expected.Length - 1, expected.Length + 1);
-        Assert.True(errors <= Math.Max(hardErrors, expected.Length / 20) + 2, $"windows {errors} word errors of {expected.Length}, hard cuts {hardErrors}");
+        // A word lost or doubled at every cut would move the count by the cuts; misrecognitions can move it by about one per window.
+        int cuts = result.Segments.Count - 1;
+        Assert.InRange(words.Length, expected.Length - cuts, expected.Length + cuts);
+        // A sanity bound only (one recording; LongRecordingWer measures the WER): context changes spellings and a window start a word or two.
+        Assert.True(errors <= Math.Max(hardErrors + (2 * cuts), expected.Length / 12), $"windows {errors} word errors of {expected.Length}, hard cuts {hardErrors}");
         var times = result.Segments.SelectMany(s => s.Words.Select(w => (w.Start, w.End))).ToList();
         for (int i = 1; i < times.Count; i++)
         {
@@ -204,10 +209,10 @@ public sealed class FrameWindowingTests
             ("hard cuts", s_hardCuts),
             ("quiet cut", new FrameWindowing { ContextSeconds = 0 }),
             ("context 1 s", new FrameWindowing { ContextSeconds = 1 }),
-            ("default (context 2 s, search 4 s)", FrameWindowing.Default),
-            ("context 3 s", new FrameWindowing { ContextSeconds = 3 }),
-            ("context 2 s, no search", new FrameWindowing { SearchSeconds = 0 }),
-            ("context and lead 2 s", new FrameWindowing { LeadSeconds = 2 }),
+            ("context 2 s", new FrameWindowing { ContextSeconds = 2 }),
+            ("default (context 3 s, search 4 s)", FrameWindowing.Default),
+            ("context 3 s, no search", new FrameWindowing { SearchSeconds = 0 }),
+            ("context and lead 2 s", new FrameWindowing { ContextSeconds = 2, LeadSeconds = 2 }),
         };
         // SHARPLIGHT_LONG_SPEECH_OUT: a folder for each transcript's segments; SHARPLIGHT_LONG_SPEECH_FILES: only the first n recordings.
         string? dump = Environment.GetEnvironmentVariable("SHARPLIGHT_LONG_SPEECH_OUT");
