@@ -548,13 +548,26 @@ public sealed partial class GraphLowerer
     /// 28.5 us for [768 -> 2304]; bert-base's 128-row matmuls move from the SIMT GEMM to tensor cores). Wide outputs (a vocabulary
     /// head) already fill the device with 128-token tiles, which read each weight tile half as often.
     /// </remarks>
-    private static int Gemm2TileRowsFor(long rows, long splitHalfColumns = 0)
-        => !DiagnosticSwitches.Gemm2Skinny ? Gemm2TileRows
+    private static int Gemm2TileRowsFor(long rows, long splitHalfColumns = 0, bool frag8 = false)
+        => frag8 ? (rows <= 32 && DiagnosticSwitches.Gemm2Skinny ? 32 : Frag8SplitTileRows)
+            : !DiagnosticSwitches.Gemm2Skinny ? Gemm2TileRows
             : rows <= 32 ? 32
             : rows <= 48 && splitHalfColumns == 0 && DiagnosticSwitches.Gemm2Tile48 ? 48
             : rows <= 64 || (rows <= SplitHalfTile64MaxRows && splitHalfColumns > 0
                 && Grid.Div(splitHalfColumns, Gemm2Columns(Gemm2TileRows)) * Grid.Div(rows, Gemm2TileRows) < SplitHalfTile64MaxWorkgroups) ? 64
             : Gemm2TileRows;
+
+    /// <summary>
+    /// <see cref="Gemm2TileRowsFor(long, long, bool)"/> for planned matmul <paramref name="p"/>: the split-f16 form's tile rule, capped at
+    /// <see cref="Frag8SplitTileRows"/> for its 8x8-fragment form (<see cref="MatMulPlan.Frag8"/>).
+    /// </summary>
+    private static int Gemm2TileRowsFor(MatMulPlan p, long rows) => Gemm2TileRowsFor(rows, SplitHalfColumns(p), p.Frag8);
+
+    /// <summary>
+    /// Token tile of the split-f16 GEMM on 8x8 fragments (<c>GEMM_FRAG8</c>, #263) beyond 32 rows: its 64 x 128 tiles of the three-product
+    /// form take 30 KiB of threadgroup memory (Metal has 32 KiB); 128-token tiles would take 40 KiB.
+    /// </summary>
+    private const int Frag8SplitTileRows = 64;
 
     /// <summary>Largest batch the split-f16 GEMM runs with 64-token tiles.</summary>
     private const long SplitHalfTile64MaxRows = 256;
@@ -598,9 +611,16 @@ public sealed partial class GraphLowerer
         // The single-product form (SPLIT_PARTS 1, fast matrix precision) stages 64-value K blocks like the f16 GEMM (vit-base b1
         // 1.38 -> 1.24 ms, whisper-tiny 1.13 -> 1.00 ms of GPU time against 32-value blocks).
         bool splitLo = split && !(m.TryGetValue("SPLIT_PARTS", out var parts) && parts == "1");
+        bool frag8 = m.ContainsKey("GEMM_FRAG8");
+        if (frag8 && tileRows > Frag8SplitTileRows)
+        {
+            throw new NotSupportedException($"The split-f16 GEMM on 8x8 fragments has no {tileRows}-token tile.");
+        }
+
         // With whole 16-bit weights (SPLIT_W16) the tiles of up to 64 tokens have room for 64-value blocks within Vulkan's 48 KB (RTX 4090,
         // 64 rows, f16 [4096 → 14336] 266 -> 166 us, section 208); the 128-token tile does not (55 KB).
-        bool wideK = (!splitLo || (m.ContainsKey("SPLIT_W16") && tileRows < Gemm2TileRows)) && DiagnosticSwitches.GemmBlockK == 64 && long.Parse(m["K"], CultureInfo.InvariantCulture) % 64 == 0;
+        // The 8x8-fragment form (GEMM_FRAG8) keeps 32-value blocks for both: Metal's 32 KiB hold no 64-value lo tiles.
+        bool wideK = (!splitLo || (m.ContainsKey("SPLIT_W16") && tileRows < Gemm2TileRows && !frag8)) && DiagnosticSwitches.GemmBlockK == 64 && long.Parse(m["K"], CultureInfo.InvariantCulture) % 64 == 0;
         // The split form keeps two accumulator sets live (the step's products, then the f32 sums): the 8-warp layout's
         // 64x32 subgroup tiles leave registers for them, the 4-warp layout's 64x64 tiles spill (vit [768 → 3072]: 151 against 196 us).
         // The single-product form is also faster on the 8-warp layout (whisper-tiny 1.00 -> 0.93 ms).
@@ -692,14 +712,16 @@ public sealed partial class GraphLowerer
     {
         compile ??= macros => Lib("matmul.slang", "gemm_cm2", macros);
         List<KernelVariant> variants = [];
-        foreach (int tileRows in new[] { 32, 48, 64 })
+        // The 8x8-fragment form ends at 64-token tiles (Frag8SplitTileRows), the others at 128.
+        int widest = p.Frag8 ? Frag8SplitTileRows : Gemm2TileRows;
+        foreach (int tileRows in new[] { 32, 48, 64 }.Where(rows => rows < widest))
         {
-            variants.Add(new KernelVariant(b => when(b) && p.Split(b) == 1 && Gemm2TileRowsFor(p.RowCount(b), SplitHalfColumns(p)) == tileRows,
+            variants.Add(new KernelVariant(b => when(b) && p.Split(b) == 1 && Gemm2TileRowsFor(p, p.RowCount(b)) == tileRows,
                 compile(Gemm2Macros(m, tileRows)), b => Gemm2Grid(p, b)));
         }
 
         variants.Add(new KernelVariant(b => when(b) && p.Split(b) == 1,
-            compile(Gemm2Macros(m, Gemm2TileRows)), b => Gemm2Grid(p, b)));
+            compile(Gemm2Macros(m, widest)), b => Gemm2Grid(p, b)));
         return variants;
     }
 
@@ -1036,6 +1058,7 @@ public sealed partial class GraphLowerer
         copy.Remove("SPLIT_PARTS");
         copy.Remove("SPLIT_W16");
         copy.Remove("X_BLOCKS");
+        copy.Remove("GEMM_FRAG8");
         return copy;
     }
 
@@ -1171,7 +1194,7 @@ public sealed partial class GraphLowerer
         bool splitActivations = false;
         // The single-product form of fast matrix precision beats the SIMT GEMM on small grids too (convnext-tiny b1 1.17 -> 0.97 ms,
         // bert-base b8 2.39 -> 2.27 ms of GPU time).
-        if (!coop && SplitHalfGemmUsable(n, w.Type, K) && (FastMatrixProducts || !SmallCoopGrid(N, K, rowsBound, splitHalf: true)))
+        if (!coop && SplitHalfGemmUsable(n, w.Type, K) && (FastMatrixProducts || !SmallCoopGrid(N, K, rowsBound, splitHalf: true, SplitHalfFrag8)))
         {
             splitActivations = F32AccurateHalfWeights(n, w.Type);
             splitWeights = splitActivations ? null : SplitWeights(n.Inputs[1], w);
@@ -1191,6 +1214,11 @@ public sealed partial class GraphLowerer
             {
                 macros["SPLIT_PARTS"] = "1";
             }
+
+            if (SplitHalfFrag8)
+            {
+                macros["GEMM_FRAG8"] = "1";
+            }
         }
 
         // Workgroup-scope matrix GEMM (device-staged tiles, decode on load) for the formats it decodes.
@@ -1204,8 +1232,8 @@ public sealed partial class GraphLowerer
             : coop
                 ? rows =>
                 {
-                    int tileRows = Gemm2TileRowsFor(rows, splitHalf ? N : 0);
-                    bool wideK = (!splitHalf || FastMatrixProducts || (splitActivations && tileRows < Gemm2TileRows))
+                    int tileRows = Gemm2TileRowsFor(rows, splitHalf ? N : 0, splitHalf && SplitHalfFrag8);
+                    bool wideK = (!splitHalf || FastMatrixProducts || (splitActivations && tileRows < Gemm2TileRows && !SplitHalfFrag8))
                                  && DiagnosticSwitches.GemmBlockK == 64 && K % 64 == 0;
                     return NativeKQuantPlanSplit(w.Type, N, K, rows, splitHalf,
                         ChooseSplit(N, K, rows, tileRows, Gemm2Columns(tileRows), wideK ? 64 : 32, GemmWaveTiles));
@@ -1253,16 +1281,32 @@ public sealed partial class GraphLowerer
     /// </summary>
     private bool SplitHalfGemmUsable(Node n, DataType type, long k)
         => (type == DataType.F32 || F32AccurateHalfWeights(n, type)) && _opt.Compile.SplitHalfMatMul && !HalfActivations && DiagnosticSwitches.GemmSplitHalf
-           && DiagnosticSwitches.Gemm2 && _opt.Has(DeviceFeatures.MatrixF16) && _opt.Has(DeviceFeatures.Float16) && _opt.SubgroupSize == 32
+           && DiagnosticSwitches.Gemm2 && SplitHalfGemmDevice && _opt.Has(DeviceFeatures.Float16) && _opt.SubgroupSize == 32
            && k % 32 == 0 && n.Op.Name == "MatMul";
+
+    /// <summary>
+    /// True when the split-f16 GEMM runs on 8x8 fragments (<c>GEMM_FRAG8</c>, #263): devices with only
+    /// <see cref="DeviceFeatures.MatrixF16Small"/> (Apple GPUs) compiling MSL. Its tiles end at <see cref="Frag8SplitTileRows"/> tokens.
+    /// </summary>
+    private bool SplitHalfFrag8 => SmallFragments && _opt.Target == ShaderTarget.Metal;
+
+    /// <summary>
+    /// True when the split-f16 GEMM serves f32-accurate products on this device: always with f16 matrix products (tensor cores); on
+    /// 8x8 fragments (<see cref="SplitHalfFrag8"/>) by <see cref="DiagnosticSwitches.GemmSplitFrag8"/>: by default only the single
+    /// product of <see cref="MatrixPrecision.Fast"/>, since on Apple GPUs the strict form's three f16 products (and full precision's
+    /// two) run at 0.5-0.75x the f32 SIMT GEMM (M6, #263), which keeps those products.
+    /// </summary>
+    private bool SplitHalfGemmDevice
+        => _opt.Has(DeviceFeatures.MatrixF16)
+           || (SplitHalfFrag8 && DiagnosticSwitches.GemmSplitFrag8 != "0" && (FastMatrixProducts || DiagnosticSwitches.GemmSplitFrag8 == "1"));
 
     /// <summary>
     /// True when the gemm_cm2 grid for <paramref name="rows"/> rows (tiles times K splits) stays under
     /// <see cref="SmallCoopGridWorkgroups"/>: too few workgroups to occupy the device.
     /// </summary>
-    private static bool SmallCoopGrid(long n, long k, long rows, bool splitHalf = false)
+    private static bool SmallCoopGrid(long n, long k, long rows, bool splitHalf = false, bool frag8 = false)
     {
-        int tileRows = Gemm2TileRowsFor(rows, splitHalf ? n : 0);
+        int tileRows = Gemm2TileRowsFor(rows, splitHalf ? n : 0, splitHalf && frag8);
         long columns = Gemm2Columns(tileRows);
         int split = ChooseSplit(n, k, rows, tileRows, columns, DiagnosticSwitches.GemmBlockK == 64 && k % 64 == 0 ? 64 : 32);
         return rows > MatvecMaxRows && (n + columns - 1) / columns * ((rows + tileRows - 1) / tileRows) * split < SmallCoopGridWorkgroups;
@@ -1286,12 +1330,12 @@ public sealed partial class GraphLowerer
 
     private static string MatMulLabel(MatMulPlan p) => $"matmul {p.Node.Output.Name} [{p.K}→{p.N}] {p.W.Type}";
 
-    /// <summary>The output columns of <paramref name="p"/> when it runs the split-f16 GEMM, else 0 (see <see cref="Gemm2TileRowsFor"/>).</summary>
+    /// <summary>The output columns of <paramref name="p"/> when it runs the split-f16 GEMM, else 0 (see <see cref="Gemm2TileRowsFor(long, long, bool)"/>).</summary>
     private static long SplitHalfColumns(MatMulPlan p) => p.SplitHalf ? p.N : 0;
 
     private static Grid Gemm2Grid(MatMulPlan p, Bindings b, uint splits = 1)
     {
-        int tileRows = Gemm2TileRowsFor(p.RowCount(b), SplitHalfColumns(p));
+        int tileRows = Gemm2TileRowsFor(p, p.RowCount(b));
         return new(Grid.Div(p.N, Gemm2Columns(tileRows)), Grid.Div(p.RowCount(b), tileRows), splits);
     }
 
@@ -1442,7 +1486,7 @@ public sealed partial class GraphLowerer
             if (split > 1)
             {
                 splits.Add(split);
-                tiledSplits.Add((p.WorkgroupMatrix ? NvTileTokens : Gemm2TileRowsFor(rows, SplitHalfColumns(p)), split));
+                tiledSplits.Add((p.WorkgroupMatrix ? NvTileTokens : Gemm2TileRowsFor(p, rows), split));
                 scratchBytes = Math.Max(scratchBytes, split * rows * N * 4);
             }
         }
@@ -1494,7 +1538,7 @@ public sealed partial class GraphLowerer
             ? new KernelVariant(b => p.RowCount(b) > MatvecMaxRows && p.Split(b) == ts.Split,
                 Lib("matmul.slang", "gemm_nv2", splitMacros(ts.Split)),
                 b => new Grid(Grid.Div(N, NvTileColumns), Grid.Div(p.RowCount(b), NvTileTokens), (uint)ts.Split))
-            : new KernelVariant(b => p.RowCount(b) > MatvecMaxRows && p.Split(b) == ts.Split && Gemm2TileRowsFor(p.RowCount(b), SplitHalfColumns(p)) == ts.TileRows
+            : new KernelVariant(b => p.RowCount(b) > MatvecMaxRows && p.Split(b) == ts.Split && Gemm2TileRowsFor(p, p.RowCount(b)) == ts.TileRows
                                      && notMulti(b),
                 Lib("matmul.slang", "gemm_cm2", new Dictionary<string, string>(Gemm2Macros(p.Macros, ts.TileRows, ts.Split))
                 {
@@ -1602,7 +1646,7 @@ public sealed partial class GraphLowerer
                 ["SPLITK_FUSED"] = "1",
             };
             AddCrossWorkgroupMacros(macros);
-            return new KernelVariant(b => p.RowCount(b) > MatvecMaxRows && p.Split(b) == ts.Split && Gemm2TileRowsFor(p.RowCount(b), SplitHalfColumns(p)) == ts.TileRows
+            return new KernelVariant(b => p.RowCount(b) > MatvecMaxRows && p.Split(b) == ts.Split && Gemm2TileRowsFor(p, p.RowCount(b)) == ts.TileRows
                                           && notMulti(b),
                 epilogue is null ? Lib("matmul.slang", "gemm_cm2", macros) : MatMulEpilogueKernel(epilogue, "gemm_cm2", macros),
                 b => Gemm2Grid(p, b, (uint)ts.Split));
