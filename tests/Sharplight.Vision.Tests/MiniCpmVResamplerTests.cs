@@ -157,6 +157,35 @@ public class MiniCpmVResamplerTests
         {
             Devices = [Env.Cpu()], ContextLength = 2048, Auxiliary = { [AuxiliaryRoles.Mmproj] = mmproj },
         });
+        DescribeTestImage(model, release, size, expected);
+    }
+
+    /// <summary>
+    /// openbmb's safetensors release (<c>~/models/hf/&lt;release folder&gt;</c>, bf16, HF import #172) on the CPU: the prompt layout equals the processor's
+    /// placeholder and the text llama.cpp gives on the Q8_0 GGUF pair, or <see cref="HfExpected"/> where the two weight sets part.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(EndToEndCases))]
+    public void Hf_release_describes_the_test_image_like_llama_cpp(string release, string size)
+    {
+        var r = Releases[release];
+        string dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "models/hf", r.Dir);
+        string png = Path.Combine(Root, $"moon-{size}.png");
+        Assert.SkipUnless(File.Exists(Path.Combine(dir, "config.json")) && File.Exists(png), $"MiniCPM-V {release} safetensors or moon-{size}.png not available");
+        using var model = LlmModel.Load(TestHost.Loader, dir, new LlmLoadOptions { Devices = [Env.Cpu()], ContextLength = 2048 });
+        string? expected = HfExpected.TryGetValue((release, size), out var hf) ? hf : size == "448x448" ? r.Single : r.Sliced;
+        DescribeTestImage(model, release, size, expected);
+    }
+
+    /// <summary>Texts of the bf16 safetensors where they part from llama.cpp's on the Q8_0 GGUF (expected prefix, then "…").</summary>
+    private static readonly Dictionary<(string Release, string Size), string> HfExpected = new()
+    {
+    };
+
+    private static void DescribeTestImage(LlmModel model, string release, string size, string? expected)
+    {
+        var r = Releases[release];
+        string png = Path.Combine(Root, $"moon-{size}.png");
         using var vision = model.CreateVisionEncoder();
         var image = PngCodec.Read(png);
         string refPath = Path.Combine(Root, r.Dir, $"vision-moon-{size}.json");
@@ -168,8 +197,11 @@ public class MiniCpmVResamplerTests
             var pre = vision.Preprocess(image);
             var ids = model.Tokenizer.Encode(vision.Parameters.ImageToken, addSpecial: false, parseSpecial: true);
             var mm = model.Architectures.TryFindMultimodal(model.Definition.Architecture, out var multimodal) ? multimodal : throw new InvalidOperationException("no multimodal assembly");
-            var assembled = mm.Assemble(new MultimodalContext(model.Definition, t => model.Tokenizer.Encode(t, addSpecial: false, parseSpecial: true) is [int one] ? (int?)one : null),
-                ids, [pre], 0);
+            var context = new MultimodalContext(model.Definition, t => model.Tokenizer.Encode(t, addSpecial: false, parseSpecial: true) is [int one] ? (int?)one : null)
+            {
+                EncodeText = t => model.Tokenizer.Encode(t, addSpecial: false, parseSpecial: false),
+            };
+            var assembled = mm.Assemble(context, ids, [pre], 0);
             Assert.Equal(placeholder, assembled.Tokens.Select((t, i) => assembled.ImageIndex[i] >= 0 ? ids[0] : t).ToArray());
         }
 

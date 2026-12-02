@@ -430,6 +430,30 @@ public sealed class Qwen35Multimodal : IMultimodalArchitecture
     /// frames the slices as <c>&lt;slice&gt;</c>, per slice <c>&lt;image&gt;</c> rows <c>&lt;/image&gt;</c> (newlines between slice rows), <c>&lt;/slice&gt;</c>.
     /// The overview is the first view (its rows: the resampler's queries, else its attention window's patches over the merge unit).
     /// </summary>
+    /// <summary>
+    /// A plain-text piece of the MiniCPM-V layout (an image-id digit, the newline between slice rows): its single token where the tokenizer has
+    /// one, else the text as the tokenizer encodes it. MiniCPM-V 4.0's HF tokenizer (legacy SentencePiece) prepends <c>▁</c> to every text segment
+    /// after a special token, so its processor's prompt holds <c>▁ 0</c> and <c>▁ \n</c> there; its GGUF (<c>add_space_prefix</c> false) has single tokens.
+    /// </summary>
+    private static void MiniCpmVText(MultimodalContext context, string piece, Action<int> text)
+    {
+        if (context.LookupToken(piece) is int id)
+        {
+            text(id);
+            return;
+        }
+
+        if (context.EncodeText is null)
+        {
+            throw new InvalidOperationException($"The tokenizer has no token '{piece}'.");
+        }
+
+        foreach (int t in context.Encode(piece))
+        {
+            text(t);
+        }
+    }
+
     private static void MiniCpmVLayout(VisionParameters vision, MultimodalContext context, PreprocessedImage image, int img, Action<int> text,
         Action<int, int, int> rows)
     {
@@ -438,7 +462,7 @@ public sealed class Qwen35Multimodal : IMultimodalArchitecture
             text(context.RequireToken("<image_id>"));
             foreach (char digit in img.ToString(CultureInfo.InvariantCulture))
             {
-                text(context.RequireToken(digit.ToString()));
+                MiniCpmVText(context, digit.ToString(), text);
             }
 
             text(context.RequireToken("</image_id>"));
@@ -470,7 +494,7 @@ public sealed class Qwen35Multimodal : IMultimodalArchitecture
         {
             if (r > 0)
             {
-                text(context.RequireToken("\n"));
+                MiniCpmVText(context, "\n", text);
             }
 
             for (int c = 0; c < image.TileColumns; c++)
