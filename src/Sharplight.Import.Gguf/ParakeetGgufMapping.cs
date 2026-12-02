@@ -35,24 +35,9 @@ internal sealed partial class ParakeetGgufMapping : IGgufArchitectureMapping
             yield return $"The parakeet head '{head}' is not supported (transducer heads tdt and rnnt only).";
         }
 
-        if (Int(g, Parakeet + "encoder.subsampling_factor", 8) != 8)
+        foreach (string reason in ValidateEncoder(g, Parakeet))
         {
-            yield return "Only the 8x subsampling of the FastConformer is supported.";
-        }
-
-        if (Text(g, Parakeet + "encoder.conv_norm_type", "batch_norm") != "batch_norm")
-        {
-            yield return $"The convolution norm '{Text(g, Parakeet + "encoder.conv_norm_type", "")}' is not supported (batch norm only).";
-        }
-
-        if (Text(g, Parakeet + "encoder.att_context_style", "regular") is not ("regular" or "chunked_limited_with_rc") || Int(g, Parakeet + "encoder.conv_context_right", 4) != 4)
-        {
-            yield return $"The cache-aware streaming encoder ('{Text(g, Parakeet + "encoder.att_context_style", "")}' attention, causal convolutions) is not supported.";
-        }
-
-        if (Text(g, Frontend + "type", "mel") != "mel")
-        {
-            yield return $"The audio front end '{Text(g, Frontend + "type", "")}' is not supported.";
+            yield return reason;
         }
     }
 
@@ -60,20 +45,75 @@ internal sealed partial class ParakeetGgufMapping : IGgufArchitectureMapping
     public IReadOnlyDictionary<string, object> MapHyperParameters(GgufMetadataView g)
     {
         string a = Architecture + ".";
-        int hidden = Int(g, Parakeet + "encoder.d_model");
-        long channels = Int(g, Parakeet + "encoder.subsampling_channels", 256);
+        var result = EncoderHyperParameters(g, a, Parakeet);
+        string head = Text(g, Parakeet + "head_kind", "tdt");
+        result[a + "decoder.type"] = head;
+        result[a + "decoder.blank_id"] = Int(g, "tokenizer.ggml.blank_token_id");
+        result[a + "decoder.layer_count"] = Int(g, Parakeet + "predictor.n_layers", 1);
+        result[a + "decoder.max_symbols_per_step"] = Int(g, Parakeet + "tdt.max_symbols", 10);
+        result[a + "joint.activation"] = Text(g, Parakeet + "joint.activation", "relu");
+        if (head == "tdt" && g.All.TryGetValue(Parakeet + "tdt.durations", out var durations) && durations is Array array)
+        {
+            result[a + "decoder.durations"] = array.Cast<object>().Select(d => Convert.ToInt64(d, System.Globalization.CultureInfo.InvariantCulture)).ToArray();
+        }
+
+        return result;
+    }
+
+    /// <summary>The voice-activity head of the "ultra" files (<c>vad.*</c>): recordings are segmented by the pipeline's own detector.</summary>
+    public bool IgnoresTensor(string ggufName, GgufMetadataView g) => ggufName.StartsWith("vad.", StringComparison.Ordinal);
+
+    /// <inheritdoc/>
+    public IReadOnlyDictionary<string, IWeightSource> SyntheticAttachments(GgufMetadataView g) => FilterBank(g);
+
+    /// <inheritdoc/>
+    public string? MapWeightName(string name, GgufMetadataView g)
+    {
+        if (s_modelTensors.TryGetValue(name, out var canonical))
+        {
+            return canonical;
+        }
+
+        var lstm = Lstm().Match(name);
+        if (lstm.Success)
+        {
+            string layer = lstm.Groups[1].Value;
+            return lstm.Groups[2].Value switch
+            {
+                "Wx" => $"decoder.lstm.{layer}.input.weight",
+                "Wh" => $"decoder.lstm.{layer}.hidden.weight",
+                _ => $"decoder.lstm.{layer}.input.bias",
+            };
+        }
+
+        return MapEncoderWeightName(name);
+    }
+
+    /// <inheritdoc/>
+    public WeightInfo MapWeight(WeightInfo weight, GgufMetadataView g) => MapEncoderWeight(weight);
+
+    /// <summary>
+    /// The canonical FastConformer encoder and NeMo log-mel front-end hyper-parameters of a transcribe.cpp file (<c>{family}encoder.*</c>,
+    /// <c>stt.frontend.*</c>) under the prefix <paramref name="a"/>; shared by the <c>parakeet</c> and <c>canary</c> files.
+    /// </summary>
+    /// <param name="g">The file's metadata.</param>
+    /// <param name="a">The canonical prefix, e.g. <c>conformer_asr.</c>.</param>
+    /// <param name="family">The family's key prefix, e.g. <c>stt.parakeet.</c>.</param>
+    internal static Dictionary<string, object> EncoderHyperParameters(GgufMetadataView g, string a, string family)
+    {
+        int hidden = Int(g, family + "encoder.d_model");
+        long channels = Int(g, family + "encoder.subsampling_channels", 256);
         int sampleRate = Int(g, Frontend + "sample_rate", 16000);
         int hop = Int(g, Frontend + "hop_length", 160);
-        string head = Text(g, Parakeet + "head_kind", "tdt");
-        var result = new Dictionary<string, object>(StringComparer.Ordinal)
+        return new Dictionary<string, object>(StringComparer.Ordinal)
         {
             [a + "hidden_size"] = hidden,
-            [a + "encoder.layer_count"] = Int(g, Parakeet + "encoder.n_layers"),
-            [a + "encoder.attention.head_count"] = Int(g, Parakeet + "encoder.n_heads"),
+            [a + "encoder.layer_count"] = Int(g, family + "encoder.n_layers"),
+            [a + "encoder.attention.head_count"] = Int(g, family + "encoder.n_heads"),
             [a + "encoder.subsampling.strides"] = new long[] { 2, 2, 1, 2, 1 },
             [a + "encoder.subsampling.groups"] = new long[] { 1, channels, 1, channels, 1 },
             [a + "encoder.subsampling.activate"] = new[] { true, false, true, false, true },
-            [a + "encoder.input_scale"] = Int(g, Parakeet + "encoder.xscaling", 0) != 0 ? MathF.Sqrt(hidden) : 1f,
+            [a + "encoder.input_scale"] = Int(g, family + "encoder.xscaling", 0) != 0 ? MathF.Sqrt(hidden) : 1f,
             [a + "encoder.mlp.activation"] = "silu",
             [a + "encoder.norm_eps"] = 1e-5f,
             [a + "encoder.conv.norm_eps"] = 1e-5f,
@@ -95,25 +135,38 @@ internal sealed partial class ParakeetGgufMapping : IGgufArchitectureMapping
             [a + "audio.variable_length"] = true,
             [a + "audio.max_frames"] = (long)WindowSeconds * sampleRate / hop,
             [a + "audio.chunk_samples"] = WindowSeconds * sampleRate,
-            [a + "decoder.type"] = head,
-            [a + "decoder.blank_id"] = Int(g, "tokenizer.ggml.blank_token_id"),
-            [a + "decoder.layer_count"] = Int(g, Parakeet + "predictor.n_layers", 1),
-            [a + "decoder.max_symbols_per_step"] = Int(g, Parakeet + "tdt.max_symbols", 10),
-            [a + "joint.activation"] = Text(g, Parakeet + "joint.activation", "relu"),
         };
-        if (head == "tdt" && g.All.TryGetValue(Parakeet + "tdt.durations", out var durations) && durations is Array array)
-        {
-            result[a + "decoder.durations"] = array.Cast<object>().Select(d => Convert.ToInt64(d, System.Globalization.CultureInfo.InvariantCulture)).ToArray();
-        }
-
-        return result;
     }
 
-    /// <summary>The voice-activity head of the "ultra" files (<c>vad.*</c>): recordings are segmented by the pipeline's own detector.</summary>
-    public bool IgnoresTensor(string ggufName, GgufMetadataView g) => ggufName.StartsWith("vad.", StringComparison.Ordinal);
+    /// <summary>The reasons the FastConformer encoder and front end of a transcribe.cpp file are not supported.</summary>
+    /// <param name="g">The file's metadata.</param>
+    /// <param name="family">The family's key prefix, e.g. <c>stt.parakeet.</c>.</param>
+    internal static IEnumerable<string> ValidateEncoder(GgufMetadataView g, string family)
+    {
+        if (Int(g, family + "encoder.subsampling_factor", 8) != 8)
+        {
+            yield return "Only the 8x subsampling of the FastConformer is supported.";
+        }
 
-    /// <inheritdoc/>
-    public IReadOnlyDictionary<string, IWeightSource> SyntheticAttachments(GgufMetadataView g)
+        if (Text(g, family + "encoder.conv_norm_type", "batch_norm") != "batch_norm")
+        {
+            yield return $"The convolution norm '{Text(g, family + "encoder.conv_norm_type", "")}' is not supported (batch norm only).";
+        }
+
+        if (Text(g, family + "encoder.att_context_style", "regular") is not ("regular" or "chunked_limited_with_rc") || Int(g, family + "encoder.conv_context_right", 4) != 4)
+        {
+            yield return $"The cache-aware streaming encoder ('{Text(g, family + "encoder.att_context_style", "")}' attention, causal convolutions) is not supported.";
+        }
+
+        if (Text(g, Frontend + "type", "mel") != "mel")
+        {
+            yield return $"The audio front end '{Text(g, Frontend + "type", "")}' is not supported.";
+        }
+    }
+
+    /// <summary>The Slaney filter bank of the front end's parameters as the <c>mel-filters</c> attachment (the files store none).</summary>
+    /// <param name="g">The file's metadata.</param>
+    internal static IReadOnlyDictionary<string, IWeightSource> FilterBank(GgufMetadataView g)
     {
         int bins = Int(g, Frontend + "num_mels", 128);
         int fft = Int(g, Frontend + "n_fft", 512);
@@ -124,12 +177,23 @@ internal sealed partial class ParakeetGgufMapping : IGgufArchitectureMapping
         };
     }
 
-    /// <inheritdoc/>
-    public string? MapWeightName(string name, GgufMetadataView g)
+    /// <summary>Pointwise convolutions are linear layers: [O, C, 1] → [O, C].</summary>
+    /// <param name="weight">A mapped weight.</param>
+    internal static WeightInfo MapEncoderWeight(WeightInfo weight)
+        => weight.Name.Contains(".pointwise", StringComparison.Ordinal) && weight.Name.EndsWith(".weight", StringComparison.Ordinal) && weight.Shape.Rank == 3
+            ? weight.As(weight.Name, new Shape(weight.Shape[0], weight.Shape[1]))
+            : weight;
+
+    /// <summary>The canonical name of a FastConformer encoder tensor of a transcribe.cpp file (<c>enc.pre_encode.*</c>, <c>enc.blocks.*</c>), or null.</summary>
+    /// <param name="name">The GGUF tensor name.</param>
+    internal static string? MapEncoderWeightName(string name)
     {
-        if (s_modelTensors.TryGetValue(name, out var canonical))
+        switch (name)
         {
-            return canonical;
+            case "enc.pre_encode.out.weight":
+                return "encoder.subsampling.out.weight";
+            case "enc.pre_encode.out.bias":
+                return "encoder.subsampling.out.bias";
         }
 
         var subsampling = Subsampling().Match(name);
@@ -137,18 +201,6 @@ internal sealed partial class ParakeetGgufMapping : IGgufArchitectureMapping
         {
             int index = Array.IndexOf(s_subsamplingModules, int.Parse(subsampling.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture));
             return index < 0 ? null : $"encoder.subsampling.{index}.{subsampling.Groups[2].Value}";
-        }
-
-        var lstm = Lstm().Match(name);
-        if (lstm.Success)
-        {
-            string layer = lstm.Groups[1].Value;
-            return lstm.Groups[2].Value switch
-            {
-                "Wx" => $"decoder.lstm.{layer}.input.weight",
-                "Wh" => $"decoder.lstm.{layer}.hidden.weight",
-                _ => $"decoder.lstm.{layer}.input.bias",
-            };
         }
 
         var bias = PositionBias().Match(name);
@@ -179,15 +231,6 @@ internal sealed partial class ParakeetGgufMapping : IGgufArchitectureMapping
         };
     }
 
-    /// <inheritdoc/>
-    public WeightInfo MapWeight(WeightInfo weight, GgufMetadataView g)
-    {
-        // Pointwise convolutions are linear layers: [O, C, 1] → [O, C].
-        return weight.Name.Contains(".pointwise", StringComparison.Ordinal) && weight.Name.EndsWith(".weight", StringComparison.Ordinal) && weight.Shape.Rank == 3
-            ? weight.As(weight.Name, new Shape(weight.Shape[0], weight.Shape[1]))
-            : weight;
-    }
-
     /// <summary>The blank is the last token; the vocabulary tokens are SentencePiece pieces.</summary>
     public void RefineHyperParameters(Dictionary<string, object> metadata, GgufMetadataView g, IReadOnlyDictionary<string, WeightInfo> weights)
     {
@@ -198,7 +241,7 @@ internal sealed partial class ParakeetGgufMapping : IGgufArchitectureMapping
     }
 
     private static int Int(GgufMetadataView g, string key)
-        => g.All.TryGetValue(key, out var value) ? Convert.ToInt32(value, System.Globalization.CultureInfo.InvariantCulture) : throw new InvalidDataException($"parakeet GGUF: missing '{key}'.");
+        => g.All.TryGetValue(key, out var value) ? Convert.ToInt32(value, System.Globalization.CultureInfo.InvariantCulture) : throw new InvalidDataException($"transcribe.cpp GGUF: missing '{key}'.");
 
     private static int Int(GgufMetadataView g, string key, int fallback)
         => g.All.TryGetValue(key, out var value) ? Convert.ToInt32(value, System.Globalization.CultureInfo.InvariantCulture) : fallback;
@@ -244,8 +287,6 @@ internal sealed partial class ParakeetGgufMapping : IGgufArchitectureMapping
 
     private static readonly Dictionary<string, string> s_modelTensors = new(StringComparer.Ordinal)
     {
-        ["enc.pre_encode.out.weight"] = "encoder.subsampling.out.weight",
-        ["enc.pre_encode.out.bias"] = "encoder.subsampling.out.bias",
         ["pred.embed.weight"] = "decoder.embedding.weight",
         ["joint.enc.weight"] = "joint.encoder.weight",
         ["joint.enc.bias"] = "joint.encoder.bias",

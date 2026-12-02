@@ -136,7 +136,8 @@ internal static class ModelInspector
 
     /// <summary>
     /// The kind a model file that is not a package probably has: whisper.cpp model files (by their ggml magic number, whatever their
-    /// extension: some repositories ship them as <c>.gguf</c>), GGUF files of the <c>whisper</c> architecture and checkpoint folders of
+    /// extension: some repositories ship them as <c>.gguf</c>), GGUF files of the <c>whisper</c>, <c>parakeet</c>, <c>canary</c> and <c>qwen3_asr</c>
+    /// architectures (transcribe.cpp) and checkpoint folders of
     /// the speech-recognition families (<see cref="s_speechRecognitionModelTypes"/>) recognize speech, a GGUF named like OuteTTS speaks,
     /// Kokoro and Orpheus folders speak (see <see cref="KindOfConfig"/>), Pocket TTS folders speak, Stable Diffusion checkpoints and the vision checkpoints are recognized by <see cref="ImageModelProbe"/>, TripoSR and Hunyuan3D folders are 3D models, other GGUF files and
     /// checkpoint folders are language models.
@@ -187,7 +188,8 @@ internal static class ModelInspector
         if (path.EndsWith(".gguf", StringComparison.OrdinalIgnoreCase))
         {
             string? architecture = GgufArchitecture(path);
-            if (architecture is "whisper")
+            // whisper.cpp / transcribe.cpp speech files (transcribe.cpp also writes parakeet, canary and qwen3_asr files).
+            if (architecture is "whisper" or "parakeet" or "canary" or "qwen3_asr")
             {
                 return ModelKinds.SpeechRecognition;
             }
