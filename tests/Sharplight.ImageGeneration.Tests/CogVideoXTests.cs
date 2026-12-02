@@ -114,7 +114,7 @@ public sealed class CogVideoXTests
         for (int f = 0; f < result.Frames.Count; f++)
         {
             var reference = PlanarImage.FromPlanar(expected.AsSpan(f * frameValues, frameValues), width, height, 0f, 1f);
-            double psnr = Env.Psnr(result.Frames[f].Rgb, reference.Rgb);
+            double psnr = Env.Psnr(result.Frames[f].Rgb.AsArray(), reference.Rgb.AsArray());
             worst = Math.Min(worst, psnr);
             sum += psnr;
         }
