@@ -255,6 +255,24 @@ smaller model on a weaker Windows or Linux PC. It is what Studio's welcome flow 
 - `FootprintEstimate.Approximate(...)` turns a download size (and dimensions when known) into a conservative `ModelFootprint` for
   `PlanFit(footprint, ...)`; `ContextSizer` searches the longest context that fits; `FitAdvice` reads expert offload and experts on disk
   out of a `FitReport`.
+- `FitSuggestions(devices, residents, reserveBytes)` (#742) finds what makes a model fit. Devices are `FitDevice`s (id, GPU, split choice
+  with its member ids, unified memory; the first is the default), residents `ResidentUsage`s; footprints come from the caller's estimator
+  `Func<FitSettings, CancellationToken, Task<ModelFootprint>>` over a `FitSettings` (device, context, KV cache type, slots, CPU offload,
+  experts on disk). `Query` / `Plan` / `PlanDownload` (single device or the split, whichever fits better) / `GpuBytes`; `SuggestAsync`
+  returns `FitChange`s (CPU offload, experts on disk, the smallest shorter context, a smaller KV cache, one slot, the split; each the
+  smallest change that fits, else the one that improves the verdict most), `SizeContextAsync` the longest contexts on the device and with
+  offload (`ContextFit`), `SizingAsync` the rows that show them plus the other KV cache type. Each change carries its settings, verdict,
+  footprint and plan; the wording is the caller's (Studio's `FitAdvisor` is the adapter).
+
+```csharp
+var fit = new FitSuggestions([new FitDevice("vulkan:0", IsGpu: true), new FitDevice("cpu:0", IsGpu: false)], reserveBytes: 512L << 20);
+var settings = new FitSettings("vulkan:0", ContextLength: 32768, KvCacheType: "f16", Slots: 4);
+// Options(s): the HostedModelOptions the model would be hosted with, with s's context, KV cache type and slots.
+Func<FitSettings, CancellationToken, Task<ModelFootprint>> estimate = (s, ct) => Task.FromResult(manager.PlanFit(Options(s), ct).Footprint);
+var report = fit.Plan(await estimate(settings, default), settings, memory);
+foreach (var change in await fit.SuggestAsync(settings, report, memory, estimate, default))
+    Console.WriteLine($"{change.Kind}: {change.Verdict}, {change.Footprint.Total >> 20} MiB");
+```
 
 ```csharp
 var devices = manager.Devices.Devices.Where(d => d.Provider.Name is "vulkan" or "cpu").Select(MachineDevice.From).ToList();

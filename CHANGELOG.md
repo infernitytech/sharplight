@@ -11,6 +11,9 @@ Model recommendation in Sharplight.Hosting (#662, docs/hosting.md "Recommending 
   `FreeDiskSpace`, `ModelRecommender` with `RecommendationPreferences` / `RecommendationRole` / `ModelCandidate` → `ModelRecommendation` /
   `RecommendedModel`) and `Sharplight.Hosting.Fit` (`FootprintEstimate`, `ContextSizer`, `FitAdvice`), on provider-neutral device figures;
   Studio uses it.
+  Fit suggestions (#742): `Sharplight.Hosting.Fit.FitSuggestions` (with `FitDevice`, `FitSettings`, `FitChange` / `FitChangeKind`,
+  `ContextFit`) finds the changes that make a model fit (CPU offload, experts on disk, shorter context, smaller KV cache, fewer slots, split
+  over the GPUs) and the longest contexts that fit, from a caller-supplied footprint estimator; Studio's `FitAdvisor` adapts it.
 
 ## 0.5
 
