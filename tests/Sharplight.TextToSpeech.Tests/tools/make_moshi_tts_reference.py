@@ -16,6 +16,9 @@ attributes, and `generate` samples (temperature from lm_gen_config, top-k 25 / 2
 Usage (torch from any venv with torch CPU; the moshi package installed `--no-deps` as in CLAUDE.md's Moshi note; on the Mac mini `~/venvs/diffusers`):
   NO_TORCH_COMPILE=1 PYTHONPATH=~/venvs/moshi-pkgs ~/venvs/diffusers/bin/python make_moshi_tts_reference.py \
       ~/models/s2s/tiny-moshi-tts ~/models/s2s/tiny-moshi-tts/voices/tiny.safetensors ~/models/s2s/tiny-moshi-tts-ref [--text "..."] [--cfg 2.0] [--seed 0]
+The real model (MoshiTtsTests with SHARPLIGHT_MOSHI_TTS / _REF): kyutai/tts-1.6b-en_fr with kyutai/tts-voices' files under its voices/, e.g.
+      ~/models/s2s/tts-1.6b-en_fr ~/models/s2s/tts-1.6b-en_fr/voices/expresso/ex03-ex01_happy_001_channel1_334s.wav.1e68beda@240.safetensors \
+      ~/models/s2s/tts-1.6b-en_fr-ref --voice-name expresso/ex03-ex01_happy_001_channel1_334s.wav
 """
 
 import argparse
@@ -38,6 +41,8 @@ def main():
     ap.add_argument("--text", default="Hello world, this is a test of the speech: one two three.")
     ap.add_argument("--cfg", type=float, default=2.0)
     ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--voice-name", default=None,
+                    help="the voice's name in the engine (its path below the model's voices/ without .{sig}@{epoch}.safetensors; default: the file name without .safetensors)")
     ap.add_argument("--max-steps", type=int, default=400)
     ap.add_argument("--threads", type=int, default=8)
     args = ap.parse_args()
@@ -130,7 +135,7 @@ def main():
     frames.numpy().astype("<i4").tofile(os.path.join(out, "frames.i32"))
     audio.numpy().astype("<f4").tofile(os.path.join(out, "audio.f32"))
     meta = {
-        "text": args.text, "voice": os.path.basename(args.voice), "seed": args.seed, "cfg": args.cfg, "temperature": temp,
+        "text": args.text, "voice": os.path.basename(args.voice), "voice_name": args.voice_name or os.path.basename(args.voice).removesuffix(".safetensors"), "seed": args.seed, "cfg": args.cfg, "temperature": temp,
         "steps": len(inputs), "frames": int(frames.shape[0]), "delay_steps": tts.delay_steps, "end_step": end,
         "depth_runs": len(depth_steps), "depth_logit_steps": min(DEPTH_LOGIT_STEPS, len(depth_logits)),
         "dim": lm.dim, "text_card": lm.text_card, "card": lm.card, "cross_rows": int(conditions["cross"].shape[0]),

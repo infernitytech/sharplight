@@ -12,7 +12,9 @@ namespace Sharplight.Architectures;
 /// <c>moshi.audio_embedding.{stream}.weight</c>; <c>text_linear</c> is its output head); the depformer is one graph per step (<see cref="MoshiDepformerGraph"/>); the codec has the
 /// Mimi encode and decode graphs (<see cref="MimiGraph"/>). <see cref="MoshiConversation"/> runs it. Kyutai's delayed-streams STT models on the same code have no depformer
 /// (<c>moshi.depformer.steps</c> 0): their streams are text and the user's 32 Mimi codebooks, the model is a <see cref="ModelKinds.SpeechRecognition"/> model with only the
-/// temporal transformer and the Mimi encoder, run by <see cref="MoshiSpeechRecognizer"/>.
+/// temporal transformer and the Mimi encoder, run by <see cref="MoshiSpeechRecognizer"/>. Kyutai's delayed-streams TTS (<c>moshi.conditions.cross</c>: a voice condition by
+/// cross-attention) is a <see cref="ModelKinds.SpeechSynthesis"/> model with its own temporal step (<see cref="MoshiTtsGraph"/>), the depformer and the Mimi decoder, run by
+/// <see cref="MoshiSpeechSynthesizer"/>.
 /// </summary>
 /// <remarks>
 /// Hyper-parameters: the temporal transformer's decoder keys (<c>decoder.*</c>), <c>moshi.{text_card,card,audio_streams,delays,text_padding_id,end_of_text_padding_id}</c>,

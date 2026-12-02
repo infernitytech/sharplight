@@ -2,7 +2,6 @@ using System.Runtime.InteropServices;
 using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
 using Sharplight.Architectures;
-using Sharplight.Audio;
 using Sharplight.Llm;
 using Sharplight.Models;
 using Sharplight.Package;
@@ -31,7 +30,7 @@ public class MoshiTtsTests
 
     private static void RequireFiles() => TtsModels.Require(Path.Combine(Model, "config.json"), Path.Combine(Reference, "frames.i32"));
 
-    private static string Voice => Path.GetFileNameWithoutExtension(Meta().GetProperty("voice").GetString()!);
+    private static string Voice => Meta().GetProperty("voice_name").GetString()!;
 
     private static double RelativeRms(ReadOnlySpan<float> actual, ReadOnlySpan<float> expected)
     {

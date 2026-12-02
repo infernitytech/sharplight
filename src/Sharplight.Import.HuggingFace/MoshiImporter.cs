@@ -19,7 +19,11 @@ namespace Sharplight.Import.HuggingFace;
 /// (and stands in for the token embedding: inputs are host-composed embedding rows). The depformer keeps its step-wise weights under <c>depth.{step}.</c>, its shared norms under
 /// <c>depth.</c>. The package's attention <c>context</c> is a sliding window (<c>decoder.attention.sliding_window</c>: keys less than <c>context</c> frames back,
 /// as <c>StreamingMultiheadAttention</c>'s <c>0 &lt;= pos_q - pos_k &lt; context</c>), so sessions with window-sized rings run without a frame limit (#872). The
-/// quantized checkpoints (<c>model.q8.safetensors</c>) and the conditioned / cross-attending models on the same code (Kyutai TTS, Hibiki) are not covered.
+/// quantized checkpoints (<c>model.q8.safetensors</c>) and Hibiki are not covered. Kyutai's delayed-streams TTS (<c>kyutai/tts-1.6b-en_fr</c>, <c>model_type</c> <c>tts</c>)
+/// adds conditioners (look-up tables summed into the input: <c>moshi.conditions.{name}.{embed.weight,proj.weight,padding}</c>; the voice as cross-attention source),
+/// cross-attention layers (<c>layers.{i}.cross_norm</c>, <c>layers.{i}.cross_attention.{q,k,v,o}</c>), the demuxed second text stream (<c>moshi.text_embedding.out1</c> /
+/// <c>out2</c>, <c>depth.text_embedding.out1</c> / <c>out2</c>), the depformer's weight schedule (layers and input projections per weight set) and low-rank codebook
+/// embeddings (<c>depth.{k}.embedding.up.weight</c>); kyutai/tts-voices' embeddings in the folder's <c>voices/</c> become attachments <c>voices/{name}.f32</c>.
 /// </remarks>
 public sealed partial class MoshiImporter : IModelImporter
 {
