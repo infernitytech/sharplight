@@ -21,17 +21,34 @@
               </DataTemplate>
             </ComboBox.ItemTemplate>
           </ComboBox>
-          <Button Classes="small" Command="{Binding RefreshCommand}" ToolTip.Tip="List again">
-            <Path Classes="icon" Data="{StaticResource IconRefresh}" Width="13" Height="13" />
+          <Button x:Name="RefreshButton" Classes="small" Command="{Binding RefreshCommand}" ToolTip.Tip="List the model store again (after copying files into it outside Studio)">
+            <StackPanel Orientation="Horizontal" Spacing="6">
+              <Path Classes="icon" Data="{StaticResource IconRefresh}" Width="12" Height="12" />
+              <TextBlock Text="Refresh" />
+            </StackPanel>
           </Button>
-          <Button Classes="small" Command="{Binding OpenStoreFolderCommand}" Content="Open folder" />
-          <Button Classes="small" Command="{Binding OpenPackageFileCommand}" Content="Open .slm file…" ToolTip.Tip="Inspect a package that is not in the library" />
-          <Button Classes="small" Command="{Binding OpenConvertCommand}" Content="Convert…" />
-          <Button Classes="accent small" Command="{Binding AddFileCommand}">
+          <Button Classes="small" Command="{Binding OpenStoreFolderCommand}" Content="Open folder" ToolTip.Tip="Open the model store folder in the file manager" />
+          <Button x:Name="InspectPackageButton" Classes="small" Command="{Binding OpenPackageFileCommand}" Content="Inspect package…"
+                  ToolTip.Tip="Look inside any .slm package (structure, graphs, weights, precompiled kernels) without adding it to the library" />
+          <Button x:Name="AddModelButton" Classes="accent small" ToolTip.Tip="Add a model file, import a package or folder into the store, or convert a model">
             <StackPanel Orientation="Horizontal" Spacing="6">
               <Path Classes="icon" Data="{StaticResource IconPlus}" Width="12" Height="12" />
-              <TextBlock Text="Add file" />
+              <TextBlock Text="Add model" />
+              <Path Classes="icon" Data="{StaticResource IconChevronDown}" Width="10" Height="10" />
             </StackPanel>
+            <Button.Flyout>
+              <MenuFlyout Placement="BottomEdgeAlignedRight">
+                <MenuItem x:Name="AddFileItem" Header="Add model file…" Command="{Binding AddFileCommand}"
+                          ToolTip.Tip="List .gguf, .slm or .onnx files in the library where they are (nothing is copied)" />
+                <MenuItem x:Name="ImportFileItem" Header="Import .slm package…" Command="{Binding ImportFileCommand}"
+                          ToolTip.Tip="Copy a .slm package into the model store after checking it (or drop files and folders on the library)" />
+                <MenuItem x:Name="ImportFolderItem" Header="Import folder…" Command="{Binding ImportFolderCommand}"
+                          ToolTip.Tip="Copy every .slm package of a folder into the model store after checking them" />
+                <Separator />
+                <MenuItem x:Name="ConvertItem" Header="Convert a model…" Command="{Binding OpenConvertCommand}"
+                          ToolTip.Tip="Convert a local GGUF, checkpoint or ONNX model into a .slm package" />
+              </MenuFlyout>
+            </Button.Flyout>
           </Button>
         </StackPanel>
         <StackPanel VerticalAlignment="Center">
@@ -47,10 +64,13 @@
             </DataTemplate>
           </ComboBox.ItemTemplate>
         </ComboBox>
-        <ToggleButton x:Name="SelectToggle" Classes="small" Content="Select" IsChecked="{Binding IsSelecting}" Margin="0,0,8,6" ToolTip.Tip="Tick models for a bulk action" />
-        <Button x:Name="ImportFile" Classes="small" Content="Import .slm…" Command="{Binding ImportFileCommand}" Margin="0,0,8,6"
-                ToolTip.Tip="Add a .slm file to the model store after checking it (or drop files and folders on the library)" />
-        <Button x:Name="ImportFolder" Classes="small" Content="Import folder…" Command="{Binding ImportFolderCommand}" Margin="0,0,8,6" />
+        <ToggleButton x:Name="SelectToggle" IsChecked="{Binding IsSelecting}" Margin="8,0,8,6" Padding="9,4" FontSize="12" CornerRadius="{DynamicResource RadiusMd}"
+                      ToolTip.Tip="Tick models for a bulk action (delete, remove precompiled artifacts)">
+          <StackPanel Orientation="Horizontal" Spacing="6">
+            <Path Classes="icon" Data="{StaticResource IconCheck}" Width="12" Height="12" />
+            <TextBlock Text="Select models" />
+          </StackPanel>
+        </ToggleButton>
         <Button x:Name="UpdateAll" Classes="small accent" Command="{Binding UpdateAllCommand}" IsVisible="{Binding HasUpdates}" Margin="0,0,8,6"
                 ToolTip.Tip="Download and verify every newer version; each model is replaced only when its update succeeded">
           <StackPanel Orientation="Horizontal" Spacing="6">
@@ -62,13 +82,8 @@
         <Button x:Name="SelectNoneButton" Classes="small" Content="Select none" Command="{Binding SelectNoneCommand}" IsVisible="{Binding IsSelecting}" Margin="0,0,8,6" />
         <Button x:Name="StripSelected" Classes="small" Content="Remove precompiled" Command="{Binding StripSelectedCommand}" IsVisible="{Binding IsSelecting}" IsEnabled="{Binding HasSelection}" Margin="0,0,8,6"
                 ToolTip.Tip="Remove the precompiled artifacts of the ticked models (the models stay)" />
-        <Button x:Name="DeleteSelected" Classes="small danger" Command="{Binding DeleteSelectedCommand}" IsVisible="{Binding IsSelecting}" IsEnabled="{Binding HasSelection}" Margin="0,0,8,6">
-          <TextBlock>
-            <Run Text="Delete" />
-            <Run Text="{Binding SelectedCount}" />
-            <Run Text="·" />
-            <Run Text="{Binding SelectedSize}" />
-          </TextBlock>
+        <Button x:Name="DeleteSelected" Classes="small danger" ToolTip.Tip="Delete the ticked models (asks first); models in use are skipped" Command="{Binding DeleteSelectedCommand}" IsVisible="{Binding IsSelecting}" IsEnabled="{Binding HasSelection}" Margin="0,0,8,6">
+          <TextBlock Text="{Binding DeleteSelectedText}" />
         </Button>
       </WrapPanel>
       <views:ConfirmationView DockPanel.Dock="Top" DataContext="{Binding Confirmation}" IsVisible="{Binding $self.DataContext, Converter={x:Static ObjectConverters.IsNotNull}}" />

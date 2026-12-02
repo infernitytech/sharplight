@@ -527,5 +527,6 @@ internal sealed partial class LibraryViewModel : ObservableObject
         }
 
         RefreshUnused();
+        OnPropertyChanged(nameof(DeleteSelectedText));
     }
 }
