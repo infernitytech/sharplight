@@ -194,6 +194,18 @@ the engine gains a kind, its card opens a page of its own, built from the shared
     artifacts (the lean file is stripped and compacted). *Add model ▾* → *Import .slm package…* / *Import folder…* and dropping files or folders on the library read each
     package with the package reader first (a folder is searched two levels deep); valid ones are listed with their size and, after confirming,
     copied into the model store (`imported/<name>`) and registered, broken or non-package files are reported with the reason and never added.
+  - **Fragmented files (#946, macOS and Linux).** A model file written while its disk was nearly full can lie in hundreds of thousands of
+    small pieces and then loads several times slower than the disk allows (docs/macos.md "Cold loads of large packages"). After every listing
+    the library counts the pieces of each model's large files in the background (`IModelMaintenance.FindFragmentedAsync` over
+    `ModelFileFragmentation`, ≤ 250 ms per file, cached per path while length and write time stay the same) and gives fragmented models a
+    *Fragmented: loads slowly* badge and a notice with **Defragment (copy)…** (also in the card's context menu). Loading such a model shows a
+    banner on every page (*Show in library* / *Dismiss*), and the package inspector shows the notice with the same action. Defragment asks
+    first, then copies each fragmented file to `<file>.defrag-tmp` beside it with plain stream reads and writes into a file preallocated at
+    full length (never `File.Copy`: on APFS .NET's `File.Copy` clones, and the clone keeps every piece), flushes it to the disk and renames it
+    over the original (atomic; permissions kept). It needs the file's size free on the volume, refuses a resident model (its file is mapped;
+    the question offers *Unload*) or one being precompiled, and leaves the original untouched when cancelled or failing. The status line says
+    what changed, e.g. the #932 Llama-3.1-8B Q4_K_M file on the Mac mini: 581,235 pieces of 8 KiB → 19 pieces in 10 s (`File.Copy`: 0 ms,
+    still 581,235). Tests: `FragmentationTests` (fake measurement through `IFragmentationProbe`).
 
 ![Discover](images/studio/studio-discover.png)
 
