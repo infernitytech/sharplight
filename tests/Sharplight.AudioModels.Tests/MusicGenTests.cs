@@ -27,6 +27,8 @@ public class MusicGenTests
     [InlineData(true, "musicgen-stereo-medium")]
     [InlineData(false, "musicgen-melody")]
     [InlineData(true, "musicgen-melody")]
+    [InlineData(false, "musicgen-stereo-melody")]
+    [InlineData(true, "musicgen-stereo-melody")]
     public async Task Greedy_codes_and_audio_match_the_reference(bool gpu, string name)
     {
         // Stereo models predict 8 codebooks (left and right alternating) and decode two channels, interleaved in the reference audio.

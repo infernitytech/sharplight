@@ -648,7 +648,8 @@ chosen model. In the music mode, a diffusion model (ACE-Step 1.5 turbo, kind `au
 such as `[verse]` and `[chorus]`; empty is an instrumental) next to the prompt, and the parameters *Duration* (limited by the model's `MaxDuration`),
 *Seed*, *Steps* and *Shift* (0 uses the model's own values: 8 steps for turbo), and *Lyrics language*. *Guidance* is shown only for models that are not
 distilled (an id with `turbo` hides it), and the token-sampling controls (*Greedy*, *Temperature*, *Top-k*) belong to MusicGen only and are hidden. The
-lyrics are kept in the run's history. The library recognizes the ACE-Step checkpoint folder, which has no `config.json` of its own: a folder with an
+lyrics are kept in the run's history. MusicGen melody models (an id with `melody`, #862) show the audio input in the music mode too: a chosen file is the
+reference melody the music follows (`MusicGenerationRequest.Melody`, when the generator's `AcceptsMelody`); without one they generate from the prompt alone. The library recognizes the ACE-Step checkpoint folder, which has no `config.json` of its own: a folder with an
 `acestep-v15-*` transformer folder (with its `config.json`), a `vae` folder and a `Qwen3-Embedding*` text-encoder folder is an audio-generation model
 (`ModelInspector.IsAceStepFolder`); a `config.json` with `model_type` `vibevoice` is speech synthesis, or speech recognition when its architecture names
 ASR, and `csm`, `omnivoice` and `dia` (also the original Dia checkpoint's `config.json`, which has no `model_type` but a `data` section with the delay pattern) are speech synthesis.

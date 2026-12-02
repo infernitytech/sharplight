@@ -18,6 +18,8 @@ namespace Sharplight.Architectures;
 /// relative_bias.weight, layers.{i}.attention.{q,k,v,o}.weight, attention_norm.weight, mlp_norm.weight, mlp.{up,down}.weight, output_norm.weight, projection.{weight,bias}), the
 /// decoder as <c>decoder.*</c> (embedding.{q}.weight, position_table.weight, layers.{i}.{self_attention, cross_attention}.{q,k,v,o}.weight, self_norm, cross_norm, mlp_norm
 /// {weight,bias}, mlp.{up,down}.weight, output_norm, lm_head.{q}.weight) and the codec decoder as <c>codec.decoder.*</c> and <c>codec.quantizer.*</c>.
+/// Melody models (MusicGen melody) add <c>chroma.{bins, rows, sample_rate, fft_size, hop_length, max_samples}</c> and the weights <c>chroma.projection.{weight,bias}</c>;
+/// their decoder has no cross-attention and takes the conditioning rows as a prefix pass of its step graphs (see <see cref="MusicGenerationGraphs"/>).
 /// </remarks>
 public sealed class MusicGenAdapter : IModelAdapter
 {
