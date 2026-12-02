@@ -52,6 +52,12 @@ public static class MusicGenerationGraphs
     /// <summary>The decoder's configuration key of the code frames per second.</summary>
     public const string FrameRateKey = "frameRate";
 
+    /// <summary>
+    /// The decoder's configuration key of the audio channels (default 1). With 2 the codebooks alternate left and right (<c>L0, R0, L1, R1, ...</c>), each pair shares
+    /// one delay of the delay pattern, and the codec decodes the even codebooks into the left and the odd ones into the right channel.
+    /// </summary>
+    public const string ChannelsKey = "channels";
+
     /// <summary>The text encoder's configuration key of the most tokens.</summary>
     public const string MaxTokensKey = "maxTokens";
 
