@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Runtime.InteropServices;
 using Sharplight.Import.Gguf;
 using Sharplight.Models;
@@ -9,7 +10,8 @@ namespace Sharplight.Import.Diffusers;
 /// Merges a LoRA into the canonical weights of an image generator: every module is mapped to the canonical weight it adapts (through the
 /// same name mappings the importer uses for the model's own tensors: SD 1.x / 2.x / XL UNets and CLIP text encoders from diffusers or kohya
 /// names, SDXL's SGM names included; FLUX / Chroma transformers from diffusers names (q / k / v and the single blocks' MLP input as row
-/// blocks of the fused projections) or the original names; Qwen-Image's diffusers names), and the weight becomes W + s · α / r · ΔW, where ΔW
+/// blocks of the fused projections) or the original names; SD3 / SD3.5 (MMDiT or diffusers names), Z-Image and FLUX.2 transformers in either
+/// layout; Qwen-Image's diffusers names), and the weight becomes W + s · α / r · ΔW, where ΔW
 /// is up · down for a LoRA / LoCon and the LyCORIS reconstructions for LoHa / LoKr (<see cref="LoraDelta"/>); DoRA modules renormalize the
 /// result to their magnitude. Computed when the weight is read (quantized weights are decoded; the result is f16, Q8_0 for quantized weights
 /// whose rows allow it, or f32 for f32 weights).
@@ -115,10 +117,60 @@ internal sealed class DiffusionLoraPatch : IWeightPatch
                 return (Probe(weights => Krea2Names.Add(new Dictionary<string, WeightInfo> { [name] = s_probe }, "", weights)), 0, false);
             }
 
+            case Sd3Config.Architecture:
+            {
+                // Stability's original MMDiT names (kohya / ComfyUI SD3 LoRAs) or diffusers' (the diffusers training scripts, PEFT).
+                string name = (module.Kohya ? KohyaNames.Dotted(module.Name) : module.Name) + ".weight";
+                if (Sd3Names.OriginalName(name) is { } original)
+                {
+                    return ("transformer." + original, 0, false);
+                }
+
+                var (canonical, part) = Sd3Names.DiffusersName(name);
+                if (canonical is null)
+                {
+                    return (null, 0, false);
+                }
+
+                // diffusers keeps (scale, shift) in the final modulation and in the last block's context modulation; the canonical rows are
+                // (shift, scale).
+                int lastBlock = Sd3Names.CountBlocks(primary.Weights) - 1;
+                bool swap = canonical.StartsWith("final.mod.", StringComparison.Ordinal)
+                    || canonical.StartsWith(string.Create(CultureInfo.InvariantCulture, $"joint.{lastBlock}.txt_mod."), StringComparison.Ordinal);
+                return ("transformer." + canonical, PartRow(primary, "transformer." + canonical, part, 3), swap);
+            }
+
+            case ZImageConfig.Architecture:
+            {
+                // diffusers names (to_q / to_k / to_v as row blocks of the fused qkv) or the original names of the single files.
+                var (canonical, part) = ZImageNames.CanonicalName((module.Kohya ? KohyaNames.Dotted(module.Name) : module.Name) + ".weight");
+                return canonical is null ? (null, 0, false) : ("transformer." + canonical, PartRow(primary, "transformer." + canonical, part, 3), false);
+            }
+
+            case Flux2Config.Architecture:
+            {
+                string name = (module.Kohya ? KohyaNames.Dotted(module.Name) : module.Name) + ".weight";
+                var (canonical, part) = Flux2Names.DiffusersName(name);
+                if (canonical is null)
+                {
+                    return (Flux2Names.OriginalName(name) is { } original ? "transformer." + original : null, 0, false);
+                }
+
+                return ("transformer." + canonical, PartRow(primary, "transformer." + canonical, part, 3), canonical.StartsWith("final.mod.", StringComparison.Ordinal));
+            }
+
             default:
-                throw new NotSupportedException($"Not supported yet: LoRAs for {arch} models (SD 1.x / 2.x / XL, FLUX, Chroma, Qwen-Image and Krea 2 are supported).");
+                throw new NotSupportedException($"Not supported yet: LoRAs for {arch} models (SD 1.x / 2.x / XL, SD3 / SD3.5, FLUX.1, FLUX.2, Chroma, "
+                    + "Qwen-Image, Z-Image and Krea 2 are supported).");
         }
     }
+
+    /// <summary>
+    /// The first row of row block <paramref name="part"/> of a weight joined from <paramref name="parts"/> equal blocks (q / k / v), 0 for
+    /// a module that is the whole weight (<paramref name="part"/> −1) or a target the model lacks (reported by the caller).
+    /// </summary>
+    private static long PartRow(ModelSource primary, string canonical, int part, int parts)
+        => part < 0 || !primary.Weights.TryGetValue(canonical, out var weight) ? 0 : part * (weight.Shape[0].Fixed / parts);
 
     /// <summary>Whether a FLUX module name is in the original (Black Forest Labs) layout rather than diffusers'.</summary>
     private static bool IsOriginalFluxName(string name)

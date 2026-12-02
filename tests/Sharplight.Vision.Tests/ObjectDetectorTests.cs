@@ -96,6 +96,7 @@ public class ObjectDetectorTests
     [InlineData("Depth-Anything-V2-Large-hf")]
     [InlineData("da3-small")]
     [InlineData("da3-large")]
+    [InlineData("dpt-large")]
     public async Task DepthEstimatorMatchesTransformers(string name)
     {
         string Name = name;

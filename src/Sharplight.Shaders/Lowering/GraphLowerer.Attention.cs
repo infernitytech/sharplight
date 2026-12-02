@@ -267,7 +267,7 @@ public sealed partial class GraphLowerer
         // Head sizes above the generated kernels' 256 (Gemma 4's 512) take flash attention only where the hand-written kernel or the
         // register-softmax fe with split head dimensions serves them; their other row counts keep the per-(head, query) kernel.
         bool wide = !CanUseFlashAttention(plan) && WideFlashAttention(plan);
-        bool flash = wide || CanUseFlashAttention(plan);
+        bool flash = wide || CanUseFlashAttention(plan) || Frag8Flash(plan);
         bool simtFlash = !flash && SimtEncoderFlash(plan);
         long maxRows = q.Symbol is null ? q.Shape[0] : Bound(Dim.Sym(q.Symbol));
         long sliceRows = SliceRows(plan, flash || simtFlash, maxRows);
@@ -733,6 +733,11 @@ public sealed partial class GraphLowerer
             macros["FA_FRAG8"] = "1";
         }
 
+        if (Frag8Flash(plan))
+        {
+            return Frag8FlashVariant(plan, FlashWhen(plan), plan.Macros);
+        }
+
         bool causal = CausalFlash(plan);
         bool encoder = causal || EncoderFlash(plan);
         if (causal)
@@ -780,6 +785,87 @@ public sealed partial class GraphLowerer
     }
 
     /// <summary>
+    /// Whether causal prompt rows run <c>fm</c> (attention.slang: flash attention on 8x8 simdgroup matrices whose scores, probabilities and
+    /// output accumulators stay in fragments, read and rescaled per lane through MSL's <c>thread_elements</c>; #656): on devices with 8x8 fragments
+    /// only (<see cref="SmallFragments"/>) compiling MSL, for plain causal attention (sliding windows, runs of a multi-sequence step, paged caches
+    /// and per-head sinks included; no lookahead, chunks, masks, score biases or soft caps) over f16, q8_0, q4_0 or f8e4m3_b32 caches (f32 with
+    /// reduced precision, as <c>fa</c>) with head sizes that are multiples of 8, padded up to 512, unless <c>SHARPLIGHT_ATTN_FM=0</c>. It takes
+    /// 32 KiB of threadgroup memory at most, where <c>fa</c>'s 32-query tiles need 48 KiB at head size 256: before it Gemma 4's 256- and
+    /// 512-wide heads ran the per-(head, query) kernel on Metal. Apple M6, Gemma 4 12B QAT q4_0, q8_0 cache: see docs/macos.md "Flash attention on 8x8 fragments".
+    /// </summary>
+    private bool Frag8Flash(AttentionPlan plan)
+    {
+        var a = plan.Node.Attributes;
+        bool plain = !plan.Full && (plan.Seq is null || plan.Runs is not null) && plan.Spans is null && plan.Sinks is not { Rank: 2 }
+                     && plan.Selection is null && plan.Compressed is null && plan.RelativeBias is null && plan.PositionBias is null && plan.Mask is null
+                     && plan.Disentangled is null && plan.Lookahead is null && !plan.Macros.ContainsKey("LOOKAHEAD") && a.Get("causal", true)
+                     && a.Get("chunk", 0) == 0 && a.Get("softcap", 0f) <= 0 && a.Get<float[]?>("alibi_slopes", null) is null
+                     && a.Get<float[]?>("position_bias", null) is null;
+        bool typeAllowed = (plan.K.Type == DataType.F16 || IsQuantizedKv(plan.K.Type) || (plan.K.Type == DataType.F32 && (ReducedPrecision(plan) || FastMatrixProducts)))
+                           && plan.V.Type == plan.K.Type;
+        long paddedD = (plan.D + 15) / 16 * 16;
+        long paddedDV = (plan.DV + 15) / 16 * 16;
+        return DiagnosticSwitches.AttentionFrag8Flash && SmallFragments && _opt.Target == ShaderTarget.Metal && _opt.Has(DeviceFeatures.Float16)
+               && _opt.Has(DeviceFeatures.SubgroupOps) && _opt.SubgroupSize == 32 && plain && typeAllowed && plan.D % 8 == 0 && plan.DV % 8 == 0
+               && paddedD <= 512 && paddedDV <= 512 && plan.HQ % plan.HKV == 0 && Frag8FlashKeys(plan) > 0;
+    }
+
+    /// <summary>Subgroups of <c>fm</c> sharing a row group (<c>FM_DS</c>): 2 above padded head size 256 (each with half the head dimensions), else 1.</summary>
+    private static int Frag8FlashSplit(AttentionPlan plan) => (plan.D + 15) / 16 * 16 > 256 || (plan.DV + 15) / 16 * 16 > 256 ? 2 : 1;
+
+    /// <summary>Queries per <c>fm</c> workgroup: 8 per row group of its 4 subgroups.</summary>
+    private static int Frag8FlashRows(AttentionPlan plan) => 8 * (4 / Frag8FlashSplit(plan));
+
+    /// <summary>Whether <c>fm</c> keeps its query fragments in registers (<c>FM_QREG</c>) instead of threadgroup memory: off unless <c>SHARPLIGHT_ATTN_FM_CFG</c> sets it.</summary>
+    private static bool Frag8FlashQueryRegisters => DiagnosticSwitches.AttentionFrag8FlashConfig is { Length: > 1 } c && c[1] != 0;
+
+    /// <summary>
+    /// Keys per <c>fm</c> tile (<c>FM_BK</c>): the most of 32, 16, 8 (or <c>SHARPLIGHT_ATTN_FM_CFG</c>'s and its halves) whose staged queries,
+    /// K / V tile and score exchange fit the threadgroup memory; 0 when none does.
+    /// </summary>
+    private int Frag8FlashKeys(AttentionPlan plan)
+    {
+        int first = DiagnosticSwitches.AttentionFrag8FlashConfig is { Length: > 0 } c ? c[0] : 32;
+        for (int keys = first; keys >= 8; keys /= 2)
+        {
+            if (Frag8FlashSharedBytes(plan, keys) <= _opt.MaxSharedMemory)
+            {
+                return keys;
+            }
+        }
+
+        return 0;
+    }
+
+    /// <summary>Threadgroup memory of <c>fm</c> with <paramref name="keys"/> keys per tile (attention.slang <c>FM_BUF</c> halves and <c>fmX</c>).</summary>
+    private static long Frag8FlashSharedBytes(AttentionPlan plan, int keys)
+    {
+        long paddedD = (plan.D + 15) / 16 * 16;
+        long paddedDV = (plan.DV + 15) / 16 * 16;
+        long queries = Frag8FlashRows(plan) * (paddedD + 8);
+        long tile = keys * (Math.Max(paddedD, paddedDV) + 8);
+        long halves = Frag8FlashQueryRegisters ? Math.Max(queries, tile) : queries + tile;
+        long exchange = Frag8FlashSplit(plan) > 1 ? 4 * (keys / 8) * 32 * 8 : 0;
+        return halves * 2 + exchange;
+    }
+
+    /// <summary>The <c>fm</c> variant (see <see cref="Frag8Flash"/>) for <paramref name="when"/>: grid (heads, query blocks, runs).</summary>
+    private KernelVariant Frag8FlashVariant(AttentionPlan plan, Func<Bindings, bool> when, Dictionary<string, string> baseMacros)
+    {
+        var q = plan.Q;
+        var runs = plan.Runs;
+        var macros = new Dictionary<string, string>(baseMacros)
+        {
+            ["FM_DS"] = Frag8FlashSplit(plan).ToString(CultureInfo.InvariantCulture),
+            ["FM_BK"] = Frag8FlashKeys(plan).ToString(CultureInfo.InvariantCulture),
+            ["FM_QREG"] = Frag8FlashQueryRegisters ? "1" : "0",
+        };
+        var kernel = Lib("attention.slang", "fm", macros);
+        uint rows = (uint)Frag8FlashRows(plan);
+        return new KernelVariant(when, kernel, b => new Grid((uint)plan.HQ, Grid.Div(Rows(b, q), rows), runs is null ? 1u : (uint)Rows(b, runs)));
+    }
+
+    /// <summary>
     /// Whether flash attention runs the encoder kernel <c>fe</c> (64 queries per workgroup, each subgroup keeping its query
     /// fragments and output accumulators in registers): plain bidirectional attention over f32 or f16 K/V (an optional
     /// additive mask, batched or cross form, packed sequences in spans, DeBERTa's disentangled bias) with padded head sizes up to 128,
@@ -822,7 +908,8 @@ public sealed partial class GraphLowerer
     /// <summary>
     /// True when the matrix kernels run on 8x8 fragments (<see cref="DeviceFeatures.MatrixF16Small"/> without
     /// <see cref="DeviceFeatures.MatrixF16"/>: Metal): the kernels with such a form (<c>fa</c> FA_FRAG8, <c>conv_cm</c> CONV_FRAG8,
-    /// <c>moe_gemm_cm</c> MOE_FRAG8 on 32-row tiles, <c>gemm_sg</c>) take it; <c>fe</c> and <c>gemm_cm2</c> are not used.
+    /// <c>moe_gemm_cm</c> MOE_FRAG8 on 32-row tiles, <c>gemm_sg</c>) take it; <c>fe</c> and <c>gemm_cm2</c> are not used, and causal
+    /// prompt rows run <c>fm</c> (see <see cref="Frag8Flash"/>).
     /// </summary>
     private bool SmallFragments => !_opt.Has(DeviceFeatures.MatrixF16) && _opt.Has(DeviceFeatures.MatrixF16Small);
 
@@ -1411,6 +1498,13 @@ public sealed partial class GraphLowerer
         {
             // The kernel of the flash variant (see LowerAttention), so a prompt's rows sum alike in mixed and prompt-only steps.
             return (decodeVariant, SkipWithoutLongRuns(NativeFlashVariant(plan, when, MixedFlashMinRunRows, DiagnosticSwitches.NativeAttentionHeadGroups ?? plan.Runs is not null), q, runs));
+        }
+
+        if (Frag8Flash(plan))
+        {
+            // The kernel of the flash variant, as above.
+            var mix = new Dictionary<string, string>(plan.Macros) { ["MIX_RUN"] = flashMacros["MIX_RUN"] };
+            return (decodeVariant, SkipWithoutLongRuns(Frag8FlashVariant(plan, when, mix), q, runs));
         }
 
         if (causal && WorkgroupMatrixFlash(plan))
