@@ -968,6 +968,9 @@ internal static class DiagnosticSwitches
     /// <summary>True when decode attention may split the keys over several workgroups.</summary>
     public static bool AttentionSplit { get; } = IsNotZero("SHARPLIGHT_ATTN_SPLIT");
 
+    /// <summary>Whether few-row bidirectional / cross attention splits its keys like decode attention (<c>SHARPLIGHT_ATTN_SPLIT_FULL=0</c> disables; #939).</summary>
+    public static bool AttentionSplitFull { get; } = IsNotZero("SHARPLIGHT_ATTN_SPLIT_FULL");
+
     /// <summary>True when decode attention may use the GQA-grouped split-K kernel.</summary>
     public static bool AttentionDecode { get; } = IsNotZero("SHARPLIGHT_ATTN_DECODE");
 
@@ -1111,6 +1114,12 @@ internal static class DiagnosticSwitches
 
     /// <summary>Whether prefill batches run the causal conv1d token-parallel (<c>SHARPLIGHT_CONV1D_PARALLEL=0</c> disables).</summary>
     public static bool Conv1dParallel { get; } = IsNotZero("SHARPLIGHT_CONV1D_PARALLEL");
+
+    /// <summary>
+    /// Fewest output rows from which a dense Conv1d runs as an im2col copy and the GEMMs (#939; <c>SHARPLIGHT_CONV1D_GEMM_MIN_ROWS</c>,
+    /// 0 = never, unset = the lowering's default).
+    /// </summary>
+    public static long? Conv1dGemmMinRows { get; } = Read("SHARPLIGHT_CONV1D_GEMM_MIN_ROWS") is { } v ? long.Parse(v, CultureInfo.InvariantCulture) : null;
 
     /// <summary>Tokens per thread of the token-parallel causal conv1d.</summary>
     public static int Conv1dTokens { get; } = int.Parse(Read("SHARPLIGHT_CONV1D_TOKENS") ?? "8", CultureInfo.CurrentCulture);

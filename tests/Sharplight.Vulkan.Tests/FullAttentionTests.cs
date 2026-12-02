@@ -135,6 +135,28 @@ public sealed class FullAttentionTests
     /// mask 1 = one bias per key row (every third key masked), 2 = a per-query [rows, keys] mask (batch 1); <paramref name="positionBiasRange"/> &gt; 0 adds a
     /// relative position bias over the distances ±range (self-attention, batch 1).
     /// </summary>
+    /// <summary>
+    /// Cross attention of a few query rows over many source rows (a speech decoder's step against Whisper's 1500 encoder rows) splits the
+    /// keys over several workgroups and combines them (#939); more rows take the flash kernels. Every row count in one compiled graph.
+    /// </summary>
+    [Theory]
+    [InlineData(1500, 20, 64, false)]
+    [InlineData(37, 4, 64, false)]
+    [InlineData(1500, 8, 64, true)]
+    public void CrossAttentionOfFewRows(int keys, int heads, int d, bool reduced)
+    {
+        var tg = new TG();
+        var q = tg.InF("q", TG.T, heads, d);
+        var k = tg.InF("k", Dim.Of(keys), heads, d);
+        var v = tg.InF("v", Dim.Of(keys), heads, d);
+        tg.B.Output("o", tg.B.Emit1("Attention", [q, k, v], Attributes.From(("scale", 1f / MathF.Sqrt(d)), ("causal", false))));
+        var kv = new[] { (k, (Array)Rnd.F((long)keys * heads * d, 7, 2f)), (v, (Array)Rnd.F((long)keys * heads * d, 8, 1f)) };
+        var steps = new[] { 1, 3, 4, 5, 9 }.Select((t, i) => new Step(t, 0, [(q, Rnd.F((long)t * heads * d, 20 + i, 2f)), .. kv])).ToList();
+        double tol = reduced ? 2e-2 : 5e-6;
+        Diff.Check("Attention.cross", tg.B.Build(), steps, atol: tol, rtol: tol, maxTokens: 16, allowReducedPrecision: reduced,
+            what: $"keys={keys} H={heads} D={d} reduced={reduced}");
+    }
+
     private static (ComputeGraph Graph, Step Step) Graph(int batch, int rows, int keys, int heads, int d, int mask, int seed, float magnitude,
         float? kMagnitude = null, float vMagnitude = 1f, long window = 0, int positionBiasRange = 0)
     {
