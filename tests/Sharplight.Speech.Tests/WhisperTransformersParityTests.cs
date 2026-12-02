@@ -134,6 +134,23 @@ public sealed class WhisperTransformersParityTests
         }
     }
 
+    /// <summary>
+    /// distil-small.en's generation_config.json carries whisper-small's alignment heads (layers 6-11) for its 4-layer decoder (#953): the model
+    /// loads, ignores them and aligns words with the default heads (second half of the layers).
+    /// </summary>
+    [Fact]
+    public async Task OutOfRangeAlignmentHeadsFallBackToTheDefaultHeads()
+    {
+        using var model = Load("distil-small.en", "cpu");
+        Assert.True(model.Description.TryGetComponent(ModelComponentRoles.Decoder, out var decoder) && decoder.Graphs.Contains(WellKnown.AlignGraph));
+        using var recognizer = (ISpeechRecognizer)new EncoderDecoderSpeechRecognizerFactory().Create(model);
+        var result = await recognizer.TranscribeAsync(WavFile.Read(SpeechEnvironment.Jfk), new SpeechRecognitionOptions { Timestamps = TimestampGranularity.Word });
+        var words = result.Segments.SelectMany(s => s.Words).ToArray();
+        Assert.NotEmpty(words);
+        Assert.Contains(words, w => w.Text.Contains("country", StringComparison.OrdinalIgnoreCase));
+        Assert.All(words, w => Assert.True(w.Start <= w.End && w.End <= TimeSpan.FromSeconds(11.1), $"{w.Text}: {w.Start}-{w.End}"));
+    }
+
     /// <summary>Multilingual models detect English and then decode as transformers does without a language.</summary>
     [Theory]
     [InlineData("whisper-tiny", "cpu")]
