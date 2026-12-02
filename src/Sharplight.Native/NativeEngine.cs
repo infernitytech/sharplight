@@ -3,6 +3,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Sharplight.Hosting;
 using Sharplight.Hosting.Fit;
+using Sharplight.Llm.Serving.Chat;
 using Sharplight.Llm.Serving.Hosting;
 using Sharplight.Runtime;
 using Sharplight.Storage;
@@ -327,6 +328,37 @@ internal sealed class NativeEngine : IDisposable
                 model.Registered = false;
                 _deviceUse.Exit(closeDevices: true);
             }
+        }
+    }
+
+    /// <summary>
+    /// Runs <paramref name="body"/> with the chat layer of a loaded model, holding a lease on it (an unload waits for the lease up to its
+    /// drain time). A model that is not loaded is an error: loading is the host's decision.
+    /// </summary>
+    public T OnChat<T>(NativeModel model, CancellationToken cancellationToken, Func<ModelService, CancellationToken, T> body)
+    {
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _closing.Token);
+        linked.Token.ThrowIfCancellationRequested();
+        ModelLease lease;
+        lock (model.Gate)
+        {
+            var state = model.Registered ? Manager.Host.Get(model.Name)?.State : null;
+            if (state != ModelState.Loaded)
+            {
+                throw new NativeApiException(NativeStatus.InvalidState,
+                    $"The model is not loaded ({(state ?? ModelState.Unloaded).ToString().ToLowerInvariant()}); load it with sharplight_model_load() first.");
+            }
+
+            // Loaded and pinned: the lease is granted at once.
+            lease = Manager.Host.AcquireAsync(model.Name, ModelKind.Chat, linked.Token).GetAwaiter().GetResult();
+        }
+
+        using (lease)
+        {
+            var service = lease.Model is IChatModel chat
+                ? chat.Service
+                : throw new NativeApiException(NativeStatus.ModelUnsupported, "The model is not a chat model.");
+            return body(service, linked.Token);
         }
     }
 
