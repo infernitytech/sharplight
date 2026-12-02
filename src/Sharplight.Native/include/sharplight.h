@@ -202,10 +202,13 @@ typedef struct sharplight_model_options {
     int32_t batch_tokens;   /* prompt tokens per step; 0 = automatic */
     int32_t cpu_offload;    /* 1 = layers that do not fit the device run on the CPU */
     uint32_t reserved;      /* 0 */
+    /* What the model does: NULL or "chat" = a chat model (sharplight_model_chat); "speech-recognition" = a speech recognizer
+       (Whisper, Parakeet, Canary, ... GGUF; sharplight_transcription_live_start). Since 0.6; an older library refuses it. */
+    const char *task;
 } sharplight_model_options;
 
 #define SHARPLIGHT_MODEL_OPTIONS_INIT \
-    { (uint32_t)sizeof(sharplight_model_options), 0, NULL, NULL, NULL, NULL, 0, 0, 0, 0, 0 }
+    { (uint32_t)sizeof(sharplight_model_options), 0, NULL, NULL, NULL, NULL, 0, 0, 0, 0, 0, NULL }
 
 typedef int32_t sharplight_fit_verdict;
 enum {
@@ -498,6 +501,93 @@ SHARPLIGHT_API sharplight_status SHARPLIGHT_CALL sharplight_model_chat(sharpligh
  */
 SHARPLIGHT_API sharplight_status SHARPLIGHT_CALL sharplight_model_warm_up(sharplight_model *model, const sharplight_chat_request *prefix,
                                                                           sharplight_chat_result **result, char **error);
+
+/* ---- Live transcription (docs/c-api.md, "Live transcription") ------------------------------------------------------------- */
+
+/* A live transcription: audio pushed as it arrives, text coming back while it runs. Opaque. */
+typedef struct sharplight_live_transcription sharplight_live_transcription;
+
+typedef int32_t sharplight_transcript_kind;
+enum {
+    SHARPLIGHT_TRANSCRIPT_PARTIAL = 0, /* the whole unconfirmed text after the last final text; replaces the previous partial text */
+    SHARPLIGHT_TRANSCRIPT_FINAL = 1    /* newly confirmed text; it never changes, the next final text follows it */
+};
+
+/*
+ * One update; valid during the callback only. The transcript so far is the concatenation of every final text followed by the latest
+ * partial text. Texts keep the leading space that separates them from what precedes them (the first final text starts without it).
+ */
+typedef struct sharplight_transcript_update {
+    uint32_t struct_size;
+    sharplight_transcript_kind kind;
+    double start_ms;    /* start of the text, from the first pushed sample */
+    double end_ms;      /* end of the text */
+    double received_ms; /* the audio received when the update was made (its latency is received_ms - end_ms) */
+    const char *text;   /* may be "" (a partial text when nothing is unconfirmed) */
+    const char *language; /* ISO 639-1, given or detected; NULL when unknown */
+} sharplight_transcript_update;
+
+/*
+ * Receives the updates of a live transcription. Called on an engine thread, one call at a time and in order, from the start until
+ * sharplight_transcription_live_finish() returns, never after. Return quickly: the transcription waits for it. It may call
+ * sharplight_cancellation_cancel() and the functions callbacks may call (see the top of this header), not sharplight_transcription_live_push().
+ */
+typedef void(SHARPLIGHT_CALL *sharplight_transcript_callback)(void *user_data, const sharplight_transcript_update *update);
+
+/* Flags of sharplight_live_transcription_options. */
+enum {
+    SHARPLIGHT_LIVE_NO_PARTIALS = 1u, /* only final updates */
+    SHARPLIGHT_LIVE_TRANSLATE = 2u    /* translate into English (models that can, e.g. Whisper) */
+};
+
+/* Options of sharplight_transcription_live_start(). Initialize with SHARPLIGHT_LIVE_TRANSCRIPTION_OPTIONS_INIT; 0 / NULL = the default. */
+typedef struct sharplight_live_transcription_options {
+    uint32_t struct_size; /* sizeof(sharplight_live_transcription_options) */
+    uint32_t flags;       /* SHARPLIGHT_LIVE_* */
+    const char *language; /* ISO 639-1, e.g. "en"; NULL = detected */
+    const char *prompt;   /* words or spelling to prefer (models with prompts, e.g. Whisper); NULL = none */
+    /* How much new audio triggers the next update, 100..30000; 0 = 1000. Models without a streaming form decode the unconfirmed audio
+       again for each update, so shorter intervals cost more compute. */
+    uint32_t update_interval_ms;
+    /* The longest unconfirmed audio decoded at once, 1000..600000; 0 = 24000 (below Whisper's 30 s window). Beyond it, everything but
+       the last segment is confirmed as it stands. */
+    uint32_t max_pending_audio_ms;
+    int32_t agreement_passes; /* consecutive decodes that must agree on a word to confirm it, 1..10; 0 = 2 */
+    uint32_t reserved;        /* 0 */
+    sharplight_cancellation *cancellation; /* NULL = not cancellable */
+    sharplight_transcript_callback on_update; /* required */
+    void *user_data;                          /* passed to on_update */
+} sharplight_live_transcription_options;
+
+#define SHARPLIGHT_LIVE_TRANSCRIPTION_OPTIONS_INIT \
+    { (uint32_t)sizeof(sharplight_live_transcription_options), 0, NULL, NULL, 0, 0, 0, 0, NULL, NULL, NULL }
+
+/*
+ * Starts a live transcription on a loaded speech recognition model (created with task "speech-recognition"; SHARPLIGHT_ERROR_INVALID_STATE
+ * when it is not loaded, SHARPLIGHT_ERROR_MODEL_UNSUPPORTED for another kind of model). A model runs one live transcription at a time:
+ * another start fails with SHARPLIGHT_ERROR_INVALID_STATE until the first is finished. Holds the model (an unload gives it its drain time,
+ * then stops it). Every successful start needs a sharplight_transcription_live_finish().
+ */
+SHARPLIGHT_API sharplight_status SHARPLIGHT_CALL sharplight_transcription_live_start(sharplight_model *model,
+                                                                                    const sharplight_live_transcription_options *options,
+                                                                                    sharplight_live_transcription **live, char **error);
+
+/*
+ * Pushes audio: `frames` frames of `channels` interleaved float samples (-1..1) at `sample_rate` Hz (copied; any rate and channel count,
+ * also changing between pushes; converted to the model's). Returns at once: the audio is transcribed on the engine's threads. Push from one
+ * thread, or keep the order yourself. Once the transcription has failed or was cancelled, returns its error.
+ */
+SHARPLIGHT_API sharplight_status SHARPLIGHT_CALL sharplight_transcription_live_push(sharplight_live_transcription *live, const float *samples,
+                                                                                   size_t frames, uint32_t sample_rate, uint32_t channels,
+                                                                                   char **error);
+
+/*
+ * Ends the input, waits until the rest is transcribed (its last updates are final ones) and releases the live transcription, also when
+ * it fails: the handle is stale afterwards. Returns the transcription's error: SHARPLIGHT_ERROR_CANCELLED when it was cancelled,
+ * SHARPLIGHT_ERROR_INVALID_STATE when the model was unloaded meanwhile. NULL is allowed. Destroying the engine stops and releases its
+ * live transcriptions (their handles become stale).
+ */
+SHARPLIGHT_API sharplight_status SHARPLIGHT_CALL sharplight_transcription_live_finish(sharplight_live_transcription *live, char **error);
 
 #ifdef __cplusplus
 }

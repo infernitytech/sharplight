@@ -6,6 +6,7 @@ using Sharplight.Hosting.Fit;
 using Sharplight.Llm.Serving.Chat;
 using Sharplight.Llm.Serving.Hosting;
 using Sharplight.Runtime;
+using Sharplight.Speech;
 using Sharplight.Storage;
 
 namespace Sharplight.Native;
@@ -28,6 +29,8 @@ internal sealed class NativeEngine : IDisposable
     private readonly ConcurrentDictionary<string, ProgressSink> _progress = new(StringComparer.Ordinal);
     /// <summary>The handles of the engine's models.</summary>
     private readonly ConcurrentDictionary<nint, bool> _models = new();
+    /// <summary>The handles of the engine's live transcriptions (#959).</summary>
+    private readonly ConcurrentDictionary<nint, bool> _live = new();
     /// <summary>Cancels every load and preparation when the engine is destroyed.</summary>
     private readonly CancellationTokenSource _closing = new();
     private readonly DeviceUse _deviceUse;
@@ -333,6 +336,13 @@ internal sealed class NativeEngine : IDisposable
                 model.LastDevice = device;
             }
 
+            // A live transcription does not end by itself: it gets the drain time, then it is stopped (its lease would hold the unload up).
+            if (Volatile.Read(ref model.Live) is { } live)
+            {
+                live.WaitForEnd(drain);
+                live.Abort(new NativeApiException(NativeStatus.InvalidState, "The model was unloaded during the live transcription."));
+            }
+
             try
             {
                 Manager.RemoveAsync(model.Name, drain, force: true).GetAwaiter().GetResult();
@@ -375,6 +385,64 @@ internal sealed class NativeEngine : IDisposable
             return body(service, linked.Token);
         }
     }
+
+    /// <summary>
+    /// Starts a live transcription on a loaded speech recognition model (#959), holding a lease on it until the run ends. A model that is not loaded, is no speech
+    /// recognition model or runs a live transcription already is an error.
+    /// </summary>
+    public unsafe NativeLiveTranscription StartLive(NativeModel model, SpeechRecognitionOptions options, CancellationToken cancellationToken,
+        delegate* unmanaged[Cdecl]<void*, NativeTranscriptUpdate*, void> callback, void* userData)
+    {
+        var stop = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _closing.Token);
+        ModelLease lease;
+        try
+        {
+            stop.Token.ThrowIfCancellationRequested();
+            lock (model.Gate)
+            {
+                var state = model.Registered ? Manager.Host.Get(model.Name)?.State : null;
+                if (state != ModelState.Loaded)
+                {
+                    throw new NativeApiException(NativeStatus.InvalidState,
+                        $"The model is not loaded ({(state ?? ModelState.Unloaded).ToString().ToLowerInvariant()}); load it with sharplight_model_load() first.");
+                }
+
+                if (model.Options.Kind != ModelKind.Task)
+                {
+                    throw new NativeApiException(NativeStatus.ModelUnsupported,
+                        "The model is not a speech recognition model; create it with task \"speech-recognition\" (sharplight_model_options.task).");
+                }
+
+                lease = Manager.Host.AcquireAsync(model.Name, ModelKind.Task, stop.Token).GetAwaiter().GetResult();
+            }
+        }
+        catch
+        {
+            stop.Dispose();
+            throw;
+        }
+
+        ISpeechRecognizer recognizer;
+        try
+        {
+            recognizer = (lease.Model as Hosting.Loaders.ITaskClientModel)?.FindClient<ISpeechRecognizer>()
+                ?? throw new NativeApiException(NativeStatus.ModelUnsupported, "The model is not a speech recognition model.");
+        }
+        catch
+        {
+            lease.Dispose();
+            stop.Dispose();
+            throw;
+        }
+
+        return NativeLiveTranscription.Start(model, lease, recognizer, options, stop, cancellationToken, callback, userData);
+    }
+
+    /// <summary>Remembers a live transcription handle, which the engine's disposal ends.</summary>
+    public void TrackLive(nint live) => _live[live] = true;
+
+    /// <summary>Forgets a finished live transcription handle.</summary>
+    public void ForgetLive(nint live) => _live.TryRemove(live, out _);
 
     /// <summary>The model's state, from the host while it is registered.</summary>
     public (ModelState State, ModelInfo? Info, string? Error, string? Device) Describe(NativeModel model)
@@ -432,6 +500,20 @@ internal sealed class NativeEngine : IDisposable
     /// <summary>Destroys the models, unloads everything, closes the devices and ends the callbacks.</summary>
     public void Dispose()
     {
+        // The live transcriptions first: they hold leases on the models (cancelled by BeginClose already).
+        foreach (var handle in _live.Keys)
+        {
+            try
+            {
+                NativeHandles.LiveTranscriptions.Remove(handle)
+                    .Abort(new NativeApiException(NativeStatus.InvalidState, "The engine was destroyed during the live transcription."));
+            }
+            catch (NativeApiException)
+            {
+                // Finished meanwhile.
+            }
+        }
+
         foreach (var handle in _models.Keys)
         {
             try

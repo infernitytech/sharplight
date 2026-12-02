@@ -17,4 +17,5 @@ internal unsafe struct NativeModelOptions
     public int BatchTokens;
     public int CpuOffload;
     public uint Reserved;
+    public byte* Task;
 }

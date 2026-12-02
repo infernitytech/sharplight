@@ -11,6 +11,7 @@ tokenization and Unicode normalization give the same results as with ICU, docs/n
 | 2 (#663) | plan-fit, load with progress and cancel, prepare, state, unload | done |
 | 3 (#664) | chat requests, usage, warm-up, request cancel, streaming | done |
 | 4 (#665) | distribution: release archives and the `Sharplight.Native` NuGet package per runtime, CI on each runtime, samples | done |
+| 5 (#959) | speech recognition models (`task`), live transcription: push audio, partial / final text by callback | done |
 
 ## Build and files
 
@@ -243,6 +244,7 @@ A model is created from `sharplight_model_options` and loaded and unloaded expli
 | `batch_tokens` | automatic | prompt tokens per step |
 | `cpu_offload` | 0 | 1 = layers that do not fit run on the CPU |
 | `projector` | found next to the model | vision projector (mmproj) |
+| `task` | `chat` | `speech-recognition`: a speech recognizer ("Live transcription"); another name is `INVALID_ARGUMENT` |
 
 The engine keeps 1 GiB of every device free for other applications (the reserve) and plans against the memory that is **free now**,
 not the installed memory (`FitMemoryMode.Available`, #642).
@@ -482,6 +484,52 @@ the engine's message.
 
 Measured by the smoke test (Qwen3-0.6B Q8_0 on the CPU, Ryzen 9 9950X): the warm-up prefills 98 tokens in 60 ms, a second one finds 97 of
 them cached (17 ms); the following chat request (115 prompt tokens) takes 98 from the cache and prefills in 34 ms.
+
+## Live transcription
+
+A speech recognition model (Whisper, Parakeet, Canary, Moonshine, ... as GGUF: transcribe.cpp's and whisper.cpp's files; or `.slm`) is a
+model created with `task = "speech-recognition"` and loaded like any other (`context_length`, `slots`, `kv_type` and `kv_tokens` do not
+apply). It answers no chat request (`MODEL_UNSUPPORTED`), and a chat model starts no live transcription.
+
+```c
+sharplight_live_transcription_options options = SHARPLIGHT_LIVE_TRANSCRIPTION_OPTIONS_INIT;
+options.on_update = on_update;  /* (user_data, const sharplight_transcript_update *) */
+options.language = "en";        /* NULL = detected */
+sharplight_live_transcription *live;
+sharplight_transcription_live_start(model, &options, &live, &error);
+while (microphone_running)      /* any rate and channel count, interleaved floats */
+    sharplight_transcription_live_push(live, samples, frames, 48000, 2, &error);
+sharplight_transcription_live_finish(live, &error); /* the rest is transcribed, then the handle is released */
+```
+
+- **Updates**: `kind` `SHARPLIGHT_TRANSCRIPT_FINAL` is newly confirmed text, appended to the earlier final texts and never changed;
+  `SHARPLIGHT_TRANSCRIPT_PARTIAL` is the whole unconfirmed text after the last final text and replaces the previous partial text (it may be
+  ""). The transcript so far is the final texts followed by the latest partial text; texts carry the space that separates them from what
+  precedes them. `start_ms` / `end_ms` are the text's times from the first pushed sample, `received_ms` the audio received when the update
+  was made (the latency is `received_ms - end_ms`), `language` the given or detected language. `SHARPLIGHT_LIVE_NO_PARTIALS` sends final
+  texts only.
+- **How**: the same `ISpeechRecognizer.TranscribeLiveAsync` as .NET and the HTTP WebSocket (docs/model-support.md section 13 "Live
+  transcription"): streaming models (Kyutai STT) step through the audio; every other recognizer decodes the unconfirmed audio again every
+  `update_interval_ms` (default 1000) of new audio and confirms the words `agreement_passes` (default 2) consecutive decodes agree on;
+  `max_pending_audio_ms` (default 24000) bounds the unconfirmed audio. Shorter intervals give earlier text and cost more compute.
+- **Push** copies the samples and returns at once (microseconds; the audio is converted to the model's rate and decoded on the engine's
+  threads). The rate and channel count may change between pushes. Pushes from several threads are accepted, but their order is then
+  theirs. Once the transcription failed, was cancelled or its model unloaded, push returns that error.
+- **Callbacks** come on an engine thread, one at a time and in order, from the start until `sharplight_transcription_live_finish`
+  returns, never after. The transcription waits for the callback: return quickly (copy the text, hand it to your UI thread). It may call
+  `sharplight_cancellation_cancel`; a push from it is refused (`INVALID_STATE`).
+- **Finish** ends the input, waits until the rest is transcribed (the last updates are final ones) and releases the handle, also when the
+  transcription failed. Every successful start needs one. It returns the transcription's error: `CANCELLED` after the options'
+  `cancellation` was cancelled (no update comes after the cancel returned), `INVALID_STATE` when the model was unloaded meanwhile, a
+  decoding error as for chat requests.
+- **One at a time per model**: a second start on the same model fails with `INVALID_STATE` until the first is finished (the HTTP server
+  queues such connections instead). Load the model twice (two handles) for two concurrent streams.
+- **Unload / destroy**: `sharplight_model_unload` gives a running live transcription its `drain_ms`, then stops it (its push and finish
+  return `INVALID_STATE`). Destroying the engine stops and releases its live transcriptions; their handles become stale.
+
+Measured by the smoke test on the Mac mini (M6, CPU): canary-180m-flash Q8_0 on jfk.wav (11 s) pushed in real time in 100 ms pieces gives
+its first final text ("And so") 2 s into the recording, 8 of 10 final texts while the audio still runs and the last 120 ms after the
+finish; the transcript has the whole-file transcription's words (one comma less). Pushes took at most 2 ms.
 
 ## Adding to the API
 
