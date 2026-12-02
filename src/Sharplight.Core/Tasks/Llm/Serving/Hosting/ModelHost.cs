@@ -63,6 +63,8 @@ public sealed class ModelHost : IDisposable
     private bool _disposed;
     /// <summary>Instances taken over by <see cref="BeginUnload"/> whose disposal has not finished; <see cref="Dispose"/> waits for them (under <see cref="_gate"/>).</summary>
     private int _unloadsInFlight;
+    /// <summary>The losses that need a process restart (<see cref="RestartRequired"/>), one per device id, in the order they were reported (under <see cref="_gate"/>).</summary>
+    private readonly List<DeviceLostException> _restartRequired = [];
 
     /// <summary>Creates an empty host.</summary>
     public ModelHost(ModelHostOptions? options = null)
@@ -96,6 +98,87 @@ public sealed class ModelHost : IDisposable
 
     /// <summary>The host's policy.</summary>
     public ModelHostOptions Options => _opt;
+
+    /// <summary>
+    /// The first device loss after which the driver refuses the device for the rest of the process
+    /// (<see cref="DeviceLostException.RequiresRestart"/>, #744), or null. Once set it stays set: the models of that device fail every request
+    /// until the process is restarted, so health checks report it (a supervisor or orchestrator should restart the process). Set by a load
+    /// or a device loss failing with such an exception, or by the owner of the devices (<see cref="ReportRestartRequired"/>).
+    /// </summary>
+    public DeviceLostException? RestartRequired
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _restartRequired.Count > 0 ? _restartRequired[0] : null;
+            }
+        }
+    }
+
+    /// <summary>Every device loss that needs a process restart (<see cref="RestartRequired"/>), one per device, in the order they were reported.</summary>
+    public IReadOnlyList<DeviceLostException> RestartRequiredLosses
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return [.. _restartRequired];
+            }
+        }
+    }
+
+    /// <summary>
+    /// Records a device loss that needs a process restart (<see cref="RestartRequired"/>), e.g. found by the owner of the devices when it reopens
+    /// a lost device. The first report of a device logs it and calls <see cref="ModelHostOptions.RestartRequired"/> (outside the host's locks);
+    /// later reports of the same device are ignored.
+    /// </summary>
+    /// <param name="loss">The loss; its <see cref="DeviceLostException.RequiresRestart"/> need not be set (the caller decides).</param>
+    /// <returns>True when the device was not reported before.</returns>
+    public bool ReportRestartRequired(DeviceLostException loss)
+    {
+        ArgumentNullException.ThrowIfNull(loss);
+        string device = RestartDeviceKey(loss);
+        lock (_gate)
+        {
+            if (_restartRequired.Any(known => RestartDeviceKey(known) == device))
+            {
+                return false;
+            }
+
+            _restartRequired.Add(loss);
+        }
+
+        _opt.Log?.Invoke($"Device {device} cannot be used again by this process ({loss.Details}); restart the process.");
+        try
+        {
+            _opt.RestartRequired?.Invoke(loss);
+        }
+        catch (Exception ex)
+        {
+            _opt.Log?.Invoke("RestartRequired handler failed: " + ex.Message);
+        }
+
+        RaiseChanged();
+        return true;
+    }
+
+    /// <summary>The id of a lost device (<c>provider:index</c>, else its name), which <see cref="ReportRestartRequired"/> keeps one loss per.</summary>
+    /// <param name="loss">The loss.</param>
+    public static string RestartDeviceKey(DeviceLostException loss)
+    {
+        ArgumentNullException.ThrowIfNull(loss);
+        return loss.Info is { } info ? $"{info.Provider}:{info.Index}" : loss.Device;
+    }
+
+    /// <summary>Reports <paramref name="error"/> when it is (or wraps) a loss that needs a process restart.</summary>
+    private void ReportIfRestartRequired(Exception? error)
+    {
+        if (DeviceLostException.Find(error) is { RequiresRestart: true } loss)
+        {
+            ReportRestartRequired(loss);
+        }
+    }
 
     /// <summary>
     /// Raised after a model was registered or removed, changed its state, or gained or lost a lease. Raised on a thread-pool thread
@@ -427,6 +510,8 @@ public sealed class ModelHost : IDisposable
         {
             _opt.Log?.Invoke("DeviceLost handler failed: " + ex.Message);
         }
+
+        ReportIfRestartRequired(lost);
     }
 
     /// <summary>Registers <paramref name="name"/> through <see cref="ModelHostOptions.Resolve"/>; null when it cannot be resolved.</summary>
@@ -666,6 +751,10 @@ public sealed class ModelHost : IDisposable
             SetState(e, canceled ? ModelState.Unloaded : ModelState.Failed);
         }
         _opt.Log?.Invoke(canceled ? $"Model '{e.Reg.Name}': the load was cancelled." : $"Model '{e.Reg.Name}' failed to load: {ex.Message}");
+        if (!canceled)
+        {
+            ReportIfRestartRequired(ex);
+        }
     }
 
     /// <summary>Makes room for <paramref name="p"/> (evicting idle models); returns the primary-device limit when the model must be loaded partly offloaded.</summary>

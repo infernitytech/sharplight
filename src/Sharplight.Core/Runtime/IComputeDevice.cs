@@ -78,6 +78,13 @@ public interface IComputeDevice : IDisposable
     /// </summary>
     public int SharedSegmentIoCopies => 0;
 
+    /// <summary>
+    /// The largest weight tensor in bytes the device holds in one buffer (Vulkan without sparse binding: one allocation of at most
+    /// <c>maxMemoryAllocationSize</c> or <see cref="DeviceMemoryLimits.MaxAllocation"/>, as on phones). <see cref="CompiledModel"/> splits
+    /// larger <c>MatMul</c> and <c>Gather</c> weights into row ranges that fit (#747). <see cref="long.MaxValue"/> (the default): no limit.
+    /// </summary>
+    public long LargestWeightBuffer => long.MaxValue;
+
     /// <summary>Whether the device can execute the node; unsupported nodes go to the placement fallback.</summary>
     public OpSupport Supports(Node node);
     /// <summary>

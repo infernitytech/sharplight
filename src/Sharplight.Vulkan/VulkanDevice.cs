@@ -139,6 +139,14 @@ internal sealed unsafe class VulkanDevice : IComputeDevice
     public int SharedSegmentIoCopies => 2;
 
     /// <summary>
+    /// Without sparse binding a buffer is one allocation: weights above <see cref="MemoryAllocator.MaxAllocation"/> are split into row
+    /// ranges (#747). With it only the device's largest buffer bounds them.
+    /// </summary>
+    public long LargestWeightBuffer => SparseBinding ? Bytes(Phys.MaxBufferSize) : Bytes(Math.Min(Memory.MaxAllocation, Phys.MaxBufferSize));
+
+    private static long Bytes(ulong bytes) => bytes > long.MaxValue ? long.MaxValue : (long)bytes;
+
+    /// <summary>
     /// Live memory figures of the largest device-local heap: VK_EXT_memory_budget when the driver has it (accounts for other
     /// processes), else our own tally against the configured budget. <see cref="DeviceMemoryLimits.DeviceMemory"/> caps the total.
     /// </summary>
@@ -212,7 +220,8 @@ internal sealed unsafe class VulkanDevice : IComputeDevice
         QueueFamily = SelectComputeQueueFamily(inst.Api, phys);
         var computeFamily = QueueFamilyProperties(inst.Api, phys)[QueueFamily];
         Timestamps = computeFamily.timestampValidBits > 0;
-        SparseBinding = phys.SparseBinding && (computeFamily.queueFlags & VkQueueFlags.SparseBinding) != 0;
+        SparseBinding = phys.SparseBinding && (computeFamily.queueFlags & VkQueueFlags.SparseBinding) != 0
+            && !DeviceFeatures.DisabledByEnvironment.Contains(DeviceFeatures.SparseBinding) && !options.DisabledFeatures.Contains(DeviceFeatures.SparseBinding);
         TransferFamily = SelectTransferQueueFamily(inst.Api, phys);
         SharingFamilies = TransferFamily >= 0 ? [QueueFamily, (uint)TransferFamily] : [];
         var device = CreateLogicalDevice(inst.Api, out _budgetExt, out _pipelineStats, out bool hostImport);

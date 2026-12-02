@@ -145,7 +145,7 @@ public static class SharplightServerExtensions
         }
 
         /// <summary>
-        /// <c>GET /health</c> (status summary), <c>GET /health/live</c> (liveness: the process serves HTTP),
+        /// <c>GET /health</c> (status summary), <c>GET /health/live</c> (liveness: the process serves HTTP and needs no restart),
         /// <c>GET /health/ready</c> (readiness: not draining and a model resident, or with <c>?model=a,b</c> all named models resident; 503 otherwise, 404 for unknown names) and
         /// (if enabled) <c>GET /metrics</c>.
         /// </summary>
@@ -153,11 +153,7 @@ public static class SharplightServerExtensions
         {
             var ctx = routes.ServiceProvider.GetRequiredService<SharplightServerContext>();
             routes.MapGet("/health", http => WriteHealthAsync(ctx, http));
-            routes.MapGet("/health/live", http =>
-            {
-                http.Response.ContentType = "application/json";
-                return http.Response.WriteAsync("{\"status\":\"alive\"}");
-            });
+            routes.MapGet("/health/live", http => WriteLivenessAsync(ctx, http));
             routes.MapGet("/health/ready", http => WriteReadinessAsync(ctx, http));
             if (ctx.Options.Metrics)
             {
@@ -297,6 +293,31 @@ public static class SharplightServerExtensions
         return ok;
     }
 
+    /// <summary>
+    /// Liveness: 200 <c>alive</c>, or 503 <c>restart_required</c> once a device was lost in a way the driver does not recover from within the
+    /// process (<see cref="Llm.Serving.Hosting.ModelHost.RestartRequired"/>, #744), so that an orchestrator restarts the process.
+    /// </summary>
+    private static Task WriteLivenessAsync(SharplightServerContext ctx, HttpContext http)
+    {
+        http.Response.ContentType = "application/json";
+        if (ctx.Host.RestartRequired is not { } loss)
+        {
+            return http.Response.WriteAsync("{\"status\":\"alive\"}");
+        }
+
+        http.Response.StatusCode = 503;
+        var body = new JsonObject { ["status"] = "restart_required" };
+        AddRestartRequired(body, loss);
+        return http.Response.WriteAsync(body.ToJsonString());
+    }
+
+    /// <summary>Adds <c>device</c> and <c>error</c> of a loss that needs a restart to a health body.</summary>
+    private static void AddRestartRequired(JsonObject body, DeviceLostException loss)
+    {
+        body["device"] = Llm.Serving.Hosting.ModelHost.RestartDeviceKey(loss);
+        body["error"] = loss.Message;
+    }
+
     private static async Task WriteReadinessAsync(SharplightServerContext ctx, HttpContext http)
     {
         var chats = ctx.LoadedChatModels();
@@ -305,7 +326,8 @@ public static class SharplightServerExtensions
         var requested = http.Request.Query["model"].SelectMany(v => (v ?? "").Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
             .Distinct(StringComparer.Ordinal).ToList();
         var unknown = requested.Where(name => !models.Any(m => m.Name == name)).ToList();
-        string status = ReadinessStatus(draining, models, requested, unknown, ctx.Options.ReadyWhenModelsLoadable);
+        var restart = ctx.Host.RestartRequired;
+        string status = restart is not null ? "restart_required" : ReadinessStatus(draining, models, requested, unknown, ctx.Options.ReadyWhenModelsLoadable);
         http.Response.StatusCode = status switch { "ready" => 200, "unknown_model" => 404, _ => 503 };
         http.Response.ContentType = "application/json";
         var list = new JsonArray();
@@ -319,6 +341,11 @@ public static class SharplightServerExtensions
         }
 
         var body = new JsonObject { ["status"] = status, ["models"] = list };
+        if (restart is not null)
+        {
+            AddRestartRequired(body, restart);
+        }
+
         if (unknown.Count > 0)
         {
             body["unknown"] = new JsonArray([.. unknown.Select(n => (JsonNode)n)]);
@@ -364,7 +391,8 @@ public static class SharplightServerExtensions
         var defaultName = ctx.DefaultName();
         var defaultChat = chats.FirstOrDefault(c => c.Name == defaultName);
         var defaultMetrics = defaultChat.Instance?.Engine.GetMetrics();
-        http.Response.StatusCode = draining ? 503 : 200;
+        var restart = ctx.Host.RestartRequired;
+        http.Response.StatusCode = draining || restart is not null ? 503 : 200;
         http.Response.ContentType = "application/json";
         var models = new JsonArray();
         foreach (var i in ctx.ListModels())
@@ -375,14 +403,20 @@ public static class SharplightServerExtensions
             });
         }
 
-        await http.Response.WriteAsync(new JsonObject
+        var body = new JsonObject
         {
-            ["status"] = draining ? "draining" : "ok",
+            ["status"] = restart is not null ? "restart_required" : draining ? "draining" : "ok",
             ["model"] = defaultName,
             ["slots"] = defaultMetrics?.SlotCount ?? 0,
             ["active"] = chats.Sum(c => c.Instance.Engine.GetMetrics().ActiveSequences),
             ["queued"] = chats.Sum(c => c.Instance.Engine.GetMetrics().QueueDepth),
             ["models"] = models,
-        }.ToJsonString());
+        };
+        if (restart is not null)
+        {
+            AddRestartRequired(body, restart);
+        }
+
+        await http.Response.WriteAsync(body.ToJsonString());
     }
 }
