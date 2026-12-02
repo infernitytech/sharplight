@@ -183,6 +183,10 @@ internal sealed unsafe class MetalDevice : IComputeDevice
     /// </remarks>
     public bool StreamsWeights => true;
 
+    /// <inheritdoc />
+    /// <remarks>One: inputs and outputs are in shared storage, which the CPU writes and reads in place (no staging copy).</remarks>
+    public int SharedSegmentIoCopies => 1;
+
     /// <summary>The submission budget in ms (0 = unlimited).</summary>
     public double SubmissionBudgetMs => Code.SubmissionBudgetMs;
 
