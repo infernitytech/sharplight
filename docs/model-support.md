@@ -3490,7 +3490,8 @@ host, decoding latent frame by latent frame with the causal caches carried betwe
 | HunyuanVideo (13B, text-to-video) | diffusers folder (hunyuanvideo-community/HunyuanVideo); transformer-only GGUF (city96, any ggml type) / original-name safetensors with a HunyuanVideo folder as companion (`AuxiliaryRoles.TextEncoder` for the Llama and CLIP encoders, `AuxiliaryRoles.Vae`) | **supported** (LLaVA-Llama-3 states two layers before the last over the templated prompt, the template's 95 tokens cropped; CLIP-L pooled; guidance embedded (no classifier-free pass); flow Euler, shift 7; the causal 3-D VAE decoded in diffusers' temporal and spatial tiles; frames 1 + 4k, multiples of 16) | tiny pipeline; Q4_K_M below |
 | LTX-Video 0.9.5 and later (2B) | diffusers folder | **supported** (the timestep-conditioned decoder at decode timestep 0 (diffusers' default), residual upsamplers that halve the channels, static shift 1 without the terminal stretch) | tiny 0.9.5 pipeline; 0.9.5 below |
 | LTX-Video 13B (0.9.7 / 0.9.8, dev and distilled) as single files | transformer GGUF (QuantStack) or original-name safetensors, the stand-alone VAE file (`AuxiliaryRoles.Vae`), T5 from an LTX-Video diffusers folder (`AuxiliaryRoles.TextEncoder`) | **supported** (original names mapped as diffusers' single-file conversion; Lightricks' causal RoPE frame coordinates and masked T5, as diffusers' condition pipeline; distilled files (by name): the 8-step distilled schedule without guidance) | 0.9.8 distilled Q4_K_M below |
-| HunyuanVideo image-to-video, HunyuanVideo 1.5, LTX-Video 0.9.1 (noise-injecting decoder), LTX-Video image / video conditioning and the latent upsamplers, CogVideoX, Mochi | - | missing (LTX 0.9.1's decoder is rejected by name) | |
+| CogVideoX 2B, 5B (text-to-video) | diffusers folder (THUDM/CogVideoX-2b, -5b; the T5 tokenizer as a bare `spiece.model`) | **supported** (expert AdaLN over the 226 T5 rows and the 2×2 video patches, 2B sinusoidal 3-D positions, 5B 3-D RoPE; the causal VAE decoded in diffusers' batches of 2 latent frames; CogVideoX DDIM (default) and DPM-Solver on the SNR-shifted zero-terminal-SNR v-prediction schedule; multiples of 16, frames 1 + 4k) | tiny 2b / 5b pipelines; 2B and 5B below |
+| HunyuanVideo image-to-video, HunyuanVideo 1.5, LTX-Video 0.9.1 (noise-injecting decoder), LTX-Video image / video conditioning and the latent upsamplers, CogVideoX image-to-video and 1.5 (#765), Mochi (#764) | - | missing (LTX 0.9.1's decoder, CogVideoX 1.5 and image-to-video are rejected by name) | |
 
 Design notes:
 
@@ -3527,10 +3528,23 @@ Design notes:
   its frame-causal mid attention frame by frame, and the pipeline decodes in diffusers' temporal tiles (5 latent frames, 3 apart, blended
   over 4 frames) and spatial tiles (32 latent pixels, 24 apart, blended over 64 pixels; `VideoConfigKeys.DecodeTileFrames`,
   `DecodeSpatialTile`), so decoding memory does not grow with the video size.
+- CogVideoX (#19): `CogVideoXFolder` → `CogVideoXAdapter`. The transformer runs text and video rows as one sequence (text first,
+  226 rows, T5 without a mask), each block modulated by expert AdaLN (separate shift / scale / gate for the text rows), q / k per-head
+  LayerNorm; the 2B adds the sinusoidal 3-D position table to the patch embeddings, the 5B rotates the video rows by 3-D RoPE over the
+  crop region of its 90×60 base grid (both computed at build time for the requested size). The VAE decoder (`CogVideoXVaeGraphBuilder`)
+  is the streamed `vae_decode_first` / `vae_decode_next` pair over 2 + T mod 2 and then 2 latent frames per call
+  (`VideoConfigKeys.DecodeChunkFrames`; the group norms' statistics span the batch, as in diffusers), its spatial norms' scale / shift
+  maps are 1×1 convolutions of the batch's latents computed at latent resolution and resized by nearest neighbours. Those maps and the
+  causal convolutions' frame groups are ordered with `After`: unordered, every norm's full-size maps were computed up front (100 GB of
+  activations for the first 720×480 batch; 26 GB now). `CogVideoXSampler` (`cogvideox-ddim`, `cogvideox-dpm`) steps in the x̂₀ form on
+  float64 ᾱ with the SNR shift `ᾱ / (s + (1 − s) ᾱ)` (`NoiseSchedule.SnrShiftScale`, 3 for the 2B) before the zero-terminal-SNR rescale;
+  the generic DDIM's ε form is undefined at the zero-SNR first timestep. The releases ship the T5 tokenizer as `spiece.model` only:
+  `HfTokenizerTranslator` converts it as transformers' `T5Converter` does (unigram vocabulary plus 100 `<extra_id_*>` tokens).
 - Tokenizer fix: Hugging Face templates that start with the sequence (T5 / umT5 `$A </s>`) no longer add a BOS token when the
   tokenizer configuration names one.
 
-Verification (tools/make-tiny-wan.py, tools/make-wan-references.py, tools/make-tiny-hunyuan-video.py; tests `TinyWanTests`, `WanTests`,
+Verification (tools/make-tiny-wan.py, tools/make-wan-references.py, tools/make-tiny-hunyuan-video.py, tools/make-tiny-cogvideox.py,
+tools/make-cogvideox-references.py; tests `TinyWanTests`, `WanTests`, `TinyCogVideoXTests`, `CogVideoXTests`,
 `WanImageToVideoTests`, `TinyHunyuanVideoTests`, `HunyuanVideoTests` in
 `tests/Sharplight.ImageGeneration.Tests`):
 
@@ -3585,6 +3599,21 @@ Verification (tools/make-tiny-wan.py, tools/make-wan-references.py, tools/make-t
   VAE: 74–76 dB. At 768×512×121 frames: 2.4 s per step (one pass), decode 7 s, peak 12.3 GB, 34 s in all. diffusers' `LTXPipeline` runs T5
   without a mask and uses frame coordinates f · 8; the diffusers folders keep that behaviour (0.9.0 / 0.9.5 verification), single files follow
   Lightricks' inference.
+- Tiny random CogVideoX pipelines (`~/models/video/tiny-random-cogvideox/{2b,5b}`, tools/make-tiny-cogvideox.py, `TinyCogVideoXTests`):
+  tokenizer ids (spiece.model only), T5 states, transformer and the streamed VAE decode of 5 (3 + 2) and 4 (2 + 2) latent frames within
+  1e-4 relative RMS of diffusers, 4-step DDIM text-to-video with guidance 6 and a negative prompt above 40 dB in every frame, CPU and Vulkan.
+- CogVideoX-2B (fp16 files) against diffusers f32 on CUDA (TF32 off; tools/make-cogvideox-references.py, `CogVideoXTests`), 720×480,
+  49 frames, 20 DDIM steps, guidance 6, the same initial latents: token ids equal; T5 states 1.6e-5 (Vulkan) / 6.8e-3 (CUDA: its native
+  f16 prompt GEMM rounds T5-XXL's large activations; 2.0e-5 with `MatrixPrecision.Full`), transformer 1.5e-4 / 1.8e-4 relative RMS;
+  text-to-video worst frame 62.8 dB (Vulkan, 69.7 s) / 59.5 dB (CUDA, 64.4 s) on the RTX PRO 6000 (runs including the kernel compilation;
+  diffusers f32 took 7.3 s per step).
+- CogVideoX-5B (bf16 transformer, f32 VAE), same setup: transformer 1.1e-4 (Vulkan) / 1.1e-4 (CUDA) relative RMS, T5 as above;
+  text-to-video worst frame 42.3 dB, mean 46.9 (Vulkan, 145.8 s) / 29.2 dB, mean 32.9 (CUDA, 131.7 s; diffusers f32 19.7 s per step).
+  The CUDA gap is the trajectory's sensitivity, not a kernel: the providers' transformers agree within 1e-4 to 3.4e-4 at timesteps 999 /
+  500 / 50 for both contexts, the VAE decoders within 4e-8, `MatrixPrecision.Full` changes nothing (29.1 dB), and scaling the initial
+  noise by 1.001 moves Vulkan's own video by 29.6 dB (worst frame), as much as CUDA differs from Vulkan (29.1 dB).
+- Decoder memory: the first 720×480 batch (3 latent frames → 9 frames) holds 26 GB of activations, a 1-frame batch 8.4 GB (CUDA); the
+  2-frame batches decode 8 frames. Spatial tiling for 24 GB GPUs is #767.
 - Speed and memory on the 32 GB GPU (Vulkan, `sharplight-generate-video`, 832×480, 33 frames = 9 latent frames, 20 UniPC steps
   with guidance, each run a new process: the conditioning time includes loading and compiling the umT5 encoder from the kernel
   cache): Wan 2.1 1.3B (f32 transformer) 4.2 s per step (both guidance passes), decode 19 s, peak 16.3 GB; Wan 2.2 TI2V-5B (f32
