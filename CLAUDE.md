@@ -15,6 +15,26 @@ Branches: `main` is the unstable integration branch (`0.X-alpha`; its pushes pub
 prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` carries each stable line. The old
 `develop` branch was merged into `main` and retired (#47) — never target it.
 
+## Test policy (#1064)
+
+Machine time and GPU slots belong to new work, not to repeated runs. Complete suites run once a night per machine class
+(docs/nightly-tests.md), so a single issue runs only what its change can break.
+
+- **Start with `python3 tools/affected-tests.py`.** It reads the diff against origin/main (working tree included) and prints the build
+  of the affected test projects (never `Sharplight.slnx`, unless a `Directory.*` file changed), the suites with `-class` / `-method`
+  filters, the checks and a time estimate; `--run` runs them. Add the tests you wrote. Docs / CHANGELOG / comment-only changes need no tests.
+- **Worker:** build the affected projects; run the affected tests and the new ones. A whole suite only when a shared layer changed
+  (Core IR `Graph/`, `Runtime/`, `Tensors/`, the shader compiler and lowering in `Sharplight.Shaders`): then Core.Tests + Cpu.Tests whole
+  and the GPU smoke filter, never every provider suite. GPU suites only when GPU code changed, and only on that provider
+  (`SHARPLIGHT_TEST_PROVIDER`). In `complete_work`, list the commands you ran, the commit and the counts (passed / failed / skipped).
+- **Reviewer:** read the diff and the worker's verification. Build, and run only the new or changed tests
+  (`tools/affected-tests.py --head origin/issue-<n>` lists them). Run more only when the evidence is missing, doesn't match the
+  diff or looks wrong. Never repeat a full suite the worker reported green on the same commit.
+- **No follow-up issue just to re-run existing tests on another GPU or machine:** the nightly runs do that. File a hardware issue
+  only for work the nightly can't do: a new reference, a benchmark, or a model the nightly machine doesn't have.
+- Skipped tests are no evidence: a GPU case without a GPU, or a model case without its assets, skips. Say so instead of
+  reporting it green.
+
 ## Build and test
 
 - Requires the .NET 11 SDK (`net11.0`). On fedora-ws the SDK comes from dotnetup; non-interactive shells resolve
@@ -22,7 +42,8 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   `eval "$(~/.dotnetup/dotnetup env script --shell bash --dotnet --dotnetup)"` (or prepend
   `~/.local/share/dotnetup/dotnet` to PATH and set `DOTNET_ROOT` to it) before building. The eval itself exits
   nonzero (a harmless trailing `hash -d`), so don't chain it with `&&`.
-- Build: `dotnet build Sharplight.slnx -c Release`. Keep builds niced on shared machines (`nice -n 10`).
+- Build: the affected projects (`tools/affected-tests.py`, see "Test policy"); the whole solution is `dotnet build Sharplight.slnx -c Release`.
+  Keep builds niced on shared machines (`nice -n 10`).
   The solution builds without compiler warnings (#852, #919): Directory.Build.props makes those kinds errors (ambiguous / unresolved crefs:
   write the overload's signature or the `M:` form; nullable CS860x: `!` where non-null is known). xUnit analyzer warnings remain (#1031).
   The bench tools (`bench/BatchBench`, `bench/SpecBench`, ...) are not in the solution: build them on their own
