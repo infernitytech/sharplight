@@ -32,6 +32,10 @@ driver's text after the error line): the first failed tests with their first mes
 line of each kind of driver error ("[mvk-error] ...", "VK_ERROR_...") with the lines printed after it, and the test process's
 resident memory (peak, every 10 minutes with macOS's used swap, at the first failure and the first driver error; `ps`).
 
+Metal's "[mtl] fallback N, segment S: ... pipeline of KERNEL:ENTRY ..." lines (MetalDevice.Compile: a pipeline Metal would not build,
+the segment compiled again on the portable SIMT kernels, so every test still passes) are repeated as one ::warning (title
+"mtl-fallback NAME") with their count and the first lines, whatever the exit code (#893: gemm_sg's new tiles on the M1 VM).
+
 usage: xunit-run.py [--timeout MINUTES] NAME COMMAND [ARG ...]
 """
 
@@ -53,6 +57,8 @@ ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 LONG_RUNNING = re.compile(r"\[Long Running Test\]", re.IGNORECASE)
 TEARDOWN = re.compile(r"Device teardown after the last test: [0-9.]+ s")
 PIPELINES = re.compile(r"Vulkan pipelines: [1-9][0-9]* created in ")
+MTL_FALLBACK = re.compile(r"\[mtl\] fallback [0-9]+")
+MTL_FALLBACK_LINES = 8
 SUSPICIOUS = re.compile(r"exception|fatal|catastrophic|unhandled|abort|segmentation|crash|long running test|error", re.IGNORECASE)
 # Driver errors (MoltenVK logs "[mvk-error] VK_ERROR_X: message", the message's own lines follow) and the lines kept after them.
 DRIVER_ERROR = re.compile(r"\[mvk-error\]|VK_ERROR_[A-Z_]+")
@@ -260,6 +266,8 @@ def main(argv):
     long_running = collections.OrderedDict()
     teardown = None
     pipelines = None
+    fallbacks = []
+    fallback_count = 0
     in_failure = False
     process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True)
     trace = Trace()
@@ -290,6 +298,10 @@ def main(argv):
                 teardown = TEARDOWN.search(line).group(0)
             if PIPELINES.search(line):
                 pipelines = line.strip()
+            if MTL_FALLBACK.search(line):
+                fallback_count += 1
+                if len(fallbacks) < MTL_FALLBACK_LINES:
+                    fallbacks.append(line.strip()[:LINE_CHARS])
             if LONG_RUNNING.search(line):
                 # xUnit repeats the line every -longRunning seconds while the test runs: keep the latest elapsed time per test.
                 key = line.split("'")[1] if line.count("'") >= 2 else line
@@ -322,6 +334,9 @@ def main(argv):
         print(f"\n::notice title=device-teardown {name}::{escape(name + ': ' + teardown)}", flush=True)
     if pipelines is not None:
         print(f"\n::notice title=vulkan-pipelines {name}::{escape(name + ': ' + pipelines[:LINE_CHARS * 2])}", flush=True)
+    if fallback_count:
+        text = f"{name}: {fallback_count} segments compiled again on the SIMT kernels after a Metal pipeline failure\n" + "\n".join(fallbacks)
+        print(f"\n::warning title=mtl-fallback {name}::{escape(text[:ANNOTATION_CHARS // 2])}", flush=True)
     print(f"\n::notice title=xunit-trace {name}::{escape(trace.message(name, code))}", flush=True)
     if code != 0:
         text = message(name, code, list(suspicious), list(tail))
