@@ -10,6 +10,7 @@
     <InternalsVisibleTo Include="Sharplight.Cuda" />
     <InternalsVisibleTo Include="Sharplight.Vulkan" />
     <InternalsVisibleTo Include="Sharplight.Vulkan.Tests" />
+    <InternalsVisibleTo Include="Sharplight.Metal.Tests" />
     <InternalsVisibleTo Include="Sharplight.Shaders" />
     <InternalsVisibleTo Include="Sharplight.Import.Gguf" />
     <InternalsVisibleTo Include="Sharplight.Import.HuggingFace" />
