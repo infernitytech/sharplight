@@ -30,7 +30,7 @@ public sealed class FakeBatchDecoder : IBatchDecoder, ISimulatedStepTime
         if (kvBlockSize > 0 && kvWindow > 0)
         {
             // windowPoolBlocks: a window pool below the worst case (every slot's window), which the engine's budgets must respect.
-            int windowBlocks = windowPoolBlocks > 0 ? windowPoolBlocks : KvWindowBlocks.PoolBlocks(slots, kvBlockSize, kvWindow, windowMargin, maxBatchTokens);
+            int windowBlocks = windowPoolBlocks > 0 ? windowPoolBlocks : KvWindowBlocks.PoolBlocks(slots + KvWindowBlocks.KeptWindowsFor(slots), kvBlockSize, kvWindow, windowMargin, maxBatchTokens);
             _windowRows = new int[windowBlocks * kvBlockSize];
             Array.Fill(_windowRows, -1);
             _window = new KvWindowBlocks(slots, kvBlockSize, windowBlocks, _blocksPerSlot, kvWindow, windowMargin, (from, to, count) =>

@@ -85,6 +85,31 @@ public class DecoderFitTests
         Assert.Equal(KvWindowBlocks.PoolBlocks(slots, dec.KvBlockSize, dec.KvWindow, 0, dec.MaxBatchTokens), everySlot.KvWindowBlocksTotal);
     }
 
+    [Fact]
+    public void OneSlot_WindowPoolHoldsAKeptWindow()
+    {
+        // #745: the hosts' one-slot multi-sequence decoder (#714) sizes its window pool for the live window and one kept window, and the
+        // footprint counts it.
+        string path = Path.Combine(Models, ModelPath);
+        Assert.SkipUnless(File.Exists(path), $"{path} not present");
+        using var device = WindowKvParityTests.OpenDevice(gpu: false);
+        using var model = Load(path, device);
+        const long pool = 16 * Context;
+        var graph = model.Definition.Graph(WellKnown.DecodeGraph);
+        using var dec = (MultiSequenceDecoder)model.CreateBatchDecoder(1, Context, null, null, pool, 0, null, false, singleSlotSession: false);
+        Assert.True(dec.KvWindow > 0);
+        Assert.Equal(KvWindowBlocks.PoolBlocks(2, dec.KvBlockSize, dec.KvWindow, 0, dec.MaxBatchTokens), dec.KvWindowBlocksTotal);
+        Assert.Equal(dec.KvWindowBlocksTotal * dec.KvBlockSize,
+            MultiSequenceDecoder.WindowCacheRows(graph, 1, dec.MaxBatchTokens, pool / dec.KvBlockSize, margin: 0));
+        // A two-slot pool holds as many windows: two live ones, no kept one.
+        Assert.Equal(KvWindowBlocks.PoolBlocks(2, dec.KvBlockSize, dec.KvWindow, 0, dec.MaxBatchTokens) * dec.KvBlockSize,
+            MultiSequenceDecoder.WindowCacheRows(graph, 2, dec.MaxBatchTokens, 2 * pool / dec.KvBlockSize, margin: 0));
+        // The footprint of the hosts' one-slot decoder counts the kept window: more than a slot of a two-slot decoder with a one-window pool.
+        long oneSlot = model.EstimateFootprint(1, Context, pool, 0, false, null, null, false, null, singleSlotSession: false).StateBytes;
+        long liveOnly = model.EstimateFootprint(2, Context, pool, windowSlots: 1).StateBytes;
+        Assert.True(oneSlot > liveOnly, $"{oneSlot} vs {liveOnly}");
+    }
+
     private static LlmModel Load(string path, IComputeDevice device)
         => LlmModel.Load(TestHost.Loader, path, new LlmLoadOptions { Devices = [new DeviceSlot { Device = device }], ContextLength = Context, MaxBatchTokens = Rows });
 

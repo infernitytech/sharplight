@@ -2231,8 +2231,8 @@ How it is built (2026-11-15):
   transcribe / translate, greedy, sampled or beam-search decoding with the timestamp rules (`SpeechRecognitionOptions.BeamSize`;
   `SpeechBeamSearch` follows transformers' `num_beams` selection and length normalization, and evaluates the beams on the single KV
   cache by rewinding it to each beam's shared prefix), no-speech detection, and long-form transcription that advances window by window
-  to the last complete timestamp segment (optionally conditioned on the previous text). Not yet: temperature fallback, word timestamps
-  (cross-attention alignment heads).
+  to the last complete timestamp segment (optionally conditioned on the previous text). Temperature fallback and word timestamps: see
+  "STT quality features" below.
 - GGUF (2026-11-15): `WhisperGgufMapping` in `Sharplight.Import.Gguf` reads transcribe.cpp's self-describing layout (the
   `whisper-*-gguf` repositories with the most Whisper downloads on the Hub): hyper-parameters from `stt.whisper.*`, the log-mel
   settings from `stt.frontend.*`, the filter bank tensor `frontend.mel_filterbank` as the `feature-extractor/mel-filters` attachment
@@ -2295,7 +2295,36 @@ Parity on jfk.wav (11 s):
 | whisper.cpp f16 files (6 models): segments with timestamps and `-nt` text | identical to whisper.cpp's CPU build, CPU and Vulkan |
 | whisper.cpp q5_1 files (6 models) | same words; 3 of 24 runs differ in one punctuation mark. ggml multiplies quantized weights with activations quantized to 8 bits, Sharplight with the dequantized weights; whisper.cpp's own CPU and CUDA builds disagree on the same commas (e.g. small.en-q5_1) |
 
+STT quality features (2026-12-02, issue #14):
+
+- **Word timestamps** (`TimestampGranularity.Word`) for Whisper: the original Whisper's `timing.py` (`WordAlignment`). The adapter adds an
+  `align` graph to the decoder component of fixed-window, pre-norm speech decoders (`EncoderDecoderAdapter`, `WellKnown.AlignGraph`): the
+  decoder without a KV cache over prompt, no-timestamps token, text and end token, up to the last alignment layer, with the scaled
+  cross-attention products of each alignment head as output ([A · T, 1500]). The heads come from `generation_config.json`'s
+  `alignment_heads` (`speech.alignment_heads`); files without them (whisper.cpp, GGUF) use every head of the second half of the decoder
+  layers, the original Whisper's default. On the host: softmax over the window's content rows, standardization per row, a 7-wide median
+  filter, the mean over the heads, dynamic time warping (f32 costs as `dtw_cpu`), word splits as `split_to_word_tokens`, and
+  `add_word_timestamps`' corrections (median durations, punctuation merging, segment start / end moved to the words); a window that does not
+  end with a lone timestamp continues at its last word's end. The word probability is the token's probability among the text tokens while
+  decoding (the reference reads it from the alignment pass). Packages converted before #14 have no `align` graph and give no words; convert
+  them again (or `sharplight-convert rebuild`).
+- **Temperature fallback** (`SpeechRecognitionOptions.TemperatureFallback`, off by default as in transformers): the original Whisper's
+  `decode_with_fallback` (compression ratio of the zlib-compressed UTF-8 text > 2.4 or mean log probability < -1 → sample again at 0.2, 0.4,
+  ... 1.0, best of 5 by summed log probability over length; probably silent windows are not retried; text sampled above 0.5 is dropped from
+  the next window's prompt). .NET's zlib-ng compresses a few bytes differently from zlib, so ratios can differ by ~1 %.
+- **Long recordings with VAD**: `UseVoiceActivityDetection` (Silero VAD, done before #14) for every recognizer.
+
+| Check (fixtures from `tools/make_whisper_word_fixtures.py`: transformers' greedy tokens, openai-whisper 20250625's `add_word_timestamps` on the features of the audio padded to 30 s) | Result |
+|---|---|
+| word texts, word times, segment times: whisper-tiny, whisper-tiny.en, whisper-base, whisper-small (jfk.wav and the first window of LibriSpeech 1272-128104-0004) | identical (69 / 81 / 80 / 83 words, every time equal to the 10 ms), CPU and CUDA (Vulkan not run: no NVIDIA Vulkan on 68a2a82ba96a) |
+| two-window recording (jfk + LibriSpeech, 40 s) | words in order, the second window continues at the first window's last word |
+| DTW path, compression ratios | identical to `dtw_cpu`; ratios within 5 % of `zlib.compress` |
+
+openai-whisper itself pads the window's log-mel with zeros (not the audio), which moves its attention a little: its own `transcribe` differs
+from these references by up to a few rows; its decoding rules also differ slightly from transformers' (which the engine follows token for token).
+
 Tests: `tests/Sharplight.Speech.Tests` (`MoonshineParityTests`, `ParakeetParityTests`, `CanaryParityTests`, `CtcDecodingTests`,
+`WhisperWordTimestampTests`,
 `WhisperTransformersParityTests`, `WhisperCppParityTests`, `WhisperGgufParityTests`, `WhisperCppVocabularyTests`,
 `SpeechPackageTests`: conversion to `.slm`, loading through the DI task API with identical tokens, per-component precompilation;
 `FourierTransformTests`), fixtures from `tests/Sharplight.Speech.Tests/tools/make_whisper_fixtures.py`; the audio endpoints in
@@ -3243,6 +3272,25 @@ FLUX.2 81.2 / 75.0-78.7; the unadapted images are 8-15 dB away. diffusers reads 
 drops modulation modules, so that file has none); it does not read kohya files in SD3's MMDiT names, so that file's reference is the PEFT
 image (the same matrices, fused q/k/v and the (shift, scale) order written by the script).
 
+Real LoRAs (2026-12-02, #719; tools/make-transformer-lora-references.py: diffusers' pipelines in f32 on CUDA (no TF32, model CPU offload),
+`load_lora_weights` at strength 1, the same noise; `RealLoraTests` on CUDA, the image without the LoRA 9.6-15.2 dB away):
+
+| LoRA | Base | Names | Setting | PSNR |
+|---|---|---|---|---|
+| bean980310/Tomboy_for_SD3.5_Medium_test (epoch 5, rank 16, α 32) | SD3.5 Medium diffusers folder (fp16) | kohya / sd-scripts MMDiT (`lora_unet_joint_blocks_*`, x / context blocks, MMDiT-X `attn2`) | 768², 20 steps, guidance 4.5 | **39.8 dB** |
+| AlekseyCalvin/Mayakovsky_Posters_SD3.5-M_rank16 (`MayakArtIV`) | SD3.5 Medium diffusers folder | ai-toolkit: diffusers transformer names plus CLIP-L / CLIP-G modules as `lora_te1.` / `lora_te2.` with dotted names | 768², 20 steps, guidance 4.5 | **41.6 dB** |
+| tarn59/pixel_art_style_lora_z_image_turbo (rank 32) | Z-Image-Turbo F16 GGUF + text encoder / VAE companions | ComfyUI / ai-toolkit (`diffusion_model.layers.{i}.attention.to_q`, q / k / v onto the GGUF's fused qkv, adaLN) | 768², 9 steps | **38.5 dB** |
+| Limbicnation/pixel-art-lora `pytorch_lora_weights.safetensors` (rank 64) | FLUX.2 Klein 4B diffusers folder | diffusers / PEFT (`transformer.` + modulation, `to_qkv_mlp_proj`, embedders) | 512², 4 steps | **46.6 dB** |
+| the same, `pytorch_lora_weights.comfyui.safetensors` | FLUX.2 Klein 4B diffusers folder | the same names without `transformer.` (diffusers cannot read it) | as above | **46.6 dB** |
+
+Two differences from diffusers that the references work around (flags of the script): diffusers has no converter for SD3 kohya files
+(the Tomboy file loads nothing there; `--convert-sd3-kohya` writes the diffusers names: q / k / v split, α / r folded, the last context
+block's adaLN rows swapped), and it ignores ai-toolkit's `lora_te1.` / `lora_te2.` modules (`--rename lora_te1.=text_encoder.
+lora_te2.=text_encoder_2.`; before #719 Sharplight refused them). PEFT metadata: the Klein LoRA's `lora_adapter_metadata` declares rsLoRA
+(α 128, r 64), which diffusers applies as 128 / √64 = 16 and gets a black, noisy image; Sharplight ignores the metadata as ComfyUI does
+(strength 1 = up · down, the image the model card shows; its ComfyUI strengths are 0.85-1.4), so that reference loads the bare tensors
+(`--no-metadata`).
+
 ### LyCORIS and DoRA LoRAs
 
 <a id="lycoris"></a>
@@ -3338,8 +3386,17 @@ file) loads through the same role `controlnet` onto FLUX.1 models (diffusers fol
 Verification (tools/make-flux-controlnet-references.py, `TinyFluxControlNetTests`): a random ControlNet (1 dual + 1 single block, so each covers
 two of the tiny transformer's blocks) on the tiny FLUX.1-dev pipeline against diffusers' `FluxControlNetPipeline` from the same noise (the
 reference with the VAE's mean as control latents): scale 0.7 on every step **82.3 dB** (CPU) / **81.8 dB** (CUDA), scale 1 on the first half
-(`control_guidance_end` 0.5) **83.8 / 82.3 dB**; the uncontrolled image is 17-23 dB away; the `.slm` round trip keeps it. Not checked yet: a real
-ControlNet with the 12B FLUX.1-dev (follow-up issue).
+(`control_guidance_end` 0.5) **83.8 / 82.3 dB**; the uncontrolled image is 17-23 dB away; the `.slm` round trip keeps it.
+
+Real checkpoint (2026-12-02, #719; catalog entry `flux.1-dev-controlnet-canny`): InstantX/FLUX.1-dev-Controlnet-Canny (5 dual-stream blocks,
+3.6 GB) on city96's FLUX.1-dev Q8_0 GGUF with its companions (T5 Q8_0 GGUF, clip_l, ae; the companion adapter takes the ControlNet since #719,
+before it refused it), against diffusers' `FluxControlNetPipeline` on the very same files (tools/make-flux-controlnet-real-references.py: the GGUF
+transformer and T5 dequantized by diffusers, f32 without TF32, the VAE's mean as control latents; a Canny map (cv2 100 / 200) of a cathedral
+picture, `FluxDevControlNetTests`): one ControlNet + transformer evaluation at 512×512 (scale 0.6, the transformer alone 0.195 away) **3.3e-4**
+relative RMS on CUDA; the whole image at 768×768, 20 steps, guidance 3.5, scale 0.6 **38.8 dB** on CUDA (the same picture; the uncontrolled
+image is 10.2 dB away). Vulkan unchecked (no Vulkan on the machine with the weights). diffusers dequantizes a GGUF on every call: on the CPU a
+768×768 step took 6.5 min, and with the weights dequantized up front (`--dequantize`) the f32 transformer needs ~48 GB of RAM; the reference
+images ran on CUDA (`--device cuda --offload`, ~3 s per step), the graph evaluation on the CPU.
 
 ## 18. Video generation (2026-11-16)
 

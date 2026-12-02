@@ -34,6 +34,9 @@ public abstract class DiffusionCompanionAdapter : ICompositeModelAdapter
     /// <summary>The companion slots by auxiliary role.</summary>
     protected abstract IReadOnlyDictionary<string, CompanionSlot> Slots { get; }
 
+    /// <summary>Whether the family takes a ControlNet add-on (role <c>controlnet</c>, merged like on the complete checkpoint).</summary>
+    protected virtual bool AcceptsControlNet => false;
+
     /// <summary>Builds the merged (complete) source.</summary>
     /// <param name="merged">The primary source with the companions merged in.</param>
     /// <param name="options">The adapter options.</param>
@@ -109,8 +112,8 @@ public abstract class DiffusionCompanionAdapter : ICompositeModelAdapter
             FormatData = primary.FormatData,
             CompilationCaches = primary.CompilationCaches,
         };
-        // Add-ons (a tiny autoencoder) are namespaced and join the merged source as they are.
-        return BuildMerged(DiffusionAddOns.Merge(merged, sources.Auxiliary, acceptsControlNet: false), options);
+        // Add-ons (a tiny autoencoder, a ControlNet) are namespaced and join the merged source as they are.
+        return BuildMerged(DiffusionAddOns.Merge(merged, sources.Auxiliary, AcceptsControlNet), options);
     }
 
     /// <summary>A CLIP text encoder slot: weights under <paramref name="weightPrefix"/>, metadata under <c>{arch}.{metadataKey}.</c>.</summary>

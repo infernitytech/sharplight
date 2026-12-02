@@ -179,6 +179,11 @@ internal sealed partial class WhisperHfMapping : IHfArchitectureMapping
 
         metadata[SpeechKeys.SuppressIds] = IntArray(gen, config, "suppress_tokens");
         metadata[SpeechKeys.BeginSuppressIds] = IntArray(gen, config, "begin_suppress_tokens");
+        if (gen is { } generationRoot && generationRoot.TryGetProperty("alignment_heads", out var heads) && heads.ValueKind == JsonValueKind.Array)
+        {
+            // [[layer, head], ...] flattened into pairs.
+            metadata[SpeechKeys.AlignmentHeads] = heads.EnumerateArray().SelectMany(pair => pair.EnumerateArray().Select(v => v.GetInt32())).ToArray();
+        }
     }
 
     private static bool? GenBool(JsonElement root, string key)
