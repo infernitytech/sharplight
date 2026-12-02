@@ -19,7 +19,18 @@ internal static class MultiViewPreparation
     /// <param name="patch">The patch size (14).</param>
     public static (byte[][] Rgb, int Width, int Height) Prepare(IReadOnlyList<ImageInput> views, ViewFit fit, int side, int patch)
     {
-        var fitted = new (byte[] Rgb, int Width, int Height)[views.Count];
+        var (rgb, width, height, _) = PrepareWithFrames(views, fit, side, patch);
+        return (rgb, width, height);
+    }
+
+    /// <summary>Like <see cref="Prepare"/>, also giving each view's mapping between its input image and the prepared view.</summary>
+    /// <param name="views">The input views.</param>
+    /// <param name="fit">Crop or pad.</param>
+    /// <param name="side">The network's side (518).</param>
+    /// <param name="patch">The patch size (14).</param>
+    public static (byte[][] Rgb, int Width, int Height, ViewFrame[] Frames) PrepareWithFrames(IReadOnlyList<ImageInput> views, ViewFit fit, int side, int patch)
+    {
+        var fitted = new (byte[] Rgb, int Width, int Height, ViewFrame Frame)[views.Count];
         for (int i = 0; i < views.Count; i++)
         {
             fitted[i] = Fit(views[i], fit, side, patch);
@@ -28,12 +39,14 @@ internal static class MultiViewPreparation
         int width = fitted.Max(v => v.Width);
         int height = fitted.Max(v => v.Height);
         var rgb = new byte[views.Count][];
+        var frames = new ViewFrame[views.Count];
         for (int i = 0; i < views.Count; i++)
         {
             rgb[i] = Pad(fitted[i].Rgb, fitted[i].Width, fitted[i].Height, width, height);
+            frames[i] = fitted[i].Frame.Shifted((width - fitted[i].Width) / 2, (height - fitted[i].Height) / 2);
         }
 
-        return (rgb, width, height);
+        return (rgb, width, height, frames);
     }
 
     /// <summary>The network input of prepared views: per view the patches row-major, each (channel, row, column), (x / 255 − mean) / std.</summary>
@@ -73,7 +86,7 @@ internal static class MultiViewPreparation
         return patches;
     }
 
-    private static (byte[] Rgb, int Width, int Height) Fit(ImageInput image, ViewFit fit, int side, int patch)
+    private static (byte[] Rgb, int Width, int Height, ViewFrame Frame) Fit(ImageInput image, ViewFit fit, int side, int patch)
     {
         int w = image.Width;
         int h = image.Height;
@@ -91,15 +104,16 @@ internal static class MultiViewPreparation
         }
 
         var rgb = nw == w && nh == h ? image.Rgb.AsArray() : VisionPreprocessor.Resize(image.Rgb.AsArray(), w, h, nw, nh, ImageResampleFilter.Bicubic, pillowOrder: true);
+        var frame = new ViewFrame((float)nw / w, (float)nh / h, 0, 0);
         if (fit == ViewFit.Crop && nh > side)
         {
             int top = (nh - side) / 2;
             var cropped = new byte[3 * nw * side];
             Array.Copy(rgb, 3L * top * nw, cropped, 0, cropped.Length);
-            return (cropped, nw, side);
+            return (cropped, nw, side, frame.Shifted(0, -top));
         }
 
-        return fit == ViewFit.Pad ? (Pad(rgb, nw, nh, side, side), side, side) : (rgb, nw, nh);
+        return fit == ViewFit.Pad ? (Pad(rgb, nw, nh, side, side), side, side, frame.Shifted((side - nw) / 2, (side - nh) / 2)) : (rgb, nw, nh, frame);
     }
 
     // White padding around the centre (torch.nn.functional.pad with value 1.0; the top / left get the smaller half).

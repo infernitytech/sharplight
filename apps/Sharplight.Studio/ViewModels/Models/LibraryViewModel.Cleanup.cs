@@ -56,6 +56,21 @@ internal sealed partial class LibraryViewModel
     /// <summary>At least one model is ticked.</summary>
     public bool HasSelection => SelectedCount > 0;
 
+    /// <summary>
+    /// The bulk delete button: <c>Delete 2 · 9.1 GB</c> counts only the ticked models that can be deleted now; ticked models in use
+    /// (resident, being precompiled) are skipped by the deletion and named as <c>· 1 in use</c>.
+    /// </summary>
+    public string DeleteSelectedText
+    {
+        get
+        {
+            var selected = Entries.Where(entry => entry.IsSelected).ToList();
+            var deletable = selected.Where(entry => WhyBlocked(entry, "deleting") is null).ToList();
+            int inUse = selected.Count - deletable.Count;
+            return $"Delete {deletable.Count} · {ByteFormat.Format(deletable.Sum(entry => entry.SizeBytes))}" + (inUse > 0 ? $" · {inUse} in use" : "");
+        }
+    }
+
     /// <summary>The models of the library that were not loaded for 90 days (outside the store, a model is only a list entry and is not suggested).</summary>
     public IReadOnlyList<LibraryEntryViewModel> UnusedEntries { get; private set; } = [];
 
@@ -122,6 +137,11 @@ internal sealed partial class LibraryViewModel
             OnPropertyChanged(nameof(SelectedCount));
             OnPropertyChanged(nameof(SelectedSize));
             OnPropertyChanged(nameof(HasSelection));
+            OnPropertyChanged(nameof(DeleteSelectedText));
+        }
+        else if (args.PropertyName is nameof(LibraryEntryViewModel.IsLoaded) or nameof(LibraryEntryViewModel.IsPrecompiling))
+        {
+            OnPropertyChanged(nameof(DeleteSelectedText));
         }
         else if (args.PropertyName == nameof(LibraryEntryViewModel.FeedUpdateVersion))
         {
@@ -137,7 +157,7 @@ internal sealed partial class LibraryViewModel
         _ => entries,
     };
 
-    private void Ask(string message, string confirmText, bool destructive, Func<Task> action)
+    private void Ask(string message, string confirmText, bool destructive, Func<Task> action, string? secondaryText = null, Func<Task>? secondaryAction = null)
     {
         Confirmation = new ConfirmationViewModel(message, confirmText, destructive, action, answered =>
         {
@@ -145,8 +165,46 @@ internal sealed partial class LibraryViewModel
             {
                 Confirmation = null;
             }
-        });
+        }, secondaryText, secondaryAction);
     }
+
+    /// <summary>The models of <paramref name="entries"/> that are resident (and can be unloaded, unlike one being precompiled).</summary>
+    private List<LibraryEntryViewModel> Resident(IEnumerable<LibraryEntryViewModel> entries)
+    {
+        var paths = _services.Runtime.LoadedModels.Select(model => model.Path).ToHashSet(StringComparer.Ordinal);
+        return [.. entries.Where(entry => paths.Contains(entry.Entry.Path))];
+    }
+
+    /// <summary><c>Unload qwen3</c> or <c>Unload 2 models</c>.</summary>
+    private static string UnloadText(IReadOnlyList<LibraryEntryViewModel> resident) =>
+        resident.Count == 1 ? $"Unload {resident[0].Id}" : $"Unload {resident.Count} models";
+
+    /// <summary>Unloads the resident <paramref name="entries"/>, then asks again (<paramref name="retry"/>) with them included.</summary>
+    private async Task UnloadThenAsync(IReadOnlyList<LibraryEntryViewModel> entries, Func<Task> retry)
+    {
+        var paths = entries.Select(entry => entry.Entry.Path).ToHashSet(StringComparer.Ordinal);
+        foreach (var model in _services.Runtime.LoadedModels.Where(model => paths.Contains(model.Path)).ToList())
+        {
+            Status = $"Unloading {model.Id}…";
+            try
+            {
+                await _services.Runtime.UnloadAsync(model.Id);
+            }
+            catch (Exception error) when (error is InvalidOperationException or TimeoutException)
+            {
+                Status = error.Message;
+                return;
+            }
+        }
+
+        MarkLoaded();
+        Status = $"Unloaded {ByteFormat.Count(entries.Count, "model", "models")}.";
+        await retry();
+    }
+
+    /// <summary><c> 1 model is skipped because it is in use: qwen3.</c></summary>
+    private static string SkippedText(IReadOnlyList<LibraryEntryViewModel> blocked) =>
+        $" {ByteFormat.Count(blocked.Count, "model is", "models are")} skipped because {(blocked.Count == 1 ? "it is" : "they are")} in use: {string.Join(", ", blocked.Select(entry => entry.Id))}.";
 
     /// <summary>The reason a model cannot be deleted or rewritten now (resident, being precompiled), or null.</summary>
     private string? WhyBlocked(LibraryEntryViewModel entry, string action)
@@ -180,9 +238,16 @@ internal sealed partial class LibraryViewModel
 
         var usable = entries.Where(entry => WhyBlocked(entry, "deleting") is null).ToList();
         var blocked = entries.Except(usable).ToList();
+        var resident = Resident(blocked);
         if (usable.Count == 0)
         {
             Status = WhyBlocked(blocked[0], "deleting") ?? "";
+            if (resident.Count > 0)
+            {
+                Ask($"{string.Join(", ", resident.Select(entry => entry.Id))} {(resident.Count == 1 ? "is" : "are")} loaded. Unload to delete {(resident.Count == 1 ? "it" : "them")}?",
+                    UnloadText(resident), destructive: false, () => UnloadThenAsync(resident, () => RequestDeleteAsync(entries)));
+            }
+
             return;
         }
 
@@ -208,10 +273,11 @@ internal sealed partial class LibraryViewModel
 
         if (blocked.Count > 0)
         {
-            message += $" {ByteFormat.Count(blocked.Count, "model is", "models are")} skipped because {(blocked.Count == 1 ? "it is" : "they are")} in use: {string.Join(", ", blocked.Select(entry => entry.Id))}. Unload first.";
+            message += SkippedText(blocked);
         }
 
-        Ask(message, stored.Count == 0 ? "Remove" : "Delete", destructive: true, () => DeleteConfirmedAsync(usable));
+        Ask(message, stored.Count == 0 ? "Remove" : "Delete", destructive: true, () => DeleteConfirmedAsync(usable),
+            resident.Count > 0 ? UnloadText(resident) : null, resident.Count > 0 ? () => UnloadThenAsync(resident, () => RequestDeleteAsync(entries)) : null);
     }
 
     private async Task DeleteConfirmedAsync(IReadOnlyList<LibraryEntryViewModel> entries)
@@ -308,10 +374,12 @@ internal sealed partial class LibraryViewModel
             : $"Remove the precompiled artifacts of {usable.Count} models? This frees {ByteFormat.Format(freed)}. The models stay; the code is built again when you precompile or load them.";
         if (blocked.Count > 0)
         {
-            message += $" {ByteFormat.Count(blocked.Count, "model is", "models are")} skipped because {(blocked.Count == 1 ? "it is" : "they are")} in use: {string.Join(", ", blocked.Select(entry => entry.Id))}. Unload first.";
+            message += SkippedText(blocked);
         }
 
-        Ask(message, "Remove precompiled", destructive: true, () => StripConfirmedAsync(usable));
+        var resident = Resident(blocked);
+        Ask(message, "Remove precompiled", destructive: true, () => StripConfirmedAsync(usable),
+            resident.Count > 0 ? UnloadText(resident) : null, resident.Count > 0 ? () => UnloadThenAsync(resident, () => RequestStripAsync(entries)) : null);
     }
 
     private async Task StripConfirmedAsync(IReadOnlyList<LibraryEntryViewModel> entries)

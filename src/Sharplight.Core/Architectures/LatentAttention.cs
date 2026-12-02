@@ -78,8 +78,9 @@ internal sealed class LatentAttention(LatentAttentionParameters parameters)
     /// the key positions every row attends, i32 [T, K] (<see cref="SparseAttentionIndexer"/>); null attends every visible position.
     /// </param>
     /// <param name="logPositions">ln(pos + 1) of every row (<see cref="ScalableSoftmax.LogPositions"/>) when the model has SSMax factors.</param>
+    /// <param name="causal">False: every row of a run attends the whole run (block drafters, <see cref="DflashDraftHead"/>).</param>
     public Value Build(GraphBuilder b, Value h, string prefix, StateDefinition cache, Value headIds, Func<Value, Value> rotate, Value? temperature = null,
-        Func<Value, Value>? select = null, Value? logPositions = null)
+        Func<Value, Value>? select = null, Value? logPositions = null, bool causal = true)
     {
         var p = parameters;
         var q = Query(b, h, prefix, out var queryInput);                                                                   // [T, H, nope + rope]
@@ -131,6 +132,11 @@ internal sealed class LatentAttention(LatentAttentionParameters parameters)
         if (p.Window > 0)
         {
             attributes = attributes.With("window", (long)p.Window);
+        }
+
+        if (!causal)
+        {
+            attributes = attributes.With("causal", false);
         }
 
         Value[] inputs = [query, state, state];

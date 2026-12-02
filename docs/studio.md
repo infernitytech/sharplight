@@ -118,7 +118,7 @@ the engine gains a kind, its card opens a page of its own, built from the shared
   notes, and its variants (quantization and format) with the download size, the files and repository, an estimated fit on this
   machine's GPU and system memory and an *Installed* badge. The recommended variant is preselected unless it does not fit, then the first
   that fits. *Download and install* queues the variant in *Downloads* with its companions (text encoders, VAE, vocoder, vision projector,
-  listed under *Installed with*): they are downloaded in the same install and built into the same package, so the Image, Video and
+  listed under *Installed together with*): they are downloaded in the same install and built into the same package, so the Image, Video and
   Speak pages load the model without choosing companion files. The catalog is built into Studio and replaced by a newer published copy
   (`https://download.sharplight.dev/catalog/verified-models.json`, checked once a day, kept as `verified-models.json` next to
   `studio.db`) when that is valid; offline the built-in or kept copy is used. `SHARPLIGHT_STUDIO_CATALOG_URL` changes the address (empty
@@ -168,16 +168,19 @@ the engine gains a kind, its card opens a page of its own, built from the shared
   exporting, importing) runs off the UI thread with a progress bar and a Cancel button, never follows links, stays inside the storage
   location in effect (portable, system or custom), and leaves no half-written file when cancelled. The service is `IModelMaintenance`
   (`ModelMaintenanceService`); the view models are `StorageViewModel` and the partial files of `LibraryViewModel`.
-  - **Disk usage.** *Storage* shows one card per location (model store, Studio data, caches, logs) with the volume's total and free space
-    (a warning below 10 % free) and what Studio uses there: models, precompiled artifacts stored in packages, downloads in progress, the kernel
+  - **Disk usage.** *Storage* shows one card per location (model store, Studio data, caches, logs) with what Studio uses there and,
+    on the first card of each disk, the disk's free and total space with its fill bar (a warning below 10 % free; later cards on that disk
+    say *On the same disk as …*). Studio's use covers models, precompiled artifacts stored in packages, downloads in progress, the kernel
     cache (compiled kernels, CUDA PTX and cubin, SPIR-V device stages), shader sources, media and other caches, logs, outputs and run histories.
     It also lists the biggest models. Each library card has *Size details*: weights, attachments, the precompiled artifacts per provider and
     device, unused space and the definition. The library sorts by name, size, last used, or not used for longest.
   - **Cleanup.** Delete a model, remove only its precompiled artifacts (the package is compacted, the model stays and rebuilds them when
-    precompiled), clear the kernel, shader or media cache, and remove failed or partial downloads. *Select* in the library ticks models for bulk
-    delete or bulk artifact removal. Every action first asks with a message that states the space it frees ("Delete 3 models? This frees
-    12.4 GB."). A resident model is never deleted or rewritten: the library says to unload it first (the service checks the runtime, not only the
-    card, and a model being precompiled counts the same); in a bulk action resident models are skipped and named. A file added from outside the
+    precompiled), clear the kernel, shader or media cache, and remove failed or partial downloads. *Select models* in the library ticks models for bulk
+    delete or bulk artifact removal; its *Delete n · size* button counts only the ticked models that can be deleted now and adds *· n in use*
+    for the ones that will be skipped. Every action first asks with a message that states the space it frees ("Delete 3 models? This frees
+    12.4 GB."). A resident model is never deleted or rewritten (the service checks the runtime, not only the card, and a model being precompiled counts
+    the same); in a bulk action such models are skipped and named. Where resident models are in the way, the question offers *Unload …*,
+    which unloads them and asks again with them included. A file added from outside the
     store is only removed from the list. Partial downloads are not removed while a download or feed install is running.
   - **Updates.** *Update all (n · size)* updates every feed package that has a newer version, one after the other, with an overall progress bar
     weighted by download size and Cancel; each update is the same verified atomic swap as a single update, a failed one leaves that model as it was
@@ -188,7 +191,7 @@ the engine gains a kind, its card opens a page of its own, built from the shared
     *Used 3 days ago* or *Never loaded*. Models not loaded for 90 days (counted from the day they were added when never loaded) are suggested in the
     library and on *Storage*; *Review* ticks them.
   - **Export and import.** *Export .slm* (context menu of a card) copies the package to a standalone file, with or without its precompiled
-    artifacts (the lean file is stripped and compacted). *Import .slm…*, *Import folder…* and dropping files or folders on the library read each
+    artifacts (the lean file is stripped and compacted). *Add model ▾* → *Import .slm package…* / *Import folder…* and dropping files or folders on the library read each
     package with the package reader first (a folder is searched two levels deep); valid ones are listed with their size and, after confirming,
     copied into the model store (`imported/<name>`) and registered, broken or non-package files are reported with the reason and never added.
 
@@ -209,7 +212,7 @@ the engine gains a kind, its card opens a page of its own, built from the shared
     Hub reports. *Fits* compares the smallest likely download (about 0.55 bytes per parameter for GGUF and ONNX, 2 for a bf16
     checkpoint, 1 for FP8) with the larger of all GPUs together and the system memory. It is approximate, and repositories
     without a parameter count always pass.
-  - *License* (the Hub's license tag), *Gated and open / Hide gated / Only gated* and *Sort* (most downloaded, trending, most
+  - *License* (the Hub's license tag), *Access* (gated and open / open only / gated only) and *Sort* (most downloaded, trending, most
     liked, recently updated, newest).
   - The Hub applies model type, format, license and sort; the others filter the results locally, so changing them does not ask the
     Hub again and the page says how many models the filters hide. With no search text and a filter set, or another sort order chosen,
@@ -410,8 +413,9 @@ the engine gains a kind, its card opens a page of its own, built from the shared
   (`UnsupportedArchitectureException`, `UnsupportedWeightFormatException`). Otherwise Studio reads the file itself: a GGUF header and
   tensor table, a checkpoint's `config.json`, or a package's stored weight types.
 
-  *Inspect* (on a `.slm` card or in its context menu) opens the **package inspector**. *Open .slm file…* opens a package from
-  anywhere. The inspector reads only the section table, the definition and the weight and artifact indexes, never weight data,
+  *Inspect* (on a `.slm` card or in its context menu) opens the **package inspector**. *Inspect package…* in the library toolbar opens a package from
+  anywhere without adding it. The toolbar's *Add model ▾* menu holds the ways to add one: *Add model file…* (listed where it is),
+  *Import .slm package…* / *Import folder…* (copied into the store) and *Convert a model…*. The inspector reads only the section table, the definition and the weight and artifact indexes, never weight data,
   so a 30 GB package opens in a fraction of a second. It shows everything in the file:
   - *Overview*: the model (architecture, parameters, graphs, nodes, context length), the package file (format version, sizes by
     section kind, reclaimable bytes), the source and conversion (repository, variant, revision, source format and files), the

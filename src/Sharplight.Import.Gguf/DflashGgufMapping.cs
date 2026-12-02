@@ -11,8 +11,10 @@ namespace Sharplight.Import.Gguf;
 /// and DSpark drafters on the plain backbone (a Markov head over the block, <c>markov_w1</c> / <c>markov_w2</c>, optionally gated by
 /// <c>joint_proj</c> with the target-feature mix <c>markov_ctx_mix</c>; per-layer context K / V from <c>ctx_mix</c>; per-position mask embeddings
 /// <c>mask_embd</c>; Inkling 2's DSpark, #512), with or without <c>sample_from_anchor</c> (missing: true, as llama.cpp), a confidence head
-/// (<c>conf_proj</c>) and a reduced draft vocabulary (<c>d2t</c>; #558). The LiLiCorr correction head and DSpark's DeepSeek-V4 / Mistral
-/// backbones are rejected by <see cref="Validate"/>.
+/// (<c>conf_proj</c>) and a reduced draft vocabulary (<c>d2t</c>; #558). Mistral Large 4's DSpark backbone (<c>attention.kv_lora_rank</c>, #740:
+/// dense stages with multi-head latent attention, <c>attn_kv_a_mqa</c> / <c>attn_kv_a_norm</c> / <c>attn_k_b</c> / <c>attn_v_b</c>, interleaved rope
+/// with YaRN, one sliding window that llama.cpp widens by one for the block's anchor) is mapped too. The LiLiCorr correction head and DSpark's
+/// DeepSeek-V4 / V4.1 backbone (<c>hyper_connection.count</c>) are rejected by <see cref="Validate"/>.
 /// The mask token is the tokenizer's <c>tokenizer.ggml.mask_token_id</c>; drafters without an LM head or token embedding use the target's.
 /// </summary>
 internal sealed class DflashGgufMapping : IGgufArchitectureMapping
@@ -34,9 +36,34 @@ internal sealed class DflashGgufMapping : IGgufArchitectureMapping
             yield return "The LiLiCorr correction head of this DFlash drafter is not supported (only plain DFlash and DFlash2 drafters run).";
         }
 
-        if (g.Has("hyper_connection.count") || g.Has("attention.kv_lora_rank"))
+        if (g.Has("hyper_connection.count"))
         {
-            yield return "DSpark drafters with DeepSeek-V4 or latent-attention stages are not supported.";
+            yield return "DSpark drafters with DeepSeek-V4 / V4.1 stages (hyper-connections) are not supported.";
+        }
+
+        bool latent = IsLatent(g);
+        if (latent)
+        {
+            // llama.cpp load_hparams_mistral_large4: a sliding window, keys = latent + the shared rotary key.
+            if (g.Int("attention.sliding_window", 0) <= 0)
+            {
+                yield return "The Mistral Large 4 DSpark drafter has no sliding window.";
+            }
+
+            if (g.Int("attention.key_length", 0) != g.Int("attention.kv_lora_rank") + g.Int("rope.dimension_count", 0))
+            {
+                yield return "The Mistral Large 4 DSpark drafter's key_length is not kv_lora_rank + the rope dimensions.";
+            }
+
+            if (!g.Has("attention.key_length_mla") || !g.Has("attention.value_length_mla"))
+            {
+                yield return "The Mistral Large 4 DSpark drafter names no key_length_mla / value_length_mla.";
+            }
+
+            if (g.Tensor("markov_w1.weight") is null || g.Tensor("mask_embd.weight") is null)
+            {
+                yield return "Latent-attention DFlash drafters need a DSpark Markov head and mask embeddings (Mistral Large 4's form).";
+            }
         }
 
         if (g.Tensor("markov_w1.weight") is not null)
@@ -67,9 +94,10 @@ internal sealed class DflashGgufMapping : IGgufArchitectureMapping
             yield return "A DFlash2 selector over a reduced draft vocabulary (d2t) is not supported.";
         }
 
-        if (g.Tensor("blk.0.attn_v.weight") is null)
+        if (latent ? g.Tensor("blk.0.attn_kv_a_mqa.weight") is null || g.Tensor("blk.0.attn_k_b.weight") is null : g.Tensor("blk.0.attn_v.weight") is null)
         {
-            yield return "DFlash drafters whose values share the key projection (no attn_v) are not supported.";
+            yield return latent ? "The latent-attention DFlash drafter has no attn_kv_a_mqa / attn_k_b (unsplit attn_kv_b is not supported)."
+                : "DFlash drafters whose values share the key projection (no attn_v) are not supported.";
         }
 
         if (g.Raw("hidden_activation") is string act && act is not ("silu" or "gelu" or "gelu_pytorch_tanh"))
@@ -115,6 +143,17 @@ internal sealed class DflashGgufMapping : IGgufArchitectureMapping
             md[a + "sample_from_anchor"] = g.Bool("sample_from_anchor", true);
         }
 
+        if (IsLatent(g))
+        {
+            // Mistral Large 4's DSpark stages: multi-head latent attention (one cache row of latent + rotary key per position), interleaved rope.
+            md[a + "mla.kv_rank"] = g.Int("attention.kv_lora_rank");
+            md[a + "mla.key_dim"] = g.Int("attention.key_length_mla");
+            md[a + "mla.value_dim"] = g.Int("attention.value_length_mla");
+            md[a + "rope.style"] = "gptj";
+            // llama.cpp load_hparams_mistral_large4: n_swa + 1, so the block's anchor (whose mask row the block shares) sees window_size positions back.
+            window += 1;
+        }
+
         if (window > 0)
         {
             // llama.cpp: sliding_window_pattern[il] = true for sliding layers (every layer when the file has no pattern).
@@ -152,6 +191,9 @@ internal sealed class DflashGgufMapping : IGgufArchitectureMapping
         GgufMappingHelpers.AddContextLength(md, a, g);
         return md;
     }
+
+    /// <summary>Mistral Large 4's DSpark backbone: latent-attention stages (llama.cpp <c>BACKBONE_MISTRAL_LARGE4</c>).</summary>
+    private static bool IsLatent(GgufMetadataView g) => !g.Has("hyper_connection.count") && g.Int("attention.kv_lora_rank", 0) > 0;
 
     // llama.cpp keys whose 0 means "not set".
     private static readonly (string Key, string Canonical)[] s_optionalFloats =
@@ -195,6 +237,10 @@ internal sealed class DflashGgufMapping : IGgufArchitectureMapping
         ["attn_k.weight"] = "attention.k.weight",
         ["attn_v.weight"] = "attention.v.weight",
         ["attn_output.weight"] = "attention.o.weight",
+        ["attn_kv_a_mqa.weight"] = "attention.kv_down.weight",
+        ["attn_kv_a_norm.weight"] = "attention.kv_down_norm.weight",
+        ["attn_k_b.weight"] = "attention.k_up.weight",
+        ["attn_v_b.weight"] = "attention.v_up.weight",
         ["attn_q_norm.weight"] = "attention.q_norm.weight",
         ["attn_k_norm.weight"] = "attention.k_norm.weight",
         ["attn_sinks.weight"] = "attention.sinks",

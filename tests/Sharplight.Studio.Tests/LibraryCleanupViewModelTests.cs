@@ -93,15 +93,39 @@ public sealed class LibraryCleanupViewModelTests
 
         await library.DeleteCommand.ExecuteAsync(entry);
 
-        Assert.Null(library.Confirmation);
+        // Nothing is deleted; the question offers to unload instead (not a destructive answer).
         Assert.Contains("Unload busy before deleting it", library.Status, StringComparison.Ordinal);
+        Assert.NotNull(library.Confirmation);
+        Assert.False(library.Confirmation.IsDestructive);
+        Assert.Equal("Unload busy", library.Confirmation.ConfirmText);
         Assert.True(File.Exists(manifest.PackagePath));
+        library.Confirmation.CancelCommand.Execute(null);
 
         // The runtime is asked, not only the flag of the card: a stale card cannot delete a model that became resident.
         entry.IsLoaded = false;
         await library.DeleteCommand.ExecuteAsync(entry);
-        Assert.Null(library.Confirmation);
         Assert.Contains("resident", library.Status, StringComparison.Ordinal);
+        Assert.Equal("Unload busy", library.Confirmation?.ConfirmText);
+        Assert.True(File.Exists(manifest.PackagePath));
+    }
+
+    [Fact]
+    public async Task UnloadingFromTheQuestion_UnloadsTheModelAndAsksToDeleteIt()
+    {
+        using var fixture = new MaintenanceFixture();
+        var manifest = fixture.AddModel("busy");
+        var library = await OpenAsync(fixture);
+        fixture.MakeResident(manifest);
+        var entry = library.Entries.Single();
+
+        await library.DeleteCommand.ExecuteAsync(entry);
+        await library.Confirmation!.ConfirmCommand.ExecuteAsync(null);
+
+        Assert.Empty(fixture.Test.Runtime.LoadedModels);
+        Assert.False(entry.IsLoaded);
+        Assert.NotNull(library.Confirmation);
+        Assert.True(library.Confirmation.IsDestructive);
+        Assert.StartsWith("Delete ", library.Confirmation.Message, StringComparison.Ordinal);
         Assert.True(File.Exists(manifest.PackagePath));
     }
 
@@ -118,6 +142,9 @@ public sealed class LibraryCleanupViewModelTests
         library.SelectAllCommand.Execute(null);
         Assert.Equal(3, library.SelectedCount);
         Assert.True(library.HasSelection);
+        // The button counts only what will be deleted and names the model in use.
+        long deletableSize = library.Entries.Where(entry => entry.Entry.Id != "resident").Sum(entry => entry.SizeBytes);
+        Assert.Equal($"Delete 2 · {ByteFormat.Format(deletableSize)} · 1 in use", library.DeleteSelectedText);
 
         await library.DeleteSelectedCommand.ExecuteAsync(null);
 
@@ -128,6 +155,8 @@ public sealed class LibraryCleanupViewModelTests
         Assert.Contains($"frees {ByteFormat.Format(freed)}", message, StringComparison.Ordinal);
         Assert.Contains("1 model is skipped", message, StringComparison.Ordinal);
         Assert.Contains("resident", message, StringComparison.Ordinal);
+        Assert.DoesNotContain("Unload first", message, StringComparison.Ordinal);
+        Assert.Equal("Unload resident", library.Confirmation.SecondaryText);
 
         await library.Confirmation.ConfirmCommand.ExecuteAsync(null);
 
