@@ -111,6 +111,7 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   sibling folder with `_rec` for `_det`; `PpOcrPairAdapter` merges both into one source so `DefinitionFor` rebuilds per size work). Graphs are rebuilt per detector input size
   and recognizer width bucket (`PaddleOcrRecognizerClient`). References `tools/paddleocr-reference.py <det> <rec> ~/models/vision/ppocr-refs` (`~/venvs/internvl` + torchvision +
   opencv-python-headless); `PaddleOcrTests`, `TextDetectionPostProcessingTests` (fixtures from `tests/Sharplight.Vision.Tests/tools/make_text_detection_fixtures.py`).
+  Server detector (#804): `pp_ocr_det.backbone` `hgnet_v2` → LKPAN + PFHead in `PpOcrAdapter.DetectorBuilder`; the Mac mini has both server checkpoints in `~/models/vision` (`~/venvs/diffusers` has transformers 5.25 with `pp_ocrv5_server_det`).
   DPT variants (#724): `dpt-hybrid-midas` / `dpt-dinov2-small-nyu` ship only `pytorch_model.bin` on main; use the Hub bot's safetensors (catalog revisions).
   `vision-reference.py --size 518` for the DINOv2 DPT heads (it forces `do_resize`: they pad the unresized image in transformers). `tools/make-tiny-dpt-batchnorm.py` writes the fusion batch-norm case; references + tiny model: artifact `models/dpt-variants-refs-issue-724.tar.gz` (into `~/models/vision`).
   DPT on Swin-v2 (#793): `Swinv2Backbone` (Core; cosine attention, continuous position bias, post-norm, windows clamped by the grid, unlike `SwinBackbone`'s `always_partition`);
@@ -694,7 +695,9 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   GGUF (the C API smoke model) is no chat model (repeats ChatML prompts, in llama.cpp too): chat samples use unsloth's file.
   Vulkan mobile (#710, docs/android.md "Vulkan mobile profiles"): `vulkan:android-*` known profiles (`VulkanMobileProfiles`), `AndroidProfileTests`
   checks every kernel's SPIR-V against them without a device; no Slang on Android (#798): `KernelCompiler.IsAvailable` false → only stored kernels
-  run, others fail with `KernelCompilerUnavailableException` naming `--profile vulkan:android-*` (`SHARPLIGHT_KERNEL_COMPILER=off` emulates it); a new kernel must fit 16 KiB of shared memory / 512 threads where the profile says so
+  run, others fail with `KernelCompilerUnavailableException` naming `--profile vulkan:android-*` (`SHARPLIGHT_KERNEL_COMPILER=off` emulates it;
+  checked end to end on lavapipe, CLI and C API, #848: kernels depend on `--ctx` / `--slots`, so precompile with the load's sizes; the CLI tools print the
+  exception as `error: ...` through `CommandRunner.Guard`); a new kernel must fit 16 KiB of shared memory / 512 threads where the profile says so
   and declare no `Float16` without the fp16 feature: `f16tof32` / `f32tof16` are fine (without fp16 `SlangCompiler.SpirvWithoutFloat16` rewrites them
   to `UnpackHalf2x16` / `PackHalf2x16`, `SpirvHalfConversions`, #746), `half` arithmetic, loads or vectors only behind `DeviceFeatures.Float16`. Driver bugs go into `VulkanDriverWorkarounds.All`, not into lowering vendor checks.
   `AndroidProfileDeviceTests` (#748) runs them live on llvmpipe / RADV with mobile limits; Vulkan device settings `subgroup_size` / `max_shared_memory`
@@ -705,6 +708,11 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   returns vec<T, 64> storage on current compilers (reinterpret its first two entries). On M5/M6 llama.cpp uses Metal 4 tensor ops: compare
   the simdgroup path with `GGML_METAL_TENSOR_DISABLE=1`. The Mac mini has llama.cpp b12774 in `~/src/llama.cpp-b12774/build/bin` and a
   `slangc` in `~/src/slang/bin` (`-target metal -entry fm -stage compute`); there is no offline `xcrun metal`, compile MSL at run time.
+  Metal 4 tensor ops (#717, docs/macos.md "Metal 4 tensor operations"): `DeviceFeatures.MatrixTensorOps` (GPU family ≥ 10 + Metal 4 + a probe
+  compile, `MetalTensorOps`); `gemm_sg` `GEMM_TM` multiplies on `matmul2d` through a `__requirePrelude` helper, accumulators carried in a thread
+  array between K steps (as fast as a held cooperative tensor). Sources naming MetalPerformancePrimitives compile at language 4.0. Pass
+  groupshared arrays to such helpers as parameters (`&(*($0))[0]`), never by name. `SHARPLIGHT_GEMM_TM=0` / `SHARPLIGHT_MTL_TENSOR_OPS=0|1`.
+  The M6 reports `MTLGPUFamilyApple11`.
   Rust (#695): rustup's stable toolchain is in `~/.cargo` on the Mac mini (`source ~/.cargo/env`; `samples/c-api/rust`). The osx-arm64 C API
   package (`packaging/c-api/package.sh`) and `tools/c-api-check/run.sh` pass there as written (docs/c-api.md "Distribution", macOS).
 - Metal precompilation (#648, docs/macos.md "Precompiled kernels"): the code tier holds MSL (`kernel/<hash>`) and, when the portable stage ran on

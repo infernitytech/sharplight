@@ -804,7 +804,22 @@ branch `macos/metal-r1`, round 2 (split-K `gemm_sg`, 8x8 flash attention, `int_d
   Metal compilers `thread_elements()` returns the whole `storage_type` (vec<T, 64>), whose first two entries are the lane's elements. Gemma 4
   12B QAT on the M6: a 2048-token prefill's attention 7.1 s → 0.6 s, prefill 114 → 182 tok/s (llama.cpp without the tensor API: 193;
   benchmarks.md §295). `SHARPLIGHT_ATTN_FM=0` off, `SHARPLIGHT_ATTN_FM_CFG=bk,qreg` for tile experiments. The same `__intrinsic_asm`
-  route can carry Metal 4 tensor operations before Slang emits them (#717).
+  route carries Metal 4 tensor operations before Slang emits them (#717, next item).
+- **Metal 4 tensor operations (`matrix_tensor_ops`, #717).** GPU family 10 (M5 / M6 / A19) has matrix units in its shader cores that
+  MetalPerformancePrimitives' `mpp::tensor_ops::matmul2d` runs on; simdgroup matrices don't use them. `gemm_sg` then multiplies each K
+  step's staged 64 x 128 tile with one `matmul2d` executed by all 8 SIMD-groups (`GEMM_TM`; same staging, split-K and row-ranged f16 copy,
+  f32 sums). Slang does not model MSL 4 tensors, so the product and the final store are prelude functions (`__requirePrelude` +
+  `__intrinsic_asm`, matmul.slang `SGT_PRELUDE`); groupshared arrays are passed as parameters (Slang moves them into a kernel context, so
+  the asm cannot name them), and the destination cooperative tensor lives only inside one K step: its elements are carried in a thread
+  array between steps. Apple's compiler keeps that array in registers: in a standalone 512 x 4096 x 4096 f16 GEMM this form ran at 12.8 TFLOPS,
+  faster than a cooperative tensor held across the loop (7.3) and ~3x `gemm_sg` (~4.4). `MetalTensorOps.Uses` makes the device compile such
+  sources at language version 4.0 (`-std=metal4.0` for metallibs). The feature is detected from `MTLGPUFamilyMetal4`, GPU family ≥ 10 (the
+  family with the matrix units: a capability, not a chip name) and a probe kernel that must compile into a pipeline at device enumeration;
+  known profiles assume it for `apple10` from `--driver 26` on (a code tier of their own). `SHARPLIGHT_MTL_TENSOR_OPS=0` drops the feature,
+  `=1` offers it on any Metal 4 GPU (llama.cpp measured no gain on Apple7-9; unmeasured here), `SHARPLIGHT_GEMM_TM=0` keeps the simdgroup
+  products. Prefill on the M6 (benchmarks.md §305): Gemma 4 12B QAT q4_0 pp512 188 → 568 tok/s (llama.cpp with its tensor kernels 587),
+  Llama-3.1-8B Q4_K_M 287 → 775 (840), Qwen3-0.6B Q8_0 3.9k → 9.1k (9.5k). Attention (`fm`), the 8x8 MoE GEMM and the other 8x8
+  kernels still run on simdgroup matrices (#854, #855).
 - **Registration.** `services.AddMetalProvider(o => ...)`; `AddSharplightProviders()` registers Metal, Vulkan, CPU in that order,
   so discovery, the CLI and Studio prefer Metal on Apple silicon; MoltenVK is the fallback only where an app bundles it (#661). Off macOS, or without a
   suitable GPU, the provider reports itself unavailable. Studio lists both devices of the same GPU but splits a model only over
