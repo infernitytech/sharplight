@@ -24,15 +24,15 @@ thread reader works anywhere); `NativeHeap.Trim` calls glibc's `malloc_trim` onl
 
 The follow-up issues of #32 carry the details; in order:
 
-1. **Build** (CPU): NativeAOT `linux-bionic-arm64` shared library (the C API, `src/Sharplight.Native`) and the managed libraries for
+1. **Build** (CPU, #708): NativeAOT `linux-bionic-arm64` shared library (the C API, `src/Sharplight.Native`) and the managed libraries for
    `net11.0-android`, in CI (GitHub's Ubuntu runners have the Android SDK / NDK). ILC compiles Arm64 for armv8.0 unless told otherwise,
    so `Dp.IsSupported` (the `sdot` tier) and `Rdm` would be false in an AOT build: pick an `IlcInstructionSet` (e.g. armv8.2-a with
    dotprod, like `Sharplight.Cpu.targets` does for x64) or a run-time dispatch.
-2. **Smoke test** on the emulator (arm64 system image, CPU only): load a small ONNX model and SmolLM2-135M, compare with the desktop output.
-3. **Sample app** (.NET for Android) running an ONNX model and a small LLM on the CPU.
-4. **Phones** (needs hardware or a device farm: at least one Adreno and one Mali device): CPU numbers against onnxruntime + XNNPACK and
+2. **Smoke test** (#708) on the emulator (arm64 system image, CPU only): load a small ONNX model and SmolLM2-135M, compare with the desktop output.
+3. **Sample app** (#709, .NET for Android) running an ONNX model and a small LLM on the CPU.
+4. **Phones** (#711, needs hardware or a device farm: at least one Adreno and one Mali device): CPU numbers against onnxruntime + XNNPACK and
    llama.cpp, then `i8mm` / SME2 kernels and the thread-count rule above re-checked.
-5. **Vulkan mobile profile**: no cooperative matrix (shader-math GEMMs), subgroup sizes 16-128, small storage-buffer ranges (weights
+5. **Vulkan mobile profile** (#710): no cooperative matrix (shader-math GEMMs), subgroup sizes 16-128, small storage-buffer ranges (weights
    split over bindings), f16 / int8 arithmetic; per-driver workaround list (Adreno, Mali, Xclipse, PowerVR). The emulator's Vulkan is not
    representative.
-6. **NPU** (later): QNN / Hexagon, NeuroPilot, LiteRT for fixed-shape graphs.
+6. **NPU** (#712, later): QNN / Hexagon, NeuroPilot, LiteRT for fixed-shape graphs.
