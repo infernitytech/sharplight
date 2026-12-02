@@ -87,12 +87,15 @@ jobs:
         run: |
           sudo apt-get update && sudo apt-get install -y --no-install-recommends libvulkan1 mesa-vulkan-drivers vulkan-tools clang lld
           ldconfig -p | grep -q 'libvulkan.so.1 ' || echo "::error title=c-api $RID::no Vulkan loader (libvulkan.so.1)"
-          ls /usr/share/vulkan/icd.d/lvp_icd*.json /etc/vulkan/icd.d/lvp_icd*.json 2> /dev/null || echo "::error title=c-api $RID::no lavapipe ICD"
+          # Per directory: `ls a* b*` fails when either glob matches nothing (/etc/vulkan/icd.d has none), which flagged both runners (#754).
+          icd=$(compgen -G '/usr/share/vulkan/icd.d/lvp_icd*.json' || compgen -G '/etc/vulkan/icd.d/lvp_icd*.json' || true)
+          [[ -n "$icd" ]] || echo "::error title=c-api $RID::no lavapipe ICD"
           if [[ "$RID" == *-arm64 ]]; then echo "LP_NATIVE_VECTOR_WIDTH=256" >> "$GITHUB_ENV"; export LP_NATIVE_VECTOR_WIDTH=256; fi
           info=$(vulkaninfo 2> /dev/null || true)
           device=$(grep -m1 'deviceName' <<< "$info" | sed 's/.*= //')
           subgroup=$(grep -m1 -E '^\s*subgroupSize\s*=' <<< "$info" | sed 's/.*= //')
-          echo "lavapipe: ${device:-no device}, subgroup size ${subgroup:-?}"
+          # A notice, since the log is not readable without a token (read_ci_results.py --aot prints "c-api" annotations, #754).
+          echo "::notice title=c-api $RID::lavapipe: ${device:-no device}, subgroup size ${subgroup:-?}, ICD ${icd//$'\n'/ }"
           if [[ -z "$subgroup" || "$subgroup" -lt 8 ]]; then
             echo "::warning title=c-api $RID::lavapipe (${device:-no device}) has subgroup size ${subgroup:-?} < 8: smoke test on the CPU only"
             echo "SMOKE_DEVICES=cpu" >> "$GITHUB_ENV"
@@ -257,7 +260,22 @@ jobs:
           done
           ls "$RUNNER_TEMP/packages"
           dotnet pack packaging/c-api/Sharplight.Native.Package.csproj -c Release -p:CApiPackages="$RUNNER_TEMP/packages" -o nupkg
-          unzip -l nupkg/*.nupkg
+          # The package's native files as an annotation (the log needs a token, #754); fails when a runtime or import library is missing.
+          tools/aot-check/ci-step.sh "nuget" bash -c '
+            set -e
+            pkg=$(ls nupkg/*.nupkg | grep -v "\.symbols\." | head -1)
+            echo "package: $(basename "$pkg") ($(du -h "$pkg" | cut -f1))"
+            files=$(unzip -Z1 "$pkg")
+            missing=0
+            for rid in linux-x64 linux-arm64 osx-arm64 win-x64 win-arm64; do
+              grep -q "^runtimes/$rid/native/." <<< "$files" || { echo "package: missing runtimes/$rid/native"; missing=1; }
+            done
+            for rid in win-x64 win-arm64; do
+              grep -qx "build/native/lib/$rid/Sharplight.Native.lib" <<< "$files" || { echo "package: missing build/native/lib/$rid/Sharplight.Native.lib"; missing=1; }
+            done
+            grep -qx "build/native/include/sharplight.h" <<< "$files" || { echo "package: missing build/native/include/sharplight.h"; missing=1; }
+            grep -E "^(runtimes|build/native)/.*[^/]$" <<< "$files" | sed "s/^/package:   /"
+            exit $missing'
 
       - uses: actions/upload-artifact@v4
         with:
