@@ -288,11 +288,12 @@ internal sealed class HubService : IHubService, IDisposable
     {
         var shards = selection.Format == ModelFormat.Gguf
             ? selection.Files.Select(file => file.Path)
-                .Where(path => path != selection.PrimaryPath && path != selection.ProjectorPath && path.EndsWith(".gguf", StringComparison.OrdinalIgnoreCase))
+                .Where(path => path != selection.PrimaryPath && path != selection.ProjectorPath && path != selection.AudioPath
+                    && path.EndsWith(".gguf", StringComparison.OrdinalIgnoreCase))
                 .Order(StringComparer.Ordinal).ToList()
             : [];
         return new VariantInfo(selection.Tag, selection.TotalBytes, selection.Files.Count, selection.ProjectorPath is not null, recommended,
-            selection.PrimaryPath, shards);
+            selection.PrimaryPath, shards, selection.AudioPath is not null);
     }
 
     /// <summary>

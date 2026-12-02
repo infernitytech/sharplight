@@ -3,6 +3,7 @@ using Sharplight.Hosting;
 using Sharplight.Runtime;
 using Sharplight.Samples;
 using Sharplight.Samples.Hub;
+using Sharplight.Vision;
 
 namespace Sharplight.Cli;
 
@@ -54,6 +55,7 @@ internal static class HostingOptionsBuilder
                 Name = settings.PositionalModelName ?? DefaultName(positional),
                 Path = positional,
                 Workers = settings.Workers is { Count: > 0 } workers ? [.. workers] : null,
+                Auxiliary = settings.AudioTowerPath is { } tower ? new Dictionary<string, string>(StringComparer.Ordinal) { [AuxiliaryRoles.Audio] = tower } : null,
             });
         }
 

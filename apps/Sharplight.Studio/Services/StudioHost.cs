@@ -75,7 +75,7 @@ internal sealed class StudioHost : IDisposable
         var database = new StudioDatabase(paths.DatabaseFile);
         var stats = new SqliteStatsStore(database);
         var server = new KestrelApiServer(runtime.Host);
-        var library = new ModelLibrary(settings, engine.Converter);
+        var library = new ModelLibrary(settings, engine.Converter, runtime.FindCompanions);
         var usage = new JsonModelUsageStore(paths.ModelUsageFile);
         var services = new StudioServices(settings, runtime, hub, library, new SqliteConversationStore(database), stats, server,
             new DocumentExtractor(), new SystemMonitor(runtime), platform, dispatcher, theme,

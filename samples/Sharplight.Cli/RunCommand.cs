@@ -28,6 +28,21 @@ internal sealed class RunCommand(StoreOptionSet store, SampleRuntime sampleRunti
 
     private readonly Option<bool> _noThink = new("--no-think") { Description = "Ask reasoning models to answer without thinking first (where the chat template supports it)." };
 
+    private readonly Option<string[]> _audio = new("--audio")
+    {
+        HelpName = "file",
+        Description = "Recording (WAV) to attach to the first message; repeatable (models with chat audio input, such as MiniCPM-o 4.5). "
+            + "In the chat, /audio FILE attaches one to the next message.",
+        AllowMultipleArgumentsPerToken = false,
+        DefaultValueFactory = _ => [],
+    };
+
+    private readonly Option<string?> _audioTower = new("--audio-tower")
+    {
+        HelpName = "file",
+        Description = "Chat audio tower file (the 'audio' auxiliary: MiniCPM-o's audio GGUF) when it is not found beside the model.",
+    };
+
     public Command Build()
     {
         var command = new Command("run", "Chats with a model in the terminal (/clear resets the conversation, /bye or Ctrl+D quits). "
@@ -40,6 +55,8 @@ internal sealed class RunCommand(StoreOptionSet store, SampleRuntime sampleRunti
         command.Options.Add(_system);
         command.Options.Add(_prompt);
         command.Options.Add(_noThink);
+        command.Options.Add(_audio);
+        command.Options.Add(_audioTower);
         command.SetAction(HubGuard.Guard(async (parseResult, cancellationToken) =>
         {
             var settings = Read(parseResult);
@@ -64,6 +81,8 @@ internal sealed class RunCommand(StoreOptionSet store, SampleRuntime sampleRunti
             parseResult.GetValue(_maxTokens),
             parseResult.GetValue(_system),
             parseResult.GetValue(_prompt),
-            !parseResult.GetValue(_noThink));
+            !parseResult.GetValue(_noThink),
+            parseResult.GetValue(_audio) ?? [],
+            parseResult.GetValue(_audioTower));
     }
 }

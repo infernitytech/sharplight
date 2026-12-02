@@ -12,6 +12,8 @@ namespace Sharplight.Cli;
 /// <param name="SystemPrompt">System message that starts the conversation, or null.</param>
 /// <param name="Prompt">Answer this one prompt and exit instead of chatting, or null.</param>
 /// <param name="Think">Let reasoning models think before answering (templates that support switching it).</param>
+/// <param name="AudioPaths">Recordings (WAV) attached to the first message (models with chat audio input, MiniCPM-o).</param>
+/// <param name="AudioTowerPath">Chat audio tower file (the <c>audio</c> auxiliary source), or null for the one found beside the model.</param>
 internal sealed record RunSettings(
     string Model,
     RuntimeSettings Runtime,
@@ -20,4 +22,6 @@ internal sealed record RunSettings(
     int MaxTokens,
     string? SystemPrompt,
     string? Prompt,
-    bool Think);
+    bool Think,
+    IReadOnlyList<string> AudioPaths,
+    string? AudioTowerPath);

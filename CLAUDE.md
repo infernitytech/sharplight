@@ -591,6 +591,9 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   `GgufImporter.FindCompanions` in `audio/` or as `*audio*.gguf` beside the text GGUF); `DecoderAdapter` merges its keys / filter bank / `audio.*` weights and adds the
   `audio_encode` graph, `LlmModel.CreateAudioPrompts` → `AudioPrompts` (an `IMediaEncoder`), `ChatPart.FromAudio` / OpenAI `input_audio`. openbmb's `chat(do_sample=False)` is
   3-beam search with repetition penalty 1.2: greedy references need `num_beams=1, repetition_penalty=1.0` (`minicpmo_audio_chat_reference.py`).
+  Front ends (#846): CLI `--audio` (one-shot via engine + `ModelService`, `AudioChat`) / `--audio-tower`, `run --audio` and `/audio FILE`, `serve` key `audio=`;
+  Studio `ModelCapabilities.AudioInput` + WAV attachments (`AudioCompanion`); `ServingChatClient` maps `audio/*` `DataContent`; Hub selects `audio/*.gguf`
+  (`ModelSelection.AudioPath`). Part order is text then recordings (the checked `chat` layout).
   MiniCPM-o 4.5 token2wav (#781, model-support section 12.5): `MiniCpmoToken2WavImporter` opens openbmb's `token2wav-gguf/` set as `minicpmo_token2wav`
   (a decode-only `IAudioCodec`; the voices are prompt caches in `voices/<name>/*` attachments). Graph inputs with a symbolic axis must be time-major (only the
   outermost dim may be symbolic), so the cache K / V are passed as [rows, heads, 128]. `RelativeAttention` needs as many queries as keys: queries go first,
