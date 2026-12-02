@@ -379,6 +379,11 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   not llama-mtmd-cli. MiniCPM-V 4.0's image rows are scaled by the text embedding scale (`embeddings.text_scaled`). openbmb's remote code runs in
   `~/venvs/minicpmv` on fedora-blackwell (torch 2.6 CPU, transformers 4.51), sandboxed (`env -i … HF_HUB_OFFLINE=1`); MiniCPM-V-2_6 is gated, the
   MiniCPM-o-2_6 code has the same processor and tower (but other token ids: compare placeholder text, not ids).
+  MiniCPM-o audio (#171, model-support section 7 "MiniCPM-o audio tower"): openbmb's audio GGUF shares `general.architecture` `whisper` with whisper.cpp
+  files; `IGgufArchitectureMapping.ForLayout` lets `WhisperGgufMapping` hand it to `MiniCpmoAudioGgufMapping` (use the same hook for other shared names).
+  The tower (`whisper-pooled`) runs on its own (`Sharplight.Speech.PooledWhisperAudioEncoder`); `DecoderAdapter` ignores it until chat audio input exists (#777).
+  `AudioTowerLayers` applies `p.Activation` to the encoder MLP: towers whose projector activation differs (MiniCPM-o: ReLU) pass `p with { Activation = "gelu" }`.
+  openbmb's remote code pieces run without loading the model (`tests/Sharplight.Families.Tests/tools/minicpmo_audio_remote_check.py` execs the classes).
 - DeBERTa-v2 / v3 (#196, docs/model-support.md section 38): disentangled attention is an optional last `Attention` input (f32 [T, H, 2W] c2p | p2c
   rows plus the `disentangled_index` attribute, `DisentangledAttention`; checked on RTX 4090 Vulkan + CUDA, #273). It runs on the CPU's tiled attention, which
   takes packed spans since #275 (`SHARPLIGHT_CPU_NO_TILED_SPANS=1` = the general path), and on GPU `fe` (`DIS_BIAS`, spans since #397; `SHARPLIGHT_ATTN_FE=0` = `fa`,
