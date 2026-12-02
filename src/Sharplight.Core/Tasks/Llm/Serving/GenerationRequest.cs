@@ -4,7 +4,7 @@ namespace Sharplight.Llm.Serving;
 public sealed record GenerationRequest
 {
     /// <summary>The prompt, already tokenized (not empty, ids inside the vocabulary).</summary>
-    public required int[] PromptTokens { get; init; }
+    public required ReadOnlyMemory<int> PromptTokens { get; init; }
     /// <summary>How the next token is chosen.</summary>
     public SamplingParams Sampling { get; init; } = new();
     /// <summary>Maximum generated tokens; 0 or less means as many as the context window allows. Always capped by the room left in the context.</summary>
@@ -62,27 +62,27 @@ public sealed record GenerationRequest
     public IReadOnlyList<PromptMedia> PromptMedia { get; init; } = [];
     /// <summary>
     /// Rope position ids of the prompt rows, [prompt length, <see cref="IBatchDecoder.PositionAxes"/>] row-major, for models whose image
-    /// spans advance the position by less than their rows (M-RoPE); null: each row's position is its index.
+    /// spans advance the position by less than their rows (M-RoPE); empty: each row's position is its index.
     /// </summary>
-    public int[]? PromptPositions { get; init; }
+    public ReadOnlyMemory<int> PromptPositions { get; init; }
     /// <summary>
-    /// Rope position of the first generated token (the row after the prompt) when <see cref="PromptPositions"/> is given; null: the prompt
+    /// Rope position of the first generated token (the row after the prompt) when <see cref="PromptPositions"/> is given (not empty); null: the prompt
     /// length. Every later row continues from it.
     /// </summary>
     public int? NextPosition { get; init; }
     /// <summary>
-    /// Per prompt row, whether it goes through the language model's media weight set (CogVLM's visual experts); null: the
+    /// Per prompt row, whether it goes through the language model's media weight set (CogVLM's visual experts); empty: the
     /// <see cref="PromptMedia"/> rows do and no other row.
     /// </summary>
-    public bool[]? PromptMediaWeights { get; init; }
+    public ReadOnlyMemory<bool> PromptMediaWeights { get; init; }
     /// <summary>
     /// Per prompt row, how many of the following prompt rows it also attends to (<see cref="Models.InputRole.AttentionLookahead"/>), for prompts
-    /// whose bidirectional blocks include text rows (PaliGemma's image + prompt prefix, <see cref="Vision.MultimodalPrompt.Lookahead"/>); null: the
+    /// whose bidirectional blocks include text rows (PaliGemma's image + prompt prefix, <see cref="Vision.MultimodalPrompt.Lookahead"/>); empty: the
     /// rows of each <see cref="PromptMedia"/> see each other where the decoder has bidirectional media rows. Every row of a block depends on the
     /// whole block, so the block's tokens and media are part of the prefix-cache key of its KV blocks, and prompt chunks end before a block that
     /// would not fit (a block longer than a chunk is split, its parts seeing within themselves). Ignored by decoders without bidirectional media rows.
     /// </summary>
-    public int[]? PromptLookahead { get; init; }
+    public ReadOnlyMemory<int> PromptLookahead { get; init; }
     /// <summary>
     /// Compute the whole prompt instead of reusing cached KV (the request still leaves its blocks for later ones). Set it for requests
     /// that need every prompt position computed, e.g. prompt log-probabilities.

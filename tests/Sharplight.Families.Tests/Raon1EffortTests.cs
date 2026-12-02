@@ -114,7 +114,7 @@ public class Raon1EffortTests
         using var device = OpenDevice(vulkan: false);
         using var model = LlmModel.Load(TestHost.Loader, Model, new LlmLoadOptions { Devices = [new DeviceSlot { Device = device }], ContextLength = 64, MaxBatchTokens = 16 });
         using var engine = new InferenceEngine(model.CreateBatchDecoder(slots: 1), model.Tokenizer, new EngineOptions());
-        var e = Assert.Throws<EngineException>(() => engine.Submit(new GenerationRequest { PromptTokens = [682, 9920], ReasoningEffort = "minimal" }));
+        var e = Assert.Throws<EngineException>(() => engine.Submit(new GenerationRequest { PromptTokens = new int[] { 682, 9920 }, ReasoningEffort = "minimal" }));
         Assert.Equal("invalid_request", e.Code);
         Assert.Contains("xhigh", e.Message, StringComparison.Ordinal);
     }

@@ -5,10 +5,10 @@ namespace Sharplight.Llm.Serving.Chat;
 /// <summary>A plain text completion request (no chat template).</summary>
 public sealed class CompletionRequest
 {
-    /// <summary>Prompt text (tokenized with special tokens added); ignored when <see cref="PromptTokens"/> is set.</summary>
+    /// <summary>Prompt text (tokenized with special tokens added); ignored when <see cref="PromptTokens"/> is not empty.</summary>
     public string? Prompt { get; init; }
-    /// <summary>Already tokenized prompt.</summary>
-    public int[]? PromptTokens { get; init; }
+    /// <summary>Already tokenized prompt; empty: tokenize <see cref="Prompt"/>.</summary>
+    public ReadOnlyMemory<int> PromptTokens { get; init; }
     /// <summary>How the next token is chosen.</summary>
     public SamplingParams Sampling { get; init; } = new();
     /// <summary>Maximum generated tokens; 0 uses <see cref="ModelServiceOptions.DefaultMaxTokens"/>.</summary>

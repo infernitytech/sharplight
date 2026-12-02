@@ -74,8 +74,8 @@ public sealed class RealLoraTests
             File.WriteAllBytes(Path.Combine(output, $"lora-{id}-diffusers.png"), PngCodec.Encode(expected));
         }
 
-        double psnr = Env.Psnr(result.Images[0].Rgb, expected.Rgb);
-        double fromBase = Env.Psnr(result.Images[0].Rgb, unadapted.Rgb);
+        double psnr = Env.Psnr(result.Images[0].Rgb.AsArray(), expected.Rgb.AsArray());
+        double fromBase = Env.Psnr(result.Images[0].Rgb.AsArray(), unadapted.Rgb.AsArray());
         TestContext.Current.SendDiagnosticMessage($"{id}: {psnr:F1} dB from diffusers with the LoRA, {fromBase:F1} dB from the image without it");
         Assert.True(psnr > 25, $"{id}: PSNR {psnr:F1} dB");
         Assert.True(fromBase < psnr - 5, $"{id}: the LoRA barely changes the image ({fromBase:F1} dB from the unadapted one)");

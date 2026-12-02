@@ -78,7 +78,7 @@ public sealed class QwenImageEditTests
             File.WriteAllBytes(Path.Combine(output, $"qwen-edit-2511-{count}-diffusers.png"), PngCodec.Encode(expected));
         }
 
-        double psnr = Env.Psnr(result.Images[0].Rgb, expected.Rgb);
+        double psnr = Env.Psnr(result.Images[0].Rgb.AsArray(), expected.Rgb.AsArray());
         TestContext.Current.SendDiagnosticMessage($"{count} picture(s): PSNR {psnr:F1} dB, {watch.Elapsed.TotalSeconds:F0} s");
         Assert.True(psnr > 24, $"{count} picture(s): PSNR {psnr:F1} dB");
     }

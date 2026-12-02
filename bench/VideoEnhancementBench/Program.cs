@@ -111,7 +111,7 @@ if (options.OutputU8 is { } raw)
     using var stream = File.Create(raw);
     foreach (var frame in last!.Frames)
     {
-        stream.Write(frame.Rgb);
+        stream.Write(frame.Rgb.Span);
     }
 }
 

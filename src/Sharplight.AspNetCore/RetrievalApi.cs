@@ -270,13 +270,13 @@ public static class RetrievalApi
             var vector = result.Vectors[i];
             var embedding = new JsonObject
             {
-                ["indices"] = new JsonArray([.. vector.Indices.Select(x => (JsonNode)JsonValue.Create(x))]),
-                ["values"] = new JsonArray([.. vector.Values.Select(x => (JsonNode)JsonValue.Create(x))]),
+                ["indices"] = new JsonArray([.. vector.Indices.ToArray().Select(x => (JsonNode)JsonValue.Create(x))]),
+                ["values"] = new JsonArray([.. vector.Values.ToArray().Select(x => (JsonNode)JsonValue.Create(x))]),
             };
             var item = new JsonObject { ["object"] = "embedding", ["index"] = i, ["embedding"] = embedding };
             if (returnTokens)
             {
-                item["tokens"] = new JsonArray([.. vector.Indices.Select(x => (JsonNode?)JsonValue.Create(model.TokenText(x)))]);
+                item["tokens"] = new JsonArray([.. vector.Indices.ToArray().Select(x => (JsonNode?)JsonValue.Create(model.TokenText(x)))]);
             }
 
             data.Add((JsonNode)item);

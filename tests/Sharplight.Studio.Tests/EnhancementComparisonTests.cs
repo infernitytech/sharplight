@@ -34,7 +34,7 @@ public sealed class EnhancementComparisonTests
     /// <summary>The blue value of the fake enhancer's frame <paramref name="index"/>.</summary>
     private static byte EnhancedBlue(int index) => (byte)(index * 10 * 37);
 
-    private static byte Blue(ImageInput image) => image.Rgb[2];
+    private static byte Blue(ImageInput image) => image.Rgb.Span[2];
 
     private static FakeVideoEnhancer AddEnhancer(TestServices services)
     {

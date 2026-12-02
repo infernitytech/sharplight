@@ -148,7 +148,7 @@ public sealed class TinyFluxTests
         var request = new ImageGenerationRequest { Prompt = index.GetProperty("prompt").GetString()! };
         var result = await generator.GenerateAsync(request, options, TestContext.Current.CancellationToken);
         var expected = PlanarImage.FromPlanar(Tensor(variant, source == "gguf" ? "q8_image" : "image"), width, height, 0f, 1f);
-        double psnr = Env.Psnr(result.Images[0].Rgb, expected.Rgb);
+        double psnr = Env.Psnr(result.Images[0].Rgb.AsArray(), expected.Rgb.AsArray());
         Assert.True(psnr > 40, $"{variant} from {source} on {device}: PSNR {psnr:F1} dB");
     }
 
@@ -234,7 +234,7 @@ public sealed class TinyFluxTests
             };
             var result = await generator.GenerateAsync(new ImageGenerationRequest { Prompt = index.GetProperty("prompt").GetString()! }, options,
                 TestContext.Current.CancellationToken);
-            double psnr = Env.Psnr(result.Images[0].Rgb, PlanarImage.FromPlanar(Tensor("dev", "q8_image"), width, height, 0f, 1f).Rgb);
+            double psnr = Env.Psnr(result.Images[0].Rgb.AsArray(), PlanarImage.FromPlanar(Tensor("dev", "q8_image"), width, height, 0f, 1f).Rgb.AsArray());
             Assert.True(psnr > 40, $"bare companions on {device}: PSNR {psnr:F1} dB");
         }
         finally
@@ -277,7 +277,7 @@ public sealed class TinyFluxTests
             };
             var ct = TestContext.Current.CancellationToken;
             var result = await generator.GenerateAsync(new ImageGenerationRequest { Prompt = index.GetProperty("prompt").GetString()! }, options, ct);
-            double psnr = Env.Psnr(result.Images[0].Rgb, PlanarImage.FromPlanar(Tensor("schnell", "q8_image"), width, height, 0f, 1f).Rgb);
+            double psnr = Env.Psnr(result.Images[0].Rgb.AsArray(), PlanarImage.FromPlanar(Tensor("schnell", "q8_image"), width, height, 0f, 1f).Rgb.AsArray());
             Assert.True(psnr > 40, $"package: PSNR {psnr:F1} dB");
             var square = await generator.GenerateAsync(new ImageGenerationRequest { Prompt = "a red cube" }, new ImageGenerationOptions { Width = 32, Height = 32, Seed = 3 }, ct);
             Assert.Equal(32, square.Images[0].Width);

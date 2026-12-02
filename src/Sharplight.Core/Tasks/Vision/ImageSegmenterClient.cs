@@ -69,7 +69,7 @@ internal sealed class ImageSegmenterClient : IImageSegmenter
             lock (_gate)
             {
                 var processed = _processor.Process(image);
-                _encoder.SetInput<float>(_pixels, processed.Planes);
+                _encoder.SetInput<float>(_pixels, processed.Planes.Span);
                 _encoder.Run(new RunParameters());
                 return new SegmentationImage(this, image.Width, image.Height, Read(_encoder, WellKnown.SegmentEmbeddingOutput), Read(_encoder, WellKnown.SegmentFeatures0Output),
                     Read(_encoder, WellKnown.SegmentFeatures1Output));

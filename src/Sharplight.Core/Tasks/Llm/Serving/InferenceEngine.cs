@@ -445,7 +445,7 @@ public sealed class InferenceEngine : IDisposable
         var hash = new HashCode();
         hash.Add(request.CachePartition);
         hash.Add(request.CacheSalt);
-        foreach (int t in request.PromptTokens.AsSpan(0, Math.Min(request.PromptTokens.Length, LaneAffinityTokens)))
+        foreach (int t in request.PromptTokens.Span.Slice(0, Math.Min(request.PromptTokens.Length, LaneAffinityTokens)))
         {
             hash.Add(t);
         }
@@ -502,7 +502,7 @@ public sealed class InferenceEngine : IDisposable
             throw new EngineException("The prompt is empty.", "invalid_request");
         }
         int vocabulary = Math.Min(_decoder.VocabSize, _decoder.EmbeddingRows);
-        foreach (var t in request.PromptTokens)
+        foreach (var t in request.PromptTokens.Span)
         {
             if ((uint)t >= (uint)vocabulary)
             {
@@ -601,7 +601,7 @@ public sealed class InferenceEngine : IDisposable
     /// <exception cref="EngineException">The request's media or positions do not fit the prompt or the decoder (code <c>invalid_request</c>).</exception>
     private PromptLayout? MediaLayout(GenerationRequest request)
     {
-        if (request.PromptMedia.Count == 0 && request.PromptPositions is null && request.PromptMediaWeights is null && request.PromptLookahead is null)
+        if (request.PromptMedia.Count == 0 && request.PromptPositions.IsEmpty && request.PromptMediaWeights.IsEmpty && request.PromptLookahead.IsEmpty)
         {
             return null;
         }
@@ -628,17 +628,17 @@ public sealed class InferenceEngine : IDisposable
             end = m.End;
         }
 
-        if (error is null && request.PromptPositions is { } positions && positions.Length != n * _decoder.PositionAxes)
+        if (error is null && request.PromptPositions is { IsEmpty: false } positions && positions.Length != n * _decoder.PositionAxes)
         {
             error = $"The prompt positions hold {positions.Length} values; the model takes {_decoder.PositionAxes} per prompt token ({n * _decoder.PositionAxes}).";
         }
 
-        if (error is null && request.PromptMediaWeights is { } weights && weights.Length != n)
+        if (error is null && request.PromptMediaWeights is { IsEmpty: false } weights && weights.Length != n)
         {
             error = $"The prompt media weights hold {weights.Length} flags for {n} prompt tokens.";
         }
 
-        if (error is null && request.PromptLookahead is { } lookahead && lookahead.Length != n)
+        if (error is null && request.PromptLookahead is { IsEmpty: false } lookahead && lookahead.Length != n)
         {
             error = $"The prompt lookahead holds {lookahead.Length} entries for {n} prompt tokens.";
         }
@@ -650,7 +650,7 @@ public sealed class InferenceEngine : IDisposable
         }
 
         var layout = new PromptLayout(request, _decoder.PositionAxes, _decoder.TextPositionAxes);
-        if (request.PromptLookahead is not null && _decoder.BidirectionalMediaRows && layout.BidirectionalSpans.FirstOrDefault(b => b.End - b.Start > _budget) is { End: > 0 } big)
+        if (!request.PromptLookahead.IsEmpty && _decoder.BidirectionalMediaRows && layout.BidirectionalSpans.FirstOrDefault(b => b.End - b.Start > _budget) is { End: > 0 } big)
         {
             // Every row of a block needs the K/V of all its rows in every layer: the whole block goes into one step.
             Metrics.Rejected();

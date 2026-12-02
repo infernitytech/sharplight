@@ -26,6 +26,14 @@ Restart signal after an unrecoverable device loss (#744, docs/hosting.md "Device
   `RestartReason`, `DeviceStatus.RestartRequired`; `/health/live`, `/health/ready` and `/health` answer 503 `restart_required`, metric
   `sharplight_restart_required`; optional exit `restartExitCode` / `serve --restart-exit-code`.
 
+Read-only buffers, second pass (#371, docs/code-style.md "Public API conventions", breaking; old → new in docs/migration.md "0.5 → 0.6"):
+  the remaining public arrays on requests and results are read-only: `ImageInput.Rgb`, `ProcessedImage.Planes`, `ImageData.Bytes`,
+  `DecodedImage.Pixels`, `TimeSeriesColumn.Values`, `AudioLatents.Values`, `EncodedMedia.Embeddings`, `SparseVector.Indices` / `Values`,
+  `SpanPrompt.Tokens`, `GenerationRequest.PromptTokens` / `PromptPositions` / `PromptLookahead` / `PromptMediaWeights`,
+  `CompletionRequest.PromptTokens` and `VoiceTensor.Data` are `ReadOnlyMemory<T>` (arrays still convert without a copy; optional ones are
+  empty instead of `null`), `VoiceTensor.Shape` and `HistogramSnapshot.UpperBounds` / `Counts` are `IReadOnlyList<T>`. Configuration
+  records (`*HyperParameters`) and engine plumbing (`HostTensor`, `TensorRef`, ...) keep arrays.
+
 ## 0.5
 
 The first published version after 0.3.3 (0.4 was cut but never published): NativeAOT-capable libraries and CLI, the C API, a failed or

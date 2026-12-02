@@ -216,7 +216,7 @@ public sealed class TinyAutoencoderTests
             File.WriteAllBytes(Path.Combine(output, "sd15-taesd-diffusers.png"), PngCodec.Encode(expected));
         }
 
-        double psnr = Env.Psnr(result!.Images[0].Rgb, expected.Rgb);
+        double psnr = Env.Psnr(result!.Images[0].Rgb.AsArray(), expected.Rgb.AsArray());
         TestContext.Current.SendDiagnosticMessage($"SD 1.5 + TAESD: PSNR {psnr:F1} dB");
         Assert.True(psnr > 40, $"PSNR {psnr:F1} dB");
         // Previews come from the tiny autoencoder at the full size.

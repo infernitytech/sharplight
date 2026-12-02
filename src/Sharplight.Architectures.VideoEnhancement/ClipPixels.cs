@@ -71,6 +71,7 @@ internal static class ClipPixels
         ResampleTaps columns)
     {
         int inWidth = frame.Width;
+        var rgb = frame.Rgb.AsArray();
         int inHeight = frame.Height;
         var horizontal = new float[inHeight * width];
         int plane = paddedWidth * paddedHeight;
@@ -84,7 +85,7 @@ internal static class ClipPixels
                     int start = columns.Start[x];
                     for (int i = 0; i < columns.Count[x]; i++)
                     {
-                        sum += columns.Weights[x * columns.Max + i] * (frame.Rgb[(y * inWidth + start + i) * 3 + c] / 255f);
+                        sum += columns.Weights[x * columns.Max + i] * (rgb[(y * inWidth + start + i) * 3 + c] / 255f);
                     }
 
                     horizontal[y * width + x] = sum;

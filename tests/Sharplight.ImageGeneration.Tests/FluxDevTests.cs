@@ -95,7 +95,7 @@ public sealed class FluxDevTests
             File.WriteAllBytes(Path.Combine(output, $"flux-dev-gguf-{size}-diffusers.png"), PngCodec.Encode(expected));
         }
 
-        double psnr = Env.Psnr(result.Images[0].Rgb, expected.Rgb);
+        double psnr = Env.Psnr(result.Images[0].Rgb.AsArray(), expected.Rgb.AsArray());
         TestContext.Current.SendDiagnosticMessage($"dev {size}: PSNR {psnr:F1} dB");
         Assert.True(psnr > 30, $"dev {size}: PSNR {psnr:F1} dB");
     }

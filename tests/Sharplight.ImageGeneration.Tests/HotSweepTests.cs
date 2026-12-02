@@ -98,7 +98,7 @@ public sealed class HotSweepTests
             File.WriteAllBytes(Path.Combine(output, $"hot-{id}-diffusers.png"), PngCodec.Encode(expected));
         }
 
-        double psnr = Env.Psnr(result.Images[0].Rgb, expected.Rgb);
+        double psnr = Env.Psnr(result.Images[0].Rgb.AsArray(), expected.Rgb.AsArray());
         TestContext.Current.SendDiagnosticMessage($"{id} ({size}): PSNR {psnr:F1} dB; load {load:F1} s, image {seconds:F1} s");
         Assert.True(psnr > manifest.GetProperty("min_psnr").GetDouble(), $"{id}: PSNR {psnr:F1} dB");
     }

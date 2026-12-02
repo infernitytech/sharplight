@@ -31,7 +31,7 @@ public sealed class PillowFixtureTests
         int largest = 0;
         for (int i = 0; i < reference.Pixels.Length; i++)
         {
-            int difference = Math.Abs(reference.Pixels[i] - actual.Pixels[i]);
+            int difference = Math.Abs(reference.Pixels.Span[i] - actual.Pixels.Span[i]);
             mismatches += difference == 0 ? 0 : 1;
             largest = Math.Max(largest, difference);
         }

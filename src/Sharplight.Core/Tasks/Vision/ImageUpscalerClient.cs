@@ -222,11 +222,12 @@ internal sealed class ImageUpscalerClient : IImageUpscaler
     {
         int count = image.Width * image.Height;
         var planes = new float[3 * count];
+        var rgb = image.Rgb.Span;
         for (int i = 0; i < count; i++)
         {
-            planes[i] = image.Rgb[3 * i] / 255f;
-            planes[count + i] = image.Rgb[(3 * i) + 1] / 255f;
-            planes[(2 * count) + i] = image.Rgb[(3 * i) + 2] / 255f;
+            planes[i] = rgb[3 * i] / 255f;
+            planes[count + i] = rgb[(3 * i) + 1] / 255f;
+            planes[(2 * count) + i] = rgb[(3 * i) + 2] / 255f;
         }
 
         return planes;

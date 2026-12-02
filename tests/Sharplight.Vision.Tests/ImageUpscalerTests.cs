@@ -67,7 +67,7 @@ public class ImageUpscalerTests
         double sum = 0;
         for (int i = 0; i < a.Rgb.Length; i++)
         {
-            double d = a.Rgb[i] - b.Rgb[i];
+            double d = a.Rgb.Span[i] - b.Rgb.Span[i];
             sum += d * d;
         }
 
