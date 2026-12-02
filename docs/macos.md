@@ -799,12 +799,17 @@ branch `macos/metal-r1`, round 2 (split-K `gemm_sg`, 8x8 flash attention, `int_d
   one, so the M1's compiler takes the new tiles. But Qwen2.5-0.5B Q4_K_M `--bench 128` prefill fell 20-25 % against the two runs before
   it (`metal-async` best 1234-1316 tok/s, per-run means 1197-1296, against 1520-1729 / 1497-1678 in runs 46846970448 and 46856451392),
   with decode unchanged (benchmarks §310 "CI M1 VM"). The simdgroup form is what M1-M4 run by default (the M6 takes `GEMM_TM`), so #914
-  A/Bs the forms within one CI run and pins the old one for the families it loses on.
-  That A/B is in macos.yml's metal job (#914): "LLM benchmark, gemm_sg forms" runs Qwen2.5-0.5B `--bench 128` / `512` with the default,
-  `old` (the full old form) and its single knobs `tile` (`SG_TBM=64,SG_TBN=128`), `db0` (`SG_DB=0`), `layout0` (`SG_LAYOUT=0`) in three
-  rounds with the order rotated (`metal-sg <tokens>` notices, a line per run), and "gemm_sg throughput by form" runs `GemmThroughputTests`
-  with `SHARPLIGHT_GEMM_TM=0` per form in two rounds (`metal-sg-gemm <form>` notices with TFLOPS and checksums, which must agree across
-  forms). Reading the first run and pinning the winner for devices without `matrix_tensor_ops` is #915; until then every device keeps #788's form. The flash attention kernel `fa` has an 8x8 form (`FA_FRAG8`: each 16x16 tile of S and P·V as 2 x 2 fragments;
+  A/Bs the forms within one CI run to pin a form per device capability.
+  #914 A/B'd the forms within one CI run of the metal job (run 46888945328, `33f2f848`; `SHARPLIGHT_GEMM_SG_MACROS`: the default, `old`,
+  and the single knobs `tile` = `SG_TBM=64,SG_TBN=128`, `db0` = `SG_DB=0`, `layout0` = `SG_LAYOUT=0`; Qwen2.5-0.5B `--bench 128` / `512` in
+  three rotated rounds, `GemmThroughputTests` with `SHARPLIGHT_GEMM_TM=0` in two). The second staging buffer is what loses on the M1:
+  `db0` runs pp512 at 1803-1823 tok/s (medians per round) against the default's 1380-1394 and `old`'s 1692-1711 (pp128 1651-1685 / 1235-1297 / 1599-1623), and the
+  kernels at 1.42-1.58 TFLOPS against 1.06-1.17 / 1.31-1.51 at 512 rows. `tile` and `layout0` alone don't recover it. The checksums are
+  identical across all five forms. So since #915 devices without `matrix_tensor_ops` run 128 x 32 / 64 x 64 tiles with contiguous fragments
+  and a single staging buffer (`SG_DB=0`, keyed on that capability in `GraphLowerer.SmallMatrixDoubleBuffer`). Double buffering stays only
+  for family-10 GPUs with `SHARPLIGHT_GEMM_TM=0`, where it was measured to win (#788). M2-M4 are unmeasured and assumed to behave like the M1.
+  `SG_DB=1` in `SHARPLIGHT_GEMM_SG_MACROS` brings the double buffer back. The A/B steps were removed again (they cost ~16 minutes); the
+  metal job's `metal-bench` / `metal-async` prefill lines are the check (benchmarks §310 "CI M1 VM"). The flash attention kernel `fa` has an 8x8 form (`FA_FRAG8`: each 16x16 tile of S and P·V as 2 x 2 fragments;
   `fe` is not used there). `int_dot` is reported too: Metal has no packed int8 dot instruction, so the integer-dot matvecs
   compile to unpacked integer multiply-adds (as MoltenVK emulates it), which still read fewer activation bytes than the f32
   matvecs. No `bf16` yet.
