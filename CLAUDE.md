@@ -568,6 +568,9 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   Usable / Stale / OtherDevice with `ArtifactKeyMismatch` reasons), `LlmModel` / `TaskModel.LoadStatistics` (recorded by the internal
   `LoadStatisticsRecorder`, the progress receiver of every load and compile of the model: pass it, not `Options.Progress`, into new
   `CompileOptions` of a model), `IComputeDevice.CodeStatistics` (a new GPU provider fills it), `sharplight-convert artifacts` / `prune`.
+  Surfaced (#686) in Studio's inspector (*Artifacts* → *Check on this machine* / *Prune*: `IPrecompileService.CheckArtifactsAsync` /
+  `PruneArtifactSetsAsync`, `ArtifactsViewModel`), hosting (`LoadedModel.LoadStatistics` → `HostedModelStatus.LoadStatistics`; a new
+  `LoadedModel` subclass wrapping a model should override it) and the C API (`sharplight_model_get_load_statistics`).
 - Offline precompilation for GPUs that are not present (#34): CUDA profiles of known models come from `CudaKnownGpus`
   (`sharplight-convert precompile x.slm --profile cuda:rtx-4090`, `profile --known`/`--list`). The PTX a load asks for depends on the SM
   count, so a new model needs its exact `cuDeviceGetName` name and SM count; `KnownGpuProfileTests` (GPU-gated) checks a live GPU's entry.
@@ -829,6 +832,9 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   `_cancellation`: `TaskLoadOptions.CancellationToken` linked with the token given to `Load`) goes into every `CompileOptions` the model builds;
   a new compile path of a loaded model must pass it too (`PlacementFor`, `VisionEncoder.Create`, `PackedBatchRunner.Compile`). `ModelHost` keeps one
   `CancellationTokenSource` per load (`CancelLoad`, unload while loading, dispose); a cancelled load ends `Unloaded` with `ModelLoadCanceledException`.
+  Kernel compiles take the load's token too (#682: `SlangCompiler.Compile` / `CompileLibrary` / `CompileCuda` overloads with a token, the lowering
+  passes `_opt.Compile.CancellationToken`): a queued Slang job is skipped when every request for its kernel was cancelled before it started
+  (`CompiledKernel.AddInterest` / `TryStart`; faults with `OperationCanceledException`, leaves `_memCache`, so the next request queues it again).
   #647: request tokens cancel lazy compiles through `TaskModel.CompileComponent(..., CancellationToken)` / `Compile(..., CancellationToken)`
   (the request is detached once the compile returns, so cached graphs stay usable); a new client compile on a request path must pass its token.
   Segment constructors take kernels synchronously (state-reset launches): call `KernelLaunch.WaitForKernels(launches, options.CancellationToken)`
@@ -1041,8 +1047,11 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   on those OSes, `C_API_LIB=<package>/lib` tests a package instead of publishing). Distribution (#665, c-api.md "Distribution"): `c-api.yml`
   builds each RID on its runner, `packaging/c-api/package.sh` lays out `sharplight-c-<version>-<rid>` and refuses unlisted publish files (add a
   new native dependency there), `packaging/c-api/Sharplight.Native.Package.csproj` packs the NuGet `Sharplight.Native` (not in the solution);
-  first CI run (#696): Linux floor glibc 2.38 (`fmod` / `fmodf`; `GLIBC_MAX`, set it higher for a local Fedora package), Windows' import library comes
-  from `bin/.../native/` via the csproj's `PublishImportLibrary`, Slang's `libslang-glslang.dylib` is a Mach-O bundle; passing package steps put their report into the `aot-step` notice;
+  RIDs linux-x64 / linux-arm64 / osx-arm64 / win-x64 / win-arm64. Linux links against .NET's glibc 2.27 sysroot (#697): `AOT_SYSROOT=$(python3 -I
+  tools/aot-check/sysroot.py <rid> <dir>)` for `publish.sh` (needs clang + lld; no Docker, fetches only the image's sysroot layer), package.sh's
+  `GLIBC_MAX` is 2.34 (Slang's floor; without the sysroot ubuntu-24.04 needs 2.38 for `fmod` / `fmodf`, #696). First CI run (#696): Windows'
+  import library comes from `bin/.../native/` via the csproj's `PublishImportLibrary`, Slang's `libslang-glslang.dylib` is a Mach-O bundle;
+  passing package steps put their report into the `aot-step` notice;
   samples in `samples/c-api` (C, Rust without crates);
   on fedora-blackwell set `VK_DRIVER_FILES=.../lvp_icd.x86_64.json` unless the session has the GPU (Vulkan sees it regardless of CUDA's mask).
   No ICU (#646, docs/native-aot.md "Globalization (ICU)"): `string.Normalize` is a silent no-op under `InvariantGlobalization`; normalize

@@ -332,6 +332,7 @@ public sealed class ModelHostManager : IModelHostManager, IDisposable
             DiskExpertBytes = disk?.DiskBackedBytes ?? 0,
             ExpertCache = disk?.Statistics,
             ExpertReadBytesPerSecond = disk?.MeasuredReadBytesPerSecond,
+            LoadStatistics = model.State == ModelState.Loaded ? instance?.LoadStatistics : null,
         };
     }
 

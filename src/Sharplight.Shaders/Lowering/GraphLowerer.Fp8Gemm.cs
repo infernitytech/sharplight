@@ -169,7 +169,7 @@ public sealed partial class GraphLowerer
             var macros = Fp8GemmMacros(weightA.Type, n, k, tileRows, 1);
             macros["DUAL"] = "1";
             macros["KERNEL_GEMM_FP8"] = "1";
-            var kernel = _compiler.Compile("gemm_fp8_dual.slang", epilogueSource, "gemm_fp8", _opt.Target, macros, _opt.Cache);
+            var kernel = _compiler.Compile("gemm_fp8_dual.slang", epilogueSource, "gemm_fp8", _opt.Target, macros, _opt.Cache, cancellationToken: _opt.Compile.CancellationToken);
             variants.Add(new KernelVariant(b => Generated(rows(b)) && TileRows(rows(b)) == tileRows && DualSplit(rows(b)) == 1, kernel,
                 b => new Grid(Grid.Div(rows(b), tileRows), Grid.Div(n, outputs))));
         }
@@ -221,7 +221,7 @@ public sealed partial class GraphLowerer
                 macros["DUAL"] = "1";
                 macros["KERNEL_GEMM_FP8"] = "1";
                 macros["SPLITK_FUSED"] = "1";
-                var kernel = _compiler.Compile("gemm_fp8_dual.slang", epilogueSource, "gemm_fp8", _opt.Target, macros, _opt.Cache);
+                var kernel = _compiler.Compile("gemm_fp8_dual.slang", epilogueSource, "gemm_fp8", _opt.Target, macros, _opt.Cache, cancellationToken: _opt.Compile.CancellationToken);
                 return new KernelVariant(b => DualSplit(rows(b)) == s, kernel, b => new Grid(Grid.Div(rows(b), DualFp8AlwaysMaxRows), Grid.Div(n, outputs64), (uint)s));
             });
             Emit($"{label} fp8 split-k", nodes, [.. splitVariants],

@@ -27,6 +27,42 @@
             </DataTemplate>
           </ItemsControl.ItemTemplate>
         </ItemsControl>
+        <Border Classes="card" Padding="14,10" Margin="0,6,0,0" x:Name="MachineCheck">
+          <StackPanel Spacing="6">
+            <DockPanel>
+              <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                <CheckBox Content="Compact afterwards" IsChecked="{Binding CompactAfterPrune}" IsVisible="{Binding HasStaleSets}"
+                          ToolTip.Tip="Rewrite the file without the removed bytes (else they stay as dead space until a compact)." />
+                <Button Classes="small danger" x:Name="PruneStale" Content="{Binding PruneLabel}" Command="{Binding PruneStaleCommand}"
+                        IsVisible="{Binding HasStaleSets}"
+                        ToolTip.Tip="Removes the sets that are stale on this machine's devices and used by none of them. Precompile again to replace them." />
+                <Button Classes="small" x:Name="CheckDevices" Content="Check on this machine" Command="{Binding CheckDevicesCommand}"
+                        ToolTip.Tip="Compares the stored sets with this machine's devices: used, stale (another driver or OS build, kernel ABI or compiler) or for another device." />
+              </StackPanel>
+              <StackPanel Spacing="2" VerticalAlignment="Center">
+                <TextBlock Classes="section" Text="ON THIS MACHINE" />
+                <TextBlock Classes="caption" Text="{Binding CheckStatus}" TextWrapping="Wrap"
+                           IsVisible="{Binding CheckStatus, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+              </StackPanel>
+            </DockPanel>
+            <ItemsControl ItemsSource="{Binding Devices}" IsVisible="{Binding HasChecked}">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate x:DataType="ivm:ArtifactDeviceRow">
+                  <Grid ColumnDefinitions="220,90,*" Margin="0,2" ToolTip.Tip="{Binding Outlook}">
+                    <TextBlock Classes="caption" Text="{Binding Device}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                    <TextBlock Grid.Column="1" Classes="caption" Text="{Binding Provider}" />
+                    <StackPanel Grid.Column="2" Spacing="1">
+                      <TextBlock Classes="caption" Text="{Binding Summary}" TextWrapping="Wrap"
+                                 Foreground="{DynamicResource WarningTextBrush}" IsVisible="{Binding HasStale}" />
+                      <TextBlock Classes="caption" Text="{Binding Summary}" TextWrapping="Wrap" IsVisible="{Binding !HasStale}" />
+                      <TextBlock Classes="caption muted" Text="{Binding Outlook}" TextWrapping="Wrap" />
+                    </StackPanel>
+                  </Grid>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+          </StackPanel>
+        </Border>
       </StackPanel>
       <ListBox Grid.Row="1" Classes="plain" ItemsSource="{Binding Sets}" SelectedItem="{Binding SelectedSet}">
         <ListBox.ItemTemplate>
@@ -40,6 +76,10 @@
                   <TextBlock Classes="section" Text="{Binding Heading}" />
                   <TextBlock Text="{Binding Label}" FontWeight="SemiBold" FontSize="13" TextTrimming="CharacterEllipsis" />
                   <TextBlock Classes="caption" Text="{Binding BuiltFor}" TextWrapping="Wrap" MaxHeight="48" TextTrimming="CharacterEllipsis" />
+                  <Border Classes="badge warn" HorizontalAlignment="Left" IsVisible="{Binding IsStale}" Margin="0,2,0,0">
+                    <TextBlock Text="{Binding MachineStatus}" TextWrapping="Wrap" />
+                  </Border>
+                  <TextBlock Classes="caption" Text="{Binding MachineStatus}" TextWrapping="Wrap" IsVisible="{Binding ShowsPlainStatus}" />
                 </StackPanel>
               </DockPanel>
             </Border>
@@ -57,6 +97,23 @@
                     <TextBlock Classes="h2" Text="{Binding Label}" />
                     <SelectableTextBlock Classes="caption mono" Text="{Binding Id}" TextWrapping="Wrap" />
                     <TextBlock Classes="caption" Text="{Binding Sizes}" />
+                  </StackPanel>
+                  <StackPanel Spacing="4" IsVisible="{Binding HasDeviceStatuses}">
+                    <Border Classes="divider" Margin="0,2" />
+                    <TextBlock Classes="section" Text="ON THIS MACHINE" />
+                    <ItemsControl ItemsSource="{Binding DeviceStatuses}">
+                      <ItemsControl.ItemTemplate>
+                        <DataTemplate x:DataType="ivm:ArtifactSetStatusRow">
+                          <Grid ColumnDefinitions="260,130,*" Margin="0,1">
+                            <TextBlock Classes="caption" Text="{Binding Device}" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Device}" />
+                            <TextBlock Grid.Column="1" Classes="caption" Text="{Binding Status}" FontWeight="SemiBold"
+                                       Foreground="{DynamicResource WarningTextBrush}" IsVisible="{Binding IsStale}" />
+                            <TextBlock Grid.Column="1" Classes="caption" Text="{Binding Status}" FontWeight="SemiBold" IsVisible="{Binding !IsStale}" />
+                            <SelectableTextBlock Grid.Column="2" Classes="caption mono" Text="{Binding Detail}" TextWrapping="Wrap" IsVisible="{Binding HasDetail}" />
+                          </Grid>
+                        </DataTemplate>
+                      </ItemsControl.ItemTemplate>
+                    </ItemsControl>
                   </StackPanel>
                   <Border Classes="divider" Margin="0,2" />
                   <TextBlock Classes="section" Text="BUILT FOR" />

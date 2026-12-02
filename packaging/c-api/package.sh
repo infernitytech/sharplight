@@ -10,8 +10,9 @@
 #   OUT_DIR/sharplight-c-VERSION-RID-symbols.*   debug information (.dbg, .dSYM, .pdb), not needed at run time
 #
 # It fails when the publish has a file it does not know (a new native dependency must be added here on purpose, e.g. MoltenVK must not
-# come along on macOS, #661), when a file is missing, and checks the binaries: Linux the glibc they need (at most GLIBC_MAX, default 2.38:
-# fmod / fmodf of glibc 2.38 on ubuntu-24.04 where CI builds, #696), macOS that every Mach-O is arm64 and links only system libraries and its own folder,
+# come along on macOS, #661), when a file is missing, and checks the binaries: every binary is built for the RID's architecture; Linux
+# the glibc they need (at most GLIBC_MAX, default 2.34: Slang's floor, RHEL 9 / Ubuntu 22.04; the library itself is linked against the
+# glibc 2.27 sysroot of tools/aot-check/sysroot.py, #697), macOS that every Mach-O links only system libraries and its own folder,
 # Windows that no DLL needs the Visual C++ redistributable.
 set -euo pipefail
 rid="$1"
@@ -78,11 +79,21 @@ cp "$here/licenses/"* "$package/licenses/"
 echo "$version $rid" > "$package/VERSION"
 
 case "$rid" in
+    *-x64) elf_arch='x86-64' pe_arch='x86_64' ;;
+    *-arm64) elf_arch='ARM aarch64' pe_arch='aarch64' ;;
+    *) echo "package: unknown architecture of $rid" >&2; exit 1 ;;
+esac
+glibc_max="${GLIBC_MAX:-2.34}"
+case "$rid" in
     linux-*)
+        for file in "$package"/lib/*.so; do
+            file -b "$file" | grep -q "ELF 64-bit LSB shared object, $elf_arch" \
+                || { echo "package: $file is not a $elf_arch ELF library: $(file -b "$file")" >&2; exit 1; }
+        done
         floor="$(for file in "$package"/lib/*.so; do objdump -T "$file" | grep -oE 'GLIBC_[0-9]+\.[0-9]+' ; done | sort -t. -k2 -n -u | tail -1)"
-        echo "package: $rid needs ${floor:-no versioned} glibc symbols (at most ${GLIBC_MAX:-2.38} allowed)"
-        if [[ -n "$floor" ]] && [[ "$(printf '%s\n%s\n' "${floor#GLIBC_}" "${GLIBC_MAX:-2.38}" | sort -t. -k1,1n -k2,2n | tail -1)" != "${GLIBC_MAX:-2.38}" ]]; then
-            echo "package: $floor is newer than GLIBC_MAX=${GLIBC_MAX:-2.38}" >&2
+        echo "package: $rid needs ${floor:-no versioned} glibc symbols (at most $glibc_max allowed)"
+        if [[ -n "$floor" ]] && [[ "$(printf '%s\n%s\n' "${floor#GLIBC_}" "$glibc_max" | sort -t. -k1,1n -k2,2n | tail -1)" != "$glibc_max" ]]; then
+            echo "package: $floor is newer than GLIBC_MAX=$glibc_max" >&2
             exit 1
         fi ;;
     osx-*)
@@ -102,6 +113,11 @@ case "$rid" in
         # System DLLs only (the Universal CRT is part of Windows 10): no Visual C++ redistributable for the host to install.
         for file in "$package"/lib/*.dll; do
             if command -v llvm-readobj > /dev/null; then
+                arch="$(llvm-readobj --file-headers "$file" | awk '/^ *Arch:/ {print $2}')"
+                if ! echo "$arch" | grep -iqE "^($pe_arch)$"; then
+                    echo "package: $file is not a $rid DLL (Arch: $arch)" >&2
+                    exit 1
+                fi
                 imports="$(llvm-readobj --coff-imports "$file" | awk '/Name:/ && !/Symbol/ {print $2}')"
             else
                 imports="$(objdump -p "$file" | awk '/DLL Name:/ {print $3}')"

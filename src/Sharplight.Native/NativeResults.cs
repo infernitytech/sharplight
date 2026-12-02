@@ -1,6 +1,7 @@
 using Sharplight.Hosting;
 using Sharplight.Hosting.Fit;
 using Sharplight.Llm.Serving.Hosting;
+using Sharplight.Runtime;
 
 namespace Sharplight.Native;
 
@@ -68,6 +69,30 @@ internal static unsafe class NativeResults
         });
     }
 
+    /// <summary>A <c>sharplight_load_statistics</c>, summed over the model's devices.</summary>
+    public static NativeLoadStatistics* LoadStatistics(ModelLoadStatistics statistics)
+    {
+        var code = statistics.Code;
+        return NativeResult.Write<NativeLoadStatistics>([], _ => new NativeLoadStatistics
+        {
+            StructSize = (uint)sizeof(NativeLoadStatistics),
+            DeviceCount = (uint)statistics.Devices.Count,
+            ReadingMs = Ms(statistics.TimeOf(LoadStage.Reading)),
+            BuildingMs = Ms(statistics.TimeOf(LoadStage.Building)),
+            PlacingMs = Ms(statistics.TimeOf(LoadStage.Placing)),
+            CompilingMs = Ms(statistics.TimeOf(LoadStage.Compiling)),
+            DeviceCompilingMs = Ms(statistics.TimeOf(LoadStage.DeviceCompiling)),
+            UploadingMs = Ms(statistics.TimeOf(LoadStage.Uploading)),
+            Kernels = Count(code.Kernels),
+            KernelsFromCache = Count(code.KernelsFromCache),
+            Pipelines = Count(code.Pipelines),
+            PipelinesFromDeviceCode = Count(code.PipelinesFromDeviceCode),
+            RejectedDeviceCode = Count(code.RejectedDeviceCode),
+            PipelineMs = Ms(code.PipelineTime),
+            ModelArtifactEntries = Count(statistics.ModelArtifactEntries),
+        });
+    }
+
     private static int StateOf(ModelState state) => state switch
     {
         ModelState.Loading => 1,
@@ -78,4 +103,8 @@ internal static unsafe class NativeResults
     };
 
     private static ulong Bytes(long value) => (ulong)Math.Max(0, value);
+
+    private static ulong Count(long value) => (ulong)Math.Max(0, value);
+
+    private static ulong Ms(TimeSpan time) => (ulong)Math.Max(0, time.TotalMilliseconds);
 }
