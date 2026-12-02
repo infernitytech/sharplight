@@ -980,8 +980,13 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   #437 (§231, patches in `bench/results/s231/`): on the RTX PRO 4500 these Q4_0 matvecs already run as fast as the same kernel standalone
   (`q4_matvec.cu`); wave-sized persistent grids, multi-wave dependent launches with an L2 prefetch, a Q4_0 repack (aligned 8 / 16-byte code
   loads) and the rotary key written into the present slice were all measured no faster. Don't redo them without a new idea.
-  An L2 prefetch of o_proj's weights during the attention chain (#545, §261, `bench/results/s261/prefetch_chain.cu`) gains at most
-  0.6 % and only from a side launch nothing joins until later; joined at the next barrier, as today's lanes do, it costs 1-8 %. Not built.
+  An L2 prefetch of o_proj's weights during the attention chain (#545, §261, `bench/results/s261/prefetch_chain.cu`) gains only from a
+  side launch nothing joins until later. Built in #568 (§299): `GraphLowerer.WeightPrefetch.cs` emits `weight_prefetch.cu` (2 blocks of bulk
+  L2 prefetches, 2 MiB) for a ≥ 2 MiB weight whose matmul reads an attention's output, as a `KernelLaunch.Detached` launch with
+  `StartsAfter` = every launch writing the query (alternatives per row count; back past an elementwise rotary batch to the q / k / v matvec),
+  rows ≤ 4, CUDA C++ targets with `tensor_copies`. Only `CudaSegment.LaunchWithEdges` runs detached launches (the lanes' own detached stream,
+  joined at the step end); every other path skips them, and nothing may conflict with or depend on one. GPU step -0.3 to -1.1 % on
+  phi-3.5 / Qwen3-8B / Mistral-7B / gemma-3-4b, outputs bit-identical; `SHARPLIGHT_CUDA_WEIGHT_PREFETCH=0` off (`=n` KiB, `_BLOCKS=n`).
   Arena placement (#589, §271): `ActivationAllocator` keeps scratch (`Temp`) and values off bytes freed in the last 2 dependency levels where
   other free memory fits (scratch also in the free top below the high water), so a new writer does not wait for an unrelated launch's last read
   (WAR) and split its hazard batch; a placement change elsewhere (#574) can shift every later one. `SHARPLIGHT_ARENA_FRESH_LEVELS=0` = plain first

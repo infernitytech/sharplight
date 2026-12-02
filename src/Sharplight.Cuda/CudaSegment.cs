@@ -1972,9 +1972,27 @@ public sealed unsafe class CudaSegment : IStreamedSegment, IPartialOutputSegment
         var dependent = new bool[n];
         int slots = 0;
         int lastLibrary = -1;
+        int previous = -1;   // the latest launch that is not detached
         for (int j = 0; j < n; j++)
         {
             var deps = dependencies[j];
+            if (recording[j].Source!.Detached)
+            {
+                // Its own lane, waiting for what it starts after; no stream's tail changes, so no launch queues behind it. Without the
+                // launch it starts after (not recorded for these bindings) it would start with the step: it is left out.
+                streamOf[j] = deps.Length == 0 ? SkippedDetached : Detached;
+                foreach (int d in deps)
+                {
+                    (waits[j] ??= []).Add(d);
+                    if (edgeSlot[d] < 0)
+                    {
+                        edgeSlot[d] = slots++;
+                    }
+                }
+
+                continue;
+            }
+
             if (recording[j].Kernel.Library is not null)
             {
                 if (lastLibrary >= 0 && !deps.Contains(lastLibrary))
@@ -2022,14 +2040,32 @@ public sealed unsafe class CudaSegment : IStreamedSegment, IPartialOutputSegment
                 }
             }
 
-            dependent[j] = j > 0 && waits[j] is null && streamOf[j - 1] == chosen && tail[chosen] == j - 1 && deps.All(d => d == j - 1);
+            dependent[j] = previous >= 0 && waits[j] is null && streamOf[previous] == chosen && tail[chosen] == previous && deps.All(d => d == previous);
             streamOf[j] = chosen;
             tail[chosen] = j;
+            previous = j;
         }
 
         lanes.Fork(_stream);
         for (int j = 0; j < n; j++)
         {
+            if (streamOf[j] == SkippedDetached)
+            {
+                continue;
+            }
+
+            if (streamOf[j] == Detached)
+            {
+                nint side = lanes.DetachedStream();
+                foreach (int d in waits[j] ?? [])
+                {
+                    CudaApi.Check(CudaApi.cuStreamWaitEvent(side, lanes.Edge(edgeSlot[d]), 0), "cuStreamWaitEvent");
+                }
+
+                LaunchDetached(recording[j], side);
+                continue;
+            }
+
             nint stream = streamOf[j] == 0 ? _stream : lanes.Stream(streamOf[j] - 1);
             if (waits[j] is { } list)
             {
@@ -2057,8 +2093,42 @@ public sealed unsafe class CudaSegment : IStreamedSegment, IPartialOutputSegment
 
     private void Launch(CudaRecordedLaunch launch) => Launch(launch, _stream);
 
+    /// <summary><c>streamOf</c> in <see cref="LaunchWithEdges"/> of a detached launch (the lanes' detached stream).</summary>
+    private const int Detached = -1;
+
+    /// <summary><c>streamOf</c> in <see cref="LaunchWithEdges"/> of a detached launch left out (the launch it starts after did not run).</summary>
+    private const int SkippedDetached = -2;
+
+    /// <summary>
+    /// Launches a detached launch (<see cref="KernelLaunch.Detached"/>: an L2 weight prefetch, #568) on <paramref name="stream"/>, never as a
+    /// programmatic dependent; the state that decides the next launch's dependent form describes the segment's own streams, so it is kept.
+    /// </summary>
+    private void LaunchDetached(CudaRecordedLaunch launch, nint stream)
+    {
+        (bool oneWave, long shared, long blocks) = (_previousOneWave, _previousShared, _previousBlocks);
+        _previousOneWave = false;
+        _launchingDetached = true;
+        try
+        {
+            Launch(launch, stream);
+        }
+        finally
+        {
+            _launchingDetached = false;
+            (_previousOneWave, _previousShared, _previousBlocks) = (oneWave, shared, blocks);
+        }
+    }
+
+    /// <summary>Set while <see cref="LaunchDetached"/> runs: every other path skips detached launches (a join or stream order would make later launches wait for them).</summary>
+    private bool _launchingDetached;
+
     private void Launch(CudaRecordedLaunch launch, nint stream)
     {
+        if (launch.Source is { Detached: true } && !_launchingDetached)
+        {
+            return;
+        }
+
         var kernel = launch.Kernel;
         if (kernel.Library is { } gemm)
         {

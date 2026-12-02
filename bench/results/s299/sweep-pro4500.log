@@ -1,0 +1,35 @@
+# the issue-568 work build: back0 = prefetch started after the rotary / present-key batch launch, back1 = after the q / k / v matvec (the rule as built)
+off            ok True 1.22e-04 min 3.612 gpuMin 2.985
+back0 kib512 b1  ok True 1.22e-04 min 3.626 gpuMin 2.982
+back0 kib512 b2  ok True 1.22e-04 min 3.614 gpuMin 2.979
+back0 kib1024 b1  ok True 1.22e-04 min 3.623 gpuMin 2.981
+back0 kib1024 b2  ok True 1.22e-04 min 3.617 gpuMin 2.979
+back0 kib2048 b1  ok True 1.22e-04 min 3.636 gpuMin 2.984
+back0 kib2048 b2  ok True 1.22e-04 min 3.614 gpuMin 2.985
+back0 kib2600 b1  ok True 1.22e-04 min 3.63 gpuMin 2.982
+back0 kib2600 b2  ok True 1.22e-04 min 3.638 gpuMin 2.98
+back1 kib512 b1  ok True 1.22e-04 min 3.613 gpuMin 2.987
+back1 kib512 b2  ok True 1.22e-04 min 3.621 gpuMin 2.987
+back1 kib1024 b1  ok True 1.22e-04 min 3.631 gpuMin 2.978
+back1 kib1024 b2  ok True 1.22e-04 min 3.61 gpuMin 2.972
+back1 kib2048 b1  ok True 1.22e-04 min 3.621 gpuMin 2.986
+back1 kib2048 b2  ok True 1.22e-04 min 3.618 gpuMin 2.97
+back1 kib2600 b1  ok True 1.22e-04 min 3.68 gpuMin 2.982
+back1 kib2600 b2  ok True 1.22e-04 min 3.59 gpuMin 2.972
+off            ok True 1.22e-04 min 3.622 gpuMin 2.989
+back0 kib512 b1  ok True 1.22e-04 min 3.607 gpuMin 2.979
+back0 kib512 b2  ok True 1.22e-04 min 3.615 gpuMin 2.981
+back0 kib1024 b1  ok True 1.22e-04 min 3.604 gpuMin 2.982
+back0 kib1024 b2  ok True 1.22e-04 min 3.612 gpuMin 2.981
+back0 kib2048 b1  ok True 1.22e-04 min 3.606 gpuMin 2.985
+back0 kib2048 b2  ok True 1.22e-04 min 3.609 gpuMin 2.985
+back0 kib2600 b1  ok True 1.22e-04 min 3.623 gpuMin 2.982
+back0 kib2600 b2  ok True 1.22e-04 min 3.604 gpuMin 2.982
+back1 kib512 b1  ok True 1.22e-04 min 3.621 gpuMin 2.987
+back1 kib512 b2  ok True 1.22e-04 min 3.682 gpuMin 2.989
+back1 kib1024 b1  ok True 1.22e-04 min 3.626 gpuMin 2.983
+back1 kib1024 b2  ok True 1.22e-04 min 3.631 gpuMin 2.974
+back1 kib2048 b1  ok True 1.22e-04 min 3.659 gpuMin 2.983
+back1 kib2048 b2  ok True 1.22e-04 min 3.754 gpuMin 2.969
+back1 kib2600 b1  ok True 1.22e-04 min 3.66 gpuMin 2.982
+back1 kib2600 b2  ok True 1.22e-04 min 3.622 gpuMin 2.97

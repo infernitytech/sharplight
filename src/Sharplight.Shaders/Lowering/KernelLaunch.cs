@@ -22,6 +22,22 @@ public sealed class KernelLaunch
     /// </summary>
     public object? WriteGroup { get; init; }
 
+    /// <summary>
+    /// Launches (earlier in the program) this one must start after although it touches none of their memory: an ordering hint for
+    /// launches without buffer accesses of their own, such as <see cref="Detached"/> weight prefetches, which would otherwise be free to
+    /// run at the step's start. Several when the work they mark has alternative launches for different row counts (a matvec, a GEMM and
+    /// its split-K reduction): the launch follows whichever of them run. Orderings that follow the accesses (<see cref="HazardTracker"/>)
+    /// treat each as a conflict.
+    /// </summary>
+    public IReadOnlyList<KernelLaunch> StartsAfter { get; init; } = [];
+
+    /// <summary>
+    /// The launch only warms caches (an L2 prefetch of weights): it writes nothing, nothing reads what it does, and no later launch
+    /// waits for it. A provider runs it on a stream of its own that is joined only at the end of the step (CUDA graph edges, #568)
+    /// and skips it wherever it cannot (sequential or barrier-batch execution), since a join there would cost more than it gains.
+    /// </summary>
+    public bool Detached { get; init; }
+
     /// <summary>Graph node(s) implemented by this launch (for debugging / profiling).</summary>
     public IReadOnlyList<Node> Nodes { get; init; } = [];
 
