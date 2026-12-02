@@ -968,7 +968,8 @@ var chat = lease.As<ChatModelInstance>().Service;
 registered speech recognizers (`services.AddSharplightSpeechRecognizer("whisper-1")` serves the container's `ISpeechRecognizer`; multipart
 WAV upload, `json`, `text`, `srt`, `vtt` and `verbose_json` responses; `timestamp_granularities[]=word` adds `words` to `verbose_json`, and
 `temperature` 0 (the default) decodes greedily with the temperature fallback, as OpenAI documents it),
-`/health` (summary), `/health/live` and `/health/ready` (probes; ready answers 200 only while a model is resident, 503 while draining, loading or with every model unloaded; see
+`/health` (summary), `/health/live` and `/health/ready` (probes; ready answers 200 only while a model is resident, 503 while draining, loading or with every model unloaded; all three answer 503
+`restart_required` after a device loss the driver keeps for the process, #744; see
 [hosting.md](hosting.md#readiness)), `/metrics`
 (Prometheus: queue depth, batch size, step time, TTFT / inter-token histograms, KV-cache use, speculation acceptance) and
 `/admin/models`. Beyond the standard fields the APIs accept `ignore_eos`, `min_tokens`, `priority`, `user` (the fair-share

@@ -32131,3 +32131,57 @@ Qwen3-0.6B, which has no window, reuses it with one slot). That is #714.
 `SHARPLIGHT_MTL_ASYNC` (#624 / #639): Gemma 4 12B decode is GPU-bound (wall best − GPU best 0.3-0.5 ms of a 53 ms step); two
 interleaved rounds of sync / async / async-single: decode medians 16.0 / 18.4 / 18.5 and 17.9 / 18.3 / 18.3 tok/s, prefill equal.
 Qwen3-0.6B swung 148-174 tok/s within one mode while another agent's tests used the GPU, so no default change here (#683).
+
+## 296. One-slot serving of #714 on Metal, Gemma 4 12B QAT q4_0 (#729): `--slots 1` reuses the shared system prompt (TTFT 16 s → 0.4-1.9 s, cached 2624 of ~2.7-2.9K tokens), decode unchanged against the session; after replies longer than the window one slot never re-attaches it (#745); the `--slots 4` first-request 59.5 s does not reproduce (16.8-28.8 s, memory pressure) (Apple M6, Metal) (2026-12-02)
+
+Mac mini (Apple M6, 16 GB, shared with other agents' test runs: 2-15 GB of swap in use and 0.4-3.6 M swap-outs per run, so single
+numbers swing). `sharplight serve gemma-4-12b-it-qat-q4_0.gguf --provider metal --ctx 8192 --kv-type q8_0`, requests from
+`bench/results/s296` (§295's ~2.6K-token system prompt, three dictations; `dict`: json_schema replies of ~100 tokens, `long`: free-text
+replies of 1339-1400 tokens via `min_tokens`). TTFT in seconds; cached = `usage.prompt_tokens_details.cached_tokens`.
+
+**Shared system prompt, short replies** (round 1 → round 2 of the same three requests):
+
+| server | req0 | req1 | req2 | round 2 req0 / req1 / req2 |
+|---|---|---|---|---|
+| main before #714 (`1c0516f2`, also before #656's `fm`), `--slots 1` | 25.6 (0) | 27.1 (0) | 28.0 (0) | — |
+| `--slots 1` | 16.2 (0) | 1.50 (2624) | 1.86 (2624) | 0.41 (2624) / 0.76 (2720) / 0.73 (2832) |
+| `--slots 4` (pool 32768 tokens), run 1 | 20.2 (0) | 1.57 (2624) | 3.17 (2624) | 0.53 (2672) / 1.14 (2816) / 1.22 (2896) |
+| `--slots 4`, run 2 | 16.8 (0) | 1.69 (2624) | 1.85 (2624) | 0.55 (2672) / 1.18 (2816) / 0.60 (2896) |
+| `--slots 4 --kv-tokens 16K` | 28.8 (0) | 3.60 (2624) | 1.86 (2624) | 0.42 (2672) / 0.75 (2816) / 0.49 (2896) |
+| llama-server b12774 `-np 1` (§295, no tensor API) | 14.5 | 1.6-3.8 | | |
+
+Prompts are 2686 / 2823 / 2911 tokens. One slot now reuses the system prompt like llama-server (later requests prefill 14-287 new tokens).
+With one slot a request's own prompt end survives only until the next prompt diverges (round 2 req0 attaches 2624, not 2672); four
+slots keep each conversation's end.
+
+**Long replies** (`long`, replies past the 1024-key window; prompts 2644 / 2782 / 2870 tokens):
+
+| server | req0 | req1 | req2 | round 2 |
+|---|---|---|---|---|
+| `--slots 1` | 15.6 (0) | 15.7 (0) | 16.0 (0) | 14.9 / 16.0 / 16.1 (0 each) |
+| `--slots 4` | 16.8 (0) | 2.28 (2544) | 2.19 (2544) | — |
+| `--slots 1`, window pool sized for 2 windows (uncommitted experiment) | 16.0 (0) | 1.49 (2544) | 2.17 (2544) | — |
+
+docs/kv-cache.md ("Kept windows") expects request 2+ to attach the prefix after a long reply. On Metal it never does with one slot.
+The one-slot window pool is 99 blocks: 67 for the live window (window + margin + 3) plus 32 for one 512-row step. Once a reply has
+moved the live window past the prefix end, the kept window blocks of the prefix (~64) don't fit in the remaining 32 and are evicted.
+Sizing the pool for one more window (166 blocks, a hack in `WindowCacheRows`) makes requests 1-2 attach 2544 tokens, decode unchanged
+(16.8-17.6 tok/s). Four slots (300 blocks) have the room anyway. Follow-up: #745.
+
+**Decode at `--slots 1`, one-slot paged decoder vs the session** (same build, `--no-prefix-cache` falls back to `SessionBatchDecoder`;
+`long` replies, interleaved session / paged / session / paged, plus one more paged run of two rounds):
+
+| decoder | decode tok/s per request | median |
+|---|---|---:|
+| `SessionBatchDecoder` (`--no-prefix-cache`) | 17.8 16.8 16.3 · 17.4 16.5 17.4 | 17.1 |
+| one-slot multi-sequence (#714) | 15.1 17.8 17.9 · 17.3 16.0 15.7 · 17.6 18.0 18.1 17.8 17.3 17.4 | 17.5 |
+
+No decode regression on Metal within the noise of the shared machine (as §190 found on CUDA / Vulkan), so no option to keep the
+session is needed. Main before #714 decoded the long replies at 16.8-17.6 tok/s too; its short-reply TTFTs are higher because it lacks `fm`.
+
+**`--slots 4` first request** (#714 saw 59.5 s): 20.2 s and 16.8 s with the 32768-token pool and 28.8 s with `--kv-tokens 16K`, against
+15.6-16.2 s at `--slots 1`. The smaller pool is not faster. The spread follows the machine's swapping: every run paged in 0.8-3.3 M
+pages, mostly the memory-mapped weights after other processes pushed them out. The pool doesn't explain it: the 32768-token load
+reported resident 7115-7856 MiB against 7720 MiB for one slot. A Kestrel heartbeat stall of 2.9 s in one run shows that whole process
+stalls. So it is memory pressure on the 16 GB Mac, not a bug, and no issue was opened. On a quiet machine the first request at
+`--slots 4` should match `--slots 1`.

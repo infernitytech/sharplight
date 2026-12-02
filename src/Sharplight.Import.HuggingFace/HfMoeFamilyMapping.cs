@@ -54,7 +54,7 @@ internal abstract partial class HfMoeFamilyMapping : HfDecoderFamilyMapping
     // Per-expert tensors of one import, keyed by that import's collector (the mapping itself is shared).
     private static readonly ConditionalWeakTable<HfWeightCollector, HfPartJoiner> s_experts = [];
 
-    [GeneratedRegex(@"^(?:mlp|block_sparse_moe)\.experts\.(\d+)\.(\w+)\.weight$")]
+    [GeneratedRegex(@"^(?:mlp|block_sparse_moe)\.experts\.(\d+)\.(\w+)\.(weight|bias)$")]
     private static partial Regex PerExpertName();
 
     /// <summary>The routing of this checkpoint, or null for a checkpoint without experts.</summary>
@@ -96,11 +96,19 @@ internal abstract partial class HfMoeFamilyMapping : HfDecoderFamilyMapping
 
         if (PerExpertName().Match(suffix) is { Success: true } match && s_expertKinds.TryGetValue(match.Groups[2].Value, out var kind))
         {
-            s_experts.GetValue(collector, _ => HfPartJoiner.Experts()).Add($"{layerPrefix}mlp.experts.{kind}.weight", int.Parse(match.Groups[1].Value), w);
+            // Biases too (gpt-oss as EXL3 stores, exllamav3 splits the fused experts): [E, N] F32, added to the selected experts' rows.
+            string tensor = match.Groups[3].Value;
+            s_experts.GetValue(collector, _ => new HfPartJoiner(JoinExperts, "experts")).Add($"{layerPrefix}mlp.experts.{kind}.{tensor}", int.Parse(match.Groups[1].Value), w);
             return true;
         }
 
         return false;
+    }
+
+    private static WeightInfo JoinExperts(string name, IReadOnlyList<WeightInfo> parts)
+    {
+        var stacked = WeightInfo.Stack(name, parts);
+        return name.EndsWith(".bias", StringComparison.Ordinal) ? HfTransforms.ToF32(stacked, name) : stacked;
     }
 
     /// <inheritdoc/>

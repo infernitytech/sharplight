@@ -136,6 +136,62 @@ public sealed class Exl3PaddingTests : IDisposable
     }
 
     /// <summary>
+    /// An MLP of 1000 features cut into three slices (exllamav3 <c>MLP.intermediate_split_size</c>: 256, 256 and 488, padded to 512) over a
+    /// hidden size of 200 padded to 256: gate / up join by rows, down by columns, each slice trimmed on its own.
+    /// </summary>
+    [Fact]
+    public void SlicedModulesAreJoined()
+    {
+        int[] stored = [256, 256, 512];
+        int[] real = [256, 256, 488];
+        var rng = new Random(7);
+        var writer = new SafetensorsWriter();
+        for (int i = 0; i < 3; i++)
+        {
+            foreach (var (name, k, n) in new[] { ("up_proj", 256, stored[i]), ("down_proj", stored[i], 256) })
+            {
+                string module = $"model.layers.0.mlp.{name}.slice.{i}";
+                var trellis = new byte[k / 16 * (n / 16) * 32 * 2];
+                rng.NextBytes(trellis);
+                writer.Add(module + ".trellis", "I16", [k / 16, n / 16, 32], trellis)
+                    .Add(module + ".suh", "F16", [k], Bytes([.. Enumerable.Range(0, k).Select(_ => (Half)(0.5f + rng.NextSingle()))]))
+                    .Add(module + ".svh", "F16", [n], Bytes([.. Enumerable.Range(0, n).Select(_ => (Half)(0.01f + rng.NextSingle()))]));
+            }
+        }
+
+        writer.Write(Path.Combine(_directory, "model.safetensors"));
+        File.WriteAllText(Path.Combine(_directory, "config.json"), """{"hidden_size": 200, "intermediate_size": 1000}""");
+        using var config = HfConfig.Load(_directory);
+        using var checkpoint = SafetensorsCheckpoint.Open(_directory);
+        var resolved = HfExl3Weights.Resolve(config, checkpoint.Tensors);
+        Assert.DoesNotContain(resolved.Keys, name => name.Contains(".slice.", StringComparison.Ordinal));
+        var up = Read(resolved["model.layers.0.mlp.up_proj.weight"]);
+        var down = Read(resolved["model.layers.0.mlp.down_proj.weight"]);
+        Assert.Equal([1000, 200], resolved["model.layers.0.mlp.up_proj.weight"].Shape);
+        Assert.Equal([200, 1000], resolved["model.layers.0.mlp.down_proj.weight"].Shape);
+        int start = 0;
+        for (int i = 0; i < 3; i++)
+        {
+            var upSlice = HfExl3Weights.CreateDecoder($"model.layers.0.mlp.up_proj.slice.{i}", checkpoint.Tensors);
+            var downSlice = HfExl3Weights.CreateDecoder($"model.layers.0.mlp.down_proj.slice.{i}", checkpoint.Tensors);
+            var row = new byte[stored[i] * 2];
+            for (int n = 0; n < real[i]; n++)
+            {
+                upSlice.DecodeRow(n, row.AsSpan(0, 512));
+                Assert.True(row.AsSpan(0, 400).SequenceEqual(up.AsSpan((start + n) * 400, 400)), $"up slice {i} row {n}");
+            }
+
+            for (int n = 0; n < 200; n++)
+            {
+                downSlice.DecodeRow(n, row);
+                Assert.True(row.AsSpan(0, real[i] * 2).SequenceEqual(down.AsSpan(n * 2000 + start * 2, real[i] * 2)), $"down slice {i} row {n}");
+            }
+
+            start += real[i];
+        }
+    }
+
+    /// <summary>
     /// Cuts of padded checkpoints made with tools/truncate-hf-remote.py (DanyDA/Mellum-4b-base 6.0 bpw: MLP 8256 -> 8320, 3INST;
     /// turboderp/gpt-oss-120b 2.00 bpw without its head: hidden size 2880 -> 2944 and padded biases, MUL1): every module has its real
     /// shape, and its weight and bias are the corner of the padded ones. Skips when the cuts are absent.

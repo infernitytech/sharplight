@@ -399,6 +399,8 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   `tools/dequantized-parity.py <mode>-dense`; runs on CUDA with `SHARPLIGHT_TEST_PROVIDER=cuda`). SpQR (#23): spqr_quant JIT-builds its CUDA
   extension on import (needs `nvcc` and the venv's `ninja` on PATH); synthetic checkpoints: artifact `models/spqr-synth-issue-23.tar.gz` (into `~/models/hf/quant/`).
   EXL3 (#183): exllamav3 builds from source on fedora-ws in `~/venvs/exl3` (torch 2.11 cu130, `CUDA_HOME` = the 13.3 toolkit in `~/.infernity/vendor/toolchain/cuda-13.3.1`, `CC/CXX=gcc-15/g++-15`, `CPATH` = the venv's `nvidia/cu13/include` for cusparse, `-Wno-template-body`); its checkpoints and cuts: artifacts `models/exl3-checkpoints-issue-183.tar.gz` and (modules padded to 128, #412) `models/exl3-padded-cuts-issue-412.tar.gz` (into `~/models/hf/quant/`).
+  exllamav3 renames modules (#419): fused expert banks become per-expert `experts.{e}.{gate,up,down}_proj` (gpt-oss with a bias each: `HfMoeFamilyMapping` stacks
+  per-expert biases into `mlp.experts.{kind}.bias`), wide MLPs `X.slice.i` (joined in `HfExl3Weights`, widths `HfExl3Padding.TrimSlices`); the Gemma 4 cut: artifact `models/exl3-expert-cuts-issue-419.tar.gz`.
 - Marlin / AWQ exllama references (#184): `mk_tiny_quantized_formats3.py` / `hf_quant_reference_marlin.py` / `hf_quant_reference_exllama.py`
   need vLLM's CUDA ops; act-order Marlin only exists up to vLLM 0.11 (0.34 dropped `desc_act`). 68a2a82ba96a has `~/venvs/vllm-actorder`
   (vllm 0.11.0 + autoawq 0.2.9 `--no-deps`, works on sm_120) and `~/venvs/vllm` (0.34). The tiny checkpoints with references: artifact
@@ -579,6 +581,8 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   Vulkan mobile (#710, docs/android.md "Vulkan mobile profiles"): `vulkan:android-*` known profiles (`VulkanMobileProfiles`), `AndroidProfileTests`
   checks every kernel's SPIR-V against them without a device; a new kernel must fit 16 KiB of shared memory / 512 threads where the profile says so
   and declare no `Float16` without the fp16 feature (allowlist `KnownFloat16Kernels`, #746). Driver bugs go into `VulkanDriverWorkarounds.All`, not into lowering vendor checks.
+  `AndroidProfileDeviceTests` (#748) runs them live on llvmpipe / RADV with mobile limits; Vulkan device settings `subgroup_size` / `max_shared_memory`
+  pin another subgroup size of the driver's range / cap shared memory (diagnostics). llvmpipe at `LP_NATIVE_VECTOR_WIDTH=512` aborts in Mesa's `lp_build_pack` on the SIMT gemm.
 - Metal causal prompt attention (#656, docs/macos.md "Causal flash attention on 8x8 fragments", benchmarks §295): `fm` in attention.slang
   (`GraphLowerer.Frag8Flash`, 8x8 simdgroup matrices within 32 KiB, head sizes up to 512); `fa` needs 48 KiB from head size 256. MSL constructs
   Slang's `CoopMat` lacks (element access) go through `__intrinsic_asm` helpers in a `__target_switch { case metal: }`; `thread_elements()`
@@ -595,7 +599,8 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   `IExecutionProvider.CompletePortableCodeAsync`): anything a portable stage adds beyond the recorded kernels belongs in that hook, not the host.
   Models without a package (#655): each device also keeps that archive in the artifact store (`ArtifactStore.EntriesFor` of its binary
   target): it looks pipelines up there and merges the ones it compiled into it in the background (`PipelineArchiveRecorder`, `ArchiveSaveSchedule`
-  with #552's pacing; last save at device disposal). `SHARPLIGHT_MTL_ARCHIVE_STORE=0` off.
+  with #552's pacing; last save at device disposal). `SHARPLIGHT_MTL_ARCHIVE_STORE=0` off. On the Mac mini (#680) every pipeline of a new re-signed host
+  build came from it; `SHARPLIGHT_LOAD_TIMING` also prints `segment built in` / `stored archive opened in` (docs/macos.md).
 - CUDA f16 prompt GEMM (`gemm_f16_native.cu`, #500, benchmarks §270): tensor copies (`H_TMA`, from 9.0; `SHARPLIGHT_NATIVE_F16_TMA=0` for
   `cp.async`) with a stage released and refilled right after the last `ldmatrix` of its K step (tensor copies alone -4.5 %, with the early release
   -8 % in the prototype), bit-identical to `cp.async` per tile configuration. The tile choice uses its own speeds (`s_nativeF16TmaSpeed`, fitted on the RTX
@@ -609,6 +614,9 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   reopen resets once and then fails with the loss ("restart the process"); devices opened before a reset (`CudaDevice.ContextReset`) throw the
   loss from `Enter` and skip their stale handles on dispose. Inject a loss in a child process only (`CudaDeviceLossGpuTests`,
   `CudaDeviceLossHostingTests`: explicit tests run by a parent test), never in a suite's own process.
+  That reopen failure carries `DeviceLostException.RequiresRestart` (#744): `ModelHost.RestartRequired` → `HostStatus.RestartRequired`, 503
+  `restart_required` on `/health/live|ready`, `sharplight_restart_required`, optional exit (`restartExitCode`); a new provider whose driver
+  cannot recover in-process sets the flag on its open failure.
 - Compile-only segments (#652): profile devices return segments with `ICompiledSegment.CanExecute` false; `CompiledModel.SetInput` skips them,
   so client constructors may set inputs, but anything else a constructor runs (Execute, GetOutput, state copies) breaks precompilation: check
   `CompiledModel.CanExecute` first. `WindowKvPrecompileTests` (Families; tiny Gemma 3 / 4 VL GGUFs of artifacts `models/tiny-siglip-vl-assets-issue-98`
@@ -868,6 +876,13 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   never write a segment input. `IComputeDevice.SharedSegmentIoCopies` = copies of the plan a device keeps (0 = none, Vulkan 2 with staging).
   `PlacementPlanner` counts I/O, activations (`SegmentMemoryEstimator`, live bytes x 2.5) and streamed banks against `--gpu-mem`; the driver's
   context and kernel code (0.8-1.1 GiB on CUDA) come on top.
+- Weight splitting (#747, #758): devices without sparse binding report `IComputeDevice.LargestWeightBuffer` (Vulkan: the largest allocation;
+  profiles: `max_memory_allocation` when `sparse_binding` is False; Metal: `maxBufferLength`), and `CompiledModel` rewrites larger `MatMul` /
+  `Gather` / `MatMulId` (by experts) / `CodebookMatMul` / one-group convolution weights into row pieces before planning (`WeightSplitting`,
+  `GraphRewriter.InsertBefore`; docs/hardware.md). Split expert banks' id / mask nodes carry `split_expert_ids` (the planner's expert region takes them).
+  The activation arena is one allocation too: keep test activations well below the simulated limit. Simulate a phone with `DeviceMemoryLimits.MaxAllocation` +
+  disabled feature `sparse_binding`; 68a2a82ba96a has no llvmpipe installed: extract `apt-get download mesa-vulkan-drivers` and point
+  `VK_DRIVER_FILES` at its `lvp_icd.json` with an absolute `library_path`.
 - NVIDIA Vulkan (610.57): after a refused host-memory import the next large `vkAllocateMemory` calls fail although memory is free, until a small one
   succeeds (#488, `MemoryAllocator.ClearRefusedImport`, `HostMemoryImportTests`). File mappings on btrfs are refused on fedora-blackwell, so an
   out-of-memory right after a load starts streaming is not necessarily the planner: read the heap figures in the exception.

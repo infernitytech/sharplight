@@ -35,4 +35,10 @@ public sealed record DeviceStatus
 
     /// <summary>Names of the loaded models with memory on this device.</summary>
     public required IReadOnlyList<string> Models { get; init; }
+
+    /// <summary>
+    /// The device was lost and the driver refuses it for the rest of the process (<see cref="HostStatus.RestartRequired"/>, #744): restart the
+    /// process to use it again.
+    /// </summary>
+    public bool RestartRequired { get; init; }
 }

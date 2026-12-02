@@ -42,6 +42,12 @@ public sealed class AndroidProfileTests
             Assert.Equal(known.Name, profile.Name);
             Assert.Equal([DeviceFeatures.SubgroupOps], profile.Features);
             Assert.Equal("False", profile.Properties["cross_workgroup_fences"]);
+            // No sparse binding: weights above the baseline's largest allocation are split at placement (#747).
+            using (var device = new VulkanProfileDevice(profile, new DeviceOptions()))
+            {
+                Assert.Equal(VulkanMobileProfiles.BaselineMaxAllocation, ((IComputeDevice)device).LargestWeightBuffer);
+            }
+
             Assert.Equal(DeviceProfile.FromJson(profile.ToJson()).ToJson(), profile.ToJson());
         }
 
@@ -195,7 +201,7 @@ public sealed class AndroidProfileTests
     });
 
     /// <summary>A decoder layer with every weight in <paramref name="type"/>: embedding, norms, rotary q / k, cached attention, SwiGLU, head.</summary>
-    private static ComputeGraph DecoderLayer(DataType type)
+    internal static ComputeGraph DecoderLayer(DataType type)
     {
         const int H = 256, F = 512, Hq = 4, Hkv = 2, D = 64, V = 1024;
         var tg = new TG("android-" + type.Name);
@@ -223,7 +229,7 @@ public sealed class AndroidProfileTests
     }
 
     /// <summary>An ONNX-style image classifier: convolutions (dense, depthwise), pooling, resize, layer norm and an f32 head.</summary>
-    private static ComputeGraph VisionGraph()
+    internal static ComputeGraph VisionGraph()
     {
         var tg = new TG("android-vision");
         var x = tg.InF("image", 1, 3, 32, 32);

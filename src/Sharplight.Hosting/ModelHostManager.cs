@@ -58,6 +58,7 @@ public sealed class ModelHostManager : IModelHostManager, IDisposable
             Log = _log,
             Resolve = _resolver is null ? null : ResolveOnDemand,
             DeviceLost = RetireLostDevice,
+            RestartRequired = OnRestartRequired,
             Time = services.GetService<TimeProvider>() ?? TimeProvider.System,
         });
 
@@ -78,13 +79,63 @@ public sealed class ModelHostManager : IModelHostManager, IDisposable
     /// <inheritdoc/>
     public ModelHost Host { get; }
 
-    /// <summary>After a model's device was lost and the model unloaded: the reload must open a new device, not the lost one.</summary>
+    /// <summary>
+    /// After a model's device was lost and the model unloaded: the reload must open a new device, not the lost one. The device is opened again
+    /// right away, so that a driver that refuses it for the rest of the process (<see cref="DeviceLostException.RequiresRestart"/>, CUDA after a
+    /// sticky error) is reported at once (<see cref="ModelHost.RestartRequired"/>), also when the idle sweep unloaded the model and no request
+    /// reloads it; a device that opens is the one the reload uses.
+    /// </summary>
     private void RetireLostDevice(string model, DeviceLostException lost)
     {
-        if (lost.ComputeDevice is { } device && Devices.Retire(device))
+        if (lost.ComputeDevice is not { } device || !Devices.Retire(device))
         {
-            _log?.Invoke($"Device {device.Info.Provider}:{device.Info.Index} ({device.Info.Name}) was lost (model '{model}'); it is opened again for the next load.");
+            return;
         }
+
+        _log?.Invoke($"Device {device.Info.Provider}:{device.Info.Index} ({device.Info.Name}) was lost (model '{model}'); it is opened again for the next load.");
+        if (Devices.Devices.FirstOrDefault(known => known.Info.Provider == device.Info.Provider && known.Info.Index == device.Info.Index) is not { } physical)
+        {
+            return;
+        }
+
+        try
+        {
+            Devices.Open(physical);
+        }
+        catch (Exception error) when (DeviceLostException.Find(error) is { RequiresRestart: true } refused)
+        {
+            Host.ReportRestartRequired(refused);
+        }
+        catch (Exception error)
+        {
+            // The reload reports it.
+            _log?.Invoke($"Device {physical.Id} could not be opened again after the loss: {error.Message}");
+        }
+    }
+
+    /// <summary>Replaces <see cref="Environment.Exit"/> in tests.</summary>
+    internal Action<int> ExitProcess { get; set; } = Environment.Exit;
+
+    /// <summary>A loss needs a process restart: exit after the delay when <see cref="ModelHostingOptions.RestartExitCode"/> is set.</summary>
+    private void OnRestartRequired(DeviceLostException loss)
+    {
+        if (_options.RestartExitCode is not { } code)
+        {
+            return;
+        }
+
+        var delay = TimeSpan.FromSeconds(Math.Max(0, _options.RestartExitDelaySeconds));
+        _log?.Invoke($"Exiting with code {code} in {delay.TotalSeconds:0.#} s so that the process is restarted (restartExitCode).");
+        var exit = new Thread(() =>
+        {
+            Thread.Sleep(delay);
+            ExitProcess(code);
+        })
+        {
+            IsBackground = true,
+            Name = "Sharplight restart exit",
+        };
+        exit.Start();
     }
 
     /// <inheritdoc/>
@@ -130,13 +181,16 @@ public sealed class ModelHostManager : IModelHostManager, IDisposable
         var models = Host.List();
         var instances = Host.LoadedInstances().ToDictionary(entry => entry.Name, entry => entry.Instance, StringComparer.Ordinal);
         var modelStatus = models.Select(model => ToStatus(model, instances.GetValueOrDefault(model.Name))).ToList();
+        var restart = Host.RestartRequiredLosses;
         return new HostStatus
         {
             Timestamp = Host.Options.Time.GetUtcNow(),
             ReserveBytes = _options.Reserve,
             MaxLoadedModels = _options.MaxLoadedModels,
-            Devices = DeviceStatuses(modelStatus),
+            Devices = DeviceStatuses(modelStatus, restart),
             Models = modelStatus,
+            RestartRequired = restart.Count > 0,
+            RestartReason = restart.Count > 0 ? restart[0].Message : null,
         };
     }
 
@@ -392,8 +446,9 @@ public sealed class ModelHostManager : IModelHostManager, IDisposable
         }
     }
 
-    private List<DeviceStatus> DeviceStatuses(IReadOnlyList<HostedModelStatus> models)
+    private List<DeviceStatus> DeviceStatuses(IReadOnlyList<HostedModelStatus> models, IReadOnlyList<DeviceLostException> restart)
     {
+        var refused = restart.Select(ModelHost.RestartDeviceKey).ToHashSet(StringComparer.Ordinal);
         var loaded = models.Where(model => model.State == ModelState.Loaded && model.Devices.Count > 0).ToList();
         return [.. CurrentMemory().Select(device =>
         {
@@ -414,6 +469,7 @@ public sealed class ModelHostManager : IModelHostManager, IDisposable
                 ModelBytes = modelBytes,
                 IsExact = device.IsExact,
                 Models = [.. onDevice.Select(model => model.Name)],
+                RestartRequired = refused.Contains(device.Id),
             };
         })];
     }

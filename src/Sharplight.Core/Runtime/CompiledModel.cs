@@ -427,6 +427,8 @@ public sealed class CompiledModel : IDisposable
         var ct = placement.Compile.CancellationToken;
         ct.ThrowIfCancellationRequested();
         var placing = new LoadProgressCounter(placement.Compile.Progress, LoadStage.Placing, 1, graph.Name);
+        // Weights larger than a device's largest buffer (Vulkan without sparse binding) become row ranges, which the planner then places (#747).
+        graph = Sharplight.Graph.Optimization.WeightSplitting.Split(graph, LargestWeightBuffer(placement));
         var plan = PlacementPlanner.Plan(graph, placement);
         if (Experts.ExpertPrediction.Rewrite(graph, plan, placement.Compile.DiskExperts) is { } predicted)
         {
@@ -508,6 +510,10 @@ public sealed class CompiledModel : IDisposable
 
         return new CompiledModel(graph, plan, placement.Compile, compiled, streamed, placement.StreamExpertsMinRows, buffers, streamBufferOf, sparse) { _warmup = warmup };
     }
+
+    /// <summary>The smallest <see cref="IComputeDevice.LargestWeightBuffer"/> of the placement's devices (the fallback included).</summary>
+    internal static long LargestWeightBuffer(PlacementOptions placement)
+        => placement.Devices.Select(s => s.Device).Append(placement.Fallback?.Device).OfType<IComputeDevice>().Select(d => d.LargestWeightBuffer).DefaultIfEmpty(long.MaxValue).Min();
 
     /// <summary>
     /// The order in which the segments are compiled: on every accelerator the segment with the most nodes first, then the others in graph order.

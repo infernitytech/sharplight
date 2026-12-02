@@ -20,6 +20,16 @@ public sealed record HostStatus
     /// <summary>Every registered model, in registration order.</summary>
     public required IReadOnlyList<HostedModelStatus> Models { get; init; }
 
+    /// <summary>
+    /// A device was lost in a way the driver does not recover from within this process (<see cref="Llm.Serving.Hosting.ModelHost.RestartRequired"/>, #744): its
+    /// models fail every request until the process is restarted. Supervisors and cluster coordinators should restart the process (or drain the
+    /// node first); <see cref="DeviceStatus.RestartRequired"/> names the device.
+    /// </summary>
+    public bool RestartRequired { get; init; }
+
+    /// <summary>The loss behind <see cref="RestartRequired"/> (the driver's message), or null.</summary>
+    public string? RestartReason { get; init; }
+
     /// <summary>Models currently loaded.</summary>
     public int LoadedModels => Models.Count(model => model.State == Llm.Serving.Hosting.ModelState.Loaded);
 

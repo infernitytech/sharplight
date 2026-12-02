@@ -30,4 +30,10 @@ public sealed class ModelHostOptions
     /// (<see cref="Runtime.DevicePool.Retire"/>), so that the reload opens a new device. Exceptions are logged and otherwise ignored.
     /// </summary>
     public Action<string, Runtime.DeviceLostException>? DeviceLost { get; set; }
+    /// <summary>
+    /// Called (outside the host's locks) once per device when a device loss needs a process restart (<see cref="ModelHost.RestartRequired"/>,
+    /// <see cref="Runtime.DeviceLostException.RequiresRestart"/>), e.g. to exit the process so that systemd / Kubernetes start it again.
+    /// Exceptions are logged and otherwise ignored.
+    /// </summary>
+    public Action<Runtime.DeviceLostException>? RestartRequired { get; set; }
 }
