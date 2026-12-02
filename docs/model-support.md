@@ -1279,7 +1279,7 @@ explicit `PromptLookahead` (0 for audio rows, each earlier image's span as the i
 
 **Qwen2.5-Omni thinker (#869, 2026-12-02).** The HF release folders (`Qwen/Qwen2.5-Omni-3B`, `-7B`; `model_type` `qwen2_5_omni`, class
 `Qwen2_5OmniModel`) import through `Qwen25OmniHfMapping` as a `decoder` chat model that takes audio and images: the thinker only (`thinker.*`);
-`talker.*` and `token2wav.*` (speech output) are skipped for now, as is the audio tower's `audio_bos_eos_token` table, which only the talker reads. The
+`talker.*` and `token2wav.*` (speech output) are skipped here (token2wav opens through the folder's `spk_dict.pt`, section 45.2; talker #1028), as is the audio tower's `audio_bos_eos_token` table, which only the talker reads. The
 thinker's Qwen2 language model and the Qwen2.5-VL tower (`thinker.visual.*`, separate `attn.q/k/v`, placeholder `<|IMAGE|>`) go through the
 Qwen2.5-VL rules (`rope.sections` from `mrope_section`). The audio tower `Qwen2_5OmniAudioEncoder` is the chat audio tower `whisper-chunked`
 (`AudioTowerParameters.ChunkedWhisper`, `ChunkedWhisperAudioTowerGraph`, `ChunkedWhisperAudioEncoder`): Whisper's log-mel (128 bins) over the whole
@@ -1290,7 +1290,7 @@ each chunk's real rows after the pool. Rows: mean of every two, `ln_post`, `proj
 per audio part (`audio.chat.marker`, several tokens now), `AudioPrompts.WithAudio` expands it to `<|audio_bos|>` + `<|AUDIO|>` × rows + `<|audio_eos|>`.
 TMRoPE without video is Qwen2.5-VL's M-RoPE with every audio row on the next text position: `WithAudio` keeps an image request's `PromptPositions`,
 giving the group's rows the marker's text positions onwards and moving every later row (and `NextPosition`) by the rows it adds. Not done: video and
-`use_audio_in_video` (the interleaved 2-s audio / video chunks of `get_rope_index`), the talker / token2wav (part 2), GPU runs.
+`use_audio_in_video` (the interleaved 2-s audio / video chunks of `get_rope_index`), the talker / conversation (#1028, #1029; token2wav: section 45.2), GPU runs.
 Checked (`Qwen25OmniAudioChatTests`, CPU, Mac mini) against `tests/Sharplight.Families.Tests/tools/qwen25_omni_reference.py` (transformers 5.25
 `Qwen2_5OmniThinkerForConditionalGeneration`, float32 activations; the 3B with `--bf16`: bf16 weights upcast per module call): rendered prompt text,
 prompt ids, `get_rope_index` positions, audio rows, greedy ids and every step's top-5 log-probabilities. Qwen2.5-Omni-3B ("What does the speaker say in
@@ -6743,3 +6743,40 @@ References: `tests/Sharplight.TextToSpeech.Tests/tools/make_moshi_stt_reference.
 | speed (first run, compiles included) | 135 ms per 80 ms frame |
 
 The reference's smallest top-2 text margin is 0.012. `kyutai/stt-2.6b-en` and the GPU rows are #931.
+
+### 45.2 Qwen2.5-Omni token2wav (2026-12-02, issue #870)
+
+The speech output half of Qwen2.5-Omni (`Qwen2_5OmniToken2WavModel`, `token2wav.*` in the release shards): the talker's codec codes (50 per second, one
+codebook of 8192) → DiT flow-matching mel (100 frames per second, 80 bins) → BigVGAN → 24 kHz audio, in a voice of the release's `spk_dict.pt` (Chelsie, Ethan).
+Opening the folder's `spk_dict.pt` (`Qwen25OmniToken2WavImporter`, format `qwen25-omni-token2wav`; the folder itself stays the thinker chat model of section 7)
+gives the `audio-codec` model `qwen25_omni_token2wav` (`Qwen25OmniToken2WavAdapter`), a decode-only `IAudioCodec` (`Qwen25OmniToken2Wav`; `EncodeAsync` throws):
+- voices: `spk_dict.pt`'s x-vector (`cond` [192]) and reference mel (`ref_mel` [400, 80], stored transposed) become `voices/<name>/{condition,reference_mel}.f32`
+  attachments; the reference mel's ECAPA-TDNN condition (the DiT's `spk_encoder`, `EcapaTdnnGraph` with SpeechBrain names) is computed once per voice;
+- DiT (`t2w_dit`, 22 blocks of width 1024): input projection of [noisy mel, ECAPA condition, code embedding (each code repeated twice), x-vector]; block-local
+  attention over 24-frame blocks (layers 0 and 20 also see the previous block, layer 10 the next: per-variant span inputs), rotary positions on the first head
+  only (interleaved pairs), adaLN-zero modulation by the sinusoidal time embedding; both guidance rows (conditioned / unconditioned: zero x-vector, ECAPA of zeros,
+  code 0) in one pass;
+- flow: RK4 (3/8 rule) over 10 time points `linspace(0, 1)` swayed by `cos(πt/2) − 1 + t` (sway −1), guidance `c + 0.5 · (c − u)`, on the host in float32,
+  noise from `SpeechNoise.Gaussian` (or the caller's);
+- BigVGAN (`t2w_bigvgan`): the mel's log → dB → [−1, 1] conversion, six transposed-convolution stages (rates 5, 3, 2, 2, 2, 2 = 240 samples per frame) with
+  three AMP blocks each (anti-aliased SnakeBeta: Kaiser-windowed sinc ×2 up / down with replicate padding, as `TorchActivation1d`), clamp ±1. Mels longer than
+  3000 frames are vocoded in windows with 64 frames of context on each side (equal to the single pass within 1e-5).
+
+Checked (`Qwen25OmniToken2WavTests`, Sharplight.TextToSpeech.Tests, CPU on the Mac mini) against
+`tests/Sharplight.TextToSpeech.Tests/tools/make_qwen25_omni_token2wav_reference.py ref` (transformers 5.25 `Qwen2_5OmniToken2WavModel`, f32, the reference's
+noise; it loads only the `token2wav.*` tensors), relative RMS:
+
+| check | tiny random (30 codes) | Qwen2.5-Omni-3B (100 codes, Chelsie) |
+|---|---|---|
+| time points, Kaiser filter | exact (1e-7) | — |
+| speaker conditions (ECAPA of the reference mel, both guidance rows) | 3.3e-7 | 1.1e-6 |
+| first DiT evaluation (t = 0), conditioned / unconditioned | 4.5e-7 / 2.8e-7 | 7.2e-7 / 8.2e-7 |
+| flow mel (9 RK4 steps) | 3.5e-7 | 4.7e-7 |
+| BigVGAN waveform from the reference mel | 4.9e-7 | 9.5e-5 |
+| codes → audio end to end, `.slm` round trip | pass, identical | pass, identical |
+| time (first run, compiles included) | 0.43 s for 0.6 s of audio | 37.4 s for 2.0 s of audio |
+
+The tiny folder `~/models/hf/tiny-random-qwen2_5-omni-speech` (the #869 tiny thinker plus a random talker and token2wav, `make_..._reference.py make-tiny`) is artifact
+`models/tiny-random-qwen2_5-omni-speech-issue-870.tar.gz` (into `~/models/hf`), the 3B references `refs/qwen25-omni-3b-token2wav-refs-issue-870.tar.gz`
+(into `~/models/hf/Qwen2.5-Omni-3B`). Not done: the talker (#1028), the conversation (thinker → talker → token2wav as `ISpeechConversation`, chat audio
+output, streaming; #1029; catalog entry there), GPU rows (#1030).
