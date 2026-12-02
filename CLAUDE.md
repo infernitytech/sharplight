@@ -99,6 +99,8 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   transformers' processor, including `compute_segments`' id reuse for fused classes); kind stays `image-segmentation-semantic` and `UniversalSegmenterFactory`
   (registered after `SemanticSegmenterFactory`; the provider searches factories last-first) also serves `ISemanticSegmenter` / `IObjectDetector` requests.
   References: `vision-reference.py` on the coco-instance / coco-panoptic folders with the ADE sample PNG (`UniversalSegmenterTests`).
+  DPT variants (#724): `dpt-hybrid-midas` / `dpt-dinov2-small-nyu` ship only `pytorch_model.bin` on main; use the Hub bot's safetensors (catalog revisions).
+  `vision-reference.py --size 518` for the DINOv2 DPT heads (it forces `do_resize`: they pad the unresized image in transformers). `tools/make-tiny-dpt-batchnorm.py` writes the fusion batch-norm case; references + tiny model: artifact `models/dpt-variants-refs-issue-724.tar.gz` (into `~/models/vision`).
 - Time-series models (Sharplight.TimeSeries.Tests, #25): Hub downloads `amazon/chronos-bolt-*` / `amazon/chronos-t5-*` in
   `~/models/timeseries/<name>`, references from `tools/timeseries-reference/reference_chronos.py <name>...` (venv with torch CPU +
   chronos-forecasting; writes `~/models/timeseries/refs/<name>.json`). fedora-ws has the four chronos-bolt sizes, all five chronos-t5 sizes (tiny/mini/base #119), refs for all of them and the

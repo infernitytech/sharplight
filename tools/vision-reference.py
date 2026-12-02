@@ -34,6 +34,8 @@ def main() -> None:
     extra = {"size": {"height": args.size, "width": args.size}} if args.size else {}
     if args.size and config.model_type in ("depth_anything", "dpt"):
         extra["keep_aspect_ratio"] = False
+        # DPT's DINOv2 heads do not resize (they pad the image to a multiple of 14); Sharplight runs them on the fixed square.
+        extra["do_resize"] = True
     pixels = processor(images=image, return_tensors="pt", **extra)["pixel_values"]
     result: dict = {"model_type": config.model_type, "pixel_sample": pixels.flatten()[:16].tolist()}
 
