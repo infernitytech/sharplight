@@ -33322,8 +33322,8 @@ tokens, a warm-up pair, then six rounds with the order rotated; run twice; summa
 
 | | prompt (285 rows) | prompt tok/s | decode tok/s | text |
 |---|---:|---:|---:|---|
-| `SHARPLIGHT_ATTN_LOOKAHEAD_FLASH=0` (lookahead passes on the per-(head, query) kernel, before #718) | 757-760 ms | 375-377 | 18.7-19.2 | same in all 28 runs |
-| default (lookahead on `fm`, #718) | **608-610 ms** | **467-469** | 18.9-19.2 | same in all 28 runs |
+| `SHARPLIGHT_ATTN_LOOKAHEAD_FLASH=0` (lookahead passes on the per-(head, query) kernel, before #718) | 757-760 ms | 375-377 | 18.7-19.2 | same in all 14 runs (28 with the other row) |
+| default (lookahead on `fm`, #718) | **608-610 ms** | **467-469** | 18.9-19.2 | same in all 14 runs (28 with the other row) |
 | default with `SHARPLIGHT_ATTN_FM_TM=0` (simdgroup `fm`, `tm.sh`, 3 rounds) | 617-624 ms | 457-462 | 19.0-19.1 | same |
 
 The text ("A black and white photograph shows a front page of The New York Times from July 21, 1969. The headline reads "MEN WALK ON MOON"
