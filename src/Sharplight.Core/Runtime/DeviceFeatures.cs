@@ -23,6 +23,13 @@ public static class DeviceFeatures
     /// kernels written for 8x8 fragments use it (the prefill GEMM); the others take their SIMT fallbacks.
     /// </summary>
     public const string MatrixF16Small = "matrix_f16_8x8";
+    /// <summary>
+    /// Matrix multiply-accumulate on large f16 tiles executed cooperatively by several subgroups through the device's own tensor
+    /// operation (Metal 4: <c>mpp::tensor_ops::matmul2d</c> on threadgroup tensors), on GPUs where it runs on dedicated matrix units and
+    /// is faster than the <see cref="MatrixF16Small"/> fragments (Apple GPU family 10: M5 / M6 / A19 neural accelerators). The prefill
+    /// GEMM on 8x8 fragments then runs its products on it.
+    /// </summary>
+    public const string MatrixTensorOps = "matrix_tensor_ops";
     /// <summary>Matrix multiply-accumulate on bf16 inputs with f32 accumulation.</summary>
     public const string MatrixBF16 = "matrix_bf16";
     /// <summary>Matrix multiply-accumulate on int8 inputs with int32 accumulation.</summary>
@@ -232,7 +239,7 @@ public static class DeviceFeatures
     public const string WindowKv = "window_kv";
 
     /// <summary>Every feature name defined here.</summary>
-    public static IReadOnlyList<string> All { get; } = [MemoryBudget, HostMemoryImport, KernelBinaries, ChannelsLast, PagedKv, WindowKv, MatrixF16, MatrixF16Small, MatrixBF16, MatrixInt8, MatrixFp8, MatrixWorkgroup, MatrixMmaLayout, Float16, BFloat16, Float8, IntDot, SubgroupOps, SubgroupSumTree, AlignedVectorLoads, SubgroupSizeControl, LibraryGemm, NativeGemmFp8, NativeGemmF16, NativeGemmMoe, NativeGemmKQuant, NativeGemmInt8, NativeGemmInt8Preferred, NativeAttention, TensorCopies, BlockScaledFp8, BlockScaledFp4, RegisterReallocation, LaunchGraphs, DependentLaunches];
+    public static IReadOnlyList<string> All { get; } = [MemoryBudget, HostMemoryImport, KernelBinaries, ChannelsLast, PagedKv, WindowKv, MatrixF16, MatrixF16Small, MatrixTensorOps, MatrixBF16, MatrixInt8, MatrixFp8, MatrixWorkgroup, MatrixMmaLayout, Float16, BFloat16, Float8, IntDot, SubgroupOps, SubgroupSumTree, AlignedVectorLoads, SubgroupSizeControl, LibraryGemm, NativeGemmFp8, NativeGemmF16, NativeGemmMoe, NativeGemmKQuant, NativeGemmInt8, NativeGemmInt8Preferred, NativeAttention, TensorCopies, BlockScaledFp8, BlockScaledFp4, RegisterReallocation, LaunchGraphs, DependentLaunches];
 
     /// <summary>
     /// Features disabled process-wide through the environment variable <c>SHARPLIGHT_DISABLE_FEATURES</c>
