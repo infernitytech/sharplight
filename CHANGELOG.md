@@ -6,6 +6,11 @@ Breaking changes per version (old → new, renamed packages, changed defaults) a
 
 ## 0.6 (in development)
 
+Live speech recognition (#948, docs/model-support.md section 13 "Live transcription"): `ISpeechRecognizer.TranscribeLiveAsync` takes audio as it arrives
+  (`IAsyncEnumerable<AudioBuffer>`) and yields `SpeechRecognitionUpdate`s (`SpeechRecognitionUpdateKind.Partial` / `Final`) while the audio runs; settings in the
+  new `SpeechRecognitionOptions.Live` (`LiveTranscriptionOptions`). Kyutai STT steps its frames natively; every other recognizer gets a default interface
+  implementation that re-decodes the unconfirmed audio and confirms what consecutive passes agree on (no change needed in existing implementations).
+
 Canary as GGUF (#943, docs/model-support.md section 13): transcribe.cpp's `canary` GGUF files (handy-computer/canary-1b-v2-gguf,
   canary-180m-flash-gguf, canary-1b-flash) import as speech-recognition models, the same canonical model as the Hugging Face checkpoint
   (greedy ids identical to transformers for canary-1b-v2 F16). Studio's library marks transcribe.cpp's `parakeet`, `canary` and `qwen3_asr`

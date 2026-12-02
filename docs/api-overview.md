@@ -165,7 +165,7 @@ of an `.slm` package) into a `TaskModel`. What an application calls is a **task 
 | kind (`ModelKinds`) | client | whole result | streaming | request options | result |
 |---|---|---|---|---|---|
 | `text-generation` | `ITextGenerator` | `GenerateAsync(prompt)` | `GenerateStreamingAsync` → `GeneratedToken` | `TextGenerationOptions` | `TextGenerationResult` |
-| `speech-recognition` | `ISpeechRecognizer` | `TranscribeAsync(AudioBuffer)` | `TranscribeStreamingAsync` → `TranscriptionSegment` | `SpeechRecognitionOptions` | `Transcription` |
+| `speech-recognition` | `ISpeechRecognizer` | `TranscribeAsync(AudioBuffer)` | `TranscribeStreamingAsync` → `TranscriptionSegment` (a recording, segment by segment); `TranscribeLiveAsync(IAsyncEnumerable<AudioBuffer>)` → `SpeechRecognitionUpdate` (live audio in, partial and final text out; model-support section 13 "Live transcription") | `SpeechRecognitionOptions` | `Transcription` |
 | `speech-synthesis` | `ISpeechSynthesizer` | `SynthesizeAsync(text)` | `SynthesizeStreamingAsync` → `AudioBuffer` | `SpeechSynthesisOptions` | `SpeechSynthesisResult` |
 | `speech-to-speech` | `ISpeechConversation` | `RespondAsync(AudioBuffer)` (the model's audio on the input's timeline, its text) | `ConverseAsync(IAsyncEnumerable<AudioBuffer>)` → `SpeechConversationUpdate` (audio and text chunk by chunk while the user's audio streams in) | `SpeechConversationOptions` (audio / text sampling, listening time after the input, chunk frames) | `SpeechConversationResult` |
 | `image-generation` | `IImageGenerator` | `GenerateAsync(ImageGenerationRequest)` | `GenerateStreamingAsync` → `ImageGenerationUpdate` | `ImageGenerationOptions` | `ImageGenerationResult` |
