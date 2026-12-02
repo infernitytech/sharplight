@@ -127,6 +127,10 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   not f32 (ggml / GGUF / f16 files) mark their self-attention `f16_products` (arch key `encoder.attention.f16_products`). Time transcriptions with
   `sharplight-transcribe --repeat N`; the Mac mini has transcribe.cpp (Metal) in `~/src/transcribe.cpp/build/bin` (cmake from `~/venvs/cmake`) and
   the handy-computer GGUFs in `~/models/whisper-gguf/handy-computer`.
+- Canary GGUF (#943, `CanaryGgufMapping`, `CanaryGgufParityTests`): transcribe.cpp's `canary` files share the FastConformer encoder / front-end mapping
+  with `ParakeetGgufMapping` (its `internal static` helpers). The Mac mini has `~/models/speech-gguf/canary-{1b-v2-{F16,Q8_0},1b-flash-Q8_0,180m-flash-Q8_0}.gguf`
+  and `~/models/audio/librispeech-1272-128104-0004.wav` (from hf-internal-testing/librispeech_asr_dummy); `transcribe-cli --backend cpu -l en` gives the reference
+  text. NeMo's decoder position table (the GGUF's) interleaves sin / cos, transformers' concatenates them: same greedy ids on the test clips.
 - Vision task models (#20, docs/model-support.md section 14): references from `tools/vision-reference.py <dir> <image>` (68a2a82ba96a: venv `~/venvs/internvl`,
   transformers 5.24 + scipy; checkpoints in `~/models/vision`). Fixed-canvas models whose output is sensitive to input noise (Mask2Former: transformers itself
   moves 3-8 % under 8-bit-sized noise) are compared on an image already at the processor size, since the host resize rounds to 8 bits per pass.
@@ -877,6 +881,10 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   be 8 KiB-extent fragmented and read at 0.8 GB/s whatever the reader (`F_LOG2PHYS_EXT`); a plain copy fixes them.
   Loads warn about such files (#938, `ModelFileFragmentation`: background extent count, log line prefix `ModelFileFragmentation.WarningPrefix`,
   which hosting / Studio route to their loggers as warnings; P/Invokes of variadic C functions on Apple arm64 must put the variadic arguments on the stack).
+  Metal wraps only the runs of weights its kernels read in place (#940, `MappedWeightRuns`, docs/macos.md "Weights held once"): a wrapped
+  range is wired while resident, so wrapping whole files held every repacked (Q8_0) weight twice. Speech memory bound: `SpeechMemoryTests`
+  (`SHARPLIGHT_TEST_PROVIDER=metal`, transcribe.cpp's Q8_0 GGUFs in `~/models/speech-gguf` on the Mac mini); measure with
+  `GetMemoryInfo().Usage` (`currentAllocatedSize`), not `phys_footprint`, which leaves out wired file pages.
   Studio (#946) badges such library models and offers *Defragment (copy)* (`IModelMaintenance.DefragmentAsync`): never `File.Copy` for it, .NET clones on APFS
   and the clone keeps every extent; tests fake the measurement through `IFragmentationProbe`.
 - CUDA f16 prompt GEMM (`gemm_f16_native.cu`, #500, benchmarks §270): tensor copies (`H_TMA`, from 9.0; `SHARPLIGHT_NATIVE_F16_TMA=0` for

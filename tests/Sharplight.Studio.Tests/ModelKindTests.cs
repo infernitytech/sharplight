@@ -1,4 +1,5 @@
 using Sharplight.Hub;
+using Sharplight.Import.Gguf;
 using Sharplight.Models;
 using Sharplight.Studio.Models;
 using Sharplight.Studio.Services.Library;
@@ -112,6 +113,20 @@ public sealed class ModelKindTests
         File.WriteAllText(Path.Combine(folder, "config.json"), $$"""{"model_type": "{{modelType}}", "architectures": ["SomethingModel"]}""");
 
         Assert.Equal(kind, ModelInspector.Inspect(folder).Kind);
+    }
+
+    [Theory]
+    [InlineData("whisper")]
+    [InlineData("parakeet")]
+    [InlineData("canary")]
+    [InlineData("qwen3_asr")]
+    public void Inspector_RecognizesTranscribeCppGgufFiles_ByTheirArchitecture(string architecture)
+    {
+        using var dir = new TempDir();
+        string file = dir.File(architecture + "-model.gguf");
+        new GgufWriter().AddMetadata("general.architecture", architecture).Write(file);
+
+        Assert.Equal(ModelKinds.SpeechRecognition, ModelInspector.Inspect(file).Kind);
     }
 
     [Theory]

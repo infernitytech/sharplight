@@ -37,6 +37,8 @@ public sealed unsafe class MetalSegment : IStreamedSegment, IPartialOutputSegmen
     private readonly Dictionary<BufferDecl, MetalBuffer> _alloc = [];
     /// <summary>Weight buffers held through <see cref="CompileOptions.SharedWeights"/> (their buffers are freed by the lease).</summary>
     private readonly Dictionary<BufferDecl, SharedWeightLease<MetalBuffer>> _leases = [];
+    /// <summary>The run of the mapped file each weight used in place belongs to (<see cref="MappedWeightRuns.Plan"/>); the others are copied.</summary>
+    private Dictionary<BufferDecl, (nint Start, long Bytes)> _wrapRuns = [];
     /// <summary>State buffers another segment of the same graph allocated (and frees).</summary>
     private readonly HashSet<BufferDecl> _borrowedStates = [];
     /// <summary>Inputs copied from an earlier segment's output buffer instead of from <see cref="SetInput"/> (<see cref="TryForwardFrom"/>).</summary>
@@ -83,6 +85,12 @@ public sealed unsafe class MetalSegment : IStreamedSegment, IPartialOutputSegmen
             }
 
             long bytes = 0;
+            // Streamed weights (with a state scope) are copied into shared memory at every execution, never wrapped.
+            if (!options.StreamWeights || options.StateScope is null)
+            {
+                _wrapRuns = MappedWeightRuns.Plan(program.Buffers);
+            }
+
             IReadOnlyDictionary<Models.WeightInfo, int>? banks = null;
             foreach (var b in program.Buffers)
             {
@@ -405,29 +413,27 @@ public sealed unsafe class MetalSegment : IStreamedSegment, IPartialOutputSegmen
     }
 
     /// <summary>
-    /// The buffer of a weight: a view of its memory-mapped file (wrapped once per file, see <see cref="MetalDevice.TryWrapMapping"/>)
-    /// when the weight is stored as the kernels read it (no repack), otherwise a new buffer the upload fills.
+    /// The buffer of a weight: a view of its memory-mapped file (a wrapped range of it, see <see cref="MetalDevice.TryWrapMapping"/>) when
+    /// the weight is stored as the kernels read it and belongs to a run of such weights (<see cref="_wrapRuns"/>), otherwise a new buffer
+    /// the upload fills.
     /// </summary>
     private MetalBuffer AllocateWeight(BufferDecl b)
     {
-        if (DiagnosticSwitches.NoCopyWeights && b.Repack == WeightRepack.None && b.InitialData is null && b.Weight is { } w
-            && w.ByteSize == b.Bytes && w.Source?.TryGetPointer() is { } pointer && pointer != 0)
+        if (_wrapRuns.TryGetValue(b, out var run) && MappedWeightRuns.InPlace(b) is { } place)
         {
-            if (w.Source.TryGetMapping(out nint mappingBase, out long mappingLength))
+            // The mapped file, so that the first wrap of the mapping can read it with large file reads (#932).
+            var w = b.Weight!;
+            string? path = null;
+            long mappingFileOffset = 0;
+            if (w.Source.TryGetFileRange(out string filePath, out long fileOffset) && fileOffset - (place.Pointer - place.MappingBase) >= 0)
             {
-                // The mapped file, so that the first wrap of the mapping can read it with large file reads (#932).
-                string? path = null;
-                long mappingFileOffset = 0;
-                if (w.Source.TryGetFileRange(out string filePath, out long fileOffset) && fileOffset - (pointer - mappingBase) >= 0)
-                {
-                    path = filePath;
-                    mappingFileOffset = fileOffset - (pointer - mappingBase);
-                }
+                path = filePath;
+                mappingFileOffset = fileOffset - (place.Pointer - place.MappingBase);
+            }
 
-                if (_dev.TryWrapMapping(pointer, b.Bytes, mappingBase, mappingLength, path, mappingFileOffset) is { } wrapped)
-                {
-                    return wrapped;
-                }
+            if (_dev.TryWrapMapping(place.Pointer, b.Bytes, place.MappingBase, place.MappingLength, run.Start, run.Bytes, path, mappingFileOffset) is { } wrapped)
+            {
+                return wrapped;
             }
         }
 
