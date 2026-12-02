@@ -56,6 +56,24 @@ public sealed class PullerTests : IDisposable
     }
 
     [Fact]
+    public async Task PullPassesTheChatAudioTowerToTheConverter()
+    {
+        const string audioRepository = "openbmb/Omni-GGUF";
+        _hub.Add(audioRepository).WithSize("Omni-Q4_K_M.gguf", 20_000).WithSize("audio/Omni-audio-F16.gguf", 3_000);
+        string? seenAudio = null;
+        var puller = CreatePuller(convert: (primary, _, audio, destination, _) =>
+        {
+            seenAudio = audio;
+            return FakeConvert(primary, null, audio, destination, null);
+        });
+
+        var result = await puller.PullAsync(ModelReference.Parse(audioRepository), cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.Equal(["Omni-Q4_K_M.gguf", "audio/Omni-audio-F16.gguf"], result.Manifest.SourceFiles.Select(file => file.Path));
+        Assert.EndsWith(Path.Combine("audio", "Omni-audio-F16.gguf"), seenAudio, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task KeepSourceKeepsDownloadedFiles()
     {
         var options = new PullOptions { KeepSource = true };
@@ -83,7 +101,7 @@ public sealed class PullerTests : IDisposable
     [Fact]
     public async Task FailedConversionLeavesNothingRegisteredAndResumes()
     {
-        var failing = CreatePuller(convert: (_, _, _, _) => throw new HubException("conversion failed (test)"));
+        var failing = CreatePuller(convert: (_, _, _, _, _) => throw new HubException("conversion failed (test)"));
 
         await Assert.ThrowsAsync<HubException>(() => failing.PullAsync(ModelReference.Parse(RepositoryId), cancellationToken: TestContext.Current.CancellationToken));
 
@@ -132,7 +150,7 @@ public sealed class PullerTests : IDisposable
         Assert.Contains(HubClientOptions.TokenVariable, error.Message, StringComparison.Ordinal);
     }
 
-    private ModelPuller CreatePuller(Func<string, string?, string, Action<string>?, ConversionResult>? convert = null, long freeSpace = PlentyOfSpace)
+    private ModelPuller CreatePuller(Func<string, string?, string?, string, Action<string>?, ConversionResult>? convert = null, long freeSpace = PlentyOfSpace)
     {
         var options = _hub.Options();
         return new ModelPuller(new HubClient(_http, options), new FileDownloader(_http, options), _store, TestHost.Converter)
@@ -142,7 +160,7 @@ public sealed class PullerTests : IDisposable
         };
     }
 
-    private ConversionResult FakeConvert(string primary, string? projector, string destination, Action<string>? log)
+    private ConversionResult FakeConvert(string primary, string? projector, string? audio, string destination, Action<string>? log)
     {
         Assert.True(File.Exists(primary));
         _conversions.Add((primary, projector));

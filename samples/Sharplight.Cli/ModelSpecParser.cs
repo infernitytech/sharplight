@@ -2,6 +2,7 @@ using System.Globalization;
 using Sharplight.Hosting;
 using Sharplight.Llm.Serving.Hosting;
 using Sharplight.Samples;
+using Sharplight.Vision;
 
 namespace Sharplight.Cli;
 
@@ -55,6 +56,10 @@ internal static class ModelSpecParser
                     break;
                 case "mmproj":
                     model.Projector = value;
+                    break;
+                case "audio":
+                    model.Auxiliary ??= new Dictionary<string, string>(StringComparer.Ordinal);
+                    model.Auxiliary[AuxiliaryRoles.Audio] = value;
                     break;
                 case "template":
                     model.ChatTemplate = value;

@@ -136,6 +136,12 @@
               <TextBlock Text="The selected model cannot read images (it has no vision tower the engine runs). Pick a vision model or remove the image." TextWrapping="Wrap" />
             </StackPanel>
           </Border>
+          <Border Classes="warn" IsVisible="{Binding AudioNotSupported}">
+            <StackPanel Orientation="Horizontal" Spacing="8">
+              <Path Classes="icon" Stroke="{DynamicResource WarningBrush}" Data="{StaticResource IconWarning}" />
+              <TextBlock Text="The selected model cannot listen to recordings (it has no audio tower the engine runs). Pick a model with the Audio badge or remove the recording." TextWrapping="Wrap" />
+            </StackPanel>
+          </Border>
           <TextBlock Classes="caption" Text="{Binding Notice}" IsVisible="{Binding HasNotice}" TextWrapping="Wrap" />
           <Border x:Name="Composer" Classes="composer" DragDrop.AllowDrop="True">
             <StackPanel Spacing="6">
@@ -153,9 +159,11 @@
                           <Image Source="{Binding ImageData, Converter={x:Static conv:BytesToBitmapConverter.Instance}, ConverterParameter=96}" Stretch="UniformToFill" />
                         </Border>
                         <Path Classes="icon accent large" Data="{StaticResource IconDocument}" IsVisible="{Binding IsDocument}" Margin="4,0" />
+                        <Path Classes="icon accent large" Data="{StaticResource IconWave}" IsVisible="{Binding IsAudio}" Margin="4,0" />
                         <StackPanel VerticalAlignment="Center">
                           <TextBlock Text="{Binding Name}" FontSize="12.5" MaxWidth="180" TextTrimming="CharacterEllipsis" />
                           <TextBlock Classes="caption" Text="{Binding EstimatedTokens, StringFormat='~{0} tokens'}" IsVisible="{Binding IsDocument}" />
+                          <TextBlock Classes="caption" Text="{Binding Detail}" IsVisible="{Binding IsAudio}" />
                         </StackPanel>
                         <Button Classes="ghost icon" Padding="3" ToolTip.Tip="Remove"
                                 Command="{Binding $parent[ItemsControl].((chat:ConversationViewModel)DataContext).RemoveAttachmentCommand}" CommandParameter="{Binding}">
@@ -170,8 +178,16 @@
                        PlaceholderText="Message the model. Enter sends, Shift+Enter adds a line. Drop or paste images and documents." />
               <DockPanel>
                 <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" Spacing="4">
-                  <Button Classes="ghost icon" Command="{Binding AttachCommand}" ToolTip.Tip="Attach images or documents (PDF, DOCX, Markdown, text, code)">
+                  <Button Classes="ghost icon" Command="{Binding AttachCommand}" ToolTip.Tip="{Binding AttachTip}">
                     <Path Classes="icon" Data="{StaticResource IconAttach}" />
+                  </Button>
+                  <Button Classes="ghost icon" Command="{Binding RecordAudioCommand}" IsVisible="{Binding CanRecordAudio}"
+                          ToolTip.Tip="Record: click to record the microphone, click again to attach the recording for the model to listen to">
+                    <StackPanel Orientation="Horizontal" Spacing="6">
+                      <Path Classes="icon" Data="{StaticResource IconWave}" />
+                      <Ellipse Classes="dot busy pulse" Width="7" Height="7" IsVisible="{Binding IsRecordingAudio}" VerticalAlignment="Center" />
+                      <TextBlock Text="Stop" FontSize="12.5" VerticalAlignment="Center" IsVisible="{Binding IsRecordingAudio}" />
+                    </StackPanel>
                   </Button>
                   <Button Classes="ghost icon" Command="{Binding DictateCommand}" IsVisible="{Binding Media.CanDictate}"
                           ToolTip.Tip="Dictate: click to record the microphone, click again to transcribe it into the message">
@@ -259,6 +275,13 @@
                                 <StackPanel Orientation="Horizontal" Spacing="8">
                                   <Path Classes="icon accent" Data="{StaticResource IconDocument}" />
                                   <TextBlock Text="{Binding Name}" FontSize="12.5" />
+                                </StackPanel>
+                              </Border>
+                              <Border Classes="inset" Padding="10,6" IsVisible="{Binding IsAudio}">
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                  <Path Classes="icon accent" Data="{StaticResource IconWave}" />
+                                  <TextBlock Text="{Binding Name}" FontSize="12.5" />
+                                  <TextBlock Classes="caption" Text="{Binding Detail}" VerticalAlignment="Center" />
                                 </StackPanel>
                               </Border>
                             </Panel>

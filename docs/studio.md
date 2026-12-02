@@ -68,11 +68,20 @@ About dialog through the same command.
 lists) and reasoning is collapsible. You can regenerate an answer, edit a question (both create versions you can page through),
 stop a generation, and set the system prompt, sampling, presets and thinking per conversation. Every conversation keeps its own
 model. Switching it mid-conversation applies to the next answer. Conversations keep generating in the background, so two chats on
-different models run at the same time. Images and documents can be attached by drag and drop, paste or the file picker:
+different models run at the same time. Images, recordings and documents can be attached by drag and drop, paste or the file picker:
 - Images need a model with the **Vision** badge; the others refuse them with an explanation. Image conversations run on the model's
   batching engine like text ones: they are batched with every other request of the model (chat and API), their images are encoded once
   and reused by content (a follow-up question about the same picture takes its KV blocks from the prefix cache), and the vision
   encoder is loaded with the model and counted in its memory.
+- Recordings (WAV files, or the composer's *Record* button, which records the microphone into an attachment) need a model with
+  the **Audio** badge: a chat model whose audio tower the engine runs (MiniCPM-o 4.5 with openbmb's audio GGUF, model-support
+  section 7 "MiniCPM-o audio chat"). The file picker offers WAV files and *Record* appears only for such a model; with any other
+  model a WAV file is refused with an explanation. A recording shows as a chip with its name and length, is sent to the model as an
+  audio part (`ChatPart.FromAudio`, after the message text as in MiniCPM-o's `chat`) and is stored with the conversation. The library finds the audio tower
+  beside a GGUF language model the way the engine's GGUF importer does (an `audio/` folder or a `*audio*.gguf` file, the `audio`
+  companion), shows the **Audio** badge before the model is loaded, lists the tower in the load panel and loads it as the model's
+  `audio` auxiliary file; Discover marks variants that download one, and a standalone audio tower GGUF is judged a projector,
+  not a model.
 - Documents (PDF, DOCX, HTML, text and code) are extracted to text and trimmed to the context window.
 
 *Voice and pictures.* Resident models of other kinds extend the chat; the *Voice and pictures* card of the chat settings picks which

@@ -106,7 +106,7 @@ internal static class HubJson
                 gguf.ValueKind == JsonValueKind.Object ? String(gguf, "architecture") : null,
                 config.ValueKind == JsonValueKind.Object ? String(config, "model_type") : null,
                 config.ValueKind == JsonValueKind.Object ? QuantizationMethod(config) : null,
-                files.Any(GgufFileName.IsGguf) && files.Where(GgufFileName.IsGguf).All(GgufFileName.IsProjector),
+                files.Any(GgufFileName.IsGguf) && files.Where(GgufFileName.IsGguf).All(file => GgufFileName.IsProjector(file) || GgufFileName.InAudioDirectory(file)),
                 Date(model, "createdAt"),
                 License(model),
                 Date(model, "lastModified"),
@@ -161,7 +161,7 @@ internal static class HubJson
     private static IReadOnlyList<ModelFormat> Formats(IReadOnlyList<string> files)
     {
         var formats = new List<ModelFormat>();
-        if (files.Any(file => GgufFileName.IsGguf(file) && !GgufFileName.IsProjector(file)))
+        if (files.Any(file => GgufFileName.IsGguf(file) && !GgufFileName.IsProjector(file) && !GgufFileName.InAudioDirectory(file)))
         {
             formats.Add(ModelFormat.Gguf);
         }

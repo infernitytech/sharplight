@@ -18,6 +18,20 @@ internal static partial class GgufFileName
     public static bool IsProjector(string path) => path.Contains(ProjectorMarker, StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
+    /// A chat audio tower (openbmb's MiniCPM-o <c>audio/MiniCPM-o-4_5-audio-F16.gguf</c>) rather than a language model: a file in an <c>audio/</c> directory or one with
+    /// "audio" in its name, as the engine looks for it (<c>GgufImporter.FindCompanions</c>). A name alone is ambiguous (<c>Qwen2-Audio-7B-Q4_K_M.gguf</c> is a model), so
+    /// <see cref="ModelFileSelector"/> applies the name rule only when the repository has other models.
+    /// </summary>
+    public static bool IsAudioTower(string path) => InAudioDirectory(path) || HasAudioName(path);
+
+    /// <summary>Whether the file is in an <c>audio/</c> directory of the repository.</summary>
+    public static bool InAudioDirectory(string path)
+        => RepoPath.Directory(path).Split('/').Any(segment => string.Equals(segment, "audio", StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>Whether the file name contains "audio".</summary>
+    public static bool HasAudioName(string path) => RepoPath.Name(path).Contains("audio", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
     /// An importance matrix (llama.cpp's <c>imatrix</c> calibration data, <c>imatrix_unsloth.gguf</c>, <c>model.imatrix.gguf</c>) rather than a model.
     /// </summary>
     public static bool IsImportanceMatrix(string path)

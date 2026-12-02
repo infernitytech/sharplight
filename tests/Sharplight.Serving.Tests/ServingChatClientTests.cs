@@ -135,6 +135,24 @@ public sealed class ServingChatClientTests
     }
 
     [Fact]
+    public void AudioDataContentBecomesAnAudioPartInMessageOrder()
+    {
+        var (engine, service, _) = Create();
+        using var _ = engine;
+        using var client = new ServingChatClient(service);
+        byte[] wav = [1, 2, 3];
+        var request = client.CreateRequest(
+        [
+            new ChatMessage(ChatRole.User, [new TextContent("What is said?"), new DataContent(wav, "audio/wav")]),
+        ], null);
+
+        var parts = Assert.Single(request.Messages).Parts!;
+        Assert.Equal(["text", "audio"], parts.Select(part => part.Type));
+        Assert.Equal(wav, parts[1].Audio!.Bytes.ToArray());
+        Assert.Equal("audio/wav", parts[1].Audio!.Format);
+    }
+
+    [Fact]
     public void EachResultOfAToolMessageIsItsOwnTurn()
     {
         var (engine, service, _) = Create();

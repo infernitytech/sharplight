@@ -10,4 +10,7 @@ internal sealed record ChatInput(IReadOnlyList<ChatInputMessage> Messages, Sampl
 {
     /// <summary>True when any message carries an image.</summary>
     public bool HasImages => Messages.Any(message => message.Images.Count > 0);
+
+    /// <summary>True when any message carries a recording.</summary>
+    public bool HasAudio => Messages.Any(message => message.Audio.Count > 0);
 }

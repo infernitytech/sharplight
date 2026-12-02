@@ -16,8 +16,14 @@ internal sealed class FakePlatform : IPlatformServices, IUiDispatcher, IThemeSer
     /// <summary>What the file picker returns.</summary>
     public IReadOnlyList<string> PickedFiles { get; set; } = [];
 
-    public Task<IReadOnlyList<string>> PickFilesAsync(string title, IReadOnlyList<FileFilter> filters, bool allowMultiple) =>
-        Task.FromResult(PickedFiles);
+    /// <summary>The filters of the last <see cref="PickFilesAsync"/>.</summary>
+    public IReadOnlyList<FileFilter> LastFilters { get; private set; } = [];
+
+    public Task<IReadOnlyList<string>> PickFilesAsync(string title, IReadOnlyList<FileFilter> filters, bool allowMultiple)
+    {
+        LastFilters = filters;
+        return Task.FromResult(PickedFiles);
+    }
 
     /// <summary>What <see cref="PickFolderAsync"/> returns (null = cancelled).</summary>
     public string? Folder { get; set; }
