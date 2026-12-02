@@ -188,7 +188,7 @@ of an `.slm` package) into a `TaskModel`. What an application calls is a **task 
 | `text-reranking` | `ITextReranker` | `RerankAsync(query, documents)` | - | `TextRerankingOptions` (instruction, truncation) | `TextRerankingResult` |
 | `multi-vector-embedding` | `IMultiVectorEmbedder` (also `ITextReranker`) | `EmbedQueriesAsync(queries)`, `EmbedDocumentsAsync(documents)`; visual models `IVisualDocumentEmbedder.EmbedImagesAsync(images)` | - | `MultiVectorEmbeddingOptions` (truncation) | `MultiVectorEmbeddingResult` (`LateInteraction.MaxSim`) |
 | `sparse-embedding` | `ISparseEmbedder` | `EmbedAsync(texts)` | - | `SparseEmbeddingOptions` (truncation, pruning) | `SparseEmbeddingResult` (`SparseVector`) |
-| `3d-generation` | `IMeshGenerator`; multi-view reconstruction models also `ISceneReconstructor` | `GenerateAsync(MeshGenerationRequest)` (an `ImageInput`, several views in `Images` up to `Capabilities.MaxImages`, and/or a prompt, see `Capabilities`); `ISceneReconstructor.ReconstructAsync` → `SceneReconstruction` (per view `ReconstructedView`: depth, world points, both confidences, `CameraParameters` with the OpenCV [R \| t], focal lengths and the pose encoding; plus the point cloud) | - (`IProgress<double>` reports the stages) | `MeshGenerationOptions` (surface grid resolution, background removal, foreground ratio; steps, guidance, seed for diffusion models; confidence percentile, point source and view fit for reconstruction models) | `Mesh3D` (positions, triangle indices or none for a point cloud, vertex colours, normals); `MeshFiles` writes PLY, OBJ and binary glTF and reads PLY. TripoSR (`triposr`, image → coloured mesh; model-support section 36), VGGT (`vggt`, 1-32 views → cameras, depth, point maps, coloured point cloud; section 42), Hunyuan3D 2.0 / 2mini (`hunyuan3d`, image → uncoloured mesh by diffusion; section 43); TRELLIS is planned |
+| `3d-generation` | `IMeshGenerator`; multi-view reconstruction models also `ISceneReconstructor` | `GenerateAsync(MeshGenerationRequest)` (an `ImageInput`, several views in `Images` up to `Capabilities.MaxImages`, and/or a prompt, see `Capabilities`); `ISceneReconstructor.ReconstructAsync` → `SceneReconstruction` (per view `ReconstructedView`: depth, world points, both confidences, `CameraParameters` with the OpenCV [R \| t], focal lengths and the pose encoding; plus the point cloud) | - (`IProgress<double>` reports the stages) | `MeshGenerationOptions` (surface grid resolution, background removal, foreground ratio; steps, guidance, seed for diffusion models; confidence percentile, point source and view fit for reconstruction models) | `Mesh3D` (positions, triangle indices or none for a point cloud, vertex colours, normals); `MeshFiles` writes PLY, OBJ and binary glTF and reads PLY. TripoSR (`triposr`, image → coloured mesh; model-support section 36), VGGT (`vggt`, 1-32 views → cameras, depth, point maps, coloured point cloud; section 42), Hunyuan3D 2.0 / 2mini / 2mv / 2.1 (`hunyuan3d`, image → uncoloured mesh by diffusion; 2mv takes up to 4 views of the object's sides, `MeshGenerationRequest.Sides` (`ObjectSide`) and per-view cut-outs `ForegroundAlphas`; section 43); TRELLIS is planned |
 | `time-series` | `ITimeSeriesForecaster` | `ForecastAsync(history)` (one univariate series, NaN = missing), `ForecastBatchAsync(histories)` | - | `TimeSeriesForecastOptions` (horizon, quantile levels; samples, temperature, top-k, seed for sampling models) | `TimeSeriesForecast` (per quantile level the forecast of every step, `Mean`) |
 
 Conventions shared by all task clients: each is registered with `services.Add<Client>(o => ...)` (or `AddTaskClient<TClient>`), every
@@ -1085,6 +1085,17 @@ var found = await ner.ClassifyAsync(["Angela Merkel met Emmanuel Macron in Paris
 // found[0].Entities: PER "Angela Merkel" [0, 13), PER "Emmanuel Macron" [18, 33), LOC "Paris" [37, 42)
 ```
 
+`IEntityExtractor` (`entity-extraction`, #771, docs/model-support.md section 44) is zero-shot NER with GLiNER models: the caller names
+the entity types, every span of up to `MaxEntityWords` words is scored against every type (sigmoid), and spans above
+`EntityExtractionOptions.Threshold` (0.5) are kept greedily by score (`Flat`, `MultiLabel`), as the `gliner` package's `predict_entities` does.
+
+```csharp
+services.AddEntityExtractor(o => { o.ModelPath = "gliner_small-v2.1"; o.Devices = [slot]; });
+var gliner = provider.GetRequiredService<IEntityExtractor>();
+var people = await gliner.ExtractAsync(["Tim Cook became CEO of Apple in 2011."], ["person", "organization", "date"]);
+// people[0].Entities: person "Tim Cook" [0, 8), organization "Apple" [23, 28), date "2011" [32, 36)
+```
+
 An NLI model is both an `ITextClassifier` (its own three labels on premise / hypothesis pairs, `ClassifyPairsAsync`) and an
 `IZeroShotTextClassifier`; rerankers (one-label cross-encoders) are text classifiers too.
 
@@ -1140,13 +1151,14 @@ the names follow the transformers pipelines and the envelope is the embeddings o
 | `POST /v1/classify` | `ITextClassifier` | `model`, `input`, `text_pair` (string or array, one per input: reads each as a pair), `top_k` (default all labels), `function_to_apply` `softmax` / `sigmoid` / `none` (default: the model's own), `truncate` (default true) | `labels`: `[{"label", "score", "logit", "index"}]`, best first |
 | `POST /v1/classify/zero-shot` | `IZeroShotTextClassifier` | `model`, `input`, `candidate_labels` (array, required), `hypothesis_template` (contains `{}`; default `This example is {}.`), `multi_label` (default false), `truncate` | `labels` as above, over the candidates (`index` = position in `candidate_labels`, `logit` = the entailment logit) |
 | `POST /v1/classify/tokens` | `ITokenClassifier` | `model`, `input`, `aggregation_strategy` `none` / `simple` (default) / `first` / `average` / `max`, `ignore_labels` (default `["O"]`) | `entities`: `[{"entity_group", "score", "word", "start", "end", "index"}]`; with `none` the label field is `entity` (the token's own `B-PER`) |
+| `POST /v1/classify/entities` | `IEntityExtractor` | `model`, `input`, `labels` (array of entity types, required), `threshold` (0-1, default 0.5), `flat_ner` (default true), `multi_label` (default false) | `entities`: `[{"label", "score", "text", "start", "end"}]` |
 
 `start` / `end` are character offsets into the input text, `index` of an entity the position of its first token. Invalid fields
 (an unknown `function_to_apply` or `aggregation_strategy`, a `top_k` below 1, `text_pair` of another length than `input`, a
 `hypothesis_template` without `{}`, no `candidate_labels`) are 400 errors with the field as `param`, as are inputs over the model's length
 when `truncate` is false. Register classifiers with `services.AddSharplightTextClassifier(classifier, name)`,
-`AddSharplightZeroShotTextClassifier` and `AddSharplightTokenClassifier` (limits in `ClassificationModels`), or serve the host's `task`
-models of kind `text-classification`, `zero-shot-classification` and `token-classification` (`SharplightServerOptions.ServeHostModels`;
+`AddSharplightZeroShotTextClassifier`, `AddSharplightTokenClassifier` and `AddSharplightEntityExtractor` (limits in `ClassificationModels`), or serve the host's `task`
+models of kind `text-classification`, `zero-shot-classification`, `token-classification` and `entity-extraction` (`SharplightServerOptions.ServeHostModels`;
 they load with `TextEmbeddingLoadDefaults` like the retrieval kinds and stay `Task` models). A model of another kind than the route's is a
 404, an unknown name too unless exactly one classifier of the route's kind is registered (it answers to any name). `MapSharplightServer` maps
 the three routes (`SharplightEndpointOptions.Classification`), `MapSharplightClassification()` maps them alone.

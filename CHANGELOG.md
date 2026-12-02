@@ -6,6 +6,11 @@ Breaking changes per version (old → new, renamed packages, changed defaults) a
 
 ## 0.6 (in development)
 
+Hunyuan3D-2mv and 2.1 (#457, docs/model-support.md section 43): the importer takes `DinoImageEncoderMV` (2mv: 1 to 4 views, front / left / back / right)
+  and 2.1's `HunYuanDiTPlain` denoiser (skips, MoE layers) with its GELU DINOv2-large. New `ObjectSide`, `MeshGenerationRequest.Sides` and
+  `ForegroundAlphas` (`ViewAlpha(index)`), `ShapeDiffusionGraphs.ViewsDimension` / `ViewCountKey`. Studio's 3D page sends further views of a multi-view
+  shape model as the object's sides and keeps its mesh settings.
+
 CLI image prompts with string-only chat templates (#779): `sharplight <gguf> --image F` (chat and `--trace`) failed with "unsupported operand
   type(s) for +: 'str' and 'list'" on templates that take string content only (Qwen2 chatml of MiniCPM-o 2.6 / MiniCPM-V 2.6, InternVL3); the
   image placeholder now goes into the text, as the serving path does (#136).

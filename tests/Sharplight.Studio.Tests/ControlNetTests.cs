@@ -3,6 +3,7 @@ using Sharplight.ImageGeneration;
 using Sharplight.Imaging;
 using Sharplight.Models;
 using Sharplight.Studio.Models;
+using Sharplight.Studio.Services.Gallery;
 using Sharplight.Studio.Services.Imaging;
 using Sharplight.Studio.Services.Library;
 using Sharplight.Studio.Services.Runtime;
@@ -180,6 +181,84 @@ public sealed class ControlNetTests
         await page.ActivateAsync();
         page.ControlNet.RemoveCommand.Execute(null);
         Assert.True(page.AddOnsPending);
+    }
+
+    [Fact]
+    public async Task ImagePage_RecordsTheControlNetAndControlImageInTheSidecar_AndReusesThem()
+    {
+        using var services = new TestServices();
+        string canny = Directory.CreateDirectory(Path.Combine(services.Directory, "canny")).FullName;
+        string depth = Directory.CreateDirectory(Path.Combine(services.Directory, "depth")).FullName;
+        var generator = new FakeImageGenerator { Defaults = new ImageGenerationDefaults(64, 64, 20, 7.5f, "euler", ControlNet: true) };
+        var model = new FakeModel("sd-tiny") { Kind = ModelKinds.ImageGeneration, Auxiliary = [(AuxiliaryRoles.ControlNet, canny)] };
+        model.Clients[typeof(IImageGenerator)] = generator;
+        services.Runtime.Add(model);
+        var page = new ImagePageViewModel(services.Services, new FakeNavigator());
+        await page.ActivateAsync();
+        await page.ModelDefaults;
+        var store = new ImageGalleryStore(services.Services.Pages.GenerationsDirectory("images"));
+
+        // A run without a control image records no ControlNet.
+        page.Prompt = "a lighthouse";
+        page.Panel.Parameters.OfType<TextParameterViewModel>().Single(parameter => parameter.Key == "seed").Value = "3";
+        page.RunCommand.Execute(null);
+        await page.Queue.Items.Last().Completion.WaitAsync(TestContext.Current.CancellationToken);
+        var plain = store.Load(TestContext.Current.CancellationToken).Single();
+        Assert.Equal("", plain.ControlNet);
+        Assert.Equal("", plain.ControlImage);
+        Assert.DoesNotContain("ControlNet", PngMetadata.Read(store.ReadPng(plain))["parameters"], StringComparison.Ordinal);
+
+        // A steered run stores the ControlNet, a copy of the control image and the A1111-style unit in the PNG text.
+        var control = FakeImageGenerator.Gradient(48, 32, 5);
+        page.ControlImage.Set(control, "edges.png");
+        page.Panel.Parameters.OfType<NumberParameterViewModel>().Single(parameter => parameter.Key == "controlScale").Value = 0.7;
+        page.Panel.Parameters.OfType<NumberParameterViewModel>().Single(parameter => parameter.Key == "controlEnd").Value = 0.5;
+        page.RunCommand.Execute(null);
+        await page.Queue.Items.Last().Completion.WaitAsync(TestContext.Current.CancellationToken);
+        var stored = store.Load(TestContext.Current.CancellationToken).First();
+        Assert.Equal(canny, stored.ControlNet);
+        Assert.Equal("canny", stored.ControlNetName);
+        Assert.Equal("edges.png", stored.ControlImageName);
+        Assert.Equal(stored.Id + ".control.png", stored.ControlImage);
+        Assert.Equal(control.Rgb.ToArray(), PngCodec.Decode(File.ReadAllBytes(store.PathOfControlImage(stored))).Rgb.ToArray());
+        Assert.Contains("ControlNet 0: \"Model: canny, Weight: 0.7, Guidance Start: 0, Guidance End: 0.5\"",
+            PngMetadata.Read(store.ReadPng(stored))["parameters"], StringComparison.Ordinal);
+
+        // Another ControlNet and no control image; reusing the image brings both back and asks for a reload.
+        page.ControlNet.Path = depth;
+        await page.ApplyAddOnsCommand.ExecuteAsync(null);
+        Assert.False(page.ControlNetPending);
+        page.ControlImage.Clear();
+        var item = page.Generations.Visible.Single(candidate => candidate.Entry.Id == stored.Id);
+        page.Generations.ReuseSettingsCommand.Execute(item);
+        Assert.Equal(canny, page.ControlNet.Path);
+        Assert.True(page.ControlNetPending);
+        Assert.Contains("Apply", page.Notice, StringComparison.Ordinal);
+        Assert.Equal("edges.png", page.ControlImage.Name);
+        Assert.Equal(control.Rgb.ToArray(), page.ControlImage.Image!.Rgb.ToArray());
+        Assert.Equal("0.7", page.Panel.Snapshot()["controlScale"]);
+        await page.ApplyAddOnsCommand.ExecuteAsync(null);
+        Assert.Equal(canny, ControlNetRoles.Of(services.Runtime.Requests.Last().Auxiliary!));
+
+        // An image made without a ControlNet clears the control image.
+        page.Generations.ReuseSettingsCommand.Execute(page.Generations.Visible.Single(candidate => candidate.Entry.Id == plain.Id));
+        Assert.False(page.ControlImage.HasImage);
+        Assert.Equal(canny, page.ControlNet.Path);
+
+        // A control image or ControlNet that is gone is named in the notice.
+        File.Delete(store.PathOfControlImage(stored));
+        Directory.Delete(canny);
+        page.ControlNet.Path = depth;
+        page.Generations.ReuseSettingsCommand.Execute(item);
+        Assert.Contains("ControlNet not found: canny", page.Notice, StringComparison.Ordinal);
+        Assert.Contains("control image", page.Notice, StringComparison.Ordinal);
+        Assert.False(page.ControlImage.HasImage);
+        Assert.Equal(depth, page.ControlNet.Path);
+
+        // Deleting the entry removes its control image copy too.
+        File.WriteAllBytes(store.PathOfControlImage(stored), [1]);
+        store.Delete(stored);
+        Assert.False(File.Exists(store.PathOfControlImage(stored)));
     }
 
     [Fact]

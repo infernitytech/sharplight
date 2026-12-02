@@ -5,7 +5,8 @@ namespace Sharplight.Import.HuggingFace;
 /// <summary>
 /// The scalars of a Hunyuan3D <c>config.yaml</c> by top-level section (<c>model</c>, <c>vae</c>, <c>conditioner</c>, <c>scheduler</c>, <c>image_processor</c>)
 /// and key. The nesting below a section is dropped: of several values of one key the least indented counts (the conditioner's own <c>image_size</c>, not the
-/// one of the DINOv2 configuration nested in it), and among equals the first.
+/// one of the DINOv2 configuration nested in it), and among equals the first. YAML anchors (<c>&amp;name value</c>) are dropped from values and aliases
+/// (<c>*name</c>) resolve to the anchored value (2.1's <c>num_latents: *num_latents</c>).
 /// </summary>
 internal sealed class Hunyuan3DConfig
 {
@@ -15,6 +16,7 @@ internal sealed class Hunyuan3DConfig
     public Hunyuan3DConfig(IEnumerable<string> lines)
     {
         string section = "";
+        var anchors = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (string line in lines)
         {
             string text = line.Split('#')[0].TrimEnd();
@@ -31,7 +33,20 @@ internal sealed class Hunyuan3DConfig
                 continue;
             }
 
-            string value = text[(colon + 1)..].Trim().Trim('"', '\'');
+            string value = text[(colon + 1)..].Trim();
+            if (value.StartsWith('&'))
+            {
+                int space = value.IndexOf(' ', StringComparison.Ordinal);
+                string anchor = space < 0 ? value[1..] : value[1..space];
+                value = space < 0 ? "" : value[(space + 1)..].TrimStart();
+                anchors[anchor] = value;
+            }
+            else if (value.StartsWith('*'))
+            {
+                value = anchors.GetValueOrDefault(value[1..], "");
+            }
+
+            value = value.Trim('"', '\'');
             if (value.Length > 0)
             {
                 int indent = text.Length - text.TrimStart().Length;

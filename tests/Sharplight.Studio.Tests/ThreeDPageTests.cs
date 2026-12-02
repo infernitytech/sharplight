@@ -169,6 +169,37 @@ public sealed class ThreeDPageTests
     }
 
     [Fact]
+    public async Task MultiViewShapeModel_SendsTheViewsAsSides_AndKeepsTheMeshSettings()
+    {
+        using var services = new TestServices();
+        Generator(services, out var client, new MeshGeneratorCapabilities(AcceptsImage: true, AcceptsPrompt: false, MeshOutputKind.TriangleMesh, HasColors: false,
+            Denoises: true, MaxImages: 4), "hunyuan3d-2mv");
+        var page = await OpenAsync(services);
+        Assert.True(page.AcceptsViews);
+        Assert.False(page.ReconstructsScene);
+        Assert.Equal("1 to 4 views of an object to mesh", page.ModelInfo);
+        Assert.True(page.Panel.Parameters.Single(parameter => parameter.Key == "resolution").IsVisibleNow);
+        Assert.False(page.Panel.Parameters.Single(parameter => parameter.Key == "confidence").IsVisibleNow);
+        Assert.True(page.Panel.Parameters.Single(parameter => parameter.Key == "steps").IsVisibleNow);
+        string left = services.Directory + "/left.png";
+        PngCodec.Write(left, FakeImageGenerator.Gradient(40, 30, 1));
+        string back = services.Directory + "/back.png";
+        PngCodec.Write(back, FakeImageGenerator.Gradient(41, 30, 2));
+        Assert.True(await page.AddViewAsync(left));
+        Assert.True(await page.AddViewAsync(back));
+        Assert.Equal(["Left", "Back"], page.ExtraViews.Select(v => v.Title));
+        Assert.StartsWith("Views: 3 of up to 4, in the order front, left, back, right", page.ViewsSummary, StringComparison.Ordinal);
+        await RunAsync(page);
+
+        var request = Assert.Single(client.Requests);
+        Assert.Equal([64, 40, 41], request.Views.Select(v => v.Width));
+        Assert.Equal([ObjectSide.Front, ObjectSide.Left, ObjectSide.Back], request.Sides!);
+        Assert.Equal(3, request.ForegroundAlphas!.Count);   // the files are opaque: no cut-outs, the generator removes the background itself
+        Assert.All(request.ForegroundAlphas, Assert.Null);
+        Assert.Equal(MeshOutputKind.TriangleMesh, page.Mesh!.Kind);
+    }
+
+    [Fact]
     public async Task Run_WithABackgroundModel_HandsItsMatteToTheGenerator_AndKeepsTheCutout()
     {
         using var services = new TestServices();

@@ -21,6 +21,7 @@ public sealed class ClassificationApiTests : IAsyncLifetime
     private readonly FakeTextClassifier _text = new();
     private readonly FakeZeroShotClassifier _zeroShot = new();
     private readonly FakeTokenClassifier _tokens = new();
+    private readonly FakeEntityExtractor _entities = new();
     private readonly FakeTextClassifier _hostText = new();
     private readonly FakeTokenClassifier _hostTokens = new();
     private ModelHost _host = null!;
@@ -36,7 +37,9 @@ public sealed class ClassificationApiTests : IAsyncLifetime
         builder.Services.AddSharplightServer(_host, options => options.ServeHostModels = true);
         builder.Services.AddSharplightTextClassifier(_text, "sentiment", models => models.MaxInputs = 4)
             .AddSharplightZeroShotTextClassifier(_zeroShot, "nli", models => models.MaxCandidateLabels = 3)
-            .AddSharplightTokenClassifier(_tokens, "ner");
+            .AddSharplightTokenClassifier(_tokens, "ner")
+            .AddSharplightEntityExtractor(_entities, "gliner")
+            .AddSharplightEntityExtractor(new FakeEntityExtractor(), "gliner-2");
         _app = builder.Build();
         _app.UseSharplightServer();
         _app.MapSharplightServer();
@@ -265,5 +268,69 @@ public sealed class ClassificationApiTests : IAsyncLifetime
         var (status, body) = await Post("/v1/classify/tokens", json);
         Assert.Equal(HttpStatusCode.BadRequest, status);
         Assert.Equal(param, Param(body));
+    }
+
+    [Fact]
+    public async Task ExtractsEntitiesFromAStringAndPassesTheOptions()
+    {
+        var (status, body) = await Post("/v1/classify/entities",
+            """{"model":"gliner","input":"Bob lives here","labels":["person","city"],"threshold":0.3,"flat_ner":false,"multi_label":true}""");
+        Assert.Equal(HttpStatusCode.OK, status);
+        Assert.Equal("list", body.GetProperty("object").GetString());
+        Assert.Equal("gliner", body.GetProperty("model").GetString());
+        var data = body.GetProperty("data");
+        Assert.Equal(1, data.GetArrayLength());
+        Assert.Equal(0, data[0].GetProperty("index").GetInt32());
+        var entities = data[0].GetProperty("entities");
+        Assert.Equal(1, entities.GetArrayLength());
+        Assert.Equal("person", entities[0].GetProperty("label").GetString());
+        Assert.Equal(0.9f, entities[0].GetProperty("score").GetSingle());
+        Assert.Equal("Bob", entities[0].GetProperty("text").GetString());
+        Assert.Equal(0, entities[0].GetProperty("start").GetInt32());
+        Assert.Equal(3, entities[0].GetProperty("end").GetInt32());
+        Assert.Equal("Bob lives here".Length, body.GetProperty("usage").GetProperty("prompt_tokens").GetInt32());
+        Assert.Equal("Bob lives here".Length, body.GetProperty("usage").GetProperty("total_tokens").GetInt32());
+        Assert.Equal(["Bob lives here"], _entities.LastTexts);
+        Assert.Equal(["person", "city"], _entities.LastEntityTypes);
+        Assert.Equal(0.3f, _entities.LastOptions!.Threshold);
+        Assert.False(_entities.LastOptions.Flat);
+        Assert.True(_entities.LastOptions.MultiLabel);
+    }
+
+    [Fact]
+    public async Task ExtractsEntitiesFromAnArrayWithDefaultOptions()
+    {
+        var (status, body) = await Post("/v1/classify/entities", """{"model":"gliner","input":["Ann runs","go home"],"labels":["person"]}""");
+        Assert.Equal(HttpStatusCode.OK, status);
+        var data = body.GetProperty("data");
+        Assert.Equal(2, data.GetArrayLength());
+        Assert.Equal(1, data[1].GetProperty("index").GetInt32());
+        Assert.Equal("go", data[1].GetProperty("entities")[0].GetProperty("text").GetString());
+        Assert.Equal("Ann runs".Length + "go home".Length, body.GetProperty("usage").GetProperty("total_tokens").GetInt32());
+        Assert.Equal(["Ann runs", "go home"], _entities.LastTexts);
+        Assert.Equal(0.5f, _entities.LastOptions!.Threshold);
+        Assert.True(_entities.LastOptions.Flat);
+        Assert.False(_entities.LastOptions.MultiLabel);
+    }
+
+    [Theory]
+    [InlineData("""{"model":"gliner","input":"a"}""", "labels")]
+    [InlineData("""{"model":"gliner","input":"a","labels":[]}""", "labels")]
+    [InlineData("""{"model":"gliner","input":"a","labels":["x",""]}""", "labels")]
+    [InlineData("""{"model":"gliner","input":"a","labels":["a","b","c","d","e"]}""", "labels")]
+    [InlineData("""{"model":"gliner","input":"a","labels":["a"],"threshold":1.5}""", "threshold")]
+    [InlineData("""{"model":"gliner","labels":["a"]}""", "input")]
+    public async Task EntityExtractionRejectsInvalidRequests(string json, string param)
+    {
+        var (status, body) = await Post("/v1/classify/entities", json);
+        Assert.Equal(HttpStatusCode.BadRequest, status);
+        Assert.Equal(param, Param(body));
+    }
+
+    [Fact]
+    public async Task EntityExtractionRejectsAnUnknownModel()
+    {
+        var (status, _) = await Post("/v1/classify/entities", """{"model":"nope","input":"a","labels":["a"]}""");
+        Assert.Equal(HttpStatusCode.NotFound, status);
     }
 }
