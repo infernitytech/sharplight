@@ -6,4 +6,6 @@ namespace Sharplight.Studio.Services.CodingTools;
 /// <param name="ConfigPath">The settings file a connection edits.</param>
 /// <param name="IsInstalled">Its command is on <c>PATH</c> or its settings folder exists.</param>
 /// <param name="UsesAnthropicApi">It talks the Anthropic Messages API (else OpenAI chat completions).</param>
-internal sealed record CodingToolInfo(string Id, string Title, string ConfigPath, bool IsInstalled, bool UsesAnthropicApi);
+/// <param name="MinimumContextLength">The context in tokens a model must be loaded with to serve it (<see cref="CodingTool.MinimumContextLength"/>).</param>
+internal sealed record CodingToolInfo(string Id, string Title, string ConfigPath, bool IsInstalled, bool UsesAnthropicApi,
+    int MinimumContextLength = CodingTool.DefaultMinimumContextLength);
