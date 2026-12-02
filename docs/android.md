@@ -174,9 +174,12 @@ the C API's "next to this library" included):
 - Any other kernel fails the load with `KernelCompilerUnavailableException`: "Kernel `<file>:<entry>` (SpirV) is not among the model's
   precompiled kernels, and this process cannot compile kernels: Slang (`libslang-compiler.so`) is not next to the Sharplight libraries nor
   on the library search path. Without a kernel compiler the Vulkan provider runs only precompiled kernels: precompile the model for this
-  GPU's class, e.g. `sharplight-convert precompile <model>.slm --profile vulkan:android-adreno|...` ..., and load the .slm; GGUF, ONNX and
-  Hugging Face files need the compiler." So a GGUF / ONNX file on the Vulkan provider of a phone fails at load with that message; the CPU
-  provider runs it. A package precompiled for another class (other subgroup size, without `fp16`, ...) fails the same way.
+  GPU's class, e.g. `sharplight-convert precompile <model>.slm --profile vulkan:android-adreno|...` ... with the context length and slots it
+  is loaded with (--ctx, --slots: kernels depend on them), and load the .slm; GGUF, ONNX and Hugging Face files need the compiler." So a
+  GGUF / ONNX file on the Vulkan provider of a phone fails at load with that message; the CPU provider runs it. A package precompiled for
+  another class (other subgroup size, without `fp16`, ...) fails the same way, and so does one precompiled for other sizes (below).
+  The CLI tools print it as `error: <message>` (exit code 2); the C API returns it from the load (`SHARPLIGHT_ERROR_INTERNAL`, the message
+  in `error`, starting with `KernelCompilerUnavailableException:`).
 - The provider stays available (it can run packages); its availability reason says so: "Vulkan 1.3, 1 usable device(s); no kernel compiler
   (...): runs precompiled kernels only (sharplight-convert precompile --profile vulkan:android-*)". The C API logs "No kernel compiler: ...;
   GPU providers run only precompiled kernels." at information level when the engine is created.
@@ -184,6 +187,28 @@ the C API's "next to this library" included):
 `SHARPLIGHT_KERNEL_COMPILER=off` makes a desktop process behave the same (Slang present but not used), to check packages without a phone:
 `NoKernelCompilerTests` (no device) and `TwoStagePrecompilationTests.WithoutAKernelCompilerOnlyPrecompiledKernelsRun` (any Vulkan device:
 lavapipe, MoltenVK; a profile's SPIR-V code tier runs with no compile, an empty one fails with the hint) cover it.
+
+**Checked end to end on Linux lavapipe (#848, fedora-blackwell, Mesa llvmpipe 256 bits: subgroup 8, `fp16`, `int_dot`; empty
+`SHARPLIGHT_COMPILATION_CACHE`).** Both tests above pass there (`DeviceStageProducesKernelBinaries...` / `DamagedForeign...` skip: no
+`VK_KHR_pipeline_binary`). With SmolLM2-135M Q8_0 (the C API smoke model):
+
+- `sharplight-convert convert` → `profile --device vulkan:0 -o lvp.json` → `precompile x.slm --profile lvp.json` stores 104 SPIR-V
+  kernels (2.2 MiB, 6 s). `sharplight x.slm --provider vulkan -p ... -n 32 --trace` then gives the same 32 greedy ids as the GGUF with Slang,
+  both with `SHARPLIGHT_KERNEL_COMPILER=off` and with the CLI's `libslang-*` files deleted (the real probe; `--devices` shows the reason
+  "Slang (libslang-compiler.so) is not next to the Sharplight libraries nor on the library search path"), on the session path and on the
+  plain `-p` path.
+- The GGUF fails at load with the message (first missing kernel `data.slang:fill`), no crash, no `DllNotFoundException`. The CLI printed it
+  as an unhandled exception with a stack trace before #848; `CommandRunner.Guard` now prints `error: <message>` for it, also when the load
+  wraps it. A package precompiled for `vulkan:android-mali` (subgroup 16) fails on lavapipe the same way.
+- C API (NativeAOT linux-x64 library with `libslang-*` removed from its folder, a host with `storage_root`, provider `vulkan`): the engine
+  logs "No kernel compiler: Slang (libslang-compiler.so) is not next to the Sharplight libraries ...; GPU providers run only precompiled
+  kernels.", a load of the GGUF returns `SHARPLIGHT_ERROR_INTERNAL` with the message in `error` (the host log gets "Model 'model-1' failed
+  to load: ..."), the engine is destroyed cleanly; the precompiled .slm loads and chats.
+- **Kernels depend on the load's sizes.** The C API's default 4 slots / 4096 tokens matched `precompile`'s defaults and loaded; 2 slots
+  / 512 tokens failed (`data.slang:cache_write` missing), 8 slots / 32768 tokens too (`rope.slang:rope_row`). So precompile with the
+  `--ctx` / `--slots` (and `--batch`, `--kv-tokens`) the app loads with. A second `precompile --profile` for the same profile with other
+  sizes replaces the set (same descriptor, model-format.md), it does not add to it: a package serves one such configuration per GPU class
+  (#857).
 
 ## Vulkan mobile profiles
 
