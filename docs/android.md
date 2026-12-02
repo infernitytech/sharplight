@@ -33,8 +33,8 @@ The follow-up issues of #32 carry the details; in order:
 4. **Phones** (#711, needs hardware or a device farm: at least one Adreno and one Mali device): CPU numbers against onnxruntime + XNNPACK and
    llama.cpp, then `i8mm` / SME2 kernels and the thread-count rule above re-checked.
 5. **Vulkan mobile profile** (#710, done as far as possible without a phone; below): profiles and workaround table exist. Kernels without
-   shaderFloat16 declare no `Float16` (#746, below). Open: subgroups of 16 and 128 on a live driver (#748 ran 8 / 32 / 64, below),
-   real phones (#749). The emulator's Vulkan is not representative.
+   shaderFloat16 declare no `Float16` (#746, below). Subgroups 8 / 32 / 64 (#748) and 16 (#761, a lavapipe
+   built from Mesa main) ran on live drivers (below); open: 128 (Adreno wave128) and real phones (#749). The emulator's Vulkan is not representative.
 6. **NPU** (#712, later): QNN / Hexagon, NeuroPilot, LiteRT for fixed-shape graphs.
 
 ## Build
@@ -274,9 +274,25 @@ the llvmpipe (lavapipe) and RADV devices, opened with every matrix feature, `fp1
 - `max_shared_memory=bytes` caps the shared memory the lowering may use (16384: the PowerVR class).
 
 Run on fedora-blackwell (Mesa 26, Ryzen 9950X iGPU): subgroups 8 (llvmpipe, 256 bits), 32 and 64 (RADV), each also with 16 KiB of shared
-memory. Every weight format and the vision graph agree with the CPU (largest relative RMS 2.3e-4, Q6_K on RADV; the others ≤ 7e-6). Not run:
-16 (Mali) — llvmpipe at 512 bits (`LP_NATIVE_VECTOR_WIDTH=512`) aborts while compiling the SIMT gemm ("stack smashing detected" in Mesa's
-`lp_build_pack`; `MatMulTests` abort the same way without mobile limits), and 128 (Adreno wave128): no desktop driver here has it.
+memory. Every weight format and the vision graph agree with the CPU (largest relative RMS 2.3e-4, Q6_K on RADV; the others ≤ 7e-6).
+On main of 2026-12-02 RADV's Q6_K prompt step misses the bound (8.7e-4 against 4.2e-4 on one logit, all RADV cases): #980.
+
+Subgroup 16 (Mali, #761) runs on llvmpipe at 512 bits (`LP_NATIVE_VECTOR_WIDTH=512`), but only from Mesa 27: before it the NIR translator's
+`lp_build_pack` (`lp_bld_nir_soa.c`, packing two 32-bit halves into 64-bit values) writes 2 × 16 shuffle indices into a 16-entry stack array,
+and the process aborts with "stack smashing detected" while compiling the SIMT gemm (`MatMulTests` too, without mobile limits). Mesa
+fixed it in commit 06cfd2aee ("gallivm: size NIR pack shuffles for two entries per lane", MR 45279, 2026-10-14) on main only:
+26.3.0 and 26.3.1 still have the bug. Fedora 44's 26.1.6 has it as well. The test skips llvmpipe at 16 lanes before Mesa 27 (main builds report
+26.99.99 and count as fixed) instead of aborting. `tools/android-check/build-lavapipe.sh` builds Mesa main's lavapipe without root (Fedora:
+`dnf download` of the -devel packages, the installed LLVM linked statically, assertions and the stack protector on). Then:
+
+```
+VK_DRIVER_FILES=~/scratch/lavapipe/inst/share/vulkan/icd.d/lvp_icd.x86_64.json LP_NATIVE_VECTOR_WIDTH=512 \
+  dotnet Sharplight.Vulkan.Tests.dll -class Sharplight.Vulkan.Tests.AndroidProfileDeviceTests
+```
+
+Run on fedora-blackwell (Mesa main 8a48e5f, LLVM 22.1.8): subgroup 16, also with 16 KiB of shared memory. Every weight format and the vision
+graph agree with the CPU, and the whole `MatMulTests` class passes at 512 bits (339 tests, 28 skipped). Not run: 128 (Adreno wave128), which
+no desktop driver here has.
 
 Driver bugs go into `VulkanDriverWorkarounds.All`: one entry per bug, keyed on vendor id (Qualcomm 0x5143, ARM 0x13B5, Samsung 0x144D,
 Imagination 0x1010), `VkDriverId`, a raw `driverVersion` range and a device-name substring. An entry can disable features, cap workgroup
