@@ -78,7 +78,9 @@ public sealed class Wav2Vec2CtcAdapter : IModelAdapter
         }
 
         var graphs = new Dictionary<string, ComputeGraph> { [WellKnown.EncodeGraph] = BuildEncode() };
-        long rowFrames = maxFrames / Rows(maxFrames).Fixed;
+        // Rounded: causal subsampling (Nemotron ASR) gives one row more than frames / factor, and the truncated quotient (7 instead of 8)
+        // made the word times run 12 % slow (#941).
+        long rowFrames = Math.Max(1, (long)Math.Round((double)maxFrames / Rows(maxFrames).Fixed));
         var decoderConfig = new Dictionary<string, object>
         {
             ["decoding"] = "ctc",

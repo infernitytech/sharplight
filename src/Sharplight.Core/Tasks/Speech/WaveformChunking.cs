@@ -66,7 +66,7 @@ internal sealed class WaveformChunking
 
             int searchStart = Math.Max(start, start + _chunkSamples - _searchSamples);
             int searchEnd = Math.Min(start + _chunkSamples, total);
-            int split = searchEnd <= searchStart ? start + _chunkSamples : QuietestPoint(samples, searchStart, searchEnd);
+            int split = searchEnd <= searchStart ? start + _chunkSamples : QuietestPoint(samples, searchStart, searchEnd, _energyWindow);
             split = Math.Max(start + 1, Math.Min(split, total));
             chunks.Add((start, split));
             start = split;
@@ -75,26 +75,33 @@ internal sealed class WaveformChunking
         return chunks;
     }
 
-    // The start of the window with the lowest RMS (the first of equal ones); the middle of a stretch shorter than a window.
-    private int QuietestPoint(ReadOnlySpan<float> samples, int start, int end)
+    /// <summary>
+    /// The start of the <paramref name="energyWindow"/>-sample window of [<paramref name="start"/>, <paramref name="end"/>) with the lowest RMS (the
+    /// first of equal ones); the middle of a stretch no longer than a window.
+    /// </summary>
+    /// <param name="samples">The recording.</param>
+    /// <param name="start">The first sample of the stretch searched.</param>
+    /// <param name="end">The end (exclusive) of the stretch searched.</param>
+    /// <param name="energyWindow">The samples of each RMS window.</param>
+    public static int QuietestPoint(ReadOnlySpan<float> samples, int start, int end, int energyWindow)
     {
         int length = end - start;
-        if (length <= _energyWindow)
+        if (length <= energyWindow)
         {
             return (start + end) / 2;
         }
 
         double lowest = double.PositiveInfinity;
         int quietest = start;
-        for (int offset = 0; offset < length - _energyWindow; offset += _energyWindow)
+        for (int offset = 0; offset < length - energyWindow; offset += energyWindow)
         {
             double sum = 0;
-            foreach (float sample in samples.Slice(start + offset, _energyWindow))
+            foreach (float sample in samples.Slice(start + offset, energyWindow))
             {
                 sum += (double)sample * sample;
             }
 
-            double energy = Math.Sqrt(sum / _energyWindow);
+            double energy = Math.Sqrt(sum / energyWindow);
             if (energy < lowest)
             {
                 lowest = energy;
