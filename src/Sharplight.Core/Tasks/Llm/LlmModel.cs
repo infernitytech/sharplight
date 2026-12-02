@@ -886,7 +886,8 @@ public sealed class LlmModel : IDisposable
     /// <see cref="AutomaticMaxBatchTokens"/>, 1024 and <see cref="AutomaticMinBatchTokens"/> (at most the context length times
     /// <see cref="LlmLoadOptions.Sequences"/>) whose
     /// estimated footprint (<see cref="PlacementPlanner.Estimate"/>: weights, one sequence's state, activations) fits the devices'
-    /// available memory. With routed experts that may stay on disk (<see cref="DiskExperts"/>) on a placement that offloads anyway (CPU only,
+    /// available memory and whose activations fit the devices' largest buffer (<see cref="IComputeDevice.LargestWeightBuffer"/>: the activation
+    /// arena is one buffer). With routed experts that may stay on disk (<see cref="DiskExperts"/>) on a placement that offloads anyway (CPU only,
     /// or the footprint at the smallest choice exceeds the devices), the largest (<see cref="AutomaticMaxBatchTokens"/>): every prompt pass
     /// reads nearly every expert. Fixed by the first compilation of the model, so every session and decoder agrees. A prefix language model
     /// (<see cref="VisionParameters.PrefixImageAttention"/>, PaliGemma) gets at least <see cref="PrefixPassRows"/>, also over a smaller
@@ -937,12 +938,17 @@ public sealed class LlmModel : IDisposable
             return floor;
         }
 
-        while (rows > floor && SessionFootprint(rows, context).Total > capacity)
+        // The activation arena is one buffer: on devices with a small largest buffer (phones, SHARPLIGHT_LIMIT_MAX_ALLOCATION; #766) it
+        // bounds the rows per pass as well.
+        long largest = devices.Min(slot => slot.Device.LargestWeightBuffer);
+        while (rows > floor && SessionFootprint(rows, context) is var footprint && (footprint.Total > capacity || footprint.ActivationBytes > largest))
         {
             rows = Math.Max(floor, rows / 2);
         }
 
-        _options.Log?.Invoke($"Rows per forward pass: {rows} (automatic, {capacity / 1048576} MiB available).");
+        _options.Log?.Invoke(largest == long.MaxValue
+            ? $"Rows per forward pass: {rows} (automatic, {capacity / 1048576} MiB available)."
+            : $"Rows per forward pass: {rows} (automatic, {capacity / 1048576} MiB available, largest buffer {largest / 1048576.0:0.##} MiB).");
         return rows;
     }
 
