@@ -166,7 +166,8 @@ Host side:
 
 - `KvBlockPool` (free stack + reference counts) inside `MultiSequenceDecoder`. A step grows each slot's block list to cover
   its new rows; `Reset` releases a slot's blocks; `Truncate` releases whole blocks past the cut (a cut inside a block still
-  shared with another slot rounds down to the block start, and the engine re-feeds the difference).
+  shared with another slot rounds down to the block start, and the engine re-feeds the difference; since #743 it keeps the block and
+  copies it on the next write where the device copies rows, see 2.6).
 - `IBatchDecoder` gains `KvBlockSize`, `KvBlocksTotal`, `KvBlocksFree`, `KvBlocksNeeded(slot, tokens)`,
   `KvBlocksReleasable(slot)` and `ShareKvPrefix(slot, source, tokens)`; defaults keep non-paged decoders unchanged.
 - `InferenceEngine`:
@@ -296,8 +297,12 @@ Block pool (`KvBlockPool`, `KvBlockCache`):
   content kept) in the order they were released. A sequence releases its blocks last first, so its tail is evicted before its prefix,
   and a system prompt shared by many sequences is released last. `Allocate` takes the head and, for a cached block, drops its hash
   (an eviction). Attaching a cached block takes it out of the queue.
-- A block is published (named) only when it is full; a published or shared block is never written again (a truncation into one drops
-  the whole block, as for shared blocks in 2.5). A duplicate (the same content computed twice) stays private.
+- A block is published (named) only when it is full; a published or shared block is never written again. A truncation into one keeps
+  it where the device copies KV rows (`KvBlockCache.CanCopyTail`): the slot's next write first copies the kept rows into a private block
+  (`Unshare`, the copy-on-write of forks; `Needed` / `WindowNeeded` count that block), and the published block stays cached. So the same
+  prompt sent again after its reply reuses all but its last token from the slot, also when its end lies inside a full block (#743:
+  Gemma 3 1B with a 112-token prompt reused 96 tokens before, 111 now). Without row copies the whole block is dropped. A duplicate (the
+  same content computed twice) stays private.
 - Idle slots keep their contexts as before; evicting one (for blocks) now only moves its blocks to the cached end of the queue.
 
 Engine (`InferenceEngine`):

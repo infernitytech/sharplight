@@ -120,7 +120,7 @@ internal sealed class Eagle3HfMapping : IHfArchitectureMapping
     }
 
     // d2t[i] is the offset of draft token i's target id from i.
-    private static WeightInfo AbsoluteTargetIds(WeightInfo offsets)
+    internal static WeightInfo AbsoluteTargetIds(WeightInfo offsets)
     {
         int n = (int)offsets.Shape.Elements();
         return WeightInfo.Derived("draft_to_target", DataType.I32, new Shape(n), () =>

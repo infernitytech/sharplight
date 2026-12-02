@@ -548,6 +548,21 @@ static void check_unload_during_chat(sharplight_model *model) {
     EXPECT(sharplight_model_chat(model, &job.request, &result, &error), SHARPLIGHT_ERROR_INVALID_STATE);
 }
 
+/* info->path is the absolute path the engine resolved: on Windows with backslashes, while run.sh passes D:/a/... (#700). */
+static int same_path(const char *a, const char *b) {
+#if defined(_WIN32)
+    for (;; a++, b++) {
+        char x = *a == '/' ? '\\' : *a, y = *b == '/' ? '\\' : *b;
+        if (x >= 'A' && x <= 'Z') x = (char)(x - 'A' + 'a');
+        if (y >= 'A' && y <= 'Z') y = (char)(y - 'A' + 'a');
+        if (x != y) return 0;
+        if (x == 0) return 1;
+    }
+#else
+    return strcmp(a, b) == 0;
+#endif
+}
+
 static void check_model(sharplight_engine *engine, const char *path, const char *device) {
     sharplight_model_options options = SHARPLIGHT_MODEL_OPTIONS_INIT;
     char *error;
@@ -650,7 +665,7 @@ static void check_model(sharplight_engine *engine, const char *path, const char 
     }
     EXPECT(sharplight_model_load(model, NULL, &error), SHARPLIGHT_OK); /* loaded: nothing to do */
     sharplight_model_info *info = get_info(model);
-    CHECK(info->resident_bytes > 0 && info->device_id != NULL && strcmp(info->path, path) == 0);
+    CHECK(info->resident_bytes > 0 && info->device_id != NULL && same_path(info->path, path));
     printf("loaded on %s: %llu MiB resident (estimated %llu), process resident %ld MiB\n", info->device_id,
            (unsigned long long)(info->resident_bytes >> 20), (unsigned long long)(info->estimated_bytes >> 20), resident_mib());
     sharplight_free(info);

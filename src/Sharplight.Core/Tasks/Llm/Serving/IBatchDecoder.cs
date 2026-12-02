@@ -36,8 +36,9 @@ public interface IBatchDecoder : IDisposable
     public bool CanTruncate { get; }
     /// <summary>
     /// Shortens a slot's context to its first <paramref name="length"/> tokens (prefix reuse). A paged cache keeps less when
-    /// <paramref name="length"/> falls inside a block shared with another slot (it never writes into shared blocks): the
-    /// context then ends at that block's start; read <see cref="Length"/> afterwards.
+    /// <paramref name="length"/> falls inside a block shared with another slot or published and the device cannot copy KV rows (it
+    /// never writes into shared blocks; with row copies it keeps the block and copies it on the next write): the context then ends at
+    /// that block's start; read <see cref="Length"/> afterwards.
     /// </summary>
     public void Truncate(int slot, int length);
     /// <summary>

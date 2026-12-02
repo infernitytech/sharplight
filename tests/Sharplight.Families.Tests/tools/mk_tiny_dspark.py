@@ -15,6 +15,12 @@ The reference (<gguf>.reference.json) is a float64 numpy forward of llama.cpp's 
 src/models/dspark.cpp build_dspark_markov_head with the rnn state, greedy; common/speculative.cpp's draft-dspark: f_rnn of position pos0 - 1);
 flows and fields as in mk_tiny_dflash.py ("engine": the pending token is the target's greedy token after the prompt).
 
+DSPARK_VARIANT=anchor (#558) writes tiny-random-dspark-anchor-f32.gguf instead: the same backbone with the DSpark head of deepseek-ai's
+dspark_*_block7 / the speculators exports: `sample_from_anchor` true (the pending token's row drafts too, the chain starts there), the vanilla
+Markov head (markov = w1[prev], no joint_proj / bias / soft-cap), a confidence head `conf_proj` [1, hidden + rank] + bias, and a reduced draft
+vocabulary of 4096 tokens (`d2t` absolute target ids, the drafter's own `output.weight` and `markov_w2` over them; the target's greedy tokens
+after both prompts are among them). Its reference adds "confidences" (per proposal, per draft).
+
 Usage: mk_tiny_dspark.py [OUT_HF_DIR] [OUT_GGUF_DIR] [LLAMA_CPP_DIR] [TOKENIZER_DIR]
        (defaults ~/models/hf, ~/models/gguf, ~/scratch/llama.cpp-head, ~/models/hf/Qwen3-0.6B)
 DSPARK_SEED (default 5) picks the drafter's weights. Needs numpy, torch, transformers and the llama.cpp checkout (convert_hf_to_gguf.py, gguf-py).
@@ -37,7 +43,9 @@ import gguf  # noqa: E402
 
 TARGET_DIR = os.path.join(OUT_HF, "tiny-random-qwen3-dspark-target")
 TARGET_GGUF = os.path.join(OUT, "tiny-random-qwen3-dspark-target-f32.gguf")
-DRAFTER_GGUF = os.path.join(OUT, "tiny-random-dspark-f32.gguf")
+VARIANT = os.environ.get("DSPARK_VARIANT", "")
+ANCHOR = VARIANT == "anchor"
+DRAFTER_GGUF = os.path.join(OUT, "tiny-random-dspark-anchor-f32.gguf" if ANCHOR else "tiny-random-dspark-f32.gguf")
 T_HIDDEN, T_LAYERS, T_HEADS, T_KV, T_HD, T_FFN, VOCAB = 64, 6, 4, 2, 16, 128, 151936
 HIDDEN, LAYERS, HEADS, KV, HD, FFN, RANK = 64, 2, 4, 2, 16, 128, 8
 TAPS = [1, 3, 5]
@@ -56,6 +64,9 @@ def make_target():
     import torch
     from transformers import Qwen3Config, Qwen3ForCausalLM
 
+    if ANCHOR and os.path.exists(TARGET_GGUF) and os.path.exists(os.path.join(TARGET_DIR, "config.json")):
+        # Reuse the target of the Inkling-form drafter (its reference depends on it).
+        return Qwen3ForCausalLM.from_pretrained(TARGET_DIR, torch_dtype=torch.float32).eval()
     torch.manual_seed(int(os.environ.get("DSPARK_TARGET_SEED", "7")))
     config = Qwen3Config(vocab_size=VOCAB, hidden_size=T_HIDDEN, intermediate_size=T_FFN, num_hidden_layers=T_LAYERS,
                          num_attention_heads=T_HEADS, num_key_value_heads=T_KV, head_dim=T_HD, rms_norm_eps=EPS, rope_theta=THETA,
@@ -80,7 +91,18 @@ def norm(size):
     return (1.0 + rng.standard_normal(size) * 0.1).astype(np.float32)
 
 
-def make_weights():
+def make_weights(d2t=None):
+    if ANCHOR:
+        w = {"output_norm.weight": norm(HIDDEN), "token_embd_norm.weight": norm(HIDDEN),
+             "mask_embd.weight": (rng.standard_normal((BLOCK - 1, HIDDEN)) * 1.0).astype(np.float32),
+             "output.weight": lin(len(d2t), HIDDEN, 0.25),
+             "markov_w1.weight": (rng.standard_normal((VOCAB, RANK)) * 0.8).astype(np.float32),
+             "markov_w2.weight": (rng.standard_normal((len(d2t), RANK)) * 0.5).astype(np.float32),
+             "conf_proj.weight": lin(1, HIDDEN + RANK, 0.4),
+             "conf_proj.bias": np.array([0.1], dtype=np.float32),
+             "d2t": np.asarray(d2t, dtype=np.int64)}
+        add_layers(w)
+        return w
     w = {"output_norm.weight": norm(HIDDEN), "token_embd_norm.weight": norm(HIDDEN),
          "mask_embd.weight": (rng.standard_normal((BLOCK - 1, HIDDEN)) * 1.0).astype(np.float32),
          "markov_ctx_mix.weight": (rng.standard_normal(len(TAPS)) * 0.6).astype(np.float32),
@@ -90,6 +112,11 @@ def make_weights():
          "markov_w2.bias": (rng.standard_normal(VOCAB) * 0.2).astype(np.float32),
          "joint_proj.weight": lin(3 * RANK, 2 * HIDDEN + 2 * RANK, 0.2),
          "joint_proj.bias": (rng.standard_normal(3 * RANK) * 0.3).astype(np.float32)}
+    add_layers(w)
+    return w
+
+
+def add_layers(w):
     for il in range(LAYERS):
         p = f"blk.{il}."
         w[p + "ctx_mix.weight"] = (rng.standard_normal(len(TAPS)) * 0.6).astype(np.float32)
@@ -108,7 +135,6 @@ def make_weights():
         w[p + "ffn_gate.weight"] = lin(FFN, HIDDEN)
         w[p + "ffn_up.weight"] = lin(FFN, HIDDEN)
         w[p + "ffn_down.weight"] = lin(HIDDEN, FFN)
-    return w
 
 
 def write_gguf(path, w):
@@ -128,12 +154,13 @@ def write_gguf(path, w):
     writer.add_float32(a + "attention.layer_norm_rms_epsilon", EPS)
     writer.add_uint32(a + "attention.sliding_window", WINDOW)
     writer.add_array(a + "attention.sliding_window_pattern", [bool(s) for s in SLIDING])
-    writer.add_float32(a + "final_logit_softcapping", SOFTCAP)
+    if not ANCHOR:
+        writer.add_float32(a + "final_logit_softcapping", SOFTCAP)
     writer.add_uint32(a + "block_size", BLOCK)
     writer.add_array(a + "target_layers", TAPS)
-    writer.add_bool(a + "sample_from_anchor", False)
-    writer.add_bool(a + "has_confidence_head", False)
-    writer.add_bool(a + "has_markov_context", True)
+    writer.add_bool(a + "sample_from_anchor", ANCHOR)
+    writer.add_bool(a + "has_confidence_head", ANCHOR)
+    writer.add_bool(a + "has_markov_context", not ANCHOR)
     for key, field in reader.fields.items():
         if not key.startswith("tokenizer."):
             continue
@@ -179,16 +206,19 @@ def mix(features, weights):  # features [n, taps * H] → Σ_i w[i] · features_
 
 class Drafter:
     def __init__(self, w, embed):
-        self.w = {k: v.astype(np.float64) for k, v in w.items()}
+        self.w = {k: v.astype(np.float64) for k, v in w.items() if k != "d2t"}
+        self.d2t = w.get("d2t")
         self.embed = embed
+        self.confidences = []
 
     def propose(self, features, pending):
         """Drafts after `pending` at position len(features), the cache holding the features of positions 0..len(features)-1."""
         w = self.w
         n_ctx = len(features)
-        tokens = [pending] + [MASK] * DRAFTS
+        masks = DRAFTS - 1 if ANCHOR else DRAFTS
+        tokens = [pending] + [MASK] * masks
         pos = np.arange(n_ctx, n_ctx + len(tokens))
-        x = np.concatenate([rms(self.embed[[pending]], w["token_embd_norm.weight"]), w["mask_embd.weight"][:DRAFTS]])
+        x = np.concatenate([rms(self.embed[[pending]], w["token_embd_norm.weight"]), w["mask_embd.weight"][:masks]])
         for il in range(LAYERS):
             p = f"blk.{il}."
             c = rms(mix(features, w[p + "ctx_mix.weight"]), w[p + "ctx_norm.weight"])
@@ -214,6 +244,21 @@ class Drafter:
             m = (silu(f @ w[p + "ffn_gate.weight"].T) * (f @ w[p + "ffn_up.weight"].T)) @ w[p + "ffn_down.weight"].T
             x = m + h
         hidden = rms(x, w["output_norm.weight"])
+        if ANCHOR:
+            # build_dspark_markov_head without rnn state, i_draft_beg 0; argmax over the draft vocabulary (llama.cpp scatters it to the
+            # target's with -inf elsewhere: the same token), the chain reads w1 at the drafted target token.
+            base = hidden @ w["output.weight"].T
+            prev = pending
+            drafts, gaps, conf = [], [], []
+            for i in range(len(tokens)):
+                markov = w["markov_w1.weight"][prev]
+                col = base[i] + w["markov_w2.weight"] @ markov
+                conf.append(float(sigmoid(np.concatenate([hidden[i], markov]) @ w["conf_proj.weight"][0] + w["conf_proj.bias"][0])))
+                prev = int(self.d2t[int(np.argmax(col))])
+                drafts.append(prev)
+                gaps.append(float(np.diff(np.sort(col)[-2:])[0]))
+            self.confidences.append([round(c, 5) for c in conf])
+            return drafts, min(gaps)
         base = hidden @ self.embed.T
         f_rnn = rms(mix(features[-1:], w["markov_ctx_mix.weight"]), w["markov_ctx_norm.weight"])[0]
         state = np.zeros(RANK)
@@ -245,7 +290,23 @@ def main():
         feats = np.concatenate([out.hidden_states[i][0].double().numpy() for i in TAPS], -1)
         return feats, out.logits[0].double().numpy().argmax(-1)
 
-    w = make_weights()
+    d2t = None
+    if ANCHOR:
+        # The reduced vocabulary: the prompts' tokens and the target's greedy continuations, filled up with random tokens.
+        keep = set()
+        for text in TEXTS:
+            seq = tok(text)["input_ids"]
+            keep.update(seq)
+            with torch.no_grad():
+                out = model.generate(torch.tensor([seq]), max_new_tokens=GENERATE + 16, do_sample=False)
+            keep.update(int(t) for t in out[0])
+        fill = np.random.default_rng(11).permutation(VOCAB)
+        for t in fill:
+            if len(keep) >= 4096:
+                break
+            keep.add(int(t))
+        d2t = sorted(keep)
+    w = make_weights(d2t)
     write_gguf(DRAFTER_GGUF, w)
     drafter = Drafter(w, embed)
     min_gap = np.inf
@@ -259,6 +320,7 @@ def main():
                 pending = int(target(committed)[1][-1])
             else:
                 committed, pending = list(prompt[:-1]), prompt[-1]
+            drafter.confidences = []
             output, proposals, gaps, lengths, drafted, accepted = [], [], [], [], 0, 0
             generated = 0 if flow == "llama" else 1
             if flow == "engine":
@@ -283,6 +345,8 @@ def main():
                 generated += keep + 1
             entry[flow] = {"pending": int(output[0]) if flow == "engine" else prompt[-1], "first_drafts": proposals[0], "proposals": proposals,
                            "gaps": gaps, "context_lengths": lengths, "drafted": drafted, "accepted": accepted, "output": output}
+            if ANCHOR:
+                entry[flow]["confidences"] = drafter.confidences
         reference.append(entry)
     with open(DRAFTER_GGUF + ".reference.json", "w") as f:
         json.dump(reference, f, indent=1)

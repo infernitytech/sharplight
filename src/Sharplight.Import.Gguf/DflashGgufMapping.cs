@@ -1,3 +1,4 @@
+using Sharplight.Architectures;
 using Sharplight.Models;
 
 namespace Sharplight.Import.Gguf;
@@ -9,8 +10,9 @@ namespace Sharplight.Import.Gguf;
 /// <c>conv_kernel_size</c> / <c>conv_group_size</c>, and a candidate-lattice selector, <c>selector_rank</c> / <c>selector_top_k</c>) are mapped,
 /// and DSpark drafters on the plain backbone (a Markov head over the block, <c>markov_w1</c> / <c>markov_w2</c>, optionally gated by
 /// <c>joint_proj</c> with the target-feature mix <c>markov_ctx_mix</c>; per-layer context K / V from <c>ctx_mix</c>; per-position mask embeddings
-/// <c>mask_embd</c>; Inkling 2's DSpark, #512) with <c>sample_from_anchor</c> false. The LiLiCorr correction head, DSpark's DeepSeek-V4 / Mistral
-/// backbones and anchor-sampling DSpark drafters are rejected by <see cref="Validate"/>.
+/// <c>mask_embd</c>; Inkling 2's DSpark, #512), with or without <c>sample_from_anchor</c> (missing: true, as llama.cpp), a confidence head
+/// (<c>conf_proj</c>) and a reduced draft vocabulary (<c>d2t</c>; #558). The LiLiCorr correction head and DSpark's DeepSeek-V4 / Mistral
+/// backbones are rejected by <see cref="Validate"/>.
 /// The mask token is the tokenizer's <c>tokenizer.ggml.mask_token_id</c>; drafters without an LM head or token embedding use the target's.
 /// </summary>
 internal sealed class DflashGgufMapping : IGgufArchitectureMapping
@@ -39,15 +41,10 @@ internal sealed class DflashGgufMapping : IGgufArchitectureMapping
 
         if (g.Tensor("markov_w1.weight") is not null)
         {
-            // llama.cpp: a DSpark file without the key samples from the anchor.
-            if (g.Bool("sample_from_anchor", true))
+            // ggml order: markov_w1 {rank, vocab}, conf_proj {hidden + rank, 1}.
+            if (g.Tensor("conf_proj.weight") is { } conf && conf.Ne.Aggregate(1L, (x, y) => x * y) != g.Int("embedding_length") + g.Tensor("markov_w1.weight")!.Ne[0])
             {
-                yield return "DSpark drafters whose anchor row is a prediction slot (sample_from_anchor) are not supported.";
-            }
-
-            if (g.Tensor("d2t") is not null)
-            {
-                yield return "A DSpark Markov head over a reduced draft vocabulary (d2t) is not supported.";
+                yield return "The DSpark confidence head does not read [hidden, Markov rank].";
             }
         }
         else if (g.Tensor("blk.0.ctx_mix.weight") is not null)
@@ -110,6 +107,12 @@ internal sealed class DflashGgufMapping : IGgufArchitectureMapping
         if (g.All.GetValueOrDefault("tokenizer.ggml.mask_token_id") is { } mask)
         {
             md[a + "mask_token_id"] = Convert.ToInt32(mask);
+        }
+
+        if (g.Tensor("markov_w1.weight") is not null)
+        {
+            // llama.cpp: a DSpark file without the key samples from the anchor.
+            md[a + "sample_from_anchor"] = g.Bool("sample_from_anchor", true);
         }
 
         if (window > 0)
@@ -227,5 +230,16 @@ internal sealed class DflashGgufMapping : IGgufArchitectureMapping
 
     /// <inheritdoc/>
     public IEnumerable<WeightInfo> SyntheticWeights(GgufMetadataView g, IReadOnlyDictionary<string, WeightInfo> weights)
-        => DecoderGgufMapping.RopeFrequencyFactors(g, weights);
+    {
+        foreach (var w in DecoderGgufMapping.RopeFrequencyFactors(g, weights))
+        {
+            yield return w;
+        }
+
+        // A DSpark Markov head over a reduced vocabulary chains its drafts through w1 at their target tokens.
+        if (weights.GetValueOrDefault("markov.w1.weight") is { } w1 && weights.GetValueOrDefault("draft_to_target") is { } map)
+        {
+            yield return DflashDraftHead.MarkovDraftRows(w1, map);
+        }
+    }
 }

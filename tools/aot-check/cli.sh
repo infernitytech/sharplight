@@ -63,8 +63,10 @@ if [[ $# -gt 0 ]]; then
     grep -q '^data: \[DONE\]' "$out/stream.txt"
     curl -fsS "$url/health" > /dev/null
     curl -fsS "$url/metrics" | grep -q '^sharplight_requests_submitted_total'
-    # Structured output: constrained decoding makes even a tiny model's answer valid JSON of the schema.
+    # Structured output: constrained decoding makes even a tiny model's answer valid JSON of the schema. Thinking is off, so a reasoning
+    # model (Qwen3) doesn't spend max_tokens in reasoning_content before the constrained answer starts.
     request="$(python3 -c 'import json, sys; print(json.dumps({"model": sys.argv[1], "max_tokens": 64, "temperature": 0,
+        "chat_template_kwargs": {"enable_thinking": False},
         "messages": [{"role": "user", "content": "Name a large city."}],
         "response_format": {"type": "json_schema", "json_schema": {"name": "city", "strict": True, "schema": {"type": "object",
             "properties": {"city": {"type": "string"}}, "required": ["city"], "additionalProperties": False}}}}))' "$name")"
