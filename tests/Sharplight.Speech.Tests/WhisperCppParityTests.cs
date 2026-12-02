@@ -74,6 +74,38 @@ public sealed class WhisperCppParityTests
         Assert.Equal(expected, result.Text);
     }
 
+    /// <summary>
+    /// Word timestamps from the align graph, which takes every head of the second half of the decoder layers for whisper.cpp files (no
+    /// alignment heads stored): 72 heads for small, more than one Concat takes (#952). The words spell the segment text and their times are
+    /// ordered and inside the recording.
+    /// </summary>
+    [Theory]
+    [InlineData("ggml-tiny.en", "cpu")]
+    [InlineData("ggml-small", "cpu")]
+    [InlineData("ggml-small.en-q5_1", "cpu")]
+    public async Task WordTimestampsCoverTheText(string name, string device)
+    {
+        using var model = Load(name, device);
+        using var recognizer = (ISpeechRecognizer)new EncoderDecoderSpeechRecognizerFactory().Create(model);
+        var audio = WavFile.Read(SpeechEnvironment.Jfk);
+        var result = await recognizer.TranscribeAsync(audio,
+            new SpeechRecognitionOptions { Language = Language(name), Timestamps = TimestampGranularity.Word });
+        Assert.NotEmpty(result.Segments);
+        var previous = TimeSpan.Zero;
+        foreach (var segment in result.Segments)
+        {
+            Assert.NotEmpty(segment.Words);
+            Assert.Equal(Words(segment.Text), Words(string.Join(" ", segment.Words.Select(w => w.Text))));
+            foreach (var word in segment.Words)
+            {
+                Assert.True(word.Start >= previous && word.End >= word.Start, $"{word.Text} [{word.Start}-{word.End}] after {previous}");
+                previous = word.Start;
+            }
+        }
+
+        Assert.True(previous <= audio.Duration, $"last word at {previous}, recording {audio.Duration}");
+    }
+
     private static bool IsQuantized(string name) => name.Contains("-q", StringComparison.Ordinal);
 
     /// <summary>The lowercase words of a text, without punctuation.</summary>
