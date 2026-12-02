@@ -63,6 +63,9 @@ public sealed record SpeechRecognitionOptions
     /// <summary>How the detector's probabilities become speech segments for <see cref="UseVoiceActivityDetection"/>, or <see langword="null"/> for the defaults.</summary>
     public VoiceActivityDetectionOptions? VoiceActivity { get; init; }
 
+    /// <summary>Settings of a live transcription (<see cref="ISpeechRecognizer.TranscribeLiveAsync"/>), or <see langword="null"/> for the defaults; other calls ignore them.</summary>
+    public LiveTranscriptionOptions? Live { get; init; }
+
     /// <summary>The defaults.</summary>
     public static SpeechRecognitionOptions Default { get; } = new();
 }
