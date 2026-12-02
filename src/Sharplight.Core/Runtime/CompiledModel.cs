@@ -431,7 +431,7 @@ public sealed class CompiledModel : IDisposable
             return 0;
         }
 
-        return Math.Max(0, slots.Where(plan.AvailablePerSlot.ContainsKey).Max(i => plan.AvailablePerSlot[i]) - device.GetMemoryInfo().Available);
+        return Math.Max(0, slots.Where(plan.AvailablePerSlot.ContainsKey).Max(i => plan.AvailablePerSlot[i]) - device.AvailableMemory);
     }
 
     /// <summary>Per segment still to compile in <see cref="MemoryShortfall"/>: its input and output buffers, stream and launch recordings.</summary>
@@ -506,7 +506,7 @@ public sealed class CompiledModel : IDisposable
                     .DefaultIfEmpty(0).Max();
             }
 
-            long lack = remaining - device.GetMemoryInfo().Available;
+            long lack = remaining - device.AvailableMemory;
             if (lack > worst)
             {
                 worst = lack;

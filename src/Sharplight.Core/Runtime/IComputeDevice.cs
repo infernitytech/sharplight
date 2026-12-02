@@ -9,7 +9,12 @@ public interface IComputeDevice : IDisposable
     public DeviceInfo Info { get; }
     /// <summary>Features this opened device may use: detected minus <see cref="DeviceOptions.DisabledFeatures"/> (and the environment).</summary>
     public IReadOnlySet<string> EnabledFeatures => DeviceFeatures.Effective(Info.Features);
-    /// <summary>Memory budget remaining for new allocations (see <see cref="GetMemoryInfo"/>).</summary>
+    /// <summary>
+    /// Memory budget remaining for new allocations, the figure placements fill (<see cref="PlacementPlanner"/>, hosting's admission). Normally
+    /// <see cref="GetMemoryInfo"/>'s <see cref="DeviceMemoryInfo.Available"/>; a device on memory it shares with the host may report more here
+    /// than there (#801): its reported figures take other processes' use off, while a placement shrunk to them would only move work to a CPU
+    /// fallback that draws on the same memory.
+    /// </summary>
     public long AvailableMemory { get; }
     /// <summary>
     /// Current device memory figures. Devices that can ask the driver (<see cref="DeviceFeatures.MemoryBudget"/>) report

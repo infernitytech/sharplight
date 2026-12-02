@@ -100,6 +100,48 @@ public sealed class FitMemoryModeTests
         Assert.Contains("vulkan:1", Assert.Single(log));
     }
 
+    [Fact]
+    public void OpenedUnifiedMemoryDevice_FreeIsTheReportedFigure_CapacityThePlacementFigure()
+    {
+        // A Metal-like device after its first load (#801): 2 GiB of ours, the reported free memory bounded by the host's (4 GiB), while
+        // placements may still fill the 12 GiB working set (AvailableMemory 10 GiB).
+        var gpu = Device("metal", 0, "Apple GPU", DeviceKind.IntegratedGpu, 12 * GiB);
+        var reported = new DeviceMemoryInfo(12 * GiB, 6 * GiB, 2 * GiB, 2 * GiB, true);
+        var metal = new ListedProvider("metal", [gpu], info => new UnifiedMemoryDevice(info, reported, 10 * GiB), _ => Live(12 * GiB, 4 * GiB));
+        var services = new ServiceCollection();
+        services.AddSingleton(new ExecutionProviderCatalog([metal]));
+        services.AddSharplightHosting(_ => { });
+        using var provider = services.BuildServiceProvider();
+        var manager = provider.GetRequiredService<IModelHostManager>();
+        var footprint = new ModelFootprint(8 * GiB, 0, 0);
+        var before = Assert.Single(manager.PlanFit(footprint, "metal:0").Devices).Device;
+
+        manager.Devices.Open(manager.Devices.Devices[0]);
+        var installed = Assert.Single(manager.PlanFit(footprint, "metal:0").Devices).Device;
+        Assert.Equal(4 * GiB, installed.FreeBytes);
+        Assert.Equal(before.UsableBytes, installed.UsableBytes);
+        Assert.Equal(12 * GiB, installed.UsableBytes);
+        Assert.Equal(4 * GiB, Assert.Single(manager.PlanFit(footprint, "metal:0", memoryMode: FitMemoryMode.Available).Devices).Device.UsableBytes);
+    }
+
+    /// <summary>A device whose placement figure (<see cref="IComputeDevice.AvailableMemory"/>) exceeds its reported free memory.</summary>
+    private sealed class UnifiedMemoryDevice(DeviceInfo info, DeviceMemoryInfo memory, long placement) : IComputeDevice
+    {
+        public DeviceInfo Info => info;
+
+        public long AvailableMemory => placement;
+
+        public DeviceMemoryInfo GetMemoryInfo() => memory;
+
+        public OpSupport Supports(Sharplight.Graph.Node node) => throw new NotSupportedException();
+
+        public ICompiledSegment Compile(GraphSegment segment, CompileOptions options) => throw new NotSupportedException();
+
+        public void Dispose()
+        {
+        }
+    }
+
     private static ServiceProvider Services(long cpuTotal, long cpuFree, long? discreteFree = null, FitMemoryMode mode = FitMemoryMode.Installed,
         Action<string>? log = null)
     {

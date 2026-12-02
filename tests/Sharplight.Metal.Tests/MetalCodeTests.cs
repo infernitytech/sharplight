@@ -921,6 +921,44 @@ public sealed class MetalCodeTests
     }
 
     [Fact]
+    public void OpenedDeviceMemoryIsBoundedByTheHostsFreeMemory()
+    {
+        const long WorkingSet = 12L << 30;
+        // The host has more free memory than the budget leaves: the budget bounds it.
+        var roomy = MetalDevice.Memory(WorkingSet, WorkingSet, 1L << 30, 2L << 30, 20L << 30);
+        Assert.Equal(new DeviceMemoryInfo(WorkingSet, WorkingSet, 2L << 30, 1L << 30, true), roomy);
+        // Other processes hold most of the RAM: available = the host's free memory, budget = what we hold plus it.
+        var busy = MetalDevice.Memory(WorkingSet, WorkingSet, 1L << 30, 2L << 30, 5L << 30);
+        Assert.Equal(5L << 30, busy.Available);
+        Assert.Equal(7L << 30, busy.Budget);
+        Assert.Equal(6L << 30, busy.Capacity);
+        Assert.True(busy.IsExact);
+        // A configured budget (--gpu-mem) below both stays the bound; over-allocation gives 0, never a negative figure.
+        Assert.Equal(1L << 30, MetalDevice.Memory(WorkingSet, 3L << 30, 0, 2L << 30, 5L << 30).Available);
+        Assert.Equal(0, MetalDevice.Memory(WorkingSet, WorkingSet, 0, 13L << 30, 5L << 30).Available);
+        // Without the host's figure: the configured budget, as an estimate.
+        Assert.Equal(new DeviceMemoryInfo(WorkingSet, WorkingSet, 2L << 30, 1L << 30, false), MetalDevice.Memory(WorkingSet, WorkingSet, 1L << 30, 2L << 30, null));
+    }
+
+    [Fact]
+    public void OpenedDeviceReportsTheHostBoundAndPlacesOnTheWorkingSet()
+    {
+        Assert.SkipUnless(OperatingSystem.IsMacOS(), "Needs macOS.");
+        var provider = new MetalProvider();
+        Assert.SkipUnless(provider.CheckAvailability().IsAvailable, "No usable Metal device.");
+        var info = provider.GetDevices()[0];
+        using var device = provider.OpenDevice(info);
+        var opened = device.GetMemoryInfo();
+        var query = Assert.NotNull(provider.QueryMemory(info));
+        Assert.True(opened.IsExact);
+        // Both read the same host pages within moments of each other; other processes move them by a few MiB at most.
+        Assert.InRange(opened.Available, query.Available - (256L << 20), query.Available + (256L << 20));
+        Assert.True(device.AvailableMemory >= opened.Available);
+        Assert.Equal(Math.Max(0, opened.Total - opened.Usage), device.AvailableMemory);
+        TestContext.Current.SendDiagnosticMessage($"QueryMemory: {query}; opened device: {opened}; placement figure {device.AvailableMemory >> 20} MiB");
+    }
+
+    [Fact]
     public void QueryMemoryReadsTheSystemDeviceWithoutOpeningIt()
     {
         Assert.SkipUnless(OperatingSystem.IsMacOS(), "Needs macOS.");
