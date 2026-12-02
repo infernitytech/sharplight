@@ -7,10 +7,13 @@ Assessment of 2026-12-02 (main `13fc1e46`). It covers when `release/v0.6` should
 
 The cut itself is #977. It depends on #699, #948, #941 and #976.
 
+**Update 2026-12-02: 0.5 is skipped** (human decision). `release/v0.5` was never published and is merged back into `main` (#699);
+0.6 is the first published version since 0.3.3 and the API baseline stays 0.3.3. Until 0.6, `main`'s `0.6.0-alpha.<n>` prereleases
+are on nuget.org (#1061).
 
-**Cut 0.6 as soon as the gates below are met, which should take about one to two days of swarm work after 0.5.0 is on nuget.org.
+**Cut 0.6 as soon as the gates below are met, which should take about one to two days of swarm work.
 Don't wait for more model or kernel work.** Every Metal improvement measured on the Mac mini landed on `main` after `release/v0.5`
-was cut. 0.5 ships Metal as a "preview" whose release notes quote 0.45x prefill and 0.74x decode of llama.cpp (customer M1 Pro). On
+was cut. 0.5 (never published) had Metal as a "preview" whose release notes quote 0.45x prefill and 0.74x decode of llama.cpp (customer M1 Pro). On
 `main`, Metal on the M6 is at or near llama.cpp parity, and ahead of it on batched decode and Whisper. That is the headline of 0.6.
 The rest of the open board is a long tail of low-priority follow-ups (about 130 todo issues, almost all `low`), and none of it changes
 that picture.
@@ -19,20 +22,19 @@ The cut is held up by release mechanics and by the work in flight, not by missin
 
 | # | Gate | State on 2026-12-02 | Tracked by |
 |---|---|---|---|
-| 1 | 0.5.0 is on nuget.org, the API baseline has moved to 0.5.0, and `release/v0.5` is merged back (releasing.md steps 3-4). Without this, "0.5 → 0.6" in migration.md and ApiCompat have no baseline. | nuget.org lists only 0.2.0 / 0.3.1 / 0.3.3. `release/v0.5` has not been pushed to GitHub (human step). | #699 (blocked on a human) |
+| 1 | ~~0.5.0 is on nuget.org and the API baseline moves to 0.5.0.~~ 0.5 is skipped: `release/v0.5` is merged back into `main`, the API baseline stays 0.3.3, migration.md and the CHANGELOG mark 0.5 as never published. | Done by #699 | #699 |
 | 2 | The streaming speech work in flight is merged: live transcription and Parakeet window overlap. These are the customer's stated conditions for using our STT (#943). | In progress | #948, #941 |
 | 3 | `main` is green on one commit in `ci.yml`, `prerelease.yml` (`packages.yml` until #891), `macos.yml`, `studio.yml`, `c-api.yml` and `android.yml`. | Mirror runs of the afternoon (up to `b48c95c6`) were red. Pack had the unlisted CP0002 breaks, fixed by #966 at `3014266e`. CI had style checks plus a Core.Tests start failure; the style checks pass on `13fc1e46`. Android (run 46963805889, `68340393`, after #1004): the desktop comparisons run now; build, sample app, the arm64 container (ids equal, ONNX bit-identical at `neondot`) and the emulator (ids equal, ONNX bit-identical at `v128`) pass. The x64 container fails: ONNX bit-identical, but its greedy ids part from the desktop's at step 18 at the same `v128` tier. The emulator runs the same build and agrees with the desktop, so the suspect is termux-docker's older bionic libm (scalar `MathF.Exp` in the softmax tails at `v128`). Run 46966952888 (`d5fe130`, #1019) confirmed it: the containers' bionic rounds `expf` 1 ulp off glibc for 415 of 4096 inputs, and at x86 `v128` every softmax / SiLU value went through it. #1019 takes `exp` / `tanh` out of libm in the CPU kernels (docs/android.md "Fifth round"); that run's emulator did not start (no result). Run 46971192979 (`60b34a44`, after #1019, #1026) is green: the x64 container's 32 ids equal the desktop's at `v128`, arm64 container and emulator x86_64 equal as well, all ONNX outputs bit-identical (docs/android.md "Sixth round"). | Android done; the other workflows on one commit |
 | 4 | The Metal GPU suite is green on the Mac mini. | 4 `ChunkedSsdTests` and 2 `GraphLogMelSpectrogramTests` miss their tolerance by 5-20 %. These are numeric-bound problems, not wrong results. | #956 (= #783), #973 |
 | 5 | A release-candidate benchmark on the Mac mini: the #683 / §297 procedure against llama.cpp b12774, plus Whisper against transcribe.cpp, on the candidate commit. The 0.6 notes then quote one consistent table instead of numbers spread over §297-§326. | Not run (the numbers below come from different commits) | #976 |
 
-Gates 2, 4 and 5 are swarm work. Gate 1 needs a human. If pushing `release/v0.5` to GitHub keeps slipping, the alternative is to skip
-0.5 as 0.4 was skipped: cut 0.6 directly and leave the baseline on 0.3.3. 0.5's own notes call Metal a preview, and every Mac
-customer would be better served by 0.6. That is a product decision for the humans.
+Gates 2, 4 and 5 are swarm work. Gate 1 was decided by the humans on 2026-12-02: 0.5 is skipped as 0.4 was, 0.6 is cut directly and
+the baseline stays on 0.3.3.
 
 ## What 0.6 has that 0.5 does not
 
 116 first-parent merges on `main` since the cut (`5993610a`, 2026-12-02 00:56 UTC). The release cadence so far: 0.2 on 11-17, 0.3 on
-11-25, 0.4 on 11-29 (never published), 0.5 on 12-02.
+11-25, 0.4 on 11-29 and 0.5 on 12-02 (both cut, never published).
 
 **Metal** (none of this is in `release/v0.5`). These are Apple M6 measurements against llama.cpp b12774 on the same GGUF files:
 
