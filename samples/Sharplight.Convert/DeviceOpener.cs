@@ -40,6 +40,38 @@ internal sealed class DeviceOpener(ExecutionProviderCatalog providers)
         return provider;
     }
 
+    /// <summary>
+    /// Opens the device of <paramref name="spec"/>, or with <see langword="null"/> every device of every available provider that declares
+    /// artifact targets (the CPU has none). The caller disposes them.
+    /// </summary>
+    /// <exception cref="SampleException">The provider is unknown or unavailable, or the index is out of range.</exception>
+    public IReadOnlyList<IComputeDevice> OpenForArtifacts(DeviceSpec? spec, DeviceOptions options)
+    {
+        if (spec is { } one)
+        {
+            return [Open(one, options)];
+        }
+
+        var devices = new List<IComputeDevice>();
+        foreach (var provider in providers.Discover().Where(p => p.Availability.IsAvailable && p.Provider.Name != CpuProviderName).Select(p => p.Provider))
+        {
+            foreach (var info in provider.GetDevices())
+            {
+                var device = provider.OpenDevice(info, options);
+                if (device.ArtifactTargets.Count > 0)
+                {
+                    devices.Add(device);
+                }
+                else
+                {
+                    device.Dispose();
+                }
+            }
+        }
+
+        return devices;
+    }
+
     /// <summary>The CPU device (fallback for ops an accelerator cannot run).</summary>
     public IComputeDevice OpenCpu()
     {

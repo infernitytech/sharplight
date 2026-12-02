@@ -5,6 +5,15 @@ have no curated notes; their changes are the commit log.
 
 ## 0.5
 
+`sharplight --save` stores Metal metallibs too (#670): new `IExecutionProvider.CompletePortableCodeAsync` (default member, returns the code
+  unchanged) completes a load's recorded portable code like the portable stage would, and `CompilationArtifacts.CompletePortableCodeAsync(providers)`
+  records the additions; Metal adds a metallib per kernel where the Metal toolchain is installed.
+
+MoltenVK is an opt-in on macOS (#661, packaging change): `Sharplight.Vulkan` no longer brings `Sharplight.Vulkan.MoltenVK` into in-repo builds,
+  so the CLI, Studio (`.app`, Velopack package) and samples ship Metal + CPU without the 11 MB `libMoltenVK.dylib`. Mac apps that use the Vulkan
+  provider add the `Sharplight.Vulkan.MoltenVK` package (in this repository: `SharplightBundleMoltenVK=true`, docs/macos.md). Without it the
+  provider reports itself unavailable on macOS with that advice instead of a loader error.
+
 `/health/ready` means resident (#643, behavior change): it answers 200 only while a model is loaded; a lazy model that has not loaded yet
   or was unloaded when idle answers 503 `not_loaded` (`loading` during a load). Requests still load lazy models. The body lists every model
   (`id`, `kind`, `state`, `resident`); `?model=a,b` (or repeated `model=`) asks for those models (all resident; 404 `unknown_model` for
@@ -15,6 +24,13 @@ C API, foundation (#649, docs/c-api.md): `src/Sharplight.Native`, a NativeAOT sh
   ABI number). New `DeviceOptions.Storage`: devices opened by `DeviceInventory` keep their caches in the layout registered with
   `AddSharplightStorage`, and a layout made with `StorageLayout.Create` is not relocated by `SHARPLIGHT_COMPILATION_CACHE`. New
   `DeviceInventory.ChooseAuto` and `DeviceLostException` (Vulkan submissions and waits; was `VkException`).
+
+C API, chat requests (#664, docs/c-api.md "Chat requests"): `sharplight_model_chat` (messages through the chat template, `json_schema` by
+  grammar with a switchable prompt hint, reasoning off, explicit sampling with documented defaults, usage with cached tokens and engine
+  timings, per-request cancellation, streaming text callback; concurrent calls batch on the model's slots) and `sharplight_model_warm_up`.
+  New in .NET: `ModelService.WarmUpAsync(ChatRequest)` prefills the shared prompt prefix (system message + schema hint) into the prefix
+  cache without an answer (`ChatWarmUpResult`); `ChatChoice.Timings`. A JSON schema with a value of the wrong kind (`"type": 17`) is now an
+  `invalid_request` instead of an internal error.
 
 A failed generation never looks like an answer (#660): logits without a finite value (NaN after a device failure) end the request with an error
   (`InvalidLogitsException`; the sampling kernel reports token -1) instead of a token chosen from the output constraint's forbidden ones, which could

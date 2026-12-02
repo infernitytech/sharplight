@@ -100,6 +100,7 @@ public sealed class ConsoleLoadProgress : IProgress<LoadProgress>
         {
             LoadStage.Ready => $"Ready{detail}",
             LoadStage.Uploading => $"Uploading weights {p.Completed / 1e9:F2} / {p.Total / 1e9:F2} GB{detail}",
+            LoadStage.DeviceCompiling => $"Device programs {p.Completed} / {p.Total}{detail}",
             LoadStage.Compiling => $"Compiling {p.Completed} / {p.Total}{(p.Cached > 0 ? $", {p.Cached} cached" : "")}{detail}",
             _ => $"{p.Stage} {p.Fraction * 100:F0}%{detail}",
         };

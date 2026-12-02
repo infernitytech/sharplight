@@ -89,8 +89,8 @@ jobs:
         shell: bash
         run: dotnet tool install --global vpk --version "$VPK_VERSION"
 
-      # macOS: the publish on the macos-15 runner brings the bundled MoltenVK along (Sharplight.Vulkan.MoltenVK, docs/macos.md),
-      # so the app runs the Vulkan provider; pack-studio.sh fails if libMoltenVK.dylib is missing.
+      # macOS: the app runs Metal + CPU; MoltenVK is not bundled (#661, docs/macos.md), and pack-studio.sh fails if the publish
+      # output carries libMoltenVK.dylib.
 
       - name: Release notes
         shell: bash

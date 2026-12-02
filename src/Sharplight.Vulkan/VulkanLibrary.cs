@@ -4,7 +4,8 @@ namespace Sharplight.Vulkan;
 /// Locates the Vulkan library to load. On macOS there is no system Vulkan loader, so a MoltenVK library shipped with the
 /// application (the <c>Sharplight.Vulkan.MoltenVK</c> package, or <c>Contents/Frameworks</c> of an app bundle) is
 /// preferred; <c>SHARPLIGHT_VULKAN_LIBRARY</c> names another library (e.g. the Vulkan SDK's <c>libvulkan.1.dylib</c>).
-/// Other platforms always use the system loader.
+/// Other platforms always use the system loader. MoltenVK is an explicit opt-in (#661): without it the provider reports
+/// <see cref="MissingOnMacOS"/> as its unavailability.
 /// </summary>
 internal static class VulkanLibrary
 {
@@ -13,6 +14,13 @@ internal static class VulkanLibrary
 
     /// <summary>File name of the bundled MoltenVK library.</summary>
     public const string MoltenVKFileName = "libMoltenVK.dylib";
+
+    /// <summary>Why the Vulkan provider is unavailable on macOS when no Vulkan library could be loaded.</summary>
+    public const string MissingOnMacOS =
+        "no Vulkan library on macOS. The Vulkan provider runs there through MoltenVK, which is not a dependency of Sharplight.Vulkan: "
+        + "add the Sharplight.Vulkan.MoltenVK package to the application (in the Sharplight repository: build with "
+        + "-p:SharplightBundleMoltenVK=true), or set " + EnvironmentVariable + " to a Vulkan library (e.g. the Vulkan SDK's "
+        + "libvulkan.1.dylib). On Apple silicon the Metal provider is the native choice.";
 
     /// <summary>
     /// The library to try before the default probing of Vortice.Vulkan (which falls back to <c>libvulkan.dylib</c>,

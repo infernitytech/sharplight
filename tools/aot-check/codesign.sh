@@ -6,7 +6,8 @@
 set -euo pipefail
 dir="$1"
 entitlements="${2:-}"
-if [[ -n "$entitlements" ]] && grep -qE 'allow-jit|allow-unsigned-executable-memory' "$entitlements"; then
+# Only the keys count: the plist's comment names the two entitlements it leaves out (#685).
+if [[ -n "$entitlements" ]] && grep -qE '<key>[^<]*(allow-jit|allow-unsigned-executable-memory)' "$entitlements"; then
     echo "aot-check: $entitlements allows JIT or unsigned executable memory" >&2
     exit 1
 fi

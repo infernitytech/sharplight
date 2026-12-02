@@ -142,9 +142,14 @@ public sealed class ModelService
             text = _images!.Encoder.Parameters.WithImageTokens(text);
         }
 
+        return new ChatPrompt(text, Encode(text), ChatOutputParser.PromptEndsInReasoning(text)) { Images = [.. images.Select(p => DecodeImage(p.Image))] };
+    }
+
+    /// <summary>The tokens of a rendered prompt (BOS added unless the template wrote it).</summary>
+    private int[] Encode(string text)
+    {
         bool addSpecial = Tokenizer.AddBos && _bos is not null && !text.StartsWith(_bos, StringComparison.Ordinal);
-        var tokens = Tokenizer.Encode(text, addSpecial, parseSpecial: true);
-        return new ChatPrompt(text, tokens, ChatOutputParser.PromptEndsInReasoning(text)) { Images = [.. images.Select(p => DecodeImage(p.Image))] };
+        return Tokenizer.Encode(text, addSpecial, parseSpecial: true);
     }
 
     /// <summary>The pixels of an image part.</summary>
@@ -277,6 +282,95 @@ public sealed class ModelService
         return r.ReasoningEffort ?? (thinkingOff ? ReasoningEffortSteering.None : null);
     }
 
+    /// <summary>Text of the placeholder user turn that marks where a warm-up prefix ends (<see cref="WarmUpAsync"/>).</summary>
+    private const string PrefixEndMarker = "SHARPLIGHT_PREFIX_END_7f3a9c";
+
+    /// <summary>
+    /// Prefills the prompt prefix that requests starting with <paramref name="prefix"/>'s messages share into the prefix cache, without an answer:
+    /// typically the system message (with the response format's instruction when <see cref="ChatRequest.ResponseFormat"/> is set) before the
+    /// first user message. Later requests with the same messages, response format, hint and thinking settings, followed by their own turns,
+    /// reuse the computed KV instead of prefilling it again (whole KV blocks, or the whole prefix on the slot that ran the warm-up). The
+    /// response format's grammar is compiled too, so the first such request does not wait for it.
+    /// </summary>
+    /// <param name="prefix">
+    /// The shared messages (those before the first user message, or ending with a complete assistant turn) and the settings that change the
+    /// rendered prompt: <see cref="ChatRequest.ResponseFormat"/>, <see cref="ChatRequest.JsonMode"/>, <see cref="ChatRequest.ResponseFormatHint"/>,
+    /// <see cref="ChatRequest.EnableThinking"/>, <see cref="ChatRequest.ReasoningEffort"/>, <see cref="ChatRequest.TemplateContext"/>, tools, and
+    /// the cache partition / salt. Sampling and length settings are ignored; image parts are not allowed.
+    /// </param>
+    /// <param name="cancellationToken">Cancels the warm-up.</param>
+    /// <returns>The prefilled tokens, how many of them were cached already, and the time it took.</returns>
+    /// <exception cref="EngineException">The prefix cannot be rendered or was not admitted, or the engine failed while prefilling it.</exception>
+    /// <exception cref="OperationCanceledException">The warm-up was cancelled.</exception>
+    public async Task<ChatWarmUpResult> WarmUpAsync(ChatRequest prefix, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(prefix);
+        cancellationToken.ThrowIfCancellationRequested();
+        // Rendered with a placeholder user turn after the prefix, as a real request renders it: the prefix is the text before the placeholder.
+        var probe = new ChatRequest
+        {
+            Messages = [.. prefix.Messages, new ChatTurn("user", PrefixEndMarker)],
+            Tools = prefix.Tools, ToolChoice = prefix.ToolChoice, ToolChoiceFunction = prefix.ToolChoiceFunction,
+            ResponseFormat = prefix.ResponseFormat, JsonMode = prefix.JsonMode, ResponseFormatHint = prefix.ResponseFormatHint,
+            EnableThinking = prefix.EnableThinking, ReasoningEffort = prefix.ReasoningEffort, TemplateContext = prefix.TemplateContext,
+        };
+        var full = BuildPrompt(probe);
+        if (full.Images.Count > 0)
+        {
+            throw new EngineException("A warm-up prefix cannot contain images.", "invalid_request");
+        }
+
+        int end = full.Text.IndexOf(PrefixEndMarker, StringComparison.Ordinal);
+        if (end < 0)
+        {
+            throw new EngineException("The chat template does not render a user message's text verbatim, so the shared prefix cannot be found.", "invalid_request");
+        }
+
+        // Tokens of the prefix alone may merge differently at its end than inside a whole prompt: keep the part both tokenizations share.
+        var own = Encode(full.Text[..end]);
+        int common = 0;
+        while (common < own.Length && common < full.Tokens.Length && own[common] == full.Tokens[common])
+        {
+            common++;
+        }
+
+        if (common == 0)
+        {
+            throw new EngineException("The warm-up prefix is empty.", "invalid_request");
+        }
+
+        // The grammar of the format is compiled and cached for the requests that follow.
+        _ = BuildConstraint(probe, full);
+        var request = new GenerationRequest
+        {
+            PromptTokens = full.Tokens[..common], Sampling = SamplingParams.GreedyDefault, MaxTokens = 1, Priority = prefix.Priority, Tenant = prefix.Tenant,
+            CachePartition = prefix.CachePartition, CacheSalt = prefix.CacheSalt, Timeout = prefix.Timeout, ReasoningEffort = ReasoningEffort(prefix),
+        };
+        var handle = Engine.Submit(request, cancellationToken);
+        await foreach (var chunk in handle.ReadAllAsync(CancellationToken.None).ConfigureAwait(false))
+        {
+            if (chunk.Finish is not { } finish)
+            {
+                continue;
+            }
+
+            switch (finish)
+            {
+                case FinishReason.Cancelled:
+                    cancellationToken.ThrowIfCancellationRequested();
+                    throw new EngineException("The warm-up was cut off: the model was unloaded or its engine stopped.", "shutting_down");
+                case FinishReason.Timeout:
+                    throw new EngineException("The warm-up ran out of time.", "timeout");
+                case FinishReason.Error:
+                    throw new EngineException("The warm-up failed: " + (chunk.Error ?? "unknown error"), "engine_error");
+                default:
+                    return new ChatWarmUpResult(common, chunk.Usage?.CachedTokens ?? 0, chunk.Timings ?? default);
+            }
+        }
+
+        throw new EngineException("The warm-up ended without a result.", "engine_error");
+    }
+
     /// <summary>Submits a raw text completion request.</summary>
     /// <exception cref="EngineException">The request was not admitted (see <see cref="InferenceEngine.Submit"/>).</exception>
     public ChatRun StartCompletion(CompletionRequest r, CancellationToken cancellationToken = default)
@@ -402,7 +496,8 @@ public sealed class ModelService
             _constraints[key] = constraint;
             return constraint;
         }
-        catch (Exception e) when (e is FormatException or ArgumentException or NotSupportedException or JsonException)
+        // InvalidOperationException: a schema value of the wrong JSON kind (e.g. "type": 17) read as another kind.
+        catch (Exception e) when (e is FormatException or ArgumentException or NotSupportedException or JsonException or InvalidOperationException)
         {
             throw new EngineException("Invalid structured output format: " + e.Message, "invalid_request");
         }

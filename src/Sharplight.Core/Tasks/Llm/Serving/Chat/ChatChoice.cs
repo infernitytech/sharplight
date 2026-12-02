@@ -21,4 +21,6 @@ public sealed class ChatChoice
     public IReadOnlyList<TokenLogprob> Logprobs { get; init; } = [];
     /// <summary>Token counts of this choice.</summary>
     public GenerationUsage Usage { get; init; }
+    /// <summary>Where this choice's time went (queue wait, prefill, decode), as measured by the engine's scheduler.</summary>
+    public GenerationTimings? Timings { get; init; }
 }

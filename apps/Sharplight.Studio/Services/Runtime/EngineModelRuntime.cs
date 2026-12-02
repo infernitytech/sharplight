@@ -100,7 +100,7 @@ internal sealed class EngineModelRuntime : IModelRuntime
     {
         get
         {
-            // Only GPUs of the preferred provider are split over: on a Mac the Metal and the Vulkan (MoltenVK) device are the same GPU,
+            // Only GPUs of the preferred provider are split over: on a Mac the Metal and a Vulkan (MoltenVK, not bundled) device would be the same GPU,
             // and on an NVIDIA GPU the Vulkan and the CUDA entry are.
             var devices = _selector.Devices;
             var splittable = SplittableGpus();

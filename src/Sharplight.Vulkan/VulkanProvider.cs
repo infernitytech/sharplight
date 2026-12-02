@@ -1,4 +1,5 @@
 using Sharplight.Runtime;
+using Sharplight.Shaders;
 using Vortice.Vulkan;
 
 namespace Sharplight.Vulkan;
@@ -212,6 +213,26 @@ public sealed unsafe class VulkanProvider(VulkanProviderOptions? options = null)
 
         return Task.Factory.StartNew(() => vulkan.CompileDeviceCode(portable, cancellationToken), cancellationToken, TaskCreationOptions.LongRunning | TaskCreationOptions.DenyChildAttach, TaskScheduler.Default);
     }
+
+    /// <inheritdoc />
+    /// <remarks>Kernel by kernel: code in the device's artifact store or stored with the model is not compiled again.</remarks>
+    public Task<DeviceCodeStorage> StoreDeviceCodeAsync(IComputeDevice device, PortableCodeSet portable, ICompilationCacheStore? stored = null,
+        IProgress<LoadProgress>? progress = null, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(device);
+        ArgumentNullException.ThrowIfNull(portable);
+        if (device is not VulkanDevice vulkan)
+        {
+            throw new ArgumentException($"Device {device.Info} is not an opened Vulkan device.", nameof(device));
+        }
+
+        return Task.Factory.StartNew(() => vulkan.StoreDeviceCode(portable, stored, progress, cancellationToken), cancellationToken,
+            TaskCreationOptions.LongRunning | TaskCreationOptions.DenyChildAttach, TaskScheduler.Default);
+    }
+
+    /// <inheritdoc />
+    /// <remarks>Releases the global sessions of the idle Slang workers (about 190 MB each).</remarks>
+    public void TrimCompilers() => SlangWorkerPool.Shared.Trim();
 
     /// <inheritdoc />
     /// <remarks>Does nothing: the Vulkan instance is process-wide and lives until exit.</remarks>
