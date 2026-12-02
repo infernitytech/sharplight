@@ -57,6 +57,12 @@ public sealed class ChatRequest
     /// before it stays free; with tools the model may answer in this format or call a tool.
     /// </summary>
     public OutputFormat? ResponseFormat { get; init; }
+    /// <summary>
+    /// Whether a JSON <see cref="ResponseFormat"/> (or <see cref="JsonMode"/>) also appends its instruction (<see cref="OutputFormat.PromptHint"/>)
+    /// to the system prompt; null = <see cref="ModelServiceOptions.ResponseFormatHint"/>. Enforcement by the grammar is the same either way.
+    /// With false the rendered prompt equals the one without a response format, so a warm-up request without it shares the whole prefix.
+    /// </summary>
+    public bool? ResponseFormatHint { get; init; }
     /// <summary>Report the log-probability of every sampled token.</summary>
     public bool Logprobs { get; init; }
     /// <summary>Alternatives reported per token (with <see cref="Logprobs"/>).</summary>

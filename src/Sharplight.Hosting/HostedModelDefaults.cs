@@ -132,4 +132,10 @@ public sealed class HostedModelDefaults
 
     /// <summary>Jinja chat template file that replaces the models' own.</summary>
     public string? ChatTemplate { get; set; }
+
+    /// <summary>
+    /// Chat models: append the JSON instruction of a <c>response_format</c> to the system prompt
+    /// (<see cref="Llm.Serving.Chat.ModelServiceOptions.ResponseFormatHint"/>; requests may still choose with <c>response_format_hint</c>); null = on.
+    /// </summary>
+    public bool? ResponseFormatHint { get; set; }
 }

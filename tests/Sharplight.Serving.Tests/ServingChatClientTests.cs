@@ -29,6 +29,28 @@ public sealed class ServingChatClientTests
     }
 
     [Fact]
+    public void ResponseFormatHint_FromOptionsAndPerCall()
+    {
+        var (engine, service, _) = Create();
+        using var _e = engine;
+        var json = new ChatOptions { ResponseFormat = ChatResponseFormat.Json };
+        using (var client = new ServingChatClient(service))
+        {
+            Assert.Null(client.CreateRequest([new(ChatRole.User, "hi")], json).ResponseFormatHint);
+        }
+
+        using var off = new ServingChatClient(service, new ServingChatClientOptions { ResponseFormatHint = false });
+        var request = off.CreateRequest([new(ChatRole.User, "hi")], json);
+        Assert.False(request.ResponseFormatHint);
+        Assert.Equal(service.BuildPrompt(new ChatRequest { Messages = request.Messages }).Text, service.BuildPrompt(request).Text);
+        Assert.True(off.CreateRequest([new(ChatRole.User, "hi")], new ChatOptions
+        {
+            ResponseFormat = ChatResponseFormat.Json,
+            AdditionalProperties = new() { [ServingChatClient.ResponseFormatHintProperty] = true },
+        }).ResponseFormatHint);
+    }
+
+    [Fact]
     public async Task AnswersThroughTheEngineWithUsage()
     {
         var (engine, service, tenants) = Create();

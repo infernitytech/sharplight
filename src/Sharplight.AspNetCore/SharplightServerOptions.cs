@@ -30,6 +30,12 @@ public sealed class SharplightServerOptions
     public TimeSpan? RequestTimeout { get; set; }
     /// <summary>Applied when a request leaves a sampling parameter out.</summary>
     public SamplingParams DefaultSampling { get; set; } = new();
+    /// <summary>
+    /// Default of the requests' <c>response_format_hint</c>: false leaves the JSON instruction of <c>response_format</c> /
+    /// <c>output_format</c> out of the system prompt (the grammar still enforces the format); null = each model's
+    /// <see cref="Llm.Serving.Chat.ModelServiceOptions.ResponseFormatHint"/> (on unless the hosting settings turn it off).
+    /// </summary>
+    public bool? ResponseFormatHint { get; set; }
     /// <summary>How long shutdown waits for running requests to finish.</summary>
     public TimeSpan DrainTimeout { get; set; } = TimeSpan.FromSeconds(30);
     /// <summary>Serve <c>/metrics</c> (Prometheus text format).</summary>
