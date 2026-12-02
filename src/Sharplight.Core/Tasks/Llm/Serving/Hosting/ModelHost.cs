@@ -1,4 +1,5 @@
 using System.Text;
+using Sharplight.Runtime;
 
 namespace Sharplight.Llm.Serving.Hosting;
 
@@ -154,6 +155,12 @@ public sealed class ModelHost : IDisposable
         }
     }
 
+    /// <summary>
+    /// Whether the host can load the model again: not an adopted one, whose owner replaces it. Such a model stays registered after its device
+    /// was lost, so that requests keep failing with the loss (<see cref="LoadedModel.DeviceLost"/>) instead of a failed reload.
+    /// </summary>
+    private static bool Reloadable(Entry e) => e.Reg.Loader is not AdoptedLoader;
+
     private sealed class AdoptedLoader(ModelKind kind) : IHostedModelLoader
     {
         public ModelKind Kind => kind;
@@ -242,16 +249,23 @@ public sealed class ModelHost : IDisposable
         {
             cancellationToken.ThrowIfCancellationRequested();
             Task wait;
+            (LoadedModel? Instance, DeviceLostException Lost)? lostUnload = null;
             lock (_gate)
             {
                 ObjectDisposedException.ThrowIf(_disposed, this);
-                if (e.State == ModelState.Loaded && !e.Draining)
+                if (e.State == ModelState.Loaded && !e.Draining && Reloadable(e) && e.Instance!.DeviceLost is { } lost)
+                {
+                    // Its device is gone: unload it (leases still held fail on their own) and load it again on the next pass.
+                    lostUnload = (BeginUnload(e), lost);
+                    wait = Task.CompletedTask;
+                }
+                else if (e.State == ModelState.Loaded && !e.Draining)
                 {
                     e.Leases++;
                     e.LastUsed = _opt.Time.GetUtcNow();
                     return new ModelLease(name, e.Instance!, () => Release(e));
                 }
-                if (e.State == ModelState.Loading)
+                else if (e.State == ModelState.Loading)
                 {
                     wait = e.LoadTask!;
                 }
@@ -268,7 +282,48 @@ public sealed class ModelHost : IDisposable
                     wait = e.Changed.Task;   // loaded but draining, or unloading: wait, then retry (which reloads)
                 }
             }
+            if (lostUnload is { } unload)
+            {
+                UnloadLost(e, unload.Instance, unload.Lost);
+                continue;
+            }
+
             await wait.WaitAsync(cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>
+    /// Disposes the instance of a model whose device was lost (<see cref="BeginUnload"/> took it over), records the loss as the model's error and
+    /// tells <see cref="ModelHostOptions.DeviceLost"/>, so that the next load opens a new device.
+    /// </summary>
+    private void UnloadLost(Entry e, LoadedModel? instance, DeviceLostException lost)
+    {
+        _opt.Log?.Invoke($"Model '{e.Reg.Name}' lost its device ({lost.Message}); unloading it to load it again.");
+        try
+        {
+            FinishUnload(e, instance);
+        }
+        catch (Exception ex)
+        {
+            // Releasing what a lost device held may fail; the instance is gone either way.
+            _opt.Log?.Invoke($"Releasing model '{e.Reg.Name}' after its device was lost failed: {ex.Message}");
+        }
+
+        lock (_gate)
+        {
+            if (e.State == ModelState.Unloaded)
+            {
+                e.Error = lost.Message;
+            }
+        }
+
+        try
+        {
+            _opt.DeviceLost?.Invoke(e.Reg.Name, lost);
+        }
+        catch (Exception ex)
+        {
+            _opt.Log?.Invoke("DeviceLost handler failed: " + ex.Message);
         }
     }
 
@@ -770,15 +825,26 @@ public sealed class ModelHost : IDisposable
         return true;
     }
 
-    /// <summary>Unloads every model that has been idle longer than its timeout. Called by the host's timer; public so it can be driven explicitly.</summary>
+    /// <summary>
+    /// Unloads every model that has been idle longer than its timeout, and every model whose device was lost (<see cref="LoadedModel.DeviceLost"/>).
+    /// Called by the host's timer; public so it can be driven explicitly.
+    /// </summary>
     public int SweepIdle()
     {
         var now = _opt.Time.GetUtcNow();
         List<(Entry Entry, LoadedModel? Instance)> victims = [];
+        List<(Entry Entry, LoadedModel? Instance, DeviceLostException Lost)> lost = [];
         lock (_gate)
         {
             foreach (var x in _entries.Values)
             {
+                if (x.State == ModelState.Loaded && !x.Draining && Reloadable(x) && x.Instance!.DeviceLost is { } loss)
+                {
+                    // Of no use any more, pinned or not: the next request loads it again on a reopened device.
+                    lost.Add((x, BeginUnload(x), loss));
+                    continue;
+                }
+
                 var to = x.Reg.IdleTimeout ?? _opt.IdleTimeout;
                 if (to is null || x.State != ModelState.Loaded || x.Leases > 0 || x.Draining || x.Reg.Pinned || !x.Instance!.IsIdle)
                 {
@@ -798,7 +864,13 @@ public sealed class ModelHost : IDisposable
             _opt.Log?.Invoke($"Unloading idle model '{victim.Reg.Name}'.");
             FinishUnload(victim, instance);
         }
-        return victims.Count;
+
+        foreach (var (victim, instance, loss) in lost)
+        {
+            UnloadLost(victim, instance, loss);
+        }
+
+        return victims.Count + lost.Count;
     }
 
     // ---- reporting / lifetime -----------------------------------------------------------------------------------------

@@ -24,4 +24,8 @@ public sealed record ChatEvent(
     GenerationUsage? Usage = null,
     string? StopSequence = null,
     string? Error = null,
-    GenerationTimings? Timings = null);
+    GenerationTimings? Timings = null)
+{
+    /// <summary>The exception behind <see cref="Error"/> when the engine has it (<see cref="GenerationChunk.Failure"/>).</summary>
+    public Exception? Failure { get; init; }
+}

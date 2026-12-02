@@ -274,7 +274,7 @@ internal sealed unsafe class MemoryAllocator : IDisposable
                 queueFamilyIndexCount = (uint)_dev.SharingFamilies.Length,
                 pQueueFamilyIndices = _dev.SharingFamilies.Length > 1 ? families : null,
             };
-            _dev.Api.vkCreateBuffer(&bci, null, &buf).CheckResult();
+            _dev.CheckDevice(_dev.Api.vkCreateBuffer(&bci, null, &buf));
         }
 
         return buf;
@@ -463,7 +463,7 @@ internal sealed unsafe class MemoryAllocator : IDisposable
         {
             if (r is not (VkResult.ErrorOutOfDeviceMemory or VkResult.ErrorOutOfHostMemory or VkResult.ErrorTooManyObjects))
             {
-                r.CheckResult();
+                _dev.CheckDevice(r);
             }
 
             return r;

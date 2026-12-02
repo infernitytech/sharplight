@@ -40,6 +40,8 @@ public sealed class FakeLoaded : LoadedModel, IChatModel
         }
     }
 
+    public override Sharplight.Runtime.DeviceLostException? DeviceLost => Engine.DeviceLost;
+
     public override Task<bool> DrainAsync(TimeSpan timeout, CancellationToken cancellationToken = default) => Engine.DrainAsync(timeout, cancellationToken);
     public override void Dispose()
     {

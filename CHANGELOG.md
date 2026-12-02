@@ -47,6 +47,13 @@ A failed generation never looks like an answer (#660): logits without a finite v
   as an error (was "stop"). New `DeviceExecutionException`; Metal checks every command buffer of an execution. Hosted chat models log failed,
   timed-out and empty requests.
 
+Lost devices (#668): `DeviceLostException` now also comes from Metal (device removed, GPU access revoked), CUDA (results that leave the context
+  unusable: 46, 214, 700, 702, 714-719, 999; was `CudaException`, which stays inside) and every Vulkan device call that can report
+  `VK_ERROR_DEVICE_LOST`. The engine ends running and waiting requests with it (new `GenerationChunk.Failure` / `GenerationResult.Failure` /
+  `ChatEvent.Failure` / `ChatChoice.Failure`), sets `InferenceEngine.DeviceLost` and rejects new requests with it; `ModelHost` unloads such a
+  model and reloads it on the next request after `ModelHostOptions.DeviceLost` (hosting: `DeviceInventory.Retire` → new `DevicePool.Retire`) has
+  retired the device. HTTP answers 503 for it (`device_lost`), `ServingChatClient` throws it.
+
 Token ids outside the embedding table are rejected (#611): `InferenceSession.Process`, `IBatchDecoder.Step` (multi-sequence decoder) and the
   packed embed / classify runner throw `ArgumentOutOfRangeException` (id and vocabulary size in the message) before anything runs; the engine
   checks prompts against the new `IBatchDecoder.EmbeddingRows` / `InferenceSession.EmbeddingRows` too (`invalid_request`, HTTP 400). Such ids

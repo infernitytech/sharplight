@@ -20,9 +20,14 @@ public sealed class MetalCodeTests
     [InlineData(5ul, 11ul, true)]   // device removed
     public void FailedCommandBuffersMapToProviderNeutralExceptions(ulong status, ulong code, bool lost)
     {
-        var failure = MetalPendingWork.Failure("M1", status, code, "text");
+        var device = new DeviceInfo { Provider = "metal", Index = 0, Name = "M1", Kind = DeviceKind.IntegratedGpu };
+        var failure = MetalPendingWork.Failure(device, status, code, "text");
         Assert.Contains("text", failure.Message);
         Assert.Equal(lost ? typeof(DeviceLostException) : typeof(DeviceExecutionException), failure.GetType());
+        if (failure is DeviceLostException deviceLost)
+        {
+            Assert.Same(device, deviceLost.Info);
+        }
     }
 
     [Fact]
