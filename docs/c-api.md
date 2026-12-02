@@ -326,7 +326,37 @@ or `glibc.malloc.trim_threshold` / `mmap_threshold` in `GLIBC_TUNABLES`). `SHARP
 `=off` keeps glibc's dynamic threshold. Load and request times did not change measurably. This is process-wide, like the environment
 variables it defers to. The smoke test writes `/proc/self/smaps` at its steps with `SHARPLIGHT_SMOKE_SMAPS=<prefix>`.
 
-Metal (macOS) is still to be measured (#684).
+**Metal (macOS, #684).** Mac mini, Apple M6 (16 GB unified memory, 12124 MiB GPU working set), macOS 27.2.1, `metal:0`, osx-arm64
+NativeAOT library, not signed. The process figures are `resident_size` / `phys_footprint` (what Activity Monitor shows as Memory)
+in MiB. Weights are not copied on Metal: the GPU reads the mapped GGUF in place ("uploading 0 ms"). Those clean file-backed pages count in
+`resident_size` but not in the footprint, and macOS can drop them under pressure and read them again. Other agents used the machine at the
+same time, so the device list's free memory (now exact, `MetalProvider.QueryMemory`) was 6018-9418 MiB at the start of the runs.
+
+| | Qwen3-0.6B Q8_0 (context 512, 2 slots, 1024 KV tokens q8_0) | Gemma 4 12B QAT q4_0, the customer's options (context 8192, 2 slots, 8192 KV tokens q8_0) |
+| --- | --- | --- |
+| engine created, devices listed | 37 / 16 | 37 / 16 |
+| cold prepare | 102 kernels (102 compiled), 3.7 s (kernels 2.2 s, device stage 1.5 s); 1250 / 557 | 140 kernels (134-139 compiled), 3.8-4.6 s (kernels 2.7 s, device stage 1.0-1.9 s); 1062-1284 / 576-578 |
+| second prepare | 0 compiled, 0.25 s | 0 compiled, 0.24 s |
+| `load` after prepare | 996 ms; 102 of 102 kernels cached, 102 of 102 pipelines from device code | 458 ms with the file in the page cache, 3.3-6.6 s when the 7 GB file is read from disk; 140 of 140 cached, 140 of 140 from device code |
+| cold `load` (`SHARPLIGHT_SMOKE_NO_PREPARE=1`) | – | 3687 ms with the file cached (compiling 3.3 s), 3.3-5.3 s otherwise; 0 of 140 cached |
+| `loaded` | model 733 MiB (estimated 991); 1254 / 1369 | model 7293 MiB (estimated 7788); 6723-7676 / 1239-1371 after a prepare, 6257-8070 / 1947-2048 after a cold load |
+| `unloaded` | 93 / 582 | 89-611 / 133-136 after a prepared load, 861-1174 / 272-735 after a cold load |
+| load again in the process | 283-307 ms | 381-433 ms |
+
+- **A prepare removes the kernel compile from the load**: 3.3 s of Metal and Slang compiling for Gemma 4 12B. Reading the model file is the
+  rest of a first load. On a Mac where the 7 GB file is not in the page cache, that read takes about as long as the compile, and the
+  load runs at disk speed either way. A host that loads right after starting gains the most from preparing at install time and keeping the file
+  cached (the same prepare also serves later processes: the artifact store keeps the MSL and one pipeline archive per segment).
+- **Prepare and idle footprint**: after a prepare ~560-580 MiB of dirty memory stays in the process until the first load and unload. An
+  unload after a prepared load returned to ~135 MiB in the Gemma runs (582 MiB in the Qwen3 run), an unload after a cold load kept 270-735 MiB (compiler sessions and their freed heap; see
+  the idle timeout above). The resident figure is larger because it also counts the Metal and Slang libraries' clean pages.
+- **Requests** (Gemma 4 12B, the smoke test's chat): the warm-up prefills 103 tokens in 680 ms, and a second warm-up finds 102 cached (55 ms). The
+  schema request (120 prompt tokens, 103 from the cache) prefills in 340 ms. Every smoke check passes on Metal: chat, warm-up, schema, streaming,
+  cancellation, concurrent threads (queued beyond the 2 slots) and a request cut off by an unload.
+- Measured with `RID=osx-arm64 SHARPLIGHT_SMOKE_MODEL=<gguf> SHARPLIGHT_SMOKE_DEVICE=metal [SHARPLIGHT_SMOKE_CONTEXT=8192
+  SHARPLIGHT_SMOKE_KV_TOKENS=8192] [SHARPLIGHT_SMOKE_NO_PREPARE=1] tools/c-api-check/run.sh`. A failed command buffer surfaces as
+  `DeviceExecutionException` (an execution failure: the device stays usable) or as `DeviceLostException` (access revoked, device removed),
+  checked on a real execution by `MetalCodeTests.FailedCommandBufferOfARealExecutionSurfacesAsADeviceException`.
 
 ## Chat requests
 

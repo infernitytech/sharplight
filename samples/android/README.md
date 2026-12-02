@@ -1,0 +1,5 @@
+# Android samples
+
+- `Sharplight.AndroidSample`: .NET for Android app running mnist-12 (ONNX) on a drawn digit and SmolLM2-135M-Instruct on the CPU
+  provider, with the CPU device's capabilities and tok/s. Build, models and self-test: [docs/android.md](../../docs/android.md) "Sample app".
+  Needs the android workload, so it is not part of `Sharplight.slnx`.

@@ -264,6 +264,13 @@ internal sealed unsafe class MetalDevice : IComputeDevice
     /// </summary>
     internal Func<CompiledKernel, bool>? InvalidSourceFor { get; set; }
 
+    /// <summary>
+    /// Test hook: when it returns a value, each completed command buffer of the device is checked as if Metal had reported that
+    /// <c>MTLCommandBufferStatus</c> and <c>MTLCommandBufferError</c>, so the failure path of a real execution can be exercised without
+    /// faulting the GPU.
+    /// </summary>
+    internal Func<(ulong Status, ulong Code)?>? CommandBufferFailure { get; set; }
+
     private ICompiledSegment CompileProgram(GraphSegment segment, CompileOptions options)
     {
         var cache = options.CacheFor?.Invoke(this) ?? _ownArtifacts.For(this);

@@ -32351,3 +32351,30 @@ Batched decode (`batch-pro4500.log`, BatchBench Qwen3-8B Q4_K_M, 8 slots at dept
 on a loaded host). At 8 rows (K-quant skinny GEMMs) a first version that also ran there was 0.5-0.7 % slower, so the rule stops at 4 rows.
 
 Reproduce: `MAIN=<main's OnnxBench.dll> bench/results/s299/ab.sh`, `NEW=… MAIN=… bench/results/s299/llm.sh <gguf>…` (about 3 minutes per model).
+
+## 300. Sampling kernel of #660 on Metal: token-identical, no speed change; Q4_K multi-row decode cliff found (Apple M6, Metal) (#684) (2026-12-02)
+
+Same method as §293. A/B: main at 51d189a5 against the same tree with only #660's `sample.slang` hunk reverted
+(`git show 814ed565 -- src/Sharplight.Shaders/Kernels/sample.slang | git apply -R`). The reverted kernel fails
+`SampleTests.RowsWithoutAFiniteLogitHaveNoToken(gpu: True)` on Metal (`SHARPLIGHT_TEST_PROVIDER=metal`), so the old kernel ran;
+with #660 all 24 `SampleTests` pass on Metal.
+
+Tokens: `BatchBench <model> --provider metal --slots 8 --ctx 1024 --depth 256 --engine 8 --gen 128 --engine-out ids`, greedy and
+`--engine-top-p 0.9`. Qwen3-0.6B Q8_0 and Llama-3.1-8B-Instruct Q4_K_M: the 8 × 128 ids are identical old vs new in all 4 runs
+(top-p ids differ from greedy, so the device sampled).
+
+Speed: `BatchBench ... --sizes 1,8 --modes greedy,sampled --feedback --warmup 20 --reps 100`, wall ms min / median, old → new:
+
+| model | rows | greedy | sampled (top-k 40, top-p 0.95) |
+|---|---|---|---|
+| Qwen3-0.6B Q8_0 | 1 | 5.36 / 5.47 → 5.36 / 5.43 | 5.48 / 5.61 → 5.48 / 5.58 |
+|  | 8 | 10.40 / 10.77 → 10.36 / 10.75 | 11.50 / 11.89 → 11.47 / 11.85 |
+| Llama-3.1-8B Q4_K_M | 1 | 34.62 / 37.75 → 34.53 / 34.73 | 35.10 / 37.03 → 34.75 / 34.98 |
+|  | 8 | 1023.7 / 1048.9 → 1023.2 / 1046.7 | 1018.9 / 1045.2 → 1028.1 / 1056.4 |
+
+The minima agree within 0.1 ms (0.5 % at 8 rows of Llama). Engine runs: Qwen3 526 → 527 completion tok/s, Llama 7.1-7.3 tok/s both.
+
+**K-quant steps of 3-8 rows are 10-30x slower than 2 rows on Metal (#800).** The Llama-3.1-8B 8-row step above takes ~1 s. By rows
+(`--sizes 1,2,3,4,5,8 --warmup 3 --reps 5`, wall ms min): Llama-3.1-8B Q4_K_M 34.3, 35.9, 434, 440, 1074, 1030; Qwen3-0.6B Q4_K_M 3.84,
+4.63, 33.1, –, 100.7, 101.7. Qwen3-0.6B Q8_0 takes 10.4 ms at 8 rows. Batched serving and speculative verification of K-quant models on Metal
+are hit; single-row decode (§297) is not.

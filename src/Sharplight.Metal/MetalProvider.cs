@@ -100,6 +100,39 @@ public sealed class MetalProvider(MetalProviderOptions? options = null) : IExecu
     public IReadOnlyList<DeviceInfo> GetDevices() => [.. Usable().Select(x => x.Device.ToDeviceInfo(x.Index))];
 
     /// <inheritdoc />
+    /// <remarks>
+    /// Asks the system's <c>MTLDevice</c> (a process-wide singleton the provider already holds; no command queue, no allocation): the total is
+    /// its <c>recommendedMaxWorkingSetSize</c>, as for an opened device, and what is available the smaller of that less this process's
+    /// <c>currentAllocatedSize</c> on the GPU and the host's free, inactive and purgeable memory (the Mach virtual memory statistics, as
+    /// <c>vm_stat</c> shows them): on unified memory other applications' use takes from the GPU's share too. Null when the host figure is unknown.
+    /// </remarks>
+    public DeviceMemoryInfo? QueryMemory(DeviceInfo device)
+    {
+        ArgumentNullException.ThrowIfNull(device);
+        var devices = s_devices.Value.Devices;
+        if (device.Provider != Name || device.Index < 0 || device.Index >= devices.Count)
+        {
+            return null;
+        }
+
+        var properties = devices[device.Index];
+        if (properties.WorkingSetBytes <= 0 || Cpu.MacMemory.Available() is not { } host)
+        {
+            return null;
+        }
+
+        long allocated = (long)ObjCRuntime.SendUInt64(properties.Handle, Selectors.CurrentAllocatedSize);
+        return Memory(properties.WorkingSetBytes, allocated, host);
+    }
+
+    /// <summary>The figures of <see cref="QueryMemory"/> from the working set, this process's GPU allocations and the host's available memory.</summary>
+    internal static DeviceMemoryInfo Memory(long workingSet, long allocated, long hostAvailable)
+    {
+        long available = Math.Clamp(Math.Min(workingSet - Math.Max(0, allocated), hostAvailable), 0, workingSet);
+        return new DeviceMemoryInfo(workingSet, workingSet, workingSet - available, 0, true);
+    }
+
+    /// <inheritdoc />
     /// <exception cref="ArgumentException"><paramref name="device"/> was listed by another provider.</exception>
     public IComputeDevice OpenDevice(DeviceInfo device, DeviceOptions? options = null)
     {

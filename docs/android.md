@@ -15,7 +15,7 @@ What exists, and what has been checked where:
 | Vulkan loader | `VulkanLibrary.Resolve` loads `libvulkan.so` on Android (`SHARPLIGHT_VULKAN_LIBRARY` overrides). |
 | Vulkan mobile profiles | `vulkan:android-adreno` / `-adreno-wave128` / `-mali` / `-xclipse` / `-powervr` (#710, see "Vulkan mobile profiles" below): compile-only, checked without a phone. |
 | Build | C API as a NativeAOT `linux-bionic-arm64` / `linux-bionic-x64` library, packaged and checked in CI (`.github/workflows/android.yml`, #708, "Build" below): CPU smoke test and LLM / ONNX outputs equal to the desktop's, in Android's user space on arm64 and x64 and on an x86_64 emulator. .NET for Android apps reference the `net11.0` packages as they are. No Vulkan kernel compiler on the device (#798). |
-| Sample app | None yet. |
+| Sample app | `samples/android/Sharplight.AndroidSample` (#709, "Sample app" below): mnist-12 (ONNX) on a drawn digit and SmolLM2-135M-Instruct chat on the CPU provider, with the CPU device's capabilities and tok/s. Built in CI as a universal APK, self-test on the x86_64 emulator; not yet run on a phone. |
 | NPU | Not started. |
 
 Unchanged on purpose: the MoE experts-on-disk readers stay Linux-only (`io_uring` is blocked by Android's app seccomp policy, the
@@ -29,7 +29,7 @@ The follow-up issues of #32 carry the details; in order:
    First CI runs: #797; release assets and NuGet: #799.
 2. **Smoke test** (#708, done; below): the C API smoke test and SmolLM2-135M / mnist / squeezenet against the desktop, in Android's user
    space (arm64, x64) and on the x86_64 emulator. GitHub has no arm64 runner with KVM, so there is no arm64 *emulator* run.
-3. **Sample app** (#709, .NET for Android) running an ONNX model and a small LLM on the CPU.
+3. **Sample app** (#709, done; below): .NET for Android, an ONNX model and a small LLM on the CPU.
 4. **Phones** (#711, needs hardware or a device farm: at least one Adreno and one Mali device): CPU numbers against onnxruntime + XNNPACK and
    llama.cpp, then `i8mm` / SME2 kernels and the thread-count rule above re-checked.
 5. **Vulkan mobile profile** (#710, done as far as possible without a phone; below): profiles and workaround table exist. Open: kernels
@@ -53,7 +53,7 @@ Two routes, both checked in #708:
 - **.NET for Android apps (`net11.0-android`):** reference the `net11.0` packages as they are; no Android target framework of their own is
   needed. A `dotnet new android` app (min API 24) referencing Core, Cpu, Vulkan and the GGUF / ONNX importers builds an android-arm64 APK in
   Release without warnings (android workload 37.2, .NET 11 SDK): CoreCLR with its JIT, Android's crypto. There `IsAndroid()` is true and
-  `IsLinux()` false (`CpuTopology.HasLinuxKernel`). The sample app is #709.
+  `IsLinux()` false (`CpuTopology.HasLinuxKernel`). The sample app below is such an app.
 
 **Crypto.** In the NativeAOT bionic build .NET's `System.Security.Cryptography` loads OpenSSL, which Android does not have: the first
 `SHA256.HashData` aborts the process ("No usable version of libssl was found"), it does not throw. The engine's content hashes (prefix-cache
@@ -89,6 +89,44 @@ Measured on fedora-blackwell (Ryzen 9 9950X; the local emulator 37.1 segfaults o
 
 The x64 desktop runs bit-identical outputs at the same tier, so a difference on the arm64 runner (N2, the same `neondot` kernels on both
 sides) is a bug, not rounding.
+
+## Sample app
+
+`samples/android/Sharplight.AndroidSample` (#709) is a one-screen .NET for Android app (`net11.0-android`, min API 24, CoreCLR + JIT,
+package `dev.sharplight.sample`). It references Core, Cpu and the GGUF / ONNX importers as project references and runs everything on the
+CPU provider:
+
+- **CPU device**: name, OS / RID and every capability, `isa` (`neondot` = the `sdot` kernels), `performance_cores` (big.LITTLE choice),
+  `threads`, `dotprod`, `rdm` first.
+- **Digit (ONNX)**: a pad to draw a digit with a finger; *Classify* crops the ink, fits it into 20×20 inside 28×28 (MNIST's preprocessing)
+  and runs mnist-12 (compiled once, batch 1): the digit, the ten probabilities and the run time.
+- **Chat (LLM)**: a question for SmolLM2-135M-Instruct Q8_0 (`ITextGenerator`, ChatML prompt, greedy, streamed), time to the first token
+  and decode tok/s.
+
+Models live in the app's external files folder `/sdcard/Android/data/dev.sharplight.sample/files` (`adb push` writes there without root);
+*Download models* fetches the missing ones and checks their SHA-256. The chat model is unsloth's SmolLM2-135M-Instruct Q8_0 (pinned
+revision, `ModelStore`): the bartowski file of the C API smoke test answers ChatML prompts by repeating the question (llama.cpp does the
+same; the file has no chat template and EOS id 0), so it is fine for greedy-id checks but no chat model.
+
+Build (needs `dotnet workload install android`, a JDK ≥ 17 and the Android SDK; hence not in `Sharplight.slnx`):
+
+```
+dotnet build samples/android/Sharplight.AndroidSample -t:InstallAndroidDependencies -p:AndroidSdkDirectory=$ANDROID_HOME -p:AcceptAndroidSDKLicenses=True
+dotnet publish samples/android/Sharplight.AndroidSample -c Release -o out    # out/dev.sharplight.sample-Signed.apk
+adb install out/dev.sharplight.sample-Signed.apk
+```
+
+The APK holds android-arm64 (phones) and android-x64 (emulators), 31 MB, signed with the SDK's debug key. `-p:RuntimeIdentifiers=...` on the
+command line breaks the build (the global property reaches the libraries); change the project's `RuntimeIdentifiers` for one ABI.
+
+**Self-test.** Started with the boolean extra `selftest` (`adb shell am start -n dev.sharplight.sample/dev.sharplight.sample.MainActivity
+--ez selftest true`), the app draws a fixed 7, asks "What is the capital of France?" and logs `selftest device ...`, `selftest onnx digit=...`,
+`selftest llm tokens=... tok_s=... text=...` and `selftest done` (or `selftest failed: ...`) under the logcat tag `SharplightSample`.
+`tools/android-check/sample-app.sh APK OUT_DIR` installs the APK, pushes the models (`SAMPLE_ONNX`, `SAMPLE_LLM`), runs the self-test and
+requires the digit 7 and "Paris" in the reply. android.yml's `sample` job builds the APK (artifact `android-sample-apk`), the emulator job
+runs the script before the C API checks. The same classes on the desktop (Ryzen 9 9950X, avx512vnni): the 7 at p = 1.000 in 38 ms,
+"The capital of France is Paris." (7 tokens, 174 ms to the first). Not run on a device yet: the local emulator segfaults on
+fedora-blackwell's kernel, so the first result is the CI emulator's; phones are #711.
 
 ## Vulkan mobile profiles
 

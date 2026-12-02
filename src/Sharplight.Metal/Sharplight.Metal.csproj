@@ -6,5 +6,7 @@
     <ProjectReference Include="../Sharplight.Shaders/Sharplight.Shaders.csproj" />
     <InternalsVisibleTo Include="Sharplight.Metal.Tests" />
     <InternalsVisibleTo Include="Sharplight.Vulkan.Tests" />
+    <!-- The host's Mach memory statistics for MetalProvider.QueryMemory: shared source, no reference to Sharplight.Cpu. -->
+    <Compile Include="../Sharplight.Cpu/MacMemory.cs" Link="Interop/MacMemory.cs" />
   </ItemGroup>
 </Project>
