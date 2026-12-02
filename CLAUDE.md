@@ -23,6 +23,8 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   `~/.local/share/dotnetup/dotnet` to PATH and set `DOTNET_ROOT` to it) before building. The eval itself exits
   nonzero (a harmless trailing `hash -d`), so don't chain it with `&&`.
 - Build: `dotnet build Sharplight.slnx -c Release`. Keep builds niced on shared machines (`nice -n 10`).
+  The solution builds without compiler warnings (#852, #919): Directory.Build.props makes those kinds errors (ambiguous / unresolved crefs:
+  write the overload's signature or the `M:` form; nullable CS860x: `!` where non-null is known). xUnit analyzer warnings remain (#1031).
   The bench tools (`bench/BatchBench`, `bench/SpecBench`, ...) are not in the solution: build them on their own
   (`dotnet build bench/BatchBench -c Release`) or they run stale engine DLLs.
 - Tests are xunit v3 executables: `dotnet run --project tests/<Suite> -c Release --no-build` (or `dotnet test`).

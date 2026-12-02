@@ -173,7 +173,7 @@ internal static unsafe partial class Quant
         byte* q = dst + 2;
         for (int j = 0; j < 16; ++j)
         {
-            q[j] = (byte)(L[j] | (L[j + 16] << 4));
+            q[j] = (byte)((byte)L[j] | ((byte)L[j + 16] << 4));
         }
     }
 

@@ -201,7 +201,7 @@ public sealed class CatalogInstallTests : IDisposable
 
         Assert.Empty(roles!);
         Assert.Equal("gliner_small-v2.1", Path.GetFileName(primary));
-        Assert.Equal(["config.json", "spm.model"], sibling);
+        Assert.Equal(["config.json", "spm.model"], sibling!);
         Assert.Equal(["deberta-v3-small/config.json", "deberta-v3-small/spm.model", "gliner_small-v2.1/gliner_config.json", "gliner_small-v2.1/pytorch_model.bin"],
             result.Manifest.SourceFiles.Select(file => file.Path).Order(StringComparer.Ordinal));
 

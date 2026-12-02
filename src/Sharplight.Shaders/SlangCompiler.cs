@@ -159,7 +159,7 @@ public sealed class SlangCompiler : IDisposable
         => Compile(name, source, KernelLibrary.Digest(source), entryPoint, target, macros, cache, cancellationToken);
 
     /// <summary>
-    /// True when <paramref name="target"/> takes kernels written in CUDA C++ (<see cref="CompileCuda"/>): the compiler translates
+    /// True when <paramref name="target"/> takes kernels written in CUDA C++ (<see cref="CompileCuda(string, string, string, int, int, ShaderTarget, IReadOnlyDictionary{string, string}, Runtime.ICompilationCache?, string?, CancellationToken)"/>): the compiler translates
     /// CUDA C++ for it (the CUDA provider's NVRTC, see <see cref="KernelTranslator"/>).
     /// </summary>
     public bool CompilesCuda(ShaderTarget target) => _translator is { SourceTarget: ShaderTarget.CudaSource } t && t.Target == target;
