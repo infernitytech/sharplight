@@ -214,7 +214,9 @@ the engine gains a kind, its card opens a page of its own, built from the shared
     over the original (atomic; permissions kept). It needs the file's size free on the volume, refuses a resident model (its file is mapped;
     the question offers *Unload*) or one being precompiled, and leaves the original untouched when cancelled or failing. The status line says
     what changed, e.g. the #932 Llama-3.1-8B Q4_K_M file on the Mac mini: 581,235 pieces of 8 KiB → 19 pieces in 10 s (`File.Copy`: 0 ms,
-    still 581,235). Tests: `FragmentationTests` (fake measurement through `IFragmentationProbe`).
+    still 581,235). Files count as fragmented below 128 KiB per piece on average (#1053; see docs/macos.md for the measurements). When the
+    volume is nearly full (`FileFragmentation.IsVolumeNearlyFull`), the notice says to free disk space before *Defragment (copy)*, since a copy
+    made then ends up in small pieces again. Tests: `FragmentationTests` (fake measurement through `IFragmentationProbe`).
 
 ![Discover](images/studio/studio-discover.png)
 

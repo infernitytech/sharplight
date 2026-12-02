@@ -268,6 +268,16 @@ public sealed class FragmentationTests
         Assert.True(condition());
     }
 
+    [Fact]
+    public void TheNoticeSaysFreeSpaceFirstOnANearlyFullDisk()
+    {
+        var file = FakeFragmentationProbe.Pieces("/models/m.gguf");
+        string roomy = LibraryEntryViewModel.DescribeFragmentation([file with { VolumeFreeBytes = 200L << 30, VolumeTotalBytes = 245L << 30 }]);
+        Assert.Contains("Defragment (copy) rewrites it", roomy, StringComparison.Ordinal);
+        string full = LibraryEntryViewModel.DescribeFragmentation([file with { VolumeFreeBytes = 6L << 30, VolumeTotalBytes = 245L << 30 }]);
+        Assert.Contains("free disk space first", full, StringComparison.Ordinal);
+    }
+
     private sealed class SyncProgress(Action<MaintenanceProgress> report) : IProgress<MaintenanceProgress>
     {
         public void Report(MaintenanceProgress value) => report(value);
