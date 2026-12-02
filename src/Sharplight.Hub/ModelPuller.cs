@@ -169,6 +169,12 @@ public sealed class ModelPuller
                 continue;
             }
 
+            if (companion.BesideVariantFolder)
+            {
+                planned.AddRange(Plan(companion, Path.Combine(sourceDirectory, RepoPath.Name(companion.Repository))));
+                continue;
+            }
+
             var companionDirectory = Path.Combine(sourceDirectory, CompanionDirectoryName, companion.Id, RepoPath.Name(companion.Repository));
             planned.AddRange(Plan(companion, companionDirectory));
             auxiliary.AddRange(companion.AllRoles.Select(role => new KeyValuePair<string, string>(role, PrimaryPath(companionDirectory, companion))));
