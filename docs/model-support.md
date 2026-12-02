@@ -5672,7 +5672,6 @@ the remote code builds from the top-level `text_config` / `vision_config` and ma
 CUDA rows: RTX PRO 4500 (68a2a82ba96a); Vulkan rows: RTX PRO 6000 (fedora-blackwell, #577). Token ids are identical and every query ranks its own page first (MaxSim 11.8-13.9 against
 3.5-5.6). Unlike ColQwen2, the default F16 products move no page row noticeably.
 
-
 #### 35.2.1 `qwen3_vl`-typed ColQwen3 retrievers (2026-12-01, issues #571, #577)
 
 Three retrievers declare `model_type: qwen3_vl`, so they used to import as a Qwen3-VL *chat* model. `HfArchitectureMappings.Find(HfConfig)` now
