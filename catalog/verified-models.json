@@ -34118,13 +34118,123 @@
         "date": "2026-12-02",
         "tests": []
       },
-      "notes": "text-line recognizer (HGNetV2 \u002B SVTR, CTC); reads one line per image; also the recognizer of a page OCR pair when given as \u0060text-recognizer\u0060 auxiliary beside PP-OCRv5_mobile_det",
+      "notes": "text-line recognizer (HGNetV2 \u002B SVTR, CTC); reads one line per image; also the recognizer of a page OCR pair when given as \u0060text-recognizer\u0060 auxiliary beside PP-OCRv5_mobile_det or PP-OCRv5_server_det",
       "doc": [
         {
           "section": "5",
           "cells": {
             "repositories": "PaddlePaddle/PP-OCRv5_server_rec_safetensors",
             "task": "text-line recognition"
+          }
+        }
+      ]
+    },
+    {
+      "id": "pp-ocrv5-server",
+      "name": "PP-OCRv5 server (detection \u002B recognition)",
+      "kind": "ocr",
+      "family": "PP-OCR",
+      "architecture": "pp_ocr_det",
+      "level": "verified",
+      "license": "apache-2.0",
+      "gated": false,
+      "publisher": {
+        "name": "Baidu (PaddlePaddle)",
+        "countryOfOrigin": "CN",
+        "url": "https://github.com/PaddlePaddle/PaddleOCR"
+      },
+      "tags": [
+        "vision",
+        "ocr"
+      ],
+      "variants": [
+        {
+          "id": "f32-safetensors",
+          "label": "F32 safetensors",
+          "format": "safetensors",
+          "quantization": "F32",
+          "recommended": true,
+          "memoryBytes": 600955278,
+          "companions": [
+            "recognizer"
+          ],
+          "repository": "PaddlePaddle/PP-OCRv5_server_det_safetensors",
+          "revision": "cbea9f3c3254c6ff7b0016cfbf90549e1ad4c5bb",
+          "include": [
+            "config.json",
+            "model.safetensors",
+            "preprocessor_config.json"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "config.json",
+              "size": 1591,
+              "gitOid": "2f6174b9a274bb5962772e0e89ea644feced5288"
+            },
+            {
+              "path": "model.safetensors",
+              "size": 87994336,
+              "sha256": "06e7a44aa5c4146531e88703140e0f7329910b92f84f8bf2756bfd37cec5cb0a"
+            },
+            {
+              "path": "preprocessor_config.json",
+              "size": 812,
+              "gitOid": "c9f9f47091a5f6191111cd95d8d9c713bca96219"
+            }
+          ]
+        }
+      ],
+      "companions": [
+        {
+          "id": "recognizer",
+          "role": "text-recognizer",
+          "additionalRoles": [],
+          "intoVariantFolder": false,
+          "label": "PP-OCRv5 server recognizer",
+          "repository": "PaddlePaddle/PP-OCRv5_server_rec_safetensors",
+          "revision": "542979d7cc3791732bb12af35313a6840952d79f",
+          "include": [
+            "config.json",
+            "model.safetensors",
+            "preprocessor_config.json"
+          ],
+          "primary": "",
+          "files": [
+            {
+              "path": "config.json",
+              "size": 768,
+              "gitOid": "3eb42b76c9da799d4b5db185c7eae98ea49109dc"
+            },
+            {
+              "path": "model.safetensors",
+              "size": 84442268,
+              "sha256": "da94c5dd42c88b00c44081942b157bee8eda9ccd0481dbd0af3824f6c241aa91"
+            },
+            {
+              "path": "preprocessor_config.json",
+              "size": 202967,
+              "gitOid": "1215557fcbe5e8b7d5967a7a3433120c95fe950c"
+            }
+          ]
+        }
+      ],
+      "verification": {
+        "reference": "transformers",
+        "summary": "page OCR on a synthetic page: same lines and texts as transformers\u0027 detector \u002B model-card crop \u002B recognizer pipeline; detector probability map within 5e-5, recognizer CTC ids equal and probabilities within 5e-5 (CPU)",
+        "providers": [
+          "CPU"
+        ],
+        "date": "2026-12-02",
+        "tests": []
+      },
+      "notes": "page OCR: DB text detection on HGNetV2 with the LKPAN neck and PFHead (boxes per line, reading order) and the HGNetV2 SVTR / CTC recognizer (18383 characters: Chinese, English, Japanese, digits, symbols) through ITextRecognizer (TextRecognition.Regions with boxes and confidence); larger and more accurate than the mobile pair",
+      "doc": [
+        {
+          "section": "5",
+          "cells": {
+            "repositories": "PaddlePaddle/PP-OCRv5_server_det_safetensors \u002B PP-OCRv5_server_rec_safetensors (\u0060text-recognizer\u0060 auxiliary)",
+            "task": "page OCR (text lines with boxes)"
           }
         }
       ]

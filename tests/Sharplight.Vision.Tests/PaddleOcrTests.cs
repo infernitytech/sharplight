@@ -10,7 +10,7 @@ namespace Sharplight.Vision.Tests;
 /// PaddleOCR PP-OCRv5 (#725) against transformers' native <c>pp_ocrv5_*</c> models: <c>tools/paddleocr-reference.py &lt;det&gt; &lt;rec&gt; ~/models/vision/ppocr-refs</c>
 /// (68a2a82ba96a: venv <c>~/venvs/internvl</c>, transformers 5.24 + torchvision + opencv) writes the synthetic page (640 x 448, so the detector's resize is the
 /// identity), two text lines at the recognizer's sizes, the detector's probability map and boxes, the recognizer's CTC ids per step and the model card's
-/// pipeline result. Checkpoints in <c>~/models/vision/PP-OCRv5_{mobile,server}_{det,rec}_safetensors</c>; skipped when absent.
+/// pipeline result (mobile and server pairs). Checkpoints in <c>~/models/vision/PP-OCRv5_{mobile,server}_{det,rec}_safetensors</c>; skipped when absent.
 /// </summary>
 public class PaddleOcrTests
 {
@@ -137,11 +137,12 @@ public class PaddleOcrTests
         }
     }
 
-    [Fact]
-    public async Task MobilePageMatchesTransformers()
+    /// <summary>The page through a detector and its recognizer: mobile (#725) and server (#804: HGNetV2 + LKPAN + PFHead).</summary>
+    [Theory]
+    [InlineData("PP-OCRv5_mobile_det_safetensors", "PP-OCRv5_mobile_rec_safetensors")]
+    [InlineData("PP-OCRv5_server_det_safetensors", "PP-OCRv5_server_rec_safetensors")]
+    public async Task PageMatchesTransformers(string det, string rec)
     {
-        const string det = "PP-OCRv5_mobile_det_safetensors";
-        const string rec = "PP-OCRv5_mobile_rec_safetensors";
         if (!Available(det) || !File.Exists(Path.Combine(Refs, $"{det}+{rec}.json")))
         {
             return;
@@ -201,11 +202,11 @@ public class PaddleOcrTests
     }
 
     /// <summary>The pair saved as one <c>.slm</c> (detector and recognizer merged) still reads the page: its graphs are rebuilt per size from the package.</summary>
-    [Fact]
-    public async Task MobilePageFromPackage()
+    [Theory]
+    [InlineData("PP-OCRv5_mobile_det_safetensors", "PP-OCRv5_mobile_rec_safetensors")]
+    [InlineData("PP-OCRv5_server_det_safetensors", "PP-OCRv5_server_rec_safetensors")]
+    public async Task PageFromPackage(string det, string rec)
     {
-        const string det = "PP-OCRv5_mobile_det_safetensors";
-        const string rec = "PP-OCRv5_mobile_rec_safetensors";
         if (!Available(det) || !File.Exists(Path.Combine(Refs, $"{det}+{rec}.json")))
         {
             return;
