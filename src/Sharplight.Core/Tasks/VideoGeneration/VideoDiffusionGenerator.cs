@@ -21,8 +21,10 @@ namespace Sharplight.VideoGeneration;
 /// 2.2 TI2V) encodes the start image as the first latent frame, which replaces that frame in every model input and in the result,
 /// with timestep 0 for its tokens. Image-to-video by channel concatenation (Wan 2.2 I2V-A14B, Wan 2.1 I2V / FLF2V) appends a frame mask
 /// and the encoded start-image video (with the last image as its last frame for FLF2V) to every transformer input; models with an
-/// image encoder (Wan 2.1) also condition the cross-attention on its states of the start (and last) image. Graphs are compiled on first
-/// use, per size.
+/// image encoder (Wan 2.1) also condition the cross-attention on its states of the start (and last) image. Image-to-video by latent
+/// concatenation (CogVideoX I2V) appends the encoded start image as latent frame 0, zero frames after it. Denoisers with temporal patches
+/// (CogVideoX 1.5) run on the latent frames rounded up to whole patches; the leading extra frames are dropped before decoding. Graphs are
+/// compiled on first use, per size.
 /// </summary>
 internal sealed partial class VideoDiffusionGenerator : IVideoGenerator
 {
@@ -40,6 +42,8 @@ internal sealed partial class VideoDiffusionGenerator : IVideoGenerator
     private readonly bool _tokenTimesteps;
     private readonly bool _firstFrameConditioning;
     private readonly int _conditionChannels;
+    private readonly bool _imageLatentConcat;
+    private readonly int _temporalPatch;
     private readonly bool _imageEncoder;
     private readonly string? _promptTemplate;
     private readonly int _promptPrefix;
@@ -90,6 +94,7 @@ internal sealed partial class VideoDiffusionGenerator : IVideoGenerator
         var transformer = description.Component(ModelComponentRoles.Transformer);
         _patchSize = transformer.ConfigValue(DiffusionConfigKeys.PatchSize, 2);
         _tokenTimesteps = transformer.ConfigValue(VideoConfigKeys.TokenTimesteps, false);
+        _temporalPatch = Math.Max(1, transformer.ConfigValue(VideoConfigKeys.TemporalPatchSize, 1));
         var vae = description.Component(ModelComponentRoles.Vae);
         _latentChannels = vae.ConfigValue(DiffusionConfigKeys.LatentChannels, 16);
         _spatialDownscale = vae.ConfigValue(DiffusionConfigKeys.Downscale, 8);
@@ -108,6 +113,7 @@ internal sealed partial class VideoDiffusionGenerator : IVideoGenerator
         // start image followed by blank frames (Wan 2.2 I2V-A14B: 16 + 4 + 16 channels).
         int transformerChannels = transformer.ConfigValue(DiffusionConfigKeys.LatentChannels, 16);
         _conditionChannels = vae.Graphs.Contains(VideoDiffusionGraphs.VaeEncodeNext) ? Math.Max(0, transformerChannels - vae.ConfigValue(DiffusionConfigKeys.LatentChannels, 16)) : 0;
+        _imageLatentConcat = description.ConfigValue(VideoConfigKeys.ImageLatentConcat, false) && vae.Graphs.Contains(VideoDiffusionGraphs.VaeEncode);
         _imageEncoder = description.TryGetComponent(ModelComponentRoles.VisionEncoder, out var vision) && vision.Graphs.Contains(VideoDiffusionGraphs.ImageEncode);
         _lastFrameConditioning = description.ConfigValue(VideoConfigKeys.LastFrameConditioning, false);
         _defaultWidth = description.ConfigValue(DiffusionConfigKeys.Width, 832);
@@ -141,8 +147,11 @@ internal sealed partial class VideoDiffusionGenerator : IVideoGenerator
 
     /// <inheritdoc/>
     public VideoGenerationDefaults Defaults => new(_defaultWidth, _defaultHeight, _defaultFrames, _framesPerSecond, _defaultSteps, _defaultGuidance,
-        _schedule.Sampler, SizeMultiple, _temporalDownscale, _firstFrameConditioning || _conditionChannels > 0, _defaultNegative, _conditionChannels > 0,
+        _schedule.Sampler, SizeMultiple, _temporalDownscale, _firstFrameConditioning || RequiresImage, _defaultNegative, RequiresImage,
         SupportsLastImage);
+
+    /// <summary>Image-to-video by channel concatenation (Wan) or latent concatenation (CogVideoX): generation needs a start image.</summary>
+    private bool RequiresImage => _conditionChannels > 0 || _imageLatentConcat;
 
     /// <inheritdoc/>
     public object? GetService(Type serviceType, object? serviceKey = null)
@@ -172,12 +181,12 @@ internal sealed partial class VideoDiffusionGenerator : IVideoGenerator
     {
         ArgumentNullException.ThrowIfNull(request);
         ObjectDisposedException.ThrowIf(_disposed, this);
-        if (_conditionChannels > 0 && request.Image is null)
+        if (RequiresImage && request.Image is null)
         {
             throw new ArgumentException($"{_model.Definition.Name} generates from a start image; set VideoGenerationRequest.Image.", nameof(request));
         }
 
-        if (request.Image is not null && !_firstFrameConditioning && _conditionChannels == 0)
+        if (request.Image is not null && !_firstFrameConditioning && !RequiresImage)
         {
             throw new NotSupportedException($"{_model.Definition.Name} generates from text only; it does not take a start image.");
         }
@@ -193,16 +202,21 @@ internal sealed partial class VideoDiffusionGenerator : IVideoGenerator
         }
 
         var run = Plan(options ?? VideoGenerationOptions.Default);
+        // The latent video the denoiser runs on: with temporal patches its leading padding frames come first.
+        var denoise = DenoiseRun(run);
+        int padding = denoise.LatentFrames - run.LatentFrames;
         yield return new VideoGenerationUpdate(VideoGenerationPhase.Conditioning, 0, 1);
         string? negative = request.NegativePrompt ?? _defaultNegative;
         var conditioning = await Task.Run(() => Conditioning(request.Prompt, negative, run.Guided, cancellationToken), cancellationToken).ConfigureAwait(false);
         var firstFrame = request.Image is null || !_firstFrameConditioning ? null : await Task.Run(() => EncodeImage(request.Image, run, cancellationToken), cancellationToken).ConfigureAwait(false);
-        var condition = _conditionChannels > 0 ? await Task.Run(() => ConditionVideo(request.Image!, request.LastImage, run, cancellationToken), cancellationToken).ConfigureAwait(false) : null;
+        var condition = _conditionChannels > 0 ? await Task.Run(() => ConditionVideo(request.Image!, request.LastImage, denoise, cancellationToken), cancellationToken).ConfigureAwait(false)
+            : _imageLatentConcat ? await Task.Run(() => ImageLatentCondition(request.Image!, denoise, cancellationToken), cancellationToken).ConfigureAwait(false)
+            : null;
         var imageContext = _imageEncoder ? await Task.Run(() => EncodeImageStates(request.Image!, request.LastImage, cancellationToken), cancellationToken).ConfigureAwait(false) : null;
         yield return new VideoGenerationUpdate(VideoGenerationPhase.Conditioning, 1, 1);
 
-        var sampler = Samplers.Create(run.Sampler, _schedule, run.Steps, TokenCount(run));
-        var latents = !run.InitialNoise.IsEmpty ? run.InitialNoise.Span[..run.LatentSize].ToArray() : LatentNoise.Draw(run.Seed, 0, run.LatentSize);
+        var sampler = Samplers.Create(run.Sampler, _schedule, run.Steps, TokenCount(denoise));
+        var latents = !run.InitialNoise.IsEmpty ? run.InitialNoise.Span[..denoise.LatentSize].ToArray() : LatentNoise.Draw(run.Seed, 0, denoise.LatentSize);
         for (int i = 0; i < latents.Length; i++)
         {
             latents[i] *= sampler.InitialNoiseScale;
@@ -214,17 +228,22 @@ internal sealed partial class VideoDiffusionGenerator : IVideoGenerator
         {
             cancellationToken.ThrowIfCancellationRequested();
             int step = index;
-            var prediction = await Task.Run(() => Denoise(run, conditioning, sampler, step, latents, firstFrame, condition, imageContext, cancellationToken), cancellationToken).ConfigureAwait(false);
+            var prediction = await Task.Run(() => Denoise(denoise, conditioning, sampler, step, latents, firstFrame, condition, imageContext, cancellationToken), cancellationToken).ConfigureAwait(false);
             long noiseStream = noiseStreams++;
             sampler.Step(index, prediction, latents, () => LatentNoise.Draw(run.Seed, noiseStream, latents.Length));
             bool preview = run.PreviewInterval > 0 && _rgbFactors.Length > 0 && (index + 1) % run.PreviewInterval == 0;
             yield return new VideoGenerationUpdate(VideoGenerationPhase.Denoising, index + 1, evaluations,
-                Preview: preview ? Preview(sampler.PredictedOriginal ?? latents, run, firstFrame) : null);
+                Preview: preview ? Preview(sampler.PredictedOriginal ?? latents, denoise, firstFrame) : null);
         }
 
         if (firstFrame is not null)
         {
-            ReplaceFirstFrame(latents, firstFrame, run);
+            ReplaceFirstFrame(latents, firstFrame, denoise);
+        }
+
+        if (padding > 0)
+        {
+            latents = LatentFrames(latents, padding, run.LatentFrames, denoise);
         }
 
         if (_holdOneStage)
@@ -324,13 +343,18 @@ internal sealed partial class VideoDiffusionGenerator : IVideoGenerator
                     [VideoDiffusionGraphs.Width] = width,
                 },
         };
-        if (!run.InitialNoise.IsEmpty && run.InitialNoise.Length < run.LatentSize)
+        int noiseSize = DenoiseRun(run).LatentSize;
+        if (!run.InitialNoise.IsEmpty && run.InitialNoise.Length < noiseSize)
         {
-            throw new ArgumentException($"InitialNoise has {run.InitialNoise.Length} values; the latent video needs {run.LatentSize}.", nameof(options));
+            throw new ArgumentException($"InitialNoise has {run.InitialNoise.Length} values; the latent video needs {noiseSize}.", nameof(options));
         }
 
         return run;
     }
+
+    /// <summary>The run's latent video as the denoiser sees it: the latent frames rounded up to whole temporal patches.</summary>
+    private VideoRun DenoiseRun(VideoRun run)
+        => _temporalPatch == 1 ? run : run with { LatentFrames = (run.LatentFrames + _temporalPatch - 1) / _temporalPatch * _temporalPatch };
 
     private int TokenCount(VideoRun run) => run.LatentFrames * (run.LatentHeight / _patchSize) * (run.LatentWidth / _patchSize);
 
@@ -826,6 +850,18 @@ internal sealed partial class VideoDiffusionGenerator : IVideoGenerator
             Release(CompiledKey(VideoDiffusionGraphs.VaeEncodeNext, run.Dimensions));
         }
 
+        return condition;
+    }
+
+    /// <summary>
+    /// The latent-concatenation conditioning [C, T, h, w] of CogVideoX I2V: the normalized latents of the start image as latent frame 0,
+    /// zeros after it (diffusers' <c>prepare_latents</c>; the encoder's posterior mean, where diffusers samples the posterior).
+    /// </summary>
+    private float[] ImageLatentCondition(ImageInput image, VideoRun run, CancellationToken cancellationToken)
+    {
+        var first = EncodeImage(image, run, cancellationToken);
+        var condition = new float[run.LatentSize];
+        ReplaceFirstFrame(condition, first, run);
         return condition;
     }
 

@@ -14,12 +14,17 @@ namespace Sharplight.Architectures;
 /// norm is a spatial norm: a group norm whose statistics span the chunk's frames, scaled and shifted per pixel by 1×1×1 convolutions of
 /// the chunk's latents (computed at latent resolution and upsampled by nearest neighbours, as the convolutions commute with it).
 /// Upsamplers double the size (and, in the first two levels, the frames: all of an even chunk, all but the first of an odd one) before a
-/// 3×3 convolution. The output frames are clamped and scaled to [0, 1].
+/// 3×3 convolution. The output frames are clamped and scaled to [0, 1]. For image-to-video it also builds the encoder of one image
+/// (<see cref="VideoDiffusionGraphs.VaeEncode"/>): on a single frame every causal convolution sees that frame in all its time taps, so the
+/// encoder is a 2-D network over the summed kernels (plain group norms, bottom / right padded stride-2 downsampling, the time
+/// compression a no-op on one frame), returning the posterior mean in model space.
 /// </summary>
 /// <remarks>
 /// Canonical weights (diffusers names under <c>vae.</c>): causal convolutions <c>decoder.{name}.conv.weight</c> [O, kt·C, kh, kw] (time
 /// taps folded into the input channels) and bias; spatial norms <c>{name}.norm_layer.weight|bias</c>, <c>{name}.conv_y.conv.*</c>,
-/// <c>{name}.conv_b.conv.*</c>; 1×1×1 shortcuts <c>conv_shortcut.weight</c>; upsamplers <c>upsamplers.0.conv.*</c> (2-D).
+/// <c>{name}.conv_b.conv.*</c>; 1×1×1 shortcuts <c>conv_shortcut.weight</c>; upsamplers <c>upsamplers.0.conv.*</c> (2-D). Encoder:
+/// <c>encoder.{name}.conv.weight</c> [O, C, kh, kw] (the time taps summed), group norms <c>norm1|norm2|norm_out</c>,
+/// <c>down_blocks.{i}.downsamplers.0.conv</c>, shortcuts <c>conv_shortcut.weight</c> [O, C, 1, 1].
 /// </remarks>
 internal sealed class CogVideoXVaeGraphBuilder
 {
@@ -34,11 +39,75 @@ internal sealed class CogVideoXVaeGraphBuilder
     private readonly bool _first;
     private Value _latents = null!;
 
-    private CogVideoXVaeGraphBuilder(Func<string, WeightInfo?> weights, int groups, bool first)
+    private CogVideoXVaeGraphBuilder(Func<string, WeightInfo?> weights, int groups, bool first, string? graph = null)
     {
-        _b = new GraphBuilder(first ? VideoDiffusionGraphs.VaeDecodeFirst : VideoDiffusionGraphs.VaeDecodeNext, weights);
+        _b = new GraphBuilder(graph ?? (first ? VideoDiffusionGraphs.VaeDecodeFirst : VideoDiffusionGraphs.VaeDecodeNext), weights);
         _groups = groups;
         _first = first;
+    }
+
+    /// <summary>Builds the encoder graph of one image ([3, H, W] in [0, 1] → the first latent frame [C, h, w] in model space).</summary>
+    /// <param name="weights">Canonical weight lookup.</param>
+    /// <param name="latentChannels">Latent channels.</param>
+    /// <param name="scalingFactor">The latent scaling factor.</param>
+    /// <param name="invertScale">Divide the mean by the scaling factor instead of multiplying (CogVideoX 1.5's start images).</param>
+    /// <param name="groups">Group-norm groups.</param>
+    /// <param name="height">Image height.</param>
+    /// <param name="width">Image width.</param>
+    public static ComputeGraph BuildEncoder(Func<string, WeightInfo?> weights, int latentChannels, float scalingFactor, bool invertScale, int groups,
+        long height, long width)
+        => new CogVideoXVaeGraphBuilder(weights, groups, first: true, VideoDiffusionGraphs.VaeEncode).Encoder(latentChannels, invertScale ? 1f / scalingFactor : scalingFactor, height, width);
+
+    private ComputeGraph Encoder(int channels, float scale, long height, long width)
+    {
+        const string e = "vae.encoder.";
+        var image = _b.Input(VideoDiffusionGraphs.Image, InputRole.Other, DataType.F32, new Shape(3, height, width));
+        var x = DiffusionBlocks.Conv(_b, _b.Reshape(_b.Scale(image, 2f, -1f), 1, 3, height, width), e + "conv_in.conv");
+        for (int i = 0; _b.HasWeight($"{e}down_blocks.{i}.resnets.0.conv1.conv.weight"); i++)
+        {
+            using var _ = _b.Group($"down.{i}");
+            for (int r = 0; _b.HasWeight($"{e}down_blocks.{i}.resnets.{r}.conv1.conv.weight"); r++)
+            {
+                x = EncoderResidualBlock(x, $"{e}down_blocks.{i}.resnets.{r}");
+            }
+
+            if (_b.HasWeight($"{e}down_blocks.{i}.downsamplers.0.conv.weight"))
+            {
+                x = DiffusionBlocks.Conv(_b, x, $"{e}down_blocks.{i}.downsamplers.0.conv", stride: 2, pads: [0, 0, 1, 1]);
+            }
+        }
+
+        using (_b.Group("mid"))
+        {
+            for (int r = 0; _b.HasWeight($"{e}mid_block.resnets.{r}.conv1.conv.weight"); r++)
+            {
+                x = EncoderResidualBlock(x, $"{e}mid_block.resnets.{r}");
+            }
+        }
+
+        x = DiffusionBlocks.Conv(_b, _b.Silu(DiffusionBlocks.GroupNorm(_b, x, e + "norm_out", _groups, Eps)), e + "conv_out.conv");
+        long h = x.Shape[2].Fixed;
+        long w = x.Shape[3].Fixed;
+        var mean = _b.Slice(x, 1, 0, channels);
+        _b.Output(VideoDiffusionGraphs.Latent, _b.Reshape(_b.Scale(_b.Contiguous(mean), scale), channels, h, w));
+        return _b.Build();
+    }
+
+    private Value EncoderResidualBlock(Value x, string prefix)
+    {
+        var h = DiffusionBlocks.Conv(_b, _b.Silu(DiffusionBlocks.GroupNorm(_b, x, prefix + ".norm1", _groups, Eps)), prefix + ".conv1.conv");
+        h = DiffusionBlocks.Conv(_b, _b.Silu(DiffusionBlocks.GroupNorm(_b, h, prefix + ".norm2", _groups, Eps)), prefix + ".conv2.conv");
+        Value shortcut = x;
+        if (_b.HasWeight(prefix + ".conv_shortcut.conv.weight"))
+        {
+            shortcut = DiffusionBlocks.Conv(_b, x, prefix + ".conv_shortcut.conv");
+        }
+        else if (_b.HasWeight(prefix + ".conv_shortcut.weight"))
+        {
+            shortcut = DiffusionBlocks.Conv(_b, x, prefix + ".conv_shortcut");
+        }
+
+        return _b.Add(h, shortcut);
     }
 
     /// <summary>Latent frames per decoded chunk after the first.</summary>

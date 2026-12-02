@@ -158,6 +158,10 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   `tools/make-cogvideox-references.py` (f32 on CUDA; ~35 GB host RAM for the 5B, so nothing big beside it). fedora-blackwell has CogVideoX-2b / -5b
   and their references in `~/models/video`. Graphs with branches that depend only on an input (the VAE's latent-derived norm maps) need
   `GraphBuilder.After` to keep the scheduler from computing them all up front (100 GB → 26 GB activations there).
+  I2V / 1.5 (#765): `--variant 5b-i2v|1.5|1.5-i2v` (artifact `models/cogvideox-tiny-i2v-15-issue-765.tar.gz`; `--tokenizer` = any copy of the
+  spiece.model folder, e.g. the tiny 2b's). The references replace diffusers' posterior sampling of the start image by its mean (the engine's
+  choice); `make-cogvideox-references.py --device cpu` dry-runs on tiny folders. Vulkan on the Mac mini: build the test project with
+  `-p:SharplightBundleMoltenVK=true` (the VAE decode graph check is flaky there, #827).
 - Pocket TTS (#16, docs/model-support.md 12.4): `kyutai/pocket-tts-without-voice-cloning` (public; the gated `kyutai/pocket-tts` 403s for our token) in
   `~/models/tts/pocket-tts` on 68a2a82ba96a, references `tools/make_pocket_tts_reference.py` (TextToSpeech.Tests; venv `~/venvs/pockettts`: pocket-tts 4.0.1 + torch CPU,
   run with `HF_HUB_DISABLE_IMPLICIT_TOKEN=1`), artifact `models/pocket-tts-ref-issue-16.tar.gz` (into `~/models/tts`). Voices are KV caches written into the step graph's

@@ -6,6 +6,12 @@ Breaking changes per version (old → new, renamed packages, changed defaults) a
 
 ## 0.6 (in development)
 
+CogVideoX image-to-video and CogVideoX 1.5 (#765, docs/model-support.md section 18): THUDM/CogVideoX-5b-I2V, CogVideoX1.5-5B and
+  CogVideoX1.5-5B-I2V diffusers folders load as `cogvideox` models (I2V ones require `VideoGenerationRequest.Image`). New video config keys
+  `VideoConfigKeys.ImageLatentConcat` (the start image's VAE latents appended as channels) and `VideoConfigKeys.TemporalPatchSize` (latent
+  frames rounded up to whole temporal patches, the leading extra frames dropped before decoding); `VideoGenerationOptions.InitialNoise`
+  of a 1.5 model holds the rounded-up frame count.
+
 C API, restart required after a device loss (#757, docs/c-api.md "Device loss"): `sharplight_engine_restart_required` →
   `sharplight_restart_required` (`restart_required`, `device_id`, `reason`) tells a host after `SHARPLIGHT_ERROR_DEVICE_LOST` whether to load
   the model again or restart the process (`ModelHost.RestartRequired`, #744). Additive: the status enum and ABI 1 are unchanged.

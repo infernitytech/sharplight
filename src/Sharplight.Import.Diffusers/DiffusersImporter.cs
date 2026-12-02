@@ -137,7 +137,7 @@ public sealed class DiffusersImporter : IModelImporter
         return pipelineClass switch
         {
             "StableDiffusionPipeline" or "StableDiffusionImg2ImgPipeline" or "StableDiffusionInpaintPipeline" or "StableDiffusionXLPipeline"
-                or "StableDiffusionXLImg2ImgPipeline" or "StableDiffusionXLInpaintPipeline" or "FluxPipeline" or "WanPipeline" or "WanImageToVideoPipeline" or "LTXPipeline" or "HunyuanVideoPipeline" or "CogVideoXPipeline"
+                or "StableDiffusionXLImg2ImgPipeline" or "StableDiffusionXLInpaintPipeline" or "FluxPipeline" or "WanPipeline" or "WanImageToVideoPipeline" or "LTXPipeline" or "HunyuanVideoPipeline" or "CogVideoXPipeline" or "CogVideoXImageToVideoPipeline"
                 or "StableDiffusion3Pipeline" or "StableDiffusion3Img2ImgPipeline" or "StableDiffusion3InpaintPipeline" or "ChromaPipeline"
                 or "ChromaImg2ImgPipeline" or "ZImagePipeline" or "ZImageImg2ImgPipeline" or "QwenImagePipeline" or "QwenImageImg2ImgPipeline" or "QwenImage21Pipeline" or "Flux2KleinPipeline" or "Flux2Pipeline" or "FluxKontextPipeline"
                 or "Krea2Pipeline" or "StableAudioPipeline"

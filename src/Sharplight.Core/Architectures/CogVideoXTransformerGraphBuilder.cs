@@ -12,10 +12,15 @@ namespace Sharplight.Architectures;
 /// text and the video tokens with separate shift / scale / gate from the timestep embedding), with per-head LayerNorm on queries and keys,
 /// a GELU-tanh feed-forward, and either sinusoidal 3-D positions added to the video tokens (CogVideoX-2B) or a 3-D RoPE on the video
 /// tokens' queries and keys (5B); the output is an adaptive LayerNorm and the unpatchifying projection (the v-prediction).
+/// CogVideoX-5b-I2V adds a learned position table over the joint sequence (at its sample size and frame count; the sinusoidal table at
+/// other frame counts, as diffusers); CogVideoX 1.5 takes patches of 2 latent frames × 2 × 2 through a Linear (frames padded by the
+/// caller to whole patches), positions its RoPE on the integer grid without a crop and (I2V) adds the offset embedding of ofs = 2 to the
+/// time embedding.
 /// </summary>
 /// <remarks>
 /// Canonical weights (diffusers' <c>CogVideoXTransformer3DModel</c> names under <c>transformer.</c>): <c>patch_embed.proj</c> (2-D
-/// convolution), <c>patch_embed.text_proj</c>, <c>time_embedding.linear_1|linear_2</c>; per block <c>transformer_blocks.{i}.</c>
+/// convolution, or a Linear over (C, pt, p, p) with temporal patches), <c>patch_embed.text_proj</c>, <c>patch_embed.pos_embedding</c> (learned
+/// positions), <c>time_embedding.linear_1|linear_2</c>, <c>ofs_embedding.linear_1|linear_2</c>; per block <c>transformer_blocks.{i}.</c>
 /// <c>norm1|norm2.linear</c> [6D] and <c>.norm</c> (LayerNorm), <c>attn1.to_q|to_k|to_v|to_out.0</c>, <c>attn1.norm_q|norm_k</c> (LayerNorm
 /// over the head), <c>ff.net.0.proj</c>, <c>ff.net.2</c>; <c>norm_final</c>, <c>norm_out.linear|norm</c>, <c>proj_out</c>.
 /// </remarks>
@@ -27,6 +32,7 @@ internal sealed class CogVideoXTransformerGraphBuilder
     private readonly GraphBuilder _b;
     private readonly CogVideoXHyperParameters _hp;
     private readonly long _frames;
+    private readonly long _tokenFrames;
     private readonly long _rows;
     private readonly long _columns;
     private readonly int _textRows;
@@ -39,16 +45,17 @@ internal sealed class CogVideoXTransformerGraphBuilder
         _b = new GraphBuilder(VideoDiffusionGraphs.Denoise, weights);
         _hp = hp;
         _frames = frames;
+        _tokenFrames = frames / hp.TemporalPatchSize;
         _rows = latentHeight / hp.PatchSize;
         _columns = latentWidth / hp.PatchSize;
         _textRows = textRows;
-        _tokens = (int)(frames * _rows * _columns);
+        _tokens = (int)(_tokenFrames * _rows * _columns);
     }
 
     /// <summary>Builds the graph.</summary>
     /// <param name="weights">Canonical weight lookup.</param>
     /// <param name="hp">The transformer hyper-parameters.</param>
-    /// <param name="latentFrames">Latent frames.</param>
+    /// <param name="latentFrames">Latent frames of the denoiser (a multiple of the temporal patch size).</param>
     /// <param name="latentHeight">Latent height (a multiple of the patch size).</param>
     /// <param name="latentWidth">Latent width (a multiple of the patch size).</param>
     /// <param name="textRows">Tokens of the text conditioning.</param>
@@ -59,6 +66,7 @@ internal sealed class CogVideoXTransformerGraphBuilder
     {
         int d = _hp.HiddenSize;
         int c = _hp.LatentChannels;
+        int outChannels = _hp.OutChannels;
         int p = _hp.PatchSize;
         long latentHeight = _rows * p;
         long latentWidth = _columns * p;
@@ -71,24 +79,47 @@ internal sealed class CogVideoXTransformerGraphBuilder
         Value video;
         using (_b.Group("conditioning"))
         {
-            embedded = Linear(_b.Silu(Linear(Sinusoids(timestep, d), P + "time_embedding.linear_1")), P + "time_embedding.linear_2");
+            embedded = Linear(_b.Silu(Linear(Sinusoids(timestep, d, "time_frequencies"), P + "time_embedding.linear_1")), P + "time_embedding.linear_2");
+            if (_hp.OffsetDim > 0)
+            {
+                // The pipelines' fixed ofs of 2 (CogVideoX1.5-5B-I2V).
+                var ofs = _b.Constant("ofs", DataType.F32, new Shape(1), BitConverter.GetBytes(2f));
+                var offset = Linear(_b.Silu(Linear(Sinusoids(ofs, _hp.OffsetDim, "ofs_frequencies"), P + "ofs_embedding.linear_1")), P + "ofs_embedding.linear_2");
+                embedded = _b.Add(embedded, offset);
+            }
+
             text = Linear(context, P + "patch_embed.text_proj");
         }
 
         using (_b.Group("input"))
         {
-            // Each frame through the 2×2 stride-2 convolution, tokens ordered (frame, row, column).
-            var frames = _b.Contiguous(_b.Permute(latent, 1, 0, 2, 3));
-            var attributes = Attributes.From(("strides", new[] { (long)p, p }), ("pads", new[] { 0L, 0L, 0L, 0L }));
-            var bias = _b.TryWeight(P + "patch_embed.proj.bias");
-            var weight = _b.Weight(P + "patch_embed.proj.weight");
-            var patches = _b.Emit1("Conv", bias is null ? [frames, weight] : [frames, weight, bias], attributes);
-            video = _b.Reshape(_b.Contiguous(_b.Permute(_b.Reshape(patches, _frames, d, _rows * _columns), 0, 2, 1)), _tokens, d);
+            if (_hp.TemporalPatchSize == 1)
+            {
+                // Each frame through the 2×2 stride-2 convolution, tokens ordered (frame, row, column).
+                var frames = _b.Contiguous(_b.Permute(latent, 1, 0, 2, 3));
+                var attributes = Attributes.From(("strides", new[] { (long)p, p }), ("pads", new[] { 0L, 0L, 0L, 0L }));
+                var bias = _b.TryWeight(P + "patch_embed.proj.bias");
+                var weight = _b.Weight(P + "patch_embed.proj.weight");
+                var patches = _b.Emit1("Conv", bias is null ? [frames, weight] : [frames, weight, bias], attributes);
+                video = _b.Reshape(_b.Contiguous(_b.Permute(_b.Reshape(patches, _frames, d, _rows * _columns), 0, 2, 1)), _tokens, d);
+            }
+            else
+            {
+                video = Linear(TemporalPatches(latent, c), P + "patch_embed.proj");
+            }
+
             if (_hp.Rotary)
             {
                 DeclareRope();
             }
-            else
+
+            if (_hp.LearnedPositions && LearnedTableApplies())
+            {
+                var table = _b.Reshape(_b.Weight(P + "patch_embed.pos_embedding"), _hp.MaxTextLength + _tokens, d);
+                text = _b.Add(text, _b.Slice(table, 0, 0, _textRows));
+                video = _b.Add(video, _b.Slice(table, 0, _hp.MaxTextLength, _tokens));
+            }
+            else if (!_hp.Rotary || _hp.LearnedPositions)
             {
                 video = _b.Add(video, SinusoidalPositions());
             }
@@ -109,10 +140,23 @@ internal sealed class CogVideoXTransformerGraphBuilder
             var scale = _b.Slice(modulation, 1, d, d);
             var modulated = _b.Add(_b.Mul(LayerNorm(normed, P + "norm_out.norm"), _b.Scale(scale, 1f, 1f)), shift);
             var projected = Linear(modulated, P + "proj_out");
-            // [T, h/p, w/p, C, p, p] → [C, T, h/p, p, w/p, p].
-            var split = _b.Reshape(projected, _frames, _rows, _columns, c, p, p);
-            var ordered = _b.Contiguous(_b.Permute(split, 3, 0, 1, 4, 2, 5));
-            _b.Output(VideoDiffusionGraphs.Prediction, _b.Reshape(ordered, c, _frames, latentHeight, latentWidth));
+            Value ordered;
+            if (_hp.TemporalPatchSize == 1)
+            {
+                // [T, h/p, w/p, C, p, p] → [C, T, h/p, p, w/p, p].
+                var split = _b.Reshape(projected, _frames, _rows, _columns, outChannels, p, p);
+                ordered = _b.Contiguous(_b.Permute(split, 3, 0, 1, 4, 2, 5));
+            }
+            else
+            {
+                // [T/pt · h/p, w/p, C · pt · p, p] → [T/pt, h/p, C, pt, p, w] → [C, T/pt, pt, h/p, p, w].
+                int pt = _hp.TemporalPatchSize;
+                var columns = _b.Contiguous(_b.Permute(_b.Reshape(projected, _tokenFrames * _rows, _columns, (long)outChannels * pt * p, p), 0, 2, 1, 3));
+                var split = _b.Reshape(columns, _tokenFrames, _rows, outChannels, pt, p, latentWidth);
+                ordered = _b.Contiguous(_b.Permute(split, 2, 0, 3, 1, 4, 5));
+            }
+
+            _b.Output(VideoDiffusionGraphs.Prediction, _b.Reshape(ordered, outChannels, _frames, latentHeight, latentWidth));
         }
 
         return _b.Build();
@@ -137,6 +181,42 @@ internal sealed class CogVideoXTransformerGraphBuilder
         video = _b.Add(video, _b.Mul(_b.Slice(feedForward, 0, _textRows, _tokens), Part(second, 2)));
         text = _b.Add(text, _b.Mul(_b.Slice(feedForward, 0, 0, _textRows), Part(second, 5)));
         return (video, text);
+    }
+
+    /// <summary>
+    /// diffusers' temporal patch gathering of a latent [C, T, h, w] into token rows [T/pt · h/p · w/p, C · pt · p · p] (tokens ordered
+    /// (frame patch, row, column), features (channel, frame, patch row, patch column)), in two rank-6 / rank-4 transposes.
+    /// </summary>
+    private Value TemporalPatches(Value latent, int channels)
+    {
+        int pt = _hp.TemporalPatchSize;
+        int p = _hp.PatchSize;
+        long width = _columns * p;
+        // [C, T/pt, pt, h/p, p, w] → [T/pt, h/p, C, pt, p, w].
+        var split = _b.Reshape(latent, channels, _tokenFrames, pt, _rows, p, width);
+        var rows = _b.Contiguous(_b.Permute(split, 1, 3, 0, 2, 4, 5));
+        // [T/pt · h/p, C · pt · p, w/p, p] → [T/pt · h/p, w/p, C · pt · p, p].
+        var columns = _b.Reshape(rows, _tokenFrames * _rows, (long)channels * pt * p, _columns, p);
+        return _b.Reshape(_b.Contiguous(_b.Permute(columns, 0, 2, 1, 3)), _tokens, (long)channels * pt * p * p);
+    }
+
+    /// <summary>
+    /// Whether the learned table applies: at the sample frame count (other counts take the sinusoidal table, as diffusers recomputes it);
+    /// other sizes fail, as diffusers refuses them.
+    /// </summary>
+    private bool LearnedTableApplies()
+    {
+        if (_rows * _hp.PatchSize != _hp.SampleHeight || _columns * _hp.PatchSize != _hp.SampleWidth)
+        {
+            throw new ArgumentException($"This CogVideoX transformer has learned positions for {_hp.SampleWidth * 8}x{_hp.SampleHeight * 8} videos only.");
+        }
+
+        if (_textRows != _hp.MaxTextLength)
+        {
+            throw new ArgumentException($"This CogVideoX transformer's learned positions take {_hp.MaxTextLength} text rows, not {_textRows}.");
+        }
+
+        return _tokenFrames == (_hp.SampleFrames - 1) / _hp.TemporalCompression + 1;
     }
 
     /// <summary>Full self-attention over [text; video] rows with per-head LayerNorm on q / k and the RoPE on the video rows (5B).</summary>
@@ -188,7 +268,8 @@ internal sealed class CogVideoXTransformerGraphBuilder
     /// <summary>
     /// The 3-D RoPE tables cos / sin [tokens, 1, D_head/2, 1] of diffusers' <c>get_3d_rotary_pos_embed</c>: per head the pairs of the frame
     /// axis (D/4 wide), the row axis and the column axis (3D/8 each), frequencies θ^(−2i/dim) per axis, positions on the linspace grid of the
-    /// size's crop of the base grid (frames 0 … T − 1).
+    /// size's crop of the base grid (frames 0 … T − 1); with temporal patches (CogVideoX 1.5, diffusers' grid type "slice") the integer
+    /// positions 0 … n − 1 of each axis.
     /// </summary>
     private void DeclareRope()
     {
@@ -197,10 +278,22 @@ internal sealed class CogVideoXTransformerGraphBuilder
         int dimH = dim / 8 * 3;
         int dimW = dim / 8 * 3;
         int pairs = dim / 2;
-        var (start, stop) = CropRegion(_rows, _columns, _hp.SampleWidth / _hp.PatchSize, _hp.SampleHeight / _hp.PatchSize);
-        var gridH = Linspace(start.Top, stop.Bottom * (_rows - 1) / (double)_rows, (int)_rows);
-        var gridW = Linspace(start.Left, stop.Right * (_columns - 1) / (double)_columns, (int)_columns);
-        var gridT = Linspace(0, _frames * (_frames - 1) / (double)_frames, (int)_frames);
+        float[] gridH;
+        float[] gridW;
+        float[] gridT;
+        if (_hp.TemporalPatchSize > 1)
+        {
+            gridH = [.. Enumerable.Range(0, (int)_rows).Select(i => (float)i)];
+            gridW = [.. Enumerable.Range(0, (int)_columns).Select(i => (float)i)];
+            gridT = [.. Enumerable.Range(0, (int)_tokenFrames).Select(i => (float)i)];
+        }
+        else
+        {
+            var (start, stop) = CropRegion(_rows, _columns, _hp.SampleWidth / _hp.PatchSize, _hp.SampleHeight / _hp.PatchSize);
+            gridH = Linspace(start.Top, stop.Bottom * (_rows - 1) / (double)_rows, (int)_rows);
+            gridW = Linspace(start.Left, stop.Right * (_columns - 1) / (double)_columns, (int)_columns);
+            gridT = Linspace(0, _frames * (_frames - 1) / (double)_frames, (int)_frames);
+        }
         static float[] Frequencies(int axisDim)
         {
             var f = new float[axisDim / 2];
@@ -343,8 +436,8 @@ internal sealed class CogVideoXTransformerGraphBuilder
 
     private Value Linear(Value x, string module) => _b.Linear(x, module + ".weight", _b.HasWeight(module + ".bias") ? module + ".bias" : null);
 
-    /// <summary>diffusers' <c>Timesteps(D, flip_sin_to_cos=True, 0)</c>: [1, D], cosines first.</summary>
-    private Value Sinusoids(Value timesteps, int channels)
+    /// <summary>diffusers' <c>Timesteps(D, flip_sin_to_cos=True, 0)</c>: [1, D], cosines first (frequency table constant <paramref name="name"/>).</summary>
+    private Value Sinusoids(Value timesteps, int channels, string name)
     {
         int half = channels / 2;
         var frequencies = new float[half];
@@ -353,7 +446,7 @@ internal sealed class CogVideoXTransformerGraphBuilder
             frequencies[i] = MathF.Exp(-MathF.Log(10000) * i / half);
         }
 
-        var table = _b.Constant("time_frequencies", DataType.F32, new Shape(1, half), MemoryMarshal.AsBytes(frequencies.AsSpan()).ToArray());
+        var table = _b.Constant(name, DataType.F32, new Shape(1, half), MemoryMarshal.AsBytes(frequencies.AsSpan()).ToArray());
         var arguments = _b.Mul(_b.Reshape(timesteps, 1, 1), table);
         return _b.Concat(1, _b.Unary("Cos", arguments), _b.Unary("Sin", arguments));
     }

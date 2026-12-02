@@ -29,7 +29,7 @@ public sealed class PipelineSupportTests
     [InlineData("Krea2Pipeline", "transformer,vae", true)]
     [InlineData("LTXPipeline", "transformer,vae,text_encoder", true)]
     [InlineData("CogVideoXPipeline", "transformer,vae,text_encoder", true)]
-    [InlineData("CogVideoXImageToVideoPipeline", "transformer,vae", false)]
+    [InlineData("CogVideoXImageToVideoPipeline", "transformer,vae", true)]
     [InlineData("MochiPipeline", "transformer,vae", false)]
     public void ClassifiesPipelines(string pipelineClass, string components, bool supported)
     {
