@@ -582,6 +582,12 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   `GgufImporter.FindCompanions` in `audio/` or as `*audio*.gguf` beside the text GGUF); `DecoderAdapter` merges its keys / filter bank / `audio.*` weights and adds the
   `audio_encode` graph, `LlmModel.CreateAudioPrompts` → `AudioPrompts` (an `IMediaEncoder`), `ChatPart.FromAudio` / OpenAI `input_audio`. openbmb's `chat(do_sample=False)` is
   3-beam search with repetition penalty 1.2: greedy references need `num_beams=1, repetition_penalty=1.0` (`minicpmo_audio_chat_reference.py`).
+  MiniCPM-o 4.5 token2wav (#781, model-support section 12.5): `MiniCpmoToken2WavImporter` opens openbmb's `token2wav-gguf/` set as `minicpmo_token2wav`
+  (a decode-only `IAudioCodec`; the voices are prompt caches in `voices/<name>/*` attachments). Graph inputs with a symbolic axis must be time-major (only the
+  outermost dim may be symbolic), so the cache K / V are passed as [rows, heads, 128]. `RelativeAttention` needs as many queries as keys: queries go first,
+  padded with the cached keys, then a shifted distance table and a Gather of the first T rows. The Mac mini has the GGUFs and `assets/token2wav` in
+  `~/models/gguf/MiniCPM-o-4_5/`. References: `tests/Sharplight.TextToSpeech.Tests/tools/make_minicpmo_token2wav_reference.py` (`~/venvs/diffusers` + einops /
+  onnx / onnxruntime; the minicpmo-utils sdist src, with stepaudio2 imported without its `__init__`); artifact `refs/minicpmo45-token2wav-ref-issue-781.tar.gz`.
   `AudioTowerLayers` applies `p.Activation` to the encoder MLP: towers whose projector activation differs (MiniCPM-o: ReLU) pass `p with { Activation = "gelu" }`.
   Qwen2.5-Omni (#869, model-support section 7 "Qwen2.5-Omni thinker"): `Qwen25OmniHfMapping` (thinker only; talker / token2wav skipped) with the chat audio
   tower `whisper-chunked` (`ChunkedWhisperAudioEncoder`: 2-s chunks in 204-frame slots, ≤ 15 per pass). `audio.chat.marker` may be several special tokens,
