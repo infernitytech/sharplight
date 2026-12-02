@@ -114,6 +114,9 @@ namespace Sharplight.Shaders;
 /// instead of <c>fe</c>.</item>
 /// <item><c>SHARPLIGHT_ATTN_FM=0</c>: causal prompt rows on Metal (8x8 fragments) without <c>fm</c> (#656): <c>fa</c> where its tiles fit,
 /// else the per-(head, query) kernel. <c>SHARPLIGHT_ATTN_FM_CFG=bk,qreg</c>: its keys per tile and query fragments in registers.</item>
+/// <item><c>SHARPLIGHT_ATTN_FM_TM=0</c>: devices with Metal 4 tensor operations run <c>fm</c>'s products on simdgroup matrices instead of
+/// <c>matmul2d</c> (#854). <c>SHARPLIGHT_ATTN_FM_TM_CFG=queries,keys[,qdev]</c>: the tensor form's tile;
+/// <c>SHARPLIGHT_ATTN_FM_TM_PF=0</c>: its K / V tiles without register prefetch.</item>
 /// <item><c>SHARPLIGHT_MV_ROWS=n</c>: output rows per workgroup of the single-row split-K matvec (default 2 for single matrices
 /// with at least 1024 rows, else 1; 1 restores one row per workgroup). <c>SHARPLIGHT_MV_INVARIANT_ROWS=single[,dual]</c>: the same
 /// for the row-invariant 2-8-row buckets (SPIR-V default 8 for single matrices and 2 for dual pairs from 1024 rows, else the single-row count).</item>
@@ -896,6 +899,22 @@ internal static class DiagnosticSwitches
     /// lowering's choice (see <c>GraphLowerer.Frag8FlashKeys</c>).
     /// </summary>
     public static int[]? AttentionFrag8FlashConfig { get; } = Read("SHARPLIGHT_ATTN_FM_CFG")?.Split(',').Select(x => int.Parse(x, CultureInfo.InvariantCulture)).ToArray();
+
+    /// <summary>False (<c>SHARPLIGHT_ATTN_FM_TM=0</c>) when <c>fm</c> keeps its simdgroup-matrix products on devices with tensor operations (#854).</summary>
+    public static bool AttentionFrag8FlashTensorOps { get; } = Read("SHARPLIGHT_ATTN_FM_TM") != "0";
+
+    /// <summary>
+    /// Queries, keys per tile and device-memory queries of <c>fm</c>'s tensor form (<c>SHARPLIGHT_ATTN_FM_TM_CFG=bq,bk[,qdev]</c>, e.g. <c>32,16,1</c>);
+    /// default:
+    /// the lowering's choice (see <c>GraphLowerer.Frag8FlashTensorTile</c>).
+    /// </summary>
+    public static int[]? AttentionFrag8FlashTensorConfig { get; } = Read("SHARPLIGHT_ATTN_FM_TM_CFG")?.Split(',').Select(x => int.Parse(x, CultureInfo.InvariantCulture)).ToArray();
+
+    /// <summary>
+    /// False (<c>SHARPLIGHT_ATTN_FM_TM_PF=0</c>) when <c>fm</c>'s tensor form loads each K / V tile after the preceding tensor operation instead of
+    /// fetching it into registers before it (staged after it).
+    /// </summary>
+    public static bool AttentionFrag8FlashTensorPrefetch { get; } = Read("SHARPLIGHT_ATTN_FM_TM_PF") != "0";
 
     /// <summary>False keeps bidirectional attention on devices without the tensor-core flash kernels off the f32 encoder flash kernel (fes).</summary>
     public static bool AttentionSimtFlash { get; } = IsNotZero("SHARPLIGHT_ATTN_FES");

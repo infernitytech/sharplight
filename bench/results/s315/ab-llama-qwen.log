@@ -1,0 +1,20 @@
+== Llama-3.1-8B/Meta-Llama-3.1-8B-Instruct-Q4_K_M.gguf pp512
+TM=1 prefill median of 5: 690.4 ms = 741.6 tok/s
+TM=0 prefill median of 5: 695.0 ms = 736.7 tok/s
+TM=1 prefill median of 5: 690.2 ms = 741.8 tok/s
+TM=0 prefill median of 5: 696.1 ms = 735.5 tok/s
+== Llama-3.1-8B/Meta-Llama-3.1-8B-Instruct-Q4_K_M.gguf pp2048
+TM=1 prefill median of 5: 3063.8 ms = 668.4 tok/s
+TM=0 prefill median of 5: 3170.0 ms = 646.1 tok/s
+TM=1 prefill median of 5: 3087.9 ms = 663.2 tok/s
+TM=0 prefill median of 5: 3090.1 ms = 662.8 tok/s
+== Qwen3-0.6B/Qwen3-0.6B-Q8_0.gguf pp512
+TM=1 prefill median of 5: 59.7 ms = 8580.3 tok/s
+TM=0 prefill median of 5: 61.1 ms = 8379.4 tok/s
+TM=1 prefill median of 5: 59.5 ms = 8602.5 tok/s
+TM=0 prefill median of 5: 61.1 ms = 8385.3 tok/s
+== Qwen3-0.6B/Qwen3-0.6B-Q8_0.gguf pp2048
+TM=1 prefill median of 5: 306.7 ms = 6677.2 tok/s
+TM=0 prefill median of 5: 337.2 ms = 6074.0 tok/s
+TM=1 prefill median of 5: 307.5 ms = 6659.3 tok/s
+TM=0 prefill median of 5: 337.2 ms = 6073.1 tok/s

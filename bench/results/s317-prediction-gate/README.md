@@ -1,4 +1,4 @@
-# §315 (#583): gated next-layer expert prediction
+# §317 (#583): gated next-layer expert prediction
 
 - `run.sh <name> <cap> <cli dir> [args]`: drops the model's page cache, runs the CLI under a cgroup memory cap (`--gpu-mem 17.6`, experts on disk, prompt
   `~/scratch/i471/p.txt` = 2628 tokens, `NT` tokens), prints prompt / decode / the store's line / major faults.

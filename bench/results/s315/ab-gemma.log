@@ -1,0 +1,10 @@
+== gemma pp512
+TM=1 prefill median of 5: 987.9 ms = 518.3 tok/s
+TM=0 prefill median of 5: 1008.0 ms = 507.9 tok/s
+TM=1 prefill median of 5: 988.7 ms = 517.9 tok/s
+TM=0 prefill median of 5: 1008.1 ms = 507.9 tok/s
+== gemma pp2048
+TM=1 prefill median of 5: 4386.7 ms = 466.9 tok/s
+TM=0 prefill median of 5: 4591.3 ms = 446.1 tok/s
+TM=1 prefill median of 5: 4395.0 ms = 466.0 tok/s
+TM=0 prefill median of 5: 4499.2 ms = 455.2 tok/s
