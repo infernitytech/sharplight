@@ -28,6 +28,12 @@ public sealed record ChatOutputParserOptions
     public string ReasoningEnd { get; init; } = DefaultReasoningEnd;
 
     /// <summary>
+    /// While tools are offered, a tool-call start marker of <see cref="ToolCallFormats"/> also ends a reasoning block, and the call is parsed
+    /// (Gemma 4 may start a call inside its thought channel, #703). Take it from <see cref="ReasoningMarkers.EndsAtToolCall"/>.
+    /// </summary>
+    public bool ToolCallsEndReasoning { get; init; }
+
+    /// <summary>
     /// The output is OpenAI harmony (gpt-oss): analysis messages are reasoning, messages to <c>functions.*</c> are tool calls and
     /// the final message is content. Detect it with <see cref="ChatOutputParser.IsHarmonyTemplate"/>.
     /// </summary>
