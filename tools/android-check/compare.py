@@ -5,11 +5,35 @@
 
 With the same CPU tier (capability `isa`) the greedy ids must be equal and every ONNX output within 1e-4 of the largest value (in
 practice they are bit-identical: the same kernels run). With different tiers (an emulator that hides AVX-512, say) the ids are compared
-loosely (a divergence is a warning) and the ONNX outputs within 1e-2. Prints GitHub annotations (`::notice` / `::warning` /
+loosely (a divergence is a warning) and the ONNX outputs within 1e-2. The `libm` bit patterns (the platform math library's scalar
+results, #1014) are compared too: differences are a notice, and they are named in the error of differing greedy ids. Prints GitHub annotations (`::notice` / `::warning` /
 `::error`, title "android-check LABEL") and exits 1 on an error.
 """
 import json
 import sys
+
+
+def ordered(bits: int, double: bool) -> int:
+    """The bit pattern as an integer whose differences count ulps (negative values mirrored below zero)."""
+    width = 64 if double else 32
+    bits &= (1 << width) - 1
+    sign = 1 << (width - 1)
+    return -(bits & (sign - 1)) if bits & sign else bits
+
+
+def libm_differences(android: dict, desktop: dict) -> list[str]:
+    """One line per function whose results differ: how many of the inputs and by how many ulps at most."""
+    a_all, d_all = android.get("libm", {}), desktop.get("libm", {})
+    lines = []
+    for name, a in a_all.items():
+        d = d_all.get(name)
+        if d is None or len(a) != len(d):
+            continue
+        double = name.startswith("Math.")
+        diffs = [abs(ordered(x, double) - ordered(y, double)) for x, y in zip(a, d) if x != y]
+        if diffs:
+            lines.append(f"{name} {len(diffs)} of {len(a)} (max {max(diffs)} ulp)")
+    return lines
 
 
 def main() -> int:
@@ -32,6 +56,10 @@ def main() -> int:
     if not same_tier:
         warnings.append(f"CPU tiers differ (Android {a_isa}, desktop {d_isa}): loose comparison")
 
+    libm = libm_differences(android, desktop)
+    if "libm" in android and "libm" in desktop:
+        notes.append("libm differs: " + ", ".join(libm) if libm else f"libm equal ({len(android['libm'])} functions)")
+
     if "llm" in android or "llm" in desktop:
         if "llm" not in android or "llm" not in desktop:
             errors.append("only one run has the LLM result")
@@ -44,7 +72,8 @@ def main() -> int:
             else:
                 first = min(len(a["ids"]), len(d["ids"])) if first is None else first
                 message = (f"{a['model']}: greedy ids differ from step {first} (Android {a['ids'][first:first + 4]}, desktop "
-                           f"{d['ids'][first:first + 4]}): Android {a['text']!r}, desktop {d['text']!r}")
+                           f"{d['ids'][first:first + 4]}): Android {a['text']!r}, desktop {d['text']!r}"
+                           + (f" (libm differs: {', '.join(libm)})" if libm else ""))
                 (errors if same_tier else warnings).append(message)
 
     tolerance = 1e-4 if same_tier else 1e-2

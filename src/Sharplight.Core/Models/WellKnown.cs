@@ -396,4 +396,18 @@ public static class WellKnown
     public const string EntityWordSymbol = "W";
     /// <summary>Symbol of the candidate span count of <see cref="ExtractEntitiesGraph"/>.</summary>
     public const string EntitySpanSymbol = "N";
+    /// <summary>
+    /// Entity type embeddings of a GLiNER bi-encoder (<see cref="CanonicalKeys.GlinerLabelsPrefix"/>): the packed-sequence inputs of
+    /// <see cref="EmbedGraph"/> with one sequence per entity type (the label encoder's tokens, <c>[CLS] type [SEP]</c>), output
+    /// <see cref="EmbeddingsOutput"/> [<see cref="SequenceSymbol"/>, D]: the mean of each sequence's rows, projected to the span head's width and
+    /// through its prompt MLP — the type representations <see cref="ExtractEntitiesGraph"/> of a bi-encoder takes as
+    /// <see cref="EntityTypeEmbeddingsInput"/>. They depend on the type alone, so they can be computed once and cached.
+    /// </summary>
+    public const string EncodeEntityTypesGraph = "encode_entity_types";
+    /// <summary>
+    /// Name of the entity type input of a bi-encoder's <see cref="ExtractEntitiesGraph"/>: f32 [C, D], one row of
+    /// <see cref="EncodeEntityTypesGraph"/>'s output per type (C fixed by the graph; unused rows are ignored). Bi-encoders have no
+    /// <see cref="EntityTypeRowsInput"/>, and their sequence is the text alone (no entity type prompt).
+    /// </summary>
+    public const string EntityTypeEmbeddingsInput = "type_embeddings";
 }
