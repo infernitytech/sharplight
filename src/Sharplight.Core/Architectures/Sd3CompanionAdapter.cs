@@ -31,6 +31,9 @@ public sealed class Sd3CompanionAdapter : DiffusionCompanionAdapter
     protected override IReadOnlyDictionary<string, CompanionSlot> Slots => s_slots;
 
     /// <inheritdoc/>
+    protected override bool AcceptsControlNet => true;
+
+    /// <inheritdoc/>
     protected override ModelDefinition BuildMerged(ModelSource merged, AdapterOptions options)
         => new Sd3Adapter().Build(new ModelSourceSet { Primary = merged }, options);
 }

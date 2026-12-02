@@ -12,7 +12,11 @@ The NativeAOT job `aot` reports each step (model download and its SHA-256, the c
 validation diagnostics) as an "aot-step <name>" notice with its time or an error with the failure's lines (--aot, #685).
 android.yml's steps report the same way, and its comparisons with the desktop as "android-check <name>" (--workflow android.yml --aot, #708).
 
-usage: read_ci_results.py [--repo infernitytech/sharplight] [--runs 10] [--run RUN_ID] [--workflow macos.yml] [--tests | --velopack | --aot]
+studio.yml's PDFium check (packaging/smoke/studio-pdfium-check.sh) reports each --pdf-check line and the macOS bundle's codesign result as
+"PDFium (<rid>)" notices / warnings / errors, studio-published-smoke.yml its --pdf-check line as "Studio smoke (<rid>)" (--studio, #782);
+--studio also lists the jobs' untitled failures ("Process completed with exit code N").
+
+usage: read_ci_results.py [--repo infernitytech/sharplight] [--runs 10] [--run RUN_ID] [--workflow macos.yml] [--tests | --velopack | --aot | --studio]
 """
 
 import argparse
@@ -24,6 +28,7 @@ API = "https://api.github.com"
 BENCH_TITLES = ("cpu-vs-llama.cpp", "cpu-profile", "int-tile", "int-pack", "int-gemm-sweep", "int-dot", "attention", "silu", "aot-isa")
 TEST_TITLES = ("xunit-counts", "xunit-failures", "xunit-exit", "xunit-slow", "device-teardown", "kernel-cache", "vulkan-pipelines", "xunit-trace")
 VELOPACK_TITLES = ("velopack",)
+STUDIO_TITLES = ("PDFium", "Studio smoke")  # studio.yml / studio-published-smoke.yml (#782)
 AOT_TITLES = ("aot-step", "c-api ", "android-check")  # c-api.yml's own notices / warnings / errors per runtime (#754) and android.yml's comparisons (#708)
 
 
@@ -47,6 +52,8 @@ def notes_of_run(repo, run, titles):
             message = annotation.get("message") or ""
             if titles is TEST_TITLES and message.startswith(("Failed to save:", "Cache save failed", "Failed to restore:")):
                 notes.append((job["name"], "cache-warning", message))
+            elif titles is STUDIO_TITLES and annotation.get("annotation_level") == "failure" and not annotation.get("title"):
+                notes.append((job["name"], "failure", message))
             elif (annotation.get("title") or "").startswith(titles):
                 notes.append((job["name"], annotation["title"], annotation["message"]))
     return notes
@@ -61,12 +68,14 @@ def main():
     parser.add_argument("--tests", action="store_true", help="test counts and failed tests instead of the CPU benchmark")
     parser.add_argument("--velopack", action="store_true", help="the Studio job's Velopack packaging errors instead of the CPU benchmark")
     parser.add_argument("--aot", action="store_true", help="the NativeAOT job's step annotations (aot-step) instead of the CPU benchmark")
+    parser.add_argument("--studio", action="store_true", help="the Studio workflows' PDFium / smoke annotations (use --workflow studio.yml or studio-published-smoke.yml)")
     args = parser.parse_args()
     if args.run:
         runs = [get(f"/repos/{args.repo}/actions/runs/{args.run}")]
     else:
         runs = get(f"/repos/{args.repo}/actions/workflows/{args.workflow}/runs?branch=main&per_page={args.runs}")["workflow_runs"]
-    titles = TEST_TITLES if args.tests else VELOPACK_TITLES if args.velopack else AOT_TITLES if args.aot else BENCH_TITLES
+    titles = (TEST_TITLES if args.tests else VELOPACK_TITLES if args.velopack else AOT_TITLES if args.aot
+              else STUDIO_TITLES if args.studio else BENCH_TITLES)
     for run in runs:
         notes = notes_of_run(args.repo, run, titles)
         if not notes:

@@ -70,10 +70,11 @@ public static class DiffusionGraphs
     public const string TinyVaeRole = "tiny-vae";
 
     /// <summary>
-    /// The optional ControlNet-conditioned denoiser graph (component <see cref="ControlNetRole"/>; UNet and FLUX.1 models with a ControlNet): the
+    /// The optional ControlNet-conditioned denoiser graph (component <see cref="ControlNetRole"/>; UNet, FLUX.1 and SD3 models with a ControlNet): the
     /// inputs and output of <see cref="Denoise"/> plus <see cref="ControlScale"/> and either <see cref="ControlImage"/> (UNet and XLabs FLUX
-    /// ControlNets) or <see cref="ControlLatent"/> (other FLUX ControlNets; the component's config then has <see cref="ControlLatentConfigKey"/>
-    /// true), and <see cref="ControlMode"/> for union ControlNets. FLUX ControlNets (config <see cref="ControlNetsConfigKey"/>) take K control
+    /// ControlNets) or <see cref="ControlLatent"/> (other FLUX ControlNets and SD3 ControlNets; the component's config then has
+    /// <see cref="ControlLatentConfigKey"/> true), and <see cref="ControlMode"/> for union ControlNets. FLUX and SD3 ControlNets (config
+    /// <see cref="ControlNetsConfigKey"/>) take K control
     /// conditions per run instead of one per batch row: the control inputs' first dimension is K (dimension <see cref="Controls"/>).
     /// </summary>
     public const string DenoiseControl = "denoise_control";
@@ -85,7 +86,7 @@ public static class DiffusionGraphs
     public const string ControlImage = "control_image";
 
     /// <summary>
-    /// Input of <see cref="DenoiseControl"/> of FLUX ControlNets: the control image's model latents per batch row (the VAE encoder's output,
+    /// Input of <see cref="DenoiseControl"/> of FLUX and SD3 ControlNets: the control image's model latents per batch row (the VAE encoder's output,
     /// as <see cref="VaeEncode"/> gives it for the control image resized to the output size), f32 [N, C, h, w].
     /// </summary>
     public const string ControlLatent = "control_latent";

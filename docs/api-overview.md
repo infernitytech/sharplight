@@ -570,7 +570,7 @@ await foreach (var update in generator.GenerateStreamingAsync(request, options))
   SD 1.x / 2.x / XL, SD3, FLUX.1, Chroma and Z-Image; a tiny autoencoder for another latent space fails on load. Previews
   (`PreviewInterval`) then come from it at the full size, and `ImageGenerationOptions.TinyAutoencoder` decodes (and encodes) the request's
   images with it instead of the VAE; `ImageGenerationDefaults.TinyAutoencoder` tells front ends that it is there.
-- ControlNet (SD 1.x / 2.x / XL, FLUX.1): the auxiliary role `AuxiliaryRoles.ControlNet` (`controlnet`; diffusers' `ControlNetModel` folders or
+- ControlNet (SD 1.x / 2.x / XL, FLUX.1, SD3): the auxiliary role `AuxiliaryRoles.ControlNet` (`controlnet`; diffusers' `ControlNetModel` folders or
   the original `control_model.*` files) adds the `controlnet` component with the graph `DiffusionGraphs.DenoiseControl` (the UNet with
   the ControlNet's residuals, inputs `control_image` and `control_scale`). `ImageGenerationRequest.ControlImage` (an edge map, depth
   map, ...; resized to the output size, which defaults to its size) turns it on; `ControlScale` (default 1), `ControlStart` / `ControlEnd`
@@ -581,6 +581,8 @@ await foreach (var update in generator.GenerateStreamingAsync(request, options))
   Multi-ControlNet (FLUX.1, #721): more ControlNets by roles `controlnet:2`, `controlnet:3`, ... (`ImageGenerationDefaults.ControlNets`) and
   `ImageGenerationRequest.Controls` (a `ControlCondition` per ControlNet, each with its own `Scale` / `Mode`; with one ControlNet every
   condition runs it, e.g. a union ControlNet with a canny and a depth map), residuals summed.
+  SD3 / SD3.5 take SD3 ControlNets (diffusers' `SD3ControlNetModel`: InstantX's, Stability's SD3.5 Large canny / depth / blur; #784) the same
+  way as FLUX.1's latent ControlNets, multi-ControlNet included.
   Both add-ons are stored in a `.slm` like the model's own components.
 
 ```csharp
@@ -892,7 +894,12 @@ anyOf / oneOf, local `$ref`, array items; bounds and patterns are not enforced).
 `EngineOptions.Speculator` proposes draft tokens that the target model verifies in one multi-row forward pass; a draft token
 is kept while it equals what the target samples at that position. That is speculative rejection sampling for a point draft
 (accept with probability p(draft), else sample from p without the draft), so greedy output is token-identical and sampled
-output is distributed exactly as without speculation. Two speculators exist:
+output is distributed exactly as without speculation. Numerically, a speculative target decoder computes every step of up to
+k + 1 rows (k = draft tokens) with the arithmetic of single rows, so its verification rows reproduce plain decoding bit for bit.
+That includes a prompt chunk of 2 .. k + 1 rows: a prompt of that length, the last chunk of a longer one (516 tokens at
+`MaxBatchTokens` 512 with k = 3), or the uncached rest of a prompt after a prefix-cache hit. Plain decoding prefills such a
+chunk with the batched kernels, so from there on the logits differ in the last bits (516-token prompt, k = 3, CUDA: up to
+0.19-0.25 on Qwen3-0.6B Q8_0 / Q4_K_M, 0.095 on Qwen3.8-27B Q8_0, 0.002 on its FP8), and greedy text can leave plain decoding's at a near-tie (#536, #794). Two speculators exist:
 
 - `NgramSpeculator` drafts by prompt lookup (continuations of the last n-gram earlier in the context), which pays off for
   edits, code and quoting.

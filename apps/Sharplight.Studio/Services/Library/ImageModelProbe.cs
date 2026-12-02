@@ -123,14 +123,16 @@ internal static class ImageModelProbe
 
     /// <summary>
     /// Whether a <c>.safetensors</c> file is a ControlNet, an add-on of an image model rather than a model: diffusers' <c>ControlNetModel</c>
-    /// (<c>controlnet_cond_embedding.*</c> + <c>controlnet_mid_block.*</c>), the original release layout (<c>control_model.input_hint_block.*</c>)
-    /// or a FLUX ControlNet (<c>controlnet_x_embedder.weight</c> + <c>controlnet_blocks.0.weight</c>), as the engine's importer tells them apart.
+    /// (<c>controlnet_cond_embedding.*</c> + <c>controlnet_mid_block.*</c>), the original release layout (<c>control_model.input_hint_block.*</c>),
+    /// a FLUX ControlNet (<c>controlnet_x_embedder.weight</c> + <c>controlnet_blocks.0.weight</c>) or an SD3 ControlNet (<c>pos_embed_input.proj.weight</c>
+    /// + <c>controlnet_blocks.0.weight</c>), as the engine's importer tells them apart.
     /// </summary>
     /// <param name="path">A <c>.safetensors</c> file.</param>
     public static bool IsControlNet(string path)
         => SafetensorsHeaderContains(path, "\"controlnet_cond_embedding.conv_in.weight\"") && SafetensorsHeaderContains(path, "\"controlnet_mid_block.weight\"")
            || SafetensorsHeaderContains(path, "\"control_model.input_hint_block.0.weight\"")
-           || SafetensorsHeaderContains(path, "\"controlnet_x_embedder.weight\"") && SafetensorsHeaderContains(path, "\"controlnet_blocks.0.weight\"");
+           || SafetensorsHeaderContains(path, "\"controlnet_x_embedder.weight\"") && SafetensorsHeaderContains(path, "\"controlnet_blocks.0.weight\"")
+           || SafetensorsHeaderContains(path, "\"pos_embed_input.proj.weight\"") && SafetensorsHeaderContains(path, "\"controlnet_blocks.0.weight\"");
 
     /// <summary>
     /// A diffusers ControlNet folder: its <c>config.json</c> names a ControlNet class (<c>ControlNetModel</c>, <c>FluxControlNetModel</c>, ...),
