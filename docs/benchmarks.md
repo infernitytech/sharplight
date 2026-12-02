@@ -34036,3 +34036,47 @@ classes on CPU + Metal: whisper.cpp segment parity of ggml tiny / tiny.en / base
 / Q4_K_M, large-v3-turbo Q8_0 / Q4_K_M text and the transformers encoder / greedy / beam parity of whisper-tiny / tiny.en / base / small all pass.
 Failures that happen with or without #939: ggml-small* fails to load (align graph Concat of 72 heads, #952), and distil-small.en's current Hub
 generation_config names alignment heads outside its 4 decoder layers (#953).
+
+## 327. Metal against llama.cpp b12774 Metal with the docs/macos.md procedure (#262, follow-up of §297): prefill 0.85-0.93x of llama.cpp's tensor-API run (Qwen2.5-0.5B 0.75x), decode 0.98-1.07x (Qwen3-0.6B Q4_K_M 0.91x, Qwen2.5-0.5B 0.82x); residency sets (#243) neutral for decode, prefill +2-10 % in five of six pairs (Apple M6, Metal) (2026-12-02)
+
+Mac mini `Mac18,5`, Apple M6 (12 GPU cores, `MTLGPUFamilyApple11`), 16 GB, macOS 27.2.1 (26B131), on AC power. The GPU was free; other
+agents' CPU work kept the load average at 2-9 (logged per model in `bench/results/s262/run.txt`). llama.cpp b12774 built on the Mac
+(`-DGGML_METAL=ON`): `llama-bench -m <gguf> -ngl 99 -fa 1 -p 512 -n 128 -r 5`, with its M5 / M6 tensor API (default) and with
+`GGML_METAL_TENSOR_DISABLE=1` (the simdgroup path M1-M4 run). Sharplight main `e4fec337` with #851's GGUF importer fix (#781 had broken
+GGUF loads): `dotnet samples/Sharplight.Cli/bin/Release/net11.0/Sharplight.Cli.dll <gguf> --provider metal --bench 512`. Gemma has a q8_0 KV
+cache in both engines (`-ctk q8_0 -ctv q8_0` / `--ctx 8192 --kv-type q8_0`), as in §297. Two rounds over all models, interleaved
+(`bench/results/s262/run.sh`, reusing `s297/env.sh`); each cell is the better round (llama.cpp: mean of 5, Sharplight: prefill median of 5,
+decode median step). gpt-oss-20b does not fit 16 GB; Gemma 4 12B QAT q4_0 (6.5 GiB) is the large model.
+
+| Model | llama.cpp pp512 tensor / simdgroup | Sharplight pp512 | vs tensor / simdgroup | llama.cpp tg128 tensor / simdgroup | Sharplight decode | vs tensor / simdgroup |
+|---|---:|---:|---:|---:|---:|---:|
+| Qwen3-0.6B Q8_0 | 9973 / 4233 | 9208 | 0.92x / 2.18x | 182.1 / 182.3 | 178.1 | 0.98x / 0.98x |
+| Qwen3-0.6B Q4_K_M | 9856 / 4079 | 8376 | 0.85x / 2.05x | 256.1 / 259.0 | 234.3 | 0.91x / 0.90x |
+| Qwen2.5-0.5B-Instruct Q4_K_M | 13149 / 5342 | 9812 | 0.75x / 1.84x | 260.7 / 263.2 | 214.5 | 0.82x / 0.81x |
+| Llama-3.1-8B Q4_K_M | 832 / 309 | 772 | 0.93x / 2.50x | 28.0 / 28.9 | 27.7 | 0.99x / 0.96x |
+| Gemma 4 12B QAT q4_0 (KV q8_0) | 588 / 200 | 547 | 0.93x / 2.73x | 17.6 / 18.2 | 18.8 | 1.07x / 1.04x |
+
+- **Against §297** (before #717 / #788 / #854 / #909): prefill 2.2-2.9x what it was; Sharplight's prefill is now compared with llama.cpp's
+  tensor-API run on M5 / M6 and with the simdgroup run on M1-M4 (where Sharplight's own simdgroup form runs, §310 / #915). Decode is unchanged.
+- **Qwen2.5-0.5B is the outlier** (prefill 0.75x, decode 0.81-0.82x). Its 896-wide rows are no multiple of the K-quants' 256-value blocks, so
+  Qwen's `q4_k_m` file is mostly Q5_0 (q / k / v / o, gate, up, embeddings), with Q8_0 / Q6_K / Q4_K for some `attn_v` / `ffn_down` and the
+  head. Q5_0 has had none of the Metal decode / prefill tuning the Q4_K / Q4_0 / Q8_0 paths got: follow-up #1005.
+- **Qwen3-0.6B Q4_K_M decode** stays at 0.90-0.91x (§297: 0.90x); Q8_0 and the 8B / 12B models are at 0.96-1.07x.
+- **Noise.** Round 1 ran at load 4-9: Sharplight's small-model decode medians were 158-220 tok/s there (best steps 180-238) against 178-234
+  in round 2 at load 2-3, and llama.cpp's tg128 moved by up to ±14 tok/s within its 5 repetitions. Llama-3.1-8B's second-round Sharplight
+  decode was 25.0 (GPU median 39.0 ms per step against 35.9), and the residency runs below gave 27.1-27.8 again. Read decode
+  differences below ~5 % as noise.
+
+**Residency sets (#243)**: `SHARPLIGHT_MTL_RESIDENCY_SET=0` (`useResources` per encoder) against the default, three rounds with the order
+rotated, Gemma 4 12B and Llama-3.1-8B (`bench/results/s262/residency.sh`, `residency.txt`; tok/s, prefill median of 5 / decode median):
+
+| Model | default prefill | `=0` prefill | default decode | `=0` decode |
+|---|---|---|---:|---:|
+| Gemma 4 12B QAT q4_0 | 568 / 485 / 522 | 517 / 452 / 512 | 18.63-18.78 | 18.23-18.74 |
+| Llama-3.1-8B Q4_K_M | 717 / 713 / 765 | 692 / 724 / 721 | 27.11-27.77 | 27.31-27.77 |
+
+Decode is the same either way; prefill is 2-10 % faster with residency sets in five of the six pairs (one -1.5 %). Process wall time
+(8-17 s) follows the order of the runs (the first run of a model in a round re-reads the file), not the mode. The default stays.
+
+**Website data**: neither repository holds the website's benchmark data, so no Metal row was added there. If it is published, the fair rows
+are the "vs tensor" columns above (same files, same flags, llama.cpp's default build on this Mac).
