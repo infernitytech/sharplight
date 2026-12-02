@@ -112,6 +112,8 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   and recognizer width bucket (`PaddleOcrRecognizerClient`). References `tools/paddleocr-reference.py <det> <rec> ~/models/vision/ppocr-refs` (`~/venvs/internvl` + torchvision +
   opencv-python-headless); `PaddleOcrTests`, `TextDetectionPostProcessingTests` (fixtures from `tests/Sharplight.Vision.Tests/tools/make_text_detection_fixtures.py`).
   Server detector (#804): `pp_ocr_det.backbone` `hgnet_v2` → LKPAN + PFHead in `PpOcrAdapter.DetectorBuilder`; the Mac mini has both server checkpoints in `~/models/vision` (`~/venvs/diffusers` has transformers 5.25 with `pp_ocrv5_server_det`).
+  Text-line orientation (#806): `pp_lcnet` → `pp_lcnet_cls` (`PpLcNetClassifierAdapter`, weights `cls.*`), merged by `PpOcrPairAdapter` as auxiliary `text-line-orientation`
+  (auto-found: a sibling `*textline_ori*` folder / HF cache repo); references `tools/paddleocr-textline-ori-reference.py` (Mac mini venv `~/venvs/diffusers` + torchvision).
   DPT variants (#724): `dpt-hybrid-midas` / `dpt-dinov2-small-nyu` ship only `pytorch_model.bin` on main; use the Hub bot's safetensors (catalog revisions).
   `vision-reference.py --size 518` for the DINOv2 DPT heads (it forces `do_resize`: they pad the unresized image in transformers). `tools/make-tiny-dpt-batchnorm.py` writes the fusion batch-norm case; references + tiny model: artifact `models/dpt-variants-refs-issue-724.tar.gz` (into `~/models/vision`).
   DPT on Swin-v2 (#793): `Swinv2Backbone` (Core; cosine attention, continuous position bias, post-norm, windows clamped by the grid, unlike `SwinBackbone`'s `always_partition`);
@@ -696,7 +698,8 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   Vulkan mobile (#710, docs/android.md "Vulkan mobile profiles"): `vulkan:android-*` known profiles (`VulkanMobileProfiles`), `AndroidProfileTests`
   checks every kernel's SPIR-V against them without a device; no Slang on Android (#798): `KernelCompiler.IsAvailable` false → only stored kernels
   run, others fail with `KernelCompilerUnavailableException` naming `--profile vulkan:android-*` (`SHARPLIGHT_KERNEL_COMPILER=off` emulates it;
-  checked end to end on lavapipe, CLI and C API, #848: kernels depend on `--ctx` / `--slots`, so precompile with the load's sizes; the CLI tools print the
+  checked end to end on lavapipe, CLI and C API, #848: kernels depend on `--ctx` / `--slots`, so precompile with the load's sizes; repeated
+  `precompile` runs merge their code-tier sets, so one package can hold several sizes, #857; the CLI tools print the
   exception as `error: ...` through `CommandRunner.Guard`); a new kernel must fit 16 KiB of shared memory / 512 threads where the profile says so
   and declare no `Float16` without the fp16 feature: `f16tof32` / `f32tof16` are fine (without fp16 `SlangCompiler.SpirvWithoutFloat16` rewrites them
   to `UnpackHalf2x16` / `PackHalf2x16`, `SpirvHalfConversions`, #746), `half` arithmetic, loads or vectors only behind `DeviceFeatures.Float16`. Driver bugs go into `VulkanDriverWorkarounds.All`, not into lowering vendor checks.

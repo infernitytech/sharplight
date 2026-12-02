@@ -320,7 +320,8 @@
                     "tiny-vae",
                     "controlnet",
                     "text-recognizer",
-                    "audio"
+                    "audio",
+                    "text-line-orientation"
                   ]
                 },
                 "additionalRoles": {

@@ -191,7 +191,8 @@ the C API's "next to this library" included):
   GPU's class, e.g. `sharplight-convert precompile <model>.slm --profile vulkan:android-adreno|...` ... with the context length and slots it
   is loaded with (--ctx, --slots: kernels depend on them), and load the .slm; GGUF, ONNX and Hugging Face files need the compiler." So a
   GGUF / ONNX file on the Vulkan provider of a phone fails at load with that message; the CPU provider runs it. A package precompiled for
-  another class (other subgroup size, without `fp16`, ...) fails the same way, and so does one precompiled for other sizes (below).
+  another class (other subgroup size, without `fp16`, ...) fails the same way, and so does one precompiled for other sizes (below; precompile
+  once per size the app loads with, the runs add up).
   The CLI tools print it as `error: <message>` (exit code 2); the C API returns it from the load (`SHARPLIGHT_ERROR_INTERNAL`, the message
   in `error`, starting with `KernelCompilerUnavailableException:`).
 - The provider stays available (it can run packages); its availability reason says so: "Vulkan 1.3, 1 usable device(s); no kernel compiler
@@ -220,9 +221,11 @@ lavapipe, MoltenVK; a profile's SPIR-V code tier runs with no compile, an empty 
   to load: ..."), the engine is destroyed cleanly; the precompiled .slm loads and chats.
 - **Kernels depend on the load's sizes.** The C API's default 4 slots / 4096 tokens matched `precompile`'s defaults and loaded; 2 slots
   / 512 tokens failed (`data.slang:cache_write` missing), 8 slots / 32768 tokens too (`rope.slang:rope_row`). So precompile with the
-  `--ctx` / `--slots` (and `--batch`, `--kv-tokens`) the app loads with. A second `precompile --profile` for the same profile with other
-  sizes replaces the set (same descriptor, model-format.md), it does not add to it: a package serves one such configuration per GPU class
-  (#857).
+  `--ctx` / `--slots` (and `--batch`, `--kv-tokens`) the app loads with. Since #857 a second `precompile --profile` for the same profile
+  with other sizes adds its kernels to the stored code-tier set (union, model-format.md), so one package serves several sizes: after
+  `precompile x.slm --profile lvp.json`, `... --ctx 512 --slots 2` and `... --ctx 32768 --slots 8` (4 new kernels each), `sharplight serve`
+  with `SHARPLIGHT_KERNEL_COMPILER=off` loads and answers at 4 / 4096, 2 / 512 and 8 / 32768, while the package precompiled once still fails
+  at the other two.
 
 ## Vulkan mobile profiles
 

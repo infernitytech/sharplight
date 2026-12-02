@@ -234,7 +234,9 @@ enough.
 An **artifact set** is: descriptor (string → string, at least `provider`, `tier`, `kind`), then entries (key → bytes). ARTS
 layout: `i32 format (1)`, `i32 n` + n key/value strings (keys sorted), `i32 m` + m × (key, `i64` offset relative to the section,
 `i64` length), entries 16-byte aligned. The section name is the set id `provider.tier.kind.<16 hex of SHA-256 over the sorted
-pairs>`, so storing a set with an identical descriptor replaces the old one. Descriptors written today:
+pairs>`, so storing a set with an identical descriptor replaces the old one (`ModelPackage.AddArtifacts`). `sharplight-convert precompile`
+merges a code-tier set into the stored one with its descriptor instead (union of the entries, see "What to do with a stale package").
+Descriptors written today:
 
 ```
 provider=vulkan tier=code   kind=spirv          target=spirv_1_6 subgroup=32 shared=49152 features=bf16,fp16,... compiler=slang-2026.22.0+<build>
@@ -463,7 +465,10 @@ artifact store"). The owner refreshes it explicitly:
 1. `sharplight-convert precompile x.slm --device <provider:index>` (or `--all-devices` / `--profile`) appends sets for the current
    driver, OS and Sharplight (crash-safe append; identical descriptors replace their old section). A produced set counts as
    "Already stored" only when the stored set with its descriptor holds every entry with the same bytes, so a single-blob device set
-   (Metal's binary archive, Vulkan's pipeline cache) built with other options, graphs or kernels replaces the old one (#736);
+   (Metal's binary archive, Vulkan's pipeline cache) built with other options, graphs or kernels replaces the old one (#736). A code-tier
+   set keeps the stored entries it lacks (its entries are content addressed, #857): precompiling again with other `--ctx` / `--slots` /
+   `--batch` adds the kernels those sizes need, so one package serves several load sizes without a kernel compiler. The merged set is
+   written as a new section (the old one becomes dead space until `compact`);
 2. `sharplight-convert prune x.slm [--device ...] [--dry-run] [--compact]` removes the sets that are `Stale` on at least one device
    checked and `Usable` on none (`ArtifactCompatibility.StaleModelSets` + `ModelPackage.RemoveArtifactSets`, which rewrites only the
    section table); sets for GPUs or providers that were not checked are never removed;
