@@ -15,8 +15,12 @@ tokenization and Unicode normalization give the same results as with ICU, docs/n
 ## Build and files
 
 ```bash
-dotnet publish src/Sharplight.Native -c Release -r linux-x64 -o out   # osx-arm64, win-x64; no clang: -p:CppCompilerAndLinker=gcc
+dotnet publish src/Sharplight.Native -c Release -r linux-x64 -o out   # linux-arm64, osx-arm64, win-x64, win-arm64; no clang: -p:CppCompilerAndLinker=gcc
 packaging/c-api/package.sh linux-x64 out 0.0.0-local dist             # the release package of that runtime (below)
+# Linux as released: link against the glibc 2.27 sysroot (needs clang and lld; ~230 MB download, reused), else package.sh refuses the
+# build machine's newer glibc (or set GLIBC_MAX):
+AOT_SYSROOT=$(python3 -I tools/aot-check/sysroot.py linux-x64 ~/.cache/sharplight-sysroot) \
+    bash -c 'source tools/aot-check/publish.sh && RID=linux-x64 publish_aot src/Sharplight.Native out'
 tools/c-api-check/run.sh                                              # publish, fail on IL warnings, build and run smoke.c
 ```
 
@@ -38,22 +42,25 @@ Every runtime is built, packaged and tested on its own runner by `.github/workfl
 | Runtime | Runner | Providers | Smoke test devices |
 | --- | --- | --- | --- |
 | `linux-x64` | ubuntu-24.04 | Vulkan, CPU | CPU, Vulkan (lavapipe) |
+| `linux-arm64` | ubuntu-24.04-arm | Vulkan, CPU | CPU, Vulkan (lavapipe) |
 | `osx-arm64` | macos-15 | Metal, CPU (no MoltenVK, #661) | Metal, CPU; signed with the hardened runtime, no `allow-jit` |
 | `win-x64` | windows-latest | Vulkan, CPU | CPU |
+| `win-arm64` | windows-11-arm | Vulkan, CPU | CPU |
 
-`linux-arm64` and `win-arm64` come later. Each build is shipped two ways, with the same files:
+The Linux builds link against an older sysroot than the runner's (below, #697). Each build is shipped two ways, with the same files:
 
 - **Release assets** (GitHub release `v<version>`, release branches only): `sharplight-c-<version>-<rid>.tar.gz` (`.zip` on Windows)
   with `include/sharplight.h`, `lib/` (the table above), `LICENSE`, `THIRD-PARTY-NOTICES.md`, `licenses/` and a `README.md`; the debug
   information (`.dbg`, `.dSYM`, `.pdb`) in `sharplight-c-<version>-<rid>-symbols.*`. Every pushed commit has them as workflow artifacts
   `c-api-<rid>`.
 - **NuGet package `Sharplight.Native`** (nuget.org from release branches, the GitHub Packages prerelease feed from `main`, docs/releasing.md):
-  `runtimes/<rid>/native/` holds the library and Slang, `build/native/include/sharplight.h` the header, `build/native/lib/win-x64/` the
-  import library. Packed by `packaging/c-api/Sharplight.Native.Package.csproj` from the three packages.
+  `runtimes/<rid>/native/` holds the library and Slang, `build/native/include/sharplight.h` the header, `build/native/lib/win-x64/` and
+  `build/native/lib/win-arm64/` the import libraries. Packed by `packaging/c-api/Sharplight.Native.Package.csproj` from the five packages.
 
 `packaging/c-api/package.sh` builds a package from a publish folder and fails when the publish has a file it does not list (a new native
-dependency is added there on purpose), when MoltenVK comes along, when a Linux binary needs a newer glibc than `GLIBC_MAX` (2.39), or when a
-macOS binary is not arm64 or links anything but the system and its own folder, or a Windows DLL needs the Visual C++ redistributable. The smoke test then runs against the package's `lib/`
+dependency is added there on purpose), when MoltenVK comes along, when a binary is not built for the runtime's architecture, when a Linux
+binary needs a newer glibc than `GLIBC_MAX` (2.34), when a macOS binary links anything but the system and its own folder, or a Windows DLL
+needs the Visual C++ redistributable. The smoke test then runs against the package's `lib/`
 (`C_API_LIB`), not the publish folder, and the Rust sample (`samples/c-api/rust`) answers with it.
 
 Requirements of the binaries:
@@ -62,8 +69,14 @@ Requirements of the binaries:
   normalization give the same results as with ICU ([native-aot.md](native-aot.md) "Globalization (ICU)", #646).
 - **x86-64: AVX2** (`IlcInstructionSet=x86-64-v3`, set by `Sharplight.Cpu.targets`; [native-aot.md](native-aot.md) "CPU instruction
   set"). A CPU without AVX2 cannot load the library; AVX-512 is not used (an `x86-64-v4` build would need a CPU with it).
-- **Linux:** glibc as on Ubuntu 24.04 or newer (the package step prints the newest symbol version the binaries need; Slang alone needs
-  2.34) and `libstdc++` (Slang). Vulkan GPUs need the system's Vulkan loader and driver.
+- **Linux:** glibc 2.34 or newer and `libstdc++` with `GLIBCXX_3.4.29` (GCC 11), both for Slang: RHEL 9, Ubuntu 22.04, Debian 12 or newer.
+  The library itself needs only glibc 2.27: CI links it against the sysroot .NET is built with (Ubuntu 18.04, the `/crossrootfs/<arch>`
+  layer of `mcr.microsoft.com/dotnet-buildtools/prereqs:azurelinux-3.0-net11.0-cross-<amd64|arm64>`, fetched without Docker by
+  `tools/aot-check/sysroot.py`, `AOT_SYSROOT` in `tools/aot-check/publish.sh`: `-p:SysRoot=... -p:LinkerFlavor=lld` with the runner's own
+  clang and lld). A build against the runner's glibc would need its version (2.39 on Ubuntu 24.04; 2.43 on Fedora 44, `coshf`). The package
+  step prints the newest symbol version the binaries need. Vulkan GPUs need the system's Vulkan loader and driver.
+- **Arm64 (linux-arm64, win-arm64):** compiled for ILC's default Arm64 instruction set (`Sharplight.Cpu.targets` sets none there).
+  linux-arm64 is built on the native runner against the arm64 sysroot.
 - **macOS:** Apple silicon; Metal comes with the system. The library and Slang are signed ad hoc as built. Signing and notarization are the
   host's: sign every Mach-O file of `lib/` and the executable with a Developer ID and `codesign --options runtime` (hardened runtime);
   none needs `com.apple.security.cs.allow-jit` or `allow-unsigned-executable-memory`. With a Developer ID no entitlement is needed;
