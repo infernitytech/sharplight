@@ -50,7 +50,7 @@ public class Qwen25OmniToken2WavTests
         using var loaded = TtsModels.Load(TtsModels.Open(false), Speakers(model));
         using var codec = Codec(loaded);
         Assert.Equal(Qwen25OmniToken2WavAdapter.Architecture, loaded.Definition.Architecture);
-        Assert.Equal(ModelKinds.AudioCodec, loaded.Definition.Description.Kind);
+        Assert.Equal(ModelKinds.AudioCodec, loaded.Definition.Description!.Kind);
         Assert.Equal(24000, codec.SampleRate);
         Assert.Equal(480, codec.SamplesPerFrame);
         Assert.Equal(50, codec.FrameRate);
