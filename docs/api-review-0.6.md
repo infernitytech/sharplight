@@ -109,6 +109,15 @@ duplicates the `path` parameter. api-overview.md promises "one model concept, on
   `PlacementOptions.ReservePerSegmentOverride()` were made internal by #1062; the remaining defaults that read the environment inside
   record initializers move to one internal place.
 
+- Done by #1081: one `MatrixPrecision` (`Reduced` replaces `AllowReducedPrecision`; precedence of `ExactSingleRowActivations`, KV / recurrent
+  types and `WeightStorage` documented on it; `BlockScaledFp8` → `DisabledFeatures`; `SplitHalfMatMul` stays a `CompileOptions` kernel
+  choice), `WeightStorage` enum, `KvCacheType` / `RecurrentStateType` / `ContextLength` only on `TaskLoadOptions` (init-only on
+  `AdapterOptions`, a load throws when `Adapter` sets them), no `CancellationToken` / `FeatureToggles` in load options, `ExpertOptions`
+  (also on `SegmentWorkerOptions`, `HostedExpertOptions` in hosting), typed `LoadTiming` / `WeightWarmup` / `FragmentationCheck`,
+  `DeviceReserveBytes` / `SegmentReserveBytes`, environment overrides read in `ProcessOverrides` only. Collection rule: bindable options
+  classes use settable `IList` / `ISet` / `IDictionary`, records `IReadOnly*` (`AdapterOptions.Dimensions` stays read-only: replaced whole).
+  Provider timing lines still go to stderr (#1105).
+
 ### 3. Text generation requests and results (#1082, high)
 
 The same knobs under different names on `TextGenerationOptions`, `GenerationRequest`, `ChatRequest`, `CompletionRequest`:
