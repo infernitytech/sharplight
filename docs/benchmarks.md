@@ -33857,3 +33857,46 @@ default stays. What is left at short contexts is ≤ 15 % of the attention (~0.7
 
 **Commands.** `bench/results/s323/ab.sh 4 <out> 256` and `SLOTS=32 bench/results/s323/ab.sh 4 <out> 1024 8,9,16,32` (`ARMS="base r4"`,
 `MODEL=<gguf>` override); `bench/results/s323/prof.sh 16 <tag> [ENV=...]` for single-arm profiles (`BBX="--kv-type q8_0"` passes options).
+
+## 324. Metal `matvec_mma` per-block form (#921, follow-up of §320): half A fragments built from the raw Q4_0 / Q6_K quants, block scale once per 32-weight product — 9-16-row steps Gemma 4 12B QAT q4_0 104.8 / 118.9 → 89.5 / 102.9 ms (-14 %), Llama-3.1-8B Q4_K_M 66.9 / 79.4 → 65.1 / 75.7 ms, Qwen3-0.6B Q4_K_M 8.34 / 10.89 → 7.96 / 10.48 ms; 3-8 rows unchanged (Apple M6, Metal) (2026-12-02)
+
+Apple M6 (12 GPU cores, 16 GB, macOS 27.2), Mac mini of the fleet, GPU reserved for the session. Sharplight main `eca28a77` + #921.
+
+**Problem.** §320's two-tile form (`MM_RT` 2, 9-16 rows) is nearly flat in rows but costs ~40 % more than the one-tile form at 8 rows: per
+64-weight chunk every lane decodes 16 f32 weights through the generic `load8` (scale × quant per weight) for 8 f32 MMA steps per x tile.
+llama.cpp b12774's `kernel_mul_mv_mma_blk` multiplies f16 A fragments made straight from the quants and applies the block scale once.
+
+**Kernel** (`matmul.slang` `matvec_mma`, `MM_BLK`). Per 32-weight (sub-)block a lane holds 8 quants as unsigned bytes (quant + bias) in two
+words (llama.cpp's q4_0 layout: values 2 fn .. 2 fn + 3 and 16 + 2 fn .. 16 + 2 fn + 3); MMA step s takes bytes s % 2 and s % 2 + 2 of word
+s / 2 (one shift and mask), ORs in the f16 exponent of 1024 and subtracts 1024 + bias: exact halves, no integer conversions. 4 MMA steps
+(f16 A × f32 B, zero tile per block, as §320 requires) give the block's product, which gets the block scale by one fma into f32 registers;
+Q6_K scales its two 16-value halves separately (a tile per half), Q4_K subtracts dmin · min · Σx with the block's x sums from one MMA of an
+all-ones A against the lanes' partial sums. Formats: Q4_0, Q8_0, Q4_K, Q6_K (`mm_blk_load`); others keep `load8`. Rounding: quants and
+their products with exact activations are exact, the scale moves from each weight to the block's sum; `FewRowsExactActivations` stays
+f32-tight (63 / 0 failed in every form).
+
+**Q4_K's mins.** The x sums first came from three lane shuffles (as llama.cpp's q5_K kernel): Qwen3-0.6B's Q4_K launches at 8 rows then took
+40 % longer than the f32 form (attention output 18.9 vs 13.7 µs). The all-ones MMA brings that to parity, but at 16 rows Q4_K stays 4-9 %
+behind (Llama-3.1-8B ffn_down 8.65 vs 8.35 ms summed minima, gate / up 1.05 vs 0.98 ms); without the min term (wrong results, timing only) it
+would be 7-13 % ahead. So Q4_K keeps the f32 form by default, as llama.cpp keeps q4_K on `kernel_mul_mv_mma_gen`. Q8_0 decode weights are
+repacked to Q8_0R (another kernel), so Q8_0's form is correct but unmeasured. Both: `SHARPLIGHT_MV_MACROS=MM_BLK=1`.
+
+**Steps** (`bench/results/s921/ab.sh`, BatchBench `--slots 16 --ctx 1024 --depth 256 --reps 30 --modes greedy --feedback`, per-block form on
+every row count against `SHARPLIGHT_MV_MACROS=MM_BLK=0` in rotated order; `summary.py`: median over the rounds of GPU ms min):
+
+| model | rounds | 3 | 4 | 8 | 9 | 12 | 16 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Qwen3-0.6B Q4_K_M | 4 | 4.50 → 4.54 | 4.88 → 4.91 | 5.98 → 6.08 | 8.34 → **7.96** | 9.59 → **9.21** | 10.89 → **10.48** |
+| Llama-3.1-8B Q4_K_M | 3 | 40.6 → 43.0 | 41.7 → 43.0 | 44.6 → 45.3 | 66.9 → **65.1** | 71.2 → **70.3** | 79.4 → **75.7** |
+| Gemma 4 12B QAT q4_0 | 3 | 54.4 → 58.3 | 63.0 → 66.0 | 65.6 → 64.4 | 104.8 → **89.5** | 108.8 → **93.8** | 118.9 → **102.9** |
+
+The one-tile form (3-8 rows) loses at 3-4 rows: the Q6_K matmuls (logits, ffn_down; Gemma's Q4_0 runs the single-row kernel there, §319) are
+3-7 % slower per step, at 8 rows it is even. Per launch at 16 rows (Gemma, summed minima): Q4_0 gate / up 1.00 → 0.83 ms, Q6_K logits 9.76 →
+8.09 ms; Llama Q6_K ffn_down 10.56 → 7.99 ms. **Default:** Q4_0 and Q6_K in the two-tile form only (`MM_BLK` from `MM_RT` > 1); with it a
+final Gemma run (2 rounds): 4 / 8 rows 62.9 / 65.7 vs 63.8 / 65.2 (same kernels), 9 / 16 rows 104.7 / 118.0 → 89.3 / 100.9 ms.
+
+**Not done.** Double-buffering the next block's quants and x (llama.cpp does) and a cheaper Q4_K min term, the one-tile form per format: #949.
+
+**Tests on the M6** (`SHARPLIGHT_TEST_PROVIDER=metal`): `FewRowsExactActivations` 63 / 0 failed by default, with `MM_BLK=1` (all four formats
+at 3-16 rows) and `MM_BLK=0`; `MatMulTests`, `RowInvarianceTests`, `DualGemmTests`, `FusionTests`, `QuantFormatTests`, `PlainMatvecRowsTests`
+1113 / 0 failed / 1 skipped; `Sharplight.Metal.Tests` 98 / 0 failed.
