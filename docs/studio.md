@@ -706,6 +706,11 @@ prompt, and with an image chosen the parameter panel shows *Control scale* (`Con
 ControlNet is not run. *Canny edges* replaces the control image with its edge map (`CannyEdges`: OpenCV's `cv2.Canny(rgb, 100, 200)`
 as the Canny ControlNets' annotator calls it, bit for bit; `tests/Sharplight.Studio.Tests/Fixtures/make_canny_reference.py`), so a photo
 can steer a Canny ControlNet without an external tool. The result summary and the run record name the ControlNet, its scale and range.
+A steered image's gallery sidecar records the ControlNet (`GalleryEntry.ControlNet` / `ControlNetName`) and a copy of the control image
+(`<id>.control.png` next to the PNG, `ControlImage` / `ControlImageName`; #787), and its PNG `parameters` text carries an A1111-style unit
+(`ControlNet 0: "Model: canny, Weight: 0.7, Guidance Start: 0, Guidance End: 0.5"`). *Reuse settings* chooses that ControlNet again
+(*Apply* reloads when the model has another one) and puts the stored control image back; a missing ControlNet or control image is named
+in the notice, and an image made without a control image clears it.
 
 *Viewer.* The result is shown in a zoom and pan viewer (`ImageViewer`, shared control `ZoomPanView`): the mouse wheel and a pinch
 zoom around the pointer, dragging pans, a double click toggles fit and 100 %, the buttons give zoom out, zoom in, Fit and 100 %,
@@ -713,7 +718,7 @@ and with the viewer focused `+`, `-`, `0` (fit), `1` (100 %) and the arrow keys 
 beforehand, so drawing is one transformed blit; far zoom shows single pixels.
 
 *Gallery.* Every generated image is kept: the PNG (with the prompt and parameters as text metadata) and a JSON sidecar (prompt,
-negative prompt, model, seed, steps, guidance, size, sampler, LoRAs, seconds, the parameter panel's values) go to
+negative prompt, model, seed, steps, guidance, size, sampler, LoRAs, ControlNet and control image, seconds, the parameter panel's values) go to
 `<data folder>/generations/images/yyyy-MM-dd/<id>.png` and `<id>.json`, in the data folder of the storage mode in use
 (portable, system or custom; see Settings). The sidecars are the index, so files copied in or removed by hand are picked up at the
 next start. Below the result a strip shows all images, newest first (virtualized, thumbnails decoded lazily on worker threads, two
