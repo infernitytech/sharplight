@@ -516,8 +516,9 @@ compilation-cache options), *Engine* (load defaults, residency, device features)
   - on-demand loading.
 - New-chat defaults.
 - *Use the system title bar* (see [Window](#window)).
-- **Compute devices** (on a machine with a GPU): one row per physical GPU with its memory, the provider in use and, on an NVIDIA GPU that Vulkan
-  and CUDA both drive, a picker: *Automatic*, *Vulkan* or *CUDA*. See [CUDA and the provider per GPU](#cuda-and-the-provider-per-gpu).
+- **Compute devices** (on a machine with a GPU): one row per physical GPU with its memory and a provider picker (*Automatic*, *Vulkan* or *CUDA*;
+  enabled on an NVIDIA GPU that Vulkan and CUDA both drive). The closed picker also names the provider in use where it differs from the
+  choice: "Automatic (Vulkan)", "CUDA (not available, using Vulkan)" (#731). See [CUDA and the provider per GPU](#cuda-and-the-provider-per-gpu).
 - The engine's device features, each of which can be switched off to fall back to a portable path.
 - **CPU threads**: threads of the engine's CPU kernels (`CpuThreads` in the settings file, `DeviceOptions.Threads` of the CPU device; 0 = one
   per logical processor), applied when the CPU device opens, so from the next start.
