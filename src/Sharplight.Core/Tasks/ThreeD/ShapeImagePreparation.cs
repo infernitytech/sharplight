@@ -66,15 +66,16 @@ internal static class ShapeImagePreparation
         int tw = Math.Max(1, (int)(cw * scale));
         int th = Math.Max(1, (int)(ch * scale));
         var crop = new byte[4 * cw * ch];
+        var rgb = image.Rgb.Span;
         for (int y = 0; y < ch; y++)
         {
             for (int x = 0; x < cw; x++)
             {
                 int p = ((y1 + y) * w) + x1 + x;
                 int o = 4 * ((y * cw) + x);
-                crop[o] = image.Rgb[3 * p];
-                crop[o + 1] = image.Rgb[(3 * p) + 1];
-                crop[o + 2] = image.Rgb[(3 * p) + 2];
+                crop[o] = rgb[3 * p];
+                crop[o + 1] = rgb[(3 * p) + 1];
+                crop[o + 2] = rgb[(3 * p) + 2];
                 crop[o + 3] = alpha[p];
             }
         }
@@ -114,6 +115,7 @@ internal static class ShapeImagePreparation
         var (xs, xw) = Cubic(image.Width, size);
         var (ys, yw) = Cubic(image.Height, size);
         var rows = new int[3 * size * image.Height];
+        var source = image.Rgb.AsArray();
         Parallel.For(0, image.Height, y =>
         {
             for (int x = 0; x < size; x++)
@@ -124,7 +126,7 @@ internal static class ShapeImagePreparation
                     for (int t = 0; t < 4; t++)
                     {
                         int sx = Math.Clamp(xs[x] + t, 0, image.Width - 1);
-                        sum += image.Rgb[(3 * ((y * image.Width) + sx)) + c] * xw[(4 * x) + t];
+                        sum += source[(3 * ((y * image.Width) + sx)) + c] * xw[(4 * x) + t];
                     }
 
                     rows[(3 * ((y * size) + x)) + c] = sum;

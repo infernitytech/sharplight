@@ -67,7 +67,7 @@ public sealed class MultimodalEngineTests
 
         return new GenerationRequest
         {
-            PromptTokens = [.. tokens], MaxTokens = max, Sampling = SamplingParams.GreedyDefault, CachePartition = partition,
+            PromptTokens = tokens.ToArray(), MaxTokens = max, Sampling = SamplingParams.GreedyDefault, CachePartition = partition,
             PromptMedia = [new PromptMedia(start, new FakeContent(encoder, value, rows))],
             PromptPositions = positions,
             NextPosition = p,
@@ -99,7 +99,7 @@ public sealed class MultimodalEngineTests
         {
             var (_, position, rope, embedding) = rows[i];
             Assert.Equal(i, position);
-            Assert.Equal(i < n ? request.PromptPositions![i] : request.NextPosition!.Value + (i - n), rope);
+            Assert.Equal(i < n ? request.PromptPositions.Span[i] : request.NextPosition!.Value + (i - n), rope);
             Assert.Equal(i >= media.Start && i < media.End ? 100 + i - media.Start : float.NaN, embedding);
         }
 
@@ -175,7 +175,7 @@ public sealed class MultimodalEngineTests
             var request = embedding < 200 ? first : second;
             float value = embedding < 200 ? 100 : 200;
             Assert.Equal(position - request.PromptMedia[0].Start, embedding - value);
-            Assert.Equal(request.PromptPositions![position], rope);
+            Assert.Equal(request.PromptPositions.Span[position], rope);
         }
 
         Assert.True(d.Rows.Count(r => !float.IsNaN(r.Embedding)) > 32);
@@ -189,7 +189,7 @@ public sealed class MultimodalEngineTests
         var ok = Image(encoder, "x ", 1, 8, "y");
         var outside = ok with { PromptMedia = [new PromptMedia(ok.PromptTokens.Length - 2, new FakeContent(encoder, 1, 8))] };
         Assert.Equal("invalid_request", Assert.Throws<EngineException>(() => e.Submit(outside)).Code);
-        var positions = ok with { PromptPositions = [1, 2, 3] };
+        var positions = ok with { PromptPositions = new int[] { 1, 2, 3 } };
         Assert.Equal("invalid_request", Assert.Throws<EngineException>(() => e.Submit(positions)).Code);
 
         using var text = new InferenceEngine(new FakeBatchDecoder(1), new FakeTokenizer());

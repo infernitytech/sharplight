@@ -32,7 +32,7 @@ public sealed class ImageProcessor(ImageProcessorConfig config)
         ArgumentNullException.ThrowIfNull(image);
         image.Validate();
         var (rw, rh) = ResizedSize(image.Width, image.Height);
-        byte[] rgb = rw == image.Width && rh == image.Height ? image.Rgb : Resize(image, rw, rh);
+        byte[] rgb = rw == image.Width && rh == image.Height ? image.Rgb.AsArray() : Resize(image, rw, rh);
         int cw = Config.CropWidth > 0 ? Config.CropWidth : rw;
         int ch = Config.CropHeight > 0 ? Config.CropHeight : rh;
         // Hugging Face's center_crop offset is (size - crop) / 2 rounded toward zero, torchvision's the nearest integer (ties to even); images smaller than the crop are zero padded.
@@ -101,7 +101,7 @@ public sealed class ImageProcessor(ImageProcessorConfig config)
     {
         if (Config.Filter != ImageResampleFilter.Nearest)
         {
-            return VisionPreprocessor.Resize(image.Rgb, image.Width, image.Height, dw, dh, Config.Filter);
+            return VisionPreprocessor.Resize(image.Rgb.AsArray(), image.Width, image.Height, dw, dh, Config.Filter);
         }
 
         var dst = new byte[3L * dw * dh];
@@ -111,7 +111,7 @@ public sealed class ImageProcessor(ImageProcessorConfig config)
             for (int x = 0; x < dw; x++)
             {
                 int sx = Math.Min((int)((x + 0.5) * image.Width / dw), image.Width - 1);
-                Array.Copy(image.Rgb, (sy * image.Width + sx) * 3, dst, (y * dw + x) * 3, 3);
+                Array.Copy(image.Rgb.AsArray(), (sy * image.Width + sx) * 3, dst, (y * dw + x) * 3, 3);
             }
         }
 

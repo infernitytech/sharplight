@@ -11,9 +11,9 @@ public class TimeSeriesTableTests
         Assert.Equal(["2024-01-01", "2024-01-02", "2024-01-03"], table.Timestamps);
         Assert.Equal(["sales", "price, eur"], table.Columns.Select(c => c.Name));
         Assert.Equal(3, table.RowCount);
-        Assert.Equal(10f, table.Column("SALES").Values[0]);
-        Assert.True(float.IsNaN(table.Column("sales").Values[1]));
-        Assert.True(float.IsNaN(table.Column("price, eur").Values[2]));
+        Assert.Equal(10f, table.Column("SALES").Values.Span[0]);
+        Assert.True(float.IsNaN(table.Column("sales").Values.Span[1]));
+        Assert.True(float.IsNaN(table.Column("price, eur").Values.Span[2]));
     }
 
     [Fact]
@@ -21,12 +21,12 @@ public class TimeSeriesTableTests
     {
         var semicolons = TimeSeriesTable.Parse("t;value\n1;3.5\n2;4.5\n3;5\n");
         Assert.Equal("t", semicolons.TimeColumn);
-        Assert.Equal([3.5f, 4.5f, 5f], semicolons.Column("value").Values);
+        Assert.Equal([3.5f, 4.5f, 5f], semicolons.Column("value").Values.ToArray());
         var tabs = TimeSeriesTable.Parse("1.5\t2\n2.5\t3\n");
         Assert.Null(tabs.Timestamps);
         Assert.Equal(["column 1", "column 2"], tabs.Columns.Select(c => c.Name));
         var single = TimeSeriesTable.Parse("1\n2\n3\n4\n");
-        Assert.Equal([1f, 2f, 3f, 4f], Assert.Single(single.Columns).Values);
+        Assert.Equal([1f, 2f, 3f, 4f], Assert.Single(single.Columns).Values.ToArray());
     }
 
     [Fact]

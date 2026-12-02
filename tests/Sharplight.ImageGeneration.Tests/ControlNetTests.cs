@@ -133,7 +133,7 @@ public sealed class ControlNetTests
             File.WriteAllBytes(Path.Combine(output, $"{family}-diffusers.png"), PngCodec.Encode(expected));
         }
 
-        double psnr = Env.Psnr(result.Images[0].Rgb, expected.Rgb);
+        double psnr = Env.Psnr(result.Images[0].Rgb.AsArray(), expected.Rgb.AsArray());
         TestContext.Current.SendDiagnosticMessage($"{family} on {device}: PSNR {psnr:F1} dB");
         Assert.True(psnr > 30, $"{family} on {device}: PSNR {psnr:F1} dB");
     }

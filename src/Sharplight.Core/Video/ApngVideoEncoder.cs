@@ -107,8 +107,8 @@ public sealed class ApngVideoEncoder : IVideoEncoder
         int maxY = -1;
         for (int y = 0; y < height; y++)
         {
-            ReadOnlySpan<byte> before = previous.Rgb.AsSpan(y * width * 3, width * 3);
-            ReadOnlySpan<byte> after = current.Rgb.AsSpan(y * width * 3, width * 3);
+            ReadOnlySpan<byte> before = previous.Rgb.Span.Slice(y * width * 3, width * 3);
+            ReadOnlySpan<byte> after = current.Rgb.Span.Slice(y * width * 3, width * 3);
             if (before.SequenceEqual(after))
             {
                 continue;
@@ -135,7 +135,7 @@ public sealed class ApngVideoEncoder : IVideoEncoder
         var rgb = new byte[width * height * 3];
         for (int row = 0; row < height; row++)
         {
-            image.Rgb.AsSpan(((y + row) * image.Width + x) * 3, width * 3).CopyTo(rgb.AsSpan(row * width * 3));
+            image.Rgb.Span.Slice(((y + row) * image.Width + x) * 3, width * 3).CopyTo(rgb.AsSpan(row * width * 3));
         }
 
         return new ImageInput(width, height, rgb);

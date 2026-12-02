@@ -125,7 +125,7 @@ internal sealed class SpanScoringRunner : IDisposable
             options[i * 3 + 2] = op.Question;
         }
 
-        _compiled.SetInput<int>(_tokens, prompt.Tokens);
+        _compiled.SetInput<int>(_tokens, prompt.Tokens.Span);
         _compiled.SetInput<int>(_positions, positions);
         if (_rowSpans is not null)
         {

@@ -82,8 +82,8 @@ public sealed class VoiceLibrary
             long offset = 0;
             foreach (var (name, tensor) in voice.Tensors.OrderBy(pair => pair.Key, StringComparer.Ordinal))
             {
-                stream.Write(tensor.Data);
-                manifest.Tensors[name] = new VoiceTensorEntry { DataType = tensor.DataType, Shape = tensor.Shape, Offset = offset, Length = tensor.Data.Length };
+                stream.Write(tensor.Data.Span);
+                manifest.Tensors[name] = new VoiceTensorEntry { DataType = tensor.DataType, Shape = [.. tensor.Shape], Offset = offset, Length = tensor.Data.Length };
                 offset += tensor.Data.Length;
             }
         }

@@ -75,7 +75,7 @@ public sealed class SweepTests
             File.WriteAllBytes(Path.Combine(output, $"sweep-{id}-diffusers.png"), PngCodec.Encode(expected));
         }
 
-        double psnr = Env.Psnr(result.Images[0].Rgb, expected.Rgb);
+        double psnr = Env.Psnr(result.Images[0].Rgb.AsArray(), expected.Rgb.AsArray());
         TestContext.Current.SendDiagnosticMessage($"{id} ({index.GetProperty("family").GetString()}, {size}): PSNR {psnr:F1} dB; load + first image {seconds:F1} s");
         Assert.True(psnr > 25, $"{id}: PSNR {psnr:F1} dB");
     }

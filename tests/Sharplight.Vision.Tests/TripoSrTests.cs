@@ -206,7 +206,7 @@ public class TripoSrTests
         var expectedPrepared = PngCodec.Read(Path.Combine(photoDir, "prepared.png"));
         var prepared = TriplaneImagePreparation.Prepare(photo, cutoutAlpha, true, 0.85f);
         Assert.Equal((expectedPrepared.Width, expectedPrepared.Height), (prepared.Width, prepared.Height));
-        Assert.True(expectedPrepared.Rgb.AsSpan().SequenceEqual(prepared.Rgb), "the prepared image differs from run.py's");
+        Assert.True(expectedPrepared.Rgb.Span.SequenceEqual(prepared.Rgb.Span), "the prepared image differs from run.py's");
 
         // What this run's matte changes in the network's input (reported only): the crop box is the pixels with nonzero alpha.
         var own = TriplaneImagePreparation.Prepare(photo, alpha, true, 0.85f);
@@ -214,7 +214,7 @@ public class TripoSrTests
         int preparedMax = 0;
         for (int i = 0; i < own.Rgb.Length; i++)
         {
-            int d = Math.Abs(own.Rgb[i] - prepared.Rgb[i]);
+            int d = Math.Abs(own.Rgb.Span[i] - prepared.Rgb.Span[i]);
             preparedOff += d > 0 ? 1 : 0;
             preparedMax = Math.Max(preparedMax, d);
         }

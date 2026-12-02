@@ -54,9 +54,10 @@ internal sealed unsafe class ImageDecodeOp(TRef x, TRef y, ImagePixelFormat form
 
         int* output = (int*)y.P;
         long samples = pixels * image.Channels;
+        var pixelBytes = image.Pixels.Span;
         for (long i = 0; i < samples; i++)
         {
-            output[i] = image.Pixels[i];
+            output[i] = pixelBytes[(int)i];
         }
 
         if (countSymbol is not null)

@@ -10,8 +10,12 @@ internal static class ChatImageDecoder
     /// <exception cref="ArgumentException">The image has no inline bytes.</exception>
     public static ImageInput Decode(ImageData image)
     {
-        var bytes = image.Bytes ?? throw new ArgumentException("The image has no inline data.", nameof(image));
-        var decoded = StbImageSharp.ImageResult.FromMemory(bytes, StbImageSharp.ColorComponents.RedGreenBlue);
+        if (image.Bytes.IsEmpty)
+        {
+            throw new ArgumentException("The image has no inline data.", nameof(image));
+        }
+
+        var decoded = StbImageSharp.ImageResult.FromMemory(image.Bytes.ToArray(), StbImageSharp.ColorComponents.RedGreenBlue);
         return new ImageInput(decoded.Width, decoded.Height, decoded.Data);
     }
 }

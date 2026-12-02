@@ -204,7 +204,7 @@ internal sealed class TextRecognizerClient : ITextRecognizer
             throw new ArgumentException($"The prompt is too long: {tokens.Length} tokens and {imageRows} image rows exceed {_sourceRows} rows.", nameof(options));
         }
 
-        _encoder.SetInput<float>(_pixels!, processed.Planes);
+        _encoder.SetInput<float>(_pixels!, processed.Planes.Span);
         _encoder.SetInput<int>(_promptTokens!, tokens);
         _encoder.SetInput<int>(_promptPositions!, [.. Enumerable.Range(0, rows)]);
         var run = new RunParameters();

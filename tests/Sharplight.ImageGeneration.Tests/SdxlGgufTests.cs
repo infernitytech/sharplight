@@ -111,7 +111,7 @@ public sealed class SdxlGgufTests
             File.WriteAllBytes(Path.Combine(output, $"sdxl-gguf-{variant}-diffusers.png"), PngCodec.Encode(expected));
         }
 
-        double psnr = Env.Psnr(result.Images[0].Rgb, expected.Rgb);
+        double psnr = Env.Psnr(result.Images[0].Rgb.AsArray(), expected.Rgb.AsArray());
         TestContext.Current.SendDiagnosticMessage($"{variant}: PSNR {psnr:F1} dB");
         Assert.True(psnr > Tolerances(variant).Psnr, $"{variant}: PSNR {psnr:F1} dB");
     }

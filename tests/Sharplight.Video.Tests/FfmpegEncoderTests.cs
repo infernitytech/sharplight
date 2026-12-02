@@ -43,7 +43,7 @@ public sealed class FfmpegEncoderTests
             List<byte[]> decoded = FfmpegReference.Decode(path);
             for (int i = 0; i < 10; i++)
             {
-                double psnr = TestClips.Psnr(decoded[i], clip.Frames[i].Rgb);
+                double psnr = TestClips.Psnr(decoded[i], clip.Frames[i].Rgb.Span);
                 Assert.True(psnr >= minimumPsnr, $"{format}/{codec} frame {i}: {psnr:F1} dB");
             }
         }

@@ -53,7 +53,7 @@ internal static class TriplaneImagePreparation
     {
         int w = image.Width;
         int h = image.Height;
-        var rgb = image.Rgb;
+        var rgb = image.Rgb.AsArray();
         var border = new List<int>();
         for (int x = 0; x < w; x++)
         {
@@ -200,6 +200,7 @@ internal static class TriplaneImagePreparation
         byte gray = Blend(0, 0f);
         var output = new byte[3 * side * side];
         Array.Fill(output, gray);
+        var source = image.Rgb.Span;
         for (int y = 0; y < fh; y++)
         {
             for (int x = 0; x < fw; x++)
@@ -214,7 +215,7 @@ internal static class TriplaneImagePreparation
                 int o = 3 * (((top + y) * side) + left + x);
                 for (int c = 0; c < 3; c++)
                 {
-                    output[o + c] = Blend(image.Rgb[(3 * p) + c], a);
+                    output[o + c] = Blend(source[(3 * p) + c], a);
                 }
             }
         }
@@ -240,12 +241,13 @@ internal static class TriplaneImagePreparation
     public static float[] Patches(ImageInput image, int size, int patch)
     {
         var planes = new float[3][];
+        var rgb = image.Rgb.Span;
         for (int c = 0; c < 3; c++)
         {
             var plane = new float[image.Width * image.Height];
             for (int p = 0; p < plane.Length; p++)
             {
-                plane[p] = image.Rgb[(3 * p) + c] / 255f;
+                plane[p] = rgb[(3 * p) + c] / 255f;
             }
 
             planes[c] = Resize(plane, image.Width, image.Height, size, size);

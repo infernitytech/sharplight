@@ -54,7 +54,7 @@ public sealed class DocumentReader(IObjectDetector layout, ITextRecognizer recog
         var rgb = new byte[3 * width * (y1 - y0)];
         for (int y = y0; y < y1; y++)
         {
-            page.Rgb.AsSpan(3 * ((y * page.Width) + x0), 3 * width).CopyTo(rgb.AsSpan(3 * (y - y0) * width, 3 * width));
+            page.Rgb.Span.Slice(3 * ((y * page.Width) + x0), 3 * width).CopyTo(rgb.AsSpan(3 * (y - y0) * width, 3 * width));
         }
 
         return new ImageInput(width, y1 - y0, rgb);
