@@ -993,6 +993,39 @@ tenant; else the API key), `response_format` (`json_object`, `json_schema`), str
 vLLM guided-decoding fields (`guided_json`, `guided_regex`, `guided_grammar`, `guided_choice`, `structured_outputs`) and,
 on `/v1/messages`, `output_format` and `metadata.user_id`. A full queue answers 429 with `Retry-After`.
 
+### Live transcription over HTTP
+
+`/v1/audio/transcriptions` (#958) has two streaming forms beside the plain upload:
+
+- `stream=true` in the multipart upload (json or text `response_format`): server-sent events as OpenAI sends them for a file,
+  `data: {"type": "transcript.text.delta", "delta", "start", "end", "words"?}` per segment as the recognizer finishes it
+  (`TranscribeStreamingAsync`; the deltas concatenate to the text, the first without its leading space) and then
+  `data: {"type": "transcript.text.done", "text", "duration"}`; a failure after the start is an `{"type": "error", "error": {...}}` event.
+- `GET` with a WebSocket upgrade: live transcription (`ISpeechRecognizer.TranscribeLiveAsync`, docs/model-support.md section 13 "Live
+  transcription"). Query parameters: `model`, `language`, `prompt`, `input_audio_format` (`pcm16` default, `float32`; little-endian mono),
+  `input_sample_rate` (default the recognizer's, usually 16000; other rates are resampled), `update_interval` (seconds of new audio per update,
+  0.1-30, default 1), `agreement_passes` (1-10, default 2), `max_pending_audio` (seconds, default 24) and `partial_results` (default true).
+  Recognizers without a streaming form re-decode the unconfirmed audio once per interval (local agreement), so shorter intervals cost compute.
+
+  | direction | message | meaning |
+  |---|---|---|
+  | client → server | binary message / `{"type": "input_audio_buffer.append", "audio": <base64 PCM>}` | audio (a sample may be split across messages) |
+  | client → server | `{"type": "session.update", "session": {language, prompt, update_interval, agreement_passes, max_pending_audio, partial_results}}` | settings, only before the first audio (answered by `session.updated`) |
+  | client → server | `{"type": "input_audio_buffer.end"}` | the input ended: the rest is confirmed, then `transcript.done` |
+  | server → client | `{"type": "session.created", "session": {model, sample_rate, input_audio_format, input_sample_rate, settings...}}` | first message |
+  | server → client | `{"type": "transcript.partial", "text", "start", "end", "words": [{"word", "start", "end"}], "language", "received"}` | the unconfirmed text after the last final text; replaces the previous partial (empty clears it) |
+  | server → client | `{"type": "transcript.final", ...same fields}` | newly confirmed text (keeps its leading space), never changes again |
+  | server → client | `{"type": "transcript.done", "text", "language", "end"}` | then the server closes the socket (1000) |
+  | server → client | `{"type": "error", "error": {"type", "message", "code"}}` | an invalid client event (the session goes on) or a failure (then close 1011) |
+
+  Times are seconds from the stream's first sample; `received` is the audio received when the update was made (latency = `received` − `end`).
+  The event names are our own (`transcript.partial` / `.final`), since OpenAI's Realtime transcription deltas only append while partial text
+  here is replaced. A recognizer runs one live transcription at a time: a connection waits for a free one up to
+  `AudioModels.LiveTranscriptionQueueTimeout` (default 30 s), then gets 429 `model_busy`; uploads are not gated (the recognizer queues them
+  between passes). `AudioModels.MaxLiveTranscriptionDuration` ends long sessions' input. Closing the socket before `input_audio_buffer.end`
+  abandons the session. Authentication, the `sharplight-realtime` / `sharplight-insecure-api-key.<key>` subprotocols, back-pressure and
+  `app.UseWebSockets()` work as on the conversation WebSocket below; the usage record's API name is `openai.audio.transcriptions` for both forms.
+
 ### Spoken conversation over HTTP
 
 `/v1/audio/conversation` (#876) serves `speech-to-speech` models (`ISpeechConversation`, Moshi): registered ones

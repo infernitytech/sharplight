@@ -281,6 +281,76 @@ internal static unsafe class Exports
         });
     }
 
+    [UnmanagedCallersOnly(EntryPoint = "sharplight_transcription_live_start", CallConvs = [typeof(CallConvCdecl)])]
+    public static int TranscriptionLiveStart(nint model, void* options, nint* live, byte** error)
+    {
+        return Guard(error, live, "live", () =>
+        {
+            if (options == null)
+            {
+                throw NativeApiException.InvalidArgument("The live transcription options are NULL.");
+            }
+
+            var read = ReadSized<NativeLiveOptions>(options, *(uint*)options, "sharplight_live_transcription_options");
+            var speech = LiveOptions(read);
+            var cancellation = Cancellation(read.Cancellation);
+            OnModel(model, (e, m) =>
+            {
+                var started = e.StartLive(m, speech, cancellation, read.OnUpdate, read.UserData);
+                var handle = NativeHandles.LiveTranscriptions.Add(started);
+                e.TrackLive(handle);
+                *live = handle;
+            });
+        });
+    }
+
+    [UnmanagedCallersOnly(EntryPoint = "sharplight_transcription_live_push", CallConvs = [typeof(CallConvCdecl)])]
+    public static int TranscriptionLivePush(nint live, float* samples, nuint frames, uint sampleRate, uint channels, byte** error)
+    {
+        return Guard(error, () =>
+        {
+            if (sampleRate is < MinSampleRate or > MaxSampleRate)
+            {
+                throw NativeApiException.InvalidArgument($"sample_rate {sampleRate} is not between {MinSampleRate} and {MaxSampleRate}.");
+            }
+
+            if (channels is < 1 or > MaxChannels)
+            {
+                throw NativeApiException.InvalidArgument($"channels {channels} is not between 1 and {MaxChannels}.");
+            }
+
+            if (frames > (nuint)(Array.MaxLength / (int)channels))
+            {
+                throw NativeApiException.InvalidArgument($"frames {frames} is too many for one push.");
+            }
+
+            if (samples == null && frames > 0)
+            {
+                throw NativeApiException.InvalidArgument("samples is NULL.");
+            }
+
+            var copy = new ReadOnlySpan<float>(samples, (int)frames * (int)channels).ToArray();
+            NativeHandles.LiveTranscriptions.Use(live, l => l.Push(copy, (int)sampleRate, (int)channels));
+        });
+    }
+
+    [UnmanagedCallersOnly(EntryPoint = "sharplight_transcription_live_finish", CallConvs = [typeof(CallConvCdecl)])]
+    public static int TranscriptionLiveFinish(nint live, byte** error)
+    {
+        return Guard(error, () =>
+        {
+            if (live == 0)
+            {
+                return;
+            }
+
+            // Out of the table first: later calls with the handle fail, and the engine no longer ends it.
+            var removed = NativeHandles.LiveTranscriptions.Remove(live);
+            NativeHandles.Engines.TryGet(removed.Engine)?.ForgetLive(live);
+            removed.Finish();
+        });
+    }
+
     [UnmanagedCallersOnly(EntryPoint = "sharplight_cancellation_create", CallConvs = [typeof(CallConvCdecl)])]
     public static int CancellationCreate(nint* cancellation, byte** error)
     {
@@ -309,6 +379,65 @@ internal static unsafe class Exports
 
     /// <summary>Flag <c>SHARPLIGHT_PREPARE_INTO_PACKAGE</c>.</summary>
     private const uint PrepareIntoPackage = 1;
+
+    /// <summary>Audio rates and channels a push may have (#959).</summary>
+    private const uint MinSampleRate = 1000;
+    private const uint MaxSampleRate = 768_000;
+    private const uint MaxChannels = 64;
+
+    /// <summary>The flags <c>SHARPLIGHT_LIVE_*</c>.</summary>
+    private const uint LiveFlags = NativeLiveTranscription.NoPartials | NativeLiveTranscription.Translate;
+
+    /// <summary>Reads <c>sharplight_live_transcription_options</c> into recognition options; every value is checked here.</summary>
+    private static Speech.SpeechRecognitionOptions LiveOptions(NativeLiveOptions read)
+    {
+        if (read.Reserved != 0)
+        {
+            throw NativeApiException.InvalidArgument("options.reserved is not 0.");
+        }
+
+        if ((read.Flags & ~LiveFlags) != 0)
+        {
+            throw NativeApiException.InvalidArgument($"options.flags 0x{read.Flags:x} has unknown flags.");
+        }
+
+        if (read.OnUpdate == null)
+        {
+            throw NativeApiException.InvalidArgument("options.on_update is NULL.");
+        }
+
+        if (read.UpdateIntervalMs is > 0 and (< 100 or > 30_000))
+        {
+            throw NativeApiException.InvalidArgument($"options.update_interval_ms {read.UpdateIntervalMs} is not between 100 and 30000.");
+        }
+
+        if (read.MaxPendingAudioMs is > 0 and (< 1000 or > 600_000))
+        {
+            throw NativeApiException.InvalidArgument($"options.max_pending_audio_ms {read.MaxPendingAudioMs} is not between 1000 and 600000.");
+        }
+
+        if (read.AgreementPasses is < 0 or > 10)
+        {
+            throw NativeApiException.InvalidArgument($"options.agreement_passes {read.AgreementPasses} is not between 0 (the default) and 10.");
+        }
+
+        var defaults = Speech.LiveTranscriptionOptions.Default;
+        var language = Utf8.Read(read.Language, "options.language");
+        var prompt = Utf8.Read(read.Prompt, "options.prompt");
+        return new Speech.SpeechRecognitionOptions
+        {
+            Language = string.IsNullOrWhiteSpace(language) ? null : language,
+            Prompt = string.IsNullOrWhiteSpace(prompt) ? null : prompt,
+            Translate = (read.Flags & NativeLiveTranscription.Translate) != 0,
+            Live = new Speech.LiveTranscriptionOptions
+            {
+                UpdateInterval = read.UpdateIntervalMs > 0 ? TimeSpan.FromMilliseconds(read.UpdateIntervalMs) : defaults.UpdateInterval,
+                MaxPendingAudio = read.MaxPendingAudioMs > 0 ? TimeSpan.FromMilliseconds(read.MaxPendingAudioMs) : defaults.MaxPendingAudio,
+                AgreementPasses = read.AgreementPasses > 0 ? read.AgreementPasses : defaults.AgreementPasses,
+                PartialResults = (read.Flags & NativeLiveTranscription.NoPartials) == 0,
+            },
+        };
+    }
 
     /// <summary>More providers than the library has can only be a garbage count.</summary>
     private const nuint MaxProviders = 64;
@@ -379,9 +508,19 @@ internal static unsafe class Exports
             throw NativeApiException.InvalidArgument($"options.kv_type '{kvType}' is not a data type (e.g. f16, bf16, q8_0).");
         }
 
+        var task = Utf8.Read(read.Task, "options.task");
+        var kind = task switch
+        {
+            null or "chat" => Llm.Serving.Hosting.ModelKind.Chat,
+            Models.ModelKinds.SpeechRecognition => Llm.Serving.Hosting.ModelKind.Task,
+            _ => throw NativeApiException.InvalidArgument($"options.task '{task}' is not a task of the C API (\"chat\", \"{Models.ModelKinds.SpeechRecognition}\")."),
+        };
+
         return new Hosting.HostedModelOptions
         {
             Name = "model",
+            Kind = kind,
+            Task = kind == Llm.Serving.Hosting.ModelKind.Task ? task : null,
             Path = Path.GetFullPath(path),
             Device = Utf8.Read(read.Device, "options.device"),
             ContextLength = read.ContextLength > 0 ? read.ContextLength : null,

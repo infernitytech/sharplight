@@ -8,6 +8,9 @@
 #                                                    publishing; C_API_INCLUDE=<folder> overrides the header's folder
 #   SHARPLIGHT_SMOKE_MODEL=<small GGUF chat model>   also prepare, load, cancel, chat and unload it, once per device of
 #   SHARPLIGHT_SMOKE_DEVICES="cpu vulkan"            (or SHARPLIGHT_SMOKE_DEVICE=<one>; default auto)
+#   SHARPLIGHT_SMOKE_SPEECH_MODEL=<speech GGUF>      with SHARPLIGHT_SMOKE_SPEECH_WAV=<16-bit or float WAV>: live transcriptions (#959)
+#                                                    on SHARPLIGHT_SMOKE_SPEECH_DEVICE (default auto); SHARPLIGHT_SMOKE_SPEECH_EXPECT=<word> must be in the transcript,
+#                                                    SHARPLIGHT_SMOKE_SPEECH_PACE=1 pushes in real time (0.5 = twice as fast)
 #   SHARPLIGHT_SMOKE_SMAPS=<prefix>                  Linux: /proc/self/smaps at each step, <prefix>-{before,prepared,...}.txt (#681);
 #                                                    macOS: footprint parts, malloc zones and dirty pages per VM region tag (#809)
 #   SHARPLIGHT_SMOKE_SETTLE_MS=<ms>                  measure the unloaded process again after that long (Metal frees GPU memory later)
@@ -94,6 +97,10 @@ fi
 header="$(realpath tests/Sharplight.Import.Gguf.Tests/Fixtures/Llama-3.2-1B-Instruct-Q4_0_4_4.header.gguf)"
 model_args=()
 if [[ -n "${SHARPLIGHT_SMOKE_MODEL:-}" ]]; then model_args=("$(native_path "$(realpath "$SHARPLIGHT_SMOKE_MODEL")")"); fi
+# The host runs in another folder: absolute paths.
+for speech in SHARPLIGHT_SMOKE_SPEECH_MODEL SHARPLIGHT_SMOKE_SPEECH_WAV; do
+    if [[ -n "${!speech:-}" ]]; then export "$speech=$(native_path "$(realpath "${!speech}")")"; fi
+done
 read -r -a devices <<< "${SHARPLIGHT_SMOKE_DEVICES:-${SHARPLIGHT_SMOKE_DEVICE:-}}"
 if [[ ${#devices[@]} -eq 0 ]]; then devices=(""); fi
 

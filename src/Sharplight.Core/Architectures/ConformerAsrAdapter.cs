@@ -73,7 +73,9 @@ public sealed class ConformerAsrAdapter : IModelAdapter
             graphs[WellKnown.TransducerJointGraph] = BuildJoint();
         }
 
-        long rowFrames = maxFrames / encoder.Rows(maxFrames).Fixed;
+        // Rounded: causal subsampling (Nemotron ASR) gives one row more than frames / factor, and the truncated quotient (7 instead of 8)
+        // made the word times run 12 % slow (#941).
+        long rowFrames = Math.Max(1, (long)Math.Round((double)maxFrames / encoder.Rows(maxFrames).Fixed));
         var decoderConfig = new Dictionary<string, object>
         {
             ["decoding"] = decoding,
