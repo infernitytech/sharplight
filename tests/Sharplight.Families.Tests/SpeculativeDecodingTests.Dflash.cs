@@ -12,7 +12,8 @@ namespace Sharplight.Families.Tests;
 /// DFlash block drafters (llama.cpp <c>dflash</c> GGUF, loaded as the <see cref="AuxiliaryRoles.Draft"/> source of the tiny Llama target of the
 /// EAGLE-3 tests; <c>tools/mk_tiny_dflash.py</c>): a plain drafter and a DFlash2 drafter (convolution, selector lattice, sinks, post norms); a DSpark
 /// drafter (Inkling 2's form: per-layer context K / V, mask embeddings, gated Markov head; <c>tools/mk_tiny_dspark.py</c>, with its own tiny Qwen3 target),
-/// its anchor-sampling form (#558) and Mistral Large 4's DSpark backbone (#740: latent-attention stages, YaRN, <c>DSPARK_VARIANT=mistral4</c>).
+/// its anchor-sampling form (#558) and Mistral Large 4's DSpark backbone (#740: latent-attention stages, YaRN, <c>DSPARK_VARIANT=mistral4</c>; #814: the
+/// same drafter in Mistral's native form, params.json + consolidated.safetensors, through the HF importer).
 /// </summary>
 public partial class SpeculativeDecodingTests
 {
@@ -32,10 +33,12 @@ public partial class SpeculativeDecodingTests
     [InlineData("tiny-random-dspark-dsv4-f32.gguf", true)]
     [InlineData("tiny-random-dspark-dsv41-f32.gguf", false)]
     [InlineData("tiny-random-dspark-dsv41-f32.gguf", true)]
+    [InlineData(MistralFormatDrafter, false)]
+    [InlineData(MistralFormatDrafter, true)]
     public async Task DflashDrafter_GreedyOutput_Matches_NonSpeculativeDecoding(string drafterFile, bool vulkan)
     {
-        var (target, drafter) = DflashPaths(drafterFile);
-        Assert.SkipUnless(File.Exists(drafter), $"{drafter} not present");
+        var (target, drafter, _) = DflashPaths(drafterFile);
+        Assert.SkipUnless(File.Exists(drafter) || Directory.Exists(drafter), $"{drafter} not present");
         await Matches_NonSpeculativeDecoding(target, vulkan, "mtp", vulkan, SamplingParams.GreedyDefault, m =>
         {
             Assert.Equal(DflashDraftHead.TapsOutput, m.Definition.Properties[WellKnown.DraftHiddenSource]);
@@ -68,11 +71,12 @@ public partial class SpeculativeDecodingTests
     [InlineData("tiny-random-dspark-dsv41-f32.gguf", false, 0f)]
     [InlineData("tiny-random-dspark-dsv41-f32.gguf", true, 0f)]
     [InlineData("tiny-random-dspark-dsv41-f32.gguf", false, 0.5f)]
+    [InlineData(MistralFormatDrafter, false, 0f)]
+    [InlineData(MistralFormatDrafter, true, 0f)]
     public async Task DflashDrafter_Proposes_ReferenceDrafts(string drafterFile, bool vulkan, float minConfidence)
     {
-        var (target, drafter) = DflashPaths(drafterFile);
-        string referencePath = drafter + ".reference.json";
-        Assert.SkipUnless(File.Exists(drafter) && File.Exists(referencePath), $"{drafter} or its reference not present");
+        var (target, drafter, referencePath) = DflashPaths(drafterFile);
+        Assert.SkipUnless((File.Exists(drafter) || Directory.Exists(drafter)) && File.Exists(referencePath), $"{drafter} or its reference not present");
         using var reference = JsonDocument.Parse(File.ReadAllText(referencePath));
         using var device = OpenDevice(vulkan);
         using var model = LlmModel.Load(TestHost.Loader, target, new LlmLoadOptions
@@ -183,10 +187,19 @@ public partial class SpeculativeDecodingTests
         Assert.True(metrics.AcceptedDraftTokens > 0, "no draft was accepted");
     }
 
-    private static (string Target, string Drafter) DflashPaths(string drafterFile)
+    /// <summary>
+    /// The mistral4 drafter in Mistral's native form (#814, <c>tools/mk_tiny_dspark_mistral_format.py</c>: params.json + consolidated.safetensors
+    /// with the weights of tiny-random-dspark-mistral4-f32.gguf), read by the HF importer; it shares that GGUF's reference.
+    /// </summary>
+    private const string MistralFormatDrafter = "tiny-random-dspark-mistral4-native";
+
+    private static (string Target, string Drafter, string Reference) DflashPaths(string drafterFile)
     {
-        string gguf = Path.Combine(Path.GetDirectoryName(Path.GetDirectoryName(ModelPath))!, "gguf");
-        string target = drafterFile.Contains("dspark", StringComparison.Ordinal) ? "tiny-random-qwen3-dspark-target-f32.gguf" : "tiny-random-llama-eagle3-target-f32.gguf";
-        return (Path.Combine(gguf, target), Path.Combine(gguf, drafterFile));
+        string models = Path.GetDirectoryName(Path.GetDirectoryName(ModelPath))!;
+        string gguf = Path.Combine(models, "gguf");
+        string target = Path.Combine(gguf, drafterFile.Contains("dspark", StringComparison.Ordinal) ? "tiny-random-qwen3-dspark-target-f32.gguf" : "tiny-random-llama-eagle3-target-f32.gguf");
+        return drafterFile == MistralFormatDrafter
+            ? (target, Path.Combine(models, "hf", drafterFile), Path.Combine(gguf, "tiny-random-dspark-mistral4-f32.gguf.reference.json"))
+            : (target, Path.Combine(gguf, drafterFile), Path.Combine(gguf, drafterFile + ".reference.json"));
     }
 }

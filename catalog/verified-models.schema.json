@@ -67,6 +67,7 @@
               "text-generation",
               "speech-recognition",
               "speech-synthesis",
+              "speech-to-speech",
               "image-generation",
               "video-generation",
               "video-enhancement",
@@ -320,7 +321,8 @@
                     "tiny-vae",
                     "controlnet",
                     "text-recognizer",
-                    "audio"
+                    "audio",
+                    "text-line-orientation"
                   ]
                 },
                 "additionalRoles": {

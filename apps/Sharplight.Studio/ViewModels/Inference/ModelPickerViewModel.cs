@@ -104,7 +104,7 @@ internal sealed partial class ModelPickerViewModel : ObservableObject
 
     private void RefreshCore()
     {
-        var current = _services.Runtime.LoadedModels.Where(model => Kinds.Contains(model.Kind, StringComparer.OrdinalIgnoreCase)).ToList();
+        var current = _services.Runtime.LoadedModels.Where(Offers).ToList();
         if (!Models.Select(option => option.Model).SequenceEqual(current))
         {
             var selectedId = SelectedModel?.Id;
@@ -126,6 +126,15 @@ internal sealed partial class ModelPickerViewModel : ObservableObject
             SelectedModelStateChanged?.Invoke(this, EventArgs.Empty);
         }
     }
+
+    /// <summary>
+    /// Whether the picker lists <paramref name="model"/>: a model of one of its kinds, or, for a picker of OCR models, a chat model that reads text from
+    /// images (<see cref="ModelCapabilities.TextRecognition"/>: GLM-OCR, GOT-OCR 2.0 keep their kind but serve a text recognizer too).
+    /// </summary>
+    /// <param name="model">A resident model.</param>
+    public bool Offers(ILoadedModel model)
+        => Kinds.Contains(model.Kind, StringComparer.OrdinalIgnoreCase)
+           || model.Capabilities.HasFlag(ModelCapabilities.TextRecognition) && Kinds.Contains(Sharplight.Models.ModelKinds.Ocr, StringComparer.OrdinalIgnoreCase);
 
     /// <summary>Chooses <paramref name="model"/> when it is resident and of the kind; otherwise keeps the choice.</summary>
     /// <param name="model">The model to choose, or null to only refresh the list.</param>

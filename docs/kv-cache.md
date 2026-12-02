@@ -562,7 +562,9 @@ used (only the table and the cache's row count differ), so CPU, Vulkan, CUDA and
   reply longer than the window plus the step rows (`cached_tokens` 0 on every request, benchmarks §296). The one-slot decoder's pool therefore holds one
   kept window beside its live one (`KvWindowBlocks.KeptWindowsFor`, counted by `WindowCacheRows`, so `EstimateFootprint` / `FitDecoder`
   include it; the load log says "2 full windows"); it costs one window of the sliding layers' KV, far less than a context. Pools of several
-  slots keep blocks in idle slots' windows and get none; a pool sized below its slots (`windowSlots`) stays as asked.
+  slots keep blocks in idle slots' windows and get none; a pool sized below its slots (`windowSlots`) stays as asked. Measured on
+  Metal (Gemma 4 12B QAT, 166 instead of 99 blocks, benchmarks §296 / #755): requests after a 1.4K-token reply attach the 2544-token
+  prefix (TTFT 6.0 → 0.6-0.8 s), a second round attaches each prompt's own end, decode unchanged, +178 MiB of the 7.3 GiB load.
 - Single-sequence sessions (`LlmModel.CreateSession`: the CLI's one-shot runs; hosts with prefix caching off): when the decode graph has window-sized caches,
   the session compiles the one-slot paged form of the graph (`SessionKvLayout`) with fixed block tables: the full caches map position p to
   row p (identity table over the context's blocks), the window caches map block b to block b mod R of a ring of R blocks,

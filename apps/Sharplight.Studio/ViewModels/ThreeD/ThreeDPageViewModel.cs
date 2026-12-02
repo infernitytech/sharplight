@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using System.Diagnostics;
 using System.Globalization;
+using System.Numerics;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Sharplight.Imaging;
@@ -34,6 +35,10 @@ namespace Sharplight.Studio.ViewModels.ThreeD;
 /// <see cref="ISceneReconstructor"/>) take the further views as the object's other sides in the order front (the main image), left, back, right
 /// (<see cref="MeshGenerationRequest.Sides"/>), keep the mesh settings and use each view file's own transparency as its cut-out
 /// (<see cref="MeshGenerationRequest.ForegroundAlphas"/>); the background model is for single-image runs.
+/// Reconstruction models with a tracking head (VGGT, <see cref="MeshGeneratorCapabilities.MaxTrackQueries"/> &gt; 0) also follow points: the user clicks them on the
+/// first view (<see cref="PlaceTrackPoint"/>, or a grid), the run sends them as <see cref="MeshGenerationRequest.TrackQueries"/> through
+/// <see cref="ISceneReconstructor.ReconstructAsync"/>, and every view shows where each point landed (<see cref="TrackViews"/>: faded where the model thinks
+/// it hidden, dashed where it is unsure); the viewer marks the points in the scene (<see cref="SceneMarkers"/>).
 /// </summary>
 internal sealed partial class ThreeDPageViewModel : InferencePageViewModel
 {
@@ -69,7 +74,11 @@ internal sealed partial class ThreeDPageViewModel : InferencePageViewModel
     private static readonly string[] s_meshKeys = ["resolution", "background", "foreground"];
     private static readonly string[] s_reconstructionKeys = ["confidence", "points", "fit"];
 
+    private static readonly int[] s_trackGridSides = [3, 4, 6, 8, 12, 16];
+
     private MeshGeneratorCapabilities? _capabilities;
+    private readonly List<Vector2> _trackQueries = [];
+    private ImageInput? _trackImage;   // the first view the queries were placed on
 
     /// <param name="services">The services.</param>
     /// <param name="navigator">Moves to the library and Discover.</param>
@@ -77,7 +86,7 @@ internal sealed partial class ThreeDPageViewModel : InferencePageViewModel
         : base(services, navigator, ModelKinds.ThreeDGeneration, "3d", CreateParameters(services))
     {
         Source = new ImageInputViewModel(services.Platform, text => Notice = text, "Image",
-            "Drop a picture of one object here or choose a file (PNG, JPEG, WebP, BMP, GIF). A plain background works best.", OnInputChanged);
+            "Drop a picture of one object here or choose a file (PNG, JPEG, WebP, BMP, GIF). A plain background works best.", OnSourceChanged);
         foreach (string key in s_diffusionKeys.Concat(s_reconstructionKeys))
         {
             Panel.SetVisible(key, false);   // shown once a probed model says it denoises / reconstructs from views
@@ -138,6 +147,7 @@ internal sealed partial class ThreeDPageViewModel : InferencePageViewModel
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(UsesFileAlpha))]
     [NotifyPropertyChangedFor(nameof(ViewsSummary))]
+    [NotifyPropertyChangedFor(nameof(CanTrack))]
     public partial bool ReconstructsScene { get; set; }
 
     /// <summary>The further views of a multi-view request (after <see cref="Source"/>, the first view); a view whose image is removed leaves the list.</summary>
@@ -150,6 +160,45 @@ internal sealed partial class ThreeDPageViewModel : InferencePageViewModel
     [NotifyPropertyChangedFor(nameof(UsesFileAlpha))]
     [NotifyPropertyChangedFor(nameof(ViewsSummary))]
     public partial int MaxImages { get; set; } = 1;
+
+    /// <summary>The most points the chosen model tracks in one request (0: it does not track, or is not probed yet).</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanTrack))]
+    [NotifyPropertyChangedFor(nameof(TrackHint))]
+    public partial int MaxTrackQueries { get; set; }
+
+    /// <summary>The chosen model follows points across the views and the first view has an image, so points can be placed on it.</summary>
+    public bool CanTrack => ReconstructsScene && MaxTrackQueries > 0 && Source.HasImage;
+
+    /// <summary>The points to track, in pixels of the first view's image (the first pixel's centre at 0).</summary>
+    public IReadOnlyList<Vector2> TrackQueries => _trackQueries;
+
+    /// <summary>The track points drawn on the first view.</summary>
+    [ObservableProperty]
+    public partial IReadOnlyList<TrackMarker> QueryMarkers { get; private set; } = [];
+
+    /// <summary>Cells per side of the grid <see cref="TrackGridCommand"/> places.</summary>
+    [ObservableProperty]
+    public partial int TrackGridSide { get; set; } = 4;
+
+    /// <summary>The grid sizes offered.</summary>
+    public IReadOnlyList<int> TrackGridSides => s_trackGridSides;
+
+    /// <summary>What the track points do, or what is missing.</summary>
+    public string TrackHint => MaxTrackQueries <= 0 ? ""
+        : _trackQueries.Count == 0 ? "Click points on the first view to follow them into the other views (right-click removes one), or place a grid."
+        : !ExtraViews.Any(v => v.HasImage) ? string.Create(CultureInfo.InvariantCulture, $"{_trackQueries.Count} points. Add further views: the points are tracked into them.")
+        : string.Create(CultureInfo.InvariantCulture, $"{_trackQueries.Count} of up to {MaxTrackQueries} points, tracked into the other views on Generate.");
+
+    /// <summary>The last run's tracks: every view with the points where the model followed them to (empty when it tracked none).</summary>
+    public ObservableCollection<TrackViewViewModel> TrackViews { get; } = [];
+
+    /// <summary>The last run tracked points.</summary>
+    public bool HasTracks => TrackViews.Count > 0;
+
+    /// <summary>The tracked points in the scene, drawn over the shown object, or null.</summary>
+    [ObservableProperty]
+    public partial IReadOnlyList<MeshMarker>? SceneMarkers { get; private set; }
 
     /// <summary>The chosen model takes several views (of a scene, or of an object's sides: <see cref="ReconstructsScene"/>).</summary>
     public bool AcceptsViews => MaxImages > 1;
@@ -247,6 +296,7 @@ internal sealed partial class ThreeDPageViewModel : InferencePageViewModel
         AcceptsPrompt = false;
         MaxImages = 1;
         ReconstructsScene = false;
+        MaxTrackQueries = 0;
         foreach (string key in s_diffusionKeys.Concat(s_reconstructionKeys))
         {
             Panel.SetVisible(key, false);   // until the probe says the model denoises / reconstructs from views
@@ -306,8 +356,21 @@ internal sealed partial class ThreeDPageViewModel : InferencePageViewModel
 
     partial void OnPromptChanged(string value) => OnInputChanged();
 
+    // A new first view invalidates the points placed on the old one.
+    private void OnSourceChanged()
+    {
+        if (!ReferenceEquals(Source.Image, _trackImage) && _trackQueries.Count > 0)
+        {
+            SetTrackQueries([]);
+        }
+
+        OnInputChanged();
+    }
+
     private void OnInputChanged()
     {
+        OnPropertyChanged(nameof(CanTrack));
+        OnPropertyChanged(nameof(TrackHint));
         OnPropertyChanged(nameof(ViewsSummary));
         OnPropertyChanged(nameof(CanUseBackgroundModel));
         OnPropertyChanged(nameof(UsesFileAlpha));
@@ -337,6 +400,7 @@ internal sealed partial class ThreeDPageViewModel : InferencePageViewModel
                 AcceptsPrompt = capabilities.AcceptsPrompt;
                 MaxImages = Math.Max(1, capabilities.MaxImages);
                 ReconstructsScene = AcceptsViews && reconstructs;
+                MaxTrackQueries = ReconstructsScene && lease.Client is ISceneReconstructor ? Math.Max(0, capabilities.MaxTrackQueries) : 0;
                 foreach (string key in s_diffusionKeys)
                 {
                     Panel.SetVisible(key, capabilities.Denoises);
@@ -450,6 +514,7 @@ internal sealed partial class ThreeDPageViewModel : InferencePageViewModel
         Panel.Persist();
         Notice = "";
         var request = new MeshGenerationRequest { Image = image, Prompt = prompt.Length > 0 ? prompt : null, ForegroundAlpha = fileAlpha };
+        TrackViewSource[]? trackViews = null;
         if (image is not null && AcceptsViews)
         {
             var extra = ExtraViews.Where(v => v.Image is not null).ToList();
@@ -466,20 +531,31 @@ internal sealed partial class ThreeDPageViewModel : InferencePageViewModel
                     };
                 }
 
+                if (ReconstructsScene && MaxTrackQueries > 0 && _trackQueries.Count > 0)
+                {
+                    request = request with { TrackQueries = [.. _trackQueries.Take(MaxTrackQueries)] };
+                    input["track points"] = Math.Min(_trackQueries.Count, MaxTrackQueries).ToString(CultureInfo.InvariantCulture);
+                    trackViews = [new(string.Create(CultureInfo.InvariantCulture, $"View 1 · {Source.Name}"), Source.Preview, image.Width, image.Height),
+                        .. extra.Select((v, i) => new TrackViewSource(string.Create(CultureInfo.InvariantCulture, $"View {i + 2} · {v.Name}"), v.Preview,
+                            v.Image!.Width, v.Image.Height))];
+                }
+
                 input["views"] = (extra.Count + 1).ToString(CultureInfo.InvariantCulture);
                 input["image"] = string.Join(", ", new[] { Source.Name }.Concat(extra.Select(v => v.Name)));
                 title = string.Create(CultureInfo.InvariantCulture, $"{Source.Name} + {extra.Count} views");
             }
         }
 
-        Queue.Enqueue(title, model.Id, context => GenerateAsync(model, remover, request, options, values, input, name, title, context));
+        Queue.Enqueue(title, model.Id, context => GenerateAsync(model, remover, request, options, values, input, name, title, trackViews, context));
         OnPropertyChanged(nameof(IsGenerating));
         RunCommand.NotifyCanExecuteChanged();
     }
 
     private async Task GenerateAsync(ILoadedModel model, ILoadedModel? remover, MeshGenerationRequest request, MeshGenerationOptions options,
-        Dictionary<string, string> values, Dictionary<string, string> input, string name, string title, RunContext context)
+        Dictionary<string, string> values, Dictionary<string, string> input, string name, string title, TrackViewSource[]? trackViews, RunContext context)
     {
+        TrackViewViewModel[]? tracked = null;
+        IReadOnlyList<MeshMarker>? sceneMarkers = null;
         var watch = Stopwatch.StartNew();
         Mesh3D? mesh = null;
         RunOutcome outcome = RunOutcome.Completed;
@@ -503,7 +579,22 @@ internal sealed partial class ThreeDPageViewModel : InferencePageViewModel
             using var lease = await model.AcquireClientAsync<IMeshGenerator>(context.CancellationToken).ConfigureAwait(false);
             context.Report(0, "Generating");
             var progress = new Progress<double>(share => context.Report(share, "Generating"));
-            mesh = (await lease.Client.GenerateAsync(request, options, progress, context.CancellationToken).ConfigureAwait(false)).WithNormals();
+            if (trackViews is not null && request.TrackQueries is { Count: > 0 } && lease.Client is ISceneReconstructor reconstructor)
+            {
+                // The tracks come with the reconstruction (VGGT's tracking head); the point cloud is the same GenerateAsync returns.
+                var scene = await reconstructor.ReconstructAsync(request, options, progress, context.CancellationToken).ConfigureAwait(false);
+                mesh = scene.PointCloud.WithNormals();
+                if (scene.Tracks is { } tracks)
+                {
+                    tracked = [.. tracks.Take(trackViews.Length).Select((track, v) => new TrackViewViewModel(trackViews[v].Title, trackViews[v].Preview,
+                        trackViews[v].Width, trackViews[v].Height, TrackDrawing.Markers(track), TrackDrawing.Summarize(track)))];
+                    sceneMarkers = TrackDrawing.ScenePoints(scene, options.PointSource ?? ReconstructionPointSource.DepthAndCameras);
+                }
+            }
+            else
+            {
+                mesh = (await lease.Client.GenerateAsync(request, options, progress, context.CancellationToken).ConfigureAwait(false)).WithNormals();
+            }
         }
         catch (OperationCanceledException)
         {
@@ -542,8 +633,13 @@ internal sealed partial class ThreeDPageViewModel : InferencePageViewModel
                 files[CutoutName] = cutout;
             }
 
+            if (tracked is not null)
+            {
+                metadata["tracked"] = string.Join(" · ", tracked.Skip(1).Select((view, i) => string.Create(CultureInfo.InvariantCulture, $"view {i + 2}: {view.Summary}")));
+            }
+
             var shown = mesh;
-            Services.Dispatcher.Post(() => Show(shown, name));
+            Services.Dispatcher.Post(() => Show(shown, name, tracked, sceneMarkers));
         }
 
         var record = new RunRecord
@@ -615,14 +711,97 @@ internal sealed partial class ThreeDPageViewModel : InferencePageViewModel
         return (request with { ForegroundAlpha = alpha }, PngCodec.EncodeRgba(image, alpha, System.IO.Compression.CompressionLevel.Fastest), remover.Id);
     }
 
-    /// <summary>Shows <paramref name="mesh"/> in the viewer.</summary>
+    /// <summary>Shows <paramref name="mesh"/> in the viewer, with the run's tracks when it has any.</summary>
     /// <param name="mesh">The object.</param>
     /// <param name="name">The name exports start from.</param>
-    internal void Show(Mesh3D mesh, string name)
+    /// <param name="tracks">Every view with its tracked points, or null.</param>
+    /// <param name="markers">The tracked points in the scene, or null.</param>
+    internal void Show(Mesh3D mesh, string name, IReadOnlyList<TrackViewViewModel>? tracks = null, IReadOnlyList<MeshMarker>? markers = null)
     {
         Mesh = mesh;
+        SceneMarkers = markers is { Count: > 0 } ? markers : null;
         ResultName = name;
         ResultSummary = Describe(mesh);
+        TrackViews.Clear();
+        foreach (var view in tracks ?? [])
+        {
+            TrackViews.Add(view);
+        }
+
+        OnPropertyChanged(nameof(HasTracks));
+    }
+
+    /// <summary>
+    /// Adds a track point at (<paramref name="x"/>, <paramref name="y"/>) of the first view (fractions of its width and height), or with
+    /// <paramref name="remove"/> removes the point nearest to it (within 4 % of the image's larger side).
+    /// </summary>
+    /// <param name="x">The position across, 0 to 1.</param>
+    /// <param name="y">The position down, 0 to 1.</param>
+    /// <param name="remove">Remove the nearest point instead.</param>
+    internal void PlaceTrackPoint(double x, double y, bool remove)
+    {
+        if (!CanTrack || Source.Image is not { } image)
+        {
+            return;
+        }
+
+        var at = new Vector2((float)((Math.Clamp(x, 0, 1) * image.Width) - 0.5), (float)((Math.Clamp(y, 0, 1) * image.Height) - 0.5));
+        var points = _trackQueries.ToList();
+        if (remove)
+        {
+            float reach = 0.04f * Math.Max(image.Width, image.Height);
+            int nearest = -1;
+            for (int i = 0; i < points.Count; i++)
+            {
+                if (Vector2.Distance(points[i], at) <= reach && (nearest < 0 || Vector2.Distance(points[i], at) < Vector2.Distance(points[nearest], at)))
+                {
+                    nearest = i;
+                }
+            }
+
+            if (nearest < 0)
+            {
+                return;
+            }
+
+            points.RemoveAt(nearest);
+        }
+        else
+        {
+            if (points.Count >= MaxTrackQueries)
+            {
+                Notice = string.Create(CultureInfo.InvariantCulture, $"The model tracks at most {MaxTrackQueries} points.");
+                return;
+            }
+
+            points.Add(at);
+        }
+
+        SetTrackQueries(points);
+    }
+
+    /// <summary>Replaces the track points by a grid of <see cref="TrackGridSide"/> × <see cref="TrackGridSide"/> points spread over the first view.</summary>
+    [RelayCommand]
+    private void TrackGrid()
+    {
+        if (CanTrack && Source.Image is { } image)
+        {
+            SetTrackQueries([.. TrackDrawing.Grid(image.Width, image.Height, TrackGridSide).Take(MaxTrackQueries)]);
+        }
+    }
+
+    /// <summary>Removes every track point.</summary>
+    [RelayCommand]
+    private void ClearTrackPoints() => SetTrackQueries([]);
+
+    private void SetTrackQueries(IReadOnlyList<Vector2> points)
+    {
+        _trackQueries.Clear();
+        _trackQueries.AddRange(points);
+        _trackImage = points.Count > 0 ? Source.Image : null;
+        QueryMarkers = TrackDrawing.QueryMarkers(_trackQueries);
+        OnPropertyChanged(nameof(TrackQueries));
+        OnPropertyChanged(nameof(TrackHint));
     }
 
     /// <summary>One line about the object: <c>12,345 vertices · 24,000 triangles · 1.02 × 0.98 × 0.61</c>.</summary>
@@ -767,4 +946,7 @@ internal sealed partial class ThreeDPageViewModel : InferencePageViewModel
             };
         }, presets);
     }
+
+    /// <summary>A view of a tracking run as the page shows it afterwards.</summary>
+    private sealed record TrackViewSource(string Title, byte[]? Preview, int Width, int Height);
 }

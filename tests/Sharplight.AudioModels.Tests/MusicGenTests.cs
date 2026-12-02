@@ -2,7 +2,7 @@ using Sharplight.Audio;
 
 namespace Sharplight.AudioModels.Tests;
 
-/// <summary>MusicGen small (and medium, when present) against transformers' MusicgenForConditionalGeneration: greedy codes with guidance 3 token by token, the decoded audio, the streaming path.</summary>
+/// <summary>MusicGen small (and medium, large and the stereo models, when present) against transformers' MusicgenForConditionalGeneration: greedy codes with guidance 3 token by token, the decoded audio, the streaming path.</summary>
 public class MusicGenTests
 {
     private const string Model = "musicgen-small";
@@ -19,40 +19,63 @@ public class MusicGenTests
     [InlineData(true, Model)]
     [InlineData(false, "musicgen-medium")]
     [InlineData(true, "musicgen-medium")]
+    [InlineData(false, "musicgen-large")]
+    [InlineData(true, "musicgen-large")]
+    [InlineData(false, "musicgen-stereo-small")]
+    [InlineData(true, "musicgen-stereo-small")]
+    [InlineData(false, "musicgen-stereo-medium")]
+    [InlineData(true, "musicgen-stereo-medium")]
     public async Task Greedy_codes_and_audio_match_the_reference(bool gpu, string name)
     {
+        // Stereo models predict 8 codebooks (left and right alternating) and decode two channels, interleaved in the reference audio.
+        int channels = name.Contains("stereo", StringComparison.Ordinal) ? 2 : 1;
         AudioModels.Require(AudioModels.Model(name), AudioModels.Reference(ReferenceOf(name, "codes.i32")), AudioModels.Reference(ReferenceOf(name, "audio.f32")));
         using var model = AudioModels.Load(AudioModels.Open(gpu), AudioModels.Model(name));
         using var generator = AudioModels.Client<IMusicGenerator>(model);
         Assert.Equal(32000, generator.SampleRate);
         var expected = AudioModels.Ints(ReferenceOf(name, "codes.i32"));
-        int frames = expected.Length / 4;
-        var request = new MusicGenerationRequest { Prompt = Prompt, Duration = TimeSpan.FromSeconds(frames / generator.FrameRate) };
+        int frames = expected.Length / (4 * channels);
+        // A reference may use its own prompt (<model>_prompt.txt): greedy codes flip at near-ties of the guided logits, so each reference avoids one.
+        string prompt = File.Exists(AudioModels.Reference(ReferenceOf(name, "prompt.txt"))) ? File.ReadAllText(AudioModels.Reference(ReferenceOf(name, "prompt.txt"))) : Prompt;
+        var request = new MusicGenerationRequest { Prompt = prompt, Duration = TimeSpan.FromSeconds(frames / generator.FrameRate) };
         var options = new MusicGenerationOptions { Greedy = true };
 
         var codes = await generator.GenerateCodesAsync(request, options);
         Assert.Equal(frames, codes.Frames);
+        Assert.Equal(4 * channels, codes.Codebooks);
         int wrong = expected.Where((v, i) => v != codes.Values.Span[i]).Count();
-        ParityReport.Write($"{name} {AudioModels.Provider(gpu)}: {wrong} of {expected.Length} greedy codes differ");
+        int first = Enumerable.Range(0, expected.Length).Where(i => expected[i] != codes.Values.Span[i]).Select(i => i % frames).DefaultIfEmpty(-1).Min();
+        ParityReport.Write($"{name} {AudioModels.Provider(gpu)}: {wrong} of {expected.Length} greedy codes differ" + (wrong > 0 ? $" (from frame {first})" : ""));
         Assert.True(wrong == 0, $"{wrong} of {expected.Length} codes differ");
 
         var audio = (await generator.GenerateAsync(request, options)).Audio;
         var reference = AudioModels.Floats(ReferenceOf(name, "audio.f32"));
+        Assert.Equal(channels, audio.Channels);
         Assert.Equal(reference.Length, audio.Samples.Length);
         double error = AudioModels.RelativeRms(audio.Samples.Span, reference);
         ParityReport.Write($"{name} {AudioModels.Provider(gpu)}: audio relative RMS {error:E2}");
-        Assert.True(error < 2e-3, $"relative RMS {error}");
+        // The stereo checkpoints store f16 weights, which the GPUs multiply with f16 activations by default (MatrixPrecision.Full: 4e-6 on CUDA).
+        double bound = gpu && channels == 2 ? 5e-3 : 2e-3;
+        Assert.True(error < bound, $"relative RMS {error}");
     }
 
-    [Fact]
-    public async Task Streaming_pieces_add_up_to_the_music()
+    [Theory]
+    [InlineData(Model)]
+    [InlineData("musicgen-stereo-small")]
+    public async Task Streaming_pieces_add_up_to_the_music(string name)
     {
-        RequireAll();
-        using var model = AudioModels.Load(AudioModels.Open(gpu: false), AudioModels.Model(Model));
+        AudioModels.Require(AudioModels.Model(name), AudioModels.Reference(ReferenceOf(name, "codes.i32")), AudioModels.Reference(ReferenceOf(name, "audio.f32")));
+        int channels = name.Contains("stereo", StringComparison.Ordinal) ? 2 : 1;
+        using var model = AudioModels.Load(AudioModels.Open(gpu: false), AudioModels.Model(name));
         using var generator = AudioModels.Client<IMusicGenerator>(model);
-        var expected = AudioModels.Ints("musicgen_codes.i32");
-        int frames = expected.Length / 4;
-        var request = new MusicGenerationRequest { Prompt = Prompt, Duration = TimeSpan.FromSeconds(frames / generator.FrameRate) };
+        var expected = AudioModels.Ints(ReferenceOf(name, "codes.i32"));
+        int frames = expected.Length / (4 * channels);
+        string promptFile = AudioModels.Reference(ReferenceOf(name, "prompt.txt"));
+        var request = new MusicGenerationRequest
+        {
+            Prompt = File.Exists(promptFile) ? File.ReadAllText(promptFile) : Prompt,
+            Duration = TimeSpan.FromSeconds(frames / generator.FrameRate),
+        };
         var samples = new List<float>();
         int pieces = 0;
         AudioGenerationResult? result = null;
@@ -60,6 +83,7 @@ public class MusicGenTests
         {
             if (update.Audio is { } piece)
             {
+                Assert.Equal(channels, piece.Channels);
                 samples.AddRange(piece.Samples.Span);
                 pieces++;
             }
@@ -70,7 +94,7 @@ public class MusicGenTests
         Assert.NotNull(result);
         Assert.Equal(samples.Count, result.Audio.Samples.Length);
 
-        var reference = AudioModels.Floats("musicgen_audio.f32");
+        var reference = AudioModels.Floats(ReferenceOf(name, "audio.f32"));
         Assert.Equal(reference.Length, samples.Count);
         Assert.True(pieces >= 1);
         double error = AudioModels.RelativeRms(samples.ToArray(), reference);

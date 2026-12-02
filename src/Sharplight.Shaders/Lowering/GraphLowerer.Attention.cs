@@ -186,7 +186,8 @@ public sealed partial class GraphLowerer
     /// <summary>
     /// Attention of a pass with rows that look ahead (<c>LOOKAHEAD</c>: row t sees keys up to its position plus lookahead[t]; with a window and
     /// <c>lookahead_block</c> (<c>LOOK_BLOCK</c>) also the earlier rows of its block beyond the window). Flash attention where the plain pass would take it (the hand-written CUDA kernel, <c>fe</c> with
-    /// <c>FE_CAUSAL</c> or <c>fa</c>, each with the per-row key limit; the block's key range ends at its last row's limit), else and for
+    /// <c>FE_CAUSAL</c> or <c>fa</c>, on Metal <c>fm</c> where <see cref="Frag8Flash"/> holds apart from the lookahead (#718: head sizes up to
+    /// 512, where <c>fa</c>'s tiles do not fit), each with the per-row key limit; the block's key range ends at its last row's limit), else and for
     /// passes of few rows the per-(head, query) kernel, sliced like the scalar kernel's on devices with a submission budget. Split-K decoding
     /// and the mixed form (decode rows next to prompt chunks) have no lookahead: such steps run the flash kernel on every run, or the
     /// per-(head, query) kernel when the runs are short (see <see cref="FlashWhen"/>). <c>SHARPLIGHT_ATTN_LOOKAHEAD_FLASH=0</c> keeps
@@ -212,8 +213,9 @@ public sealed partial class GraphLowerer
         };
         bool form = DiagnosticSwitches.AttentionLookaheadFlash && plan.Selection is null && plan.Compressed is null && plan.RelativeBias is null
                     && plan.Sinks is not { Rank: 2 } && a.Get("chunk", 0) == 0 && MqaAttention(plan) is null;
-        bool wide = form && !CanUseFlashAttention(look) && WideFlashAttention(look);
-        bool flash = form && (wide || CanUseFlashAttention(look));
+        bool frag8 = form && Frag8Flash(look, lookahead: true);
+        bool wide = form && !frag8 && !CanUseFlashAttention(look) && WideFlashAttention(look);
+        bool flash = frag8 || (form && (wide || CanUseFlashAttention(look)));
         long maxRows = q.Symbol is null ? q.Shape[0] : Bound(Dim.Sym(q.Symbol));
         long sliceRows = SliceRows(look, flash, maxRows);
         var kernel = Lib("attention.slang", "main", macros);
@@ -221,7 +223,11 @@ public sealed partial class GraphLowerer
         {
             long first = firstRow;
             var variants = new List<KernelVariant>();
-            if (first == 0 && flash)
+            if (first == 0 && frag8)
+            {
+                variants.Add(Frag8FlashVariant(look, FlashWhen(look), macros));
+            }
+            else if (first == 0 && flash)
             {
                 bool native = NativeFlashAttention(look);
                 if (native)
@@ -788,17 +794,18 @@ public sealed partial class GraphLowerer
     /// Whether causal prompt rows run <c>fm</c> (attention.slang: flash attention on 8x8 simdgroup matrices whose scores, probabilities and
     /// output accumulators stay in fragments, read and rescaled per lane through MSL's <c>thread_elements</c>; #656): on devices with 8x8 fragments
     /// only (<see cref="SmallFragments"/>) compiling MSL, for plain causal attention (sliding windows, runs of a multi-sequence step, paged caches
-    /// and per-head sinks included; no lookahead, chunks, masks, score biases or soft caps) over f16, q8_0, q4_0 or f8e4m3_b32 caches (f32 with
+    /// and per-head sinks included; no chunks, masks, score biases or soft caps; lookahead only with <paramref name="lookahead"/>, set by
+    /// <see cref="EmitLookaheadAttention"/>, whose passes bind the per-row limits) over f16, q8_0, q4_0 or f8e4m3_b32 caches (f32 with
     /// reduced precision, as <c>fa</c>) with head sizes that are multiples of 8, padded up to 512, unless <c>SHARPLIGHT_ATTN_FM=0</c>. It takes
     /// 32 KiB of threadgroup memory at most, where <c>fa</c>'s 32-query tiles need 48 KiB at head size 256: before it Gemma 4's 256- and
     /// 512-wide heads ran the per-(head, query) kernel on Metal. Apple M6, Gemma 4 12B QAT q4_0, q8_0 cache: see docs/macos.md "Flash attention on 8x8 fragments".
     /// </summary>
-    private bool Frag8Flash(AttentionPlan plan)
+    private bool Frag8Flash(AttentionPlan plan, bool lookahead = false)
     {
         var a = plan.Node.Attributes;
         bool plain = !plan.Full && (plan.Seq is null || plan.Runs is not null) && plan.Spans is null && plan.Sinks is not { Rank: 2 }
                      && plan.Selection is null && plan.Compressed is null && plan.RelativeBias is null && plan.PositionBias is null && plan.Mask is null
-                     && plan.Disentangled is null && plan.Lookahead is null && !plan.Macros.ContainsKey("LOOKAHEAD") && a.Get("causal", true)
+                     && plan.Disentangled is null && (lookahead || (plan.Lookahead is null && !plan.Macros.ContainsKey("LOOKAHEAD"))) && a.Get("causal", true)
                      && a.Get("chunk", 0) == 0 && a.Get("softcap", 0f) <= 0 && a.Get<float[]?>("alibi_slopes", null) is null
                      && a.Get<float[]?>("position_bias", null) is null;
         bool typeAllowed = (plan.K.Type == DataType.F16 || IsQuantizedKv(plan.K.Type) || (plan.K.Type == DataType.F32 && (ReducedPrecision(plan) || FastMatrixProducts)))

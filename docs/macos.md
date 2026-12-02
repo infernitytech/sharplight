@@ -798,8 +798,12 @@ branch `macos/metal-r1`, round 2 (split-K `gemm_sg`, 8x8 flash attention, `int_d
   (Metal has 32 KiB), so before #656 causal prompt rows with head sizes above 128 (Gemma 4's 256 sliding / 512 global layers, Gemma 3,
   Qwen3.5) ran the per-(head, query) kernel on Metal. `fm` (attention.slang, `GraphLowerer.Frag8Flash`) keeps scores, probabilities and
   output accumulators in `simdgroup_matrix` fragments within 32 KiB for padded head sizes up to 512 (subgroup pairs split the head
-  dimensions above 256), over any KV format, with windows, multi-sequence runs, paged caches and per-head sinks; lookahead passes (image
-  prompts) still take the older kernels (#718). It serves head size 128 too (6 % faster than `fa` there). Its per-lane rescale needs MSL's
+  dimensions above 256), over any KV format, with windows, multi-sequence runs, paged caches and per-head sinks. Lookahead passes (image
+  rows of Gemma 3 / Gemma 4 `bidirectional_sliding` prompts) run it too since #718 (per-lane row limits `look[t]` / `look_back`, the
+  block's key range from its last / first row as in `fa`; before, they took `fa` up to head size 128 and the per-(head, query) kernel
+  above). One lookahead pass at Gemma 4 12B's sliding-layer shape (16 / 8 heads, head size 256, window 1024, f16 cache, a 280-row image block)
+  on the M6, wall time per pass including upload and readback: 1024 rows 22 → 6.5-11 ms, 2048 rows 58 → 15-31 ms; head size 512 (one KV head)
+  at 1024 rows 43 → 16-28 ms (`SHARPLIGHT_ATTN_LOOKAHEAD_FLASH=0` gives the old kernels). It serves head size 128 too (6 % faster than `fa` there). Its per-lane rescale needs MSL's
   `thread_elements()`, which Slang's `CoopMat` does not expose on Metal, so the kernel carries it in `__intrinsic_asm` helpers; on current
   Metal compilers `thread_elements()` returns the whole `storage_type` (vec<T, 64>), whose first two entries are the lane's elements. Gemma 4
   12B QAT on the M6: a 2048-token prefill's attention 7.1 s → 0.6 s, prefill 114 → 182 tok/s (llama.cpp without the tensor API: 193;

@@ -1,0 +1,61 @@
+NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition driver 610.57
+ KHR 16x16x16 f16*f16+f16->f16 scope=3 sat=0
+ KHR 16x8x16 f16*f16+f16->f16 scope=3 sat=0
+ KHR 16x8x8 f16*f16+f16->f16 scope=3 sat=0
+ KHR 16x16x16 f16*f16+f32->f32 scope=3 sat=0
+ KHR 16x8x16 f16*f16+f32->f32 scope=3 sat=0
+ KHR 16x8x8 f16*f16+f32->f32 scope=3 sat=0
+ KHR 16x16x32 u8*u8+u32->u32 scope=3 sat=0
+ KHR 16x16x32 s8*s8+s32->s32 scope=3 sat=0
+ KHR 16x8x32 u8*u8+u32->u32 scope=3 sat=0
+ KHR 16x8x32 s8*s8+s32->s32 scope=3 sat=0
+ KHR 16x16x16 bf16*bf16+f32->f32 scope=3 sat=0
+ KHR 16x16x32 e5m2*e5m2+f16->f16 scope=3 sat=0
+ KHR 16x16x32 e5m2*e5m2+f32->f32 scope=3 sat=0
+ KHR 16x16x32 e4m3*e4m3+f16->f16 scope=3 sat=0
+ KHR 16x16x32 e4m3*e4m3+f32->f32 scope=3 sat=0
+ NV2 gran 16x16x16 f16*f16+f16->f16 scope=3 wg=0
+ NV2 gran 16x16x16 f16*f16+f32->f32 scope=3 wg=0
+ NV2 gran 16x16x32 u8*u8+u32->u32 scope=3 wg=0
+ NV2 gran 16x16x32 s8*s8+s32->s32 scope=3 wg=0
+ NV2 gran 16x16x16 bf16*bf16+f32->f32 scope=3 wg=0
+ NV2 gran 16x16x16 f16*f16+f16->f16 scope=2 wg=32
+ NV2 gran 16x16x16 f16*f16+f32->f32 scope=2 wg=32
+ NV2 gran 16x16x32 u8*u8+u32->u32 scope=2 wg=32
+ NV2 gran 16x16x32 s8*s8+s32->s32 scope=2 wg=32
+ NV2 gran 16x16x16 bf16*bf16+f32->f32 scope=2 wg=32
+ NV2 gran 16x16x16 f16*f16+f16->f16 scope=2 wg=64
+ NV2 gran 16x16x16 f16*f16+f32->f32 scope=2 wg=64
+ NV2 gran 16x16x32 u8*u8+u32->u32 scope=2 wg=64
+ NV2 gran 16x16x32 s8*s8+s32->s32 scope=2 wg=64
+ NV2 gran 16x16x16 bf16*bf16+f32->f32 scope=2 wg=64
+ NV2 gran 32x16x16 f16*f16+f16->f16 scope=2 wg=128
+ NV2 gran 32x16x16 f16*f16+f32->f32 scope=2 wg=128
+ NV2 gran 32x16x32 u8*u8+u32->u32 scope=2 wg=128
+ NV2 gran 32x16x32 s8*s8+s32->s32 scope=2 wg=128
+ NV2 gran 32x16x16 bf16*bf16+f32->f32 scope=2 wg=128
+ NV2 gran 32x32x16 f16*f16+f16->f16 scope=2 wg=256
+ NV2 gran 32x32x16 f16*f16+f32->f32 scope=2 wg=256
+ NV2 gran 32x32x32 u8*u8+u32->u32 scope=2 wg=256
+ NV2 gran 32x32x32 s8*s8+s32->s32 scope=2 wg=256
+ NV2 gran 32x32x16 bf16*bf16+f32->f32 scope=2 wg=256
+ NV2 gran 16x16x32 e5m2*e5m2+f16->f16 scope=3 wg=0
+ NV2 gran 16x16x32 e5m2*e5m2+f32->f32 scope=3 wg=0
+ NV2 gran 16x16x32 e4m3*e4m3+f16->f16 scope=3 wg=0
+ NV2 gran 16x16x32 e4m3*e4m3+f32->f32 scope=3 wg=0
+ NV2 gran 16x16x32 e5m2*e5m2+f16->f16 scope=2 wg=32
+ NV2 gran 16x16x32 e5m2*e5m2+f32->f32 scope=2 wg=32
+ NV2 gran 16x16x32 e4m3*e4m3+f16->f16 scope=2 wg=32
+ NV2 gran 16x16x32 e4m3*e4m3+f32->f32 scope=2 wg=32
+ NV2 gran 16x16x32 e5m2*e5m2+f16->f16 scope=2 wg=64
+ NV2 gran 16x16x32 e5m2*e5m2+f32->f32 scope=2 wg=64
+ NV2 gran 16x16x32 e4m3*e4m3+f16->f16 scope=2 wg=64
+ NV2 gran 16x16x32 e4m3*e4m3+f32->f32 scope=2 wg=64
+ NV2 gran 32x16x32 e5m2*e5m2+f16->f16 scope=2 wg=128
+ NV2 gran 32x16x32 e5m2*e5m2+f32->f32 scope=2 wg=128
+ NV2 gran 32x16x32 e4m3*e4m3+f16->f16 scope=2 wg=128
+ NV2 gran 32x16x32 e4m3*e4m3+f32->f32 scope=2 wg=128
+ NV2 gran 32x32x32 e5m2*e5m2+f16->f16 scope=2 wg=256
+ NV2 gran 32x32x32 e5m2*e5m2+f32->f32 scope=2 wg=256
+ NV2 gran 32x32x32 e4m3*e4m3+f16->f16 scope=2 wg=256
+ NV2 gran 32x32x32 e4m3*e4m3+f32->f32 scope=2 wg=256

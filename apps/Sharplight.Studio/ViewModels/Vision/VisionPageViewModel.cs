@@ -54,6 +54,7 @@ internal sealed partial class VisionPageViewModel : InferencePageViewModel
     private IReadOnlyList<SegmentMask> _masks = [];
     private IReadOnlyList<SegmentMask?> _objectMasks = [];
     private int _version;
+    private IReadOnlyList<string> _recognitionTasks = [];
 
     /// <param name="services">The services.</param>
     /// <param name="navigator">Moves to the library and Discover.</param>
@@ -120,7 +121,7 @@ internal sealed partial class VisionPageViewModel : InferencePageViewModel
         VisionMode.Depth => "Depth estimation: a depth map beside the image.",
         VisionMode.Segment => "Segmentation: run once (it starts from the middle of the image), then click the object (right click: not this) or draw a box around it; the mask follows.",
         VisionMode.Semantic => "Semantic segmentation: every pixel gets a class, shown as a colored overlay with a legend; background-removal models cut the subject out (PNG with transparency). Mask2Former models also give object instances with masks or panoptic segments (Output).",
-        VisionMode.Ocr => "Text recognition: the text the picture shows (a line of text works best; page OCR models such as PaddleOCR find and mark every line).",
+        VisionMode.Ocr => "Text recognition: the text the picture shows (a line of text works best; page OCR models such as PaddleOCR find and mark every line; prompted models such as GLM-OCR and GOT-OCR 2.0 read whole pages, formulas or tables as the task says).",
         VisionMode.Upscale => "Upscaling: the image enlarged by the model, with a slider to compare before and after; large images are cut into blended tiles.",
         _ => "Load an image model to choose what to do with a picture.",
     };
@@ -233,6 +234,8 @@ internal sealed partial class VisionPageViewModel : InferencePageViewModel
             ModelKinds.SemanticSegmentation => VisionMode.Semantic,
             ModelKinds.Ocr => VisionMode.Ocr,
             ModelKinds.ImageUpscaling => VisionMode.Upscale,
+            // Decoder-only OCR models (GLM-OCR, GOT-OCR 2.0) are chat models that also read text from images.
+            _ when SelectedModel?.Capabilities.HasFlag(ModelCapabilities.TextRecognition) == true => VisionMode.Ocr,
             _ => VisionMode.None,
         };
         Panel.SetVisible("topk", Mode is VisionMode.Classify or VisionMode.Embed or VisionMode.None);
@@ -247,6 +250,7 @@ internal sealed partial class VisionPageViewModel : InferencePageViewModel
         Panel.SetVisible("segtool", Mode == VisionMode.Segment);
         Panel.SetVisible("mask", Mode == VisionMode.Segment);
         Panel.SetVisible("maxtokens", Mode == VisionMode.Ocr);
+        ShowRecognitionTasks(Mode == VisionMode.Ocr ? SelectedModel?.RecognitionTasks ?? [] : []);
         Panel.SetVisible("tile", Mode == VisionMode.Upscale);
         Panel.SetVisible("tilepad", Mode == VisionMode.Upscale);
         OnPropertyChanged(nameof(Mode));
@@ -255,6 +259,25 @@ internal sealed partial class VisionPageViewModel : InferencePageViewModel
         OnPropertyChanged(nameof(ShowCandidates));
         OnPropertyChanged(nameof(RunHint));
         RunCommand.NotifyCanExecuteChanged();
+    }
+
+    /// <summary>
+    /// Fills the OCR panel's task choice with the model's recognition tasks (GLM-OCR: text / formula / table, GOT-OCR: text / format; the first is the
+    /// model's default) and shows it when there are any. The chosen task stays when the new list has it.
+    /// </summary>
+    private void ShowRecognitionTasks(IReadOnlyList<string> tasks)
+    {
+        var parameter = (ChoiceParameterViewModel)Panel.Parameters.First(p => p.Key == "ocrtask");
+        if (!tasks.SequenceEqual(_recognitionTasks))
+        {
+            _recognitionTasks = [.. tasks];
+            string chosen = parameter.Value;
+            parameter.SetChoices([new ParameterChoice("", tasks.Count > 0 ? $"Default ({RecognitionTasks.Label(tasks[0])})" : "Default"),
+                .. tasks.Select(task => new ParameterChoice(task, RecognitionTasks.Label(task)))]);
+            parameter.Deserialize(tasks.Contains(chosen) ? chosen : "");
+        }
+
+        Panel.SetVisible("ocrtask", Mode == VisionMode.Ocr && tasks.Count > 0);
     }
 
     private void ClearResult()
@@ -451,6 +474,13 @@ internal sealed partial class VisionPageViewModel : InferencePageViewModel
                 case VisionMode.Ocr:
                 {
                     using var lease = await model.AcquireClientAsync<ITextRecognizer>(token).ConfigureAwait(false);
+                    var tasks = lease.Client.Tasks;
+                    if (tasks.Count > 0 && !tasks.SequenceEqual(_recognitionTasks))
+                    {
+                        // Tasks the model only told once it loaded (a sleeping model's list is empty until then).
+                        Services.Dispatcher.Post(() => ShowRecognitionTasks(tasks));
+                    }
+
                     context.Report(null, "Reading");
                     var result = await lease.Client.RecognizeAsync(image, options.Recognition, token).ConfigureAwait(false);
                     file.Mode = "ocr";
@@ -933,7 +963,9 @@ internal sealed partial class VisionPageViewModel : InferencePageViewModel
                 [new("best", "Best"), new("1", "Mask 1"), new("2", "Mask 2"), new("3", "Mask 3")], "best"),
             new ChoiceParameterViewModel("segout", "Output", "Mask2Former models: classes per pixel, object instances with masks, or panoptic segments (every object and region on its own); other models give classes only.",
                 [new(SegmentOutputClasses, "Classes"), new(SegmentOutputInstances, "Instances"), new(SegmentOutputPanoptic, "Panoptic")], SegmentOutputClasses),
-            new NumberParameterViewModel("maxtokens", "Most tokens", "The longest text the recognizer writes, in tokens.", 8, 512, 8, 128),
+            new ChoiceParameterViewModel("ocrtask", "Task", "What a prompted OCR model reads: plain text, or formulas as LaTeX, tables as markup or formatted text where the model offers it.",
+                [new("", "Default")], ""),
+            new NumberParameterViewModel("maxtokens", "Most tokens", "The longest text the recognizer writes, in tokens (a whole page read by a model such as GLM-OCR needs thousands).", 8, 8192, 8, 128),
             new NumberParameterViewModel("tile", "Tile size", "Large images are cut into tiles of this many input pixels (0: the whole image at once, which needs the most memory).", 0, 1024, 32, 192),
             new NumberParameterViewModel("tilepad", "Tile padding", "Context in pixels that neighbouring tiles share; the overlap is blended, so more padding hides seams better.", 0, 64, 4, 16),
         ];
@@ -952,7 +984,7 @@ internal sealed partial class VisionPageViewModel : InferencePageViewModel
             panel.GetChoice("colormap"),
             panel.GetBool("invert"),
             new ImageSegmentationOptions { MultipleMasks = true },
-            new TextRecognitionOptions { MaxTokens = panel.GetInt("maxtokens") },
+            new TextRecognitionOptions { MaxTokens = panel.GetInt("maxtokens"), Task = panel.GetChoice("ocrtask") is { Length: > 0 } task ? task : null },
             new ImageUpscalingOptions { TileSize = panel.GetInt("tile"), TilePadding = panel.GetInt("tilepad") }), presets);
     }
 }
