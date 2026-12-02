@@ -371,7 +371,8 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   mapping from the projection width; #104) gives the lookahead to the sliding-window layers only, the full layers stay causal.
   `gemma4uv` (#867, Google's QAT GGUF mmproj) has no blocks: `PatchScale` 3 (48-pixel patches), `vision.patch_input_norm` on the raw patch rows;
   reference `tests/Sharplight.Vision.Tests/tools/gemma4uv_reference.py`, real-file test `Gemma4UnifiedVisionTests` (files in `~/models/gguf/gemma-4-12b-it-qat-q4_0` on 68a2a82ba96a and fedora-blackwell).
-  Its greedy text has sub-0.2 near ties (#894: step 10 "The" / "a" is -0.002..+0.06 on AVX-512, 0.12 on AVX2, 0.19 with f32 activations), so it checks
+  Its greedy text has sub-0.2 near ties (#894: step 10 "The" / "a" is -0.0016 on AVX-512 VNNI, +0.062 on the `avx512` tier, 0.12 on AVX2, 0.19 with f32
+  activations; #897: bit-identical across processes, the "+0.06 in some runs" were `SHARPLIGHT_CPU_ISA=avx512`, which drops VNNI), so it checks
   libmtmd's ids teacher-forced (deficit ≤ 0.3) and the free-running text only up to a divergence at such a tie.
   PaliGemma (`paligemma` HF import, #105): `image_attention` `prefix` puts the images first and makes the whole prompt one block through an
   explicit per-row lookahead (`MultimodalPrompt.Lookahead` → `SequenceInput.Lookahead` / `GenerationRequest.PromptLookahead`; the block's tokens
@@ -591,7 +592,9 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   (built by `native/ffmpeg/build.sh`; rebuild and re-upload when the FFmpeg pins in third_party/sources.json change).
   To build it yourself (~10 min): `ZIG=$(native/sharplight_audio/install-zig.sh ~/.local/share/sharplight/zig | tail -1)
   native/ffmpeg/build.sh linux-x64 --jobs 16` (needs cmake, ninja, a host cc (for nasm), pkg-config, python3-venv).
-- CPU tiers: `SHARPLIGHT_CPU_ISA=scalar|v128|avx2|avx512|...` caps the kernels' tier (`CpuIsa`); on these Zen hosts v128
+- CPU tiers: `SHARPLIGHT_CPU_ISA=scalar|v128|avx2|avx512|...` caps the kernels' tier (`CpuIsa`; `avx512` is AVX-512 *without* VNNI, the Zen 4 / 5
+  default is `avx512vnni`, and the tiers' int-dot products round differently: check the CPU device's `isa` / `isa_detected` capabilities, the CLI's
+  "capped by" note or `--trace`'s `devices` before calling a logit difference nondeterministic, #897); on these Zen hosts v128
   still has FMA3 and VEX encoding. To emulate a real pre-AVX x86 (unfused mul + add), run with `DOTNET_EnableAVX=0`.
   Run Sharplight.Cpu.Tests under `v128` and `scalar` too when changing CPU kernels.
   `IFloatLanes.Max` is the IEEE form (`Vector256.Max`: NaN / signed-zero handling, several instructions); hot max loops use

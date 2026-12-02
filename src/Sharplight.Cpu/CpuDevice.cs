@@ -78,6 +78,9 @@ internal sealed class CpuDevice : IComputeDevice
             ["avx_vnni"] = Flag(AvxVnni.IsSupported),
             ["avx512_vnni"] = Flag(AvxVnni.V512.IsSupported),
             ["isa"] = CpuIsa.Name(CpuIsa.Level),
+            // The host's own tier: "isa" is lower where SHARPLIGHT_CPU_ISA caps it, and tiers round differently (VNNI vs pmaddubsw
+            // int-dot products), so a capped process gives other logits than an uncapped one on the same host (#897).
+            ["isa_detected"] = CpuIsa.Name(CpuIsa.Detected),
             ["vector_bits"] = Vector512.IsHardwareAccelerated ? "512" : Vector256.IsHardwareAccelerated ? "256" : "128",
         };
         if (CpuTopology.PerformanceCpus is { } performanceCpus)

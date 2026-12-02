@@ -36,6 +36,13 @@ internal static class CliModelLoader
                 .ToList();
         var fallback = runtime.CpuOffload ? OpenCpuFallback(runtime.Threads) : null;
         var progress = new ConsoleLoadProgress();
+        foreach (var slot in fallback is null ? slots : [.. slots, fallback])
+        {
+            if (CappedIsaNote(slot.Device.Info) is { } note)
+            {
+                progress.Log(note);
+            }
+        }
 
         var loadOptions = new LlmLoadOptions
         {
@@ -96,6 +103,17 @@ internal static class CliModelLoader
 
         return auxiliary;
     }
+
+    /// <summary>
+    /// A note when <c>SHARPLIGHT_CPU_ISA</c> holds a CPU device below the host's own kernel tier: the tiers round int-dot products
+    /// differently, so such a process gives other logits than an uncapped one on the same host (a near tie may flip; #897).
+    /// </summary>
+    internal static string? CappedIsaNote(DeviceInfo info)
+        => info.Capabilities.TryGetValue("isa", out var isa) && info.Capabilities.TryGetValue("isa_detected", out var detected) && isa != detected
+            ? $"note: {info.Name}: CPU kernels at tier {isa}, capped by {CpuIsaVariable} (host: {detected}); logits differ from the host's default tier"
+            : null;
+
+    private const string CpuIsaVariable = "SHARPLIGHT_CPU_ISA";
 
     private static DeviceSlot OpenCpuFallback(int? threads)
     {
