@@ -119,6 +119,10 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   `~/venvs/diffusers` (diffusers 0.43, torch CPU, peft) and the assets; artifact `models/tiny-imagegen-lora-controlnet-issue-18.tar.gz` (into `~/models`).
   `ImageGeneration.Tests` run CUDA cases only with `SHARPLIGHT_TEST_CUDA=1`. FLUX ControlNets (`FluxControlNetCheckpoint`) take the control image's VAE
   latents (`DiffusionGraphs.ControlLatent`, component config `controlLatent`), UNet ControlNets its pixels.
+- Pocket TTS (#16, docs/model-support.md 12.4): `kyutai/pocket-tts-without-voice-cloning` (public; the gated `kyutai/pocket-tts` 403s for our token) in
+  `~/models/tts/pocket-tts` on 68a2a82ba96a, references `tools/make_pocket_tts_reference.py` (TextToSpeech.Tests; venv `~/venvs/pockettts`: pocket-tts 4.0.1 + torch CPU,
+  run with `HF_HUB_DISABLE_IMPLICIT_TOKEN=1`), artifact `models/pocket-tts-ref-issue-16.tar.gz` (into `~/models/tts`). Voices are KV caches written into the step graph's
+  states through its `voice_k/v.{layer}` inputs (states belong to one compiled graph). A Mimi decoder slice needs ≥ 32 frames of context to equal a whole decode.
 - 3D (`3d-generation`, #188): the task contract is `Sharplight.ThreeD.IMeshGenerator` → `Mesh3D` (triangles or a point cloud, vertex colours; `MeshFiles`
   writes PLY / OBJ / GLB and reads PLY), and Studio's 3D page (*Images* → *3D*, `ThreeDPageViewModel`, software `MeshViewer`) is done. TripoSR (#27,
   model-support section 36): `TripoSrImporter` (Import.PyTorch, `config.yaml` + `model.ckpt` in `~/models/3d/TripoSR`), `TripoSrAdapter` (graphs `triplane`,
@@ -569,7 +573,9 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
 - Metal precompilation (#648, docs/macos.md "Precompiled kernels"): the code tier holds MSL (`kernel/<hash>`) and, when the portable stage ran on
   a Mac with Apple's Metal toolchain (`MetalToolchain`, `xcrun metal`), a metallib per kernel (`metallib/<hash>`, same set); loads then skip
   `newLibraryWithSource` (`MetalDevice.LibrariesFromMetallibs`). The archive is keyed on `MTLDevice.architecture` (GPU name before macOS 14) and
-  OS version + build (`DeviceInfo.Driver`). `SHARPLIGHT_MTL_METALLIB=0` off. Unmeasured on a real Mac; the macOS CI's Metal unit tests cover it.
+  OS version + build (`DeviceInfo.Driver`). `SHARPLIGHT_MTL_METALLIB=0` off. Look metallibs up with `MetalLibraries.Find` (a `found ? stored : null` gives an empty
+  `ReadOnlyMemory`, not null, #669). The Mac mini has no Metal toolchain (no Xcode), so metallib loads are still unmeasured. Parallel device stage and
+  cold-load timings are in docs/macos.md "Measured on the Mac mini (#669)".
   Hosts that store a load's recording (`sharplight --save`) call `CompilationArtifacts.CompletePortableCodeAsync` first (#670,
   `IExecutionProvider.CompletePortableCodeAsync`): anything a portable stage adds beyond the recorded kernels belongs in that hook, not the host.
   Models without a package (#655): each device also keeps that archive in the artifact store (`ArtifactStore.EntriesFor` of its binary

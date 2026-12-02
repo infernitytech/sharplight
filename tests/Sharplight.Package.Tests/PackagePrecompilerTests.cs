@@ -144,6 +144,44 @@ public sealed class PackagePrecompilerTests
         Assert.Equal(length, new FileInfo(path).Length);
     }
 
+    /// <summary>
+    /// A device set whose one key keeps its name while its bytes change (a binary archive, a pipeline cache) is replaced, not reported as
+    /// "Already stored", and loads read the new bytes (#736).
+    /// </summary>
+    [Fact]
+    public async Task ADeviceSetWithChangedBytesUnderTheSameKeyIsReplaced()
+    {
+        using var tmp = new TempDir();
+        var path = Package(tmp);
+        var provider = new FakeCodeProvider(s_cpu.Value, ["1"]) { Archive = [1, 1, 1] };
+        await PackagePrecompiler.PrecompileAsync(path, [provider], Options, cancellationToken: TestContext.Current.CancellationToken);
+
+        provider.Archive = [2, 2, 2, 2];
+        var log = new List<string>();
+        var changed = await PackagePrecompiler.PrecompileAsync(path, [provider], Options with { Log = log.Add },
+            cancellationToken: TestContext.Current.CancellationToken);
+        var binary = Assert.Single(changed.StoredSets);
+        Assert.Contains("tier=binary", binary);
+        Assert.Single(changed.UnchangedSets);
+        Assert.DoesNotContain(log, line => line.StartsWith("Already stored", StringComparison.Ordinal) && line.Contains("tier=binary"));
+
+        using (var file = new PackageFile(path))
+        {
+            var device = new RecordingArtifactDevice(s_cpu.Value, "1");
+            var target = device.ArtifactTargets.Single(t => t.Tier == ArtifactTiers.Binary);
+            var stored = Assert.Single(CompilationArtifacts.Matching(file, device, target));
+            Assert.True(stored.Entries.TryGet("fake/binary_archive", out var data));
+            Assert.Equal([2, 2, 2, 2], data.ToArray());
+            Assert.True(new CompilationArtifacts(file).For(device)!.TryGet("fake/binary_archive", out var loaded));
+            Assert.Equal([2, 2, 2, 2], loaded.ToArray());
+        }
+
+        // The same bytes again: nothing new to store.
+        var again = await PackagePrecompiler.PrecompileAsync(path, [provider], Options, cancellationToken: TestContext.Current.CancellationToken);
+        Assert.Empty(again.StoredSets);
+        Assert.Equal(2, again.UnchangedSets.Count);
+    }
+
     [Fact]
     public async Task CpuStagesAreEmptyAndUnavailableOrFailingProvidersAreSkipped()
     {

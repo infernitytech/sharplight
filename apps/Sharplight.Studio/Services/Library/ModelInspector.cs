@@ -122,7 +122,7 @@ internal static class ModelInspector
     /// The kind a model file that is not a package probably has: whisper.cpp model files (by their ggml magic number, whatever their
     /// extension: some repositories ship them as <c>.gguf</c>), GGUF files of the <c>whisper</c> architecture and checkpoint folders of
     /// the speech-recognition families (<see cref="s_speechRecognitionModelTypes"/>) recognize speech, a GGUF named like OuteTTS speaks,
-    /// Kokoro and Orpheus folders speak (see <see cref="KindOfConfig"/>), Stable Diffusion checkpoints and the vision checkpoints are recognized by <see cref="ImageModelProbe"/>, TripoSR and Hunyuan3D folders are 3D models, other GGUF files and
+    /// Kokoro and Orpheus folders speak (see <see cref="KindOfConfig"/>), Pocket TTS folders speak, Stable Diffusion checkpoints and the vision checkpoints are recognized by <see cref="ImageModelProbe"/>, TripoSR and Hunyuan3D folders are 3D models, other GGUF files and
     /// checkpoint folders are language models.
     /// </summary>
     private static string InferKind(string path)
@@ -137,6 +137,12 @@ internal static class ModelInspector
         if (new Sharplight.Import.HuggingFace.Hunyuan3DImporter().CanOpen(path))
         {
             return ModelKinds.ThreeDGeneration;
+        }
+
+        // Pocket TTS: a language folder of kyutai/pocket-tts (or the repository folder) has model.safetensors and tokenizer.json but no config.json.
+        if (new Sharplight.Import.HuggingFace.PocketTtsImporter().CanOpen(path))
+        {
+            return ModelKinds.SpeechSynthesis;
         }
 
         if (ImageModelProbe.KindOf(path) is { } imageKind)

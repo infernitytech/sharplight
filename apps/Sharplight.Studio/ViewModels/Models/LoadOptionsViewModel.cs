@@ -142,10 +142,11 @@ internal sealed partial class LoadOptionsViewModel : ObservableObject
 
     /// <summary>
     /// A speech synthesis model given as a language-model file or folder (OuteTTS with its WavTokenizer, Orpheus with SNAC) needs the codec decoder next to it; a package and a
-    /// self-contained checkpoint folder (Kokoro) do not.
+    /// self-contained checkpoint folder (Kokoro, Pocket TTS) do not.
     /// </summary>
     public bool NeedsVocoder => Entry.Entry.Kind == Sharplight.Models.ModelKinds.SpeechSynthesis
-        && !Entry.Entry.Path.EndsWith(".slm", StringComparison.OrdinalIgnoreCase) && !IsKokoroFolder(Entry.Entry.Path);
+        && !Entry.Entry.Path.EndsWith(".slm", StringComparison.OrdinalIgnoreCase) && !IsKokoroFolder(Entry.Entry.Path)
+        && !new Sharplight.Import.HuggingFace.PocketTtsImporter().CanOpen(Entry.Entry.Path);
 
     private static bool IsKokoroFolder(string path)
     {

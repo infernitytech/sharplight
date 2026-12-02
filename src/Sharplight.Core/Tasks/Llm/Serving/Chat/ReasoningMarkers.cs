@@ -12,12 +12,21 @@ namespace Sharplight.Llm.Serving.Chat;
 /// <param name="ControlTokens">The control tokens the markers are written with (grammar constraints let the model produce them by text).</param>
 public sealed record ReasoningMarkers(string Start, string End, IReadOnlyList<string> ControlTokens)
 {
+    /// <summary>
+    /// A tool call's start marker also ends the reasoning block while tools are offered: the model may start a call before it closes
+    /// the block (Gemma 4, #703; <see cref="ChatOutputParserOptions.ToolCallsEndReasoning"/>).
+    /// </summary>
+    public bool EndsAtToolCall { get; init; }
+
     /// <summary><c>&lt;think&gt;</c> / <c>&lt;/think&gt;</c>, the default.</summary>
     public static ReasoningMarkers Think { get; } = new(ChatOutputParserOptions.DefaultReasoningStart, ChatOutputParserOptions.DefaultReasoningEnd,
         [ChatOutputParserOptions.DefaultReasoningStart, ChatOutputParserOptions.DefaultReasoningEnd]);
 
     /// <summary>Gemma 4's thought channel: <c>&lt;|channel&gt;thought</c> … <c>&lt;channel|&gt;</c>.</summary>
-    public static ReasoningMarkers Gemma4Channel { get; } = new("<|channel>thought", "<channel|>", ["<|channel>", "<channel|>"]);
+    public static ReasoningMarkers Gemma4Channel { get; } = new("<|channel>thought", "<channel|>", ["<|channel>", "<channel|>"])
+    {
+        EndsAtToolCall = true,
+    };
 
     /// <summary>The known marker pairs, in detection order.</summary>
     public static IReadOnlyList<ReasoningMarkers> Known { get; } = [Gemma4Channel, Think];
