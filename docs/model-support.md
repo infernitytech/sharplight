@@ -1897,6 +1897,9 @@ This is the real-model check of #693, where the reasoning markers come from the 
 The one difference in whitespace has a known cause. llama.cpp's Gemma 4 grammar lets the answer open with a Markdown fence: the model writes
 `` ```json\n{"answer": 51}\n``` `` (top-1 at each step) and the parser strips the fence. Sharplight's grammar starts the JSON right after `<channel|>`,
 so `{` is forced (logprob −17.8) and the model then chooses `\n` and two-space indentation. Both answers are valid and identical as JSON.
+Since #753 the chat grammar of a JSON format allows the same fence for every template (`` ```json\n `` or `` ```\n `` before the value, `` ``` ``
+after it; `OutputFormat.AddChatAnswerTo`) and `ChatOutputParser` strips it (`ChatOutputParserOptions.StripJsonFence`), so the model's top-1 path is
+no longer masked and the content is the bare JSON value. The row above was measured before that change.
 
 ## 11. Bring-up round 11 (2026-11-15): the sweep's open rows
 

@@ -1081,6 +1081,10 @@ JSON `responseFormatHint`, defaults or per model; on by default). In process: `C
 `ChatOptions.AdditionalProperties[ServingChatClient.ResponseFormatHintProperty]` (`"sharplight.response_format_hint"`, a bool).
 `SharplightChatClient` does not constrain decoding, so there the hint is the only thing asking for JSON. Both clients and the HTTP
 APIs use the same wording.
+Chat answers in a JSON format may come inside a Markdown code fence (`` ```json\n `` or `` ```\n `` before the value, `` ``` `` after it), as
+llama.cpp's chat parsers allow (#753): models such as Gemma 4 open JSON answers with one, and forcing `{` there puts the answer far off the
+model's distribution. The output parser drops the fence, so `content` is the JSON value either way. `/v1/completions` and the other formats
+(regex, grammar, choice) stay exact.
 
 ```csharp
 var builder = WebApplication.CreateBuilder(args);
