@@ -425,7 +425,7 @@ public sealed class PageScreenshotTests
                     var synthesizer = new Fakes.FakeSynthesizer("omnivoice") { LanguageNames = ["abkhazian", "english", "german", "japanese"] };
                     var model = new Fakes.FakeModel("omnivoice") { Kind = ModelKinds.SpeechSynthesis };
                     model.Clients[typeof(Sharplight.Speech.ISpeechSynthesizer)] = synthesizer;
-                    rig.Services.Runtime.Add(model);
+                    // The library entry and the catalog first: adding the model to the runtime selects it on the page, which looks up its licence notice.
                     rig.Services.Library.Entries.Add(new Services.Library.LibraryEntry
                     {
                         Id = "omnivoice",
@@ -446,8 +446,10 @@ public sealed class PageScreenshotTests
                             Notes = "LICENSE TERMS, read before use: the weights are CC-BY-NC (non-commercial use only); the bundled audio tokenizer is under the Boson Higgs Audio 2 Community License.",
                         }],
                     };
+                    rig.Services.Runtime.Add(model);
                     viewModel.OpenKind(ModelKinds.SpeechSynthesis, model);
                     await HeadlessApp.WaitForAsync(window, () => viewModel.Speak.HasLicenseNotice && viewModel.Speak.Panel.Parameters.First(parameter => parameter.Key == "language").IsVisibleNow);
+                    Assert.True(viewModel.Speak.HasLicenseNotice, "the licence notice of the catalog entry is shown");
                     viewModel.Speak.InputText = "Guten Tag, wie geht es Ihnen?";
                     viewModel.Speak.Panel.Apply(new Dictionary<string, string> { ["language"] = "german", ["design"] = "female, young adult, british accent" });
                     break;

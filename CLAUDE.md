@@ -31,6 +31,10 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   (CollectionPerAssembly) whatever `-maxThreads` says. `tests/Shared/xunit.runner.json` (4 tests at once) is linked by the Vulkan, Cuda, Metal,
   Families and Vision suites; Families at 4 threads instead of 32: 32.4 -> 20.6 GB peak RSS, same time. Test weights: `tests/Shared/MemSource.cs`
   (pinned object heap; never pin with a GCHandle nobody frees).
+- Sharplight.Studio.Tests (#762): Avalonia's headless session runs one UI action at a time, so the window tests of all collections queue on one thread:
+  a full run is ~5.5 min on the Mac mini with minutes of near-0 % CPU and no output (not a hang; `-longRunning 60` shows what is running).
+  `HeadlessApp.RunAsync` fails an action after 180 s of its own run time (`SHARPLIGHT_STUDIO_UI_TIMEOUT_S`) and every later UI test at once.
+  `HeadlessApp.WaitForAsync` gives up quietly after 40 render passes (4-20 s): assert the condition afterwards, a wait that never comes true wastes them.
 - Many suites need model assets under `~/models` (tiny-* test models, audio, whisper.cpp, sd, onnx) and skip without
   them; the layout table is in docs/handoff/README.md, tiny models are regenerable with `tools/make-tiny-*.py` /
   `tools/mk_tiny_*.py` / `tools/model-assets`. fedora-ws is provisioned (2026-11-26, issue #15): tiny hf/gguf models
