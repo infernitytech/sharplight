@@ -21,6 +21,23 @@ public class GrammarTests
     }
 
     [Theory]
+    [InlineData("xx</a>A", true)]
+    [InlineData("xx<b>B", true)]
+    [InlineData("x</a>B", false)]
+    [InlineData("x<b>A", false)]
+    [InlineData("<</a>A", true)]
+    [InlineData("<<b</a>A", true)]
+    [InlineData("x</a><b>B", false)]
+    [InlineData("</a<b>B", true)]
+    [InlineData("x", false)]
+    public void UntilAny_EndsAtTheFirstTerminator(string text, bool matches)
+    {
+        var b = new GrammarBuilder();
+        b.Add("root", b.UntilAny([("</a>", GrammarExpr.Literal("A")), ("<b>", GrammarExpr.Literal("B"))]));
+        Assert.Equal(matches, Matches(b.Build("root"), text));
+    }
+
+    [Theory]
     [InlineData(@"\d{3}-[a-z]+", "123-abc", true)]
     [InlineData(@"\d{3}-[a-z]+", "12-abc", false)]
     [InlineData(@"\d{3}-[a-z]+", "123-", false)]

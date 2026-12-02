@@ -13,8 +13,16 @@ public static partial class ToolCallFormats
     public static IToolCallFormat Mistral { get; } = new MistralFormat();
     /// <summary><c>&lt;|python_tag|&gt;{json}</c> or a bare JSON object (Llama 3.x).</summary>
     public static IToolCallFormat Llama3 { get; } = new Llama3Format();
+    /// <summary>
+    /// <c>&lt;|tool_call&gt;call:NAME{key:value,...}&lt;tool_call|&gt;</c> (Gemma 4): arguments in Gemma 4's value notation
+    /// (<see cref="Gemma4Values"/>), converted to JSON.
+    /// </summary>
+    public static IToolCallFormat Gemma4 { get; } = new Gemma4Format();
     /// <summary>All built-in formats.</summary>
-    public static IReadOnlyList<IToolCallFormat> All { get; } = [Hermes, Mistral, Llama3];
+    public static IReadOnlyList<IToolCallFormat> All { get; } = [Hermes, Mistral, Llama3, Gemma4];
+
+    /// <summary>The template text by which <see cref="ForTemplate"/> recognises Gemma 4's tool calls (as llama.cpp detects them).</summary>
+    internal const string Gemma4TemplateMarker = "<|tool_call>call:";
 
     /// <summary>Picks the formats a chat template instructs the model to use; all built-in ones when it is unknown.</summary>
     public static IReadOnlyList<IToolCallFormat> ForTemplate(string? template)
@@ -22,6 +30,11 @@ public static partial class ToolCallFormats
         if (template is null)
         {
             return All;
+        }
+
+        if (template.Contains(Gemma4TemplateMarker, StringComparison.Ordinal))
+        {
+            return [Gemma4];
         }
 
         if (template.Contains("<tool_call>", StringComparison.Ordinal))
@@ -279,5 +292,25 @@ public static partial class ToolCallFormats
         public string? EndMarker => null;
         public bool AllowLeadingJson => true;
         public bool TryParse(string block, out IReadOnlyList<ParsedCall> calls) => TryParseJsonCalls(block, out calls);
+    }
+
+    private sealed class Gemma4Format : IToolCallFormat
+    {
+        public string Name => "gemma4";
+        public string? StartMarker => "<|tool_call>";
+        public string? EndMarker => "<tool_call|>";
+        public bool AllowLeadingJson => false;
+
+        public bool TryParse(string block, out IReadOnlyList<ParsedCall> calls)
+        {
+            if (Gemma4Values.TryParseCall(block, out var call))
+            {
+                calls = [call];
+                return true;
+            }
+
+            calls = [];
+            return false;
+        }
     }
 }
