@@ -1702,7 +1702,7 @@ Per-repository table (check and import columns count files by outcome; greedy on
 | unsloth/gemma-4-E4B-it-GGUF | mtp-BF16, mtp-F16, mtp-Q8_0, BF16, IQ4_NL, IQ4_XS, Q3_K_M, Q3_K_S, Q4_0, Q4_1, Q4_K_M, ... (25 files) | 21 supported, 4 draft | 21 ok, 4 draft |  |
 | unsloth/gemma-4-31B-it-GGUF | BF16, mtp-BF16, mtp-F16, mtp-Q8_0, IQ4_NL, IQ4_XS, Q3_K_M, Q3_K_S, Q4_0, Q4_1, Q4_K_M, ... (26 files) | 22 supported, 4 draft | 22 ok, 4 draft |  |
 | google/gemma-4-E4B-it-qat-q4_0-gguf | gemma-4-E4B_q4_0-it | supported | ok | q4_0: identical (Vulkan, CPU) |
-| google/gemma-4-12B-it-qat-q4_0-gguf | (base) | supported | ok | q4_0: CPU 4 of 5 chat prompts identical, CUDA 3 of 5; the rest split at near ties (section 10.1, #645) |
+| google/gemma-4-12B-it-qat-q4_0-gguf | (base) | supported | ok | q4_0: Metal 5 of 5 chat prompts identical to llama.cpp Metal (0.003 RMS, #676), CPU 4 of 5, CUDA 3 of 5; the rest split at near ties (section 10.1, #645) |
 | unsloth/Qwen3.8-27B-GGUF | BF16, Q4_0, Q4_1, Q8_0, UD-IQ1_M, UD-IQ1_S, UD-IQ2_S, UD-IQ2_XS, UD-IQ2_XXS, UD-IQ3_S, ... (28 files) | 26 supported, 1 no arch, 1 draft | 26 ok, 1 no arch, 1 draft |  |
 | unsloth/Qwen3.6-35B-A3B-GGUF | BF16, MXFP4_MOE, Q8_0, UD-IQ1_M, UD-IQ2_M, UD-IQ2_XXS, UD-IQ3_S, UD-IQ3_XXS, UD-IQ4_NL, ... (24 files) | 24 supported | 24 ok |  |
 | unsloth/Qwen3.6-35B-A3B-MTP-GGUF | BF16, MXFP4_MOE, Q8_0, UD-IQ1_M, UD-IQ2_M, UD-IQ2_XXS, UD-IQ3_S, UD-IQ3_XXS, UD-IQ4_NL, ... (22 files) | 22 supported | 22 ok |  |
@@ -1887,7 +1887,30 @@ control token) in the middle of the German answer ("auf<image|>die Außenseite")
 Serving, Studio and the Microsoft.Extensions.AI clients leave such control tokens out of the text since #677 (`skip_special_tokens`, as
 llama-server: "aufdie Außenseite"); the CLI still prints them (docs/api-overview.md "Control tokens in the text").
 `WindowKvParityTests` (and `SessionWindowKvTests`) now take `SHARPLIGHT_TEST_PROVIDER=metal`, and macos.yml's metal job runs them on the HF tiny
-Cohere2-MoE and Gemma 4 MoE checkpoints it generates. The 12B on a real Mac remains open (no Mac in the swarm).
+Cohere2-MoE and Gemma 4 MoE checkpoints it generates.
+
+**Metal (#676).** The fleet's Mac mini (Apple M6, 16 GB, macOS 27.2) ran the same file against llama.cpp b12774 (1715275) with Metal
+(`llamacpp_greedy.c`, `LLAMA_GREEDY_NGL=99`). The engine used `sharplight <gguf> --provider metal --chat -p ... -n 128 --ctx 1024 --trace`.
+#645's prompt file was not reachable, and the customer has not sent their requests. So the five prompts were rewritten from the table above (thinking off, 128 greedy tokens each, the rendered `text` fed to llama.cpp, all prompt ids identical):
+`What is the capital of France? Answer in one sentence.` · `Erkläre in drei Sätzen auf Deutsch, wie ein Kühlschrank funktioniert.` ·
+`Write a Python function that returns the n-th Fibonacci number.` · `Extract the name, age and city from this text and answer only with JSON:
+"Anna Berger is 34 years old and lives in Graz."` · `Summarize Romeo and Juliet in two sentences.` Both engines' CPU builds ran on the same Mac for comparison
+(Sharplight `--cpu`, llama.cpp `LLAMA_GREEDY_NGL=0`, 8 threads).
+
+| Prompt (smallest top-2 gap on Metal) | Metal vs llama.cpp Metal | CPU vs llama.cpp CPU | llama.cpp Metal vs llama.cpp CPU |
+|---|---|---|---|
+| capital of France (0.30) | identical | identical | identical |
+| fridge in three German sentences (0.03) | identical | from step 13 (gaps 0.07 / 0.25) | identical |
+| Python Fibonacci function (0.008) | identical | from step 75 (gaps 0.07 / 0.01) | from step 78 (gaps 0.12 / 0.005) |
+| JSON extraction (0.18) | identical, valid JSON | identical | identical |
+| Romeo and Juliet in two sentences (0.08) | identical | from step 5 (gaps 0.02 / 0.23) | identical |
+
+All 5 Metal answers match llama.cpp's Metal ids over 128 tokens, including the continuation past the first `<turn|>` and a step whose top two
+tokens are 0.008 apart. Teacher-forced on llama.cpp Metal's ids (`SHARPLIGHT_TRACE_IDS` + `SHARPLIGHT_TRACE_LOGITS`, llama.cpp's logits flag),
+the two Metal runs are 0.003 RMS apart (largest difference 0.06 over 32 steps of the Romeo and 78 of the Fibonacci prompt). Every pair that includes a CPU run is 0.12-0.18 RMS apart, as on
+#645's hosts (Sharplight CPU vs Metal 0.15 / 0.12). So on Metal both engines compute the q4_0 products the same way, and the near-tie splits
+of the table above come from the CPU / CUDA 8-bit activation rounding. No answer contained a thought block, the JSON answer parses, and no
+answer emitted `<image|>`. Decode speed in these single-sequence `--trace` runs: 18.4-19.0 tok/s on Metal, 11.4-12.1 on the CPU.
 
 #### 10.1.1 Thinking output over `sharplight serve` (#702)
 
