@@ -17,11 +17,14 @@ internal sealed class MaintenanceFixture : IDisposable
     public MaintenanceFixture()
     {
         Library = new ModelLibrary(_services.Settings, null!);
-        Maintenance = new ModelMaintenanceService(_services.Settings, _services.Storage, _services.Runtime, Library, _services.Usage, _services.Precompiler);
+        Maintenance = new ModelMaintenanceService(_services.Settings, _services.Storage, _services.Runtime, Library, _services.Usage, _services.Precompiler, Fragmentation);
         Services = _services.Services with { Library = Library, Maintenance = Maintenance };
     }
 
     public StudioServices Services { get; }
+
+    /// <summary>What the fragmentation check reports.</summary>
+    public FakeFragmentationProbe Fragmentation { get; } = new();
 
     public TestServices Test => _services;
 
