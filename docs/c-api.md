@@ -46,10 +46,13 @@ Every runtime is built, packaged and tested on its own runner by `.github/workfl
 | `osx-arm64` | macos-15 | Metal, CPU (no MoltenVK, #661) | Metal, CPU; signed with the hardened runtime, no `allow-jit` |
 | `win-x64` | windows-latest | Vulkan, CPU | CPU |
 | `win-arm64` | windows-11-arm | Vulkan, CPU | CPU |
+| `linux-bionic-arm64` | ubuntu-24.04 (NDK), checked on ubuntu-24.04-arm | CPU (the library alone, no Slang: #798) | CPU, in Android's user space (termux-docker) |
+| `linux-bionic-x64` | ubuntu-24.04 (NDK) | CPU (x86-64-v2, no Slang) | CPU, in Android's user space (termux-docker) |
 
-Android (`linux-bionic-arm64`, `linux-bionic-x64`; CPU, the library alone without Slang) is built and checked by
-`.github/workflows/android.yml` (#708, [android.md](android.md) "Build"), so far as workflow artifacts `android-<rid>` only (release assets
-and NuGet: #799).
+The Android rows (#708, [android.md](android.md) "Build") come from `.github/workflows/android.yml`, which c-api.yml calls as its
+`android` job (`workflow_call` with `packages-only`: the NDK build, the package and the container checks; the sample app and the emulator run
+in android.yml's own runs) so that only packages that passed their checks ship (#799). `linux-bionic-x64` ships too: emulators, Chromebooks
+(ARC / ARCVM) and other x86_64 Android devices.
 
 The Linux builds link against an older sysroot than the runner's (below, #697). Each build is shipped two ways, with the same files:
 
@@ -58,9 +61,13 @@ The Linux builds link against an older sysroot than the runner's (below, #697). 
   information (`.dbg`, `.dSYM`, `.pdb`) in `sharplight-c-<version>-<rid>-symbols.*`. Every pushed commit has them as workflow artifacts
   `c-api-<rid>`.
 - **NuGet package `Sharplight.Native`** (nuget.org from release branches, the GitHub Packages prerelease feed from `main`, docs/releasing.md):
-  `runtimes/<rid>/native/` holds the library and Slang, `build/native/include/sharplight.h` the header, `build/native/lib/win-x64/` and
+  `runtimes/<rid>/native/` holds the library and Slang (Android: the library alone), `build/native/include/sharplight.h` the header, `build/native/lib/win-x64/` and
   `build/native/lib/win-arm64/` the import libraries (`Sharplight.Native.lib`: the linker writes it next to the DLL, the project's
-  `PublishImportLibrary` target copies it into the publish folder, #696). Packed by `packaging/c-api/Sharplight.Native.Package.csproj` from the five packages; the `nuget` job fails when a runtime's `native/` folder, an import library or the header is missing and lists the package's files in an "aot-step nuget" notice (#754). CI results without a token: `bench/arm64/read_ci_results.py --workflow c-api.yml --aot` (step notices, the lavapipe device and subgroup size per Linux runtime as "c-api <rid>" notices).
+  `PublishImportLibrary` target copies it into the publish folder, #696). Packed by `packaging/c-api/Sharplight.Native.Package.csproj` from the seven packages; the `nuget` job fails when a runtime's `native/` folder, an import library or the header is missing, or an Android folder holds more than `libSharplight.Native.so`, and lists the package's files in an "aot-step nuget" notice (#754). CI results without a token: `bench/arm64/read_ci_results.py --workflow c-api.yml --aot` (step notices, the lavapipe device and subgroup size per Linux runtime as "c-api <rid>" notices).
+  .NET for Android apps (`android-arm64` / `android-x64`) need no folder of their own: NuGet's RID graph takes `android-<arch>` to
+  `linux-bionic-<arch>` and only then to `linux-<arch>`, and takes the nearest folder whole (checked with a restore of the packed package, #799).
+  Without the Android folders such an app would have received linux-arm64's glibc library and Slang, which cannot load there. An Android app
+  normally uses the managed packages instead (android.md "Build"); the C API in an APK is for apps whose code calls C (JNI, Rust, Flutter FFI).
 
 `packaging/c-api/package.sh` builds a package from a publish folder and fails when the publish has a file it does not list (a new native
 dependency is added there on purpose), when MoltenVK comes along, when a binary is not built for the runtime's architecture, when a Linux
