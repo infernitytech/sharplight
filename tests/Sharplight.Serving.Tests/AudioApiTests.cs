@@ -6,6 +6,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Sharplight.AspNetCore;
 using Sharplight.Audio;
+using Sharplight.Speech;
 
 namespace Sharplight.Serving.Tests;
 
@@ -60,6 +61,24 @@ public sealed class AudioApiTests : IAsyncLifetime
         Assert.Equal(" translated.", segments[1].GetProperty("text").GetString());
         Assert.Equal(-0.25, segments[1].GetProperty("avg_logprob").GetDouble());
         Assert.True(_recognizer.LastOptions!.Translate);
+    }
+
+    [Fact]
+    public async Task WordGranularityAndTemperature_MapToTheOptions()
+    {
+        var response = await Post("/v1/audio/transcriptions", ("response_format", "verbose_json"), ("timestamp_granularities[]", "word"));
+        using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        Assert.Equal(TimestampGranularity.Word, _recognizer.LastOptions!.Timestamps);
+        Assert.Same(TemperatureFallbackOptions.Default, _recognizer.LastOptions.TemperatureFallback);
+        var words = body.RootElement.GetProperty("words");
+        Assert.Equal(1, words.GetArrayLength());
+        Assert.Equal("Hello", words[0].GetProperty("word").GetString());
+        Assert.Equal(0.1, words[0].GetProperty("start").GetDouble(), 3);
+
+        await Post("/v1/audio/transcriptions", ("temperature", "0.6"));
+        Assert.Null(_recognizer.LastOptions!.TemperatureFallback);
+        Assert.Equal(0.6f, _recognizer.LastOptions.Sampling.Temperature);
+        Assert.Equal(TimestampGranularity.Segment, _recognizer.LastOptions.Timestamps);
     }
 
     [Fact]

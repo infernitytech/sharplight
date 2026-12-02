@@ -93,10 +93,29 @@ internal sealed class TranscriptFile
         foreach (var segment in Segments)
         {
             builder.Append(Clock(segment.Start, '.')).Append(" --> ").Append(Clock(segment.End, '.')).Append('\n')
-                .Append(segment.SpeakerLabel.Length == 0 ? "" : $"<v {segment.SpeakerLabel}>").Append(segment.Text.Trim()).Append("\n\n");
+                .Append(segment.SpeakerLabel.Length == 0 ? "" : $"<v {segment.SpeakerLabel}>").Append(CueText(segment)).Append("\n\n");
         }
 
         return builder.ToString();
+    }
+
+    // The segment's text; with word times, each word after the first carries its start as a WebVTT timestamp tag (karaoke-style cues).
+    private static string CueText(TranscriptSegmentRecord segment)
+    {
+        if (segment.Words is not { Count: > 0 } words)
+        {
+            return segment.Text.Trim();
+        }
+
+        var builder = new StringBuilder(words[0].Text.TrimStart());
+        for (int i = 1; i < words.Count; i++)
+        {
+            string word = words[i].Text;
+            int text = word.Length - word.TrimStart().Length;
+            builder.Append(word.AsSpan(0, text)).Append('<').Append(Clock(words[i].Start, '.')).Append('>').Append(word.AsSpan(text));
+        }
+
+        return builder.ToString().Trim();
     }
 
     /// <summary>A time as <c>hh:mm:ss,mmm</c> (or with another fraction separator).</summary>
