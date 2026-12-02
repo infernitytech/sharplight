@@ -102,13 +102,16 @@ public sealed class Fp8GemmTests
     /// steps of the last waves' tiles shared evenly by every SM's block; a tile split between blocks sums their partial sums in the
     /// block holding its first K step), against the CPU oracle with activations that E4M3 represents exactly: 128 rows (32 tiles, each
     /// split across two or three blocks), 256 and 266 rows (with the partial form), 130 rows of 10,752 outputs (170 tiles: two full waves walked tile by tile, then
-    /// the rest shared).
+    /// the rest shared). Long K over few tiles runs on fewer blocks than SMs (#898): 200 rows of [3072 → 768] (12 tiles of 24 K steps
+    /// on 58 blocks, ~5 per tile) and 368 rows of [4096 → 512] (12 tiles of 32 K steps on 69 blocks) on both 82 and 188 SMs.
     /// </summary>
     [Theory]
     [InlineData(200, 2048, 8192)]
     [InlineData(256, 4096, 8192)]
     [InlineData(266, 4096, 8192)]
     [InlineData(130, 10752, 1024)]
+    [InlineData(200, 768, 3072)]
+    [InlineData(368, 512, 4096)]
     public void StreamKTiles(int t, int n, int k)
     {
         RunExact("f8e4m3_b128", t, n, k, seed: 17, maxTokens: Math.Max(t, 512));
