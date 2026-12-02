@@ -6,6 +6,11 @@ Breaking changes per version (old → new, renamed packages, changed defaults) a
 
 ## 0.6 (in development)
 
+Live speech recognition (#948, docs/model-support.md section 13 "Live transcription"): `ISpeechRecognizer.TranscribeLiveAsync` takes audio as it arrives
+  (`IAsyncEnumerable<AudioBuffer>`) and yields `SpeechRecognitionUpdate`s (`SpeechRecognitionUpdateKind.Partial` / `Final`) while the audio runs; settings in the
+  new `SpeechRecognitionOptions.Live` (`LiveTranscriptionOptions`). Kyutai STT steps its frames natively; every other recognizer gets a default interface
+  implementation that re-decodes the unconfirmed audio and confirms what consecutive passes agree on (no change needed in existing implementations).
+
 Fragmented model files (#938, docs/macos.md "Cold loads of large packages"): on macOS, model loads count the extents of the model's files of 1 GB
   and more in the background (`fcntl(F_LOG2PHYS_EXT)`, first GiB, at most 250 ms per file) and log "Model file is fragmented: …" with the fix
   (copy it to a new file) when the pieces average under 1 MiB: such files read at a fraction of the disk's speed. The CLI prints it, hosting logs it

@@ -2523,6 +2523,36 @@ Tests: `tests/Sharplight.Speech.Tests` (`MoonshineParityTests`, `ParakeetParityT
 `FourierTransformTests`), fixtures from `tests/Sharplight.Speech.Tests/tools/make_whisper_fixtures.py`; the audio endpoints in
 `Sharplight.Serving.Tests` (`AudioApiTests`); the Studio inspector in `PackageInspectorTests.SpeechPackage_ShowsSpeechRecognitionComponents`; recognition, loading and the Transcribe page for the GGUF and whisper.cpp files in `GgufRealModelTests`.
 
+Live transcription (2026-12-02, issue #948): `ISpeechRecognizer.TranscribeLiveAsync(IAsyncEnumerable<AudioBuffer>)` takes audio as it arrives (buffers of any
+length, rate and channel count) and yields `SpeechRecognitionUpdate`s while it runs: `Partial` (the unconfirmed text after the last final update, replaced by
+the next partial) and `Final` (confirmed text, appended; texts carry their leading space, the transcript is the concatenation of the finals). Settings are
+`SpeechRecognitionOptions.Live` (`LiveTranscriptionOptions`: `UpdateInterval` 1 s, `MaxPendingAudio` 24 s, `AgreementPasses` 2, `PartialResults`).
+
+- **Streaming models** step through the audio natively. Kyutai's delayed-streams STT (`MoshiSpeechRecognizer`, section 45.1) encodes each interval's new
+  frames with Mimi (128 frames of encoder context, as the conversation does) and steps them through the temporal transformer; a word is final when the next
+  word's end-of-padding token arrives (or the audio ends), the word in progress is the partial text. Windows are cut like `TranscribeAsync`'s (the session's
+  frames less the padding), so the words and their times equal the whole recording's.
+- **Every other recognizer** (Whisper, Parakeet / Canary / the transducers, Moonshine, audio language models, VibeVoice, ...) gets the default implementation
+  (`LiveTranscription`, `LiveTranscriptionState`): the input is read on its own task, and every `UpdateInterval` of new audio one `TranscribeAsync` pass decodes
+  the pending audio (everything after the last cut); the words that the last `AgreementPasses` hypotheses agree on (compared without case and punctuation)
+  are confirmed, except words in the last second of the pending audio (passes often agree on a misheard word there; on whisper-tiny.en "And so am I fellow"
+  without this guard). Once the pending audio is longer than half of `MaxPendingAudio`, it is cut at the end of the last fully confirmed segment (or between
+  confirmed words when the model gives word times); beyond `MaxPendingAudio` everything but its last segment is confirmed as it stands. A pass that takes
+  longer than the interval makes the next one take all audio received meanwhile. With `ConditionOnPreviousText` each pass is prompted with the last 200
+  characters of confirmed text; a detected language is kept for later passes. Segment-only recognizers spread a segment's time over its words by length.
+  Streaming-trained encoders (Nemotron 3.5 ASR's cache-aware FastConformer, Voxtral Realtime's causal tower) still re-decode here: incremental encoder
+  states are a follow-up.
+
+| Check | Result |
+|---|---|
+| `LiveTranscriptionTests` (Core.Tests, a scripted recognizer: segmented speech with and without word times, 60 s without pauses, one agreement pass, conversion, source failure) | transcript = the script's words, each once; passes stay ≤ 24.5 s; most text confirmed while the audio runs |
+| whisper.cpp tiny.en / base.en, jfk.wav in 250 ms buffers at 4x real time, CPU (`LiveTranscriptionRealTests`) | the whole recording's words; latency (confirmed − spoken) 1-2 s typical, up to 4 s |
+| base.en, three jfk copies with 1 s of silence between them (35 s, beyond one Whisper window) | the three copies' words, most final updates before the audio ended |
+| Kyutai stt-1b-en_fr, jfk.wav (24 kHz) in 250 ms buffers, 240 ms steps, CPU (`MoshiSttTests.Live_transcription_gives_the_recordings_words`) | the whole recording's words with identical times (1e-6 s); the first words final at 3 s of audio |
+
+Whisper can hear a word in trailing silence of a short pass ("Yeah." after the last copy when the stream ended with 1 s of silence): use
+`UseVoiceActivityDetection` for live input with long pauses.
+
 ### 13.1 Speech popularity sweep (2026-11-16)
 
 The most downloaded `automatic-speech-recognition` and `text-to-speech` models of the Hub (sorted by downloads, cross-checked with the
