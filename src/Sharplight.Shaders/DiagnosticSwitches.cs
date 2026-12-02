@@ -785,6 +785,12 @@ internal static class DiagnosticSwitches
     /// <summary>Fewest rows of x of the few-row MMA kernel on Metal (<c>SHARPLIGHT_MV_MMA_MIN_ROWS</c>, default 3; #825), or null for the default.</summary>
     public static long? FewRowMmaMinRows { get; } = Read("SHARPLIGHT_MV_MMA_MIN_ROWS") is { } v ? long.Parse(v, CultureInfo.InvariantCulture) : null;
 
+    /// <summary>
+    /// Rows up to which plain Metal steps run the f32 split-K single-row kernel with more columns (<c>SHARPLIGHT_METAL_MATVEC_ROWS=n</c>, every
+    /// format; 0: none; #904), or null for the default (GraphLowerer.MetalPlainMatvecRows: Q4_0 up to 4).
+    /// </summary>
+    public static long? MetalPlainMatvecRows { get; } = Read("SHARPLIGHT_METAL_MATVEC_ROWS") is { } v ? long.Parse(v, CultureInfo.InvariantCulture) : null;
+
     /// <summary>Extra macros for the few-row MMA kernel <c>matvec_mma</c> (<c>SHARPLIGHT_MV_MACROS=NAME=value,...</c>, e.g. <c>MM_NSG=16,MM_NT=1</c>), for kernel experiments.</summary>
     public static IReadOnlyDictionary<string, string> MatvecExtraMacros { get; } = (Read("SHARPLIGHT_MV_MACROS") ?? "")
         .Split(',', StringSplitOptions.RemoveEmptyEntries).Select(kv => kv.Split('=')).ToDictionary(kv => kv[0], kv => kv.Length > 1 ? kv[1] : "1");

@@ -1,0 +1,1165 @@
+device: metal:0 Apple M6 (IntegratedGpu, 12124 MiB)
+decoder: MultiSequenceDecoder, slots 8, vocab 262144, device sampling: True, KV paged 512 x 16
+Per mode: wall ms min / median, GPU ms min; mean ± sd of the wall ms over 10 steps after 5 warm-up steps; first = wall ms of the first step at this batch size (records the shape); dispatches / barriers per step
+| batch | first ms | dispatches / barriers | greedy |
+|---|---|---|---|
+| 3 | 63.1 | 670 / 485 | 59.08 / 59.36, 58.89; mean 59.38 ± 0.25 |
+--- profile batch 3 (greedy)
+GPU time 1220.66 ms
+   119.102 ms   9.8%     20x  min   5913.7 us  matmul logits [3840→262144] q6_k T=3,U=3,R=3
+    10.387 ms   0.9%     20x  min    507.1 us  matmul2 mul_693 [3840→15360]x2 q4_0 fused[GeluTanh,Mul] T=3,U=3,R=3
+    10.321 ms   0.8%     20x  min    506.9 us  matmul2 mul_387 [3840→15360]x2 q4_0 fused[GeluTanh,Mul] T=3,U=3,R=3
+    10.318 ms   0.8%     20x  min    507.2 us  matmul2 mul_53 [3840→15360]x2 q4_0 fused[GeluTanh,Mul] T=3,U=3,R=3
+    10.309 ms   0.8%     20x  min    505.8 us  matmul2 mul_1055 [3840→15360]x2 q4_0 fused[GeluTanh,Mul] T=3,U=3,R=3
+    10.292 ms   0.8%     20x  min    505.4 us  matmul2 mul_832 [3840→15360]x2 q4_0 fused[GeluTanh,Mul] T=3,U=3,R=3
+    10.291 ms   0.8%     20x  min    505.9 us  matmul2 mul_1139 [3840→15360]x2 q4_0 fused[GeluTanh,Mul] T=3,U=3,R=3
+    10.289 ms   0.8%     20x  min    506.9 us  matmul2 mul_415 [3840→15360]x2 q4_0 fused[GeluTanh,Mul] T=3,U=3,R=3
+    10.286 ms   0.8%     20x  min    506.8 us  matmul2 mul_526 [3840→15360]x2 q4_0 fused[GeluTanh,Mul] T=3,U=3,R=3
+    10.277 ms   0.8%     20x  min    507.9 us  matmul2 mul_471 [3840→15360]x2 q4_0 fused[GeluTanh,Mul] T=3,U=3,R=3
+    10.272 ms   0.8%     20x  min    505.5 us  matmul2 mul_749 [3840→15360]x2 q4_0 fused[GeluTanh,Mul] T=3,U=3,R=3
+    10.269 ms   0.8%     20x  min    507.0 us  matmul2 mul_109 [3840→15360]x2 q4_0 fused[GeluTanh,Mul] T=3,U=3,R=3
+    10.265 ms   0.8%     20x  min    507.2 us  matmul2 mul_248 [3840→15360]x2 q4_0 fused[GeluTanh,Mul] T=3,U=3,R=3
+    10.260 ms   0.8%     20x  min    503.0 us  matmul2 mul_498 [3840→15360]x2 q4_0 fused[GeluTanh,Mul] T=3,U=3,R=3
+    10.259 ms   0.8%     20x  min    505.3 us  matmul2 mul_1194 [3840→15360]x2 q4_0 fused[GeluTanh,Mul] T=3,U=3,R=3
+    10.254 ms   0.8%     20x  min    505.9 us  matmul2 mul_25 [3840→15360]x2 q4_0 fused[GeluTanh,Mul] T=3,U=3,R=3
+    10.250 ms   0.8%     20x  min    506.7 us  matmul2 mul_554 [3840→15360]x2 q4_0 fused[GeluTanh,Mul] T=3,U=3,R=3
+    10.247 ms   0.8%     20x  min    505.5 us  matmul2 mul_331 [3840→15360]x2 q4_0 fused[GeluTanh,Mul] T=3,U=3,R=3
+    10.246 ms   0.8%     20x  min    505.0 us  matmul2 mul_805 [3840→15360]x2 q4_0 fused[GeluTanh,Mul] T=3,U=3,R=3
+    10.244 ms   0.8%     20x  min    507.0 us  matmul2 mul_137 [3840→15360]x2 q4_0 fused[GeluTanh,Mul] T=3,U=3,R=3
+    10.242 ms   0.8%     20x  min    505.4 us  matmul2 mul_1306 [3840→15360]x2 q4_0 fused[GeluTanh,Mul] T=3,U=3,R=3
+    10.241 ms   0.8%     20x  min    503.1 us  matmul2 mul_777 [3840→15360]x2 q4_0 fused[GeluTanh,Mul] T=3,U=3,R=3
+    10.238 ms   0.8%     20x  min    506.8 us  matmul2 mul_582 [3840→15360]x2 q4_0 fused[GeluTanh,Mul] T=3,U=3,R=3
+    10.238 ms   0.8%     20x  min    505.6 us  matmul2 mul_1222 [3840→15360]x2 q4_0 fused[GeluTanh,Mul] T=3,U=3,R=3
+    10.228 ms   0.8%     20x  min    505.2 us  matmul2 mul_359 [3840→15360]x2 q4_0 fused[GeluTanh,Mul] T=3,U=3,R=3
+    10.228 ms   0.8%     20x  min    504.4 us  matmul2 mul_220 [3840→15360]x2 q4_0 fused[GeluTanh,Mul] T=3,U=3,R=3
+    10.228 ms   0.8%     20x  min    506.8 us  matmul2 mul_610 [3840→15360]x2 q4_0 fused[GeluTanh,Mul] T=3,U=3,R=3
+    10.224 ms   0.8%     20x  min    504.6 us  matmul2 mul_1083 [3840→15360]x2 q4_0 fused[GeluTanh,Mul] T=3,U=3,R=3
+    10.222 ms   0.8%     20x  min    505.2 us  matmul2 mul_1278 [3840→15360]x2 q4_0 fused[GeluTanh,Mul] T=3,U=3,R=3
+    10.222 ms   0.8%     20x  min    503.9 us  matmul2 mul_1027 [3840→15360]x2 q4_0 fused[GeluTanh,Mul] T=3,U=3,R=3
+    10.221 ms   0.8%     20x  min    505.5 us  matmul2 mul_192 [3840→15360]x2 q4_0 fused[GeluTanh,Mul] T=3,U=3,R=3
+    10.221 ms   0.8%     20x  min    504.4 us  matmul2 mul_721 [3840→15360]x2 q4_0 fused[GeluTanh,Mul] T=3,U=3,R=3
+    10.219 ms   0.8%     20x  min    504.4 us  matmul2 mul_1111 [3840→15360]x2 q4_0 fused[GeluTanh,Mul] T=3,U=3,R=3
+    10.219 ms   0.8%     20x  min    506.1 us  matmul2 mul_443 [3840→15360]x2 q4_0 fused[GeluTanh,Mul] T=3,U=3,R=3
+    10.216 ms   0.8%     20x  min    505.5 us  matmul2 mul_665 [3840→15360]x2 q4_0 fused[GeluTanh,Mul] T=3,U=3,R=3
+    10.213 ms   0.8%     20x  min    507.6 us  matmul2 mul_81 [3840→15360]x2 q4_0 fused[GeluTanh,Mul] T=3,U=3,R=3
+    10.213 ms   0.8%     20x  min    506.1 us  matmul2 mul_1250 [3840→15360]x2 q4_0 fused[GeluTanh,Mul] T=3,U=3,R=3
+    10.210 ms   0.8%     20x  min    505.9 us  matmul2 mul_304 [3840→15360]x2 q4_0 fused[GeluTanh,Mul] T=3,U=3,R=3
+    10.206 ms   0.8%     20x  min    502.4 us  matmul2 mul_999 [3840→15360]x2 q4_0 fused[GeluTanh,Mul] T=3,U=3,R=3
+    10.201 ms   0.8%     20x  min    503.6 us  matmul2 mul_1166 [3840→15360]x2 q4_0 fused[GeluTanh,Mul] T=3,U=3,R=3
+    10.194 ms   0.8%     20x  min    506.1 us  matmul2 mul_276 [3840→15360]x2 q4_0 fused[GeluTanh,Mul] T=3,U=3,R=3
+    10.192 ms   0.8%     20x  min    494.9 us  matmul2 mul_888 [3840→15360]x2 q4_0 fused[GeluTanh,Mul] T=3,U=3,R=3
+    10.190 ms   0.8%     20x  min    502.6 us  matmul2 mul_638 [3840→15360]x2 q4_0 fused[GeluTanh,Mul] T=3,U=3,R=3
+    10.187 ms   0.8%     20x  min    498.1 us  matmul2 mul_860 [3840→15360]x2 q4_0 fused[GeluTanh,Mul] T=3,U=3,R=3
+    10.184 ms   0.8%     20x  min    503.3 us  matmul2 mul_164 [3840→15360]x2 q4_0 fused[GeluTanh,Mul] T=3,U=3,R=3
+    10.175 ms   0.8%     20x  min    500.9 us  matmul2 mul_972 [3840→15360]x2 q4_0 fused[GeluTanh,Mul] T=3,U=3,R=3
+    10.149 ms   0.8%     20x  min    502.4 us  matmul2 mul_944 [3840→15360]x2 q4_0 fused[GeluTanh,Mul] T=3,U=3,R=3
+    10.143 ms   0.8%     20x  min    501.4 us  matmul2 mul_1333 [3840→15360]x2 q4_0 fused[GeluTanh,Mul] T=3,U=3,R=3
+    10.141 ms   0.8%     20x  min    497.7 us  matmul2 mul_916 [3840→15360]x2 q4_0 fused[GeluTanh,Mul] T=3,U=3,R=3
+     6.981 ms   0.6%    960x  min      3.6 us  RmsNorm+fused[Add,Mul]+RmsNorm T=3,U=3,R=3
+     6.946 ms   0.6%    960x  min      6.9 us  RmsNorm+fused[Add]+RmsNorm T=3,U=3,R=3
+     5.848 ms   0.5%     20x  min    286.2 us  matmul layers.14.ffn_out [15360→3840] q4_0 T=3,U=3,R=3
+     5.836 ms   0.5%     20x  min    283.6 us  matmul layers.22.ffn_out [15360→3840] q4_0 T=3,U=3,R=3
+     5.825 ms   0.5%     20x  min    284.9 us  matmul layers.32.ffn_out [15360→3840] q4_0 T=3,U=3,R=3
+     5.815 ms   0.5%     20x  min    284.9 us  matmul layers.10.ffn_out [15360→3840] q4_0 T=3,U=3,R=3
+     5.802 ms   0.5%     20x  min    285.2 us  matmul layers.21.ffn_out [15360→3840] q4_0 T=3,U=3,R=3
+     5.799 ms   0.5%     20x  min    282.9 us  matmul layers.9.ffn_out [15360→3840] q4_0 T=3,U=3,R=3
+     5.788 ms   0.5%     20x  min    283.2 us  matmul layers.29.ffn_out [15360→3840] q4_0 T=3,U=3,R=3
+     5.788 ms   0.5%     20x  min    285.8 us  matmul layers.37.ffn_out [15360→3840] q4_0 T=3,U=3,R=3
+     5.788 ms   0.5%     20x  min    285.1 us  matmul layers.34.ffn_out [15360→3840] q4_0 T=3,U=3,R=3
+     5.784 ms   0.5%     20x  min    285.4 us  matmul layers.6.ffn_out [15360→3840] q4_0 T=3,U=3,R=3
+     5.782 ms   0.5%     20x  min    284.2 us  matmul layers.4.ffn_out [15360→3840] q4_0 T=3,U=3,R=3
+     5.781 ms   0.5%     20x  min    285.0 us  matmul layers.27.ffn_out [15360→3840] q4_0 T=3,U=3,R=3
+     5.780 ms   0.5%     20x  min    284.4 us  matmul layers.43.ffn_out [15360→3840] q4_0 T=3,U=3,R=3
+     5.780 ms   0.5%     20x  min    283.1 us  matmul layers.24.ffn_out [15360→3840] q4_0 T=3,U=3,R=3
+     5.780 ms   0.5%     20x  min    286.1 us  matmul layers.26.ffn_out [15360→3840] q4_0 T=3,U=3,R=3
+     5.780 ms   0.5%     20x  min    283.2 us  matmul layers.25.ffn_out [15360→3840] q4_0 T=3,U=3,R=3
+     5.777 ms   0.5%     20x  min    284.4 us  matmul layers.8.ffn_out [15360→3840] q4_0 T=3,U=3,R=3
+     5.776 ms   0.5%     20x  min    285.4 us  matmul layers.23.ffn_out [15360→3840] q4_0 T=3,U=3,R=3
+     5.774 ms   0.5%     20x  min    284.8 us  matmul layers.31.ffn_out [15360→3840] q4_0 T=3,U=3,R=3
+     5.772 ms   0.5%     20x  min    282.7 us  matmul layers.20.ffn_out [15360→3840] q4_0 T=3,U=3,R=3
+     5.770 ms   0.5%     20x  min    286.2 us  matmul layers.40.ffn_out [15360→3840] q4_0 T=3,U=3,R=3
+     5.770 ms   0.5%     20x  min    284.3 us  matmul layers.46.ffn_out [15360→3840] q4_0 T=3,U=3,R=3
+     5.768 ms   0.5%     20x  min    285.6 us  matmul layers.45.ffn_out [15360→3840] q4_0 T=3,U=3,R=3
+     5.767 ms   0.5%     20x  min    285.1 us  matmul layers.39.ffn_out [15360→3840] q4_0 T=3,U=3,R=3
+     5.767 ms   0.5%     20x  min    283.1 us  matmul layers.44.ffn_out [15360→3840] q4_0 T=3,U=3,R=3
+     5.766 ms   0.5%     20x  min    284.3 us  matmul layers.36.ffn_out [15360→3840] q4_0 T=3,U=3,R=3
+     5.765 ms   0.5%     20x  min    284.4 us  matmul layers.30.ffn_out [15360→3840] q4_0 T=3,U=3,R=3
+     5.764 ms   0.5%     20x  min    286.4 us  matmul layers.1.ffn_out [15360→3840] q4_0 T=3,U=3,R=3
+     5.764 ms   0.5%     20x  min    284.1 us  matmul layers.33.ffn_out [15360→3840] q4_0 T=3,U=3,R=3
+     5.763 ms   0.5%     20x  min    283.3 us  matmul layers.7.ffn_out [15360→3840] q4_0 T=3,U=3,R=3
+     5.762 ms   0.5%     20x  min    285.5 us  matmul layers.41.ffn_out [15360→3840] q4_0 T=3,U=3,R=3
+     5.761 ms   0.5%     20x  min    286.0 us  matmul layers.19.ffn_out [15360→3840] q4_0 T=3,U=3,R=3
+     5.761 ms   0.5%     20x  min    284.9 us  matmul layers.0.ffn_out [15360→3840] q4_0 T=3,U=3,R=3
+     5.760 ms   0.5%     20x  min    284.7 us  matmul layers.28.ffn_out [15360→3840] q4_0 T=3,U=3,R=3
+     5.756 ms   0.5%     20x  min    283.9 us  matmul layers.3.ffn_out [15360→3840] q4_0 T=3,U=3,R=3
+     5.753 ms   0.5%     20x  min    285.2 us  matmul layers.35.ffn_out [15360→3840] q4_0 T=3,U=3,R=3
+     5.751 ms   0.5%     20x  min    284.9 us  matmul layers.12.ffn_out [15360→3840] q4_0 T=3,U=3,R=3
+     5.751 ms   0.5%     20x  min    283.9 us  matmul layers.5.ffn_out [15360→3840] q4_0 T=3,U=3,R=3
+     5.750 ms   0.5%     20x  min    284.0 us  matmul layers.42.ffn_out [15360→3840] q4_0 T=3,U=3,R=3
+     5.749 ms   0.5%     20x  min    284.7 us  matmul layers.38.ffn_out [15360→3840] q4_0 T=3,U=3,R=3
+     5.748 ms   0.5%     20x  min    284.5 us  matmul layers.17.ffn_out [15360→3840] q4_0 T=3,U=3,R=3
+     5.746 ms   0.5%     20x  min    284.3 us  matmul layers.15.ffn_out [15360→3840] q4_0 T=3,U=3,R=3
+     5.740 ms   0.5%     20x  min    284.3 us  matmul layers.13.ffn_out [15360→3840] q4_0 T=3,U=3,R=3
+     5.738 ms   0.5%     20x  min    284.4 us  matmul layers.11.ffn_out [15360→3840] q4_0 T=3,U=3,R=3
+     5.730 ms   0.5%     20x  min    283.4 us  matmul layers.2.ffn_out [15360→3840] q4_0 T=3,U=3,R=3
+     5.730 ms   0.5%     20x  min    283.1 us  matmul layers.18.ffn_out [15360→3840] q4_0 T=3,U=3,R=3
+     5.729 ms   0.5%     20x  min    284.0 us  matmul layers.47.ffn_out [15360→3840] q4_0 T=3,U=3,R=3
+     5.728 ms   0.5%     20x  min    283.5 us  matmul layers.16.ffn_out [15360→3840] q4_0 T=3,U=3,R=3
+     3.100 ms   0.3%     20x  min    149.0 us  matmul layers.29.attn_out [8192→3840] q4_0 T=3,U=3,R=3
+     3.049 ms   0.2%     20x  min    150.8 us  matmul layers.23.attn_out [8192→3840] q4_0 T=3,U=3,R=3
+     3.031 ms   0.2%     20x  min    149.7 us  matmul layers.47.attn_out [8192→3840] q4_0 T=3,U=3,R=3
+     3.027 ms   0.2%     20x  min    149.5 us  matmul layers.35.attn_out [8192→3840] q4_0 T=3,U=3,R=3
+     3.020 ms   0.2%     20x  min    148.5 us  matmul layers.11.attn_out [8192→3840] q4_0 T=3,U=3,R=3
+     3.019 ms   0.2%     20x  min    148.1 us  matmul layers.41.attn_out [8192→3840] q4_0 T=3,U=3,R=3
+     3.007 ms   0.2%     20x  min    148.5 us  matmul layers.17.attn_out [8192→3840] q4_0 T=3,U=3,R=3
+     3.003 ms   0.2%     20x  min    147.0 us  matmul layers.5.attn_out [8192→3840] q4_0 T=3,U=3,R=3
+     2.867 ms   0.2%     20x  min    139.9 us  matmul matmul_143 [3840→8192] q4_0 T=3,U=3,R=3
+     2.865 ms   0.2%     20x  min    140.1 us  matmul matmul_978 [3840→8192] q4_0 T=3,U=3,R=3
+     2.860 ms   0.2%     20x  min    139.8 us  matmul matmul_1145 [3840→8192] q4_0 T=3,U=3,R=3
+     2.845 ms   0.2%     20x  min    140.6 us  matmul matmul_310 [3840→8192] q4_0 T=3,U=3,R=3
+     2.845 ms   0.2%     20x  min    140.5 us  matmul matmul_811 [3840→8192] q4_0 T=3,U=3,R=3
+     2.841 ms   0.2%     20x  min    140.5 us  matmul matmul_644 [3840→8192] q4_0 T=3,U=3,R=3
+     2.828 ms   0.2%     20x  min    140.2 us  matmul matmul_1312 [3840→8192] q4_0 T=3,U=3,R=3
+     2.808 ms   0.2%     20x  min    139.4 us  matmul matmul_477 [3840→8192] q4_0 T=3,U=3,R=3
+     1.622 ms   0.1%     20x  min     76.2 us  matmul matmul_3 [3840→4096] q4_0 T=3,U=3,R=3
+     1.604 ms   0.1%     20x  min     77.2 us  matmul layers.39.attn_out [4096→3840] q4_0 T=3,U=3,R=3
+     1.597 ms   0.1%     20x  min     77.0 us  matmul layers.0.attn_out [4096→3840] q4_0 T=3,U=3,R=3
+     1.595 ms   0.1%     20x  min     78.6 us  matmul layers.27.attn_out [4096→3840] q4_0 T=3,U=3,R=3
+     1.590 ms   0.1%     20x  min     78.2 us  matmul layers.44.attn_out [4096→3840] q4_0 T=3,U=3,R=3
+     1.582 ms   0.1%     20x  min     78.0 us  matmul layers.7.attn_out [4096→3840] q4_0 T=3,U=3,R=3
+     1.580 ms   0.1%     20x  min     77.9 us  matmul layers.1.attn_out [4096→3840] q4_0 T=3,U=3,R=3
+     1.580 ms   0.1%     20x  min     77.5 us  matmul layers.13.attn_out [4096→3840] q4_0 T=3,U=3,R=3
+     1.575 ms   0.1%     20x  min     76.2 us  matmul layers.34.attn_out [4096→3840] q4_0 T=3,U=3,R=3
+     1.571 ms   0.1%     20x  min     75.6 us  matmul matmul_1005 [3840→4096] q4_0 T=3,U=3,R=3
+     1.571 ms   0.1%     20x  min     77.0 us  matmul layers.3.attn_out [4096→3840] q4_0 T=3,U=3,R=3
+     1.571 ms   0.1%     20x  min     77.2 us  matmul layers.43.attn_out [4096→3840] q4_0 T=3,U=3,R=3
+     1.568 ms   0.1%     20x  min     77.4 us  matmul layers.15.attn_out [4096→3840] q4_0 T=3,U=3,R=3
+     1.567 ms   0.1%     20x  min     76.8 us  matmul layers.19.attn_out [4096→3840] q4_0 T=3,U=3,R=3
+     1.565 ms   0.1%     20x  min     76.3 us  matmul layers.24.attn_out [4096→3840] q4_0 T=3,U=3,R=3
+     1.564 ms   0.1%     20x  min     76.8 us  matmul layers.40.attn_out [4096→3840] q4_0 T=3,U=3,R=3
+     1.560 ms   0.1%     20x  min     75.9 us  matmul layers.46.attn_out [4096→3840] q4_0 T=3,U=3,R=3
+     1.560 ms   0.1%     20x  min     76.5 us  matmul layers.28.attn_out [4096→3840] q4_0 T=3,U=3,R=3
+     1.559 ms   0.1%     20x  min     77.0 us  matmul layers.4.attn_out [4096→3840] q4_0 T=3,U=3,R=3
+     1.558 ms   0.1%     20x  min     76.9 us  matmul layers.8.attn_out [4096→3840] q4_0 T=3,U=3,R=3
+     1.558 ms   0.1%     20x  min     76.7 us  matmul layers.37.attn_out [4096→3840] q4_0 T=3,U=3,R=3
+     1.558 ms   0.1%     20x  min     76.2 us  matmul layers.30.attn_out [4096→3840] q4_0 T=3,U=3,R=3
+     1.558 ms   0.1%     20x  min     76.9 us  matmul layers.25.attn_out [4096→3840] q4_0 T=3,U=3,R=3
+     1.557 ms   0.1%     20x  min     76.6 us  matmul layers.6.attn_out [4096→3840] q4_0 T=3,U=3,R=3
+     1.557 ms   0.1%     20x  min     76.6 us  matmul layers.45.attn_out [4096→3840] q4_0 T=3,U=3,R=3
+     1.556 ms   0.1%     20x  min     76.7 us  matmul layers.12.attn_out [4096→3840] q4_0 T=3,U=3,R=3
+     1.555 ms   0.1%     20x  min     76.0 us  matmul layers.9.attn_out [4096→3840] q4_0 T=3,U=3,R=3
+     1.555 ms   0.1%     20x  min     76.7 us  matmul layers.36.attn_out [4096→3840] q4_0 T=3,U=3,R=3
+     1.555 ms   0.1%     20x  min     76.0 us  matmul layers.21.attn_out [4096→3840] q4_0 T=3,U=3,R=3
+     1.555 ms   0.1%     20x  min     76.5 us  matmul layers.16.attn_out [4096→3840] q4_0 T=3,U=3,R=3
+     1.554 ms   0.1%     20x  min     75.3 us  matmul matmul_616 [3840→4096] q4_0 T=3,U=3,R=3
+     1.554 ms   0.1%     20x  min     76.4 us  matmul layers.38.attn_out [4096→3840] q4_0 T=3,U=3,R=3
+     1.551 ms   0.1%     20x  min     75.6 us  matmul layers.14.attn_out [4096→3840] q4_0 T=3,U=3,R=3
+     1.548 ms   0.1%     20x  min     76.4 us  matmul layers.18.attn_out [4096→3840] q4_0 T=3,U=3,R=3
+     1.548 ms   0.1%     20x  min     74.7 us  matmul matmul_1284 [3840→4096] q4_0 T=3,U=3,R=3
+     1.548 ms   0.1%     20x  min     75.7 us  matmul layers.33.attn_out [4096→3840] q4_0 T=3,U=3,R=3
+     1.547 ms   0.1%     20x  min     75.2 us  matmul matmul_560 [3840→4096] q4_0 T=3,U=3,R=3
+     1.543 ms   0.1%     20x  min     75.6 us  matmul layers.22.attn_out [4096→3840] q4_0 T=3,U=3,R=3
+     1.542 ms   0.1%     20x  min     76.1 us  matmul layers.31.attn_out [4096→3840] q4_0 T=3,U=3,R=3
+     1.540 ms   0.1%     20x  min     76.2 us  matmul matmul_727 [3840→4096] q4_0 T=3,U=3,R=3
+     1.540 ms   0.1%     20x  min     75.8 us  matmul matmul_115 [3840→4096] q4_0 T=3,U=3,R=3
+     1.540 ms   0.1%     20x  min     75.9 us  matmul matmul_1117 [3840→4096] q4_0 T=3,U=3,R=3
+     1.540 ms   0.1%     20x  min     75.4 us  matmul layers.26.attn_out [4096→3840] q4_0 T=3,U=3,R=3
+     1.539 ms   0.1%     20x  min     75.9 us  matmul matmul_31 [3840→4096] q4_0 T=3,U=3,R=3
+     1.538 ms   0.1%     20x  min     76.0 us  matmul layers.10.attn_out [4096→3840] q4_0 T=3,U=3,R=3
+     1.538 ms   0.1%     20x  min     74.2 us  matmul matmul_1172 [3840→4096] q4_0 T=3,U=3,R=3
+     1.538 ms   0.1%     20x  min     75.6 us  matmul layers.20.attn_out [4096→3840] q4_0 T=3,U=3,R=3
+     1.537 ms   0.1%     20x  min     75.8 us  matmul matmul_365 [3840→4096] q4_0 T=3,U=3,R=3
+     1.536 ms   0.1%     20x  min     76.1 us  matmul layers.2.attn_out [4096→3840] q4_0 T=3,U=3,R=3
+     1.533 ms   0.1%     20x  min     75.0 us  matmul matmul_170 [3840→4096] q4_0 T=3,U=3,R=3
+     1.532 ms   0.1%     20x  min     75.3 us  matmul layers.42.attn_out [4096→3840] q4_0 T=3,U=3,R=3
+     1.531 ms   0.1%     20x  min     75.8 us  matmul matmul_282 [3840→4096] q4_0 T=3,U=3,R=3
+     1.530 ms   0.1%     20x  min     75.3 us  matmul matmul_59 [3840→4096] q4_0 T=3,U=3,R=3
+     1.528 ms   0.1%     20x  min     74.9 us  matmul matmul_699 [3840→4096] q4_0 T=3,U=3,R=3
+     1.528 ms   0.1%     20x  min     75.3 us  matmul matmul_198 [3840→4096] q4_0 T=3,U=3,R=3
+     1.527 ms   0.1%     20x  min     75.4 us  matmul matmul_783 [3840→4096] q4_0 T=3,U=3,R=3
+     1.527 ms   0.1%     20x  min     74.5 us  matmul matmul_950 [3840→4096] q4_0 T=3,U=3,R=3
+     1.527 ms   0.1%     20x  min     75.2 us  matmul matmul_254 [3840→4096] q4_0 T=3,U=3,R=3
+     1.526 ms   0.1%     20x  min     74.6 us  matmul matmul_1200 [3840→4096] q4_0 T=3,U=3,R=3
+     1.525 ms   0.1%     20x  min     75.7 us  matmul matmul_588 [3840→4096] q4_0 T=3,U=3,R=3
+     1.525 ms   0.1%     20x  min     74.5 us  matmul matmul_755 [3840→4096] q4_0 T=3,U=3,R=3
+     1.525 ms   0.1%     20x  min     75.2 us  matmul matmul_1033 [3840→4096] q4_0 T=3,U=3,R=3
+     1.525 ms   0.1%     20x  min     74.7 us  matmul matmul_671 [3840→4096] q4_0 T=3,U=3,R=3
+     1.524 ms   0.1%     20x  min     75.3 us  matmul matmul_337 [3840→4096] q4_0 T=3,U=3,R=3
+     1.524 ms   0.1%     20x  min     75.2 us  matmul layers.32.attn_out [4096→3840] q4_0 T=3,U=3,R=3
+     1.524 ms   0.1%     20x  min     75.2 us  matmul matmul_1228 [3840→4096] q4_0 T=3,U=3,R=3
+     1.523 ms   0.1%     20x  min     74.5 us  matmul matmul_866 [3840→4096] q4_0 T=3,U=3,R=3
+     1.523 ms   0.1%     20x  min     74.6 us  matmul matmul_838 [3840→4096] q4_0 T=3,U=3,R=3
+     1.523 ms   0.1%     20x  min     75.5 us  matmul matmul_1061 [3840→4096] q4_0 T=3,U=3,R=3
+     1.522 ms   0.1%     20x  min     75.3 us  matmul matmul_226 [3840→4096] q4_0 T=3,U=3,R=3
+     1.521 ms   0.1%     20x  min     75.1 us  matmul matmul_393 [3840→4096] q4_0 T=3,U=3,R=3
+     1.517 ms   0.1%     20x  min     74.8 us  matmul matmul_894 [3840→4096] q4_0 T=3,U=3,R=3
+     1.516 ms   0.1%     20x  min     74.8 us  matmul matmul_1256 [3840→4096] q4_0 T=3,U=3,R=3
+     1.516 ms   0.1%     20x  min     74.9 us  matmul matmul_421 [3840→4096] q4_0 T=3,U=3,R=3
+     1.515 ms   0.1%     20x  min     74.9 us  matmul matmul_449 [3840→4096] q4_0 T=3,U=3,R=3
+     1.515 ms   0.1%     20x  min     75.1 us  matmul matmul_532 [3840→4096] q4_0 T=3,U=3,R=3
+     1.513 ms   0.1%     20x  min     74.6 us  matmul matmul_1089 [3840→4096] q4_0 T=3,U=3,R=3
+     1.512 ms   0.1%     20x  min     74.9 us  matmul matmul_504 [3840→4096] q4_0 T=3,U=3,R=3
+     1.511 ms   0.1%     20x  min     74.8 us  matmul matmul_87 [3840→4096] q4_0 T=3,U=3,R=3
+     1.500 ms   0.1%     20x  min     74.1 us  matmul matmul_922 [3840→4096] q4_0 T=3,U=3,R=3
+     1.120 ms   0.1%     20x  min     52.4 us  attention layers.0.attn T=3,U=3,R=3
+     1.113 ms   0.1%     20x  min     51.0 us  attention layers.39.attn T=3,U=3,R=3
+     1.106 ms   0.1%     20x  min     51.5 us  attention layers.24.attn T=3,U=3,R=3
+     1.105 ms   0.1%     20x  min     51.4 us  attention layers.44.attn T=3,U=3,R=3
+     1.104 ms   0.1%     20x  min     51.9 us  attention layers.18.attn T=3,U=3,R=3
+     1.100 ms   0.1%     20x  min     50.6 us  attention layers.46.attn T=3,U=3,R=3
+     1.100 ms   0.1%     20x  min     52.0 us  attention layers.30.attn T=3,U=3,R=3
+     1.100 ms   0.1%     20x  min     51.4 us  attention layers.40.attn T=3,U=3,R=3
+     1.099 ms   0.1%     20x  min     51.8 us  attention layers.26.attn T=3,U=3,R=3
+     1.099 ms   0.1%     20x  min     50.4 us  attention layers.28.attn T=3,U=3,R=3
+     1.097 ms   0.1%     20x  min     51.1 us  attention layers.16.attn T=3,U=3,R=3
+     1.094 ms   0.1%     20x  min     51.5 us  attention layers.6.attn T=3,U=3,R=3
+     1.094 ms   0.1%     20x  min     50.8 us  attention layers.3.attn T=3,U=3,R=3
+     1.094 ms   0.1%     20x  min     51.0 us  attention layers.14.attn T=3,U=3,R=3
+     1.094 ms   0.1%     20x  min     51.1 us  attention layers.25.attn T=3,U=3,R=3
+     1.092 ms   0.1%     20x  min     51.9 us  attention layers.7.attn T=3,U=3,R=3
+     1.091 ms   0.1%     20x  min     51.1 us  attention layers.1.attn T=3,U=3,R=3
+     1.091 ms   0.1%     20x  min     50.5 us  attention layers.9.attn T=3,U=3,R=3
+     1.091 ms   0.1%     20x  min     50.5 us  attention layers.42.attn T=3,U=3,R=3
+     1.090 ms   0.1%     20x  min     50.1 us  attention layers.2.attn T=3,U=3,R=3
+     1.088 ms   0.1%     20x  min     51.2 us  attention layers.13.attn T=3,U=3,R=3
+     1.088 ms   0.1%     20x  min     51.5 us  attention layers.21.attn T=3,U=3,R=3
+     1.088 ms   0.1%     20x  min     51.1 us  attention layers.32.attn T=3,U=3,R=3
+     1.087 ms   0.1%     20x  min     51.1 us  attention layers.4.attn T=3,U=3,R=3
+     1.087 ms   0.1%     20x  min     51.6 us  attention layers.20.attn T=3,U=3,R=3
+     1.087 ms   0.1%     20x  min     51.5 us  attention layers.8.attn T=3,U=3,R=3
+     1.085 ms   0.1%     20x  min     51.5 us  attention layers.15.attn T=3,U=3,R=3
+     1.085 ms   0.1%     20x  min     50.6 us  attention layers.33.attn T=3,U=3,R=3
+     1.084 ms   0.1%     20x  min     52.0 us  attention layers.45.attn T=3,U=3,R=3
+     1.083 ms   0.1%     20x  min     51.1 us  attention layers.34.attn T=3,U=3,R=3
+     1.083 ms   0.1%     20x  min     51.2 us  attention layers.27.attn T=3,U=3,R=3
+     1.082 ms   0.1%     20x  min     51.0 us  attention layers.38.attn T=3,U=3,R=3
+     1.079 ms   0.1%     20x  min     51.0 us  attention layers.10.attn T=3,U=3,R=3
+     1.078 ms   0.1%     20x  min     51.6 us  attention layers.37.attn T=3,U=3,R=3
+     1.077 ms   0.1%     20x  min     51.1 us  attention layers.31.attn T=3,U=3,R=3
+     1.076 ms   0.1%     20x  min     51.6 us  attention layers.36.attn T=3,U=3,R=3
+     1.075 ms   0.1%     20x  min     50.8 us  attention layers.12.attn T=3,U=3,R=3
+     1.074 ms   0.1%     20x  min     51.0 us  attention layers.43.attn T=3,U=3,R=3
+     1.071 ms   0.1%     20x  min     50.4 us  attention layers.19.attn T=3,U=3,R=3
+     1.065 ms   0.1%     20x  min     50.9 us  attention layers.22.attn T=3,U=3,R=3
+     1.037 ms   0.1%     20x  min     49.2 us  matmul matmul_676 [3840→2048] q4_0 T=3,U=3,R=3
+     1.027 ms   0.1%     20x  min     49.6 us  matmul matmul_564 [3840→2048] q4_0 T=3,U=3,R=3
+     1.019 ms   0.1%     20x  min     49.2 us  matmul matmul_1261 [3840→2048] q4_0 T=3,U=3,R=3
+     1.018 ms   0.1%     20x  min     49.9 us  matmul matmul_35 [3840→2048] q4_0 T=3,U=3,R=3
+     1.014 ms   0.1%     20x  min     49.2 us  matmul matmul_1066 [3840→2048] q4_0 T=3,U=3,R=3
+     1.010 ms   0.1%     20x  min     49.5 us  matmul matmul_1232 [3840→2048] q4_0 T=3,U=3,R=3
+     1.006 ms   0.1%     20x  min     49.6 us  matmul matmul_1009 [3840→2048] q4_0 T=3,U=3,R=3
+     1.006 ms   0.1%     20x  min     49.4 us  matmul matmul_926 [3840→2048] q4_0 T=3,U=3,R=3
+     1.003 ms   0.1%     20x  min     49.4 us  matmul matmul_1121 [3840→2048] q4_0 T=3,U=3,R=3
+     1.003 ms   0.1%     20x  min     49.0 us  matmul matmul_370 [3840→2048] q4_0 T=3,U=3,R=3
+     1.001 ms   0.1%     20x  min     49.8 us  matmul matmul_842 [3840→2048] q4_0 T=3,U=3,R=3
+     1.000 ms   0.1%     20x  min     49.6 us  matmul matmul_1260 [3840→2048] q4_0 T=3,U=3,R=3
+     1.000 ms   0.1%     20x  min     49.8 us  matmul matmul_787 [3840→2048] q4_0 T=3,U=3,R=3
+     1.000 ms   0.1%     20x  min     49.6 us  matmul matmul_508 [3840→2048] q4_0 T=3,U=3,R=3
+     1.000 ms   0.1%     20x  min     49.6 us  matmul matmul_7 [3840→2048] q4_0 T=3,U=3,R=3
+     0.999 ms   0.1%     20x  min     49.6 us  matmul matmul_369 [3840→2048] q4_0 T=3,U=3,R=3
+     0.999 ms   0.1%     20x  min     49.5 us  matmul matmul_536 [3840→2048] q4_0 T=3,U=3,R=3
+     0.998 ms   0.1%     20x  min     49.6 us  matmul matmul_1037 [3840→2048] q4_0 T=3,U=3,R=3
+     0.998 ms   0.1%     20x  min     49.6 us  matmul matmul_341 [3840→2048] q4_0 T=3,U=3,R=3
+     0.998 ms   0.1%     20x  min     49.7 us  matmul matmul_759 [3840→2048] q4_0 T=3,U=3,R=3
+     0.997 ms   0.1%     20x  min     49.5 us  matmul matmul_675 [3840→2048] q4_0 T=3,U=3,R=3
+     0.997 ms   0.1%     20x  min     49.5 us  matmul matmul_703 [3840→2048] q4_0 T=3,U=3,R=3
+     0.997 ms   0.1%     20x  min     49.1 us  matmul matmul_36 [3840→2048] q4_0 T=3,U=3,R=3
+     0.997 ms   0.1%     20x  min     49.5 us  matmul matmul_1065 [3840→2048] q4_0 T=3,U=3,R=3
+     0.997 ms   0.1%     20x  min     49.6 us  matmul matmul_620 [3840→2048] q4_0 T=3,U=3,R=3
+     0.997 ms   0.1%     20x  min     49.5 us  matmul matmul_174 [3840→2048] q4_0 T=3,U=3,R=3
+     0.996 ms   0.1%     20x  min     49.5 us  matmul matmul_119 [3840→2048] q4_0 T=3,U=3,R=3
+     0.996 ms   0.1%     20x  min     49.5 us  matmul matmul_898 [3840→2048] q4_0 T=3,U=3,R=3
+     0.996 ms   0.1%     20x  min     49.5 us  matmul matmul_230 [3840→2048] q4_0 T=3,U=3,R=3
+     0.996 ms   0.1%     20x  min     49.5 us  matmul matmul_1093 [3840→2048] q4_0 T=3,U=3,R=3
+     0.996 ms   0.1%     20x  min     49.6 us  matmul matmul_1288 [3840→2048] q4_0 T=3,U=3,R=3
+     0.996 ms   0.1%     20x  min     49.5 us  matmul matmul_425 [3840→2048] q4_0 T=3,U=3,R=3
+     0.996 ms   0.1%     20x  min     49.6 us  matmul matmul_1204 [3840→2048] q4_0 T=3,U=3,R=3
+     0.995 ms   0.1%     20x  min     49.4 us  matmul matmul_592 [3840→2048] q4_0 T=3,U=3,R=3
+     0.995 ms   0.1%     20x  min     49.6 us  matmul matmul_91 [3840→2048] q4_0 T=3,U=3,R=3
+     0.995 ms   0.1%     20x  min     49.3 us  matmul matmul_509 [3840→2048] q4_0 T=3,U=3,R=3
+     0.995 ms   0.1%     20x  min     49.2 us  matmul matmul_1233 [3840→2048] q4_0 T=3,U=3,R=3
+     0.995 ms   0.1%     20x  min     49.5 us  matmul matmul_258 [3840→2048] q4_0 T=3,U=3,R=3
+     0.995 ms   0.1%     20x  min     49.5 us  matmul matmul_202 [3840→2048] q4_0 T=3,U=3,R=3
+     0.994 ms   0.1%     20x  min     49.5 us  matmul matmul_731 [3840→2048] q4_0 T=3,U=3,R=3
+     0.994 ms   0.1%     20x  min     49.5 us  matmul matmul_453 [3840→2048] q4_0 T=3,U=3,R=3
+     0.994 ms   0.1%     20x  min     49.4 us  matmul matmul_871 [3840→2048] q4_0 T=3,U=3,R=3
+     0.994 ms   0.1%     20x  min     49.4 us  matmul matmul_286 [3840→2048] q4_0 T=3,U=3,R=3
+     0.993 ms   0.1%     20x  min     49.4 us  matmul matmul_1176 [3840→2048] q4_0 T=3,U=3,R=3
+     0.993 ms   0.1%     20x  min     49.5 us  matmul matmul_397 [3840→2048] q4_0 T=3,U=3,R=3
+     0.993 ms   0.1%     20x  min     49.4 us  matmul matmul_63 [3840→2048] q4_0 T=3,U=3,R=3
+     0.993 ms   0.1%     20x  min     49.4 us  matmul matmul_954 [3840→2048] q4_0 T=3,U=3,R=3
+     0.993 ms   0.1%     20x  min     49.2 us  matmul matmul_537 [3840→2048] q4_0 T=3,U=3,R=3
+     0.993 ms   0.1%     20x  min     49.4 us  matmul matmul_870 [3840→2048] q4_0 T=3,U=3,R=3
+     0.992 ms   0.1%     20x  min     49.4 us  matmul matmul_8 [3840→2048] q4_0 T=3,U=3,R=3
+     0.992 ms   0.1%     20x  min     49.2 us  matmul matmul_955 [3840→2048] q4_0 T=3,U=3,R=3
+     0.992 ms   0.1%     20x  min     49.4 us  matmul matmul_565 [3840→2048] q4_0 T=3,U=3,R=3
+     0.992 ms   0.1%     20x  min     49.4 us  matmul matmul_593 [3840→2048] q4_0 T=3,U=3,R=3
+     0.992 ms   0.1%     20x  min     49.4 us  matmul matmul_203 [3840→2048] q4_0 T=3,U=3,R=3
+     0.992 ms   0.1%     20x  min     49.3 us  matmul matmul_92 [3840→2048] q4_0 T=3,U=3,R=3
+     0.991 ms   0.1%     20x  min     49.3 us  matmul matmul_621 [3840→2048] q4_0 T=3,U=3,R=3
+     0.991 ms   0.1%     20x  min     49.3 us  matmul matmul_287 [3840→2048] q4_0 T=3,U=3,R=3
+     0.991 ms   0.1%     20x  min     49.2 us  matmul matmul_760 [3840→2048] q4_0 T=3,U=3,R=3
+     0.990 ms   0.1%     20x  min     49.1 us  matmul matmul_788 [3840→2048] q4_0 T=3,U=3,R=3
+     0.990 ms   0.1%     20x  min     49.1 us  matmul matmul_1289 [3840→2048] q4_0 T=3,U=3,R=3
+     0.989 ms   0.1%     20x  min     49.2 us  matmul matmul_454 [3840→2048] q4_0 T=3,U=3,R=3
+     0.989 ms   0.1%     20x  min     49.3 us  matmul matmul_1122 [3840→2048] q4_0 T=3,U=3,R=3
+     0.989 ms   0.1%     20x  min     49.2 us  matmul matmul_1038 [3840→2048] q4_0 T=3,U=3,R=3
+     0.989 ms   0.1%     20x  min     49.1 us  matmul matmul_342 [3840→2048] q4_0 T=3,U=3,R=3
+     0.988 ms   0.1%     20x  min     49.2 us  matmul matmul_732 [3840→2048] q4_0 T=3,U=3,R=3
+     0.988 ms   0.1%     20x  min     49.0 us  matmul matmul_259 [3840→2048] q4_0 T=3,U=3,R=3
+     0.988 ms   0.1%     20x  min     49.2 us  matmul matmul_1205 [3840→2048] q4_0 T=3,U=3,R=3
+     0.988 ms   0.1%     20x  min     49.1 us  matmul matmul_843 [3840→2048] q4_0 T=3,U=3,R=3
+     0.988 ms   0.1%     20x  min     49.2 us  matmul matmul_64 [3840→2048] q4_0 T=3,U=3,R=3
+     0.988 ms   0.1%     20x  min     49.2 us  matmul matmul_120 [3840→2048] q4_0 T=3,U=3,R=3
+     0.988 ms   0.1%     20x  min     49.1 us  matmul matmul_426 [3840→2048] q4_0 T=3,U=3,R=3
+     0.988 ms   0.1%     20x  min     49.2 us  matmul matmul_899 [3840→2048] q4_0 T=3,U=3,R=3
+     0.987 ms   0.1%     20x  min     49.1 us  matmul matmul_231 [3840→2048] q4_0 T=3,U=3,R=3
+     0.987 ms   0.1%     20x  min     49.0 us  matmul matmul_704 [3840→2048] q4_0 T=3,U=3,R=3
+     0.987 ms   0.1%     20x  min     49.0 us  matmul matmul_927 [3840→2048] q4_0 T=3,U=3,R=3
+     0.987 ms   0.1%     20x  min     49.1 us  matmul matmul_1177 [3840→2048] q4_0 T=3,U=3,R=3
+     0.986 ms   0.1%     20x  min     49.0 us  matmul matmul_1094 [3840→2048] q4_0 T=3,U=3,R=3
+     0.985 ms   0.1%     20x  min     49.0 us  matmul matmul_398 [3840→2048] q4_0 T=3,U=3,R=3
+     0.985 ms   0.1%     20x  min     49.1 us  matmul matmul_175 [3840→2048] q4_0 T=3,U=3,R=3
+     0.985 ms   0.1%     20x  min     49.0 us  matmul matmul_1010 [3840→2048] q4_0 T=3,U=3,R=3
+     0.827 ms   0.1%     20x  min     34.2 us  attention layers.29.attn T=3,U=3,R=3
+     0.806 ms   0.1%     20x  min     33.5 us  attention layers.5.attn T=3,U=3,R=3
+     0.802 ms   0.1%     20x  min     33.5 us  attention layers.17.attn T=3,U=3,R=3
+     0.799 ms   0.1%     20x  min     33.7 us  attention layers.23.attn T=3,U=3,R=3
+     0.790 ms   0.1%     20x  min     34.5 us  attention layers.11.attn T=3,U=3,R=3
+     0.770 ms   0.1%     20x  min     33.8 us  attention layers.47.attn T=3,U=3,R=3
+     0.768 ms   0.1%     20x  min     33.6 us  attention layers.41.attn T=3,U=3,R=3
+     0.759 ms   0.1%     20x  min     33.9 us  attention layers.35.attn T=3,U=3,R=3
+     0.390 ms   0.0%     20x  min     18.7 us  fused[Scale,Tanh,Scale] T=3,U=3,R=3
+     0.361 ms   0.0%     20x  min     17.8 us  sample sampled_tokens T=3,U=3,R=3
+     0.315 ms   0.0%     20x  min     15.5 us  matmul matmul_815 [3840→512] q4_0 T=3,U=3,R=3
+     0.314 ms   0.0%     20x  min     15.0 us  matmul matmul_1149 [3840→512] q4_0 T=3,U=3,R=3
+     0.310 ms   0.0%     20x  min     15.2 us  matmul matmul_481 [3840→512] q4_0 T=3,U=3,R=3
+     0.309 ms   0.0%     20x  min     15.3 us  matmul matmul_1316 [3840→512] q4_0 T=3,U=3,R=3
+     0.308 ms   0.0%     20x  min     15.2 us  matmul matmul_982 [3840→512] q4_0 T=3,U=3,R=3
+     0.308 ms   0.0%     20x  min     15.1 us  matmul matmul_648 [3840→512] q4_0 T=3,U=3,R=3
+     0.306 ms   0.0%     20x  min     15.1 us  matmul matmul_314 [3840→512] q4_0 T=3,U=3,R=3
+     0.303 ms   0.0%     20x  min     14.9 us  matmul matmul_147 [3840→512] q4_0 T=3,U=3,R=3
+     0.117 ms   0.0%     20x  min      5.8 us  fused[Scale]+RmsNorm T=3,U=3,R=3
+     0.106 ms   0.0%     20x  min      5.2 us  rope+norm rope_814 T=3,U=3,R=3
+     0.105 ms   0.0%     20x  min      5.2 us  rope+norm rope_480 T=3,U=3,R=3
+     0.105 ms   0.0%     20x  min      5.2 us  rope+norm rope_981 T=3,U=3,R=3
+     0.105 ms   0.0%     20x  min      5.1 us  rope+norm+cache_write rope_820 T=3,U=3,R=3
+     0.105 ms   0.0%     20x  min      5.1 us  rope+norm rope_647 T=3,U=3,R=3
+     0.104 ms   0.0%     20x  min      5.1 us  rope+norm+cache_write rope_152 T=3,U=3,R=3
+     0.104 ms   0.0%     20x  min      5.1 us  rope+norm+cache_write rope_1321 T=3,U=3,R=3
+     0.104 ms   0.0%     20x  min      5.1 us  rope+norm rope_313 T=3,U=3,R=3
+     0.104 ms   0.0%     20x  min      5.1 us  rope+norm+cache_write rope_486 T=3,U=3,R=3
+     0.104 ms   0.0%     20x  min      5.1 us  rope+norm+cache_write rope_987 T=3,U=3,R=3
+     0.104 ms   0.0%     20x  min      5.1 us  rope+norm rope_1148 T=3,U=3,R=3
+     0.104 ms   0.0%     20x  min      5.1 us  rope+norm+cache_write rope_319 T=3,U=3,R=3
+     0.104 ms   0.0%     20x  min      5.0 us  rope+norm+cache_write rope_653 T=3,U=3,R=3
+     0.104 ms   0.0%     20x  min      5.1 us  rope+norm rope_146 T=3,U=3,R=3
+     0.104 ms   0.0%     20x  min      5.1 us  rope+norm rope_1315 T=3,U=3,R=3
+     0.103 ms   0.0%     20x  min      5.1 us  rope+norm+cache_write rope_1154 T=3,U=3,R=3
+     0.095 ms   0.0%     20x  min      4.5 us  attention layers.47.attn combine T=3,U=3,R=3
+     0.095 ms   0.0%     20x  min      4.6 us  attention layers.17.attn combine T=3,U=3,R=3
+     0.094 ms   0.0%     20x  min      4.6 us  attention layers.23.attn combine T=3,U=3,R=3
+     0.094 ms   0.0%     20x  min      4.5 us  attention layers.29.attn combine T=3,U=3,R=3
+     0.094 ms   0.0%     20x  min      4.5 us  attention layers.11.attn combine T=3,U=3,R=3
+     0.094 ms   0.0%     20x  min      4.5 us  attention layers.41.attn combine T=3,U=3,R=3
+     0.093 ms   0.0%     20x  min      4.4 us  attention layers.35.attn combine T=3,U=3,R=3
+     0.093 ms   0.0%     20x  min      4.5 us  attention layers.5.attn combine T=3,U=3,R=3
+     0.093 ms   0.0%     20x  min      4.3 us  attention layers.0.attn combine T=3,U=3,R=3
+     0.093 ms   0.0%     20x  min      4.1 us  attention layers.33.attn combine T=3,U=3,R=3
+     0.091 ms   0.0%     20x  min      4.2 us  attention layers.44.attn combine T=3,U=3,R=3
+     0.089 ms   0.0%     20x  min      3.5 us  rope+norm rope_90 T=3,U=3,R=3
+     0.089 ms   0.0%     20x  min      4.1 us  attention layers.38.attn combine T=3,U=3,R=3
+     0.087 ms   0.0%     20x  min      4.2 us  attention layers.37.attn combine T=3,U=3,R=3
+     0.087 ms   0.0%     20x  min      4.2 us  attention layers.18.attn combine T=3,U=3,R=3
+     0.087 ms   0.0%     20x  min      4.2 us  attention layers.24.attn combine T=3,U=3,R=3
+     0.086 ms   0.0%     20x  min      4.1 us  attention layers.30.attn combine T=3,U=3,R=3
+     0.086 ms   0.0%     20x  min      4.2 us  attention layers.39.attn combine T=3,U=3,R=3
+     0.086 ms   0.0%     20x  min      4.1 us  attention layers.12.attn combine T=3,U=3,R=3
+     0.086 ms   0.0%     20x  min      4.1 us  attention layers.6.attn combine T=3,U=3,R=3
+     0.086 ms   0.0%     20x  min      4.1 us  attention layers.21.attn combine T=3,U=3,R=3
+     0.086 ms   0.0%     20x  min      4.2 us  attention layers.32.attn combine T=3,U=3,R=3
+     0.086 ms   0.0%     20x  min      4.2 us  attention layers.31.attn combine T=3,U=3,R=3
+     0.086 ms   0.0%     20x  min      4.1 us  attention layers.34.attn combine T=3,U=3,R=3
+     0.086 ms   0.0%     20x  min      4.2 us  attention layers.16.attn combine T=3,U=3,R=3
+     0.086 ms   0.0%     20x  min      4.1 us  attention layers.36.attn combine T=3,U=3,R=3
+     0.086 ms   0.0%     20x  min      4.1 us  attention layers.8.attn combine T=3,U=3,R=3
+     0.086 ms   0.0%     20x  min      4.2 us  attention layers.9.attn combine T=3,U=3,R=3
+     0.086 ms   0.0%     20x  min      4.2 us  attention layers.2.attn combine T=3,U=3,R=3
+     0.086 ms   0.0%     20x  min      4.1 us  attention layers.43.attn combine T=3,U=3,R=3
+     0.086 ms   0.0%     20x  min      4.2 us  attention layers.46.attn combine T=3,U=3,R=3
+     0.086 ms   0.0%     20x  min      4.1 us  attention layers.28.attn combine T=3,U=3,R=3
+     0.086 ms   0.0%     20x  min      4.1 us  attention layers.19.attn combine T=3,U=3,R=3
+     0.086 ms   0.0%     20x  min      4.1 us  attention layers.45.attn combine T=3,U=3,R=3
+     0.086 ms   0.0%     20x  min      4.1 us  attention layers.26.attn combine T=3,U=3,R=3
+     0.086 ms   0.0%     20x  min      4.1 us  attention layers.40.attn combine T=3,U=3,R=3
+     0.086 ms   0.0%     20x  min      4.2 us  attention layers.42.attn combine T=3,U=3,R=3
+     0.085 ms   0.0%     20x  min      4.1 us  attention layers.15.attn combine T=3,U=3,R=3
+     0.085 ms   0.0%     20x  min      4.2 us  attention layers.27.attn combine T=3,U=3,R=3
+     0.085 ms   0.0%     20x  min      4.1 us  attention layers.25.attn combine T=3,U=3,R=3
+     0.085 ms   0.0%     20x  min      4.1 us  attention layers.4.attn combine T=3,U=3,R=3
+     0.085 ms   0.0%     20x  min      4.1 us  attention layers.1.attn combine T=3,U=3,R=3
+     0.085 ms   0.0%     20x  min      4.1 us  attention layers.14.attn combine T=3,U=3,R=3
+     0.085 ms   0.0%     20x  min      4.1 us  attention layers.13.attn combine T=3,U=3,R=3
+     0.085 ms   0.0%     20x  min      4.1 us  attention layers.22.attn combine T=3,U=3,R=3
+     0.085 ms   0.0%     20x  min      4.1 us  attention layers.7.attn combine T=3,U=3,R=3
+     0.085 ms   0.0%     20x  min      4.1 us  attention layers.10.attn combine T=3,U=3,R=3
+     0.085 ms   0.0%     20x  min      4.1 us  attention layers.20.attn combine T=3,U=3,R=3
+     0.085 ms   0.0%     20x  min      4.1 us  attention layers.3.attn combine T=3,U=3,R=3
+     0.082 ms   0.0%     20x  min      3.6 us  rope+norm+cache_write rope_69 T=3,U=3,R=3
+     0.082 ms   0.0%     20x  min      3.7 us  rope+norm+cache_write rope_125 T=3,U=3,R=3
+     0.081 ms   0.0%     20x  min      3.7 us  rope+norm+cache_write rope_459 T=3,U=3,R=3
+     0.078 ms   0.0%     20x  min      3.5 us  rope+norm rope_1231 T=3,U=3,R=3
+     0.078 ms   0.0%     20x  min      3.6 us  rope+norm+cache_write rope_1294 T=3,U=3,R=3
+     0.077 ms   0.0%     20x  min      3.6 us  rope+norm rope_507 T=3,U=3,R=3
+     0.077 ms   0.0%     20x  min      3.6 us  rope+norm rope_1064 T=3,U=3,R=3
+     0.077 ms   0.0%     20x  min      3.5 us  rope+norm rope_229 T=3,U=3,R=3
+     0.076 ms   0.0%     20x  min      3.5 us  rope+norm rope_368 T=3,U=3,R=3
+     0.076 ms   0.0%     20x  min      3.7 us  rope+norm+cache_write rope_626 T=3,U=3,R=3
+     0.076 ms   0.0%     20x  min      3.7 us  rope+norm+cache_write rope_431 T=3,U=3,R=3
+     0.076 ms   0.0%     20x  min      3.7 us  rope+norm+cache_write rope_97 T=3,U=3,R=3
+     0.075 ms   0.0%     20x  min      3.6 us  rope+norm+cache_write rope_1015 T=3,U=3,R=3
+     0.075 ms   0.0%     20x  min      3.7 us  rope+norm+cache_write rope_1238 T=3,U=3,R=3
+     0.075 ms   0.0%     20x  min      3.7 us  rope+norm+cache_write rope_570 T=3,U=3,R=3
+     0.075 ms   0.0%     20x  min      3.7 us  rope+norm+cache_write rope_264 T=3,U=3,R=3
+     0.075 ms   0.0%     20x  min      3.6 us  rope+norm+cache_write rope_793 T=3,U=3,R=3
+     0.075 ms   0.0%     20x  min      3.7 us  rope+norm+cache_write rope_737 T=3,U=3,R=3
+     0.075 ms   0.0%     20x  min      3.6 us  rope+norm+cache_write rope_1071 T=3,U=3,R=3
+     0.075 ms   0.0%     20x  min      3.6 us  rope+norm+cache_write rope_1099 T=3,U=3,R=3
+     0.075 ms   0.0%     20x  min      3.7 us  rope+norm+cache_write rope_848 T=3,U=3,R=3
+     0.075 ms   0.0%     20x  min      3.7 us  rope+norm+cache_write rope_932 T=3,U=3,R=3
+     0.075 ms   0.0%     20x  min      3.7 us  rope+norm+cache_write rope_514 T=3,U=3,R=3
+     0.075 ms   0.0%     20x  min      3.6 us  rope+norm+cache_write rope_598 T=3,U=3,R=3
+     0.075 ms   0.0%     20x  min      3.7 us  rope+norm+cache_write rope_542 T=3,U=3,R=3
+     0.075 ms   0.0%     20x  min      3.7 us  rope+norm+cache_write rope_13 T=3,U=3,R=3
+     0.075 ms   0.0%     20x  min      3.6 us  rope+norm+cache_write rope_375 T=3,U=3,R=3
+     0.075 ms   0.0%     20x  min      3.7 us  rope+norm+cache_write rope_236 T=3,U=3,R=3
+     0.075 ms   0.0%     20x  min      3.7 us  rope+norm+cache_write rope_41 T=3,U=3,R=3
+     0.075 ms   0.0%     20x  min      3.6 us  rope+norm+cache_write rope_960 T=3,U=3,R=3
+     0.075 ms   0.0%     20x  min      3.6 us  rope+norm+cache_write rope_1182 T=3,U=3,R=3
+     0.075 ms   0.0%     20x  min      3.7 us  rope+norm+cache_write rope_1266 T=3,U=3,R=3
+     0.075 ms   0.0%     20x  min      3.6 us  rope+norm+cache_write rope_347 T=3,U=3,R=3
+     0.075 ms   0.0%     20x  min      3.6 us  rope+norm+cache_write rope_876 T=3,U=3,R=3
+     0.075 ms   0.0%     20x  min      3.6 us  rope+norm+cache_write rope_1043 T=3,U=3,R=3
+     0.075 ms   0.0%     20x  min      3.7 us  rope+norm+cache_write rope_292 T=3,U=3,R=3
+     0.075 ms   0.0%     20x  min      3.7 us  rope+norm+cache_write rope_180 T=3,U=3,R=3
+     0.075 ms   0.0%     20x  min      3.7 us  rope+norm+cache_write rope_681 T=3,U=3,R=3
+     0.075 ms   0.0%     20x  min      3.7 us  rope+norm+cache_write rope_904 T=3,U=3,R=3
+     0.075 ms   0.0%     20x  min      3.7 us  rope+norm+cache_write rope_208 T=3,U=3,R=3
+     0.075 ms   0.0%     20x  min      3.6 us  rope+norm+cache_write rope_709 T=3,U=3,R=3
+     0.075 ms   0.0%     20x  min      3.6 us  rope+norm+cache_write rope_765 T=3,U=3,R=3
+     0.075 ms   0.0%     20x  min      3.7 us  rope+norm+cache_write rope_403 T=3,U=3,R=3
+     0.075 ms   0.0%     20x  min      3.7 us  rope+norm+cache_write rope_1127 T=3,U=3,R=3
+     0.074 ms   0.0%     20x  min      3.6 us  rope+norm+cache_write rope_1210 T=3,U=3,R=3
+     0.073 ms   0.0%     20x  min      3.6 us  rope+norm rope_702 T=3,U=3,R=3
+     0.073 ms   0.0%     20x  min      3.6 us  rope+norm rope_452 T=3,U=3,R=3
+     0.073 ms   0.0%     20x  min      3.6 us  rope+norm rope_340 T=3,U=3,R=3
+     0.073 ms   0.0%     20x  min      3.5 us  rope+norm rope_1008 T=3,U=3,R=3
+     0.073 ms   0.0%     20x  min      3.5 us  rope+norm rope_730 T=3,U=3,R=3
+     0.073 ms   0.0%     20x  min      3.5 us  rope+norm rope_563 T=3,U=3,R=3
+     0.073 ms   0.0%     20x  min      3.5 us  rope+norm rope_201 T=3,U=3,R=3
+     0.073 ms   0.0%     20x  min      3.6 us  rope+norm rope_396 T=3,U=3,R=3
+     0.073 ms   0.0%     20x  min      3.5 us  rope+norm rope_758 T=3,U=3,R=3
+     0.073 ms   0.0%     20x  min      3.5 us  rope+norm rope_841 T=3,U=3,R=3
+     0.073 ms   0.0%     20x  min      3.5 us  rope+norm rope_424 T=3,U=3,R=3
+     0.073 ms   0.0%     20x  min      3.5 us  rope+norm rope_257 T=3,U=3,R=3
+     0.073 ms   0.0%     20x  min      3.5 us  rope+norm rope_674 T=3,U=3,R=3
+     0.073 ms   0.0%     20x  min      3.5 us  rope+norm rope_953 T=3,U=3,R=3
+     0.073 ms   0.0%     20x  min      3.5 us  rope+norm rope_1287 T=3,U=3,R=3
+     0.073 ms   0.0%     20x  min      3.6 us  rope+norm rope_619 T=3,U=3,R=3
+     0.073 ms   0.0%     20x  min      3.5 us  rope+norm rope_786 T=3,U=3,R=3
+     0.073 ms   0.0%     20x  min      3.6 us  rope+norm rope_925 T=3,U=3,R=3
+     0.073 ms   0.0%     20x  min      3.5 us  rope+norm rope_1120 T=3,U=3,R=3
+     0.072 ms   0.0%     20x  min      3.6 us  rope+norm rope_1259 T=3,U=3,R=3
+     0.072 ms   0.0%     20x  min      3.5 us  rope+norm rope_173 T=3,U=3,R=3
+     0.072 ms   0.0%     20x  min      3.5 us  rope+norm rope_1175 T=3,U=3,R=3
+     0.072 ms   0.0%     20x  min      3.5 us  rope+norm rope_869 T=3,U=3,R=3
+     0.072 ms   0.0%     20x  min      3.5 us  rope+norm rope_1092 T=3,U=3,R=3
+     0.072 ms   0.0%     20x  min      3.5 us  rope+norm rope_34 T=3,U=3,R=3
+     0.072 ms   0.0%     20x  min      3.5 us  rope+norm rope_118 T=3,U=3,R=3
+     0.072 ms   0.0%     20x  min      3.5 us  rope+norm rope_62 T=3,U=3,R=3
+     0.072 ms   0.0%     20x  min      3.5 us  rope+norm rope_535 T=3,U=3,R=3
+     0.072 ms   0.0%     20x  min      3.5 us  rope+norm rope_897 T=3,U=3,R=3
+     0.072 ms   0.0%     20x  min      3.5 us  rope+norm rope_1203 T=3,U=3,R=3
+     0.072 ms   0.0%     20x  min      3.5 us  RmsNorm rmsnorm_1318 T=3,U=3,R=3
+     0.072 ms   0.0%     20x  min      3.5 us  rope+norm rope_1036 T=3,U=3,R=3
+     0.072 ms   0.0%     20x  min      3.5 us  rope+norm rope_285 T=3,U=3,R=3
+     0.071 ms   0.0%     20x  min      3.5 us  rope+norm rope_6 T=3,U=3,R=3
+     0.071 ms   0.0%     20x  min      3.5 us  RmsNorm rmsnorm_149 T=3,U=3,R=3
+     0.071 ms   0.0%     20x  min      3.5 us  RmsNorm rmsnorm_1151 T=3,U=3,R=3
+     0.071 ms   0.0%     20x  min      3.5 us  rope+norm rope_591 T=3,U=3,R=3
+     0.071 ms   0.0%     20x  min      3.5 us  RmsNorm rmsnorm_817 T=3,U=3,R=3
+     0.071 ms   0.0%     20x  min      3.5 us  RmsNorm rmsnorm_650 T=3,U=3,R=3
+     0.071 ms   0.0%     20x  min      3.5 us  RmsNorm rmsnorm_483 T=3,U=3,R=3
+     0.071 ms   0.0%     20x  min      3.5 us  RmsNorm rmsnorm_316 T=3,U=3,R=3
+     0.071 ms   0.0%     20x  min      3.5 us  RmsNorm rmsnorm_984 T=3,U=3,R=3
+     0.055 ms   0.0%     20x  min      2.3 us  RmsNorm rmsnorm_372 T=3,U=3,R=3
+     0.055 ms   0.0%     20x  min      2.4 us  RmsNorm rmsnorm_678 T=3,U=3,R=3
+     0.053 ms   0.0%     20x  min      2.3 us  RmsNorm rmsnorm_1068 T=3,U=3,R=3
+     0.052 ms   0.0%     20x  min      2.3 us  RmsNorm rmsnorm_66 T=3,U=3,R=3
+     0.050 ms   0.0%     20x  min      2.4 us  RmsNorm rmsnorm_734 T=3,U=3,R=3
+     0.049 ms   0.0%     20x  min      2.3 us  RmsNorm rmsnorm_595 T=3,U=3,R=3
+     0.049 ms   0.0%     20x  min      2.4 us  RmsNorm rmsnorm_873 T=3,U=3,R=3
+     0.048 ms   0.0%     20x  min      2.3 us  RmsNorm rmsnorm_400 T=3,U=3,R=3
+     0.048 ms   0.0%     20x  min      2.3 us  RmsNorm rmsnorm_428 T=3,U=3,R=3
+     0.048 ms   0.0%     20x  min      2.3 us  RmsNorm rmsnorm_1235 T=3,U=3,R=3
+     0.048 ms   0.0%     20x  min      2.3 us  RmsNorm rmsnorm_344 T=3,U=3,R=3
+     0.048 ms   0.0%     20x  min      2.3 us  RmsNorm rmsnorm_1040 T=3,U=3,R=3
+     0.048 ms   0.0%     20x  min      2.4 us  RmsNorm rmsnorm_94 T=3,U=3,R=3
+     0.048 ms   0.0%     20x  min      2.3 us  RmsNorm rmsnorm_10 T=3,U=3,R=3
+     0.048 ms   0.0%     20x  min      2.4 us  RmsNorm rmsnorm_957 T=3,U=3,R=3
+     0.048 ms   0.0%     20x  min      2.3 us  RmsNorm rmsnorm_38 T=3,U=3,R=3
+     0.048 ms   0.0%     20x  min      2.3 us  RmsNorm rmsnorm_623 T=3,U=3,R=3
+     0.048 ms   0.0%     20x  min      2.3 us  RmsNorm rmsnorm_901 T=3,U=3,R=3
+     0.048 ms   0.0%     20x  min      2.3 us  RmsNorm rmsnorm_929 T=3,U=3,R=3
+     0.048 ms   0.0%     20x  min      2.3 us  RmsNorm rmsnorm_1207 T=3,U=3,R=3
+     0.048 ms   0.0%     20x  min      2.3 us  RmsNorm rmsnorm_1263 T=3,U=3,R=3
+     0.048 ms   0.0%     20x  min      2.3 us  RmsNorm rmsnorm_289 T=3,U=3,R=3
+     0.048 ms   0.0%     20x  min      2.3 us  RmsNorm rmsnorm_233 T=3,U=3,R=3
+     0.048 ms   0.0%     20x  min      2.3 us  RmsNorm rmsnorm_567 T=3,U=3,R=3
+     0.048 ms   0.0%     20x  min      2.3 us  RmsNorm rmsnorm_511 T=3,U=3,R=3
+     0.047 ms   0.0%     20x  min      2.3 us  RmsNorm rmsnorm_122 T=3,U=3,R=3
+     0.047 ms   0.0%     20x  min      2.3 us  RmsNorm rmsnorm_1124 T=3,U=3,R=3
+     0.047 ms   0.0%     20x  min      2.3 us  RmsNorm rmsnorm_205 T=3,U=3,R=3
+     0.047 ms   0.0%     20x  min      2.3 us  RmsNorm rmsnorm_456 T=3,U=3,R=3
+     0.047 ms   0.0%     20x  min      2.3 us  RmsNorm rmsnorm_1291 T=3,U=3,R=3
+     0.047 ms   0.0%     20x  min      2.3 us  RmsNorm rmsnorm_1096 T=3,U=3,R=3
+     0.047 ms   0.0%     20x  min      2.3 us  RmsNorm rmsnorm_539 T=3,U=3,R=3
+     0.047 ms   0.0%     20x  min      2.3 us  RmsNorm rmsnorm_845 T=3,U=3,R=3
+     0.047 ms   0.0%     20x  min      2.3 us  RmsNorm rmsnorm_706 T=3,U=3,R=3
+     0.047 ms   0.0%     20x  min      2.3 us  RmsNorm rmsnorm_261 T=3,U=3,R=3
+     0.047 ms   0.0%     20x  min      2.3 us  RmsNorm rmsnorm_762 T=3,U=3,R=3
+     0.047 ms   0.0%     20x  min      2.3 us  RmsNorm rmsnorm_790 T=3,U=3,R=3
+     0.047 ms   0.0%     20x  min      2.3 us  RmsNorm rmsnorm_1179 T=3,U=3,R=3
+     0.047 ms   0.0%     20x  min      2.3 us  RmsNorm rmsnorm_177 T=3,U=3,R=3
+     0.047 ms   0.0%     20x  min      2.3 us  RmsNorm rmsnorm_1012 T=3,U=3,R=3
+     0.038 ms   0.0%     20x  min      1.8 us  gather inp_embd T=3,U=3,R=3
+     0.037 ms   0.0%     20x  min      1.4 us  cache_write layers.38.v_cache T=3,U=3,R=3
+     0.035 ms   0.0%     20x  min      1.4 us  cache_write layers.26.v_cache T=3,U=3,R=3
+     0.035 ms   0.0%     20x  min      1.4 us  cache_write layers.16.v_cache T=3,U=3,R=3
+     0.034 ms   0.0%     20x  min      1.4 us  cache_write layers.27.v_cache T=3,U=3,R=3
+     0.033 ms   0.0%     20x  min      1.4 us  cache_write layers.14.v_cache T=3,U=3,R=3
+     0.033 ms   0.0%     20x  min      1.4 us  cache_write layers.4.v_cache T=3,U=3,R=3
+     0.032 ms   0.0%     20x  min      1.4 us  cache_write layers.15.v_cache T=3,U=3,R=3
+     0.030 ms   0.0%     20x  min      1.5 us  gather selected_rows T=3,U=3,R=3
+     0.028 ms   0.0%     20x  min      1.4 us  cache_write layers.2.v_cache T=3,U=3,R=3
+     0.028 ms   0.0%     20x  min      1.4 us  cache_write layers.37.v_cache T=3,U=3,R=3
+     0.028 ms   0.0%     20x  min      1.4 us  cache_write layers.24.v_cache T=3,U=3,R=3
+     0.028 ms   0.0%     20x  min      1.4 us  cache_write layers.13.v_cache T=3,U=3,R=3
+     0.028 ms   0.0%     20x  min      1.4 us  cache_write layers.46.v_cache T=3,U=3,R=3
+     0.028 ms   0.0%     20x  min      1.4 us  cache_write layers.25.v_cache T=3,U=3,R=3
+     0.028 ms   0.0%     20x  min      1.4 us  cache_write layers.44.v_cache T=3,U=3,R=3
+     0.028 ms   0.0%     20x  min      1.4 us  cache_write layers.22.v_cache T=3,U=3,R=3
+     0.028 ms   0.0%     20x  min      1.3 us  cache_write layers.45.v_cache T=3,U=3,R=3
+     0.028 ms   0.0%     20x  min      1.4 us  cache_write layers.31.v_cache T=3,U=3,R=3
+     0.028 ms   0.0%     20x  min      1.4 us  cache_write layers.39.v_cache T=3,U=3,R=3
+     0.028 ms   0.0%     20x  min      1.4 us  cache_write layers.30.v_cache T=3,U=3,R=3
+     0.028 ms   0.0%     20x  min      1.4 us  cache_write layers.6.v_cache T=3,U=3,R=3
+     0.028 ms   0.0%     20x  min      1.4 us  cache_write layers.42.v_cache T=3,U=3,R=3
+     0.028 ms   0.0%     20x  min      1.4 us  cache_write layers.43.v_cache T=3,U=3,R=3
+     0.028 ms   0.0%     20x  min      1.4 us  cache_write layers.7.v_cache T=3,U=3,R=3
+     0.028 ms   0.0%     20x  min      1.4 us  cache_write layers.40.v_cache T=3,U=3,R=3
+     0.028 ms   0.0%     20x  min      1.4 us  cache_write layers.3.v_cache T=3,U=3,R=3
+     0.028 ms   0.0%     20x  min      1.4 us  cache_write layers.18.v_cache T=3,U=3,R=3
+     0.028 ms   0.0%     20x  min      1.4 us  cache_write layers.32.v_cache T=3,U=3,R=3
+     0.028 ms   0.0%     20x  min      1.4 us  cache_write layers.8.v_cache T=3,U=3,R=3
+     0.028 ms   0.0%     20x  min      1.4 us  cache_write layers.33.v_cache T=3,U=3,R=3
+     0.028 ms   0.0%     20x  min      1.4 us  cache_write layers.21.v_cache T=3,U=3,R=3
+     0.028 ms   0.0%     20x  min      1.4 us  cache_write layers.1.v_cache T=3,U=3,R=3
+     0.028 ms   0.0%     20x  min      1.4 us  cache_write layers.20.v_cache T=3,U=3,R=3
+     0.028 ms   0.0%     20x  min      1.3 us  cache_write layers.28.v_cache T=3,U=3,R=3
+     0.028 ms   0.0%     20x  min      1.4 us  cache_write layers.10.v_cache T=3,U=3,R=3
+     0.028 ms   0.0%     20x  min      1.4 us  cache_write layers.12.v_cache T=3,U=3,R=3
+     0.028 ms   0.0%     20x  min      1.3 us  cache_write layers.9.v_cache T=3,U=3,R=3
+     0.028 ms   0.0%     20x  min      1.4 us  cache_write layers.34.v_cache T=3,U=3,R=3
+     0.028 ms   0.0%     20x  min      1.4 us  cache_write layers.19.v_cache T=3,U=3,R=3
+     0.028 ms   0.0%     20x  min      1.4 us  cache_write layers.36.v_cache T=3,U=3,R=3
+     0.028 ms   0.0%     20x  min      1.4 us  cache_write layers.0.v_cache T=3,U=3,R=3
+     0.027 ms   0.0%     20x  min      1.3 us  cache_write layers.47.v_cache T=3,U=3,R=3
+     0.027 ms   0.0%     20x  min      1.3 us  cache_write layers.35.v_cache T=3,U=3,R=3
+     0.027 ms   0.0%     20x  min      1.3 us  cache_write layers.29.v_cache T=3,U=3,R=3
+     0.027 ms   0.0%     20x  min      1.3 us  cache_write layers.23.v_cache T=3,U=3,R=3
+     0.027 ms   0.0%     20x  min      1.3 us  cache_write layers.11.v_cache T=3,U=3,R=3
+     0.027 ms   0.0%     20x  min      1.3 us  cache_write layers.41.v_cache T=3,U=3,R=3
+     0.027 ms   0.0%     20x  min      1.3 us  cache_write layers.5.v_cache T=3,U=3,R=3
+     0.027 ms   0.0%     20x  min      1.3 us  cache_write layers.17.v_cache T=3,U=3,R=3
+
+| 4 | 63.4 | 670 / 485 | 61.28 / 61.45, 61.06; mean 61.49 ± 0.29 |
+--- profile batch 4 (greedy)
+GPU time 1245.94 ms
+   119.065 ms   9.6%     20x  min   5915.1 us  matmul logits [3840→262144] q6_k T=4,U=4,R=4
+    10.991 ms   0.9%     20x  min    541.2 us  matmul2 mul_554 [3840→15360]x2 q4_0 fused[GeluTanh,Mul] T=4,U=4,R=4
+    10.982 ms   0.9%     20x  min    544.9 us  matmul2 mul_638 [3840→15360]x2 q4_0 fused[GeluTanh,Mul] T=4,U=4,R=4
+    10.980 ms   0.9%     20x  min    544.8 us  matmul2 mul_471 [3840→15360]x2 q4_0 fused[GeluTanh,Mul] T=4,U=4,R=4
+    10.970 ms   0.9%     20x  min    541.5 us  matmul2 mul_415 [3840→15360]x2 q4_0 fused[GeluTanh,Mul] T=4,U=4,R=4
+    10.967 ms   0.9%     20x  min    543.6 us  matmul2 mul_526 [3840→15360]x2 q4_0 fused[GeluTanh,Mul] T=4,U=4,R=4
+    10.954 ms   0.9%     20x  min    542.1 us  matmul2 mul_1278 [3840→15360]x2 q4_0 fused[GeluTanh,Mul] T=4,U=4,R=4
+    10.936 ms   0.9%     20x  min    538.5 us  matmul2 mul_220 [3840→15360]x2 q4_0 fused[GeluTanh,Mul] T=4,U=4,R=4
+    10.934 ms   0.9%     20x  min    540.6 us  matmul2 mul_81 [3840→15360]x2 q4_0 fused[GeluTanh,Mul] T=4,U=4,R=4
+    10.932 ms   0.9%     20x  min    539.0 us  matmul2 mul_109 [3840→15360]x2 q4_0 fused[GeluTanh,Mul] T=4,U=4,R=4
+    10.932 ms   0.9%     20x  min    543.0 us  matmul2 mul_1306 [3840→15360]x2 q4_0 fused[GeluTanh,Mul] T=4,U=4,R=4
+    10.924 ms   0.9%     20x  min    542.3 us  matmul2 mul_53 [3840→15360]x2 q4_0 fused[GeluTanh,Mul] T=4,U=4,R=4
+    10.924 ms   0.9%     20x  min    542.5 us  matmul2 mul_665 [3840→15360]x2 q4_0 fused[GeluTanh,Mul] T=4,U=4,R=4
+    10.920 ms   0.9%     20x  min    539.2 us  matmul2 mul_777 [3840→15360]x2 q4_0 fused[GeluTanh,Mul] T=4,U=4,R=4
+    10.897 ms   0.9%     20x  min    541.1 us  matmul2 mul_164 [3840→15360]x2 q4_0 fused[GeluTanh,Mul] T=4,U=4,R=4
+    10.896 ms   0.9%     20x  min    537.1 us  matmul2 mul_1083 [3840→15360]x2 q4_0 fused[GeluTanh,Mul] T=4,U=4,R=4
+    10.894 ms   0.9%     20x  min    541.9 us  matmul2 mul_387 [3840→15360]x2 q4_0 fused[GeluTanh,Mul] T=4,U=4,R=4
+    10.892 ms   0.9%     20x  min    541.9 us  matmul2 mul_693 [3840→15360]x2 q4_0 fused[GeluTanh,Mul] T=4,U=4,R=4
+    10.887 ms   0.9%     20x  min    540.5 us  matmul2 mul_832 [3840→15360]x2 q4_0 fused[GeluTanh,Mul] T=4,U=4,R=4
+    10.885 ms   0.9%     20x  min    541.6 us  matmul2 mul_610 [3840→15360]x2 q4_0 fused[GeluTanh,Mul] T=4,U=4,R=4
+    10.885 ms   0.9%     20x  min    539.8 us  matmul2 mul_1250 [3840→15360]x2 q4_0 fused[GeluTanh,Mul] T=4,U=4,R=4
+    10.883 ms   0.9%     20x  min    541.0 us  matmul2 mul_443 [3840→15360]x2 q4_0 fused[GeluTanh,Mul] T=4,U=4,R=4
+    10.879 ms   0.9%     20x  min    541.6 us  matmul2 mul_498 [3840→15360]x2 q4_0 fused[GeluTanh,Mul] T=4,U=4,R=4
+    10.877 ms   0.9%     20x  min    540.0 us  matmul2 mul_137 [3840→15360]x2 q4_0 fused[GeluTanh,Mul] T=4,U=4,R=4
+    10.858 ms   0.9%     20x  min    539.1 us  matmul2 mul_276 [3840→15360]x2 q4_0 fused[GeluTanh,Mul] T=4,U=4,R=4
+    10.855 ms   0.9%     20x  min    539.0 us  matmul2 mul_721 [3840→15360]x2 q4_0 fused[GeluTanh,Mul] T=4,U=4,R=4
+    10.855 ms   0.9%     20x  min    537.8 us  matmul2 mul_25 [3840→15360]x2 q4_0 fused[GeluTanh,Mul] T=4,U=4,R=4
+    10.851 ms   0.9%     20x  min    539.0 us  matmul2 mul_582 [3840→15360]x2 q4_0 fused[GeluTanh,Mul] T=4,U=4,R=4
+    10.849 ms   0.9%     20x  min    538.6 us  matmul2 mul_805 [3840→15360]x2 q4_0 fused[GeluTanh,Mul] T=4,U=4,R=4
+    10.847 ms   0.9%     20x  min    539.5 us  matmul2 mul_304 [3840→15360]x2 q4_0 fused[GeluTanh,Mul] T=4,U=4,R=4
+    10.836 ms   0.9%     20x  min    538.5 us  matmul2 mul_192 [3840→15360]x2 q4_0 fused[GeluTanh,Mul] T=4,U=4,R=4
+    10.827 ms   0.9%     20x  min    537.4 us  matmul2 mul_359 [3840→15360]x2 q4_0 fused[GeluTanh,Mul] T=4,U=4,R=4
+    10.824 ms   0.9%     20x  min    538.6 us  matmul2 mul_331 [3840→15360]x2 q4_0 fused[GeluTanh,Mul] T=4,U=4,R=4
+    10.823 ms   0.9%     20x  min    538.2 us  matmul2 mul_1194 [3840→15360]x2 q4_0 fused[GeluTanh,Mul] T=4,U=4,R=4
+    10.818 ms   0.9%     20x  min    536.0 us  matmul2 mul_248 [3840→15360]x2 q4_0 fused[GeluTanh,Mul] T=4,U=4,R=4
+    10.815 ms   0.9%     20x  min    537.6 us  matmul2 mul_749 [3840→15360]x2 q4_0 fused[GeluTanh,Mul] T=4,U=4,R=4
+    10.801 ms   0.9%     20x  min    536.6 us  matmul2 mul_1055 [3840→15360]x2 q4_0 fused[GeluTanh,Mul] T=4,U=4,R=4
+    10.800 ms   0.9%     20x  min    535.6 us  matmul2 mul_1027 [3840→15360]x2 q4_0 fused[GeluTanh,Mul] T=4,U=4,R=4
+    10.786 ms   0.9%     20x  min    535.2 us  matmul2 mul_1333 [3840→15360]x2 q4_0 fused[GeluTanh,Mul] T=4,U=4,R=4
+    10.784 ms   0.9%     20x  min    535.0 us  matmul2 mul_1222 [3840→15360]x2 q4_0 fused[GeluTanh,Mul] T=4,U=4,R=4
+    10.780 ms   0.9%     20x  min    536.2 us  matmul2 mul_1111 [3840→15360]x2 q4_0 fused[GeluTanh,Mul] T=4,U=4,R=4
+    10.776 ms   0.9%     20x  min    534.9 us  matmul2 mul_1139 [3840→15360]x2 q4_0 fused[GeluTanh,Mul] T=4,U=4,R=4
+    10.765 ms   0.9%     20x  min    533.0 us  matmul2 mul_972 [3840→15360]x2 q4_0 fused[GeluTanh,Mul] T=4,U=4,R=4
+    10.759 ms   0.9%     20x  min    535.0 us  matmul2 mul_1166 [3840→15360]x2 q4_0 fused[GeluTanh,Mul] T=4,U=4,R=4
+    10.744 ms   0.9%     20x  min    533.9 us  matmul2 mul_999 [3840→15360]x2 q4_0 fused[GeluTanh,Mul] T=4,U=4,R=4
+    10.629 ms   0.9%     20x  min    528.2 us  matmul2 mul_944 [3840→15360]x2 q4_0 fused[GeluTanh,Mul] T=4,U=4,R=4
+    10.551 ms   0.8%     20x  min    524.7 us  matmul2 mul_916 [3840→15360]x2 q4_0 fused[GeluTanh,Mul] T=4,U=4,R=4
+    10.477 ms   0.8%     20x  min    520.5 us  matmul2 mul_860 [3840→15360]x2 q4_0 fused[GeluTanh,Mul] T=4,U=4,R=4
+    10.440 ms   0.8%     20x  min    518.9 us  matmul2 mul_888 [3840→15360]x2 q4_0 fused[GeluTanh,Mul] T=4,U=4,R=4
+     6.972 ms   0.6%    960x  min      3.6 us  RmsNorm+fused[Add,Mul]+RmsNorm T=4,U=4,R=4
+     6.922 ms   0.6%    960x  min      6.9 us  RmsNorm+fused[Add]+RmsNorm T=4,U=4,R=4
+     5.771 ms   0.5%     20x  min    283.9 us  matmul layers.2.ffn_out [15360→3840] q4_0 T=4,U=4,R=4
+     5.767 ms   0.5%     20x  min    281.3 us  matmul layers.29.ffn_out [15360→3840] q4_0 T=4,U=4,R=4
+     5.743 ms   0.5%     20x  min    282.9 us  matmul layers.24.ffn_out [15360→3840] q4_0 T=4,U=4,R=4
+     5.742 ms   0.5%     20x  min    283.0 us  matmul layers.14.ffn_out [15360→3840] q4_0 T=4,U=4,R=4
+     5.730 ms   0.5%     20x  min    281.8 us  matmul layers.1.ffn_out [15360→3840] q4_0 T=4,U=4,R=4
+     5.730 ms   0.5%     20x  min    283.2 us  matmul layers.4.ffn_out [15360→3840] q4_0 T=4,U=4,R=4
+     5.730 ms   0.5%     20x  min    282.0 us  matmul layers.13.ffn_out [15360→3840] q4_0 T=4,U=4,R=4
+     5.728 ms   0.5%     20x  min    282.7 us  matmul layers.0.ffn_out [15360→3840] q4_0 T=4,U=4,R=4
+     5.728 ms   0.5%     20x  min    282.3 us  matmul layers.30.ffn_out [15360→3840] q4_0 T=4,U=4,R=4
+     5.725 ms   0.5%     20x  min    282.9 us  matmul layers.18.ffn_out [15360→3840] q4_0 T=4,U=4,R=4
+     5.719 ms   0.5%     20x  min    281.7 us  matmul layers.8.ffn_out [15360→3840] q4_0 T=4,U=4,R=4
+     5.718 ms   0.5%     20x  min    282.5 us  matmul layers.10.ffn_out [15360→3840] q4_0 T=4,U=4,R=4
+     5.716 ms   0.5%     20x  min    282.1 us  matmul layers.25.ffn_out [15360→3840] q4_0 T=4,U=4,R=4
+     5.714 ms   0.5%     20x  min    283.0 us  matmul layers.26.ffn_out [15360→3840] q4_0 T=4,U=4,R=4
+     5.711 ms   0.5%     20x  min    280.7 us  matmul layers.22.ffn_out [15360→3840] q4_0 T=4,U=4,R=4
+     5.705 ms   0.5%     20x  min    281.5 us  matmul layers.3.ffn_out [15360→3840] q4_0 T=4,U=4,R=4
+     5.703 ms   0.5%     20x  min    282.1 us  matmul layers.19.ffn_out [15360→3840] q4_0 T=4,U=4,R=4
+     5.703 ms   0.5%     20x  min    282.7 us  matmul layers.16.ffn_out [15360→3840] q4_0 T=4,U=4,R=4
+     5.701 ms   0.5%     20x  min    281.0 us  matmul layers.17.ffn_out [15360→3840] q4_0 T=4,U=4,R=4
+     5.698 ms   0.5%     20x  min    281.5 us  matmul layers.42.ffn_out [15360→3840] q4_0 T=4,U=4,R=4
+     5.698 ms   0.5%     20x  min    282.5 us  matmul layers.44.ffn_out [15360→3840] q4_0 T=4,U=4,R=4
+     5.696 ms   0.5%     20x  min    281.2 us  matmul layers.20.ffn_out [15360→3840] q4_0 T=4,U=4,R=4
+     5.692 ms   0.5%     20x  min    281.0 us  matmul layers.6.ffn_out [15360→3840] q4_0 T=4,U=4,R=4
+     5.690 ms   0.5%     20x  min    281.4 us  matmul layers.12.ffn_out [15360→3840] q4_0 T=4,U=4,R=4
+     5.690 ms   0.5%     20x  min    281.1 us  matmul layers.5.ffn_out [15360→3840] q4_0 T=4,U=4,R=4
+     5.689 ms   0.5%     20x  min    278.7 us  matmul layers.11.ffn_out [15360→3840] q4_0 T=4,U=4,R=4
+     5.688 ms   0.5%     20x  min    280.8 us  matmul layers.9.ffn_out [15360→3840] q4_0 T=4,U=4,R=4
+     5.685 ms   0.5%     20x  min    280.4 us  matmul layers.47.ffn_out [15360→3840] q4_0 T=4,U=4,R=4
+     5.683 ms   0.5%     20x  min    279.3 us  matmul layers.27.ffn_out [15360→3840] q4_0 T=4,U=4,R=4
+     5.682 ms   0.5%     20x  min    280.6 us  matmul layers.46.ffn_out [15360→3840] q4_0 T=4,U=4,R=4
+     5.682 ms   0.5%     20x  min    281.3 us  matmul layers.21.ffn_out [15360→3840] q4_0 T=4,U=4,R=4
+     5.680 ms   0.5%     20x  min    280.5 us  matmul layers.23.ffn_out [15360→3840] q4_0 T=4,U=4,R=4
+     5.679 ms   0.5%     20x  min    281.2 us  matmul layers.15.ffn_out [15360→3840] q4_0 T=4,U=4,R=4
+     5.678 ms   0.5%     20x  min    281.4 us  matmul layers.36.ffn_out [15360→3840] q4_0 T=4,U=4,R=4
+     5.676 ms   0.5%     20x  min    281.1 us  matmul layers.40.ffn_out [15360→3840] q4_0 T=4,U=4,R=4
+     5.673 ms   0.5%     20x  min    281.1 us  matmul layers.7.ffn_out [15360→3840] q4_0 T=4,U=4,R=4
+     5.672 ms   0.5%     20x  min    279.4 us  matmul layers.37.ffn_out [15360→3840] q4_0 T=4,U=4,R=4
+     5.665 ms   0.5%     20x  min    279.1 us  matmul layers.38.ffn_out [15360→3840] q4_0 T=4,U=4,R=4
+     5.662 ms   0.5%     20x  min    279.5 us  matmul layers.41.ffn_out [15360→3840] q4_0 T=4,U=4,R=4
+     5.655 ms   0.5%     20x  min    278.9 us  matmul layers.45.ffn_out [15360→3840] q4_0 T=4,U=4,R=4
+     5.655 ms   0.5%     20x  min    279.4 us  matmul layers.28.ffn_out [15360→3840] q4_0 T=4,U=4,R=4
+     5.654 ms   0.5%     20x  min    279.3 us  matmul layers.43.ffn_out [15360→3840] q4_0 T=4,U=4,R=4
+     5.625 ms   0.5%     20x  min    277.1 us  matmul layers.39.ffn_out [15360→3840] q4_0 T=4,U=4,R=4
+     5.617 ms   0.5%     20x  min    277.0 us  matmul layers.34.ffn_out [15360→3840] q4_0 T=4,U=4,R=4
+     5.611 ms   0.5%     20x  min    277.6 us  matmul layers.35.ffn_out [15360→3840] q4_0 T=4,U=4,R=4
+     5.576 ms   0.4%     20x  min    274.4 us  matmul layers.33.ffn_out [15360→3840] q4_0 T=4,U=4,R=4
+     5.550 ms   0.4%     20x  min    274.5 us  matmul layers.32.ffn_out [15360→3840] q4_0 T=4,U=4,R=4
+     5.512 ms   0.4%     20x  min    270.9 us  matmul layers.31.ffn_out [15360→3840] q4_0 T=4,U=4,R=4
+     3.017 ms   0.2%     20x  min    149.2 us  matmul layers.5.attn_out [8192→3840] q4_0 T=4,U=4,R=4
+     3.012 ms   0.2%     20x  min    148.6 us  matmul layers.11.attn_out [8192→3840] q4_0 T=4,U=4,R=4
+     3.006 ms   0.2%     20x  min    148.5 us  matmul layers.29.attn_out [8192→3840] q4_0 T=4,U=4,R=4
+     3.000 ms   0.2%     20x  min    148.0 us  matmul matmul_811 [3840→8192] q4_0 T=4,U=4,R=4
+     2.999 ms   0.2%     20x  min    146.7 us  matmul layers.23.attn_out [8192→3840] q4_0 T=4,U=4,R=4
+     2.994 ms   0.2%     20x  min    147.9 us  matmul layers.47.attn_out [8192→3840] q4_0 T=4,U=4,R=4
+     2.993 ms   0.2%     20x  min    147.5 us  matmul layers.41.attn_out [8192→3840] q4_0 T=4,U=4,R=4
+     2.986 ms   0.2%     20x  min    147.5 us  matmul matmul_310 [3840→8192] q4_0 T=4,U=4,R=4
+     2.982 ms   0.2%     20x  min    147.6 us  matmul layers.17.attn_out [8192→3840] q4_0 T=4,U=4,R=4
+     2.978 ms   0.2%     20x  min    146.3 us  matmul matmul_1312 [3840→8192] q4_0 T=4,U=4,R=4
+     2.977 ms   0.2%     20x  min    147.1 us  matmul matmul_143 [3840→8192] q4_0 T=4,U=4,R=4
+     2.975 ms   0.2%     20x  min    147.3 us  matmul matmul_644 [3840→8192] q4_0 T=4,U=4,R=4
+     2.966 ms   0.2%     20x  min    145.4 us  matmul matmul_1145 [3840→8192] q4_0 T=4,U=4,R=4
+     2.942 ms   0.2%     20x  min    145.4 us  matmul matmul_978 [3840→8192] q4_0 T=4,U=4,R=4
+     2.942 ms   0.2%     20x  min    145.1 us  matmul matmul_477 [3840→8192] q4_0 T=4,U=4,R=4
+     2.932 ms   0.2%     20x  min    144.6 us  matmul layers.35.attn_out [8192→3840] q4_0 T=4,U=4,R=4
+     1.689 ms   0.1%     20x  min     77.2 us  matmul matmul_3 [3840→4096] q4_0 T=4,U=4,R=4
+     1.607 ms   0.1%     20x  min     74.5 us  attention layers.39.attn T=4,U=4,R=4
+     1.597 ms   0.1%     20x  min     75.6 us  attention layers.28.attn T=4,U=4,R=4
+     1.595 ms   0.1%     20x  min     75.3 us  attention layers.0.attn T=4,U=4,R=4
+     1.582 ms   0.1%     20x  min     75.5 us  attention layers.44.attn T=4,U=4,R=4
+     1.579 ms   0.1%     20x  min     74.2 us  attention layers.2.attn T=4,U=4,R=4
+     1.578 ms   0.1%     20x  min     75.6 us  attention layers.1.attn T=4,U=4,R=4
+     1.577 ms   0.1%     20x  min     75.7 us  attention layers.12.attn T=4,U=4,R=4
+     1.577 ms   0.1%     20x  min     75.6 us  attention layers.24.attn T=4,U=4,R=4
+     1.575 ms   0.1%     20x  min     75.2 us  attention layers.21.attn T=4,U=4,R=4
+     1.575 ms   0.1%     20x  min     75.0 us  attention layers.37.attn T=4,U=4,R=4
+     1.575 ms   0.1%     20x  min     75.0 us  attention layers.26.attn T=4,U=4,R=4
+     1.575 ms   0.1%     20x  min     75.8 us  attention layers.10.attn T=4,U=4,R=4
+     1.573 ms   0.1%     20x  min     75.1 us  attention layers.42.attn T=4,U=4,R=4
+     1.573 ms   0.1%     20x  min     74.7 us  attention layers.19.attn T=4,U=4,R=4
+     1.573 ms   0.1%     20x  min     74.5 us  attention layers.33.attn T=4,U=4,R=4
+     1.571 ms   0.1%     20x  min     74.8 us  attention layers.30.attn T=4,U=4,R=4
+     1.571 ms   0.1%     20x  min     75.8 us  attention layers.18.attn T=4,U=4,R=4
+     1.570 ms   0.1%     20x  min     75.3 us  attention layers.6.attn T=4,U=4,R=4
+     1.570 ms   0.1%     20x  min     74.8 us  attention layers.9.attn T=4,U=4,R=4
+     1.570 ms   0.1%     20x  min     75.2 us  attention layers.38.attn T=4,U=4,R=4
+     1.569 ms   0.1%     20x  min     74.6 us  attention layers.32.attn T=4,U=4,R=4
+     1.569 ms   0.1%     20x  min     74.9 us  attention layers.22.attn T=4,U=4,R=4
+     1.569 ms   0.1%     20x  min     74.7 us  attention layers.46.attn T=4,U=4,R=4
+     1.567 ms   0.1%     20x  min     74.7 us  attention layers.43.attn T=4,U=4,R=4
+     1.567 ms   0.1%     20x  min     75.0 us  attention layers.4.attn T=4,U=4,R=4
+     1.566 ms   0.1%     20x  min     75.2 us  attention layers.13.attn T=4,U=4,R=4
+     1.566 ms   0.1%     20x  min     74.4 us  attention layers.34.attn T=4,U=4,R=4
+     1.566 ms   0.1%     20x  min     74.8 us  attention layers.16.attn T=4,U=4,R=4
+     1.566 ms   0.1%     20x  min     75.0 us  attention layers.7.attn T=4,U=4,R=4
+     1.566 ms   0.1%     20x  min     74.0 us  attention layers.25.attn T=4,U=4,R=4
+     1.565 ms   0.1%     20x  min     75.2 us  attention layers.15.attn T=4,U=4,R=4
+     1.565 ms   0.1%     20x  min     75.1 us  attention layers.14.attn T=4,U=4,R=4
+     1.565 ms   0.1%     20x  min     74.8 us  attention layers.27.attn T=4,U=4,R=4
+     1.564 ms   0.1%     20x  min     74.7 us  attention layers.36.attn T=4,U=4,R=4
+     1.564 ms   0.1%     20x  min     74.4 us  attention layers.31.attn T=4,U=4,R=4
+     1.564 ms   0.1%     20x  min     75.3 us  attention layers.45.attn T=4,U=4,R=4
+     1.563 ms   0.1%     20x  min     74.5 us  attention layers.3.attn T=4,U=4,R=4
+     1.562 ms   0.1%     20x  min     75.3 us  attention layers.8.attn T=4,U=4,R=4
+     1.558 ms   0.1%     20x  min     74.9 us  attention layers.40.attn T=4,U=4,R=4
+     1.557 ms   0.1%     20x  min     74.5 us  attention layers.20.attn T=4,U=4,R=4
+     1.516 ms   0.1%     20x  min     74.7 us  matmul layers.1.attn_out [4096→3840] q4_0 T=4,U=4,R=4
+     1.513 ms   0.1%     20x  min     74.4 us  matmul layers.24.attn_out [4096→3840] q4_0 T=4,U=4,R=4
+     1.513 ms   0.1%     20x  min     74.5 us  matmul matmul_671 [3840→4096] q4_0 T=4,U=4,R=4
+     1.509 ms   0.1%     20x  min     74.2 us  matmul layers.7.attn_out [4096→3840] q4_0 T=4,U=4,R=4
+     1.508 ms   0.1%     20x  min     74.6 us  matmul layers.44.attn_out [4096→3840] q4_0 T=4,U=4,R=4
+     1.508 ms   0.1%     20x  min     74.0 us  matmul matmul_115 [3840→4096] q4_0 T=4,U=4,R=4
+     1.505 ms   0.1%     20x  min     74.1 us  matmul layers.18.attn_out [4096→3840] q4_0 T=4,U=4,R=4
+     1.504 ms   0.1%     20x  min     73.8 us  matmul matmul_1284 [3840→4096] q4_0 T=4,U=4,R=4
+     1.504 ms   0.1%     20x  min     74.1 us  matmul matmul_31 [3840→4096] q4_0 T=4,U=4,R=4
+     1.503 ms   0.1%     20x  min     73.7 us  matmul layers.10.attn_out [4096→3840] q4_0 T=4,U=4,R=4
+     1.502 ms   0.1%     20x  min     73.3 us  matmul layers.8.attn_out [4096→3840] q4_0 T=4,U=4,R=4
+     1.502 ms   0.1%     20x  min     73.9 us  matmul matmul_727 [3840→4096] q4_0 T=4,U=4,R=4
+     1.500 ms   0.1%     20x  min     73.6 us  matmul layers.19.attn_out [4096→3840] q4_0 T=4,U=4,R=4
+     1.500 ms   0.1%     20x  min     73.9 us  matmul layers.43.attn_out [4096→3840] q4_0 T=4,U=4,R=4
+     1.500 ms   0.1%     20x  min     74.5 us  matmul layers.28.attn_out [4096→3840] q4_0 T=4,U=4,R=4
+     1.499 ms   0.1%     20x  min     73.5 us  matmul layers.13.attn_out [4096→3840] q4_0 T=4,U=4,R=4
+     1.497 ms   0.1%     20x  min     73.8 us  matmul layers.16.attn_out [4096→3840] q4_0 T=4,U=4,R=4
+     1.497 ms   0.1%     20x  min     73.2 us  matmul layers.27.attn_out [4096→3840] q4_0 T=4,U=4,R=4
+     1.497 ms   0.1%     20x  min     73.6 us  matmul matmul_560 [3840→4096] q4_0 T=4,U=4,R=4
+     1.496 ms   0.1%     20x  min     74.0 us  matmul layers.15.attn_out [4096→3840] q4_0 T=4,U=4,R=4
+     1.495 ms   0.1%     20x  min     73.5 us  matmul layers.6.attn_out [4096→3840] q4_0 T=4,U=4,R=4
+     1.495 ms   0.1%     20x  min     73.6 us  matmul layers.4.attn_out [4096→3840] q4_0 T=4,U=4,R=4
+     1.494 ms   0.1%     20x  min     73.6 us  matmul matmul_254 [3840→4096] q4_0 T=4,U=4,R=4
+     1.494 ms   0.1%     20x  min     73.5 us  matmul matmul_393 [3840→4096] q4_0 T=4,U=4,R=4
+     1.493 ms   0.1%     20x  min     72.6 us  matmul layers.12.attn_out [4096→3840] q4_0 T=4,U=4,R=4
+     1.493 ms   0.1%     20x  min     74.0 us  matmul layers.9.attn_out [4096→3840] q4_0 T=4,U=4,R=4
+     1.491 ms   0.1%     20x  min     72.7 us  matmul matmul_616 [3840→4096] q4_0 T=4,U=4,R=4
+     1.491 ms   0.1%     20x  min     73.1 us  matmul layers.45.attn_out [4096→3840] q4_0 T=4,U=4,R=4
+     1.491 ms   0.1%     20x  min     73.5 us  matmul matmul_532 [3840→4096] q4_0 T=4,U=4,R=4
+     1.491 ms   0.1%     20x  min     73.6 us  matmul matmul_1228 [3840→4096] q4_0 T=4,U=4,R=4
+     1.490 ms   0.1%     20x  min     73.3 us  matmul matmul_365 [3840→4096] q4_0 T=4,U=4,R=4
+     1.490 ms   0.1%     20x  min     73.0 us  matmul layers.14.attn_out [4096→3840] q4_0 T=4,U=4,R=4
+     1.489 ms   0.1%     20x  min     73.1 us  matmul layers.46.attn_out [4096→3840] q4_0 T=4,U=4,R=4
+     1.487 ms   0.1%     20x  min     73.1 us  matmul matmul_504 [3840→4096] q4_0 T=4,U=4,R=4
+     1.487 ms   0.1%     20x  min     73.0 us  matmul layers.38.attn_out [4096→3840] q4_0 T=4,U=4,R=4
+     1.486 ms   0.1%     20x  min     73.2 us  matmul matmul_87 [3840→4096] q4_0 T=4,U=4,R=4
+     1.486 ms   0.1%     20x  min     72.8 us  matmul layers.26.attn_out [4096→3840] q4_0 T=4,U=4,R=4
+     1.485 ms   0.1%     20x  min     73.6 us  matmul matmul_170 [3840→4096] q4_0 T=4,U=4,R=4
+     1.485 ms   0.1%     20x  min     72.3 us  matmul layers.30.attn_out [4096→3840] q4_0 T=4,U=4,R=4
+     1.485 ms   0.1%     20x  min     73.1 us  matmul matmul_282 [3840→4096] q4_0 T=4,U=4,R=4
+     1.485 ms   0.1%     20x  min     73.5 us  matmul matmul_337 [3840→4096] q4_0 T=4,U=4,R=4
+     1.484 ms   0.1%     20x  min     72.4 us  matmul layers.2.attn_out [4096→3840] q4_0 T=4,U=4,R=4
+     1.484 ms   0.1%     20x  min     73.1 us  matmul matmul_198 [3840→4096] q4_0 T=4,U=4,R=4
+     1.484 ms   0.1%     20x  min     73.2 us  matmul matmul_449 [3840→4096] q4_0 T=4,U=4,R=4
+     1.484 ms   0.1%     20x  min     71.6 us  matmul matmul_1200 [3840→4096] q4_0 T=4,U=4,R=4
+     1.484 ms   0.1%     20x  min     72.8 us  matmul matmul_59 [3840→4096] q4_0 T=4,U=4,R=4
+     1.484 ms   0.1%     20x  min     73.0 us  matmul layers.22.attn_out [4096→3840] q4_0 T=4,U=4,R=4
+     1.483 ms   0.1%     20x  min     73.1 us  matmul layers.0.attn_out [4096→3840] q4_0 T=4,U=4,R=4
+     1.483 ms   0.1%     20x  min     73.2 us  matmul matmul_588 [3840→4096] q4_0 T=4,U=4,R=4
+     1.483 ms   0.1%     20x  min     73.1 us  matmul matmul_226 [3840→4096] q4_0 T=4,U=4,R=4
+     1.483 ms   0.1%     20x  min     73.0 us  matmul layers.36.attn_out [4096→3840] q4_0 T=4,U=4,R=4
+     1.482 ms   0.1%     20x  min     72.8 us  matmul layers.20.attn_out [4096→3840] q4_0 T=4,U=4,R=4
+     1.482 ms   0.1%     20x  min     73.0 us  matmul matmul_699 [3840→4096] q4_0 T=4,U=4,R=4
+     1.482 ms   0.1%     20x  min     73.1 us  matmul matmul_755 [3840→4096] q4_0 T=4,U=4,R=4
+     1.482 ms   0.1%     20x  min     72.6 us  matmul layers.42.attn_out [4096→3840] q4_0 T=4,U=4,R=4
+     1.481 ms   0.1%     20x  min     73.0 us  matmul layers.34.attn_out [4096→3840] q4_0 T=4,U=4,R=4
+     1.481 ms   0.1%     20x  min     73.5 us  matmul matmul_1005 [3840→4096] q4_0 T=4,U=4,R=4
+     1.480 ms   0.1%     20x  min     72.7 us  matmul matmul_838 [3840→4096] q4_0 T=4,U=4,R=4
+     1.480 ms   0.1%     20x  min     72.5 us  matmul layers.3.attn_out [4096→3840] q4_0 T=4,U=4,R=4
+     1.479 ms   0.1%     20x  min     72.8 us  matmul layers.39.attn_out [4096→3840] q4_0 T=4,U=4,R=4
+     1.476 ms   0.1%     20x  min     73.0 us  matmul matmul_783 [3840→4096] q4_0 T=4,U=4,R=4
+     1.476 ms   0.1%     20x  min     72.7 us  matmul layers.37.attn_out [4096→3840] q4_0 T=4,U=4,R=4
+     1.475 ms   0.1%     20x  min     72.1 us  matmul layers.21.attn_out [4096→3840] q4_0 T=4,U=4,R=4
+     1.474 ms   0.1%     20x  min     72.1 us  matmul matmul_1089 [3840→4096] q4_0 T=4,U=4,R=4
+     1.473 ms   0.1%     20x  min     72.6 us  matmul matmul_1256 [3840→4096] q4_0 T=4,U=4,R=4
+     1.473 ms   0.1%     20x  min     72.8 us  matmul matmul_1033 [3840→4096] q4_0 T=4,U=4,R=4
+     1.473 ms   0.1%     20x  min     72.6 us  matmul layers.40.attn_out [4096→3840] q4_0 T=4,U=4,R=4
+     1.472 ms   0.1%     20x  min     72.5 us  matmul matmul_421 [3840→4096] q4_0 T=4,U=4,R=4
+     1.469 ms   0.1%     20x  min     71.6 us  matmul layers.25.attn_out [4096→3840] q4_0 T=4,U=4,R=4
+     1.468 ms   0.1%     20x  min     72.3 us  matmul matmul_1061 [3840→4096] q4_0 T=4,U=4,R=4
+     1.464 ms   0.1%     20x  min     72.2 us  matmul matmul_950 [3840→4096] q4_0 T=4,U=4,R=4
+     1.462 ms   0.1%     20x  min     72.0 us  matmul matmul_1117 [3840→4096] q4_0 T=4,U=4,R=4
+     1.457 ms   0.1%     20x  min     71.8 us  matmul matmul_894 [3840→4096] q4_0 T=4,U=4,R=4
+     1.456 ms   0.1%     20x  min     71.2 us  matmul layers.33.attn_out [4096→3840] q4_0 T=4,U=4,R=4
+     1.452 ms   0.1%     20x  min     71.2 us  matmul layers.31.attn_out [4096→3840] q4_0 T=4,U=4,R=4
+     1.450 ms   0.1%     20x  min     71.4 us  matmul matmul_1172 [3840→4096] q4_0 T=4,U=4,R=4
+     1.450 ms   0.1%     20x  min     71.7 us  matmul matmul_922 [3840→4096] q4_0 T=4,U=4,R=4
+     1.443 ms   0.1%     20x  min     71.0 us  matmul layers.32.attn_out [4096→3840] q4_0 T=4,U=4,R=4
+     1.442 ms   0.1%     20x  min     71.5 us  matmul matmul_866 [3840→4096] q4_0 T=4,U=4,R=4
+     1.138 ms   0.1%     20x  min     45.3 us  attention layers.47.attn T=4,U=4,R=4
+     1.102 ms   0.1%     20x  min     47.0 us  attention layers.17.attn T=4,U=4,R=4
+     1.095 ms   0.1%     20x  min     46.5 us  attention layers.35.attn T=4,U=4,R=4
+     1.081 ms   0.1%     20x  min     44.6 us  attention layers.29.attn T=4,U=4,R=4
+     1.080 ms   0.1%     20x  min     46.2 us  attention layers.5.attn T=4,U=4,R=4
+     1.064 ms   0.1%     20x  min     45.5 us  attention layers.11.attn T=4,U=4,R=4
+     1.049 ms   0.1%     20x  min     47.2 us  attention layers.41.attn T=4,U=4,R=4
+     1.013 ms   0.1%     20x  min     44.6 us  attention layers.23.attn T=4,U=4,R=4
+     0.802 ms   0.1%     20x  min     39.5 us  matmul matmul_620 [3840→2048] q4_0 T=4,U=4,R=4
+     0.801 ms   0.1%     20x  min     39.4 us  matmul matmul_508 [3840→2048] q4_0 T=4,U=4,R=4
+     0.798 ms   0.1%     20x  min     39.3 us  matmul matmul_1289 [3840→2048] q4_0 T=4,U=4,R=4
+     0.797 ms   0.1%     20x  min     38.9 us  matmul matmul_842 [3840→2048] q4_0 T=4,U=4,R=4
+     0.797 ms   0.1%     20x  min     38.6 us  matmul matmul_174 [3840→2048] q4_0 T=4,U=4,R=4
+     0.797 ms   0.1%     20x  min     38.9 us  matmul matmul_1009 [3840→2048] q4_0 T=4,U=4,R=4
+     0.797 ms   0.1%     20x  min     39.1 us  matmul matmul_675 [3840→2048] q4_0 T=4,U=4,R=4
+     0.794 ms   0.1%     20x  min     38.7 us  matmul matmul_7 [3840→2048] q4_0 T=4,U=4,R=4
+     0.794 ms   0.1%     20x  min     39.0 us  matmul matmul_1288 [3840→2048] q4_0 T=4,U=4,R=4
+     0.794 ms   0.1%     20x  min     38.7 us  matmul matmul_91 [3840→2048] q4_0 T=4,U=4,R=4
+     0.792 ms   0.1%     20x  min     38.7 us  matmul matmul_369 [3840→2048] q4_0 T=4,U=4,R=4
+     0.792 ms   0.1%     20x  min     38.5 us  matmul matmul_286 [3840→2048] q4_0 T=4,U=4,R=4
+     0.792 ms   0.1%     20x  min     38.7 us  matmul matmul_1176 [3840→2048] q4_0 T=4,U=4,R=4
+     0.791 ms   0.1%     20x  min     38.9 us  matmul matmul_425 [3840→2048] q4_0 T=4,U=4,R=4
+     0.791 ms   0.1%     20x  min     39.0 us  matmul matmul_731 [3840→2048] q4_0 T=4,U=4,R=4
+     0.790 ms   0.1%     20x  min     38.9 us  matmul matmul_703 [3840→2048] q4_0 T=4,U=4,R=4
+     0.790 ms   0.1%     20x  min     38.9 us  matmul matmul_1260 [3840→2048] q4_0 T=4,U=4,R=4
+     0.790 ms   0.1%     20x  min     38.7 us  matmul matmul_397 [3840→2048] q4_0 T=4,U=4,R=4
+     0.788 ms   0.1%     20x  min     38.8 us  matmul matmul_202 [3840→2048] q4_0 T=4,U=4,R=4
+     0.788 ms   0.1%     20x  min     38.7 us  matmul matmul_676 [3840→2048] q4_0 T=4,U=4,R=4
+     0.788 ms   0.1%     20x  min     38.8 us  matmul matmul_564 [3840→2048] q4_0 T=4,U=4,R=4
+     0.787 ms   0.1%     20x  min     38.7 us  matmul matmul_1037 [3840→2048] q4_0 T=4,U=4,R=4
+     0.787 ms   0.1%     20x  min     38.4 us  matmul matmul_760 [3840→2048] q4_0 T=4,U=4,R=4
+     0.786 ms   0.1%     20x  min     38.7 us  matmul matmul_8 [3840→2048] q4_0 T=4,U=4,R=4
+     0.786 ms   0.1%     20x  min     38.2 us  matmul matmul_35 [3840→2048] q4_0 T=4,U=4,R=4
+     0.786 ms   0.1%     20x  min     38.8 us  matmul matmul_1232 [3840→2048] q4_0 T=4,U=4,R=4
+     0.785 ms   0.1%     20x  min     38.3 us  matmul matmul_1065 [3840→2048] q4_0 T=4,U=4,R=4
+     0.785 ms   0.1%     20x  min     38.5 us  matmul matmul_788 [3840→2048] q4_0 T=4,U=4,R=4
+     0.785 ms   0.1%     20x  min     38.7 us  matmul matmul_92 [3840→2048] q4_0 T=4,U=4,R=4
+     0.785 ms   0.1%     20x  min     38.5 us  matmul matmul_1121 [3840→2048] q4_0 T=4,U=4,R=4
+     0.784 ms   0.1%     20x  min     38.5 us  matmul matmul_119 [3840→2048] q4_0 T=4,U=4,R=4
+     0.784 ms   0.1%     20x  min     38.7 us  matmul matmul_1122 [3840→2048] q4_0 T=4,U=4,R=4
+     0.784 ms   0.1%     20x  min     38.6 us  matmul matmul_1204 [3840→2048] q4_0 T=4,U=4,R=4
+     0.784 ms   0.1%     20x  min     38.7 us  matmul matmul_36 [3840→2048] q4_0 T=4,U=4,R=4
+     0.784 ms   0.1%     20x  min     38.6 us  matmul matmul_341 [3840→2048] q4_0 T=4,U=4,R=4
+     0.783 ms   0.1%     20x  min     38.6 us  matmul matmul_1233 [3840→2048] q4_0 T=4,U=4,R=4
+     0.782 ms   0.1%     20x  min     38.2 us  matmul matmul_537 [3840→2048] q4_0 T=4,U=4,R=4
+     0.782 ms   0.1%     20x  min     38.2 us  matmul matmul_704 [3840→2048] q4_0 T=4,U=4,R=4
+     0.781 ms   0.1%     20x  min     38.1 us  matmul matmul_398 [3840→2048] q4_0 T=4,U=4,R=4
+     0.781 ms   0.1%     20x  min     38.4 us  matmul matmul_342 [3840→2048] q4_0 T=4,U=4,R=4
+     0.781 ms   0.1%     20x  min     38.1 us  matmul matmul_1205 [3840→2048] q4_0 T=4,U=4,R=4
+     0.781 ms   0.1%     20x  min     38.4 us  matmul matmul_1093 [3840→2048] q4_0 T=4,U=4,R=4
+     0.781 ms   0.1%     20x  min     38.5 us  matmul matmul_231 [3840→2048] q4_0 T=4,U=4,R=4
+     0.780 ms   0.1%     20x  min     38.2 us  matmul matmul_203 [3840→2048] q4_0 T=4,U=4,R=4
+     0.780 ms   0.1%     20x  min     38.3 us  matmul matmul_1261 [3840→2048] q4_0 T=4,U=4,R=4
+     0.780 ms   0.1%     20x  min     38.4 us  matmul matmul_787 [3840→2048] q4_0 T=4,U=4,R=4
+     0.780 ms   0.1%     20x  min     38.4 us  matmul matmul_732 [3840→2048] q4_0 T=4,U=4,R=4
+     0.779 ms   0.1%     20x  min     38.3 us  matmul matmul_509 [3840→2048] q4_0 T=4,U=4,R=4
+     0.779 ms   0.1%     20x  min     38.5 us  matmul matmul_259 [3840→2048] q4_0 T=4,U=4,R=4
+     0.779 ms   0.1%     20x  min     38.0 us  matmul matmul_287 [3840→2048] q4_0 T=4,U=4,R=4
+     0.779 ms   0.1%     20x  min     38.4 us  matmul matmul_536 [3840→2048] q4_0 T=4,U=4,R=4
+     0.778 ms   0.1%     20x  min     38.3 us  matmul matmul_258 [3840→2048] q4_0 T=4,U=4,R=4
+     0.778 ms   0.1%     20x  min     38.4 us  matmul matmul_64 [3840→2048] q4_0 T=4,U=4,R=4
+     0.778 ms   0.1%     20x  min     38.3 us  matmul matmul_592 [3840→2048] q4_0 T=4,U=4,R=4
+     0.778 ms   0.1%     20x  min     38.4 us  matmul matmul_759 [3840→2048] q4_0 T=4,U=4,R=4
+     0.778 ms   0.1%     20x  min     38.2 us  matmul matmul_175 [3840→2048] q4_0 T=4,U=4,R=4
+     0.778 ms   0.1%     20x  min     38.4 us  matmul matmul_453 [3840→2048] q4_0 T=4,U=4,R=4
+     0.778 ms   0.1%     20x  min     38.4 us  matmul matmul_593 [3840→2048] q4_0 T=4,U=4,R=4
+     0.777 ms   0.1%     20x  min     38.0 us  matmul matmul_370 [3840→2048] q4_0 T=4,U=4,R=4
+     0.777 ms   0.1%     20x  min     38.3 us  matmul matmul_1038 [3840→2048] q4_0 T=4,U=4,R=4
+     0.777 ms   0.1%     20x  min     38.1 us  matmul matmul_230 [3840→2048] q4_0 T=4,U=4,R=4
+     0.776 ms   0.1%     20x  min     38.3 us  matmul matmul_120 [3840→2048] q4_0 T=4,U=4,R=4
+     0.776 ms   0.1%     20x  min     37.9 us  matmul matmul_63 [3840→2048] q4_0 T=4,U=4,R=4
+     0.776 ms   0.1%     20x  min     38.0 us  matmul matmul_1066 [3840→2048] q4_0 T=4,U=4,R=4
+     0.774 ms   0.1%     20x  min     37.8 us  matmul matmul_426 [3840→2048] q4_0 T=4,U=4,R=4
+     0.774 ms   0.1%     20x  min     37.9 us  matmul matmul_926 [3840→2048] q4_0 T=4,U=4,R=4
+     0.774 ms   0.1%     20x  min     38.1 us  matmul matmul_454 [3840→2048] q4_0 T=4,U=4,R=4
+     0.773 ms   0.1%     20x  min     38.0 us  matmul matmul_898 [3840→2048] q4_0 T=4,U=4,R=4
+     0.771 ms   0.1%     20x  min     38.0 us  matmul matmul_1010 [3840→2048] q4_0 T=4,U=4,R=4
+     0.771 ms   0.1%     20x  min     37.8 us  matmul matmul_621 [3840→2048] q4_0 T=4,U=4,R=4
+     0.771 ms   0.1%     20x  min     37.9 us  matmul matmul_565 [3840→2048] q4_0 T=4,U=4,R=4
+     0.770 ms   0.1%     20x  min     37.7 us  matmul matmul_1177 [3840→2048] q4_0 T=4,U=4,R=4
+     0.770 ms   0.1%     20x  min     37.9 us  matmul matmul_843 [3840→2048] q4_0 T=4,U=4,R=4
+     0.768 ms   0.1%     20x  min     37.6 us  matmul matmul_1094 [3840→2048] q4_0 T=4,U=4,R=4
+     0.768 ms   0.1%     20x  min     37.8 us  matmul matmul_954 [3840→2048] q4_0 T=4,U=4,R=4
+     0.766 ms   0.1%     20x  min     37.9 us  matmul matmul_955 [3840→2048] q4_0 T=4,U=4,R=4
+     0.766 ms   0.1%     20x  min     37.8 us  matmul matmul_927 [3840→2048] q4_0 T=4,U=4,R=4
+     0.763 ms   0.1%     20x  min     37.6 us  matmul matmul_899 [3840→2048] q4_0 T=4,U=4,R=4
+     0.763 ms   0.1%     20x  min     37.4 us  matmul matmul_871 [3840→2048] q4_0 T=4,U=4,R=4
+     0.762 ms   0.1%     20x  min     37.9 us  matmul matmul_870 [3840→2048] q4_0 T=4,U=4,R=4
+     0.585 ms   0.0%     20x  min     28.2 us  fused[Scale,Tanh,Scale] T=4,U=4,R=4
+     0.376 ms   0.0%     20x  min     18.5 us  sample sampled_tokens T=4,U=4,R=4
+     0.256 ms   0.0%     20x  min     12.6 us  matmul matmul_648 [3840→512] q4_0 T=4,U=4,R=4
+     0.253 ms   0.0%     20x  min     12.5 us  matmul matmul_982 [3840→512] q4_0 T=4,U=4,R=4
+     0.252 ms   0.0%     20x  min     12.4 us  matmul matmul_1149 [3840→512] q4_0 T=4,U=4,R=4
+     0.252 ms   0.0%     20x  min     12.4 us  matmul matmul_815 [3840→512] q4_0 T=4,U=4,R=4
+     0.251 ms   0.0%     20x  min     12.4 us  matmul matmul_147 [3840→512] q4_0 T=4,U=4,R=4
+     0.250 ms   0.0%     20x  min     12.4 us  matmul matmul_314 [3840→512] q4_0 T=4,U=4,R=4
+     0.250 ms   0.0%     20x  min     12.3 us  matmul matmul_1316 [3840→512] q4_0 T=4,U=4,R=4
+     0.249 ms   0.0%     20x  min     12.3 us  matmul matmul_481 [3840→512] q4_0 T=4,U=4,R=4
+     0.118 ms   0.0%     20x  min      5.8 us  fused[Scale]+RmsNorm T=4,U=4,R=4
+     0.106 ms   0.0%     20x  min      5.2 us  rope+norm rope_814 T=4,U=4,R=4
+     0.105 ms   0.0%     20x  min      5.2 us  rope+norm rope_480 T=4,U=4,R=4
+     0.105 ms   0.0%     20x  min      5.1 us  rope+norm+cache_write rope_152 T=4,U=4,R=4
+     0.105 ms   0.0%     20x  min      5.1 us  rope+norm rope_1148 T=4,U=4,R=4
+     0.105 ms   0.0%     20x  min      5.1 us  rope+norm rope_647 T=4,U=4,R=4
+     0.105 ms   0.0%     20x  min      5.2 us  rope+norm+cache_write rope_486 T=4,U=4,R=4
+     0.105 ms   0.0%     20x  min      5.1 us  rope+norm+cache_write rope_1321 T=4,U=4,R=4
+     0.105 ms   0.0%     20x  min      5.1 us  rope+norm+cache_write rope_987 T=4,U=4,R=4
+     0.105 ms   0.0%     20x  min      5.2 us  rope+norm+cache_write rope_1154 T=4,U=4,R=4
+     0.105 ms   0.0%     20x  min      5.1 us  rope+norm rope_981 T=4,U=4,R=4
+     0.105 ms   0.0%     20x  min      5.1 us  rope+norm+cache_write rope_820 T=4,U=4,R=4
+     0.104 ms   0.0%     20x  min      5.1 us  rope+norm rope_146 T=4,U=4,R=4
+     0.104 ms   0.0%     20x  min      5.1 us  rope+norm rope_313 T=4,U=4,R=4
+     0.104 ms   0.0%     20x  min      5.1 us  rope+norm+cache_write rope_319 T=4,U=4,R=4
+     0.104 ms   0.0%     20x  min      5.1 us  rope+norm+cache_write rope_653 T=4,U=4,R=4
+     0.104 ms   0.0%     20x  min      5.1 us  rope+norm rope_1315 T=4,U=4,R=4
+     0.100 ms   0.0%     20x  min      4.9 us  attention layers.35.attn combine T=4,U=4,R=4
+     0.100 ms   0.0%     20x  min      4.8 us  attention layers.47.attn combine T=4,U=4,R=4
+     0.099 ms   0.0%     20x  min      4.8 us  attention layers.23.attn combine T=4,U=4,R=4
+     0.099 ms   0.0%     20x  min      4.7 us  attention layers.5.attn combine T=4,U=4,R=4
+     0.099 ms   0.0%     20x  min      4.8 us  attention layers.41.attn combine T=4,U=4,R=4
+     0.099 ms   0.0%     20x  min      4.7 us  attention layers.11.attn combine T=4,U=4,R=4
+     0.099 ms   0.0%     20x  min      4.7 us  attention layers.17.attn combine T=4,U=4,R=4
+     0.099 ms   0.0%     20x  min      4.7 us  attention layers.29.attn combine T=4,U=4,R=4
+     0.091 ms   0.0%     20x  min      3.5 us  rope+norm rope_1175 T=4,U=4,R=4
+     0.091 ms   0.0%     20x  min      4.2 us  attention layers.0.attn combine T=4,U=4,R=4
+     0.089 ms   0.0%     20x  min      4.3 us  attention layers.13.attn combine T=4,U=4,R=4
+     0.089 ms   0.0%     20x  min      4.3 us  attention layers.37.attn combine T=4,U=4,R=4
+     0.089 ms   0.0%     20x  min      4.2 us  attention layers.16.attn combine T=4,U=4,R=4
+     0.089 ms   0.0%     20x  min      4.3 us  attention layers.15.attn combine T=4,U=4,R=4
+     0.088 ms   0.0%     20x  min      4.2 us  attention layers.19.attn combine T=4,U=4,R=4
+     0.088 ms   0.0%     20x  min      4.3 us  attention layers.45.attn combine T=4,U=4,R=4
+     0.088 ms   0.0%     20x  min      4.2 us  attention layers.42.attn combine T=4,U=4,R=4
+     0.088 ms   0.0%     20x  min      4.3 us  attention layers.26.attn combine T=4,U=4,R=4
+     0.088 ms   0.0%     20x  min      4.2 us  attention layers.31.attn combine T=4,U=4,R=4
+     0.088 ms   0.0%     20x  min      4.2 us  attention layers.1.attn combine T=4,U=4,R=4
+     0.088 ms   0.0%     20x  min      4.3 us  attention layers.4.attn combine T=4,U=4,R=4
+     0.088 ms   0.0%     20x  min      4.2 us  attention layers.22.attn combine T=4,U=4,R=4
+     0.088 ms   0.0%     20x  min      4.2 us  attention layers.2.attn combine T=4,U=4,R=4
+     0.088 ms   0.0%     20x  min      4.3 us  attention layers.21.attn combine T=4,U=4,R=4
+     0.088 ms   0.0%     20x  min      4.2 us  attention layers.32.attn combine T=4,U=4,R=4
+     0.088 ms   0.0%     20x  min      4.2 us  attention layers.25.attn combine T=4,U=4,R=4
+     0.088 ms   0.0%     20x  min      4.3 us  attention layers.39.attn combine T=4,U=4,R=4
+     0.088 ms   0.0%     20x  min      4.2 us  attention layers.33.attn combine T=4,U=4,R=4
+     0.088 ms   0.0%     20x  min      4.2 us  attention layers.20.attn combine T=4,U=4,R=4
+     0.087 ms   0.0%     20x  min      4.2 us  attention layers.43.attn combine T=4,U=4,R=4
+     0.087 ms   0.0%     20x  min      4.2 us  attention layers.3.attn combine T=4,U=4,R=4
+     0.087 ms   0.0%     20x  min      4.2 us  attention layers.40.attn combine T=4,U=4,R=4
+     0.087 ms   0.0%     20x  min      4.1 us  attention layers.7.attn combine T=4,U=4,R=4
+     0.087 ms   0.0%     20x  min      4.2 us  attention layers.8.attn combine T=4,U=4,R=4
+     0.087 ms   0.0%     20x  min      4.1 us  attention layers.12.attn combine T=4,U=4,R=4
+     0.087 ms   0.0%     20x  min      4.2 us  attention layers.36.attn combine T=4,U=4,R=4
+     0.087 ms   0.0%     20x  min      4.2 us  attention layers.27.attn combine T=4,U=4,R=4
+     0.087 ms   0.0%     20x  min      4.2 us  attention layers.30.attn combine T=4,U=4,R=4
+     0.087 ms   0.0%     20x  min      4.2 us  attention layers.38.attn combine T=4,U=4,R=4
+     0.087 ms   0.0%     20x  min      4.2 us  attention layers.18.attn combine T=4,U=4,R=4
+     0.087 ms   0.0%     20x  min      4.2 us  attention layers.46.attn combine T=4,U=4,R=4
+     0.087 ms   0.0%     20x  min      4.2 us  attention layers.24.attn combine T=4,U=4,R=4
+     0.087 ms   0.0%     20x  min      4.2 us  attention layers.44.attn combine T=4,U=4,R=4
+     0.087 ms   0.0%     20x  min      4.2 us  attention layers.34.attn combine T=4,U=4,R=4
+     0.087 ms   0.0%     20x  min      4.1 us  attention layers.28.attn combine T=4,U=4,R=4
+     0.086 ms   0.0%     20x  min      4.2 us  attention layers.6.attn combine T=4,U=4,R=4
+     0.086 ms   0.0%     20x  min      4.2 us  attention layers.10.attn combine T=4,U=4,R=4
+     0.086 ms   0.0%     20x  min      4.2 us  attention layers.14.attn combine T=4,U=4,R=4
+     0.086 ms   0.0%     20x  min      4.1 us  attention layers.9.attn combine T=4,U=4,R=4
+     0.077 ms   0.0%     20x  min      3.7 us  rope+norm+cache_write rope_626 T=4,U=4,R=4
+     0.077 ms   0.0%     20x  min      3.7 us  rope+norm+cache_write rope_932 T=4,U=4,R=4
+     0.077 ms   0.0%     20x  min      3.7 us  rope+norm+cache_write rope_570 T=4,U=4,R=4
+     0.076 ms   0.0%     20x  min      3.7 us  rope+norm+cache_write rope_347 T=4,U=4,R=4
+     0.076 ms   0.0%     20x  min      3.7 us  rope+norm+cache_write rope_1210 T=4,U=4,R=4
+     0.076 ms   0.0%     20x  min      3.7 us  rope+norm+cache_write rope_793 T=4,U=4,R=4
+     0.076 ms   0.0%     20x  min      3.7 us  rope+norm+cache_write rope_1015 T=4,U=4,R=4
+     0.076 ms   0.0%     20x  min      3.7 us  rope+norm+cache_write rope_765 T=4,U=4,R=4
+     0.076 ms   0.0%     20x  min      3.7 us  rope+norm+cache_write rope_69 T=4,U=4,R=4
+     0.076 ms   0.0%     20x  min      3.7 us  rope+norm+cache_write rope_1294 T=4,U=4,R=4
+     0.076 ms   0.0%     20x  min      3.7 us  rope+norm+cache_write rope_1099 T=4,U=4,R=4
+     0.076 ms   0.0%     20x  min      3.7 us  rope+norm+cache_write rope_125 T=4,U=4,R=4
+     0.076 ms   0.0%     20x  min      3.7 us  rope+norm+cache_write rope_292 T=4,U=4,R=4
+     0.076 ms   0.0%     20x  min      3.7 us  rope+norm+cache_write rope_876 T=4,U=4,R=4
+     0.076 ms   0.0%     20x  min      3.7 us  rope+norm+cache_write rope_97 T=4,U=4,R=4
+     0.076 ms   0.0%     20x  min      3.7 us  rope+norm+cache_write rope_709 T=4,U=4,R=4
+     0.076 ms   0.0%     20x  min      3.7 us  rope+norm+cache_write rope_960 T=4,U=4,R=4
+     0.076 ms   0.0%     20x  min      3.7 us  rope+norm+cache_write rope_1071 T=4,U=4,R=4
+     0.076 ms   0.0%     20x  min      3.7 us  rope+norm+cache_write rope_41 T=4,U=4,R=4
+     0.076 ms   0.0%     20x  min      3.7 us  rope+norm+cache_write rope_1182 T=4,U=4,R=4
+     0.076 ms   0.0%     20x  min      3.7 us  rope+norm+cache_write rope_542 T=4,U=4,R=4
+     0.076 ms   0.0%     20x  min      3.7 us  rope+norm+cache_write rope_431 T=4,U=4,R=4
+     0.076 ms   0.0%     20x  min      3.7 us  rope+norm+cache_write rope_459 T=4,U=4,R=4
+     0.076 ms   0.0%     20x  min      3.7 us  rope+norm+cache_write rope_1043 T=4,U=4,R=4
+     0.076 ms   0.0%     20x  min      3.7 us  rope+norm+cache_write rope_514 T=4,U=4,R=4
+     0.076 ms   0.0%     20x  min      3.7 us  rope+norm+cache_write rope_403 T=4,U=4,R=4
+     0.076 ms   0.0%     20x  min      3.7 us  rope+norm+cache_write rope_375 T=4,U=4,R=4
+     0.076 ms   0.0%     20x  min      3.7 us  rope+norm+cache_write rope_1238 T=4,U=4,R=4
+     0.076 ms   0.0%     20x  min      3.7 us  rope+norm+cache_write rope_848 T=4,U=4,R=4
+     0.076 ms   0.0%     20x  min      3.7 us  rope+norm+cache_write rope_13 T=4,U=4,R=4
+     0.076 ms   0.0%     20x  min      3.7 us  rope+norm+cache_write rope_681 T=4,U=4,R=4
+     0.076 ms   0.0%     20x  min      3.7 us  rope+norm+cache_write rope_208 T=4,U=4,R=4
+     0.076 ms   0.0%     20x  min      3.7 us  rope+norm+cache_write rope_236 T=4,U=4,R=4
+     0.076 ms   0.0%     20x  min      3.6 us  rope+norm+cache_write rope_598 T=4,U=4,R=4
+     0.075 ms   0.0%     20x  min      3.7 us  rope+norm+cache_write rope_1127 T=4,U=4,R=4
+     0.075 ms   0.0%     20x  min      3.7 us  rope+norm+cache_write rope_180 T=4,U=4,R=4
+     0.075 ms   0.0%     20x  min      3.7 us  rope+norm+cache_write rope_904 T=4,U=4,R=4
+     0.075 ms   0.0%     20x  min      3.7 us  rope+norm+cache_write rope_264 T=4,U=4,R=4
+     0.075 ms   0.0%     20x  min      3.7 us  rope+norm+cache_write rope_737 T=4,U=4,R=4
+     0.075 ms   0.0%     20x  min      3.7 us  rope+norm+cache_write rope_1266 T=4,U=4,R=4
+     0.074 ms   0.0%     20x  min      3.6 us  rope+norm rope_368 T=4,U=4,R=4
+     0.074 ms   0.0%     20x  min      3.6 us  rope+norm rope_1259 T=4,U=4,R=4
+     0.074 ms   0.0%     20x  min      3.6 us  rope+norm rope_619 T=4,U=4,R=4
+     0.074 ms   0.0%     20x  min      3.6 us  rope+norm rope_201 T=4,U=4,R=4
+     0.074 ms   0.0%     20x  min      3.6 us  rope+norm rope_452 T=4,U=4,R=4
+     0.074 ms   0.0%     20x  min      3.6 us  rope+norm rope_257 T=4,U=4,R=4
+     0.074 ms   0.0%     20x  min      3.6 us  rope+norm rope_702 T=4,U=4,R=4
+     0.074 ms   0.0%     20x  min      3.6 us  rope+norm rope_424 T=4,U=4,R=4
+     0.074 ms   0.0%     20x  min      3.6 us  rope+norm rope_396 T=4,U=4,R=4
+     0.074 ms   0.0%     20x  min      3.6 us  rope+norm rope_841 T=4,U=4,R=4
+     0.074 ms   0.0%     20x  min      3.6 us  rope+norm rope_507 T=4,U=4,R=4
+     0.074 ms   0.0%     20x  min      3.6 us  rope+norm rope_90 T=4,U=4,R=4
+     0.074 ms   0.0%     20x  min      3.6 us  rope+norm rope_563 T=4,U=4,R=4
+     0.074 ms   0.0%     20x  min      3.6 us  rope+norm rope_730 T=4,U=4,R=4
+     0.074 ms   0.0%     20x  min      3.6 us  rope+norm rope_953 T=4,U=4,R=4
+     0.074 ms   0.0%     20x  min      3.6 us  rope+norm rope_1064 T=4,U=4,R=4
+     0.074 ms   0.0%     20x  min      3.6 us  rope+norm rope_1231 T=4,U=4,R=4
+     0.074 ms   0.0%     20x  min      3.6 us  rope+norm rope_1287 T=4,U=4,R=4
+     0.074 ms   0.0%     20x  min      3.6 us  rope+norm rope_1092 T=4,U=4,R=4
+     0.074 ms   0.0%     20x  min      3.6 us  rope+norm rope_786 T=4,U=4,R=4
+     0.074 ms   0.0%     20x  min      3.6 us  rope+norm rope_340 T=4,U=4,R=4
+     0.074 ms   0.0%     20x  min      3.6 us  rope+norm rope_62 T=4,U=4,R=4
+     0.074 ms   0.0%     20x  min      3.6 us  rope+norm rope_758 T=4,U=4,R=4
+     0.074 ms   0.0%     20x  min      3.6 us  rope+norm rope_1008 T=4,U=4,R=4
+     0.074 ms   0.0%     20x  min      3.6 us  rope+norm rope_869 T=4,U=4,R=4
+     0.074 ms   0.0%     20x  min      3.6 us  rope+norm rope_925 T=4,U=4,R=4
+     0.074 ms   0.0%     20x  min      3.5 us  rope+norm rope_1120 T=4,U=4,R=4
+     0.074 ms   0.0%     20x  min      3.6 us  rope+norm rope_535 T=4,U=4,R=4
+     0.074 ms   0.0%     20x  min      3.6 us  rope+norm rope_173 T=4,U=4,R=4
+     0.073 ms   0.0%     20x  min      3.6 us  rope+norm rope_118 T=4,U=4,R=4
+     0.073 ms   0.0%     20x  min      3.5 us  rope+norm rope_229 T=4,U=4,R=4
+     0.073 ms   0.0%     20x  min      3.6 us  rope+norm rope_34 T=4,U=4,R=4
+     0.073 ms   0.0%     20x  min      3.5 us  rope+norm rope_591 T=4,U=4,R=4
+     0.073 ms   0.0%     20x  min      3.6 us  rope+norm rope_674 T=4,U=4,R=4
+     0.073 ms   0.0%     20x  min      3.5 us  rope+norm rope_1036 T=4,U=4,R=4
+     0.073 ms   0.0%     20x  min      3.6 us  rope+norm rope_897 T=4,U=4,R=4
+     0.073 ms   0.0%     20x  min      3.5 us  rope+norm rope_1203 T=4,U=4,R=4
+     0.073 ms   0.0%     20x  min      3.6 us  rope+norm rope_6 T=4,U=4,R=4
+     0.073 ms   0.0%     20x  min      3.5 us  rope+norm rope_285 T=4,U=4,R=4
+     0.071 ms   0.0%     20x  min      3.5 us  RmsNorm rmsnorm_1318 T=4,U=4,R=4
+     0.071 ms   0.0%     20x  min      3.5 us  RmsNorm rmsnorm_316 T=4,U=4,R=4
+     0.071 ms   0.0%     20x  min      3.5 us  RmsNorm rmsnorm_984 T=4,U=4,R=4
+     0.071 ms   0.0%     20x  min      3.5 us  RmsNorm rmsnorm_1151 T=4,U=4,R=4
+     0.071 ms   0.0%     20x  min      3.5 us  RmsNorm rmsnorm_149 T=4,U=4,R=4
+     0.071 ms   0.0%     20x  min      3.5 us  RmsNorm rmsnorm_650 T=4,U=4,R=4
+     0.071 ms   0.0%     20x  min      3.5 us  RmsNorm rmsnorm_817 T=4,U=4,R=4
+     0.071 ms   0.0%     20x  min      3.5 us  RmsNorm rmsnorm_483 T=4,U=4,R=4
+     0.054 ms   0.0%     20x  min      2.3 us  RmsNorm rmsnorm_1179 T=4,U=4,R=4
+     0.048 ms   0.0%     20x  min      2.3 us  RmsNorm rmsnorm_762 T=4,U=4,R=4
+     0.048 ms   0.0%     20x  min      2.3 us  RmsNorm rmsnorm_1207 T=4,U=4,R=4
+     0.047 ms   0.0%     20x  min      2.3 us  RmsNorm rmsnorm_595 T=4,U=4,R=4
+     0.047 ms   0.0%     20x  min      2.3 us  RmsNorm rmsnorm_38 T=4,U=4,R=4
+     0.047 ms   0.0%     20x  min      2.3 us  RmsNorm rmsnorm_901 T=4,U=4,R=4
+     0.047 ms   0.0%     20x  min      2.3 us  RmsNorm rmsnorm_1235 T=4,U=4,R=4
+     0.047 ms   0.0%     20x  min      2.3 us  RmsNorm rmsnorm_845 T=4,U=4,R=4
+     0.047 ms   0.0%     20x  min      2.3 us  RmsNorm rmsnorm_678 T=4,U=4,R=4
+     0.047 ms   0.0%     20x  min      2.3 us  RmsNorm rmsnorm_706 T=4,U=4,R=4
+     0.047 ms   0.0%     20x  min      2.3 us  RmsNorm rmsnorm_66 T=4,U=4,R=4
+     0.047 ms   0.0%     20x  min      2.3 us  RmsNorm rmsnorm_790 T=4,U=4,R=4
+     0.047 ms   0.0%     20x  min      2.3 us  RmsNorm rmsnorm_205 T=4,U=4,R=4
+     0.047 ms   0.0%     20x  min      2.3 us  RmsNorm rmsnorm_344 T=4,U=4,R=4
+     0.047 ms   0.0%     20x  min      2.3 us  RmsNorm rmsnorm_1012 T=4,U=4,R=4
+     0.047 ms   0.0%     20x  min      2.3 us  RmsNorm rmsnorm_1291 T=4,U=4,R=4
+     0.047 ms   0.0%     20x  min      2.3 us  RmsNorm rmsnorm_1124 T=4,U=4,R=4
+     0.047 ms   0.0%     20x  min      2.3 us  RmsNorm rmsnorm_372 T=4,U=4,R=4
+     0.047 ms   0.0%     20x  min      2.3 us  RmsNorm rmsnorm_1096 T=4,U=4,R=4
+     0.047 ms   0.0%     20x  min      2.3 us  RmsNorm rmsnorm_1040 T=4,U=4,R=4
+     0.047 ms   0.0%     20x  min      2.3 us  RmsNorm rmsnorm_734 T=4,U=4,R=4
+     0.047 ms   0.0%     20x  min      2.3 us  RmsNorm rmsnorm_233 T=4,U=4,R=4
+     0.047 ms   0.0%     20x  min      2.3 us  RmsNorm rmsnorm_261 T=4,U=4,R=4
+     0.047 ms   0.0%     20x  min      2.3 us  RmsNorm rmsnorm_122 T=4,U=4,R=4
+     0.047 ms   0.0%     20x  min      2.3 us  RmsNorm rmsnorm_289 T=4,U=4,R=4
+     0.047 ms   0.0%     20x  min      2.2 us  RmsNorm rmsnorm_456 T=4,U=4,R=4
+     0.047 ms   0.0%     20x  min      2.3 us  RmsNorm rmsnorm_94 T=4,U=4,R=4
+     0.047 ms   0.0%     20x  min      2.3 us  RmsNorm rmsnorm_10 T=4,U=4,R=4
+     0.047 ms   0.0%     20x  min      2.2 us  RmsNorm rmsnorm_400 T=4,U=4,R=4
+     0.047 ms   0.0%     20x  min      2.3 us  RmsNorm rmsnorm_539 T=4,U=4,R=4
+     0.047 ms   0.0%     20x  min      2.3 us  RmsNorm rmsnorm_929 T=4,U=4,R=4
+     0.047 ms   0.0%     20x  min      2.3 us  RmsNorm rmsnorm_1263 T=4,U=4,R=4
+     0.047 ms   0.0%     20x  min      2.3 us  RmsNorm rmsnorm_567 T=4,U=4,R=4
+     0.047 ms   0.0%     20x  min      2.3 us  RmsNorm rmsnorm_623 T=4,U=4,R=4
+     0.047 ms   0.0%     20x  min      2.3 us  RmsNorm rmsnorm_873 T=4,U=4,R=4
+     0.047 ms   0.0%     20x  min      2.3 us  RmsNorm rmsnorm_1068 T=4,U=4,R=4
+     0.047 ms   0.0%     20x  min      2.3 us  RmsNorm rmsnorm_428 T=4,U=4,R=4
+     0.046 ms   0.0%     20x  min      2.3 us  RmsNorm rmsnorm_957 T=4,U=4,R=4
+     0.046 ms   0.0%     20x  min      2.3 us  RmsNorm rmsnorm_177 T=4,U=4,R=4
+     0.046 ms   0.0%     20x  min      2.2 us  RmsNorm rmsnorm_511 T=4,U=4,R=4
+     0.039 ms   0.0%     20x  min      1.9 us  gather inp_embd T=4,U=4,R=4
+     0.036 ms   0.0%     20x  min      1.4 us  cache_write layers.39.v_cache T=4,U=4,R=4
+     0.032 ms   0.0%     20x  min      1.5 us  gather selected_rows T=4,U=4,R=4
+     0.029 ms   0.0%     20x  min      1.4 us  cache_write layers.31.v_cache T=4,U=4,R=4
+     0.029 ms   0.0%     20x  min      1.4 us  cache_write layers.9.v_cache T=4,U=4,R=4
+     0.029 ms   0.0%     20x  min      1.4 us  cache_write layers.43.v_cache T=4,U=4,R=4
+     0.029 ms   0.0%     20x  min      1.4 us  cache_write layers.2.v_cache T=4,U=4,R=4
+     0.029 ms   0.0%     20x  min      1.4 us  cache_write layers.30.v_cache T=4,U=4,R=4
+     0.029 ms   0.0%     20x  min      1.4 us  cache_write layers.10.v_cache T=4,U=4,R=4
+     0.029 ms   0.0%     20x  min      1.4 us  cache_write layers.21.v_cache T=4,U=4,R=4
+     0.029 ms   0.0%     20x  min      1.4 us  cache_write layers.40.v_cache T=4,U=4,R=4
+     0.029 ms   0.0%     20x  min      1.4 us  cache_write layers.44.v_cache T=4,U=4,R=4
+     0.029 ms   0.0%     20x  min      1.4 us  cache_write layers.22.v_cache T=4,U=4,R=4
+     0.029 ms   0.0%     20x  min      1.4 us  cache_write layers.25.v_cache T=4,U=4,R=4
+     0.029 ms   0.0%     20x  min      1.4 us  cache_write layers.1.v_cache T=4,U=4,R=4
+     0.029 ms   0.0%     20x  min      1.4 us  cache_write layers.7.v_cache T=4,U=4,R=4
+     0.029 ms   0.0%     20x  min      1.4 us  cache_write layers.34.v_cache T=4,U=4,R=4
+     0.029 ms   0.0%     20x  min      1.4 us  cache_write layers.24.v_cache T=4,U=4,R=4
+     0.029 ms   0.0%     20x  min      1.4 us  cache_write layers.19.v_cache T=4,U=4,R=4
+     0.029 ms   0.0%     20x  min      1.4 us  cache_write layers.37.v_cache T=4,U=4,R=4
+     0.029 ms   0.0%     20x  min      1.4 us  cache_write layers.20.v_cache T=4,U=4,R=4
+     0.029 ms   0.0%     20x  min      1.4 us  cache_write layers.33.v_cache T=4,U=4,R=4
+     0.029 ms   0.0%     20x  min      1.4 us  cache_write layers.3.v_cache T=4,U=4,R=4
+     0.029 ms   0.0%     20x  min      1.4 us  cache_write layers.26.v_cache T=4,U=4,R=4
+     0.029 ms   0.0%     20x  min      1.4 us  cache_write layers.42.v_cache T=4,U=4,R=4
+     0.029 ms   0.0%     20x  min      1.4 us  cache_write layers.16.v_cache T=4,U=4,R=4
+     0.029 ms   0.0%     20x  min      1.4 us  cache_write layers.12.v_cache T=4,U=4,R=4
+     0.029 ms   0.0%     20x  min      1.4 us  cache_write layers.8.v_cache T=4,U=4,R=4
+     0.029 ms   0.0%     20x  min      1.4 us  cache_write layers.38.v_cache T=4,U=4,R=4
+     0.029 ms   0.0%     20x  min      1.4 us  cache_write layers.27.v_cache T=4,U=4,R=4
+     0.029 ms   0.0%     20x  min      1.4 us  cache_write layers.32.v_cache T=4,U=4,R=4
+     0.029 ms   0.0%     20x  min      1.4 us  cache_write layers.4.v_cache T=4,U=4,R=4
+     0.029 ms   0.0%     20x  min      1.4 us  cache_write layers.15.v_cache T=4,U=4,R=4
+     0.029 ms   0.0%     20x  min      1.4 us  cache_write layers.13.v_cache T=4,U=4,R=4
+     0.029 ms   0.0%     20x  min      1.4 us  cache_write layers.46.v_cache T=4,U=4,R=4
+     0.029 ms   0.0%     20x  min      1.4 us  cache_write layers.0.v_cache T=4,U=4,R=4
+     0.029 ms   0.0%     20x  min      1.4 us  cache_write layers.36.v_cache T=4,U=4,R=4
+     0.028 ms   0.0%     20x  min      1.4 us  cache_write layers.6.v_cache T=4,U=4,R=4
+     0.028 ms   0.0%     20x  min      1.4 us  cache_write layers.28.v_cache T=4,U=4,R=4
+     0.028 ms   0.0%     20x  min      1.4 us  cache_write layers.18.v_cache T=4,U=4,R=4
+     0.028 ms   0.0%     20x  min      1.4 us  cache_write layers.14.v_cache T=4,U=4,R=4
+     0.028 ms   0.0%     20x  min      1.3 us  cache_write layers.45.v_cache T=4,U=4,R=4
+     0.028 ms   0.0%     20x  min      1.4 us  cache_write layers.41.v_cache T=4,U=4,R=4
+     0.027 ms   0.0%     20x  min      1.3 us  cache_write layers.47.v_cache T=4,U=4,R=4
+     0.027 ms   0.0%     20x  min      1.3 us  cache_write layers.29.v_cache T=4,U=4,R=4
+     0.027 ms   0.0%     20x  min      1.3 us  cache_write layers.5.v_cache T=4,U=4,R=4
+     0.027 ms   0.0%     20x  min      1.3 us  cache_write layers.11.v_cache T=4,U=4,R=4
+     0.027 ms   0.0%     20x  min      1.3 us  cache_write layers.35.v_cache T=4,U=4,R=4
+     0.027 ms   0.0%     20x  min      1.3 us  cache_write layers.23.v_cache T=4,U=4,R=4
+     0.027 ms   0.0%     20x  min      1.3 us  cache_write layers.17.v_cache T=4,U=4,R=4
+

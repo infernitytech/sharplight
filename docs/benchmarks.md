@@ -33428,3 +33428,58 @@ The text ("A black and white photograph shows a front page of The New York Times
 in large, bold letters. Below that, a subheadline says "ASTRONAUTS LAND ON PLAIN; COLLECT ROCKS,") is identical with either kernel; the
 prompt times barely move between runs (±2 ms), so one interleaved round would have sufficed here. The 150 ms saved are the lookahead
 passes of the sliding layers; the image encode itself is 32-40 ms in both.
+
+## 319. Metal Q4_0 decode steps of 3-4 rows on the f32 matvec's single-row layout (#904, follow-up of §312 / §314): the split-K single-row kernel with 4 columns (the row-invariant buckets' kernel) instead of the multi-column f32 matvec (3 rows) and `matvec_mma` (4 rows) — Gemma 4 12B QAT 3 / 4 rows 59.5-59.9 / 61.7-62.3 → 54.7 / 59.6 ms; the K-quants keep `matvec_mma` (Apple M6, Metal) (2026-12-02)
+
+Apple M6 (12 GPU cores, 16 GB, macOS 27.2), Mac mini of the fleet, GPU reserved for the session. Sharplight main `8a028ac3` + #904.
+
+**Problem.** #816 (§312) found plain 3-4-row steps faster in the row-invariant buckets' layout (`SHARPLIGHT_ROW_INVARIANT=4`: the f32 split-K
+single-row kernel `matvec_sk` with `MV_COLS` 4, each row of x with the K split of one row) than on the multi-column f32 matvec — Llama-3.1-8B
+Q4_K_M 4 rows 48.1 → 44.1 ms. #825 (§314) has since moved plain 3-8-row steps to the few-row MMA kernel `matvec_mma` (Llama 4 rows 40.7 ms,
+Qwen3-0.6B Q4_K_M 5.03 against 6.12 in the bucket layout), so for the K-quants the issue is moot. Only Q4_0 at 3 rows still ran the f32
+matvec (2 % ahead of the MMA kernel there). Re-measured first (`bench/results/s319/pre/ab.sh`, BatchBench `--slots 8 --ctx 1024 --depth 256
+--reps 30 --modes greedy --feedback`, rotated order, two rounds, wall ms min):
+
+| Gemma 4 12B QAT q4_0 | 1 | 3 | 4 |
+|---|---:|---:|---:|
+| default (3 rows f32 matvec, 4 rows MMA) | 52.1-52.2 | 59.6-59.7 | 62.2 |
+| `SHARPLIGHT_MV_MMA_MIN_ROWS=3` | 52.1-52.3 | 60.6-61.1 | 61.8-62.2 |
+| `SHARPLIGHT_MV_MMA=0` (f32 matvec) | 51.9-52.2 | 59.4-59.6 | 67.0-67.2 |
+| `SHARPLIGHT_ROW_INVARIANT=4` (bucket layout) | 52.2 | **54.3-54.6** | **59.4-59.6** |
+
+**Change.** `GraphLowerer.MetalPlainMatvecRows`: on Metal, [.., K ≥ 1024] Q4_0 weights get the f32 matvec's 4-column single-row bucket
+(`MatvecBucket`) for plain steps, ahead of the multi-column f32 matvec and the MMA kernel; 2-row steps stay on the int-dot matvec (no 2-column
+bucket), 5-8 rows on `matvec_mma`. It covers single matmuls, gate / up pairs (dual form) and the q / k / v members alike. `SHARPLIGHT_METAL_MATVEC_ROWS=n`
+forces n rows for every format (0: the old rule).
+
+**Steps** (`bench/results/s319/ab.sh`, same BatchBench arguments, four forms in rotated order, two rounds, wall ms min; `gemma/*.txt`):
+
+| Gemma 4 12B QAT q4_0 | 1 | 2 | 3 | 4 | 5 | 8 |
+|---|---:|---:|---:|---:|---:|---:|
+| old rule (`SHARPLIGHT_METAL_MATVEC_ROWS=0`) | 51.7-52.1 | 53.4-53.8 | 59.5-59.9 | 61.7-62.3 | 62.9-63.6 | 65.7-66.3 |
+| new rule | 52.1-52.2 | 53.8 | **54.7** | **59.6** (61.2 second round) | 63.5 | 66.3-66.4 |
+| new rule, q / k / v one launch to 4 rows (`SHARPLIGHT_MULTI_MATVEC_MAX_ROWS=4`) | 51.8-52.1 | 53.4-53.7 | 54.7 | 59.5-59.6 | 63.0-63.5 | 66.2-66.3 |
+| row-invariant buckets to 4 rows | 52.2 | 53.1-53.3 | 54.4-54.7 | 59.7-60.1 | 63.5-63.6 | 66.4 |
+
+The new rule matches the row-invariant run at 3-4 rows: 3 rows -8 %, 4 rows -3 to -4 % (the second-round 61.2 is the M6's drift of §297;
+the profiled runs below give 59.1 against 61.3). 1-2 and 5-8 rows are unchanged (same kernels). q / k / v as one launch at 3-4 rows saves 88
+dispatches per step (582 against 670) but no time, so `MultiMatvecMaxRows` stays 2. Two-row steps in the bucket layout (row-invariant run,
+53.1-53.3 against 53.4-53.8 on the int-dot matvec) gain under 1 %, and §312 measured Llama-3.1-8B losing there; left on the int-dot matvec.
+
+GPU ms per step by matmul (`--profile 3,4`, minimum per launch summed, `profile-gemma-{old,new}.log`, `sum.py`):
+
+| | 3 rows old | 3 rows new | 4 rows old | 4 rows new |
+|---|---:|---:|---:|---:|
+| gate / up pairs [3840 → 15360] x2 | 24.23 | 22.82 | 25.82 | 24.14 |
+| ffn_out [15360 → 3840] | 13.66 | 11.42 | 13.47 | 13.09 |
+| [3840 → 2048] (k / v) | 3.95 | 2.94 | 3.07 | 3.23 |
+| [3840 → 4096] / [4096 → 3840] | 3.01 / 3.06 | 2.68 / 2.66 | 2.92 / 2.92 | 2.85 / 2.84 |
+| [3840 → 8192] / [8192 → 3840] | 1.12 / 1.19 | 1.04 / 1.05 | 1.17 / 1.18 | 1.09 / 1.08 |
+| step total | 59.38 | 53.73 | 60.77 | 58.57 |
+
+Every Q4_0 family gains at 3 rows; at 4 rows all but the narrow [3840 → 2048] (+0.16 ms), so pairs and single matrices share the rule.
+Llama-3.1-8B and Qwen3-0.6B Q4_K_M hold no Q4_0 matrices: their kernels are unchanged (§314's MMA numbers stand).
+
+**Tests on the M6** (`SHARPLIGHT_TEST_PROVIDER=metal`): `RowInvarianceTests`, `MatMulTests` (incl. `FewRowsExactActivations` with Q4_0 at
+3-8 rows against the CPU), `QuantFormatTests`, `DualGemmTests`, `PlainMatvecRowsTests`, `FusionTests` 1056 / 0 failed / 1 skipped;
+`Sharplight.Metal.Tests` 93 / 0 / 2 with the new `MetalCodeTests.FewRowQ4_0StepsRunTheSingleRowLayout` (fails with `SHARPLIGHT_METAL_MATVEC_ROWS=0`).
