@@ -441,6 +441,10 @@ Reference: transformers (relative RMS of the outputs, CPU and Vulkan identical u
 | RT-DETR R18vd | PekingU/rtdetr_r18vd | detection | same five detections | fixed square canvas | 2026-11-15 |
 | Depth Anything V2 small | depth-anything/Depth-Anything-V2-Small-hf | depth | depth map 1.5e-4 | fixed 518 px canvas | 2026-11-15 |
 | DPT-Large (MiDaS 3.0) | Intel/dpt-large | depth | depth map 4.0e-4 (CPU = CUDA) | fixed 384 px canvas; relative inverse depth | 2026-12-02 |
+| DPT-Hybrid (MiDaS 3.0) | Intel/dpt-hybrid-midas | depth | depth map 5.4e-4 (CPU) | BiT ResNet stem + ViT-B/16; fixed 384 px canvas; relative inverse depth; safetensors from the Hub conversion bot (refs/pr/8) | 2026-12-02 |
+| DPT BEiT-Large 384 (MiDaS 3.1) | Intel/dpt-beit-large-384 | depth | depth map 3.9e-4 (CPU) | BEiT-L/16 backbone with relative position bias; fixed 384 px canvas; relative inverse depth | 2026-12-02 |
+| DPT DINOv2-Small NYU | facebook/dpt-dinov2-small-nyu | depth | depth map 6.5e-5 (CPU) | metric indoor depth (NYUv2); run on a fixed 518 px square (transformers pads the unresized image); safetensors from the Hub conversion bot (refs/pr/2) | 2026-12-02 |
+| DPT DINOv2-Small KITTI | facebook/dpt-dinov2-small-kitti | depth | depth map 1.0e-4 (CPU) | metric outdoor depth (KITTI); run on a fixed 518 px square (transformers pads the unresized image) | 2026-12-02 |
 | SAM 2.1 Hiera tiny | facebook/sam2.1-hiera-tiny | segmentation (point, box prompts) | mask IoU > 0.98 vs transformers | image path only, no video | 2026-11-16 |
 | TrOCR base printed | microsoft/trocr-base-printed | OCR | text identical to transformers | greedy | 2026-11-16 |
 | Real-ESRGAN x4plus | xinntao/Real-ESRGAN (official `.pth`) | 4x upscaling | > 40 dB PSNR vs the reference, also tiled | | 2026-11-16 |

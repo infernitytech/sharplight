@@ -40,7 +40,8 @@ internal static class TowerBlocks
 
     /// <summary>
     /// The layer stack over <paramref name="x"/> [rows, hidden]: <c>{Prefix}layers.{i}.</c> with <c>input_norm</c>, <c>attention.{q,k,v,o}</c>,
-    /// optional <c>layer_scale_1/2</c>, <c>post_attention_norm</c> and <c>mlp.{up,down}</c>.
+    /// optional <c>layer_scale_1/2</c>, <c>post_attention_norm</c> and <c>mlp.{up,down}</c>. A layer with <c>attention.relative_bias_table</c> (BEiT:
+    /// f32 [(2g - 1)² + 3, heads] over a class row and a g x g patch grid) adds that relative position bias to its scores (explicit attention).
     /// </summary>
     /// <param name="b">The graph builder.</param>
     /// <param name="x">The input rows [rows, hidden].</param>
@@ -54,6 +55,7 @@ internal static class TowerBlocks
     public static Value Layers(GraphBuilder b, Value x, TowerOptions t, int rows, bool causal, List<Value>? taps = null, IReadOnlyCollection<int>? tapAfter = null, int layerOffset = 0, Func<Value, Value>? rotate = null)
     {
         Value? mask = causal ? CausalMask(b, rows) : null;
+        Value? relativeIndex = null;
         for (int il = layerOffset; il < layerOffset + t.Layers; il++)
         {
             using var _ = b.Group($"{t.Prefix}layers.{il}");
@@ -68,7 +70,9 @@ internal static class TowerBlocks
                 k = rotate(k);
             }
 
-            var attn = b.Emit1("Attention", mask is null ? [q, k, v] : [q, k, v, mask], Attributes.From(("scale", 1f / MathF.Sqrt(t.HeadSize)), ("causal", false)), $"{p}attn");
+            var attn = b.HasWeight(p + "attention.relative_bias_table")
+                ? RelativeBiasAttention(b, q, k, v, p + "attention.relative_bias_table", t, rows, ref relativeIndex)
+                : b.Emit1("Attention", mask is null ? [q, k, v] : [q, k, v, mask], Attributes.From(("scale", 1f / MathF.Sqrt(t.HeadSize)), ("causal", false)), $"{p}attn");
             var o = b.Linear(b.Reshape(attn, rows, t.Hidden), p + "attention.o.weight", p + "attention.o.bias");
             x = b.Add(x, Scaled(b, o, p + "layer_scale_1.weight"), $"{p}attn_residual");
             h = LayerNorm(b, x, p + "post_attention_norm", t.Eps);
@@ -85,6 +89,53 @@ internal static class TowerBlocks
         }
 
         return x;
+    }
+
+    // BEiT attention: softmax(q kᵀ / √d + bias) v with bias[h, i, j] = table[index(i, j), h] (index from BeitRelativePositionBias: the patch pairs by their
+    // offsets, then class → patch, patch → class and class → class as the last three rows). The graph's grid must be the table's.
+    private static Value RelativeBiasAttention(GraphBuilder b, Value q, Value k, Value v, string tableName, TowerOptions t, int rows, ref Value? index)
+    {
+        var table = b.Weight(tableName);
+        long entries = table.Shape[0].Fixed;
+        int grid = (int)Math.Round((Math.Sqrt(entries - 3) + 1) / 2);
+        if ((2L * grid - 1) * (2L * grid - 1) + 3 != entries || rows != grid * grid + 1)
+        {
+            throw new NotSupportedException($"{tableName}: a table of {entries} rows does not fit {rows} rows (a class row and a square patch grid).");
+        }
+
+        index ??= b.Constant($"relative_bias_index_{grid}", Tensors.DataType.I32, new Tensors.Shape((long)rows * rows),
+            System.Runtime.InteropServices.MemoryMarshal.AsBytes(BeitRelativeIndex(grid).AsSpan()).ToArray());
+        Value Heads(Value m) => b.Contiguous(b.Permute(m, 1, 0, 2));                                                  // [heads, rows, d]
+        var scores = b.Emit1("BatchMatMul", [Heads(q), Heads(k)], Attributes.From(("trans_b", true), ("alpha", 1f / MathF.Sqrt(t.HeadSize))));
+        var bias = b.Permute(b.Reshape(b.Gather(table, index), rows, rows, t.Heads), 2, 0, 1);                       // [heads, rows, rows]
+        var probs = b.Emit1("Softmax", [b.Add(scores, bias)]);
+        return b.Contiguous(b.Permute(b.Emit1("BatchMatMul", [probs, Heads(v)]), 1, 0, 2));                         // [rows, heads, d]
+    }
+
+    /// <summary>BEiT's relative position index over a class row and a g x g grid (<c>BeitRelativePositionBias.generate_relative_position_index</c>).</summary>
+    internal static int[] BeitRelativeIndex(int grid)
+    {
+        int area = grid * grid;
+        int span = 2 * grid - 1;
+        int distances = span * span + 3;
+        int n = area + 1;
+        var index = new int[n * n];
+        for (int i = 0; i < area; i++)
+        {
+            for (int j = 0; j < area; j++)
+            {
+                index[(i + 1) * n + j + 1] = ((i / grid) - (j / grid) + grid - 1) * span + (i % grid) - (j % grid) + grid - 1;
+            }
+        }
+
+        for (int j = 0; j < n; j++)
+        {
+            index[j] = distances - 3;
+            index[j * n] = distances - 2;
+        }
+
+        index[0] = distances - 1;
+        return index;
     }
 
     /// <summary>
