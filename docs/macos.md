@@ -1312,7 +1312,10 @@ large reads; each file was evicted from the page cache with `msync(MS_INVALIDATE
   with the estimated piece count and the fix (`cp`, on Linux `cp --reflink=never`: a reflink copy shares the pieces). The Llama file above:
   ~511k pieces of 9 KiB, 41 ms for its first GiB. The CLI prints it on stderr, hosting logs it as a warning (`HostedLoadWarnings` when no load
   log is configured), Studio writes it to its log. `SHARPLIGHT_FRAGMENTATION_CHECK=0` turns it off; `ModelFileFragmentation.Measure(path)` /
-  `FindFragmented(path)` are public for tools.
+  `FindFragmented(path)` are public for tools. Studio (#946) also checks its library in the background: fragmented models get a badge, a load
+  banner and a notice in the package inspector, with *Defragment (copy)*, a preallocated stream copy renamed over the original (docs/studio.md
+  "Fragmented files"). .NET's `File.Copy` clones on APFS (0 ms, the same 581,235 extents), so the copy must be a stream copy; the stream copy of
+  that file has 19 extents and took 10 s.
   - macOS: `fcntl(F_LOG2PHYS_EXT)`, one call per extent. `fcntl` is variadic: on Apple arm64 its third argument goes on the stack, so the
     P/Invoke passes the pointer as every argument (registers and the first stack slot).
   - Linux (and Android): `ioctl(FS_IOC_FIEMAP)`, 512 extents per call (x86-64 / arm64 pass variadic arguments in registers). Extents without

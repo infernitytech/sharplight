@@ -129,6 +129,7 @@ internal sealed partial class LibraryViewModel : ObservableObject
             RebuildKindFilters();
             ApplyFeedUpdates();
             RefreshUnused();
+            StartFragmentationCheck([.. Entries]);
 
             Status = Entries.Count == 1 ? "1 model" : $"{Entries.Count} models";
         }
@@ -294,6 +295,7 @@ internal sealed partial class LibraryViewModel : ObservableObject
     {
         var inspector = new PackageInspectorViewModel(path, manifest, () => Inspector = null, ArtifactActions(path));
         Inspector = inspector;
+        _ = ShowFragmentationInInspectorAsync(inspector);
         return inspector.LoadAsync();
     }
 
@@ -527,6 +529,7 @@ internal sealed partial class LibraryViewModel : ObservableObject
                 var now = Time.GetUtcNow();
                 _services.Usage.Record(entry.Entry.Path, now);
                 entry.LastUsed = now;
+                OnModelLoaded(entry);
             }
 
             entry.IsLoaded = loaded;
