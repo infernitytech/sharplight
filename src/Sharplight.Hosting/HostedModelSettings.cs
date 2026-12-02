@@ -81,6 +81,9 @@ public sealed record HostedModelSettings
     /// <summary>Precision of the products of f32-weight matmuls, convolutions and attention.</summary>
     public Runtime.MatrixPrecision MatrixPrecision { get; init; }
 
+    /// <summary>What loading an <c>.slm</c> package does with its stored graphs (<see cref="Models.AdapterOptions.PackageGraphs"/>).</summary>
+    public Models.PackageGraphs PackageGraphs { get; init; }
+
     /// <summary>Reduced-precision kernels allowed.</summary>
     public bool ReducedPrecision { get; init; }
 
@@ -186,6 +189,7 @@ public sealed record HostedModelSettings
             ExpertReadDepth = model.ExpertReadDepth ?? defaults.ExpertReadDepth,
             ExpertPredictionLayers = model.ExpertPredictionLayers ?? defaults.ExpertPredictionLayers,
             MatrixPrecision = model.MatrixPrecision ?? defaults.MatrixPrecision,
+            PackageGraphs = model.PackageGraphs ?? defaults.PackageGraphs,
             ReducedPrecision = defaults.ReducedPrecision,
             BlockScaledFp8 = model.BlockScaledFp8 ?? defaults.BlockScaledFp8,
             IdleTimeout = model.IdleTimeoutSeconds is > 0 ? TimeSpan.FromSeconds(model.IdleTimeoutSeconds.Value) : null,

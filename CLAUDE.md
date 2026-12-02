@@ -1060,6 +1060,8 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   Exposed where loads are configured (#497): hosting JSON `matrixPrecision` / `expertReadDepth` / `expertPredictionLayers` (defaults and
   per model) and host `cpuThreads`, CLI `--matrix-precision` / `--expert-read-depth` / `--expert-predict` / `--threads` / `--segment-timing`
   (`RuntimeOptionSet`), Studio's load panel and *Settings > Engine > CPU threads*; a new typed load option belongs in all three.
+  `AdapterOptions.PackageGraphs` too (#688): hosting `packageGraphs`, CLI `--package-graphs` / serve key `package-graphs`, Studio
+  *Package graphs* (`.slm` only).
   A/B runs: `--toggle NAME=VALUE` (CLI and every bench tool, `bench/Shared/BenchToggles.cs`).
   Coordinators send their toggles to segment workers (#494); list a switch that describes one machine (paths, devices, limits) in `FeatureTogglesCodec`.
 

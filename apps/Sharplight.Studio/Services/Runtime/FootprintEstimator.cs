@@ -135,11 +135,11 @@ internal sealed class FootprintEstimator(ModelLoader loader) : IDisposable
         }
     }
 
-    /// <summary>The model read with the settings that change its graph (KV cache type, precision, batch), most recent first.</summary>
+    /// <summary>The model read with the settings that change its graph (KV cache type, precision, batch, package graphs), most recent first.</summary>
     private LlmModel Get(ModelLoadRequest request, CancellationToken cancellationToken)
     {
         var settings = request.Settings;
-        var key = string.Join('\n', request.Path, settings.KvCacheType, settings.AllowReducedPrecision, settings.BatchTokens);
+        var key = string.Join('\n', request.Path, settings.KvCacheType, settings.AllowReducedPrecision, settings.BatchTokens, settings.PackageGraphs);
         int index = _models.FindIndex(entry => entry.Key == key);
         if (index >= 0)
         {
@@ -178,6 +178,7 @@ internal sealed class FootprintEstimator(ModelLoader loader) : IDisposable
         MaxBatchTokens = Math.Max(16, settings.BatchTokens),
         KvCacheType = DataType.Get(settings.KvCacheType),
         AllowReducedPrecision = settings.AllowReducedPrecision,
+        Adapter = { PackageGraphs = settings.PackageGraphs },
         CancellationToken = cancellationToken,
     };
 }

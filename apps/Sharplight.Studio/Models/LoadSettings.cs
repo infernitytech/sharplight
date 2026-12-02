@@ -51,6 +51,9 @@ internal sealed record LoadSettings
     /// <summary>Precision of the products of f32-weight matmuls, convolutions and attention (<c>TaskLoadOptions.MatrixPrecision</c>).</summary>
     public MatrixPrecision MatrixPrecision { get; init; }
 
+    /// <summary>What loading an <c>.slm</c> package does with its stored graphs (<c>AdapterOptions.PackageGraphs</c>); other files ignore it.</summary>
+    public Sharplight.Models.PackageGraphs PackageGraphs { get; init; }
+
     /// <summary>Draft length of prompt-lookup (n-gram) speculative decoding; 0 disables it.</summary>
     public int NgramDraftTokens { get; init; }
 

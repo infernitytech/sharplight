@@ -104,6 +104,12 @@ public sealed class HostedModelOptions
     /// </summary>
     public Runtime.MatrixPrecision? MatrixPrecision { get; set; }
 
+    /// <summary>
+    /// What loading an <c>.slm</c> package does with its stored graphs (<c>auto</c>, <c>stored</c>, <c>rebuild</c>;
+    /// <see cref="Models.AdapterOptions.PackageGraphs"/>); null = <see cref="HostedModelDefaults.PackageGraphs"/>.
+    /// </summary>
+    public Models.PackageGraphs? PackageGraphs { get; set; }
+
     /// <summary>Unload after this many idle seconds (zero or less: never); null = the host's timeout.</summary>
     public double? IdleTimeoutSeconds { get; set; }
 
