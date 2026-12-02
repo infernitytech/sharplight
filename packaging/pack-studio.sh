@@ -12,8 +12,9 @@
 #   STUDIO_UPDATE_URL        update feed URL baked into the app (see docs/studio.md, "Installing and updating")
 #   STUDIO_WORK              scratch directory for the publish output (default: a temporary directory, removed at the end)
 #   VPK_SIGN_TEMPLATE        Windows code signing command template for vpk (Authenticode), unused until a certificate exists
-#   MACOS_SIGN_APP_IDENTITY, MACOS_SIGN_INSTALL_IDENTITY, MACOS_NOTARY_PROFILE
-#                            Developer ID identities and notarytool keychain profile, unused until the certificates exist
+#   MACOS_SIGN_APP_IDENTITY  Developer ID Application identity for the .app; unset = ad-hoc seal ("-", #838), "none" = no codesign run
+#   MACOS_SIGN_INSTALL_IDENTITY, MACOS_NOTARY_PROFILE
+#                            Developer ID Installer identity and notarytool keychain profile, unused until the certificates exist
 set -euo pipefail
 
 rid="${1:?runtime identifier required}"
@@ -105,10 +106,15 @@ case "$rid" in
         done
         iconutil -c icns "$iconset" -o "$work/sharplight-studio.icns"
         mac=(--mainExe sharplight-studio --icon "$work/sharplight-studio.icns" --bundleId com.infernitytech.sharplight.studio)
-        # Developer ID signing and notarization hooks: unused (the bundle stays unsigned or ad-hoc signed) until the user provides
-        # the certificates as secrets. Check the flag names with `vpk [osx] pack -H` on the macOS runner before enabling them.
-        if [ -n "${MACOS_SIGN_APP_IDENTITY:-}" ]; then
-            mac+=(--signAppIdentity "$MACOS_SIGN_APP_IDENTITY")
+        # Signing: without a Developer ID identity (MACOS_SIGN_APP_IDENTITY) the bundle is sealed ad hoc ("-", #838): vpk then runs its own
+        # `codesign --force --deep --options runtime --entitlements <vpk's .NET defaults> --sign -` on the .app before it builds the
+        # portable zip, the .nupkg and the .pkg. Without any identity vpk skips codesign and ships the apphost's linker signature, which
+        # claims resources the bundle does not seal: `codesign --verify --deep --strict` fails and Gatekeeper calls a downloaded copy
+        # "damaged" instead of offering Open Anyway. MACOS_SIGN_APP_IDENTITY=none keeps that old unsealed state (diagnostics only).
+        # The installer (.pkg) itself stays unsigned without MACOS_SIGN_INSTALL_IDENTITY (productsign has no ad-hoc form).
+        app_identity="${MACOS_SIGN_APP_IDENTITY:--}"
+        if [ "$app_identity" != none ]; then
+            mac+=(--signAppIdentity "$app_identity")
         fi
         if [ -n "${MACOS_SIGN_INSTALL_IDENTITY:-}" ]; then
             mac+=(--signInstallIdentity "$MACOS_SIGN_INSTALL_IDENTITY")

@@ -123,7 +123,8 @@ jobs:
           STUDIO_WORK: ${{ runner.temp }}/studio-work
           # Code signing hooks, unused until the user provides certificates (leave the secrets unset):
           #   Windows Authenticode: a vpk sign template, e.g. an Azure Trusted Signing or signtool command line with {{file}}.
-          #   macOS Developer ID: identities and a notarytool keychain profile imported by an extra step before this one.
+          #   macOS Developer ID: identities and a notarytool keychain profile imported by an extra step before this one
+          #   (without MACOS_SIGN_APP_IDENTITY pack-studio.sh seals the .app ad hoc, #838).
           VPK_SIGN_TEMPLATE: ${{ secrets.WINDOWS_SIGN_TEMPLATE }}
           MACOS_SIGN_APP_IDENTITY: ${{ secrets.MACOS_SIGN_APP_IDENTITY }}
           MACOS_SIGN_INSTALL_IDENTITY: ${{ secrets.MACOS_SIGN_INSTALL_IDENTITY }}
