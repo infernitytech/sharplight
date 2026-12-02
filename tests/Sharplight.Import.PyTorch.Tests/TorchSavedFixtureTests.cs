@@ -48,6 +48,56 @@ public sealed unsafe class TorchSavedFixtureTests
         }
     }
 
+    // #772: the legacy format's pickle limit applies to the pickles, not to the raw storages that follow them.
+    [Theory]
+    [InlineData(1 << 20)]
+    [InlineData(16)]
+    public void LegacyPickleLimitIgnoresTheStorages(int initialWindow)
+    {
+        string path = Path.Combine(s_data, "legacy.pt");
+        long storagesStart;
+        Dictionary<string, (long Offset, long Bytes)> expected;
+        using (var reference = TorchCheckpointFile.Open(path))
+        {
+            expected = reference.Tensors.ToDictionary(t => t.Key, t => (t.Value.FileOffset, t.Value.ByteLength));
+            storagesStart = expected.Values.Min(t => t.Offset) - 8;
+        }
+
+        Assert.True(storagesStart < new FileInfo(path).Length);
+        var options = new TorchCheckpointOptions { MaxPickleBytes = storagesStart, LegacyInitialWindowBytes = initialWindow };
+        using var file = TorchCheckpointFile.Open(path, options);
+        Assert.Equal(expected, file.Tensors.ToDictionary(t => t.Key, t => (t.Value.FileOffset, t.Value.ByteLength)));
+    }
+
+    [Theory]
+    [InlineData(1 << 20)]
+    [InlineData(16)]
+    public void LegacyPicklesOverTheLimitAreRefused(int initialWindow)
+    {
+        var options = new TorchCheckpointOptions { MaxPickleBytes = 100, LegacyInitialWindowBytes = initialWindow };
+        var error = Assert.Throws<UnsafePickleException>(() => TorchCheckpointFile.Open(Path.Combine(s_data, "legacy.pt"), options));
+        Assert.Contains("more than the limit of 100", error.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void TruncatedLegacyPicklesAreRefused()
+    {
+        string dir = CheckpointFiles.NewDirectory();
+        try
+        {
+            byte[] bytes = File.ReadAllBytes(Path.Combine(s_data, "legacy.pt"));
+            string path = Path.Combine(dir, "cut.pt");
+            File.WriteAllBytes(path, bytes[..200]);
+            var options = new TorchCheckpointOptions { LegacyInitialWindowBytes = 16 };
+            var error = Assert.Throws<UnsafePickleException>(() => TorchCheckpointFile.Open(path, options));
+            Assert.Contains("truncated", error.Message, StringComparison.Ordinal);
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
     [Fact]
     public void TrainingCheckpointUnwrapsStateDict()
     {

@@ -32,6 +32,9 @@ internal sealed class RestrictedUnpickler
     /// <summary>The offset just after the last opcode read (after the STOP opcode once <see cref="Load"/> returned).</summary>
     public int Position => _position;
 
+    /// <summary>True once a read ran past the end of the data (the stream may continue beyond the bytes given).</summary>
+    public bool RanPastEnd { get; private set; }
+
     /// <summary>Runs the pickle up to its STOP opcode and returns the resulting object (dictionaries as <see cref="PickleDict"/>).</summary>
     /// <exception cref="UnsafePickleException">The stream uses a disallowed opcode or global, is truncated, or exceeds a limit.</exception>
     public object? Load()
@@ -560,6 +563,7 @@ internal sealed class RestrictedUnpickler
     {
         if (count < 0 || count > _memory.Length - _position)
         {
+            RanPastEnd = count >= 0;
             throw Malformed("the stream is truncated");
         }
 
@@ -574,6 +578,7 @@ internal sealed class RestrictedUnpickler
         int end = rest.IndexOf((byte)'\n');
         if (end < 0 || end > 4096)
         {
+            RanPastEnd = end < 0 && rest.Length <= 4096;
             throw Malformed("unterminated text line");
         }
 
