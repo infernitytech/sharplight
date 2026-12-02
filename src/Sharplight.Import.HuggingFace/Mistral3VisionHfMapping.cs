@@ -57,7 +57,9 @@ internal static partial class Mistral3VisionHfMapping
 
     /// <summary>Whether <paramref name="name"/> belongs to the tower or its projector.</summary>
     /// <param name="name">The checkpoint's tensor name.</param>
-    public static bool IsVisionTensor(string name) => Strip(name) is not null;
+    /// <param name="nativeNames">Also Mistral's native (consolidated) names: <c>vision_encoder.*</c>, <c>pre_mm_projector_norm.*</c>,
+    /// <c>patch_merger.*</c>, <c>vision_language_adapter.*</c>.</param>
+    public static bool IsVisionTensor(string name, bool nativeNames = false) => Strip(name) is not null || (nativeNames && StripNative(name) is not null);
 
     /// <summary>Adds <c>{architecture}.vision.*</c>.</summary>
     /// <param name="c">The checkpoint's config.</param>
@@ -66,7 +68,8 @@ internal static partial class Mistral3VisionHfMapping
     /// <param name="textHiddenSize">Width of the language model's embeddings.</param>
     /// <exception cref="InvalidDataException">A required key is missing.</exception>
     /// <exception cref="NotSupportedException">The tower uses a setting the canonical tower does not support.</exception>
-    public static void AddVisionHyperParameters(HfConfig c, IDictionary<string, object> md, string architecture, int textHiddenSize)
+    /// <param name="defaultLongestEdge">The longest edge without a processor config (transformers' PixtralImageProcessor default: 1024).</param>
+    public static void AddVisionHyperParameters(HfConfig c, IDictionary<string, object> md, string architecture, int textHiddenSize, int defaultLongestEdge = 1024)
     {
         var vc = QwenVisionHfMapping.VisionConfig(c) ?? throw new InvalidDataException("mistral3: config.json has no vision_config.");
         string a = architecture + ".vision.";
@@ -110,7 +113,7 @@ internal static partial class Mistral3VisionHfMapping
         JsonElement? Setting(string k) => ip is { } e && e.TryGetProperty(k, out var v) && v.ValueKind != JsonValueKind.Null ? v : null;
         float[]? Floats(string k) => Setting(k) is { ValueKind: JsonValueKind.Array } v ? v.EnumerateArray().Select(x => (float)x.GetDouble()).ToArray() : null;
         int longestEdge = Setting("size") is { ValueKind: JsonValueKind.Object } size && size.TryGetProperty("longest_edge", out var le) && le.ValueKind == JsonValueKind.Number
-            ? le.GetInt32() : 1024;
+            ? le.GetInt32() : defaultLongestEdge;
         int unit = patch * merge;
         int sideTokens = (longestEdge + unit - 1) / unit;
         md[a + "resize.mode"] = "longest_edge";
@@ -144,7 +147,9 @@ internal static partial class Mistral3VisionHfMapping
     /// <param name="t">The tensor.</param>
     public static WeightInfo? MapVisionTensor(HfConfig c, string rawName, WeightInfo t)
     {
-        string name = Strip(rawName) ?? rawName;
+        // Native q / k rows are stored for the interleaved rotation already (transformers permutes them to rotate-half on load).
+        string? native = Strip(rawName) is null ? StripNative(rawName) : null;
+        string name = native ?? Strip(rawName) ?? rawName;
         var vc = QwenVisionHfMapping.VisionConfig(c)!.Value;
         int hidden = VisionInt(vc, "hidden_size");
         int heads = VisionInt(vc, "num_attention_heads");
@@ -174,7 +179,7 @@ internal static partial class Mistral3VisionHfMapping
         }
 
         string canonical = $"vision.layers.{m.Groups[1].Value}.{layerName}";
-        return layerName is "attention.q.weight" or "attention.k.weight"
+        return layerName is "attention.q.weight" or "attention.k.weight" && native is null
             ? HfFusedProjections.GatherRows(t, canonical, InterleavedRows(heads, hidden / heads))
             : Plain(t, canonical);
     }
@@ -185,9 +190,10 @@ internal static partial class Mistral3VisionHfMapping
     /// <param name="c">The checkpoint's config.</param>
     /// <param name="tokenEmbedding">The canonical <c>token_embedding.weight</c>.</param>
     /// <exception cref="InvalidDataException">The tokenizer has no <c>[IMG_BREAK]</c> token.</exception>
-    public static WeightInfo RowSeparator(HfConfig c, WeightInfo tokenEmbedding)
+    /// <param name="breakTokenId">The token's id when the checkpoint names it elsewhere (Mistral's params.json), else looked up.</param>
+    public static WeightInfo RowSeparator(HfConfig c, WeightInfo tokenEmbedding, long? breakTokenId = null)
     {
-        long id = c.GetInt("image_break_token_index") ?? TokenId(c.Directory, ImageBreakToken)
+        long id = breakTokenId ?? c.GetInt("image_break_token_index") ?? TokenId(c.Directory, ImageBreakToken)
             ?? throw new InvalidDataException($"mistral3: tokenizer.json has no {ImageBreakToken} token.");
         long width = tokenEmbedding.Shape[1].Fixed;
         return HfTransforms.ToF32(tokenEmbedding.RowSlice("vision.merger.row_separator", id, 1), "vision.merger.row_separator", new Shape(width));
@@ -228,6 +234,52 @@ internal static partial class Mistral3VisionHfMapping
             if (name.StartsWith(prefix, StringComparison.Ordinal))
             {
                 return "projector." + name[prefix.Length..];
+            }
+        }
+
+        return null;
+    }
+
+    // Mistral's native names below the tower / projector → the transformers names Strip gives (transformers' conversion mapping for Mistral
+    // checkpoints: mistral_large4's, mistral3's), null for other tensors.
+    private static readonly (string Native, string Transformers)[] s_nativeLayer =
+    [
+        ("attention.wq.", "attention.q_proj."),
+        ("attention.wk.", "attention.k_proj."),
+        ("attention.wv.", "attention.v_proj."),
+        ("attention.wo.", "attention.o_proj."),
+        ("feed_forward.w1.", "feed_forward.gate_proj."),
+        ("feed_forward.w2.", "feed_forward.down_proj."),
+        ("feed_forward.w3.", "feed_forward.up_proj."),
+    ];
+
+    private static string? StripNative(string name)
+    {
+        const string Tower = "vision_encoder.";
+        if (name.StartsWith(Tower, StringComparison.Ordinal))
+        {
+            string rest = name[Tower.Length..];
+            var m = TowerLayer().Match(rest);
+            if (m.Success)
+            {
+                foreach (var (native, transformers) in s_nativeLayer)
+                {
+                    if (m.Groups[2].Value.StartsWith(native, StringComparison.Ordinal))
+                    {
+                        return $"transformer.layers.{m.Groups[1].Value}.{transformers}{m.Groups[2].Value[native.Length..]}";
+                    }
+                }
+            }
+
+            return rest;
+        }
+
+        foreach (var (native, transformers) in (ReadOnlySpan<(string, string)>)[("pre_mm_projector_norm.", "norm."), ("patch_merger.", "patch_merger."),
+                     ("vision_language_adapter.w_in.", "linear_1."), ("vision_language_adapter.w_out.", "linear_2.")])
+        {
+            if (name.StartsWith(native, StringComparison.Ordinal))
+            {
+                return "projector." + transformers + name[native.Length..];
             }
         }
 

@@ -437,7 +437,10 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   assets `tests/Sharplight.Families.Tests/tools/mk_tiny_mistral_large4_hf.py` (Mac mini `~/venvs/diffusers`, transformers 5.25; writes both forms, the
   transformers reference and llama.cpp's `--mistral-format` GGUF), artifact `models/tiny-mistral-large4-hf-issue-877.tar.gz` (into `~/models`).
   A folder without config.json (#928): params.json with `mtp.dspark` = the drafter, without it = the target (`HfConfig.ToMistralLarge4Transformers`
-  writes the transformers config from it, then the normal path runs). Tiny
+  writes the transformers config from it, then the normal path runs). Pixtral tower (#927): `Mistral3VisionHfMapping` with `nativeNames` (native q / k rows
+  are interleaved already); the script also writes images + `reference-<image>.{json,bin}` and llama.cpp's mmproj (fedora-ws: `~/venvs/ppocr` has
+  transformers 5.25 + torchvision, `~/scratch/llama.cpp-up`); the tiny vocabulary keeps tekken's special ids ([IMG] 10, [IMG_BREAK] 12, [IMG_END] 13);
+  `TinyMistralLarge4VisionTests` (Vision.Tests). Artifact `models/tiny-mistral-large4-hf-issue-927.tar.gz` (supersedes #877's). Tiny
   indexers need enough heads (16 there): with 4, ReLU'd scores tie at exactly 0 and torch's top-k breaks the ties differently from llama.cpp.
   #878: speculators' YaRN drafter for Mistral Small 4 (shanjiaz/dspark-mistral-small-119b: `DSparkDraftModel`, qwen3 layer config, 5 sliding
   layers, YaRN 128) goes through `DflashHfMapping`, which sets `rope.attention_scale` for YaRN as the GGUF path does; tiny copy + llama.cpp conversion
