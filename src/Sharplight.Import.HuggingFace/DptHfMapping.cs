@@ -18,10 +18,13 @@ namespace Sharplight.Import.HuggingFace;
 /// the ViT through the 1x1 projection (<c>backbone.patch_embed</c>); the last two neck inputs are ViT taps.</item>
 /// <item>DPT on a DINOv2 <c>backbone_config</c> (<c>facebook/dpt-dinov2-*-nyu</c> / <c>-kitti</c>): the DINOv2 under <c>backbone.</c>, taps with the
 /// final norm when <c>apply_layernorm</c> is set, bias-free fusion convolutions and the head projection (<c>add_projection</c>, <c>head.proj</c>).</item>
+/// <item>DPT on a Swin-v2 <c>backbone_config</c> (MiDaS 3.1 <c>Intel/dpt-swinv2-tiny-256</c> / <c>-base-384</c> / <c>-large-384</c>): the Swinv2Backbone under
+/// <c>backbone.</c> (<c>backbone.type</c> "swinv2"), whose four stage maps go straight into <c>neck.convs</c> (transformers' DPTNeck has no reassemble stage for
+/// it). The graph runs on the processor's square, which must equal the backbone's <c>image_size</c> (windows are clamped by the configured grid).</item>
 /// </list>
 /// Batch norm in the fusion units is folded into their convolutions. The graph runs on the square input of the stored processor (384 px, or the
 /// backbone's 518 px for processors that do not resize: the DINOv2 heads pad the unresized image to a multiple of 14 in transformers).
-/// Not supported: BEiT / Swin-v2 backbones, the <c>add</c> readout and the semantic-segmentation head.
+/// Not supported: the <c>add</c> readout and the semantic-segmentation head.
 /// </summary>
 internal sealed partial class DptHfMapping : IHfArchitectureMapping
 {
@@ -50,9 +53,16 @@ internal sealed partial class DptHfMapping : IHfArchitectureMapping
         {
             string type = backbone.TryGetProperty("model_type", out var t) ? t.GetString() ?? "" : "";
             bool Flag(string key) => backbone.TryGetProperty(key, out var v) && v.ValueKind == JsonValueKind.True;
-            if (type is not ("dinov2" or "beit"))
+            if (type is not ("dinov2" or "beit" or "swinv2"))
             {
-                yield return $"dpt: DPT on a '{type}' backbone is not supported; only DPT's own ViT, the hybrid BiT stem, BEiT and DINOv2.";
+                yield return $"dpt: DPT on a '{type}' backbone is not supported; only DPT's own ViT, the hybrid BiT stem, BEiT, DINOv2 and Swin-v2.";
+            }
+            else if (type == "swinv2")
+            {
+                foreach (var problem in ValidateSwinv2(c, backbone))
+                {
+                    yield return problem;
+                }
             }
             else if (type == "beit" && (!Flag("use_relative_position_bias") || Flag("use_shared_relative_position_bias") || Flag("add_fpn")
                 || Flag("reshape_hidden_states") || Flag("use_absolute_position_embeddings")))
@@ -99,6 +109,11 @@ internal sealed partial class DptHfMapping : IHfArchitectureMapping
     public IReadOnlyDictionary<string, object> MapHyperParameters(HfConfig c, HuggingFaceImportOptions options)
     {
         string a = Architecture + ".";
+        if (BackboneType(c) == "swinv2")
+        {
+            return MapSwinv2HyperParameters(c);
+        }
+
         var md = new Dictionary<string, object>(StringComparer.Ordinal);
         using var backbone = BackboneConfig(c);
         foreach (var (key, value) in _backbone.MapHyperParameters(backbone, options))
@@ -145,6 +160,107 @@ internal sealed partial class DptHfMapping : IHfArchitectureMapping
         return md;
     }
 
+    private static IEnumerable<string> ValidateSwinv2(HfConfig c, JsonElement swin)
+    {
+        int[] Ints(string key) => swin.TryGetProperty(key, out var v) && v.ValueKind == JsonValueKind.Array ? [.. v.EnumerateArray().Select(e => e.GetInt32())] : [];
+        int Int(string key, int fallback) => swin.TryGetProperty(key, out var v) && v.ValueKind == JsonValueKind.Number ? v.GetInt32() : fallback;
+        int[] depths = Ints("depths");
+        int embed = Int("embed_dim", 96);
+        int[] necks = c.Get("neck_hidden_sizes") is { ValueKind: JsonValueKind.Array } n ? [.. n.EnumerateArray().Select(e => e.GetInt32())] : [];
+        if (swin.TryGetProperty("use_absolute_embeddings", out var absolute) && absolute.ValueKind == JsonValueKind.True)
+        {
+            yield return "dpt: Swin-v2 backbones with absolute position embeddings are not supported.";
+        }
+
+        if (Int("patch_size", 4) != 4 || (swin.TryGetProperty("hidden_act", out var act) && act.GetString() != "gelu")
+            || (swin.TryGetProperty("qkv_bias", out var qkv) && qkv.ValueKind == JsonValueKind.False))
+        {
+            yield return "dpt: only Swin-v2 backbones with 4 x 4 patches, GELU and query / value biases are supported.";
+        }
+
+        if (depths.Length != necks.Length || !Ints("out_indices").SequenceEqual(Enumerable.Range(1, depths.Length))
+            || necks.Select((v, i) => v != embed << i).Any(bad => bad))
+        {
+            yield return "dpt: the Swin-v2 backbone must output every stage (out_indices 1..n) into neck_hidden_sizes of embed_dim · 2^i.";
+        }
+
+        int configured = Int("image_size", 224);
+        int size = HfImageProcessorConfig.InputSize(HfImageProcessorConfig.Read(c.Directory, configured), configured);
+        if (size != configured || size % 32 != 0 || size / 4 >> (depths.Length - 1) < 1)
+        {
+            // Swinv2Layer clamps windows by the configured grid; the graph runs on the processor's square.
+            yield return $"dpt: the Swin-v2 processor size {size} must equal the backbone's image_size {configured} and be a multiple of 32.";
+        }
+    }
+
+    // DPT on Swin-v2: the backbone's own settings, the neck without reassemble stage (backbone.type "swinv2" in DepthEstimationAdapter).
+    private IReadOnlyDictionary<string, object> MapSwinv2HyperParameters(HfConfig c)
+    {
+        string a = Architecture + ".";
+        var swin = c.Get("backbone_config")!.Value;
+        string List(string key) => string.Join(',', swin.GetProperty(key).EnumerateArray().Select(v => v.GetInt32()));
+        int configured = swin.TryGetProperty("image_size", out var s) ? s.GetInt32() : 224;
+        var processor = HfImageProcessorConfig.Read(c.Directory, configured);
+        int depthCount = swin.GetProperty("depths").GetArrayLength();
+        return new Dictionary<string, object>(StringComparer.Ordinal)
+        {
+            [CanonicalKeys.ImageProcessor] = processor.ToJson().ToJsonString(),
+            [a + "backbone.type"] = "swinv2",
+            [a + "backbone.image_size"] = HfImageProcessorConfig.InputSize(processor, configured),
+            [a + "backbone.patch_size"] = 4,
+            [a + "backbone.embed_dim"] = swin.TryGetProperty("embed_dim", out var e) ? e.GetInt32() : 96,
+            [a + "backbone.depths"] = List("depths"),
+            [a + "backbone.head_counts"] = List("num_heads"),
+            [a + "backbone.window"] = swin.TryGetProperty("window_size", out var w) ? w.GetInt32() : 7,
+            [a + "backbone.pretrained_windows"] = swin.TryGetProperty("pretrained_window_sizes", out var pw) && pw.ValueKind == JsonValueKind.Array
+                ? string.Join(',', pw.EnumerateArray().Select(v => v.GetInt32())) : string.Join(',', Enumerable.Repeat(0, depthCount)),
+            [a + "backbone.norm_eps"] = swin.TryGetProperty("layer_norm_eps", out var eps) ? (float)eps.GetDouble() : 1e-5f,
+            [a + "neck.fusion_doubling"] = true,
+            [a + "neck.hidden_sizes"] = string.Join(',', c.Get("neck_hidden_sizes")!.Value.EnumerateArray().Select(v => v.GetInt32())),
+            [a + "fusion_hidden_size"] = c.Int("fusion_hidden_size"),
+            [a + "head.hidden_size"] = c.GetInt("head_hidden_size") ?? c.Int("fusion_hidden_size") / 2,
+        };
+    }
+
+    // Swinv2Backbone weights (prefix stripped) → Swinv2Backbone's canonical names under backbone.
+    private static string? RenameSwinv2(string name)
+    {
+        switch (name)
+        {
+            case "embeddings.patch_embeddings.projection.weight": return "backbone.patch_embed.weight";
+            case "embeddings.patch_embeddings.projection.bias": return "backbone.patch_embed.bias";
+            case "embeddings.norm.weight" or "embeddings.norm.bias": return "backbone.patch_norm." + name["embeddings.norm.".Length..];
+        }
+
+        if (Swinv2MergeName().Match(name) is { Success: true } merge)
+        {
+            return $"backbone.layers.{merge.Groups[1].Value}.merge.{merge.Groups[2].Value}";
+        }
+
+        if (Swinv2BlockName().Match(name) is not { Success: true } m)
+        {
+            return null;
+        }
+
+        string? module = m.Groups[3].Value switch
+        {
+            "attention.self.query" => "attn.q",
+            "attention.self.key" => "attn.k",
+            "attention.self.value" => "attn.v",
+            "attention.output.dense" => "attn.o",
+            "attention.self.continuous_position_bias_mlp.0" => "attn.cpb.fc1",
+            "attention.self.continuous_position_bias_mlp.2" => "attn.cpb.fc2",
+            "layernorm_before" => "norm1",
+            "layernorm_after" => "norm2",
+            "intermediate.dense" => "mlp.up",
+            "output.dense" => "mlp.down",
+            _ => null,
+        };
+        string prefix = $"backbone.layers.{m.Groups[1].Value}.blocks.{m.Groups[2].Value}.";
+        return m.Groups[4].Value == "logit_scale" ? (m.Groups[3].Value == "attention.self" ? prefix + "attn.logit_scale" : null)
+            : module is null ? null : $"{prefix}{module}.{m.Groups[4].Value}";
+    }
+
     // The graph has a fixed square input: processors that do not resize (the DINOv2 heads pad the unresized image) resize to the backbone's size instead.
     private static string FixedSquare(string processorJson, int size)
     {
@@ -183,7 +299,8 @@ internal sealed partial class DptHfMapping : IHfArchitectureMapping
     /// <inheritdoc/>
     public IReadOnlyDictionary<string, WeightInfo> MapWeights(HfConfig c, IReadOnlyDictionary<string, SafetensorsTensor> tensors, HuggingFaceImportOptions options)
     {
-        using var backbone = BackboneConfig(c);
+        bool swinv2 = BackboneType(c) == "swinv2";
+        using var backbone = swinv2 ? null : BackboneConfig(c);
         string prefix = c.Get("backbone_config") is { ValueKind: JsonValueKind.Object } && c.GetBool("is_hybrid") != true ? "backbone." : "dpt.";
         const string BitPrefix = "embeddings.backbone.bit.";
         var collector = new HfWeightCollector();
@@ -195,9 +312,26 @@ internal sealed partial class DptHfMapping : IHfArchitectureMapping
                 "embeddings.projection.bias" => "embeddings.patch_embeddings.projection.bias",
                 var name => name,
             }, t => t.Value, StringComparer.Ordinal);
-        foreach (var (name, weight) in _backbone.MapWeights(backbone, inner, options))
+        if (swinv2)
         {
-            collector.Add(weight.As("backbone." + name));
+            foreach (var (name, tensor) in inner)
+            {
+                if (RenameSwinv2(name) is { } canonical)
+                {
+                    collector.Add(HfTransforms.ToF32(tensor.ToWeightInfo(), canonical));
+                }
+                else
+                {
+                    collector.AddUnmapped(prefix + name);
+                }
+            }
+        }
+        else
+        {
+            foreach (var (name, weight) in _backbone.MapWeights(backbone!, inner, options))
+            {
+                collector.Add(weight.As("backbone." + name));
+            }
         }
 
         MapBit(tensors, prefix + BitPrefix, collector);
@@ -397,6 +531,12 @@ internal sealed partial class DptHfMapping : IHfArchitectureMapping
 
     [GeneratedRegex(@"^backbone\.encoder\.layer\.(\d+)\.(lambda_1|lambda_2|attention\.attention\.relative_position_bias\.relative_position_bias_table)$")]
     private static partial Regex BeitLayerName();
+
+    [GeneratedRegex(@"^encoder\.layers\.(\d+)\.downsample\.(reduction\.weight|norm\.weight|norm\.bias)$")]
+    private static partial Regex Swinv2MergeName();
+
+    [GeneratedRegex(@"^encoder\.layers\.(\d+)\.blocks\.(\d+)\.(.+)\.(weight|bias|logit_scale)$")]
+    private static partial Regex Swinv2BlockName();
 
     [GeneratedRegex(@"^encoder\.stages\.(\d+)\.layers\.(\d+)\.((?:downsample\.)?(?:conv\d?|norm\d?)\.(?:weight|bias))$")]
     private static partial Regex BitLayerName();
