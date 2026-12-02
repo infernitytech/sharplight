@@ -1218,9 +1218,12 @@ the converter does) and pass `Tiny_qwen_vl_image_prompt_matches_transformers` (e
 the real MiniCPM-V-4 (bf16, CPU) against the remote code in float32 on the same weights (`minicpmv_resampler_hf_reference.py`,
 `MiniCpmVResamplerTests.Hf_release_matches_the_remote_code`, references `hf-reference-moon-<size>.json` in the checkpoint folder, artifact
 `refs/minicpmv4-hf-reference-issue-172.tar.gz`): the assembled image block equals the processor's ids, and 48 greedy tokens are identical on 448×448
-and 896×448 without teacher forcing (smallest reference margins 0.03 / 0.16). The engine's own tokenization of the prompt text still differs from
-the fast tokenizer after special tokens (`<unk>\n` → `\n ▁Describe` instead of `▁ \n Describe`; the SentencePiece tokenizer from tokenizer.model
-splits at user-defined pieces, #774), so the test feeds the processor's text ids; with the engine's own ids the reply parts at step 3.
+and 896×448 without teacher forcing (smallest reference margins 0.03 / 0.16). Since #774 the test feeds the engine's own tokens of the rendered
+chat prompt (before, `<unk>\n` gave `\n ▁Describe` instead of the fast tokenizer's `▁ \n Describe` and the reply parted at step 3): the HF import
+keeps a user-defined piece of tokenizer.model user-defined (a split point) only when tokenizer.json lists it in `added_tokens`, otherwise it becomes a
+normal piece, as the fast tokenizer reaches it by BPE merges inside a segment (MiniCPM-V 4.0: 1005 of 1086, `\n`, `\t`, HTML tags; Gemma's are all
+added tokens). GGUF files keep llama.cpp's user-defined split points. `SentencePieceUserDefinedTests` (Import.HuggingFace.Tests) compares with
+`tokenizers` 0.22 on a synthetic model and on `~/models/hf/MiniCPM-V-4-tokenizer` (openbmb/MiniCPM-V-4's tokenizer and config files; skipped without).
 Real releases (#773, bf16 on the CPU against the remote code in float32, references `refs/minicpmv-hf-references-issue-773.tar.gz`): MiniCPM-V-4_5
 48 greedy tokens identical on 448×448 and 896×448 (the same texts as llama.cpp on the Q8_0 GGUF, the 896×448 one starting a thinking block);
 MiniCPM-Llama3-V-2_5 identical on 448×448, on 896×448 one near tie at step 6 (reference margin 0.07, engine deficit 0.003; teacher forced, every other
