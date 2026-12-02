@@ -6,6 +6,12 @@ Breaking changes per version (old → new, renamed packages, changed defaults) a
 
 ## 0.6 (in development)
 
+Mask2Former instance and panoptic segmentation (#723, docs/model-support.md section 14): `IUniversalSegmenter` (an `ISemanticSegmenter` and
+  `IObjectDetector`) with `SegmentInstancesAsync` (objects with masks, as transformers' `post_process_instance_segmentation`) and
+  `SegmentPanopticAsync` → `PanopticSegmentation` / `PanopticSegment` (`PanopticSegmentationOptions`, as `post_process_panoptic_segmentation`);
+  graph `segment_queries` (`WellKnown.SegmentQueriesGraph`, `MaskLogitsOutput`). Studio's Vision page: *Output* (classes / instances / panoptic)
+  for such models, and Detect mode draws instance masks.
+
 Model recommendation in Sharplight.Hosting (#662, docs/hosting.md "Recommending a model for a machine"): the UI-independent part of
   Studio's welcome flow and fit estimates is public in `Sharplight.Hosting.Recommendation` (`MachineDevice`, `MachineProfile.Describe` /
   `FreeDiskSpace`, `ModelRecommender` with `RecommendationPreferences` / `RecommendationRole` / `ModelCandidate` → `ModelRecommendation` /

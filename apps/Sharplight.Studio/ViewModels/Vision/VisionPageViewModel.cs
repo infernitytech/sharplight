@@ -34,6 +34,9 @@ internal sealed partial class VisionPageViewModel : InferencePageViewModel
     private const string OverlayName = "overlay.png";
     private const string UpscaledName = "upscaled.png";
     private const int EmbeddingPreviewValues = 12;
+    private const string SegmentOutputClasses = "classes";
+    private const string SegmentOutputInstances = "instances";
+    private const string SegmentOutputPanoptic = "panoptic";
 
     private static readonly string[] s_kinds =
     [
@@ -49,6 +52,7 @@ internal sealed partial class VisionPageViewModel : InferencePageViewModel
     private DepthMap? _depth;
     private byte[]? _storedAfter;
     private IReadOnlyList<SegmentMask> _masks = [];
+    private IReadOnlyList<SegmentMask?> _objectMasks = [];
     private int _version;
 
     /// <param name="services">The services.</param>
@@ -61,6 +65,8 @@ internal sealed partial class VisionPageViewModel : InferencePageViewModel
         {
             Panel.Parameters.First(parameter => parameter.Key == key).PropertyChanged += (_, _) => RefreshView();
         }
+
+        Panel.Parameters.First(parameter => parameter.Key == "segout").PropertyChanged += (_, _) => ApplyMode();
 
         ApplyMode();
     }
@@ -113,7 +119,7 @@ internal sealed partial class VisionPageViewModel : InferencePageViewModel
         VisionMode.Detect => "Object detection: boxes with labels and scores; the threshold moves after the run.",
         VisionMode.Depth => "Depth estimation: a depth map beside the image.",
         VisionMode.Segment => "Segmentation: run once (it starts from the middle of the image), then click the object (right click: not this) or draw a box around it; the mask follows.",
-        VisionMode.Semantic => "Semantic segmentation: every pixel gets a class, shown as a colored overlay with a legend; background-removal models cut the subject out (PNG with transparency).",
+        VisionMode.Semantic => "Semantic segmentation: every pixel gets a class, shown as a colored overlay with a legend; background-removal models cut the subject out (PNG with transparency). Mask2Former models also give object instances with masks or panoptic segments (Output).",
         VisionMode.Ocr => "Text recognition: the text the picture shows (a line of text works best).",
         VisionMode.Upscale => "Upscaling: the image enlarged by the model, with a slider to compare before and after; large images are cut into blended tiles.",
         _ => "Load an image model to choose what to do with a picture.",
@@ -158,7 +164,7 @@ internal sealed partial class VisionPageViewModel : InferencePageViewModel
     public bool HasResult => ResultMode.Length > 0;
 
     /// <summary>The result is a list of classes or objects.</summary>
-    public bool ShowRows => ResultMode is "classification" or "zero-shot" or "detection" or "segmentation" or "semantic";
+    public bool ShowRows => ResultMode is "classification" or "zero-shot" or "detection" or "segmentation" or "semantic" or "panoptic";
 
     /// <summary>The result has a depth map.</summary>
     public bool ShowDepth => ResultMode == "depth";
@@ -167,7 +173,7 @@ internal sealed partial class VisionPageViewModel : InferencePageViewModel
     public bool ShowEmbedding => ResultMode == "embedding";
 
     /// <summary>The result has an image to export (annotated boxes or the depth map).</summary>
-    public bool CanExportImage => ResultMode is "detection" or "depth" or "segmentation" or "semantic" or "upscale";
+    public bool CanExportImage => ResultMode is "detection" or "depth" or "segmentation" or "semantic" or "panoptic" or "upscale";
 
     /// <summary>The result is recognized text.</summary>
     public bool ShowText => ResultMode == "ocr";
@@ -232,8 +238,10 @@ internal sealed partial class VisionPageViewModel : InferencePageViewModel
         Panel.SetVisible("topk", Mode is VisionMode.Classify or VisionMode.Embed or VisionMode.None);
         Panel.SetVisible("template", Mode == VisionMode.Embed);
         Panel.SetVisible("normalize", Mode == VisionMode.Embed);
-        Panel.SetVisible("threshold", Mode == VisionMode.Detect);
-        Panel.SetVisible("maxdet", Mode == VisionMode.Detect);
+        bool instances = Mode == VisionMode.Semantic && Panel.GetChoice("segout") == SegmentOutputInstances;
+        Panel.SetVisible("threshold", Mode == VisionMode.Detect || instances);
+        Panel.SetVisible("maxdet", Mode == VisionMode.Detect || instances);
+        Panel.SetVisible("segout", Mode == VisionMode.Semantic);
         Panel.SetVisible("colormap", Mode == VisionMode.Depth);
         Panel.SetVisible("invert", Mode == VisionMode.Depth);
         Panel.SetVisible("segtool", Mode == VisionMode.Segment);
@@ -260,6 +268,7 @@ internal sealed partial class VisionPageViewModel : InferencePageViewModel
         _storedAfter = null;
         _depth = null;
         _masks = [];
+        _objectMasks = [];
         _points.Clear();
         _box = null;
         Rows.Clear();
@@ -307,9 +316,11 @@ internal sealed partial class VisionPageViewModel : InferencePageViewModel
         Dictionary<string, string> values, IReadOnlyList<string> candidates, double threshold, SegmentationPrompt? prompt, int maskChoice, RunContext context)
     {
         var watch = Stopwatch.StartNew();
+        string segmentOutput = values.GetValueOrDefault("segout", SegmentOutputClasses);
         var file = new VisionResultFile { Model = model.Id, Image = name, Width = image.Width, Height = image.Height };
         DepthMap? depth = null;
         IReadOnlyList<SegmentMask> masks = [];
+        IReadOnlyList<SegmentMask?> objectMasks = [];
         ImageInput? upscaled = null;
         byte[]? semanticPng = null;
         string? note = null;
@@ -372,9 +383,7 @@ internal sealed partial class VisionPageViewModel : InferencePageViewModel
                         ClassAgnosticNms = options.Detection.ClassAgnosticNms,
                     };
                     var result = await lease.Client.DetectAsync(image, floor, token).ConfigureAwait(false);
-                    file.Mode = "detection";
-                    file.Boxes = [.. result.Objects.Select(item => new VisionBoxRecord(item.ClassIndex, item.Label, item.Score, item.Box.X1, item.Box.Y1, item.Box.X2, item.Box.Y2))];
-                    file.Threshold = (float)threshold;
+                    objectMasks = SetDetection(file, result, threshold);
                     break;
                 }
 
@@ -406,6 +415,30 @@ internal sealed partial class VisionPageViewModel : InferencePageViewModel
                 case VisionMode.Semantic:
                 {
                     using var lease = await model.AcquireClientAsync<ISemanticSegmenter>(token).ConfigureAwait(false);
+                    if (segmentOutput != SegmentOutputClasses && lease.Client is not IUniversalSegmenter)
+                    {
+                        note = "This model labels pixels by class only; instances and panoptic segments need a Mask2Former model.";
+                    }
+                    else if (segmentOutput == SegmentOutputInstances && lease.Client is IUniversalSegmenter instanceSegmenter)
+                    {
+                        context.Report(null, "Finding instances");
+                        var floor = new ObjectDetectionOptions { ScoreThreshold = Math.Min(DetectionFloor, options.Detection.ScoreThreshold), MaxDetections = options.Detection.MaxDetections };
+                        var found = await instanceSegmenter.SegmentInstancesAsync(image, floor, token).ConfigureAwait(false);
+                        objectMasks = SetDetection(file, found, threshold);
+                        break;
+                    }
+                    else if (segmentOutput == SegmentOutputPanoptic && lease.Client is IUniversalSegmenter panopticSegmenter)
+                    {
+                        context.Report(null, "Finding segments");
+                        var panoptic = await panopticSegmenter.SegmentPanopticAsync(image, new PanopticSegmentationOptions(), token).ConfigureAwait(false);
+                        float pixels = Math.Max(1, panoptic.SegmentIds.Length);
+                        file.Mode = "panoptic";
+                        file.Segments = [.. panoptic.Segments.DistinctBy(segment => segment.Id)
+                            .Select(segment => new VisionSegmentRecord(segment.Id, segment.ClassIndex, segment.Label, segment.Score, segment.Area / pixels))];
+                        semanticPng = SemanticOverlay.RenderSegments(image, panoptic);
+                        break;
+                    }
+
                     context.Report(null, "Labelling pixels");
                     var result = await lease.Client.SegmentAsync(image, new SemanticSegmentationOptions(), token).ConfigureAwait(false);
                     file.Mode = "semantic";
@@ -471,7 +504,7 @@ internal sealed partial class VisionPageViewModel : InferencePageViewModel
             preview = Describe(file, metadata);
             if (file.Mode == "detection")
             {
-                files[AnnotatedName] = ImageFiles.ToPng(Annotate(image, file.Boxes!, (float)threshold));
+                files[AnnotatedName] = ImageFiles.ToPng(Annotate(image, file.Boxes!, (float)threshold, objectMasks));
                 fileNames.Add(AnnotatedName);
             }
             else if (file.Mode == "depth")
@@ -484,7 +517,7 @@ internal sealed partial class VisionPageViewModel : InferencePageViewModel
                 files[OverlayName] = ImageFiles.ToPng(SegmentationOverlay.Render(image, masks.Count > 0 ? masks[ChosenMask(masks, maskChoice)] : null, prompt!.Points, prompt.Box));
                 fileNames.Add(OverlayName);
             }
-            else if (file.Mode == "semantic")
+            else if (file.Mode is "semantic" or "panoptic")
             {
                 files[OverlayName] = semanticPng!;
                 fileNames.Add(OverlayName);
@@ -501,11 +534,13 @@ internal sealed partial class VisionPageViewModel : InferencePageViewModel
             var shownDepth = depth;
             var shownPng = png;
             var shownMasks = masks;
+            var shownObjectMasks = objectMasks;
             byte[]? shownAfter = file.Mode == "upscale" ? files[UpscaledName] : null;
             Services.Dispatcher.Post(() =>
             {
                 Notice = note ?? "";
                 _masks = shownMasks;
+                _objectMasks = shownObjectMasks;
                 Show(shownFile, image, shownPng, shownDepth, semanticPng, null, string.Join(" · ", metadata.Select(pair => $"{pair.Key}: {pair.Value}")), shownAfter);
             });
         }
@@ -570,6 +605,9 @@ internal sealed partial class VisionPageViewModel : InferencePageViewModel
             case "semantic":
                 metadata["classes"] = file.Labels!.Count.ToString(CultureInfo.InvariantCulture);
                 return file.Matte == true ? "Background removed (alpha matte)" : file.Labels!.Count == 0 ? "No pixels labelled" : string.Join(", ", file.Labels!.Take(4).Select(label => $"{label.Label} {VisionRowViewModel.Percent(label.Score)}"));
+            case "panoptic":
+                metadata["segments"] = file.Segments!.Count.ToString(CultureInfo.InvariantCulture);
+                return file.Segments!.Count == 0 ? "No segments" : $"{file.Segments!.Count} segment(s): " + string.Join(", ", file.Segments!.OrderByDescending(segment => segment.Area).Select(segment => segment.Label).Distinct().Take(6));
             case "segmentation":
                 var best = file.Masks!.MaxBy(mask => mask.Score);
                 metadata["masks"] = file.Masks!.Count.ToString(CultureInfo.InvariantCulture);
@@ -587,15 +625,37 @@ internal sealed partial class VisionPageViewModel : InferencePageViewModel
     }
 
     /// <summary>Draws the boxes at or above the threshold on a copy of the image.</summary>
-    private static ImageInput Annotate(ImageInput image, IEnumerable<VisionBoxRecord> boxes, float threshold)
+    /// <param name="image">The image.</param>
+    /// <param name="boxes">The objects.</param>
+    /// <param name="threshold">Objects below this score are not drawn.</param>
+    /// <param name="masks">The objects' masks by the index in <paramref name="boxes"/> (instance segmentation), drawn under the boxes; empty for none.</param>
+    private static ImageInput Annotate(ImageInput image, IReadOnlyList<VisionBoxRecord> boxes, float threshold, IReadOnlyList<SegmentMask?> masks)
     {
         var annotator = new ImageAnnotator(image);
+        for (int i = 0; i < boxes.Count && i < masks.Count; i++)
+        {
+            if (boxes[i].Score >= threshold && masks[i] is { } mask)
+            {
+                annotator.FillMask(mask, boxes[i].ClassIndex);
+            }
+        }
+
         foreach (var box in boxes.Where(box => box.Score >= threshold))
         {
             annotator.DrawBox(new BoundingBox(box.X1, box.Y1, box.X2, box.Y2), box.ClassIndex, $"{box.Label} {VisionRowViewModel.Percent(box.Score)}");
         }
 
         return annotator.ToImage();
+    }
+
+    /// <summary>Stores a detection (or instance segmentation) in the result file; returns the objects' masks by index (all <see langword="null"/> for box detectors).</summary>
+    private static IReadOnlyList<SegmentMask?> SetDetection(VisionResultFile file, ObjectDetection result, double threshold)
+    {
+        file.Mode = "detection";
+        file.Boxes = [.. result.Objects.Select(item => new VisionBoxRecord(item.ClassIndex, item.Label, item.Score, item.Box.X1, item.Box.Y1, item.Box.X2, item.Box.Y2))];
+        file.Threshold = (float)threshold;
+        file.Masked = result.Objects.Any(item => item.Mask is not null) ? true : null;
+        return file.Masked == true ? [.. result.Objects.Select(item => item.Mask)] : [];
     }
 
     /// <inheritdoc/>
@@ -624,12 +684,13 @@ internal sealed partial class VisionPageViewModel : InferencePageViewModel
             }
         }
 
-        string mainName = file.Mode is "segmentation" or "semantic" ? OverlayName : AnnotatedName;
+        string mainName = file.Mode is "segmentation" or "semantic" or "panoptic" ? OverlayName : AnnotatedName;
         byte[]? stored = record.Files.Contains(mainName) && File.Exists(Archive.PathOf(record, mainName)) ? File.ReadAllBytes(Archive.PathOf(record, mainName)) : null;
         byte[]? storedAfter = record.Files.Contains(UpscaledName) && File.Exists(Archive.PathOf(record, UpscaledName)) ? File.ReadAllBytes(Archive.PathOf(record, UpscaledName)) : null;
         byte[]? storedDepth = record.Files.Contains(DepthName) && File.Exists(Archive.PathOf(record, DepthName)) ? File.ReadAllBytes(Archive.PathOf(record, DepthName)) : null;
         Notice = "";
         _masks = [];
+        _objectMasks = [];
         Show(file, image, null, null, stored, storedDepth, string.Join(" · ", record.Metadata.Select(pair => $"{pair.Key}: {pair.Value}")), storedAfter);
         if (image is not null)
         {
@@ -686,6 +747,7 @@ internal sealed partial class VisionPageViewModel : InferencePageViewModel
         var storedAfter = _storedAfter;
         var imagePng = _shownPng;
         var masks = _masks;
+        var objectMasks = _objectMasks;
         var points = _points.ToList();
         var box = _box;
         int maskChoice = MaskChoice();
@@ -707,7 +769,8 @@ internal sealed partial class VisionPageViewModel : InferencePageViewModel
                         hint = "No objects above the threshold; lower it to see more.";
                     }
 
-                    main = image is not null ? ImageFiles.ToPng(Annotate(image, kept, 0)) : storedMain;
+                    // A restored instance segmentation has no masks in memory: its stored image (drawn at the run's threshold) shows them.
+                    main = image is not null && (file.Masked != true || objectMasks.Count > 0) ? ImageFiles.ToPng(Annotate(image, file.Boxes!, threshold, objectMasks)) : storedMain ?? (image is not null ? ImageFiles.ToPng(Annotate(image, file.Boxes!, threshold, [])) : null);
                     break;
                 case "depth":
                     main = image is not null ? imagePng ??= ImageFiles.ToPng(image) : null;
@@ -723,6 +786,11 @@ internal sealed partial class VisionPageViewModel : InferencePageViewModel
                 case "semantic":
                     rows = [.. file.Labels!.Select(label => new VisionRowViewModel(label.Label, label.Score, "", -1, file.Matte == true ? null : SemanticOverlay.ColorOf(label.Index)))];
                     hint = file.Matte == true ? "The subject is cut out; export the PNG for the transparent image." : "Share of the image per class.";
+                    main = storedMain;
+                    break;
+                case "panoptic":
+                    rows = [.. file.Segments!.Select(segment => new VisionRowViewModel(segment.Label, segment.Area, $"segment {segment.Id}, score {VisionRowViewModel.Percent(segment.Score)}", -1, SemanticOverlay.ColorOf(segment.Id)))];
+                    hint = rows.Count == 0 ? "The model found no segment." : "Share of the image per segment.";
                     main = storedMain;
                     break;
                 case "upscale":
@@ -776,7 +844,7 @@ internal sealed partial class VisionPageViewModel : InferencePageViewModel
         return new VisionResultFile
         {
             Mode = file.Mode, Model = file.Model, Image = file.Image, Width = file.Width, Height = file.Height,
-            Boxes = [.. file.Boxes!.Where(box => box.Score >= threshold)], Threshold = threshold,
+            Boxes = [.. file.Boxes!.Where(box => box.Score >= threshold)], Threshold = threshold, Masked = file.Masked,
         };
     }
 
@@ -835,6 +903,8 @@ internal sealed partial class VisionPageViewModel : InferencePageViewModel
                 [new(SegmentTool.Point, "Points"), new(SegmentTool.Box, "Box")], SegmentTool.Point),
             new ChoiceParameterViewModel("mask", "Mask shown", "Which candidate mask the overlay shows: the one with the best predicted IoU, or a numbered one.",
                 [new("best", "Best"), new("1", "Mask 1"), new("2", "Mask 2"), new("3", "Mask 3")], "best"),
+            new ChoiceParameterViewModel("segout", "Output", "Mask2Former models: classes per pixel, object instances with masks, or panoptic segments (every object and region on its own); other models give classes only.",
+                [new(SegmentOutputClasses, "Classes"), new(SegmentOutputInstances, "Instances"), new(SegmentOutputPanoptic, "Panoptic")], SegmentOutputClasses),
             new NumberParameterViewModel("maxtokens", "Most tokens", "The longest text the recognizer writes, in tokens.", 8, 512, 8, 128),
             new NumberParameterViewModel("tile", "Tile size", "Large images are cut into tiles of this many input pixels (0: the whole image at once, which needs the most memory).", 0, 1024, 32, 192),
             new NumberParameterViewModel("tilepad", "Tile padding", "Context in pixels that neighbouring tiles share; the overlap is blended, so more padding hides seams better.", 0, 64, 4, 16),
