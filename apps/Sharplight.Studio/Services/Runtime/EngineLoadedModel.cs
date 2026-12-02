@@ -3,13 +3,16 @@ using Sharplight.Llm.Serving;
 using Sharplight.Llm.Serving.Hosting;
 using Sharplight.Studio.Models;
 using Sharplight.Studio.Services.Threading;
+using Sharplight.Tasks;
+using Sharplight.Vision;
 
 namespace Sharplight.Studio.Services.Runtime;
 
 /// <summary>
 /// A model registered by <see cref="EngineModelRuntime"/> on its <see cref="ModelHost"/>. Each request takes a lease (loading the
 /// model when it sleeps). Every conversation runs through the model's batching engine: images too, for a model loaded with its vision
-/// encoder (they are batched with text requests and share the prefix cache).
+/// encoder (they are batched with text requests and share the prefix cache). A decoder-only OCR model (<see cref="ModelCapabilities.TextRecognition"/>)
+/// also hands out an <see cref="ITextRecognizer"/> (<see cref="AcquireClientAsync{TClient}"/>) whose requests go through that engine too.
 /// </summary>
 internal sealed class EngineLoadedModel : IEngineModel
 {
@@ -110,6 +113,44 @@ internal sealed class EngineLoadedModel : IEngineModel
         return StreamAsync(input, cancellationToken);
     }
 
+    /// <summary>The recognition tasks of a decoder-only OCR model, the default first (known once it loaded); else empty.</summary>
+    public IReadOnlyList<string> RecognitionTasks { get; private set; } = [];
+
+    /// <summary>
+    /// Leases an <see cref="ITextRecognizer"/> over the chat instance of a decoder-only OCR model (GLM-OCR, GOT-OCR 2.0), loading it first when it sleeps:
+    /// each recognition is a greedy chat request with the image and the task's prompt on the model's batching engine (<see cref="EngineChatTextRecognizer"/>),
+    /// so it needs no session or vision encoder beside the engine's.
+    /// </summary>
+    /// <exception cref="NotSupportedException">Any other client type, or a model without recognition tasks or vision tower.</exception>
+    public async Task<TaskClientLease<TClient>> AcquireClientAsync<TClient>(CancellationToken cancellationToken)
+        where TClient : class, ITaskClient
+    {
+        if (typeof(TClient) != typeof(ITextRecognizer) || _countTokens is not null && !Capabilities.HasFlag(ModelCapabilities.TextRecognition))
+        {
+            throw new NotSupportedException($"{Id} (a chat model) has no {typeof(TClient).Name}.");
+        }
+
+        var lease = await _host.AcquireAsync(Id, ModelKind.Chat, cancellationToken).ConfigureAwait(false);
+        try
+        {
+            var instance = lease.As<ChatModelInstance>();
+            var definition = instance.Model?.Definition;
+            var tasks = definition is null ? [] : Runtime.RecognitionTasks.Read(definition.SourceMetadata);
+            if (definition is null || tasks.Count == 0 || !instance.Service.SupportsImages)
+            {
+                throw new NotSupportedException($"{Id} does not read text from images: it lists no recognition tasks or has no vision tower the engine can run.");
+            }
+
+            ITextRecognizer recognizer = new EngineChatTextRecognizer(instance.Service, tasks, TaskClientMetadata.For(definition));
+            return new TaskClientLease<TClient>((TClient)recognizer, lease);
+        }
+        catch
+        {
+            lease.Dispose();
+            throw;
+        }
+    }
+
     /// <inheritdoc/>
     public int CountTokens(string text) => _countTokens?.Invoke(text) ?? (text.Length + CharactersPerToken - 1) / CharactersPerToken;
 
@@ -170,6 +211,18 @@ internal sealed class EngineLoadedModel : IEngineModel
         if (instance.Model is { HasDraftHead: true })
         {
             capabilities |= ModelCapabilities.DraftHead;
+        }
+
+        var tasks = instance.Model is { } model ? Runtime.RecognitionTasks.Read(model.Definition.SourceMetadata) : [];
+        if (instance.Service.SupportsImages && instance.Model is { } recognizer
+            && Runtime.RecognitionTasks.Recognizes(recognizer.Definition.Graphs.Keys.ToHashSet(StringComparer.Ordinal), recognizer.Definition.SourceMetadata))
+        {
+            capabilities |= ModelCapabilities.TextRecognition;
+            RecognitionTasks = [.. tasks.Select(task => task.Key)];
+        }
+        else
+        {
+            RecognitionTasks = [];
         }
 
         Capabilities = capabilities;
