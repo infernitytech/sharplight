@@ -588,10 +588,10 @@ public sealed partial class GraphLowerer
     private (int Config, bool StreamK) NativeF16Config(long rows, long n, bool dual, Func<int, bool>? allowed = null, long streamKSteps = 0)
     {
         long Tiles(int c) => Grid.Div(rows, s_nativeF16TileRows[c]) * Grid.Div(n, dual ? s_nativeF16TileColumns[c] / 2 : s_nativeF16TileColumns[c]);
-        double SharedSteps(int c) => TileWalkSteps(Tiles(c), Grid.Div(rows, s_nativeF16TileRows[c]), streamKSteps, true, s_f16StreamKCost);
+        double SharedSteps(int c) => TileWalkSteps(Tiles(c), Grid.Div(rows, s_nativeF16TileRows[c]), streamKSteps, true, s_f16StreamKCost, NativeF16FewerStreamKBlocks);
         if (DiagnosticSwitches.NativeF16Config is { } forced && s_nativeF16Configs.Contains(forced) && (allowed is null || allowed(forced)))
         {
-            return (forced, streamKSteps > 0 && UseStreamK(Tiles(forced), Grid.Div(rows, s_nativeF16TileRows[forced]), streamKSteps, s_f16StreamKCost));
+            return (forced, streamKSteps > 0 && UseStreamK(Tiles(forced), Grid.Div(rows, s_nativeF16TileRows[forced]), streamKSteps, s_f16StreamKCost, NativeF16FewerStreamKBlocks));
         }
 
         int sms = Math.Max(1, _opt.ComputeUnits);
@@ -705,11 +705,18 @@ public sealed partial class GraphLowerer
 
             // Stream-K: StreamKBlocks blocks (at most one per SM) walk their shares (a 1-D grid).
             // Tensor copies: persistent blocks (at most one per SM, a 1-D grid) walk the tiles.
-            return new KernelVariant(Serves, kernel, b => streamK is true ? new Grid((uint)StreamKBlocks(Grid.Div(rows(b), s_nativeF16TileRows[c])))
+            return new KernelVariant(Serves, kernel, b => streamK is true ? new Grid((uint)StreamKBlocks(Grid.Div(rows(b), s_nativeF16TileRows[c]) * Grid.Div(n, columns),
+                    Grid.Div(rows(b), s_nativeF16TileRows[c]), streamKSteps, NativeF16FewerStreamKBlocks))
                 : maps is null ? new Grid(Grid.Div(rows(b), s_nativeF16TileRows[c]), Grid.Div(n, columns))
                 : new Grid((uint)Math.Min(Math.Max(1L, _opt.ComputeUnits), (long)Grid.Div(rows(b), s_nativeF16TileRows[c]) * Grid.Div(n, columns))));
         })];
     }
+
+    /// <summary>
+    /// True when the f16 GEMM's stream-K launches may run on fewer blocks than SMs (<see cref="StreamKBlocks(long, long, long, bool)"/>);
+    /// <c>SHARPLIGHT_STREAM_K_FEWER=0</c> keeps them on the SMs' blocks only (as before #559).
+    /// </summary>
+    private static bool NativeF16FewerStreamKBlocks => DiagnosticSwitches.StreamKFewerBlocks;
 
     /// <summary>Full barriers of the f16 GEMM's tensor-copy form (one per stage, at most three) after its stages.</summary>
     private const int NativeF16BarrierBytes = 64;

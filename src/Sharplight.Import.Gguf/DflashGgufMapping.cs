@@ -220,8 +220,8 @@ internal sealed class DflashGgufMapping : IGgufArchitectureMapping
         if (IsHyperConnected(g))
         {
             AddHyperConnected(md, a, g, layers);
-            // llama.cpp load_hparams_dsv4: V4.1 widens the window by one (block-uniform mask of the anchor), V4 keeps n_swa (per-row windows
-            // there; here every block row sees the anchor's window, see DflashDraftHead).
+            // llama.cpp load_hparams_dsv4: V4.1 widens the window by one (block-uniform mask of the anchor), V4 keeps n_swa (standard per-row
+            // windows: DflashDraftHead.RowWindow).
             if (g.Bool("hyper_connection.single_pass", false))
             {
                 window += 1;

@@ -4,20 +4,6 @@ using Sharplight.Tensors;
 
 namespace Sharplight.Architectures;
 
-/// <summary>The hyper-parameters of Moshi's depformer (<c>moshi.depformer.*</c>).</summary>
-/// <param name="Steps">The codebooks it predicts per frame, one weight set per step.</param>
-/// <param name="Hidden">Its width.</param>
-/// <param name="Layers">Its layers.</param>
-/// <param name="Heads">Attention heads.</param>
-/// <param name="Eps">The RMS norm epsilon.</param>
-/// <param name="TemporalHidden">The width of the temporal transformer's output (the input of every step).</param>
-/// <param name="Card">The codebook size (the logits of a step).</param>
-internal sealed record MoshiDepformerParameters(int Steps, int Hidden, int Layers, int Heads, float Eps, int TemporalHidden, int Card)
-{
-    /// <summary>The width of a head.</summary>
-    public int HeadDim => Hidden / Heads;
-}
-
 /// <summary>
 /// Emits one step of Moshi's depformer as a graph: the step's projection of the temporal transformer's output (<see cref="HiddenInput"/>) plus the embedding of the previous
 /// token of the frame (<see cref="TokenInput"/>: the text token at step 0, the codebook <c>k - 1</c> code at step <c>k</c>), then the layers with the step's weights (no positional

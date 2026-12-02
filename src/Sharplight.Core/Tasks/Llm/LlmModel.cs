@@ -805,7 +805,8 @@ public sealed class LlmModel : IDisposable
         var rewriter = new Graph.Optimization.GraphRewriter(graph);
         foreach (var n in graph.Nodes)
         {
-            if (n.Op.Name == "CachedAttention" && !n.Attributes.Get("causal", true) && n.Attributes.Get("window", 0L) is var window && window > 0
+            if (n.Op.Name == "CachedAttention" && !n.Attributes.Get("causal", true) && !n.Attributes.Get(Graph.StandardOps.RowWindowAttribute, false)
+                && n.Attributes.Get("window", 0L) is var window && window > 0
                 && !rewriter.TryRewrite(n, n.Op, n.Attributes.With("window", Math.Max(1L, window - rows)), n.Inputs))
             {
                 throw new InvalidOperationException($"The window of '{n.Outputs[0].Name}' could not be shortened for {rows} fewer block rows.");

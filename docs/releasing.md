@@ -86,6 +86,8 @@ GitHub Packages NuGet feed of the repository owner, with the Nerdbank.GitVersion
 same commit, then pushes with the workflow's `GITHUB_TOKEN` (`packages: write`, `--skip-duplicate`). Forks, pull requests and other
 branches never publish; a CI run cancelled by a newer push publishes nothing (the newer push publishes its own build). nuget.org
 behaviour is unchanged: only `release/**` pushes go there.
+`ci.yml` and `packages.yml` each run one main commit at a time with one pending run that newer pushes replace (#750, #812), so
+intermediate commits get neither; a commit publishes when both workflows picked it up and its CI run is green.
 
 Feed URL: `https://nuget.pkg.github.com/infernitytech/index.json`. GitHub Packages requires authentication for every restore, also
 for packages of a public repository.

@@ -58,6 +58,10 @@ DSpark drafters with DeepSeek-V4 / V4.1 backbones (#813, docs/model-support.md `
   with a shared expert and clamped SwiGLU, the plain Markov head and the confidence head. Block drafters with DSpark's block-uniform window
   now keep the anchor's window when they draft fewer rows than the trained block (`WellKnown.DraftBlockWindowRows`).
 
+Per-row sliding windows for DSpark's DeepSeek-V4 drafter (#888): bidirectional `CachedAttention` takes `row_window` (the window counts back
+  from each row's own position, later rows of its run stay visible: llama.cpp's standard sliding-window mask of a non-causal batch) on the CPU,
+  CUDA, Vulkan and Metal; V4 drafters use it instead of the anchor's block-uniform window, which V4.1 keeps.
+
 Metal free memory without opening the GPU (#684): `MetalProvider.QueryMemory` reports the GPU's working set less this process's allocations,
   bounded by the Mac's free memory (`vm_stat`'s free + inactive + purgeable pages). So hosting's fit planning (`FitMemoryMode.Available`) and the
   C API's device list (`free_memory_is_exact`) see what other applications leave free instead of the installed memory.

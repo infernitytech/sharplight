@@ -238,7 +238,7 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   `make_visual_retrieval_reference.py` (fedora-blackwell venv `~/venvs/colpali`, models `~/models/hf/{colpali-v1.3-hf,colqwen2-v1.0-hf}`; a full ColPali
   reference run takes about a minute). transformers' ColQwen2 numbers image rows consecutively without `position_ids`; we use M-RoPE as trained.
   ColQwen2.5 (#529): `colqwen2.5-v0.2-hf` = Sahil-Kabir/colqwen2.5-v0.2-hf, bit-identical to `Fixtures/merge_colqwen_adapter.py` on vidore's base + LoRA
-  (68a2a82ba96a: `~/venvs/colpali`, models in `~/models/hf`); one row of its page 0 hinges on the resampler (transformers itself: 0.49), so the test allows it.
+  (68a2a82ba96a: `~/venvs/colpali`, models in `~/models/hf`; fedora-blackwell has the merged folder too, Vulkan rows #562); one row of its page 0 hinges on the resampler (transformers itself: 0.49), so the test allows it.
   ColModernVBERT (#560): `ColModernVBertHfMapping` (release folder `colmodernvbert-merged` and, via `Fixtures/convert_colmodernvbert.py`, `colmodernvbert-hf`,
   which has the references; fedora-ws, venv `~/venvs/vlprep`). ModernBERT's embedding norm also applies to the image rows (`decoder.embedding_norm.media`).
   ColQwen3 (#561): TomoroAI's remote-code `colqwen3` (`tomoro-colqwen3-embed-4b` on 68a2a82ba96a) maps through `VisualRetrievalHfMapping` as `qwen3_vl`;
@@ -319,8 +319,12 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   #813: DSpark's DeepSeek-V4 / V4.1 backbone (`hyper_connection.count`; `DflashDraftHead.HyperConnectionStages`: `StreamHyperConnections`,
   `CompressedKvAttention` at ratio 0 with `causal: false` and one K = V cache row per position, `MoeBlock` with clamped SwiGLU; V4.1 =
   `hyper_connections.lagged_collapse`). DSpark windows count from the block's last row and are widened for full blocks; a speculator with
-  shorter blocks trims them (`WellKnown.DraftBlockWindowRows`, `LlmModel.ShortenBlockWindows`). V4's per-row windows are approximated by the
-  anchor's (#888). Tiny cases `DSPARK_VARIANT=dsv4|dsv41`, artifact `models/tiny-dspark-dsv4-issue-813.tar.gz`; their references report a
+  shorter blocks trims them (`WellKnown.DraftBlockWindowRows`, `LlmModel.ShortenBlockWindows`). V4 (`graph_dsv4`) uses llama.cpp's per-row
+  mask instead (#888): CachedAttention `row_window` (`StandardOps.RowWindowAttribute`, `DflashDraftHead.RowWindow`): a row's window counts
+  from its own position (runs table: first position + row − first row), later rows of its run stay visible; CPU `AttentionOp`, attention.slang
+  `ROW_WINDOW` in `main` / `decode` / `decode_combine` / `fa_mqa` (the native CUDA decode kernel and flash kernels don't take it; split plans
+  get no `SingleRange`); `RowWindowAttentionTests` (Vulkan.Tests). Both tiny drafters' windows (10) are shorter than the test contexts (11-37).
+  Tiny cases `DSPARK_VARIANT=dsv4|dsv41`, artifact `models/tiny-dspark-dsv4-issue-888.tar.gz` (#813's had window 64 on dsv4); their references report a
   quarter of the smallest expert-routing margin as the gap: f32 engines flip routing near-ties (margins ~0.01) that the float64 reference keeps.
   #814: the same drafter in Mistral's native form (`params.json` + `consolidated*.safetensors`, `MistralDsparkHfMapping`; the importer takes the
   `params.json` file or a folder without `config.json`); `tools/mk_tiny_dspark_mistral_format.py` writes it from the mistral4 GGUF and converts it with
@@ -365,6 +369,11 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   prefill kernel with the per-row key limit where the plain pass would run flash, else the per-(head, query) kernel; #106, `LookaheadAttentionTests`);
   every caller of a graph with that input must bind `A`. `bidirectional_sliding` (Gemma 4 12B / 26B-A4B / 31B, set per file by the gemma4v
   mapping from the projection width; #104) gives the lookahead to the sliding-window layers only, the full layers stay causal.
+  `gemma4uv` (#867, Google's QAT GGUF mmproj) has no blocks: `PatchScale` 3 (48-pixel patches), `vision.patch_input_norm` on the raw patch rows;
+  reference `tests/Sharplight.Vision.Tests/tools/gemma4uv_reference.py`, real-file test `Gemma4UnifiedVisionTests` (files in `~/models/gguf/gemma-4-12b-it-qat-q4_0` on 68a2a82ba96a and fedora-blackwell).
+  Its greedy text has sub-0.2 near ties (#894: step 10 "The" / "a" is -0.0016 on AVX-512 VNNI, +0.062 on the `avx512` tier, 0.12 on AVX2, 0.19 with f32
+  activations; #897: bit-identical across processes, the "+0.06 in some runs" were `SHARPLIGHT_CPU_ISA=avx512`, which drops VNNI), so it checks
+  libmtmd's ids teacher-forced (deficit ≤ 0.3) and the free-running text only up to a divergence at such a tie.
   PaliGemma (`paligemma` HF import, #105): `image_attention` `prefix` puts the images first and makes the whole prompt one block through an
   explicit per-row lookahead (`MultimodalPrompt.Lookahead` → `SequenceInput.Lookahead` / `GenerationRequest.PromptLookahead`; the block's tokens
   and media key its cached KV blocks). transformers' sdpa path attends over the whole prompt when `token_type_ids` are missing — take causal
@@ -583,7 +592,9 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   (built by `native/ffmpeg/build.sh`; rebuild and re-upload when the FFmpeg pins in third_party/sources.json change).
   To build it yourself (~10 min): `ZIG=$(native/sharplight_audio/install-zig.sh ~/.local/share/sharplight/zig | tail -1)
   native/ffmpeg/build.sh linux-x64 --jobs 16` (needs cmake, ninja, a host cc (for nasm), pkg-config, python3-venv).
-- CPU tiers: `SHARPLIGHT_CPU_ISA=scalar|v128|avx2|avx512|...` caps the kernels' tier (`CpuIsa`); on these Zen hosts v128
+- CPU tiers: `SHARPLIGHT_CPU_ISA=scalar|v128|avx2|avx512|...` caps the kernels' tier (`CpuIsa`; `avx512` is AVX-512 *without* VNNI, the Zen 4 / 5
+  default is `avx512vnni`, and the tiers' int-dot products round differently: check the CPU device's `isa` / `isa_detected` capabilities, the CLI's
+  "capped by" note or `--trace`'s `devices` before calling a logit difference nondeterministic, #897); on these Zen hosts v128
   still has FMA3 and VEX encoding. To emulate a real pre-AVX x86 (unfused mul + add), run with `DOTNET_EnableAVX=0`.
   Run Sharplight.Cpu.Tests under `v128` and `scalar` too when changing CPU kernels.
   `IFloatLanes.Max` is the IEEE form (`Vector256.Max`: NaN / signed-zero handling, several instructions); hot max loops use
@@ -739,10 +750,10 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   array between K steps (as fast as a held cooperative tensor). Sources naming MetalPerformancePrimitives compile at language 4.0. Pass
   groupshared arrays to such helpers as parameters (`&(*($0))[0]`), never by name. `SHARPLIGHT_GEMM_TM=0` / `SHARPLIGHT_MTL_TENSOR_OPS=0|1`.
   The M6 reports `MTLGPUFamilyApple11`.
-  `gemm_sg`'s simdgroup form (#788, benchmarks §307; what M1-M4 run, `SHARPLIGHT_GEMM_TM=0` on the M6): 128 x 32 tiles (64 x 64 where they pad
+  `gemm_sg`'s simdgroup form (#788, benchmarks §310; what M1-M4 run, `SHARPLIGHT_GEMM_TM=0` on the M6): 128 x 32 tiles (64 x 64 where they pad
   fewer rows, `SmallMatrixTileFor`), contiguous 8x8 staging, double-buffered; tile / layout / buffering only reorder work, never sums, so outputs
   stay bit-identical across them. Kernel experiments: `SHARPLIGHT_GEMM_SG_MACROS` (e.g. `SG_TBM=64,SG_TBN=128,SG_LAYOUT=0,SG_DB=0` = the old form) and
-  `bench/results/s307/gemm.sh` (`GemmThroughputTests`, explicit). Run benchmarks with `-parallel none` (the bench filters stderr: a pipeline
+  `bench/results/s310/gemm.sh` (`GemmThroughputTests`, explicit). Run benchmarks with `-parallel none` (the bench filters stderr: a pipeline
   that fails to build falls back to the SIMT kernels with an `[mtl] fallback` line, seen as other checksums at ~2.9 TFLOPS).
   Rust (#695): rustup's stable toolchain is in `~/.cargo` on the Mac mini (`source ~/.cargo/env`; `samples/c-api/rust`). The osx-arm64 C API
   package (`packaging/c-api/package.sh`) and `tools/c-api-check/run.sh` pass there as written (docs/c-api.md "Distribution", macOS).
@@ -765,6 +776,10 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   -8 % in the prototype), bit-identical to `cp.async` per tile configuration. The tile choice uses its own speeds (`s_nativeF16TmaSpeed`, fitted on the RTX
   PRO 6000, checked on the 82-SM RTX PRO 4500: 1 % off the best there, §270.6). Sweep with three passes (one 0.3 s pass is too noisy at small launches). bf16 prefill is power-cap-limited on the RTX PRO 6000 (300 W, GEMMs at 1.5-1.6 GHz): judge GEMM kernels by sustained ms and energy per launch
   (`bench/s500_gemm`), not one-shot times.
+  Its stream-K launches may run on fewer blocks than SMs (#559, §309: about √(K / 64) blocks per tile where the SMs' blocks would get < 8 K steps;
+  fixup estimated as 2 + blocks per tile steps; `SHARPLIGHT_STREAM_K_FEWER=0` off). Such a split can sum in gemm_cm2's split-K order, so "native vs
+  generated outputs differ" is no proof the native GEMM ran: check the CUDA segment's profile labels (`CudaCodeTests.NativeF16GemmMatchesTheCpu`).
+  Per-shape A/B: `BenchTests.MatMulPrefill` with `SHARPLIGHT_TEST_PROVIDER=cuda SHARPLIGHT_BENCH_SHAPES=K,N;...` (`bench/results/s559/sweep.sh`).
 - CUDA C++ kernels (`.cu`): no `#if` between `extern "C"` and the entry's `{`, and no mention (comments included) of the dependent-launch wait
   instruction unless the kernel issues it: `NvrtcTranslator.WaitForPrevious` inserts the wait textually and a kernel without it races the previous
   launch (#500; intermittent, so repeat new CUDA tests ~10 times).
@@ -975,11 +990,11 @@ prerelease NuGet feed, the verified catalog and the model feed); `release/vX.Y` 
   word + `movmatrix`; #164, §204; faster for every form and plan on Blackwell too, §240). Keep such choices compile-time: a run-time alignment branch per fragment made the kernel slower. Time it
   with `BenchTests.ChunkedDeltaRule` (both providers).
   `delta_chunk_state` skips the Tb / P tiles above the diagonal, so prep kernels must keep both lower triangular in 16-row tiles; the SSD
-  prep shares C Bᵀ across `SSD_HPW` heads (per-batch variants; at least 3/4 of the compute units in workgroups). State plan (#422, §229): 16 columns
+  prep shares C Bᵀ across `SSD_HPW` heads (per-batch variants; at least 3/5 of the compute units in workgroups, #556 §308). State plan (#422, §229): 16 columns
   × 8 subgroups while heads × blocks × runs ≤ `ComputeUnits`, else 32 × 8 (`DeltaChunkFitColumns`, per-batch variants); beyond that 32 × 4, and on
   CUDA SSD 64 × 8 below 3072 rows (`DeltaChunkLongRows`, §205; 64 columns exceed Vulkan's 48 KB of shared memory). CUDA splits the state
   into f16 planes from the accumulators' registers (`REG_SPLIT`, mma element layout of `cuda_mma.slang`; Vulkan with `MatrixMmaLayout`, verified by
-  the kernel, for two parts from 32 columns: at 16 it is slower) and
+  the kernel, for two parts from 32 columns: at 16 it is slower on the RTX 4090; from 16 with `narrow_state_register_split`, Blackwell, #556 §308) and
   double-buffers G / dt, so it has no barrier after step 7: anything new that step 1 or the chunk start writes to shared memory must not
   be read by step 7. `ChunkedKernelCodeTests` compiles every chunked form to SPIR-V without a device; `SHARPLIGHT_DELTA_CHUNK_MACROS=NAME=v,...`
   passes experiment macros to the three kernels.

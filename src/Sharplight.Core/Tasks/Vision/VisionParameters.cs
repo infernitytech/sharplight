@@ -154,8 +154,9 @@ namespace Sharplight.Vision;
 /// <c>attention.layer_scale</c> and <c>mlp.layer_scale</c> [hidden] (per-channel factors of the attention and MLP outputs before their residuals; InternViT),
 /// <c>attention.qkv</c> (fused [3·hidden, hidden], rows ordered q | k | v, each head-major) or separate <c>attention.q</c>, <c>attention.k</c>,
 /// <c>attention.v</c>, then <c>attention.o</c>, <c>mlp.up</c>, <c>mlp.down</c> and optionally <c>mlp.gate</c> (gated MLP: act(gate)·up); norms
-/// without <c>.bias</c> when <c>norm.type</c> is <c>rms</c>; the patch embedding's bias is optional; optionally <c>vision.patch_norm</c> (a norm of the patch embeddings, before the position embedding is added),
-/// <c>vision.pre_norm</c> (a norm of every trunk input row, position embedding and class row included, before the first layer; Inkling 2, Llama 4) and <c>vision.post_norm</c> (a norm of
+/// without <c>.bias</c> when <c>norm.type</c> is <c>rms</c>; the patch embedding's bias is optional; optionally <c>vision.patch_input_norm</c> (a norm of the flattened pixel patches [patch_dim], before the patch
+/// embedding; Gemma 4 unified), <c>vision.patch_norm</c> (a norm of the patch embeddings, before the position embedding is added),
+/// <c>vision.pre_norm</c> (a norm of every trunk input row, position embedding and class row included, before the first layer; Inkling 2, Llama 4, Gemma 4 unified) and <c>vision.post_norm</c> (a norm of
 /// the trunk output, before the merger); the patch merger: optionally <c>vision.merger.norm</c> (applied per patch before merging, epsilon
 /// <c>merger.norm_eps</c>), optionally <c>vision.merger.downsample</c> [out_hidden, m²·hidden] (a linear map of the merged row, with bias) and
 /// <c>vision.merger.proj</c> + <c>vision.merger.proj_norm</c> (linear, LayerNorm with weight and bias, exact GELU), then the MLP

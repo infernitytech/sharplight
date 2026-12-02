@@ -929,6 +929,12 @@ internal static class DiagnosticSwitches
     /// </summary>
     public static bool AttentionDecodeFusedOverNative { get; } = IsSet("SHARPLIGHT_ATTN_DECODE_FUSED_NATIVE");
 
+    /// <summary>
+    /// <c>SHARPLIGHT_ATTN_DECODE_ONE_RANGE=n</c>: workgroups per SM (per key range: rows x workgroups per row) from which the hand-written CUDA
+    /// decode kernel (head size 64) runs one key range per row without the combine launch (#713; default 2, 0 turns the rule off).
+    /// </summary>
+    public static int? AttentionDecodeOneRange { get; } = int.TryParse(Read("SHARPLIGHT_ATTN_DECODE_ONE_RANGE"), out int n) ? n : null;
+
     /// <summary><c>SHARPLIGHT_ATTN_DECODE_FUSED_WIDTH</c>: largest merged width (heads per workgroup x DV) of the fused decode combine, or null for the default.</summary>
     public static long? AttentionDecodeFusedWidth { get; } = Read("SHARPLIGHT_ATTN_DECODE_FUSED_WIDTH") is { } v ? long.Parse(v, CultureInfo.InvariantCulture) : null;
 
@@ -1262,6 +1268,9 @@ internal static class DiagnosticSwitches
 
     /// <summary><c>SHARPLIGHT_STREAM_K_COST=x</c>: the cost in K steps of a block's stream-K fixup that the estimate assumes (tuning), or null for the default.</summary>
     public static double? StreamKCost { get; } = Read("SHARPLIGHT_STREAM_K_COST") is { } v ? double.Parse(v, CultureInfo.InvariantCulture) : null;
+
+    /// <summary><c>SHARPLIGHT_STREAM_K_FEWER=0</c>: the f16 GEMM's stream-K launches run on the SMs' blocks only, as before #559 (comparisons).</summary>
+    public static bool StreamKFewerBlocks { get; } = Read("SHARPLIGHT_STREAM_K_FEWER") != "0";
 
     /// <summary>
     /// <c>SHARPLIGHT_NATIVE_F16_TMA=0</c> keeps the prompt tiles of the hand-written f16 GEMM on asynchronous copies where the device has

@@ -144,6 +144,19 @@ public static partial class StandardOps
     public const string F32ActivationsAttribute = "f32_activations";
 
     /// <summary>
+    /// Attribute of a bidirectional <see cref="CachedAttention"/>: the window counts back from each query row's own position, later rows of its run
+    /// stay visible (see <see cref="CachedAttention"/>).
+    /// </summary>
+    public const string RowWindowAttribute = "row_window";
+
+    /// <summary>Why a <see cref="CachedAttention"/> node's <see cref="RowWindowAttribute"/> is not valid, or null (also when it is absent).</summary>
+    public static string? RowWindowConflict(Attributes a)
+        => !a.Get(RowWindowAttribute, false) ? null
+            : a.Get("causal", true) || a.Get("window", 0) <= 0 || a.Get("chunk", 0) > 0 || a.Get("selection", false) || a.Has("compression") || a.Get("lookahead", false)
+                ? "CachedAttention: row_window needs causal false and a window, without chunk, selection, compression or lookahead"
+                : null;
+
+    /// <summary>
     /// Attention attribute (bool, default false): the op may run with f16 products and f32 accumulation (tensor-core kernels) as
     /// <see cref="Runtime.CompileOptions.AllowReducedPrecision"/> would allow, whatever the compile options. Set by adapters of models
     /// that are trained and evaluated in bf16 / f16 (diffusion transformers), whose attention gains nothing from exact f32 products.
@@ -214,6 +227,10 @@ public static partial class StandardOps
     /// distance by the adapter; distances beyond R share the bucket of ±R).
     /// Attribute <c>causal</c> (bool, default true): false makes the attention bidirectional over the rows of the step, query t attending cache rows
     /// [0, offset + T − 1] (multi-sequence form: its slot's rows up to the last row of its run; a window then counts from that row).
+    /// Attribute <c>row_window</c> (bool, <see cref="RowWindowAttribute"/>; needs <c>causal</c> false and a <c>window</c>): the window counts back from each
+    /// query row's own position p instead (keys k with p − k &lt; window), while the later rows of its run stay visible: llama.cpp's standard sliding-window
+    /// mask of a non-causal batch (DSpark's DeepSeek-V4 drafter blocks). In the multi-sequence form a row's own position comes from the runs table
+    /// (first position + row − first row of its run). Not combined with <c>chunk</c>, <c>selection</c>, <c>compression</c> or <c>lookahead</c>.
     /// Attribute <c>sinks</c> (bool): the input after V is <c>sinks</c> (f32 [Hq]), a learned per-head logit that joins the softmax denominator but has no value (attention sinks);
     /// or f32 [T, Hq], one such logit per query row and head (sinks computed from the tokens, Inkling 2).
     /// Attribute <c>v_dims</c> (int &gt; 0): the values are the first <c>v_dims</c> entries of each vcache row, so Dv = v_dims and

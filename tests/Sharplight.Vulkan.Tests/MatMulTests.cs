@@ -122,12 +122,17 @@ public sealed class MatMulTests
     /// the SMs run stream-K (the last waves' K steps shared evenly by every SM's block, the partial sums of a tile split between blocks
     /// added by the block holding its first K step), against the CPU oracle with activations that f16 represents exactly: 128 rows
     /// (64 x 256 tiles, each split across two or three blocks), 300 rows of 5,120 outputs (64 x 256 tiles, a partial last token tile) and 258 rows
-    /// of 8,448 outputs (64 x 256 tiles, a full wave walked tile by tile first).
+    /// of 8,448 outputs (64 x 256 tiles, a full wave walked tile by tile first). Long K over few tiles runs on fewer blocks than SMs, about
+    /// √(K / 64) per tile (#559): 138 rows of 3,072 → 768, 200 rows of 4,096 → 1,024 and 275 rows of 768 → 768 (128 x 128 tiles, 3-8
+    /// blocks adding their partial sums per tile on the RTX PRO 6000).
     /// </summary>
     [Theory]
     [InlineData(128, 4096, 4096)]
     [InlineData(300, 5120, 2880)]
     [InlineData(258, 8448, 1024)]
+    [InlineData(138, 768, 3072)]
+    [InlineData(200, 1024, 4096)]
+    [InlineData(275, 768, 768)]
     public void StreamKTiles(int t, int n, int k)
     {
         Gpu.Require();

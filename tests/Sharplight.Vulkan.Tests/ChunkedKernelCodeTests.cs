@@ -28,6 +28,9 @@ public sealed class ChunkedKernelCodeTests
             WithRegSplit(Macros(parts: 2, bv: 32, threads: 128, ssd: true, stateFmt: 2, multiSeq: true, snapshot: true)));
         yield return ("ssd, one part, f32 state, register split", WithRegSplit(Macros(parts: 1, bv: 32, threads: 256, ssd: true)));
         yield return ("ssd, 16 x 8", Macros(parts: 2, bv: 16, threads: 256, ssd: true, multiSeq: true));
+        // 16 columns with the register split (devices with DeviceFeatures.NarrowStateRegisterSplit, #556).
+        yield return ("ssd, 16 x 8, register split", WithRegSplit(Macros(parts: 2, bv: 16, threads: 256, ssd: true, multiSeq: true)));
+        yield return ("delta rule, 16 x 8, register split", WithRegSplit(Macros(parts: 2, bv: 16, threads: 256)));
         yield return ("ssd, one part, 64 x 8, 2 segments", Macros(parts: 1, bv: 64, threads: 256, ssd: true, segs: 2));
     }
 

@@ -39,6 +39,8 @@ internal sealed unsafe partial class AttentionOp : CpuOp
     private readonly WeightFormat? _vQuant;
     private readonly Action<int> _body;
     private readonly TRef? _rows;        // multi-sequence: [T, 4] (slot, pos, ...) per query row
+    private readonly TRef? _runs;        // multi-sequence with _rowWindow: [U, 4] (slot, first row, row count, first position) per run
+    private readonly bool _rowWindow;    // bidirectional: the window counts back from each row's own position, later rows of its run stay visible
     private readonly TRef? _spans;       // packed sequences: [T, 2] (first key row, count) per query row
     private readonly long _slotCtx;      // multi-sequence: rows per slot in the cache
     private readonly KvPages? _pages;    // paged multi-sequence cache
@@ -71,8 +73,15 @@ internal sealed unsafe partial class AttentionOp : CpuOp
         TRef? rows = null, int slots = 1, TRef? sinks = null, TRef? spans = null, int valueDims = 0, int chunk = 0, float[]? alibiSlopes = null,
         KvPages? pages = null, float[]? positionBias = null, int positionBiasRange = 0, TRef? selection = null, CompressedKv? compressed = null, long sequenceRows = 0, long sequenceKeys = 0,
         TRef? relativeBias = null, int relativeExtent = 0, TRef? lookahead = null, bool lookaheadBlock = false, TRef? disentangled = null,
-        int[]? disentangledIndex = null)
+        int[]? disentangledIndex = null, TRef? runs = null, bool rowWindow = false)
     {
+        if (rowWindow && (causal || window <= 0 || (rows is not null && runs is null)))
+        {
+            throw new ArgumentException("CachedAttention row_window needs bidirectional attention with a window (and the runs table in the multi-sequence form).");
+        }
+
+        _runs = rowWindow ? runs : null;
+        _rowWindow = rowWindow;
         _disentangled = disentangled;
         _disentangledIndex = disentangledIndex;
         _disentangledWidth = disentangled is null ? 0 : (int)(disentangled.Dims[2] / 2);
@@ -262,6 +271,15 @@ internal sealed unsafe partial class AttentionOp : CpuOp
                 {
                     throw new InvalidOperationException($"Sequence row {t}: slot {rw[t * 4]} / position {rw[t * 4 + 1]} out of range.");
                 }
+
+                if (_runs is not null)
+                {
+                    int* ru = (int*)_runs.P + (long)rw[t * 4 + 3] * 4;
+                    if ((uint)rw[t * 4 + 3] >= _runs.Dim(0, p) || t < ru[1] || t >= ru[1] + (long)ru[2] || ru[3] + (t - ru[1]) > rw[t * 4 + 1])
+                    {
+                        throw new InvalidOperationException($"Sequence row {t}: run {rw[t * 4 + 3]} does not hold the row before its run end.");
+                    }
+                }
             }
         }
         else if (_offsetScalar is not null)
@@ -362,7 +380,19 @@ internal sealed unsafe partial class AttentionOp : CpuOp
                        : _causal ? Math.Min(_s, t + _s - _t + 1) : _s;
                 }
 
-                if (_window > 0)
+                if (_rowWindow)
+                {
+                    // Keys less than _window positions before the row's own position; every later key of its run stays visible.
+                    long own = queryPosition;
+                    if (_runs is not null)
+                    {
+                        int* ru = (int*)_runs.P + (long)((int*)_rows!.P)[t * 4 + 3] * 4;
+                        own = ru[3] + (t - ru[1]);
+                    }
+
+                    j0 = Math.Max(j0, own - _window + 1);
+                }
+                else if (_window > 0)
                 {
                     // Keys closer than _window positions; for causal attention only the end before the query remains.
                     j0 = Math.Max(j0, queryPosition - _window + 1);
