@@ -16,6 +16,12 @@ public sealed partial class GraphLowerer
     /// <summary><see cref="SplitMaxRows"/>, at least <see cref="InvariantRows"/>: row-invariant steps stay on the kernel of single rows.</summary>
     private long SplitRows => Math.Max(SplitMaxRows, InvariantRows);
 
+    /// <summary>
+    /// Query rows up to which <paramref name="plan"/> runs <c>main</c> with key splits: <see cref="SplitRows"/>, for bidirectional / cross attention
+    /// <see cref="SplitMaxRows"/>, where their flash kernels take over (<see cref="FlashWhen"/>).
+    /// </summary>
+    private long SplitRowsOf(AttentionPlan plan) => plan.Full ? SplitMaxRows : SplitRows;
+
     /// <summary>Workgroups that key-split flash attention aims for (a few per compute unit on large GPUs).</summary>
     private const long FlashTargetWorkgroups = 768;
 
@@ -294,9 +300,13 @@ public sealed partial class GraphLowerer
         // split-K kernel with a run-time split count; otherwise SPLITS fixed key ranges per head.
         var decode = DecodeAttention(plan, flash, sliceRows);
         int splits = (int)Math.Clamp((256 + plan.HQ - 1) / plan.HQ, 1, 32);
-        bool split = decode is null && !plan.Full && splits > 1 && DiagnosticSwitches.AttentionSplit;
+        bool split = decode is null && (!plan.Full || SplitFullAttention(plan, maxRows)) && splits > 1 && DiagnosticSwitches.AttentionSplit;
         int keySplits = (flash || simtFlash) && slices == 1 && !wide ? FlashKeySplits(plan, maxRows) : 1;
-        var part = decode is not null ? DecodeScratch(plan, decode, maxRows) : split ? SplitScratch(plan, splits)
+        // Few-row bidirectional / cross attention may split keys both ways: main's ranges up to SplitMaxRows rows, the flash kernel's above
+        // (one scratch buffer, each combine for its own rows).
+        var part = decode is not null ? DecodeScratch(plan, decode, maxRows)
+            : split && keySplits > 1 ? AttentionScratch(Math.Max(SplitScratch(plan, splits).Shape[0] * 4, keySplits * maxRows * plan.HQ * (plan.DV + 2) * 4))
+            : split ? SplitScratch(plan, splits)
             : keySplits > 1 ? AttentionScratch(keySplits * maxRows * plan.HQ * (plan.DV + 2) * 4) : o;
         // The tail split of the hand-written prefill kernel shares the scratch (one buffer, grown to the largest use) and the counters.
         bool nativeHeadGroups = DiagnosticSwitches.NativeAttentionHeadGroups ?? plan.Runs is not null;
@@ -348,7 +358,8 @@ public sealed partial class GraphLowerer
 
             if (slice == 0 && split)
             {
-                variants.Add(new KernelVariant(b => Rows(b, q) <= SplitRows, Lib("attention.slang", "main", splitMacros),
+                long splitRows = SplitRowsOf(plan);
+                variants.Add(new KernelVariant(b => Rows(b, q) <= splitRows, Lib("attention.slang", "main", splitMacros),
                     b => new Grid((uint)plan.HQ, (uint)Rows(b, q), (uint)splits)));
             }
 
@@ -392,6 +403,10 @@ public sealed partial class GraphLowerer
         if (keySplits > 1)
         {
             EmitFlashCombine(plan, part, keySplits);
+            if (split)
+            {
+                EmitAttentionCombine(plan, part, splitMacros);
+            }
         }
         else if (decode is not null && arrivals is null)
         {
@@ -645,11 +660,21 @@ public sealed partial class GraphLowerer
         return new TensorRef(_attnScratch, 0, DataType.F32, [bytes / 4], [1], null);
     }
 
+    /// <summary>
+    /// Whether bidirectional or cross attention (<see cref="AttentionPlan.Full"/>) of a few query rows splits its keys over several
+    /// workgroups like decode attention (<c>main</c> with SPLITS, then <c>combine</c>): a speech decoder's step (one query row per head
+    /// against Whisper's 1500 encoder rows) otherwise runs one workgroup per head, 20 for large-v3-turbo, 0.35 ms per layer and step on the
+    /// Apple M6 (#939). Only plans whose key range <c>main</c> derives per row (no selection or compressed cache), with batches that can be
+    /// that small; <c>SHARPLIGHT_ATTN_SPLIT_FULL=0</c> turns it off.
+    /// </summary>
+    private bool SplitFullAttention(AttentionPlan plan, long maxRows)
+        => DiagnosticSwitches.AttentionSplitFull && plan.Selection is null && plan.Compressed is null && (plan.Q.Symbol is not null || maxRows <= SplitRowsOf(plan));
+
     /// <summary>Scratch for the partial results of split-key decode attention: (max, sum, accumulator) per split.</summary>
     private TensorRef SplitScratch(AttentionPlan plan, int splits)
     {
         long rowsMax = plan.Q.Shape[0];
-        long bytes = splits * Math.Min(rowsMax, SplitRows) * plan.HQ * (plan.DV + 2) * 4;
+        long bytes = splits * Math.Min(rowsMax, SplitRowsOf(plan)) * plan.HQ * (plan.DV + 2) * 4;
         return AttentionScratch(bytes);
     }
 
@@ -1564,7 +1589,7 @@ public sealed partial class GraphLowerer
         var o = plan.Output;
         var sinks = plan.Sinks;
         Emit($"attention {plan.Node.Output.Name} combine", [plan.Node],
-            [new KernelVariant(b => Rows(b, q) <= SplitRows, Lib("attention.slang", "combine", splitMacros), b => new Grid((uint)plan.HQ, (uint)Rows(b, q)))],
+            [new KernelVariant(b => Rows(b, q) <= SplitRowsOf(plan), Lib("attention.slang", "combine", splitMacros), b => new Grid((uint)plan.HQ, (uint)Rows(b, q)))],
             [Pointer(part), Pointer(o), Pointer(sinks ?? o), TokenArg(q)],
             sinks is null ? [part] : [part, sinks], [o]);
     }

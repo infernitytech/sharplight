@@ -34,6 +34,7 @@ internal sealed class EngineLoadedModel : IEngineModel
         Settings = request.Settings;
         IsPinned = pinned;
         Capabilities = capabilities | ModelCapabilities.Chat;
+        RecognitionTasks = capabilities.HasFlag(ModelCapabilities.TextRecognition) ? request.RecognitionTasks ?? [] : [];
         ContextLength = request.Settings.ContextLength;
         _host = host;
         _changed = changed;
@@ -113,7 +114,10 @@ internal sealed class EngineLoadedModel : IEngineModel
         return StreamAsync(input, cancellationToken);
     }
 
-    /// <summary>The recognition tasks of a decoder-only OCR model, the default first (known once it loaded); else empty.</summary>
+    /// <summary>
+    /// The recognition tasks of a decoder-only OCR model, the default first; else empty. Before the first load they are the library's
+    /// (<see cref="ModelLoadRequest.RecognitionTasks"/>), the loaded model's metadata replaces them.
+    /// </summary>
     public IReadOnlyList<string> RecognitionTasks { get; private set; } = [];
 
     /// <summary>

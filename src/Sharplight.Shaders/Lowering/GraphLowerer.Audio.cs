@@ -1,5 +1,6 @@
 using System.Text;
 using Sharplight.Graph;
+using Sharplight.Tensors;
 
 namespace Sharplight.Shaders.Lowering;
 
@@ -29,8 +30,10 @@ public sealed partial class GraphLowerer
         long outPerGroup = outputs / groups;
         bool reflect = a.Get("pad_mode", "zeros") == "reflect";
         string weight = ToFloat(w.Type, $"p.in1[(o * {perGroup}u + c) * {taps}u + k]");
+        // Reflect padding of a signal not longer than the padding mirrors it extended by zeros to padding + 1 samples (transformers' _pad1d).
+        long reflectLength = Math.Max(padLeft, a.Get("pad_right", 0L)) + 1;
         string edge = reflect
-            ? "if (ti < 0) { ti = -ti; } else if (ti >= int(p.tin)) { ti = 2 * (int(p.tin) - 1) - ti; }"
+            ? $"int tl = max(int(p.tin), {reflectLength}); if (ti < 0) {{ ti = -ti; }} else if (ti >= tl) {{ ti = 2 * (tl - 1) - ti; }} if (ti >= int(p.tin)) {{ continue; }}"
             : "if (ti < 0 || ti >= int(p.tin)) { continue; }";
         string biasInit = bias is null ? "0.0" : "p.in2[o]";
         string body = $$"""
@@ -49,7 +52,92 @@ public sealed partial class GraphLowerer
             """;
         KernelArg tin = x.Symbol is null ? new UIntArg((uint)x.Shape[0]) : new SymbolArg(x.Symbol, 1);
         TensorRef[] inputs = bias is null ? [x, w] : [x, w, bias];
-        EmitGen($"conv1d {n.Output.Name}", [n], y.Shape, y.Symbol, inputs, [y], body, scalars: [("tin", tin)]);
+        // Constant kernels only: the GEMMs read weights (a kernel computed by the graph keeps the direct form).
+        long? gemmRows = groups == 1 && n.Inputs[1].Kind is ValueKind.Weight or ValueKind.Constant ? Conv1dGemmRows(y, outputs, channels * taps, w.Type) : null;
+        var outer = _launchCondition;
+        if (gemmRows is { } fromRows)
+        {
+            _launchCondition = b => (outer?.Invoke(b) ?? true) && Rows(b, y) < fromRows;
+        }
+
+        if (gemmRows is not { } first || y.Symbol is not null && first > 1)
+        {
+            EmitGen($"conv1d {n.Output.Name}", [n], y.Shape, y.Symbol, inputs, [y], body, scalars: [("tin", tin)]);
+        }
+
+        _launchCondition = outer;
+        if (gemmRows is { } minRows)
+        {
+            LowerConv1dGemm(n, x, w, bias, y, tin, minRows, reflect);
+        }
+    }
+
+    /// <summary>Output rows of a dense (one group) Conv1d below which the direct kernel stays (#939).</summary>
+    private const long Conv1dGemmDefaultMinRows = 16;
+
+    /// <summary>
+    /// The fewest output rows from which dense Conv1d <paramref name="y"/> ([T, <paramref name="outputs"/>], reduction
+    /// <paramref name="reduction"/> = channels · taps) runs as im2col + GEMM (<see cref="LowerConv1dGemm"/>), or null when it never does: too narrow
+    /// a product for a GEMM tile, a reduction the weight kernels cannot walk, or batches that stay below the bound.
+    /// </summary>
+    private long? Conv1dGemmRows(TensorRef y, long outputs, long reduction, DataType weightType)
+    {
+        long first = DiagnosticSwitches.Conv1dGemmMinRows ?? Conv1dGemmDefaultMinRows;
+        if (first <= 0 || outputs < 32 || reduction < 64 || reduction % 32 != 0 || WeightFormat(weightType) is null)
+        {
+            return null;
+        }
+
+        first = Math.Max(first, 1);
+        return y.Shape[0] >= first ? first : null;
+    }
+
+    /// <summary>
+    /// Conv1d <paramref name="n"/> (one group) for batches of <paramref name="minRows"/> output rows and more: one launch copies the taps of
+    /// every output row into a scratch row in the weight's own [channel][tap] order (zero or reflect padding), then the dense GEMMs multiply it
+    /// with the [O, C·K] view of the kernel, as any matmul of that weight type (#939: Whisper large-v3-turbo's second conv, 1500 × 3840 →
+    /// 1280, took 503 ms of the M6's 1.2 s encoder pass on the direct kernel). The bias is added by its own launch.
+    /// </summary>
+    private void LowerConv1dGemm(Node n, TensorRef x, TensorRef w, TensorRef? bias, TensorRef y, KernelArg tin, long minRows, bool reflect)
+    {
+        var a = n.Attributes;
+        long stride = a.Get("stride", 1L);
+        long padLeft = a.Get("pad_left", 0L);
+        long dilation = a.Get("dilation", 1L);
+        long channels = x.Shape[1];
+        long outputs = w.Shape[0];
+        long taps = w.Shape[2];
+        long k = channels * taps;
+        var outer = _launchCondition;
+        _launchCondition = b => (outer?.Invoke(b) ?? true) && Rows(b, y) >= minRows;
+        var columns = Temp(DataType.F32, [y.Shape[0], k], y.Symbol);
+        // Reflect padding as the direct kernel's (transformers' _pad1d when the signal is not longer than the padding).
+        long reflectLength = Math.Max(padLeft, a.Get("pad_right", 0L)) + 1;
+        string edge = reflect
+            ? $"int tl = max(int(p.tin), {reflectLength}); if (ti < 0) {{ ti = -ti; }} else if (ti >= tl) {{ ti = 2 * (tl - 1) - ti; }} if (ti >= int(p.tin)) {{ v = 0.0; }} else"
+            : "if (ti < 0 || ti >= int(p.tin)) { v = 0.0; } else";
+        // One thread per (row, channel): reads of x are coalesced over the channels, each writes the channel's taps.
+        string body = $$"""
+              uint t = d0, c = d1;
+              uint ob = t * {{k}}u + c * {{taps}}u;
+              for (uint j = 0u; j < {{taps}}u; j++) {
+                int ti = int(t) * {{stride}} - {{padLeft}} + int(j) * {{dilation}};
+                float v;
+                {{edge}}
+                { v = p.in0[uint(ti) * {{channels}}u + c]; }
+                p.out0[ob + j] = v;
+              }
+            """;
+        EmitGen($"conv1d-im2col {n.Output.Name}", [n], [y.Shape[0], channels], y.Symbol, [x], [columns], body, scalars: [("tin", tin)]);
+        var weight = w with { Shape = [outputs, k], Strides = [k, 1] };
+        var plan = PlanMatMul(n, columns, weight, gemmOnly: true);
+        EmitMatMulLaunches(plan, half: null);
+        if (bias is not null)
+        {
+            EmitGen($"conv1d-bias {n.Output.Name}", [n], y.Shape, y.Symbol, [bias], [y], "p.out0[idx] = p.out0[idx] + p.in0[d1];", outsAreReads: true);
+        }
+
+        _launchCondition = outer;
     }
 
     /// <summary>

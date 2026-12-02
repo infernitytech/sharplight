@@ -11,7 +11,9 @@ namespace Sharplight.Architectures;
 /// <remarks>
 /// Hyper-parameters (<c>encodec.*</c>): <c>sample_rate</c>, <c>hidden_size</c>, <c>num_filters</c>, <c>kernel_size</c>, <c>last_kernel_size</c>, <c>residual_kernel_size</c>,
 /// <c>dilation_growth_rate</c>, <c>residual_layers</c>, <c>compress</c>, <c>lstm_layers</c>, <c>upsampling_ratios</c> (long[]), <c>codebook_size</c>, <c>codebook_dim</c>,
-/// <c>codebook_count</c>, <c>default_codebooks</c>, <c>conv_shortcut</c>. Weights: <c>encoder.layers.{n}</c> and <c>decoder.layers.{n}</c> with <c>weight</c> and <c>bias</c> for
+/// <c>codebook_count</c>, <c>default_codebooks</c>, <c>conv_shortcut</c>, <c>causal</c> (default true), <c>audio_channels</c> (default 1), <c>time_group_norm</c>
+/// (default false: a one-group norm <c>{conv}.norm.weight</c> / <c>.bias</c> after every convolution), <c>chunk_length</c> / <c>chunk_stride</c> (samples; 0 = the
+/// whole signal in one piece) and <c>normalize</c> (each chunk divided by its RMS before encoding; the scales travel in <see cref="CodecCodes.Scales"/>). Weights: <c>encoder.layers.{n}</c> and <c>decoder.layers.{n}</c> with <c>weight</c> and <c>bias</c> for
 /// convolutions (residual units: <c>.block.1</c>, <c>.block.3</c>, <c>.shortcut</c>; weight normalization folded), <c>.lstm.weight_ih_l{k}</c>, <c>.lstm.weight_hh_l{k}</c> and
 /// <c>.lstm.bias_l{k}</c> (the two biases summed) for the bottleneck, and <c>quantizer.layers.{q}.codebook.embed</c> [size, dim].
 /// </remarks>
@@ -32,7 +34,9 @@ public sealed class EncodecAdapter : IModelAdapter
         var src = sources.Primary;
         var p = EncodecParameters.From(src);
         var config = ComponentConfig.Of((AudioCodecGraphs.SampleRateKey, p.SampleRate), (AudioCodecGraphs.SamplesPerFrameKey, p.SamplesPerFrame),
-            (AudioCodecGraphs.CodebooksKey, p.Codebooks), (AudioCodecGraphs.DefaultCodebooksKey, p.DefaultCodebooks), (AudioCodecGraphs.CodebookSizeKey, p.CodebookSize));
+            (AudioCodecGraphs.CodebooksKey, p.Codebooks), (AudioCodecGraphs.DefaultCodebooksKey, p.DefaultCodebooks), (AudioCodecGraphs.CodebookSizeKey, p.CodebookSize),
+            (AudioCodecGraphs.ChannelsKey, p.Channels), (AudioCodecGraphs.ChunkLengthKey, src.Arch("chunk_length", 0)),
+            (AudioCodecGraphs.ChunkStrideKey, src.Arch("chunk_stride", 0)), (AudioCodecGraphs.NormalizeKey, src.Arch("normalize", false)));
         var description = new ModelDescription
         {
             Kind = ModelKinds.AudioCodec,

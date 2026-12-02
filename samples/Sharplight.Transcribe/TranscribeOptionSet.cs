@@ -50,6 +50,9 @@ public sealed class TranscribeOptionSet
     /// <summary><c>--verbose</c>.</summary>
     public Option<bool> Verbose { get; } = new("--verbose", "-v") { Description = "Print load and compile messages to standard error." };
 
+    /// <summary><c>--repeat</c>.</summary>
+    public Option<int> Repeat { get; } = OptionFactory.Integer("--repeat", "Transcribe the file this often and print each run's time to standard error (warm timings).", 1, minimum: 1, helpName: "runs");
+
     /// <summary>Builds the root command running <paramref name="run"/>.</summary>
     /// <param name="run">Runs the command with the parsed settings.</param>
     public RootCommand BuildCommand(Func<TranscribeSettings, CancellationToken, Task<int>> run)
@@ -57,7 +60,7 @@ public sealed class TranscribeOptionSet
         var command = new RootCommand("Transcribes a WAV file with a speech-recognition model (Whisper and compatible).");
         command.Arguments.Add(Model);
         command.Arguments.Add(Audio);
-        foreach (Option option in new Option[] { Cpu, Device, Language, Translate, NoTimestamps, Prompt, ConditionOnPreviousText, BeamSize, Format, Verbose })
+        foreach (Option option in new Option[] { Cpu, Device, Language, Translate, NoTimestamps, Prompt, ConditionOnPreviousText, BeamSize, Format, Verbose, Repeat })
         {
             command.Options.Add(option);
         }
@@ -78,6 +81,6 @@ public sealed class TranscribeOptionSet
             BeamSize = parseResult.GetValue(BeamSize),
         };
         return new TranscribeSettings(parseResult.GetValue(Model)!, parseResult.GetValue(Audio)!, parseResult.GetValue(Cpu), parseResult.GetValue(Device),
-            recognition, parseResult.GetValue(Format), parseResult.GetValue(Verbose));
+            recognition, parseResult.GetValue(Format), parseResult.GetValue(Verbose), parseResult.GetValue(Repeat));
     }
 }
