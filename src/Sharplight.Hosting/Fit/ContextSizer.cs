@@ -1,11 +1,11 @@
-namespace Sharplight.Studio.Services.Fit;
+namespace Sharplight.Hosting.Fit;
 
 /// <summary>
 /// The context lengths a sizing tries (powers of two from <see cref="MinContext"/> up to the model's longest context, and that context
 /// itself) and the search for the longest one that fits. A footprint grows with the context, so a binary search over the candidates
 /// needs a few estimates only.
 /// </summary>
-internal static class ContextSizer
+public static class ContextSizer
 {
     /// <summary>The shortest context a sizing offers.</summary>
     public const int MinContext = 2048;
@@ -18,12 +18,14 @@ internal static class ContextSizer
 
     /// <summary>The longest context to try for a model trained for <paramref name="trainedContext"/> tokens (null: unknown).</summary>
     /// <param name="trainedContext">The model's trained context, when known.</param>
+    /// <returns>The context.</returns>
     public static int Limit(int? trainedContext)
         => trainedContext is > 0 ? Math.Clamp(trainedContext.Value, 256, MaxContext) : DefaultMaxContext;
 
     /// <summary>The candidate contexts up to <paramref name="maxContext"/>, shortest first.</summary>
     /// <param name="maxContext">The longest context (included even when it is not a power of two).</param>
     /// <param name="include">A context to try as well (the configured one), when it is at most <paramref name="maxContext"/>.</param>
+    /// <returns>The candidates.</returns>
     public static IReadOnlyList<int> Candidates(int maxContext, int? include = null)
     {
         var candidates = new List<int>();
@@ -48,8 +50,11 @@ internal static class ContextSizer
     /// </summary>
     /// <param name="candidates">Contexts, shortest first.</param>
     /// <param name="fits">Whether a context fits.</param>
+    /// <returns>The longest context that fits, or null.</returns>
     public static async Task<int?> LongestAsync(IReadOnlyList<int> candidates, Func<int, Task<bool>> fits)
     {
+        ArgumentNullException.ThrowIfNull(candidates);
+        ArgumentNullException.ThrowIfNull(fits);
         int low = 0;
         int high = candidates.Count - 1;
         int? best = null;

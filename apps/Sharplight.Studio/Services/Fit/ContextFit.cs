@@ -1,3 +1,4 @@
+using Sharplight.Hosting.Fit;
 using Sharplight.Runtime;
 
 namespace Sharplight.Studio.Services.Fit;
