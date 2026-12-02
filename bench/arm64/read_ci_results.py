@@ -23,7 +23,7 @@ API = "https://api.github.com"
 BENCH_TITLES = ("cpu-vs-llama.cpp", "cpu-profile", "int-tile", "int-pack", "int-gemm-sweep", "int-dot", "attention", "silu")
 TEST_TITLES = ("xunit-counts", "xunit-failures", "xunit-exit", "xunit-slow", "device-teardown", "kernel-cache", "vulkan-pipelines", "xunit-trace")
 VELOPACK_TITLES = ("velopack",)
-AOT_TITLES = ("aot-step",)
+AOT_TITLES = ("aot-step", "c-api ")  # c-api.yml's own notices / warnings / errors per runtime (#754)
 
 
 def get(path):
