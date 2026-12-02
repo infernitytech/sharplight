@@ -33,17 +33,42 @@ internal sealed record ControlNetHyperParameters
     /// <summary>Channels of the control image's embedding levels (16, 32, 96, 256), each after the first at half the resolution.</summary>
     public required int[] ConditionEmbeddingChannels { get; init; }
 
+    /// <summary>The ControlNet's weight (and metadata) prefix: <c>controlnet.</c>, <c>controlnet2.</c>, ... (<see cref="PrefixOf"/>).</summary>
+    public string KeyPrefix { get; init; } = Prefix;
+
     /// <summary>Whether a source holds a ControlNet.</summary>
     /// <param name="source">The canonical source.</param>
     public static bool IsPresent(ModelSource source) => source.Has(Prefix + "unet.in_channels");
 
     /// <summary>Reads the keys under <c>controlnet.</c>.</summary>
     /// <param name="source">The canonical source.</param>
-    public static ControlNetHyperParameters Read(ModelSource source)
+    public static ControlNetHyperParameters Read(ModelSource source) => Read(source, Prefix);
+
+    /// <summary>Reads the keys of the ControlNet under <paramref name="prefix"/> (<see cref="PrefixOf"/>).</summary>
+    /// <param name="source">The canonical source.</param>
+    /// <param name="prefix">The ControlNet's metadata and weight prefix.</param>
+    public static ControlNetHyperParameters Read(ModelSource source, string prefix)
         => new()
         {
-            UNet = UNetHyperParameters.Read(source, Prefix),
-            ConditionChannels = source.Get(Prefix + "condition_channels", 3),
-            ConditionEmbeddingChannels = source.Get<int[]>(Prefix + "condition_embedding_channels", [16, 32, 96, 256]),
+            UNet = UNetHyperParameters.Read(source, prefix),
+            ConditionChannels = source.Get(prefix + "condition_channels", 3),
+            ConditionEmbeddingChannels = source.Get<int[]>(prefix + "condition_embedding_channels", [16, 32, 96, 256]),
+            KeyPrefix = prefix,
         };
+
+    /// <summary>
+    /// The UNet ControlNets of a source in role order: <c>controlnet.</c>, then <c>controlnet2.</c>, ... as long as they are present (a
+    /// multi-ControlNet set, diffusers' <c>MultiControlNetModel</c>); empty without one.
+    /// </summary>
+    /// <param name="source">The canonical source.</param>
+    public static IReadOnlyList<ControlNetHyperParameters> ReadAll(ModelSource source)
+    {
+        var nets = new List<ControlNetHyperParameters>();
+        while (source.Has(PrefixOf(nets.Count) + "unet.in_channels"))
+        {
+            nets.Add(Read(source, PrefixOf(nets.Count)));
+        }
+
+        return nets;
+    }
 }

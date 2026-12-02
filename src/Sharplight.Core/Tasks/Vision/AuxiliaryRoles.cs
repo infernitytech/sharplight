@@ -54,7 +54,7 @@ public static class AuxiliaryRoles
 
     /// <summary>
     /// A ControlNet for a UNet image generator (SD 1.x / SDXL), FLUX.1 or SD3, kept as the model's <c>controlnet</c> component: it conditions the
-    /// denoiser on a control image (<c>ImageGenerationRequest.ControlImage</c>). FLUX.1 and SD3 take further ControlNets of a multi-ControlNet set by
+    /// denoiser on a control image (<c>ImageGenerationRequest.ControlImage</c>). All of them take further ControlNets of a multi-ControlNet set by
     /// roles <c>controlnet:2</c>, <c>controlnet:3</c>, ... (<c>ImageGenerationRequest.Controls</c>).
     /// </summary>
     public const string ControlNet = "controlnet";

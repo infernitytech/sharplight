@@ -82,7 +82,10 @@ public static class DiffusionGraphs
     /// <summary>The role of the optional ControlNet component (graph <see cref="DenoiseControl"/>).</summary>
     public const string ControlNetRole = "controlnet";
 
-    /// <summary>Input of <see cref="DenoiseControl"/>: the control image per batch row, f32 [N, 3, H, W] in [0, 1] at the output size.</summary>
+    /// <summary>
+    /// Input of <see cref="DenoiseControl"/>: the control image per batch row, f32 [N, 3, H, W] in [0, 1] at the output size; a UNet
+    /// multi-ControlNet set (<see cref="ControlPerRowConfigKey"/>) takes the K images of each row as [N, 3·K, H, W].
+    /// </summary>
     public const string ControlImage = "control_image";
 
     /// <summary>
@@ -96,7 +99,7 @@ public static class DiffusionGraphs
 
     /// <summary>
     /// Input of <see cref="DenoiseControl"/>: the scale of the ControlNet's residuals per batch row, f32 [N] (0: no control); FLUX ControlNets:
-    /// per control condition, f32 [K].
+    /// per control condition, f32 [K]; a UNet multi-ControlNet set (<see cref="ControlPerRowConfigKey"/>): per batch row and ControlNet, f32 [N, K].
     /// </summary>
     public const string ControlScale = "control_scale";
 
@@ -105,12 +108,21 @@ public static class DiffusionGraphs
 
     /// <summary>
     /// Config key of the ControlNet component of FLUX ControlNets: how many ControlNets are loaded (roles <c>controlnet</c>, <c>controlnet:2</c>,
-    /// ...); condition k runs ControlNet k, or the only one for every condition. Absent for UNet ControlNets (one condition, per batch row).
+    /// ...); condition k runs ControlNet k, or the only one for every condition. Absent for a single UNet ControlNet (one condition, per batch
+    /// row); a UNet multi-ControlNet set has it with <see cref="ControlPerRowConfigKey"/>.
     /// </summary>
     public const string ControlNetsConfigKey = "controlNets";
 
     /// <summary>Config key of the ControlNet component of FLUX ControlNets: the control modes of each ControlNet (0 for single-mode ones).</summary>
     public const string ControlModesConfigKey = "controlModes";
+
+    /// <summary>
+    /// Config key of the ControlNet component of a UNet multi-ControlNet set (with <see cref="ControlNetsConfigKey"/> K &gt; 1): true when the
+    /// K conditions are inputs per batch row, not per run: <see cref="ControlImage"/> [N, 3·K, H, W] (each row's K control images, channels
+    /// concatenated) and <see cref="ControlScale"/> [N, K]; ControlNet k runs on condition k and the residuals are summed (diffusers'
+    /// <c>MultiControlNetModel</c>).
+    /// </summary>
+    public const string ControlPerRowConfigKey = "controlPerRow";
 
     /// <summary>
     /// Dimension name (<c>AdapterOptions.Dimensions</c>): control conditions per run of a FLUX <see cref="DenoiseControl"/> (absent or 0: one per
