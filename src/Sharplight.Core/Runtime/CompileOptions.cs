@@ -198,13 +198,14 @@ public sealed record CompileOptions
         _ when SymbolBounds.TryGetValue(symbol, out var v) => v,
         Models.WellKnown.LookaheadSymbol => MaxTokens,
         Models.WellKnown.RowInvariantStepSymbol => 1,
+        Models.WellKnown.EmptyRunsStepSymbol => 1,
         _ when !Tensors.SymbolicExpression.IsSymbolName(symbol) => Tensors.SymbolicExpression.Parse(symbol).UpperBound(Bound),
         _ => throw new InvalidOperationException($"No bound for symbol '{symbol}'."),
     };
 
     /// <summary>Whether <see cref="Bound"/> knows a bound for the symbol or for every symbol of the expression.</summary>
     public bool HasBound(string symbol) => symbol is Models.WellKnown.TokenSymbol or Models.WellKnown.ContextSymbol or Models.WellKnown.LookaheadSymbol
-                                                 or Models.WellKnown.RowInvariantStepSymbol || SymbolBounds.ContainsKey(symbol)
+                                                 or Models.WellKnown.RowInvariantStepSymbol or Models.WellKnown.EmptyRunsStepSymbol || SymbolBounds.ContainsKey(symbol)
         || (!Tensors.SymbolicExpression.IsSymbolName(symbol) && Tensors.SymbolicExpression.Parse(symbol).Atoms().All(HasBound));
 
     /// <summary>A copy with additional symbol bounds (existing bounds of the same symbols are replaced).</summary>

@@ -830,6 +830,7 @@ public sealed class MultiSequenceDecoder : IBatchDecoder, IDeviceSamplingDecoder
             run.Symbols[WellKnown.RunSymbol] = n;
             run.Symbols[WellKnown.LookaheadSymbol] = 1;
             run.Symbols[WellKnown.RowInvariantStepSymbol] = 0;
+            run.Symbols[WellKnown.EmptyRunsStepSymbol] = 0;
             _compiled.Prepare(run);
         }
 
@@ -999,6 +1000,9 @@ public sealed class MultiSequenceDecoder : IBatchDecoder, IDeviceSamplingDecoder
         _run.Symbols[WellKnown.TokenSymbol] = T;
         _run.Symbols["R"] = logitsRows;
         _run.Symbols[WellKnown.RunSymbol] = runs;
+        // A bucketed step's runs table is filled with empty runs up to the slot count (#1057: kernel choices that assume every run has
+        // rows must not apply to it).
+        _run.Symbols[WellKnown.EmptyRunsStepSymbol] = bucketed ? 1 : 0;
         // Speculative steps take the row-invariant kernels of a target decoder's compile, all others (prompt chunks, plain decode rows) the
         // plain ones, so a prompt chunk of 2 .. k + 1 rows computes what a session's does (#794).
         _run.Symbols[WellKnown.RowInvariantStepSymbol] = AnySpeculative(inputs) ? 1 : 0;

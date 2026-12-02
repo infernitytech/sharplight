@@ -2692,6 +2692,17 @@ the next partial) and `Final` (confirmed text, appended; texts carry their leadi
   frames with Mimi (128 frames of encoder context, as the conversation does) and steps them through the temporal transformer; a word is final when the next
   word's end-of-padding token arrives (or the audio ends), the word in progress is the partial text. Windows are cut like `TranscribeAsync`'s (the session's
   frames less the padding), so the words and their times equal the whole recording's.
+  Voxtral Realtime (`CausalAudioSpeechRecognizer`, #1043, section 13.3) runs its causal tower incrementally: each whole 80 ms step of new audio becomes
+  log-mel frames (centered frames with the fixed peak are local, so frames of a piece of the padded window equal the whole window's), the stem graph
+  `audio_encode_stem` (the two causal convolutions; four frames of left context, its first two rows dropped) and the stream graph `audio_encode_stream`
+  (each layer writes the new rows' rotated keys and values into f32 states of a window's 3000 rows and attends over them by the same row spans as the
+  one-pass graph; ~1.6 GB for the 4B), then the decoder steps once per new row (prompt = start token + 38 pads once 39 rows are in). Text trails the audio
+  by the delay (480 ms). A word starts with its `[STREAMING_WORD]` marker and is final once the next marker arrives; its time is the marker's step less the
+  delay, its end after its last text token's step (`TranscribeAsync`'s segments carry the same words since #1043). Windows are cut and padded like
+  `TranscribeAsync`'s (32 silent steps before, delay + 11 after), so live words, times and text equal the whole recording's: checked on jfk.wav and the
+  LibriSpeech clip with the real checkpoint on the CPU, and on three copies of the clip (two windows) with a tiny random checkpoint
+  (`tests/Sharplight.Speech.Tests/tools/make_tiny_voxtral_realtime.py`, `VoxtralRealtimeLiveTests`). The incremental rows differ from the one-pass rows
+  only by matrix-product blocking (≤ 1.5e-6 relative on the CPU). Packages written before #1043 lack the two graphs and re-decode (below).
   Nemotron 3.5 ASR streaming (#961, `FrameSpeechRecognizer.Live.cs`, `ConformerStreamEncoder`) runs NeMo's cache-aware streaming: the adapter adds the graph
   `encode_stream` (`ConformerEncoder.BuildStream`) next to `encode` for causal chunked encoders. Each run takes the feature frames of whole new attention chunks
   (the subsampling over a stretch from three rows before them, picked by a row index input), and every layer attends over its cached normed inputs of the last
@@ -2716,7 +2727,6 @@ the next partial) and `Final` (confirmed text, appended; texts carry their leadi
   confirmed words when the model gives word times); beyond `MaxPendingAudio` everything but its last segment is confirmed as it stands. A pass that takes
   longer than the interval makes the next one take all audio received meanwhile. With `ConditionOnPreviousText` each pass is prompted with the last 200
   characters of confirmed text; a detected language is kept for later passes. Segment-only recognizers spread a segment's time over its words by length.
-  Voxtral Realtime's causal tower still re-decodes here: its incremental encoder state is a follow-up (#1043).
   Over HTTP (#958): the `/v1/audio/transcriptions` WebSocket (`transcript.partial` / `transcript.final` / `transcript.done` events) and `stream=true` on
   the upload (OpenAI's `transcript.text.delta` / `.done`); docs/api-overview.md "Live transcription over HTTP".
   From C (#959): `sharplight_transcription_live_start` / `_push` / `_finish` with a callback per update; docs/c-api.md "Live transcription".
@@ -2818,8 +2828,8 @@ Mistral graph. `CausalAudioSpeechRecognizer` pads the recording as mistral-commo
 steps after; log-mel with the global peak `logPeak` 1.5), encodes it in one pass (one row per 80 ms step) and runs one decoder step per row:
 the prompt is the start token and 38 pad tokens, every later step feeds the previous token. The output interleaves pad and word-marker tokens
 with the words; the transcript is the decoded text. Recordings longer than the window (`window_frames` 6000, about 55 s of audio) are cut into
-consecutive windows, one segment each, without carrying the encoder state across (the encoder is causal, so a stateful form is possible, not
-done); the delay is fixed at the checkpoint's default (6 steps, 480 ms), and the importer ignores the `consolidated.safetensors` copy.
+consecutive windows, one segment each, without carrying the encoder state across; live transcription runs the causal tower incrementally (#1043,
+section 13 "Live transcription"); the delay is fixed at the checkpoint's default (6 steps, 480 ms), and the importer ignores the `consolidated.safetensors` copy.
 
 **Nemotron 3.5 ASR streaming 0.6B** (`nemotron3_5_asr`, `NemotronAsrHfMapping` onto `conformer_asr`): the Parakeet encoder with the streaming
 changes as keys of `ConformerEncoder`: causal subsampling (padding of kernel - 1 before and stride - 1 after on both axes, `SequenceConv2d`
@@ -4041,8 +4051,9 @@ Design notes:
     tile size, frames unclamped, since diffusers blends before clamping; clamped tiles cost 40 dB against its tiled output). Tiles of one size run
     together and their graphs are released before the next size. By default the pipeline tiles only when the first chunk's estimate
     (`VideoConfigKeys.DecodeBytesPerPixel`, 26 GB / (720 · 480 · 3) from #19's measurement) exceeds the memory the device has left, so the
-    32 GB / 96 GB GPUs keep the untiled decode their references were made with. The tile graphs' peak on a real GPU is not measured yet
-    (no GPU in #767's session; diffusers' own estimate is 4.5 GB in fp16 against 17.8 GB untiled).
+    32 GB / 96 GB GPUs keep the untiled decode their references were made with; a 24 GB GPU tiles (#836: "needs about 24.2 GiB, 23.0 GiB
+    available", the denoiser's graphs are released before the decode). Measured on an RTX 4090 (#836, CUDA): the 240 × 360 tiles peak at
+    14.5 GiB (nvidia-smi, the whole process; the smaller edge tiles 3-6.7 GiB), against the untiled first chunk's 26 GB (#19); that is more than diffusers' own estimate (4.5 GB in fp16) but well inside 24 GB, so `DecodeBytesPerPixel` stays.
 - Tokenizer fix: Hugging Face templates that start with the sequence (T5 / umT5 `$A </s>`) no longer add a BOS token when the
   tokenizer configuration names one.
 
@@ -4122,6 +4133,25 @@ tools/make-cogvideox-references.py, tools/make-tiny-mochi.py, tools/make-mochi-r
   The CUDA gap is the trajectory's sensitivity, not a kernel: the providers' transformers agree within 1e-4 to 3.4e-4 at timesteps 999 /
   500 / 50 for both contexts, the VAE decoders within 4e-8, `MatrixPrecision.Full` changes nothing (29.1 dB), and scaling the initial
   noise by 1.001 moves Vulkan's own video by 29.6 dB (worst frame), as much as CUDA differs from Vulkan (29.1 dB).
+- #836, the #767 extras on real models (one RTX 4090, 24 GB, CUDA; `CogVideoXTests`): references with diffusers' `enable_tiling()`
+  (`make-cogvideox-references.py --tiling --states <untiled reference>`, which reuses the untiled reference's T5 states and noise so no
+  f32 T5-XXL is loaded; the 5B with `--gpu-gib 14`, its f32 transformer device-mapped, 14 GiB on the GPU and the rest on the CPU) in
+  `~/models/video/cogvideox-{2b,5b}-tiled-reference`. In diffusers itself tiling moves the video by 47.4 dB (2B) / 40.5 dB (5B) worst
+  frame against the untiled decode. Forced tiles (`TiledDecode = true`, `TiledDecodeMatchesDiffusers`) against the tiled references: 2B
+  worst frame 60.1 dB, mean 60.3 (178 s with compilation); 5B 28.2 dB, mean 31.7 (250 s): the untiled CUDA numbers above (59.5 / 29.2),
+  the 5B again the trajectory's sensitivity. Default runs (no option) tile on their own on the 24 GB card and reach 47.1 dB (2B) /
+  28.1 dB (5B) against the untiled references, the 2B at diffusers' own tiled-vs-untiled distance. Peak GPU memory (nvidia-smi, 200 ms
+  samples): denoising 9.7 GB (2B: T5 + transformer resident) / 13.7 GB (5B); before the decode everything is released (0.5 GB), and
+  the decode peaks at 14.5 GiB on the 240 × 360 tiles (2B and 5B alike; 6.7 / 6.7 / 3-5.7 GiB on the 240 × 144, 80 × 360 and 80 × 144
+  edge tiles). Previews (`PreviewColoursFollowTheDecodedFrames`: the last step's preview of each latent frame against the decoded
+  frame, box-filtered to 90 × 60): 5B worst 23.6 dB, channel means within 9.8 / 255 (panda, jacket, stool and bamboo recognizable in
+  the right colours); 2B 24.6 dB, 22.1 / 255: the 2B's f32 reference video (diffusers too) is a dark saturated green texture with
+  blue clipped at 0, whose green the linear fit lifts (hue and structure right), so the factors stay. Dynamic guidance (`sharplight-generate-video`
+  on Vulkan, the same GPU, 5B, `--sampler cogvideox-dpm --dynamic-cfg true --seed 42`, the model's 50 steps, 477 s): a clean, temporally
+  stable panda in a red jacket playing a guitar on a wooden stool (on a plain red background instead of the bamboo forest), no
+  over-saturation or collapse; the tiled decode peaks at 14.1 GiB on Vulkan too. Not run: the Vulkan cases of `CogVideoXTests` (on a
+  machine with two GPUs the test fixture's Vulkan device is the first one, not the session's) and #767's optional real single file
+  (Kijai's CogVideoX 1.5 bf16 file with the CogVideoX1.5-5B folder).
 - Tiny random Mochi pipeline (`~/models/video/tiny-random-mochi`, tools/make-tiny-mochi.py with genmo's tokenizer folder, `TinyMochiTests`):
   tokenizer ids, masked T5 states (2.7e-7), transformer with a 7-token and an empty prompt mask (2.8e-6), the VAE decode of 3 latent frames
   streamed one latent frame per call against diffusers' one-shot decode (1.2e-6 relative RMS), and 4-step text-to-video with guidance 4.5

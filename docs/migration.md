@@ -1,7 +1,7 @@
 # Breaking changes and migration
 
-Sharplight is on 0.x: a minor version (0.4, 0.5, ...) may break the API. Every break is listed here, per version, as old → new,
-with the packages that were renamed or removed and the defaults and behavior that changed. Patch versions (0.5.1, 0.5.2, ...) of a
+Sharplight is on 0.x: a minor version (0.6, 0.7, ...) may break the API. Every break is listed here, per version, as old → new,
+with the packages that were renamed or removed and the defaults and behavior that changed. Patch versions (0.6.1, 0.6.2, ...) of a
 release branch never break the API. Until 1.0 the API is being made final (#1062, [releasing.md](releasing.md#breaking-changes-until-10)):
 legacy overloads, compatibility shims and old option names are removed rather than kept, so a minor version can break more than
 usual, but every break is listed here. After 1.0 there are no breaks outside major versions.
@@ -10,9 +10,11 @@ The lists come from an API diff of the packages (ApiCompat, see [How this list i
 
 - **0.3 → 0.4**: the published `0.3.3` packages on nuget.org against a build of `release/v0.4`.
 - **0.4 → 0.5**: a build of `release/v0.4` against `release/v0.5`.
+- **0.5 → 0.6**: `main` (0.6) against `release/v0.5`; ApiCompat itself compares with the published 0.3.3.
 
-0.4 was cut but never published on nuget.org; the next published version after 0.3.3 is 0.5.0. Coming from 0.3.x, apply both
-sections.
+0.4 and 0.5 were cut but never published on nuget.org; the next published version after 0.3.3 is 0.6. Coming from 0.3.x, apply
+"0.3 → 0.4", "0.4 → 0.5" and "0.5 → 0.6" in that order (oldest first: a later section may change a member an earlier one
+introduced).
 
 Kinds of breaks:
 
@@ -25,6 +27,8 @@ Kinds of breaks:
 Report problems with an upgrade as a [GitHub issue](https://github.com/infernitytech/sharplight/issues/new?template=bug_report.yml).
 
 ## 0.5 → 0.6
+
+0.6 is the first published version since 0.3.3; 0.5 ("0.5" in the tables below) was never published.
 
 ### Changed behavior and defaults
 
@@ -88,6 +92,9 @@ Since 0.5 (not in a published version before): `TimeSeriesColumn.Values` (`ReadO
 and `Sharplight.ImageCodecs.DecodedImage.Pixels` (`ReadOnlyMemory<byte>`) changed the same way.
 
 ## 0.4 → 0.5
+
+**0.5 (never published).** `release/v0.5` was cut (2026-12-02) but never published on nuget.org; its changes ship in 0.6.
+Apply this section when coming from 0.3.x or 0.4, before "0.5 → 0.6".
 
 ### Packages
 

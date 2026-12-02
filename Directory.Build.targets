@@ -46,6 +46,19 @@
     <ApiCompatSuppressionFile Include="$(ApiCompatSuppressionOutputFile)" />
   </ItemGroup>
   <!--
+    nuget.org prereleases (#1061, docs/releasing.md "Prerelease feed"): prerelease.yml packs main with
+    -p:SharplightPackageVersion=0.6.0-alpha.<height> instead of nbgv's 0.6.<height>-alpha.g<commit>, which would sort above the
+    release branch's 0.6.N. A plain -p:PackageVersion does not work: nbgv's GetBuildVersion writes PackageVersion through a task output,
+    which overrides even a global property. Package dependencies on other projects take the same version (NuGet asks each
+    referenced project, which runs this target too). Assembly versions stay nbgv's.
+  -->
+  <Target Name="SharplightOverridePackageVersion" AfterTargets="GetBuildVersion" Condition="'$(SharplightPackageVersion)' != ''">
+    <PropertyGroup>
+      <PackageVersion>$(SharplightPackageVersion)</PackageVersion>
+      <NuGetPackageVersion>$(SharplightPackageVersion)</NuGetPackageVersion>
+    </PropertyGroup>
+  </Target>
+  <!--
     Scratch space (#1049, tests/Shared/TestScratch.cs, CLAUDE.md "Scratch space"): every test suite gets a temp folder of its own under
     $SHARPLIGHT_SCRATCH/tests/<pid>, deleted at process exit (and by the next run after a crash).
   -->

@@ -18,7 +18,7 @@ body:
     id: version
     attributes:
       label: Sharplight version
-      description: NuGet package version (`0.5.3`, `0.5.0-alpha.g1a2b3c4`) or Studio version (the About dialog), or the commit when built from source.
+      description: NuGet package version (`0.6.1`, `0.6.0-alpha.123`) or Studio version (the About dialog), or the commit when built from source.
     validations:
       required: true
   - type: input
