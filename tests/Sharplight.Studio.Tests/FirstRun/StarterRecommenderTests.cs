@@ -1,3 +1,4 @@
+using Sharplight.Hosting.Recommendation;
 using Sharplight.ModelFeed;
 using Sharplight.ModelFeed.Resolution;
 using Sharplight.Studio.Services.FirstRun;
